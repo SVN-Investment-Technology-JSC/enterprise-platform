@@ -17,6 +17,7 @@ describe('notification routes', () => {
     ['/inventory/materials/material-a', '/modules/inventory#stock/material-a'],
     ['/modules/crm#tasks/adjustment-a', '/modules/crm#tasks/adjustment-a'],
     ['/calendar?dispatch=d1&at=2026-12-02T01:00:00.000Z', '/calendar?dispatch=d1&at=2026-12-02T01:00:00.000Z'],
+    ['/calendar?fleetRequest=r1', '/calendar?fleetRequest=r1'],
     ['/chat/conversation-a', '/dashboard#chat/conversation-a'],
     ['/calendar?event=e1&at=2026-12-02T01:00:00.000Z', '/calendar?event=e1&at=2026-12-02T01:00:00.000Z'],
   ])('resolves %s to the installed module route', (value, expected) => {

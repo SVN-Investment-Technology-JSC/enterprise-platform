@@ -719,11 +719,6 @@ export const TENANT_PERMISSION_ACTIONS = [
     label: 'Đặt phòng họp khi Lịch biểu đang giới hạn người được đặt (cần thêm quyền tạo lịch)',
   },
   {
-    key: 'core.calendar.fleet.dispatch',
-    group: 'Hệ thống · Lịch biểu',
-    label: 'Điều xe: xếp, sửa, huỷ lịch điều xe (xem lịch điều xe chỉ cần quyền xem Lịch biểu)',
-  },
-  {
     key: 'core.calendar.view_team',
     group: 'Hệ thống · Lịch biểu',
     label: 'Xem lịch cấp dưới và thành viên các đơn vị mình làm trưởng',
@@ -743,10 +738,27 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Hệ thống · Lịch biểu',
     label: 'Cấu hình Lịch biểu: loại lịch, phòng họp, công cụ hỗ trợ, nguồn tự động, giờ hiển thị; đã gồm khai báo xe, tài xế và điều xe',
   },
+  // Điều xe (Lịch biểu): đăng ký ⊂ duyệt ⊂ điều xe trực tiếp ⊂ cấu hình Lịch biểu (mỗi quyền rộng đã gồm quyền hẹp liền dưới).
+  // Không có quyền nào được gán sẵn cho vai trò nào (không migration): quản trị cấp ở Phân quyền hoặc dùng gói chọn nhanh.
+  {
+    key: 'core.calendar.fleet.request',
+    group: 'Hệ thống · Lịch biểu · Điều xe',
+    label: 'Đăng ký xe: gửi, sửa, huỷ đăng ký xe của chính mình và xem trạng thái (chưa được tự xếp xe)',
+  },
+  {
+    key: 'core.calendar.fleet.approve',
+    group: 'Hệ thống · Lịch biểu · Điều xe',
+    label: 'Duyệt đăng ký xe: xem mọi đăng ký, chọn xe và tài xế để duyệt, từ chối, trả lại, giải quyết đăng ký trùng giờ (đã gồm đăng ký xe)',
+  },
+  {
+    key: 'core.calendar.fleet.dispatch',
+    group: 'Hệ thống · Lịch biểu · Điều xe',
+    label: 'Điều xe trực tiếp: xếp, sửa, huỷ lịch điều xe và duyệt đăng ký xe (dành cho trưởng phòng Hành chính hoặc người phụ trách xe)',
+  },
   {
     key: 'core.calendar.fleet.manage',
-    group: 'Hệ thống · Lịch biểu',
-    label: 'Khai báo xe và tài xế dùng cho lịch điều xe (không gồm cấu hình Lịch biểu khác)',
+    group: 'Hệ thống · Lịch biểu · Điều xe',
+    label: 'Quản lý xe và tài xế: khai báo xe, tài xế dùng cho lịch điều xe (không gồm cấu hình Lịch biểu khác)',
   },
   // Chat nội bộ là chức năng chung của core. Cuộc chung toàn công ty (mọi người đều là thành viên) không có "chủ nhóm", nên đổi ảnh
   // đại diện và tên của nó là quyền riêng, cấp cho quản trị. Nhóm thường vẫn theo luật của nhóm (thành viên đổi được).
@@ -975,9 +987,18 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'core.calendar.view_team': ['core.calendar.read'],
   'core.calendar.create': ['core.calendar.read'],
   'core.calendar.room.book': ['core.calendar.read'],
-  'core.calendar.fleet.dispatch': ['core.calendar.read'],
+  // Điều xe: đăng ký ⊂ duyệt ⊂ điều xe trực tiếp ⊂ cấu hình (bao hàm chỉ một bậc nên liệt kê đủ mọi quyền hẹp hơn).
+  'core.calendar.fleet.request': ['core.calendar.read'],
+  'core.calendar.fleet.approve': ['core.calendar.read', 'core.calendar.fleet.request'],
+  'core.calendar.fleet.dispatch': ['core.calendar.read', 'core.calendar.fleet.approve', 'core.calendar.fleet.request'],
   'core.calendar.event.manage': ['core.calendar.read'],
-  'core.calendar.settings': ['core.calendar.read', 'core.calendar.fleet.dispatch', 'core.calendar.fleet.manage'],
+  'core.calendar.settings': [
+    'core.calendar.read',
+    'core.calendar.fleet.dispatch',
+    'core.calendar.fleet.approve',
+    'core.calendar.fleet.request',
+    'core.calendar.fleet.manage',
+  ],
   'core.calendar.fleet.manage': ['core.calendar.read'],
   // Người dùng và Tổ chức: mọi quyền ghi đều cần xem được màn hình (menu và trang gác bằng quyền xem).
   'core.users.create': ['core.users.read'],

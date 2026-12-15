@@ -274,6 +274,53 @@ function fleetTripBody(payload: Payload): string {
   return payload.kind === 'changed' && changes.length > 0 ? `${head} — đã đổi ${changes.join(', ')}` : head;
 }
 
+const FLEET_REQUEST_PRIORITY_TEXT: Readonly<Record<string, string>> = { LOW: 'Thấp', NORMAL: 'Bình thường', HIGH: 'Cao', URGENT: 'Khẩn' };
+
+/** Tiêu đề thông báo đăng ký xe theo bước (mới, duyệt, từ chối, trả lại, rút) và người nhận (người duyệt, người đăng ký, người được báo). */
+function fleetRequestTitle(payload: Payload): string {
+  const informed = payload.audience === 'informed';
+  const who = text(payload, 'requesterName', 'Một đồng nghiệp');
+  switch (payload.kind) {
+    case 'approved':
+      return informed ? `Chuyến xe của ${who} đã được duyệt` : 'Đăng ký xe của bạn đã được duyệt';
+    case 'rejected':
+      return 'Đăng ký xe của bạn bị từ chối';
+    case 'returned':
+      return 'Đăng ký xe của bạn cần chỉnh sửa';
+    case 'withdrawn':
+      return `${who} đã rút đăng ký xe`;
+    default:
+      return informed ? `${who} đăng ký xe` : 'Có đăng ký xe chờ bạn duyệt';
+  }
+}
+
+/** Dòng chi tiết đăng ký xe: "Người đăng ký · giờ · Đến nơi · Ưu tiên · Dự án · (xe, tài xế) · (lý do)". */
+function fleetRequestBody(payload: Payload): string {
+  const start = formatDue(payload.startAt);
+  const end = formatDue(payload.endAt);
+  const when = start && end ? (start.slice(0, 10) === end.slice(0, 10) ? `${start} - ${end.slice(11)}` : `${start} - ${end}`) : (start ?? '');
+  const where = text(payload, 'destination', '');
+  const purpose = text(payload, 'purpose', '');
+  const projects = Array.isArray(payload.projects) ? payload.projects.filter((item): item is string => typeof item === 'string' && item.length > 0) : [];
+  const vehicle = `${text(payload, 'plateNo', '')} ${text(payload, 'vehicleName', '') ? `(${text(payload, 'vehicleName', '')})` : ''}`.trim();
+  const driver = text(payload, 'driverName', '');
+  const reason = text(payload, 'reason', '');
+  const priority = FLEET_REQUEST_PRIORITY_TEXT[text(payload, 'priority', 'NORMAL')] ?? '';
+  const approvedAudience = payload.kind === 'approved';
+  return [
+    payload.audience === 'requester' ? '' : text(payload, 'requesterName', ''),
+    when,
+    where ? `Đến ${where}` : purpose,
+    payload.kind === 'submitted' && priority && priority !== 'Bình thường' ? `Ưu tiên ${priority.toLowerCase()}` : '',
+    projects.length > 0 ? `Dự án ${projects.join(', ')}` : '',
+    approvedAudience && vehicle ? `Xe ${vehicle}` : '',
+    approvedAudience && driver ? `Tài xế ${driver}` : '',
+    reason ? `Lý do: ${reason}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 function calendarPolicy(input: {
   readonly eventType: string;
   readonly category: string;
@@ -2203,6 +2250,24 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       data: { eventId: id(payload, 'eventId') },
     }),
     aggregation: { windowMinutes: 10, key: ({ payload }) => `calendar:fleet-trip:${id(payload, 'eventId')}:${text(payload, 'audience', 'driver')}` },
+  }),
+  // Đăng ký xe (luồng đăng ký, duyệt của Điều xe): đăng ký mới tới người duyệt (người giữ quyền duyệt hoặc rộng hơn, cộng người được chỉ định
+  // trong cấu hình) và người được báo; duyệt, từ chối, trả lại tới người đăng ký; duyệt còn báo thêm lãnh đạo. Người thao tác không nhận.
+  directPolicy({
+    eventType: 'core.calendar-fleet.request-notified',
+    module: 'calendar',
+    category: 'calendar-fleet',
+    priority: 'actionable',
+    recipients: { kind: 'permissions-in-payload', field: 'recipientPermissions', userFields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: fleetRequestTitle(payload),
+      body: fleetRequestBody(payload),
+      deepLink: text(payload, 'deepLink', '/calendar'),
+      sourceType: 'calendar_fleet_request',
+      sourceId: `${id(payload, 'requestId')}:${text(payload, 'kind', 'submitted')}:${calendarStamp(event.occurredAt)}`,
+      data: { requestId: id(payload, 'requestId') },
+    }),
   }),
   calendarPolicy({
     eventType: 'core.calendar-event.invited',

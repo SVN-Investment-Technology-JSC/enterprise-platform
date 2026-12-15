@@ -65,6 +65,7 @@ import {
   allOccurrences,
 } from './calendar-recurrence.js';
 import * as fleetStore from './calendar-fleet.store.js';
+import { flowState } from './calendar-fleet-requests.store.js';
 import { canOpenEvent, findRoomConflicts, isParticipant, itemVisibility, type EventAudience } from './calendar-rules.js';
 import { buildScopePeople, placements, type OrgSnapshot } from './calendar-scope.js';
 import { DataScopeResolver } from '@enterprise-platform/platform-data-scope';
@@ -194,6 +195,7 @@ export class CalendarService {
   private async scopeOf(db: CalendarDb, viewer: Viewer): Promise<CalendarScope> {
     const { users, org } = await this.org(db);
     const settings = await store.generalSettings(db);
+    const fleet = await flowState(db);
     const known = users.some((user) => user.id.toLowerCase() === viewer.userId);
     // Phạm vi xem "Đơn từ và lịch công tác" theo nhánh: thấy lịch (công tác, vắng) của mọi người trong nhánh.
     const branch = viewer.canViewAll
@@ -219,6 +221,10 @@ export class CalendarService {
       canManage: viewer.canSettings,
       canBookRooms: mayBookRooms(viewer, settings.everyoneCanBookRooms),
       canDispatch: held(viewer.principal, 'core.calendar.fleet.dispatch') || viewer.canSettings,
+      canRequestFleet: held(viewer.principal, 'core.calendar.fleet.request'),
+      canApproveFleet: held(viewer.principal, 'core.calendar.fleet.approve'),
+      fleetRequestsEnabled: fleet.available && fleet.enabled,
+      fleetRequestsAvailable: fleet.available,
       canCreate: viewer.canCreate,
       people,
     };

@@ -1,4 +1,13 @@
 import type {
+  ApproveCalendarFleetRequest,
+  ApproveCalendarFleetRequestsBatch,
+  CalendarFleetRequest,
+  CalendarFleetRequestSettings,
+  CalendarFleetRequestsResponse,
+  CalendarFleetRequestView,
+  DecideCalendarFleetRequest,
+  SaveCalendarFleetRequest,
+  UpdateCalendarFleetRequestSettings,
   CalendarAttendeeGroup,
   CalendarDispatch,
   CalendarDispatchesResponse,
@@ -117,6 +126,18 @@ export interface CalendarApi {
   createDispatches(body: SaveCalendarDispatchBatchRequest): Promise<CalendarDispatchesResponse>;
   updateDispatch(dispatchId: string, body: SaveCalendarDispatchRequest): Promise<CalendarDispatch>;
   cancelDispatch(dispatchId: string): Promise<void>;
+  /** Đăng ký xe: `mine` (của tôi), `queue` (chờ duyệt, kèm đăng ký trùng giờ; người duyệt), `all` (lịch sử; người duyệt). */
+  fleetRequests(view: CalendarFleetRequestView, filter?: { readonly status?: readonly string[]; readonly from?: string; readonly to?: string }): Promise<CalendarFleetRequestsResponse>;
+  fleetRequest(requestId: string): Promise<CalendarFleetRequest>;
+  createFleetRequest(body: SaveCalendarFleetRequest): Promise<CalendarFleetRequest>;
+  updateFleetRequest(requestId: string, body: SaveCalendarFleetRequest): Promise<CalendarFleetRequest>;
+  cancelFleetRequest(requestId: string): Promise<CalendarFleetRequest>;
+  approveFleetRequest(requestId: string, body: ApproveCalendarFleetRequest): Promise<CalendarFleetRequest>;
+  approveFleetRequests(body: ApproveCalendarFleetRequestsBatch): Promise<CalendarFleetRequestsResponse>;
+  rejectFleetRequest(requestId: string, body: DecideCalendarFleetRequest): Promise<CalendarFleetRequest>;
+  returnFleetRequest(requestId: string, body: DecideCalendarFleetRequest): Promise<CalendarFleetRequest>;
+  fleetRequestSettings(): Promise<CalendarFleetRequestSettings>;
+  updateFleetRequestSettings(body: UpdateCalendarFleetRequestSettings): Promise<CalendarFleetRequestSettings>;
   attendeeGroups(): Promise<CalendarAttendeeGroup[]>;
   saveAttendeeGroup(body: SaveCalendarAttendeeGroupRequest): Promise<CalendarAttendeeGroup>;
   deleteAttendeeGroup(groupId: string): Promise<void>;
@@ -175,6 +196,23 @@ export const calendarApi: CalendarApi = {
   createDispatch: (body) => request<CalendarDispatch>(`${CALENDAR_API_ROOT}/fleet/dispatches`, json('POST', body)),
   updateDispatch: (dispatchId, body) => request<CalendarDispatch>(`${CALENDAR_API_ROOT}/fleet/dispatches/${id(dispatchId)}`, json('PUT', body)),
   cancelDispatch: (dispatchId) => request<void>(`${CALENDAR_API_ROOT}/fleet/dispatches/${id(dispatchId)}`, { method: 'DELETE' }),
+  fleetRequests: (view, filter) => {
+    const params = new URLSearchParams({ view });
+    if (filter?.status?.length) params.set('status', filter.status.join(','));
+    if (filter?.from) params.set('from', filter.from);
+    if (filter?.to) params.set('to', filter.to);
+    return request<CalendarFleetRequestsResponse>(`${CALENDAR_API_ROOT}/fleet/requests?${params.toString()}`);
+  },
+  fleetRequest: (requestId) => request<CalendarFleetRequest>(`${CALENDAR_API_ROOT}/fleet/requests/${id(requestId)}`),
+  createFleetRequest: (body) => request<CalendarFleetRequest>(`${CALENDAR_API_ROOT}/fleet/requests`, json('POST', body)),
+  updateFleetRequest: (requestId, body) => request<CalendarFleetRequest>(`${CALENDAR_API_ROOT}/fleet/requests/${id(requestId)}`, json('PUT', body)),
+  cancelFleetRequest: (requestId) => request<CalendarFleetRequest>(`${CALENDAR_API_ROOT}/fleet/requests/${id(requestId)}/cancel`, { method: 'POST' }),
+  approveFleetRequest: (requestId, body) => request<CalendarFleetRequest>(`${CALENDAR_API_ROOT}/fleet/requests/${id(requestId)}/approve`, json('POST', body)),
+  approveFleetRequests: (body) => request<CalendarFleetRequestsResponse>(`${CALENDAR_API_ROOT}/fleet/requests/approve-batch`, json('POST', body)),
+  rejectFleetRequest: (requestId, body) => request<CalendarFleetRequest>(`${CALENDAR_API_ROOT}/fleet/requests/${id(requestId)}/reject`, json('POST', body)),
+  returnFleetRequest: (requestId, body) => request<CalendarFleetRequest>(`${CALENDAR_API_ROOT}/fleet/requests/${id(requestId)}/return`, json('POST', body)),
+  fleetRequestSettings: () => request<CalendarFleetRequestSettings>(`${CALENDAR_API_ROOT}/fleet/request-settings`),
+  updateFleetRequestSettings: (body) => request<CalendarFleetRequestSettings>(`${CALENDAR_API_ROOT}/fleet/request-settings`, json('PUT', body)),
   attendeeGroups: async () => listOf<CalendarAttendeeGroup>(await request<unknown>(`${CALENDAR_API_ROOT}/attendee-groups`), 'groups'),
   saveAttendeeGroup: (body) =>
     body.id

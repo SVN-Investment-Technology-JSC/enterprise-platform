@@ -2,7 +2,7 @@
 
 import type { CalendarDispatch, CalendarDriver, CalendarVehicle } from '@enterprise-platform/contracts-calendar';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
-import { Car, ChevronDown, ChevronLeft, ChevronRight, Plus, UserRound } from 'lucide-react';
+import { Car, ChevronDown, ClipboardList, ChevronLeft, ChevronRight, Plus, UserRound } from 'lucide-react';
 import { useMemo } from 'react';
 import { weekDays } from './calendar-layout';
 import type { FleetViewMode } from './calendar-prefs';
@@ -107,6 +107,8 @@ export function FleetView({
   mode,
   narrow = false,
   canDispatch,
+  canRequest = false,
+  requestsLabel = null,
   loading,
   onModeChange,
   onVehicleIdsChange,
@@ -117,6 +119,8 @@ export function FleetView({
   onCreateInCell,
   onOpenDispatch,
   onOpenDay,
+  onRequest = () => undefined,
+  onOpenRequests = () => undefined,
 }: {
   readonly vehicles: readonly CalendarVehicle[];
   readonly drivers?: readonly CalendarDriver[];
@@ -131,6 +135,10 @@ export function FleetView({
   readonly mode: FleetViewMode;
   readonly narrow?: boolean;
   readonly canDispatch: boolean;
+  /** Đăng ký xe được và luồng đang bật: hiện nút "Đăng ký xe". */
+  readonly canRequest?: boolean;
+  /** Nhãn nút mở danh sách đăng ký ("Chờ duyệt (3)" cho người duyệt, "Đăng ký của tôi" cho người đăng ký); null là không hiện. */
+  readonly requestsLabel?: string | null;
   readonly loading: boolean;
   readonly onModeChange: (next: FleetViewMode) => void;
   readonly onVehicleIdsChange: (next: string[]) => void;
@@ -142,6 +150,8 @@ export function FleetView({
   readonly onOpenDispatch: (dispatch: CalendarDispatch) => void;
   /** Mở danh sách chuyến của một ngày (bấm số ngày, ô ngày trống hoặc "+ N chuyến khác"). */
   readonly onOpenDay: (day: Date) => void;
+  readonly onRequest?: () => void;
+  readonly onOpenRequests?: () => void;
 }) {
   const days = useMemo(() => weekDays(anchor), [anchor]);
   const visible = useMemo(() => visibleVehicles(vehicles, vehicleIds), [vehicles, vehicleIds]);
@@ -190,6 +200,16 @@ export function FleetView({
           {myDriverId ? (
             <button type="button" className={`${ui.btnGhost} ${mine ? ui.btnToggleOn : ''}`} aria-pressed={mine} onClick={() => onDriverIdsChange(mine ? [] : [myDriverId])}>
               Chuyến của tôi
+            </button>
+          ) : null}
+          {requestsLabel ? (
+            <button type="button" className={ui.btnGhost} onClick={onOpenRequests}>
+              <ClipboardList size={15} aria-hidden /> {requestsLabel}
+            </button>
+          ) : null}
+          {canRequest ? (
+            <button type="button" className={canDispatch ? ui.btnGhost : ui.btnPrimary} onClick={onRequest}>
+              <Plus size={16} aria-hidden /> Đăng ký xe
             </button>
           ) : null}
           {canDispatch ? (

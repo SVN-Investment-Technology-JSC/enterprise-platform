@@ -1,4 +1,9 @@
 import type {
+  ApproveCalendarFleetRequest,
+  ApproveCalendarFleetRequestsBatch,
+  DecideCalendarFleetRequest,
+  SaveCalendarFleetRequest,
+  UpdateCalendarFleetRequestSettings,
   RespondCalendarEventRequest,
   SaveCalendarDispatchBatchRequest,
   SaveCalendarDispatchRequest,
@@ -14,6 +19,7 @@ import type {
 import { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
+import { CalendarFleetRequestService } from './calendar-fleet-requests.service.js';
 import { CalendarFleetService } from './calendar-fleet.service.js';
 import { CalendarService } from './calendar.service.js';
 
@@ -28,6 +34,7 @@ export class CalendarController {
     private readonly access: TenantCoreAccess,
     @Inject(CalendarService) private readonly calendar: CalendarService,
     @Inject(CalendarFleetService) private readonly fleet: CalendarFleetService,
+    @Inject(CalendarFleetRequestService) private readonly fleetRequests: CalendarFleetRequestService,
   ) {}
 
   @Get('scope')
@@ -169,6 +176,73 @@ export class CalendarController {
   @HttpCode(204)
   async deleteDriver(@Req() request: Request, @Param('id') id: string) {
     await this.fleet.deleteDriver(await this.writer(request), id);
+  }
+
+  /* ---- Đăng ký xe và duyệt (Điều xe). Khai báo `fleet/requests/...` trước `fleet/dispatches/:id`; đường dẫn cố định trước `:id`. ---- */
+
+  @Get('fleet/request-settings')
+  async fleetRequestSettings(@Req() request: Request) {
+    return this.fleetRequests.settings(await this.access.authorizedPrincipal(request));
+  }
+
+  @Put('fleet/request-settings')
+  async updateFleetRequestSettings(@Req() request: Request, @Body() body: UpdateCalendarFleetRequestSettings) {
+    return this.fleetRequests.updateSettings(await this.writer(request), body);
+  }
+
+  @Get('fleet/requests')
+  async fleetRequestList(
+    @Req() request: Request,
+    @Query('view') view?: string,
+    @Query('status') status?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.fleetRequests.list(await this.access.authorizedPrincipal(request), { view, status, from, to });
+  }
+
+  @Post('fleet/requests')
+  async createFleetRequest(@Req() request: Request, @Body() body: SaveCalendarFleetRequest) {
+    return this.fleetRequests.create(await this.writer(request), body);
+  }
+
+  @Post('fleet/requests/approve-batch')
+  async approveFleetRequests(@Req() request: Request, @Body() body: ApproveCalendarFleetRequestsBatch) {
+    return this.fleetRequests.approveBatch(await this.writer(request), body);
+  }
+
+  @Get('fleet/requests/:id')
+  async fleetRequest(@Req() request: Request, @Param('id') id: string) {
+    return this.fleetRequests.get(await this.access.authorizedPrincipal(request), id);
+  }
+
+  @Put('fleet/requests/:id')
+  async updateFleetRequest(@Req() request: Request, @Param('id') id: string, @Body() body: SaveCalendarFleetRequest) {
+    return this.fleetRequests.update(await this.writer(request), id, body);
+  }
+
+  @Post('fleet/requests/:id/cancel')
+  @HttpCode(200)
+  async cancelFleetRequest(@Req() request: Request, @Param('id') id: string) {
+    return this.fleetRequests.cancel(await this.writer(request), id);
+  }
+
+  @Post('fleet/requests/:id/approve')
+  @HttpCode(200)
+  async approveFleetRequest(@Req() request: Request, @Param('id') id: string, @Body() body: ApproveCalendarFleetRequest) {
+    return this.fleetRequests.approve(await this.writer(request), id, body);
+  }
+
+  @Post('fleet/requests/:id/reject')
+  @HttpCode(200)
+  async rejectFleetRequest(@Req() request: Request, @Param('id') id: string, @Body() body: DecideCalendarFleetRequest) {
+    return this.fleetRequests.reject(await this.writer(request), id, body);
+  }
+
+  @Post('fleet/requests/:id/return')
+  @HttpCode(200)
+  async returnFleetRequest(@Req() request: Request, @Param('id') id: string, @Body() body: DecideCalendarFleetRequest) {
+    return this.fleetRequests.returnBack(await this.writer(request), id, body);
   }
 
   @Get('fleet/dispatches')

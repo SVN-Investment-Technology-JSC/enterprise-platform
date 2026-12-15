@@ -34,8 +34,25 @@ const MAX_PROJECTS = 20;
 const MAX_DISPATCH_DAYS = 31;
 const MAX_QUERY_DAYS = 93;
 
-function held(principal: TenantUserPrincipal, action: string): boolean {
+export function held(principal: TenantUserPrincipal, action: string): boolean {
   return isTenantAdmin(principal.roles) || principal.permissions.includes('tenant.manage') || tenantActionHeld(principal.permissions, action);
+}
+
+/** Dự án gửi lên: mỗi dự án có id hợp lệ; mã và tên là bản chụp để hiển thị. Trùng id chỉ giữ một. */
+export function parseDispatchProjects(value: unknown): CalendarDispatchProject[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) fail('Danh sách dự án không hợp lệ.');
+  if ((value as unknown[]).length > MAX_PROJECTS) fail(`Chọn tối đa ${MAX_PROJECTS} dự án cho một lịch điều xe.`);
+  const seen = new Map<string, CalendarDispatchProject>();
+  for (const raw of value as unknown[]) {
+    const entry = (raw ?? {}) as Record<string, unknown>;
+    const id = uuid(entry['id'], 'Dự án');
+    if (seen.has(id)) continue;
+    const code = text(entry['code'], 'Mã dự án', { max: 50 }) ?? '';
+    const name = text(entry['name'], 'Tên dự án', { max: 255 }) ?? '';
+    seen.set(id, { id, code, name: name || code });
+  }
+  return [...seen.values()];
 }
 
 /** Người giữ một trong các quyền này (và quản trị tenant) được báo khi có lịch điều xe mới. */
@@ -235,6 +252,19 @@ export class CalendarFleetService {
     for (const payload of payloads) await writeFleetTripEvent(db, principal.tenantId, payload);
   }
 
+  /**
+   * Tạo chuyến khi DUYỆT một đăng ký xe, trong giao dịch của người gọi: kiểm xe và tài xế (trùng giờ, đủ chỗ), ghi chuyến, báo người giữ quyền điều xe
+   * và báo TÀI XẾ. Người đăng ký (là `requesterUserId` của chuyến) không nhận thông báo "được điều xe" vì đã nhận thông báo "đăng ký đã được duyệt".
+   */
+  async dispatchApproved(db: store.FleetDb, principal: TenantUserPrincipal, input: store.DispatchInput): Promise<CalendarDispatch> {
+    await this.check(db, input, null);
+    const id = await store.insertDispatch(db, input, principal.userId);
+    const created = (await store.getDispatch(db, id)) as CalendarDispatch;
+    await this.announce(db, principal, [created]);
+    await this.tell(db, principal, [created], noticesForCreate(await this.snapshot(db, created)).filter((notice) => notice.audience === 'driver'));
+    return created;
+  }
+
   /** Điều xe cho nhiều khoảng thời gian (mỗi khoảng một lịch). Tất cả hoặc không: khoảng nào trùng giờ thì cả lượt bị từ chối. */
   async createDispatches(principal: TenantUserPrincipal, request: SaveCalendarDispatchBatchRequest): Promise<CalendarDispatchesResponse> {
     this.dispatcher(principal);
@@ -304,21 +334,8 @@ export class CalendarFleetService {
     });
   }
 
-  /** Dự án gửi lên: mỗi dự án có id hợp lệ; mã và tên là bản chụp để hiển thị. Trùng id chỉ giữ một. */
   private parseProjects(value: unknown): CalendarDispatchProject[] {
-    if (value === undefined || value === null) return [];
-    if (!Array.isArray(value)) fail('Danh sách dự án không hợp lệ.');
-    if ((value as unknown[]).length > MAX_PROJECTS) fail(`Chọn tối đa ${MAX_PROJECTS} dự án cho một lịch điều xe.`);
-    const seen = new Map<string, CalendarDispatchProject>();
-    for (const raw of value as unknown[]) {
-      const entry = (raw ?? {}) as Record<string, unknown>;
-      const id = uuid(entry['id'], 'Dự án');
-      if (seen.has(id)) continue;
-      const code = text(entry['code'], 'Mã dự án', { max: 50 }) ?? '';
-      const name = text(entry['name'], 'Tên dự án', { max: 255 }) ?? '';
-      seen.set(id, { id, code, name: name || code });
-    }
-    return [...seen.values()];
+    return parseDispatchProjects(value);
   }
 
   private parseDispatch(request: SaveCalendarDispatchRequest): store.DispatchInput {

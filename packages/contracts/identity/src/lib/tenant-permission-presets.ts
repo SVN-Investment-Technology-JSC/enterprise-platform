@@ -493,10 +493,22 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
     actionKeys: ['core.calendar.read', 'core.calendar.create', 'core.calendar.room.book', 'core.calendar.view_team'],
   },
   {
-    id: 'core-calendar-fleet',
-    label: 'Lịch: điều phối xe',
+    id: 'core-calendar-fleet-request',
+    label: 'Điều xe: nhân viên đăng ký xe',
     moduleName: 'Hệ thống',
-    actionKeys: ['core.calendar.read', 'core.calendar.create', 'core.calendar.fleet.dispatch'],
+    actionKeys: ['core.calendar.read', 'core.calendar.fleet.request'],
+  },
+  {
+    id: 'core-calendar-fleet-approve',
+    label: 'Điều xe: duyệt đăng ký xe (trưởng phòng Hành chính)',
+    moduleName: 'Hệ thống',
+    actionKeys: ['core.calendar.read', 'core.calendar.fleet.request', 'core.calendar.fleet.approve'],
+  },
+  {
+    id: 'core-calendar-fleet',
+    label: 'Điều xe: điều phối đầy đủ (điều xe trực tiếp, sửa lịch điều xe, duyệt đăng ký)',
+    moduleName: 'Hệ thống',
+    actionKeys: ['core.calendar.read', 'core.calendar.create', 'core.calendar.fleet.dispatch', 'core.calendar.fleet.approve', 'core.calendar.fleet.request'],
   },
   // Báo cáo (ứng dụng lõi): gói chọn nhanh, không gồm nguồn dữ liệu (cấp riêng theo từng phân hệ gốc ở nhóm "Nguồn dữ liệu").
   {

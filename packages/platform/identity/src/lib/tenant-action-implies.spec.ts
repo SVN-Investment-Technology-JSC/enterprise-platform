@@ -151,14 +151,16 @@ describe('quyền Lịch biểu', () => {
     'core.calendar.settings',
     'core.calendar.fleet.dispatch',
     'core.calendar.fleet.manage',
+    'core.calendar.fleet.request',
+    'core.calendar.fleet.approve',
   ];
   const entries = TENANT_PERMISSION_ACTIONS.filter((a) => a.key.startsWith('core.calendar.'));
 
-  it('đủ 9 action, cùng nhóm "Hệ thống · Lịch biểu", nhãn tiếng Việt có dấu, không trùng khoá', () => {
+  it('đủ 11 action; nhóm "Hệ thống · Lịch biểu" (4 action điều xe ở nhóm "· Điều xe"), nhãn tiếng Việt có dấu, không trùng khoá', () => {
     expect(entries.map((a) => a.key).sort()).toEqual([...CALENDAR].sort());
     expect(new Set(entries.map((a) => a.key)).size).toBe(entries.length);
     for (const entry of entries) {
-      expect(entry.group).toBe('Hệ thống · Lịch biểu');
+      expect(entry.group).toBe(entry.key.includes('.fleet.') ? 'Hệ thống · Lịch biểu · Điều xe' : 'Hệ thống · Lịch biểu');
       expect(entry.label).toMatch(/[ạảãàáâấầẩẫậăắằẳẵặẹẻẽèéêếềểễệịỉĩìíọỏõòóôốồổỗộơớờởỡợụủũùúưứừửữựỳỷỹýđ]/i);
       expect(entry.label).not.toMatch(/[\u{1F300}-\u{1FAFF}]/u);
     }
@@ -189,6 +191,23 @@ describe('quyền Lịch biểu', () => {
     expect(tenantActionHeld(['core.calendar.fleet.dispatch'], 'core.calendar.fleet.manage')).toBe(false);
     // Quyền cấu hình Lịch biểu đã gồm điều xe và khai báo xe: khớp code trước đây (settings ngầm điều được xe), nay minh bạch trên màn Phân quyền.
     expect(tenantActionHeld(['core.calendar.settings'], 'core.calendar.fleet.dispatch')).toBe(true);
+    expect(tenantActionHeld(['core.calendar.settings'], 'core.calendar.fleet.manage')).toBe(true);
+  });
+
+  it('Điều xe: đăng ký ⊂ duyệt ⊂ điều xe trực tiếp ⊂ cấu hình; quyền hẹp không kéo theo quyền rộng', () => {
+    const chain = ['core.calendar.fleet.request', 'core.calendar.fleet.approve', 'core.calendar.fleet.dispatch', 'core.calendar.settings'];
+    for (const [index, wide] of chain.entries()) {
+      for (const narrow of chain.slice(0, index)) expect(tenantActionHeld([wide], narrow)).toBe(true);
+      for (const wider of chain.slice(index + 1)) expect(tenantActionHeld([wide], wider)).toBe(false);
+      expect(tenantActionHeld([wide], 'core.calendar.read')).toBe(true);
+    }
+    // Đăng ký, duyệt không tự có quyền tạo lịch cá nhân, quản lý xe hay điều xe trực tiếp.
+    for (const key of ['core.calendar.fleet.request', 'core.calendar.fleet.approve']) {
+      expect(tenantActionHeld([key], 'core.calendar.create')).toBe(false);
+      expect(tenantActionHeld([key], 'core.calendar.fleet.manage')).toBe(false);
+      expect(tenantActionHeld([key], 'core.calendar.settings')).toBe(false);
+    }
+    expect(tenantActionHeld(['core.calendar.fleet.manage'], 'core.calendar.fleet.request')).toBe(false);
     expect(tenantActionHeld(['core.calendar.settings'], 'core.calendar.fleet.manage')).toBe(true);
   });
 
