@@ -1,5 +1,5 @@
 import type { CalendarPendingItem } from '@enterprise-platform/contracts-calendar';
-import { dayDiff, parseYmd, WEEKDAY_TINY, weekdayIndex } from './date-utils';
+import { addDays, dayDiff, parseYmd, toYmd, WEEKDAY_TINY, weekdayIndex } from './date-utils';
 
 /** Logic thuần của cột "Chờ duyệt" (đơn nghỉ và công tác chưa duyệt cạnh lịch). */
 
@@ -57,4 +57,27 @@ export function safeInternalLink(link: string | null | undefined): string | null
  */
 export function pendingEligible(peopleCount: number, itemCount: number): boolean {
   return peopleCount > 1 || itemCount > 0;
+}
+
+/** Đơn chờ duyệt CÓ GIAO với ngày `ymd` (đơn nhiều ngày hiện ở mọi ngày nó phủ). */
+export function pendingOnDay(items: readonly CalendarPendingItem[], ymd: string): CalendarPendingItem[] {
+  return items.filter((item) => item.fromDate <= ymd && ymd <= item.toDate);
+}
+
+const MAX_SPAN_DAYS = 400;
+
+/** Số đơn chờ duyệt của từng ngày (yyyy-mm-dd), để đánh dấu ô ngày trên lưới tháng. */
+export function pendingCountByDay(items: readonly CalendarPendingItem[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const from = parseYmd(item.fromDate);
+    const to = parseYmd(item.toDate);
+    if (!from || !to) continue;
+    const span = Math.min(dayDiff(from, to), MAX_SPAN_DAYS);
+    for (let offset = 0; offset <= span; offset += 1) {
+      const key = toYmd(addDays(from, offset));
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  return counts;
 }

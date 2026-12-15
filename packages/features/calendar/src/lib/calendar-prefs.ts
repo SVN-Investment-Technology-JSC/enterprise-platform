@@ -21,14 +21,14 @@ export interface CalendarPrefs {
   readonly vehicleIds: readonly string[];
   /** Cách xem tab Điều xe: lưới tháng (mặc định) hoặc lưới tuần theo xe. */
   readonly fleetView: FleetViewMode;
-  /** Hiện cột "Chờ duyệt" cạnh lịch (đơn nghỉ, công tác chưa duyệt). Mặc định bật; cột tự ẩn khi không có gì để hiện. */
+  /** Hiện cột "Chờ duyệt" tổng hợp cạnh lịch. Mặc định TẮT (đơn chờ duyệt xem trong hộp của từng ngày); cột tự ẩn khi không có gì để hiện. */
   readonly showPending: boolean;
 }
 
 export const PREFS_KEY = 'ep.calendar.prefs.v1';
-/** 2: có nguồn "Điều xe". */
-const PREFS_VERSION = 2;
-export const DEFAULT_PREFS: CalendarPrefs = { tab: 'calendar', view: 'month', userIds: [], sources: CALENDAR_SOURCES, typeIds: [], roomIds: [], vehicleIds: [], fleetView: 'month', showPending: true };
+/** 2: có nguồn "Điều xe". 3: cột "Chờ duyệt" mặc định tắt (lựa chọn lưu từ bản 2 trở về trước bị đặt lại về tắt). */
+const PREFS_VERSION = 3;
+export const DEFAULT_PREFS: CalendarPrefs = { tab: 'calendar', view: 'month', userIds: [], sources: CALENDAR_SOURCES, typeIds: [], roomIds: [], vehicleIds: [], fleetView: 'month', showPending: false };
 
 const VIEWS: readonly CalendarViewKind[] = ['month', 'week', 'day', 'agenda'];
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []);
@@ -38,7 +38,7 @@ export function parsePrefs(raw: unknown): CalendarPrefs {
   const data = raw as Record<string, unknown>;
   const stored = strings(data.sources).filter((entry): entry is CalendarSource => (CALENDAR_SOURCES as readonly string[]).includes(entry));
   // Lựa chọn lưu từ bản chưa có nguồn "Điều xe" (không có `v`): thêm vào để người dùng cũ vẫn thấy lịch điều xe.
-  const sources = stored.length > 0 && data.v !== PREFS_VERSION && !stored.includes('DISPATCH') ? [...stored, 'DISPATCH' as CalendarSource] : stored;
+  const sources = stored.length > 0 && (typeof data.v !== 'number' || data.v < 2) && !stored.includes('DISPATCH') ? [...stored, 'DISPATCH' as CalendarSource] : stored;
   return {
     tab: data.tab === 'rooms' ? 'rooms' : data.tab === 'fleet' ? 'fleet' : 'calendar',
     view: VIEWS.includes(data.view as CalendarViewKind) ? (data.view as CalendarViewKind) : DEFAULT_PREFS.view,
@@ -48,7 +48,8 @@ export function parsePrefs(raw: unknown): CalendarPrefs {
     roomIds: strings(data.roomIds),
     vehicleIds: strings(data.vehicleIds),
     fleetView: data.fleetView === 'week' ? 'week' : 'month',
-    showPending: data.showPending !== false,
+    // Chỉ nhận lựa chọn đã lưu từ bản 3 trở đi; bản trước mặc định bật nên bỏ qua.
+    showPending: typeof data.v === 'number' && data.v >= 3 && data.showPending === true,
   };
 }
 

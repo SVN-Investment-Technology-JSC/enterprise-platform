@@ -1,5 +1,5 @@
 import type { CalendarPendingItem } from '@enterprise-platform/contracts-calendar';
-import { approverLabel, groupPending, pendingEligible, pendingRangeLabel, safeInternalLink } from './pending-model';
+import { approverLabel, groupPending, pendingCountByDay, pendingOnDay, pendingEligible, pendingRangeLabel, safeInternalLink } from './pending-model';
 
 const item = (over: Partial<CalendarPendingItem>): CalendarPendingItem => ({
   key: 'LEAVE:1',
@@ -46,5 +46,15 @@ describe('pending-model', () => {
     expect(pendingEligible(1, 0)).toBe(false);
     expect(pendingEligible(1, 2)).toBe(true);
     expect(pendingEligible(5, 0)).toBe(true);
+  });
+
+  it('đơn nhiều ngày hiện ở mọi ngày nó phủ (cả hai đầu), đếm theo ngày', () => {
+    const list = [item({ key: 'a', fromDate: '2026-12-10', toDate: '2026-12-12' }), item({ key: 'b', fromDate: '2026-12-12', toDate: '2026-12-12' })];
+    expect(pendingOnDay(list, '2026-12-09')).toEqual([]);
+    expect(pendingOnDay(list, '2026-12-10').map((i) => i.key)).toEqual(['a']);
+    expect(pendingOnDay(list, '2026-12-12').map((i) => i.key)).toEqual(['a', 'b']);
+    expect(pendingOnDay(list, '2026-12-13')).toEqual([]);
+    const counts = pendingCountByDay(list);
+    expect([...counts.entries()]).toEqual([['2026-12-10', 1], ['2026-12-11', 1], ['2026-12-12', 2]]);
   });
 });
