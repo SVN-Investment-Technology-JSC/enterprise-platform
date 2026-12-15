@@ -342,6 +342,7 @@ integration('Bán hàng: duyệt hợp đồng, đơn bán theo Quy trình duy�
     expect(call).toMatchObject({ sourceType: 'crm_order_approval' });
     expect(call.attributeValues).toMatchObject({
       'process:gia_tri_don': { type: 'money', value: 2_200_000 },
+      'process:gia_tri_don_chua_vat': { type: 'money', value: 2_000_000 },
       'process:nguon_don': { type: 'select', value: 'DIRECT' },
       'process:vuot_han_muc': { type: 'boolean', value: false },
     });

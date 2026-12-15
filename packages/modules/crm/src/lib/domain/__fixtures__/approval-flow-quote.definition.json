@@ -98,7 +98,7 @@
     {
       "id": "",
       "code": "tong_gia_tri",
-      "name": "Giá trị báo giá",
+      "name": "Giá trị báo giá (sau VAT)",
       "type": "money",
       "required": false
     },

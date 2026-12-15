@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { validateApprovalFlowSpec } from '@enterprise-platform/contracts-crm';
+import { approvalFlowField, validateApprovalFlowSpec } from '@enterprise-platform/contracts-crm';
 import { ApprovalFlowCompileError, compileApprovalFlow, orgAttributeCode } from './approval-flow-compile.js';
 import { SAMPLE_QUOTE_FLOW_SPEC } from './approval-flow-sample.js';
 
@@ -95,6 +95,30 @@ describe('compileApprovalFlow', () => {
     expect(byKey['Trưởng đơn vị kinh doanh duyệt']).toMatchObject({ subjectType: 'organization_unit', subjectId: 'unit-kd' });
     expect(byKey['Tổng giám đốc duyệt']).toMatchObject({ subjectType: 'position', subjectId: 'pos-tgd' });
     expect(byKey['Kế toán kiểm tra']).toMatchObject({ subjectType: 'user', subjectId: 'u-ketoan-1' });
+  });
+
+  it('giá trị chưa VAT và sau VAT là hai trường riêng, đều biên dịch thành thuộc tính tiền', () => {
+    const condition = (id: string, field: string) => ({ id, field, op: 'lt' as const, value: 1_000_000_000 });
+    const step = { type: 'step' as const, id: 's', name: 'Duyệt', approvers: [{ type: 'user' as const, id: 'u', label: 'U' }], mode: 'any' as const };
+    const spec = {
+      nodes: [
+        {
+          type: 'decision' as const,
+          id: 'd',
+          branches: [{ id: 'b', name: 'Nhỏ', groups: [{ id: 'g', conditions: [condition('c1', 'gia_tri_chua_vat'), condition('c2', 'tong_gia_tri')] }], steps: [step] }],
+          otherwise: [],
+        },
+      ],
+    };
+    expect(validateApprovalFlowSpec('QUOTE', spec)).toEqual([]);
+    expect(approvalFlowField('QUOTE', 'gia_tri_chua_vat')?.label).toBe('Giá trị báo giá (chưa VAT)');
+    expect(approvalFlowField('QUOTE', 'tong_gia_tri')?.label).toBe('Giá trị báo giá (sau VAT)');
+    expect(approvalFlowField('ORDER', 'gia_tri_don_chua_vat')?.type).toBe('money');
+    const { attributes } = compileApprovalFlow({ ...input, spec });
+    expect(attributes.map((attribute) => [attribute.code, attribute.type])).toEqual([
+      ['gia_tri_chua_vat', 'money'],
+      ['tong_gia_tri', 'money'],
+    ]);
   });
 
   it('quá nhiều nhánh sau khi tách nhóm HOẶC thì báo lỗi rõ', () => {

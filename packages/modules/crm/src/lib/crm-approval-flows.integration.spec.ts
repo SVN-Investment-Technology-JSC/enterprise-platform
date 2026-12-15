@@ -280,6 +280,7 @@ integration('Bán hàng: Quy trình duyệt trong Kinh doanh (PostgreSQL)', () =
     expect(call).toMatchObject({ sourceType: 'crm_quote', observerIds: [FOLLOWER], autoCompleteInitiatorStep: true });
     expect(call.attributeValues).toMatchObject({
       'process:tong_gia_tri': { type: 'money', value: 9_700_000 + 970_000 },
+      'process:gia_tri_chua_vat': { type: 'money', value: 9_700_000 },
       'process:nhom_khach_hang': { type: 'select', value: GROUP },
       'process:nguoi_phu_trach': { type: 'select', value: NV1 },
       'process:nguoi_tao': { type: 'select', value: NV1 },

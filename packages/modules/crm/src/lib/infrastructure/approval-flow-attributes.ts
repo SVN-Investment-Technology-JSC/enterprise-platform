@@ -82,6 +82,8 @@ export async function loadApprovalFlowAttributes(
         group_id: string | null;
         quote_type_id: string | null;
         total_amount: string;
+        net_amount: string;
+        shipping_amount: string;
         margin_percent: string | null;
         discount_percent: string;
         has_reasons: boolean;
@@ -90,7 +92,7 @@ export async function loadApprovalFlowAttributes(
         any_free: boolean | null;
         any_cost_unknown: boolean | null;
       }>(
-        `SELECT q.owner_user_id, q.created_by, c.group_id, v.quote_type_id, v.total_amount, v.margin_percent, v.discount_percent,
+        `SELECT q.owner_user_id, q.created_by, c.group_id, v.quote_type_id, v.total_amount, v.net_amount, v.shipping_amount, v.margin_percent, v.discount_percent,
                 (jsonb_array_length(COALESCE(v.approval_reasons, '[]'::jsonb)) > 0) AS has_reasons,
                 (SELECT max(l.discount_percent) FROM crm_schema.quote_lines l WHERE l.version_id = v.id) AS max_line_discount,
                 (SELECT bool_or(l.overridden) FROM crm_schema.quote_lines l WHERE l.version_id = v.id) AS any_overridden,
@@ -108,6 +110,8 @@ export async function loadApprovalFlowAttributes(
     ownerUserId = row.owner_user_id;
     creatorUserId = row.created_by ?? row.owner_user_id;
     put(values, 'tong_gia_tri', money(Number(row.total_amount)));
+    // Chưa VAT = tiền hàng sau chiết khấu + phí vận chuyển thu của khách: đúng phần doanh thu mà biên lợi nhuận tính trên.
+    put(values, 'gia_tri_chua_vat', money(Number(row.net_amount) + Number(row.shipping_amount)));
     const margin = toNumber(row.margin_percent);
     put(values, 'bien_loi_nhuan', margin === null ? undefined : number(margin));
     put(values, 'chiet_khau_binh_quan', number(Number(row.discount_percent)));
@@ -156,10 +160,12 @@ export async function loadApprovalFlowAttributes(
         group_id: string | null;
         source: string;
         total_amount: string;
+        net_amount: string;
+        shipping_amount: string;
         credit_limit: string | null;
         balance: string;
       }>(
-        `SELECT o.owner_user_id, o.created_by, c.group_id, o.source, o.total_amount, c.credit_limit,
+        `SELECT o.owner_user_id, o.created_by, c.group_id, o.source, o.total_amount, o.net_amount, o.shipping_amount, c.credit_limit,
                 (SELECT COALESCE(sum(e.amount), 0) FROM crm_schema.receivable_entries e WHERE e.customer_id = c.id)::text AS balance
            FROM crm_schema.sales_orders o JOIN crm_schema.customers c ON c.id = o.customer_id
           WHERE o.id = $1`,
@@ -172,6 +178,7 @@ export async function loadApprovalFlowAttributes(
     const total = Number(row.total_amount);
     const balance = Number(row.balance);
     put(values, 'gia_tri_don', money(total));
+    put(values, 'gia_tri_don_chua_vat', money(Number(row.net_amount) + Number(row.shipping_amount)));
     put(values, 'nguon_don', choiceOrNone(row.source));
     put(values, 'nhom_khach_hang', choiceOrNone(row.group_id));
     put(values, 'cong_no_hien_tai', money(balance));

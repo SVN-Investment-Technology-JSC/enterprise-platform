@@ -104,11 +104,11 @@ describe('sửa sơ đồ', () => {
 
 describe('mô tả bằng chữ', () => {
   it('điều kiện số, tiền, danh sách, có/không, khoảng', () => {
-    expect(describeCondition('QUOTE', { id: 'c', field: 'tong_gia_tri', op: 'gte', value: 1_500_000_000 })).toBe('Giá trị báo giá ≥ 1.500.000.000 đ');
+    expect(describeCondition('QUOTE', { id: 'c', field: 'tong_gia_tri', op: 'gte', value: 1_500_000_000 })).toBe('Giá trị báo giá (sau VAT) ≥ 1.500.000.000 đ');
     expect(describeCondition('QUOTE', { id: 'c', field: 'bien_loi_nhuan', op: 'lt', value: 12.5 })).toBe('Biên lợi nhuận < 12,5%');
     expect(describeCondition('QUOTE', { id: 'c', field: 'nhom_khach_hang', op: 'in', value: ['g1', 'g2'], valueLabels: { g1: 'VIP', g2: 'Lẻ' } })).toBe('Nhóm khách hàng thuộc VIP, Lẻ');
     expect(describeCondition('QUOTE', { id: 'c', field: 'co_dong_tu_do', op: 'is', value: true })).toBe('Có dòng hàng tự do: Có');
-    expect(describeCondition('QUOTE', { id: 'c', field: 'tong_gia_tri', op: 'between', value: 1_000_000, valueTo: 5_000_000 })).toBe('Giá trị báo giá từ 1.000.000 đ đến dưới 5.000.000 đ');
+    expect(describeCondition('QUOTE', { id: 'c', field: 'tong_gia_tri', op: 'between', value: 1_000_000, valueTo: 5_000_000 })).toBe('Giá trị báo giá (sau VAT) từ 1.000.000 đ đến dưới 5.000.000 đ');
     expect(describeCondition('QUOTE', { id: 'c', field: 'khong_co', op: 'eq', value: 1 })).toBe('Trường không còn dùng được');
     // Nhóm nối "và" trong nhóm, "hoặc" giữa các nhóm.
     const branch = {
@@ -120,7 +120,7 @@ describe('mô tả bằng chữ', () => {
       ],
       steps: [],
     };
-    expect(describeBranch('QUOTE', branch)).toBe('(Có dòng hàng tự do: Có và Giá trị báo giá ≤ 1.000.000.000 đ) hoặc (Người tạo thuộc đơn vị/chức danh thuộc Công ty › Phòng thí nghiệm)');
+    expect(describeBranch('QUOTE', branch)).toBe('(Có dòng hàng tự do: Có và Giá trị báo giá (sau VAT) ≤ 1.000.000.000 đ) hoặc (Người tạo thuộc đơn vị/chức danh thuộc Công ty › Phòng thí nghiệm)');
     expect(describeBranch('QUOTE', { ...branch, groups: [branch.groups[0]] })).toContain(' và ');
     expect(describeBranch('QUOTE', { ...branch, groups: [] })).toBe('Chưa có điều kiện');
     expect(describeCondition('QUOTE', { id: 'x', field: 'nhom_khach_hang', op: 'not_in', value: ['a'], valueLabels: { a: 'Lẻ' } })).toBe('Nhóm khách hàng không thuộc Lẻ');

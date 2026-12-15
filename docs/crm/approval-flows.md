@@ -18,12 +18,16 @@ Bắt đầu → các nút (bước duyệt, khối điều kiện) → Đã duy
 ("Đồng thời thỏa mãn các điều kiện sau": nhiều dòng nối VÀ), nhiều nhóm nối HOẶC. Thỏa thì đi theo các bước của điều kiện, không thì xét điều
 kiện kế, cuối cùng là "Còn lại". Hai khối điều kiện không đứng liền nhau.
 
-Trường theo đối tượng (xem `APPROVAL_FLOW_FIELDS` trong `packages/contracts/crm/src/lib/approval-flow.ts`): giá trị, biên lợi nhuận, chiết khấu, loại, nhóm
+Trường theo đối tượng (xem `APPROVAL_FLOW_FIELDS` trong `packages/contracts/crm/src/lib/approval-flow.ts`): giá trị (báo giá, đơn bán có cả **chưa VAT** và **sau VAT**), biên lợi nhuận, chiết khấu, loại, nhóm
 khách, người tạo / người phụ trách (và "thuộc đơn vị, chức danh" chọn bằng cây có tìm kiếm), có dòng tự do, ghi đè giá, vượt ngưỡng... Toán tử theo kiểu
 trường: số, tiền (=, ≠, >, ≥, <, ≤, trong khoảng); danh sách (là, không là, thuộc, không thuộc); đơn vị/chức danh (thuộc, không thuộc).
 
 Người duyệt: người cụ thể, chức danh, trưởng đơn vị, quản lý trực tiếp của người lập (kèm người thay thế); nhiều người thì "một trong số họ" hoặc "tất cả".
 Muốn duyệt lần lượt thì thêm nhiều bước.
+
+**Giá trị chưa VAT** (`gia_tri_chua_vat` của báo giá, `gia_tri_don_chua_vat` của đơn bán) = tiền hàng sau chiết khấu + phí vận chuyển thu của khách (`net_amount + shipping_amount`),
+đúng phần doanh thu mà **biên lợi nhuận** tính trên. **Giá trị sau VAT** (`tong_gia_tri`, `gia_tri_don`) là tổng cộng đã gồm thuế. Hợp đồng chỉ có một giá trị (`gia_tri_hop_dong`), chưa có cột chưa VAT.
+Biên lợi nhuận tính theo phần trăm (nhập 40 là 40%); báo giá thiếu giá vốn thì không có biên và rơi vào nhánh "Còn lại".
 
 ## Ngưỡng
 Ngưỡng duyệt báo giá (hạn mức chiết khấu theo vai, biên tối thiểu, so lệch phương án kinh doanh) là **một phần của quy trình Báo giá**: thẻ **Ngưỡng** trong trình

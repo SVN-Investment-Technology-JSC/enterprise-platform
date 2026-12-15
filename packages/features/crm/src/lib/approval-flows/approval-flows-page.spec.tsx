@@ -379,7 +379,7 @@ describe('Trình thiết kế sơ đồ', () => {
     const { diagram } = await renderDesigner();
     expect(within(diagram).getByText('Bắt đầu')).toBeTruthy();
     expect(within(diagram).getByText('Đơn lớn')).toBeTruthy();
-    expect(within(diagram).getByText('Giá trị báo giá ≥ 1.000.000.000 đ')).toBeTruthy();
+    expect(within(diagram).getByText('Giá trị báo giá (sau VAT) ≥ 1.000.000.000 đ')).toBeTruthy();
     expect(within(diagram).getByText('Thỏa mãn')).toBeTruthy();
     expect(within(diagram).getByText('Không thỏa mãn ↓')).toBeTruthy();
     expect(within(diagram).getByText('Còn lại')).toBeTruthy();
@@ -445,7 +445,7 @@ describe('Trình thiết kế sơ đồ', () => {
     const { diagram } = await renderDesigner();
     fireEvent.click(within(diagram).getByRole('button', { name: 'Điều kiện Đơn lớn' }));
     const dialog = screen.getByRole('dialog', { name: 'Sửa điều kiện' });
-    fireEvent.change(within(dialog).getByLabelText('Giá trị báo giá'), { target: { value: '2000000000' } });
+    fireEvent.change(within(dialog).getByLabelText('Giá trị báo giá (sau VAT)'), { target: { value: '2000000000' } });
     // "+" trong nhóm thêm một dòng (VÀ), "+" ngoài thêm một nhóm (HOẶC).
     fireEvent.click(within(dialog).getByRole('button', { name: 'Thêm dòng điều kiện vào nhóm 1' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Thêm nhóm điều kiện' }));
@@ -502,7 +502,7 @@ describe('Trình thiết kế sơ đồ', () => {
     const dialog = screen.getByRole('dialog', { name: 'Sửa điều kiện' });
     const fields = within(within(dialog).getByLabelText('Trường')).getAllByRole('option').map((option) => option.textContent);
     expect(fields).toEqual(expect.arrayContaining(['Giá trị hợp đồng', 'Loại hợp đồng', 'Số đợt thanh toán', 'Người tạo thuộc đơn vị/chức danh']));
-    expect(fields).not.toContain('Giá trị báo giá');
+    expect(fields).not.toContain('Giá trị báo giá (sau VAT)');
   });
 
   it('"Người tạo thuộc": chọn đơn vị, chức danh bằng cây có tìm kiếm, hiện chip và bỏ được; nhiều tầng giá trị trong cùng nhóm', async () => {

@@ -116,7 +116,8 @@ const GROUP_FIELD: ApprovalFlowFieldDef = { code: 'nhom_khach_hang', label: 'Nh�
 
 export const APPROVAL_FLOW_FIELDS: Readonly<Record<ApprovalFlowKind, readonly ApprovalFlowFieldDef[]>> = {
   QUOTE: [
-    { code: 'tong_gia_tri', label: 'Giá trị báo giá', type: 'money', unit: 'đ', hint: 'Tổng cộng đã gồm thuế.' },
+    { code: 'gia_tri_chua_vat', label: 'Giá trị báo giá (chưa VAT)', type: 'money', unit: 'đ', hint: 'Tiền hàng sau chiết khấu cộng phí vận chuyển, chưa thuế (cùng cách tính với biên lợi nhuận).' },
+    { code: 'tong_gia_tri', label: 'Giá trị báo giá (sau VAT)', type: 'money', unit: 'đ', hint: 'Tổng cộng đã gồm thuế.' },
     { code: 'bien_loi_nhuan', label: 'Biên lợi nhuận', type: 'number', unit: '%', hint: 'Để trống khi không tính được; rơi vào nhánh "Còn lại".' },
     { code: 'chiet_khau_binh_quan', label: 'Chiết khấu bình quân', type: 'number', unit: '%' },
     { code: 'chiet_khau_dong_cao_nhat', label: 'Chiết khấu dòng cao nhất', type: 'number', unit: '%' },
@@ -138,7 +139,8 @@ export const APPROVAL_FLOW_FIELDS: Readonly<Record<ApprovalFlowKind, readonly Ap
     { code: 'co_bao_gia_nguon', label: 'Lập từ báo giá', type: 'boolean' },
   ],
   ORDER: [
-    { code: 'gia_tri_don', label: 'Giá trị đơn bán', type: 'money', unit: 'đ', hint: 'Tổng cộng đã gồm thuế.' },
+    { code: 'gia_tri_don_chua_vat', label: 'Giá trị đơn bán (chưa VAT)', type: 'money', unit: 'đ', hint: 'Tiền hàng sau chiết khấu cộng phí vận chuyển, chưa thuế.' },
+    { code: 'gia_tri_don', label: 'Giá trị đơn bán (sau VAT)', type: 'money', unit: 'đ', hint: 'Tổng cộng đã gồm thuế.' },
     { code: 'nguon_don', label: 'Nguồn đơn', type: 'select', options: 'orderSource' },
     GROUP_FIELD,
     ...PEOPLE_FIELDS,
