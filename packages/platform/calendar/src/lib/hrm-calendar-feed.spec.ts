@@ -139,14 +139,15 @@ describe('đơn chờ duyệt', () => {
       { requestId: 'l2', userId: 'b', fromDate: '2026-12-12', toDate: '2026-12-12', halfDay: true, leaveTypeName: null, approverNames: [] },
       { requestId: 'l1', userId: 'a', fromDate: '2026-12-10', toDate: '2026-12-11', halfDay: false, leaveTypeName: 'Phép năm', approverNames: ['Quản Lý'] },
     ],
-    trips: [{ requestId: 't1', userId: 'a', fromDate: '2026-12-10', toDate: '2026-12-14', halfDay: false, approverNames: [] }],
+    trips: [{ requestId: 't1', userId: 'a', fromDate: '2026-12-10', toDate: '2026-12-14', halfDay: false, destination: 'Bình Phước', projectName: 'Dự án X', approverNames: [] }],
   };
 
-  it('xếp theo ngày bắt đầu, đủ người/loại/ngày/người chờ duyệt, không có nơi đến hay dự án', () => {
+  it('xếp theo ngày bắt đầu, đủ người/loại/ngày/người chờ duyệt, nơi đến chỉ của công tác, không có dự án riêng', () => {
     const items = pendingToItems(pending, context());
     expect(items.map((i) => i.key)).toEqual(['LEAVE:l1', 'TRIP:t1', 'LEAVE:l2']);
     expect(items[0]).toMatchObject({ kind: 'LEAVE', title: 'Phép năm', subjectName: 'An', approverNames: ['Quản Lý'], link: '/modules/hrm/requests?request=l1' });
-    expect(items[1]).toMatchObject({ title: 'Công tác', fromDate: '2026-12-10', toDate: '2026-12-14' });
+    expect(items[1]).toMatchObject({ title: 'Công tác', destination: 'Bình Phước', fromDate: '2026-12-10', toDate: '2026-12-14' });
+    expect(JSON.stringify(items)).not.toContain('Dự án X');
     expect(items[2]).toMatchObject({ title: 'Nghỉ phép', halfDay: true, link: '/modules/hrm/approvals?type=leave&request=l2' });
   });
 

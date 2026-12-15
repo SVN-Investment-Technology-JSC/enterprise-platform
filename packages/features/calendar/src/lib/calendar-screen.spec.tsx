@@ -546,7 +546,7 @@ describe('Quyền tạo lịch', () => {
 describe('Cột Chờ duyệt', () => {
   const pendingItems = [
     { key: 'LEAVE:p1', kind: 'LEAVE' as const, requestId: 'p1', subjectUserId: 'u-an', subjectName: 'Nguyễn Văn An', title: 'Phép năm', fromDate: '2026-12-10', toDate: '2026-12-11', halfDay: false, approverNames: ['Hồ Thọ'], color: '#f59e0b', link: '/modules/hrm/approvals?type=leave&request=p1' },
-    { key: 'TRIP:p2', kind: 'TRIP' as const, requestId: 'p2', subjectUserId: 'u-binh', subjectName: 'Trần Thị Bình', title: 'Công tác', fromDate: '2026-12-15', toDate: '2026-12-15', halfDay: true, approverNames: [], color: '#2563eb', link: '/modules/hrm/approvals?type=business_trip&request=p2' },
+    { key: 'TRIP:p2', kind: 'TRIP' as const, requestId: 'p2', subjectUserId: 'u-binh', subjectName: 'Trần Thị Bình', title: 'Công tác', destination: 'Bình Phước', fromDate: '2026-12-15', toDate: '2026-12-15', halfDay: true, approverNames: [], color: '#2563eb', link: '/modules/hrm/approvals?type=business_trip&request=p2' },
   ];
 
   const columnOn = () => window.localStorage.setItem(PREFS_KEY, JSON.stringify({ v: 3, showPending: true }));
@@ -561,6 +561,7 @@ describe('Cột Chờ duyệt', () => {
     expect(within(panel).getByText('T5 10/12')).toBeTruthy();
     expect(within(panel).getByText('Chờ Hồ Thọ')).toBeTruthy();
     expect(within(panel).getByText('Nửa ngày')).toBeTruthy();
+    expect(within(panel).getByText('Công tác · Bình Phước')).toBeTruthy();
     expect(within(screen.getByRole('grid', { name: 'Lịch tháng' })).queryByText(/Phép năm/)).toBeNull();
     const query = fake.pending.mock.calls[0][0];
     expect(query.from).toBe(at(2026, 11, 30));

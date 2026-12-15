@@ -285,7 +285,7 @@ export interface PendingItemContext {
 
 /**
  * Đơn chưa duyệt -> mục cột "Chờ duyệt". Cùng quy tắc nguồn/màu/phạm vi như `feedToItems` nhưng KHÔNG đưa vào lưới lịch.
- * Chỉ có người, loại đơn (tên loại nghỉ hoặc "Công tác", không có nơi đến/dự án), ngày và người chờ duyệt.
+ * Chỉ có người, loại đơn (tên loại nghỉ hoặc "Công tác"), nơi đến của công tác (cùng mức lộ với tiêu đề công tác đã duyệt), ngày và người chờ duyệt; không lý do, không nội dung chi tiết.
  */
 export function pendingToItems(pending: HrmCalendarPending, context: PendingItemContext): CalendarPendingItem[] {
   const wants = (source: CalendarFeedSource) =>
@@ -327,6 +327,7 @@ export function pendingToItems(pending: HrmCalendarPending, context: PendingItem
         subjectUserId: trip.userId,
         subjectName: context.names.get(trip.userId) ?? null,
         title: 'Công tác',
+        destination: trip.destination?.trim() || trip.projectName?.trim() || null,
         fromDate: trip.fromDate,
         toDate: trip.toDate,
         halfDay: trip.halfDay && trip.fromDate === trip.toDate,

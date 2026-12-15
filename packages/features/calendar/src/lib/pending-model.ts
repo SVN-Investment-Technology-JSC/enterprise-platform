@@ -81,3 +81,9 @@ export function pendingCountByDay(items: readonly CalendarPendingItem[]): Map<st
   }
   return counts;
 }
+
+/** Dòng phụ của đơn chờ duyệt: "Công tác · Bình Phước" (có nơi đến), không thì tên loại ("Công tác", "Nghỉ phép năm"). */
+export function pendingSubtitle(item: Pick<CalendarPendingItem, 'title' | 'destination'>): string {
+  const place = (item.destination ?? '').trim();
+  return place ? `${item.title} · ${place}` : item.title;
+}

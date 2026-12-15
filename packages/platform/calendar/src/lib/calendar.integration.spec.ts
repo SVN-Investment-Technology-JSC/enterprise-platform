@@ -1046,15 +1046,29 @@ integration('Lịch biểu của core (PostgreSQL)', () => {
       expect(all.map((i) => i.requestId)).toEqual(['p-leave-kt', 'p-leave-nv', 'p-trip-tp']);
     });
 
-    it('không lộ lý do, nơi đến hay dự án: chỉ tên loại nghỉ hoặc "Công tác"', async () => {
+    it('công tác chờ duyệt có nơi đến như công tác đã duyệt; không lộ lý do hay nội dung chi tiết', async () => {
       hrm.pending = {
         leaves: [],
-        trips: [{ requestId: 'p-trip-nv', userId: ids.nv, fromDate: '2026-12-15', toDate: '2026-12-15', halfDay: true, approverNames: [], destination: 'Đà Nẵng', projectName: 'Dự án mật', reason: 'Việc riêng' } as never],
+        trips: [
+          { requestId: 'p-trip-nv', userId: ids.nv, fromDate: '2026-12-15', toDate: '2026-12-15', halfDay: true, approverNames: [], destination: 'Đà Nẵng', projectName: 'Dự án mật', reason: 'Việc riêng' } as never,
+          { requestId: 'p-trip-nv2', userId: ids.nv, fromDate: '2026-12-16', toDate: '2026-12-16', halfDay: false, approverNames: [], destination: null, projectName: ' Dự án X ' } as never,
+          { requestId: 'p-trip-nv3', userId: ids.nv, fromDate: '2026-12-17', toDate: '2026-12-17', halfDay: false, approverNames: [] },
+        ],
       };
-      const [item] = await pending(nv);
-      expect(item?.title).toBe('Công tác');
-      expect(JSON.stringify(item)).not.toMatch(/Đà Nẵng|Dự án mật|Việc riêng/);
-      expect(item?.halfDay).toBe(true);
+      const [withPlace, withProject, bare] = await pending(nv);
+      expect(withPlace).toMatchObject({ title: 'Công tác', destination: 'Đà Nẵng', halfDay: true });
+      // Giống tiêu đề đã duyệt: không có nơi đến thì lấy tên dự án.
+      expect(withProject?.destination).toBe('Dự án X');
+      expect(bare?.destination).toBeNull();
+      expect(JSON.stringify(withPlace)).not.toMatch(/Việc riêng|projectName|reason/);
+      expect(JSON.stringify(withPlace)).not.toContain('Dự án mật');
+    });
+
+    it('nơi đến chỉ theo phạm vi xem: người ngoài phạm vi không thấy đơn (nên không thấy nơi đến)', async () => {
+      hrm.pending = { leaves: [], trips: [{ requestId: 'p-trip-kt', userId: ids.kt, fromDate: '2026-12-15', toDate: '2026-12-15', halfDay: false, approverNames: [], destination: 'Hà Nội', projectName: null }] };
+      expect(JSON.stringify(await pending(nv))).not.toContain('Hà Nội');
+      await rejects(pending(nv, { userIds: ids.kt }), 403);
+      expect((await pending(kt))[0]?.destination).toBe('Hà Nội');
     });
 
     it('theo bộ lọc nguồn và cấu hình: nguồn tắt hoặc không được chọn thì không có đơn của nguồn đó', async () => {
