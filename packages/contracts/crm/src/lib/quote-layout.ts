@@ -555,10 +555,13 @@ export function amountInWordsVi(amount: number | null | undefined): string {
 // ---------------------------------------------------------------------------
 
 /**
- * Bố cục dùng khi in: có trường thêm nhanh (`count` > 0) thì tự thêm một danh sách không đánh số, mỗi trường một dòng liền
- * "Nhãn: giá trị" (nhãn đậm, cùng lề trái và kiểu chữ với mục "1. Hiệu lực báo giá: ..."), ngay sau khối điều khoản (không
- * có thì sau khối tổng cộng, rồi sau bảng hàng, không có nữa thì cuối bố cục). Không sửa bố cục đã lưu, nên mẫu cũ không
- * hỏng; không có trường thì trả đúng bố cục đưa vào.
+ * Bố cục dùng khi in: có trường thêm nhanh (`count` > 0) thì tự thêm mỗi trường một mục "Nhãn: giá trị" (nhãn đậm).
+ * - Mẫu có khối điều khoản ĐÁNH SỐ (`terms` với `numbered`): các mục được nối vào cuối khối đánh số cuối cùng nên đánh số
+ *   tiếp (mẫu có 4 mục thì trường thêm nhanh là 5, 6...), cùng kiểu chữ, lề, thụt dòng, cả khi in HTML lẫn xuất Word.
+ * - Mẫu không có khối đánh số: một danh sách không đánh số, dòng liền, ngay sau khối điều khoản (không có thì sau khối tổng
+ *   cộng, rồi sau bảng hàng, không có nữa thì cuối bố cục).
+ * Không sửa bố cục đã lưu, nên mẫu cũ không hỏng; không có trường thì trả đúng bố cục đưa vào. Trường giá trị rỗng không
+ * được đếm vào `count` nên không chiếm số.
  */
 export function withQuoteExtraFieldsBlock(layout: QuoteLayout, count: number): QuoteLayout {
   if (!(count > 0)) return layout;
@@ -566,6 +569,19 @@ export function withQuoteExtraFieldsBlock(layout: QuoteLayout, count: number): Q
     label: `{{${quoteLayoutExtraVariable(index + 1, 'label')}}}`,
     value: `{{${quoteLayoutExtraVariable(index + 1, 'value')}}}`,
   }));
+  let numberedAt = -1;
+  layout.blocks.forEach((block, index) => {
+    if (block.type === 'terms' && block.numbered) numberedAt = index;
+  });
+  if (numberedAt >= 0) {
+    const target = layout.blocks[numberedAt];
+    if (target.type === 'terms') {
+      return {
+        ...layout,
+        blocks: layout.blocks.map((block, index) => (index === numberedAt ? { ...target, items: [...target.items, ...items] } : block)),
+      };
+    }
+  }
   const block: QuoteLayoutBlock = { id: 'extra-terms', type: 'terms', numbered: false, marginTopMm: 1, items };
   const lastOf = (type: QuoteLayoutBlockType) => layout.blocks.map((item) => item.type).lastIndexOf(type);
   const at = [lastOf('terms'), lastOf('totals'), lastOf('lineTable')].find((index) => index >= 0) ?? layout.blocks.length - 1;

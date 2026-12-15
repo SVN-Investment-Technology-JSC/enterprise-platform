@@ -229,9 +229,15 @@ describe('createQuoteDocument: trường thêm nhanh', () => {
     });
     const withExtra = await documentXml(defaultQuoteLayout(), extra);
     expect(withExtra.xml).not.toContain('Thông tin bổ sung');
-    // Một dòng liền "Nhãn: giá trị" cùng lề với danh sách đánh số (thụt dòng sau 6mm).
-    expect(withExtra.xml).toMatch(/Bảo hành: <\/w:t><\/w:r><w:r><w:t xml:space="preserve">12 tháng/);
+    // Mẫu có 2 mục đánh số: trường thêm nhanh là mục 3, cùng kiểu (số, nhãn đậm, giá trị), cùng thụt dòng 6mm.
+    expect(withExtra.xml).toMatch(/<w:t xml:space="preserve">3\. <\/w:t><\/w:r><w:r><w:rPr><w:b\/><w:bCs\/><\/w:rPr><w:t xml:space="preserve">Bảo hành: <\/w:t><\/w:r><w:r><w:t xml:space="preserve">12 tháng/);
     expect(withExtra.xml).toContain('<w:ind w:left="340" w:hanging="340"/>');
+    // Mẫu không đánh số: dòng liền không số.
+    const base = defaultQuoteLayout();
+    const plain = { ...base, blocks: base.blocks.map((block) => (block.type === 'terms' ? { ...block, numbered: false } : block)) };
+    const unnumbered = await documentXml(plain, extra);
+    expect(unnumbered.xml).toMatch(/<w:t xml:space="preserve"><\/w:t><\/w:r><w:r><w:rPr><w:b\/><w:bCs\/><\/w:rPr><w:t xml:space="preserve">Bảo hành: /);
+    expect(unnumbered.xml).not.toMatch(/3\. <\/w:t>/);
     const without = await documentXml(defaultQuoteLayout());
     expect(without.xml).not.toContain('Thông tin bổ sung');
   });

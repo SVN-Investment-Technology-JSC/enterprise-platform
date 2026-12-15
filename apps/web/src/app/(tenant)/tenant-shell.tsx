@@ -2,6 +2,7 @@
 
 import { expandTenantActions, type AuthenticatedPrincipal } from '@enterprise-platform/contracts-identity';
 import {
+  coreAppGlyph,
   isCoreApp,
   isLauncherOnlyModule,
   moduleSectionAllowed,
@@ -244,6 +245,8 @@ function ModuleBadge({ module }: { module: CatalogModule }) {
   const slot = moduleSlotId(module.key);
   const abbr = moduleAbbr(module);
   const tint = moduleTint(module.key);
+  // Ứng dụng lõi chưa có icon thương hiệu thì dùng hình mặc định thay cho mã ngắn.
+  const glyph = coreAppGlyph(module.key, 16);
   // Ô chữ viết tắt là fallback: chưa gán icon thương hiệu cho phân hệ thì giữ nguyên như cũ.
   const AbbrTile = useCallback(
     () => (
@@ -252,10 +255,10 @@ function ModuleBadge({ module }: { module: CatalogModule }) {
         data-ep-role="nav-tile"
         className={`grid h-6 min-w-[34px] place-items-center rounded-md px-1 text-[12px] font-extrabold ${tint}`}
       >
-        {abbr}
+        {glyph ?? abbr}
       </span>
     ),
-    [abbr, tint],
+    [abbr, glyph, tint],
   );
   if (!slot) return <AbbrTile />;
   return (

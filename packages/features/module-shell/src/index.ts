@@ -9,6 +9,7 @@ export * from './lib/assistant-summary';
 export { askAssistantFile } from './lib/assistant-popover';
 export * from './lib/launcher-only-modules';
 export * from './lib/core-apps';
+export * from './lib/core-app-icons';
 export * from './lib/module-shell.types';
 export * from './lib/use-hash-view';
 export * from './lib/dashboard-view';

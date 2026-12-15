@@ -1,37 +1,30 @@
 'use client';
 
 import {
-  CUSTOM_FIELD_TYPE_LABELS,
-  CUSTOM_FIELD_TYPES,
   QUOTE_ADJUSTMENT_MODE_LABELS,
   QUOTE_CODE_PATTERN_HELP,
   QUOTE_LINE_PICKER_COLUMN_LABELS,
   QUOTE_LINE_PICKER_COLUMNS,
-  type CustomFieldDefinition,
-  type CustomFieldType,
   type QuoteAdjustmentMode,
   type QuoteCodeSettings,
   type QuoteLinePickerColumn,
   type QuoteTemplate,
   type QuoteType,
 } from '@enterprise-platform/contracts-crm';
-import { SearchableSelect, toast, VnNumberInput } from '@enterprise-platform/shared-ui';
+import { toast, VnNumberInput } from '@enterprise-platform/shared-ui';
 import { Columns3, FileStack, Hash, LayoutTemplate, ListPlus, Pencil, Plus, Star } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
 import {
-  createCustomField,
   createQuoteTemplate,
   createQuoteType,
   errorMessage,
-  listQuoteCustomFields,
   listQuoteTemplates,
   listQuoteTypes,
   loadQuoteCodeSettings,
   loadQuoteLinePickerSettings,
   saveQuoteCodeSettings,
   saveQuoteLinePickerSettings,
-  updateCustomField,
   updateQuoteTemplate,
   updateQuoteType,
 } from '../crm-api';
@@ -59,8 +52,6 @@ import {
   ADJUSTMENT_MODE_HELP,
   QUOTE_CODE_TOKENS,
   adjustmentModeOptions,
-  customFieldError,
-  parseFieldOptions,
   previewQuoteCode,
   quoteCodePatternError,
   quoteFormNameError,
@@ -69,17 +60,16 @@ import {
 import { ActiveSwitch, SettingsFormCard, SettingsHeader, SwitchField, useSettingsGuard } from './settings-kit';
 import local from './settings.module.scss';
 
-type Section = 'templates' | 'types' | 'code' | 'columns' | 'fields';
+type Section = 'templates' | 'types' | 'code' | 'columns';
 
 const SECTIONS: readonly { id: Section; label: string }[] = [
   { id: 'templates', label: 'Mẫu báo giá' },
   { id: 'types', label: 'Loại báo giá' },
   { id: 'code', label: 'Mã báo giá' },
   { id: 'columns', label: 'Cột khi thêm dòng' },
-  { id: 'fields', label: 'Trường tuỳ biến' },
 ];
 
-/** Mẫu báo giá, loại báo giá, mã báo giá, cột chọn hàng, trường tuỳ biến. Chỉ nằm trong Cấu hình (`crm.manage`); server kiểm quyền lại. */
+/** Mẫu báo giá, loại báo giá, mã báo giá, cột chọn hàng. Chỉ nằm trong Cấu hình (`crm.manage`); server kiểm quyền lại. */
 export function QuoteFormSettings() {
   const [section, setSection] = useState<Section>('templates');
   const guard = useSettingsGuard();
@@ -94,10 +84,8 @@ export function QuoteFormSettings() {
           <QuoteTypes />
         ) : section === 'code' ? (
           <QuoteCodePanel />
-        ) : section === 'columns' ? (
-          <QuoteLinePickerPanel />
         ) : (
-          <QuoteCustomFields />
+          <QuoteLinePickerPanel />
         )}
       </div>
     </>
@@ -695,215 +683,5 @@ function QuoteLinePickerPanel() {
         </div>
       </FormSection>
     </SettingsFormCard>
-  );
-}
-
-// --- Trường tuỳ biến -------------------------------------------------------------------------
-
-const fieldTypeOptions = CUSTOM_FIELD_TYPES.map((type) => ({ value: type, label: CUSTOM_FIELD_TYPE_LABELS[type] }));
-
-/** Trường tuỳ biến của báo giá: thêm, sửa, tắt; kiểu, lựa chọn, bắt buộc, thứ tự (P2I-06). */
-function QuoteCustomFields() {
-  const [items, setItems] = useState<CustomFieldDefinition[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string>();
-  const [editing, setEditing] = useState<CustomFieldDefinition | 'new' | null>(null);
-  const [busyId, setBusyId] = useState<string>();
-
-  const reload = useCallback(() => {
-    setLoading(true);
-    listQuoteCustomFields()
-      .then((rows) => {
-        setItems(sortQuoteForms(rows.map((row) => ({ ...row, isDefault: false }))));
-        setError(undefined);
-      })
-      .catch((cause) => setError(errorMessage(cause, 'Không tải được trường tuỳ biến.')))
-      .finally(() => setLoading(false));
-  }, []);
-  useEffect(reload, [reload]);
-
-  const toggle = useCallback(
-    async (row: CustomFieldDefinition) => {
-      setBusyId(row.id);
-      try {
-        await updateCustomField(row.id, {
-          name: row.name,
-          fieldType: row.fieldType,
-          options: row.options,
-          required: row.required,
-          sortOrder: row.sortOrder,
-          active: !row.active,
-        });
-        toast.success(row.active ? 'Đã tắt trường.' : 'Đã bật trường.');
-        reload();
-      } catch (cause) {
-        toast.error(errorMessage(cause, 'Không cập nhật được trường tuỳ biến.'));
-      } finally {
-        setBusyId(undefined);
-      }
-    },
-    [reload],
-  );
-
-  const columns = useMemo<DataColumn<CustomFieldDefinition>[]>(
-    () => [
-      { title: 'Tên trường', dataIndex: 'name', width: 240, render: (value: string) => <PrimaryCell title={value} /> },
-      {
-        title: 'Kiểu',
-        dataIndex: 'fieldType',
-        width: 140,
-        sortValue: (row) => CUSTOM_FIELD_TYPE_LABELS[row.fieldType],
-        render: (value: CustomFieldType) => CUSTOM_FIELD_TYPE_LABELS[value],
-      },
-      {
-        title: 'Lựa chọn',
-        dataIndex: 'options',
-        width: 280,
-        sortValue: (row) => row.options.join(', '),
-        render: (value: readonly string[]) =>
-          value.length ? (
-            <span className={local.cellStack}>
-              {value.slice(0, 6).map((option) => (
-                <StatusPill key={option} tone="neutral">
-                  {option}
-                </StatusPill>
-              ))}
-              {value.length > 6 ? <span className={styles.muted}>+{value.length - 6}</span> : null}
-            </span>
-          ) : (
-            <span className={styles.muted}>—</span>
-          ),
-      },
-      {
-        title: 'Bắt buộc',
-        dataIndex: 'required',
-        width: 110,
-        render: (value: boolean) => (value ? <StatusPill tone="warning">Bắt buộc</StatusPill> : <span className={styles.muted}>Không</span>),
-      },
-      { title: 'Thứ tự', dataIndex: 'sortOrder', width: 90, ...NUMERIC_COLUMN, render: (value: number) => <NumberCell value={value} /> },
-      {
-        title: 'Trạng thái',
-        dataIndex: 'active',
-        width: 150,
-        render: (active: boolean, row) => <ActiveSwitch checked={active} label={`Dùng trường ${row.name}`} busy={busyId === row.id} onChange={() => void toggle(row)} />,
-      },
-      actionsColumn<CustomFieldDefinition>((row) => <IconAction label={`Sửa trường ${row.name}`} icon={<Pencil size={15} />} onClick={() => setEditing(row)} />, 56),
-    ],
-    [busyId, toggle],
-  );
-
-  return (
-    <Card
-      flush
-      title="Trường tuỳ biến của báo giá"
-      subtitle={
-        'Trường cấu hình sẵn, hiện trên mọi báo giá. Cần trường riêng cho một báo giá thì bấm "Thêm trường" ngay trong báo giá, không phải cấu hình trước.'
-      }
-      icon={<ListPlus size={16} aria-hidden />}
-      aria-label="Trường tuỳ biến của báo giá"
-      extra={
-        <button type="button" className={styles.buttonPrimary} onClick={() => setEditing('new')}>
-          <Plus size={14} /> Thêm trường
-        </button>
-      }
-    >
-      <DataTable<CustomFieldDefinition>
-        tableId="crm.settings.quote-custom-fields"
-        aria-label="Bảng trường tuỳ biến"
-        rowKey="id"
-        columns={columns}
-        rows={items}
-        loading={loading}
-        error={error}
-        onRetry={reload}
-        clientSort
-        noun="trường"
-        onRowClick={(row) => setEditing(row)}
-        empty={{ title: 'Chưa có trường tuỳ biến nào', description: 'Thêm trường khi báo giá cần ghi thêm thông tin riêng.', icon: <ListPlus size={22} /> }}
-      />
-      {editing ? (
-        <CustomFieldDialog
-          row={editing === 'new' ? undefined : editing}
-          onClose={() => setEditing(null)}
-          onSaved={() => {
-            setEditing(null);
-            reload();
-          }}
-        />
-      ) : null}
-    </Card>
-  );
-}
-
-function CustomFieldDialog({ row, onClose, onSaved }: { row?: CustomFieldDefinition; onClose: () => void; onSaved: () => void }) {
-  const form = useFormState({
-    name: row?.name ?? '',
-    fieldType: (row?.fieldType ?? 'TEXT') as CustomFieldType,
-    optionsText: row?.options.join('\n') ?? '',
-    required: row?.required ?? false,
-    sortOrder: row ? String(row.sortOrder) : '',
-  });
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string>();
-  const { values } = form;
-  const options = parseFieldOptions(values.optionsText);
-
-  async function submit() {
-    const invalid = customFieldError(values);
-    if (invalid) return setError(invalid);
-    setSubmitting(true);
-    setError(undefined);
-    const body = {
-      name: values.name.trim(),
-      fieldType: values.fieldType,
-      options: values.fieldType === 'SELECT' ? parseFieldOptions(values.optionsText) : [],
-      required: values.required,
-      sortOrder: values.sortOrder.trim() === '' ? undefined : Number(values.sortOrder),
-      active: row?.active ?? true,
-    };
-    try {
-      if (row) await updateCustomField(row.id, body);
-      else await createCustomField(body);
-      toast.success('Đã lưu trường tuỳ biến.');
-      onSaved();
-    } catch (cause) {
-      setError(errorMessage(cause, 'Không lưu được trường tuỳ biến.'));
-      setSubmitting(false);
-    }
-  }
-
-  return (
-    <CrmDialog
-      open
-      title={row ? 'Sửa trường tuỳ biến' : 'Thêm trường tuỳ biến'}
-      dirty={form.dirty}
-      submitting={submitting}
-      error={error}
-      onClose={onClose}
-      onSubmit={() => void submit()}
-    >
-      <FormSection>
-        <Field label="Tên trường" required>
-          <input className={styles.input} value={values.name} maxLength={200} onChange={(event) => form.set('name', event.target.value)} />
-        </Field>
-        <Field label="Kiểu dữ liệu" required>
-          <SearchableSelect options={fieldTypeOptions} value={values.fieldType} clearable={false} onChange={(next) => next && form.set('fieldType', next as CustomFieldType)} />
-        </Field>
-        {values.fieldType === 'SELECT' ? (
-          <Field label="Các lựa chọn" required wide hint={`Mỗi dòng một lựa chọn; đang có ${options.length}.`}>
-            <textarea className={styles.textarea} rows={5} value={values.optionsText} onChange={(event) => form.set('optionsText', event.target.value)} />
-          </Field>
-        ) : null}
-        <Field label="Thứ tự hiển thị" hint="Số nhỏ đứng trước">
-          <VnNumberInput className={styles.input} maxDecimals={0} maxLength={7} value={values.sortOrder} onChange={(value) => form.set('sortOrder', value)} />
-        </Field>
-        <SwitchField
-          checked={values.required}
-          label="Bắt buộc nhập"
-          hint="Phải điền trường này khi cập nhật báo giá."
-          onChange={(value) => form.set('required', value)}
-        />
-      </FormSection>
-    </CrmDialog>
   );
 }

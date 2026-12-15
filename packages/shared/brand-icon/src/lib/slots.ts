@@ -349,7 +349,7 @@ export const ICON_SLOTS = [
     group: 'module',
     label: 'Báo cáo',
     description:
-      'Biểu tượng nhận diện Báo cáo tuỳ biến (chức năng chung của hệ thống, không phải phân hệ): ô ứng dụng ở cuối lưới chuyển phân hệ, mục "Ứng dụng đang dùng" và kết quả tìm nhanh.',
+      'Biểu tượng nhận diện Báo cáo tuỳ biến (chức năng chung của hệ thống, không phải phân hệ): ô ứng dụng ở cuối lưới chuyển phân hệ, mục "Ứng dụng đang dùng" ở thanh bên Trang chủ và tiêu đề trang Báo cáo. Chưa gán thì hiện hình biểu đồ mặc định.',
     colorMode: 'brand',
     recommendedSize: 24,
   },
