@@ -13,6 +13,7 @@ import { ProcedureAccessGuard } from './procedure-access.guard';
 import { ProcedureIntegrationController } from './procedure-integration.controller';
 import { ProcedureDataImportController } from './procedure-data-import.controller';
 import { TenantOrganizationContextClient } from './tenant-organization-context.client';
+import { TenantDataScopeClient } from './tenant-data-scope.client';
 import { TenantInventoryCatalogClient } from './tenant-inventory-catalog.client';
 
 @Module({
@@ -29,6 +30,7 @@ import { TenantInventoryCatalogClient } from './tenant-inventory-catalog.client'
   providers: [
     AppService,
     TenantOrganizationContextClient,
+    TenantDataScopeClient,
     TenantInventoryCatalogClient,
     { provide: APP_GUARD, useClass: ProcedureAccessGuard },
   ],

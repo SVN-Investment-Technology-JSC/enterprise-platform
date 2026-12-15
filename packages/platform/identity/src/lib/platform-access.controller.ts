@@ -761,7 +761,13 @@ export class PlatformAccessController {
   @Get('v1/data-scope-grants/options')
   async dataScopeOptions(@Req() request: Request) {
     const p = await this.tenantAction(request, 'core.data_scope.manage');
-    return this.identity.dataScopes.options(p.tenantId);
+    // Khu vực chỉ chọn được ở ứng dụng tenant đang bật; đọc gói lỗi thì không lọc (không chặn cấu hình).
+    const enabled = await this.identity.tenantModules(p.tenantId).then(
+      (modules) =>
+        (modules as { key: string; status: string }[]).filter((m) => m.status === 'active').map((m) => m.key),
+      () => undefined,
+    );
+    return this.identity.dataScopes.options(p.tenantId, enabled);
   }
 
   /** Xem trước nhánh trước khi lưu: số đơn vị (gồm đơn vị con) và số nhân sự đang thuộc nhánh. */

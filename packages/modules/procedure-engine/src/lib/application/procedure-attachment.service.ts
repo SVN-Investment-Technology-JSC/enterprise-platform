@@ -24,7 +24,7 @@ import {
   canSupplementProcedureInstance,
   deriveProcedureAuthorization,
   evaluateProcedureAttachmentDelete,
-  isProcedureParticipant,
+  canViewProcedureInstance,
   type ProcedureActor,
 } from '../domain/procedure-authorization.js';
 import type { RemovedProcedureAttachment, SoftDeleteProcedureAttachmentInput } from './subtask-evidence.port.js';
@@ -344,7 +344,7 @@ export class ProcedureAttachmentService {
     // thấy mọi hồ sơ nên vị từ này đã bao gồm họ. Cố ý KHÔNG đòi hồ sơ còn chạy —
     // hồ sơ đóng rồi vẫn phải tra cứu lại được tài liệu.
     const instance = await this.loadInstance(pool, instanceId, 'read');
-    if (!isProcedureParticipant(instance, actor)) {
+    if (!canViewProcedureInstance(instance, actor)) {
       throw new ProcedureEngineError('forbidden', 'Bạn không có mặt trong hồ sơ này.');
     }
 
@@ -369,7 +369,7 @@ export class ProcedureAttachmentService {
   async previewTicket(actor: ProcedureActor, instanceId: string, attachmentId: string): Promise<ProcedureAttachmentPreviewTicket> {
     const pool = await this.pools.forTenant(this.references.require(actor.tenantId));
     const instance = await this.loadInstance(pool, instanceId, 'read');
-    if (!isProcedureParticipant(instance, actor)) {
+    if (!canViewProcedureInstance(instance, actor)) {
       throw new ProcedureEngineError('forbidden', 'Bạn không có mặt trong hồ sơ này.');
     }
 

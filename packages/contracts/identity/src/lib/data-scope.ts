@@ -4,38 +4,41 @@
  * Một phạm vi cấp cho một người hoặc một vai trò quyền XEM dữ liệu của mọi nhân sự thuộc một nhánh đơn vị (luôn gồm đơn
  * vị con), cho từng loại dữ liệu. Phạm vi chỉ mở rộng quyền đọc: không cho duyệt, sửa hay xoá. Lương không nằm ở đây.
  */
-export const DATA_SCOPE_AREAS = [
-  {
-    key: 'hrm.request',
-    label: 'Đơn từ và lịch công tác',
-    description: 'Nghỉ phép, tăng ca, công tác, vắng mặt, giải trình công, đơn khác; lịch công tác và lịch vắng',
-  },
-  {
-    key: 'hrm.attendance',
-    label: 'Chấm công',
-    description: 'Bảng công, giờ vào/ra, theo dõi chấm công trong ngày',
-  },
-  {
-    key: 'hrm.employee',
-    label: 'Hồ sơ cơ bản',
-    description: 'Đơn vị, chức danh, liên hệ, trạng thái; không có lương, phụ cấp',
-  },
-  {
-    key: 'workspace.project',
-    label: 'Dự án và công việc',
-    description: 'Dự án do đơn vị trong nhánh phụ trách và công việc của dự án đó; chỉ xem, không sửa',
-  },
-] as const;
+/**
+ * Khoá khu vực dữ liệu (vd `hrm.request`, `procedure.instance`). Mỗi phân hệ tự khai báo khu vực của mình trong contracts
+ * của phân hệ (`HRM_DATA_SCOPE`, `PROCEDURE_DATA_SCOPE`, `WORKSPACE_DATA_SCOPE`…); Platform gom thành danh mục, kiểm hợp lệ
+ * khi lưu và chỉ đưa ra màn cấu hình khu vực thuộc ứng dụng tenant đang bật.
+ */
+export type DataScopeArea = string;
 
-export type DataScopeArea = (typeof DATA_SCOPE_AREAS)[number]['key'];
+/** Khai báo một khu vực dữ liệu của phân hệ. */
+export interface DataScopeAreaDeclaration {
+  readonly key: string;
+  readonly label: string;
+  readonly description: string;
+  /** Khu vực khác phải chọn kèm (vd Hợp đồng lao động xem trong Hồ sơ cơ bản). Máy chủ tự thêm khi lưu. */
+  readonly requires?: readonly string[];
+}
+
+/** Khai báo của một phân hệ: `module` là khoá ứng dụng trong gói (entitlement), vd `hrm`, `workspace`, `procedure-engine`. */
+export interface DataScopeModuleDeclaration {
+  readonly module: string;
+  readonly label: string;
+  readonly areas: readonly DataScopeAreaDeclaration[];
+}
+
+/** Một nhóm phân hệ trong danh mục trả về cho màn cấu hình (`GET v1/data-scope-grants/options` → `areaGroups`). */
+export interface DataScopeAreaGroup {
+  readonly module: string;
+  readonly label: string;
+  /** Tenant đang bật ứng dụng này. Nhóm chưa bật vẫn trả về để hiện đúng tên trên phạm vi cũ, nhưng không cho chọn mới. */
+  readonly enabled: boolean;
+  readonly areas: readonly DataScopeAreaDeclaration[];
+}
+
 export type DataScopeGranteeType = 'user' | 'role';
 /** `UNITS`: các đơn vị chọn sẵn; `OWN_UNIT`: đơn vị của chính người được cấp (theo chức danh đang giữ). */
 export type DataScopeTargetType = 'UNITS' | 'OWN_UNIT';
-
-const AREA_KEYS: ReadonlySet<string> = new Set(DATA_SCOPE_AREAS.map((a) => a.key));
-export function isDataScopeArea(value: unknown): value is DataScopeArea {
-  return typeof value === 'string' && AREA_KEYS.has(value);
-}
 
 export interface DataScopeGrant {
   id: string;

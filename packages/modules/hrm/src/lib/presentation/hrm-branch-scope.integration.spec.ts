@@ -12,6 +12,7 @@ import { HrmAttendanceMonitorController } from './hrm-attendance-monitor.control
 import { HrmCapabilitiesController } from './hrm-capabilities.controller';
 import { HrmEmployeeController } from './hrm-employee.controller';
 import { HrmLeaveController } from './hrm-leave.controller';
+import { HrmPersonnelDecisionController } from './hrm-personnel-decision.controller';
 import { HrmRequestController } from './hrm-request.controller';
 import { HrmTimesheetBoardController } from './hrm-timesheet-board.controller';
 import { HrmReportSourcesController } from './hrm-report-sources.controller';
@@ -315,9 +316,76 @@ integration('phạm vi xem theo nhánh trong HRM (PostgreSQL)', () => {
     });
   });
 
+  describe('hợp đồng lao động và quyết định nhân sự theo nhánh (khu vực mới)', () => {
+    // Chị Chi (miền Nam) được cấp riêng Hồ sơ cơ bản + Hợp đồng + Quyết định cho nhánh miền Nam. Người mới để bộ nhớ đệm
+    // phạm vi (15 giây) của các bước trước không ảnh hưởng.
+    let chi: Person;
+    const decisions: Record<string, string> = {};
+    beforeAll(async () => {
+      chi = await person('Phạm Chi', units.south, 'NV004');
+      await pool.query(`UPDATE hrm_schema.employment_contracts SET base_salary = 15000000 WHERE tenant_id = $1`, [tenantId]);
+      for (const [who, no] of [
+        [an, 'QD-01'],
+        [binh, 'QD-02'],
+      ] as const)
+        decisions[who.employeeId] = (
+          await pool.query(
+            `INSERT INTO hrm_schema.personnel_decisions
+               (tenant_id, decision_no, decision_type, employee_id, effective_date, reason, status, salary_changed, from_base_salary, to_base_salary)
+             VALUES ($1,$2,'SALARY_ADJUST',$3,'2026-12-01','Điều chỉnh lương','APPLIED',true,15000000,20000000) RETURNING id`,
+            [tenantId, no, who.employeeId],
+          )
+        ).rows[0].id;
+      await pool.query(
+        `INSERT INTO core_schema.data_scope_grants (id, grantee_type, grantee_id, target_type, unit_ids, areas)
+         VALUES (gen_random_uuid(), 'user', $1, 'UNITS', ARRAY[$2::uuid], ARRAY['hrm.employee','hrm.contract','hrm.decision'])`,
+        [chi.userId, units.south],
+      );
+    });
+
+    it('hợp đồng: hiện trong hồ sơ nhân sự trong nhánh, che lương; ngoài nhánh bị chặn', async () => {
+      const employees = new HrmEmployeeController(ctxFor(chi));
+      const profile = await employees.getEmployeeProfile(req, an.employeeId);
+      expect(profile.data.contracts?.map((c: { contractCode: string }) => c.contractCode)).toEqual(['HD-NV002']);
+      expect(profile.data.contracts?.[0].baseSalary).toBeNull();
+      const list = await employees.getEmployeeContracts(req, an.employeeId);
+      expect(list.data.map((c: { baseSalary: number | null }) => c.baseSalary)).toEqual([null]);
+      await expect(employees.getEmployeeContracts(req, binh.employeeId)).rejects.toBeInstanceOf(ForbiddenException);
+      // Chị Ý chỉ có Hồ sơ cơ bản: vẫn không thấy hợp đồng.
+      await expect(new HrmEmployeeController(ctxFor(y)).getEmployeeContracts(req, an.employeeId)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+    });
+
+    it('quyết định nhân sự: thấy của nhân sự trong nhánh, che lương; ngoài nhánh bị chặn; người không có phạm vi bị chặn', async () => {
+      const controller = new HrmPersonnelDecisionController(ctxFor(chi));
+      const list = await controller.list(req);
+      expect(list.data.map((d) => d.employeeId)).toEqual([an.employeeId]);
+      expect(list.data[0]).toMatchObject({ fromBaseSalary: null, toBaseSalary: null });
+      const one = await controller.get(req, decisions[an.employeeId]);
+      expect(one.data.toBaseSalary).toBeNull();
+      await expect(controller.get(req, decisions[binh.employeeId])).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(new HrmPersonnelDecisionController(ctxFor(y)).list(req)).rejects.toBeInstanceOf(ForbiddenException);
+      // Người có quyền xem lương nhưng chỉ thấy nhờ phạm vi nhánh: vẫn che lương.
+      const withSalary = await new HrmPersonnelDecisionController(ctxFor(chi, [...STAFF, 'hrm.salary.read'])).list(req);
+      expect(withSalary.data[0].toBaseSalary).toBeNull();
+      // Người xem toàn công ty thấy cả hai, có lương nếu có quyền xem lương.
+      const all = await new HrmPersonnelDecisionController(
+        ctxFor(binh, [...STAFF, 'hrm.appointment.read', 'hrm.salary.read']),
+      ).list(req);
+      expect(all.data).toHaveLength(2);
+      expect(all.data.every((d) => d.toBaseSalary === 20000000)).toBe(true);
+    });
+
+    it('năng lực của người có phạm vi mới trả đúng khu vực', async () => {
+      const caps = await new HrmCapabilitiesController(ctxFor(chi)).get(req);
+      expect(caps.data.dataScopes).toEqual(['hrm.employee', 'hrm.contract', 'hrm.decision']);
+    });
+  });
+
   it('năng lực trả loại dữ liệu có phạm vi để giao diện mở danh sách', async () => {
     const caps = await new HrmCapabilitiesController(ctxFor(y)).get(req);
-    expect(caps.data.dataScopes).toEqual(['hrm.request', 'hrm.attendance', 'hrm.employee']);
+    expect(caps.data.dataScopes).toEqual(['hrm.employee', 'hrm.request', 'hrm.attendance']);
     const none = await new HrmCapabilitiesController(ctxFor(an)).get(req);
     expect(none.data.dataScopes).toEqual([]);
   });

@@ -80,6 +80,7 @@ import {
   holdsProcedureRole,
   linkedWorkItemId,
   isProcedureParticipant,
+  canViewProcedureInstance,
   procedureCommentsOpen,
   canStartWithAssignment,
   matchesProcedureAssignment,
@@ -625,7 +626,7 @@ export class ProcedureEngineApplication {
     const ids = new Set(input.instanceIds);
     const { instances } = await this.store.read(actor.tenantId);
     const visible = new Map(instances
-      .filter((instance) => ids.has(instance.id) && isProcedureParticipant(instance, actor))
+      .filter((instance) => ids.has(instance.id) && canViewProcedureInstance(instance, actor))
       .map((instance) => [instance.id, instance]));
     return [...ids].flatMap((id) => {
       const instance = visible.get(id);
@@ -647,7 +648,8 @@ export class ProcedureEngineApplication {
       await this.getProcedureLinkSettings(actor.tenantId);
     }
     const visibleInstances = [...state.instances]
-      .filter((instance) => isProcedureParticipant(instance, actor))
+      // Người tham gia, cộng hồ sơ thuộc phạm vi xem theo nhánh (chỉ xem: không có thao tác nào vì không giữ vai).
+      .filter((instance) => canViewProcedureInstance(instance, actor))
       .sort((left, right) => right.startedAt.localeCompare(left.startedAt))
       .map((instance) => this.withAuthorization(instance, actor));
 
@@ -4371,7 +4373,7 @@ export class ProcedureEngineApplication {
     const matched = (await this.store.read(actor.tenantId)).instances.filter(
       (instance) =>
         instance.sourceType !== 'hrm_request' &&
-        isProcedureParticipant(instance, actor) &&
+        canViewProcedureInstance(instance, actor) &&
         matchesInstanceTab(instance.status, query.status) &&
         [instance.code, instance.title, instance.definitionName].some((value) => value.toLowerCase().includes(text)) &&
         (!from || instance.startedAt >= from) &&
@@ -4400,8 +4402,13 @@ export class ProcedureEngineApplication {
     instanceId: string,
   ): Promise<{ readonly canComment: boolean }> {
     const found = await this.participantInstance(actor, instanceId);
-    // Hồ sơ lịch sử chỉ đọc: vào phòng để xem được, nhưng không gửi trao đổi.
-    return { canComment: found.kind === 'engine' && procedureCommentsOpen(found.instance.status) };
+    // Hồ sơ lịch sử chỉ đọc: vào phòng để xem được, nhưng không gửi trao đổi. Người chỉ xem theo phạm vi nhánh cũng vậy.
+    return {
+      canComment:
+        found.kind === 'engine' &&
+        procedureCommentsOpen(found.instance.status) &&
+        isProcedureParticipant(found.instance, actor),
+    };
   }
 
   /**
@@ -4414,7 +4421,8 @@ export class ProcedureEngineApplication {
   ): Promise<{ kind: 'engine' | 'history'; instance: ProcedureInstance }> {
     const state = await this.store.read(actor.tenantId);
     const instance = state.instances.find((candidate) => candidate.id === instanceId);
-    if (instance && isProcedureParticipant(instance, actor)) return { kind: 'engine', instance };
+    // Lối đọc: người tham gia hoặc hồ sơ thuộc phạm vi xem theo nhánh. Lịch sử 1Office không xét phạm vi nhánh.
+    if (instance && canViewProcedureInstance(instance, actor)) return { kind: 'engine', instance };
     const history = instance ? undefined : await this.store.readHistoryInstance?.(actor.tenantId, instanceId);
     if (history && isProcedureParticipant(history, actor)) return { kind: 'history', instance: history };
     throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');

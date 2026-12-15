@@ -17,3 +17,4 @@ export * from './lib/contracts-hrm-payroll-review.js';
 export * from './lib/contracts-hrm-payroll-inputs.js';
 export * from './lib/contracts-hrm-decisions.js';
 export * from './lib/contracts-hrm-payslip-policy.js';
+export * from './lib/contracts-hrm-data-scope.js';

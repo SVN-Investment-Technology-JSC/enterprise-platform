@@ -94,3 +94,42 @@ describe('Route nội bộ của Quy trình', () => {
     expect(register).not.toHaveBeenCalled();
   });
 });
+
+describe('Phạm vi xem hồ sơ theo nhánh', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => { global.fetch = originalFetch; });
+  async function actorFor(permissions: string[], scope: unknown) {
+    const calls: string[] = [];
+    global.fetch = jest.fn(async (url: string) => {
+      calls.push(String(url));
+      if (String(url).includes('/data-scopes/'))
+        return { ok: true, json: async () => ({ scope }) };
+      return { ok: true, json: async () => ({
+        allowed: true, database: { tenantId: 'tenant' },
+        principal: { tenantId: 'tenant', userId: 'user', membershipId: 'user', permissions, roles: [] },
+      }) };
+    }) as unknown as typeof fetch;
+    const guard = new ProcedureAccessGuard(
+      { register: jest.fn() } as unknown as TenantDatabaseRegistry,
+      { load: jest.fn(async () => ({ membershipSubjects: {}, units: [], members: [] })) } as unknown as TenantOrganizationContextClient,
+    );
+    const request = { method: 'GET', path: '/api/procedure/v1/workspace', headers: { authorization: 'Bearer token' }, procedureActor: undefined as ProcedureActor | undefined };
+    const context = { switchToHttp: () => ({ getRequest: () => request }) } as unknown as ExecutionContext;
+    await guard.canActivate(context);
+    return { actor: request.procedureActor, scopeCalls: calls.filter((c) => c.includes('/data-scopes/')) };
+  }
+
+  it('có phạm vi: actor mang nhánh (người, đơn vị) để lọc hồ sơ được xem', async () => {
+    const { actor, scopeCalls } = await actorFor(['procedure.instance.create'], { unitIds: ['south'], userIds: ['an'], employeeIds: [] });
+    expect(scopeCalls).toEqual([expect.stringContaining('/tenant/users/user?area=procedure.instance')]);
+    expect([...(actor?.branchScope?.userIds ?? [])]).toEqual(['an']);
+    expect([...(actor?.branchScope?.unitIds ?? [])]).toEqual(['south']);
+  });
+
+  it('không có phạm vi: không gắn nhánh; người xem toàn bộ hồ sơ thì không cần hỏi', async () => {
+    expect((await actorFor(['procedure.instance.create'], null)).actor?.branchScope).toBeUndefined();
+    const all = await actorFor(['procedure.instance.read_all'], { unitIds: ['south'], userIds: ['an'] });
+    expect(all.scopeCalls).toEqual([]);
+    expect(all.actor?.branchScope).toBeUndefined();
+  });
+});

@@ -174,4 +174,25 @@ integration('cấu hình phạm vi xem theo nhánh (Postgres thật)', () => {
     expect(mine.areas[0].units.map((u) => u.name).sort()).toEqual(['VPĐD miền Nam', 'Đội thí nghiệm']);
     expect((await service.mine(tenantId, ids.plain)).areas).toEqual([]);
   });
+
+  it('danh mục khu vực theo phân hệ (lọc theo ứng dụng đang bật) và khu vực mới lưu được', async () => {
+    const options = await service.options(tenantId, ['hrm', 'procedure-engine']);
+    expect(options.areaGroups.map((g) => [g.module, g.enabled])).toEqual([
+      ['hrm', true],
+      ['procedure-engine', true],
+      ['workspace', false],
+    ]);
+    expect(options.areaGroups[0].areas.map((a) => a.key)).toEqual(
+      expect.arrayContaining(['hrm.employee', 'hrm.contract', 'hrm.decision', 'hrm.request', 'hrm.attendance']),
+    );
+    const grant = await service.save(tenantId, ids.admin, { ...southForY, areas: ['procedure.instance', 'hrm.contract'] });
+    expect(grant.areas).toEqual(['hrm.employee', 'hrm.contract', 'procedure.instance']);
+    const mine = await service.mine(tenantId, ids.y);
+    // Phạm vi "Đơn từ" của bước trước vẫn còn: mọi khu vực xếp theo thứ tự danh mục.
+    expect(mine.areas.map((a) => a.area)).toEqual(['hrm.employee', 'hrm.contract', 'hrm.request', 'procedure.instance']);
+    const scope = await service.resolveFor(tenantId, ids.y, 'procedure.instance');
+    expect(scope?.userIds).toEqual([ids.y]);
+    expect(await statusOf(service.resolveFor(tenantId, ids.y, 'hrm.payroll'))).toBe(400);
+    await service.remove(tenantId, ids.admin, grant.id);
+  });
 });

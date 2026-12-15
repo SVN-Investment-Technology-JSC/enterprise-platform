@@ -2842,6 +2842,9 @@ importers:
       '@enterprise-platform/adapter-mail':
         specifier: workspace:*
         version: link:../../adapters/mail
+      '@enterprise-platform/contracts-hrm':
+        specifier: workspace:*
+        version: link:../../contracts/hrm
       '@enterprise-platform/contracts-identity':
         specifier: workspace:*
         version: link:../../contracts/identity
@@ -2854,6 +2857,9 @@ importers:
       '@enterprise-platform/contracts-tenancy':
         specifier: workspace:*
         version: link:../../contracts/tenancy
+      '@enterprise-platform/contracts-workspace':
+        specifier: workspace:*
+        version: link:../../contracts/workspace
       '@enterprise-platform/platform-data-scope':
         specifier: workspace:*
         version: link:../data-scope

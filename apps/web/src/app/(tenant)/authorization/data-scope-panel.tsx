@@ -1,11 +1,11 @@
 'use client';
 
-import {
-  DATA_SCOPE_AREAS,
-  type DataScopeArea,
-  type DataScopeGrant,
-  type DataScopeGranteeType,
-  type DataScopeTargetType,
+import type {
+  DataScopeArea,
+  DataScopeAreaGroup,
+  DataScopeGrant,
+  DataScopeGranteeType,
+  DataScopeTargetType,
 } from '@enterprise-platform/contracts-identity';
 import {
   DataGrid,
@@ -14,8 +14,8 @@ import {
   SearchableSelect,
   type DataGridColumn,
 } from '@enterprise-platform/shared-ui';
-import { Network, Plus, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight, Network, Plus, Search, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from '@/components/ui/sonner';
 import { authorizationRequest } from './authorization-client';
 
@@ -23,6 +23,8 @@ interface Options {
   units: { id: string; name: string; path: string }[];
   users: { id: string; name: string; email: string }[];
   roles: { id: string; name: string }[];
+  /** Khu vực dữ liệu theo phân hệ, do máy chủ trả (mỗi phân hệ tự khai báo). */
+  areaGroups: DataScopeAreaGroup[];
 }
 
 interface Draft {
@@ -35,15 +37,124 @@ interface Draft {
   note: string;
 }
 
-const AREA_LABEL = Object.fromEntries(DATA_SCOPE_AREAS.map((a) => [a.key, a.label])) as Record<DataScopeArea, string>;
-const EMPTY: Draft = {
+const EMPTY: Omit<Draft, 'areas'> = {
   granteeType: 'user',
   granteeIds: [],
   targetType: 'UNITS',
   unitIds: [],
-  areas: DATA_SCOPE_AREAS.map((a) => a.key),
   note: '',
 };
+
+/** Phạm vi mới: chọn sẵn mọi khu vực của các phân hệ đang bật (bỏ bớt bằng ô "chọn cả phân hệ"). */
+export function defaultAreas(groups: readonly DataScopeAreaGroup[]): DataScopeArea[] {
+  return groups.filter((g) => g.enabled).flatMap((g) => g.areas.map((a) => a.key));
+}
+
+/** Bỏ dấu, chữ thường: tìm "hop dong" ra "Hợp đồng". */
+export function foldText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .trim();
+}
+
+/**
+ * Nhóm hiện trong hộp thoại: phân hệ đang bật, cộng phân hệ chưa bật mà phạm vi đang sửa còn giữ khu vực của nó (để gỡ
+ * được). Có chữ tìm thì chỉ giữ khu vực khớp tên/mô tả, hoặc cả nhóm nếu khớp tên phân hệ.
+ */
+export function visibleGroups(
+  groups: readonly DataScopeAreaGroup[],
+  selected: readonly string[],
+  query: string,
+): DataScopeAreaGroup[] {
+  const needle = foldText(query);
+  return groups
+    .filter((g) => g.enabled || g.areas.some((a) => selected.includes(a.key)))
+    .map((g) => {
+      if (!needle || foldText(g.label).includes(needle)) return g;
+      return { ...g, areas: g.areas.filter((a) => foldText(`${a.label} ${a.description}`).includes(needle)) };
+    })
+    .filter((g) => g.areas.length > 0);
+}
+
+/** Trạng thái ô "chọn cả phân hệ". */
+export function groupState(group: Pick<DataScopeAreaGroup, 'areas'>, selected: readonly string[]): 'none' | 'some' | 'all' {
+  const n = group.areas.filter((a) => selected.includes(a.key)).length;
+  return n === 0 ? 'none' : n === group.areas.length ? 'all' : 'some';
+}
+
+function areaIndex(groups: readonly DataScopeAreaGroup[]) {
+  return new Map(groups.flatMap((g) => g.areas.map((a) => [a.key, a] as const)));
+}
+
+/** Xếp theo thứ tự danh mục; khoá không có trong danh mục giữ nguyên ở cuối. */
+function ordered(groups: readonly DataScopeAreaGroup[], keys: ReadonlySet<string>): string[] {
+  const known = groups.flatMap((g) => g.areas.map((a) => a.key));
+  return [...known.filter((k) => keys.has(k)), ...[...keys].filter((k) => !known.includes(k))];
+}
+
+/**
+ * Bật/tắt một khu vực. Bật thì kéo theo khu vực bắt buộc (vd Hợp đồng cần Hồ sơ cơ bản); tắt thì bỏ luôn khu vực đang
+ * phụ thuộc vào nó.
+ */
+export function toggleArea(groups: readonly DataScopeAreaGroup[], selected: readonly string[], key: string): string[] {
+  const index = areaIndex(groups);
+  const next = new Set(selected);
+  if (next.has(key)) {
+    const drop = (k: string) => {
+      next.delete(k);
+      for (const [other, area] of index) if (next.has(other) && area.requires?.includes(k)) drop(other);
+    };
+    drop(key);
+  } else {
+    const add = (k: string) => {
+      if (next.has(k)) return;
+      next.add(k);
+      for (const required of index.get(k)?.requires ?? []) add(required);
+    };
+    add(key);
+  }
+  return ordered(groups, next);
+}
+
+/** Ô "chọn cả phân hệ": đang chọn đủ thì bỏ hết, chưa đủ thì chọn đủ (chỉ các khu vực đang hiện theo ô tìm). */
+export function toggleGroup(
+  groups: readonly DataScopeAreaGroup[],
+  selected: readonly string[],
+  group: Pick<DataScopeAreaGroup, 'areas'>,
+): string[] {
+  let next = [...selected];
+  if (groupState(group, selected) === 'all') {
+    for (const area of group.areas) if (next.includes(area.key)) next = toggleArea(groups, next, area.key);
+  } else {
+    for (const area of group.areas) if (!next.includes(area.key)) next = toggleArea(groups, next, area.key);
+  }
+  return next;
+}
+
+/** Tóm tắt khu vực của một phạm vi cho bảng: "Nhân sự: 3 · Quy trình: 1" (đủ cả phân hệ thì "tất cả"). */
+export function areaSummary(groups: readonly DataScopeAreaGroup[], areas: readonly string[]): string {
+  const parts = groups
+    .map((g) => {
+      const n = g.areas.filter((a) => areas.includes(a.key)).length;
+      if (!n) return null;
+      return `${g.label}: ${n === g.areas.length && n > 1 ? 'tất cả' : n}`;
+    })
+    .filter((p): p is string => !!p);
+  const known = new Set(groups.flatMap((g) => g.areas.map((a) => a.key)));
+  const unknown = areas.filter((a) => !known.has(a)).length;
+  if (unknown) parts.push(`Khác: ${unknown}`);
+  return parts.join(' · ');
+}
+
+/** Danh sách đầy đủ tên khu vực (để hiện khi rê chuột vào tóm tắt). */
+export function areaLabels(groups: readonly DataScopeAreaGroup[], areas: readonly string[]): string {
+  const index = areaIndex(groups);
+  return areas.map((key) => index.get(key)?.label ?? key).join(', ');
+}
 
 /** Mô tả nhánh của một phạm vi, dùng cho bảng. */
 export function branchLabel(grant: Pick<DataScopeGrant, 'targetType' | 'unitNames'>): string {
@@ -120,6 +231,149 @@ function Chips({ items, onRemove }: { items: { id: string; label: string }[]; on
           </button>
         </span>
       ))}
+    </div>
+  );
+}
+
+function TriCheckbox({
+  state,
+  label,
+  onChange,
+}: {
+  state: 'none' | 'some' | 'all';
+  label: string;
+  onChange: () => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = state === 'some';
+  }, [state]);
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      aria-label={label}
+      className="size-4 cursor-pointer accent-blue-600"
+      checked={state === 'all'}
+      onChange={onChange}
+    />
+  );
+}
+
+/** Nhóm có nhiều khu vực hơn số này thì thu gọn sẵn (trừ khi đang tìm). */
+const COLLAPSE_OVER = 6;
+
+/**
+ * Chọn "Dữ liệu được xem": khu vực chia nhóm theo phân hệ (danh mục do máy chủ trả, phân hệ tự khai báo), mỗi nhóm có ô
+ * chọn cả phân hệ (nửa chọn khi chọn một phần) và thu gọn được; ô tìm lọc theo tên, mô tả (gõ không dấu được).
+ */
+function AreaPicker({
+  groups,
+  selected,
+  onChange,
+}: {
+  groups: readonly DataScopeAreaGroup[];
+  selected: readonly string[];
+  onChange: (areas: string[]) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
+  const shown = visibleGroups(groups, selected, query);
+  const total = groups.filter((g) => g.enabled).reduce((n, g) => n + g.areas.length, 0);
+  const searching = Boolean(query.trim());
+  const isOpen = (g: DataScopeAreaGroup) => searching || (g.areas.length <= COLLAPSE_OVER) !== toggled.has(g.module);
+  const flip = (module: string) =>
+    setToggled((current) => {
+      const next = new Set(current);
+      if (next.has(module)) next.delete(module);
+      else next.add(module);
+      return next;
+    });
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center gap-2">
+        <span className="text-sm font-semibold text-slate-700">Dữ liệu được xem</span>
+        <span className="text-xs text-slate-500">
+          {selected.length}/{total}
+        </span>
+        <span className="flex-1" />
+        {total > 6 && (
+          <label className="flex h-8 w-52 items-center gap-1.5 rounded border border-slate-300 px-2 focus-within:border-blue-600">
+            <Search className="size-3.5 text-slate-400" />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Tìm chức năng…"
+              aria-label="Tìm chức năng"
+              className="min-w-0 flex-1 text-[13px] outline-none"
+            />
+          </label>
+        )}
+      </div>
+      <div className="max-h-72 overflow-y-auto rounded border border-slate-200">
+        {!shown.length && (
+          <div className="px-3 py-4 text-center text-[13px] text-slate-500">
+            {groups.length ? 'Không có chức năng nào khớp.' : 'Chưa có phân hệ nào hỗ trợ phạm vi xem.'}
+          </div>
+        )}
+        {shown.map((group) => {
+          const open = isOpen(group);
+          const full = groups.find((g) => g.module === group.module) ?? group;
+          const picked = full.areas.filter((a) => selected.includes(a.key)).length;
+          return (
+            <div key={group.module} className="border-b border-slate-100 last:border-b-0">
+              <div className="sticky top-0 z-[1] flex items-center gap-2 bg-slate-50 px-2 py-1.5">
+                <button
+                  type="button"
+                  aria-label={open ? `Thu gọn ${group.label}` : `Mở ${group.label}`}
+                  aria-expanded={open}
+                  onClick={() => flip(group.module)}
+                  disabled={searching}
+                  className="cursor-pointer rounded p-0.5 text-slate-500 hover:bg-slate-200 disabled:cursor-default"
+                >
+                  {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                </button>
+                <TriCheckbox
+                  state={groupState(group, selected)}
+                  label={`Chọn cả phân hệ ${group.label}`}
+                  onChange={() => onChange(toggleGroup(groups, selected, group))}
+                />
+                <button
+                  type="button"
+                  onClick={() => flip(group.module)}
+                  disabled={searching}
+                  className="flex-1 cursor-pointer text-left text-[13px] font-semibold text-slate-800 disabled:cursor-default"
+                >
+                  {group.label}
+                  {!group.enabled && <span className="ml-1.5 text-xs font-normal text-amber-700">(ứng dụng chưa bật)</span>}
+                </button>
+                <span className="text-xs text-slate-500">
+                  {picked}/{full.areas.length}
+                </span>
+              </div>
+              {open && (
+                <div className="flex flex-col gap-1.5 px-3 py-2 pl-9">
+                  {group.areas.map((area) => (
+                    <label key={area.key} className="flex cursor-pointer items-start gap-2 text-[13px]">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 size-4 accent-blue-600"
+                        checked={selected.includes(area.key)}
+                        onChange={() => onChange(toggleArea(groups, selected, area.key))}
+                      />
+                      <span>
+                        <span className="font-medium text-slate-800">{area.label}</span>
+                        <span className="block text-xs text-slate-500">{area.description}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -262,34 +516,7 @@ function GrantForm({
           )}
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-semibold text-slate-700">Dữ liệu được xem</span>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {DATA_SCOPE_AREAS.map((area) => {
-              const checked = draft.areas.includes(area.key);
-              return (
-                <label key={area.key} className="flex cursor-pointer items-start gap-2 text-[13px]">
-                  <input
-                    type="checkbox"
-                    className="mt-0.5 size-4 accent-blue-600"
-                    checked={checked}
-                    onChange={() =>
-                      set({
-                        areas: checked
-                          ? draft.areas.filter((a) => a !== area.key)
-                          : DATA_SCOPE_AREAS.map((a) => a.key).filter((k) => k === area.key || draft.areas.includes(k)),
-                      })
-                    }
-                  />
-                  <span>
-                    <span className="font-medium text-slate-800">{area.label}</span>
-                    <span className="block text-xs text-slate-500">{area.description}</span>
-                  </span>
-                </label>
-              );
-            })}
-          </div>
-        </div>
+        <AreaPicker groups={options.areaGroups} selected={draft.areas} onChange={(areas) => set({ areas })} />
 
         <label className="flex flex-col gap-1.5">
           <span className="text-sm font-semibold text-slate-700">Ghi chú</span>
@@ -331,7 +558,7 @@ function GrantForm({
 export function DataScopePanel() {
   const [open, setOpen] = useState(false);
   const [grants, setGrants] = useState<DataScopeGrant[]>([]);
-  const [options, setOptions] = useState<Options>({ units: [], users: [], roles: [] });
+  const [options, setOptions] = useState<Options>({ units: [], users: [], roles: [], areaGroups: [] });
   const [loading, setLoading] = useState(false);
   const [editing, setEditing] = useState<Draft>();
 
@@ -384,7 +611,8 @@ export function DataScopePanel() {
         key: 'areas',
         title: 'Dữ liệu',
         width: 230,
-        sortValue: (g) => g.areas.map((a) => AREA_LABEL[a]).join(', '),
+        sortValue: (g) => areaSummary(options.areaGroups, g.areas),
+        render: (g) => <span title={areaLabels(options.areaGroups, g.areas)}>{areaSummary(options.areaGroups, g.areas)}</span>,
       },
       { key: 'note', title: 'Ghi chú', width: 180, sortValue: (g) => g.note ?? '' },
       {
@@ -426,7 +654,7 @@ export function DataScopePanel() {
         ),
       },
     ],
-    [],
+    [options.areaGroups],
   );
 
   return (
@@ -434,7 +662,7 @@ export function DataScopePanel() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        title="Cho người hoặc vai trò xem đơn từ, lịch công tác, chấm công, dự án của cả một nhánh đơn vị"
+        title="Cho người hoặc vai trò xem dữ liệu (nhân sự, quy trình, dự án…) của cả một nhánh đơn vị"
         className="flex h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#eef0f3] bg-white px-3 text-[14px] font-semibold text-slate-700 hover:bg-[#f4f6f9]"
       >
         <Network className="size-3.5" />
@@ -453,7 +681,7 @@ export function DataScopePanel() {
             <span className="flex-1" />
             <button
               type="button"
-              onClick={() => setEditing({ ...EMPTY })}
+              onClick={() => setEditing({ ...EMPTY, areas: defaultAreas(options.areaGroups) })}
               className="flex h-8 cursor-pointer items-center gap-1 rounded bg-blue-600 px-3 text-[13px] font-bold text-white hover:bg-blue-700"
             >
               <Plus className="size-3.5" />
