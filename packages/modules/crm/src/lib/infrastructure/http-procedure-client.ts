@@ -218,9 +218,16 @@ export class HttpProcedureClient implements ProcedureClient, ProcedureActionable
       throw new CrmConflictError('PROCEDURE_NOT_PUBLISHED', 'Quy trình không tồn tại hoặc chưa có phiên bản công bố.');
     }
     if (!response.ok) throw procedureUnavailable();
-    const body = (await response.json().catch(() => ({}))) as { id?: unknown; code?: unknown; name?: unknown };
+    const body = (await response.json().catch(() => ({}))) as { id?: unknown; code?: unknown; name?: unknown; managedBy?: unknown };
     if (typeof body.id !== 'string') {
       throw new CrmConflictError('PROCEDURE_NOT_PUBLISHED', 'Quy trình không tồn tại hoặc chưa có phiên bản công bố.');
+    }
+    // Định nghĩa do luồng duyệt của Kinh doanh sinh ra: do luồng quản lý, không gắn tay làm cách duyệt.
+    if (body.managedBy) {
+      throw new CrmConflictError(
+        'PROCEDURE_MANAGED',
+        'Quy trình này do mục Phê duyệt → Quy trình duyệt quản lý; hãy cấu hình luồng ở đó.',
+      );
     }
     return { id: body.id, code: typeof body.code === 'string' ? body.code : '', name: typeof body.name === 'string' ? body.name : '' };
   }
