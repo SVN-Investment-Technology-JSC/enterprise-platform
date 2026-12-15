@@ -18,6 +18,7 @@ describe('notification routes', () => {
     ['/modules/crm#tasks/adjustment-a', '/modules/crm#tasks/adjustment-a'],
     ['/calendar?dispatch=d1&at=2026-12-02T01:00:00.000Z', '/calendar?dispatch=d1&at=2026-12-02T01:00:00.000Z'],
     ['/calendar?fleetRequest=r1', '/calendar?fleetRequest=r1'],
+    ['/mail?account=a1&uid=42', '/mail?account=a1&uid=42'],
     // Báo cáo tuỳ biến (ứng dụng lõi như Lịch) và liên kết Kho NAS (đường dẫn tiếng Việt mã hoá %): giữ nguyên truy vấn.
     ['/reports?r=report-a', '/reports?r=report-a'],
     ['/modules/shared/nas?share=SAVINA&path=H%C4%90%2001.pdf', '/modules/shared/nas?share=SAVINA&path=H%C4%90%2001.pdf'],

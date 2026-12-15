@@ -915,6 +915,10 @@ export const TENANT_PERMISSION_ACTIONS = [
   { key: 'report.source.inventory', group: 'Báo cáo · Nguồn dữ liệu', label: 'Dùng nguồn Kho (chỉ thấy phần được xem ở Kho & Tài sản)' },
   { key: 'report.source.crm', group: 'Báo cáo · Nguồn dữ liệu', label: 'Dùng nguồn CRM (chỉ thấy phần được xem ở CRM)' },
   { key: 'report.source.maintenance', group: 'Báo cáo · Nguồn dữ liệu', label: 'Dùng nguồn Bảo trì (chỉ thấy phần được xem ở Bảo trì)' },
+  // Mail (ứng dụng lõi): webmail nối hộp thư của nhà cung cấp mail hosting. Quyền ở đây chỉ cho vào và dùng hộp thư CỦA MÌNH
+  // (mật khẩu hộp thư do từng người nhập); không ai, kể cả quản trị, đọc được thư người khác. Không gán sẵn cho vai trò nào.
+  { key: 'mail.use', group: 'Mail', label: 'Dùng Mail: nối hộp thư công ty của mình, đọc và gửi thư' },
+  { key: 'mail.settings', group: 'Mail', label: 'Cấu hình máy chủ Mail của công ty (đã gồm dùng Mail; không đọc được thư người khác)' },
 ] as const;
 export type TenantAction = (typeof TENANT_PERMISSION_ACTIONS)[number]['key'];
 export interface TenantPermission {
@@ -1171,6 +1175,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'report.share': ['report.access'],
   'report.export': ['report.access'],
   'report.manage': ['report.access', 'report.create', 'report.share', 'report.export'],
+  'mail.settings': ['mail.use'],
   'report.source.hrm': ['report.access'],
   'report.source.workspace': ['report.access'],
   'report.source.finance': ['report.access'],

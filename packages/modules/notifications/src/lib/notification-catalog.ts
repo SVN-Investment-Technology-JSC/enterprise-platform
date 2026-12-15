@@ -2205,6 +2205,30 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       }),
     }),
   ),
+  // Mail (core): thư mới trong hộp thư của chính người dùng (bên phát: packages/platform/mail, quét hộp thư người đang dùng Mail).
+  // Người nhận là chủ hộp thư (`recipientUserIds`); mỗi lượt phát một thông báo riêng theo UID thư mới nhất, thư tới dồn dập trong 5 phút
+  // gộp một thông báo cho mỗi hộp thư. Thông báo ghi rõ thuộc hộp thư nào khi người dùng có nhiều hộp.
+  directPolicy({
+    eventType: 'core.mail.received',
+    module: 'mail',
+    category: 'mail',
+    priority: 'informational',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload }) => {
+      const count = Math.max(1, Number(payload.count) || 1);
+      const from = text(payload, 'fromName', 'Người gửi');
+      return {
+        title: count > 1 ? `${count} thư mới` : `Thư mới từ ${from}`,
+        body: [text(payload, 'subject', '(không có chủ đề)'), text(payload, 'accountEmail', '')].filter(Boolean).join(' · '),
+        deepLink: text(payload, 'deepLink', '/mail'),
+        sourceType: 'mail_message',
+        sourceId: `${text(payload, 'accountId', '')}:${Number(payload.latestUid) || 0}`,
+        data: { accountId: text(payload, 'accountId', ''), uid: Number(payload.latestUid) || 0 },
+      };
+    },
+    aggregation: { windowMinutes: 5, key: ({ payload }) => `mail:${text(payload, 'accountId', '')}` },
+  }),
   // Lịch biểu (core): mời, sửa, huỷ, phản hồi, nhắc giờ. Người nhận do bên phát tính sẵn trong `recipientUserIds`.
   // `sourceId` gắn id lịch với loại và dấu thời gian của sự kiện để mỗi lần mời/sửa/huỷ là một thông báo riêng,
   // không đè nhau trên UNIQUE (user, source_type, source_id, category); riêng nhắc giờ dùng giờ bắt đầu của buổi

@@ -33,6 +33,9 @@
       "path": "../../packages/platform/calendar/tsconfig.lib.json"
     },
     {
+      "path": "../../packages/platform/mail/tsconfig.lib.json"
+    },
+    {
       "path": "../../packages/modules/workspace/tsconfig.lib.json"
     },
     {

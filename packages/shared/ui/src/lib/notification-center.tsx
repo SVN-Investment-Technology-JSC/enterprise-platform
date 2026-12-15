@@ -22,6 +22,7 @@ import {
   Workflow,
   Newspaper,
   CalendarDays,
+  Mail,
   MessagesSquare,
   Wrench,
   X,
@@ -1188,6 +1189,7 @@ const MODULE_ICONS: Readonly<Record<NotificationRecord['module'], LucideIcon>> =
   correspondence: Stamp,
   chat: MessagesSquare,
   calendar: CalendarDays,
+  mail: Mail,
 };
 
 /** Nhóm thông báo đã có vị trí icon thương hiệu; nhóm khác giữ icon lucide cũ. */
@@ -1204,11 +1206,12 @@ const MODULE_SLOTS: Readonly<Partial<Record<NotificationRecord['module'], AppIco
   correspondence: 'module.correspondence',
   chat: 'module.chat',
   calendar: 'module.calendar',
+  mail: 'module.mail',
 };
 
 /** Nhóm có icon phân hệ (tự mang nền và bo góc) thì icon lấp đầy ô; còn lại là icon nhỏ trên nền màu theo nhóm. */
 const FILLED_MODULE_SLOTS: ReadonlySet<NotificationRecord['module']> = new Set([
-  'correspondence', 'chat', 'calendar', 'procedure', 'workspace', 'hrm', 'finance', 'inventory', 'maintenance', 'social', 'crm',
+  'correspondence', 'chat', 'calendar', 'mail', 'procedure', 'workspace', 'hrm', 'finance', 'inventory', 'maintenance', 'social', 'crm',
 ]);
 
 function NotificationAvatar({
@@ -1249,6 +1252,7 @@ function moduleLabel(module: NotificationRecord['module']): string {
     correspondence: 'Văn thư',
     chat: 'Chat nội bộ',
     calendar: 'Lịch biểu',
+    mail: 'Mail',
   } as const)[module];
 }
 
@@ -1311,6 +1315,7 @@ const CATEGORY_LABELS: Readonly<Record<string, string>> = {
   calendar: 'Lịch',
   'calendar-fleet': 'Điều xe',
   'calendar-reminder': 'Nhắc lịch',
+  mail: 'Thư mới',
   'chat-reminder': 'Nhắc hẹn trong chat',
   comment: 'Trao đổi',
   deadline: 'Hạn xử lý',

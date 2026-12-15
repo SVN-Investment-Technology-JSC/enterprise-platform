@@ -33,6 +33,8 @@ export function notificationDeepLink(value: string | undefined): string | undefi
   if (path === '/dashboard') return `${path}${url.search}${url.hash}`;
   // Lịch biểu của core: `?event=<id>&at=<lần lặp>` (lịch), `?dispatch=<id>&at=<giờ>` (lịch điều xe), `?fleetRequest=<id>` (đăng ký xe).
   if (path === '/calendar') return `${path}${url.search}${url.hash}`;
+  // Mail của core: `?account=<hộp thư>&uid=<thư>` mở đúng thư trong hộp thư đó.
+  if (path === '/mail') return `${path}${url.search}${url.hash}`;
   if (['/workspace', '/inventory', '/maintenance'].includes(path)) return `/modules${path}${url.search}${url.hash}`;
   if (/^\/modules\/(procedure|workspace|hrm|finance|inventory|maintenance|social|crm|correspondence|shared)(\/|$)/.test(path) ||
       ['/applications', '/reports', '/login'].includes(path)) return `${path}${url.search}${url.hash}`;

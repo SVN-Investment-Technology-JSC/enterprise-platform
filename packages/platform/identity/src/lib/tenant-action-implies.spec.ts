@@ -305,6 +305,22 @@ describe('Báo cáo (ứng dụng lõi) trong ma trận phân quyền', () => {
   });
 });
 
+describe('quyền Mail', () => {
+  it('chỉ có hai quyền, cùng nhóm "Mail", không gán sẵn; cấu hình máy chủ đã gồm dùng Mail', () => {
+    const actions = TENANT_PERMISSION_ACTIONS.filter((a) => a.key.startsWith('mail.'));
+    expect(actions.map((a) => a.key).sort()).toEqual(['mail.settings', 'mail.use']);
+    for (const action of actions) expect(action.group).toBe('Mail');
+    expect(tenantActionHeld(['mail.settings'], 'mail.use')).toBe(true);
+    expect(tenantActionHeld(['mail.use'], 'mail.settings')).toBe(false);
+  });
+
+  it('có gói chọn nhanh Mail', () => {
+    const presets = TENANT_MODULE_PRESETS.filter((p) => p.moduleName === 'Mail');
+    expect(presets.map((p) => p.id)).toEqual(['mail-user', 'mail-admin']);
+    for (const preset of presets) expect(expandTenantActions(preset.actionKeys)).toContain('mail.use');
+  });
+});
+
 describe('quyền xem giá vốn, lợi nhuận tách khỏi quyền lập báo giá', () => {
   const costOf = (keys: string[]) => tenantActionHeld(keys, 'crm.quote.cost.read');
 

@@ -61,6 +61,7 @@ describe('ModuleSwitcher', () => {
       '/modules/finance',
       '/calendar',
       '/reports',
+      '/mail',
     ]);
     expect(within(links[1]).getByText('Dự án & Công việc')).toBeTruthy();
     expect(links[0].getAttribute('href')).toBe('/dashboard');
@@ -96,9 +97,10 @@ describe('ứng dụng lõi Lịch biểu trong menu', () => {
   it('nối vào cuối lưới, hiện mã LB, mở /calendar không kèm tiền tố phân hệ', async () => {
     const panel = await openSwitcher();
     const tiles = within(panel).getAllByRole('link').filter((link) => link.hasAttribute('data-tile'));
-    // Lịch biểu đứng trước Báo cáo, cả hai là ứng dụng lõi ở cuối lưới.
-    const last = tiles[tiles.length - 2];
-    expect(tiles[tiles.length - 1].getAttribute('href')).toBe('/reports');
+    // Lịch biểu đứng trước Báo cáo và Mail, đều là ứng dụng lõi ở cuối lưới.
+    const last = tiles[tiles.length - 3];
+    expect(tiles[tiles.length - 2].getAttribute('href')).toBe('/reports');
+    expect(tiles[tiles.length - 1].getAttribute('href')).toBe('/mail');
     expect(last.getAttribute('href')).toBe('/calendar');
     expect(within(last).getByText('Lịch biểu')).toBeTruthy();
     // Chưa gán icon thương hiệu thì hiện hình mặc định (svg) thay cho mã ngắn.
@@ -153,6 +155,15 @@ describe('ứng dụng lõi theo quyền trong menu', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(hrefs(panel)).not.toContain('/reports');
     expect(hrefs(panel)).not.toContain('/calendar');
+    expect(hrefs(panel)).not.toContain('/mail');
+  });
+
+  it('có mail.use thì thấy Mail, không thấy Báo cáo', async () => {
+    useMe({ kind: 'tenant-user', roles: [], permissions: ['mail.use'] });
+    const panel = await openSwitcher({ waitCoreApps: false });
+    await within(panel).findByRole('link', { name: /Mail/ });
+    expect(hrefs(panel)).toContain('/mail');
+    expect(hrefs(panel)).not.toContain('/reports');
   });
 
   it('có report.access thì thấy Báo cáo, không thấy Lịch biểu', async () => {

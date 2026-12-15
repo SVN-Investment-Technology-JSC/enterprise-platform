@@ -1695,3 +1695,40 @@ describe('workspace chat reminders (nhắc hẹn trong trao đổi công việc/
     expect(DEFAULT_NOTIFICATION_POLICIES.some((policy) => policy.eventType === 'workspace.chat.reminder.due')).toBe(true);
   });
 });
+
+describe('thông báo thư mới (Mail)', () => {
+  const resolve = (payload: Record<string, unknown>) =>
+    registry.resolve(
+      event('core.mail.received', {
+        recipientUserIds: ['user-a'],
+        actorUserId: null,
+        accountId: 'acc-1',
+        accountEmail: 'an@congty.vn',
+        latestUid: 42,
+        count: 1,
+        fromName: 'Trần Bình',
+        subject: 'Báo giá tháng 12',
+        deepLink: '/mail?account=acc-1&uid=42',
+        ...payload,
+      }),
+      directory(),
+    );
+
+  it('báo cho chủ hộp thư, ghi rõ hộp thư nào và mở đúng thư', async () => {
+    const resolved = await resolve({});
+    expect([...(resolved?.recipients ?? [])]).toEqual(['user-a']);
+    expect(resolved?.template).toMatchObject({
+      title: 'Thư mới từ Trần Bình',
+      body: 'Báo giá tháng 12 · an@congty.vn',
+      deepLink: '/mail?account=acc-1&uid=42',
+      sourceType: 'mail_message',
+      sourceId: 'acc-1:42',
+    });
+    expect(resolved?.policy.module).toBe('mail');
+  });
+
+  it('nhiều thư tới cùng lúc gộp thành một dòng', async () => {
+    const resolved = await resolve({ count: 5 });
+    expect(resolved?.template.title).toBe('5 thư mới');
+  });
+});

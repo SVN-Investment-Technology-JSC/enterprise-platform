@@ -539,6 +539,19 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
     moduleName: 'Báo cáo',
     actionKeys: ['report.manage'],
   },
+  // Mail (ứng dụng lõi): người dùng chỉ vào hộp thư của mình; quản trị Mail cấu hình máy chủ chung của công ty.
+  {
+    id: 'mail-user',
+    label: 'Mail: người dùng',
+    moduleName: 'Mail',
+    actionKeys: ['mail.use'],
+  },
+  {
+    id: 'mail-admin',
+    label: 'Mail: quản trị máy chủ',
+    moduleName: 'Mail',
+    actionKeys: ['mail.settings'],
+  },
 ];
 
 /**
