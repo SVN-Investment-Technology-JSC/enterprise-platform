@@ -950,7 +950,23 @@ button.fileMain {
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
+.extraSave {
+  width: 15px;
+  height: 15px;
+  margin-right: 4px;
+  accent-color: var(--ept-primary-600, #2563eb);
+  cursor: pointer;
+}
+
 .extraTools {
   display: inline-flex;
   align-items: center;
+}
+
+.extraText {
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  field-sizing: content;
+  max-height: 160px;
 }

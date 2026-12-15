@@ -14,7 +14,7 @@ import { formatPercent } from '../pricing/pricing.model';
 import { formatMoney } from '../sales.model';
 import styles from '../sales.module.scss';
 import { FormSection, InfoItem, InfoList } from '../ui';
-import { ExtraFieldsEditor } from './quote-extra-fields';
+import { SavedExtraFieldsEditor } from './quote-extra-fields';
 import { CustomFieldsEditor, FeesEditor, OrderAmountField } from './quote-form-parts';
 import { activeFields, type QuoteDetailsState } from './quote-form-edit.model';
 import local from './quote-workspace.module.scss';
@@ -100,7 +100,7 @@ export function QuoteDetailsBlock({
               <textarea className={styles.textarea} rows={2} maxLength={4000} placeholder="In ở mục Ghi chú của báo giá" value={value.note} onChange={(event) => set({ note: event.target.value })} />
             </Field>
             <CustomFieldsEditor definitions={fields} texts={value.custom} missing={[...missing]} onChange={(custom) => set({ custom })} />
-            <ExtraFieldsEditor rows={value.extra} definitions={fields} custom={value.custom} onChange={(next) => set(next)} />
+            <SavedExtraFieldsEditor rows={value.extra} definitions={fields} custom={value.custom} onChange={(next) => set(next)} />
           </FormSection>
         </div>
       ) : (

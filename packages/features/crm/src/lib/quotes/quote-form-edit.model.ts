@@ -16,7 +16,6 @@ import {
   type UpdateQuoteVersionRequest,
 } from '@enterprise-platform/contracts-crm';
 
-import { buildSignature, sameSignature } from './quote-signature.model';
 
 /** Logic thuần của form báo giá theo mẫu (P2I-10, P2I-08, P2I-06): kiểm nhập, dựng yêu cầu gửi server. */
 
@@ -275,8 +274,6 @@ export interface QuoteDetailsState {
   readonly custom: CustomFieldTexts;
   /** Trường thêm nhanh (thứ tự dòng là thứ tự in). */
   readonly extra: readonly ExtraRow[];
-  /** Chữ ký người lập (nhập ở mục "Chữ ký báo giá", lưu chung bằng nút Lưu). */
-  readonly signature: string;
 }
 
 export function quoteDetailsOf(version: QuoteVersion): QuoteDetailsState {
@@ -292,7 +289,6 @@ export function quoteDetailsOf(version: QuoteVersion): QuoteDetailsState {
     note: version.note ?? '',
     custom: customFieldTexts(form.customFields),
     extra: extraRowsOf(form.extraFields),
-    signature: form.signature ?? '',
   };
 }
 
@@ -314,7 +310,7 @@ export function sameQuoteDetails(left: QuoteDetailsState, right: QuoteDetailsSta
         .sort(([a], [b]) => a.localeCompare(b)),
       extra: state.extra.filter((row) => !isBlankExtra(row)).map((row) => [row.id, row.label.trim(), row.type, row.value.trim()]),
     });
-  return normal(left) === normal(right) && sameSignature(left.signature, right.signature);
+  return normal(left) === normal(right);
 }
 
 /**
@@ -328,7 +324,7 @@ export function buildQuoteDetailsPatch(
 ):
   | {
       ok: true;
-      patch: Pick<UpdateQuoteVersionRequest, 'priceDate' | 'shipping' | 'orderDiscount' | 'orderTax' | 'fees' | 'note' | 'customFields' | 'extraFields' | 'signature'>;
+      patch: Pick<UpdateQuoteVersionRequest, 'priceDate' | 'shipping' | 'orderDiscount' | 'orderTax' | 'fees' | 'note' | 'customFields' | 'extraFields'>;
     }
   | { ok: false; error: string } {
   const fees = buildFees(state.fees);
@@ -341,8 +337,6 @@ export function buildQuoteDetailsPatch(
   if (!custom.ok) return custom;
   const extra = buildExtraFields(state.extra, fields);
   if (!extra.ok) return extra;
-  const signature = buildSignature(state.signature);
-  if (!signature.ok) return signature;
   const amount = state.shipping.trim() ? (parseDecimal(state.shipping) ?? Number.NaN) : 0;
   const cost = state.shippingCost.trim() ? (parseDecimal(state.shippingCost) ?? Number.NaN) : null;
   if (Number.isNaN(amount) || amount < 0) return { ok: false, error: 'Phí vận chuyển thu khách phải là số không âm.' };
@@ -358,7 +352,6 @@ export function buildQuoteDetailsPatch(
       note: state.note.trim() || null,
       customFields: custom.values,
       extraFields: extra.fields,
-      signature: signature.signature,
     },
   };
 }

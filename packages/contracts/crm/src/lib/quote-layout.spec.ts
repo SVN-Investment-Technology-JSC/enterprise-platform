@@ -1,8 +1,7 @@
-import { quoteSignatureContacts } from './quote-form.js';
 import {
   isQuoteLayoutVariable,
+  QUOTE_LAYOUT_VARIABLES,
   withQuoteAutoBlocks,
-  withQuoteContactBlock,
   withQuoteExtraFieldsBlock,
   amountInWordsVi,
   bindQuoteText,
@@ -446,43 +445,20 @@ describe('trường thêm nhanh trong bố cục in', () => {
   });
 });
 
-describe('mục Người liên hệ từ chữ ký trong bố cục in', () => {
-  it('thêm trước khối chữ ký (danh sách không đánh số, nhãn rồi nội dung); cuối bố cục nếu không có khối chữ ký; không đổi bản gốc', () => {
+describe('biến chữ ký đã bỏ và khối tự thêm', () => {
+  it('owner.contact, owner.title còn hợp lệ (mẫu đã lưu dùng thì không vỡ, in rỗng) nhưng không còn trong danh sách biến', () => {
+    expect(isQuoteLayoutVariable('owner.contact')).toBe(true);
+    expect(isQuoteLayoutVariable('owner.title')).toBe(true);
+    expect(QUOTE_LAYOUT_VARIABLES.some((variable) => variable.key === 'owner.contact' || variable.key === 'owner.title')).toBe(false);
     const layout = defaultQuoteLayout();
-    const next = withQuoteContactBlock(layout, true);
-    expect(layout.blocks).toHaveLength(defaultQuoteLayout().blocks.length);
-    const at = next.blocks.findIndex((block) => block.type === 'signature');
-    expect(next.blocks[at - 1]).toMatchObject({ type: 'terms', numbered: false, items: [{ label: 'Người liên hệ', value: '{{owner.contact}}' }] });
-    expect(validateQuoteLayout(next).ok).toBe(true);
-    const bare = { ...layout, blocks: layout.blocks.filter((block) => block.type === 'title') };
-    expect(withQuoteContactBlock(bare, true).blocks.map((block) => block.type)).toEqual(['title', 'terms']);
+    const withLegacy = { ...layout, blocks: layout.blocks.map((block) => (block.type === 'terms' ? { ...block, items: [{ label: 'Liên hệ', value: '{{owner.contact}}' }] } : block)) };
+    expect(validateQuoteLayout(withLegacy).ok).toBe(true);
+    expect(bindQuoteText('Liên hệ: {{owner.contact}}.', {})).toBe('Liên hệ: .');
   });
 
-  it('không thêm khi không có chữ ký, hoặc mẫu đã dùng owner.contact', () => {
-    const layout = defaultQuoteLayout();
-    expect(withQuoteContactBlock(layout, false)).toBe(layout);
-    const custom = { ...layout, blocks: layout.blocks.map((block) => (block.type === 'terms' ? { ...block, items: [{ label: 'Liên hệ', value: '{{owner.contact}}' }] } : block)) };
-    expect(withQuoteContactBlock(custom, true)).toBe(custom);
-  });
-
-  it('withQuoteAutoBlocks gộp danh sách thêm nhanh và mục liên hệ; biến owner.contact có trong danh sách biến', () => {
+  it('withQuoteAutoBlocks chỉ thêm danh sách trường thêm nhanh', () => {
     const layout = defaultQuoteLayout();
     expect(withQuoteAutoBlocks(layout, {})).toBe(layout);
-    expect(withQuoteAutoBlocks(layout, { extraFieldCount: 1, contactBlock: true }).blocks).toHaveLength(layout.blocks.length + 2);
-    expect(isQuoteLayoutVariable('owner.contact')).toBe(true);
-    expect(isQuoteLayoutVariable('owner.title')).toBe(false);
-  });
-});
-
-describe('quoteSignatureContacts (trích phỏng đoán từ chữ ký)', () => {
-  it('dòng đầu là tên; dòng điện thoại, email', () => {
-    expect(quoteSignatureContacts('HỒ THỌ\nDEV\nĐiện thoại: 0912 345 678\nEmail: tho@x.vn\nTrân trọng')).toEqual({ name: 'HỒ THỌ', phone: '0912 345 678', email: 'tho@x.vn' });
-    expect(quoteSignatureContacts('An\nSĐT 0988.111.222\nan@x.vn')).toMatchObject({ name: 'An', phone: '0988.111.222', email: 'an@x.vn' });
-  });
-  it('dòng đầu là số điện thoại hoặc email thì không coi là tên; rỗng thì rỗng', () => {
-    expect(quoteSignatureContacts('0912 345 678\nan@x.vn')).toEqual({ name: '', phone: '0912 345 678', email: 'an@x.vn' });
-    expect(quoteSignatureContacts('an@x.vn')).toEqual({ name: '', phone: '', email: 'an@x.vn' });
-    expect(quoteSignatureContacts('')).toEqual({ name: '', phone: '', email: '' });
-    expect(quoteSignatureContacts(null)).toEqual({ name: '', phone: '', email: '' });
+    expect(withQuoteAutoBlocks(layout, { extraFieldCount: 1 }).blocks).toHaveLength(layout.blocks.length + 1);
   });
 });

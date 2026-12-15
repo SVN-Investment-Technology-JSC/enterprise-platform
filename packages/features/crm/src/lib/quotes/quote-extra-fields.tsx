@@ -23,10 +23,12 @@ import styles from '../sales.module.scss';
 import { IconAction } from '../ui';
 import {
   definitionNamed,
+  foldExtraLabel,
   newExtraRow,
   type CustomFieldTexts,
   type ExtraRow,
 } from './quote-form-edit.model';
+import { useMySavedFields, type MySavedFields } from './use-my-saved-fields';
 import local from './quote-workspace.module.scss';
 
 export interface ExtraFieldsChange {
@@ -38,12 +40,15 @@ export function ExtraFieldsEditor({
   rows,
   definitions,
   custom,
+  savedFields,
   onChange,
 }: {
   rows: readonly ExtraRow[];
   /** Trường cấu hình sẵn: gợi ý tên, và nhận giá trị khi tên trùng. */
   definitions: readonly CustomFieldDefinition[];
   custom: CustomFieldTexts;
+  /** Trường người dùng đã lưu dùng lại: có thì mỗi hàng có ô tick "Lưu dùng lại"; không có thì không hiện ô tick. */
+  savedFields?: MySavedFields;
   onChange: (next: ExtraFieldsChange) => void;
 }) {
   const listId = useId();
@@ -199,18 +204,20 @@ export function ExtraFieldsEditor({
                     }}
                   />
                 ) : (
-                  <input
-                    className={`${styles.input} ${local.extraInput}`}
+                  <textarea
+                    className={`${styles.textarea} ${local.extraText}`}
                     data-extra={`value:${row.key}`}
+                    rows={1}
                     value={row.value}
                     maxLength={QUOTE_EXTRA_FIELD_VALUE_MAX}
-                    placeholder="Giá trị"
+                    placeholder="Giá trị (Shift+Enter: xuống dòng)"
                     aria-label={`Giá trị ${index + 1}`}
                     onChange={(event) =>
                       patch(row.key, { value: event.target.value })
                     }
                     onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
+                      // Enter: sang dòng kế (hoặc thêm dòng mới) như bảng Excel; Shift+Enter: xuống dòng trong giá trị.
+                      if (event.key === 'Enter' && !event.shiftKey) {
                         event.preventDefault();
                         onValueEnter(index);
                       }
@@ -236,6 +243,26 @@ export function ExtraFieldsEditor({
                 ))}
               </select>
               <span className={local.extraTools}>
+                {savedFields ? (
+                  <input
+                    type="checkbox"
+                    className={local.extraSave}
+                    aria-label={`Lưu dùng lại trường ${index + 1}`}
+                    title="Lưu cho báo giá sau của tôi (bỏ tick để gỡ; tick lại sau khi sửa để cập nhật giá trị mặc định)"
+                    disabled={savedFields.fields === undefined || !row.label.trim()}
+                    checked={Boolean(
+                      row.label.trim() &&
+                        savedFields.fields?.some(
+                          (item) =>
+                            foldExtraLabel(item.label) ===
+                            foldExtraLabel(row.label),
+                        ),
+                    )}
+                    onChange={(event) =>
+                      void savedFields.toggle(row, event.target.checked)
+                    }
+                  />
+                ) : null}
                 <IconAction
                   label={`Đưa trường ${index + 1} lên`}
                   icon={<ArrowUp size={13} />}
@@ -281,4 +308,10 @@ export function ExtraFieldsEditor({
       </div>
     </div>
   );
+}
+
+/** Như `ExtraFieldsEditor` kèm ô tick "Lưu dùng lại" theo từng người (tự tải danh sách đã lưu của người đăng nhập). */
+export function SavedExtraFieldsEditor(props: Omit<Parameters<typeof ExtraFieldsEditor>[0], 'savedFields'>) {
+  const savedFields = useMySavedFields();
+  return <ExtraFieldsEditor {...props} savedFields={savedFields} />;
 }

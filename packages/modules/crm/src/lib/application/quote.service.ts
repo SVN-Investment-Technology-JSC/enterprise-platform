@@ -20,7 +20,6 @@ import {
   type QuoteDecisionRequest,
   type QuoteCustomFields,
   type QuoteExtraField,
-  type QuoteSignature,
   type QuoteFee,
   type QuoteOrderAmountInput,
   type QuoteTemplate,
@@ -73,7 +72,7 @@ import type { SalesOrganizationReader } from './sales-organization-store.port.js
 import { pickSalesOrganization, quoteSellerOf } from './sales-organization.service.js';
 import { applyCustomFields } from '../domain/custom-fields.js';
 import { applyExtraFields } from '../domain/extra-fields.js';
-import { normalizeSignature } from '../domain/quote-signature.js';
+import { savedFieldsToExtras } from '../domain/saved-fields.js';
 import type { CustomerStore, OpportunityStore } from './sales-store.port.js';
 
 const QUOTE_NOT_FOUND = 'Không tìm thấy báo giá.';
@@ -310,8 +309,7 @@ export class QuoteService {
         quoteDate: optionalDate(request?.quoteDate, 'ngày báo giá'),
         // Trường tuỳ biến: kiểm kiểu và lựa chọn; bắt buộc chỉ ép khi lưu (báo giá mới chưa có dòng hàng).
         customFields: await this.customFields({}, request?.customFields, false, actor.tenantId),
-        extraFields: await this.extraFields([], request?.extraFields, actor.tenantId),
-        signature: await this.signatureOnCreate(actor.tenantId, ownerUserId, request?.signature),
+        extraFields: await this.extraFieldsOnCreate(actor, request?.extraFields),
         ...(organization ? { organization } : {}),
         priceListId,
         form: this.form
@@ -487,7 +485,6 @@ export class QuoteService {
         // Lưu báo giá thì trường tuỳ biến bắt buộc phải có giá trị (TC-QF-11); xem thì không bị chặn.
         customFields: await this.customFields(current.customFields, request.customFields, true, actor.tenantId),
         extraFields: await this.extraFields(current.extraFields, request.extraFields, actor.tenantId),
-        signature: request.signature === undefined ? current.signature : normalizeSignature(request.signature),
         ...(await this.organizationChange(actor.tenantId, current, request)),
       },
     };
@@ -505,16 +502,19 @@ export class QuoteService {
   }
 
   /**
-   * Chữ ký chụp vào báo giá mới: gửi lên thì dùng bản gửi (`null` là không có), không gửi thì lấy chữ ký đã lưu của
-   * người phụ trách. Đọc chữ ký lỗi (bảng cài đặt chưa sẵn sàng...) thì bỏ qua, không chặn việc lập báo giá.
+   * Trường thêm nhanh của báo giá mới: gửi `extraFields` thì dùng bản gửi; không gửi thì tự thêm các trường người lập đã tick
+   * "Lưu dùng lại" (theo đúng thứ tự đã lưu). Đọc danh sách đã lưu lỗi (bảng cài đặt chưa sẵn sàng...) thì bỏ qua, không chặn
+   * việc lập báo giá.
    */
-  private async signatureOnCreate(tenantId: string, ownerUserId: string, requested: unknown): Promise<QuoteSignature | null> {
-    if (requested !== undefined) return normalizeSignature(requested);
-    if (!this.form) return null;
+  private async extraFieldsOnCreate(actor: CrmActor, requested: unknown): Promise<QuoteExtraField[]> {
+    if (requested !== undefined) return this.extraFields([], requested, actor.tenantId);
+    if (!this.form) return [];
     try {
-      return await this.form.userSignature(tenantId, ownerUserId);
+      const saved = await this.form.userSavedFields(actor.tenantId, actor.userId);
+      if (!saved?.fields.length) return [];
+      return savedFieldsToExtras(await this.form.listCustomFields(actor.tenantId, 'quote', false), saved.fields);
     } catch {
-      return null;
+      return [];
     }
   }
 
@@ -1372,7 +1372,6 @@ function unchanged(quote: EditableQuote): Omit<QuoteChange, 'lines'> {
       fees: form.fees,
       customFields: form.customFields,
       extraFields: form.extraFields,
-      signature: form.signature,
       organizationId: form.organizationId,
       seller: form.seller,
     },

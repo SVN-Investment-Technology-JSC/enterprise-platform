@@ -1,4 +1,4 @@
-import { QUOTE_LAYOUT_VARIABLES, checkQuoteLayoutImage, type CustomFieldDefinition } from '@enterprise-platform/contracts-crm';
+import { QUOTE_LAYOUT_VARIABLES, bindQuoteText, checkQuoteLayoutImage, type CustomFieldDefinition } from '@enterprise-platform/contracts-crm';
 import { fixtureCustomer, fixtureDetail, fixtureLine, fixtureSeller, fixtureSellerVersion, fixtureVersion } from './quote-layout.fixtures';
 import {
   SAMPLE_COMPANY_LOGO,
@@ -285,43 +285,13 @@ describe('trường thêm nhanh khi in', () => {
   });
 });
 
-describe('thông tin liên hệ (chữ ký một ô) khi in', () => {
-  const signedVersion = (signature: string) => fixtureVersion({ form: { ...fixtureVersion().form, signature } });
-  const TEXT = 'Trần Thị Bình\nTrưởng phòng KD\nĐT: 0988 111 222\nEmail: binh@x.vn\nRất mong nhận được phản hồi.';
-
-  it('owner.contact là cả đoạn; owner.name, phone, email nối vào mẫu cũ bằng cách trích từ đoạn', () => {
-    const data = buildQuoteLayoutData({ detail: fixtureDetail(signedVersion(TEXT)), customer: fixtureCustomer(), people, now });
-    expect(data.values['owner.contact']).toBe(TEXT);
-    expect(data.values['owner.name']).toBe('Trần Thị Bình');
-    expect(data.values['owner.phone']).toBe('0988 111 222');
-    expect(data.values['owner.email']).toBe('binh@x.vn');
-    expect(data.contactBlock).toBe(true);
-  });
-
-  it('không trích được thì giữ thông tin người phụ trách, không làm rỗng', () => {
-    const data = buildQuoteLayoutData({
-      detail: fixtureDetail(signedVersion('Trân trọng./.'), { ownerUserId: 'u1' }),
-      customer: fixtureCustomer(),
-      people,
-      now,
-    });
-    expect(data.values['owner.name']).toBe('Trân trọng./.');
-    expect(data.values['owner.phone']).toBe('0912');
-    expect(data.values['owner.email']).toBe('an@example.com');
-    const withNumberFirst = buildQuoteLayoutData({
-      detail: fixtureDetail(signedVersion('0912 345 678\nGhi chú'), { ownerUserId: 'u1' }),
-      customer: fixtureCustomer(),
-      people,
-      now,
-    });
-    expect(withNumberFirst.values['owner.name']).toBe('Nguyễn Văn An');
-    expect(withNumberFirst.values['owner.phone']).toBe('0912 345 678');
-  });
-
-  it('báo giá cũ không có chữ ký: như trước, owner.contact rỗng', () => {
+describe('biến chữ ký đã bỏ', () => {
+  it('owner.* lấy từ người phụ trách như gốc; mẫu đã lưu còn dùng owner.contact thì in rỗng, không vỡ', () => {
     const data = buildQuoteLayoutData({ detail: fixtureDetail(fixtureVersion(), { ownerUserId: 'u1' }), customer: fixtureCustomer(), people, now });
     expect(data.values['owner.name']).toBe('Nguyễn Văn An');
-    expect(data.values['owner.contact']).toBe('');
-    expect(data.contactBlock).toBe(false);
+    expect(data.values['owner.phone']).toBe('0912');
+    expect(data.values['owner.contact']).toBeUndefined();
+    expect(bindQuoteText('Liên hệ: {{owner.contact}}.', data.values)).toBe('Liên hệ: .');
+    expect(QUOTE_LAYOUT_VARIABLES.some((variable) => variable.key === 'owner.contact')).toBe(false);
   });
 });

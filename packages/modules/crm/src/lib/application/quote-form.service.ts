@@ -2,7 +2,7 @@ import type {
   CustomFieldDefinition,
   CustomFieldEntityType,
   GeneratedQuoteCode,
-  MyQuoteSignature,
+  MyQuoteSavedFields,
   QuoteCodeSettings,
   QuoteLayout,
   QuoteLinePickerSettings,
@@ -11,7 +11,7 @@ import type {
   QuoteType,
   SaveCustomFieldRequest,
   SaveQuoteCodeSettingsRequest,
-  SaveMyQuoteSignatureRequest,
+  SaveMyQuoteSavedFieldsRequest,
   SaveQuoteTemplateLayoutRequest,
   SaveQuoteTemplateRequest,
   SaveQuoteTypeRequest,
@@ -30,7 +30,7 @@ import {
 import { CrmConflictError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import { isUuid, optionalText, requiredText } from '../domain/fields.js';
 import { formatQuoteCodePattern, normalizeQuoteCodePattern } from '../domain/quote-code.js';
-import { normalizeSignature } from '../domain/quote-signature.js';
+import { normalizeSavedFields } from '../domain/saved-fields.js';
 import { requireSalesManager } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
 import type { CustomFieldRecord, QuoteFormStore, QuoteTemplateRecord, QuoteTypeRecord } from './quote-form-store.port.js';
@@ -109,25 +109,21 @@ export class QuoteFormService {
     return saved;
   }
 
-  // Chữ ký báo giá của chính mình ----------------------------------------------
+  // Trường đã lưu của chính mình ("Lưu dùng lại") -------------------------------
 
-  /** Chữ ký đã lưu của người đang đăng nhập (chỉ của chính mình, không xem được của người khác). */
-  async mySignature(actor: CrmActor): Promise<MyQuoteSignature> {
+  /** Trường đã lưu của người đang đăng nhập (chỉ của chính mình, không xem được của người khác). */
+  async mySavedFields(actor: CrmActor): Promise<MyQuoteSavedFields> {
     requireQuoteWriter(actor);
-    const [signature, updatedAt] = await Promise.all([
-      this.store.userSignature(actor.tenantId, actor.userId),
-      this.store.userSignatureUpdatedAt(actor.tenantId, actor.userId),
-    ]);
-    return { signature, updatedAt: signature ? updatedAt : null };
+    const saved = await this.store.userSavedFields(actor.tenantId, actor.userId);
+    return { fields: saved?.fields ?? [], updatedAt: saved?.updatedAt ?? null };
   }
 
-  /** Lưu chữ ký của chính mình (thay toàn bộ); chữ ký rỗng hẳn là xoá. Không ảnh hưởng báo giá đã lập (mỗi báo giá giữ bản chụp). */
-  async saveMySignature(actor: CrmActor, request: Partial<SaveMyQuoteSignatureRequest> | null | undefined): Promise<MyQuoteSignature> {
+  /** Lưu danh sách trường của chính mình (thay toàn bộ); rỗng là xoá hết. Báo giá đã lập không đổi. */
+  async saveMySavedFields(actor: CrmActor, request: Partial<SaveMyQuoteSavedFieldsRequest> | null | undefined): Promise<MyQuoteSavedFields> {
     requireQuoteWriter(actor);
-    // Thân chuẩn là `{ signature }`; client cũ gửi thẳng đối tượng chữ ký nhiều ô thì vẫn nhận (đổi thành văn bản).
-    const signature = normalizeSignature(request && typeof request === 'object' && 'signature' in request ? request.signature : request);
-    await this.store.saveUserSignature(actor.tenantId, actor.userId, signature);
-    return this.mySignature(actor);
+    const fields = normalizeSavedFields(request?.fields);
+    await this.store.saveUserSavedFields(actor.tenantId, actor.userId, fields);
+    return this.mySavedFields(actor);
   }
 
   // Loại báo giá --------------------------------------------------------------
