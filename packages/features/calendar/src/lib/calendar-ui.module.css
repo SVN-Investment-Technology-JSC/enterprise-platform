@@ -110,6 +110,13 @@
   font-weight: 500;
 }
 
+/* Công tắc đang bật (vd. "Chờ duyệt"). */
+.filterBtnOn {
+  border-color: var(--ept-info-300, #93c5fd);
+  background: var(--ept-info-50, #eff6ff);
+  color: var(--ept-info-700, #1d4ed8);
+}
+
 .staticLabel {
   display: inline-flex;
   align-items: center;

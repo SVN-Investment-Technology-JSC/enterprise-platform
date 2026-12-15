@@ -14,6 +14,7 @@ import {
   type CalendarFeedSource,
   type CalendarItem,
   type CalendarItemsResponse,
+  type CalendarPendingResponse,
   type CalendarPeopleTree,
   type CalendarRecurrence,
   type CalendarRelation,
@@ -69,7 +70,7 @@ import { buildScopePeople, placements, type OrgSnapshot } from './calendar-scope
 import { DataScopeResolver } from '@enterprise-platform/platform-data-scope';
 import * as store from './calendar.store.js';
 import type { CalendarDb, EventRecord } from './calendar.store.js';
-import { feedToItems, type HrmCalendarFeedClient } from './hrm-calendar-feed.js';
+import { feedToItems, pendingToItems, type HrmCalendarFeedClient } from './hrm-calendar-feed.js';
 
 export type CalendarDatabases = Pick<TenantCoreAccess, 'pool' | 'transaction'>;
 
@@ -462,10 +463,14 @@ export class CalendarService {
 
   /* ------------------------------ mục trên lịch ------------------------------ */
 
-  async items(
+  /**
+   * Phần dùng chung của `items` và `pending`: khoảng thời gian, những người được xem (mặc định chính mình; người ngoài phạm
+   * vi xem bị từ chối 403) và các nguồn được hỏi.
+   */
+  private async subjectsOf(
     principal: TenantUserPrincipal,
-    query: { from?: unknown; to?: unknown; userIds?: unknown; sources?: unknown; typeIds?: unknown },
-  ): Promise<CalendarItemsResponse> {
+    query: { from?: unknown; to?: unknown; userIds?: unknown; sources?: unknown },
+  ) {
     const viewer = this.reader(principal);
     const window = range(query.from, query.to);
     const db = await this.databases.pool(principal.tenantId);
@@ -474,9 +479,50 @@ export class CalendarService {
     const allowed = new Set(scope.people.map((person) => person.userId.toLowerCase()));
     const subjects = requested.length > 0 ? requested : [viewer.userId];
     if (subjects.some((userId) => !allowed.has(userId))) forbidden('Bạn không có quyền xem lịch của một hoặc nhiều người đã chọn.');
-
     const sources = new Set(csv(query.sources).map((source) => source.toUpperCase()));
     for (const source of sources) if (!['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY', 'DISPATCH'].includes(source)) fail('Nguồn lịch không hợp lệ.');
+    return { viewer, window, db, scope, subjects, sources };
+  }
+
+  /**
+   * Cột "Chờ duyệt" cạnh lịch: đơn nghỉ và công tác CHƯA duyệt của đúng những người đang được xem (cùng phạm vi xem, cùng
+   * khoảng thời gian, cùng bộ lọc nguồn với `items`). Chỉ người, loại đơn, ngày và người chờ duyệt; không lý do hay nơi đến.
+   * HRM lỗi hoặc quá hạn thì trả danh sách rỗng. Không đổi gì ở HRM và không cấp quyền duyệt.
+   */
+  async pending(
+    principal: TenantUserPrincipal,
+    query: { from?: unknown; to?: unknown; userIds?: unknown; sources?: unknown },
+  ): Promise<CalendarPendingResponse> {
+    const { window, db, scope, subjects, sources } = await this.subjectsOf(principal, query);
+    const wantsLeaveOrTrip = sources.size === 0 || sources.has('LEAVE') || sources.has('TRIP');
+    if (!wantsLeaveOrTrip) return { items: [] };
+    const settings = new Map((await store.listFeedSettings(db)).map((setting) => [setting.source, setting]));
+    if (!settings.get('LEAVE')?.enabled && !settings.get('TRIP')?.enabled) return { items: [] };
+    const pending = await this.hrm
+      .readPending(principal.tenantId, {
+        from: localDateString(window.from),
+        to: localDateString(new Date(window.to.getTime() - 1)),
+        userIds: subjects,
+      })
+      .catch(() => null);
+    if (!pending) return { items: [] };
+    const people = new Map(scope.people.map((person) => [person.userId.toLowerCase(), person]));
+    return {
+      items: pendingToItems(pending, {
+        settings,
+        subjectUserIds: new Set(subjects),
+        names: new Map([...people].map(([id, person]) => [id, person.name])),
+        relationOf: (userId): CalendarRelation => people.get(userId.toLowerCase())?.relation ?? 'OTHER',
+        sources,
+      }),
+    };
+  }
+
+  async items(
+    principal: TenantUserPrincipal,
+    query: { from?: unknown; to?: unknown; userIds?: unknown; sources?: unknown; typeIds?: unknown },
+  ): Promise<CalendarItemsResponse> {
+    const { viewer, window, db, scope, subjects, sources } = await this.subjectsOf(principal, query);
     const typeIds = new Set(uuidList(csv(query.typeIds), 'Loại lịch', 100));
     const wantEvents = sources.size === 0 || sources.has('EVENT');
     const people = new Map(scope.people.map((person) => [person.userId.toLowerCase(), person]));

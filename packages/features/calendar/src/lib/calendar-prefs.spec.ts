@@ -41,3 +41,15 @@ describe('nguồn Điều xe', () => {
     expect(DEFAULT_PREFS.sources).toContain('DISPATCH');
   });
 });
+
+describe('cột Chờ duyệt', () => {
+  it('mặc định bật; chỉ tắt khi người dùng đã tắt; lưu rồi đọc lại', () => {
+    expect(DEFAULT_PREFS.showPending).toBe(true);
+    expect(parsePrefs({}).showPending).toBe(true);
+    expect(parsePrefs({ showPending: 'x' }).showPending).toBe(true);
+    expect(parsePrefs({ showPending: false }).showPending).toBe(false);
+    savePrefs({ ...DEFAULT_PREFS, showPending: false });
+    expect(loadPrefs().showPending).toBe(false);
+    window.localStorage.clear();
+  });
+});

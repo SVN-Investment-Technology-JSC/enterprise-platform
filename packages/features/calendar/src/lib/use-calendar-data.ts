@@ -1,6 +1,6 @@
 'use client';
 
-import type { CalendarDispatch, CalendarFleet, CalendarItem, CalendarItemsQuery, CalendarRoomBooking } from '@enterprise-platform/contracts-calendar';
+import type { CalendarDispatch, CalendarFleet, CalendarItem, CalendarItemsQuery, CalendarPendingItem, CalendarRoomBooking } from '@enterprise-platform/contracts-calendar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CalendarApi } from './calendar-api';
 
@@ -43,6 +43,12 @@ function useLoaded<T>(enabled: boolean, key: string, load: () => Promise<readonl
 export function useCalendarItems(api: CalendarApi, enabled: boolean, query: CalendarItemsQuery): Loaded<CalendarItem> {
   const key = JSON.stringify([query.from, query.to, query.userIds, query.sources, query.typeIds]);
   return useLoaded(enabled, key, async () => (await api.items(query)).items);
+}
+
+/** Đơn chờ duyệt cho cột cạnh lịch: cùng khoảng, người xem và nguồn với lưới (không có loại lịch, loại này chỉ áp cho lịch EVENT). */
+export function useCalendarPending(api: CalendarApi, enabled: boolean, query: Omit<CalendarItemsQuery, 'typeIds'>): Loaded<CalendarPendingItem> {
+  const key = JSON.stringify([query.from, query.to, query.userIds, query.sources]);
+  return useLoaded(enabled, key, async () => (await api.pending(query)).items);
 }
 
 export function useRoomBookings(api: CalendarApi, enabled: boolean, from: string, to: string, roomIds: readonly string[]): Loaded<CalendarRoomBooking> {
