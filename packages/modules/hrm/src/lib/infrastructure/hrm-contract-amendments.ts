@@ -259,7 +259,12 @@ export async function createAmendment(
   options: { expectedUpdatedAt?: unknown; trusted?: boolean; sourceDecisionId?: string | null; salaryAppliedByDecision?: boolean } = {},
 ): Promise<Row> {
   const parent = await lockParent(db, tenantId, parentId, options.expectedUpdatedAt);
-  const body = legacyBody(rawBody as Record<string, unknown>, parent, canSetContractSalary(actor.permissions));
+  // Thân cũ (không có `kinds`) thiếu quyền đặt lương, hoặc nhân viên giữ chức vụ cao hơn người lập: bỏ mức lương, phụ lục
+  // giữ lương hợp đồng gốc (như trước). Thân có cấu trúc đòi đổi lương thì `assertCanSetSalary` báo 403.
+  const canSalary =
+    canSetContractSalary(actor.permissions) &&
+    !(await loadSalaryRankFilter(db, tenantId, actor))?.hiddenEmployeeIds.has(String(parent.employee_id));
+  const body = legacyBody(rawBody as Record<string, unknown>, parent, canSalary);
   const prepared = await prepareAmendment(db, tenantId, actor, parent, body, options);
   const code = prepared.code ?? (await amendmentCodeFor(db, tenantId, parent));
   const row = {
