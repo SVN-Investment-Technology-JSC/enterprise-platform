@@ -162,7 +162,15 @@ export type ChatSystemEvent =
   | { readonly type: 'member.left' }
   | { readonly type: 'title.changed'; readonly title: string }
   /** Đặt ảnh đại diện nhóm; gỡ ảnh thì có `removed: true`. */
-  | { readonly type: 'avatar.changed'; readonly removed?: boolean };
+  | { readonly type: 'avatar.changed'; readonly removed?: boolean }
+  /** Trưởng nhóm bổ nhiệm (`deputy`) hoặc gỡ (`member`) phó nhóm. */
+  | { readonly type: 'role.changed'; readonly userId: string; readonly role: 'deputy' | 'member' }
+  /** Trưởng nhóm nhường quyền cho `userId`. */
+  | { readonly type: 'owner.transferred'; readonly userId: string }
+  /** Vào nhóm bằng liên kết mời hoặc được duyệt yêu cầu tham gia. */
+  | { readonly type: 'member.joined'; readonly viaLink?: boolean }
+  | { readonly type: 'note.created'; readonly title: string }
+  | { readonly type: 'poll.created'; readonly question: string };
 
 export interface ChatReactionSummary {
   readonly reaction: ChatReaction;
@@ -265,10 +273,13 @@ export interface ChatMessagePreview {
   readonly mentionsMe?: boolean;
 }
 
+/** Vai trò trong nhóm: trưởng nhóm, phó nhóm, thành viên (như Zalo). */
+export type ChatMemberRole = 'owner' | 'deputy' | 'member';
+
 /** Mốc đã đọc / đã nhận của một thành viên. */
 export interface ChatMemberView {
   readonly userId: string;
-  readonly role: 'owner' | 'member';
+  readonly role: ChatMemberRole;
   readonly lastReadAt: string | null;
   readonly lastDeliveredAt: string | null;
 }
@@ -283,7 +294,7 @@ export interface ChatConversationView {
   /** Thành viên đang trong cuộc trò chuyện; cuộc chung toàn công ty không liệt kê (là mọi người). */
   readonly memberIds: readonly string[];
   readonly memberCount: number;
-  readonly myRole: 'owner' | 'member' | null;
+  readonly myRole: ChatMemberRole | null;
   /** Đang tắt thông báo (vô thời hạn, hoặc còn trong thời gian `mutedUntil`). */
   readonly muted: boolean;
   /** Tắt thông báo tạm thời đến thời điểm này (ISO); null khi tắt vô thời hạn hoặc không tắt. Hết hạn thì tự bật lại. */
@@ -305,6 +316,167 @@ export interface ChatConversationView {
    * `core.chat.company.manage`); vắng ở nhóm và 1-1 (nhóm: mọi thành viên đổi được như trước).
    */
   readonly canManage?: boolean;
+  /** Nhóm: thiết lập quản lý nhóm (vắng ở máy chủ cũ hoặc tenant chưa chạy migration 0056 = mặc định, xem `DEFAULT_CHAT_GROUP_SETTINGS`). */
+  readonly groupSettings?: ChatGroupSettings;
+}
+
+/**
+ * Quản lý nhóm (như Zalo, chỉ trưởng/phó nhóm đổi được). Mặc định: cho phép hết, không duyệt.
+ * - `membersEditInfo`: thành viên đổi tên, ảnh nhóm;
+ * - `membersPin`: thành viên ghim tin nhắn, tạo ghi chú, tạo bình chọn;
+ * - `membersPost`: thành viên gửi tin (tắt = chỉ trưởng/phó nhóm gửi tin);
+ * - `joinApproval`: thành viên mới (thêm bởi thành viên thường hoặc vào qua liên kết) phải được trưởng/phó nhóm duyệt.
+ */
+export interface ChatGroupSettings {
+  readonly membersEditInfo: boolean;
+  readonly membersPin: boolean;
+  readonly membersPost: boolean;
+  readonly joinApproval: boolean;
+}
+
+export const DEFAULT_CHAT_GROUP_SETTINGS: ChatGroupSettings = {
+  membersEditInfo: true,
+  membersPin: true,
+  membersPost: true,
+  joinApproval: false,
+};
+
+/** Trưởng nhóm và phó nhóm: được quản lý nhóm. */
+export function isChatGroupAdmin(role: ChatMemberRole | null | undefined): boolean {
+  return role === 'owner' || role === 'deputy';
+}
+
+export interface ChatGroupMemberView {
+  readonly userId: string;
+  readonly role: ChatMemberRole;
+  readonly joinedAt: string;
+}
+
+export interface ChatJoinRequestView {
+  readonly userId: string;
+  /** Người thêm hộ; trùng `userId` là tự xin vào qua liên kết. */
+  readonly requestedBy: string;
+  readonly requestedAt: string;
+}
+
+/**
+ * `GET conversations/:id/group-info`: những thứ của nhóm mà danh sách cuộc không mang: vai trò từng thành viên, liên kết mời
+ * (`inviteToken` null = chưa bật liên kết) và yêu cầu chờ duyệt (chỉ trưởng/phó nhóm thấy, người khác nhận mảng rỗng).
+ * Đường dẫn mời trên web: `chatInviteLink(token)`.
+ */
+export interface ChatGroupInfo {
+  readonly settings: ChatGroupSettings;
+  readonly members: readonly ChatGroupMemberView[];
+  readonly inviteToken: string | null;
+  readonly joinRequests: readonly ChatJoinRequestView[];
+}
+
+/** `PATCH conversations/:id/group-settings` (trưởng/phó nhóm): chỉ gửi khoá cần đổi. */
+export type UpdateChatGroupSettingsRequest = Partial<ChatGroupSettings>;
+
+/** `PUT conversations/:id/members/:userId/role` (trưởng nhóm): bổ nhiệm hoặc gỡ phó nhóm. */
+export interface SetChatMemberRoleRequest {
+  readonly role: 'deputy' | 'member';
+}
+
+/** `POST conversations/:id/transfer-owner` (trưởng nhóm): nhường quyền trưởng nhóm, người cũ thành thành viên. */
+export interface TransferChatOwnerRequest {
+  readonly userId: string;
+}
+
+/** Đường dẫn tham gia nhóm bằng liên kết; web mở hộp thoại tham gia ở `#chat/join/<token>`. */
+export function chatInviteLink(token: string): string {
+  return `/dashboard#chat/join/${encodeURIComponent(token)}`;
+}
+
+/** Xem trước nhóm trước khi vào (`GET conversations/join/:token`). */
+export interface ChatJoinPreview {
+  readonly conversationId: string;
+  readonly title: string;
+  readonly memberCount: number;
+  readonly avatarVersion: number | null;
+  /** Đã là thành viên. */
+  readonly joined: boolean;
+  /** Đã xin vào và đang chờ duyệt. */
+  readonly pending: boolean;
+  readonly requiresApproval: boolean;
+}
+
+/** `POST conversations/join/:token`: vào nhóm ngay (`joined`) hoặc gửi yêu cầu chờ duyệt (`pending`). */
+export interface ChatJoinResult {
+  readonly status: 'joined' | 'pending';
+  readonly conversation: ChatConversationView | null;
+}
+
+/** Ghi chú nhóm (ghim lên đầu bảng tin được). */
+export interface ChatNoteView {
+  readonly id: string;
+  readonly title: string;
+  readonly body: string;
+  readonly pinned: boolean;
+  readonly createdBy: string;
+  readonly createdAt: string;
+  readonly updatedBy: string;
+  readonly updatedAt: string;
+}
+
+export const CHAT_NOTE_TITLE_MAX = 120;
+export const CHAT_NOTE_BODY_MAX = 5000;
+/** Số ghi chú ghim tối đa của một nhóm. */
+export const CHAT_MAX_PINNED_NOTES = 3;
+
+/** `POST conversations/:id/notes` và `PATCH conversations/:id/notes/:noteId` (chỉ khoá cần đổi). */
+export interface SaveChatNoteRequest {
+  readonly title?: string;
+  readonly body?: string;
+  readonly pinned?: boolean;
+}
+
+export interface ChatPollOptionView {
+  readonly id: string;
+  readonly label: string;
+  readonly voteCount: number;
+  /** Người đã chọn; rỗng với bình chọn ẩn danh (chỉ người tạo cũng không thấy). */
+  readonly voterIds: readonly string[];
+  /** Mình đã chọn lựa chọn này. */
+  readonly voted: boolean;
+}
+
+export interface ChatPollView {
+  readonly id: string;
+  readonly question: string;
+  readonly multiple: boolean;
+  readonly allowAddOptions: boolean;
+  readonly anonymous: boolean;
+  /** Hạn bình chọn (ISO); null là không hạn. */
+  readonly endsAt: string | null;
+  /** Đã khoá (thủ công hoặc hết hạn). */
+  readonly closed: boolean;
+  readonly createdBy: string;
+  readonly createdAt: string;
+  /** Số người đã bình chọn (mỗi người một lần dù chọn nhiều). */
+  readonly voterCount: number;
+  readonly options: readonly ChatPollOptionView[];
+}
+
+export const CHAT_POLL_QUESTION_MAX = 200;
+export const CHAT_POLL_OPTION_MAX = 200;
+export const CHAT_POLL_MIN_OPTIONS = 2;
+export const CHAT_POLL_MAX_OPTIONS = 20;
+
+/** `POST conversations/:id/polls`. */
+export interface CreateChatPollRequest {
+  readonly question: string;
+  readonly options: readonly string[];
+  readonly multiple?: boolean;
+  readonly allowAddOptions?: boolean;
+  readonly anonymous?: boolean;
+  readonly endsAt?: string | null;
+}
+
+/** `PUT conversations/:id/polls/:pollId/votes`: thay toàn bộ lựa chọn của mình; mảng rỗng là bỏ phiếu. */
+export interface VoteChatPollRequest {
+  readonly optionIds: readonly string[];
 }
 
 export interface ChatConversationList {

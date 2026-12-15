@@ -1,12 +1,18 @@
 import type {
   AddChatMembersRequest,
+  CreateChatPollRequest,
   CreateDirectChatRequest,
   CreateGroupChatRequest,
   ForwardChatMessageRequest,
   InitiateChatAttachmentRequest,
   MarkChatReadRequest,
   ReactChatMessageRequest,
+  SaveChatNoteRequest,
   SendChatMessageRequest,
+  SetChatMemberRoleRequest,
+  TransferChatOwnerRequest,
+  UpdateChatGroupSettingsRequest,
+  VoteChatPollRequest,
   UpdateChatLocationRequest,
   SetChatGroupAvatarRequest,
   UpdateChatConversationRequest,
@@ -77,6 +83,123 @@ export class ChatController {
   async group(@Req() request: Request, @Body() body: CreateGroupChatRequest) {
     const principal = await this.writer(request);
     return this.chat.createGroup(principal, body);
+  }
+
+  /* ------------------ Quản lý nhóm (vai trò, thiết lập, liên kết mời, ghi chú, bình chọn) ------------------ */
+
+  /** Xem trước nhóm của một liên kết mời (route tĩnh, đặt trước `conversations/:id`). */
+  @Get('conversations/join/:token')
+  async joinPreview(@Req() request: Request, @Param('token') token: string) {
+    return this.chat.groups.joinPreview(await this.access.authorizedPrincipal(request), token);
+  }
+
+  /** Vào nhóm bằng liên kết mời: vào ngay hoặc gửi yêu cầu chờ duyệt. */
+  @Post('conversations/join/:token')
+  @HttpCode(200)
+  async join(@Req() request: Request, @Param('token') token: string) {
+    return this.chat.groups.join(await this.writer(request), token);
+  }
+
+  @Get('conversations/:id/group-info')
+  async groupInfo(@Req() request: Request, @Param('id') id: string) {
+    return this.chat.groups.info(await this.access.authorizedPrincipal(request), id);
+  }
+
+  @Patch('conversations/:id/group-settings')
+  async groupSettings(@Req() request: Request, @Param('id') id: string, @Body() body: UpdateChatGroupSettingsRequest) {
+    return this.chat.groups.updateSettings(await this.writer(request), id, body);
+  }
+
+  @Put('conversations/:id/members/:userId/role')
+  async memberRole(@Req() request: Request, @Param('id') id: string, @Param('userId') userId: string, @Body() body: SetChatMemberRoleRequest) {
+    return this.chat.groups.setRole(await this.writer(request), id, userId, body?.role);
+  }
+
+  @Post('conversations/:id/transfer-owner')
+  @HttpCode(200)
+  async transferOwner(@Req() request: Request, @Param('id') id: string, @Body() body: TransferChatOwnerRequest) {
+    return this.chat.groups.transferOwner(await this.writer(request), id, body?.userId);
+  }
+
+  @Post('conversations/:id/dissolve')
+  @HttpCode(204)
+  async dissolve(@Req() request: Request, @Param('id') id: string) {
+    await this.chat.groups.dissolve(await this.writer(request), id);
+  }
+
+  @Post('conversations/:id/invite')
+  @HttpCode(200)
+  async createInvite(@Req() request: Request, @Param('id') id: string) {
+    return this.chat.groups.createInvite(await this.writer(request), id);
+  }
+
+  @Delete('conversations/:id/invite')
+  async revokeInvite(@Req() request: Request, @Param('id') id: string) {
+    return this.chat.groups.revokeInvite(await this.writer(request), id);
+  }
+
+  @Post('conversations/:id/join-requests/:userId/approve')
+  @HttpCode(200)
+  async approveRequest(@Req() request: Request, @Param('id') id: string, @Param('userId') userId: string) {
+    return this.chat.groups.approveRequest(await this.writer(request), id, userId);
+  }
+
+  @Delete('conversations/:id/join-requests/:userId')
+  async rejectRequest(@Req() request: Request, @Param('id') id: string, @Param('userId') userId: string) {
+    return this.chat.groups.rejectRequest(await this.writer(request), id, userId);
+  }
+
+  @Get('conversations/:id/notes')
+  async notes(@Req() request: Request, @Param('id') id: string) {
+    return { notes: await this.chat.groups.notes(await this.access.authorizedPrincipal(request), id) };
+  }
+
+  @Post('conversations/:id/notes')
+  async createNote(@Req() request: Request, @Param('id') id: string, @Body() body: SaveChatNoteRequest) {
+    return this.chat.groups.createNote(await this.writer(request), id, body);
+  }
+
+  @Patch('conversations/:id/notes/:noteId')
+  async updateNote(@Req() request: Request, @Param('id') id: string, @Param('noteId') noteId: string, @Body() body: SaveChatNoteRequest) {
+    return this.chat.groups.updateNote(await this.writer(request), id, noteId, body);
+  }
+
+  @Delete('conversations/:id/notes/:noteId')
+  @HttpCode(204)
+  async deleteNote(@Req() request: Request, @Param('id') id: string, @Param('noteId') noteId: string) {
+    await this.chat.groups.deleteNote(await this.writer(request), id, noteId);
+  }
+
+  @Get('conversations/:id/polls')
+  async polls(@Req() request: Request, @Param('id') id: string) {
+    return { polls: await this.chat.groups.polls(await this.access.authorizedPrincipal(request), id) };
+  }
+
+  @Post('conversations/:id/polls')
+  async createPoll(@Req() request: Request, @Param('id') id: string, @Body() body: CreateChatPollRequest) {
+    return this.chat.groups.createPoll(await this.writer(request), id, body);
+  }
+
+  @Put('conversations/:id/polls/:pollId/votes')
+  async votePoll(@Req() request: Request, @Param('id') id: string, @Param('pollId') pollId: string, @Body() body: VoteChatPollRequest) {
+    return this.chat.groups.vote(await this.writer(request), id, pollId, body?.optionIds);
+  }
+
+  @Post('conversations/:id/polls/:pollId/options')
+  async addPollOption(@Req() request: Request, @Param('id') id: string, @Param('pollId') pollId: string, @Body() body: { label?: string }) {
+    return this.chat.groups.addOption(await this.writer(request), id, pollId, body?.label);
+  }
+
+  @Post('conversations/:id/polls/:pollId/close')
+  @HttpCode(200)
+  async closePoll(@Req() request: Request, @Param('id') id: string, @Param('pollId') pollId: string) {
+    return this.chat.groups.closePoll(await this.writer(request), id, pollId);
+  }
+
+  @Delete('conversations/:id/polls/:pollId')
+  @HttpCode(204)
+  async deletePoll(@Req() request: Request, @Param('id') id: string, @Param('pollId') pollId: string) {
+    await this.chat.groups.deletePoll(await this.writer(request), id, pollId);
   }
 
   @Get('conversations/:id')
