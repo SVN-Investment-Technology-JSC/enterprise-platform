@@ -387,7 +387,7 @@ const SYSTEM_ROLES = new Set(['inbox', 'sent', 'drafts', 'trash', 'junk', 'archi
 
 function folderName(path: string): string {
   const name = path.trim();
-  if (!name || name.length > 200 || /[\u0000-\u001f*%]/.test(name)) throw mailInvalid('Tên thư mục không hợp lệ.');
+  if (!name || name.length > 200 || Array.from(name).some((char) => char.charCodeAt(0) < 32 || '*%'.includes(char))) throw mailInvalid('Tên thư mục không hợp lệ.');
   return name;
 }
 
