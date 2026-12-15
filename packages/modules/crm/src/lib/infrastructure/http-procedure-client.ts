@@ -1,4 +1,5 @@
 import type { ProcedureDefinitionOption } from '@enterprise-platform/contracts-crm';
+import type { ManagedDefinitionRequest, ProcedureStepOverview } from '../application/approval-flow.port.js';
 import type {
   ForwardedSession,
   ProcedureActionableReader,
@@ -158,6 +159,37 @@ export class HttpProcedureClient implements ProcedureClient, ProcedureActionable
     if (response.status === 404) return 'missing';
     if (response.status === 409) return 'finished';
     throw procedureUnavailable(await errorMessage(response, `Quy trình trả mã ${response.status}.`));
+  }
+
+  /** Dựng và công bố định nghĩa của một luồng duyệt (`POST /v1/internal/managed-definitions`). */
+  async createManagedDefinition(tenantId: string, request: ManagedDefinitionRequest): Promise<{ id: string; code: string; name: string }> {
+    const response = await this.call(this.url('/v1/internal/managed-definitions'), {
+      method: 'POST',
+      headers: { ...this.serviceHeaders(tenantId), 'content-type': 'application/json' },
+      signal: AbortSignal.timeout(20_000),
+      body: JSON.stringify(request),
+    });
+    if (!response.ok) {
+      const message = await errorMessage(response, `Quy trình trả mã ${response.status}.`);
+      if ([401, 403, 408, 429].includes(response.status) || response.status >= 500) throw procedureUnavailable(message);
+      throw new CrmError(PROCEDURE_REJECTED, message, 422);
+    }
+    const body = (await response.json().catch(() => ({}))) as { id?: unknown; code?: unknown; name?: unknown };
+    if (typeof body.id !== 'string' || !body.id) throw procedureUnavailable('Quy trình không trả mã định nghĩa.');
+    return { id: body.id, code: typeof body.code === 'string' ? body.code : '', name: typeof body.name === 'string' ? body.name : '' };
+  }
+
+  /** Các bước của hồ sơ (`GET /v1/internal/instances/:id/step-overview`); 404 là `undefined`. Lỗi hạ tầng ném 503. */
+  async stepOverview(tenantId: string, instanceId: string): Promise<ProcedureStepOverview | undefined> {
+    const response = await this.call(this.url(`/v1/internal/instances/${encodeURIComponent(instanceId)}/step-overview`), {
+      headers: this.serviceHeaders(tenantId),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (response.status === 404) return undefined;
+    if (!response.ok) throw procedureUnavailable(await errorMessage(response, `Quy trình trả mã ${response.status}.`));
+    const body = (await response.json().catch(() => null)) as ProcedureStepOverview | null;
+    if (!body || !Array.isArray(body.steps)) throw procedureUnavailable('Quy trình trả dữ liệu tiến trình không hợp lệ.');
+    return body;
   }
 
   /**

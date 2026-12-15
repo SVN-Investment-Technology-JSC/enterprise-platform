@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { QuoteStatus } from '@enterprise-platform/contracts-crm';
-import type { ApprovalLinks, CrmProcedureSourceType, ProcedureClient } from '../application/quote-store.port.js';
+import type { ApprovalLinks, CrmProcedureSourceType, ProcedureClient, StartProcedureInstance } from '../application/quote-store.port.js';
 import type { PeopleDirectory } from '../application/sales-store.port.js';
+import type { OrganizationDirectory } from '../application/organization-scope.port.js';
+import { approvalFlowKindOfSource, findApprovalFlowByDefinition, loadApprovalFlowAttributes } from './approval-flow-attributes.js';
 import { CrmError } from '../domain/crm.error.js';
 import { isUuid } from '../domain/fields.js';
 import { canQuoteSystemTransition, QUOTE_PROCEDURE_REVERSED_REASON } from '../domain/quote.js';
@@ -68,11 +70,32 @@ export class PostgresApprovalLinks implements ApprovalLinks {
     private readonly procedures: ProcedureClient,
     /** Danh bạ để ghi tên người phụ trách vào thông tin nguồn; không có thì bỏ dòng đó. */
     private readonly people?: PeopleDirectory,
+    /** Sơ đồ tổ chức để tính đơn vị của người phụ trách cho điều kiện của luồng duyệt; không có thì bỏ trường đó. */
+    private readonly organization?: Pick<OrganizationDirectory, 'structure'>,
   ) {}
 
   /** Thông tin nguồn của liên kết (báo giá, PAKD); lỗi đọc thì bỏ qua, không chặn việc tạo hồ sơ. */
   private summaryOf(tenantId: string, sourceType: string, sourceId: string) {
     return loadSourceSummary(this.database, tenantId, sourceType, sourceId, this.people).catch(() => null);
+  }
+
+  /**
+   * Hồ sơ của một luồng duyệt (Quy trình duyệt trong Kinh doanh): kèm giá trị các trường điều kiện và người theo dõi.
+   * Định nghĩa không thuộc luồng nào (cách duyệt cũ: gắn thẳng một quy trình) thì không có gì thêm. Lỗi đọc ném ra để liên
+   * kết thử lại, không tạo hồ sơ thiếu dữ liệu điều kiện (sẽ rơi nhầm vào nhánh "Còn lại").
+   */
+  private async flowExtras(
+    tenantId: string,
+    sourceType: string,
+    sourceId: string,
+    definitionId: string,
+  ): Promise<Pick<StartProcedureInstance, 'attributeValues' | 'observerIds'>> {
+    const kind = approvalFlowKindOfSource(sourceType);
+    if (!kind) return {};
+    const flow = await findApprovalFlowByDefinition(this.database, tenantId, definitionId);
+    if (!flow) return {};
+    const attributeValues = await loadApprovalFlowAttributes(this.database, tenantId, kind, sourceId, this.organization);
+    return { attributeValues, ...(flow.followerUserIds.length ? { observerIds: flow.followerUserIds } : {}) };
   }
 
   async cancel(
@@ -108,6 +131,7 @@ export class PostgresApprovalLinks implements ApprovalLinks {
     if (!link) return;
     try {
       const sourceSummary = await this.summaryOf(tenantId, link.source_type, link.source_id);
+      const flowExtras = await this.flowExtras(tenantId, link.source_type, link.source_id, link.definition_id);
       const instance = await this.procedures.startInstance(tenantId, {
         definitionId: link.definition_id,
         title: link.title,
@@ -118,6 +142,7 @@ export class PostgresApprovalLinks implements ApprovalLinks {
         // Người lập là vai S của bước đầu: Quy trình tự hoàn tất bước đó.
         autoCompleteInitiatorStep: true,
         ...(sourceSummary ? { sourceSummary } : {}),
+        ...flowExtras,
       });
       await pool.query(
         `UPDATE crm_schema.procedure_links

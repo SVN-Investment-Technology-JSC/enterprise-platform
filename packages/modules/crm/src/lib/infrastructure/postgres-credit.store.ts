@@ -16,6 +16,7 @@ import { isUuid } from '../domain/fields.js';
 import { writeAuditLog, type CrmSqlClient } from './audit-log.js';
 import type { CrmDatabase } from './crm.database.js';
 import { writeCrmOutbox } from './crm-outbox.js';
+import { readActiveApprovalFlow } from './postgres-approval-flow.store.js';
 import { PROCEDURE_START_MAX_ATTEMPTS, type ProcedureCompletedPayload } from './quote-procedure-links.js';
 import { lockOrder, SALES_ORDER_AUDIT_ENTITY } from './postgres-sales-order.store.js';
 import { toIso } from './sql-helpers.js';
@@ -78,7 +79,10 @@ export class PostgresCreditStore implements CreditStore {
           `SELECT mode, procedure_definition_id FROM crm_schema.approval_bindings WHERE kind = 'ORDER_CREDIT'`,
         )
       ).rows[0];
-      const viaProcedure = binding?.mode === 'PROCEDURE' && !!binding.procedure_definition_id;
+      // Luồng duyệt Hoạt động (Quy trình duyệt trong Kinh doanh) thắng cách duyệt đã gắn.
+      const flow = await readActiveApprovalFlow(client, 'ORDER_CREDIT');
+      const definitionId = flow?.definitionId ?? (binding?.mode === 'PROCEDURE' ? binding.procedure_definition_id : null);
+      const viaProcedure = !!definitionId;
       const inserted = await client.query<{ id: string }>(
         `INSERT INTO crm_schema.order_credit_requests
            (order_id, customer_id, order_amount, balance, credit_limit, mode, message, created_by)
@@ -123,7 +127,7 @@ export class PostgresCreditStore implements CreditStore {
             linkId,
             CRM_ORDER_CREDIT_SOURCE_TYPE,
             requestId,
-            binding.procedure_definition_id,
+            definitionId,
             `Duyệt vượt hạn mức công nợ đơn ${locked.code}`.slice(0, 500),
             request.actorId,
             `crm:${linkId}`,
