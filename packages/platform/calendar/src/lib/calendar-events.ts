@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   CORE_CALENDAR_CANCELLED_EVENT,
   CORE_CALENDAR_FLEET_DISPATCHED_EVENT,
+  CORE_CALENDAR_FLEET_REQUEST_EVENT,
   CORE_CALENDAR_FLEET_TRIP_EVENT,
   CORE_CALENDAR_INVITED_EVENT,
   CORE_CALENDAR_REMINDER_EVENT,
@@ -9,6 +10,7 @@ import {
   CORE_CALENDAR_UPDATED_EVENT,
   type CoreCalendarEventPayload,
   type CoreCalendarFleetDispatchPayload,
+  type CoreCalendarFleetRequestPayload,
   type CoreCalendarFleetTripPayload,
 } from '@enterprise-platform/contracts-calendar';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
@@ -122,6 +124,43 @@ export async function writeFleetTripEvent(
        (id, aggregate_type, aggregate_id, event_type, event_version, payload, occurred_at)
      VALUES ($1, 'core-calendar-fleet-dispatch', $2, $3, 1, $4::jsonb, $5)`,
     [event.id, payload.eventId, event.type, JSON.stringify(event), event.occurredAt],
+  );
+  return true;
+}
+
+/**
+ * Ghi sự kiện báo về một đăng ký xe vào outbox, trong CÙNG giao dịch với thay đổi. Người nhận gồm người cụ thể (`recipientUserIds`,
+ * bị loại trùng) và người giữ quyền (`recipientPermissions`, giải ở bộ thông báo); người thao tác bị loại ở bộ thông báo. Không có ai
+ * nhận thì không ghi gì (trả false).
+ */
+export async function writeFleetRequestEvent(
+  db: CalendarDb,
+  tenantId: string,
+  payload: CoreCalendarFleetRequestPayload,
+  newId: () => string = randomUUID,
+): Promise<boolean> {
+  const seen = new Set<string>();
+  const recipients: string[] = [];
+  for (const raw of payload.recipientUserIds) {
+    const id = raw.toLowerCase();
+    if (seen.has(id) || id === payload.actorUserId.toLowerCase()) continue;
+    seen.add(id);
+    recipients.push(raw);
+  }
+  if (recipients.length === 0 && payload.recipientPermissions.length === 0) return false;
+  const event = createIntegrationEvent({
+    id: newId(),
+    type: CORE_CALENDAR_FLEET_REQUEST_EVENT,
+    tenantId,
+    source: SOURCE,
+    correlationId: payload.requestId,
+    payload: { ...payload, recipientUserIds: recipients },
+  });
+  await db.query(
+    `INSERT INTO integration_schema.outbox_events
+       (id, aggregate_type, aggregate_id, event_type, event_version, payload, occurred_at)
+     VALUES ($1, 'core-calendar-fleet-request', $2, $3, 1, $4::jsonb, $5)`,
+    [event.id, payload.requestId, event.type, JSON.stringify(event), event.occurredAt],
   );
   return true;
 }

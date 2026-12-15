@@ -1491,6 +1491,65 @@ describe('lịch biểu (core.calendar-event.*)', () => {
     expect(changed?.aggregationKey).toBe(`calendar:fleet-trip:${eventId}:driver`);
   });
 
+  it('đăng ký xe: báo người duyệt (theo quyền và người chỉ định), người đăng ký, người được báo; nêu giờ, nơi đến, ưu tiên, xe, lý do và mở đúng đăng ký', async () => {
+    const holders: Record<string, string[]> = { 'core.calendar.fleet.approve': ['user-p', 'user-a'], 'core.calendar.settings': ['user-p', 'user-q'] };
+    const link = `/calendar?fleetRequest=${eventId}`;
+    const notify = (overrides: Record<string, unknown>) =>
+      registry.resolve(
+        {
+          ...event('core.calendar-fleet.request-notified', {
+            requestId: eventId,
+            kind: 'submitted',
+            audience: 'approver',
+            recipientUserIds: ['user-s'],
+            recipientPermissions: ['core.calendar.fleet.approve', 'core.calendar.settings'],
+            requesterUserId: 'user-a',
+            requesterName: 'Nguyễn Văn An',
+            startAt: '2026-12-01T01:00:00.000Z',
+            endAt: '2026-12-01T10:00:00.000Z',
+            origin: null,
+            destination: 'Nhà máy Tây Ninh',
+            purpose: 'Khảo sát',
+            priority: 'URGENT',
+            projects: ['DA01'],
+            vehicleName: null,
+            plateNo: null,
+            driverName: null,
+            reason: null,
+            actorUserId: 'user-a',
+            actorName: 'Nguyễn Văn An',
+            deepLink: link,
+            ...overrides,
+          }),
+          occurredAt: '2026-10-05T08:00:00.000Z',
+        },
+        { ...directory(), usersWithPermission: async (permission: string) => holders[permission] ?? [] },
+      );
+    const submitted = await notify({});
+    // Người đăng ký (actor) không nhận dù giữ quyền duyệt; người chỉ định và người giữ quyền nhận, không trùng.
+    expect([...(submitted?.recipients ?? [])].sort()).toEqual(['user-p', 'user-q', 'user-s']);
+    expect(submitted?.policy).toMatchObject({ module: 'calendar', category: 'calendar-fleet', priority: 'actionable' });
+    expect(submitted?.template).toMatchObject({
+      title: 'Có đăng ký xe chờ bạn duyệt',
+      body: 'Nguyễn Văn An · 01/12/2026 08:00 - 17:00 · Đến Nhà máy Tây Ninh · Ưu tiên khẩn · Dự án DA01',
+      deepLink: link,
+      sourceType: 'calendar_fleet_request',
+    });
+    expect((await notify({ audience: 'informed', recipientPermissions: [] }))?.template.title).toBe('Nguyễn Văn An đăng ký xe');
+    const approved = await notify({ kind: 'approved', audience: 'requester', recipientUserIds: ['user-a', 'user-b'], recipientPermissions: [], plateNo: '51A-123.45', vehicleName: 'Toyota Innova', driverName: 'Nguyễn Văn Tài', actorUserId: 'user-d' });
+    expect(approved?.recipients).toEqual(expect.arrayContaining(['user-a', 'user-b']));
+    expect(approved?.template.title).toBe('Đăng ký xe của bạn đã được duyệt');
+    expect(approved?.template.body).toContain('Xe 51A-123.45 (Toyota Innova) · Tài xế Nguyễn Văn Tài');
+    expect(approved?.template.body).not.toContain('Nguyễn Văn An ·');
+    expect((await notify({ kind: 'approved', audience: 'informed', recipientUserIds: ['user-b'], recipientPermissions: [], actorUserId: 'user-d' }))?.template.title).toBe('Chuyến xe của Nguyễn Văn An đã được duyệt');
+    const rejected = await notify({ kind: 'rejected', audience: 'requester', recipientUserIds: ['user-a'], recipientPermissions: [], actorUserId: 'user-d', reason: 'Trùng chuyến ưu tiên cao' });
+    expect(rejected?.template.title).toBe('Đăng ký xe của bạn bị từ chối');
+    expect(rejected?.template.body).toContain('Lý do: Trùng chuyến ưu tiên cao');
+    expect((await notify({ kind: 'returned', audience: 'requester', recipientUserIds: ['user-a'], recipientPermissions: [], actorUserId: 'user-d', reason: 'Bổ sung dự án' }))?.template.title).toBe('Đăng ký xe của bạn cần chỉnh sửa');
+    expect((await notify({ kind: 'withdrawn' }))?.template.title).toBe('Nguyễn Văn An đã rút đăng ký xe');
+    expect(new Set([submitted?.template.sourceId, approved?.template.sourceId]).size).toBe(2);
+  });
+
   it('sửa: gộp các lần sửa liên tiếp của một lịch trong 10 phút, nêu summary', async () => {
     const resolved = await resolve('core.calendar-event.updated', { summary: 'Đổi sang 10:00' });
     expect(resolved?.template.title).toBe('Lịch đã được cập nhật');

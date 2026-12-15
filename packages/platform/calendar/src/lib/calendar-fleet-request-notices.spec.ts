@@ -1,0 +1,66 @@
+import type { CalendarFleetRequest } from '@enterprise-platform/contracts-calendar';
+import { requestPayloads, REQUEST_APPROVER_PERMISSIONS, type RequestAudiences } from './calendar-fleet-request-notices.js';
+
+const requester = '11111111-1111-4111-8111-111111111111';
+const approver = '22222222-2222-4222-8222-222222222222';
+const boss = '33333333-3333-4333-8333-333333333333';
+const friend = '44444444-4444-4444-8444-444444444444';
+const actor = { userId: requester, name: 'An' };
+
+const request = (extra: Partial<CalendarFleetRequest> = {}): CalendarFleetRequest => ({
+  id: '55555555-5555-4555-8555-555555555555',
+  requesterUserId: requester,
+  requesterName: 'An',
+  startAt: '2026-12-21T01:00:00.000Z',
+  endAt: '2026-12-21T10:00:00.000Z',
+  origin: null,
+  destination: 'Tây Ninh',
+  purpose: 'Khảo sát',
+  passengers: null,
+  passengerUsers: [],
+  priority: 'HIGH',
+  projects: [{ id: 'p1', code: 'DA01', name: 'Dự án' }],
+  preferredVehicleId: null,
+  preferredVehicleName: null,
+  notifyBoss: false,
+  notifyUsers: [],
+  note: null,
+  status: 'PENDING',
+  decisionByUserId: null,
+  decisionByName: null,
+  decisionAt: null,
+  decisionNote: null,
+  dispatch: null,
+  createdAt: '2026-12-15T00:00:00.000Z',
+  updatedAt: '2026-12-15T00:00:00.000Z',
+  ...extra,
+});
+const audiences: RequestAudiences = { approverUserIds: [approver], notifyUserIds: [boss], bossUserIds: [boss] };
+
+describe('thông báo đăng ký xe', () => {
+  it('người duyệt nhận theo quyền duyệt (và quyền rộng hơn) cộng người chỉ định', () => {
+    expect([...REQUEST_APPROVER_PERMISSIONS].sort()).toEqual(['core.calendar.fleet.approve', 'core.calendar.fleet.dispatch', 'core.calendar.settings']);
+    const [approverNotice] = requestPayloads('submitted', request(), audiences, actor);
+    expect(approverNotice).toMatchObject({ audience: 'approver', recipientUserIds: [approver], recipientPermissions: REQUEST_APPROVER_PERMISSIONS, projects: ['DA01'] });
+  });
+
+  it('đăng ký mới: người nhận mọi đăng ký được báo; chỉ khi chọn "báo lãnh đạo" thì thêm lãnh đạo; người chỉ định duyệt không bị báo hai lần; không báo chính người đăng ký', () => {
+    const plain = requestPayloads('submitted', request(), { approverUserIds: [approver], notifyUserIds: [friend], bossUserIds: [boss] }, actor);
+    expect(plain.map((p) => [p.audience, p.recipientUserIds])).toEqual([['approver', [approver]], ['informed', [friend]]]);
+    const withBoss = requestPayloads('submitted', request({ notifyBoss: true, notifyUsers: [{ userId: requester, name: 'An' }, { userId: boss, name: 'Sếp' }] }), { approverUserIds: [approver, friend], notifyUserIds: [friend], bossUserIds: [boss] }, actor);
+    expect(withBoss.map((p) => [p.audience, p.recipientUserIds])).toEqual([['approver', [approver, friend]], ['informed', [boss]]]);
+  });
+
+  it('duyệt: người đăng ký, và người được báo khi đăng ký chọn; từ chối/trả lại: chỉ người đăng ký kèm lý do; rút: người duyệt', () => {
+    const approved = requestPayloads('approved', request({ notifyBoss: true }), audiences, { userId: approver, name: 'Duyệt' }, { plateNo: '51A-1', vehicleName: 'Innova', driverName: 'Tài' });
+    expect(approved.map((p) => [p.audience, p.recipientUserIds])).toEqual([['requester', [requester]], ['informed', [boss]]]);
+    expect(approved[0]).toMatchObject({ plateNo: '51A-1', driverName: 'Tài', deepLink: `/calendar?fleetRequest=${request().id}` });
+    expect(requestPayloads('approved', request(), audiences, actor).map((p) => p.audience)).toEqual(['requester']);
+    for (const kind of ['rejected', 'returned'] as const) {
+      const out = requestPayloads(kind, request(), audiences, { userId: approver, name: 'Duyệt' }, { reason: 'Trùng' });
+      expect(out).toHaveLength(1);
+      expect(out[0]).toMatchObject({ audience: 'requester', recipientUserIds: [requester], reason: 'Trùng', recipientPermissions: [] });
+    }
+    expect(requestPayloads('withdrawn', request(), audiences, actor).map((p) => p.audience)).toEqual(['approver']);
+  });
+});
