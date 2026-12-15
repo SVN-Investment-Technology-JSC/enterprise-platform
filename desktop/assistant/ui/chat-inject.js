@@ -26,7 +26,7 @@
   var last = {};
   // Vị trí icon của web mà thanh điều hướng dùng (khớp `brand_icons::SLOTS` của app).
   var BRAND_SLOTS = ['header.notifications', 'module.chat', 'module.workspace', 'module.procedure', 'module.calendar', 'module.hrm', 'module.shared',
-    'module.correspondence', 'module.crm', 'module.finance', 'module.inventory', 'module.maintenance', 'module.report', 'module.social', 'module.assistant', 'nav.settings'];
+    'module.correspondence', 'module.crm', 'module.finance', 'module.inventory', 'module.maintenance', 'module.report', 'module.mail', 'module.social', 'module.assistant', 'nav.settings'];
   var brandKey = null;
   function report(type, available) {
     if (last[type] === available) return;
@@ -67,6 +67,8 @@
       report('calendar', admin || permissions.some(function (key) { return String(key).indexOf('core.calendar.') === 0; }));
       // Báo cáo (`/reports`) cũng là ứng dụng lõi: hiện khi quản trị tenant hoặc có một quyền `report.*` (mọi quyền báo cáo kéo theo `report.access`, như trang web).
       report('reports', admin || permissions.some(function (key) { return String(key).indexOf('report.') === 0; }));
+      // Thư (`/mail`) cũng là ứng dụng lõi: hiện khi quản trị tenant hoặc có một quyền `mail.*` (`mail.settings` đã gồm `mail.use`, như trang web).
+      report('mail', admin || permissions.some(function (key) { return String(key).indexOf('mail.') === 0; }));
     }).catch(fail);
     var calls = getJson('/api/realtime/v1/calls/config').then(function (config) {
       report('meetings', !!(config && config.enabled));

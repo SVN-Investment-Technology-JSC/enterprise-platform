@@ -620,7 +620,7 @@ export function MailWorkspace({ status, onSettings, onServerSettings, prefs, onP
     const compose = params.get('compose');
     if (compose) {
       const account = byId.get(accountId) ?? defaultAccount;
-      openCompose({ to: splitMailAddresses(compose), cc: [], subject: params.get('subject') ?? '', html: defaultSignature(signatures[account.id], account.signature, 'new') }, account.id);
+      openCompose({ to: compose === 'new' ? [] : splitMailAddresses(compose), cc: [], subject: params.get('subject') ?? '', html: defaultSignature(signatures[account.id], account.signature, 'new') }, account.id);
     }
     const uid = Number(params.get('uid'));
     if (Number.isInteger(uid) && uid > 0) {
