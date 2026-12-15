@@ -1,5 +1,7 @@
 import {
   isQuoteLayoutVariable,
+  withQuoteAutoBlocks,
+  withQuoteContactBlock,
   withQuoteExtraFieldsBlock,
   amountInWordsVi,
   bindQuoteText,
@@ -447,5 +449,35 @@ describe('trường thêm nhanh trong bố cục in', () => {
       'text',
       'fieldGrid',
     ]);
+  });
+});
+
+describe('khối liên hệ từ chữ ký trong bố cục in', () => {
+  it('thêm trước khối chữ ký, cuối bố cục nếu không có; không đổi bản gốc', () => {
+    const layout = defaultQuoteLayout();
+    const next = withQuoteContactBlock(layout, true);
+    expect(layout.blocks).toHaveLength(defaultQuoteLayout().blocks.length);
+    const at = next.blocks.findIndex((block) => block.type === 'signature');
+    expect(next.blocks[at - 1]).toMatchObject({ type: 'fieldGrid', items: [{ label: 'Người liên hệ', value: '{{owner.contact}}' }] });
+    expect(validateQuoteLayout(next).ok).toBe(true);
+    const bare = { ...layout, blocks: layout.blocks.filter((block) => block.type === 'title') };
+    expect(withQuoteContactBlock(bare, true).blocks.map((block) => block.type)).toEqual(['title', 'fieldGrid']);
+  });
+
+  it('không thêm khi không có chữ ký, hoặc mẫu đã có owner.contact, owner.title, owner.email', () => {
+    const layout = defaultQuoteLayout();
+    expect(withQuoteContactBlock(layout, false)).toBe(layout);
+    for (const variable of ['owner.contact', 'owner.title', 'owner.email']) {
+      const custom = { ...layout, blocks: layout.blocks.map((block) => (block.type === 'terms' ? { ...block, items: [{ label: 'x', value: `{{${variable}}}` }] } : block)) };
+      expect(withQuoteContactBlock(custom, true)).toBe(custom);
+    }
+  });
+
+  it('withQuoteAutoBlocks gộp khối thêm nhanh và khối liên hệ; biến mới nằm trong danh sách', () => {
+    const layout = defaultQuoteLayout();
+    expect(withQuoteAutoBlocks(layout, {})).toBe(layout);
+    expect(withQuoteAutoBlocks(layout, { extraFieldCount: 1, contactBlock: true }).blocks).toHaveLength(layout.blocks.length + 3);
+    expect(isQuoteLayoutVariable('owner.contact')).toBe(true);
+    expect(isQuoteLayoutVariable('owner.title')).toBe(true);
   });
 });

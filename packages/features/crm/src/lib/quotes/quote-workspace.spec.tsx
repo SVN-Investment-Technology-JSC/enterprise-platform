@@ -197,6 +197,9 @@ const mockApi = {
   getMyTasks: jest.fn(),
   deleteQuote: jest.fn(),
   listPriceLists: jest.fn(),
+  getMyQuoteSignature: jest.fn(),
+  saveMyQuoteSignature: jest.fn(),
+  listQuoteExtraFieldLabels: jest.fn(),
 };
 jest.mock('../crm-api', () => ({
   errorMessage: (cause: { message?: string } | undefined, fallback: string) => cause?.message || fallback,
@@ -207,7 +210,7 @@ jest.mock('../crm-api', () => ({
       'updateQuoteLine', 'convertQuote', 'searchCatalog', 'listQuoteTemplates', 'listQuoteTypes', 'listQuoteCustomFields',
       'generateQuoteCode', 'getQuoteTemplateLayout', 'createQuote', 'listCustomers', 'listOpportunities', 'listQuotes',
       'listSalesOrganizations', 'getSalesOrganization', 'getMyTasks', 'deleteQuote', 'loadQuoteLinePickerSettings', 'listCatalogTradeCategories',
-      'listPriceLists',
+      'listPriceLists', 'getMyQuoteSignature', 'saveMyQuoteSignature', 'listQuoteExtraFieldLabels',
     ].map((name) => [name, (...args: unknown[]) => mockApi[name as keyof typeof mockApi](...args)]),
   ),
 }));
@@ -288,6 +291,9 @@ beforeEach(() => {
   mockApi.listOpportunities.mockResolvedValue({ items: [] });
   mockApi.listSalesOrganizations.mockResolvedValue([]);
   mockApi.listPriceLists.mockResolvedValue(PRICE_LISTS);
+  mockApi.getMyQuoteSignature.mockResolvedValue({ signature: null, updatedAt: null });
+  mockApi.saveMyQuoteSignature.mockResolvedValue({ signature: null, updatedAt: null });
+  mockApi.listQuoteExtraFieldLabels.mockResolvedValue(['Bảo hành']);
 });
 
 const title = () => document.querySelector('[data-block-type="title"]')?.textContent ?? '';
@@ -1571,5 +1577,113 @@ describe('Danh sách báo giá: Cần tôi duyệt (TC-TSK-16)', () => {
     expect(screen.queryByText(/Cần tôi duyệt \(/)).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: 'Cần tôi duyệt' }));
     expect(await screen.findByText('Không có báo giá nào đang chờ bạn duyệt')).toBeTruthy();
+  });
+});
+
+
+describe('Chữ ký báo giá và trường thêm nhanh trên màn báo giá', () => {
+  const SIGNED = { name: 'Nguyễn Văn An', title: 'Trưởng phòng KD', phone: '0912 345 678', email: 'an@x.vn', lines: ['Zalo: 0912'] };
+  const signedDetail = () => fixtureDetail(fixtureVersion({ form: { ...fixtureVersion().form, signature: SIGNED } }));
+  const signatureRegion = () => screen.getByRole('region', { name: 'Chữ ký báo giá' });
+
+  it('màn lập mới tự điền chữ ký đã lưu của người dùng và gửi kèm khi lập', async () => {
+    mockApi.getMyQuoteSignature.mockResolvedValue({ signature: SIGNED, updatedAt: '2026-12-01T00:00:00Z' });
+    mockApi.listCustomers.mockResolvedValue({ items: [fixtureCustomer({ id: CUSTOMER_ID })] });
+    mockApi.createQuote.mockResolvedValue({ id: 'q-new', code: 'BG-01' });
+    stubOrganizations();
+    render(<NewQuoteScreen onBack={jest.fn()} onCreated={jest.fn()} />);
+    await waitFor(() => expect(signatureRegion().textContent).toContain('Nguyễn Văn An · Trưởng phòng KD · 0912 345 678'));
+    fireEvent.click(await screen.findByText('chọn Công ty A'));
+    fireEvent.change(screen.getByLabelText(/^Tên báo giá/), { target: { value: 'Báo giá trạm bơm' } });
+    await act(async () => {
+      fireEvent.click(button('Lưu'));
+    });
+    expect(mockApi.createQuote).toHaveBeenCalledWith(expect.objectContaining({ signature: SIGNED }));
+  });
+
+  it('màn lập mới: chưa có chữ ký đã lưu thì gửi null; tải chữ ký lỗi thì không gửi (server tự điền)', async () => {
+    mockApi.listCustomers.mockResolvedValue({ items: [fixtureCustomer({ id: CUSTOMER_ID })] });
+    mockApi.createQuote.mockResolvedValue({ id: 'q-new', code: 'BG-01' });
+    stubOrganizations();
+    const { unmount } = render(<NewQuoteScreen onBack={jest.fn()} onCreated={jest.fn()} />);
+    await waitFor(() => expect(signatureRegion().textContent).toContain('Chưa có chữ ký'));
+    fireEvent.click(await screen.findByText('chọn Công ty A'));
+    fireEvent.change(screen.getByLabelText(/^Tên báo giá/), { target: { value: 'A' } });
+    await act(async () => {
+      fireEvent.click(button('Lưu'));
+    });
+    expect(mockApi.createQuote).toHaveBeenCalledWith(expect.objectContaining({ signature: null }));
+    unmount();
+
+    mockApi.getMyQuoteSignature.mockRejectedValue(new Error('lỗi'));
+    mockApi.createQuote.mockClear();
+    render(<NewQuoteScreen onBack={jest.fn()} onCreated={jest.fn()} />);
+    fireEvent.click(await screen.findByText('chọn Công ty A'));
+    fireEvent.change(screen.getByLabelText(/^Tên báo giá/), { target: { value: 'B' } });
+    await act(async () => {
+      fireEvent.click(button('Lưu'));
+    });
+    expect(mockApi.createQuote.mock.calls.at(-1)?.[0]).not.toHaveProperty('signature');
+  });
+
+  it('sửa báo giá: mục Chữ ký thu gọn, sửa riêng cho báo giá rồi Lưu gửi signature; Lưu làm chữ ký của tôi gọi API cá nhân', async () => {
+    mockApi.updateQuoteVersion.mockResolvedValue(signedDetail());
+    renderEditor(signedDetail());
+    await screen.findByText('Thông tin chung');
+    expect(signatureRegion().textContent).toContain('Nguyễn Văn An · Trưởng phòng KD');
+    fireEvent.click(within(signatureRegion()).getByRole('button', { name: /Chữ ký báo giá/ }));
+    fireEvent.change(within(signatureRegion()).getByLabelText(/Họ tên/), { target: { value: 'An Khác' } });
+    fireEvent.click(button('Lưu'));
+    await waitFor(() =>
+      expect(mockApi.updateQuoteVersion).toHaveBeenCalledWith('q1', 1, expect.objectContaining({ signature: { ...SIGNED, name: 'An Khác' } })),
+    );
+    fireEvent.click(within(signatureRegion()).getByRole('button', { name: 'Lưu làm chữ ký của tôi' }));
+    await waitFor(() => expect(mockApi.saveMyQuoteSignature).toHaveBeenCalledWith(expect.objectContaining({ name: 'Nguyễn Văn An' })));
+  });
+
+  it('người chỉ xem: mục Chữ ký chỉ đọc, không có nút lưu', async () => {
+    mockCrm = { ...mockCrm, capabilities: READER };
+    renderEditor(signedDetail());
+    await screen.findByText('Thông tin chung');
+    fireEvent.click(within(signatureRegion()).getByRole('button', { name: /Chữ ký báo giá/ }));
+    expect(within(signatureRegion()).queryByRole('button', { name: 'Lưu làm chữ ký của tôi' })).toBeNull();
+    expect(within(signatureRegion()).queryByLabelText(/Họ tên/)).toBeNull();
+  });
+
+  it('thêm trường nhanh trong khối thông tin báo giá rồi Lưu gửi extraFields theo thứ tự', async () => {
+    mockApi.updateQuoteVersion.mockResolvedValue(fixtureDetail());
+    renderEditor(fixtureDetail());
+    await screen.findByText('Thông tin chung');
+    const block = screen.getByRole('region', { name: 'Cập nhật thông tin báo giá' });
+    fireEvent.click(within(block).getByRole('button', { name: /Cập nhật thông tin báo giá/ }));
+    fireEvent.click(within(block).getByRole('button', { name: /Thêm trường/ }));
+    fireEvent.change(within(block).getByLabelText('Tên trường 1'), { target: { value: 'Bảo hành' } });
+    fireEvent.change(within(block).getByLabelText('Giá trị 1'), { target: { value: '12 tháng' } });
+    fireEvent.keyDown(within(block).getByLabelText('Giá trị 1'), { key: 'Enter' });
+    fireEvent.change(within(block).getByLabelText('Tên trường 2'), { target: { value: 'Giao hàng' } });
+    fireEvent.change(within(block).getByLabelText('Giá trị 2'), { target: { value: 'Tại kho' } });
+    fireEvent.click(button('Lưu'));
+    await waitFor(() =>
+      expect(mockApi.updateQuoteVersion).toHaveBeenCalledWith(
+        'q1',
+        1,
+        expect.objectContaining({
+          extraFields: [
+            { label: 'Bảo hành', type: 'TEXT', value: '12 tháng' },
+            { label: 'Giao hàng', type: 'TEXT', value: 'Tại kho' },
+          ],
+        }),
+      ),
+    );
+  });
+
+  it('người chỉ xem không thấy nút thêm trường', async () => {
+    mockCrm = { ...mockCrm, capabilities: READER };
+    renderEditor(fixtureDetail(fixtureVersion({ form: { ...fixtureVersion().form, extraFields: [{ id: 'aaaa1111', label: 'Bảo hành', type: 'TEXT', value: '12 tháng' }] } })));
+    await screen.findByText('Thông tin chung');
+    const block = screen.getByRole('region', { name: 'Cập nhật thông tin báo giá' });
+    fireEvent.click(within(block).getByRole('button', { name: /Cập nhật thông tin báo giá/ }));
+    expect(within(block).queryByRole('button', { name: /Thêm trường/ })).toBeNull();
+    expect(within(block).getByText('12 tháng')).toBeTruthy();
   });
 });

@@ -9,6 +9,7 @@ import type {
   QuoteApprovalSettings,
   QuoteCustomFields,
   QuoteExtraField,
+  QuoteSignature,
   QuoteDetail,
   QuoteFee,
   QuoteOrderAmountInput,
@@ -100,6 +101,8 @@ export interface NewQuoteRecord {
   readonly customFields?: QuoteCustomFields;
   /** Trường thêm nhanh đã kiểm. */
   readonly extraFields?: readonly QuoteExtraField[];
+  /** Chữ ký người lập chụp vào phiên bản đầu. */
+  readonly signature?: QuoteSignature | null;
   /**
    * Tổ chức báo giá đã chọn và thông tin chữ của nó (plan mục 16). Không có (`undefined`, ví dụ báo giá tự tạo khi cơ
    * hội sang giai đoạn Báo giá): store chọn tổ chức mặc định đang bật và chép thông tin của nó.
@@ -134,6 +137,8 @@ export interface QuoteFormInput {
   readonly customFields: QuoteCustomFields;
   /** Trường thêm nhanh của phiên bản (đã kiểm, đúng thứ tự). */
   readonly extraFields: readonly QuoteExtraField[];
+  /** Chữ ký người lập của phiên bản (phiên bản mới chép từ phiên bản trước). */
+  readonly signature: QuoteSignature | null;
   /** Tổ chức báo giá và thông tin chữ của nó (plan mục 16); phiên bản mới chép từ phiên bản trước. */
   readonly organizationId: string | null;
   readonly seller: QuoteSeller | null;

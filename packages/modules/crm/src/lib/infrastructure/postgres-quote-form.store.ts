@@ -6,6 +6,7 @@ import {
   type CustomFieldType,
   type QuoteAdjustmentMode,
   type QuoteLinePickerColumn,
+  type QuoteSignature,
   type QuoteTemplate,
   type QuoteType,
 } from '@enterprise-platform/contracts-crm';
@@ -19,6 +20,7 @@ import type {
 } from '../application/quote-form-store.port.js';
 import { CrmConflictError } from '../domain/crm.error.js';
 import { parseQuoteCodePattern, QUOTE_CODE_SETTING_KEY } from '../domain/quote-code.js';
+import { parseStoredSignature, quoteSignatureSettingKey } from '../domain/quote-signature.js';
 import { writeAuditLog, type CrmSqlClient } from './audit-log.js';
 import type { CrmDatabase } from './crm.database.js';
 import { generateQuoteCode, peekQuoteCode } from './postgres-quote.store.js';
@@ -337,6 +339,37 @@ export class PostgresQuoteFormStore implements QuoteFormStore {
       );
       await auditSetting(client, QUOTE_LINE_PICKER_SETTING_AUDIT_ENTITY, QUOTE_LINE_PICKER_SETTING_ID, 'update', actorId, { columns });
     });
+  }
+
+  // Chữ ký báo giá của từng người ----------------------------------------------
+
+  async userSignature(tenantId: string, userId: string): Promise<QuoteSignature | null> {
+    const pool = await this.database.pool(tenantId);
+    const result = await pool.query<{ value: unknown }>(`SELECT value FROM crm_schema.settings WHERE key = $1`, [quoteSignatureSettingKey(userId)]);
+    return parseStoredSignature(result.rows[0]?.value);
+  }
+
+  async userSignatureUpdatedAt(tenantId: string, userId: string): Promise<string | null> {
+    const pool = await this.database.pool(tenantId);
+    const result = await pool.query<{ updated_at: Date | string }>(`SELECT updated_at FROM crm_schema.settings WHERE key = $1`, [quoteSignatureSettingKey(userId)]);
+    const value = result.rows[0]?.updated_at;
+    return value ? new Date(value).toISOString() : null;
+  }
+
+  async saveUserSignature(tenantId: string, userId: string, signature: QuoteSignature | null): Promise<void> {
+    const pool = await this.database.pool(tenantId);
+    const key = quoteSignatureSettingKey(userId);
+    if (!signature) {
+      await pool.query(`DELETE FROM crm_schema.settings WHERE key = $1`, [key]);
+      return;
+    }
+    await pool.query(
+      `INSERT INTO crm_schema.settings (key, value, updated_by) VALUES ($1, $2::jsonb, $3)
+       ON CONFLICT (key) DO UPDATE
+         SET value = EXCLUDED.value, version = crm_schema.settings.version + 1,
+             updated_at = now(), updated_by = EXCLUDED.updated_by`,
+      [key, JSON.stringify(signature), userId],
+    );
   }
 
   // Mã báo giá ----------------------------------------------------------------

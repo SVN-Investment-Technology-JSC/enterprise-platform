@@ -284,3 +284,44 @@ describe('trường thêm nhanh khi in', () => {
     ).toBe(false);
   });
 });
+
+describe('chữ ký người lập khi in', () => {
+  const signedVersion = (signature: { name: string; title: string; phone: string; email: string; lines: string[] }) =>
+    fixtureVersion({ form: { ...fixtureVersion().form, signature } });
+
+  it('thay owner.name, owner.phone, owner.email bằng chữ ký đã chụp; có owner.title và owner.contact nhiều dòng', () => {
+    const data = buildQuoteLayoutData({
+      detail: fixtureDetail(signedVersion({ name: 'Trần Thị Bình', title: 'Trưởng phòng KD', phone: '0988 111 222', email: 'binh@x.vn', lines: ['Zalo: 0988 111 222'] })),
+      customer: fixtureCustomer(),
+      people,
+      now,
+    });
+    expect(data.values['owner.name']).toBe('Trần Thị Bình');
+    expect(data.values['owner.phone']).toBe('0988 111 222');
+    expect(data.values['owner.email']).toBe('binh@x.vn');
+    expect(data.values['owner.title']).toBe('Trưởng phòng KD');
+    expect(data.values['owner.contact']).toBe('Trần Thị Bình\nTrưởng phòng KD\nĐiện thoại: 0988 111 222\nEmail: binh@x.vn\nZalo: 0988 111 222');
+    expect(data.contactBlock).toBe(true);
+  });
+
+  it('ô chữ ký để trống thì giữ thông tin người phụ trách; chỉ có họ tên và điện thoại thì không thêm khối liên hệ', () => {
+    const data = buildQuoteLayoutData({
+      detail: fixtureDetail(signedVersion({ name: '', title: '', phone: '0900', email: '', lines: [] }), { ownerUserId: 'u1' }),
+      customer: fixtureCustomer(),
+      people,
+      now,
+    });
+    expect(data.values['owner.name']).toBe('Nguyễn Văn An');
+    expect(data.values['owner.phone']).toBe('0900');
+    expect(data.values['owner.email']).toBe('an@example.com');
+    expect(data.contactBlock).toBe(false);
+  });
+
+  it('báo giá cũ không có chữ ký: như trước, không có owner.title hay owner.contact', () => {
+    const data = buildQuoteLayoutData({ detail: fixtureDetail(fixtureVersion(), { ownerUserId: 'u1' }), customer: fixtureCustomer(), people, now });
+    expect(data.values['owner.name']).toBe('Nguyễn Văn An');
+    expect(data.values['owner.title']).toBe('');
+    expect(data.values['owner.contact']).toBe('');
+    expect(data.contactBlock).toBe(false);
+  });
+});

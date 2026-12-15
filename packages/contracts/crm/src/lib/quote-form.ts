@@ -120,6 +120,11 @@ export interface QuoteFormData {
   readonly customFields: QuoteCustomFields;
   /** Trường thêm nhanh ngay trong báo giá, theo thứ tự hiển thị; không có thì rỗng `[]`. */
   readonly extraFields: readonly QuoteExtraField[];
+  /**
+   * Chữ ký, thông tin liên hệ của người lập báo giá, chụp lại vào phiên bản (sửa chữ ký cá nhân sau này không đổi báo giá
+   * cũ). Rỗng là chưa có (báo giá cũ): bản in dùng thông tin người phụ trách như trước.
+   */
+  readonly signature: QuoteSignature | null;
   /** Tổ chức báo giá đã chọn (plan mục 16); rỗng là không chọn (báo giá cũ hoặc người lập bỏ trống). */
   readonly organizationId: string | null;
   readonly organizationName: string | null;
@@ -230,6 +235,48 @@ export interface QuoteExtraField {
   /** Văn bản, ngày `yyyy-mm-dd` là chuỗi; số là số; để trống là chuỗi rỗng. */
   readonly value: string | number;
 }
+
+// ---------------------------------------------------------------------------
+// Chữ ký báo giá của từng người dùng
+// ---------------------------------------------------------------------------
+
+/**
+ * Chữ ký của người lập báo giá: lưu riêng cho mỗi người (`GET/PUT /v1/quote-signature/me`), mỗi báo giá chụp một bản
+ * (`QuoteFormData.signature`). Trong `quote_versions.custom_fields` là khoá `s:signature`; API không lộ khoá này.
+ */
+export const QUOTE_SIGNATURE_KEY = 's:signature';
+export const QUOTE_SIGNATURE_LIMITS = { name: 100, title: 100, phone: 30, email: 120, lines: 5, line: 200 } as const;
+
+export interface QuoteSignature {
+  /** Họ tên hiển thị trên báo giá (biến `owner.name`). */
+  readonly name: string;
+  /** Chức danh (biến `owner.title`). */
+  readonly title: string;
+  readonly phone: string;
+  readonly email: string;
+  /** Vài dòng tự do (địa chỉ văn phòng, zalo...), tối đa `QUOTE_SIGNATURE_LIMITS.lines` dòng. */
+  readonly lines: readonly string[];
+}
+
+/** Gửi lên: trường không gửi coi là rỗng. Gửi `null` ở yêu cầu báo giá là xoá chữ ký của báo giá đó. */
+export interface SaveQuoteSignature {
+  readonly name?: string | null;
+  readonly title?: string | null;
+  readonly phone?: string | null;
+  readonly email?: string | null;
+  readonly lines?: readonly string[] | null;
+}
+
+/** Chữ ký đã lưu của chính người dùng; `signature` rỗng là chưa đặt. */
+export interface MyQuoteSignature {
+  readonly signature: QuoteSignature | null;
+  readonly updatedAt: string | null;
+}
+
+export const EMPTY_QUOTE_SIGNATURE: QuoteSignature = { name: '', title: '', phone: '', email: '', lines: [] };
+
+export const isQuoteSignatureEmpty = (value: QuoteSignature | null | undefined): boolean =>
+  !value || (!value.name.trim() && !value.title.trim() && !value.phone.trim() && !value.email.trim() && !value.lines.some((line) => line.trim()));
 
 /**
  * Một dòng trường thêm nhanh gửi lên. Gửi `extraFields` là thay TOÀN BỘ danh sách (thứ tự mảng là thứ tự hiển thị);

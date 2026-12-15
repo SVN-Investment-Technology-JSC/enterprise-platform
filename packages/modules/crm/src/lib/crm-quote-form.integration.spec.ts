@@ -453,7 +453,63 @@ integration('Bán hàng GĐI: báo giá theo mẫu, mã báo giá, chiết khấ
       ).rejects.toBeDefined();
     });
 
-    it('TC-QF-02/03: mã báo giá mặc định giữ dạng BG<yy>; mẫu mã cấu hình, sinh lại lấy số kế tiếp, trùng mã bị 409', async () => {
+    it('chữ ký báo giá: lưu riêng từng người, báo giá mới tự điền, mỗi báo giá giữ bản chụp, sửa riêng được, phiên bản mới mang theo', async () => {
+    // Chưa đặt chữ ký: báo giá mới không có chữ ký; báo giá cũ vẫn đọc được.
+    expect(await form.mySignature(nv1)).toEqual({ signature: null, updatedAt: null });
+    const none = await draft(quotes);
+    expect(none.version.form.signature).toBeNull();
+
+    // Người chỉ xem không đặt được; chữ ký sai bị 400.
+    await expect(form.saveMySignature(viewer, { name: 'X' })).rejects.toMatchObject({ statusCode: 403 });
+    await expect(form.saveMySignature(nv1, { name: 'a'.repeat(101) })).rejects.toMatchObject({ code: 'SIGNATURE_INVALID' });
+    await expect(form.saveMySignature(nv1, { lines: ['1', '2', '3', '4', '5', '6'] })).rejects.toMatchObject({ code: 'SIGNATURE_INVALID' });
+
+    const mine = await form.saveMySignature(nv1, { name: ' Nguyễn Văn An ', title: 'Trưởng phòng KD', phone: '0912 345 678', email: 'an@x.vn', lines: ['Zalo: 0912', ''] });
+    expect(mine.signature).toEqual({ name: 'Nguyễn Văn An', title: 'Trưởng phòng KD', phone: '0912 345 678', email: 'an@x.vn', lines: ['Zalo: 0912'] });
+    expect(mine.updatedAt).toEqual(expect.any(String));
+    // Của người khác không đọc được qua chính mình, và không lẫn nhau.
+    expect((await form.mySignature(nv3)).signature).toBeNull();
+
+    // Báo giá mới của nv1 tự điền; không lọt vào customFields.
+    const created = await draft(quotes);
+    expect(created.version.form.signature).toMatchObject({ name: 'Nguyễn Văn An', title: 'Trưởng phòng KD' });
+    expect(created.version.form.customFields).toEqual({});
+    const raw = await handle.pool.query<{ custom_fields: Record<string, unknown> }>(`SELECT custom_fields FROM crm_schema.quote_versions WHERE quote_id = $1`, [created.id]);
+    expect(Object.keys(raw.rows[0].custom_fields)).toEqual(['s:signature']);
+
+    // Gửi `signature` khi tạo thì dùng bản gửi; `null` là không có chữ ký.
+    const custom = await draft(quotes, { signature: { name: 'Người khác', phone: '0900' } });
+    expect(custom.version.form.signature).toMatchObject({ name: 'Người khác', phone: '0900', email: '' });
+    const off = await draft(quotes, { signature: null });
+    expect(off.version.form.signature).toBeNull();
+
+    // Đổi chữ ký cá nhân sau này không đổi báo giá đã lập.
+    await form.saveMySignature(nv1, { name: 'An Mới' });
+    expect((await quotes.get(nv1, created.id)).version.form.signature?.name).toBe('Nguyễn Văn An');
+    expect((await draft(quotes)).version.form.signature?.name).toBe('An Mới');
+
+    // Sửa riêng cho báo giá; không gửi thì giữ; null thì xoá.
+    let current = await quotes.updateVersion(nv1, created.id, 1, { revision: created.version.revision, signature: { name: 'Chữ ký riêng', lines: ['Dòng 1'] } });
+    expect(current.version.form.signature).toMatchObject({ name: 'Chữ ký riêng', lines: ['Dòng 1'] });
+    current = await quotes.updateVersion(nv1, created.id, 1, { revision: current.version.revision, note: 'x' });
+    expect(current.version.form.signature?.name).toBe('Chữ ký riêng');
+
+    // Gửi rồi sửa: phiên bản 2 mang theo chữ ký.
+    current = await quotes.submit(nv1, created.id, 1, { revision: current.version.revision });
+    current = await quotes.send(nv1, created.id, 1, { revision: current.version.revision });
+    const v2 = await quotes.updateVersion(nv1, created.id, 1, { revision: current.version.revision, note: 'bản 2' });
+    expect(v2.currentVersion).toBe(2);
+    expect(v2.version.form.signature?.name).toBe('Chữ ký riêng');
+    const cleared = await quotes.updateVersion(nv1, created.id, 2, { revision: v2.version.revision, signature: null });
+    expect(cleared.version.form.signature).toBeNull();
+    expect((await quotes.get(nv1, created.id, '1')).version.form.signature?.name).toBe('Chữ ký riêng');
+
+    // Xoá chữ ký cá nhân (rỗng hẳn): báo giá mới không có.
+    expect((await form.saveMySignature(nv1, {})).signature).toBeNull();
+    expect((await draft(quotes)).version.form.signature).toBeNull();
+  });
+
+  it('TC-QF-02/03: mã báo giá mặc định giữ dạng BG<yy>; mẫu mã cấu hình, sinh lại lấy số kế tiếp, trùng mã bị 409', async () => {
     // Chưa cấu hình mẫu: mã mới vẫn là BG<yy><5 chữ số> từ quote_code_seq; mã cũ vẫn hợp lệ.
     const legacySettings = await form.codeSettings(nv1);
     expect(legacySettings).toMatchObject({ pattern: null });

@@ -332,6 +332,8 @@ export const QUOTE_LAYOUT_VARIABLES: readonly QuoteLayoutVariable[] = [
   { key: 'owner.name', label: 'Tên người phụ trách', group: 'owner' },
   { key: 'owner.email', label: 'Email người phụ trách', group: 'owner' },
   { key: 'owner.phone', label: 'Điện thoại người phụ trách', group: 'owner' },
+  { key: 'owner.title', label: 'Chức danh người phụ trách', group: 'owner' },
+  { key: 'owner.contact', label: 'Chữ ký, liên hệ người phụ trách (nhiều dòng)', group: 'owner' },
   { key: 'totals.subtotal', label: 'Cộng tiền hàng', group: 'totals' },
   { key: 'totals.discount', label: 'Chiết khấu', group: 'totals' },
   { key: 'totals.fees', label: 'Phí', group: 'totals' },
@@ -602,6 +604,36 @@ export function withQuoteExtraFieldsBlock(
       ...layout.blocks.slice(insertAt),
     ],
   };
+}
+
+/** Biến mà mẫu đã dùng để in chức danh, email, dòng liên hệ của người lập; có một trong các biến này thì không tự thêm khối liên hệ. */
+const CONTACT_VARIABLES = ['{{owner.contact}}', '{{owner.title}}', '{{owner.email}}'] as const;
+
+/**
+ * Bố cục dùng khi in: có chữ ký người lập với chức danh, email hoặc dòng liên hệ (`contact`) mà mẫu chưa dùng biến nào để
+ * in chúng thì tự thêm khối "Người liên hệ" (`{{owner.contact}}`) ngay trước khối chữ ký (không có thì cuối bố cục). Mẫu đã
+ * có `{{owner.contact}}`, `{{owner.title}}` hoặc `{{owner.email}}` thì giữ nguyên: chữ ký nối vào các biến đó.
+ */
+export function withQuoteContactBlock(layout: QuoteLayout, contact: boolean): QuoteLayout {
+  if (!contact) return layout;
+  const text = JSON.stringify(layout.blocks);
+  if (CONTACT_VARIABLES.some((variable) => text.includes(variable))) return layout;
+  const block: QuoteLayoutBlock = {
+    id: 'contact-grid',
+    type: 'fieldGrid',
+    marginTopMm: 4,
+    columns: 1,
+    labelWidthPct: 30,
+    items: [{ label: 'Người liên hệ', value: '{{owner.contact}}' }],
+  };
+  const signatureAt = layout.blocks.findIndex((item) => item.type === 'signature');
+  const insertAt = signatureAt < 0 ? layout.blocks.length : signatureAt;
+  return { ...layout, blocks: [...layout.blocks.slice(0, insertAt), block, ...layout.blocks.slice(insertAt)] };
+}
+
+/** Bố cục cho xem trước, in, xuất file: gộp các khối tự thêm (trường thêm nhanh, người liên hệ). */
+export function withQuoteAutoBlocks(layout: QuoteLayout, data: { readonly extraFieldCount?: number; readonly contactBlock?: boolean }): QuoteLayout {
+  return withQuoteContactBlock(withQuoteExtraFieldsBlock(layout, data.extraFieldCount ?? 0), data.contactBlock === true);
 }
 
 export function defaultQuoteLayout(): QuoteLayout {

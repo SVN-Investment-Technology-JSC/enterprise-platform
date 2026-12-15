@@ -96,13 +96,12 @@ export function QuoteDetailsBlock({
             <FeesEditor rows={value.fees} onChange={(fees) => set({ fees })} />
           </FormSection>
           <FormSection title="Nội dung in kèm" columns={1}>
-            <Field label="Ghi chú" hint="In ở mục Ghi chú của báo giá." wide>
-              <textarea className={styles.textarea} rows={3} maxLength={4000} value={value.note} onChange={(event) => set({ note: event.target.value })} />
+            <Field label="Ghi chú" wide>
+              <textarea className={styles.textarea} rows={2} maxLength={4000} placeholder="In ở mục Ghi chú của báo giá" value={value.note} onChange={(event) => set({ note: event.target.value })} />
             </Field>
             <CustomFieldsEditor definitions={fields} texts={value.custom} missing={[...missing]} onChange={(custom) => set({ custom })} />
             <ExtraFieldsEditor rows={value.extra} definitions={fields} custom={value.custom} onChange={(next) => set(next)} />
           </FormSection>
-          <p className={local.hint}>Bấm Lưu ở thanh thao tác để lưu các thay đổi.</p>
         </div>
       ) : (
         <div className={local.detailsBody}>

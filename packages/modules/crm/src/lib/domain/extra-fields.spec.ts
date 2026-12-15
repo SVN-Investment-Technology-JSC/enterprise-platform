@@ -45,10 +45,12 @@ describe('trường thêm nhanh của báo giá', () => {
     expect(decodeStoredCustomFields({})).toEqual({
       customFields: {},
       extraFields: [],
+      signature: null,
     });
     expect(decodeStoredCustomFields(null)).toEqual({
       customFields: {},
       extraFields: [],
+      signature: null,
     });
     const decoded = decodeStoredCustomFields({
       'x:aaaa1111': 'không phải đối tượng',

@@ -361,3 +361,44 @@ describe('khối "Thông tin bổ sung" tự thêm khi in', () => {
     expect(blocksOf(design.container)).toHaveLength(layout.blocks.length);
   });
 });
+
+describe('khối "Người liên hệ" tự thêm từ chữ ký', () => {
+  const signedData = () =>
+    buildQuoteLayoutData({
+      detail: fixtureDetail(
+        fixtureVersion({ form: { ...fixtureVersion().form, signature: { name: 'Trần Thị Bình', title: 'Trưởng phòng KD', phone: '0988', email: 'binh@x.vn', lines: ['<b>Zalo</b>'] } } }),
+      ),
+      customer: fixtureCustomer(),
+      now,
+    });
+
+  it('mẫu cũ chưa dùng owner.contact: thêm khối trước khối chữ ký, chữ thuần', () => {
+    const layout = defaultQuoteLayout();
+    const { container } = render(<QuoteLayoutView layout={layout} data={signedData()} mode="print" />);
+    const types = blocksOf(container).map((element) => element.dataset.blockType);
+    expect(types.length).toBe(layout.blocks.length + 1);
+    expect(types[types.length - 2]).toBe('fieldGrid');
+    expect(types[types.length - 1]).toBe('signature');
+    expect(container.textContent).toContain('Trưởng phòng KD');
+    expect(container.textContent).toContain('Email: binh@x.vn');
+    expect(container.textContent).toContain('<b>Zalo</b>');
+    expect(container.querySelector('b')).toBeNull();
+  });
+
+  it('mẫu đã dùng {{owner.email}} thì không thêm, chữ ký nối vào biến đó', () => {
+    const layout = defaultQuoteLayout();
+    const custom: QuoteLayout = {
+      ...layout,
+      blocks: layout.blocks.map((block) => (block.type === 'terms' ? { ...block, items: [...block.items, { label: 'Liên hệ', value: '{{owner.email}}' }] } : block)),
+    };
+    const { container } = render(<QuoteLayoutView layout={custom} data={signedData()} mode="print" />);
+    expect(blocksOf(container)).toHaveLength(layout.blocks.length);
+    expect(container.textContent).toContain('binh@x.vn');
+  });
+
+  it('báo giá không có chữ ký: bố cục giữ nguyên', () => {
+    const layout = defaultQuoteLayout();
+    const { container } = render(<QuoteLayoutView layout={layout} data={data()} mode="print" />);
+    expect(blocksOf(container)).toHaveLength(layout.blocks.length);
+  });
+});

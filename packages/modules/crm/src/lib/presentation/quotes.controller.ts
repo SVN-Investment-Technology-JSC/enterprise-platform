@@ -19,6 +19,8 @@ import type {
   QuoteListQuery,
   QuoteCodeSettings,
   QuoteLinePickerSettings,
+  MyQuoteSignature,
+  SaveQuoteSignature,
   QuoteTemplate,
   QuoteTemplateLayout,
   QuoteType,
@@ -303,6 +305,17 @@ export class QuoteFormController {
   @Put('quote-line-picker-settings')
   saveLinePickerSettings(@Req() request: CrmRequest, @Body() payload: Payload<QuoteLinePickerSettings>): Promise<QuoteLinePickerSettings> {
     return runCrm(() => this.form.saveLinePickerSettings(crmActor(request), body(payload)));
+  }
+
+  /** Chữ ký báo giá của chính người đăng nhập (cần quyền lập báo giá): `GET` đọc, `PUT` lưu (thay toàn bộ; rỗng là xoá). */
+  @Get('quote-signature/me')
+  mySignature(@Req() request: CrmRequest): Promise<MyQuoteSignature> {
+    return runCrm(() => this.form.mySignature(crmActor(request)));
+  }
+
+  @Put('quote-signature/me')
+  saveMySignature(@Req() request: CrmRequest, @Body() payload: Payload<SaveQuoteSignature>): Promise<MyQuoteSignature> {
+    return runCrm(() => this.form.saveMySignature(crmActor(request), body(payload)));
   }
 
   /** Trường tuỳ biến (P2I-06): đọc `crm.read`; thêm, sửa, tắt (`active: false`) chỉ `crm.manage`. */
