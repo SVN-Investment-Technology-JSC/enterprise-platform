@@ -220,6 +220,8 @@ function version(
       orderTax: { percent: 0, amount: 0, inputKind: null },
       fees: [],
       customFields: {},
+      extraFields: [],
+      signature: null,
       feesAmount: 0,
       organizationId: null,
       organizationName: null,

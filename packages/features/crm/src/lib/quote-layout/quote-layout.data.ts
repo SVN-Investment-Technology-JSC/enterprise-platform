@@ -9,6 +9,8 @@
  */
 import {
   QUOTE_LAYOUT_CUSTOM_VARIABLE_PREFIX,
+  isQuoteSignatureEmpty,
+  quoteLayoutExtraVariable,
   QUOTE_STATUS_LABELS,
   amountInWordsVi,
   formatQuoteDate,
@@ -20,6 +22,7 @@ import {
   type CustomFieldValue,
   type CustomerDetail,
   type QuoteDetail,
+  type QuoteExtraField,
   type QuoteLayoutCompanyHeaderBlock,
   type QuoteLayoutLineColumnKey,
   type QuoteLayoutTotalRowKey,
@@ -48,6 +51,13 @@ export interface QuoteLayoutData {
    * Rỗng: tổ chức không có logo hoặc báo giá không chọn tổ chức; khối dùng `logo` của chính nó.
    */
   readonly companyLogo?: string | null;
+  /**
+   * Số trường thêm nhanh có giá trị (biến `extra.1.label`, `extra.1.value`... trong `values`). Lớn hơn 0 thì bản in tự
+   * thêm khối "Thông tin bổ sung" (`withQuoteExtraFieldsBlock`), mẫu cũ không phải sửa.
+   */
+  readonly extraFieldCount?: number;
+  /** Chữ ký có chức danh, email hoặc dòng liên hệ: bản in tự thêm khối "Người liên hệ" nếu mẫu chưa dùng `owner.contact`, `owner.title`, `owner.email`. */
+  readonly contactBlock?: boolean;
 }
 
 /** Logo in ở khối Đầu trang công ty: logo tổ chức khi khối bật `logoFromOrganization` và tổ chức có logo, ngược lại logo của khối. */
@@ -102,6 +112,20 @@ function customFieldText(definition: CustomFieldDefinition, value: CustomFieldVa
   return nfc(String(value));
 }
 
+function extraFieldText(field: QuoteExtraField): string {
+  if (field.value === '' || field.value === null || field.value === undefined)
+    return '';
+  if (field.type === 'NUMBER')
+    return typeof field.value === 'number'
+      ? formatQuoteNumber(field.value)
+      : nfc(String(field.value));
+  if (field.type === 'DATE')
+    return typeof field.value === 'string'
+      ? formatQuoteDate(field.value) || nfc(field.value)
+      : '';
+  return nfc(String(field.value));
+}
+
 /** Tên biến của một trường tuỳ biến. */
 export function customFieldVariable(definitionId: string): string {
   return `${QUOTE_LAYOUT_CUSTOM_VARIABLE_PREFIX}${definitionId}`;
@@ -150,6 +174,8 @@ export function buildQuoteLayoutData(input: BuildQuoteLayoutDataInput): QuoteLay
     'owner.name': nfc(owner?.displayName),
     'owner.email': nfc(owner?.email),
     'owner.phone': nfc(owner?.phone),
+    'owner.title': '',
+    'owner.contact': '',
     'totals.subtotal': formatQuoteMoney(totals.netAmount + orderDiscountAmount),
     'totals.discount': formatQuoteMoney(totals.discountAmount),
     'totals.fees': formatQuoteMoney(form.feesAmount),
@@ -166,6 +192,38 @@ export function buildQuoteLayoutData(input: BuildQuoteLayoutDataInput): QuoteLay
     if (!definition) continue;
     values[customFieldVariable(id)] = customFieldText(definition, value);
   }
+
+  // Chữ ký đã chụp vào báo giá thay cho thông tin người phụ trách (mẫu cũ dùng owner.name, owner.phone, owner.email thì tự nối vào).
+  const signature = isQuoteSignatureEmpty(form.signature) ? null : (form.signature ?? null);
+  if (signature) {
+    const name = nfc(signature.name.trim()) || values['owner.name'];
+    const phone = nfc(signature.phone.trim()) || values['owner.phone'];
+    const email = nfc(signature.email.trim()) || values['owner.email'];
+    values['owner.name'] = name;
+    values['owner.phone'] = phone;
+    values['owner.email'] = email;
+    values['owner.title'] = nfc(signature.title.trim());
+    values['owner.contact'] = [
+      name,
+      nfc(signature.title.trim()),
+      phone ? `Điện thoại: ${phone}` : '',
+      email ? `Email: ${email}` : '',
+      ...signature.lines.map((line) => nfc(line.trim())),
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  // Trường thêm nhanh: chỉ in dòng có giá trị, theo thứ tự đã lưu. Nhãn, giá trị là biến nên chữ người dùng gõ
+  // (kể cả có `{{...}}`) không bị đọc lại như biến.
+  const extras = (form.extraFields ?? []).filter(
+    (field) => extraFieldText(field) !== '',
+  );
+  extras.forEach((field, index) => {
+    values[quoteLayoutExtraVariable(index + 1, 'label')] = nfc(field.label);
+    values[quoteLayoutExtraVariable(index + 1, 'value')] =
+      extraFieldText(field);
+  });
 
   const lines: QuoteLayoutLineRow[] = version.lines.map((line, index) => ({
     id: line.id,
@@ -202,6 +260,8 @@ export function buildQuoteLayoutData(input: BuildQuoteLayoutDataInput): QuoteLay
     },
     amountInWords: amountInWordsVi(totals.totalAmount),
     companyLogo: version.sellerLogo || null,
+    extraFieldCount: extras.length,
+    contactBlock: Boolean(signature && (signature.title.trim() || signature.email.trim() || signature.lines.some((line) => line.trim()))),
   };
 }
 
@@ -317,6 +377,8 @@ export function sampleQuoteLayoutData(customFields: readonly CustomFieldDefiniti
     'owner.name': 'Nguyễn Văn An',
     'owner.email': 'an.nguyen@congty.vn',
     'owner.phone': '0912 345 678',
+    'owner.title': 'Trưởng phòng Kinh doanh',
+    'owner.contact': 'Nguyễn Văn An\nTrưởng phòng Kinh doanh\nĐiện thoại: 0912 345 678\nEmail: an.nguyen@congty.vn',
     'totals.subtotal': formatQuoteMoney(net),
     'totals.discount': formatQuoteMoney(gross - net),
     'totals.fees': formatQuoteMoney(fees),

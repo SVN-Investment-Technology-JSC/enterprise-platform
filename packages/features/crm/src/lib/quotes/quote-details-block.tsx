@@ -14,6 +14,7 @@ import { formatPercent } from '../pricing/pricing.model';
 import { formatMoney } from '../sales.model';
 import styles from '../sales.module.scss';
 import { FormSection, InfoItem, InfoList } from '../ui';
+import { ExtraFieldsEditor } from './quote-extra-fields';
 import { CustomFieldsEditor, FeesEditor, OrderAmountField } from './quote-form-parts';
 import { activeFields, type QuoteDetailsState } from './quote-form-edit.model';
 import local from './quote-workspace.module.scss';
@@ -54,7 +55,7 @@ export function QuoteDetailsBlock({
         {open ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
         <span>{QUOTE_DETAILS_TITLE}</span>
         <span className={local.detailsSummary}>
-          {open ? null : `Vận chuyển, chiết khấu và thuế tổng đơn, ${filledFees ? `${filledFees} khoản phí` : 'phí'}, ghi chú, trường tuỳ biến`}
+          {open ? null : `Vận chuyển, chiết khấu và thuế tổng đơn, ${filledFees ? `${filledFees} khoản phí` : 'phí'}, ghi chú, trường tuỳ biến, trường thêm nhanh`}
         </span>
       </button>
       {!open ? null : editable ? (
@@ -95,12 +96,12 @@ export function QuoteDetailsBlock({
             <FeesEditor rows={value.fees} onChange={(fees) => set({ fees })} />
           </FormSection>
           <FormSection title="Nội dung in kèm" columns={1}>
-            <Field label="Ghi chú" hint="In ở mục Ghi chú của báo giá." wide>
-              <textarea className={styles.textarea} rows={3} maxLength={4000} value={value.note} onChange={(event) => set({ note: event.target.value })} />
+            <Field label="Ghi chú" wide>
+              <textarea className={styles.textarea} rows={2} maxLength={4000} placeholder="In ở mục Ghi chú của báo giá" value={value.note} onChange={(event) => set({ note: event.target.value })} />
             </Field>
             <CustomFieldsEditor definitions={fields} texts={value.custom} missing={[...missing]} onChange={(custom) => set({ custom })} />
+            <ExtraFieldsEditor rows={value.extra} definitions={fields} custom={value.custom} onChange={(next) => set(next)} />
           </FormSection>
-          <p className={local.hint}>Bấm Lưu ở thanh thao tác để lưu các thay đổi.</p>
         </div>
       ) : (
         <div className={local.detailsBody}>
@@ -120,6 +121,11 @@ export function QuoteDetailsBlock({
             {activeFields(fields).map((field) => (
               <InfoItem key={field.id} label={field.name}>
                 {version.form.customFields[field.id] === undefined ? null : <span className={local.preWrap}>{String(version.form.customFields[field.id])}</span>}
+              </InfoItem>
+            ))}
+            {version.form.extraFields.map((field) => (
+              <InfoItem key={field.id} label={field.label}>
+                {field.value === '' ? null : <span className={local.preWrap}>{String(field.value)}</span>}
               </InfoItem>
             ))}
           </InfoList>

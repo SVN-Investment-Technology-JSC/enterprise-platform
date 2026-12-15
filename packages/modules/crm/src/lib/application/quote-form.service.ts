@@ -2,6 +2,7 @@ import type {
   CustomFieldDefinition,
   CustomFieldEntityType,
   GeneratedQuoteCode,
+  MyQuoteSignature,
   QuoteCodeSettings,
   QuoteLayout,
   QuoteLinePickerSettings,
@@ -10,6 +11,7 @@ import type {
   QuoteType,
   SaveCustomFieldRequest,
   SaveQuoteCodeSettingsRequest,
+  SaveQuoteSignature,
   SaveQuoteTemplateLayoutRequest,
   SaveQuoteTemplateRequest,
   SaveQuoteTypeRequest,
@@ -28,6 +30,7 @@ import {
 import { CrmConflictError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import { isUuid, optionalText, requiredText } from '../domain/fields.js';
 import { formatQuoteCodePattern, normalizeQuoteCodePattern } from '../domain/quote-code.js';
+import { normalizeSignature } from '../domain/quote-signature.js';
 import { requireSalesManager } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
 import type { CustomFieldRecord, QuoteFormStore, QuoteTemplateRecord, QuoteTypeRecord } from './quote-form-store.port.js';
@@ -104,6 +107,26 @@ export class QuoteFormService {
     );
     if (!saved) throw templateNotFound();
     return saved;
+  }
+
+  // Chữ ký báo giá của chính mình ----------------------------------------------
+
+  /** Chữ ký đã lưu của người đang đăng nhập (chỉ của chính mình, không xem được của người khác). */
+  async mySignature(actor: CrmActor): Promise<MyQuoteSignature> {
+    requireQuoteWriter(actor);
+    const [signature, updatedAt] = await Promise.all([
+      this.store.userSignature(actor.tenantId, actor.userId),
+      this.store.userSignatureUpdatedAt(actor.tenantId, actor.userId),
+    ]);
+    return { signature, updatedAt: signature ? updatedAt : null };
+  }
+
+  /** Lưu chữ ký của chính mình (thay toàn bộ); chữ ký rỗng hẳn là xoá. Không ảnh hưởng báo giá đã lập (mỗi báo giá giữ bản chụp). */
+  async saveMySignature(actor: CrmActor, request: SaveQuoteSignature | null): Promise<MyQuoteSignature> {
+    requireQuoteWriter(actor);
+    const signature = normalizeSignature(request);
+    await this.store.saveUserSignature(actor.tenantId, actor.userId, signature);
+    return this.mySignature(actor);
   }
 
   // Loại báo giá --------------------------------------------------------------

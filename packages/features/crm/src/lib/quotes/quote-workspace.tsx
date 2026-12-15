@@ -10,6 +10,8 @@
  */
 import type {
   CustomFieldValue,
+  QuoteSignature,
+  SaveQuoteExtraField,
   PriceListSummary,
   QuoteDetail,
   QuoteTemplate,
@@ -288,6 +290,10 @@ export interface BlankQuoteInput {
   readonly note: string;
   /** Giá trị đã dựng bằng `buildCustomFields`; `null` (bỏ trống) không in. */
   readonly customFields: Readonly<Record<string, CustomFieldValue | null>>;
+  /** Trường thêm nhanh đã dựng bằng `buildExtraFields`. */
+  readonly extraFields?: readonly SaveQuoteExtraField[];
+  /** Chữ ký người lập đang nhập (màn lập mới). */
+  readonly signature?: QuoteSignature | null;
   readonly customer?: { readonly id: string; readonly code: string; readonly name: string } | null;
   readonly opportunity?: { readonly id: string; readonly name: string } | null;
   /** Bảng giá đang chọn ở màn lập mới (chưa lưu). */
@@ -371,6 +377,10 @@ export function blankQuoteDetail(input: BlankQuoteInput): QuoteDetail {
         fees: [],
         feesAmount: 0,
         customFields,
+        extraFields: (input.extraFields ?? [])
+          .filter((field) => field.value !== undefined && field.value !== null && field.value !== '')
+          .map((field, index) => ({ id: field.id ?? `x${index}`, label: field.label, type: field.type ?? 'TEXT', value: field.value ?? '' })),
+        signature: input.signature ?? null,
         organizationId: null,
         organizationName: null,
         seller: null,

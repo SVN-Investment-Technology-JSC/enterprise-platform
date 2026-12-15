@@ -8,7 +8,7 @@
 import type { BusinessPlanDetail } from './business-plan.js';
 import type { AppliedDiscountPolicy, PriceSource, PricingStatus } from './pricing.js';
 import type { QuotePromotionSnapshot } from './promotions.js';
-import type { CustomFieldValue, QuoteFee, QuoteFormData, QuoteOrderAmountInput } from './quote-form.js';
+import type { CustomFieldValue, QuoteFee, SaveQuoteExtraField, SaveQuoteSignature, QuoteFormData, QuoteOrderAmountInput } from './quote-form.js';
 import type { QuoteLayout } from './quote-layout.js';
 import type { QuoteSeller } from './sales-organizations.js';
 import type { CrmTaskApprovalTarget } from './tasks.js';
@@ -382,6 +382,13 @@ export interface CreateQuoteRequest {
   readonly quoteTypeId?: string | null;
   /** Giá trị trường tuỳ biến theo id định nghĩa; kiểm kiểu và lựa chọn, chưa ép bắt buộc (báo giá chưa có dòng). */
   readonly customFields?: Readonly<Record<string, CustomFieldValue | null>>;
+  /** Trường thêm nhanh: thay toàn bộ danh sách (xem `SaveQuoteExtraField`). */
+  readonly extraFields?: readonly SaveQuoteExtraField[] | null;
+  /**
+   * Chữ ký người lập. Tạo báo giá: không gửi thì lấy chữ ký đã lưu của người phụ trách (nếu có), `null` là không có.
+   * Sửa: không gửi là giữ, `null` là xoá, có giá trị là thay.
+   */
+  readonly signature?: SaveQuoteSignature | null;
   /**
    * Tổ chức báo giá (plan mục 16.2). Không gửi: tổ chức mặc định (nếu có). `null`: không chọn. Tổ chức phải đang bật.
    */
@@ -416,6 +423,13 @@ export interface UpdateQuoteVersionRequest {
    * thiếu thì 400 nêu tên trường.
    */
   readonly customFields?: Readonly<Record<string, CustomFieldValue | null>>;
+  /** Trường thêm nhanh: thay toàn bộ danh sách (xem `SaveQuoteExtraField`). */
+  readonly extraFields?: readonly SaveQuoteExtraField[] | null;
+  /**
+   * Chữ ký người lập. Tạo báo giá: không gửi thì lấy chữ ký đã lưu của người phụ trách (nếu có), `null` là không có.
+   * Sửa: không gửi là giữ, `null` là xoá, có giá trị là thay.
+   */
+  readonly signature?: SaveQuoteSignature | null;
   /** Đổi tổ chức (chỉ khi Nháp); `null` là bỏ. Đổi mà không gửi `seller` thì chép thông tin tổ chức mới. */
   readonly organizationId?: string | null;
   /** Sửa thông tin tổ chức riêng cho báo giá; `null` là xoá. */

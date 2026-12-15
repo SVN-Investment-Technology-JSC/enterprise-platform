@@ -7,6 +7,7 @@
 import {
   bindQuoteText,
   decodeBase64,
+  withQuoteAutoBlocks,
   type QuoteLayout,
   type QuoteLayoutAlign,
   type QuoteLayoutBlock,
@@ -414,7 +415,7 @@ export function createQuoteDocument(docx: DocxModule, layout: QuoteLayout, data:
   };
 
   const children: Array<Docx.Paragraph | Docx.Table> = [];
-  for (const block of layout.blocks) {
+  for (const block of withQuoteAutoBlocks(layout, data).blocks) {
     if (block.marginTopMm) children.push(gap(block.marginTopMm));
     children.push(...blockChildren(block));
   }

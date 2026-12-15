@@ -135,6 +135,8 @@ export function fixtureVersion(patch: Partial<QuoteVersion> = {}): QuoteVersion 
       fees: [],
       feesAmount: 0,
       customFields: {},
+      extraFields: [],
+      signature: null,
       organizationId: null,
       organizationName: null,
       seller: null,

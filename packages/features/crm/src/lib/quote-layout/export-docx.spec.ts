@@ -205,3 +205,48 @@ describe('createQuoteDocument: tổ chức báo giá (P3C6-06)', () => {
     expect(mediaFiles((await documentXml(base, noLogo)).files)).toEqual([]);
   });
 });
+
+describe('createQuoteDocument: trường thêm nhanh', () => {
+  it('thêm khối "Thông tin bổ sung" vào mẫu cũ; không có trường thì không thêm', async () => {
+    const extra = buildQuoteLayoutData({
+      detail: fixtureDetail(
+        fixtureVersion({
+          form: {
+            ...fixtureVersion().form,
+            extraFields: [
+              {
+                id: 'aaaa1111',
+                label: 'Bảo hành',
+                type: 'TEXT',
+                value: '12 tháng',
+              },
+            ],
+          },
+        }),
+      ),
+      customer: fixtureCustomer(),
+      now,
+    });
+    const withExtra = await documentXml(defaultQuoteLayout(), extra);
+    expect(withExtra.xml).toContain('Thông tin bổ sung');
+    expect(withExtra.xml).toContain('Bảo hành:');
+    expect(withExtra.xml).toContain('12 tháng');
+    const without = await documentXml(defaultQuoteLayout());
+    expect(without.xml).not.toContain('Thông tin bổ sung');
+  });
+});
+
+describe('createQuoteDocument: chữ ký người lập', () => {
+  it('thêm khối "Người liên hệ" nhiều dòng vào mẫu cũ', async () => {
+    const data = buildQuoteLayoutData({
+      detail: fixtureDetail(fixtureVersion({ form: { ...fixtureVersion().form, signature: { name: 'Trần Thị Bình', title: 'Trưởng phòng KD', phone: '0988', email: 'binh@x.vn', lines: [] } } })),
+      customer: fixtureCustomer(),
+      now,
+    });
+    const { xml } = await documentXml(defaultQuoteLayout(), data);
+    expect(xml).toContain('Người liên hệ:');
+    expect(xml).toContain('Trưởng phòng KD');
+    expect(xml).toContain('Email: binh@x.vn');
+    expect((await documentXml(defaultQuoteLayout())).xml).not.toContain('Người liên hệ:');
+  });
+});

@@ -292,3 +292,113 @@ describe('Đầu trang công ty theo tổ chức báo giá (P3C6-06)', () => {
     expect(header(container).querySelector('img')?.getAttribute('src')).toMatch(/^data:image\/png;base64,/);
   });
 });
+
+describe('khối "Thông tin bổ sung" tự thêm khi in', () => {
+  const extraData = () =>
+    buildQuoteLayoutData({
+      detail: fixtureDetail(
+        fixtureVersion({
+          form: {
+            ...fixtureVersion().form,
+            extraFields: [
+              {
+                id: 'aaaa1111',
+                label: 'Bảo hành',
+                type: 'TEXT',
+                value: '12 tháng',
+              },
+              {
+                id: 'bbbb2222',
+                label: FIXTURE_XSS,
+                type: 'TEXT',
+                value: '{{customer.name}} <b>đậm</b>',
+              },
+            ],
+          },
+        }),
+      ),
+      customer: fixtureCustomer(),
+      now,
+    });
+
+  it.each(['preview', 'print'] as const)(
+    'chế độ %s: mẫu cũ không sửa vẫn ra tiêu đề và các dòng nhãn, giá trị sau khối tổng cộng',
+    (mode) => {
+      const layout = defaultQuoteLayout();
+      const { container } = render(
+        <QuoteLayoutView layout={layout} data={extraData()} mode={mode} />,
+      );
+      const types = blocksOf(container).map(
+        (element) => element.dataset.blockType,
+      );
+      expect(types.length).toBe(layout.blocks.length + 2);
+      const totalsAt = layout.blocks.findIndex(
+        (block) => block.type === 'totals',
+      );
+      expect(types.slice(totalsAt + 1, totalsAt + 3)).toEqual([
+        'text',
+        'fieldGrid',
+      ]);
+      expect(screen.getByText('Thông tin bổ sung')).toBeTruthy();
+      expect(screen.getByText('12 tháng')).toBeTruthy();
+      expect(container.querySelector('script')).toBeNull();
+      // Chữ người dùng gõ là chữ thuần: không bị đọc lại thành biến, không thành HTML.
+      expect(container.textContent).toContain('{{customer.name}} <b>đậm</b>');
+      expect(container.querySelector('b')).toBeNull();
+    },
+  );
+
+  it('không có trường thì bố cục giữ nguyên; trình thiết kế không bao giờ thêm khối', () => {
+    const layout = defaultQuoteLayout();
+    const none = render(
+      <QuoteLayoutView layout={layout} data={data()} mode="print" />,
+    );
+    expect(blocksOf(none.container)).toHaveLength(layout.blocks.length);
+    none.unmount();
+    const design = render(
+      <QuoteLayoutView layout={layout} data={extraData()} mode="design" />,
+    );
+    expect(blocksOf(design.container)).toHaveLength(layout.blocks.length);
+  });
+});
+
+describe('khối "Người liên hệ" tự thêm từ chữ ký', () => {
+  const signedData = () =>
+    buildQuoteLayoutData({
+      detail: fixtureDetail(
+        fixtureVersion({ form: { ...fixtureVersion().form, signature: { name: 'Trần Thị Bình', title: 'Trưởng phòng KD', phone: '0988', email: 'binh@x.vn', lines: ['<b>Zalo</b>'] } } }),
+      ),
+      customer: fixtureCustomer(),
+      now,
+    });
+
+  it('mẫu cũ chưa dùng owner.contact: thêm khối trước khối chữ ký, chữ thuần', () => {
+    const layout = defaultQuoteLayout();
+    const { container } = render(<QuoteLayoutView layout={layout} data={signedData()} mode="print" />);
+    const types = blocksOf(container).map((element) => element.dataset.blockType);
+    expect(types.length).toBe(layout.blocks.length + 1);
+    expect(types[types.length - 2]).toBe('fieldGrid');
+    expect(types[types.length - 1]).toBe('signature');
+    expect(container.textContent).toContain('Trưởng phòng KD');
+    expect(container.textContent).toContain('Email: binh@x.vn');
+    expect(container.textContent).toContain('<b>Zalo</b>');
+    expect(container.querySelector('b')).toBeNull();
+  });
+
+  it('mẫu đã dùng {{owner.email}} thì không thêm, chữ ký nối vào biến đó', () => {
+    const layout = defaultQuoteLayout();
+    const custom: QuoteLayout = {
+      ...layout,
+      blocks: layout.blocks.map((block) => (block.type === 'terms' ? { ...block, items: [...block.items, { label: 'Liên hệ', value: '{{owner.email}}' }] } : block)),
+    };
+    const { container } = render(<QuoteLayoutView layout={custom} data={signedData()} mode="print" />);
+    expect(blocksOf(container)).toHaveLength(layout.blocks.length);
+    expect(container.textContent).toContain('binh@x.vn');
+  });
+
+  it('báo giá không có chữ ký: bố cục giữ nguyên', () => {
+    const layout = defaultQuoteLayout();
+    const { container } = render(<QuoteLayoutView layout={layout} data={data()} mode="print" />);
+    expect(blocksOf(container)).toHaveLength(layout.blocks.length);
+  });
+});
