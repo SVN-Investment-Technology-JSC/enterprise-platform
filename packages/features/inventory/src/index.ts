@@ -38,6 +38,7 @@ export {
   paginate,
   parseImportRows,
   parseVatRateInput,
+  canonicalUnit,
   toExportRows,
   tradeTemplateGuide,
   tradeTemplateRows,
@@ -57,6 +58,8 @@ export {
   sheetFromRecords,
   unimportedLines,
   unimportedRecords,
+  validateImportFile,
+  IMPORT_FILE_MAX_BYTES,
   type ImportSheet,
   type ValueDecision,
 } from './lib/trade-import.model';

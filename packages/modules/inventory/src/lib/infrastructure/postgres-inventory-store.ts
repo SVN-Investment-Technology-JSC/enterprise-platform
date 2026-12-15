@@ -459,6 +459,16 @@ export class PostgresInventoryStore implements InventoryStore {
       return result.rows[0] ? mapMaterial(result.rows[0]) : null;
     },
 
+    codesMatching: async (tenantId: string, prefix: string, suffix: string): Promise<string[]> => {
+      const pool = await this.poolFor(tenantId);
+      const escape = (text: string) => text.replace(/[\\%_]/g, '\\$&');
+      const result = await pool.query<Row>(
+        `SELECT code FROM inventory_schema.materials WHERE upper(code) LIKE $1`,
+        [`${escape(prefix.toUpperCase())}%${escape(suffix.toUpperCase())}`],
+      );
+      return result.rows.map((row) => str(row.code));
+    },
+
     list: async (
       tenantId: string,
       includeInactive = false,

@@ -113,6 +113,12 @@ export class InventoryController {
     );
   }
 
+  /** Mã dự kiến cho mặt hàng sắp tạo. Khai báo trước `materials/:code` để không bị route theo mã nuốt. */
+  @Get('materials/next-code')
+  previewMaterialCode(@Req() request: InventoryRequest, @Query('group') group?: string) {
+    return this.execute(() => this.app.previewMaterialCode(this.actor(request), group));
+  }
+
   @Get('materials/:code')
   getMaterial(@Req() request: InventoryRequest, @Param('code') code: string) {
     return this.execute(() => this.app.getMaterial(this.actor(request), code));

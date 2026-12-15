@@ -1,8 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  MATERIAL_CODE_MAX_LENGTH,
   MATERIAL_KINDS,
   approvalModeFor,
   resolveTrackingMode,
+  type MaterialCodePreview,
   type MaterialKind,
 } from '@enterprise-platform/contracts-inventory';
 import type {
@@ -92,6 +94,7 @@ import {
   normalizeReservationRequest,
   reservationRequestHash,
 } from '../domain/reservation-policy.js';
+import { MaterialCodeAllocator } from './material-code-allocator.js';
 import {
   INVENTORY_SETTINGS_DEFAULTS,
   isInventorySettingsKey,
@@ -267,6 +270,13 @@ export class InventoryApplication {
     const material = await this.store.material.findByCode(actor.tenantId, code);
     if (!material) throw new MaterialNotFoundError(code);
     return material;
+  }
+
+  /** Mã dự kiến cho mặt hàng sắp tạo trong nhóm `group`; số thật được cấp lúc lưu nên có thể nhảy lên. */
+  async previewMaterialCode(actor: InventoryActor, group: string | undefined): Promise<MaterialCodePreview> {
+    this.requireManager(actor);
+    const code = await new MaterialCodeAllocator(this.store, actor.tenantId).peek(group === 'SERVICE' ? 'SERVICE' : 'GOODS');
+    return { code };
   }
 
   /** `filter.locationText`: chỉ mặt hàng có vị trí lưu trữ khớp chuỗi (không phân biệt hoa thường). */
@@ -1703,6 +1713,8 @@ export class InventoryApplication {
     }
     // Đọc danh mục nhà cung cấp một lần cho cả tệp, không mỗi dòng một lần.
     const loadPolicy = memoizedSupplierPolicy(this.store.settings, actor.tenantId);
+    // Dòng không có mã được cấp mã tự động; một bộ đếm cho cả tệp để không đọc lại danh sách mã mỗi dòng.
+    const codes = new MaterialCodeAllocator(this.store, actor.tenantId);
     const failures: ImportFailure[] = [];
     const skipped: { line: number; message: string }[] = [];
     let created = 0;
@@ -1739,7 +1751,7 @@ export class InventoryApplication {
             updated += 1;
           }
         } else {
-          await this.createMaterialRecord(actor, row, createdBy || undefined, history, loadPolicy);
+          await this.createMaterialRecord(actor, row, createdBy || undefined, history, loadPolicy, codes);
           created += 1;
         }
       } catch (error) {
@@ -1770,6 +1782,7 @@ export class InventoryApplication {
     createdBy: string | undefined,
     history?: { createdAt?: string; isActive?: boolean },
     loadPolicy?: () => Promise<SupplierPolicy>,
+    codes?: MaterialCodeAllocator,
   ): Promise<Material> {
     this.requireValidYear(input.manufactureYear);
     this.requirePurchasePrice(input.purchasePrice);
@@ -1777,8 +1790,11 @@ export class InventoryApplication {
     requireMaterialTextLengths(input);
     this.requireManager(actor);
     this.requireCostWrite(actor, input.purchasePrice);
-    const code = input.code?.trim().toUpperCase();
-    if (!code) throw new InventoryError('VALIDATION', 'Mã vật tư không được để trống.');
+    // Để trống thì Kho cấp mã theo quy tắc ở Cài đặt; gõ tay thì dùng đúng mã gõ.
+    const manualCode = input.code?.trim().toUpperCase() || undefined;
+    if (manualCode && manualCode.length > MATERIAL_CODE_MAX_LENGTH) {
+      throw new InventoryError('VALIDATION', `Mã tối đa ${MATERIAL_CODE_MAX_LENGTH} ký tự.`);
+    }
     if (!input.name?.trim()) throw new InventoryError('VALIDATION', 'Tên vật tư không được để trống.');
     if (!input.unit?.trim()) throw new InventoryError('VALIDATION', 'Đơn vị tính không được để trống.');
     const kind = requireMaterialKind(input.kind) ?? 'STOCK';
@@ -1789,29 +1805,47 @@ export class InventoryApplication {
     }
     const tracking = resolveCreateTracking(input, kind);
 
-    // Kiểm cả vật tư đã ngừng hoạt động: mã vẫn chiếm chỗ, và tạo trùng sẽ vỡ
-    // ràng buộc UNIQUE với thông báo khó hiểu của Postgres.
-    if (await this.store.material.findAnyByCode(actor.tenantId, code)) {
-      throw new InventoryError('VALIDATION', duplicateMaterialCodeMessage(code));
-    }
     const supplier = await this.resolveSupplierName(actor, input.supplier, loadPolicy);
-    return this.store.material.create(
-      actor.tenantId,
-      {
-        ...input,
-        code,
-        name: input.name.trim(),
-        kind,
-        // Hai giá trị luôn khớp nhau: is_serialized chỉ còn là bản sao tương thích cho bản app cũ.
-        trackingMode: tracking.mode,
-        isSerialized: tracking.mode === 'SERIAL',
-        ...(supplier !== undefined ? { supplier } : {}),
-        // Dịch vụ không có tồn nên không có định mức tồn.
-        ...(kind === 'SERVICE' ? { minStock: 0, maxStock: 0, isSerialized: false } : {}),
-      },
-      createdBy,
-      history,
-    );
+    const allocator = codes ?? new MaterialCodeAllocator(this.store, actor.tenantId);
+    const group = kind === 'SERVICE' ? 'SERVICE' : 'GOODS';
+    for (let attempt = 0; ; attempt += 1) {
+      const code = manualCode ?? (await allocator.next(group));
+      // Kiểm cả vật tư đã ngừng hoạt động: mã vẫn chiếm chỗ, và tạo trùng sẽ vỡ
+      // ràng buộc UNIQUE với thông báo khó hiểu của Postgres.
+      if (await this.store.material.findAnyByCode(actor.tenantId, code)) {
+        // Mã tự cấp bị chiếm (gõ tay ở nơi khác vừa trùng mẫu): lấy số kế tiếp.
+        if (manualCode || attempt >= MAX_AUTO_CODE_ATTEMPTS) {
+          throw new InventoryError('VALIDATION', duplicateMaterialCodeMessage(code));
+        }
+        continue;
+      }
+      try {
+        return await this.store.material.create(
+          actor.tenantId,
+          {
+            ...input,
+            code,
+            name: input.name.trim(),
+            kind,
+            // Hai giá trị luôn khớp nhau: is_serialized chỉ còn là bản sao tương thích cho bản app cũ.
+            trackingMode: tracking.mode,
+            isSerialized: tracking.mode === 'SERIAL',
+            ...(supplier !== undefined ? { supplier } : {}),
+            // Dịch vụ không có tồn nên không có định mức tồn.
+            ...(kind === 'SERVICE' ? { minStock: 0, maxStock: 0, isSerialized: false } : {}),
+          },
+          createdBy,
+          history,
+        );
+      } catch (error) {
+        // Hai người cùng xin một số: UNIQUE chặn người sau; đọc lại các mã đang có rồi xin số mới.
+        if (!manualCode && (error as { code?: string } | null)?.code === '23505' && attempt < MAX_AUTO_CODE_ATTEMPTS) {
+          allocator.reset();
+          continue;
+        }
+        throw error;
+      }
+    }
   }
 
   async updateMaterial(
@@ -2353,6 +2387,9 @@ function requireTradeLabel(value: unknown, message: string): void {
  * dạng chuỗi và độ dài, không so với danh sách hiện tại: một mặt hàng cũ vẫn phải lưu được sau khi admin bỏ
  * một mục khỏi danh mục. Giá bán không âm. Sai thì 400, không lặng lẽ bỏ qua.
  */
+/** Số lần thử lại khi mã tự cấp bị trùng (người khác vừa dùng số đó). */
+const MAX_AUTO_CODE_ATTEMPTS = 8;
+
 function requireTradeFields(input: {
   tradeMode?: unknown;
   tradeCategory?: unknown;
