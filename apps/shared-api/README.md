@@ -158,27 +158,3 @@ tạo thư mục, đổi tên, xoá trực tiếp trên NAS; tệp không sao ch
 ```bash
 pnpm dev:shared
 ```
-
-## Phát triển cục bộ
-
-### Kho NAS giả lập (chỉ để phát triển, KHÔNG BAO GIỜ bật ở production)
-
-Máy dev không nối được NAS thật (địa chỉ Tailscale) và không có `SHARED_STORAGE_SECRET_KEY` của
-production để giải mã mật khẩu NAS. Muốn thử Kho NAS (duyệt, tải, tải lên, liên kết…) thì bật NAS giả:
-
-```bash
-SHARED_NAS_DEV_FAKE=1 pnpm dev:shared
-```
-
-- Dữ liệu mẫu nằm ở `~/ERP-local/nas-fake/` (đổi bằng `SHARED_NAS_DEV_FAKE_DIR`), tự tạo ở lần chạy đầu;
-  mỗi thư mục con là một thư mục chia sẻ (SAVINA, HC NS, KINH DOANH, PHÒNG OM, SVN DTS, THÍ NGHIỆM,
-  DL CÁ NHÂN), có tên chứa dấu cách, `( ) & #` và thư mục `@eaDir`. Muốn thêm tệp thì bỏ vào thư mục này
-  rồi khởi động lại; xoá thư mục để tạo lại bản mẫu. Mọi thay đổi trong ERP (tải lên, đổi tên, xoá…) chỉ nằm
-  trong bộ nhớ, khởi động lại là về như đĩa.
-- Chỉ phần nói chuyện với NAS là giả (bỏ qua địa chỉ, tài khoản, mật khẩu). Cấu hình kết nối, tài khoản NAS
-  đã ghép và quyền vẫn đọc từ DB như thật, nên thử được "không có quyền" bằng tài khoản chưa ghép.
-- Không ghi gì về NAS vào DB: lưu cấu hình NAS, đồng bộ, ghép tài khoản, lưu cấu hình kho ngoài bị chặn;
-  nhật ký truy cập chỉ ra log; đồng bộ định kỳ bị tắt (NAS giả không có tài khoản, quyền để đồng bộ).
-- Không có `SHARED_STORAGE_SECRET_KEY` thì shared-api tự sinh khoá tạm để ký phiếu tải tệp (mất khi khởi động lại).
-- Chốt chặn: bật `SHARED_NAS_DEV_FAKE` khi `NODE_ENV=production` thì shared-api từ chối khởi động. Tuyệt đối
-  không đặt biến này trong cấu hình production, staging dùng chung.
