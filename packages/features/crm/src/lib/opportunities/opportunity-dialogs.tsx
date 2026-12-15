@@ -5,6 +5,7 @@ import { SearchableSelect, VnNumberInput, toast } from '@enterprise-platform/sha
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { useEffect, useMemo, useState } from 'react';
 import { CrmDialog, Field } from '../components/crm-ui';
+import { QuickAddCustomer, customerChoice, type CustomerRef } from '../components/quick-add-customer';
 import { useDebounced } from '../components/use-debounced';
 import { changeOpportunityStage, createOpportunity, errorMessage, getStageRequirements, listCustomers, updateOpportunity } from '../crm-api';
 import { useCrm } from '../crm-context';
@@ -65,6 +66,8 @@ export function OpportunityFormDialog({
   const { values, set } = form;
   const [customerSearch, setCustomerSearch] = useState('');
   const [customerOptions, setCustomerOptions] = useState(customer ? [{ value: customer.id, label: customer.name }] : []);
+  /** Khách vừa thêm nhanh: giữ trong danh sách dù kết quả tìm sau đó không có khách này. */
+  const [addedCustomers, setAddedCustomers] = useState<readonly CustomerRef[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string>();
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -157,17 +160,25 @@ export function OpportunityFormDialog({
               disabled
             />
           ) : (
-            <SearchableSelect
-              options={customerOptions}
-              value={values.customerId}
-              placeholder="Tìm khách theo mã, tên, mã số thuế"
-              emptyText="Không tìm thấy khách hàng"
-              onSearchChange={setCustomerSearch}
-              onChange={(value) => {
-                set('customerId', value);
+            <QuickAddCustomer
+              onChosen={(created) => {
+                setAddedCustomers((current) => [created, ...current.filter((item) => item.id !== created.id)]);
+                set('customerId', created.id);
                 clearError('customerId');
               }}
-            />
+            >
+              <SearchableSelect
+                options={[...addedCustomers.map(customerChoice), ...customerOptions.filter((option) => !addedCustomers.some((item) => item.id === option.value))]}
+                value={values.customerId}
+                placeholder="Tìm khách theo mã, tên, mã số thuế"
+                emptyText="Không tìm thấy khách hàng"
+                onSearchChange={setCustomerSearch}
+                onChange={(value) => {
+                  set('customerId', value);
+                  clearError('customerId');
+                }}
+              />
+            </QuickAddCustomer>
           )}
         </Field>
         {!opportunity && activePipelines.length > 1 ? (

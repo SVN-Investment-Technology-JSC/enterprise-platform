@@ -11,7 +11,6 @@ import {
   type ContractStatus,
   type ContractSummary,
   type ContractType,
-  type CustomerSummary,
   type QuoteSummary,
   type SaveContractRequest,
 } from '@enterprise-platform/contracts-crm';
@@ -20,6 +19,7 @@ import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { FileSignature, Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { QuickAddCustomer, withCustomer, type CustomerRef } from '../components/quick-add-customer';
 import { useDebounced } from '../components/use-debounced';
 import { usePagedList } from '../components/use-paged-list';
 import { todayLocalIso } from '../components/dates';
@@ -270,7 +270,7 @@ export function ContractFormDialog({
   onSaved: (detail: ContractDetail) => void;
 }) {
   const { people, currentUserId } = useCrm();
-  const [customers, setCustomers] = useState<readonly CustomerSummary[]>([]);
+  const [customers, setCustomers] = useState<readonly CustomerRef[]>([]);
   const [initial] = useState<ContractFormValues>(() => {
     // Lập mới: ngày chứng từ là hôm nay, sửa lại sau nếu cần. Sửa hợp đồng: giữ đúng ngày đã lưu.
     const today = todayLocalIso();
@@ -498,7 +498,14 @@ export function ContractFormDialog({
         hint={contract ? (fromQuote ? `Lập từ báo giá ${contract.quoteName || contract.quoteCode}: mặt hàng theo báo giá đã chốt.` : undefined) : 'Gắn báo giá khách đã chấp nhận để lấy đúng mặt hàng và giá đã báo.'}
       >
         <Field label="Khách hàng" required wide={Boolean(contract)} error={fieldErrors.customerId}>
-          <SearchableSelect options={customerOptions} value={customerId} placeholder="Chọn khách hàng" onChange={chooseCustomer} />
+          <QuickAddCustomer
+            onChosen={(created) => {
+              setCustomers((current) => withCustomer(current, created));
+              chooseCustomer(created.id);
+            }}
+          >
+            <SearchableSelect options={customerOptions} value={customerId} placeholder="Chọn khách hàng" onChange={chooseCustomer} />
+          </QuickAddCustomer>
         </Field>
         {contract ? null : (
           <Field label="Báo giá" hint="Không bắt buộc. Chỉ hiện báo giá khách đã chấp nhận, chưa chuyển đơn hay gắn hợp đồng.">
