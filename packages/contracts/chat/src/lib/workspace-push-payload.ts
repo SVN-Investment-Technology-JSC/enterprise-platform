@@ -35,6 +35,11 @@ export interface WorkspacePushPayload {
   readonly hasAttachment: boolean;
   /** Người nhận thông báo (đã loại người gửi và người tắt kênh; người được nhắc tên luôn có mặt). */
   readonly recipientUserIds: string[];
+  /**
+   * Mọi người đang TẮT thông báo kênh này (tắt vô thời hạn hoặc còn hạn), kể cả người không phải thành viên dự án. Dùng để không báo người quản trị
+   * (xem {@link withProjectAdmins}) đã tắt kênh. Sự kiện cũ không có thì rỗng.
+   */
+  readonly mutedUserIds: string[];
   /** Sự kiện nhắc tên: người nhận thấy "nhắc đến bạn". */
   readonly mention: boolean;
 }
@@ -59,8 +64,27 @@ export function parseWorkspacePushPayload(type: string, value: unknown): Workspa
     excerpt,
     hasAttachment: !excerpt,
     recipientUserIds: ids(mention ? record.mentionedUserIds : record.recipientUserIds),
+    mutedUserIds: ids(record.mutedUserIds),
     mention,
   };
+}
+
+/** Quyền của người "thấy mọi dự án": quản trị tenant (vai `tenant-admin`) hoặc người giữ quyền này. Cùng tập với số chưa đọc ở hộp thư chat công việc. */
+export const WORKSPACE_PROJECT_ADMIN_PERMISSION = 'workspace.project.admin';
+
+/**
+ * Người thấy MỌI dự án (quản trị tenant, `workspace.project.admin`) cũng phải nhận thông báo tin mới của chat công việc và trao đổi chung của dự án nào,
+ * khớp với số chưa đọc họ thấy ở biểu tượng chat dù không là thành viên. Thêm vào người nhận của tin THƯỜNG (`workspace.chat.message.created`):
+ * trừ người gửi, người đã tắt kênh, và không trùng người đã có. Nhắc tên (`workspace.mention.created`) giữ nguyên, chỉ người được nhắc.
+ * Phần cộng thêm do bên GỬI (worker, realtime) làm vì chỉ họ đọc được vai trò/quyền (module Workspace không đọc core).
+ */
+export function withProjectAdmins(payload: WorkspacePushPayload, adminUserIds: readonly string[]): WorkspacePushPayload {
+  if (payload.mention || adminUserIds.length === 0) return payload;
+  const actor = payload.actorUserId.toLowerCase();
+  const muted = new Set(payload.mutedUserIds);
+  const have = new Set(payload.recipientUserIds);
+  const extra = [...new Set(adminUserIds.map((id) => id.toLowerCase()))].filter((id) => id !== actor && !muted.has(id) && !have.has(id));
+  return extra.length === 0 ? payload : { ...payload, recipientUserIds: [...payload.recipientUserIds, ...extra] };
 }
 
 /** Nội dung thông báo cho một người nhận: "Người gửi · nơi gửi" và đoạn trích 100 ký tự. */

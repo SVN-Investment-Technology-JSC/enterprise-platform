@@ -5,6 +5,7 @@ import {
   chatNotificationLink,
   parseWorkspaceDeletedPayload,
   parseWorkspacePushPayload,
+  withProjectAdmins,
   workspaceDeletedPushMessageFor,
   workspacePushMessageFor,
 } from '@enterprise-platform/contracts-chat';
@@ -42,6 +43,7 @@ import {
 } from './fcm.store.js';
 import { parseConversationReadPayload, parseMessagePayload, parseRecalledPayload, pushMessageFor, userDisplayName, type DispatchOutcome } from './push-dispatcher.js';
 import { hasNewerMessage, messageRecalled } from './push.store.js';
+import { projectAdminUserIds } from './workspace-admins.js';
 
 /** `sourceType` của thông báo chuông sinh từ tin chat Workspace (xem `notification-catalog`). */
 const WORKSPACE_CHAT_BELL_SOURCE = 'workspace_chat_message';
@@ -625,11 +627,13 @@ export class FcmPushDispatcher {
    */
   async handleWorkspaceChat(db: ChatDb, type: string, raw: unknown): Promise<DispatchOutcome> {
     const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
-    const payload = parseWorkspacePushPayload(type, raw);
-    if (!this.sender || !payload) return none;
+    const parsed = parseWorkspacePushPayload(type, raw);
+    if (!this.sender || !parsed) return none;
+    if (!(await fcmTableReady(db))) return none;
+    // Người thấy mọi dự án (quản trị) cũng nhận tin thường của mọi kênh, khớp với số chưa đọc họ thấy; nhắc tên giữ nguyên.
+    const payload = parsed.mention ? parsed : withProjectAdmins(parsed, await projectAdminUserIds(db));
     const recipients = payload.recipientUserIds.filter((id) => id !== payload.actorUserId.toLowerCase());
     if (recipients.length === 0) return none;
-    if (!(await fcmTableReady(db))) return none;
     const devices = await fcmTokensOf(db, recipients);
     if (devices.length === 0) return none;
     const notice = workspacePushMessageFor(payload, await userDisplayName(db, payload.actorUserId));
@@ -664,9 +668,12 @@ export class FcmPushDispatcher {
   async handleWorkspaceDeleted(db: ChatDb, raw: unknown): Promise<DispatchOutcome> {
     const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
     const payload = parseWorkspaceDeletedPayload(raw);
-    if (!this.sender || !payload || payload.recipientUserIds.length === 0) return none;
+    if (!this.sender || !payload) return none;
     if (!(await fcmTableReady(db))) return none;
-    const recipients = payload.recipientUserIds.filter((id) => id !== payload.actorUserId.toLowerCase());
+    // Cả người thấy mọi dự án (họ cũng được báo tin gốc) để thông báo còn trên điện thoại của họ cũng được thay.
+    const audience = [...new Set([...payload.recipientUserIds, ...(await projectAdminUserIds(db))])];
+    const recipients = audience.filter((id) => id !== payload.actorUserId.toLowerCase());
+    if (recipients.length === 0) return none;
     const devices = await fcmTokensOf(db, recipients);
     if (devices.length === 0) return none;
     const notice = workspaceDeletedPushMessageFor(payload);

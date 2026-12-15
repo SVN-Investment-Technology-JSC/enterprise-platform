@@ -22,7 +22,8 @@ import { RealtimePresence, RedisPresenceStore } from './realtime-presence';
 import { RealtimePresenceController } from './realtime-presence.controller';
 import { HttpProcedureAccessClient, RealtimeProcedureRooms } from './realtime-procedure-rooms';
 import { HttpSocialGroupAccessClient, RealtimeSocialRooms } from './realtime-social-rooms';
-import { PostgresAssistantInbox, RealtimeAssistantDelivery } from './realtime-assistant';
+import { PROJECT_ADMINS_SQL, PostgresAssistantInbox, RealtimeAssistantDelivery } from './realtime-assistant';
+import { WORKSPACE_PROJECT_ADMIN_PERMISSION } from '@enterprise-platform/contracts-chat';
 import { RealtimeAssistantController } from './realtime-assistant.controller';
 import { RealtimeDeliveryConsumer, RealtimeDeliveryHandler } from './realtime-delivery';
 import { RealtimeGateway, RealtimeOriginPolicy, RealtimeSessionRevalidator } from './realtime.gateway';
@@ -276,6 +277,11 @@ function allowedOrigins(): readonly string[] {
               } catch {
                 return 'Đồng nghiệp';
               }
+            },
+            projectAdmins: async (tenantId) => {
+              const pool = await stores.poolFor(tenantId);
+              const result = await pool.query<{ id: string }>(PROJECT_ADMINS_SQL, [WORKSPACE_PROJECT_ADMIN_PERMISSION]);
+              return result.rows.map((row) => String(row.id).toLowerCase());
             },
             log: (message, error) => console.warn(`[assistant] ${message}: ${error instanceof Error ? error.message : String(error)}`),
           },

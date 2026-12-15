@@ -10,6 +10,7 @@ import { ChatService, type ChatDatabases, type ChatStorage } from './chat.servic
 import { resolveVapid } from './push-config.js';
 import { ChatPushDispatcher, type PushSender } from './push-dispatcher.js';
 import { MAX_PUSH_SUBSCRIPTIONS_PER_USER, saveSubscription } from './push.store.js';
+import { projectAdminUserIds } from './workspace-admins.js';
 
 const integration = process.env.CORE_CHAT_TEST_ADMIN_URL ? describe : describe.skip;
 const TENANT = '11111111-1111-4111-8111-111111111111';
@@ -338,7 +339,7 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
   it('tệp đính kèm: chặn loại lạ, quá dung lượng, chưa tải xong, của người khác', async () => {
     const direct = await chat.openDirect(binh, ids.chi);
     await rejects(chat.initiateAttachment(binh, { conversationId: direct.id, fileName: 'x.exe', contentType: 'application/x-msdownload', sizeBytes: 5 }), 400);
-    await rejects(chat.initiateAttachment(binh, { conversationId: direct.id, fileName: 'x.zip', contentType: 'application/zip', sizeBytes: 26 * 1024 * 1024 }), 400);
+    await rejects(chat.initiateAttachment(binh, { conversationId: direct.id, fileName: 'x.zip', contentType: 'application/zip', sizeBytes: 101 * 1024 * 1024 }), 400);
     await rejects(chat.initiateAttachment(an, { conversationId: direct.id, fileName: 'a.png', contentType: 'image/png', sizeBytes: 5 }), 404);
     const upload = await chat.initiateAttachment(binh, { conversationId: direct.id, fileName: 'anh.png', contentType: 'image/png', sizeBytes: 5 });
     await rejects(chat.completeAttachment(binh, upload.attachment.id), 409);
@@ -774,7 +775,7 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
       );
       await subscribe(ids.an, 'an-own');
       await clearOutbox();
-      const sent = await chat.send(an, direct.id, { body: 'Bình ơi' });
+      await chat.send(an, direct.id, { body: 'Bình ơi' });
       const event = await lastMessageEvent();
 
       const delivered: { endpoint: string; payload: Record<string, unknown>; topic: string }[] = [];
@@ -964,6 +965,29 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
         expect(recalled.recipientUserIds).not.toContain(ids.an);
         expect(recalled.recipientUserIds).not.toContain(ids.off);
       });
+    });
+
+    it('người thấy mọi dự án: vai tenant-admin, vai có quyền workspace.project.admin hoặc quyền cấp trực tiếp; người thường và tài khoản đã nghỉ thì không', async () => {
+      const role = async (key: string) => {
+        await pool.query(`INSERT INTO core_schema.roles (id, key, name, is_system) VALUES ($1, $2, $2, false) ON CONFLICT (key) DO NOTHING`, [randomUUID(), key]);
+        return (await pool.query<{ id: string }>(`SELECT id FROM core_schema.roles WHERE key = $1`, [key])).rows[0].id;
+      };
+      const adminRole = await role('tenant-admin');
+      await pool.query(`INSERT INTO core_schema.user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [ids.binh, adminRole]);
+      // Vai tuỳ chỉnh có quyền `workspace.project.admin` qua nhóm quyền.
+      const projectAdminRole = await role('quan-ly-du-an-test');
+      const permissionId = randomUUID();
+      await pool.query(`INSERT INTO core_schema.permissions (id, name) VALUES ($1, 'Quản lý mọi dự án (test)')`, [permissionId]);
+      await pool.query(`INSERT INTO core_schema.permission_actions (permission_id, action_key) VALUES ($1, 'workspace.project.admin')`, [permissionId]);
+      await pool.query(`INSERT INTO core_schema.role_permissions (role_id, permission_id) VALUES ($1, $2)`, [projectAdminRole, permissionId]);
+      await pool.query(`INSERT INTO core_schema.user_roles (user_id, role_id) VALUES ($1, $2)`, [ids.chi, projectAdminRole]);
+      // Quyền cấp trực tiếp cho một người; tài khoản đã nghỉ có vai admin thì vẫn không tính.
+      await pool.query(`INSERT INTO core_schema.user_permission_grants (user_id, action_key) VALUES ($1, 'workspace.project.admin')`, [ids.dung]);
+      await pool.query(`INSERT INTO core_schema.user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [ids.off, adminRole]);
+      // Người có quyền khác (không phải quản lý dự án) không tính.
+      await pool.query(`INSERT INTO core_schema.user_permission_grants (user_id, action_key) VALUES ($1, 'workspace.read')`, [ids.an]);
+
+      expect([...(await projectAdminUserIds(pool))].sort()).toEqual([ids.binh, ids.chi, ids.dung].sort());
     });
 
     it('khoá VAPID của công ty sinh một lần và giữ nguyên, kể cả khi api và worker cùng sinh', async () => {

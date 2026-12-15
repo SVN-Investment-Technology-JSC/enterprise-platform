@@ -559,3 +559,60 @@ describe('FCM chat công việc và trao đổi chung dự án (workspace.chat.m
     await expect(dispatcher.handleNotificationDelivery(db as never, envelope('workspace_work_item'))).resolves.toEqual({ sent: 1, removed: 0, failed: 0 });
   });
 });
+
+describe('FCM chat công việc: người thấy mọi dự án (quản trị) cũng nhận', () => {
+  const ADMIN = '44444444-4444-4444-8444-444444444444';
+  const WORK = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const THREAD = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const MESSAGE = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const created = (over: Record<string, unknown> = {}) => ({
+    messageId: MESSAGE, threadId: THREAD, entityType: 'project', entityId: WORK, entityLabel: 'PPA', actorUserId: ACTOR, excerpt: 'Số liệu mới', recipientUserIds: [RECIPIENT_1], ...over,
+  });
+  function fixtures(admins: string[]) {
+    const devices = [RECIPIENT_1, RECIPIENT_2, ADMIN, ACTOR].map((id) => ({ id: `d-${id.slice(0, 2)}`, user_id: id, token: `token_${id.slice(0, 2)}_xxxxxxxx`, platform: 'android' }));
+    const db = {
+      query: jest.fn(async (sql: string, params?: unknown[]) => {
+        if (sql.includes('to_regclass')) return { rows: [{ relation: 'core_schema.fcm_device_tokens' }] };
+        if (sql.includes('FROM core_schema.fcm_device_tokens t')) return { rows: devices.filter((row) => ((params?.[0] as string[]) ?? []).includes(row.user_id)) };
+        if (sql.includes('user_permission_grants')) return { rows: admins.map((id) => ({ id })) };
+        if (sql.includes('full_name')) return { rows: [{ full_name: 'Trần Bình' }] };
+        return { rows: [], rowCount: 1 };
+      }),
+    };
+    const sender: FcmMulticastSender = { sendEachForMulticast: jest.fn(async (tokens) => tokens.map(() => ({ success: true }))) };
+    const tokensSent = () => (sender.sendEachForMulticast as jest.Mock).mock.calls.flatMap(([tokens]) => tokens as string[]).sort();
+    return { db, sender, dispatcher: new FcmPushDispatcher(sender), tokensSent };
+  }
+  const tokenOf = (id: string) => `token_${id.slice(0, 2)}_xxxxxxxx`;
+
+  it('admin không là thành viên nhận cùng thành viên; admin là thành viên không nhận đôi; người thường ngoài dự án không nhận', async () => {
+    const f = fixtures([ADMIN, RECIPIENT_1]);
+    const outcome = await f.dispatcher.handleWorkspaceChat(f.db as never, 'workspace.chat.message.created', created());
+    expect(outcome.sent).toBe(2);
+    expect(f.tokensSent()).toEqual([tokenOf(RECIPIENT_1), tokenOf(ADMIN)].sort());
+    expect(f.tokensSent()).not.toContain(tokenOf(RECIPIENT_2));
+  });
+
+  it('admin đã tắt kênh không nhận; admin là người gửi không tự nhận; kênh chỉ có admin (không còn thành viên nào) vẫn gửi cho admin', async () => {
+    const muted = fixtures([ADMIN]);
+    await muted.dispatcher.handleWorkspaceChat(muted.db as never, 'workspace.chat.message.created', created({ mutedUserIds: [ADMIN] }));
+    expect(muted.tokensSent()).toEqual([tokenOf(RECIPIENT_1)]);
+    const self = fixtures([ACTOR]);
+    await self.dispatcher.handleWorkspaceChat(self.db as never, 'workspace.chat.message.created', created());
+    expect(self.tokensSent()).toEqual([tokenOf(RECIPIENT_1)]);
+    const only = fixtures([ADMIN]);
+    await only.dispatcher.handleWorkspaceChat(only.db as never, 'workspace.chat.message.created', created({ recipientUserIds: [] }));
+    expect(only.tokensSent()).toEqual([tokenOf(ADMIN)]);
+  });
+
+  it('nhắc tên giữ nguyên chỉ người được nhắc (không cộng admin, không tra quản trị); tin xoá thay thông báo cả của admin', async () => {
+    const f = fixtures([ADMIN]);
+    await f.dispatcher.handleWorkspaceChat(f.db as never, 'workspace.mention.created', created({ mentionedUserIds: [RECIPIENT_2], recipientUserIds: undefined }));
+    expect(f.tokensSent()).toEqual([tokenOf(RECIPIENT_2)]);
+    expect(f.db.query.mock.calls.some(([sql]) => String(sql).includes('user_permission_grants'))).toBe(false);
+    (f.sender.sendEachForMulticast as jest.Mock).mockClear();
+    await f.dispatcher.handleWorkspaceDeleted(f.db as never, { messageId: MESSAGE, threadId: THREAD, entityId: WORK, actorUserId: ACTOR, recipientUserIds: [RECIPIENT_1] });
+    expect(f.tokensSent()).toEqual([tokenOf(RECIPIENT_1), tokenOf(ADMIN)].sort());
+  });
+});
+

@@ -5,6 +5,7 @@ import {
   parseMessagePayload,
   parseWorkspacePushPayload,
   pushMessageFor,
+  withProjectAdmins,
   workspacePushMessageFor,
 } from '@enterprise-platform/contracts-chat';
 import type { IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
@@ -92,6 +93,23 @@ export const ASSISTANT_SOURCE_EVENTS = [CORE_CHAT_MESSAGE_EVENT, WORKSPACE_CHAT_
 /** `sourceType` của thông báo chuông sinh từ tin chat Workspace (`workspace.chat.message.created`, `workspace.mention.created`). */
 const WORKSPACE_CHAT_BELL_SOURCE = 'workspace_chat_message';
 
+/**
+ * Người thấy MỌI dự án (quản trị tenant hoặc giữ `workspace.project.admin`), tham số `$1` = tên quyền. Cùng cách xác định vai/quyền với
+ * `PROJECT_ADMINS_SQL` của platform-chat (realtime không phụ thuộc platform-chat nên viết lại ở đây).
+ */
+export const PROJECT_ADMINS_SQL = `SELECT DISTINCT u.id
+  FROM core_schema.users u
+ WHERE u.status = 'active' AND u.is_active = true
+   AND (
+     EXISTS (
+       SELECT 1 FROM core_schema.user_roles ur
+         JOIN core_schema.roles r ON r.id = ur.role_id
+         LEFT JOIN core_schema.role_permissions rp ON rp.role_id = r.id
+         LEFT JOIN core_schema.permission_actions pa ON pa.permission_id = rp.permission_id
+        WHERE ur.user_id = u.id AND (r.key = 'tenant-admin' OR pa.action_key = $1))
+     OR EXISTS (SELECT 1 FROM core_schema.user_permission_grants g WHERE g.user_id = u.id AND g.action_key = $1)
+   )`;
+
 const TITLE_MAX = 300;
 const BODY_MAX = 600;
 const LINK_MAX = 500;
@@ -174,9 +192,12 @@ export function draftsFromChat(event: IntegrationEventEnvelope): DraftFor[] {
 export async function draftsFromWorkChat(
   event: IntegrationEventEnvelope,
   actorName: (userId: string) => Promise<string>,
+  /** Người thấy mọi dự án (quản trị tenant, `workspace.project.admin`): cũng nhận tin thường của mọi kênh (xem `withProjectAdmins`). */
+  projectAdmins: readonly string[] = [],
 ): Promise<DraftFor[]> {
-  const payload = parseWorkspacePushPayload(event.type, event.payload);
-  if (!payload) return [];
+  const parsed = parseWorkspacePushPayload(event.type, event.payload);
+  if (!parsed) return [];
+  const payload = withProjectAdmins(parsed, projectAdmins);
   const actor = payload.actorUserId.toLowerCase();
   const recipients = payload.recipientUserIds.filter((userId) => userId !== actor);
   if (recipients.length === 0) return [];
@@ -216,13 +237,17 @@ export interface AssistantDeliveryDeps {
   /** Báo mọi máy của người dùng gỡ các mục (`assistant.notice.removed`). */
   readonly emitRemoved?: (tenantId: string, userId: string, removal: AssistantNoticeRemoval) => Promise<void>;
   readonly actorName: (tenantId: string, userId: string) => Promise<string>;
+  /** Mã (chữ thường) người thấy mọi dự án của công ty: quản trị tenant hoặc giữ `workspace.project.admin`. Vắng thì không cộng ai. */
+  readonly projectAdmins?: (tenantId: string) => Promise<readonly string[]>;
   readonly log?: (message: string, error: unknown) => void;
 }
 
 const DEVICE_USERS_TTL_MS = 30_000;
+const PROJECT_ADMINS_TTL_MS = 60_000;
 
 export class RealtimeAssistantDelivery {
   private readonly cache = new Map<string, { at: number; users: ReadonlySet<string> }>();
+  private readonly adminCache = new Map<string, { at: number; ids: readonly string[] }>();
 
   constructor(
     private readonly deps: AssistantDeliveryDeps,
@@ -273,7 +298,9 @@ export class RealtimeAssistantDelivery {
     if (event.type === 'notification.delivery.v1') return draftsFromBell(event);
     if (event.type === CORE_CHAT_MESSAGE_EVENT) return draftsFromChat(event);
     if (event.type === WORKSPACE_CHAT_MESSAGE_CREATED || event.type === WORKSPACE_MENTION_CREATED) {
-      return draftsFromWorkChat(event, (userId) => this.deps.actorName(event.tenantId, userId));
+      // Mention: giữ nguyên chỉ người được nhắc, không cần tra quản trị.
+      const admins = event.type === WORKSPACE_CHAT_MESSAGE_CREATED ? await this.projectAdminsOf(event.tenantId) : [];
+      return draftsFromWorkChat(event, (userId) => this.deps.actorName(event.tenantId, userId), admins);
     }
     return [];
   }
@@ -285,6 +312,22 @@ export class RealtimeAssistantDelivery {
     if (!(await this.deps.inbox.add(tenantId, draft.userId, notice))) return;
     const alert = !(await this.deps.webLooking(tenantId, draft.userId).catch(() => false));
     await this.deps.emit(tenantId, draft.userId, { ...notice, alert });
+  }
+
+  /** Người thấy mọi dự án, đệm 60 giây theo công ty; lỗi tra thì coi như không có (không chặn báo cho thành viên) và không đệm. */
+  private async projectAdminsOf(tenantId: string): Promise<readonly string[]> {
+    if (!this.deps.projectAdmins) return [];
+    const now = this.now();
+    const cached = this.adminCache.get(tenantId);
+    if (cached && now - cached.at < PROJECT_ADMINS_TTL_MS) return cached.ids;
+    try {
+      const ids = (await this.deps.projectAdmins(tenantId)).map((id) => id.toLowerCase());
+      this.adminCache.set(tenantId, { at: now, ids });
+      return ids;
+    } catch (error) {
+      this.deps.log?.('assistant project admins failed', error);
+      return [];
+    }
   }
 
   private async deviceUsersOf(tenantId: string): Promise<ReadonlySet<string>> {

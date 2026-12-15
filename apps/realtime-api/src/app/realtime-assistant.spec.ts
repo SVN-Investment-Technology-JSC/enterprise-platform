@@ -167,6 +167,70 @@ describe('dựng thông báo cho trợ lý', () => {
     expect(draftsFromBell(bell({}, { module: 'workspace', sourceType: 'workspace_work_item', title: 'Bạn được giao việc' }))).toHaveLength(1);
   });
 
+  describe('người thấy mọi dự án (quản trị) nhận chat công việc', () => {
+    const ADMIN = '44444444-4444-4444-8444-444444444444';
+    const base = { messageId: 'wm-9', threadId: 'thread-9', entityId: 'item-9', entityType: 'work_item', entityLabel: 'CV-9', actorUserId: ACTOR, excerpt: 'Số liệu mới' };
+    const created = (over: Record<string, unknown> = {}) => event('workspace.chat.message.created', { ...base, recipientUserIds: [U1], ...over });
+
+    it('admin không là thành viên nhận cùng thành viên; admin là thành viên không nhận đôi; admin đã tắt kênh và người gửi không nhận', async () => {
+      const drafts = await draftsFromWorkChat(created(), async () => 'Trần B', [ADMIN, U1, ACTOR]);
+      expect(drafts.map((d) => d.userId).sort()).toEqual([U1, ADMIN].sort());
+      const muted = await draftsFromWorkChat(created({ mutedUserIds: [ADMIN] }), async () => 'Trần B', [ADMIN]);
+      expect(muted.map((d) => d.userId)).toEqual([U1]);
+      // Tin thường chỉ có admin (không còn thành viên nào nhận, ví dụ @all): admin vẫn nhận.
+      expect((await draftsFromWorkChat(created({ recipientUserIds: [] }), async () => 'x', [ADMIN])).map((d) => d.userId)).toEqual([ADMIN]);
+    });
+
+    it('nhắc tên giữ nguyên chỉ người được nhắc, không cộng admin', async () => {
+      const mention = event('workspace.mention.created', { ...base, mentionedUserIds: [U2] });
+      expect((await draftsFromWorkChat(mention, async () => 'x', [ADMIN])).map((d) => d.userId)).toEqual([U2]);
+    });
+
+    function build(admins: () => Promise<readonly string[]>, devices = [U1, ADMIN, U2]) {
+      const emitted: string[] = [];
+      let clock = 1_000;
+      const delivery = new RealtimeAssistantDelivery(
+        {
+          deviceUsers: async () => new Set(devices),
+          inbox: { add: async () => true },
+          webLooking: async () => false,
+          emit: async (_t, userId) => void emitted.push(userId),
+          actorName: async () => 'Trần B',
+          projectAdmins: admins,
+          log: jest.fn(),
+        },
+        () => clock,
+      );
+      return { delivery, emitted, tick: (ms: number) => (clock += ms) };
+    }
+
+    it('giao qua trợ lý: admin có máy nhận; người thường ngoài dự án không; danh sách quản trị đệm 60 giây theo công ty', async () => {
+      const admins = jest.fn().mockResolvedValue([ADMIN.toUpperCase()]);
+      const { delivery, emitted, tick } = build(admins);
+      await delivery.handle(created());
+      expect(emitted.sort()).toEqual([U1, ADMIN].sort());
+      await delivery.handle(created({ messageId: 'wm-10' }));
+      expect(admins).toHaveBeenCalledTimes(1);
+      tick(61_000);
+      await delivery.handle(created({ messageId: 'wm-11' }));
+      expect(admins).toHaveBeenCalledTimes(2);
+    });
+
+    it('nhắc tên không tra quản trị; tra lỗi thì vẫn báo thành viên và không đệm lỗi', async () => {
+      const admins = jest.fn().mockRejectedValueOnce(new Error('DB chậm')).mockResolvedValue([ADMIN]);
+      const { delivery, emitted } = build(admins);
+      await delivery.handle(event('workspace.mention.created', { ...base, mentionedUserIds: [U2] }));
+      expect(emitted).toEqual([U2]);
+      expect(admins).not.toHaveBeenCalled();
+      emitted.length = 0;
+      await delivery.handle(created());
+      expect(emitted).toEqual([U1]);
+      emitted.length = 0;
+      await delivery.handle(created({ messageId: 'wm-12' }));
+      expect(emitted.sort()).toEqual([U1, ADMIN].sort());
+    });
+  });
+
   it('safeLink và stableUuid', () => {
     expect(safeLink('/dashboard#chat/x')).toBe('/dashboard#chat/x');
     for (const bad of ['//x', '/\\x', 'https://x', 'javascript:1', '', '/a\nb', undefined, 5]) expect(safeLink(bad)).toBeUndefined();
