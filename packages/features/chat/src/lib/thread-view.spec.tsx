@@ -14,7 +14,7 @@ const mockUpsert = jest.fn();
 const mockRemove = jest.fn();
 const mockSetPrefs = jest.fn(async () => undefined);
 const mockSetActive = jest.fn();
-let mockConversations: ChatConversationView[] = [];
+const mockConversations: ChatConversationView[] = [];
 const mockRenderUnread = jest.fn<ReactNode, [ChatUnreadProps]>(() => null);
 let mockOpen = true;
 let mockUnreadOn = true;
