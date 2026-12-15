@@ -12,7 +12,8 @@ import parts from './fleet-requests.module.css';
 /**
  * Cài đặt, tab "Duyệt xe": cấu hình luồng xe RIÊNG của Lịch biểu (không phải quyền chung ở Vai trò và phân quyền, vì không phải ai quản lý cũng được duyệt).
  * Bật tắt đăng ký xe; "Người duyệt đăng ký xe" (duyệt, từ chối, trả lại, xem mọi đăng ký); "Người điều chỉnh lịch điều xe (đã duyệt)" (đổi, huỷ, khôi phục chuyến,
- * điều xe trực tiếp, có lịch sử); "Người nhận thông báo mỗi đăng ký mới" (chỉ để biết). Quản trị tenant luôn làm được cả hai việc. Danh sách rỗng thì dự phòng theo quyền cũ.
+ * điều xe trực tiếp, có lịch sử); "Người nhận thông báo mỗi đăng ký mới" (chỉ để biết). Quản trị tenant luôn làm được cả hai việc; danh sách trống thì chỉ quản trị tenant.
+ * Màn hình giữ gọn: chỉ nhãn và các thông báo lỗi, chưa cập nhật cơ sở dữ liệu.
  */
 export function SettingsFleetFlow({ api, onChanged }: { readonly api: CalendarApi; readonly onChanged?: () => void }) {
   const [loaded, setLoaded] = useState<CalendarFleetRequestSettings | null>(null);
@@ -91,18 +92,15 @@ export function SettingsFleetFlow({ api, onChanged }: { readonly api: CalendarAp
         checked={enabled}
         disabled={unavailable}
         onChange={touch(setEnabled)}
-        help="Tắt: không nhận đăng ký mới (đăng ký đang chờ vẫn duyệt được), điều xe trực tiếp không đổi. Người dùng chỉ thấy nút Đăng ký xe khi được cấp quyền Đăng ký xe ở Vai trò và phân quyền."
       />
-      <Field label="Người duyệt đăng ký xe" help="Xem mọi đăng ký; chọn xe, tài xế để duyệt, từ chối, trả lại; được báo mỗi đăng ký mới. Chỉ những người này và quản trị tenant duyệt được.">
+      <Field label="Người duyệt đăng ký xe">
         {() => <PeoplePick people={people} value={approvers} placeholder="Thêm người duyệt" disabled={unavailable} onChange={touch(setApprovers)} />}
       </Field>
-      {!unavailable && approvers.length === 0 ? <p className={parts.warnLine}>Chưa chọn người duyệt: hiện những người có quyền cũ vẫn duyệt được.</p> : null}
-      <Field label="Người điều chỉnh lịch điều xe (đã duyệt)" help="Đổi xe, tài xế, giờ, điểm đến; huỷ hoặc khôi phục; thêm chuyến trực tiếp. Có ghi lịch sử.">
+      <Field label="Người điều chỉnh lịch điều xe (đã duyệt)">
         {() => <PeoplePick people={people} value={adjusters} placeholder="Thêm người điều chỉnh" disabled={adjustersLocked} onChange={touch(setAdjusters)} />}
       </Field>
       {loaded && loaded.available && !loaded.adjustersAvailable ? <Notice kind="warning">Cơ sở dữ liệu chưa cập nhật cho danh sách người điều chỉnh. Liên hệ quản trị hệ thống để cập nhật.</Notice> : null}
-      {!adjustersLocked && adjusters.length === 0 ? <p className={parts.warnLine}>Chưa chọn người điều chỉnh: hiện những người có quyền Điều xe (cũ) vẫn điều chỉnh được.</p> : null}
-      <Field label="Người nhận thông báo mỗi đăng ký mới (chỉ để biết)" help="Người duyệt luôn được báo.">
+      <Field label="Người nhận thông báo mỗi đăng ký mới (chỉ để biết)">
         {() => <PeoplePick people={people} value={notifyUsers} placeholder="Thêm người nhận thông báo" disabled={unavailable} onChange={touch(setNotifyUsers)} />}
       </Field>
       <div>

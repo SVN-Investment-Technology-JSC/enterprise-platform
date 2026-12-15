@@ -219,7 +219,7 @@ export function FleetRequestReview({
                     />
                   )}
                 </Field>
-                <Field label="Tài xế" help="Tài xế được báo ngay khi duyệt.">
+                <Field label="Tài xế">
                   {() => (
                     <SearchableSelect
                       options={drivers.map((driver) => ({ value: driver.id, label: `${driver.phone ? `${driver.name} (${driver.phone})` : driver.name}${busyNow.driverIds.has(driver.id) ? ' - đang bận giờ này' : ''}` }))}
@@ -238,7 +238,7 @@ export function FleetRequestReview({
               </>
             ) : (
               <div className={parts.reasonBox}>
-                <Field label={mode === 'reject' ? 'Lý do từ chối' : 'Cần chỉnh sửa gì'} required help={mode === 'reject' ? 'Người đăng ký sẽ thấy lý do này.' : undefined}>
+                <Field label={mode === 'reject' ? 'Lý do từ chối' : 'Cần chỉnh sửa gì'} required>
                   {(id) => <textarea id={id} className={ui.textarea} rows={4} maxLength={1000} value={reason} autoFocus onChange={(event) => setReason(event.target.value)} />}
                 </Field>
               </div>

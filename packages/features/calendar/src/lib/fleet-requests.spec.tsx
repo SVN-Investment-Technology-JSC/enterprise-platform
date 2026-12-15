@@ -316,16 +316,19 @@ describe('Cài đặt, tab Duyệt xe', () => {
     expect(await screen.findByText('Đã lưu cấu hình duyệt xe.')).toBeTruthy();
   });
 
-  it('chưa chọn ai: một dòng cảnh báo màu cam nêu dự phòng theo quyền cũ, cho từng danh sách', async () => {
+  it('chưa chọn ai: không còn dòng cảnh báo hay mô tả dự phòng quyền cũ; chỉ còn nhãn và ô chọn người', async () => {
     mountFlow({ fleetRequestSettings: jest.fn(async () => ({ ...settings, approvers: [], adjusters: [] })) });
-    expect(await screen.findByText('Chưa chọn người duyệt: hiện những người có quyền cũ vẫn duyệt được.')).toBeTruthy();
-    expect(screen.getByText('Chưa chọn người điều chỉnh: hiện những người có quyền Điều xe (cũ) vẫn điều chỉnh được.')).toBeTruthy();
+    expect(await screen.findByText('Người duyệt đăng ký xe')).toBeTruthy();
+    expect(screen.getByPlaceholderText('Thêm người duyệt')).toBeTruthy();
+    expect(screen.getByPlaceholderText('Thêm người điều chỉnh')).toBeTruthy();
+    expect(screen.queryByText(/Chưa chọn người/)).toBeNull();
+    expect(screen.queryByText(/quyền cũ|Điều xe \(cũ\)|hiện những người có quyền/)).toBeNull();
   });
 
-  it('đã chọn thì không còn cảnh báo dự phòng', async () => {
+  it('không còn mô tả dài trong tab: ô tích và hai danh sách người không kèm dấu ? giải thích', async () => {
     mountFlow();
     await screen.findByText('Người duyệt đăng ký xe');
-    expect(screen.queryByText(/hiện những người có quyền/)).toBeNull();
+    expect(document.querySelectorAll('[role="img"][title]').length).toBe(0);
   });
 
   it('chưa có cột người điều chỉnh (0055): báo, khoá ô điều chỉnh, lưu không gửi danh sách điều chỉnh', async () => {

@@ -104,7 +104,7 @@ function DriverEditor({
   return (
     <Dialog title={draft.id ? 'Sửa tài xế' : 'Thêm tài xế'} dirty={dirty} busy={busy} onClose={onClose} footer={<EditorFooter busy={busy} canSave={Boolean(value.userId || value.name.trim())} onSave={() => onSave(value)} />}>
       <div className={styles.editor}>
-        <Field label="Nhân viên" help="Để trống nếu tài xế là người ngoài.">
+        <Field label="Nhân viên">
           {() => (
             <SearchableSelect
               options={people.map((person) => ({ value: person.userId, label: person.name }))}

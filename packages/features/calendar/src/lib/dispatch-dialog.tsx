@@ -457,7 +457,7 @@ export function DispatchDialog({
         <Field label="Mục đích">{(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={2000} value={form.purpose} disabled={readOnly} onChange={(event) => set('purpose', event.target.value)} />}</Field>
         <Field label="Ghi chú">{(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={2000} value={form.note} disabled={readOnly} onChange={(event) => set('note', event.target.value)} />}</Field>
         {reasonOn ? (
-          <Field label="Lý do điều chỉnh" required={reasonRequired} help="Ghi vào lịch sử của chuyến.">
+          <Field label="Lý do điều chỉnh" required={reasonRequired}>
             {(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={500} value={reason} onChange={(event) => { setError(''); setReason(event.target.value); }} />}
           </Field>
         ) : null}

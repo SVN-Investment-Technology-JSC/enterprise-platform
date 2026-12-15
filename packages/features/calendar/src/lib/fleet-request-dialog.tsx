@@ -185,7 +185,7 @@ export function FleetRequestDialog({
         {request && request.requesterUserId !== selfUserId ? <p className={ui.mutedText}>Người đăng ký: {request.requesterName}</p> : null}
         {tripId && request?.dispatch?.status === 'CANCELLED' && canAdjust ? (
           <div className={parts.reasonBox}>
-            <Field label="Lý do khôi phục chuyến" required help="Kiểm lại xe, tài xế còn rảnh; báo tài xế; ghi lịch sử.">
+            <Field label="Lý do khôi phục chuyến" required>
               {(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={500} value={restoreReason} onChange={(event) => setRestoreReason(event.target.value)} />}
             </Field>
             <div>
@@ -290,7 +290,7 @@ export function FleetRequestDialog({
             />
           )}
         </Field>
-        <Field label="Báo thêm cho người khác (không bắt buộc)" help="Được báo khi gửi và khi duyệt; không phải bước duyệt.">{() => <PeoplePick people={people} value={form.notifyUserIds} placeholder="Chọn người cần được báo" disabled={!editable} onChange={(next) => set('notifyUserIds', next)} />}</Field>
+        <Field label="Báo thêm cho người khác (không bắt buộc)">{() => <PeoplePick people={people} value={form.notifyUserIds} placeholder="Chọn người cần được báo" disabled={!editable} onChange={(next) => set('notifyUserIds', next)} />}</Field>
         <Field label="Ghi chú">{(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={2000} value={form.note} disabled={!editable} onChange={(event) => set('note', event.target.value)} />}</Field>
       </div>
     </Dialog>
