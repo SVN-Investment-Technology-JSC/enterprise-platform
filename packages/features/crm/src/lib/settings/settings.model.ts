@@ -1,5 +1,5 @@
 /**
- * Mục lục của trang Cấu hình bán hàng (hàm thuần, không JSX): nhóm, mục, câu mô tả hiện ở menu trái và đầu trang
+ * Mục lục của trang Cấu hình bán hàng (hàm thuần, không JSX): nhóm, mục hiện ở menu trái và đầu trang
  * của từng mục. `id` của mục cũng là đoạn hash thứ hai (`#settings/price-lists`).
  */
 
@@ -19,8 +19,6 @@ export type CrmSettingsTab =
 export interface SettingsTabInfo {
   readonly id: CrmSettingsTab;
   readonly label: string;
-  /** Một câu nói mục này cấu hình gì (menu trái và đầu trang). */
-  readonly description: string;
 }
 
 export interface SettingsGroup {
@@ -35,28 +33,28 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
     id: 'general',
     label: 'Chung',
     tabs: [
-      { id: 'general', label: 'Thiết lập chung', description: 'Mã khách hàng, nhắc việc, hạn giữ hàng, nhóm và phân loại khách hàng.' },
-      { id: 'pipelines', label: 'Cấu hình luồng', description: 'Luồng cơ hội, giai đoạn, bước chuyển, điều kiện chuyển và người đảm nhận.' },
-      { id: 'document-types', label: 'Loại tài liệu', description: 'Các loại tài liệu dùng khi tải lên và làm điều kiện chuyển giai đoạn.' },
+      { id: 'general', label: 'Thiết lập chung' },
+      { id: 'pipelines', label: 'Cấu hình luồng' },
+      { id: 'document-types', label: 'Loại tài liệu' },
     ],
   },
   {
     id: 'pricing',
     label: 'Giá và khuyến mãi',
     tabs: [
-      { id: 'price-lists', label: 'Bảng giá', description: 'Bảng giá mặc định đồng bộ từ Kho và các bảng giá theo tỷ lệ.' },
-      { id: 'discount-policies', label: 'Chính sách chiết khấu', description: 'Chính sách chiết khấu tự áp khi lập báo giá và trần tổng chiết khấu.' },
-      { id: 'promotions', label: 'Khuyến mãi và chiết khấu', description: 'Danh mục chương trình khuyến mãi gắn vào dự án, báo giá.' },
-      { id: 'quote-preview', label: 'Thử tính giá', description: 'Kiểm bảng giá và chính sách áp đúng trước khi báo giá dùng.' },
+      { id: 'price-lists', label: 'Bảng giá' },
+      { id: 'discount-policies', label: 'Chính sách chiết khấu' },
+      { id: 'promotions', label: 'Khuyến mãi và chiết khấu' },
+      { id: 'quote-preview', label: 'Thử tính giá' },
     ],
   },
   {
     id: 'quotes',
     label: 'Báo giá',
     tabs: [
-      { id: 'quote-forms', label: 'Mẫu và loại báo giá', description: 'Mẫu in, loại báo giá và mẫu mã.' },
-      { id: 'sales-organizations', label: 'Tổ chức báo giá', description: 'Công ty con, pháp nhân đứng tên trên báo giá.' },
-      { id: 'approval', label: 'Duyệt báo giá', description: 'Hạn mức chiết khấu theo vai trò, so lệch phương án và cách duyệt.' },
+      { id: 'quote-forms', label: 'Mẫu và loại báo giá' },
+      { id: 'sales-organizations', label: 'Tổ chức báo giá' },
+      { id: 'approval', label: 'Duyệt báo giá' },
     ],
   },
 ];

@@ -55,8 +55,7 @@ export interface AddFailure {
   readonly lineErrors: readonly QuoteLineError[];
 }
 
-const NO_PRICED_MATERIAL =
-  'Không có mặt hàng nào có giá bán cho khách hàng này. Nhờ quản trị bán hàng thêm dòng giá ở Cài đặt > Bảng giá.';
+const NO_PRICED_MATERIAL = 'Chưa có mặt hàng nào có giá bán cho khách này.';
 
 /**
  * Chọn nhiều mặt hàng từ danh mục Kho (`GET /catalog/materials`) rồi thêm một lần (`POST .../lines/batch`, tất cả hoặc
@@ -255,7 +254,6 @@ export function MaterialPicker({
       open
       extraWide
       title={beforeLineNo ? `Chèn dòng trước dòng ${beforeLineNo}` : 'Thêm dòng báo giá'}
-      subtitle="Tìm theo mã, tên; bấm cả dòng để chọn. Số lượng mặc định 1, đơn giá theo bảng giá của báo giá."
       submitLabel={addLinesLabel(picked.size, confirmingDuplicates)}
       submitting={saving}
       dirty={picked.size > 0}
@@ -455,7 +453,7 @@ export function LineDialog({
       open
       wide
       title={free ? `Dòng ${line.lineNo}: dòng tự do` : `Dòng ${line.lineNo}: ${line.materialCode}`}
-      subtitle={free ? 'Không có trong danh mục Kho: không tồn kho, không giá vốn' : line.materialName}
+      subtitle={free ? undefined : line.materialName}
       submitting={saving}
       dirty={dirty}
       error={error}
@@ -498,7 +496,7 @@ export function LineDialog({
           </Field>
         </FormSection>
       ) : (
-      <FormSection title="Ghi đè giá" hint="Chỉ ghi đè một trong hai. Ghi đè làm báo giá cần duyệt trước khi gửi khách.">
+      <FormSection title="Ghi đè giá">
         <Field label="Ghi đè đơn giá sau CK" hint={`Đơn giá gốc ${formatMoney(line.listPrice)}`}>
           <VnNumberInput className={styles.input} maxDecimals={0} placeholder="Theo bảng giá" value={price} onChange={setPrice} />
         </Field>

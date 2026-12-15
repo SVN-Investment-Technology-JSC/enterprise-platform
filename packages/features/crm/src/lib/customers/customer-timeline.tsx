@@ -90,13 +90,13 @@ export function CustomerTimeline({
   });
 
   return (
-    <Card title="Dòng thời gian" subtitle="Mọi việc đã diễn ra với khách hàng, mới nhất trước." icon={<History size={16} />}>
+    <Card title="Dòng thời gian" icon={<History size={16} />}>
       {error && !entries.length ? (
         <ErrorState message={error} onRetry={() => load()} />
       ) : !loaded ? (
         <LoadingState lines={5} />
       ) : !entries.length ? (
-        <EmptyState compact title="Chưa có sự kiện nào" description="Dự án, báo giá, hợp đồng, đơn bán và hoạt động với khách sẽ hiện ở đây." />
+        <EmptyState compact title="Chưa có sự kiện nào" />
       ) : (
         <>
           <FlowList aria-label="Dòng thời gian khách hàng" entries={flow} />

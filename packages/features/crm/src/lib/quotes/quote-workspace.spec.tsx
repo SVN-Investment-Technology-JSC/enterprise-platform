@@ -2034,10 +2034,10 @@ describe('Cột thêm nhanh và dòng tự do trong bảng dòng hàng', () => {
     expect(within(table()).getByText('12 tháng')).toBeTruthy();
   });
 
-  it('ghi chú dưới tổng tiền: dòng tự do không tính vào lợi nhuận và biên', async () => {
+  it('dòng tự do: không còn ghi chú dài dưới tổng tiền', async () => {
     const free = fixtureLine({ id: 'l2', lineNo: 2, materialId: '00000000-0000-4000-8000-000000000001', materialCode: '', materialKind: 'SERVICE', estUnitCost: null, margin: null });
     renderEditor(fixtureDetail(fixtureVersion({ lines: [fixtureLine(), free] })));
     await screen.findByText('Thông tin chung');
-    expect(screen.getByText(/1 dòng tự do không có giá vốn/)).toBeTruthy();
+    expect(screen.queryByText(/dòng tự do không có giá vốn/)).toBeNull();
   });
 });

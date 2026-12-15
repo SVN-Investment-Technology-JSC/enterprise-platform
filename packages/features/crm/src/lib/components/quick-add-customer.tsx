@@ -157,7 +157,6 @@ export function QuickAddCustomerDialog({
     <CrmDialog
       open
       title="Thêm khách hàng"
-      subtitle="Mã khách tự sinh. Thông tin khác bổ sung sau ở trang Khách hàng."
       submitLabel={matches.length ? 'Vẫn tạo mới' : 'Lưu'}
       submitting={submitting}
       dirty={Boolean(name.trim() || taxCode.trim())}

@@ -139,7 +139,6 @@ export function QuoteCompare({ detail }: { detail: QuoteDetail }) {
     <Card
       aria-label="So sánh phiên bản"
       title="So sánh phiên bản"
-      subtitle="Dòng thêm, bỏ, đổi số lượng, đơn giá, chiết khấu giữa hai phiên bản; số đổi in đậm."
       extra={
         <span className={local.compareSelect}>
           <SearchableSelect options={options} value={from} height={32} name="Phiên bản gốc" onChange={setFrom} />

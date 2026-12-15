@@ -107,7 +107,6 @@ export function QuoteDocumentReferences({ quoteId, canWrite }: { quoteId: string
       <div className={local.blockHead}>
         <div>
           <h3 className={local.blockTitle}>Tài liệu có sẵn đính kèm</h3>
-          <p className={local.hint}>Tài liệu của khách hàng, dự án hoặc báo giá khác gửi kèm báo giá này; tài liệu gốc giữ nguyên.</p>
         </div>
         {canWrite ? (
           <button type="button" className={styles.buttonGhost} onClick={() => setPicking(true)}>
@@ -206,7 +205,6 @@ export function DocumentPickerDialog({
       open
       wide
       title="Chọn từ tài liệu có sẵn"
-      subtitle="Bấm Đính kèm ở từng tài liệu; đính kèm xong là lưu ngay."
       submitLabel="Xong"
       cancelLabel="Đóng"
       error={error}
@@ -254,7 +252,7 @@ export function DocumentPickerDialog({
           ))}
         </ul>
       ) : (
-        <EmptyState compact title="Không có tài liệu nào phù hợp" description="Thử chọn nguồn khác hoặc tìm bằng từ khác." />
+        <EmptyState compact title="Không có tài liệu nào phù hợp" />
       )}
     </CrmDialog>
   );

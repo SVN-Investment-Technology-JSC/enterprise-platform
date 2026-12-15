@@ -90,7 +90,7 @@ export function SettingsFleetFlow({ api, onChanged }: { readonly api: CalendarAp
         <>
           <PermissionHolders
             title="Người duyệt đăng ký xe"
-            hint="Xem mọi đăng ký, chọn xe và tài xế để duyệt, từ chối, trả lại. Không gồm quyền điều chỉnh lịch đã duyệt."
+            help="Xem mọi đăng ký; chọn xe, tài xế để duyệt, từ chối, trả lại. Quản trị tenant luôn có quyền."
             permissionName="Duyệt đăng ký xe"
             holders={holders.approve}
             people={people}
@@ -99,7 +99,7 @@ export function SettingsFleetFlow({ api, onChanged }: { readonly api: CalendarAp
           />
           <PermissionHolders
             title="Người điều chỉnh lịch điều xe (đã duyệt)"
-            hint="Đổi xe, tài xế, giờ, điểm đến, huỷ hoặc khôi phục chuyến, thêm chuyến trực tiếp (ví dụ trưởng phòng Hành chính). Mọi thay đổi ghi lịch sử kèm lý do. Không gồm quyền duyệt đăng ký."
+            help="Đổi xe, tài xế, giờ, điểm đến; huỷ hoặc khôi phục; thêm chuyến trực tiếp. Có ghi lịch sử."
             permissionName="Điều chỉnh lịch điều xe"
             holders={holders.adjust}
             people={people}
@@ -108,7 +108,7 @@ export function SettingsFleetFlow({ api, onChanged }: { readonly api: CalendarAp
           />
         </>
       ) : null}
-      <Field label="Người nhận thông báo mỗi đăng ký mới (chỉ để biết)" hint="Ví dụ lãnh đạo muốn nắm mọi đăng ký xe. Người duyệt luôn được báo; ai cần biết riêng một chuyến thì được chọn thêm ngay trong đăng ký.">
+      <Field label="Người nhận thông báo mỗi đăng ký mới (chỉ để biết)" help="Người duyệt luôn được báo.">
         {() => <PeoplePick people={people} value={notifyUsers} placeholder="Chọn người nhận thông báo" disabled={unavailable} onChange={(next) => { setNotifyUsers(next); setSaved(false); }} />}
       </Field>
       <div>

@@ -170,7 +170,6 @@ export function ExtraFieldsEditor({
         <button type="button" className={styles.buttonGhost} onClick={add} disabled={rows.length >= QUOTE_EXTRA_FIELDS_MAX} title={`Thêm trường ngay trong báo giá (tối đa ${QUOTE_EXTRA_FIELDS_MAX})`}>
           <Plus size={14} /> Thêm trường
         </button>
-        {savedFields ? <span className={styles.muted}>Lưu dùng lại chỉ áp cho tài khoản của bạn. Ctrl+Enter trong ô giá trị: thêm trường mới.</span> : null}
       </div>
     </div>
   );

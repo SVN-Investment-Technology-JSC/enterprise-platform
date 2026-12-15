@@ -206,7 +206,7 @@ export function FleetRequestReview({
           <section className={parts.reviewCol} data-active={col === 'decide' ? 'true' : 'false'} aria-label="Quyết định">
             {mode === 'idle' ? (
               <>
-                <Field label="Xe" required hint={busyNow.vehicleIds.size > 0 ? 'Xe có chuyến khác trùng giờ được đánh dấu bận.' : undefined}>
+                <Field label="Xe" required>
                   {() => (
                     <SearchableSelect
                       options={vehicles.map((vehicle) => ({ value: vehicle.id, label: `${vehicleLabel(vehicle)}${busyNow.vehicleIds.has(vehicle.id) ? ' - đang bận giờ này' : ''}` }))}
@@ -221,7 +221,7 @@ export function FleetRequestReview({
                     />
                   )}
                 </Field>
-                <Field label="Tài xế" hint="Để trống nếu người đi tự lái. Tài xế được báo ngay khi duyệt.">
+                <Field label="Tài xế" help="Tài xế được báo ngay khi duyệt.">
                   {() => (
                     <SearchableSelect
                       options={drivers.map((driver) => ({ value: driver.id, label: `${driver.phone ? `${driver.name} (${driver.phone})` : driver.name}${busyNow.driverIds.has(driver.id) ? ' - đang bận giờ này' : ''}` }))}
@@ -237,11 +237,10 @@ export function FleetRequestReview({
                 {seatsShort ? <Notice kind="warning">{seatsShort}</Notice> : null}
                 {vehicleId && busyNow.vehicleIds.has(vehicleId) ? <Notice kind="warning">Xe này đang có chuyến trùng giờ nên máy chủ sẽ từ chối. Chọn xe khác.</Notice> : null}
                 {driverId && busyNow.driverIds.has(driverId) ? <Notice kind="warning">Tài xế này đang có chuyến trùng giờ nên máy chủ sẽ từ chối. Chọn tài xế khác.</Notice> : null}
-                <p className={parts.muted}>Duyệt xong, chuyến hiện trên lịch Điều xe, tài xế và người đăng ký nhận thông báo.</p>
               </>
             ) : (
               <div className={parts.reasonBox}>
-                <Field label={mode === 'reject' ? 'Lý do từ chối' : 'Cần chỉnh sửa gì'} required hint={mode === 'reject' ? 'Người đăng ký sẽ thấy lý do này.' : 'Đăng ký quay lại người đăng ký để sửa rồi gửi lại.'}>
+                <Field label={mode === 'reject' ? 'Lý do từ chối' : 'Cần chỉnh sửa gì'} required help={mode === 'reject' ? 'Người đăng ký sẽ thấy lý do này.' : undefined}>
                   {(id) => <textarea id={id} className={ui.textarea} rows={4} maxLength={1000} value={reason} autoFocus onChange={(event) => setReason(event.target.value)} />}
                 </Field>
               </div>

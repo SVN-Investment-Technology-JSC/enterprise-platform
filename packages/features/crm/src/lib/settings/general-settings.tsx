@@ -125,7 +125,6 @@ function CustomerCodeSettings() {
   return (
     <SettingsFormCard
       title={title}
-      subtitle="Áp cho khách hàng tạo mới; mã đã cấp không đổi."
       icon={<Hash size={16} aria-hidden />}
       dirty={form.dirty}
       saving={saving}
@@ -138,10 +137,10 @@ function CustomerCodeSettings() {
       }}
     >
       <FormSection title="Mã khách hàng">
-        <Field label="Tiền tố mã" hint="Tối đa 10 ký tự, tự viết hoa">
+        <Field label="Tiền tố mã" help="Tối đa 10 ký tự, tự viết hoa">
           <input className={styles.input} value={form.values.prefix} maxLength={10} onChange={(event) => form.set('prefix', event.target.value)} />
         </Field>
-        <Field label="Số chữ số của mã" hint="Từ 3 đến 12" error={errors.length}>
+        <Field label="Số chữ số của mã" help="Từ 3 đến 12" error={errors.length}>
           <VnNumberInput
             className={styles.input}
             maxDecimals={0}
@@ -155,7 +154,7 @@ function CustomerCodeSettings() {
           Mã kế tiếp có dạng <span className={local.codePreview}>{customerCodeSample(form.values.prefix, form.values.length)}</span>
         </div>
       </FormSection>
-      <FormSection title="Nhắc hoạt động" hint="Người được giao nhận thông báo trước hạn hoạt động.">
+      <FormSection title="Nhắc hoạt động">
         <Field label="Nhắc trước hạn (phút)" error={errors.reminder}>
           <VnNumberInput
             className={styles.input}
@@ -223,7 +222,6 @@ function SalesSettingsPanel() {
   return (
     <SettingsFormCard
       title={title}
-      subtitle="Hạn giữ hàng khi chốt đơn và cảnh báo hợp đồng sắp hết hạn."
       icon={<FileSignature size={16} aria-hidden />}
       dirty={form.dirty}
       saving={saving}
@@ -236,11 +234,11 @@ function SalesSettingsPanel() {
       }}
     >
       <FormSection title="Giữ hàng">
-        <Field label="Giữ hàng mặc định (ngày)" hint="Đơn có ngày giao dự kiến: giữ tới ngày đó + 2 ngày" error={errors.holdDays} wide>
+        <Field label="Giữ hàng mặc định (ngày)" help="Đơn có ngày giao dự kiến: giữ tới ngày đó + 2 ngày" error={errors.holdDays} wide>
           <VnNumberInput className={styles.input} maxDecimals={0} maxLength={3} value={form.values.holdDays} onChange={(value) => form.set('holdDays', value)} />
         </Field>
       </FormSection>
-      <FormSection title="Cảnh báo hợp đồng" hint="Hợp đồng còn ít ngày hơn số này thì hiện ở mục sắp hết hạn.">
+      <FormSection title="Cảnh báo hợp đồng">
         <Field label="Báo sắp hết hạn trước (ngày)" error={errors.expiringDays} wide>
           <VnNumberInput className={styles.input} maxDecimals={0} maxLength={3} value={form.values.expiringDays} onChange={(value) => form.set('expiringDays', value)} />
         </Field>
@@ -298,7 +296,6 @@ function CustomerGroups() {
     <Card
       flush
       title="Nhóm khách hàng"
-      subtitle="Dùng để lọc khách hàng và áp chính sách chiết khấu theo nhóm."
       icon={<Users size={16} aria-hidden />}
       extra={
         <button type="button" className={styles.buttonGhost} onClick={() => setEditing('new')}>
@@ -320,8 +317,8 @@ function CustomerGroups() {
         onRowClick={(row) => setEditing(row)}
         empty={
           search
-            ? { title: 'Không có nhóm phù hợp', description: 'Thử tìm bằng từ khác.' }
-            : { title: 'Chưa có nhóm khách hàng nào', description: 'Thêm nhóm để phân loại khách và áp chiết khấu theo nhóm.', icon: <Users size={22} /> }
+            ? { title: 'Không có nhóm phù hợp' }
+            : { title: 'Chưa có nhóm khách hàng nào', icon: <Users size={22} /> }
         }
       />
       {editing ? (
@@ -455,7 +452,6 @@ function CustomerKinds() {
     <Card
       flush
       title="Phân loại khách hàng"
-      subtitle="Ba phân loại hệ thống luôn có; thêm phân loại riêng của công ty khi cần."
       icon={<Tags size={16} aria-hidden />}
       extra={
         <button type="button" className={styles.buttonGhost} onClick={() => setEditing('new')}>
@@ -475,7 +471,7 @@ function CustomerKinds() {
         clientSort
         noun="phân loại"
         onRowClick={(row) => setEditing(row)}
-        empty={search ? { title: 'Không có phân loại phù hợp', description: 'Thử tìm bằng từ khác.' } : { title: 'Chưa có phân loại nào', icon: <Tags size={22} /> }}
+        empty={search ? { title: 'Không có phân loại phù hợp' } : { title: 'Chưa có phân loại nào', icon: <Tags size={22} /> }}
       />
       {editing ? (
         <KindDialog
@@ -533,21 +529,20 @@ function KindDialog({ kind, onClose, onSaved }: { kind?: CustomerKindOption; onC
     <CrmDialog
       open
       title={kind ? 'Sửa phân loại khách hàng' : 'Thêm phân loại khách hàng'}
-      subtitle={kind?.isSystem ? 'Phân loại hệ thống: chỉ đổi tên, mô tả và thứ tự.' : undefined}
-      dirty={form.dirty}
+            dirty={form.dirty}
       submitting={submitting}
       error={error}
       onClose={onClose}
       onSubmit={() => void submit()}
     >
       <FormSection>
-        <Field label="Mã phân loại" required error={errors.code} hint={kind?.isSystem ? 'Phân loại hệ thống không đổi được mã' : undefined}>
+        <Field label="Mã phân loại" required error={errors.code} help={kind?.isSystem ? 'Phân loại hệ thống không đổi được mã' : undefined}>
           <input className={styles.input} value={values.code} maxLength={50} disabled={kind?.isSystem} onChange={(event) => form.set('code', event.target.value)} />
         </Field>
         <Field label="Tên phân loại" required error={errors.name}>
           <input className={styles.input} value={values.name} maxLength={200} onChange={(event) => form.set('name', event.target.value)} />
         </Field>
-        <Field label="Thứ tự hiển thị" hint="Số nhỏ đứng trước">
+        <Field label="Thứ tự hiển thị" help="Số nhỏ đứng trước">
           <VnNumberInput className={styles.input} maxDecimals={0} maxLength={6} value={values.sortOrder} onChange={(value) => form.set('sortOrder', value)} />
         </Field>
         <Field label="Mô tả" wide>

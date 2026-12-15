@@ -632,7 +632,6 @@ export function OrderDetail({
                     <EmptyState
                       title="Chưa có đợt giao nào"
                       icon={<Truck size={22} />}
-                      description={actions.includes('plan') ? 'Chia đơn thành một hay nhiều đợt giao; mỗi đợt yêu cầu Kho xuất riêng.' : undefined}
                       action={
                         actions.includes('plan') && order.lines.length ? (
                           <button type="button" className={styles.buttonPrimary} disabled={busy} onClick={() => setPlanning('new')}>
@@ -1232,7 +1231,7 @@ function DeliveryDialog({
         <Field
           label="Kho xuất"
           error={warehouseError}
-          hint={warehouseError ? undefined : 'Bỏ trống: xuất từ kho đang giữ hàng của từng dòng (cột "Kho giữ hàng"); hàng ở nhiều kho thì tách mỗi kho một đợt.'}
+          help="Bỏ trống: xuất từ kho giữ hàng của từng dòng; hàng ở nhiều kho thì tách mỗi kho một đợt."
         >
           <SearchableSelect
             options={warehouseOptions(warehouses, warehouseCode || null)}
@@ -1250,7 +1249,6 @@ function DeliveryDialog({
       </FormSection>
       <FormSection
         title="Số lượng giao"
-        hint="Điền sẵn số còn lập được của từng dòng; để 0 hoặc trống là không giao dòng đó trong đợt này."
         columns={1}
         extra={
           <span className={local.inline}>
@@ -1334,7 +1332,6 @@ function IssueAllDialog({
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <p className={styles.muted}>Mỗi kho một đợt giao, trừ vào phần đang giữ của từng dòng; thủ kho chọn lô, serial rồi ghi sổ trên màn Kho.</p>
       <IssueAllSummaryList order={order} />
     </CrmDialog>
   );
@@ -1398,7 +1395,7 @@ function ConfirmOrderDialog({
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <p className={styles.muted}>Hàng tồn kho được giữ ở Kho cho mọi dòng; thiếu tồn thì không giữ dòng nào và báo dòng thiếu.</p>
+      <p className={styles.muted}>Thiếu tồn thì không giữ dòng nào.</p>
       <label className={local.checkRow}>
         <input type="checkbox" checked={withIssue} disabled={saving} onChange={(event) => setWithIssue(event.target.checked)} />
         Yêu cầu xuất kho toàn bộ ngay sau khi xác nhận (mỗi kho một đợt)
@@ -1447,7 +1444,7 @@ function OrderHeaderDialog({
   return (
     <CrmDialog open wide title="Thông tin giao hàng" subtitle={`Đơn ${order.code}`} submitting={saving} dirty={dirty} onClose={onClose} onSubmit={() => void save()}>
       <FormSection>
-        <Field label="Ngày giao dự kiến" hint="Hạn giữ hàng = ngày giao dự kiến + 2 ngày">
+        <Field label="Ngày giao dự kiến" help="Hạn giữ hàng = ngày giao dự kiến + 2 ngày">
           <DatePickerInput value={expectedDeliveryDate || undefined} onChange={setExpectedDeliveryDate} height={38} aria-label="Ngày giao dự kiến" />
         </Field>
         <Field label="Kho giữ hàng mặc định" hint={warehouses.length ? `Kho đang có hàng: ${warehouses.join(', ')}` : undefined}>

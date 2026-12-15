@@ -424,7 +424,6 @@ function ActivitiesPage({ focusId }: { focusId?: string }) {
       <PageHeader
         title="Hoạt động"
         count={total}
-        description="Cuộc gọi, buổi gặp, email và việc cần làm với khách hàng. Bấm một dòng để xem, sửa hoặc ghi kết quả."
       />
       <ActivityPanel scope={{}} focusId={focusId} showTarget assigneeFilter defaultStatus="OPEN" onTotalChange={setTotal} />
     </div>

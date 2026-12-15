@@ -139,11 +139,7 @@ function DashboardContent({ capabilities, navigate }: CrmDashboardProps) {
     <div className={sales.page}>
       <PageHeader
         title="Tổng quan bán hàng"
-        description={
-          dashboard
-            ? `${SCOPE_TEXT[dashboard.scope]}. So với kỳ trước ${formatDay(dashboard.previous.from)} – ${formatDay(dashboard.previous.to)}; công nợ, dự án bán hàng và việc cần chú ý tính tại ${formatDay(dashboard.asOf)}.`
-            : 'Doanh thu, dự án bán hàng, công nợ và các việc cần chú ý trong phạm vi bạn được xem.'
-        }
+        description={dashboard ? SCOPE_TEXT[dashboard.scope] : undefined}
       />
 
       <FilterBar
@@ -229,7 +225,7 @@ function DashboardContent({ capabilities, navigate }: CrmDashboardProps) {
           <div className={styles.grid}>
             <Card
               title="Doanh thu và đơn bán mới"
-              subtitle={`Theo ${GRANULARITY_TEXT[dashboard.trend.granularity]} trong kỳ. Rê chuột lên cột để xem số, bấm để mở chi tiết.`}
+              subtitle={`Theo ${GRANULARITY_TEXT[dashboard.trend.granularity]}`}
             >
               {dashboard.kpis.revenue.value || dashboard.kpis.newOrders.value ? (
                 <RevenueTrendChart trend={dashboard.trend} onPick={() => navigate(salesView)} />
@@ -239,7 +235,6 @@ function DashboardContent({ capabilities, navigate }: CrmDashboardProps) {
             </Card>
             <Card
               title="Dự án bán hàng đang mở"
-              subtitle="Giá trị theo giai đoạn. Bấm một giai đoạn để mở danh sách."
               extra={
                 <button type="button" className={styles.linkButton} onClick={() => navigate('opportunities')}>
                   Xem tất cả <ArrowRight size={13} aria-hidden="true" />
@@ -265,7 +260,7 @@ function DashboardContent({ capabilities, navigate }: CrmDashboardProps) {
           </div>
 
           <div className={styles.gridEven}>
-            <Card flush title="Khách hàng doanh thu cao nhất" subtitle="Trong kỳ. Bấm một dòng để mở hồ sơ khách hàng.">
+            <Card flush title="Khách hàng doanh thu cao nhất">
               <DataTable<RankedCustomer>
                 tableId="crm.dashboard.top-customers"
                 aria-label="Khách hàng doanh thu cao nhất"
@@ -278,7 +273,7 @@ function DashboardContent({ capabilities, navigate }: CrmDashboardProps) {
                 empty={{ title: 'Chưa có doanh thu trong kỳ' }}
               />
             </Card>
-            <Card flush title="Sản phẩm doanh thu cao nhất" subtitle="Trong kỳ, theo doanh thu chưa VAT.">
+            <Card flush title="Sản phẩm doanh thu cao nhất">
               <DataTable<RankedProduct>
                 tableId="crm.dashboard.top-products"
                 aria-label="Sản phẩm doanh thu cao nhất"

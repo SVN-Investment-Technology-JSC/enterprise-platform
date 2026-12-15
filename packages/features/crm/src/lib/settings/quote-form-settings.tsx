@@ -202,7 +202,6 @@ function QuoteTemplates() {
     <Card
       flush
       title="Mẫu báo giá"
-      subtitle="Mẫu quyết định cách tính chiết khấu, thuế và bố cục khi in báo giá."
       icon={<FileStack size={16} aria-hidden />}
       aria-label="Mẫu báo giá"
       extra={
@@ -223,7 +222,7 @@ function QuoteTemplates() {
         clientSort
         noun="mẫu"
         onRowClick={(row) => setEditing(row)}
-        empty={{ title: 'Chưa có mẫu báo giá nào', description: 'Thêm mẫu đầu tiên để lập báo giá.', icon: <FileStack size={22} /> }}
+        empty={{ title: 'Chưa có mẫu báo giá nào', icon: <FileStack size={22} /> }}
       />
       {editing ? (
         <TemplateDialog
@@ -242,7 +241,7 @@ function QuoteTemplates() {
 
 function AdjustmentChoice({ label, value, onChange }: { label: string; value: QuoteAdjustmentMode; onChange: (value: QuoteAdjustmentMode) => void }) {
   return (
-    <FieldGroup label={label} hint={ADJUSTMENT_MODE_HELP[value]}>
+    <FieldGroup label={label} help={ADJUSTMENT_MODE_HELP[value]}>
       <ChipGroup<QuoteAdjustmentMode> aria-label={label} options={adjustmentModeOptions} value={value} onChange={onChange} />
     </FieldGroup>
   );
@@ -291,7 +290,6 @@ function TemplateDialog({ row, onClose, onSaved }: { row?: QuoteTemplate; onClos
       open
       wide
       title={row ? 'Sửa mẫu báo giá' : 'Thêm mẫu báo giá'}
-      subtitle="Bố cục in sửa ở nút Thiết kế bố cục trong bảng."
       dirty={form.dirty}
       submitting={submitting}
       error={error}
@@ -302,7 +300,7 @@ function TemplateDialog({ row, onClose, onSaved }: { row?: QuoteTemplate; onClos
         <Field label="Tên mẫu" required wide>
           <input className={styles.input} value={values.name} maxLength={200} onChange={(event) => form.set('name', event.target.value)} />
         </Field>
-        <Field label="Thứ tự hiển thị" hint="Số nhỏ đứng trước">
+        <Field label="Thứ tự hiển thị" help="Số nhỏ đứng trước">
           <VnNumberInput className={styles.input} maxDecimals={0} maxLength={7} value={values.sortOrder} onChange={(value) => form.set('sortOrder', value)} />
         </Field>
         <Field label="Mô tả" wide>
@@ -315,7 +313,6 @@ function TemplateDialog({ row, onClose, onSaved }: { row?: QuoteTemplate; onClos
         <SwitchField
           checked={values.isDefault}
           label="Mẫu mặc định"
-          hint="Chọn sẵn khi lập báo giá mới."
           onChange={(value) => form.set('isDefault', value)}
         />
       </FormSection>
@@ -403,7 +400,6 @@ function QuoteTypes() {
     <Card
       flush
       title="Loại báo giá"
-      subtitle="Phân loại báo giá để lọc, báo cáo (ví dụ: thiết bị, dịch vụ, bảo trì)."
       icon={<ListPlus size={16} aria-hidden />}
       aria-label="Loại báo giá"
       extra={
@@ -488,13 +484,13 @@ function TypeDialog({ row, onClose, onSaved }: { row?: QuoteType; onClose: () =>
         <Field label="Tên loại" required>
           <input className={styles.input} value={values.name} maxLength={200} onChange={(event) => form.set('name', event.target.value)} />
         </Field>
-        <Field label="Thứ tự hiển thị" hint="Số nhỏ đứng trước">
+        <Field label="Thứ tự hiển thị" help="Số nhỏ đứng trước">
           <VnNumberInput className={styles.input} maxDecimals={0} maxLength={7} value={values.sortOrder} onChange={(value) => form.set('sortOrder', value)} />
         </Field>
         <Field label="Mô tả" wide>
           <textarea className={styles.textarea} rows={2} value={values.description} maxLength={1000} onChange={(event) => form.set('description', event.target.value)} />
         </Field>
-        <SwitchField checked={values.isDefault} label="Loại mặc định" hint="Chọn sẵn khi lập báo giá mới." onChange={(value) => form.set('isDefault', value)} />
+        <SwitchField checked={values.isDefault} label="Loại mặc định" onChange={(value) => form.set('isDefault', value)} />
       </FormSection>
     </CrmDialog>
   );
@@ -550,7 +546,6 @@ function QuoteCodePanel() {
   return (
     <SettingsFormCard
       title="Mã báo giá"
-      subtitle="Mã cấp cho báo giá mới; báo giá đã có giữ mã cũ."
       icon={<Hash size={16} aria-hidden />}
       dirty={dirty}
       saving={saving}
@@ -563,8 +558,8 @@ function QuoteCodePanel() {
         setError(undefined);
       }}
     >
-      <FormSection title="Mẫu mã" hint={QUOTE_CODE_PATTERN_HELP}>
-        <Field label="Mẫu mã" wide hint="Để trống: dùng mã mặc định" error={invalid}>
+      <FormSection title="Mẫu mã" help={QUOTE_CODE_PATTERN_HELP}>
+        <Field label="Mẫu mã" wide help="Để trống: dùng mã mặc định" error={invalid}>
           <input
             className={`${styles.input} ${styles.mono}`}
             value={pattern}

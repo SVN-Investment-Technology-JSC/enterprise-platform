@@ -460,7 +460,6 @@ function OpportunityQuotes({
     <Card
       flush
       title="Báo giá"
-      subtitle="Bấm một dòng để mở báo giá."
       icon={<FileText size={16} />}
       extra={
         open && canWriteQuote ? (
@@ -485,7 +484,7 @@ function OpportunityQuotes({
         clientSort
         noun="báo giá"
         onRowClick={(row) => onOpenQuote(row.id)}
-        empty={{ title: 'Chưa có báo giá', description: open && canWriteQuote ? 'Lập báo giá đầu tiên cho dự án này.' : undefined }}
+        empty={{ title: 'Chưa có báo giá' }}
       />
       {creating ? <CreateQuoteDialog opportunityId={opportunity.id} onClose={() => setCreating(false)} onCreated={onOpenQuote} /> : null}
     </Card>

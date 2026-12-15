@@ -162,7 +162,6 @@ export function LeadsPage({ onOpenCustomer, onOpenOpportunity }: { onOpenCustome
       <PageHeader
         title="Lead"
         count={list.loading && !list.items.length ? undefined : list.total}
-        description="Khách tiềm năng chưa thành khách hàng. Chăm sóc, rồi chuyển thành khách hàng và dự án bán hàng bằng một thao tác."
         actions={
           canWrite ? (
             <button type="button" className={styles.buttonPrimary} onClick={() => setEditing('new')}>
@@ -430,11 +429,10 @@ export function LeadFormDialog({
       open
       drawer
       title={lead ? 'Sửa lead' : 'Thêm lead'}
-      subtitle={lead ? lead.name : 'Chỉ tên là bắt buộc; thông tin khác bổ sung dần khi chăm sóc.'}
+      subtitle={lead ? lead.name : undefined}
       submitting={submitting}
       dirty={dirty}
       error={error}
-      footerStart={<span className={styles.fieldHint}>Các trường có * là bắt buộc</span>}
       onClose={onClose}
       onSubmit={() => void submit()}
     >
@@ -469,7 +467,7 @@ export function LeadFormDialog({
         </Field>
       </FormSection>
       <FormSection title="Phụ trách">
-        <Field label="Người phụ trách" hint={lead ? undefined : 'Để trống thì là bạn'}>
+        <Field label="Người phụ trách" help={lead ? undefined : 'Để trống thì là bạn'}>
           <PersonSelect
             people={people}
             currentUserId={currentUserId}
@@ -548,7 +546,7 @@ function ConvertLeadDialog({ lead, onClose, onConverted }: { lead: Lead; onClose
           : 'Lead chưa có mã số thuế nên hệ thống sẽ tạo khách hàng mới.'}
       </Callout>
       <FormSection>
-        <Field label="Tên dự án bán hàng" wide hint="Để trống thì lấy tên lead.">
+        <Field label="Tên dự án bán hàng" wide help="Để trống thì lấy tên lead.">
           <input className={styles.input} value={opportunityName} maxLength={300} onChange={(event) => setOpportunityName(event.target.value)} />
         </Field>
         <Field label="Giá trị dự kiến (đồng)">

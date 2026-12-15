@@ -317,7 +317,6 @@ export function FleetRequestsDialog({
     <>
       <Dialog
         title="Đăng ký xe"
-        subtitle={queue ? 'Đăng ký chờ duyệt: ưu tiên cao xếp trước' : undefined}
         size="xl"
         onClose={onClose}
         footer={

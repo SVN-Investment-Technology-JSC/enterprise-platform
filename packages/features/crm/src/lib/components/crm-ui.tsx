@@ -7,6 +7,7 @@ import viVN from 'antd/locale/vi_VN';
 import { useState, type HTMLAttributes, type ReactNode } from 'react';
 import styles from '../sales.module.scss';
 import { FormDialog, FormDrawer } from '../ui/form-dialog';
+import { HelpTip } from '../ui/help-tip';
 import { pageCountOf, pageItems } from './pagination.model';
 
 /** Bảng antd theo token của khung sáng (cùng cấu hình với Tài chính). */
@@ -121,6 +122,7 @@ export function CrmDialog({
 export function Field({
   label,
   required,
+  help,
   hint,
   error,
   wide,
@@ -128,6 +130,8 @@ export function Field({
 }: {
   label: string;
   required?: boolean;
+  /** Giải thích hiện trong tooltip dấu ? cạnh nhãn. */
+  help?: string;
   hint?: string;
   error?: string;
   wide?: boolean;
@@ -139,6 +143,7 @@ export function Field({
       <span className={styles.fieldLabel}>
         {label}
         {required ? <span className={styles.required}> *</span> : null}
+        {help ? <HelpTip text={help} /> : null}
       </span>
       {children}
       {error ? <span className={styles.fieldError}>{error}</span> : hint && !embedded ? <span className={styles.fieldHint}>{hint}</span> : null}

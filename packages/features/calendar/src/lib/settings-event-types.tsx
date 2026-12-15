@@ -83,7 +83,6 @@ export function SettingsEventTypes({ api, settings, reload }: SettingsTabProps) 
   return (
     <div className={styles.tab}>
       <div className={styles.tabHead}>
-        <p className={ui.mutedText}>Loại lịch hiện trong ô "Loại lịch" khi tạo lịch và dùng để tô màu.</p>
         <button type="button" className={ui.btnPrimary} onClick={() => setEditing(emptyDraft(settings))}>
           <Plus size={16} aria-hidden /> Thêm loại lịch
         </button>

@@ -723,7 +723,7 @@ export function ContractDetail({
                     rows={terms}
                     clientSort
                     noun="đợt"
-                    empty={{ title: 'Chưa có đợt thanh toán', description: 'Công nợ ghi theo từng đơn xuất kho.' }}
+                    empty={{ title: 'Chưa có đợt thanh toán' }}
                   />
                   {terms.length ? (
                     <div className={local.tableNote} role="status">
@@ -767,7 +767,7 @@ export function ContractDetail({
                     clientSort
                     onRowClick={(row) => onOpenOrder(row.id)}
                     noun="đơn"
-                    empty={{ title: 'Chưa có đơn nào từ hợp đồng này', description: 'Lập đơn bán và chọn hợp đồng ở màn Đơn bán.' }}
+                    empty={{ title: 'Chưa có đơn nào từ hợp đồng này' }}
                   />
                 </Card>
               ) : current.readOnly ? null : (
@@ -826,7 +826,7 @@ export function ContractDetail({
             })
           }
         >
-          <Field label={paymentTermTriggerLabels(triggering).dateLabel} hint="Điền sẵn hôm nay; bỏ trống cũng tính là hôm nay">
+          <Field label={paymentTermTriggerLabels(triggering).dateLabel} help="Điền sẵn hôm nay; bỏ trống cũng tính là hôm nay">
             <DatePickerInput value={triggerDate || undefined} onChange={(value) => setTriggerDate(value)} height={38} aria-label={paymentTermTriggerLabels(triggering).dateLabel} />
           </Field>
         </CrmDialog>
@@ -921,7 +921,7 @@ export function ContractDetail({
             })
           }
         >
-          <Field label="Ngày ký" hint="Điền sẵn hôm nay; sửa nếu hợp đồng đã ký ngày khác">
+          <Field label="Ngày ký" help="Điền sẵn hôm nay; sửa nếu hợp đồng đã ký ngày khác">
             <DatePickerInput value={confirmDate || undefined} onChange={setConfirmDate} height={38} aria-label="Ngày ký" />
           </Field>
           <p>

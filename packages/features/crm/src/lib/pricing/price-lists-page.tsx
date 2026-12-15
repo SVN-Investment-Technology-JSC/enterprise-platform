@@ -55,7 +55,6 @@ import {
 } from '../ui';
 import { AddPriceItemsDialog, EditPriceItemDialog, ManualPriceDialog, VatRateDialog } from './price-list-item-dialogs';
 import { usePriceListsChanged } from './price-list-sync-banner';
-import local from './pricing.module.scss';
 import {
   formatPercent,
   parseInputNumber,
@@ -191,7 +190,6 @@ export function PriceListsPage() {
       <PageHeader
         title="Bảng giá"
         count={loaded ? lists.length : undefined}
-        description="Bảng mặc định đồng bộ từ Kho; bảng khác tính theo tỷ lệ của bảng mặc định. Bấm một bảng để xem dòng giá."
         actions={
           canManage ? (
             <button
@@ -226,7 +224,7 @@ export function PriceListsPage() {
           noun="bảng giá"
           activeRowKey={selectedId}
           onRowClick={(row) => select(row.id)}
-          empty={{ title: 'Chưa có bảng giá nào', description: canManage ? 'Đồng bộ bảng giá mặc định từ Kho để bắt đầu.' : undefined, icon: <Tags size={22} /> }}
+          empty={{ title: 'Chưa có bảng giá nào', icon: <Tags size={22} /> }}
         />
       </Card>
       <div ref={itemsRef}>
@@ -353,7 +351,7 @@ export function PriceListDialog({
         open
         wide
         title={list ? 'Sửa bảng giá' : 'Thêm bảng giá'}
-        subtitle={list ? `Loại: ${priceListTypeLabel(list)}` : 'Bảng mới tính giá theo tỷ lệ của bảng giá mặc định.'}
+        subtitle={list ? `Loại: ${priceListTypeLabel(list)}` : undefined}
         dirty={dirty}
         submitting={submitting}
         error={error}
@@ -361,7 +359,7 @@ export function PriceListDialog({
         onSubmit={submit}
       >
         <FormSection title="Thông tin">
-          <Field label="Mã bảng giá" required error={fieldErrors.code} hint="Chữ không dấu, số, dấu chấm, gạch ngang">
+          <Field label="Mã bảng giá" required error={fieldErrors.code} help="Chữ không dấu, số, dấu chấm, gạch ngang">
             <input
               className={styles.input}
               value={code}
@@ -380,7 +378,7 @@ export function PriceListDialog({
             />
           </Field>
           {showRatio ? (
-            <Field label="Tỷ lệ giá so với bảng mặc định (%)" required error={fieldErrors.ratio} hint="100 là bằng giá mặc định; 105 là cao hơn 5%">
+            <Field label="Tỷ lệ giá so với bảng mặc định (%)" required error={fieldErrors.ratio} help="100 là bằng giá mặc định; 105 là cao hơn 5%">
               <VnNumberInput className={styles.input} maxDecimals={2} value={ratio} aria-invalid={fieldErrors.ratio ? true : undefined} onChange={setRatio} />
             </Field>
           ) : null}
@@ -397,7 +395,7 @@ export function PriceListDialog({
           <Field label="Hiệu lực từ ngày" required error={fieldErrors.validFrom}>
             <DatePickerInput value={validFrom || undefined} onChange={setValidFrom} height={38} aria-label="Hiệu lực từ ngày" />
           </Field>
-          <Field label="Đến ngày" error={fieldErrors.validTo} hint="Bỏ trống là không hết hạn">
+          <Field label="Đến ngày" error={fieldErrors.validTo} help="Bỏ trống là không hết hạn">
             <DatePickerInput value={validTo || undefined} onChange={setValidTo} min={validFrom || undefined} height={38} aria-label="Hiệu lực đến ngày" />
           </Field>
           <Field label="Ghi chú" wide>
@@ -626,21 +624,6 @@ function PriceListItems({ priceListId, canManage, onChanged }: { priceListId: st
         ) : undefined
       }
     >
-      {listType === 'DEFAULT' ? (
-        <div className={local.cardNote}>
-          <Callout tone="info">
-            Mặt hàng, đơn vị tính, giá bán và thuế suất lấy từ Kho qua "Đồng bộ"; không sửa trong CRM. Muốn đổi thuế suất, sửa ở danh mục hàng hóa
-            của Kho rồi đồng bộ lại.
-          </Callout>
-        </div>
-      ) : listType === 'DERIVED' ? (
-        <div className={local.cardNote}>
-          <Callout tone="info">
-            Giá theo tỷ lệ {formatPercent(detail?.ratioPercent)} của bảng giá mặc định, làm tròn đến đồng. Dòng nhập giá tay giữ giá khi đồng bộ hoặc
-            đổi tỷ lệ. Thuế suất theo bảng mặc định (Kho), trừ dòng nhập thuế suất tay.
-          </Callout>
-        </div>
-      ) : null}
       <FilterBar
         active={filtering}
         onReset={() => {
@@ -691,7 +674,7 @@ function PriceListItems({ priceListId, canManage, onChanged }: { priceListId: st
         noun="dòng giá"
         empty={
           filtering
-            ? { title: 'Không có dòng giá phù hợp', description: 'Thử tìm bằng từ khác hoặc bỏ bộ lọc.' }
+            ? { title: 'Không có dòng giá phù hợp' }
             : { title: 'Bảng giá chưa có dòng nào', description: listType === 'MANUAL' && canManage ? 'Thêm dòng giá hoặc dán từ bảng tính.' : undefined }
         }
         pagination={{
@@ -785,7 +768,6 @@ function PasteDialog({
       open
       extraWide
       title="Dán dòng giá từ bảng tính"
-      subtitle="Mỗi dòng: Id mặt hàng, Mã, Tên, Đơn vị tính, Đơn giá, Thuế suất (tuỳ chọn). Dòng tiêu đề tự bỏ qua."
       submitLabel={parsed.items.length ? `Nhập ${parsed.items.length} dòng` : 'Nhập'}
       dirty={Boolean(text.trim())}
       submitDisabled={!parsed.items.length || parsed.errors.length > 0}

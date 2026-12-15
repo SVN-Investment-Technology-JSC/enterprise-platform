@@ -4,7 +4,7 @@ import type { CalendarFleetPermissionHolder, CalendarPeopleTree } from '@enterpr
 import { Popconfirm, SearchableSelect } from '@enterprise-platform/shared-ui';
 import { Loader2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { Notice } from './fields';
+import { HelpTip, Notice } from './fields';
 import ui from './calendar-ui.module.css';
 import parts from './fleet-requests.module.css';
 
@@ -26,7 +26,7 @@ export function holderSources(holder: Pick<CalendarFleetPermissionHolder, 'direc
  */
 export function PermissionHolders({
   title,
-  hint,
+  help,
   permissionName,
   holders,
   people,
@@ -34,7 +34,8 @@ export function PermissionHolders({
   onChange,
 }: {
   readonly title: string;
-  readonly hint: string;
+  /** Giải thích quyền, chỉ hiện trong tooltip dấu ?. */
+  readonly help: string;
   /** Tên quyền trong câu xác nhận, ví dụ "Điều chỉnh lịch điều xe (đã duyệt)". */
   readonly permissionName: string;
   readonly holders: readonly CalendarFleetPermissionHolder[];
@@ -65,10 +66,12 @@ export function PermissionHolders({
 
   return (
     <section className={parts.holderBlock} aria-label={title}>
-      <strong>{title}</strong>
-      <p className={ui.mutedText}>{hint}</p>
+      <span className={ui.labelRow}>
+        <strong>{title}</strong>
+        <HelpTip text={help} />
+      </span>
       {error ? <Notice kind="error">{error}</Notice> : null}
-      {holders.length === 0 ? <p className={ui.mutedText}>Chưa có ai (ngoài quản trị tenant, luôn có đủ quyền).</p> : null}
+      {holders.length === 0 ? <p className={ui.mutedText}>Chưa có ai.</p> : null}
       <div className={parts.holderChips}>
         {holders.map((holder) => {
           const sources = holderSources(holder);

@@ -167,7 +167,7 @@ export function FleetRequestDialog({
         {error ? <Notice kind="error">{error}</Notice> : null}
         {decision?.status === 'RETURNED' ? (
           <Notice kind="warning">
-            <strong>{decision.decisionByName ?? 'Người duyệt'} trả lại để chỉnh sửa:</strong> {decision.decisionNote}. Sửa rồi bấm "Gửi lại".
+            <strong>{decision.decisionByName ?? 'Người duyệt'} trả lại để chỉnh sửa:</strong> {decision.decisionNote}.
           </Notice>
         ) : null}
         {decision?.status === 'REJECTED' ? (
@@ -185,7 +185,7 @@ export function FleetRequestDialog({
         {request && request.requesterUserId !== selfUserId ? <p className={ui.mutedText}>Người đăng ký: {request.requesterName}</p> : null}
         {tripId && request?.dispatch?.status === 'CANCELLED' && canAdjust ? (
           <div className={parts.reasonBox}>
-            <Field label="Lý do khôi phục chuyến" required hint="Chuyến này đã bị huỷ. Khôi phục sẽ kiểm lại xe và tài xế còn rảnh, báo tài xế, và ghi vào lịch sử.">
+            <Field label="Lý do khôi phục chuyến" required help="Kiểm lại xe, tài xế còn rảnh; báo tài xế; ghi lịch sử.">
               {(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={500} value={restoreReason} onChange={(event) => setRestoreReason(event.target.value)} />}
             </Field>
             <div>
@@ -232,7 +232,7 @@ export function FleetRequestDialog({
         <Field label="Mục đích, nội dung chuyến đi" required>
           {(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={2000} value={form.purpose} disabled={!editable} onChange={(event) => set('purpose', event.target.value)} />}
         </Field>
-        <Field label="Dự án" hint="Chọn dự án liên quan để người duyệt cân nhắc khi nhiều người cùng đăng ký.">
+        <Field label="Dự án">
           {() => (
             <div>
               {editable ? (
@@ -258,7 +258,7 @@ export function FleetRequestDialog({
           )}
         </Field>
         <div className={styles.grid2}>
-          <Field label="Mức ưu tiên" hint="Để người duyệt cân nhắc khi nhiều người cùng đăng ký một ngày.">
+          <Field label="Mức ưu tiên">
             {() => (
               <SearchableSelect
                 options={FLEET_REQUEST_PRIORITIES.map((priority) => ({ value: priority, label: priorityLabel(priority) }))}
@@ -276,7 +276,7 @@ export function FleetRequestDialog({
           </Field>
         </div>
         <Field label="Người đi cùng (không bắt buộc)">{() => <PeoplePick people={people} value={form.passengerUserIds} placeholder="Thêm người đi cùng" disabled={!editable} onChange={(next) => set('passengerUserIds', next)} />}</Field>
-        <Field label="Xe mong muốn (không bắt buộc)" hint="Người duyệt quyết định xe và tài xế.">
+        <Field label="Xe mong muốn (không bắt buộc)">
           {() => (
             <SearchableSelect
               options={vehicles.map((vehicle) => ({ value: vehicle.id, label: vehicleLabel(vehicle) }))}
@@ -290,7 +290,7 @@ export function FleetRequestDialog({
             />
           )}
         </Field>
-        <Field label="Báo thêm cho người khác (không bắt buộc)" hint="Lãnh đạo đi cùng hoặc cần biết chuyến này: được báo khi gửi đăng ký và khi duyệt. Chỉ thông báo, không phải bước duyệt.">{() => <PeoplePick people={people} value={form.notifyUserIds} placeholder="Chọn người cần được báo" disabled={!editable} onChange={(next) => set('notifyUserIds', next)} />}</Field>
+        <Field label="Báo thêm cho người khác (không bắt buộc)" help="Được báo khi gửi và khi duyệt; không phải bước duyệt.">{() => <PeoplePick people={people} value={form.notifyUserIds} placeholder="Chọn người cần được báo" disabled={!editable} onChange={(next) => set('notifyUserIds', next)} />}</Field>
         <Field label="Ghi chú">{(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={2000} value={form.note} disabled={!editable} onChange={(event) => set('note', event.target.value)} />}</Field>
       </div>
     </Dialog>

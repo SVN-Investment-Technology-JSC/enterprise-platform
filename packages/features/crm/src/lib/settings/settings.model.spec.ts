@@ -1,8 +1,8 @@
 import { filterBySearch, foldSearch, matchesSearch, numberText, SETTINGS_GROUPS, settingsGroupOf, settingsTabInfo, validityText } from './settings.model';
 
 describe('Mục lục Cấu hình', () => {
-  it('mỗi mục có câu mô tả; tra được mục và nhóm', () => {
-    for (const tab of SETTINGS_GROUPS.flatMap((group) => group.tabs)) expect(tab.description.length).toBeGreaterThan(10);
+  it('mỗi mục có tên; tra được mục và nhóm', () => {
+    for (const tab of SETTINGS_GROUPS.flatMap((group) => group.tabs)) expect(tab.label.length).toBeGreaterThan(2);
     expect(settingsTabInfo('approval').label).toBe('Duyệt báo giá');
     expect(settingsGroupOf('price-lists').label).toBe('Giá và khuyến mãi');
   });

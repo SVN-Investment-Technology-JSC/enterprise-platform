@@ -82,7 +82,7 @@ export function ReceivablesPage({ onOpenCustomer }: { onOpenCustomer: (customerI
   const canConfigure = capabilities.isTenantAdmin || capabilities.canManage;
   return (
     <div className={styles.page}>
-      <PageHeader title="Công nợ" description="Dư nợ, tuổi nợ của khách hàng, các lần thu tiền và điều chỉnh. Bấm một khách để mở sổ công nợ, thu tiền và phân bổ." />
+      <PageHeader title="Công nợ" />
       <TabBar<ReceivablesTab>
         aria-label="Công nợ"
         value={tab}
@@ -267,7 +267,7 @@ function AgingTable({ onOpenCustomer }: { onOpenCustomer: (customerId: string) =
                     </button>
                   ),
                 }
-              : { title: 'Chưa có công nợ nào', description: 'Công nợ ghi khi chứng từ xuất giao hàng được ghi sổ.', icon: <Wallet size={22} /> }
+              : { title: 'Chưa có công nợ nào', icon: <Wallet size={22} /> }
           }
           pagination={table.pagination}
         />
@@ -304,7 +304,7 @@ function ReceiptsTable({ onOpenCustomer }: { onOpenCustomer: (customerId: string
         onSortChange={setSort}
         onRowClick={(row) => onOpenCustomer(row.customerId)}
         noun="lần thu"
-        empty={status ? { title: 'Không có lần thu ở trạng thái này' } : { title: 'Chưa có lần thu nào', description: 'Ghi nhận thu tiền ở sổ công nợ của từng khách.' }}
+        empty={status ? { title: 'Không có lần thu ở trạng thái này' } : { title: 'Chưa có lần thu nào' }}
         pagination={{ page: list.page, total: list.total, pageSize, onChange: list.goTo, onPageSizeChange: setPageSize }}
       />
     </Card>
@@ -435,7 +435,7 @@ export function AdjustmentsTable({ customerId, onOpenCustomer, onChanged }: { cu
         onSortChange={setSort}
         onRowClick={(row) => setActing({ adjustment: row, mode: 'view' })}
         noun="điều chỉnh"
-        empty={status !== 'all' ? { title: 'Không có điều chỉnh ở trạng thái này' } : { title: 'Chưa có điều chỉnh nào', description: 'Điều chỉnh lập ở sổ công nợ của khách, cần người khác duyệt.' }}
+        empty={status !== 'all' ? { title: 'Không có điều chỉnh ở trạng thái này' } : { title: 'Chưa có điều chỉnh nào' }}
         pagination={{ page: list.page, total: list.total, pageSize, onChange: list.goTo, onPageSizeChange: setPageSize }}
       />
       {acting ? (
@@ -656,16 +656,16 @@ function ReceivableSettingsPanel() {
     return <Card>{loadError ? <ErrorState message={loadError} onRetry={() => setVersion((value) => value + 1)} /> : <LoadingState lines={4} label="Đang tải cấu hình" />}</Card>;
   }
   return (
-    <Card title="Cấu hình công nợ" subtitle="Áp dụng cho mọi khách hàng của tenant.">
+    <Card title="Cấu hình công nợ">
       <FormSection title="Ghi nhận và hạn mức">
-        <Field label="Ghi nhận nợ" hint="Hợp đồng có đợt thanh toán thì ghi nợ theo đợt">
+        <Field label="Ghi nhận nợ" help="Hợp đồng có đợt thanh toán thì ghi nợ theo đợt">
           <input className={styles.input} value="Khi chứng từ xuất giao hàng được ghi sổ" disabled readOnly />
         </Field>
         <Field label="Vượt hạn mức công nợ khi xác nhận đơn">
           <SearchableSelect options={labelOptions(CREDIT_LIMIT_MODE_LABELS)} value={mode} onChange={(value) => setMode((value || 'APPROVAL') as CreditLimitMode)} />
         </Field>
       </FormSection>
-      <FormSection title="Người nhận cảnh báo" hint="Ngoài người phụ trách khách hàng và đơn, những người dưới đây nhận thêm cảnh báo quá hạn, vượt hạn mức." columns={1}>
+      <FormSection title="Người nhận cảnh báo" columns={1}>
         <Field label="Thêm người nhận">
           <PersonSelect
             people={people.filter((person) => !userIds.includes(person.userId))}

@@ -29,7 +29,7 @@ import {
 import { useCrm } from '../crm-context';
 import { parseInputNumber } from '../pricing/pricing.model';
 import styles from '../sales.module.scss';
-import { Callout, Card, ChipGroup, ErrorState, FieldGroup, FormSection, LoadingState, Steps, useFormState } from '../ui';
+import { Callout, Card, ChipGroup, ErrorState, FieldGroup, FormSection, HelpTip, LoadingState, Steps, useFormState } from '../ui';
 import { quoteApprovalFlow, roleLimitLadder, roleLimitWarnings, ROLE_TIER_HINTS } from './approval.model';
 import { SettingsFormCard, SettingsHeader, useSettingsDirty } from './settings-kit';
 import local from './settings.module.scss';
@@ -63,7 +63,7 @@ export function ApprovalSettingsPage() {
   return (
     <>
       <SettingsHeader tab="approval" />
-      <Card title="Luồng duyệt báo giá" subtitle="Theo ngưỡng và cách duyệt đang lưu bên dưới." icon={<GitPullRequestArrow size={16} aria-hidden />}>
+      <Card title="Luồng duyệt báo giá" icon={<GitPullRequestArrow size={16} aria-hidden />}>
         <Steps
           aria-label="Các bước duyệt báo giá"
           steps={flow.map((step) => ({ id: step.id, label: step.label, sub: step.sub, state: step.id === 'approve' ? 'current' : 'pending' }))}
@@ -179,8 +179,8 @@ function ThresholdSettings({ onLoaded }: { onLoaded: (value: QuoteApprovalSettin
     );
   }
 
-  const percentInput = (field: ThresholdField, label: string, hint: string, placeholder?: string) => (
-    <Field label={label} hint={hint} error={errors[field]}>
+  const percentInput = (field: ThresholdField, label: string, help: string, placeholder?: string) => (
+    <Field label={label} help={help} error={errors[field]}>
       <VnNumberInput
         className={styles.input}
         maxDecimals={2}
@@ -195,7 +195,6 @@ function ThresholdSettings({ onLoaded }: { onLoaded: (value: QuoteApprovalSettin
   return (
     <SettingsFormCard
       title={title}
-      subtitle="Chiết khấu người lập được tự quyết theo vai trò; vượt hạn mức thì báo giá phải trình duyệt."
       icon={<ShieldCheck size={16} aria-hidden />}
       dirty={form.dirty}
       saving={saving}
@@ -208,7 +207,7 @@ function ThresholdSettings({ onLoaded }: { onLoaded: (value: QuoteApprovalSettin
         setError(undefined);
       }}
     >
-      <FormSection title="Hạn mức chiết khấu (%)" hint="Bỏ trống là không giới hạn. Bằng đúng hạn mức thì không cần duyệt." columns={3}>
+      <FormSection title="Hạn mức chiết khấu (%)" columns={3}>
         {percentInput('staff', 'Nhân viên', ROLE_TIER_HINTS.staff, 'Không giới hạn')}
         {percentInput('teamLead', 'Trưởng nhóm', ROLE_TIER_HINTS.teamLead, 'Không giới hạn')}
         {percentInput('manager', 'Quản lý', ROLE_TIER_HINTS.manager, 'Không giới hạn')}
@@ -292,7 +291,6 @@ function BusinessPlanSettings() {
   return (
     <SettingsFormCard
       title={title}
-      subtitle="Lệch quá ngưỡng so với phương án đã duyệt gần nhất thì phải trình duyệt lại."
       icon={<Scale size={16} aria-hidden />}
       dirty={form.dirty}
       saving={saving}
@@ -308,7 +306,7 @@ function BusinessPlanSettings() {
       <FormSection columns={1}>
         <FieldGroup
           label="Chế độ so lệch"
-          hint={profit ? 'So lợi nhuận: giảm quá ngưỡng (%) thì trình duyệt lại.' : 'So tỷ lệ chiết khấu: tăng quá ngưỡng (điểm %) thì trình duyệt lại.'}
+          help={profit ? 'So lợi nhuận: giảm quá ngưỡng (%) thì trình duyệt lại.' : 'So tỷ lệ chiết khấu: tăng quá ngưỡng (điểm %) thì trình duyệt lại.'}
         >
           <ChipGroup
             aria-label="Chế độ so lệch"
@@ -364,7 +362,7 @@ function ApprovalBindings({
   }, []);
 
   return (
-    <Card flush title="Cách duyệt" subtitle="Mỗi loại duyệt trực tiếp trong CRM hoặc chuyển sang một quy trình đã công bố." icon={<Workflow size={16} aria-hidden />}>
+    <Card flush title="Cách duyệt" icon={<Workflow size={16} aria-hidden />}>
       {procedureError ? (
         <div className={local.cardNotice}>
           <Callout tone="warning">{procedureError}</Callout>
@@ -438,8 +436,10 @@ function BindingRow({
       }}
     >
       <div className={local.bindingHead}>
-        <h3 className={local.bindingTitle}>{APPROVAL_KIND_LABELS[binding.kind]}</h3>
-        {hint ? <p className={local.bindingHint}>{hint}</p> : null}
+        <h3 className={local.bindingTitle}>
+          {APPROVAL_KIND_LABELS[binding.kind]}
+          {hint ? <HelpTip text={hint} /> : null}
+        </h3>
       </div>
       <div className={local.bindingBody}>
         <ChipGroup
@@ -464,9 +464,7 @@ function BindingRow({
               }}
             />
           </Field>
-        ) : (
-          <p className={local.bindingHint}>Người có quyền duyệt duyệt ngay trong màn Bán hàng.</p>
-        )}
+        ) : null}
         {error && mode !== 'PROCEDURE' ? <p className={local.bindingError}>{error}</p> : null}
       </div>
       <div className={local.bindingActions}>

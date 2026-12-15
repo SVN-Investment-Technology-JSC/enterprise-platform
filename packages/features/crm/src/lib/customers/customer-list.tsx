@@ -98,7 +98,6 @@ export function CustomerList({ onOpen }: { onOpen: (id: string) => void }) {
       <PageHeader
         title="Khách hàng"
         count={list.loading && !list.items.length ? undefined : list.total}
-        description="Hồ sơ khách hàng trong phạm vi bạn được xem. Bấm một dòng để mở hồ sơ."
         actions={
           canWrite ? (
             <button type="button" className={styles.buttonPrimary} onClick={() => setCreating(true)}>

@@ -34,7 +34,6 @@ export function EstimatePanel({
   return (
     <Card
       title="Dự toán"
-      subtitle="File dự toán đính ở tab Tài liệu, loại tài liệu Dự toán."
       extra={
         canEdit ? (
           <button type="button" className={styles.buttonGhost} onClick={() => setEditing(true)}>
@@ -113,7 +112,6 @@ function EstimateDialog({ opportunity, onClose, onSaved }: { opportunity: Opport
     <CrmDialog
       open
       title="Dự toán của dự án"
-      subtitle="Để trống một ô là xoá giá trị đó."
       submitting={submitting}
       dirty={total !== initialTotal || cost !== initialCost}
       error={error}

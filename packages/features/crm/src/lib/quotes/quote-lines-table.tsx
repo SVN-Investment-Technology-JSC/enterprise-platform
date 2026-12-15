@@ -570,7 +570,7 @@ export function QuoteLinesTable({
     <Card
       aria-label="Dòng báo giá"
       title={title}
-      subtitle={lockedText ? undefined : `${lines.length} dòng${editable ? ' · bấm đúp hoặc Enter để sửa, chuột phải để chèn, xoá' : ''}`}
+      subtitle={lockedText ? undefined : `${lines.length} dòng`}
       extra={headActions}
       className={styles.linesCard}
     >

@@ -123,7 +123,6 @@ export function OpportunitiesPage({
         <PageHeader
           title="Dự án bán hàng"
           count={count}
-          description="Dự án bán hàng theo luồng và giai đoạn. Bấm một dòng hoặc thẻ để mở dự án."
           actions={
             canWrite ? (
               <button type="button" className={styles.buttonPrimary} onClick={create}>

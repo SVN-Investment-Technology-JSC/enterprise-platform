@@ -142,7 +142,6 @@ export function WarrantyPage({ onOpen }: { onOpen: (id: string) => void }) {
       <PageHeader
         title="Bảo hành, đổi trả"
         count={list.loading && !list.items.length ? undefined : list.total}
-        description="Tra cứu hạn bảo hành theo serial, tiếp nhận và theo dõi yêu cầu bảo hành. Bấm một dòng để mở yêu cầu."
         actions={
           <>
             {capabilities.isTenantAdmin || capabilities.canManage ? (
@@ -243,7 +242,7 @@ function SerialLookup({
   }
 
   return (
-    <Card title="Tra cứu hạn bảo hành" subtitle="Nhập số serial để xem đơn, khách, ngày giao và hạn bảo hành còn lại." icon={<ScanSearch size={15} />}>
+    <Card title="Tra cứu hạn bảo hành" icon={<ScanSearch size={15} />}>
       <form
         className={local.allocationBar}
         onSubmit={(event) => {
@@ -377,7 +376,6 @@ function IntakeDialog({
       open
       wide
       title="Tiếp nhận yêu cầu bảo hành"
-      subtitle="Hạn bảo hành và phí tính theo từng serial; mọi serial phải cùng một khách."
       submitLabel="Tiếp nhận"
       submitting={saving}
       dirty={dirty}
@@ -398,10 +396,10 @@ function IntakeDialog({
             }}
           />
         </Field>
-        <Field label="Người xử lý" hint="Bỏ trống: chính bạn">
+        <Field label="Người xử lý" help="Bỏ trống: chính bạn">
           <PersonSelect people={people} currentUserId={currentUserId} value={assigneeUserId} placeholder="Chính bạn" onChange={setAssigneeUserId} aria-label="Người xử lý" />
         </Field>
-        <Field label="Serial" required wide error={fieldErrors.serials} hint={parsed.length ? `${parsed.length} serial · mỗi dòng một serial` : 'Mỗi dòng một serial, cùng một khách'}>
+        <Field label="Serial" required wide error={fieldErrors.serials} help="Mỗi dòng một serial, cùng một khách" hint={parsed.length ? `${parsed.length} serial` : undefined}>
           <textarea
             className={styles.textarea}
             rows={5}
@@ -494,7 +492,6 @@ function WarrantySettingsDialog({ onClose }: { onClose: () => void }) {
     <CrmDialog
       open
       title="Kho bảo hành"
-      subtitle="Kho của phân hệ Kho dùng khi nhận hàng bảo hành và xử lý sau kiểm định."
       submitting={saving}
       submitDisabled={!initial}
       dirty={dirty}
@@ -505,19 +502,19 @@ function WarrantySettingsDialog({ onClose }: { onClose: () => void }) {
       {warehouseError ? <Callout tone="warning">{warehouseError}</Callout> : null}
       {initial ? (
         <FormSection columns={1}>
-          <Field label="Kho cách ly" required hint="Nhận hàng khách gửi bảo hành trước khi kiểm định" error={fieldErrors.quarantine}>
+          <Field label="Kho cách ly" required help="Nhận hàng khách gửi bảo hành trước khi kiểm định" error={fieldErrors.quarantine}>
             {select(quarantine, (value) => {
               setQuarantine(value);
               setFieldErrors((current) => ({ ...current, quarantine: undefined }));
             }, 'Chọn kho cách ly')}
           </Field>
-          <Field label="Kho hàng lỗi" required hint="Nhận hàng kiểm định Lỗi" error={fieldErrors.defect}>
+          <Field label="Kho hàng lỗi" required help="Nhận hàng kiểm định Lỗi" error={fieldErrors.defect}>
             {select(defect, (value) => {
               setDefect(value);
               setFieldErrors((current) => ({ ...current, defect: undefined }));
             }, 'Chọn kho hàng lỗi')}
           </Field>
-          <Field label="Kho nhập lại hàng Đạt" hint="Dùng khi không biết kho đã xuất serial, dòng hàng">
+          <Field label="Kho nhập lại hàng Đạt" help="Dùng khi không biết kho đã xuất serial, dòng hàng">
             {select(restock, setRestock, 'Chọn kho nhập lại', true)}
           </Field>
         </FormSection>

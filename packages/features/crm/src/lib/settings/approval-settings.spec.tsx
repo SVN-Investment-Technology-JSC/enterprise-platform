@@ -80,7 +80,7 @@ describe('Cấu hình loại PAKD ở tab Duyệt báo giá (TC-TSK-06, D3-30)',
 
     const heading = await screen.findByRole('heading', { name: 'Phương án kinh doanh trình riêng' });
     const form = heading.closest('form') as HTMLFormElement;
-    expect(form.textContent).toContain(APPROVAL_KIND_HINTS.BUSINESS_PLAN);
+    expect(form.querySelector(`[title="${APPROVAL_KIND_HINTS.BUSINESS_PLAN}"]`)).not.toBeNull();
     expect(APPROVAL_KIND_HINTS.BUSINESS_PLAN).toBe('Chỉ áp dụng cho PAKD trình riêng; PAKD đi kèm báo giá theo kết quả duyệt báo giá.');
     expect(within(form).getByRole('radio', { name: 'Duyệt trực tiếp trong CRM' }).getAttribute('aria-checked')).toBe('true');
     // Chưa đổi gì thì nút Lưu khoá.

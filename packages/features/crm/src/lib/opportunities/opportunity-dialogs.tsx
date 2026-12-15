@@ -142,7 +142,7 @@ export function OpportunityFormDialog({
       drawer
       wide
       title={opportunity ? 'Sửa dự án bán hàng' : 'Thêm dự án bán hàng'}
-      subtitle={opportunity ? opportunity.customerName : 'Dự án vào giai đoạn đầu của luồng bán hàng đã chọn.'}
+      subtitle={opportunity ? opportunity.customerName : undefined}
       submitLabel={opportunity ? 'Lưu thay đổi' : 'Tạo dự án'}
       submitting={submitting}
       dirty={form.dirty}
@@ -182,7 +182,7 @@ export function OpportunityFormDialog({
           )}
         </Field>
         {!opportunity && activePipelines.length > 1 ? (
-          <Field label="Luồng bán hàng" wide hint="Luồng quyết định các giai đoạn và điều kiện chuyển giai đoạn của dự án.">
+          <Field label="Luồng bán hàng" wide>
             <SearchableSelect
               options={activePipelines.map((item) => ({
                 value: item.id,
@@ -213,7 +213,7 @@ export function OpportunityFormDialog({
         <Field label="Giá trị dự kiến (đồng)">
           <VnNumberInput className={styles.input} maxDecimals={0} value={values.expectedValue} placeholder="0" onChange={(value) => set('expectedValue', value)} />
         </Field>
-        <Field label="Xác suất thắng (%)" error={fieldErrors.probability} hint="Số nguyên từ 0 đến 100.">
+        <Field label="Xác suất thắng (%)" error={fieldErrors.probability} help="Số nguyên từ 0 đến 100.">
           <VnNumberInput
             className={styles.input}
             maxDecimals={0}
@@ -231,7 +231,7 @@ export function OpportunityFormDialog({
         <Field label="Ngân sách khách (đồng)">
           <VnNumberInput className={styles.input} maxDecimals={0} value={values.budget} placeholder="0" onChange={(value) => set('budget', value)} />
         </Field>
-        <Field label="Người phụ trách" hint={opportunity ? undefined : 'Để trống thì bạn là người phụ trách.'} wide>
+        <Field label="Người phụ trách" help={opportunity ? undefined : 'Để trống thì bạn là người phụ trách.'} wide>
           <PersonSelect
             people={people}
             currentUserId={currentUserId}
@@ -244,7 +244,7 @@ export function OpportunityFormDialog({
       </FormSection>
 
       {skippable.length ? (
-        <FormSection title="Bỏ qua giai đoạn" hint="Chọn giai đoạn không cần làm với dự án này. Mỗi giai đoạn bỏ qua phải ghi lý do." columns={1}>
+        <FormSection title="Bỏ qua giai đoạn" columns={1}>
           <div className={view.skipList}>
             {skippable.map((stage) => {
               const checked = stage.code in values.skipped;

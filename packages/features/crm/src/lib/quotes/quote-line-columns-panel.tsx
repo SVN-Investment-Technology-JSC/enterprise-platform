@@ -154,7 +154,6 @@ export function QuoteLineColumnsPanel({
     <div className={local.colPanel} ref={root} role="group" aria-label="Cột của bảng dòng hàng" onMouseDown={() => (insideRef.current = true)}>
       <div className={local.colPanelHead}>
         <strong>Cột của bảng dòng hàng</strong>
-        <span className={styles.muted}>Thay đổi lưu ngay cho báo giá này.</span>
         <button type="button" className={local.colClose} aria-label="Đóng hộp cột" onClick={() => { flushRef.current(); onClose(); }}>
           <X size={16} aria-hidden="true" />
         </button>
@@ -170,7 +169,6 @@ export function QuoteLineColumnsPanel({
             </label>
           ))}
         </div>
-        <p className={styles.muted}>Số thứ tự, Mặt hàng và Số lượng luôn hiện. Cột tắt cũng không in.</p>
       </fieldset>
 
       <fieldset className={local.colSection}>
@@ -224,7 +222,7 @@ export function QuoteLineColumnsPanel({
             })}
           </div>
         ) : (
-          <p className={styles.muted}>Chưa có cột thêm nhanh. Bấm "Thêm cột", gõ tên cột rồi nhập giá trị từng dòng ngay trong bảng.</p>
+          <p className={styles.muted}>Chưa có cột thêm nhanh.</p>
         )}
         {adding !== null ? (
           <input
@@ -258,7 +256,6 @@ export function QuoteLineColumnsPanel({
           <button type="button" className={styles.buttonGhost} disabled={full} title={`Tối đa ${QUOTE_LINE_COLUMNS_MAX} cột`} onClick={() => setAdding('')}>
             <Plus size={14} aria-hidden="true" /> Thêm cột
           </button>
-          <span className={styles.muted}>Lưu dùng lại chỉ áp cho tài khoản của bạn.</span>
         </div>
       </fieldset>
     </div>

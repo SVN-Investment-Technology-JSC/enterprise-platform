@@ -40,7 +40,7 @@ export function SettingsGeneral({ api, settings, reload }: SettingsTabProps) {
       {error ? <Notice kind="error">{error}</Notice> : null}
       {saved && !dirty ? <Notice>Đã lưu cài đặt chung.</Notice> : null}
       <div className={styles.editor}>
-        <Field label="Nhắc trước mặc định" hint="Áp dụng cho lịch mới; người tạo vẫn đổi được.">
+        <Field label="Nhắc trước mặc định">
           {() => (
             <div className={styles.gearBox}>
               <SearchableSelect
@@ -58,7 +58,7 @@ export function SettingsGeneral({ api, settings, reload }: SettingsTabProps) {
           )}
         </Field>
         <div className={styles.grid2}>
-          <Field label="Giờ bắt đầu ngày làm việc" error={rangeError} hint="Điểm đầu của lưới tuần và ngày.">
+          <Field label="Giờ bắt đầu ngày làm việc" error={rangeError}>
             {() => <TimePickerInput height={38} allowTyping minuteStep={5} aria-label="Giờ bắt đầu ngày làm việc" value={dayStart} onChange={setDayStart} />}
           </Field>
           <Field label="Giờ kết thúc ngày làm việc">{() => <TimePickerInput height={38} allowTyping minuteStep={5} aria-label="Giờ kết thúc ngày làm việc" value={dayEnd} onChange={setDayEnd} />}</Field>

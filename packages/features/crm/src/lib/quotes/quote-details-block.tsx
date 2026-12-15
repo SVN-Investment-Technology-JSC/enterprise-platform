@@ -63,7 +63,7 @@ export function QuoteDetailsBlock({
       {!open ? null : editable ? (
         <div className={local.detailsBody}>
           <FormSection title="Giá và vận chuyển">
-            <Field label="Ngày tính giá" hint="Bỏ trống: tính theo hôm nay">
+            <Field label="Ngày tính giá" help="Bỏ trống: tính theo hôm nay">
               <DatePickerInput value={value.priceDate || undefined} onChange={(next) => set({ priceDate: next })} height={38} placeholder="Hôm nay" aria-label="Ngày tính giá" />
             </Field>
             <Field label="Phí vận chuyển thu khách (VND)">
@@ -72,11 +72,11 @@ export function QuoteDetailsBlock({
             <Field label="Thuế suất vận chuyển (%)">
               <VnNumberInput className={styles.input} maxDecimals={2} value={value.shippingVat} onChange={(shippingVat) => set({ shippingVat })} />
             </Field>
-            <Field label="Chi phí vận chuyển bên bán chịu (VND)" hint="Bỏ trống: bằng phí thu khách">
+            <Field label="Chi phí vận chuyển bên bán chịu (VND)" help="Bỏ trống: bằng phí thu khách">
               <VnNumberInput className={styles.input} maxDecimals={0} value={value.shippingCost} onChange={(shippingCost) => set({ shippingCost })} />
             </Field>
           </FormSection>
-          <FormSection title="Chiết khấu và thuế tổng đơn" hint="Nhập theo phần trăm hoặc số tiền; nhập một ô thì ô kia khoá." columns={1}>
+          <FormSection title="Chiết khấu và thuế tổng đơn" columns={1}>
             <div id={ORDER_DISCOUNT_ANCHOR}>
               <OrderAmountField
                 label="Chiết khấu"
@@ -100,7 +100,7 @@ export function QuoteDetailsBlock({
           <FormSection title="Nội dung in kèm" columns={1}>
             {/* Ghi chú và trường cấu hình sẵn không còn là ô mặc định: chỉ hiện (để xem, sửa, xoá) khi báo giá này đã có giá trị cũ. */}
             {legacyNote ? (
-              <Field label="Ghi chú" wide hint="Giá trị cũ của báo giá này; xoá hết chữ để bỏ khỏi bản in">
+              <Field label="Ghi chú" wide help="Giá trị cũ của báo giá này; xoá hết chữ để bỏ khỏi bản in">
                 <textarea className={styles.textarea} rows={2} maxLength={4000} value={value.note} onChange={(event) => set({ note: event.target.value })} />
               </Field>
             ) : null}

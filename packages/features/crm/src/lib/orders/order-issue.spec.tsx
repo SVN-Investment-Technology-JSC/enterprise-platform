@@ -263,7 +263,7 @@ describe('Hộp lập đợt giao (A3)', () => {
     const select = dialog.querySelector('[data-select-value]');
     expect(select?.getAttribute('data-select-value')).toBe('');
     expect(select?.getAttribute('data-placeholder')).toBe('Theo kho giữ hàng của dòng');
-    expect(dialog.textContent).toContain('Bỏ trống: xuất từ kho đang giữ hàng của từng dòng');
+    expect(dialog.querySelector('[title*="Bỏ trống: xuất từ kho giữ hàng của từng dòng"]')).not.toBeNull();
     expect(dialog.textContent).not.toContain('kho của đơn');
   });
 });

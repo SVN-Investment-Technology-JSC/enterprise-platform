@@ -178,7 +178,6 @@ export function QuotesPage({
       <PageHeader
         title="Báo giá"
         count={list.loading && !list.items.length ? undefined : list.total}
-        description="Báo giá trong phạm vi bạn được xem. Bấm một dòng để mở, sửa dòng hàng, trình duyệt hoặc gửi khách."
         actions={createButton}
       />
       <AwaitingApprovalBlock onOpenQuote={onOpen} onOpenProcedure={onOpenProcedure} />
@@ -218,7 +217,7 @@ export function QuotesPage({
                   ),
                 }
               : awaitingMine
-                ? { title: 'Không có báo giá nào đang chờ bạn duyệt', description: 'Báo giá cần bạn duyệt sẽ hiện ở đây.' }
+                ? { title: 'Không có báo giá nào đang chờ bạn duyệt' }
                 : {
                     title: 'Chưa có báo giá nào',
                     description: canWrite ? 'Lập báo giá đầu tiên cho khách hàng hoặc dự án bán hàng.' : undefined,
@@ -425,7 +424,6 @@ export function CreateQuoteDialog({
       wide
       drawer
       title="Lập báo giá"
-      subtitle="Lập nhanh thông tin chung; dòng hàng thêm ở màn báo giá sau khi lập."
       submitLabel="Lập báo giá"
       cancelLabel="Huỷ bỏ"
       submitting={saving}
@@ -440,7 +438,7 @@ export function CreateQuoteDialog({
       onSubmit={() => void save()}
     >
       {fixedOpportunityId ? null : (
-        <FormSection title="Báo giá cho" hint="Chọn dự án bán hàng (khách lấy theo dự án) hoặc chọn thẳng khách hàng.">
+        <FormSection title="Báo giá cho">
           <SaleTargetFields
             openOnly
             customerId={customerId}
@@ -672,7 +670,6 @@ function NewQuoteForm({
       status={<StatusPill tone="neutral">Chưa lưu</StatusPill>}
       eyebrow={<span className={local.versionText}>Báo giá mới</span>}
       title="Lập báo giá"
-      meta={<span className={local.hint}>Nhập thông tin chung rồi bấm Lưu; dòng hàng thêm được ngay sau khi lưu.</span>}
     />
   );
 
@@ -694,7 +691,7 @@ function NewQuoteForm({
             {error}
           </Callout>
         ) : null}
-        <FormSection title="Báo giá cho" hint="Chọn dự án bán hàng (khách lấy theo dự án) hoặc chọn thẳng khách hàng.">
+        <FormSection title="Báo giá cho">
           <Field label="Dự án bán hàng">
             <SearchableSelect
               options={opportunities.map((item) => ({ value: item.id, label: item.name, description: item.customerName }))}

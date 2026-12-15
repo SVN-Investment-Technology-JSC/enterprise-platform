@@ -162,6 +162,12 @@
   font-weight: 600;
 }
 
+.labelRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .required {
   color: var(--ept-danger-600, #b91c1c);
 }

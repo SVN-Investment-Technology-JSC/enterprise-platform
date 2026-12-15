@@ -354,7 +354,7 @@ function InfoTab({ customer, canWrite, onSaved }: { customer: CustomerDetailData
           </InfoItem>
         </InfoList>
       </Card>
-      <Card title="Điều khoản thương mại" subtitle="Mặc định khi lập báo giá, hợp đồng và theo dõi công nợ.">
+      <Card title="Điều khoản thương mại">
         <InfoList columns={2}>
           <InfoItem label="Hạn mức tín dụng">{customer.creditLimit === null ? null : formatMoney(customer.creditLimit)}</InfoItem>
           <InfoItem label="Thời hạn thanh toán">{customer.paymentTermDays === null ? null : `${customer.paymentTermDays} ngày`}</InfoItem>
@@ -459,7 +459,6 @@ function ContactsTab({ customer, onChanged }: { customer: CustomerDetailData; on
     <Card
       flush
       title="Người liên hệ"
-      subtitle="Người liên hệ chính được dùng mặc định trên báo giá, hợp đồng."
       icon={<Users size={16} />}
       extra={
         canWrite ? (
@@ -603,7 +602,6 @@ function ContactDialog({
       <label className={styles.checkbox}>
         <input type="checkbox" checked={form.isPrimary} disabled={contact?.isPrimary || first} onChange={(event) => set('isPrimary', event.target.checked)} />
         Người liên hệ chính
-        {first ? <span className={styles.fieldHint}> (người liên hệ đầu tiên luôn là người chính)</span> : null}
       </label>
     </CrmDialog>
   );
@@ -653,7 +651,6 @@ function OpportunitiesTab({
     <Card
       flush
       title="Dự án bán hàng"
-      subtitle="Bấm một dòng để mở dự án."
       icon={<Target size={16} />}
       extra={
         onCreate ? (

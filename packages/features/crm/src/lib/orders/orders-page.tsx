@@ -153,7 +153,6 @@ export function OrdersPage({ onOpen }: { onOpen: (id: string) => void }) {
       <PageHeader
         title="Đơn bán"
         count={list.loading && !list.items.length ? undefined : list.total}
-        description="Đơn bán trong phạm vi bạn được xem, kèm tiến độ giao và số còn phải thu. Bấm một dòng để mở đơn."
         actions={createButton}
       />
       <Card flush aria-label="Danh sách đơn bán">
@@ -277,7 +276,6 @@ export function CreateOrderDialog({ onClose, onCreated }: { onClose: () => void;
       open
       drawer
       title="Lập đơn bán"
-      subtitle="Dòng hàng thêm ở màn chi tiết sau khi lập đơn."
       submitLabel="Lập đơn"
       submitting={saving}
       dirty={dirty}
@@ -286,7 +284,7 @@ export function CreateOrderDialog({ onClose, onCreated }: { onClose: () => void;
       onClose={onClose}
       onSubmit={() => void save()}
     >
-      <FormSection title="Khách hàng" hint="Lập từ hợp đồng đang hiệu lực để dùng giá khung, hoặc chọn thẳng khách hàng." columns={1}>
+      <FormSection title="Khách hàng" columns={1}>
         <Field label="Từ hợp đồng">
           <SearchableSelect
             options={contracts.map((item) => ({ value: item.id, label: item.title, badge: item.code, description: item.customerName }))}
@@ -343,10 +341,10 @@ export function CreateOrderDialog({ onClose, onCreated }: { onClose: () => void;
             }}
           />
         </Field>
-        <Field label="Kho giữ hàng mặc định" hint="Bỏ trống: dùng kho của hợp đồng (nếu có)">
+        <Field label="Kho giữ hàng mặc định" help="Bỏ trống: dùng kho của hợp đồng (nếu có)">
           <WarehouseSelect value={warehouseCode} onChange={(code) => setWarehouseCode(code ?? '')} placeholder="Chọn kho mặc định" />
         </Field>
-        <Field label="Ngày giao dự kiến" hint="Hạn giữ hàng = ngày giao dự kiến + 2 ngày">
+        <Field label="Ngày giao dự kiến" help="Hạn giữ hàng = ngày giao dự kiến + 2 ngày">
           <DatePickerInput value={expectedDeliveryDate || undefined} onChange={setExpectedDeliveryDate} height={38} aria-label="Ngày giao dự kiến" />
         </Field>
         <Field label="Địa chỉ giao" wide>

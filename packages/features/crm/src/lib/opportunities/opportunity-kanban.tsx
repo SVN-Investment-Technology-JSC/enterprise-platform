@@ -2,7 +2,7 @@
 
 import type { OpportunityBoard, OpportunitySummary, Pipeline, StageRef } from '@enterprise-platform/contracts-crm';
 import { toast } from '@enterprise-platform/shared-ui';
-import { CalendarClock, GripVertical } from 'lucide-react';
+import { CalendarClock } from 'lucide-react';
 import { useCallback, useEffect, useState, type DragEvent } from 'react';
 import { changeOpportunityStage, errorMessage, loadBoard } from '../crm-api';
 import { useCanWrite, useCrm } from '../crm-context';
@@ -101,19 +101,11 @@ export function OpportunityKanban({
   }
 
   if (error) return <ErrorState message={error} onRetry={load} />;
-  if (!pipeline) return <EmptyState title="Chưa có luồng bán hàng nào" description="Quản trị bán hàng tạo luồng và giai đoạn ở Cài đặt." />;
+  if (!pipeline) return <EmptyState title="Chưa có luồng bán hàng nào" />;
   if (!ready) return <LoadingState lines={5} label="Đang tải kanban" />;
 
   return (
     <>
-      {canWrite ? (
-        <p className={view.boardHint}>
-          <span>
-            <GripVertical size={13} aria-hidden style={{ verticalAlign: '-2px' }} /> Kéo thẻ sang cột khác để đổi giai đoạn; cột mờ là giai đoạn không chuyển tới được.
-          </span>
-          <span>Bấm thẻ để mở dự án.</span>
-        </p>
-      ) : null}
       <div className={view.board}>
         {ready.columns.map((column) => {
           const droppable = dragging ? canDropStage(pipeline, dragging.from, column.stage) : false;

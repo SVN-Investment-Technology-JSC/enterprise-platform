@@ -360,7 +360,7 @@ export function DispatchDialog({
             />
           )}
         </Field>
-        <Field label="Tài xế" hint="Để trống nếu người đi tự lái.">
+        <Field label="Tài xế">
           {() => (
             <SearchableSelect
               options={drivers.map((driver) => ({ value: driver.id, label: `${driver.phone ? `${driver.name} (${driver.phone})` : driver.name}${busyDriverIds.has(driver.id) ? ' - đang bận giờ này' : ''}` }))}
@@ -429,7 +429,7 @@ export function DispatchDialog({
             {(id) => <VnNumberInput id={id} className={ui.input} value={form.passengers} maxDecimals={0} disabled={readOnly} onChange={(value) => set('passengers', value)} />}
           </Field>
         </div>
-        <Field label="Dự án" hint="Chọn một hoặc nhiều dự án (hiện toàn bộ dự án của công ty). Chỉ để ghi chú chuyến đi, không ràng buộc gì với dự án.">
+        <Field label="Dự án">
           {() => (
             <div>
               {readOnly ? null : (
@@ -457,7 +457,7 @@ export function DispatchDialog({
         <Field label="Mục đích">{(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={2000} value={form.purpose} disabled={readOnly} onChange={(event) => set('purpose', event.target.value)} />}</Field>
         <Field label="Ghi chú">{(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={2000} value={form.note} disabled={readOnly} onChange={(event) => set('note', event.target.value)} />}</Field>
         {reasonOn ? (
-          <Field label="Lý do điều chỉnh" required={reasonRequired} hint={reasonRequired ? 'Bắt buộc: chuyến này đã được duyệt từ đăng ký xe. Lý do được ghi vào lịch sử.' : 'Ghi vào lịch sử của chuyến (không bắt buộc với chuyến xếp trực tiếp).'}>
+          <Field label="Lý do điều chỉnh" required={reasonRequired} help="Ghi vào lịch sử của chuyến.">
             {(id) => <textarea id={id} className={ui.textarea} rows={2} maxLength={500} value={reason} onChange={(event) => { setError(''); setReason(event.target.value); }} />}
           </Field>
         ) : null}

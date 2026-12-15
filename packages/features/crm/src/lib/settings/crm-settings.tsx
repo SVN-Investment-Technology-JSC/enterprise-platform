@@ -76,13 +76,11 @@ function SettingsShell({ tab, onTab }: { tab?: string; onTab?: (tab: CrmSettings
             </h2>
             {group.tabs.map((item) => {
               const Icon = TAB_ICONS[item.id];
-              const descriptionId = `crm-settings-desc-${item.id}`;
               return (
                 <button
                   key={item.id}
                   type="button"
                   aria-current={current === item.id ? 'page' : undefined}
-                  aria-describedby={descriptionId}
                   className={current === item.id ? local.navItemActive : local.navItem}
                   onClick={() => open(item.id)}
                 >
@@ -90,9 +88,6 @@ function SettingsShell({ tab, onTab }: { tab?: string; onTab?: (tab: CrmSettings
                     <Icon size={16} />
                   </span>
                   <span className={local.navLabel}>{item.label}</span>
-                  <span id={descriptionId} className={local.navDesc} aria-hidden>
-                    {item.description}
-                  </span>
                 </button>
               );
             })}
