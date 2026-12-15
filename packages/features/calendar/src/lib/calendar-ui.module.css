@@ -366,6 +366,12 @@
   width: min(460px, 100%);
 }
 
+/* Hộp ngày hai cột (Đã duyệt | Chờ duyệt): rộng, cao tối đa 80% màn hình, mỗi cột tự cuộn. */
+.dialogXl {
+  width: min(940px, 100%);
+  max-height: min(80dvh, calc(100dvh - 48px));
+}
+
 .dialogHead {
   display: flex;
   align-items: flex-start;
@@ -670,6 +676,7 @@
 
   .dialog,
   .dialogLg,
+  .dialogXl,
   .dialogSm {
     width: 100%;
     max-height: none;

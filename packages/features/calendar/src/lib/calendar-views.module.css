@@ -473,6 +473,10 @@
   background: var(--ept-neutral-100, #f4f6f9);
 }
 
+.agendaListCompact .agendaTime {
+  width: 104px;
+}
+
 .agendaBar {
   flex: none;
   width: 4px;

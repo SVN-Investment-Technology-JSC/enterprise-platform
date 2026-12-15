@@ -31,7 +31,7 @@ export function Dialog({
   readonly onClose: () => void;
   readonly dirty?: boolean;
   readonly busy?: boolean;
-  readonly size?: 'sm' | 'md' | 'lg';
+  readonly size?: 'sm' | 'md' | 'lg' | 'xl';
   readonly children: ReactNode;
   readonly footer?: ReactNode;
 }) {
@@ -74,7 +74,7 @@ export function Dialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`${styles.dialog} ${size === 'lg' ? styles.dialogLg : size === 'sm' ? styles.dialogSm : ''}`}
+        className={`${styles.dialog} ${size === 'xl' ? styles.dialogXl : size === 'lg' ? styles.dialogLg : size === 'sm' ? styles.dialogSm : ''}`}
       >
         <CloseContext.Provider value={requestClose}>
           <header className={styles.dialogHead}>
