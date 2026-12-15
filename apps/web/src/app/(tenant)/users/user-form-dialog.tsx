@@ -11,7 +11,8 @@ import {
 } from '@/components/ui/dialog';
 import { toast } from '@/components/ui/sonner';
 import { useCreateUserMutation } from '@/store/tenant-api';
-import { buildTenantEmail, sanitizeTenantEmailLocal } from './tenant-user-email';
+import { TenantEmailInput } from './tenant-email-input';
+import { buildTenantEmail, tenantEmailSuffixError } from './tenant-user-email';
 
 const FIELD =
   'h-9 w-full rounded-md border border-[#e5e7eb] bg-white px-2.5 text-[14px] text-[#18181b] outline-none focus:border-[#ffc90a]';
@@ -21,6 +22,8 @@ const BUTTON_BASE =
 interface FormState {
   fullName: string;
   email: string;
+  /** `undefined`: theo đuôi mặc định của tenant (đuôi dùng nhiều nhất trong danh sách người dùng). */
+  emailSuffix?: string;
   password: string;
 }
 
@@ -31,15 +34,19 @@ export function UserFormDialog({
   open,
   onOpenChange,
   tenantSlug,
+  defaultEmailSuffix,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   tenantSlug: string;
+  /** Đuôi email gợi ý cho tài khoản mới (vd. `com`, `vn`); người tạo sửa được. */
+  defaultEmailSuffix: string;
 }) {
   const router = useRouter();
   const [createUser, { isLoading }] = useCreateUserMutation();
   const [form, setForm] = useState<FormState>(EMPTY);
   const [error, setError] = useState('');
+  const emailSuffix = form.emailSuffix ?? defaultEmailSuffix;
 
   function handleOpenChange(next: boolean) {
     if (isLoading) return;
@@ -54,10 +61,15 @@ export function UserFormDialog({
     e.preventDefault();
     if (isLoading) return;
     setError('');
+    const suffixError = tenantEmailSuffixError(emailSuffix);
+    if (suffixError) {
+      setError(suffixError);
+      return;
+    }
     try {
       const user = await createUser({
         fullName: form.fullName,
-        email: buildTenantEmail(form.email, tenantSlug),
+        email: buildTenantEmail(form.email, tenantSlug, emailSuffix),
         password: form.password,
       }).unwrap();
       toast.success(`Đã tạo người dùng ${user.fullName}.`);
@@ -99,23 +111,15 @@ export function UserFormDialog({
               <span className="text-[14px] font-semibold text-slate-700">
                 Email
               </span>
-              <span className="flex items-center overflow-hidden rounded-md border border-[#e5e7eb] focus-within:border-[#ffc90a]">
-                <input
-                  required
-                  autoComplete="username"
-                  className="h-9 min-w-0 flex-1 px-2.5 text-[14px] outline-none"
-                  value={form.email}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      email: sanitizeTenantEmailLocal(e.target.value),
-                    })
-                  }
-                />
-                <span className="flex h-9 items-center border-l border-[#e5e7eb] bg-[#f6f7f9] px-2.5 text-slate-500">
-                  @{tenantSlug}.com
-                </span>
-              </span>
+              <TenantEmailInput
+                required
+                tenantSlug={tenantSlug}
+                local={form.email}
+                suffix={emailSuffix}
+                onChange={(next) =>
+                  setForm({ ...form, email: next.local, emailSuffix: next.suffix })
+                }
+              />
             </label>
             <label className="flex flex-col gap-1.5">
               <span className="text-[14px] font-semibold text-slate-700">

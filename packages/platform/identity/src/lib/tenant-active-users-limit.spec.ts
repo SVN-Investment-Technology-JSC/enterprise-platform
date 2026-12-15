@@ -113,7 +113,11 @@ describe('PlatformIdentityService với hạn mức active_users', () => {
     jest.spyOn(service.authorization, 'assertAdminRemains').mockResolvedValue(undefined as never);
     jest.spyOn(service.authorization, 'audit').mockResolvedValue(undefined as never);
     (service as unknown as { pool: { query: jest.Mock } }).pool.query.mockImplementation(async (sql: string) =>
-      sql.includes('tenant_admin_directory') ? { rows: [], rowCount: 0 } : { rows: [{}], rowCount: 1 },
+      sql.includes('tenant_admin_directory')
+        ? { rows: [], rowCount: 0 }
+        : sql.includes('SELECT slug FROM tenancy_schema.tenants')
+          ? { rows: [{ slug: 'acme' }], rowCount: 1 }
+          : { rows: [{}], rowCount: 1 },
     );
     return { service, mutate, clientQuery };
   }
@@ -125,7 +129,7 @@ describe('PlatformIdentityService với hạn mức active_users', () => {
   });
   const allowing = (): Pick<TenantLimitGate, 'assertWithin'> => ({ assertWithin: jest.fn(async () => undefined) });
 
-  const newUser = { fullName: 'An', email: 'an@example.com', password: 'secret123' };
+  const newUser = { fullName: 'An', email: 'an@acme.vn', password: 'secret123' };
 
   it('tạo người dùng: 402 thì không ghi gì, cho qua thì ghi như cũ', async () => {
     const blocked = setup({ gate: refusing() });
@@ -137,6 +141,27 @@ describe('PlatformIdentityService với hạn mức active_users', () => {
     await ok.service.createCoreUser(TENANT, newUser, USER);
     expect(gate.assertWithin).toHaveBeenCalledWith(TENANT, 'active_users', 1);
     expect(ok.mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it('email phải có nhãn sau @ trùng slug tenant (đuôi tuỳ ý); sai thì 400, không ghi gì', async () => {
+    const plain = setup();
+    for (const email of ['an@acme.com', 'an@acme.com.vn', 'an@ACME.io']) await plain.service.createCoreUser(TENANT, { ...newUser, email }, USER);
+    expect(plain.mutate).toHaveBeenCalledTimes(3);
+    for (const email of ['an@example.com', 'an@acme', 'an@sub.acme.com', 'an@inactive.invalid'])
+      await expect(plain.service.createCoreUser(TENANT, { ...newUser, email }, USER)).rejects.toMatchObject({ status: 400 });
+    expect(plain.mutate).toHaveBeenCalledTimes(3);
+  });
+
+  it('sửa email: chỉ kiểm khi email đổi, giữ được email cũ lạ của tài khoản đã khoá', async () => {
+    const { service, clientQuery } = setup();
+    clientQuery.mockImplementation((async (sql: string) => {
+      if (sql.includes('SELECT full_name')) return { rows: [{ fullName: 'An', email: 'An@inactive.invalid', status: 'disabled' }], rowCount: 1 };
+      if (sql.startsWith('UPDATE core_schema.users')) return { rows: [{ id: USER, status: 'disabled', isActive: false }], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    }) as never);
+    await expect(service.updateCoreUser(TENANT, USER, { fullName: 'An B', email: 'an@inactive.invalid' }, 'actor')).resolves.toBeDefined();
+    await expect(service.updateCoreUser(TENANT, USER, { email: 'an@acme.com.vn' }, 'actor')).resolves.toBeDefined();
+    await expect(service.updateCoreUser(TENANT, USER, { email: 'an@other.vn' }, 'actor')).rejects.toMatchObject({ status: 400 });
   });
 
   it('chưa gắn cổng (hành vi cũ): tạo người dùng không bị chặn', async () => {

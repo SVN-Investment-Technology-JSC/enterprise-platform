@@ -10,7 +10,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Input } from '@/components/ui/input';
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group';
 import { cn } from '@/lib/utils';
-import { organizationNamePatch, sanitizeEmailLocal, tenantAdminEmail, tenantSlugPatch } from './tenant-create-form';
+import { isValidTenantEmailSuffix, normalizeTenantEmailSuffix } from '@enterprise-platform/contracts-identity';
+import { organizationNamePatch, sanitizeEmailLocal, sanitizeEmailSuffix, tenantAdminEmail, tenantSlugPatch } from './tenant-create-form';
 
 const tenantCreateStepper = defineStepper([
   { id: 'organization', title: 'Doanh nghiệp' },
@@ -18,9 +19,9 @@ const tenantCreateStepper = defineStepper([
   { id: 'database', title: 'Database' },
 ] as const, { linear: true });
 
-type TenantDraft = { name: string; slug: string; adminDisplayName: string; adminEmailLocal: string; initialPassword: string; confirmation: string; databaseName: string; host: string; port: string; secretRef: string; ssl: boolean };
+type TenantDraft = { name: string; slug: string; adminDisplayName: string; adminEmailLocal: string; adminEmailSuffix: string; initialPassword: string; confirmation: string; databaseName: string; host: string; port: string; secretRef: string; ssl: boolean };
 type TenantCreateDialogProps = { open: boolean; onOpenChange: (open: boolean) => void; onCreated: (tenant: TenantSummary) => void };
-const defaultDraft: TenantDraft = { name: '', slug: '', adminDisplayName: '', adminEmailLocal: '', initialPassword: '', confirmation: '', databaseName: '', host: 'localhost', port: '55436', secretRef: '', ssl: false };
+const defaultDraft: TenantDraft = { name: '', slug: '', adminDisplayName: '', adminEmailLocal: '', adminEmailSuffix: 'com', initialPassword: '', confirmation: '', databaseName: '', host: 'localhost', port: '55436', secretRef: '', ssl: false };
 
 function csrfToken() {
   const encoded = document.cookie.split('; ').find((entry) => entry.startsWith('ep_csrf='))?.split('=').slice(1).join('=');
@@ -53,6 +54,7 @@ function TenantCreateDialogFlow({ onCreated, onOpenChange }: Omit<TenantCreateDi
     if (stepper.is('administrator')) {
       if (!formData.adminDisplayName.trim()) return 'Vui lòng nhập tên hiển thị của quản trị viên.';
       if (!/^[^\s@]+$/.test(formData.adminEmailLocal)) return 'Tên email quản trị viên không hợp lệ và không được chứa ký tự @.';
+      if (!isValidTenantEmailSuffix(normalizeTenantEmailSuffix(formData.adminEmailSuffix))) return 'Đuôi tên miền email không hợp lệ (ví dụ com, vn, com.vn).';
       if (formData.initialPassword.length < 6) return 'Mật khẩu phải có ít nhất 6 ký tự.';
       if (formData.initialPassword !== formData.confirmation) return 'Xác nhận mật khẩu chưa khớp.';
     }
@@ -78,7 +80,7 @@ function TenantCreateDialogFlow({ onCreated, onOpenChange }: Omit<TenantCreateDi
     if (validationError) { setError(validationError); return; }
     setBusy(true);
     setError(undefined);
-    const input: CreateTenantRequest = { name: formData.name, slug: formData.slug, admin: { displayName: formData.adminDisplayName, email: tenantAdminEmail(formData.adminEmailLocal, formData.slug), initialPassword: formData.initialPassword }, database: { databaseName: formData.databaseName, host: formData.host, port: Number(formData.port), secretRef: formData.secretRef, ssl: formData.ssl } };
+    const input: CreateTenantRequest = { name: formData.name, slug: formData.slug, admin: { displayName: formData.adminDisplayName, email: tenantAdminEmail(formData.adminEmailLocal, formData.slug, formData.adminEmailSuffix), initialPassword: formData.initialPassword }, database: { databaseName: formData.databaseName, host: formData.host, port: Number(formData.port), secretRef: formData.secretRef, ssl: formData.ssl } };
     try {
       const response = await authFetch('/api/platform/v1/tenants', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken() }, body: JSON.stringify(input) });
       if (!response.ok) throw new Error(apiMessage(await response.json().catch(() => ({}))));
@@ -119,7 +121,7 @@ function OrganizationFields({ formData, update, updateSlug }: { formData: Tenant
 }
 
 function AdministratorFields({ formData, update }: { formData: TenantDraft; update: (patch: Partial<TenantDraft>) => void }) {
-  return <FormSection icon={ShieldCheck} title="Quản trị viên Tenant"><Field label="Họ và tên"><Input autoFocus onChange={(event) => update({ adminDisplayName: event.currentTarget.value })} value={formData.adminDisplayName} /></Field><Field label="Email công việc"><InputGroup><InputGroupInput aria-label="Tên email công việc" autoComplete="username" onChange={(event) => update({ adminEmailLocal: sanitizeEmailLocal(event.currentTarget.value) })} placeholder="admin" value={formData.adminEmailLocal} /><InputGroupAddon align="inline-end"><InputGroupText>@{formData.slug}.com</InputGroupText></InputGroupAddon></InputGroup></Field><Field label="Mật khẩu tạm thời"><Input autoComplete="new-password" onChange={(event) => update({ initialPassword: event.currentTarget.value })} type="password" value={formData.initialPassword} /></Field><Field label="Xác nhận mật khẩu"><Input autoComplete="new-password" onChange={(event) => update({ confirmation: event.currentTarget.value })} type="password" value={formData.confirmation} /></Field></FormSection>;
+  return <FormSection icon={ShieldCheck} title="Quản trị viên Tenant"><Field label="Họ và tên"><Input autoFocus onChange={(event) => update({ adminDisplayName: event.currentTarget.value })} value={formData.adminDisplayName} /></Field><Field label="Email công việc"><InputGroup><InputGroupInput aria-label="Tên email công việc" autoComplete="username" onChange={(event) => update({ adminEmailLocal: sanitizeEmailLocal(event.currentTarget.value) })} placeholder="admin" value={formData.adminEmailLocal} /><InputGroupAddon align="inline-end"><InputGroupText>@{formData.slug}.</InputGroupText><input aria-label="Đuôi tên miền email" className="h-7 w-16 rounded border border-slate-200 bg-white px-1.5 text-sm text-slate-700 outline-none focus:border-slate-400" onChange={(event) => update({ adminEmailSuffix: sanitizeEmailSuffix(event.currentTarget.value) })} title="Đuôi tên miền email của công ty, ví dụ com, vn, com.vn" value={formData.adminEmailSuffix} /></InputGroupAddon></InputGroup><p className="mt-1 text-xs text-slate-500">Nhãn sau @ luôn là mã tenant; đuôi (.com, .vn, .com.vn…) theo tên miền của công ty. Người dùng tạo sau trong tenant được gợi ý theo đuôi dùng nhiều nhất.</p></Field><Field label="Mật khẩu tạm thời"><Input autoComplete="new-password" onChange={(event) => update({ initialPassword: event.currentTarget.value })} type="password" value={formData.initialPassword} /></Field><Field label="Xác nhận mật khẩu"><Input autoComplete="new-password" onChange={(event) => update({ confirmation: event.currentTarget.value })} type="password" value={formData.confirmation} /></Field></FormSection>;
 }
 
 function DatabaseFields({ formData, update }: { formData: TenantDraft; update: (patch: Partial<TenantDraft>) => void }) {
