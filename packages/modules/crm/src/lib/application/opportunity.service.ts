@@ -231,7 +231,13 @@ export class OpportunityService {
     return this.withLatestPlan(actor, await this.require(actor.tenantId, scope, id));
   }
 
-  private async withLatestPlan(actor: CrmActor, detail: OpportunityDetail): Promise<OpportunityDetail> {
+  /** Giá vốn dự kiến của dự toán là giá vốn: người không có `crm.quote.cost.read` nhận `null`, không rời server. */
+  private hideEstimateCost<T extends OpportunityDetail>(actor: CrmActor, detail: T): T {
+    return canViewQuoteCost(actor) || detail.estimateCostValue === null ? detail : { ...detail, estimateCostValue: null };
+  }
+
+  private async withLatestPlan(actor: CrmActor, source: OpportunityDetail): Promise<OpportunityDetail> {
+    const detail = this.hideEstimateCost(actor, source);
     const plan = await this.opportunities.latestBusinessPlan(actor.tenantId, detail.id);
     if (!plan) return { ...detail, latestBusinessPlan: null };
     // Không có quyền xem giá vốn thì chỉ nhận doanh thu; giá vốn, lợi nhuận không rời server.
@@ -258,7 +264,7 @@ export class OpportunityService {
       await this.scopes.assertNotBranchOnly(actor, 'crm.customer', (read) => this.customers.getCustomer(actor.tenantId, read, customerId));
       throw new CrmNotFoundError('Không tìm thấy khách hàng.');
     }
-    const record = opportunityRecord(request, actor.userId);
+    const record = opportunityRecord(canViewQuoteCost(actor) ? request : { ...request, estimateCostValue: undefined }, actor.userId);
     assertOwnerInScope(scope, record.ownerUserId);
     const pipeline = await this.selectPipeline(actor.tenantId, optionalId(request.pipelineId, 'luồng'), true);
     const start = firstStage(pipeline);
@@ -277,7 +283,7 @@ export class OpportunityService {
       plan,
       stageNames: Object.fromEntries(pipeline.stages.map((stage) => [stage.id, { code: stage.code, name: stage.name }])),
     });
-    return this.require(actor.tenantId, { kind: 'all' }, id);
+    return this.hideEstimateCost(actor, await this.require(actor.tenantId, { kind: 'all' }, id));
   }
 
   async update(actor: CrmActor, id: string, request: UpdateOpportunityRequest): Promise<OpportunityDetail> {
@@ -298,8 +304,9 @@ export class OpportunityService {
         budget: request.budget === undefined ? current.budget : request.budget,
         estimateTotalValue:
           request.estimateTotalValue === undefined ? current.estimateTotalValue : request.estimateTotalValue,
+        // Người không xem được giá vốn không sửa được nó (giao diện không gửi, gửi cũng bỏ qua): giữ giá trị đang lưu.
         estimateCostValue:
-          request.estimateCostValue === undefined ? current.estimateCostValue : request.estimateCostValue,
+          request.estimateCostValue === undefined || !canViewQuoteCost(actor) ? current.estimateCostValue : request.estimateCostValue,
         competitorName: request.competitorName === undefined ? current.competitorName : request.competitorName,
         competitorPrice: request.competitorPrice === undefined ? current.competitorPrice : request.competitorPrice,
         ownerUserId: request.ownerUserId ?? current.ownerUserId,
@@ -314,7 +321,7 @@ export class OpportunityService {
       requiredVersion(request.version),
       actor.userId,
     );
-    return this.require(actor.tenantId, { kind: 'all' }, id);
+    return this.hideEstimateCost(actor, await this.require(actor.tenantId, { kind: 'all' }, id));
   }
 
   async changeStage(
@@ -367,7 +374,7 @@ export class OpportunityService {
       },
       actor.userId,
     );
-    const detail = await this.require(actor.tenantId, { kind: 'all' }, id);
+    const detail = this.hideEstimateCost(actor, await this.require(actor.tenantId, { kind: 'all' }, id));
     const careSuggestion = evaluateCareSuggestion(pipeline, to.semantic);
     return careSuggestion ? { ...detail, careSuggestion } : detail;
   }

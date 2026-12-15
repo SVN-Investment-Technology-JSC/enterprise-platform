@@ -555,12 +555,13 @@ export const TENANT_PERMISSION_ACTIONS = [
   ...HRM_PERMISSION_ACTIONS,
   { key: 'inventory.document.reverse', group: 'Kho & Tài sản', label: 'Đảo chứng từ kho đã ghi sổ (dùng kèm quyền duyệt chứng từ kho)' },
   { key: 'inventory.material.delete', group: 'Kho & Tài sản', label: 'Xoá vĩnh viễn mã vật tư chưa có liên kết (dùng kèm quyền quản lý kho)' },
-  { key: 'inventory.cost.read', group: 'Kho & Tài sản', label: 'Xem giá vốn, đơn giá nhập, giá trị tồn và chênh lệch kiểm kê (không có quyền này thì các cột giá bị ẩn)' },
+  { key: 'inventory.cost.read', group: 'Kho & Tài sản', label: 'Xem giá vốn, giá nhập, giá trị tồn và chênh lệch kiểm kê' },
+  { key: 'inventory.cost.write', group: 'Kho & Tài sản', label: 'Sửa giá nhập và giá vốn của vật tư (đã gồm xem giá vốn)' },
   { key: 'inventory.read', group: 'Kho & Tài sản', label: 'Vào Kho & Tài sản, xem tồn kho, chứng từ, thiết bị (không gồm giá vốn)' },
   {
     key: 'inventory.manage',
     group: 'Kho & Tài sản',
-    label: 'Quản lý kho, tài sản, danh mục và cấu hình; đã gồm nhập xuất, kiểm kê, duyệt chứng từ, chất lượng và xem giá vốn (không gồm xoá vĩnh viễn và đảo chứng từ)',
+    label: 'Quản lý kho, tài sản, danh mục và cấu hình; đã gồm nhập xuất, kiểm kê, duyệt chứng từ, chất lượng, xem và sửa giá vốn (không gồm xoá vĩnh viễn và đảo chứng từ)',
   },
   {
     key: 'inventory.transaction.write',
@@ -871,9 +872,9 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Kinh doanh',
     label: 'Tạo và sửa khách hàng, lead, cơ hội, hoạt động, hồ sơ thầu, liên hệ (trong phạm vi xem của mình)',
   },
-  { key: 'crm.quote.write', group: 'Kinh doanh', label: 'Lập báo giá' },
+  { key: 'crm.quote.write', group: 'Kinh doanh', label: 'Lập báo giá (không gồm xem giá vốn, lợi nhuận)' },
   { key: 'crm.quote.approve', group: 'Kinh doanh', label: 'Duyệt báo giá' },
-  { key: 'crm.quote.cost.read', group: 'Kinh doanh', label: 'Xem giá vốn, lợi nhuận, biên: ở báo giá, phương án kinh doanh, chi tiết đơn, danh mục hàng, báo cáo doanh thu và Tổng quan (không có quyền này thì các số này bị ẩn)' },
+  { key: 'crm.quote.cost.read', group: 'Kinh doanh', label: 'Xem giá vốn, lợi nhuận, biên' },
   { key: 'crm.order.write', group: 'Kinh doanh', label: 'Lập và xác nhận đơn bán' },
   { key: 'crm.contract.write', group: 'Kinh doanh', label: 'Quản lý hợp đồng' },
   { key: 'crm.receivable.read', group: 'Kinh doanh', label: 'Xem công nợ phải thu: sổ công nợ, phiếu thu, báo cáo công nợ, thẻ công nợ ở Tổng quan và lịch sử tiền trong dòng thời gian khách' },
@@ -1014,6 +1015,8 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'inventory.document.reverse': ['inventory.read'],
   'inventory.material.delete': ['inventory.read'],
   'inventory.cost.read': ['inventory.read'],
+  // Sửa giá nhập, giá vốn gồm xem được chúng (người sửa phải thấy số mình sửa).
+  'inventory.cost.write': ['inventory.read', 'inventory.cost.read'],
   // Quyền ghi và duyệt của Kho đều cần vào được Kho (Kho không có cổng `module.access`, guard hỏi `inventory.read`).
   'inventory.transaction.write': ['inventory.read'],
   'inventory.stocktake.create': ['inventory.read'],
@@ -1023,6 +1026,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'inventory.manage': [
     'inventory.read',
     'inventory.cost.read',
+    'inventory.cost.write',
     'inventory.transaction.write',
     'inventory.stocktake.create',
     'inventory.stocktake.approve',
@@ -1133,12 +1137,14 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   // Bán hàng: mọi quyền nghiệp vụ đều cần xem được phân hệ. `crm.manage` là quản trị cấu hình,
   // cố ý không kéo theo quyền lập báo giá, đơn, hợp đồng hay thu tiền.
   // Tài liệu: quản trị bán hàng tải lên và mở khoá được; quyền xoá cấp đích danh (như Workspace, Hệ dùng chung).
-  // Giá vốn, lợi nhuận: người lập, duyệt báo giá và quản trị bán hàng đều thấy; người chỉ xem thì cấp riêng.
+  // Giá vốn, lợi nhuận, biên là thông tin nội bộ: chỉ quản trị bán hàng và người duyệt báo giá (cần thấy biên để duyệt) có sẵn;
+  // người lập báo giá KHÔNG có (cấp riêng `crm.quote.cost.read`), nhưng vẫn lập, sửa, gửi duyệt và in báo giá bình thường.
   'crm.manage': ['crm.read', 'crm.read.all', 'crm.receivable.read', 'crm.document.internal.read', 'crm.document.write', 'crm.quote.cost.read'],
   'crm.read.all': ['crm.read'],
   'crm.opportunity.write': ['crm.read'],
   'crm.quote.delete': ['crm.read'],
-  'crm.quote.write': ['crm.read', 'crm.quote.cost.read'],
+  'crm.quote.write': ['crm.read'],
+  // Người duyệt thấy giá vốn, biên để quyết định: giữ bao hàm để người đang giữ quyền duyệt không mất. Quyền duyệt chỉ cấp cho người được tin cậy.
   'crm.quote.approve': ['crm.read', 'crm.quote.cost.read'],
   'crm.quote.cost.read': ['crm.read'],
   'crm.order.cancel.returned': ['crm.read'],

@@ -67,6 +67,15 @@ describe('Quyền xem số tiền và tạo hồ sơ hộ', () => {
     });
     expect(await actorFor([], ['tenant-admin'])).toMatchObject({ canReadSensitive: true, canCreateOnBehalf: true });
   });
+
+  it('xem giá vốn, lợi nhuận trên hồ sơ Bán hàng là quyền riêng crm.quote.cost.read: lập báo giá, read_sensitive, override không kéo theo', async () => {
+    expect(await actorFor(['crm.quote.write'])).toMatchObject({ canReadCost: false });
+    expect(await actorFor(['procedure.instance.read_sensitive', 'procedure.instance.override'])).toMatchObject({ canReadCost: false });
+    expect(await actorFor(['crm.quote.cost.read'])).toMatchObject({ canReadCost: true });
+    expect(await actorFor(['crm.quote.approve'])).toMatchObject({ canReadCost: true });
+    expect(await actorFor(['crm.manage'])).toMatchObject({ canReadCost: true });
+    expect(await actorFor([], ['tenant-admin'])).toMatchObject({ canReadCost: true });
+  });
 });
 
 describe('Route nội bộ của Quy trình', () => {

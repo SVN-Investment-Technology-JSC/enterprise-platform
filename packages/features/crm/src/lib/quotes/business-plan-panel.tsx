@@ -65,7 +65,8 @@ export function BusinessPlanPanel({ detail, onChanged }: { detail: QuoteDetail; 
     setError(undefined);
   }, [detail.businessPlan, versionNo]);
 
-  const write = capabilities.isTenantAdmin || capabilities.canWriteQuote;
+  // Lập, sửa PAKD cần xem được giá vốn: không xem được thì danh sách chi phí rỗng, lưu lại sẽ xoá mất dữ liệu (server cũng chặn).
+  const write = (capabilities.isTenantAdmin || capabilities.canWriteQuote) && (plan ? plan.costVisible : capabilities.canViewQuoteCost);
   const isCurrent = versionNo === detail.currentVersion;
   const copyFrom = copySourceVersion(
     detail.versions.map((entry) => entry.versionNo),

@@ -304,3 +304,46 @@ describe('Báo cáo (ứng dụng lõi) trong ma trận phân quyền', () => {
     for (const preset of presets) expect(expandTenantActions(preset.actionKeys)).toContain('report.access');
   });
 });
+
+describe('quyền xem giá vốn, lợi nhuận tách khỏi quyền lập báo giá', () => {
+  const costOf = (keys: string[]) => tenantActionHeld(keys, 'crm.quote.cost.read');
+
+  it('lập báo giá (và các quyền nghiệp vụ khác) không kéo theo xem giá vốn, lợi nhuận, biên', () => {
+    for (const key of ['crm.quote.write', 'crm.opportunity.write', 'crm.order.write', 'crm.contract.write', 'crm.read.all', 'crm.report.read', 'crm.receivable.read']) {
+      expect(costOf([key])).toBe(false);
+      expect(expandTenantActions([key])).not.toContain('crm.quote.cost.read');
+    }
+    expect(costOf(['crm.quote.write', 'crm.opportunity.write', 'crm.order.write'])).toBe(false);
+  });
+
+  it('quản trị bán hàng và người duyệt báo giá (cần thấy biên để duyệt) có sẵn; cấp riêng cũng được', () => {
+    expect(costOf(['crm.manage'])).toBe(true);
+    expect(costOf(['crm.quote.approve'])).toBe(true);
+    expect(costOf(['crm.quote.cost.read'])).toBe(true);
+    expect(expandTenantActions(['crm.quote.write', 'crm.quote.cost.read'])).toEqual(expect.arrayContaining(['crm.read', 'crm.quote.cost.read']));
+  });
+
+  it('gói chọn nhanh: nhân viên kinh doanh không có giá vốn; quản lý, giám đốc, quản trị CRM có', () => {
+    const preset = (id: string) => {
+      const found = TENANT_MODULE_PRESETS.find((entry) => entry.id === id);
+      if (!found) throw new Error(`thiếu gói ${id}`);
+      return [...found.actionKeys];
+    };
+    expect(costOf(preset('crm-sales'))).toBe(false);
+    expect(costOf(preset('crm-view'))).toBe(false);
+    for (const id of ['crm-manager', 'crm-director', 'crm-manage']) expect(costOf(preset(id))).toBe(true);
+    // Kho: thủ kho xem được giá vốn nhưng không sửa; quản trị kho có cả hai.
+    expect(tenantActionHeld(preset('inventory-keeper'), 'inventory.cost.read')).toBe(true);
+    expect(tenantActionHeld(preset('inventory-keeper'), 'inventory.cost.write')).toBe(false);
+    expect(tenantActionHeld(preset('inventory-manage'), 'inventory.cost.write')).toBe(true);
+  });
+
+  it('nhãn quyền ngắn, đúng nhóm, không còn mô tả dài', () => {
+    const byKey = new Map(TENANT_PERMISSION_ACTIONS.map((a) => [a.key, a]));
+    expect(byKey.get('crm.quote.cost.read')).toMatchObject({ group: 'Kinh doanh', label: 'Xem giá vốn, lợi nhuận, biên' });
+    // Nhãn lập báo giá chỉ nhắc giá vốn để nói rõ là KHÔNG gồm.
+    expect(byKey.get('crm.quote.write')?.label).toContain('không gồm xem giá vốn');
+    expect(byKey.get('inventory.cost.write')).toMatchObject({ group: 'Kho & Tài sản', label: expect.stringMatching(/^Sửa giá nhập và giá vốn/) });
+    expect(tenantActionTier('inventory.cost.write')).toBe('basic');
+  });
+});

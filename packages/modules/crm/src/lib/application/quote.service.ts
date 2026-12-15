@@ -253,9 +253,10 @@ export class QuoteService {
   private async present(actor: CrmActor, detail: QuoteDetail): Promise<QuoteDetail> {
     const version = await this.withStock(actor.tenantId, detail.version);
     const costVisible = canViewQuoteCost(actor);
+    // Lý do cần duyệt hiện với mọi người lập báo giá; lý do về giá vốn, biên bị che chữ như `hideCost` (số thật không rời server).
     const approvalCheck =
-      costVisible && version.status === 'DRAFT' && version.versionNo === detail.currentVersion && version.lines.length
-        ? (await this.evaluate(actor, detail.id, version, false)).reasons
+      version.status === 'DRAFT' && version.versionNo === detail.currentVersion && version.lines.length
+        ? maskCostReasons((await this.evaluate(actor, detail.id, version, false)).reasons, costVisible)
         : null;
     const businessPlan = this.plans ? await this.plans.detail(actor, detail.id, version) : null;
     // Chỉ phiên bản hiện tại đang chờ (báo giá Chờ duyệt hoặc PAKD trình riêng đang chờ) mới cần hỏi.
@@ -949,11 +950,11 @@ export class QuoteService {
           versionNo: quote.version.versionNo,
           customerName: quote.head.customerName,
           totalAmount: totals.totalAmount,
-          reasons: reasons.map((reason) => reason.message),
+          reasons: reasons.map(noticeReasonText),
           requesterUserId: actor.userId,
           actorUserId: actor.userId,
           recipientUserIds: recipients,
-          summary: `Báo giá ${quote.head.code} (${quote.head.customerName}) cần duyệt: ${reasons[0]?.message ?? `theo ${flow ? `luồng “${flow.name}”` : 'cấu hình duyệt'}`}`.slice(0, 500),
+          summary: `Báo giá ${quote.head.code} (${quote.head.customerName}) cần duyệt: ${reasons[0] ? noticeReasonText(reasons[0]) : `theo ${flow ? `luồng “${flow.name}”` : 'cấu hình duyệt'}`}`.slice(0, 500),
           deepLink: quoteDeepLink(id),
         },
         businessPlan: attachment,
@@ -1432,15 +1433,30 @@ export class QuoteService {
 }
 
 const COST_REASON_CODES: readonly string[] = ['MARGIN_BELOW_MIN', 'COST_UNKNOWN', 'PLAN_DEVIATION'];
+const COST_REASON_HIDDEN = 'Chi tiết liên quan giá vốn, lợi nhuận không hiển thị với quyền của bạn.';
+
+/** Giữ mã lý do (để biết cần duyệt) nhưng bỏ chữ có số giá vốn, biên khi người xem không có quyền. */
+function maskCostReasons(reasons: readonly QuoteApprovalReason[], costVisible: boolean): QuoteApprovalReason[] {
+  if (costVisible) return [...reasons];
+  return reasons.map((reason) => (COST_REASON_CODES.includes(reason.code) ? { code: reason.code, message: COST_REASON_HIDDEN } : reason));
+}
+
+/** Chữ lý do cho thông báo, nhật ký gửi cho người khác: lý do về giá vốn, biên bỏ số, chỉ nêu có vấn đề (người nhận mở báo giá để xem số theo quyền của mình). */
+const COST_REASON_NOTICE: Readonly<Record<string, string>> = {
+  MARGIN_BELOW_MIN: 'Biên lợi nhuận dưới mức tối thiểu (xem chi tiết trên báo giá).',
+  COST_UNKNOWN: 'Có dòng hàng chưa có giá vốn ước tính (xem chi tiết trên báo giá).',
+  PLAN_DEVIATION: 'Phương án kinh doanh lệch so với bản đã duyệt (xem chi tiết trên báo giá).',
+};
+export function noticeReasonText(reason: QuoteApprovalReason): string {
+  return COST_REASON_NOTICE[reason.code] ?? reason.message;
+}
 
 /** Ẩn giá vốn, lợi nhuận, biên của phiên bản cho người không có quyền xem (TC-BP-09); đặt cờ `costHidden`. */
 function hideCost(version: QuoteVersion): QuoteVersion {
   return {
     ...version,
     costHidden: true,
-    approvalReasons: version.approvalReasons.map((reason) =>
-      COST_REASON_CODES.includes(reason.code) ? { code: reason.code, message: 'Chi tiết liên quan giá vốn, lợi nhuận không hiển thị với quyền của bạn.' } : reason,
-    ),
+    approvalReasons: maskCostReasons(version.approvalReasons, false),
     totals: { ...version.totals, estCost: 0, profit: 0, marginPercent: null },
     lines: version.lines.map((line) => ({ ...line, estUnitCost: null, estCost: 0, margin: null })),
   };

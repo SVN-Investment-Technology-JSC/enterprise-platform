@@ -241,9 +241,14 @@ describe('OpportunityService, luồng mặc định 7 giai đoạn', () => {
 });
 
 describe('OpportunityService, dự toán (P2D-09)', () => {
-  it('lưu hai số dự toán; không gửi thì giữ giá trị cũ, gửi null thì xoá', async () => {
+  // Giá vốn dự kiến cần quyền xem giá vốn (`crm.quote.cost.read`): người sửa dự toán trong các test này có quyền đó.
+  const costWriter: CrmActor = { ...writer, canViewQuoteCost: true };
+
+  it('người không có quyền xem giá vốn: không thấy giá vốn dự kiến, sửa dự toán không đụng tới nó, tạo mới bỏ qua nó', async () => {
     const { opportunities, service } = setup(opportunity(SEVEN, 'NEW', { estimateTotalValue: 500, estimateCostValue: 300 }));
-    await service.update(writer, OPP_ID, { name: 'Dự án A', version: 2, estimateTotalValue: 900 });
+    expect((await service.get(writer, OPP_ID)).estimateCostValue).toBeNull();
+    expect((await service.get(costWriter, OPP_ID)).estimateCostValue).toBe(300);
+    const saved = await service.update(writer, OPP_ID, { name: 'Dự án A', version: 2, estimateTotalValue: 900, estimateCostValue: 1 });
     expect(opportunities.updateOpportunity).toHaveBeenLastCalledWith(
       't1',
       OPP_ID,
@@ -251,7 +256,22 @@ describe('OpportunityService, dự toán (P2D-09)', () => {
       2,
       NV1,
     );
-    await service.update(writer, OPP_ID, { name: 'Dự án A', version: 2, estimateCostValue: null });
+    expect(saved.estimateCostValue).toBeNull();
+    await service.create(writer, { customerId: CUSTOMER_ID, name: 'Cơ hội', estimateCostValue: 77 });
+    expect(opportunities.createOpportunity).toHaveBeenLastCalledWith('t1', CUSTOMER_ID, expect.objectContaining({ estimateCostValue: null }), NV1, expect.anything());
+  });
+
+  it('lưu hai số dự toán; không gửi thì giữ giá trị cũ, gửi null thì xoá', async () => {
+    const { opportunities, service } = setup(opportunity(SEVEN, 'NEW', { estimateTotalValue: 500, estimateCostValue: 300 }));
+    await service.update(costWriter, OPP_ID, { name: 'Dự án A', version: 2, estimateTotalValue: 900 });
+    expect(opportunities.updateOpportunity).toHaveBeenLastCalledWith(
+      't1',
+      OPP_ID,
+      expect.objectContaining({ estimateTotalValue: 900, estimateCostValue: 300 }),
+      2,
+      NV1,
+    );
+    await service.update(costWriter, OPP_ID, { name: 'Dự án A', version: 2, estimateCostValue: null });
     expect(opportunities.updateOpportunity).toHaveBeenLastCalledWith(
       't1',
       OPP_ID,
@@ -266,8 +286,8 @@ describe('OpportunityService, dự toán (P2D-09)', () => {
     ['estimateCostValue', 'Giá vốn dự kiến của dự toán phải là số không âm.'],
   ])('%s âm hoặc không phải số: 400, không ghi', async (field, message) => {
     const { opportunities, service } = setup(opportunity(SEVEN, 'NEW'));
-    await expect(service.update(writer, OPP_ID, { name: 'Dự án A', version: 2, [field]: -1 })).rejects.toMatchObject({ statusCode: 400, message });
-    await expect(service.update(writer, OPP_ID, { name: 'Dự án A', version: 2, [field]: 'abc' as unknown as number })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(service.update(costWriter, OPP_ID, { name: 'Dự án A', version: 2, [field]: -1 })).rejects.toMatchObject({ statusCode: 400, message });
+    await expect(service.update(costWriter, OPP_ID, { name: 'Dự án A', version: 2, [field]: 'abc' as unknown as number })).rejects.toMatchObject({ statusCode: 400 });
     expect(opportunities.updateOpportunity).not.toHaveBeenCalled();
   });
 });

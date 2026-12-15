@@ -45,10 +45,11 @@ export function assertOwnerInScope(scope: CrmDataScope, ownerUserId: string): vo
 }
 
 /**
- * Xem giá vốn, lợi nhuận của báo giá và phương án kinh doanh (`crm.quote.cost.read`). Người lập, duyệt báo giá
- * và quản trị bán hàng được quyền này qua quyền bao hàm; cờ của họ được liệt kê lại ở đây để actor dựng tay
- * (test, tác vụ nền) cũng cho kết quả giống guard. Người chỉ có quyền xem cơ hội, báo giá thì không.
+ * Xem giá vốn, lợi nhuận, biên của báo giá, phương án kinh doanh, đơn bán và dự toán cơ hội (`crm.quote.cost.read`).
+ * Có sẵn qua quyền bao hàm cho quản trị bán hàng (`crm.manage`) và người duyệt báo giá (`crm.quote.approve`, cần thấy biên để
+ * duyệt); cờ của họ được liệt kê lại ở đây để actor dựng tay (test, tác vụ nền) cũng cho kết quả giống guard.
+ * Người chỉ lập báo giá (`crm.quote.write`) KHÔNG có quyền này: họ lập, sửa, gửi duyệt, in bình thường nhưng giá vốn, biên bị ẩn.
  */
 export function canViewQuoteCost(actor: CrmActor): boolean {
-  return actor.canViewQuoteCost || actor.canWriteQuote || actor.canApproveQuote || actor.canManage || actor.isTenantAdmin;
+  return actor.canViewQuoteCost || actor.canApproveQuote || actor.canManage || actor.isTenantAdmin;
 }

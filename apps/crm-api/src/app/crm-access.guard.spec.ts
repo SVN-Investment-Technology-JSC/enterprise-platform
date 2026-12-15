@@ -178,12 +178,15 @@ describe('CrmAccessGuard', () => {
     expect(reader.request.crmActor).toMatchObject({ canWriteDocument: false, canDeleteDocument: false });
   });
 
-  it('quyền xem giá vốn, lợi nhuận: người lập, duyệt báo giá, quản trị có; người chỉ xem cơ hội thì không (TC-BP-09)', async () => {
+  it('quyền xem giá vốn, lợi nhuận: người duyệt báo giá, quản trị, người được cấp riêng có; người lập báo giá hay chỉ xem thì không (TC-BP-09)', async () => {
     const cases: Array<[string[], boolean]> = [
       [['crm.read'], false],
       [['crm.opportunity.write'], false],
       [['crm.read.all', 'crm.report.read'], false],
-      [['crm.quote.write'], true],
+      // Lập báo giá không còn kéo theo xem giá vốn: người lập vẫn lập, sửa, gửi duyệt, in nhưng giá vốn, biên bị ẩn.
+      [['crm.quote.write'], false],
+      [['crm.quote.write', 'crm.opportunity.write', 'crm.order.write'], false],
+      [['crm.quote.write', 'crm.quote.cost.read'], true],
       [['crm.quote.approve'], true],
       [['crm.manage'], true],
       [['crm.quote.cost.read'], true],

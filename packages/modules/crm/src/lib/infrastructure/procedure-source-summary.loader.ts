@@ -14,6 +14,9 @@ import { toNumber } from './sql-helpers.js';
 
 const num = (value: string | number | null | undefined): number => Number(value ?? 0);
 
+/** Lý do cần duyệt có số giá vốn, lợi nhuận, biên: dòng tương ứng trên hồ sơ Quy trình chỉ hiện với người có quyền xem giá vốn. */
+const COST_REASON_CODES: readonly string[] = ['MARGIN_BELOW_MIN', 'COST_UNKNOWN', 'PLAN_DEVIATION'];
+
 interface PlanFigureRow {
   revenue: string | null;
   goods_cost: string | null;
@@ -75,7 +78,7 @@ export async function loadSourceSummary(
           discount_percent: string;
           est_cost: string;
           version_margin: string | null;
-          approval_reasons: { message?: unknown }[] | null;
+          approval_reasons: { code?: unknown; message?: unknown }[] | null;
           plan_id: string | null;
         } & PlanFigureRow
       >(
@@ -108,8 +111,8 @@ export async function loadSourceSummary(
       estCost: num(row.est_cost),
       marginPercent: toNumber(row.version_margin),
       reasons: (Array.isArray(row.approval_reasons) ? row.approval_reasons : [])
-        .map((reason) => (typeof reason?.message === 'string' ? reason.message : ''))
-        .filter(Boolean),
+        .map((reason) => ({ message: typeof reason?.message === 'string' ? reason.message : '', cost: COST_REASON_CODES.includes(String(reason?.code ?? '')) }))
+        .filter((reason) => reason.message),
       plan: row.plan_id ? planFigures(row) : null,
     });
   }
@@ -171,7 +174,7 @@ export async function loadSourceSummary(
           current: { profit: figures.profit, discountPercent: num(row.discount_percent) },
           baseline: baseline.figures,
           settings,
-        }).reasons.map((reason) => reason.message)
+        }).reasons.map((reason) => ({ message: reason.message, cost: true }))
       : [];
     return businessPlanSourceSummary({
       quoteId: row.quote_id,

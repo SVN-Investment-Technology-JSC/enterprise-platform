@@ -327,6 +327,7 @@ export function OpportunityDetailView({
                 <>
                   <EstimatePanel
                     opportunity={detail}
+                    costVisible={roleCapabilities.canViewQuoteCost}
                     canEdit={canWrite && open}
                     onSaved={(saved) => {
                       adopt(saved);

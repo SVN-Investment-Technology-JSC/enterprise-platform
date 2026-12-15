@@ -407,6 +407,7 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
     id: 'crm-sales',
     label: 'Nhân viên kinh doanh',
     moduleName: 'Kinh doanh',
+    // Lập báo giá không gồm xem giá vốn, lợi nhuận, biên: người nào cần thì cấp thêm `crm.quote.cost.read` ở màn Phân quyền.
     actionKeys: [
       'crm.read',
       'crm.opportunity.write',
@@ -428,6 +429,7 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
       'crm.report.read',
       // Báo cáo công nợ và lợi nhuận cần quyền riêng; gói quản lý vẫn xem đủ như trước.
       'crm.receivable.read',
+      'crm.quote.cost.read',
     ],
   },
   {

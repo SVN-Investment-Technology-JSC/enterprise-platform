@@ -33,6 +33,11 @@ export interface ProcedureActor {
   canDeleteInstances?: boolean;
   canReadSensitive?: boolean;
   /**
+   * Xem giá vốn, lợi nhuận, biên (`crm.quote.cost.read`) trên hồ sơ do Bán hàng mở (thuộc tính điều kiện duyệt, dòng thông tin
+   * nguồn). Vắng thì không che (lời gọi nội bộ, test); guard luôn đặt giá trị thật.
+   */
+  canReadCost?: boolean;
+  /**
    * Can act on any step regardless of RACI assignment. Deliberately separate
    * from the ability to act at all: if every actor were an override, the RACI
    * assignments would never constrain anyone.

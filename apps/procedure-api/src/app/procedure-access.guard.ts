@@ -78,6 +78,7 @@ export class ProcedureAccessGuard implements CanActivate {
       canReverseInstances: can('procedure.instance.reverse'),
       canDeleteInstances: can('procedure.instance.delete'),
       canReadSensitive: can('procedure.instance.read_sensitive'),
+      canReadCost: can('crm.quote.cost.read'),
       isOverride,
       organizationUnitIds: subjects.organizationUnitIds,
       positionIds: subjects.positionIds,

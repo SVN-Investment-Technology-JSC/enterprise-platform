@@ -47,8 +47,8 @@ export interface CrmCapabilities {
   /** `crm.document.delete`: xoá tài liệu (cấp đích danh, không đi theo `crm.manage`). */
   readonly canDeleteDocument: boolean;
   /**
-   * `crm.quote.cost.read`: xem giá vốn, lợi nhuận của báo giá và phương án kinh doanh. Người lập, duyệt báo giá và
-   * quản trị bán hàng có sẵn (quyền bao hàm); người chỉ xem cơ hội, báo giá thì không.
+   * `crm.quote.cost.read`: xem giá vốn, lợi nhuận, biên của báo giá, phương án kinh doanh, đơn bán, dự toán cơ hội. Người duyệt báo giá
+   * và quản trị bán hàng có sẵn (quyền bao hàm); người chỉ lập báo giá hay chỉ xem thì không, phải được cấp riêng.
    */
   readonly canViewQuoteCost: boolean;
   /** `crm.manage`: bảng giá, chính sách, nhóm khách, hạn mức, cấu hình. */

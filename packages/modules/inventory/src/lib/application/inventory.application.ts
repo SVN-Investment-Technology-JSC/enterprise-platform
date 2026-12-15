@@ -150,6 +150,11 @@ export interface InventoryActor {
    */
   readonly canApproveDocuments?: boolean;
   readonly canReadCost?: boolean;
+  /**
+   * Sửa giá nhập, giá vốn của vật tư và thiết bị (`inventory.cost.write`, đã nằm trong `inventory.manage`). Bỏ trống = suy
+   * theo `canManage`, giữ nguyên hành vi cũ cho mọi nơi gọi chưa cập nhật.
+   */
+  readonly canWriteCost?: boolean;
   readonly canReverseDocuments?: boolean;
   /**
    * Đổi trạng thái chất lượng của lô, serial (`inventory.quality.write`). Bỏ
@@ -852,6 +857,10 @@ export class InventoryApplication {
     patch: UpdateAssetRequest,
   ): Promise<Asset> {
     this.requireValidYear(patch.manufactureYear);
+    if (patch.purchasePrice !== undefined) {
+      const existing = await this.store.asset.findAnyByCode(actor.tenantId, code);
+      this.requireCostWrite(actor, patch.purchasePrice, existing?.purchasePrice);
+    }
     for (const task of patch.taskTemplate ?? []) {
       if (!task.key?.trim() || !task.name?.trim()) {
         throw new InventoryError('VALIDATION', 'Mỗi đầu việc phải có mã và tên.');
@@ -1767,6 +1776,7 @@ export class InventoryApplication {
     requireTradeFields(input);
     requireMaterialTextLengths(input);
     this.requireManager(actor);
+    this.requireCostWrite(actor, input.purchasePrice);
     const code = input.code?.trim().toUpperCase();
     if (!code) throw new InventoryError('VALIDATION', 'Mã vật tư không được để trống.');
     if (!input.name?.trim()) throw new InventoryError('VALIDATION', 'Tên vật tư không được để trống.');
@@ -1826,6 +1836,7 @@ export class InventoryApplication {
     this.requireManager(actor);
     const current = await this.store.material.findAnyByCode(actor.tenantId, code);
     if (!current) throw new MaterialNotFoundError(code);
+    this.requireCostWrite(actor, patch.purchasePrice, current.purchasePrice);
     // Mã đã ngừng dùng chỉ được "dùng lại"; muốn sửa thông tin phải dùng lại trước.
     if (current.isActive === false && patch.isActive !== true) {
       throw new InventoryError('VALIDATION', `Mã ${code} đã ngừng dùng; hãy dùng lại trước khi sửa.`);
@@ -1930,6 +1941,7 @@ export class InventoryApplication {
   async createAsset(actor: InventoryActor, input: CreateAssetRequest): Promise<Asset> {
     this.requireValidYear(input.manufactureYear);
     this.requireManager(actor);
+    this.requireCostWrite(actor, input.purchasePrice);
     const code = input.code?.trim().toUpperCase();
     if (!code) throw new InventoryError('VALIDATION', 'Mã thiết bị không được để trống.');
     if (!input.name?.trim()) throw new InventoryError('VALIDATION', 'Tên thiết bị không được để trống.');
@@ -2257,6 +2269,17 @@ export class InventoryApplication {
     if (!actor.canManage) {
       throw new InvalidReservationError('Bạn không có quyền sửa danh mục kho.');
     }
+  }
+
+  /**
+   * Đổi giá nhập, giá vốn cần `inventory.cost.write`. Người chỉ sửa được danh mục vẫn sửa các trường khác; cố đặt giá nhập thì bị chặn
+   * rõ ràng. Gửi lại đúng giá đang lưu (hoặc không gửi) không tính là đổi, nên màn sửa không vỡ với người chỉ xem được giá.
+   */
+  private requireCostWrite(actor: InventoryActor, requested: number | null | undefined, current?: number | null): void {
+    if (requested === undefined) return;
+    if (actor.canWriteCost ?? actor.canManage) return;
+    if ((requested ?? null) === (current ?? null)) return;
+    throw new InventoryError('FORBIDDEN', 'Bạn không có quyền sửa giá nhập, giá vốn (cần quyền "Sửa giá nhập và giá vốn").', 403);
   }
 
   /**

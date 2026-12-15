@@ -172,4 +172,22 @@ describe('inventory module capabilities', () => {
     await costReader.guard.canActivate(costReader.context);
     expect(costReader.request.inventoryActor).toMatchObject({ canReadCost: true });
   });
+  it('cờ sửa giá nhập, giá vốn: chỉ có inventory.cost.write, inventory.manage hoặc quản trị; xem giá vốn hay ghi phát sinh thì không', async () => {
+    const cases: Array<[string[], boolean]> = [
+      [['inventory.read'], false],
+      [['inventory.read', 'inventory.cost.read'], false],
+      [['inventory.read', 'inventory.transaction.write', 'inventory.stocktake.create'], false],
+      [['inventory.cost.write'], true],
+      [['inventory.manage'], true],
+    ];
+    for (const [actions, expected] of cases) {
+      const { guard, context, request } = setup(actions, '/materials', 'GET');
+      await guard.canActivate(context);
+      expect({ actions, seen: request.inventoryActor?.canWriteCost }).toEqual({ actions, seen: expected });
+    }
+    const editor = setup(['inventory.cost.write'], '/materials', 'GET');
+    await editor.guard.canActivate(editor.context);
+    // Sửa giá nhập gồm xem giá vốn: người sửa phải thấy số mình sửa.
+    expect(editor.request.inventoryActor).toMatchObject({ canWriteCost: true, canReadCost: true });
+  });
 });

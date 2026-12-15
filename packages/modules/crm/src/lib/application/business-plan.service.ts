@@ -117,6 +117,10 @@ export class BusinessPlanService implements QuoteBusinessPlans {
   /** Tạo PAKD (chưa có) hoặc sửa PAKD (đã có, cần `version`). */
   async save(actor: CrmActor, quoteId: string, versionNo: unknown, request: SaveBusinessPlanRequest): Promise<BusinessPlanDetail> {
     requireWriter(actor);
+    // Nội dung PAKD là chi phí, giá vốn: người không xem được chúng nhận danh sách rỗng, nên lưu lại sẽ xoá mất dữ liệu thật.
+    if (!canViewQuoteCost(actor)) {
+      throw new CrmForbiddenError('Bạn không có quyền xem giá vốn, lợi nhuận nên không lập hay sửa được phương án kinh doanh.');
+    }
     const quote = await this.require(actor, quoteId, versionNoOf(versionNo));
     const existing = await this.plans.findByVersion(actor.tenantId, quoteId, quote.version.versionNo);
     const note = optionalText(request?.note, 2000, 'ghi chú');

@@ -1092,3 +1092,59 @@ describe('QuoteService: cột thêm nhanh của bảng dòng hàng', () => {
     expect(form.lineValues).toEqual({ 'line-1': { abcd1234: 'A' } });
   });
 });
+
+describe('QuoteService: người lập báo giá không có quyền xem giá vốn (crm.quote.write không gồm crm.quote.cost.read)', () => {
+  // Biên 5% (giá bán 10.000.000, giá vốn 9.500.000) thấp hơn mức tối thiểu 10%: vượt ngưỡng vì biên, không vì chiết khấu.
+  const lowMargin = () => version('DRAFT', 1, [quoteLine({ lineAmount: 10_000_000, estUnitCost: 950_000, estCost: 9_500_000, margin: 5 })]);
+
+  it('chi tiết: giá vốn, lợi nhuận, biên bị ẩn (costHidden); người duyệt và quản trị bán hàng vẫn thấy', async () => {
+    const { service } = setup(lowMargin());
+    const hidden = await service.get(seller, QUOTE_ID);
+    expect(hidden.version.costHidden).toBe(true);
+    expect(hidden.version.totals).toMatchObject({ estCost: 0, profit: 0, marginPercent: null });
+    expect(hidden.version.lines[0]).toMatchObject({ estUnitCost: null, estCost: 0, margin: null });
+    for (const viewer of [lead, { ...seller, canManage: true }, { ...seller, canViewQuoteCost: true }, { ...seller, isTenantAdmin: true }]) {
+      const shown = await service.get(viewer, QUOTE_ID);
+      expect(shown.version.costHidden).toBeUndefined();
+      expect(shown.version.totals).toMatchObject({ estCost: 9_500_000, marginPercent: 5 });
+    }
+  });
+
+  it('báo trước lý do cần duyệt vẫn có cho người không có quyền, nhưng chữ về biên, giá vốn bị che (số thật không rời server)', async () => {
+    const { service } = setup(lowMargin());
+    const hidden = (await service.get(seller, QUOTE_ID)).approvalCheck;
+    expect(hidden?.map((reason) => reason.code)).toEqual(['MARGIN_BELOW_MIN']);
+    expect(JSON.stringify(hidden)).not.toMatch(/\d+(,\d+)?\s?%/);
+    const shown = (await service.get(lead, QUOTE_ID)).approvalCheck;
+    expect(shown?.[0]?.message).toContain('5%');
+  });
+
+  it('gửi duyệt dùng biên đã lưu, không phụ thuộc người gửi có thấy giá vốn hay không: cùng lý do cho người có và không có quyền', async () => {
+    const asSeller = setup(lowMargin());
+    await asSeller.service.submit(seller, QUOTE_ID, '1', { revision: 3 });
+    const asManager = setup(lowMargin());
+    await asManager.service.submit({ ...seller, canManage: true, canViewQuoteCost: true }, QUOTE_ID, '1', { revision: 3 });
+    const bySeller = asSeller.quotes.submit.mock.calls[0][3];
+    const byManager = asManager.quotes.submit.mock.calls[0][3];
+    expect(bySeller.outcome).toBe('PENDING');
+    expect(bySeller.reasons.map((reason) => reason.code)).toEqual(['MARGIN_BELOW_MIN']);
+    expect(bySeller.reasons).toEqual(byManager.reasons);
+  });
+
+  it('thông báo và tóm tắt gửi người khác không mang số biên, giá vốn', async () => {
+    const { service, quotes } = setup(lowMargin());
+    await service.submit(seller, QUOTE_ID, '1', { revision: 3 });
+    const requested = quotes.submit.mock.calls[0][3].approvalRequested;
+    expect(requested?.reasons).toEqual(['Biên lợi nhuận dưới mức tối thiểu (xem chi tiết trên báo giá).']);
+    expect(requested?.summary).toContain('Biên lợi nhuận dưới mức tối thiểu');
+    expect(`${requested?.summary} ${requested?.reasons.join(' ')}`).not.toMatch(/\d+(,\d+)?\s?%/);
+  });
+
+  it('so sánh phiên bản, danh mục hàng: ẩn giá vốn với người không có quyền', async () => {
+    const { service } = setup(lowMargin());
+    const items = (await service.catalogMaterials(seller, { search: 'ca' })).items;
+    expect(items.every((item) => item.avgCost === null)).toBe(true);
+    const shown = (await service.catalogMaterials(lead, { search: 'ca' })).items;
+    expect(shown.some((item) => item.avgCost === 800_000)).toBe(true);
+  });
+});
