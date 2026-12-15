@@ -113,6 +113,8 @@ integration('Bán hàng GĐ3b: báo giá, phiên bản, duyệt qua Quy trình (
     displayName: 'Người dùng',
     canWriteOpportunity: true,
     canWriteQuote: true,
+    // Các bước kiểm số liệu, giá vốn, duyệt dùng người có quyền xem giá vốn; phần che theo quyền có người dùng riêng (`writerOnly`, `viewer`).
+    canViewQuoteCost: true,
     ...extra,
   });
   const nv1 = actor(NV1);

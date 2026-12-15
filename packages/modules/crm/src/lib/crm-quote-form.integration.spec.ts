@@ -67,6 +67,8 @@ integration('Bán hàng GĐI: báo giá theo mẫu, mã báo giá, chiết khấ
     displayName: 'Người dùng',
     canWriteOpportunity: true,
     canWriteQuote: true,
+    // Các bước kiểm số liệu, giá vốn, duyệt dùng người có quyền xem giá vốn; phần che theo quyền có người dùng riêng (`writerOnly`, `viewer`).
+    canViewQuoteCost: true,
     ...extra,
   });
   const nv1 = actor(NV1);
