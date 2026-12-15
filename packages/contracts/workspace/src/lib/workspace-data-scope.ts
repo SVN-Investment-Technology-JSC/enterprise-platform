@@ -13,6 +13,11 @@ export const WORKSPACE_DATA_SCOPE = {
       label: 'Dự án',
       description: 'Dự án do đơn vị trong nhánh phụ trách và mọi công việc của dự án đó; chỉ xem, không sửa',
     },
+    {
+      key: 'workspace.task',
+      label: 'Công việc ngoài dự án',
+      description: 'Việc giao lẻ do người trong nhánh giao, phụ trách hoặc thực hiện (tab "Trong nhánh"); chỉ xem',
+    },
   ],
 } as const;
 

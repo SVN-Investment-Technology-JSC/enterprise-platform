@@ -1868,6 +1868,14 @@ export interface WorkspaceStore {
       userId: string,
       scope: StandaloneTaskScope,
     ): Promise<readonly { readonly task: StandaloneTask; readonly parent?: StandaloneTaskRef }[]>;
+    /**
+     * Việc do một trong các người này giao, phụ trách hoặc thực hiện (phạm vi xem theo nhánh). Tuỳ chọn: store không có
+     * (test) thì ngăn "Trong nhánh" rỗng.
+     */
+    listForUsers?(
+      tenantId: string,
+      userIds: readonly string[],
+    ): Promise<readonly { readonly task: StandaloneTask; readonly parent?: StandaloneTaskRef }[]>;
     findById(tenantId: string, taskId: string): Promise<StandaloneTask | undefined>;
     /** Việc con trực tiếp, theo thứ tự tạo. */
     children(tenantId: string, taskId: string): Promise<readonly StandaloneTask[]>;

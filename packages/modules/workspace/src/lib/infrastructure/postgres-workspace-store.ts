@@ -7008,6 +7008,32 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       }));
     },
 
+    listForUsers: async (
+      tenantId: string,
+      userIds: readonly string[],
+    ): Promise<{ task: StandaloneTask; parent?: StandaloneTaskRef }[]> => {
+      if (!userIds.length) return [];
+      const pool = await this.poolFor(tenantId);
+      // Người giao, người phụ trách hoặc người thực hiện thuộc nhánh (không tính người theo dõi).
+      const result = await pool.query<Row>(
+        `SELECT ${STANDALONE_TASK_SELECT}, p.code AS parent_code, p.title AS parent_title
+           FROM workspace_schema.standalone_tasks t
+           LEFT JOIN workspace_schema.standalone_tasks p ON p.id = t.parent_id
+          WHERE t.created_by = ANY($1::uuid[]) OR t.assignee_user_id = ANY($1::uuid[])
+             OR EXISTS (SELECT 1 FROM workspace_schema.standalone_task_members m
+                         WHERE m.task_id = t.id AND m.user_id = ANY($1::uuid[]) AND m.role = 'participant')
+          ORDER BY (t.status IN ('done','cancelled')), t.due_date NULLS LAST, t.updated_at DESC
+          LIMIT 500`,
+        [[...userIds]],
+      );
+      return result.rows.map((row) => ({
+        task: mapStandaloneTask(row),
+        parent: row.parent_id
+          ? { id: str(row.parent_id), code: str(row.parent_code), title: str(row.parent_title) }
+          : undefined,
+      }));
+    },
+
     findById: async (tenantId: string, taskId: string) => {
       const pool = await this.poolFor(tenantId);
       return readStandaloneTask(pool, taskId);

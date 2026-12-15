@@ -3851,6 +3851,12 @@ export type StandaloneTaskRole = (typeof STANDALONE_TASK_ROLES)[number];
 /** Ba ngăn của trang danh sách. */
 export const STANDALONE_TASK_SCOPES = ['assigned_to_me', 'assigned_by_me', 'following'] as const;
 export type StandaloneTaskScope = (typeof STANDALONE_TASK_SCOPES)[number];
+/**
+ * Ngăn của danh sách: ba ngăn theo vai của chính mình, cộng `branch` — việc do người trong nhánh được cấp (phạm vi xem
+ * theo nhánh, khu vực `workspace.task`) giao, phụ trách hoặc thực hiện; chỉ xem. Ngăn `branch` chỉ hiện khi máy chủ báo
+ * `branchAvailable`.
+ */
+export type StandaloneTaskListScope = StandaloneTaskScope | 'branch';
 
 /**
  * Người thao tác "hệ thống" trong nhật ký việc giao lẻ — các bước tự động theo
@@ -4085,6 +4091,8 @@ export interface StandaloneTaskListItem {
 
 export interface StandaloneTaskList {
   readonly items: readonly StandaloneTaskListItem[];
+  /** Người xem có phạm vi xem Công việc ngoài dự án theo nhánh: hiện ngăn "Trong nhánh". */
+  readonly branchAvailable?: boolean;
 }
 
 /** Các trường của việc ngoài dự án được ghi vào nhật ký sửa. */

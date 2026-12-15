@@ -136,6 +136,8 @@ describe('phạm vi xem quyết định nhân sự theo đơn vị (hrm.appointm
       getContext: jest.fn(async () => context),
       has: (_context: unknown, permission: string) => permissions.includes(permission),
       resolveEmployee: jest.fn(async () => ({ employeeId: ME })),
+      // Không có phạm vi xem theo nhánh (khu vực hrm.decision).
+      branchScope: jest.fn(async () => null),
     } as never);
   }
 

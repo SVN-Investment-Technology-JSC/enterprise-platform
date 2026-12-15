@@ -14,6 +14,11 @@ export interface ProjectBranchScope {
 export interface ProjectDataScopeReader {
   /** `null` khi người này không có phạm vi nhánh cho dự án (hoặc không đọc được: đóng lại, không mở rộng). */
   projectScope(tenantId: string, userId: string): Promise<ProjectBranchScope | null>;
+  /**
+   * Phạm vi nhánh cho Công việc ngoài dự án (khu vực `workspace.task`): việc do người trong nhánh giao, phụ trách hoặc
+   * thực hiện. `null` khi không có (hoặc không đọc được). Vắng (test) = không có.
+   */
+  taskScope?(tenantId: string, userId: string): Promise<ProjectBranchScope | null>;
 }
 
 /** Quyền của người xem dự án theo nhánh: chỉ xem, thấy mọi công việc. */

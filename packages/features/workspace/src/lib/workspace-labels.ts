@@ -13,7 +13,7 @@ import type {
   StandaloneTask,
   StandaloneTaskProcedureStatus,
   StandaloneTaskRole,
-  StandaloneTaskScope,
+  StandaloneTaskListScope,
   SystemProjectRole,
   ProjectStatus,
   WorkItem,
@@ -342,7 +342,8 @@ export const STANDALONE_TASK_ROLE_LABELS: Record<StandaloneTaskRole, string> = {
   assignee: 'Người phụ trách',
   participant: 'Người cùng thực hiện',
   follower: 'Người theo dõi',
-  viewer: 'Người liên quan (xem qua việc cha/con)',
+  // Xem qua việc cha/con, hoặc qua phạm vi xem theo nhánh: chỉ xem.
+  viewer: 'Người xem (chỉ xem)',
 };
 
 /** Trạng thái hồ sơ quy trình gắn với việc ngoài dự án. */
@@ -373,11 +374,13 @@ export function externalStatusLabel(status: string | undefined | null): string |
   return EXTERNAL_PROCEDURE_STATUS_LABELS[status] ?? status;
 }
 
-/** Ba ngăn của trang "Công việc ngoài dự án". */
-export const STANDALONE_TASK_SCOPE_LABELS: Record<StandaloneTaskScope, string> = {
+/** Các ngăn của trang "Công việc ngoài dự án" (ngăn "Trong nhánh" chỉ hiện khi có phạm vi xem theo nhánh). */
+export const STANDALONE_TASK_SCOPE_LABELS: Record<StandaloneTaskListScope, string> = {
   assigned_to_me: 'Giao cho tôi',
   assigned_by_me: 'Tôi giao',
   following: 'Tôi theo dõi',
+  // Chỉ hiện với người có phạm vi xem theo nhánh (cấp ở màn Phân quyền).
+  branch: 'Trong nhánh',
 };
 
 /** Nhãn trạng thái việc ngoài dự án: việc huỷ hiệu lực vẫn là `cancelled` nhưng hiện riêng. */

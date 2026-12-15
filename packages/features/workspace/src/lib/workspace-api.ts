@@ -19,7 +19,7 @@ import type {
   ReverseStandaloneTaskRequest,
   StandaloneTaskDetail,
   StandaloneTaskList,
-  StandaloneTaskScope,
+  StandaloneTaskListScope,
   UpdateStandaloneTaskRequest,
   ReverseWorkItemRequest,
   ReverseProjectRequestRequest,
@@ -1091,7 +1091,7 @@ export const loadMyWorkStandalonePage = (
 
 /* Công việc ngoài dự án */
 
-export const listStandaloneTasks = (scope: StandaloneTaskScope) =>
+export const listStandaloneTasks = (scope: StandaloneTaskListScope) =>
   request<StandaloneTaskList>(`/standalone-tasks?scope=${scope}`, { cache: 'no-store' });
 
 export const getStandaloneTask = (id: string) =>
