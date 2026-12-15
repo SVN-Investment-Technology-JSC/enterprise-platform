@@ -28,6 +28,10 @@ export interface HrmCalendarPendingData {
     readonly fromDate: string;
     readonly toDate: string;
     readonly halfDay: boolean;
+    /** Nơi đến, cùng cột và cách lấy với feed đã duyệt (không lý do, không nội dung chi tiết). */
+    readonly destination: string | null;
+    /** Chỉ để làm nơi đến dự phòng như tiêu đề công tác đã duyệt ("Công tác: <dự án>" khi chưa có nơi đến). */
+    readonly projectName: string | null;
     readonly approverNames: readonly string[];
   }[];
 }
@@ -78,7 +82,13 @@ export async function loadPendingCalendarRequests(
     db.query(
       `SELECT b.id::text AS id, b.employee_id::text AS employee_id,
               to_char(b.from_date,'YYYY-MM-DD') AS from_date, to_char(b.to_date,'YYYY-MM-DD') AS to_date,
-              b.days_count, to_jsonb(b)->>'from_at' AS from_at, to_jsonb(b)->>'to_at' AS to_at
+              NULLIF(b.destination,'') AS destination, b.days_count,
+              to_jsonb(b)->>'from_at' AS from_at, to_jsonb(b)->>'to_at' AS to_at,
+              COALESCE(
+                (SELECT string_agg(DISTINCT l.project_name, ', ') FROM hrm_schema.request_project_links l
+                  WHERE l.tenant_id = b.tenant_id AND l.request_kind = 'business_trip' AND l.request_id = b.id
+                    AND l.status IS DISTINCT FROM 'REJECTED' AND NULLIF(l.project_name,'') IS NOT NULL),
+                NULLIF(b.project_name,'')) AS project_name
          FROM hrm_schema.business_trip_requests b
         WHERE b.tenant_id=$1 AND b.employee_id = ANY($2::uuid[]) AND b.status='PENDING'
           AND b.from_date <= $4::date AND b.to_date >= $3::date
@@ -138,6 +148,8 @@ export async function loadPendingCalendarRequests(
           intervalMinutes: minutesBetween(r.from_at, r.to_at),
           daysCount: numberOrNull(r.days_count),
         }),
+        destination: (r.destination as string | null) ?? null,
+        projectName: (r.project_name as string | null) ?? null,
         approverNames: tripApprovers.get(String(r.id)) ?? [],
       };
     }),

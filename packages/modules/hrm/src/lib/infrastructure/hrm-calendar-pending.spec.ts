@@ -30,14 +30,14 @@ describe('loadPendingCalendarRequests', () => {
         { id: 'l1', employee_id: 'e1', from_date: '2026-12-10', to_date: '2026-12-11', leave_type_name: 'Phép năm', unit: 'DAYS', duration: 2, day_quantity: 2, from_at: null, to_at: null },
       ],
       'FROM hrm_schema.business_trip_requests': [
-        { id: 't1', employee_id: 'e2', from_date: '2026-12-12', to_date: '2026-12-12', days_count: 0.5, from_at: null, to_at: null },
+        { id: 't1', employee_id: 'e2', from_date: '2026-12-12', to_date: '2026-12-12', days_count: 0.5, from_at: null, to_at: null, destination: 'Bình Phước', project_name: null },
       ],
     });
     const result = await loadPendingCalendarRequests(db, 't1', query);
     expect(result.leaves).toEqual([
       { requestId: 'l1', userId: U1, fromDate: '2026-12-10', toDate: '2026-12-11', halfDay: false, leaveTypeName: 'Phép năm', approverNames: [] },
     ]);
-    expect(result.trips).toEqual([{ requestId: 't1', userId: U2, fromDate: '2026-12-12', toDate: '2026-12-12', halfDay: true, approverNames: [] }]);
+    expect(result.trips).toEqual([{ requestId: 't1', userId: U2, fromDate: '2026-12-12', toDate: '2026-12-12', halfDay: true, destination: 'Bình Phước', projectName: null, approverNames: [] }]);
     const sqls = run.mock.calls.map(([sql]) => String(sql));
     for (const sql of sqls) expect(sql).not.toMatch(/\b(INSERT|UPDATE|DELETE)\b/);
     const leaveSql = sqls.find((s) => s.includes('hrm_schema.leave_requests')) as string;
@@ -45,6 +45,6 @@ describe('loadPendingCalendarRequests', () => {
     expect(leaveSql).not.toMatch(/r\.reason\b|salary|payroll/i);
     const tripSql = sqls.find((s) => s.includes('hrm_schema.business_trip_requests')) as string;
     expect(tripSql).toContain("b.status='PENDING'");
-    expect(tripSql).not.toMatch(/b\.(reason|destination|project)|salary|payroll/i);
+    expect(tripSql).not.toMatch(/b\.reason\b|salary|payroll/i);
   });
 });

@@ -333,6 +333,8 @@ export interface CalendarPendingItem {
   readonly subjectName: string | null;
   /** Tên loại nghỉ (nghỉ phép) hoặc "Công tác". */
   readonly title: string;
+  /** Nơi đến của đơn công tác (như tiêu đề công tác đã duyệt: nơi đến, không có thì tên dự án); null với đơn nghỉ hoặc chưa khai. */
+  readonly destination?: string | null;
   /** yyyy-mm-dd, giờ địa phương của tenant. */
   readonly fromDate: string;
   readonly toDate: string;
@@ -427,6 +429,9 @@ export interface HrmCalendarPending {
     readonly fromDate: string;
     readonly toDate: string;
     readonly halfDay: boolean;
+    /** Tuỳ chọn (HRM cũ không trả): nơi đến và dự án làm dự phòng, đúng mức lộ của feed đã duyệt. */
+    readonly destination?: string | null;
+    readonly projectName?: string | null;
     readonly approverNames: readonly string[];
   }[];
 }

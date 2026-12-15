@@ -4,7 +4,7 @@ import type { CalendarPendingItem } from '@enterprise-platform/contracts-calenda
 import { ChevronDown, Loader2 } from 'lucide-react';
 import { useMemo } from 'react';
 import { safeColor, splitRangeLabel } from './item-view';
-import { approverLabel, groupPending, pendingRangeLabel, safeInternalLink } from './pending-model';
+import { approverLabel, groupPending, pendingRangeLabel, pendingSubtitle, safeInternalLink } from './pending-model';
 import viewStyles from './calendar-views.module.css';
 import styles from './pending-panel.module.css';
 
@@ -85,7 +85,7 @@ export function PendingRow({ item, onOpen }: { readonly item: CalendarPendingIte
       className={styles.row}
       style={{ ['--pending-color' as string]: safeColor(item.color) }}
       disabled={!href}
-      title={[name, item.title, range, waiting].filter(Boolean).join(' - ')}
+      title={[name, pendingSubtitle(item), range, waiting].filter(Boolean).join(' - ')}
       onClick={() => href && onOpen(href)}
     >
       <span className={styles.rowTop}>
@@ -93,7 +93,7 @@ export function PendingRow({ item, onOpen }: { readonly item: CalendarPendingIte
         {range ? <span className={styles.range}>{range}</span> : null}
       </span>
       <span className={styles.rowBottom}>
-        <span className={styles.kind}>{item.title}</span>
+        <span className={styles.kind}>{pendingSubtitle(item)}</span>
         <span className={styles.status}>{waiting || 'Chờ duyệt'}</span>
       </span>
     </button>
@@ -125,7 +125,7 @@ export function PendingAgendaRow({ item, onOpen }: { readonly item: CalendarPend
       </span>
       <span className={viewStyles.agendaMain}>
         <span className={viewStyles.agendaName}>{name}</span>
-        <span className={viewStyles.agendaSub}>{item.title}</span>
+        <span className={viewStyles.agendaSub}>{pendingSubtitle(item)}</span>
         <span className={styles.agendaWait}>{waiting || 'Chờ duyệt'}</span>
       </span>
     </button>

@@ -1,5 +1,5 @@
 import type { CalendarPendingItem } from '@enterprise-platform/contracts-calendar';
-import { approverLabel, groupPending, pendingCountByDay, pendingOnDay, pendingEligible, pendingRangeLabel, safeInternalLink } from './pending-model';
+import { approverLabel, groupPending, pendingCountByDay, pendingOnDay, pendingSubtitle, pendingEligible, pendingRangeLabel, safeInternalLink } from './pending-model';
 
 const item = (over: Partial<CalendarPendingItem>): CalendarPendingItem => ({
   key: 'LEAVE:1',
@@ -56,5 +56,11 @@ describe('pending-model', () => {
     expect(pendingOnDay(list, '2026-12-13')).toEqual([]);
     const counts = pendingCountByDay(list);
     expect([...counts.entries()]).toEqual([['2026-12-10', 1], ['2026-12-11', 1], ['2026-12-12', 2]]);
+  });
+
+  it('dòng phụ: công tác có nơi đến thì "Công tác · Nơi đến", nghỉ phép giữ tên loại', () => {
+    expect(pendingSubtitle(item({ kind: 'TRIP', title: 'Công tác', destination: ' Bình Phước ' }))).toBe('Công tác · Bình Phước');
+    expect(pendingSubtitle(item({ kind: 'TRIP', title: 'Công tác', destination: null }))).toBe('Công tác');
+    expect(pendingSubtitle(item({ title: 'Nghỉ phép năm' }))).toBe('Nghỉ phép năm');
   });
 });
