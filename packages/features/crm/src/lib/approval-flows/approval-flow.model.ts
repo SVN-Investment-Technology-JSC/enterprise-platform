@@ -9,6 +9,8 @@ import {
   type ApprovalFlowApprover,
   type ApprovalFlowBranch,
   type ApprovalFlowCondition,
+  type ApprovalFlowConditionGroup,
+  APPROVAL_FLOW_STATIC_OPTIONS,
   type ApprovalFlowDecisionNode,
   type ApprovalFlowFieldDef,
   type ApprovalFlowKind,
@@ -46,8 +48,12 @@ export function blankCondition(kind: ApprovalFlowKind): ApprovalFlowCondition {
   return { id: newNodeId('c'), field: field.code, op: APPROVAL_FLOW_OPERATORS_BY_TYPE[field.type][0] };
 }
 
+export function blankGroup(kind: ApprovalFlowKind): ApprovalFlowConditionGroup {
+  return { id: newNodeId('g'), conditions: [blankCondition(kind)] };
+}
+
 export function blankBranch(kind: ApprovalFlowKind, index: number): ApprovalFlowBranch {
-  return { id: newNodeId('b'), name: `Điều kiện ${index}`, match: 'all', conditions: [blankCondition(kind)], steps: [] };
+  return { id: newNodeId('b'), name: `Điều kiện ${index}`, groups: [blankGroup(kind)], steps: [] };
 }
 
 export function blankDecision(kind: ApprovalFlowKind): ApprovalFlowDecisionNode {
@@ -199,7 +205,7 @@ export function moveBranch(spec: ApprovalFlowSpec, decisionId: string, branchId:
 const money = (value: number) => `${Math.round(value).toLocaleString('vi-VN')} đ`;
 const plain = (value: number) => Number(value.toFixed(4)).toLocaleString('vi-VN', { maximumFractionDigits: 4 });
 
-/** "Tổng giá trị báo giá ≥ 1.000.000.000 đ", "Nhóm khách hàng thuộc một trong Khách VIP, Khách lẻ". */
+/** "Giá trị báo giá ≥ 1.000.000.000 đ", "Nhóm khách hàng thuộc Khách VIP, Khách lẻ", "Người tạo thuộc Phòng thí nghiệm". */
 export function describeCondition(kind: ApprovalFlowKind, condition: ApprovalFlowCondition): string {
   const field = approvalFlowField(kind, condition.field);
   if (!field) return 'Trường không còn dùng được';
@@ -207,7 +213,7 @@ export function describeCondition(kind: ApprovalFlowKind, condition: ApprovalFlo
   const unit = field.unit === '%' ? '%' : '';
   const format = (value: unknown) => (typeof value === 'number' ? (field.type === 'money' ? money(value) : `${plain(value)}${unit}`) : '…');
   if (field.type === 'boolean') return `${field.label}: ${condition.value === true ? 'Có' : condition.value === false ? 'Không' : '…'}`;
-  if (field.type === 'select') {
+  if (field.type === 'select' || field.type === 'org') {
     const codes = Array.isArray(condition.value) ? condition.value : typeof condition.value === 'string' && condition.value ? [condition.value] : [];
     const names = codes.map((code) => condition.valueLabels?.[code] ?? code);
     return `${field.label} ${op} ${names.length ? names.join(', ') : '…'}`;
@@ -216,9 +222,16 @@ export function describeCondition(kind: ApprovalFlowKind, condition: ApprovalFlo
   return `${field.label} ${op} ${format(condition.value)}`;
 }
 
+/** Nhóm: các dòng nối "và"; nhánh: các nhóm nối "hoặc". */
+export function describeGroup(kind: ApprovalFlowKind, group: ApprovalFlowConditionGroup): string {
+  return group.conditions.map((condition) => describeCondition(kind, condition)).join(' và ');
+}
+
 export function describeBranch(kind: ApprovalFlowKind, branch: ApprovalFlowBranch): string {
-  if (!branch.conditions.length) return 'Chưa có điều kiện';
-  return branch.conditions.map((condition) => describeCondition(kind, condition)).join(branch.match === 'any' ? ' hoặc ' : ' và ');
+  const groups = branch.groups.filter((group) => group.conditions.length);
+  if (!groups.length) return 'Chưa có điều kiện';
+  const parts = groups.map((group) => describeGroup(kind, group));
+  return parts.length > 1 ? parts.map((part) => `(${part})`).join(' hoặc ') : parts[0];
 }
 
 export function describeApprover(approver: ApprovalFlowApprover): string {
@@ -259,17 +272,19 @@ export function operatorsOf(field: ApprovalFlowFieldDef): readonly { value: Appr
 export function changeConditionField(kind: ApprovalFlowKind, condition: ApprovalFlowCondition, code: string): ApprovalFlowCondition {
   const field = approvalFlowField(kind, code);
   if (!field) return condition;
-  return { id: condition.id, field: code, op: APPROVAL_FLOW_OPERATORS_BY_TYPE[field.type][0], ...(field.type === 'boolean' ? { value: true } : {}) };
+  const op = APPROVAL_FLOW_OPERATORS_BY_TYPE[field.type][0];
+  return { id: condition.id, field: code, op, ...(field.type === 'boolean' ? { value: true } : field.type === 'org' || op === 'in' ? { value: [] as string[] } : {}) };
 }
 
 /** Đổi phép so sánh: `between` cần cận trên, 'in' cần danh sách, còn lại một giá trị. */
 export function changeConditionOperator(condition: ApprovalFlowCondition, op: ApprovalFlowOperator): ApprovalFlowCondition {
   const base = { ...condition, op };
-  if (op === 'in') {
+  const multi = (value: ApprovalFlowOperator) => value === 'in' || value === 'not_in';
+  if (multi(op)) {
     const value = Array.isArray(condition.value) ? condition.value : typeof condition.value === 'string' && condition.value ? [condition.value] : [];
     return { ...base, value };
   }
-  if (condition.op === 'in') {
+  if (multi(condition.op)) {
     const first = Array.isArray(condition.value) ? condition.value[0] : undefined;
     const { valueTo: _valueTo, ...rest } = base;
     return first ? { ...rest, value: first } : (({ value: _value, ...others }) => others)(rest);
@@ -283,12 +298,14 @@ export function changeConditionOperator(condition: ApprovalFlowCondition, op: Ap
 
 /** Tên hiển thị của một lựa chọn trong danh mục (người, nhóm khách, loại báo giá, đơn vị). */
 export function optionsOfField(field: ApprovalFlowFieldDef, catalog: ApprovalFlowOptions | undefined): readonly { value: string; label: string }[] {
-  if (!catalog || !field.options) return [];
+  if (!field.options) return [];
+  if (field.options === 'contractType' || field.options === 'orderSource') {
+    return APPROVAL_FLOW_STATIC_OPTIONS[field.options].map((option) => ({ value: option.id, label: option.name }));
+  }
+  if (!catalog) return [];
   switch (field.options) {
     case 'person':
       return catalog.people.map((person) => ({ value: person.id, label: person.name }));
-    case 'unit':
-      return catalog.units.map((unit) => ({ value: unit.id, label: unit.name }));
     case 'customerGroup':
       return catalog.customerGroups.map((group) => ({ value: group.id, label: group.name }));
     case 'quoteType':

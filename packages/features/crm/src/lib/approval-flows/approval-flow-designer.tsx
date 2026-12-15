@@ -24,6 +24,7 @@ import {
 } from '../crm-api';
 import { useCrm } from '../crm-context';
 import styles from '../sales.module.scss';
+import { ApprovalThresholdsPanel } from '../settings/approval-settings';
 import { SwitchField, useSettingsDirty } from '../settings/settings-kit';
 import { Callout, ErrorState, IconAction, LoadingState, personOptions } from '../ui';
 import {
@@ -44,11 +45,12 @@ import { ApprovalFlowDiagram, type DiagramTarget } from './approval-flow-diagram
 import { BranchDialog, StepDialog } from './approval-flow-editors';
 import local from './approval-flows.module.scss';
 
-type DesignerTab = 'overview' | 'diagram' | 'history';
+type DesignerTab = 'overview' | 'diagram' | 'thresholds' | 'history';
 
 const TABS: readonly { id: DesignerTab; label: string }[] = [
   { id: 'overview', label: 'Tổng quan' },
   { id: 'diagram', label: 'Sơ đồ' },
+  { id: 'thresholds', label: 'Ngưỡng' },
   { id: 'history', label: 'Lịch sử' },
 ];
 
@@ -299,7 +301,7 @@ export function ApprovalFlowDesigner({ flowId, onBack, onChanged }: { flowId: st
       ) : null}
 
       <div className={local.tabs} role="tablist" aria-label="Các thẻ của luồng">
-        {TABS.map((item) => (
+        {TABS.filter((item) => item.id !== 'thresholds' || flow.kind === 'QUOTE').map((item) => (
           <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={tab === item.id ? `${local.tab} ${local.tabActive}` : local.tab} onClick={() => setTab(item.id)}>
             {item.label}
           </button>
@@ -396,6 +398,16 @@ export function ApprovalFlowDesigner({ flowId, onBack, onChanged }: { flowId: st
             onAddBranch={(decisionId) => change(addBranch(spec, decisionId, flow.kind))}
           />
           {!spec.nodes.length && editable ? <span className={local.hint}>Sơ đồ còn trống: bấm “+” để thêm bước duyệt đầu tiên.</span> : null}
+        </>
+      ) : null}
+
+      {tab === 'thresholds' && flow.kind === 'QUOTE' ? (
+        <>
+          <Callout tone="info">
+            Ngưỡng là một phần của luồng duyệt Báo giá: hạn mức chiết khấu theo vai người lập và biên lợi nhuận tối thiểu quyết định khi nào báo giá "vượt ngưỡng".
+            Một bộ ngưỡng cho mọi luồng Báo giá; dùng điều kiện "Vượt ngưỡng duyệt hiện hành" trong sơ đồ để rẽ nhánh theo ngưỡng.
+          </Callout>
+          <ApprovalThresholdsPanel />
         </>
       ) : null}
 

@@ -27,6 +27,9 @@ import { filterBySearch } from '../settings/settings.model';
 import { actionsColumn, AvatarStack, Card, ChipGroup, DataTable, FilterBar, IconAction, PrimaryCell, SearchInput, TextCell, type DataColumn } from '../ui';
 import { defaultFlowName } from './approval-flow.model';
 import { ApprovalFlowDesigner } from './approval-flow-designer';
+import { ApprovalThresholdsPanel } from '../settings/approval-settings';
+import { ArrowLeft } from 'lucide-react';
+import { PageHeader, Callout } from '../ui';
 
 type StatusFilter = 'all' | 'ACTIVE' | 'PAUSED';
 
@@ -174,6 +177,23 @@ export function ApprovalFlowsPage({ flowId, onOpenFlow }: { flowId?: string; onO
     [busyId, canActivate, canDelete, canWrite, clone, nameOf, onOpenFlow, remove, toggle],
   );
 
+  // Ngưỡng duyệt báo giá khi công ty chưa có luồng Báo giá nào (đã có luồng thì ở thẻ "Ngưỡng" của luồng).
+  if (flowId === 'thresholds') {
+    return (
+      <>
+        <PageHeader
+          title="Ngưỡng duyệt báo giá"
+          description="Khi nào báo giá phải duyệt: hạn mức chiết khấu theo vai người lập, biên lợi nhuận tối thiểu, so lệch phương án kinh doanh."
+          actions={
+            <button type="button" className={styles.buttonGhost} onClick={() => onOpenFlow(undefined)}>
+              <ArrowLeft size={14} /> Danh sách
+            </button>
+          }
+        />
+        <ApprovalThresholdsPanel />
+      </>
+    );
+  }
   if (flowId) {
     return <ApprovalFlowDesigner flowId={flowId} onBack={() => onOpenFlow(undefined)} onChanged={reload} />;
   }
@@ -194,6 +214,26 @@ export function ApprovalFlowsPage({ flowId, onOpenFlow }: { flowId?: string; onO
   return (
     <>
       <SettingsHeader tab="approval-flows" count={loading && !items.length ? undefined : items.length} actions={actions} />
+      {!loading && !error && !items.some((row) => row.kind === 'QUOTE') ? (
+        <Callout
+          tone="info"
+          title="Báo giá chưa có quy trình duyệt"
+          actions={
+            <>
+              {canWrite ? (
+                <button type="button" className={styles.buttonGhost} onClick={() => setCreating('policy')}>
+                  Tạo quy trình duyệt
+                </button>
+              ) : null}
+              <a className={styles.buttonGhost} href="#settings/approval-flows/thresholds">
+                Ngưỡng duyệt
+              </a>
+            </>
+          }
+        >
+          Báo giá vượt ngưỡng duyệt theo cách mặc định. Hợp đồng, đơn bán chưa có quy trình thì không cần duyệt.
+        </Callout>
+      ) : null}
       <Card flush aria-label="Danh sách quy trình duyệt">
         <FilterBar
           active={filtered}
@@ -231,7 +271,7 @@ export function ApprovalFlowsPage({ flowId, onOpenFlow }: { flowId?: string; onO
               ? { title: 'Không có quy trình phù hợp bộ lọc' }
               : {
                   title: 'Chưa có quy trình duyệt nào',
-                  description: 'Chưa có luồng nào thì báo giá và đơn vượt hạn mức vẫn duyệt theo cách đang cấu hình ở mục Duyệt báo giá.',
+                  description: 'Đối tượng nào cần duyệt thì tạo quy trình cho đối tượng đó. Chưa có quy trình thì hợp đồng, đơn bán không cần duyệt; báo giá và đơn vượt hạn mức duyệt theo cách mặc định.',
                   icon: <Workflow size={22} />,
                   action: actions,
                 }
@@ -279,7 +319,7 @@ function CreateFlowDialog({ mode, onClose, onCreated }: { mode: 'new' | 'policy'
     <CrmDialog
       open
       title={mode === 'policy' ? 'Tạo từ cách duyệt hiện tại' : 'Tạo quy trình duyệt'}
-      subtitle={mode === 'policy' ? 'Chuyển ngưỡng duyệt đang chạy thành một luồng mẫu để bạn chọn người duyệt.' : undefined}
+      subtitle={mode === 'policy' ? 'Chuyển cách duyệt đang chạy (ngưỡng, hạn mức công nợ) thành một luồng mẫu để bạn chọn người duyệt.' : undefined}
       submitLabel="Tạo"
       submitting={submitting}
       error={error}
@@ -292,7 +332,7 @@ function CreateFlowDialog({ mode, onClose, onCreated }: { mode: 'new' | 'policy'
           <SearchableSelect
             searchInDropdown
             hideDropdownSearch
-            options={APPROVAL_FLOW_KINDS.map((value) => ({ value, label: APPROVAL_FLOW_KIND_LABELS[value] }))}
+            options={APPROVAL_FLOW_KINDS.filter((value) => mode === 'new' || value === 'QUOTE' || value === 'ORDER_CREDIT').map((value) => ({ value, label: APPROVAL_FLOW_KIND_LABELS[value] }))}
             value={kind}
             name="Đối tượng duyệt"
             onChange={(value) => setKind(value as ApprovalFlowKind)}

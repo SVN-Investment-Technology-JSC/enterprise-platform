@@ -4,7 +4,6 @@ import {
   BadgePercent,
   Building2,
   Calculator,
-  FileCheck2,
   FileStack,
   FolderCog,
   GitBranch,
@@ -20,7 +19,6 @@ import { PriceListsPage } from '../pricing/price-lists-page';
 import { QuotePreviewPanel } from '../pricing/quote-preview-panel';
 import { ApprovalFlowsPage } from '../approval-flows/approval-flows-page';
 import { useCrm } from '../crm-context';
-import { ApprovalSettingsPage } from './approval-settings';
 import { DocumentTypeSettings } from './document-type-settings';
 import { GeneralSettingsPage } from './general-settings';
 import { PipelineSettings } from './pipeline-settings';
@@ -43,7 +41,6 @@ const TAB_ICONS: Readonly<Record<CrmSettingsTab, LucideIcon>> = {
   'quote-preview': Calculator,
   'quote-forms': FileStack,
   'sales-organizations': Building2,
-  approval: FileCheck2,
   'approval-flows': Workflow,
 };
 
@@ -70,7 +67,9 @@ export function CrmSettingsPage({
 
 function SettingsShell({ tab, onTab, onOpenFlow }: { tab?: string; onTab?: (tab: CrmSettingsTab) => void; onOpenFlow?: (id?: string) => void }) {
   const { capabilities } = useCrm();
-  const [tabId, itemId] = (tab ?? '').split('/');
+  const [tabId, rawItemId] = (tab ?? '').split('/');
+  // Đường dẫn cũ `#settings/approval` mở thẻ Ngưỡng của Quy trình duyệt.
+  const itemId = tabId === 'approval' ? 'thresholds' : rawItemId;
   // Quản trị bán hàng thấy mọi mục trừ Quy trình duyệt (quyền riêng); người chỉ có quyền xem Quy trình duyệt chỉ thấy mục đó.
   const groups = SETTINGS_GROUPS.map((group) => ({ ...group, tabs: group.tabs.filter((item) => settingsTabAllowed(item.id, capabilities)) })).filter((group) => group.tabs.length);
   const requested = settingsTab(tabId);
@@ -129,8 +128,6 @@ function SettingsContent({ tab, itemId, onOpenFlow }: { tab: CrmSettingsTab; ite
       return <DiscountPoliciesPage />;
     case 'quote-preview':
       return <QuotePreviewPanel />;
-    case 'approval':
-      return <ApprovalSettingsPage />;
     case 'document-types':
       return <DocumentTypeSettings />;
     case 'pipelines':

@@ -643,3 +643,125 @@
 .progressWait {
   color: var(--ep-text-sub, #475569);
 }
+
+// --- Hộp điều kiện: nhóm VÀ, nhiều nhóm HOẶC; bộ chọn đơn vị, chức danh dạng cây ------------------------------------------
+
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px dotted var(--ep-border-strong, #cbd5e1);
+  border-radius: var(--ep-radius, 8px);
+}
+
+.groupHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ep-text-sub, #475569);
+  font-size: var(--fs-small, 13px);
+  font-style: italic;
+}
+
+.orWord {
+  align-self: center;
+  color: var(--ep-text-muted, #64748b);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.chipWide {
+  max-width: 100%;
+
+  button {
+    flex: none;
+  }
+}
+
+.orgPicker {
+  min-width: 0;
+}
+
+.pickerButton {
+  padding: 4px 10px;
+  border: 1px dashed var(--ep-border-strong, #cbd5e1);
+  border-radius: 6px;
+  background: var(--ep-surface, #fff);
+  color: var(--ep-primary, #2563eb);
+  font: inherit;
+  font-size: var(--fs-small, 13px);
+  cursor: pointer;
+}
+
+.treePanel {
+  margin-top: 6px;
+  padding: 6px;
+  border: 1px solid var(--ep-border, #e6e9ee);
+  border-radius: var(--ep-radius, 8px);
+  background: var(--ep-surface, #fff);
+}
+
+.treeSearch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 6px;
+  border-bottom: 1px solid var(--ep-border, #e6e9ee);
+
+  input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    font: inherit;
+    padding: 4px 0;
+  }
+}
+
+.treeList {
+  max-height: 260px;
+  margin: 0;
+  padding: 4px 0 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.treeRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 28px;
+}
+
+.treeToggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ep-text-muted, #64748b);
+  cursor: pointer;
+}
+
+.treeLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}

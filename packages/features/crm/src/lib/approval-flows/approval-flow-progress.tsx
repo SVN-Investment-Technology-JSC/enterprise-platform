@@ -1,8 +1,8 @@
 'use client';
 
-import type { ApprovalProgress, QuoteDetail } from '@enterprise-platform/contracts-crm';
+import type { ApprovalObjectKind, ApprovalProgress, QuoteDetail } from '@enterprise-platform/contracts-crm';
 import { useEffect, useState } from 'react';
-import { loadQuoteApprovalProgress } from '../crm-api';
+import { loadObjectApprovalProgress, loadQuoteApprovalProgress } from '../crm-api';
 import { Steps } from '../ui';
 import { approvalProgressSteps, approvalWaitingText } from './approval-flow.model';
 import local from './approval-flows.module.scss';
@@ -36,6 +36,11 @@ export function QuoteApprovalFlowProgress({ detail }: { detail: QuoteDetail }) {
     };
   }, [hasLink, id, versionNo, status]);
 
+  return <ApprovalProgressStrip progress={progress} />;
+}
+
+/** Thanh tiến trình duyệt (phần vẽ): tên luồng, điều kiện đã chọn, đang chờ ai, các bước. */
+export function ApprovalProgressStrip({ progress }: { progress: ApprovalProgress | null }) {
   if (!progress || !progress.steps.length) return null;
   const waiting = approvalWaitingText(progress);
   return (
@@ -48,4 +53,27 @@ export function QuoteApprovalFlowProgress({ detail }: { detail: QuoteDetail }) {
       <Steps aria-label="Các bước duyệt" steps={approvalProgressSteps(progress)} />
     </section>
   );
+}
+
+/** Thanh tiến trình duyệt của hợp đồng, đơn bán; tải lại khi trạng thái duyệt hoặc hồ sơ đổi. */
+export function ObjectApprovalFlowProgress({ kind, id, instanceId, status }: { kind: ApprovalObjectKind; id: string; instanceId: string | null | undefined; status: string }) {
+  const [progress, setProgress] = useState<ApprovalProgress | null>(null);
+  useEffect(() => {
+    if (!instanceId) {
+      setProgress(null);
+      return undefined;
+    }
+    let cancelled = false;
+    loadObjectApprovalProgress(kind, id)
+      .then((next) => {
+        if (!cancelled) setProgress(next);
+      })
+      .catch(() => {
+        if (!cancelled) setProgress(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [kind, id, instanceId, status]);
+  return <ApprovalProgressStrip progress={progress} />;
 }

@@ -436,9 +436,13 @@ export class ApprovalFlowService {
           },
         ],
       };
-    } else {
+    } else if (kind === 'ORDER_CREDIT') {
       name = 'Duyệt vượt hạn mức công nợ';
       spec = { nodes: [step('s1', 'Quản lý duyệt vượt hạn mức')] };
+    } else {
+      // Hợp đồng, đơn bán chưa có cách duyệt cũ: luồng mẫu một bước do quản lý trực tiếp duyệt.
+      name = `Duyệt ${APPROVAL_FLOW_KIND_LABELS[kind].toLowerCase()}`;
+      spec = { nodes: [step('s1', 'Quản lý duyệt')] };
     }
     return this.create(actor, { kind, name, spec });
   }

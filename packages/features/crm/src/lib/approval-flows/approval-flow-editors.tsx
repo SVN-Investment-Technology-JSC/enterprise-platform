@@ -7,6 +7,7 @@ import {
   type ApprovalFlowApprover,
   type ApprovalFlowBranch,
   type ApprovalFlowCondition,
+  type ApprovalFlowConditionGroup,
   type ApprovalFlowFallback,
   type ApprovalFlowFieldDef,
   type ApprovalFlowKind,
@@ -22,6 +23,7 @@ import styles from '../sales.module.scss';
 import { IconAction } from '../ui';
 import {
   blankCondition,
+  blankGroup,
   changeConditionField,
   changeConditionOperator,
   fieldsOf,
@@ -29,6 +31,7 @@ import {
   operatorsOf,
 } from './approval-flow.model';
 import local from './approval-flows.module.scss';
+import { OrgNodePicker } from './org-node-picker';
 
 const SHORT_LIST = { searchInDropdown: true, hideDropdownSearch: true } as const;
 
@@ -223,21 +226,18 @@ export function StepDialog({
 // ---------------------------------------------------------------------------
 
 function ConditionValue({
-  kind,
   condition,
   field,
   catalog,
   disabled,
   onChange,
 }: {
-  kind: ApprovalFlowKind;
   condition: ApprovalFlowCondition;
   field: ApprovalFlowFieldDef;
   catalog: ApprovalFlowOptions | undefined;
   disabled?: boolean;
   onChange: (next: ApprovalFlowCondition) => void;
 }) {
-  void kind;
   if (field.type === 'boolean') {
     return (
       <SearchableSelect
@@ -254,20 +254,32 @@ function ConditionValue({
       />
     );
   }
+  if (field.type === 'org') {
+    return (
+      <OrgNodePicker
+        catalog={catalog}
+        value={Array.isArray(condition.value) ? condition.value : []}
+        labels={condition.valueLabels}
+        disabled={disabled}
+        onChange={(value, valueLabels) => onChange({ ...condition, value, valueLabels })}
+      />
+    );
+  }
   if (field.type === 'select') {
     const options = optionsOfField(field, catalog);
+    const multi = condition.op === 'in' || condition.op === 'not_in';
     const picked = Array.isArray(condition.value) ? condition.value : typeof condition.value === 'string' && condition.value ? [condition.value] : [];
     const names = (code: string) => condition.valueLabels?.[code] ?? options.find((option) => option.value === code)?.label ?? code;
     const choose = (code: string) => {
       if (!code) return;
       const label = options.find((option) => option.value === code)?.label ?? code;
       const valueLabels = { ...(condition.valueLabels ?? {}), [code]: label };
-      if (condition.op === 'in') onChange({ ...condition, value: picked.includes(code) ? picked : [...picked, code], valueLabels });
+      if (multi) onChange({ ...condition, value: picked.includes(code) ? picked : [...picked, code], valueLabels });
       else onChange({ ...condition, value: code, valueLabels });
     };
     return (
       <div>
-        {condition.op === 'in' && picked.length ? (
+        {multi && picked.length ? (
           <div className={local.chips}>
             {picked.map((code) => (
               <span key={code} className={local.chip}>
@@ -283,9 +295,9 @@ function ConditionValue({
         ) : null}
         <SearchableSelect
           options={options}
-          value={condition.op === 'in' ? '' : (typeof condition.value === 'string' ? condition.value : '')}
+          value={multi ? '' : typeof condition.value === 'string' ? condition.value : ''}
           disabled={disabled}
-          placeholder={condition.op === 'in' ? 'Thêm giá trị' : 'Chọn giá trị'}
+          placeholder={multi ? 'Thêm giá trị' : 'Chọn giá trị'}
           searchPlaceholder="Gõ để tìm…"
           emptyText="Không có lựa chọn phù hợp"
           name={field.label}
@@ -331,7 +343,11 @@ function ConditionValue({
   );
 }
 
-/** Hộp sửa một điều kiện: tên, nối VÀ/HOẶC, từng dòng "trường – phép so sánh – giá trị". */
+/**
+ * Hộp sửa một điều kiện, theo mô hình của 1Office nhưng gọn hơn: tên điều kiện; các NHÓM "Đồng thời thỏa mãn các điều kiện
+ * sau" (mỗi nhóm nhiều dòng "trường – phép so sánh – giá trị", nối VÀ); nhiều nhóm nối HOẶC (thỏa một nhóm là đi theo nhánh).
+ * "+" trong nhóm thêm dòng, "+" ngoài thêm nhóm; có xoá dòng, xoá nhóm. Màn hẹp xếp dọc.
+ */
 export function BranchDialog({
   kind,
   branch,
@@ -357,15 +373,25 @@ export function BranchDialog({
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(branch), [draft, branch]);
   const fields = fieldsOf(kind);
   const fieldOptions = fields.map((field) => ({ value: field.code, label: field.label, description: field.hint }));
-  const update = (index: number, next: ApprovalFlowCondition) =>
-    setDraft((current) => ({ ...current, conditions: current.conditions.map((item, position) => (position === index ? next : item)) }));
+  const patchGroup = (groupId: string, change: (group: ApprovalFlowConditionGroup) => ApprovalFlowConditionGroup | null) =>
+    setDraft((current) => ({
+      ...current,
+      groups: current.groups.flatMap((group) => {
+        if (group.id !== groupId) return [group];
+        const next = change(group);
+        return next ? [next] : [];
+      }),
+    }));
+  const update = (groupId: string, index: number, next: ApprovalFlowCondition) =>
+    patchGroup(groupId, (group) => ({ ...group, conditions: group.conditions.map((item, position) => (position === index ? next : item)) }));
+
   return (
     <CrmDialog
       open
       extraWide
       title={readOnly ? 'Điều kiện' : 'Sửa điều kiện'}
-      subtitle="Báo giá thỏa điều kiện thì đi theo các bước của nhánh này; không thì xét điều kiện kế tiếp."
-      submitLabel={readOnly ? 'Đóng' : 'Xong'}
+      subtitle="Thỏa điều kiện thì đi theo các bước của nhánh này; không thỏa thì xét điều kiện kế tiếp."
+      submitLabel={readOnly ? 'Đóng' : 'Cập nhật'}
       hideCancel={readOnly}
       dirty={dirty}
       onClose={onClose}
@@ -391,56 +417,79 @@ export function BranchDialog({
             value={draft.name}
             maxLength={APPROVAL_FLOW_LIMITS.name}
             readOnly={readOnly}
-            placeholder="Ví dụ: Đơn lớn của khách VIP"
+            placeholder="Ví dụ: Đơn lớn của phòng thí nghiệm"
             onChange={(event) => setDraft({ ...draft, name: event.target.value })}
           />
         </Field>
-        {draft.conditions.length > 1 ? (
-          <div className={local.radioRow} role="radiogroup" aria-label="Cách nối các điều kiện">
-            <label>
-              <input type="radio" name="branch-match" checked={draft.match === 'all'} disabled={readOnly} onChange={() => setDraft({ ...draft, match: 'all' })} /> Thỏa tất cả (VÀ)
-            </label>
-            <label>
-              <input type="radio" name="branch-match" checked={draft.match === 'any'} disabled={readOnly} onChange={() => setDraft({ ...draft, match: 'any' })} /> Thỏa một trong các điều kiện (HOẶC)
-            </label>
-          </div>
-        ) : null}
-        <div className={local.rows} role="group" aria-label="Các điều kiện">
-          {draft.conditions.map((condition, index) => {
-            const field = approvalFlowField(kind, condition.field) ?? fields[0];
-            return (
-              <div key={condition.id} className={`${local.editRow} ${local.condRow}`} role="group" aria-label={`Điều kiện ${index + 1}`}>
-                <SearchableSelect
-                  options={fieldOptions}
-                  value={condition.field}
-                  disabled={readOnly}
-                  searchInDropdown
-                  hideDropdownSearch={fieldOptions.length <= 8}
-                  name="Trường"
-                  onChange={(code) => update(index, changeConditionField(kind, condition, code))}
-                />
-                <SearchableSelect
-                  {...SHORT_LIST}
-                  options={operatorsOf(field)}
-                  value={condition.op}
-                  disabled={readOnly}
-                  name="Phép so sánh"
-                  onChange={(op) => update(index, changeConditionOperator(condition, op as ApprovalFlowCondition['op']))}
-                />
-                <ConditionValue kind={kind} condition={condition} field={field} catalog={catalog} disabled={readOnly} onChange={(next) => update(index, next)} />
-                {readOnly || draft.conditions.length <= 1 ? (
-                  <span />
-                ) : (
-                  <IconAction label="Bỏ điều kiện" icon={<X size={15} />} onClick={() => setDraft({ ...draft, conditions: draft.conditions.filter((_, position) => position !== index) })} />
-                )}
-                {field.hint ? <span className={local.hint} style={{ gridColumn: '1 / -1' }}>{field.hint}</span> : null}
+        <div className={local.groups} role="group" aria-label="Các nhóm điều kiện">
+          {draft.groups.map((group, groupIndex) => (
+            <div key={group.id} style={{ display: 'contents' }}>
+              {groupIndex > 0 ? <span className={local.orWord}>HOẶC</span> : null}
+              <div className={local.group} role="group" aria-label={`Nhóm điều kiện ${groupIndex + 1}`}>
+                <div className={local.groupHead}>
+                  <span>Đồng thời thỏa mãn các điều kiện sau</span>
+                  {readOnly || draft.groups.length <= 1 ? null : (
+                    <IconAction label={`Xoá nhóm ${groupIndex + 1}`} icon={<X size={15} />} onClick={() => patchGroup(group.id, () => null)} />
+                  )}
+                </div>
+                {group.conditions.map((condition, index) => {
+                  const field = approvalFlowField(kind, condition.field) ?? fields[0];
+                  return (
+                    <div key={condition.id} className={`${local.editRow} ${local.condRow}`} role="group" aria-label={`Điều kiện ${groupIndex + 1}.${index + 1}`}>
+                      <SearchableSelect
+                        options={fieldOptions}
+                        value={condition.field}
+                        disabled={readOnly}
+                        searchInDropdown
+                        hideDropdownSearch={fieldOptions.length <= 8}
+                        name="Trường"
+                        onChange={(code) => update(group.id, index, changeConditionField(kind, condition, code))}
+                      />
+                      <SearchableSelect
+                        {...SHORT_LIST}
+                        options={operatorsOf(field)}
+                        value={condition.op}
+                        disabled={readOnly}
+                        name="Phép so sánh"
+                        onChange={(op) => update(group.id, index, changeConditionOperator(condition, op as ApprovalFlowCondition['op']))}
+                      />
+                      <ConditionValue condition={condition} field={field} catalog={catalog} disabled={readOnly} onChange={(next) => update(group.id, index, next)} />
+                      {readOnly || (group.conditions.length <= 1 && draft.groups.length <= 1) ? (
+                        <span />
+                      ) : (
+                        <IconAction
+                          label="Bỏ dòng điều kiện"
+                          icon={<X size={15} />}
+                          onClick={() =>
+                            patchGroup(group.id, (current) =>
+                              current.conditions.length <= 1 ? null : { ...current, conditions: current.conditions.filter((_, position) => position !== index) },
+                            )
+                          }
+                        />
+                      )}
+                      {field.hint ? <span className={local.hint} style={{ gridColumn: '1 / -1' }}>{field.hint}</span> : null}
+                    </div>
+                  );
+                })}
+                {!readOnly && group.conditions.length < APPROVAL_FLOW_LIMITS.conditions ? (
+                  <div>
+                    <button
+                      type="button"
+                      className={styles.buttonGhost}
+                      aria-label={`Thêm dòng điều kiện vào nhóm ${groupIndex + 1}`}
+                      onClick={() => patchGroup(group.id, (current) => ({ ...current, conditions: [...current.conditions, blankCondition(kind)] }))}
+                    >
+                      <Plus size={14} /> Thêm điều kiện (và)
+                    </button>
+                  </div>
+                ) : null}
               </div>
-            );
-          })}
-          {!readOnly && draft.conditions.length < APPROVAL_FLOW_LIMITS.conditions ? (
+            </div>
+          ))}
+          {!readOnly && draft.groups.length < APPROVAL_FLOW_LIMITS.groups ? (
             <div>
-              <button type="button" className={styles.buttonGhost} onClick={() => setDraft({ ...draft, conditions: [...draft.conditions, blankCondition(kind)] })}>
-                <Plus size={14} /> Thêm điều kiện
+              <button type="button" className={styles.buttonGhost} aria-label="Thêm nhóm điều kiện" onClick={() => setDraft({ ...draft, groups: [...draft.groups, blankGroup(kind)] })}>
+                <Plus size={14} /> Thêm nhóm (hoặc)
               </button>
             </div>
           ) : null}

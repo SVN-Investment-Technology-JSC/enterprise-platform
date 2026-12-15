@@ -6,6 +6,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import type { ReactNode } from 'react';
 import { ApprovalFlowsPage } from './approval-flows-page';
 
+jest.mock('../settings/approval-settings', () => ({ ApprovalThresholdsPanel: () => <div>Bảng ngưỡng</div> }));
 jest.mock('../sales.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
 jest.mock('./approval-flows.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
 
@@ -215,8 +216,7 @@ const flow = (patch: Partial<ApprovalFlow> = {}): ApprovalFlow => ({
           {
             id: 'b1',
             name: 'Đơn lớn',
-            match: 'all',
-            conditions: [{ id: 'c1', field: 'tong_gia_tri', op: 'gte', value: 1_000_000_000 }],
+            groups: [{ id: 'g1', conditions: [{ id: 'c1', field: 'tong_gia_tri', op: 'gte', value: 1_000_000_000 }] }],
             steps: [step('s1', 'Tổng giám đốc duyệt', 'u-binh', 'Trần Bình')],
           },
         ],
@@ -233,8 +233,12 @@ const CATALOG: ApprovalFlowOptions = {
     { id: 'u-an', name: 'Nguyễn An' },
     { id: 'u-binh', name: 'Trần Bình' },
   ],
-  positions: [{ id: 'p1', name: 'Giám đốc', unitName: 'Kinh doanh' }],
-  units: [{ id: 'unit1', name: 'Phòng Kinh doanh', parentId: null }],
+  positions: [{ id: 'p1', name: 'Giám đốc', unitName: 'Kinh doanh', unitId: 'unit1' }],
+  units: [
+    { id: 'unit0', name: 'Công ty', parentId: null },
+    { id: 'unit1', name: 'Phòng Kinh doanh', parentId: 'unit0' },
+    { id: 'unit2', name: 'Phòng thí nghiệm', parentId: 'unit0' },
+  ],
   customerGroups: [{ id: 'g1', name: 'Khách VIP' }],
   quoteTypes: [],
 };
@@ -338,7 +342,29 @@ describe('Danh sách Quy trình duyệt', () => {
     mockApi.listApprovalFlows.mockResolvedValue([]);
     render(<ApprovalFlowsPage onOpenFlow={jest.fn()} />);
     expect(await screen.findByText('Chưa có quy trình duyệt nào')).toBeTruthy();
-    expect(screen.getByText(/vẫn duyệt theo cách đang cấu hình/)).toBeTruthy();
+    expect(screen.getByText(/Chưa có quy trình thì hợp đồng, đơn bán không cần duyệt/)).toBeTruthy();
+    // Báo giá chưa có quy trình: một dòng ghi chú, nút tạo và lối mở Ngưỡng duyệt.
+    expect(screen.getByText('Báo giá chưa có quy trình duyệt')).toBeTruthy();
+    expect(screen.getByText(/Báo giá vượt ngưỡng duyệt theo cách mặc định/)).toBeTruthy();
+    expect((screen.getByRole('link', { name: 'Ngưỡng duyệt' }) as HTMLAnchorElement).getAttribute('href')).toBe('#settings/approval-flows/thresholds');
+  });
+
+  it('đã có luồng Báo giá thì không hiện ghi chú; tạo mới cho mọi đối tượng cần duyệt', async () => {
+    const { section } = await renderList();
+    expect(screen.queryByText('Báo giá chưa có quy trình duyệt')).toBeNull();
+    expect(section).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Tạo quy trình/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Tạo quy trình duyệt' });
+    const options = within(within(dialog).getByLabelText('Đối tượng duyệt')).getAllByRole('option').map((option) => option.textContent);
+    expect(options).toEqual(expect.arrayContaining(['Báo giá', 'Hợp đồng bán', 'Đơn bán', 'Đơn bán vượt hạn mức công nợ']));
+  });
+
+  it('trang Ngưỡng duyệt mở được khi chưa có luồng, có nút quay lại', async () => {
+    const onOpenFlow = jest.fn();
+    render(<ApprovalFlowsPage flowId="thresholds" onOpenFlow={onOpenFlow} />);
+    expect(screen.getByText('Bảng ngưỡng')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Danh sách/ }));
+    expect(onOpenFlow).toHaveBeenCalledWith(undefined);
   });
 });
 
@@ -353,7 +379,7 @@ describe('Trình thiết kế sơ đồ', () => {
     const { diagram } = await renderDesigner();
     expect(within(diagram).getByText('Bắt đầu')).toBeTruthy();
     expect(within(diagram).getByText('Đơn lớn')).toBeTruthy();
-    expect(within(diagram).getByText('Tổng giá trị báo giá ≥ 1.000.000.000 đ')).toBeTruthy();
+    expect(within(diagram).getByText('Giá trị báo giá ≥ 1.000.000.000 đ')).toBeTruthy();
     expect(within(diagram).getByText('Thỏa mãn')).toBeTruthy();
     expect(within(diagram).getByText('Không thỏa mãn ↓')).toBeTruthy();
     expect(within(diagram).getByText('Còn lại')).toBeTruthy();
@@ -405,7 +431,7 @@ describe('Trình thiết kế sơ đồ', () => {
     const dialog = screen.getByRole('dialog', { name: 'Sửa điều kiện' });
     fireEvent.change(within(dialog).getByLabelText('Phép so sánh'), { target: { value: 'lt' } });
     fireEvent.change(within(dialog).getByLabelText('Trường'), { target: { value: 'co_dong_tu_do' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xong' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cập nhật' }));
     expect(screen.getAllByRole('group', { name: /Khối điều kiện/ })).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: 'Hoàn tác' }));
     expect(screen.getAllByRole('group', { name: /Khối điều kiện/ })).toHaveLength(2);
@@ -419,11 +445,14 @@ describe('Trình thiết kế sơ đồ', () => {
     const { diagram } = await renderDesigner();
     fireEvent.click(within(diagram).getByRole('button', { name: 'Điều kiện Đơn lớn' }));
     const dialog = screen.getByRole('dialog', { name: 'Sửa điều kiện' });
-    fireEvent.change(within(dialog).getByLabelText('Tổng giá trị báo giá'), { target: { value: '2000000000' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: /Thêm điều kiện/ }));
-    fireEvent.click(within(dialog).getByLabelText(/Thỏa một trong các điều kiện/));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xong' }));
-    expect(within(screen.getByRole('group', { name: 'Sơ đồ quy trình duyệt' })).getByText(/≥ 2.000.000.000 đ hoặc/)).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText('Giá trị báo giá'), { target: { value: '2000000000' } });
+    // "+" trong nhóm thêm một dòng (VÀ), "+" ngoài thêm một nhóm (HOẶC).
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Thêm dòng điều kiện vào nhóm 1' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Thêm nhóm điều kiện' }));
+    expect(within(dialog).getAllByRole('group', { name: /^Nhóm điều kiện/ })).toHaveLength(2);
+    expect(within(dialog).getByText('HOẶC')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cập nhật' }));
+    expect(within(screen.getByRole('group', { name: 'Sơ đồ quy trình duyệt' })).getByText(/≥ 2\.000\.000\.000 đ và .*\) hoặc \(/)).toBeTruthy();
   });
 
   it('khối "Còn lại" và nhánh có nút thêm bước', async () => {
@@ -446,6 +475,58 @@ describe('Trình thiết kế sơ đồ', () => {
     fireEvent.click(within(diagram).getByRole('button', { name: /Kế toán kiểm tra/ }));
     const dialog = screen.getByRole('dialog', { name: 'Bước duyệt' });
     expect(within(dialog).queryByRole('button', { name: /Thêm người duyệt/ })).toBeNull();
+  });
+
+  it('thẻ Ngưỡng chỉ có ở luồng Báo giá', async () => {
+    await renderDesigner();
+    fireEvent.click(screen.getByRole('tab', { name: 'Ngưỡng' }));
+    expect(screen.getByText('Bảng ngưỡng')).toBeTruthy();
+    expect(screen.getByText(/Ngưỡng là một phần của luồng duyệt Báo giá/)).toBeTruthy();
+  });
+
+  it('luồng Hợp đồng bán: không có thẻ Ngưỡng; điều kiện có trường của hợp đồng', async () => {
+    mockApi.loadApprovalFlow.mockResolvedValue(
+      flow({
+        kind: 'CONTRACT',
+        spec: {
+          nodes: [
+            { type: 'decision', id: 'd1', branches: [{ id: 'b1', name: 'Hợp đồng lớn', groups: [{ id: 'g1', conditions: [{ id: 'c1', field: 'gia_tri_hop_dong', op: 'lte', value: 1_000_000_000 }] }], steps: [step('s1', 'Quản lý duyệt')] }], otherwise: [step('s2', 'Tổng giám đốc duyệt')] },
+          ],
+        },
+      }),
+    );
+    const { diagram } = await renderDesigner();
+    expect(screen.queryByRole('tab', { name: 'Ngưỡng' })).toBeNull();
+    expect(within(diagram).getByText('Giá trị hợp đồng ≤ 1.000.000.000 đ')).toBeTruthy();
+    fireEvent.click(within(diagram).getByRole('button', { name: 'Điều kiện Hợp đồng lớn' }));
+    const dialog = screen.getByRole('dialog', { name: 'Sửa điều kiện' });
+    const fields = within(within(dialog).getByLabelText('Trường')).getAllByRole('option').map((option) => option.textContent);
+    expect(fields).toEqual(expect.arrayContaining(['Giá trị hợp đồng', 'Loại hợp đồng', 'Số đợt thanh toán', 'Người tạo thuộc đơn vị/chức danh']));
+    expect(fields).not.toContain('Giá trị báo giá');
+  });
+
+  it('"Người tạo thuộc": chọn đơn vị, chức danh bằng cây có tìm kiếm, hiện chip và bỏ được; nhiều tầng giá trị trong cùng nhóm', async () => {
+    const { diagram } = await renderDesigner();
+    fireEvent.click(within(diagram).getByRole('button', { name: 'Điều kiện Đơn lớn' }));
+    const dialog = screen.getByRole('dialog', { name: 'Sửa điều kiện' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Thêm dòng điều kiện vào nhóm 1' }));
+    const second = within(dialog).getByRole('group', { name: 'Điều kiện 1.2' });
+    fireEvent.change(within(second).getByLabelText('Trường'), { target: { value: 'nguoi_tao_thuoc' } });
+    expect(within(second).getByLabelText('Phép so sánh')).toBeTruthy();
+    fireEvent.click(within(second).getByRole('button', { name: 'Chọn đơn vị, chức danh' }));
+    fireEvent.change(within(second).getByLabelText('Tìm đơn vị, chức danh'), { target: { value: 'thi nghiem' } });
+    // Tìm không dấu: chỉ còn nhánh Công ty › Phòng thí nghiệm.
+    expect(within(second).queryByLabelText('Phòng Kinh doanh')).toBeNull();
+    fireEvent.click(within(second).getByRole('checkbox', { name: /Phòng thí nghiệm/ }));
+    expect(within(second).getByTitle('Công ty › Phòng thí nghiệm')).toBeTruthy();
+    fireEvent.change(within(second).getByLabelText('Tìm đơn vị, chức danh'), { target: { value: 'giam doc' } });
+    fireEvent.click(within(second).getByRole('checkbox', { name: /Giám đốc/ }));
+    expect(within(second).getByTitle('Giám đốc (Kinh doanh)')).toBeTruthy();
+    fireEvent.click(within(second).getByRole('button', { name: 'Bỏ Giám đốc (Kinh doanh)' }));
+    expect(within(second).queryByTitle('Giám đốc (Kinh doanh)')).toBeNull();
+    fireEvent.click(within(second).getByRole('button', { name: 'Đóng cây tổ chức' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cập nhật' }));
+    expect(within(screen.getByRole('group', { name: 'Sơ đồ quy trình duyệt' })).getByText(/và .*thuộc Công ty › Phòng thí nghiệm/)).toBeTruthy();
   });
 
   it('thẻ Tổng quan: người theo dõi, hiển thị sơ đồ; thẻ Lịch sử', async () => {
