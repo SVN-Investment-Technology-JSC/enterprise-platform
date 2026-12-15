@@ -78,6 +78,10 @@ export function Popconfirm({
     top: 0,
     left: 0,
   });
+  // Hướng đặt thực tế (có thể lật so với `placement` khi thiếu chỗ) và vị trí mũi tên so với mép trái popup.
+  const [placed, setPlaced] = useState<{ placement: PopconfirmPlacement; arrowX?: number }>({
+    placement,
+  });
   const [busy, setBusy] = useState(false);
   const [inputValue, setInputValue] = useState('');
   const reasonId = useId();
@@ -95,12 +99,24 @@ export function Popconfirm({
     let top = 0;
     let left = 0;
 
-    switch (placement) {
+    // Nút sát mép trên (ví dụ tiêu đề drawer) thì popup đặt "top" không đủ chỗ và bị kẹp đè lên nút: lật xuống dưới.
+    // Ngược lại, đặt "bottom" mà thiếu chỗ phía dưới còn phía trên đủ chỗ thì lật lên.
+    const edge = 8;
+    const roomAbove = triggerRect.top - popupRect.height - edge;
+    const roomBelow = window.innerHeight - triggerRect.bottom - popupRect.height - edge;
+    let effective: PopconfirmPlacement = placement;
+    if (placement.startsWith('top') && roomAbove < 8 && roomBelow >= 8) {
+      effective = placement.replace('top', 'bottom') as PopconfirmPlacement;
+    } else if (placement.startsWith('bottom') && roomBelow < 8 && roomAbove >= 8) {
+      effective = placement.replace('bottom', 'top') as PopconfirmPlacement;
+    }
+
+    switch (effective) {
       case 'bottom':
       case 'bottom-start':
         top = triggerRect.bottom + 8;
         left =
-          placement === 'bottom-start'
+          effective === 'bottom-start'
             ? triggerRect.left
             : triggerRect.left + (triggerRect.width - popupRect.width) / 2;
         break;
@@ -140,6 +156,15 @@ export function Popconfirm({
     top = Math.max(
       padding,
       Math.min(top, window.innerHeight - popupRect.height - padding),
+    );
+
+    // Mũi tên trỏ vào giữa nút dù popup bị đẩy lệch để vừa khung nhìn.
+    const vertical = effective.startsWith('top') || effective.startsWith('bottom');
+    const arrowX = vertical
+      ? Math.max(14, Math.min(triggerRect.left + triggerRect.width / 2 - left, popupRect.width - 14))
+      : undefined;
+    setPlaced((current) =>
+      current.placement === effective && current.arrowX === arrowX ? current : { placement: effective, arrowX },
     );
 
     if (portalContainer && portalContainer !== document.body) {
@@ -311,14 +336,15 @@ export function Popconfirm({
             >
               <div
                 className={`${styles.popconfirmArrow} ${
-                  placement.startsWith('bottom')
+                  placed.placement.startsWith('bottom')
                     ? styles.arrowBottom
-                    : placement.startsWith('left')
+                    : placed.placement.startsWith('left')
                       ? styles.arrowLeft
-                      : placement.startsWith('right')
+                      : placed.placement.startsWith('right')
                         ? styles.arrowRight
                         : styles.arrowTop
                 }`}
+                style={placed.arrowX === undefined ? undefined : { left: `${placed.arrowX}px` }}
               />
               <div className={styles.popconfirmContent}>
                 <div className={styles.popconfirmHeader}>

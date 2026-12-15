@@ -1,3 +1,5 @@
+import type { InventoryNumberingSettings } from './material-code.js';
+
 // Inventory Service (AMM - Asset & Materials Management)
 // Schema: inventory_schema
 // Principles: Ledger-only inventory, hierarchical assets, serialized tracking, pessimistic locking
@@ -91,7 +93,8 @@ export interface CreateAssetRequest {
 }
 
 export interface CreateMaterialRequest {
-  readonly code: string;
+  /** Bỏ trống để Kho tự cấp mã theo quy tắc ở Cài đặt > Đánh số mã; gõ tay thì dùng đúng mã gõ. */
+  readonly code?: string;
   readonly name: string;
   readonly category: MaterialCategory;
   /** Loại vật tư, giá trị lấy từ danh mục trong Cài đặt (catalog.asset.types). */
@@ -1467,6 +1470,7 @@ export const INVENTORY_SETTINGS_KEYS = [
   'catalog.material',
   'catalog.asset',
   'catalog.unit',
+  'numbering.material',
   'catalog.trade',
   'catalog.supplier',
   'supplier.input',
@@ -1561,8 +1565,27 @@ export interface InventoryCatalogSettings {
  * ("Cái", "cái", "chiếc") và không cộng gộp được. Cho chọn từ danh mục thì mọi
  * dòng nói cùng một ngôn ngữ; admin tự thêm/xoá nên không phải chờ bản mới.
  */
+/**
+ * Đơn vị dựng sẵn của dịch vụ, lấy từ các tệp dịch vụ thực tế (xếp theo mức dùng). Chỉ là mặc định cho tenant chưa khai:
+ * admin thêm bớt ở Cài đặt > Đơn vị tính.
+ */
+export const DEFAULT_SERVICE_UNITS: readonly string[] = [
+  'Gói',
+  'Hệ thống',
+  'Bộ',
+  'Máy',
+  'Tổ máy',
+  'Nhà máy',
+  'Mẫu',
+  'Điểm đo',
+  'Vị trí',
+];
+
 export interface InventoryUnitCatalog {
+  /** Đơn vị của hàng hóa (Cái, Mét, Kg...). */
   readonly units: readonly string[];
+  /** Đơn vị của dịch vụ (Gói, Hệ thống, Điểm đo...); danh mục riêng vì dịch vụ không đếm bằng đơn vị của hàng. */
+  readonly serviceUnits: readonly string[];
 }
 
 /**
@@ -1732,6 +1755,7 @@ export interface InventorySettings {
   readonly 'catalog.material': InventoryCatalogSettings;
   readonly 'catalog.asset': InventoryCatalogSettings;
   readonly 'catalog.unit': InventoryUnitCatalog;
+  readonly 'numbering.material': InventoryNumberingSettings;
   readonly 'catalog.trade': InventoryTradeCatalog;
   readonly 'catalog.supplier': InventorySupplierCatalog;
   readonly 'supplier.input': InventorySupplierInputSettings;

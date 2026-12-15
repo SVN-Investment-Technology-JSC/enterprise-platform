@@ -31,6 +31,7 @@ jest.mock('../../../packages/features/inventory/src/lib/inventory-api', () => ({
   reactivateMaterial: (code: string) => mockReactivate(code),
   deleteMaterial: (code: string) => mockDelete(code),
   loadMaterialHistory: (code: string) => mockHistory(code),
+  previewMaterialCode: (group: string) => Promise.resolve({ code: group === 'SERVICE' ? 'DV_001' : 'HH_0001' }),
   // Nhóm Vị trí lưu trữ của drawer và ô tìm theo vị trí: mặc định chưa có vị trí nào.
   loadMaterialStorageLocations: () => Promise.resolve([]),
   replaceMaterialStorageLocations: () => Promise.resolve([]),
@@ -388,12 +389,14 @@ describe('TradeItemsPage', () => {
     expect(mockHistory).toHaveBeenCalledWith('VT-001');
   });
 
-  it('drawer của dịch vụ không tải lịch sử xuất nhập và báo không quản lý tồn', async () => {
+  it('drawer của dịch vụ không có tồn, xuất nhập, vị trí lưu trữ', async () => {
     render(<TradeItemsPage canManage warehouses={warehouses} stock={stock} catalog={CATALOG} />);
     fireEvent.click(await screen.findByText('Dịch vụ lắp đặt'));
     const drawer = screen.getByRole('dialog', { name: 'Chi tiết DV-001' });
-    expect(within(drawer).getByText(/không có lịch sử xuất nhập/)).toBeTruthy();
-    expect(within(drawer).getByText('Dịch vụ không quản lý tồn kho.')).toBeTruthy();
+    expect(within(drawer).queryByText('Lịch sử xuất nhập')).toBeNull();
+    expect(within(drawer).queryByText('Tồn kho')).toBeNull();
+    expect(within(drawer).queryByText('Vị trí lưu trữ')).toBeNull();
+    expect(within(drawer).queryByText('Đối tượng liên quan')).toBeNull();
     expect(mockHistory).not.toHaveBeenCalled();
     // Chưa khai thuế suất: báo bên bán tính mặc định 10%.
     expect(within(drawer).getByText('Chưa khai (10%)')).toBeTruthy();
@@ -465,8 +468,9 @@ describe('TradeItemsPage', () => {
     expect(submit.disabled).toBe(true);
     fireEvent.change(within(dialog).getByLabelText(/^Mã/), { target: { value: 'vt-new' } });
     fireEvent.change(within(dialog).getByLabelText(/^Tên/), { target: { value: 'Hàng mới' } });
-    fireEvent.change(within(dialog).getByLabelText(/^Đơn vị/), { target: { value: 'Bộ' } });
     fireEvent.change(within(dialog).getByLabelText('— Chọn nhóm —'), { target: { value: 'SERVICE' } });
+    // Đổi nhóm xóa đơn vị (mỗi nhóm một danh mục), nên chọn đơn vị sau khi đổi nhóm.
+    fireEvent.change(within(dialog).getByLabelText(/^Đơn vị/), { target: { value: 'Bộ' } });
     // Phân loại chỉ có của dịch vụ.
     const category = within(dialog).getByLabelText('— Chọn phân loại —') as HTMLSelectElement;
     expect([...category.options].map((o) => o.value)).toEqual(['', 'Lắp đặt', 'Bảo trì']);
@@ -494,12 +498,67 @@ describe('TradeItemsPage', () => {
     const dialog = screen.getByRole('dialog', { name: 'Tạo hàng hóa' });
     fireEvent.change(within(dialog).getByLabelText(/^Mã/), { target: { value: 'a' } });
     fireEvent.change(within(dialog).getByLabelText(/^Tên/), { target: { value: 'A' } });
-    fireEvent.change(within(dialog).getByLabelText(/^Đơn vị/), { target: { value: 'Cái' } });
     fireEvent.change(within(dialog).getByLabelText('— Chọn phân loại —'), { target: { value: 'Thiết bị đo' } });
     fireEvent.change(within(dialog).getByLabelText('— Chọn nhóm —'), { target: { value: 'SERVICE' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Đơn vị/), { target: { value: 'Cái' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo mới' }));
     await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
     expect(mockCreate.mock.calls[0][0].tradeCategory).toBeUndefined();
+  });
+
+  it('tạo mới: ô Mã tự điền mã dự kiến; giữ nguyên thì không gửi mã (Kho cấp số lúc lưu), sửa thì gửi mã đã sửa', async () => {
+    render(<TradeItemsPage canManage warehouses={warehouses} catalog={CATALOG} />);
+    await screen.findByText('Cáp điện', { selector: 'td span' });
+    fireEvent.click(screen.getByRole('button', { name: /Tạo mới/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Tạo hàng hóa' });
+    const code = within(dialog).getByLabelText('Mã') as HTMLInputElement;
+    await waitFor(() => expect(code.value).toBe('HH_0001'));
+    // Đổi sang dịch vụ khi chưa sửa mã: mã đổi theo quy tắc của dịch vụ.
+    fireEvent.change(within(dialog).getByLabelText('— Chọn nhóm —'), { target: { value: 'SERVICE' } });
+    await waitFor(() => expect(code.value).toBe('DV_001'));
+    fireEvent.change(within(dialog).getByLabelText(/^Tên/), { target: { value: 'Không sửa mã' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Đơn vị/), { target: { value: 'Gói' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo mới' }));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    expect(mockCreate.mock.calls[0][0].code).toBeUndefined();
+  });
+
+  it('tạo mới: mã đã sửa tay thì gửi mã đó (in hoa) và không bị ghi đè khi đổi nhóm', async () => {
+    render(<TradeItemsPage canManage warehouses={warehouses} catalog={CATALOG} />);
+    await screen.findByText('Cáp điện', { selector: 'td span' });
+    fireEvent.click(screen.getByRole('button', { name: /Tạo mới/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Tạo hàng hóa' });
+    const code = within(dialog).getByLabelText('Mã') as HTMLInputElement;
+    await waitFor(() => expect(code.value).toBe('HH_0001'));
+    fireEvent.change(code, { target: { value: 'tay-9' } });
+    fireEvent.change(within(dialog).getByLabelText('— Chọn nhóm —'), { target: { value: 'SERVICE' } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(code.value).toBe('tay-9');
+    fireEvent.change(within(dialog).getByLabelText(/^Tên/), { target: { value: 'Mã riêng' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Đơn vị/), { target: { value: 'Gói' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo mới' }));
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    expect(mockCreate.mock.calls[0][0].code).toBe('TAY-9');
+  });
+
+  it('tạo mới: dịch vụ chọn đơn vị từ danh mục riêng của dịch vụ, không phải của hàng hóa', async () => {
+    render(
+      <TradeItemsPage
+        canManage
+        warehouses={warehouses}
+        catalog={CATALOG}
+        units={['Cái', 'Mét']}
+        serviceUnits={['Gói', 'Điểm đo']}
+      />,
+    );
+    await screen.findByText('Cáp điện', { selector: 'td span' });
+    fireEvent.click(screen.getByRole('button', { name: /Tạo mới/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Tạo hàng hóa' });
+    const goodsUnit = within(dialog).getByLabelText('— Chọn đơn vị —') as HTMLSelectElement;
+    expect([...goodsUnit.options].map((o) => o.value).filter(Boolean)).toEqual(['Cái', 'Mét']);
+    fireEvent.change(within(dialog).getByLabelText('— Chọn nhóm —'), { target: { value: 'SERVICE' } });
+    const serviceUnit = within(dialog).getByLabelText('— Chọn đơn vị —') as HTMLSelectElement;
+    expect([...serviceUnit.options].map((o) => o.value).filter(Boolean)).toEqual(['Gói', 'Điểm đo']);
   });
 
   it('đơn vị: có danh mục thì chọn từ danh mục và gửi giá trị đã chọn', async () => {

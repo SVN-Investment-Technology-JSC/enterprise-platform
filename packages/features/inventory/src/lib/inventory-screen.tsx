@@ -44,6 +44,7 @@ import {
   trackingDraftFromSettings,
   type TrackingSettingsDraft,
 } from './components/tracking-settings-editor';
+import { NumberingSettingsSection, numberingSectionKey } from './components/numbering-settings-section';
 import { SupplierCatalogSection, supplierCatalogSectionKey } from './components/supplier-catalog-section';
 import { SupplierInputProvider, supplierInputState } from './supplier-input';
 import { WarehouseEditor } from './components/warehouse-editor';
@@ -353,6 +354,7 @@ export function InventoryScreen() {
   const [settingsSection, setSettingsSection] = useState('asset-fields');
   const [assetCatalogDraft, setAssetCatalogDraft] = useState<InventoryCatalogSettings>();
   const [unitDraft, setUnitDraft] = useState<readonly string[]>([]);
+  const [serviceUnitDraft, setServiceUnitDraft] = useState<readonly string[]>([]);
   /** Mẫu tên cấp vị trí lưu trữ của tenant (thứ tự có ý nghĩa: cấp đầu là lớn nhất). */
   const [levelsDraft, setLevelsDraft] = useState<readonly string[]>([]);
   const [tradeDraft, setTradeDraft] = useState<InventoryTradeCatalog>();
@@ -858,6 +860,7 @@ export function InventoryScreen() {
         setSettings(loaded);
         setAssetCatalogDraft(loaded['catalog.asset'].value);
         setUnitDraft(loaded['catalog.unit'].value.units ?? []);
+        setServiceUnitDraft(loaded['catalog.unit'].value.serviceUnits ?? []);
         setLevelsDraft(loaded['warehouse.location.levels']?.value.levels ?? []);
         setTradeDraft(loaded['catalog.trade']?.value);
         setTrackingDraft(trackingDraftFromSettings(loaded));
@@ -921,7 +924,7 @@ export function InventoryScreen() {
     try {
       const saved = await saveInventorySetting(
         'catalog.unit',
-        { units: unitDraft },
+        { units: unitDraft, serviceUnits: serviceUnitDraft },
         settings['catalog.unit'].version,
       );
       setSettings({
@@ -929,6 +932,7 @@ export function InventoryScreen() {
         'catalog.unit': saved as InventorySettingsSnapshot['catalog.unit'],
       });
       setUnitDraft((saved as InventorySettingsSnapshot['catalog.unit']).value.units ?? []);
+      setServiceUnitDraft((saved as InventorySettingsSnapshot['catalog.unit']).value.serviceUnits ?? []);
       setError(undefined);
     } catch (cause) {
       notifyError(cause instanceof Error ? cause.message : 'Không lưu được danh mục đơn vị.');
@@ -1029,7 +1033,8 @@ export function InventoryScreen() {
   }, [workspace]);
 
   const unitsDirty =
-    JSON.stringify(unitDraft) !== JSON.stringify(settings?.['catalog.unit'].value.units ?? []);
+    JSON.stringify(unitDraft) !== JSON.stringify(settings?.['catalog.unit'].value.units ?? []) ||
+    JSON.stringify(serviceUnitDraft) !== JSON.stringify(settings?.['catalog.unit'].value.serviceUnits ?? []);
 
   /** Đơn vị đang có vật tư dùng — không cho xoá khỏi danh mục. */
   const usedUnits = useMemo(
@@ -1409,12 +1414,46 @@ export function InventoryScreen() {
                 {
                   id: 'units',
                   label: 'Đơn vị tính',
+                  description:
+                    'Đơn vị tính của hàng hóa và của dịch vụ khai riêng: dịch vụ tính theo Gói, Hệ thống, Điểm đo... chứ không theo Cái, Mét, Kg.',
                   render: () => (
-                    <UnitCatalogEditor
-                      units={unitDraft}
-                      usedUnits={usedUnits}
-                      disabled={!canManage || savingCards}
-                      onChange={setUnitDraft}
+                    <div className="flex flex-col gap-5">
+                      <div className="flex flex-col gap-2">
+                        <h4 className="m-0 text-sm font-bold text-slate-700">Đơn vị của hàng hóa</h4>
+                        <UnitCatalogEditor
+                          units={unitDraft}
+                          usedUnits={usedUnits}
+                          disabled={!canManage || savingCards}
+                          onChange={setUnitDraft}
+                        />
+                      </div>
+                      <div className="flex flex-col gap-2">
+                        <h4 className="m-0 text-sm font-bold text-slate-700">Đơn vị của dịch vụ</h4>
+                        <UnitCatalogEditor
+                          units={serviceUnitDraft}
+                          usedUnits={usedUnits}
+                          disabled={!canManage || savingCards}
+                          placeholder="VD: Gói, Hệ thống, Điểm đo"
+                          onChange={setServiceUnitDraft}
+                        />
+                      </div>
+                    </div>
+                  ),
+                },
+                {
+                  id: 'numbering',
+                  label: 'Đánh số mã',
+                  description:
+                    'Quy tắc tự cấp mã cho hàng hóa và dịch vụ mới (vd HH_0001, DV_001). Người dùng vẫn gõ mã tay được.',
+                  render: () => (
+                    <NumberingSettingsSection
+                      key={numberingSectionKey(settings)}
+                      settings={settings}
+                      canManage={canManage}
+                      onSaved={(message) => {
+                        notify(message);
+                        void loadInventorySettings().then(setSettings).catch(() => undefined);
+                      }}
                     />
                   ),
                 },
@@ -1534,7 +1573,7 @@ export function InventoryScreen() {
               dirty={
                 settingsSection === 'tracking'
                   ? trackingDirty
-                  : settingsSection === 'warehouses' || settingsSection === 'suppliers' || settingsSection === 'approval'
+                  : settingsSection === 'warehouses' || settingsSection === 'suppliers' || settingsSection === 'approval' || settingsSection === 'numbering'
                     ? false
                     : settingsSection === 'asset-fields'
                     ? catalogDirty
@@ -1550,7 +1589,7 @@ export function InventoryScreen() {
               onSave={
                 settingsSection === 'tracking'
                   ? saveTracking
-                  : settingsSection === 'warehouses' || settingsSection === 'suppliers' || settingsSection === 'approval'
+                  : settingsSection === 'warehouses' || settingsSection === 'suppliers' || settingsSection === 'approval' || settingsSection === 'numbering'
                     ? () => undefined
                     : settingsSection === 'asset-fields'
                     ? saveAssetCatalog
@@ -1568,7 +1607,8 @@ export function InventoryScreen() {
                   : settingsSection === 'asset-fields'
                   ? setAssetCatalogDraft(settings?.['catalog.asset'].value)
                   : settingsSection === 'units'
-                    ? setUnitDraft(settings?.['catalog.unit'].value.units ?? [])
+                    ? (setUnitDraft(settings?.['catalog.unit'].value.units ?? []),
+                      setServiceUnitDraft(settings?.['catalog.unit'].value.serviceUnits ?? []))
                     : settingsSection === 'location-levels'
                       ? setLevelsDraft(settings?.['warehouse.location.levels']?.value.levels ?? [])
                       : settingsSection === 'trade'
@@ -1607,6 +1647,7 @@ export function InventoryScreen() {
                   stock={workspace.stock}
                   catalog={settings?.['catalog.trade']?.value}
                   units={settings?.['catalog.unit']?.value.units}
+                  serviceUnits={settings?.['catalog.unit']?.value.serviceUnits}
                   locationLevels={settings?.['warehouse.location.levels']?.value.levels}
                   onChanged={() => void reload()}
                   onCatalogChanged={() => void loadInventorySettings().then(setSettings).catch(() => undefined)}

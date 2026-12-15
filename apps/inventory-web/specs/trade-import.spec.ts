@@ -12,6 +12,9 @@ import {
   tradeTemplateRows,
   unimportedLines,
   unimportedRecords,
+  validateImportFile,
+  canonicalUnit,
+  IMPORT_FILE_MAX_BYTES,
 } from '@enterprise-platform/feature-inventory';
 
 const catalog = { goodsCategories: ['HH_1'], serviceCategories: ['DV_1'], usageModes: ['Chỉ bán'] };
@@ -159,7 +162,7 @@ describe('Nhập hàng hóa: chuẩn hóa dòng', () => {
     expect(catalogAdditionsFor(rows, options)).toEqual({ goodsCategories: [], serviceCategories: [], usageModes: [] });
   });
 
-  it('báo lỗi theo dòng: thiếu mã, mã lặp, giá âm, ngày sai; mã vạch hỏng bị bỏ', () => {
+  it('báo lỗi theo dòng: mã lặp, giá âm, ngày sai; mã trống hợp lệ (Kho tự cấp); mã vạch hỏng bị bỏ', () => {
     const sheet = sheetFromRecords([
       { Mã: 'A', Tên: 'x', 'Đơn vị': 'Cái', 'Giá bán': '-5' },
       { Mã: '', Tên: 'x', 'Đơn vị': 'Cái' },
@@ -169,7 +172,9 @@ describe('Nhập hàng hóa: chuẩn hóa dòng', () => {
     ]);
     const rows = buildImportRows(sheet, baseOptions(sheet));
     expect(rows[0].error).toBe('Giá bán phải là số không âm.');
-    expect(rows[1].error).toBe('Thiếu mã.');
+    // Mã trống không còn là lỗi: Kho cấp mã theo quy tắc ở Cài đặt > Đánh số mã.
+    expect(rows[1].error).toBeUndefined();
+    expect(rows[1].input?.code).toBeUndefined();
     expect(rows[2].error).toMatch(/Ngày tạo/);
     expect(rows[3].input?.barcode).toBeUndefined();
     expect(rows[4].error).toBe('Mã B bị lặp trong tệp.');
@@ -255,7 +260,7 @@ describe('Nhập hàng hóa: xuất các dòng chưa nhập được', () => {
       { Mã: 'A', Tên: 'Đã tạo', 'Đơn vị': 'Cái', 'Ghi chú': 'a' },
       { Mã: 'B', Tên: 'Trùng với hàng đang có', 'Đơn vị': 'Cái', 'Ghi chú': 'b' },
       { Mã: 'C', Tên: 'x'.repeat(300), 'Đơn vị': 'Cái', 'Ghi chú': 'c' },
-      { Mã: '', Tên: 'Thiếu mã', 'Đơn vị': 'Cái', 'Ghi chú': 'd' },
+      { Mã: 'D', Tên: 'Thiếu đơn vị', 'Đơn vị': '', 'Ghi chú': 'd' },
       { Mã: 'A', Tên: 'Lặp trong tệp', 'Đơn vị': 'Cái', 'Ghi chú': 'e' },
       { Mã: 'F', Tên: 'Kho từ chối', 'Đơn vị': 'Cái', 'Ghi chú': 'f' },
     ]);
@@ -275,7 +280,7 @@ describe('Nhập hàng hóa: xuất các dòng chưa nhập được', () => {
     const data = sheet();
     const records = unimportedRecords(data, [5, 7]);
     expect(records).toEqual([
-      { Mã: '', Tên: 'Thiếu mã', 'Đơn vị': 'Cái', 'Ghi chú': 'd' },
+      { Mã: 'D', Tên: 'Thiếu đơn vị', 'Đơn vị': '', 'Ghi chú': 'd' },
       { Mã: 'F', Tên: 'Kho từ chối', 'Đơn vị': 'Cái', 'Ghi chú': 'f' },
     ]);
     expect(Object.keys(records[0])).toEqual(data.headers);
@@ -285,5 +290,63 @@ describe('Nhập hàng hóa: xuất các dòng chưa nhập được', () => {
     const data = sheet();
     const built = buildImportRows(data, baseOptions(data));
     expect(unimportedLines(built, [{ line: 0 }])).toEqual([2, 3, 4, 5, 7]);
+  });
+});
+
+describe('validateImportFile', () => {
+  const file = (name: string, bytes: number[] | string) =>
+    new File([typeof bytes === 'string' ? bytes : new Uint8Array(bytes)], name);
+
+  it('nhận xlsx (chữ ký ZIP), xls (chữ ký OLE) và csv chữ thuần', async () => {
+    await expect(validateImportFile(file('a.xlsx', [0x50, 0x4b, 0x03, 0x04, 0]))).resolves.toBeUndefined();
+    await expect(
+      validateImportFile(file('a.xls', [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])),
+    ).resolves.toBeUndefined();
+    await expect(validateImportFile(file('a.csv', 'Mã,Tên,Đơn vị\nVT-1,Bu lông,Cái'))).resolves.toBeUndefined();
+  });
+
+  it('chặn đuôi lạ như .exe, kể cả khi đuôi giả nằm lót trước đuôi Excel', async () => {
+    await expect(validateImportFile(file('setup.exe', [0x4d, 0x5a, 0x90, 0]))).resolves.toMatch(/Chỉ nhận/);
+    await expect(validateImportFile(file('bao-cao.xlsx.exe', [0x50, 0x4b, 0x03, 0x04]))).resolves.toMatch(/Chỉ nhận/);
+  });
+
+  it('chặn tệp chạy được đổi tên thành .xlsx, .xls hoặc .csv', async () => {
+    const exe = [0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00, 0x00, 0x00];
+    await expect(validateImportFile(file('a.xlsx', exe))).resolves.toMatch(/không phải Excel/);
+    await expect(validateImportFile(file('a.xls', exe))).resolves.toMatch(/không phải Excel/);
+    await expect(validateImportFile(file('a.csv', exe))).resolves.toMatch(/không phải CSV/);
+  });
+
+  it('chặn tệp rỗng và tệp quá dung lượng', async () => {
+    await expect(validateImportFile(file('a.xlsx', []))).resolves.toMatch(/rỗng/);
+    const big = new File([new Uint8Array(IMPORT_FILE_MAX_BYTES + 1)], 'a.xlsx');
+    await expect(validateImportFile(big)).resolves.toMatch(/vượt quá/);
+  });
+});
+
+describe('đơn vị của dịch vụ', () => {
+  it('gộp các cách viết hoa thường về một đơn vị khi nhập, giữ nguyên đơn vị lạ', () => {
+    const sheet = sheetFromRecords(
+      ['Gói', 'GÓI', ' gói ', 'NHÀ MÁY', 'Nhà máy', 'kWp', 'PV/STRING'].map((unit, index) => ({
+        'Mã dịch vụ': `DV-${index}`,
+        'Tên dịch vụ': `Dịch vụ ${index}`,
+        'Đơn vị': unit,
+      })),
+    );
+    const rows = buildImportRows(sheet, {
+      mapping: detectMapping(sheet),
+      defaultKind: 'SERVICE',
+      catalog,
+      categoryDecisions: {},
+      usageDecisions: {},
+      blankAuthors: new Set(),
+    });
+    expect(rows.map((row) => row.input?.unit)).toEqual(['Gói', 'Gói', 'Gói', 'Nhà máy', 'Nhà máy', 'kWp', 'PV/STRING']);
+  });
+
+  it('canonicalUnit khớp không phân biệt hoa thường và gọn khoảng trắng', () => {
+    expect(canonicalUnit('  GÓI ', ['Gói'])).toBe('Gói');
+    expect(canonicalUnit('tổ  máy', ['Tổ máy'])).toBe('Tổ máy');
+    expect(canonicalUnit('MWp', ['Gói'])).toBe('MWp');
   });
 });

@@ -18,6 +18,9 @@ import {
   guessDefaultKind,
   IMPORT_FIELDS,
   readImportSheet,
+  validateImportFile,
+  IMPORT_FILE_EXTENSIONS,
+  IMPORT_FILE_MAX_BYTES,
   type CatalogAdditions,
   type ColumnMapping,
   type ImportFieldKey,
@@ -25,6 +28,7 @@ import {
   type ValueDecision,
 } from '../trade-import.model';
 import { downloadTradeTemplate, TRADE_GROUP_LABEL, type TradeGroup } from '../trade-items.model';
+import { ImportFileDropzone } from './import-file-dropzone';
 import { Button } from '../ui/button';
 import { Label } from '../ui/label';
 import { Dialog, DialogBody, DialogCloseButton, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
@@ -117,7 +121,7 @@ export function TradeItemImportDialog({
   const valid = built.filter((row) => row.input);
   const invalid = built.filter((row) => row.error);
   const existing = useMemo(() => new Set((existingCodes ?? []).map((code) => code.toUpperCase())), [existingCodes]);
-  const conflicts = valid.filter((row) => row.input && existing.has(row.input.code));
+  const conflicts = valid.filter((row) => row.input?.code && existing.has(row.input.code));
   const missingRequired = IMPORT_FIELDS.filter((field) => field.required && !mapping[field.key]);
 
   const pick = async (file?: File) => {
@@ -127,6 +131,14 @@ export function TradeItemImportDialog({
     setUsageChoice({});
     setBlankAuthors(new Set());
     if (!file) return;
+    // Kiểm đuôi, dung lượng và chữ ký nội dung trước khi đọc: tệp .exe hay tệp lạ đổi tên thành .xlsx bị chặn ở đây.
+    const rejection = await validateImportFile(file);
+    if (rejection) {
+      setSheet(undefined);
+      setFileName('');
+      setReadError(rejection);
+      return;
+    }
     setFileName(file.name);
     try {
       const read = await readImportSheet(file);
@@ -138,6 +150,13 @@ export function TradeItemImportDialog({
       setSheet(undefined);
       setReadError('Không đọc được tệp hoặc tệp không có dòng dữ liệu. Hãy dùng tệp Excel (.xlsx, .xls, .csv).');
     }
+  };
+
+  const clearFile = () => {
+    setSheet(undefined);
+    setFileName('');
+    setReadError(undefined);
+    setResult(undefined);
   };
 
   const setField = (key: ImportFieldKey, header: string | undefined) =>
@@ -204,7 +223,10 @@ export function TradeItemImportDialog({
     <Dialog onEscape={isDirty ? undefined : onCancel}>
       <DialogContent className="max-w-[760px]" aria-label="Nhập hàng hóa từ Excel">
         <DialogHeader>
-          <DialogTitle>Nhập hàng hóa từ Excel</DialogTitle>
+          <div className="flex min-w-0 flex-col gap-1">
+            <DialogTitle>Nhập hàng hóa từ Excel</DialogTitle>
+            <p className="m-0 text-sm text-slate-500">Kéo thả tệp vào ô bên dưới hoặc bấm để chọn tệp.</p>
+          </div>
           <CloseGuard dirty={isDirty} busy={busy} onClose={onCancel}>
             <DialogCloseButton />
           </CloseGuard>
@@ -212,16 +234,19 @@ export function TradeItemImportDialog({
 
         <DialogBody className="flex max-h-[70vh] flex-col gap-4">
           <p className="m-0 text-sm text-slate-600">
-            Bắt buộc có Mã, Tên và Đơn vị.{' '}
+            Bắt buộc có Tên và Đơn vị; để trống Mã thì Kho tự đánh mã.{' '}
             <Button type="button" variant="outline" onClick={() => void downloadTradeTemplate(catalog)}>
               Tải tệp mẫu
             </Button>
           </p>
-          <input
-            type="file"
-            accept=".xlsx,.xls,.csv"
-            aria-label="Chọn tệp Excel"
-            onChange={(event) => void pick(event.target.files?.[0])}
+          <ImportFileDropzone
+            accept={IMPORT_FILE_EXTENSIONS.join(',')}
+            ariaLabel="Chọn tệp Excel"
+            fileName={fileName || undefined}
+            hint={`Tệp Excel (.xlsx, .xls) hoặc CSV, tối đa ${IMPORT_FILE_MAX_BYTES / 1024 / 1024} MB.`}
+            disabled={busy}
+            onFile={(file) => void pick(file)}
+            onClear={sheet || readError ? clearFile : undefined}
           />
           {readError ? (
             <p role="alert" className="m-0 text-sm text-red-600">

@@ -1,10 +1,14 @@
 import {
   COSTING_METHODS,
+  DEFAULT_NUMBERING_SETTINGS,
+  DEFAULT_SERVICE_UNITS,
   DEFAULT_TRACKING_BY_CATEGORY,
   INVENTORY_APPROVAL_GROUPS,
   INVENTORY_NOTIFICATION_KEYS,
   INVENTORY_SETTINGS_KEYS,
   isMaterialTrackingMode,
+  materialCodeTemplateError,
+  normalizeMaterialCodeTemplate,
   SUPPLIER_CATALOG_MAX_ITEMS,
   SUPPLIER_INPUT_MODES,
   SUPPLIER_NAME_MAX_LENGTH,
@@ -78,7 +82,9 @@ export const INVENTORY_SETTINGS_DEFAULTS: InventorySettings = {
   'dashboard.cards': { cardIds: [] },
   'catalog.material': DEFAULT_CATALOG,
   'catalog.asset': DEFAULT_CATALOG,
-  'catalog.unit': { units: DEFAULT_UNITS },
+  'catalog.unit': { units: DEFAULT_UNITS, serviceUnits: [...DEFAULT_SERVICE_UNITS] },
+  // Mỗi nhóm một quy tắc đánh mã; người dùng vẫn được gõ mã tay.
+  'numbering.material': DEFAULT_NUMBERING_SETTINGS,
   // Phân loại không có giá trị dựng sẵn: mỗi đơn vị phân loại hàng hóa theo một trục khác nhau.
   // Cách sử dụng dựng sẵn bốn mục của bản đầu để trang Hàng hóa dùng được ngay; admin thêm bớt tuỳ ý.
   'catalog.trade': {
@@ -195,7 +201,24 @@ const NORMALIZERS: {
     const units = normalizeStringList((value as { units?: unknown } | null)?.units, 64);
     // Danh mục rỗng sẽ khoá mất form tạo vật tư — không chọn được đơn vị nào thì
     // không lưu được gì. Rơi về mặc định thay vì tự khoá cả module.
-    return { units: units.length > 0 ? units : [...DEFAULT_UNITS] };
+    // Dịch vụ cũng vậy: bản lưu từ trước chưa có `serviceUnits` thì dùng đơn vị dựng sẵn của dịch vụ.
+    const serviceUnits = normalizeStringList((value as { serviceUnits?: unknown } | null)?.serviceUnits, 64);
+    return {
+      units: units.length > 0 ? units : [...DEFAULT_UNITS],
+      serviceUnits: serviceUnits.length > 0 ? serviceUnits : [...DEFAULT_SERVICE_UNITS],
+    };
+  },
+  // Quy tắc không hợp lệ (hoặc thiếu) rơi về mặc định của nhóm, để việc tạo mã không bị chặn.
+  'numbering.material': (value) => {
+    const raw = (value ?? {}) as { goods?: { template?: unknown }; service?: { template?: unknown } };
+    const pick = (entry: { template?: unknown } | undefined, fallback: string) => {
+      const template = typeof entry?.template === 'string' ? normalizeMaterialCodeTemplate(entry.template) : '';
+      return { template: template && !materialCodeTemplateError(template) ? template : fallback };
+    };
+    return {
+      goods: pick(raw.goods, DEFAULT_NUMBERING_SETTINGS.goods.template),
+      service: pick(raw.service, DEFAULT_NUMBERING_SETTINGS.service.template),
+    };
   },
   'catalog.trade': (value) => {
     const raw = (value ?? {}) as Partial<Record<keyof InventorySettings['catalog.trade'], unknown>>;

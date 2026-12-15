@@ -45,6 +45,18 @@ export function categoriesOf(group: TradeGroup, catalog?: InventoryTradeCatalog)
 }
 
 /** Danh mục kèm giá trị đang dùng, để một lần sửa không làm mất giá trị admin đã bỏ khỏi danh mục. */
+const foldUnit = (value: string) => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase('vi');
+
+/**
+ * Đưa một đơn vị gõ tay về đúng cách viết đã có ("GÓI", "gói " -> "Gói"); không khớp đơn vị nào thì giữ nguyên
+ * (chỉ gọn khoảng trắng), để "kWp", "PV/STRING" không bị đổi hoa thường.
+ */
+export function canonicalUnit(raw: string, known: readonly string[]): string {
+  const tidy = raw.trim().replace(/\s+/g, ' ');
+  const folded = foldUnit(tidy);
+  return known.find((unit) => foldUnit(unit) === folded) ?? tidy;
+}
+
 export function withCurrent(options: readonly string[], current: string): { value: string; label: string }[] {
   const all = current && !options.includes(current) ? [...options, current] : options;
   return all.map((value) => ({ value, label: value }));
@@ -309,7 +321,7 @@ export function tradeTemplateRows(catalog?: InventoryTradeCatalog): Record<strin
 export function tradeTemplateGuide(): Record<string, string>[] {
   const g = (column: string, required: string, note: string) => ({ Cột: column, 'Bắt buộc': required, 'Cách điền': note });
   return [
-    g('Mã', 'Có', 'Duy nhất, không trùng với mã đã có trong Kho (kể cả mã đã ngừng dùng). Tự đổi sang chữ hoa.'),
+    g('Mã', 'Không', 'Bỏ trống để Kho tự đánh mã theo quy tắc ở Cài đặt > Đánh số mã. Nếu điền: duy nhất, không trùng mã đã có trong Kho (kể cả mã đã ngừng dùng), tự đổi sang chữ hoa.'),
     g('Tên', 'Có', 'Tên hàng hóa hoặc dịch vụ.'),
     g('Barcode', 'Không', 'Mã vạch, bỏ trống nếu không có.'),
     g('Nhóm', 'Không', 'Hàng hóa hoặc Dịch vụ. Bỏ cột này thì chọn loại cho cả tệp ở bước ghép cột.'),
