@@ -6,7 +6,7 @@ import { useState } from 'react';
 import type { DisplayItem } from './calendar-layout';
 import { Dialog } from './dialog';
 import { dayTitle } from './date-utils';
-import { itemTarget, itemTimeLabel, itemTitle, safeColor, sourceLabel, subjectLabel } from './item-view';
+import { dayRowLines, itemTarget, itemTimeLabel, safeColor } from './item-view';
 import { PendingAgendaRow } from './pending-panel';
 import styles from './calendar-views.module.css';
 import ui from './calendar-ui.module.css';
@@ -47,15 +47,15 @@ export function DayListDialog({
     <ul className={`${styles.agendaList} ${styles.agendaListCompact}`}>
       {items.map((item) => {
         const interactive = itemTarget(item) !== null;
-        const subject = showSubject ? subjectLabel(item) : '';
+        const lines = dayRowLines(item, showSubject);
         return (
           <li key={item.key}>
             <button type="button" className={styles.agendaRow} aria-disabled={!interactive} onClick={() => interactive && onOpenItem(item)}>
               <span className={styles.agendaBar} style={{ background: safeColor(item.color) }} aria-hidden />
               <span className={styles.agendaTime}>{itemTimeLabel(item)}</span>
               <span className={styles.agendaMain}>
-                <strong>{itemTitle(item)}</strong>
-                <span className={styles.agendaMeta}>{[sourceLabel(item), item.roomName, subject].filter(Boolean).join(' - ')}</span>
+                <span className={styles.agendaName}>{lines.primary}</span>
+                {lines.secondary ? <span className={styles.agendaSub}>{lines.secondary}</span> : null}
               </span>
             </button>
           </li>

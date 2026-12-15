@@ -81,3 +81,22 @@ export function safeHttpUrl(url: string | null | undefined): string | null {
 export function itemFirstDay(item: Pick<DisplayItem, 'startAt' | 'endAt'>): Date {
   return startOfDay(itemDays(item).first);
 }
+
+/**
+ * Hai dòng chữ của một mục trong hộp ngày. Nghỉ phép và công tác lấy NGƯỜI làm dòng chính (đậm, dễ đọc); loại và nơi đến/nội
+ * dung xuống dòng phụ ("Công tác · Bình Phước"). Mục khác (họp, điều xe, sinh nhật, ngày lễ) giữ tiêu đề làm dòng chính.
+ */
+export function dayRowLines(item: Pick<DisplayItem, 'source' | 'masked' | 'title' | 'subjects' | 'roomName' | 'typeName'>, showSubject: boolean): { readonly primary: string; readonly secondary: string } {
+  const person = item.subjects[0] ? subjectLabel(item) : '';
+  if ((item.source === 'LEAVE' || item.source === 'TRIP') && !item.masked && person) {
+    return { primary: person, secondary: item.title.replace(/^([^:]{1,40}):\s+/, '$1 · ') };
+  }
+  const subject = showSubject ? subjectLabel(item) : '';
+  return { primary: itemTitle(item), secondary: [sourceLabel(item), item.roomName, subject].filter(Boolean).join(' - ') };
+}
+
+/** Cột thời gian của dòng chờ duyệt tách hai dòng: "01/12 - 11/12" và "(11 ngày)". */
+export function splitRangeLabel(label: string): readonly [string, string] {
+  const match = /^(.*?)\s+(\(\d+ ngày\))$/.exec(label);
+  return match ? [match[1], match[2]] : [label, ''];
+}
