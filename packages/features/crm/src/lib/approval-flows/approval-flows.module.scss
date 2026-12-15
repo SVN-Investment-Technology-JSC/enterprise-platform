@@ -265,6 +265,7 @@
 }
 
 .stepCard {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   flex: none;
@@ -307,7 +308,9 @@
 }
 
 .stepNo {
+  flex: none;
   opacity: 0.8;
+  white-space: nowrap;
 }
 
 .stepWho {
@@ -410,6 +413,7 @@
 }
 
 .cond {
+  box-sizing: border-box;
   display: flex;
   flex: none;
   flex-direction: column;
