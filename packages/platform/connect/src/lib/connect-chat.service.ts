@@ -32,6 +32,7 @@ import { writeChanged } from './connect-events.js';
 import type { ConnectStorage } from './connect-files.js';
 import { ConnectMessaging, isUuid, requireUuid } from './connect-messaging.js';
 import * as store from './connect-store.js';
+import { ConnectGroups } from './connect-groups.js';
 import { ConnectScope, type ScopeActor } from './connect-scope.js';
 
 /** Người đang thao tác: nhân viên (đã kiểm quyền xem hộp thư ở tầng gọi) hoặc khách (đã xác thực thẻ khách). */
@@ -68,6 +69,8 @@ export const asActor = (viewer: Viewer): Actor => ({ type: viewer.type, id: view
 export class ConnectChat {
   /** Phạm vi xem khách của nhân viên: mọi đường vào hội thoại riêng với khách của nhân viên đều qua đây. */
   readonly scope: ConnectScope;
+  /** Quản lý nhóm nâng cao (trưởng/phó, thiết lập, duyệt vào nhóm, ghi chú, bình chọn, ảnh nhóm). */
+  readonly groups: ConnectGroups;
 
   constructor(
     private readonly databases: ConnectDatabases,
@@ -76,6 +79,7 @@ export class ConnectChat {
     private readonly tenantName: (tenantId: string) => Promise<string>,
   ) {
     this.scope = new ConnectScope(databases);
+    this.groups = new ConnectGroups(databases, this, storage);
   }
 
   /** Tên doanh nghiệp (cho lời mời soạn sẵn ở giao diện nhân viên). */
@@ -94,7 +98,8 @@ export class ConnectChat {
     const mine = participants.find((m) => m.participant_type === viewer.type && m.participant_id === viewer.id);
     if (viewer.type === 'customer') {
       if (!mine) throw new NotFoundException('Không tìm thấy hội thoại.');
-      return { conversation, role: conversation.kind === 'group' ? mine.role : null, admin: false, member: true };
+      // Khách được trưởng nhóm bổ nhiệm làm phó nhóm thì quản lý nhóm được như phó nhóm nhân viên.
+      return { conversation, role: conversation.kind === 'group' ? mine.role : null, admin: conversation.kind === 'group' && isChatGroupAdmin(mine.role), member: true };
     }
     if (conversation.kind === 'group') {
       if (!mine && !viewer.groupAdmin) throw new NotFoundException('Không tìm thấy hội thoại.');

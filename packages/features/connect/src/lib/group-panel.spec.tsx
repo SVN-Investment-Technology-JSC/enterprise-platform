@@ -1,0 +1,66 @@
+/** @jest-environment jsdom */
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { GroupPanel } from './group-panel';
+
+jest.mock('./staff-contact', () => ({ Hint: () => null }));
+
+const ME = 'me-1';
+const OTHER = 'cus-2';
+const info = (over: Record<string, unknown> = {}) => ({
+  settings: { membersEditInfo: true, membersPin: true, membersPost: true, joinApproval: false },
+  members: [{ userId: ME, type: 'staff', role: 'owner', joinedAt: '' }, { userId: OTHER, type: 'customer', role: 'member', joinedAt: '' }],
+  joinRequests: [{ userId: 'cus-9', name: 'Khách Xin Vào', requestedAt: '' }],
+  canManage: true,
+  isOwner: true,
+  ...over,
+});
+
+function mockFetch(group: Record<string, unknown>) {
+  const calls: Array<{ url: string; method: string; body?: string }> = [];
+  globalThis.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET';
+    calls.push({ url, method, body: init?.body as string | undefined });
+    const json = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body }) as Response;
+    if (url.endsWith('/group-info')) return json(group);
+    if (url.endsWith('/group-notes') && method === 'GET') return json([{ id: 'n1', title: 'Quy định', body: '', pinned: true, createdBy: ME, createdAt: '', updatedBy: ME, updatedAt: '' }]);
+    if (url.endsWith('/polls') && method === 'GET') return json([{ id: 'p1', question: 'Họp mấy giờ?', multiple: false, allowAddOptions: false, anonymous: false, endsAt: null, closed: false, createdBy: ME, createdAt: '', voterCount: 0, options: [{ id: 'o1', label: '8h', voteCount: 0, voterIds: [], voted: false }] }]);
+    if (url.endsWith('/group-avatar') && method === 'GET') return json({ message: 'Nhóm chưa có ảnh.' }, 404);
+    return json({});
+  }) as unknown as typeof fetch;
+  return calls;
+}
+
+const people = [{ id: ME, type: 'staff' as const, displayName: 'An' }, { id: OTHER, type: 'customer' as const, displayName: 'Khách Hai' }];
+const backend = { upload: jest.fn() } as never;
+
+describe('GroupPanel (nhóm nâng cao, dùng chung cho khách và nhân viên)', () => {
+  it('trưởng nhóm thấy thiết lập, duyệt vào nhóm, bổ nhiệm phó nhóm; đổi thiết lập gọi đúng API', async () => {
+    const calls = mockFetch(info());
+    render(<GroupPanel kind="staff" conversationId="g1" meId={ME} people={people} backend={backend} />);
+    expect(await screen.findByText('Chờ duyệt (1)')).toBeTruthy();
+    expect(screen.getByText('Khách Hai')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Duyệt Khách Xin Vào'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/join-requests/cus-9/approve'))).toBe(true));
+    fireEvent.click(screen.getByText('Làm phó'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.url.endsWith('/members/cus-2/role') && c.body === JSON.stringify({ role: 'deputy' }))).toBe(true));
+    fireEvent.click(screen.getByLabelText(/Thành viên gửi tin/));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.url.endsWith('/group-settings') && c.body === JSON.stringify({ membersPost: false }))).toBe(true));
+    expect(calls[0].url).toContain('/api/platform/v1/connect/chat/conversations/g1/');
+  });
+
+  it('thành viên thường (khách) dùng đường dẫn của khách; không thấy thiết lập/duyệt/bổ nhiệm; nhóm tắt ghi chú thì ẩn ô tạo', async () => {
+    const calls = mockFetch(info({ canManage: false, isOwner: false, joinRequests: [], settings: { membersEditInfo: false, membersPin: false, membersPost: true, joinApproval: false } }));
+    render(<GroupPanel kind="customer" conversationId="g1" meId={OTHER} people={people} backend={backend} />);
+    expect(await screen.findByText('Họp mấy giờ?')).toBeTruthy();
+    expect(screen.queryByText('Thiết lập')).toBeNull();
+    expect(screen.queryByText(/Chờ duyệt/)).toBeNull();
+    expect(screen.queryByText('Làm phó')).toBeNull();
+    expect(screen.queryByLabelText('Ghi chú mới')).toBeNull();
+    expect(screen.queryByLabelText('Câu hỏi bình chọn')).toBeNull();
+    expect(screen.queryByLabelText('Đổi tên nhóm')).toBeNull();
+    expect(calls[0].url).toContain('/api/connect/v1/chat/conversations/g1/');
+    // Vẫn bình chọn được.
+    fireEvent.click(screen.getByText('8h · 0'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.url.endsWith('/polls/p1/votes') && c.body === JSON.stringify({ optionIds: ['o1'] }))).toBe(true));
+  });
+});

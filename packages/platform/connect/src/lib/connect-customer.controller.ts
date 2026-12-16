@@ -9,7 +9,7 @@ import {
   type StartGuestBody,
   type VerifyOtpBody,
 } from '@enterprise-platform/contracts-connect';
-import type { ReactChatMessageRequest, SendChatMessageRequest, UpdateChatConversationRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
+import type { CreateChatPollRequest, ReactChatMessageRequest, SaveChatNoteRequest, SendChatMessageRequest, UpdateChatGroupSettingsRequest, UpdateChatConversationRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
 import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { ConnectAuthService, type IssuedIdentity, type IssuedSession } from './connect-auth.service.js';
@@ -461,5 +461,129 @@ export class ConnectCustomerController {
   async url(@Req() request: Request, @Param('id') id: string, @Query('download') download?: string) {
     const { principal } = await this.viewer(request);
     return this.customers.attachmentUrl(principal, id, download === 'true');
+  }
+
+  /* ----- Nhóm nâng cao: cùng đường dẫn với phía nhân viên (khách là thành viên nhóm) ----- */
+
+  @Get('chat/conversations/:id/group-info')
+  @Header('Cache-Control', NO_STORE)
+  async groupInfo(@Req() request: Request, @Param('id') id: string) {
+    const { principal, viewer } = await this.viewer(request);
+    return this.customers.chat.groups.info(principal.tenantId, viewer, id);
+  }
+
+  @Patch('chat/conversations/:id/group-settings')
+  async groupSettings(@Req() request: Request, @Param('id') id: string, @Body() body: UpdateChatGroupSettingsRequest) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.groups.updateSettings(principal.tenantId, viewer, id, body);
+  }
+
+  @Put('chat/conversations/:id/members/:memberId/role')
+  @HttpCode(204)
+  async memberRole(@Req() request: Request, @Param('id') id: string, @Param('memberId') memberId: string, @Body() body: { role?: string }): Promise<void> {
+    const { principal, viewer } = await this.writer(request);
+    await this.customers.chat.groups.setRole(principal.tenantId, viewer, id, memberId, body?.role);
+  }
+
+  @Post('chat/conversations/:id/transfer-owner')
+  @HttpCode(204)
+  async transferOwner(@Req() request: Request, @Param('id') id: string, @Body() body: { userId?: string }): Promise<void> {
+    const { principal, viewer } = await this.writer(request);
+    await this.customers.chat.groups.transferOwner(principal.tenantId, viewer, id, body?.userId);
+  }
+
+  @Post('chat/conversations/:id/join-requests/:customerId/:decision')
+  @HttpCode(204)
+  async decideJoin(@Req() request: Request, @Param('id') id: string, @Param('customerId') customerId: string, @Param('decision') decision: string): Promise<void> {
+    const { principal, viewer } = await this.writer(request);
+    await this.customers.chat.groups.decideJoin(principal.tenantId, viewer, id, customerId, decision === 'approve');
+  }
+
+  @Patch('chat/conversations/:id/title')
+  @HttpCode(204)
+  async rename(@Req() request: Request, @Param('id') id: string, @Body() body: { title?: string }): Promise<void> {
+    const { principal, viewer } = await this.writer(request);
+    await this.customers.chat.groups.rename(principal.tenantId, viewer, id, body?.title);
+  }
+
+  @Put('chat/conversations/:id/group-avatar')
+  async setAvatar(@Req() request: Request, @Param('id') id: string, @Body() body: { attachmentId?: string }) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.groups.setAvatar(principal.tenantId, viewer, id, body?.attachmentId);
+  }
+
+  @Delete('chat/conversations/:id/group-avatar')
+  @HttpCode(204)
+  async removeAvatar(@Req() request: Request, @Param('id') id: string): Promise<void> {
+    const { principal, viewer } = await this.writer(request);
+    await this.customers.chat.groups.removeAvatar(principal.tenantId, viewer, id);
+  }
+
+  @Get('chat/conversations/:id/group-avatar')
+  @Header('Cache-Control', NO_STORE)
+  async avatarUrl(@Req() request: Request, @Param('id') id: string) {
+    const { principal, viewer } = await this.viewer(request);
+    return this.customers.chat.groups.avatarUrl(principal.tenantId, viewer, id);
+  }
+
+  @Get('chat/conversations/:id/group-notes')
+  @Header('Cache-Control', NO_STORE)
+  async groupNotes(@Req() request: Request, @Param('id') id: string) {
+    const { principal, viewer } = await this.viewer(request);
+    return this.customers.chat.groups.notes(principal.tenantId, viewer, id);
+  }
+
+  @Post('chat/conversations/:id/group-notes')
+  @HttpCode(201)
+  async createGroupNote(@Req() request: Request, @Param('id') id: string, @Body() body: SaveChatNoteRequest) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.groups.createNote(principal.tenantId, viewer, id, body);
+  }
+
+  @Patch('chat/conversations/:id/group-notes/:noteId')
+  async updateGroupNote(@Req() request: Request, @Param('id') id: string, @Param('noteId') noteId: string, @Body() body: SaveChatNoteRequest) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.groups.updateNote(principal.tenantId, viewer, id, noteId, body);
+  }
+
+  @Delete('chat/conversations/:id/group-notes/:noteId')
+  @HttpCode(204)
+  async deleteGroupNote(@Req() request: Request, @Param('id') id: string, @Param('noteId') noteId: string): Promise<void> {
+    const { principal, viewer } = await this.writer(request);
+    await this.customers.chat.groups.deleteNote(principal.tenantId, viewer, id, noteId);
+  }
+
+  @Get('chat/conversations/:id/polls')
+  @Header('Cache-Control', NO_STORE)
+  async polls(@Req() request: Request, @Param('id') id: string) {
+    const { principal, viewer } = await this.viewer(request);
+    return this.customers.chat.groups.polls(principal.tenantId, viewer, id);
+  }
+
+  @Post('chat/conversations/:id/polls')
+  @HttpCode(201)
+  async createPoll(@Req() request: Request, @Param('id') id: string, @Body() body: CreateChatPollRequest) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.groups.createPoll(principal.tenantId, viewer, id, body);
+  }
+
+  @Put('chat/conversations/:id/polls/:pollId/votes')
+  async vote(@Req() request: Request, @Param('id') id: string, @Param('pollId') pollId: string, @Body() body: { optionIds?: string[] }) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.groups.vote(principal.tenantId, viewer, id, pollId, body?.optionIds);
+  }
+
+  @Post('chat/conversations/:id/polls/:pollId/options')
+  @HttpCode(201)
+  async addPollOption(@Req() request: Request, @Param('id') id: string, @Param('pollId') pollId: string, @Body() body: { label?: string }) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.groups.addOption(principal.tenantId, viewer, id, pollId, body?.label);
+  }
+
+  @Post('chat/conversations/:id/polls/:pollId/close')
+  @HttpCode(200)
+  async closePoll(@Req() request: Request, @Param('id') id: string, @Param('pollId') pollId: string) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.groups.closePoll(principal.tenantId, viewer, id, pollId);
   }
 }

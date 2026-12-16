@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createBackend, staffApi } from './connect-api';
 import { StaffChatThread } from './staff-chat-thread';
 import styles from './connect.module.css';
+import { GroupPanel } from './group-panel';
 import { AccessPanel, CustomerDirectory, Hint, InviteDialog, SettingsDialog, SHARE_LABELS } from './staff-contact';
 
 const STATUS_LABELS = { open: 'Đang mở', pending: 'Chờ khách', resolved: 'Đã xử lý' } as const;
@@ -130,6 +131,7 @@ export function CustomerInbox({ meId, initialConversationId }: Props) {
               </div>
             ) : null}
             {detail.kind === 'direct' && detail.customer ? <AccessPanel customerId={detail.customer.id} conversationId={detail.id} meId={meId} canViewAll={caps.canViewAll} onChanged={() => void loadList()} /> : null}
+            {detail.kind === 'group' ? <GroupPanel kind="staff" conversationId={detail.id} meId={meId} people={detail.people} backend={backend} onChanged={() => void loadList()} /> : null}
             {detail.kind === 'group' ? (
               <div style={{ display: 'grid', gap: 6 }}>
                 <strong>Khách trong nhóm</strong>

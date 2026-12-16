@@ -17,7 +17,7 @@ import {
   type IdentitySessionResponse,
   type StaffConversation,
 } from '@enterprise-platform/contracts-connect';
-import type { ChatAttachmentUrl, ChatPinList, ChatReaction, SendChatMessageRequest } from '@enterprise-platform/contracts-chat';
+import type { ChatGroupSettings, ChatNoteView, ChatPollView, CreateChatPollRequest, SaveChatNoteRequest, ChatAttachmentUrl, ChatPinList, ChatReaction, SendChatMessageRequest } from '@enterprise-platform/contracts-chat';
 import { authFetch } from '@enterprise-platform/shared-ui';
 
 export class ConnectApiError extends Error {
@@ -167,3 +167,39 @@ export const staffApi = {
   saveSettings: (body: Partial<ConnectScopeSettings>) => staffJson<ConnectScopeSettings>('/settings', 'PUT', body),
   people: () => staffFetch('/api/platform/v1/people', { method: 'GET' }).then((r) => read<{ people: Array<{ id: string; fullName: string; email: string }> }>(r)),
 };
+
+/* --------------------- Nhóm nâng cao (cùng đường dẫn cho khách và nhân viên) --------------------- */
+
+export interface GroupInfo {
+  readonly settings: ChatGroupSettings;
+  readonly members: ReadonlyArray<{ userId: string; type: 'staff' | 'customer'; role: 'owner' | 'deputy' | 'member'; joinedAt: string }>;
+  readonly joinRequests: ReadonlyArray<{ userId: string; name: string; requestedAt: string }>;
+  readonly canManage: boolean;
+  readonly isOwner: boolean;
+}
+
+export function createGroupApi(kind: 'customer' | 'staff') {
+  const root = kind === 'customer' ? `${CUSTOMER_API_ROOT}/chat/conversations` : `${STAFF_API_ROOT}/chat/conversations`;
+  const call = kind === 'customer' ? customerFetch : staffFetch;
+  const json = <T,>(id: string, path: string, method = 'GET', body?: unknown) => call(`${root}/${id}/${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }).then((r) => read<T>(r));
+  return {
+    info: (id: string) => json<GroupInfo>(id, 'group-info'),
+    settings: (id: string, patch: Partial<ChatGroupSettings>) => json<ChatGroupSettings>(id, 'group-settings', 'PATCH', patch),
+    setRole: (id: string, memberId: string, role: 'deputy' | 'member') => json<void>(id, `members/${memberId}/role`, 'PUT', { role }),
+    transferOwner: (id: string, userId: string) => json<void>(id, 'transfer-owner', 'POST', { userId }),
+    decideJoin: (id: string, customerId: string, approve: boolean) => json<void>(id, `join-requests/${customerId}/${approve ? 'approve' : 'reject'}`, 'POST'),
+    rename: (id: string, title: string) => json<void>(id, 'title', 'PATCH', { title }),
+    setAvatar: (id: string, attachmentId: string) => json<{ avatarVersion: number }>(id, 'group-avatar', 'PUT', { attachmentId }),
+    removeAvatar: (id: string) => json<void>(id, 'group-avatar', 'DELETE'),
+    avatarUrl: (id: string) => json<{ url: string; version: number }>(id, 'group-avatar'),
+    notes: (id: string) => json<ChatNoteView[]>(id, 'group-notes'),
+    createNote: (id: string, body: SaveChatNoteRequest) => json<ChatNoteView>(id, 'group-notes', 'POST', body),
+    updateNote: (id: string, noteId: string, body: SaveChatNoteRequest) => json<ChatNoteView>(id, `group-notes/${noteId}`, 'PATCH', body),
+    deleteNote: (id: string, noteId: string) => json<void>(id, `group-notes/${noteId}`, 'DELETE'),
+    polls: (id: string) => json<ChatPollView[]>(id, 'polls'),
+    createPoll: (id: string, body: CreateChatPollRequest) => json<ChatPollView>(id, 'polls', 'POST', body),
+    vote: (id: string, pollId: string, optionIds: string[]) => json<ChatPollView>(id, `polls/${pollId}/votes`, 'PUT', { optionIds }),
+    addOption: (id: string, pollId: string, label: string) => json<ChatPollView>(id, `polls/${pollId}/options`, 'POST', { label }),
+    closePoll: (id: string, pollId: string) => json<ChatPollView>(id, `polls/${pollId}/close`, 'POST'),
+  };
+}

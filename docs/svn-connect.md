@@ -126,6 +126,12 @@ Khách: `GET push/config` (`{vapidPublicKey}`) · `POST devices` (webpush: endpo
 
 QR chứa một đường dẫn https: link cá nhân `/<mã-dn>/moi/<mã>`, link chung `/<mã-dn>/chung/<mã>`. Trang đích: tên doanh nghiệp, tên khách điền sẵn, nút "Bắt đầu chat", nút CH Play / App Store theo hệ điều hành, "Mở trong ứng dụng" (Android `intent://` khi có `CONNECT_ANDROID_PACKAGE`). Cấu hình (biến môi trường, không viết cứng): `CONNECT_APP_NAME` (mặc định "SVN ERP"), `CONNECT_APP_IOS_URL`, `CONNECT_APP_ANDROID_URL`, `CONNECT_ANDROID_PACKAGE` (chỉ để nút "Mở trong ứng dụng" của Android; mặc định trống), App Links/Universal Links: `/.well-known/assetlinks.json` và `/.well-known/apple-app-site-association` trên host cổng khách dùng CHÍNH gói ứng dụng, Apple Team ID và vân tay chứng chỉ đã có ở `apps/web/src/lib/app-links.ts` (đổi vân tay bằng `ANDROID_APP_SHA256_FINGERPRINTS`, không phải làm thêm gì); iOS chỉ mở app cho `/<mã-dn>/moi|chung|nhom/*` và `/ghep/*`. Máy chưa cài app rơi về trang đích. Cài app xong KHÔNG giữ được lời mời (không có deferred deep link): mở lại link hoặc quét lại QR; trong app cần ô "Dán link mời" và quét QR (mobile).
 
+#### 4.3.5. Nhóm nâng cao (cùng đường dẫn cho khách `/api/connect/v1/chat/conversations/:id/...` và nhân viên `/api/platform/v1/connect/chat/conversations/:id/...`)
+
+`GET group-info` (thiết lập, thành viên + vai trò owner|deputy|member, yêu cầu chờ duyệt chỉ trưởng/phó thấy, `canManage`, `isOwner`) · `PATCH group-settings {membersEditInfo?, membersPin?, membersPost?, joinApproval?}` (trưởng/phó) · `PUT members/:id/role {role: deputy|member}` và `POST transfer-owner {userId}` (trưởng nhóm; áp cho cả khách) ·
+`POST join-requests/:customerId/(approve|reject)` (trưởng/phó; link nhóm khi `joinApproval` chỉ tạo yêu cầu, khách chưa đọc được) · `PATCH title {title}` · `PUT|DELETE|GET group-avatar` (đặt từ ảnh đã tải lên bằng luồng tệp thường; GET trả URL ký) ·
+`GET|POST group-notes`, `PATCH|DELETE group-notes/:noteId` (ghim tối đa 3) · `GET|POST polls`, `PUT polls/:id/votes {optionIds}`, `POST polls/:id/options {label}`, `POST polls/:id/close` (một/nhiều lựa chọn, ẩn danh, hạn, thêm lựa chọn). Thành viên thường cần `membersEditInfo` (tên, ảnh) và `membersPin` (ghi chú, bình chọn); `membersPost` tắt thì chỉ trưởng/phó gửi tin. Nhân viên có `connect.group.manage` quản lý được mọi nhóm. Mọi thay đổi ghi nhật ký và báo realtime cho thành viên.
+
 ### 4.4. Super admin (`/api/platform/v1/connect-admin`, chỉ web)
 
 `GET` (tổng quan, KHÔNG có bí mật) · `PUT zalo` (ghi-chỉ App Secret/refresh token) · `POST zalo/refresh` · `POST zalo/test` · `PUT settings` (kênh Zalo, thông số OTP, khách vãng lai) · `GET|PUT tenants/:id/overrides`.
@@ -173,12 +179,11 @@ Trang tài liệu `developers.zalo.me` là ứng dụng một trang nên công c
 ## 9. Còn dở và chưa kiểm (trung thực)
 
 Chưa làm (có chỗ trong schema/API, KHÔNG phải do cô lập bảo mật):
-- Nhóm nâng cao: vai trò trưởng/phó nhóm, thiết lập nhóm, duyệt vào nhóm, ghi chú nhóm, bình chọn, đổi tên/ảnh nhóm từ phía khách/nhân viên qua API mirror (hiện nhân viên tạo nhóm/thêm bớt/đổi tên qua `groups`).
 - Gọi thoại/video/chia sẻ màn hình/họp với khách (LiveKit): CHƯA làm. Thiết kế: thẻ LiveKit riêng cho khách gắn tenant + hội thoại, tái dùng `realtime-calls`; không dùng phòng nội bộ.
 - Thông báo Zalo "có tin nhắn mới" và gửi link qua Zalo: mới có giao diện (`CustomerZaloNotifier`), CHƯA có bản cài thật (cần mẫu giao dịch được duyệt). Web Push/FCM cho khách đã có bộ gửi ở worker nhưng CHƯA kiểm với dịch vụ push thật.
 - Nhắc hẹn, nhãn dán, vị trí, ghi âm/video, xem trước tệp Office, "thông tin hội thoại" (ảnh/tệp/liên kết đã chia sẻ), "đã nhận" riêng (hiện đã đọc), nhân viên → khách "đang nhập".
 - Quét virus: chỉ có điểm móc `FileScanner` (mặc định không quét, tệp ghi `not_scanned`). Cờ `verifiedOnlyFiles` đã lưu nhưng chưa chặn gửi tệp.
-- Tab "Khách hàng" nhúng trong khung chat (`chat-panel`) và tái dùng `MessageBubble`/`Composer` của `feature-chat`; mobile (agent khác làm theo hợp đồng ở mục 4).
+- Mobile (agent khác làm theo hợp đồng ở mục 4). Tab "Khách hàng" trong khung chat nội bộ đã có (feature-chat nhận một tab bổ sung, feature-connect đăng ký khi Connect bật và có quyền).
 - Giao diện: ghi đè OTP theo công ty trong Super admin, nút "Chia sẻ Zalo", quét QR bằng camera ở máy cũ, ví nhiều doanh nghiệp trên web, nút "Gọi" trong danh bạ khách (chờ LiveKit), service worker offline/PWA đầy đủ.
 - Trợ lý desktop: nhận thông báo `connect.*` như thông báo chuông thường; chưa kiểm trên máy Windows thật, không sửa Rust.
 

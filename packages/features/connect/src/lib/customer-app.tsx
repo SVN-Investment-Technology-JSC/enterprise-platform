@@ -6,6 +6,7 @@ import QRCode from 'qrcode';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ConnectApiError, createBackend, customerApi } from './connect-api';
 import { ConnectThread } from './connect-thread';
+import { GroupPanel } from './group-panel';
 import { NotifyPrefs, NotifyPrompt } from './customer-notify';
 import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
@@ -161,6 +162,7 @@ function Chat({ tenantCode, navigate }: { tenantCode: string; navigate: (path: s
   const [list, setList] = useState<readonly ConnectConversationView[]>([]);
   const [active, setActive] = useState<string>();
   const [panel, setPanel] = useState<'chat' | 'devices'>('chat');
+  const [groupInfoOpen, setGroupInfoOpen] = useState(false);
   const [devices, setDevices] = useState<Awaited<ReturnType<typeof customerApi.sessions>>>([]);
 
   const loadList = useCallback(async () => {
@@ -239,8 +241,9 @@ function Chat({ tenantCode, navigate }: { tenantCode: string; navigate: (path: s
               ))}
             </nav>
           ) : null}
-          {current ? <ConnectThread key={current.id} backend={backend} conversationId={current.id} meId={me.id} title={current.title ?? 'Hội thoại'} onBack={list.length > 1 ? () => setActive(undefined) : undefined} onChanged={() => void loadList()} /> : <div className={styles.empty}>Chưa có hội thoại</div>}
+          {current ? <ConnectThread key={current.id} backend={backend} conversationId={current.id} meId={me.id} title={current.title ?? 'Hội thoại'} onBack={list.length > 1 ? () => setActive(undefined) : undefined} onChanged={() => void loadList()} headerExtra={current.kind === 'group' ? <button type="button" className={styles.btn} aria-expanded={groupInfoOpen} onClick={() => setGroupInfoOpen((v) => !v)}>Nhóm</button> : undefined} /> : <div className={styles.empty}>Chưa có hội thoại</div>}
         </div>
+        {groupInfoOpen && current?.kind === 'group' ? <div className={styles.card} style={{ margin: 8, maxHeight: '45dvh', overflow: 'auto' }}><GroupPanel kind="customer" conversationId={current.id} meId={me.id} people={current.people} backend={backend} onChanged={() => void loadList()} /></div> : null}
         </div>
       )}
     </main>

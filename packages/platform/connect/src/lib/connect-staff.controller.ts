@@ -1,4 +1,5 @@
 import type { ReactChatMessageRequest, SendChatMessageRequest, UpdateChatConversationRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
+import type { CreateChatPollRequest, SaveChatNoteRequest, UpdateChatGroupSettingsRequest } from '@enterprise-platform/contracts-chat';
 import type { ConnectScopeSettings, CreateCustomerBody, CreateInvitationBody, InviteColleaguesBody, ShareCustomerBody } from '@enterprise-platform/contracts-connect';
 import { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
@@ -236,6 +237,130 @@ export class ConnectStaffController {
   @Patch('groups/:id')
   async updateGroup(@Req() request: Request, @Param('id') id: string, @Body() body: { title?: string; addStaffUserIds?: string[]; addCustomerIds?: string[]; removeMembers?: Array<{ type: string; id: string }> }) {
     return this.staff.updateGroup(await this.writer(request), id, body);
+  }
+
+  /* ----- Nhóm nâng cao (mirror chat nội bộ): trưởng/phó, thiết lập, duyệt vào nhóm, ghi chú, bình chọn, ảnh nhóm ----- */
+
+  @Get('chat/conversations/:id/group-info')
+  @Header('Cache-Control', NO_STORE)
+  async groupInfo(@Req() request: Request, @Param('id') id: string) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.reader(request));
+    return chat.groups.info(tenantId, viewer, id);
+  }
+
+  @Patch('chat/conversations/:id/group-settings')
+  async groupSettings(@Req() request: Request, @Param('id') id: string, @Body() body: UpdateChatGroupSettingsRequest) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.groups.updateSettings(tenantId, viewer, id, body);
+  }
+
+  @Put('chat/conversations/:id/members/:memberId/role')
+  @HttpCode(204)
+  async memberRole(@Req() request: Request, @Param('id') id: string, @Param('memberId') memberId: string, @Body() body: { role?: string }): Promise<void> {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    await chat.groups.setRole(tenantId, viewer, id, memberId, body?.role);
+  }
+
+  @Post('chat/conversations/:id/transfer-owner')
+  @HttpCode(204)
+  async transferOwner(@Req() request: Request, @Param('id') id: string, @Body() body: { userId?: string }): Promise<void> {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    await chat.groups.transferOwner(tenantId, viewer, id, body?.userId);
+  }
+
+  @Post('chat/conversations/:id/join-requests/:customerId/:decision')
+  @HttpCode(204)
+  async decideJoin(@Req() request: Request, @Param('id') id: string, @Param('customerId') customerId: string, @Param('decision') decision: string): Promise<void> {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    await chat.groups.decideJoin(tenantId, viewer, id, customerId, decision === 'approve');
+  }
+
+  @Patch('chat/conversations/:id/title')
+  @HttpCode(204)
+  async rename(@Req() request: Request, @Param('id') id: string, @Body() body: { title?: string }): Promise<void> {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    await chat.groups.rename(tenantId, viewer, id, body?.title);
+  }
+
+  @Put('chat/conversations/:id/group-avatar')
+  async setAvatar(@Req() request: Request, @Param('id') id: string, @Body() body: { attachmentId?: string }) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.groups.setAvatar(tenantId, viewer, id, body?.attachmentId);
+  }
+
+  @Delete('chat/conversations/:id/group-avatar')
+  @HttpCode(204)
+  async removeAvatar(@Req() request: Request, @Param('id') id: string): Promise<void> {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    await chat.groups.removeAvatar(tenantId, viewer, id);
+  }
+
+  @Get('chat/conversations/:id/group-avatar')
+  @Header('Cache-Control', NO_STORE)
+  async avatarUrl(@Req() request: Request, @Param('id') id: string) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.reader(request));
+    return chat.groups.avatarUrl(tenantId, viewer, id);
+  }
+
+  @Get('chat/conversations/:id/group-notes')
+  @Header('Cache-Control', NO_STORE)
+  async groupNotes(@Req() request: Request, @Param('id') id: string) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.reader(request));
+    return chat.groups.notes(tenantId, viewer, id);
+  }
+
+  @Post('chat/conversations/:id/group-notes')
+  @HttpCode(201)
+  async createGroupNote(@Req() request: Request, @Param('id') id: string, @Body() body: SaveChatNoteRequest) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.groups.createNote(tenantId, viewer, id, body);
+  }
+
+  @Patch('chat/conversations/:id/group-notes/:noteId')
+  async updateGroupNote(@Req() request: Request, @Param('id') id: string, @Param('noteId') noteId: string, @Body() body: SaveChatNoteRequest) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.groups.updateNote(tenantId, viewer, id, noteId, body);
+  }
+
+  @Delete('chat/conversations/:id/group-notes/:noteId')
+  @HttpCode(204)
+  async deleteGroupNote(@Req() request: Request, @Param('id') id: string, @Param('noteId') noteId: string): Promise<void> {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    await chat.groups.deleteNote(tenantId, viewer, id, noteId);
+  }
+
+  @Get('chat/conversations/:id/polls')
+  @Header('Cache-Control', NO_STORE)
+  async polls(@Req() request: Request, @Param('id') id: string) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.reader(request));
+    return chat.groups.polls(tenantId, viewer, id);
+  }
+
+  @Post('chat/conversations/:id/polls')
+  @HttpCode(201)
+  async createPoll(@Req() request: Request, @Param('id') id: string, @Body() body: CreateChatPollRequest) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.groups.createPoll(tenantId, viewer, id, body);
+  }
+
+  @Put('chat/conversations/:id/polls/:pollId/votes')
+  async vote(@Req() request: Request, @Param('id') id: string, @Param('pollId') pollId: string, @Body() body: { optionIds?: string[] }) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.groups.vote(tenantId, viewer, id, pollId, body?.optionIds);
+  }
+
+  @Post('chat/conversations/:id/polls/:pollId/options')
+  @HttpCode(201)
+  async addPollOption(@Req() request: Request, @Param('id') id: string, @Param('pollId') pollId: string, @Body() body: { label?: string }) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.groups.addOption(tenantId, viewer, id, pollId, body?.label);
+  }
+
+  @Post('chat/conversations/:id/polls/:pollId/close')
+  @HttpCode(200)
+  async closePoll(@Req() request: Request, @Param('id') id: string, @Param('pollId') pollId: string) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.groups.closePoll(tenantId, viewer, id, pollId);
   }
 
   /* ----- Chủ động liên hệ khách: tạo khách trước, nhắn riêng, gửi lại link (mỗi thao tác MỘT lời gọi) ----- */
