@@ -4414,6 +4414,181 @@ $meeting-line: var(--ept-neutral-300, #cbd5e1);
   }
 }
 
+/* Bảng chọn người tham gia hàng loạt: tab + "Bỏ chọn tất cả"; ô tìm + "Chọn tất cả (n)"; dòng chức danh có ô tích ba trạng thái. */
+.meetingPickHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.meetingPickBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+
+  > :first-child {
+    min-width: 0;
+    flex: 1 1 240px;
+  }
+}
+
+.meetingPickGroup {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--ept-neutral-100, #f1f5f9);
+
+  label {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+  }
+
+  input {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    margin: 0;
+    accent-color: $meeting-green;
+  }
+
+  strong {
+    min-width: 0;
+    color: $text;
+    font-size: var(--fs-small, 13px);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  small {
+    flex-shrink: 0;
+    margin-left: auto;
+    color: $muted;
+    font-size: 11.5px;
+  }
+}
+
+.meetingPickPeople {
+  margin: 0;
+  padding: 2px 0 6px 42px;
+  list-style: none;
+
+  label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 0;
+    font-size: var(--fs-small, 13px);
+    cursor: pointer;
+  }
+
+  input {
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    accent-color: $meeting-green;
+  }
+}
+
+.meetingPickPerson {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--ept-neutral-100, #f1f5f9);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ept-neutral-50, #f8fafc);
+  }
+
+  input {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    margin: 0;
+    accent-color: $meeting-green;
+  }
+
+  span {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+  }
+
+  strong {
+    font-size: var(--fs-small, 13px);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  small {
+    color: $muted;
+    font-size: 11.5px;
+  }
+}
+
+/* Chip người tham gia trên form: nhóm "Tên · N người" (mở xem từng người) hoặc một người. */
+.meetingChip {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 4px 4px 10px;
+  border-radius: 8px;
+  background: var(--ept-neutral-50, #f8fafc);
+}
+
+.meetingChipGroup {
+  padding-left: 4px;
+  background: color-mix(in srgb, var(--ept-success-600, #16a34a) 8%, transparent);
+}
+
+.meetingChipToggle {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Nhóm đang mở chiếm cả hàng; thành viên xếp nhiều cột (không tạo vùng cuộn riêng). */
+.meetingChipOpen {
+  grid-column: 1 / -1;
+}
+
+.meetingChipMembers {
+  display: grid;
+  flex: 1 1 100%;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 4px 12px;
+  margin: 2px 0 0;
+  padding: 4px 0 0 18px;
+  border-top: 1px solid var(--ept-neutral-200, #e2e8f0);
+  list-style: none;
+
+  li {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+  }
+}
+
 /* Ô "Người tham gia": danh sách đã chọn (tên + chức danh/phòng ban) và nút chọn. */
 .meetingPeopleBox {
   display: flex;
@@ -4438,20 +4613,11 @@ $meeting-line: var(--ept-neutral-300, #cbd5e1);
   display: grid;
   flex: 1 1 100%;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  align-items: start;
   gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
-
-  li {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 4px 4px 10px;
-    border-radius: 8px;
-    background: var(--ept-neutral-50, #f8fafc);
-  }
 }
 
 .meetingPersonText {

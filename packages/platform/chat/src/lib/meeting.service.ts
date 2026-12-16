@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  buildMeetingInvitedPayload,
   CORE_MEETING_INVITED_EVENT,
   MEETING_DESCRIPTION_MAX_LENGTH,
   MEETING_EXPIRY_DAYS,
@@ -103,8 +104,6 @@ export function cleanScheduledAt(value: unknown): string | null {
 
 /** Cuộc họp dài tối đa chừng này (giờ kết thúc so với giờ bắt đầu). */
 const MAX_DURATION_MS = 7 * DAY_MS;
-/** Giờ trong thông báo theo giờ Việt Nam (máy chủ chạy UTC), cùng cách Lịch biểu ghi "lúc HH:mm ngày dd/MM/yyyy". */
-const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
 
 /** Giờ kết thúc: tuỳ chọn; có thì phải có giờ bắt đầu, sau giờ bắt đầu và không quá 7 ngày. */
 export function cleanEndAt(value: unknown, scheduledAt: string | null): string | null {
@@ -138,34 +137,18 @@ export function cleanParticipantIds(value: unknown, ownerId: string): string[] |
   return ids;
 }
 
-/** "HH:mm ngày dd/MM/yyyy" (giờ Việt Nam). */
-export function formatMeetingTimeVn(iso: string): string {
-  const shifted = new Date(Date.parse(iso) + VN_OFFSET_MS);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())} ngày ${pad(shifted.getUTCDate())}/${pad(shifted.getUTCMonth() + 1)}/${shifted.getUTCFullYear()}`;
-}
-
-/** Câu thông báo mời: "<Tên> mời bạn họp trực tuyến: <tên phòng> lúc <giờ>" (không đặt giờ thì bỏ phần "lúc"). */
-export function meetingInviteSummary(actorName: string, title: string, scheduledAt: string | null): string {
-  return `${actorName} mời bạn họp trực tuyến: ${title}${scheduledAt ? ` lúc ${formatMeetingTimeVn(scheduledAt)}` : ''}`;
-}
-
 /**
  * Ghi sự kiện "được mời họp trực tuyến" vào outbox, trong CÙNG giao dịch với việc lưu người tham gia (skill erp-events). Không có ai nhận thì
  * không ghi gì. notification-worker biến thành thông báo (chuông web, đẩy mobile, toast trợ lý).
  */
-export async function writeMeetingInvite(db: ChatDb, tenantId: string, payload: CoreMeetingInvitedPayload, newId: () => string = randomUUID): Promise<boolean> {
-  const actor = payload.actorUserId.toLowerCase();
-  const recipients = [...new Set(payload.recipientUserIds.map((id) => id.toLowerCase()))].filter((id) => id !== actor);
-  if (recipients.length === 0) return false;
-  const event = createIntegrationEvent({
-    id: newId(),
-    type: CORE_MEETING_INVITED_EVENT,
-    tenantId,
-    source: 'platform-chat',
-    correlationId: payload.meetingId,
-    payload: { ...payload, recipientUserIds: recipients },
-  });
+/** Phong bì sự kiện outbox của lời mời họp (đúng dạng ghi vào `integration_schema.outbox_events.payload`). */
+export function meetingInviteEvent(tenantId: string, payload: CoreMeetingInvitedPayload, newId: () => string = randomUUID) {
+  return createIntegrationEvent({ id: newId(), type: CORE_MEETING_INVITED_EVENT, tenantId, source: 'platform-chat', correlationId: payload.meetingId, payload });
+}
+
+export async function writeMeetingInvite(db: ChatDb, tenantId: string, payload: CoreMeetingInvitedPayload | null, newId: () => string = randomUUID): Promise<boolean> {
+  if (!payload || payload.recipientUserIds.length === 0) return false;
+  const event = meetingInviteEvent(tenantId, payload, newId);
   await db.query(
     `INSERT INTO integration_schema.outbox_events
        (id, aggregate_type, aggregate_id, event_type, event_version, payload, occurred_at)
@@ -343,18 +326,7 @@ export class MeetingService {
   private async notifyInvited(db: ChatDb, actor: TenantUserPrincipal, record: store.MeetingRecord, added: readonly string[]): Promise<void> {
     if (added.length === 0) return;
     const actorName = actor.displayName?.trim() || record.createdByName;
-    await writeMeetingInvite(db, actor.tenantId, {
-      meetingId: record.id,
-      code: record.code,
-      title: record.title,
-      scheduledAt: record.scheduledAt,
-      endAt: record.endAt,
-      actorUserId: actor.userId,
-      actorName,
-      recipientUserIds: added,
-      summary: meetingInviteSummary(actorName, record.title, record.scheduledAt),
-      deepLink: meetingPath(record.code),
-    });
+    await writeMeetingInvite(db, actor.tenantId, buildMeetingInvitedPayload({ meeting: record, actorUserId: actor.userId, actorName, recipientUserIds: added }));
   }
 
   /** Dạng trả về của nhiều cuộc họp, kèm người tham gia (một lần truy vấn) và vai của người xem. */

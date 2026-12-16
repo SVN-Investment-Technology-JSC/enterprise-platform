@@ -899,6 +899,9 @@ importers:
       '@enterprise-platform/adapter-events':
         specifier: workspace:*
         version: link:../../packages/adapters/events
+      '@enterprise-platform/contracts-chat':
+        specifier: workspace:*
+        version: link:../../packages/contracts/chat
       '@enterprise-platform/contracts-integration':
         specifier: workspace:*
         version: link:../../packages/contracts/integration

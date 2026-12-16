@@ -2,9 +2,9 @@
 
 import { DataGrid, toast, type DataGridColumn } from '@enterprise-platform/shared-ui';
 import { DatePickerInput, TimePickerInput } from '@enterprise-platform/shared-ui/date-picker';
-import { MEETING_DEFAULT_DURATION_MINUTES, MEETING_PARTICIPANTS_MAX } from '@enterprise-platform/contracts-chat';
-import { CircleHelp, Copy, MoreHorizontal, Send, Trash2, UserPlus, Video, X } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { MEETING_DEFAULT_DURATION_MINUTES } from '@enterprise-platform/contracts-chat';
+import { CircleHelp, Copy, MoreHorizontal, Send, Trash2, UserPlus, Video } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { chatApi } from '../chat-api';
 import { useChat } from '../chat-context';
@@ -12,9 +12,8 @@ import { copyText } from '../clipboard';
 import styles from '../chat.module.scss';
 import { Shell } from '../conversation-dialogs';
 import { ForwardDialog } from '../forward-dialog';
-import { MemberPicker } from '../member-picker';
-import { useOrganization, usePeople } from '../people-directory';
 import { useMeetingOpener } from './call-button';
+import { ParticipantsField } from './meeting-participant-picker';
 import { meetingApi as defaultApi, type Meeting, type MeetingApi, type MeetingParticipant } from './meeting-api';
 import { formatMeetingTime, meetingShareText } from './meeting-link';
 
@@ -80,21 +79,6 @@ function SendToChat({ meeting, onClose }: { readonly meeting: Meeting; readonly 
   );
 }
 
-/** Chức danh · đơn vị (phòng ban) của một người theo sơ đồ tổ chức dùng chung của chat; chưa có dữ liệu thì rỗng. */
-function useRoleOf(): (userId: string) => string {
-  const { data } = useOrganization(true);
-  const placements = useMemo(() => new Map((data?.placements ?? []).map((entry) => [entry.userId.toLowerCase(), entry])), [data]);
-  const units = useMemo(() => new Map((data?.units ?? []).map((unit) => [unit.id, unit.name])), [data]);
-  return useCallback(
-    (userId: string) => {
-      const placement = placements.get(userId.toLowerCase());
-      const unit = placement?.unitId ? units.get(placement.unitId) : undefined;
-      return [placement?.positionName, unit].filter((part): part is string => Boolean(part && part.trim())).join(' · ');
-    },
-    [placements, units],
-  );
-}
-
 /** Dòng "Chức danh · Phòng ban" của người được mời do máy chủ trả. */
 const participantRole = (participant: MeetingParticipant) =>
   [participant.positionName, participant.unitName].filter((part): part is string => Boolean(part && part.trim())).join(' · ');
@@ -106,89 +90,6 @@ function OrganizerField() {
     <div className={styles.meetingField}>
       <label htmlFor="meeting-organizer">Người tổ chức</label>
       <input id="meeting-organizer" className={`${styles.meetingInput} ${styles.meetingOrganizer}`} readOnly tabIndex={-1} value={me.fullName || me.email} />
-    </div>
-  );
-}
-
-/** Bảng chọn người tham gia: dùng lại bộ chọn thành viên của chat (theo cá nhân / theo phòng ban, chức danh). Bấm ra ngoài thì đóng. */
-function ParticipantPickerDialog({ selected, onDone, onClose }: { readonly selected: readonly string[]; readonly onDone: (ids: string[]) => void; readonly onClose: () => void }) {
-  const { me } = useChat();
-  const { people } = usePeople();
-  const [picked, setPicked] = useState<string[]>([...selected]);
-  return (
-    <Shell
-      labelId="meeting-participants-picker"
-      title="Chọn người tham gia"
-      onClose={onClose}
-      className={styles.dialogWide}
-      foot={
-        <div className={styles.dialogFoot}>
-          <span className={styles.footInfo}>{picked.length > 0 ? `Đã chọn ${picked.length} người` : 'Chưa chọn ai'}</span>
-          <button type="button" className={styles.ghost} onClick={onClose}>
-            Huỷ
-          </button>
-          <button type="button" className={styles.meetingPrimary} onClick={() => onDone(picked)}>
-            Xong
-          </button>
-        </div>
-      }
-    >
-      <div className={`${styles.dialogBody} ${styles.dialogBodyFill}`}>
-        <MemberPicker people={people} me={me.userId} selected={picked} onChange={setPicked} maxSelected={MEETING_PARTICIPANTS_MAX} />
-      </div>
-    </Shell>
-  );
-}
-
-/** Ô "Người tham gia": danh sách đã chọn (tên + chức danh/phòng ban, bỏ được từng người) và nút mở bảng chọn. */
-function ParticipantsField({ value, disabled, onChange }: { readonly value: readonly string[]; readonly disabled?: boolean; readonly onChange: (ids: string[]) => void }) {
-  const { byId } = usePeople();
-  const roleOf = useRoleOf();
-  const [picking, setPicking] = useState(false);
-  return (
-    <div className={styles.meetingField}>
-      <div className={styles.fieldHeader}>
-        <span className={styles.meetingLabel} id="meeting-participants-label">
-          Người tham gia
-        </span>
-        <span className={styles.fieldHint}>{value.length > 0 ? `${value.length} người` : null}</span>
-      </div>
-      <div className={styles.meetingPeopleBox}>
-        {value.length === 0 ? (
-          <span className={styles.meetingPeopleEmpty}>Chưa chọn ai</span>
-        ) : (
-          <ul className={styles.meetingPeople} aria-labelledby="meeting-participants-label">
-            {value.map((userId) => {
-              const name = byId.get(userId.toLowerCase())?.fullName ?? 'Người dùng';
-              const role = roleOf(userId);
-              return (
-                <li key={userId}>
-                  <span className={styles.meetingPersonText}>
-                    <strong>{name}</strong>
-                    {role ? <small>{role}</small> : null}
-                  </span>
-                  <button type="button" className={styles.meetingIconButton} aria-label={`Bỏ ${name}`} title={`Bỏ ${name}`} disabled={disabled} onClick={() => onChange(value.filter((id) => id !== userId))}>
-                    <X aria-hidden="true" size={15} />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        <button type="button" className={styles.meetingSecondary} disabled={disabled} onClick={() => setPicking(true)}>
-          <UserPlus aria-hidden="true" size={15} /> {value.length > 0 ? 'Thêm/bớt' : 'Chọn người'}
-        </button>
-      </div>
-      {picking ? (
-        <ParticipantPickerDialog
-          selected={value}
-          onClose={() => setPicking(false)}
-          onDone={(ids) => {
-            onChange(ids);
-            setPicking(false);
-          }}
-        />
-      ) : null}
     </div>
   );
 }

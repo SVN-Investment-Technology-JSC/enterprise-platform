@@ -44,6 +44,46 @@ export interface CoreMeetingInvitedPayload {
   readonly deepLink: string;
 }
 
+/** Giờ trong thông báo theo giờ Việt Nam (máy chủ chạy UTC): "HH:mm ngày dd/MM/yyyy", cùng cách Lịch biểu. */
+export function formatMeetingTimeVn(iso: string): string {
+  const shifted = new Date(Date.parse(iso) + 7 * 60 * 60 * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())} ngày ${pad(shifted.getUTCDate())}/${pad(shifted.getUTCMonth() + 1)}/${shifted.getUTCFullYear()}`;
+}
+
+/** Câu thông báo mời: "<Tên> mời bạn họp trực tuyến: <tên phòng> lúc <giờ>" (không đặt giờ thì bỏ phần "lúc"). */
+export function meetingInviteSummary(actorName: string, title: string, scheduledAt: string | null): string {
+  return `${actorName} mời bạn họp trực tuyến: ${title}${scheduledAt ? ` lúc ${formatMeetingTimeVn(scheduledAt)}` : ''}`;
+}
+
+/**
+ * Payload sự kiện "được mời họp trực tuyến" — hàm DUY NHẤT dựng nó (máy chủ phát vào outbox; test chuỗi thông báo dùng lại đúng hàm này). Người nhận:
+ * bỏ trùng (không phân biệt hoa thường) và bỏ người mời; không còn ai thì `null` (không phát gì).
+ */
+export function buildMeetingInvitedPayload(input: {
+  readonly meeting: { readonly id: string; readonly code: string; readonly title: string; readonly scheduledAt: string | null; readonly endAt: string | null };
+  readonly actorUserId: string;
+  readonly actorName: string;
+  readonly recipientUserIds: readonly string[];
+}): CoreMeetingInvitedPayload | null {
+  const actor = input.actorUserId.toLowerCase();
+  const recipients = [...new Set(input.recipientUserIds.map((id) => id.toLowerCase()))].filter((id) => id !== actor);
+  if (recipients.length === 0) return null;
+  const { meeting } = input;
+  return {
+    meetingId: meeting.id,
+    code: meeting.code,
+    title: meeting.title,
+    scheduledAt: meeting.scheduledAt,
+    endAt: meeting.endAt,
+    actorUserId: input.actorUserId,
+    actorName: input.actorName,
+    recipientUserIds: recipients,
+    summary: meetingInviteSummary(input.actorName, meeting.title, meeting.scheduledAt),
+    deepLink: meetingPath(meeting.code),
+  };
+}
+
 /** Một người được mời, kèm chức danh và đơn vị (phòng ban) theo sơ đồ tổ chức hiện tại nếu có. */
 export interface MeetingParticipantView {
   readonly userId: string;

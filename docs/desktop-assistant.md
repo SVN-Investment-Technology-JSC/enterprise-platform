@@ -720,8 +720,7 @@ phải sửa hay deploy web/API; không migration.
   Chọn khu lần đầu thì khung tự nới lên ít nhất 1040×680 (logic) cho đủ chỗ (`widen_for_tools`).
 - **Kéo icon ra để tách cửa sổ riêng:** kéo icon Họp hoặc Tài liệu ra xa thanh điều hướng (≥ 36 điểm) → lệnh `detachTool` → app mở CỬA SỔ RIÊNG của khu đó (cùng cơ chế cửa sổ công việc, khoá `DOCUMENTS_PAGE` /
   `MEETINGS_PAGE` nên mở lại là đưa lên, không mở trùng); khu trong khung vẫn còn. Cửa sổ riêng vẫn nhắn tin song song.
-- **Họp = tạo + danh sách + phòng họp trong cùng không gian:** cột trái theo mẫu "Họp trực tuyến" như hộp họp của web (2026-12-16): Người tổ chức (chỉ đọc, `/api/auth/v1/me`), Người tham gia (bảng chọn có ô tìm không
-  dấu từ danh bạ `/api/platform/v1/people` + sơ đồ tổ chức; mỗi người hiện tên + chức danh · phòng ban; người được mời nhận thông báo "mời bạn họp trực tuyến", bấm mở cửa sổ họp),
+- **Họp = tạo + danh sách + phòng họp trong cùng không gian:** cột trái theo mẫu "Họp trực tuyến" như hộp họp của web (2026-12-16): Người tổ chức (chỉ đọc, `/api/auth/v1/me`), Người tham gia (chọn HÀNG LOẠT: tab Phòng ban (cây, tích cả phòng kèm phòng con, trạng thái một phần), Chức danh, Cá nhân (tìm không dấu + chọn tất cả kết quả lọc), Bỏ chọn tất cả, số người sẽ mời; trên form gom thành chip "Phòng · N người" bấm để xem/bớt; dữ liệu từ danh bạ `/api/platform/v1/people` + sơ đồ tổ chức; mỗi người hiện tên + chức danh · phòng ban; người được mời nhận thông báo "mời bạn họp trực tuyến", bấm mở cửa sổ họp),
   cột trái rộng clamp(380px, 30vw, 520px)), Tên cuộc họp + thời gian bắt đầu + giờ kết thúc (gợi ý +60 phút; mô tả mở khi cần), khung "Đường dẫn phòng họp" (nút Tạo cuộc họp; tạo xong form tự xoá để tạo tiếp,
   phòng mới lên đầu danh sách và được tô sáng, link tự sao chép nếu WebView cho dùng clipboard), ô "Cho phép khách tham gia cuộc họp", khung "Danh sách phòng họp" (phòng mình tạo + được mời; ô Tham gia bằng link/mã; bảng Tên (thời gian, vai, người tham gia) | Link (của tôi + khách, đủ link) | Chi tiết, sắp xếp/kéo cột,
   menu "…": Vào họp, Sao chép link, bật/tắt khách, Sao chép link cho khách, Thu hồi) và vùng bên phải là PHÒNG HỌP: bấm "Vào họp" thì trang `/meet/<mã>` của web nhúng ngay vào vùng đó (iframe, cho phép camera/mic), có nút Về danh sách / Rời phòng /
@@ -868,7 +867,7 @@ dùng lớp phủ native; phím tắt/khay chạy được ngay khi trợ lý c�
 vùng trên cả khung, **thả chuột là sang bước chú thích** (không còn bấm "Tiếp tục"; bấm một cái/Enter/Tiếp tục = lấy cả khung), rồi Gửi vào tin nhắn / Sao chép / Tải về như cũ.
 
 **Kiểm thử**: `cargo test` (phím tắt, màn hình ảo nhiều DPI, CSS ↔ điểm ảnh, BMP/DIB/PNG/base64, lệnh trang, cài đặt, tin cầu nối), `cargo check --target x86_64-pc-windows-msvc --tests`, trang lớp phủ và ô Cài đặt chạy bằng jsdom
-(`node desktop/assistant/ui/tools/screenshot-page.test.js`), jest của `feature-chat` (`screenshot-*.spec.*`).
+(`node desktop/assistant/ui/tools/screenshot-page.test.js`, khu Họp: `node desktop/assistant/ui/tools/meetings-page.test.js`), jest của `feature-chat` (`screenshot-*.spec.*`).
 **Chưa thử trên Windows thật**: cảm giác kéo, tốc độ mở lớp phủ (dự kiến 0,3–0,8 giây, phần lớn là tạo WebView2), focus sau phím tắt, dán vào Zalo/Word, nhiều màn hình khác DPI, ứng dụng toàn màn hình/game (DirectX độc quyền có thể ra ảnh đen),
 cửa sổ được bảo vệ (`SetWindowDisplayAffinity`) ra ô đen — đúng như Windows cho phép.
 

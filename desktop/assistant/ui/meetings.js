@@ -48,11 +48,22 @@
     'td .rl{font-size:11px;font-weight:600;margin-top:1px}td .rl.own{color:var(--go-strong)}td .rl.inv{color:var(--blue)}td .lb{font-size:10.5px;font-weight:700;color:var(--mute);margin-top:2px}',
     'td .ppl{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:2px}td .ppl b{display:block;font-size:11.5px;font-weight:600}td .ppl small{display:block;font-size:10.5px;color:var(--mute)}',
     '.pbox{display:flex;flex-direction:column;gap:6px;padding:6px;border:1px solid var(--field);border-radius:8px;background:#fff}.pbox .none{color:#94a3b8;font-size:12px;padding:2px 4px}',
-    '.chosen{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}.chosen li{display:flex;align-items:center;gap:6px;padding:3px 3px 3px 8px;border-radius:6px;background:var(--soft)}',
+    '.chosen{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}.chosen li{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:3px 3px 3px 8px;border-radius:6px;background:var(--soft)}',
     '.chosen .tx{flex:1;min-width:0}.chosen b{display:block;font-size:12.5px;font-weight:600;overflow-wrap:anywhere}.chosen small{display:block;font-size:11px;color:var(--mute);overflow-wrap:anywhere}',
-    '.picker{position:fixed;z-index:25;display:flex;flex-direction:column;gap:6px;width:min(360px,calc(100vw - 16px));max-height:min(420px,calc(100vh - 16px));padding:8px;border:1px solid var(--line);border-radius:10px;background:#fff;box-shadow:0 12px 32px rgb(15 23 42/18%)}',
-    '.picker .opts{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}.picker label{display:flex;align-items:flex-start;gap:8px;padding:5px 6px;border-radius:6px;cursor:pointer}.picker label:hover{background:#f1f5f9}',
-    '.picker label input{width:15px;height:15px;margin:2px 0 0;flex:none;accent-color:var(--go)}.picker label b{display:block;font-size:12.5px;font-weight:600}.picker label small{display:block;font-size:11px;color:var(--mute)}.picker .ft{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;color:var(--mute)}',
+    '.chosen li.grp{padding-left:3px;background:rgb(22 163 74/8%)}.chosen .tg{display:flex;align-items:center;gap:4px;flex:1;min-width:0;border:0;background:transparent;padding:0;text-align:left;min-height:32px}.chosen .cv{width:14px;color:var(--mute);flex:none}',
+    '.chosen .mem{list-style:none;margin:2px 0 0;padding:4px 0 0 18px;flex:1 1 100%;display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--line)}.chosen .mem li{background:transparent;padding:0}',
+    // Bảng chọn: giữa cửa sổ, chiếm gần hết khung hẹp; đầu (tab, tìm) và chân (số người, Huỷ/Xong) cố định, chỉ danh sách cuộn.
+    '.picker{position:fixed;z-index:25;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;gap:10px;width:min(600px,calc(100vw - 16px));height:min(680px,calc(100vh - 16px));padding:12px;border:1px solid var(--line);border-radius:12px;background:#fff;box-shadow:0 18px 48px rgb(15 23 42/28%)}',
+    '.pickbg{position:fixed;inset:0;z-index:24;background:rgb(15 23 42/35%)}.picker .ph0{display:flex;align-items:center;justify-content:space-between;gap:8px}.picker .ph0 h2{margin:0;font-size:15px;font-weight:700;color:var(--text);text-transform:none;letter-spacing:0}',
+    '.picker .ph1{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}.picker .ptabs{display:flex;gap:2px;padding:2px;border-radius:8px;background:var(--soft)}',
+    '.picker .ptab{border:0;background:transparent;border-radius:6px;padding:0 12px;min-height:32px;font-weight:600;font-size:12.5px;color:var(--sub)}.picker .ptab.on{background:#fff;color:var(--blue);box-shadow:0 1px 2px rgb(15 23 42/12%)}',
+    '.picker .ph2{display:flex;flex-wrap:wrap;gap:6px}.picker .ph2 input{flex:1 1 180px;min-width:0}',
+    '.picker .opts{flex:1;min-height:0;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:4px}',
+    '.picker .uh{display:flex;align-items:center;gap:4px;min-height:40px;border-bottom:1px solid #f1f5f9}.picker .uh.solo{padding:0 8px;font-weight:700;font-size:12px;color:var(--mute)}.picker .uh label{display:flex;align-items:center;gap:8px;flex:1;min-width:0;cursor:pointer}',
+    '.picker .uh b{flex:1;min-width:0;font-size:13px;line-height:1.3;overflow-wrap:anywhere}.picker .uh small{flex:none;color:var(--mute);font-size:11px}.picker .cv{color:var(--mute);font-size:12px;width:28px;height:28px}',
+    '.picker input[type=checkbox]{width:16px;height:16px;margin:0;flex:none;accent-color:var(--go)}',
+    '.picker .pr{display:flex;align-items:center;gap:10px;padding:6px 8px;min-height:40px;border-radius:6px;cursor:pointer}.picker .pr:hover{background:#f1f5f9}.picker .pr span{min-width:0}.picker .pr b{display:block;font-size:13px;font-weight:600;line-height:1.3;overflow-wrap:anywhere}.picker .pr small{display:block;font-size:11.5px;margin-top:1px;color:var(--mute);overflow-wrap:anywhere}',
+    '.picker .ft{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;font-size:12px;color:var(--sub)}.picker .ft .bad{color:var(--danger)}.picker .fb{display:flex;gap:8px;margin-left:auto}.picker .fb .btn{height:34px;min-width:72px}',
     '.two .e{flex:0 0 104px;font-size:12px}',
     'td .nm{font-weight:600}td .mt{color:var(--mute);font-size:11px;margin-top:1px}td .u{color:var(--sub);font-size:11.5px}tr.new td{background:rgb(22 163 74/7%)}tr.live td{background:rgb(22 163 74/12%)}',
     '.menu{position:fixed;z-index:20;min-width:200px;max-width:calc(100vw - 16px);display:flex;flex-direction:column;padding:4px;border:1px solid var(--line);border-radius:10px;background:#fff;box-shadow:0 12px 32px rgb(15 23 42/18%)}',
@@ -166,7 +177,7 @@
     return CODE.test(code) ? code : null;
   }
 
-  var S = { mine: [], lastCreated: null, people: [], chosen: [], me: '', loading: true, error: '', room: null, sort: null, widths: {}, menuFor: null };
+  var S = { mine: [], lastCreated: null, people: [], byId: {}, roots: [], unitById: {}, positions: [], openChip: null, chosen: [], me: '', loading: true, error: '', room: null, sort: null, widths: {}, menuFor: null };
   var listBox, roomBox, F = {};
   var NARROW = 720;
 
@@ -363,7 +374,7 @@
     }).catch(function (e) { S.error = msg(e, 'Không tải được danh sách cuộc họp.'); }).then(function () { S.loading = false; renderList(); });
   }
 
-  // ---- người tổ chức (chính mình) + danh bạ để chọn người tham gia (tên + chức danh · phòng ban); lỗi thì để trống ----
+  // ---- người tổ chức (chính mình) + danh bạ và sơ đồ tổ chức để chọn người tham gia HÀNG LOẠT; lỗi thì để trống ----
   function loadPeople() {
     request('/api/auth/v1/me').then(function (me) {
       if (!me || typeof me !== 'object') return;
@@ -372,64 +383,230 @@
       return Promise.all([request('/api/platform/v1/people'), request('/api/platform/v1/people/organization').catch(function () { return null; })]).then(function (got) {
         var list = got[0] && Array.isArray(got[0].people) ? got[0].people : Array.isArray(got[0]) ? got[0] : [];
         var org = got[1] && Array.isArray(got[1].placements) && Array.isArray(got[1].units) ? got[1] : { placements: [], units: [] };
-        var units = {}; org.units.forEach(function (u) { if (u && u.id) units[u.id] = u.name; });
-        var where = {}; org.placements.forEach(function (p) { if (p && p.userId) where[String(p.userId).toLowerCase()] = p; });
-        S.people = list.filter(function (p) { return p && p.id && String(p.id).toLowerCase() !== S.me; }).map(function (p) {
-          var id = String(p.id).toLowerCase(), w = where[id];
-          return { id: id, name: p.fullName || p.email || 'Người dùng', role: w ? [w.positionName, w.unitId ? units[w.unitId] : ''].filter(function (x) { return x && String(x).trim(); }).join(' · ') : '' };
-        }).sort(function (a, b) { return collator.compare(a.name, b.name); });
+        buildDirectory(list, org);
         renderChosen();
       });
     }).catch(function () { /* chỉ để hiển thị */ });
   }
-  function personOf(id) { return S.people.filter(function (p) { return p.id === id; })[0] || { id: id, name: 'Người dùng', role: '' }; }
-  /** Người đã chọn: tên + chức danh · phòng ban, bỏ được từng người. */
+  /**
+   * Danh bạ (người đang hoạt động, trừ chính mình) + cây đơn vị: mỗi đơn vị có người trực thuộc và đơn vị con; chức danh gom người ở mọi phòng.
+   * Cùng cách gom với web (`meeting-participants-model.ts`).
+   */
+  function buildDirectory(list, org) {
+    var units = {}, roots = [];
+    org.units.forEach(function (u) { if (u && u.id) units[u.id] = { id: u.id, name: String(u.name || 'Đơn vị'), parentId: u.parentId || null, sort: Number(u.sortOrder) || 0, children: [], people: [] }; });
+    Object.keys(units).forEach(function (id) {
+      var u = units[id], parent = u.parentId && u.parentId !== id ? units[u.parentId] : null;
+      if (parent) parent.children.push(u); else roots.push(u);
+    });
+    var where = {}; org.placements.forEach(function (p) { if (p && p.userId) where[String(p.userId).toLowerCase()] = p; });
+    var positions = {};
+    S.people = list.filter(function (p) { return p && p.id && String(p.id).toLowerCase() !== S.me; }).map(function (p) {
+      var id = String(p.id).toLowerCase(), w = where[id], unit = w && w.unitId ? units[w.unitId] : null;
+      var position = w && w.positionName ? String(w.positionName).trim() : '';
+      return { id: id, name: p.fullName || p.email || 'Người dùng', position: position, unit: unit, role: [position, unit ? unit.name : ''].filter(Boolean).join(' · ') };
+    }).sort(function (a, b) { return collator.compare(a.name, b.name); });
+    S.byId = {};
+    S.people.forEach(function (p) {
+      S.byId[p.id] = p;
+      if (p.unit) p.unit.people.push(p);
+      if (p.position) (positions[p.position] = positions[p.position] || []).push(p.id);
+    });
+    function sortTree(nodes) { nodes.sort(function (a, b) { return a.sort - b.sort || collator.compare(a.name, b.name); }); nodes.forEach(function (n) { sortTree(n.children); }); }
+    sortTree(roots);
+    S.roots = roots;
+    S.unitById = units;
+    S.positions = Object.keys(positions).sort(collator.compare).map(function (name) { return { name: name, ids: positions[name] }; });
+  }
+  /** Mọi người trong đơn vị và các đơn vị con. */
+  function unitIds(unit) {
+    var ids = unit.people.map(function (p) { return p.id; });
+    unit.children.forEach(function (c) { ids = ids.concat(unitIds(c)); });
+    return ids.filter(function (id, i) { return ids.indexOf(id) === i; });
+  }
+  function personOf(id) { return S.byId[id] || { id: id, name: 'Người dùng', role: '' }; }
+  function addIds(list, ids) { var seen = {}; list.forEach(function (x) { seen[x] = 1; }); return list.concat(ids.filter(function (x) { return !seen[x]; })); }
+  function dropIds(list, ids) { var drop = {}; ids.forEach(function (x) { drop[x] = 1; }); return list.filter(function (x) { return !drop[x]; }); }
+  function checkOf(ids, picked) {
+    if (!ids.length) return 'none';
+    var n = ids.filter(function (id) { return picked.indexOf(id) >= 0; }).length;
+    return n === 0 ? 'none' : n === ids.length ? 'all' : 'some';
+  }
+  /** Người thực sự được mời: bỏ trùng, bỏ chính mình, chỉ người đang hoạt động (có trong danh bạ). */
+  function invitees(picked) {
+    var known = S.people.length > 0;
+    return picked.filter(function (id, i) { return picked.indexOf(id) === i && id !== S.me && (!known || S.byId[id]); });
+  }
+  /**
+   * Chip gọn trên form: phòng ban chọn ĐỦ (kể cả phòng con, nhánh lớn nhất) → "Tên · N người"; chức danh đủ → chip chức danh; phần còn lại theo phòng
+   * trực tiếp nếu từ 2 người; còn lại từng người.
+   */
+  function groupChosen(selected) {
+    var left = {}; selected.forEach(function (id) { left[id] = 1; });
+    var chips = [];
+    function take(ids) { ids.forEach(function (id) { delete left[id]; }); }
+    function visit(unit) {
+      var ids = unitIds(unit);
+      if (ids.length >= 2 && ids.every(function (id) { return left[id]; })) { chips.push({ kind: 'unit', label: unit.name, ids: ids }); take(ids); return; }
+      unit.children.forEach(visit);
+    }
+    (S.roots || []).forEach(visit);
+    (S.positions || []).forEach(function (g) {
+      if (g.ids.length >= 2 && g.ids.every(function (id) { return left[id]; })) { chips.push({ kind: 'position', label: g.name, ids: g.ids.slice() }); take(g.ids); }
+    });
+    var part = {};
+    selected.forEach(function (id) { var p = S.byId[id]; if (left[id] && p && p.unit) (part[p.unit.id] = part[p.unit.id] || []).push(id); });
+    Object.keys(part).forEach(function (uid) {
+      if (part[uid].length >= 2) { chips.push({ kind: 'unit-part', label: S.unitById[uid].name, ids: part[uid] }); take(part[uid]); }
+    });
+    selected.forEach(function (id) { if (left[id]) chips.push({ kind: 'person', label: personOf(id).name, ids: [id] }); });
+    return chips;
+  }
+  /** Người tham gia trên form: chip nhóm (bấm để xem/bớt từng người, X bỏ cả nhóm) hoặc chip người (tên + chức danh · phòng ban). */
   function renderChosen() {
     F.chosenBox.innerHTML = '';
-    if (!S.chosen.length) { F.chosenBox.appendChild(el('div', { class: 'none', text: 'Chưa chọn ai' })); }
+    if (!S.chosen.length) F.chosenBox.appendChild(el('div', { class: 'none', text: 'Chưa chọn ai' }));
     else {
-      F.chosenBox.appendChild(el('ul', { class: 'chosen', 'aria-label': 'Người tham gia' }, S.chosen.map(function (id) {
-        var p = personOf(id);
-        return el('li', {}, [
-          el('div', { class: 'tx' }, [el('b', { text: p.name }), p.role ? el('small', { text: p.role }) : null]),
-          el('button', { type: 'button', class: 'ico', title: 'Bỏ ' + p.name, 'aria-label': 'Bỏ ' + p.name, html: svg('x'), onclick: function () { S.chosen = S.chosen.filter(function (x) { return x !== id; }); renderChosen(); } })
+      F.chosenBox.appendChild(el('ul', { class: 'chosen', 'aria-label': 'Người tham gia' }, groupChosen(S.chosen).map(function (chip) {
+        function remove(ids) { S.chosen = dropIds(S.chosen, ids); renderChosen(); }
+        if (chip.kind === 'person') {
+          var p = personOf(chip.ids[0]);
+          return el('li', {}, [
+            el('div', { class: 'tx' }, [el('b', { text: p.name }), p.role ? el('small', { text: p.role }) : null]),
+            el('button', { type: 'button', class: 'ico', title: 'Bỏ ' + p.name, 'aria-label': 'Bỏ ' + p.name, html: svg('x'), onclick: function () { remove(chip.ids); } })
+          ]);
+        }
+        var key = chip.kind + ':' + chip.label, open = S.openChip === key;
+        var title = chip.label + ' · ' + chip.ids.length + ' người';
+        var kind = chip.kind === 'position' ? 'Chức danh' : chip.kind === 'unit' ? 'Phòng ban' : 'Một phần phòng ban';
+        return el('li', { class: 'grp' + (open ? ' open' : '') }, [
+          el('button', { type: 'button', class: 'tg', 'aria-expanded': open ? 'true' : 'false', 'aria-label': title + ': xem từng người', title: kind,
+            onclick: function () { S.openChip = open ? null : key; renderChosen(); } }, [
+            el('span', { class: 'cv', text: open ? '▾' : '▸', 'aria-hidden': 'true' }),
+            el('div', { class: 'tx' }, [el('b', { text: title }), el('small', { text: kind })])
+          ]),
+          el('button', { type: 'button', class: 'ico', title: 'Bỏ cả nhóm ' + chip.label, 'aria-label': 'Bỏ cả nhóm ' + chip.label, html: svg('x'), onclick: function () { remove(chip.ids); } }),
+          open ? el('ul', { class: 'mem', 'aria-label': 'Thành viên ' + chip.label }, chip.ids.map(function (id) {
+            var p = personOf(id);
+            return el('li', {}, [el('div', { class: 'tx' }, [el('b', { text: p.name }), p.role ? el('small', { text: p.role }) : null]),
+              el('button', { type: 'button', class: 'ico', title: 'Bỏ ' + p.name, 'aria-label': 'Bỏ ' + p.name, html: svg('x'), onclick: function () { remove([id]); } })]);
+          })) : null
         ]);
       })));
     }
     F.pickBtn.textContent = S.chosen.length ? 'Thêm/bớt (' + S.chosen.length + ')' : 'Chọn người';
     F.chosenBox.appendChild(F.pickBtn);
   }
-  // Bảng chọn người: ô tìm (không dấu) + danh sách tích chọn; đóng khi bấm ra ngoài / Esc / "Xong".
-  var pickerNode = null;
-  function closePicker() { if (pickerNode) { pickerNode.remove(); pickerNode = null; } }
-  function fold(text) { return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase(); }
+  // Bảng chọn người HÀNG LOẠT: tab Phòng ban (cây, tích cả phòng kèm phòng con, mở/thu), Chức danh (tích cả chức danh), Cá nhân (tìm + chọn tất cả kết
+  // quả lọc); "Bỏ chọn tất cả"; số người sẽ mời; Huỷ / Xong luôn ở chân bảng. Bấm ra ngoài hay Esc = Huỷ.
+  var pickerNode = null, pickerBg = null;
+  function closePicker() { if (pickerNode) { pickerNode.remove(); pickerNode = null; } if (pickerBg) { pickerBg.remove(); pickerBg = null; } }
+  function fold(text) { return String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase(); }
+  function triBox(state, label, onchange) {
+    var box = el('input', { type: 'checkbox', 'aria-label': label });
+    box.checked = state === 'all'; box.indeterminate = state === 'some';
+    box.addEventListener('change', onchange);
+    return box;
+  }
   function openPicker() {
     if (pickerNode) { closePicker(); return; }
-    var picked = S.chosen.slice();
-    var search = el('input', { type: 'search', placeholder: 'Tìm người', 'aria-label': 'Tìm người' });
-    var opts = el('div', { class: 'opts' });
-    var count = el('span');
+    var picked = S.chosen.slice(), tab = S.roots && S.roots.length ? 'unit' : 'person', openUnits = {}, openPos = {};
+    (S.roots || []).forEach(function (u) { openUnits[u.id] = 1; });
+    var search = el('input', { type: 'search', 'aria-label': 'Tìm' });
+    var allBtn = el('button', { type: 'button', class: 'btn sm' });
+    var body = el('div', { class: 'opts' });
+    var count = el('span', { role: 'status' });
+    var done = el('button', { type: 'button', class: 'btn pri', text: 'Xong' });
+    var tabs = el('div', { class: 'ptabs', role: 'tablist', 'aria-label': 'Cách chọn người tham gia' });
+    var TABS = [['unit', 'Phòng ban'], ['position', 'Chức danh'], ['person', 'Cá nhân']];
+    function set(next) { picked = next; draw(); }
+    // Dòng phụ gọn theo ngữ cảnh: trong cây chỉ cần chức danh, trong chức danh chỉ cần phòng ban, ở "Cá nhân" thì cả hai.
+    function personRow(p, sub) {
+      var box = el('input', { type: 'checkbox', 'aria-label': p.name }); box.checked = picked.indexOf(p.id) >= 0;
+      box.addEventListener('change', function () { set(box.checked ? addIds(picked, [p.id]) : dropIds(picked, [p.id])); });
+      var note = sub === 'unit' ? p.position : sub === 'position' ? (p.unit ? p.unit.name : '') : p.role;
+      return el('label', { class: 'pr' }, [box, el('span', {}, [el('b', { text: p.name }), note ? el('small', { text: note }) : null])]);
+    }
+    function unitNode(unit, depth, q) {
+      var ids = unitIds(unit);
+      var people = q ? unit.people.filter(function (p) { return fold(p.name + ' ' + p.position).indexOf(q) >= 0; }) : unit.people;
+      var kids = unit.children.map(function (c) { return unitNode(c, depth + 1, q); }).filter(Boolean);
+      var nameHit = q && fold(unit.name).indexOf(q) >= 0;
+      if (q && !nameHit && !people.length && !kids.length) return null;
+      if (nameHit) { people = unit.people; kids = unit.children.map(function (c) { return unitNode(c, depth + 1, ''); }); }
+      var open = q ? true : !!openUnits[unit.id];
+      var head = el('div', { class: 'uh', style: 'padding-left:' + (depth * 16) + 'px' }, [
+        el('button', { type: 'button', class: 'ico cv', 'aria-label': (open ? 'Thu gọn ' : 'Mở ') + unit.name, text: open ? '▾' : '▸',
+          onclick: function () { if (openUnits[unit.id]) delete openUnits[unit.id]; else openUnits[unit.id] = 1; draw(); } }),
+        el('label', {}, [triBox(checkOf(ids, picked), 'Chọn cả đơn vị ' + unit.name, function () { set(checkOf(ids, picked) === 'all' ? dropIds(picked, ids) : addIds(picked, ids)); }),
+          el('b', { text: unit.name, title: unit.name }), el('small', { text: ids.filter(function (id) { return picked.indexOf(id) >= 0; }).length + '/' + ids.length })])
+      ]);
+      return el('div', { role: 'treeitem', 'aria-expanded': open ? 'true' : 'false' }, [head,
+        open ? el('div', { class: 'ub', style: 'padding-left:' + (depth * 16 + 22) + 'px' }, people.map(function (p) { return personRow(p, 'unit'); })) : null].concat(open ? kids : []));
+    }
     function draw() {
-      opts.innerHTML = '';
-      var q = fold(search.value.trim());
-      var shown = S.people.filter(function (p) { return !q || fold(p.name + ' ' + p.role).indexOf(q) >= 0; });
-      if (!shown.length) opts.appendChild(el('div', { class: 'empty', text: S.people.length ? 'Không có ai khớp.' : 'Đang tải danh bạ…' }));
-      shown.forEach(function (p) {
-        var box = el('input', { type: 'checkbox' }); box.checked = picked.indexOf(p.id) >= 0;
-        box.addEventListener('change', function () { picked = box.checked ? picked.concat([p.id]) : picked.filter(function (x) { return x !== p.id; }); count.textContent = 'Đã chọn ' + picked.length; });
-        opts.appendChild(el('label', {}, [box, el('span', {}, [el('b', { text: p.name }), p.role ? el('small', { text: p.role }) : null])]));
+      tabs.innerHTML = '';
+      TABS.forEach(function (t) {
+        tabs.appendChild(el('button', { type: 'button', role: 'tab', class: 'ptab' + (tab === t[0] ? ' on' : ''), 'aria-selected': tab === t[0] ? 'true' : 'false', text: t[1],
+          onclick: function () { tab = t[0]; search.value = ''; draw(); } }));
       });
-      count.textContent = 'Đã chọn ' + picked.length;
+      search.placeholder = tab === 'unit' ? 'Tìm phòng ban hoặc người' : tab === 'position' ? 'Tìm chức danh' : 'Tìm theo tên hoặc chức danh';
+      body.innerHTML = '';
+      var q = fold(search.value.trim()), shownIds = [];
+      if (tab === 'unit') {
+        body.setAttribute('role', 'tree');
+        var nodes = (S.roots || []).map(function (u) { return unitNode(u, 0, q); }).filter(Boolean);
+        nodes.forEach(function (n) { body.appendChild(n); });
+        var loose = S.people.filter(function (p) { return !p.unit && (!q || fold(p.name + ' ' + p.position).indexOf(q) >= 0); });
+        if (loose.length) { body.appendChild(el('div', { class: 'uh solo', text: 'Chưa có phòng ban' })); loose.forEach(function (p) { body.appendChild(personRow(p, 'unit')); }); }
+        allBtn.hidden = true;
+        if (!nodes.length && !loose.length) body.appendChild(el('div', { class: 'empty', text: S.people.length ? 'Không có kết quả.' : 'Đang tải sơ đồ tổ chức…' }));
+      } else if (tab === 'position') {
+        body.setAttribute('role', 'tree');
+        var groups = (S.positions || []).filter(function (g) { return !q || fold(g.name).indexOf(q) >= 0; });
+        groups.forEach(function (g) {
+          shownIds = addIds(shownIds, g.ids);
+          var open = !!openPos[g.name];
+          body.appendChild(el('div', { role: 'treeitem', 'aria-expanded': open ? 'true' : 'false' }, [
+            el('div', { class: 'uh' }, [
+              el('button', { type: 'button', class: 'ico cv', 'aria-label': (open ? 'Thu gọn ' : 'Mở ') + g.name, text: open ? '▾' : '▸', onclick: function () { if (openPos[g.name]) delete openPos[g.name]; else openPos[g.name] = 1; draw(); } }),
+              el('label', {}, [triBox(checkOf(g.ids, picked), 'Chọn chức danh ' + g.name, function () { set(checkOf(g.ids, picked) === 'all' ? dropIds(picked, g.ids) : addIds(picked, g.ids)); }),
+                el('b', { text: g.name, title: g.name }), el('small', { text: g.ids.filter(function (id) { return picked.indexOf(id) >= 0; }).length + '/' + g.ids.length + ' người' })])
+            ]),
+            open ? el('div', { class: 'ub', style: 'padding-left:22px' }, g.ids.map(function (id) { return personRow(personOf(id), 'position'); })) : null
+          ]));
+        });
+        allBtn.hidden = false;
+        if (!groups.length) body.appendChild(el('div', { class: 'empty', text: S.people.length ? 'Không có chức danh phù hợp.' : 'Đang tải…' }));
+      } else {
+        body.setAttribute('role', 'listbox');
+        var shown = S.people.filter(function (p) { return !q || fold(p.name + ' ' + p.role).indexOf(q) >= 0; });
+        shownIds = shown.map(function (p) { return p.id; });
+        shown.forEach(function (p) { body.appendChild(personRow(p, 'person')); });
+        allBtn.hidden = false;
+        if (!shown.length) body.appendChild(el('div', { class: 'empty', text: S.people.length ? 'Không có ai khớp.' : 'Đang tải danh bạ…' }));
+      }
+      allBtn.textContent = 'Chọn tất cả (' + shownIds.length + ')';
+      allBtn.disabled = !shownIds.length;
+      allBtn.onclick = function () { set(addIds(picked, shownIds)); };
+      var inv = invitees(picked), over = inv.length > 200;
+      count.textContent = !picked.length ? 'Chưa chọn ai' : over ? 'Sẽ mời ' + inv.length + ' người, vượt giới hạn 200' : 'Đã chọn ' + picked.length + ' · sẽ mời ' + inv.length + ' người';
+      count.className = over ? 'bad' : '';
+      done.disabled = over;
     }
     search.addEventListener('input', draw);
-    pickerNode = el('div', { class: 'picker', role: 'dialog', 'aria-label': 'Chọn người tham gia' }, [search, opts,
-      el('div', { class: 'ft' }, [count, el('button', { type: 'button', class: 'btn pri sm', text: 'Xong', onclick: function () { S.chosen = picked.slice(0, 200); closePicker(); renderChosen(); } })])]);
+    done.addEventListener('click', function () { S.chosen = invitees(picked); closePicker(); renderChosen(); });
+    pickerBg = el('div', { class: 'pickbg', 'aria-hidden': 'true' });
+    document.body.appendChild(pickerBg);
+    pickerNode = el('div', { class: 'picker', role: 'dialog', 'aria-label': 'Chọn người tham gia' }, [
+      el('div', { class: 'ph0' }, [el('h2', { text: 'Chọn người tham gia' }), el('button', { type: 'button', class: 'ico', title: 'Đóng', 'aria-label': 'Đóng', html: svg('x'), onclick: closePicker })]),
+      el('div', { class: 'ph1' }, [tabs, el('button', { type: 'button', class: 'add', text: 'Bỏ chọn tất cả', onclick: function () { set([]); } })]),
+      el('div', { class: 'ph2' }, [search, allBtn]),
+      body,
+      el('div', { class: 'ft' }, [count, el('div', { class: 'fb' }, [el('button', { type: 'button', class: 'btn', text: 'Huỷ', onclick: closePicker }), done])])
+    ]);
     document.body.appendChild(pickerNode);
     draw();
-    var r = F.pickBtn.getBoundingClientRect(), h = pickerNode.offsetHeight, top = r.bottom + 4;
-    if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 4);
-    pickerNode.style.top = top + 'px';
-    pickerNode.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pickerNode.offsetWidth - 8)) + 'px';
     search.focus();
   }
   document.addEventListener('mousedown', function (ev) { if (pickerNode && !pickerNode.contains(ev.target) && ev.target !== F.pickBtn) closePicker(); });

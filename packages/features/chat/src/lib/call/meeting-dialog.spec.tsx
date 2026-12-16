@@ -3,10 +3,15 @@ import { MeetingButton, MeetingDialog } from './meeting-dialog';
 import type { Meeting, MeetingApi } from './meeting-api';
 
 const mockToast = { success: jest.fn(), error: jest.fn() };
-jest.mock('@enterprise-platform/shared-ui', () => ({
-  toast: { success: (m: string) => mockToast.success(m), error: (m: string) => mockToast.error(m) },
-  DataGrid: jest.requireActual('@enterprise-platform/shared-ui').DataGrid,
-}));
+jest.mock('@enterprise-platform/shared-ui', () => {
+  const actual = jest.requireActual('@enterprise-platform/shared-ui');
+  return {
+    toast: { success: (m: string) => mockToast.success(m), error: (m: string) => mockToast.error(m) },
+    DataGrid: actual.DataGrid,
+    OrgPeopleTree: actual.OrgPeopleTree,
+    unitUserIds: actual.unitUserIds,
+  };
+});
 type MockPickerProps = { value: string; onChange: (v: string) => void; disabled?: boolean; 'aria-label': string };
 jest.mock('@enterprise-platform/shared-ui/date-picker', () => {
   const Field = ({ value, onChange, disabled, 'aria-label': label }: MockPickerProps) => (
@@ -18,31 +23,51 @@ const mockSend = jest.fn();
 jest.mock('../chat-api', () => ({ chatApi: { send: (...args: unknown[]) => mockSend(...args) } }));
 jest.mock('../chat-context', () => ({ useChat: () => ({ me: { userId: 'u-me', fullName: 'Nguyễn Văn A', email: 'a@savina.vn' } }) }));
 let mockOrg: { data: unknown; status: string } = { data: null, status: 'idle' };
+// Danh bạ (người đang hoạt động) và sơ đồ tổ chức: Hành chính (Bình - Trưởng phòng, Chi - Chuyên viên) có phòng con Văn thư (Dung - Chuyên viên);
+// Kỹ thuật (Em - Chuyên viên). Bản thân (u-me) cũng thuộc Hành chính nhưng không bao giờ được chọn.
 const mockPeople = [
   { id: 'u-binh', fullName: 'Trần Bình', email: 'b@savina.vn', avatarVersion: null },
   { id: 'u-chi', fullName: 'Lê Chi', email: 'c@savina.vn', avatarVersion: null },
+  { id: 'u-dung', fullName: 'Phạm Dung', email: 'd@savina.vn', avatarVersion: null },
+  { id: 'u-em', fullName: 'Võ Em', email: 'e@savina.vn', avatarVersion: null },
+  { id: 'u-me', fullName: 'Nguyễn Văn A', email: 'a@savina.vn', avatarVersion: null },
 ];
-jest.mock('../people-directory', () => ({
-  useOrganization: () => mockOrg,
-  usePeople: () => ({ people: mockPeople, byId: new Map(mockPeople.map((person) => [person.id, person])) }),
-}));
-// Bộ chọn thành viên của chat (đã có test riêng): ở đây chỉ cần tích/bỏ từng người.
-jest.mock('../member-picker', () => ({
-  MemberPicker: ({ people, selected, onChange }: { people: { id: string; fullName: string }[]; selected: string[]; onChange: (ids: string[]) => void }) => (
-    <div>
-      {people.map((person) => (
-        <label key={person.id}>
-          <input
-            type="checkbox"
-            checked={selected.includes(person.id)}
-            onChange={(event) => onChange(event.target.checked ? [...selected, person.id] : selected.filter((id) => id !== person.id))}
-          />
-          {`Chọn ${person.fullName}`}
-        </label>
-      ))}
-    </div>
-  ),
-}));
+const mockOrgData = {
+  units: [
+    { id: 'hc', name: 'Hành chính', parentId: null, sortOrder: 0 },
+    { id: 'vt', name: 'Văn thư', parentId: 'hc', sortOrder: 0 },
+    { id: 'kt', name: 'Kỹ thuật', parentId: null, sortOrder: 1 },
+  ],
+  placements: [
+    { userId: 'U-BINH', unitId: 'hc', positionName: 'Trưởng phòng' },
+    { userId: 'u-chi', unitId: 'hc', positionName: 'Chuyên viên' },
+    { userId: 'u-dung', unitId: 'vt', positionName: 'Chuyên viên' },
+    { userId: 'u-em', unitId: 'kt', positionName: 'Chuyên viên' },
+    { userId: 'u-me', unitId: 'hc', positionName: 'Giám đốc' },
+  ],
+};
+jest.mock('../people-directory', () => {
+  const { buildPeopleIndex } = jest.requireActual('@enterprise-platform/shared-ui');
+  return {
+    useOrganization: () => mockOrg,
+    usePeople: () => ({ people: mockPeople, byId: new Map(mockPeople.map((person) => [person.id, person])) }),
+    ensureOrganization: async () => undefined,
+    useOrganizationIndex: (_enabled: boolean, omit?: ReadonlySet<string>) => {
+      const data = mockOrg.data as typeof mockOrgData | null;
+      if (!data) return { index: null, status: 'loading' };
+      const place = new Map(data.placements.map((entry) => [entry.userId.toLowerCase(), entry]));
+      return {
+        status: 'ready',
+        index: buildPeopleIndex({
+          units: data.units,
+          people: mockPeople
+            .filter((person) => !omit?.has(person.id))
+            .map((person) => ({ userId: person.id, name: person.fullName, positionName: place.get(person.id)?.positionName ?? null, unitId: place.get(person.id)?.unitId ?? null })),
+        }),
+      };
+    },
+  };
+});
 const mockCopy = jest.fn();
 jest.mock('../clipboard', () => ({ copyText: (text: string) => mockCopy(text) }));
 jest.mock('../forward-dialog', () => ({
@@ -373,44 +398,92 @@ describe('MeetingDialog: khách (người ngoài, không tài khoản)', () => {
   });
 });
 
-describe('MeetingDialog: người tham gia và giờ kết thúc', () => {
-  const org = {
-    status: 'ready',
-    data: {
-      units: [{ id: 'unit-1', name: 'Hành chính', parentId: null, sortOrder: 0 }],
-      placements: [{ userId: 'U-BINH', unitId: 'unit-1', positionName: 'Trưởng phòng' }],
-    },
+describe('MeetingDialog: người tham gia (chọn hàng loạt) và giờ kết thúc', () => {
+  const openPicker = () => {
+    fireEvent.click(screen.getByRole('button', { name: /Chọn người|Thêm\/bớt/ }));
+    return screen.getByRole('dialog', { name: 'Chọn người tham gia' });
   };
 
-  it('chọn người tham gia: hiện tên + chức danh/phòng ban, bỏ được; tạo gửi participantUserIds rồi xoá danh sách', async () => {
-    mockOrg = org;
+  it('mặc định chọn theo phòng ban: tích cả "Hành chính" chọn mọi người kể cả phòng con Văn thư, không gồm chính mình; form hiện chip nhóm', async () => {
+    mockOrg = { status: 'ready', data: mockOrgData };
     const api = fakeApi({ create: jest.fn(async () => ({ ...meeting, id: 'm9', title: 'Họp kế hoạch' })) });
     render(<MeetingDialog api={api} onClose={jest.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: /Chọn người/ }));
-    const picker = screen.getByRole('dialog', { name: 'Chọn người tham gia' });
-    fireEvent.click(within(picker).getByLabelText('Chọn Trần Bình'));
-    fireEvent.click(within(picker).getByLabelText('Chọn Lê Chi'));
+    const picker = openPicker();
+    expect(within(picker).getByRole('tab', { name: 'Phòng ban' }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(within(picker).getAllByRole('checkbox').find((box) => /Hành chính/.test(box.getAttribute('aria-label') ?? '')) as HTMLElement);
+    expect(within(picker).getByRole('status').textContent).toBe('Đã chọn 3 · sẽ mời 3 người');
     fireEvent.click(within(picker).getByRole('button', { name: 'Xong' }));
-    expect(screen.queryByRole('dialog', { name: 'Chọn người tham gia' })).toBeNull();
     const chosen = screen.getByRole('list', { name: 'Người tham gia' });
-    expect(within(chosen).getByText('Trần Bình')).toBeTruthy();
-    expect(within(chosen).getByText('Trưởng phòng · Hành chính')).toBeTruthy();
-    expect(within(chosen).getByText('Lê Chi')).toBeTruthy();
-    fireEvent.click(within(chosen).getByRole('button', { name: 'Bỏ Lê Chi' }));
-    expect(within(chosen).queryByText('Lê Chi')).toBeNull();
+    // Một chip cho cả phòng ban (kèm phòng con), không phải 3 chip người.
+    expect(within(chosen).getByText('Hành chính · 3 người')).toBeTruthy();
+    expect(within(chosen).queryByText('Trần Bình')).toBeNull();
+    // Bấm chip để xem và bớt từng người.
+    fireEvent.click(within(chosen).getByRole('button', { name: /Hành chính · 3 người: xem từng người/ }));
+    const members = within(chosen).getByRole('list', { name: 'Thành viên Hành chính' });
+    expect(within(members).getByText('Phạm Dung')).toBeTruthy();
+    fireEvent.click(within(members).getByRole('button', { name: 'Bỏ Phạm Dung' }));
+    // Không còn đủ cả phòng: còn 2 người trực thuộc Hành chính thành chip "một phần".
+    expect(within(chosen).getByText('Hành chính · 2 người')).toBeTruthy();
     fireEvent.change(titleInput(), { target: { value: 'Họp kế hoạch' } });
     fireEvent.click(createButton());
-    await waitFor(() => expect(api.create).toHaveBeenCalledWith({ title: 'Họp kế hoạch', participantUserIds: ['u-binh'] }));
+    await waitFor(() => expect(api.create).toHaveBeenCalled());
+    const sent = (api.create as jest.Mock).mock.calls[0]![0] as { title: string; participantUserIds: string[] };
+    expect(sent.title).toBe('Họp kế hoạch');
+    expect([...sent.participantUserIds].sort()).toEqual(['u-binh', 'u-chi']);
     await waitFor(() => expect(screen.getByText('Chưa chọn ai')).toBeTruthy());
-    await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith('Đã tạo cuộc họp, đã mời 1 người và sao chép link.'));
+    await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith('Đã tạo cuộc họp, đã mời 2 người và sao chép link.'));
   });
 
-  it('bảng chọn người: Huỷ thì giữ nguyên danh sách cũ', async () => {
+  it('cây phòng ban: tích một người thì phòng ở trạng thái "một phần"; tích phòng con chỉ chọn người phòng con', () => {
+    mockOrg = { status: 'ready', data: mockOrgData };
     render(<MeetingDialog api={fakeApi()} onClose={jest.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: /Chọn người/ }));
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Chọn người tham gia' })).getByLabelText('Chọn Trần Bình'));
-    fireEvent.click(screen.getByRole('button', { name: 'Huỷ' }));
+    const picker = openPicker();
+    const unitBox = () => within(picker).getByLabelText('Chọn cả đơn vị Hành chính') as HTMLInputElement;
+    fireEvent.click(within(picker).getByRole('button', { name: 'Mở Văn thư' }));
+    fireEvent.click(within(picker).getByLabelText('Chọn cả đơn vị Văn thư'));
+    expect(within(picker).getByRole('status').textContent).toBe('Đã chọn 1 · sẽ mời 1 người');
+    expect(unitBox().indeterminate).toBe(true);
+    expect(unitBox().checked).toBe(false);
+    fireEvent.click(unitBox());
+    expect(unitBox().checked).toBe(true);
+    expect(unitBox().indeterminate).toBe(false);
+    expect(within(picker).getByRole('status').textContent).toBe('Đã chọn 3 · sẽ mời 3 người');
+  });
+
+  it('theo chức danh: tích "Chuyên viên" chọn mọi người giữ chức danh ở mọi phòng; chip theo chức danh; bỏ cả nhóm', () => {
+    mockOrg = { status: 'ready', data: mockOrgData };
+    render(<MeetingDialog api={fakeApi()} onClose={jest.fn()} />);
+    const picker = openPicker();
+    fireEvent.click(within(picker).getByRole('tab', { name: 'Chức danh' }));
+    fireEvent.click(within(picker).getByLabelText('Chọn chức danh Chuyên viên'));
+    expect(within(picker).getByRole('status').textContent).toBe('Đã chọn 3 · sẽ mời 3 người');
+    fireEvent.click(within(picker).getByRole('button', { name: 'Xong' }));
+    const chosen = screen.getByRole('list', { name: 'Người tham gia' });
+    expect(within(chosen).getByText('Chuyên viên · 3 người')).toBeTruthy();
+    fireEvent.click(within(chosen).getByRole('button', { name: 'Bỏ cả nhóm Chuyên viên' }));
     expect(screen.getByText('Chưa chọn ai')).toBeTruthy();
+  });
+
+  it('cá nhân: tìm rồi "Chọn tất cả" kết quả lọc; "Bỏ chọn tất cả"; Huỷ giữ nguyên lựa chọn cũ', () => {
+    mockOrg = { status: 'ready', data: mockOrgData };
+    render(<MeetingDialog api={fakeApi()} onClose={jest.fn()} />);
+    let picker = openPicker();
+    fireEvent.click(within(picker).getByRole('tab', { name: 'Cá nhân' }));
+    // Bản thân không có trong danh sách chọn.
+    expect(within(picker).queryByText('Nguyễn Văn A')).toBeNull();
+    fireEvent.change(within(picker).getByLabelText('Tìm người'), { target: { value: 'chuyen vien' } });
+    fireEvent.click(within(picker).getByRole('button', { name: 'Chọn tất cả (3)' }));
+    expect(within(picker).getByRole('status').textContent).toBe('Đã chọn 3 · sẽ mời 3 người');
+    fireEvent.click(within(picker).getByRole('button', { name: 'Bỏ chọn tất cả' }));
+    expect(within(picker).getByRole('status').textContent).toBe('Chưa chọn ai');
+    fireEvent.change(within(picker).getByLabelText('Tìm người'), { target: { value: '' } });
+    fireEvent.click(within(picker).getByText('Trần Bình'));
+    fireEvent.click(within(picker).getByRole('button', { name: 'Xong' }));
+    expect(within(screen.getByRole('list', { name: 'Người tham gia' })).getByText('Trần Bình')).toBeTruthy();
+    picker = openPicker();
+    fireEvent.click(within(picker).getByRole('button', { name: 'Bỏ chọn tất cả' }));
+    fireEvent.click(within(picker).getByRole('button', { name: 'Huỷ' }));
+    expect(within(screen.getByRole('list', { name: 'Người tham gia' })).getByText('Trần Bình')).toBeTruthy();
   });
 
   it('giờ kết thúc: chọn giờ bắt đầu thì gợi ý +60 phút; kết thúc không sau bắt đầu thì báo; tạo gửi endAt', async () => {

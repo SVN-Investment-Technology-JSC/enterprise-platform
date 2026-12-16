@@ -97,6 +97,11 @@ describe('dựng thông báo cho trợ lý', () => {
     expect(draft.notice.body).toContain('Kế toán kiểm tra');
   });
 
+  it('mời họp trực tuyến: trợ lý nhận thông báo (toast) với link /meet/<mã> (bấm là mở cửa sổ họp)', () => {
+    const [draft] = draftsFromBell(bell({}, { module: 'chat', category: 'meeting', title: 'An mời bạn họp trực tuyến', body: 'Họp kế hoạch · 20/12/2026 09:00', deepLink: '/meet/k3m9x2tq7d4h' }));
+    expect(draft).toMatchObject({ userId: U1, notice: { category: 'notification', title: 'An mời bạn họp trực tuyến', link: '/meet/k3m9x2tq7d4h' } });
+  });
+
   it('chuông: chỉ thông báo MỚI; đường dẫn đi qua danh sách cho phép của web', () => {
     const [draft] = draftsFromBell(bell());
     expect(draft).toMatchObject({
