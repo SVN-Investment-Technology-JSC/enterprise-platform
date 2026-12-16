@@ -47,7 +47,7 @@ describe('Lịch Online: nút "Tạo phòng họp"', () => {
       scheduledAt: new Date('2026-12-20T09:00:00').toISOString(),
       endAt: new Date('2026-12-20T10:30:00').toISOString(),
     });
-    expect(api.createMeetingRoom.mock.calls[0]![0]).not.toHaveProperty('participantUserIds');
+    expect((api.createMeetingRoom as jest.Mock).mock.calls[0]![0]).not.toHaveProperty('participantUserIds');
   });
 
   it('chưa có tiêu đề thì báo, không gọi máy chủ; lỗi máy chủ hiện dưới ô; vẫn dán link ngoài được', async () => {
