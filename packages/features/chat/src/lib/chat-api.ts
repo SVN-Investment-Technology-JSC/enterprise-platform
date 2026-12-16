@@ -121,10 +121,11 @@ export const chatApi = {
     request<ChatPollView>(`${conversation(id)}/polls/${encodeURIComponent(pollId)}/options`, json('POST', { label })),
   closePoll: (id: string, pollId: string) => request<ChatPollView>(`${conversation(id)}/polls/${encodeURIComponent(pollId)}/close`, { method: 'POST' }),
   deletePoll: (id: string, pollId: string) => request<void>(`${conversation(id)}/polls/${encodeURIComponent(pollId)}`, { method: 'DELETE' }),
-  /** Ảnh/video, tệp, liên kết đã gửi trong cuộc (mới đến cũ); `before` là `nextBefore` của trang trước. */
-  shared: (id: string, kind: ChatSharedKind, options: { readonly before?: string | null; readonly limit?: number } = {}) => {
+  /** Ảnh/video, tệp, liên kết đã gửi trong cuộc (mới đến cũ); `before` là `nextBefore` của trang trước; `after` lấy mục mới hơn mốc (cũ đến mới, `nextAfter`). */
+  shared: (id: string, kind: ChatSharedKind, options: { readonly before?: string | null; readonly after?: string | null; readonly limit?: number } = {}) => {
     const query = new URLSearchParams({ kind });
     if (options.before) query.set('before', options.before);
+    if (options.after) query.set('after', options.after);
     if (options.limit) query.set('limit', String(options.limit));
     return request<ChatSharedPage>(`${conversation(id)}/shared?${query.toString()}`);
   },

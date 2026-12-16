@@ -138,22 +138,31 @@ export class SynologyGateway implements NasGateway {
         ['local_user', 'user'],
         ['local_group', 'group'],
       ] as const) {
-        const result = await this.call<{
+        let result: {
           items: { name: string; is_deny?: boolean; is_writable?: boolean; is_readonly?: boolean; is_custom?: boolean }[];
-        }>(
-          credentials,
-          {
-            api: 'SYNO.Core.Share.Permission',
-            version: '1',
-            method: 'list',
-            name: share,
-            user_group_type: type,
-            offset: '0',
-            limit: '-1',
-            action: 'find',
-          },
-          `đọc quyền của thư mục ${share}`,
-        );
+        };
+        try {
+          result = await this.call<typeof result>(
+            credentials,
+            {
+              api: 'SYNO.Core.Share.Permission',
+              version: '1',
+              method: 'list',
+              // DSM đọc giá trị tham số như JSON: tên thư mục bắt đầu bằng chữ số ("1. Phòng Ban", "0. POSOTEC") bị hiểu thành SỐ và trả 403,
+              // nên gửi tên dưới dạng chuỗi JSON có ngoặc kép (tên thường như "docker" vẫn đúng).
+              name: JSON.stringify(share),
+              user_group_type: type,
+              offset: '0',
+              limit: '-1',
+              action: 'find',
+            },
+            `đọc quyền của thư mục ${share}`,
+          );
+        } catch (error) {
+          // Mã 402: không phải thư mục chia sẻ thật (ví dụ "home", thư mục cá nhân ảo của DSM): bỏ qua, các thư mục khác vẫn đồng bộ.
+          if (error instanceof SharedNasUnavailableError && error.message.includes('(mã 402)')) break;
+          throw error;
+        }
         for (const item of result.items) {
           // Quyền tuỳ chỉnh (ACL nâng cao) chưa đọc được chi tiết: coi như Chỉ đọc, không cho ghi.
           const rule: SharedNasRule | undefined = item.is_deny

@@ -517,6 +517,26 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
       expect(media.items.map((i) => i.key)).toEqual([`${first.message.id}:2`]);
       expect(media).toMatchObject({ hasMore: false, nextBefore: null });
 
+      // `after`: cùng tập ảnh nhưng đi từ mốc lên mới hơn, cũ đến mới; trong một tin vẫn theo thứ tự gửi.
+      let newer = await chat.shared(binh, group.id, { kind: 'media', after: `${first.message.id}:0`, limit: 1 });
+      expect(newer.items.map((i) => i.key)).toEqual([`${first.message.id}:2`]);
+      expect(newer).toMatchObject({ hasMore: true, nextBefore: null, nextAfter: `${first.message.id}:2` });
+      newer = await chat.shared(binh, group.id, { kind: 'media', after: newer.nextAfter as string, limit: 5 });
+      expect(newer.items.map((i) => i.key)).toEqual([`${third.message.id}:0`]);
+      expect(newer).toMatchObject({ hasMore: false, nextAfter: null });
+      // Chỉ số -1 = trước mục đầu của tin: lấy cả tin đó (đủ ảnh anh em phía trước) rồi mới tới tin khác.
+      expect((await chat.shared(binh, group.id, { kind: 'media', before: `${first.message.id}:-1` })).items.map((i) => i.key)).toEqual([
+        `${first.message.id}:0`,
+        `${first.message.id}:2`,
+      ]);
+      expect((await chat.shared(binh, group.id, { kind: 'media', after: `${first.message.id}:-1` })).items.map((i) => i.key)).toEqual([
+        `${first.message.id}:0`,
+        `${first.message.id}:2`,
+        `${third.message.id}:0`,
+      ]);
+      await rejects(chat.shared(binh, group.id, { kind: 'media', after: `${first.message.id}:0`, before: `${first.message.id}:0` }), 400);
+      await rejects(chat.shared(binh, group.id, { kind: 'link', after: `${first.message.id}:0` }), 400);
+
       const files = await chat.shared(binh, group.id, { kind: 'file' });
       expect(files.items).toEqual([
         expect.objectContaining({

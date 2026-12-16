@@ -133,17 +133,20 @@ Cài lại / nâng cấp: chạy tệp mới thì ghi đè bản cũ (đóng b�
 
 Đường dẫn `svnerp-assistant://` chỉ cần `link`; từ chối mọi lệnh khác. Bản đang chạy nhận đường dẫn qua cơ chế một bản duy nhất.
 
-### 1d. Cài tự động: file tải về mang sẵn mã liên kết
+### 1d. Cài tự động: file tải về tên cố định, mã liên kết gắn ở cuối nội dung file
 
 Người dùng chỉ bấm "Cài trợ lý" trên web rồi chạy file vừa tải; không gõ mã, không bấm "Mở trợ lý".
 
 1. Web gọi `POST /api/auth/v1/desktop/link-codes` (cookie + CSRF). Trả `{ deviceCode, expiresIn: 900, downloadUrl }`, với
    `downloadUrl = /api/auth/v1/desktop/installer?code=<deviceCode>`.
 2. Trình duyệt mở `downloadUrl` (không cần cookie, mã là bằng chứng). Server kiểm mã còn dùng được (đã duyệt sẵn, chưa đổi,
-   chưa hết hạn; sai thì `404`), rồi trả file `.exe` với `Content-Disposition: attachment; filename="SVN-ERP-Assistant-<deviceCode>.exe"`.
+   chưa hết hạn; sai thì `404`), rồi trả file `.exe` với `Content-Disposition: attachment; filename="SVN-ERP-Assistant.exe"` (tên cố định, KHÔNG kèm mã nên không lộ mã khi gửi file
+   cho nhau). Mã được gắn vào CUỐI nội dung file: `\0SVNERP-LINK:<deviceCode>:END\0` (phần dư sau chương trình PE; bộ cài không ký số nên không hỏng chữ ký; bản
+   trong bộ nhớ đệm không bị sửa).
    File lấy từ `DESKTOP_ASSISTANT_DOWNLOAD_URL` (mặc định GitHub Release cố định `desktop-assistant-latest`, tệp `erp-assistant.exe`),
    giữ trong bộ nhớ 10 phút; nơi phát hành chưa có bản thì `503`. Giới hạn 60 lượt/10 phút/IP.
-3. Lần chạy đầu, app đọc tên file của chính nó (`SVN-ERP-Assistant-([A-Za-z0-9_-]{20,200})`, chịu hậu tố " (1)" của Windows), tự cài
+3. Lần chạy đầu, app đọc mã ở CUỐI nội dung file của chính nó (ưu tiên; 512 byte cuối, mã 20–200 ký tự `A-Za-z0-9_-`), nếu không có thì đọc tên file
+   (`SVN-ERP-Assistant-([A-Za-z0-9_-]{20,200})`, chịu hậu tố " (1)" của Windows; chỉ còn gặp với file do bản web cũ hoặc bên khác tạo), tự cài
    vào `%LOCALAPPDATA%\SVN ERP Assistant\`, chạy bản đã cài với mã đó và đổi lấy khoá thiết bị như mục 1 (không cần xác nhận thêm).
 4. Web hỏi `GET …/devices` tới khi thấy máy mới online thì báo "Đã liên kết".
 4b. Trang đăng nhập (chưa biết người dùng là ai): web phát cùng thẻ mời, nhưng tải `GET /api/auth/v1/desktop/installer` KHÔNG kèm mã, trả
@@ -152,7 +155,7 @@ Người dùng chỉ bấm "Cài trợ lý" trên web rồi chạy file vừa t�
    đúng trang để người dùng bấm Đồng ý. Chỉ nhận `next` là đường dẫn `/account/desktop-assistant…` cùng nguồn.
 5. IT đẩy hàng loạt: `erp-assistant.exe --install --silent [--link-code <mã>]` (script `deploy/Install-SvnErpAssistant.ps1`).
 
-Mã nằm trong tên file trên đĩa của người dùng tới khi họ xoá file; vì vậy mã chỉ sống 15 phút và chỉ đổi được một lần.
+Mã nằm trong file trên đĩa của người dùng tới khi họ xoá file; vì vậy mã chỉ sống 15 phút và chỉ đổi được một lần. Bản đã cài (có cùng phần cuối file) KHÔNG đọc lại mã: chỉ tệp chạy ngoài thư mục cài đặt mới đọc.
 
 ### 1e. Gỡ liên kết và liên kết lại
 
@@ -406,6 +409,7 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
     trợ lý dùng thẳng URL; trong trợ lý PDF báo "Không mở được bản xem trước… Hãy tải về để xem" kèm nút **Tải về** (hộp Lưu), không tự tải.
     Bấm tệp loại chưa xem được (Word/Excel/PowerPoint đời cũ…) mở hộp với lời giải thích + nút Tải về, không tự tải xuống; chỉ tệp nén (zip, rar,
     7z) bấm là tải thẳng.
+  - **Xem ảnh trong chat (2026-12-16):** bấm ảnh ở chat nội bộ, mục Ảnh/Video của Thông tin hội thoại, hoặc trao đổi công việc mở màn xem ảnh của web (`ImageLightbox`) có nút Ảnh trước/sau, phím ←/→, "3 / 12", dải ảnh thu nhỏ (ẩn khi cửa sổ <= 640px). Trợ lý không đổi gì: cùng trang web, ảnh vẫn nạp bằng URL ký như cũ; vuốt chỉ áp cho màn cảm ứng. Chat nội bộ nạp thêm ảnh qua `GET .../conversations/:id/shared?kind=media` (`before`/`after`).
 - **Khay hệ thống**: chỉ là đường dự phòng: Hiện trợ lý (đưa biểu tượng về mép phải giữa màn hình chính và sổ khung), Tạm dừng báo,
   Tự chạy khi bật máy, Tạo lại shortcut ngoài Desktop, Gỡ cài đặt, Thoát trợ lý.
 - **Toast**: toast chat (link `/dashboard#chat/<id>` hoặc `/dashboard#chat/work/<entityId>`) → sổ khung ở tab chat đúng đoạn, không
@@ -479,12 +483,17 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
 - Job Release đưa thêm `latest.json` `{ version, sha256, size, publishedAt }` cạnh `erp-assistant.exe`. Phiên bản = `ASSISTANT_VERSION`
   CI đặt khi dựng (`<major.minor của Cargo.toml>.<số lần chạy CI>`), app dùng đúng số này cho so sánh, `appVersion` và Cài đặt.
 - `GET /api/auth/v1/desktop/latest` (không cần đăng nhập) → `latest.json` đó (server lấy từ nơi phát hành, giữ 10 phút; chưa có → 503).
-- App kiểm lúc khởi động (sau 15 giây), mỗi 5 phút, và ngay khi bấm "Kiểm tra bản mới" trong Cài đặt; chỉ khi bản mới **lớn hơn** bản
-  đang chạy (semver) → tải `GET /api/auth/v1/desktop/installer` (không mã), kiểm `sha256` (và `size` nếu có), ghi tệp tạm cạnh bản cài,
-  hiện ngay một thông báo Windows "Trợ lý SVN ERP có bản mới X" (một lần cho mỗi bản; nút Cài đặt đổi thành "Cập nhật ngay" để cài
-  liền), chờ người dùng rảnh tay 1 phút (không gõ/bấm), chạy `--install --silent --update` rồi thoát; bản mới tự chạy lại, giữ khoá, cài đặt,
-  danh sách, vị trí biểu tượng, cỡ khung. Sai `sha256` → bỏ tệp, thử lại lần sau. Đã thử cài một bản mà vẫn chạy bản cũ → không tự thử lại
-  bản đó (chống vòng lặp), chỉ thử khi người dùng bấm "Kiểm tra bản mới". Bộ cài chỉ ghi đè khi chính nó mới hơn bản đã cài.
+- App kiểm lúc khởi động (sau 15 giây), mỗi 2 phút, và ngay khi bấm "Kiểm tra bản mới" trong Cài đặt; khi bản mới **lớn hơn** bản đang
+  chạy (semver) → tải `GET /api/auth/v1/desktop/installer` (không mã), kiểm `sha256` (và `size` nếu có), ghi tệp tạm cạnh bản cài, hiện một
+  thông báo Windows "Trợ lý SVN ERP đang cập nhật lên bản X" (một lần cho mỗi bản) rồi **cài NGAY** (`--install --silent --update`), không chờ
+  người dùng rảnh tay: **cập nhật là BẮT BUỘC**. Từ lúc phát hiện bản mới tới khi cài xong, khung trợ lý hiện lớp phủ chặn dùng ("Đang cập nhật
+  lên bản X ... tự mở lại sau vài giây"); app thoát, bản mới tự chạy lại, giữ khoá, cài đặt, danh sách, vị trí biểu tượng, cỡ khung. Sai
+  `sha256` hoặc không tải/cài được → lớp phủ chuyển sang "Chưa cập nhật được" kèm nút **Thử lại** (kiểm lại ngay) và **Thoát trợ lý**; app tự thử
+  lại mỗi 2 phút, và vẫn chặn dùng tới khi cập nhật xong. Đã thử cài một bản mà vẫn chạy bản cũ → không tự thử lại bản đó (chống vòng lặp tải → cài
+  → chạy lại → tải), chỉ thử khi người dùng bấm "Thử lại". Bộ cài chỉ ghi đè khi chính nó mới hơn bản đã cài. Máy chủ chưa có bản phát hành
+  (503) hoặc không kiểm được thì KHÔNG chặn (không biết có bản mới). Trong lúc bị chặn (`update_blocking`: biết có bản mới hơn bản đang chạy và chưa `upToDate`), app còn: bỏ các khung nhúng đang mở khi
+  vừa phát hiện bản mới (`chat_reset`: chat, hồ sơ, tài liệu, họp, lịch, đơn từ), và KHÔNG mở thêm khung nhúng nào (chat, hồ sơ, họp) dù bấm
+  thông báo hay tab. Cửa sổ làm việc/họp riêng đã mở thì đóng cùng app khi thoát để cài.
 - Sau khi bản mới chạy lại: tab Thông báo hiện một dòng (đóng được) "Đã cập nhật trợ lý lên bản X" một lần. Cài đặt hiện "Phiên bản
   đang chạy: X · Bản mới nhất: Y" và trạng thái ngắn (đang kiểm tra / đang tải / chờ rảnh tay / đang cài / mới nhất / lỗi).
 

@@ -2,7 +2,7 @@
 
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
 import { Popconfirm, downloadFromUrl, extensionOf, isOfficeConvertible, logToHost, previewKindOf, useFilePreview, type PreviewAction, type PreviewFile } from '@enterprise-platform/shared-ui';
-import { Download, FileArchive, FileSpreadsheet, FileText, File as FileIcon, Forward, ImageUp, Minus, Plus, Reply, X } from 'lucide-react';
+import { Download, FileArchive, FileSpreadsheet, FileText, File as FileIcon, Forward, ImageUp, LoaderCircle, Minus, Plus, Reply, X } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -12,14 +12,16 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  type RefCallback,
   type RefObject,
   type SyntheticEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { chatApi } from './chat-api';
-import { formatBytes } from './chat-model';
+import { formatBytes, type NameOf } from './chat-model';
+import { GALLERY_PREFETCH, useConversationGallery, type GalleryImage, type ImageGallery } from './image-gallery';
+import { GalleryInfo, GalleryNav, GalleryThumbs, useSwipeNav } from './image-gallery-ui';
 import styles from './chat.module.scss';
+import { useInView } from './use-in-view';
 
 interface CachedUrl {
   readonly url: string;
@@ -51,6 +53,11 @@ export function attachmentPdfPreview(id: string): Promise<{ url: string; fileNam
     .finally(() => pdfInFlight.delete(id));
   pdfInFlight.set(id, request);
   return request;
+}
+
+/** Bỏ URL đã nhớ của một tệp (ví dụ ảnh không tải được dù chưa tới hạn): lần xin sau lấy URL mới. */
+export function forgetAttachmentUrl(id: string): void {
+  urls.delete(id);
 }
 
 export function attachmentUrl(id: string, download = false): Promise<string> {
@@ -86,20 +93,7 @@ export function useAttachmentUrl(id: string, enabled = true): string | undefined
   return url;
 }
 
-/** Đã từng hiện trong (gần) khung nhìn chưa: ảnh chỉ xin URL ký sẵn khi cuộn tới, không xin hàng loạt lúc mở luồng tin. */
-export function useInView<T extends Element>(): [RefCallback<T>, boolean] {
-  const [node, setNode] = useState<T | null>(null);
-  const [seen, setSeen] = useState(() => typeof IntersectionObserver === 'undefined');
-  useEffect(() => {
-    if (seen || !node) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) setSeen(true);
-    }, { rootMargin: '160px' });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [node, seen]);
-  return [setNode, seen];
-}
+export { useInView };
 
 /** Khung ảnh ĐƠN lớn nhất trong tin (px): ảnh hiện trọn, theo đúng tỉ lệ thật, không cắt (như Zalo). */
 export const SINGLE_IMAGE_MAX_WIDTH = 320;
@@ -339,6 +333,10 @@ function useImageZoom(frame: RefObject<HTMLDivElement | null>) {
 
 /**
  * Xem ảnh lớn (phủ cả màn hình). Ảnh trong nhóm có thêm "Đặt làm ảnh nhóm" (hỏi lại trước khi đặt); đặt xong thì đóng.
+ *
+ * Có `gallery` (các ảnh của cuộc trò chuyện, cũ đến mới) thì có thêm: nút Ảnh trước/Ảnh sau, phím ←/→, vuốt ngang trên màn cảm ứng,
+ * "3 / 12", người gửi + giờ gửi, dải ảnh thu nhỏ. Đổi ảnh thì về vừa khung; ảnh kề được nạp trước. Mọi nút (tải về, đặt ảnh nhóm...)
+ * áp cho ảnh đang xem; "Trả lời"/"Chuyển tiếp" chỉ hiện với ảnh của chính tin đã mở màn xem.
  */
 export function ImageLightbox({
   url,
@@ -347,6 +345,7 @@ export function ImageLightbox({
   onSetGroupAvatar,
   onReply,
   onForward,
+  gallery,
 }: {
   url: string;
   attachment: ChatAttachmentView;
@@ -355,10 +354,37 @@ export function ImageLightbox({
   /** Trả lời / chuyển tiếp TIN chứa ảnh ngay trong màn xem ảnh (như Zalo); bấm xong đóng màn xem. */
   onReply?: () => void;
   onForward?: () => void;
+  gallery?: ImageGallery;
 }) {
   const frame = useRef<HTMLDivElement | null>(null);
   const zoom = useImageZoom(frame);
   const { zoomIn, zoomOut, reset } = zoom;
+  const [currentId, setCurrentId] = useState(attachment.id);
+  const [urlById, setUrlById] = useState<Readonly<Record<string, string>>>({ [attachment.id]: url });
+  const requested = useRef(new Set<string>([attachment.id]));
+  /** Ảnh đã lỗi tải một lần: xin lại URL MỚI (đúng một lần). */
+  const retried = useRef(new Set<string>());
+  const items = gallery?.items;
+  const found = items ? items.findIndex((item) => item.attachment.id === currentId) : -1;
+  const index = found;
+  const entry = items && found >= 0 ? items[found] : undefined;
+  const current = entry?.attachment ?? attachment;
+  const total = items?.length ?? 0;
+
+  const go = useCallback(
+    (delta: -1 | 1) => {
+      const next = items?.[index + delta];
+      if (next) setCurrentId(next.attachment.id);
+    },
+    [index, items],
+  );
+  const swipe = useSwipeNav(zoom.view.scale <= MIN_ZOOM, () => go(-1), () => go(1));
+
+  // Đổi ảnh: về vừa khung (không giữ phóng to/vị trí của ảnh trước).
+  useEffect(() => {
+    reset();
+  }, [currentId, reset]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -368,23 +394,82 @@ export function ImageLightbox({
         if (event.key === '+' || event.key === '=') zoomIn();
         else if (event.key === '-' || event.key === '_') zoomOut();
         else if (event.key === '0') reset();
+        else if (gallery && event.key === 'ArrowLeft') {
+          event.preventDefault();
+          go(-1);
+        } else if (gallery && event.key === 'ArrowRight') {
+          event.preventDefault();
+          go(1);
+        }
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose, zoomIn, zoomOut, reset]);
+  }, [onClose, zoomIn, zoomOut, reset, go, gallery]);
+
+  const resolveUrl = gallery?.resolveUrl;
+  const loadOlder = gallery?.loadOlder;
+  const loadNewer = gallery?.loadNewer;
+  const hasOlder = Boolean(gallery?.hasOlder);
+  const hasNewer = Boolean(gallery?.hasNewer);
+  const loadingOlder = Boolean(gallery?.loadingOlder);
+  const loadingNewer = Boolean(gallery?.loadingNewer);
+
+  // URL của ảnh đang xem và 2 ảnh mỗi phía: xin trước, nạp sẵn vào bộ nhớ đệm của trình duyệt cho chuyển mượt.
+  useEffect(() => {
+    if (!items || !resolveUrl || index < 0) return;
+    for (let at = Math.max(0, index - 2); at <= Math.min(items.length - 1, index + 2); at += 1) {
+      const target = items[at].attachment;
+      if (requested.current.has(target.id)) continue;
+      requested.current.add(target.id);
+      resolveUrl(target, retried.current.has(target.id))
+        .then((value) => {
+          setUrlById((map) => (map[target.id] ? map : { ...map, [target.id]: value }));
+          if (typeof Image !== 'undefined') new Image().src = value;
+        })
+        .catch(() => requested.current.delete(target.id));
+    }
+  }, [index, items, resolveUrl, urlById]);
+
+  // Gần đầu/cuối danh sách đã có thì nạp thêm (lặp lại khi một lượt nạp xong mà vẫn còn gần biên, ví dụ trang toàn video).
+  useEffect(() => {
+    if (index < 0 || total === 0) return;
+    if (index <= GALLERY_PREFETCH && hasOlder && !loadingOlder) loadOlder?.();
+    if (total - 1 - index <= GALLERY_PREFETCH && hasNewer && !loadingNewer) loadNewer?.();
+  }, [index, total, hasOlder, hasNewer, loadingOlder, loadingNewer, loadOlder, loadNewer]);
+
+  const currentUrl = urlById[current.id];
+  // URL ký sẵn có hạn: ảnh lỗi tải thì xin lại đúng một lần.
+  const onImageError = () => {
+    if (!gallery || retried.current.has(current.id)) return;
+    retried.current.add(current.id);
+    requested.current.delete(current.id);
+    setUrlById((map) => {
+      const { [current.id]: _dropped, ...rest } = map;
+      return rest;
+    });
+  };
+
   const setAvatar = async () => {
     if (!onSetGroupAvatar) return;
     try {
-      await onSetGroupAvatar(attachment);
+      await onSetGroupAvatar(current);
       onClose();
     } catch {
       // Nơi gọi đã báo lỗi; giữ hộp xem ảnh để người dùng thử lại.
     }
   };
+  const ownsMessage = !gallery?.originMessageId || entry?.messageId === gallery.originMessageId;
   // Gắn thẳng vào body: lớp phủ có backdrop-filter hay transform sẽ giam phần tử `position: fixed` trong nó.
   const view = (
-    <div ref={frame} className={styles.lightbox} role="dialog" aria-label="Xem ảnh" onClick={onClose}>
+    <div
+      ref={frame}
+      className={gallery && total > 1 ? `${styles.lightbox} ${styles.lightboxGallery}` : styles.lightbox}
+      role="dialog"
+      aria-label="Xem ảnh"
+      onClick={onClose}
+      {...swipe}
+    >
       <div className={styles.lightboxBar} onClick={(event) => event.stopPropagation()}>
         <div className={styles.lightboxZoom} role="group" aria-label="Thu phóng ảnh">
           <button type="button" className={styles.lightboxZoomButton} aria-label="Thu nhỏ" onClick={zoomOut} disabled={zoom.view.scale <= MIN_ZOOM}>
@@ -397,7 +482,7 @@ export function ImageLightbox({
             <Plus aria-hidden="true" />
           </button>
         </div>
-        {onSetGroupAvatar && attachment.isImage ? (
+        {onSetGroupAvatar && current.isImage ? (
           <Popconfirm
             title="Đặt ảnh này làm ảnh nhóm?"
             description="Mọi thành viên trong nhóm sẽ thấy ảnh nhóm mới."
@@ -411,7 +496,7 @@ export function ImageLightbox({
             </button>
           </Popconfirm>
         ) : null}
-        {onReply ? (
+        {onReply && ownsMessage ? (
           <button
             type="button"
             className={styles.lightboxAction}
@@ -423,7 +508,7 @@ export function ImageLightbox({
             <Reply aria-hidden="true" /> Trả lời
           </button>
         ) : null}
-        {onForward ? (
+        {onForward && ownsMessage ? (
           <button
             type="button"
             className={styles.lightboxAction}
@@ -435,26 +520,69 @@ export function ImageLightbox({
             <Forward aria-hidden="true" /> Chuyển tiếp
           </button>
         ) : null}
-        <button type="button" className={styles.lightboxAction} onClick={() => void downloadChatFile(toPreviewFile(attachment)).catch(() => undefined)}>
+        <button type="button" className={styles.lightboxAction} onClick={() => void (gallery?.download ?? downloadChatAttachment)(current).catch(() => undefined)}>
           <Download aria-hidden="true" /> Tải về
         </button>
         <button type="button" className={`${styles.iconButton} ${styles.lightboxClose}`} aria-label="Đóng" onClick={onClose}>
           <X aria-hidden="true" />
         </button>
       </div>
-      <img
-        src={url}
-        alt={attachment.fileName}
-        data-file-name={attachment.fileName}
-        draggable={false}
-        className={zoom.view.scale > MIN_ZOOM ? styles.lightboxImageZoomed : undefined}
-        style={{ transform: `translate(${zoom.view.x}px, ${zoom.view.y}px) scale(${zoom.view.scale})` }}
-        onClick={(event) => event.stopPropagation()}
-        {...zoom.handlers}
-      />
+      {gallery && index >= 0 ? <GalleryInfo gallery={gallery} index={index} /> : null}
+      {gallery && index >= 0 ? <GalleryNav gallery={gallery} index={index} onGo={go} /> : null}
+      {currentUrl ? (
+        <img
+          key={current.id}
+          src={currentUrl}
+          alt={current.fileName}
+          data-file-name={current.fileName}
+          draggable={false}
+          className={zoom.view.scale > MIN_ZOOM ? styles.lightboxImageZoomed : undefined}
+          style={{ transform: `translate(${zoom.view.x}px, ${zoom.view.y}px) scale(${zoom.view.scale})` }}
+          onClick={(event) => event.stopPropagation()}
+          onError={onImageError}
+          {...zoom.handlers}
+        />
+      ) : (
+        <LoaderCircle aria-hidden="true" className={`${styles.spin} ${styles.lightboxSpinner}`} />
+      )}
+      {gallery && index >= 0 ? (
+        <GalleryThumbs gallery={gallery} index={index} urls={urlById} onPick={(image) => setCurrentId(image.attachment.id)} />
+      ) : null}
     </div>
   );
   return typeof document === 'undefined' ? view : createPortal(view, document.body);
+}
+
+/** Nguồn của màn xem ảnh trong một cuộc trò chuyện chat: ảnh vừa bấm (cùng ảnh khác của tin đó nếu biết) và cuộc chứa chúng. */
+export interface ChatGalleryTarget {
+  readonly conversationId: string;
+  /** Ảnh đang mở và (nếu biết) ảnh cùng tin: mỗi ảnh có `key` = `<mã tin>:<chỉ số tệp trong tin>`. */
+  readonly seed: readonly GalleryImage[];
+  readonly nameOf?: NameOf;
+}
+
+const chatGalleryUrl = (attachment: ChatAttachmentView, fresh?: boolean): Promise<string> => {
+  if (fresh) forgetAttachmentUrl(attachment.id);
+  return attachmentUrl(attachment.id);
+};
+
+/** Màn xem ảnh của chat có điều hướng ảnh trước/sau trong cả cuộc trò chuyện (nạp thêm từ mục Ảnh/Video của hội thoại). */
+export function ChatImageViewer({
+  target,
+  url,
+  attachment,
+  ...rest
+}: {
+  target: ChatGalleryTarget;
+  url: string;
+  attachment: ChatAttachmentView;
+  onClose: () => void;
+  onSetGroupAvatar?: SetGroupAvatar;
+  onReply?: () => void;
+  onForward?: () => void;
+}) {
+  const gallery = useConversationGallery(target.conversationId, target.seed, chatGalleryUrl, target.nameOf);
+  return <ImageLightbox url={url} attachment={attachment} gallery={{ ...gallery, download: downloadChatAttachment }} {...rest} />;
 }
 
 /** Ảnh hiện thành lưới xem nhanh (bấm để phóng to), tệp khác là thẻ có tên và dung lượng (bấm để mở/tải). */
@@ -463,6 +591,7 @@ export function MessageAttachments({
   onSetGroupAvatar,
   onReply,
   onForward,
+  source,
 }: {
   attachments: readonly ChatAttachmentView[];
   /** Chỉ truyền với ảnh trong nhóm: hiện "Đặt làm ảnh nhóm" khi xem ảnh lớn. */
@@ -470,6 +599,14 @@ export function MessageAttachments({
   /** Trả lời / chuyển tiếp tin chứa ảnh/tệp: hiện sẵn nút có chữ trong màn xem ảnh và khung xem tệp. */
   onReply?: () => void;
   onForward?: () => void;
+  /** Tin chứa ảnh: có thì màn xem ảnh cho duyệt các ảnh trước/sau của cả cuộc trò chuyện (tin đang gửi thì bỏ trống). */
+  source?: {
+    readonly conversationId: string;
+    readonly messageId: string;
+    readonly senderId: string;
+    readonly createdAt: string;
+    readonly nameOf?: NameOf;
+  };
 }) {
   const [preview, setPreview] = useState<{ url: string; attachment: ChatAttachmentView } | null>(null);
   const actions = useMemo<readonly PreviewAction[]>(
@@ -519,14 +656,34 @@ export function MessageAttachments({
         </div>
       ) : null}
       {preview ? (
-        <ImageLightbox
-          url={preview.url}
-          attachment={preview.attachment}
-          onClose={() => setPreview(null)}
-          onSetGroupAvatar={onSetGroupAvatar}
-          {...(onReply ? { onReply } : {})}
-          {...(onForward ? { onForward } : {})}
-        />
+        source ? (
+          <ChatImageViewer
+            target={{
+              conversationId: source.conversationId,
+              nameOf: source.nameOf,
+              seed: attachments.flatMap((item, at) =>
+                item.isImage
+                  ? [{ key: `${source.messageId}:${at}`, attachment: item, messageId: source.messageId, senderId: source.senderId, createdAt: source.createdAt }]
+                  : [],
+              ),
+            }}
+            url={preview.url}
+            attachment={preview.attachment}
+            onClose={() => setPreview(null)}
+            onSetGroupAvatar={onSetGroupAvatar}
+            {...(onReply ? { onReply } : {})}
+            {...(onForward ? { onForward } : {})}
+          />
+        ) : (
+          <ImageLightbox
+            url={preview.url}
+            attachment={preview.attachment}
+            onClose={() => setPreview(null)}
+            onSetGroupAvatar={onSetGroupAvatar}
+            {...(onReply ? { onReply } : {})}
+            {...(onForward ? { onForward } : {})}
+          />
+        )
       ) : null}
       {filePreview}
     </>
