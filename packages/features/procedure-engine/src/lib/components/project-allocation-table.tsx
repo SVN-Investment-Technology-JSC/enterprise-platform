@@ -11,6 +11,7 @@ import {
 import { DataGrid, SearchableSelect, VnNumberInput, formatCurrencyVn, type DataGridColumn } from '@enterprise-platform/shared-ui';
 import { Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
+import { HelpTip } from './help-tip';
 import styles from './project-allocation-table.module.scss';
 
 /** Một dòng đang soạn trên form: số tiền giữ dạng chuẩn (`1500000`) cho ô nhập kiểu Việt Nam. */
@@ -226,7 +227,7 @@ export function ProjectAllocationTable({
   };
 
   const gridRows: GridRow[] = rows.map((row, index) => ({ ...row, index }));
-  const textColumn = (key: 'content' | 'counterpartyName' | 'counterpartyAccountNo' | 'counterpartyBank', title: string, placeholder: string, width: number): DataGridColumn<GridRow> => ({
+  const textColumn = (key: 'content' | 'counterpartyName' | 'counterpartyAccountNo' | 'counterpartyBank', title: string, width: number): DataGridColumn<GridRow> => ({
     key,
     title,
     width,
@@ -237,7 +238,7 @@ export function ProjectAllocationTable({
         className={styles.input}
         aria-label={`${title} dòng ${row.index + 1}`}
         value={row[key] ?? ''}
-        placeholder={placeholder}
+        placeholder={title}
         disabled={disabled}
         onChange={(event) => update(row.uid, { [key]: event.target.value })}
       />
@@ -265,8 +266,8 @@ export function ProjectAllocationTable({
               <SearchableSelect
                 options={projectOptions(row.projectId)}
                 value={row.projectId}
-                placeholder={projects === undefined ? 'Đang tải dự án…' : 'Tìm mã hoặc tên dự án…'}
-                emptyText="Không còn dự án nào để chọn"
+                placeholder={projects === undefined ? 'Đang tải…' : 'Chọn dự án'}
+                emptyText="Không còn dự án"
                 clearable={false}
                 disabled={disabled}
                 onChange={(value) => {
@@ -311,7 +312,7 @@ export function ProjectAllocationTable({
             {posted ? <span className={styles.note}>Đã ghi sổ</span> : null}
             {over ? (
               <span className={styles.warning} role="status">
-                Vượt ngân sách còn lại của dự án ({formatCurrencyVn(Math.max(room as number, 0))} đ)
+                Vượt ngân sách (còn {formatCurrencyVn(Math.max(room as number, 0))} đ)
               </span>
             ) : null}
             {showIssues && rowIssues.get(row.index)?.length ? (
@@ -326,10 +327,10 @@ export function ProjectAllocationTable({
     ...(applyToAll
       ? []
       : [
-          textColumn('content', 'Nội dung', 'Theo nội dung chung', 200),
-          textColumn('counterpartyName', 'Người nhận', 'Theo người nhận chung', 180),
-          textColumn('counterpartyAccountNo', 'Số tài khoản', 'Theo STK chung', 150),
-          textColumn('counterpartyBank', 'Ngân hàng', 'Theo ngân hàng chung', 150),
+          textColumn('content', 'Nội dung', 200),
+          textColumn('counterpartyName', 'Người nhận', 180),
+          textColumn('counterpartyAccountNo', 'Số tài khoản', 150),
+          textColumn('counterpartyBank', 'Ngân hàng', 150),
         ]),
     {
       key: 'actions',
@@ -358,20 +359,22 @@ export function ProjectAllocationTable({
     <div className={styles.block} onPaste={onPaste} ref={wrapRef}>
       <div className={styles.header}>
         <strong className={styles.title}>Phân bổ theo dự án</strong>
+        <HelpTip text="Mỗi dự án một phiếu ở bước Tài chính, cùng một luồng duyệt. Số tiền đơn tự bằng tổng. Dòng đầu là dự án chính." />
         <span className={styles.summary}>
-          {rows.filter((row) => row.projectId).length} dự án · Tổng {formatCurrencyVn(total)} đ{maxProjects ? ` · tối đa ${maxProjects}` : ''}
+          {rows.filter((row) => row.projectId).length} dự án{maxProjects ? ` / tối đa ${maxProjects}` : ''}
         </span>
       </div>
       <label className={styles.checkbox}>
         <input type="checkbox" checked={applyToAll} disabled={disabled} onChange={(event) => onApplyToAllChange(event.target.checked)} />
-        <span>Áp dụng người nhận, số tài khoản, ngân hàng, nội dung chung cho toàn bộ phiếu</span>
+        <span>Áp dụng cho toàn bộ phiếu</span>
+        <HelpTip text="Người nhận, số tài khoản, ngân hàng, nội dung dùng chung cho mọi phiếu. Bỏ tick để nhập riêng từng dự án." />
       </label>
       <DataGrid columns={columns} rows={gridRows} rowKey={(row) => row.uid} maxHeight={360} empty="Chưa có dự án nào" />
       <div className={styles.footer}>
         <button type="button" className={styles.addButton} onClick={addRow} disabled={disabled}>
           <Plus size={14} aria-hidden="true" /> Thêm dự án
         </button>
-        <span className={styles.hint}>Enter ở ô số tiền để thêm dòng; dán nhiều dòng từ Excel (mã dự án, số tiền, nội dung).</span>
+        <HelpTip text="Enter ở ô số tiền để thêm dòng. Dán nhiều dòng từ Excel: mã dự án, số tiền, nội dung." />
         <strong className={styles.total}>Tổng: {formatCurrencyVn(total)} đ</strong>
       </div>
       {pasteNote ? <p className={styles.hint}>{pasteNote}</p> : null}

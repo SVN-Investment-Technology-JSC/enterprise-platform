@@ -99,7 +99,7 @@ export function FinanceVoucherCard({
           return amount === undefined ? '—' : `${formatCurrencyVn(amount)} đ`;
         },
       },
-      { key: 'code', title: 'Phiếu', width: 150, sortValue: (item) => item.code ?? '', render: (item) => item.code ?? 'Chờ tạo phiếu' },
+      { key: 'code', title: 'Phiếu', width: 150, sortValue: (item) => item.code ?? '', render: (item) => item.code ?? '—' },
       {
         key: 'state',
         title: 'Trạng thái',
@@ -136,11 +136,10 @@ export function FinanceVoucherCard({
         <div className={styles.listHead}>
           <Landmark size={16} aria-hidden="true" className={styles.icon} />
           <div className={styles.body}>
-            <span className={styles.kind}>Bước Tài chính · {kindLabel} · tách theo dự án</span>
+            <span className={styles.kind}>Bước Tài chính · {kindLabel}</span>
             <strong className={styles.title}>
-              {posted}/{live.length} phiếu đã ghi sổ
-              {voucher?.amount !== undefined ? ` · Tổng ${formatCurrencyVn(voucher.amount)} đ` : ''}
-              {items.length > live.length ? ` · ${items.length - live.length} phiếu đã huỷ` : ''}
+              Đã ghi sổ {posted}/{live.length} phiếu
+              {voucher?.amount !== undefined ? ` · ${formatCurrencyVn(voucher.amount)} đ` : ''}
             </strong>
             {card.detail ? <span className={styles.detail}>{card.detail}</span> : null}
           </div>
@@ -215,7 +214,7 @@ export function FinanceVoucherCard({
 }
 
 const ITEM_STATE_LABEL: Readonly<Record<ProcedureStepFinanceVoucherItem['state'], string>> = {
-  requested: 'Chờ Tài chính tạo phiếu',
+  requested: 'Chờ tạo phiếu',
   linked: 'Chờ ghi sổ',
   posted: 'Đã ghi sổ',
   cancelled: 'Đã huỷ',
@@ -229,7 +228,7 @@ const ITEM_STATE_ORDER: Readonly<Record<ProcedureStepFinanceVoucherItem['state']
 export function FinanceWaitingNote() {
   return (
     <p className={styles.waitingNote}>
-      Bước này đóng khi kế toán ghi sổ phiếu ở phân hệ Tài chính (hồ sơ nhiều dự án: khi mọi phiếu còn hiệu lực đã ghi sổ).
+      Bước này đóng khi kế toán ghi sổ phiếu ở phân hệ Tài chính.
     </p>
   );
 }

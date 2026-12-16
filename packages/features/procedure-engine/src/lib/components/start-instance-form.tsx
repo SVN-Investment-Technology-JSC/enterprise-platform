@@ -762,12 +762,6 @@ export function StartInstanceForm({
               showIssues={allocationTouched}
               loadBudgetRoom={loadProjectBudgetRoom}
             />
-            {embedded ? null : (
-              <p className={styles.createFormHint}>
-                Mỗi dự án một phiếu ở bước Tài chính, cùng một luồng duyệt. Số tiền của đơn tự bằng tổng. Dự án ở dòng đầu là dự án chính
-                (công việc, công việc cha, người phụ trách ở trên); mỗi dự án khác có một công việc trỏ về cùng đơn.
-              </p>
-            )}
           </div>
         ) : null}
 

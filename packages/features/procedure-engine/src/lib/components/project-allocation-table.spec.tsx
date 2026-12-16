@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ProcedureInstanceStep } from '@enterprise-platform/contracts-procedure-engine';
 import { useState } from 'react';
 import { loadProjectBudgetRoom, loadRelatedProjects } from '../workspace-api';
@@ -82,11 +82,11 @@ describe('Bảng phân bổ theo dự án', () => {
   it('"Áp dụng cho toàn bộ phiếu" bật: không có cột riêng, không gửi giá trị riêng; bỏ tick thì nhập riêng được', () => {
     render(<Harness initial={[row(0, '100')]} />);
     expect(screen.queryByLabelText('Người nhận dòng 1')).toBeNull();
-    fireEvent.click(screen.getByRole('checkbox', { name: /Áp dụng người nhận/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Áp dụng cho toàn bộ phiếu/ }));
     fireEvent.change(screen.getByLabelText('Người nhận dòng 1'), { target: { value: 'Nhà thầu A' } });
     fireEvent.change(screen.getByLabelText('Nội dung dòng 1'), { target: { value: 'Riêng A' } });
     expect(inputs()[0]).toMatchObject({ counterpartyName: 'Nhà thầu A', content: 'Riêng A' });
-    fireEvent.click(screen.getByRole('checkbox', { name: /Áp dụng người nhận/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Áp dụng cho toàn bộ phiếu/ }));
     expect(inputs()[0]).not.toHaveProperty('counterpartyName');
   });
 
@@ -112,7 +112,7 @@ describe('Bảng phân bổ theo dự án', () => {
 
   it('vượt ngân sách còn lại chỉ cảnh báo, không chặn', async () => {
     render(<Harness initial={[row(0, '100'), row(1, '600000')]} />);
-    expect(await screen.findByText(/Vượt ngân sách còn lại của dự án \(500.000 đ\)/)).toBeTruthy();
+    expect(await screen.findByText(/Vượt ngân sách \(còn 500.000 đ\)/)).toBeTruthy();
   });
 
   it('50 dòng: hiện đủ, tổng đúng, bảng cuộn trong khung', () => {
@@ -207,7 +207,7 @@ describe('Thẻ bước Tài chính tách theo dự án', () => {
 
   it('hiện từng phiếu theo dự án, số đã ghi sổ trên số còn hiệu lực, phiếu huỷ không có nút mở', () => {
     render(<FinanceVoucherCard step={step} />);
-    expect(screen.getByText(/1\/2 phiếu đã ghi sổ · Tổng 3.000.000 đ · 1 phiếu đã huỷ/)).toBeTruthy();
+    expect(screen.getByText(/Đã ghi sổ 1\/2 phiếu · 3.000.000 đ/)).toBeTruthy();
     expect(screen.getByText('PC-1')).toBeTruthy();
     expect(screen.getByText(/Đã huỷ · Chưa nghiệm thu/)).toBeTruthy();
     expect(screen.getAllByRole('button', { name: /Mở nhanh/ })).toHaveLength(2);

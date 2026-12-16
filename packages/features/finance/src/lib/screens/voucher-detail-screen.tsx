@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { Ban, BookCheck, Check, Copy, CornerUpLeft, Link2, Lock, Paperclip, Pencil, RefreshCw, Send, Undo2, UserCheck, X } from 'lucide-react';
+import { Ban, BookCheck, Check, CircleHelp, Copy, CornerUpLeft, Link2, Lock, Paperclip, Pencil, RefreshCw, Send, Undo2, UserCheck, X } from 'lucide-react';
 import {
   MODULE_EMBED_MESSAGE,
   postModuleEmbedMessage,
@@ -267,13 +267,17 @@ function SourcePanel({
       )}
       {allocation ? (
         <div className="mb-3 rounded-lg border border-sky-100 bg-sky-50 p-3 text-sm text-sky-900">
-          <p className="font-medium">
-            Phiếu {allocation.index}/{allocation.count} của hồ sơ {source.instanceCode} · dự án {allocation.projectCode ?? ''}
+          <p className="flex flex-wrap items-center gap-1 font-medium">
+            Phiếu {allocation.index}/{allocation.count} · {allocation.projectCode ?? ''}
             {allocation.projectName ? ` - ${allocation.projectName}` : ''}
-          </p>
-          <p className="mt-1 text-sky-800">
-            Hồ sơ chia số tiền cho nhiều dự án, mỗi dự án một phiếu. Mỗi phiếu ghi sổ, trả về, huỷ riêng; bước Tài chính đóng khi mọi phiếu
-            còn hiệu lực đã ghi sổ.
+            <span
+              role="img"
+              aria-label="Hồ sơ nhiều dự án: mỗi dự án một phiếu, ghi sổ/trả về/huỷ riêng từng phiếu; bước Tài chính đóng khi mọi phiếu còn hiệu lực đã ghi sổ."
+              title="Hồ sơ nhiều dự án: mỗi dự án một phiếu, ghi sổ/trả về/huỷ riêng từng phiếu; bước Tài chính đóng khi mọi phiếu còn hiệu lực đã ghi sổ."
+              className="inline-flex cursor-help text-sky-500"
+            >
+              <CircleHelp className="size-3.5" aria-hidden />
+            </span>
           </p>
           {source.siblings && source.siblings.length > 1 ? (
             <ul aria-label="Các phiếu của hồ sơ" className="mt-2 max-h-48 space-y-1 overflow-y-auto">
@@ -300,7 +304,7 @@ function SourcePanel({
         <Info label="Bước">{source.stepName}</Info>
         <Info label="Tình trạng">{SOURCE_STATUS_TEXT[source.status]}</Info>
         <Info label="Phụ trách">{source.assigneeLabel}</Info>
-        <Info label={allocation ? 'Số tiền đề nghị (dự án này)' : 'Số tiền đề nghị'}>{values.amount !== null ? <span className="tabular-nums">{money(values.amount)}</span> : null}</Info>
+        <Info label="Số tiền đề nghị">{values.amount !== null ? <span className="tabular-nums">{money(values.amount)}</span> : null}</Info>
         <Info label="Người nhận">{values.counterpartyName}</Info>
         <Info label="Tài khoản người nhận">{[values.counterpartyAccountNo, values.counterpartyBank].filter(Boolean).join(' · ')}</Info>
         <div className="sm:col-span-3"><Info label="Nội dung đề nghị">{values.content}</Info></div>

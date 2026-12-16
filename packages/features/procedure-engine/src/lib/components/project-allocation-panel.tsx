@@ -45,8 +45,8 @@ function workItemLabel(instance: ProcedureInstance, row: ProcedureProjectAllocat
       ? primary
       : instance.extraWorkspaceLinks?.find((item) => item.allocationKey === row.key && !item.removedAt);
   if (!link) return '—';
-  if (link.status === 'linked') return link.workItemCode ?? 'Đã tạo công việc';
-  if (link.status === 'pending') return 'Đang tạo công việc…';
+  if (link.status === 'linked') return link.workItemCode ?? 'Đã tạo';
+  if (link.status === 'pending') return 'Đang tạo…';
   return `Không tạo được: ${link.error ?? 'lỗi không rõ'}`;
 }
 
@@ -138,7 +138,7 @@ export function ProjectAllocationPanel({
       title: 'Dự án',
       width: 220,
       sortValue: (row) => row.projectCode,
-      render: (row) => `${row.projectCode}${row.projectName ? ` - ${row.projectName}` : ''}${row.index === 1 ? ' (dự án chính)' : ''}`,
+      render: (row) => `${row.projectCode}${row.projectName ? ` - ${row.projectName}` : ''}${row.index === 1 ? ' (chính)' : ''}`,
     },
     {
       key: 'amount',
@@ -152,11 +152,11 @@ export function ProjectAllocationPanel({
       ? [
           {
             key: 'payee',
-            title: 'Người nhận / nội dung riêng',
+            title: 'Riêng',
             width: 220,
             sortValue: (row: Row) => row.counterpartyName ?? row.content ?? '',
             render: (row: Row) =>
-              [row.counterpartyName, row.counterpartyAccountNo, row.counterpartyBank, row.content].filter(Boolean).join(' · ') || 'Theo chung',
+              [row.counterpartyName, row.counterpartyAccountNo, row.counterpartyBank, row.content].filter(Boolean).join(' · ') || '—',
           },
         ]
       : []),
@@ -168,7 +168,7 @@ export function ProjectAllocationPanel({
       sortValue: (row) => vouchers.get(row.key)?.code ?? '',
       render: (row) => {
         const item = vouchers.get(row.key);
-        return item ? [item.code, ITEM_STATE[item.state]].filter(Boolean).join(' · ') : 'Chưa tới bước Tài chính';
+        return item ? [item.code, ITEM_STATE[item.state]].filter(Boolean).join(' · ') : '—';
       },
     },
   ];
@@ -209,7 +209,7 @@ export function ProjectAllocationPanel({
           <div className={styles.header}>
             <strong className={styles.title}>Phân bổ theo dự án</strong>
             <span className={styles.summary}>
-              {allocations.length} dự án · Tổng {formatCurrencyVn(total)} đ{overrides ? '' : ' · người nhận, nội dung dùng chung cho mọi phiếu'}
+              {allocations.length} dự án · {formatCurrencyVn(total)} đ
             </span>
             {editable ? (
               <button type="button" className={styles.addButton} onClick={startEdit}>
@@ -223,7 +223,7 @@ export function ProjectAllocationPanel({
             rowKey={(row) => row.key}
             maxHeight={320}
           />
-          {instance.sensitiveRedacted ? <p className={styles.hint}>Bạn không có quyền xem số tiền.</p> : null}
+          {instance.sensitiveRedacted ? <p className={styles.hint}>Số tiền bị ẩn</p> : null}
         </>
       )}
     </section>

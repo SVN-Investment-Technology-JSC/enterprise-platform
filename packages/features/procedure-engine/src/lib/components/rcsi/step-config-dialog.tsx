@@ -30,6 +30,7 @@ import {
   PROCEDURE_LINKED_INITIATORS,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { MinimalPopupForm, SearchableSelect, VnNumberInput } from '@enterprise-platform/shared-ui';
+import { HelpTip } from '../help-tip';
 import { FormulaOperandEditor } from './formula-operand-editor';
 import { Landmark, ListChecks, Plus, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -626,16 +627,12 @@ export function StepConfigDialog({
                       })
                     }
                   />
-                  <span>Tách phiếu theo dự án (một hồ sơ nhiều dự án)</span>
+                  <span>Tách phiếu theo dự án</span>
+                  <HelpTip text="Hồ sơ chia số tiền cho nhiều dự án, cùng một luồng duyệt; bước này sinh mỗi dự án một phiếu và đóng khi mọi phiếu còn hiệu lực đã ghi sổ. Cần thuộc tính số tiền cấp quy trình, không dùng công thức." />
                 </label>
-                <small className={styles.hint}>
-                  Người mở hồ sơ nhập bảng phân bổ: mỗi dự án một số tiền. Cùng một luồng duyệt; bước này sinh mỗi dự án một phiếu và
-                  đóng khi mọi phiếu còn hiệu lực đã ghi sổ. Số tiền của hồ sơ tự bằng tổng (cần thuộc tính số tiền cấp quy trình,
-                  không dùng công thức). Mỗi dự án có một công việc bên Workspace trỏ về cùng hồ sơ.
-                </small>
                 {finance.splitByProject ? (
                   <label className={styles.fieldRow}>
-                    <span>Số dự án tối đa trong một hồ sơ (bỏ trống = không giới hạn)</span>
+                    <span>Số dự án tối đa</span>
                     <VnNumberInput
                       value={finance.maxProjects ? String(finance.maxProjects) : ''}
                       maxDecimals={0}
