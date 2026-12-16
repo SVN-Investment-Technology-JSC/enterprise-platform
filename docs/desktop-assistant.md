@@ -720,9 +720,10 @@ phải sửa hay deploy web/API; không migration.
   Chọn khu lần đầu thì khung tự nới lên ít nhất 1040×680 (logic) cho đủ chỗ (`widen_for_tools`).
 - **Kéo icon ra để tách cửa sổ riêng:** kéo icon Họp hoặc Tài liệu ra xa thanh điều hướng (≥ 36 điểm) → lệnh `detachTool` → app mở CỬA SỔ RIÊNG của khu đó (cùng cơ chế cửa sổ công việc, khoá `DOCUMENTS_PAGE` /
   `MEETINGS_PAGE` nên mở lại là đưa lên, không mở trùng); khu trong khung vẫn còn. Cửa sổ riêng vẫn nhắn tin song song.
-- **Họp = tạo + danh sách + phòng họp trong cùng không gian:** cột trái theo mẫu "Họp trực tuyến" như hộp họp của web (2026-12-16): Người tổ chức + Chức danh/Phòng ban (chỉ đọc, xếp dọc, từ `/api/auth/v1/me`
-  và sơ đồ tổ chức; không có thì ẩn; cột trái rộng clamp(380px, 30vw, 520px)), Tên cuộc họp + thời gian bắt đầu (mô tả mở khi cần), khung "Đường dẫn phòng họp" (nút Tạo cuộc họp; tạo xong form tự xoá để tạo tiếp,
-  phòng mới lên đầu danh sách và được tô sáng, link tự sao chép nếu WebView cho dùng clipboard), ô "Cho phép khách tham gia cuộc họp", khung "Danh sách phòng họp" (ô Tham gia bằng link/mã; bảng Tên | Link | Chi tiết, sắp xếp/kéo cột,
+- **Họp = tạo + danh sách + phòng họp trong cùng không gian:** cột trái theo mẫu "Họp trực tuyến" như hộp họp của web (2026-12-16): Người tổ chức (chỉ đọc, `/api/auth/v1/me`), Người tham gia (bảng chọn có ô tìm không
+  dấu từ danh bạ `/api/platform/v1/people` + sơ đồ tổ chức; mỗi người hiện tên + chức danh · phòng ban; người được mời nhận thông báo "mời bạn họp trực tuyến", bấm mở cửa sổ họp),
+  cột trái rộng clamp(380px, 30vw, 520px)), Tên cuộc họp + thời gian bắt đầu + giờ kết thúc (gợi ý +60 phút; mô tả mở khi cần), khung "Đường dẫn phòng họp" (nút Tạo cuộc họp; tạo xong form tự xoá để tạo tiếp,
+  phòng mới lên đầu danh sách và được tô sáng, link tự sao chép nếu WebView cho dùng clipboard), ô "Cho phép khách tham gia cuộc họp", khung "Danh sách phòng họp" (phòng mình tạo + được mời; ô Tham gia bằng link/mã; bảng Tên (thời gian, vai, người tham gia) | Link (của tôi + khách, đủ link) | Chi tiết, sắp xếp/kéo cột,
   menu "…": Vào họp, Sao chép link, bật/tắt khách, Sao chép link cho khách, Thu hồi) và vùng bên phải là PHÒNG HỌP: bấm "Vào họp" thì trang `/meet/<mã>` của web nhúng ngay vào vùng đó (iframe, cho phép camera/mic), có nút Về danh sách / Rời phòng /
   Sao chép link. Khung hẹp (<720 px) chỉ hiện một vùng, vào họp thì phòng họp chiếm cả khung. Dữ liệu bằng API của web (`/api/platform/v1/meetings`, phiên người dùng, CSRF, tự làm mới phiên).
   Kéo icon Họp ra khỏi thanh điều hướng để họp ở cửa sổ riêng (cửa sổ tách ra dùng đúng giao diện này). Link họp bấm ở nơi khác (chat, thông báo) vẫn mở cửa sổ họp riêng (mục 5n).

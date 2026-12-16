@@ -2,8 +2,9 @@
 
 import { DataGrid, toast, type DataGridColumn } from '@enterprise-platform/shared-ui';
 import { DatePickerInput, TimePickerInput } from '@enterprise-platform/shared-ui/date-picker';
-import { CircleHelp, Copy, MoreHorizontal, Send, Trash2, UserPlus, Video } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { MEETING_DEFAULT_DURATION_MINUTES, MEETING_PARTICIPANTS_MAX } from '@enterprise-platform/contracts-chat';
+import { CircleHelp, Copy, MoreHorizontal, Send, Trash2, UserPlus, Video, X } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { chatApi } from '../chat-api';
 import { useChat } from '../chat-context';
@@ -11,9 +12,10 @@ import { copyText } from '../clipboard';
 import styles from '../chat.module.scss';
 import { Shell } from '../conversation-dialogs';
 import { ForwardDialog } from '../forward-dialog';
-import { useOrganization } from '../people-directory';
+import { MemberPicker } from '../member-picker';
+import { useOrganization, usePeople } from '../people-directory';
 import { useMeetingOpener } from './call-button';
-import { meetingApi as defaultApi, type Meeting, type MeetingApi } from './meeting-api';
+import { meetingApi as defaultApi, type Meeting, type MeetingApi, type MeetingParticipant } from './meeting-api';
 import { formatMeetingTime, meetingShareText } from './meeting-link';
 
 export const MEETING_TITLE_MAX = 120;
@@ -78,38 +80,138 @@ function SendToChat({ meeting, onClose }: { readonly meeting: Meeting; readonly 
   );
 }
 
-/** Người tổ chức (chính mình) và chức danh/phòng ban lấy từ sơ đồ tổ chức dùng chung của chat; chưa có dữ liệu thì ẩn ô chức danh. */
-function OrganizerFields() {
-  const { me } = useChat();
+/** Chức danh · đơn vị (phòng ban) của một người theo sơ đồ tổ chức dùng chung của chat; chưa có dữ liệu thì rỗng. */
+function useRoleOf(): (userId: string) => string {
   const { data } = useOrganization(true);
-  const placement = data?.placements.find((entry) => entry.userId.toLowerCase() === me.userId.toLowerCase());
-  const unit = placement?.unitId ? data?.units.find((entry) => entry.id === placement.unitId)?.name : undefined;
-  const role = [placement?.positionName, unit].filter((part): part is string => Boolean(part && part.trim())).join(' · ');
+  const placements = useMemo(() => new Map((data?.placements ?? []).map((entry) => [entry.userId.toLowerCase(), entry])), [data]);
+  const units = useMemo(() => new Map((data?.units ?? []).map((unit) => [unit.id, unit.name])), [data]);
+  return useCallback(
+    (userId: string) => {
+      const placement = placements.get(userId.toLowerCase());
+      const unit = placement?.unitId ? units.get(placement.unitId) : undefined;
+      return [placement?.positionName, unit].filter((part): part is string => Boolean(part && part.trim())).join(' · ');
+    },
+    [placements, units],
+  );
+}
+
+/** Dòng "Chức danh · Phòng ban" của người được mời do máy chủ trả. */
+const participantRole = (participant: MeetingParticipant) =>
+  [participant.positionName, participant.unitName].filter((part): part is string => Boolean(part && part.trim())).join(' · ');
+
+/** Người tổ chức = chính mình (chỉ đọc). */
+function OrganizerField() {
+  const { me } = useChat();
   return (
-    <div className={styles.meetingGrid}>
-      <div className={styles.meetingField}>
-        <label htmlFor="meeting-organizer">Người tổ chức</label>
-        <input id="meeting-organizer" className={styles.meetingInput} readOnly tabIndex={-1} value={me.fullName || me.email} />
-      </div>
-      {role ? (
-        <div className={styles.meetingField}>
-          <label htmlFor="meeting-role">Chức danh/Phòng ban</label>
-          <input id="meeting-role" className={styles.meetingInput} readOnly tabIndex={-1} value={role} title={role} />
+    <div className={styles.meetingField}>
+      <label htmlFor="meeting-organizer">Người tổ chức</label>
+      <input id="meeting-organizer" className={`${styles.meetingInput} ${styles.meetingOrganizer}`} readOnly tabIndex={-1} value={me.fullName || me.email} />
+    </div>
+  );
+}
+
+/** Bảng chọn người tham gia: dùng lại bộ chọn thành viên của chat (theo cá nhân / theo phòng ban, chức danh). Bấm ra ngoài thì đóng. */
+function ParticipantPickerDialog({ selected, onDone, onClose }: { readonly selected: readonly string[]; readonly onDone: (ids: string[]) => void; readonly onClose: () => void }) {
+  const { me } = useChat();
+  const { people } = usePeople();
+  const [picked, setPicked] = useState<string[]>([...selected]);
+  return (
+    <Shell
+      labelId="meeting-participants-picker"
+      title="Chọn người tham gia"
+      onClose={onClose}
+      className={styles.dialogWide}
+      foot={
+        <div className={styles.dialogFoot}>
+          <span className={styles.footInfo}>{picked.length > 0 ? `Đã chọn ${picked.length} người` : 'Chưa chọn ai'}</span>
+          <button type="button" className={styles.ghost} onClick={onClose}>
+            Huỷ
+          </button>
+          <button type="button" className={styles.meetingPrimary} onClick={() => onDone(picked)}>
+            Xong
+          </button>
         </div>
+      }
+    >
+      <div className={`${styles.dialogBody} ${styles.dialogBodyFill}`}>
+        <MemberPicker people={people} me={me.userId} selected={picked} onChange={setPicked} maxSelected={MEETING_PARTICIPANTS_MAX} />
+      </div>
+    </Shell>
+  );
+}
+
+/** Ô "Người tham gia": danh sách đã chọn (tên + chức danh/phòng ban, bỏ được từng người) và nút mở bảng chọn. */
+function ParticipantsField({ value, disabled, onChange }: { readonly value: readonly string[]; readonly disabled?: boolean; readonly onChange: (ids: string[]) => void }) {
+  const { byId } = usePeople();
+  const roleOf = useRoleOf();
+  const [picking, setPicking] = useState(false);
+  return (
+    <div className={styles.meetingField}>
+      <div className={styles.fieldHeader}>
+        <span className={styles.meetingLabel} id="meeting-participants-label">
+          Người tham gia
+        </span>
+        <span className={styles.fieldHint}>{value.length > 0 ? `${value.length} người` : null}</span>
+      </div>
+      <div className={styles.meetingPeopleBox}>
+        {value.length === 0 ? (
+          <span className={styles.meetingPeopleEmpty}>Chưa chọn ai</span>
+        ) : (
+          <ul className={styles.meetingPeople} aria-labelledby="meeting-participants-label">
+            {value.map((userId) => {
+              const name = byId.get(userId.toLowerCase())?.fullName ?? 'Người dùng';
+              const role = roleOf(userId);
+              return (
+                <li key={userId}>
+                  <span className={styles.meetingPersonText}>
+                    <strong>{name}</strong>
+                    {role ? <small>{role}</small> : null}
+                  </span>
+                  <button type="button" className={styles.meetingIconButton} aria-label={`Bỏ ${name}`} title={`Bỏ ${name}`} disabled={disabled} onClick={() => onChange(value.filter((id) => id !== userId))}>
+                    <X aria-hidden="true" size={15} />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <button type="button" className={styles.meetingSecondary} disabled={disabled} onClick={() => setPicking(true)}>
+          <UserPlus aria-hidden="true" size={15} /> {value.length > 0 ? 'Thêm/bớt' : 'Chọn người'}
+        </button>
+      </div>
+      {picking ? (
+        <ParticipantPickerDialog
+          selected={value}
+          onClose={() => setPicking(false)}
+          onDone={(ids) => {
+            onChange(ids);
+            setPicking(false);
+          }}
+        />
       ) : null}
     </div>
   );
 }
 
+/** "HH:mm" cộng thêm số phút, trong cùng ngày (quá nửa đêm thì dừng ở 23:55). */
+function addMinutes(time: string, minutes: number): string {
+  const [hours, mins] = time.split(':').map(Number) as [number, number];
+  const total = Math.min(hours * 60 + mins + minutes, 23 * 60 + 55);
+  return `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
+}
+
 /**
- * Phần thiết lập phòng SẮP tạo: tên + thời gian bắt đầu (+ mô tả khi cần), khung "Đường dẫn phòng họp" (nút Tạo cuộc họp) và ô cho khách.
- * Tạo xong thì form tự xoá để tạo phòng tiếp ngay; phòng vừa tạo lên đầu "Danh sách phòng họp" (tô sáng), mọi thao tác ở menu "…" của dòng đó.
+ * Phần thiết lập phòng SẮP tạo: người tham gia, tên + ngày + giờ bắt đầu/kết thúc (+ mô tả khi cần), khung "Đường dẫn phòng họp" (nút Tạo cuộc
+ * họp) và ô cho khách. Tạo xong thì form tự xoá để tạo phòng tiếp ngay; phòng vừa tạo lên đầu "Danh sách phòng họp" (tô sáng), mọi thao tác ở menu
+ * "…" của dòng đó. Người được mời nhận thông báo "mời bạn họp trực tuyến" từ máy chủ.
  */
 function MeetingSetup({ api, onCreated }: { readonly api: MeetingApi; readonly onCreated: (meeting: Meeting) => void }) {
   const [title, setTitle] = useState('');
-  // Ngày và giờ chọn riêng (lịch tháng + cột giờ/phút) để popup vừa cả màn hẹp; ghép lại thành một thời điểm khi tạo.
+  // Ngày và giờ chọn riêng (lịch tháng + cột giờ/phút) để popup vừa cả màn hẹp; ghép lại thành thời điểm khi tạo. Giờ kết thúc cùng ngày.
   const [startDate, setStartDate] = useState('');
   const [startTime, setStartTime] = useState('');
+  const [endTime, setEndTime] = useState('');
+  const [participants, setParticipants] = useState<string[]>([]);
   const [description, setDescription] = useState('');
   const [describing, setDescribing] = useState(false);
   const [allowGuests, setAllowGuests] = useState(false);
@@ -122,6 +224,8 @@ function MeetingSetup({ api, onCreated }: { readonly api: MeetingApi; readonly o
     setTitle('');
     setStartDate('');
     setStartTime('');
+    setEndTime('');
+    setParticipants([]);
     setDescription('');
     setDescribing(false);
     setAllowGuests(false);
@@ -144,6 +248,11 @@ function MeetingSetup({ api, onCreated }: { readonly api: MeetingApi; readonly o
       setError('Giờ dự kiến không hợp lệ.');
       return;
     }
+    const end = time && endTime ? new Date(`${startDate}T${endTime}:00`) : null;
+    if (end && (Number.isNaN(end.getTime()) || end.getTime() <= (time as Date).getTime())) {
+      setError('Giờ kết thúc phải sau giờ bắt đầu.');
+      return;
+    }
     setBusy(true);
     setError(null);
     let meeting: Meeting;
@@ -152,8 +261,10 @@ function MeetingSetup({ api, onCreated }: { readonly api: MeetingApi; readonly o
       meeting = await api.create({
         title: name,
         ...(time ? { scheduledAt: time.toISOString() } : {}),
+        ...(end ? { endAt: end.toISOString() } : {}),
         ...(note ? { description: note } : {}),
         ...(allowGuests ? { allowGuests: true } : {}),
+        ...(participants.length > 0 ? { participantUserIds: participants } : {}),
       });
     } catch (cause) {
       setError(errorText(cause, 'Không tạo được cuộc họp.'));
@@ -171,14 +282,16 @@ function MeetingSetup({ api, onCreated }: { readonly api: MeetingApi; readonly o
     } catch {
       copied = false;
     }
-    toast.success(copied ? 'Đã tạo cuộc họp và sao chép link.' : 'Đã tạo cuộc họp.');
+    const invited = participants.length > 0 ? `, đã mời ${participants.length} người` : '';
+    toast.success(copied ? `Đã tạo cuộc họp${invited} và sao chép link.` : `Đã tạo cuộc họp${invited}.`);
   };
 
   return (
     <>
+      <ParticipantsField value={participants} disabled={busy} onChange={setParticipants} />
       <div className={styles.meetingField}>
         <div className={styles.fieldHeader}>
-          <span className={styles.meetingLabel}>Tên cuộc họp và thời gian bắt đầu</span>
+          <span className={styles.meetingLabel}>Tên cuộc họp và thời gian</span>
           <span className={styles.fieldHint}>
             {title.length}/{MEETING_TITLE_MAX}
           </span>
@@ -199,33 +312,46 @@ function MeetingSetup({ api, onCreated }: { readonly api: MeetingApi; readonly o
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) void submit();
             }}
           />
-          <div className={styles.meetingDate}>
-            <DatePickerInput
-              id="meeting-date"
-              aria-label="Ngày bắt đầu"
-              placeholder="Ngày bắt đầu"
-              value={startDate}
-              onChange={(value) => {
-                setStartDate(value);
-                if (!value) setStartTime('');
-              }}
-              disabled={busy}
-              height={38}
-            />
-          </div>
-          <div className={styles.meetingClock} title="Giờ bắt đầu">
-            <TimePickerInput
-              aria-label="Giờ bắt đầu"
-              value={startTime}
-              onChange={(value) => {
-                setStartTime(value);
-                // Chọn giờ trước khi chọn ngày: lấy ngày hôm nay (như "Today" của mẫu), đổi ngày sau nếu cần.
-                if (!startDate) setStartDate(todayLocal());
-              }}
-              disabled={busy}
-              height={38}
-              minuteStep={5}
-            />
+          <div className={styles.meetingWhen}>
+            <div className={styles.meetingDate}>
+              <DatePickerInput
+                id="meeting-date"
+                aria-label="Ngày bắt đầu"
+                placeholder="Ngày"
+                value={startDate}
+                onChange={(value) => {
+                  setStartDate(value);
+                  if (!value) {
+                    setStartTime('');
+                    setEndTime('');
+                  }
+                }}
+                disabled={busy}
+                height={38}
+              />
+            </div>
+            <div className={styles.meetingClock} title="Giờ bắt đầu">
+              <TimePickerInput
+                aria-label="Giờ bắt đầu"
+                value={startTime}
+                onChange={(value) => {
+                  setStartTime(value);
+                  // Chọn giờ trước khi chọn ngày: lấy ngày hôm nay (như "Today" của mẫu), đổi ngày sau nếu cần.
+                  if (!startDate) setStartDate(todayLocal());
+                  // Chưa đặt giờ kết thúc (hoặc giờ kết thúc không còn sau giờ bắt đầu): gợi ý họp 60 phút.
+                  if (!endTime || endTime <= value) setEndTime(addMinutes(value, MEETING_DEFAULT_DURATION_MINUTES));
+                }}
+                disabled={busy}
+                height={38}
+                minuteStep={5}
+              />
+            </div>
+            <span className={styles.meetingDash} aria-hidden="true">
+              –
+            </span>
+            <div className={styles.meetingClock} title="Giờ kết thúc">
+              <TimePickerInput aria-label="Giờ kết thúc" value={endTime} onChange={setEndTime} disabled={busy || !startTime} height={38} minuteStep={5} />
+            </div>
           </div>
         </div>
         {describing ? (
@@ -415,22 +541,45 @@ function RowMenu({
   );
 }
 
-/** Màn hẹp (điện thoại): bảng chỉ còn Tên (kèm link) | Chi tiết. */
+/** Bề ngang cửa sổ cho bảng danh sách: rộng (đủ cột), vừa (gộp cột), hẹp (điện thoại, xếp dọc). */
+type ListLayout = 'wide' | 'medium' | 'narrow';
 const NARROW_QUERY = '(max-width: 560px)';
-function useNarrow(): boolean {
-  const [narrow, setNarrow] = useState(false);
+const MEDIUM_QUERY = '(max-width: 900px)';
+function useListLayout(): ListLayout {
+  const [layout, setLayout] = useState<ListLayout>('wide');
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return undefined;
-    const query = window.matchMedia(NARROW_QUERY);
-    const update = () => setNarrow(query.matches);
+    const narrow = window.matchMedia(NARROW_QUERY);
+    const medium = window.matchMedia(MEDIUM_QUERY);
+    const update = () => setLayout(narrow.matches ? 'narrow' : medium.matches ? 'medium' : 'wide');
     update();
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
+    narrow.addEventListener('change', update);
+    medium.addEventListener('change', update);
+    return () => {
+      narrow.removeEventListener('change', update);
+      medium.removeEventListener('change', update);
+    };
   }, []);
-  return narrow;
+  return layout;
 }
 
-/** Khung "Danh sách phòng họp": bảng Tên | Link | Chi tiết (menu thao tác); sắp xếp, co giãn cột, chữ tự xuống dòng (DataGrid dùng chung). */
+/** "09:00 20/12/2026 – 10:00" (cùng ngày) hoặc đủ hai đầu; không đặt giờ thì "Tạo <lúc tạo>". */
+function meetingWhen(meeting: Meeting): string {
+  const start = formatMeetingTime(meeting.scheduledAt);
+  if (!start) {
+    const created = formatMeetingTime(meeting.createdAt);
+    return created ? `Tạo ${created}` : '';
+  }
+  const end = formatMeetingTime(meeting.endAt);
+  if (!end) return start;
+  const sameDay = start.slice(-10) === end.slice(-10);
+  return `${start} – ${sameDay ? end.slice(0, 5) : end}`;
+}
+
+/**
+ * Khung "Danh sách phòng họp" (phòng tôi tạo + phòng tôi được mời): Tên | Thời gian | Link của tôi | Link khách (chỉ phòng tôi tạo, đang bật khách) |
+ * Người tham gia | "…" (menu thao tác). Sắp xếp, co giãn cột, chữ tự xuống dòng (DataGrid dùng chung); hiện đủ link, hiện hết danh sách.
+ */
 function MeetingTable({
   api,
   items,
@@ -451,7 +600,7 @@ function MeetingTable({
   readonly onRemoved: (meeting: Meeting) => void;
 }) {
   const { me } = useChat();
-  const narrow = useNarrow();
+  const layout = useListLayout();
   const [sending, setSending] = useState<Meeting | null>(null);
   const [toggling, setToggling] = useState<string | null>(null);
 
@@ -480,58 +629,111 @@ function MeetingTable({
     }
   };
 
-  const columns: DataGridColumn<Meeting>[] = [
-    {
-      key: 'title',
-      title: 'Tên phòng họp',
-      sortValue: (meeting) => meeting.title,
-      render: (meeting) => {
-        const when = formatMeetingTime(meeting.scheduledAt) || formatMeetingTime(meeting.createdAt);
-        return (
-          <div className={styles.meetingCellName}>
-            <strong>{meeting.title}</strong>
-            {when ? (
-              <small>
-                {meeting.scheduledAt ? 'Dự kiến ' : 'Tạo '}
-                {when}
-              </small>
-            ) : null}
-            {narrow ? <span className={styles.meetingCellLink}>{meeting.url}</span> : null}
-            {meeting.allowGuests ? <span className={styles.meetingGuestTag}>Có khách</span> : null}
-          </div>
-        );
-      },
-    },
-    // Màn hẹp: link nằm dưới tên (không chia ba cột chật làm chữ vỡ từng mẩu).
-    ...(narrow
-      ? []
-      : [
-          {
-            key: 'url',
-            title: 'Link',
-            sortValue: (meeting: Meeting) => meeting.url,
-            render: (meeting: Meeting) => <span className={styles.meetingCellLink}>{meeting.url}</span>,
-          },
-        ]),
-    {
-      key: 'actions',
-      title: 'Chi tiết',
-      width: 66,
-      align: 'center',
-      render: (meeting) => (
-        <RowMenu
-          meeting={meeting}
-          own={meeting.createdBy.toLowerCase() === me.userId.toLowerCase()}
-          canToggleGuests={Boolean(api.setGuests)}
-          toggling={toggling === meeting.id}
-          onEnter={() => onEnter(meeting.code)}
-          onSend={() => setSending(meeting)}
-          onGuests={(value) => void setGuests(meeting, value)}
-          onRevoke={() => revoke(meeting)}
-        />
-      ),
-    },
-  ];
+  const own = (meeting: Meeting) => meeting.isOwner ?? meeting.createdBy.toLowerCase() === me.userId.toLowerCase();
+
+  const nameCell = (meeting: Meeting, extra: ReactNode = null) => (
+    <div className={styles.meetingCellName}>
+      <strong>{meeting.title}</strong>
+      <span className={own(meeting) ? styles.meetingRoleOwner : styles.meetingRoleInvited}>
+        {own(meeting) ? 'Chủ phòng' : `Mời bởi ${meeting.createdByName ?? 'đồng nghiệp'}`}
+      </span>
+      {meeting.allowGuests ? <span className={styles.meetingGuestTag}>Có khách</span> : null}
+      {extra}
+    </div>
+  );
+  const timeCell = (meeting: Meeting) => <small className={styles.meetingCellTime}>{meetingWhen(meeting)}</small>;
+  const linkCell = (meeting: Meeting) => <span className={styles.meetingCellLink}>{meeting.url}</span>;
+  const guestCell = (meeting: Meeting) =>
+    own(meeting) && meeting.guestUrl ? <span className={styles.meetingCellLink}>{meeting.guestUrl}</span> : <span className={styles.meetingCellMuted}>—</span>;
+  const peopleCell = (meeting: Meeting) => {
+    const list = meeting.participants ?? [];
+    if (list.length === 0) return <span className={styles.meetingCellMuted}>—</span>;
+    return (
+      <ul className={styles.meetingCellPeople}>
+        {list.map((person) => {
+          const role = participantRole(person);
+          return (
+            <li key={person.userId}>
+              <strong>{person.name}</strong>
+              {role ? <small>{role}</small> : null}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  };
+  const labelled = (label: string, body: ReactNode) => (
+    <div className={styles.meetingCellBlock}>
+      <span>{label}</span>
+      {body}
+    </div>
+  );
+
+  const name: DataGridColumn<Meeting> = { key: 'title', title: 'Tên phòng họp', sortValue: (meeting) => meeting.title, render: (meeting) => nameCell(meeting) };
+  const time: DataGridColumn<Meeting> = { key: 'time', title: 'Thời gian', width: 150, sortValue: (meeting) => meeting.scheduledAt ?? meeting.createdAt ?? '', render: timeCell };
+  const mine: DataGridColumn<Meeting> = { key: 'url', title: 'Link của tôi', sortValue: (meeting) => meeting.url, render: linkCell };
+  const guest: DataGridColumn<Meeting> = { key: 'guest', title: 'Link khách', sortValue: (meeting) => (own(meeting) ? (meeting.guestUrl ?? '') : ''), render: guestCell };
+  const people: DataGridColumn<Meeting> = {
+    key: 'people',
+    title: 'Người tham gia',
+    sortValue: (meeting) => (meeting.participants ?? []).map((person) => person.name).join(', '),
+    render: peopleCell,
+  };
+  const actions: DataGridColumn<Meeting> = {
+    key: 'actions',
+    title: 'Chi tiết',
+    width: 66,
+    align: 'center',
+    render: (meeting) => (
+      <RowMenu
+        meeting={meeting}
+        own={own(meeting)}
+        canToggleGuests={Boolean(api.setGuests)}
+        toggling={toggling === meeting.id}
+        onEnter={() => onEnter(meeting.code)}
+        onSend={() => setSending(meeting)}
+        onGuests={(value) => void setGuests(meeting, value)}
+        onRevoke={() => revoke(meeting)}
+      />
+    ),
+  };
+  // Rộng: đủ 6 cột. Vừa: thời gian dưới tên, hai link chung một cột. Hẹp (điện thoại): một cột xếp dọc + "…". Mọi link hiện đủ, tự xuống dòng.
+  const columns: DataGridColumn<Meeting>[] =
+    layout === 'wide'
+      ? [name, time, mine, guest, people, actions]
+      : layout === 'medium'
+        ? [
+            { ...name, render: (meeting) => nameCell(meeting, timeCell(meeting)) },
+            {
+              ...mine,
+              title: 'Link',
+              render: (meeting) => (
+                <div className={styles.meetingCellStack}>
+                  {labelled('Của tôi', linkCell(meeting))}
+                  {own(meeting) && meeting.guestUrl ? labelled('Khách', guestCell(meeting)) : null}
+                </div>
+              ),
+            },
+            people,
+            actions,
+          ]
+        : [
+            {
+              ...name,
+              title: 'Phòng họp',
+              render: (meeting) =>
+                nameCell(
+                  meeting,
+                  <div className={styles.meetingCellStack}>
+                    {timeCell(meeting)}
+                    {labelled('Link của tôi', linkCell(meeting))}
+                    {own(meeting) && meeting.guestUrl ? labelled('Link khách', guestCell(meeting)) : null}
+                    {(meeting.participants ?? []).length > 0 ? labelled('Người tham gia', peopleCell(meeting)) : null}
+                  </div>,
+                ),
+            },
+            actions,
+          ];
 
   let content: ReactNode;
   if (error) {
@@ -603,7 +805,7 @@ export function MeetingDialog({ onClose, api = defaultApi }: { readonly onClose:
   return (
     <Shell labelId="chat-meeting" title="Họp trực tuyến" onClose={onClose} className={styles.meetingDialog}>
       <div className={`${styles.dialogBody} ${styles.meetingBody}`}>
-        <OrganizerFields />
+        <OrganizerField />
         <MeetingSetup
           api={api}
           onCreated={(meeting) => {

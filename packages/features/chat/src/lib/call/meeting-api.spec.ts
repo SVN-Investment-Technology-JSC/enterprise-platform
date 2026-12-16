@@ -27,6 +27,33 @@ describe('meetingApi', () => {
     expect(meeting).toMatchObject({ id: 'm1', code: 'k7m2x9qp4t', url: raw.url, title: 'Giao ban' });
   });
 
+  it('tạo có người tham gia và giờ kết thúc: gửi đúng; đọc vai, giờ kết thúc, người tham gia (bỏ mục sai dạng)', async () => {
+    mockAuthFetch.mockResolvedValue(
+      response(201, {
+        ...raw,
+        endAt: '2026-12-07T03:00:00.000Z',
+        isOwner: true,
+        role: 'owner',
+        createdByName: 'An',
+        participants: [{ userId: 'u2', name: 'Bình', positionName: 'Trưởng phòng', unitName: 'Hành chính' }, { name: 'thiếu id' }, null],
+      }),
+    );
+    const meeting = await meetingApi.create({ title: 'Giao ban', scheduledAt: raw.scheduledAt, endAt: '2026-12-07T03:00:00.000Z', participantUserIds: ['u2'] });
+    expect(JSON.parse((mockAuthFetch.mock.calls[0] as [string, RequestInit])[1].body as string)).toEqual({
+      title: 'Giao ban',
+      scheduledAt: raw.scheduledAt,
+      endAt: '2026-12-07T03:00:00.000Z',
+      participantUserIds: ['u2'],
+    });
+    expect(meeting).toMatchObject({
+      endAt: '2026-12-07T03:00:00.000Z',
+      isOwner: true,
+      role: 'owner',
+      createdByName: 'An',
+      participants: [{ userId: 'u2', name: 'Bình', positionName: 'Trưởng phòng', unitName: 'Hành chính' }],
+    });
+  });
+
   it('danh sách của tôi nhận cả mảng lẫn {items}, bỏ mục sai dạng', async () => {
     mockAuthFetch.mockResolvedValue(response(200, { items: [raw, { id: 'x' }, null] }));
     expect(await meetingApi.mine()).toHaveLength(1);

@@ -45,6 +45,15 @@
     'th .sort{border:0;background:none;padding:0;font:inherit;color:inherit;display:inline-flex;gap:3px;align-items:center;text-align:left}th .sort i{font-style:normal;color:#cbd5e1;font-size:9px}th .sort.on i{color:var(--blue)}',
     'th .rz{position:absolute;top:0;right:0;width:6px;height:100%;cursor:col-resize}th .rz:hover{background:#bfdbfe}th{position:sticky}th.c{text-align:center}',
     'td{padding:7px 8px;vertical-align:top;border-bottom:1px solid #f1f5f9;overflow-wrap:anywhere}tr:last-child td{border-bottom:0}td.c{text-align:center;vertical-align:middle}',
+    'td .rl{font-size:11px;font-weight:600;margin-top:1px}td .rl.own{color:var(--go-strong)}td .rl.inv{color:var(--blue)}td .lb{font-size:10.5px;font-weight:700;color:var(--mute);margin-top:2px}',
+    'td .ppl{list-style:none;margin:4px 0 0;padding:0;display:flex;flex-direction:column;gap:2px}td .ppl b{display:block;font-size:11.5px;font-weight:600}td .ppl small{display:block;font-size:10.5px;color:var(--mute)}',
+    '.pbox{display:flex;flex-direction:column;gap:6px;padding:6px;border:1px solid var(--field);border-radius:8px;background:#fff}.pbox .none{color:#94a3b8;font-size:12px;padding:2px 4px}',
+    '.chosen{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}.chosen li{display:flex;align-items:center;gap:6px;padding:3px 3px 3px 8px;border-radius:6px;background:var(--soft)}',
+    '.chosen .tx{flex:1;min-width:0}.chosen b{display:block;font-size:12.5px;font-weight:600;overflow-wrap:anywhere}.chosen small{display:block;font-size:11px;color:var(--mute);overflow-wrap:anywhere}',
+    '.picker{position:fixed;z-index:25;display:flex;flex-direction:column;gap:6px;width:min(360px,calc(100vw - 16px));max-height:min(420px,calc(100vh - 16px));padding:8px;border:1px solid var(--line);border-radius:10px;background:#fff;box-shadow:0 12px 32px rgb(15 23 42/18%)}',
+    '.picker .opts{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}.picker label{display:flex;align-items:flex-start;gap:8px;padding:5px 6px;border-radius:6px;cursor:pointer}.picker label:hover{background:#f1f5f9}',
+    '.picker label input{width:15px;height:15px;margin:2px 0 0;flex:none;accent-color:var(--go)}.picker label b{display:block;font-size:12.5px;font-weight:600}.picker label small{display:block;font-size:11px;color:var(--mute)}.picker .ft{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;color:var(--mute)}',
+    '.two .e{flex:0 0 104px;font-size:12px}',
     'td .nm{font-weight:600}td .mt{color:var(--mute);font-size:11px;margin-top:1px}td .u{color:var(--sub);font-size:11.5px}tr.new td{background:rgb(22 163 74/7%)}tr.live td{background:rgb(22 163 74/12%)}',
     '.menu{position:fixed;z-index:20;min-width:200px;max-width:calc(100vw - 16px);display:flex;flex-direction:column;padding:4px;border:1px solid var(--line);border-radius:10px;background:#fff;box-shadow:0 12px 32px rgb(15 23 42/18%)}',
     '.menu>button,.menu .cf button{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border:0;border-radius:6px;background:transparent;text-align:left;font-size:12.5px}.menu>button:hover,.menu .cf button:hover,.menu label:hover{background:#f1f5f9}',
@@ -124,10 +133,23 @@
     if (!iso || isNaN(Date.parse(iso))) return '';
     return new Date(iso).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' });
   }
+  /** "09:00 20/12/2026 – 10:00" (cùng ngày) hoặc đủ hai đầu; không đặt giờ thì "Tạo <lúc tạo>". */
+  function meetingWhen(m) {
+    var start = fmtTime(m.scheduledAt);
+    if (!start) return m.createdAt ? 'Tạo ' + fmtTime(m.createdAt) : '';
+    var end = fmtTime(m.endAt);
+    if (!end) return start;
+    return start + ' – ' + (start.slice(-10) === end.slice(-10) ? end.slice(0, 5) : end);
+  }
   function asMeeting(v) {
     if (!v || typeof v !== 'object' || !v.id || !v.code || !v.title) return null;
-    return { id: String(v.id), code: String(v.code), title: String(v.title), scheduledAt: v.scheduledAt, createdAt: v.createdAt,
+    var people = Array.isArray(v.participants) ? v.participants.filter(function (p) { return p && typeof p.userId === 'string' && p.userId; }).map(function (p) {
+      return { userId: p.userId, name: typeof p.name === 'string' && p.name ? p.name : 'Người dùng', role: [p.positionName, p.unitName].filter(function (x) { return typeof x === 'string' && x.trim(); }).join(' · ') };
+    }) : [];
+    return { id: String(v.id), code: String(v.code), title: String(v.title), scheduledAt: v.scheduledAt, endAt: v.endAt, createdAt: v.createdAt,
       url: typeof v.url === 'string' && v.url ? v.url : location.origin + '/meet/' + encodeURIComponent(v.code),
+      // Máy chủ cũ không có `isOwner`: coi như của mình (trước đây danh sách chỉ có phòng mình tạo).
+      isOwner: v.isOwner !== false, createdByName: typeof v.createdByName === 'string' ? v.createdByName : '', participants: people,
       allowGuests: v.allowGuests === true, guestUrl: typeof v.guestUrl === 'string' && v.guestUrl ? v.guestUrl : '' };
   }
   function copy(text, what) {
@@ -144,7 +166,7 @@
     return CODE.test(code) ? code : null;
   }
 
-  var S = { mine: [], lastCreated: null, loading: true, error: '', room: null, sort: null, widths: {}, menuFor: null };
+  var S = { mine: [], lastCreated: null, people: [], chosen: [], me: '', loading: true, error: '', room: null, sort: null, widths: {}, menuFor: null };
   var listBox, roomBox, F = {};
   var NARROW = 720;
 
@@ -214,6 +236,15 @@
       el('button', { type: 'button', html: svg('video') + '<span>' + (live ? 'Đang ở phòng này' : 'Vào họp') + '</span>', disabled: !!live, onclick: function () { closeMenu(); enterRoom(meeting.code, meeting.title); } }),
       el('button', { type: 'button', html: svg('copy') + '<span>Sao chép link</span>', onclick: function () { closeMenu(); copy(meeting.url, 'Đã sao chép link nội bộ.'); } })
     ];
+    // Người được mời: chỉ Vào họp + Sao chép link (bật/tắt khách, link khách, thu hồi là của người tạo).
+    if (!meeting.isOwner) {
+      menuNode = el('div', { class: 'menu', role: 'menu', 'aria-label': 'Thao tác: ' + meeting.title }, items);
+      menuNode.style.visibility = 'hidden';
+      document.body.appendChild(menuNode);
+      menuPlace = function () { placeMenu(anchor); };
+      menuPlace();
+      return;
+    }
     var toggle = el('input', { type: 'checkbox' }); toggle.checked = meeting.allowGuests === true;
     toggle.addEventListener('change', function () { toggle.disabled = true; setGuests(meeting, toggle.checked).then(function () { closeMenu(); }); });
     items.push(el('label', { title: GUEST_HINT }, [toggle, document.createTextNode('Cho phép khách tham gia')]));
@@ -232,16 +263,18 @@
     menuNode = el('div', { class: 'menu', role: 'menu', 'aria-label': 'Thao tác: ' + meeting.title }, items);
     menuNode.style.visibility = 'hidden';
     document.body.appendChild(menuNode);
-    function place() {
-      if (!menuNode) return;
-      var r = anchor.getBoundingClientRect(), h = menuNode.offsetHeight, top = r.bottom + 4;
-      if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 4);
-      menuNode.style.top = top + 'px';
-      menuNode.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
-      menuNode.style.visibility = '';
-    }
+    function place() { placeMenu(anchor); }
     menuPlace = place;
     place();
+  }
+  /** Đặt menu ngay dưới nút "…", canh phải; sát đáy cửa sổ thì lật lên trên. */
+  function placeMenu(anchor) {
+    if (!menuNode) return;
+    var r = anchor.getBoundingClientRect(), h = menuNode.offsetHeight, top = r.bottom + 4;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 4);
+    menuNode.style.top = top + 'px';
+    menuNode.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
+    menuNode.style.visibility = '';
   }
   document.addEventListener('mousedown', function (ev) {
     if (menuNode && !menuNode.contains(ev.target) && !(ev.target.closest && ev.target.closest('.more'))) closeMenu();
@@ -250,6 +283,7 @@
   window.addEventListener('scroll', function (ev) { if (menuPlace && !menuNode.contains(ev.target)) menuPlace(); }, true);
 
   // ---- bảng "Danh sách phòng họp" ----
+  // Khung trợ lý hẹp: thời gian, vai và người tham gia nằm dưới tên; link của tôi + link khách chung một cột; hiện đủ link (xuống dòng).
   var COLS = [
     { key: 'title', title: 'Tên phòng họp', value: function (m) { return m.title; } },
     { key: 'url', title: 'Link', value: function (m) { return m.url; } },
@@ -285,16 +319,23 @@
   function row(meeting) {
     var live = S.room && S.room.code === meeting.code;
     var isNew = S.lastCreated === meeting.id;
-    var when = meeting.scheduledAt ? 'Dự kiến ' + fmtTime(meeting.scheduledAt) : meeting.createdAt ? 'Tạo ' + fmtTime(meeting.createdAt) : '';
+    var when = meetingWhen(meeting);
+    var people = meeting.participants.length ? el('ul', { class: 'ppl' }, meeting.participants.map(function (p) {
+      return el('li', {}, [el('b', { text: p.name }), p.role ? el('small', { text: p.role }) : null]);
+    })) : null;
+    var links = [el('div', { class: 'lb', text: 'Của tôi' }), el('span', { class: 'u', text: meeting.url })];
+    if (meeting.isOwner && meeting.guestUrl) links.push(el('div', { class: 'lb', text: 'Khách' }), el('span', { class: 'u', text: meeting.guestUrl }));
     var more = el('button', { type: 'button', class: 'ico more', title: 'Chi tiết', 'aria-label': 'Chi tiết: ' + meeting.title, 'aria-haspopup': 'menu', html: svg('more') });
     more.addEventListener('click', function () { if (S.menuFor === meeting.id) closeMenu(); else openMenu(meeting, more); });
     return el('tr', { class: (isNew ? 'new' : '') + (live ? ' live' : '') }, [
       el('td', {}, [
         el('div', { class: 'nm' }, [live ? el('span', { class: 'live-dot', title: 'Đang ở phòng này' }) : null, document.createTextNode(meeting.title)]),
         when ? el('div', { class: 'mt', text: when }) : null,
-        meeting.allowGuests ? el('span', { class: 'tag', text: 'Có khách' }) : null
+        el('div', { class: meeting.isOwner ? 'rl own' : 'rl inv', text: meeting.isOwner ? 'Chủ phòng' : 'Mời bởi ' + (meeting.createdByName || 'đồng nghiệp') }),
+        meeting.allowGuests ? el('span', { class: 'tag', text: 'Có khách' }) : null,
+        people
       ]),
-      el('td', {}, [el('span', { class: 'u', text: meeting.url })]),
+      el('td', {}, links),
       el('td', { class: 'c' }, [more])
     ]);
   }
@@ -322,28 +363,81 @@
     }).catch(function (e) { S.error = msg(e, 'Không tải được danh sách cuộc họp.'); }).then(function () { S.loading = false; renderList(); });
   }
 
-  // ---- người tổ chức + chức danh/phòng ban (chỉ hiển thị; lỗi thì để trống/ẩn) ----
-  function loadOrganizer() {
+  // ---- người tổ chức (chính mình) + danh bạ để chọn người tham gia (tên + chức danh · phòng ban); lỗi thì để trống ----
+  function loadPeople() {
     request('/api/auth/v1/me').then(function (me) {
       if (!me || typeof me !== 'object') return;
       F.organizer.value = me.displayName || me.email || '';
-      var uid = String(me.userId || '').toLowerCase();
-      if (!uid) return;
-      return request('/api/platform/v1/people/organization').then(function (org) {
-        if (!org || !Array.isArray(org.placements) || !Array.isArray(org.units)) return;
-        var p = org.placements.filter(function (x) { return x && String(x.userId || '').toLowerCase() === uid; })[0];
-        if (!p) return;
-        var unit = p.unitId ? org.units.filter(function (u) { return u && u.id === p.unitId; })[0] : null;
-        var text = [p.positionName, unit && unit.name].filter(function (s) { return s && String(s).trim(); }).join(' · ');
-        if (!text) return;
-        F.role.value = text; F.role.title = text; F.roleBox.hidden = false;
+      S.me = String(me.userId || '').toLowerCase();
+      return Promise.all([request('/api/platform/v1/people'), request('/api/platform/v1/people/organization').catch(function () { return null; })]).then(function (got) {
+        var list = got[0] && Array.isArray(got[0].people) ? got[0].people : Array.isArray(got[0]) ? got[0] : [];
+        var org = got[1] && Array.isArray(got[1].placements) && Array.isArray(got[1].units) ? got[1] : { placements: [], units: [] };
+        var units = {}; org.units.forEach(function (u) { if (u && u.id) units[u.id] = u.name; });
+        var where = {}; org.placements.forEach(function (p) { if (p && p.userId) where[String(p.userId).toLowerCase()] = p; });
+        S.people = list.filter(function (p) { return p && p.id && String(p.id).toLowerCase() !== S.me; }).map(function (p) {
+          var id = String(p.id).toLowerCase(), w = where[id];
+          return { id: id, name: p.fullName || p.email || 'Người dùng', role: w ? [w.positionName, w.unitId ? units[w.unitId] : ''].filter(function (x) { return x && String(x).trim(); }).join(' · ') : '' };
+        }).sort(function (a, b) { return collator.compare(a.name, b.name); });
+        renderChosen();
       });
     }).catch(function () { /* chỉ để hiển thị */ });
   }
+  function personOf(id) { return S.people.filter(function (p) { return p.id === id; })[0] || { id: id, name: 'Người dùng', role: '' }; }
+  /** Người đã chọn: tên + chức danh · phòng ban, bỏ được từng người. */
+  function renderChosen() {
+    F.chosenBox.innerHTML = '';
+    if (!S.chosen.length) { F.chosenBox.appendChild(el('div', { class: 'none', text: 'Chưa chọn ai' })); }
+    else {
+      F.chosenBox.appendChild(el('ul', { class: 'chosen', 'aria-label': 'Người tham gia' }, S.chosen.map(function (id) {
+        var p = personOf(id);
+        return el('li', {}, [
+          el('div', { class: 'tx' }, [el('b', { text: p.name }), p.role ? el('small', { text: p.role }) : null]),
+          el('button', { type: 'button', class: 'ico', title: 'Bỏ ' + p.name, 'aria-label': 'Bỏ ' + p.name, html: svg('x'), onclick: function () { S.chosen = S.chosen.filter(function (x) { return x !== id; }); renderChosen(); } })
+        ]);
+      })));
+    }
+    F.pickBtn.textContent = S.chosen.length ? 'Thêm/bớt (' + S.chosen.length + ')' : 'Chọn người';
+    F.chosenBox.appendChild(F.pickBtn);
+  }
+  // Bảng chọn người: ô tìm (không dấu) + danh sách tích chọn; đóng khi bấm ra ngoài / Esc / "Xong".
+  var pickerNode = null;
+  function closePicker() { if (pickerNode) { pickerNode.remove(); pickerNode = null; } }
+  function fold(text) { return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase(); }
+  function openPicker() {
+    if (pickerNode) { closePicker(); return; }
+    var picked = S.chosen.slice();
+    var search = el('input', { type: 'search', placeholder: 'Tìm người', 'aria-label': 'Tìm người' });
+    var opts = el('div', { class: 'opts' });
+    var count = el('span');
+    function draw() {
+      opts.innerHTML = '';
+      var q = fold(search.value.trim());
+      var shown = S.people.filter(function (p) { return !q || fold(p.name + ' ' + p.role).indexOf(q) >= 0; });
+      if (!shown.length) opts.appendChild(el('div', { class: 'empty', text: S.people.length ? 'Không có ai khớp.' : 'Đang tải danh bạ…' }));
+      shown.forEach(function (p) {
+        var box = el('input', { type: 'checkbox' }); box.checked = picked.indexOf(p.id) >= 0;
+        box.addEventListener('change', function () { picked = box.checked ? picked.concat([p.id]) : picked.filter(function (x) { return x !== p.id; }); count.textContent = 'Đã chọn ' + picked.length; });
+        opts.appendChild(el('label', {}, [box, el('span', {}, [el('b', { text: p.name }), p.role ? el('small', { text: p.role }) : null])]));
+      });
+      count.textContent = 'Đã chọn ' + picked.length;
+    }
+    search.addEventListener('input', draw);
+    pickerNode = el('div', { class: 'picker', role: 'dialog', 'aria-label': 'Chọn người tham gia' }, [search, opts,
+      el('div', { class: 'ft' }, [count, el('button', { type: 'button', class: 'btn pri sm', text: 'Xong', onclick: function () { S.chosen = picked.slice(0, 200); closePicker(); renderChosen(); } })])]);
+    document.body.appendChild(pickerNode);
+    draw();
+    var r = F.pickBtn.getBoundingClientRect(), h = pickerNode.offsetHeight, top = r.bottom + 4;
+    if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 4);
+    pickerNode.style.top = top + 'px';
+    pickerNode.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pickerNode.offsetWidth - 8)) + 'px';
+    search.focus();
+  }
+  document.addEventListener('mousedown', function (ev) { if (pickerNode && !pickerNode.contains(ev.target) && ev.target !== F.pickBtn) closePicker(); });
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') closePicker(); });
 
   // ---- thiết lập phòng SẮP tạo: tên + thời gian, khung đường dẫn (nút Tạo), ô khách. Tạo xong form tự xoá để tạo tiếp ngay. ----
   function clearForm() {
-    F.title.value = ''; F.when.value = ''; F.desc.value = ''; F.desc.hidden = true; F.descBtn.hidden = false; F.guest.checked = false; F.error.textContent = '';
+    F.title.value = ''; F.when.value = ''; F.end.value = ''; F.end.disabled = true; S.chosen = []; renderChosen(); F.desc.value = ''; F.desc.hidden = true; F.descBtn.hidden = false; F.guest.checked = false; F.error.textContent = '';
     F.count.textContent = '0/120';
   }
   /** Sao chép không báo (để gộp vào thông báo "Đã tạo"); trả về có chép được không. */
@@ -358,7 +452,17 @@
     var name = F.title.value.trim(); if (!name) { F.error.textContent = 'Nhập tên cuộc họp.'; F.title.focus(); return; }
     F.error.textContent = ''; F.submit.disabled = true; F.submit.textContent = 'Đang tạo…';
     var body = { title: name };
-    if (F.when.value && !isNaN(Date.parse(F.when.value))) body.scheduledAt = new Date(F.when.value).toISOString();
+    if (F.when.value && !isNaN(Date.parse(F.when.value))) {
+      var start = new Date(F.when.value);
+      body.scheduledAt = start.toISOString();
+      if (F.end.value) {
+        var end = new Date(F.when.value.slice(0, 10) + 'T' + F.end.value);
+        if (isNaN(end.getTime()) || end <= start) { F.error.textContent = 'Giờ kết thúc phải sau giờ bắt đầu.'; F.end.focus(); F.submit.disabled = false; F.submit.textContent = 'Tạo cuộc họp'; return; }
+        body.endAt = end.toISOString();
+      }
+    }
+    if (S.chosen.length) body.participantUserIds = S.chosen.slice();
+    var invited = S.chosen.length;
     if (F.desc.value.trim()) body.description = F.desc.value.trim();
     if (F.guest.checked) body.allowGuests = true;
     api('', { method: 'POST', body: JSON.stringify(body) }).then(function (created) {
@@ -366,7 +470,8 @@
       // Phòng mới lên đầu danh sách (tô sáng), form trống để tạo tiếp; link tự sao chép nếu được.
       S.lastCreated = m.id; S.mine = [m].concat(S.mine.filter(function (x) { return x.id !== m.id; }));
       clearForm(); renderList(); F.title.focus();
-      copyQuiet(m.url).then(function (ok) { toast(ok ? 'Đã tạo cuộc họp và sao chép link.' : 'Đã tạo cuộc họp.'); });
+      var who = invited ? ', đã mời ' + invited + ' người' : '';
+      copyQuiet(m.url).then(function (ok) { toast(ok ? 'Đã tạo cuộc họp' + who + ' và sao chép link.' : 'Đã tạo cuộc họp' + who + '.'); });
     }).catch(function (e) { F.error.textContent = msg(e, 'Không tạo được cuộc họp.'); }).then(function () { F.submit.disabled = false; F.submit.textContent = 'Tạo cuộc họp'; });
   }
 
@@ -376,21 +481,34 @@
     document.documentElement.innerHTML = '<head><meta charset="utf-8"><title>Họp trực tuyến</title><style>' + CSS + '</style></head><body></body>';
     document.documentElement.lang = 'vi';
     F.organizer = el('input', { id: 'organizer', class: 'ro', readonly: true, tabindex: '-1' });
-    F.role = el('input', { id: 'role', class: 'ro', readonly: true, tabindex: '-1' });
-    F.roleBox = el('div', { class: 'f', hidden: true }, [el('label', { for: 'role', text: 'Chức danh/Phòng ban' }), F.role]);
-    var who = el('div', { class: 'grid' }, [el('div', { class: 'f' }, [el('label', { for: 'organizer', text: 'Người tổ chức' }), F.organizer]), F.roleBox]);
+    var who = el('div', { class: 'f' }, [el('label', { for: 'organizer', text: 'Người tổ chức' }), F.organizer]);
+    // Người tham gia: mỗi người hiện tên + chức danh/phòng ban (ô "Chức danh/Phòng ban" của mẫu là của người tham gia).
+    F.pickBtn = el('button', { type: 'button', class: 'btn sm', style: 'align-self:flex-start', text: 'Chọn người', onclick: openPicker });
+    F.chosenBox = el('div', { class: 'pbox' });
+    var people = el('div', { class: 'f' }, [el('span', { class: 'lbl', text: 'Người tham gia' }), F.chosenBox]);
 
     F.title = el('input', { class: 't', maxlength: '120', placeholder: 'Ví dụ: Họp giao ban tuần', 'aria-label': 'Tên cuộc họp' });
     F.title.addEventListener('input', function () { F.count.textContent = F.title.value.length + '/120'; });
     F.title.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); create(); } });
     F.when = el('input', { class: 'w', type: 'datetime-local', 'aria-label': 'Thời gian bắt đầu', title: 'Thời gian bắt đầu (không bắt buộc)' });
+    F.end = el('input', { class: 'e', type: 'time', 'aria-label': 'Giờ kết thúc', title: 'Giờ kết thúc', disabled: true });
+    // Chọn giờ bắt đầu: gợi ý kết thúc sau 60 phút (cùng ngày) nếu chưa đặt hoặc không còn sau giờ bắt đầu.
+    F.when.addEventListener('change', function () {
+      F.end.disabled = !F.when.value;
+      if (!F.when.value) { F.end.value = ''; return; }
+      var startTime = F.when.value.slice(11, 16);
+      if (!F.end.value || F.end.value <= startTime) {
+        var mins = Math.min(Number(startTime.slice(0, 2)) * 60 + Number(startTime.slice(3, 5)) + 60, 23 * 60 + 55);
+        F.end.value = (mins < 600 ? '0' : '') + Math.floor(mins / 60) + ':' + (mins % 60 < 10 ? '0' : '') + (mins % 60);
+      }
+    });
     F.count = el('span', { class: 'cnt', text: '0/120' });
     F.desc = el('textarea', { rows: '2', maxlength: '500', placeholder: 'Nội dung chính của cuộc họp', 'aria-label': 'Mô tả', hidden: true });
     F.descBtn = el('button', { type: 'button', class: 'add', text: '+ Thêm mô tả', onclick: function () { F.desc.hidden = false; F.descBtn.hidden = true; F.desc.focus(); } });
     F.error = el('p', { class: 'err', role: 'alert' });
     var naming = el('div', { class: 'f' }, [
-      el('div', { class: 'lh' }, [el('span', { class: 'lbl', text: 'Tên cuộc họp và thời gian bắt đầu' }), F.count]),
-      el('div', { class: 'two' }, [F.title, F.when]), F.descBtn, F.desc, F.error
+      el('div', { class: 'lh' }, [el('span', { class: 'lbl', text: 'Tên cuộc họp và thời gian' }), F.count]),
+      el('div', { class: 'two' }, [F.title, F.when, F.end]), F.descBtn, F.desc, F.error
     ]);
 
     F.link = el('input', { readonly: true, tabindex: '-1', placeholder: 'Có link sau khi tạo cuộc họp', 'aria-label': 'Link cuộc họp' });
@@ -417,14 +535,14 @@
 
     var side = el('section', { id: 'side' }, [
       el('div', { class: 'head' }, [el('span', { html: svg('video') }), el('h1', { text: 'Họp trực tuyến' })]),
-      el('div', { class: 'scroll' }, [who, naming, linkBox, guestRow, listSection])
+      el('div', { class: 'scroll' }, [who, people, naming, linkBox, guestRow, listSection])
     ]);
     roomBox = el('section', { id: 'room' });
     document.body.appendChild(side);
     document.body.appendChild(roomBox);
     window.addEventListener('resize', function () { applyWidth(); closeMenu(); });
-    applyWidth(); renderRoom();
+    applyWidth(); renderChosen(); renderRoom();
   }
-  function start() { build(); post({ type: 'ready' }); load(); loadOrganizer(); }
+  function start() { build(); post({ type: 'ready' }); load(); loadPeople(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

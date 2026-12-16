@@ -130,3 +130,22 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Ô đường dẫn họp trực tuyến + nút "Tạo phòng họp"; hẹp thì nút xuống dòng. */
+.onlineRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.onlineRow > input {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.onlineRow > button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+

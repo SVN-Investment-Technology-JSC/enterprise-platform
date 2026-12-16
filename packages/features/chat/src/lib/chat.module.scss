@@ -4270,27 +4270,12 @@ $meeting-green-strong: var(--ept-success-700, #15803d);
 $meeting-line: var(--ept-neutral-300, #cbd5e1);
 
 .meetingDialog {
-  width: min(600px, calc(100% - 24px));
+  width: min(1040px, calc(100% - 24px));
 }
 
 .meetingBody {
   gap: 12px;
   padding: 14px 18px 18px;
-}
-
-/* Người tổ chức (tên ngắn) hẹp hơn Chức danh/Phòng ban (dài); thiếu chỗ thì xếp dọc như mẫu. */
-.meetingGrid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 12px;
-
-  > :first-child {
-    flex: 1 1 170px;
-  }
-
-  > :nth-child(2) {
-    flex: 2 1 260px;
-  }
 }
 
 .meetingField {
@@ -4337,8 +4322,8 @@ $meeting-line: var(--ept-neutral-300, #cbd5e1);
   }
 }
 
-/* Ô chỉ đọc của người tổ chức/chức danh: chữ giữa như mẫu, không viền xanh khi bấm. */
-.meetingGrid .meetingInput {
+/* Ô chỉ đọc của người tổ chức: chữ giữa như mẫu, không viền xanh khi bấm. */
+.meetingOrganizer {
   color: var(--ept-neutral-600, #475569);
   text-align: center;
   text-overflow: ellipsis;
@@ -4381,22 +4366,111 @@ $meeting-line: var(--ept-neutral-300, #cbd5e1);
   }
 }
 
+/* Ngày + giờ bắt đầu – giờ kết thúc: một cụm, xuống hàng dưới tên khi hẹp. */
+.meetingWhen {
+  display: flex;
+  min-width: 0;
+  flex: 0 1 380px;
+  align-items: center;
+  gap: 6px;
+}
+
 .meetingDate {
-  flex: 0 1 158px;
+  flex: 1 1 140px;
 }
 
 .meetingClock {
-  flex: 0 0 104px;
+  flex: 0 0 96px;
+}
+
+.meetingDash {
+  flex-shrink: 0;
+  color: $muted;
 }
 
 /* Màn hẹp: tên chiếm cả hàng, ngày + giờ xuống hàng dưới. */
-@media (max-width: 520px) {
+@media (max-width: 640px) {
   .meetingTitleRow .meetingTitleInput {
     flex-basis: 100%;
   }
 
+  .meetingWhen {
+    flex: 1 1 100%;
+  }
+}
+
+/* Điện thoại: ngày một hàng, giờ bắt đầu – kết thúc hàng dưới (ô ngày không bị cắt chữ). */
+@media (max-width: 440px) {
+  .meetingWhen {
+    flex-wrap: wrap;
+  }
+
   .meetingDate {
+    flex: 1 1 100%;
+  }
+
+  .meetingClock {
     flex: 1 1 0;
+  }
+}
+
+/* Ô "Người tham gia": danh sách đã chọn (tên + chức danh/phòng ban) và nút chọn. */
+.meetingPeopleBox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid $meeting-line;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.meetingPeopleEmpty {
+  flex: 1 1 auto;
+  align-self: center;
+  padding-left: 4px;
+  color: var(--ept-neutral-400, #94a3b8);
+  font-size: var(--fs-small, 13px);
+}
+
+.meetingPeople {
+  display: grid;
+  flex: 1 1 100%;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 4px 4px 10px;
+    border-radius: 8px;
+    background: var(--ept-neutral-50, #f8fafc);
+  }
+}
+
+.meetingPersonText {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+
+  strong {
+    color: $text;
+    font-size: var(--fs-small, 13px);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  small {
+    color: $muted;
+    font-size: 11.5px;
+    overflow-wrap: anywhere;
   }
 }
 
@@ -4625,6 +4699,74 @@ $meeting-line: var(--ept-neutral-300, #cbd5e1);
 .meetingCellLink {
   color: var(--ept-neutral-600, #475569);
   font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.meetingCellTime {
+  color: var(--ept-neutral-600, #475569);
+  font-size: 12px;
+}
+
+.meetingCellMuted {
+  color: var(--ept-neutral-400, #94a3b8);
+}
+
+.meetingRoleOwner,
+.meetingRoleInvited {
+  align-self: flex-start;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.meetingRoleOwner {
+  color: $meeting-green-strong;
+}
+
+.meetingRoleInvited {
+  color: var(--ept-info-600, #2563eb);
+}
+
+.meetingCellPeople {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    flex-direction: column;
+  }
+
+  strong {
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  small {
+    color: $muted;
+    font-size: 11px;
+  }
+}
+
+.meetingCellStack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.meetingCellBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+
+  > span:first-child {
+    color: $muted;
+    font-size: 11px;
+    font-weight: 600;
+  }
 }
 
 .meetingRowNew {
