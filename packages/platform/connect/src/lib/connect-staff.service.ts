@@ -219,7 +219,7 @@ export class ConnectStaffService {
       const customer = conversation.customer_id ? await db.query<{ display_name: string }>(`SELECT display_name FROM connect_schema.customer_accounts WHERE id = $1`, [conversation.customer_id]) : null;
       await writeAssigned(db, p.tenantId, {
         conversationId: conversation.id, customerName: customer?.rows[0]?.display_name ?? 'Khách', assigneeUserId: target, previousUserId: previous, actorUserId: p.userId, actorName: p.displayName,
-        deepLink: `/dashboard#connect/${conversation.id}`,
+        deepLink: `/connect/${conversation.id}`,
       });
       await writeChanged(db, p.tenantId, { conversationId: conversation.id, change: 'assignment', actorType: 'staff', actorId: p.userId, customerRecipientIds: [] });
     });

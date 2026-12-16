@@ -112,7 +112,8 @@ export interface ConnectPortalInfo {
   readonly logoUrl: string | null;
   /** Kênh nhận mã đang bật; giao diện chỉ hiện ô email khi `email` bật và Zalo chưa bật. */
   readonly channels: { readonly zalo: boolean };
-  readonly invitation: { readonly kind: 'tenant' | 'group'; readonly label: string } | null;
+  /** `inviteeName`: tên điền sẵn của lời mời cá nhân. */
+  readonly invitation: { readonly kind: 'tenant' | 'group'; readonly label: string; readonly inviteeName?: string | null } | null;
 }
 
 /** Xin mã OTP đăng nhập. `tenantCode` (và `invitationCode`) chỉ cần khi đăng ký lần đầu qua lời mời hoặc khi muốn tính mã vào hạn mức của một doanh nghiệp. */

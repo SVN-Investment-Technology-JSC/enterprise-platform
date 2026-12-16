@@ -1411,6 +1411,9 @@ importers:
       '@enterprise-platform/feature-chat':
         specifier: workspace:*
         version: link:../../packages/features/chat
+      '@enterprise-platform/feature-connect':
+        specifier: workspace:*
+        version: link:../../packages/features/connect
       '@enterprise-platform/feature-hrm':
         specifier: workspace:*
         version: link:../../packages/features/hrm
@@ -1973,6 +1976,34 @@ importers:
       react:
         specifier: ^19.2.8
         version: 19.2.8
+
+  packages/features/connect:
+    dependencies:
+      '@enterprise-platform/contracts-chat':
+        specifier: workspace:*
+        version: link:../../contracts/chat
+      '@enterprise-platform/contracts-connect':
+        specifier: workspace:*
+        version: link:../../contracts/connect
+      '@enterprise-platform/shared-ui':
+        specifier: workspace:*
+        version: link:../../shared/ui
+      lucide-react:
+        specifier: ^1.31.0
+        version: 1.31.0(react@19.2.8)
+      qrcode:
+        specifier: 1.5.4
+        version: 1.5.4
+      react:
+        specifier: ^19.2.8
+        version: 19.2.8
+      socket.io-client:
+        specifier: ^4.8.4
+        version: 4.8.4
+    devDependencies:
+      '@types/qrcode':
+        specifier: ^1.5.6
+        version: 1.5.6
 
   packages/features/correspondence:
     dependencies:

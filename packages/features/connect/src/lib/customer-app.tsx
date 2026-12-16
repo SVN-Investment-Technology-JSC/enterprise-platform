@@ -1,0 +1,287 @@
+'use client';
+
+import type { ConnectConversationView, CustomerSessionResponse } from '@enterprise-platform/contracts-connect';
+import { LogOut, MonitorSmartphone, ShieldCheck } from 'lucide-react';
+import QRCode from 'qrcode';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ConnectApiError, createBackend, customerApi } from './connect-api';
+import { ConnectThread } from './connect-thread';
+import styles from './connect.module.css';
+import { useConnectRealtime } from './connect-realtime';
+
+export type PortalView = 'home' | 'invite' | 'chat' | 'pair' | 'approve';
+
+interface Props {
+  readonly view: PortalView;
+  readonly tenantCode?: string;
+  readonly invitationCode?: string;
+  /** Mã ghép thiết bị (từ QR trên máy mới) cho màn duyệt. */
+  readonly pairingCode?: string;
+  /** Điều hướng của app chứa (Next router): giữ gói tính năng không phụ thuộc Next. */
+  readonly navigate: (path: string) => void;
+}
+
+const WALLET_KEY = 'connect.tenants';
+
+/** "Ví" cục bộ chỉ nhớ TÊN doanh nghiệp đã vào trên máy này để gợi ý (không chứa thẻ/bí mật). */
+function remember(code: string, name: string): void {
+  try {
+    const list = JSON.parse(localStorage.getItem(WALLET_KEY) ?? '[]') as Array<{ code: string; name: string }>;
+    localStorage.setItem(WALLET_KEY, JSON.stringify([{ code, name }, ...list.filter((x) => x.code !== code)].slice(0, 12)));
+  } catch {
+    /* trình duyệt chặn lưu trữ: bỏ qua */
+  }
+}
+
+function recalled(): Array<{ code: string; name: string }> {
+  try {
+    return JSON.parse(localStorage.getItem(WALLET_KEY) ?? '[]') as Array<{ code: string; name: string }>;
+  } catch {
+    return [];
+  }
+}
+
+const deviceName = () => (typeof navigator === 'undefined' ? 'Thiết bị mới' : `${navigator.platform || 'Thiết bị'} · ${navigator.userAgent.includes('Mobile') ? 'điện thoại' : 'máy tính'}`);
+
+export function CustomerPortalApp({ view, tenantCode, invitationCode, pairingCode, navigate }: Props) {
+  if (view === 'approve') return <main className={`${styles.root} ${styles.page}`}><ApproveBox initialCode={pairingCode ?? ''} /></main>;
+  if (view === 'home') return <Home navigate={navigate} />;
+  if (view === 'invite' && tenantCode && invitationCode) return <Invite tenantCode={tenantCode} invitationCode={invitationCode} navigate={navigate} />;
+  if (view === 'pair') return <Pair navigate={navigate} />;
+  if (tenantCode) return <Chat tenantCode={tenantCode} navigate={navigate} />;
+  return <Home navigate={navigate} />;
+}
+
+function Home({ navigate }: { navigate: (path: string) => void }) {
+  const [code, setCode] = useState('');
+  const known = useMemo(() => (typeof window === 'undefined' ? [] : recalled()), []);
+  return (
+    <main className={`${styles.root} ${styles.page}`}>
+      <h1 className={styles.title}>SVN Connect</h1>
+      <p className={styles.muted}>Trao đổi trực tiếp với doanh nghiệp bạn làm việc cùng. Mở đường link hoặc quét mã QR mà doanh nghiệp gửi để bắt đầu.</p>
+      {known.length > 0 ? (
+        <div className={styles.card}>
+          <strong>Doanh nghiệp trên máy này</strong>
+          {known.map((item) => (
+            <button key={item.code} type="button" className={styles.btn} onClick={() => navigate(`/${item.code}`)}>{item.name}</button>
+          ))}
+        </div>
+      ) : null}
+      <form className={styles.card} onSubmit={(e) => { e.preventDefault(); if (code.trim()) navigate(`/${code.trim().toLowerCase()}`); }}>
+        <label className={styles.field}>
+          <span>Mã doanh nghiệp</span>
+          <input value={code} onChange={(e) => setCode(e.target.value)} placeholder="ví dụ: cong-ty-a" autoCapitalize="none" autoCorrect="off" />
+        </label>
+        <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!code.trim()}>Vào</button>
+      </form>
+      <button type="button" className={styles.btn} onClick={() => navigate('/ghep')}><MonitorSmartphone size={16} /> Đăng nhập trên thiết bị này bằng mã từ thiết bị khác</button>
+    </main>
+  );
+}
+
+function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; invitationCode: string; navigate: (path: string) => void }) {
+  const [info, setInfo] = useState<Awaited<ReturnType<typeof customerApi.portal>>>();
+  const [name, setName] = useState('');
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    customerApi
+      .portal(tenantCode, invitationCode)
+      .then((value) => {
+        setInfo(value);
+        setName(value.invitation?.inviteeName ?? '');
+      })
+      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được lời mời.'));
+  }, [tenantCode, invitationCode]);
+  if (error) return <main className={`${styles.root} ${styles.page}`}><p className={styles.err} role="alert">{error}</p></main>;
+  if (!info) return <main className={`${styles.root} ${styles.page}`}><p className={styles.muted}>Đang mở lời mời…</p></main>;
+  if (!info.invitation) return <main className={`${styles.root} ${styles.page}`}><h1 className={styles.title}>{info.tenantName}</h1><p className={styles.err} role="alert">Lời mời đã hết hạn hoặc đã được dùng. Hãy nhờ doanh nghiệp gửi lại đường link mới.</p></main>;
+  return (
+    <main className={`${styles.root} ${styles.page}`}>
+      <div className={styles.card}>
+        <h1 className={styles.title}>{info.tenantName}</h1>
+        <p className={styles.muted}>{info.invitation.kind === 'group' ? 'Bạn được mời vào nhóm trao đổi.' : 'Bạn được mời trao đổi trực tiếp với doanh nghiệp.'}</p>
+        <label className={styles.field}>
+          <span>Tên của bạn</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="name" />
+        </label>
+        <button
+          type="button"
+          className={`${styles.btn} ${styles.btnPrimary}`}
+          disabled={busy || !name.trim()}
+          onClick={() => {
+            setBusy(true);
+            customerApi
+              .startGuest({ tenantCode, invitationCode, displayName: name.trim() })
+              .then(() => {
+                remember(tenantCode, info.tenantName);
+                navigate(`/${tenantCode}`);
+              })
+              .catch((cause: unknown) => {
+                setError(cause instanceof Error ? cause.message : 'Không bắt đầu được.');
+                setBusy(false);
+              });
+          }}
+        >
+          Bắt đầu
+        </button>
+        <p className={styles.muted} style={{ fontSize: 12 }}>Không cần tạo tài khoản. Máy này sẽ nhớ bạn; bạn có thể xác minh số điện thoại sau nếu muốn dùng trên nhiều máy.</p>
+      </div>
+    </main>
+  );
+}
+
+function Chat({ tenantCode, navigate }: { tenantCode: string; navigate: (path: string) => void }) {
+  const backend = useMemo(() => createBackend('customer'), []);
+  const [session, setSession] = useState<'loading' | 'out' | 'in'>('loading');
+  const [me, setMe] = useState<{ id: string; displayName: string }>();
+  const [name, setName] = useState('');
+  const [list, setList] = useState<readonly ConnectConversationView[]>([]);
+  const [active, setActive] = useState<string>();
+  const [panel, setPanel] = useState<'chat' | 'devices'>('chat');
+  const [devices, setDevices] = useState<Awaited<ReturnType<typeof customerApi.sessions>>>([]);
+
+  const loadList = useCallback(async () => {
+    const result = await backend.conversations();
+    setList(result.items);
+    setActive((current) => current ?? result.items[0]?.id);
+  }, [backend]);
+
+  useEffect(() => {
+    customerApi
+      .me()
+      .catch(async (cause: unknown) => {
+        // Thẻ ngắn hạn hết hạn: thử làm mới bằng refresh token (cookie) trước khi coi là chưa đăng nhập.
+        if (cause instanceof ConnectApiError && cause.status === 401) {
+          await customerApi.refresh();
+          return customerApi.me();
+        }
+        throw cause;
+      })
+      .then(async (value) => {
+        setMe(value);
+        setSession('in');
+        await loadList();
+        customerApi.portal(tenantCode).then((p) => remember(p.tenantCode, p.tenantName)).catch(() => undefined);
+        setName((await customerApi.portal(tenantCode)).tenantName);
+      })
+      .catch(() => setSession('out'));
+  }, [tenantCode, loadList]);
+  useConnectRealtime('customer', () => void loadList().catch(() => undefined), 30_000);
+
+  if (session === 'loading') return <main className={`${styles.root} ${styles.page}`}><p className={styles.muted}>Đang tải…</p></main>;
+  if (session === 'out' || !me) {
+    return (
+      <main className={`${styles.root} ${styles.page}`}>
+        <div className={styles.card}>
+          <h1 className={styles.title}>Bạn chưa vào doanh nghiệp này</h1>
+          <p className={styles.muted}>Mở lại đường link hoặc mã QR mà doanh nghiệp đã gửi. Nếu đã dùng trên thiết bị khác, bạn có thể ghép thiết bị bằng mã.</p>
+          <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => navigate('/ghep')}>Ghép thiết bị bằng mã</button>
+        </div>
+      </main>
+    );
+  }
+  const current = list.find((c) => c.id === active);
+  return (
+    <main className={styles.root} style={{ height: '100dvh', display: 'grid', gridTemplateRows: 'auto minmax(0, 1fr)' }}>
+      <header className={styles.head}>
+        <div className={styles.headTitle}>{name || tenantCode} · {me.displayName}</div>
+        <button type="button" className={styles.iconBtn} onClick={() => { setPanel(panel === 'chat' ? 'devices' : 'chat'); void customerApi.sessions().then(setDevices); }} aria-label="Thiết bị đăng nhập"><MonitorSmartphone size={18} /></button>
+        <button type="button" className={styles.iconBtn} aria-label="Đăng xuất" onClick={() => void customerApi.logout().then(() => navigate('/'))}><LogOut size={18} /></button>
+      </header>
+      {panel === 'devices' ? (
+        <div className={styles.page}>
+          <h2 className={styles.title}>Thiết bị đăng nhập</h2>
+          <ApproveBox />
+          {devices.map((d) => (
+            <div key={d.id} className={styles.card}>
+              <strong>{d.platform}{d.current ? ' (máy này)' : ''}</strong>
+              <span className={styles.muted}>{d.userAgent.slice(0, 80)}</span>
+              {!d.current ? <button type="button" className={styles.btn} onClick={() => void customerApi.revokeSession(d.id).then(() => customerApi.sessions().then(setDevices))}>Đăng xuất thiết bị này</button> : null}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className={`${styles.shell} ${active ? styles.shellThread : ''}`}>
+          {list.length > 1 || !active ? (
+            <nav className={styles.list} aria-label="Hội thoại">
+              {list.map((c) => (
+                <button key={c.id} type="button" className={`${styles.row} ${c.id === active ? styles.rowActive : ''}`} onClick={() => setActive(c.id)}>
+                  <span className={styles.rowTop}><span className={styles.rowTitle}>{c.title}</span>{c.unreadCount > 0 ? <span className={styles.badge}>{c.unreadCount}</span> : null}</span>
+                  <span className={styles.rowPreview}>{c.lastMessage?.excerpt || (c.lastMessage?.attachmentCount ? 'Tệp đính kèm' : '')}</span>
+                </button>
+              ))}
+            </nav>
+          ) : null}
+          {current ? <ConnectThread key={current.id} backend={backend} conversationId={current.id} meId={me.id} title={current.title ?? 'Hội thoại'} onBack={list.length > 1 ? () => setActive(undefined) : undefined} onChanged={() => void loadList()} /> : <div className={styles.empty}>Chưa có hội thoại.</div>}
+        </div>
+      )}
+    </main>
+  );
+}
+
+/** Máy đang đăng nhập duyệt máy mới: nhập mã hiện trên máy mới, xem tên máy rồi mới đồng ý. */
+function ApproveBox({ initialCode = '' }: { initialCode?: string }) {
+  const [code, setCode] = useState(initialCode);
+  const [info, setInfo] = useState<{ deviceName: string }>();
+  const [message, setMessage] = useState<string>();
+  return (
+    <div className={styles.card}>
+      <strong><ShieldCheck size={16} /> Đăng nhập máy khác</strong>
+      <label className={styles.field}><span>Mã hiện trên máy mới</span><input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={9} autoCapitalize="characters" /></label>
+      {!info ? <button type="button" className={styles.btn} disabled={code.replace(/[^A-Z0-9]/g, '').length !== 8} onClick={() => void customerApi.pairingInfo(code).then(setInfo).catch((e: unknown) => setMessage(e instanceof Error ? e.message : 'Mã không đúng.'))}>Kiểm tra mã</button> : (
+        <>
+          <p>Cho phép “{info.deviceName}” vào tài khoản này?</p>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => void customerApi.pairingDecide(code, true).then(() => { setMessage('Đã cho phép. Máy mới sẽ tự vào.'); setInfo(undefined); setCode(''); })}>Cho phép</button>
+            <button type="button" className={styles.btn} onClick={() => void customerApi.pairingDecide(code, false).then(() => { setMessage('Đã từ chối.'); setInfo(undefined); setCode(''); })}>Từ chối</button>
+          </div>
+        </>
+      )}
+      {message ? <p role="status">{message}</p> : null}
+    </div>
+  );
+}
+
+/** Máy MỚI: hiện QR và mã ngắn, chờ máy cũ duyệt (hạn ~2 phút), rồi vào đúng tài khoản. */
+function Pair({ navigate }: { navigate: (path: string) => void }) {
+  const [state, setState] = useState<{ code: string; pairingId: string; pollSecret: string; qr: string; expiresAt: number }>();
+  const [status, setStatus] = useState<string>('Đang tạo mã…');
+  const start = useCallback(async () => {
+    const started = await customerApi.pairingStart(deviceName());
+    const qr = await QRCode.toDataURL(`${location.origin}/ghep/${started.code}`, { margin: 1, width: 220 });
+    setState({ code: started.code, pairingId: started.pairingId, pollSecret: started.pollSecret, qr, expiresAt: Date.now() + started.expiresInSeconds * 1000 });
+    setStatus('Mở SVN Connect trên máy đang đăng nhập, vào Thiết bị đăng nhập, rồi quét mã hoặc nhập mã bên dưới.');
+  }, []);
+  useEffect(() => {
+    void start().catch((cause: unknown) => setStatus(cause instanceof Error ? cause.message : 'Không tạo được mã.'));
+  }, [start]);
+  useEffect(() => {
+    if (!state) return;
+    const timer = setInterval(() => {
+      void customerApi.pairingClaim(state.pairingId, state.pollSecret).then((result) => {
+        if (result.status === 'approved' && result.session) {
+          clearInterval(timer);
+          navigate(`/${(result.session as CustomerSessionResponse).profile.tenantCode}`);
+        } else if (result.status === 'denied') {
+          clearInterval(timer);
+          setStatus('Máy kia đã từ chối.');
+        } else if (result.status === 'expired') {
+          clearInterval(timer);
+          setStatus('Mã đã hết hạn.');
+        }
+      }).catch(() => undefined);
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [state, navigate]);
+  return (
+    <main className={`${styles.root} ${styles.page}`}>
+      <div className={styles.card}>
+        <h1 className={styles.title}>Ghép thiết bị</h1>
+        {state ? <><img src={state.qr} alt="Mã QR ghép thiết bị" width={220} height={220} style={{ justifySelf: 'center' }} /><p style={{ textAlign: 'center', fontSize: 24, letterSpacing: 4, fontWeight: 700 }}>{state.code.slice(0, 4)} {state.code.slice(4)}</p></> : null}
+        <p className={styles.muted}>{status}</p>
+        <button type="button" className={styles.btn} onClick={() => void start()}>Tạo mã mới</button>
+      </div>
+    </main>
+  );
+}

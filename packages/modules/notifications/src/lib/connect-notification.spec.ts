@@ -33,7 +33,7 @@ describe('thông báo SVN Connect (kênh khách hàng)', () => {
     registry.resolve(
       event('connect.message.sent', {
         conversationId: 'conv-1', conversationKind: 'direct', conversationTitle: null, senderType: 'customer', senderId: 'cus-1', senderName: 'Anh Nam',
-        excerpt: 'Báo giá giúp em', hasAttachments: false, staffRecipientIds: [], recipientPermissions: [], customerRecipientIds: [], deepLink: '/dashboard#connect/conv-1', ...payload,
+        excerpt: 'Báo giá giúp em', hasAttachments: false, staffRecipientIds: [], recipientPermissions: [], customerRecipientIds: [], deepLink: '/connect/conv-1', ...payload,
       }),
       holders,
     );
@@ -53,10 +53,10 @@ describe('thông báo SVN Connect (kênh khách hàng)', () => {
   });
 
   it('phân công báo đúng người được giao; khách mới vào báo người phụ trách hoặc người giữ quyền xem', async () => {
-    const assigned = await registry.resolve(event('connect.conversation.assigned', { conversationId: 'conv-1', customerName: 'Anh Nam', assigneeUserId: 'agent-2', actorUserId: 'mgr', actorName: 'Quản lý', deepLink: '/dashboard#connect/c' }), holders);
+    const assigned = await registry.resolve(event('connect.conversation.assigned', { conversationId: 'conv-1', customerName: 'Anh Nam', assigneeUserId: 'agent-2', actorUserId: 'mgr', actorName: 'Quản lý', deepLink: '/connect/c' }), holders);
     expect([...(assigned?.recipients ?? [])]).toEqual(['agent-2']);
     expect(assigned?.template.title).toBe('Bạn được phân công một khách hàng');
-    const fresh = await registry.resolve(event('connect.customer.registered', { customerId: 'cus-9', displayName: 'Chị Lan', conversationId: 'conv-9', assigneeUserId: null, recipientPermissions: ['connect.inbox.view'], deepLink: '/dashboard#connect/c' }), holders);
+    const fresh = await registry.resolve(event('connect.customer.registered', { customerId: 'cus-9', displayName: 'Chị Lan', conversationId: 'conv-9', assigneeUserId: null, recipientPermissions: ['connect.inbox.view'], deepLink: '/connect/c' }), holders);
     expect([...(fresh?.recipients ?? [])].sort()).toEqual(['agent-1', 'agent-2']);
   });
 });

@@ -103,7 +103,7 @@ const postJson = <T,>(path: string, body?: unknown) => customerFetch(`${CUSTOMER
 export const customerApi = {
   portal: (tenantCode: string, invitation?: string) =>
     customerFetch(`${CUSTOMER_API_ROOT}/portal/${encodeURIComponent(tenantCode)}${invitation ? `?invitation=${encodeURIComponent(invitation)}` : ''}`, { method: 'GET' }).then((r) =>
-      read<{ tenantCode: string; tenantName: string; logoUrl: string | null; channels: { zalo: boolean }; invitation: { kind: 'tenant' | 'group'; label: string } | null; captchaSiteKey: string | null }>(r),
+      read<{ tenantCode: string; tenantName: string; logoUrl: string | null; channels: { zalo: boolean }; invitation: { kind: 'tenant' | 'group'; label: string; inviteeName?: string | null } | null; captchaSiteKey: string | null }>(r),
     ),
   startGuest: (body: { tenantCode: string; invitationCode: string; displayName?: string; captchaToken?: string }) => postJson<CustomerSessionResponse>('/guest/start', body),
   me: () => customerFetch(`${CUSTOMER_API_ROOT}/me`, { method: 'GET' }).then((r) => read<{ id: string; displayName: string }>(r)),

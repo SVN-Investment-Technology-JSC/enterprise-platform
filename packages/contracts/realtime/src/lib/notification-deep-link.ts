@@ -19,6 +19,8 @@ export function notificationDeepLink(value: string | undefined): string | undefi
     [/^\/inventory\/materials\/([^/]+)$/, (id) => `/modules/inventory#stock/${id}`],
     // Chat nội bộ của core: mở bảng điều khiển (luôn có, không phụ thuộc phân hệ) kèm khung chat đúng cuộc trò chuyện.
     [/^\/chat\/([^/]+)$/, (id) => `/dashboard#chat/${id}`],
+    // SVN Connect (hộp thư khách của core): mở đúng hội thoại trong trang Khách hàng.
+    [/^\/connect\/([^/]+)$/, (id) => `/customers?conversation=${id}`],
   ];
   for (const [pattern, route] of routes) {
     const match = path.match(pattern);
@@ -35,6 +37,8 @@ export function notificationDeepLink(value: string | undefined): string | undefi
   if (path === '/calendar') return `${path}${url.search}${url.hash}`;
   // Mail của core: `?account=<hộp thư>&uid=<thư>` mở đúng thư trong hộp thư đó.
   if (path === '/mail') return `${path}${url.search}${url.hash}`;
+  // Khách hàng (SVN Connect) của core: `?conversation=<hội thoại>` mở đúng hội thoại.
+  if (path === '/customers') return `${path}${url.search}${url.hash}`;
   if (['/workspace', '/inventory', '/maintenance'].includes(path)) return `/modules${path}${url.search}${url.hash}`;
   if (/^\/modules\/(procedure|workspace|hrm|finance|inventory|maintenance|social|crm|correspondence|shared)(\/|$)/.test(path) ||
       ['/applications', '/reports', '/login'].includes(path)) return `${path}${url.search}${url.hash}`;

@@ -116,7 +116,7 @@ describe('SVN Connect: giao sự kiện outbox', () => {
 
   it('tin mới: khách nhận tín hiệu CHỈ mang id vào phòng riêng, nhân viên qua phòng tenant; không lộ nội dung, tên hay mã nhân viên', () => {
     const delivery = connectDeliveries(event('connect.message.sent', {
-      conversationId: 'conv-1', messageId: 'm-1', senderType: 'staff', senderId: STAFF, senderName: 'Nhân viên An', excerpt: 'NỘI DUNG BÍ MẬT', customerRecipientIds: [ACCOUNT, BYSTANDER], staffRecipientIds: [STAFF], recipientPermissions: [], deepLink: '/dashboard#connect/conv-1',
+      conversationId: 'conv-1', messageId: 'm-1', senderType: 'staff', senderId: STAFF, senderName: 'Nhân viên An', excerpt: 'NỘI DUNG BÍ MẬT', customerRecipientIds: [ACCOUNT, BYSTANDER], staffRecipientIds: [STAFF], recipientPermissions: [], deepLink: '/connect/conv-1',
     }));
     expect(delivery.customers.map((c) => c.room)).toEqual([connectCustomerRoom(TENANT, ACCOUNT), connectCustomerRoom(TENANT, BYSTANDER)]);
     const json = JSON.stringify(delivery.customers);

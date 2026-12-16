@@ -10,7 +10,55 @@ export function isGuestMeetingLink(pathname: string, search: URLSearchParams): b
   return MEETING_GUEST_PATH.test(pathname) && UUID.test(search.get('org') ?? '');
 }
 
+/** Host cổng khách (SVN Connect), cấu hình bằng CONNECT_PORTAL_HOST (vd. connect.svndts.com); không đặt thì cổng khách tắt hoàn toàn. */
+function portalHost(): string | undefined {
+  const value = process.env.CONNECT_PORTAL_HOST?.trim().toLowerCase();
+  return value || undefined;
+}
+
+export function requestHost(request: NextRequest): string {
+  return (request.headers.get('x-forwarded-host') ?? request.headers.get('host') ?? '').split(',')[0].trim().toLowerCase().replace(/:\d+$/, '');
+}
+
+/** Đường dẫn tĩnh/API mà host cổng khách được phép phục vụ nguyên trạng (còn lại đều viết lại vào `/connect-portal`). */
+const PORTAL_PASSTHROUGH = /^\/(_next\/|api\/connect\/|realtime\/|favicon\.ico$|apple-touch-icon\.png$|brand-icon-(192|512)\.png$|brand-logo\.(svg|jpg)$|fonts\/)/;
+
+/** Tiêu đề bảo mật của cổng khách: CSP chặt (nội dung khách gửi là chữ thuần), không cho nhúng khung, không lộ Referer. */
+export function portalSecurityHeaders(production = process.env.NODE_ENV === 'production'): Record<string, string> {
+  const script = production ? "script-src 'self' 'unsafe-inline'" : "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
+  return {
+    'Content-Security-Policy': `default-src 'self'; ${script}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' ws: wss: https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'`,
+    'X-Frame-Options': 'DENY',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Cache-Control': 'no-store',
+  };
+}
+
+/**
+ * Tách host: trên host khách CHỈ phục vụ giao diện khách (`/connect-portal/*`) và `/api/connect/*`, `/realtime/*`; mọi đường dẫn ERP (`/dashboard`, `/platform`, `/api/platform`...)
+ * trả 404 và không bao giờ tới giao diện ERP. Trên host ERP, `/connect-portal/*` trả 404. Cookie phiên khách không đặt `Domain` nên chỉ thuộc host khách.
+ */
+function hostIsolation(request: NextRequest): NextResponse | undefined {
+  const pathname = request.nextUrl.pathname;
+  const portal = portalHost();
+  const onPortal = portal !== undefined && requestHost(request) === portal;
+  if (!onPortal) {
+    return pathname === '/connect-portal' || pathname.startsWith('/connect-portal/') ? new NextResponse('Not Found', { status: 404 }) : undefined;
+  }
+  if (pathname === '/connect-portal' || pathname.startsWith('/connect-portal/')) return new NextResponse('Not Found', { status: 404, headers: portalSecurityHeaders() });
+  if (pathname.startsWith('/api/') && !pathname.startsWith('/api/connect/')) return new NextResponse('Not Found', { status: 404, headers: portalSecurityHeaders() });
+  if (PORTAL_PASSTHROUGH.test(pathname)) return NextResponse.next();
+  const url = request.nextUrl.clone();
+  url.pathname = pathname === '/manifest.webmanifest' ? '/connect-portal/manifest.webmanifest' : `/connect-portal${pathname === '/' ? '' : pathname}`;
+  const response = NextResponse.rewrite(url);
+  for (const [key, value] of Object.entries(portalSecurityHeaders())) response.headers.set(key, value);
+  return response;
+}
+
 export function proxy(request: NextRequest) {
+  const isolated = hostIsolation(request);
+  if (isolated) return isolated;
   const pathname = request.nextUrl.pathname;
   const protectedPlatformRoute = pathname === '/platform' || pathname.startsWith('/platform/');
   const protectedTenantRoute = ['/dashboard', '/organization', '/applications', '/users', '/authorization', '/account', '/roles', '/desktop', '/call', '/meet']
@@ -37,5 +85,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/platform', '/platform/:path*', '/desktop/:path*', '/call', '/meet/:path*', '/dashboard/:path*', '/organization/:path*', '/applications/:path*', '/users/:path*', '/authorization/:path*', '/account/:path*', '/roles/:path*'],
+  // Chạy cho mọi đường dẫn (trừ tệp tĩnh của Next) để tách host cổng khách; phần còn lại của proxy chỉ tác động tới các đường dẫn ERP như trước.
+  matcher: ['/((?!_next/static|_next/image).*)'],
 };

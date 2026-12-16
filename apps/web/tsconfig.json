@@ -69,6 +69,9 @@
       "path": "../../packages/features/hrm"
     },
     {
+      "path": "../../packages/features/connect"
+    },
+    {
       "path": "../../packages/features/chat"
     },
     {

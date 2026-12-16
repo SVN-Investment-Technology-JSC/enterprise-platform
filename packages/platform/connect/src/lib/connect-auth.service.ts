@@ -100,7 +100,7 @@ export class ConnectAuthService {
     let invitation: ConnectPortalInfo['invitation'] = null;
     if (typeof invitationCode === 'string' && invitationCode.trim()) {
       const row = await store.usableInvitation(await this.databases.pool(tenant.id), sha256(invitationCode.trim()));
-      if (row) invitation = { kind: row.kind, label: row.label };
+      if (row) invitation = { kind: row.kind, label: row.label, inviteeName: row.invitee_name };
     }
     return { tenantCode: tenant.slug, tenantName: tenant.name, logoUrl: null, channels: { zalo: await this.otp.verificationAvailable() }, invitation };
   }
@@ -206,7 +206,7 @@ export class ConnectAuthService {
       if (direct.created) {
         await writeCustomerRegistered(db, tenant.id, {
           customerId: account.id, displayName: account.display_name, conversationId: direct.id, assigneeUserId: invitation?.assigned_user_id ?? null,
-          deepLink: `/dashboard#connect/${direct.id}`, recipientPermissions: invitation?.assigned_user_id ? [] : [CONNECT_PERMISSIONS.inboxView],
+          deepLink: `/connect/${direct.id}`, recipientPermissions: invitation?.assigned_user_id ? [] : [CONNECT_PERMISSIONS.inboxView],
         });
       }
       await store.audit(db, { actorType: 'customer', actorId: account.id, action: created ? 'customer.register' : 'customer.join', targetType: 'customer', targetId: account.id, detail: { invitationId: invitation?.id ?? null } });
@@ -398,7 +398,7 @@ export class ConnectAuthService {
       }
       await writeCustomerRegistered(db, tenant.id, {
         customerId: account.id, displayName: name, conversationId: direct.id, assigneeUserId: invitation.shared ? null : invitation.assigned_user_id,
-        deepLink: `/dashboard#connect/${direct.id}`, recipientPermissions: !invitation.shared && invitation.assigned_user_id ? [] : [CONNECT_PERMISSIONS.inboxView],
+        deepLink: `/connect/${direct.id}`, recipientPermissions: !invitation.shared && invitation.assigned_user_id ? [] : [CONNECT_PERMISSIONS.inboxView],
       });
       await store.audit(db, { actorType: 'customer', actorId: account.id, action: 'customer.guest-start', targetType: 'customer', targetId: account.id, detail: { invitationId: invitation.id, shared: invitation.shared } });
       const sessionId = await store.insertSession(db, { accountId: account.id, tenantId: tenant.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), platform: body?.platform === 'android' || body?.platform === 'ios' ? body.platform : 'web', ttlDays: settings.guestSessionDays });
