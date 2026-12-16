@@ -824,6 +824,109 @@ export class CompanyDocumentService {
     return this.summary(actor, created.document.id, access);
   }
 
+  /**
+   * Nhập một tệp từ luồng (Google Drive) thành tài liệu mới ở `folderId`: cùng quyền ghi, hạn mức dung lượng và nhật ký như tải lên
+   * thường. Máy chủ ghi thẳng luồng vào kho (từng phần 8 MiB, không giữ cả tệp trong bộ nhớ); tên trùng thì thêm hậu tố.
+   */
+  async importStream(
+    actor: SharedActor,
+    input: {
+      readonly folderId: string;
+      readonly name: string;
+      readonly fileName: string;
+      readonly contentType: string;
+      readonly body: AsyncIterable<Uint8Array | string>;
+      /** Dung lượng đã biết trước (kiểm hạn mức sớm); luồng vượt `maxBytes` hay hạn mức thì dừng. */
+      readonly expectedSizeBytes?: number;
+      readonly sourceLabel: string;
+      readonly changeNote: string;
+      readonly signal?: AbortSignal;
+    },
+  ): Promise<{ documentId: string; versionId: string; sizeBytes: number }> {
+    this.requireWrite(actor);
+    const { folder, role } = await this.activeFolder(actor, await this.access.forActor(actor), input.folderId);
+    if (!canWriteIn(actor, role)) {
+      throw new SharedForbiddenError(`Bạn không có quyền tải tài liệu lên “${folder.name}”.`);
+    }
+    const file = validateFile(input.fileName, input.contentType, input.expectedSizeBytes ?? 0);
+    const name = requireText(input.name, 'Tên tài liệu', 255);
+    const target = await this.storages.forUpload(actor.tenantId);
+    if (!this.storages.streamsAt) throw new SharedValidationError('Kho lưu trữ chưa hỗ trợ ghi bằng luồng.');
+    const streams = await this.storages.streamsAt(actor.tenantId, target.location);
+    if (target.location === 'platform' && input.expectedSizeBytes) {
+      await this.quota.ensureCapacity(actor.tenantId, input.expectedSizeBytes);
+    }
+    const storageKey = this.storageKey(actor, 1, file.fileName);
+    const stored: StoredObjectRef = { key: storageKey, location: target.location };
+    const { sizeBytes } = await streams.uploadStream(storageKey, input.body, file.contentType, {
+      maxBytes: SHARED_DOCUMENT_MAX_BYTES,
+      signal: input.signal,
+    });
+    try {
+      // Đã biết dung lượng thật: kho của nền tảng kiểm hạn mức lần nữa (tệp xuất từ Google Docs không biết trước dung lượng).
+      if (target.location === 'platform') await this.quota.ensureCapacity(actor.tenantId, sizeBytes);
+      const created = await withFreeName(name, 255, 'nhập', (candidate) =>
+        this.store.documents.create(actor.tenantId, actor.userId, {
+          folderId: folder.id,
+          name: candidate,
+          description: null,
+          effectiveFrom: null,
+          confidentiality: 'internal',
+          tags: [],
+          sourceLabel: input.sourceLabel.slice(0, 120),
+          storageKey,
+          storageLocation: target.location,
+          fileName: file.fileName,
+          contentType: file.contentType,
+          changeNote: input.changeNote.slice(0, 500),
+          ...recordMeta(undefined),
+        }),
+      );
+      await this.store.documents.completeVersion(actor.tenantId, created.value.version.id, sizeBytes);
+      await this.store.documents.log(actor.tenantId, actor.userId, {
+        documentId: created.value.document.id,
+        versionId: created.value.version.id,
+        action: 'upload',
+      });
+      return { documentId: created.value.document.id, versionId: created.value.version.id, sizeBytes };
+    } catch (error) {
+      // Chưa có dòng nào trỏ tới tệp vừa ghi: dọn.
+      await this.removeFiles(actor.tenantId, [stored]);
+      throw error;
+    }
+  }
+
+  /**
+   * Tệp để xuất lên Google Drive: kiểm quyền như tải xuống (xem được tài liệu, có quyền tải), trả vị trí kho và thông tin tệp.
+   * Nhật ký ghi là "tải xuống".
+   */
+  async exportSource(
+    actor: SharedActor,
+    documentId: string,
+  ): Promise<{ name: string; fileName: string; contentType: string; sizeBytes: number; stored: StoredObjectRef }> {
+    if (!actor.isTenantAdmin && actor.canDownloadDocuments !== true) {
+      throw new SharedForbiddenError('Bạn không có quyền tải xuống tài liệu.');
+    }
+    const document = await this.visibleDocument(actor, await this.access.forActor(actor), documentId);
+    if (!document.currentVersionId) throw new SharedDocumentNotFoundError(documentId);
+    const version = await this.store.documents.findVersion(actor.tenantId, document.currentVersionId);
+    if (!version || version.documentId !== documentId) throw new SharedDocumentNotFoundError(documentId);
+    if (version.sizeBytes == null) {
+      throw new SharedValidationError('Phiên bản này chưa tải lên xong, chưa xuất được.');
+    }
+    const stored = await this.store.documents.storageRefOf(actor.tenantId, version.id);
+    if (!stored) throw new SharedDocumentNotFoundError(version.id);
+    await this.store.documents.log(actor.tenantId, actor.userId, { documentId, versionId: version.id, action: 'download' });
+    return { name: document.name, fileName: version.fileName, contentType: version.contentType, sizeBytes: version.sizeBytes, stored };
+  }
+
+  /** Kho đọc luồng ở vị trí của tệp (xuất lên Google Drive). */
+  async openStored(tenantId: string, stored: StoredObjectRef, signal?: AbortSignal) {
+    if (!this.storages.streamsAt) throw new SharedValidationError('Kho lưu trữ chưa hỗ trợ đọc bằng luồng.');
+    const streams = await this.storages.streamsAt(tenantId, stored.location);
+    return streams.openStream(stored.key, { signal });
+  }
+
   /* ------------------------------------------------------------ nội bộ */
 
   private async purgeItem(actor: SharedActor, access: FolderAccess, kind: SharedTrashKind, id: string): Promise<void> {

@@ -1097,6 +1097,8 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0008-shared-assistant-readable', path: 'tenant/shared/0008-shared-assistant-readable.sql' },
     // Nhật ký quản trị: chia sẻ thư mục, độ mật, thư mục, cấu hình kho ngoài và NAS.
     { version: '0009-shared-admin-log', path: 'tenant/shared/0009-shared-admin-log.sql' },
+    // Google Drive cá nhân: kết nối, lối tắt và hàng đợi nhập/xuất (docs/google-drive-ca-nhan.md).
+    { version: '0010-shared-google-drive', path: 'tenant/shared/0010-shared-google-drive.sql' },
   ],
   // Mạng nội bộ: bảng tin công ty.
   social: [

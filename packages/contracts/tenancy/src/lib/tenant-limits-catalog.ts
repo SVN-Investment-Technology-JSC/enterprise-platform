@@ -41,6 +41,11 @@ export interface FeatureDefinition {
   readonly group: 'communication' | 'data' | 'branding' | 'integration' | 'ai' | 'other';
   readonly moduleKey: string | null;
   readonly enforced: boolean;
+  /**
+   * Mặc định khi không có ghi đè, gói không khai báo và mặc định hệ thống chưa đặt. Vắng là bật. `false`: tính năng
+   * tích hợp bên ngoài, phải bật rõ ràng cho từng tenant hoặc gói (kể cả gói "không giới hạn mặc định" cũng không tự bật).
+   */
+  readonly defaultEnabled?: boolean;
 }
 
 export const LIMIT_RESOURCES: readonly LimitResourceDefinition[] = [
@@ -212,6 +217,15 @@ export const LIMIT_FEATURES: readonly FeatureDefinition[] = [
     group: 'integration',
     moduleKey: null,
     enforced: false,
+  },
+  {
+    key: 'feature.google_drive',
+    label: 'Google Drive cá nhân',
+    description: 'Người dùng tự kết nối Google Drive của mình: lối tắt tới tệp trên Drive, xem ngay trong khu Tài liệu, nhập bản sao, xuất tệp lên Drive. Mặc định tắt.',
+    group: 'integration',
+    moduleKey: 'shared',
+    enforced: true,
+    defaultEnabled: false,
   },
   {
     key: 'feature.ai_assistant',

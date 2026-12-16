@@ -21,6 +21,8 @@ import { TenantCoreAccess } from './tenant-core-access.js';
 import { DesktopDevicesController } from './desktop-devices.controller.js';
 import { DesktopDevicesService } from './desktop-devices.js';
 import { TurnstileService } from './turnstile.service.js';
+import { GoogleDriveAppController } from './google-drive-app.controller.js';
+import { GoogleDriveAppService } from './google-drive-app.service.js';
 
 function platformPool(name: string, max: number) {
   return createPostgresPool(process.env.PLATFORM_DATABASE_URL ?? 'postgresql://platform:platform@localhost:55432/platform', {
@@ -38,6 +40,7 @@ function platformPool(name: string, max: number) {
     TenantLimitsAdminController,
     PlatformMailController,
     DesktopDevicesController,
+    GoogleDriveAppController,
   ],
   providers: [PlatformIdentityService, TenantCoreAccess, {
     // Cloudflare Turnstile ở form đăng nhập, cấu hình bằng biến TURNSTILE_* (docs/turnstile.md).
@@ -76,6 +79,10 @@ function platformPool(name: string, max: number) {
       identity.useLimitGate(gate);
       return true;
     },
+  }, {
+    // Ứng dụng OAuth Google dùng chung cho Google Drive cá nhân (mã bí mật mã hoá bằng GOOGLE_DRIVE_SECRET_KEY).
+    provide: GoogleDriveAppService,
+    useFactory: () => new GoogleDriveAppService(platformPool('google-drive-app-api', 2)),
   }, {
     provide: PlatformLimitConfigService,
     useFactory: () => new PlatformLimitConfigService(platformPool('tenant-limits-config-api', 2)),
