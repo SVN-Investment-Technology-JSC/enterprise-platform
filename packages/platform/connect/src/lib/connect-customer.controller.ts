@@ -37,7 +37,9 @@ export class ConnectCustomerController {
 
   @Get('portal/:tenantCode')
   @Header('Cache-Control', NO_STORE)
-  async portal(@Param('tenantCode') tenantCode: string, @Query('invitation') invitation?: string) {
+  async portal(@Req() request: Request, @Param('tenantCode') tenantCode: string, @Query('invitation') invitation?: string) {
+    // Điểm công khai dò mã doanh nghiệp/lời mời: giới hạn theo IP.
+    await this.otp.throttle(`portal:${this.otp.hashIp(requestContext(request).ip)}`, 120, 60);
     return { ...(await this.auth.portal(tenantCode, invitation)), captchaSiteKey: this.auth.captchaSiteKey };
   }
 
@@ -141,7 +143,7 @@ export class ConnectCustomerController {
   @Post('upgrade/request')
   @HttpCode(200)
   @Header('Cache-Control', NO_STORE)
-  async upgradeRequest(@Req() request: Request, @Body() body: { phone?: string }) {
+  async upgradeRequest(@Req() request: Request, @Body() body: { phone?: string; captchaToken?: string }) {
     const principal = await this.auth.principal(request);
     this.auth.requireCsrf(request);
     return this.auth.requestUpgrade(principal, body, requestContext(request));
@@ -212,15 +214,15 @@ export class ConnectCustomerController {
 
   @Post('identity/phone/request')
   @HttpCode(200)
-  async phoneRequest(@Req() request: Request, @Body() body: { phone?: string }) {
+  async phoneRequest(@Req() request: Request, @Body() body: { phone?: string; captchaToken?: string }) {
     const identity = await this.auth.identityPrincipal(request);
     this.auth.requireCsrf(request);
-    return this.auth.requestPhoneChange(identity, body?.phone, requestContext(request));
+    return this.auth.requestPhoneChange(identity, body?.phone, requestContext(request), body?.captchaToken);
   }
 
   @Post('identity/phone/verify')
   @HttpCode(200)
-  async phoneVerify(@Req() request: Request, @Body() body: { requestId?: string; code?: string }) {
+  async phoneVerify(@Req() request: Request, @Body() body: { requestId?: string; code?: string; oldRequestId?: string; oldCode?: string }) {
     const identity = await this.auth.identityPrincipal(request);
     this.auth.requireCsrf(request);
     return this.auth.verifyPhoneChange(identity, body, requestContext(request));
@@ -228,10 +230,10 @@ export class ConnectCustomerController {
 
   @Post('identity/delete/request')
   @HttpCode(200)
-  async deleteRequest(@Req() request: Request) {
+  async deleteRequest(@Req() request: Request, @Body() body: { captchaToken?: string }) {
     const identity = await this.auth.identityPrincipal(request);
     this.auth.requireCsrf(request);
-    return this.auth.requestDelete(identity, requestContext(request));
+    return this.auth.requestDelete(identity, requestContext(request), body?.captchaToken);
   }
 
   @Post('identity/delete/verify')

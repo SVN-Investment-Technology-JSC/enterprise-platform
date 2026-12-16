@@ -93,7 +93,9 @@ describe('SVN Connect: socket khách', () => {
     const client = socket({ ...origin, cookie: `ep_connect=${token}` });
     await gateway.handleConnection(client);
     await gateway.handleConnectTyping(client, { conversationId: 'conv-1' });
-    expect(emitted.map((e) => e.room).sort()).toEqual([connectCustomerRoom(TENANT, BYSTANDER), tenantRoom(TENANT)].sort());
+    // Chỉ tới khách khác của hội thoại và đúng nhân viên API đã trả (phòng riêng của họ), KHÔNG vào phòng công ty (nhân viên ngoài phạm vi không biết khách/hội thoại nào đang nhập).
+    expect(emitted.map((e) => e.room).sort()).toEqual([connectCustomerRoom(TENANT, BYSTANDER), userRoom(TENANT, STAFF)].sort());
+    expect(emitted.map((e) => e.room)).not.toContain(tenantRoom(TENANT));
     expect(emitted.every((e) => e.event === 'connect.typing')).toBe(true);
     emitted.length = 0;
     await gateway.handleConnectTyping(client, { conversationId: 'conv-1' });
@@ -127,6 +129,13 @@ describe('SVN Connect: giao sự kiện outbox', () => {
     // Tín tới MỌI nhân viên của tenant chỉ là "có thay đổi, tải lại": không mang mã hội thoại, tin hay khách (khách ngoài phạm vi của nhân viên không được lộ dù chỉ là mã).
     for (const leaked of ['conv-1', 'm-1', STAFF, ACCOUNT]) expect(JSON.stringify(delivery.staff)).not.toContain(leaked);
     expect(delivery.staff?.data).toMatchObject({ conversationId: '', messageId: null, change: 'message', actorId: null });
+  });
+
+  it('connect.notice (thêm vào nhóm, bình chọn): tới đúng khách nhận, KHÔNG mang chữ thông báo, tín hiệu nhân viên không mang mã', () => {
+    const delivery = connectDeliveries(event('connect.notice', { conversationId: 'conv-1', kind: 'added', actorName: 'Nhân viên An', groupTitle: 'Nhóm bí mật', text: 'An đã thêm bạn vào nhóm "Nhóm bí mật"', customerRecipientIds: [ACCOUNT] }));
+    expect(delivery.customers.map((c) => c.room)).toEqual([connectCustomerRoom(TENANT, ACCOUNT)]);
+    for (const secret of ['Nhóm bí mật', 'Nhân viên An', 'thêm bạn']) expect(JSON.stringify(delivery)).not.toContain(secret);
+    for (const leaked of ['conv-1', ACCOUNT]) expect(JSON.stringify(delivery.staff)).not.toContain(leaked);
   });
 
   it('phân công và khách mới chỉ báo nhân viên (không bao giờ tới phòng khách); đổi thành viên/đã đọc báo đúng khách', () => {

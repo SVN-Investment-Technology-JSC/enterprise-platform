@@ -179,14 +179,20 @@ export async function listSessions(db: Db, accountId: string): Promise<Array<{ i
   return result.rows as never;
 }
 
-export async function upsertDevice(db: Db, input: { accountId: string; sessionId: string; kind: 'webpush' | 'fcm'; platform: string; token: string; keys: unknown }): Promise<void> {
-  await db.query(
+/**
+ * Đăng ký thiết bị: token đã đăng ký cho khách KHÁC (còn hiệu lực) thì KHÔNG cho giành lại (trả false); chỉ cập nhật khi cùng tài khoản hoặc đăng ký cũ đã bị
+ * thu hồi (đăng xuất/ngắt thiết bị).
+ */
+export async function upsertDevice(db: Db, input: { accountId: string; sessionId: string; kind: 'webpush' | 'fcm'; platform: string; token: string; keys: unknown }): Promise<boolean> {
+  const result = await db.query(
     `INSERT INTO connect_schema.customer_devices (account_id, session_id, kind, platform, token, keys)
      VALUES ($1, $2, $3, $4, $5, $6::jsonb)
      ON CONFLICT (kind, token) DO UPDATE SET account_id = EXCLUDED.account_id, session_id = EXCLUDED.session_id, platform = EXCLUDED.platform,
-       keys = EXCLUDED.keys, disabled_at = NULL, last_seen_at = now()`,
+       keys = EXCLUDED.keys, disabled_at = NULL, last_seen_at = now()
+     WHERE connect_schema.customer_devices.account_id = EXCLUDED.account_id OR connect_schema.customer_devices.disabled_at IS NOT NULL`,
     [input.accountId, input.sessionId, input.kind, input.platform, input.token, input.keys ? JSON.stringify(input.keys) : null],
   );
+  return (result.rowCount ?? 0) > 0;
 }
 
 export async function removeDevice(db: Db, accountId: string, kind: string, token: string): Promise<void> {
@@ -356,6 +362,16 @@ export async function createGroup(db: Db, input: { title: string; createdBy: str
     [input.title, input.createdBy],
   );
   return result.rows[0].id;
+}
+
+/** Khách vào nhóm bằng LINK chỉ thấy tin từ lúc tham gia: đặt mốc xoá lịch sử (cleared_seq) bằng tin mới nhất hiện có. */
+export async function hideHistoryBeforeNow(db: Db, conversationId: string, accountId: string): Promise<void> {
+  await db.query(
+    `INSERT INTO connect_schema.conversation_prefs (conversation_id, participant_type, participant_id, cleared_seq)
+     VALUES ($1, 'customer', $2, coalesce((SELECT max(seq) FROM connect_schema.messages WHERE conversation_id = $1), 0))
+     ON CONFLICT (conversation_id, participant_type, participant_id) DO UPDATE SET cleared_seq = GREATEST(connect_schema.conversation_prefs.cleared_seq, EXCLUDED.cleared_seq), updated_at = now()`,
+    [conversationId, accountId],
+  );
 }
 
 export async function addParticipant(db: Db, conversationId: string, type: ParticipantType, participantId: string, role: 'owner' | 'member' = 'member'): Promise<boolean> {

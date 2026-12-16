@@ -359,7 +359,7 @@ export class ConnectPlatformStore {
   /* --------------------------------------- OTP (mức danh tính) --------------------------------------- */
 
   async insertOtp(input: {
-    id: string; purpose: 'login' | 'change_phone' | 'delete' | 'upgrade'; tenantId: string | null; identityId: string | null; accountId?: string | null; phone: string; channel: string;
+    id: string; purpose: 'login' | 'change_phone' | 'change_phone_old' | 'delete' | 'upgrade'; tenantId: string | null; identityId: string | null; accountId?: string | null; phone: string; channel: string;
     invitationHash: string | null; codeHash: string; status: 'pending' | 'suppressed'; maxAttempts: number; ttlSeconds: number; resendSeconds: number; ipHash: string | null;
   }): Promise<void> {
     await this.pool.query(
@@ -402,11 +402,11 @@ export class ConnectPlatformStore {
 
   /* ------------------------------ Ghép thiết bị bằng QR / mã ngắn ------------------------------ */
 
-  async createPairing(input: { codeHash: string; pollHash: string; deviceName: string; userAgent: string; ipHash: string | null; ttlSeconds: number }): Promise<string> {
+  async createPairing(input: { codeHash: string; pollHash: string; deviceName: string; userAgent: string; ipHash: string | null; ipHint?: string; ttlSeconds: number }): Promise<string> {
     const result = await this.pool.query<{ id: string }>(
-      `INSERT INTO connect_platform_schema.device_pairings (code_hash, poll_hash, device_name, user_agent, ip_hash, expires_at)
-       VALUES ($1, $2, $3, $4, $5, now() + ($6 || ' seconds')::interval) RETURNING id`,
-      [input.codeHash, input.pollHash, input.deviceName, input.userAgent.slice(0, 300), input.ipHash, String(input.ttlSeconds)],
+      `INSERT INTO connect_platform_schema.device_pairings (code_hash, poll_hash, device_name, user_agent, ip_hash, ip_hint, expires_at)
+       VALUES ($1, $2, $3, $4, $5, $7, now() + ($6 || ' seconds')::interval) RETURNING id`,
+      [input.codeHash, input.pollHash, input.deviceName, input.userAgent.slice(0, 300), input.ipHash, String(input.ttlSeconds), input.ipHint ?? ''],
     );
     return result.rows[0].id;
   }
@@ -448,6 +448,8 @@ export interface PairingRow {
   readonly poll_hash: string;
   readonly device_name: string;
   readonly user_agent: string;
+  readonly ip_hint: string;
+  readonly created_at: Date;
   readonly status: 'pending' | 'approved' | 'denied' | 'claimed';
   readonly tenant_id: string | null;
   readonly account_id: string | null;
@@ -465,7 +467,7 @@ export interface IdentityRow {
 
 export interface OtpRow {
   readonly id: string;
-  readonly purpose: 'login' | 'change_phone' | 'delete' | 'upgrade';
+  readonly purpose: 'login' | 'change_phone' | 'change_phone_old' | 'delete' | 'upgrade';
   readonly tenant_id: string | null;
   readonly identity_id: string | null;
   readonly account_id: string | null;

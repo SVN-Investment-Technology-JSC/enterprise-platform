@@ -27,7 +27,7 @@ import type { Request } from 'express';
 import type { ConnectDatabases, ConnectLimits, CustomerPrincipal } from './connect-deps.js';
 import { writeChanged, writeCustomerRegistered } from './connect-events.js';
 import type { ConnectOtpService, OtpRequestContext, RequestOtpResult } from './connect-otp.service.js';
-import { genericOtpFailure } from './connect-otp.service.js';
+import { genericOtpFailure, maskIp } from './connect-otp.service.js';
 import type { ConnectPlatformStore, IdentityRow, TenantRef } from './connect-platform-store.js';
 import * as store from './connect-store.js';
 import { randomToken, sha256 } from './connect-store.js';
@@ -80,7 +80,6 @@ export interface IdentityPrincipal {
 export class ConnectAuthService {
   private readonly featureCache = new Map<string, { readonly enabled: boolean; readonly at: number }>();
   /** Số ngày phiên khách vãng lai đang áp dụng (đọc từ cấu hình Super admin mỗi lần cấp). */
-  private guestDays = SESSION_DAYS;
 
   constructor(
     private readonly databases: ConnectDatabases,
@@ -227,6 +226,8 @@ export class ConnectAuthService {
       return null;
     }
     await store.addParticipant(db, group.id, 'customer', accountId);
+    // Vào bằng link: chỉ thấy tin từ lúc tham gia (không đọc lại lịch sử nhóm).
+    await store.hideHistoryBeforeNow(db, group.id, accountId);
     await writeChanged(db, tenantId, { conversationId: group.id, change: 'members', actorType: 'customer', actorId: accountId, customerRecipientIds: [] });
     return group.id;
   }
@@ -245,10 +246,10 @@ export class ConnectAuthService {
     return this.issueTenant(tenant, accountId, displayName, maskContact(identity), sessionId, refreshToken, joinedConversationId, 'verified');
   }
 
-  private issueTenant(tenant: { id: string; slug: string; name: string }, accountId: string, displayName: string, contactMasked: string, sessionId: string, refreshToken: string, joinedConversationId: string | null, verification: 'guest' | 'verified'): IssuedSession {
+  private issueTenant(tenant: { id: string; slug: string; name: string }, accountId: string, displayName: string, contactMasked: string, sessionId: string, refreshToken: string, joinedConversationId: string | null, verification: 'guest' | 'verified', guestDays: number = SESSION_DAYS): IssuedSession {
     const { token, claims } = this.tokens.issue({ tenantId: tenant.id, accountId, sessionId });
     const profile: CustomerProfile = { id: accountId, verification, displayName, tenantCode: tenant.slug, tenantName: tenant.name, logoUrl: null, phoneMasked: contactMasked };
-    return { sessionDays: verification === 'guest' ? this.guestDays : SESSION_DAYS, accessToken: token, refreshToken, response: { profile, csrfToken: randomToken(24), accessExpiresAt: new Date(claims.expiresAt).toISOString(), joinedConversationId } };
+    return { sessionDays: verification === 'guest' ? guestDays : SESSION_DAYS, accessToken: token, refreshToken, response: { profile, csrfToken: randomToken(24), accessExpiresAt: new Date(claims.expiresAt).toISOString(), joinedConversationId } };
   }
 
   /** Doanh nghiệp của danh tính + số chưa đọc. Mỗi dòng đọc từ DB của chính doanh nghiệp đó, chỉ cho danh tính này. Doanh nghiệp tắt Connect hay đã chặn khách thì ẩn. */
@@ -302,7 +303,7 @@ export class ConnectAuthService {
     const code = Array.from(randomBytes(8), (b) => PAIRING_ALPHABET[b % PAIRING_ALPHABET.length]).join('');
     const pollSecret = randomToken(24);
     const pairingId = await this.platform.createPairing({
-      codeHash: sha256(code), pollHash: sha256(pollSecret), deviceName: cleanDisplayName(body?.deviceName, 120) || 'Thiết bị mới', userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), ttlSeconds: PAIRING_TTL_SECONDS,
+      codeHash: sha256(code), pollHash: sha256(pollSecret), deviceName: cleanDisplayName(body?.deviceName, 120) || 'Thiết bị mới', userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), ipHint: maskIp(context.ip), ttlSeconds: PAIRING_TTL_SECONDS,
     });
     return { pairingId, code, pollSecret, expiresInSeconds: PAIRING_TTL_SECONDS };
   }
@@ -314,11 +315,11 @@ export class ConnectAuthService {
   }
 
   /** Thiết bị ĐANG đăng nhập xem tên thiết bị mới trước khi duyệt. */
-  async pairingInfo(principal: CustomerPrincipal, code: unknown): Promise<{ deviceName: string; userAgent: string; expiresAt: string }> {
+  async pairingInfo(principal: CustomerPrincipal, code: unknown): Promise<{ deviceName: string; userAgent: string; ipHint: string; createdAt: string; expiresAt: string }> {
     await this.otp.throttle(`pair:look:${principal.accountId}`, 20, 600);
     const row = await this.platform.pairingByCode(sha256(this.normalizePairingCode(code)));
     if (!row || row.status !== 'pending') throw new NotFoundException('Mã ghép thiết bị không đúng hoặc đã hết hạn.');
-    return { deviceName: row.device_name, userAgent: row.user_agent, expiresAt: store.iso(row.expires_at) as string };
+    return { deviceName: row.device_name, userAgent: row.user_agent, ipHint: row.ip_hint, createdAt: store.iso(row.created_at) as string, expiresAt: store.iso(row.expires_at) as string };
   }
 
   async decidePairing(principal: CustomerPrincipal, code: unknown, approve: boolean): Promise<void> {
@@ -360,8 +361,7 @@ export class ConnectAuthService {
       const phone = await store.accountPhone(db, accountId);
       return { sessionId, displayName: account.rows[0].display_name, verification: account.rows[0].verification, days, contact: phone ? maskPhone(phone) : '' };
     });
-    this.guestDays = issued.days;
-    return this.issueTenant(tenant, accountId, issued.displayName, issued.contact, issued.sessionId, refreshToken, null, issued.verification);
+    return this.issueTenant(tenant, accountId, issued.displayName, issued.contact, issued.sessionId, refreshToken, null, issued.verification, issued.days);
   }
 
   /* ----------------------------------- Khách vãng lai ----------------------------------- */
@@ -382,14 +382,17 @@ export class ConnectAuthService {
     if (!first) throw new NotFoundException('Lời mời không còn hiệu lực.');
     // Tắt "vào nhanh" chặn link chung/QR chung; link gắn với khách nhân viên đã tạo trước vẫn dùng được.
     if (!override.guestEnabled && !first.account_id) throw new NotFoundException('Doanh nghiệp không nhận khách vào nhanh. Vui lòng xin link mời cá nhân từ doanh nghiệp.');
-    this.guestDays = settings.guestSessionDays;
     const refreshToken = `${TENANT_REFRESH_PREFIX}.${tenant.id}.${randomToken(32)}`;
     // Link gắn với khách nhân viên đã tạo trước: không tạo tài khoản mới, không tính thêm vào hạn mức (đã tính lúc tạo).
-    if (!first.account_id) await this.assertCustomerSlot(tenant.id);
     const result = await this.databases.transaction(tenant.id, async (db) => {
       const invitation = await store.usableInvitation(db, hash);
       if (!invitation) throw new NotFoundException('Lời mời không còn hiệu lực.');
       const owner = store.invitationOwner(invitation);
+      // Hạn mức số khách: kiểm TRONG giao dịch sau khi khoá tư vấn theo tenant để hai yêu cầu đồng thời không cùng vượt qua ngưỡng (TOCTOU).
+      if (!invitation.account_id) {
+        await db.query(`SELECT pg_advisory_xact_lock(hashtext('connect-customer-slot'))`);
+        await this.assertCustomerSlot(tenant.id);
+      }
       let accountId: string;
       let name: string;
       if (invitation.account_id) {
@@ -435,17 +438,17 @@ export class ConnectAuthService {
       if (invitation.account_id && !invitation.first_session_id) await db.query(`UPDATE connect_schema.customer_invitations SET first_session_id = $2 WHERE id = $1 AND first_session_id IS NULL`, [invitation.id, sessionId]);
       return { accountId, sessionId, name, conversationId };
     });
-    return this.issueTenant(tenant, result.accountId, result.name, '', result.sessionId, refreshToken, result.conversationId, 'guest');
+    return this.issueTenant(tenant, result.accountId, result.name, '', result.sessionId, refreshToken, result.conversationId, 'guest', settings.guestSessionDays);
   }
 
   /** Khách vãng lai xin mã để xác minh số điện thoại (TUỲ CHỌN, chỉ khi Zalo OA đã cấu hình). Phản hồi chung như đăng nhập. */
-  async requestUpgrade(principal: CustomerPrincipal, body: { phone?: unknown }, context: OtpRequestContext): Promise<RequestOtpResult> {
+  async requestUpgrade(principal: CustomerPrincipal, body: { phone?: unknown; captchaToken?: unknown }, context: OtpRequestContext): Promise<RequestOtpResult> {
     const tenant = await this.platform.tenantById(principal.tenantId);
     const account = tenant ? await (await this.databases.pool(principal.tenantId)).query<{ verification: string }>(`SELECT verification FROM connect_schema.customer_accounts WHERE id = $1`, [principal.accountId]) : null;
     if (!tenant || account?.rows[0]?.verification !== 'guest') throw new ConflictException('Tài khoản đã được xác minh.');
     const phone = normalizePhone(body?.phone);
     if (!phone) throw new BadRequestException('Số điện thoại không hợp lệ.');
-    return this.otp.requestUpgrade(tenant, principal.accountId, phone, context);
+    return this.otp.requestUpgrade(tenant, principal.accountId, phone, context, body?.captchaToken);
   }
 
   /**
@@ -555,13 +558,23 @@ export class ConnectAuthService {
 
   /* ------------------------------ Đổi số điện thoại, xoá danh tính ------------------------------ */
 
-  async requestPhoneChange(identity: IdentityPrincipal, phone: unknown, context: OtpRequestContext): Promise<RequestOtpResult> {
-    return this.otp.requestForIdentity(await this.activeIdentity(identity), 'change_phone', phone, context);
+  /**
+   * Đổi số: cần HAI mã, một gửi tới SỐ MỚI (chứng minh sở hữu số mới) và một gửi tới SỐ CŨ (chứng minh chủ danh tính đồng ý), nên kẻ chiếm được phiên không tự đổi số được.
+   * Phản hồi mang `requestId` (số mới) và `oldRequestId` (số cũ); cả hai đều phải được nhập ở bước xác nhận.
+   */
+  async requestPhoneChange(identity: IdentityPrincipal, phone: unknown, context: OtpRequestContext, captchaToken?: unknown): Promise<RequestOtpResult & { oldRequestId?: string }> {
+    const row = await this.activeIdentity(identity);
+    const fresh = await this.otp.requestForIdentity(row, 'change_phone', phone, context, captchaToken);
+    const old = await this.otp.requestForIdentity(row, 'change_phone_old', undefined, context, captchaToken);
+    return { ...fresh, oldRequestId: old.requestId };
   }
 
-  async verifyPhoneChange(identity: IdentityPrincipal, body: { requestId?: unknown; code?: unknown }, context: OtpRequestContext): Promise<IdentityProfile> {
+  async verifyPhoneChange(identity: IdentityPrincipal, body: { requestId?: unknown; code?: unknown; oldRequestId?: unknown; oldCode?: unknown }, context: OtpRequestContext): Promise<IdentityProfile> {
     const row = await this.activeIdentity(identity);
+    // Mã gửi tới SỐ CŨ phải đúng trước (và chỉ khi đó mã số mới mới được tính).
+    const oldOtp = await this.otp.check(body?.oldRequestId, body?.oldCode, 'change_phone_old', context, row.id);
     const otp = await this.otp.check(body?.requestId, body?.code, 'change_phone', context, row.id);
+    if (!(await this.platform.markOtpVerified(oldOtp.id))) throw genericOtpFailure();
     const newPhone = normalizePhone(otp.phone);
     if (!newPhone) throw genericOtpFailure();
     if (!(await this.platform.markOtpVerified(otp.id))) throw genericOtpFailure();
@@ -582,8 +595,8 @@ export class ConnectAuthService {
     return this.profileOf((await this.platform.identityById(row.id)) as IdentityRow);
   }
 
-  async requestDelete(identity: IdentityPrincipal, context: OtpRequestContext): Promise<RequestOtpResult> {
-    return this.otp.requestForIdentity(await this.activeIdentity(identity), 'delete', undefined, context);
+  async requestDelete(identity: IdentityPrincipal, context: OtpRequestContext, captchaToken?: unknown): Promise<RequestOtpResult> {
+    return this.otp.requestForIdentity(await this.activeIdentity(identity), 'delete', undefined, context, captchaToken);
   }
 
   /** Xoá danh tính: tài khoản ở các doanh nghiệp chuyển "đã rời" (dữ liệu hội thoại của doanh nghiệp được giữ), mọi phiên bị thu hồi. */

@@ -109,4 +109,95 @@ integration('SVN Connect: vá lỗi bảo mật (rà soát độc lập) (Postgr
       void randomUUID;
     });
   });
+
+  describe('T3/T5/T6/T9/L7/L9: các sửa còn lại', () => {
+    it('IPv6 giới hạn theo /64; IP đã che khi hiển thị cho người duyệt ghép thiết bị', async () => {
+      const { ipBucket, maskIp } = await import('./connect-otp.service.js');
+      expect(ipBucket('203.0.113.9')).toBe('203.0.113.9');
+      expect(ipBucket('2001:db8:1:2:aaaa:bbbb:cccc:dddd')).toBe(ipBucket('2001:db8:1:2:1111:2222:3333:4444'));
+      expect(ipBucket('2001:db8:1:2::1')).toBe(ipBucket('2001:db8:1:2:ffff::9'));
+      expect(ipBucket('2001:db8:1:3::1')).not.toBe(ipBucket('2001:db8:1:2::1'));
+      expect(ipBucket('::ffff:203.0.113.9')).toBe('203.0.113.9');
+      expect(maskIp('203.0.113.9')).toBe('203.0.113.x');
+      expect(maskIp('')).toBe('');
+    });
+
+    it('captchaToken đi tới bộ kiểm cho cả xin OTP nâng cấp/đổi số/xoá (bật TURNSTILE_ENFORCE không làm gãy luồng)', async () => {
+      const seen: unknown[] = [];
+      const gate = { siteKey: 'site', check: async (input: { token: unknown; action: string }) => void seen.push([input.action, input.token]) };
+      const { ConnectOtpService } = await import('./connect-otp.service.js');
+      const { ConnectSecrets } = await import('./connect-secrets.js');
+      const otp = new ConnectOtpService(h.databases, h.platform, h.limits, h.rates, ConnectSecrets.fromSecret('captcha-test-secret-0123456789abcdef'), { fake: h.fake }, { zaloReady: async () => false }, gate);
+      const owner = await sales('Sale Captcha');
+      const c = await guest(owner, 'Khách Captcha');
+      await otp.requestUpgrade({ id: A().id, slug: A().slug, name: A().name }, c.id, '0911000333', CTX(freshIp()), 'token-upgrade');
+      expect(seen).toContainEqual(['connect-otp', 'token-upgrade']);
+    });
+
+    it('khoá số sau khi nhập sai quá số lần (lockSeconds): không xin được mã mới trong thời gian khoá', async () => {
+      const owner = await sales('Sale Khoá');
+      const made = await h.staff.createCustomer(owner, { displayName: 'Khách Khoá', phone: '0911000444' }, A().slug);
+      const issued = await h.auth.startGuest({ tenantCode: A().slug, invitationCode: made.code }, CTX(freshIp()));
+      const claims = h.tokens.verify(issued.accessToken);
+      const principal: CustomerPrincipal = { kind: 'customer', tenantId: A().id, accountId: claims?.accountId as string, sessionId: claims?.sessionId as string, displayName: 'Khách Khoá' };
+      await h.platformPool.query(`UPDATE connect_platform_schema.otp_settings SET otp_max_attempts = 2, lock_seconds = 900, per_phone_hour = 50, per_ip_hour = 500, otp_resend_seconds = 10`);
+      const request = await h.auth.requestUpgrade(principal, { phone: '0911000444' }, CTX(freshIp()));
+      await rejects(h.auth.verifyUpgrade(principal, { requestId: request.requestId, code: '000000' }, CTX(freshIp())), 400);
+      await rejects(h.auth.verifyUpgrade(principal, { requestId: request.requestId, code: '000001' }, CTX(freshIp())), 400);
+      (h.rates as unknown as { entries: Map<string, { expiresAt: number }> }).entries.forEach((value, key) => { if (key.startsWith('otp:resend') || key.startsWith('otp:ip') || key.startsWith('otp:phone')) value.expiresAt = 0; });
+      await rejects(h.auth.requestUpgrade(principal, { phone: '0911000444' }, CTX(freshIp())), 429);
+    });
+
+    it('nhóm: người tạo link phải là trưởng/phó nhóm; link bật duyệt mặc định; vào bằng link chỉ thấy tin từ lúc tham gia', async () => {
+      const owner = await sales('Trưởng nhóm link');
+      const ownerMgr = await A().newStaff('Quản lý nhóm', [], ['connect.inbox.view', 'connect.invite.manage', 'connect.group.manage', 'connect.customer.view_all']);
+      const member = await A().newStaff('Thành viên link', [], ['connect.inbox.view', 'connect.invite.manage']);
+      const c1 = await guest(owner, 'Khách Cũ');
+      const group = await h.staff.createGroup(ownerMgr, { title: 'Nhóm link', customerIds: [c1.id], staffUserIds: [member.userId] });
+      await h.staff.chatFor(ownerMgr).then(({ chat, tenantId, viewer }) => chat.send(tenantId, viewer, group.id, { body: 'tin cũ bí mật' }));
+      // Thành viên thường (không phải trưởng/phó) không tạo được link nhóm.
+      await rejects(h.staff.createInvitation(member, { kind: 'group', groupConversationId: group.id }, A().slug), 404);
+      const link = await h.staff.createInvitation(ownerMgr, { kind: 'group', groupConversationId: group.id }, A().slug);
+      expect((await A().pool.query(`SELECT group_settings->>'joinApproval' AS a FROM connect_schema.conversations WHERE id = $1`, [group.id])).rows[0].a).toBe('true');
+      const joinerIssued = await h.auth.startGuest({ tenantCode: A().slug, invitationCode: link.code, displayName: 'Khách Mới' }, CTX(freshIp()));
+      const claims = h.tokens.verify(joinerIssued.accessToken);
+      const joiner: CustomerPrincipal = { kind: 'customer', tenantId: A().id, accountId: claims?.accountId as string, sessionId: claims?.sessionId as string, displayName: 'Khách Mới' };
+      await rejects(h.customers.chat.page(A().id, customerViewer(joiner), group.id, {}), 404);
+      const admin = await h.staff.chatFor(ownerMgr);
+      await admin.chat.groups.decideJoin(admin.tenantId, admin.viewer, group.id, joiner.accountId, true);
+      await admin.chat.send(admin.tenantId, admin.viewer, group.id, { body: 'tin sau khi vào' });
+      const bodies = (await h.customers.chat.page(A().id, customerViewer(joiner), group.id, {})).messages.map((m) => m.body);
+      expect(bodies).toEqual(['tin sau khi vào']);
+      // Khách được nhân viên thêm trực tiếp (không qua link) vẫn thấy lịch sử như trước.
+      expect((await h.customers.chat.page(A().id, c1.viewer, group.id, {})).messages.map((m) => m.body)).toContain('tin cũ bí mật');
+    });
+
+    it('đăng ký thiết bị: token đang gắn với khách khác không giành lại được; đăng xuất rồi thì đăng ký lại được; cấu hình Zalo production đòi https', async () => {
+      const owner = await sales('Sale Thiết bị');
+      const a = await guest(owner, 'Khách Thiết Bị A');
+      const b = await guest(owner, 'Khách Thiết Bị B');
+      const token = 'fcm-shared-token-0000000000000001';
+      await h.customers.registerDevice(a.principal, { kind: 'fcm', token });
+      await rejects(h.customers.registerDevice(b.principal, { kind: 'fcm', token }), 409);
+      await h.customers.registerDevice(a.principal, { kind: 'fcm', token });
+      await h.customers.removeDevice(a.principal, 'fcm', token);
+      await h.customers.registerDevice(b.principal, { kind: 'fcm', token });
+      expect((await A().pool.query(`SELECT account_id FROM connect_schema.customer_devices WHERE token = $1`, [token])).rows[0].account_id).toBe(b.id);
+      const { zaloEndpointsFromEnv } = await import('./zalo-oa-client.js');
+      expect(() => zaloEndpointsFromEnv({ NODE_ENV: 'production', ZALO_ZNS_URL: 'http://zns.example.com/x' } as never)).toThrow(/https/);
+      expect(zaloEndpointsFromEnv({ NODE_ENV: 'production' } as never).znsUrl).toMatch(/^https:/);
+      expect(zaloEndpointsFromEnv({ NODE_ENV: 'test', ZALO_ZNS_URL: 'http://127.0.0.1:9/zns' } as never).znsUrl).toBe('http://127.0.0.1:9/zns');
+    });
+
+    it('ghép QR: màn duyệt nhận tên máy + địa chỉ đã che + thời điểm; duyệt chỉ khi gõ đúng mã', async () => {
+      const owner = await sales('Sale Ghép');
+      const c = await guest(owner, 'Khách Ghép');
+      const started = await h.auth.startPairing({ deviceName: 'Laptop lạ' }, { ip: '203.0.113.77', userAgent: 'Mozilla/5.0 (Windows NT 10.0)' });
+      const info = await h.auth.pairingInfo(c.principal, started.code);
+      expect(info).toMatchObject({ deviceName: 'Laptop lạ', ipHint: '203.0.113.x' });
+      expect(new Date(info.createdAt).getTime()).toBeLessThanOrEqual(Date.now());
+      expect(JSON.stringify(info)).not.toContain('203.0.113.77');
+      await rejects(h.auth.decidePairing(c.principal, 'SAIMA234', true), 404);
+    });
+  });
 });

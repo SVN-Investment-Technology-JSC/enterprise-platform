@@ -705,7 +705,11 @@ export class ConnectStaffService {
         groupId = requireUuid(body?.groupConversationId, 'Mã nhóm');
         const group = await store.conversationById(db, groupId);
         if (!group || group.kind !== 'group') throw new NotFoundException('Không tìm thấy nhóm.');
-        if (!staffCan(p, CONNECT_PERMISSIONS.groupManage) && !(await store.isParticipant(db, groupId, 'staff', p.userId))) throw new NotFoundException('Không tìm thấy nhóm.');
+        // Link nhóm mời người ngoài vào: chỉ trưởng/phó nhóm hoặc người quản lý nhóm tạo được (thành viên thường thì không).
+        const role: string | null = (await store.activeParticipants(db, groupId)).find((m) => m.participant_type === 'staff' && m.participant_id === p.userId)?.role ?? null;
+        if (!staffCan(p, CONNECT_PERMISSIONS.groupManage) && role !== 'owner' && role !== 'deputy') throw new NotFoundException('Không tìm thấy nhóm.');
+        // Người vào bằng link phải được trưởng/phó nhóm DUYỆT (mặc định bật; nhóm đã chủ động chỉnh thì giữ nguyên).
+        if (!('joinApproval' in (group.group_settings as object))) await db.query(`UPDATE connect_schema.conversations SET group_settings = group_settings || '{"joinApproval": true}'::jsonb WHERE id = $1`, [groupId]);
       }
       let assignee: string | null = null;
       if (kind === 'tenant') {

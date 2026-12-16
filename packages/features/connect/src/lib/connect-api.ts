@@ -132,7 +132,7 @@ export const customerApi = {
   verifyUpgrade: (requestId: string, code: string) => postJson<IdentitySessionResponse>('/upgrade/verify', { requestId, code }),
   pairingStart: (deviceName: string) => postJson<{ pairingId: string; code: string; pollSecret: string; expiresInSeconds: number }>('/pairing/start', { deviceName }),
   pairingClaim: (pairingId: string, pollSecret: string) => postJson<{ status: 'pending' | 'denied' | 'expired' | 'approved'; session?: CustomerSessionResponse }>('/pairing/claim', { pairingId, pollSecret }),
-  pairingInfo: (code: string) => customerFetch(`${CUSTOMER_API_ROOT}/pairing/${encodeURIComponent(code)}`, { method: 'GET' }).then((r) => read<{ deviceName: string; userAgent: string; expiresAt: string }>(r)),
+  pairingInfo: (code: string) => customerFetch(`${CUSTOMER_API_ROOT}/pairing/${encodeURIComponent(code)}`, { method: 'GET' }).then((r) => read<{ deviceName: string; userAgent: string; ipHint: string; createdAt: string; expiresAt: string }>(r)),
   pairingDecide: (code: string, approve: boolean) => postJson<void>(`/pairing/${encodeURIComponent(code)}/${approve ? 'approve' : 'deny'}`),
   sessions: () => customerFetch(`${CUSTOMER_API_ROOT}/sessions`, { method: 'GET' }).then((r) => read<Array<{ id: string; platform: string; userAgent: string; lastUsedAt: string; current: boolean }>>(r)),
   revokeSession: (id: string) => customerFetch(`${CUSTOMER_API_ROOT}/sessions/${id}`, { method: 'DELETE' }).then((r) => read<void>(r)),

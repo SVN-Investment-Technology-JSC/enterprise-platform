@@ -148,6 +148,7 @@ export class ConnectGroups {
         const account = await store.accountById(tx, target);
         if (!account || account.status !== 'active') throw new ConflictException('Khách không còn hoạt động.');
         await store.addParticipant(tx, access.conversation.id, 'customer', target);
+        await store.hideHistoryBeforeNow(tx, access.conversation.id, target);
         await writeNotice(tx, tenantId, { conversationId: access.conversation.id, kind: 'added', actorName: viewer.name, groupTitle: access.conversation.title, text: `Bạn đã được duyệt vào nhóm "${access.conversation.title ?? 'trao đổi'}"`, customerRecipientIds: [target] });
       }
       await store.audit(tx, { actorType: viewer.type, actorId: viewer.id, action: approve ? 'group.join-approve' : 'group.join-reject', targetType: 'conversation', targetId: access.conversation.id, detail: { customer: target } });

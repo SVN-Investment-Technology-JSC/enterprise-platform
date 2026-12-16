@@ -128,7 +128,7 @@ CREATE INDEX IF NOT EXISTS connect_identity_sessions_identity_idx ON connect_pla
 
 CREATE TABLE IF NOT EXISTS connect_platform_schema.connect_otp_requests (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  purpose varchar(16) NOT NULL DEFAULT 'login' CHECK (purpose IN ('login', 'change_phone', 'delete', 'upgrade')),
+  purpose varchar(16) NOT NULL DEFAULT 'login' CHECK (purpose IN ('login', 'change_phone', 'change_phone_old', 'delete', 'upgrade')),
   tenant_id uuid,
   identity_id uuid,
   account_id uuid,
@@ -166,6 +166,8 @@ CREATE TABLE IF NOT EXISTS connect_platform_schema.device_pairings (
   device_name varchar(120) NOT NULL DEFAULT '',
   user_agent varchar(300) NOT NULL DEFAULT '',
   ip_hash char(64),
+  -- Địa chỉ đã che (vd. 203.0.113.x) để người duyệt nhận ra máy lạ.
+  ip_hint varchar(40) NOT NULL DEFAULT '',
   status varchar(10) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'denied', 'claimed')),
   tenant_id uuid,
   account_id uuid,

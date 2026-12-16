@@ -47,7 +47,7 @@ Khách (PWA, connect.svndts.com)                   Nhân viên (ERP web, /custom
 
 ## 3. Luồng
 
-1. **Mời** (nhân viên có `connect.invite.manage`): link cá nhân (tên/số biết trước, dùng một lần, tên điền sẵn), link/QR chung của công ty (tạo hội thoại MỚI vào hộp thư chung chưa phân công), link nhóm.
+1. **Mời** (nhân viên có `connect.invite.manage`): link cá nhân gắn tài khoản (tên/số biết trước, tên điền sẵn; GẮN THIẾT BỊ ĐẦU TIÊN: mở lại trên chính máy đó được, máy khác bị từ chối 409 và phải ghép QR hoặc nhân viên "Gửi lại link" thu hồi link cũ; hạn mặc định 48 giờ, đổi bằng `CONNECT_PERSONAL_LINK_HOURS` hoặc `expiresInHours`; nhân viên thấy "Link: chưa dùng / đã dùng trên <thiết bị>"), link/QR chung của công ty (tạo hội thoại MỚI vào hộp thư chung chưa phân công), link nhóm.
    Mã gốc chỉ trả một lần; DB chỉ giữ băm; thu hồi/hết hạn/số lần dùng. Link: `<CONNECT_PORTAL_ORIGIN>/<mã-dn>/moi/<mã>` và `/<mã-dn>/nhom/<mã>`.
 2. **Vãng lai**: mở link → tên → `POST /api/connect/v1/guest/start` → thẻ tenant (`cx1`) + hội thoại riêng. Giới hạn tốc độ theo IP (Super admin), captcha Turnstile nếu cấu hình.
 3. **Xác minh số (tuỳ chọn, khi OA đã cấu hình)**: nâng cấp (`upgrade/request|verify`) giữ nguyên tài khoản và lịch sử, gắn vào danh tính; hoặc đăng nhập (`auth/otp/request|verify`) trên máy mới.
@@ -55,7 +55,7 @@ Khách (PWA, connect.svndts.com)                   Nhân viên (ERP web, /custom
 4. **Nhiều doanh nghiệp**: danh tính liệt kê doanh nghiệp (`identity/tenants`, kèm số chưa đọc chỉ cho chính người đó), đổi thẻ theo tenant không cần OTP (`identity/tenants/:mã/token`),
    lời mời của doanh nghiệp mới → hỏi xác nhận "Tham gia <tên>?" (`pendingInvitation` rồi `identity/join`), tạo tài khoản MỚI ở đó, không sao chép gì. Doanh nghiệp chặn khách chỉ ảnh hưởng ở doanh nghiệp đó.
    Đăng xuất danh tính thu hồi mọi thẻ tenant con. Web giữ MỘT doanh nghiệp trong cookie; "ví" nhiều thẻ trên một máy là việc của app (mobile giữ nhiều thẻ Bearer).
-5. **Ghép thiết bị**: máy mới `pairing/start` (QR + mã 8 ký tự), máy cũ `pairing/:mã` xem tên máy rồi `approve|deny`, máy mới `pairing/claim` nhận phiên của ĐÚNG tài khoản (một lần, hạn 2 phút, audit).
+5. **Ghép thiết bị**: máy mới `pairing/start` (QR + mã 8 ký tự), máy cũ `pairing/:mã` xem tên máy, địa chỉ đã che và thời điểm rồi `approve|deny` (người duyệt PHẢI GÕ LẠI mã ngắn, màn duyệt không tự điền mã từ link/QR; chỉ duyệt máy của chính mình), máy mới `pairing/claim` nhận phiên của ĐÚNG tài khoản (một lần, hạn 2 phút, audit).
 6. **Đổi số / xoá danh tính** (`identity/phone/*`, `identity/delete/*`, cần OTP): tài khoản ở các doanh nghiệp chuyển `left`, dữ liệu hội thoại của doanh nghiệp được giữ.
 
 ## 4. API (hợp đồng cho web và mobile)
@@ -187,6 +187,27 @@ Payload (hợp đồng với web và ứng dụng khách; đối chiếu `Connec
 - Đăng ký: `GET push/config` (khoá VAPID công khai, cùng khoá `WEB_PUSH_VAPID_*` của chat nội bộ), `POST devices` (kind webpush|fcm), `POST devices/remove` khi đăng xuất, cổng tự làm mới đăng ký mỗi lần mở khi đã cho phép; ngắt thiết bị/đăng xuất thu hồi thiết bị gắn phiên.
 
 Biến môi trường cho kênh này: `WEB_PUSH_VAPID_PUBLIC_KEY`, `WEB_PUSH_VAPID_PRIVATE_KEY`, `WEB_PUSH_SUBJECT` (đã có, không thêm VAPID mới; không đặt thì khoá lưu trong DB mỗi tenant như chat nội bộ), `FIREBASE_SERVICE_ACCOUNT` (worker), `CONNECT_SECRET_KEY` (worker VÀ api, giống nhau; dùng cho Zalo), `CONNECT_PORTAL_ORIGIN`, `ZALO_ZNS_URL`/`ZALO_OAUTH_URL` (tuỳ chọn). Thông báo cho NHÂN VIÊN về khách: người phụ trách, người được giao và thành viên nhóm (khách chưa phân công: người giữ `connect.inbox.shared`); nhân viên ngoài phạm vi không nhận (có test).
+
+#### 4.3.12. Rà soát bảo mật độc lập: đã đóng và còn hoãn
+
+Đã đóng (có test ở `connect-security.integration.spec.ts`, `connect-scope.integration.spec.ts`, `connect-push.integration.spec.ts`):
+- **C1 tải tệp**: URL tải lên ký `content-length` đúng dung lượng khai báo; hoàn tất lệch dung lượng thì XOÁ object và bản ghi; job `ConnectMaintenance` (API, 6 giờ/lần) xoá tệp xin tải mà không hoàn tất/không gắn tin quá 24 giờ (bản ghi + object), phiên khách hết hạn >30 ngày và dữ liệu hết hạn ở DB nền tảng (ghép thiết bị, yêu cầu OTP, nhật ký OTP, phiên danh tính); `ActionLimiter` giới hạn theo (tenant, tài khoản) qua Valkey: tin 60/phút, tải tệp 30/10 phút, cảm xúc 120/phút, chỉnh sửa nhóm (ghi chú, bình chọn, ảnh, tên) 30/giờ; `guestFileMaxMb` áp thật cho khách vãng lai (T4, T5, L6).
+- **C2 nhắn riêng**: từ nhóm hoặc bằng `connect.customer.message` tạo hội thoại 1-1 RIÊNG (`conversations.peer_staff_id`) cho (nhân viên, khách), KHÔNG thêm nhân viên vào hội thoại chính của người phụ trách; người phụ trách chỉ được báo. Giao trao đổi/mời đồng nghiệp (có chủ ý) vẫn thấy lịch sử. Danh bạ tìm rộng chỉ trả id và tên với khách ngoài phạm vi (không người phụ trách, mức chia sẻ, số điện thoại, khả năng liên lạc).
+- **C3 link cá nhân**: gắn thiết bị đầu tiên (xem mục 3), hạn 48 giờ, trạng thái hiển thị cho nhân viên.
+- **T1**: "đang nhập" của khách chỉ tới phòng riêng của các nhân viên API trả về, không phát vào phòng công ty.
+- **T2**: nginx (cả `nginx.conf` và `nginx.docker.conf`) có server block riêng cho `connect.svndts.com` (đổi `server_name` nếu `CONNECT_PORTAL_HOST` khác): chỉ `/api/connect/`, `/realtime/socket.io`, Next (giao diện khách, `/.well-known`); `/api/*` khác, `/livekit`, `/realtime/*` khác trả 404. Cả hai server block ghi đè `X-Forwarded-Host` bằng `$host` (client không giả được host cổng khách). Cần deploy lại gateway.
+- **T3**: `captchaToken` đi qua mọi yêu cầu OTP (đăng nhập, nâng cấp, đổi số, xoá) nên bật `TURNSTILE_ENFORCE=true` ở production không làm gãy luồng; giới hạn IPv6 theo /64; kiểm hạn mức số khách TRONG giao dịch sau khoá tư vấn (không còn TOCTOU).
+- **T5**: `lockSeconds` áp thật (sai quá số lần thì khoá số điện thoại đó, không xin được mã mới trong thời gian khoá).
+- **T6**: màn duyệt ghép thiết bị hiện tên máy, địa chỉ đã che (203.0.113.x) và thời điểm; bắt gõ lại mã; cảnh báo "Chỉ duyệt máy của chính bạn".
+- **T7**: phản hồi xin OTP được cân bằng thời gian (tối thiểu `CONNECT_OTP_MIN_RESPONSE_MS`, mặc định 1500 ms ở production, 0 ở môi trường khác) nên không dò được số đã có danh tính qua độ trễ.
+- **T8**: đổi số cần HAI mã (số mới và SỐ CŨ): `identity/phone/request` trả `requestId` + `oldRequestId`; `identity/phone/verify` nhận `{requestId, code, oldRequestId, oldCode}`.
+- **T9**: link nhóm chỉ do trưởng/phó nhóm hoặc người quản lý nhóm tạo; bật duyệt mặc định (nếu nhóm chưa chỉnh); khách vào bằng link chỉ thấy tin từ lúc tham gia (`cleared_seq`).
+- **L2** (bỏ trạng thái chung `guestDays`), **L3** (service worker chỉ nhận đường dẫn bắt đầu bằng `/` không phải `//`), **L7** (`ZALO_ZNS_URL`/`ZALO_OAUTH_URL` phải https ở production), **L9** (token thiết bị đang gắn với khách khác không giành lại được, 409), **L10** (`portal/:tenantCode` giới hạn 120 lần/phút/IP), **L6** (retention + chỉ mục `previous_refresh_hash`).
+- **L8**: migration core 0061–0064 và platform 0031 CHƯA áp ở DB nào (prod chưa áp), nên các sửa được ghi thẳng vào file migration (không thêm migration mới).
+
+Hoãn (có lý do): **L1** bỏ mã nhân viên khỏi DTO khách (cảm xúc/ghim/nhắc tên) và seq theo hội thoại: mã nhân viên đã hiện ở `senderId` của chính tin nhân viên gửi và bộ đếm seq toàn tenant không lộ nội dung; đổi cần đổi hợp đồng với mobile, làm cùng đợt mobile. **L4** thu hẹp CSP: `img-src https:` và `connect-src https:` cần vì URL tệp ký trỏ tới kho đối tượng (máy chủ MinIO/S3) chưa biết cố định; `unsafe-inline` cho script do Next cần; thu hẹp khi có host kho cố định. **L5** khách bị chặn tạo lại tài khoản qua link chung: khách vãng lai không có danh tính ổn định (chỉ IP, đã có giới hạn tốc độ); khách đã xác minh số bị chặn theo danh tính.
+
+Biến môi trường mới: `CONNECT_PERSONAL_LINK_HOURS` (api, mặc định 48), `CONNECT_OTP_MIN_RESPONSE_MS` (api, mặc định 1500 ở production), `CONNECT_MAX_FILE_MB` (đã có), `TURNSTILE_ENFORCE` (api; bật ở production).
 
 ### 4.4. Super admin (`/api/platform/v1/connect-admin`, chỉ web)
 

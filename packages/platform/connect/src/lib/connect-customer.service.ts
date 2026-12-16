@@ -169,7 +169,8 @@ export class ConnectCustomerService {
     if (body.kind === 'webpush' && (!isAllowedPushEndpoint(token) || !body.keys?.p256dh || !body.keys?.auth)) throw new BadRequestException('Đăng ký thông báo trình duyệt không hợp lệ.');
     if (body.kind === 'fcm' && !/^[\x21-\x7E]{20,4096}$/.test(token)) throw new BadRequestException('Mã thiết bị không hợp lệ.');
     const platform = ['web', 'android', 'ios'].includes(String(body.platform)) ? String(body.platform) : body.kind === 'webpush' ? 'web' : 'android';
-    await store.upsertDevice(await this.databases.pool(p.tenantId), { accountId: p.accountId, sessionId: p.sessionId, kind: body.kind, platform, token, keys: body.kind === 'webpush' ? { p256dh: body.keys?.p256dh, auth: body.keys?.auth } : null });
+    const ok = await store.upsertDevice(await this.databases.pool(p.tenantId), { accountId: p.accountId, sessionId: p.sessionId, kind: body.kind, platform, token, keys: body.kind === 'webpush' ? { p256dh: body.keys?.p256dh, auth: body.keys?.auth } : null });
+    if (!ok) throw new ConflictException('Thiết bị này đang đăng ký cho một tài khoản khác. Hãy đăng xuất ở tài khoản kia rồi thử lại.');
   }
 
   async removeDevice(p: CustomerPrincipal, kind: unknown, token: unknown): Promise<void> {

@@ -18,7 +18,7 @@ interface Props {
   readonly view: PortalView;
   readonly tenantCode?: string;
   readonly invitationCode?: string;
-  /** Mã ghép thiết bị (từ QR trên máy mới) cho màn duyệt. */
+  /** Mã ghép từ QR (KHÔNG tự điền vào màn duyệt: người duyệt phải gõ lại mã). */
   readonly pairingCode?: string;
   /** Hội thoại mở sẵn (từ đường dẫn của thông báo đẩy `/<mã-dn>/chat/<id>`). */
   readonly conversationId?: string;
@@ -48,12 +48,12 @@ function recalled(): Array<{ code: string; name: string }> {
 
 const deviceName = () => (typeof navigator === 'undefined' ? 'Thiết bị mới' : `${navigator.platform || 'Thiết bị'} · ${navigator.userAgent.includes('Mobile') ? 'điện thoại' : 'máy tính'}`);
 
-export function CustomerPortalApp({ view, tenantCode, invitationCode, pairingCode, conversationId, navigate }: Props) {
+export function CustomerPortalApp({ view, tenantCode, invitationCode, conversationId, navigate }: Props) {
   // PWA: service worker của cổng (vỏ ngoại tuyến + nhận thông báo đẩy); lỗi đăng ký thì bỏ qua, cổng vẫn chạy bình thường.
   useEffect(() => {
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/connect-sw.js').catch(() => undefined);
   }, []);
-  if (view === 'approve') return <main className={`${styles.root} ${styles.page}`}><ApproveBox initialCode={pairingCode ?? ''} /></main>;
+  if (view === 'approve') return <main className={`${styles.root} ${styles.page}`}><ApproveBox /></main>;
   if (view === 'home') return <Home navigate={navigate} />;
   if (view === 'invite' && tenantCode && invitationCode) return <Invite tenantCode={tenantCode} invitationCode={invitationCode} navigate={navigate} />;
   if (view === 'pair') return <Pair navigate={navigate} />;
@@ -264,17 +264,24 @@ function Chat({ tenantCode, initialConversationId, navigate }: { tenantCode: str
 }
 
 /** Máy đang đăng nhập duyệt máy mới: nhập mã hiện trên máy mới, xem tên máy rồi mới đồng ý. */
-function ApproveBox({ initialCode = '' }: { initialCode?: string }) {
-  const [code, setCode] = useState(initialCode);
-  const [info, setInfo] = useState<{ deviceName: string }>();
+function ApproveBox() {
+  // Người duyệt PHẢI GÕ LẠI mã ngắn đang hiện trên máy mới (không tự điền từ link/QR), nên không ai duyệt được máy lạ chỉ bằng cách bấm một đường link.
+  const [code, setCode] = useState('');
+  const [info, setInfo] = useState<{ deviceName: string; userAgent: string; ipHint: string; createdAt: string }>();
   const [message, setMessage] = useState<string>();
   return (
     <div className={styles.card}>
       <strong><ShieldCheck size={16} /> Đăng nhập máy khác</strong>
-      <label className={styles.field}><span>Mã hiện trên máy mới</span><input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={9} autoCapitalize="characters" /></label>
+      <p className={styles.err} style={{ padding: 0 }} role="note">Chỉ duyệt máy của chính bạn.</p>
+      <label className={styles.field}><span>Gõ mã hiện trên máy mới</span><input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={9} autoCapitalize="characters" autoComplete="off" /></label>
       {!info ? <button type="button" className={styles.btn} disabled={code.replace(/[^A-Z0-9]/g, '').length !== 8} onClick={() => void customerApi.pairingInfo(code).then(setInfo).catch((e: unknown) => setMessage(e instanceof Error ? e.message : 'Mã không đúng.'))}>Kiểm tra mã</button> : (
         <>
-          <p>Cho phép “{info.deviceName}” vào tài khoản này?</p>
+          <div className={styles.bar} style={{ display: 'grid' }}>
+            <span>Máy: <strong>{info.deviceName}</strong></span>
+            <span>{info.userAgent.slice(0, 80)}</span>
+            <span>Địa chỉ: {info.ipHint || 'không rõ'} · {new Date(info.createdAt).toLocaleTimeString('vi-VN')}</span>
+          </div>
+          <p>Cho phép máy này vào tài khoản của bạn?</p>
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => void customerApi.pairingDecide(code, true).then(() => { setMessage('Đã cho phép. Máy mới sẽ tự vào.'); setInfo(undefined); setCode(''); })}>Cho phép</button>
             <button type="button" className={styles.btn} onClick={() => void customerApi.pairingDecide(code, false).then(() => { setMessage('Đã từ chối.'); setInfo(undefined); setCode(''); })}>Từ chối</button>

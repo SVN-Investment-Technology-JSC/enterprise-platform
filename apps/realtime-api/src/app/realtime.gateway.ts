@@ -293,7 +293,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       if (!recipients) return;
       const envelope = typingEnvelope(claims.tenantId, claims.accountId, conversationId, '');
       for (const accountId of recipients.customers) await this.emitRoomEvent(connectCustomerRoom(claims.tenantId, accountId), envelope);
-      if (recipients.staffUserIds.length > 0) await this.emitRoomEvent(tenantRoom(claims.tenantId), envelope);
+      // "Đang nhập" của khách chỉ tới ĐÚNG những nhân viên API đã trả (người phụ trách, được giao, thành viên): không phát vào phòng công ty nên nhân viên ngoài phạm vi không biết khách/hội thoại nào đang nhập.
+      for (const staffUserId of recipients.staffUserIds.slice(0, 50)) await this.emitRoomEvent(userRoom(claims.tenantId, staffUserId), envelope);
     } catch {
       // Tín hiệu tạm: best-effort.
     }

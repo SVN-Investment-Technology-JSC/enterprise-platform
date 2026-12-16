@@ -20,6 +20,28 @@ import { sha256 } from './connect-store.js';
 import type { OtpProvider } from './otp-providers.js';
 
 /** Điểm cắm captcha (Turnstile). Chưa cấu hình thì `siteKey = null` và `check` không làm gì. */
+/**
+ * Nhóm IP để giới hạn tốc độ: IPv4 giữ nguyên; IPv6 gom theo /64 (một thuê bao có cả dải /64 nên đổi địa chỉ trong dải không né được giới hạn).
+ */
+export function ipBucket(ip: string): string {
+  if (!ip.includes(':')) return ip;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+  if (mapped) return mapped[1];
+  const [head, tail = ''] = ip.toLowerCase().split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const groups = ip.includes('::') ? [...left, ...Array(Math.max(8 - left.length - right.length, 0)).fill('0'), ...right] : left;
+  return `${groups.slice(0, 4).map((g) => g.padStart(4, '0')).join(':')}/64`;
+}
+
+/** Địa chỉ đã che để hiển thị cho người duyệt (203.0.113.x; IPv6 chỉ giữ 3 nhóm đầu). */
+export function maskIp(ip: string): string {
+  if (!ip) return '';
+  if (ip.includes(':')) return `${ipBucket(ip).split(':').slice(0, 3).join(':')}::/48`;
+  const parts = ip.split('.');
+  return parts.length === 4 ? `${parts.slice(0, 3).join('.')}.x` : '';
+}
+
 export interface CaptchaGate {
   readonly siteKey: string | null;
   check(input: { token: unknown; ip: string; action: string; client?: string }): Promise<void>;
@@ -56,7 +78,7 @@ export interface RequestOtpResult extends RequestOtpResponse {
 }
 
 interface IssueInput {
-  readonly purpose: 'login' | 'change_phone' | 'delete' | 'upgrade';
+  readonly purpose: 'login' | 'change_phone' | 'change_phone_old' | 'delete' | 'upgrade';
   readonly tenant: TenantRef | null;
   readonly identity: IdentityRow | null;
   readonly accountId?: string;
@@ -87,7 +109,7 @@ export class ConnectOtpService {
   ) {}
 
   hashIp(ip: string): string {
-    return this.secrets.hmac('ip', ip || 'unknown');
+    return this.secrets.hmac('ip', ipBucket(ip || 'unknown'));
   }
 
   hashPhone(phone: string): string {
@@ -160,7 +182,7 @@ export class ConnectOtpService {
   }
 
   /** Xin mã cho thao tác nhạy cảm của danh tính đã đăng nhập: đổi số (mã tới SỐ MỚI) hoặc xoá danh tính (mã tới số hiện tại). */
-  async requestForIdentity(identity: IdentityRow, purpose: 'change_phone' | 'delete', newPhone: unknown, context: OtpRequestContext): Promise<RequestOtpResult> {
+  async requestForIdentity(identity: IdentityRow, purpose: 'change_phone' | 'change_phone_old' | 'delete', newPhone: unknown, context: OtpRequestContext, captchaToken?: unknown): Promise<RequestOtpResult> {
     let phone = identity.phone_e164;
     let eligible = true;
     if (purpose === 'change_phone') {
@@ -171,15 +193,36 @@ export class ConnectOtpService {
       const other = await this.platform.identityByPhone(normalized);
       eligible = !other || other.id === identity.id ? normalized !== identity.phone_e164 : false;
     }
-    return this.issue({ purpose, tenant: null, identity, phone, eligible, invitationHash: null, context });
+    return this.issue({ purpose, tenant: null, identity, phone, eligible, invitationHash: null, context }, captchaToken);
   }
 
   /** Khách vãng lai xác minh số điện thoại (tuỳ chọn) để nâng cấp tài khoản: mã tới số nhập vào, tính vào hạn mức OTP của doanh nghiệp. */
-  async requestUpgrade(tenant: TenantRef, accountId: string, phone: string, context: OtpRequestContext): Promise<RequestOtpResult> {
-    return this.issue({ purpose: 'upgrade', tenant, identity: null, phone, eligible: true, invitationHash: null, context, accountId });
+  async requestUpgrade(tenant: TenantRef, accountId: string, phone: string, context: OtpRequestContext, captchaToken?: unknown): Promise<RequestOtpResult> {
+    return this.issue({ purpose: 'upgrade', tenant, identity: null, phone, eligible: true, invitationHash: null, context, accountId }, captchaToken);
   }
 
+  /**
+   * Cân bằng thời gian phản hồi: gửi OTP thật chậm hơn nhiều so với bỏ qua (số chưa có tài khoản), nên đo độ trễ sẽ dò được số nào đã có danh tính. Mọi phản hồi (thành công,
+   * bỏ qua, hay lỗi giới hạn) đều đợi cho đủ `CONNECT_OTP_MIN_RESPONSE_MS` (mặc định 1500 ms ở production, 0 ở môi trường khác).
+   */
   private async issue(input: IssueInput, captchaToken?: unknown): Promise<RequestOtpResult> {
+    const started = Date.now();
+    const minMs = Number(process.env['CONNECT_OTP_MIN_RESPONSE_MS'] ?? (process.env['NODE_ENV'] === 'production' ? 1500 : 0)) || 0;
+    const wait = async () => {
+      const remaining = minMs - (Date.now() - started);
+      if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining + Math.floor(Math.random() * 100)));
+    };
+    try {
+      const result = await this.issueNow(input, captchaToken);
+      await wait();
+      return result;
+    } catch (error) {
+      await wait();
+      throw error;
+    }
+  }
+
+  private async issueNow(input: IssueInput, captchaToken?: unknown): Promise<RequestOtpResult> {
     const { tenant, phone, context } = input;
     await this.captcha.check({ token: captchaToken, ip: context.ip, action: 'connect-otp', client: context.userAgent.slice(0, 80) });
     const settings = await this.settingsFor(tenant?.id ?? null);
@@ -188,6 +231,8 @@ export class ConnectOtpService {
     const logTenant = tenant?.id ?? '00000000-0000-0000-0000-000000000000';
     const tail = phone.slice(-3);
 
+    const lockTtl = await this.rates.flagTtl(`otp:lock:${phoneHash}`);
+    if (lockTtl > 0) await this.tooMany(logTenant, ipHash, phoneHash, tail, 'locked', lockTtl);
     // 1. Giới hạn theo IP, số điện thoại, giãn cách gửi lại: áp cho MỌI yêu cầu nên không tiết lộ danh tính có thật hay không.
     const ipHit = await this.rates.hit(`otp:ip:${ipHash}`, 3600);
     if (ipHit.count > settings.perIpHour) await this.tooMany(logTenant, ipHash, phoneHash, tail, 'ip_limit', ipHit.ttlSeconds);
@@ -261,7 +306,11 @@ export class ConnectOtpService {
     if (!attempt) throw genericOtpFailure();
     const given = Buffer.from(this.codeHash(row.id, code.trim()), 'utf8');
     const expected = Buffer.from(row.code_hash, 'utf8');
-    if (given.length !== expected.length || !timingSafeEqual(given, expected)) throw genericOtpFailure();
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+      // Sai quá số lần cho phép: khoá số này `lockSeconds` (không xin được mã mới trong thời gian đó).
+      if (attempt.attempts >= attempt.max_attempts) await this.rates.setFlag(`otp:lock:${this.hashPhone(row.phone)}`, (await this.settingsFor(row.tenant_id)).lockSeconds);
+      throw genericOtpFailure();
+    }
     return attempt;
   }
 }

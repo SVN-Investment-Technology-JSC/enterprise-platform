@@ -44,7 +44,13 @@ export interface ZaloEndpoints {
 }
 
 export function zaloEndpointsFromEnv(env: NodeJS.ProcessEnv = process.env): ZaloEndpoints {
-  return { znsUrl: env['ZALO_ZNS_URL']?.trim() || DEFAULT_ZNS_URL, oauthUrl: env['ZALO_OAUTH_URL']?.trim() || DEFAULT_OAUTH_URL };
+  const znsUrl = env['ZALO_ZNS_URL']?.trim() || DEFAULT_ZNS_URL;
+  const oauthUrl = env['ZALO_OAUTH_URL']?.trim() || DEFAULT_OAUTH_URL;
+  // Access token và App Secret đi trong các yêu cầu này: ở production chỉ nhận https (từ chối cấu hình http để không lộ bí mật qua mạng).
+  if (env['NODE_ENV'] === 'production') {
+    for (const url of [znsUrl, oauthUrl]) if (!/^https:\/\//i.test(url)) throw new Error('ZALO_ZNS_URL và ZALO_OAUTH_URL phải là địa chỉ https.');
+  }
+  return { znsUrl, oauthUrl };
 }
 
 export interface ZaloTokenSet {

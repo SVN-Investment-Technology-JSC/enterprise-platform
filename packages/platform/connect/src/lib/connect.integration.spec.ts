@@ -399,8 +399,19 @@ integration('SVN Connect (PostgreSQL tạm)', () => {
       await h.customers.chat.send(a.id, customerViewer(one.principal), (await directOf(one.principal)).id, { body: 'giữ lại' });
       resetRates();
       const newPhone = freshPhone();
+      h.fake.sent.length = 0;
       const req = await h.auth.requestPhoneChange(identity, newPhone, CTX(freshIp()));
-      const profile = await h.auth.verifyPhoneChange(identity, { requestId: req.requestId, code: h.fake.last()?.code }, CTX(freshIp()));
+      // Đổi số cần HAI mã: một tới số mới, một tới SỐ CŨ (kẻ chiếm phiên không tự đổi số được).
+      const toNew = h.fake.sent.find((m) => m.requestId === req.requestId);
+      const toOld = h.fake.sent.find((m) => m.requestId === req.oldRequestId);
+      expect(toNew?.phoneE164).toContain(newPhone.slice(1));
+      expect(toOld?.phoneE164).toContain(one.phone.slice(1));
+      await rejects(h.auth.verifyPhoneChange(identity, { requestId: req.requestId, code: toNew?.code }, CTX(freshIp())), 400);
+      await rejects(h.auth.verifyPhoneChange(identity, { requestId: req.requestId, code: toNew?.code, oldRequestId: req.oldRequestId, oldCode: "000000" }, CTX(freshIp())), 400);
+      resetRates();
+      const req2 = await h.auth.requestPhoneChange(identity, newPhone, CTX(freshIp()));
+      const code = (id: string | undefined) => h.fake.sent.filter((m) => m.requestId === id).at(-1)?.code;
+      const profile = await h.auth.verifyPhoneChange(identity, { requestId: req2.requestId, code: code(req2.requestId), oldRequestId: req2.oldRequestId, oldCode: code(req2.oldRequestId) }, CTX(freshIp()));
       expect(profile.phoneMasked).toContain('+84');
       expect((await h.staff.customers(a.staff.agent, {})).find((c) => c.id === one.principal.accountId)?.phone).toBe('+84' + newPhone.slice(1));
       // Số đã thuộc danh tính khác: không gửi mã, phản hồi vẫn chung.
@@ -409,7 +420,7 @@ integration('SVN Connect (PostgreSQL tạm)', () => {
       h.fake.sent.length = 0;
       const dup = await h.auth.requestPhoneChange(identity, other.phone, CTX(freshIp()));
       expect(dup.requestId).toBeTruthy();
-      expect(h.fake.sent).toHaveLength(0);
+      expect(h.fake.sent.some((m) => m.phoneE164.includes(other.phone.slice(1)))).toBe(false);
 
       resetRates();
       const del = await h.auth.requestDelete(identity, CTX(freshIp()));
@@ -667,6 +678,10 @@ integration('SVN Connect (PostgreSQL tạm)', () => {
       const groupInvite = await h.staff.createInvitation(t.staff.manager, { kind: 'group', groupConversationId: group.id }, t.slug);
       expect(groupInvite.path).toBe(`/cty-a/nhom/${groupInvite.code}`);
       const joiner = await guest(t, 'Khách Qua Link Nhóm', groupInvite.code);
+      // Link nhóm: mặc định phải được trưởng/phó nhóm DUYỆT; khách chưa vào nhóm thì chưa thấy gì.
+      expect((await h.customers.list(joiner.principal)).items.map((c) => c.id)).not.toContain(group.id);
+      const approver = await h.staff.chatFor(t.staff.manager);
+      await approver.chat.groups.decideJoin(approver.tenantId, approver.viewer, group.id, joiner.principal.accountId, true);
       expect((await h.customers.list(joiner.principal)).items.map((c) => c.id)).toContain(group.id);
     });
 
