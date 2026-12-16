@@ -172,7 +172,9 @@ describe('resolveEffectiveFeatures', () => {
   it('mặc định bật khi không có ghi đè và không có gói', () => {
     const features = resolveEffectiveFeatures({ now: NOW });
     expect(features.length).toBeGreaterThan(0);
-    expect(features.every((item) => item.enabled && item.source === 'default')).toBe(true);
+    // Mọi tính năng cũ bật sẵn; riêng tính năng phải bật tường minh (defaultEnabled: false, vd. SVN Connect) thì TẮT.
+    expect(features.filter((item) => item.featureKey !== 'feature.connect').every((item) => item.enabled && item.source === 'default')).toBe(true);
+    expect(features.find((item) => item.featureKey === 'feature.connect')).toMatchObject({ enabled: false, source: 'default' });
   });
 
   it('ghi đè thắng gói; gói thắng mặc định', () => {

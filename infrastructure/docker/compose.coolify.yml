@@ -196,9 +196,25 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      # SVN Connect (chat với khách hàng, docs/svn-connect.md). CONNECT_SECRET_KEY: khoá GỐC mã hoá bí mật Zalo OA ở DB nền tảng (>= 32 ký tự, tạo một lần ở Coolify,
+      # KHÔNG đổi sau khi đã nhập OA, không dùng chung với khoá khác). CONNECT_SESSION_SECRET: khoá ký thẻ khách (tuỳ chọn; trống thì dẫn xuất từ INTERNAL_SERVICE_TOKEN,
+      # phải GIỐNG ở api và realtime-api). CONNECT_PORTAL_ORIGIN: địa chỉ cổng khách, vd. https://connect.svndts.com. VALKEY_URL: bộ đếm giới hạn OTP dùng chung nhiều replica.
+      CONNECT_SECRET_KEY: ${CONNECT_SECRET_KEY:-}
+      CONNECT_SESSION_SECRET: ${CONNECT_SESSION_SECRET:-}
+      CONNECT_PORTAL_ORIGIN: ${CONNECT_PORTAL_ORIGIN:-}
+      CONNECT_APP_NAME: ${CONNECT_APP_NAME:-SVN ERP}
+      CONNECT_APP_IOS_URL: ${CONNECT_APP_IOS_URL:-}
+      CONNECT_APP_ANDROID_URL: ${CONNECT_APP_ANDROID_URL:-}
+      CONNECT_ANDROID_PACKAGE: ${CONNECT_ANDROID_PACKAGE:-}
+      CONNECT_MAX_FILE_MB: ${CONNECT_MAX_FILE_MB:-25}
+      CONNECT_PERSONAL_LINK_HOURS: ${CONNECT_PERSONAL_LINK_HOURS:-48}
+      CONNECT_OTP_MIN_RESPONSE_MS: ${CONNECT_OTP_MIN_RESPONSE_MS:-1500}
+      VALKEY_URL: redis://realtime:${VALKEY_PASSWORD:?}@valkey:6379
     depends_on:
       migrator:
         condition: service_completed_successfully
+      valkey:
+        condition: service_healthy
     init: true
     restart: unless-stopped
 
@@ -432,6 +448,9 @@ services:
       RABBITMQ_URL: amqp://platform:${RABBITMQ_PASSWORD:?}@rabbitmq:5672
       VALKEY_URL: redis://realtime:${VALKEY_PASSWORD:?}@valkey:6379
       REALTIME_ALLOWED_ORIGINS: ${REALTIME_ALLOWED_ORIGINS:?}
+      # SVN Connect: cổng khách được nối socket (cùng CONNECT_SESSION_SECRET hoặc INTERNAL_SERVICE_TOKEN như api).
+      CONNECT_PORTAL_ORIGIN: ${CONNECT_PORTAL_ORIGIN:-}
+      CONNECT_SESSION_SECRET: ${CONNECT_SESSION_SECRET:-}
       REALTIME_DELIVERY_ENABLED: ${REALTIME_DELIVERY_ENABLED:-false}
       REALTIME_MUTATIONS_ENABLED: ${REALTIME_MUTATIONS_ENABLED:-true}
       # Cuộc gọi thoại/video (docs/internal-calls.md): mời/chuông ở đây, hình và tiếng qua máy chủ `livekit`. Không đặt LIVEKIT_API_KEY thì nút gọi tự ẩn.
@@ -554,6 +573,10 @@ services:
       APNS_TEAM_ID: ${APNS_TEAM_ID:-W689RPSPTX}
       APNS_VOIP_TOPIC: ${APNS_VOIP_TOPIC:-com.savina.enterprise.platform.voip}
       WEB_PUSH_SUBJECT: ${WEB_PUSH_SUBJECT:-}
+      # SVN Connect: thông báo cho KHÁCH (hàng connect.push.v1, dùng chung WEB_PUSH_* và FIREBASE_SERVICE_ACCOUNT ở trên). CONNECT_SECRET_KEY phải GIỐNG api (giải mã Zalo OA để báo Zalo);
+      # thiếu thì chỉ bỏ kênh Zalo. WORKER_CONNECT_PUSH_PREFETCH: số tin xử lý song song (mặc định 2).
+      CONNECT_SECRET_KEY: ${CONNECT_SECRET_KEY:-}
+      WORKER_CONNECT_PUSH_PREFETCH: ${WORKER_CONNECT_PUSH_PREFETCH:-2}
       # Số kết nối DB tối đa của worker cho MỖI công ty, dùng chung cho mọi consumer. Mỗi sự kiện giữ HAI kết nối cùng lúc (hộp đã-xử-lý + việc
       # của handler) nên 8 kết nối bị 4 sự kiện song song chiếm hết, các consumer khác chờ tới hết hạn (sự cố 14/12: tin chat, thông báo đẩy
       # chậm cả giờ). Mặc định 32; DB tối đa 300 kết nối.
@@ -616,6 +639,8 @@ services:
       FINANCE_API_BASE_URL: http://finance-api:3341
       # Tuỳ chọn: thay vân tay SHA-256 app Android cho `/.well-known/assetlinks.json` (vắng thì dùng danh sách trong mã).
       ANDROID_APP_SHA256_FINGERPRINTS: ${ANDROID_APP_SHA256_FINGERPRINTS:-}
+      # SVN Connect: host cổng khách (vd. connect.svndts.com). Không đặt thì cổng khách tắt hoàn toàn. Trên host này chỉ phục vụ giao diện khách, mọi trang ERP trả 404.
+      CONNECT_PORTAL_HOST: ${CONNECT_PORTAL_HOST:-}
     depends_on:
       api:
         condition: service_healthy

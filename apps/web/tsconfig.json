@@ -57,16 +57,19 @@
       "path": "../../packages/shared/brand-icon"
     },
     {
-      "path": "../../packages/features/mail"
-    },
-    {
       "path": "../../packages/features/report"
     },
     {
       "path": "../../packages/features/module-shell"
     },
     {
+      "path": "../../packages/features/mail"
+    },
+    {
       "path": "../../packages/features/hrm"
+    },
+    {
+      "path": "../../packages/features/connect"
     },
     {
       "path": "../../packages/features/chat"
@@ -88,6 +91,9 @@
     },
     {
       "path": "../../packages/contracts/data-import"
+    },
+    {
+      "path": "../../packages/contracts/connect"
     },
     {
       "path": "../../packages/contracts/chat"

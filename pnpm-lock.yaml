@@ -237,6 +237,9 @@ importers:
       '@enterprise-platform/platform-chat':
         specifier: workspace:*
         version: link:../../packages/platform/chat
+      '@enterprise-platform/platform-connect':
+        specifier: workspace:*
+        version: link:../../packages/platform/connect
       '@enterprise-platform/platform-data-import':
         specifier: workspace:*
         version: link:../../packages/platform/data-import
@@ -285,6 +288,9 @@ importers:
       pg:
         specifier: ^8.23.0
         version: 8.23.0
+      redis:
+        specifier: ^6.3.0
+        version: 6.3.0(@opentelemetry/api@1.9.1)
       reflect-metadata:
         specifier: ^0.2.0
         version: 0.2.2
@@ -304,6 +310,9 @@ importers:
       '@types/cookie-parser':
         specifier: ^1.4.10
         version: 1.4.10(@types/express@5.0.6)
+      jose:
+        specifier: ^6.2.9
+        version: 6.2.9
 
   apps/api-e2e: {}
 
@@ -1067,6 +1076,9 @@ importers:
       '@enterprise-platform/contracts-chat':
         specifier: workspace:*
         version: link:../../packages/contracts/chat
+      '@enterprise-platform/contracts-connect':
+        specifier: workspace:*
+        version: link:../../packages/contracts/connect
       '@enterprise-platform/contracts-identity':
         specifier: workspace:*
         version: link:../../packages/contracts/identity
@@ -1082,6 +1094,9 @@ importers:
       '@enterprise-platform/module-notifications':
         specifier: workspace:*
         version: link:../../packages/modules/notifications
+      '@enterprise-platform/platform-connect':
+        specifier: workspace:*
+        version: link:../../packages/platform/connect
       '@enterprise-platform/platform-module-access':
         specifier: workspace:*
         version: link:../../packages/platform/module-access
@@ -1378,6 +1393,9 @@ importers:
       '@enterprise-platform/contracts-chat':
         specifier: workspace:*
         version: link:../../packages/contracts/chat
+      '@enterprise-platform/contracts-connect':
+        specifier: workspace:*
+        version: link:../../packages/contracts/connect
       '@enterprise-platform/contracts-data-import':
         specifier: workspace:*
         version: link:../../packages/contracts/data-import
@@ -1399,6 +1417,9 @@ importers:
       '@enterprise-platform/feature-chat':
         specifier: workspace:*
         version: link:../../packages/features/chat
+      '@enterprise-platform/feature-connect':
+        specifier: workspace:*
+        version: link:../../packages/features/connect
       '@enterprise-platform/feature-hrm':
         specifier: workspace:*
         version: link:../../packages/features/hrm
@@ -1543,6 +1564,9 @@ importers:
       '@enterprise-platform/platform-chat':
         specifier: workspace:*
         version: link:../../packages/platform/chat
+      '@enterprise-platform/platform-connect':
+        specifier: workspace:*
+        version: link:../../packages/platform/connect
       '@enterprise-platform/platform-entitlement':
         specifier: workspace:*
         version: link:../../packages/platform/entitlement
@@ -1582,6 +1606,9 @@ importers:
       pg:
         specifier: ^8.23.0
         version: 8.23.0
+      redis:
+        specifier: ^6.3.0
+        version: 6.3.0(@opentelemetry/api@1.9.1)
       rxjs:
         specifier: ^7.8.0
         version: 7.8.1
@@ -1758,6 +1785,15 @@ importers:
 
   packages/contracts/chat:
     dependencies:
+      tslib:
+        specifier: ^2.3.0
+        version: 2.8.1
+
+  packages/contracts/connect:
+    dependencies:
+      '@enterprise-platform/contracts-chat':
+        specifier: workspace:*
+        version: link:../chat
       tslib:
         specifier: ^2.3.0
         version: 2.8.1
@@ -1952,6 +1988,37 @@ importers:
       react:
         specifier: ^19.2.8
         version: 19.2.8
+
+  packages/features/connect:
+    dependencies:
+      '@enterprise-platform/contracts-chat':
+        specifier: workspace:*
+        version: link:../../contracts/chat
+      '@enterprise-platform/contracts-connect':
+        specifier: workspace:*
+        version: link:../../contracts/connect
+      '@enterprise-platform/feature-chat':
+        specifier: workspace:*
+        version: link:../chat
+      '@enterprise-platform/shared-ui':
+        specifier: workspace:*
+        version: link:../../shared/ui
+      lucide-react:
+        specifier: ^1.31.0
+        version: 1.31.0(react@19.2.8)
+      qrcode:
+        specifier: 1.5.4
+        version: 1.5.4
+      react:
+        specifier: ^19.2.8
+        version: 19.2.8
+      socket.io-client:
+        specifier: ^4.8.4
+        version: 4.8.4
+    devDependencies:
+      '@types/qrcode':
+        specifier: ^1.5.6
+        version: 1.5.6
 
   packages/features/correspondence:
     dependencies:
@@ -2247,6 +2314,9 @@ importers:
       '@enterprise-platform/feature-chat':
         specifier: workspace:*
         version: link:../chat
+      '@enterprise-platform/feature-connect':
+        specifier: workspace:*
+        version: link:../connect
       '@enterprise-platform/shared-ui':
         specifier: workspace:*
         version: link:../../shared/ui
@@ -2862,6 +2932,67 @@ importers:
         specifier: ^3.6.4
         version: 3.6.4
 
+  packages/platform/connect:
+    dependencies:
+      '@enterprise-platform/adapter-database':
+        specifier: workspace:*
+        version: link:../../adapters/database
+      '@enterprise-platform/adapter-storage':
+        specifier: workspace:*
+        version: link:../../adapters/storage
+      '@enterprise-platform/contracts-chat':
+        specifier: workspace:*
+        version: link:../../contracts/chat
+      '@enterprise-platform/contracts-connect':
+        specifier: workspace:*
+        version: link:../../contracts/connect
+      '@enterprise-platform/contracts-identity':
+        specifier: workspace:*
+        version: link:../../contracts/identity
+      '@enterprise-platform/contracts-integration':
+        specifier: workspace:*
+        version: link:../../contracts/integration
+      '@enterprise-platform/contracts-tenancy':
+        specifier: workspace:*
+        version: link:../../contracts/tenancy
+      '@enterprise-platform/platform-chat':
+        specifier: workspace:*
+        version: link:../chat
+      '@enterprise-platform/platform-data-scope':
+        specifier: workspace:*
+        version: link:../data-scope
+      '@enterprise-platform/platform-identity':
+        specifier: workspace:*
+        version: link:../identity
+      '@nestjs/common':
+        specifier: ^11.2.1
+        version: 11.2.1(reflect-metadata@0.2.2)(rxjs@7.8.1)
+      firebase-admin:
+        specifier: ^14.5.1
+        version: 14.5.1
+      pg:
+        specifier: ^8.23.0
+        version: 8.23.0
+      redis:
+        specifier: ^6.3.0
+        version: 6.3.0(@opentelemetry/api@1.9.1)
+      web-push:
+        specifier: ^3.6.7
+        version: 3.6.7
+    devDependencies:
+      '@enterprise-platform/platform-entitlement':
+        specifier: workspace:*
+        version: link:../entitlement
+      '@types/express':
+        specifier: ^5.0.6
+        version: 5.0.6
+      '@types/pg':
+        specifier: ^8.21.0
+        version: 8.21.0
+      '@types/web-push':
+        specifier: ^3.6.4
+        version: 3.6.4
+
   packages/platform/data-import:
     dependencies:
       '@enterprise-platform/contracts-data-import':
@@ -2920,6 +3051,9 @@ importers:
       '@enterprise-platform/adapter-mail':
         specifier: workspace:*
         version: link:../../adapters/mail
+      '@enterprise-platform/contracts-connect':
+        specifier: workspace:*
+        version: link:../../contracts/connect
       '@enterprise-platform/contracts-crm':
         specifier: workspace:*
         version: link:../../contracts/crm

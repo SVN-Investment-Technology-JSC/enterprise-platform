@@ -32,6 +32,7 @@ describe('danh mục khu vực phạm vi xem (gom từ các phân hệ)', () => 
       ['procedure-engine', false],
       ['workspace', false],
       ['crm', false],
+      ['connect', true],
     ]);
     expect(dataScopeAreaGroups().every((g) => g.enabled)).toBe(true);
     expect(dataScopeAreaGroups(['*']).every((g) => g.enabled)).toBe(true);

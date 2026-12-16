@@ -1321,6 +1321,7 @@ const CATEGORY_LABELS: Readonly<Record<string, string>> = {
   mail: 'Thư mới',
   meeting: 'Mời họp trực tuyến',
   'chat-reminder': 'Nhắc hẹn trong chat',
+  'customer-chat': 'Khách hàng',
   comment: 'Trao đổi',
   deadline: 'Hạn xử lý',
   dispatch: 'Điều phối',

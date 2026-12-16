@@ -1,0 +1,209 @@
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { TenantUsageService } from '@enterprise-platform/platform-identity';
+import { TENANT_CORE_MIGRATIONS } from '@enterprise-platform/platform-entitlement/migrations';
+import { HttpException } from '@nestjs/common';
+import { Pool, type PoolClient } from 'pg';
+import { ConnectAuthService } from '../lib/connect-auth.service.js';
+import { ActionLimiter, DEFAULT_ACTION_LIMITS } from '../lib/connect-action-limiter.js';
+import { ConnectChat } from '../lib/connect-chat.service.js';
+import { ConnectCustomerService, fileRulesFrom } from '../lib/connect-customer.service.js';
+import type { ConnectDatabases, ConnectLimits } from '../lib/connect-deps.js';
+import { NoopFileScanner, type ConnectStorage } from '../lib/connect-files.js';
+import { ConnectMessaging } from '../lib/connect-messaging.js';
+import { ConnectOtpService } from '../lib/connect-otp.service.js';
+import { ConnectPlatformStore } from '../lib/connect-platform-store.js';
+import { MemoryRateStore } from '../lib/connect-rate-limiter.js';
+import { ConnectSecrets } from '../lib/connect-secrets.js';
+import { ConnectStaffService, type StaffPrincipal } from '../lib/connect-staff.service.js';
+import { CustomerTokens, IdentityTokens } from '../lib/customer-tokens.js';
+import { FakeOtpProvider } from '../lib/otp-providers.js';
+
+export const ADMIN_URL = process.env['CONNECT_TEST_ADMIN_URL'];
+export const SECRET = 'connect-test-secret-key-0123456789abcdef';
+
+export class TestDatabases implements ConnectDatabases {
+  constructor(readonly pools: Map<string, Pool>) {}
+  async pool(tenantId: string): Promise<Pool> {
+    const pool = this.pools.get(tenantId);
+    if (!pool) throw new Error(`Không có DB cho tenant ${tenantId}`);
+    return pool;
+  }
+  async transaction<T>(tenantId: string, work: (client: PoolClient) => Promise<T>): Promise<T> {
+    const client = await (await this.pool(tenantId)).connect();
+    try {
+      await client.query('BEGIN');
+      const result = await work(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+}
+
+/** Hạn mức giả: đếm mức dùng THẬT bằng `TenantUsageService`, chỉ cấu hình trần và tính năng. */
+export class FakeLimits implements ConnectLimits {
+  readonly features = new Map<string, boolean>();
+  readonly maxima = new Map<string, number>();
+  constructor(private readonly usage: TenantUsageService) {}
+  async assertFeature(tenantId: string, featureKey: string): Promise<void> {
+    if (this.features.get(`${tenantId}:${featureKey}`) !== true) throw new HttpException({ code: 'TENANT_FEATURE_DISABLED' }, 403);
+  }
+  async assertWithin(tenantId: string, resourceKey: string, adding = 1): Promise<void> {
+    const max = this.maxima.get(`${tenantId}:${resourceKey}`);
+    if (max === undefined) return;
+    this.usage.invalidate();
+    const { used } = await this.usage.usage(tenantId, resourceKey);
+    if (used + adding > max) throw new HttpException({ code: 'TENANT_LIMIT_EXCEEDED' }, 402);
+  }
+}
+
+export class FakeStorage implements ConnectStorage {
+  readonly objects = new Map<string, { sizeBytes: number; contentType: string }>();
+  readonly deleted: string[] = [];
+  readonly uploads: Array<{ key: string; sizeBytes?: number }> = [];
+  async createUploadUrl(input: { key: string; sizeBytes?: number }) {
+    this.uploads.push({ key: input.key, sizeBytes: input.sizeBytes });
+    return `https://storage.test/upload/${input.key}`;
+  }
+  async createDownloadUrl(key: string, _ttl?: number, options?: { inline?: boolean; attachment?: boolean }) {
+    return `https://storage.test/download/${key}?inline=${options?.inline ? 1 : 0}&attachment=${options?.attachment ? 1 : 0}`;
+  }
+  async objectMetadata(key: string) {
+    const object = this.objects.get(key);
+    if (!object) throw new Error('NotFound');
+    return object;
+  }
+  async deleteObjects(keys: readonly string[]) {
+    this.deleted.push(...keys);
+    return { failed: [] };
+  }
+}
+
+export interface TestTenant {
+  readonly id: string;
+  readonly slug: string;
+  readonly name: string;
+  readonly pool: Pool;
+  readonly staff: { readonly agent: StaffPrincipal; readonly manager: StaffPrincipal; readonly nobody: StaffPrincipal };
+  /** Tạo thêm nhân viên (quyền do bên gọi chọn). */
+  readonly newStaff: (label: string, roles: string[], permissions: string[]) => Promise<StaffPrincipal>;
+}
+
+export interface Harness {
+  readonly admin: Pool;
+  readonly platformPool: Pool;
+  readonly tenants: { readonly a: TestTenant; readonly b: TestTenant };
+  readonly databases: TestDatabases;
+  readonly limits: FakeLimits;
+  readonly rates: MemoryRateStore;
+  readonly secrets: ConnectSecrets;
+  readonly tokens: CustomerTokens;
+  readonly identityTokens: IdentityTokens;
+  readonly chat: ConnectChat;
+  readonly fake: FakeOtpProvider;
+  readonly platform: ConnectPlatformStore;
+  readonly otp: ConnectOtpService;
+  readonly auth: ConnectAuthService;
+  readonly customers: ConnectCustomerService;
+  readonly staff: ConnectStaffService;
+  readonly storage: FakeStorage;
+  readonly migrationRoot: string;
+  close(): Promise<void>;
+}
+
+/** Giới hạn thao tác của khách trong kiểm thử: nới rộng để các bài chat dày không chạm trần; bài kiểm giới hạn tự hạ ở `limits`. */
+export const ACTION_LIMITS: Record<'message' | 'upload' | 'react' | 'group-edit', { limit: number; windowSeconds: number }> = { message: { limit: 5000, windowSeconds: 60 }, upload: { limit: 5000, windowSeconds: 600 }, react: { limit: 5000, windowSeconds: 60 }, 'group-edit': { limit: 5000, windowSeconds: 3600 } };
+void DEFAULT_ACTION_LIMITS;
+
+const noCaptcha = { siteKey: null, check: async () => undefined };
+
+/** Dựng 2 tenant (2 DB tạm) + DB nền tảng tạm với migration thật, và các dịch vụ Connect thật. Chỉ chạy với PostgreSQL cục bộ dùng một lần. */
+export async function buildHarness(): Promise<Harness> {
+  const url = new URL(ADMIN_URL as string);
+  if (!['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Only local disposable PostgreSQL is allowed');
+  const admin = new Pool({ connectionString: url.toString(), max: 2 });
+  const root = resolve(process.cwd(), '../../../migrations');
+  const created: string[] = [];
+  const open = async (label: string, optionsPool: (pool: Pool) => Promise<void>) => {
+    const name = `connect_${label}_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
+    // Nhiều bộ kiểm thử cùng tạo DB một lúc: PostgreSQL có thể báo template1 đang bị dùng; thử lại ngắn.
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await admin.query(`CREATE DATABASE "${name}"`);
+        break;
+      } catch (error) {
+        if (attempt >= 20 || !/being accessed by other users|tuple concurrently updated/i.test(String((error as Error).message))) throw error;
+        await new Promise((resolveWait) => setTimeout(resolveWait, 250 + attempt * 100));
+      }
+    }
+    created.push(name);
+    const dbUrl = new URL(url.toString());
+    dbUrl.pathname = `/${name}`;
+    const pool = new Pool({ connectionString: dbUrl.toString(), max: 6 });
+    await optionsPool(pool);
+    return pool;
+  };
+  const tenantDb = async (slug: string, name: string): Promise<TestTenant> => {
+    const id = randomUUID();
+    const pool = await open('t', async (p) => {
+      await p.query(await readFile(resolve(root, 'tenant/0001-integration.sql'), 'utf8'));
+      for (const migration of TENANT_CORE_MIGRATIONS) await p.query(await readFile(resolve(root, migration.path), 'utf8'));
+    });
+    const make = async (label: string, roles: string[], permissions: string[]): Promise<StaffPrincipal> => {
+      const userId = randomUUID();
+      await pool.query(`INSERT INTO core_schema.users (id, username, full_name, email, password_hash, status, is_active) VALUES ($1, $2, $3, $2, 'x', 'active', true)`, [userId, `${label}-${slug}-${userId.slice(0, 6)}@test.local`, label]);
+      return { tenantId: id, userId, displayName: label, roles, permissions };
+    };
+    const staff = {
+      // Hai tài khoản mẫu có quyền xem tất cả để các bài kiểm thử chat cũ không phụ thuộc phạm vi; kiểm thử phạm vi dùng `newStaff` với quyền tối thiểu.
+      agent: await make('Nhân viên An', [], ['connect.inbox.view', 'connect.customer.view_all']),
+      manager: await make('Quản lý Bình', [], ['connect.inbox.manage', 'connect.invite.manage', 'connect.group.manage', 'connect.customer.view_all', 'connect.inbox.shared']),
+      nobody: await make('Người ngoài', [], []),
+    };
+    return { id, slug, name, pool, staff, newStaff: make };
+  };
+
+  const platformPool = await open('p', async (p) => {
+    await p.query(await readFile(resolve(root, 'platform/0001-platform.sql'), 'utf8'));
+    await p.query(await readFile(resolve(root, 'platform/0031-svn-connect.sql'), 'utf8'));
+  });
+  const a = await tenantDb('cty-a', 'Công ty A');
+  const b = await tenantDb('cty-b', 'Công ty B');
+  for (const t of [a, b]) await platformPool.query(`INSERT INTO tenancy_schema.tenants (id, slug, name, status) VALUES ($1, $2, $3, 'active')`, [t.id, t.slug, t.name]);
+
+  const databases = new TestDatabases(new Map([[a.id, a.pool], [b.id, b.pool]]));
+  const usage = new TenantUsageService(databases as never);
+  const limits = new FakeLimits(usage);
+  for (const t of [a, b]) limits.features.set(`${t.id}:feature.connect`, true);
+  const rates = new MemoryRateStore();
+  const secrets = ConnectSecrets.fromSecret(SECRET);
+  const tokens = new CustomerTokens('customer-session-secret-for-tests-0123456789');
+  const identityTokens = new IdentityTokens('customer-session-secret-for-tests-0123456789');
+  const fake = new FakeOtpProvider();
+  const platform = new ConnectPlatformStore(platformPool);
+  const otp = new ConnectOtpService(databases, platform, limits, rates, secrets, { fake }, { zaloReady: async () => false }, noCaptcha);
+  const auth = new ConnectAuthService(databases, platform, limits, otp, tokens, identityTokens, null);
+  const storage = new FakeStorage();
+  const messaging = new ConnectMessaging(databases);
+  const scanner = new NoopFileScanner();
+  const chat = new ConnectChat(databases, messaging, storage, async (tenantId) => (tenantId === a.id ? a.name : b.name), new ActionLimiter(rates, ACTION_LIMITS));
+  const customers = new ConnectCustomerService(databases, limits, chat, storage, scanner, fileRulesFrom(platform), chat.limiter);
+  const staff = new ConnectStaffService(databases, limits, chat, storage, scanner, 'https://connect.svndts.com');
+
+  return {
+    admin, platformPool, tenants: { a, b }, databases, limits, rates, secrets, tokens, identityTokens, chat, fake, platform, otp, auth, customers, staff, storage, migrationRoot: root,
+    async close() {
+      await Promise.all([a.pool.end(), b.pool.end(), platformPool.end()]);
+      for (const name of created) await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+      await admin.end();
+    },
+  };
+}
+
+export const CTX = (ip = '203.0.113.5') => ({ ip, userAgent: 'jest' });

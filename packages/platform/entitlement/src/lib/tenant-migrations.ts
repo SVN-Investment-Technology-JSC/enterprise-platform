@@ -182,6 +182,10 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0058-mail-mo-rong', path: 'tenant/core/0058-mail-mo-rong.sql' },
   { version: '0059-mail-thong-bao', path: 'tenant/core/0059-mail-thong-bao.sql' },
   { version: '0060-chat-meeting-participants', path: 'tenant/core/0060-chat-meeting-participants.sql' },
+  { version: '0061-connect-tai-khoan-khach', path: 'tenant/core/0061-connect-tai-khoan-khach.sql' },
+  { version: '0062-connect-hoi-thoai', path: 'tenant/core/0062-connect-hoi-thoai.sql' },
+  { version: '0063-connect-quan-ly-hoi-thoai', path: 'tenant/core/0063-connect-quan-ly-hoi-thoai.sql' },
+  { version: '0064-connect-chat-ngang-bang', path: 'tenant/core/0064-connect-chat-ngang-bang.sql' },
   { version: '0065-fcm-app-version', path: 'tenant/core/0065-fcm-app-version.sql' },
 ];
 

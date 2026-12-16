@@ -76,7 +76,9 @@ describe('gói unlimited_by_default (tenant đang chạy, gói full)', () => {
     expect(find(limits, 'active_users')).toMatchObject({ mode: 'unlimited', limitValue: null, source: 'plan', planKey: 'full' });
     expect(find(limits, 'projects_total')).toMatchObject({ mode: 'unlimited' });
     expect(find(limits, 'customers_total')).toMatchObject({ mode: 'unlimited' });
-    expect(resolveEffectiveFeatures(full).every((feature) => feature.enabled)).toBe(true);
+    // Tính năng cũ bật hết; SVN Connect (mở cổng công khai, có chi phí OTP) không tự bật cho tenant chỉ vì gói full: phải bật tường minh.
+    expect(resolveEffectiveFeatures(full).filter((feature) => feature.featureKey !== 'feature.connect').every((feature) => feature.enabled)).toBe(true);
+    expect(resolveEffectiveFeatures(full).find((feature) => feature.featureKey === 'feature.connect')?.enabled).toBe(false);
   });
 
   it('dung lượng khai báo rõ trong gói được giữ nguyên (50 GB chặn cứng như trước)', () => {

@@ -115,6 +115,7 @@ import {
   firebaseAdminSender,
   webPushSender,
 } from '@enterprise-platform/platform-chat/push';
+import { ConnectPushDispatcher, createZaloCustomerNotifier } from '@enterprise-platform/platform-connect/push';
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
 import { mailScheduledReady, mailWatchReady, sweepMail, sweepScheduled, type WatcherPool } from '@enterprise-platform/platform-mail/watcher';
 import { chatReminderReady, sweepChatReminders } from '@enterprise-platform/platform-chat/reminders';
@@ -235,6 +236,7 @@ const FCM_PUSH_QUEUE = 'core.fcm.push.v1';
 const PUSH_MAX_AGE_MS = pushMaxAgeMs(process.env.WORKER_PUSH_MAX_AGE_MS);
 const chatPush = new ChatPushDispatcher(webPushSender());
 // APNs VoIP (iPhone tắt hẳn app): khoá .p8 ở biến môi trường APNS_AUTH_KEY; chưa đặt thì chỉ dùng FCM như trước.
+const connectPush = new ConnectPushDispatcher(webPushSender(), firebaseAdminSender(), createZaloCustomerNotifier(platformPool));
 const fcmPush = new FcmPushDispatcher(firebaseAdminSender(), { voip: apnsVoipSenderFromEnv() });
 // Cuộc gọi đến khi app mobile tắt: realtime-api phát `core.call.push.*`, worker gửi FCM data-only. Hàng đợi riêng (không chờ sau thông báo khác),
 // không qua IdempotentInbox (gói trùng vô hại vì app chống trùng theo callId; không giữ giao dịch DB trong lúc gọi FCM).
@@ -259,6 +261,14 @@ const chatPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp:
   bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT, CORE_CHAT_CONVERSATION_READ_EVENT, ...WORKSPACE_PUSH_EVENTS],
   // Mỗi sự kiện giữ 2 kết nối DB (inbox + handler): xử lý song song ít thôi để không làm kẹt pool (mặc định 8 là quá nhiều).
   prefetch: Number(process.env.WORKER_CHAT_PUSH_PREFETCH ?? 2),
+});
+// Thông báo tin mới cho KHÁCH của SVN Connect (Web Push + FCM; Zalo sau): hàng đợi riêng, không đụng đường đẩy của chat nội bộ.
+const CONNECT_PUSH_QUEUE = 'connect.push.v1';
+const connectPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
+  queue: CONNECT_PUSH_QUEUE,
+  // Tin mới, thông báo (thêm vào nhóm, bình chọn) và "đã đọc" (gỡ thông báo ở các thiết bị ứng dụng khác của khách).
+  bindings: ['connect.message.sent', 'connect.notice', 'connect.conversation.changed'],
+  prefetch: Number(process.env.WORKER_CONNECT_PUSH_PREFETCH ?? 2),
 });
 const fcmPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
   queue: FCM_PUSH_QUEUE,
@@ -427,6 +437,44 @@ void chatPushConsumer
   .catch((error) =>
     console.error(
       'Chat push consumer requires restart:',
+      error instanceof Error ? error.message : 'Connection failed',
+    ),
+  );
+void connectPushConsumer
+  .start(async (event) => {
+    if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
+    const database = await activeTenantDatabase(event.tenantId);
+    if (!database) return;
+    const tenant = (await platformPool.query<{ slug: string; name: string }>(`SELECT slug, name FROM tenancy_schema.tenants WHERE id = $1`, [event.tenantId])).rows[0];
+    if (!tenant) return;
+    const outcome = await withActiveTenant(
+      platformPool,
+      event.tenantId,
+      async () => {
+        const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+        // Tenant chưa bật Connect (chưa có bảng) thì không có khách để báo.
+        const ready = await pool.query<{ relation: string | null }>(`SELECT to_regclass('connect_schema.customer_devices')::text AS relation`);
+        if (!ready.rows[0]?.relation) return;
+        await new IdempotentInbox(pool, CONNECT_PUSH_QUEUE).process(event, async () => {
+          const ref = { id: event.tenantId, code: tenant.slug, name: tenant.name };
+          if (event.type === 'connect.conversation.changed') {
+            await connectPush.handleRead(pool, ref, event.payload);
+            return;
+          }
+          // Lỗi tạm thời (ConnectPushTransientError) được ném ra để hàng đợi thử lại; kênh đã gửi xong không gửi lại (nhật ký push_deliveries).
+          const outcome = await connectPush.handle(pool, ref, { id: event.id, type: event.type, payload: event.payload });
+          // Chỉ số: số lượng theo kênh, không kèm token, số điện thoại hay nội dung.
+          console.info(`connect.push event=${event.type} tenant=${event.tenantId} webpush=${outcome.webpush} fcm=${outcome.fcm} zalo=${outcome.zalo} skipped=${outcome.skipped}`);
+        });
+      },
+      { mode: 'shared' },
+    );
+    if (!outcome.executed && outcome.reason === 'busy')
+      throw new TransientConsumerError(`Tenant ${event.tenantId} đang bận (khóa exclusive)`);
+  })
+  .catch((error) =>
+    console.error(
+      'Connect push consumer requires restart:',
       error instanceof Error ? error.message : 'Connection failed',
     ),
   );
@@ -1263,6 +1311,7 @@ async function shutdown() {
     socialConsumer.close(),
     crmConsumer.close(),
     chatPushConsumer.close(),
+    connectPushConsumer.close(),
     fcmPushConsumer.close(),
     procedureConsumer.close(),
     tenantPools.closeAll(),

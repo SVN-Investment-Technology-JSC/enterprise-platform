@@ -2252,6 +2252,84 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     },
     aggregation: { windowMinutes: 5, key: ({ payload }) => `mail:${text(payload, 'accountId', '')}` },
   }),
+  // SVN Connect (kênh chat với khách hàng, core): khách nhắn nhân viên phụ trách (hoặc mọi người giữ connect.inbox.view khi chưa phân công), nhân viên được phân công
+  // hội thoại, khách mới vào. Nhóm thông báo "Khách hàng" thuộc module chat. Tin của nhân viên gửi cho khách KHÔNG tạo chuông (như chat nội bộ).
+  // Người nhận do bên phát tính sẵn (`staffRecipientIds`, `recipientPermissions`); người gửi không tự nhận.
+  directPolicy({
+    eventType: 'connect.message.sent',
+    module: 'chat',
+    category: 'customer-chat',
+    priority: 'actionable',
+    recipients: {
+      kind: 'conditional',
+      select: (payload) => (payload.senderType === 'customer' ? { kind: 'permissions-in-payload', field: 'recipientPermissions', userFields: ['staffRecipientIds'] } : undefined),
+    },
+    actorField: 'senderId',
+    template: ({ payload }) => ({
+      title: payload.conversationKind === 'group' ? `${text(payload, 'senderName', 'Khách')} nhắn trong nhóm ${text(payload, 'conversationTitle', '')}`.trim() : `${text(payload, 'senderName', 'Khách')} đã nhắn tin`,
+      body: payload.hasAttachments === true && !text(payload, 'excerpt', '') ? 'Đã gửi tệp đính kèm' : shortText(text(payload, 'excerpt', 'Tin nhắn mới từ khách.'), 160),
+      deepLink: text(payload, 'deepLink', '/dashboard'),
+      sourceType: 'connect_conversation',
+      sourceId: id(payload, 'conversationId'),
+      data: { conversationId: id(payload, 'conversationId') },
+    }),
+    aggregation: { windowMinutes: 5, key: ({ payload }) => `connect:message:${id(payload, 'conversationId')}` },
+  }),
+  directPolicy({
+    eventType: 'connect.conversation.assigned',
+    module: 'chat',
+    category: 'customer-chat',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['assigneeUserId'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: 'Bạn được phân công một khách hàng',
+      body: `${text(payload, 'customerName', 'Khách')} được ${text(payload, 'actorName', 'đồng nghiệp')} giao cho bạn phụ trách.`,
+      deepLink: text(payload, 'deepLink', '/dashboard'),
+      sourceType: 'connect_assignment',
+      sourceId: `${id(payload, 'conversationId')}:${event.id}`,
+      data: { conversationId: id(payload, 'conversationId') },
+    }),
+  }),
+  // Được giao trao đổi / mời vào hội thoại / đồng nghiệp nhắn riêng với khách của mình: bấm vào mở thẳng hội thoại (đã có quyền ngay).
+  directPolicy({
+    eventType: 'connect.access.granted',
+    module: 'chat',
+    category: 'customer-chat',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => {
+      const kind = text(payload, 'kind', 'share');
+      const who = text(payload, 'actorName', 'Đồng nghiệp');
+      const customer = text(payload, 'customerName', 'khách');
+      const note = text(payload, 'note', '');
+      return {
+        title: kind === 'dm' ? 'Đồng nghiệp đã nhắn riêng với khách của bạn' : kind === 'invite' ? 'Bạn được mời vào hội thoại với khách' : 'Bạn được giao trao đổi với khách',
+        body: kind === 'dm' ? `${who} đã nhắn riêng với khách ${customer}.` : `${who} giao bạn trao đổi với khách ${customer}.${note ? ` ${shortText(note, 120)}` : ''}`,
+        deepLink: text(payload, 'deepLink', '/dashboard'),
+        sourceType: 'connect_access',
+        sourceId: `${id(payload, 'conversationId')}:${event.id}`,
+        data: { conversationId: id(payload, 'conversationId') },
+      };
+    },
+  }),
+  directPolicy({
+    eventType: 'connect.customer.registered',
+    module: 'chat',
+    category: 'customer-chat',
+    priority: 'informational',
+    recipients: { kind: 'permissions-in-payload', field: 'recipientPermissions', userFields: ['assigneeUserId'] },
+    actorField: 'customerId',
+    template: ({ payload }) => ({
+      title: 'Khách mới vào kênh chat',
+      body: `${text(payload, 'displayName', 'Khách')} vừa vào kênh chat với công ty.`,
+      deepLink: text(payload, 'deepLink', '/dashboard'),
+      sourceType: 'connect_customer',
+      sourceId: id(payload, 'conversationId'),
+      data: { conversationId: id(payload, 'conversationId') },
+    }),
+  }),
   // Lịch biểu (core): mời, sửa, huỷ, phản hồi, nhắc giờ. Người nhận do bên phát tính sẵn trong `recipientUserIds`.
   // `sourceId` gắn id lịch với loại và dấu thời gian của sự kiện để mỗi lần mời/sửa/huỷ là một thông báo riêng,
   // không đè nhau trên UNIQUE (user, source_type, source_id, category); riêng nhắc giờ dùng giờ bắt đầu của buổi

@@ -9,7 +9,7 @@
  * là KHÔNG GIỚI HẠN (trừ dung lượng giữ 50 GB như cũ) để tenant đang chạy không bị chặn khi nâng cấp hệ thống.
  */
 
-export type LimitPeriod = 'total' | 'monthly';
+export type LimitPeriod = 'total' | 'monthly' | 'daily';
 
 /** `count` đếm số bản ghi đang có; `flow` đếm số lần phát sinh trong kỳ; `size` là dung lượng (GB). */
 export type LimitKind = 'count' | 'flow' | 'size';
@@ -41,6 +41,11 @@ export interface FeatureDefinition {
   readonly group: 'communication' | 'data' | 'branding' | 'integration' | 'ai' | 'other';
   readonly moduleKey: string | null;
   readonly enforced: boolean;
+  /**
+   * Giá trị khi gói, ghi đè tenant và mặc định hệ thống đều chưa nói gì. Bỏ trống = bật (như mọi tính năng cũ). `false` cho tính
+   * năng phải được super admin bật tường minh cho từng tenant (vd. SVN Connect: có chi phí OTP và mở cổng ra Internet).
+   */
+  readonly defaultEnabled?: boolean;
 }
 
 export const LIMIT_RESOURCES: readonly LimitResourceDefinition[] = [
@@ -144,6 +149,61 @@ export const LIMIT_RESOURCES: readonly LimitResourceDefinition[] = [
     enforced: false,
   },
   {
+    key: 'connect_customers_total',
+    label: 'Số khách trong SVN Connect',
+    description: 'Tài khoản khách (chưa xoá) của kênh chat với khách hàng. Đăng ký khách mới bị chặn khi hết suất.',
+    unit: 'khách',
+    kind: 'count',
+    period: 'total',
+    group: 'communication',
+    moduleKey: null,
+    enforced: true,
+  },
+  {
+    key: 'connect_otp_day',
+    label: 'Mã OTP gửi mỗi ngày (SVN Connect)',
+    description: 'Số mã OTP gửi cho khách của công ty trong ngày (giờ Việt Nam). SVN trả phí tin Zalo nên cần giới hạn theo công ty.',
+    unit: 'mã / ngày',
+    kind: 'flow',
+    period: 'daily',
+    group: 'communication',
+    moduleKey: null,
+    enforced: true,
+  },
+  {
+    key: 'connect_otp_month',
+    label: 'Mã OTP gửi mỗi tháng (SVN Connect)',
+    description: 'Số mã OTP gửi cho khách của công ty trong tháng dương lịch (giờ Việt Nam).',
+    unit: 'mã / tháng',
+    kind: 'flow',
+    period: 'monthly',
+    group: 'communication',
+    moduleKey: null,
+    enforced: true,
+  },
+  {
+    key: 'connect_file_max_mb',
+    label: 'Dung lượng tối đa mỗi tệp khách gửi (SVN Connect)',
+    description: 'Trần dung lượng của MỘT tệp trong hội thoại với khách (MB). Không giới hạn thì dùng trần của hệ thống.',
+    unit: 'MB / tệp',
+    kind: 'size',
+    period: 'total',
+    group: 'communication',
+    moduleKey: null,
+    enforced: true,
+  },
+  {
+    key: 'connect_storage_mb',
+    label: 'Dung lượng tệp của kênh khách (SVN Connect)',
+    description: 'Tổng dung lượng tệp trong các hội thoại với khách (MB), cộng chung vào dung lượng của công ty.',
+    unit: 'MB',
+    kind: 'size',
+    period: 'total',
+    group: 'communication',
+    moduleKey: null,
+    enforced: true,
+  },
+  {
     key: 'ai_requests_month',
     label: 'Lượt dùng trợ lý AI mỗi tháng',
     description: 'Số lượt hỏi trợ lý AI trong tháng. Khai báo trước, chưa áp dụng.',
@@ -180,6 +240,15 @@ export const LIMIT_FEATURES: readonly FeatureDefinition[] = [
     group: 'communication',
     moduleKey: null,
     enforced: true,
+  },
+  {
+    key: 'feature.connect',
+    label: 'SVN Connect (chat với khách hàng)',
+    description: 'Cổng khách hàng, mời khách bằng link/QR, hộp thư khách và nhóm chat với khách. Mặc định TẮT, bật cho từng công ty.',
+    group: 'communication',
+    moduleKey: null,
+    enforced: true,
+    defaultEnabled: false,
   },
   {
     key: 'feature.data_export',
@@ -689,7 +758,7 @@ export function limitExceededMessage(
   limitValue: number | null,
   used: number,
 ): string {
-  const scope = definition.period === 'monthly' ? ' trong tháng này' : '';
+  const scope = definition.period === 'monthly' ? ' trong tháng này' : definition.period === 'daily' ? ' trong ngày hôm nay' : '';
   return (
     `Công ty đã dùng ${used}/${limitValue ?? 0} ${definition.unit}${scope} (${definition.label}). ` +
     'Đã hết hạn mức của gói hiện tại; hãy liên hệ quản trị hệ thống để nâng gói hoặc mua thêm.'

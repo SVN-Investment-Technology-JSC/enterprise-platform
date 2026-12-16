@@ -1,0 +1,268 @@
+# SVN Connect: kênh chat với khách hàng
+
+SVN Connect cho doanh nghiệp (tenant) trao đổi với khách hàng, đối tác bằng chat 1-1 và nhóm, có tệp/ảnh, phân công, trạng thái, nhãn, ghi chú nội bộ. Khách vào bằng
+**link hoặc QR** (không cần tài khoản, không cần cài app); xác minh số điện thoại bằng OTP Zalo là TUỲ CHỌN. Tài liệu thiết kế gốc: `svn-connect-khao-sat-de-xuat.md`
+(mục 9 và 10). Ma trận ngang bằng với chat nội bộ: `docs/svn-connect-parity.md`.
+
+Trạng thái đợt này: nhánh `feat/svn-connect`, CHƯA push, CHƯA áp migration, CHƯA deploy. Mục "Còn dở và chưa kiểm" cuối tài liệu liệt kê rõ.
+
+## 1. Các quyết định (chủ dự án giao tự quyết) và lý do
+
+| Quyết định | Lý do |
+|---|---|
+| Dữ liệu chat ở `connect_schema` trong DB từng tenant, migration thuộc `tenant/core` (0061-0064) | Như chat nội bộ: chạy cho mọi tenant không cần bật phân hệ; tính năng bật theo công ty bằng `feature.connect` (mặc định TẮT). Không đụng `chat_schema`, `core_schema.users`, CRM |
+| Khách KHÔNG là `core_schema.users`; thành viên hội thoại là `(participant_type, participant_id)` không khoá ngoại cứng | Khách không vào danh bạ/presence/hạn mức nhân viên; nhân viên và khách đều là UUID nên không đụng nhau |
+| Hai loại thẻ khách: **danh tính** (`cid1`, cookie `ep_connect_id`) và **theo tenant** (`cx1`, cookie `ep_connect`), HMAC-SHA256, khoá riêng, KHÔNG phải JWT RS256 của nhân viên | Mọi guard nhân viên chỉ nhận JWT RS256 nên không thể nhầm principal (có test duyệt TOÀN BỘ route của `api`). Thẻ danh tính không đọc được chat; thẻ tenant gắn tenant + tài khoản + phiên, kiểm phiên trong DB tenant ở mỗi request |
+| Danh tính xuyên doanh nghiệp (`connect_identities`, `connect_identity_tenants`) ở DB nền tảng, định danh = SỐ ĐIỆN THOẠI ĐÃ XÁC MINH | Chỉ mục định tuyến duy nhất xuyên tenant; không chứa hội thoại/hồ sơ. Mỗi tenant vẫn có `customer_accounts` RIÊNG (tên, trạng thái chặn); tenant A không bao giờ biết khách có ở B |
+| Luồng MẶC ĐỊNH là link/QR → tên → "Bắt đầu" → chat ngay (khách vãng lai `guest`, không danh tính, phiên dài 90 ngày cấu hình ở Super admin) | Chủ dự án: không email, không bắt OTP; khách có hay không có Zalo đi chung một luồng |
+| OTP chỉ qua Zalo (ZNS), tuỳ chọn, ẩn khi OA chưa cấu hình. KHÔNG SMS, KHÔNG email | Chủ dự án chốt (bỏ email dự phòng) |
+| Sang máy khác: ghép bằng QR/mã ngắn (như Zalo Web), duyệt trên máy cũ, hạn 2 phút, một lần, có audit; hoặc nhân viên cấp link cá nhân mới | Không cần email/điện thoại |
+| Cổng khách dùng **subdomain `connect.svndts.com`**, phục vụ bởi CHÍNH `apps/web` qua `proxy.ts` (không thêm deployable) | Ít hạ tầng nhất; cách ly cookie theo host (cookie không đặt `Domain`); host khách chỉ phục vụ `/connect-portal/*`, `/api/connect/*`, `/realtime/*`; host ERP trả 404 với `/connect-portal/*`. Có CSP chặt, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` |
+| Customer Inbox là trang `/customers` (ứng dụng lõi "Khách hàng"), KHÔNG chèn tab vào `chat-panel.tsx` | `chat-panel`/`chat-context` là lõi 28.000 dòng đang chạy; chèn tab Connect có rủi ro hành vi cũ. Tab trong khung chat là việc tiếp theo (xem mục 9) |
+| Giao diện khách và nhân viên dùng chung `ConnectThread` qua `ConnectBackend` (adapter) | Một bộ thành phần cho hai phía; API mirror chat nội bộ để mobile tái dùng. Chưa tái dùng `MessageBubble`/`Composer` của `feature-chat` (còn gắn `ChatProvider`/danh bạ nhân viên) |
+| DTO hội thoại/tin của Connect dùng lại hình dạng `ChatConversationView`/`ChatMessageView` (`contracts-chat`) | Mobile/giao diện tái dùng; id người gửi là `participantId` |
+| Giới hạn tốc độ OTP/khách vãng lai qua Valkey (`VALKEY_URL`), có bản bộ nhớ khi thiếu (ghi cảnh báo) | Dùng chung mọi replica |
+| Mã mời, refresh token, mã OTP chỉ lưu BĂM/HMAC; bí mật Zalo OA mã hoá AES-256-GCM bằng `CONNECT_SECRET_KEY` (HKDF, AAD theo trường), ghi-chỉ, không log | Theo mẫu `MAIL_SECRET_KEY` |
+| Mã nhân viên (UUID mờ) xuất hiện ở `senderId`/`people.id` trong DTO của khách | Cần cho DTO tương thích chat nội bộ; không lộ phân công/trạng thái/nhãn/ghi chú (có test hợp đồng) |
+
+## 2. Kiến trúc
+
+```
+Khách (PWA, connect.svndts.com)                   Nhân viên (ERP web, /customers)
+  cookie ep_connect / ep_connect_id                 cookie ep_access (JWT RS256)
+        │  /api/connect/v1/...                            │  /api/platform/v1/connect/...
+        ▼                                                 ▼
+   gateway nginx ──► api: PlatformConnectModule ◄── cùng hạ tầng: kho tệp, outbox, realtime
+        │                 │  connect_schema (DB tenant)
+        │                 │  connect_platform_schema (DB nền tảng: OA, OTP, danh tính, ghép thiết bị)
+        │                 └─ outbox connect.* ──► worker ──► RabbitMQ ──► realtime-api / notification-worker
+        └─ /realtime/socket.io ──► realtime-api (socket loại "customer": CHỈ phòng riêng của khách)
+```
+
+- Module: `packages/platform/connect` (gắn vào `apps/api`), hợp đồng `packages/contracts/connect`, giao diện `packages/features/connect`.
+- Realtime: socket khách chỉ vào `connect:customer:<tenant>:<khách>`; không vào `tenant:<id>`, không presence, không phòng nhân viên. Nhân viên nhận tín hiệu `connect.staff.changed`
+  (chỉ id) qua phòng tenant. "Đang nhập" của khách: `connect.typing` qua đường nội bộ `GET /api/platform/internal/v1/connect/typing/...` (api kiểm thành viên).
+- Thông báo nhân viên: `connect.message.sent`, `connect.conversation.assigned`, `connect.customer.registered` trong catalog (module `chat`, nhóm "Khách hàng"), deep link `/connect/<id>` → `/customers?conversation=<id>`.
+  Tin nhân viên gửi cho khách không tạo chuông.
+
+## 3. Luồng
+
+1. **Mời** (nhân viên có `connect.invite.manage`): link cá nhân gắn tài khoản (tên/số biết trước, tên điền sẵn; GẮN THIẾT BỊ ĐẦU TIÊN: mở lại trên chính máy đó được, máy khác bị từ chối 409 và phải ghép QR hoặc nhân viên "Gửi lại link" thu hồi link cũ; hạn mặc định 48 giờ, đổi bằng `CONNECT_PERSONAL_LINK_HOURS` hoặc `expiresInHours`; nhân viên thấy "Link: chưa dùng / đã dùng trên <thiết bị>"), link/QR chung của công ty (tạo hội thoại MỚI vào hộp thư chung chưa phân công), link nhóm.
+   Mã gốc chỉ trả một lần; DB chỉ giữ băm; thu hồi/hết hạn/số lần dùng. Link: `<CONNECT_PORTAL_ORIGIN>/<mã-dn>/moi/<mã>` và `/<mã-dn>/nhom/<mã>`.
+2. **Vãng lai**: mở link → tên → `POST /api/connect/v1/guest/start` → thẻ tenant (`cx1`) + hội thoại riêng. Giới hạn tốc độ theo IP (Super admin), captcha Turnstile nếu cấu hình.
+3. **Xác minh số (tuỳ chọn, khi OA đã cấu hình)**: nâng cấp (`upgrade/request|verify`) giữ nguyên tài khoản và lịch sử, gắn vào danh tính; hoặc đăng nhập (`auth/otp/request|verify`) trên máy mới.
+   Số đã có danh tính ở doanh nghiệp này thì từ chối gộp (không gộp hai tài khoản cùng doanh nghiệp). Phản hồi "xin mã" luôn giống nhau (chống dò).
+4. **Nhiều doanh nghiệp**: danh tính liệt kê doanh nghiệp (`identity/tenants`, kèm số chưa đọc chỉ cho chính người đó), đổi thẻ theo tenant không cần OTP (`identity/tenants/:mã/token`),
+   lời mời của doanh nghiệp mới → hỏi xác nhận "Tham gia <tên>?" (`pendingInvitation` rồi `identity/join`), tạo tài khoản MỚI ở đó, không sao chép gì. Doanh nghiệp chặn khách chỉ ảnh hưởng ở doanh nghiệp đó.
+   Đăng xuất danh tính thu hồi mọi thẻ tenant con. Web giữ MỘT doanh nghiệp trong cookie; "ví" nhiều thẻ trên một máy là việc của app (mobile giữ nhiều thẻ Bearer).
+5. **Ghép thiết bị**: máy mới `pairing/start` (QR + mã 8 ký tự), máy cũ `pairing/:mã` xem tên máy, địa chỉ đã che và thời điểm rồi `approve|deny` (người duyệt PHẢI GÕ LẠI mã ngắn, màn duyệt không tự điền mã từ link/QR; chỉ duyệt máy của chính mình), máy mới `pairing/claim` nhận phiên của ĐÚNG tài khoản (một lần, hạn 2 phút, audit).
+6. **Đổi số / xoá danh tính** (`identity/phone/*`, `identity/delete/*`, cần OTP): tài khoản ở các doanh nghiệp chuyển `left`, dữ liệu hội thoại của doanh nghiệp được giữ.
+
+## 4. API (hợp đồng cho web và mobile)
+
+Mọi route khách: cookie (kèm `x-connect-csrf` cho request ghi) hoặc `Authorization: Bearer <thẻ>`; app gửi `x-connect-client: mobile` để nhận `accessToken`/`refreshToken` trong thân phản hồi.
+Lỗi `{ statusCode, code, message }` (tiếng Việt). Không route nào nhận `tenant_id`.
+
+### 4.1. Khách, công khai và đăng nhập (`/api/connect/v1`)
+
+| Route | Mô tả |
+|---|---|
+| `GET portal/:mãDN?invitation=` | Tên doanh nghiệp, kênh xác minh có không (`channels.zalo`), lời mời hợp lệ (`kind`, `label`, `inviteeName`), `captchaSiteKey` |
+| `POST guest/start` `{tenantCode, invitationCode, displayName?}` | Vào nhanh không OTP → `CustomerSessionResponse` |
+| `POST auth/otp/request` `{phone, tenantCode?, invitationCode?}` / `POST auth/otp/verify` `{requestId, code, displayName?}` | OTP Zalo → `IdentitySessionResponse` (danh sách doanh nghiệp, `pendingInvitation`, `session` nếu vừa vào) |
+| `POST auth/refresh`, `POST auth/logout` | Làm mới/đăng xuất thẻ THEO TENANT |
+| `POST upgrade/request` `{phone}` / `POST upgrade/verify` `{requestId, code}` | Vãng lai → đã xác minh (thẻ tenant) |
+| `POST pairing/start`, `POST pairing/claim`, `GET pairing/:mã`, `POST pairing/:mã/approve\|deny` | Ghép thiết bị |
+| `POST identity/refresh`, `GET identity/tenants`, `POST identity/tenants/:mã/token`, `POST identity/join`, `GET identity/sessions`, `POST identity/logout` | Danh tính (thẻ `cid1`) |
+| `POST identity/phone/request\|verify`, `POST identity/delete/request\|verify` | Đổi số / xoá danh tính |
+| `GET me`, `PATCH me`, `GET sessions`, `DELETE sessions/:id`, `POST devices`, `POST devices/remove` | Hồ sơ, phiên, thiết bị nhận đẩy (web push / FCM) theo tenant |
+
+### 4.2. Chat khách (`/api/connect/v1/chat`, thẻ tenant) và chat nhân viên (`/api/platform/v1/connect/chat`)
+
+Hai phía MIRROR chat nội bộ (`/api/platform/v1/chat`) cùng hậu tố; DTO là `ChatConversationView`/`ChatMessageView` mở rộng (`people`, `senderType`, `senderName`, `seq`).
+
+`GET conversations` · `GET conversations/:id` · `PATCH conversations/:id` (muted, mutedUntil, pinned, markedUnread, hidden) · `GET conversations/:id/messages?before=&limit=` (kèm `people`, `members`, `pins`) ·
+`GET conversations/:id/messages/search?q=&before=` · `POST conversations/:id/messages` (`body`, `replyToId`, `mentions`, `attachmentIds`, `clientId`) · `POST conversations/:id/read` · `POST conversations/:id/clear` · `POST conversations/:id/delete` ·
+`POST conversations/read-all` · `GET unread` (khách) · `PATCH messages/:id` (sửa ≤ 15 phút) · `DELETE messages/:id` (thu hồi) · `PUT messages/:id/reaction` · `PUT|DELETE messages/:id/pin` (≤ 5) ·
+`POST messages/:id/forward` (chỉ giữa hội thoại Connect của chính người đó) · `POST attachments/uploads` → PUT URL ký → `POST attachments/:id/complete` · `GET attachments/:id/url`.
+Khách: `POST conversations/:id/leave` (chỉ nhóm).
+
+### 4.3. Nhân viên, riêng của hộp thư khách (`/api/platform/v1/connect`, quyền `connect.*`)
+
+`GET capabilities` · `GET unread` · `GET chat/conversations?status=&assignee=me|unassigned|<id>&kind=&label=&q=&unread=&before=&limit=` (trả `StaffConversation` + `unreadTotal`) · `PUT conversations/:id/assignee` ·
+`PUT conversations/:id/status` (open|pending|resolved) · `PUT conversations/:id/labels` · `GET|POST conversations/:id/notes` (ghi chú nội bộ, KHÔNG BAO GIỜ trả cho khách) · `GET conversations/:id/assignments` ·
+`GET|POST labels`, `DELETE labels/:id` · `GET customers`, `PUT customers/:id/status` (chặn/bỏ chặn) · `POST groups`, `PATCH groups/:id` · `GET|POST invitations`, `DELETE invitations/:id`.
+
+#### 4.3.1. Chủ động liên hệ khách (mỗi thao tác MỘT lời gọi; cả web và mobile dùng chung)
+
+| Việc | Gọi | Ghi chú |
+|---|---|---|
+| Tạo khách TRƯỚC khi khách vào | `POST customers` `{displayName, phone?, firstMessage?, assignedUserId?, groupIds?, expiresInHours?}` → `{customer, conversationId, code, path, messageSent}` | Khách ở trạng thái "chờ tham gia" (`pending`), có hội thoại riêng, link cá nhân `/<mã-dn>/moi/<mã>` (mã gốc chỉ trả một lần). Người tạo là người phụ trách. Cần `connect.invite.manage` |
+| "Nhắn tin" / "Nhắn riêng" | `POST customers/:id/conversation` → `StaffConversation` | Mở hoặc tạo hội thoại 1-1 (xem 4.3.2 về khách ngoài phạm vi) |
+| "Gửi lại link" | `POST customers/:id/link` → `{code, path}` | Thu hồi link cũ, cấp link mới gắn đúng tài khoản. Khách đã xác minh số thì từ chối (409) |
+| Danh bạ khách | `GET customers?q=` → `StaffCustomer[]` (có `pending`, `reach`, `shareLevel`, `ownerName`, `canShare`) | Đã lọc theo phạm vi (4.3.2) |
+| Thêm vào nhóm / tạo nhóm từ danh bạ | `PATCH groups/:id {addCustomerIds}` · `POST groups {title, customerIds, staffUserIds}` | Server chỉ nhận khách trong phạm vi của người gọi |
+| Gọi | CHƯA có (cần LiveKit cho khách, cụm (e)) | |
+
+`StaffCustomer.reach = {app, browser, zalo, joined, lastSeenAt}`: kênh nào còn báo được tin mới cho khách khi khách không mở trang. Không kênh nào và khách chưa xác minh số → giao diện cảnh báo "Khách có thể không thấy tin ngay" kèm "Gửi lại link" (sao chép / QR / chia sẻ). Gửi link qua Zalo CHƯA làm (cần OA).
+
+#### 4.3.2. Phạm vi xem khách (chỉ nhân viên; DTO của khách KHÔNG BAO GIỜ có các trường này)
+
+- **Người phụ trách** = người được gán hội thoại riêng với khách (`assignedUserId`). Mặc định là người tạo link/khách; khách vào bằng QR/link chung thuộc **Hộp thư chung** (không ai phụ trách).
+- **Mức chia sẻ** (`shareLevel`): `private` (mặc định; chỉ người phụ trách và người được giao), `unit` (cả nhánh đơn vị của người phụ trách; cũng mở cho nhánh được cấp phạm vi xem `connect.customer`), `company` (mọi nhân viên có `connect.inbox.view`). Mức mặc định cho khách mới do công ty đặt (`GET|PUT settings`).
+- **Quyền** (cấu hình trên web, nhóm "Khách hàng · SVN Connect"): `connect.inbox.view` (xem khách của mình), `connect.customer.view_all` (xem tất cả; quản trị tenant có sẵn), `connect.customer.message` (nhắn riêng khách ngoài phạm vi khi tìm được trong danh bạ, tìm từ 2 ký tự), `connect.inbox.shared` (Hộp thư chung). Phạm vi dữ liệu theo nhánh: khu vực `connect.customer` ở màn Phân quyền → Phạm vi xem.
+- **Đường tiếp cận hợp lệ** (không chặn cứng): (a) cùng nhóm: `POST customers/:id/conversation` tự mở 1-1 khi người gọi cùng là thành viên một nhóm có khách đó và công ty bật `allowGroupDm` (mặc định bật); (b) quyền `connect.customer.message`; (c) giao trao đổi; (d) Hộp thư chung. Cả (a) và (b) thêm người gọi làm THÀNH VIÊN hội thoại 1-1, báo người phụ trách (`notifyOwnerOnDm`) và ghi nhật ký.
+- Giao trao đổi, mời đồng nghiệp, đổi mức chia sẻ, chuyển phụ trách (người phụ trách / `connect.inbox.manage` / xem tất cả):
+  `GET customers/:id/access` (phụ trách, mức chia sẻ, danh sách giao, thành viên, lịch sử) · `PUT customers/:id/share-level {level}` · `POST customers/:id/shares {userIds?, unitIds?, note?, expiresInHours?}` (có quyền NGAY, không bước chấp nhận; thông báo mở thẳng hội thoại) · `DELETE customers/:id/shares/:shareId` ·
+  `POST conversations/:id/colleagues {userIds, note?}` · `DELETE conversations/:id/colleagues/:userId` · `PUT conversations/:id/assignee {userId}` (chuyển phụ trách, có audit).
+- Áp phạm vi ở máy chủ cho: danh sách/tìm hội thoại, danh bạ khách, mở theo id (IDOR trả 404), chưa đọc, tệp đính kèm, ghi chú/nhãn/trạng thái/chặn, chọn khách vào nhóm, lời mời (người không xem tất cả chỉ thấy lời mời mình tạo), thông báo (chỉ người phụ trách, người được giao, thành viên hội thoại; khách chưa phân công báo theo `connect.inbox.shared`). Tín hiệu realtime tới nhân viên không còn mang mã hội thoại/khách. Ngoại lệ có chủ ý: người có `connect.group.manage` thấy mọi nhóm (kể cả tên khách trong nhóm).
+- Khách chỉ thấy tên nhân viên ĐÃ nhắn trong hội thoại; nhân viên được giao/mời im lặng không hiện với khách.
+
+#### 4.3.3. Thông báo cho khách (đẩy)
+
+Khách: `GET push/config` (`{vapidPublicKey}`) · `POST devices` (webpush: endpoint của dịch vụ push đã biết + khoá; fcm: token) · `GET|PUT me/notifications {browser?, app?, zalo?}`. Cổng khách chỉ gọi `Notification.requestPermission` khi khách bấm "Bật". Worker (hàng đợi `connect.push.v1`, sự kiện `connect.message.sent`) gửi Web Push và FCM mang `tenantCode` + `conversationId`; không kênh đẩy nào gửi được và khách đã xác minh số thì dùng Zalo qua giao diện `CustomerZaloNotifier` (CHƯA có bản cài thật). Không email, không SMS. Khách "chờ tham gia" hoặc đã tắt tiếng hội thoại thì không nhận.
+
+#### 4.3.4. Link, QR và trang đích
+
+QR chứa một đường dẫn https: link cá nhân `/<mã-dn>/moi/<mã>`, link chung `/<mã-dn>/chung/<mã>`. Trang đích: tên doanh nghiệp, tên khách điền sẵn, nút "Bắt đầu chat", nút CH Play / App Store theo hệ điều hành, "Mở trong ứng dụng" (Android `intent://` khi có `CONNECT_ANDROID_PACKAGE`). Cấu hình (biến môi trường, không viết cứng): `CONNECT_APP_NAME` (mặc định "SVN ERP"), `CONNECT_APP_IOS_URL`, `CONNECT_APP_ANDROID_URL`, `CONNECT_ANDROID_PACKAGE` (chỉ để nút "Mở trong ứng dụng" của Android; mặc định trống), App Links/Universal Links: `/.well-known/assetlinks.json` và `/.well-known/apple-app-site-association` trên host cổng khách dùng CHÍNH gói ứng dụng, Apple Team ID và vân tay chứng chỉ đã có ở `apps/web/src/lib/app-links.ts` (đổi vân tay bằng `ANDROID_APP_SHA256_FINGERPRINTS`, không phải làm thêm gì); iOS chỉ mở app cho `/<mã-dn>/moi|chung|nhom/*` và `/ghep/*`. Máy chưa cài app rơi về trang đích. Cài app xong KHÔNG giữ được lời mời (không có deferred deep link): mở lại link hoặc quét lại QR; trong app cần ô "Dán link mời" và quét QR (mobile).
+
+#### 4.3.5. Nhóm nâng cao (cùng đường dẫn cho khách `/api/connect/v1/chat/conversations/:id/...` và nhân viên `/api/platform/v1/connect/chat/conversations/:id/...`)
+
+`GET group-info` (thiết lập, thành viên + vai trò owner|deputy|member, yêu cầu chờ duyệt chỉ trưởng/phó thấy, `canManage`, `isOwner`) · `PATCH group-settings {membersEditInfo?, membersPin?, membersPost?, joinApproval?}` (trưởng/phó) · `PUT members/:id/role {role: deputy|member}` và `POST transfer-owner {userId}` (trưởng nhóm; áp cho cả khách) ·
+`POST join-requests/:customerId/(approve|reject)` (trưởng/phó; link nhóm khi `joinApproval` chỉ tạo yêu cầu, khách chưa đọc được) · `PATCH title {title}` · `PUT|DELETE|GET group-avatar` (đặt từ ảnh đã tải lên bằng luồng tệp thường; GET trả URL ký) ·
+`GET|POST group-notes`, `PATCH|DELETE group-notes/:noteId` (ghim tối đa 3) · `GET|POST polls`, `PUT polls/:id/votes {optionIds}`, `POST polls/:id/options {label}`, `POST polls/:id/close` (một/nhiều lựa chọn, ẩn danh, hạn, thêm lựa chọn). Thành viên thường cần `membersEditInfo` (tên, ảnh) và `membersPin` (ghi chú, bình chọn); `membersPost` tắt thì chỉ trưởng/phó gửi tin. Nhân viên có `connect.group.manage` quản lý được mọi nhóm. Mọi thay đổi ghi nhật ký và báo realtime cho thành viên.
+
+#### 4.3.6. Loại tin và thông tin hội thoại (hai phía, cùng đường dẫn `chat/conversations/:id/...`)
+
+`POST messages` nhận thêm `sticker` (id trong `CHAT_STICKERS`, `body` có thể trống) và `location {lat, lng, accuracy?, label?}` (vị trí tĩnh; chia sẻ trực tiếp bị từ chối 400); tin vẫn `kind: 'text'`, `body` là chữ dự phòng, DTO có `sticker` / `location` (như chat nội bộ). Ghi âm/quay video gửi như tệp đính kèm (audio/webm|ogg|mp4|mpeg|aac, video/mp4|webm|quicktime).
+`GET shared?kind=media|file|link&before=&limit=` → `ChatSharedPage` (ảnh/video, tệp, liên kết; bỏ tin đã thu hồi). "Đã nhận": phía nào tải danh sách hội thoại thì phía đó được ghi `lastDeliveredAt` (khác `lastReadAt`).
+Cờ Super admin `verifiedOnlyFiles` (theo công ty): khách vãng lai chưa xác minh số chỉ gửi được ảnh, âm thanh, video; gửi tài liệu/bảng tính/văn bản trả 403.
+
+#### 4.3.7. Gọi, họp, chia sẻ màn hình với khách
+
+Dùng LẠI họp bằng link của ERP (LiveKit, `docs/meeting-link-api.md`), không tạo hạ tầng gọi riêng và không cho khách vào phòng nội bộ: nhân viên bấm "Gọi" (hộp thư khách hoặc danh bạ khách) → `POST /api/platform/v1/meetings {title, allowGuests: true}` → gửi `guestUrl` vào hội thoại (một tin chữ) → mở phòng cho nhân viên. Khách bấm link trong tin (cổng khách hiện link bấm được) và vào bằng trình duyệt không cần tài khoản; thoại, video, chia sẻ màn hình do hai bên bật trong phòng họp. `GET capabilities` có `canCall` (công ty có `feature.meeting_link` và người xem có quyền xem hộp thư khách); mobile dùng cùng hai lời gọi. Hạn chế: chưa có chuông gọi đến cho khách (khách nhận tin + thông báo đẩy kèm link), khách chưa chủ động gọi nhân viên từ cổng.
+
+#### 4.3.8. Cổng khách: layout, PWA, Turnstile
+
+- Layout gốc của `apps/web` chỉ còn khung HTML và font; provider của ERP (thương hiệu, giao diện công ty, store, tooltip, toast, menu chuột phải) nằm ở `_components/erp-providers` và được bọc ở layout từng khu vực ERP (`(tenant)`, `platform`, `login`, `reset-password`, `call`, `meet`, `desktop`). `/connect-portal` không bọc gì nên trang khách không nạp trạng thái ERP.
+- PWA: `manifest.webmanifest` + service worker `/connect-sw.js` (đăng ký khi mở cổng; nhận Web Push; khi mất mạng mở trang `/connect-offline.html`; KHÔNG lưu trang hay dữ liệu chat vào bộ nhớ đệm).
+- Turnstile: khi Super admin cấu hình khoá site, trang đích hiện ô kiểm tra và chỉ mở nút "Bắt đầu chat" khi có token; máy chủ kiểm lại token (CSP của cổng khách chỉ thêm `challenges.cloudflare.com` cho script và khung).
+
+#### 4.3.9. Zalo (sau giao diện, chỉ chạy khi OA đã cấu hình đủ VÀ đã nhập mẫu tương ứng)
+
+- Super admin nhập thêm hai mẫu ZNS: "Có tin nhắn mới" (một tham số: tên doanh nghiệp, KHÔNG kèm nội dung tin) và "Lời mời" (tham số tên khách và link). Trống = tính năng ẩn/bỏ qua.
+- Worker (`createZaloCustomerNotifier`): khi không kênh đẩy nào gửi được và khách đã xác minh số, chưa tắt Zalo thì báo qua Zalo, tối đa một tin mỗi 30 phút cho mỗi khách (`customer_accounts.zalo_notified_at`).
+- Nhân viên: `POST customers/:id/zalo-invite` (cần `connect.invite.manage`, `capabilities.canSendZalo`) cấp link mới và gửi tới số của khách, tối đa một lần mỗi 5 phút; Zalo lỗi vẫn trả `{sent: false, path}` để gửi cách khác. Có audit `customer.zalo-invite`.
+- CHƯA kiểm với Zalo thật (địa chỉ/tham số theo tài liệu công khai, kiểm bằng máy chủ Zalo giả); mẫu ZNS phải được Zalo duyệt trước khi dùng.
+
+### 4.3.10. Vị trí và biểu tượng (web và mobile đồng bộ)
+
+| Nơi | Mục | Ghi chú |
+|---|---|---|
+| Ứng dụng lõi (lưới ứng dụng, thanh bên "Ứng dụng đang dùng") | **Khách hàng**, mã `KH`, khe biểu tượng `module.connect` (mặc định hình hội thoại, gán lại ở Thư viện icon), mở `/customers`, cần `connect.inbox.view` | `packages/features/module-shell/src/lib/core-apps.ts`; mobile thêm mục tương ứng ở màn hình chính/menu |
+| Tìm nhanh (Ctrl+K) của công ty | Hộp thư khách · Danh bạ khách · Mời khách (`connect.invite.manage`) · Cài đặt Khách hàng (quản trị) | `module-sections.ts` (`connect`), mở `/customers?view=customers|invite|settings`; từ khoá không dấu |
+| Khung chat nội bộ | Tab **Khách hàng** (biểu tượng tai nghe, huy hiệu chưa đọc), chỉ khi Connect bật và có quyền | `registerChatExtraTab` (mobile: tab thứ ba cùng điều kiện, dùng `GET capabilities` và `GET unread`) |
+| Cài đặt công ty | Biểu tượng bánh răng trong ứng dụng Khách hàng (quản trị); điểm vào `?view=settings` | mobile: cùng `GET|PUT settings` |
+| Super admin | Mục **SVN Connect** (biểu tượng hội thoại, nhóm "Dữ liệu & Tích hợp") ở `/platform/connect`; tìm nhanh: Cấu hình Zalo OA, Kênh xác minh và thông số OTP, Hạn mức Khách hàng theo công ty, Bật Khách hàng cho công ty (hai mục sau mở trang Công ty) | chỉ web |
+| Cấu hình quyền | Nhóm "Khách hàng · SVN Connect": xem hộp thư, quản lý hội thoại, Hộp thư chung, mời khách, quản lý nhóm, nhắn riêng ngoài phạm vi, xem tất cả khách (nhóm quyền không có biểu tượng riêng) | gói chọn nhanh `connect-agent`, `connect-manager` |
+| Trợ lý máy tính (Windows) | KHÔNG thêm mục điều hướng (menu của trợ lý là ứng dụng Rust riêng, không đổi); nhận thông báo `connect.*` như thông báo chuông thường (bấm mở `/customers?conversation=`) | quyết định có chủ ý, kiểm khi có nhu cầu |
+
+#### 4.3.11. Chuỗi thông báo cho KHÁCH (sự kiện → kênh → bấm mở → payload)
+
+Outbox (cùng giao dịch với dữ liệu) → worker, hàng đợi riêng `connect.push.v1` (không đụng hàng đợi push của nhân viên; `WORKER_CONNECT_PUSH_PREFETCH`, mặc định 2) → kênh → bấm thông báo.
+
+| Sự kiện outbox | Khi nào | Người nhận | Nội dung (tiêu đề = tên doanh nghiệp) |
+|---|---|---|---|
+| `connect.message.sent` | Nhân viên/khách gửi tin 1-1 hoặc nhóm (kể cả link họp/cuộc gọi, tin viết sẵn khi khách vào) | `customerRecipientIds` = mọi khách của hội thoại TRỪ người gửi | "<Người gửi>: <xem trước>"; nhóm thêm "(<tên nhóm>)"; có @nhắc tên: "<Người gửi> đã nhắc bạn"; nhiều tin chưa đọc: "(N tin mới)" |
+| `connect.notice` | Được thêm vào nhóm / được duyệt vào nhóm / có bình chọn mới | khách được thêm, hoặc các khách khác (bình chọn; trừ người tạo) | chữ dựng sẵn ở máy chủ, ví dụ `<Nhân viên> đã thêm bạn vào nhóm "<tên>"` |
+| `connect.conversation.changed` (`change: read`, khách đọc) | Khách đọc ở một thiết bị | chính khách đó | gói im lặng gỡ thông báo cùng thẻ ở các thiết bị ứng dụng (FCM `sendReadEachForMulticast`); web: cổng tự đóng thông báo khi mở hội thoại |
+| Tin hệ thống | không đẩy riêng (các việc đáng báo đi bằng `connect.notice`) | | |
+
+Quy tắc: bỏ khách "chờ tham gia", đã tắt kênh, tắt tiếng hội thoại, đã rời nhóm, và khách ĐANG MỞ hội thoại (nhịp `POST chat/conversations/:id/viewing` mỗi 15 giây khi trang hiện; hiệu lực 30 giây). Thứ tự kênh: ứng dụng (FCM) và trình duyệt (Web Push) cùng lúc, Zalo chỉ khi không kênh đẩy nào gửi được VÀ khách đã xác minh số, bật Zalo, công ty còn hạn mức ngày (`settings.zalo_notice_daily_max`, mặc định 200) và khách chưa nhận Zalo trong 30 phút. Ẩn xem trước: cấu hình công ty `customerPushPreview` hoặc khách tắt `preview` (chỉ còn "Bạn có tin nhắn mới từ <người gửi>").
+Độ tin cậy: mỗi (sự kiện, khách, kênh) gửi tối đa một lần (`connect_schema.push_deliveries`); lỗi tạm (mạng, 5xx, 429, FCM unavailable) ném `ConnectPushTransientError` để hàng đợi thử lại lùi dần, chỉ kênh còn thiếu được gửi lại; lỗi vĩnh viễn thì không thử lại; Web Push 404/410 và FCM unregistered/invalid xoá thiết bị; lỗi một kênh không chặn kênh khác. Log chỉ có số lượng (`connect.push event= tenant= webpush= fcm= zalo= skipped=`), không token/số điện thoại/nội dung. Thiết bị của tenant khác không bao giờ được chạm (mỗi tenant một DB; worker truyền DB của đúng tenant).
+
+Payload (hợp đồng với web và ứng dụng khách; đối chiếu `ConnectLink.fromPushData`/`toWebLink` ở erp-mobile-connect):
+- Web Push (JSON): `{type: "connect.message", tag: "connect:<mã-dn>:<id>", title, body, tenantCode, conversationId, url: "/<mã-dn>/chat/<id>", icon}`; service worker `connect-sw.js` hiện thông báo (không hiện khi khách đang nhìn trang), bấm: chuyển tab cổng đang mở tới `url` và lấy tiêu điểm, không có thì mở cửa sổ mới; chỉ nhận đường dẫn tương đối của chính cổng.
+- FCM: `notification {title, body}` + `data {type: "connect.message" | "connect.notice", module: "connect", tenantCode, conversationId, targetId, deepLink: "/<mã-dn>/chat/<id>", unread?}` + `tag`. Ứng dụng: `type` bắt đầu `connect.` (không phải `connect.inbox.`) → đổi sang doanh nghiệp `tenantCode` rồi mở `conversationId`, kể cả khi app đóng. Gói gỡ thông báo: `type: "chat.read", action: "cancel", conversationId, tag`.
+- Đăng ký: `GET push/config` (khoá VAPID công khai, cùng khoá `WEB_PUSH_VAPID_*` của chat nội bộ), `POST devices` (kind webpush|fcm), `POST devices/remove` khi đăng xuất, cổng tự làm mới đăng ký mỗi lần mở khi đã cho phép; ngắt thiết bị/đăng xuất thu hồi thiết bị gắn phiên.
+
+Biến môi trường cho kênh này: `WEB_PUSH_VAPID_PUBLIC_KEY`, `WEB_PUSH_VAPID_PRIVATE_KEY`, `WEB_PUSH_SUBJECT` (đã có, không thêm VAPID mới; không đặt thì khoá lưu trong DB mỗi tenant như chat nội bộ), `FIREBASE_SERVICE_ACCOUNT` (worker), `CONNECT_SECRET_KEY` (worker VÀ api, giống nhau; dùng cho Zalo), `CONNECT_PORTAL_ORIGIN`, `ZALO_ZNS_URL`/`ZALO_OAUTH_URL` (tuỳ chọn). Thông báo cho NHÂN VIÊN về khách: người phụ trách, người được giao và thành viên nhóm (khách chưa phân công: người giữ `connect.inbox.shared`); nhân viên ngoài phạm vi không nhận (có test).
+
+#### 4.3.12. Rà soát bảo mật độc lập: đã đóng và còn hoãn
+
+Đã đóng (có test ở `connect-security.integration.spec.ts`, `connect-scope.integration.spec.ts`, `connect-push.integration.spec.ts`):
+- **C1 tải tệp**: URL tải lên ký `content-length` đúng dung lượng khai báo; hoàn tất lệch dung lượng thì XOÁ object và bản ghi; job `ConnectMaintenance` (API, 6 giờ/lần) xoá tệp xin tải mà không hoàn tất/không gắn tin quá 24 giờ (bản ghi + object), phiên khách hết hạn >30 ngày và dữ liệu hết hạn ở DB nền tảng (ghép thiết bị, yêu cầu OTP, nhật ký OTP, phiên danh tính); `ActionLimiter` giới hạn theo (tenant, tài khoản) qua Valkey: tin 60/phút, tải tệp 30/10 phút, cảm xúc 120/phút, chỉnh sửa nhóm (ghi chú, bình chọn, ảnh, tên) 30/giờ; `guestFileMaxMb` áp thật cho khách vãng lai (T4, T5, L6).
+- **C2 nhắn riêng**: từ nhóm hoặc bằng `connect.customer.message` tạo hội thoại 1-1 RIÊNG (`conversations.peer_staff_id`) cho (nhân viên, khách), KHÔNG thêm nhân viên vào hội thoại chính của người phụ trách; người phụ trách chỉ được báo. Giao trao đổi/mời đồng nghiệp (có chủ ý) vẫn thấy lịch sử. Danh bạ tìm rộng chỉ trả id và tên với khách ngoài phạm vi (không người phụ trách, mức chia sẻ, số điện thoại, khả năng liên lạc).
+- **C3 link cá nhân**: gắn thiết bị đầu tiên (xem mục 3), hạn 48 giờ, trạng thái hiển thị cho nhân viên.
+- **T1**: "đang nhập" của khách chỉ tới phòng riêng của các nhân viên API trả về, không phát vào phòng công ty.
+- **T2**: nginx (cả `nginx.conf` và `nginx.docker.conf`) có server block riêng cho `connect.svndts.com` (đổi `server_name` nếu `CONNECT_PORTAL_HOST` khác): chỉ `/api/connect/`, `/realtime/socket.io`, Next (giao diện khách, `/.well-known`); `/api/*` khác, `/livekit`, `/realtime/*` khác trả 404. Cả hai server block ghi đè `X-Forwarded-Host` bằng `$host` (client không giả được host cổng khách). Cần deploy lại gateway.
+- **T3**: `captchaToken` đi qua mọi yêu cầu OTP (đăng nhập, nâng cấp, đổi số, xoá) nên bật `TURNSTILE_ENFORCE=true` ở production không làm gãy luồng; giới hạn IPv6 theo /64; kiểm hạn mức số khách TRONG giao dịch sau khoá tư vấn (không còn TOCTOU).
+- **T5**: `lockSeconds` áp thật (sai quá số lần thì khoá số điện thoại đó, không xin được mã mới trong thời gian khoá).
+- **T6**: màn duyệt ghép thiết bị hiện tên máy, địa chỉ đã che (203.0.113.x) và thời điểm; bắt gõ lại mã; cảnh báo "Chỉ duyệt máy của chính bạn".
+- **T7**: phản hồi xin OTP được cân bằng thời gian (tối thiểu `CONNECT_OTP_MIN_RESPONSE_MS`, mặc định 1500 ms ở production, 0 ở môi trường khác) nên không dò được số đã có danh tính qua độ trễ.
+- **T8**: đổi số cần HAI mã (số mới và SỐ CŨ): `identity/phone/request` trả `requestId` + `oldRequestId`; `identity/phone/verify` nhận `{requestId, code, oldRequestId, oldCode}`.
+- **T9**: link nhóm chỉ do trưởng/phó nhóm hoặc người quản lý nhóm tạo; bật duyệt mặc định (nếu nhóm chưa chỉnh); khách vào bằng link chỉ thấy tin từ lúc tham gia (`cleared_seq`).
+- **L2** (bỏ trạng thái chung `guestDays`), **L3** (service worker chỉ nhận đường dẫn bắt đầu bằng `/` không phải `//`), **L7** (`ZALO_ZNS_URL`/`ZALO_OAUTH_URL` phải https ở production), **L9** (token thiết bị đang gắn với khách khác không giành lại được, 409), **L10** (`portal/:tenantCode` giới hạn 120 lần/phút/IP), **L6** (retention + chỉ mục `previous_refresh_hash`).
+- **L8**: migration core 0061–0064 và platform 0031 CHƯA áp ở DB nào (prod chưa áp), nên các sửa được ghi thẳng vào file migration (không thêm migration mới).
+
+Hoãn (có lý do): **L1** bỏ mã nhân viên khỏi DTO khách (cảm xúc/ghim/nhắc tên) và seq theo hội thoại: mã nhân viên đã hiện ở `senderId` của chính tin nhân viên gửi và bộ đếm seq toàn tenant không lộ nội dung; đổi cần đổi hợp đồng với mobile, làm cùng đợt mobile. **L4** thu hẹp CSP: `img-src https:` và `connect-src https:` cần vì URL tệp ký trỏ tới kho đối tượng (máy chủ MinIO/S3) chưa biết cố định; `unsafe-inline` cho script do Next cần; thu hẹp khi có host kho cố định. **L5** khách bị chặn tạo lại tài khoản qua link chung: khách vãng lai không có danh tính ổn định (chỉ IP, đã có giới hạn tốc độ); khách đã xác minh số bị chặn theo danh tính.
+
+Biến môi trường mới: `CONNECT_PERSONAL_LINK_HOURS` (api, mặc định 48), `CONNECT_OTP_MIN_RESPONSE_MS` (api, mặc định 1500 ở production), `CONNECT_MAX_FILE_MB` (đã có), `TURNSTILE_ENFORCE` (api; bật ở production).
+
+### 4.4. Super admin (`/api/platform/v1/connect-admin`, chỉ web)
+
+`GET` (tổng quan, KHÔNG có bí mật) · `PUT zalo` (ghi-chỉ App Secret/refresh token) · `POST zalo/refresh` · `POST zalo/test` · `PUT settings` (kênh Zalo, thông số OTP, khách vãng lai) · `GET|PUT tenants/:id/overrides`.
+
+## 5. Dữ liệu và migration (CHƯA áp vào DB nào)
+
+| File | Nội dung |
+|---|---|
+| `migrations/tenant/core/0061-connect-tai-khoan-khach.sql` | tài khoản khách (`verification guest|verified`, `identity_id`), định danh số điện thoại, lời mời (cá nhân/chung/nhóm), phiên, thiết bị, `otp_ledger` |
+| `0062-connect-hoi-thoai.sql` | hội thoại direct/group, thành viên, tin nhắn, tệp, đã đọc |
+| `0063-connect-quan-ly-hoi-thoai.sql` | phân công, nhãn, ghi chú nội bộ, audit |
+| `0064-connect-chat-ngang-bang.sql` | trả lời/sửa/thu hồi/nhắc tên, cảm xúc, ghim, tuỳ chọn hội thoại, vai trò nhóm, thiết lập nhóm, yêu cầu vào nhóm, ghi chú nhóm, bình chọn |
+| `migrations/platform/0031-svn-connect.sql` | cấu hình Zalo OA (mã hoá), thông số OTP, ghi đè theo tenant, nhật ký OTP, danh tính khách, phiên danh tính, OTP, ghép thiết bị, audit danh tính |
+
+Bảng `0064` cho nhóm vai trò/thiết lập/ghi chú nhóm/bình chọn/yêu cầu vào nhóm đã có nhưng API/giao diện chưa làm (xem mục 9).
+
+## 6. Hạn mức và tính năng ở Super admin (không hard-code)
+
+Danh mục `tenant-limits-catalog.ts`: tính năng `feature.connect` (mặc định TẮT, bật cho từng công ty), hạn mức `connect_customers_total`, `connect_otp_day` (theo ngày, giờ VN),
+`connect_otp_month`, `connect_file_max_mb`, `connect_storage_mb`. Trang `/platform/connect`: App ID, OA ID, mẫu OTP, App Secret và refresh token (ghi-chỉ), trạng thái token,
+"Làm mới ngay", "Gửi thử", công tắc Zalo, hạn mã/số lần thử/giãn cách/khoá tạm/giới hạn theo số và IP, số ngày phiên vãng lai, tệp tối đa vãng lai, giới hạn "Bắt đầu" theo IP.
+Ghi đè theo công ty (`tenants/:id/overrides`): hạn mã, số lần thử, giãn cách gửi lại, cho phép khách vãng lai, "tệp nhạy cảm chỉ gửi khách đã xác minh" (cờ đã lưu; chưa gắn vào luồng gửi tệp, xem mục 9). Giao diện cho phần ghi đè theo công ty chưa có (dùng API).
+
+## 7. Zalo OA (CHƯA kiểm với Zalo thật)
+
+Trang tài liệu `developers.zalo.me` là ứng dụng một trang nên công cụ đọc web không lấy được nội dung; phần dưới viết theo hiểu biết về Open API và SDK bên thứ ba, KIỂM BẰNG MÁY CHỦ GIẢ:
+- Gửi ZNS theo mẫu: `POST https://business.openapi.zalo.me/message/template`, header `access_token`, JSON `{phone: "84...", template_id, template_data: {<tên tham số>: mã}, tracking_id}`.
+- Làm mới token: `POST https://oauth.zaloapp.com/v4/oa/access_token`, header `secret_key`, form `refresh_token`, `app_id`, `grant_type=refresh_token`; refresh token dùng một lần, mỗi lần cấp mới (khoá dòng DB nên nhiều replica không làm mới trùng).
+- Địa chỉ đổi được bằng `ZALO_ZNS_URL`, `ZALO_OAUTH_URL`; `ZALO_ZNS_MODE=development` bật chế độ thử của Zalo.
+- Mẫu OTP của ZNS không được có link/nút: lời mời "bấm là vào" và tin "bạn có tin nhắn mới" phải dùng mẫu giao dịch khác (CHƯA làm; chỗ cắm là `OtpProvider`/`ZaloOaService`).
+- Việc cần làm khi có OA: nhập ở `/platform/connect`, bấm "Gửi thử" tới số thật, đối chiếu từng điểm trên với tài liệu chính thức rồi mới bật công tắc Zalo.
+
+## 8. Việc hạ tầng bạn cần làm (tôi KHÔNG chạm DNS/Coolify/VPS)
+
+1. DNS: bản ghi A `connect.svndts.com` → `103.146.22.214` (bạn đã tạo).
+2. Coolify: thêm domain `connect.svndts.com` vào CÙNG service gateway/web đang phục vụ `erp.svndts.com` (gateway `server_name _` nên mọi host đều vào); bật TLS.
+3. Biến môi trường (xem `compose.coolify.yml`, đã thêm khai báo): `CONNECT_SECRET_KEY` (api, ≥ 32 ký tự, tạo MỘT lần, KHÔNG đổi sau khi nhập OA), `CONNECT_SESSION_SECRET` (tuỳ chọn, api và realtime-api giống nhau; trống thì dẫn xuất từ `INTERNAL_SERVICE_TOKEN`),
+   `CONNECT_PORTAL_ORIGIN=https://connect.svndts.com` (api, realtime-api), `CONNECT_PORTAL_HOST=connect.svndts.com` (web), `VALKEY_URL` (api; đã khai báo trỏ vào valkey sẵn có), `CONNECT_MAX_FILE_MB` (mặc định 25).
+   Thêm `connect.svndts.com` vào `TURNSTILE_EXPECTED_HOSTNAMES` nếu bật Turnstile.
+4. Kho tệp: thêm origin `https://connect.svndts.com` vào CORS của bucket/NAS MinIO (khách PUT tệp lên URL ký từ trình duyệt).
+5. Nginx: đã thêm `location ^~ /api/connect/` → `platform_api` (nginx.conf và nginx.docker.conf). Đảm bảo gateway chặn `/api/*/internal/v1` từ ngoài như đang làm.
+6. Sau deploy: bật `feature.connect` cho từng công ty (Super admin → công ty → tính năng), cấp quyền `connect.*` ở Phân quyền (gói chọn nhanh "Khách hàng (Connect)"), đặt hạn mức OTP/khách.
+7. Chạy migrator (áp core 0061-0064 và platform 0031) như quy trình deploy thường lệ.
+
+## 9. Còn dở và chưa kiểm (trung thực)
+
+Chưa làm (có chỗ trong schema/API, KHÔNG phải do cô lập bảo mật):
+- Gọi với khách: đã có qua họp bằng link (4.3.7); chưa có chuông cuộc gọi đến cho khách và khách chưa chủ động gọi nhân viên.
+- Zalo "có tin nhắn mới" và gửi link qua Zalo: đã cài sau giao diện (4.3.9) nhưng CHƯA kiểm với Zalo thật (cần OA và mẫu ZNS được duyệt). Web Push/FCM cho khách có bộ gửi ở worker nhưng CHƯA kiểm với dịch vụ push thật.
+- Chưa làm: nhắc hẹn, xem trước tệp Office, chia sẻ vị trí TRỰC TIẾP, nút quay video trong cổng khách (nhận và phát video tệp thì có), "đang nhập" hai chiều (socket khách → nhân viên có ở máy chủ nhưng chưa nối giao diện; nhân viên → khách chưa có).
+- Cổng khách: PWA mới ở mức vỏ ngoại tuyến + thông báo đẩy (chưa có đồng bộ nền); Turnstile chưa kiểm với khoá thật.
+- Quét virus: chỉ có điểm móc `FileScanner` (mặc định không quét, tệp ghi `not_scanned`). Cờ `verifiedOnlyFiles` đã chặn tài liệu của khách chưa xác minh (xem 4.3.6).
+- Mobile (agent khác làm theo hợp đồng ở mục 4). Tab "Khách hàng" trong khung chat nội bộ đã có (feature-chat nhận một tab bổ sung, feature-connect đăng ký khi Connect bật và có quyền).
+- Giao diện: ghi đè OTP theo công ty trong Super admin, nút "Chia sẻ Zalo", quét QR bằng camera ở máy cũ, ví nhiều doanh nghiệp trên web, nút "Gọi" trong danh bạ khách (chờ LiveKit), service worker offline/PWA đầy đủ.
+- Trợ lý desktop: nhận thông báo `connect.*` như thông báo chuông thường; chưa kiểm trên máy Windows thật, không sửa Rust.
+
+Chưa kiểm được: Zalo thật (OTP/ZNS/token), DNS/subdomain thật, đầu-cuối với worker/RabbitMQ/MinIO thật, socket thật qua nginx, Turnstile thật, trình duyệt thật (chưa chụp ảnh giao diện).

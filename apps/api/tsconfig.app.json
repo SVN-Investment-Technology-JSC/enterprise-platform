@@ -34,13 +34,16 @@
       "path": "../../packages/platform/tenancy/tsconfig.lib.json"
     },
     {
-      "path": "../../packages/platform/mail/tsconfig.lib.json"
-    },
-    {
       "path": "../../packages/platform/report/tsconfig.lib.json"
     },
     {
       "path": "../../packages/platform/profile/tsconfig.lib.json"
+    },
+    {
+      "path": "../../packages/platform/mail/tsconfig.lib.json"
+    },
+    {
+      "path": "../../packages/platform/connect/tsconfig.lib.json"
     },
     {
       "path": "../../packages/platform/identity/tsconfig.lib.json"
