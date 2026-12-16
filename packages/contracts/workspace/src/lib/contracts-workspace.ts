@@ -3140,6 +3140,11 @@ export interface ExternalReference {
   readonly cachedStatus?: string;
   readonly syncedAt?: string;
   readonly createdAt: string;
+  /**
+   * Hồ sơ quy trình nhiều dự án: khoá dòng phân bổ của công việc ở dự án phụ. Vắng ở công việc chính của hồ sơ và mọi liên kết
+   * khác.
+   */
+  readonly allocationKey?: string;
 }
 
 export interface CreateExternalReferenceRequest {

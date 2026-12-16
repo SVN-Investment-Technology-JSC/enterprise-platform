@@ -99,6 +99,7 @@ export class ProcedureWorkspaceEvents {
           projectCode: linked.projectCode,
           ...(linked.projectName ? { projectName: linked.projectName } : {}),
         },
+        ...(linked.allocationKey ? { allocationKey: linked.allocationKey } : {}),
       });
     } else if (type === WORK_ITEM_REVERSED) {
       // Workspace đã hỏi trước (reversal-check) nên thường huỷ được. Bị chặn
@@ -141,6 +142,7 @@ export class ProcedureWorkspaceEvents {
       await this.procedures.applyWorkspaceLinkResult(tenantId, {
         instanceId: rejected.instanceId,
         rejected: rejected.reason,
+        ...(rejected.allocationKey ? { allocationKey: rejected.allocationKey } : {}),
       });
     }
   }

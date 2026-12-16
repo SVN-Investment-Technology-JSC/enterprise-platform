@@ -1735,6 +1735,15 @@ export interface WorkspaceStore {
       moduleKey: ExternalModuleKey,
       externalId: string,
     ): Promise<ExternalReference | undefined>;
+    /**
+     * Mọi con trỏ tới một hồ sơ, gồm công việc ở các dự án phụ của hồ sơ nhiều dự án (`allocationKey`). Tuỳ chọn để kho giả
+     * trong test cũ không phải khai; vắng thì coi như chỉ có `findByExternalId`.
+     */
+    listByExternalId?(
+      tenantId: string,
+      moduleKey: ExternalModuleKey,
+      externalId: string,
+    ): Promise<readonly ExternalReference[]>;
   };
 
   /** Yêu cầu Quy trình mở hồ sơ cho công việc "Theo quy trình". */

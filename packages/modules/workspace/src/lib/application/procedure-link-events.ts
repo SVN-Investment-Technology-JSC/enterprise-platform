@@ -17,6 +17,8 @@ import {
   PROCEDURE_STARTED_FOR_WORK_ITEM,
   PROCEDURE_WORK_ITEM_START_REJECTED,
   PROCEDURE_WORKSPACE_LINK_REQUESTED,
+  PROCEDURE_WORKSPACE_LINK_REMOVED,
+  type ProcedureWorkspaceLinkRemovedPayload,
   WORK_ITEM_PROCEDURE_LINKED,
   WORK_ITEM_PROCEDURE_LINK_REJECTED,
   type ProcedureInstanceReopenedPayload,
@@ -25,6 +27,7 @@ import {
   type ProcedureStartedForWorkItemPayload,
   type ProcedureWorkItemStartRejectedPayload,
 } from '../domain/workspace-procedure-link.js';
+import type { ExternalReference } from '@enterprise-platform/contracts-workspace';
 import { timezoneOf, todayKey } from '../domain/tenant-time.js';
 import {
   NameConflictError,
@@ -59,6 +62,8 @@ export const WORKSPACE_PROCEDURE_EVENT_TYPES = [
   PROCEDURE_WORKSPACE_RELINK_REQUESTED,
   PROCEDURE_INSTANCE_DELETED,
   PROCEDURE_ATTACHMENT_ADDED,
+  // Hồ sơ nhiều dự án bỏ một dự án phụ: gỡ công việc của hồ sơ ở dự án đó.
+  PROCEDURE_WORKSPACE_LINK_REMOVED,
 ] as const;
 
 /**
@@ -106,7 +111,27 @@ export class WorkspaceProcedureEvents {
     private readonly projects?: ProjectService,
   ) {}
 
+  /**
+   * Mọi công việc trỏ tới một hồ sơ: công việc chính, và công việc ở các dự án phụ của hồ sơ nhiều dự án. Kho cũ (test) không có
+   * `listByExternalId` thì chỉ có công việc chính.
+   */
+  private async instanceReferences(tenantId: string, instanceId: string): Promise<readonly ExternalReference[]> {
+    const list = this.store.externalRef.listByExternalId;
+    if (list) return (await list.call(this.store.externalRef, tenantId, 'procedure-engine', instanceId)).filter((item) => item.entityType === 'work_item');
+    const primary = await this.store.externalRef.findByExternalId(tenantId, 'procedure-engine', instanceId);
+    return primary ? [primary] : [];
+  }
+
+  /** Công việc ở các dự án phụ của hồ sơ nhiều dự án (không gồm công việc chính). */
+  private async extraReferences(tenantId: string, instanceId: string): Promise<readonly ExternalReference[]> {
+    return (await this.instanceReferences(tenantId, instanceId)).filter((item) => Boolean(item.allocationKey));
+  }
+
   async handle(tenantId: string, type: string, payload: unknown): Promise<void> {
+    if (type === PROCEDURE_WORKSPACE_LINK_REMOVED) {
+      await this.onLinkRemoved(tenantId, payload as ProcedureWorkspaceLinkRemovedPayload);
+      return;
+    }
     if (type === PROCEDURE_ATTACHMENT_ADDED) {
       await this.onAttachmentAdded(tenantId, payload as ProcedureAttachmentAddedPayload);
     } else if (type === PROCEDURE_INSTANCE_DELETED) {
@@ -127,14 +152,18 @@ export class WorkspaceProcedureEvents {
         await this.reverseStandaloneTask(tenantId, reversed);
         return;
       }
-      if (!reversed.workItemId) return;
-      await this.workItems.reverseForProcedure(tenantId, reversed.workItemId, {
-        instanceCode: reversed.instanceCode,
-        reason: reversed.reason,
-        reversedBy: reversed.reversedBy,
-        reversedByName: reversed.reversedByName,
-        adjustmentRequested: reversed.adjustmentRequested,
-      });
+      // Hồ sơ nhiều dự án: công việc ở các dự án phụ huỷ hiệu lực cùng công việc chính.
+      const extras = (await this.extraReferences(tenantId, reversed.instanceId)).map((item) => item.entityId);
+      const targets = [...new Set([...(reversed.workItemId ? [reversed.workItemId] : []), ...extras])];
+      for (const workItemId of targets) {
+        await this.workItems.reverseForProcedure(tenantId, workItemId, {
+          instanceCode: reversed.instanceCode,
+          reason: reversed.reason,
+          reversedBy: reversed.reversedBy,
+          reversedByName: reversed.reversedByName,
+          adjustmentRequested: reversed.adjustmentRequested,
+        });
+      }
     } else if (type === PROCEDURE_INSTANCE_REOPENED) {
       await this.onInstanceReopened(tenantId, payload as ProcedureInstanceReopenedPayload);
     } else if (type === PROCEDURE_WORK_ITEM_START_REJECTED) {
@@ -191,23 +220,22 @@ export class WorkspaceProcedureEvents {
         return;
       }
       // Hồ sơ gắn công việc trong dự án: payload không mang mã công việc nên tìm qua liên kết ngoài.
-      const reference = await this.store.externalRef.findByExternalId(
-        tenantId,
-        'procedure-engine',
-        completed.instanceId,
-      );
-      if (reference?.entityType !== 'work_item') return;
-      // Ghi trạng thái kết thúc lên liên kết ngoài trước khi đánh giá lại: luật "cha chờ hồ sơ" coi
-      // `cached_status = completed` là hồ sơ đã hoàn tất, và giá trị này lấy từ chính sự kiện này (không phải từ lần
-      // đồng bộ nhãn). Hồ sơ bị từ chối / huỷ cũng được ghi (rejected / cancelled) nhưng không tính là hoàn tất.
-      await this.store.externalRef.refreshCache(tenantId, [{ id: reference.id, cachedStatus: completed.status }]);
-      await this.applyToWorkItem(tenantId, reference.entityId, outcome, completed.instanceCode);
-      // Hoàn tất luôn đánh giá lại (cha đang chờ có thể đóng được); từ chối / hủy chỉ khi cài đặt cho cha thôi chờ.
-      // Đánh giá lại là idempotent: giao lại sự kiện không đổi thêm gì.
+      // Hồ sơ nhiều dự án: mọi công việc của hồ sơ (dự án chính và các dự án phụ) đi cùng kết quả.
+      const references = await this.instanceReferences(tenantId, completed.instanceId);
+      if (!references.length) return;
       const reevaluate =
         outcome === 'completed' ||
         parentProcedureWaitRules(await loadProcedureLinkSettings(this.store, tenantId)).stopWaitingWhenProcedureFailed;
-      if (reevaluate) await this.reevaluateParents(tenantId, reference.entityId);
+      for (const reference of references) {
+        // Ghi trạng thái kết thúc lên liên kết ngoài trước khi đánh giá lại: luật "cha chờ hồ sơ" coi
+        // `cached_status = completed` là hồ sơ đã hoàn tất, và giá trị này lấy từ chính sự kiện này (không phải từ lần
+        // đồng bộ nhãn). Hồ sơ bị từ chối / huỷ cũng được ghi (rejected / cancelled) nhưng không tính là hoàn tất.
+        await this.store.externalRef.refreshCache(tenantId, [{ id: reference.id, cachedStatus: completed.status }]);
+        await this.applyToWorkItem(tenantId, reference.entityId, outcome, completed.instanceCode);
+        // Hoàn tất luôn đánh giá lại (cha đang chờ có thể đóng được); từ chối / hủy chỉ khi cài đặt cho cha thôi chờ.
+        // Đánh giá lại là idempotent: giao lại sự kiện không đổi thêm gì.
+        if (reevaluate) await this.reevaluateParents(tenantId, reference.entityId);
+      }
     }
   }
 
@@ -233,6 +261,15 @@ export class WorkspaceProcedureEvents {
       });
     } catch (error) {
       if (!(error instanceof WorkspaceError) || error instanceof WorkspaceSchemaNotReadyError) throw error;
+    }
+    // Hồ sơ nhiều dự án: công việc ở các dự án phụ cũng về "chưa xong".
+    for (const extra of await this.extraReferences(tenantId, reopened.instanceId)) {
+      await this.store.externalRef.refreshCache(tenantId, [{ id: extra.id, cachedStatus: 'running' }]);
+      try {
+        await this.workItems.reopenForProcedure(tenantId, extra.entityId, { instanceCode: reopened.instanceCode, reason: reopened.reason });
+      } catch (error) {
+        if (!(error instanceof WorkspaceError) || error instanceof WorkspaceSchemaNotReadyError) throw error;
+      }
     }
   }
 
@@ -305,12 +342,11 @@ export class WorkspaceProcedureEvents {
 
   /** Hồ sơ vừa mở có gắn dự án: tạo công việc "Theo quy trình" rồi báo mã về. */
   private async onLinkRequested(tenantId: string, request: ProcedureLinkRequestedPayload): Promise<void> {
-    // Sự kiện đến lại (worker xử lý lại): công việc đã có thì chỉ báo lại mã.
-    const existing = await this.store.externalRef.findByExternalId(
-      tenantId,
-      'procedure-engine',
-      request.instanceId,
-    );
+    // Sự kiện đến lại (worker xử lý lại): công việc đã có thì chỉ báo lại mã. Công việc ở dự án phụ (hồ sơ nhiều dự án) chống
+    // trùng theo khoá dòng; công việc chính theo hồ sơ như cũ.
+    const existing = request.allocationKey
+      ? (await this.extraReferences(tenantId, request.instanceId)).find((item) => item.allocationKey === request.allocationKey)
+      : await this.store.externalRef.findByExternalId(tenantId, 'procedure-engine', request.instanceId);
     if (existing) {
       const [item, project] = await Promise.all([
         this.store.workItem.findById(tenantId, existing.entityId),
@@ -323,6 +359,7 @@ export class WorkspaceProcedureEvents {
           aggregateId: item.id,
           payload: {
             instanceId: request.instanceId,
+            ...(request.allocationKey ? { allocationKey: request.allocationKey } : {}),
             workItemId: item.id,
             workItemCode: item.code,
             projectId: project.id,
@@ -367,6 +404,7 @@ export class WorkspaceProcedureEvents {
           instanceId: request.instanceId,
           instanceCode: request.instanceCode,
           instanceStatus: request.instanceStatus,
+          ...(request.allocationKey ? { allocationKey: request.allocationKey } : {}),
         },
       );
       await this.applyToWorkItem(tenantId, item.id, 'started', request.instanceCode);
@@ -387,9 +425,35 @@ export class WorkspaceProcedureEvents {
         type: WORK_ITEM_PROCEDURE_LINK_REJECTED,
         aggregateType: 'procedure-instance',
         aggregateId: request.instanceId,
-        payload: { instanceId: request.instanceId, reason: error.message },
+        payload: {
+          instanceId: request.instanceId,
+          reason: error.message,
+          ...(request.allocationKey ? { allocationKey: request.allocationKey } : {}),
+        },
       });
     }
+  }
+
+  /**
+   * Hồ sơ nhiều dự án bỏ một dự án phụ: xoá công việc của hồ sơ ở dự án đó (tài liệu đã đưa vào dự án vẫn ở thư mục dự án). Công
+   * việc chính và công việc ở dự án khác giữ nguyên. Không tìm thấy (đã gỡ, chưa kịp tạo) thì thôi.
+   */
+  private async onLinkRemoved(tenantId: string, removed: ProcedureWorkspaceLinkRemovedPayload): Promise<void> {
+    if (!removed?.instanceId || !removed.allocationKey) return;
+    const reference = (await this.extraReferences(tenantId, removed.instanceId)).find(
+      (item) => item.allocationKey === removed.allocationKey || (removed.workItemId && item.entityId === removed.workItemId),
+    );
+    if (!reference) return;
+    if (this.deletion) {
+      await this.deletion.removeForProcedure(tenantId, reference.entityId, {
+        instanceId: removed.instanceId,
+        removedBy: removed.removedBy,
+        note: `Xoá vì hồ sơ ${removed.instanceCode} đã bỏ dự án này khỏi bảng phân bổ`,
+      });
+      return;
+    }
+    await this.store.externalRef.remove(tenantId, reference.id);
+    await this.store.procedureRequest.revertToManual(tenantId, reference.entityId);
   }
 
   /**
@@ -495,6 +559,7 @@ export class WorkspaceProcedureEvents {
       if (mode === 'cancel_item') {
         await this.applyToWorkItem(tenantId, workItemId, 'deleted', deleted.instanceCode);
       }
+      await this.onExtrasDeleted(tenantId, deleted, mode);
       return;
     }
     await this.deletion.removeForProcedure(tenantId, workItemId, {
@@ -502,6 +567,28 @@ export class WorkspaceProcedureEvents {
       removedBy: deleted.deletedBy,
       note: `Xoá vì hồ sơ ${deleted.instanceCode} bị xoá (${deleted.reason})`,
     });
+    await this.onExtrasDeleted(tenantId, deleted, 'delete_item');
+  }
+
+  /** Hồ sơ nhiều dự án bị xoá: công việc ở các dự án phụ theo cùng cài đặt với công việc chính. */
+  private async onExtrasDeleted(
+    tenantId: string,
+    deleted: ProcedureInstanceDeletedPayload,
+    mode: string,
+  ): Promise<void> {
+    for (const extra of await this.extraReferences(tenantId, deleted.instanceId)) {
+      if (mode === 'delete_item' && this.deletion) {
+        await this.deletion.removeForProcedure(tenantId, extra.entityId, {
+          instanceId: deleted.instanceId,
+          removedBy: deleted.deletedBy,
+          note: `Xoá vì hồ sơ ${deleted.instanceCode} bị xoá (${deleted.reason})`,
+        });
+        continue;
+      }
+      await this.store.externalRef.remove(tenantId, extra.id);
+      await this.store.procedureRequest.revertToManual(tenantId, extra.entityId);
+      if (mode === 'cancel_item') await this.applyToWorkItem(tenantId, extra.entityId, 'deleted', deleted.instanceCode);
+    }
   }
 
   /**

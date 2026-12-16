@@ -1,8 +1,10 @@
 import {
+  FINANCE_VOUCHER_CANCELLED,
   FINANCE_VOUCHER_LINKED,
   FINANCE_VOUCHER_POSTED,
   FINANCE_VOUCHER_RETURNED,
   FINANCE_VOUCHER_UNPOSTED,
+  type FinanceVoucherCancelledPayload,
   type FinanceVoucherLinkedPayload,
   type FinanceVoucherPostedPayload,
   type FinanceVoucherReturnedPayload,
@@ -16,6 +18,8 @@ export const PROCEDURE_FINANCE_EVENT_TYPES = [
   FINANCE_VOUCHER_POSTED,
   FINANCE_VOUCHER_RETURNED,
   FINANCE_VOUCHER_UNPOSTED,
+  // Huỷ riêng một phiếu của hồ sơ nhiều dự án.
+  FINANCE_VOUCHER_CANCELLED,
 ] as const;
 
 /** Payload tối thiểu để biết sự kiện nhắm tới bước nào; thiếu thì bỏ qua thay vì thử lại mãi. */
@@ -50,6 +54,8 @@ export class ProcedureFinanceEvents {
       await this.procedures.applyFinanceVoucherReturned(tenantId, payload as FinanceVoucherReturnedPayload);
     } else if (type === FINANCE_VOUCHER_UNPOSTED) {
       await this.procedures.applyFinanceVoucherUnposted(tenantId, payload as FinanceVoucherUnpostedPayload);
+    } else if (type === FINANCE_VOUCHER_CANCELLED) {
+      await this.procedures.applyFinanceVoucherCancelled(tenantId, payload as FinanceVoucherCancelledPayload);
     }
   }
 }
