@@ -97,6 +97,11 @@ export interface ModuleShellProps<TViewId extends string = string> {
    */
   readonly embedTabs?: boolean;
   /**
+   * Chỉ kiểu `light`: KHÔNG bao giờ hiện dải tab ngang khi nhúng trong trợ lý máy tính, kể cả khi địa chỉ có `?tabs=1`. Dành cho khung của ứng
+   * dụng lõi (Thư, Báo cáo, Lịch...) mà `nav` là các trang quản trị của công ty (Bảng điều khiển, Sơ đồ tổ chức...), không phải màn của ứng dụng.
+   */
+  readonly noEmbedTabs?: boolean;
+  /**
    * Chỉ kiểu `light`: mục dùng riêng cho dải tab của khu nhúng trong trợ lý máy tính; không khai thì dùng `nav`. Dành cho module có thanh bên
    * lọc mục theo "phần" (ví dụ CRM: Quản lý khách hàng / Bán hàng) và bộ chuyển phần (`navSwitcher`) không có trong trang nhúng: truyền ở đây
    * ĐỦ các mục để mọi màn của module đều mở được từ dải tab. Ngoài trợ lý không đổi gì.

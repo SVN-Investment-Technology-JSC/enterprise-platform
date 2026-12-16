@@ -230,6 +230,8 @@ export function TenantShell({
       }}
       onQuickSearch={() => setSearchOpen(true)}
       sidebarSections={[appsSection]}
+      // Nhúng trong trợ lý (Thư, Báo cáo, Lịch...): không hiện các trang quản trị của công ty thành dải tab và không lặp breadcrumb "Trang chủ".
+      noEmbedTabs
     >
       {children}
       <TenantQuickSearch
