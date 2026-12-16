@@ -3,17 +3,34 @@
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
 import { downloadFromUrl, isOfficeConvertible, previewKindOf, useFilePreview, type PreviewFile } from '@enterprise-platform/shared-ui';
 import { Download, Eye } from 'lucide-react';
-import { useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { fileIcon, ImageLightbox, useFittedImage } from './attachments';
-import { formatBytes } from './chat-model';
+import { formatBytes, type NameOf } from './chat-model';
 import styles from './chat.module.scss';
+import type { GalleryImage, ImageGallery } from './image-gallery';
 import {
   UNKNOWN_WORK_ATTACHMENT,
   canPreviewInBrowser,
+  forgetWorkAttachmentUrl,
   workAttachmentInfo,
   workAttachmentUrl,
   type WorkAttachmentInfo,
 } from './work-chat-attachments';
+
+/** Các tin đã tải của một luồng trao đổi công việc, để màn xem ảnh duyệt ảnh trước/sau trong luồng. */
+export interface WorkGallerySource {
+  /** Cũ đến mới; chỉ tin còn hiệu lực. */
+  readonly messages: readonly { readonly id: string; readonly senderId: string; readonly createdAt: string; readonly documentIds: readonly string[] }[];
+  /** Còn tin cũ hơn chưa tải. */
+  readonly hasOlder: boolean;
+  readonly loadingOlder: boolean;
+  /** Tải thêm tin cũ; trả `false` khi lỗi (màn xem ảnh dừng ở phần đã có). */
+  readonly loadOlder: () => Promise<boolean>;
+  readonly nameOf: NameOf;
+}
+
+/** Luồng trao đổi công việc cung cấp; ngoài luồng (không có) thì màn xem ảnh chỉ xem một ảnh như cũ. */
+export const WorkGalleryContext = createContext<WorkGallerySource | null>(null);
 
 /** Thông tin các tài liệu đính kèm của một tin (cùng thứ tự); phần tử `undefined` là đang hỏi máy chủ. */
 function useWorkAttachments(ids: readonly string[]): readonly (WorkAttachmentInfo | undefined)[] {
@@ -117,6 +134,67 @@ export async function downloadWorkAttachment(attachment: ChatAttachmentView): Pr
 /** Tệp xem trước được trong khung (kể cả Office đời cũ qua bản PDF); loại khác (tệp nén...) bấm là tải thẳng về máy. */
 const canView = (info: WorkAttachmentInfo): boolean => Boolean(previewKindOf(info.fileName, info.contentType, { convertOffice: true }));
 
+const resolveWorkImage = (attachment: ChatAttachmentView, fresh?: boolean): Promise<string> => {
+  if (fresh) forgetWorkAttachmentUrl(attachment.id);
+  return workAttachmentUrl(attachment.id, 'preview');
+};
+const downloadWorkImage = (attachment: ChatAttachmentView): Promise<void> => downloadWorkFile({ id: attachment.id, fileName: attachment.fileName, contentType: attachment.contentType });
+
+/**
+ * Thư viện ảnh của luồng công việc: ảnh của các tin đã tải (tài liệu nào là ảnh thì hỏi thông tin, đã nhớ sẵn vì tin đã hiện trên
+ * màn); đi tới ảnh cũ nhất thì nạp thêm tin cũ của luồng. Tài liệu đã xoá/mất quyền bị bỏ qua.
+ */
+function useWorkGallery(source: WorkGallerySource): ImageGallery {
+  const [infos, setInfos] = useState<ReadonlyMap<string, WorkAttachmentInfo>>(new Map());
+  const [stopped, setStopped] = useState(false);
+  const idsKey = source.messages.map((message) => message.documentIds.join(',')).join('|');
+  useEffect(() => {
+    let active = true;
+    const track = (id: string) =>
+      workAttachmentInfo(id)
+        .then((value) => active && setInfos((current) => (current.has(id) ? current : new Map(current).set(id, value))))
+        .catch(() => undefined);
+    for (const message of source.messages) message.documentIds.forEach(track);
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chỉ chạy lại khi tập tài liệu đổi (so theo chuỗi `idsKey`)
+  }, [idsKey]);
+  const items = useMemo<readonly GalleryImage[]>(
+    () =>
+      source.messages.flatMap((message) =>
+        message.documentIds.flatMap((id, at) => {
+          const info = infos.get(id);
+          return info && info.isImage && !info.unavailable
+            ? [{ key: `${message.id}:${at}`, attachment: viewOf(info), messageId: message.id, senderId: message.senderId, createdAt: message.createdAt }]
+            : [];
+        }),
+      ),
+    [infos, source.messages],
+  );
+  const { loadOlder: loadMessages } = source;
+  const loadOlder = () => {
+    void loadMessages().then((ok) => !ok && setStopped(true));
+  };
+  return {
+    items,
+    hasOlder: source.hasOlder && !stopped,
+    hasNewer: false,
+    loadingOlder: source.loadingOlder,
+    loadingNewer: false,
+    loadOlder,
+    loadNewer: () => undefined,
+    resolveUrl: resolveWorkImage,
+    nameOf: source.nameOf,
+    download: downloadWorkImage,
+  };
+}
+
+function WorkImageViewer({ source, url, attachment, onClose }: { source: WorkGallerySource; url: string; attachment: ChatAttachmentView; onClose: () => void }) {
+  const gallery = useWorkGallery(source);
+  return <ImageLightbox url={url} attachment={attachment} onClose={onClose} gallery={gallery} />;
+}
+
 function ImageThumb({ info, onOpen, single }: { info: WorkAttachmentInfo; onOpen: (url: string) => void; single: boolean }) {
   const url = useImageUrl(info);
   const fit = useFittedImage(info.id, single);
@@ -201,6 +279,7 @@ function FileCard({ info, onView }: { info: WorkAttachmentInfo; onView: (info: W
  * trước được (tệp nén). Tài liệu đã bị xoá hiện nhãn mờ thay vì lỗi.
  */
 export function WorkMessageAttachments({ documentIds }: { documentIds: readonly string[] }) {
+  const gallerySource = useContext(WorkGalleryContext);
   const infos = useWorkAttachments(documentIds);
   const [preview, setPreview] = useState<{ url: string; info: WorkAttachmentInfo } | null>(null);
   const { preview: filePreview, openPreview } = useFilePreview(resolveWorkPreview, downloadWorkFile, { convertOffice: true });
@@ -229,7 +308,13 @@ export function WorkMessageAttachments({ documentIds }: { documentIds: readonly 
           ))}
         </div>
       ) : null}
-      {preview ? <ImageLightbox url={preview.url} attachment={viewOf(preview.info)} onClose={() => setPreview(null)} /> : null}
+      {preview ? (
+        gallerySource ? (
+          <WorkImageViewer source={gallerySource} url={preview.url} attachment={viewOf(preview.info)} onClose={() => setPreview(null)} />
+        ) : (
+          <ImageLightbox url={preview.url} attachment={viewOf(preview.info)} onClose={() => setPreview(null)} />
+        )
+      ) : null}
       {filePreview}
     </div>
   );

@@ -1418,7 +1418,8 @@ export interface SharedCursor {
 }
 
 /**
- * Ảnh/video (`media: true`) hoặc tệp (`media: false`) đã gửi trong cuộc, mới đến cũ; trong cùng một tin giữ thứ tự gửi.
+ * Ảnh/video (`media: true`) hoặc tệp (`media: false`) đã gửi trong cuộc, mới đến cũ (có `after` thì cũ đến mới, bắt đầu ngay sau mốc);
+ * trong cùng một tin luôn giữ thứ tự gửi.
  * Chỉ số của tệp là vị trí trong mọi tệp của tin (như `hydrate`), nên khoá không đổi dù lọc theo loại.
  * Bỏ tin đã thu hồi (tệp đã bị xoá cùng lúc) và tin trước mốc xoá lịch sử của người xem.
  */
@@ -1429,9 +1430,17 @@ export async function listSharedAttachments(
     readonly media: boolean;
     readonly clearedAt: string | null;
     readonly before: SharedCursor | null;
+    /** Lấy các mục MỚI HƠN mốc (cũ đến mới); loại trừ với `before`. */
+    readonly after?: SharedCursor | null;
     readonly limit: number;
   },
 ): Promise<{ items: ChatSharedItem[]; hasMore: boolean }> {
+  const forward = Boolean(input.after);
+  const cursorOf = input.after ?? input.before;
+  // Hai vế chỉ khác chiều so sánh và chiều sắp xếp; chuỗi cố định (không lấy từ người dùng).
+  const reach = forward ? '>=' : '<=';
+  const beyond = forward ? '>' : '<';
+  const order = forward ? 'ASC' : 'DESC';
   const result = await db.query<{
     id: string;
     message_id: string;
@@ -1455,21 +1464,21 @@ export async function listSharedAttachments(
         WHERE a.conversation_id = $1 AND a.message_id IS NOT NULL AND a.completed_at IS NOT NULL
           AND m.conversation_id = $1 AND m.kind = 'text' AND NOT m.is_deleted
           AND ($2::timestamptz IS NULL OR m.created_at > $2::timestamptz)
-          AND ($4::uuid IS NULL OR (m.created_at, m.id) <= (SELECT created_at, id FROM cursor))
+          AND ($4::uuid IS NULL OR (m.created_at, m.id) ${reach} (SELECT created_at, id FROM cursor))
      )
      SELECT f.* FROM files f
       WHERE (f.is_image OR lower(f.content_type) LIKE 'video/%') = $3
         AND ($4::uuid IS NULL
-             OR (f.m_created_at, f.message_id) < (SELECT created_at, id FROM cursor)
+             OR (f.m_created_at, f.message_id) ${beyond} (SELECT created_at, id FROM cursor)
              OR (f.message_id = $4::uuid AND f.idx > $5::int))
-      ORDER BY f.m_created_at DESC, f.message_id DESC, f.idx
+      ORDER BY f.m_created_at ${order}, f.message_id ${order}, f.idx
       LIMIT $6`,
     [
       input.conversationId,
       input.clearedAt,
       input.media,
-      input.before?.messageId ?? null,
-      input.before?.index ?? 0,
+      cursorOf?.messageId ?? null,
+      cursorOf?.index ?? 0,
       input.limit + 1,
     ],
   );

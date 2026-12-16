@@ -406,6 +406,7 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
     trợ lý dùng thẳng URL; trong trợ lý PDF báo "Không mở được bản xem trước… Hãy tải về để xem" kèm nút **Tải về** (hộp Lưu), không tự tải.
     Bấm tệp loại chưa xem được (Word/Excel/PowerPoint đời cũ…) mở hộp với lời giải thích + nút Tải về, không tự tải xuống; chỉ tệp nén (zip, rar,
     7z) bấm là tải thẳng.
+  - **Xem ảnh trong chat (2026-12-16):** bấm ảnh ở chat nội bộ, mục Ảnh/Video của Thông tin hội thoại, hoặc trao đổi công việc mở màn xem ảnh của web (`ImageLightbox`) có nút Ảnh trước/sau, phím ←/→, "3 / 12", dải ảnh thu nhỏ (ẩn khi cửa sổ <= 640px). Trợ lý không đổi gì: cùng trang web, ảnh vẫn nạp bằng URL ký như cũ; vuốt chỉ áp cho màn cảm ứng. Chat nội bộ nạp thêm ảnh qua `GET .../conversations/:id/shared?kind=media` (`before`/`after`).
 - **Khay hệ thống**: chỉ là đường dự phòng: Hiện trợ lý (đưa biểu tượng về mép phải giữa màn hình chính và sổ khung), Tạm dừng báo,
   Tự chạy khi bật máy, Tạo lại shortcut ngoài Desktop, Gỡ cài đặt, Thoát trợ lý.
 - **Toast**: toast chat (link `/dashboard#chat/<id>` hoặc `/dashboard#chat/work/<entityId>`) → sổ khung ở tab chat đúng đoạn, không

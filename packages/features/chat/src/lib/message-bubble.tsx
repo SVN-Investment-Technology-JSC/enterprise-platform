@@ -353,6 +353,7 @@ function BubbleImpl(props: BubbleProps) {
               ) : (
                 <MessageAttachments
                   attachments={message.attachments}
+                  {...(pending ? {} : { source: { conversationId: message.conversationId, messageId: message.id, senderId: message.senderId, createdAt: message.createdAt, nameOf } })}
                   onSetGroupAvatar={pending ? undefined : props.onSetGroupAvatar}
                   {...(pending ? {} : { onReply: () => props.onReply(message) })}
                   {...(!pending && props.onForward ? { onForward: () => props.onForward?.(message) } : {})}

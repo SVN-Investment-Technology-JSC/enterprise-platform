@@ -2745,10 +2745,14 @@ $danger: var(--ept-danger-500, #dc2626);
 
 .lightboxBar {
   position: absolute;
+  z-index: 2;
   top: 16px;
   right: 16px;
   display: flex;
+  max-width: calc(100% - 32px);
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
 }
 
@@ -2784,6 +2788,185 @@ $danger: var(--ept-danger-500, #dc2626);
     background: rgb(255 255 255 / 12%);
     color: #ffffff;
   }
+}
+
+/* Nhiều ảnh trong cuộc trò chuyện: nút Ảnh trước/sau, người gửi + vị trí, dải ảnh thu nhỏ. */
+.lightboxGallery {
+  /* Chừa chỗ cho thanh nút ở trên và dải ảnh thu nhỏ ở dưới; ảnh luôn vừa trọn phần còn lại và không đè lên chúng. */
+  padding: 64px 32px 104px;
+
+  img {
+    max-height: calc(100vh - 168px);
+  }
+
+  @media (max-width: 640px) {
+    /* Màn hẹp: thanh nút xuống hai hàng, không có dải ảnh nhưng có dòng "người gửi · 3 / 12" ở đáy. */
+    padding: 108px 12px 64px;
+
+    img {
+      max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 172px);
+    }
+  }
+}
+
+.lightboxSpinner {
+  width: 32px;
+  height: 32px;
+  color: rgb(255 255 255 / 80%);
+}
+
+.lightboxNav {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  display: inline-flex;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgb(255 255 255 / 30%);
+  border-radius: 50%;
+  background: rgb(15 23 42 / 55%);
+  color: #ffffff;
+  cursor: pointer;
+  transform: translateY(-50%);
+
+  &:hover:not(:disabled) {
+    background: rgb(255 255 255 / 20%);
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  @media (max-width: 640px) {
+    width: 36px;
+    height: 36px;
+    background: rgb(15 23 42 / 40%);
+  }
+}
+
+.lightboxNavPrevious {
+  left: 16px;
+
+  @media (max-width: 640px) {
+    left: 8px;
+  }
+}
+
+.lightboxNavNext {
+  right: 16px;
+
+  @media (max-width: 640px) {
+    right: 8px;
+  }
+}
+
+.lightboxInfo {
+  position: absolute;
+  z-index: 2;
+  top: 16px;
+  left: 16px;
+  display: flex;
+  max-width: calc(100% - 500px);
+  min-width: 120px;
+  flex-direction: column;
+  gap: 2px;
+  color: #ffffff;
+  font-size: var(--fs-small, 13px);
+  line-height: 1.3;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 60%);
+
+  strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  span {
+    color: rgb(255 255 255 / 80%);
+    font-variant-numeric: tabular-nums;
+  }
+
+  @media (max-width: 640px) {
+    top: auto;
+    bottom: 12px;
+    left: 50%;
+    max-width: calc(100% - 32px);
+    align-items: center;
+    padding: 4px 12px;
+    border-radius: 8px;
+    background: rgb(15 23 42 / 55%);
+    transform: translateX(-50%);
+    text-align: center;
+    text-shadow: none;
+  }
+}
+
+.lightboxThumbs {
+  position: absolute;
+  z-index: 2;
+  bottom: 16px;
+  left: 50%;
+  display: flex;
+  max-width: min(720px, calc(100% - 160px));
+  gap: 6px;
+  padding: 6px;
+  border-radius: 10px;
+  background: rgb(15 23 42 / 55%);
+  overflow-x: auto;
+  scrollbar-width: none;
+  transform: translateX(-50%);
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+
+  @media (max-width: 640px) {
+    display: none;
+  }
+}
+
+.lightboxThumb {
+  flex: 0 0 auto;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 10%);
+  opacity: 0.7;
+  overflow: hidden;
+  cursor: pointer;
+
+  &:hover {
+    opacity: 1;
+  }
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    border-radius: 0;
+    box-shadow: none;
+    cursor: pointer;
+    object-fit: cover;
+    pointer-events: none;
+  }
+}
+
+.lightboxThumbActive {
+  border-color: #ffffff;
+  opacity: 1;
 }
 
 .empty {
@@ -2857,7 +3040,7 @@ $danger: var(--ept-danger-500, #dc2626);
 }
 
 /* Điện thoại: ngăn kéo phủ kín bề ngang. */
-@media (width <= 480px) {
+@media (max-width: 480px) {
   .threadAreaNarrow .infoPanel {
     width: 100%;
   }
