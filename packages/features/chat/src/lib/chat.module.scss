@@ -4255,7 +4255,7 @@ div.sharedRow {
   font-size: var(--fs-caption, 12px);
 }
 
-/* ------------------------------ Họp bằng link ------------------------------ */
+/* ------------------------------ Họp trực tuyến ------------------------------ */
 
 .field textarea {
   height: auto;
@@ -4264,94 +4264,435 @@ div.sharedRow {
   resize: vertical;
 }
 
-.meetingTabs {
-  display: flex;
-  gap: 4px;
-  margin: 0 20px;
-  padding: 3px;
-  border-radius: 10px;
-  background: $subtle;
+/* Màu nút chính của hộp họp: xanh "success" của bộ màu (theo mẫu), không phải xanh dương của chat. */
+$meeting-green: var(--ept-success-600, #16a34a);
+$meeting-green-strong: var(--ept-success-700, #15803d);
+$meeting-line: var(--ept-neutral-300, #cbd5e1);
+
+.meetingDialog {
+  width: min(600px, calc(100% - 24px));
 }
 
-.meetingLink {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.meetingBody {
+  gap: 12px;
+  padding: 14px 18px 18px;
 }
 
-.meetingLink input {
-  flex: 1;
+.meetingGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px 12px;
+}
+
+.meetingField {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+
+  > label,
+  .meetingLabel {
+    color: var(--ept-neutral-700, #334155);
+    font-size: var(--fs-small, 13px);
+    font-weight: 600;
+  }
+}
+
+.meetingInput,
+.meetingTextarea {
+  box-sizing: border-box;
+  width: 100%;
   min-width: 0;
   height: 38px;
   padding: 0 12px;
-  border: 1px solid var(--ept-neutral-300, #cbd5e1);
+  border: 1px solid $meeting-line;
   border-radius: 8px;
-  background: var(--ept-neutral-50, #fafbfc);
+  background: #ffffff;
   color: $text;
   font: inherit;
-  font-size: var(--fs-small, 13px);
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+
+  &:focus {
+    border-color: $meeting-green;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-success-600, #16a34a) 14%, transparent);
+  }
+
+  &:read-only {
+    background: var(--ept-neutral-50, #f8fafc);
+  }
+
+  &::placeholder {
+    color: var(--ept-neutral-400, #94a3b8);
+  }
 }
 
-.meetingActions {
+/* Ô chỉ đọc của người tổ chức/chức danh: chữ giữa như mẫu, không viền xanh khi bấm. */
+.meetingGrid .meetingInput {
+  color: var(--ept-neutral-600, #475569);
+  text-align: center;
+  text-overflow: ellipsis;
+
+  &:focus {
+    border-color: $meeting-line;
+    box-shadow: none;
+  }
+}
+
+.meetingTextarea {
+  height: auto;
+  min-height: 64px;
+  padding: 8px 12px;
+  resize: vertical;
+
+  &:read-only {
+    background: #ffffff;
+  }
+}
+
+/* Tên cuộc họp + ngày giờ bắt đầu trên một hàng; hẹp thì ngày giờ xuống dòng, chiếm cả bề ngang. */
+.meetingTitleRow {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.meetingList {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.meetingTitleInput {
+  flex: 1 1 220px;
+  width: auto;
 }
 
-.meetingRow {
+.meetingTime {
+  min-width: 0;
+  flex: 0 1 220px;
+
+  :global(.ant-picker) {
+    width: 100%;
+  }
+
+  @media (max-width: 520px) {
+    flex: 1 1 100%;
+  }
+}
+
+.meetingAddNote {
+  align-self: flex-start;
+  font-size: var(--fs-caption, 12px);
+}
+
+/* Khung có viền như mẫu: "Đường dẫn phòng họp", "Danh sách phòng họp". */
+.meetingBox {
   display: flex;
+  min-width: 0;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
+  gap: 10px;
+  padding: 12px;
   border: 1px solid var(--ept-neutral-200, #e2e8f0);
   border-radius: 10px;
+  background: #ffffff;
 
-  strong {
-    overflow-wrap: anywhere;
+  h4 {
+    margin: 0;
+    color: var(--ept-neutral-800, #1e293b);
+    font-size: var(--fs-small, 13px);
+    font-weight: 700;
+  }
+}
+
+.meetingLinkRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Màn hẹp: ô link chiếm cả hàng, nút xuống dưới và giãn đều (không bóp link còn vài chữ). */
+@media (max-width: 520px) {
+  .meetingLinkRow {
+    flex-wrap: wrap;
   }
 
-  small {
-    color: var(--ept-neutral-500, #64748b);
-    overflow-wrap: anywhere;
+  .meetingLinkRow .meetingLinkField {
+    flex-basis: 100%;
   }
+
+  .meetingLinkRow > button,
+  .meetingInviteRow > button {
+    flex: 1 1 0;
+  }
+}
+
+.meetingLinkField {
+  display: flex;
+  min-width: 0;
+  height: 38px;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 0 12px;
+  border: 1px solid $meeting-line;
+  border-radius: 8px;
+  background: var(--ept-neutral-50, #f8fafc);
+
+  &:focus-within {
+    border-color: $meeting-green;
+  }
+
+  input {
+    min-width: 0;
+    height: 100%;
+    flex: 1;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: $text;
+    font: inherit;
+    font-size: var(--fs-small, 13px);
+    font-style: italic;
+    outline: none;
+    text-overflow: ellipsis;
+
+    &::placeholder {
+      color: var(--ept-neutral-400, #94a3b8);
+    }
+  }
+}
+
+.meetingIconButton {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ept-info-600, #2563eb);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ept-neutral-100, #f1f5f9);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ept-info-500, #2563eb);
+    outline-offset: 1px;
+  }
+}
+
+.meetingPrimary,
+.meetingSecondary {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 92px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: calc(var(--fs-small, 13px) + 0.5px);
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+
+  svg {
+    flex-shrink: 0;
+  }
+}
+
+.meetingPrimary {
+  border: 0;
+  background: $meeting-green;
+  color: #ffffff;
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ept-success-600, #16a34a) 25%, transparent);
+
+  &:hover:not(:disabled) {
+    background: $meeting-green-strong;
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+}
+
+.meetingSecondary {
+  border: 1px solid $meeting-line;
+  background: #ffffff;
+  color: var(--ept-neutral-700, #334155);
+  font-weight: 600;
+
+  &:hover {
+    background: var(--ept-neutral-100, #f1f5f9);
+  }
+}
+
+.meetingInviteRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.meetingGuestTag {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  align-self: flex-start;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ept-success-600, #16a34a) 12%, transparent);
+  color: $meeting-green-strong;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.meetingLinkField .meetingGuestTag {
+  align-self: center;
 }
 
 .meetingGuestToggle {
   display: flex;
+  align-items: center;
   gap: 10px;
-  align-items: flex-start;
-  padding: 10px 12px;
-  border: 1px solid var(--ept-neutral-200, #e2e8f0);
-  border-radius: 10px;
-  background: var(--ept-neutral-50, #f8fafc);
-  cursor: pointer;
+  padding: 2px 2px 0;
 
   input {
     flex-shrink: 0;
     width: 18px;
     height: 18px;
-    margin-top: 1px;
-    accent-color: var(--ept-info-600, #2563eb);
+    margin: 0;
+    accent-color: $meeting-green;
+    cursor: pointer;
   }
 
-  span {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
+  label {
+    color: var(--ept-neutral-800, #1e293b);
+    font-size: calc(var(--fs-small, 13px) + 0.5px);
+    font-weight: 600;
+    cursor: pointer;
+  }
+}
+
+.meetingHelp {
+  display: inline-flex;
+  color: var(--ept-neutral-400, #94a3b8);
+  cursor: help;
+}
+
+.meetingCellName {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+
+  strong {
+    color: $text;
+    font-weight: 600;
   }
 
   small {
-    color: var(--ept-neutral-500, #64748b);
+    color: $muted;
+    font-size: 11.5px;
+  }
+}
+
+.meetingCellLink {
+  color: var(--ept-neutral-600, #475569);
+  font-size: 12.5px;
+}
+
+.meetingRowNew {
+  background: color-mix(in srgb, var(--ept-success-600, #16a34a) 7%, transparent);
+}
+
+.meetingListState {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  color: $muted;
+  font-size: var(--fs-small, 13px);
+}
+
+/* Menu "…" của một dòng: nổi trên hộp họp (overlay 1150). */
+.meetingMenu {
+  position: fixed;
+  z-index: 1300;
+  display: flex;
+  min-width: 210px;
+  max-width: calc(100vw - 16px);
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--ept-neutral-200, #e2e8f0);
+  border-radius: 10px;
+  background: #ffffff;
+  box-shadow: 0 12px 32px rgb(15 23 42 / 18%);
+
+  > button,
+  .meetingMenuConfirm button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ept-neutral-700, #334155);
+    font: inherit;
+    font-size: var(--fs-small, 13px);
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--ept-neutral-100, #f1f5f9);
+    }
+  }
+}
+
+.meetingMenu .danger {
+  color: $danger;
+}
+
+.meetingMenuCheck {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 6px;
+  color: var(--ept-neutral-700, #334155);
+  font-size: var(--fs-small, 13px);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--ept-neutral-100, #f1f5f9);
+  }
+
+  input {
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    accent-color: $meeting-green;
+  }
+}
+
+.meetingMenuConfirm {
+  display: flex;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--ept-neutral-100, #f1f5f9);
+
+  button {
+    flex: 1;
+    justify-content: center;
   }
 }
 

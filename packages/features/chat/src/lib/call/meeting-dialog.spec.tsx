@@ -3,15 +3,20 @@ import { MeetingButton, MeetingDialog } from './meeting-dialog';
 import type { Meeting, MeetingApi } from './meeting-api';
 
 const mockToast = { success: jest.fn(), error: jest.fn() };
-jest.mock('@enterprise-platform/shared-ui', () => ({ toast: { success: (m: string) => mockToast.success(m), error: (m: string) => mockToast.error(m) } }));
+jest.mock('@enterprise-platform/shared-ui', () => ({
+  toast: { success: (m: string) => mockToast.success(m), error: (m: string) => mockToast.error(m) },
+  DataGrid: jest.requireActual('@enterprise-platform/shared-ui').DataGrid,
+}));
 jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({
-  DateTimePickerInput: ({ value, onChange, id }: { value: string; onChange: (v: string) => void; id: string }) => (
-    <input id={id} aria-label="Giờ dự kiến" value={value} onChange={(event) => onChange(event.target.value)} />
+  DateTimePickerInput: ({ value, onChange, id, disabled, 'aria-label': label }: { value: string; onChange: (v: string) => void; id: string; disabled?: boolean; 'aria-label': string }) => (
+    <input id={id} aria-label={label} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} />
   ),
 }));
 const mockSend = jest.fn();
 jest.mock('../chat-api', () => ({ chatApi: { send: (...args: unknown[]) => mockSend(...args) } }));
-jest.mock('../chat-context', () => ({ useChat: () => ({ me: { userId: 'u-me' } }) }));
+jest.mock('../chat-context', () => ({ useChat: () => ({ me: { userId: 'u-me', fullName: 'Nguyễn Văn A', email: 'a@savina.vn' } }) }));
+let mockOrg: { data: unknown; status: string } = { data: null, status: 'idle' };
+jest.mock('../people-directory', () => ({ useOrganization: () => mockOrg }));
 const mockCopy = jest.fn();
 jest.mock('../clipboard', () => ({ copyText: (text: string) => mockCopy(text) }));
 jest.mock('../forward-dialog', () => ({
@@ -44,61 +49,106 @@ beforeEach(() => {
   mockSend.mockReset();
   mockCopy.mockReset().mockResolvedValue(true);
   mockOpener = { busy: false, open: jest.fn() };
+  mockOrg = { data: null, status: 'idle' };
 });
 afterEach(() => cleanup());
+
+const createButton = () => screen.getByRole('button', { name: 'Tạo cuộc họp' });
+const linkInput = () => screen.getByLabelText('Link cuộc họp') as HTMLInputElement;
 
 const create = async (api: MeetingApi, title = 'Giao ban tuần') => {
   const onClose = jest.fn();
   render(<MeetingDialog api={api} onClose={onClose} />);
   fireEvent.change(screen.getByLabelText('Tên cuộc họp'), { target: { value: title } });
-  fireEvent.click(screen.getAllByRole('button', { name: 'Tạo cuộc họp' }).find((b) => b.getAttribute('role') !== 'tab') as HTMLElement);
-  await waitFor(() => expect(screen.queryByLabelText('Tên cuộc họp') === null || screen.queryByRole('alert') !== null || screen.queryByDisplayValue(meeting.url) !== null).toBe(true));
+  fireEvent.click(createButton());
+  await waitFor(() => expect(screen.queryByRole('alert') !== null || linkInput().value !== '').toBe(true));
   return onClose;
 };
+
+/** Mở menu "…" của một dòng trong bảng danh sách phòng họp. */
+const openRowMenu = (title: string) => {
+  fireEvent.click(screen.getByRole('button', { name: `Chi tiết: ${title}` }));
+  return screen.getByRole('menu', { name: `Thao tác: ${title}` });
+};
+
+describe('MeetingDialog: bố cục theo mẫu', () => {
+  it('người tổ chức là chính mình; chức danh/phòng ban lấy từ sơ đồ tổ chức, chưa có thì ẩn', async () => {
+    const view = render(<MeetingDialog api={fakeApi()} onClose={jest.fn()} />);
+    expect((screen.getByLabelText('Người tổ chức') as HTMLInputElement).value).toBe('Nguyễn Văn A');
+    expect(screen.queryByLabelText('Chức danh/Phòng ban')).toBeNull();
+    await screen.findByText('Họp của Bình');
+    view.unmount();
+    mockOrg = {
+      status: 'ready',
+      data: { units: [{ id: 'unit-1', name: 'Hành chính tổng hợp', parentId: null, sortOrder: 0 }], placements: [{ userId: 'U-ME', unitId: 'unit-1', positionName: 'Trưởng phòng' }] },
+    };
+    render(<MeetingDialog api={fakeApi()} onClose={jest.fn()} />);
+    expect((screen.getByLabelText('Chức danh/Phòng ban') as HTMLInputElement).value).toBe('Trưởng phòng · Hành chính tổng hợp');
+    await screen.findByText('Họp của Bình');
+  });
+
+  it('một màn: khung đường dẫn chưa có link trước khi tạo, ô khách và bảng danh sách phòng họp cùng hiện', async () => {
+    render(<MeetingDialog api={fakeApi()} onClose={jest.fn()} />);
+    expect(screen.getByRole('dialog', { name: 'Họp trực tuyến' })).toBeTruthy();
+    expect(linkInput().value).toBe('');
+    expect(screen.queryByRole('button', { name: 'Sao chép link' })).toBeNull();
+    expect(screen.getByLabelText('Cho phép khách tham gia cuộc họp')).toBeTruthy();
+    const table = await screen.findByRole('table');
+    expect(within(table).getByText('Tên phòng họp')).toBeTruthy();
+    expect(within(table).getByText(meeting.url)).toBeTruthy();
+  });
+});
 
 describe('MeetingDialog: tạo cuộc họp', () => {
   it('tên bắt buộc: để trống thì báo lỗi và không gọi máy chủ', async () => {
     const api = fakeApi();
     render(<MeetingDialog api={api} onClose={jest.fn()} />);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Tạo cuộc họp' }).find((b) => b.getAttribute('role') !== 'tab') as HTMLElement);
+    fireEvent.click(createButton());
     expect((await screen.findByRole('alert')).textContent).toBe('Nhập tên cuộc họp.');
     expect(api.create).not.toHaveBeenCalled();
   });
 
-  it('gửi tên, giờ dự kiến (ISO) và mô tả; xong hiện link với Sao chép, Gửi vào chat, Vào họp ngay', async () => {
-    const api = fakeApi();
+  it('gửi tên, thời gian bắt đầu (ISO) và mô tả; xong hiện link với Sao chép, Mời, Vào họp ngay và đưa lên đầu danh sách', async () => {
+    const fresh: Meeting = { ...meeting, id: 'm9', code: 'nn8mm7ll6k', url: 'https://erp.svndts.com/meet/nn8mm7ll6k' };
+    const api = fakeApi({ create: jest.fn(async () => fresh) });
     render(<MeetingDialog api={api} onClose={jest.fn()} />);
+    await screen.findByText('Họp của Bình');
     fireEvent.change(screen.getByLabelText('Tên cuộc họp'), { target: { value: '  Giao ban   tuần ' } });
-    fireEvent.change(screen.getByLabelText('Giờ dự kiến'), { target: { value: '2026-12-07T09:00:00.000Z' } });
-    fireEvent.change(screen.getByLabelText(/Mô tả/), { target: { value: 'Tuần 49' } });
-    fireEvent.click(screen.getAllByRole('button', { name: 'Tạo cuộc họp' }).find((b) => b.getAttribute('role') !== 'tab') as HTMLElement);
-    expect(await screen.findByDisplayValue(meeting.url)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Thời gian bắt đầu'), { target: { value: '2026-12-07T09:00:00.000Z' } });
+    fireEvent.click(screen.getByRole('button', { name: '+ Thêm mô tả' }));
+    fireEvent.change(screen.getByLabelText('Mô tả'), { target: { value: 'Tuần 49' } });
+    fireEvent.click(createButton());
+    await waitFor(() => expect(linkInput().value).toBe(fresh.url));
     expect(api.create).toHaveBeenCalledWith({ title: 'Giao ban tuần', scheduledAt: '2026-12-07T09:00:00.000Z', description: 'Tuần 49' });
-    expect(screen.getByRole('button', { name: /Sao chép link/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Gửi vào chat/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sao chép link' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Mời/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Vào họp ngay/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Tạo cuộc họp' })).toBeNull();
+    const rows = within(screen.getByRole('table')).getAllByRole('row');
+    expect(within(rows[1]!).getByText(fresh.url)).toBeTruthy();
   });
 
   it('lỗi từ máy chủ hiện trong hộp và hộp được giữ nguyên', async () => {
     await create(fakeApi({ create: jest.fn(async () => { throw new Error('Bạn tạo quá nhiều cuộc họp.'); }) }));
     expect((await screen.findByRole('alert')).textContent).toBe('Bạn tạo quá nhiều cuộc họp.');
-    expect(screen.getByLabelText('Tên cuộc họp')).toBeTruthy();
+    expect((screen.getByLabelText('Tên cuộc họp') as HTMLInputElement).readOnly).toBe(false);
+    expect(createButton()).toBeTruthy();
   });
 
-  it('Sao chép link: chép đúng link và báo; chép không được thì báo lỗi', async () => {
+  it('Sao chép: chép đúng link và báo; chép không được thì báo lỗi', async () => {
     await create(fakeApi());
-    fireEvent.click(await screen.findByRole('button', { name: /Sao chép link/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Sao chép link' }));
     await waitFor(() => expect(mockCopy).toHaveBeenCalledWith(meeting.url));
     await waitFor(() => expect(mockToast.success).toHaveBeenCalledWith('Đã sao chép link cuộc họp.'));
     mockCopy.mockResolvedValue(false);
-    fireEvent.click(screen.getByRole('button', { name: /Sao chép link/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sao chép link' }));
     await waitFor(() => expect(mockToast.error).toHaveBeenCalled());
   });
 
-  it('Gửi vào chat: đăng tên và link thành tin ở từng hội thoại đã chọn', async () => {
+  it('Mời: đăng tên và link thành tin ở từng hội thoại đã chọn (hộp Gửi vào chat)', async () => {
     mockSend.mockResolvedValue({});
     await create(fakeApi());
-    fireEvent.click(await screen.findByRole('button', { name: /Gửi vào chat/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Mời/ }));
     const dialog = screen.getByRole('dialog', { name: 'Gửi link họp vào chat' });
     expect(within(dialog).getByText(/Mời bạn tham gia cuộc họp "Giao ban tuần"/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Gửi tới hội thoại' }));
@@ -120,49 +170,70 @@ describe('MeetingDialog: tạo cuộc họp', () => {
     expect(mockOpener!.open).toHaveBeenCalledWith('k7m2x9qp4t');
     expect(onClose).toHaveBeenCalled();
   });
+
+  it('nút làm mới = tạo cuộc họp khác: xoá form, bỏ link vừa tạo', async () => {
+    await create(fakeApi());
+    expect((screen.getByLabelText('Tên cuộc họp') as HTMLInputElement).readOnly).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo cuộc họp khác' }));
+    expect(linkInput().value).toBe('');
+    expect((screen.getByLabelText('Tên cuộc họp') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Tên cuộc họp') as HTMLInputElement).readOnly).toBe(false);
+    expect(createButton()).toBeTruthy();
+  });
 });
 
-describe('MeetingDialog: Cuộc họp của tôi', () => {
+describe('MeetingDialog: Danh sách phòng họp', () => {
   const openList = async (api: MeetingApi) => {
     const onClose = jest.fn();
-    render(<MeetingDialog api={api} onClose={onClose} initialTab="mine" />);
+    render(<MeetingDialog api={api} onClose={onClose} />);
     await screen.findByText('Giao ban tuần');
     return onClose;
   };
 
-  it('liệt kê cuộc họp với link; Sao chép và Vào họp dùng đúng mã', async () => {
+  it('bảng Tên | Link | Chi tiết; menu "…" có Sao chép link và Vào họp dùng đúng mã', async () => {
     const onClose = await openList(fakeApi());
     expect(screen.getByText('Họp của Bình')).toBeTruthy();
-    const row = screen.getByText('Giao ban tuần').closest('li') as HTMLElement;
+    const row = screen.getByText('Giao ban tuần').closest('tr') as HTMLElement;
     expect(within(row).getByText(meeting.url)).toBeTruthy();
-    fireEvent.click(within(row).getByRole('button', { name: /Sao chép/ }));
+    fireEvent.click(within(openRowMenu('Giao ban tuần')).getByRole('menuitem', { name: /Sao chép link/ }));
     await waitFor(() => expect(mockCopy).toHaveBeenCalledWith(meeting.url));
-    fireEvent.click(within(row).getByRole('button', { name: /Vào họp/ }));
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.click(within(openRowMenu('Giao ban tuần')).getByRole('menuitem', { name: /Vào họp/ }));
     expect(mockOpener!.open).toHaveBeenCalledWith('k7m2x9qp4t');
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('chỉ người tạo thấy nút Thu hồi; thu hồi phải xác nhận rồi mới xoá khỏi danh sách', async () => {
+  it('menu đóng khi bấm ra ngoài; Mời trong menu mở hộp gửi vào chat', async () => {
+    await openList(fakeApi());
+    openRowMenu('Họp của Bình');
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.click(within(openRowMenu('Họp của Bình')).getByRole('menuitem', { name: /Mời: gửi vào chat/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Gửi link họp vào chat' });
+    expect(within(dialog).getByText(/Họp của Bình/)).toBeTruthy();
+  });
+
+  it('chỉ người tạo thấy Thu hồi; thu hồi phải xác nhận rồi mới xoá khỏi danh sách', async () => {
     const api = fakeApi();
     await openList(api);
-    const mine = screen.getByText('Giao ban tuần').closest('li') as HTMLElement;
-    const theirs = screen.getByText('Họp của Bình').closest('li') as HTMLElement;
-    expect(within(theirs).queryByRole('button', { name: /Thu hồi/ })).toBeNull();
-    fireEvent.click(within(mine).getByRole('button', { name: /Thu hồi/ }));
+    expect(within(openRowMenu('Họp của Bình')).queryByRole('menuitem', { name: /Thu hồi/ })).toBeNull();
+    fireEvent.mouseDown(document.body);
+    const menu = openRowMenu('Giao ban tuần');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Thu hồi/ }));
     expect(api.remove).not.toHaveBeenCalled();
-    fireEvent.click(within(mine).getByRole('button', { name: 'Xác nhận thu hồi' }));
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Xác nhận thu hồi' }));
     await waitFor(() => expect(api.remove).toHaveBeenCalledWith('m1'));
     await waitFor(() => expect(screen.queryByText('Giao ban tuần')).toBeNull());
     expect(screen.getByText('Họp của Bình')).toBeTruthy();
   });
 
-  it('rỗng thì hướng dẫn tạo; lỗi tải thì có nút Thử lại', async () => {
+  it('rỗng thì báo chưa có; lỗi tải thì có nút Thử lại', async () => {
     const empty = fakeApi({ mine: jest.fn(async () => []) });
-    render(<MeetingDialog api={empty} onClose={jest.fn()} initialTab="mine" />);
-    expect(await screen.findByText(/Bạn chưa có cuộc họp nào/)).toBeTruthy();
+    render(<MeetingDialog api={empty} onClose={jest.fn()} />);
+    expect(await screen.findByText('Chưa có cuộc họp nào.')).toBeTruthy();
     cleanup();
     const mine = jest.fn().mockRejectedValueOnce(new Error('Không tải được.')).mockResolvedValue([meeting]);
-    render(<MeetingDialog api={fakeApi({ mine })} onClose={jest.fn()} initialTab="mine" />);
+    render(<MeetingDialog api={fakeApi({ mine })} onClose={jest.fn()} />);
     expect((await screen.findByRole('alert')).textContent).toBe('Không tải được.');
     fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
     expect(await screen.findByText('Giao ban tuần')).toBeTruthy();
@@ -173,9 +244,9 @@ describe('MeetingButton', () => {
   it('có tooltip "Họp" và mở hộp; trang không có tính năng họp thì ẩn', () => {
     const view = render(<MeetingButton />);
     const button = screen.getByRole('button', { name: 'Họp' });
-    expect(button.getAttribute('title')).toMatch(/Họp bằng link/);
+    expect(button.getAttribute('title')).toMatch(/Họp trực tuyến/);
     fireEvent.click(button);
-    expect(screen.getByRole('dialog', { name: 'Họp bằng link' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Họp trực tuyến' })).toBeTruthy();
     view.unmount();
     mockOpener = null;
     expect(render(<MeetingButton />).container.textContent).toBe('');
@@ -185,16 +256,15 @@ describe('MeetingButton', () => {
 describe('MeetingDialog: khách (người ngoài, không tài khoản)', () => {
   const guestMeeting: Meeting = { ...meeting, allowGuests: true, guestUrl: 'https://erp.svndts.com/meet/k7m2x9qp4t?org=cccccccc-0000-4000-8000-000000000001' };
 
-  it('tạo có tích "Cho khách tham gia": gửi allowGuests, hiện link khách và nút sao chép lời mời cho khách', async () => {
+  it('tạo có tích "Cho phép khách tham gia": gửi allowGuests, hiện link khách và nút sao chép lời mời cho khách', async () => {
     const create = jest.fn(async () => guestMeeting);
     render(<MeetingDialog onClose={jest.fn()} api={fakeApi({ create })} />);
     fireEvent.change(screen.getByLabelText('Tên cuộc họp'), { target: { value: 'Họp với đối tác' } });
-    fireEvent.click(screen.getByLabelText(/Cho khách tham gia/));
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo cuộc họp' }));
+    fireEvent.click(screen.getByLabelText('Cho phép khách tham gia cuộc họp'));
+    fireEvent.click(createButton());
     await waitFor(() => expect(create).toHaveBeenCalledWith({ title: 'Họp với đối tác', allowGuests: true }));
-    expect((await screen.findByLabelText('Link cho khách (người ngoài công ty)') as HTMLInputElement).value).toBe(guestMeeting.guestUrl);
-    mockCopy.mockResolvedValue(true);
-    fireEvent.click(screen.getByRole('button', { name: /Sao chép lời mời cho khách/ }));
+    expect(((await screen.findByLabelText('Link cho khách (người ngoài công ty)')) as HTMLInputElement).value).toBe(guestMeeting.guestUrl);
+    fireEvent.click(screen.getByRole('button', { name: 'Sao chép lời mời cho khách' }));
     await waitFor(() => expect(mockCopy).toHaveBeenCalledWith(expect.stringContaining(guestMeeting.guestUrl!)));
   });
 
@@ -202,20 +272,33 @@ describe('MeetingDialog: khách (người ngoài, không tài khoản)', () => {
     const create = jest.fn(async () => meeting);
     render(<MeetingDialog onClose={jest.fn()} api={fakeApi({ create })} />);
     fireEvent.change(screen.getByLabelText('Tên cuộc họp'), { target: { value: 'Nội bộ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo cuộc họp' }));
+    fireEvent.click(createButton());
     await waitFor(() => expect(create).toHaveBeenCalledWith({ title: 'Nội bộ' }));
-    await screen.findByLabelText('Link cuộc họp');
+    await waitFor(() => expect(linkInput().value).toBe(meeting.url));
     expect(screen.queryByLabelText('Link cho khách (người ngoài công ty)')).toBeNull();
   });
 
-  it('Cuộc họp của tôi: người tạo bật/tắt cho khách; người khác không thấy ô này', async () => {
+  it('tạo xong, tích ô khách thì bật cho khách cuộc họp vừa tạo (cùng thao tác của danh sách)', async () => {
     const setGuests = jest.fn(async () => guestMeeting);
-    render(<MeetingDialog onClose={jest.fn()} api={fakeApi({ setGuests })} initialTab="mine" />);
-    const toggles = await screen.findAllByLabelText(/Cho khách tham gia/);
-    expect(toggles).toHaveLength(1);
-    fireEvent.click(toggles[0]!);
+    await create(fakeApi({ setGuests }));
+    fireEvent.click(screen.getByLabelText('Cho phép khách tham gia cuộc họp'));
     await waitFor(() => expect(setGuests).toHaveBeenCalledWith('m1', true));
     expect(await screen.findByLabelText('Link cho khách (người ngoài công ty)')).toBeTruthy();
+    expect((screen.getByLabelText('Cho phép khách tham gia cuộc họp') as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('danh sách: người tạo bật/tắt cho khách trong menu; người khác không thấy ô này', async () => {
+    const setGuests = jest.fn(async () => guestMeeting);
+    render(<MeetingDialog onClose={jest.fn()} api={fakeApi({ setGuests })} />);
+    await screen.findByText('Giao ban tuần');
+    expect(within(openRowMenu('Họp của Bình')).queryByLabelText(/Cho phép khách tham gia/)).toBeNull();
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(within(openRowMenu('Giao ban tuần')).getByLabelText(/Cho phép khách tham gia/));
+    await waitFor(() => expect(setGuests).toHaveBeenCalledWith('m1', true));
     expect(mockToast.success).toHaveBeenCalled();
+    expect(await screen.findByText('Có khách')).toBeTruthy();
+    const menu = screen.getByRole('menu', { name: 'Thao tác: Giao ban tuần' });
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Sao chép lời mời cho khách/ }));
+    await waitFor(() => expect(mockCopy).toHaveBeenCalledWith(expect.stringContaining(guestMeeting.guestUrl!)));
   });
 });
