@@ -354,6 +354,25 @@ describe('MailScreen: phân trang, menu chuột phải, thao tác nhanh, trả l
     expect(trashMenu.queryByText('Đổi tên')).toBeNull();
   });
 
+  it('Đổi tên thư mục: bấm OK khi chưa sửa tên thì chỉ đóng hộp thoại, không gọi máy chủ; đổi tên thật thì gọi renameFolder', async () => {
+    mockApi.renameFolder = jest.fn(async () => undefined);
+    render(<MailScreen />);
+    await screen.findByText('Chủ đề 1');
+    const nav = await screen.findByRole('navigation', { name: 'Thư mục' });
+    fireEvent.contextMenu(within(nav).getAllByText('Khách')[0]!);
+    fireEvent.click(within(await screen.findByRole('menu', { name: 'Thư mục' })).getByText('Đổi tên'));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /^(OK|Lưu|Đổi tên|Xác nhận)$/ }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(mockApi.renameFolder).not.toHaveBeenCalled();
+    fireEvent.contextMenu(within(nav).getAllByText('Khách')[0]!);
+    fireEvent.click(within(await screen.findByRole('menu', { name: 'Thư mục' })).getByText('Đổi tên'));
+    const second = await screen.findByRole('dialog');
+    fireEvent.change(within(second).getByRole('textbox'), { target: { value: 'Khách hàng' } });
+    fireEvent.click(within(second).getByRole('button', { name: /^(OK|Lưu|Đổi tên|Xác nhận)$/ }));
+    await waitFor(() => expect(mockApi.renameFolder).toHaveBeenCalledTimes(1));
+  });
+
   it('thao tác nhanh trên dòng thư: nút Xoá và Gắn cờ gọi đúng API chỉ với thư đó', async () => {
     render(<MailScreen />);
     const row = (await screen.findByText('Chủ đề 1')).closest('[role="option"]') as HTMLElement;

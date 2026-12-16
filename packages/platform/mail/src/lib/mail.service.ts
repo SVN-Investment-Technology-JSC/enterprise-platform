@@ -473,7 +473,7 @@ export class MailService {
     try {
       return this.secrets.decrypt(account.passwordCipher, account.id);
     } catch {
-      throw new MailFailure('MAIL_AUTH_FAILED', 'Không đọc được mật khẩu hộp thư đã lưu. Nhập lại mật khẩu ở phần Tài khoản.', 422);
+      throw new MailFailure('MAIL_AUTH_FAILED', 'Không đọc được mật khẩu hộp thư đã lưu. Nhập lại mật khẩu ở Cài đặt Mail → Hộp thư.', 422);
     }
   }
 
@@ -521,9 +521,18 @@ export class MailService {
     const account = pickAccount(accounts, accountId);
     if (!account) throw new MailFailure('MAIL_NO_ACCOUNT', accountId ? 'Không tìm thấy hộp thư này.' : NO_ACCOUNT, accountId ? 404 : 409);
     if (account.status === 'auth_failed') {
-      throw new MailFailure('MAIL_AUTH_FAILED', `Mật khẩu hộp thư ${account.email} không còn đúng. Nhập lại mật khẩu ở phần Tài khoản (hệ thống đã dừng tự thử lại để tránh bị khoá tài khoản).`, 422);
+      throw new MailFailure('MAIL_AUTH_FAILED', `Mật khẩu hộp thư ${account.email} không còn đúng. Nhập lại mật khẩu ở Cài đặt Mail → Hộp thư (hệ thống đã dừng tự thử lại để tránh bị khoá tài khoản).`, 422);
     }
-    const password = this.decrypt(account);
+    let password: string;
+    try {
+      password = this.decrypt(account);
+    } catch (error) {
+      // Không giải mã được (khoá máy chủ đổi, dữ liệu hỏng): đánh dấu như sai mật khẩu để giao diện hiện dải "Nhập lại" và ngừng tự thử.
+      if (error instanceof MailFailure && error.code === 'MAIL_AUTH_FAILED') {
+        await this.store.markStatus(principal.tenantId, account.id, 'auth_failed', error.message);
+      }
+      throw error;
+    }
     const server = this.effectiveServer(settings, account.serverOverride);
     const imap = await this.imapConnection(server, account.username, password);
     this.touch(principal, account.id);

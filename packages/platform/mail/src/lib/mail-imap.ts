@@ -492,7 +492,10 @@ async function ensureCustom(client: ImapFlow, path: string): Promise<void> {
 
 export async function renameFolder(client: ImapFlow, path: string, newPath: string): Promise<void> {
   await ensureCustom(client, path);
-  await client.mailboxRename(path, folderName(newPath));
+  const target = folderName(newPath);
+  // Tên không đổi: không gọi máy chủ (nhiều máy chủ trả "Can't rename mailbox to itself").
+  if (target === path) return;
+  await client.mailboxRename(path, target);
 }
 
 export async function deleteFolder(client: ImapFlow, path: string): Promise<void> {
