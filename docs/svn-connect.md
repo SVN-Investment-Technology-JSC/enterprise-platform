@@ -1,0 +1,152 @@
+# SVN Connect: kênh chat với khách hàng
+
+SVN Connect cho doanh nghiệp (tenant) trao đổi với khách hàng, đối tác bằng chat 1-1 và nhóm, có tệp/ảnh, phân công, trạng thái, nhãn, ghi chú nội bộ. Khách vào bằng
+**link hoặc QR** (không cần tài khoản, không cần cài app); xác minh số điện thoại bằng OTP Zalo là TUỲ CHỌN. Tài liệu thiết kế gốc: `svn-connect-khao-sat-de-xuat.md`
+(mục 9 và 10). Ma trận ngang bằng với chat nội bộ: `docs/svn-connect-parity.md`.
+
+Trạng thái đợt này: nhánh `feat/svn-connect`, CHƯA push, CHƯA áp migration, CHƯA deploy. Mục "Còn dở và chưa kiểm" cuối tài liệu liệt kê rõ.
+
+## 1. Các quyết định (chủ dự án giao tự quyết) và lý do
+
+| Quyết định | Lý do |
+|---|---|
+| Dữ liệu chat ở `connect_schema` trong DB từng tenant, migration thuộc `tenant/core` (0060-0063) | Như chat nội bộ: chạy cho mọi tenant không cần bật phân hệ; tính năng bật theo công ty bằng `feature.connect` (mặc định TẮT). Không đụng `chat_schema`, `core_schema.users`, CRM |
+| Khách KHÔNG là `core_schema.users`; thành viên hội thoại là `(participant_type, participant_id)` không khoá ngoại cứng | Khách không vào danh bạ/presence/hạn mức nhân viên; nhân viên và khách đều là UUID nên không đụng nhau |
+| Hai loại thẻ khách: **danh tính** (`cid1`, cookie `ep_connect_id`) và **theo tenant** (`cx1`, cookie `ep_connect`), HMAC-SHA256, khoá riêng, KHÔNG phải JWT RS256 của nhân viên | Mọi guard nhân viên chỉ nhận JWT RS256 nên không thể nhầm principal (có test duyệt TOÀN BỘ route của `api`). Thẻ danh tính không đọc được chat; thẻ tenant gắn tenant + tài khoản + phiên, kiểm phiên trong DB tenant ở mỗi request |
+| Danh tính xuyên doanh nghiệp (`connect_identities`, `connect_identity_tenants`) ở DB nền tảng, định danh = SỐ ĐIỆN THOẠI ĐÃ XÁC MINH | Chỉ mục định tuyến duy nhất xuyên tenant; không chứa hội thoại/hồ sơ. Mỗi tenant vẫn có `customer_accounts` RIÊNG (tên, trạng thái chặn); tenant A không bao giờ biết khách có ở B |
+| Luồng MẶC ĐỊNH là link/QR → tên → "Bắt đầu" → chat ngay (khách vãng lai `guest`, không danh tính, phiên dài 90 ngày cấu hình ở Super admin) | Chủ dự án: không email, không bắt OTP; khách có hay không có Zalo đi chung một luồng |
+| OTP chỉ qua Zalo (ZNS), tuỳ chọn, ẩn khi OA chưa cấu hình. KHÔNG SMS, KHÔNG email | Chủ dự án chốt (bỏ email dự phòng) |
+| Sang máy khác: ghép bằng QR/mã ngắn (như Zalo Web), duyệt trên máy cũ, hạn 2 phút, một lần, có audit; hoặc nhân viên cấp link cá nhân mới | Không cần email/điện thoại |
+| Cổng khách dùng **subdomain `connect.svndts.com`**, phục vụ bởi CHÍNH `apps/web` qua `proxy.ts` (không thêm deployable) | Ít hạ tầng nhất; cách ly cookie theo host (cookie không đặt `Domain`); host khách chỉ phục vụ `/connect-portal/*`, `/api/connect/*`, `/realtime/*`; host ERP trả 404 với `/connect-portal/*`. Có CSP chặt, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` |
+| Customer Inbox là trang `/customers` (ứng dụng lõi "Khách hàng"), KHÔNG chèn tab vào `chat-panel.tsx` | `chat-panel`/`chat-context` là lõi 28.000 dòng đang chạy; chèn tab Connect có rủi ro hành vi cũ. Tab trong khung chat là việc tiếp theo (xem mục 9) |
+| Giao diện khách và nhân viên dùng chung `ConnectThread` qua `ConnectBackend` (adapter) | Một bộ thành phần cho hai phía; API mirror chat nội bộ để mobile tái dùng. Chưa tái dùng `MessageBubble`/`Composer` của `feature-chat` (còn gắn `ChatProvider`/danh bạ nhân viên) |
+| DTO hội thoại/tin của Connect dùng lại hình dạng `ChatConversationView`/`ChatMessageView` (`contracts-chat`) | Mobile/giao diện tái dùng; id người gửi là `participantId` |
+| Giới hạn tốc độ OTP/khách vãng lai qua Valkey (`VALKEY_URL`), có bản bộ nhớ khi thiếu (ghi cảnh báo) | Dùng chung mọi replica |
+| Mã mời, refresh token, mã OTP chỉ lưu BĂM/HMAC; bí mật Zalo OA mã hoá AES-256-GCM bằng `CONNECT_SECRET_KEY` (HKDF, AAD theo trường), ghi-chỉ, không log | Theo mẫu `MAIL_SECRET_KEY` |
+| Mã nhân viên (UUID mờ) xuất hiện ở `senderId`/`people.id` trong DTO của khách | Cần cho DTO tương thích chat nội bộ; không lộ phân công/trạng thái/nhãn/ghi chú (có test hợp đồng) |
+
+## 2. Kiến trúc
+
+```
+Khách (PWA, connect.svndts.com)                   Nhân viên (ERP web, /customers)
+  cookie ep_connect / ep_connect_id                 cookie ep_access (JWT RS256)
+        │  /api/connect/v1/...                            │  /api/platform/v1/connect/...
+        ▼                                                 ▼
+   gateway nginx ──► api: PlatformConnectModule ◄── cùng hạ tầng: kho tệp, outbox, realtime
+        │                 │  connect_schema (DB tenant)
+        │                 │  connect_platform_schema (DB nền tảng: OA, OTP, danh tính, ghép thiết bị)
+        │                 └─ outbox connect.* ──► worker ──► RabbitMQ ──► realtime-api / notification-worker
+        └─ /realtime/socket.io ──► realtime-api (socket loại "customer": CHỈ phòng riêng của khách)
+```
+
+- Module: `packages/platform/connect` (gắn vào `apps/api`), hợp đồng `packages/contracts/connect`, giao diện `packages/features/connect`.
+- Realtime: socket khách chỉ vào `connect:customer:<tenant>:<khách>`; không vào `tenant:<id>`, không presence, không phòng nhân viên. Nhân viên nhận tín hiệu `connect.staff.changed`
+  (chỉ id) qua phòng tenant. "Đang nhập" của khách: `connect.typing` qua đường nội bộ `GET /api/platform/internal/v1/connect/typing/...` (api kiểm thành viên).
+- Thông báo nhân viên: `connect.message.sent`, `connect.conversation.assigned`, `connect.customer.registered` trong catalog (module `chat`, nhóm "Khách hàng"), deep link `/connect/<id>` → `/customers?conversation=<id>`.
+  Tin nhân viên gửi cho khách không tạo chuông.
+
+## 3. Luồng
+
+1. **Mời** (nhân viên có `connect.invite.manage`): link cá nhân (tên/số biết trước, dùng một lần, tên điền sẵn), link/QR chung của công ty (tạo hội thoại MỚI vào hộp thư chung chưa phân công), link nhóm.
+   Mã gốc chỉ trả một lần; DB chỉ giữ băm; thu hồi/hết hạn/số lần dùng. Link: `<CONNECT_PORTAL_ORIGIN>/<mã-dn>/moi/<mã>` và `/<mã-dn>/nhom/<mã>`.
+2. **Vãng lai**: mở link → tên → `POST /api/connect/v1/guest/start` → thẻ tenant (`cx1`) + hội thoại riêng. Giới hạn tốc độ theo IP (Super admin), captcha Turnstile nếu cấu hình.
+3. **Xác minh số (tuỳ chọn, khi OA đã cấu hình)**: nâng cấp (`upgrade/request|verify`) giữ nguyên tài khoản và lịch sử, gắn vào danh tính; hoặc đăng nhập (`auth/otp/request|verify`) trên máy mới.
+   Số đã có danh tính ở doanh nghiệp này thì từ chối gộp (không gộp hai tài khoản cùng doanh nghiệp). Phản hồi "xin mã" luôn giống nhau (chống dò).
+4. **Nhiều doanh nghiệp**: danh tính liệt kê doanh nghiệp (`identity/tenants`, kèm số chưa đọc chỉ cho chính người đó), đổi thẻ theo tenant không cần OTP (`identity/tenants/:mã/token`),
+   lời mời của doanh nghiệp mới → hỏi xác nhận "Tham gia <tên>?" (`pendingInvitation` rồi `identity/join`), tạo tài khoản MỚI ở đó, không sao chép gì. Doanh nghiệp chặn khách chỉ ảnh hưởng ở doanh nghiệp đó.
+   Đăng xuất danh tính thu hồi mọi thẻ tenant con. Web giữ MỘT doanh nghiệp trong cookie; "ví" nhiều thẻ trên một máy là việc của app (mobile giữ nhiều thẻ Bearer).
+5. **Ghép thiết bị**: máy mới `pairing/start` (QR + mã 8 ký tự), máy cũ `pairing/:mã` xem tên máy rồi `approve|deny`, máy mới `pairing/claim` nhận phiên của ĐÚNG tài khoản (một lần, hạn 2 phút, audit).
+6. **Đổi số / xoá danh tính** (`identity/phone/*`, `identity/delete/*`, cần OTP): tài khoản ở các doanh nghiệp chuyển `left`, dữ liệu hội thoại của doanh nghiệp được giữ.
+
+## 4. API (hợp đồng cho web và mobile)
+
+Mọi route khách: cookie (kèm `x-connect-csrf` cho request ghi) hoặc `Authorization: Bearer <thẻ>`; app gửi `x-connect-client: mobile` để nhận `accessToken`/`refreshToken` trong thân phản hồi.
+Lỗi `{ statusCode, code, message }` (tiếng Việt). Không route nào nhận `tenant_id`.
+
+### 4.1. Khách, công khai và đăng nhập (`/api/connect/v1`)
+
+| Route | Mô tả |
+|---|---|
+| `GET portal/:mãDN?invitation=` | Tên doanh nghiệp, kênh xác minh có không (`channels.zalo`), lời mời hợp lệ (`kind`, `label`, `inviteeName`), `captchaSiteKey` |
+| `POST guest/start` `{tenantCode, invitationCode, displayName?}` | Vào nhanh không OTP → `CustomerSessionResponse` |
+| `POST auth/otp/request` `{phone, tenantCode?, invitationCode?}` / `POST auth/otp/verify` `{requestId, code, displayName?}` | OTP Zalo → `IdentitySessionResponse` (danh sách doanh nghiệp, `pendingInvitation`, `session` nếu vừa vào) |
+| `POST auth/refresh`, `POST auth/logout` | Làm mới/đăng xuất thẻ THEO TENANT |
+| `POST upgrade/request` `{phone}` / `POST upgrade/verify` `{requestId, code}` | Vãng lai → đã xác minh (thẻ tenant) |
+| `POST pairing/start`, `POST pairing/claim`, `GET pairing/:mã`, `POST pairing/:mã/approve\|deny` | Ghép thiết bị |
+| `POST identity/refresh`, `GET identity/tenants`, `POST identity/tenants/:mã/token`, `POST identity/join`, `GET identity/sessions`, `POST identity/logout` | Danh tính (thẻ `cid1`) |
+| `POST identity/phone/request\|verify`, `POST identity/delete/request\|verify` | Đổi số / xoá danh tính |
+| `GET me`, `PATCH me`, `GET sessions`, `DELETE sessions/:id`, `POST devices`, `POST devices/remove` | Hồ sơ, phiên, thiết bị nhận đẩy (web push / FCM) theo tenant |
+
+### 4.2. Chat khách (`/api/connect/v1/chat`, thẻ tenant) và chat nhân viên (`/api/platform/v1/connect/chat`)
+
+Hai phía MIRROR chat nội bộ (`/api/platform/v1/chat`) cùng hậu tố; DTO là `ChatConversationView`/`ChatMessageView` mở rộng (`people`, `senderType`, `senderName`, `seq`).
+
+`GET conversations` · `GET conversations/:id` · `PATCH conversations/:id` (muted, mutedUntil, pinned, markedUnread, hidden) · `GET conversations/:id/messages?before=&limit=` (kèm `people`, `members`, `pins`) ·
+`GET conversations/:id/messages/search?q=&before=` · `POST conversations/:id/messages` (`body`, `replyToId`, `mentions`, `attachmentIds`, `clientId`) · `POST conversations/:id/read` · `POST conversations/:id/clear` · `POST conversations/:id/delete` ·
+`POST conversations/read-all` · `GET unread` (khách) · `PATCH messages/:id` (sửa ≤ 15 phút) · `DELETE messages/:id` (thu hồi) · `PUT messages/:id/reaction` · `PUT|DELETE messages/:id/pin` (≤ 5) ·
+`POST messages/:id/forward` (chỉ giữa hội thoại Connect của chính người đó) · `POST attachments/uploads` → PUT URL ký → `POST attachments/:id/complete` · `GET attachments/:id/url`.
+Khách: `POST conversations/:id/leave` (chỉ nhóm).
+
+### 4.3. Nhân viên, riêng của hộp thư khách (`/api/platform/v1/connect`, quyền `connect.*`)
+
+`GET capabilities` · `GET unread` · `GET chat/conversations?status=&assignee=me|unassigned|<id>&kind=&label=&q=&unread=&before=&limit=` (trả `StaffConversation` + `unreadTotal`) · `PUT conversations/:id/assignee` ·
+`PUT conversations/:id/status` (open|pending|resolved) · `PUT conversations/:id/labels` · `GET|POST conversations/:id/notes` (ghi chú nội bộ, KHÔNG BAO GIỜ trả cho khách) · `GET conversations/:id/assignments` ·
+`GET|POST labels`, `DELETE labels/:id` · `GET customers`, `PUT customers/:id/status` (chặn/bỏ chặn) · `POST groups`, `PATCH groups/:id` · `GET|POST invitations`, `DELETE invitations/:id`.
+
+### 4.4. Super admin (`/api/platform/v1/connect-admin`, chỉ web)
+
+`GET` (tổng quan, KHÔNG có bí mật) · `PUT zalo` (ghi-chỉ App Secret/refresh token) · `POST zalo/refresh` · `POST zalo/test` · `PUT settings` (kênh Zalo, thông số OTP, khách vãng lai) · `GET|PUT tenants/:id/overrides`.
+
+## 5. Dữ liệu và migration (CHƯA áp vào DB nào)
+
+| File | Nội dung |
+|---|---|
+| `migrations/tenant/core/0060-connect-tai-khoan-khach.sql` | tài khoản khách (`verification guest|verified`, `identity_id`), định danh số điện thoại, lời mời (cá nhân/chung/nhóm), phiên, thiết bị, `otp_ledger` |
+| `0061-connect-hoi-thoai.sql` | hội thoại direct/group, thành viên, tin nhắn, tệp, đã đọc |
+| `0062-connect-quan-ly-hoi-thoai.sql` | phân công, nhãn, ghi chú nội bộ, audit |
+| `0063-connect-chat-ngang-bang.sql` | trả lời/sửa/thu hồi/nhắc tên, cảm xúc, ghim, tuỳ chọn hội thoại, vai trò nhóm, thiết lập nhóm, yêu cầu vào nhóm, ghi chú nhóm, bình chọn |
+| `migrations/platform/0031-svn-connect.sql` | cấu hình Zalo OA (mã hoá), thông số OTP, ghi đè theo tenant, nhật ký OTP, danh tính khách, phiên danh tính, OTP, ghép thiết bị, audit danh tính |
+
+Bảng `0063` cho nhóm vai trò/thiết lập/ghi chú nhóm/bình chọn/yêu cầu vào nhóm đã có nhưng API/giao diện chưa làm (xem mục 9).
+
+## 6. Hạn mức và tính năng ở Super admin (không hard-code)
+
+Danh mục `tenant-limits-catalog.ts`: tính năng `feature.connect` (mặc định TẮT, bật cho từng công ty), hạn mức `connect_customers_total`, `connect_otp_day` (theo ngày, giờ VN),
+`connect_otp_month`, `connect_file_max_mb`, `connect_storage_mb`. Trang `/platform/connect`: App ID, OA ID, mẫu OTP, App Secret và refresh token (ghi-chỉ), trạng thái token,
+"Làm mới ngay", "Gửi thử", công tắc Zalo, hạn mã/số lần thử/giãn cách/khoá tạm/giới hạn theo số và IP, số ngày phiên vãng lai, tệp tối đa vãng lai, giới hạn "Bắt đầu" theo IP.
+Ghi đè theo công ty (`tenants/:id/overrides`): hạn mã, số lần thử, giãn cách gửi lại, cho phép khách vãng lai, "tệp nhạy cảm chỉ gửi khách đã xác minh" (cờ đã lưu; chưa gắn vào luồng gửi tệp, xem mục 9). Giao diện cho phần ghi đè theo công ty chưa có (dùng API).
+
+## 7. Zalo OA (CHƯA kiểm với Zalo thật)
+
+Trang tài liệu `developers.zalo.me` là ứng dụng một trang nên công cụ đọc web không lấy được nội dung; phần dưới viết theo hiểu biết về Open API và SDK bên thứ ba, KIỂM BẰNG MÁY CHỦ GIẢ:
+- Gửi ZNS theo mẫu: `POST https://business.openapi.zalo.me/message/template`, header `access_token`, JSON `{phone: "84...", template_id, template_data: {<tên tham số>: mã}, tracking_id}`.
+- Làm mới token: `POST https://oauth.zaloapp.com/v4/oa/access_token`, header `secret_key`, form `refresh_token`, `app_id`, `grant_type=refresh_token`; refresh token dùng một lần, mỗi lần cấp mới (khoá dòng DB nên nhiều replica không làm mới trùng).
+- Địa chỉ đổi được bằng `ZALO_ZNS_URL`, `ZALO_OAUTH_URL`; `ZALO_ZNS_MODE=development` bật chế độ thử của Zalo.
+- Mẫu OTP của ZNS không được có link/nút: lời mời "bấm là vào" và tin "bạn có tin nhắn mới" phải dùng mẫu giao dịch khác (CHƯA làm; chỗ cắm là `OtpProvider`/`ZaloOaService`).
+- Việc cần làm khi có OA: nhập ở `/platform/connect`, bấm "Gửi thử" tới số thật, đối chiếu từng điểm trên với tài liệu chính thức rồi mới bật công tắc Zalo.
+
+## 8. Việc hạ tầng bạn cần làm (tôi KHÔNG chạm DNS/Coolify/VPS)
+
+1. DNS: bản ghi A `connect.svndts.com` → `103.146.22.214` (bạn đã tạo).
+2. Coolify: thêm domain `connect.svndts.com` vào CÙNG service gateway/web đang phục vụ `erp.svndts.com` (gateway `server_name _` nên mọi host đều vào); bật TLS.
+3. Biến môi trường (xem `compose.coolify.yml`, đã thêm khai báo): `CONNECT_SECRET_KEY` (api, ≥ 32 ký tự, tạo MỘT lần, KHÔNG đổi sau khi nhập OA), `CONNECT_SESSION_SECRET` (tuỳ chọn, api và realtime-api giống nhau; trống thì dẫn xuất từ `INTERNAL_SERVICE_TOKEN`),
+   `CONNECT_PORTAL_ORIGIN=https://connect.svndts.com` (api, realtime-api), `CONNECT_PORTAL_HOST=connect.svndts.com` (web), `VALKEY_URL` (api; đã khai báo trỏ vào valkey sẵn có), `CONNECT_MAX_FILE_MB` (mặc định 25).
+   Thêm `connect.svndts.com` vào `TURNSTILE_EXPECTED_HOSTNAMES` nếu bật Turnstile.
+4. Kho tệp: thêm origin `https://connect.svndts.com` vào CORS của bucket/NAS MinIO (khách PUT tệp lên URL ký từ trình duyệt).
+5. Nginx: đã thêm `location ^~ /api/connect/` → `platform_api` (nginx.conf và nginx.docker.conf). Đảm bảo gateway chặn `/api/*/internal/v1` từ ngoài như đang làm.
+6. Sau deploy: bật `feature.connect` cho từng công ty (Super admin → công ty → tính năng), cấp quyền `connect.*` ở Phân quyền (gói chọn nhanh "Khách hàng (Connect)"), đặt hạn mức OTP/khách.
+7. Chạy migrator (áp 0060-0063 và platform 0031) như quy trình deploy thường lệ.
+
+## 9. Còn dở và chưa kiểm (trung thực)
+
+Chưa làm (có chỗ trong schema/API, KHÔNG phải do cô lập bảo mật):
+- Nhóm nâng cao: vai trò trưởng/phó nhóm, thiết lập nhóm, duyệt vào nhóm, ghi chú nhóm, bình chọn, đổi tên/ảnh nhóm từ phía khách/nhân viên qua API mirror (hiện nhân viên tạo nhóm/thêm bớt/đổi tên qua `groups`).
+- Gọi thoại/video/chia sẻ màn hình/họp với khách (LiveKit): CHƯA làm. Thiết kế: thẻ LiveKit riêng cho khách gắn tenant + hội thoại, tái dùng `realtime-calls`; không dùng phòng nội bộ.
+- Gửi thông báo đẩy cho khách (web push / FCM): đã có đăng ký thiết bị (`devices`), CHƯA có bộ gửi ở worker. Thông báo Zalo "có tin nhắn mới", lời mời Zalo tự động: chưa làm (cần mẫu giao dịch được duyệt).
+- Nhắc hẹn, nhãn dán, vị trí, ghi âm/video, xem trước tệp Office, "thông tin hội thoại" (ảnh/tệp/liên kết đã chia sẻ), "đã nhận" riêng (hiện đã đọc), nhân viên → khách "đang nhập".
+- Quét virus: chỉ có điểm móc `FileScanner` (mặc định không quét, tệp ghi `not_scanned`). Cờ `verifiedOnlyFiles` đã lưu nhưng chưa chặn gửi tệp.
+- Tab "Khách hàng" nhúng trong khung chat (`chat-panel`) và tái dùng `MessageBubble`/`Composer` của `feature-chat`; mobile (agent khác làm theo hợp đồng ở mục 4).
+- Giao diện: ghi đè OTP theo công ty trong Super admin, chọn nhân viên khác để phân công (hiện "Nhận về mình"/"Trả về hộp chung"), nút "Chia sẻ Zalo", quét QR bằng camera ở máy cũ, ví nhiều doanh nghiệp trên web.
+- Trợ lý desktop: nhận thông báo `connect.*` như thông báo chuông thường; chưa kiểm trên máy Windows thật, không sửa Rust.
+
+Chưa kiểm được: Zalo thật (OTP/ZNS/token), DNS/subdomain thật, đầu-cuối với worker/RabbitMQ/MinIO thật, socket thật qua nginx, Turnstile thật, trình duyệt thật (chưa chụp ảnh giao diện).

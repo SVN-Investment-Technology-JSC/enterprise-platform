@@ -2,7 +2,7 @@
 
 Yêu cầu của chủ dự án: chat với khách hàng phải NGANG BẰNG chat nội bộ ERP. Tài liệu này liệt kê mọi chức năng của chat nội bộ (đọc từ
 `packages/platform/chat`, `packages/contracts/chat`, `packages/features/chat`, `apps/realtime-api`) và trạng thái của từng chức năng trong Connect.
-Cập nhật lần cuối cùng đợt làm này; cột "Ghi chú" nêu rõ phần nào còn dở.
+Trạng thái ghi theo đúng những gì ĐÃ có test ở nhánh `feat/svn-connect`; cột "Ghi chú" nêu rõ phần nào còn dở (danh sách đầy đủ: `docs/svn-connect.md` mục 9).
 
 Quy ước trạng thái:
 
@@ -29,7 +29,7 @@ DÙNG LẠI hình dạng `ChatConversationView` / `ChatMessageView` của `contr
 | Đánh dấu đã đọc tất cả | Làm | |
 | Tìm hội thoại / tìm tin trong hội thoại | Làm | Tìm tin trong một hội thoại; lọc hộp thư theo tên/số điện thoại (nhân viên) |
 | Thông tin hội thoại: ảnh/video, tệp, liên kết đã chia sẻ | Làm sau | API `shared` cùng dạng; giao diện dùng lại `conversation-info` |
-| Nhắc hẹn (reminders) | Làm sau | Bảng đã dự trữ (`reminders`), cần job quét ở worker |
+| Nhắc hẹn (reminders) | Làm sau | Chưa có bảng; cần bảng riêng và job quét ở worker |
 
 ## 2. Tin nhắn
 
@@ -41,28 +41,27 @@ DÙNG LẠI hình dạng `ChatConversationView` / `ChatMessageView` của `contr
 | Cảm xúc (reaction) | Làm | Cùng 6 loại |
 | Ghim tin (tối đa 5 mỗi hội thoại) | Làm | Khách ghim được trong nhóm nếu nhóm cho phép (`membersPin`) |
 | @nhắc tên và @tất cả | Làm | Chỉ nhắc được thành viên của hội thoại |
-| Chuyển tiếp tin | Làm | CHỈ giữa các hội thoại Connect mà người chuyển là thành viên; chặn tuyệt đối giữa chat nội bộ và kênh khách (không có API, id hai kho tách biệt, có test) |
-| Ảnh, tệp, xem trước, tải về (URL có hạn) | Làm | Khách: ảnh, PDF, Office, văn bản (không nén). Nhân viên theo loại của chat nội bộ |
+| Chuyển tiếp tin | Làm | CHỈ giữa các hội thoại Connect mà người chuyển là thành viên (tệp đính kèm chỉ chuyển được khi kho hỗ trợ sao chép); chặn tuyệt đối giữa chat nội bộ và kênh khách (không có API, id hai kho tách biệt, có test) |
+| Ảnh, tệp, tải về (URL có hạn) | Làm | Khách: ảnh, PDF, Office, văn bản (không nén), tệp vãng lai nhỏ hơn theo cấu hình. Thu hồi tin xoá tệp khỏi kho. Chưa quét virus |
 | Video, ghi âm giọng nói | Làm sau | Cần mở thêm loại `audio/*`, `video/*` và trình phát; chưa có hạ tầng quét virus |
 | Xem trước tệp Office | Làm sau | Dùng lại dịch vụ `office-preview` khi cắm |
 | Nhãn dán (sticker) | Làm sau | Id nhãn dán là dữ liệu tĩnh của `contracts-chat`; chỉ cần nhận `sticker` ở API |
 | Vị trí / chia sẻ vị trí trực tiếp | Làm sau | Cần chính sách riêng tư (khách chia sẻ vị trí) và bản đồ |
 | Thẻ cuộc gọi trong hội thoại | Làm sau | Đi cùng cụm gọi |
-| Đã gửi / đã nhận / đã xem | Làm | `reads` + `last_delivered_seq`; nhân viên có thể ẩn đã xem bằng cài đặt chat |
-| Đang gõ | Làm | Đường riêng `connect.typing`, chỉ trong phạm vi hội thoại; chiều khách → nhân viên/nhóm. Nhân viên → khách chưa làm |
+| Đã gửi / đã xem | Làm | `reads`; `members[].lastReadAt` trong trang tin. "Đã nhận" riêng và ẩn đã xem theo cài đặt chat: làm sau |
+| Đang gõ | Làm một chiều | Khách → nhân viên/người cùng hội thoại qua socket `connect.typing` (api kiểm thành viên). Nhân viên → khách chưa làm |
 | Trạng thái trực tuyến (presence) | Không áp dụng | Presence toàn tenant. Người trong cùng hội thoại chỉ thấy "đang gõ" và "đã xem" |
 
 ## 3. Nhóm
 
 | Chức năng | Connect | Ghi chú |
 |---|---|---|
-| Tạo nhóm, thêm / bớt thành viên, rời nhóm | Làm | Nhân viên có quyền `connect.group.manage`; khách chỉ được rời |
-| Vai trò trưởng / phó / thành viên, nhường quyền | Làm | Chỉ nhân viên làm trưởng/phó; khách luôn là thành viên |
-| Đổi tên, đổi ảnh nhóm | Làm | |
-| Thiết lập nhóm (`membersEditInfo`, `membersPin`, `membersPost`, `joinApproval`) | Làm | |
-| Link/QR mời vào nhóm + yêu cầu duyệt vào nhóm | Làm | Mã mời nhóm lưu băm, có hạn, thu hồi được; duyệt bởi trưởng/phó (nhân viên) |
-| Ghi chú nhóm, bình chọn (poll) | Làm | Nhân viên và khách tham gia nhóm; poll chỉ khách trong nhóm bỏ phiếu |
-| Giải tán nhóm | Làm | Nhân viên có quyền quản lý nhóm |
+| Tạo nhóm, thêm / bớt thành viên, đổi tên, rời nhóm | Làm | Nhân viên có `connect.group.manage` qua `POST/PATCH groups`; khách chỉ được rời. Chưa có tin hệ thống "X đã vào nhóm" |
+| Link/QR mời vào nhóm | Làm | Lời mời `kind=group` (băm, có hạn, thu hồi); khách vãng lai hay đã xác minh đều vào được |
+| Vai trò trưởng / phó / thành viên, nhường quyền, giải tán | Làm sau | Cột/bảng đã có (`participants.role`, `conversations.dissolved_at`), `access()` đã hiểu vai trò; thiếu API quản trị |
+| Thiết lập nhóm (`membersEditInfo`, `membersPin`, `membersPost`, `joinApproval`) | Làm một phần | Máy chủ ĐÃ thực thi `membersPost`, `membersPin` và `joinApproval` (tạo yêu cầu chờ duyệt); chưa có API đổi thiết lập và API duyệt/từ chối yêu cầu |
+| Đổi ảnh nhóm | Làm sau | Cột `avatar_version` đã có |
+| Ghi chú nhóm, bình chọn (poll) | Làm sau | Bảng đã có (`group_notes`, `polls`, `poll_options`, `poll_votes`), chưa có API |
 
 ## 4. Thông báo
 
@@ -70,7 +69,7 @@ DÙNG LẠI hình dạng `ChatConversationView` / `ChatMessageView` của `contr
 |---|---|---|
 | Chuông thông báo + trợ lý máy tính cho nhân viên | Làm | Sự kiện `connect.*` trong catalog (module `chat`, nhóm "Khách hàng"); cùng luật phạm vi theo phân hệ |
 | Web push / FCM cho nhân viên | Làm | Qua thông báo ERP sẵn có |
-| Web push / FCM cho khách | Làm (đăng ký), Làm sau (gửi) | Đăng ký thiết bị có (`/devices`); bộ gửi ở worker chưa nối |
+| Web push / FCM / Zalo cho khách | Làm (đăng ký thiết bị), Làm sau (gửi) | Đăng ký thiết bị có (`/devices`); bộ gửi ở worker chưa nối. Thứ tự dự kiến: push app → web push → Zalo (chỉ khi đã xác minh số, OA cấu hình, khách bật). KHÔNG email |
 | Cài đặt thông báo theo phân hệ (nhân viên) | Làm | Danh mục thông báo tự có nhóm mới |
 
 ## 5. Gọi thoại, video, chia sẻ màn hình, họp
