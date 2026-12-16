@@ -8,8 +8,24 @@ export const DEFAULT_INSTALLER_URL = 'https://github.com/SVN-Investment-Technolo
 /** Không nhận file quá lớn: trợ lý chỉ vài MB, quá xa con số đó là cấu hình sai hoặc bị thay thế. */
 export const MAX_INSTALLER_BYTES = 80 * 1024 * 1024;
 export const INSTALLER_CACHE_MS = 10 * 60_000;
-/** Tên file tải về: chứa mã liên kết để app đọc ra ở lần chạy đầu. Mã chỉ gồm A-Z a-z 0-9 _ - nên an toàn làm tên file. */
-export const installerFileName = (code: string): string => `SVN-ERP-Assistant-${code}.exe`;
+/**
+ * Tên file tải về: LUÔN là `SVN-ERP-Assistant.exe`, không kèm mã liên kết (tên dài lộ mã khi người dùng gửi file cho nhau). Mã liên kết được
+ * gắn vào CUỐI nội dung file ({@link withLinkCode}); app đọc ra ở lần chạy đầu để tự liên kết, không cần người dùng bấm gì thêm.
+ */
+export const INSTALLER_FILE_NAME = 'SVN-ERP-Assistant.exe';
+
+const TRAILER_START = Buffer.from('\0SVNERP-LINK:', 'latin1');
+const TRAILER_END = Buffer.from(':END\0', 'latin1');
+const LINK_CODE_PATTERN = /^[A-Za-z0-9_-]{20,200}$/;
+
+/**
+ * Bản sao của bộ cài kèm mã liên kết ở cuối tệp: `\0SVNERP-LINK:<mã>:END\0` (phần dư sau chương trình PE, Windows vẫn chạy bình thường; bộ cài
+ * không ký số nên không hỏng chữ ký). Không sửa bản trong bộ nhớ đệm. Mã sai dạng thì ném lỗi (không bao giờ ghi dữ liệu lạ vào tệp).
+ */
+export function withLinkCode(installer: Buffer, code: string): Buffer {
+  if (!LINK_CODE_PATTERN.test(code)) throw new InstallerUnavailableError('Mã cài đặt không đúng định dạng.');
+  return Buffer.concat([installer, TRAILER_START, Buffer.from(code, 'latin1'), TRAILER_END]);
+}
 
 export class InstallerUnavailableError extends Error {}
 

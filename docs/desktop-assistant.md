@@ -133,17 +133,20 @@ Cài lại / nâng cấp: chạy tệp mới thì ghi đè bản cũ (đóng b�
 
 Đường dẫn `svnerp-assistant://` chỉ cần `link`; từ chối mọi lệnh khác. Bản đang chạy nhận đường dẫn qua cơ chế một bản duy nhất.
 
-### 1d. Cài tự động: file tải về mang sẵn mã liên kết
+### 1d. Cài tự động: file tải về tên cố định, mã liên kết gắn ở cuối nội dung file
 
 Người dùng chỉ bấm "Cài trợ lý" trên web rồi chạy file vừa tải; không gõ mã, không bấm "Mở trợ lý".
 
 1. Web gọi `POST /api/auth/v1/desktop/link-codes` (cookie + CSRF). Trả `{ deviceCode, expiresIn: 900, downloadUrl }`, với
    `downloadUrl = /api/auth/v1/desktop/installer?code=<deviceCode>`.
 2. Trình duyệt mở `downloadUrl` (không cần cookie, mã là bằng chứng). Server kiểm mã còn dùng được (đã duyệt sẵn, chưa đổi,
-   chưa hết hạn; sai thì `404`), rồi trả file `.exe` với `Content-Disposition: attachment; filename="SVN-ERP-Assistant-<deviceCode>.exe"`.
+   chưa hết hạn; sai thì `404`), rồi trả file `.exe` với `Content-Disposition: attachment; filename="SVN-ERP-Assistant.exe"` (tên cố định, KHÔNG kèm mã nên không lộ mã khi gửi file
+   cho nhau). Mã được gắn vào CUỐI nội dung file: `\0SVNERP-LINK:<deviceCode>:END\0` (phần dư sau chương trình PE; bộ cài không ký số nên không hỏng chữ ký; bản
+   trong bộ nhớ đệm không bị sửa).
    File lấy từ `DESKTOP_ASSISTANT_DOWNLOAD_URL` (mặc định GitHub Release cố định `desktop-assistant-latest`, tệp `erp-assistant.exe`),
    giữ trong bộ nhớ 10 phút; nơi phát hành chưa có bản thì `503`. Giới hạn 60 lượt/10 phút/IP.
-3. Lần chạy đầu, app đọc tên file của chính nó (`SVN-ERP-Assistant-([A-Za-z0-9_-]{20,200})`, chịu hậu tố " (1)" của Windows), tự cài
+3. Lần chạy đầu, app đọc mã ở CUỐI nội dung file của chính nó (ưu tiên; 512 byte cuối, mã 20–200 ký tự `A-Za-z0-9_-`), nếu không có thì đọc tên file
+   (`SVN-ERP-Assistant-([A-Za-z0-9_-]{20,200})`, chịu hậu tố " (1)" của Windows; chỉ còn gặp với file do bản web cũ hoặc bên khác tạo), tự cài
    vào `%LOCALAPPDATA%\SVN ERP Assistant\`, chạy bản đã cài với mã đó và đổi lấy khoá thiết bị như mục 1 (không cần xác nhận thêm).
 4. Web hỏi `GET …/devices` tới khi thấy máy mới online thì báo "Đã liên kết".
 4b. Trang đăng nhập (chưa biết người dùng là ai): web phát cùng thẻ mời, nhưng tải `GET /api/auth/v1/desktop/installer` KHÔNG kèm mã, trả
@@ -152,7 +155,7 @@ Người dùng chỉ bấm "Cài trợ lý" trên web rồi chạy file vừa t�
    đúng trang để người dùng bấm Đồng ý. Chỉ nhận `next` là đường dẫn `/account/desktop-assistant…` cùng nguồn.
 5. IT đẩy hàng loạt: `erp-assistant.exe --install --silent [--link-code <mã>]` (script `deploy/Install-SvnErpAssistant.ps1`).
 
-Mã nằm trong tên file trên đĩa của người dùng tới khi họ xoá file; vì vậy mã chỉ sống 15 phút và chỉ đổi được một lần.
+Mã nằm trong file trên đĩa của người dùng tới khi họ xoá file; vì vậy mã chỉ sống 15 phút và chỉ đổi được một lần. Bản đã cài (có cùng phần cuối file) KHÔNG đọc lại mã: chỉ tệp chạy ngoài thư mục cài đặt mới đọc.
 
 ### 1e. Gỡ liên kết và liên kết lại
 

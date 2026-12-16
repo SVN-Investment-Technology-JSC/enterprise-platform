@@ -97,6 +97,39 @@ pub fn code_from_exe_name(file_name: &str) -> Option<String> {
     }
 }
 
+/// Dấu đầu và cuối của mã liên kết do máy chủ gắn vào CUỐI nội dung tệp cài đặt (sau phần chương trình): `\0SVNERP-LINK:<mã>:END\0`.
+/// Tên tệp tải về luôn là `SVN-ERP-Assistant.exe` (không kèm mã); mã nằm trong nội dung tệp nên không lộ khi gửi tệp cho nhau.
+const TRAILER_START: &[u8] = b"\0SVNERP-LINK:";
+const TRAILER_END: &[u8] = b":END\0";
+/// Số byte cuối tệp cần đọc để tìm dấu (đủ cho mã dài nhất).
+pub const TRAILER_SCAN_BYTES: usize = MAX_NAME_CODE + TRAILER_START.len() + TRAILER_END.len() + 16;
+
+/// Mã liên kết nằm ở cuối nội dung tệp (`tail` là các byte cuối của tệp). Phải đứng đúng ở cuối tệp; mã dài 20–200 ký tự `A-Z a-z 0-9 _ -`.
+pub fn code_from_exe_trailer(tail: &[u8]) -> Option<String> {
+    if !tail.ends_with(TRAILER_END) {
+        return None;
+    }
+    let body = &tail[..tail.len() - TRAILER_END.len()];
+    let start = body.windows(TRAILER_START.len()).rposition(|window| window == TRAILER_START)?;
+    let code = &body[start + TRAILER_START.len()..];
+    if !(MIN_NAME_CODE..=MAX_NAME_CODE).contains(&code.len()) || !code.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_') {
+        return None;
+    }
+    String::from_utf8(code.to_vec()).ok()
+}
+
+/// Đọc mã liên kết ở cuối tệp `path` (chỉ đọc vài trăm byte cuối). Không có tệp, không có dấu, sai dạng: `None`.
+pub fn code_from_file_trailer(path: &std::path::Path) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let take = len.min(TRAILER_SCAN_BYTES as u64);
+    file.seek(SeekFrom::Start(len - take)).ok()?;
+    let mut tail = vec![0u8; take as usize];
+    file.read_exact(&mut tail).ok()?;
+    code_from_exe_trailer(&tail)
+}
+
 /// Mọi tham số khi khởi chạy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Startup {
@@ -381,5 +414,44 @@ mod tests {
         for bad in ["meet ", "meet ngan", "meet k3m9x2tq7d4h/x", "meet k3m9x2tq7d4h&a=1"] {
             assert_eq!(parse_forward(bad), StartupAction::Rejected, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn code_from_trailer_reads_code_at_end_of_file() {
+        let code = "A".repeat(43);
+        let mut file = b"MZ....programme....".to_vec();
+        file.extend_from_slice(format!("\0SVNERP-LINK:{code}:END\0").as_bytes());
+        assert_eq!(code_from_exe_trailer(&file).as_deref(), Some(code.as_str()));
+        // chỉ cần các byte cuối
+        assert_eq!(code_from_exe_trailer(&file[file.len().saturating_sub(TRAILER_SCAN_BYTES)..]).as_deref(), Some(code.as_str()));
+    }
+
+    #[test]
+    fn code_from_trailer_rejects_missing_short_long_or_misplaced() {
+        let good = "B".repeat(43);
+        assert_eq!(code_from_exe_trailer(b"MZ....khong co dau"), None);
+        assert_eq!(code_from_exe_trailer(format!("\0SVNERP-LINK:{}:END\0", "x".repeat(19)).as_bytes()), None);
+        assert_eq!(code_from_exe_trailer(format!("\0SVNERP-LINK:{}:END\0", "x".repeat(201)).as_bytes()), None);
+        assert_eq!(code_from_exe_trailer(format!("\0SVNERP-LINK:{good}!:END\0").as_bytes()), None);
+        // phải ở cuối tệp: có dữ liệu sau dấu kết thì bỏ
+        assert_eq!(code_from_exe_trailer(format!("\0SVNERP-LINK:{good}:END\0extra").as_bytes()), None);
+    }
+
+    #[test]
+    fn code_from_file_trailer_reads_real_file() {
+        let code = "C".repeat(43);
+        let dir = std::env::temp_dir().join(format!("svnerp-trailer-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let with = dir.join("SVN-ERP-Assistant.exe");
+        let mut bytes = vec![b'M', b'Z'];
+        bytes.extend(std::iter::repeat(0x90u8).take(5000));
+        bytes.extend_from_slice(format!("\0SVNERP-LINK:{code}:END\0").as_bytes());
+        std::fs::write(&with, &bytes).unwrap();
+        assert_eq!(code_from_file_trailer(&with).as_deref(), Some(code.as_str()));
+        let without = dir.join("khong-ma.exe");
+        std::fs::write(&without, &bytes[..5002]).unwrap();
+        assert_eq!(code_from_file_trailer(&without), None);
+        assert_eq!(code_from_file_trailer(&dir.join("khong-ton-tai.exe")), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
