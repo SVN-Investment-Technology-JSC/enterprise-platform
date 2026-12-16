@@ -635,7 +635,6 @@ function MeetingTable({
         rowKey={(meeting) => meeting.id}
         rowClassName={(meeting) => (meeting.id === highlight ? styles.meetingRowNew : undefined)}
         empty="Chưa có cuộc họp nào."
-        maxHeight={280}
       />
     );
   }

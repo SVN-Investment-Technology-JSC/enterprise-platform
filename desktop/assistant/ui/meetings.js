@@ -41,7 +41,7 @@
     '.err{margin:0;color:var(--danger);white-space:pre-wrap;font-size:12px}.empty{padding:14px;text-align:center;color:var(--mute)}',
     '.row{display:flex;gap:6px}.row>input{flex:1}',
     // Bảng danh sách: bấm tiêu đề để sắp xếp, kéo mép tiêu đề để đổi bề ngang, chữ tự xuống dòng.
-    '.tw{max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:8px}',
+    '.tw{overflow-x:hidden;border:1px solid var(--line);border-radius:8px}',
     'table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12.5px}th{position:sticky;top:0;z-index:1;background:#f8fafc;text-align:left;font-size:11.5px;font-weight:700;color:#475569;padding:7px 8px;border-bottom:1px solid var(--line)}',
     'th .sort{border:0;background:none;padding:0;font:inherit;color:inherit;display:inline-flex;gap:3px;align-items:center;text-align:left}th .sort i{font-style:normal;color:#cbd5e1;font-size:9px}th .sort.on i{color:var(--blue)}',
     'th .rz{position:absolute;top:0;right:0;width:6px;height:100%;cursor:col-resize}th .rz:hover{background:#bfdbfe}th{position:sticky}th.c{text-align:center}',

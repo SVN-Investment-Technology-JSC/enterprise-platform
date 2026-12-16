@@ -4278,10 +4278,19 @@ $meeting-line: var(--ept-neutral-300, #cbd5e1);
   padding: 14px 18px 18px;
 }
 
+/* Người tổ chức (tên ngắn) hẹp hơn Chức danh/Phòng ban (dài); thiếu chỗ thì xếp dọc như mẫu. */
 .meetingGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 10px 12px;
+
+  > :first-child {
+    flex: 1 1 170px;
+  }
+
+  > :nth-child(2) {
+    flex: 2 1 260px;
+  }
 }
 
 .meetingField {
