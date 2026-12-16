@@ -1,7 +1,7 @@
 'use client';
 
 import { DataGrid, toast, type DataGridColumn } from '@enterprise-platform/shared-ui';
-import { DateTimePickerInput } from '@enterprise-platform/shared-ui/date-picker';
+import { DatePickerInput, TimePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { CircleHelp, Copy, MoreHorizontal, RefreshCw, Send, Trash2, UserPlus, Video } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -32,6 +32,14 @@ async function copyGuestLink(meeting: Meeting): Promise<void> {
   if (!meeting.guestUrl) return;
   if (await copyText(meetingShareText(meeting.title, meeting.guestUrl, meeting.scheduledAt))) toast.success('Đã sao chép lời mời cho khách.');
   else toast.error('Không sao chép được, hãy chọn và chép link thủ công.');
+}
+
+const pad = (value: number) => String(value).padStart(2, '0');
+/** Ngày (YYYY-MM-DD) và giờ (HH:mm) theo giờ máy của một thời điểm ISO; sai dạng thì rỗng. */
+function localParts(iso: string | undefined): { date: string; time: string } {
+  const at = iso ? new Date(iso) : null;
+  if (!at || Number.isNaN(at.getTime())) return { date: '', time: '' };
+  return { date: `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`, time: `${pad(at.getHours())}:${pad(at.getMinutes())}` };
 }
 
 const errorText = (cause: unknown, fallback: string) => (cause instanceof Error && cause.message ? cause.message : fallback);
@@ -114,7 +122,9 @@ function MeetingSetup({
   readonly onEnter: (code: string) => void;
 }) {
   const [title, setTitle] = useState('');
-  const [scheduledAt, setScheduledAt] = useState('');
+  // Ngày và giờ chọn riêng (lịch tháng + cột giờ/phút) để popup vừa cả màn hẹp; ghép lại thành một thời điểm khi tạo.
+  const [startDate, setStartDate] = useState('');
+  const [startTime, setStartTime] = useState('');
   const [description, setDescription] = useState('');
   const [describing, setDescribing] = useState(false);
   const [allowGuests, setAllowGuests] = useState(false);
@@ -131,7 +141,11 @@ function MeetingSetup({
       setError('Nhập tên cuộc họp.');
       return;
     }
-    const time = scheduledAt ? new Date(scheduledAt) : null;
+    if (startDate && !startTime) {
+      setError('Chọn giờ bắt đầu.');
+      return;
+    }
+    const time = startDate && startTime ? new Date(`${startDate}T${startTime}:00`) : null;
     if (time && Number.isNaN(time.getTime())) {
       setError('Giờ dự kiến không hợp lệ.');
       return;
@@ -157,7 +171,8 @@ function MeetingSetup({
   /** Tạo cuộc họp khác: xoá form, bỏ link vừa tạo. */
   const reset = () => {
     setTitle('');
-    setScheduledAt('');
+    setStartDate('');
+    setStartTime('');
     setDescription('');
     setDescribing(false);
     setAllowGuests(false);
@@ -185,6 +200,7 @@ function MeetingSetup({
   };
 
   const locked = Boolean(created) || busy;
+  const shown = created ? localParts(created.scheduledAt) : { date: startDate, time: startTime };
   return (
     <>
       <div className={styles.meetingField}>
@@ -212,15 +228,32 @@ function MeetingSetup({
               if (event.key === 'Enter' && !event.nativeEvent.isComposing) void submit();
             }}
           />
-          <div className={styles.meetingTime}>
-            <DateTimePickerInput
-              id="meeting-time"
-              aria-label="Thời gian bắt đầu"
-              placeholder="Ngày giờ bắt đầu"
-              value={created ? (created.scheduledAt ?? '') : scheduledAt}
-              onChange={setScheduledAt}
+          <div className={styles.meetingDate}>
+            <DatePickerInput
+              id="meeting-date"
+              aria-label="Ngày bắt đầu"
+              placeholder="Ngày bắt đầu"
+              value={shown.date}
+              onChange={(value) => {
+                setStartDate(value);
+                if (!value) setStartTime('');
+              }}
               disabled={locked}
               height={38}
+            />
+          </div>
+          <div className={styles.meetingClock} title="Giờ bắt đầu">
+            <TimePickerInput
+              aria-label="Giờ bắt đầu"
+              value={shown.time}
+              onChange={(value) => {
+                setStartTime(value);
+                // Chọn giờ trước khi chọn ngày: lấy ngày hôm nay (như "Today" của mẫu), đổi ngày sau nếu cần.
+                if (!startDate) setStartDate(localParts(new Date().toISOString()).date);
+              }}
+              disabled={locked}
+              height={38}
+              minuteStep={5}
             />
           </div>
         </div>
@@ -462,6 +495,21 @@ function RowMenu({
   );
 }
 
+/** Màn hẹp (điện thoại): bảng chỉ còn Tên (kèm link) | Chi tiết. */
+const NARROW_QUERY = '(max-width: 560px)';
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const query = window.matchMedia(NARROW_QUERY);
+    const update = () => setNarrow(query.matches);
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  return narrow;
+}
+
 /** Khung "Danh sách phòng họp": bảng Tên | Link | Chi tiết (menu thao tác); sắp xếp, co giãn cột, chữ tự xuống dòng (DataGrid dùng chung). */
 function MeetingTable({
   api,
@@ -483,6 +531,7 @@ function MeetingTable({
   readonly onRemoved: (meeting: Meeting) => void;
 }) {
   const { me } = useChat();
+  const narrow = useNarrow();
   const [sending, setSending] = useState<Meeting | null>(null);
   const [toggling, setToggling] = useState<string | null>(null);
 
@@ -527,17 +576,23 @@ function MeetingTable({
                 {when}
               </small>
             ) : null}
+            {narrow ? <span className={styles.meetingCellLink}>{meeting.url}</span> : null}
             {meeting.allowGuests ? <span className={styles.meetingGuestTag}>Có khách</span> : null}
           </div>
         );
       },
     },
-    {
-      key: 'url',
-      title: 'Link',
-      sortValue: (meeting) => meeting.url,
-      render: (meeting) => <span className={styles.meetingCellLink}>{meeting.url}</span>,
-    },
+    // Màn hẹp: link nằm dưới tên (không chia ba cột chật làm chữ vỡ từng mẩu).
+    ...(narrow
+      ? []
+      : [
+          {
+            key: 'url',
+            title: 'Link',
+            sortValue: (meeting: Meeting) => meeting.url,
+            render: (meeting: Meeting) => <span className={styles.meetingCellLink}>{meeting.url}</span>,
+          },
+        ]),
     {
       key: 'actions',
       title: 'Chi tiết',

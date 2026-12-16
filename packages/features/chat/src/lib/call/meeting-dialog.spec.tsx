@@ -7,11 +7,13 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
   toast: { success: (m: string) => mockToast.success(m), error: (m: string) => mockToast.error(m) },
   DataGrid: jest.requireActual('@enterprise-platform/shared-ui').DataGrid,
 }));
-jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({
-  DateTimePickerInput: ({ value, onChange, id, disabled, 'aria-label': label }: { value: string; onChange: (v: string) => void; id: string; disabled?: boolean; 'aria-label': string }) => (
-    <input id={id} aria-label={label} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} />
-  ),
-}));
+type MockPickerProps = { value: string; onChange: (v: string) => void; disabled?: boolean; 'aria-label': string };
+jest.mock('@enterprise-platform/shared-ui/date-picker', () => {
+  const Field = ({ value, onChange, disabled, 'aria-label': label }: MockPickerProps) => (
+    <input aria-label={label} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} />
+  );
+  return { DatePickerInput: Field, TimePickerInput: Field };
+});
 const mockSend = jest.fn();
 jest.mock('../chat-api', () => ({ chatApi: { send: (...args: unknown[]) => mockSend(...args) } }));
 jest.mock('../chat-context', () => ({ useChat: () => ({ me: { userId: 'u-me', fullName: 'Nguyễn Văn A', email: 'a@savina.vn' } }) }));
@@ -109,23 +111,42 @@ describe('MeetingDialog: tạo cuộc họp', () => {
   });
 
   it('gửi tên, thời gian bắt đầu (ISO) và mô tả; xong hiện link với Sao chép, Mời, Vào họp ngay và đưa lên đầu danh sách', async () => {
-    const fresh: Meeting = { ...meeting, id: 'm9', code: 'nn8mm7ll6k', url: 'https://erp.svndts.com/meet/nn8mm7ll6k' };
+    const fresh: Meeting = { ...meeting, id: 'm9', code: 'nn8mm7ll6k', url: 'https://erp.svndts.com/meet/nn8mm7ll6k', scheduledAt: new Date('2026-12-07T16:00:00').toISOString() };
     const api = fakeApi({ create: jest.fn(async () => fresh) });
     render(<MeetingDialog api={api} onClose={jest.fn()} />);
     await screen.findByText('Họp của Bình');
     fireEvent.change(screen.getByLabelText('Tên cuộc họp'), { target: { value: '  Giao ban   tuần ' } });
-    fireEvent.change(screen.getByLabelText('Thời gian bắt đầu'), { target: { value: '2026-12-07T09:00:00.000Z' } });
+    fireEvent.change(screen.getByLabelText('Ngày bắt đầu'), { target: { value: '2026-12-07' } });
+    fireEvent.change(screen.getByLabelText('Giờ bắt đầu'), { target: { value: '16:00' } });
     fireEvent.click(screen.getByRole('button', { name: '+ Thêm mô tả' }));
     fireEvent.change(screen.getByLabelText('Mô tả'), { target: { value: 'Tuần 49' } });
     fireEvent.click(createButton());
     await waitFor(() => expect(linkInput().value).toBe(fresh.url));
-    expect(api.create).toHaveBeenCalledWith({ title: 'Giao ban tuần', scheduledAt: '2026-12-07T09:00:00.000Z', description: 'Tuần 49' });
+    expect(api.create).toHaveBeenCalledWith({ title: 'Giao ban tuần', scheduledAt: new Date('2026-12-07T16:00:00').toISOString(), description: 'Tuần 49' });
+    // Tạo xong: ngày giờ hiện lại theo giờ máy, khoá không sửa.
+    expect((screen.getByLabelText('Ngày bắt đầu') as HTMLInputElement).value).toBe('2026-12-07');
+    expect((screen.getByLabelText('Giờ bắt đầu') as HTMLInputElement).disabled).toBe(true);
     expect(screen.getByRole('button', { name: 'Sao chép link' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /^Mời/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Vào họp ngay/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Tạo cuộc họp' })).toBeNull();
     const rows = within(screen.getByRole('table')).getAllByRole('row');
     expect(within(rows[1]!).getByText(fresh.url)).toBeTruthy();
+  });
+
+  it('ngày và giờ chọn riêng: có ngày thiếu giờ thì báo; chọn giờ trước thì lấy ngày hôm nay', async () => {
+    const api = fakeApi();
+    render(<MeetingDialog api={api} onClose={jest.fn()} />);
+    fireEvent.change(screen.getByLabelText('Tên cuộc họp'), { target: { value: 'Họp' } });
+    fireEvent.change(screen.getByLabelText('Ngày bắt đầu'), { target: { value: '2026-12-07' } });
+    fireEvent.click(createButton());
+    expect((await screen.findByRole('alert')).textContent).toBe('Chọn giờ bắt đầu.');
+    expect(api.create).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Ngày bắt đầu'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Giờ bắt đầu'), { target: { value: '08:30' } });
+    const today = new Date();
+    const day = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    expect((screen.getByLabelText('Ngày bắt đầu') as HTMLInputElement).value).toBe(day);
   });
 
   it('lỗi từ máy chủ hiện trong hộp và hộp được giữ nguyên', async () => {
