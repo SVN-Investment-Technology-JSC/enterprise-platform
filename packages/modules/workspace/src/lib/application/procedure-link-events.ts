@@ -116,9 +116,12 @@ export class WorkspaceProcedureEvents {
    * `listByExternalId` thì chỉ có công việc chính.
    */
   private async instanceReferences(tenantId: string, instanceId: string): Promise<readonly ExternalReference[]> {
-    const list = this.store.externalRef.listByExternalId;
-    if (list) return (await list.call(this.store.externalRef, tenantId, 'procedure-engine', instanceId)).filter((item) => item.entityType === 'work_item');
-    const primary = await this.store.externalRef.findByExternalId(tenantId, 'procedure-engine', instanceId);
+    const references = this.store.externalRef as WorkspaceStore['externalRef'] | undefined;
+    if (!references) return [];
+    if (references.listByExternalId) {
+      return (await references.listByExternalId(tenantId, 'procedure-engine', instanceId)).filter((item) => item.entityType === 'work_item');
+    }
+    const primary = await references.findByExternalId?.(tenantId, 'procedure-engine', instanceId);
     return primary ? [primary] : [];
   }
 

@@ -2669,6 +2669,9 @@ export class ProcedureEngineApplication {
       );
     }
     const sourceSummary = parseSourceSummary(input.sourceSummary);
+    if (Array.isArray(input.projectAllocations) && !input.projectAllocations.length) {
+      throw new ProcedureEngineError('validation', 'Thêm ít nhất một dự án vào bảng phân bổ.');
+    }
     // Hồ sơ nhiều dự án: dự án gắn công việc chính là dự án của dòng đầu bảng phân bổ (client không gửi `workspaceLink` riêng).
     const firstAllocation = input.projectAllocations?.[0];
     const requestedLink =
