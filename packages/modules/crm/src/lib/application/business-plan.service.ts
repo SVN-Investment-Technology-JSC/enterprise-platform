@@ -23,7 +23,7 @@ import { isUuid, optionalText } from '../domain/fields.js';
 import { evaluatePlanApproval } from '../domain/quote-approval-policy.js';
 import { isCostMissing } from '../domain/quote-version.js';
 import type { BusinessPlanRecord, BusinessPlanStore, PlanAttachment, PlanLineRecord } from './business-plan-store.port.js';
-import { canViewQuoteCost, requireSalesManager } from './crm-access.js';
+import { canViewQuoteCost, requireThresholdEditor } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
 import type { CrmDataScopeService } from './data-scope.js';
 import type { ApprovalLinks, EditableQuote, QuoteSettingsStore, QuoteStore } from './quote-store.port.js';
@@ -117,6 +117,10 @@ export class BusinessPlanService implements QuoteBusinessPlans {
   /** Tạo PAKD (chưa có) hoặc sửa PAKD (đã có, cần `version`). */
   async save(actor: CrmActor, quoteId: string, versionNo: unknown, request: SaveBusinessPlanRequest): Promise<BusinessPlanDetail> {
     requireWriter(actor);
+    // Nội dung PAKD là chi phí, giá vốn: người không xem được chúng nhận danh sách rỗng, nên lưu lại sẽ xoá mất dữ liệu thật.
+    if (!canViewQuoteCost(actor)) {
+      throw new CrmForbiddenError('Bạn không có quyền xem giá vốn, lợi nhuận nên không lập hay sửa được phương án kinh doanh.');
+    }
     const quote = await this.require(actor, quoteId, versionNoOf(versionNo));
     const existing = await this.plans.findByVersion(actor.tenantId, quoteId, quote.version.versionNo);
     const note = optionalText(request?.note, 2000, 'ghi chú');
@@ -190,7 +194,7 @@ export class BusinessPlanService implements QuoteBusinessPlans {
   }
 
   async saveDeviationSettings(actor: CrmActor, request: unknown): Promise<BusinessPlanDeviationSettings> {
-    requireSalesManager(actor);
+    requireThresholdEditor(actor);
     const settings = normalizeDeviationSettings(request);
     await this.plans.saveDeviationSettings(actor.tenantId, settings, actor.userId);
     return this.plans.deviationSettings(actor.tenantId);

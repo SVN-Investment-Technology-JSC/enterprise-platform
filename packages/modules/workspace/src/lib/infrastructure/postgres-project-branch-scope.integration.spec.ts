@@ -4,7 +4,8 @@ import { resolve } from 'node:path';
 import { createPostgresPool } from '@enterprise-platform/adapter-database';
 import type { ProjectDataScopeReader } from '../application/project-data-scope.port.js';
 import { ProjectService } from '../application/project.service.js';
-import { ProjectForbiddenError } from '../domain/workspace.error.js';
+import { StandaloneTaskService } from '../application/standalone-task.service.js';
+import { ProjectForbiddenError, StandaloneTaskNotFoundError } from '../domain/workspace.error.js';
 import type { WorkspaceActor } from '../application/workspace.application.js';
 import { PostgresWorkspaceStore } from './postgres-workspace-store.js';
 import { REPORT_TEMPLATES } from '@enterprise-platform/contracts-report';
@@ -114,6 +115,48 @@ integration('Workspace: xem dự án theo nhánh sơ đồ tổ chức (PostgreS
     expect((await withoutReader.list(actor(y), {})).items).toHaveLength(0);
     const owner = new ProjectService(store, undefined, undefined, undefined, undefined, undefined, reader);
     expect((await owner.list(actor(northOwner), {})).items.map((p) => p.code).sort()).toEqual(['MB-CHUNHIEM', 'MN-DONVI']);
+  });
+
+  describe('Công việc ngoài dự án theo nhánh (khu vực workspace.task)', () => {
+    const taskReader: ProjectDataScopeReader = {
+      ...reader,
+      taskScope: async (_tenant, userId) => (userId === y ? { unitIds: [south], userIds: [y, southOwner] } : null),
+    };
+    const tasks = () => new StandaloneTaskService(store, {} as DirectoryService, undefined, undefined, taskReader);
+    const task = async (code: string, createdBy: string, assignee: string) => {
+      const id = randomUUID();
+      await pool.query(
+        `INSERT INTO workspace_schema.standalone_tasks (id, root_id, code, title, assignee_user_id, created_by)
+         VALUES ($1, $1, $2, $3, $4, $5)`,
+        [id, code, `Việc ${code}`, assignee, createdBy],
+      );
+      return id;
+    };
+    beforeAll(async () => {
+      ids['T-MN'] = await task('T-MN', northOwner, southOwner);
+      ids['T-MB'] = await task('T-MB', northOwner, northOwner);
+    });
+
+    it('ngăn "Trong nhánh": việc có người phụ trách trong nhánh, vai người xem; ngăn khác báo có phạm vi', async () => {
+      const branch = await tasks().list(actor(y), 'branch');
+      expect(branch.branchAvailable).toBe(true);
+      expect(branch.items.map((i) => [i.task.code, i.myRole])).toEqual([['T-MN', 'viewer']]);
+      expect((await tasks().list(actor(y), 'assigned_to_me')).branchAvailable).toBe(true);
+      const none = await tasks().list(actor(northOwner), 'branch');
+      expect(none).toEqual({ items: [], branchAvailable: false });
+      expect((await tasks().list(actor(northOwner), 'assigned_by_me')).branchAvailable).toBeUndefined();
+    });
+
+    it('mở việc trong nhánh được (chỉ xem, không đổi trạng thái được); ngoài nhánh 404', async () => {
+      const detail = await tasks().detail(actor(y), ids['T-MN']);
+      expect(detail.myRole).toBe('viewer');
+      expect(detail.allowedStatuses).toEqual([]);
+      expect(detail.canAddChild).toBe(false);
+      await expect(tasks().detail(actor(y), ids['T-MB'])).rejects.toBeInstanceOf(StandaloneTaskNotFoundError);
+      await expect(tasks().changeStatus(actor(y), ids['T-MN'], { status: 'in_progress' } as never)).rejects.toBeDefined();
+      const after = await store.standaloneTask.findById(tenantId, ids['T-MN']);
+      expect(after?.status).toBe('todo');
+    });
   });
 
   describe('nguồn Báo cáo tuỳ biến', () => {

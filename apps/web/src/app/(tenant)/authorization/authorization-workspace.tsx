@@ -2,6 +2,7 @@
 
 import {
   TENANT_MODULE_PRESETS,
+  TENANT_CONFIGURABLE_PERMISSION_ACTIONS,
   TENANT_PERMISSION_ACTIONS,
   impliedBySelection,
   tenantActionTier,
@@ -1074,7 +1075,7 @@ export function AuthorizationWorkspace({
                         </p>
                         <ActionPicker
                           key={editorKey}
-                          actions={TENANT_PERMISSION_ACTIONS.map((a) => ({ ...a, tier: tenantActionTier(a.key) }))}
+                          actions={TENANT_CONFIGURABLE_PERMISSION_ACTIONS.map((a) => ({ ...a, tier: tenantActionTier(a.key) }))}
                           values={editor.actionKeys}
                           presets={TENANT_MODULE_PRESETS}
                           impliedBy={impliedBySelection(editor.actionKeys)}

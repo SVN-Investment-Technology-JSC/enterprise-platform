@@ -1,3 +1,4 @@
+import { tenantSlugFromEmail } from '@enterprise-platform/contracts-identity';
 import {
   DATA_IMPORT_SHEETS,
   dataImportRowCounts,
@@ -18,9 +19,14 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CODE = /^[A-Z0-9][A-Z0-9._/-]{0,99}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+/**
+ * `tenantSlug`: slug của tenant đích. Có thì email người dùng phải có nhãn sau `@` đúng slug (đuôi tuỳ ý: .com, .vn,
+ * .com.vn...), vì đăng nhập tìm tenant theo nhãn đó; email khác tạo ra tài khoản không đăng nhập được.
+ */
 export function validateImportDataset(
   dataset: DataImportDataset,
   existing: ExistingCoreImportState,
+  tenantSlug?: string,
 ): DataImportIssue[] {
   const issues: DataImportIssue[] = [];
   const counts = dataImportRowCounts(dataset);
@@ -29,7 +35,7 @@ export function validateImportDataset(
     return issues;
   }
 
-  validateUsers(dataset, existing, issues);
+  validateUsers(dataset, existing, issues, tenantSlug);
   validateOrganization(dataset, existing, issues);
   validateInventory(dataset, existing, issues);
   validateProcedures(dataset, existing, issues);
@@ -41,6 +47,7 @@ function validateUsers(
   dataset: DataImportDataset,
   existing: ExistingCoreImportState,
   issues: DataImportIssue[],
+  tenantSlug?: string,
 ): void {
   const seen = new Set<string>();
   dataset.users.forEach((user, index) => {
@@ -51,6 +58,12 @@ function validateUsers(
     const email = user.email.trim().toLowerCase();
     if (!EMAIL.test(email)) {
       issues.push(error('USER_EMAIL_INVALID', 'Email người dùng không hợp lệ.', DATA_IMPORT_SHEETS.users, row, 'email'));
+    } else if (tenantSlug && tenantSlugFromEmail(email) !== tenantSlug) {
+      issues.push(error(
+        'USER_EMAIL_TENANT_MISMATCH',
+        `Email phải có dạng tên@${tenantSlug}.<đuôi tên miền> (ví dụ ${tenantSlug}.com hoặc ${tenantSlug}.vn) để đăng nhập được.`,
+        DATA_IMPORT_SHEETS.users, row, 'email',
+      ));
     }
     if (user.temporaryPassword.length < 6 || user.temporaryPassword.length > 128) {
       issues.push(error('USER_PASSWORD_INVALID', 'Mật khẩu tạm phải có từ 6 đến 128 ký tự.', DATA_IMPORT_SHEETS.users, row, 'temporaryPassword'));

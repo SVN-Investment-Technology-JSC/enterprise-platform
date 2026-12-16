@@ -65,7 +65,8 @@ export function BusinessPlanPanel({ detail, onChanged }: { detail: QuoteDetail; 
     setError(undefined);
   }, [detail.businessPlan, versionNo]);
 
-  const write = capabilities.isTenantAdmin || capabilities.canWriteQuote;
+  // Lập, sửa PAKD cần xem được giá vốn: không xem được thì danh sách chi phí rỗng, lưu lại sẽ xoá mất dữ liệu (server cũng chặn).
+  const write = (capabilities.isTenantAdmin || capabilities.canWriteQuote) && (plan ? plan.costVisible : capabilities.canViewQuoteCost);
   const isCurrent = versionNo === detail.currentVersion;
   const copyFrom = copySourceVersion(
     detail.versions.map((entry) => entry.versionNo),
@@ -188,7 +189,7 @@ export function BusinessPlanPanel({ detail, onChanged }: { detail: QuoteDetail; 
       </div>
       {plan.status === 'PENDING' || (plan.status === 'REJECTED' && plan.decisionReason) ? (
         <p className={styles.muted}>
-          {plan.status === 'PENDING' ? 'Phương án đang chờ duyệt.' : 'Phương án bị từ chối.'} Xem khối duyệt ở đầu trang báo giá.
+          {plan.status === 'PENDING' ? 'Phương án đang chờ duyệt.' : 'Phương án bị từ chối.'}
         </p>
       ) : null}
       {deviation?.exceeded ? (
@@ -214,7 +215,7 @@ export function BusinessPlanPanel({ detail, onChanged }: { detail: QuoteDetail; 
             rows={editing ? drafts : draftsFromPlan(plan)}
             clientSort
             noun="dòng chi phí"
-            empty={{ title: 'Chưa có dòng chi phí', description: editing ? 'Thêm chi phí vận chuyển, lắp đặt, hoa hồng... để tính lợi nhuận của phương án.' : undefined }}
+            empty={{ title: 'Chưa có dòng chi phí' }}
           />
           {editing ? (
             <div>
@@ -256,7 +257,6 @@ export function BusinessPlanPanel({ detail, onChanged }: { detail: QuoteDetail; 
           </>
         ) : null}
       </dl>
-      {editing && dirty && costVisible ? <p className={styles.muted}>Có thay đổi chưa lưu; số liệu lợi nhuận cập nhật sau khi lưu.</p> : null}
 
       {actions.length ? (
         <div className={local.actionsRow}>

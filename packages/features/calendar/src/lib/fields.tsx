@@ -9,6 +9,7 @@ export function Field({
   label,
   error,
   hint,
+  help,
   required,
   children,
   className,
@@ -16,6 +17,8 @@ export function Field({
   readonly label: string;
   readonly error?: string;
   readonly hint?: ReactNode;
+  /** Giải thích chỉ hiện khi rê chuột/focus dấu ? cạnh nhãn (thay cho đoạn mô tả thường trực). */
+  readonly help?: string;
   readonly required?: boolean;
   readonly children: (id: string) => ReactNode;
   readonly className?: string;
@@ -23,10 +26,13 @@ export function Field({
   const id = useId();
   return (
     <div className={`${styles.field} ${className ?? ''}`}>
-      <label className={styles.label} htmlFor={id}>
-        {label}
-        {required ? <span className={styles.required} aria-hidden> *</span> : null}
-      </label>
+      <span className={styles.labelRow}>
+        <label className={styles.label} htmlFor={id}>
+          {label}
+          {required ? <span className={styles.required} aria-hidden> *</span> : null}
+        </label>
+        {help ? <HelpTip text={help} /> : null}
+      </span>
       {children(id)}
       {error ? (
         <p className={styles.fieldError} role="alert">
@@ -36,6 +42,15 @@ export function Field({
         <p className={styles.fieldHint}>{hint}</p>
       ) : null}
     </div>
+  );
+}
+
+/** Dấu ? nhỏ: nội dung giải thích nằm trong tooltip (rê chuột hoặc focus). */
+export function HelpTip({ text }: { readonly text: string }) {
+  return (
+    <span className={styles.helpIcon} title={text} tabIndex={0} role="img" aria-label={text}>
+      <HelpCircle size={15} aria-hidden />
+    </span>
   );
 }
 
@@ -57,11 +72,7 @@ export function CheckRow({
     <label className={`${styles.checkRow} ${disabled ? styles.checkRowDisabled : ''}`}>
       <input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
       <span>{label}</span>
-      {help ? (
-        <span className={styles.helpIcon} title={help} tabIndex={0} role="img" aria-label={help}>
-          <HelpCircle size={15} aria-hidden />
-        </span>
-      ) : null}
+      {help ? <HelpTip text={help} /> : null}
     </label>
   );
 }

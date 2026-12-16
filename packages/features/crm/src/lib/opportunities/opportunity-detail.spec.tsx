@@ -40,6 +40,8 @@ let mockUserId = 'u1';
 jest.mock('../crm-context', () => ({
   useCrm: () => ({ people: [{ userId: 'u1', displayName: 'Nguyễn Văn An' }], capabilities: mockCapabilities, currentUserId: mockUserId }),
   useCanWrite: () => mockCapabilities.isTenantAdmin || mockCapabilities.canWriteOpportunity,
+  readOnlyCapabilities: jest.requireActual('../crm-context').readOnlyCapabilities,
+  CrmReadOnlyScope: ({ children }: { children: unknown }) => children,
 }));
 
 const stage = (code: string, name: string, semantic: 'OPEN' | 'WON' | 'LOST' = 'OPEN') => ({ id: `s-${code}`, code, name, semantic });
@@ -130,6 +132,17 @@ describe('Trang chi tiết dự án bán hàng', () => {
     expect(screen.queryByRole('button', { name: 'Chuyển giai đoạn' })).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'Hoạt động' }));
     expect(screen.getByText('Khối hoạt động')).toBeTruthy();
+  });
+
+  it('dự án chỉ thấy nhờ phạm vi xem theo nhánh: nhãn Chỉ xem, không Sửa, Chuyển giai đoạn, không tab Tài liệu', async () => {
+    mockApi.getOpportunity.mockResolvedValue(detail({ readOnly: true }));
+    renderDetail();
+    await screen.findByRole('heading', { name: 'Cung cấp máy bơm' });
+    expect(screen.getByText('Chỉ xem')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Sửa' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Chuyển giai đoạn' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: /Tài liệu/ })).toBeNull();
+    expect(mockApi.listQuotes).toHaveBeenCalledWith(expect.objectContaining({ opportunityId: 'o1', includeBranch: true }));
   });
 
   it('người ghi được nhưng không phải chủ, không đảm nhận giai đoạn hiện tại: sửa được, không chuyển giai đoạn', async () => {

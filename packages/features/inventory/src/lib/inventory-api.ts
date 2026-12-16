@@ -10,6 +10,7 @@ import type {
   CreateAssetRequest,
   CreateMaterialRequest,
   ImportMaterialsRequest,
+  MaterialCodePreview,
   ImportMaterialsResult,
   CreateStockDocumentRequest,
   CreateStockReservationRequest,
@@ -167,6 +168,7 @@ export interface InventoryWorkspace {
     canCreateStocktake?: boolean;
     canApproveStocktake?: boolean;
     canReadCost?: boolean;
+    canWriteCost?: boolean;
   };
   readonly warehouses: Warehouse[];
   readonly materials: Material[];
@@ -357,6 +359,11 @@ export function loadMaterialHistory(
   return request<InventoryLedgerRow[]>(
     `/materials/${encodeURIComponent(code)}/history?limit=${limit}`,
   );
+}
+
+/** Mã Kho sẽ cấp cho mặt hàng mới của nhóm `group` nếu để trống ô Mã (số thật được cấp lúc lưu). */
+export function previewMaterialCode(group: 'GOODS' | 'SERVICE'): Promise<MaterialCodePreview> {
+  return request<MaterialCodePreview>(`/materials/next-code?group=${group}`);
 }
 
 /** Một hồ sơ đang chạy bên Quy trình — để đổi id tham chiếu thành mã đọc được. */

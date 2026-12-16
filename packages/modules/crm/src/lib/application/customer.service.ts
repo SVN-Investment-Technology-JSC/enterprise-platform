@@ -31,7 +31,7 @@ import { optionalKindCode } from './customer-kind.service.js';
 import { normalizeTaxCode } from '../domain/tax-code.js';
 import { assertOwnerInScope, requireSalesWriter } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
-import type { CrmDataScope, CrmDataScopeService } from './data-scope.js';
+import { branchOnlyOwner, type CrmDataScope, type CrmDataScopeService } from './data-scope.js';
 import type { ContactRecord, CustomerRecord, CustomerStore } from './sales-store.port.js';
 
 const CUSTOMER_NOT_FOUND = 'Không tìm thấy khách hàng.';
@@ -43,8 +43,10 @@ export const CUSTOMER_LOOKUP_LIMIT_MAX = 100;
 /**
  * Khách hàng và người liên hệ.
  *
- * Đọc: trong phạm vi dữ liệu (ngoài phạm vi là 404). Ghi: `crm.opportunity.write`
- * và bản ghi phải trong phạm vi. MST trùng với khách khác là cảnh báo, không
+ * Đọc (`view`, `list` với `includeBranch`): trong phạm vi dữ liệu cộng phạm vi xem theo nhánh `crm.customer` (ngoài
+ * phạm vi là 404).
+ * Ghi: `crm.opportunity.write` và bản ghi phải trong phạm vi ghi (quy tắc "Báo cáo cho", không mở theo nhánh);
+ * khách chỉ thấy nhờ nhánh thì 403. MST trùng với khách khác là cảnh báo, không
  * chặn: lần lưu đầu trả 409 `DUPLICATE_TAX_CODE` kèm khách đã có, người dùng
  * xác nhận (`confirmDuplicateTaxCode`) thì lưu.
  */
@@ -55,7 +57,7 @@ export class CustomerService {
   ) {}
 
   async list(actor: CrmActor, query: CustomerListQuery): Promise<CrmPage<CustomerSummary>> {
-    const scope = await this.scopes.resolve(actor);
+    const { read: scope } = await this.scopes.listAccess(actor, 'crm.customer', query.includeBranch);
     return this.customers.listCustomers(actor.tenantId, scope, {
       q: normalizeSearch(query.q),
       groupId: optionalId(query.groupId, 'nhóm khách hàng') ?? undefined,
@@ -68,6 +70,14 @@ export class CustomerService {
     });
   }
 
+  /** Chi tiết cho màn xem (`GET customers/:id`): mở theo nhánh, khách ngoài phạm vi ghi gắn `readOnly`. */
+  async view(actor: CrmActor, id: string): Promise<CustomerDetail> {
+    const access = await this.scopes.access(actor, 'crm.customer');
+    const detail = await this.require(actor.tenantId, access.read, id);
+    return branchOnlyOwner(access, detail.ownerUserId) ? { ...detail, readOnly: true } : detail;
+  }
+
+  /** Khách trong phạm vi ghi (phân hệ khác dùng làm cổng trước khi ghi); không mở theo nhánh. */
   async get(actor: CrmActor, id: string): Promise<CustomerDetail> {
     const scope = await this.scopes.resolve(actor);
     return this.require(actor.tenantId, scope, id);
@@ -111,7 +121,7 @@ export class CustomerService {
   async update(actor: CrmActor, id: string, request: UpdateCustomerRequest): Promise<CustomerDetail> {
     requireSalesWriter(actor);
     const scope = await this.scopes.resolve(actor);
-    const current = await this.require(actor.tenantId, scope, id);
+    const current = await this.requireWritable(actor, scope, id);
     const code = normalizeCustomerCode(request.code) ?? current.code;
     // Trường không gửi (undefined) giữ giá trị cũ; gửi `null` là xoá.
     const record = this.record(withDefaults(request, current), current.ownerUserId);
@@ -135,7 +145,7 @@ export class CustomerService {
   async saveProfile(actor: CrmActor, id: string, request: SaveCustomerProfileRequest): Promise<CustomerDetail> {
     requireSalesWriter(actor);
     const scope = await this.scopes.resolve(actor);
-    await this.require(actor.tenantId, scope, id);
+    await this.requireWritable(actor, scope, id);
     const profileNote = optionalText(request?.profileNote, CUSTOMER_PROFILE_NOTE_MAX, 'chân dung khách hàng');
     const saved = await this.customers.saveProfileNote(
       actor.tenantId,
@@ -151,7 +161,7 @@ export class CustomerService {
   async addContact(actor: CrmActor, customerId: string, request: SaveContactRequest): Promise<CustomerDetail> {
     requireSalesWriter(actor);
     const scope = await this.scopes.resolve(actor);
-    await this.require(actor.tenantId, scope, customerId);
+    await this.requireWritable(actor, scope, customerId);
     await this.customers.addContact(actor.tenantId, customerId, contactRecord(request), actor.userId);
     return this.require(actor.tenantId, scope, customerId);
   }
@@ -164,7 +174,7 @@ export class CustomerService {
   ): Promise<CustomerDetail> {
     requireSalesWriter(actor);
     const scope = await this.scopes.resolve(actor);
-    await this.require(actor.tenantId, scope, customerId);
+    await this.requireWritable(actor, scope, customerId);
     const updated = await this.customers.updateContact(
       actor.tenantId,
       customerId,
@@ -180,7 +190,7 @@ export class CustomerService {
   async setPrimaryContact(actor: CrmActor, customerId: string, contactId: string): Promise<CustomerDetail> {
     requireSalesWriter(actor);
     const scope = await this.scopes.resolve(actor);
-    const customer = await this.require(actor.tenantId, scope, customerId);
+    const customer = await this.requireWritable(actor, scope, customerId);
     const contact = customer.contacts.find((item) => item.id === contactId);
     if (!contact) throw new CrmNotFoundError('Không tìm thấy người liên hệ.');
     await this.customers.updateContact(
@@ -196,10 +206,19 @@ export class CustomerService {
   async deleteContact(actor: CrmActor, customerId: string, contactId: string): Promise<CustomerDetail> {
     requireSalesWriter(actor);
     const scope = await this.scopes.resolve(actor);
-    await this.require(actor.tenantId, scope, customerId);
+    await this.requireWritable(actor, scope, customerId);
     const deleted = await this.customers.deleteContact(actor.tenantId, customerId, contactId);
     if (!deleted) throw new CrmNotFoundError('Không tìm thấy người liên hệ.');
     return this.require(actor.tenantId, scope, customerId);
+  }
+
+  /** Khách trong phạm vi ghi; chỉ thấy nhờ phạm vi nhánh thì 403, không thấy thì 404. */
+  private async requireWritable(actor: CrmActor, scope: CrmDataScope, id: string): Promise<CustomerDetail> {
+    if (!isUuid(id)) throw new CrmNotFoundError(CUSTOMER_NOT_FOUND);
+    const customer = await this.customers.getCustomer(actor.tenantId, scope, id);
+    if (customer) return customer;
+    await this.scopes.assertNotBranchOnly(actor, 'crm.customer', (read) => this.customers.getCustomer(actor.tenantId, read, id));
+    throw new CrmNotFoundError(CUSTOMER_NOT_FOUND);
   }
 
   private async require(tenantId: string, scope: CrmDataScope, id: string): Promise<CustomerDetail> {

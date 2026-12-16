@@ -67,6 +67,8 @@ integration('Bán hàng GĐI: báo giá theo mẫu, mã báo giá, chiết khấ
     displayName: 'Người dùng',
     canWriteOpportunity: true,
     canWriteQuote: true,
+    // Các bước kiểm số liệu, giá vốn, duyệt dùng người có quyền xem giá vốn; phần che theo quyền có người dùng riêng (`writerOnly`, `viewer`).
+    canViewQuoteCost: true,
     ...extra,
   });
   const nv1 = actor(NV1);
@@ -339,6 +341,382 @@ integration('Bán hàng GĐI: báo giá theo mẫu, mã báo giá, chiết khấ
       [created.id],
     );
     expect(custom.rows.map((row) => row.custom_fields)).toEqual([{ 'phong-ban': 'Kỹ thuật' }, { 'phong-ban': 'Kỹ thuật' }]);
+  });
+
+  it('trường thêm nhanh: lưu trong custom_fields (không migration), đúng thứ tự, phiên bản mới mang theo, báo giá cũ vẫn đọc được', async () => {
+      const old = await draft(quotes);
+      expect(old.version.form.extraFields).toEqual([]);
+      expect(old.version.form.customFields).toEqual({});
+
+      const created = await draft(quotes, {
+        extraFields: [
+          { label: 'Bảo hành', value: '12 tháng' },
+          { label: 'Số lượng dự kiến', type: 'NUMBER', value: 5 },
+        ],
+      });
+      expect(
+        created.version.form.extraFields.map((field) => [
+          field.label,
+          field.type,
+          field.value,
+        ]),
+      ).toEqual([
+        ['Bảo hành', 'TEXT', '12 tháng'],
+        ['Số lượng dự kiến', 'NUMBER', 5],
+      ]);
+      // Không lọt vào customFields của API; trong DB là khoá x:<id> kèm thứ tự.
+      expect(created.version.form.customFields).toEqual({});
+      const raw = await handle.pool.query<{
+        custom_fields: Record<string, { label: string; order: number }>;
+      }>(
+        `SELECT custom_fields FROM crm_schema.quote_versions WHERE quote_id = $1`,
+        [created.id],
+      );
+      const keys = Object.keys(raw.rows[0].custom_fields);
+      expect(keys).toHaveLength(2);
+      expect(keys.every((key) => key.startsWith('x:'))).toBe(true);
+
+      // Đổi thứ tự, sửa giá trị, thêm dòng; sửa trường khác không đụng đến danh sách.
+      const [a, b] = created.version.form.extraFields;
+      let current = await quotes.updateVersion(nv1, created.id, 1, {
+        revision: created.version.revision,
+        extraFields: [
+          { id: b.id, label: b.label, type: 'NUMBER', value: 8 },
+          { id: a.id, label: a.label, value: '24 tháng' },
+          { label: 'Giao hàng', value: 'Tại kho' },
+        ],
+      });
+      expect(
+        current.version.form.extraFields.map((field) => [
+          field.label,
+          field.value,
+        ]),
+      ).toEqual([
+        ['Số lượng dự kiến', 8],
+        ['Bảo hành', '24 tháng'],
+        ['Giao hàng', 'Tại kho'],
+      ]);
+      current = await quotes.updateVersion(nv1, created.id, 1, {
+        revision: current.version.revision,
+        note: 'ghi chú',
+      });
+      expect(current.version.form.extraFields).toHaveLength(3);
+
+      // Lỗi: trùng nhãn, quá 30, sai kiểu: 400 và DB không đổi.
+      await expect(
+        quotes.updateVersion(nv1, created.id, 1, {
+          revision: current.version.revision,
+          extraFields: [{ label: 'A' }, { label: 'a' }],
+        }),
+      ).rejects.toMatchObject({ code: 'EXTRA_FIELD_DUPLICATE' });
+      await expect(
+        quotes.updateVersion(nv1, created.id, 1, {
+          revision: current.version.revision,
+          extraFields: Array.from({ length: 31 }, (_, index) => ({
+            label: `T${index}`,
+          })),
+        }),
+      ).rejects.toMatchObject({ code: 'EXTRA_FIELD_LIMIT' });
+      expect(
+        (await quotes.get(nv1, created.id)).version.form.extraFields,
+      ).toHaveLength(3);
+
+      // Gửi rồi sửa: sinh phiên bản 2 mang theo trường thêm nhanh, phiên bản 1 giữ nguyên.
+      current = await quotes.submit(nv1, created.id, 1, {
+        revision: current.version.revision,
+      });
+      current = await quotes.send(nv1, created.id, 1, {
+        revision: current.version.revision,
+      });
+      const v2 = await quotes.updateVersion(nv1, created.id, 1, {
+        revision: current.version.revision,
+        note: 'bản 2',
+      });
+      expect(v2.currentVersion).toBe(2);
+      expect(v2.version.form.extraFields.map((field) => field.label)).toEqual([
+        'Số lượng dự kiến',
+        'Bảo hành',
+        'Giao hàng',
+      ]);
+      const v1 = await quotes.get(nv1, created.id, '1');
+      expect(v1.version.form.extraFields).toHaveLength(3);
+
+      // Gợi ý tên: tên đã dùng, dùng nhiều trước.
+      expect(await quotes.extraFieldLabels(nv1)).toEqual(
+        expect.arrayContaining(['Bảo hành', 'Giao hàng', 'Số lượng dự kiến']),
+      );
+
+      // Người chỉ xem không sửa được.
+      await expect(
+        quotes.updateVersion(viewer, created.id, 2, {
+          revision: v2.version.revision,
+          extraFields: [],
+        }),
+      ).rejects.toBeDefined();
+    });
+
+    it('trường đã lưu ("Lưu dùng lại"): lưu riêng từng người, giới hạn, báo giá mới tự có sẵn đúng thứ tự, gửi extraFields thì không tự điền', async () => {
+    // Chưa lưu gì: báo giá mới không có trường nào.
+    expect(await form.mySavedFields(nv1)).toEqual({ fields: [], updatedAt: null });
+    expect((await draft(quotes)).version.form.extraFields).toEqual([]);
+
+    // Người chỉ xem không lưu được; lỗi nhập bị 400 mà không ghi.
+    await expect(form.saveMySavedFields(viewer, { fields: [{ label: 'X', type: 'TEXT', value: '1' }] })).rejects.toMatchObject({ statusCode: 403 });
+    await expect(form.saveMySavedFields(nv1, { fields: [{ label: 'A', value: '1' }, { label: 'a', value: '2' }] })).rejects.toMatchObject({ code: 'EXTRA_FIELD_DUPLICATE' });
+    await expect(form.saveMySavedFields(nv1, { fields: Array.from({ length: 21 }, (_, i) => ({ label: `T${i}`, type: 'TEXT' as const, value: 'x' })) })).rejects.toMatchObject({ code: 'SAVED_FIELD_LIMIT' });
+    await expect(form.saveMySavedFields(nv1, { fields: [{ label: 'a'.repeat(101), value: '1' }] })).rejects.toMatchObject({ code: 'EXTRA_FIELD_INVALID' });
+    expect((await form.mySavedFields(nv1)).fields).toEqual([]);
+
+    const mine = await form.saveMySavedFields(nv1, {
+      fields: [
+        { label: ' Thông tin liên hệ ', type: 'TEXT', value: 'HỒ THỌ\nDEV\nĐT: 0912' },
+        { label: 'Bảo hành', type: 'TEXT', value: '12 tháng' },
+        { label: 'Số lượng', type: 'NUMBER', value: 5 },
+      ],
+    });
+    expect(mine.fields).toEqual([
+      { label: 'Thông tin liên hệ', type: 'TEXT', value: 'HỒ THỌ\nDEV\nĐT: 0912' },
+      { label: 'Bảo hành', type: 'TEXT', value: '12 tháng' },
+      { label: 'Số lượng', type: 'NUMBER', value: 5 },
+    ]);
+    expect(mine.updatedAt).toEqual(expect.any(String));
+    const row = await handle.pool.query(`SELECT value FROM crm_schema.settings WHERE key = $1`, [`quote.saved-fields.${NV1}`]);
+    expect(row.rows[0].value).toHaveLength(3);
+    // Mỗi người chỉ thấy của mình.
+    expect(await form.mySavedFields(nv3)).toEqual({ fields: [], updatedAt: null });
+
+    // Báo giá mới của nv1 tự có sẵn, đúng thứ tự, giá trị mặc định; của nv3 thì không.
+    const created = await draft(quotes);
+    expect(created.version.form.extraFields.map((field) => [field.label, field.type, field.value])).toEqual([
+      ['Thông tin liên hệ', 'TEXT', 'HỒ THỌ\nDEV\nĐT: 0912'],
+      ['Bảo hành', 'TEXT', '12 tháng'],
+      ['Số lượng', 'TEXT', '5'],
+    ]);
+    expect(created.version.form.customFields).toEqual({});
+    const other = await quotes.create(nv3, { customerId, priceListId }).catch(() => null);
+    if (other) expect(other.version.form.extraFields).toEqual([]);
+
+    // Gửi extraFields (kể cả mảng rỗng) thì dùng đúng bản gửi, không tự điền.
+    expect((await draft(quotes, { extraFields: [] })).version.form.extraFields).toEqual([]);
+    expect((await draft(quotes, { extraFields: [{ label: 'Riêng', value: 'x' }] })).version.form.extraFields.map((field) => field.label)).toEqual(['Riêng']);
+
+    // Sửa giá trị ở báo giá không đổi bản đã lưu; sửa bản đã lưu không đổi báo giá đã lập.
+    const [first] = created.version.form.extraFields;
+    await quotes.updateVersion(nv1, created.id, 1, { revision: created.version.revision, extraFields: [{ id: first.id, label: first.label, value: 'Sửa riêng' }] });
+    expect((await form.mySavedFields(nv1)).fields[0].value).toBe('HỒ THỌ\nDEV\nĐT: 0912');
+    await form.saveMySavedFields(nv1, { fields: [{ label: 'Bảo hành', type: 'TEXT', value: '24 tháng' }] });
+    expect((await quotes.get(nv1, created.id)).version.form.extraFields[0].value).toBe('Sửa riêng');
+    expect((await draft(quotes)).version.form.extraFields.map((field) => [field.label, field.value])).toEqual([['Bảo hành', '24 tháng']]);
+
+    // Trường đã lưu trùng tên trường cấu hình sẵn: vẫn thành trường thêm nhanh (giao diện không còn hiện trường cấu hình sẵn).
+    await form.createCustomField(admin, { name: 'Bảo hành', fieldType: 'TEXT' });
+    expect((await draft(quotes)).version.form.extraFields.map((field) => field.label)).toEqual(['Bảo hành']);
+
+    // Xoá hết: báo giá mới không có; dòng settings được xoá.
+    expect((await form.saveMySavedFields(nv1, { fields: [] })).fields).toEqual([]);
+    expect((await handle.pool.query(`SELECT 1 FROM crm_schema.settings WHERE key = $1`, [`quote.saved-fields.${NV1}`])).rowCount).toBe(0);
+  });
+
+  it('cột thêm nhanh và dòng tự do (không migration): lưu trong custom_fields, theo phiên bản mới, so sánh, tổng, cột đã lưu theo người', async () => {
+    // Cột "Lưu dùng lại" theo từng người, giới hạn, báo giá mới tự có sẵn cột (ô trống).
+    expect(await form.mySavedColumns(nv1)).toEqual({ columns: [], updatedAt: null });
+    await expect(form.saveMySavedColumns(viewer, { columns: [{ label: 'X', type: 'TEXT' }] })).rejects.toMatchObject({ statusCode: 403 });
+    await expect(form.saveMySavedColumns(nv1, { columns: [{ label: 'A', type: 'TEXT' }, { label: 'a', type: 'TEXT' }] })).rejects.toMatchObject({ code: 'LINE_COLUMN_DUPLICATE' });
+    await expect(form.saveMySavedColumns(nv1, { columns: [{ label: 'Đơn giá', type: 'TEXT' }] })).rejects.toMatchObject({ code: 'LINE_COLUMN_RESERVED' });
+    await expect(form.saveMySavedColumns(nv1, { columns: Array.from({ length: 21 }, (_, i) => ({ label: `C${i}`, type: 'TEXT' as const })) })).rejects.toMatchObject({ code: 'SAVED_COLUMN_LIMIT' });
+    const mine = await form.saveMySavedColumns(nv1, { columns: [{ label: ' Bảo  hành ', type: 'TEXT' }, { label: 'Giá nhập', type: 'MONEY' }] });
+    expect(mine.columns).toEqual([{ label: 'Bảo hành', type: 'TEXT' }, { label: 'Giá nhập', type: 'MONEY' }]);
+    expect((await handle.pool.query(`SELECT value FROM crm_schema.settings WHERE key = $1`, [`quote.saved-columns.${NV1}`])).rows[0].value).toHaveLength(2);
+    expect(await form.mySavedColumns(nv3)).toEqual({ columns: [], updatedAt: null });
+
+    const created = await draft(quotes);
+    expect(created.version.form.lineColumns.map((column) => [column.label, column.type, column.visible])).toEqual([['Bảo hành', 'TEXT', true], ['Giá nhập', 'MONEY', true]]);
+    expect(created.version.lines[0].extraValues).toBeUndefined();
+    expect((await draft(quotes, { lineColumns: [] })).version.form.lineColumns).toEqual([]);
+    expect((await draft(quotes, { lineColumns: [{ label: 'Riêng', type: 'DATE' }] })).version.form.lineColumns.map((column) => column.label)).toEqual(['Riêng']);
+
+    // Dòng tự do cạnh dòng Kho: giá bán, thuế, không tồn kho, không giá vốn; tổng và biên chỉ tính dòng Kho.
+    const withFree = await quotes.addLine(nv1, created.id, 1, {
+      revision: created.version.revision,
+      freeName: 'Công lắp đặt tại chỗ',
+      unit: 'Gói',
+      quantity: 2,
+      overrideUnitPrice: 1_500_000,
+      overrideVatRate: 8,
+    });
+    const free = withFree.version.lines.find((line) => line.materialCode === '');
+    expect(free).toMatchObject({
+      materialName: 'Công lắp đặt tại chỗ',
+      materialKind: 'SERVICE',
+      priceSource: 'MANUAL',
+      lineAmount: 3_000_000,
+      vatRate: 8,
+      vatAmount: 240_000,
+      estUnitCost: null,
+      margin: null,
+      overridden: false,
+      availableStock: null,
+    });
+    expect(free?.materialId).toMatch(/^00000000-0000-4000-8000-[0-9a-f]{12}$/);
+    const kho = withFree.version.lines.find((line) => line.materialId === CAP);
+    expect(kho).toBeDefined();
+    expect(withFree.version.totals.estCost).toBe(kho?.estCost);
+    expect(withFree.version.totals.profit).toBe((kho?.lineAmount ?? 0) - (kho?.estCost ?? 0));
+    expect(withFree.version.totals.marginPercent).toBe(kho?.margin);
+
+    // Nhập ô: giá trị theo id dòng nằm trong custom_fields của phiên bản; ô trống không lưu.
+    const [cBh, cGia] = withFree.version.form.lineColumns;
+    const filled = await quotes.updateVersion(nv1, created.id, 1, {
+      revision: withFree.version.revision,
+      lineCells: { [free?.id as string]: { [cBh.id]: '12 tháng <b>x</b>', [cGia.id]: 1_250_000 }, [kho?.id as string]: { [cBh.id]: '  ' } },
+    });
+    expect(filled.version.lines.find((line) => line.id === free?.id)?.extraValues).toEqual({ [cBh.id]: '12 tháng <b>x</b>', [cGia.id]: 1_250_000 });
+    expect(filled.version.lines.find((line) => line.id === kho?.id)?.extraValues).toBeUndefined();
+    const raw = (await handle.pool.query<{ custom_fields: Record<string, unknown> }>(`SELECT custom_fields FROM crm_schema.quote_versions WHERE id = $1`, [filled.version.id])).rows[0].custom_fields;
+    expect(Object.keys(raw).sort()).toEqual([`c:${cBh.id}`, `c:${cGia.id}`, `v:${free?.id}`].sort());
+
+    // Người chỉ xem không sửa được; id lạ bị từ chối mà không ghi.
+    await expect(quotes.updateVersion(viewer, created.id, 1, { revision: filled.version.revision, lineColumns: [] })).rejects.toBeDefined();
+    await expect(quotes.updateVersion(nv1, created.id, 1, { revision: filled.version.revision, lineCells: { 'khong-co': { [cBh.id]: 'x' } } })).rejects.toMatchObject({ code: 'LINE_CELL_INVALID' });
+    await expect(quotes.updateVersion(nv1, created.id, 1, { revision: filled.version.revision, lineCells: { [free?.id as string]: { [cGia.id]: 'abc' } } })).rejects.toMatchObject({ code: 'LINE_CELL_INVALID' });
+
+    // Đổi tên, kiểu cột; ẩn cột; sửa dòng tự do.
+    const renamed = await quotes.updateVersion(nv1, created.id, 1, {
+      revision: filled.version.revision,
+      lineColumns: [{ id: cBh.id, label: 'Thời hạn BH', type: 'TEXT', visible: false }, { id: cGia.id, label: 'Giá nhập', type: 'DATE' }],
+    });
+    expect(renamed.version.form.lineColumns).toEqual([
+      { id: cBh.id, label: 'Thời hạn BH', type: 'TEXT', visible: false },
+      { id: cGia.id, label: 'Giá nhập', type: 'DATE', visible: true },
+    ]);
+    // Đổi kiểu cột Giá nhập (tiền -> ngày): ô cũ bị bỏ; ô văn bản còn.
+    expect(renamed.version.lines.find((line) => line.id === free?.id)?.extraValues).toEqual({ [cBh.id]: '12 tháng <b>x</b>' });
+    const edited = await quotes.updateLine(nv1, created.id, 1, free?.id as string, {
+      revision: renamed.version.revision,
+      materialId: free?.materialId,
+      freeName: 'Công lắp đặt',
+      quantity: 3,
+      overrideUnitPrice: 1_000_000,
+    });
+    expect(edited.version.lines.find((line) => line.id === free?.id)).toMatchObject({ materialName: 'Công lắp đặt', quantity: 3, lineAmount: 3_000_000, materialId: free?.materialId });
+
+    // Cột chuẩn tắt theo từng báo giá (khoá lạ bị bỏ); không gửi thì giữ nguyên.
+    const hidden = await quotes.updateVersion(nv1, created.id, 1, { revision: edited.version.revision, hiddenLineColumns: ['vat', 'listPrice', 'khong-co'] });
+    expect(hidden.version.form.hiddenLineColumns).toEqual(['listPrice', 'vat']);
+    expect((await quotes.updateVersion(nv1, created.id, 1, { revision: hidden.version.revision, note: 'x' })).version.form.hiddenLineColumns).toEqual(['listPrice', 'vat']);
+    expect((await draft(quotes)).version.form.hiddenLineColumns).toEqual([]);
+
+    // Thứ tự cột: lưu ở o:cols, đọc đầy đủ; chèn cột mới kèm id đúng vị trí trong một lần lưu.
+    const ordered = await quotes.updateVersion(nv1, created.id, 1, {
+      revision: (await quotes.get(nv1, created.id)).version.revision,
+      lineColumns: [{ id: cBh.id, label: 'Thời hạn BH' }, { id: cGia.id, label: 'Giá nhập', type: 'DATE' }, { id: 'newc0001', label: 'Mới chèn' }],
+      lineColumnOrder: ['std:lineNo', 'std:material', 'newc0001', cBh.id],
+    });
+    expect(ordered.version.form.lineColumnOrder.slice(0, 5)).toEqual(['std:lineNo', 'std:material', 'newc0001', cBh.id, 'std:quantity']);
+    expect(ordered.version.form.lineColumnOrder).toHaveLength(13 + 3);
+    const rawOrder = (await handle.pool.query<{ custom_fields: Record<string, unknown> }>(`SELECT custom_fields FROM crm_schema.quote_versions WHERE id = $1`, [ordered.version.id])).rows[0].custom_fields;
+    expect(rawOrder['o:cols']).toEqual(ordered.version.form.lineColumnOrder);
+    // Bỏ một cột thì thứ tự tự gọn; về mặc định thì không còn khoá o:cols.
+    const trimmed = await quotes.updateVersion(nv1, created.id, 1, { revision: ordered.version.revision, lineColumns: [{ id: cBh.id, label: 'Thời hạn BH' }, { id: cGia.id, label: 'Giá nhập', type: 'DATE' }] });
+    expect(trimmed.version.form.lineColumnOrder).not.toContain('newc0001');
+    const reset = await quotes.updateVersion(nv1, created.id, 1, { revision: trimmed.version.revision, lineColumnOrder: null });
+    expect(reset.version.form.lineColumnOrder.slice(-2)).toEqual([cBh.id, cGia.id]);
+    expect(Object.keys((await handle.pool.query<{ custom_fields: Record<string, unknown> }>(`SELECT custom_fields FROM crm_schema.quote_versions WHERE id = $1`, [reset.version.id])).rows[0].custom_fields)).not.toContain('o:cols');
+    await quotes.updateVersion(nv1, created.id, 1, { revision: reset.version.revision, lineColumnOrder: [cGia.id, 'std:material'] });
+
+    // Gửi rồi sửa: phiên bản 2 mang cột, ô (theo id dòng mới), dòng tự do; phiên bản 1 giữ nguyên; so sánh khớp dòng tự do theo tên.
+    let current = await quotes.submit(nv1, created.id, 1, { revision: (await quotes.get(nv1, created.id)).version.revision });
+    current = await quotes.send(nv1, created.id, 1, { revision: current.version.revision });
+    const v2 = await quotes.updateVersion(nv1, created.id, 1, { revision: current.version.revision, note: 'bản 2' });
+    expect(v2.currentVersion).toBe(2);
+    expect(v2.version.form.lineColumns.map((column) => column.id)).toEqual([cBh.id, cGia.id]);
+    expect(v2.version.form.hiddenLineColumns).toEqual(['listPrice', 'vat']);
+    expect(v2.version.form.lineColumnOrder.slice(0, 2)).toEqual([cGia.id, 'std:material']);
+    const free2 = v2.version.lines.find((line) => line.materialCode === '');
+    expect(free2?.id).not.toBe(free?.id);
+    expect(free2?.materialId).toBe(free?.materialId);
+    expect(free2?.extraValues).toEqual({ [cBh.id]: '12 tháng <b>x</b>' });
+    const v1 = await quotes.get(nv1, created.id, '1');
+    expect(v1.version.lines.find((line) => line.id === free?.id)?.extraValues).toEqual({ [cBh.id]: '12 tháng <b>x</b>' });
+    const diff = await quotes.compare(nv1, created.id, 1, 2);
+    expect(diff.lines).toEqual([]);
+
+    // Xoá dòng tự do gỡ ô của nó; bỏ hết cột gỡ khoá khỏi custom_fields.
+    const removed = await quotes.removeLine(nv1, created.id, 2, free2?.id as string, v2.version.revision);
+    const rawRemoved = (await handle.pool.query<{ custom_fields: Record<string, unknown> }>(`SELECT custom_fields FROM crm_schema.quote_versions WHERE id = $1`, [removed.version.id])).rows[0].custom_fields;
+    expect(Object.keys(rawRemoved).some((key) => key.startsWith('v:'))).toBe(false);
+    const cleared = await quotes.updateVersion(nv1, created.id, 2, { revision: removed.version.revision, lineColumns: [] });
+    expect(cleared.version.form.lineColumns).toEqual([]);
+    const rawCleared = (await handle.pool.query<{ custom_fields: Record<string, unknown> }>(`SELECT custom_fields FROM crm_schema.quote_versions WHERE id = $1`, [cleared.version.id])).rows[0].custom_fields;
+    expect(Object.keys(rawCleared).filter((key) => key.startsWith('c:') || key.startsWith('v:'))).toEqual([]);
+
+    // Dọn: xoá cột đã lưu thì báo giá mới không có; dòng settings bị xoá.
+    expect((await form.saveMySavedColumns(nv1, { columns: [] })).columns).toEqual([]);
+    expect((await handle.pool.query(`SELECT 1 FROM crm_schema.settings WHERE key = $1`, [`quote.saved-columns.${NV1}`])).rowCount).toBe(0);
+    expect((await draft(quotes)).version.form.lineColumns).toEqual([]);
+  });
+
+  it('bố cục cột đã lưu theo từng người: lưu riêng, kiểm dữ liệu, báo giá mới tự áp (thứ tự, cột tắt, cột thêm nhanh), người khác không bị ảnh hưởng', async () => {
+    expect(await form.mySavedLayout(nv1)).toEqual({ items: [], updatedAt: null });
+    await expect(form.saveMySavedLayout(viewer, { items: [{ kind: 'std', key: 'vat', visible: false }] })).rejects.toMatchObject({ statusCode: 403 });
+    await expect(form.saveMySavedLayout(nv1, { items: [{ kind: 'std', key: 'khong-co', visible: true }] })).rejects.toMatchObject({ code: 'SAVED_LAYOUT_INVALID' });
+    expect((await form.mySavedLayout(nv1)).items).toEqual([]);
+    const items = [
+      { kind: 'std' as const, key: 'lineNo', visible: true },
+      { kind: 'col' as const, label: 'Bảo hành', type: 'TEXT' as const, visible: true },
+      { kind: 'std' as const, key: 'material', visible: true },
+      { kind: 'std' as const, key: 'vat', visible: false },
+    ];
+    expect((await form.saveMySavedLayout(nv1, { items })).items).toEqual(items);
+    expect((await handle.pool.query(`SELECT value FROM crm_schema.settings WHERE key = $1`, [`quote.saved-layout.${NV1}`])).rows[0].value).toHaveLength(4);
+    expect(await form.mySavedLayout(nv3)).toEqual({ items: [], updatedAt: null });
+
+    const created = await draft(quotes);
+    const [col] = created.version.form.lineColumns;
+    expect(col.label).toBe('Bảo hành');
+    expect(created.version.form.lineColumnOrder.slice(0, 3)).toEqual(['std:lineNo', col.id, 'std:material']);
+    expect(created.version.form.hiddenLineColumns).toEqual(['vat']);
+    // Gửi lineColumns thì dùng đúng bản gửi (thứ tự mặc định, không tắt cột nào); người khác không bị áp.
+    const explicit = await draft(quotes, { lineColumns: [] });
+    expect(explicit.version.form.hiddenLineColumns).toEqual([]);
+    expect(explicit.version.form.lineColumnOrder[1]).toBe('std:material');
+    const other = await quotes.create(nv3, { customerId, priceListId }).catch(() => null);
+    if (other) expect(other.version.form.hiddenLineColumns).toEqual([]);
+
+    // Bỏ bố cục thì báo giá mới về mặc định.
+    expect((await form.saveMySavedLayout(nv1, { items: [] })).items).toEqual([]);
+    expect((await handle.pool.query(`SELECT 1 FROM crm_schema.settings WHERE key = $1`, [`quote.saved-layout.${NV1}`])).rowCount).toBe(0);
+    const plain = await draft(quotes);
+    expect(plain.version.form.lineColumns).toEqual([]);
+    expect(plain.version.form.hiddenLineColumns).toEqual([]);
+  });
+
+  it('dòng tự do nhớ để gõ nhanh: lưu riêng từng người, kiểm dữ liệu', async () => {
+    expect(await form.mySavedItems(nv1)).toEqual({ items: [], updatedAt: null });
+    await expect(form.saveMySavedItems(viewer, { items: [{ name: 'A', unit: 'x', unitPrice: 1, vatRate: null }] })).rejects.toMatchObject({ statusCode: 403 });
+    await expect(form.saveMySavedItems(nv1, { items: [{ name: 'A', unit: '', unitPrice: 1, vatRate: null }] })).rejects.toMatchObject({ code: 'SAVED_ITEM_INVALID' });
+    const saved = await form.saveMySavedItems(nv1, { items: [{ name: ' Công lắp đặt ', unit: 'Gói', unitPrice: 1_500_000, vatRate: 8 }] });
+    expect(saved.items).toEqual([{ name: 'Công lắp đặt', unit: 'Gói', unitPrice: 1_500_000, vatRate: 8 }]);
+    expect(await form.mySavedItems(nv3)).toEqual({ items: [], updatedAt: null });
+    expect((await form.saveMySavedItems(nv1, { items: [] })).items).toEqual([]);
+    expect((await handle.pool.query(`SELECT 1 FROM crm_schema.settings WHERE key = $1`, [`quote.saved-items.${NV1}`])).rowCount).toBe(0);
+  });
+
+  it('chữ ký cũ (tính năng đã bỏ): s:signature trong custom_fields và quote.signature.<userId> trong settings bị bỏ qua khi đọc, không vỡ báo giá, không thành trường', async () => {
+    const created = await draft(quotes);
+    await handle.pool.query(`UPDATE crm_schema.quote_versions SET custom_fields = $2::jsonb WHERE quote_id = $1`, [
+      created.id,
+      JSON.stringify({ 's:signature': { name: 'An', title: 'KD', phone: '09', email: 'a@x', lines: [] }, 'phong-ban': 'Kỹ thuật' }),
+    ]);
+    await handle.pool.query(`INSERT INTO crm_schema.settings (key, value, updated_by) VALUES ($1, $2::jsonb, $3) ON CONFLICT (key) DO NOTHING`, [`quote.signature.${NV1}`, JSON.stringify('HỒ THỌ'), NV1]);
+    let current = await quotes.get(nv1, created.id);
+    expect(current.version.form.customFields).toEqual({ 'phong-ban': 'Kỹ thuật' });
+    expect(current.version.form.extraFields).toEqual([]);
+    expect(JSON.stringify(current)).not.toContain('signature');
+    // Báo giá mới không tự điền gì từ chữ ký cũ; lưu báo giá cũ vẫn chạy.
+    expect((await draft(quotes)).version.form.extraFields).toEqual([]);
+    current = await quotes.updateVersion(nv1, created.id, 1, { revision: current.version.revision, note: 'giữ', signature: 'bị bỏ qua' } as never);
+    expect(current.version.form.customFields).toEqual({ 'phong-ban': 'Kỹ thuật' });
   });
 
   it('TC-QF-02/03: mã báo giá mặc định giữ dạng BG<yy>; mẫu mã cấu hình, sinh lại lấy số kế tiếp, trùng mã bị 409', async () => {

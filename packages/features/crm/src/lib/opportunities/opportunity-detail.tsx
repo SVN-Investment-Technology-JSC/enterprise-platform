@@ -10,9 +10,9 @@ import { formatDateTime, toast } from '@enterprise-platform/shared-ui';
 import { ArrowRight, Banknote, Building2, CalendarClock, FileText, Pencil, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityPanel } from '../activities/activity-panel';
-import { StatusPill } from '../components/crm-ui';
+import { ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { getOpportunity, errorMessage, getStagePlan, listOpportunityPromotions, listQuotes } from '../crm-api';
-import { useCanWrite, useCrm } from '../crm-context';
+import { CrmReadOnlyScope, readOnlyCapabilities, useCanWrite, useCrm } from '../crm-context';
 import { DocumentsPanel } from '../documents';
 import { QUOTE_STATUS_TONE } from '../quotes/quote.model';
 import { CreateQuoteDialog } from '../quotes/quotes-page';
@@ -77,10 +77,12 @@ export function OpportunityDetailView({
   onOpenQuote: (id: string) => void;
   onOpenContract?: (id: string) => void;
 }) {
-  const { people, capabilities, currentUserId } = useCrm();
-  const canWrite = useCanWrite();
+  const { people, currentUserId, capabilities: roleCapabilities } = useCrm();
   const { pipelines } = usePipelines();
   const [detail, setDetail] = useState<OpportunityDetail>();
+  // Dự án chỉ thấy nhờ phạm vi xem theo nhánh: chỉ xem (không sửa, chuyển giai đoạn, lập báo giá; máy chủ vẫn chặn 403).
+  const capabilities = detail?.readOnly ? readOnlyCapabilities(roleCapabilities) : roleCapabilities;
+  const canWrite = useCanWrite() && !detail?.readOnly;
   const [plan, setPlan] = useState<OpportunityStagePlan>();
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
@@ -122,7 +124,7 @@ export function OpportunityDetailView({
   useEffect(() => {
     if (!detail) return undefined;
     let alive = true;
-    listQuotes({ opportunityId: detail.id, limit: 20 })
+    listQuotes({ opportunityId: detail.id, includeBranch: true, limit: 20 })
       .then((page) => alive && setQuotes(page.items))
       .catch(() => alive && setQuotes([]));
     return () => {
@@ -174,7 +176,8 @@ export function OpportunityDetailView({
   // Ẩn nút chuyển giai đoạn với người không phải chủ, không đảm nhận giai đoạn hiện tại, không có crm.manage (server vẫn trả 403).
   const canLeave = canLeaveCurrentStage(capabilities, currentUserId, detail, plan?.items);
   const canEditPlan = canEditStageAssignee(capabilities, currentUserId, detail);
-  const tender = isTenderPipeline(pipeline);
+  // Hồ sơ thầu, tài liệu chưa mở theo phạm vi xem theo nhánh: dự án chỉ xem thì ẩn.
+  const tender = isTenderPipeline(pipeline) && !detail.readOnly;
   const owner = personName(people, detail.ownerUserId);
   const overdue = isCloseDateOverdue(detail);
   const weighted = detail.expectedValue === null ? null : Math.round((detail.expectedValue * detail.probability) / 100);
@@ -186,16 +189,22 @@ export function OpportunityDetailView({
     { id: 'promotions', label: 'Khuyến mãi', count: promotionCount },
     { id: 'tender', label: 'Hồ sơ thầu', hidden: !tender },
     { id: 'activities', label: 'Hoạt động', count: activityCount },
-    { id: 'documents', label: 'Tài liệu', count: documentCount },
+    { id: 'documents', label: 'Tài liệu', count: documentCount, hidden: detail.readOnly === true },
   ];
-  const current = tab === 'tender' && !tender ? 'overview' : tab;
+  const current = (tab === 'tender' && !tender) || (tab === 'documents' && detail.readOnly) ? 'overview' : tab;
 
   return (
+    <CrmReadOnlyScope readOnly={detail.readOnly}>
     <DetailPage>
       <DetailHeader
         backLabel="Dự án bán hàng"
         onBack={onBack}
-        status={<StatusPill tone={stageTone(detail.stageInfo.semantic)}>{detail.stageInfo.name}</StatusPill>}
+        status={
+          <>
+            <StatusPill tone={stageTone(detail.stageInfo.semantic)}>{detail.stageInfo.name}</StatusPill>
+            {detail.readOnly ? <ReadOnlyPill /> : null}
+          </>
+        }
         eyebrow={<span className={view.muted}>Luồng {detail.pipeline.name}</span>}
         title={detail.name}
         meta={
@@ -318,6 +327,7 @@ export function OpportunityDetailView({
                 <>
                   <EstimatePanel
                     opportunity={detail}
+                    costVisible={roleCapabilities.canViewQuoteCost}
                     canEdit={canWrite && open}
                     onSaved={(saved) => {
                       adopt(saved);
@@ -401,6 +411,7 @@ export function OpportunityDetailView({
       ) : null}
       {careFor ? <CareSuggestionDialog opportunity={careFor} onClose={() => setCareFor(undefined)} /> : null}
     </DetailPage>
+    </CrmReadOnlyScope>
   );
 }
 
@@ -450,7 +461,6 @@ function OpportunityQuotes({
     <Card
       flush
       title="Báo giá"
-      subtitle="Bấm một dòng để mở báo giá."
       icon={<FileText size={16} />}
       extra={
         open && canWriteQuote ? (
@@ -475,7 +485,7 @@ function OpportunityQuotes({
         clientSort
         noun="báo giá"
         onRowClick={(row) => onOpenQuote(row.id)}
-        empty={{ title: 'Chưa có báo giá', description: open && canWriteQuote ? 'Lập báo giá đầu tiên cho dự án này.' : undefined }}
+        empty={{ title: 'Chưa có báo giá' }}
       />
       {creating ? <CreateQuoteDialog opportunityId={opportunity.id} onClose={() => setCreating(false)} onCreated={onOpenQuote} /> : null}
     </Card>

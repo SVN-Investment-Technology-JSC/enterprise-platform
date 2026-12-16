@@ -6,8 +6,10 @@ import {
   payrollSettledDeductionStatus,
   payrollRunEditBlock,
   payslipLines,
+  penaltyEventsByPayItem,
   sanitizePayslipSnapshot,
 } from './payroll-run-workflow';
+import { withoutHiddenItems } from './payslip-policy';
 
 describe('trạng thái lần tính lương', () => {
   it('được tính lại/sửa/hủy khi nháp, đã tính, bị từ chối; chặn khi chờ duyệt, đã duyệt, đã chốt, đã hủy', () => {
@@ -172,6 +174,71 @@ describe('phiếu lương trả cho nhân viên', () => {
       { name: 'Lương theo công', type: 'EARNING', amount: 500_000, explanation: 'Giảm so với phiếu trước', change: 'DECREASE', delta: -500_000 },
       { name: 'Tăng lương hồi tố', type: 'EARNING', amount: 1_000_000, explanation: 'Tăng so với phiếu trước', change: 'INCREASE', delta: 1_000_000 },
     ]);
+  });
+
+  describe('chi tiết từng lần bị phạt', () => {
+    const withPenalties = {
+      ...snapshot,
+      total: {
+        ...snapshot.total,
+        input_snapshot: {
+          variableInputs: [{ name: 'X', value: 1 }],
+          penalties: [
+            {
+              payItemId: 'pi-late',
+              payItemName: 'Phạt đi muộn',
+              amount: 50_000,
+              events: [
+                { date: '2026-07-02', minutes: 5, occurrence: 1, amount: 10_000 },
+                { date: '2026-07-09', minutes: 25, occurrence: 1, amount: 20_000 },
+                { date: '2026-07-10', minutes: 8, occurrence: 2, amount: 20_000 },
+              ],
+            },
+            { payItemId: 'pi-miss', payItemName: 'Quên chấm công', amount: 30_000, events: [{ date: '2026-07-15', occurrence: 1, amount: 30_000 }] },
+            { payItemId: 'pi-none', payItemName: 'Không vi phạm', amount: 0, events: [] },
+          ],
+        },
+      },
+      items: [
+        ...snapshot.items.slice(0, 2),
+        { item_code: 'LATE', item_type: 'OTHER_DEDUCTION', description: 'Phạt đi muộn', amount: '50000.00', calculation_snapshot: { payItemId: 'pi-late' } },
+        { item_code: 'MISS', item_type: 'OTHER_DEDUCTION', description: 'Quên chấm công', amount: '30000.00', calculation_snapshot: { payItemId: 'pi-miss' } },
+        { item_code: 'NONE', item_type: 'OTHER_DEDUCTION', description: 'Không vi phạm', amount: '0', calculation_snapshot: { payItemId: 'pi-none' } },
+      ],
+    };
+
+    it('gắn penaltyEvents vào đúng khoản phạt, lấy từ snapshot đã lưu', () => {
+      const lines = payslipLines(withPenalties);
+      expect(lines.find((l) => l.name === 'Phạt đi muộn')?.penaltyEvents).toEqual([
+        { date: '2026-07-02', minutes: 5, occurrence: 1, amount: 10_000 },
+        { date: '2026-07-09', minutes: 25, occurrence: 1, amount: 20_000 },
+        { date: '2026-07-10', minutes: 8, occurrence: 2, amount: 20_000 },
+      ]);
+      // Quên chấm công không có số phút.
+      expect(lines.find((l) => l.name === 'Quên chấm công')?.penaltyEvents).toEqual([{ date: '2026-07-15', occurrence: 1, amount: 30_000 }]);
+      // Khoản không có lần nào và khoản thường: không có trường.
+      expect(lines.find((l) => l.name === 'Không vi phạm')).not.toHaveProperty('penaltyEvents');
+      expect(lines.find((l) => l.name === 'Lương theo công')).not.toHaveProperty('penaltyEvents');
+    });
+
+    it('khoản bị ẩn trên phiếu thì không lộ chi tiết; snapshot trả ra bỏ input_snapshot', () => {
+      const hidden = withoutHiddenItems(withPenalties, ['LATE']);
+      const lines = payslipLines(hidden);
+      expect(lines.map((l) => l.name)).not.toContain('Phạt đi muộn');
+      expect(JSON.stringify(lines)).not.toContain('2026-07-02');
+      const clean = sanitizePayslipSnapshot(hidden) as any;
+      expect(clean.total.input_snapshot).toBeUndefined();
+      expect(JSON.stringify(clean)).not.toContain('pi-late');
+    });
+
+    it('phiếu điều chỉnh không kèm chi tiết phạt; snapshot hỏng thì bỏ qua', () => {
+      const lines = payslipLines({ ...withPenalties, kind: 'ADJUSTMENT' });
+      expect(lines.some((l) => 'penaltyEvents' in l)).toBe(false);
+      expect(penaltyEventsByPayItem(null).size).toBe(0);
+      expect(penaltyEventsByPayItem([{ payItemId: 'x', events: [{ nope: 1 }, { date: '2026-07-01', occurrence: '2', amount: '5000' }] }]).get('x')).toEqual([
+        { date: '2026-07-01', occurrence: 2, amount: 5000 },
+      ]);
+    });
   });
 
   it('che số tài khoản', () => {

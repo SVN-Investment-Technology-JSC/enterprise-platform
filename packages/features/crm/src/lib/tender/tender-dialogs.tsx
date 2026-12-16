@@ -85,12 +85,11 @@ export function TenderFormDialog({
       drawer
       wide
       title={profile ? 'Sửa hồ sơ thầu' : 'Tạo hồ sơ thầu'}
-      subtitle={profile ? profile.packageName : 'Thông tin gói thầu, nộp hồ sơ và phương án chào thầu.'}
+      subtitle={profile ? profile.packageName : undefined}
       submitLabel={profile ? 'Lưu thay đổi' : 'Tạo hồ sơ thầu'}
       submitting={submitting}
       dirty={dirty}
       error={error}
-      footerStart={<span className={styles.muted}>Các trường có * là bắt buộc</span>}
       onClose={onClose}
       onSubmit={() => void submit()}
     >
@@ -106,7 +105,7 @@ export function TenderFormDialog({
         </Field>
       </FormSection>
       <FormSection title="Nộp hồ sơ">
-        <Field label="Hạn nộp" hint="Không được ở quá khứ.">
+        <Field label="Hạn nộp" help="Không được ở quá khứ.">
           <DateTimePickerInput
             value={localInputToIso(draft.submissionDeadline)}
             onChange={(iso) => set({ submissionDeadline: toLocalInput(iso) })}
@@ -129,12 +128,12 @@ export function TenderFormDialog({
         </Field>
       </FormSection>
       <FormSection title="Phương án chào thầu" columns={1}>
-        <FieldGroup label="Liên danh" hint={hasPartners ? 'Hãy xoá danh sách đối tác trước khi bỏ chọn liên danh.' : 'Có liên danh thì cần ít nhất một đối tác trước khi trình duyệt.'}>
+        <FieldGroup label="Liên danh" help={hasPartners ? 'Hãy xoá danh sách đối tác trước khi bỏ chọn liên danh.' : 'Có liên danh thì cần ít nhất một đối tác trước khi trình duyệt.'}>
           <label className={styles.checkbox}>
             <input type="checkbox" checked={draft.hasJointVenture} disabled={hasPartners} onChange={(event) => set({ hasJointVenture: event.target.checked })} /> Có liên danh
           </label>
         </FieldGroup>
-        <Field label="Kịch bản chọn" wide hint="Nội dung phương án chào thầu đưa đi duyệt.">
+        <Field label="Kịch bản chọn" wide>
           <textarea className={styles.textarea} rows={5} value={draft.scenario} maxLength={4000} onChange={(event) => set({ scenario: event.target.value })} />
         </Field>
       </FormSection>
@@ -261,7 +260,7 @@ export function ResultDialog({
             <VnNumberInput className={styles.input} maxDecimals={0} value={winningPrice} placeholder="0" onChange={setWinningPrice} />
           </Field>
         ) : null}
-        <Field label="Đơn vị trúng thầu" wide hint={won ? 'Để trống nếu là đơn vị mình.' : undefined}>
+        <Field label="Đơn vị trúng thầu" wide help={won ? 'Để trống nếu là đơn vị mình.' : undefined}>
           <input className={styles.input} value={winnerName} maxLength={300} onChange={(event) => setWinnerName(event.target.value)} />
         </Field>
         {!won ? (

@@ -27,6 +27,8 @@ export interface CrmContextValue {
   readonly reloadGroups: () => void;
   readonly kinds: readonly CustomerKindOption[];
   readonly reloadKinds: () => void;
+  /** Đang xem một bản ghi chỉ thấy nhờ phạm vi xem theo nhánh: mọi cờ ghi đã tắt trong `capabilities`. */
+  readonly readOnly?: boolean;
 }
 
 const CrmContext = createContext<CrmContextValue>({
@@ -74,6 +76,35 @@ export function CrmDataProvider({
     () => ({ capabilities, currentUserId, canAccessInventory, canViewFinanceVouchers, people, groups, reloadGroups, kinds, reloadKinds }),
     [capabilities, currentUserId, canAccessInventory, canViewFinanceVouchers, people, groups, reloadGroups, kinds, reloadKinds],
   );
+  return <CrmContext.Provider value={value}>{children}</CrmContext.Provider>;
+}
+
+/**
+ * Quyền khi xem bản ghi chỉ thấy nhờ phạm vi xem theo nhánh: giữ quyền đọc (xem toàn bộ, công nợ, báo cáo, tài liệu nội
+ * bộ, giá vốn), tắt mọi quyền ghi, duyệt, xoá. Máy chủ vẫn chặn (403); đây chỉ để giao diện không hiện nút.
+ */
+export function readOnlyCapabilities(capabilities: CrmCapabilities): CrmCapabilities {
+  return {
+    ...CRM_NO_CAPABILITIES,
+    canReadAll: capabilities.canReadAll,
+    canReadReceivable: capabilities.canReadReceivable,
+    canReadReport: capabilities.canReadReport,
+    canReadInternalDocument: capabilities.canReadInternalDocument,
+    canViewQuoteCost: capabilities.canViewQuoteCost,
+  };
+}
+
+/**
+ * Bọc màn chi tiết của bản ghi có `readOnly` (máy chủ gắn khi bản ghi chỉ thấy nhờ phạm vi nhánh): mọi khối con dùng
+ * `useCrm`/`useCanWrite` thấy quyền chỉ đọc nên không hiện nút sửa, xoá, chuyển giai đoạn, lập báo giá...
+ */
+export function CrmReadOnlyScope({ readOnly, children }: { readOnly: boolean | undefined; children: ReactNode }) {
+  const parent = useContext(CrmContext);
+  const value = useMemo(
+    () => (readOnly ? { ...parent, capabilities: readOnlyCapabilities(parent.capabilities), readOnly: true } : parent),
+    [parent, readOnly],
+  );
+  if (!readOnly) return <>{children}</>;
   return <CrmContext.Provider value={value}>{children}</CrmContext.Provider>;
 }
 

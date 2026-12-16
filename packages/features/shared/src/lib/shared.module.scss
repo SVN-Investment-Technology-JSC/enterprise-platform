@@ -1054,6 +1054,53 @@
   box-shadow: inset 0 0 0 2px var(--ep-accent-strong);
 }
 
+/* Nút "Sao chép liên kết" cuối thanh đường dẫn: gọn, chỉ là biểu tượng. */
+.nasCrumbs .nasCrumbLink {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 5px;
+  color: var(--ep-text-muted);
+
+  &:hover {
+    color: var(--ep-text);
+    text-decoration: none;
+    background: var(--ep-surface-hover, var(--ept-neutral-100, #f6f7f9));
+  }
+}
+
+/* Tệp được trỏ tới bởi liên kết: bôi sáng cả dòng, vạch đậm bên trái. */
+.nasRow[data-linked='true'] td {
+  background: var(--ep-accent-soft);
+}
+
+.nasRow[data-linked='true'] td:first-child {
+  box-shadow: inset 3px 0 0 var(--ep-accent-strong);
+}
+
+/* Thông báo khi mở từ liên kết: không có quyền, không còn ở vị trí cũ, tệp được trỏ tới. */
+.nasLinkBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius-sm);
+  background: var(--ep-surface-hover, var(--ept-neutral-100, #f6f7f9));
+  font-size: var(--fs-small, 13px);
+
+  > span {
+    flex: 1 1 200px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  &[data-tone='warn'] {
+    border-color: var(--ep-warning-border, #f0c36d);
+    background: var(--ep-warning-soft, #fff8e6);
+  }
+}
+
 .nasEmpty {
   padding: 28px 6px !important;
   color: var(--ep-text-muted);

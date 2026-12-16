@@ -421,7 +421,6 @@ export function ActivityFormDialog({
       submitting={submitting}
       dirty={dirty}
       error={error}
-      footerStart={<span className={styles.fieldHint}>Ctrl + Enter để lưu nhanh</span>}
       onClose={onClose}
       onSubmit={() => void submit()}
     >
@@ -449,7 +448,7 @@ export function ActivityFormDialog({
             }}
           />
         </Field>
-        <Field label="Người được giao" hint={activity ? undefined : 'Để trống thì giao cho bạn'}>
+        <Field label="Người được giao" help={activity ? undefined : 'Để trống thì giao cho bạn'}>
           <PersonSelect
             people={people}
             currentUserId={currentUserId}
@@ -514,7 +513,7 @@ function CompleteActivityDialog({ activity, onClose, onSaved }: { activity: Acti
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <Field label="Kết quả" hint="Khách nói gì, đã thống nhất gì, bước tiếp theo là gì.">
+      <Field label="Kết quả">
         <textarea className={styles.textarea} rows={5} value={result} maxLength={4000} onChange={(event) => setResult(event.target.value)} />
       </Field>
     </CrmDialog>

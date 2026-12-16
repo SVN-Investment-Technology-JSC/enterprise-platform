@@ -6,6 +6,7 @@ export * from './detail';
 export * from './file-preview';
 export * from './filter-bar';
 export * from './form-dialog';
+export * from './help-tip';
 export * from './page';
 export * from './person';
 export * from './sort';

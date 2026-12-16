@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { ChatConversationView, ChatSharedItem, ChatSharedKind, ChatSharedPage } from '@enterprise-platform/contracts-chat';
+import type { ChatConversationView, ChatGroupInfo, ChatSharedItem, ChatSharedKind, ChatSharedPage } from '@enterprise-platform/contracts-chat';
 import { prepareAvatarImage } from './avatar-image';
 import { chatApi } from './chat-api';
 import { ConversationAvatar } from './conversation-avatar';
@@ -17,6 +17,28 @@ jest.mock('./chat-api', () => ({
     leave: jest.fn(),
     attachmentUrl: jest.fn(),
     people: jest.fn(async () => ({ people: [] })),
+    groupInfo: jest.fn(),
+    updateGroupSettings: jest.fn(),
+    setMemberRole: jest.fn(),
+    transferOwner: jest.fn(),
+    dissolveGroup: jest.fn(),
+    createInvite: jest.fn(),
+    revokeInvite: jest.fn(),
+    approveJoin: jest.fn(),
+    rejectJoin: jest.fn(),
+    removeMember: jest.fn(),
+    addMembers: jest.fn(),
+    conversation: jest.fn(),
+    notes: jest.fn(),
+    polls: jest.fn(),
+    createNote: jest.fn(),
+    updateNote: jest.fn(),
+    deleteNote: jest.fn(),
+    createPoll: jest.fn(),
+    votePoll: jest.fn(),
+    addPollOption: jest.fn(),
+    closePoll: jest.fn(),
+    deletePoll: jest.fn(),
   },
 }));
 
@@ -92,7 +114,8 @@ function setup(over: Partial<ConversationInfoPanelProps> = {}) {
     nameOf: (id) => (id === ME ? 'Bạn' : 'Nguyễn Văn An'),
     version: 0,
     onClose: jest.fn(),
-    onOpenGroupInfo: jest.fn(),
+    onPrefs: jest.fn(),
+    onSearch: jest.fn(),
     onChanged: jest.fn(),
     onCleared: jest.fn(),
     onLeft: jest.fn(),
@@ -120,7 +143,7 @@ describe('Panel "Thông tin hội thoại"', () => {
     setup();
     expect(screen.getByRole('complementary', { name: 'Thông tin hội thoại' })).toBeTruthy();
     expect(screen.getByText('2 thành viên', { selector: 'span[class*="infoSubtitle"]' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Thành viên' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Thành viên nhóm' })).toBeTruthy();
 
     expect(await screen.findByText('bao-cao-3.pdf')).toBeTruthy();
     expect(screen.getByText('1.5 MB · 05/11/2026 08:07')).toBeTruthy();
@@ -241,12 +264,13 @@ describe('Panel "Thông tin hội thoại"', () => {
     expect(props.onChanged).toHaveBeenCalledWith(updated);
   });
 
-  it('mục Thành viên mở lại hộp thoại nhóm; rời nhóm có xác nhận', async () => {
+  it('mục Thành viên nhóm mở hộp thành viên; rời nhóm có xác nhận', async () => {
     mockShared({});
     api.leave.mockResolvedValue(undefined);
     const props = setup();
     fireEvent.click(screen.getByRole('button', { name: /2 thành viên/ }));
-    expect(props.onOpenGroupInfo).toHaveBeenCalled();
+    expect(await screen.findByRole('dialog', { name: 'Thành viên nhóm' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng' }));
     fireEvent.click(screen.getByRole('button', { name: 'Rời nhóm' }));
     const confirm = screen.getAllByRole('button', { name: 'Rời nhóm' });
     await act(async () => {
@@ -474,5 +498,260 @@ describe('Cuộc chung toàn công ty: đổi ảnh đại diện và tên (ngư
     const plain = render(<ConversationAvatar conversation={company()} />);
     expect(plain.container.querySelector('img')).toBeNull();
     expect(plain.container.querySelector('svg')).toBeTruthy();
+  });
+});
+
+/* ------------------------- Bố cục kiểu Zalo (nhóm, 1-1) ------------------------- */
+
+const BINH = 'aaaaaaaa-0000-4000-8000-000000000003';
+const names: Record<string, string> = { [ME]: 'Bạn', [AN]: 'Nguyễn Văn An', [BINH]: 'Trần Bình' };
+
+function groupInfo(over: Partial<ChatGroupInfo> = {}): ChatGroupInfo {
+  return {
+    settings: { membersEditInfo: true, membersPin: true, membersPost: true, joinApproval: false },
+    members: [
+      { userId: ME, role: 'owner', joinedAt: CREATED },
+      { userId: AN, role: 'deputy', joinedAt: CREATED },
+      { userId: BINH, role: 'member', joinedAt: CREATED },
+    ],
+    inviteToken: null,
+    joinRequests: [],
+    ...over,
+  };
+}
+
+function board(over: Partial<NonNullable<ConversationInfoPanelProps['board']>> = {}): NonNullable<ConversationInfoPanelProps['board']> {
+  return { notes: [], polls: [], loaded: true, setNotes: jest.fn(), setPolls: jest.fn(), reload: jest.fn(async () => undefined), ...over };
+}
+
+function setupGroup(role: 'owner' | 'deputy' | 'member', over: Partial<ConversationInfoPanelProps> = {}, info: ChatGroupInfo = groupInfo()) {
+  api.groupInfo.mockResolvedValue(info);
+  mockShared({});
+  return setup({
+    conversation: conversation({ myRole: role, memberIds: [ME, AN, BINH], memberCount: 3 }),
+    nameOf: (id) => names[id] ?? 'Người dùng',
+    me: ME,
+    board: board(),
+    ...over,
+  });
+}
+
+describe('Panel "Thông tin hội thoại" theo bố cục Zalo', () => {
+  it('nhóm: thứ tự mục Thành viên nhóm, Bảng tin nhóm, Ảnh/Video, File, Link, Thiết lập bảo mật', async () => {
+    setupGroup('owner', { onOpenReminders: jest.fn() });
+    const titles = screen.getAllByRole('button', { expanded: true }).map((button) => button.textContent);
+    expect(titles).toEqual(['Thành viên nhóm', 'Bảng tin nhóm', 'Ảnh/Video', 'File', 'Link', 'Thiết lập bảo mật']);
+    expect(screen.getByRole('button', { name: 'Danh sách nhắc hẹn' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Ghi chú' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Bình chọn' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Ẩn trò chuyện' })).toBeTruthy();
+  });
+
+  it('hàng nút nhanh của nhóm: Tắt thông báo, Ghim hội thoại, Thêm thành viên, Quản lý nhóm (chỉ trưởng/phó nhóm), Tìm tin nhắn', () => {
+    setupGroup('owner');
+    const group = screen.getByRole('group', { name: 'Thao tác nhanh' });
+    expect(within(group).getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Tắt thông báo',
+      'Ghim hội thoại',
+      'Thêm thành viên',
+      'Quản lý nhóm',
+      'Tìm tin nhắn',
+    ]);
+  });
+
+  it('thành viên thường không thấy "Quản lý nhóm"; phó nhóm thấy', () => {
+    const view = setupGroup('member');
+    expect(screen.queryByRole('button', { name: 'Quản lý nhóm' })).toBeNull();
+    view.rerender({ conversation: conversation({ myRole: 'deputy', memberIds: [ME, AN, BINH], memberCount: 3 }) });
+    expect(screen.getByRole('button', { name: 'Quản lý nhóm' })).toBeTruthy();
+  });
+
+  it('Tắt thông báo có hạn: menu 1 giờ / 4 giờ / 8:00 sáng mai / đến khi mở lại; đang tắt thì "Bật thông báo"', () => {
+    const props = setupGroup('owner');
+    fireEvent.click(screen.getByRole('button', { name: 'Tắt thông báo' }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Trong 1 giờ', 'Trong 4 giờ', 'Cho đến 8:00 sáng mai', 'Cho đến khi mở lại']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Trong 1 giờ' }));
+    const patch = (props.onPrefs as jest.Mock).mock.calls[0][0] as { muted: boolean; mutedUntil: string };
+    expect(patch.muted).toBe(true);
+    expect(Date.parse(patch.mutedUntil) - Date.now()).toBeGreaterThan(3_500_000);
+    fireEvent.click(screen.getByRole('button', { name: 'Tắt thông báo' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi mở lại' }));
+    expect((props.onPrefs as jest.Mock).mock.calls[1][0]).toEqual({ muted: true, mutedUntil: null });
+    props.rerender({ conversation: conversation({ myRole: 'owner', muted: true, mutedUntil: null }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Bật thông báo' }));
+    expect((props.onPrefs as jest.Mock).mock.calls[2][0]).toEqual({ muted: false });
+  });
+
+  it('Ghim hội thoại và Ẩn trò chuyện gọi onPrefs; Tìm tin nhắn gọi onSearch', () => {
+    const props = setupGroup('member');
+    fireEvent.click(screen.getByRole('button', { name: 'Ghim hội thoại' }));
+    expect(props.onPrefs).toHaveBeenLastCalledWith({ pinned: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Ẩn trò chuyện' }));
+    expect(props.onPrefs).toHaveBeenLastCalledWith({ hidden: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm tin nhắn' }));
+    expect(props.onSearch).toHaveBeenCalled();
+    props.rerender({ conversation: conversation({ myRole: 'member', pinnedAt: CREATED }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ ghim hội thoại' }));
+    expect(props.onPrefs).toHaveBeenLastCalledWith({ pinned: false });
+  });
+
+  it('chat 1-1: nút "Tạo nhóm trò chuyện", không có Thành viên nhóm / Bảng tin nhóm; hiện Nhóm chung', async () => {
+    mockShared({});
+    const group = conversation({ id: 'g1', title: 'Nhóm dự án', memberIds: [ME, AN, BINH], memberCount: 3 });
+    const onOpenConversation = jest.fn();
+    setup({
+      conversation: conversation({ kind: 'direct', title: null, peerUserId: AN, memberIds: [ME, AN], myRole: 'member' }),
+      me: ME,
+      commonGroups: [group],
+      onOpenConversation,
+      onOpenReminders: jest.fn(),
+    });
+    expect(screen.getByRole('button', { name: 'Tạo nhóm trò chuyện' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Thêm thành viên' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Thành viên nhóm' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Bảng tin nhóm' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Danh sách nhắc hẹn' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Nhóm dự án/ }));
+    expect(onOpenConversation).toHaveBeenCalledWith(group);
+    expect(screen.queryByRole('button', { name: 'Rời nhóm' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Giải tán nhóm' })).toBeNull();
+  });
+
+  it('cuộc chung toàn công ty: chỉ có Tắt thông báo và Tìm tin nhắn (không ghim, không thành viên)', () => {
+    mockShared({});
+    setup({ conversation: conversation({ kind: 'company', title: null, myRole: null, memberIds: [], memberCount: 120 }), onPrefs: jest.fn() });
+    const group = screen.getByRole('group', { name: 'Thao tác nhanh' });
+    expect(within(group).getAllByRole('button').map((button) => button.textContent)).toEqual(['Tắt thông báo', 'Tìm tin nhắn']);
+  });
+
+  it('Giải tán nhóm chỉ có ở trưởng nhóm, có xác nhận rồi gọi API và rời cuộc', async () => {
+    api.dissolveGroup.mockResolvedValue(undefined);
+    const owner = setupGroup('owner');
+    fireEvent.click(screen.getByRole('button', { name: 'Giải tán nhóm' }));
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Giải tán nhóm' }).pop() as HTMLElement);
+    });
+    expect(api.dissolveGroup).toHaveBeenCalledWith('c1');
+    expect(owner.onLeft).toHaveBeenCalled();
+  });
+
+  it('Giải tán nhóm không có ở phó nhóm', () => {
+    setupGroup('deputy');
+    expect(screen.queryByRole('button', { name: 'Giải tán nhóm' })).toBeNull();
+  });
+
+  it('Tin nhắn đã ghim: liệt kê, bấm nhảy tới tin; bỏ ghim chỉ khi nhóm cho phép thành viên ghim', () => {
+    const pin = {
+      message: { id: 'm9', conversationId: 'c1', senderId: AN, kind: 'text', body: 'Họp 9h thứ hai', mentions: [], replyTo: null, attachments: [], reactions: [], systemEvent: null, clientId: null, isEdited: false, isDeleted: false, createdAt: CREATED, updatedAt: CREATED },
+      pinnedBy: AN,
+      pinnedAt: CREATED,
+    } as const;
+    const props = setupGroup('member', { pins: [pin], onJumpToMessage: jest.fn(), onUnpin: jest.fn() });
+    expect(screen.getByRole('button', { name: 'Tin nhắn đã ghim (1)' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Họp 9h thứ hai/ }));
+    expect(props.onJumpToMessage).toHaveBeenCalledWith('m9');
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ ghim' }));
+    expect(props.onUnpin).toHaveBeenCalledWith('m9');
+    props.rerender({ conversation: conversation({ myRole: 'member', groupSettings: { membersEditInfo: true, membersPin: false, membersPost: true, joinApproval: false } }) });
+    expect(screen.queryByRole('button', { name: 'Bỏ ghim' })).toBeNull();
+  });
+
+  it('Thiết lập bảo mật hiện link tham gia nhóm khi đã bật', async () => {
+    setupGroup('owner', {}, groupInfo({ inviteToken: 'abcdefghijklmnop1234' }));
+    expect(await screen.findByText(/#chat\/join\/abcdefghijklmnop1234/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sao chép link tham gia nhóm' })).toBeTruthy();
+  });
+
+  it('đổi tên nhóm theo quyền: thành viên không được khi nhóm tắt "đổi tên & ảnh"; trưởng nhóm vẫn được', () => {
+    const locked = conversation({ myRole: 'member', groupSettings: { membersEditInfo: false, membersPin: true, membersPost: true, joinApproval: false } });
+    const view = setupGroup('member', { conversation: locked });
+    expect(screen.queryByRole('button', { name: 'Đổi tên' })).toBeNull();
+    view.rerender({ conversation: { ...locked, myRole: 'owner' } });
+    expect(screen.getByRole('button', { name: 'Đổi tên' })).toBeTruthy();
+  });
+
+  it('hộp Thành viên nhóm: nhãn Trưởng nhóm/Phó nhóm, tìm theo tên, menu theo vai trò', async () => {
+    setupGroup('owner');
+    fireEvent.click(screen.getByRole('button', { name: /3 thành viên/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Thành viên nhóm' });
+    await waitFor(() => expect(within(dialog).getByText('Phó nhóm')).toBeTruthy());
+    expect(within(dialog).getByText('Trưởng nhóm')).toBeTruthy();
+    // Vẫn xem được theo phòng ban như hộp thông tin nhóm cũ.
+    expect(within(dialog).getByRole('tab', { name: 'Theo phòng ban' })).toBeTruthy();
+    fireEvent.change(within(dialog).getByRole('searchbox', { name: 'Tìm thành viên' }), { target: { value: 'binh' } });
+    expect(within(dialog).queryByText('Nguyễn Văn An')).toBeNull();
+    expect(within(dialog).getByText('Trần Bình')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tuỳ chọn Trần Bình' }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Nhắn tin', 'Bổ nhiệm làm phó nhóm', 'Nhường quyền trưởng nhóm', 'Mời ra khỏi nhóm']);
+    api.setMemberRole.mockResolvedValue(groupInfo());
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Bổ nhiệm làm phó nhóm' }));
+    });
+    expect(api.setMemberRole).toHaveBeenCalledWith('c1', BINH, 'deputy');
+  });
+
+  it('phó nhóm chỉ mời được thành viên thường ra, không bổ nhiệm; thành viên thường không có mục mời ra', async () => {
+    const view = setupGroup('deputy');
+    fireEvent.click(screen.getByRole('button', { name: /3 thành viên/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Thành viên nhóm' });
+    await waitFor(() => expect(within(dialog).getByText('Trưởng nhóm')).toBeTruthy());
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tuỳ chọn Trần Bình' }));
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Nhắn tin', 'Mời ra khỏi nhóm']);
+    // Chính mình không có menu; thành viên thường không có mục mời ra (máy chủ cũng chặn).
+    expect(within(dialog).queryByRole('button', { name: 'Tuỳ chọn Bạn' })).toBeNull();
+    expect(view.onChanged).not.toHaveBeenCalled();
+  });
+
+  it('Quản lý nhóm: bật/tắt quyền thành viên gọi API; duyệt thành viên mới; link tham gia nhóm', async () => {
+    const request = { userId: BINH, requestedBy: AN, requestedAt: CREATED };
+    api.updateGroupSettings.mockResolvedValue(groupInfo({ settings: { membersEditInfo: false, membersPin: true, membersPost: true, joinApproval: false }, joinRequests: [request] }));
+    api.approveJoin.mockResolvedValue(groupInfo());
+    api.conversation.mockResolvedValue(conversation({ myRole: 'owner', memberCount: 4 }));
+    api.createInvite.mockResolvedValue(groupInfo({ inviteToken: 'abcdefghijklmnop1234' }));
+    const props = setupGroup('owner', {}, groupInfo({ joinRequests: [request] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Quản lý nhóm' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Quản lý nhóm' });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('switch', { name: 'Thay đổi tên & ảnh đại diện của nhóm' }));
+    });
+    expect(api.updateGroupSettings).toHaveBeenCalledWith('c1', { membersEditInfo: false });
+    expect(props.onChanged).toHaveBeenCalledWith(expect.objectContaining({ groupSettings: expect.objectContaining({ membersEditInfo: false }) }));
+    await waitFor(() => expect(within(dialog).getByText('Chờ duyệt (1)')).toBeTruthy());
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Duyệt' }));
+    });
+    expect(api.approveJoin).toHaveBeenCalledWith('c1', BINH);
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('switch', { name: 'Cho phép dùng link tham gia nhóm' }));
+    });
+    expect(api.createInvite).toHaveBeenCalledWith('c1');
+    expect(within(dialog).getByRole('button', { name: 'Sao chép link' })).toBeTruthy();
+  });
+
+  it('Ghi chú: tạo ghi chú ghim gọi API và báo danh sách mới', async () => {
+    const saved = { id: 'n1', title: 'Lịch họp', body: 'Thứ hai 9h', pinned: true, createdBy: ME, createdAt: CREATED, updatedBy: ME, updatedAt: CREATED };
+    api.createNote.mockResolvedValue(saved);
+    const props = setupGroup('member');
+    fireEvent.click(screen.getByRole('button', { name: 'Ghi chú' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Ghi chú' });
+    expect(within(dialog).getByText('Chưa có ghi chú nào.')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo ghi chú' }));
+    const edit = await screen.findByRole('dialog', { name: 'Tạo ghi chú' });
+    fireEvent.change(within(edit).getByLabelText('Tiêu đề'), { target: { value: 'Lịch họp' } });
+    fireEvent.change(within(edit).getByLabelText('Nội dung'), { target: { value: 'Thứ hai 9h' } });
+    fireEvent.click(within(edit).getByLabelText('Ghim lên đầu hội thoại'));
+    await act(async () => {
+      fireEvent.click(within(edit).getByRole('button', { name: 'Lưu' }));
+    });
+    expect(api.createNote).toHaveBeenCalledWith('c1', { title: 'Lịch họp', body: 'Thứ hai 9h', pinned: true });
+    expect(props.board?.setNotes).toHaveBeenCalledWith([saved]);
+  });
+
+  it('Bình chọn: thành viên không có quyền tạo thì không thấy nút Tạo bình chọn', async () => {
+    setupGroup('member', { conversation: conversation({ myRole: 'member', memberIds: [ME, AN, BINH], memberCount: 3, groupSettings: { membersEditInfo: true, membersPin: false, membersPost: true, joinApproval: false } }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Bình chọn' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Bình chọn' });
+    expect(within(dialog).getByText('Chưa có bình chọn nào.')).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: 'Tạo bình chọn' })).toBeNull();
   });
 });

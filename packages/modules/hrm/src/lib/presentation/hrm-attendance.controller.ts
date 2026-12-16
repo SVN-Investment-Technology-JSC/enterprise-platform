@@ -50,7 +50,7 @@ import { hrmTransaction } from '../infrastructure/hrm-transaction.js';
 import { throwWhyNotRejectable } from '../infrastructure/hrm-request-reject.js';
 import { rejectionNote, requireDate, requireUuid } from '../infrastructure/hrm-validation.js';
 import { ingestEvent } from '../infrastructure/hrm-attendance-ingest.js';
-import { adjustAttendanceByHr } from '../infrastructure/hrm-attendance-adjust.js';
+import { adjustAttendanceByHr, HR_ATTENDANCE_ADJUST_REASON_NAME } from '../infrastructure/hrm-attendance-adjust.js';
 import { effectiveLocationRule, loadAttendanceLocationSettings } from '../infrastructure/hrm-attendance-location.js';
 import {
   lockEmployee,
@@ -371,19 +371,30 @@ export class HrmAttendanceController {
       );
     const params = [tenantId, employeeScopeParam({ employeeId: visibleEmployeeId, employeeIds: branchEmployeeIds }), from, to];
     const where = `a.tenant_id=$1 AND ($2::uuid[] IS NULL OR a.employee_id = ANY($2::uuid[])) AND a.work_date BETWEEN $3::date AND $4::date`;
+    // Tenant chưa chạy migration 0112 thì chưa có bảng điều chỉnh: thay bằng tập rỗng để danh sách lượt chấm vẫn đọc được.
+    const adjustmentsReady =
+      (await pool.query(`SELECT to_regclass('hrm_schema.attendance_adjustments') IS NOT NULL AS ok`)).rows[0]?.ok === true;
+    const adjustments = adjustmentsReady
+      ? 'hrm_schema.attendance_adjustments'
+      : '(SELECT NULL::uuid AS id, NULL::uuid AS tenant_id, NULL::text AS reason, NULL::uuid AS adjusted_by, NULL::timestamptz AS adjusted_at WHERE false)';
     const [events, count] = await Promise.all([
       pool.query(
         `SELECT a.id,a.employee_id,e.employee_code,e.full_name,to_char(a.work_date,'YYYY-MM-DD') AS work_date,a.occurred_at,a.event_kind,a.source,a.evidence,a.voided_by_correction_id,
-                vc.reason AS voided_reason, vc.reason_name AS voided_reason_name, vc.approved_at AS voided_at, vu.full_name AS voided_by_name,
-                ac.reason AS added_reason, au.full_name AS added_by_name
+                (vd.id IS NOT NULL) AS voided_by_hr,
+                COALESCE(vd.reason, vc.reason) AS voided_reason,
+                CASE WHEN vd.id IS NOT NULL THEN $7::text ELSE vc.reason_name END AS voided_reason_name,
+                COALESCE(vd.adjusted_at, vc.approved_at) AS voided_at, vu.full_name AS voided_by_name,
+                ad.reason AS added_reason, au.full_name AS added_by_name, ad.adjusted_at AS added_at
         FROM hrm_schema.attendance_events a LEFT JOIN hrm_schema.employee_directory e ON e.tenant_id=a.tenant_id AND e.employee_id=a.employee_id
-        -- Lịch sử điều chỉnh: lượt bị huỷ trỏ tới bản ghi điều chỉnh (lý do, người làm); lượt do điều chỉnh tạo ra trỏ về cùng bản ghi.
-        LEFT JOIN hrm_schema.attendance_corrections vc ON vc.tenant_id=a.tenant_id AND vc.id=a.voided_by_correction_id
-        LEFT JOIN core_schema.users vu ON vu.id=vc.approved_by
-        LEFT JOIN hrm_schema.attendance_corrections ac ON ac.tenant_id=a.tenant_id AND a.evidence->>'adjustedByHr'='true' AND ac.id::text=a.evidence->>'correctionId'
-        LEFT JOIN core_schema.users au ON au.id=ac.approved_by
+        -- Lịch sử điều chỉnh: lượt bị huỷ trỏ tới điều chỉnh của HR (attendance_adjustments) hoặc đơn giải trình công đã duyệt;
+        -- lượt do HR thêm trỏ về bản ghi điều chỉnh (evidence.correctionId). Điều chỉnh của HR không phải đơn giải trình.
+        LEFT JOIN ${adjustments} vd ON vd.tenant_id=a.tenant_id AND vd.id=a.voided_by_correction_id
+        LEFT JOIN hrm_schema.attendance_corrections vc ON vd.id IS NULL AND vc.tenant_id=a.tenant_id AND vc.id=a.voided_by_correction_id
+        LEFT JOIN core_schema.users vu ON vu.id=COALESCE(vd.adjusted_by, vc.approved_by)
+        LEFT JOIN ${adjustments} ad ON ad.tenant_id=a.tenant_id AND a.evidence->>'adjustedByHr'='true' AND ad.id::text=a.evidence->>'correctionId'
+        LEFT JOIN core_schema.users au ON au.id=ad.adjusted_by
         WHERE ${where} ORDER BY a.occurred_at DESC,a.id DESC LIMIT $5 OFFSET $6`,
-        [...params, size, (page - 1) * size],
+        [...params, size, (page - 1) * size, HR_ATTENDANCE_ADJUST_REASON_NAME],
       ),
       pool.query(
         `SELECT count(*)::int AS total FROM hrm_schema.attendance_events a WHERE ${where}`,

@@ -6,7 +6,6 @@ import {
   SALES_ORDER_STATUS_LABELS,
   salesOrderStatusLabel,
   type ContractSummary,
-  type CustomerSummary,
   type SalesOrderStatus,
   type SalesOrderSummary,
 } from '@enterprise-platform/contracts-crm';
@@ -15,6 +14,7 @@ import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { Plus, ShoppingCart } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { QuickAddCustomer, withCustomer, type CustomerRef } from '../components/quick-add-customer';
 import { useDebounced } from '../components/use-debounced';
 import { usePagedList } from '../components/use-paged-list';
 import { WarehouseSelect } from '../components/warehouse-select';
@@ -80,7 +80,7 @@ export function OrdersPage({ onOpen }: { onOpen: (id: string) => void }) {
     late: late === 'late' || undefined,
     sort: toSortParam(sort),
   };
-  const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listOrders({ ...query, page, limit: pageSize }));
+  const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listOrders({ ...query, includeBranch: true, page, limit: pageSize }));
 
   const columns = useMemo<DataColumn<SalesOrderSummary>[]>(
     () => [
@@ -153,7 +153,6 @@ export function OrdersPage({ onOpen }: { onOpen: (id: string) => void }) {
       <PageHeader
         title="Đơn bán"
         count={list.loading && !list.items.length ? undefined : list.total}
-        description="Đơn bán trong phạm vi bạn được xem, kèm tiến độ giao và số còn phải thu. Bấm một dòng để mở đơn."
         actions={createButton}
       />
       <Card flush aria-label="Danh sách đơn bán">
@@ -219,7 +218,7 @@ export function OrdersPage({ onOpen }: { onOpen: (id: string) => void }) {
  * phải. Bảng giá chọn tay, bắt buộc (mặt hàng ngoài hợp đồng lấy giá theo bảng này). Dòng thêm ở màn chi tiết.
  */
 export function CreateOrderDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
-  const [customers, setCustomers] = useState<readonly CustomerSummary[]>([]);
+  const [customers, setCustomers] = useState<readonly CustomerRef[]>([]);
   const [contracts, setContracts] = useState<readonly ContractSummary[]>([]);
   const [contractId, setContractId] = useState('');
   const [customerId, setCustomerId] = useState('');
@@ -277,7 +276,6 @@ export function CreateOrderDialog({ onClose, onCreated }: { onClose: () => void;
       open
       drawer
       title="Lập đơn bán"
-      subtitle="Dòng hàng thêm ở màn chi tiết sau khi lập đơn."
       submitLabel="Lập đơn"
       submitting={saving}
       dirty={dirty}
@@ -286,7 +284,7 @@ export function CreateOrderDialog({ onClose, onCreated }: { onClose: () => void;
       onClose={onClose}
       onSubmit={() => void save()}
     >
-      <FormSection title="Khách hàng" hint="Lập từ hợp đồng đang hiệu lực để dùng giá khung, hoặc chọn thẳng khách hàng." columns={1}>
+      <FormSection title="Khách hàng" columns={1}>
         <Field label="Từ hợp đồng">
           <SearchableSelect
             options={contracts.map((item) => ({ value: item.id, label: item.title, badge: item.code, description: item.customerName }))}
@@ -304,17 +302,26 @@ export function CreateOrderDialog({ onClose, onCreated }: { onClose: () => void;
           error={customerError}
           hint={contract ? `Theo hợp đồng: ${contract.customerCode} - ${contract.customerName}` : undefined}
         >
-          <SearchableSelect
-            options={customers.map((item) => ({ value: item.id, label: item.name, badge: item.code }))}
-            value={contractId ? '' : customerId}
-            placeholder={contract ? 'Khách của hợp đồng' : 'Chọn khách hàng'}
+          <QuickAddCustomer
             disabled={Boolean(contractId)}
-            clearable
-            onChange={(value) => {
-              setCustomerId(value);
-              if (value) setCustomerError(undefined);
+            onChosen={(created) => {
+              setCustomers((current) => withCustomer(current, created));
+              setCustomerId(created.id);
+              setCustomerError(undefined);
             }}
-          />
+          >
+            <SearchableSelect
+              options={customers.map((item) => ({ value: item.id, label: item.name, badge: item.code }))}
+              value={contractId ? '' : customerId}
+              placeholder={contract ? 'Khách của hợp đồng' : 'Chọn khách hàng'}
+              disabled={Boolean(contractId)}
+              clearable
+              onChange={(value) => {
+                setCustomerId(value);
+                if (value) setCustomerError(undefined);
+              }}
+            />
+          </QuickAddCustomer>
         </Field>
       </FormSection>
       <FormSection title="Giá và giao hàng">
@@ -334,10 +341,10 @@ export function CreateOrderDialog({ onClose, onCreated }: { onClose: () => void;
             }}
           />
         </Field>
-        <Field label="Kho giữ hàng mặc định" hint="Bỏ trống: dùng kho của hợp đồng (nếu có)">
+        <Field label="Kho giữ hàng mặc định" help="Bỏ trống: dùng kho của hợp đồng (nếu có)">
           <WarehouseSelect value={warehouseCode} onChange={(code) => setWarehouseCode(code ?? '')} placeholder="Chọn kho mặc định" />
         </Field>
-        <Field label="Ngày giao dự kiến" hint="Hạn giữ hàng = ngày giao dự kiến + 2 ngày">
+        <Field label="Ngày giao dự kiến" help="Hạn giữ hàng = ngày giao dự kiến + 2 ngày">
           <DatePickerInput value={expectedDeliveryDate || undefined} onChange={setExpectedDeliveryDate} height={38} aria-label="Ngày giao dự kiến" />
         </Field>
         <Field label="Địa chỉ giao" wide>

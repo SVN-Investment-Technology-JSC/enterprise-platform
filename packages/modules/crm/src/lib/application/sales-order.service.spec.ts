@@ -1,3 +1,4 @@
+import { everythingScopes } from './data-scope.js';
 import { CRM_NO_CAPABILITIES, type ContractDetail, type SalesOrderDetail, type SalesOrderLine } from '@enterprise-platform/contracts-crm';
 import { CrmError } from '../domain/crm.error.js';
 import type { CrmActor } from './crm-actor.js';
@@ -210,7 +211,7 @@ function setup(detail = order(), contract?: ContractDetail, kho: FakeKho = {}) {
         ),
       search: async () => [],
     },
-    { resolve: async () => ({ kind: 'all' }) },
+    everythingScopes(),
     inventory,
     { reservationHoldDays: async () => 7, contractExpiringDays: async () => 30, save: jest.fn() },
     credit,

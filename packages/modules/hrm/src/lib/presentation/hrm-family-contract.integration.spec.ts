@@ -79,6 +79,9 @@ integration('HRM family and contract PostgreSQL integration', () => {
     await migrate('hrm/0016-family-contract-lifecycle.sql');
     await migrate('hrm/0033-leave-annual-policy.sql');
     await migrate('hrm/0051-hrm-leave-settlements-legacy.sql');
+    // Phụ lục hợp đồng; chạy hai lần để chắc migration chạy lại được.
+    await migrate('hrm/0113-hrm-contract-amendments.sql');
+    await migrate('hrm/0113-hrm-contract-amendments.sql');
     const ctx = {
       getContext: async () => ({ pool, tenantId, principal: { userId } }),
       resolveEmployee: async () => ({ employeeId: userId }),
@@ -238,21 +241,7 @@ integration('HRM family and contract PostgreSQL integration', () => {
         )
       ).rows[0].n,
     ).toBe(0);
-    // Phụ lục đang hiệu lực phải được kết thúc trước hợp đồng gốc.
-    await expect(
-      c.terminate(req, draft.id, {
-        expectedUpdatedAt: active.updatedAt,
-        effectiveDate: '2027-08-31',
-        reason: 'Mock termination',
-        evidenceReference: '/documents/mock-end.pdf',
-      }),
-    ).rejects.toMatchObject({ status: 409 });
-    await c.terminate(req, amendment.id, {
-      expectedUpdatedAt: amendment.updatedAt,
-      effectiveDate: '2027-08-31',
-      reason: 'Mock amendment end',
-      evidenceReference: '/documents/mock-end.pdf',
-    });
+    // Chấm dứt hợp đồng gốc kết thúc luôn phụ lục đang hiệu lực.
     const ended = (
       await c.terminate(req, draft.id, {
         expectedUpdatedAt: active.updatedAt,
@@ -261,6 +250,10 @@ integration('HRM family and contract PostgreSQL integration', () => {
         evidenceReference: '/documents/mock-end.pdf',
       })
     ).data;
+    const child = (
+      await pool.query('SELECT status, terminated_on::text FROM hrm_schema.employment_contracts WHERE id=$1', [amendment.id])
+    ).rows[0];
+    expect(child).toEqual({ status: 'TERMINATED', terminated_on: '2027-08-31' });
     expect(ended.status).toBe('TERMINATED');
     expect(ended.issuedSnapshot.effective_to).toBe('2027-09-30');
     await expect(

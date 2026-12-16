@@ -14,8 +14,9 @@ import { formatPercent } from '../pricing/pricing.model';
 import { formatMoney } from '../sales.model';
 import styles from '../sales.module.scss';
 import { FormSection, InfoItem, InfoList } from '../ui';
+import { SavedExtraFieldsEditor } from './quote-extra-fields';
 import { CustomFieldsEditor, FeesEditor, OrderAmountField } from './quote-form-parts';
-import { activeFields, type QuoteDetailsState } from './quote-form-edit.model';
+import { legacyCustomFields, type QuoteDetailsState } from './quote-form-edit.model';
 import local from './quote-workspace.module.scss';
 
 export const QUOTE_DETAILS_TITLE = 'Cập nhật thông tin báo giá';
@@ -48,19 +49,21 @@ export function QuoteDetailsBlock({
 }) {
   const set = (patch: Partial<QuoteDetailsState>) => onChange({ ...value, ...patch });
   const filledFees = version.form.fees.length;
+  const legacyNote = Boolean(version.note?.trim());
+  const legacyFields = legacyCustomFields(fields, version.form.customFields);
   return (
     <section className={local.detailsBlock} aria-label={QUOTE_DETAILS_TITLE}>
       <button type="button" className={local.detailsToggle} aria-expanded={open} onClick={onToggle}>
         {open ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
         <span>{QUOTE_DETAILS_TITLE}</span>
         <span className={local.detailsSummary}>
-          {open ? null : `Vận chuyển, chiết khấu và thuế tổng đơn, ${filledFees ? `${filledFees} khoản phí` : 'phí'}, ghi chú, trường tuỳ biến`}
+          {open ? null : `Vận chuyển, chiết khấu và thuế tổng đơn, ${filledFees ? `${filledFees} khoản phí` : 'phí'}, nội dung in kèm`}
         </span>
       </button>
       {!open ? null : editable ? (
         <div className={local.detailsBody}>
           <FormSection title="Giá và vận chuyển">
-            <Field label="Ngày tính giá" hint="Bỏ trống: tính theo hôm nay">
+            <Field label="Ngày tính giá" help="Bỏ trống: tính theo hôm nay">
               <DatePickerInput value={value.priceDate || undefined} onChange={(next) => set({ priceDate: next })} height={38} placeholder="Hôm nay" aria-label="Ngày tính giá" />
             </Field>
             <Field label="Phí vận chuyển thu khách (VND)">
@@ -69,11 +72,11 @@ export function QuoteDetailsBlock({
             <Field label="Thuế suất vận chuyển (%)">
               <VnNumberInput className={styles.input} maxDecimals={2} value={value.shippingVat} onChange={(shippingVat) => set({ shippingVat })} />
             </Field>
-            <Field label="Chi phí vận chuyển bên bán chịu (VND)" hint="Bỏ trống: bằng phí thu khách">
+            <Field label="Chi phí vận chuyển bên bán chịu (VND)" help="Bỏ trống: bằng phí thu khách">
               <VnNumberInput className={styles.input} maxDecimals={0} value={value.shippingCost} onChange={(shippingCost) => set({ shippingCost })} />
             </Field>
           </FormSection>
-          <FormSection title="Chiết khấu và thuế tổng đơn" hint="Nhập theo phần trăm hoặc số tiền; nhập một ô thì ô kia khoá." columns={1}>
+          <FormSection title="Chiết khấu và thuế tổng đơn" columns={1}>
             <div id={ORDER_DISCOUNT_ANCHOR}>
               <OrderAmountField
                 label="Chiết khấu"
@@ -95,12 +98,15 @@ export function QuoteDetailsBlock({
             <FeesEditor rows={value.fees} onChange={(fees) => set({ fees })} />
           </FormSection>
           <FormSection title="Nội dung in kèm" columns={1}>
-            <Field label="Ghi chú" hint="In ở mục Ghi chú của báo giá." wide>
-              <textarea className={styles.textarea} rows={3} maxLength={4000} value={value.note} onChange={(event) => set({ note: event.target.value })} />
-            </Field>
-            <CustomFieldsEditor definitions={fields} texts={value.custom} missing={[...missing]} onChange={(custom) => set({ custom })} />
+            {/* Ghi chú và trường cấu hình sẵn không còn là ô mặc định: chỉ hiện (để xem, sửa, xoá) khi báo giá này đã có giá trị cũ. */}
+            {legacyNote ? (
+              <Field label="Ghi chú" wide help="Giá trị cũ của báo giá này; xoá hết chữ để bỏ khỏi bản in">
+                <textarea className={styles.textarea} rows={2} maxLength={4000} value={value.note} onChange={(event) => set({ note: event.target.value })} />
+              </Field>
+            ) : null}
+            {legacyFields.length ? <CustomFieldsEditor definitions={legacyFields} texts={value.custom} missing={[...missing]} onChange={(custom) => set({ custom })} /> : null}
+            <SavedExtraFieldsEditor rows={value.extra} onChange={(extra) => set({ extra })} />
           </FormSection>
-          <p className={local.hint}>Bấm Lưu ở thanh thao tác để lưu các thay đổi.</p>
         </div>
       ) : (
         <div className={local.detailsBody}>
@@ -114,12 +120,19 @@ export function QuoteDetailsBlock({
                 {formatMoney(fee.amount)}
               </InfoItem>
             ))}
-            <InfoItem label="Ghi chú" wide>
-              {version.note ? <span className={local.preWrap}>{version.note}</span> : null}
-            </InfoItem>
-            {activeFields(fields).map((field) => (
+            {legacyNote ? (
+              <InfoItem label="Ghi chú" wide>
+                <span className={local.preWrap}>{version.note}</span>
+              </InfoItem>
+            ) : null}
+            {legacyFields.map((field) => (
               <InfoItem key={field.id} label={field.name}>
                 {version.form.customFields[field.id] === undefined ? null : <span className={local.preWrap}>{String(version.form.customFields[field.id])}</span>}
+              </InfoItem>
+            ))}
+            {version.form.extraFields.map((field) => (
+              <InfoItem key={field.id} label={field.label}>
+                {field.value === '' ? null : <span className={local.preWrap}>{String(field.value)}</span>}
               </InfoItem>
             ))}
           </InfoList>

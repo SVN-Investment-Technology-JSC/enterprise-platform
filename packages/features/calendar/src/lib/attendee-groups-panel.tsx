@@ -67,7 +67,7 @@ export function AttendeeGroupsPanel({
   return (
     <div className={styles.groupsWrap}>
       <div className={styles.treeScroll}>
-        {groups.length === 0 ? <p className={styles.empty}>Chưa có nhóm nào. Chọn người rồi lưu thành nhóm ở bên dưới.</p> : null}
+        {groups.length === 0 ? <p className={styles.empty}>Chưa có nhóm nào.</p> : null}
         {groups.map((group) =>
           editing?.id === group.id ? (
             <div key={group.id} className={styles.groupEdit}>

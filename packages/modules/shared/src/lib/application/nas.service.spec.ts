@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream';
-import { SharedForbiddenError, SharedNasNotFoundError, SharedValidationError } from '../domain/shared.error.js';
+import { SharedForbiddenError, SharedNasNotFoundError, SharedNasUnavailableError, SharedValidationError } from '../domain/shared.error.js';
 import type { NasCredentials, NasDirectorySnapshot, NasGateway } from './nas-gateway.port.js';
 import type { NasAccountRecord, NasRuleRecord } from './nas-rules.js';
 import { NasService, type NasTicketSigner } from './nas.service.js';
@@ -151,6 +151,17 @@ function setup(options: { connection?: Partial<NasConnectionRow> | null } = {}) 
         ],
       };
     },
+    info: async (_credentials, fullPath) => {
+      calls.push(`info ${fullPath}`);
+      if (fullPath === '/SAVINA/NAS-HONG') throw new SharedNasUnavailableError('NAS không trả lời.');
+      const known: Record<string, { isDir: boolean; sizeBytes?: number }> = {
+        '/SAVINA/HỢP ĐỒNG': { isDir: true },
+        '/SAVINA/HỢP ĐỒNG/Báo giá.pdf': { isDir: false, sizeBytes: 1200 },
+        '/KINH DOANH/Mật.pdf': { isDir: false, sizeBytes: 9 },
+      };
+      const entry = known[fullPath];
+      return entry ? { name: fullPath.split('/').pop()!, path: fullPath, modifiedAt: '2026-12-01T00:00:00.000Z', ...entry } : undefined;
+    },
     createFolder: async (_c, parent, name) => void calls.push(`mkdir ${parent} ${name}`),
     rename: async (_c, path, name) => void calls.push(`rename ${path} ${name}`),
     remove: async (_c, path) => void calls.push(`remove ${path}`),
@@ -283,6 +294,73 @@ describe('NasService – duyệt và thao tác tệp', () => {
     await expect(service.list(actor(), 'docker', '')).rejects.toBeInstanceOf(SharedNasNotFoundError);
     await expect(service.list(actor(), 'KINH DOANH', '')).rejects.toThrow(/không có quyền vào/);
     await expect(service.list(actor(), 'SAVINA', '../KINH DOANH')).rejects.toBeInstanceOf(SharedValidationError);
+  });
+
+  it('liên kết: tệp, thư mục, gốc thư mục chia sẻ trả tên, loại, thư mục chứa; không ghi nhật ký, không tải dữ liệu', async () => {
+    const { service, state } = await synced();
+    await expect(service.linkPreview(actor(), 'SAVINA', 'HỢP ĐỒNG/Báo giá.pdf')).resolves.toEqual({
+      status: 'ok',
+      share: 'SAVINA',
+      shareLabel: 'SAVINA',
+      path: 'HỢP ĐỒNG/Báo giá.pdf',
+      name: 'Báo giá.pdf',
+      isDir: false,
+      sizeBytes: 1200,
+      modifiedAt: '2026-12-01T00:00:00.000Z',
+      folderPath: 'HỢP ĐỒNG',
+    });
+    await expect(service.linkPreview(actor(), 'SAVINA', '/HỢP ĐỒNG/')).resolves.toMatchObject({ status: 'ok', name: 'HỢP ĐỒNG', isDir: true, folderPath: 'HỢP ĐỒNG' });
+    await expect(service.linkPreview(actor({ userId: 'u-bao' }), 'KINH DOANH', '')).resolves.toEqual({
+      status: 'ok',
+      share: 'KINH DOANH',
+      shareLabel: 'Kinh doanh',
+      path: '',
+      name: 'Kinh doanh',
+      isDir: true,
+      folderPath: '',
+    });
+    expect(state.logs).toEqual([]);
+  });
+
+  it('liên kết: người không có quyền, thư mục chia sẻ lạ, chưa ghép tài khoản NAS đều nhận cùng một kết quả, không lộ tên/loại/dung lượng, không gọi NAS', async () => {
+    const { service, calls } = await synced();
+    const before = calls.length;
+    const denied = { status: 'no_access', message: 'Bạn không có quyền xem mục này.' };
+    // thuyptd bị chặn đích danh ở KINH DOANH; "docker" không được ánh xạ; u-la chưa ghép tài khoản NAS.
+    await expect(service.linkPreview(actor(), 'KINH DOANH', 'Mật.pdf')).resolves.toEqual(denied);
+    await expect(service.linkPreview(actor(), 'KINH DOANH', 'không-có-file-này.pdf')).resolves.toEqual(denied);
+    await expect(service.linkPreview(actor(), 'docker', 'a')).resolves.toEqual(denied);
+    await expect(service.linkPreview(actor({ userId: 'u-la' }), 'SAVINA', 'HỢP ĐỒNG')).resolves.toEqual(denied);
+    expect(calls.slice(before).filter((call) => call.startsWith('info'))).toEqual([]);
+  });
+
+  it('liên kết: không còn ở vị trí cũ thì báo và trỏ thư mục cha gần nhất còn tồn tại; mục hệ thống coi như không có', async () => {
+    const { service } = await synced();
+    await expect(service.linkPreview(actor(), 'SAVINA', 'HỢP ĐỒNG/Cũ/Con/a.pdf')).resolves.toEqual({
+      status: 'missing',
+      message: 'Tệp hoặc thư mục này không còn ở vị trí cũ.',
+      share: 'SAVINA',
+      shareLabel: 'SAVINA',
+      nearestFolder: 'HỢP ĐỒNG',
+    });
+    await expect(service.linkPreview(actor(), 'SAVINA', 'Đã-xoá.pdf')).resolves.toMatchObject({ status: 'missing', nearestFolder: '' });
+    // Thư mục cha là TỆP (không phải thư mục) thì không dùng làm thư mục cha gần nhất.
+    await expect(service.linkPreview(actor(), 'SAVINA', 'HỢP ĐỒNG/Báo giá.pdf/x')).resolves.toMatchObject({ status: 'missing', nearestFolder: 'HỢP ĐỒNG' });
+    const hidden = await service.linkPreview(actor(), 'SAVINA', '@eaDir/x');
+    expect(hidden).toMatchObject({ status: 'missing', nearestFolder: '' });
+  });
+
+  it('liên kết: chặn path traversal, đường dẫn xấu; NAS hỏng thì báo; Kho NAS tắt thì báo gọn', async () => {
+    const { service } = await synced();
+    for (const bad of ['../KINH DOANH', 'a/../b', 'a\\b', 'a\0b', 'x'.repeat(4001)]) {
+      await expect(service.linkPreview(actor(), 'SAVINA', bad)).rejects.toBeInstanceOf(SharedValidationError);
+    }
+    for (const share of [undefined, '', 'a/b', 'a\\b', 'x'.repeat(256)]) {
+      await expect(service.linkPreview(actor(), share, '')).rejects.toBeInstanceOf(SharedValidationError);
+    }
+    await expect(service.linkPreview(actor(), 'SAVINA', 'NAS-HONG')).resolves.toEqual({ status: 'unavailable', message: 'NAS không trả lời.' });
+    const off = setup({ connection: { enabled: false } });
+    await expect(off.service.linkPreview(actor(), 'SAVINA', '')).resolves.toEqual({ status: 'disabled', message: 'Kho NAS chưa được bật cho công ty của bạn.' });
   });
 
   it('tải xuống, xem trước: phiếu trỏ đúng tệp; chỉ PDF, ảnh xem tại chỗ; ghi nhật ký', async () => {

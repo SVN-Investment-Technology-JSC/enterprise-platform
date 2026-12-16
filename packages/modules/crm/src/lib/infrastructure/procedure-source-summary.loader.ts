@@ -1,6 +1,7 @@
 import type { PeopleDirectory } from '../application/sales-store.port.js';
 import {
   businessPlanSourceSummary,
+  objectApprovalSourceSummary,
   quoteSourceSummary,
   type CrmSourceSummary,
   type SourcePlanFigures,
@@ -12,6 +13,9 @@ import { CRM_QUOTE_SOURCE_TYPE } from './postgres-quote.store.js';
 import { toNumber } from './sql-helpers.js';
 
 const num = (value: string | number | null | undefined): number => Number(value ?? 0);
+
+/** Lý do cần duyệt có số giá vốn, lợi nhuận, biên: dòng tương ứng trên hồ sơ Quy trình chỉ hiện với người có quyền xem giá vốn. */
+const COST_REASON_CODES: readonly string[] = ['MARGIN_BELOW_MIN', 'COST_UNKNOWN', 'PLAN_DEVIATION'];
 
 interface PlanFigureRow {
   revenue: string | null;
@@ -74,7 +78,7 @@ export async function loadSourceSummary(
           discount_percent: string;
           est_cost: string;
           version_margin: string | null;
-          approval_reasons: { message?: unknown }[] | null;
+          approval_reasons: { code?: unknown; message?: unknown }[] | null;
           plan_id: string | null;
         } & PlanFigureRow
       >(
@@ -107,9 +111,33 @@ export async function loadSourceSummary(
       estCost: num(row.est_cost),
       marginPercent: toNumber(row.version_margin),
       reasons: (Array.isArray(row.approval_reasons) ? row.approval_reasons : [])
-        .map((reason) => (typeof reason?.message === 'string' ? reason.message : ''))
-        .filter(Boolean),
+        .map((reason) => ({ message: typeof reason?.message === 'string' ? reason.message : '', cost: COST_REASON_CODES.includes(String(reason?.code ?? '')) }))
+        .filter((reason) => reason.message),
       plan: row.plan_id ? planFigures(row) : null,
+    });
+  }
+  if (sourceType === 'crm_contract_approval' || sourceType === 'crm_order_approval') {
+    const contract = sourceType === 'crm_contract_approval';
+    const row = (
+      await pool.query<{ object_id: string; code: string; customer_name: string; owner_user_id: string; amount: string }>(
+        contract
+          ? `SELECT a.object_id, k.code, c.name AS customer_name, k.owner_user_id, k.value AS amount
+               FROM crm_schema.object_approvals a JOIN crm_schema.contracts k ON k.id = a.object_id
+               JOIN crm_schema.customers c ON c.id = k.customer_id WHERE a.id = $1`
+          : `SELECT a.object_id, o.code, c.name AS customer_name, o.owner_user_id, o.total_amount AS amount
+               FROM crm_schema.object_approvals a JOIN crm_schema.sales_orders o ON o.id = a.object_id
+               JOIN crm_schema.customers c ON c.id = o.customer_id WHERE a.id = $1`,
+        [sourceId],
+      )
+    ).rows[0];
+    if (!row) return null;
+    return objectApprovalSourceSummary({
+      kind: contract ? 'CONTRACT' : 'ORDER',
+      objectId: row.object_id,
+      code: row.code,
+      customerName: row.customer_name,
+      ownerName: await personName(people, tenantId, row.owner_user_id),
+      totalAmount: num(row.amount),
     });
   }
   if (sourceType === CRM_BUSINESS_PLAN_SOURCE_TYPE) {
@@ -146,7 +174,7 @@ export async function loadSourceSummary(
           current: { profit: figures.profit, discountPercent: num(row.discount_percent) },
           baseline: baseline.figures,
           settings,
-        }).reasons.map((reason) => reason.message)
+        }).reasons.map((reason) => ({ message: reason.message, cost: true }))
       : [];
     return businessPlanSourceSummary({
       quoteId: row.quote_id,

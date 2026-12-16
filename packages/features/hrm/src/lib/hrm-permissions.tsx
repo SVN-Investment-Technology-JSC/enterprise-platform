@@ -26,6 +26,9 @@ export const BRANCH_VIEW_ACTIONS: Record<string, readonly HrmAction[]> = {
   'hrm.request': ['hrm.request.read'],
   'hrm.attendance': ['hrm.timesheet.read'],
   'hrm.employee': ['hrm.employee.read'],
+  // Tab Quyết định nhân sự; máy chủ lọc đúng nhánh và che lương. Hợp đồng (`hrm.contract`) hiện trong hồ sơ nhân viên,
+  // không có màn riêng nên không cần mở thêm quyền xem.
+  'hrm.decision': ['hrm.appointment.read.unit'],
 };
 
 /** Quyền dùng để hiện màn hình: quyền thật cộng quyền xem suy từ phạm vi nhánh. */
@@ -35,7 +38,7 @@ export function viewActionsOf(actions: readonly string[], dataScopes: readonly s
 
 const HrmPermissionsContext = createContext<{
   actions: readonly string[];
-  /** Loại dữ liệu có phạm vi xem theo nhánh (`hrm.request`, `hrm.attendance`, `hrm.employee`). */
+  /** Khu vực HRM có phạm vi xem theo nhánh (khoá trong `HRM_DATA_SCOPE`: `hrm.request`, `hrm.employee`, `hrm.decision`…). */
   dataScopes: readonly string[];
   loading: boolean;
   error: string;

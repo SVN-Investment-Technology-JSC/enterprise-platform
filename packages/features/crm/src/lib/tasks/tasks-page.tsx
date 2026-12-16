@@ -230,7 +230,6 @@ export function TasksPage({
       <PageHeader
         title="Việc cần xử lý"
         count={total}
-        description="Mọi việc duyệt của Bán hàng ở một chỗ: báo giá, phương án kinh doanh, đơn vượt hạn mức, điều chỉnh công nợ, phương án thầu."
         actions={
           <button type="button" className={styles.buttonGhost} disabled={loading} onClick={() => void load()}>
             <RefreshCw size={14} aria-hidden /> Làm mới

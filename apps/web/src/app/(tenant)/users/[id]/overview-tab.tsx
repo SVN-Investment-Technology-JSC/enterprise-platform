@@ -5,8 +5,14 @@ import { toast } from '@/components/ui/sonner';
 import { useUpdateUserMutation } from '@/store/tenant-api';
 import { errorMessage } from '../../authorization/user-permission-grants-dialog';
 import {
+  DEFAULT_TENANT_EMAIL_SUFFIX,
+  tenantEmailSuffixOf,
+} from '@enterprise-platform/contracts-identity';
+import { TenantEmailInput } from '../tenant-email-input';
+import {
   buildTenantEmail,
   sanitizeTenantEmailLocal,
+  tenantEmailSuffixError,
 } from '../tenant-user-email';
 import type { TenantCoreUser } from '../user-types';
 import { StatusBadge, UserCard } from '../user-ui';
@@ -42,15 +48,25 @@ export function OverviewTab({
   const emailId = useId();
   const passwordId = useId();
   const savedLocal = sanitizeTenantEmailLocal(user.email);
+  // Giữ đuôi đang có của chính email này (không tự đổi .com thành .vn); email lạ (vd. đã khoá) thì dùng đuôi mặc định.
+  const savedSuffix =
+    tenantEmailSuffixOf(user.email, tenantSlug) ?? DEFAULT_TENANT_EMAIL_SUFFIX;
   // Bản nháp chỉ chứa trường người dùng đã gõ; trường chưa đụng tới luôn theo dữ liệu mới nhất.
-  const [draft, setDraft] = useState<{ fullName?: string; email?: string }>({});
+  const [draft, setDraft] = useState<{
+    fullName?: string;
+    email?: string;
+    emailSuffix?: string;
+  }>({});
   const [password, setPassword] = useState('');
   const fullName = draft.fullName ?? user.fullName;
   const emailLocal = draft.email ?? savedLocal;
+  const emailSuffix = draft.emailSuffix ?? savedSuffix;
   const nameChanged = fullName.trim() !== user.fullName;
-  const emailChanged = emailLocal !== savedLocal;
+  const emailChanged = emailLocal !== savedLocal || emailSuffix !== savedSuffix;
   const dirty = nameChanged || emailChanged;
-  const valid = fullName.trim().length > 0 && emailLocal.length > 0;
+  const suffixError = emailChanged ? tenantEmailSuffixError(emailSuffix) : undefined;
+  const valid =
+    fullName.trim().length > 0 && emailLocal.length > 0 && !suffixError;
   const passwordValid =
     password.length >= MIN_PASSWORD && password.length <= MAX_PASSWORD;
 
@@ -63,7 +79,7 @@ export function OverviewTab({
         patch: {
           ...(nameChanged ? { fullName: fullName.trim() } : {}),
           ...(emailChanged
-            ? { email: buildTenantEmail(emailLocal, tenantSlug) }
+            ? { email: buildTenantEmail(emailLocal, tenantSlug, emailSuffix) }
             : {}),
         },
       }).unwrap();
@@ -116,25 +132,26 @@ export function OverviewTab({
                 <label htmlFor={emailId} className={LABEL}>
                   Email
                 </label>
-                <span className="flex items-center overflow-hidden rounded-md border border-[#e5e7eb] focus-within:border-[#ffc90a]">
-                  <input
-                    id={emailId}
-                    required
-                    autoComplete="username"
-                    readOnly={!canEdit}
-                    className="h-9 min-w-0 flex-1 bg-white px-2.5 text-[14px] outline-none read-only:bg-[#f6f7f9] read-only:text-slate-600"
-                    value={emailLocal}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        email: sanitizeTenantEmailLocal(e.target.value),
-                      })
-                    }
-                  />
-                  <span className="flex h-9 shrink-0 items-center border-l border-[#e5e7eb] bg-[#f6f7f9] px-2.5 text-[14px] text-slate-500">
-                    @{tenantSlug}.com
+                <TenantEmailInput
+                  id={emailId}
+                  required
+                  readOnly={!canEdit}
+                  tenantSlug={tenantSlug}
+                  local={emailLocal}
+                  suffix={emailSuffix}
+                  onChange={(next) =>
+                    setDraft({
+                      ...draft,
+                      email: next.local,
+                      emailSuffix: next.suffix,
+                    })
+                  }
+                />
+                {suffixError && (
+                  <span role="alert" className="text-[12px] text-red-700">
+                    {suffixError}
                   </span>
-                </span>
+                )}
               </div>
               <div className="flex flex-col gap-1">
                 <span className={LABEL}>Trạng thái</span>

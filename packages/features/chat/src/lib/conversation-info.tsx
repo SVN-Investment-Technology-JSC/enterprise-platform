@@ -5,13 +5,16 @@ import {
   CHAT_COMPANY_TITLE,
   CHAT_MAX_TITLE_LENGTH,
   CHAT_SHARED_PAGE_SIZE,
+  isChatGroupAdmin,
   type ChatAttachmentView,
   type ChatConversationView,
+  type ChatPerson,
+  type ChatPinnedMessageView,
   type ChatSharedItem,
   type ChatSharedKind,
 } from '@enterprise-platform/contracts-chat';
 import { Popconfirm, toast } from '@enterprise-platform/shared-ui';
-import { AlarmClock, Camera, ChevronDown, Film, ImageMinus, ImageUp, Link2, LoaderCircle, LogOut, Pencil, Trash2, Users, X } from 'lucide-react';
+import { AlarmClock, BarChart3, Camera, ChevronDown, Copy, EyeOff, Film, ImageMinus, ImageUp, Link2, LoaderCircle, LogOut, NotebookPen, Pencil, PinOff, Trash2, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
 import { attachmentUrl, fileIcon, ImageLightbox, openFile, useAttachmentUrl, useChatFilePreview, useInView, type SetGroupAvatar } from './attachments';
 import { prepareAvatarImage } from './avatar-image';
@@ -20,7 +23,17 @@ import { dateTimeLabel, formatBytes, isSafeLink, linkHost, type NameOf } from '.
 import styles from './chat.module.scss';
 import { ConversationAvatar } from './conversation-avatar';
 import { AliasDialog } from './alias-dialog';
+import { DeleteConversationDialog } from './conversation-dialogs';
+import type { ConversationPrefsChange } from './chat-context';
 import { DirectAliasControls } from './direct-alias-controls';
+import { NotesDialog, PollsDialog } from './group-board';
+import { CreateGroupDialog } from './group-dialog';
+import { GroupManageDialog } from './group-manage-dialog';
+import { GroupMembersDialog } from './group-members-dialog';
+import { inviteUrl, mayEditGroupInfo, mayPinInGroup } from './group-model';
+import info from './group-info.module.scss';
+import { InfoQuickActions } from './info-quick-actions';
+import { useGroupBoard, useGroupInfo } from './use-group-info';
 import { UserAvatar } from './user-avatar';
 
 /** Số mục xem trước trong panel; "Xem tất cả" mở hộp thoại có phân trang. */
@@ -33,11 +46,11 @@ const EMPTY_TEXT: Readonly<Record<ChatSharedKind, string>> = {
   link: 'Chưa có liên kết nào được chia sẻ.',
 };
 
-type SectionKey = ChatSharedKind | 'members';
+type SectionKey = ChatSharedKind | 'members' | 'board' | 'pinned' | 'common' | 'security';
 type SectionState = Readonly<Record<SectionKey, boolean>>;
 
 const SECTIONS_STORAGE_KEY = 'ep-chat:info-sections';
-const DEFAULT_SECTIONS: SectionState = { members: true, media: true, file: true, link: true };
+const DEFAULT_SECTIONS: SectionState = { members: true, board: true, pinned: true, common: true, security: true, media: true, file: true, link: true };
 
 function readSections(): SectionState {
   try {
@@ -45,7 +58,16 @@ function readSections(): SectionState {
     if (!raw) return DEFAULT_SECTIONS;
     const parsed = JSON.parse(raw) as Partial<Record<SectionKey, unknown>>;
     const pick = (key: SectionKey) => (typeof parsed[key] === 'boolean' ? (parsed[key] as boolean) : DEFAULT_SECTIONS[key]);
-    return { members: pick('members'), media: pick('media'), file: pick('file'), link: pick('link') };
+    return {
+      members: pick('members'),
+      board: pick('board'),
+      pinned: pick('pinned'),
+      common: pick('common'),
+      security: pick('security'),
+      media: pick('media'),
+      file: pick('file'),
+      link: pick('link'),
+    };
   } catch {
     return DEFAULT_SECTIONS;
   }
@@ -538,38 +560,65 @@ export interface ConversationInfoPanelProps {
   readonly conversation: ChatConversationView;
   readonly title: string;
   readonly nameOf: NameOf;
+  /** Mã người dùng của mình (cho bộ chọn thành viên và quyền tạo bình chọn). */
+  readonly me?: string;
+  readonly people?: readonly ChatPerson[];
   /** Tăng mỗi khi có tin mới/sửa/thu hồi: panel tải lại các mục đang mở. */
   readonly version: number;
   readonly onClose: () => void;
-  /** Mở hộp thoại thông tin nhóm có sẵn (đổi tên, thêm/mời ra thành viên). */
-  readonly onOpenGroupInfo: () => void;
   readonly onChanged: (conversation: ChatConversationView) => void;
   /** Đã xoá lịch sử phía mình: cuộc đang mở xoá dải tin. */
   readonly onCleared: () => void;
   readonly onLeft: () => void;
   /** Chỉ có ở nhóm. */
   readonly onSetGroupAvatar?: SetGroupAvatar;
-  /** Có thì hiện dòng "Nhắc hẹn" mở danh sách nhắc hẹn của hội thoại. */
+  /** Có thì hiện dòng "Danh sách nhắc hẹn" mở danh sách nhắc hẹn của hội thoại. */
   readonly onOpenReminders?: () => void;
+  /** Ghim cuộc, tắt thông báo (có hạn), ẩn trò chuyện: do khung chat áp (cập nhật ngay, lỗi thì báo). */
+  readonly onPrefs?: (patch: ConversationPrefsChange) => void;
+  /** Nút "Tìm tin nhắn": mở ô tìm của hội thoại. */
+  readonly onSearch?: () => void;
+  /** Mở chat 1-1 với một người (menu thành viên). */
+  readonly onOpenDirect?: (userId: string) => void;
+  /** Mở một cuộc khác (nhóm chung, nhóm vừa tạo). */
+  readonly onOpenConversation?: (conversation: ChatConversationView) => void;
+  /** Tin đang ghim (mới ghim trước) và các thao tác trên chúng. */
+  readonly pins?: readonly ChatPinnedMessageView[];
+  readonly onJumpToMessage?: (messageId: string) => void;
+  readonly onUnpin?: (messageId: string) => void;
+  /** Ghi chú và bình chọn của nhóm (do khung chat giữ để hiện thanh ở đầu hội thoại). */
+  readonly board?: ReturnType<typeof useGroupBoard>;
+  /** Chat 1-1: các nhóm mình và người kia cùng ở. */
+  readonly commonGroups?: readonly ChatConversationView[];
 }
 
 /**
- * Panel "Thông tin hội thoại" bên phải khung tin (màn hẹp thì phủ lên như ngăn kéo): ảnh và tên cuộc trò chuyện,
- * thành viên (nhóm), ảnh/video, tệp, liên kết đã chia sẻ (thu gọn được, "Xem tất cả" có phân trang), xoá lịch sử phía
- * mình và rời nhóm.
+ * Panel "Thông tin hội thoại" bên phải khung tin (màn hẹp thì phủ lên như ngăn kéo), theo bố cục của Zalo: ảnh và tên, hàng nút nhanh
+ * (tắt thông báo, ghim, thêm thành viên / tạo nhóm, quản lý nhóm, tìm tin), Thành viên nhóm, Bảng tin nhóm (nhắc hẹn, ghi chú, bình chọn),
+ * Tin nhắn đã ghim, Ảnh/Video, File, Link, Thiết lập bảo mật (ẩn trò chuyện), rồi xoá lịch sử, rời nhóm, giải tán nhóm.
  */
 export function ConversationInfoPanel({
   conversation,
   title,
   nameOf,
+  me = '',
+  people = [],
   version,
   onClose,
-  onOpenGroupInfo,
   onChanged,
   onCleared,
   onLeft,
   onSetGroupAvatar,
   onOpenReminders,
+  onPrefs,
+  onSearch,
+  onOpenDirect,
+  onOpenConversation,
+  pins = [],
+  onJumpToMessage,
+  onUnpin,
+  board,
+  commonGroups = [],
 }: ConversationInfoPanelProps) {
   const [sections, setSections] = useState<SectionState>(readSections);
   const [library, setLibrary] = useState<ChatSharedKind | null>(null);
@@ -577,6 +626,8 @@ export function ConversationInfoPanel({
   const [error, setError] = useState<string | null>(null);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [renamingCompany, setRenamingCompany] = useState(false);
+  const [renamingGroup, setRenamingGroup] = useState(false);
+  const [dialog, setDialog] = useState<'members' | 'add' | 'manage' | 'notes' | 'polls' | 'new-group' | 'dissolve' | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   // Gộp các lần tăng liền nhau (nhiều tín hiệu cùng lúc) thành một lần tải lại.
   const [settledVersion, setSettledVersion] = useState(version);
@@ -587,11 +638,18 @@ export function ConversationInfoPanel({
 
   const id = conversation.id;
   const isGroup = conversation.kind === 'group';
+  const isDirect = conversation.kind === 'direct';
   const isMember = conversation.myRole !== null;
-  // Nhóm: mọi thành viên đổi ảnh/tên. Cuộc chung toàn công ty: chỉ người có quyền quản lý (máy chủ báo `canManage`).
+  // Nhóm: đổi ảnh/tên theo thiết lập nhóm (trưởng/phó nhóm luôn được). Cuộc chung toàn công ty: chỉ người có quyền quản lý (máy chủ báo `canManage`).
   const isCompany = conversation.kind === 'company';
-  const canEditIdentity = (isGroup && isMember) || (isCompany && conversation.canManage === true);
+  const admin = isGroup && isChatGroupAdmin(conversation.myRole);
+  const canEditIdentity = (isGroup && mayEditGroupInfo(conversation)) || (isCompany && conversation.canManage === true);
   const customCompanyTitle = isCompany && conversation.title && conversation.title !== CHAT_COMPANY_TITLE ? conversation.title : '';
+  const { info: groupInfo, setInfo: setGroupInfo } = useGroupInfo(id, isGroup, version);
+  const canPinBoard = mayPinInGroup(conversation);
+  const inviteToken = groupInfo?.inviteToken ?? null;
+  const pendingRequests = groupInfo?.joinRequests.length ?? 0;
+  const closeDialog = () => setDialog(null);
 
   const toggle = (key: SectionKey) =>
     setSections((current) => {
@@ -606,6 +664,18 @@ export function ConversationInfoPanel({
       await work();
     } catch (cause) {
       setError(errorText(cause, fallback));
+    }
+  };
+
+  const hideConversation = () => onPrefs?.({ hidden: true });
+
+  const copyInvite = async () => {
+    if (!inviteToken) return;
+    try {
+      await navigator.clipboard.writeText(inviteUrl(inviteToken));
+      toast.success('Đã sao chép link tham gia nhóm.');
+    } catch {
+      toast.error('Không sao chép được link.');
     }
   };
 
@@ -641,10 +711,12 @@ export function ConversationInfoPanel({
     setAvatarFile(file);
   };
 
-  const subtitle =
-    conversation.kind === 'direct' ? 'Trò chuyện 1-1' : `${conversation.memberCount} thành viên`;
+  const subtitle = conversation.kind === 'direct' ? 'Trò chuyện 1-1' : `${conversation.memberCount} thành viên`;
   const groupAvatarAction = canEditIdentity ? onSetGroupAvatar : undefined;
   const openImage: OpenImage = (url, attachment) => setPreview({ url, attachment });
+  const noteCount = board?.notes.length ?? 0;
+  const openPolls = board?.polls.filter((poll) => !poll.closed).length ?? 0;
+  const peer = isDirect && conversation.peerUserId ? people.find((person) => person.id.toLowerCase() === conversation.peerUserId?.toLowerCase()) : undefined;
 
   return (
     <>
@@ -692,7 +764,7 @@ export function ConversationInfoPanel({
             ) : null}
             {canEditIdentity ? (
               <div className={styles.infoHeroActions}>
-                <button type="button" className={styles.infoChip} onClick={isCompany ? () => setRenamingCompany(true) : onOpenGroupInfo}>
+                <button type="button" className={styles.infoChip} onClick={isCompany ? () => setRenamingCompany(true) : () => setRenamingGroup(true)}>
                   <Pencil aria-hidden="true" /> Đổi tên
                 </button>
                 <button type="button" className={styles.infoChip} disabled={avatarFile !== null} onClick={pickAvatar}>
@@ -714,6 +786,18 @@ export function ConversationInfoPanel({
                 ) : null}
               </div>
             ) : null}
+            {onPrefs ? (
+              <InfoQuickActions
+                conversation={conversation}
+                canAddMembers={isGroup && isMember}
+                canManage={admin}
+                onPrefs={onPrefs}
+                onSearch={() => onSearch?.()}
+                onAddMembers={() => setDialog('add')}
+                onCreateGroup={() => setDialog('new-group')}
+                onManage={() => setDialog('manage')}
+              />
+            ) : null}
           </div>
 
           {error ? (
@@ -723,15 +807,15 @@ export function ConversationInfoPanel({
           ) : null}
 
           {isGroup ? (
-            <Section id="chat-info-members" title="Thành viên" open={sections.members} onToggle={() => toggle('members')}>
-              <button type="button" className={styles.sharedRow} onClick={onOpenGroupInfo}>
+            <Section id="chat-info-members" title="Thành viên nhóm" open={sections.members} onToggle={() => toggle('members')}>
+              <button type="button" className={styles.sharedRow} onClick={() => setDialog('members')}>
                 <span className={styles.sharedRowIcon} aria-hidden="true">
                   <Users />
                 </span>
                 <span className={styles.sharedRowText}>
                   <span className={styles.sharedRowTitle}>{conversation.memberCount} thành viên</span>
-                  <span className={styles.sharedRowMeta}>Xem, thêm hoặc mời thành viên ra khỏi nhóm</span>
                 </span>
+                {pendingRequests > 0 && admin ? <span className={info.rowDot} title="Yêu cầu chờ duyệt">{pendingRequests}</span> : null}
                 <span className={styles.memberStack} aria-hidden="true">
                   {conversation.memberIds.slice(0, 4).map((userId) => (
                     <UserAvatar key={userId} userId={userId} size={22} title={nameOf(userId)} />
@@ -741,18 +825,52 @@ export function ConversationInfoPanel({
             </Section>
           ) : null}
 
-          {onOpenReminders ? (
-            <div>
-              <button type="button" className={styles.sharedRow} onClick={onOpenReminders}>
-                <span className={styles.sharedRowIcon} aria-hidden="true">
-                  <AlarmClock />
-                </span>
-                <span className={styles.sharedRowText}>
-                  <span className={styles.sharedRowTitle}>Nhắc hẹn</span>
-                  <span className={styles.sharedRowMeta}>Xem, tạo và sửa nhắc hẹn của cuộc trò chuyện này</span>
-                </span>
-              </button>
+          {isGroup && board ? (
+            <Section id="chat-info-board" title="Bảng tin nhóm" open={sections.board} onToggle={() => toggle('board')}>
+              {onOpenReminders ? <BoardRow icon={<AlarmClock />} title="Danh sách nhắc hẹn" onClick={onOpenReminders} /> : null}
+              <BoardRow icon={<NotebookPen />} title="Ghi chú" count={noteCount} onClick={() => setDialog('notes')} />
+              <BoardRow icon={<BarChart3 />} title="Bình chọn" count={openPolls} onClick={() => setDialog('polls')} />
+            </Section>
+          ) : onOpenReminders ? (
+            <div className={info.looseRow}>
+              <BoardRow icon={<AlarmClock />} title="Danh sách nhắc hẹn" onClick={onOpenReminders} />
             </div>
+          ) : null}
+
+          {pins.length > 0 ? (
+            <Section id="chat-info-pinned" title={`Tin nhắn đã ghim (${pins.length})`} open={sections.pinned} onToggle={() => toggle('pinned')}>
+              <div className={styles.sharedList}>
+                {pins.map((pin) => (
+                  <div key={pin.message.id} className={styles.sharedRow}>
+                    <button type="button" className={info.pinJump} onClick={() => onJumpToMessage?.(pin.message.id)} title="Xem tin nhắn">
+                      <span className={styles.sharedRowTitle}>{nameOf(pin.message.senderId)}</span>
+                      <span className={styles.sharedRowMeta}>{pin.message.body.replace(/\s+/g, ' ').trim() || 'Tệp đính kèm'}</span>
+                    </button>
+                    {onUnpin && (conversation.kind !== 'group' || canPinBoard) ? (
+                      <button type="button" className={styles.iconButton} aria-label="Bỏ ghim" title="Bỏ ghim" onClick={() => onUnpin(pin.message.id)}>
+                        <PinOff aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            </Section>
+          ) : null}
+
+          {isDirect && commonGroups.length > 0 ? (
+            <Section id="chat-info-common" title={`Nhóm chung (${commonGroups.length})`} open={sections.common} onToggle={() => toggle('common')}>
+              <div className={styles.sharedList}>
+                {commonGroups.map((group) => (
+                  <button key={group.id} type="button" className={styles.sharedRow} onClick={() => onOpenConversation?.(group)}>
+                    <ConversationAvatar conversation={group} size={32} />
+                    <span className={styles.sharedRowText}>
+                      <span className={styles.sharedRowTitle}>{group.title ?? 'Nhóm'}</span>
+                      <span className={styles.sharedRowMeta}>{group.memberCount} thành viên</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </Section>
           ) : null}
 
           <SharedSection
@@ -783,6 +901,20 @@ export function ConversationInfoPanel({
             onOpenImage={openImage}
           />
 
+          {onPrefs || (isGroup && inviteToken) ? (
+            <Section id="chat-info-security" title="Thiết lập bảo mật" open={sections.security} onToggle={() => toggle('security')}>
+              {isGroup && inviteToken ? (
+                <div className={info.linkRow}>
+                  <code title={inviteUrl(inviteToken)}>{inviteUrl(inviteToken)}</code>
+                  <button type="button" className={styles.iconButton} aria-label="Sao chép link tham gia nhóm" title="Sao chép link tham gia nhóm" onClick={() => void copyInvite()}>
+                    <Copy aria-hidden="true" />
+                  </button>
+                </div>
+              ) : null}
+              {onPrefs ? <BoardRow icon={<EyeOff />} title="Ẩn trò chuyện" onClick={hideConversation} /> : null}
+            </Section>
+          ) : null}
+
           <div className={styles.infoDangerZone}>
             <Popconfirm
               title="Xoá lịch sử trò chuyện?"
@@ -799,7 +931,11 @@ export function ConversationInfoPanel({
             {isGroup && isMember ? (
               <Popconfirm
                 title="Rời nhóm?"
-                description="Bạn sẽ không còn nhận tin của nhóm này. Người trong nhóm có thể thêm bạn lại."
+                description={
+                  conversation.myRole === 'owner'
+                    ? 'Bạn là trưởng nhóm: quyền trưởng nhóm sẽ chuyển cho phó nhóm (hoặc người vào nhóm sớm nhất). Người trong nhóm có thể thêm bạn lại.'
+                    : 'Bạn sẽ không còn nhận tin của nhóm này. Người trong nhóm có thể thêm bạn lại.'
+                }
                 okText="Rời nhóm"
                 okType="danger"
                 placement="top"
@@ -809,6 +945,11 @@ export function ConversationInfoPanel({
                   <LogOut aria-hidden="true" /> Rời nhóm
                 </button>
               </Popconfirm>
+            ) : null}
+            {isGroup && conversation.myRole === 'owner' ? (
+              <button type="button" className={styles.infoDangerButton} onClick={() => setDialog('dissolve')}>
+                <Trash2 aria-hidden="true" /> Giải tán nhóm
+              </button>
             ) : null}
           </div>
         </div>
@@ -825,6 +966,23 @@ export function ConversationInfoPanel({
           maxLength={CHAT_MAX_TITLE_LENGTH}
           onSave={async (name) => onChanged(await chatApi.update(id, { title: name?.trim() ?? '' }))}
           onClose={() => setRenamingCompany(false)}
+        />
+      ) : null}
+      {renamingGroup ? (
+        <AliasDialog
+          realName={conversation.title ?? ''}
+          initial={conversation.title ?? ''}
+          title="Đổi tên nhóm"
+          description="Mọi thành viên đều thấy tên mới."
+          fieldLabel="Tên nhóm"
+          clearLabel={null}
+          showRealName={false}
+          maxLength={CHAT_MAX_TITLE_LENGTH}
+          onSave={async (name) => {
+            if (!name?.trim()) throw new Error('Nhập tên nhóm.');
+            onChanged(await chatApi.update(id, { title: name.trim() }));
+          }}
+          onClose={() => setRenamingGroup(false)}
         />
       ) : null}
       {avatarFile ? (
@@ -844,6 +1002,105 @@ export function ConversationInfoPanel({
       {preview ? (
         <ImageLightbox url={preview.url} attachment={preview.attachment} onClose={() => setPreview(null)} onSetGroupAvatar={groupAvatarAction} />
       ) : null}
+      {dialog === 'members' || dialog === 'add' ? (
+        <GroupMembersDialog
+          conversation={conversation}
+          groupInfo={groupInfo}
+          nameOf={nameOf}
+          people={people}
+          me={me}
+          startAdding={dialog === 'add'}
+          onClose={closeDialog}
+          onConversation={onChanged}
+          onGroupInfo={setGroupInfo}
+          onOpenDirect={(userId) => {
+            closeDialog();
+            onOpenDirect?.(userId);
+          }}
+        />
+      ) : null}
+      {dialog === 'manage' ? (
+        <GroupManageDialog
+          conversation={conversation}
+          groupInfo={groupInfo}
+          nameOf={nameOf}
+          me={me}
+          onGroupInfo={setGroupInfo}
+          onConversation={onChanged}
+          onDissolved={() => {
+            closeDialog();
+            onLeft();
+          }}
+          onClose={closeDialog}
+        />
+      ) : null}
+      {dialog === 'notes' && board ? (
+        <NotesDialog
+          conversationId={id}
+          notes={board.notes}
+          canWrite={canPinBoard}
+          isAdmin={admin}
+          me={me}
+          nameOf={nameOf}
+          onChange={board.setNotes}
+          onClose={closeDialog}
+        />
+      ) : null}
+      {dialog === 'polls' && board ? (
+        <PollsDialog
+          conversationId={id}
+          polls={board.polls}
+          canCreate={canPinBoard}
+          isAdmin={admin}
+          me={me}
+          nameOf={nameOf}
+          onChange={board.setPolls}
+          onClose={closeDialog}
+        />
+      ) : null}
+      {dialog === 'new-group' ? (
+        <CreateGroupDialog
+          floating
+          me={me}
+          people={people}
+          initialMembers={peer ? [peer] : []}
+          onClose={closeDialog}
+          onCreated={(created) => {
+            closeDialog();
+            onOpenConversation?.(created);
+          }}
+        />
+      ) : null}
+      {dialog === 'dissolve' ? (
+        <DeleteConversationDialog
+          title="Giải tán nhóm?"
+          name={conversation.title ?? 'Nhóm'}
+          description="Mọi thành viên sẽ rời nhóm và không mở lại được. Hành động này không hoàn tác được."
+          confirmLabel="Giải tán nhóm"
+          busyLabel="Đang giải tán…"
+          errorFallback="Không giải tán được nhóm."
+          onConfirm={async () => {
+            await chatApi.dissolveGroup(id);
+            onLeft();
+          }}
+          onClose={closeDialog}
+        />
+      ) : null}
     </>
+  );
+}
+
+/** Một dòng của "Bảng tin nhóm" / "Thiết lập bảo mật": biểu tượng, tên, (số lượng), bấm để mở. */
+function BoardRow({ icon, title, count, onClick }: { icon: ReactNode; title: string; count?: number; onClick: () => void }) {
+  return (
+    <button type="button" className={styles.sharedRow} onClick={onClick}>
+      <span className={styles.sharedRowIcon} aria-hidden="true">
+        {icon}
+      </span>
+      <span className={styles.sharedRowText}>
+        <span className={styles.sharedRowTitle}>{title}</span>
+      </span>
+      {count ? <span className={info.rowDot}>{count}</span> : null}
+    </button>
   );
 }

@@ -1,6 +1,2 @@
-const TENANT_EMAIL_PATTERN = /^[^\s@]+@([a-z0-9]+(?:-[a-z0-9]+)*)\.(?:com|local)$/i;
-
-export function tenantSlugFromEmail(email: string | undefined): string | undefined {
-  const match = email?.trim().match(TENANT_EMAIL_PATTERN);
-  return match?.[1]?.toLowerCase();
-}
+/** Quy tắc email tenant dùng chung cho API, web và nhập dữ liệu: xem `@enterprise-platform/contracts-identity` (tenant-email). */
+export { parseTenantEmail, tenantSlugFromEmail } from '@enterprise-platform/contracts-identity';

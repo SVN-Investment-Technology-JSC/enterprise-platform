@@ -1,6 +1,4 @@
 import {
-  customFieldError,
-  parseFieldOptions,
   previewQuoteCode,
   quoteCodePatternError,
   quoteFormNameError,
@@ -34,19 +32,5 @@ describe('mẫu mã báo giá', () => {
       { name: 'A', isDefault: true, active: true, sortOrder: 5 },
     ];
     expect(sortQuoteForms(rows).map((r) => r.name)).toEqual(['A', 'B', 'C']);
-  });
-});
-
-describe('trường tuỳ biến của báo giá', () => {
-  it('tách lựa chọn theo dòng, bỏ trống và trùng', () => {
-    expect(parseFieldOptions(' A \n\nB\r\nA')).toEqual(['A', 'B']);
-  });
-  it('kiểm nhập', () => {
-    const base = { name: 'Nguồn', fieldType: 'TEXT', optionsText: '', sortOrder: '' };
-    expect(customFieldError(base)).toBeUndefined();
-    expect(customFieldError({ ...base, name: ' ' })).toMatch(/tên trường/);
-    expect(customFieldError({ ...base, sortOrder: 'x' })).toMatch(/Thứ tự/);
-    expect(customFieldError({ ...base, fieldType: 'SELECT' })).toMatch(/lựa chọn/);
-    expect(customFieldError({ ...base, fieldType: 'SELECT', optionsText: 'A' })).toBeUndefined();
   });
 });

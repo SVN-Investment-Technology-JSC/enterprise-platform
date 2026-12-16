@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEve
 import { BrandLogo } from './brand-logo';
 import { ClassicHomeFallback } from './shell-icons';
 import { isCoreApp } from './core-apps';
+import { coreAppGlyph } from './core-app-icons';
 import { sortForLauncher } from './module-launcher-order';
 import { MODULE_SLOT_MAP, type ModuleSlotId } from './module-slots';
 import styles from './module-launcher.module.scss';
@@ -60,7 +61,9 @@ function ModuleIcon({ module }: { readonly module: LauncherModule }) {
   const className = `${styles.icon} ${styles[`c-${badgeColorOf(module.key)}`]}`;
   const badge = (
     <span className={className} aria-hidden>
-      <span className={styles.iconText}>{module.icon || module.name.trim().charAt(0).toUpperCase()}</span>
+      {coreAppGlyph(module.key, 16) ?? (
+        <span className={styles.iconText}>{module.icon || module.name.trim().charAt(0).toUpperCase()}</span>
+      )}
     </span>
   );
   const slot = MODULE_SLOT_MAP[module.key];
@@ -270,6 +273,7 @@ export function ModuleLauncherPanel({ modules, failed, moduleKey, homeHref, dash
                     slot={MODULE_SLOT_MAP[module.key]}
                     name={module.name}
                     code={module.icon || module.name.trim().charAt(0).toUpperCase()}
+                    glyph={isCoreApp(module.key) ? (size) => coreAppGlyph(module.key, size) : undefined}
                   />
                 );
                 if (!isActive(module)) {

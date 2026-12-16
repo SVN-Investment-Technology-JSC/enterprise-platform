@@ -28,8 +28,11 @@ import type { QuoteSummary } from './quotes.js';
 import type { ReceiptSummary, ReceivableAdjustment } from './receivables.js';
 import type { WarrantyCaseSummary } from './warranty.js';
 
-/** `true` chỉ khi bộ khoá phủ hết trường của dòng; thiếu trường nào thì lỗi biên dịch ở phép gán bên dưới. */
-type Covers<TRow, TKey> = [Exclude<keyof TRow, TKey>] extends [never] ? true : false;
+/**
+ * `true` chỉ khi bộ khoá phủ hết trường của dòng; thiếu trường nào thì lỗi biên dịch ở phép gán bên dưới.
+ * `readOnly` là cờ hiển thị do máy chủ gắn khi bản ghi chỉ thấy nhờ phạm vi nhánh, không phải cột để sắp xếp.
+ */
+type Covers<TRow, TKey> = [Exclude<keyof TRow, TKey | 'readOnly'>] extends [never] ? true : false;
 
 describe('khoá sắp xếp danh sách CRM', () => {
   it('mỗi danh sách sắp được theo mọi trường của dòng', () => {

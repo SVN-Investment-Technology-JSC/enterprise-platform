@@ -1,5 +1,6 @@
 import {
   SHARED_FOLDER_ASSISTANT_SEGMENT,
+  SHARED_NAS_LINK_PATH,
   SHARED_TRASH_PATHS,
   type CreateSharedDocumentRequest,
   type CreateSharedDocumentResponse,
@@ -12,6 +13,7 @@ import {
   type CreateSharedNasUploadRequest,
   type SharedNasAccount,
   type SharedNasConnectionSettings,
+  type SharedNasLinkPreview,
   type SharedNasListing,
   type SharedNasOverview,
   type SharedNasPermission,
@@ -55,6 +57,17 @@ export interface SharedApiError {
   readonly documentId?: string;
 }
 
+/**
+ * Hết phiên: về trang chủ; riêng khi đang mở một LIÊN KẾT KHO NAS (`/modules/shared/nas?share=…`, dán trong chat) thì sang trang đăng nhập kèm
+ * đường dẫn để đăng nhập xong quay lại đúng liên kết.
+ */
+export function loginUrlForCurrentPage(): string {
+  const { pathname, search } = window.location;
+  return pathname.replace(/\/+$/, '') === SHARED_NAS_LINK_PATH && search.length > 1
+    ? `/login?next=${encodeURIComponent(`${pathname.replace(/\/+$/, '')}${search}`)}`
+    : '/';
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // `authFetch` tự gắn cookie phiên, `x-csrf-token` và làm mới phiên một lần khi gặp 401.
   const response = await authFetch(`${API}${path}`, {
@@ -62,7 +75,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
   });
   if (response.status === 401) {
-    window.location.assign('/');
+    window.location.assign(loginUrlForCurrentPage());
     throw { code: 'UNAUTHENTICATED', message: 'Phiên đăng nhập đã hết.' } satisfies SharedApiError;
   }
   if (response.status === 204) return undefined as T;
@@ -108,6 +121,9 @@ export const linkNasAccount = (name: string, erpUserId: string | null) =>
 /* Kho NAS (người dùng). */
 const nasShare = (share: string) => `/nas/shares/${encodeURIComponent(share)}`;
 export const loadNasOverview = () => request<SharedNasOverview>('/nas', { cache: 'no-store' });
+/** Hỏi nhanh một liên kết Kho NAS (kiểm quyền người xem ở máy chủ). */
+export const previewNasLink = (share: string, path: string) =>
+  request<SharedNasLinkPreview>(`/nas/link-preview?${new URLSearchParams({ share, path })}`, { cache: 'no-store' });
 export const listNasEntries = (share: string, path: string, offset = 0) =>
   request<SharedNasListing>(`${nasShare(share)}/entries?${new URLSearchParams({ path, offset: String(offset) })}`, {
     cache: 'no-store',

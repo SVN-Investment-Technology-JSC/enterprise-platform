@@ -383,6 +383,7 @@ import { WorkspaceChatRemindersController } from './presentation/workspace-chat-
           directory,
           new HttpProcedureReversalChecker(),
           new HttpProcedureStepsReader(),
+          new HttpProjectDataScope(),
         ),
       inject: [WORKSPACE_STORE, DirectoryService],
     },

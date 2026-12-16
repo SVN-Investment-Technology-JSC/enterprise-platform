@@ -78,6 +78,7 @@ import {
   InstanceSourceValue,
   SourceSummaryCard,
 } from './instance-source';
+import { LinkedChildrenValue } from './linked-instance-refs';
 import { LinkedPanel } from './linked-panel';
 import { SlaBadge } from './sla-badge';
 import { StartInstanceForm, type StartHandoff, type StartProcedureInput } from './start-instance-form';
@@ -797,6 +798,8 @@ export function WorkspaceBoard({
     setSelectedId(undefined);
     writeCaseHash(undefined, 'replace');
   };
+  /** Hồ sơ người xem đang thấy: mã hồ sơ cha/con nối tiếp chỉ bấm mở được khi hồ sơ đó có trong đây (hoặc server cho xem). */
+  const visibleIds = useMemo(() => new Set(instances.map((instance) => instance.id)), [instances]);
   /** Chọn hồ sơ từ trong chi tiết (hồ sơ điều chỉnh, hồ sơ liên quan): giao diện mới thì chuyển cửa sổ sang hồ sơ đó. */
   const selectCase = (instanceId: string | undefined) => {
     if (layoutA && instanceId) openCase(instanceId, 'replace');
@@ -1968,6 +1971,7 @@ export function WorkspaceBoard({
                 instance: selected,
                 project: selectedProject,
                 projectPending: selectedProjectPending,
+                linkOptions: { visibleIds, onOpen: (id: string) => selectCase(id) },
                 headerActions,
                 headNotes,
                 tabs: detailTabItems,
@@ -2045,9 +2049,17 @@ export function WorkspaceBoard({
                   <div>
                     <dt>Nguồn</dt>
                     <dd>
-                      <InstanceSourceValue instance={selected} />
+                      <InstanceSourceValue instance={selected} visibleIds={visibleIds} onOpen={(id) => selectCase(id)} />
                     </dd>
                   </div>
+                  {selected.linkedChildren?.length ? (
+                    <div>
+                      <dt>Hồ sơ nối tiếp</dt>
+                      <dd>
+                        <LinkedChildrenValue instance={selected} visibleIds={visibleIds} onOpen={(id) => selectCase(id)} />
+                      </dd>
+                    </div>
+                  ) : null}
                   {/* Hồ sơ của dự án: hiện dự án nào, bấm mở thẳng dự án / công việc bên Workspace. */}
                   {selectedProject ? (
                     <div>

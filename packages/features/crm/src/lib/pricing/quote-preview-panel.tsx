@@ -19,6 +19,7 @@ import { SettingsHeader } from '../settings/settings-kit';
 import { Callout, Card, DataTable, FormSection, IconAction, MoneyCell, NUMERIC_COLUMN, type DataColumn } from '../ui';
 import local from './pricing.module.scss';
 import { NO_PRICE_LISTS_TEXT, PICK_PRICE_LIST_FIRST, PriceListSelect, priceListOptions, todayInVietnam, usePriceLists } from './price-list-select';
+import { QuickAddCustomer } from '../components/quick-add-customer';
 import { useCustomerOptions } from './pricing-options';
 import { buildPricingSheet, formatMoney, formatPercent, parseInputNumber, parseVatRate } from './pricing.model';
 
@@ -149,27 +150,31 @@ export function QuotePreviewPanel() {
 
   return (
     <>
-      <SettingsHeader
-        tab="quote-preview"
-        description="Chọn bảng giá, khách hoặc nhóm khách và vài mặt hàng để xem chính sách nào áp, chiết khấu, thuế, tổng tiền ra sao. Không lưu gì."
-      />
+      <SettingsHeader tab="quote-preview" />
       <Card title="Điều kiện tính giá" icon={<Calculator size={16} aria-hidden />} aria-label="Thử tính giá">
         <FormSection columns={4}>
           <Field label="Bảng giá" required hint={noPriceLists ? NO_PRICE_LISTS_TEXT : priceListId ? undefined : PICK_PRICE_LIST_FIRST}>
             <PriceListSelect lists={priceLists} date={priceDate} value={priceListId} onChange={setPriceListId} />
           </Field>
-          <Field label="Khách hàng" hint="Nhóm khách lấy theo hồ sơ">
-            <SearchableSelect
-              options={customers.options}
-              value={customerId}
-              placeholder="Tìm khách theo tên, mã"
-              emptyText="Không tìm thấy khách hàng"
-              clearable
-              onSearchChange={customers.onSearchChange}
-              onChange={setCustomerId}
-            />
+          <Field label="Khách hàng" help="Nhóm khách lấy theo hồ sơ">
+            <QuickAddCustomer
+              onChosen={(created) => {
+                customers.add({ value: created.id, label: created.name, badge: created.code });
+                setCustomerId(created.id);
+              }}
+            >
+              <SearchableSelect
+                options={customers.options}
+                value={customerId}
+                placeholder="Tìm khách theo tên, mã"
+                emptyText="Không tìm thấy khách hàng"
+                clearable
+                onSearchChange={customers.onSearchChange}
+                onChange={setCustomerId}
+              />
+            </QuickAddCustomer>
           </Field>
-          <Field label="Hoặc nhóm khách hàng" hint={customerId ? 'Đã chọn khách: nhóm theo hồ sơ khách' : undefined}>
+          <Field label="Hoặc nhóm khách hàng">
             <SearchableSelect
               options={groupOptions(groups)}
               value={customerId ? '' : groupId}
@@ -179,7 +184,7 @@ export function QuotePreviewPanel() {
               onChange={setGroupId}
             />
           </Field>
-          <Field label="Ngày tính giá" hint="Bỏ trống là hôm nay">
+          <Field label="Ngày tính giá" help="Bỏ trống là hôm nay">
             <DatePickerInput value={date || undefined} onChange={setDate} height={38} placeholder="Hôm nay" aria-label="Ngày tính giá" />
           </Field>
           <Field label="Phí vận chuyển (VND)">
@@ -193,7 +198,6 @@ export function QuotePreviewPanel() {
 
       <Card
         title="Dòng hàng"
-        subtitle="Mặt hàng chọn trong bảng giá đã chọn; ô ghi đè bỏ trống là theo bảng giá và chính sách."
         icon={<ListOrdered size={16} aria-hidden />}
         aria-label="Dòng hàng thử tính"
         extra={

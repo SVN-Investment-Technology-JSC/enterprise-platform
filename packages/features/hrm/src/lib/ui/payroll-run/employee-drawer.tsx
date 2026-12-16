@@ -18,6 +18,8 @@ import { Button } from '../button';
 import { EmployeeSalaryRecord } from '../employee-salary-record';
 import { Input } from '../input';
 import { PayrollTraceDrawer } from '../payroll-trace-drawer';
+import { PenaltyEventsDetails } from '../penalty-events-details';
+import { readPenaltyEvents } from '../../payslip-view';
 import { InfoNote, SectionTabs, kitPanelProps } from '../settings-kit';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../sheet';
 import { toast } from '../toast';
@@ -197,6 +199,7 @@ export function EmployeePayrollDrawer({
                                     ))}
                                   </ul>
                                 ) : null}
+                                <PenaltyEventsDetails events={readPenaltyEvents(item.item.calculationSnapshot?.['penaltyEvents'])} label={item.name} />
                               </>
                             )}
                           </td>

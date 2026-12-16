@@ -62,8 +62,9 @@ export class OpportunitiesController {
     @Query('ownerUserId') ownerUserId?: string,
     @Query('q') q?: string,
     @Query('pipelineId') pipelineId?: string,
+    @Query('includeBranch') includeBranch?: string,
   ): Promise<OpportunityBoard> {
-    return runCrm(() => this.opportunities.board(crmActor(request), { ownerUserId, q, pipelineId }));
+    return runCrm(() => this.opportunities.board(crmActor(request), { ownerUserId, q, pipelineId, includeBranch }));
   }
 
   /** Các luồng của tenant kèm giai đoạn, bước chuyển, điều kiện (đọc, có cache ngắn). */
@@ -85,7 +86,7 @@ export class OpportunitiesController {
 
   @Get('opportunities/:id')
   get(@Req() request: CrmRequest, @Param('id') id: string): Promise<OpportunityDetail> {
-    return runCrm(() => this.opportunities.get(crmActor(request), id));
+    return runCrm(() => this.opportunities.view(crmActor(request), id));
   }
 
   /** Điều kiện chuyển vào giai đoạn `stage` và trạng thái đạt/chưa; `required = false` là gợi ý "cần có". */

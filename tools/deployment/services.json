@@ -3,7 +3,10 @@
   "services": [
     {
       "id": "api",
-      "dockerfile": "apps/api/Dockerfile"
+      "dockerfile": "apps/api/Dockerfile",
+      "runtimeCheck": {
+        "nodeModules": ["imapflow", "mailparser", "nodemailer", "sanitize-html", "tslib"]
+      }
     },
     {
       "id": "procedure-api",
@@ -63,7 +66,7 @@
       "id": "worker",
       "dockerfile": "apps/worker/Dockerfile",
       "runtimeCheck": {
-        "nodeModules": ["pg", "amqplib", "tslib"]
+        "nodeModules": ["pg", "amqplib", "imapflow", "mailparser", "nodemailer", "tslib"]
       }
     },
     {

@@ -17,6 +17,7 @@ import {
   TRACKING_MODE_DISPLAY_LABEL,
   TRADE_GROUP_LABEL,
   VAT_RATE_INVALID_MESSAGE,
+  canonicalUnit,
   categoriesOf,
   formatSalePrice,
   formatVatRate,
@@ -96,7 +97,7 @@ function draftOf(item: Material): Draft {
 
 /**
  * Chi tiết một mặt hàng: các trường của bảng, thêm người khai báo, thời gian khai báo, barcode,
- * rồi nhóm lịch sử xuất nhập và nhóm tồn kho. Dịch vụ không quản lý tồn nên hai nhóm sau chỉ báo lý do.
+ * rồi nhóm lịch sử xuất nhập, tồn kho và vị trí lưu trữ. Dịch vụ không có tồn nên ba nhóm sau không hiện.
  * Nút Sửa biến nhóm Thông tin chung thành ô nhập ngay trên drawer; mã, nhóm, trạng thái và dấu vết
  * khai báo không sửa được (đổi nhóm bị Kho chặn khi mã đã có tồn hoặc bút toán).
  */
@@ -108,6 +109,7 @@ export function TradeItemDrawer({
   busy,
   catalog,
   units = [],
+  serviceUnits = [],
   locationLevels,
   onSave,
   onRetire,
@@ -123,6 +125,8 @@ export function TradeItemDrawer({
   catalog?: InventoryTradeCatalog;
   /** Danh mục đơn vị tính khai ở Cài đặt; rỗng thì cho gõ tự do. */
   units?: readonly string[];
+  /** Danh mục đơn vị của dịch vụ khai ở Cài đặt; rỗng thì cho gõ tự do. */
+  serviceUnits?: readonly string[];
   /** Mẫu tên cấp vị trí của tenant khai ở Cài đặt; kho không có tên cấp riêng thì dùng mẫu này. */
   locationLevels?: readonly string[];
   /** Lưu phần sửa; từ chối (reject) khi Kho báo lỗi để drawer hiện lý do và giữ dữ liệu đã nhập. */
@@ -197,7 +201,7 @@ export function TradeItemDrawer({
     void submit(async () => {
       await onSave({
         name: draft.name.trim(),
-        unit: draft.unit.trim(),
+        unit: canonicalUnit(draft.unit, unitChoices),
         barcode: draft.barcode.trim() || undefined,
         tradeCategory: draft.category || undefined,
         tradeMode: draft.usage || undefined,
@@ -224,7 +228,9 @@ export function TradeItemDrawer({
 
   const categoryOptions = withCurrent(categoriesOf(group, catalog), draft.category);
   const usageOptions = withCurrent(catalog?.usageModes ?? [], draft.usage);
-  const unitOptions = withCurrent(units, draft.unit);
+  // Dịch vụ chọn từ danh mục đơn vị riêng của dịch vụ; hàng hóa từ danh mục hàng hóa.
+  const unitChoices = group === 'SERVICE' ? serviceUnits : units;
+  const unitOptions = withCurrent(unitChoices, draft.unit);
 
   return (
     // Backdrop thông minh: chế độ xem click ngoài là đóng; chế độ sửa không đóng để khỏi mất dữ liệu đang nhập.
@@ -336,7 +342,7 @@ export function TradeItemDrawer({
                 )}
                 {editing ? (
                   <EditField label="Đơn vị" htmlFor="trade-edit-unit" required>
-                    {units.length > 0 ? (
+                    {unitChoices.length > 0 ? (
                       <SearchableSelect
                         options={unitOptions}
                         value={draft.unit}
@@ -483,22 +489,27 @@ export function TradeItemDrawer({
             </form>
           </DrawerSection>
 
-          <DrawerSection title="Lịch sử xuất nhập">
-            <MaterialHistorySection material={item} warehouses={warehouses} />
-          </DrawerSection>
+          {/* Dịch vụ là hàng vô hình: không có tồn, không xuất nhập, không có chỗ để cất. */}
+          {group !== 'SERVICE' ? (
+            <>
+              <DrawerSection title="Lịch sử xuất nhập">
+                <MaterialHistorySection material={item} warehouses={warehouses} />
+              </DrawerSection>
 
-          <DrawerSection title="Tồn kho">
-            <MaterialStockSection material={item} stock={stock} warehouses={warehouses} />
-          </DrawerSection>
+              <DrawerSection title="Tồn kho">
+                <MaterialStockSection material={item} stock={stock} warehouses={warehouses} />
+              </DrawerSection>
 
-          <DrawerSection title="Vị trí lưu trữ">
-            <StorageLocationPanel
-              material={item}
-              warehouses={warehouses}
-              templateLevels={locationLevels}
-              canManage={canManage && item.isActive}
-            />
-          </DrawerSection>
+              <DrawerSection title="Vị trí lưu trữ">
+                <StorageLocationPanel
+                  material={item}
+                  warehouses={warehouses}
+                  templateLevels={locationLevels}
+                  canManage={canManage && item.isActive}
+                />
+              </DrawerSection>
+            </>
+          ) : null}
         </SheetBody>
       </SheetContent>
       {printingQr ? (

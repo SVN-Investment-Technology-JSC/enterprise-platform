@@ -848,7 +848,12 @@ export class HrmEmployeeController {
       });
     }
     if (basicOnly) {
-      const basic = this.mapProfile(res.rows[0], await this.managerOrg(pool, tenantId, employeeId), [], []);
+      // Hợp đồng lao động chỉ kèm theo khi người xem có phạm vi nhánh "Hợp đồng lao động" gồm nhân viên này; luôn che lương.
+      const contractBranch = await this.ctx.branchScope(context, 'hrm.contract');
+      const contracts = contractBranch?.includes(employeeId)
+        ? (await this.loadContracts(pool, tenantId, employeeId)).map((c) => redactContractSalary(c))
+        : [];
+      const basic = this.mapProfile(res.rows[0], await this.managerOrg(pool, tenantId, employeeId), [], contracts);
       return {
         data: redactProfileSalary(redactSensitiveProfile(basic)),
         meta: { requestId: req.headers['x-request-id'] as string },
@@ -864,13 +869,7 @@ export class HrmEmployeeController {
     const dependents = depRes.rows.map((r) => this.mapDependent(r));
 
     // Query employment contracts for this employee
-    const contractRes = await pool.query(
-      `SELECT * FROM hrm_schema.employment_contracts
-       WHERE tenant_id = $1 AND employee_id = $2 AND deleted_at IS NULL
-       ORDER BY effective_from DESC`,
-      [tenantId, employeeId],
-    );
-    const contracts = contractRes.rows.map((r) => this.mapContract(r));
+    const contracts = await this.loadContracts(pool, tenantId, employeeId);
 
     const profile = this.mapProfile(
       res.rows[0],
@@ -1830,14 +1829,22 @@ export class HrmEmployeeController {
     @Req() req: Request,
     @Param('employeeId') employeeId: string,
   ) {
-    const context = await this.ctx.getRequestContext(
-      req,
-      employeeId,
-      'hrm.employee.read',
-      'hrm.self.read',
-    );
-    const { pool, tenantId } = context;
     requireUuid(employeeId, 'Nhân viên');
+    let context: Awaited<ReturnType<HrmContextService['getRequestContext']>>;
+    try {
+      context = await this.ctx.getRequestContext(req, employeeId, 'hrm.employee.read', 'hrm.self.read');
+    } catch (error) {
+      // Phạm vi nhánh "Hợp đồng lao động" (cấp ở màn Phân quyền): chỉ xem, luôn che lương.
+      if (!(error instanceof ForbiddenException)) throw error;
+      const base = await this.ctx.getContext(req, 'hrm.read');
+      const branch = await this.ctx.branchScope(base, 'hrm.contract');
+      if (!branch?.includes(employeeId)) throw error;
+      return {
+        data: (await this.loadContracts(base.pool, base.tenantId, employeeId)).map((c) => redactContractSalary(c)),
+        meta: { requestId: req.headers['x-request-id'] as string },
+      };
+    }
+    const { pool, tenantId } = context;
     const owner = await pool.query(
       'SELECT user_id FROM core_schema.employees WHERE tenant_id = $1 AND id = $2',
       [tenantId, employeeId],
@@ -1874,14 +1881,18 @@ export class HrmEmployeeController {
       req,
       'hrm.employee.manage',
     );
-    // Thiếu `hrm.salary.manage`: lập được hợp đồng nhưng không đặt được mức lương.
-    const input = canSetContractSalary(principal.permissions)
+    // Thiếu `hrm.salary.manage`, hoặc nhân viên giữ chức vụ cao hơn người lập (luật chức vụ): lập được hợp đồng nhưng không
+    // đặt được mức lương, và không thấy mức lương trong kết quả.
+    const rank = canSeeSalaryFields(principal.permissions, false) ? await loadSalaryRankFilter(pool, tenantId, principal) : null;
+    const hidden = !!rank?.hiddenEmployeeIds.has(employeeId);
+    const input = canSetContractSalary(principal.permissions) && !hidden
       ? body
       : { ...body, baseSalary: null };
     const row = await hrmTransaction(pool, (db) =>
       insertContract(db, tenantId, employeeId, principal.userId, input),
     );
-    return { data: this.mapContract(row) };
+    const contract = this.mapContract(row);
+    return { data: hidden ? redactContractSalary(contract) : contract };
   }
 
   // --------------------------------------------------------------------------
@@ -1981,6 +1992,17 @@ export class HrmEmployeeController {
       createdAt: String(row.created_at),
       updatedAt: timestamp(row.updated_at),
     };
+  }
+
+  /** Hợp đồng lao động còn hiệu lực dữ liệu (chưa xoá) của một nhân viên, mới nhất trước. */
+  private async loadContracts(pool: Pool, tenantId: string, employeeId: string) {
+    const res = await pool.query(
+      `SELECT * FROM hrm_schema.employment_contracts
+       WHERE tenant_id = $1 AND employee_id = $2 AND deleted_at IS NULL
+       ORDER BY effective_from DESC`,
+      [tenantId, employeeId],
+    );
+    return res.rows.map((r) => this.mapContract(r));
   }
 
   private mapContract(row: Record<string, unknown>): HrmEmploymentContract {

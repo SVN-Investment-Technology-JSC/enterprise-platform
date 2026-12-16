@@ -6,6 +6,7 @@ import type {
   AddFolderRefRequest,
   AutoProjectUnit,
   AutoProjectUnitsPreview,
+  AutoProjectUser,
   CalendarEvent,
   CalendarRangeResponse,
   ChangeWorkItemStatusRequest,
@@ -19,7 +20,7 @@ import type {
   ReverseStandaloneTaskRequest,
   StandaloneTaskDetail,
   StandaloneTaskList,
-  StandaloneTaskScope,
+  StandaloneTaskListScope,
   UpdateStandaloneTaskRequest,
   ReverseWorkItemRequest,
   ReverseProjectRequestRequest,
@@ -378,10 +379,10 @@ export const saveProjectArchiveSettings = (body: SaveProjectArchiveSettingsReque
   request<ProjectArchiveSettings>('/project-archive-settings', { method: 'PUT', body: JSON.stringify(body) });
 
 /** Xem trước người sẽ được tự thêm theo cấu hình đang soạn (chưa lưu). Chỉ quản trị. */
-export const previewAutoProjectUnits = (units: readonly AutoProjectUnit[]) =>
+export const previewAutoProjectUnits = (units: readonly AutoProjectUnit[], users: readonly AutoProjectUser[] = []) =>
   request<AutoProjectUnitsPreview>('/project-auto-units/preview', {
     method: 'POST',
-    body: JSON.stringify({ units }),
+    body: JSON.stringify({ units, users }),
   });
 
 /** Đóng hồ sơ thủ công: dự án vào Lưu trữ, giữ nguyên trạng thái. */
@@ -1091,7 +1092,7 @@ export const loadMyWorkStandalonePage = (
 
 /* Công việc ngoài dự án */
 
-export const listStandaloneTasks = (scope: StandaloneTaskScope) =>
+export const listStandaloneTasks = (scope: StandaloneTaskListScope) =>
   request<StandaloneTaskList>(`/standalone-tasks?scope=${scope}`, { cache: 'no-store' });
 
 export const getStandaloneTask = (id: string) =>

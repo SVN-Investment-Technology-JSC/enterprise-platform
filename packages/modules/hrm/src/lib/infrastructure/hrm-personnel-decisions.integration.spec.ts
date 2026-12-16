@@ -141,6 +141,7 @@ integration('HRM personnel decisions PostgreSQL integration', () => {
       'hrm/0109-hrm-salary-decision-drop-grades.sql',
       'hrm/0102-hrm-pay-policies.sql',
       'hrm/0111-hrm-decision-reward-discipline-termination.sql',
+      'hrm/0113-hrm-contract-amendments.sql',
     ])
       await migrate(path);
     await pool.query(
@@ -226,6 +227,82 @@ integration('HRM personnel decisions PostgreSQL integration', () => {
       'PERSONNEL_DECISION_APPROVED',
       'PERSONNEL_DECISION_CREATED',
     ]);
+  });
+
+  it('bổ nhiệm có "Tạo phụ lục hợp đồng": phụ lục ký luôn ghi nội dung quyết định, đổi loại HĐ; lương chỉ áp một lần', async () => {
+    const employee = await person('Phụ lục');
+    await pool.query(
+      `INSERT INTO hrm_schema.employee_salary_profiles (tenant_id, employee_id, salary_type, base_salary, effective_from, status)
+       VALUES ($1, $2, 'GROSS', 15000000, '2025-01-01', 'ACTIVE')`,
+      [tenantId, employee.id],
+    );
+    const parent = (
+      await pool.query(
+        `INSERT INTO hrm_schema.employment_contracts (tenant_id, employee_id, contract_code, contract_type, effective_from, effective_to, status)
+         VALUES ($1, $2, $3, 'PROBATION', '2025-11-01', '2026-01-31', 'ACTIVE') RETURNING id`,
+        [tenantId, employee.id, `TV-${employee.id.slice(0, 8)}`],
+      )
+    ).rows[0].id as string;
+    // Chế độ chỉ ghi nhận không tạo phụ lục.
+    await expect(
+      createDecision(
+        pool,
+        tenantId,
+        hrUser,
+        {
+          decisionType: 'APPOINT',
+          employeeId: employee.id,
+          effectiveDate: '2026-01-02',
+          reason: 'Ghi nhận',
+          toPositionNodeId: posLead,
+          contractAmendment: 'SIGNED',
+        } as never,
+        true,
+      ),
+    ).rejects.toThrow(/không tạo phụ lục/);
+
+    const created = await draft(employee.id, {
+      salaryChanged: true,
+      toBaseSalary: 20000000,
+      contractAmendment: 'SIGNED',
+      amendmentContractType: 'DEFINITE',
+      amendmentEffectiveTo: '2027-12-31',
+    });
+    expect(created).toMatchObject({ contractAmendment: 'SIGNED', amendmentContractType: 'DEFINITE', amendmentEffectiveTo: '2027-12-31' });
+    const applied = await approveDecision(pool, tenantId, approverUser, created.id, { org: core });
+    expect(applied.status).toBe('APPLIED');
+    expect(applied.appliedSteps).toEqual({ core: true, salary: true, amendment: true });
+    const amendment = (
+      await pool.query(`SELECT * FROM hrm_schema.employment_contracts WHERE id = $1`, [applied.amendmentContractId])
+    ).rows[0];
+    expect(amendment).toMatchObject({ parent_contract_id: parent, status: 'ACTIVE', source_decision_id: created.id, contract_type: 'AMENDMENT' });
+    expect(amendment.amendment_changes).toMatchObject({
+      kinds: ['SALARY', 'POSITION', 'TERM'],
+      salaryAppliedByDecision: true,
+      salary: { baseSalary: 20000000 },
+      position: { positionName: 'Trưởng phòng Kỹ thuật', unitName: 'Phòng Kỹ thuật' },
+      term: { contractType: 'DEFINITE', effectiveTo: '2027-12-31', fromContractType: 'PROBATION', fromEffectiveTo: '2026-01-31' },
+    });
+    expect(
+      (await pool.query(`SELECT contract_type, effective_to::text AS t FROM hrm_schema.employment_contracts WHERE id = $1`, [parent]))
+        .rows[0],
+    ).toEqual({ contract_type: 'DEFINITE', t: '2027-12-31' });
+    // Mức lương chỉ do quyết định tạo, phụ lục không tạo thêm.
+    const salaries = await pool.query(
+      `SELECT base_salary::float AS amount, source_decision_id, source_contract_id FROM hrm_schema.employee_salary_profiles
+        WHERE employee_id = $1 AND status <> 'CANCELLED' ORDER BY effective_from`,
+      [employee.id],
+    );
+    expect(salaries.rows).toEqual([
+      { amount: 15000000, source_decision_id: null, source_contract_id: null },
+      { amount: 20000000, source_decision_id: created.id, source_contract_id: null },
+    ]);
+
+    // Không có hợp đồng: báo ngay lúc lập.
+    const noContract = await person('Chưa có HĐ');
+    await expect(draft(noContract.id, { contractAmendment: 'DRAFT' })).rejects.toMatchObject({
+      response: { code: 'HRM_DECISION_NO_CONTRACT' },
+    });
   });
 
   it('không cho người lập quyết định tự duyệt', async () => {

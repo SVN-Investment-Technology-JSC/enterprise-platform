@@ -5,7 +5,7 @@ import { assertCorrectionPunches } from './hrm-correction-input.js';
 import { lifecycleAudit } from './hrm-lifecycle.js';
 import { assertOpenDate, lockEmployee, recalculateAttendance, resolvePolicy } from './hrm-time.js';
 
-/** Nhãn lý do để nhận ra điều chỉnh của HR trong danh sách đơn giải trình công và lịch sử lượt chấm. */
+/** Nhãn hiển thị điều chỉnh của HR trong lịch sử lượt chấm (không phải lý do đơn giải trình). */
 export const HR_ATTENDANCE_ADJUST_REASON_NAME = 'Điều chỉnh của HR';
 
 export interface HrAttendanceAdjustInput {
@@ -28,9 +28,10 @@ export interface HrAttendanceAdjustResult {
 /**
  * HR (người có quyền `hrm.attendance.adjust`) điều chỉnh dữ liệu chấm công của MỘT ngày công mà không đụng cơ sở dữ liệu:
  * huỷ các lượt chấm thừa và/hoặc thêm giờ chấm còn thiếu. Dữ liệu gốc không bị xoá: lượt huỷ chỉ được đánh dấu và trỏ tới một bản
- * ghi điều chỉnh (đã duyệt, kèm lý do, người làm, thời điểm) nằm trong danh sách đơn giải trình công của nhân viên; giờ thêm có nguồn
- * `MANUAL_CORRECTION` trỏ về cùng bản ghi. Sau đó chấm công của ngày được tính lại. Ngày thuộc tháng đã chốt đơn từ hoặc đã khoá thì
- * bị chặn như mọi thay đổi dữ liệu công khác (phải mở lại tháng).
+ * ghi điều chỉnh (kèm lý do, người làm, thời điểm) ở bảng riêng `attendance_adjustments`; giờ thêm có nguồn `MANUAL_CORRECTION` trỏ
+ * về cùng bản ghi. Điều chỉnh KHÔNG phải đơn giải trình công: không nằm trong `attendance_corrections` nên không tính vào hạn mức đơn
+ * giải trình, không hiện ở danh sách / báo cáo đơn từ, không phát sự kiện đơn từ hay thông báo duyệt. Sau đó chấm công của ngày được
+ * tính lại. Ngày thuộc tháng đã chốt đơn từ hoặc đã khoá thì bị chặn như mọi thay đổi dữ liệu công khác (phải mở lại tháng).
  */
 export async function adjustAttendanceByHr(
   db: PoolClient,
@@ -69,23 +70,20 @@ export async function adjustAttendanceByHr(
     )
   ).rows[0];
   const created = await db.query(
-    `INSERT INTO hrm_schema.attendance_corrections
-       (tenant_id,employee_id,attendance_id,request_date,old_check_in_at,old_check_out_at,new_check_in_at,new_check_out_at,corrected_sessions,
-        reason,status,submitted_by,approved_by,approved_at,applied_at,reason_name)
-     VALUES ($1,$2,$3,$4::date,$5,$6,$7,$8,$9,$10,'APPROVED',$11,$11,now(),now(),$12) RETURNING id`,
+    `INSERT INTO hrm_schema.attendance_adjustments
+       (tenant_id,employee_id,work_date,attendance_id,old_check_in_at,old_check_out_at,added_punches,voided_event_ids,reason,adjusted_by)
+     VALUES ($1,$2,$3::date,$4,$5,$6,$7::jsonb,$8::uuid[],$9,$10) RETURNING id`,
     [
       tenantId,
       input.employeeId,
-      summary?.id ?? null,
       input.workDate,
+      summary?.id ?? null,
       summary?.check_in_at ?? null,
       summary?.check_out_at ?? null,
-      punches.find((p) => p.kind === 'IN')?.at ?? null,
-      punches.find((p) => p.kind === 'OUT')?.at ?? null,
       JSON.stringify(punches),
+      voidIds,
       reason,
       actorId,
-      HR_ATTENDANCE_ADJUST_REASON_NAME,
     ],
   );
   const adjustmentId = created.rows[0].id as string;

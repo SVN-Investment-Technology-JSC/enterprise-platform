@@ -45,6 +45,12 @@
   background: var(--ept-info-600, #1d4ed8);
 }
 
+.btnGhost.btnToggleOn {
+  border-color: var(--ept-info-500, #2563eb);
+  background: color-mix(in srgb, var(--ept-info-500, #2563eb) 10%, transparent);
+  color: var(--ept-info-700, #1d4ed8);
+}
+
 .btnPrimary:disabled {
   background: var(--ept-info-300, #93c5fd);
   cursor: not-allowed;
@@ -110,6 +116,7 @@
   font-weight: 500;
 }
 
+
 .staticLabel {
   display: inline-flex;
   align-items: center;
@@ -153,6 +160,12 @@
   color: var(--ept-neutral-700, #334155);
   font-size: var(--fs-body, 14px);
   font-weight: 600;
+}
+
+.labelRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .required {
@@ -357,6 +370,12 @@
 
 .dialogSm {
   width: min(460px, 100%);
+}
+
+/* Hộp ngày hai cột (Đã duyệt | Chờ duyệt): rộng, cao tối đa 80% màn hình, mỗi cột tự cuộn. */
+.dialogXl {
+  width: min(940px, 100%);
+  max-height: min(80dvh, calc(100dvh - 48px));
 }
 
 .dialogHead {
@@ -663,6 +682,7 @@
 
   .dialog,
   .dialogLg,
+  .dialogXl,
   .dialogSm {
     width: 100%;
     max-height: none;
@@ -688,5 +708,16 @@
 
   .confirmLayer {
     border-radius: 0;
+  }
+
+  /* Ngăn kéo từ dưới lên: chỉ cao vừa nội dung, tối đa 85% màn hình. */
+  .overlaySheet {
+    align-items: flex-end;
+  }
+
+  .dialogSheet {
+    height: auto;
+    max-height: 85dvh;
+    border-radius: 16px 16px 0 0;
   }
 }

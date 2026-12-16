@@ -232,6 +232,95 @@ function calendarCancelsWholeEvent(payload: Payload): boolean {
   return !new URLSearchParams(query).has('at');
 }
 
+/** Tiêu đề thông báo chuyến điều xe theo vai (tài xế, người đặt xe) và loại (được điều, đổi, thôi phụ trách, huỷ). */
+function fleetTripTitle(payload: Payload): string {
+  const requester = payload.audience === 'requester';
+  switch (payload.kind) {
+    case 'changed':
+      return 'Chuyến xe của bạn đã thay đổi';
+    case 'released':
+      return requester ? 'Chuyến xe không còn đứng tên bạn' : 'Bạn không còn phụ trách chuyến xe';
+    case 'cancelled':
+      return 'Chuyến xe đã bị huỷ';
+    default:
+      return requester ? 'Xe đã được điều cho chuyến của bạn' : 'Bạn được điều xe';
+  }
+}
+
+/** Dòng chi tiết chuyến điều xe: "51A-123.45 (Xe) · 08:00 - 17:00 01/12/2026 · Nơi đến · Dự án · Tài xế · (đổi: ...)". */
+function fleetTripBody(payload: Payload): string {
+  const start = formatDue(payload.startAt);
+  const end = formatDue(payload.endAt);
+  // Cùng ngày: "01/12/2026 08:00 - 17:00"; khác ngày: ghi đủ hai đầu.
+  const when = start && end ? (start.slice(0, 10) === end.slice(0, 10) ? `${start} - ${end.slice(11)}` : `${start} - ${end}`) : (start ?? '');
+  const vehicle = `${text(payload, 'plateNo', '')} ${text(payload, 'vehicleName', '') ? `(${text(payload, 'vehicleName', '')})` : ''}`.trim();
+  const where = text(payload, 'destination', '');
+  const purpose = text(payload, 'purpose', '');
+  const projects = Array.isArray(payload.projects) ? payload.projects.filter((item): item is string => typeof item === 'string' && item.length > 0) : [];
+  const driver = text(payload, 'driverName', '');
+  const changes = Array.isArray(payload.changes) ? payload.changes.filter((item): item is string => typeof item === 'string' && item.length > 0) : [];
+  const periods = Number(payload.periodCount) > 1 ? `${Number(payload.periodCount)} khoảng thời gian` : '';
+  const head = [
+    vehicle,
+    when,
+    where ? `Đến ${where}` : purpose,
+    projects.length > 0 ? `Dự án ${projects.join(', ')}` : '',
+    payload.audience === 'requester' || payload.kind === 'released' ? (driver ? `Tài xế ${driver}` : '') : '',
+    periods,
+    `Người điều: ${text(payload, 'actorName', 'đồng nghiệp')}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return payload.kind === 'changed' && changes.length > 0 ? `${head} — đã đổi ${changes.join(', ')}` : head;
+}
+
+const FLEET_REQUEST_PRIORITY_TEXT: Readonly<Record<string, string>> = { LOW: 'Thấp', NORMAL: 'Bình thường', HIGH: 'Cao', URGENT: 'Khẩn' };
+
+/** Tiêu đề thông báo đăng ký xe theo bước (mới, duyệt, từ chối, trả lại, rút) và người nhận (người duyệt, người đăng ký, người được báo). */
+function fleetRequestTitle(payload: Payload): string {
+  const informed = payload.audience === 'informed';
+  const who = text(payload, 'requesterName', 'Một đồng nghiệp');
+  switch (payload.kind) {
+    case 'approved':
+      return informed ? `Chuyến xe của ${who} đã được duyệt` : 'Đăng ký xe của bạn đã được duyệt';
+    case 'rejected':
+      return 'Đăng ký xe của bạn bị từ chối';
+    case 'returned':
+      return 'Đăng ký xe của bạn cần chỉnh sửa';
+    case 'withdrawn':
+      return `${who} đã rút đăng ký xe`;
+    default:
+      return informed ? `${who} đăng ký xe` : 'Có đăng ký xe chờ bạn duyệt';
+  }
+}
+
+/** Dòng chi tiết đăng ký xe: "Người đăng ký · giờ · Đến nơi · Ưu tiên · Dự án · (xe, tài xế) · (lý do)". */
+function fleetRequestBody(payload: Payload): string {
+  const start = formatDue(payload.startAt);
+  const end = formatDue(payload.endAt);
+  const when = start && end ? (start.slice(0, 10) === end.slice(0, 10) ? `${start} - ${end.slice(11)}` : `${start} - ${end}`) : (start ?? '');
+  const where = text(payload, 'destination', '');
+  const purpose = text(payload, 'purpose', '');
+  const projects = Array.isArray(payload.projects) ? payload.projects.filter((item): item is string => typeof item === 'string' && item.length > 0) : [];
+  const vehicle = `${text(payload, 'plateNo', '')} ${text(payload, 'vehicleName', '') ? `(${text(payload, 'vehicleName', '')})` : ''}`.trim();
+  const driver = text(payload, 'driverName', '');
+  const reason = text(payload, 'reason', '');
+  const priority = FLEET_REQUEST_PRIORITY_TEXT[text(payload, 'priority', 'NORMAL')] ?? '';
+  const approvedAudience = payload.kind === 'approved';
+  return [
+    payload.audience === 'requester' ? '' : text(payload, 'requesterName', ''),
+    when,
+    where ? `Đến ${where}` : purpose,
+    payload.kind === 'submitted' && priority && priority !== 'Bình thường' ? `Ưu tiên ${priority.toLowerCase()}` : '',
+    projects.length > 0 ? `Dự án ${projects.join(', ')}` : '',
+    approvedAudience && vehicle ? `Xe ${vehicle}` : '',
+    approvedAudience && driver ? `Tài xế ${driver}` : '',
+    reason ? `Lý do: ${reason}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 function calendarPolicy(input: {
   readonly eventType: string;
   readonly category: string;
@@ -2116,18 +2205,42 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       }),
     }),
   ),
+  // Mail (core): thư mới trong hộp thư của chính người dùng (bên phát: packages/platform/mail, quét hộp thư người đang dùng Mail).
+  // Người nhận là chủ hộp thư (`recipientUserIds`); mỗi lượt phát một thông báo riêng theo UID thư mới nhất, thư tới dồn dập trong 5 phút
+  // gộp một thông báo cho mỗi hộp thư. Thông báo ghi rõ thuộc hộp thư nào khi người dùng có nhiều hộp.
+  directPolicy({
+    eventType: 'core.mail.received',
+    module: 'mail',
+    category: 'mail',
+    priority: 'informational',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload }) => {
+      const count = Math.max(1, Number(payload.count) || 1);
+      const from = text(payload, 'fromName', 'Người gửi');
+      return {
+        title: count > 1 ? `${count} thư mới` : `Thư mới từ ${from}`,
+        body: [text(payload, 'subject', '(không có chủ đề)'), text(payload, 'accountEmail', '')].filter(Boolean).join(' · '),
+        deepLink: text(payload, 'deepLink', '/mail'),
+        sourceType: 'mail_message',
+        sourceId: `${text(payload, 'accountId', '')}:${Number(payload.latestUid) || 0}`,
+        data: { accountId: text(payload, 'accountId', ''), uid: Number(payload.latestUid) || 0 },
+      };
+    },
+    aggregation: { windowMinutes: 5, key: ({ payload }) => `mail:${text(payload, 'accountId', '')}` },
+  }),
   // Lịch biểu (core): mời, sửa, huỷ, phản hồi, nhắc giờ. Người nhận do bên phát tính sẵn trong `recipientUserIds`.
   // `sourceId` gắn id lịch với loại và dấu thời gian của sự kiện để mỗi lần mời/sửa/huỷ là một thông báo riêng,
   // không đè nhau trên UNIQUE (user, source_type, source_id, category); riêng nhắc giờ dùng giờ bắt đầu của buổi
   // (lịch lặp nhắc từng buổi một, cùng buổi nhắc lại thì trùng khoá).
-  // Lịch điều xe mới: người nhận là người giữ quyền điều xe (kèm quản trị tenant), giải ở bộ thông báo từ `recipientPermissions`;
+  // Lịch điều xe mới: người nhận là người điều chỉnh đã chọn trong cấu hình Lịch biểu (`recipientUserIds`); chưa chọn ai thì báo quản trị tenant (`recipientPermissions` = tenant.manage);
   // người vừa xếp lịch không nhận. Mỗi lượt điều xe một thông báo riêng (sourceId theo mã lịch đầu tiên của lượt).
   directPolicy({
     eventType: 'core.calendar-fleet.dispatched',
     module: 'calendar',
     category: 'calendar',
     priority: 'informational',
-    recipients: { kind: 'permissions-in-payload', field: 'recipientPermissions' },
+    recipients: { kind: 'permissions-in-payload', field: 'recipientPermissions', userFields: ['recipientUserIds'] },
     actorField: 'actorUserId',
     template: ({ payload }) => {
       const periods = Number(payload.periodCount) > 1 ? ` (${Number(payload.periodCount)} khoảng thời gian)` : '';
@@ -2142,6 +2255,43 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
         data: { eventId: id(payload, 'eventId') },
       };
     },
+  }),
+  // Chuyến điều xe tới tài xế (qua tài khoản gắn với tài xế) và người đặt xe: được điều, đổi, thôi phụ trách, huỷ. Người nhận
+  // do bên phát tính sẵn trong `recipientUserIds`; mỗi lần là một thông báo riêng, sửa liên tiếp trong 10 phút gộp thành một.
+  directPolicy({
+    eventType: 'core.calendar-fleet.trip-notified',
+    module: 'calendar',
+    category: 'calendar-fleet',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: fleetTripTitle(payload),
+      body: fleetTripBody(payload),
+      deepLink: text(payload, 'deepLink', '/calendar'),
+      sourceType: 'calendar_fleet_trip',
+      sourceId: `${id(payload, 'eventId')}:${text(payload, 'audience', 'driver')}:${text(payload, 'kind', 'assigned')}:${calendarStamp(event.occurredAt)}`,
+      data: { eventId: id(payload, 'eventId') },
+    }),
+    aggregation: { windowMinutes: 10, key: ({ payload }) => `calendar:fleet-trip:${id(payload, 'eventId')}:${text(payload, 'audience', 'driver')}` },
+  }),
+  // Đăng ký xe (luồng đăng ký, duyệt của Điều xe): đăng ký mới tới người duyệt (người được chọn trong cấu hình; chưa chọn ai thì quản trị tenant)
+  // và người được báo; duyệt, từ chối, trả lại tới người đăng ký; duyệt còn báo thêm lãnh đạo. Người thao tác không nhận.
+  directPolicy({
+    eventType: 'core.calendar-fleet.request-notified',
+    module: 'calendar',
+    category: 'calendar-fleet',
+    priority: 'actionable',
+    recipients: { kind: 'permissions-in-payload', field: 'recipientPermissions', userFields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: fleetRequestTitle(payload),
+      body: fleetRequestBody(payload),
+      deepLink: text(payload, 'deepLink', '/calendar'),
+      sourceType: 'calendar_fleet_request',
+      sourceId: `${id(payload, 'requestId')}:${text(payload, 'kind', 'submitted')}:${calendarStamp(event.occurredAt)}`,
+      data: { requestId: id(payload, 'requestId') },
+    }),
   }),
   calendarPolicy({
     eventType: 'core.calendar-event.invited',

@@ -25,7 +25,6 @@ function DeleteChoiceDialog({ occurrenceStart, busy, onConfirm, onClose }: { rea
   return (
     <Dialog
       title="Xoá lịch lặp"
-      subtitle="Đây là lịch lặp. Chọn phạm vi cần xoá."
       size="sm"
       busy={busy}
       onClose={onClose}

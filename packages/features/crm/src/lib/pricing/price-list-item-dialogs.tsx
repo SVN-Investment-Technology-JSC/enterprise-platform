@@ -163,7 +163,6 @@ export function AddPriceItemsDialog({
       open
       extraWide
       title="Thêm dòng giá"
-      subtitle="Chọn mặt hàng từ danh mục Kho, rồi nhập đơn giá và thuế suất cho từng dòng."
       submitLabel={rows.length ? `Lưu ${rows.length} dòng giá` : 'Lưu'}
       dirty={rows.length > 0}
       submitDisabled={!rows.length}
@@ -172,7 +171,7 @@ export function AddPriceItemsDialog({
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <FormSection title="1. Chọn mặt hàng" hint="Bấm một dòng hoặc ô tích để chọn, bấm lại để bỏ." columns={1}>
+      <FormSection title="1. Chọn mặt hàng" columns={1}>
         <CatalogSearchBar catalog={catalog} />
         <div className={local.pickerTable}>
           <DataTable<CrmCatalogMaterial>
@@ -185,7 +184,7 @@ export function AddPriceItemsDialog({
             clientSort
             scrollY={240}
             noun="mặt hàng"
-            empty={{ title: 'Không có mặt hàng nào', description: 'Thử tìm bằng mã hoặc tên khác.', icon: <PackageSearch size={22} /> }}
+            empty={{ title: 'Không có mặt hàng nào', icon: <PackageSearch size={22} /> }}
             rowSelection={{
               type: 'checkbox',
               selectedRowKeys: rows.map((row) => row.material.id),
@@ -197,7 +196,7 @@ export function AddPriceItemsDialog({
         </div>
         <CatalogPager catalog={catalog} />
       </FormSection>
-      <FormSection title={`2. Nhập giá (${rows.length} mặt hàng)`} hint="Đơn giá điền sẵn giá bán đề xuất của Kho nếu có. Thuế suất bắt buộc." columns={1}>
+      <FormSection title={`2. Nhập giá (${rows.length} mặt hàng)`} columns={1}>
         {rows.length ? (
           <div className={local.pickerTable}>
             <DataTable<DraftRow> tableId="crm.settings.price-item-drafts" aria-label="Mặt hàng đã chọn" rowKey="id" columns={rowColumns} rows={draftRows} clientSort scrollY={280} noun="mặt hàng" />
@@ -284,7 +283,7 @@ export function EditPriceItemDialog({
         <Field label="Đơn giá (VND)" required error={errors.price}>
           <VnNumberInput className={styles.input} maxDecimals={2} value={price} aria-invalid={errors.price ? true : undefined} onChange={setPrice} />
         </Field>
-        <Field label="Thuế suất (%)" required hint="Từ 0 đến 100" error={errors.vat}>
+        <Field label="Thuế suất (%)" required help="Từ 0 đến 100" error={errors.vat}>
           <VnNumberInput className={styles.input} maxDecimals={2} value={vat} aria-invalid={errors.vat ? true : undefined} onChange={setVat} />
         </Field>
       </FormSection>
@@ -338,7 +337,7 @@ export function ManualPriceDialog({
       onSubmit={() => void submit()}
     >
       <FormSection columns={1}>
-        <Field label="Đơn giá (VND)" required error={fieldError} hint="Giá tay giữ nguyên khi đồng bộ Kho hoặc đổi tỷ lệ">
+        <Field label="Đơn giá (VND)" required error={fieldError} help="Giá tay giữ nguyên khi đồng bộ Kho hoặc đổi tỷ lệ">
           <VnNumberInput className={styles.input} maxDecimals={2} value={price} aria-invalid={fieldError ? true : undefined} onChange={setPrice} />
         </Field>
       </FormSection>
@@ -392,7 +391,7 @@ export function VatRateDialog({
       onSubmit={() => void submit()}
     >
       <FormSection columns={1}>
-        <Field label="Thuế suất (%)" required error={fieldError} hint="Từ 0 đến 100, tối đa 2 chữ số thập phân; giữ nguyên khi đồng bộ Kho">
+        <Field label="Thuế suất (%)" required error={fieldError} help="Từ 0 đến 100, tối đa 2 chữ số thập phân; giữ nguyên khi đồng bộ Kho">
           <VnNumberInput className={styles.input} maxDecimals={2} value={vat} aria-invalid={fieldError ? true : undefined} onChange={setVat} />
         </Field>
       </FormSection>

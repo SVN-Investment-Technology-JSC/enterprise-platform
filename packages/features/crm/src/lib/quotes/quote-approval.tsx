@@ -35,7 +35,16 @@ export function QuoteProgress({ detail }: { detail: QuoteDetail }) {
  * `QuoteApprovalPanels` ngay dưới đầu trang.
  */
 export function ApprovalCheckCallout({ detail }: { detail: QuoteDetail }) {
-  if (detail.version.status !== 'DRAFT' || !detail.approvalCheck) return null;
+  if (detail.version.status !== 'DRAFT') return null;
+  // Có luồng duyệt Hoạt động thì luồng quyết định ai duyệt (kể cả khi không vượt ngưỡng): báo rõ để người lập biết trước.
+  if (detail.approvalFlow) {
+    return (
+      <Callout tone="info" role="status" title={`Báo giá sẽ được duyệt theo quy trình “${detail.approvalFlow.name}”.`}>
+        Người duyệt do quy trình quyết định theo điều kiện của báo giá.
+      </Callout>
+    );
+  }
+  if (!detail.approvalCheck) return null;
   return detail.approvalCheck.length ? (
     <Callout tone="warning" role="status" title="Báo giá này cần duyệt khi gửi:">
       <ul className={local.reasonList}>

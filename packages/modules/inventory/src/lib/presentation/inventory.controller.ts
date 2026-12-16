@@ -58,6 +58,7 @@ export class InventoryController {
       canWriteQuality: actor.canWriteQuality ?? actor.canManage,
       canApproveDocuments: actor.canApproveDocuments ?? actor.canManage,
       canReadCost: canSeeCost(actor),
+      canWriteCost: actor.canWriteCost ?? actor.canManage,
       canReverseDocuments: (actor.canApproveDocuments ?? actor.canManage) && actor.canReverseDocuments === true,
       canCreateStocktake: actor.canCreateStocktake ?? actor.canManage,
       canApproveStocktake: actor.canApproveStocktake ?? actor.canManage,
@@ -110,6 +111,12 @@ export class InventoryController {
     return this.execute(() =>
       this.app.listMaterials(this.actor(request), includeInactive, { locationText }),
     );
+  }
+
+  /** Mã dự kiến cho mặt hàng sắp tạo. Khai báo trước `materials/:code` để không bị route theo mã nuốt. */
+  @Get('materials/next-code')
+  previewMaterialCode(@Req() request: InventoryRequest, @Query('group') group?: string) {
+    return this.execute(() => this.app.previewMaterialCode(this.actor(request), group));
   }
 
   @Get('materials/:code')

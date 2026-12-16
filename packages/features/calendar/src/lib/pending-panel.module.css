@@ -1,0 +1,169 @@
+/* Đơn chờ duyệt trong hộp ngày (hai cột hoặc tab) và dấu nhỏ ở ô ngày của lưới tháng. */
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Hộp danh sách của một ngày: mục "Chờ duyệt" tách bạch dưới danh sách đã duyệt. */
+.daySection {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--ept-neutral-300, #d1d5db);
+}
+
+.daySectionTitle {
+  margin: 0 0 6px;
+  color: var(--ept-neutral-600, #475569);
+  font-size: var(--fs-small, 13px);
+  font-weight: 700;
+}
+
+.daySection .daySectionTitle {
+  color: var(--ept-warning-700, #b45309);
+}
+
+/* Dấu nhỏ ở ô ngày: có đơn chờ duyệt trong ngày (không chiếm chỗ thanh sự kiện). */
+.dayMark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  min-width: 15px;
+  height: 15px;
+  margin-left: auto;
+  padding: 0 2px;
+  border: 1px dashed var(--ept-warning-600, #d97706);
+  border-radius: 999px;
+  background: var(--ept-primary-50, #fffbeb);
+  color: var(--ept-warning-700, #b45309);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.dayMark:hover {
+  background: var(--ept-primary-100, #fef3c7);
+}
+
+/* Hộp ngày hai cột: bố cục theo bề rộng của hộp; hẹp (dưới 720px) thì thành hai tab Đã duyệt | Chờ duyệt. */
+.dayHost {
+  display: block;
+  min-width: 0;
+  container: daylist / inline-size;
+}
+
+.dayCols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.dayCol {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* Tiêu đề cột cố định (nằm ngoài vùng cuộn); ở chế độ tab nó là nút chuyển tab. */
+.dayColHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border: 0;
+  border-bottom: 2px solid var(--ept-neutral-200, #e5e7eb);
+  background: transparent;
+  color: var(--ept-neutral-700, #374151);
+  font: inherit;
+  font-size: var(--fs-small, 13px);
+  font-weight: 700;
+  text-align: left;
+  pointer-events: none;
+}
+
+.dayColHeadPending {
+  border-bottom-color: var(--ept-warning-600, #d97706);
+  color: var(--ept-warning-700, #b45309);
+}
+
+.dayColList {
+  max-height: min(60dvh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dayEmpty {
+  margin: 0;
+  padding: 16px 8px;
+  color: var(--ept-neutral-500, #64748b);
+  font-size: var(--fs-small, 13px);
+}
+
+/* Đơn chờ duyệt cùng dòng với lịch đã duyệt: chỉ thêm viền nét đứt và nền nhạt. */
+.agendaPending {
+  border: 1px dashed var(--pending-color, #64748b);
+  background: color-mix(in srgb, var(--pending-color, #64748b) 8%, #fff);
+}
+
+.agendaPending:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--pending-color, #64748b) 15%, #fff);
+}
+
+.agendaPending:disabled {
+  cursor: default;
+}
+
+.agendaWait {
+  color: var(--ept-warning-700, #b45309);
+  font-size: var(--fs-caption, 12px);
+  line-height: 1.3;
+}
+
+@container daylist (max-width: 719px) {
+  .dayCols {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0;
+  }
+
+  /* Hai tiêu đề thành hai tab ở hàng trên; chỉ danh sách đang chọn hiện ở hàng dưới. */
+  .dayCol {
+    display: contents;
+  }
+
+  .dayColHead {
+    grid-row: 1;
+    justify-content: center;
+    margin-bottom: 8px;
+    cursor: pointer;
+    pointer-events: auto;
+  }
+
+  .dayColHead[aria-pressed='true'] {
+    border-bottom-color: var(--ept-info-500, #2563eb);
+    color: var(--ept-info-700, #1d4ed8);
+  }
+
+  .dayColHeadPending[aria-pressed='true'] {
+    border-bottom-color: var(--ept-warning-600, #d97706);
+    color: var(--ept-warning-700, #b45309);
+  }
+
+  .dayColList {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    max-height: min(58dvh, 520px);
+  }
+
+  .dayColList[data-active='false'] {
+    display: none;
+  }
+}

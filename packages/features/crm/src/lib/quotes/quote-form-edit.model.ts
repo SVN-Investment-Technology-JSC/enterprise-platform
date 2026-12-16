@@ -1,5 +1,10 @@
 import {
+  QUOTE_EXTRA_FIELDS_MAX,
+  QUOTE_EXTRA_FIELD_LABEL_MAX,
+  QUOTE_EXTRA_FIELD_VALUE_MAX,
   QUOTE_FEES_MAX,
+  type QuoteExtraField,
+  type SaveQuoteExtraField,
   type CustomFieldDefinition,
   type CustomFieldValue,
   type QuoteAdjustmentMode,
@@ -10,6 +15,7 @@ import {
   type QuoteVersion,
   type UpdateQuoteVersionRequest,
 } from '@enterprise-platform/contracts-crm';
+
 
 /** Logic thuần của form báo giá theo mẫu (P2I-10, P2I-08, P2I-06): kiểm nhập, dựng yêu cầu gửi server. */
 
@@ -23,6 +29,10 @@ const ERROR_TEXT: Readonly<Record<string, string>> = {
   LINE_DISCOUNT_NOT_ALLOWED: 'Mẫu báo giá này tính chiết khấu theo tổng đơn, không ghi đè % chiết khấu theo dòng.',
   CUSTOM_FIELD_REQUIRED: 'Vui lòng nhập đầy đủ các trường tuỳ biến bắt buộc.',
   CUSTOM_FIELD_INVALID: 'Giá trị trường tuỳ biến không hợp lệ.',
+  EXTRA_FIELD_INVALID: 'Trường thêm nhanh không hợp lệ.',
+  EXTRA_FIELD_DUPLICATE: 'Tên trường thêm nhanh bị trùng.',
+  EXTRA_FIELD_DEFINED: 'Tên này là trường cấu hình sẵn của báo giá, vui lòng nhập vào trường đó.',
+  EXTRA_FIELD_LIMIT: 'Quá số trường thêm nhanh cho phép.',
 };
 
 export function quoteFormErrorMessage(cause: unknown, fallback: string): string {
@@ -137,6 +147,14 @@ export function customFieldTexts(values: Readonly<Record<string, CustomFieldValu
 }
 
 /** Tên các trường bắt buộc còn trống. */
+/**
+ * Trường cấu hình sẵn (cũ) mà báo giá này đã có giá trị: chỉ những trường này còn hiện ở khối "Nội dung in kèm" để xem, sửa
+ * hoặc xoá. Báo giá mới và báo giá chưa có giá trị thì không hiện trường cấu hình sẵn nào.
+ */
+export function legacyCustomFields(definitions: readonly CustomFieldDefinition[], saved: Readonly<Record<string, CustomFieldValue>>): CustomFieldDefinition[] {
+  return activeFields(definitions).filter((field) => String(saved[field.id] ?? '').trim() !== '');
+}
+
 export function missingRequiredFields(definitions: readonly CustomFieldDefinition[], texts: CustomFieldTexts): string[] {
   return activeFields(definitions)
     .filter((field) => field.required && !(texts[field.id] ?? '').trim())
@@ -166,6 +184,62 @@ export function buildCustomFields(
     } else values[field.id] = text;
   }
   return { ok: true, values };
+}
+
+// Trường thêm nhanh (kiểu Excel: tên và giá trị, chỉ thuộc báo giá này)
+
+/** Một dòng đang nhập; `key` chỉ để React nhận dòng, `id` là mã server cấp (rỗng với dòng mới). */
+export interface ExtraRow {
+  readonly key: string;
+  readonly id: string;
+  readonly label: string;
+  /** Văn bản tự do, nhiều dòng (không còn kiểu số, ngày; dữ liệu cũ kiểu số, ngày hiện giá trị đã lưu dạng chữ). */
+  readonly value: string;
+}
+
+let extraRowSeed = 0;
+export const newExtraRow = (label = ''): ExtraRow => ({
+  key: `extra-${Date.now().toString(36)}-${++extraRowSeed}`,
+  id: '',
+  label,
+  value: '',
+});
+
+export const extraRowsOf = (fields: readonly QuoteExtraField[] | undefined): ExtraRow[] =>
+  (fields ?? []).map((field) => ({ key: `extra-${field.id}`, id: field.id, label: field.label, value: String(field.value) }));
+
+/** Dòng trống hẳn (chưa gõ gì) thì bỏ qua khi lưu, như hàng trống cuối bảng Excel. */
+const isBlankExtra = (row: ExtraRow): boolean => !row.label.trim() && !row.value.trim();
+
+export const foldExtraLabel = (label: string): string => label.normalize('NFC').replace(/\s+/g, ' ').trim().toLocaleLowerCase('vi');
+
+/** Tên trường cấu hình sẵn đang bật mà `label` trùng (không phân biệt hoa thường), nếu có. */
+export function definitionNamed(definitions: readonly CustomFieldDefinition[], label: string): CustomFieldDefinition | undefined {
+  const folded = foldExtraLabel(label);
+  return folded ? activeFields(definitions).find((field) => foldExtraLabel(field.name) === folded) : undefined;
+}
+
+/** Dựng `extraFields` gửi server theo thứ tự dòng; lỗi nhập trả câu tiếng Việt. */
+export function buildExtraFields(
+  rows: readonly ExtraRow[],
+  _definitions: readonly CustomFieldDefinition[] = [],
+): { ok: true; fields: SaveQuoteExtraField[] } | { ok: false; error: string } {
+  const filled = rows.filter((row) => !isBlankExtra(row));
+  if (filled.length > QUOTE_EXTRA_FIELDS_MAX) return { ok: false, error: `Tối đa ${QUOTE_EXTRA_FIELDS_MAX} trường thêm nhanh.` };
+  const seen = new Set<string>();
+  const fields: SaveQuoteExtraField[] = [];
+  for (const row of filled) {
+    const label = row.label.trim().replace(/\s+/g, ' ');
+    if (!label) return { ok: false, error: 'Vui lòng nhập tên cho trường thêm nhanh.' };
+    if (label.length > QUOTE_EXTRA_FIELD_LABEL_MAX) return { ok: false, error: `Tên trường thêm nhanh tối đa ${QUOTE_EXTRA_FIELD_LABEL_MAX} ký tự.` };
+    const folded = foldExtraLabel(label);
+    if (seen.has(folded)) return { ok: false, error: `Tên trường "${label}" bị trùng.` };
+    seen.add(folded);
+    const value = row.value.trim();
+    if (value.length > QUOTE_EXTRA_FIELD_VALUE_MAX) return { ok: false, error: `Giá trị của trường "${label}" tối đa ${QUOTE_EXTRA_FIELD_VALUE_MAX} ký tự.` };
+    fields.push({ ...(row.id ? { id: row.id } : {}), label, type: 'TEXT', value });
+  }
+  return { ok: true, fields };
 }
 
 /** Lỗi nhập phần Thông tin chung. */
@@ -198,6 +272,8 @@ export interface QuoteDetailsState {
   /** In ở mục "Ghi chú" của báo giá. */
   readonly note: string;
   readonly custom: CustomFieldTexts;
+  /** Trường thêm nhanh (thứ tự dòng là thứ tự in). */
+  readonly extra: readonly ExtraRow[];
 }
 
 export function quoteDetailsOf(version: QuoteVersion): QuoteDetailsState {
@@ -212,6 +288,7 @@ export function quoteDetailsOf(version: QuoteVersion): QuoteDetailsState {
     fees: feeRowsOf(form.fees),
     note: version.note ?? '',
     custom: customFieldTexts(form.customFields),
+    extra: extraRowsOf(form.extraFields),
   };
 }
 
@@ -231,6 +308,7 @@ export function sameQuoteDetails(left: QuoteDetailsState, right: QuoteDetailsSta
         .filter(([, value]) => value.trim())
         .map(([id, value]) => [id, value.trim()])
         .sort(([a], [b]) => a.localeCompare(b)),
+      extra: state.extra.filter((row) => !isBlankExtra(row)).map((row) => [row.id, row.label.trim(), row.value.trim()]),
     });
   return normal(left) === normal(right);
 }
@@ -246,7 +324,7 @@ export function buildQuoteDetailsPatch(
 ):
   | {
       ok: true;
-      patch: Pick<UpdateQuoteVersionRequest, 'priceDate' | 'shipping' | 'orderDiscount' | 'orderTax' | 'fees' | 'note' | 'customFields'>;
+      patch: Pick<UpdateQuoteVersionRequest, 'priceDate' | 'shipping' | 'orderDiscount' | 'orderTax' | 'fees' | 'note' | 'customFields' | 'extraFields'>;
     }
   | { ok: false; error: string } {
   const fees = buildFees(state.fees);
@@ -257,6 +335,8 @@ export function buildQuoteDetailsPatch(
   if (tax && !tax.ok) return tax;
   const custom = buildCustomFields(fields, state.custom);
   if (!custom.ok) return custom;
+  const extra = buildExtraFields(state.extra, fields);
+  if (!extra.ok) return extra;
   const amount = state.shipping.trim() ? (parseDecimal(state.shipping) ?? Number.NaN) : 0;
   const cost = state.shippingCost.trim() ? (parseDecimal(state.shippingCost) ?? Number.NaN) : null;
   if (Number.isNaN(amount) || amount < 0) return { ok: false, error: 'Phí vận chuyển thu khách phải là số không âm.' };
@@ -271,6 +351,7 @@ export function buildQuoteDetailsPatch(
       fees: fees.fees,
       note: state.note.trim() || null,
       customFields: custom.values,
+      extraFields: extra.fields,
     },
   };
 }

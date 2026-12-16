@@ -70,3 +70,18 @@ describe('chi tiết Công việc khác đang chờ duyệt', () => {
     }
   });
 });
+
+describe('ngăn "Trong nhánh" (phạm vi xem theo nhánh)', () => {
+  it('chỉ hiện khi máy chủ báo có phạm vi', async () => {
+    mocked.listStandaloneTasks.mockResolvedValue({ items: [] } as never);
+    render(<StandaloneTasksView onFocusChange={jest.fn()} createRequest={0} onCreateHandled={jest.fn()} />);
+    await screen.findByText('Giao cho tôi');
+    await screen.findByText('Chưa ai giao công việc khác cho bạn.');
+    expect(screen.queryByText('Trong nhánh')).toBeNull();
+    cleanup();
+
+    mocked.listStandaloneTasks.mockResolvedValue({ items: [], branchAvailable: true } as never);
+    render(<StandaloneTasksView onFocusChange={jest.fn()} createRequest={0} onCreateHandled={jest.fn()} />);
+    expect(await screen.findByText('Trong nhánh')).toBeTruthy();
+  });
+});

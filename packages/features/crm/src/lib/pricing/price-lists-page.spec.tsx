@@ -240,7 +240,6 @@ describe('Trang bảng giá (C2)', () => {
     const table = itemsTable();
     expect(within(table).queryByRole('button')).toBeNull();
     expect(within(table).queryByText(VAT_MANUAL_TAG)).toBeNull();
-    expect(table.textContent).toContain('thuế suất lấy từ Kho');
     expect(itemRow('M4').textContent).toContain('Chưa nhập giá ở Kho');
     expect(itemRow('M5').textContent).toContain('0 đ');
     expect(itemRow('M5').textContent).not.toContain('Chưa nhập giá ở Kho');

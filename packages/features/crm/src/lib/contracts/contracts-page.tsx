@@ -11,7 +11,6 @@ import {
   type ContractStatus,
   type ContractSummary,
   type ContractType,
-  type CustomerSummary,
   type QuoteSummary,
   type SaveContractRequest,
 } from '@enterprise-platform/contracts-crm';
@@ -20,6 +19,7 @@ import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { FileSignature, Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { QuickAddCustomer, withCustomer, type CustomerRef } from '../components/quick-add-customer';
 import { useDebounced } from '../components/use-debounced';
 import { usePagedList } from '../components/use-paged-list';
 import { todayLocalIso } from '../components/dates';
@@ -102,7 +102,7 @@ export function ContractsPage({ onOpen }: { onOpen: (id: string) => void }) {
     expiringWithinDays: expiry === 'expiring' ? 30 : undefined,
     sort: toSortParam(sort),
   };
-  const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listContracts({ ...query, page, limit: pageSize }));
+  const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listContracts({ ...query, includeBranch: true, page, limit: pageSize }));
 
   const columns = useMemo<DataColumn<ContractSummary>[]>(
     () => [
@@ -149,7 +149,6 @@ export function ContractsPage({ onOpen }: { onOpen: (id: string) => void }) {
       <PageHeader
         title="Hợp đồng"
         count={list.loading && !list.items.length ? undefined : list.total}
-        description="Hợp đồng mua bán, khung, nguyên tắc trong phạm vi bạn được xem. Bấm một dòng để mở hợp đồng."
         actions={createButton}
       />
       <Card flush aria-label="Danh sách hợp đồng">
@@ -270,7 +269,7 @@ export function ContractFormDialog({
   onSaved: (detail: ContractDetail) => void;
 }) {
   const { people, currentUserId } = useCrm();
-  const [customers, setCustomers] = useState<readonly CustomerSummary[]>([]);
+  const [customers, setCustomers] = useState<readonly CustomerRef[]>([]);
   const [initial] = useState<ContractFormValues>(() => {
     // Lập mới: ngày chứng từ là hôm nay, sửa lại sau nếu cần. Sửa hợp đồng: giữ đúng ngày đã lưu.
     const today = todayLocalIso();
@@ -464,7 +463,7 @@ export function ContractFormDialog({
       drawer
       wide
       title={contract ? 'Sửa thông tin hợp đồng' : 'Lập hợp đồng'}
-      subtitle={contract ? `${contract.code} · ${contract.title}` : 'Mặt hàng, giá khung và đợt thanh toán nhập ở màn chi tiết sau khi lập.'}
+      subtitle={contract ? `${contract.code} · ${contract.title}` : undefined}
       submitLabel={contract ? 'Lưu' : 'Lập hợp đồng'}
       submitting={saving}
       dirty={dirty}
@@ -493,15 +492,19 @@ export function ContractFormDialog({
           <PersonSelect people={people} currentUserId={currentUserId} value={ownerUserId} placeholder="Chính bạn" onChange={setOwnerUserId} aria-label="Người phụ trách" />
         </Field>
       </FormSection>
-      <FormSection
-        title="Khách hàng & báo giá"
-        hint={contract ? (fromQuote ? `Lập từ báo giá ${contract.quoteName || contract.quoteCode}: mặt hàng theo báo giá đã chốt.` : undefined) : 'Gắn báo giá khách đã chấp nhận để lấy đúng mặt hàng và giá đã báo.'}
-      >
+      <FormSection title="Khách hàng & báo giá">
         <Field label="Khách hàng" required wide={Boolean(contract)} error={fieldErrors.customerId}>
-          <SearchableSelect options={customerOptions} value={customerId} placeholder="Chọn khách hàng" onChange={chooseCustomer} />
+          <QuickAddCustomer
+            onChosen={(created) => {
+              setCustomers((current) => withCustomer(current, created));
+              chooseCustomer(created.id);
+            }}
+          >
+            <SearchableSelect options={customerOptions} value={customerId} placeholder="Chọn khách hàng" onChange={chooseCustomer} />
+          </QuickAddCustomer>
         </Field>
         {contract ? null : (
-          <Field label="Báo giá" hint="Không bắt buộc. Chỉ hiện báo giá khách đã chấp nhận, chưa chuyển đơn hay gắn hợp đồng.">
+          <Field label="Báo giá" help="Không bắt buộc. Chỉ hiện báo giá khách đã chấp nhận, chưa chuyển đơn hay gắn hợp đồng.">
             <SearchableSelect
               options={quoteOptions}
               value={quoteId}
@@ -519,7 +522,6 @@ export function ContractFormDialog({
         <section aria-label="Dòng hàng từ báo giá">
           <FormSection
             title={`Mặt hàng từ báo giá ${quotePreview.quoteName || quotePreview.quoteCode}`}
-            hint={`${quotePreview.lines.length} dòng của phiên bản ${quotePreview.versionNo} (dòng trùng mặt hàng cùng giá được gộp), tổng ${formatMoney(quotePreview.totalAmount)}. Hợp đồng giữ đúng các dòng này.`}
             columns={1}
           >
             <div className={local.formTable}>
@@ -538,10 +540,10 @@ export function ContractFormDialog({
         </section>
       ) : null}
       <FormSection title="Hiệu lực & giá trị">
-        <Field label="Ngày ký" hint="Để trống nếu chưa ký; hỏi lại khi xác nhận hợp đồng">
+        <Field label="Ngày ký" help="Để trống nếu chưa ký; hỏi lại khi xác nhận hợp đồng">
           <DatePickerInput value={signedDate || undefined} onChange={setSignedDate} height={38} aria-label="Ngày ký" />
         </Field>
-        <Field label="Giá trị hợp đồng (VND, gồm VAT)" error={fieldErrors.value} hint={valueHint}>
+        <Field label="Giá trị hợp đồng (VND, gồm VAT)" error={fieldErrors.value} help={valueHint}>
           <VnNumberInput
             className={styles.input}
             maxDecimals={0}
@@ -566,7 +568,7 @@ export function ContractFormDialog({
             aria-label="Hiệu lực từ"
           />
         </Field>
-        <Field label="Hiệu lực đến" hint="Bỏ trống: không thời hạn" error={fieldErrors.validTo}>
+        <Field label="Hiệu lực đến" help="Bỏ trống: không thời hạn" error={fieldErrors.validTo}>
           <DatePickerInput
             value={validTo || undefined}
             min={validFrom || undefined}
@@ -579,8 +581,8 @@ export function ContractFormDialog({
           />
         </Field>
       </FormSection>
-      <FormSection title="Điều khoản" hint="Đợt thanh toán nhập ở tab Đợt thanh toán của hợp đồng; không có đợt thì công nợ ghi theo từng đơn xuất kho.">
-        <Field label="Bảo hành (tháng)" hint="Bỏ trống: theo hạn bảo hành của mặt hàng">
+      <FormSection title="Điều khoản">
+        <Field label="Bảo hành (tháng)" help="Bỏ trống: theo hạn bảo hành của mặt hàng">
           <VnNumberInput className={styles.input} maxDecimals={0} value={warrantyMonths} aria-label="Bảo hành (tháng)" onChange={setWarrantyMonths} />
         </Field>
         <Field label="Ghi chú" wide>

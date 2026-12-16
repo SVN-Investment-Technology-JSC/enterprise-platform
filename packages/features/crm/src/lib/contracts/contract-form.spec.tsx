@@ -155,11 +155,10 @@ describe('Lập hợp đồng gắn báo giá', () => {
     const table = await screen.findByRole('region', { name: 'Dòng hàng từ báo giá' });
     expect(within(table).getByText('QA-KHO-CAP')).toBeTruthy();
     expect(within(table).getByText('QA-KHO-BT')).toBeTruthy();
-    expect(within(table).getByText(/phiên bản 2/)).toBeTruthy();
     // Khách lấy theo báo giá (kể cả khi chưa có trong danh sách khách đã tải), tên hợp đồng đặt theo tên báo giá.
     await waitFor(() => expect((screen.getByPlaceholderText('Chọn khách hàng') as HTMLInputElement).value).toBe('Công ty Gắn Báo Giá'));
     expect((screen.getByLabelText(/Tên hợp đồng/) as HTMLInputElement).value).toBe('Hợp đồng cáp đồng');
-    expect(screen.getByText(/Bỏ trống: lấy tổng báo giá/)).toBeTruthy();
+    expect(document.querySelector('[title*="Bỏ trống: lấy tổng báo giá"]')).not.toBeNull();
     // Đã chọn khách: danh sách báo giá lọc theo khách đó.
     await waitFor(() => expect(mocked.listQuotes).toHaveBeenLastCalledWith(expect.objectContaining({ contractLinkable: true, customerId: CUSTOMER })));
 

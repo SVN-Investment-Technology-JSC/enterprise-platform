@@ -30,4 +30,16 @@ describe('đọc phạm vi xem dự án theo nhánh từ Platform', () => {
     }) as unknown as typeof fetch);
     expect(await throwing.projectScope('t1', 'u1')).toBeNull();
   });
+
+  it('Công việc ngoài dự án hỏi khu vực riêng, giữ riêng với dự án', async () => {
+    const urls: string[] = [];
+    const fetcher = jest.fn(async (url: string) => {
+      urls.push(url);
+      return { ok: true, json: async () => ({ scope: { unitIds: [], userIds: ['u9'] } }) } as Response;
+    });
+    const reader = new HttpProjectDataScope('http://p/ds', 'tok', fetcher as unknown as typeof fetch);
+    expect(await reader.taskScope('t1', 'u1')).toEqual({ unitIds: [], userIds: ['u9'] });
+    await reader.projectScope('t1', 'u1');
+    expect(urls).toEqual(['http://p/ds/t1/users/u1?area=workspace.task', 'http://p/ds/t1/users/u1?area=workspace.project']);
+  });
 });

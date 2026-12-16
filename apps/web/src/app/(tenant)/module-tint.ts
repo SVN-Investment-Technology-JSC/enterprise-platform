@@ -15,6 +15,8 @@ const MODULE_TINTS: Record<string, string> = {
   crm: 'bg-orange-100 text-orange-700',
   correspondence: 'bg-indigo-100 text-indigo-700',
   calendar: 'bg-sky-100 text-sky-700',
+  report: 'bg-teal-100 text-teal-700',
+  mail: 'bg-blue-100 text-blue-700',
 };
 
 export function moduleTint(key: string): string {

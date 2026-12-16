@@ -57,7 +57,23 @@ export function redactInsuranceRow(row: HrmSalaryTableRow, columns: readonly Hrm
 export function redactContractSalary(
   contract: HrmEmploymentContract,
 ): HrmEmploymentContract {
-  return { ...contract, baseSalary: null, issuedSnapshot: null };
+  const changes = contract.amendmentChanges;
+  return {
+    ...contract,
+    baseSalary: null,
+    issuedSnapshot: null,
+    // Phụ lục: vẫn cho biết có đổi lương / khoản phụ cấp nào, bỏ mọi số tiền.
+    amendmentChanges: changes?.salary
+      ? {
+          ...changes,
+          salary: {
+            fromBaseSalary: null,
+            baseSalary: null,
+            allowances: changes.salary.allowances.map((a) => ({ ...a, fromAmount: null, toAmount: null })),
+          },
+        }
+      : (changes ?? null),
+  };
 }
 
 export function redactProfileSalary(
@@ -85,6 +101,44 @@ export function redactDecisionSalary(
     members: decision.members?.map((m) => ({ ...m, amount: null })),
     allowanceChanges: decision.allowanceChanges?.map((a) => ({ ...a, fromAmount: null, toAmount: null })),
   };
+}
+
+/** Nhân viên trong quyết định (người chính và danh sách khen thưởng / kỷ luật) có ai giữ chức vụ cao hơn người xem không. */
+export function decisionHasHiddenEmployee(
+  decision: { readonly employeeId?: string | null; readonly members?: readonly { readonly employeeId?: string | null }[] | null },
+  rank: SalaryRankFilter | null,
+): boolean {
+  if (!rank?.hiddenEmployeeIds.size) return false;
+  const ids = [decision.employeeId, ...(decision.members ?? []).map((m) => m?.employeeId)];
+  return ids.some((id) => typeof id === 'string' && rank.hiddenEmployeeIds.has(id));
+}
+
+/**
+ * Luật chức vụ cho quyết định (người xem đã có quyền xem lương): che lương trước / sau và phụ cấp khi người chính giữ chức vụ
+ * cao hơn; che tiền thưởng / phạt của từng người giữ chức vụ cao hơn; tổng tiền bị che khi có ai bị che. Phần còn lại giữ nguyên.
+ */
+export function redactDecisionForRank(decision: HrmPersonnelDecision, rank: SalaryRankFilter | null): HrmPersonnelDecision {
+  if (!decisionHasHiddenEmployee(decision, rank)) return decision;
+  const hidden = rank!.hiddenEmployeeIds;
+  const mainHidden = hidden.has(decision.employeeId);
+  return {
+    ...decision,
+    ...(mainHidden
+      ? {
+          fromBaseSalary: null,
+          toBaseSalary: null,
+          salaryEffectiveDate: null,
+          allowanceChanges: decision.allowanceChanges?.map((a) => ({ ...a, fromAmount: null, toAmount: null })),
+        }
+      : {}),
+    totalAmount: null,
+    members: decision.members?.map((m) => (hidden.has(m.employeeId) ? { ...m, amount: null } : m)),
+  };
+}
+
+/** Luật chức vụ cho hợp đồng / phụ lục: nhân viên giữ chức vụ cao hơn người xem thì che mức lương. */
+export function redactContractForRank(contract: HrmEmploymentContract, rank: SalaryRankFilter | null): HrmEmploymentContract {
+  return rank?.hiddenEmployeeIds.has(contract.employeeId) ? redactContractSalary(contract) : contract;
 }
 
 /**

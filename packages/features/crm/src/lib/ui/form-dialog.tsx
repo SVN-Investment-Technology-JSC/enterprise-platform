@@ -17,6 +17,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import styles from './kit.module.scss';
+import { HelpTip } from './help-tip';
 import { useLayer } from './layers';
 import buttons from '../sales.module.scss';
 
@@ -391,6 +392,7 @@ export function FormDrawer({
 export function FieldGroup({
   label,
   required,
+  help,
   hint,
   error,
   wide,
@@ -398,6 +400,8 @@ export function FieldGroup({
 }: {
   label: string;
   required?: boolean;
+  /** Giải thích hiện trong tooltip dấu ? cạnh nhãn. */
+  help?: string;
   hint?: string;
   error?: string;
   wide?: boolean;
@@ -413,6 +417,7 @@ export function FieldGroup({
       <span id={id} className={buttons.fieldLabel}>
         {label}
         {required ? <span className={buttons.required}> *</span> : null}
+        {help ? <HelpTip text={help} /> : null}
       </span>
       {children}
       {error ? (
@@ -424,30 +429,31 @@ export function FieldGroup({
   );
 }
 
-/** Một phần của form có tiêu đề, câu gợi ý và lưới ô nhập (`columns` cột, mặc định 2). */
+/** Một phần của form có tiêu đề và lưới ô nhập (`columns` cột, mặc định 2). `help` hiện trong tooltip dấu ? cạnh tiêu đề. */
 export function FormSection({
   title,
-  hint,
+  help,
   extra,
   columns = 2,
   children,
 }: {
   title?: string;
-  hint?: ReactNode;
+  help?: string;
   extra?: ReactNode;
   columns?: 1 | 2 | 3 | 4;
   children: ReactNode;
 }) {
-  const embedded = useAssistantEmbed();
-  return (
+    return (
     <section className={styles.formSection} aria-label={title}>
       {title || extra ? (
         <div className={styles.formSectionHead}>
           <div>
             {title ? (
-              <h3 className={styles.formSectionTitle}>{title}</h3>
+              <h3 className={styles.formSectionTitle}>
+                {title}
+                {help ? <HelpTip text={help} /> : null}
+              </h3>
             ) : null}
-            {hint && !embedded ? <p className={styles.formSectionHint}>{hint}</p> : null}
           </div>
           {extra}
         </div>

@@ -145,6 +145,7 @@ export class InventoryAccessGuard implements CanActivate {
       canWriteTransactions: tenantActionHeld(held, 'inventory.transaction.write'),
       canApproveDocuments: tenantActionHeld(held, 'inventory.document.approve'),
       canReadCost: tenantAdmin || tenantActionHeld(held, 'inventory.cost.read'),
+      canWriteCost: tenantAdmin || tenantActionHeld(held, 'inventory.cost.write'),
       canReverseDocuments: tenantActionHeld(held, 'inventory.document.reverse'),
       canWriteQuality: tenantActionHeld(held, 'inventory.quality.write'),
       canCreateStocktake: tenantActionHeld(held, 'inventory.stocktake.create'),

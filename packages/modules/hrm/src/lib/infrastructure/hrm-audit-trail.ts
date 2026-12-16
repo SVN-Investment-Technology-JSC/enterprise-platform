@@ -195,6 +195,7 @@ const ENTITY_SOURCES: [string, string, string][] = [
   ['Đơn công tác', 'hrm_schema.business_trip_requests x', `${emp('x.employee_id')}||' · '||${range('x.from_date', 'x.to_date')}`],
   ['Đơn đổi ca', 'hrm_schema.shift_change_requests x', `${emp('x.employee_id')}||' · '||${range('x.from_date', 'x.to_date')}`],
   ['Giải trình công', 'hrm_schema.attendance_corrections x', `${emp('x.employee_id')}||' · '||${vn('x.request_date')}`],
+  ['Điều chỉnh chấm công của HR', 'hrm_schema.attendance_adjustments x', `${emp('x.employee_id')}||' · '||${vn('x.work_date')}`],
   ['Đơn vắng mặt', 'hrm_schema.absence_requests x', `${emp('x.employee_id')}||' · '||${vn('x.work_date')}`],
   ['Đơn tạm ứng lương', 'hrm_schema.salary_advance_requests x', `${emp('x.employee_id')}||' · '||${vn('x.request_date')}`],
   ['Điều chỉnh hồ sơ', 'hrm_schema.profile_corrections x', `${emp('x.employee_id')}`],
@@ -254,6 +255,7 @@ const APPROVER = `CASE WHEN a.detail->>'approverId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}
 
 /** Loại đối tượng suy từ tiền tố action, dùng khi bản ghi gốc đã bị xóa. */
 const ACTION_ENTITY_KIND: [string, string][] = [
+  ['ATTENDANCE_HR_ADJUST', 'Điều chỉnh chấm công của HR'],
   ['COMP_OFF_', 'Quỹ nghỉ bù'],
   ['LEAVE_SCHEDULE_', 'Lịch cộng phép'],
   ['LEAVE_SETTLE', 'Quyết toán phép'],

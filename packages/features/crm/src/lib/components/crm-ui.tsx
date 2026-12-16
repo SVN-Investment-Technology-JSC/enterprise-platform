@@ -7,6 +7,7 @@ import viVN from 'antd/locale/vi_VN';
 import { useState, type HTMLAttributes, type ReactNode } from 'react';
 import styles from '../sales.module.scss';
 import { FormDialog, FormDrawer } from '../ui/form-dialog';
+import { HelpTip } from '../ui/help-tip';
 import { pageCountOf, pageItems } from './pagination.model';
 
 /** Bảng antd theo token của khung sáng (cùng cấu hình với Tài chính). */
@@ -121,6 +122,7 @@ export function CrmDialog({
 export function Field({
   label,
   required,
+  help,
   hint,
   error,
   wide,
@@ -128,6 +130,8 @@ export function Field({
 }: {
   label: string;
   required?: boolean;
+  /** Giải thích hiện trong tooltip dấu ? cạnh nhãn. */
+  help?: string;
   hint?: string;
   error?: string;
   wide?: boolean;
@@ -139,6 +143,7 @@ export function Field({
       <span className={styles.fieldLabel}>
         {label}
         {required ? <span className={styles.required}> *</span> : null}
+        {help ? <HelpTip text={help} /> : null}
       </span>
       {children}
       {error ? <span className={styles.fieldError}>{error}</span> : hint && !embedded ? <span className={styles.fieldHint}>{hint}</span> : null}
@@ -256,4 +261,13 @@ export function rowOpener(open: () => void): HTMLAttributes<HTMLElement> {
 /** Nhãn trạng thái dạng chấm màu, không dùng emoji. */
 export function StatusPill({ tone, children }: { tone: 'neutral' | 'info' | 'success' | 'warning' | 'danger'; children: ReactNode }) {
   return <span className={`${styles.pill} ${styles[`pill_${tone}`]}`}>{children}</span>;
+}
+
+/** Nhãn "Chỉ xem" trên màn chi tiết bản ghi chỉ thấy nhờ phạm vi xem theo nhánh. */
+export function ReadOnlyPill() {
+  return (
+    <span title="Bản ghi của người trong nhánh bạn được xem (Phân quyền → Phạm vi xem). Chỉ xem, không sửa được.">
+      <StatusPill tone="neutral">Chỉ xem</StatusPill>
+    </span>
+  );
 }

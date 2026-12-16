@@ -33,6 +33,11 @@ export interface ProcedureActor {
   canDeleteInstances?: boolean;
   canReadSensitive?: boolean;
   /**
+   * Xem giá vốn, lợi nhuận, biên (`crm.quote.cost.read`) trên hồ sơ do Bán hàng mở (thuộc tính điều kiện duyệt, dòng thông tin
+   * nguồn). Vắng thì không che (lời gọi nội bộ, test); guard luôn đặt giá trị thật.
+   */
+  canReadCost?: boolean;
+  /**
    * Can act on any step regardless of RACI assignment. Deliberately separate
    * from the ability to act at all: if every actor were an override, the RACI
    * assignments would never constrain anyone.
@@ -45,6 +50,18 @@ export interface ProcedureActor {
    * organization snapshot; escalation is skipped when absent.
    */
   orgUnits?: ReadonlyMap<string, ProcedureOrgUnit>;
+  /**
+   * Phạm vi xem theo nhánh sơ đồ tổ chức (khu vực `procedure.instance`, cấp ở màn Phân quyền của Platform): người gọi được
+   * XEM hồ sơ do người trong nhánh khởi tạo hoặc đang xử lý. Chỉ mở quyền đọc (`canViewProcedureInstance`), không đổi
+   * `isProcedureParticipant` nên mọi lệnh ghi, trao đổi, bổ sung tài liệu vẫn như cũ. Vắng = không có phạm vi.
+   */
+  branchScope?: ProcedureBranchScope;
+}
+
+/** Nhánh được xem: đơn vị (đã gồm đơn vị con) và tài khoản người dùng thuộc nhánh. */
+export interface ProcedureBranchScope {
+  readonly unitIds: ReadonlySet<string>;
+  readonly userIds: ReadonlySet<string>;
 }
 
 export interface ProcedureOrgUnit {
@@ -218,6 +235,50 @@ export function isProcedureParticipant(
   }
   if ((instance.delegations ?? []).some((item) => item.delegatedTo === actor.userId)) return true;
   return (instance.subtasks ?? []).some((subtask) => subtask.assigneeId === actor.userId);
+}
+
+/**
+ * Hồ sơ thuộc phạm vi xem theo nhánh của người gọi: người khởi tạo thuộc nhánh, hoặc hồ sơ đang chạy mà phần việc ở bước
+ * đang mở (vai R/A, kể cả người được uỷ quyền và người được giao đầu việc còn mở) nằm ở người, đơn vị hay chức danh trong
+ * nhánh. Hồ sơ đã xoá không bao giờ thuộc phạm vi.
+ */
+export function isInProcedureBranchScope(instance: ProcedureInstance, actor: ProcedureActor): boolean {
+  const scope = actor.branchScope;
+  if (!scope || instance.deletion) return false;
+  if (scope.userIds.has(instance.initiatedBy)) return true;
+  if (instance.status !== 'running') return false;
+  const open = instance.steps.filter((step) => step.status === 'active' || step.status === 'ready');
+  if (!open.length) return false;
+  const inBranch = (assignment: ProcedureRaciAssignment) => {
+    if (assignment.role !== 'R' && assignment.role !== 'A') return false;
+    if (assignment.subjectType === 'user') return scope.userIds.has(assignment.subjectId);
+    if (assignment.subjectType === 'organization_unit') return scope.unitIds.has(assignment.subjectId);
+    if (assignment.subjectType === 'position') {
+      const parent = actor.orgUnits?.get(assignment.subjectId)?.parentId;
+      return !!parent && scope.unitIds.has(parent);
+    }
+    return false;
+  };
+  if (open.some((step) => step.assignments.some(inBranch))) return true;
+  const openIds = new Set(open.map((step) => step.id));
+  if ((instance.subtasks ?? []).some(
+    (subtask) =>
+      !!subtask.stepInstanceId &&
+      openIds.has(subtask.stepInstanceId) &&
+      (subtask.status === 'open' || subtask.status === 'in_progress') &&
+      !!subtask.assigneeId &&
+      scope.userIds.has(subtask.assigneeId),
+  ))
+    return true;
+  return (instance.delegations ?? []).some((delegation) => scope.userIds.has(delegation.delegatedTo));
+}
+
+/**
+ * Được XEM hồ sơ (danh sách, chi tiết, dòng trao đổi, tài liệu): người tham gia, hoặc hồ sơ thuộc phạm vi nhánh. Chỉ dùng
+ * ở lối đọc; lối ghi vẫn dùng `isProcedureParticipant`.
+ */
+export function canViewProcedureInstance(instance: ProcedureInstance, actor: ProcedureActor): boolean {
+  return isProcedureParticipant(instance, actor) || isInProcedureBranchScope(instance, actor);
 }
 
 /**
@@ -653,7 +714,7 @@ export function deriveProcedureAuthorization(
     isDelegated: delegated,
     isEscalated: escalated,
     mySubtaskIds,
-    canReadFeed: isProcedureParticipant(instance, actor),
+    canReadFeed: canViewProcedureInstance(instance, actor),
     // Trao đổi còn mở sau khi hồ sơ hoàn thành hoặc bị từ chối (người trong hồ sơ trao đổi tiếp được); chỉ khoá khi huỷ hoặc huỷ hiệu lực.
     canComment: procedureCommentsOpen(instance.status) && isProcedureParticipant(instance, actor),
     // Nhập thuộc tính là một phần của việc làm bước, nên đi cùng quyền hành động

@@ -49,7 +49,6 @@ export function ProfileNotePanel({
   return (
     <Card
       title="Chân dung khách hàng"
-      subtitle="Thói quen mua, người quyết định, điều cần lưu ý khi làm việc."
       icon={<NotebookPen size={16} />}
       extra={
         canEdit && customer.profileNote ? (
@@ -65,7 +64,6 @@ export function ProfileNotePanel({
         <EmptyState
           compact
           title="Chưa có ghi chú"
-          description={canEdit ? 'Ghi lại những gì cả nhóm cần biết về khách hàng này.' : undefined}
           action={
             canEdit ? (
               <button type="button" className={styles.buttonGhost} onClick={open}>

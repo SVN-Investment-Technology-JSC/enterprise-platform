@@ -1,0 +1,165 @@
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.empty {
+  margin: 0;
+  padding: 28px 12px;
+  color: var(--ept-neutral-500, #64748b);
+  text-align: center;
+}
+
+.trip {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--ept-neutral-200, #e5e7eb);
+  border-radius: 10px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.trip:hover {
+  border-color: var(--ept-neutral-300, #cbd5e1);
+  background: var(--ept-neutral-50, #f8fafc);
+}
+
+.trip:focus-visible {
+  outline: 2px solid var(--ept-info-500, #2563eb);
+  outline-offset: 1px;
+}
+
+.bar {
+  flex: none;
+  width: 4px;
+  border-radius: 2px;
+}
+
+.tripMain {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tripHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.plate {
+  font-size: calc(var(--fs-body, 14px) + 1px);
+  overflow-wrap: anywhere;
+}
+
+.vehicleName {
+  color: var(--ept-neutral-500, #64748b);
+  font-size: var(--fs-small, 13px);
+  overflow-wrap: anywhere;
+}
+
+.phase {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: var(--fs-caption, 12px);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.phase_upcoming {
+  background: var(--ept-info-50, #eff6ff);
+  color: var(--ept-info-700, #1d4ed8);
+}
+
+.phase_ongoing {
+  background: var(--ept-success-50, #ecfdf5);
+  color: var(--ept-success-700, #047857);
+}
+
+.phase_done {
+  background: var(--ept-neutral-100, #f1f5f9);
+  color: var(--ept-neutral-600, #475569);
+}
+
+.time {
+  color: var(--ept-neutral-700, #334155);
+  font-size: var(--fs-small, 13px);
+  font-weight: 600;
+}
+
+.details {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+
+.detail {
+  display: flex;
+  gap: 6px;
+  font-size: var(--fs-small, 13px);
+}
+
+.detail dt {
+  flex: none;
+  width: 72px;
+  color: var(--ept-neutral-500, #64748b);
+}
+
+.detail dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.agenda {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 12px;
+  overflow-y: auto;
+  border: 1px solid var(--ept-neutral-200, #e5e7eb);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.dayTitle {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--ept-neutral-100, #eef0f3);
+  color: var(--ept-neutral-700, #334155);
+  font-size: var(--fs-body, 14px);
+  font-weight: 700;
+}
+
+.dayToday {
+  color: var(--ept-info-700, #1d4ed8);
+}
+
+.dayCount {
+  color: var(--ept-neutral-500, #64748b);
+  font-size: var(--fs-caption, 12px);
+  font-weight: 400;
+}
+
+@media (width <= 640px) {
+  .detail dt {
+    width: 64px;
+  }
+}

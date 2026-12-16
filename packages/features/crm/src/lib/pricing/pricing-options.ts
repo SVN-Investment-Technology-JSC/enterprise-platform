@@ -54,8 +54,15 @@ export function useCustomerOptions(selected: readonly SearchableSelectOption[] =
   const remote = useRemoteOptions((q) =>
     listCustomers({ ...(q ? { q } : {}), limit: 100 }).then((page) => page.items.map((customer) => ({ value: customer.id, label: customer.name, badge: customer.code }))),
   );
-  const options = useMemo(() => mergeOptions(remote.options, selected), [remote.options, selected]);
-  return { options, find: (id: string) => remote.known.find((option) => option.value === id), onSearchChange: remote.onSearchChange };
+  // Khách vừa thêm nhanh: giữ trong danh sách dù kết quả tìm sau đó không có khách này.
+  const [added, setAdded] = useState<readonly SearchableSelectOption[]>([]);
+  const options = useMemo(() => mergeOptions(added, remote.options, selected), [added, remote.options, selected]);
+  return {
+    options,
+    find: (id: string) => [...added, ...remote.known].find((option) => option.value === id),
+    onSearchChange: remote.onSearchChange,
+    add: (option: SearchableSelectOption) => setAdded((current) => [option, ...current.filter((item) => item.value !== option.value)]),
+  };
 }
 
 /** Mặt hàng trong danh mục Kho cho tiêu chí "Mặt hàng" của chính sách chiết khấu. */

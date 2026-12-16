@@ -4,6 +4,7 @@ import { buildProcedureOrgUnits as buildOrgUnits, type ProcedureActor } from '@e
 import { ModuleAccess } from '@enterprise-platform/platform-module-access';
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import type { Request } from 'express';
+import { TenantDataScopeClient } from './tenant-data-scope.client';
 import { TenantOrganizationContextClient } from './tenant-organization-context.client';
 
 interface ProcedureRequest extends Request {
@@ -22,6 +23,7 @@ export class ProcedureAccessGuard implements CanActivate {
   constructor(
     private readonly databases: TenantDatabaseRegistry,
     private readonly organizationContexts: TenantOrganizationContextClient,
+    private readonly dataScopes: TenantDataScopeClient = new TenantDataScopeClient(),
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -53,6 +55,13 @@ export class ProcedureAccessGuard implements CanActivate {
     const held = decision.principal.permissions;
     const tenantAdmin = isTenantAdmin(decision.principal.roles);
     const can = (action: string) => tenantAdmin || tenantActionHeld(held, action);
+    const isOverride = held.includes('procedure.instance.override');
+    const canReadAllInstances = can('procedure.instance.read_all');
+    // Phạm vi xem theo nhánh (cấp ở màn Phân quyền): chỉ hỏi khi người gọi chưa thấy mọi hồ sơ.
+    const branch =
+      isOverride || canReadAllInstances
+        ? null
+        : await this.dataScopes.procedureScope(decision.principal.tenantId, decision.principal.userId);
     request.procedureActor = {
       tenantId: decision.principal.tenantId,
       userId: decision.principal.userId,
@@ -65,17 +74,19 @@ export class ProcedureAccessGuard implements CanActivate {
       canCreateInstances: held.includes('procedure.instance.create'),
       canCreateOnBehalf: can('procedure.instance.create_on_behalf'),
       canExportInstances: held.includes('procedure.instance.export'),
-      canReadAllInstances: can('procedure.instance.read_all'),
+      canReadAllInstances,
       canReverseInstances: can('procedure.instance.reverse'),
       canDeleteInstances: can('procedure.instance.delete'),
       canReadSensitive: can('procedure.instance.read_sensitive'),
-      isOverride: held.includes('procedure.instance.override'),
+      canReadCost: can('crm.quote.cost.read'),
+      isOverride,
       organizationUnitIds: subjects.organizationUnitIds,
       positionIds: subjects.positionIds,
       // Lets authorization escalate a step assigned to a headless unit up to the
       // nearest ancestor that has a head, and route a unit-level assignment down
       // to the head position that answers for that unit.
       orgUnits: buildOrgUnits(organization),
+      ...(branch ? { branchScope: { unitIds: new Set(branch.unitIds), userIds: new Set(branch.userIds) } } : {}),
     };
     return true;
   }

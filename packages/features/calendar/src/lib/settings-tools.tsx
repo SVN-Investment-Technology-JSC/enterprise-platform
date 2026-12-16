@@ -78,7 +78,6 @@ export function SettingsTools({ api, settings, reload }: SettingsTabProps) {
   return (
     <div className={styles.tab}>
       <div className={styles.tabHead}>
-        <p className={ui.mutedText}>Công cụ hỗ trợ người tạo lịch chọn kèm theo cuộc họp.</p>
         <button type="button" className={ui.btnPrimary} onClick={() => setEditing({ name: '', active: true, sortOrder: String((Math.max(0, ...settings.tools.map((tool) => tool.sortOrder)) || 0) + 1) })}>
           <Plus size={16} aria-hidden /> Thêm công cụ
         </button>

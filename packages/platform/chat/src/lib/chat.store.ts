@@ -5,7 +5,10 @@ import {
   type ChatCallMeta,
   type ChatConversationKind,
   type ChatConversationView,
+  type ChatMemberRole,
   type ChatMemberView,
+  type ChatGroupSettings,
+  DEFAULT_CHAT_GROUP_SETTINGS,
   type ChatMessagePreview,
   type ChatMessageView,
   type ChatPinnedMessageView,
@@ -86,7 +89,7 @@ export interface ConversationRecord {
 
 export interface MembershipRecord {
   readonly userId: string;
-  readonly role: 'owner' | 'member';
+  readonly role: ChatMemberRole;
   readonly joinedAt: string;
   readonly leftAt: string | null;
   readonly lastReadAt: string | null;
@@ -128,7 +131,7 @@ function conversation(row: ConversationRow): ConversationRecord {
 
 interface MemberRow {
   user_id: string;
-  role: 'owner' | 'member';
+  role: ChatMemberRole;
   joined_at: Date;
   left_at: Date | null;
   last_read_at: Date | null;
@@ -273,7 +276,7 @@ export async function setMemberLeft(db: ChatDb, conversationId: string, userId: 
   return (result.rowCount ?? 0) > 0;
 }
 
-export async function setMemberRole(db: ChatDb, conversationId: string, userId: string, role: 'owner' | 'member'): Promise<void> {
+export async function setMemberRole(db: ChatDb, conversationId: string, userId: string, role: ChatMemberRole): Promise<void> {
   await db.query(`UPDATE chat_schema.members SET role = $3 WHERE conversation_id = $1 AND user_id = $2`, [conversationId, userId, role]);
 }
 
@@ -330,7 +333,7 @@ export async function pushRecipientsAt(
       ? `SELECT u.id FROM core_schema.users u
            LEFT JOIN chat_schema.members m ON m.conversation_id = $1 AND m.user_id = u.id
           WHERE ${ACTIVE_USER} AND u.id <> $2 AND u.created_at <= $4::timestamptz
-            AND (NOT ${M_MUTED_NOW} OR u.id = ANY($3::uuid[]) OR $3::uuid[] @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[]))`
+            AND (NOT ${M_MUTED_NOW} OR u.id = ANY($3::uuid[]) OR $3::uuid[] @> ARRAY['00000000-0000-0000-0000-000000000000']::uuid[])`
       : `SELECT m.user_id AS id FROM chat_schema.members m
            JOIN core_schema.users u ON u.id = m.user_id AND ${ACTIVE_USER}
           WHERE m.conversation_id = $1 AND m.user_id <> $2
@@ -650,8 +653,9 @@ export async function activeMemberIdsOf(db: ChatDb, conversationIds: readonly st
 }
 
 interface ListRow extends ConversationRow {
-  role: 'owner' | 'member' | null;
+  role: ChatMemberRole | null;
   muted: boolean | null;
+  group_settings: Partial<ChatGroupSettings> | null;
   muted_until: Date | null;
   pinned_at: Date | null;
   marked_unread: boolean | null;
@@ -687,6 +691,7 @@ export async function listConversations(db: ChatDb, userId: string, conversation
     `WITH me AS (SELECT created_at FROM core_schema.users WHERE id = $1),
      mine AS (
        SELECT c.id, c.kind, c.title, c.created_at, c.last_message_at, c.avatar_attachment_id, c.avatar_version,
+              to_jsonb(c)->'group_settings' AS group_settings,
               m.role, ${M_MUTED_NOW} AS muted, CASE WHEN ${M_MUTED_NOW} THEN ${M_MUTED_UNTIL} END AS muted_until,
               ${M_PINNED_AT} AS pinned_at, ${M_MARKED_UNREAD} AS marked_unread, ${M_HIDDEN_AT} AS hidden_at, m.cleared_at,
               GREATEST(COALESCE(m.last_read_at, m.joined_at), m.cleared_at) AS read_mark
@@ -695,6 +700,7 @@ export async function listConversations(db: ChatDb, userId: string, conversation
         WHERE c.kind <> 'company'
        UNION ALL
        SELECT c.id, c.kind, c.title, c.created_at, c.last_message_at, c.avatar_attachment_id, c.avatar_version,
+              NULL::jsonb,
               NULL::varchar, ${M_MUTED_NOW}, CASE WHEN ${M_MUTED_NOW} THEN ${M_MUTED_UNTIL} END,
               ${M_PINNED_AT}, ${M_MARKED_UNREAD}, ${M_HIDDEN_AT}, m.cleared_at,
               GREATEST(COALESCE(m.last_read_at, (SELECT created_at FROM me), c.created_at), m.cleared_at)
@@ -705,7 +711,7 @@ export async function listConversations(db: ChatDb, userId: string, conversation
      SELECT mine.id, mine.kind, mine.title, mine.created_at,
             CASE WHEN mine.cleared_at IS NOT NULL AND mine.last_message_at <= mine.cleared_at THEN NULL
                  ELSE mine.last_message_at END AS last_message_at,
-            mine.avatar_attachment_id, mine.avatar_version, mine.role, mine.muted, mine.muted_until, mine.pinned_at, mine.marked_unread,
+            mine.avatar_attachment_id, mine.avatar_version, mine.group_settings, mine.role, mine.muted, mine.muted_until, mine.pinned_at, mine.marked_unread,
             members.ids AS member_ids,
             CASE WHEN mine.kind = 'company'
                  THEN (SELECT count(*) FROM core_schema.users u WHERE ${ACTIVE_USER})
@@ -784,7 +790,15 @@ function conversationView(row: ListRow, userId: string): ChatConversationView {
     lastMessageAt: isoOrNull(row.last_message_at),
     createdAt: iso(row.created_at),
     avatarVersion: (row.kind === 'group' || row.kind === 'company') && row.avatar_attachment_id ? (row.avatar_version ?? null) : null,
+    ...(row.kind === 'group' ? { groupSettings: mergeGroupSettings(row.group_settings) } : {}),
   };
+}
+
+/** Thiết lập quản lý nhóm đã lưu (có thể thiếu khoá hoặc chưa có cột) cộng mặc định. */
+export function mergeGroupSettings(stored: unknown): ChatGroupSettings {
+  const raw = stored && typeof stored === 'object' ? (stored as Record<string, unknown>) : {};
+  const pick = (key: keyof ChatGroupSettings) => (typeof raw[key] === 'boolean' ? (raw[key] as boolean) : DEFAULT_CHAT_GROUP_SETTINGS[key]);
+  return { membersEditInfo: pick('membersEditInfo'), membersPin: pick('membersPin'), membersPost: pick('membersPost'), joinApproval: pick('joinApproval') };
 }
 
 /* --------------------------------- Tin nhắn --------------------------------- */

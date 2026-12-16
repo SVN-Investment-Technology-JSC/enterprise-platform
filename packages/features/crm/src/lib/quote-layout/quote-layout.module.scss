@@ -339,6 +339,13 @@
   list-style: none;
 }
 
+// Danh sách không đánh số: dòng đầu ở lề trái (ngang số thứ tự của danh sách đánh số), dòng sau thụt 6mm cho thẳng chữ
+// của mục đánh số.
+.termsPlain .termItem {
+  padding-left: 6mm;
+  text-indent: -6mm;
+}
+
 .termItem {
   margin: 0.6mm 0;
   white-space: pre-wrap;

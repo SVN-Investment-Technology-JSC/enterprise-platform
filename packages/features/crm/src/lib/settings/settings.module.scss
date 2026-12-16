@@ -125,18 +125,6 @@
   line-height: 20px;
 }
 
-.navDesc {
-  grid-column: 2;
-  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
-  font-size: var(--fs-caption, 12px);
-  font-weight: 400;
-  line-height: 1.4;
-}
-
-.navItemActive .navDesc {
-  color: var(--ept-info-600, #3b5fae);
-}
-
 .content {
   display: flex;
   flex-direction: column;
@@ -293,11 +281,6 @@
   color: var(--ep-text, #18181b);
   font-size: calc(var(--fs-small, 13px) + 0.5px);
   font-weight: 600;
-}
-
-.switchFieldHint {
-  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
-  font-size: var(--fs-caption, 12px);
 }
 
 // --- Khối nhỏ dùng chung ------------------------------------------------------------------------
@@ -493,12 +476,6 @@
   color: var(--ep-text, #18181b);
   font-size: var(--fs-body, 14px);
   font-weight: 700;
-}
-
-.bindingHint {
-  margin: 0;
-  color: var(--ep-text-muted, var(--ept-neutral-500, #64748b));
-  font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
 .bindingBody {

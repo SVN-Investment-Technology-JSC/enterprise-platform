@@ -137,10 +137,7 @@ export function MaterialPickerDialog({
       open
       extraWide
       title={title}
-      subtitle={
-        subtitle ??
-        (quantityOptional ? 'Tìm theo mã hoặc tên, bấm một dòng để chọn rồi nhập giá.' : 'Tìm theo mã hoặc tên, bấm một dòng để chọn rồi nhập số lượng.')
-      }
+      subtitle={subtitle}
       submitLabel={submitLabel}
       submitting={saving}
       dirty={dirty}
@@ -162,7 +159,7 @@ export function MaterialPickerDialog({
         activeRowKey={selected?.id}
         rowSelection={{ type: 'radio', selectedRowKeys: selected ? [selected.id] : [], onChange: (_keys, rows) => setSelected(rows[0]) }}
         onRowClick={setSelected}
-        empty={{ title: 'Không có mặt hàng phù hợp', description: 'Thử tìm bằng mã hoặc tên khác.' }}
+        empty={{ title: 'Không có mặt hàng phù hợp' }}
       />
       <CatalogPager catalog={catalog} />
       <FormSection title="Số lượng và giá" columns={withPrice || withOverridePrice ? 3 : 1}>
@@ -171,7 +168,7 @@ export function MaterialPickerDialog({
           required={!quantityOptional}
           hint={
             quantityOptional
-              ? `Không bắt buộc: bỏ trống là chỉ chốt giá${selected?.unit ? ` (đơn vị: ${selected.unit})` : ''}`
+              ? `Bỏ trống: chỉ chốt giá${selected?.unit ? ` (đơn vị: ${selected.unit})` : ''}`
               : selected?.unit
                 ? `Đơn vị: ${selected.unit}`
                 : undefined
@@ -190,12 +187,12 @@ export function MaterialPickerDialog({
           </>
         ) : null}
         {withOverridePrice ? (
-          <Field label="Đơn giá ghi đè (VND)" hint="Bỏ trống: theo giá hợp đồng hoặc bảng giá">
+          <Field label="Đơn giá ghi đè (VND)" help="Bỏ trống: theo giá hợp đồng hoặc bảng giá">
             <VnNumberInput className={styles.input} maxDecimals={2} aria-label="Đơn giá ghi đè" value={overridePrice} onChange={setOverridePrice} />
           </Field>
         ) : null}
         {withOverridePrice ? (
-          <Field label="Thuế suất (%)" hint="Bỏ trống: theo bảng giá hoặc hợp đồng">
+          <Field label="Thuế suất (%)" help="Bỏ trống: theo bảng giá hoặc hợp đồng">
             <VnNumberInput
               className={styles.input}
               maxDecimals={2}

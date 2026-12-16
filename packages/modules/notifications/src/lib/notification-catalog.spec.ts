@@ -1401,10 +1401,10 @@ describe('lịch biểu (core.calendar-event.*)', () => {
     expect(untitled?.template.body).toBe('Nguyễn Văn An mời bạn tham dự "Họp giao ban" · 01/12/2026 09:30');
   });
 
-  it('điều xe mới: báo người giữ quyền điều xe (và cấu hình), trừ người vừa xếp lịch', async () => {
+  it('điều xe mới: báo người điều chỉnh đã chọn, chưa chọn thì báo quản trị tenant (giải theo tenant.manage), trừ người vừa xếp lịch', async () => {
+    // Bộ thông báo tính quản trị tenant vào người giữ mọi quyền; ở đây giả lập: user-a (người xếp), user-d, user-e là quản trị.
     const holders: Record<string, string[]> = {
-      'core.calendar.fleet.dispatch': ['user-a', 'user-d'],
-      'core.calendar.settings': ['user-d', 'user-e'],
+      'tenant.manage': ['user-a', 'user-d', 'user-e'],
     };
     const resolved = await registry.resolve(
       {
@@ -1421,7 +1421,8 @@ describe('lịch biểu (core.calendar-event.*)', () => {
           purpose: null,
           actorUserId: 'user-a',
           actorName: 'Nguyễn Văn An',
-          recipientPermissions: ['core.calendar.fleet.dispatch', 'core.calendar.settings'],
+          recipientUserIds: [],
+          recipientPermissions: ['tenant.manage'],
           deepLink: '/calendar',
         }),
         occurredAt: '2026-10-05T08:00:00.000Z',
@@ -1436,6 +1437,118 @@ describe('lịch biểu (core.calendar-event.*)', () => {
       sourceType: 'calendar_fleet_dispatch',
       sourceId: `${eventId}:dispatched`,
     });
+  });
+
+  it('chuyến điều xe: báo đúng người nhận (tài xế, người đặt), nêu xe, giờ, nơi đến, dự án và mở đúng chuyến', async () => {
+    const trip = (overrides: Record<string, unknown>) =>
+      registry.resolve(
+        {
+          ...event('core.calendar-fleet.trip-notified', {
+            eventId,
+            kind: 'assigned',
+            audience: 'driver',
+            recipientUserIds: ['user-d', 'user-a'],
+            vehicleName: 'Toyota Innova',
+            plateNo: '51A-123.45',
+            driverName: 'Nguyễn Văn Tài',
+            startAt: '2026-12-01T01:00:00.000Z',
+            endAt: '2026-12-01T10:00:00.000Z',
+            periodCount: 1,
+            destination: 'Nhà máy Tây Ninh',
+            purpose: null,
+            projects: ['DA01', 'DA02'],
+            changes: [],
+            actorUserId: 'user-a',
+            actorName: 'Nguyễn Văn An',
+            deepLink: `/calendar?dispatch=${eventId}&at=2026-12-01T01%3A00%3A00.000Z`,
+            ...overrides,
+          }),
+          occurredAt: '2026-10-05T08:00:00.000Z',
+        },
+        directory(),
+      );
+    const assigned = await trip({});
+    // Người điều (actor) không nhận dù có trong danh sách.
+    expect(assigned?.recipients).toEqual(['user-d']);
+    expect(assigned?.policy).toMatchObject({ module: 'calendar', category: 'calendar-fleet', priority: 'actionable' });
+    expect(assigned?.template).toMatchObject({
+      title: 'Bạn được điều xe',
+      body: '51A-123.45 (Toyota Innova) · 01/12/2026 08:00 - 17:00 · Đến Nhà máy Tây Ninh · Dự án DA01, DA02 · Người điều: Nguyễn Văn An',
+      deepLink: `/calendar?dispatch=${eventId}&at=2026-12-01T01%3A00%3A00.000Z`,
+      sourceType: 'calendar_fleet_trip',
+    });
+    const changed = await trip({ kind: 'changed', changes: ['giờ đi', 'nơi đến'] });
+    expect(changed?.template.title).toBe('Chuyến xe của bạn đã thay đổi');
+    expect(changed?.template.body).toMatch(/ — đã đổi giờ đi, nơi đến$/);
+    const released = await trip({ kind: 'released', driverName: 'Trần Tài Hai' });
+    expect(released?.template.title).toBe('Bạn không còn phụ trách chuyến xe');
+    expect(released?.template.body).toContain('Tài xế Trần Tài Hai');
+    const cancelled = await trip({ kind: 'cancelled', audience: 'requester' });
+    expect(cancelled?.template.title).toBe('Chuyến xe đã bị huỷ');
+    const requester = await trip({ audience: 'requester' });
+    expect(requester?.template.title).toBe('Xe đã được điều cho chuyến của bạn');
+    expect(requester?.template.body).toContain('Tài xế Nguyễn Văn Tài');
+    expect(new Set([assigned?.template.sourceId, (await trip({ kind: 'changed' }))?.template.sourceId]).size).toBe(2);
+    expect(changed?.aggregationKey).toBe(`calendar:fleet-trip:${eventId}:driver`);
+  });
+
+  it('đăng ký xe: báo người duyệt (người chỉ định, hoặc quản trị tenant khi chưa chọn), người đăng ký, người được báo; nêu giờ, nơi đến, ưu tiên, xe, lý do và mở đúng đăng ký', async () => {
+    const holders: Record<string, string[]> = { 'tenant.manage': ['user-p', 'user-a', 'user-q'] };
+    const link = `/calendar?fleetRequest=${eventId}`;
+    const notify = (overrides: Record<string, unknown>) =>
+      registry.resolve(
+        {
+          ...event('core.calendar-fleet.request-notified', {
+            requestId: eventId,
+            kind: 'submitted',
+            audience: 'approver',
+            recipientUserIds: [],
+            recipientPermissions: ['tenant.manage'],
+            requesterUserId: 'user-a',
+            requesterName: 'Nguyễn Văn An',
+            startAt: '2026-12-01T01:00:00.000Z',
+            endAt: '2026-12-01T10:00:00.000Z',
+            origin: null,
+            destination: 'Nhà máy Tây Ninh',
+            purpose: 'Khảo sát',
+            priority: 'URGENT',
+            projects: ['DA01'],
+            vehicleName: null,
+            plateNo: null,
+            driverName: null,
+            reason: null,
+            actorUserId: 'user-a',
+            actorName: 'Nguyễn Văn An',
+            deepLink: link,
+            ...overrides,
+          }),
+          occurredAt: '2026-10-05T08:00:00.000Z',
+        },
+        { ...directory(), usersWithPermission: async (permission: string) => holders[permission] ?? [] },
+      );
+    const submitted = await notify({});
+    // Người đăng ký (actor) không nhận dù giữ quyền duyệt; quản trị tenant (khi chưa chọn người duyệt) nhận, không trùng.
+    expect([...(submitted?.recipients ?? [])].sort()).toEqual(['user-p', 'user-q']);
+    expect(submitted?.policy).toMatchObject({ module: 'calendar', category: 'calendar-fleet', priority: 'actionable' });
+    expect(submitted?.template).toMatchObject({
+      title: 'Có đăng ký xe chờ bạn duyệt',
+      body: 'Nguyễn Văn An · 01/12/2026 08:00 - 17:00 · Đến Nhà máy Tây Ninh · Ưu tiên khẩn · Dự án DA01',
+      deepLink: link,
+      sourceType: 'calendar_fleet_request',
+    });
+    expect((await notify({ audience: 'informed', recipientPermissions: [] }))?.template.title).toBe('Nguyễn Văn An đăng ký xe');
+    const approved = await notify({ kind: 'approved', audience: 'requester', recipientUserIds: ['user-a', 'user-b'], recipientPermissions: [], plateNo: '51A-123.45', vehicleName: 'Toyota Innova', driverName: 'Nguyễn Văn Tài', actorUserId: 'user-d' });
+    expect(approved?.recipients).toEqual(expect.arrayContaining(['user-a', 'user-b']));
+    expect(approved?.template.title).toBe('Đăng ký xe của bạn đã được duyệt');
+    expect(approved?.template.body).toContain('Xe 51A-123.45 (Toyota Innova) · Tài xế Nguyễn Văn Tài');
+    expect(approved?.template.body).not.toContain('Nguyễn Văn An ·');
+    expect((await notify({ kind: 'approved', audience: 'informed', recipientUserIds: ['user-b'], recipientPermissions: [], actorUserId: 'user-d' }))?.template.title).toBe('Chuyến xe của Nguyễn Văn An đã được duyệt');
+    const rejected = await notify({ kind: 'rejected', audience: 'requester', recipientUserIds: ['user-a'], recipientPermissions: [], actorUserId: 'user-d', reason: 'Trùng chuyến ưu tiên cao' });
+    expect(rejected?.template.title).toBe('Đăng ký xe của bạn bị từ chối');
+    expect(rejected?.template.body).toContain('Lý do: Trùng chuyến ưu tiên cao');
+    expect((await notify({ kind: 'returned', audience: 'requester', recipientUserIds: ['user-a'], recipientPermissions: [], actorUserId: 'user-d', reason: 'Bổ sung dự án' }))?.template.title).toBe('Đăng ký xe của bạn cần chỉnh sửa');
+    expect((await notify({ kind: 'withdrawn' }))?.template.title).toBe('Nguyễn Văn An đã rút đăng ký xe');
+    expect(new Set([submitted?.template.sourceId, approved?.template.sourceId]).size).toBe(2);
   });
 
   it('sửa: gộp các lần sửa liên tiếp của một lịch trong 10 phút, nêu summary', async () => {
@@ -1580,5 +1693,42 @@ describe('workspace chat reminders (nhắc hẹn trong trao đổi công việc/
 
   it('có trong danh mục chính sách', () => {
     expect(DEFAULT_NOTIFICATION_POLICIES.some((policy) => policy.eventType === 'workspace.chat.reminder.due')).toBe(true);
+  });
+});
+
+describe('thông báo thư mới (Mail)', () => {
+  const resolve = (payload: Record<string, unknown>) =>
+    registry.resolve(
+      event('core.mail.received', {
+        recipientUserIds: ['user-a'],
+        actorUserId: null,
+        accountId: 'acc-1',
+        accountEmail: 'an@congty.vn',
+        latestUid: 42,
+        count: 1,
+        fromName: 'Trần Bình',
+        subject: 'Báo giá tháng 12',
+        deepLink: '/mail?account=acc-1&uid=42',
+        ...payload,
+      }),
+      directory(),
+    );
+
+  it('báo cho chủ hộp thư, ghi rõ hộp thư nào và mở đúng thư', async () => {
+    const resolved = await resolve({});
+    expect([...(resolved?.recipients ?? [])]).toEqual(['user-a']);
+    expect(resolved?.template).toMatchObject({
+      title: 'Thư mới từ Trần Bình',
+      body: 'Báo giá tháng 12 · an@congty.vn',
+      deepLink: '/mail?account=acc-1&uid=42',
+      sourceType: 'mail_message',
+      sourceId: 'acc-1:42',
+    });
+    expect(resolved?.policy.module).toBe('mail');
+  });
+
+  it('nhiều thư tới cùng lúc gộp thành một dòng', async () => {
+    const resolved = await resolve({ count: 5 });
+    expect(resolved?.template.title).toBe('5 thư mới');
   });
 });

@@ -20,11 +20,12 @@ import { SearchableSelect, VnNumberInput, toast } from '@enterprise-platform/sha
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { Banknote, Building2, CalendarRange, CheckCircle2, FileCheck2, FileText, Info, Plus, Trash2, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { CrmDialog, Field, ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { todayLocalIso } from '../components/dates';
 import { MaterialPickerDialog } from '../components/material-picker';
-import { contractAction, errorMessage, getContract, savePaymentTerms, triggerPaymentTerm, updateContract, type ContractAction } from '../crm-api';
-import { labelOptions, useCrm } from '../crm-context';
+import { contractAction, errorMessage, getContract, savePaymentTerms, submitObjectApproval, triggerPaymentTerm, updateContract, withdrawObjectApproval, type ContractAction } from '../crm-api';
+import { approvalBlocksConfirm, ObjectApprovalCard } from '../approval-flows/object-approval-card';
+import { CrmReadOnlyScope, labelOptions, readOnlyCapabilities, useCrm } from '../crm-context';
 import { DocumentsPanel } from '../documents';
 import {
   CONTRACT_STATUS_TONE,
@@ -150,8 +151,10 @@ export function ContractDetail({
   onOpenOrder: (id: string) => void;
   onOpenQuote: (id: string) => void;
 }) {
-  const { capabilities, people } = useCrm();
+  const { people, capabilities: roleCapabilities } = useCrm();
   const [detail, setDetail] = useState<ContractDetailData>();
+  // Hợp đồng chỉ thấy nhờ phạm vi xem theo nhánh: mọi quyền ghi tắt (máy chủ vẫn chặn 403).
+  const capabilities = detail?.readOnly ? readOnlyCapabilities(roleCapabilities) : roleCapabilities;
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<ContractTab>('lines');
@@ -501,7 +504,9 @@ export function ContractDetail({
   ];
 
   // Một nút chính cho bước kế tiếp (Xác nhận, rồi Hoàn thành, rồi Thanh lý); các chuyển trạng thái còn lại vào menu.
-  const primary = actions.includes('confirm') ? 'confirm' : actions.includes('complete') ? 'complete' : actions.includes('liquidate') ? 'liquidate' : undefined;
+  // Có luồng duyệt Hoạt động: chưa duyệt xong thì không xác nhận được (nút Trình duyệt nằm ở khối duyệt bên dưới).
+  const confirmBlocked = approvalBlocksConfirm(current.approval);
+  const primary = actions.includes('confirm') && !confirmBlocked ? 'confirm' : actions.includes('complete') ? 'complete' : actions.includes('liquidate') ? 'liquidate' : undefined;
   const menu: MenuAction[] = [
     ...(actions.includes('complete') && primary !== 'complete'
       ? [{ key: 'complete', label: 'Hoàn thành', icon: <CheckCircle2 size={15} />, disabled: busy, onClick: () => setReasonFor('complete') }]
@@ -527,12 +532,18 @@ export function ContractDetail({
   ) : null;
 
   return (
+    <CrmReadOnlyScope readOnly={current.readOnly}>
     <DetailPage>
       <DetailHeader
         backLabel="Hợp đồng"
         onBack={onBack}
         code={current.code}
-        status={<StatusPill tone={CONTRACT_STATUS_TONE[current.status]}>{CONTRACT_STATUS_LABELS[current.status]}</StatusPill>}
+        status={
+          <>
+            <StatusPill tone={CONTRACT_STATUS_TONE[current.status]}>{CONTRACT_STATUS_LABELS[current.status]}</StatusPill>
+            {current.readOnly ? <ReadOnlyPill /> : null}
+          </>
+        }
         eyebrow={<StatusPill tone="neutral">{CONTRACT_TYPE_LABELS[current.type]}</StatusPill>}
         title={current.title}
         meta={
@@ -585,6 +596,16 @@ export function ContractDetail({
       />
 
       <StepsCard steps={contractSteps(current)} aria-label="Các bước hợp đồng" />
+
+      <ObjectApprovalCard
+        kind="CONTRACT"
+        id={current.id}
+        approval={current.approval}
+        canWrite={capabilities.canWriteContract && current.status === 'DRAFT'}
+        busy={busy}
+        onSubmit={() => void run(() => submitObjectApproval('CONTRACT', current.id) as Promise<ContractDetailData>, 'Đã trình duyệt hợp đồng.')}
+        onWithdraw={() => void run(() => withdrawObjectApproval('CONTRACT', current.id) as Promise<ContractDetailData>, 'Đã thu hồi lần trình duyệt.')}
+      />
 
       {missingNotice ? (
         <Callout tone="danger" title={MATERIAL_MISSING_LABEL} role="alert">
@@ -653,7 +674,8 @@ export function ContractDetail({
                 { id: 'lines', label: TAB_LABELS.lines, count: current.lines.length },
                 { id: 'terms', label: TAB_LABELS.terms, count: terms.length },
                 { id: 'orders', label: TAB_LABELS.orders, count: current.orders.length },
-                { id: 'documents', label: TAB_LABELS.documents, count: fileCount },
+                // Tài liệu chưa mở theo phạm vi xem theo nhánh: hợp đồng chỉ xem thì ẩn.
+                { id: 'documents', label: TAB_LABELS.documents, count: fileCount, hidden: current.readOnly === true },
               ]}
             />
             <div role="tabpanel" aria-label={TAB_LABELS[tab]}>
@@ -714,7 +736,7 @@ export function ContractDetail({
                     rows={terms}
                     clientSort
                     noun="đợt"
-                    empty={{ title: 'Chưa có đợt thanh toán', description: 'Công nợ ghi theo từng đơn xuất kho.' }}
+                    empty={{ title: 'Chưa có đợt thanh toán' }}
                   />
                   {terms.length ? (
                     <div className={local.tableNote} role="status">
@@ -758,10 +780,10 @@ export function ContractDetail({
                     clientSort
                     onRowClick={(row) => onOpenOrder(row.id)}
                     noun="đơn"
-                    empty={{ title: 'Chưa có đơn nào từ hợp đồng này', description: 'Lập đơn bán và chọn hợp đồng ở màn Đơn bán.' }}
+                    empty={{ title: 'Chưa có đơn nào từ hợp đồng này' }}
                   />
                 </Card>
-              ) : (
+              ) : current.readOnly ? null : (
                 <DocumentsPanel entityType="contract" entityId={current.id} onCountChange={setFileCount} />
               )}
             </div>
@@ -817,7 +839,7 @@ export function ContractDetail({
             })
           }
         >
-          <Field label={paymentTermTriggerLabels(triggering).dateLabel} hint="Điền sẵn hôm nay; bỏ trống cũng tính là hôm nay">
+          <Field label={paymentTermTriggerLabels(triggering).dateLabel} help="Điền sẵn hôm nay; bỏ trống cũng tính là hôm nay">
             <DatePickerInput value={triggerDate || undefined} onChange={(value) => setTriggerDate(value)} height={38} aria-label={paymentTermTriggerLabels(triggering).dateLabel} />
           </Field>
         </CrmDialog>
@@ -912,7 +934,7 @@ export function ContractDetail({
             })
           }
         >
-          <Field label="Ngày ký" hint="Điền sẵn hôm nay; sửa nếu hợp đồng đã ký ngày khác">
+          <Field label="Ngày ký" help="Điền sẵn hôm nay; sửa nếu hợp đồng đã ký ngày khác">
             <DatePickerInput value={confirmDate || undefined} onChange={setConfirmDate} height={38} aria-label="Ngày ký" />
           </Field>
           <p>
@@ -934,6 +956,7 @@ export function ContractDetail({
         />
       ) : null}
     </DetailPage>
+    </CrmReadOnlyScope>
   );
 }
 

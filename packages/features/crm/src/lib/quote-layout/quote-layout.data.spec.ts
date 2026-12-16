@@ -1,4 +1,4 @@
-import { QUOTE_LAYOUT_VARIABLES, checkQuoteLayoutImage, type CustomFieldDefinition } from '@enterprise-platform/contracts-crm';
+import { QUOTE_LAYOUT_VARIABLES, bindQuoteText, checkQuoteLayoutImage, type CustomFieldDefinition } from '@enterprise-platform/contracts-crm';
 import { fixtureCustomer, fixtureDetail, fixtureLine, fixtureSeller, fixtureSellerVersion, fixtureVersion } from './quote-layout.fixtures';
 import {
   SAMPLE_COMPANY_LOGO,
@@ -228,5 +228,70 @@ describe('biến company.* và logo tổ chức (P3C6-06)', () => {
     expect(data.values['company.name']).toBe('Công ty Cổ phần Thiết bị Mẫu');
     expect(checkQuoteLayoutImage(SAMPLE_COMPANY_LOGO)).toBe('ok');
     expect(data.companyLogo).toBe(SAMPLE_COMPANY_LOGO);
+  });
+});
+
+describe('trường thêm nhanh khi in', () => {
+  const extraVersion = () =>
+    fixtureVersion({
+      form: {
+        ...fixtureVersion().form,
+        extraFields: [
+          {
+            id: 'aaaa1111',
+            label: 'Bảo hành',
+            type: 'TEXT',
+            value: '12 tháng {{quote.code}}',
+          },
+          { id: 'bbbb2222', label: 'Để trống', type: 'TEXT', value: '' },
+          { id: 'cccc3333', label: 'Số lượng', type: 'NUMBER', value: 1234.5 },
+          {
+            id: 'dddd4444',
+            label: 'Ngày giao',
+            type: 'DATE',
+            value: '2026-12-24',
+          },
+        ],
+      },
+    });
+
+  it('biến extra.N theo thứ tự, bỏ dòng không có giá trị, định dạng số và ngày', () => {
+    const data = buildQuoteLayoutData({
+      detail: fixtureDetail(extraVersion()),
+      customer: fixtureCustomer(),
+      people,
+      now,
+    });
+    expect(data.extraFieldCount).toBe(3);
+    expect(data.values['extra.1.label']).toBe('Bảo hành');
+    expect(data.values['extra.1.value']).toBe('12 tháng {{quote.code}}');
+    expect(data.values['extra.2.label']).toBe('Số lượng');
+    expect(data.values['extra.2.value']).toBe('1.234,5');
+    expect(data.values['extra.3.value']).toBe('24/12/2026');
+    expect(data.values['extra.4.label']).toBeUndefined();
+  });
+
+  it('báo giá không có trường thêm nhanh: không có biến, số lượng 0', () => {
+    const data = buildQuoteLayoutData({
+      detail: fixtureDetail(fixtureVersion()),
+      customer: fixtureCustomer(),
+      people,
+      now,
+    });
+    expect(data.extraFieldCount).toBe(0);
+    expect(
+      Object.keys(data.values).some((key) => key.startsWith('extra.')),
+    ).toBe(false);
+  });
+});
+
+describe('biến chữ ký đã bỏ', () => {
+  it('owner.* lấy từ người phụ trách như gốc; mẫu đã lưu còn dùng owner.contact thì in rỗng, không vỡ', () => {
+    const data = buildQuoteLayoutData({ detail: fixtureDetail(fixtureVersion(), { ownerUserId: 'u1' }), customer: fixtureCustomer(), people, now });
+    expect(data.values['owner.name']).toBe('Nguyễn Văn An');
+    expect(data.values['owner.phone']).toBe('0912');
+    expect(data.values['owner.contact']).toBeUndefined();
+    expect(bindQuoteText('Liên hệ: {{owner.contact}}.', data.values)).toBe('Liên hệ: .');
+    expect(QUOTE_LAYOUT_VARIABLES.some((variable) => variable.key === 'owner.contact')).toBe(false);
   });
 });

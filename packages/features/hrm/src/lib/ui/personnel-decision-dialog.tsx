@@ -26,6 +26,8 @@ import {
   DECISION_TYPE_LABELS,
   buildDecisionPayload,
   carriesAllowances,
+  changesContractType,
+  createsAmendment,
   decisionFormOptions,
   decisionToForm,
   emptyDecisionForm,
@@ -49,6 +51,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from './dialog';
 import { DatePickerInput } from './date-picker-input';
 import { toast } from './toast';
 import { useCloseGuard } from './use-close-guard';
+
+/** Giá trị đại diện cho "Giữ loại hiện tại" (ô chọn không nhận chuỗi rỗng làm lựa chọn). */
+const KEEP_AMENDMENT_TYPE = '__KEEP__';
 
 const typeOptions: SearchableSelectOption[] = DECISION_TYPES.map((t) => ({
   value: t,
@@ -374,7 +379,12 @@ export function PersonnelDecisionDialog({
 
   function changeMode(mode: HrmPersonnelDecisionMode) {
     // Nối tiếp kiêm nhiệm chỉ có ở quyết định ghi nhận.
-    patch({ mode, replacesDecisionId: mode === 'APPLY' && form.decisionType === 'CONCURRENT' ? '' : form.replacesDecisionId });
+    patch({
+      mode,
+      replacesDecisionId: mode === 'APPLY' && form.decisionType === 'CONCURRENT' ? '' : form.replacesDecisionId,
+      // Chỉ ghi nhận lịch sử thì không tạo phụ lục.
+      ...(mode === 'RECORD' ? { contractAmendment: '' as const, amendmentContractType: '', amendmentEffectiveTo: '' } : {}),
+    });
   }
 
   function changeSalary(changed: boolean) {
@@ -818,11 +828,90 @@ export function PersonnelDecisionDialog({
                         ? 'Quyết định chờ duyệt rồi mới có hiệu lực.'
                         : 'Chỉ ghi vào hồ sơ; không đụng tới lương.'
                       : applying
-                        ? 'Quyết định chờ duyệt. Chức danh hiện tại giữ nguyên đến ngày hiệu lực; hợp đồng lao động không bị thay đổi.'
+                        ? form.contractAmendment && createsAmendment(form.decisionType)
+                          ? 'Quyết định chờ duyệt. Đến ngày hiệu lực, hệ thống đổi chức danh / lương và tự lập phụ lục cho hợp đồng đang hiệu lực.'
+                          : 'Quyết định chờ duyệt. Chức danh hiện tại giữ nguyên đến ngày hiệu lực; hợp đồng lao động không bị thay đổi.'
                         : 'Chỉ ghi vào lịch sử công tác; không đổi chức danh, đơn vị hay lương hiện tại.'}
               </span>
             </div>
           </section>
+
+          {/* 6. Phụ lục hợp đồng (chuẩn 1Office): chỉ khi lập để duyệt và áp dụng */}
+          {createsAmendment(form.decisionType) && applying && (
+            <section className="space-y-2 rounded-lg border border-slate-200 p-3" aria-label="Phụ lục hợp đồng">
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.contractAmendment)}
+                  onChange={(e) =>
+                    patch({
+                      contractAmendment: e.target.checked ? 'SIGNED' : '',
+                      ...(e.target.checked ? {} : { amendmentContractType: '', amendmentEffectiveTo: '' }),
+                    })
+                  }
+                />
+                Tạo phụ lục hợp đồng khi áp dụng
+              </label>
+              {form.contractAmendment && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <label className={labelCls}>
+                    <span>Phụ lục</span>
+                    <SearchableSelect
+                      searchInDropdown
+                      hideDropdownSearch
+                      height={36}
+                      options={[
+                        { value: 'SIGNED', label: 'Ký luôn' },
+                        { value: 'DRAFT', label: 'Lưu nháp để ký sau' },
+                      ]}
+                      value={form.contractAmendment}
+                      onChange={(value) => patch({ contractAmendment: value as 'DRAFT' | 'SIGNED' })}
+                    />
+                  </label>
+                  {changesContractType(form.decisionType) && (
+                    <label className={labelCls}>
+                      <span>Đổi loại hợp đồng</span>
+                      <SearchableSelect
+                        searchInDropdown
+                        hideDropdownSearch
+                        height={36}
+                        options={[
+                          { value: KEEP_AMENDMENT_TYPE, label: 'Giữ loại hiện tại' },
+                          { value: 'PROBATION', label: 'Thử việc' },
+                          { value: 'DEFINITE', label: 'Xác định thời hạn' },
+                          { value: 'INDEFINITE', label: 'Không xác định thời hạn' },
+                        ]}
+                        value={form.amendmentContractType || KEEP_AMENDMENT_TYPE}
+                        onChange={(value) => {
+                          const next = value === KEEP_AMENDMENT_TYPE ? '' : value;
+                          patch({
+                            amendmentContractType: next,
+                            ...(next === 'INDEFINITE' || !next ? { amendmentEffectiveTo: '' } : {}),
+                          });
+                        }}
+                      />
+                    </label>
+                  )}
+                  {changesContractType(form.decisionType) && form.amendmentContractType && form.amendmentContractType !== 'INDEFINITE' && (
+                    <label className={labelCls}>
+                      <span>Hết hạn hợp đồng mới</span>
+                      <DatePickerInput
+                        height={38}
+                        value={form.amendmentEffectiveTo}
+                        onChange={(v) => patch({ amendmentEffectiveTo: v })}
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
+              {form.contractAmendment && (
+                <p className="text-[11px] text-slate-500">
+                  Phụ lục ghi lương, phụ cấp, chức danh mới của quyết định (lương do quyết định áp, không ghi hai lần). Nhân viên phải
+                  có hợp đồng đang hiệu lực.
+                </p>
+              )}
+            </section>
+          )}
 
           {!memberMode && (
           <section className="rounded-lg border border-slate-200 p-3">

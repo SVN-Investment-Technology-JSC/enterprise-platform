@@ -10,6 +10,7 @@ import {
   type StandaloneTaskListItem,
   type StandaloneTaskRef,
   type StandaloneTaskRole,
+  type StandaloneTaskListScope,
   type StandaloneTaskScope,
   type WorkItemStatus,
   WORKSPACE_ASSISTANT_ACTIONS,
@@ -134,7 +135,9 @@ export function StandaloneTasksView({
   onCreateHandled,
 }: StandaloneTasksViewProps) {
   const directory = useDirectory();
-  const [scope, setScope] = useState<StandaloneTaskScope>('assigned_to_me');
+  const [scope, setScope] = useState<StandaloneTaskListScope>('assigned_to_me');
+  /** Có phạm vi xem theo nhánh (máy chủ báo): hiện ngăn "Trong nhánh" (chỉ xem). */
+  const [branchAvailable, setBranchAvailable] = useState(false);
   const [items, setItems] = useState<readonly StandaloneTaskListItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
@@ -159,6 +162,7 @@ export function StandaloneTasksView({
     try {
       const result = await api.listStandaloneTasks(scope);
       setItems(result.items);
+      setBranchAvailable(Boolean(result.branchAvailable));
       setError(undefined);
     } catch (cause) {
       setError((cause as { message?: string })?.message ?? 'Không tải được danh sách công việc.');
@@ -280,11 +284,11 @@ export function StandaloneTasksView({
         <div className={styles.taskListHead}>
           <Tabs
             value={scope}
-            onValueChange={(value) => setScope(value as StandaloneTaskScope)}
+            onValueChange={(value) => setScope(value as StandaloneTaskListScope)}
             className="min-w-0 flex-1"
           >
             <TabsList aria-label="Nhóm công việc" className="gap-x-0.5 rounded-lg border-b-0 bg-secondary p-0.5">
-              {STANDALONE_TASK_SCOPES.map((value) => (
+              {[...STANDALONE_TASK_SCOPES, ...(branchAvailable ? (['branch'] as const) : [])].map((value) => (
                 <TabsTrigger
                   key={value}
                   value={value}
@@ -446,7 +450,8 @@ function scopeOfRole(role: StandaloneTaskRole): StandaloneTaskScope {
   return 'assigned_to_me';
 }
 
-function emptyText(scope: StandaloneTaskScope): string {
+function emptyText(scope: StandaloneTaskListScope): string {
+  if (scope === 'branch') return 'Chưa có việc nào của nhân sự trong nhánh bạn được xem.';
   if (scope === 'assigned_by_me') return 'Bạn chưa giao việc nào. Bấm "Giao việc" để bắt đầu.';
   if (scope === 'following') return 'Bạn chưa theo dõi việc nào.';
   return 'Chưa ai giao công việc khác cho bạn.';
@@ -489,7 +494,7 @@ function TaskRow({
 }: {
   task: StandaloneTask;
   parent?: StandaloneTaskRef;
-  scope: StandaloneTaskScope;
+  scope: StandaloneTaskListScope;
   directory: DirectoryView;
   active: boolean;
   onSelect: () => void;
@@ -497,7 +502,8 @@ function TaskRow({
   const priority = PRIORITY_TONE[task.priority];
   // "Tôi giao" cần biết ai đang làm; hai ngăn còn lại cần biết ai giao. Vai của người này nằm ở tooltip, không lặp
   // chữ "Phụ trách:" / "Người giao:" ở mọi dòng.
-  const assignedByMe = scope === 'assigned_by_me';
+  // Ngăn "Trong nhánh" cũng cần biết ai đang làm (người quản lý theo dõi nhân sự trong nhánh).
+  const assignedByMe = scope === 'assigned_by_me' || scope === 'branch';
   const person = directory.nameOf(assignedByMe ? task.assigneeUserId : task.createdBy);
   return (
     <li>

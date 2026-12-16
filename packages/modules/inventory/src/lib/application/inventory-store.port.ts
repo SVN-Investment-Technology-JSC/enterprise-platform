@@ -101,6 +101,8 @@ export interface InventoryStore {
     findByCode(tenantId: string, code: string): Promise<Material | null>;
     /** Gồm cả vật tư đã ngừng hoạt động; dùng khi cần kiểm mã trùng. */
     findAnyByCode(tenantId: string, code: string): Promise<Material | null>;
+    /** Mã (cả đã ngừng dùng) bắt đầu bằng `prefix` và kết thúc bằng `suffix`, để cấp số kế tiếp cho mã tự sinh. */
+    codesMatching(tenantId: string, prefix: string, suffix: string): Promise<string[]>;
     list(
       tenantId: string,
       includeInactive?: boolean,

@@ -376,7 +376,7 @@ pub enum BridgeMessage {
     Calendar { available: bool },
     /// Người này có phân hệ Nhân sự (đơn từ) hay không (`{type:'requests', available}`, do `ui/chat-inject.js` gửi): app hiện/ẩn khu "Đơn từ".
     Requests { available: bool },
-    /// Người này có phân hệ Dự án & Công việc / Quy trình / Mạng nội bộ / Văn thư / Tài chính hay không (`{type:'projects'|'procedures'|'social'|'correspondence'|'crm'|'finance'|'inventory'|'maintenance', available}`, do `ui/chat-inject.js` gửi):
+    /// Người này có phân hệ Dự án & Công việc / Quy trình / Mạng nội bộ / Văn thư / Tài chính hay không (`{type:'projects'|'procedures'|'social'|'correspondence'|'crm'|'finance'|'inventory'|'maintenance'|'reports'|'mail', available}`, do `ui/chat-inject.js` gửi):
     /// app hiện/ẩn khu tương ứng (`tab` luôn là một khu `Tab::is_module`).
     Module { tab: crate::panel::Tab, available: bool },
     /// Cuộc gọi trong trang chat: có cuộc gọi đến (app hiện khung chat lên), đang gọi, hay đã hết.
@@ -473,7 +473,7 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
         "meetings" => BridgeMessage::Meetings { available: object.get("available")?.as_bool()? },
         "calendar" => BridgeMessage::Calendar { available: object.get("available")?.as_bool()? },
         "requests" => BridgeMessage::Requests { available: object.get("available")?.as_bool()? },
-        kind @ ("projects" | "procedures" | "social" | "correspondence" | "crm" | "finance" | "inventory" | "maintenance") => {
+        kind @ ("projects" | "procedures" | "social" | "correspondence" | "crm" | "finance" | "inventory" | "maintenance" | "reports" | "mail") => {
             BridgeMessage::Module { tab: crate::panel::Tab::parse(kind)?, available: object.get("available")?.as_bool()? }
         }
         "work-detail" => BridgeMessage::WorkDetail {
@@ -576,6 +576,13 @@ pub const CRM_PAGE: &str = "/modules/crm?desktop=1&tabs=1";
 /// - Kho & Tài sản, Bảo trì: cả phân hệ theo quyền như web; khoá phân hệ trong danh mục là `inventory` / `maintenance`.
 pub const INVENTORY_PAGE: &str = "/modules/inventory?desktop=1&tabs=1";
 pub const MAINTENANCE_PAGE: &str = "/modules/maintenance?desktop=1&tabs=1";
+/// - Báo cáo: ứng dụng lõi `/reports` (báo cáo tuỳ biến: thẻ số, bảng, biểu đồ; của tôi và được chia sẻ) theo quyền như web; không phải phân hệ nên không nằm trong danh mục phân hệ
+///   (script chèn báo theo quyền `report.*` của `/api/auth/v1/me`, như Lịch). `tabs=1` chỉ để tên cửa sổ riêng nhận ra khu.
+pub const REPORTS_PAGE: &str = "/reports?desktop=1&tabs=1";
+/// - Thư: ứng dụng lõi `/mail` (hộp thư công ty, nhiều hộp thư) theo quyền `mail.*` như web; không phải phân hệ (script chèn báo theo quyền của `/api/auth/v1/me`, như Báo cáo).
+pub const MAIL_PAGE: &str = "/mail?desktop=1&tabs=1";
+/// Cửa sổ soạn thư mới (nút "Thư mới" ở khay và menu chuột phải khu Thư): trang Mail mở sẵn khung soạn, trong cửa sổ riêng.
+pub const MAIL_COMPOSE_PATH: &str = "/mail?compose=new";
 /// - Tài chính: cả phân hệ Tài chính (tổng quan, phiếu thu, phiếu chi, tài khoản, báo cáo) theo quyền như web; khoá phân hệ trong danh mục là `finance`.
 pub const FINANCE_PAGE: &str = "/modules/finance?desktop=1&tabs=1";
 
@@ -591,6 +598,8 @@ pub fn module_page(tab: crate::panel::Tab) -> Option<&'static str> {
         Tab::Finance => Some(FINANCE_PAGE),
         Tab::Inventory => Some(INVENTORY_PAGE),
         Tab::Maintenance => Some(MAINTENANCE_PAGE),
+        Tab::Reports => Some(REPORTS_PAGE),
+        Tab::Mail => Some(MAIL_PAGE),
         Tab::Requests => Some(HRM_PAGE),
         _ => None,
     }
@@ -607,7 +616,7 @@ pub fn module_tab_of_page(path: &str) -> Option<crate::panel::Tab> {
         return None;
     }
     let bare = bare.trim_end_matches('/');
-    [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Crm, Tab::Finance, Tab::Inventory, Tab::Maintenance, Tab::Requests].into_iter().find(|tab| module_page(*tab).is_some_and(|page| key(page) == bare))
+    [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Crm, Tab::Finance, Tab::Inventory, Tab::Maintenance, Tab::Reports, Tab::Mail, Tab::Requests].into_iter().find(|tab| module_page(*tab).is_some_and(|page| key(page) == bare))
 }
 /// - Công văn: xem và xử lý công văn đi/đến của Văn thư; trang mở từ thông báo; khu Tài liệu không còn thẻ này (đã có khu Văn thư).
 pub const LETTERS_PAGE: &str = "/modules/correspondence/desktop/cong-van?embed=1";
@@ -1436,6 +1445,8 @@ mod module_tabs_tests {
         assert_eq!(module_page(Tab::Inventory), Some("/modules/inventory?desktop=1&tabs=1"));
         assert_eq!(module_page(Tab::Maintenance), Some("/modules/maintenance?desktop=1&tabs=1"));
         assert_eq!(module_page(Tab::Requests), Some("/modules/hrm?desktop=1&tabs=1"));
+        assert_eq!(module_page(Tab::Reports), Some("/reports?desktop=1&tabs=1"));
+        assert_eq!(module_page(Tab::Mail), Some("/mail?desktop=1&tabs=1"));
         for tab in crate::panel::ALL_TABS {
             assert_eq!(module_page(tab).is_some(), tab.is_module(), "{tab:?}");
             assert_eq!(tab.is_tool(), tab.is_module() || matches!(tab, Tab::Documents | Tab::Meetings | Tab::Calendar), "{tab:?}");
@@ -1446,12 +1457,20 @@ mod module_tabs_tests {
     fn trang_phan_he_o_lai_trong_khung_va_mo_duoc_o_cua_so_rieng() {
         use crate::chat::Navigation;
         use crate::route::page_navigation;
-        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Crm, Tab::Finance, Tab::Inventory, Tab::Maintenance, Tab::Requests] {
+        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Crm, Tab::Finance, Tab::Inventory, Tab::Maintenance, Tab::Reports, Tab::Mail, Tab::Requests] {
             let page = module_page(tab).unwrap();
             let url = crate::workwin::page_url(BASE, page).expect("địa chỉ hợp lệ");
             assert_eq!(page_navigation(BASE, &url), Navigation::Allow, "{tab:?}: điều hướng trong phân hệ ở lại khung");
             assert_eq!(module_tab_of_page(page), Some(tab));
-            // Đi vào màn con của phân hệ (đổi màn, mở bản ghi) vẫn ở lại khung.
+            // Đi vào màn con của phân hệ (đổi màn, mở bản ghi) vẫn ở lại khung. Báo cáo là ứng dụng lõi một trang (`/reports?r=<id>` ở lại khung).
+            if tab == Tab::Mail {
+                assert_eq!(page_navigation(BASE, &format!("{BASE}/mail?account=1&uid=2&desktop=1")), Navigation::Allow);
+                continue;
+            }
+            if tab == Tab::Reports {
+                assert_eq!(page_navigation(BASE, &format!("{BASE}/reports?r=1&desktop=1")), Navigation::Allow);
+                continue;
+            }
             let deeper = format!("{BASE}{}/projects?desktop=1&tabs=1#x", page.split('?').next().unwrap());
             assert_eq!(page_navigation(BASE, &deeper), Navigation::Allow, "{deeper}");
         }
@@ -1472,6 +1491,8 @@ mod module_tabs_tests {
         assert_eq!(crate::workwin::titles(MAINTENANCE_PAGE), ("Bảo trì", "Kế hoạch & lịch sử bảo trì"));
         assert_eq!(crate::workwin::titles(FINANCE_PAGE), ("Tài chính", "Phiếu thu, phiếu chi & báo cáo"));
         assert_eq!(crate::workwin::titles(HRM_PAGE), ("Nhân sự", "Nhân sự & Công"));
+        assert_eq!(crate::workwin::titles(REPORTS_PAGE), ("Báo cáo", "Báo cáo tuỳ biến"));
+        assert_eq!(crate::workwin::titles(MAIL_PAGE), ("Thư", "Hộp thư công ty"));
     }
 
     #[test]
@@ -1480,5 +1501,8 @@ mod module_tabs_tests {
         for line in ["report('projects', has('workspace'))", "report('procedures', has('procedure-engine'))", "report('social', has('social'))", "report('correspondence', has('correspondence'))", "report('crm', has('crm'))", "report('finance', has('finance'))", "report('inventory', has('inventory'))", "report('maintenance', has('maintenance'))"] {
             assert!(inject.contains(line), "chat-inject.js thiếu: {line}");
         }
+        // Báo cáo là ứng dụng lõi (như Lịch): báo theo quyền `report.*` của `/me`, không theo danh mục phân hệ.
+        assert!(inject.contains("report('reports',") && inject.contains("'report.'"), "chat-inject.js thiếu khu Báo cáo");
+        assert!(inject.contains("report('mail',") && inject.contains("'mail.'"), "chat-inject.js thiếu khu Thư");
     }
 }

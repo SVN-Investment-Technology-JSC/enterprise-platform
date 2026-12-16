@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { WorkMessageAttachments, isOfficeDocument, workDocumentHref } from './work-attachments';
+import { WorkMessageAttachments, downloadWorkAttachment, isOfficeDocument, workDocumentHref } from './work-attachments';
 import { singleImageBox, SINGLE_IMAGE_MAX_HEIGHT, SINGLE_IMAGE_MAX_WIDTH } from './attachments';
 import { workAttachmentInfo, workAttachmentUrl } from './work-chat-attachments';
 
@@ -143,5 +143,21 @@ describe('isOfficeDocument / workDocumentHref', () => {
     }
     for (const type of ['application/pdf', 'image/png', 'text/plain', '']) expect(isOfficeDocument(type)).toBe(false);
     expect(workDocumentHref('a b')).toBe('/modules/workspace#documents/a%20b');
+  });
+
+  it('"Tải xuống" của menu tin: tải đúng tên tài liệu qua URL tải; tài liệu đã xoá thì lỗi 404; ảnh/thẻ mang mã tài liệu', async () => {
+    const saved: string[] = [];
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(`${this.href}|${this.download}`);
+    });
+    const view = (id: string) => ({ id, fileName: `${id}.png`, contentType: 'image/png', sizeBytes: 1, isImage: true });
+    info.mockImplementation(async (id: string) => (id === 'gone' ? { ...file(id, '', 'Không còn truy cập được'), unavailable: true } : image(id)));
+    await downloadWorkAttachment(view('p'));
+    expect(urlOf).toHaveBeenCalledWith('p', 'download');
+    expect(saved).toEqual(['https://kho/anh|p.png']);
+    await expect(downloadWorkAttachment(view('gone'))).rejects.toMatchObject({ status: 404 });
+    const { container } = render(<WorkMessageAttachments documentIds={['p']} />);
+    await waitFor(() => expect(container.querySelector('button[data-attachment-id="p"]')).not.toBeNull());
+    click.mockRestore();
   });
 });

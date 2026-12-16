@@ -17,15 +17,20 @@ import { Notice } from './fields';
 import { effectiveUserIds } from './filter-model';
 import { groupByDay } from './calendar-layout';
 import { itemTarget } from './item-view';
+import { pendingCountByDay, pendingOnDay } from './pending-model';
 import { MonthView } from './month-view';
 import { DispatchDialog, type DispatchDefaults } from './dispatch-dialog';
 import { FleetView } from './fleet-view';
+import { FleetDayDialog } from './fleet-trips';
+import { FleetRequestDialog } from './fleet-request-dialog';
+import { FleetRequestsDialog, type RequestsTab } from './fleet-requests-dialog';
+import { RoomDayDialog } from './room-day-dialog';
 import { RoomsView } from './rooms-view';
 import { firstFreeSlot } from './room-model';
 import { SettingsDialog } from './settings-dialog';
 import { TimeGridView } from './time-grid-view';
 import { CalendarToolbar } from './toolbar';
-import { useCalendarItems, useDispatches, useFleet, useRoomBookings } from './use-calendar-data';
+import { useCalendarItems, useCalendarPending, useDispatches, useFleet, useRoomBookings } from './use-calendar-data';
 import { useIsNarrow } from './use-narrow';
 import styles from './calendar-shell.module.css';
 import ui from './calendar-ui.module.css';
@@ -47,23 +52,27 @@ export interface CalendarScreenProps {
   readonly initialOccurrence?: string | null;
   /** Mở ngay lịch điều xe này (liên kết thông báo điều xe `/calendar?dispatch=<id>&at=<giờ bắt đầu>`). */
   readonly initialDispatchId?: string | null;
+  /** Mở ngay đăng ký xe này (liên kết thông báo `/calendar?fleetRequest=<id>`): người duyệt vào hộp duyệt, người đăng ký xem chi tiết. */
+  readonly initialFleetRequestId?: string | null;
   /** Dùng cho test; mặc định gọi API thật của core. */
   readonly api?: CalendarApi;
   /** Bỏ tab "Phòng họp" (khu Lịch của trợ lý máy tính: phòng họp đã có ở khu Họp). Lựa chọn tab "Phòng họp" đã lưu cũng về tab Lịch. */
   readonly hideRooms?: boolean;
   /** Nhúng trong khung riêng (trợ lý): chiều cao theo khung thay vì trừ phần đầu trang của web. */
   readonly embedded?: boolean;
+  /** Mở một đường dẫn nội bộ (đơn nghỉ/công tác ở cột Chờ duyệt). Mặc định chuyển trang; test truyền hàm giả. */
+  readonly navigate?: (href: string) => void;
 }
 
 /**
  * Trang Lịch biểu: tab "Lịch" (tháng, tuần, ngày, danh sách) và tab "Phòng họp" (lưới tuần theo phòng); tạo, sửa, xem chi
  * tiết lịch; Cài đặt cho người có quyền quản trị lịch. Quyền xem và che thông tin do máy chủ quyết định.
  */
-export function CalendarScreen({ initialEventId = null, initialOccurrence = null, initialDispatchId = null, api = calendarApi, hideRooms = false, embedded = false }: CalendarScreenProps) {
+export function CalendarScreen({ initialEventId = null, initialOccurrence = null, initialDispatchId = null, initialFleetRequestId = null, api = calendarApi, hideRooms = false, embedded = false, navigate = (href) => window.location.assign(href) }: CalendarScreenProps) {
   const [scope, setScope] = useState<CalendarScope | null>(null);
   const [settings, setSettings] = useState<CalendarSettings | null>(null);
   const [bootError, setBootError] = useState('');
-  const [prefs, setPrefs] = useState<CalendarPrefs>(() => ({ tab: 'calendar', view: 'month', userIds: [], sources: ['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY', 'DISPATCH'], typeIds: [], roomIds: [], vehicleIds: [], fleetView: 'month' }));
+  const [prefs, setPrefs] = useState<CalendarPrefs>(() => ({ tab: 'calendar', view: 'month', userIds: [], sources: ['EVENT', 'LEAVE', 'TRIP', 'BIRTHDAY', 'HOLIDAY', 'DISPATCH'], typeIds: [], roomIds: [], vehicleIds: [], driverIds: [], fleetView: 'month', roomsView: 'month' }));
   const [prefsReady, setPrefsReady] = useState(false);
   const [today] = useState(() => startOfDay(new Date()));
   const [anchor, setAnchor] = useState<Date>(today);
@@ -71,12 +80,19 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   const [detailReload, setDetailReload] = useState(0);
   const [form, setForm] = useState<FormTarget | null>(null);
   const [dayList, setDayList] = useState<Date | null>(null);
+  const [fleetDay, setFleetDay] = useState<Date | null>(null);
+  const [roomsDay, setRoomsDay] = useState<Date | null>(null);
   const [dispatchForm, setDispatchForm] = useState<{ readonly dispatch: CalendarDispatch | null; readonly defaults: DispatchDefaults } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [requestForm, setRequestForm] = useState(false);
+  const [requestsHub, setRequestsHub] = useState<{ readonly tab: RequestsTab; readonly focusId: string | null } | null>(null);
+  const [queueCount, setQueueCount] = useState(0);
+  const [queueTick, setQueueTick] = useState(0);
   const [notice, setNotice] = useState('');
   const narrow = useIsNarrow();
   const handledLink = useRef<string | null>(null);
   const handledDispatch = useRef<string | null>(null);
+  const handledRequest = useRef<string | null>(null);
 
   useEffect(() => {
     const saved = loadPrefs();
@@ -137,6 +153,29 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
       .catch((cause: unknown) => setNotice(cause instanceof Error ? cause.message : 'Không mở được lịch điều xe.'));
   }, [api, initialDispatchId, initialOccurrence, prefsReady, scope, settings]);
 
+  // Mở đăng ký xe từ liên kết thông báo, một lần cho mỗi mã: sang tab Điều xe và mở hộp đăng ký (người duyệt vào "Chờ duyệt").
+  useEffect(() => {
+    if (!initialFleetRequestId || !scope || !settings || !prefsReady) return;
+    if (handledRequest.current === initialFleetRequestId) return;
+    handledRequest.current = initialFleetRequestId;
+    setPrefs((current) => ({ ...current, tab: 'fleet' }));
+    setRequestsHub({ tab: scope.canApproveFleet === true ? 'queue' : 'mine', focusId: initialFleetRequestId });
+  }, [initialFleetRequestId, prefsReady, scope, settings]);
+
+  // Số đăng ký xe chờ duyệt (hiện trên nút của người duyệt); chỉ người có quyền duyệt gọi, lỗi thì bỏ qua (không có số).
+  const approveCount = scope?.canApproveFleet === true && scope.fleetRequestsAvailable === true && prefs.tab === 'fleet';
+  useEffect(() => {
+    if (!approveCount) return undefined;
+    let alive = true;
+    api
+      .fleetRequests('queue')
+      .then((result) => alive && setQueueCount(result.requests.length))
+      .catch(() => alive && setQueueCount(0));
+    return () => {
+      alive = false;
+    };
+  }, [api, approveCount, queueTick]);
+
   useEffect(() => {
     if (!notice) return undefined;
     const timer = setTimeout(() => setNotice(''), 4000);
@@ -165,11 +204,18 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   const loadedItems = useCalendarItems(api, calendarOn, itemsQuery);
   const items = useMemo<DisplayItem[]>(() => mergeItems(loadedItems.data).filter((item) => sources.includes(item.source)), [loadedItems.data, sources]);
 
+  // Đơn chờ duyệt (hộp ngày và dấu ở ô ngày): cùng kỳ, người xem và nguồn với lưới; không phụ thuộc bộ lọc loại lịch (loại lịch chỉ áp cho lịch EVENT).
+  const pendingQuery = useMemo(() => ({ from: itemsQuery.from, to: itemsQuery.to, userIds: itemsQuery.userIds, sources: itemsQuery.sources }), [itemsQuery.from, itemsQuery.to, itemsQuery.userIds, itemsQuery.sources]);
+  const loadedPending = useCalendarPending(api, calendarOn, pendingQuery);
+
+  const pendingCounts = useMemo(() => pendingCountByDay(loadedPending.data), [loadedPending.data]);
+
   const weekRange = useMemo(() => viewRange('week', anchor), [anchor]);
   const roomsOn = Boolean(scope && settings && prefsReady && prefs.tab === 'rooms');
-  const bookings = useRoomBookings(api, roomsOn, weekRange.from, weekRange.to, prefs.roomIds);
+  const roomsRange = prefs.roomsView === 'week' ? weekRange : viewRange('month', anchor);
+  const bookings = useRoomBookings(api, roomsOn, roomsRange.from, roomsRange.to, prefs.roomIds);
   const fleetOn = Boolean(scope && settings && prefsReady && prefs.tab === 'fleet');
-  const fleetRange = prefs.fleetView === 'month' ? viewRange('month', anchor) : weekRange;
+  const fleetRange = prefs.fleetView === 'week' ? weekRange : viewRange('month', anchor);
   const dispatches = useDispatches(api, fleetOn, fleetRange.from, fleetRange.to, prefs.vehicleIds);
   // Danh mục xe và tài xế nhỏ nên luôn nạp: bấm một lịch điều xe trên tab Lịch mở ngay hộp thoại của nó.
   const fleetCatalog = useFleet(api, Boolean(scope && settings && prefsReady));
@@ -177,8 +223,10 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
   const patchPrefs = (patch: Partial<CalendarPrefs>) => setPrefs((current) => ({ ...current, ...patch }));
 
   const step = (direction: -1 | 1) => {
-    if (prefs.tab === 'fleet' && prefs.fleetView === 'month') setAnchor(addMonths(anchor, direction));
-    else if (prefs.tab === 'rooms' || prefs.tab === 'fleet' || view === 'week') setAnchor(addDays(anchor, 7 * direction));
+    // Điều xe và Phòng họp mặc định xem theo tháng: mũi tên nhảy theo tháng; chỉ khi người dùng chọn lưới tuần mới nhảy theo tuần.
+    if (prefs.tab === 'fleet') setAnchor(prefs.fleetView === 'week' ? addDays(anchor, 7 * direction) : addMonths(anchor, direction));
+    else if (prefs.tab === 'rooms') setAnchor(prefs.roomsView === 'week' ? addDays(anchor, 7 * direction) : addMonths(anchor, direction));
+    else if (view === 'week') setAnchor(addDays(anchor, 7 * direction));
     else if (view === 'day') setAnchor(addDays(anchor, direction));
     else setAnchor(addMonths(anchor, direction));
   };
@@ -199,6 +247,7 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
 
   const refresh = () => {
     loadedItems.reload();
+    loadedPending.reload();
     bookings.reload();
     dispatches.reload();
   };
@@ -210,12 +259,12 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
     }
     const target = itemTarget(item);
     if (target?.kind === 'event') setDetail({ eventId: target.eventId, occurrenceStart: item.occurrenceStart });
-    else if (target?.kind === 'link') window.location.assign(target.href);
+    else if (target?.kind === 'link') navigate(target.href);
   };
 
   const openCreate = (defaults?: Partial<FormDefaults>) => {
     const startDate = defaults?.startDate ?? toYmd(view === 'day' || prefs.tab === 'rooms' ? anchor : today);
-    const suggested = suggestStart(startDate, new Date());
+    const suggested = suggestStart();
     setDayList(null);
     setForm({ event: null, defaults: { startDate, startTime: suggested.startTime, endTime: suggested.endTime, ...defaults } });
   };
@@ -264,9 +313,14 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
     ...(hideRooms ? [] : [{ id: 'rooms' as const, label: 'Phòng họp', icon: DoorOpen }]),
     { id: 'fleet', label: 'Điều xe', icon: Car },
   ];
-  const canDispatch = scope.canDispatch === true || scope.canManage;
+  // Điều chỉnh, điều xe trực tiếp: theo cấu hình "Người điều chỉnh lịch điều xe" của Lịch biểu (máy chủ tính sẵn), không tự có theo quyền cấu hình.
+  const canDispatch = scope.canDispatch === true;
   // Bản máy chủ cũ không trả `canCreate`: giữ nguyên (hiện nút), máy chủ vẫn từ chối khi người không có quyền lưu.
   const canCreate = scope.canCreate !== false;
+  const canRequestFleet = scope.canRequestFleet === true && scope.fleetRequestsEnabled === true;
+  const canApproveFleet = scope.canApproveFleet === true && scope.fleetRequestsAvailable === true;
+  const requestsLabel = canApproveFleet ? (queueCount > 0 ? `Chờ duyệt (${queueCount})` : 'Chờ duyệt') : scope.canRequestFleet === true && scope.fleetRequestsAvailable === true ? 'Đăng ký của tôi' : null;
+  const requestDefaults = { startDate: toYmd(anchor), dayStart: settings.dayStart, dayEnd: settings.dayEnd };
   const openDispatch = (dispatch: CalendarDispatch | null, defaults: Partial<DispatchDefaults> = {}) => {
     const startDate = defaults.startDate ?? toYmd(anchor);
     setDispatchForm({ dispatch, defaults: { startDate, startTime: defaults.startTime ?? settings.dayStart, endTime: defaults.endTime ?? settings.dayEnd, vehicleId: defaults.vehicleId } });
@@ -318,26 +372,26 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
                 </button>
               </Notice>
             ) : null}
-            <div className={styles.viewArea} aria-busy={loadedItems.loading}>
-              {loadedItems.loading ? <span className={styles.busy}><Loader2 size={14} className={ui.spin} aria-hidden /> Đang tải...</span> : null}
-              {view === 'month' ? (
-                <MonthView items={items} anchor={anchor} today={today} showSubject={showSubject} narrow={narrow} canCreate={canCreate} onOpenItem={openItem} onCreateOnDay={createOnDay} onOpenDay={setDayList} />
-              ) : view === 'agenda' ? (
-                <AgendaView items={items} anchor={anchor} today={today} showSubject={showSubject} onOpenItem={openItem} />
-              ) : (
-                <TimeGridView
-                  items={items}
-                  days={viewDays(view, anchor)}
-                  today={today}
-                  dayStart={settings.dayStart}
-                  dayEnd={settings.dayEnd}
-                  showSubject={showSubject}
-                  canCreate={canCreate}
-                  onOpenItem={openItem}
-                  onCreateAt={createAt}
-                />
-              )}
-            </div>
+        <div className={styles.viewArea} aria-busy={loadedItems.loading}>
+          {loadedItems.loading ? <span className={styles.busy}><Loader2 size={14} className={ui.spin} aria-hidden /> Đang tải...</span> : null}
+          {view === 'month' ? (
+            <MonthView items={items} anchor={anchor} today={today} showSubject={showSubject} narrow={narrow} canCreate={canCreate} pendingCounts={pendingCounts} onOpenItem={openItem} onCreateOnDay={createOnDay} onOpenDay={setDayList} />
+          ) : view === 'agenda' ? (
+            <AgendaView items={items} anchor={anchor} today={today} showSubject={showSubject} onOpenItem={openItem} />
+          ) : (
+            <TimeGridView
+              items={items}
+              days={viewDays(view, anchor)}
+              today={today}
+              dayStart={settings.dayStart}
+              dayEnd={settings.dayEnd}
+              showSubject={showSubject}
+              canCreate={canCreate}
+              onOpenItem={openItem}
+              onCreateAt={createAt}
+            />
+          )}
+        </div>
           </>
         ) : prefs.tab === 'fleet' ? (
           <>
@@ -345,20 +399,25 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
             {fleetCatalog.error ? <Notice kind="error">{fleetCatalog.error}</Notice> : null}
             <FleetView
               vehicles={fleetCatalog.fleet.vehicles}
+              drivers={fleetCatalog.fleet.drivers}
               dispatches={dispatches.data}
               anchor={anchor}
               today={today}
               vehicleIds={prefs.vehicleIds}
+              driverIds={prefs.driverIds}
+              myDriverId={fleetCatalog.fleet.drivers.find((driver) => driver.active && driver.userId !== null && driver.userId === selfId)?.id ?? null}
               mode={prefs.fleetView}
               narrow={narrow}
               canDispatch={canDispatch}
+              canRequest={canRequestFleet}
+              requestsLabel={requestsLabel}
+              onRequest={() => setRequestForm(true)}
+              onOpenRequests={() => setRequestsHub({ tab: canApproveFleet ? 'queue' : 'mine', focusId: null })}
               loading={dispatches.loading}
               onModeChange={(next) => patchPrefs({ fleetView: next })}
-              onJumpToWeek={(day) => {
-                setAnchor(day);
-                patchPrefs({ fleetView: 'week' });
-              }}
+              onOpenDay={setFleetDay}
               onVehicleIdsChange={(next) => patchPrefs({ vehicleIds: next })}
+              onDriverIdsChange={(next) => patchPrefs({ driverIds: next })}
               onToday={() => setAnchor(today)}
               onStep={step}
               onCreate={() => openDispatch(null)}
@@ -375,8 +434,13 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
               anchor={anchor}
               today={today}
               roomIds={prefs.roomIds}
+              mode={prefs.roomsView}
+              narrow={narrow}
               canBook={scope.canBookRooms}
               loading={bookings.loading}
+              onModeChange={(next) => patchPrefs({ roomsView: next })}
+              onOpenDay={setRoomsDay}
+              onCreateOnDay={(day) => openCreate({ startDate: toYmd(day) })}
               onRoomIdsChange={(next) => patchPrefs({ roomIds: next })}
               onToday={() => setAnchor(today)}
               onStep={step}
@@ -395,14 +459,51 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
         <DayListDialog
           day={dayList}
           items={dayItems}
+          pending={pendingOnDay(loadedPending.data, toYmd(dayList))}
           showSubject={showSubject}
           canCreate={canCreate}
           onOpenItem={(item) => {
             setDayList(null);
             openItem(item);
           }}
+          onOpenPending={navigate}
           onCreate={() => openCreate({ startDate: toYmd(dayList) })}
           onClose={() => setDayList(null)}
+        />
+      ) : null}
+      {fleetDay ? (
+        <FleetDayDialog
+          day={fleetDay}
+          dispatches={dispatches.data}
+          vehicles={fleetCatalog.fleet.vehicles}
+          now={new Date()}
+          canDispatch={canDispatch}
+          onOpen={(item) => {
+            setFleetDay(null);
+            openDispatch(item);
+          }}
+          onCreate={(day) => {
+            setFleetDay(null);
+            openDispatch(null, { startDate: toYmd(day) });
+          }}
+          onClose={() => setFleetDay(null)}
+        />
+      ) : null}
+      {roomsDay ? (
+        <RoomDayDialog
+          day={roomsDay}
+          bookings={bookings.data}
+          rooms={settings.rooms}
+          canBook={scope.canBookRooms}
+          onOpen={(booking) => {
+            setRoomsDay(null);
+            setDetail({ eventId: booking.eventId, occurrenceStart: booking.occurrenceStart });
+          }}
+          onCreate={(day) => {
+            setRoomsDay(null);
+            openCreate({ startDate: toYmd(day) });
+          }}
+          onClose={() => setRoomsDay(null)}
         />
       ) : null}
       {detail ? (
@@ -450,13 +551,52 @@ export function CalendarScreen({ initialEventId = null, initialOccurrence = null
           onClose={() => setDispatchForm(null)}
         />
       ) : null}
+      {requestForm ? (
+        <FleetRequestDialog
+          api={api}
+          fleet={fleetCatalog.fleet}
+          request={null}
+          defaults={requestDefaults}
+          selfUserId={selfId}
+          onSaved={(message) => {
+            setRequestForm(false);
+            setNotice(message);
+            setQueueTick((value) => value + 1);
+          }}
+          onClose={() => setRequestForm(false)}
+        />
+      ) : null}
+      {requestsHub ? (
+        <FleetRequestsDialog
+          api={api}
+          fleet={fleetCatalog.fleet}
+          canRequest={scope.canRequestFleet === true}
+          canApprove={canApproveFleet}
+          canAdjust={canDispatch}
+          enabled={scope.fleetRequestsEnabled === true}
+          selfUserId={selfId}
+          defaults={requestDefaults}
+          initialTab={requestsHub.tab}
+          focusRequestId={requestsHub.focusId}
+          onChanged={(message) => {
+            setNotice(message);
+            setQueueTick((value) => value + 1);
+            dispatches.reload();
+            loadedItems.reload();
+          }}
+          onClose={() => setRequestsHub(null)}
+        />
+      ) : null}
       {settingsOpen && scope.canManage ? (
         <SettingsDialog
           api={api}
           settings={settings}
           people={scope.people}
           reload={reloadSettings}
-          onFleetChanged={fleetCatalog.reload}
+          onFleetChanged={() => {
+            fleetCatalog.reload();
+            void boot();
+          }}
           onClose={() => {
             setSettingsOpen(false);
             refresh();

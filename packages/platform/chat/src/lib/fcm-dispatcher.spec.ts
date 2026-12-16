@@ -419,3 +419,200 @@ describe('FCM chat: thẻ theo cuộc, thu hồi và đồng bộ đã đọc', 
     expect(message.apns.payload.aps).toMatchObject({ contentAvailable: true, threadId: `ep-chat-c:${CONVERSATION}` });
   });
 });
+
+describe('FCM chat công việc và trao đổi chung dự án (workspace.chat.message.created / mention.created)', () => {
+  const WORK = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const THREAD = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const MESSAGE = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const base = {
+    messageId: MESSAGE,
+    threadId: THREAD,
+    entityId: WORK,
+    entityType: 'work_item',
+    entityLabel: 'CV003 · Thanh toán đợt 1',
+    actorUserId: ACTOR,
+    excerpt: 'Đã gửi số liệu',
+  };
+
+  function fixtures(deviceRows = [
+    { id: 'd1', user_id: RECIPIENT_1, token: 'token_recipient_1_aaaa', platform: 'android' },
+    { id: 'd2', user_id: RECIPIENT_2, token: 'token_recipient_2_bbbb', platform: 'ios' },
+  ]) {
+    const db = {
+      query: jest.fn(async (sql: string, params?: unknown[]) => {
+        if (sql.includes('to_regclass')) return { rows: [{ relation: 'core_schema.fcm_device_tokens' }] };
+        if (sql.includes('FROM core_schema.fcm_device_tokens t')) {
+          const wanted = (params?.[0] as string[]) ?? [];
+          return { rows: deviceRows.filter((row) => wanted.includes(row.user_id)) };
+        }
+        if (sql.includes('full_name')) return { rows: [{ full_name: 'Trần Bình' }] };
+        return { rows: [], rowCount: 1 };
+      }),
+    };
+    const sender: FcmMulticastSender = { sendEachForMulticast: jest.fn(async (tokens) => tokens.map(() => ({ success: true }))) };
+    return { db, sender, dispatcher: new FcmPushDispatcher(sender) };
+  }
+
+  it('tin mới: gửi tới mọi người nhận Workspace đã chọn (trừ người gửi), thẻ theo tin, mở thẳng #chat/work/<id> (app đọc ra workChat)', async () => {
+    const { db, sender, dispatcher } = fixtures();
+    const outcome = await dispatcher.handleWorkspaceChat(db as never, 'workspace.chat.message.created', {
+      ...base,
+      recipientUserIds: [RECIPIENT_1, RECIPIENT_2, ACTOR],
+    });
+    expect(outcome).toEqual({ sent: 2, removed: 0, failed: 0 });
+    expect(sender.sendEachForMulticast).toHaveBeenCalledTimes(1);
+    expect(sender.sendEachForMulticast).toHaveBeenCalledWith(['token_recipient_1_aaaa', 'token_recipient_2_bbbb'], {
+      notification: { title: 'Trần Bình · CV003 · Thanh toán đợt 1', body: 'Đã gửi số liệu' },
+      data: {
+        type: 'chat.message',
+        module: 'workspace',
+        targetId: WORK,
+        workId: WORK,
+        conversationId: THREAD,
+        messageId: MESSAGE,
+        deepLink: `/dashboard#chat/work/${WORK}`,
+        webLink: expect.stringContaining(`#chat/work/${WORK}`),
+        tag: `ep-chat:${MESSAGE}`,
+      },
+      tag: `ep-chat:${MESSAGE}`,
+    });
+    // Người gửi không bao giờ được tra token.
+    const lookups = db.query.mock.calls.filter(([sql]) => String(sql).includes('FROM core_schema.fcm_device_tokens t'));
+    expect(lookups[0]?.[1]).toEqual([[RECIPIENT_1, RECIPIENT_2]]);
+  });
+
+  it('nhắc tên: chỉ người được nhắc nhận, tiêu đề "nhắc đến bạn"; trao đổi chung dự án ghi rõ nơi gửi', async () => {
+    const { db, sender, dispatcher } = fixtures();
+    const outcome = await dispatcher.handleWorkspaceChat(db as never, 'workspace.mention.created', {
+      ...base,
+      entityType: 'project',
+      entityLabel: 'PPA',
+      mentionedUserIds: [RECIPIENT_2],
+    });
+    expect(outcome).toEqual({ sent: 1, removed: 0, failed: 0 });
+    expect(sender.sendEachForMulticast).toHaveBeenCalledWith(
+      ['token_recipient_2_bbbb'],
+      expect.objectContaining({ notification: { title: 'Trần Bình · Trao đổi chung · PPA nhắc đến bạn', body: 'Đã gửi số liệu' } }),
+    );
+  });
+
+  it('không có người nhận (hoặc chỉ có người gửi), payload hỏng, loại sự kiện lạ, không có thiết bị: không gửi gì', async () => {
+    const { db, sender, dispatcher } = fixtures([]);
+    const none = { sent: 0, removed: 0, failed: 0 };
+    await expect(dispatcher.handleWorkspaceChat(db as never, 'workspace.chat.message.created', { ...base, recipientUserIds: [ACTOR] })).resolves.toEqual(none);
+    await expect(dispatcher.handleWorkspaceChat(db as never, 'workspace.chat.message.created', { ...base, recipientUserIds: [RECIPIENT_1] })).resolves.toEqual(none);
+    await expect(dispatcher.handleWorkspaceChat(db as never, 'workspace.chat.message.created', { messageId: MESSAGE })).resolves.toEqual(none);
+    await expect(dispatcher.handleWorkspaceChat(db as never, 'workspace.other', { ...base, recipientUserIds: [RECIPIENT_1] })).resolves.toEqual(none);
+    expect(sender.sendEachForMulticast).not.toHaveBeenCalled();
+  });
+
+  it('tin bị xoá: gửi bản thay thế cùng thẻ của tin cho người đã có thể nhận, không mang nội dung hay tên người gửi', async () => {
+    const { db, sender, dispatcher } = fixtures();
+    const outcome = await dispatcher.handleWorkspaceDeleted(db as never, {
+      messageId: MESSAGE,
+      threadId: THREAD,
+      entityId: WORK,
+      actorUserId: ACTOR,
+      recipientUserIds: [RECIPIENT_1, ACTOR],
+    });
+    expect(outcome).toEqual({ sent: 1, removed: 0, failed: 0 });
+    expect(sender.sendEachForMulticast).toHaveBeenCalledWith(['token_recipient_1_aaaa'], {
+      notification: { title: 'Tin nhắn đã được xoá', body: '' },
+      data: expect.objectContaining({ type: 'chat.recalled', messageId: MESSAGE, workId: WORK, tag: `ep-chat:${MESSAGE}`, deepLink: `/dashboard#chat/work/${WORK}` }),
+      tag: `ep-chat:${MESSAGE}`,
+    });
+    const none = { sent: 0, removed: 0, failed: 0 };
+    await expect(dispatcher.handleWorkspaceDeleted(db as never, { messageId: MESSAGE, threadId: THREAD, actorUserId: ACTOR })).resolves.toEqual(none);
+  });
+
+  it('thông báo chuông sinh từ tin chat Workspace (trao đổi chung dự án) KHÔNG đẩy FCM lần hai; thông báo chuông khác của Workspace vẫn đẩy', async () => {
+    const envelope = (sourceType: string): RealtimeEventEnvelope => ({
+      id: '10000000-0000-4000-8000-000000000001',
+      event: 'notification.created',
+      version: 1,
+      tenantId: '10000000-0000-4000-8000-000000000002',
+      userId: RECIPIENT_1,
+      sequence: 5,
+      occurredAt: '2026-11-12T09:00:00.000Z',
+      data: {
+        toastEnabled: true,
+        notification: {
+          id: '10000000-0000-4000-8000-000000000099',
+          module: 'workspace' as 'hrm',
+          category: 'comment',
+          priority: 'informational',
+          title: 'Trao đổi chung của dự án PPA',
+          body: 'Đã gửi số liệu',
+          deepLink: `/dashboard#chat/work/${WORK}`,
+          sourceType,
+          sourceId: MESSAGE,
+          aggregateCount: 1,
+          createdAt: '2026-11-12T09:00:00.000Z',
+          updatedAt: '2026-11-12T09:00:00.000Z',
+          sequence: 5,
+        },
+      },
+    });
+    const { db, sender, dispatcher } = fixtures();
+    await expect(dispatcher.handleNotificationDelivery(db as never, envelope('workspace_chat_message'))).resolves.toEqual({ sent: 0, removed: 0, failed: 0 });
+    expect(sender.sendEachForMulticast).not.toHaveBeenCalled();
+    await expect(dispatcher.handleNotificationDelivery(db as never, envelope('workspace_work_item'))).resolves.toEqual({ sent: 1, removed: 0, failed: 0 });
+  });
+});
+
+describe('FCM chat công việc: người thấy mọi dự án (quản trị) cũng nhận', () => {
+  const ADMIN = '44444444-4444-4444-8444-444444444444';
+  const WORK = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const THREAD = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const MESSAGE = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const created = (over: Record<string, unknown> = {}) => ({
+    messageId: MESSAGE, threadId: THREAD, entityType: 'project', entityId: WORK, entityLabel: 'PPA', actorUserId: ACTOR, excerpt: 'Số liệu mới', recipientUserIds: [RECIPIENT_1], ...over,
+  });
+  function fixtures(admins: string[]) {
+    const devices = [RECIPIENT_1, RECIPIENT_2, ADMIN, ACTOR].map((id) => ({ id: `d-${id.slice(0, 2)}`, user_id: id, token: `token_${id.slice(0, 2)}_xxxxxxxx`, platform: 'android' }));
+    const db = {
+      query: jest.fn(async (sql: string, params?: unknown[]) => {
+        if (sql.includes('to_regclass')) return { rows: [{ relation: 'core_schema.fcm_device_tokens' }] };
+        if (sql.includes('FROM core_schema.fcm_device_tokens t')) return { rows: devices.filter((row) => ((params?.[0] as string[]) ?? []).includes(row.user_id)) };
+        if (sql.includes('user_permission_grants')) return { rows: admins.map((id) => ({ id })) };
+        if (sql.includes('full_name')) return { rows: [{ full_name: 'Trần Bình' }] };
+        return { rows: [], rowCount: 1 };
+      }),
+    };
+    const sender: FcmMulticastSender = { sendEachForMulticast: jest.fn(async (tokens) => tokens.map(() => ({ success: true }))) };
+    const tokensSent = () => (sender.sendEachForMulticast as jest.Mock).mock.calls.flatMap(([tokens]) => tokens as string[]).sort();
+    return { db, sender, dispatcher: new FcmPushDispatcher(sender), tokensSent };
+  }
+  const tokenOf = (id: string) => `token_${id.slice(0, 2)}_xxxxxxxx`;
+
+  it('admin không là thành viên nhận cùng thành viên; admin là thành viên không nhận đôi; người thường ngoài dự án không nhận', async () => {
+    const f = fixtures([ADMIN, RECIPIENT_1]);
+    const outcome = await f.dispatcher.handleWorkspaceChat(f.db as never, 'workspace.chat.message.created', created());
+    expect(outcome.sent).toBe(2);
+    expect(f.tokensSent()).toEqual([tokenOf(RECIPIENT_1), tokenOf(ADMIN)].sort());
+    expect(f.tokensSent()).not.toContain(tokenOf(RECIPIENT_2));
+  });
+
+  it('admin đã tắt kênh không nhận; admin là người gửi không tự nhận; kênh chỉ có admin (không còn thành viên nào) vẫn gửi cho admin', async () => {
+    const muted = fixtures([ADMIN]);
+    await muted.dispatcher.handleWorkspaceChat(muted.db as never, 'workspace.chat.message.created', created({ mutedUserIds: [ADMIN] }));
+    expect(muted.tokensSent()).toEqual([tokenOf(RECIPIENT_1)]);
+    const self = fixtures([ACTOR]);
+    await self.dispatcher.handleWorkspaceChat(self.db as never, 'workspace.chat.message.created', created());
+    expect(self.tokensSent()).toEqual([tokenOf(RECIPIENT_1)]);
+    const only = fixtures([ADMIN]);
+    await only.dispatcher.handleWorkspaceChat(only.db as never, 'workspace.chat.message.created', created({ recipientUserIds: [] }));
+    expect(only.tokensSent()).toEqual([tokenOf(ADMIN)]);
+  });
+
+  it('nhắc tên giữ nguyên chỉ người được nhắc (không cộng admin, không tra quản trị); tin xoá thay thông báo cả của admin', async () => {
+    const f = fixtures([ADMIN]);
+    await f.dispatcher.handleWorkspaceChat(f.db as never, 'workspace.mention.created', created({ mentionedUserIds: [RECIPIENT_2], recipientUserIds: undefined }));
+    expect(f.tokensSent()).toEqual([tokenOf(RECIPIENT_2)]);
+    expect(f.db.query.mock.calls.some(([sql]) => String(sql).includes('user_permission_grants'))).toBe(false);
+    (f.sender.sendEachForMulticast as jest.Mock).mockClear();
+    await f.dispatcher.handleWorkspaceDeleted(f.db as never, { messageId: MESSAGE, threadId: THREAD, entityId: WORK, actorUserId: ACTOR, recipientUserIds: [RECIPIENT_1] });
+    expect(f.tokensSent()).toEqual([tokenOf(RECIPIENT_1), tokenOf(ADMIN)].sort());
+  });
+});
+

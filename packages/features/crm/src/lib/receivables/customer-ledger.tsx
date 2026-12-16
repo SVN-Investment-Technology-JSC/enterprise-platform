@@ -310,7 +310,7 @@ export function CustomerLedger({
                   rows={ledger.openItems}
                   clientSort
                   noun="khoản nợ"
-                  empty={{ title: 'Không còn khoản nợ nào', description: 'Khách đã thanh toán đủ các khoản đã ghi nợ.' }}
+                  empty={{ title: 'Không còn khoản nợ nào' }}
                 />
               </Card>
             ) : tab === 'receipts' ? (
@@ -318,7 +318,7 @@ export function CustomerLedger({
             ) : tab === 'adjustments' ? (
               <AdjustmentsTable customerId={customerId} onChanged={refresh} key={`adjustments-${version}`} />
             ) : (
-              <Card flush aria-label="Sổ công nợ chi tiết" title="Sổ công nợ (chỉ ghi thêm)" subtitle="Mỗi phát sinh, lần thu, điều chỉnh, bút đảo là một dòng; không sửa, không xoá.">
+              <Card flush aria-label="Sổ công nợ chi tiết" title="Sổ công nợ (chỉ ghi thêm)">
                 <DataTable<ReceivableEntry>
                   tableId="crm.ledger.entries"
                   aria-label="Bảng sổ công nợ"
@@ -413,7 +413,7 @@ function CustomerReceipts({ customerId, version, onOpen }: { customerId: string;
         onSortChange={setSort}
         onRowClick={(row) => onOpen(row.id)}
         noun="lần thu"
-        empty={{ title: 'Chưa có lần thu nào', description: 'Bấm "Ghi nhận thu tiền" khi khách chuyển khoản hoặc nộp tiền mặt.' }}
+        empty={{ title: 'Chưa có lần thu nào' }}
         pagination={{ page: list.page, total: list.total, pageSize, onChange: list.goTo, onPageSizeChange: setPageSize }}
       />
     </Card>
@@ -469,7 +469,7 @@ function AllocationTable({
         clientSort
         scrollY={300}
         noun="khoản nợ"
-        empty={{ title: 'Không còn khoản nợ nào để phân bổ', description: 'Số thu ghi nhận là tiền trả trước.' }}
+        empty={{ title: 'Không còn khoản nợ nào để phân bổ' }}
       />
     </div>
   );
@@ -545,21 +545,21 @@ function ReceiptDialog({ ledger, onClose, onSaved }: { ledger: Ledger; onClose: 
       onClose={onClose}
       onSubmit={() => void save()}
     >
-      <FormSection title="Lần thu" hint={`Dư nợ hiện tại ${formatMoney(ledger.balance)}, đến hạn và quá hạn ${formatMoney(ledger.overdueAmount)}.`}>
+      <FormSection title="Lần thu">
         <Field label="Số tiền thu (VND)" required>
           <VnNumberInput className={styles.input} maxDecimals={0} placeholder="0" value={amount} onChange={setAmount} />
         </Field>
         <Field label="Hình thức">
           <SearchableSelect options={labelOptions(RECEIPT_METHOD_LABELS)} value={method} onChange={(next) => setMethod((next || 'BANK_TRANSFER') as ReceiptMethod)} />
         </Field>
-        <Field label="Ngày thu" hint="Bỏ trống: hôm nay">
+        <Field label="Ngày thu" help="Bỏ trống: hôm nay">
           <DatePickerInput value={receiptDate || undefined} onChange={setReceiptDate} height={38} aria-label="Ngày thu" />
         </Field>
         <Field label="Ghi chú" wide>
           <textarea className={styles.textarea} rows={2} maxLength={2000} value={note} onChange={(event) => setNote(event.target.value)} />
         </Field>
       </FormSection>
-      <FormSection title="Phân bổ vào khoản nợ" hint="Số không phân bổ hết được ghi là tiền trả trước của khách." columns={1}>
+      <FormSection title="Phân bổ vào khoản nợ" columns={1}>
         <AllocationSummary value={value} allocated={allocated} onAuto={() => setAllocations(autoAllocate(ledger.openItems, value))} />
         <AllocationTable items={ledger.openItems} allocations={allocations} onChange={setAllocations} />
       </FormSection>
@@ -765,7 +765,7 @@ function ReceiptDetailDialog({
               rows={receipt.allocations}
               clientSort
               noun="khoản"
-              empty={{ title: 'Lần thu không phân bổ vào khoản nào', description: 'Số thu ghi là tiền trả trước.' }}
+              empty={{ title: 'Lần thu không phân bổ vào khoản nào' }}
             />
           </div>
         </FormSection>
@@ -891,7 +891,7 @@ function AdjustmentDialog({ ledger, onClose, onSaved }: { ledger: Ledger; onClos
           />
         </Field>
         {direction === 'DECREASE' ? (
-          <Field label="Khoản nợ" hint="Bỏ trống: trừ vào các khoản theo hạn sớm trước" wide>
+          <Field label="Khoản nợ" help="Bỏ trống: trừ vào các khoản theo hạn sớm trước" wide>
             <SearchableSelect
               options={ledger.openItems
                 .filter((item) => item.openAmount > 0)

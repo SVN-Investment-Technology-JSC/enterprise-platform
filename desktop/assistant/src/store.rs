@@ -145,6 +145,11 @@ impl NoticeStore {
         self.items.iter().filter(|item| item.notice.category == category && !item.read).count()
     }
 
+    /// Số mục chưa đọc thoả điều kiện (ví dụ thông báo thư mới cho huy hiệu khu Thư).
+    pub fn unread_where(&self, matches: impl Fn(&Notice) -> bool) -> usize {
+        self.items.iter().filter(|item| !item.read && matches(&item.notice)).count()
+    }
+
     pub fn unread_total(&self) -> usize {
         self.items.iter().filter(|item| !item.read).count()
     }

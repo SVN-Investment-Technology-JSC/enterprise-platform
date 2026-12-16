@@ -44,8 +44,9 @@ function setup(over: Partial<React.ComponentProps<typeof FleetView>> = {}) {
     canDispatch: true,
     loading: false,
     onModeChange: jest.fn(),
-    onJumpToWeek: jest.fn(),
+    onOpenDay: jest.fn(),
     onVehicleIdsChange: jest.fn(),
+    onDriverIdsChange: jest.fn(),
     onToday: jest.fn(),
     onStep: jest.fn(),
     onCreate: jest.fn(),
@@ -116,12 +117,46 @@ describe('FleetView', () => {
       expect(screen.queryByText(/Tây Ninh/)).toBeNull();
     });
 
+    it('bấm số ngày hoặc ô ngày trống mở danh sách chuyến của ngày đó (không tạo lịch); "+ N chuyến khác" cũng vậy', () => {
+      const many = Array.from({ length: 5 }, (_, index) => ({ ...dispatches[0] as CalendarDispatch, id: `m${index}`, startAt: new Date(2026, 11, 9, 8 + index).toISOString(), endAt: new Date(2026, 11, 9, 8 + index, 30).toISOString() }));
+      const props = setup({ mode: 'month', dispatches: many });
+      fireEvent.click(screen.getByRole('button', { name: 'Ngày 9/12' }));
+      expect(props.onOpenDay).toHaveBeenCalledWith(new Date(2026, 11, 9));
+      fireEvent.click(screen.getByText('+ 2 chuyến khác'));
+      expect(props.onOpenDay).toHaveBeenCalledTimes(2);
+      expect(props.onCreateInCell).not.toHaveBeenCalled();
+    });
+
+    it('lọc theo tài xế: chỉ hiện chuyến của tài xế đó; "Chuyến của tôi" chọn đúng hồ sơ tài xế của người xem', () => {
+      const drivers = [{ id: 'dr1', userId: 'u1', name: 'Anh Tài', phone: null, licenseNo: null, active: true, sortOrder: 0, note: null }];
+      const props = setup({ mode: 'month', drivers, driverIds: ['dr-khac'], myDriverId: 'dr1' });
+      expect(screen.queryByText(/Tây Ninh/)).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Chuyến của tôi' }));
+      expect(props.onDriverIdsChange).toHaveBeenCalledWith(['dr1']);
+    });
+
     it('nút tháng trước/sau; đổi cách xem gửi chế độ mới', () => {
       const props = setup({ mode: 'month' });
       fireEvent.click(screen.getByRole('button', { name: 'Tháng sau' }));
       expect(props.onStep).toHaveBeenCalledWith(1);
       fireEvent.click(screen.getByRole('button', { name: 'Tháng trước' }));
       expect(props.onStep).toHaveBeenCalledWith(-1);
+    });
+  });
+
+  describe('danh sách chuyến', () => {
+    it('chế độ danh sách: nhóm theo ngày, mỗi chuyến có biển số, giờ, tài xế, nơi đến, dự án, người đặt; bấm mở chuyến', () => {
+      const props = setup({ mode: 'list' });
+      const row = screen.getByRole('button', { name: /51A-111.11/ });
+      for (const text of ['08:00 - 17:00', 'Anh Tài', 'Tây Ninh', 'DA-001 · Dự án A; DA-002 · Dự án B', 'Chị Hà', '3/7']) expect(row.textContent).toContain(text);
+      fireEvent.click(row);
+      expect(props.onOpenDispatch).toHaveBeenCalledWith(dispatches[0]);
+      expect(screen.getByRole('button', { name: 'Tháng sau' })).toBeTruthy();
+    });
+
+    it('tháng không có chuyến: báo rõ', () => {
+      setup({ mode: 'list', dispatches: [] });
+      expect(screen.getByText('Không có chuyến điều xe nào trong tháng này.')).toBeTruthy();
     });
   });
 });

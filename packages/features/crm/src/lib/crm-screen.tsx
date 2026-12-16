@@ -407,7 +407,13 @@ function SalesView({
     case 'activities':
       return <ActivitiesPage focusId={sub} />;
     case 'settings':
-      return <CrmSettingsPage tab={sub} onTab={(tab) => navigate('settings', tab === 'general' ? undefined : tab)} />;
+      return (
+        <CrmSettingsPage
+          tab={sub}
+          onTab={(tab) => navigate('settings', tab === 'general' ? undefined : tab)}
+          onOpenFlow={(id) => navigate('settings', id ? `approval-flows/${id}` : 'approval-flows')}
+        />
+      );
     default:
       return <Placeholder page={page} />;
   }
@@ -424,7 +430,6 @@ function ActivitiesPage({ focusId }: { focusId?: string }) {
       <PageHeader
         title="Hoạt động"
         count={total}
-        description="Cuộc gọi, buổi gặp, email và việc cần làm với khách hàng. Bấm một dòng để xem, sửa hoặc ghi kết quả."
       />
       <ActivityPanel scope={{}} focusId={focusId} showTarget assigneeFilter defaultStatus="OPEN" onTotalChange={setTotal} />
     </div>

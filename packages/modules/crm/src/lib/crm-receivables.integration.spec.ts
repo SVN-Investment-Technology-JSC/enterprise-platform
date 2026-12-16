@@ -30,6 +30,7 @@ import { applyStockIssued } from './infrastructure/inventory-events.js';
 import { PostgresTimelineStore } from './infrastructure/postgres-activity.store.js';
 import { PostgresContractStore, PostgresSalesSettingsStore } from './infrastructure/postgres-contract.store.js';
 import { PROCEDURE_START_MAX_ATTEMPTS } from './infrastructure/quote-procedure-links.js';
+import { loadApprovalFlowAttributes } from './infrastructure/approval-flow-attributes.js';
 import { applyOrderCreditProcedureResult, PostgresCreditStore } from './infrastructure/postgres-credit.store.js';
 import { PostgresCustomerStore } from './infrastructure/postgres-customer.store.js';
 import { PostgresPricingStore } from './infrastructure/postgres-pricing.store.js';
@@ -507,6 +508,39 @@ integration('Bán hàng GĐ5: công nợ, thu tiền, hạn mức (PostgreSQL)',
       expect((await orders.get(nv, draft.id)).status).toBe('CONFIRMED');
     } finally {
       await handle.pool.query(`DELETE FROM crm_schema.approval_bindings WHERE kind = 'ORDER_CREDIT'`);
+    }
+  });
+
+  it('Quy trình duyệt trong Kinh doanh: luồng Hoạt động của đơn vượt hạn mức thắng cách duyệt đã gắn; hồ sơ mang giá trị điều kiện', async () => {
+    const flowDefinitionId = randomUUID();
+    const flowId = randomUUID();
+    await handle.pool.query(
+      `INSERT INTO crm_schema.settings (key, value) VALUES ($1, $2::jsonb)`,
+      [`approval.flow.${flowId}`, JSON.stringify({ id: flowId, kind: 'ORDER_CREDIT', name: 'Luồng hạn mức', status: 'ACTIVE', version: 1, definitionId: flowDefinitionId, showDiagram: true, followerUserIds: [] })],
+    );
+    try {
+      const customerId = await newCustomer(1_000);
+      const draft = await orders.create(nv, { priceListId, customerId, warehouseCode: 'KHO-1', lines: [{ materialId: CAP, quantity: 1 }] });
+      const pending = await orders.confirm(nv, draft.id, { revision: draft.revision });
+      expect(pending.creditRequest).toMatchObject({ status: 'PENDING', mode: 'PROCEDURE' });
+      const link = (
+        await handle.pool.query<{ definition_id: string }>(
+          `SELECT definition_id FROM crm_schema.procedure_links WHERE source_type = 'crm_order_credit' AND source_id = $1`,
+          [pending.creditRequest?.id],
+        )
+      ).rows[0];
+      expect(link.definition_id).toBe(flowDefinitionId);
+      const values = await loadApprovalFlowAttributes(handle.database, tenantId, 'ORDER_CREDIT', pending.creditRequest?.id as string);
+      expect(values['process:gia_tri_don']).toMatchObject({ type: 'money' });
+      expect(values['process:han_muc_cong_no']).toEqual({ type: 'money', value: 1_000 });
+      expect(values['process:so_tien_vuot_han_muc']).toMatchObject({ type: 'money' });
+      expect(values['process:nguoi_phu_trach']).toEqual({ type: 'select', value: NV });
+      // Luồng tạm dừng thì cách duyệt cũ (trực tiếp) hiện lại.
+      await handle.pool.query(`UPDATE crm_schema.settings SET value = jsonb_set(value, '{status}', '"PAUSED"') WHERE key = $1`, [`approval.flow.${flowId}`]);
+      const direct = await orders.create(nv, { priceListId, customerId, warehouseCode: 'KHO-1', lines: [{ materialId: CAP, quantity: 1 }] });
+      expect((await orders.confirm(nv, direct.id, { revision: direct.revision })).creditRequest).toMatchObject({ mode: 'DIRECT' });
+    } finally {
+      await handle.pool.query(`DELETE FROM crm_schema.settings WHERE key = $1`, [`approval.flow.${flowId}`]);
     }
   });
 

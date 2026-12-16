@@ -27,14 +27,25 @@ beforeEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
   mockAuthFetch.mockReset();
-  mockAuthFetch.mockResolvedValue({ ok: true, json: async () => ({ modules: CATALOG }) });
+  useMe({ kind: 'tenant-user', roles: ['tenant-admin'], permissions: [] });
 });
 
-async function openSwitcher() {
+/** Đặt người đang đăng nhập (`/me`); danh mục phân hệ luôn là CATALOG. */
+function useMe(me: Record<string, unknown>) {
+  mockAuthFetch.mockImplementation(async (url: string) =>
+    String(url).includes('/api/auth/v1/me')
+      ? { ok: true, json: async () => me }
+      : { ok: true, json: async () => ({ modules: CATALOG }) },
+  );
+}
+
+async function openSwitcher(options: { readonly waitCoreApps?: boolean } = {}) {
   render(<ModuleSwitcher moduleKey="workspace" homeHref="/apps" />);
   fireEvent.click(screen.getByRole('button', { name: 'Chuyển phân hệ' }));
   const panel = await screen.findByRole('dialog', { name: 'Chuyển phân hệ' });
   await within(panel).findByRole('link', { name: /Tài chính/ });
+  // Ứng dụng lõi hiện sau khi biết quyền của người dùng.
+  if (options.waitCoreApps ?? true) await within(panel).findByRole('link', { name: /Báo cáo/ });
   return panel;
 }
 
@@ -50,6 +61,7 @@ describe('ModuleSwitcher', () => {
       '/modules/finance',
       '/calendar',
       '/reports',
+      '/mail',
     ]);
     expect(within(links[1]).getByText('Dự án & Công việc')).toBeTruthy();
     expect(links[0].getAttribute('href')).toBe('/dashboard');
@@ -85,12 +97,15 @@ describe('ứng dụng lõi Lịch biểu trong menu', () => {
   it('nối vào cuối lưới, hiện mã LB, mở /calendar không kèm tiền tố phân hệ', async () => {
     const panel = await openSwitcher();
     const tiles = within(panel).getAllByRole('link').filter((link) => link.hasAttribute('data-tile'));
-    // Lịch biểu đứng trước Báo cáo, cả hai là ứng dụng lõi ở cuối lưới.
-    const last = tiles[tiles.length - 2];
-    expect(tiles[tiles.length - 1].getAttribute('href')).toBe('/reports');
+    // Lịch biểu đứng trước Báo cáo và Mail, đều là ứng dụng lõi ở cuối lưới.
+    const last = tiles[tiles.length - 3];
+    expect(tiles[tiles.length - 2].getAttribute('href')).toBe('/reports');
+    expect(tiles[tiles.length - 1].getAttribute('href')).toBe('/mail');
     expect(last.getAttribute('href')).toBe('/calendar');
     expect(within(last).getByText('Lịch biểu')).toBeTruthy();
-    expect(within(last).getByText('LB')).toBeTruthy();
+    // Chưa gán icon thương hiệu thì hiện hình mặc định (svg) thay cho mã ngắn.
+    expect(last.querySelector('svg')).not.toBeNull();
+    expect(within(last).queryByText('LB')).toBeNull();
     expect(last.getAttribute('aria-current')).toBeNull();
     // Kinh doanh (chưa kích hoạt, mờ) vẫn nằm trên Lịch biểu.
     const names = Array.from(panel.querySelectorAll('[class*="cardName"]')).map((node) => node.textContent);
@@ -123,6 +138,39 @@ describe('ứng dụng lõi Lịch biểu trong menu', () => {
     fireEvent.change(within(panel).getByRole('searchbox'), { target: { value: 'lich bieu' } });
     const options = within(within(panel).getByRole('listbox', { name: 'Kết quả tìm' })).getAllByRole('option');
     expect(options.map((option) => option.getAttribute('href'))).toEqual(['/calendar']);
+  });
+});
+
+describe('ứng dụng lõi theo quyền trong menu', () => {
+  const hrefs = (panel: HTMLElement) =>
+    within(panel)
+      .getAllByRole('link')
+      .filter((link) => link.hasAttribute('data-tile'))
+      .map((link) => link.getAttribute('href'));
+
+  it('người không có quyền Báo cáo và Lịch biểu thì không thấy hai ô này', async () => {
+    useMe({ kind: 'tenant-user', roles: [], permissions: ['crm.read'] });
+    const panel = await openSwitcher({ waitCoreApps: false });
+    await waitFor(() => expect(mockAuthFetch.mock.calls.some(([url]) => String(url).includes('/api/auth/v1/me'))).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(hrefs(panel)).not.toContain('/reports');
+    expect(hrefs(panel)).not.toContain('/calendar');
+    expect(hrefs(panel)).not.toContain('/mail');
+  });
+
+  it('có mail.use thì thấy Mail, không thấy Báo cáo', async () => {
+    useMe({ kind: 'tenant-user', roles: [], permissions: ['mail.use'] });
+    const panel = await openSwitcher({ waitCoreApps: false });
+    await within(panel).findByRole('link', { name: /Mail/ });
+    expect(hrefs(panel)).toContain('/mail');
+    expect(hrefs(panel)).not.toContain('/reports');
+  });
+
+  it('có report.access thì thấy Báo cáo, không thấy Lịch biểu', async () => {
+    useMe({ kind: 'tenant-user', roles: [], permissions: ['report.access'] });
+    const panel = await openSwitcher();
+    expect(hrefs(panel)).toContain('/reports');
+    expect(hrefs(panel)).not.toContain('/calendar');
   });
 });
 

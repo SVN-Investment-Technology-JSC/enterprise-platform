@@ -190,6 +190,8 @@ export function ProjectForm({
   const [initialTasks, setInitialTasks] = useState<string[]>([]);
   /** Phòng ban tenant cấu hình tự thêm vào dự án mới; chỉ để báo trước cho người tạo. */
   const [autoUnits, setAutoUnits] = useState<readonly AutoProjectUnit[]>([]);
+  /** Số nhân viên cụ thể sẽ tự thêm (cấu hình chung), chỉ để báo. */
+  const [autoUserCount, setAutoUserCount] = useState(0);
   /** Đã biết cấu hình của tenant; chưa biết thì để server tự quyết khi gửi. */
   const [templateLoaded, setTemplateLoaded] = useState(false);
   /** Người dùng đã tự sửa danh sách: mẫu tải về chậm không được ghi đè. */
@@ -231,6 +233,7 @@ export function ProjectForm({
     methodTouched.current = false;
     setInitialTasks([]);
     setAutoUnits([]);
+    setAutoUserCount(0);
     setTemplateLoaded(false);
     loadProjectArchiveSettings()
       .then((settings) => {
@@ -239,6 +242,7 @@ export function ProjectForm({
         // Dự án mới theo cách tính mặc định của tenant, trừ khi người tạo đã tự chọn trong lúc chờ tải.
         if (!methodTouched.current) setForm((current) => ({ ...current, progressMethod: settings.defaultProgressMethod }));
         setAutoUnits(settings.autoProjectUnits ?? []);
+        setAutoUserCount(settings.autoProjectUserCount ?? settings.autoProjectUsers?.length ?? 0);
         setTemplateLoaded(true);
       })
       // Không đọc được cấu hình: coi như không có mẫu để danh sách thấy trên màn và danh sách gửi đi là một.
@@ -672,17 +676,33 @@ export function ProjectForm({
           </Field>
         ) : (
         <Field label="Khách hàng" required>
-          <SearchableSelect
-            options={customers.map((customer) => ({
-              value: customer.id,
-              label: `${customer.code} · ${customer.name}`,
-            }))}
-            value={form.customerId}
-            placeholder="Chọn khách hàng (gõ mã hoặc tên để lọc)…"
-            emptyText="Chưa có khách hàng nào khớp."
-            clearable
-            onChange={(value) => set({ customerId: value })}
-          />
+          <div className={styles.selectWithAction}>
+            <SearchableSelect
+              options={customers.map((customer) => ({
+                value: customer.id,
+                label: `${customer.code} · ${customer.name}`,
+              }))}
+              value={form.customerId}
+              placeholder="Chọn khách hàng (gõ mã hoặc tên để lọc)…"
+              emptyText="Chưa có khách hàng nào khớp."
+              clearable
+              onChange={(value) => set({ customerId: value })}
+            />
+            {/* Dấu + mở khung tạo nhanh ngay dưới ô (mã và tên), tạo xong tự chọn khách mới. */}
+            <Tooltip content="Thêm khách hàng nhanh">
+              <span>
+                <button
+                  type="button"
+                  className={styles.draftIconButton}
+                  aria-label="Thêm khách hàng nhanh"
+                  aria-expanded={addCustomer}
+                  onClick={() => setAddCustomer(true)}
+                >
+                  <Plus size={15} />
+                </button>
+              </span>
+            </Tooltip>
+          </div>
           {addCustomer ? (
             // Tạo nhanh khách hàng ngay trong hộp dự án, khỏi rời form rồi quay lại.
             <div className={styles.inlineCreate}>
@@ -740,15 +760,7 @@ export function ProjectForm({
                 </button>
               </div>
             </div>
-          ) : (
-            <button
-              type="button"
-              className={styles.linkButton}
-              onClick={() => setAddCustomer(true)}
-            >
-              <Plus size={13} /> Tạo khách hàng mới
-            </button>
-          )}
+          ) : null}
         </Field>
         )}
         <Field label="Ngày bắt đầu">
@@ -863,8 +875,10 @@ export function ProjectForm({
         </Field>
       )}
 
-      {project || autoUnitNames.length === 0 ? null : (
-        <p className={styles.fieldHint}>Sẽ tự thêm: {autoUnitNames.join(', ')}.</p>
+      {project || (autoUnitNames.length === 0 && autoUserCount === 0) ? null : (
+        <p className={styles.fieldHint}>
+          Sẽ tự thêm: {[...autoUnitNames, ...(autoUserCount > 0 ? [`${autoUserCount} nhân viên cụ thể`] : [])].join(', ')}.
+        </p>
       )}
 
       {/*

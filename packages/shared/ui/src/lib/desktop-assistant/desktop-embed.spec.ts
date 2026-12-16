@@ -25,10 +25,10 @@ describe('trang phân hệ nhúng trong khung xử lý của trợ lý (desktop-
   });
 
   it('trang phân hệ, lịch, ứng dụng vẽ được ở chế độ nhúng', () => {
-    for (const path of ['/modules/hrm/approvals', '/modules/crm', '/modules/finance/payments/x', '/calendar', '/applications']) {
+    for (const path of ['/modules/hrm/approvals', '/modules/crm', '/modules/finance/payments/x', '/calendar', '/reports', '/reports/x', '/applications']) {
       expect(isEmbeddablePage(path)).toBe(true);
     }
-    for (const path of ['/dashboard', '/login', '/account/security', '/modulesx', '/modules/', '/calendarx']) {
+    for (const path of ['/dashboard', '/login', '/account/security', '/modulesx', '/modules/', '/calendarx', '/reportsx']) {
       expect(isEmbeddablePage(path)).toBe(false);
     }
   });
@@ -38,6 +38,7 @@ describe('trang phân hệ nhúng trong khung xử lý của trợ lý (desktop-
     expect(classifyEmbedLink(`${ORIGIN}/modules/inventory#stock`, ORIGIN)).toEqual({ kind: 'ignore' });
     expect(classifyEmbedLink('#letters/1', ORIGIN)).toEqual({ kind: 'ignore' });
     expect(classifyEmbedLink('/calendar?event=1', ORIGIN)).toEqual({ kind: 'ignore' });
+    expect(classifyEmbedLink('/reports?r=1', ORIGIN)).toEqual({ kind: 'ignore' });
     expect(classifyEmbedLink(`/dashboard#chat/${ID}`, ORIGIN)).toEqual({ kind: 'chat', target: { tab: 'internal', conversation: ID } });
     expect(classifyEmbedLink('/dashboard', ORIGIN)).toEqual({ kind: 'external', url: '/dashboard' });
     expect(classifyEmbedLink('https://example.com/a', ORIGIN)).toEqual({ kind: 'external', url: 'https://example.com/a' });

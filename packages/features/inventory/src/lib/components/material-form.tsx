@@ -14,6 +14,7 @@ import { SearchableSelect, VnNumberInput, CloseGuard } from '@enterprise-platfor
 import { Layers, Package, QrCode } from 'lucide-react';
 import { useMemo, useState, type FormEvent } from 'react';
 import { MATERIAL_CATEGORY_LABEL, currencyLabel } from '../inventory-labels';
+import { useInventoryPermissions } from '../inventory-permissions';
 import { categoriesOf, withCurrent } from '../trade-items.model';
 import { FormError, useFormSubmit } from './form-error';
 import { Button } from '../ui/button';
@@ -108,6 +109,8 @@ export function MaterialForm({
   /** Từ chối (reject) khi Kho báo lỗi để form hiện lý do và giữ dữ liệu. */
   onSubmit: (input: CreateMaterialRequest) => Promise<void> | void;
 }) {
+  // Giá nhập là giá vốn: không có quyền xem thì ẩn ô, xem được mà không sửa được thì khoá ô (server cũng chặn).
+  const { canReadCost, canWriteCost } = useInventoryPermissions();
   const [code, setCode] = useState(editing?.code ?? '');
   const [name, setName] = useState(editing?.name ?? '');
   const [tradeCategory, setTradeCategory] = useState(editing?.tradeCategory ?? '');
@@ -190,7 +193,7 @@ export function MaterialForm({
       unit: cleanUnit,
       minStock: isService ? 0 : minStockValue,
       maxStock: isService ? 0 : maxStockValue,
-      purchasePrice: price,
+      purchasePrice: canReadCost && canWriteCost ? price : undefined,
       isSerialized,
       trackingMode: mode,
       kind,
@@ -391,18 +394,23 @@ export function MaterialForm({
                   </Label>
                 </>
               ) : null}
-              <Label className={FIELD_CLASS}>
-                Đơn giá ({currencyLabel(editing?.currency)})
-                <VnNumberInput
-                  className={NUMBER_INPUT_CLASS}
-                  placeholder="Chưa khai báo"
-                  value={purchasePrice}
-                  onChange={setPurchasePrice}
-                />
-                {editing?.purchasePrice !== undefined ? (
-                  <small className="text-xs font-normal text-slate-500">Để trống thì giữ giá hiện tại.</small>
-                ) : null}
-              </Label>
+              {canReadCost ? (
+                <Label className={FIELD_CLASS}>
+                  Đơn giá ({currencyLabel(editing?.currency)})
+                  <VnNumberInput
+                    className={NUMBER_INPUT_CLASS}
+                    placeholder="Chưa khai báo"
+                    value={purchasePrice}
+                    disabled={!canWriteCost}
+                    onChange={setPurchasePrice}
+                  />
+                  {!canWriteCost ? (
+                    <small className="text-xs font-normal text-slate-500">Bạn không có quyền sửa giá nhập.</small>
+                  ) : editing?.purchasePrice !== undefined ? (
+                    <small className="text-xs font-normal text-slate-500">Để trống thì giữ giá hiện tại.</small>
+                  ) : null}
+                </Label>
+              ) : null}
             </div>
 
             {/* 2. CHỌN DUY NHẤT 1 PHƯƠNG THỨC QUẢN LÝ (MUTUALLY EXCLUSIVE) */}

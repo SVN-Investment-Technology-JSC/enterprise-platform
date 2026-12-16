@@ -24,12 +24,21 @@ export const MAX_PREPARED_CODES = 5;
 export const WEB_HANDOFF_TTL_SECONDS = 60;
 export const DESKTOP_CHAT_PATH = '/desktop/chat';
 /**
+ * Liên kết Kho NAS (`/modules/shared/nas?share=…&path=…`): tên thư mục, tệp tiếng Việt mã hoá % dài hơn hẳn 300 ký tự của các trang khác nên có
+ * trần riêng; chỉ nhận ký tự ASCII in được (đường này được đưa nguyên vào tiêu đề chuyển hướng).
+ */
+const NAS_LINK_PAGE = /^\/modules\/shared\/nas\?/;
+const NAS_LINK_ASCII = /^[\x21-\x7e]+$/;
+const NAS_LINK_NEXT_MAX = 1500;
+
+/**
  * Chỉ cho về trang của trợ lý: đường dẫn cùng nguồn, bắt đầu bằng /desktop/chat, /modules/procedure/desktop/xu-ly/<mã>,
  * /modules/workspace/desktop/cong-viec/<mã công việc>, hoặc trang phân hệ/lịch/ứng dụng có `desktop=1` (khung xử lý chung),
  * không `//`, không ký tự điều khiển.
  */
 export function safeDesktopNext(value: unknown): string {
-  if (typeof value !== 'string' || value.length > 300) return DESKTOP_CHAT_PATH;
+  if (typeof value !== 'string' || value.length > (NAS_LINK_PAGE.test(value) ? NAS_LINK_NEXT_MAX : 300)) return DESKTOP_CHAT_PATH;
+  if (NAS_LINK_PAGE.test(value) && !NAS_LINK_ASCII.test(value)) return DESKTOP_CHAT_PATH;
   if (value.includes('//') || value.includes('\\') || [...value].some((char) => char.charCodeAt(0) < 32)) return DESKTOP_CHAT_PATH;
   if (value.startsWith(DESKTOP_CHAT_PATH)) {
     const rest = value.slice(DESKTOP_CHAT_PATH.length);
@@ -44,7 +53,7 @@ export function safeDesktopNext(value: unknown): string {
   return DESKTOP_CHAT_PATH;
 }
 
-const DESKTOP_EMBED_PAGE = /^\/(?:modules\/[a-z][a-z0-9-]*(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*\/?|calendar|applications)\?([^#]*)(?:#.*)?$/;
+const DESKTOP_EMBED_PAGE = /^\/(?:modules\/[a-z][a-z0-9-]*(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*\/?|calendar|reports|applications)\?([^#]*)(?:#.*)?$/;
 
 /** Trang của web mở nhúng trong khung xử lý của trợ lý: đường dẫn phân hệ/lịch/ứng dụng (không `..`), truy vấn có `desktop=1`. */
 function isDesktopEmbedPage(value: string): boolean {

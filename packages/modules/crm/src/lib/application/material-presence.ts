@@ -1,3 +1,4 @@
+import { isQuoteFreeMaterialId } from '@enterprise-platform/contracts-crm';
 import type { CatalogReader } from './pricing-store.port.js';
 
 /** Một mặt hàng đã chắc chắn không còn trong Kho. `codeInKho`: mã vẫn còn nhưng là bản ghi khác. */
@@ -44,7 +45,8 @@ export class MaterialPresence {
   ): Promise<ReadonlyMap<string, MissingMaterial>> {
     const result = new Map<string, MissingMaterial>();
     const codeOf = new Map<string, string>();
-    for (const material of materials) codeOf.set(material.materialId.toLowerCase(), material.materialCode);
+    // Dòng tự do của báo giá chưa bao giờ có ở Kho: không hỏi Kho, không đánh dấu "không còn".
+    for (const material of materials) if (!isQuoteFreeMaterialId(material.materialId)) codeOf.set(material.materialId.toLowerCase(), material.materialCode);
     const unknown: string[] = [];
     const now = this.now();
     for (const id of codeOf.keys()) {

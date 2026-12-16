@@ -14,6 +14,7 @@ import {
   FINANCE_VOUCHER_SOURCE_FIELD_TYPES,
   PROCEDURE_ATTRIBUTE_TYPE_LABELS,
   PROCEDURE_FINANCE_VOUCHER_KINDS,
+  PROCEDURE_LINKED_SOURCE_TYPE,
   PROCEDURE_FINANCE_VOUCHER_KIND_LABELS,
   PROCEDURE_FORMULA_MAX_LENGTH,
   PROCEDURE_STAGE_ORDER,
@@ -616,6 +617,8 @@ const UNPOST_UNSUPPORTED_SOURCES: Readonly<Record<string, string>> = {
   crm_order_credit: 'Bán hàng',
   crm_tender_plan: 'Bán hàng',
   crm_business_plan: 'Bán hàng',
+  crm_contract_approval: 'Bán hàng',
+  crm_order_approval: 'Bán hàng',
   oneoffice_history: 'lịch sử 1Office',
 };
 
@@ -641,7 +644,7 @@ function untouchedNextStep(step: ProcedureInstanceStep, instance: ProcedureInsta
  * - Bước là bước Tài chính đã đóng với phiếu `posted` ĐÚNG lần kích hoạt `activation` (lần cũ thì phiếu đã sang xử lý khác).
  * - Các bước sau bước Tài chính trên đường đã đi chưa ai đụng tới: hồ sơ đã hoàn thành thì không còn bước nào sau nó; hồ sơ đang
  *   chạy thì chỉ có một bước kế tiếp, là bước hiện tại và còn nguyên (pha đầu, không đầu việc, không liên kết ra nơi khác).
- * - Không có hồ sơ xin vật tư đã sinh từ hồ sơ này (vật tư có thể đã xuất kho).
+ * - Không có hồ sơ xin vật tư đã sinh từ hồ sơ này (vật tư có thể đã xuất kho), hay hồ sơ nối tiếp còn chạy hoặc đã hoàn thành.
  * - Hồ sơ ĐÃ HOÀN THÀNH mà có module khác đã nhận kết quả thì chỉ mở lại được khi module đó biết mở lại: hiện là công việc
  *   Workspace trong dự án (và hồ sơ mở tay). Nguồn khác (Nhân sự, Bảo trì, Bán hàng, Kho...) phải huỷ hiệu lực hồ sơ.
  */
@@ -674,6 +677,18 @@ export function evaluateFinanceUnpost(
   if (children.length > 0) {
     return refuse(
       `Không mở lại được hồ sơ ${instance.code}: còn hồ sơ xin vật tư ${children.map((child) => child.code).join(', ')} đang chạy hoặc đã xuất kho.`,
+    );
+  }
+  const linked = instances.filter(
+    (candidate) =>
+      candidate.sourceType === PROCEDURE_LINKED_SOURCE_TYPE &&
+      candidate.sourceId === instance.id &&
+      !candidate.deletion &&
+      (candidate.status === 'running' || candidate.status === 'completed'),
+  );
+  if (linked.length > 0) {
+    return refuse(
+      `Không mở lại được hồ sơ ${instance.code}: còn hồ sơ nối tiếp ${linked.map((child) => child.code).join(', ')} đang chạy hoặc đã hoàn thành.`,
     );
   }
   if (instance.status === 'completed' && instance.sourceType && UNPOST_UNSUPPORTED_SOURCES[instance.sourceType]) {

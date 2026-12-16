@@ -78,6 +78,9 @@ import {
 import { writeChatSignal, writeChatSignals, writeConversationReadEvent, writeMentionEvent, writeMessageEvent, writeMessageRecalledEvent } from './chat-events.js';
 import { detectChatImage } from './chat-image.js';
 import { CHAT_MAX_LINKS_PER_MESSAGE, extractLinks } from './chat-links.js';
+import { ChatGroupService } from './chat-group.service.js';
+import { mayEditInfo, mayPin, mayPost } from './chat-group-policy.js';
+import * as groupStore from './chat-group.store.js';
 import * as store from './chat.store.js';
 import {
   buildStaticMapUrl,
@@ -290,7 +293,12 @@ export class ChatService {
     private readonly officePreview?: OfficePreviewConverter,
     /** Gọi Google Static Maps (thay được khi thử nghiệm). */
     private readonly staticMapFetch: (url: string, init: { signal: AbortSignal }) => Promise<Response> = (url, init) => fetch(url, init),
-  ) {}
+  ) {
+    this.groups = new ChatGroupService(databases, now, newId);
+  }
+
+  /** Quản lý nhóm kiểu Zalo (vai trò, thiết lập, liên kết mời, ghi chú, bình chọn). */
+  readonly groups: ChatGroupService;
 
   /* ----------------------------- Cuộc trò chuyện ----------------------------- */
 
@@ -401,6 +409,7 @@ export class ChatService {
           }
         } else {
           if (access.conversation.kind !== 'group') throw new BadRequestException('Chỉ đổi được tên nhóm.');
+          await this.requireEditInfo(db, access);
           const title = cleanTitle(input.title);
           if (title !== access.conversation.title) {
             await store.setTitle(db, id, title);
@@ -444,6 +453,10 @@ export class ChatService {
       const current = await store.activeMembers(db, id);
       if (current.length + requested.length > CHAT_MAX_GROUP_MEMBERS) throw new BadRequestException(`Nhóm tối đa ${CHAT_MAX_GROUP_MEMBERS} người.`);
       const users = await store.activeUsers(db, requested);
+      // Nhóm bật "duyệt thành viên mới": thành viên thường chỉ gửi được yêu cầu chờ trưởng/phó nhóm duyệt.
+      const activeIds = new Set(current.map((m) => m.userId.toLowerCase()));
+      const fresh = users.map((u) => u.id).filter((userId) => !activeIds.has(userId.toLowerCase()));
+      if (fresh.length > 0 && (await this.groups.queueIfApprovalNeeded(db, principal, access, fresh))) return;
       const added = await store.addMembers(db, id, users.map((u) => u.id));
       if (added.length === 0) return;
       await this.systemMessage(db, principal, id, { type: 'members.added', userIds: added });
@@ -459,7 +472,7 @@ export class ChatService {
     await this.databases.transaction(principal.tenantId, async (db) => {
       const access = await this.requireAccess(db, principal, id, true);
       if (access.conversation.kind !== 'group') throw new BadRequestException('Chỉ mời được người ra khỏi nhóm.');
-      if (access.member?.role !== 'owner') throw new ForbiddenException('Chỉ trưởng nhóm mới mời được người ra khỏi nhóm.');
+      this.groups.assertMayRemove(access.member, await store.membershipOf(db, id, target));
       const before = await store.activeMembers(db, id);
       if (!(await store.setMemberLeft(db, id, target))) throw new NotFoundException('Người này không còn trong nhóm.');
       await this.systemMessage(db, principal, id, { type: 'member.removed', userId: target });
@@ -478,7 +491,8 @@ export class ChatService {
       await store.setMemberLeft(db, id, principal.userId);
       const rest = before.filter((m) => m.userId.toLowerCase() !== principal.userId.toLowerCase());
       if (access.member?.role === 'owner' && rest.length > 0 && !rest.some((m) => m.role === 'owner')) {
-        await store.setMemberRole(db, id, rest[0].userId, 'owner');
+        // Phó nhóm (vào nhóm sớm nhất) kế nhiệm trước; không có phó nhóm thì người vào nhóm sớm nhất.
+        await store.setMemberRole(db, id, (rest.find((m) => m.role === 'deputy') ?? rest[0]).userId, 'owner');
       }
       await this.systemMessage(db, principal, id, { type: 'member.left' });
       await this.signal(db, principal, id, null, 'members.changed', 'members', before.map((m) => m.userId));
@@ -541,6 +555,7 @@ export class ChatService {
     const removed = await this.databases.transaction(principal.tenantId, async (db) => {
       const access = await this.requireAccess(db, principal, id, true);
       this.requireAvatarTarget(principal, access.conversation.kind, 'đặt');
+      await this.requireEditInfo(db, access);
       avatarCandidate(await store.findAttachment(db, target), id, principal);
       const previous = access.conversation.avatarAttachmentId;
       if (previous === target) return [];
@@ -575,6 +590,7 @@ export class ChatService {
     const removed = await this.databases.transaction(principal.tenantId, async (db) => {
       const access = await this.requireAccess(db, principal, id, true);
       this.requireAvatarTarget(principal, access.conversation.kind, 'gỡ');
+      await this.requireEditInfo(db, access);
       const previous = access.conversation.avatarAttachmentId;
       if (!previous) return [];
       await store.setGroupAvatar(db, id, null);
@@ -662,6 +678,9 @@ export class ChatService {
       // Khoá dòng cuộc trò chuyện: hai người cùng ghim không vượt số tin tối đa.
       const access = await this.requireAccess(db, principal, message.conversationId, true);
       if (message.isDeleted || message.kind !== 'text') throw new BadRequestException('Không ghim được tin này.');
+      if (access.conversation.kind === 'group' && !mayPin(access.member?.role, await groupStore.readGroupSettings(db, access.conversation.id))) {
+        throw new ForbiddenException('Trưởng nhóm chỉ cho phép trưởng nhóm và phó nhóm ghim tin nhắn.');
+      }
       if (!(await store.hasPinsTable(db))) throw prefsUnavailable();
       const outcome = await store.pinMessage(db, message.conversationId, id, principal.userId, CHAT_MAX_PINS);
       if (outcome === 'full') throw new BadRequestException(`Chỉ ghim được tối đa ${CHAT_MAX_PINS} tin. Hãy bỏ ghim bớt một tin rồi thử lại.`);
@@ -892,6 +911,11 @@ export class ChatService {
 
     const outcome = await this.databases.transaction(principal.tenantId, async (db) => {
       const access = await this.requireAccess(db, principal, id, true);
+      if (access.conversation.kind === 'group' && access.member?.role === 'member') {
+        if (!mayPost(access.member.role, await groupStore.readGroupSettings(db, id))) {
+          throw new ForbiddenException('Trưởng nhóm đã tắt quyền gửi tin của thành viên: chỉ trưởng nhóm và phó nhóm được gửi tin.');
+        }
+      }
       const features = await this.storageFeatures(db, principal.tenantId);
       // Chống gửi trùng: doanh nghiệp đã chạy migration 0029 dùng bảng khoá tạm (tin mới ghi client_id = NULL); chưa chạy thì dùng cột
       // `client_id` + chỉ mục duy nhất như cũ. Tin cũ gửi bằng cột `client_id` vẫn được nhận ra trong cửa sổ 2 ngày.
@@ -1409,6 +1433,14 @@ export class ChatService {
     const member = await store.membershipOf(db, conversationId, principal.userId);
     if (conversation.kind !== 'company' && (!member || member.leftAt)) throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
     return { conversation, member };
+  }
+
+  /** Nhóm: đổi tên/ảnh theo thiết lập nhóm (trưởng/phó nhóm luôn được). Cuộc chung đã kiểm bằng quyền quản lý. */
+  private async requireEditInfo(db: ChatDb, access: Access): Promise<void> {
+    if (access.conversation.kind !== 'group') return;
+    if (!mayEditInfo(access.member?.role, await groupStore.readGroupSettings(db, access.conversation.id))) {
+      throw new ForbiddenException('Trưởng nhóm chỉ cho phép trưởng nhóm và phó nhóm đổi tên và ảnh nhóm.');
+    }
   }
 
   private async ownMessage(db: ChatDb, principal: TenantUserPrincipal, messageId: string) {

@@ -1,6 +1,7 @@
 import { Controller, Get, Param, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { loadCalendarFeed, parseCalendarFeedQuery } from '../infrastructure/hrm-calendar-feed.js';
+import { loadPendingCalendarRequests } from '../infrastructure/hrm-calendar-pending.js';
 import { HrmPublicRoute } from '../infrastructure/hrm-access.guard.js';
 import { HrmContextService } from '../infrastructure/hrm-context.service.js';
 import { findAvailability } from '../infrastructure/hrm-fleet.js';
@@ -78,6 +79,27 @@ export class HrmInternalController {
     const query = parseCalendarFeedQuery(from, to, userIds);
     return {
       data: await loadCalendarFeed(pool, tenantId, query),
+      meta: { requestId: req.headers['x-request-id'] as string | undefined, from: query.from, to: query.to },
+    };
+  }
+
+  /**
+   * Cột "Chờ duyệt" của Lịch biểu (core): đơn nghỉ và đơn công tác CHƯA duyệt của các user trong `userIds` trong khoảng
+   * `from`..`to`, cùng quy ước tham số với `calendar/feed`. Chỉ đọc; không trả lý do, nơi đến hay dữ liệu lương. Phạm vi
+   * xem do core quyết định (người gọi chỉ truyền những user đã được phép xem).
+   */
+  @HrmPublicRoute()
+  @Get('calendar/pending')
+  async calendarPending(
+    @Req() req: Request,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('userIds') userIds?: string | string[],
+  ) {
+    const { pool, tenantId } = await this.ctx.serviceContext(req);
+    const query = parseCalendarFeedQuery(from, to, userIds);
+    return {
+      data: await loadPendingCalendarRequests(pool, tenantId, query),
       meta: { requestId: req.headers['x-request-id'] as string | undefined, from: query.from, to: query.to },
     };
   }

@@ -1,3 +1,4 @@
+import { HRM_DATA_SCOPE, type HrmDataScopeArea } from '@enterprise-platform/contracts-hrm';
 import type { DataScopeArea } from '@enterprise-platform/contracts-identity';
 import { DataScopeResolver, type DataScopeQueryable } from '@enterprise-platform/platform-data-scope';
 
@@ -30,8 +31,9 @@ export async function branchAreas(
   db: DataScopeQueryable,
   tenantId: string,
   userId: string,
-): Promise<DataScopeArea[]> {
-  const areas: DataScopeArea[] = ['hrm.request', 'hrm.attendance', 'hrm.employee'];
+): Promise<HrmDataScopeArea[]> {
+  // Mọi khu vực HRM khai báo trong `HRM_DATA_SCOPE` (thêm khu vực mới thì tự có ở đây).
+  const areas: HrmDataScopeArea[] = HRM_DATA_SCOPE.areas.map((area) => area.key);
   const found = await Promise.all(areas.map((area) => resolver.resolve(tenantId, db, userId, area)));
   return areas.filter((_, i) => found[i] !== null);
 }

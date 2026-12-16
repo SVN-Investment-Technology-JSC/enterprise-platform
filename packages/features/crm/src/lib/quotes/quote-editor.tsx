@@ -1,12 +1,21 @@
 'use client';
 
-import { QUOTE_STATUS_LABELS, type CustomerDetail, type QuoteDetail, type QuoteLine } from '@enterprise-platform/contracts-crm';
+import {
+  QUOTE_STATUS_LABELS,
+  type CustomerDetail,
+  type QuoteDetail,
+  type QuoteLine,
+  type QuoteLineCellValue,
+  type QuoteLineColumn,
+  type UpdateQuoteVersionRequest,
+} from '@enterprise-platform/contracts-crm';
 import { Popconfirm, SearchableSelect, formatDateTime, toast } from '@enterprise-platform/shared-ui';
 import { ArrowLeft, Building2, CalendarClock, Eye, FolderKanban, GitCompare, RotateCw, Trash2, Wallet } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CrmDialog, StatusPill } from '../components/crm-ui';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CrmDialog, ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { useDebounced } from '../components/use-debounced';
 import {
+  addQuoteLine,
   addQuoteLines,
   convertQuote,
   deleteQuote,
@@ -19,7 +28,7 @@ import {
   updateQuoteVersion,
   type QuoteAction,
 } from '../crm-api';
-import { useCrm } from '../crm-context';
+import { CrmReadOnlyScope, readOnlyCapabilities, useCrm } from '../crm-context';
 import { CHANGE_PRICE_LIST_CONFIRM, PICK_PRICE_LIST_FIRST, todayInVietnam, usePriceLists } from '../pricing/price-list-select';
 import { priceListDisplayName } from '../pricing/pricing.model';
 import { QuotePriceListField } from './quote-price-list-field';
@@ -47,12 +56,9 @@ import { QuoteCompare } from './quote-compare';
 import { FollowersPanel, GeneralFields, LinksPanel, TemplatePicker, useQuoteFormLookups, type GeneralState } from './quote-form-parts';
 import {
   buildQuoteDetailsPatch,
-  customFieldTexts,
   generalInfoError,
-  missingRequiredFields,
   quoteDetailsOf,
   quoteFormErrorMessage,
-  requiredFieldsMessage,
   sameQuoteDetails,
   templateModes,
   type QuoteDetailsState,
@@ -65,6 +71,9 @@ import { QuotePromotionsPanel } from './quote-promotions-panel';
 import { lineErrorsOf } from './quote-line-picker.model';
 import { LineDetailsDialog, LineDialog, MaterialPicker } from './quote-line-dialogs';
 import { QuoteLinesTable } from './quote-lines-table';
+import { QuoteLineColumnsPanel, type ColumnsPatch } from './quote-line-columns-panel';
+import type { FreeLineInput } from './quote-free-line-row';
+import { useMySavedColumns, useMySavedLayout } from './use-my-saved-lines';
 import { QuotePreviewPane, previewLayoutChoice } from './quote-preview-pane';
 import { QUOTE_STATUS_TONE, canDeleteQuote, quoteActions } from './quote.model';
 import { QuoteActionBar, QuoteWorkspace, draftedDetail, generalPatch, sameGeneral, savedGeneral } from './quote-workspace';
@@ -81,6 +90,7 @@ import {
   organizationIdOf,
 } from './quote-seller.model';
 import { useSalesOrganization, useSalesOrganizations } from './use-sales-organizations';
+import { QuoteApprovalFlowProgress } from '../approval-flows/approval-flow-progress';
 import {
   ApprovalCheckCallout,
   BUSINESS_PLAN_SECTION_ID,
@@ -158,8 +168,10 @@ export function QuoteEditor({
   /** Mở hợp đồng đã gắn báo giá (hợp đồng lập tay có chọn báo giá, không sinh đơn). */
   onOpenContract?: (id: string) => void;
 }) {
-  const { capabilities, people, currentUserId } = useCrm();
+  const { people, currentUserId, capabilities: roleCapabilities } = useCrm();
   const [detail, setDetail] = useState<QuoteDetail>();
+  // Báo giá chỉ thấy nhờ phạm vi xem theo nhánh: mọi quyền ghi tắt (không sửa, trình, duyệt, xoá; máy chủ vẫn chặn 403).
+  const capabilities = detail?.readOnly ? readOnlyCapabilities(roleCapabilities) : roleCapabilities;
   const [viewing, setViewing] = useState<number>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -167,6 +179,7 @@ export function QuoteEditor({
   const [editingLine, setEditingLine] = useState<QuoteLine>();
   const [viewingLine, setViewingLine] = useState<QuoteLine>();
   const [declining, setDeclining] = useState(false);
+  const [columnsOpen, setColumnsOpen] = useState(false);
   const [comparing, setComparing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [section, setSection] = useState<QuoteSectionTab>('plan');
@@ -186,6 +199,12 @@ export function QuoteEditor({
   const { organizations } = useSalesOrganizations();
   const [customer, setCustomer] = useState<CustomerDetail | null>(null);
   const lookups = useQuoteFormLookups();
+  // Ô của cột thêm nhanh lưu ngay khi rời ô: xếp hàng để hai lần lưu liên tiếp luôn dùng `revision` mới nhất.
+  const detailRef = useRef<QuoteDetail | undefined>(undefined);
+  detailRef.current = detail;
+  const cellQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const savedLayout = useMySavedLayout(Boolean(detail && quoteActions(detail, capabilities, currentUserId).includes('edit')));
+  const savedColumns = useMySavedColumns(Boolean(detail && quoteActions(detail, capabilities, currentUserId).includes('edit')));
   const { lists: priceLists, loaded: priceListsLoaded } = usePriceLists();
   /** Bảng giá vừa chọn đang chờ xác nhận (báo giá đã có dòng thì giá tính lại). */
   const [pendingPriceList, setPendingPriceList] = useState<string | null>(null);
@@ -303,6 +322,52 @@ export function QuoteEditor({
     }
   }
 
+  /** Thêm một dòng tự do (không có trong danh mục Kho); trả câu lỗi, rỗng là đã thêm. */
+  async function addFreeLine(line: FreeLineInput): Promise<string | undefined> {
+    const current = detailRef.current;
+    if (!current) return 'Báo giá chưa tải xong.';
+    setBusy(true);
+    try {
+      const next = await addQuoteLine(current.id, current.version.versionNo, { revision: current.version.revision, ...line });
+      setViewing(undefined);
+      setDetail(next);
+      detailRef.current = next;
+      toast.success('Đã thêm dòng tự do.');
+      return undefined;
+    } catch (cause) {
+      return quoteFormErrorMessage(cause, 'Không thêm được dòng tự do.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /**
+   * Lưu ngay một phần sửa của phiên bản (ô, cột thêm nhanh, cột có sẵn); các lần lưu xếp hàng để luôn dùng `revision` mới
+   * nhất. Trả câu lỗi, rỗng là đã lưu.
+   */
+  function saveQuickEdit(patch: Partial<Pick<UpdateQuoteVersionRequest, 'lineCells' | 'lineColumns' | 'hiddenLineColumns' | 'lineColumnOrder'>>): Promise<string | undefined> {
+    const job = cellQueue.current.then(async (): Promise<string | undefined> => {
+      const current = detailRef.current;
+      if (!current) return 'Báo giá chưa tải xong.';
+      try {
+        const next = await updateQuoteVersion(current.id, current.version.versionNo, { revision: current.version.revision, ...patch });
+        detailRef.current = next;
+        setViewing(undefined);
+        setDetail(next);
+        return undefined;
+      } catch (cause) {
+        return quoteFormErrorMessage(cause, 'Không lưu được thay đổi.');
+      }
+    });
+    cellQueue.current = job;
+    return job;
+  }
+
+  const changeCell = (line: QuoteLine, column: QuoteLineColumn, value: QuoteLineCellValue | null) =>
+    saveQuickEdit({ lineCells: { [line.id]: { [column.id]: value } } });
+  const applyColumns = (patch: ColumnsPatch) => saveQuickEdit(patch);
+  const closeColumns = useCallback(() => setColumnsOpen(false), []);
+
   const version = detail?.version;
   const actions = detail ? quoteActions(detail, capabilities, currentUserId) : [];
   const editable = actions.includes('edit');
@@ -341,10 +406,11 @@ export function QuoteEditor({
     const general = draft ?? saved;
     const details = detailsDraft ?? savedDetails;
     const invalid = generalInfoError({ name: general.name, code: general.code, requireCode: true });
-    const absent = invalid ? [] : missingRequiredFields(lookups.fields, details?.custom ?? customFieldTexts(version.form.customFields));
+    // Trường cấu hình sẵn không còn là ô mặc định nên không ép bắt buộc khi lưu (server cũng không ép).
+    const absent: string[] = [];
     const builtDetails = detailsDirty && details ? buildQuoteDetailsPatch(details, lookups.fields, shownModes) : undefined;
     const problem =
-      invalid ?? (absent.length ? requiredFieldsMessage(absent) : builtDetails && !builtDetails.ok ? builtDetails.error : undefined);
+      invalid ?? (builtDetails && !builtDetails.ok ? builtDetails.error : undefined);
     setGeneralError(invalid && invalid.includes('tên') ? invalid : undefined);
     setDetailsMissing(absent);
     // Lỗi nằm ở khối thông tin thêm thì mở khối để thấy ô cần sửa.
@@ -554,7 +620,12 @@ export function QuoteEditor({
         backLabel="Danh sách báo giá"
         onBack={onBack}
         code={detail.code}
-        status={<StatusPill tone={QUOTE_STATUS_TONE[version.status]}>{QUOTE_STATUS_LABELS[version.status]}</StatusPill>}
+        status={
+          <>
+            <StatusPill tone={QUOTE_STATUS_TONE[version.status]}>{QUOTE_STATUS_LABELS[version.status]}</StatusPill>
+            {detail.readOnly ? <ReadOnlyPill /> : null}
+          </>
+        }
         eyebrow={
           detail.versions.length > 1 ? (
             <span className={local.versionPicker}>
@@ -607,6 +678,7 @@ export function QuoteEditor({
         actions={headerActions}
       />
       <QuoteProgress detail={detail} />
+      <QuoteApprovalFlowProgress detail={detail} />
       <QuoteApprovalPanels
         detail={detail}
         canDecideQuote={actions.includes('approve')}
@@ -661,7 +733,7 @@ export function QuoteEditor({
     ) : null;
 
   const general = (
-    <Card title="Thông tin chung" aria-label="Thông tin báo giá" subtitle={editable ? 'Sửa rồi bấm Lưu ở thanh thao tác bên phải.' : undefined}>
+    <Card title="Thông tin chung" aria-label="Thông tin báo giá">
       {canWrite ? null : (
         <p className={local.readOnlyNote} role="note">
           <Eye size={15} aria-hidden="true" /> {QUOTE_READ_ONLY_NOTE}
@@ -756,7 +828,8 @@ export function QuoteEditor({
         tabs={[
           { id: 'plan', label: 'Phương án kinh doanh' },
           { id: 'promotions', label: 'Khuyến mãi', count: version.promotions?.length || undefined },
-          { id: 'documents', label: 'Tài liệu' },
+          // Tài liệu chưa mở theo phạm vi xem theo nhánh: báo giá chỉ xem thì ẩn.
+          { id: 'documents', label: 'Tài liệu', hidden: detail.readOnly === true },
           { id: 'related', label: 'Liên quan' },
           { id: 'history', label: 'Lịch sử', count: detail.history.length || undefined },
         ]}
@@ -774,7 +847,7 @@ export function QuoteEditor({
             onSaved={() => void load(viewing)}
           />
         ) : null}
-        {section === 'documents' ? (
+        {section === 'documents' && !detail.readOnly ? (
           <div className={local.stack}>
             <DocumentsPanel entityType="quote" entityId={detail.id} showTitle />
             <QuoteDocumentReferences quoteId={detail.id} canWrite={capabilities.isTenantAdmin || capabilities.canWriteDocument} />
@@ -841,6 +914,28 @@ export function QuoteEditor({
           hint: shownDiscountMode === 'ORDER' ? undefined : 'Mẫu báo giá này tính chiết khấu theo dòng.',
           onOpen: openOrderDiscount,
         }}
+        lineColumns={form.lineColumns}
+        taxByOrder={form.taxMode === 'ORDER'}
+        onCellChange={editable ? changeCell : undefined}
+        hiddenColumns={form.hiddenLineColumns}
+        columnOrder={form.lineColumnOrder}
+        onManageColumns={editable ? () => setColumnsOpen((open) => !open) : undefined}
+        columnsPanel={
+          columnsOpen ? (
+            <QuoteLineColumnsPanel
+              order={form.lineColumnOrder}
+              columns={form.lineColumns}
+              hidden={form.hiddenLineColumns}
+              costHidden={Boolean(version.costHidden)}
+              savedLayout={savedLayout.items}
+              legacySaved={savedColumns.columns}
+              onApply={applyColumns}
+              onSaveLayout={savedLayout.save}
+              onClose={closeColumns}
+            />
+          ) : undefined
+        }
+        onAddFree={editable ? addFreeLine : undefined}
         onAdd={(search) => setPicking({ search })}
         onInsert={(line) => setPicking({ search: '', beforeLineNo: line.lineNo })}
         onEdit={setEditingLine}
@@ -862,7 +957,7 @@ export function QuoteEditor({
   );
 
   return (
-    <>
+    <CrmReadOnlyScope readOnly={detail.readOnly}>
       <QuoteWorkspace
         header={header}
         left={left}
@@ -992,7 +1087,7 @@ export function QuoteEditor({
           }}
         />
       ) : null}
-    </>
+    </CrmReadOnlyScope>
   );
 }
 

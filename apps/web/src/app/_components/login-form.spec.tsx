@@ -266,6 +266,25 @@ describe('LoginForm', () => {
     }
   });
 
+  it('safeNextPath nhận liên kết Kho NAS dài (tiếng Việt mã hoá %), từ chối địa chỉ ngoài, ký tự lạ, "//", "\\"', () => {
+    const link = `/modules/shared/nas?share=SAVINA&path=${'01.%20H%E1%BB%A2P%20%C4%90%E1%BB%92NG/'.repeat(8)}HD.pdf`;
+    expect(link.length).toBeGreaterThan(200);
+    expect(safeNextPath(link)).toBe(link);
+    expect(loginDestination(link, '/dashboard')).toEqual({ path: link, hard: true });
+    for (const bad of [
+      'https://evil.test/modules/shared/nas?share=SAVINA',
+      '//evil.test/modules/shared/nas?share=SAVINA',
+      '/modules/shared/nas?share=SAVINA&path=HỢP ĐỒNG',
+      '/modules/shared/nas?share=SAVINA&path=a//b',
+      '/modules/shared/nas?share=SAVINA&path=a\\b',
+      '/modules/shared/nasx?share=SAVINA',
+      '/modules/shared?share=SAVINA',
+      `/modules/shared/nas?share=SAVINA&path=${'a'.repeat(2500)}`,
+    ]) {
+      expect(safeNextPath(bad)).toBeUndefined();
+    }
+  });
+
   it('đích sau đăng nhập: trang của app module Quy trình thì điều hướng hẳn qua cổng, còn lại chuyển trang mềm', () => {
     const path = '/modules/procedure/desktop/xu-ly/aaaaaaaa-0000-4000-8000-000000000001?embed=1';
     expect(loginDestination(path, '/dashboard')).toEqual({ path, hard: true });

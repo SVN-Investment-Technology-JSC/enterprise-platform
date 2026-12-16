@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Table } from 'antd';
-import { Popconfirm } from '@enterprise-platform/shared-ui';
-import type { HrmEmploymentContract } from '@enterprise-platform/contracts-hrm';
+import { DataGrid, Popconfirm, type DataGridColumn } from '@enterprise-platform/shared-ui';
+import { HRM_AMENDMENT_STATUS_LABELS, type HrmEmploymentContract } from '@enterprise-platform/contracts-hrm';
+import { amendmentSummary, groupContracts } from '../contract-amendment-form';
+import { ContractAmendmentDialog } from './contract-amendment-dialog';
 import { hrmFetch } from '../hrm-api';
 import { STAGED_NOTICE, type HrmStageChange } from './hrm-staged-change';
 import { Button } from './button';
@@ -33,13 +34,17 @@ const statusLabels: Record<string, { label: string; className: string }> = {
     label: 'Đã chấm dứt',
     className: 'bg-rose-50 text-rose-700 border-rose-200',
   },
+  CANCELLED: {
+    label: 'Đã huỷ',
+    className: 'bg-slate-100 text-slate-500 border-slate-200',
+  },
 };
 
 const contractTypeLabels: Record<string, string> = {
   PROBATION: 'Thử việc',
   DEFINITE: 'Xác định thời hạn',
   INDEFINITE: 'Không xác định thời hạn',
-  AMENDMENT: 'Phụ lục / Gia hạn',
+  AMENDMENT: 'Phụ lục',
 };
 
 function formatVnDate(dateStr?: string | null): string {
@@ -59,7 +64,7 @@ function fields(row?: HrmEmploymentContract, withSalary = true): ActionField[] {
   return [
     {
       key: 'contractCode',
-      label: 'Số hợp đồng / phụ lục',
+      label: 'Số hợp đồng',
       value: row?.contractCode || '',
     },
     {
@@ -70,7 +75,6 @@ function fields(row?: HrmEmploymentContract, withSalary = true): ActionField[] {
         { value: 'PROBATION', label: 'Thử việc' },
         { value: 'DEFINITE', label: 'Xác định thời hạn (Chính thức)' },
         { value: 'INDEFINITE', label: 'Không xác định thời hạn' },
-        { value: 'AMENDMENT', label: 'Phụ lục / gia hạn' },
       ],
     },
     {
@@ -224,73 +228,41 @@ export function HrmContractPanel({
       },
     });
 
-  const amend = (row: HrmEmploymentContract) =>
+  /** Lập phụ lục (hoặc sửa phụ lục nháp): form gọn theo "Thay đổi gì". */
+  const [amending, setAmending] = useState<{ parent: HrmEmploymentContract; draft?: HrmEmploymentContract } | null>(null);
+  const submitAmendment = async (body: Record<string, unknown>, sign: boolean) => {
+    if (!amending) return;
+    const code = typeof body['contractCode'] === 'string' ? body['contractCode'] : undefined;
+    if (code) assertCodeFree(code, amending.draft?.id);
+    const { parent, draft } = amending;
+    if (draft) {
+      await command(`/contracts/${draft.id}`, 'PATCH', { ...body, expectedUpdatedAt: draft.updatedAt }, `Sửa phụ lục ${draft.contractCode}`);
+      if (sign) {
+        // Bản nháp vừa sửa có phiên bản mới: ký bằng phiên bản đọc lại.
+        const fresh = await hrmFetch<{ data: HrmEmploymentContract[] }>(`/employees/${employeeId}/contracts`).catch(() => null);
+        const latest = fresh?.data.find((c) => c.id === draft.id) ?? draft;
+        await command(`/contracts/${draft.id}/activate`, 'POST', { expectedUpdatedAt: latest.updatedAt }, `Ký phụ lục ${draft.contractCode}`);
+      }
+    } else {
+      await command(
+        `/contracts/${parent.id}/amendments`,
+        'POST',
+        { ...body, status: sign ? 'ACTIVE' : 'DRAFT', expectedUpdatedAt: parent.updatedAt },
+        `Lập phụ lục ${code ?? `cho ${parent.contractCode}`}`,
+        code,
+      );
+    }
+    done(sign ? 'Đã ký phụ lục hợp đồng' : 'Đã lưu phụ lục nháp');
+  };
+
+  const cancelAmendment = (row: HrmEmploymentContract) =>
     setAction({
-      title: `Lập phụ lục hợp đồng · ${row.contractCode}`,
-      columns: 2,
-      fields: [
-        {
-          key: 'contractCode',
-          label: 'Số phụ lục HĐ',
-          value: `PL-${row.contractCode}`,
-        },
-        {
-          key: 'signDate',
-          label: 'Ngày ký phụ lục',
-          type: 'date',
-          value: todayIso(),
-        },
-        {
-          key: 'effectiveFrom',
-          label: 'Hiệu lực từ',
-          type: 'date',
-          value: row.effectiveFrom || todayIso(),
-        },
-        {
-          key: 'effectiveTo',
-          label: 'Hiệu lực đến',
-          type: 'date',
-          optional: true,
-          value: row.effectiveTo || '',
-        },
-        ...(canSetSalary
-          ? [
-              {
-                key: 'baseSalary',
-                label: 'Mức lương mới (nếu điều chỉnh)',
-                type: 'number' as const,
-                min: 0,
-                optional: true,
-                value: row.baseSalary ?? '',
-              },
-            ]
-          : []),
-        {
-          key: 'reason',
-          label: 'Lý do & Nội dung thay đổi',
-          value: '',
-        },
-        {
-          key: 'fileUrl',
-          label: 'Chứng từ phụ lục (tùy chọn)',
-          optional: true,
-          value: '',
-        },
-      ],
+      title: `Huỷ phụ lục · ${row.contractCode}`,
+      confirmTitle: row.status === 'ACTIVE' ? 'Huỷ phụ lục đã ký? Lương, phụ cấp, thời hạn quay về như trước khi ký.' : 'Huỷ phụ lục nháp?',
+      fields: [{ key: 'reason', label: 'Lý do huỷ' }],
       submit: async (v) => {
-        assertCodeFree(v['contractCode'] ?? '');
-        await command(
-          `/contracts/${row.id}/amendments`,
-          'POST',
-          {
-            ...payload(v, canSetSalary),
-            contractType: 'AMENDMENT',
-            expectedUpdatedAt: row.updatedAt,
-          },
-          `Lập phụ lục ${v['contractCode']?.trim()}`,
-          v['contractCode']?.trim(),
-        );
-        done('Đã tạo phụ lục hợp đồng thành công');
+        await command(`/contracts/${row.id}/cancel`, 'POST', { reason: v['reason'], expectedUpdatedAt: row.updatedAt }, `Huỷ phụ lục ${row.contractCode}`);
+        done('Đã huỷ phụ lục');
       },
     });
 
@@ -312,19 +284,196 @@ export function HrmContractPanel({
       },
     });
 
+  const groups = groupContracts(contracts);
+  const statusBadge = (status: string, amendment = false) => {
+    const meta = statusLabels[status] || { label: status, className: 'bg-slate-100 text-slate-600 border-slate-200' };
+    const label = amendment ? (HRM_AMENDMENT_STATUS_LABELS[status] ?? meta.label) : meta.label;
+    return (
+      <span className={`inline-flex items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-[12px] font-semibold ${meta.className}`}>
+        {label}
+      </span>
+    );
+  };
+  const draftActions = (r: HrmEmploymentContract, isAmendment: boolean) => (
+    <>
+      <Button
+        permission="hrm.contract.manage"
+        size="xs"
+        variant="outline"
+        className="h-6 px-2 text-[13px]"
+        onClick={() => (isAmendment ? setAmending({ parent: contracts.find((c) => c.id === r.parentContractId) ?? r, draft: r }) : createContract(r))}
+      >
+        Sửa
+      </Button>
+      <Popconfirm
+        title={isAmendment ? 'Ký phụ lục này? Thay đổi lương, phụ cấp, thời hạn có hiệu lực từ ngày hiệu lực.' : 'Ban hành hợp đồng lao động này?'}
+        okText={isAmendment ? 'Ký' : 'Ban hành'}
+        onConfirm={async () => {
+          try {
+            await command(`/contracts/${r.id}/activate`, 'POST', { expectedUpdatedAt: r.updatedAt }, `${isAmendment ? 'Ký phụ lục' : 'Ban hành hợp đồng'} ${r.contractCode}`);
+            done(isAmendment ? 'Đã ký phụ lục' : 'Đã ban hành hợp đồng thành công');
+          } catch (e) {
+            toast.error(e instanceof Error ? e.message : 'Không thể ban hành');
+          }
+        }}
+      >
+        <Button permission="hrm.contract.manage" size="xs" className="h-6 bg-emerald-600 px-2 text-[13px] text-white hover:bg-emerald-700">
+          {isAmendment ? 'Ký' : 'Ban hành'}
+        </Button>
+      </Popconfirm>
+      {isAmendment ? (
+        <Button permission="hrm.contract.manage" size="xs" variant="outline" className="h-6 px-2 text-[13px] text-slate-500" onClick={() => cancelAmendment(r)}>
+          Huỷ
+        </Button>
+      ) : (
+        <Popconfirm
+          title="Xóa bản ghi hợp đồng nháp này?"
+          okText="Xóa"
+          onConfirm={async () => {
+            try {
+              await command(`/contracts/${r.id}`, 'DELETE', { expectedUpdatedAt: r.updatedAt }, `Xóa hợp đồng nháp ${r.contractCode}`);
+              done('Đã xóa hợp đồng nháp');
+            } catch (e) {
+              toast.error(e instanceof Error ? e.message : 'Không thể xóa');
+            }
+          }}
+        >
+          <Button permission="hrm.contract.manage" size="xs" variant="outline" className="h-6 px-2 text-[13px] text-slate-500 hover:text-rose-600">
+            Xóa
+          </Button>
+        </Popconfirm>
+      )}
+    </>
+  );
+
+  /** Phụ lục lồng dưới hợp đồng gốc: dòng thời gian gọn, mỗi phụ lục một dòng "cái gì: trước → sau". */
+  const amendmentTimeline = (amendments: HrmEmploymentContract[]) =>
+    amendments.length ? (
+      <ol className="ml-3 space-y-1.5 border-l-2 border-blue-100 pl-3" aria-label="Phụ lục">
+        {amendments.map((a) => {
+          const lines = amendmentSummary(a.amendmentChanges, a.note);
+          return (
+            <li key={a.id} className={`text-[13px] ${a.status === 'CANCELLED' ? 'text-slate-400' : 'text-slate-700'}`}>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono font-semibold">{a.contractCode}</span>
+                <span>từ {formatVnDate(a.effectiveFrom)}</span>
+                {statusBadge(a.status, true)}
+                {a.sourceDecisionId && <span className="rounded border border-indigo-200 bg-indigo-50 px-1.5 text-[12px] text-indigo-700">Theo quyết định</span>}
+                {a.fileUrl && /^(\/[^/]|https?:\/\/)/.test(a.fileUrl) && (
+                  <a href={a.fileUrl} target="_blank" rel="noreferrer" className="text-blue-700 underline">
+                    Chứng từ
+                  </a>
+                )}
+                {!readOnly && a.status === 'DRAFT' && draftActions(a, true)}
+                {!readOnly && a.status === 'ACTIVE' && (
+                  <Button permission="hrm.contract.manage" size="xs" variant="outline" className="h-6 px-2 text-[13px] text-slate-500" onClick={() => cancelAmendment(a)}>
+                    Huỷ
+                  </Button>
+                )}
+              </div>
+              {lines.length > 0 && (
+                <ul className={`mt-0.5 break-words text-[12px] ${a.status === 'CANCELLED' ? 'line-through' : 'text-slate-600'}`}>
+                  {lines.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              )}
+              {a.status === 'CANCELLED' && a.cancelReason && <p className="text-[12px]">Lý do huỷ: {a.cancelReason}</p>}
+            </li>
+          );
+        })}
+      </ol>
+    ) : null;
+
+  const columns: DataGridColumn<(typeof groups)[number]>[] = [
+    {
+      key: 'code',
+      title: 'Số hợp đồng',
+      width: 160,
+      sortValue: (g) => g.contract.contractCode,
+      render: (g) => (
+        <div>
+          <span className="block font-mono font-semibold text-slate-900">{g.contract.contractCode}</span>
+          {g.amendments.length > 0 && <span className="text-[12px] text-slate-500">{g.amendments.length} phụ lục</span>}
+        </div>
+      ),
+    },
+    {
+      key: 'type',
+      title: 'Loại',
+      width: 140,
+      sortValue: (g) => contractTypeLabels[g.contract.contractType] || g.contract.contractType,
+    },
+    { key: 'sign', title: 'Ngày ký', width: 100, sortValue: (g) => g.contract.signDate ?? '', render: (g) => formatVnDate(g.contract.signDate) },
+    {
+      key: 'term',
+      title: 'Hiệu lực',
+      width: 190,
+      sortValue: (g) => g.contract.effectiveFrom,
+      render: (g) => `${formatVnDate(g.contract.effectiveFrom)} – ${g.contract.effectiveTo ? formatVnDate(g.contract.effectiveTo) : 'không thời hạn'}`,
+    },
+    {
+      key: 'salary',
+      title: 'Mức lương',
+      width: 120,
+      align: 'right',
+      sortValue: (g) => g.contract.baseSalary ?? null,
+      render: (g) => (g.contract.baseSalary != null ? Number(g.contract.baseSalary).toLocaleString('vi-VN') : '—'),
+    },
+    { key: 'status', title: 'Trạng thái', width: 120, sortValue: (g) => statusLabels[g.contract.status]?.label ?? g.contract.status, render: (g) => statusBadge(g.contract.status) },
+    ...(!readOnly
+      ? [
+          {
+            key: 'actions',
+            title: 'Thao tác',
+            width: 190,
+            render: (g: (typeof groups)[number]) => {
+              const r = g.contract;
+              return (
+                <div className="flex flex-wrap items-center gap-1">
+                  {r.status === 'ACTIVE' && !r.parentContractId && (
+                    <>
+                      <Button
+                        permission="hrm.contract.manage"
+                        size="xs"
+                        variant="outline"
+                        className="h-6 px-2 text-[13px] text-blue-700 hover:bg-blue-50"
+                        onClick={() => setAmending({ parent: r })}
+                      >
+                        Lập phụ lục
+                      </Button>
+                      <Button
+                        permission="hrm.contract.manage"
+                        size="xs"
+                        variant="outline"
+                        className="h-6 px-2 text-[13px] text-rose-700 hover:bg-rose-50"
+                        onClick={() => terminate(r)}
+                      >
+                        Chấm dứt
+                      </Button>
+                    </>
+                  )}
+                  {r.status === 'DRAFT' && draftActions(r, Boolean(r.parentContractId))}
+                </div>
+              );
+            },
+          } satisfies DataGridColumn<(typeof groups)[number]>,
+        ]
+      : []),
+  ];
+
   return (
     <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-        <h3 className="text-[14px] font-bold text-slate-900 uppercase tracking-wide flex items-center gap-1.5">
+      <div className="flex flex-col justify-between gap-2 border-b border-slate-100 pb-3 sm:flex-row sm:items-center">
+        <h3 className="flex items-center gap-1.5 text-[14px] font-bold uppercase tracking-wide text-slate-900">
           <FileText className="size-3.5 text-blue-600" />
-          <span>Hợp đồng & Phụ lục lao động</span>
+          <span>Hợp đồng & phụ lục</span>
         </h3>
-
         {!readOnly && (
           <Button
             permission="hrm.employee.manage"
             size="sm"
-            className="text-[14px] h-8 bg-blue-700 hover:bg-blue-800 text-white font-semibold gap-1.5 shadow-xs"
+            className="h-8 gap-1.5 bg-blue-700 text-[14px] font-semibold text-white shadow-xs hover:bg-blue-800"
             onClick={() => createContract()}
           >
             <Plus className="size-3.5" />
@@ -333,231 +482,24 @@ export function HrmContractPanel({
         )}
       </div>
 
-      <Table<HrmEmploymentContract>
-        size="small"
-        rowKey="id"
-        loading={loading}
-        dataSource={contracts}
-        pagination={false}
-        scroll={{ x: 1050 }}
-        locale={{
-          emptyText: (
-            <div className="py-6 text-center text-slate-400 text-[14px]">
-              Chưa có hợp đồng hoặc phụ lục nào được ghi nhận
-            </div>
-          ),
-        }}
-        columns={[
-          {
-            title: 'Số hợp đồng / PL',
-            dataIndex: 'contractCode',
-            width: 170,
-            fixed: 'left',
-            render: (code, r) => (
-              <div>
-                <span className="font-semibold text-slate-900 block font-mono text-[14px]">{code}</span>
-                {r.parentContractId && (
-                  <span className="text-[14px] text-amber-700 bg-amber-50 px-1 py-0.2 rounded border border-amber-200">
-                    Phụ lục của:{' '}
-                    {contracts.find((x) => x.id === r.parentContractId)?.contractCode || 'HĐ gốc'}
-                  </span>
-                )}
-              </div>
-            ),
-          },
-          {
-            title: 'Loại hợp đồng',
-            dataIndex: 'contractType',
-            width: 140,
-            render: (type) => (
-              <span className="font-medium text-slate-700 text-[14px]">
-                {contractTypeLabels[type] || type}
-              </span>
-            ),
-          },
-          {
-            title: 'Ngày ký HĐ',
-            dataIndex: 'signDate',
-            width: 110,
-            render: (date) => (
-              <span className="font-mono font-semibold text-blue-700 text-[14px]">
-                {formatVnDate(date)}
-              </span>
-            ),
-          },
-          {
-            title: 'Hiệu lực từ',
-            dataIndex: 'effectiveFrom',
-            width: 110,
-            render: (date) => (
-              <span className="font-mono text-slate-700 text-[14px]">
-                {formatVnDate(date)}
-              </span>
-            ),
-          },
-          {
-            title: 'Hiệu lực đến',
-            dataIndex: 'effectiveTo',
-            width: 110,
-            render: (date) => (
-              <span className="font-mono text-slate-700 text-[14px]">
-                {date ? formatVnDate(date) : <span className="text-slate-400">Vô thời hạn</span>}
-              </span>
-            ),
-          },
-          {
-            title: 'Mức lương',
-            dataIndex: 'baseSalary',
-            width: 120,
-            render: (salary) => (
-              <span className="font-mono text-slate-800 text-[14px] font-medium">
-                {salary != null ? `${Number(salary).toLocaleString('vi-VN')} đ` : '—'}
-              </span>
-            ),
-          },
-          {
-            title: 'Trạng thái',
-            width: 125,
-            render: (_, r) => {
-              const meta = statusLabels[r.status] || {
-                label: r.status,
-                className: 'bg-slate-100 text-slate-600 border-slate-200',
-              };
-              return (
-                <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[14px] font-semibold border ${meta.className}`}
-                >
-                  {meta.label}
-                </span>
-              );
-            },
-          },
-          {
-            title: 'Chứng từ',
-            width: 110,
-            render: (_, r) =>
-              r.fileUrl && /^(\/[^/]|https?:\/\/)/.test(r.fileUrl) ? (
-                <a
-                  href={r.fileUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-blue-700 underline text-[14px] font-medium"
-                >
-                  Tệp đính kèm
-                </a>
-              ) : (
-                <span className="text-slate-400 text-[14px]">—</span>
-              ),
-          },
-          ...(!readOnly
-            ? [
-                {
-                  title: 'Thao tác',
-                  width: 180,
-                  fixed: 'right' as const,
-                  render: (_: unknown, r: HrmEmploymentContract) => (
-                    <div className="flex flex-wrap items-center gap-1">
-                      {r.status === 'ACTIVE' && (
-                        <>
-                          {!r.parentContractId && (
-                            <Button
-                              permission="hrm.contract.manage"
-                              size="xs"
-                              variant="outline"
-                              className="h-6 text-[14px] px-2 text-blue-700 border-slate-200 hover:bg-blue-50"
-                              onClick={() => amend(r)}
-                            >
-                              Phụ lục
-                            </Button>
-                          )}
-                          <Button
-                            permission="hrm.contract.manage"
-                            size="xs"
-                            variant="outline"
-                            className="h-6 text-[14px] px-2 text-rose-700 border-slate-200 hover:bg-rose-50"
-                            onClick={() => terminate(r)}
-                          >
-                            Chấm dứt
-                          </Button>
-                        </>
-                      )}
-                      {r.status === 'DRAFT' && (
-                        <>
-                          <Button
-                            permission="hrm.contract.manage"
-                            size="xs"
-                            variant="outline"
-                            className="h-6 text-[14px] px-2"
-                            onClick={() => createContract(r)}
-                          >
-                            Sửa
-                          </Button>
-                          <Popconfirm
-                            title="Ban hành hợp đồng lao động này?"
-                            okText="Ban hành"
-                            onConfirm={async () => {
-                              try {
-                                await command(
-                                  `/contracts/${r.id}/activate`,
-                                  'POST',
-                                  { expectedUpdatedAt: r.updatedAt },
-                                  `Ban hành hợp đồng ${r.contractCode}`,
-                                );
-                                done('Đã ban hành hợp đồng thành công');
-                              } catch (e) {
-                                toast.error(
-                                  e instanceof Error ? e.message : 'Không thể ban hành',
-                                );
-                              }
-                            }}
-                          >
-                            <Button
-                              permission="hrm.contract.manage"
-                              size="xs"
-                              className="h-6 text-[14px] px-2 bg-emerald-600 hover:bg-emerald-700 text-white"
-                            >
-                              Ban hành
-                            </Button>
-                          </Popconfirm>
-                          <Popconfirm
-                            title="Xóa bản ghi hợp đồng nháp này?"
-                            okText="Xóa"
-                            onConfirm={async () => {
-                              try {
-                                await command(
-                                  `/contracts/${r.id}`,
-                                  'DELETE',
-                                  { expectedUpdatedAt: r.updatedAt },
-                                  `Xóa hợp đồng nháp ${r.contractCode}`,
-                                );
-                                done('Đã xóa hợp đồng nháp');
-                              } catch (e) {
-                                toast.error(
-                                  e instanceof Error ? e.message : 'Không thể xóa',
-                                );
-                              }
-                            }}
-                          >
-                            <Button
-                              permission="hrm.contract.manage"
-                              size="xs"
-                              variant="outline"
-                              className="h-6 text-[14px] px-2 text-slate-500 hover:text-rose-600"
-                            >
-                              Xóa
-                            </Button>
-                          </Popconfirm>
-                        </>
-                      )}
-                    </div>
-                  ),
-                },
-              ]
-            : []),
-        ]}
+      <DataGrid
+        rows={groups}
+        rowKey={(g) => g.contract.id}
+        columns={columns}
+        empty={loading ? 'Đang tải…' : 'Chưa có hợp đồng nào'}
+        renderBelow={(g) => amendmentTimeline(g.amendments)}
       />
 
       {action && <HrmActionDialog action={action} onClose={() => setAction(null)} />}
+      {amending && (
+        <ContractAmendmentDialog
+          parent={amending.parent}
+          draft={amending.draft}
+          today={todayIso()}
+          onClose={() => setAmending(null)}
+          onSubmit={submitAmendment}
+        />
+      )}
     </section>
   );
 }

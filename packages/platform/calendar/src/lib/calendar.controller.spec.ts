@@ -5,6 +5,7 @@ import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identit
 import type { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import type { Request } from 'express';
 import { CalendarController } from './calendar.controller.js';
+import type { CalendarFleetRequestService } from './calendar-fleet-requests.service.js';
 import type { CalendarFleetService } from './calendar-fleet.service.js';
 import type { CalendarService } from './calendar.service.js';
 
@@ -21,7 +22,8 @@ function setup() {
     },
   }) as unknown as CalendarService;
   const fleet = new Proxy({}, { get: () => jest.fn(async () => ({})) }) as unknown as CalendarFleetService;
-  return { controller: new CalendarController(access, service, fleet), csrf, service };
+  const fleetRequests = new Proxy({}, { get: () => jest.fn(async () => ({})) }) as unknown as CalendarFleetRequestService;
+  return { controller: new CalendarController(access, service, fleet, fleetRequests), csrf, service };
 }
 const request = {} as Request;
 
@@ -39,11 +41,34 @@ describe('CalendarController', () => {
     expect(csrf).toHaveBeenCalledTimes(5);
   });
 
+  it('route đăng ký xe: ghi (đăng ký, sửa, huỷ, duyệt, từ chối, trả lại, cấu hình) đòi CSRF, đọc không đòi', async () => {
+    const { controller, csrf } = setup();
+    await controller.fleetRequestList(request, 'mine');
+    await controller.fleetRequest(request, 'id');
+    await controller.fleetRequestSettings(request);
+    await controller.dispatchHistory(request, 'id');
+    expect(csrf).not.toHaveBeenCalled();
+    const writes: (() => Promise<unknown>)[] = [
+      () => controller.createFleetRequest(request, {} as never),
+      () => controller.updateFleetRequest(request, 'id', {} as never),
+      () => controller.cancelFleetRequest(request, 'id'),
+      () => controller.approveFleetRequest(request, 'id', {} as never),
+      () => controller.approveFleetRequests(request, {} as never),
+      () => controller.rejectFleetRequest(request, 'id', {} as never),
+      () => controller.returnFleetRequest(request, 'id', {} as never),
+      () => controller.updateFleetRequestSettings(request, {}),
+      () => controller.restoreDispatch(request, 'id', {}),
+    ];
+    for (const write of writes) await write();
+    expect(csrf).toHaveBeenCalledTimes(writes.length);
+  });
+
   it('route đọc không đòi CSRF', async () => {
     const { controller, csrf } = setup();
     await controller.scope(request);
     await controller.peopleTree(request);
     await controller.items(request, 'a', 'b');
+    await controller.pending(request, 'a', 'b');
     await controller.roomBookings(request, 'a', 'b');
     await controller.event(request, 'id');
     await controller.settings(request);

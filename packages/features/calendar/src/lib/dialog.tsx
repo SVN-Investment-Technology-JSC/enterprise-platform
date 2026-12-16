@@ -23,6 +23,7 @@ export function Dialog({
   dirty = false,
   busy = false,
   size = 'md',
+  sheet = false,
   children,
   footer,
 }: {
@@ -31,7 +32,9 @@ export function Dialog({
   readonly onClose: () => void;
   readonly dirty?: boolean;
   readonly busy?: boolean;
-  readonly size?: 'sm' | 'md' | 'lg';
+  readonly size?: 'sm' | 'md' | 'lg' | 'xl';
+  /** Trên điện thoại hiện như ngăn kéo từ dưới lên (nội dung chỉ xem) thay vì chiếm cả màn hình. */
+  readonly sheet?: boolean;
   readonly children: ReactNode;
   readonly footer?: ReactNode;
 }) {
@@ -61,7 +64,7 @@ export function Dialog({
   if (typeof document === 'undefined') return null;
   return createPortal(
     <div
-      className={styles.overlay}
+      className={`${styles.overlay} ${sheet ? styles.overlaySheet : ''}`}
       onMouseDown={(event) => {
         pressedOnBackdrop.current = event.target === event.currentTarget;
       }}
@@ -74,7 +77,7 @@ export function Dialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`${styles.dialog} ${size === 'lg' ? styles.dialogLg : size === 'sm' ? styles.dialogSm : ''}`}
+        className={`${styles.dialog} ${size === 'xl' ? styles.dialogXl : size === 'lg' ? styles.dialogLg : size === 'sm' ? styles.dialogSm : ''} ${sheet ? styles.dialogSheet : ''}`}
       >
         <CloseContext.Provider value={requestClose}>
           <header className={styles.dialogHead}>

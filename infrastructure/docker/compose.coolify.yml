@@ -250,11 +250,15 @@ services:
     environment:
       <<: [*database-environment, *platform-access-environment, *s3-environment]
       PORT: '3336'
+      # Kho đọc yêu cầu cấp vật tư và hồ sơ mua từ Quy trình; thiếu biến này thì gọi nhầm localhost và trả 503.
+      PROCEDURE_API_URL: http://procedure-api:3334/api/procedure
     depends_on:
       api:
         condition: service_healthy
       migrator:
         condition: service_completed_successfully
+      procedure-api:
+        condition: service_healthy
     init: true
     restart: unless-stopped
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { isWebPushHandledByAssistant } from '@enterprise-platform/shared-ui';
 import { useSyncExternalStore } from 'react';
 
 /**
@@ -153,6 +154,11 @@ export interface ChatNotice {
   /** Thẻ thông báo hệ điều hành; bỏ trống thì theo tin. Chat nội bộ dùng thẻ theo cuộc, cùng thẻ với thông báo của service worker. */
   readonly tag?: string;
   readonly onClick?: () => void;
+  /**
+   * Người dùng hiện tại. Có thì: trên máy đã có trợ lý của chính người này, trợ lý là nơi DUY NHẤT bật thông báo Windows (trợ lý chỉ im khi người
+   * dùng đang nhìn trang), nên trang KHÔNG tự tạo thông báo hệ điều hành nữa (chỉ toast trong trang, âm báo, nhấp nháy tiêu đề) để khỏi báo đôi.
+   */
+  readonly userId?: string;
   /** Báo ngay trong trang (toast) khi người dùng đang nhìn trang này. */
   readonly inApp?: () => void;
 }
@@ -171,7 +177,7 @@ const BACKGROUND_TAB_DELAY_MS = 400;
 /**
  * Báo một tin mới cho người dùng, mỗi tin đúng một lần dù mở nhiều tab:
  * - đang nhìn trang: toast ngay trong trang (không cần quyền của trình duyệt) và âm báo;
- * - không nhìn trang (tab nền, thu nhỏ, đang dùng ứng dụng khác): thông báo Windows nếu được phép, không thì vẫn để
+ * - không nhìn trang (tab nền, thu nhỏ, đang dùng ứng dụng khác): thông báo Windows nếu được phép (và máy KHÔNG có trợ lý của người này), không thì vẫn để
  *   toast chờ sẵn trong trang; kèm âm báo và tiêu đề tab nhấp nháy.
  */
 export async function notifyChat(notice: ChatNotice): Promise<ChatNoticeChannel> {
@@ -184,7 +190,8 @@ export async function notifyChat(notice: ChatNotice): Promise<ChatNoticeChannel>
   let channel: ChatNoticeChannel = 'none';
   await oncePerTabs(notice.id, () => {
     if (settings.sound) playChime();
-    if (!looking && settings.desktop && readPermission() === 'granted' && showDesktop(notice)) {
+    const assistantNotifies = notice.userId ? isWebPushHandledByAssistant(notice.userId) : false;
+    if (!looking && !assistantNotifies && settings.desktop && readPermission() === 'granted' && showDesktop(notice)) {
       channel = 'desktop';
       return;
     }

@@ -1,6 +1,7 @@
 import {
   HRM_PERMISSION_ACTIONS,
   TENANT_ACTION_IMPLIES,
+  TENANT_PERMISSION_ACTIONS,
   type TenantAction,
 } from './tenant-authorization.js';
 
@@ -135,6 +136,8 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'crm.receivable.adjustment.approve',
   'crm.document.delete',
   'crm.document.internal.read',
+  'crm.approval_flow.activate',
+  'crm.approval_flow.delete',
   // Hệ thống (xoá, đặt lại mật khẩu, cấu hình dùng chung)
   'core.users.delete',
   'core.users.password.reset',
@@ -146,6 +149,8 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'core.calendar.event.manage',
   'core.calendar.settings',
   'core.calendar.fleet.manage',
+  // Khoá cũ `core.calendar.fleet.dispatch` (đã ngưng, xem `TENANT_RETIRED_ACTION_KEYS`) vẫn tính là nâng cao để chặn leo thang như trước.
+  'core.calendar.fleet.dispatch',
   // Văn thư
   'correspondence.letter.mention-confidential',
   'correspondence.letter.revoke',
@@ -155,6 +160,21 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'correspondence.config',
   'correspondence.letter.confidential',
 ]);
+
+/**
+ * Khoá quyền đã NGƯNG: không còn tác dụng, ẩn khỏi danh mục cấu hình phân quyền và gói chọn nhanh. Vẫn nằm trong `TENANT_PERMISSION_ACTIONS`
+ * (khoá hợp lệ, có nhãn cho lịch sử) và KHÔNG bị xoá khỏi dữ liệu: vai trò đang giữ khoá này không vỡ, màn Phân quyền vẫn hiện nó ở vai trò đang giữ
+ * để quản trị bỏ chọn nếu muốn.
+ * - `core.calendar.fleet.dispatch`: người duyệt và người điều chỉnh xe nay chọn trong Lịch biểu, Cài đặt, Duyệt xe.
+ */
+export const TENANT_RETIRED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAction>(['core.calendar.fleet.dispatch']);
+
+export function isTenantActionRetired(key: string): boolean {
+  return TENANT_RETIRED_ACTION_KEYS.has(key);
+}
+
+/** Danh mục action cho màn cấu hình phân quyền: bỏ các khoá đã ngưng. */
+export const TENANT_CONFIGURABLE_PERMISSION_ACTIONS = TENANT_PERMISSION_ACTIONS.filter((a) => !TENANT_RETIRED_ACTION_KEYS.has(a.key));
 
 export function tenantActionTier(key: string): TenantActionTier {
   return TENANT_ADVANCED_ACTION_KEYS.has(key) ? 'advanced' : 'basic';
@@ -387,6 +407,7 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
     id: 'crm-sales',
     label: 'Nhân viên kinh doanh',
     moduleName: 'Kinh doanh',
+    // Lập báo giá không gồm xem giá vốn, lợi nhuận, biên: người nào cần thì cấp thêm `crm.quote.cost.read` ở màn Phân quyền.
     actionKeys: [
       'crm.read',
       'crm.opportunity.write',
@@ -408,6 +429,7 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
       'crm.report.read',
       // Báo cáo công nợ và lợi nhuận cần quyền riêng; gói quản lý vẫn xem đủ như trước.
       'crm.receivable.read',
+      'crm.quote.cost.read',
     ],
   },
   {
@@ -493,10 +515,42 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
     actionKeys: ['core.calendar.read', 'core.calendar.create', 'core.calendar.room.book', 'core.calendar.view_team'],
   },
   {
-    id: 'core-calendar-fleet',
-    label: 'Lịch: điều phối xe',
+    id: 'core-calendar-fleet-request',
+    label: 'Điều xe: nhân viên đăng ký xe',
     moduleName: 'Hệ thống',
-    actionKeys: ['core.calendar.read', 'core.calendar.create', 'core.calendar.fleet.dispatch'],
+    actionKeys: ['core.calendar.read', 'core.calendar.fleet.request'],
+  },
+  // Báo cáo (ứng dụng lõi): gói chọn nhanh, không gồm nguồn dữ liệu (cấp riêng theo từng phân hệ gốc ở nhóm "Nguồn dữ liệu").
+  {
+    id: 'report-viewer',
+    label: 'Báo cáo: người xem',
+    moduleName: 'Báo cáo',
+    actionKeys: ['report.access'],
+  },
+  {
+    id: 'report-author',
+    label: 'Báo cáo: người lập',
+    moduleName: 'Báo cáo',
+    actionKeys: ['report.access', 'report.create', 'report.share', 'report.export'],
+  },
+  {
+    id: 'report-manager',
+    label: 'Báo cáo: quản lý',
+    moduleName: 'Báo cáo',
+    actionKeys: ['report.manage'],
+  },
+  // Mail (ứng dụng lõi): người dùng chỉ vào hộp thư của mình; quản trị Mail cấu hình máy chủ chung của công ty.
+  {
+    id: 'mail-user',
+    label: 'Mail: người dùng',
+    moduleName: 'Mail',
+    actionKeys: ['mail.use'],
+  },
+  {
+    id: 'mail-admin',
+    label: 'Mail: quản trị máy chủ',
+    moduleName: 'Mail',
+    actionKeys: ['mail.settings'],
   },
 ];
 

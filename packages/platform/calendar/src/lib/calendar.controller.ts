@@ -1,4 +1,10 @@
 import type {
+  ApproveCalendarFleetRequest,
+  CalendarDispatchReasonRequest,
+  ApproveCalendarFleetRequestsBatch,
+  DecideCalendarFleetRequest,
+  SaveCalendarFleetRequest,
+  UpdateCalendarFleetRequestSettings,
   RespondCalendarEventRequest,
   SaveCalendarDispatchBatchRequest,
   SaveCalendarDispatchRequest,
@@ -14,6 +20,7 @@ import type {
 import { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
+import { CalendarFleetRequestService } from './calendar-fleet-requests.service.js';
 import { CalendarFleetService } from './calendar-fleet.service.js';
 import { CalendarService } from './calendar.service.js';
 
@@ -28,6 +35,7 @@ export class CalendarController {
     private readonly access: TenantCoreAccess,
     @Inject(CalendarService) private readonly calendar: CalendarService,
     @Inject(CalendarFleetService) private readonly fleet: CalendarFleetService,
+    @Inject(CalendarFleetRequestService) private readonly fleetRequests: CalendarFleetRequestService,
   ) {}
 
   @Get('scope')
@@ -50,6 +58,18 @@ export class CalendarController {
     @Query('typeIds') typeIds?: string,
   ) {
     return this.calendar.items(await this.access.authorizedPrincipal(request), { from, to, userIds, sources, typeIds });
+  }
+
+  /** Cột "Chờ duyệt" cạnh lịch: đơn nghỉ và công tác chưa duyệt của những người đang xem (cùng tham số với `items`). Chỉ đọc. */
+  @Get('pending')
+  async pending(
+    @Req() request: Request,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('userIds') userIds?: string,
+    @Query('sources') sources?: string,
+  ) {
+    return this.calendar.pending(await this.access.authorizedPrincipal(request), { from, to, userIds, sources });
   }
 
   @Get('rooms/bookings')
@@ -159,6 +179,73 @@ export class CalendarController {
     await this.fleet.deleteDriver(await this.writer(request), id);
   }
 
+  /* ---- Đăng ký xe và duyệt (Điều xe). Khai báo `fleet/requests/...` trước `fleet/dispatches/:id`; đường dẫn cố định trước `:id`. ---- */
+
+  @Get('fleet/request-settings')
+  async fleetRequestSettings(@Req() request: Request) {
+    return this.fleetRequests.settings(await this.access.authorizedPrincipal(request));
+  }
+
+  @Put('fleet/request-settings')
+  async updateFleetRequestSettings(@Req() request: Request, @Body() body: UpdateCalendarFleetRequestSettings) {
+    return this.fleetRequests.updateSettings(await this.writer(request), body);
+  }
+
+  @Get('fleet/requests')
+  async fleetRequestList(
+    @Req() request: Request,
+    @Query('view') view?: string,
+    @Query('status') status?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.fleetRequests.list(await this.access.authorizedPrincipal(request), { view, status, from, to });
+  }
+
+  @Post('fleet/requests')
+  async createFleetRequest(@Req() request: Request, @Body() body: SaveCalendarFleetRequest) {
+    return this.fleetRequests.create(await this.writer(request), body);
+  }
+
+  @Post('fleet/requests/approve-batch')
+  async approveFleetRequests(@Req() request: Request, @Body() body: ApproveCalendarFleetRequestsBatch) {
+    return this.fleetRequests.approveBatch(await this.writer(request), body);
+  }
+
+  @Get('fleet/requests/:id')
+  async fleetRequest(@Req() request: Request, @Param('id') id: string) {
+    return this.fleetRequests.get(await this.access.authorizedPrincipal(request), id);
+  }
+
+  @Put('fleet/requests/:id')
+  async updateFleetRequest(@Req() request: Request, @Param('id') id: string, @Body() body: SaveCalendarFleetRequest) {
+    return this.fleetRequests.update(await this.writer(request), id, body);
+  }
+
+  @Post('fleet/requests/:id/cancel')
+  @HttpCode(200)
+  async cancelFleetRequest(@Req() request: Request, @Param('id') id: string) {
+    return this.fleetRequests.cancel(await this.writer(request), id);
+  }
+
+  @Post('fleet/requests/:id/approve')
+  @HttpCode(200)
+  async approveFleetRequest(@Req() request: Request, @Param('id') id: string, @Body() body: ApproveCalendarFleetRequest) {
+    return this.fleetRequests.approve(await this.writer(request), id, body);
+  }
+
+  @Post('fleet/requests/:id/reject')
+  @HttpCode(200)
+  async rejectFleetRequest(@Req() request: Request, @Param('id') id: string, @Body() body: DecideCalendarFleetRequest) {
+    return this.fleetRequests.reject(await this.writer(request), id, body);
+  }
+
+  @Post('fleet/requests/:id/return')
+  @HttpCode(200)
+  async returnFleetRequest(@Req() request: Request, @Param('id') id: string, @Body() body: DecideCalendarFleetRequest) {
+    return this.fleetRequests.returnBack(await this.writer(request), id, body);
+  }
+
   @Get('fleet/dispatches')
   async dispatches(@Req() request: Request, @Query('from') from?: string, @Query('to') to?: string, @Query('vehicleIds') vehicleIds?: string) {
     return this.fleet.dispatches(await this.access.authorizedPrincipal(request), { from, to, vehicleIds });
@@ -180,10 +267,24 @@ export class CalendarController {
     return this.fleet.updateDispatch(await this.writer(request), id, body);
   }
 
+  /** Huỷ chuyến; chuyến đã duyệt từ đăng ký phải kèm `reason` trong thân yêu cầu (lịch sử điều chỉnh). */
   @Delete('fleet/dispatches/:id')
   @HttpCode(204)
-  async cancelDispatch(@Req() request: Request, @Param('id') id: string) {
-    await this.fleet.cancelDispatch(await this.writer(request), id);
+  async cancelDispatch(@Req() request: Request, @Param('id') id: string, @Body() body?: CalendarDispatchReasonRequest) {
+    await this.fleet.cancelDispatch(await this.writer(request), id, body);
+  }
+
+  /** Khôi phục chuyến đã huỷ. */
+  @Post('fleet/dispatches/:id/restore')
+  @HttpCode(200)
+  async restoreDispatch(@Req() request: Request, @Param('id') id: string, @Body() body?: CalendarDispatchReasonRequest) {
+    return this.fleet.restoreDispatch(await this.writer(request), id, body);
+  }
+
+  /** Lịch sử điều chỉnh của một chuyến (mức đầy đủ hoặc cơ bản theo người xem). */
+  @Get('fleet/dispatches/:id/history')
+  async dispatchHistory(@Req() request: Request, @Param('id') id: string) {
+    return this.fleet.dispatchHistory(await this.access.authorizedPrincipal(request), id);
   }
 
   @Post('settings/rooms')

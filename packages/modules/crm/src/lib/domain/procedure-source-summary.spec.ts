@@ -21,7 +21,7 @@ const QUOTE: QuoteSourceInput = {
   discountPercent: 12.5,
   estCost: 900_000,
   marginPercent: 8.25,
-  reasons: ['Chiết khấu vượt hạn mức.', 'Biên lợi nhuận dưới mức tối thiểu.'],
+  reasons: ['Chiết khấu vượt hạn mức.', { message: 'Biên lợi nhuận dưới mức tối thiểu.', cost: true }],
   plan: { revenue: 1_100_000, goodsCost: 900_000, totalCost: 950_000, profit: 150_000, marginPercent: 13.64 },
 };
 
@@ -44,16 +44,19 @@ describe('thông tin nguồn gửi Quy trình (plan mục 17.2)', () => {
       { label: 'Tổ chức báo giá', value: 'Công ty con miền Bắc' },
       { label: 'Tổng tiền', value: '1.234.567 đ' },
       { label: 'Chiết khấu', value: '150.000 đ (12,5%)' },
-      { label: 'Giá vốn ước tính', value: '900.000 đ' },
-      { label: 'Biên lợi nhuận ước tính', value: '8,25%' },
+      { label: 'Giá vốn ước tính', value: '900.000 đ', restricted: 'cost' },
+      { label: 'Biên lợi nhuận ước tính', value: '8,25%', restricted: 'cost' },
       { label: 'Lý do cần duyệt', value: 'Chiết khấu vượt hạn mức.' },
-      { label: 'Lý do cần duyệt', value: 'Biên lợi nhuận dưới mức tối thiểu.' },
+      { label: 'Lý do cần duyệt', value: 'Biên lợi nhuận dưới mức tối thiểu.', restricted: 'cost' },
       { label: 'PAKD - Doanh thu', value: '1.100.000 đ' },
-      { label: 'PAKD - Giá vốn', value: '900.000 đ' },
-      { label: 'PAKD - Tổng chi phí', value: '950.000 đ' },
-      { label: 'PAKD - Lợi nhuận', value: '150.000 đ' },
-      { label: 'PAKD - Biên lợi nhuận', value: '13,64%' },
+      { label: 'PAKD - Giá vốn', value: '900.000 đ', restricted: 'cost' },
+      { label: 'PAKD - Tổng chi phí', value: '950.000 đ', restricted: 'cost' },
+      { label: 'PAKD - Lợi nhuận', value: '150.000 đ', restricted: 'cost' },
+      { label: 'PAKD - Biên lợi nhuận', value: '13,64%', restricted: 'cost' },
     ]);
+    // Mọi dòng có số giá vốn, lợi nhuận, biên đều mang dấu `restricted`: Quy trình dựa vào đó để che với người không có quyền.
+    const unmarked = summary.items.filter((item) => item.restricted !== 'cost').map((item) => item.label);
+    expect(unmarked).toEqual(['Khách hàng', 'Dự án', 'Người phụ trách', 'Tổ chức báo giá', 'Tổng tiền', 'Chiết khấu', 'Lý do cần duyệt', 'PAKD - Doanh thu']);
   });
 
   it('báo giá thiếu dự án, người phụ trách, tổ chức, PAKD thì bỏ các dòng đó', () => {
@@ -73,7 +76,7 @@ describe('thông tin nguồn gửi Quy trình (plan mục 17.2)', () => {
     expect(summary.items).toHaveLength(SOURCE_SUMMARY_LIMITS.items);
     const reasonRows = summary.items.filter((item) => item.label === 'Lý do cần duyệt');
     expect(reasonRows.at(-1)?.value).toBe(`Và ${40 - (reasonRows.length - 1)} lý do khác (xem trên báo giá).`);
-    expect(summary.items.at(-1)).toEqual({ label: 'PAKD - Biên lợi nhuận', value: '13,64%' });
+    expect(summary.items.at(-1)).toEqual({ label: 'PAKD - Biên lợi nhuận', value: '13,64%', restricted: 'cost' });
   });
 
   it('PAKD trình riêng: tiêu đề, khách, người phụ trách, số liệu, lý do lệch ngưỡng', () => {
@@ -84,7 +87,7 @@ describe('thông tin nguồn gửi Quy trình (plan mục 17.2)', () => {
       customerName: 'Công ty ABC',
       ownerName: null,
       figures: { revenue: 1_000_000, goodsCost: 700_000, totalCost: 800_000, profit: 200_000, marginPercent: 20 },
-      reasons: ['Lợi nhuận giảm 15% so với phương án kinh doanh đã duyệt (vượt ngưỡng 10%).'],
+      reasons: [{ message: 'Lợi nhuận giảm 15% so với phương án kinh doanh đã duyệt (vượt ngưỡng 10%).', cost: true }],
     });
     expect(summary).toEqual({
       title: 'PAKD báo giá BG2600401 v1',
@@ -93,11 +96,11 @@ describe('thông tin nguồn gửi Quy trình (plan mục 17.2)', () => {
       items: [
         { label: 'Khách hàng', value: 'Công ty ABC' },
         { label: 'Doanh thu', value: '1.000.000 đ' },
-        { label: 'Giá vốn', value: '700.000 đ' },
-        { label: 'Tổng chi phí', value: '800.000 đ' },
-        { label: 'Lợi nhuận', value: '200.000 đ' },
-        { label: 'Biên lợi nhuận', value: '20%' },
-        { label: 'Lý do cần duyệt', value: 'Lợi nhuận giảm 15% so với phương án kinh doanh đã duyệt (vượt ngưỡng 10%).' },
+        { label: 'Giá vốn', value: '700.000 đ', restricted: 'cost' },
+        { label: 'Tổng chi phí', value: '800.000 đ', restricted: 'cost' },
+        { label: 'Lợi nhuận', value: '200.000 đ', restricted: 'cost' },
+        { label: 'Biên lợi nhuận', value: '20%', restricted: 'cost' },
+        { label: 'Lý do cần duyệt', value: 'Lợi nhuận giảm 15% so với phương án kinh doanh đã duyệt (vượt ngưỡng 10%).', restricted: 'cost' },
       ],
     });
   });

@@ -164,7 +164,6 @@ export function TenderPanel({
         {error ? <Callout tone="danger" role="alert">{error}</Callout> : null}
         <EmptyState
           title="Dự án này chưa có hồ sơ thầu"
-          description="Hồ sơ thầu gồm thông tin gói thầu, liên danh, phương án chào thầu cần duyệt và kết quả thầu."
           icon={<Gavel size={22} />}
           action={
             canCreate && opportunity.stageInfo.semantic === 'OPEN' ? (
@@ -324,7 +323,7 @@ export function TenderPanel({
             rows={profile.partners}
             clientSort
             noun="đối tác"
-            empty={{ title: 'Chưa có đối tác', description: 'Cần ít nhất một đối tác trước khi trình duyệt phương án.' }}
+            empty={{ title: 'Chưa có đối tác' }}
           />
         </Card>
       ) : null}

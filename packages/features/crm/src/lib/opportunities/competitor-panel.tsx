@@ -88,7 +88,6 @@ function CompetitorDialog({ opportunity, onClose, onSaved }: { opportunity: Oppo
     <CrmDialog
       open
       title="Đối thủ của dự án"
-      subtitle="Để trống một ô là xoá giá trị đó."
       submitting={submitting}
       dirty={name !== initialName || price !== initialPrice}
       error={error}

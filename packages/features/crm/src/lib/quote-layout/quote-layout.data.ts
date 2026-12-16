@@ -9,6 +9,7 @@
  */
 import {
   QUOTE_LAYOUT_CUSTOM_VARIABLE_PREFIX,
+  quoteLayoutExtraVariable,
   QUOTE_STATUS_LABELS,
   amountInWordsVi,
   formatQuoteDate,
@@ -20,9 +21,17 @@ import {
   type CustomFieldValue,
   type CustomerDetail,
   type QuoteDetail,
+  type QuoteExtraField,
   type QuoteLayoutCompanyHeaderBlock,
+  type QuoteLayoutAlign,
   type QuoteLayoutLineColumnKey,
   type QuoteLayoutTotalRowKey,
+  type QuoteLineCellValue,
+  type QuoteLineColumn,
+  QUOTE_LINE_HIDDEN_PRINT_KEYS,
+  lineColumnAlign,
+  type QuoteLineStandardColumnKey,
+  isDefaultLineColumnOrder,
 } from '@enterprise-platform/contracts-crm';
 
 /** Một dòng hàng đã định dạng: mỗi cột của `lineTable` là một chuỗi. */
@@ -31,6 +40,15 @@ export interface QuoteLayoutLineRow {
   /** Nhóm hàng (rỗng khi không có), dùng cho `showGroupByCategory`. */
   readonly category: string;
   readonly cells: Readonly<Record<QuoteLayoutLineColumnKey, string>>;
+  /** Giá trị đã định dạng của cột thêm nhanh theo id cột; thiếu là ô trống. */
+  readonly extras?: Readonly<Record<string, string>>;
+}
+
+/** Cột thêm nhanh của báo giá đang hiện: in thêm ở cuối bảng dòng hàng (mẫu cũ không phải sửa). */
+export interface QuoteLayoutExtraColumn {
+  readonly id: string;
+  readonly label: string;
+  readonly align: QuoteLayoutAlign;
 }
 
 /** Toàn bộ dữ liệu một bản in cần. Mọi chuỗi là chữ thuần, đã chuẩn hoá NFC. */
@@ -48,12 +66,35 @@ export interface QuoteLayoutData {
    * Rỗng: tổ chức không có logo hoặc báo giá không chọn tổ chức; khối dùng `logo` của chính nó.
    */
   readonly companyLogo?: string | null;
+  /**
+   * Số trường thêm nhanh có giá trị (biến `extra.1.label`, `extra.1.value`... trong `values`). Lớn hơn 0 thì bản in tự
+   * thêm khối "Thông tin bổ sung" (`withQuoteExtraFieldsBlock`), mẫu cũ không phải sửa.
+   */
+  readonly extraFieldCount?: number;
+  /** Cột thêm nhanh của bảng dòng hàng (cột đang hiện, theo thứ tự); không có thì không thêm cột nào vào bản in. */
+  readonly lineExtraColumns?: readonly QuoteLayoutExtraColumn[];
+  /** Khoá cột in của mẫu bị tắt ở báo giá này (cột chuẩn tắt trong hộp "Cột"); không có thì in theo mẫu. */
+  readonly lineHiddenColumns?: readonly string[];
+  /**
+   * Thứ tự cột của báo giá (`std:<khoá cột chuẩn>` và id cột thêm nhanh), chỉ có khi khác mặc định: bản in dựng cột theo thứ tự này.
+   * Không có thì in theo thứ tự cột của mẫu, cột thêm nhanh ở cuối như trước.
+   */
+  readonly lineColumnOrder?: readonly string[];
 }
 
 /** Logo in ở khối Đầu trang công ty: logo tổ chức khi khối bật `logoFromOrganization` và tổ chức có logo, ngược lại logo của khối. */
 export function companyHeaderLogo(block: QuoteLayoutCompanyHeaderBlock, data: Pick<QuoteLayoutData, 'companyLogo'>): string | undefined {
   if (block.logoFromOrganization && data.companyLogo) return data.companyLogo;
   return block.logo;
+}
+
+/** Chữ in của một ô cột thêm nhanh: tiền, số theo vi-VN, ngày dd/mm/yyyy; văn bản giữ nguyên (đã chuẩn hoá NFC). */
+function lineCellText(column: QuoteLineColumn, value: QuoteLineCellValue | undefined): string {
+  if (value === undefined || value === '') return '';
+  if (column.type === 'MONEY') return typeof value === 'number' ? formatQuoteMoney(value) : nfc(String(value));
+  if (column.type === 'NUMBER') return typeof value === 'number' ? formatQuoteNumber(value, 4) : nfc(String(value));
+  if (column.type === 'DATE') return typeof value === 'string' ? formatQuoteDate(value) || nfc(value) : '';
+  return nfc(String(value));
 }
 
 /** Người trong danh sách `people` của `useCrm`; email, điện thoại có thì dùng (danh sách hiện chỉ có tên). */
@@ -100,6 +141,20 @@ function customFieldText(definition: CustomFieldDefinition, value: CustomFieldVa
   if (definition.fieldType === 'NUMBER') return typeof value === 'number' ? formatQuoteNumber(value) : nfc(String(value));
   if (definition.fieldType === 'DATE') return typeof value === 'string' ? formatQuoteDate(value) || nfc(value) : '';
   return nfc(String(value));
+}
+
+function extraFieldText(field: QuoteExtraField): string {
+  if (field.value === '' || field.value === null || field.value === undefined)
+    return '';
+  if (field.type === 'NUMBER')
+    return typeof field.value === 'number'
+      ? formatQuoteNumber(field.value)
+      : nfc(String(field.value));
+  if (field.type === 'DATE')
+    return typeof field.value === 'string'
+      ? formatQuoteDate(field.value) || nfc(field.value)
+      : '';
+  return nfc(String(field.value));
 }
 
 /** Tên biến của một trường tuỳ biến. */
@@ -167,9 +222,26 @@ export function buildQuoteLayoutData(input: BuildQuoteLayoutDataInput): QuoteLay
     values[customFieldVariable(id)] = customFieldText(definition, value);
   }
 
+  // Trường thêm nhanh: chỉ in dòng có giá trị, theo thứ tự đã lưu. Nhãn, giá trị là biến nên chữ người dùng gõ
+  // (kể cả có `{{...}}`) không bị đọc lại như biến.
+  const extras = (form.extraFields ?? []).filter(
+    (field) => extraFieldText(field) !== '',
+  );
+  extras.forEach((field, index) => {
+    values[quoteLayoutExtraVariable(index + 1, 'label')] = nfc(field.label);
+    values[quoteLayoutExtraVariable(index + 1, 'value')] =
+      extraFieldText(field);
+  });
+
+  const lineExtraColumns = (form.lineColumns ?? []).filter((column) => column.visible);
+  const customOrder = Boolean(form.lineColumnOrder?.length) && !isDefaultLineColumnOrder(form.lineColumnOrder, (form.lineColumns ?? []).map((column) => column.id));
+  const lineHiddenColumns = (form.hiddenLineColumns ?? []).flatMap((key) => QUOTE_LINE_HIDDEN_PRINT_KEYS[key as QuoteLineStandardColumnKey] ?? []);
   const lines: QuoteLayoutLineRow[] = version.lines.map((line, index) => ({
     id: line.id,
     category: nfc(line.category),
+    ...(lineExtraColumns.length
+      ? { extras: Object.fromEntries(lineExtraColumns.map((column) => [column.id, lineCellText(column, line.extraValues?.[column.id])])) }
+      : {}),
     cells: {
       index: String(index + 1),
       materialCode: nfc(line.materialCode),
@@ -202,6 +274,19 @@ export function buildQuoteLayoutData(input: BuildQuoteLayoutDataInput): QuoteLay
     },
     amountInWords: amountInWordsVi(totals.totalAmount),
     companyLogo: version.sellerLogo || null,
+    extraFieldCount: extras.length,
+    ...(lineExtraColumns.length
+      ? {
+          lineExtraColumns: lineExtraColumns.map((column) => ({
+            id: column.id,
+            label: nfc(column.label),
+            // Tiêu đề và ô cùng một kiểu canh lề: cột chữ mà mọi ô có chữ đều trông như số thì canh phải.
+            align: lineColumnAlign(column.type, lines.map((line) => line.extras?.[column.id] ?? '')) as QuoteLayoutAlign,
+          })),
+        }
+      : {}),
+    ...(lineHiddenColumns.length ? { lineHiddenColumns } : {}),
+    ...(customOrder ? { lineColumnOrder: form.lineColumnOrder } : {}),
   };
 }
 

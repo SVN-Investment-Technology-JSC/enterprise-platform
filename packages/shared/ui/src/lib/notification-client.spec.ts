@@ -1,6 +1,6 @@
 import { io } from 'socket.io-client';
 import { authFetch, refreshSession } from './auth-fetch';
-import { BrowserNotificationClient } from './notification-client';
+import { BrowserNotificationClient, LOOKING_HEARTBEAT_MS, startLookingReport } from './notification-client';
 
 jest.mock('socket.io-client', () => ({ io: jest.fn() }));
 jest.mock('./auth-fetch', () => ({ authFetch: jest.fn(), refreshSession: jest.fn().mockResolvedValue(true) }));
@@ -45,6 +45,7 @@ describe('BrowserNotificationClient reconnect policy', () => {
     const socket = {
       connected: true,
       on: jest.fn().mockReturnThis(),
+      emit: jest.fn(),
       connect: jest.fn(),
       disconnect: jest.fn(),
     };
@@ -98,11 +99,13 @@ describe('BrowserNotificationClient: nối lại khi máy chủ ngắt vì phiê
     const socket: {
       connected: boolean;
       on: jest.Mock;
+      emit: jest.Mock;
       connect: jest.Mock;
       disconnect: jest.Mock;
     } = {
       connected: false,
       on: jest.fn(),
+      emit: jest.fn(),
       connect: jest.fn(() => {
         socket.connected = true;
       }),
@@ -167,5 +170,109 @@ describe('BrowserNotificationClient: nối lại khi máy chủ ngắt vì phiê
     handlers.get('disconnect')?.('io server disconnect');
     await jest.advanceTimersByTimeAsync(5_000);
     expect(socket.connect).not.toHaveBeenCalled();
+  });
+});
+
+describe('báo "đang nhìn trang" cho máy chủ realtime (trợ lý máy tính chỉ im khi người dùng THỰC SỰ nhìn)', () => {
+  function look(visible: boolean, focused: boolean) {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (visible ? 'visible' : 'hidden') });
+    jest.spyOn(document, 'hasFocus').mockReturnValue(focused);
+  }
+  function fake(connected = true) {
+    const listeners = new Map<string, () => void>();
+    const socket = {
+      connected,
+      emit: jest.fn(),
+      on: jest.fn((event: string, listener: () => void) => void listeners.set(event, listener)),
+    };
+    return { socket, listeners };
+  }
+  const sent = (socket: { emit: jest.Mock }) => socket.emit.mock.calls.map(([event, payload]) => [event, (payload as { looking: boolean }).looking]);
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('khi nối: báo trạng thái hiện tại; đổi tab/mất focus báo `false` sau khi gom; quay lại báo `true`; không đổi thì không gửi lại', () => {
+    look(true, true);
+    const { socket, listeners } = fake(true);
+    const stop = startLookingReport(socket);
+    listeners.get('connect')?.();
+    expect(sent(socket)).toEqual([['presence.looking', true]]);
+    look(true, false);
+    window.dispatchEvent(new Event('blur'));
+    window.dispatchEvent(new Event('blur'));
+    jest.advanceTimersByTime(400);
+    expect(sent(socket)).toEqual([['presence.looking', true], ['presence.looking', false]]);
+    document.dispatchEvent(new Event('visibilitychange'));
+    jest.advanceTimersByTime(400);
+    expect(sent(socket)).toHaveLength(2);
+    look(true, true);
+    window.dispatchEvent(new Event('focus'));
+    jest.advanceTimersByTime(400);
+    expect(sent(socket)).toEqual([['presence.looking', true], ['presence.looking', false], ['presence.looking', true]]);
+    stop();
+  });
+
+  it('tab ẩn dù cửa sổ còn focus thì không tính là nhìn; còn nhìn thì nhắc lại mỗi 30 giây để gia hạn, không nhìn thì im', () => {
+    look(false, true);
+    const { socket, listeners } = fake(true);
+    const stop = startLookingReport(socket);
+    listeners.get('connect')?.();
+    expect(sent(socket)).toEqual([['presence.looking', false]]);
+    jest.advanceTimersByTime(LOOKING_HEARTBEAT_MS * 3);
+    expect(socket.emit).toHaveBeenCalledTimes(1);
+    look(true, true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    jest.advanceTimersByTime(400);
+    socket.emit.mockClear();
+    jest.advanceTimersByTime(LOOKING_HEARTBEAT_MS * 2);
+    expect(sent(socket)).toEqual([['presence.looking', true], ['presence.looking', true]]);
+    stop();
+    socket.emit.mockClear();
+    jest.advanceTimersByTime(LOOKING_HEARTBEAT_MS * 2);
+    expect(socket.emit).not.toHaveBeenCalled();
+  });
+
+  it('chưa kết nối thì không gửi; nối lại (connect lần nữa) gửi lại trạng thái dù không đổi', () => {
+    look(true, true);
+    const { socket, listeners } = fake(false);
+    startLookingReport(socket);
+    window.dispatchEvent(new Event('focus'));
+    jest.advanceTimersByTime(400);
+    expect(socket.emit).not.toHaveBeenCalled();
+    socket.connected = true;
+    listeners.get('connect')?.();
+    listeners.get('connect')?.();
+    expect(socket.emit).toHaveBeenCalledTimes(2);
+  });
+
+  it('trang thường báo, cửa sổ của trợ lý (clientKind) thì không', () => {
+    look(true, true);
+    const handlers = new Map<string, ((...args: unknown[]) => void)[]>();
+    const socket: { connected: boolean; emit: jest.Mock; on: jest.Mock; connect: jest.Mock; disconnect: jest.Mock } = {
+      connected: true,
+      emit: jest.fn(),
+      on: jest.fn((event: string, handler: (...args: unknown[]) => void) => {
+        handlers.set(event, [...(handlers.get(event) ?? []), handler]);
+        return socket;
+      }),
+      connect: jest.fn(),
+      disconnect: jest.fn(),
+    };
+    const fire = (event: string) => handlers.get(event)?.forEach((handler) => handler());
+    jest.mocked(io).mockReturnValue(socket as never);
+    const web = new BrowserNotificationClient().connect({ onConnected: jest.fn(), onEvent: jest.fn() });
+    fire('connect');
+    expect(socket.emit).toHaveBeenCalledWith('presence.looking', { looking: true });
+    web.disconnect();
+    socket.emit.mockClear();
+    handlers.clear();
+    const desk = new BrowserNotificationClient(undefined, 'desktop-chat').connect({ onConnected: jest.fn(), onEvent: jest.fn() });
+    fire('connect');
+    expect(socket.emit).not.toHaveBeenCalled();
+    desk.disconnect();
   });
 });

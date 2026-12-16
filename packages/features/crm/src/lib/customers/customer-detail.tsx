@@ -10,7 +10,8 @@ import { toast } from '@enterprise-platform/shared-ui';
 import { Building2, Mail, MapPin, Pencil, Phone, Plus, Receipt, Star, Target, Trash2, UserRound, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityPanel } from '../activities/activity-panel';
-import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { CustomerMailPanel } from './customer-mail-panel';
+import { CrmDialog, Field, ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { usePagedList } from '../components/use-paged-list';
 import {
   addContact,
@@ -21,7 +22,7 @@ import {
   setPrimaryContact,
   updateContact,
 } from '../crm-api';
-import { useCanWrite, useCrm } from '../crm-context';
+import { CrmReadOnlyScope, useCanWrite, useCrm } from '../crm-context';
 import { DocumentsPanel } from '../documents';
 import { formatMoney, personName, stageTone } from '../sales.model';
 import styles from '../sales.module.scss';
@@ -61,7 +62,7 @@ import { CustomerTimeline } from './customer-timeline';
 import local from './customers.module.scss';
 import { ProfileNotePanel } from './profile-note-panel';
 
-type Tab = 'info' | 'contacts' | 'opportunities' | 'activities' | 'documents' | 'timeline';
+type Tab = 'info' | 'contacts' | 'opportunities' | 'activities' | 'documents' | 'mail' | 'timeline';
 
 /**
  * Hồ sơ khách hàng: đầu trang (mã, phân loại, tên, MST, địa bàn, liên hệ nhanh), các tab có số đếm (thông tin, người
@@ -85,8 +86,9 @@ export function CustomerDetail({
   onOpenOrder?: (id: string) => void;
   onOpenWarranty?: (id: string) => void;
 }) {
-  const canWrite = useCanWrite();
   const [customer, setCustomer] = useState<CustomerDetailData>();
+  // Khách chỉ thấy nhờ phạm vi xem theo nhánh: chỉ xem, không nút sửa, thêm (máy chủ vẫn chặn 403).
+  const canWrite = useCanWrite() && !customer?.readOnly;
   const [error, setError] = useState<string>();
   const [tab, setTab] = useState<Tab>('info');
   const [editing, setEditing] = useState(false);
@@ -102,7 +104,7 @@ export function CustomerDetail({
   const opportunities = usePagedList(
     JSON.stringify({ ...opportunityQuery, pageSize: opportunityPageSize, refresh: opportunityRefresh }),
     opportunityPageSize,
-    (page) => listOpportunities({ ...opportunityQuery, page, limit: opportunityPageSize }),
+    (page) => listOpportunities({ ...opportunityQuery, includeBranch: true, page, limit: opportunityPageSize }),
   );
 
   const load = useCallback(() => {
@@ -132,7 +134,9 @@ export function CustomerDetail({
     { id: 'contacts', label: 'Người liên hệ', count: customer.contacts.length },
     { id: 'opportunities', label: 'Dự án bán hàng', count: opportunityCount },
     { id: 'activities', label: 'Hoạt động', count: activityCount },
-    { id: 'documents', label: 'Tài liệu', count: documentCount },
+    // Tài liệu chưa mở theo phạm vi xem theo nhánh: khách chỉ xem thì không có tab này.
+    ...(customer.readOnly ? [] : [{ id: 'documents' as const, label: 'Tài liệu', count: documentCount }]),
+    { id: 'mail', label: 'Thư' },
     { id: 'timeline', label: 'Dòng thời gian' },
   ];
   const place = [customer.province, customer.region].filter(Boolean).join(' · ');
@@ -155,7 +159,8 @@ export function CustomerDetail({
           />
         ) : null}
         {tab === 'activities' ? <ActivityPanel scope={{ customerId: customer.id }} onTotalChange={setActivityCount} /> : null}
-        {tab === 'documents' ? <DocumentsPanel entityType="customer" entityId={customer.id} onCountChange={setDocumentCount} /> : null}
+        {tab === 'documents' && !customer.readOnly ? <DocumentsPanel entityType="customer" entityId={customer.id} onCountChange={setDocumentCount} /> : null}
+        {tab === 'mail' ? <CustomerMailPanel customerId={customer.id} emails={customer.contacts.map((contact) => contact.email).filter((email): email is string => !!email)} /> : null}
         {tab === 'timeline' ? (
           <CustomerTimeline
             customerId={customer.id}
@@ -171,12 +176,18 @@ export function CustomerDetail({
   );
 
   return (
+    <CrmReadOnlyScope readOnly={customer.readOnly}>
     <DetailPage>
       <DetailHeader
         backLabel="Khách hàng"
         onBack={onBack}
         code={customer.code}
-        status={<StatusPill tone={kindTone(customer.kind)}>{customer.kindName}</StatusPill>}
+        status={
+          <>
+            <StatusPill tone={kindTone(customer.kind)}>{customer.kindName}</StatusPill>
+            {customer.readOnly ? <ReadOnlyPill /> : null}
+          </>
+        }
         title={customer.name}
         meta={
           <>
@@ -247,6 +258,7 @@ export function CustomerDetail({
         />
       ) : null}
     </DetailPage>
+    </CrmReadOnlyScope>
   );
 
 }
@@ -345,7 +357,7 @@ function InfoTab({ customer, canWrite, onSaved }: { customer: CustomerDetailData
           </InfoItem>
         </InfoList>
       </Card>
-      <Card title="Điều khoản thương mại" subtitle="Mặc định khi lập báo giá, hợp đồng và theo dõi công nợ.">
+      <Card title="Điều khoản thương mại">
         <InfoList columns={2}>
           <InfoItem label="Hạn mức tín dụng">{customer.creditLimit === null ? null : formatMoney(customer.creditLimit)}</InfoItem>
           <InfoItem label="Thời hạn thanh toán">{customer.paymentTermDays === null ? null : `${customer.paymentTermDays} ngày`}</InfoItem>
@@ -450,7 +462,6 @@ function ContactsTab({ customer, onChanged }: { customer: CustomerDetailData; on
     <Card
       flush
       title="Người liên hệ"
-      subtitle="Người liên hệ chính được dùng mặc định trên báo giá, hợp đồng."
       icon={<Users size={16} />}
       extra={
         canWrite ? (
@@ -594,7 +605,6 @@ function ContactDialog({
       <label className={styles.checkbox}>
         <input type="checkbox" checked={form.isPrimary} disabled={contact?.isPrimary || first} onChange={(event) => set('isPrimary', event.target.checked)} />
         Người liên hệ chính
-        {first ? <span className={styles.fieldHint}> (người liên hệ đầu tiên luôn là người chính)</span> : null}
       </label>
     </CrmDialog>
   );
@@ -644,7 +654,6 @@ function OpportunitiesTab({
     <Card
       flush
       title="Dự án bán hàng"
-      subtitle="Bấm một dòng để mở dự án."
       icon={<Target size={16} />}
       extra={
         onCreate ? (

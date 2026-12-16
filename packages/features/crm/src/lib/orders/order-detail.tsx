@@ -21,7 +21,7 @@ import { Popconfirm, SearchableSelect, VnNumberInput, toast } from '@enterprise-
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { Banknote, CalendarClock, CalendarDays, FileText, Lock, PackageCheck, Pencil, Plus, Trash2, Truck, Undo2, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
+import { CrmDialog, Field, ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { MaterialPickerDialog } from '../components/material-picker';
 import { WarehouseSelect } from '../components/warehouse-select';
 import {
@@ -33,10 +33,13 @@ import {
   orderAction,
   requestIssueAll,
   saveDelivery,
+  submitObjectApproval,
   updateOrder,
+  withdrawObjectApproval,
   type OrderAction,
 } from '../crm-api';
-import { useCrm } from '../crm-context';
+import { approvalBlocksConfirm, ObjectApprovalCard } from '../approval-flows/object-approval-card';
+import { CrmReadOnlyScope, readOnlyCapabilities, useCrm } from '../crm-context';
 import { DocumentsPanel } from '../documents';
 import { OrderCreditCallout, OrderReceivableCard } from '../receivables/order-receivable-panel';
 import {
@@ -152,8 +155,10 @@ export function OrderDetail({
   onOpenQuote: (id: string) => void;
   onOpenReceivables?: (customerId: string) => void;
 }) {
-  const { capabilities, people, canAccessInventory } = useCrm();
+  const { people, canAccessInventory, capabilities: roleCapabilities } = useCrm();
   const [detail, setDetail] = useState<SalesOrderDetail>();
+  // Đơn chỉ thấy nhờ phạm vi xem theo nhánh: mọi quyền ghi tắt (máy chủ vẫn chặn 403).
+  const capabilities = detail?.readOnly ? readOnlyCapabilities(roleCapabilities) : roleCapabilities;
   const [stock, setStock] = useState<readonly CrmMaterialStock[]>([]);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -422,12 +427,18 @@ export function OrderDetail({
   ];
 
   return (
+    <CrmReadOnlyScope readOnly={order.readOnly}>
     <DetailPage>
       <DetailHeader
         backLabel="Đơn bán"
         onBack={onBack}
         code={order.code}
-        status={<StatusPill tone={ORDER_STATUS_TONE[order.status]}>{salesOrderStatusLabel(order.status, order.anyDelivered ?? progress.delivered > 0)}</StatusPill>}
+        status={
+          <>
+            <StatusPill tone={ORDER_STATUS_TONE[order.status]}>{salesOrderStatusLabel(order.status, order.anyDelivered ?? progress.delivered > 0)}</StatusPill>
+            {order.readOnly ? <ReadOnlyPill /> : null}
+          </>
+        }
         eyebrow={order.late ? <StatusPill tone="danger">Giao trễ</StatusPill> : undefined}
         title={
           <button type="button" className={local.titleLink} title="Mở hồ sơ khách hàng" onClick={() => onOpenCustomer(order.customerId)}>
@@ -486,7 +497,7 @@ export function OrderDetail({
                 </button>
               ) : null}
               <ActionMenu actions={menu} />
-              {actions.includes('confirm') ? (
+              {actions.includes('confirm') && !approvalBlocksConfirm(order.approval) ? (
                 <button type="button" className={styles.buttonPrimary} disabled={busy} onClick={() => setConfirming(true)}>
                   Xác nhận đơn
                 </button>
@@ -502,6 +513,15 @@ export function OrderDetail({
       />
 
       <StepsCard steps={orderSteps(order)} aria-label="Các bước của đơn" />
+      <ObjectApprovalCard
+        kind="ORDER"
+        id={order.id}
+        approval={order.approval}
+        canWrite={canWrite && order.status === 'DRAFT'}
+        busy={busy}
+        onSubmit={() => void run(() => submitObjectApproval('ORDER', order.id) as Promise<SalesOrderDetail>, 'Đã trình duyệt đơn.')}
+        onWithdraw={() => void run(() => withdrawObjectApproval('ORDER', order.id) as Promise<SalesOrderDetail>, 'Đã thu hồi lần trình duyệt.')}
+      />
       <OrderCreditCallout detail={order} onDecided={setDetail} />
       {missingNotice ? (
         <Callout tone="danger" title={MATERIAL_MISSING_LABEL} role="alert">
@@ -530,7 +550,8 @@ export function OrderDetail({
               tabs={[
                 { id: 'lines', label: 'Dòng hàng', count: order.lines.length },
                 { id: 'deliveries', label: 'Giao hàng', count: order.deliveries.length },
-                { id: 'documents', label: 'Tài liệu', count: fileCount },
+                // Tài liệu chưa mở theo phạm vi xem theo nhánh: đơn chỉ xem thì ẩn.
+                { id: 'documents', label: 'Tài liệu', count: fileCount, hidden: order.readOnly === true },
               ]}
             />
             {tab === 'lines' ? (
@@ -623,7 +644,6 @@ export function OrderDetail({
                     <EmptyState
                       title="Chưa có đợt giao nào"
                       icon={<Truck size={22} />}
-                      description={actions.includes('plan') ? 'Chia đơn thành một hay nhiều đợt giao; mỗi đợt yêu cầu Kho xuất riêng.' : undefined}
                       action={
                         actions.includes('plan') && order.lines.length ? (
                           <button type="button" className={styles.buttonPrimary} disabled={busy} onClick={() => setPlanning('new')}>
@@ -635,7 +655,7 @@ export function OrderDetail({
                   </Card>
                 )}
               </div>
-            ) : (
+            ) : order.readOnly ? null : (
               <div role="tabpanel" aria-label="Tài liệu của đơn">
                 <DocumentsPanel entityType="sales_order" entityId={order.id} onCountChange={setFileCount} />
               </div>
@@ -862,6 +882,7 @@ export function OrderDetail({
         />
       ) : null}
     </DetailPage>
+    </CrmReadOnlyScope>
   );
 }
 
@@ -1222,7 +1243,7 @@ function DeliveryDialog({
         <Field
           label="Kho xuất"
           error={warehouseError}
-          hint={warehouseError ? undefined : 'Bỏ trống: xuất từ kho đang giữ hàng của từng dòng (cột "Kho giữ hàng"); hàng ở nhiều kho thì tách mỗi kho một đợt.'}
+          help="Bỏ trống: xuất từ kho giữ hàng của từng dòng; hàng ở nhiều kho thì tách mỗi kho một đợt."
         >
           <SearchableSelect
             options={warehouseOptions(warehouses, warehouseCode || null)}
@@ -1240,7 +1261,6 @@ function DeliveryDialog({
       </FormSection>
       <FormSection
         title="Số lượng giao"
-        hint="Điền sẵn số còn lập được của từng dòng; để 0 hoặc trống là không giao dòng đó trong đợt này."
         columns={1}
         extra={
           <span className={local.inline}>
@@ -1324,7 +1344,6 @@ function IssueAllDialog({
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <p className={styles.muted}>Mỗi kho một đợt giao, trừ vào phần đang giữ của từng dòng; thủ kho chọn lô, serial rồi ghi sổ trên màn Kho.</p>
       <IssueAllSummaryList order={order} />
     </CrmDialog>
   );
@@ -1388,7 +1407,7 @@ function ConfirmOrderDialog({
       onClose={onClose}
       onSubmit={() => void submit()}
     >
-      <p className={styles.muted}>Hàng tồn kho được giữ ở Kho cho mọi dòng; thiếu tồn thì không giữ dòng nào và báo dòng thiếu.</p>
+      <p className={styles.muted}>Thiếu tồn thì không giữ dòng nào.</p>
       <label className={local.checkRow}>
         <input type="checkbox" checked={withIssue} disabled={saving} onChange={(event) => setWithIssue(event.target.checked)} />
         Yêu cầu xuất kho toàn bộ ngay sau khi xác nhận (mỗi kho một đợt)
@@ -1437,7 +1456,7 @@ function OrderHeaderDialog({
   return (
     <CrmDialog open wide title="Thông tin giao hàng" subtitle={`Đơn ${order.code}`} submitting={saving} dirty={dirty} onClose={onClose} onSubmit={() => void save()}>
       <FormSection>
-        <Field label="Ngày giao dự kiến" hint="Hạn giữ hàng = ngày giao dự kiến + 2 ngày">
+        <Field label="Ngày giao dự kiến" help="Hạn giữ hàng = ngày giao dự kiến + 2 ngày">
           <DatePickerInput value={expectedDeliveryDate || undefined} onChange={setExpectedDeliveryDate} height={38} aria-label="Ngày giao dự kiến" />
         </Field>
         <Field label="Kho giữ hàng mặc định" hint={warehouses.length ? `Kho đang có hàng: ${warehouses.join(', ')}` : undefined}>

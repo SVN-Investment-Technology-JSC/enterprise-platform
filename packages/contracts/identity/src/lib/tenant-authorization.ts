@@ -555,12 +555,13 @@ export const TENANT_PERMISSION_ACTIONS = [
   ...HRM_PERMISSION_ACTIONS,
   { key: 'inventory.document.reverse', group: 'Kho & Tài sản', label: 'Đảo chứng từ kho đã ghi sổ (dùng kèm quyền duyệt chứng từ kho)' },
   { key: 'inventory.material.delete', group: 'Kho & Tài sản', label: 'Xoá vĩnh viễn mã vật tư chưa có liên kết (dùng kèm quyền quản lý kho)' },
-  { key: 'inventory.cost.read', group: 'Kho & Tài sản', label: 'Xem giá vốn, đơn giá nhập, giá trị tồn và chênh lệch kiểm kê (không có quyền này thì các cột giá bị ẩn)' },
+  { key: 'inventory.cost.read', group: 'Kho & Tài sản', label: 'Xem giá vốn, giá nhập, giá trị tồn và chênh lệch kiểm kê' },
+  { key: 'inventory.cost.write', group: 'Kho & Tài sản', label: 'Sửa giá nhập và giá vốn của vật tư (đã gồm xem giá vốn)' },
   { key: 'inventory.read', group: 'Kho & Tài sản', label: 'Vào Kho & Tài sản, xem tồn kho, chứng từ, thiết bị (không gồm giá vốn)' },
   {
     key: 'inventory.manage',
     group: 'Kho & Tài sản',
-    label: 'Quản lý kho, tài sản, danh mục và cấu hình; đã gồm nhập xuất, kiểm kê, duyệt chứng từ, chất lượng và xem giá vốn (không gồm xoá vĩnh viễn và đảo chứng từ)',
+    label: 'Quản lý kho, tài sản, danh mục và cấu hình; đã gồm nhập xuất, kiểm kê, duyệt chứng từ, chất lượng, xem và sửa giá vốn (không gồm xoá vĩnh viễn và đảo chứng từ)',
   },
   {
     key: 'inventory.transaction.write',
@@ -719,11 +720,6 @@ export const TENANT_PERMISSION_ACTIONS = [
     label: 'Đặt phòng họp khi Lịch biểu đang giới hạn người được đặt (cần thêm quyền tạo lịch)',
   },
   {
-    key: 'core.calendar.fleet.dispatch',
-    group: 'Hệ thống · Lịch biểu',
-    label: 'Điều xe: xếp, sửa, huỷ lịch điều xe (xem lịch điều xe chỉ cần quyền xem Lịch biểu)',
-  },
-  {
     key: 'core.calendar.view_team',
     group: 'Hệ thống · Lịch biểu',
     label: 'Xem lịch cấp dưới và thành viên các đơn vị mình làm trưởng',
@@ -741,12 +737,26 @@ export const TENANT_PERMISSION_ACTIONS = [
   {
     key: 'core.calendar.settings',
     group: 'Hệ thống · Lịch biểu',
-    label: 'Cấu hình Lịch biểu: loại lịch, phòng họp, công cụ hỗ trợ, nguồn tự động, giờ hiển thị; đã gồm khai báo xe, tài xế và điều xe',
+    label: 'Cấu hình Lịch biểu: loại lịch, phòng họp, công cụ hỗ trợ, nguồn tự động, giờ hiển thị; đã gồm khai báo xe, tài xế',
+  },
+  // Điều xe (Lịch biểu): chỉ đăng ký xe (request) và khai báo xe, tài xế (manage) là quyền chung. NGƯỜI DUYỆT đăng ký và NGƯỜI ĐIỀU CHỈNH lịch đã duyệt là cấu hình riêng của
+  // Lịch biểu (Cài đặt, Duyệt xe), không nằm ở phân quyền chung vì không phải ai quản lý cũng được duyệt. Khoá `dispatch` cũ đã NGƯNG (không còn tác dụng điều xe, ẩn khỏi
+  // màn Phân quyền: xem `TENANT_RETIRED_ACTION_KEYS`); vẫn giữ trong danh mục để vai trò đang có không vỡ và lịch sử hiển thị đúng nhãn.
+  // Không có quyền nào được gán sẵn cho vai trò nào (không migration): quản trị cấp ở Phân quyền hoặc dùng gói chọn nhanh.
+  {
+    key: 'core.calendar.fleet.request',
+    group: 'Hệ thống · Lịch biểu · Điều xe',
+    label: 'Đăng ký xe: gửi, sửa, huỷ đăng ký xe của chính mình và xem trạng thái (chưa được tự xếp xe)',
+  },
+  {
+    key: 'core.calendar.fleet.dispatch',
+    group: 'Hệ thống · Lịch biểu · Điều xe',
+    label: 'Điều xe (cũ, đã ngưng): không còn tác dụng; người duyệt và người điều chỉnh chọn ở Lịch biểu, Cài đặt, Duyệt xe',
   },
   {
     key: 'core.calendar.fleet.manage',
-    group: 'Hệ thống · Lịch biểu',
-    label: 'Khai báo xe và tài xế dùng cho lịch điều xe (không gồm cấu hình Lịch biểu khác)',
+    group: 'Hệ thống · Lịch biểu · Điều xe',
+    label: 'Quản lý xe và tài xế: khai báo xe, tài xế dùng cho lịch điều xe (không gồm cấu hình Lịch biểu khác)',
   },
   // Chat nội bộ là chức năng chung của core. Cuộc chung toàn công ty (mọi người đều là thành viên) không có "chủ nhóm", nên đổi ảnh
   // đại diện và tên của nó là quyền riêng, cấp cho quản trị. Nhóm thường vẫn theo luật của nhóm (thành viên đổi được).
@@ -862,9 +872,9 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Kinh doanh',
     label: 'Tạo và sửa khách hàng, lead, cơ hội, hoạt động, hồ sơ thầu, liên hệ (trong phạm vi xem của mình)',
   },
-  { key: 'crm.quote.write', group: 'Kinh doanh', label: 'Lập báo giá' },
+  { key: 'crm.quote.write', group: 'Kinh doanh', label: 'Lập báo giá (không gồm xem giá vốn, lợi nhuận)' },
   { key: 'crm.quote.approve', group: 'Kinh doanh', label: 'Duyệt báo giá' },
-  { key: 'crm.quote.cost.read', group: 'Kinh doanh', label: 'Xem giá vốn, lợi nhuận, biên: ở báo giá, phương án kinh doanh, chi tiết đơn, danh mục hàng, báo cáo doanh thu và Tổng quan (không có quyền này thì các số này bị ẩn)' },
+  { key: 'crm.quote.cost.read', group: 'Kinh doanh', label: 'Xem giá vốn, lợi nhuận, biên' },
   { key: 'crm.order.write', group: 'Kinh doanh', label: 'Lập và xác nhận đơn bán' },
   { key: 'crm.contract.write', group: 'Kinh doanh', label: 'Quản lý hợp đồng' },
   { key: 'crm.receivable.read', group: 'Kinh doanh', label: 'Xem công nợ phải thu: sổ công nợ, phiếu thu, báo cáo công nợ, thẻ công nợ ở Tổng quan và lịch sử tiền trong dòng thời gian khách' },
@@ -878,6 +888,11 @@ export const TENANT_PERMISSION_ACTIONS = [
     label: 'Tải lên, khoá và đổi đối tượng xem tài liệu CRM',
   },
   { key: 'crm.document.delete', group: 'Kinh doanh', label: 'Xoá tài liệu CRM' },
+  // Quy trình duyệt của Kinh doanh (sơ đồ duyệt báo giá, đơn vượt hạn mức). Cấp đích danh: không đi theo `crm.manage`.
+  { key: 'crm.approval_flow.read', group: 'Kinh doanh', label: 'Xem danh sách và sơ đồ Quy trình duyệt của Kinh doanh' },
+  { key: 'crm.approval_flow.write', group: 'Kinh doanh', label: 'Tạo, sửa, nhân bản Quy trình duyệt của Kinh doanh (điều kiện, bước duyệt, người duyệt, người theo dõi)' },
+  { key: 'crm.approval_flow.activate', group: 'Kinh doanh', label: 'Kích hoạt hoặc tạm dừng Quy trình duyệt của Kinh doanh (quyết định ai duyệt báo giá, đơn vượt hạn mức)' },
+  { key: 'crm.approval_flow.delete', group: 'Kinh doanh', label: 'Xoá Quy trình duyệt của Kinh doanh' },
   {
     key: 'crm.manage',
     group: 'Kinh doanh',
@@ -900,6 +915,10 @@ export const TENANT_PERMISSION_ACTIONS = [
   { key: 'report.source.inventory', group: 'Báo cáo · Nguồn dữ liệu', label: 'Dùng nguồn Kho (chỉ thấy phần được xem ở Kho & Tài sản)' },
   { key: 'report.source.crm', group: 'Báo cáo · Nguồn dữ liệu', label: 'Dùng nguồn CRM (chỉ thấy phần được xem ở CRM)' },
   { key: 'report.source.maintenance', group: 'Báo cáo · Nguồn dữ liệu', label: 'Dùng nguồn Bảo trì (chỉ thấy phần được xem ở Bảo trì)' },
+  // Mail (ứng dụng lõi): webmail nối hộp thư của nhà cung cấp mail hosting. Quyền ở đây chỉ cho vào và dùng hộp thư CỦA MÌNH
+  // (mật khẩu hộp thư do từng người nhập); không ai, kể cả quản trị, đọc được thư người khác. Không gán sẵn cho vai trò nào.
+  { key: 'mail.use', group: 'Mail', label: 'Dùng Mail: nối hộp thư công ty của mình, đọc và gửi thư' },
+  { key: 'mail.settings', group: 'Mail', label: 'Cấu hình máy chủ Mail của công ty (đã gồm dùng Mail; không đọc được thư người khác)' },
 ] as const;
 export type TenantAction = (typeof TENANT_PERMISSION_ACTIONS)[number]['key'];
 export interface TenantPermission {
@@ -975,9 +994,17 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'core.calendar.view_team': ['core.calendar.read'],
   'core.calendar.create': ['core.calendar.read'],
   'core.calendar.room.book': ['core.calendar.read'],
+  // Điều xe: đăng ký xe và khoá cũ `dispatch` (đã ngưng) chỉ gồm xem lịch; người duyệt, người điều chỉnh do Lịch biểu cấu hình (không phải quyền chung).
+  // `settings` vẫn bao hàm `dispatch` để vai trò đang có không vỡ, nhưng `dispatch` không còn cấp quyền duyệt hay điều chỉnh xe.
+  'core.calendar.fleet.request': ['core.calendar.read'],
   'core.calendar.fleet.dispatch': ['core.calendar.read'],
   'core.calendar.event.manage': ['core.calendar.read'],
-  'core.calendar.settings': ['core.calendar.read', 'core.calendar.fleet.dispatch', 'core.calendar.fleet.manage'],
+  'core.calendar.settings': [
+    'core.calendar.read',
+    'core.calendar.fleet.dispatch',
+    'core.calendar.fleet.request',
+    'core.calendar.fleet.manage',
+  ],
   'core.calendar.fleet.manage': ['core.calendar.read'],
   // Người dùng và Tổ chức: mọi quyền ghi đều cần xem được màn hình (menu và trang gác bằng quyền xem).
   'core.users.create': ['core.users.read'],
@@ -992,6 +1019,8 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'inventory.document.reverse': ['inventory.read'],
   'inventory.material.delete': ['inventory.read'],
   'inventory.cost.read': ['inventory.read'],
+  // Sửa giá nhập, giá vốn gồm xem được chúng (người sửa phải thấy số mình sửa).
+  'inventory.cost.write': ['inventory.read', 'inventory.cost.read'],
   // Quyền ghi và duyệt của Kho đều cần vào được Kho (Kho không có cổng `module.access`, guard hỏi `inventory.read`).
   'inventory.transaction.write': ['inventory.read'],
   'inventory.stocktake.create': ['inventory.read'],
@@ -1001,6 +1030,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'inventory.manage': [
     'inventory.read',
     'inventory.cost.read',
+    'inventory.cost.write',
     'inventory.transaction.write',
     'inventory.stocktake.create',
     'inventory.stocktake.approve',
@@ -1111,12 +1141,14 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   // Bán hàng: mọi quyền nghiệp vụ đều cần xem được phân hệ. `crm.manage` là quản trị cấu hình,
   // cố ý không kéo theo quyền lập báo giá, đơn, hợp đồng hay thu tiền.
   // Tài liệu: quản trị bán hàng tải lên và mở khoá được; quyền xoá cấp đích danh (như Workspace, Hệ dùng chung).
-  // Giá vốn, lợi nhuận: người lập, duyệt báo giá và quản trị bán hàng đều thấy; người chỉ xem thì cấp riêng.
+  // Giá vốn, lợi nhuận, biên là thông tin nội bộ: chỉ quản trị bán hàng và người duyệt báo giá (cần thấy biên để duyệt) có sẵn;
+  // người lập báo giá KHÔNG có (cấp riêng `crm.quote.cost.read`), nhưng vẫn lập, sửa, gửi duyệt và in báo giá bình thường.
   'crm.manage': ['crm.read', 'crm.read.all', 'crm.receivable.read', 'crm.document.internal.read', 'crm.document.write', 'crm.quote.cost.read'],
   'crm.read.all': ['crm.read'],
   'crm.opportunity.write': ['crm.read'],
   'crm.quote.delete': ['crm.read'],
-  'crm.quote.write': ['crm.read', 'crm.quote.cost.read'],
+  'crm.quote.write': ['crm.read'],
+  // Người duyệt thấy giá vốn, biên để quyết định: giữ bao hàm để người đang giữ quyền duyệt không mất. Quyền duyệt chỉ cấp cho người được tin cậy.
   'crm.quote.approve': ['crm.read', 'crm.quote.cost.read'],
   'crm.quote.cost.read': ['crm.read'],
   'crm.order.cancel.returned': ['crm.read'],
@@ -1133,12 +1165,17 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'crm.document.internal.read': ['crm.read'],
   'crm.document.write': ['crm.read', 'crm.document.internal.read'],
   'crm.document.delete': ['crm.read'],
+  'crm.approval_flow.read': ['crm.read'],
+  'crm.approval_flow.write': ['crm.read', 'crm.approval_flow.read'],
+  'crm.approval_flow.activate': ['crm.read', 'crm.approval_flow.read'],
+  'crm.approval_flow.delete': ['crm.read', 'crm.approval_flow.read'],
   // Báo cáo: tạo, chia sẻ, xuất đều cần vào được phân hệ; quản lý gồm các quyền thao tác báo cáo nhưng KHÔNG gồm nguồn
   // dữ liệu (nguồn cấp riêng theo từng phân hệ gốc).
   'report.create': ['report.access'],
   'report.share': ['report.access'],
   'report.export': ['report.access'],
   'report.manage': ['report.access', 'report.create', 'report.share', 'report.export'],
+  'mail.settings': ['mail.use'],
   'report.source.hrm': ['report.access'],
   'report.source.workspace': ['report.access'],
   'report.source.finance': ['report.access'],

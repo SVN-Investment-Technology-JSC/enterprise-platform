@@ -198,8 +198,8 @@ export function PromotionSettings() {
           onRowClick={(row) => setEditing(row)}
           empty={
             filtered
-              ? { title: 'Không có khuyến mãi phù hợp bộ lọc', description: 'Thử bỏ bớt điều kiện lọc.' }
-              : { title: 'Chưa có khuyến mãi nào trong danh mục', description: PROMOTION_NOT_DEDUCTED_NOTE, icon: <Gift size={22} />, action: add }
+              ? { title: 'Không có khuyến mãi phù hợp bộ lọc' }
+              : { title: 'Chưa có khuyến mãi nào trong danh mục', icon: <Gift size={22} />, action: add }
           }
         />
       </Card>
@@ -258,7 +258,7 @@ function PromotionDialog({ row, onClose, onSaved }: { row?: PromotionCatalogItem
         <FieldGroup label="Loại" required wide>
           <ChipGroup<PromotionKind> aria-label="Loại khuyến mãi" options={kindOptions} value={values.kind} onChange={(next) => form.set('kind', next)} />
         </FieldGroup>
-        <Field label="Mã" required hint="Tự viết hoa khi lưu">
+        <Field label="Mã" required help="Tự viết hoa khi lưu">
           <input aria-label="Mã" className={styles.input} value={values.code} maxLength={40} onChange={(event) => form.set('code', event.target.value)} />
         </Field>
         <Field label="Tên" required>
@@ -277,7 +277,7 @@ function PromotionDialog({ row, onClose, onSaved }: { row?: PromotionCatalogItem
             onChange={(next) => form.set('discountType', next)}
           />
         </FieldGroup>
-        <Field label={percent ? 'Giá trị (%)' : 'Giá trị (đồng)'} hint={values.discountType === 'NONE' ? 'Không áp dụng' : percent ? 'Từ 0 đến 100' : undefined}>
+        <Field label={percent ? 'Giá trị (%)' : 'Giá trị (đồng)'} help={values.discountType === 'NONE' ? 'Không áp dụng' : percent ? 'Từ 0 đến 100' : undefined}>
           <VnNumberInput
             aria-label="Giá trị"
             className={styles.input}
@@ -288,7 +288,7 @@ function PromotionDialog({ row, onClose, onSaved }: { row?: PromotionCatalogItem
           />
         </Field>
       </FormSection>
-      <FormSection title="Hiệu lực" hint="Bỏ trống là không giới hạn.">
+      <FormSection title="Hiệu lực">
         <Field label="Hiệu lực từ ngày">
           <DatePickerInput value={values.validFrom || undefined} onChange={(value) => form.set('validFrom', value)} height={38} aria-label="Hiệu lực từ ngày" />
         </Field>
