@@ -172,7 +172,20 @@ describe('resolveEffectiveFeatures', () => {
   it('mặc định bật khi không có ghi đè và không có gói', () => {
     const features = resolveEffectiveFeatures({ now: NOW });
     expect(features.length).toBeGreaterThan(0);
-    expect(features.every((item) => item.enabled && item.source === 'default')).toBe(true);
+    // Tính năng tích hợp bên ngoài (Google Drive cá nhân) mặc định TẮT; mọi tính năng còn lại mặc định bật.
+    expect(features.filter((item) => item.featureKey !== 'feature.google_drive').every((item) => item.enabled && item.source === 'default')).toBe(true);
+    expect(features.find((item) => item.featureKey === 'feature.google_drive')).toMatchObject({ enabled: false, source: 'default' });
+  });
+
+  it('Google Drive cá nhân: gói "không giới hạn mặc định" không tự bật; bật rõ ở gói, ghi đè theo tenant hoặc mặc định hệ thống thì bật', () => {
+    const find = (features: ReturnType<typeof resolveEffectiveFeatures>) => features.find((item) => item.featureKey === 'feature.google_drive');
+    expect(find(resolveEffectiveFeatures({ now: NOW, planUnlimitedByDefault: true }))).toMatchObject({ enabled: false });
+    expect(find(resolveEffectiveFeatures({ now: NOW, planUnlimitedByDefault: true }))?.source).toBe('default');
+    expect(find(resolveEffectiveFeatures({ now: NOW, planFeatures: [{ feature_key: 'feature.google_drive', enabled: true, plan_key: 'pro' }] }))).toMatchObject({ enabled: true, source: 'plan' });
+    expect(find(resolveEffectiveFeatures({ now: NOW, featureOverrides: [{ feature_key: 'feature.google_drive', enabled: true, expires_at: null }] }))).toMatchObject({ enabled: true, source: 'override' });
+    expect(find(resolveEffectiveFeatures({ now: NOW, systemFeatureDefaults: [{ feature_key: 'feature.google_drive', enabled: true }] }))).toMatchObject({ enabled: true, source: 'default' });
+    // Các tính năng khác vẫn theo gói "không giới hạn mặc định" như cũ.
+    expect(resolveEffectiveFeatures({ now: NOW, planUnlimitedByDefault: true }).find((item) => item.featureKey === 'feature.video_call')).toMatchObject({ enabled: true });
   });
 
   it('ghi đè thắng gói; gói thắng mặc định', () => {

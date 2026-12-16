@@ -25,7 +25,7 @@ const STORAGE_SETTINGS_ROUTE = /\/settings\/(storage|nas)\b/;
  * Google Drive cá nhân: thao tác trên kết nối và lối tắt của CHÍNH người dùng (kết nối, ngắt kết nối, thêm lối tắt...) chỉ cần `shared.read`;
  * quyền ghi/tải tài liệu của thao tác cụ thể (nhập vào thư mục, xuất tệp, đặt lối tắt vào thư mục dùng chung) kiểm ở tầng application.
  */
-const GOOGLE_DRIVE_ROUTE = /\/v1\/google-drive(\/|$)/;
+const GOOGLE_DRIVE_ROUTE = /^(?:\/api\/shared)?\/v1\/google-drive(?:\/|$)/;
 /**
  * Route đọc sẵn của Trợ lý. Không phân biệt hoa thường như bộ định tuyến Express, để
  * đường dẫn viết hoa không lọt sang nhánh token chung mà vẫn tới đúng controller.

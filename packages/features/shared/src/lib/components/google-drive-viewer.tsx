@@ -9,10 +9,13 @@ import * as api from '../shared-api';
 import styles from '../shared.module.scss';
 import { Dialog } from './dialog';
 
+/** Chuyển trang (tách riêng để test thay thế được). */
+export const navigation = { go: (url: string) => window.location.assign(url) };
+
 /** Chuyển trình duyệt sang trang đồng ý của Google (đổi tài khoản cũng đi đường này). */
 export async function connectGoogle(level?: 'file' | 'readonly'): Promise<void> {
   const { authUrl } = await drive.startDriveConnect({ returnTo: 'web', level });
-  window.location.assign(authUrl);
+  navigation.go(authUrl);
 }
 
 type Pending = { readonly shortcut: GoogleDriveShortcut; readonly access?: GoogleDriveViewAccess; readonly busy: boolean };

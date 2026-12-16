@@ -319,3 +319,57 @@ describe('SharedAccessGuard bật tắt cờ Trợ lý được đọc', () => {
     await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 403 });
   });
 });
+
+describe('SharedAccessGuard: Google Drive cá nhân', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => { global.fetch = originalFetch; });
+
+  function setup(permissions: string[], method: string, path: string) {
+    jest.mocked(jwtVerify).mockResolvedValue({
+      payload: { principal: { kind: 'tenant-user', userId: 'u1', sessionId: 's1', tenantId: 't1' } },
+    } as unknown as Awaited<ReturnType<typeof jwtVerify>>);
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        allowed: true,
+        database: { tenantId: 't1' },
+        principal: { tenantId: 't1', userId: 'u1', roles: [], permissions },
+      }),
+    });
+    const guard = new SharedAccessGuard({ register: jest.fn() } as unknown as TenantDatabaseRegistry, router);
+    const request = {
+      method, path,
+      headers: { authorization: 'Bearer token', 'x-csrf-token': 'csrf' } as Record<string, string>,
+      cookies: { ep_csrf: 'csrf' },
+      sharedActor: undefined as undefined | Record<string, unknown>,
+    };
+    const context = { switchToHttp: () => ({ getRequest: () => request }) } as unknown as ExecutionContext;
+    return { guard, request, context };
+  }
+
+  it('người chỉ có quyền xem vẫn kết nối, ngắt kết nối và thêm lối tắt Google Drive của chính mình (quyền chi tiết kiểm ở tầng application)', async () => {
+    for (const [method, path] of [
+      ['POST', '/api/shared/v1/google-drive/connect'],
+      ['DELETE', '/api/shared/v1/google-drive/connection'],
+      ['POST', '/api/shared/v1/google-drive/shortcuts'],
+      ['GET', '/api/shared/v1/google-drive/callback'],
+    ] as const) {
+      const { guard, context, request } = setup(['shared.read'], method, path);
+      await expect(guard.canActivate(context)).resolves.toBe(true);
+      expect(request.sharedActor).toMatchObject({ userId: 'u1', canWriteDocuments: false, canDownloadDocuments: false });
+    }
+  });
+
+  it('ngoại lệ chỉ áp cho đường Google Drive: các thao tác ghi khác của người chỉ xem vẫn bị chặn', async () => {
+    for (const path of ['/api/shared/v1/documents', '/api/shared/v1/google-drive-gia/x', '/api/shared/v1/folders/f1/google-drive', '/api/shared/v1/documents/v1/google-drive/x']) {
+      const { guard, context } = setup(['shared.read'], 'POST', path);
+      await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 403 });
+    }
+  });
+
+  it('vẫn đòi CSRF với thao tác ghi Google Drive và đòi đăng nhập quyền shared.read', async () => {
+    const { guard, context, request } = setup(['shared.read'], 'POST', '/api/shared/v1/google-drive/connect');
+    request.headers = { authorization: 'Bearer token' };
+    await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 403 });
+  });
+});

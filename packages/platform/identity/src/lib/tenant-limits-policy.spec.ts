@@ -76,7 +76,10 @@ describe('gói unlimited_by_default (tenant đang chạy, gói full)', () => {
     expect(find(limits, 'active_users')).toMatchObject({ mode: 'unlimited', limitValue: null, source: 'plan', planKey: 'full' });
     expect(find(limits, 'projects_total')).toMatchObject({ mode: 'unlimited' });
     expect(find(limits, 'customers_total')).toMatchObject({ mode: 'unlimited' });
-    expect(resolveEffectiveFeatures(full).every((feature) => feature.enabled)).toBe(true);
+    const features = resolveEffectiveFeatures(full);
+    // Tính năng tích hợp bên ngoài mặc định tắt (Google Drive cá nhân) cần bật rõ, kể cả ở gói full; mọi tính năng khác bật như cũ.
+    expect(features.filter((feature) => feature.featureKey !== 'feature.google_drive').every((feature) => feature.enabled)).toBe(true);
+    expect(features.find((feature) => feature.featureKey === 'feature.google_drive')).toMatchObject({ enabled: false, source: 'default' });
   });
 
   it('dung lượng khai báo rõ trong gói được giữ nguyên (50 GB chặn cứng như trước)', () => {
