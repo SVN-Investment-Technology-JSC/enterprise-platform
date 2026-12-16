@@ -140,7 +140,13 @@ export const MODULE_SECTIONS: Readonly<Record<string, readonly ModuleSection[]>>
     hash('raci', 'Ma trận RCSI', 'Thiết kế'),
     hash('settings', 'Cài đặt', 'Quản trị'),
   ],
-  shared: [hash('library', 'Tài liệu công ty', 'Tài liệu')],
+  shared: [
+    hash('library', 'Tài liệu công ty', 'Tài liệu'),
+    // Mục Google Drive của tôi chỉ hiện với công ty đã bật tính năng; công ty tắt thì mở ra trang Tài liệu công ty.
+    hash('google-drive', 'Google Drive của tôi', 'Tài liệu · Google Drive'),
+    hash('google-drive/add', 'Thêm lối tắt Drive', 'Google Drive của tôi'),
+    hash('google-drive/connect', 'Kết nối Google Drive', 'Google Drive của tôi'),
+  ],
   social: [
     { label: 'Bảng tin', path: '/' },
     { label: 'Tường công ty', path: '/wall' },

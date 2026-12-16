@@ -68,7 +68,7 @@ export function loginUrlForCurrentPage(): string {
     : '/';
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // `authFetch` tự gắn cookie phiên, `x-csrf-token` và làm mới phiên một lần khi gặp 401.
   const response = await authFetch(`${API}${path}`, {
     ...init,

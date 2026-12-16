@@ -13,7 +13,7 @@ describe('Mục con của phân hệ cho ô tìm nhanh', () => {
       const seen = new Set<string>();
       for (const section of sections) {
         expect(section.label.trim()).not.toBe('');
-        expect(section.path).toMatch(/^(#[a-z-]+|\/[a-z0-9\-/?=]*)$/);
+        expect(section.path).toMatch(/^(#[a-z-]+(\/[a-z-]+)?|\/[a-z0-9\-/?=]*)$/);
         expect(seen.has(section.path)).toBe(false);
         seen.add(section.path);
       }

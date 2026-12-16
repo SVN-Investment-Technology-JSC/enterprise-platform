@@ -5,7 +5,7 @@ import {
   ModuleShell,
   type ModuleNavItem,
 } from '@enterprise-platform/feature-module-shell';
-import { AppIcon, type AppIconProps } from '@enterprise-platform/shared-ui';
+import { AppIcon, GoogleDriveIcon, type AppIconProps } from '@enterprise-platform/shared-ui';
 import {
   BarChart3,
   FileUp,
@@ -38,6 +38,7 @@ export type PlatformView =
   | 'login-theme'
   | 'data-import'
   | 'mail'
+  | 'google-drive'
   | 'billing'
   | 'reports';
 
@@ -64,6 +65,7 @@ const PAGES: readonly PlatformPage[] = [
   { id: 'login-theme', label: 'Giao diện đăng nhập', href: '/platform/login-theme', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: LogIn },
   { id: 'data-import', label: 'Nhập dữ liệu', href: '/platform/data-import', group: 'Dữ liệu & Tích hợp', icon: FileUp },
   { id: 'mail', label: 'Thư điện tử', href: '/platform/mail', group: 'Dữ liệu & Tích hợp', icon: Mail },
+  { id: 'google-drive', label: 'Google Drive', href: '/platform/google-drive', group: 'Dữ liệu & Tích hợp', icon: GoogleDriveIcon },
   { id: 'billing', label: 'Phí dịch vụ', href: '/platform/billing', group: 'Phí & báo cáo', icon: ReceiptText },
   { id: 'reports', label: 'Sử dụng & cảnh báo', href: '/platform/reports', group: 'Phí & báo cáo', icon: BarChart3 },
 ];
@@ -76,6 +78,7 @@ const PLATFORM_VIEW_SLOT: Partial<Record<PlatformView, AppIconProps['slot']>> = 
   'brand-standards': 'nav.brand-standards',
   'brand-slots': 'nav.brand-slots',
   'data-import': 'nav.data-import',
+  'google-drive': 'nav.google-drive',
   reports: 'nav.reports',
 };
 
@@ -112,6 +115,7 @@ export function PlatformShell({
     if (pathname.startsWith('/platform/tenants')) return 'tenants';
     if (pathname.startsWith('/platform/data-import')) return 'data-import';
     if (pathname.startsWith('/platform/mail')) return 'mail';
+    if (pathname.startsWith('/platform/google-drive')) return 'google-drive';
     if (pathname.startsWith('/platform/plans')) return 'plans';
     if (pathname.startsWith('/platform/limit-defaults')) return 'limit-defaults';
     if (pathname.startsWith('/platform/support-contact')) return 'support-contact';

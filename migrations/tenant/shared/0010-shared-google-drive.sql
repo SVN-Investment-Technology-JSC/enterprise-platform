@@ -51,8 +51,9 @@ CREATE TABLE IF NOT EXISTS shared_schema.google_drive_shortcuts (
     thumbnail_link    TEXT,
     drive_owner       VARCHAR(255),
     drive_modified_at TIMESTAMPTZ,
-    -- Thư mục Tài liệu chứa lối tắt; rỗng là chỉ nằm trong "Google Drive của tôi". Thư mục bị xoá hẳn thì lối tắt về chỗ riêng.
-    folder_id         UUID REFERENCES shared_schema.folders(id) ON DELETE SET NULL,
+    -- Thư mục Tài liệu chứa lối tắt; rỗng là chỉ nằm trong "Google Drive của tôi". Thư mục bị xoá hẳn (dọn Thùng rác) thì lối tắt đặt
+    -- trong đó đi theo (chỉ là tham chiếu, tệp trên Drive không bị động tới); dùng CASCADE để không vướng chỉ mục duy nhất ở dưới.
+    folder_id         UUID REFERENCES shared_schema.folders(id) ON DELETE CASCADE,
     status            VARCHAR(12) NOT NULL DEFAULT 'unknown' CHECK (status IN ('ok', 'no_access', 'missing', 'unknown')),
     checked_at        TIMESTAMPTZ,
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),

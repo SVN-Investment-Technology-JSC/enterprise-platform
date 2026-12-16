@@ -14,7 +14,7 @@ import type {
   GoogleTransferResult,
 } from '../application/google-drive-store.port.js';
 import type { SharedActor } from '../application/shared-actor.js';
-import { SharedNotProvisionedError } from '../domain/shared.error.js';
+import { SharedError, SharedNotProvisionedError } from '../domain/shared.error.js';
 
 const iso = (value: Date | string | null | undefined): string | null =>
   value ? (value instanceof Date ? value.toISOString() : new Date(value).toISOString()) : null;
@@ -253,11 +253,18 @@ export class PostgresGoogleDriveStore implements GoogleDriveStore {
       }),
     move: (tenantId: string, id: string, folderId: string | null) =>
       this.run(tenantId, async (pool) => {
-        const result = await pool.query<ShortcutDb>(
-          `UPDATE shared_schema.google_drive_shortcuts SET folder_id = $2, updated_at = now() WHERE id = $1 RETURNING ${SHORTCUT_COLUMNS}`,
-          [id, folderId],
-        );
-        return result.rows[0] ? toShortcut(result.rows[0]) : undefined;
+        try {
+          const result = await pool.query<ShortcutDb>(
+            `UPDATE shared_schema.google_drive_shortcuts SET folder_id = $2, updated_at = now() WHERE id = $1 RETURNING ${SHORTCUT_COLUMNS}`,
+            [id, folderId],
+          );
+          return result.rows[0] ? toShortcut(result.rows[0]) : undefined;
+        } catch (error) {
+          if ((error as { code?: string } | null)?.code === '23505') {
+            throw new SharedError('SHORTCUT_EXISTS', 'Bạn đã có lối tắt tới tệp này ở nơi đó.', 409);
+          }
+          throw error;
+        }
       }),
     remove: (tenantId: string, id: string) =>
       this.run(tenantId, async (pool) => {

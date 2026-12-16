@@ -7,6 +7,7 @@ import type {
   SharedDocumentSummary,
   SharedFolder,
 } from '@enterprise-platform/contracts-shared';
+import type { GoogleDriveShortcut } from '@enterprise-platform/contracts-shared';
 import { SHARED_PREVIEWABLE_CONTENT_TYPES } from '@enterprise-platform/contracts-shared';
 import { removeVietnameseTones, SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { Search } from 'lucide-react';
@@ -18,6 +19,8 @@ import { accessMap, ancestry, branchIds, childrenOf, expiryTone } from '../libra
 import * as api from '../shared-api';
 import styles from '../shared.module.scss';
 import { ConfirmDialog, type ConfirmRequest } from './confirm-dialog';
+import { useShortcutViewer } from './google-drive-viewer';
+import { loadShortcuts } from '../google-drive-api';
 import { ContentsTable, type ContentRow, type Selection } from './contents-table';
 import { ContextMenu, type MenuAnchor } from './context-menu';
 import { DocumentDetail, FolderDetail } from './detail-panel';
@@ -91,6 +94,8 @@ export interface LibraryViewProps {
   readonly onOpenTrash: () => void;
   /** Báo lên đầu trang nút nào hiện được, mỗi khi cây thư mục hay thư mục đang mở đổi. */
   readonly onAbilitiesChange: (abilities: LibraryAbilities) => void;
+  /** Google Drive cá nhân đang bật cho công ty: hiện lối tắt Drive đặt trong thư mục. */
+  readonly driveEnabled?: boolean;
 }
 
 export function LibraryView({
@@ -104,6 +109,7 @@ export function LibraryView({
   trash,
   onOpenTrash,
   onAbilitiesChange,
+  driveEnabled = false,
 }: LibraryViewProps) {
   const [folders, setFolders] = useState<SharedFolder[]>([]);
   const [foldersLoaded, setFoldersLoaded] = useState(false);
@@ -268,6 +274,23 @@ export function LibraryView({
     };
   }, [trash, flat, folderId, query, kind, status, reloadKey]);
 
+  // Lối tắt Google Drive đặt trong thư mục đang mở (chỉ khi xem thư mục, không phải kết quả tìm kiếm).
+  const [driveShortcuts, setDriveShortcuts] = useState<GoogleDriveShortcut[]>([]);
+  const driveViewer = useShortcutViewer();
+  useEffect(() => {
+    if (!driveEnabled || !folderId || trash || flat) {
+      setDriveShortcuts([]);
+      return;
+    }
+    let alive = true;
+    loadShortcuts({ folderId })
+      .then((body) => alive && setDriveShortcuts(body.items))
+      .catch(() => alive && setDriveShortcuts([]));
+    return () => {
+      alive = false;
+    };
+  }, [driveEnabled, folderId, trash, flat, reloadKey]);
+
   const rows = useMemo<ContentRow[]>(() => {
     const branch = folderId ? branchIds(folders, folderId) : undefined;
     const inBranch = (id: string) => !branch || branch.has(id);
@@ -300,8 +323,9 @@ export function LibraryView({
     return [
       ...folderRows.map((folder): ContentRow => ({ type: 'folder', folder })),
       ...documentRows.map((document): ContentRow => ({ type: 'document', document })),
+      ...driveShortcuts.map((shortcut): ContentRow => ({ type: 'shortcut', shortcut })),
     ];
-  }, [folders, folderId, documents, kind, query, status, flat]);
+  }, [folders, folderId, documents, kind, query, status, flat, driveShortcuts]);
 
   // Đổi thư mục, đổi bộ lọc thì bỏ chọn dòng cũ, trừ dòng đã hẹn chọn ở thư mục vừa mở.
   useEffect(() => {
@@ -531,7 +555,10 @@ export function LibraryView({
   };
 
   const openRowMenu = (row: ContentRow, anchor: MenuAnchor) => {
-    if (row.type === 'folder') {
+    if (row.type === 'shortcut') {
+      // Lối tắt Drive có menu riêng trong màn Google Drive của tôi; ở đây chỉ mở.
+      driveViewer.open(row.shortcut);
+    } else if (row.type === 'folder') {
       setSelection({ type: 'folder', id: row.folder.id });
       openMenu({ kind: 'folder', folder: row.folder }, anchor);
     } else {
@@ -720,6 +747,7 @@ export function LibraryView({
               onSelect={setSelection}
               onOpenFolder={(id) => onOpenFolder(id)}
               onOpenDocument={openDocument}
+              onOpenShortcut={driveViewer.open}
               onRowMenu={openRowMenu}
               onBlankMenu={openBlankMenu}
               drop={contentsDrop}
@@ -768,6 +796,7 @@ export function LibraryView({
         )}
       </div>
 
+      {driveViewer.element}
       <FolderDialog
         target={folderTarget}
         folders={folders}
