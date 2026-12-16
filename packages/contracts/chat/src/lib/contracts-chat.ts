@@ -983,6 +983,21 @@ export interface RegisterFcmDeviceRequest {
   readonly voipToken?: string;
   /** Máy chạy bản Debug Xcode: đẩy VoIP sang `api.sandbox.push.apple.com`. */
   readonly apnsSandbox?: boolean;
+  /** Phiên bản app đang chạy (vd `1.4.0`), để chỉ báo "có bản mới" cho máy còn bản cũ. App cũ không gửi. */
+  readonly appVersion?: string;
+  /** Số build (Android = versionCode, iOS = CFBundleVersion). */
+  readonly appBuild?: number;
+}
+
+/** Phiên bản app gửi khi đăng ký thiết bị: số chấm tối đa 4 phần, ≤ 32 ký tự. */
+const APP_VERSION_PATTERN = /^\d+(\.\d+){0,3}$/;
+
+export function isValidAppVersion(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 32 && APP_VERSION_PATTERN.test(value);
+}
+
+export function isValidAppBuild(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 2_147_483_647;
 }
 
 export interface DeleteFcmDeviceRequest {

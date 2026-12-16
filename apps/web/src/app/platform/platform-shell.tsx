@@ -17,6 +17,7 @@ import {
   Palette,
   Phone,
   ReceiptText,
+  Smartphone,
   SlidersHorizontal,
   Sparkles,
   Users,
@@ -32,6 +33,7 @@ export type PlatformView =
   | 'plans'
   | 'limit-defaults'
   | 'support-contact'
+  | 'mobile-app-version'
   | 'brand-studio'
   | 'brand-standards'
   | 'brand-slots'
@@ -58,6 +60,7 @@ const PAGES: readonly PlatformPage[] = [
   { id: 'plans', label: 'Gói dịch vụ & Hạn mức', href: '/platform/plans', group: 'Tổng quan & Quản trị', icon: Layers },
   { id: 'limit-defaults', label: 'Mặc định hệ thống', href: '/platform/limit-defaults', group: 'Tổng quan & Quản trị', icon: SlidersHorizontal },
   { id: 'support-contact', label: 'Thông tin liên hệ', href: '/platform/support-contact', group: 'Tổng quan & Quản trị', icon: Phone },
+  { id: 'mobile-app-version', label: 'Phiên bản ứng dụng di động', href: '/platform/mobile-app-version', group: 'Tổng quan & Quản trị', icon: Smartphone },
   { id: 'brand-studio', label: 'Thư viện icon', href: '/platform/brand-studio', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: Sparkles },
   { id: 'brand-standards', label: 'Bảng màu & quy chuẩn', href: '/platform/brand-studio/standards', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: Palette },
   { id: 'brand-slots', label: 'Vị trí sử dụng', href: '/platform/brand-studio/slots', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: LayoutGrid },
@@ -115,6 +118,7 @@ export function PlatformShell({
     if (pathname.startsWith('/platform/plans')) return 'plans';
     if (pathname.startsWith('/platform/limit-defaults')) return 'limit-defaults';
     if (pathname.startsWith('/platform/support-contact')) return 'support-contact';
+    if (pathname.startsWith('/platform/mobile-app-version')) return 'mobile-app-version';
     if (pathname.startsWith('/platform/billing')) return 'billing';
     if (pathname.startsWith('/platform/reports')) return 'reports';
     return 'dashboard';

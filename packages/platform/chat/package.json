@@ -20,6 +20,11 @@
       "import": "./src/reminders.ts",
       "default": "./src/reminders.ts"
     },
+    "./app-release": {
+      "types": "./src/app-release.ts",
+      "import": "./src/app-release.ts",
+      "default": "./src/app-release.ts"
+    },
     "./package.json": "./package.json"
   },
   "nx": {

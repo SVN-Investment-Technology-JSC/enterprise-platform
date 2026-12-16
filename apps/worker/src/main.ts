@@ -118,6 +118,7 @@ import {
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
 import { mailScheduledReady, mailWatchReady, sweepMail, sweepScheduled, type WatcherPool } from '@enterprise-platform/platform-mail/watcher';
 import { chatReminderReady, sweepChatReminders } from '@enterprise-platform/platform-chat/reminders';
+import { AppReleaseJob, AppReleaseSecrets, PgAppReleaseStore } from '@enterprise-platform/platform-chat/app-release';
 import type { Pool } from 'pg';
 import { createIntervalGate } from './job-interval';
 import { isStalePush, pushMaxAgeMs } from './push-age';
@@ -1157,6 +1158,34 @@ void consumer.start(handleMaintenanceEvent).catch((error) => {
   );
 });
 
+// Báo "có bản app mới" (docs/mobile-app-version.md): tự phát hiện bản mới trên App Store / Google Play (nếu bật ở Super admin) và gửi FCM
+// tới thiết bị còn bản cũ ở mọi tenant. Nhịp riêng, không chặn tick 1 giây; gửi tuần tự từng tenant dưới khoá SHARED của vòng đời tenant.
+const APP_RELEASE_INTERVAL_MS = Number(process.env.WORKER_APP_RELEASE_INTERVAL_MS ?? 30_000);
+const appRelease = new AppReleaseJob(new PgAppReleaseStore(platformPool), firebaseAdminSender(), {
+  list: async () => activeTenantDatabases(),
+  withPool: async (tenantId, work) => {
+    const database = await activeTenantDatabase(tenantId);
+    if (!database) return { executed: false };
+    const outcome = await withActiveTenant(
+      platformPool,
+      tenantId,
+      async () => work((await tenantPools.forTenant(database)) as unknown as Pool),
+      { mode: 'shared' },
+    );
+    return outcome.executed ? { executed: true, value: outcome.value } : { executed: false };
+  },
+}, { secrets: AppReleaseSecrets.fromEnv() });
+let appReleaseRunning = false;
+const appReleaseTimer = APP_RELEASE_INTERVAL_MS > 0
+  ? setInterval(() => {
+      if (appReleaseRunning) return;
+      appReleaseRunning = true;
+      void appRelease.runOnce().finally(() => {
+        appReleaseRunning = false;
+      });
+    }, APP_RELEASE_INTERVAL_MS)
+  : undefined;
+
 let relayDatabases: readonly TenantDatabaseReference[] = [];
 
 async function tick() {
@@ -1222,6 +1251,7 @@ const fastRelayTimer = RELAY_FAST_INTERVAL_MS > 0
 async function shutdown() {
   clearInterval(timer);
   if (fastRelayTimer) clearInterval(fastRelayTimer);
+  if (appReleaseTimer) clearInterval(appReleaseTimer);
   deletion.close();
   await Promise.all([
     provisioning.close(),
