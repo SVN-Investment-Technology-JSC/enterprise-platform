@@ -9,7 +9,7 @@ import {
 } from '@enterprise-platform/contracts-procedure-engine';
 import { DataGrid, formatCurrencyVn, type DataGridColumn } from '@enterprise-platform/shared-ui';
 import { Pencil } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { saveProcedureProjectAllocations } from '../procedure-api';
 import { loadProjectBudgetRoom, loadRelatedProjects, type RelatedProject } from '../workspace-api';
 import {
@@ -17,6 +17,7 @@ import {
   allocationDraftIssues,
   allocationDraftRows,
   allocationInputs,
+  useNarrow,
   type AllocationDraftRow,
 } from './project-allocation-table';
 import styles from './project-allocation-table.module.scss';
@@ -73,6 +74,8 @@ export function ProjectAllocationPanel({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [projects, setProjects] = useState<RelatedProject[]>();
+  const sectionRef = useRef<HTMLElement>(null);
+  const narrow = useNarrow(sectionRef);
 
   const financeStep = instance.steps.find((step) => step.integration?.splitByProject);
   const vouchers = useMemo(
@@ -131,6 +134,31 @@ export function ProjectAllocationPanel({
     }
   };
 
+  const voucherText = (row: Row) => {
+    const item = vouchers.get(row.key);
+    return item ? [item.code, ITEM_STATE[item.state]].filter(Boolean).join(' · ') : '—';
+  };
+  const money = (row: Row) => (Number.isFinite(row.amount) ? `${formatCurrencyVn(row.amount)} đ` : '—');
+  // Điện thoại: một cột gộp (dự án, số tiền, công việc, phiếu) thay cho bảng nhiều cột phải cuộn ngang.
+  const narrowColumns: DataGridColumn<Row>[] = [
+    {
+      key: 'project',
+      title: 'Dự án',
+      sortValue: (row) => row.projectCode,
+      render: (row) => (
+        <div className={styles.projectCell}>
+          <strong className={styles.projectFixed}>
+            {row.index}. {row.projectCode}
+            {row.projectName ? ` - ${row.projectName}` : ''}
+          </strong>
+          <span>{money(row)}</span>
+          <span className={styles.note}>
+            {workItemLabel(instance, row)} · {voucherText(row)}
+          </span>
+        </div>
+      ),
+    },
+  ];
   const columns: DataGridColumn<Row>[] = [
     { key: 'index', title: '#', width: 40, sortValue: (row) => row.index, render: (row) => row.index },
     {
@@ -174,7 +202,7 @@ export function ProjectAllocationPanel({
   ];
 
   return (
-    <section className={styles.block} aria-label="Phân bổ theo dự án">
+    <section className={styles.block} aria-label="Phân bổ theo dự án" ref={sectionRef}>
       {editing ? (
         <>
           <ProjectAllocationTable
@@ -218,7 +246,7 @@ export function ProjectAllocationPanel({
             ) : null}
           </div>
           <DataGrid
-            columns={columns}
+            columns={narrow ? narrowColumns : columns}
             rows={allocations.map((row, index) => ({ ...row, index: index + 1 }))}
             rowKey={(row) => row.key}
             maxHeight={320}

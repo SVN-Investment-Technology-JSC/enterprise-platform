@@ -10,7 +10,7 @@ import {
 } from '@enterprise-platform/contracts-procedure-engine';
 import { DataGrid, SearchableSelect, VnNumberInput, formatCurrencyVn, type DataGridColumn } from '@enterprise-platform/shared-ui';
 import { Plus, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type RefObject } from 'react';
 import { HelpTip } from './help-tip';
 import styles from './project-allocation-table.module.scss';
 
@@ -34,6 +34,19 @@ export interface AllocationProjectOption {
   readonly id: string;
   readonly code: string;
   readonly name: string;
+}
+
+/** Khung đang hẹp hơn `limit` px (bảng chuyển sang bố cục gộp cột cho điện thoại). */
+export function useNarrow(ref: RefObject<HTMLElement | null>, limit = 520): boolean {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => setNarrow((entries[0]?.contentRect.width ?? limit) < limit));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref, limit]);
+  return narrow;
 }
 
 let uidCounter = 0;
@@ -174,6 +187,8 @@ export function ProjectAllocationTable({
   const [budget, setBudget] = useState<Record<string, number | null>>({});
   const requested = useRef(new Set<string>());
   const wrapRef = useRef<HTMLDivElement>(null);
+  // Màn hẹp (điện thoại): gộp dự án và số tiền vào một cột để không phải cuộn ngang.
+  const compact = useNarrow(wrapRef);
 
   const issues = useMemo(() => allocationDraftIssues(rows, applyToAll, maxProjects), [rows, applyToAll, maxProjects]);
   const rowIssues = useMemo(() => {
@@ -245,14 +260,7 @@ export function ProjectAllocationTable({
     ),
   });
 
-  const columns: DataGridColumn<GridRow>[] = [
-    { key: 'index', title: '#', width: 44, sortValue: (row) => row.index, render: (row) => <span className={styles.index}>{row.index + 1}</span> },
-    {
-      key: 'project',
-      title: 'Dự án',
-      width: 260,
-      sortValue: (row) => row.projectCode,
-      render: (row) => {
+  const renderProject = (row: GridRow) => {
         // Dòng đã lưu giữ nguyên dự án (server không cho đổi dự án của dòng cũ: xoá dòng rồi thêm dòng mới).
         const fixed = disabled || Boolean(row.key);
         return (
@@ -279,15 +287,8 @@ export function ProjectAllocationTable({
             {row.index === 0 ? <span className={styles.primaryTag}>Dự án chính</span> : null}
           </div>
         );
-      },
-    },
-    {
-      key: 'amount',
-      title: 'Số tiền (đ)',
-      width: 170,
-      align: 'right',
-      sortValue: (row) => (row.amount === '' ? null : Number(row.amount)),
-      render: (row) => {
+      };
+  const renderAmount = (row: GridRow) => {
         const posted = Boolean(row.key && postedKeys?.has(row.key));
         const room = row.projectId ? budget[row.projectId] : undefined;
         const over = typeof room === 'number' && Number(row.amount || 0) > room;
@@ -322,8 +323,44 @@ export function ProjectAllocationTable({
             ) : null}
           </div>
         );
-      },
-    },
+      };
+
+  const columns: DataGridColumn<GridRow>[] = [
+    ...(compact
+      ? []
+      : [{ key: 'index', title: '#', width: 44, sortValue: (row: GridRow) => row.index, render: (row: GridRow) => <span className={styles.index}>{row.index + 1}</span> }]),
+    ...(compact
+      ? [
+          {
+            key: 'project',
+            title: 'Dự án / số tiền',
+            width: 226,
+            sortValue: (row: GridRow) => row.projectCode,
+            render: (row: GridRow) => (
+              <div className={styles.projectCell}>
+                {renderProject(row)}
+                {renderAmount(row)}
+              </div>
+            ),
+          },
+        ]
+      : [
+          {
+            key: 'project',
+            title: 'Dự án',
+            width: 260,
+            sortValue: (row: GridRow) => row.projectCode,
+            render: renderProject,
+          },
+          {
+            key: 'amount',
+            title: 'Số tiền (đ)',
+            width: 170,
+            align: 'right' as const,
+            sortValue: (row: GridRow) => (row.amount === '' ? null : Number(row.amount)),
+            render: renderAmount,
+          },
+        ]),
     ...(applyToAll
       ? []
       : [
@@ -335,7 +372,7 @@ export function ProjectAllocationTable({
     {
       key: 'actions',
       title: '',
-      width: 48,
+      width: compact ? 38 : 48,
       render: (row) => {
         const locked = disabled || (lockPrimary && row.index === 0 && Boolean(row.key)) || Boolean(row.key && postedKeys?.has(row.key));
         return (
