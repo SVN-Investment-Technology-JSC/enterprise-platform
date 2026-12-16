@@ -29,7 +29,7 @@ import {
   PROCEDURE_LINKED_INITIATOR_LABELS,
   PROCEDURE_LINKED_INITIATORS,
 } from '@enterprise-platform/contracts-procedure-engine';
-import { MinimalPopupForm, SearchableSelect } from '@enterprise-platform/shared-ui';
+import { MinimalPopupForm, SearchableSelect, VnNumberInput } from '@enterprise-platform/shared-ui';
 import { FormulaOperandEditor } from './formula-operand-editor';
 import { Landmark, ListChecks, Plus, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -610,6 +610,49 @@ export function StepConfigDialog({
                     setFinance((current) => (current ? { ...current, returnToStepId: value || undefined } : current))
                   }
                 />
+              </div>
+
+              <div className={styles.fieldRow}>
+                <label className={styles.financeToggle}>
+                  <input
+                    type="checkbox"
+                    checked={finance.splitByProject === true}
+                    disabled={readOnly}
+                    onChange={(event) =>
+                      setFinance((current) => {
+                        if (!current) return current;
+                        const { splitByProject: _split, maxProjects: _max, ...rest } = current;
+                        return event.target.checked ? { ...rest, splitByProject: true } : rest;
+                      })
+                    }
+                  />
+                  <span>Tách phiếu theo dự án (một hồ sơ nhiều dự án)</span>
+                </label>
+                <small className={styles.hint}>
+                  Người mở hồ sơ nhập bảng phân bổ: mỗi dự án một số tiền. Cùng một luồng duyệt; bước này sinh mỗi dự án một phiếu và
+                  đóng khi mọi phiếu còn hiệu lực đã ghi sổ. Số tiền của hồ sơ tự bằng tổng (cần thuộc tính số tiền cấp quy trình,
+                  không dùng công thức). Mỗi dự án có một công việc bên Workspace trỏ về cùng hồ sơ.
+                </small>
+                {finance.splitByProject ? (
+                  <label className={styles.fieldRow}>
+                    <span>Số dự án tối đa trong một hồ sơ (bỏ trống = không giới hạn)</span>
+                    <VnNumberInput
+                      value={finance.maxProjects ? String(finance.maxProjects) : ''}
+                      maxDecimals={0}
+                      disabled={readOnly}
+                      placeholder="Không giới hạn"
+                      aria-label="Số dự án tối đa"
+                      onChange={(value) =>
+                        setFinance((current) => {
+                          if (!current) return current;
+                          const { maxProjects: _max, ...rest } = current;
+                          const parsed = Number(value);
+                          return value && Number.isInteger(parsed) && parsed > 0 ? { ...rest, maxProjects: parsed } : rest;
+                        })
+                      }
+                    />
+                  </label>
+                ) : null}
               </div>
 
               {extraRoles.length ? (

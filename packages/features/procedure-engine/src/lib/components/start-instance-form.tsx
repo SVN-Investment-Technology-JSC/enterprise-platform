@@ -1,13 +1,19 @@
 'use client';
 
 import type { TenantOrganizationSnapshot } from '@enterprise-platform/contracts-organization';
-import type { ProcedureDefinition } from '@enterprise-platform/contracts-procedure-engine';
+import {
+  definitionMaxProjects,
+  definitionSplitsByProject,
+  type ProcedureDefinition,
+  type ProcedureProjectAllocationInput,
+} from '@enterprise-platform/contracts-procedure-engine';
 import { useAssistantEmbed } from '@enterprise-platform/feature-module-shell';
 import { MinimalPopupForm, SearchableSelect } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { StartPrefillValues } from '../assistant-start-draft';
 import {
+  loadProjectBudgetRoom,
   loadProjectPeople,
   loadProjectWorkItems,
   loadRelatedProjects,
@@ -23,6 +29,13 @@ import {
 } from '../workspace-api';
 import { submitterOptionsOf } from '../submitter-options';
 import { WorkItemTreePicker } from './work-item-tree-picker';
+import {
+  ProjectAllocationTable,
+  allocationDraftIssues,
+  allocationInputs,
+  emptyAllocationRow,
+  type AllocationDraftRow,
+} from './project-allocation-table';
 import styles from './workspace-board.module.scss';
 
 /** Người dùng tự mở hồ sơ phải chọn dự án (Quy trình cũng chặn phía server với đúng câu này). */
@@ -38,6 +51,8 @@ export interface StartProcedureInput {
   /** Người submit (giữ vai S). Khác người đang tạo là tạo đơn hộ. */
   submitterUserId?: string;
   submitterName?: string;
+  /** Mẫu tách phiếu theo dự án: bảng phân bổ; dòng đầu là dự án của `workItem`. */
+  projectAllocations?: ProcedureProjectAllocationInput[];
 }
 
 /** Nội dung điền sẵn vào form tạo đơn khi module/hồ sơ khác chuyển sang. */
@@ -179,6 +194,10 @@ export function StartInstanceForm({
   const [itemAssignee, setItemAssignee] = useState('');
   const [itemHours, setItemHours] = useState('');
   const [itemType, setItemType] = useState<WorkItemType>('task');
+  /** Mẫu tách phiếu theo dự án: bảng phân bổ (dòng đầu là dự án chính, nơi tạo công việc với các trường bên dưới). */
+  const [allocationRows, setAllocationRows] = useState<AllocationDraftRow[]>(() => [emptyAllocationRow()]);
+  const [applyToAll, setApplyToAll] = useState(true);
+  const [allocationTouched, setAllocationTouched] = useState(false);
   const project = relatedProjects?.find((item) => item.id === projectId);
 
   // Mỗi lần mở form nạp lại dự án: dự án vừa đổi trạng thái bên Workspace hiện đúng ngay, không phải tải lại trang.
@@ -232,6 +251,9 @@ export function StartInstanceForm({
     setItemPriority('normal');
     setItemHours('');
     setItemType('task');
+    setAllocationRows([emptyAllocationRow()]);
+    setApplyToAll(true);
+    setAllocationTouched(false);
   }, [open]);
 
   const assigneeOptions = useMemo(
@@ -292,6 +314,19 @@ export function StartInstanceForm({
     if (values.definitionId !== undefined) setSelectedCreateDefId(values.definitionId);
     if (values.projectId !== undefined) setProjectId(values.projectId);
     if (values.description !== undefined) setItemDescription(values.description);
+    // Trợ lý đề xuất nhiều dự án: điền bảng phân bổ (mã/tên dự án điền khi danh sách dự án tải xong).
+    if (values.allocations?.length) {
+      setAllocationRows(
+        values.allocations.map((item) => ({
+          ...emptyAllocationRow(),
+          projectId: item.projectId,
+          projectCode: '',
+          amount: String(item.amount),
+          ...(item.content ? { content: item.content } : {}),
+        })),
+      );
+      if (values.allocations.some((item) => item.content)) setApplyToAll(false);
+    }
     const start = splitLocalDateTime(values.startDueAt);
     if (start) {
       setStartDate(start.date);
@@ -307,9 +342,34 @@ export function StartInstanceForm({
     }
   }, [prefill]);
 
+  // Dòng điền sẵn chỉ có mã dự án: điền mã/tên khi danh sách dự án tải xong; dự án không còn chọn được thì bỏ chọn.
+  useEffect(() => {
+    if (!relatedProjects || !allocationRows.some((row) => row.projectId && !row.projectCode)) return;
+    setAllocationRows((rows) =>
+      rows.map((row) => {
+        if (!row.projectId || row.projectCode) return row;
+        const found = relatedProjects.find((item) => item.id === row.projectId);
+        return found ? { ...row, projectCode: found.code, projectName: found.name } : { ...row, projectId: '' };
+      }),
+    );
+  }, [relatedProjects, allocationRows]);
+
   const selectedCreateDef = useMemo(() => {
     return definitions.find((d) => d.id === selectedCreateDefId);
   }, [definitions, selectedCreateDefId]);
+  const splitByProject = Boolean(selectedCreateDef && definitionSplitsByProject(selectedCreateDef));
+  const maxProjects = selectedCreateDef ? definitionMaxProjects(selectedCreateDef) : undefined;
+  // Bảng phân bổ: dự án chính (công việc, người phụ trách, công việc cha bên dưới) là dự án ở dòng đầu.
+  const firstAllocationProject = allocationRows[0]?.projectId ?? '';
+  useEffect(() => {
+    if (splitByProject) setProjectId(firstAllocationProject);
+  }, [splitByProject, firstAllocationProject]);
+  // Bảng phân bổ mới mở đã có sẵn dự án vừa chọn ở ô "Dự án liên quan" (chuyển từ mẫu thường sang mẫu tách phiếu).
+  useEffect(() => {
+    if (!splitByProject || !projectId || allocationRows.some((row) => row.projectId)) return;
+    const chosen = relatedProjects?.find((item) => item.id === projectId);
+    if (chosen) setAllocationRows([{ ...emptyAllocationRow(), projectId: chosen.id, projectCode: chosen.code, projectName: chosen.name }]);
+  }, [splitByProject, projectId, relatedProjects, allocationRows]);
 
   // Mọi người trong tenant; người tạo đứng đầu (mặc định hai người là một).
   const submitters = useMemo(
@@ -416,6 +476,11 @@ export function StartInstanceForm({
     event.preventDefault();
     if (!selectedCreateDef || !jobTitle.trim() || !startDueAt || !endDueAt || isScheduleInvalid)
       return;
+    // Mẫu tách phiếu theo dự án: bảng phân bổ phải hợp lệ (đúng luật của server) trước khi gửi.
+    if (splitByProject) {
+      setAllocationTouched(true);
+      if (allocationDraftIssues(allocationRows, applyToAll, maxProjects).length) return;
+    }
     // Bắt buộc chọn dự án: báo ngay dưới ô dự án thay vì để server từ chối.
     if (!project) {
       setProjectMissing(true);
@@ -447,6 +512,7 @@ export function StartInstanceForm({
             submitterName: submitters.find((person) => person.userId === submitter)?.name,
           }
         : {}),
+      ...(splitByProject ? { projectAllocations: allocationInputs(allocationRows, applyToAll) } : {}),
     });
   };
 
@@ -501,7 +567,8 @@ export function StartInstanceForm({
               />
             </div>
 
-            {/* Dự án liên quan * */}
+            {/* Dự án liên quan * (mẫu tách phiếu theo dự án: chọn ở bảng phân bổ bên dưới) */}
+            {splitByProject ? null : (
             <div className={styles.createFieldGroup}>
               <label className={styles.createFieldLabel}>
                 Dự án liên quan <span className={styles.createRequiredStar}>*</span>
@@ -528,6 +595,7 @@ export function StartInstanceForm({
                 </p>
               ) : null}
             </div>
+            )}
 
             {project ? (
               <>
@@ -681,6 +749,27 @@ export function StartInstanceForm({
 
           </div>
         </div>
+
+        {splitByProject ? (
+          <div className={styles.createFieldGroup}>
+            <ProjectAllocationTable
+              rows={allocationRows}
+              onChange={setAllocationRows}
+              applyToAll={applyToAll}
+              onApplyToAllChange={setApplyToAll}
+              projects={relatedProjects}
+              maxProjects={maxProjects}
+              showIssues={allocationTouched}
+              loadBudgetRoom={loadProjectBudgetRoom}
+            />
+            {embedded ? null : (
+              <p className={styles.createFormHint}>
+                Mỗi dự án một phiếu ở bước Tài chính, cùng một luồng duyệt. Số tiền của đơn tự bằng tổng. Dự án ở dòng đầu là dự án chính
+                (công việc, công việc cha, người phụ trách ở trên); mỗi dự án khác có một công việc trỏ về cùng đơn.
+              </p>
+            )}
+          </div>
+        ) : null}
 
         {error ? (
           <p className={styles.createScheduleError} role="alert">

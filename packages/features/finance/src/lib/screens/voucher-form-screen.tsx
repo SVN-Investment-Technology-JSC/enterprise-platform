@@ -795,7 +795,11 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
           {source ? (
             <p role="note" className="mt-4 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">
               Phiếu tạo từ hồ sơ {source.instanceCode}
-              {source.definitionName ? ` (${source.definitionName})` : ''}.
+              {source.definitionName ? ` (${source.definitionName})` : ''}
+              {source.allocation
+                ? `, phiếu ${source.allocation.index}/${source.allocation.count} cho dự án ${source.allocation.projectCode ?? ''}${source.allocation.projectName ? ` - ${source.allocation.projectName}` : ''}`
+                : ''}
+              .
             </p>
           ) : null}
 

@@ -228,9 +228,28 @@ function SourceOpinions({ instanceId }: { instanceId: string }) {
   );
 }
 
+/** Trạng thái ngắn của một phiếu anh em trong hồ sơ nhiều dự án. */
+function siblingStatusText(status: string, sourceStatus: FinanceVoucherSource['status']): string {
+  if (status === 'APPROVED') return 'Đã ghi sổ';
+  if (status === 'CANCELLED') return 'Đã huỷ';
+  return SOURCE_STATUS_TEXT[sourceStatus] ?? 'Chờ ghi sổ';
+}
+
 /** Khối "Nguồn": hồ sơ quy trình đã tạo ra phiếu, giá trị nhận từ hồ sơ, ai phụ trách và ai đang xử lý. */
-function SourcePanel({ source, embedded }: { source: FinanceVoucherSource; embedded: boolean }) {
+function SourcePanel({
+  source,
+  embedded,
+  voucherHref,
+  currentId,
+}: {
+  source: FinanceVoucherSource;
+  embedded: boolean;
+  /** Đường mở một phiếu anh em (cùng loại phiếu, cùng kiểu trang đầy đủ/nhúng). */
+  voucherHref?: (voucherId: string) => string;
+  currentId?: string;
+}) {
   const values = source.values;
+  const allocation = source.allocation;
   return (
     <section aria-label="Nguồn hồ sơ quy trình" className="rounded-xl border border-sky-200 bg-white p-4 shadow-sm">
       {source.instanceId ? (
@@ -246,11 +265,42 @@ function SourcePanel({ source, embedded }: { source: FinanceVoucherSource; embed
           Nguồn: {SOURCE_MODULE_TEXT[source.sourceModule] ?? source.sourceModule} – {source.instanceCode}
         </h2>
       )}
+      {allocation ? (
+        <div className="mb-3 rounded-lg border border-sky-100 bg-sky-50 p-3 text-sm text-sky-900">
+          <p className="font-medium">
+            Phiếu {allocation.index}/{allocation.count} của hồ sơ {source.instanceCode} · dự án {allocation.projectCode ?? ''}
+            {allocation.projectName ? ` - ${allocation.projectName}` : ''}
+          </p>
+          <p className="mt-1 text-sky-800">
+            Hồ sơ chia số tiền cho nhiều dự án, mỗi dự án một phiếu. Mỗi phiếu ghi sổ, trả về, huỷ riêng; bước Tài chính đóng khi mọi phiếu
+            còn hiệu lực đã ghi sổ.
+          </p>
+          {source.siblings && source.siblings.length > 1 ? (
+            <ul aria-label="Các phiếu của hồ sơ" className="mt-2 max-h-48 space-y-1 overflow-y-auto">
+              {source.siblings.map((sibling) => (
+                <li key={sibling.voucherId} className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="tabular-nums text-slate-500">{sibling.index}.</span>
+                  {sibling.voucherId === currentId || !voucherHref ? (
+                    <span className="font-semibold">{sibling.code}</span>
+                  ) : (
+                    <a className="font-medium text-link hover:underline" href={voucherHref(sibling.voucherId)}>
+                      {sibling.code}
+                    </a>
+                  )}
+                  <span className="break-words">{[sibling.projectCode, sibling.projectName].filter(Boolean).join(' - ')}</span>
+                  <span className="tabular-nums">{money(sibling.amount)}</span>
+                  <span className="text-slate-600">{siblingStatusText(sibling.status, sibling.sourceStatus)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
       <dl className="grid gap-x-4 gap-y-3 sm:grid-cols-3">
         <Info label="Bước">{source.stepName}</Info>
         <Info label="Tình trạng">{SOURCE_STATUS_TEXT[source.status]}</Info>
         <Info label="Phụ trách">{source.assigneeLabel}</Info>
-        <Info label="Số tiền đề nghị">{values.amount !== null ? <span className="tabular-nums">{money(values.amount)}</span> : null}</Info>
+        <Info label={allocation ? 'Số tiền đề nghị (dự án này)' : 'Số tiền đề nghị'}>{values.amount !== null ? <span className="tabular-nums">{money(values.amount)}</span> : null}</Info>
         <Info label="Người nhận">{values.counterpartyName}</Info>
         <Info label="Tài khoản người nhận">{[values.counterpartyAccountNo, values.counterpartyBank].filter(Boolean).join(' · ')}</Info>
         <div className="sm:col-span-3"><Info label="Nội dung đề nghị">{values.content}</Info></div>
@@ -588,7 +638,7 @@ export default function VoucherDetailScreen({ kind, id }: { kind: FinanceVoucher
         ) : null}
         <div className="mt-2 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="min-w-0 space-y-4">
-            {source ? <SourcePanel source={source} embedded={embedded} /> : null}
+            {source ? <SourcePanel source={source} embedded={embedded} voucherHref={(voucherId) => `${basePath}/${voucherId}`} currentId={id} /> : null}
             <section aria-label="Thông tin chung" className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
               <h2 className="mb-3 text-sm font-semibold text-slate-900">Thông tin chung</h2>
               <dl className="grid gap-x-4 gap-y-3 sm:grid-cols-3">

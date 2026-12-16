@@ -7,7 +7,7 @@ import type { StartProcedureInstanceRequest } from './procedure-engine.contracts
  */
 export type ProcedureStartAssistantDraft = Pick<
   StartProcedureInstanceRequest,
-  'title' | 'startDueAt' | 'endDueAt'
+  'title' | 'startDueAt' | 'endDueAt' | 'projectAllocations'
 > & {
   /** `workspaceLink.projectId`: dự án Workspace mà đơn trở thành một công việc mới. */
   readonly projectId?: string;
@@ -45,6 +45,11 @@ export const PROCEDURE_ASSISTANT_ACTIONS = defineAssistantActions('procedure-eng
       },
       description:
         'Mô tả công việc trong dự án, chỉ dùng khi có projectId: yêu cầu, chi tiết người dùng nói, ghi gần nguyên lời họ.',
+      projectAllocations: {
+        describe:
+          'Chỉ dùng khi quy trình chia số tiền cho nhiều dự án (mỗi dự án một phiếu) và người dùng nêu nhiều dự án: mảng [{ projectId, amount, content? }], projectId lấy từ items[].id của dự án người dùng tham gia, amount là số tiền VNĐ (số nguyên dương) của dự án đó, content là nội dung riêng nếu họ nói. Không giới hạn số dòng; không trùng dự án. Dự án đầu tiên là dự án chính. Người dùng chỉ nói một dự án thì dùng projectId, bỏ trống ô này.',
+        lookup: '/api/workspace/v1/projects',
+      },
     }),
   },
 });
