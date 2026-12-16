@@ -1994,6 +1994,9 @@ importers:
       '@enterprise-platform/contracts-connect':
         specifier: workspace:*
         version: link:../../contracts/connect
+      '@enterprise-platform/feature-chat':
+        specifier: workspace:*
+        version: link:../chat
       '@enterprise-platform/shared-ui':
         specifier: workspace:*
         version: link:../../shared/ui
@@ -2308,6 +2311,9 @@ importers:
       '@enterprise-platform/feature-chat':
         specifier: workspace:*
         version: link:../chat
+      '@enterprise-platform/feature-connect':
+        specifier: workspace:*
+        version: link:../connect
       '@enterprise-platform/shared-ui':
         specifier: workspace:*
         version: link:../../shared/ui

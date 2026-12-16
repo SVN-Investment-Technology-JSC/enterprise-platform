@@ -4,7 +4,7 @@ import type { ConnectLabel, ConnectStaffCapabilities, InternalNote, StaffConvers
 import { Link2, MessageSquarePlus, Settings, StickyNote } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createBackend, staffApi } from './connect-api';
-import { ConnectThread } from './connect-thread';
+import { StaffChatThread } from './staff-chat-thread';
 import styles from './connect.module.css';
 import { AccessPanel, CustomerDirectory, Hint, InviteDialog, SettingsDialog, SHARE_LABELS } from './staff-contact';
 
@@ -23,7 +23,7 @@ interface Props {
 }
 
 /**
- * Customer Inbox cho NHÂN VIÊN: hộp thư khách dùng chung khung chat với cổng khách (`ConnectThread`), thêm phân công, trạng thái, nhãn, ghi chú nội bộ (chỉ nhân viên thấy)
+ * Customer Inbox cho NHÂN VIÊN: hộp thư khách dựng bằng bong bóng và ô soạn của chat nội bộ (`StaffChatThread`), thêm phân công, trạng thái, nhãn, ghi chú nội bộ (chỉ nhân viên thấy)
  * và hộp "Mời khách" (link cá nhân/chung, QR, chia sẻ). Mọi nút ẩn/hiện theo `capabilities`; quyền thật kiểm ở API.
  */
 export function CustomerInbox({ meId, initialConversationId }: Props) {
@@ -111,7 +111,7 @@ export function CustomerInbox({ meId, initialConversationId }: Props) {
           )) : null}
         </nav>
         {active ? (
-          <ConnectThread key={active} backend={backend} conversationId={active} meId={meId} title={detail?.title ?? 'Hội thoại'} onBack={() => setActive(undefined)} onChanged={() => void loadList()} headerExtra={<button type="button" className={`${styles.btn} ${styles.infoBtn}`} aria-expanded={info} onClick={() => setInfo((v) => !v)}>Thông tin</button>} />
+          <StaffChatThread key={active} backend={backend} conversationId={active} meId={meId} title={detail?.title ?? 'Hội thoại'} onBack={() => setActive(undefined)} onChanged={() => void loadList()} headerExtra={<button type="button" className={`${styles.btn} ${styles.infoBtn}`} aria-expanded={info} onClick={() => setInfo((v) => !v)}>Thông tin</button>} />
         ) : (
           <div className={styles.empty}>Chọn một hội thoại</div>
         )}
