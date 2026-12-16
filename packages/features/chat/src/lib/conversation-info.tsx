@@ -16,7 +16,7 @@ import {
 import { Popconfirm, toast } from '@enterprise-platform/shared-ui';
 import { AlarmClock, BarChart3, Camera, ChevronDown, Copy, EyeOff, Film, ImageMinus, ImageUp, Link2, LoaderCircle, LogOut, NotebookPen, Pencil, PinOff, Trash2, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
-import { attachmentUrl, fileIcon, ImageLightbox, openFile, useAttachmentUrl, useChatFilePreview, useInView, type SetGroupAvatar } from './attachments';
+import { attachmentUrl, ChatImageViewer, fileIcon, openFile, useAttachmentUrl, useChatFilePreview, useInView, type SetGroupAvatar } from './attachments';
 import { prepareAvatarImage } from './avatar-image';
 import { chatApi } from './chat-api';
 import { dateTimeLabel, formatBytes, isSafeLink, linkHost, type NameOf } from './chat-model';
@@ -152,7 +152,43 @@ function useSharedList(conversationId: string, kind: ChatSharedKind, limit: numb
 /** Chỉ xin URL ảnh khi ô đã cuộn tới gần (trình duyệt không có IntersectionObserver thì xin luôn). */
 /* ---------------------------------- Từng mục ---------------------------------- */
 
-type OpenImage = (url: string, attachment: ChatAttachmentView) => void;
+type OpenImage = (url: string, attachment: ChatAttachmentView, item: ChatSharedItem) => void;
+
+/** Ảnh đang mở từ mục Ảnh/Video: có `item` để màn xem ảnh duyệt tiếp ảnh trước/sau của cuộc. */
+interface OpenedImage {
+  readonly url: string;
+  readonly attachment: ChatAttachmentView;
+  readonly item: ChatSharedItem;
+}
+
+function SharedImageViewer({
+  conversationId,
+  opened,
+  nameOf,
+  onClose,
+  onSetGroupAvatar,
+}: {
+  conversationId: string;
+  opened: OpenedImage;
+  nameOf?: NameOf;
+  onClose: () => void;
+  onSetGroupAvatar?: SetGroupAvatar;
+}) {
+  const { item } = opened;
+  return (
+    <ChatImageViewer
+      target={{
+        conversationId,
+        nameOf,
+        seed: [{ key: item.key, attachment: opened.attachment, messageId: item.messageId, senderId: item.senderId, createdAt: item.createdAt }],
+      }}
+      url={opened.url}
+      attachment={opened.attachment}
+      onClose={onClose}
+      onSetGroupAvatar={onSetGroupAvatar}
+    />
+  );
+}
 
 function MediaCell({ item, onOpenImage }: { item: ChatSharedItem; onOpenImage: OpenImage }) {
   const attachment = item.attachment;
@@ -164,8 +200,8 @@ function MediaCell({ item, onOpenImage }: { item: ChatSharedItem; onOpenImage: O
       void openFile(attachment).catch(() => undefined);
       return;
     }
-    if (url) onOpenImage(url, attachment);
-    else void attachmentUrl(attachment.id).then((value) => onOpenImage(value, attachment)).catch(() => undefined);
+    if (url) onOpenImage(url, attachment, item);
+    else void attachmentUrl(attachment.id).then((value) => onOpenImage(value, attachment, item)).catch(() => undefined);
   };
   return (
     <button
@@ -383,14 +419,16 @@ function SharedLibraryDialog({
   initialKind,
   onClose,
   onSetGroupAvatar,
+  nameOf,
 }: {
   conversationId: string;
   initialKind: ChatSharedKind;
   onClose: () => void;
   onSetGroupAvatar?: SetGroupAvatar;
+  nameOf?: NameOf;
 }) {
   const [kind, setKind] = useState(initialKind);
-  const [preview, setPreview] = useState<{ url: string; attachment: ChatAttachmentView } | null>(null);
+  const [preview, setPreview] = useState<OpenedImage | null>(null);
   const previewOpen = preview !== null;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -430,10 +468,10 @@ function SharedLibraryDialog({
             </button>
           ))}
         </div>
-        <LibraryTab key={kind} conversationId={conversationId} kind={kind} onOpenImage={(url, attachment) => setPreview({ url, attachment })} />
+        <LibraryTab key={kind} conversationId={conversationId} kind={kind} onOpenImage={(url, attachment, item) => setPreview({ url, attachment, item })} />
       </div>
       {preview ? (
-        <ImageLightbox url={preview.url} attachment={preview.attachment} onClose={() => setPreview(null)} onSetGroupAvatar={onSetGroupAvatar} />
+        <SharedImageViewer conversationId={conversationId} opened={preview} nameOf={nameOf} onClose={() => setPreview(null)} onSetGroupAvatar={onSetGroupAvatar} />
       ) : null}
     </div>
   );
@@ -622,7 +660,7 @@ export function ConversationInfoPanel({
 }: ConversationInfoPanelProps) {
   const [sections, setSections] = useState<SectionState>(readSections);
   const [library, setLibrary] = useState<ChatSharedKind | null>(null);
-  const [preview, setPreview] = useState<{ url: string; attachment: ChatAttachmentView } | null>(null);
+  const [preview, setPreview] = useState<OpenedImage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [renamingCompany, setRenamingCompany] = useState(false);
@@ -713,7 +751,7 @@ export function ConversationInfoPanel({
 
   const subtitle = conversation.kind === 'direct' ? 'Trò chuyện 1-1' : `${conversation.memberCount} thành viên`;
   const groupAvatarAction = canEditIdentity ? onSetGroupAvatar : undefined;
-  const openImage: OpenImage = (url, attachment) => setPreview({ url, attachment });
+  const openImage: OpenImage = (url, attachment, item) => setPreview({ url, attachment, item });
   const noteCount = board?.notes.length ?? 0;
   const openPolls = board?.polls.filter((poll) => !poll.closed).length ?? 0;
   const peer = isDirect && conversation.peerUserId ? people.find((person) => person.id.toLowerCase() === conversation.peerUserId?.toLowerCase()) : undefined;
@@ -997,10 +1035,10 @@ export function ConversationInfoPanel({
         />
       ) : null}
       {library ? (
-        <SharedLibraryDialog conversationId={id} initialKind={library} onClose={() => setLibrary(null)} onSetGroupAvatar={groupAvatarAction} />
+        <SharedLibraryDialog conversationId={id} initialKind={library} onClose={() => setLibrary(null)} onSetGroupAvatar={groupAvatarAction} nameOf={nameOf} />
       ) : null}
       {preview ? (
-        <ImageLightbox url={preview.url} attachment={preview.attachment} onClose={() => setPreview(null)} onSetGroupAvatar={groupAvatarAction} />
+        <SharedImageViewer conversationId={id} opened={preview} nameOf={nameOf} onClose={() => setPreview(null)} onSetGroupAvatar={groupAvatarAction} />
       ) : null}
       {dialog === 'members' || dialog === 'add' ? (
         <GroupMembersDialog

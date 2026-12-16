@@ -252,7 +252,7 @@ export class ChatController {
     await this.chat.deleteConversation(principal, id);
   }
 
-  /** Mục chia sẻ: `kind` là `media` (ảnh, video), `file` hoặc `link`; `before` là `nextBefore` của trang trước. */
+  /** Mục chia sẻ: `kind` là `media` (ảnh, video), `file` hoặc `link`; `before` là `nextBefore` của trang trước; `after` lấy các mục mới hơn mốc (cũ đến mới). */
   @Get('conversations/:id/shared')
   async shared(
     @Req() request: Request,
@@ -260,8 +260,9 @@ export class ChatController {
     @Query('kind') kind?: string,
     @Query('before') before?: string,
     @Query('limit') limit?: string,
+    @Query('after') after?: string,
   ) {
-    return this.chat.shared(await this.access.principal(request), id, { kind, before, limit });
+    return this.chat.shared(await this.access.principal(request), id, { kind, before, after, limit });
   }
 
   @Put('conversations/:id/avatar')

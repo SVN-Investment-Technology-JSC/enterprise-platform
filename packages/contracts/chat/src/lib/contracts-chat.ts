@@ -660,6 +660,8 @@ export interface ChatSharedPage {
   readonly hasMore: boolean;
   /** Truyền lại làm `before` để lấy trang kế tiếp; null khi hết. */
   readonly nextBefore: string | null;
+  /** Chỉ khi hỏi bằng `after` (trang cũ đến mới): truyền lại làm `after` để lấy trang mới hơn; null khi hết. */
+  readonly nextAfter?: string | null;
 }
 
 export const CHAT_SHARED_PAGE_SIZE = 24;
