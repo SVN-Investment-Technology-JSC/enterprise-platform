@@ -465,6 +465,13 @@ export class ConnectCustomerController {
 
   /* ----- Nhóm nâng cao: cùng đường dẫn với phía nhân viên (khách là thành viên nhóm) ----- */
 
+  @Get('chat/conversations/:id/shared')
+  @Header('Cache-Control', NO_STORE)
+  async shared(@Req() request: Request, @Param('id') id: string, @Query() query: { kind?: string; before?: string; limit?: string }) {
+    const { principal, viewer } = await this.viewer(request);
+    return this.customers.chat.shared(principal.tenantId, viewer, id, query);
+  }
+
   @Get('chat/conversations/:id/group-info')
   @Header('Cache-Control', NO_STORE)
   async groupInfo(@Req() request: Request, @Param('id') id: string) {

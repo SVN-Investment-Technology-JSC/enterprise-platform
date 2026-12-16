@@ -6,7 +6,9 @@ import { Composer, deliveryStatus, MessageBubble, type ComposerSubmit } from '@e
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ConnectBackend } from './connect-api';
+import { Attachment } from './attachment';
 import styles from './connect.module.css';
+import { SharedPanel } from './shared-panel';
 import { useConnectRealtime } from './connect-realtime';
 
 const REFRESH_FALLBACK_MS = 20_000;
@@ -34,6 +36,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   const [replyTo, setReplyTo] = useState<ConnectMessageView | null>(null);
   const [editing, setEditing] = useState<ConnectMessageView | null>(null);
   const [error, setError] = useState<string>();
+  const [infoOpen, setInfoOpen] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
@@ -103,8 +106,10 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
       <header className={styles.head}>
         {onBack ? <button type="button" className={`${styles.iconBtn} ${styles.back}`} onClick={onBack} aria-label="Quay lại danh sách"><ArrowLeft size={18} /></button> : null}
         <div className={styles.headTitle}>{title}</div>
+        <button type="button" className={styles.btn} aria-expanded={infoOpen} onClick={() => setInfoOpen((v) => !v)}>Thông tin</button>
         {headerExtra}
       </header>
+      {infoOpen ? <SharedPanel backend={backend} conversationId={conversationId} /> : null}
       <div className={styles.messages} role="log" aria-live="polite">
         {hasMore ? <button type="button" className={styles.btn} onClick={() => void loadOlder()}>Tải tin cũ hơn</button> : null}
         {!data && !error ? <div className={styles.empty}>Đang tải…</div> : null}
@@ -138,6 +143,11 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
                 window.open(url, '_blank', 'noopener,noreferrer');
               }}
               editWindowMinutes={CHAT_EDIT_WINDOW_MINUTES}
+              renderAttachments={(message) => (
+                <div className={styles.attach}>
+                  {message.attachments.map((a) => <Attachment key={a.id} backend={backend} id={a.id} name={a.fileName} isImage={a.isImage} contentType={a.contentType} />)}
+                </div>
+              )}
             />
           );
         })}
@@ -163,6 +173,16 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
           await load();
         }}
         onTyping={noop}
+        onSendSticker={async (stickerId, reply) => {
+          await backend.send(conversationId, { body: '', sticker: stickerId, replyToId: reply?.id ?? null, clientId: crypto.randomUUID() });
+          setReplyTo(null);
+          await load();
+        }}
+        onSendLocation={async (location) => {
+          await backend.send(conversationId, { body: '', location: { lat: location.lat, lng: location.lng, accuracy: location.accuracy ?? null, label: location.label ?? null }, clientId: crypto.randomUUID() });
+          await load();
+        }}
+        allowLiveLocation={false}
         uploadFile={upload}
         placeholder="Nhập tin nhắn"
         ariaLabel="Nhập tin nhắn"

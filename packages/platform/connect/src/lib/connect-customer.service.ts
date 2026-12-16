@@ -13,7 +13,7 @@ import { resolveVapid } from '@enterprise-platform/platform-chat/push-config';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, NotFoundException } from '@nestjs/common';
 import type { ConnectDatabases, ConnectLimits, CustomerPrincipal } from './connect-deps.js';
 import { writeChanged } from './connect-events.js';
-import { cleanFileName, customerFileTypeAllowed, DEFAULT_CONNECT_FILE_MB, isImageType, storageSafeName, type ConnectStorage, type FileScanner } from './connect-files.js';
+import { cleanFileName, customerFileTypeAllowed, isSensitiveCustomerFile, DEFAULT_CONNECT_FILE_MB, isImageType, storageSafeName, type ConnectStorage, type FileScanner } from './connect-files.js';
 import { requireUuid } from './connect-messaging.js';
 import { ConnectChat, type Viewer } from './connect-chat.service.js';
 import * as store from './connect-store.js';
@@ -33,6 +33,8 @@ export class ConnectCustomerService {
     readonly chat: ConnectChat,
     private readonly storage: ConnectStorage,
     private readonly scanner: FileScanner,
+    /** Cờ "chỉ khách đã xác minh gửi tệp" theo công ty (cấu hình ở Super admin); vắng = không chặn. */
+    private readonly verifiedOnlyFiles: (tenantId: string) => Promise<boolean> = async () => false,
   ) {}
 
   /** Hội thoại khách là thành viên (mọi loại), cho danh sách. */
@@ -64,6 +66,10 @@ export class ConnectCustomerService {
     if (!fileName) throw new BadRequestException('Tên tệp không hợp lệ.');
     const contentType = typeof input?.contentType === 'string' ? input.contentType.toLowerCase().split(';')[0].trim() : '';
     if (!customerFileTypeAllowed(contentType)) throw new BadRequestException('Loại tệp này không gửi được. Chỉ nhận ảnh, PDF, tài liệu văn phòng và văn bản.');
+    if (isSensitiveCustomerFile(contentType) && (await this.verifiedOnlyFiles(p.tenantId))) {
+      const verification = (await (await this.databases.pool(p.tenantId)).query<{ verification: string }>(`SELECT verification FROM connect_schema.customer_accounts WHERE id = $1`, [p.accountId])).rows[0]?.verification;
+      if (verification !== 'verified') throw new ForbiddenException('Công ty chỉ nhận tài liệu từ khách đã xác minh số điện thoại. Bạn vẫn gửi được ảnh, ghi âm và video.');
+    }
     const sizeBytes = Number(input?.sizeBytes);
     if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) throw new BadRequestException('Dung lượng tệp không hợp lệ.');
     const maxMb = Number(process.env['CONNECT_MAX_FILE_MB'] ?? DEFAULT_CONNECT_FILE_MB) || DEFAULT_CONNECT_FILE_MB;

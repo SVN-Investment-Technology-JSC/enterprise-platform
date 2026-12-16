@@ -7,7 +7,15 @@ const CUSTOMER_TYPES: ReadonlySet<string> = new Set([
   'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   'text/plain', 'text/csv',
+  // Ghi âm / quay video ngắn từ trình duyệt hoặc ứng dụng.
+  'audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/aac', 'video/mp4', 'video/webm', 'video/quicktime',
 ]);
+
+/** Tệp "nhạy cảm" (tài liệu, bảng tính, văn bản): khi công ty bật "chỉ khách đã xác minh gửi tệp", khách vãng lai chỉ gửi được ảnh, âm thanh và video. */
+export function isSensitiveCustomerFile(contentType: string): boolean {
+  const type = contentType.toLowerCase();
+  return !(isChatImageType(type) || type.startsWith('audio/') || type.startsWith('video/'));
+}
 
 export const DEFAULT_CONNECT_FILE_MB = 25;
 

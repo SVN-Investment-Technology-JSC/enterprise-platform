@@ -17,7 +17,7 @@ import {
   type IdentitySessionResponse,
   type StaffConversation,
 } from '@enterprise-platform/contracts-connect';
-import type { ChatGroupSettings, ChatNoteView, ChatPollView, CreateChatPollRequest, SaveChatNoteRequest, ChatAttachmentUrl, ChatPinList, ChatReaction, SendChatMessageRequest } from '@enterprise-platform/contracts-chat';
+import type { ChatSharedPage, ChatGroupSettings, ChatNoteView, ChatPollView, CreateChatPollRequest, SaveChatNoteRequest, ChatAttachmentUrl, ChatPinList, ChatReaction, SendChatMessageRequest } from '@enterprise-platform/contracts-chat';
 import { authFetch } from '@enterprise-platform/shared-ui';
 
 export class ConnectApiError extends Error {
@@ -75,6 +75,8 @@ export interface ConnectBackend {
   /** Tải tệp lên (ký trước → PUT → xác nhận); trả mã tệp để gắn vào tin. */
   upload(conversationId: string, file: File): Promise<string>;
   attachmentUrl(attachmentId: string): Promise<ChatAttachmentUrl>;
+  /** "Thông tin hội thoại": ảnh/video, tệp, liên kết đã chia sẻ. */
+  shared(conversationId: string, kind: 'media' | 'file' | 'link', before?: string): Promise<ChatSharedPage>;
 }
 
 export function createBackend(kind: 'customer' | 'staff', fetcher?: Fetcher): ConnectBackend {
@@ -102,6 +104,7 @@ export function createBackend(kind: 'customer' | 'staff', fetcher?: Fetcher): Co
       return init.attachment.id;
     },
     attachmentUrl: (id) => json(`/attachments/${id}/url`, 'GET'),
+    shared: (id, kind, before) => json(`/conversations/${id}/shared?kind=${kind}${before ? `&before=${encodeURIComponent(before)}` : ''}`, 'GET'),
   };
 }
 

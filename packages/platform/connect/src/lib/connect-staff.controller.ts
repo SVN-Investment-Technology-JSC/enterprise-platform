@@ -241,6 +241,13 @@ export class ConnectStaffController {
 
   /* ----- Nhóm nâng cao (mirror chat nội bộ): trưởng/phó, thiết lập, duyệt vào nhóm, ghi chú, bình chọn, ảnh nhóm ----- */
 
+  @Get('chat/conversations/:id/shared')
+  @Header('Cache-Control', NO_STORE)
+  async shared(@Req() request: Request, @Param('id') id: string, @Query() query: { kind?: string; before?: string; limit?: string }) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.reader(request));
+    return chat.shared(tenantId, viewer, id, query);
+  }
+
   @Get('chat/conversations/:id/group-info')
   @Header('Cache-Control', NO_STORE)
   async groupInfo(@Req() request: Request, @Param('id') id: string) {

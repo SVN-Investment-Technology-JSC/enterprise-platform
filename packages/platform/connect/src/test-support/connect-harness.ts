@@ -125,7 +125,16 @@ export async function buildHarness(): Promise<Harness> {
   const created: string[] = [];
   const open = async (label: string, optionsPool: (pool: Pool) => Promise<void>) => {
     const name = `connect_${label}_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
-    await admin.query(`CREATE DATABASE "${name}"`);
+    // Nhiều bộ kiểm thử cùng tạo DB một lúc: PostgreSQL có thể báo template1 đang bị dùng; thử lại ngắn.
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await admin.query(`CREATE DATABASE "${name}"`);
+        break;
+      } catch (error) {
+        if (attempt >= 20 || !/being accessed by other users|tuple concurrently updated/i.test(String((error as Error).message))) throw error;
+        await new Promise((resolveWait) => setTimeout(resolveWait, 250 + attempt * 100));
+      }
+    }
     created.push(name);
     const dbUrl = new URL(url.toString());
     dbUrl.pathname = `/${name}`;
@@ -177,7 +186,7 @@ export async function buildHarness(): Promise<Harness> {
   const messaging = new ConnectMessaging(databases);
   const scanner = new NoopFileScanner();
   const chat = new ConnectChat(databases, messaging, storage, async (tenantId) => (tenantId === a.id ? a.name : b.name));
-  const customers = new ConnectCustomerService(databases, limits, chat, storage, scanner);
+  const customers = new ConnectCustomerService(databases, limits, chat, storage, scanner, async (tenantId) => (await platform.tenantOverrides(tenantId)).verifiedOnlyFiles);
   const staff = new ConnectStaffService(databases, limits, chat, storage, scanner, 'https://connect.svndts.com');
 
   return {

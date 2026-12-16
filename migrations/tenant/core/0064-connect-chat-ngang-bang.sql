@@ -12,7 +12,10 @@ ALTER TABLE connect_schema.messages
   ADD COLUMN IF NOT EXISTS mentions uuid[] NOT NULL DEFAULT '{}',
   ADD COLUMN IF NOT EXISTS system_event jsonb,
   ADD COLUMN IF NOT EXISTS edited_at timestamptz,
-  ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+  ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now(),
+  -- Nhãn dán (id trong CHAT_STICKERS, `body` là chữ dự phòng) và vị trí tĩnh ({lat,lng,accuracy,label}); tin vẫn là kind='text'.
+  ADD COLUMN IF NOT EXISTS sticker_id text,
+  ADD COLUMN IF NOT EXISTS location_meta jsonb;
 DO $$ BEGIN
   ALTER TABLE connect_schema.messages ADD CONSTRAINT messages_kind_check CHECK (kind IN ('text', 'system'));
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;

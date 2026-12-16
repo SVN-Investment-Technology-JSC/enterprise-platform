@@ -132,8 +132,8 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
     },
     {
       provide: ConnectCustomerService,
-      inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, 'CONNECT_STORAGE', 'CONNECT_SCANNER'],
-      useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, storage: ConnectStorage, scanner: FileScanner) => new ConnectCustomerService(databases, limits, chat, storage, scanner),
+      inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, 'CONNECT_STORAGE', 'CONNECT_SCANNER', ConnectPlatformStore],
+      useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, storage: ConnectStorage, scanner: FileScanner, platform: ConnectPlatformStore) => new ConnectCustomerService(databases, limits, chat, storage, scanner, async (tenantId) => (await platform.tenantOverrides(tenantId)).verifiedOnlyFiles),
     },
     {
       provide: ConnectStaffService,

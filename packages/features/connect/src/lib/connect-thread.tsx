@@ -2,32 +2,17 @@
 
 import { CHAT_EDIT_WINDOW_MINUTES, CHAT_REACTIONS, CHAT_REACTION_LABELS, type ChatReaction } from '@enterprise-platform/contracts-chat';
 import type { ConnectMessagePage, ConnectMessageView, ConnectPerson } from '@enterprise-platform/contracts-connect';
-import { ArrowLeft, CornerUpLeft, Paperclip, Pencil, Pin, Send, Trash2, X } from 'lucide-react';
+import { ArrowLeft, CornerUpLeft, MapPin, Mic, Paperclip, Pencil, Pin, Send, Smile, Square, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ConnectBackend } from './connect-api';
 import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
+import { currentPosition, mapLink, QUICK_STICKERS, stickerGlyph } from './extras';
+import { Attachment } from './attachment';
+import { SharedPanel } from './shared-panel';
 
 const clock = (iso: string) => new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
 const REFRESH_FALLBACK_MS = 20_000;
-
-export function Attachment({ backend, id, name, isImage }: { backend: ConnectBackend; id: string; name: string; isImage: boolean }) {
-  const [url, setUrl] = useState<string>();
-  useEffect(() => {
-    if (!isImage) return;
-    let live = true;
-    backend.attachmentUrl(id).then((value) => live && setUrl(value.url)).catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [backend, id, isImage]);
-  if (isImage) return url ? <img className={styles.img} src={url} alt={name} loading="lazy" /> : <span className={styles.muted}>{name}</span>;
-  return (
-    <button type="button" className={styles.btn} onClick={() => void backend.attachmentUrl(id).then((value) => window.open(value.url, '_blank', 'noopener,noreferrer'))}>
-      <Paperclip size={14} /> {name}
-    </button>
-  );
-}
 
 interface Props {
   readonly backend: ConnectBackend;
@@ -56,6 +41,9 @@ export function ConnectThread({ backend, conversationId, meId, title, onBack, he
   const [hasMore, setHasMore] = useState(false);
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<ConnectMessageView[]>();
+  const [stickers, setStickers] = useState(false);
+  const [recording, setRecording] = useState<MediaRecorder>();
+  const [infoOpen, setInfoOpen] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -127,6 +115,51 @@ export function ConnectThread({ backend, conversationId, meId, title, onBack, he
     if (fileInput.current) fileInput.current.value = '';
   }
 
+  async function sendSticker(id: string) {
+    setStickers(false);
+    await guard(async () => {
+      await backend.send(conversationId, { body: '', sticker: id, replyToId: replyTo?.id ?? null, clientId: crypto.randomUUID() });
+      setReplyTo(undefined);
+      await load();
+    });
+  }
+
+  async function sendLocation() {
+    await guard(async () => {
+      const place = await currentPosition();
+      await backend.send(conversationId, { body: '', location: place, clientId: crypto.randomUUID() });
+      await load();
+    });
+  }
+
+  /** Ghi âm: bấm để bắt đầu, bấm lại để gửi (tệp âm thanh gửi như tệp đính kèm, giới hạn dung lượng như mọi tệp). */
+  async function toggleRecording() {
+    if (recording) {
+      recording.stop();
+      return;
+    }
+    await guard(async () => {
+      if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices) throw new Error('Thiết bị không hỗ trợ ghi âm.');
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (event) => chunks.push(event.data);
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        setRecording(undefined);
+        const type = (recorder.mimeType || 'audio/webm').split(';')[0];
+        const file = new File(chunks, `ghi-am-${Date.now()}.${type.includes('mp4') ? 'm4a' : 'webm'}`, { type });
+        void guard(async () => {
+          const id = await backend.upload(conversationId, file);
+          await backend.send(conversationId, { body: '', attachmentIds: [id], clientId: crypto.randomUUID() });
+          await load();
+        });
+      };
+      recorder.start();
+      setRecording(recorder);
+    });
+  }
+
   async function loadOlder() {
     const first = messages[0];
     if (!first) return;
@@ -163,8 +196,10 @@ export function ConnectThread({ backend, conversationId, meId, title, onBack, he
             if (e.key === 'Enter' && query.trim()) void guard(() => backend.search(conversationId, query.trim())).then((result) => setFound(result ? [...result.messages] : undefined));
           }}
         />
+        <button type="button" className={styles.btn} aria-expanded={infoOpen} onClick={() => setInfoOpen((v) => !v)}>Thông tin</button>
         {headerExtra}
       </header>
+      {infoOpen ? <SharedPanel backend={backend} conversationId={conversationId} /> : null}
       {data?.pins?.length ? (
         <div className={styles.pins} aria-label="Tin đã ghim">
           {data.pins.map((p) => (
@@ -194,9 +229,9 @@ export function ConnectThread({ backend, conversationId, meId, title, onBack, he
               {!mine && (isGroup || backend.kind === 'staff') ? <span className={styles.sender}>{m.senderName || nameOf(m.senderId)}</span> : null}
               <div className={styles.bubble}>
                 {m.replyTo ? <div className={styles.reply}>{m.replyTo.isDeleted ? 'Tin đã thu hồi' : m.replyTo.excerpt || 'Tệp đính kèm'}</div> : null}
-                {m.isDeleted ? <span className={styles.recalled}>Tin nhắn đã được thu hồi</span> : m.body}
+                {m.isDeleted ? <span className={styles.recalled}>Tin nhắn đã được thu hồi</span> : m.sticker ? <span style={{ fontSize: 48, lineHeight: 1 }} role="img" aria-label="Nhãn dán">{stickerGlyph(m.sticker)}</span> : m.location ? <a className={styles.btn} href={mapLink(m.location.lat, m.location.lng)} target="_blank" rel="noopener noreferrer"><MapPin size={14} /> {m.location.label || 'Vị trí'}</a> : m.body}
                 {m.attachments.length > 0 ? (
-                  <div className={styles.attach}>{m.attachments.map((a) => <Attachment key={a.id} backend={backend} id={a.id} name={a.fileName} isImage={a.isImage} />)}</div>
+                  <div className={styles.attach}>{m.attachments.map((a) => <Attachment key={a.id} backend={backend} id={a.id} name={a.fileName} isImage={a.isImage} contentType={a.contentType} />)}</div>
                 ) : null}
               </div>
               {m.reactions.length > 0 ? (
@@ -232,10 +267,14 @@ export function ConnectThread({ backend, conversationId, meId, title, onBack, he
         {error ? <div className={styles.err} role="alert">{error}</div> : null}
         {replyTo ? <div className={styles.bar}>Trả lời: {replyTo.body.slice(0, 80) || 'tệp đính kèm'}<button type="button" className={styles.iconBtn} onClick={() => setReplyTo(undefined)} aria-label="Bỏ trả lời"><X size={14} /></button></div> : null}
         {editing ? <div className={styles.bar}>Đang sửa tin<button type="button" className={styles.iconBtn} onClick={() => { setEditing(undefined); setDraft(''); }} aria-label="Bỏ sửa"><X size={14} /></button></div> : null}
+        {stickers ? <div className={styles.reactions} role="menu" aria-label="Chọn nhãn dán">{QUICK_STICKERS.map((id) => <button key={id} type="button" className={styles.chip} style={{ fontSize: 22 }} onClick={() => void sendSticker(id)}>{stickerGlyph(id)}</button>)}</div> : null}
         {files.length > 0 ? <div className={styles.attach}>{files.map((f) => <span key={f.id} className={styles.tag}>{f.name}</span>)}</div> : null}
         <div className={styles.composerRow}>
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => void attach(e.target.files)} />
           <button type="button" className={styles.iconBtn} onClick={() => fileInput.current?.click()} aria-label="Đính kèm tệp"><Paperclip size={18} /></button>
+          <button type="button" className={styles.iconBtn} onClick={() => setStickers((v) => !v)} aria-label="Nhãn dán" aria-expanded={stickers}><Smile size={18} /></button>
+          <button type="button" className={styles.iconBtn} onClick={() => void sendLocation()} aria-label="Gửi vị trí"><MapPin size={18} /></button>
+          <button type="button" className={styles.iconBtn} onClick={() => void toggleRecording()} aria-label={recording ? 'Dừng và gửi ghi âm' : 'Ghi âm'} aria-pressed={Boolean(recording)}>{recording ? <Square size={18} /> : <Mic size={18} />}</button>
           <textarea
             className={styles.input}
             rows={1}

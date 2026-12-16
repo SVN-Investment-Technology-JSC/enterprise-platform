@@ -425,9 +425,11 @@ export interface MessageRow {
   readonly system_event: Record<string, unknown> | null;
   readonly edited_at: Date | null;
   readonly updated_at: Date;
+  readonly sticker_id: string | null;
+  readonly location_meta: { lat: number; lng: number; accuracy: number | null; label: string | null } | null;
 }
 
-export const MESSAGE_COLUMNS = `id, seq::text, conversation_id, sender_type, sender_id, sender_name, body, created_at, deleted_at, kind, reply_to_id, mentions, system_event, edited_at, updated_at`;
+export const MESSAGE_COLUMNS = `id, seq::text, conversation_id, sender_type, sender_id, sender_name, body, created_at, deleted_at, kind, reply_to_id, mentions, system_event, edited_at, updated_at, sticker_id, location_meta`;
 
 export const MESSAGE_COLUMNS_PREFIXED = (alias: string): string => MESSAGE_COLUMNS.split(', ').map((c) => (c === 'seq::text' ? `${alias}.seq::text AS seq` : `${alias}.${c}`)).join(', ');
 
@@ -436,13 +438,14 @@ export async function insertMessage(
   input: {
     conversationId: string; senderType: 'staff' | 'customer' | 'system'; senderId: string | null; senderName: string; body: string; clientMsgId: string | null;
     kind?: 'text' | 'system'; replyToId?: string | null; mentions?: readonly string[]; systemEvent?: Record<string, unknown> | null;
+    stickerId?: string | null; location?: { lat: number; lng: number; accuracy: number | null; label: string | null } | null;
   },
 ): Promise<{ row: MessageRow; duplicate: boolean }> {
   const inserted = await db.query<MessageRow>(
-    `INSERT INTO connect_schema.messages (conversation_id, sender_type, sender_id, sender_name, body, client_msg_id, kind, reply_to_id, mentions, system_event)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid[], $10::jsonb) ON CONFLICT DO NOTHING
+    `INSERT INTO connect_schema.messages (conversation_id, sender_type, sender_id, sender_name, body, client_msg_id, kind, reply_to_id, mentions, system_event, sticker_id, location_meta)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid[], $10::jsonb, $11, $12::jsonb) ON CONFLICT DO NOTHING
      RETURNING ${MESSAGE_COLUMNS}`,
-    [input.conversationId, input.senderType, input.senderId, input.senderName, input.body, input.clientMsgId, input.kind ?? 'text', input.replyToId ?? null, input.mentions ?? [], input.systemEvent ? JSON.stringify(input.systemEvent) : null],
+    [input.conversationId, input.senderType, input.senderId, input.senderName, input.body, input.clientMsgId, input.kind ?? 'text', input.replyToId ?? null, input.mentions ?? [], input.systemEvent ? JSON.stringify(input.systemEvent) : null, input.stickerId ?? null, input.location ? JSON.stringify(input.location) : null],
   );
   if (inserted.rows[0]) return { row: inserted.rows[0], duplicate: false };
   const existing = await db.query<MessageRow>(

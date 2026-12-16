@@ -132,6 +132,12 @@ QR chứa một đường dẫn https: link cá nhân `/<mã-dn>/moi/<mã>`, lin
 `POST join-requests/:customerId/(approve|reject)` (trưởng/phó; link nhóm khi `joinApproval` chỉ tạo yêu cầu, khách chưa đọc được) · `PATCH title {title}` · `PUT|DELETE|GET group-avatar` (đặt từ ảnh đã tải lên bằng luồng tệp thường; GET trả URL ký) ·
 `GET|POST group-notes`, `PATCH|DELETE group-notes/:noteId` (ghim tối đa 3) · `GET|POST polls`, `PUT polls/:id/votes {optionIds}`, `POST polls/:id/options {label}`, `POST polls/:id/close` (một/nhiều lựa chọn, ẩn danh, hạn, thêm lựa chọn). Thành viên thường cần `membersEditInfo` (tên, ảnh) và `membersPin` (ghi chú, bình chọn); `membersPost` tắt thì chỉ trưởng/phó gửi tin. Nhân viên có `connect.group.manage` quản lý được mọi nhóm. Mọi thay đổi ghi nhật ký và báo realtime cho thành viên.
 
+#### 4.3.6. Loại tin và thông tin hội thoại (hai phía, cùng đường dẫn `chat/conversations/:id/...`)
+
+`POST messages` nhận thêm `sticker` (id trong `CHAT_STICKERS`, `body` có thể trống) và `location {lat, lng, accuracy?, label?}` (vị trí tĩnh; chia sẻ trực tiếp bị từ chối 400); tin vẫn `kind: 'text'`, `body` là chữ dự phòng, DTO có `sticker` / `location` (như chat nội bộ). Ghi âm/quay video gửi như tệp đính kèm (audio/webm|ogg|mp4|mpeg|aac, video/mp4|webm|quicktime).
+`GET shared?kind=media|file|link&before=&limit=` → `ChatSharedPage` (ảnh/video, tệp, liên kết; bỏ tin đã thu hồi). "Đã nhận": phía nào tải danh sách hội thoại thì phía đó được ghi `lastDeliveredAt` (khác `lastReadAt`).
+Cờ Super admin `verifiedOnlyFiles` (theo công ty): khách vãng lai chưa xác minh số chỉ gửi được ảnh, âm thanh, video; gửi tài liệu/bảng tính/văn bản trả 403.
+
 ### 4.4. Super admin (`/api/platform/v1/connect-admin`, chỉ web)
 
 `GET` (tổng quan, KHÔNG có bí mật) · `PUT zalo` (ghi-chỉ App Secret/refresh token) · `POST zalo/refresh` · `POST zalo/test` · `PUT settings` (kênh Zalo, thông số OTP, khách vãng lai) · `GET|PUT tenants/:id/overrides`.
@@ -181,8 +187,8 @@ Trang tài liệu `developers.zalo.me` là ứng dụng một trang nên công c
 Chưa làm (có chỗ trong schema/API, KHÔNG phải do cô lập bảo mật):
 - Gọi thoại/video/chia sẻ màn hình/họp với khách (LiveKit): CHƯA làm. Thiết kế: thẻ LiveKit riêng cho khách gắn tenant + hội thoại, tái dùng `realtime-calls`; không dùng phòng nội bộ.
 - Thông báo Zalo "có tin nhắn mới" và gửi link qua Zalo: mới có giao diện (`CustomerZaloNotifier`), CHƯA có bản cài thật (cần mẫu giao dịch được duyệt). Web Push/FCM cho khách đã có bộ gửi ở worker nhưng CHƯA kiểm với dịch vụ push thật.
-- Nhắc hẹn, nhãn dán, vị trí, ghi âm/video, xem trước tệp Office, "thông tin hội thoại" (ảnh/tệp/liên kết đã chia sẻ), "đã nhận" riêng (hiện đã đọc), nhân viên → khách "đang nhập".
-- Quét virus: chỉ có điểm móc `FileScanner` (mặc định không quét, tệp ghi `not_scanned`). Cờ `verifiedOnlyFiles` đã lưu nhưng chưa chặn gửi tệp.
+- Chưa làm: nhắc hẹn, xem trước tệp Office, chia sẻ vị trí TRỰC TIẾP, nút quay video trong cổng khách (nhận và phát video tệp thì có), "đang nhập" hai chiều (socket khách → nhân viên có ở máy chủ nhưng chưa nối giao diện; nhân viên → khách chưa có).
+- Quét virus: chỉ có điểm móc `FileScanner` (mặc định không quét, tệp ghi `not_scanned`). Cờ `verifiedOnlyFiles` đã chặn tài liệu của khách chưa xác minh (xem 4.3.6).
 - Mobile (agent khác làm theo hợp đồng ở mục 4). Tab "Khách hàng" trong khung chat nội bộ đã có (feature-chat nhận một tab bổ sung, feature-connect đăng ký khi Connect bật và có quyền).
 - Giao diện: ghi đè OTP theo công ty trong Super admin, nút "Chia sẻ Zalo", quét QR bằng camera ở máy cũ, ví nhiều doanh nghiệp trên web, nút "Gọi" trong danh bạ khách (chờ LiveKit), service worker offline/PWA đầy đủ.
 - Trợ lý desktop: nhận thông báo `connect.*` như thông báo chuông thường; chưa kiểm trên máy Windows thật, không sửa Rust.

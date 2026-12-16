@@ -28,6 +28,9 @@ export interface SendInput {
   readonly replyToId?: string | null;
   readonly mentions?: readonly string[];
   readonly kind?: 'text' | 'system';
+  /** Nhãn dán (đã kiểm id) hoặc vị trí tĩnh (đã kiểm toạ độ): `body` có thể trống, chữ dự phòng do bên gọi dựng. */
+  readonly stickerId?: string | null;
+  readonly location?: { lat: number; lng: number; accuracy: number | null; label: string | null } | null;
   readonly systemEvent?: Record<string, unknown> | null;
 }
 
@@ -48,20 +51,20 @@ export class ConnectMessaging {
     const body = cleanMessageText(input.body);
     const attachmentIds = Array.isArray(input.attachmentIds) ? input.attachmentIds.map((id) => requireUuid(id, 'Mã tệp')) : [];
     if (attachmentIds.length > MAX_ATTACHMENTS_PER_MESSAGE) throw new BadRequestException(`Mỗi tin tối đa ${MAX_ATTACHMENTS_PER_MESSAGE} tệp.`);
-    if (!body && attachmentIds.length === 0) throw new BadRequestException('Tin nhắn trống.');
+    if (!body && attachmentIds.length === 0 && !input.stickerId && !input.location) throw new BadRequestException('Tin nhắn trống.');
     const clientMsgId = input.clientMsgId === undefined || input.clientMsgId === null ? null : requireUuid(input.clientMsgId, 'Mã tin của máy khách');
     return this.databases.transaction(tenantId, async (db) => {
       const conversation = await store.conversationById(db, conversationId);
       if (!conversation) throw new NotFoundException('Không tìm thấy hội thoại.');
       const { row, duplicate } = await store.insertMessage(db, {
         conversationId, senderType: actor.type, senderId: actor.id, senderName: actor.name, body, clientMsgId,
-        replyToId: input.replyToId ?? null, mentions: input.mentions ?? [],
+        replyToId: input.replyToId ?? null, mentions: input.mentions ?? [], stickerId: input.stickerId ?? null, location: input.location ?? null,
       });
       if (duplicate) return { row, attachments: (await store.attachmentsOfMessages(db, [row.id])).get(row.id) ?? [], duplicate: true };
       const attached = await store.attachToMessage(db, row.id, conversationId, actor.type, actor.id, attachmentIds);
       if (attached !== new Set(attachmentIds).size) throw new BadRequestException('Có tệp đính kèm không hợp lệ hoặc chưa tải lên xong.');
       const attachments = (await store.attachmentsOfMessages(db, [row.id])).get(row.id) ?? [];
-      const preview = body ? body.replace(/\s+/g, ' ').slice(0, 200) : 'Đã gửi tệp đính kèm';
+      const preview = body ? body.replace(/\s+/g, ' ').slice(0, 200) : input.stickerId ? 'Nhãn dán' : input.location ? 'Vị trí' : 'Đã gửi tệp đính kèm';
       await store.touchConversationLast(db, conversationId, preview, row.created_at);
       await store.markRead(db, conversationId, actor.type, actor.id);
 

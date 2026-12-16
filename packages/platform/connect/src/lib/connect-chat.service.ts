@@ -10,8 +10,13 @@ import {
   CHAT_SEARCH_PAGE_SIZE,
   DEFAULT_CHAT_GROUP_SETTINGS,
   isChatGroupAdmin,
+  isChatStickerId,
   isChatReaction,
   type ChatMemberRole,
+  type ChatSharedItem,
+  type ChatSharedKind,
+  type ChatSharedPage,
+  CHAT_SHARED_PAGE_SIZE,
   type ChatMemberView,
   type ChatMessagePreview,
   type ChatPinnedMessageView,
@@ -260,16 +265,71 @@ export class ConnectChat {
         replyTo: reply ? { id: reply.id, senderId: reply.sender_id ?? CHAT_MENTION_ALL_ID, excerpt: reply.deleted_at ? '' : reply.body.replace(/\s+/g, ' ').slice(0, 120), isDeleted: reply.deleted_at !== null, hasAttachments: (reply.attachment_count ?? 0) > 0 } : null,
         attachments: deleted ? [] : (attachments.get(row.id) ?? []),
         reactions: deleted ? [] : [...byReaction.entries()].map(([reaction, userIds]) => ({ reaction, userIds })),
+        ...(row.sticker_id && !deleted ? { sticker: row.sticker_id } : {}),
+        ...(row.location_meta && !deleted ? { location: { lat: row.location_meta.lat, lng: row.location_meta.lng, accuracy: row.location_meta.accuracy ?? null, label: row.location_meta.label ?? null, startedAt: store.iso(row.created_at) as string, updatedAt: store.iso(row.created_at) as string, liveUntil: null, endedAt: null, live: false, distanceMeters: 0 } } : {}),
         systemEvent: (row.system_event as ConnectMessageView['systemEvent']) ?? null, clientId: null, isEdited: row.edited_at !== null, isDeleted: deleted,
         createdAt: store.iso(row.created_at) as string, updatedAt: store.iso(row.updated_at) as string, senderType: row.sender_type, senderName: row.sender_name, seq: Number(row.seq),
       };
     });
   }
 
+  /* ----------------------------- Thông tin hội thoại: ảnh/video, tệp, liên kết ----------------------------- */
+
+  /** Mục "Thông tin hội thoại" (cùng hình dạng chat nội bộ): ảnh/video, tệp và liên kết đã chia sẻ, mới đến cũ, bỏ qua tin đã xoá hoặc đã xoá lịch sử phía mình. */
+  async shared(tenantId: string, viewer: Viewer, conversationId: string, query: { kind?: unknown; before?: unknown; limit?: unknown }): Promise<ChatSharedPage> {
+    const access = await this.access(tenantId, viewer, conversationId);
+    const kind: ChatSharedKind = query.kind === 'file' || query.kind === 'link' ? query.kind : 'media';
+    const limit = Math.min(Math.max(Number(query.limit) || CHAT_SHARED_PAGE_SIZE, 1), 60);
+    const db = await this.databases.pool(tenantId);
+    const cleared = Number((await db.query<{ cleared_seq: string }>(`SELECT cleared_seq::text FROM connect_schema.conversation_prefs WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3`, [access.conversation.id, viewer.type, viewer.id])).rows[0]?.cleared_seq ?? 0);
+    const before = typeof query.before === 'string' ? query.before : null;
+    if (kind === 'link') {
+      const rows = (await db.query<{ id: string; sender_id: string | null; body: string; created_at: Date }>(
+        `SELECT id, sender_id, body, created_at FROM connect_schema.messages WHERE conversation_id = $1 AND deleted_at IS NULL AND seq > $2 AND body ~* 'https?://' ORDER BY seq DESC LIMIT 400`,
+        [access.conversation.id, cleared],
+      )).rows;
+      const all: ChatSharedItem[] = [];
+      for (const row of rows) {
+        [...new Set(row.body.match(/https?:\/\/[^\s<>"']+/gi) ?? [])].forEach((url, index) => all.push({ kind: 'link', key: `${row.id}:${index}`, messageId: row.id, senderId: row.sender_id ?? '', createdAt: store.iso(row.created_at) as string, attachment: null, url, isVideo: false }));
+      }
+      const start = before ? all.findIndex((item) => item.key === before) + 1 : 0;
+      const items = all.slice(start, start + limit);
+      return { items, hasMore: start + limit < all.length, nextBefore: start + limit < all.length ? items[items.length - 1]?.key ?? null : null };
+    }
+    const mediaSql = `(a.is_image OR a.content_type LIKE 'video/%')`;
+    const rows = (await db.query<{ id: string; message_id: string; seq: string; sender_id: string | null; created_at: Date; file_name: string; content_type: string; size_bytes: string; is_image: boolean }>(
+      `SELECT a.id, a.message_id, m.seq::text AS seq, m.sender_id, m.created_at, a.file_name, a.content_type, a.size_bytes::text, a.is_image
+         FROM connect_schema.attachments a JOIN connect_schema.messages m ON m.id = a.message_id
+        WHERE a.conversation_id = $1 AND a.completed AND m.deleted_at IS NULL AND m.seq > $2 AND ${kind === 'media' ? mediaSql : `NOT ${mediaSql}`}
+          AND ($3::uuid IS NULL OR (m.seq, a.id) < (SELECT m2.seq, a2.id FROM connect_schema.attachments a2 JOIN connect_schema.messages m2 ON m2.id = a2.message_id WHERE a2.id = $3::uuid))
+        ORDER BY m.seq DESC, a.id DESC LIMIT $4`,
+      [access.conversation.id, cleared, before && isUuid(before) ? before : null, limit + 1],
+    )).rows;
+    const page = rows.slice(0, limit);
+    return {
+      items: page.map((row) => ({
+        kind, key: row.id, messageId: row.message_id, senderId: row.sender_id ?? '', createdAt: store.iso(row.created_at) as string,
+        attachment: { id: row.id, fileName: row.file_name, contentType: row.content_type, sizeBytes: Number(row.size_bytes), isImage: row.is_image }, url: null, isVideo: row.content_type.startsWith('video/'),
+      })),
+      hasMore: rows.length > limit,
+      nextBefore: rows.length > limit ? (page[page.length - 1]?.id ?? null) : null,
+    };
+  }
+
   /* ----------------------------------- Danh sách, tin ----------------------------------- */
 
   async list(tenantId: string, viewer: Viewer, ids: readonly string[]): Promise<{ items: ConnectConversationView[]; unreadTotal: number }> {
     const items = await this.conversationViews(tenantId, viewer, ids);
+    // Máy này đã tải danh sách tức là đã NHẬN tin mới của các hội thoại: ghi "đã nhận" (khác "đã xem") để bên kia thấy dấu đã nhận.
+    if (items.length > 0) {
+      const db = await this.databases.pool(tenantId);
+      await db.query(
+        `INSERT INTO connect_schema.reads (conversation_id, participant_type, participant_id, last_read_seq, last_delivered_seq, delivered_at)
+         SELECT c.id, $2, $3, 0, coalesce((SELECT max(seq) FROM connect_schema.messages m WHERE m.conversation_id = c.id), 0), now() FROM connect_schema.conversations c WHERE c.id = ANY($1::uuid[])
+         ON CONFLICT (conversation_id, participant_type, participant_id) DO UPDATE SET last_delivered_seq = GREATEST(connect_schema.reads.last_delivered_seq, EXCLUDED.last_delivered_seq), delivered_at = now()`,
+        [items.map((item) => item.id), viewer.type, viewer.id],
+      ).catch(() => undefined);
+    }
     const ordered = [...items].sort((a, b) => (b.pinnedAt ? 1 : 0) - (a.pinnedAt ? 1 : 0) || (b.pinnedAt ?? '').localeCompare(a.pinnedAt ?? '') || (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt));
     return { items: ordered, unreadTotal: ordered.filter((i) => !i.muted).reduce((n, i) => n + i.unreadCount, 0) };
   }
@@ -316,7 +376,27 @@ export class ConnectChat {
     const access = await this.access(tenantId, viewer, conversationId);
     this.assertCanPost(access);
     const db = await this.databases.pool(tenantId);
-    const body = cleanMessageText(request?.body, MAX_BODY);
+    let body = cleanMessageText(request?.body, MAX_BODY);
+    // Nhãn dán và vị trí tĩnh: tin vẫn là chữ (kind 'text'), thêm id nhãn dán / toạ độ; `body` là chữ dự phòng cho bản cũ.
+    let stickerId: string | null = null;
+    let location: { lat: number; lng: number; accuracy: number | null; label: string | null } | null = null;
+    const attachmentCount = Array.isArray(request?.attachmentIds) ? request.attachmentIds.length : 0;
+    if (request?.sticker !== undefined) {
+      if (!isChatStickerId(request.sticker)) throw new BadRequestException('Nhãn dán không hợp lệ.');
+      if (attachmentCount > 0 || request.location) throw new BadRequestException('Nhãn dán không kèm tệp hay vị trí.');
+      stickerId = request.sticker;
+      body = body || '[Nhãn dán]';
+    }
+    if (request?.location) {
+      const lat = Number(request.location.lat);
+      const lng = Number(request.location.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) throw new BadRequestException('Toạ độ không hợp lệ.');
+      if (request.location.liveMinutes) throw new BadRequestException('Kênh khách chưa hỗ trợ chia sẻ vị trí trực tiếp.');
+      const accuracy = Number(request.location.accuracy);
+      const label = typeof request.location.label === 'string' ? request.location.label.trim().slice(0, 120) || null : null;
+      location = { lat, lng, accuracy: Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null, label };
+      body = body || `Vị trí${label ? `: ${label}` : ''} https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=17/${lat}/${lng}`;
+    }
     const participants = await store.activeParticipants(db, access.conversation.id);
     const memberIds = new Set(participants.map((p) => p.participant_id));
     const wanted = Array.isArray(request?.mentions) ? request.mentions.filter(isUuid).map((id) => id.toLowerCase()) : [];
@@ -334,7 +414,7 @@ export class ConnectChat {
       const target = await store.messageById(db, access.conversation.id, replyToId);
       if (!target) throw new BadRequestException('Tin được trả lời không còn trong hội thoại.');
     }
-    const sent = await this.messaging.send(tenantId, asActor(viewer), access.conversation.id, { body, attachmentIds: request?.attachmentIds, clientMsgId: request?.clientId, replyToId, mentions: accepted });
+    const sent = await this.messaging.send(tenantId, asActor(viewer), access.conversation.id, { body, attachmentIds: request?.attachmentIds, clientMsgId: request?.clientId, replyToId, mentions: accepted, stickerId, location });
     const [view] = await this.messageViews(tenantId, viewer, [sent.row]);
     return { message: { ...view, clientId: typeof request?.clientId === 'string' ? request.clientId : null }, droppedMentions: dropped };
   }
