@@ -124,6 +124,7 @@ export class AppReleaseJob {
     ];
 
     let config = state.config;
+    let changed = false;
     for (const lookup of lookups) {
       if (!lookup) continue;
       const { platform } = lookup;
@@ -144,6 +145,8 @@ export class AppReleaseJob {
       }
       await this.store.saveDetectStatus(platform, { checkedAt, ok: true, version: found.version, build: found.build });
       const current = config[platform];
+      // Chưa có phiên bản nào: lấy bản trên store làm mốc, không tự gửi (xem `latestRaised`).
+      const baseline = !current.latestVersion;
       const newer =
         !current.latestVersion ||
         compareMobileBuilds({ version: found.version, build: found.build }, { version: current.latestVersion, build: current.latestBuild }) > 0;
@@ -159,12 +162,13 @@ export class AppReleaseJob {
           releaseNotes: found.releaseNotes ?? current.releaseNotes,
         },
       };
-      raised.push(platform);
+      if (!baseline) raised.push(platform);
+      changed = true;
       this.logger.info(`[app-release] ${platform}: store có ${found.version}${found.build === null ? '' : ` (${found.build})`}, cập nhật phiên bản mới nhất.`);
     }
 
+    if (changed) await this.store.saveConfig(config, null);
     if (raised.length > 0) {
-      await this.store.saveConfig(config, null);
       if (config.settings.autoPushOnSave) {
         for (const platform of raised) {
           const run = pushRunFor(platform, config[platform], 'detect', null);

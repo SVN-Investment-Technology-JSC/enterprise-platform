@@ -387,7 +387,7 @@ export function MobileAppVersionEditor() {
         <div className="grid gap-3 px-4 py-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="inline-flex items-start gap-2 text-sm text-slate-700 sm:col-span-2">
             <input type="checkbox" className="mt-0.5 size-4" checked={settings.autoPushOnSave} onChange={(event) => setSettings({ autoPushOnSave: event.target.checked })} />
-            Tự gửi thông báo khi có bản mới (khi lưu phiên bản cao hơn, hoặc khi tự phát hiện)
+            Tự gửi thông báo khi có bản mới (khi lưu phiên bản cao hơn bản đã lưu, hoặc khi tự phát hiện). Lần đầu điền phiên bản chỉ đặt mốc, không gửi.
           </label>
           <label className="inline-flex items-start gap-2 text-sm text-slate-700 sm:col-span-2">
             <input type="checkbox" className="mt-0.5 size-4" checked={settings.autoDetectEnabled} onChange={(event) => setSettings({ autoDetectEnabled: event.target.checked })} />

@@ -47,7 +47,9 @@ export function pushRunFor(
 /** Bản mới nhất có đổi lên không (để tự gửi thông báo khi lưu). */
 export function latestRaised(before: MobilePlatformRelease, after: MobilePlatformRelease): boolean {
   if (!after.latestVersion) return false;
-  if (!before.latestVersion) return true;
+  // Lần đầu điền phiên bản (chưa có gì) là đặt mốc, KHÔNG tự gửi: app hiện hành chưa báo phiên bản khi đăng ký thiết bị nên mọi máy
+  // đều bị coi là bản cũ; muốn báo thì bấm "Gửi thông báo ngay".
+  if (!before.latestVersion) return false;
   return (
     compareMobileBuilds(
       { version: after.latestVersion, build: after.latestBuild },

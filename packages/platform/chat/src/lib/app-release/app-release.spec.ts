@@ -110,6 +110,8 @@ describe('AppReleaseService (API)', () => {
   it('lưu bản mới nhất mới + bật tự gửi → tạo đúng một lượt gửi cho nền tảng đổi; lưu lại không tạo thêm', async () => {
     const store = new MemoryAppReleaseStore();
     const service = new AppReleaseService(store);
+    await service.save(ADMIN, { android: { latestVersion: '1.4.0', latestBuild: 31 }, settings: { autoPushOnSave: true } });
+    expect(store.runs).toHaveLength(0); // lần đầu điền là đặt mốc, không tự gửi
     const body = { android: { latestVersion: '1.4.1', latestBuild: 32, releaseNotes: 'Sửa lỗi' }, ios: {}, settings: { autoPushOnSave: true } };
     const saved = await service.save(ADMIN, body);
     expect(saved.android.latestVersion).toBe('1.4.1');
@@ -187,7 +189,9 @@ describe('AppReleaseJob (worker): gửi thông báo bản mới', () => {
   ];
 
   async function pendingAndroidRun(store: MemoryAppReleaseStore) {
-    await new AppReleaseService(store).save(ADMIN, { android: { latestVersion: '1.4.1', latestBuild: 32 }, settings: { autoPushOnSave: true } });
+    const service = new AppReleaseService(store);
+    await service.save(ADMIN, { android: { latestVersion: '1.4.1', latestBuild: 32 }, settings: { autoPushOnSave: true } });
+    await service.pushNow(ADMIN, 'android');
     return store.runs[0]!;
   }
 
@@ -359,7 +363,7 @@ describe('AppReleaseJob (worker): tự phát hiện bản mới', () => {
     const job = new AppReleaseJob(store, null, tenantsOf({}), { fetch, secrets, logger: quiet });
     expect(await job.detectIfDue()).toEqual(['android']);
     expect(store.config.android).toMatchObject({ latestVersion: '1.4.1', latestBuild: 32, releaseNotes: 'Sửa lỗi' });
-    expect(store.runs.filter((run) => run.platform === 'android').map((run) => `${run.version}/${run.build}/${run.source}`)).toEqual(['1.4.0/31/save', '1.4.1/32/detect']);
+    expect(store.runs.filter((run) => run.platform === 'android').map((run) => `${run.version}/${run.build}/${run.source}`)).toEqual(['1.4.1/32/detect']);
     expect(store.detectStatus.ios).toMatchObject({ ok: false });
     expect(calls).toEqual([
       'GET https://itunes.apple.com/lookup',
@@ -368,6 +372,17 @@ describe('AppReleaseJob (worker): tự phát hiện bản mới', () => {
       'GET https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.savina.enterprise.platform/edits/edit-1/tracks/production',
       'DELETE https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.savina.enterprise.platform/edits/edit-1',
     ]);
+  });
+});
+
+describe('đặt mốc lần đầu', () => {
+  it('tự phát hiện khi chưa có phiên bản nào: lấy bản store làm mốc, không tự gửi', async () => {
+    const store = new MemoryAppReleaseStore();
+    await new AppReleaseService(store).save(ADMIN, { settings: { autoDetectEnabled: true, autoPushOnSave: true } });
+    const fetch: FetchLike = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ results: [{ version: '1.4.0', trackViewUrl: 'https://apps.apple.com/x' }] }) });
+    expect(await new AppReleaseJob(store, null, tenantsOf({}), { fetch, logger: quiet }).detectIfDue()).toEqual([]);
+    expect(store.config.ios.latestVersion).toBe('1.4.0');
+    expect(store.runs).toHaveLength(0);
   });
 });
 

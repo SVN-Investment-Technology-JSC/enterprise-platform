@@ -63,6 +63,7 @@ describe('AppReleaseController', () => {
     await expect(controller.setPlayCredentials(request({ token: 'ok' }), { json: '{}' })).rejects.toMatchObject({ status: 403 });
     await expect(controller.clearPlayCredentials(request({ token: 'ok' }))).rejects.toMatchObject({ status: 403 });
     await expect(controller.storeLookup(request({ token: 'ok' }), { platform: 'ios' })).rejects.toMatchObject({ status: 403 });
+    await controller.save(request({ token: 'ok', csrf: true }), { ios: { latestVersion: '1.4.0' } });
     const saved = await controller.save(request({ token: 'ok', csrf: true }), { ios: { latestVersion: '1.4.1' } });
     expect(saved.ios.latestVersion).toBe('1.4.1');
     expect(store.runs).toHaveLength(1);
