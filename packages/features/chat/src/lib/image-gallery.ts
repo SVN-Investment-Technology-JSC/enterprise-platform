@@ -142,7 +142,9 @@ export function useConversationGallery(
         .then((page) => {
           if (!alive.current) return;
           const step = pageStep(page, forward);
-          const idle = forward ? { loadingNewer: false, newerCursor: step.cursor } : { loadingOlder: false, olderCursor: step.cursor };
+          // Mốc không tiến thêm (máy chủ trả lặp): dừng, không quay vòng mãi.
+          const next = step.cursor === cursor ? null : step.cursor;
+          const idle = forward ? { loadingNewer: false, newerCursor: next } : { loadingOlder: false, olderCursor: next };
           setState((value) => ({ ...value, ...idle, items: mergeGallery(value.items, imagesOf(step.items)) }));
         })
         .catch(() => {

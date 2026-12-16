@@ -296,6 +296,19 @@ describe('MessageAttachments: xem ảnh trước/sau trong cả cuộc trò chuy
     expect(within(viewer).getByTestId('gallery-position').textContent).toBe('1 / 2');
   });
 
+  it('máy chủ trả lặp cùng một trang (mốc không tiến): dừng, không quay vòng mãi', async () => {
+    const M0 = '00000000-0000-4000-8000-000000000000';
+    sharedOf.mockImplementation(async (_id: string, _kind: string, options: { before?: string; after?: string }) =>
+      options.after ? page([], false, 'nextAfter') : page([item(M1, 0, 'r1', T1), item(M0, 0, 'r0', T1)], true),
+    );
+    render(<MessageAttachments attachments={[att('q0')]} source={source} />);
+    await openThumb('Xem ảnh q0.png');
+    await screen.findByRole('dialog', { name: 'Xem ảnh' });
+    await waitFor(() => expect(sharedOf).toHaveBeenCalledTimes(3));
+    await act(async () => undefined);
+    expect(sharedOf.mock.calls.filter(([, , options]) => options.before).length).toBe(2);
+  });
+
   it('ảnh hết hạn URL ký (lỗi tải): xin lại đúng một lần', async () => {
     sharedOf.mockResolvedValue(page([], false));
     render(<MessageAttachments attachments={[att('e0'), att('e1')]} source={source} />);
