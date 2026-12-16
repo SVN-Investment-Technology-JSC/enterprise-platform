@@ -17,6 +17,8 @@ import { SharedError } from '../domain/shared.error.js';
 
 interface SharedRequest extends IncomingMessage {
   sharedActor?: SharedActor;
+  /** Guard gắn cho route callback: tenant lấy từ tiền tố của `state` (không có phiên đăng nhập). */
+  googleCallbackTenant?: string;
 }
 
 /**
@@ -44,7 +46,10 @@ export class GoogleDriveController {
     return this.execute(() => this.drive.connect(this.actor(request), body));
   }
 
-  /** Google chuyển trình duyệt về đây. Chuyển tiếp về trang Tài liệu (hoặc deep link ứng dụng di động) kèm kết quả. */
+  /**
+   * Google chuyển trình duyệt về đây. Không cần phiên đăng nhập (di động mở bằng trình duyệt trong app): `state` bí mật, dùng một lần,
+   * đã gắn người bắt đầu. Chuyển tiếp về trang Tài liệu (hoặc deep link ứng dụng di động) kèm kết quả.
+   */
   @Get('callback')
   async callback(
     @Req() request: SharedRequest,
@@ -55,7 +60,8 @@ export class GoogleDriveController {
   ): Promise<void> {
     let target: string;
     try {
-      const result = await this.drive.completeConnection(this.actor(request), { code, state, error });
+      if (!request.googleCallbackTenant) throw new SharedError('GOOGLE_DRIVE_STATE', 'Phiên kết nối Google không hợp lệ hoặc đã hết hạn. Hãy thử lại.', 400);
+      const result = await this.drive.completeConnection(request.googleCallbackTenant, { code, state, error });
       const params = new URLSearchParams({ gdrive: result.ok ? 'ok' : 'error' });
       if (!result.ok && result.message) params.set('message', result.message);
       target =

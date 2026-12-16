@@ -48,7 +48,7 @@ async function connect(built: Built, actor: SharedActor, email: string, level?: 
   const { authUrl } = await built.service.connect(actor, { level });
   const state = new URL(authUrl).searchParams.get('state') as string;
   const code = built.google.consent(email, authUrl);
-  return { state, code, result: await built.service.completeConnection(actor, { code, state }) };
+  return { state, code, result: await built.service.completeConnection(TENANT, { code, state }) };
 }
 
 describe('GoogleDriveService: kết nối và cô lập từng người', () => {
@@ -108,21 +108,36 @@ describe('GoogleDriveService: kết nối và cô lập từng người', () => 
     await expect(built.service.connect(a, { level: 'readonly' })).rejects.toMatchObject({ code: 'VALIDATION' });
   });
 
-  it('state dùng một lần, và chỉ đúng người bắt đầu mới hoàn tất được', async () => {
+  it('state dùng một lần, có tiền tố tenant, gắn đúng người bắt đầu; state giả hoặc của tenant khác bị từ chối', async () => {
     const built = build();
     const a = actorOf('user-a');
-    const b = actorOf('user-b');
     const { authUrl } = await built.service.connect(a, {});
     const state = new URL(authUrl).searchParams.get('state') as string;
+    expect(state.startsWith(`${TENANT}.`)).toBe(true);
+    expect(built.store.states.size).toBe(1);
+    // Chỉ băm của state nằm trong DB, không có state gốc.
+    expect([...built.store.states.keys()][0]).not.toContain(state);
     const code = built.google.consent('a@gmail.test', authUrl);
-    // B cầm state của A (liên kết bị chuyển cho người khác) → bị từ chối, B không có kết nối nào.
-    const hijacked = await built.service.completeConnection(b, { code, state });
-    expect(hijacked.ok).toBe(false);
-    expect(built.store.conn.has('user-b')).toBe(false);
-    // state đã bị tiêu thụ nên A cũng không dùng lại được.
-    expect((await built.service.completeConnection(a, { code, state })).ok).toBe(false);
+    // Ai chuyển `state` về callback (cookie của người khác, không cookie) thì kết nối vẫn chỉ thuộc người bắt đầu (A), không thuộc người gọi.
+    expect((await built.service.completeConnection(TENANT, { code, state })).ok).toBe(true);
+    expect([...built.store.conn.keys()]).toEqual(['user-a']);
+    // state đã bị tiêu thụ nên không dùng lại được.
+    expect((await built.service.completeConnection(TENANT, { code, state })).ok).toBe(false);
+    expect((await built.service.completeConnection(TENANT, { code: 'x', state: `${TENANT}.khong-co` })).ok).toBe(false);
+    expect((await built.service.completeConnection(TENANT, { code: 'x' })).ok).toBe(false);
+  });
+
+  it('kẻ xấu cầm state của người khác nhưng không có code Google của phiên đó thì không nối được gì (PKCE)', async () => {
+    const built = build();
+    const a = actorOf('user-a');
+    const { authUrl } = await built.service.connect(a, {});
+    const state = new URL(authUrl).searchParams.get('state') as string;
+    // Mã Google xin cho một phiên khác (PKCE khác) không khớp mã xác minh của phiên của A.
+    const other = await built.service.connect(actorOf('user-m'), {});
+    const foreignCode = built.google.consent('ke-xau@gmail.test', other.authUrl);
+    const result = await built.service.completeConnection(TENANT, { code: foreignCode, state });
+    expect(result.ok).toBe(false);
     expect(built.store.conn.size).toBe(0);
-    expect((await built.service.completeConnection(a, { code: 'x', state: 'không-có' })).ok).toBe(false);
   });
 
   it('người dùng từ chối ở Google: báo rõ, không lưu gì', async () => {
@@ -130,7 +145,7 @@ describe('GoogleDriveService: kết nối và cô lập từng người', () => 
     const a = actorOf('user-a');
     const { authUrl } = await built.service.connect(a, {});
     const state = new URL(authUrl).searchParams.get('state') as string;
-    const result = await built.service.completeConnection(a, { state, error: 'access_denied' });
+    const result = await built.service.completeConnection(TENANT, { state, error: 'access_denied' });
     expect(result).toMatchObject({ ok: false });
     expect(result.message).toContain('từ chối');
     expect(built.store.conn.size).toBe(0);
@@ -142,7 +157,7 @@ describe('GoogleDriveService: kết nối và cô lập từng người', () => 
     const { authUrl } = await built.service.connect(a, { returnTo: 'mobile' });
     const state = new URL(authUrl).searchParams.get('state') as string;
     const code = built.google.consent('a@gmail.test', authUrl);
-    expect(await built.service.completeConnection(a, { code, state })).toMatchObject({ ok: true, returnTo: 'mobile', mobileReturnUrl: 'svnerp://google-drive' });
+    expect(await built.service.completeConnection(TENANT, { code, state })).toMatchObject({ ok: true, returnTo: 'mobile', mobileReturnUrl: 'svnerp://google-drive' });
   });
 
   it('ngắt kết nối: thu hồi mã ở Google, xoá khỏi DB, mã truy cập đã nhớ không dùng lại được', async () => {

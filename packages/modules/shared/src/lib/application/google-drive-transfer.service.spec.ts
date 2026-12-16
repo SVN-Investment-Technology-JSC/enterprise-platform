@@ -69,7 +69,7 @@ async function setup(options: { quota?: (size: number) => void } = {}) {
   google.addFile({ id: 'dir1', name: 'Thư mục', mimeType: 'application/vnd.google-apps.folder', readers: ['a@gmail.test'] });
   const { authUrl } = await drive.connect(a, { level: 'readonly' });
   const state = new URL(authUrl).searchParams.get('state') as string;
-  await drive.completeConnection(a, { code: google.consent('a@gmail.test', authUrl), state });
+  await drive.completeConnection(TENANT, { code: google.consent('a@gmail.test', authUrl), state });
   return { store, google, drive, transfers, imported, a };
 }
 

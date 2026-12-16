@@ -352,7 +352,7 @@ describe('SharedAccessGuard: Google Drive cá nhân', () => {
       ['POST', '/api/shared/v1/google-drive/connect'],
       ['DELETE', '/api/shared/v1/google-drive/connection'],
       ['POST', '/api/shared/v1/google-drive/shortcuts'],
-      ['GET', '/api/shared/v1/google-drive/callback'],
+      ['GET', '/api/shared/v1/google-drive/status'],
     ] as const) {
       const { guard, context, request } = setup(['shared.read'], method, path);
       await expect(guard.canActivate(context)).resolves.toBe(true);
@@ -371,5 +371,80 @@ describe('SharedAccessGuard: Google Drive cá nhân', () => {
     const { guard, context, request } = setup(['shared.read'], 'POST', '/api/shared/v1/google-drive/connect');
     request.headers = { authorization: 'Bearer token' };
     await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe('SharedAccessGuard: callback OAuth của Google (không có phiên đăng nhập)', () => {
+  const originalFetch = global.fetch;
+  const originalToken = process.env.INTERNAL_SERVICE_TOKEN;
+  beforeEach(() => {
+    process.env.INTERNAL_SERVICE_TOKEN = 'dung';
+  });
+  afterEach(() => {
+    global.fetch = originalFetch;
+    if (originalToken === undefined) delete process.env.INTERNAL_SERVICE_TOKEN;
+    else process.env.INTERNAL_SERVICE_TOKEN = originalToken;
+  });
+
+  const RANDOM = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0';
+
+  function setup(state: unknown, options: { known?: boolean; platformFails?: boolean } = {}) {
+    global.fetch = jest.fn().mockImplementation(async () => {
+      if (options.platformFails) throw new Error('Platform sập');
+      return { ok: true, json: async () => ({ database: { tenantId: 'tenant-1' } }) };
+    });
+    const register = jest.fn();
+    const require = jest.fn(() => {
+      if (!options.known) throw new Error('chưa đăng ký');
+      return {};
+    });
+    const guard = new SharedAccessGuard({ register, require } as unknown as TenantDatabaseRegistry, router);
+    const request = {
+      method: 'GET',
+      path: '/api/shared/v1/google-drive/callback',
+      query: { state, code: 'c' },
+      headers: {} as Record<string, string>,
+      cookies: {},
+      sharedActor: undefined as undefined | Record<string, unknown>,
+      googleCallbackTenant: undefined as undefined | string,
+    };
+    const context = { switchToHttp: () => ({ getRequest: () => request }) } as unknown as ExecutionContext;
+    return { guard, request, context, register };
+  }
+
+  it('state đúng dạng: mở DB của tenant ghi trong state, KHÔNG cần cookie hay CSRF, không gắn danh tính', async () => {
+    const { guard, context, request, register } = setup(`tenant-1.${RANDOM}`);
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(request.googleCallbackTenant).toBe('tenant-1');
+    expect(register).toHaveBeenCalledWith({ tenantId: 'tenant-1' });
+    expect(request.sharedActor).toBeUndefined();
+  });
+
+  it('DB đã đăng ký thì không hỏi lại Platform', async () => {
+    const { guard, context, request, register } = setup(`tenant-1.${RANDOM}`, { known: true });
+    await guard.canActivate(context);
+    expect(request.googleCallbackTenant).toBe('tenant-1');
+    expect(register).not.toHaveBeenCalled();
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('state sai dạng, thiếu, hay tenant không phân giải được: không gắn tenant (không hỏi Platform với giá trị lạ); không bao giờ gắn actor', async () => {
+    for (const state of [undefined, '', 'khong-co-cham', `tenant-1.ngan`, `../etc.${RANDOM}`, `a b.${RANDOM}`, ['x']]) {
+      const { guard, context, request } = setup(state);
+      await expect(guard.canActivate(context)).resolves.toBe(true);
+      expect(request.googleCallbackTenant).toBeUndefined();
+      expect(request.sharedActor).toBeUndefined();
+      expect(global.fetch).not.toHaveBeenCalled();
+    }
+    const down = setup(`tenant-1.${RANDOM}`, { platformFails: true });
+    await expect(down.guard.canActivate(down.context)).resolves.toBe(true);
+    expect(down.request.googleCallbackTenant).toBeUndefined();
+  });
+
+  it('chỉ GET mới là route callback: POST tới cùng đường dẫn vẫn đòi đăng nhập như thường', async () => {
+    const { guard, context, request } = setup(`tenant-1.${RANDOM}`);
+    request.method = 'POST';
+    await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 403 });
+    expect(request.googleCallbackTenant).toBeUndefined();
   });
 });

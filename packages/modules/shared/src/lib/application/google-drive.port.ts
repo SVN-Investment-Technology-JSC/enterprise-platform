@@ -71,7 +71,8 @@ export interface GoogleUploadInput {
   readonly mimeType: string;
   readonly parentId?: string;
   readonly sizeBytes: number;
-  readonly body: Readable;
+  /** Luồng nguồn (kho ERP, bộ nhớ...); đọc dần từng đoạn, không đọc cả vào bộ nhớ. */
+  readonly body: AsyncIterable<Uint8Array | string>;
   readonly signal?: AbortSignal;
 }
 

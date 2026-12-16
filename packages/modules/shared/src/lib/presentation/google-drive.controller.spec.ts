@@ -97,12 +97,16 @@ describe('GoogleDriveController', () => {
   });
 
   it('callback: về trang Tài liệu kèm kết quả; lỗi mang thông báo; di động về deep link khi đã cấu hình', async () => {
-    handler = (request, response) => controller.callback(request as never, response, 'code', 'state');
+    handler = (request, response) => {
+      // Guard gắn tenant từ tiền tố của state (route callback không có phiên đăng nhập).
+      (request as { googleCallbackTenant?: string }).googleCallbackTenant = 't1';
+      return controller.callback(request as never, response, 'code', 'state');
+    };
     drive.completeConnection.mockResolvedValue({ ok: true, returnTo: 'web' });
     const ok = await fetch(`${origin}/x`, { redirect: 'manual' });
     expect(ok.status).toBe(302);
     expect(ok.headers.get('location')).toBe('/modules/shared?gdrive=ok#google-drive');
-    expect(drive.completeConnection).toHaveBeenCalledWith(ACTOR, { code: 'code', state: 'state', error: undefined });
+    expect(drive.completeConnection).toHaveBeenCalledWith('t1', { code: 'code', state: 'state', error: undefined });
 
     drive.completeConnection.mockResolvedValue({ ok: false, returnTo: 'web', message: 'Bạn đã từ chối cấp quyền Google Drive.' });
     const denied = await fetch(`${origin}/x`, { redirect: 'manual' });
@@ -120,6 +124,15 @@ describe('GoogleDriveController', () => {
     drive.completeConnection.mockRejectedValue(new SharedError('GOOGLE_DRIVE_DISABLED', 'Google Drive chưa được bật cho công ty của bạn.', 404));
     const off = await fetch(`${origin}/x`, { redirect: 'manual' });
     expect(new URL(off.headers.get('location') as string, 'http://x').searchParams.get('message')).toContain('chưa được bật');
+  });
+
+  it('callback không gắn được tenant (state sai dạng, tenant lạ): về trang Tài liệu kèm lỗi, không gọi dịch vụ', async () => {
+    handler = (request, response) => controller.callback(request as never, response, 'code', 'bay-bo');
+    const response = await fetch(`${origin}/x`, { redirect: 'manual' });
+    expect(response.status).toBe(302);
+    const location = new URL(response.headers.get('location') as string, 'http://x');
+    expect(location.searchParams.get('gdrive')).toBe('error');
+    expect(drive.completeConnection).not.toHaveBeenCalled();
   });
 
   it('thiếu danh tính (guard chưa gắn actor) thì 401, không gọi dịch vụ', async () => {

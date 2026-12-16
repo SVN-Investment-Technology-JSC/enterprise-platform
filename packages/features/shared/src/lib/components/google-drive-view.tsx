@@ -167,10 +167,11 @@ export function GoogleDriveView({ status, capabilities, sub, onStatusChange, onS
       void connectGoogle().catch((cause) => setError(api.errorMessage(cause, 'Không bắt đầu được kết nối.')));
     } else if (initial.action === 'add' && status.connected) {
       handledAction.current = true;
-      void addByPicker();
+      // Không có Picker (chưa cấu hình khoá trình duyệt) nhưng duyệt được Drive: chọn tệp ngay trong ERP ở mục "Của tôi".
+      if (status.canBrowse && !status.pickerAvailable) setTab('mine');
+      else void addByPicker();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initial.action, status.connected]);
+  });
 
   const writable = useMemo(() => writableFolders(folders, capabilities), [folders, capabilities]);
   const canImport = capabilities.canWriteDocuments || capabilities.canManage || capabilities.isTenantAdmin;
@@ -375,6 +376,7 @@ export function GoogleDriveView({ status, capabilities, sub, onStatusChange, onS
             <button
               type="button"
               className={styles.buttonSmall}
+              title="Xem trong ERP; ERP thêm một lối tắt riêng của bạn tới tệp này"
               onClick={async () => {
                 try {
                   const result = await drive.addShortcuts({ fileIds: [row.id] });

@@ -1,3 +1,4 @@
+import { moduleSectionsOf } from '@enterprise-platform/feature-module-shell';
 import { filterQuickSearch, type QuickSearchEntry } from './tenant-quick-search';
 
 const entry = (id: string, group: string, label: string, over: Partial<QuickSearchEntry> = {}): QuickSearchEntry => ({
@@ -46,8 +47,6 @@ describe('Ô tìm nhanh: lọc và xếp mục', () => {
 });
 
 describe('Ô tìm nhanh: Google Drive cá nhân', () => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { moduleSectionsOf } = require('@enterprise-platform/feature-module-shell') as typeof import('@enterprise-platform/feature-module-shell');
   const entries: QuickSearchEntry[] = [
     entry('module:shared', 'Ứng dụng', 'Hồ sơ & Tài liệu'),
     ...moduleSectionsOf('shared').map((section) =>

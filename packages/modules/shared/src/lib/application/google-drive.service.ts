@@ -135,7 +135,8 @@ export class GoogleDriveService {
       throw new SharedValidationError('Chế độ duyệt đầy đủ chưa được bật cho hệ thống.');
     }
     const level: GoogleDriveScopeLevel = wantsFull ? 'readonly' : 'file';
-    const state = randomToken(32);
+    // Có tiền tố tenant để cổng callback biết mở DB nào mà không cần phiên đăng nhập (di động mở bằng trình duyệt trong app, không có cookie).
+    const state = `${actor.tenantId}.${randomToken(32)}`;
     const verifier = randomToken(48);
     await this.deps.store.oauthStates.create(actor.tenantId, {
       stateHash: sha256Hex(state),
@@ -157,25 +158,33 @@ export class GoogleDriveService {
     };
   }
 
-  /** Google gọi lại sau khi người dùng đồng ý (hoặc từ chối). Phải chính người đã bắt đầu (cùng phiên đăng nhập ERP). */
-  async completeConnection(
-    actor: SharedActor,
-    query: { code?: string; state?: string; error?: string },
-  ): Promise<GoogleDriveCallbackResult> {
-    const result = await this.finishConnection(actor, query);
+  /**
+   * Google gọi lại sau khi người dùng đồng ý (hoặc từ chối). Không cần phiên đăng nhập ERP: `state` là mã dùng một lần, bí mật, do chính
+   * người bắt đầu giữ, gắn người đó và mã xác minh PKCE lưu ở máy chủ. Người cầm `state` của người khác không có `code` của Google cho
+   * phiên đó nên không hoàn tất được; ai đó hoàn tất phiên của chính mình thì chỉ nối Google của mình vào tài khoản ERP của mình.
+   */
+  async completeConnection(tenantId: string, query: { code?: string; state?: string; error?: string }): Promise<GoogleDriveCallbackResult> {
+    const result = await this.finishConnection(tenantId, query);
     const config = result.returnTo === 'mobile' ? await this.deps.appConfig.config() : undefined;
     return { ...result, mobileReturnUrl: config?.mobileReturnUrl ?? null };
   }
 
-  private async finishConnection(
-    actor: SharedActor,
-    query: { code?: string; state?: string; error?: string },
-  ): Promise<GoogleDriveCallbackResult> {
-    const { config, secrets } = await this.requireReady(actor.tenantId);
-    const stateRow = query.state ? await this.deps.store.oauthStates.consume(actor.tenantId, sha256Hex(query.state)) : undefined;
-    if (!stateRow || stateRow.userId !== actor.userId) {
+  private async finishConnection(tenantId: string, query: { code?: string; state?: string; error?: string }): Promise<GoogleDriveCallbackResult> {
+    const { config, secrets } = await this.requireReady(tenantId);
+    const stateRow = query.state ? await this.deps.store.oauthStates.consume(tenantId, sha256Hex(query.state)) : undefined;
+    if (!stateRow) {
       return { ok: false, returnTo: 'web', message: 'Phiên kết nối Google không hợp lệ hoặc đã hết hạn. Hãy thử lại.' };
     }
+    // Danh tính lấy từ phiên đã lưu lúc bắt đầu, không từ người gọi.
+    const actor: SharedActor = {
+      tenantId,
+      userId: stateRow.userId,
+      displayName: '',
+      isTenantAdmin: false,
+      canManage: false,
+      canWriteDocuments: false,
+      canDeleteDocuments: false,
+    };
     const returnTo = stateRow.returnTo;
     if (query.error || !query.code) {
       return {
@@ -534,7 +543,7 @@ export class GoogleDriveService {
     return {
       status: opened.status,
       body: opened.body,
-      contentType: opened.contentType.includes('/') ? contentType : contentType,
+      contentType,
       contentLength: opened.contentLength,
       contentRange: opened.contentRange,
       fileName,

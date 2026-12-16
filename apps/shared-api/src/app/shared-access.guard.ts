@@ -34,7 +34,14 @@ const ASSISTANT_INDEX_ROUTE = /^(?:\/api\/shared)?\/v1\/internal\/assistant-inde
 
 interface SharedRequest extends Request {
   sharedActor?: SharedActor;
+  /** Route callback của Google: tenant lấy từ `state`, đã mở DB của tenant đó. Không kèm danh tính. */
+  googleCallbackTenant?: string;
 }
+
+/** `GET /v1/google-drive/callback`: Google chuyển trình duyệt về, có thể không có cookie (di động mở bằng trình duyệt trong app). */
+const GOOGLE_DRIVE_CALLBACK_ROUTE = /^(?:\/api\/shared)?\/v1\/google-drive\/callback\/?$/;
+/** `state` do ERP sinh: `<tenantId>.<chuỗi ngẫu nhiên dài>`. */
+const GOOGLE_STATE = /^([A-Za-z0-9_-]{8,64})\.[A-Za-z0-9_-]{32,}$/;
 
 /**
  * JWT, CSRF, access-decision nằm ở `ModuleAccess` dùng chung; guard này chỉ
@@ -81,6 +88,7 @@ export class SharedAccessGuard implements CanActivate {
     if (ASSISTANT_INDEX_ROUTE.test(request.path)) return this.authorizeAssistantIndex(request);
     if (this.access.isInternal(request)) return this.authorizeService(request);
     if (FILE_PROXY_ROUTE.test(request.path)) return this.authorizeFileTicket(request);
+    if (request.method === 'GET' && GOOGLE_DRIVE_CALLBACK_ROUTE.test(request.path)) return this.authorizeGoogleCallback(request);
 
     this.access.requireCsrfForMutation(request);
     const principal = await this.access.tenantUser(request);
@@ -156,6 +164,28 @@ export class SharedAccessGuard implements CanActivate {
       this.databases.require(ticket.t);
     } catch {
       this.databases.register(await this.access.tenantDatabase(ticket.t));
+    }
+    return true;
+  }
+
+  /**
+   * Google gọi lại sau khi người dùng đồng ý. Không đòi phiên đăng nhập: danh tính nằm trong `state` bí mật đã lưu ở DB tenant. Guard chỉ mở
+   * DB của tenant ghi trong `state`; không gắn actor nào nên route này không dùng được cho việc khác. `state` sai dạng hoặc tenant không
+   * phân giải được thì không gắn tenant, controller chuyển người dùng về trang Tài liệu kèm thông báo lỗi.
+   */
+  private async authorizeGoogleCallback(request: SharedRequest): Promise<boolean> {
+    const state = typeof request.query?.state === 'string' ? request.query.state : '';
+    const tenantId = GOOGLE_STATE.exec(state)?.[1];
+    if (!tenantId) return true;
+    try {
+      try {
+        this.databases.require(tenantId);
+      } catch {
+        this.databases.register(await this.access.tenantDatabase(tenantId));
+      }
+      request.googleCallbackTenant = tenantId;
+    } catch (error) {
+      this.logger.warn(`Callback Google: không mở được DB tenant ${tenantId}: ${error instanceof Error ? error.message : String(error)}`);
     }
     return true;
   }
