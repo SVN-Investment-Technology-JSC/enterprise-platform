@@ -2,7 +2,7 @@
 import { render, waitFor } from '@testing-library/react';
 import { ConnectChatTabRegistrar } from './chat-tab';
 
-const mockRegister = jest.fn(() => () => undefined);
+const mockRegister = jest.fn((_tab: unknown) => () => undefined);
 jest.mock('@enterprise-platform/feature-chat', () => ({ registerChatExtraTab: (tab: unknown) => mockRegister(tab as never) }));
 jest.mock('./staff-inbox', () => ({ CustomerInbox: () => null }));
 jest.mock('./connect-api', () => ({ staffApi: { capabilities: jest.fn(), inbox: jest.fn().mockResolvedValue({ items: [], unreadTotal: 4 }) } }));
