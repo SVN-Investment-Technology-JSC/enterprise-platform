@@ -118,8 +118,11 @@ export const customerApi = {
       read<{ tenantCode: string; tenantName: string; logoUrl: string | null; channels: { zalo: boolean }; invitation: { kind: 'tenant' | 'group'; label: string; inviteeName?: string | null; prepared?: boolean } | null; app: ConnectAppLinks; captchaSiteKey: string | null }>(r),
     ),
   startGuest: (body: { tenantCode: string; invitationCode: string; displayName?: string; captchaToken?: string }) => postJson<CustomerSessionResponse>('/guest/start', body),
-  notifications: () => customerFetch(`${CUSTOMER_API_ROOT}/me/notifications`, { method: 'GET' }).then((r) => read<{ browser: boolean; app: boolean; zalo: boolean }>(r)),
-  setNotifications: (body: Partial<{ browser: boolean; app: boolean; zalo: boolean }>) => customerFetch(`${CUSTOMER_API_ROOT}/me/notifications`, { method: 'PUT', body: JSON.stringify(body) }).then((r) => read<{ browser: boolean; app: boolean; zalo: boolean }>(r)),
+  notifications: () => customerFetch(`${CUSTOMER_API_ROOT}/me/notifications`, { method: 'GET' }).then((r) => read<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }>(r)),
+  setNotifications: (body: Partial<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }>) => customerFetch(`${CUSTOMER_API_ROOT}/me/notifications`, { method: 'PUT', body: JSON.stringify(body) }).then((r) => read<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }>(r)),
+  removeDevice: (body: { kind: 'webpush' | 'fcm'; token: string }) => postJson<void>('/devices/remove', body),
+  /** Nhịp "đang xem hội thoại này": không đẩy thông báo cho hội thoại đang mở. */
+  viewing: (conversationId: string) => postJson<void>(`/chat/conversations/${conversationId}/viewing`),
   pushConfig: () => customerFetch(`${CUSTOMER_API_ROOT}/push/config`, { method: 'GET' }).then((r) => read<{ vapidPublicKey: string }>(r)),
   registerDevice: (body: { kind: 'webpush'; token: string; keys: { p256dh: string; auth: string }; platform: 'web' }) => postJson<void>('/devices', body),
   me: () => customerFetch(`${CUSTOMER_API_ROOT}/me`, { method: 'GET' }).then((r) => read<{ id: string; displayName: string }>(r)),

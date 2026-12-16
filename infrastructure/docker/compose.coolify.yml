@@ -571,6 +571,10 @@ services:
       APNS_TEAM_ID: ${APNS_TEAM_ID:-W689RPSPTX}
       APNS_VOIP_TOPIC: ${APNS_VOIP_TOPIC:-com.savina.enterprise.platform.voip}
       WEB_PUSH_SUBJECT: ${WEB_PUSH_SUBJECT:-}
+      # SVN Connect: thông báo cho KHÁCH (hàng connect.push.v1, dùng chung WEB_PUSH_* và FIREBASE_SERVICE_ACCOUNT ở trên). CONNECT_SECRET_KEY phải GIỐNG api (giải mã Zalo OA để báo Zalo);
+      # thiếu thì chỉ bỏ kênh Zalo. WORKER_CONNECT_PUSH_PREFETCH: số tin xử lý song song (mặc định 2).
+      CONNECT_SECRET_KEY: ${CONNECT_SECRET_KEY:-}
+      WORKER_CONNECT_PUSH_PREFETCH: ${WORKER_CONNECT_PUSH_PREFETCH:-2}
       # Số kết nối DB tối đa của worker cho MỖI công ty, dùng chung cho mọi consumer. Mỗi sự kiện giữ HAI kết nối cùng lúc (hộp đã-xử-lý + việc
       # của handler) nên 8 kết nối bị 4 sự kiện song song chiếm hết, các consumer khác chờ tới hết hạn (sự cố 14/12: tin chat, thông báo đẩy
       # chậm cả giờ). Mặc định 32; DB tối đa 300 kết nối.

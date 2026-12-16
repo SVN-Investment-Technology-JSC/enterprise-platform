@@ -674,16 +674,16 @@ export async function reachOf(db: Db, accountIds: readonly string[]): Promise<Ma
   return map;
 }
 
-export function parseNotifyPrefs(value: unknown): { browser: boolean; app: boolean; zalo: boolean } {
+export function parseNotifyPrefs(value: unknown): { browser: boolean; app: boolean; zalo: boolean; preview: boolean } {
   const raw = (value ?? {}) as Record<string, unknown>;
-  return { browser: raw.browser !== false, app: raw.app !== false, zalo: raw.zalo !== false };
+  return { browser: raw.browser !== false, app: raw.app !== false, zalo: raw.zalo !== false, preview: raw.preview !== false };
 }
 
-export async function setNotifyPrefs(db: Db, accountId: string, prefs: { browser: boolean; app: boolean; zalo: boolean }): Promise<void> {
+export async function setNotifyPrefs(db: Db, accountId: string, prefs: { browser: boolean; app: boolean; zalo: boolean; preview: boolean }): Promise<void> {
   await db.query(`UPDATE connect_schema.customer_accounts SET notify_prefs = $2::jsonb, updated_at = now() WHERE id = $1`, [accountId, JSON.stringify(prefs)]);
 }
 
-export async function notifyPrefsOf(db: Db, accountId: string): Promise<{ browser: boolean; app: boolean; zalo: boolean }> {
+export async function notifyPrefsOf(db: Db, accountId: string): Promise<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }> {
   const result = await db.query<{ notify_prefs: unknown }>(`SELECT notify_prefs FROM connect_schema.customer_accounts WHERE id = $1`, [accountId]);
   return parseNotifyPrefs(result.rows[0]?.notify_prefs);
 }

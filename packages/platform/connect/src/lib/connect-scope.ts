@@ -21,7 +21,7 @@ export interface ScopeContext extends ScopeActor {
   readonly branchUserIds: readonly string[];
 }
 
-export const DEFAULT_SCOPE_SETTINGS: ConnectScopeSettings = { defaultShareLevel: 'private', ownersMayChangeShare: true, allowGroupDm: true, notifyOwnerOnDm: true };
+export const DEFAULT_SCOPE_SETTINGS: ConnectScopeSettings = { defaultShareLevel: 'private', ownersMayChangeShare: true, allowGroupDm: true, notifyOwnerOnDm: true, customerPushPreview: true, zaloNoticeDailyMax: 200 };
 
 const ACTIVE_ASSIGNMENT = `a.deleted_at IS NULL AND a.status = 'active'
   AND (a.start_date IS NULL OR a.start_date <= CURRENT_DATE)
@@ -41,13 +41,14 @@ export class ConnectScope {
   constructor(private readonly databases: ConnectDatabases) {}
 
   async settings(db: Db): Promise<ConnectScopeSettings> {
-    const row = (await db.query<{ default_share_level: ShareLevel; owners_may_change_share: boolean; allow_group_dm: boolean; notify_owner_on_dm: boolean }>(
-      `SELECT default_share_level, owners_may_change_share, allow_group_dm, notify_owner_on_dm FROM connect_schema.settings WHERE id = 1`,
+    const row = (await db.query<{ default_share_level: ShareLevel; owners_may_change_share: boolean; allow_group_dm: boolean; notify_owner_on_dm: boolean; customer_push_preview: boolean; zalo_notice_daily_max: number }>(
+      `SELECT default_share_level, owners_may_change_share, allow_group_dm, notify_owner_on_dm, customer_push_preview, zalo_notice_daily_max FROM connect_schema.settings WHERE id = 1`,
     )).rows[0];
     if (!row) return DEFAULT_SCOPE_SETTINGS;
     return {
       defaultShareLevel: SHARE_LEVELS.includes(row.default_share_level) ? row.default_share_level : 'private',
       ownersMayChangeShare: row.owners_may_change_share, allowGroupDm: row.allow_group_dm, notifyOwnerOnDm: row.notify_owner_on_dm,
+      customerPushPreview: row.customer_push_preview, zaloNoticeDailyMax: row.zalo_notice_daily_max,
     };
   }
 

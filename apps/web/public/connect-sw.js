@@ -43,7 +43,10 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const target = new URL((event.notification.data && event.notification.data.url) || '/', self.location.origin).href;
+  // Chỉ đường dẫn tương đối của chính cổng (`/<mã-dn>/chat/<id>`); mọi địa chỉ khác (kể cả //host) về trang chủ cổng.
+  const raw = event.notification.data && event.notification.data.url;
+  const path = typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//') ? raw : '/';
+  const target = new URL(path, self.location.origin).href;
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       const same = clients.find((client) => client.url.startsWith(self.location.origin));

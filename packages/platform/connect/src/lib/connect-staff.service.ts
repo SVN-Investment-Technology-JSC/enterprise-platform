@@ -34,7 +34,7 @@ import { expandUnitIds, membersOfUnits } from '@enterprise-platform/platform-dat
 import { isTenantAdmin, tenantActionHeld, type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, NotFoundException } from '@nestjs/common';
 import type { ConnectDatabases, ConnectLimits } from './connect-deps.js';
-import { writeAccessGranted, writeAssigned, writeChanged } from './connect-events.js';
+import { writeAccessGranted, writeAssigned, writeChanged, writeNotice } from './connect-events.js';
 import { cleanFileName, DEFAULT_CONNECT_FILE_MB, isImageType, staffFileTypeAllowed, storageSafeName, type ConnectStorage, type FileScanner } from './connect-files.js';
 import { ConnectChat, type Viewer } from './connect-chat.service.js';
 import type { ScopeActor, ScopeContext } from './connect-scope.js';
@@ -495,6 +495,7 @@ export class ConnectStaffService {
       for (const group of groups) {
         await store.addParticipant(db, group.id, 'customer', account.id);
         await writeChanged(db, p.tenantId, { conversationId: group.id, change: 'members', actorType: 'staff', actorId: p.userId, customerRecipientIds: [account.id] });
+        await writeNotice(db, p.tenantId, { conversationId: group.id, kind: 'added', actorName: p.displayName, groupTitle: group.title, text: `${p.displayName} đã thêm bạn vào nhóm "${group.title ?? 'trao đổi'}"`, customerRecipientIds: [account.id] });
       }
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'customer.precreate', targetType: 'customer', targetId: account.id, detail: { invitationId: invitation.id, groups: groupIds.length } });
       return { accountId: account.id, conversationId: direct.id };
@@ -597,6 +598,7 @@ export class ConnectStaffService {
       for (const cid of customerIds) await store.addParticipant(db, groupId, 'customer', cid);
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'group.create', targetType: 'conversation', targetId: groupId, detail: { staff: staffIds.length, customers: customerIds.length } });
       await writeChanged(db, p.tenantId, { conversationId: groupId, change: 'members', actorType: 'staff', actorId: p.userId, customerRecipientIds: customerIds });
+      if (customerIds.length > 0) await writeNotice(db, p.tenantId, { conversationId: groupId, kind: 'added', actorName: p.displayName, groupTitle: title, text: `${p.displayName} đã thêm bạn vào nhóm "${title}"`, customerRecipientIds: customerIds });
       return groupId;
     });
     return this.conversation(p, id);
@@ -639,7 +641,9 @@ export class ConnectStaffService {
       await this.assertCustomersActive(db, addCustomers);
       await this.assertCustomersReachable(p, db, addCustomers);
       for (const sid of addStaff) await store.addParticipant(db, conversation.id, 'staff', sid);
-      for (const cid of addCustomers) await store.addParticipant(db, conversation.id, 'customer', cid);
+      const newlyAdded: string[] = [];
+      for (const cid of addCustomers) if (await store.addParticipant(db, conversation.id, 'customer', cid)) newlyAdded.push(cid);
+      if (newlyAdded.length > 0) await writeNotice(db, p.tenantId, { conversationId: conversation.id, kind: 'added', actorName: p.displayName, groupTitle: conversation.title, text: `${p.displayName} đã thêm bạn vào nhóm "${conversation.title ?? 'trao đổi'}"`, customerRecipientIds: newlyAdded });
       for (const member of remove) await store.removeParticipant(db, conversation.id, member.type, member.id);
       const customers = (await store.activeParticipants(db, conversation.id)).filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'group.update', targetType: 'conversation', targetId: conversation.id, detail: { addStaff, addCustomers, remove } });
@@ -811,13 +815,16 @@ export class ConnectStaffService {
       ownersMayChangeShare: typeof body?.ownersMayChangeShare === 'boolean' ? body.ownersMayChangeShare : current.ownersMayChangeShare,
       allowGroupDm: typeof body?.allowGroupDm === 'boolean' ? body.allowGroupDm : current.allowGroupDm,
       notifyOwnerOnDm: typeof body?.notifyOwnerOnDm === 'boolean' ? body.notifyOwnerOnDm : current.notifyOwnerOnDm,
+      customerPushPreview: typeof body?.customerPushPreview === 'boolean' ? body.customerPushPreview : current.customerPushPreview,
+      zaloNoticeDailyMax: body?.zaloNoticeDailyMax === undefined ? current.zaloNoticeDailyMax : Math.min(Math.max(Math.floor(Number(body.zaloNoticeDailyMax)), 0), 100_000),
     };
+    if (!Number.isFinite(next.zaloNoticeDailyMax)) throw new BadRequestException('Số tin Zalo mỗi ngày không hợp lệ.');
     await this.databases.transaction(p.tenantId, async (db) => {
       await db.query(
-        `INSERT INTO connect_schema.settings (id, default_share_level, owners_may_change_share, allow_group_dm, notify_owner_on_dm, updated_by, updated_at) VALUES (1, $1, $2, $3, $4, $5, now())
+        `INSERT INTO connect_schema.settings (id, default_share_level, owners_may_change_share, allow_group_dm, notify_owner_on_dm, customer_push_preview, zalo_notice_daily_max, updated_by, updated_at) VALUES (1, $1, $2, $3, $4, $6, $7, $5, now())
          ON CONFLICT (id) DO UPDATE SET default_share_level = EXCLUDED.default_share_level, owners_may_change_share = EXCLUDED.owners_may_change_share, allow_group_dm = EXCLUDED.allow_group_dm,
-           notify_owner_on_dm = EXCLUDED.notify_owner_on_dm, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-        [next.defaultShareLevel, next.ownersMayChangeShare, next.allowGroupDm, next.notifyOwnerOnDm, p.userId],
+           notify_owner_on_dm = EXCLUDED.notify_owner_on_dm, customer_push_preview = EXCLUDED.customer_push_preview, zalo_notice_daily_max = EXCLUDED.zalo_notice_daily_max, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+        [next.defaultShareLevel, next.ownersMayChangeShare, next.allowGroupDm, next.notifyOwnerOnDm, p.userId, next.customerPushPreview, next.zaloNoticeDailyMax],
       );
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'settings.update', targetType: 'settings', detail: { ...next } });
     });

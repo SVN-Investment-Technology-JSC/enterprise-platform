@@ -33,6 +33,31 @@ export async function enableBrowserNotifications(): Promise<'granted' | 'denied'
   return 'granted';
 }
 
+/** Đã cho phép thông báo thì tự làm mới đăng ký đẩy (không hiện hộp xin quyền). */
+export async function refreshBrowserSubscription(): Promise<void> {
+  if (!supported() || Notification.permission !== 'granted') return;
+  await enableBrowserNotifications();
+}
+
+/** Đăng xuất: huỷ đăng ký của trình duyệt này ở máy chủ (thiết bị không còn nhận thông báo của khách này). */
+export async function unsubscribeBrowserNotifications(): Promise<void> {
+  if (!supported()) return;
+  const registration = await navigator.serviceWorker.getRegistration('/connect-sw.js');
+  const subscription = await registration?.pushManager.getSubscription();
+  if (!subscription) return;
+  await customerApi.removeDevice({ kind: 'webpush', token: subscription.endpoint }).catch(() => undefined);
+  await subscription.unsubscribe().catch(() => undefined);
+}
+
+/** Mở hội thoại thì đóng các thông báo cùng thẻ còn trên máy (đã đọc). */
+export async function closeConversationNotifications(conversationId: string): Promise<void> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  const registration = await navigator.serviceWorker.getRegistration('/connect-sw.js');
+  for (const notification of (await registration?.getNotifications()) ?? []) {
+    if ((notification.data as { conversationId?: string } | null)?.conversationId === conversationId) notification.close();
+  }
+}
+
 /** Thanh mời bật thông báo ở lần vào đầu tiên: một dòng, hai nút. Bấm "Bật" mới hiện hộp xin quyền của trình duyệt. */
 export function NotifyPrompt({ tenantName, tenantCode }: { tenantName: string; tenantCode: string }) {
   const [show, setShow] = useState(false);
@@ -85,17 +110,18 @@ export function NotifyPrompt({ tenantName, tenantCode }: { tenantName: string; t
 
 /** Tuỳ chọn kênh nhận thông báo của khách (Trình duyệt / Ứng dụng / Zalo), mặc định bật. */
 export function NotifyPrefs({ zaloAvailable }: { zaloAvailable: boolean }) {
-  const [prefs, setPrefs] = useState<{ browser: boolean; app: boolean; zalo: boolean }>();
+  const [prefs, setPrefs] = useState<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }>();
   useEffect(() => {
     customerApi.notifications().then(setPrefs).catch(() => undefined);
   }, []);
   if (!prefs) return null;
-  const toggle = (key: 'browser' | 'app' | 'zalo') => customerApi.setNotifications({ [key]: !prefs[key] }).then(setPrefs).catch(() => undefined);
+  const toggle = (key: 'browser' | 'app' | 'zalo' | 'preview') => customerApi.setNotifications({ [key]: !prefs[key] }).then(setPrefs).catch(() => undefined);
   return (
     <div className={styles.card}>
       <strong>Thông báo</strong>
       <label className={styles.reactions}><input type="checkbox" checked={prefs.browser} onChange={() => void toggle('browser')} /> Trình duyệt</label>
       <label className={styles.reactions}><input type="checkbox" checked={prefs.app} onChange={() => void toggle('app')} /> Ứng dụng</label>
+      <label className={styles.reactions}><input type="checkbox" checked={prefs.preview} onChange={() => void toggle('preview')} /> Hiện nội dung tin</label>
       {zaloAvailable ? <label className={styles.reactions}><input type="checkbox" checked={prefs.zalo} onChange={() => void toggle('zalo')} /> Zalo</label> : null}
     </div>
   );

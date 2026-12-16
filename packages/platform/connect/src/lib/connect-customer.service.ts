@@ -163,17 +163,18 @@ export class ConnectCustomerService {
   }
 
   /** Tuỳ chọn nhận thông báo của khách (trình duyệt / ứng dụng / Zalo); mặc định bật. Chỉ ảnh hưởng nơi gửi, không đổi dữ liệu hội thoại. */
-  async notifyPrefs(p: CustomerPrincipal): Promise<{ browser: boolean; app: boolean; zalo: boolean }> {
+  async notifyPrefs(p: CustomerPrincipal): Promise<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }> {
     return store.notifyPrefsOf(await this.databases.pool(p.tenantId), p.accountId);
   }
 
-  async setNotifyPrefs(p: CustomerPrincipal, body: { browser?: unknown; app?: unknown; zalo?: unknown }): Promise<{ browser: boolean; app: boolean; zalo: boolean }> {
+  async setNotifyPrefs(p: CustomerPrincipal, body: { browser?: unknown; app?: unknown; zalo?: unknown; preview?: unknown }): Promise<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }> {
     const db = await this.databases.pool(p.tenantId);
     const current = await store.notifyPrefsOf(db, p.accountId);
     const next = {
       browser: typeof body?.browser === 'boolean' ? body.browser : current.browser,
       app: typeof body?.app === 'boolean' ? body.app : current.app,
       zalo: typeof body?.zalo === 'boolean' ? body.zalo : current.zalo,
+      preview: typeof body?.preview === 'boolean' ? body.preview : current.preview,
     };
     await store.setNotifyPrefs(db, p.accountId, next);
     return next;
@@ -184,6 +185,12 @@ export class ConnectCustomerService {
     const db = await this.databases.pool(p.tenantId);
     const vapid = await resolveVapid(db as never);
     return { vapidPublicKey: vapid.publicKey };
+  }
+
+  /** Nhịp "đang mở hội thoại này" từ cổng/ứng dụng của khách (vài chục giây một lần khi trang hiện): worker không đẩy thông báo cho hội thoại đang xem. */
+  async viewing(p: CustomerPrincipal, conversationId: unknown): Promise<void> {
+    const access = await this.chat.access(p.tenantId, customerViewer(p), conversationId);
+    await (await this.databases.pool(p.tenantId)).query(`UPDATE connect_schema.customer_accounts SET viewing_conversation_id = $2, viewing_at = now() WHERE id = $1`, [p.accountId, access.conversation.id]);
   }
 
   /** Người nhận "đang nhập" của một khách trong hội thoại (đường nội bộ của realtime-api). Chỉ khi khách là thành viên. */

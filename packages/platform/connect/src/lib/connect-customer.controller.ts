@@ -278,7 +278,7 @@ export class ConnectCustomerController {
   }
 
   @Put('me/notifications')
-  async setNotifications(@Req() request: Request, @Body() body: { browser?: boolean; app?: boolean; zalo?: boolean }) {
+  async setNotifications(@Req() request: Request, @Body() body: { browser?: boolean; app?: boolean; zalo?: boolean; preview?: boolean }) {
     const principal = await this.auth.principal(request);
     this.auth.requireCsrf(request);
     return this.customers.setNotifyPrefs(principal, body);
@@ -464,6 +464,14 @@ export class ConnectCustomerController {
   }
 
   /* ----- Nhóm nâng cao: cùng đường dẫn với phía nhân viên (khách là thành viên nhóm) ----- */
+
+  /** Nhịp "đang xem hội thoại này" (204): để không đẩy thông báo cho hội thoại khách đang mở. */
+  @Post('chat/conversations/:id/viewing')
+  @HttpCode(204)
+  async viewing(@Req() request: Request, @Param('id') id: string): Promise<void> {
+    const { principal } = await this.writer(request);
+    await this.customers.viewing(principal, id);
+  }
 
   @Get('chat/conversations/:id/shared')
   @Header('Cache-Control', NO_STORE)

@@ -32,6 +32,9 @@ CREATE TABLE IF NOT EXISTS connect_schema.customer_accounts (
   share_level varchar(16) NOT NULL DEFAULT 'private' CHECK (share_level IN ('private', 'unit', 'company')),
   last_seen_at timestamptz,
   -- Lần gần nhất báo "có tin nhắn mới" qua Zalo (giới hạn tần suất) và gửi lời mời qua Zalo.
+  -- Khách đang MỞ một hội thoại (tín hiệu nhịp từ cổng/ứng dụng, vài chục giây): không đẩy thông báo cho hội thoại đang xem.
+  viewing_conversation_id uuid,
+  viewing_at timestamptz,
   zalo_notified_at timestamptz,
   zalo_invited_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -138,6 +141,16 @@ CREATE TABLE IF NOT EXISTS connect_schema.customer_shares (
 CREATE INDEX IF NOT EXISTS customer_shares_customer_idx ON connect_schema.customer_shares(customer_id) WHERE revoked_at IS NULL;
 CREATE INDEX IF NOT EXISTS customer_shares_grantee_idx ON connect_schema.customer_shares(grantee_type, grantee_id) WHERE revoked_at IS NULL;
 
+-- Nhật ký gửi thông báo đẩy/Zalo cho KHÁCH: mỗi (sự kiện, khách, kênh) tối đa một lần, để worker thử lại không gửi trùng và để tính hạn mức Zalo theo ngày. Không chứa nội dung, số điện thoại hay token.
+CREATE TABLE IF NOT EXISTS connect_schema.push_deliveries (
+  event_id uuid NOT NULL,
+  account_id uuid NOT NULL REFERENCES connect_schema.customer_accounts(id) ON DELETE CASCADE,
+  channel varchar(8) NOT NULL CHECK (channel IN ('fcm', 'webpush', 'zalo')),
+  sent_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (event_id, account_id, channel)
+);
+CREATE INDEX IF NOT EXISTS push_deliveries_sent_idx ON connect_schema.push_deliveries(channel, sent_at DESC);
+
 -- Cấu hình Connect của CÔNG TY (một dòng): mức chia sẻ mặc định của khách mới, nhân viên phụ trách có tự đổi mức chia sẻ không, nhắn riêng với khách từ nhóm chung.
 CREATE TABLE IF NOT EXISTS connect_schema.settings (
   id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
@@ -145,6 +158,9 @@ CREATE TABLE IF NOT EXISTS connect_schema.settings (
   owners_may_change_share boolean NOT NULL DEFAULT true,
   allow_group_dm boolean NOT NULL DEFAULT true,
   notify_owner_on_dm boolean NOT NULL DEFAULT true,
+  -- Thông báo đẩy cho khách có kèm đoạn xem trước nội dung tin không (khách tự tắt được riêng); số tin Zalo tối đa mỗi ngày của công ty.
+  customer_push_preview boolean NOT NULL DEFAULT true,
+  zalo_notice_daily_max integer NOT NULL DEFAULT 200 CHECK (zalo_notice_daily_max >= 0),
   updated_by uuid,
   updated_at timestamptz NOT NULL DEFAULT now()
 );

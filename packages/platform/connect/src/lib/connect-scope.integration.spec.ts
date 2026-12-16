@@ -36,6 +36,11 @@ integration('SVN Connect: phạm vi xem khách và chủ động liên hệ (Pos
   });
 
   const A = () => h.tenants.a;
+  /** Sự kiện outbox mới nhất của một loại (kèm mã sự kiện cho nhật ký gửi). */
+  const lastEvent = async (type = 'connect.message.sent') => {
+    const row = (await A().pool.query<{ id: string; payload: { payload: unknown } }>(`SELECT id, payload FROM integration_schema.outbox_events WHERE event_type = $1 ORDER BY occurred_at DESC, id DESC LIMIT 1`, [type])).rows[0];
+    return { id: row.id, type, payload: row.payload.payload };
+  };
   const outbox = async (tenant: TestTenant, type: string) =>
     (await tenant.pool.query<{ payload: { payload: Record<string, unknown> } }>(`SELECT payload FROM integration_schema.outbox_events WHERE event_type = $1 ORDER BY occurred_at, id`, [type])).rows.map((row) => row.payload.payload);
   const chatSend = async (p: StaffPrincipal, conversationId: string, body: string) => {
@@ -115,7 +120,7 @@ integration('SVN Connect: phạm vi xem khách và chủ động liên hệ (Pos
       expect(await reach()).toMatchObject({ browser: false, app: true });
       await h.customers.setNotifyPrefs(principal, { app: false });
       expect(await reach()).toMatchObject({ browser: false, app: false });
-      expect(await h.customers.notifyPrefs(principal)).toEqual({ browser: false, app: false, zalo: true });
+      expect(await h.customers.notifyPrefs(principal)).toEqual({ browser: false, app: false, zalo: true, preview: true });
     });
   });
 
@@ -135,7 +140,11 @@ integration('SVN Connect: phạm vi xem khách và chủ động liên hệ (Pos
       return { webCalls, fcmCalls, zaloCalls, dispatcher };
     };
     const tenantRef = () => ({ id: A().id, code: A().slug, name: A().name });
-    const lastMessage = async () => (await outbox(A(), 'connect.message.sent')).at(-1);
+    // Các kiểm thử cũ gửi lại CÙNG một sự kiện nhiều lần: xoá nhật ký gửi để mỗi lần coi như sự kiện mới (kiểm tra idempotent nằm ở connect-push.integration.spec).
+    const lastMessage = async () => {
+      await A().pool.query(`DELETE FROM connect_schema.push_deliveries`);
+      return lastEvent();
+    };
 
     it('Web Push + FCM mang tenantCode và conversationId; tôn trọng kênh khách đã tắt; không gửi cho khách chờ tham gia', async () => {
       const owner = await sales('Sale Bốn');
@@ -506,12 +515,12 @@ integration('SVN Connect: phạm vi xem khách và chủ động liên hệ (Pos
       const tenant = { id: A().id, code: A().slug, name: A().name };
       for (const body of ['một', 'hai', 'ba']) {
         await chatSend(owner, made.conversationId, body);
-        await dispatcher.handle(A().pool, tenant, (await outbox(A(), 'connect.message.sent')).at(-1));
+        await dispatcher.handle(A().pool, tenant, await lastEvent());
       }
       expect(calls).toEqual(['+84966000222']);
       await A().pool.query(`UPDATE connect_schema.customer_accounts SET zalo_notified_at = now() - interval '31 minutes' WHERE id = $1`, [principal.accountId]);
       await chatSend(owner, made.conversationId, 'bốn');
-      await dispatcher.handle(A().pool, tenant, (await outbox(A(), 'connect.message.sent')).at(-1));
+      await dispatcher.handle(A().pool, tenant, await lastEvent());
       expect(calls).toHaveLength(2);
     });
   });

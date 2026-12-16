@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ConnectApiError, createBackend, customerApi } from './connect-api';
 import { ConnectThread } from './connect-thread';
 import { GroupPanel } from './group-panel';
-import { NotifyPrefs, NotifyPrompt } from './customer-notify';
+import { NotifyPrefs, NotifyPrompt, refreshBrowserSubscription, unsubscribeBrowserNotifications } from './customer-notify';
 import { TurnstileWidget } from './turnstile';
 import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
@@ -20,6 +20,8 @@ interface Props {
   readonly invitationCode?: string;
   /** Mã ghép thiết bị (từ QR trên máy mới) cho màn duyệt. */
   readonly pairingCode?: string;
+  /** Hội thoại mở sẵn (từ đường dẫn của thông báo đẩy `/<mã-dn>/chat/<id>`). */
+  readonly conversationId?: string;
   /** Điều hướng của app chứa (Next router): giữ gói tính năng không phụ thuộc Next. */
   readonly navigate: (path: string) => void;
 }
@@ -46,7 +48,7 @@ function recalled(): Array<{ code: string; name: string }> {
 
 const deviceName = () => (typeof navigator === 'undefined' ? 'Thiết bị mới' : `${navigator.platform || 'Thiết bị'} · ${navigator.userAgent.includes('Mobile') ? 'điện thoại' : 'máy tính'}`);
 
-export function CustomerPortalApp({ view, tenantCode, invitationCode, pairingCode, navigate }: Props) {
+export function CustomerPortalApp({ view, tenantCode, invitationCode, pairingCode, conversationId, navigate }: Props) {
   // PWA: service worker của cổng (vỏ ngoại tuyến + nhận thông báo đẩy); lỗi đăng ký thì bỏ qua, cổng vẫn chạy bình thường.
   useEffect(() => {
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/connect-sw.js').catch(() => undefined);
@@ -55,7 +57,7 @@ export function CustomerPortalApp({ view, tenantCode, invitationCode, pairingCod
   if (view === 'home') return <Home navigate={navigate} />;
   if (view === 'invite' && tenantCode && invitationCode) return <Invite tenantCode={tenantCode} invitationCode={invitationCode} navigate={navigate} />;
   if (view === 'pair') return <Pair navigate={navigate} />;
-  if (tenantCode) return <Chat tenantCode={tenantCode} navigate={navigate} />;
+  if (tenantCode) return <Chat tenantCode={tenantCode} initialConversationId={conversationId} navigate={navigate} />;
   return <Home navigate={navigate} />;
 }
 
@@ -161,7 +163,7 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
   );
 }
 
-function Chat({ tenantCode, navigate }: { tenantCode: string; navigate: (path: string) => void }) {
+function Chat({ tenantCode, initialConversationId, navigate }: { tenantCode: string; initialConversationId?: string; navigate: (path: string) => void }) {
   const backend = useMemo(() => createBackend('customer'), []);
   const [session, setSession] = useState<'loading' | 'out' | 'in'>('loading');
   const [me, setMe] = useState<{ id: string; displayName: string }>();
@@ -175,9 +177,9 @@ function Chat({ tenantCode, navigate }: { tenantCode: string; navigate: (path: s
   const loadList = useCallback(async () => {
     const result = await backend.conversations();
     setList(result.items);
-    const wanted = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('c');
+    const wanted = initialConversationId ?? (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('c'));
     setActive((current) => current ?? result.items.find((item) => item.id === wanted)?.id ?? result.items[0]?.id);
-  }, [backend]);
+  }, [backend, initialConversationId]);
 
   useEffect(() => {
     customerApi
@@ -200,6 +202,10 @@ function Chat({ tenantCode, navigate }: { tenantCode: string; navigate: (path: s
       .catch(() => setSession('out'));
   }, [tenantCode, loadList]);
   useConnectRealtime('customer', () => void loadList().catch(() => undefined), 30_000);
+  // Đã cho phép thông báo từ trước: làm mới đăng ký của trình duyệt (khoá đổi, phiên mới) mà không hỏi lại.
+  useEffect(() => {
+    if (session === 'in') void refreshBrowserSubscription().catch(() => undefined);
+  }, [session]);
 
   if (session === 'loading') return <main className={`${styles.root} ${styles.page}`}><p className={styles.muted}>Đang tải…</p></main>;
   if (session === 'out' || !me) {
@@ -219,7 +225,7 @@ function Chat({ tenantCode, navigate }: { tenantCode: string; navigate: (path: s
       <header className={styles.head}>
         <div className={styles.headTitle}>{name || tenantCode} · {me.displayName}</div>
         <button type="button" className={styles.iconBtn} onClick={() => { setPanel(panel === 'chat' ? 'devices' : 'chat'); void customerApi.sessions().then(setDevices); }} aria-label="Thiết bị đăng nhập"><MonitorSmartphone size={18} /></button>
-        <button type="button" className={styles.iconBtn} aria-label="Đăng xuất" onClick={() => void customerApi.logout().then(() => navigate('/'))}><LogOut size={18} /></button>
+        <button type="button" className={styles.iconBtn} aria-label="Đăng xuất" onClick={() => void unsubscribeBrowserNotifications().catch(() => undefined).then(() => customerApi.logout()).then(() => navigate('/'))}><LogOut size={18} /></button>
       </header>
       {panel === 'devices' ? (
         <div className={styles.page}>

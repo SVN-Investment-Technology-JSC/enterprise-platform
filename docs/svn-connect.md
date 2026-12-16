@@ -167,6 +167,27 @@ Dùng LẠI họp bằng link của ERP (LiveKit, `docs/meeting-link-api.md`), k
 | Cấu hình quyền | Nhóm "Khách hàng · SVN Connect": xem hộp thư, quản lý hội thoại, Hộp thư chung, mời khách, quản lý nhóm, nhắn riêng ngoài phạm vi, xem tất cả khách (nhóm quyền không có biểu tượng riêng) | gói chọn nhanh `connect-agent`, `connect-manager` |
 | Trợ lý máy tính (Windows) | KHÔNG thêm mục điều hướng (menu của trợ lý là ứng dụng Rust riêng, không đổi); nhận thông báo `connect.*` như thông báo chuông thường (bấm mở `/customers?conversation=`) | quyết định có chủ ý, kiểm khi có nhu cầu |
 
+#### 4.3.11. Chuỗi thông báo cho KHÁCH (sự kiện → kênh → bấm mở → payload)
+
+Outbox (cùng giao dịch với dữ liệu) → worker, hàng đợi riêng `connect.push.v1` (không đụng hàng đợi push của nhân viên; `WORKER_CONNECT_PUSH_PREFETCH`, mặc định 2) → kênh → bấm thông báo.
+
+| Sự kiện outbox | Khi nào | Người nhận | Nội dung (tiêu đề = tên doanh nghiệp) |
+|---|---|---|---|
+| `connect.message.sent` | Nhân viên/khách gửi tin 1-1 hoặc nhóm (kể cả link họp/cuộc gọi, tin viết sẵn khi khách vào) | `customerRecipientIds` = mọi khách của hội thoại TRỪ người gửi | "<Người gửi>: <xem trước>"; nhóm thêm "(<tên nhóm>)"; có @nhắc tên: "<Người gửi> đã nhắc bạn"; nhiều tin chưa đọc: "(N tin mới)" |
+| `connect.notice` | Được thêm vào nhóm / được duyệt vào nhóm / có bình chọn mới | khách được thêm, hoặc các khách khác (bình chọn; trừ người tạo) | chữ dựng sẵn ở máy chủ, ví dụ `<Nhân viên> đã thêm bạn vào nhóm "<tên>"` |
+| `connect.conversation.changed` (`change: read`, khách đọc) | Khách đọc ở một thiết bị | chính khách đó | gói im lặng gỡ thông báo cùng thẻ ở các thiết bị ứng dụng (FCM `sendReadEachForMulticast`); web: cổng tự đóng thông báo khi mở hội thoại |
+| Tin hệ thống | không đẩy riêng (các việc đáng báo đi bằng `connect.notice`) | | |
+
+Quy tắc: bỏ khách "chờ tham gia", đã tắt kênh, tắt tiếng hội thoại, đã rời nhóm, và khách ĐANG MỞ hội thoại (nhịp `POST chat/conversations/:id/viewing` mỗi 15 giây khi trang hiện; hiệu lực 30 giây). Thứ tự kênh: ứng dụng (FCM) và trình duyệt (Web Push) cùng lúc, Zalo chỉ khi không kênh đẩy nào gửi được VÀ khách đã xác minh số, bật Zalo, công ty còn hạn mức ngày (`settings.zalo_notice_daily_max`, mặc định 200) và khách chưa nhận Zalo trong 30 phút. Ẩn xem trước: cấu hình công ty `customerPushPreview` hoặc khách tắt `preview` (chỉ còn "Bạn có tin nhắn mới từ <người gửi>").
+Độ tin cậy: mỗi (sự kiện, khách, kênh) gửi tối đa một lần (`connect_schema.push_deliveries`); lỗi tạm (mạng, 5xx, 429, FCM unavailable) ném `ConnectPushTransientError` để hàng đợi thử lại lùi dần, chỉ kênh còn thiếu được gửi lại; lỗi vĩnh viễn thì không thử lại; Web Push 404/410 và FCM unregistered/invalid xoá thiết bị; lỗi một kênh không chặn kênh khác. Log chỉ có số lượng (`connect.push event= tenant= webpush= fcm= zalo= skipped=`), không token/số điện thoại/nội dung. Thiết bị của tenant khác không bao giờ được chạm (mỗi tenant một DB; worker truyền DB của đúng tenant).
+
+Payload (hợp đồng với web và ứng dụng khách; đối chiếu `ConnectLink.fromPushData`/`toWebLink` ở erp-mobile-connect):
+- Web Push (JSON): `{type: "connect.message", tag: "connect:<mã-dn>:<id>", title, body, tenantCode, conversationId, url: "/<mã-dn>/chat/<id>", icon}`; service worker `connect-sw.js` hiện thông báo (không hiện khi khách đang nhìn trang), bấm: chuyển tab cổng đang mở tới `url` và lấy tiêu điểm, không có thì mở cửa sổ mới; chỉ nhận đường dẫn tương đối của chính cổng.
+- FCM: `notification {title, body}` + `data {type: "connect.message" | "connect.notice", module: "connect", tenantCode, conversationId, targetId, deepLink: "/<mã-dn>/chat/<id>", unread?}` + `tag`. Ứng dụng: `type` bắt đầu `connect.` (không phải `connect.inbox.`) → đổi sang doanh nghiệp `tenantCode` rồi mở `conversationId`, kể cả khi app đóng. Gói gỡ thông báo: `type: "chat.read", action: "cancel", conversationId, tag`.
+- Đăng ký: `GET push/config` (khoá VAPID công khai, cùng khoá `WEB_PUSH_VAPID_*` của chat nội bộ), `POST devices` (kind webpush|fcm), `POST devices/remove` khi đăng xuất, cổng tự làm mới đăng ký mỗi lần mở khi đã cho phép; ngắt thiết bị/đăng xuất thu hồi thiết bị gắn phiên.
+
+Biến môi trường cho kênh này: `WEB_PUSH_VAPID_PUBLIC_KEY`, `WEB_PUSH_VAPID_PRIVATE_KEY`, `WEB_PUSH_SUBJECT` (đã có, không thêm VAPID mới; không đặt thì khoá lưu trong DB mỗi tenant như chat nội bộ), `FIREBASE_SERVICE_ACCOUNT` (worker), `CONNECT_SECRET_KEY` (worker VÀ api, giống nhau; dùng cho Zalo), `CONNECT_PORTAL_ORIGIN`, `ZALO_ZNS_URL`/`ZALO_OAUTH_URL` (tuỳ chọn). Thông báo cho NHÂN VIÊN về khách: người phụ trách, người được giao và thành viên nhóm (khách chưa phân công: người giữ `connect.inbox.shared`); nhân viên ngoài phạm vi không nhận (có test).
+
 ### 4.4. Super admin (`/api/platform/v1/connect-admin`, chỉ web)
 
 `GET` (tổng quan, KHÔNG có bí mật) · `PUT zalo` (ghi-chỉ App Secret/refresh token) · `POST zalo/refresh` · `POST zalo/test` · `PUT settings` (kênh Zalo, thông số OTP, khách vãng lai) · `GET|PUT tenants/:id/overrides`.

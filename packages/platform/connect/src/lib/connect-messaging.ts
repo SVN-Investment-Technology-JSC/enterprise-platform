@@ -89,6 +89,7 @@ export class ConnectMessaging {
         excerpt: preview,
         hasAttachments: attachments.length > 0,
         customerRecipientIds,
+        mentionedIds: [...(input.mentions ?? [])],
         staffRecipientIds,
         recipientPermissions: unassignedDirect ? [CONNECT_PERMISSIONS.inboxShared] : [],
         deepLink: `/connect/${conversationId}`,

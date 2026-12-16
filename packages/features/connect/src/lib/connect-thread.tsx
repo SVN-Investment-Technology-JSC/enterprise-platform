@@ -9,6 +9,8 @@ import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
 import { currentPosition, mapLink, QUICK_STICKERS, stickerGlyph } from './extras';
 import { Attachment } from './attachment';
+import { customerApi } from './connect-api';
+import { closeConversationNotifications } from './customer-notify';
 import { SharedPanel } from './shared-panel';
 
 /** Chữ có đường dẫn https: hiện thành liên kết bấm được (an toàn: chỉ http/https, mở thẻ mới, không gửi referrer); phần còn lại là chữ thường (React tự escape). */
@@ -18,6 +20,8 @@ function linkify(text: string): ReactNode {
 
 const clock = (iso: string) => new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
 const REFRESH_FALLBACK_MS = 20_000;
+/** Nhịp báo "đang xem hội thoại" (máy chủ coi là đang xem trong 30 giây). */
+const VIEWING_BEAT_MS = 15_000;
 
 interface Props {
   readonly backend: ConnectBackend;
@@ -73,6 +77,22 @@ export function ConnectThread({ backend, conversationId, meId, title, onBack, he
     void load();
   }, [load]);
   useConnectRealtime(backend.kind, () => void load(), REFRESH_FALLBACK_MS);
+  // Khách đang MỞ hội thoại này: nhịp "đang xem" (máy chủ không đẩy thông báo cho hội thoại đang mở) và đóng thông báo cũ của hội thoại trên máy.
+  useEffect(() => {
+    if (backend.kind !== 'customer') return undefined;
+    const beat = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      try {
+        void customerApi.viewing(conversationId).catch(() => undefined);
+        void closeConversationNotifications(conversationId).catch(() => undefined);
+      } catch {
+        /* không có mạng/trình duyệt hỗ trợ: bỏ qua */
+      }
+    };
+    beat();
+    const timer = setInterval(beat, VIEWING_BEAT_MS);
+    return () => clearInterval(timer);
+  }, [backend.kind, conversationId]);
   useEffect(() => {
     bottom.current?.scrollIntoView?.({ block: 'end' });
   }, [data?.messages.length]);

@@ -67,6 +67,16 @@ export const CONNECT_CONVERSATION_ASSIGNED_EVENT = 'connect.conversation.assigne
 export const CONNECT_CONVERSATION_CHANGED_EVENT = 'connect.conversation.changed';
 export const CONNECT_CUSTOMER_REGISTERED_EVENT = 'connect.customer.registered';
 /** Cấp quyền vào khách: giao trao đổi, mời đồng nghiệp, nhắn riêng từ nhóm. Người nhận do bên phát tính sẵn (`recipientUserIds`). */
+/** Thông báo cho KHÁCH không phải tin chat: được thêm vào nhóm, bình chọn mới... (`kind`), kèm chữ ngắn dựng sẵn. */
+export const CONNECT_NOTICE_EVENT = 'connect.notice';
+export interface ConnectNoticePayload {
+  readonly conversationId: string;
+  readonly kind: 'added' | 'poll';
+  readonly actorName: string;
+  readonly groupTitle: string | null;
+  readonly text: string;
+  readonly customerRecipientIds: readonly string[];
+}
 export const CONNECT_ACCESS_GRANTED_EVENT = 'connect.access.granted';
 export interface ConnectAccessGrantedPayload {
   readonly conversationId: string;
@@ -79,6 +89,7 @@ export interface ConnectAccessGrantedPayload {
   readonly deepLink: string;
 }
 export const CONNECT_EVENT_TYPES = [
+  CONNECT_NOTICE_EVENT,
   CONNECT_ACCESS_GRANTED_EVENT,
   CONNECT_MESSAGE_SENT_EVENT,
   CONNECT_CONVERSATION_ASSIGNED_EVENT,
@@ -114,6 +125,8 @@ export interface ConnectMessageSentPayload {
   readonly hasAttachments: boolean;
   /** Khách nhận tin (không gồm người gửi). */
   readonly customerRecipientIds: readonly string[];
+  /** Người được @nhắc tên trong tin (đã kiểm là thành viên). */
+  readonly mentionedIds?: readonly string[];
   /** Nhân viên nhận tin (phụ trách hoặc thành viên nhóm, không gồm người gửi). */
   readonly staffRecipientIds: readonly string[];
   /** Không ai phụ trách: báo mọi người có các quyền này. */
@@ -395,6 +408,10 @@ export interface ConnectScopeSettings {
   readonly ownersMayChangeShare: boolean;
   readonly allowGroupDm: boolean;
   readonly notifyOwnerOnDm: boolean;
+  /** Thông báo đẩy cho khách có kèm đoạn xem trước nội dung (khách tự tắt được). */
+  readonly customerPushPreview: boolean;
+  /** Số tin Zalo "có tin nhắn mới" tối đa mỗi ngày của công ty (0 = không gửi). */
+  readonly zaloNoticeDailyMax: number;
 }
 
 /** Kênh còn dùng được để báo tin mới cho khách (thiết bị đã đăng ký và khách chưa tắt kênh đó). */
@@ -412,6 +429,8 @@ export interface CustomerNotifyPrefs {
   readonly browser: boolean;
   readonly app: boolean;
   readonly zalo: boolean;
+  /** Hiện đoạn xem trước nội dung trong thông báo (tắt: chỉ "Bạn có tin nhắn mới"). */
+  readonly preview: boolean;
 }
 
 /** Nhân viên tạo khách TRƯỚC khi khách vào: tạo tài khoản "chờ tham gia" + hội thoại + link cá nhân; có thể viết sẵn tin đầu tiên và thêm vào nhóm. */

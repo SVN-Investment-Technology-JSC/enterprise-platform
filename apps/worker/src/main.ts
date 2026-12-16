@@ -265,7 +265,8 @@ const chatPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp:
 const CONNECT_PUSH_QUEUE = 'connect.push.v1';
 const connectPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
   queue: CONNECT_PUSH_QUEUE,
-  bindings: ['connect.message.sent'],
+  // Tin mới, thông báo (thêm vào nhóm, bình chọn) và "đã đọc" (gỡ thông báo ở các thiết bị ứng dụng khác của khách).
+  bindings: ['connect.message.sent', 'connect.notice', 'connect.conversation.changed'],
   prefetch: Number(process.env.WORKER_CONNECT_PUSH_PREFETCH ?? 2),
 });
 const fcmPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
@@ -454,7 +455,15 @@ void connectPushConsumer
         const ready = await pool.query<{ relation: string | null }>(`SELECT to_regclass('connect_schema.customer_devices')::text AS relation`);
         if (!ready.rows[0]?.relation) return;
         await new IdempotentInbox(pool, CONNECT_PUSH_QUEUE).process(event, async () => {
-          await connectPush.handle(pool, { id: event.tenantId, code: tenant.slug, name: tenant.name }, event.payload);
+          const ref = { id: event.tenantId, code: tenant.slug, name: tenant.name };
+          if (event.type === 'connect.conversation.changed') {
+            await connectPush.handleRead(pool, ref, event.payload);
+            return;
+          }
+          // Lỗi tạm thời (ConnectPushTransientError) được ném ra để hàng đợi thử lại; kênh đã gửi xong không gửi lại (nhật ký push_deliveries).
+          const outcome = await connectPush.handle(pool, ref, { id: event.id, type: event.type, payload: event.payload });
+          // Chỉ số: số lượng theo kênh, không kèm token, số điện thoại hay nội dung.
+          console.info(`connect.push event=${event.type} tenant=${event.tenantId} webpush=${outcome.webpush} fcm=${outcome.fcm} zalo=${outcome.zalo} skipped=${outcome.skipped}`);
         });
       },
       { mode: 'shared' },

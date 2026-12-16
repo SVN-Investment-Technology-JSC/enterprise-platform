@@ -17,7 +17,7 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { ConnectDatabases } from './connect-deps.js';
-import { writeChanged } from './connect-events.js';
+import { writeChanged, writeNotice } from './connect-events.js';
 import type { ConnectStorage } from './connect-files.js';
 import type { ConnectChat, Viewer } from './connect-chat.service.js';
 import { requireUuid } from './connect-messaging.js';
@@ -147,6 +147,7 @@ export class ConnectGroups {
         const account = await store.accountById(tx, target);
         if (!account || account.status !== 'active') throw new ConflictException('Khách không còn hoạt động.');
         await store.addParticipant(tx, access.conversation.id, 'customer', target);
+        await writeNotice(tx, tenantId, { conversationId: access.conversation.id, kind: 'added', actorName: viewer.name, groupTitle: access.conversation.title, text: `Bạn đã được duyệt vào nhóm "${access.conversation.title ?? 'trao đổi'}"`, customerRecipientIds: [target] });
       }
       await store.audit(tx, { actorType: viewer.type, actorId: viewer.id, action: approve ? 'group.join-approve' : 'group.join-reject', targetType: 'conversation', targetId: access.conversation.id, detail: { customer: target } });
       const customers = (await store.activeParticipants(tx, access.conversation.id)).filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);
@@ -327,6 +328,8 @@ export class ConnectGroups {
       )).rows[0];
       for (const [index, label] of labels.entries()) await tx.query(`INSERT INTO connect_schema.poll_options (poll_id, label, position) VALUES ($1, $2, $3)`, [poll.id, label, index]);
       await this.changed(tx, tenantId, access.conversation.id, viewer, 'conversation');
+      const recipients = (await store.activeParticipants(tx, access.conversation.id)).filter((m) => m.participant_type === 'customer' && !(viewer.type === 'customer' && m.participant_id === viewer.id)).map((m) => m.participant_id);
+      if (recipients.length > 0) await writeNotice(tx, tenantId, { conversationId: access.conversation.id, kind: 'poll', actorName: viewer.name, groupTitle: access.conversation.title, text: `${viewer.name} tạo bình chọn: ${question}`.slice(0, 160), customerRecipientIds: recipients });
       return (await this.pollViews(tx, viewer, access.conversation.id, poll.id))[0];
     });
   }

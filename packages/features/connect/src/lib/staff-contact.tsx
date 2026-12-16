@@ -411,6 +411,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
           <label className={styles.reactions}><input type="checkbox" checked={value.ownersMayChangeShare} onChange={(e) => void save({ ownersMayChangeShare: e.target.checked })} /> Người phụ trách tự đổi mức chia sẻ <Hint text="Tắt: chỉ người quản lý hộp thư mới đổi được." /></label>
           <label className={styles.reactions}><input type="checkbox" checked={value.allowGroupDm} onChange={(e) => void save({ allowGroupDm: e.target.checked })} /> Nhắn riêng từ nhóm chung <Hint text="Thành viên một nhóm có khách được nhắn riêng với khách đó." /></label>
           <label className={styles.reactions}><input type="checkbox" checked={value.notifyOwnerOnDm} onChange={(e) => void save({ notifyOwnerOnDm: e.target.checked })} /> Báo người phụ trách khi có người nhắn riêng</label>
+          <label className={styles.reactions}><input type="checkbox" checked={value.customerPushPreview} onChange={(e) => void save({ customerPushPreview: e.target.checked })} /> Thông báo cho khách hiện nội dung tin <Hint text="Tắt: khách chỉ thấy có tin mới, không thấy nội dung. Khách tự tắt được riêng." /></label>
         </>
       ) : null}
       {error ? <p className={styles.err} role="alert">{error}</p> : null}

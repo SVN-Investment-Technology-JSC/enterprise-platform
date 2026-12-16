@@ -4,12 +4,14 @@ import {
   CONNECT_CONVERSATION_ASSIGNED_EVENT,
   CONNECT_CONVERSATION_CHANGED_EVENT,
   CONNECT_CUSTOMER_REGISTERED_EVENT,
+  CONNECT_NOTICE_EVENT,
   CONNECT_MESSAGE_SENT_EVENT,
   CONNECT_SOURCE,
   type ConnectAccessGrantedPayload,
   type ConnectAssignedPayload,
   type ConnectChange,
   type ConnectMessageSentPayload,
+  type ConnectNoticePayload,
 } from '@enterprise-platform/contracts-connect';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import type { Db } from './connect-store.js';
@@ -39,3 +41,4 @@ export const writeChanged = (db: Db, tenantId: string, payload: ConnectChangedPa
 export const writeCustomerRegistered = (db: Db, tenantId: string, payload: { customerId: string; displayName: string; conversationId: string; assigneeUserId: string | null; deepLink: string; recipientPermissions: readonly string[] }) =>
   insert(db, tenantId, CONNECT_CUSTOMER_REGISTERED_EVENT, payload.conversationId, payload);
 export const writeAccessGranted = (db: Db, tenantId: string, payload: ConnectAccessGrantedPayload) => insert(db, tenantId, CONNECT_ACCESS_GRANTED_EVENT, payload.conversationId, payload);
+export const writeNotice = (db: Db, tenantId: string, payload: ConnectNoticePayload) => insert(db, tenantId, CONNECT_NOTICE_EVENT, payload.conversationId, payload);
