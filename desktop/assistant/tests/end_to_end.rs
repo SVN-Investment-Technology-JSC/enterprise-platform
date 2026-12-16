@@ -1281,24 +1281,22 @@ fn ghim_vi_tri_bieu_tuong_co_khung_duoc_luu() {
 const INSTALLER: &[u8] = b"MZ\x90\x00 bo cai gia cua tro ly";
 
 #[test]
-fn tu_cap_nhat_tai_kiem_sha_roi_cho_ranh_moi_cai() {
+fn cap_nhat_bat_buoc_tai_kiem_sha_roi_cai_ngay_khong_cho_ranh() {
     let server = Server::start(|srv| {
         srv.installer = INSTALLER.to_vec();
         srv.latest = Some(json!({"version": "999.0.0", "sha256": erp_assistant::update::sha256_hex(INSTALLER), "size": INSTALLER.len()}));
     });
     let harness = Harness::new(&server, "update");
+    // Người dùng đang dùng máy (idle = 0): vẫn cài ngay, bản mới là bắt buộc.
     wait_until("đã tải bộ cài", 5, || server.state.lock().unwrap().installer_queries.len() == 1);
     assert_eq!(server.state.lock().unwrap().installer_queries[0], "", "bộ cài chung, không kèm mã");
-    std::thread::sleep(Duration::from_millis(400));
-    assert!(harness.rec.updates.lock().unwrap().is_empty(), "người dùng đang dùng máy: chưa cài");
-    let notices: Vec<_> = harness.toasts().into_iter().filter(|t| t.title.contains("bản mới 999.0.0")).collect();
-    assert_eq!(notices.len(), 1, "báo ngay một lần khi đã tải bản mới");
-    assert_eq!(notices[0].target, ToastTarget::List);
-    harness.rec.idle.store(130, Ordering::SeqCst);
-    wait_until("cài khi rảnh", 3, || harness.rec.updates.lock().unwrap().len() == 1);
+    wait_until("cài ngay không chờ rảnh", 5, || harness.rec.updates.lock().unwrap().len() == 1);
     let (path, bytes) = harness.rec.updates.lock().unwrap()[0].clone();
     assert_eq!(bytes, INSTALLER);
     assert_eq!(path, harness.dir.join("erp-assistant.update.exe"));
+    let notices: Vec<_> = harness.toasts().into_iter().filter(|t| t.title.contains("cập nhật lên bản 999.0.0")).collect();
+    assert_eq!(notices.len(), 1, "báo một lần khi bắt đầu cập nhật");
+    assert_eq!(notices[0].target, ToastTarget::List);
 }
 
 #[test]

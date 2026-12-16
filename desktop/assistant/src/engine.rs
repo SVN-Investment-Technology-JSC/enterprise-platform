@@ -274,7 +274,7 @@ pub struct CategoryView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateView {
-    /// `idle` | `checking` | `downloading` | `waiting` (chờ người dùng rảnh) | `installing` | `upToDate` | `failed`.
+    /// `idle` | `checking` | `downloading` | `waiting` (không còn dùng: bản mới cài ngay) | `installing` | `upToDate` | `failed`.
     pub state: &'static str,
     /// Bản mới nhất server báo (nếu đã hỏi được).
     pub latest: Option<String>,
@@ -1080,8 +1080,14 @@ fn update_progress(inner: &Inner, state: &'static str, latest: Option<&str>, mes
     inner.send(Command::UpdateProgress(UpdateView { state, latest: latest.map(str::to_owned), message }));
 }
 
+/// Có bản mới hơn bản đang chạy mà chưa cài xong (cập nhật bắt buộc): khung bị chặn dùng, không mở chat/hồ sơ/họp, các khung nhúng bị bỏ.
+/// Không chặn khi chưa biết có bản mới (chưa hỏi được máy chủ, máy chủ chưa có bản phát hành) hoặc đã mới nhất.
+pub fn update_blocking(view: &UpdateView) -> bool {
+    view.latest.as_deref().is_some_and(|latest| crate::install::is_newer(latest, APP_VERSION)) && !matches!(view.state, "upToDate" | "idle")
+}
+
 /// Tự cập nhật (mục 5e): kiểm sau `first_delay` rồi mỗi `interval` (hoặc ngay khi bấm "Kiểm tra bản mới"); có bản mới thì tải, kiểm
-/// SHA-256, chờ người dùng rảnh rồi cài. Không cập nhật nếu bản mới không lớn hơn bản đang chạy; bản đã thử cài mà vẫn chạy bản cũ thì
+/// SHA-256 rồi cài NGAY (bản mới là bắt buộc, giao diện chặn dùng trong lúc cập nhật). Không cập nhật nếu bản mới không lớn hơn bản đang chạy; bản đã thử cài mà vẫn chạy bản cũ thì
 /// không tự thử lại bản đó (chống vòng lặp tải → cài → chạy lại → tải), chỉ thử khi người dùng bấm kiểm tra.
 async fn updater(inner: Arc<Inner>) {
     let timing = inner.cfg.update;
@@ -1092,17 +1098,9 @@ async fn updater(inner: Arc<Inner>) {
     loop {
         match check_update(&inner, manual).await {
             Ok(Some((installer, version))) => {
-                update_progress(&inner, "waiting", Some(&version), None);
+                // Bản mới là BẮT BUỘC: cài ngay khi đã tải và kiểm xong, không chờ người dùng rảnh tay (giao diện chặn dùng trong lúc cập nhật).
                 if !manual {
-                    // Báo ngay có bản mới (một lần cho mỗi bản): người dùng biết trợ lý sắp tự mở lại.
-                    inner.deps.platform.toast(update_toast(&version, timing.idle_needed));
-                }
-                while !manual && inner.deps.platform.idle_secs() < timing.idle_needed.as_secs() {
-                    tokio::select! {
-                        _ = tokio::time::sleep(timing.idle_poll) => {}
-                        // Bấm "Kiểm tra bản mới" khi đang chờ rảnh: cài ngay.
-                        _ = inner.update_now.notified() => manual = true,
-                    }
+                    inner.deps.platform.toast(update_toast(&version));
                 }
                 update_progress(&inner, "installing", Some(&version), None);
                 {
@@ -1128,14 +1126,11 @@ async fn updater(inner: Arc<Inner>) {
     }
 }
 
-/// Thông báo "có bản mới" khi đã tải xong và đang chờ người dùng rảnh tay để cài.
-pub fn update_toast(version: &str, idle: Duration) -> ToastSpec {
-    let minutes = idle.as_secs().div_ceil(60).max(1);
+/// Thông báo "có bản mới": cập nhật là bắt buộc, trợ lý tự cài và mở lại ngay.
+pub fn update_toast(version: &str) -> ToastSpec {
     ToastSpec {
-        title: format!("Trợ lý SVN ERP có bản mới {version}"),
-        body: format!(
-            "Đã tải xong. Trợ lý tự cập nhật và mở lại khi bạn không dùng máy khoảng {minutes} phút. Muốn cập nhật ngay: mở Cài đặt → Cập nhật ngay."
-        ),
+        title: format!("Trợ lý SVN ERP đang cập nhật lên bản {version}"),
+        body: "Bản mới là bắt buộc. Trợ lý tự cài và mở lại sau vài giây.".to_owned(),
         target: ToastTarget::List,
     }
 }
@@ -1200,6 +1195,7 @@ fn handle(inner: &Arc<Inner>, command: Command) {
     let mut case_error: Option<String> = None;
     let mut open_case: Option<String> = None;
     let mut open_meeting: Option<String> = None;
+    let mut reset_remote = false;
     let mut autostart: Option<bool> = None;
     let mut revoke = false;
     // Báo server các mục vừa đọc (ids) hoặc cả một mục (category) để lần mở sau và máy khác thấy đã đọc.
@@ -1558,7 +1554,12 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 }
             }
             Command::DismissUpdated => state.updated_to = None,
-            Command::UpdateProgress(view) => state.update = view,
+            Command::UpdateProgress(view) => {
+                let was_blocking = update_blocking(&state.update);
+                state.update = view;
+                // Vừa phát hiện bản mới bắt buộc: bỏ các khung nhúng đang mở (chat, hồ sơ, tài liệu, họp...) để lớp phủ cập nhật không bị che.
+                reset_remote = !was_blocking && update_blocking(&state.update);
+            }
             _ => {}
         }
         inner.persist(&state);
@@ -1574,6 +1575,18 @@ fn handle(inner: &Arc<Inner>, command: Command) {
     }
     if let Some(url) = open {
         inner.deps.platform.open_url(&url);
+    }
+    // Cập nhật bắt buộc đang chờ: không mở thêm khung nhúng nào (chat, hồ sơ, họp), kể cả từ thông báo hay bấm tab.
+    let blocked = update_blocking(&inner.lock().update);
+    if blocked {
+        open_chat = None;
+        chat_load = None;
+        case_load = None;
+        open_case = None;
+        open_meeting = None;
+    }
+    if reset_remote {
+        inner.deps.platform.chat_reset();
     }
     if let Some(target) = open_chat {
         inner.deps.platform.open_chat(target);
@@ -2047,5 +2060,18 @@ mod wake_tests {
         assert!(woke_up(1_000, 1_021));
         assert!(woke_up(1_000, 9_000));
         assert!(!woke_up(1_000, 900), "đồng hồ lùi (chỉnh giờ) không tính");
+    }
+
+    #[test]
+    fn cap_nhat_bat_buoc_chi_chan_khi_biet_co_ban_moi_hon_chua_cai_xong() {
+        let view = |state: &'static str, latest: Option<&str>| UpdateView { state, latest: latest.map(str::to_owned), message: None };
+        assert!(update_blocking(&view("downloading", Some("999.0.0"))));
+        assert!(update_blocking(&view("installing", Some("999.0.0"))));
+        assert!(update_blocking(&view("failed", Some("999.0.0"))));
+        assert!(!update_blocking(&view("upToDate", Some("999.0.0"))));
+        assert!(!update_blocking(&view("idle", Some("999.0.0"))));
+        assert!(!update_blocking(&view("failed", None)), "chưa biết có bản mới thì không chặn");
+        assert!(!update_blocking(&view("downloading", Some(APP_VERSION))), "cùng bản đang chạy thì không chặn");
+        assert!(!update_blocking(&view("downloading", Some("0.0.1"))), "bản cũ hơn thì không chặn");
     }
 }

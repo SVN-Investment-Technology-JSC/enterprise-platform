@@ -108,10 +108,11 @@ fn fail(error: &InstallError, silent: bool) -> ! {
     std::process::exit(error.exit_code());
 }
 
-/// Mã liên kết trong tên tệp đang chạy (tệp tải từ web: `SVN-ERP-Assistant-<mã>.exe`).
+/// Mã liên kết trong tệp đang chạy: ưu tiên mã gắn ở CUỐI nội dung tệp (tệp tải từ web luôn tên `SVN-ERP-Assistant.exe`), rồi mới tới mã trong
+/// tên tệp (`SVN-ERP-Assistant-<mã>.exe`, tệp do bản web cũ hoặc bên khác tạo).
 fn code_in_own_file_name() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
-    deeplink::code_from_exe_name(&exe.file_name()?.to_string_lossy())
+    deeplink::code_from_file_trailer(&exe).or_else(|| deeplink::code_from_exe_name(&exe.file_name()?.to_string_lossy()))
 }
 
 // ---------------------------------------------------------------- cửa sổ được chọn đổi (đóng menu chuột phải, giữ cửa sổ phụ nổi khi ghim)
