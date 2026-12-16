@@ -10,7 +10,7 @@ Trạng thái đợt này: nhánh `feat/svn-connect`, CHƯA push, CHƯA áp migr
 
 | Quyết định | Lý do |
 |---|---|
-| Dữ liệu chat ở `connect_schema` trong DB từng tenant, migration thuộc `tenant/core` (0060-0063) | Như chat nội bộ: chạy cho mọi tenant không cần bật phân hệ; tính năng bật theo công ty bằng `feature.connect` (mặc định TẮT). Không đụng `chat_schema`, `core_schema.users`, CRM |
+| Dữ liệu chat ở `connect_schema` trong DB từng tenant, migration thuộc `tenant/core` (0061-0064) | Như chat nội bộ: chạy cho mọi tenant không cần bật phân hệ; tính năng bật theo công ty bằng `feature.connect` (mặc định TẮT). Không đụng `chat_schema`, `core_schema.users`, CRM |
 | Khách KHÔNG là `core_schema.users`; thành viên hội thoại là `(participant_type, participant_id)` không khoá ngoại cứng | Khách không vào danh bạ/presence/hạn mức nhân viên; nhân viên và khách đều là UUID nên không đụng nhau |
 | Hai loại thẻ khách: **danh tính** (`cid1`, cookie `ep_connect_id`) và **theo tenant** (`cx1`, cookie `ep_connect`), HMAC-SHA256, khoá riêng, KHÔNG phải JWT RS256 của nhân viên | Mọi guard nhân viên chỉ nhận JWT RS256 nên không thể nhầm principal (có test duyệt TOÀN BỘ route của `api`). Thẻ danh tính không đọc được chat; thẻ tenant gắn tenant + tài khoản + phiên, kiểm phiên trong DB tenant ở mỗi request |
 | Danh tính xuyên doanh nghiệp (`connect_identities`, `connect_identity_tenants`) ở DB nền tảng, định danh = SỐ ĐIỆN THOẠI ĐÃ XÁC MINH | Chỉ mục định tuyến duy nhất xuyên tenant; không chứa hội thoại/hồ sơ. Mỗi tenant vẫn có `customer_accounts` RIÊNG (tên, trạng thái chặn); tenant A không bao giờ biết khách có ở B |
@@ -101,13 +101,13 @@ Khách: `POST conversations/:id/leave` (chỉ nhóm).
 
 | File | Nội dung |
 |---|---|
-| `migrations/tenant/core/0060-connect-tai-khoan-khach.sql` | tài khoản khách (`verification guest|verified`, `identity_id`), định danh số điện thoại, lời mời (cá nhân/chung/nhóm), phiên, thiết bị, `otp_ledger` |
-| `0061-connect-hoi-thoai.sql` | hội thoại direct/group, thành viên, tin nhắn, tệp, đã đọc |
-| `0062-connect-quan-ly-hoi-thoai.sql` | phân công, nhãn, ghi chú nội bộ, audit |
-| `0063-connect-chat-ngang-bang.sql` | trả lời/sửa/thu hồi/nhắc tên, cảm xúc, ghim, tuỳ chọn hội thoại, vai trò nhóm, thiết lập nhóm, yêu cầu vào nhóm, ghi chú nhóm, bình chọn |
+| `migrations/tenant/core/0061-connect-tai-khoan-khach.sql` | tài khoản khách (`verification guest|verified`, `identity_id`), định danh số điện thoại, lời mời (cá nhân/chung/nhóm), phiên, thiết bị, `otp_ledger` |
+| `0062-connect-hoi-thoai.sql` | hội thoại direct/group, thành viên, tin nhắn, tệp, đã đọc |
+| `0063-connect-quan-ly-hoi-thoai.sql` | phân công, nhãn, ghi chú nội bộ, audit |
+| `0064-connect-chat-ngang-bang.sql` | trả lời/sửa/thu hồi/nhắc tên, cảm xúc, ghim, tuỳ chọn hội thoại, vai trò nhóm, thiết lập nhóm, yêu cầu vào nhóm, ghi chú nhóm, bình chọn |
 | `migrations/platform/0031-svn-connect.sql` | cấu hình Zalo OA (mã hoá), thông số OTP, ghi đè theo tenant, nhật ký OTP, danh tính khách, phiên danh tính, OTP, ghép thiết bị, audit danh tính |
 
-Bảng `0063` cho nhóm vai trò/thiết lập/ghi chú nhóm/bình chọn/yêu cầu vào nhóm đã có nhưng API/giao diện chưa làm (xem mục 9).
+Bảng `0064` cho nhóm vai trò/thiết lập/ghi chú nhóm/bình chọn/yêu cầu vào nhóm đã có nhưng API/giao diện chưa làm (xem mục 9).
 
 ## 6. Hạn mức và tính năng ở Super admin (không hard-code)
 
@@ -135,7 +135,7 @@ Trang tài liệu `developers.zalo.me` là ứng dụng một trang nên công c
 4. Kho tệp: thêm origin `https://connect.svndts.com` vào CORS của bucket/NAS MinIO (khách PUT tệp lên URL ký từ trình duyệt).
 5. Nginx: đã thêm `location ^~ /api/connect/` → `platform_api` (nginx.conf và nginx.docker.conf). Đảm bảo gateway chặn `/api/*/internal/v1` từ ngoài như đang làm.
 6. Sau deploy: bật `feature.connect` cho từng công ty (Super admin → công ty → tính năng), cấp quyền `connect.*` ở Phân quyền (gói chọn nhanh "Khách hàng (Connect)"), đặt hạn mức OTP/khách.
-7. Chạy migrator (áp 0060-0063 và platform 0031) như quy trình deploy thường lệ.
+7. Chạy migrator (áp core 0061-0064 và platform 0031) như quy trình deploy thường lệ.
 
 ## 9. Còn dở và chưa kiểm (trung thực)
 
