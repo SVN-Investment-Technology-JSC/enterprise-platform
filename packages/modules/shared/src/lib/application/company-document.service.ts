@@ -903,6 +903,7 @@ export class CompanyDocumentService {
   async exportSource(
     actor: SharedActor,
     documentId: string,
+    options: { readonly log?: boolean } = {},
   ): Promise<{ name: string; fileName: string; contentType: string; sizeBytes: number; stored: StoredObjectRef }> {
     if (!actor.isTenantAdmin && actor.canDownloadDocuments !== true) {
       throw new SharedForbiddenError('Bạn không có quyền tải xuống tài liệu.');
@@ -916,7 +917,9 @@ export class CompanyDocumentService {
     }
     const stored = await this.store.documents.storageRefOf(actor.tenantId, version.id);
     if (!stored) throw new SharedDocumentNotFoundError(version.id);
-    await this.store.documents.log(actor.tenantId, actor.userId, { documentId, versionId: version.id, action: 'download' });
+    if (options.log !== false) {
+      await this.store.documents.log(actor.tenantId, actor.userId, { documentId, versionId: version.id, action: 'download' });
+    }
     return { name: document.name, fileName: version.fileName, contentType: version.contentType, sizeBytes: version.sizeBytes, stored };
   }
 

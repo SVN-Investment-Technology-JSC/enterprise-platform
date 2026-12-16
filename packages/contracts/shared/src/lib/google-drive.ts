@@ -117,11 +117,35 @@ export interface UpdateGoogleDriveShortcutRequest {
   readonly folderId: string | null;
 }
 
-export interface GoogleDriveOpenResult {
-  readonly url: string | null;
-  /** `no_access` chỉ khi đã kiểm bằng quyền của chính người bấm. `unknown`: để Google trả lời. */
-  readonly access: GoogleDriveShortcutStatus;
-  readonly message?: string;
+/**
+ * Tình trạng của NGƯỜI ĐANG XEM với một lối tắt, tính theo tài khoản Google của chính họ:
+ * - `ok`: xem được ngay;
+ * - `not_connected`: chưa kết nối Google ("Kết nối Google Drive để xem");
+ * - `no_access`: đã kết nối nhưng tài khoản Google đó không có quyền trên tệp ("hãy nhờ chủ tệp chia sẻ");
+ * - `needs_grant`: quyền hẹp (`drive.file`): người xem phải cho ERP mở tệp này bằng Google Picker (một chạm) rồi xem được;
+ * - `unavailable`: Google không trả lời, hoặc tính năng chưa sẵn sàng.
+ */
+export type GoogleDriveViewState = 'ok' | 'not_connected' | 'no_access' | 'needs_grant' | 'unavailable';
+
+export interface GoogleDriveViewAccess {
+  readonly state: GoogleDriveViewState;
+  /** Email Google của CHÍNH người xem (không bao giờ là của người tạo lối tắt). */
+  readonly email?: string;
+  readonly scopeLevel?: GoogleDriveScopeLevel;
+  readonly mode: GoogleDriveAccessMode;
+  readonly pickerAvailable: boolean;
+  readonly shortcutId: string;
+  readonly driveFileId: string;
+  /** Có khi `ok`: tên, loại nội dung và dung lượng của tệp (hoặc của bản xuất khi là Google Docs/Sheets/Slides). */
+  readonly preview?: {
+    readonly fileName: string;
+    readonly contentType: string;
+    readonly sizeBytes?: number;
+    readonly isFolder: boolean;
+    /** Tệp Google Docs/Sheets/Slides: xem bằng bản xuất, tải về chọn định dạng. */
+    readonly isGoogleApp: boolean;
+  };
+  readonly message: string | null;
 }
 
 /** Nhập bản sao: tệp thường tải nguyên bản; Google Docs/Sheets/Slides xuất sang định dạng chọn. */
@@ -241,4 +265,13 @@ export function googleAppExport(mimeType: string, format: GoogleDriveExportForma
 export function exportedFileName(name: string, target: GoogleAppExport): string {
   const suffix = `.${target.extension}`;
   return name.toLowerCase().endsWith(suffix) ? name : `${name}${suffix}`;
+}
+
+/** Trần dung lượng một lượt xem hoặc tải qua ERP (tệp lớn hơn thì mở trực tiếp trên Google). */
+export const GOOGLE_DRIVE_STREAM_MAX_BYTES = 1024 * 1024 * 1024;
+
+/** Bản xuất để XEM trong ERP: Docs và Slides sang PDF (giữ bố cục), Sheets sang xlsx (xem dạng bảng), Drawings sang ảnh. */
+export function googleAppPreviewExport(mimeType: string): GoogleAppExport | undefined {
+  if (mimeType === 'application/vnd.google-apps.document' || mimeType === 'application/vnd.google-apps.presentation') return PDF;
+  return googleAppExport(mimeType, 'office');
 }

@@ -69,6 +69,8 @@ CREATE TABLE IF NOT EXISTS shared_schema.google_drive_transfers (
     id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     batch_id              UUID NOT NULL,
     user_id               UUID NOT NULL,
+    -- Quyền của người tạo lúc xếp hàng (không chứa bí mật); lượt chạy nền dựng lại danh tính từ đây.
+    actor                 JSONB NOT NULL DEFAULT '{}'::jsonb,
     direction             VARCHAR(10) NOT NULL CHECK (direction IN ('import', 'export')),
     status                VARCHAR(10) NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'done', 'failed')),
     name                  VARCHAR(500) NOT NULL,
