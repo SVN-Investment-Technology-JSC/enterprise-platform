@@ -17,8 +17,13 @@ async function allowed(): Promise<boolean> {
   } catch {
     /* không có sessionStorage: hỏi lại */
   }
-  const caps = await staffApi.capabilities().catch(() => null);
-  const ok = Boolean(caps?.enabled && caps.canView);
+  let ok = false;
+  try {
+    const caps = await staffApi.capabilities();
+    ok = Boolean(caps?.enabled && caps.canView);
+  } catch {
+    ok = false;
+  }
   try {
     sessionStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), ok }));
   } catch {
@@ -36,14 +41,20 @@ export function ConnectChatTabRegistrar() {
   const [unread, setUnread] = useState(0);
   useEffect(() => {
     let live = true;
-    void allowed().then((value) => live && setOk(value));
+    void allowed().then((value) => live && setOk(value)).catch(() => undefined);
     return () => {
       live = false;
     };
   }, []);
   useEffect(() => {
     if (!ok) return;
-    const refresh = () => void staffApi.inbox({ unread: 'true', limit: '1' }).then((r) => setUnread(r.unreadTotal)).catch(() => undefined);
+    const refresh = () => {
+      try {
+        void staffApi.inbox({ unread: 'true', limit: '1' }).then((r) => setUnread(r.unreadTotal)).catch(() => undefined);
+      } catch {
+        /* không có phiên/mạng: bỏ qua */
+      }
+    };
     refresh();
     const timer = setInterval(refresh, 60_000);
     return () => clearInterval(timer);
