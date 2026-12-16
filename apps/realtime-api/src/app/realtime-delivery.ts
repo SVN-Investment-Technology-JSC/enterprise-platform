@@ -18,6 +18,8 @@ import {
 } from '@enterprise-platform/contracts-realtime';
 import { ASSISTANT_SOURCE_EVENTS, RealtimeAssistantDelivery } from './realtime-assistant';
 import { RealtimeGateway, tenantRoom } from './realtime.gateway';
+import { connectDeliveries } from './realtime-connect';
+import { CONNECT_EVENT_TYPES } from '@enterprise-platform/contracts-connect';
 import { procedureRoom } from './realtime-procedure-rooms';
 
 /** Số người nhận gửi song song cho một tín hiệu chat (mỗi lần gửi là một vòng tới Redis/cluster; nhóm 200 người gửi nối đuôi nhau mất cả trăm mili giây). */
@@ -201,6 +203,15 @@ export class RealtimeDeliveryHandler {
       );
       return;
     }
+    if ((CONNECT_EVENT_TYPES as readonly string[]).includes(event.type)) {
+      // SVN Connect: khách nhận qua phòng RIÊNG của từng người (không bao giờ phòng tenant); nhân viên nhận tín hiệu id qua phòng tenant.
+      const deliveries = connectDeliveries(event);
+      await this.withActiveTenant(event.tenantId, async () => {
+        await forEachBounded(deliveries.customers, FANOUT_CONCURRENCY, (delivery) => this.gateway.emitRoomEvent(delivery.room, delivery.event));
+        if (deliveries.staff) await this.gateway.emitRoomEvent(tenantRoom(event.tenantId), deliveries.staff);
+      });
+      return;
+    }
     if (event.type === 'identity.session.revoked') {
       const payload = sessionRevocation(event.payload);
       await this.gateway.disconnectSession(payload.sessionId, {
@@ -236,6 +247,7 @@ export class RealtimeDeliveryConsumer {
           'procedure.instance.changed',
           'core.authorization.changed',
           CORE_CHAT_CHANGED_EVENT,
+          ...CONNECT_EVENT_TYPES,
           ...SOCIAL_FEED_SOURCE_EVENT_TYPES,
           // Trợ lý máy tính: nội dung tin chat để báo (chat nội bộ, chat công việc, nhắc tên).
           ...ASSISTANT_SOURCE_EVENTS,

@@ -1,10 +1,6 @@
 import type { IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
-import { DEFAULT_NOTIFICATION_POLICIES, DEFAULT_NOTIFICATION_WITHDRAWALS } from './notification-catalog.js';
-import {
-  NotificationPolicyRegistry,
-  NotificationWithdrawalRegistry,
-  type RecipientDirectory,
-} from './notification-policy.js';
+import { DEFAULT_NOTIFICATION_POLICIES } from './notification-catalog.js';
+import { NotificationPolicyRegistry, type RecipientDirectory } from './notification-policy.js';
 
 const registry = new NotificationPolicyRegistry(DEFAULT_NOTIFICATION_POLICIES);
 

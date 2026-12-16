@@ -34,16 +34,23 @@ integration('Zalo OA: máy chủ Zalo giả (CHƯA kiểm với Zalo thật)', (
         response.setHeader('content-type', 'application/json');
         if (request.url === '/oauth') {
           setTimeout(() => {
-            if (behaviour.refreshFails) return response.writeHead(400).end(JSON.stringify({ error: -118, error_description: 'refresh token sai' }));
+            if (behaviour.refreshFails) {
+              response.writeHead(400).end(JSON.stringify({ error: -118, error_description: 'refresh token sai' }));
+              return;
+            }
             refreshCounter += 1;
             response.end(JSON.stringify({ access_token: `access-${refreshCounter}`, refresh_token: `refresh-${refreshCounter}`, expires_in: '90000' }));
           }, behaviour.refreshDelayMs);
           return;
         }
         if (behaviour.znsFailFirstWithInvalidToken && request.headers['access_token'] === 'access-1') {
-          return response.end(JSON.stringify({ error: -216, message: 'Access token is invalid' }));
+          response.end(JSON.stringify({ error: -216, message: 'Access token is invalid' }));
+          return;
         }
-        if (behaviour.znsError) return response.end(JSON.stringify({ error: behaviour.znsError, message: 'Template not approved' }));
+        if (behaviour.znsError) {
+          response.end(JSON.stringify({ error: behaviour.znsError, message: 'Template not approved' }));
+          return;
+        }
         response.end(JSON.stringify({ error: 0, message: 'Success', data: { msg_id: 'msg-123', sent_time: '1', quota: { dailyQuota: 100, remainingQuota: 99 } } }));
       });
     });

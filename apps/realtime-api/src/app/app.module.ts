@@ -17,6 +17,8 @@ import { PlatformCallTenantLimits } from './realtime-tenant-limits';
 import { RealtimeCallsController } from './realtime-calls.controller';
 import { RealtimeMeetingGuestController } from './realtime-meeting-guest.controller';
 import { HttpMeetingGuestDirectory, MeetingGuestTokens, meetingGuestSecret } from './realtime-meeting-guests';
+import { CustomerTokens } from '@enterprise-platform/platform-connect/tokens';
+import { HttpConnectDirectory, RealtimeConnect } from './realtime-connect';
 import { HttpCoreChatTypingClient, RealtimeCoreChatTyping } from './realtime-core-chat-typing';
 import { RealtimePresence, RedisPresenceStore } from './realtime-presence';
 import { RealtimePresenceController } from './realtime-presence.controller';
@@ -64,6 +66,12 @@ function allowedOrigins(): readonly string[] {
       .filter(Boolean);
   }
   return ['http://localhost:4200', 'http://localhost:3000'];
+}
+
+/** Cổng khách SVN Connect (CONNECT_PORTAL_ORIGIN) cũng được nối socket, cộng vào danh sách cho phép. */
+function withConnectPortal(origins: readonly string[]): readonly string[] {
+  const portal = process.env.CONNECT_PORTAL_ORIGIN?.trim();
+  return portal ? [...origins, portal] : origins;
 }
 
 @Module({
@@ -122,8 +130,18 @@ function allowedOrigins(): readonly string[] {
       },
     },
     {
+      // Socket của KHÁCH SVN Connect (thẻ cx1, khoá riêng). Không có khoá hoặc INTERNAL_SERVICE_TOKEN thì null: tắt.
+      provide: RealtimeConnect,
+      useFactory: () => {
+        const tokens = CustomerTokens.fromEnv(process.env);
+        const service = process.env.INTERNAL_SERVICE_TOKEN?.trim();
+        if (!tokens || !service) return null;
+        return new RealtimeConnect(tokens, new HttpConnectDirectory(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333', service));
+      },
+    },
+    {
       provide: RealtimeOriginPolicy,
-      useFactory: () => new RealtimeOriginPolicy(allowedOrigins()),
+      useFactory: () => new RealtimeOriginPolicy(withConnectPortal(allowedOrigins())),
     },
     {
       provide: RealtimeSessionRevalidator,

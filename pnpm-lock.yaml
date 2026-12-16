@@ -1070,6 +1070,9 @@ importers:
       '@enterprise-platform/contracts-chat':
         specifier: workspace:*
         version: link:../../packages/contracts/chat
+      '@enterprise-platform/contracts-connect':
+        specifier: workspace:*
+        version: link:../../packages/contracts/connect
       '@enterprise-platform/contracts-identity':
         specifier: workspace:*
         version: link:../../packages/contracts/identity
@@ -1085,6 +1088,9 @@ importers:
       '@enterprise-platform/module-notifications':
         specifier: workspace:*
         version: link:../../packages/modules/notifications
+      '@enterprise-platform/platform-connect':
+        specifier: workspace:*
+        version: link:../../packages/platform/connect
       '@enterprise-platform/platform-module-access':
         specifier: workspace:*
         version: link:../../packages/platform/module-access
@@ -2879,9 +2885,6 @@ importers:
       '@enterprise-platform/adapter-database':
         specifier: workspace:*
         version: link:../../adapters/database
-      '@enterprise-platform/adapter-mail':
-        specifier: workspace:*
-        version: link:../../adapters/mail
       '@enterprise-platform/adapter-storage':
         specifier: workspace:*
         version: link:../../adapters/storage

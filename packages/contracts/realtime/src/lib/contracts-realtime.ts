@@ -20,6 +20,10 @@ export const REALTIME_SERVER_EVENTS = [
   // Cuộc gọi thoại/video (tín hiệu tạm, xem call-signal.ts).
   'call.incoming',
   'call.state',
+  // SVN Connect (chat với khách): tín hiệu tới KHÁCH (phòng riêng của khách), tín hiệu tới nhân viên, và "đang nhập" của khách. Chỉ mang id.
+  'connect.customer.changed',
+  'connect.staff.changed',
+  'connect.typing',
 ] as const;
 
 export type RealtimeServerEvent = (typeof REALTIME_SERVER_EVENTS)[number];

@@ -601,6 +601,16 @@ export class ConnectAuthService {
     if (!enabled) throw new NotFoundException('Không tìm thấy doanh nghiệp.');
   }
 
+  /** Phiên khách còn sống (cho socket khách xác thực lại). Không phát lỗi: tính năng tắt hay lỗi DB đều coi là hết. */
+  async sessionAlive(tenantId: string, accountId: string, sessionId: string): Promise<boolean> {
+    try {
+      await this.assertFeatureOn(tenantId);
+      return (await store.liveSession(await this.databases.pool(tenantId), sessionId, accountId)) !== null;
+    } catch {
+      return false;
+    }
+  }
+
   /** Khách theo TENANT từ thẻ (Bearer `cx1.` hoặc cookie `ep_connect`). Thẻ danh tính, thẻ nhân viên hay thẻ lạ đều bị từ chối. */
   async principal(request: Request): Promise<CustomerPrincipal> {
     const cookie = request.cookies?.[CUSTOMER_ACCESS_COOKIE] as string | undefined;
