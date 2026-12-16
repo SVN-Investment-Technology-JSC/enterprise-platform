@@ -274,7 +274,7 @@ pub struct CategoryView {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateView {
-    /// `idle` | `checking` | `downloading` | `waiting` (chờ người dùng rảnh) | `installing` | `upToDate` | `failed`.
+    /// `idle` | `checking` | `downloading` | `waiting` (không còn dùng: bản mới cài ngay) | `installing` | `upToDate` | `failed`.
     pub state: &'static str,
     /// Bản mới nhất server báo (nếu đã hỏi được).
     pub latest: Option<String>,
@@ -1081,7 +1081,7 @@ fn update_progress(inner: &Inner, state: &'static str, latest: Option<&str>, mes
 }
 
 /// Tự cập nhật (mục 5e): kiểm sau `first_delay` rồi mỗi `interval` (hoặc ngay khi bấm "Kiểm tra bản mới"); có bản mới thì tải, kiểm
-/// SHA-256, chờ người dùng rảnh rồi cài. Không cập nhật nếu bản mới không lớn hơn bản đang chạy; bản đã thử cài mà vẫn chạy bản cũ thì
+/// SHA-256 rồi cài NGAY (bản mới là bắt buộc, giao diện chặn dùng trong lúc cập nhật). Không cập nhật nếu bản mới không lớn hơn bản đang chạy; bản đã thử cài mà vẫn chạy bản cũ thì
 /// không tự thử lại bản đó (chống vòng lặp tải → cài → chạy lại → tải), chỉ thử khi người dùng bấm kiểm tra.
 async fn updater(inner: Arc<Inner>) {
     let timing = inner.cfg.update;
@@ -1092,17 +1092,9 @@ async fn updater(inner: Arc<Inner>) {
     loop {
         match check_update(&inner, manual).await {
             Ok(Some((installer, version))) => {
-                update_progress(&inner, "waiting", Some(&version), None);
+                // Bản mới là BẮT BUỘC: cài ngay khi đã tải và kiểm xong, không chờ người dùng rảnh tay (giao diện chặn dùng trong lúc cập nhật).
                 if !manual {
-                    // Báo ngay có bản mới (một lần cho mỗi bản): người dùng biết trợ lý sắp tự mở lại.
-                    inner.deps.platform.toast(update_toast(&version, timing.idle_needed));
-                }
-                while !manual && inner.deps.platform.idle_secs() < timing.idle_needed.as_secs() {
-                    tokio::select! {
-                        _ = tokio::time::sleep(timing.idle_poll) => {}
-                        // Bấm "Kiểm tra bản mới" khi đang chờ rảnh: cài ngay.
-                        _ = inner.update_now.notified() => manual = true,
-                    }
+                    inner.deps.platform.toast(update_toast(&version));
                 }
                 update_progress(&inner, "installing", Some(&version), None);
                 {
@@ -1128,14 +1120,11 @@ async fn updater(inner: Arc<Inner>) {
     }
 }
 
-/// Thông báo "có bản mới" khi đã tải xong và đang chờ người dùng rảnh tay để cài.
-pub fn update_toast(version: &str, idle: Duration) -> ToastSpec {
-    let minutes = idle.as_secs().div_ceil(60).max(1);
+/// Thông báo "có bản mới": cập nhật là bắt buộc, trợ lý tự cài và mở lại ngay.
+pub fn update_toast(version: &str) -> ToastSpec {
     ToastSpec {
-        title: format!("Trợ lý SVN ERP có bản mới {version}"),
-        body: format!(
-            "Đã tải xong. Trợ lý tự cập nhật và mở lại khi bạn không dùng máy khoảng {minutes} phút. Muốn cập nhật ngay: mở Cài đặt → Cập nhật ngay."
-        ),
+        title: format!("Trợ lý SVN ERP đang cập nhật lên bản {version}"),
+        body: "Bản mới là bắt buộc. Trợ lý tự cài và mở lại sau vài giây.".to_owned(),
         target: ToastTarget::List,
     }
 }

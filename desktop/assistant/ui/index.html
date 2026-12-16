@@ -300,6 +300,15 @@
   .danger { color: var(--danger-text); border: 1px solid var(--danger-line); background: var(--surface); border-radius: var(--r-md); padding: 7px 14px; font-weight: 500; margin: 8px 0 2px; display: inline-flex; align-items: center; gap: 8px; }
   .danger:hover { background: var(--danger-soft); }
   .version { font-size: var(--fs-md); color: var(--text-sub); padding: 6px 0 2px; overflow-wrap: anywhere; }
+  /* Cập nhật bắt buộc: lớp phủ chặn dùng trợ lý khi có bản mới chưa cài xong */
+  .force-update { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; padding: 24px; background: var(--surface, #fff); text-align: center; }
+  .force-update[hidden] { display: none; }
+  .force-update .box { max-width: 320px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .force-update h2 { margin: 0; font-size: var(--fs-lg, 16px); color: var(--text, #111827); }
+  .force-update p { margin: 0; font-size: var(--fs-md); color: var(--text-sub); overflow-wrap: anywhere; }
+  .force-update p.bad { color: var(--danger-text); }
+  .force-update .actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  .force-update .actions button { padding: 6px 14px; font-size: var(--fs-md); white-space: nowrap; }
   .update-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 6px 0 4px; }
   .update-status { flex: 1 1 160px; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: var(--fs-md); color: var(--text-sub); overflow-wrap: anywhere; }
   .update-status.bad { color: var(--danger-text); }
@@ -1292,8 +1301,40 @@
 
   // ---- vẽ ----
   var lastView = null;
+  // Cập nhật bắt buộc: có bản mới hơn bản đang chạy (chưa "mới nhất") thì chặn dùng trợ lý bằng lớp phủ tới khi cài xong (app tự mở lại).
+  function versionParts(v) { return String(v || '').split('.').map(function (n) { return parseInt(n, 10) || 0; }); }
+  function isNewerVersion(a, b) {
+    var x = versionParts(a), y = versionParts(b), n = Math.max(x.length, y.length);
+    for (var i = 0; i < n; i += 1) { var d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; }
+    return false;
+  }
+  function renderForceUpdate() {
+    var box = $('forceUpdate');
+    if (!box) return;
+    var u = state && state.update && typeof state.update === 'object' ? state.update : null;
+    var required = !!(u && u.latest && u.current && u.state !== 'upToDate' && u.state !== 'idle' && isNewerVersion(u.latest, u.current));
+    box.hidden = !required;
+    if (!required) { box.textContent = ''; return; }
+    var failed = u.state === 'failed';
+    var title = failed ? 'Chưa cập nhật được' : 'Đang cập nhật lên bản ' + u.latest;
+    var message = failed ? (u.message || 'Không cập nhật được bản mới.') : 'Bản mới là bắt buộc. Trợ lý sẽ tự mở lại sau vài giây.';
+    var kids = [el('h2', { id: 'forceUpdateTitle', text: title })];
+    if (!failed) kids.unshift(el('span', { class: 'spin', 'aria-hidden': 'true' }));
+    kids.push(el('p', { class: failed ? 'bad' : '', role: 'status', text: message }));
+    if (failed) {
+      kids.push(el('p', { text: 'Cần cập nhật lên bản ' + u.latest + ' (đang chạy ' + u.current + ') mới dùng được. Trợ lý tự thử lại sau ít phút.' }));
+      kids.push(el('div', { class: 'actions' }, [
+        el('button', { class: 'primary', type: 'button', text: 'Thử lại', onclick: function () { post({ cmd: 'checkUpdate' }); } }),
+        el('button', { class: 'ghost', type: 'button', text: 'Thoát trợ lý', onclick: function () { post({ cmd: 'quit' }); } })
+      ]));
+    }
+    box.textContent = '';
+    box.appendChild(el('div', { class: 'box' }, kids));
+  }
+
   function render() {
     if (!state) return;
+    renderForceUpdate();
     var focusedId = document.activeElement && document.activeElement.id;
     var view = currentView();
     if (MODE === 'rail') {
@@ -2276,5 +2317,6 @@
   }
 })();
 </script>
+<div id="forceUpdate" class="force-update" role="alertdialog" aria-modal="true" aria-labelledby="forceUpdateTitle" hidden></div>
 </body>
 </html>

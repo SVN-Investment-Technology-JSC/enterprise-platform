@@ -483,12 +483,16 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
 - Job Release đưa thêm `latest.json` `{ version, sha256, size, publishedAt }` cạnh `erp-assistant.exe`. Phiên bản = `ASSISTANT_VERSION`
   CI đặt khi dựng (`<major.minor của Cargo.toml>.<số lần chạy CI>`), app dùng đúng số này cho so sánh, `appVersion` và Cài đặt.
 - `GET /api/auth/v1/desktop/latest` (không cần đăng nhập) → `latest.json` đó (server lấy từ nơi phát hành, giữ 10 phút; chưa có → 503).
-- App kiểm lúc khởi động (sau 15 giây), mỗi 5 phút, và ngay khi bấm "Kiểm tra bản mới" trong Cài đặt; chỉ khi bản mới **lớn hơn** bản
-  đang chạy (semver) → tải `GET /api/auth/v1/desktop/installer` (không mã), kiểm `sha256` (và `size` nếu có), ghi tệp tạm cạnh bản cài,
-  hiện ngay một thông báo Windows "Trợ lý SVN ERP có bản mới X" (một lần cho mỗi bản; nút Cài đặt đổi thành "Cập nhật ngay" để cài
-  liền), chờ người dùng rảnh tay 1 phút (không gõ/bấm), chạy `--install --silent --update` rồi thoát; bản mới tự chạy lại, giữ khoá, cài đặt,
-  danh sách, vị trí biểu tượng, cỡ khung. Sai `sha256` → bỏ tệp, thử lại lần sau. Đã thử cài một bản mà vẫn chạy bản cũ → không tự thử lại
-  bản đó (chống vòng lặp), chỉ thử khi người dùng bấm "Kiểm tra bản mới". Bộ cài chỉ ghi đè khi chính nó mới hơn bản đã cài.
+- App kiểm lúc khởi động (sau 15 giây), mỗi 2 phút, và ngay khi bấm "Kiểm tra bản mới" trong Cài đặt; khi bản mới **lớn hơn** bản đang
+  chạy (semver) → tải `GET /api/auth/v1/desktop/installer` (không mã), kiểm `sha256` (và `size` nếu có), ghi tệp tạm cạnh bản cài, hiện một
+  thông báo Windows "Trợ lý SVN ERP đang cập nhật lên bản X" (một lần cho mỗi bản) rồi **cài NGAY** (`--install --silent --update`), không chờ
+  người dùng rảnh tay: **cập nhật là BẮT BUỘC**. Từ lúc phát hiện bản mới tới khi cài xong, khung trợ lý hiện lớp phủ chặn dùng ("Đang cập nhật
+  lên bản X ... tự mở lại sau vài giây"); app thoát, bản mới tự chạy lại, giữ khoá, cài đặt, danh sách, vị trí biểu tượng, cỡ khung. Sai
+  `sha256` hoặc không tải/cài được → lớp phủ chuyển sang "Chưa cập nhật được" kèm nút **Thử lại** (kiểm lại ngay) và **Thoát trợ lý**; app tự thử
+  lại mỗi 2 phút, và vẫn chặn dùng tới khi cập nhật xong. Đã thử cài một bản mà vẫn chạy bản cũ → không tự thử lại bản đó (chống vòng lặp tải → cài
+  → chạy lại → tải), chỉ thử khi người dùng bấm "Thử lại". Bộ cài chỉ ghi đè khi chính nó mới hơn bản đã cài. Máy chủ chưa có bản phát hành
+  (503) hoặc không kiểm được thì KHÔNG chặn (không biết có bản mới). Giới hạn: cửa sổ chat/trang nhúng (WebView riêng của app) không nằm dưới
+  lớp phủ; chúng đóng khi app thoát để cài.
 - Sau khi bản mới chạy lại: tab Thông báo hiện một dòng (đóng được) "Đã cập nhật trợ lý lên bản X" một lần. Cài đặt hiện "Phiên bản
   đang chạy: X · Bản mới nhất: Y" và trạng thái ngắn (đang kiểm tra / đang tải / chờ rảnh tay / đang cài / mới nhất / lỗi).
 
