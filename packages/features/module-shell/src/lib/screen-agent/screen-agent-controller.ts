@@ -531,7 +531,7 @@ export class ErpScreenAgent {
           const { hasMap, element } = resolveIndexedElement(controllerRef, input.index);
 
           if (!hasMap) {
-            return '❌ Không thể xác minh phần tử mục tiêu để kiểm tra an toàn trước khi bấm.';
+            return 'Lỗi: Không thể xác minh phần tử mục tiêu để kiểm tra an toàn trước khi bấm.';
           }
 
           if (!element) {
@@ -555,7 +555,7 @@ export class ErpScreenAgent {
 
           if (classification.decision === 'block') {
             setMaskPassThrough(false);
-            return `❌ ${classification.reason ?? 'Phần tử được bảo vệ, Trợ lý không được thao tác.'}`;
+            return `Bị chặn: ${classification.reason ?? 'Phần tử được bảo vệ, Trợ lý không được thao tác.'}`;
           }
 
           if (classification.decision === 'confirm') {
@@ -634,7 +634,7 @@ export class ErpScreenAgent {
 
           if (element) {
             if (isIgnoredElement(element)) {
-              return '❌ Phần tử được bảo vệ, Trợ lý không được thao tác.';
+              return 'Bị chặn: Phần tử được bảo vệ, Trợ lý không được thao tác.';
             }
             const label = `Đang chọn "${input.text}"`;
             emitHud('running', label);
@@ -644,7 +644,7 @@ export class ErpScreenAgent {
               setMaskPassThrough(true);
               try {
                 const res = await selectAntdOption(element, input.text);
-                return res.success ? `✅ ${res.message}` : `❌ ${res.message}`;
+                return res.success ? res.message : `Lỗi: ${res.message}`;
               } finally {
                 setMaskPassThrough(false);
               }
@@ -668,7 +668,7 @@ export class ErpScreenAgent {
 
           if (element) {
             if (isIgnoredElement(element)) {
-              return '❌ Phần tử được bảo vệ, Trợ lý không được thao tác.';
+              return 'Bị chặn: Phần tử được bảo vệ, Trợ lý không được thao tác.';
             }
             const fieldLabel = extractElementLabel(element);
             const label = fieldLabel ? `Đang nhập vào "${fieldLabel}"` : 'Đang nhập dữ liệu...';
@@ -677,7 +677,7 @@ export class ErpScreenAgent {
 
             if (isAntdDatePickerInput(element)) {
               const res = await inputAntdDatePicker(element as HTMLInputElement, input.text);
-              return res.success ? `✅ ${res.message}` : `❌ ${res.message}`;
+              return res.success ? res.message : `Lỗi: ${res.message}`;
             }
           }
 
