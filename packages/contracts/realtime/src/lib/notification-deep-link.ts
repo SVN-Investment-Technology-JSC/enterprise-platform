@@ -19,6 +19,8 @@ export function notificationDeepLink(value: string | undefined): string | undefi
     [/^\/inventory\/materials\/([^/]+)$/, (id) => `/modules/inventory#stock/${id}`],
     // Chat nội bộ của core: mở bảng điều khiển (luôn có, không phụ thuộc phân hệ) kèm khung chat đúng cuộc trò chuyện.
     [/^\/chat\/([^/]+)$/, (id) => `/dashboard#chat/${id}`],
+    // Phòng họp bằng link (mời họp trực tuyến): trang vào họp `/meet/<mã>` của core; trợ lý và mobile cũng hiểu link này.
+    [/^\/meet\/([^/]+)$/, (code) => `/meet/${code}`],
   ];
   for (const [pattern, route] of routes) {
     const match = path.match(pattern);

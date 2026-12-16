@@ -739,6 +739,29 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     },
   }),
   directPolicy({
+    // Mời họp trực tuyến (core, phòng họp bằng link): người tạo cuộc họp chọn người tham gia, hoặc thêm người sau. Người nhận do bên phát
+    // tính sẵn (`recipientUserIds`, đã bỏ người mời). Bấm vào mở `/meet/<mã>` = vào phòng họp (web, mobile, trợ lý đều hiểu link này).
+    // Hợp đồng: `CORE_MEETING_INVITED_EVENT` / `CoreMeetingInvitedPayload` trong contracts-chat (không import để module thông báo không phụ thuộc chat).
+    eventType: 'core.chat.meeting.invited',
+    module: 'chat',
+    category: 'meeting',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => {
+      // Phòng họp chỉ có giờ BẮT ĐẦU (giao diện không còn giờ kết thúc; `endAt` của phòng cũ nếu có cũng bỏ qua).
+      const when = formatDue(payload.scheduledAt) ?? '';
+      return {
+        title: `${text(payload, 'actorName', 'Một đồng nghiệp')} mời bạn họp trực tuyến`,
+        body: [text(payload, 'title', 'Cuộc họp'), when].filter(Boolean).join(' · '),
+        deepLink: text(payload, 'deepLink', '/dashboard'),
+        sourceType: 'core_chat_meeting',
+        sourceId: `${id(payload, 'meetingId')}:invited:${calendarStamp(event.occurredAt)}`,
+        data: { meetingId: id(payload, 'meetingId'), code: id(payload, 'code') },
+      };
+    },
+  }),
+  directPolicy({
     // Nhắc hẹn trong trao đổi của công việc hoặc trao đổi chung của dự án (Workspace) đến giờ. Cùng luật với nhắc hẹn chat
     // nội bộ: người nhận do bên phát tính sẵn (người tạo, hoặc mọi thành viên dự án), người tạo cũng nhận, mỗi lần nhắc là
     // một thông báo riêng. Bấm vào mở đúng cuộc trò chuyện trong khung chat (tab "Dự án & Công việc").

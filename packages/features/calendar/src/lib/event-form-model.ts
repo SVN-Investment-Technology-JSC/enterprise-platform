@@ -298,3 +298,21 @@ export const DEFAULT_END_TIME = '17:00';
 export function suggestStart(): { readonly startTime: string; readonly endTime: string } {
   return { startTime: DEFAULT_START_TIME, endTime: DEFAULT_END_TIME };
 }
+
+/** Tiêu đề tối đa của phòng họp bằng link (`MEETING_TITLE_MAX_LENGTH` của contracts-chat). */
+const MEETING_ROOM_TITLE_MAX = 120;
+
+/**
+ * Yêu cầu tạo phòng họp cho lịch Online: tên = tiêu đề lịch (cắt 120 ký tự), giờ = giờ lịch theo giờ máy. Lịch cả ngày thì không đặt giờ; chỉ gửi
+ * giờ bắt đầu (phòng họp không có giờ kết thúc). Chưa có tiêu đề thì trả lỗi để báo người dùng.
+ */
+export function meetingRoomRequest(form: EventForm): { readonly title: string; readonly scheduledAt?: string } | { readonly error: string } {
+  const title = form.title.replace(/\s+/g, ' ').trim().slice(0, MEETING_ROOM_TITLE_MAX).trim();
+  if (!title) return { error: 'Nhập tiêu đề lịch trước khi tạo phòng họp.' };
+  if (form.allDay || !form.startDate || !form.startTime) return { title };
+  const start = new Date(`${form.startDate}T${form.startTime}:00`);
+  if (Number.isNaN(start.getTime())) return { title };
+  // Phòng họp chỉ mang giờ BẮT ĐẦU (giờ kết thúc nằm ở chính lịch), không gửi endAt.
+  return { title, scheduledAt: start.toISOString() };
+}
+

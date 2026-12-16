@@ -15,6 +15,17 @@ export const MEETING_JOIN_EVENT = CALL_MEETING_JOIN_CLIENT_EVENT;
 const JOIN_RETRIES = 30;
 const JOIN_RETRY_MS = 400;
 
+/** Người được mời (không gồm người tạo), kèm chức danh và đơn vị nếu máy chủ có. */
+export interface MeetingParticipant {
+  readonly userId: string;
+  readonly name: string;
+  readonly positionName: string | null;
+  readonly unitName: string | null;
+}
+
+/** Vai của người xem: chủ phòng (người tạo), người được mời, hay người cùng công ty mở bằng link. */
+export type MeetingRole = 'owner' | 'invited' | 'link';
+
 export interface Meeting {
   readonly id: string;
   readonly code: string;
@@ -24,6 +35,12 @@ export interface Meeting {
   readonly createdBy: string;
   readonly scheduledAt?: string;
   readonly createdAt?: string;
+  /** Tên người tạo (người tổ chức). */
+  readonly createdByName?: string;
+  /** Người xem là người tạo; vắng thì so `createdBy` với người đang đăng nhập (máy chủ cũ). */
+  readonly isOwner?: boolean;
+  readonly role?: MeetingRole;
+  readonly participants?: readonly MeetingParticipant[];
   /** Khách (người ngoài, không tài khoản) được vào bằng {@link Meeting.guestUrl}. */
   readonly allowGuests?: boolean;
   /** Link dành cho khách; máy chủ chỉ trả cho người tạo khi đang bật cho khách. */
@@ -35,6 +52,8 @@ export interface CreateMeetingRequest {
   readonly scheduledAt?: string;
   readonly description?: string;
   readonly allowGuests?: boolean;
+  /** Người được mời (id người dùng); mỗi người nhận thông báo mời họp. Lịch biểu tạo phòng cho lịch thì không gửi (lịch tự thông báo). */
+  readonly participantUserIds?: readonly string[];
 }
 
 export interface MeetingJoin {
@@ -78,7 +97,18 @@ export function asMeeting(value: unknown, origin = typeof window === 'undefined'
   const description = str(item['description']);
   const scheduledAt = str(item['scheduledAt']);
   const createdAt = str(item['createdAt']);
+  const createdByName = str(item['createdByName']);
   const guestUrl = str(item['guestUrl']);
+  const role = item['role'] === 'owner' || item['role'] === 'invited' || item['role'] === 'link' ? item['role'] : undefined;
+  const participants = Array.isArray(item['participants'])
+    ? item['participants'].flatMap((raw): MeetingParticipant[] => {
+        if (!raw || typeof raw !== 'object') return [];
+        const entry = raw as Record<string, unknown>;
+        const userId = str(entry['userId']);
+        if (!userId) return [];
+        return [{ userId, name: str(entry['name']) ?? 'Người dùng', positionName: str(entry['positionName']) ?? null, unitName: str(entry['unitName']) ?? null }];
+      })
+    : undefined;
   return {
     id,
     code,
@@ -88,6 +118,10 @@ export function asMeeting(value: unknown, origin = typeof window === 'undefined'
     ...(description ? { description } : {}),
     ...(scheduledAt ? { scheduledAt } : {}),
     ...(createdAt ? { createdAt } : {}),
+    ...(createdByName ? { createdByName } : {}),
+    ...(typeof item['isOwner'] === 'boolean' ? { isOwner: item['isOwner'] } : {}),
+    ...(role ? { role } : {}),
+    ...(participants ? { participants } : {}),
     ...(typeof item['allowGuests'] === 'boolean' ? { allowGuests: item['allowGuests'] } : {}),
     ...(guestUrl ? { guestUrl } : {}),
   };
