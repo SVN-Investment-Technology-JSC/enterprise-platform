@@ -182,4 +182,20 @@ describe('ModuleShell light: chế độ nhúng trong khung xử lý của trợ
     expect(screen.queryByRole('tablist')).toBeNull();
     window.history.pushState({}, '', '/');
   });
+  it('noEmbedTabs (ứng dụng lõi như Thư, Báo cáo): trong trợ lý không có dải tab dù có ?tabs=1 và không lặp breadcrumb; ngoài trợ lý không đổi', () => {
+    mockDesktop = true;
+    window.sessionStorage.clear();
+    window.history.pushState({}, '', '/mail?desktop=1&tabs=1');
+    shell({ noEmbedTabs: true, embedTabs: true });
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Đường dẫn' })).toBeNull();
+    expect(screen.getByText('nội dung')).toBeTruthy();
+    cleanup();
+    // Ngoài trợ lý: breadcrumb vẫn như cũ.
+    mockDesktop = false;
+    shell({ noEmbedTabs: true });
+    expect(screen.getByRole('navigation', { name: 'Đường dẫn' })).toBeTruthy();
+    window.sessionStorage.clear();
+    window.history.pushState({}, '', '/');
+  });
 });
