@@ -116,7 +116,7 @@ describe('PushController (FCM mobile devices & status)', () => {
 
     it('gửi appVersion + appBuild: ghi vào dòng thiết bị (COALESCE, chỉ khi DB đã có cột)', async () => {
       const { controller, db } = setup();
-      db.query.mockImplementation(async (sql: string) => {
+      (db.query as jest.Mock).mockImplementation(async (sql: string) => {
         if (sql.includes('information_schema.columns')) return { rows: [{ ready: true }] };
         return { rows: [], rowCount: 1 };
       });
@@ -126,7 +126,7 @@ describe('PushController (FCM mobile devices & status)', () => {
 
     it('DB tenant chưa chạy 0065: vẫn đăng ký được, bỏ qua phiên bản', async () => {
       const { controller, db } = setup();
-      db.query.mockImplementation(async (sql: string) => {
+      (db.query as jest.Mock).mockImplementation(async (sql: string) => {
         if (sql.includes('information_schema.columns')) return { rows: [{ ready: false }] };
         return { rows: [], rowCount: 1 };
       });
