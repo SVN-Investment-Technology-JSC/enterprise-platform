@@ -34,8 +34,6 @@ export interface Meeting {
   readonly description?: string;
   readonly createdBy: string;
   readonly scheduledAt?: string;
-  /** Giờ kết thúc dự kiến (sau `scheduledAt`). */
-  readonly endAt?: string;
   readonly createdAt?: string;
   /** Tên người tạo (người tổ chức). */
   readonly createdByName?: string;
@@ -52,8 +50,6 @@ export interface Meeting {
 export interface CreateMeetingRequest {
   readonly title: string;
   readonly scheduledAt?: string;
-  /** Giờ kết thúc (cần `scheduledAt`, phải sau nó). */
-  readonly endAt?: string;
   readonly description?: string;
   readonly allowGuests?: boolean;
   /** Người được mời (id người dùng); mỗi người nhận thông báo mời họp. Lịch biểu tạo phòng cho lịch thì không gửi (lịch tự thông báo). */
@@ -100,7 +96,6 @@ export function asMeeting(value: unknown, origin = typeof window === 'undefined'
   if (!id || !code || !title) return null;
   const description = str(item['description']);
   const scheduledAt = str(item['scheduledAt']);
-  const endAt = str(item['endAt']);
   const createdAt = str(item['createdAt']);
   const createdByName = str(item['createdByName']);
   const guestUrl = str(item['guestUrl']);
@@ -122,7 +117,6 @@ export function asMeeting(value: unknown, origin = typeof window === 'undefined'
     createdBy: str(item['createdBy']) ?? '',
     ...(description ? { description } : {}),
     ...(scheduledAt ? { scheduledAt } : {}),
-    ...(endAt ? { endAt } : {}),
     ...(createdAt ? { createdAt } : {}),
     ...(createdByName ? { createdByName } : {}),
     ...(typeof item['isOwner'] === 'boolean' ? { isOwner: item['isOwner'] } : {}),

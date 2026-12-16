@@ -37,7 +37,7 @@ function Harness({ api, initial }: { readonly api: CalendarApi; readonly initial
 }
 
 describe('Lịch Online: nút "Tạo phòng họp"', () => {
-  it('tạo phòng bằng tiêu đề + giờ lịch, KHÔNG mời ai (lịch tự báo), rồi điền link vào ô đường dẫn', async () => {
+  it('tạo phòng bằng tiêu đề + giờ BẮT ĐẦU của lịch (không gửi giờ kết thúc), KHÔNG mời ai (lịch tự báo), rồi điền link vào ô đường dẫn', async () => {
     const api = fakeApi();
     render(<Harness api={api as unknown as CalendarApi} initial={online()} />);
     fireEvent.click(screen.getByRole('button', { name: /Tạo phòng họp/ }));
@@ -45,9 +45,9 @@ describe('Lịch Online: nút "Tạo phòng họp"', () => {
     expect(api.createMeetingRoom).toHaveBeenCalledWith({
       title: 'Họp kế hoạch',
       scheduledAt: new Date('2026-12-20T09:00:00').toISOString(),
-      endAt: new Date('2026-12-20T10:30:00').toISOString(),
     });
     expect((api.createMeetingRoom as jest.Mock).mock.calls[0]![0]).not.toHaveProperty('participantUserIds');
+    expect((api.createMeetingRoom as jest.Mock).mock.calls[0]![0]).not.toHaveProperty('endAt');
   });
 
   it('chưa có tiêu đề thì báo, không gọi máy chủ; lỗi máy chủ hiện dưới ô; vẫn dán link ngoài được', async () => {
@@ -71,8 +71,9 @@ describe('Lịch Online: nút "Tạo phòng họp"', () => {
 });
 
 describe('meetingRoomRequest', () => {
-  it('cả ngày thì không đặt giờ; kết thúc không sau bắt đầu thì bỏ; tên cắt 120 ký tự', () => {
+  it('cả ngày thì không đặt giờ; chỉ gửi giờ bắt đầu (không endAt); tên cắt 120 ký tự', () => {
     expect(meetingRoomRequest(online({ allDay: true }))).toEqual({ title: 'Họp kế hoạch' });
+    expect(meetingRoomRequest(online())).toEqual({ title: 'Họp kế hoạch', scheduledAt: new Date('2026-12-20T09:00:00').toISOString() });
     expect(meetingRoomRequest(online({ endTime: '08:00' }))).toEqual({ title: 'Họp kế hoạch', scheduledAt: new Date('2026-12-20T09:00:00').toISOString() });
     const long = meetingRoomRequest(online({ title: 'x'.repeat(200) }));
     expect('title' in long && long.title).toHaveLength(120);

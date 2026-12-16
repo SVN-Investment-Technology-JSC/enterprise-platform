@@ -158,7 +158,6 @@ export const MEETINGS_API_ROOT = '/api/platform/v1/meetings';
 export interface CreateMeetingRoomRequest {
   readonly title: string;
   readonly scheduledAt?: string;
-  readonly endAt?: string;
 }
 
 function itemsQueryString(query: CalendarItemsQuery): string {

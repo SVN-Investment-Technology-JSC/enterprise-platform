@@ -749,10 +749,8 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     recipients: { kind: 'payload', fields: ['recipientUserIds'] },
     actorField: 'actorUserId',
     template: ({ payload, event }) => {
-      const start = formatDue(payload.scheduledAt);
-      const end = formatDue(payload.endAt);
-      // Cùng ngày: "09:00 17/12/2026 - 10:00"; khác ngày: ghi đủ hai đầu.
-      const when = start && end ? (start.slice(0, 10) === end.slice(0, 10) ? `${start} - ${end.slice(11)}` : `${start} - ${end}`) : (start ?? '');
+      // Phòng họp chỉ có giờ BẮT ĐẦU (giao diện không còn giờ kết thúc; `endAt` của phòng cũ nếu có cũng bỏ qua).
+      const when = formatDue(payload.scheduledAt) ?? '';
       return {
         title: `${text(payload, 'actorName', 'Một đồng nghiệp')} mời bạn họp trực tuyến`,
         body: [text(payload, 'title', 'Cuộc họp'), when].filter(Boolean).join(' · '),

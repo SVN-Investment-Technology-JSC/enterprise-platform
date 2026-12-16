@@ -16,7 +16,7 @@ const NGHI = '10000000-0000-4000-8000-000000000004';
 
 function inviteEvent(recipients: readonly string[]): IntegrationEventEnvelope {
   const payload = buildMeetingInvitedPayload({
-    meeting: { id: '20000000-0000-4000-8000-000000000001', code: 'k3m9x2tq7d4h', title: 'Họp kế hoạch', scheduledAt: '2026-12-20T02:00:00.000Z', endAt: '2026-12-20T03:00:00.000Z' },
+    meeting: { id: '20000000-0000-4000-8000-000000000001', code: 'k3m9x2tq7d4h', title: 'Họp kế hoạch', scheduledAt: '2026-12-20T02:00:00.000Z', endAt: null },
     actorUserId: ACTOR,
     actorName: 'Nguyễn Văn An',
     recipientUserIds: recipients,
@@ -56,7 +56,8 @@ describe('Mời họp trực tuyến: payload máy chủ → thông báo cho t�
     expect(command).toMatchObject({
       type: 'core.chat.meeting.invited',
       title: 'Nguyễn Văn An mời bạn họp trực tuyến',
-      body: 'Họp kế hoạch · 20/12/2026 09:00 - 10:00',
+      // Client không gửi giờ kết thúc: thông báo chỉ ghi giờ bắt đầu.
+      body: 'Họp kế hoạch · 20/12/2026 09:00',
       deepLink: '/meet/k3m9x2tq7d4h',
       sourceType: 'core_chat_meeting',
       data: expect.objectContaining({ meetingId: '20000000-0000-4000-8000-000000000001', code: 'k3m9x2tq7d4h' }),

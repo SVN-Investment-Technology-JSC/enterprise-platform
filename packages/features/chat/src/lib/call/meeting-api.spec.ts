@@ -27,7 +27,7 @@ describe('meetingApi', () => {
     expect(meeting).toMatchObject({ id: 'm1', code: 'k7m2x9qp4t', url: raw.url, title: 'Giao ban' });
   });
 
-  it('tạo có người tham gia và giờ kết thúc: gửi đúng; đọc vai, giờ kết thúc, người tham gia (bỏ mục sai dạng)', async () => {
+  it('tạo có người tham gia: gửi đúng (chỉ giờ bắt đầu); đọc vai, người tham gia (bỏ mục sai dạng); endAt cũ của máy chủ bỏ qua', async () => {
     mockAuthFetch.mockResolvedValue(
       response(201, {
         ...raw,
@@ -38,15 +38,14 @@ describe('meetingApi', () => {
         participants: [{ userId: 'u2', name: 'Bình', positionName: 'Trưởng phòng', unitName: 'Hành chính' }, { name: 'thiếu id' }, null],
       }),
     );
-    const meeting = await meetingApi.create({ title: 'Giao ban', scheduledAt: raw.scheduledAt, endAt: '2026-12-07T03:00:00.000Z', participantUserIds: ['u2'] });
+    const meeting = await meetingApi.create({ title: 'Giao ban', scheduledAt: raw.scheduledAt, participantUserIds: ['u2'] });
     expect(JSON.parse((mockAuthFetch.mock.calls[0] as [string, RequestInit])[1].body as string)).toEqual({
       title: 'Giao ban',
       scheduledAt: raw.scheduledAt,
-      endAt: '2026-12-07T03:00:00.000Z',
       participantUserIds: ['u2'],
     });
+    expect(meeting).not.toHaveProperty('endAt');
     expect(meeting).toMatchObject({
-      endAt: '2026-12-07T03:00:00.000Z',
       isOwner: true,
       role: 'owner',
       createdByName: 'An',

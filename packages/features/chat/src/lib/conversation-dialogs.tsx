@@ -6,9 +6,10 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import styles from './chat.module.scss';
 import { ConversationAvatar } from './conversation-avatar';
+import { useDialogResize } from './dialog-resize';
 import { useEscape } from './group-dialog';
 
-export function Shell({ labelId, title, description, onClose, children, foot, className }: {
+export function Shell({ labelId, title, description, onClose, children, foot, className, resizeKey }: {
   labelId: string;
   title: string;
   description?: string;
@@ -17,11 +18,22 @@ export function Shell({ labelId, title, description, onClose, children, foot, cl
   foot?: React.ReactNode;
   /** Lớp thêm cho khung hộp (đổi bề ngang), mặc định hộp hẹp. */
   className?: string;
+  /** Bật kéo đổi kích thước (màn ≥ 600px) và nhớ cỡ theo khoá này; vắng thì hộp cố định như cũ. */
+  resizeKey?: string;
 }) {
   useEscape(onClose);
+  const resize = useDialogResize(resizeKey);
   const view = (
-    <div className={`${styles.overlay} ${styles.overlayFloating}`} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div className={`${styles.dialog} ${className ?? styles.dialogNarrow}`} role="dialog" aria-modal="true" aria-labelledby={labelId}>
+    // Chỉ đóng khi NHẤN chuột xuống đúng lớp phủ: kéo tay nắm ra ngoài rồi thả không đóng hộp (nhấn bắt đầu trên tay nắm).
+    <div className={`${styles.overlay} ${styles.overlayFloating}`} onMouseDown={(event) => event.target === event.currentTarget && !resize.resizing && onClose()}>
+      <div
+        ref={resize.ref}
+        className={`${styles.dialog} ${className ?? styles.dialogNarrow}${resize.handles ? ` ${styles.dialogResizable}` : ''}${resize.resizing ? ` ${styles.dialogResizing}` : ''}`}
+        style={resize.style}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={labelId}
+      >
         <div className={styles.dialogHead}>
           <div className={styles.dialogHeadInfo}>
             <h3 id={labelId}>{title}</h3>
@@ -33,6 +45,7 @@ export function Shell({ labelId, title, description, onClose, children, foot, cl
         </div>
         {children}
         {foot}
+        {resize.handles}
       </div>
     </div>
   );

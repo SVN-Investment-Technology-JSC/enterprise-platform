@@ -18,8 +18,8 @@ Cookie phiên `ep_access`. Mọi phản hồi `Cache-Control: no-store`.
 | `DELETE /api/platform/v1/meetings/:id` | `200` `{ "id": "...", "revoked": true }`; chỉ người tạo, người khác/không có/đã thu hồi: `404` |
 
 - `title`: bắt buộc, 1-120 ký tự (gọn khoảng trắng). `description` tối đa 1000, `scheduledAt` ISO 8601 có múi giờ (năm 2000-2100); cả hai tuỳ chọn (`null` được).
-- `endAt` (giờ kết thúc, migration `0060`): tuỳ chọn; có thì phải có `scheduledAt`, sau `scheduledAt` và cách không quá 7 ngày. Giao diện gợi ý `scheduledAt` + 60 phút
-  (`MEETING_DEFAULT_DURATION_MINUTES`).
+- `endAt` (giờ kết thúc, migration `0060`): tuỳ chọn; có thì phải có `scheduledAt`, sau `scheduledAt` và cách không quá 7 ngày. API và cột vẫn giữ nhưng từ 2026-12-16
+  KHÔNG client nào gửi `endAt` nữa (web, trợ lý, mobile, nút "Tạo phòng họp" của Lịch biểu): giao diện chỉ có giờ BẮT ĐẦU.
 - `participantUserIds` (người tham gia, migration `0060`, bảng `chat_schema.meeting_participants`): id người dùng ĐANG HOẠT ĐỘNG của công ty, tối đa 200, bỏ trùng; người tạo bị bỏ qua
   (luôn là chủ phòng). Id lạ/đã nghỉ/sai dạng: `400`, không tạo gì. Mỗi người được mời nhận thông báo "<Tên> mời bạn họp trực tuyến" (xem mục 5). Lịch biểu tạo phòng cho lịch Online thì KHÔNG
   gửi danh sách này (lịch đã tự thông báo người tham dự).
@@ -98,7 +98,7 @@ Client dùng `call.meeting` để phân biệt lời mời họp (không có `co
 
 Khi tạo cuộc họp có `participantUserIds` (hoặc PATCH thêm người), máy chủ ghi sự kiện outbox `core.chat.meeting.invited` (`CORE_MEETING_INVITED_EVENT`, payload
 `CoreMeetingInvitedPayload`: `meetingId, code, title, scheduledAt, endAt, actorUserId, actorName, recipientUserIds, summary, deepLink`) trong CÙNG giao dịch. notification-worker tạo thông báo
-module `chat`, category `meeting` ("Mời họp trực tuyến"): tiêu đề "<Tên> mời bạn họp trực tuyến", nội dung "<tên phòng> · <giờ bắt đầu - kết thúc>", `deepLink` = `/meet/<mã>` (đường cho phép
+module `chat`, category `meeting` ("Mời họp trực tuyến"): tiêu đề "<Tên> mời bạn họp trực tuyến", nội dung "<tên phòng> · <giờ bắt đầu>" (chỉ giờ bắt đầu, `endAt` cũ nếu có cũng bỏ qua), `deepLink` = `/meet/<mã>` (đường cho phép
 của `notificationDeepLink`). Web mở trang vào họp, mobile mở phòng họp (`meetingCodeOf`), trợ lý mở cửa sổ họp (mục 5n). Thông báo này đẩy FCM như thông báo thường (`fcm-dispatcher.ts` chỉ bỏ
 các thông báo `chat` KHÁC `meeting`, vì tin nhắc tên đã có gói đẩy riêng).
 

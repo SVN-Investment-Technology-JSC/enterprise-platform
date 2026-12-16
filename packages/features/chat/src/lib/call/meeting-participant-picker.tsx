@@ -2,7 +2,7 @@
 
 import type { ChatOrgUnit } from '@enterprise-platform/contracts-chat';
 import { OrgPeopleTree, type PeopleIndex, type TreePerson } from '@enterprise-platform/shared-ui';
-import { ChevronDown, ChevronRight, Search, UserPlus, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Search, UserPlus, Users, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useChat } from '../chat-context';
 import styles from '../chat.module.scss';
@@ -311,26 +311,55 @@ function ChipView({ chip, roleOf, nameOf, disabled, open, onToggle, onRemove }: 
       <button type="button" className={styles.meetingIconButton} aria-label={`Bỏ cả nhóm ${chip.label}`} title={`Bỏ cả nhóm ${chip.label}`} disabled={disabled} onClick={() => onRemove(chip.ids)}>
         <X aria-hidden="true" size={15} />
       </button>
-      {open ? (
-        <ul className={styles.meetingChipMembers} aria-label={`Thành viên ${chip.label}`}>
-          {chip.ids.map((id) => (
-            <li key={id}>
-              <span className={styles.meetingPersonText}>
-                <strong>{nameOf(id)}</strong>
-                {roleOf(id) ? <small>{roleOf(id)}</small> : null}
-              </span>
-              <button type="button" className={styles.meetingIconButton} aria-label={`Bỏ ${nameOf(id)}`} title={`Bỏ ${nameOf(id)}`} disabled={disabled} onClick={() => onRemove([id])}>
-                <X aria-hidden="true" size={14} />
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      {open ? <ChipMembers chip={chip} roleOf={roleOf} nameOf={nameOf} disabled={disabled} onRemove={onRemove} /> : null}
     </li>
   );
 }
 
-/** Ô "Người tham gia" trên form: chip gọn theo phòng ban/chức danh (bấm để xem/bớt từng người) và nút mở bảng chọn hàng loạt. */
+/** Số thành viên hiện sẵn khi mở chip nhóm; đông hơn thì "Xem thêm" (không kéo dài form). */
+const MEMBER_PREVIEW = 12;
+
+function ChipMembers({ chip, roleOf, nameOf, disabled, onRemove }: {
+  readonly chip: SelectionChip;
+  readonly roleOf: (id: string) => string;
+  readonly nameOf: (id: string) => string;
+  readonly disabled?: boolean;
+  readonly onRemove: (ids: readonly string[]) => void;
+}) {
+  const [all, setAll] = useState(false);
+  const ids = all ? chip.ids : chip.ids.slice(0, MEMBER_PREVIEW);
+  return (
+    <div className={styles.meetingChipMemberBox}>
+      <ul className={styles.meetingChipMembers} aria-label={`Thành viên ${chip.label}`}>
+        {ids.map((id) => (
+          <li key={id}>
+            <span className={styles.meetingPersonText}>
+              <strong>{nameOf(id)}</strong>
+              {roleOf(id) ? <small>{roleOf(id)}</small> : null}
+            </span>
+            <button type="button" className={styles.meetingIconButton} aria-label={`Bỏ ${nameOf(id)}`} title={`Bỏ ${nameOf(id)}`} disabled={disabled} onClick={() => onRemove([id])}>
+              <X aria-hidden="true" size={14} />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {chip.ids.length > MEMBER_PREVIEW ? (
+        <button type="button" className={`${styles.linkButton} ${styles.meetingAddNote}`} onClick={() => setAll((current) => !current)}>
+          {all ? 'Thu gọn' : `Xem thêm ${chip.ids.length - MEMBER_PREVIEW} người`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** Số chip hiện sẵn trên form; nhiều hơn thì "Xem thêm" (form không dài ra khi mời đông). */
+const CHIP_PREVIEW = 4;
+
+/**
+ * Hàng mời người trong khung "Đường dẫn phòng họp" (theo mẫu): icon nhóm người + "N thành viên" (N = số người sẽ được mời, đã bỏ trùng, bỏ người
+ * tạo, bỏ người nghỉ) và nút xanh "Mời" mở bảng chọn hàng loạt. Bên dưới là chip gọn theo phòng ban/chức danh (bấm để xem/bớt từng người), tối đa
+ * vài chip rồi "Xem thêm"; bấm "N thành viên" để ẩn/hiện chip.
+ */
 export function ParticipantsField({ value, disabled, onChange }: { readonly value: readonly string[]; readonly disabled?: boolean; readonly onChange: (ids: string[]) => void }) {
   const { me } = useChat();
   const { byId } = usePeople();
@@ -340,22 +369,34 @@ export function ParticipantsField({ value, disabled, onChange }: { readonly valu
   const roleOf = useRoleOf();
   const [picking, setPicking] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const [showChips, setShowChips] = useState(true);
+  const [showAll, setShowAll] = useState(false);
   const nameOf = useCallback((id: string) => byId.get(id.toLowerCase())?.fullName ?? index?.byId.get(id)?.name ?? 'Người dùng', [byId, index]);
   const chips = useMemo(() => groupSelection(index, value, nameOf), [index, value, nameOf]);
+  const count = value.length;
+  const shown = showAll ? chips : chips.slice(0, CHIP_PREVIEW);
   return (
-    <div className={styles.meetingField}>
-      <div className={styles.fieldHeader}>
-        <span className={styles.meetingLabel} id="meeting-participants-label">
-          Người tham gia
-        </span>
-        <span className={styles.fieldHint}>{value.length > 0 ? `${value.length} người` : null}</span>
+    <div className={styles.meetingInvite}>
+      <div className={styles.meetingInviteRow}>
+        <button
+          type="button"
+          className={styles.meetingMembers}
+          aria-expanded={count > 0 ? showChips : undefined}
+          title={count > 0 ? (showChips ? 'Ẩn danh sách người được mời' : 'Xem người được mời') : 'Mời người tham gia'}
+          disabled={disabled}
+          onClick={() => (count > 0 ? setShowChips((current) => !current) : setPicking(true))}
+        >
+          <Users aria-hidden="true" size={22} />
+          <span>{count > 0 ? `${count} thành viên` : 'Chưa mời ai'}</span>
+        </button>
+        <button type="button" className={styles.meetingPrimary} aria-label="Mời người tham gia" title="Mời người tham gia (chọn theo phòng ban, chức danh hoặc từng người)" disabled={disabled} onClick={() => setPicking(true)}>
+          <UserPlus aria-hidden="true" size={15} /> Mời
+        </button>
       </div>
-      <div className={styles.meetingPeopleBox}>
-        {value.length === 0 ? (
-          <span className={styles.meetingPeopleEmpty}>Chưa chọn ai</span>
-        ) : (
-          <ul className={styles.meetingPeople} aria-labelledby="meeting-participants-label">
-            {chips.map((chip) => (
+      {count > 0 && showChips ? (
+        <>
+          <ul className={styles.meetingPeople} aria-label="Người tham gia">
+            {shown.map((chip) => (
               <ChipView
                 key={chip.key}
                 chip={chip}
@@ -368,17 +409,20 @@ export function ParticipantsField({ value, disabled, onChange }: { readonly valu
               />
             ))}
           </ul>
-        )}
-        <button type="button" className={styles.meetingSecondary} disabled={disabled} onClick={() => setPicking(true)}>
-          <UserPlus aria-hidden="true" size={15} /> {value.length > 0 ? 'Thêm/bớt' : 'Chọn người'}
-        </button>
-      </div>
+          {chips.length > CHIP_PREVIEW ? (
+            <button type="button" className={`${styles.linkButton} ${styles.meetingAddNote}`} onClick={() => setShowAll((current) => !current)}>
+              {showAll ? 'Thu gọn' : `Xem thêm ${chips.length - CHIP_PREVIEW} nhóm`}
+            </button>
+          ) : null}
+        </>
+      ) : null}
       {picking ? (
         <ParticipantPickerDialog
           selected={value}
           onClose={() => setPicking(false)}
           onDone={(ids) => {
             onChange(ids);
+            setShowChips(true);
             setPicking(false);
           }}
         />

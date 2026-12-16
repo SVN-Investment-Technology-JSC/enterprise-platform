@@ -335,10 +335,11 @@ Ghi âm cuộc gọi (1-1, nhóm) và cuộc họp bằng link **trên máy ngư
 
 Phần web của "Họp bằng link" (hợp đồng máy chủ: `docs/meeting-link-api.md`; kiến trúc/bảo mật phía máy chủ ở mục "Họp bằng link"). Không ghi hình, không phòng chờ, không khách ngoài công ty (chưa làm).
 
-- **Nút "Họp"** (biểu tượng camera, tooltip "Họp bằng link...") ở đầu cột danh sách hội thoại của khung chat web và trang `/desktop/chat` của trợ lý. Mở hộp **Họp bằng link** có hai thẻ:
-  - **Tạo cuộc họp**: tên (bắt buộc, tối đa 120), giờ dự kiến (tuỳ chọn, chỉ để hiển thị), mô tả (tuỳ chọn). Xong hiện link và ba nút: **Sao chép link**, **Gửi vào chat** (chọn tối đa 5 hội thoại, đăng
-    tên cuộc họp và link thành tin; dùng lại hộp "Chuyển tiếp"), **Vào họp ngay**.
-  - **Cuộc họp của tôi**: danh sách (sắp diễn ra lên đầu) với **Sao chép**, **Gửi vào chat**, **Vào họp**, và **Thu hồi** (chỉ người tạo, có bước xác nhận; thu hồi thì link hết dùng được).
+- **Nút "Họp"** (biểu tượng camera) ở đầu cột danh sách hội thoại của khung chat web và trang `/desktop/chat` của trợ lý mở hộp **Họp trực tuyến** (một màn, theo mẫu 2026-12-16):
+  Người tổ chức → Chức danh/Phòng ban CỦA NGƯỜI TỔ CHỨC (chỉ đọc) → Tên cuộc họp + ngày/giờ BẮT ĐẦU (không có giờ kết thúc) → khung **Đường dẫn phòng họp** (Tạo cuộc họp; hàng "N thành viên" + nút
+  **Mời** chọn người tham gia hàng loạt) → ô "Cho phép khách tham gia cuộc họp" → **Danh sách phòng họp** 3 cột Tên phòng họp | Link | Chi tiết. Menu "…" của mỗi dòng: Xem chi tiết, Vào họp,
+  Sao chép link, **Chia sẻ vào chat** (chọn NHIỀU nhóm/hội thoại và người, chưa có hội thoại thì mở 1-1; ghi chú tuỳ chọn; chủ phòng có "Kèm link cho khách"; lỗi từng nơi thì thử lại riêng nơi đó),
+  bật/tắt khách, Sao chép lời mời cho khách, Thu hồi (ba mục cuối chỉ chủ phòng). Hộp kéo đổi kích thước được (màn ≥ 600px, nhớ cỡ trong `localStorage`).
 - **Trang `/meet/<mã>`** (`apps/web/src/app/meet/[code]/page.tsx`, `call/meeting-app.tsx`): trang ĐỘC LẬP như cửa sổ cuộc gọi riêng (`CallProvider` chế độ `window`, kết nối realtime riêng, báo "còn sống" cho các tab ERP nên
   có thanh "Quay lại cuộc gọi"; chuyển phân hệ ở tab khác không rớt cuộc họp). Luồng: chưa đăng nhập thì `proxy.ts` chuyển tới `/login?next=/meet/<mã>` (đăng nhập xong quay lại đúng link, `safeNextPath` cho phép
   `/meet/<mã>`); đã đăng nhập thì hỏi `by-code` rồi hiện **màn xem trước mic/camera** (`CallPreJoin`) và **Tham gia**. Cuộc họp không có / hết hạn / thu hồi / khác công ty đều hiện một câu chung "Cuộc họp không
