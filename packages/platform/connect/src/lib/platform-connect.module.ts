@@ -1,0 +1,144 @@
+import { randomBytes } from 'node:crypto';
+import { createPostgresPool } from '@enterprise-platform/adapter-database';
+import { SmtpMailer } from '@enterprise-platform/adapter-mail';
+import { S3ObjectStorage, tenantStorageOptions } from '@enterprise-platform/adapter-storage';
+import { PlatformIdentityModule, PlatformIdentityService, TenantCoreAccess, TenantLimitGate, TurnstileService } from '@enterprise-platform/platform-identity';
+import { Inject, Logger, Module, type OnModuleDestroy } from '@nestjs/common';
+import { ConnectAdminController } from './connect-admin.controller.js';
+import { ConnectAuthService } from './connect-auth.service.js';
+import { ConnectCustomerController } from './connect-customer.controller.js';
+import { ConnectCustomerService } from './connect-customer.service.js';
+import type { ConnectDatabases, ConnectLimits } from './connect-deps.js';
+import { NoopFileScanner, type ConnectStorage, type FileScanner } from './connect-files.js';
+import { ConnectInternalController } from './connect-internal.controller.js';
+import { ConnectMessaging } from './connect-messaging.js';
+import { ConnectOtpService, type CaptchaGate, type ChannelAvailability } from './connect-otp.service.js';
+import { ConnectPlatformStore } from './connect-platform-store.js';
+import { rateStoreFromEnv, type RateStore } from './connect-rate-limiter.js';
+import { ConnectSecrets, hashingSecrets } from './connect-secrets.js';
+import { ConnectStaffController } from './connect-staff.controller.js';
+import { ConnectStaffService } from './connect-staff.service.js';
+import { CustomerTokens } from './customer-tokens.js';
+import { EmailOtpProvider, fakeOtpEnabled, FakeOtpProvider, ZaloZnsOtpProvider } from './otp-providers.js';
+import { ZaloOaClient } from './zalo-oa-client.js';
+import { ZaloOaService } from './zalo-oa.service.js';
+
+const logger = new Logger('SvnConnect');
+
+function platformPool(max: number) {
+  return createPostgresPool(process.env['PLATFORM_DATABASE_URL'] ?? 'postgresql://platform:platform@localhost:55432/platform', { max, application_name: 'enterprise-platform:connect-api' });
+}
+
+/** Địa chỉ cổng khách (vd. https://connect.svndts.com), cấu hình bằng biến môi trường; không có thì giao diện nhân viên không dựng được link mời. */
+export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): string | null {
+  const value = env['CONNECT_PORTAL_ORIGIN']?.trim().replace(/\/+$/, '');
+  return value && /^https?:\/\/[^\s/]+$/.test(value) ? value : null;
+}
+
+/**
+ * SVN Connect: kênh chat với khách hàng, đối tác (docs/svn-connect.md). Dữ liệu ở `connect_schema` trong DB tenant (migration core 0060-0062), cấu hình Zalo OA
+ * chung ở DB nền tảng (`connect_platform_schema`, migration platform 0031). Khách là loại principal riêng, tách hẳn khỏi người dùng ERP.
+ */
+@Module({
+  imports: [PlatformIdentityModule],
+  controllers: [ConnectCustomerController, ConnectStaffController, ConnectAdminController, ConnectInternalController],
+  providers: [
+    { provide: ConnectPlatformStore, useFactory: () => new ConnectPlatformStore(platformPool(3)) },
+    {
+      provide: 'CONNECT_DATABASES',
+      inject: [TenantCoreAccess],
+      useFactory: (access: TenantCoreAccess): ConnectDatabases => access,
+    },
+    {
+      provide: 'CONNECT_LIMITS',
+      inject: [TenantLimitGate],
+      useFactory: (gate: TenantLimitGate): ConnectLimits => gate,
+    },
+    { provide: 'CONNECT_RATES', useFactory: (): RateStore => rateStoreFromEnv(process.env, (message) => logger.warn(message)) },
+    {
+      provide: 'CONNECT_HASH_SECRETS',
+      useFactory: (): ConnectSecrets => {
+        const secrets = hashingSecrets();
+        if (secrets) return secrets;
+        logger.error('Chưa đặt CONNECT_SECRET_KEY hay INTERNAL_SERVICE_TOKEN: dùng khoá băm ngẫu nhiên theo tiến trình (chỉ chấp nhận khi thử).');
+        return ConnectSecrets.fromSecret(randomBytes(32).toString('hex'));
+      },
+    },
+    {
+      provide: CustomerTokens,
+      useFactory: (): CustomerTokens => {
+        const tokens = CustomerTokens.fromEnv();
+        if (tokens) return tokens;
+        logger.error('Chưa đặt CONNECT_SESSION_SECRET hay INTERNAL_SERVICE_TOKEN: thẻ khách ký bằng khoá ngẫu nhiên theo tiến trình (mất khi khởi động lại, không dùng được nhiều replica).');
+        return new CustomerTokens(randomBytes(32).toString('base64url'));
+      },
+    },
+    { provide: 'CONNECT_STORAGE', useFactory: (): ConnectStorage => new S3ObjectStorage(tenantStorageOptions()) },
+    { provide: 'CONNECT_SCANNER', useFactory: (): FileScanner => new NoopFileScanner() },
+    { provide: 'CONNECT_MAILER', useFactory: () => new SmtpMailer() },
+    {
+      provide: ZaloOaService,
+      inject: [ConnectPlatformStore],
+      useFactory: (store: ConnectPlatformStore) => {
+        const service = new ZaloOaService(store, ConnectSecrets.fromEnv(), new ZaloOaClient());
+        if (process.env['NODE_ENV'] !== 'test') service.start();
+        return service;
+      },
+    },
+    {
+      provide: 'CONNECT_CHANNELS',
+      inject: [ZaloOaService, 'CONNECT_MAILER'],
+      useFactory: (zalo: ZaloOaService, mailer: SmtpMailer): ChannelAvailability => ({ zaloReady: () => zalo.configured(), emailReady: () => mailer.configured }),
+    },
+    {
+      provide: 'CONNECT_CAPTCHA',
+      useFactory: (): CaptchaGate => {
+        const turnstile = new TurnstileService();
+        return { get siteKey() { return turnstile.siteKey; }, check: (input) => turnstile.check(input) };
+      },
+    },
+    {
+      provide: ConnectOtpService,
+      inject: ['CONNECT_DATABASES', ConnectPlatformStore, 'CONNECT_LIMITS', 'CONNECT_RATES', 'CONNECT_HASH_SECRETS', ZaloOaService, 'CONNECT_MAILER', 'CONNECT_CHANNELS', 'CONNECT_CAPTCHA'],
+      useFactory: (databases: ConnectDatabases, platform: ConnectPlatformStore, limits: ConnectLimits, rates: RateStore, secrets: ConnectSecrets, zalo: ZaloOaService, mailer: SmtpMailer, channels: ChannelAvailability, captcha: CaptchaGate) =>
+        new ConnectOtpService(databases, platform, limits, rates, secrets, {
+          zalo: new ZaloZnsOtpProvider(zalo),
+          email: new EmailOtpProvider(mailer),
+          ...(fakeOtpEnabled() ? { fake: new FakeOtpProvider() } : {}),
+        }, channels, captcha),
+    },
+    {
+      provide: ConnectAuthService,
+      inject: ['CONNECT_DATABASES', ConnectPlatformStore, 'CONNECT_LIMITS', ConnectOtpService, CustomerTokens, 'CONNECT_CAPTCHA'],
+      useFactory: (databases: ConnectDatabases, platform: ConnectPlatformStore, limits: ConnectLimits, otp: ConnectOtpService, tokens: CustomerTokens, captcha: CaptchaGate) =>
+        new ConnectAuthService(databases, platform, limits, otp, tokens, captcha.siteKey),
+    },
+    { provide: ConnectMessaging, inject: ['CONNECT_DATABASES'], useFactory: (databases: ConnectDatabases) => new ConnectMessaging(databases) },
+    {
+      provide: ConnectCustomerService,
+      inject: ['CONNECT_DATABASES', ConnectPlatformStore, 'CONNECT_LIMITS', ConnectMessaging, 'CONNECT_STORAGE', 'CONNECT_SCANNER'],
+      useFactory: (databases: ConnectDatabases, platform: ConnectPlatformStore, limits: ConnectLimits, messaging: ConnectMessaging, storage: ConnectStorage, scanner: FileScanner) =>
+        new ConnectCustomerService(databases, platform, limits, messaging, storage, scanner),
+    },
+    {
+      provide: ConnectStaffService,
+      inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectMessaging, 'CONNECT_STORAGE', 'CONNECT_SCANNER'],
+      useFactory: (databases: ConnectDatabases, limits: ConnectLimits, messaging: ConnectMessaging, storage: ConnectStorage, scanner: FileScanner) =>
+        new ConnectStaffService(databases, limits, messaging, storage, scanner, portalOriginFromEnv()),
+    },
+  ],
+})
+export class PlatformConnectModule implements OnModuleDestroy {
+  constructor(
+    @Inject('CONNECT_RATES') private readonly rates: RateStore,
+    @Inject(ZaloOaService) private readonly zalo: ZaloOaService,
+    @Inject(PlatformIdentityService) _identity: PlatformIdentityService,
+  ) {
+    void _identity;
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    this.zalo.stop();
+    await this.rates.close?.();
+  }
+}

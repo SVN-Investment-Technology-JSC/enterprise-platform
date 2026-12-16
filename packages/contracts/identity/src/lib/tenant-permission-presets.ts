@@ -552,6 +552,19 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
     moduleName: 'Mail',
     actionKeys: ['mail.settings'],
   },
+  // SVN Connect: nhân viên chăm sóc khách xem và trả lời; quản lý hộp thư khách phân công, gắn nhãn; mời khách đứng riêng.
+  {
+    id: 'connect-agent',
+    label: 'Khách hàng (Connect): nhân viên trả lời',
+    moduleName: 'Khách hàng · SVN Connect',
+    actionKeys: ['connect.inbox.view'],
+  },
+  {
+    id: 'connect-manager',
+    label: 'Khách hàng (Connect): quản lý hộp thư khách',
+    moduleName: 'Khách hàng · SVN Connect',
+    actionKeys: ['connect.inbox.manage', 'connect.invite.manage', 'connect.group.manage'],
+  },
 ];
 
 /**

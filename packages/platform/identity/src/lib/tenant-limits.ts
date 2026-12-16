@@ -252,10 +252,11 @@ export function resolveEffectiveFeatures(input: LimitResolutionInput): Effective
     }
     const plan = planRows.find((row) => row.feature_key === feature.key);
     if (plan) return { featureKey: feature.key, enabled: plan.enabled, source: 'plan', expiresAt: null };
-    if (input.planUnlimitedByDefault) return { featureKey: feature.key, enabled: true, source: 'plan', expiresAt: null };
+    // Tính năng phải bật tường minh (defaultEnabled: false) không được "mở sẵn" chỉ vì tenant chưa gắn gói.
+    if (input.planUnlimitedByDefault && feature.defaultEnabled !== false) return { featureKey: feature.key, enabled: true, source: 'plan', expiresAt: null };
     const system = (input.systemFeatureDefaults ?? []).find((row) => row.feature_key === feature.key);
     if (system) return { featureKey: feature.key, enabled: system.enabled, source: 'default', expiresAt: null };
-    return { featureKey: feature.key, enabled: true, source: 'default', expiresAt: null };
+    return { featureKey: feature.key, enabled: feature.defaultEnabled ?? true, source: 'default', expiresAt: null };
   });
 }
 

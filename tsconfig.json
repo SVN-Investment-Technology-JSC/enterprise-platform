@@ -290,6 +290,12 @@
     },
     {
       "path": "./packages/adapters/mail"
+    },
+    {
+      "path": "./packages/contracts/connect"
+    },
+    {
+      "path": "./packages/platform/connect"
     }
   ]
 }

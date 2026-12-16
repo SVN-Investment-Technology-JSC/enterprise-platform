@@ -1,0 +1,91 @@
+import { randomUUID } from 'node:crypto';
+import {
+  CONNECT_PERMISSIONS,
+  cleanMessageText,
+  type ConnectMessageSentPayload,
+  type CustomerAttachment,
+} from '@enterprise-platform/contracts-connect';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
+import type { Actor, ConnectDatabases } from './connect-deps.js';
+import { writeMessageSent } from './connect-events.js';
+import * as store from './connect-store.js';
+
+export const MAX_ATTACHMENTS_PER_MESSAGE = 10;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
+
+export function requireUuid(value: unknown, label: string): string {
+  if (!isUuid(value)) throw new BadRequestException(`${label} không hợp lệ.`);
+  return value.toLowerCase();
+}
+
+export interface SendInput {
+  readonly body?: unknown;
+  readonly attachmentIds?: unknown;
+  readonly clientMsgId?: unknown;
+}
+
+export interface SentMessage {
+  readonly row: store.MessageRow;
+  readonly attachments: CustomerAttachment[];
+  readonly duplicate: boolean;
+}
+
+/**
+ * Ghi một tin vào hội thoại (dùng chung cho khách và nhân viên). Người gọi PHẢI kiểm quyền vào hội thoại trước; ở đây chỉ làm phần ghi: tin,
+ * tệp đính kèm (đúng hội thoại, đúng người tải lên), cập nhật hội thoại, đánh dấu đã đọc cho người gửi, và sự kiện outbox cùng giao dịch.
+ */
+export class ConnectMessaging {
+  constructor(private readonly databases: ConnectDatabases) {}
+
+  async send(tenantId: string, actor: Actor, conversationId: string, input: SendInput): Promise<SentMessage> {
+    const body = cleanMessageText(input.body);
+    const attachmentIds = Array.isArray(input.attachmentIds) ? input.attachmentIds.map((id) => requireUuid(id, 'Mã tệp')) : [];
+    if (attachmentIds.length > MAX_ATTACHMENTS_PER_MESSAGE) throw new BadRequestException(`Mỗi tin tối đa ${MAX_ATTACHMENTS_PER_MESSAGE} tệp.`);
+    if (!body && attachmentIds.length === 0) throw new BadRequestException('Tin nhắn trống.');
+    const clientMsgId = input.clientMsgId === undefined || input.clientMsgId === null ? null : requireUuid(input.clientMsgId, 'Mã tin của máy khách');
+    return this.databases.transaction(tenantId, async (db) => {
+      const conversation = await store.conversationById(db, conversationId);
+      if (!conversation) throw new NotFoundException('Không tìm thấy hội thoại.');
+      const { row, duplicate } = await store.insertMessage(db, {
+        conversationId, senderType: actor.type, senderId: actor.id, senderName: actor.name, body, clientMsgId,
+      });
+      if (duplicate) return { row, attachments: (await store.attachmentsOfMessages(db, [row.id])).get(row.id) ?? [], duplicate: true };
+      const attached = await store.attachToMessage(db, row.id, conversationId, actor.type, actor.id, attachmentIds);
+      if (attached !== new Set(attachmentIds).size) throw new BadRequestException('Có tệp đính kèm không hợp lệ hoặc chưa tải lên xong.');
+      const attachments = (await store.attachmentsOfMessages(db, [row.id])).get(row.id) ?? [];
+      const preview = body ? body.replace(/\s+/g, ' ').slice(0, 200) : 'Đã gửi tệp đính kèm';
+      await store.touchConversationLast(db, conversationId, preview, row.created_at);
+      await store.markRead(db, conversationId, actor.type, actor.id);
+
+      const participants = await store.activeParticipants(db, conversationId);
+      const customerRecipientIds = participants.filter((p) => p.participant_type === 'customer' && !(actor.type === 'customer' && p.participant_id === actor.id)).map((p) => p.participant_id);
+      const staffParticipants = participants.filter((p) => p.participant_type === 'staff' && !(actor.type === 'staff' && p.participant_id === actor.id)).map((p) => p.participant_id);
+      const assigned = conversation.assigned_user_id && !(actor.type === 'staff' && actor.id === conversation.assigned_user_id) ? [conversation.assigned_user_id] : [];
+      const staffRecipientIds = actor.type === 'customer' || conversation.kind === 'group' ? [...new Set([...assigned, ...staffParticipants])] : [];
+      const unassignedDirect = actor.type === 'customer' && conversation.kind === 'direct' && !conversation.assigned_user_id;
+      const payload: ConnectMessageSentPayload = {
+        conversationId,
+        messageId: row.id,
+        conversationKind: conversation.kind,
+        conversationTitle: conversation.title,
+        senderType: actor.type,
+        senderId: actor.id,
+        senderName: actor.name,
+        excerpt: preview,
+        hasAttachments: attachments.length > 0,
+        customerRecipientIds,
+        staffRecipientIds,
+        recipientPermissions: unassignedDirect ? [CONNECT_PERMISSIONS.inboxView] : [],
+        deepLink: `/chat?tab=customers&conversation=${conversationId}`,
+      };
+      await writeMessageSent(db, tenantId, payload);
+      return { row, attachments, duplicate: false };
+    });
+  }
+
+  async newId(): Promise<string> {
+    return randomUUID();
+  }
+}
