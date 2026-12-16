@@ -58,7 +58,6 @@
   },
   "dependencies": {
     "@enterprise-platform/adapter-database": "workspace:*",
-    "@enterprise-platform/adapter-mail": "workspace:*",
     "@enterprise-platform/adapter-storage": "workspace:*",
     "@enterprise-platform/contracts-chat": "workspace:*",
     "@enterprise-platform/contracts-connect": "workspace:*",

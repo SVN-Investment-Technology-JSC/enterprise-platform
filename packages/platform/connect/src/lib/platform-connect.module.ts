@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { createPostgresPool } from '@enterprise-platform/adapter-database';
-import { SmtpMailer } from '@enterprise-platform/adapter-mail';
 import { S3ObjectStorage, tenantStorageOptions } from '@enterprise-platform/adapter-storage';
 import { PlatformIdentityModule, PlatformIdentityService, TenantCoreAccess, TenantLimitGate, TurnstileService } from '@enterprise-platform/platform-identity';
 import { Inject, Logger, Module, type OnModuleDestroy } from '@nestjs/common';
 import { ConnectAdminController } from './connect-admin.controller.js';
 import { ConnectAuthService } from './connect-auth.service.js';
+import { ConnectChat } from './connect-chat.service.js';
 import { ConnectCustomerController } from './connect-customer.controller.js';
 import { ConnectCustomerService } from './connect-customer.service.js';
 import type { ConnectDatabases, ConnectLimits } from './connect-deps.js';
@@ -18,8 +18,8 @@ import { rateStoreFromEnv, type RateStore } from './connect-rate-limiter.js';
 import { ConnectSecrets, hashingSecrets } from './connect-secrets.js';
 import { ConnectStaffController } from './connect-staff.controller.js';
 import { ConnectStaffService } from './connect-staff.service.js';
-import { CustomerTokens } from './customer-tokens.js';
-import { EmailOtpProvider, fakeOtpEnabled, FakeOtpProvider, ZaloZnsOtpProvider } from './otp-providers.js';
+import { CustomerTokens, IdentityTokens } from './customer-tokens.js';
+import { fakeOtpEnabled, FakeOtpProvider, ZaloZnsOtpProvider } from './otp-providers.js';
 import { ZaloOaClient } from './zalo-oa-client.js';
 import { ZaloOaService } from './zalo-oa.service.js';
 
@@ -73,9 +73,12 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
         return new CustomerTokens(randomBytes(32).toString('base64url'));
       },
     },
+    {
+      provide: IdentityTokens,
+      useFactory: (): IdentityTokens => IdentityTokens.fromEnv() ?? new IdentityTokens(randomBytes(32).toString('base64url')),
+    },
     { provide: 'CONNECT_STORAGE', useFactory: (): ConnectStorage => new S3ObjectStorage(tenantStorageOptions()) },
     { provide: 'CONNECT_SCANNER', useFactory: (): FileScanner => new NoopFileScanner() },
-    { provide: 'CONNECT_MAILER', useFactory: () => new SmtpMailer() },
     {
       provide: ZaloOaService,
       inject: [ConnectPlatformStore],
@@ -87,8 +90,8 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
     },
     {
       provide: 'CONNECT_CHANNELS',
-      inject: [ZaloOaService, 'CONNECT_MAILER'],
-      useFactory: (zalo: ZaloOaService, mailer: SmtpMailer): ChannelAvailability => ({ zaloReady: () => zalo.configured(), emailReady: () => mailer.configured }),
+      inject: [ZaloOaService],
+      useFactory: (zalo: ZaloOaService): ChannelAvailability => ({ zaloReady: () => zalo.configured() }),
     },
     {
       provide: 'CONNECT_CAPTCHA',
@@ -99,32 +102,44 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
     },
     {
       provide: ConnectOtpService,
-      inject: ['CONNECT_DATABASES', ConnectPlatformStore, 'CONNECT_LIMITS', 'CONNECT_RATES', 'CONNECT_HASH_SECRETS', ZaloOaService, 'CONNECT_MAILER', 'CONNECT_CHANNELS', 'CONNECT_CAPTCHA'],
-      useFactory: (databases: ConnectDatabases, platform: ConnectPlatformStore, limits: ConnectLimits, rates: RateStore, secrets: ConnectSecrets, zalo: ZaloOaService, mailer: SmtpMailer, channels: ChannelAvailability, captcha: CaptchaGate) =>
+      inject: ['CONNECT_DATABASES', ConnectPlatformStore, 'CONNECT_LIMITS', 'CONNECT_RATES', 'CONNECT_HASH_SECRETS', ZaloOaService, 'CONNECT_CHANNELS', 'CONNECT_CAPTCHA'],
+      useFactory: (databases: ConnectDatabases, platform: ConnectPlatformStore, limits: ConnectLimits, rates: RateStore, secrets: ConnectSecrets, zalo: ZaloOaService, channels: ChannelAvailability, captcha: CaptchaGate) =>
         new ConnectOtpService(databases, platform, limits, rates, secrets, {
           zalo: new ZaloZnsOtpProvider(zalo),
-          email: new EmailOtpProvider(mailer),
           ...(fakeOtpEnabled() ? { fake: new FakeOtpProvider() } : {}),
         }, channels, captcha),
     },
     {
       provide: ConnectAuthService,
-      inject: ['CONNECT_DATABASES', ConnectPlatformStore, 'CONNECT_LIMITS', ConnectOtpService, CustomerTokens, 'CONNECT_CAPTCHA'],
-      useFactory: (databases: ConnectDatabases, platform: ConnectPlatformStore, limits: ConnectLimits, otp: ConnectOtpService, tokens: CustomerTokens, captcha: CaptchaGate) =>
-        new ConnectAuthService(databases, platform, limits, otp, tokens, captcha.siteKey),
+      inject: ['CONNECT_DATABASES', ConnectPlatformStore, 'CONNECT_LIMITS', ConnectOtpService, CustomerTokens, IdentityTokens, 'CONNECT_CAPTCHA'],
+      useFactory: (databases: ConnectDatabases, platform: ConnectPlatformStore, limits: ConnectLimits, otp: ConnectOtpService, tokens: CustomerTokens, identityTokens: IdentityTokens, captcha: CaptchaGate) =>
+        new ConnectAuthService(databases, platform, limits, otp, tokens, identityTokens, captcha.siteKey),
     },
     { provide: ConnectMessaging, inject: ['CONNECT_DATABASES'], useFactory: (databases: ConnectDatabases) => new ConnectMessaging(databases) },
     {
+      provide: ConnectChat,
+      inject: ['CONNECT_DATABASES', ConnectMessaging, 'CONNECT_STORAGE', ConnectPlatformStore],
+      useFactory: (databases: ConnectDatabases, messaging: ConnectMessaging, storage: ConnectStorage, platform: ConnectPlatformStore) => {
+        const names = new Map<string, string>();
+        return new ConnectChat(databases, messaging, storage, async (tenantId) => {
+          const cached = names.get(tenantId);
+          if (cached) return cached;
+          const name = (await platform.tenantById(tenantId))?.name ?? 'Doanh nghiệp';
+          names.set(tenantId, name);
+          return name;
+        });
+      },
+    },
+    {
       provide: ConnectCustomerService,
-      inject: ['CONNECT_DATABASES', ConnectPlatformStore, 'CONNECT_LIMITS', ConnectMessaging, 'CONNECT_STORAGE', 'CONNECT_SCANNER'],
-      useFactory: (databases: ConnectDatabases, platform: ConnectPlatformStore, limits: ConnectLimits, messaging: ConnectMessaging, storage: ConnectStorage, scanner: FileScanner) =>
-        new ConnectCustomerService(databases, platform, limits, messaging, storage, scanner),
+      inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, 'CONNECT_STORAGE', 'CONNECT_SCANNER'],
+      useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, storage: ConnectStorage, scanner: FileScanner) => new ConnectCustomerService(databases, limits, chat, storage, scanner),
     },
     {
       provide: ConnectStaffService,
-      inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectMessaging, 'CONNECT_STORAGE', 'CONNECT_SCANNER'],
-      useFactory: (databases: ConnectDatabases, limits: ConnectLimits, messaging: ConnectMessaging, storage: ConnectStorage, scanner: FileScanner) =>
-        new ConnectStaffService(databases, limits, messaging, storage, scanner, portalOriginFromEnv()),
+      inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, 'CONNECT_STORAGE', 'CONNECT_SCANNER'],
+      useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, storage: ConnectStorage, scanner: FileScanner) =>
+        new ConnectStaffService(databases, limits, chat, storage, scanner, portalOriginFromEnv()),
     },
   ],
 })

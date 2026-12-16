@@ -6,6 +6,7 @@ import {
   CONNECT_PERMISSIONS,
   cleanDisplayName,
   cleanMessageText,
+  normalizePhone,
   type AssignmentHistory,
   type AttachmentUrl,
   type ConnectLabel,
@@ -13,21 +14,19 @@ import {
   type ConversationStatus,
   type CreateInvitationBody,
   type CreateInvitationResponse,
-  type InitiateAttachmentBody,
   type InitiateAttachmentResponse,
   type InternalNote,
-  type SendMessageBody,
   type StaffConversation,
   type StaffCustomer,
   type StaffInvitation,
-  type StaffMessage,
 } from '@enterprise-platform/contracts-connect';
 import { isTenantAdmin, tenantActionHeld, type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, NotFoundException } from '@nestjs/common';
 import type { ConnectDatabases, ConnectLimits } from './connect-deps.js';
 import { writeAssigned, writeChanged } from './connect-events.js';
 import { cleanFileName, DEFAULT_CONNECT_FILE_MB, isImageType, staffFileTypeAllowed, storageSafeName, type ConnectStorage, type FileScanner } from './connect-files.js';
-import { ConnectMessaging, requireUuid } from './connect-messaging.js';
+import { ConnectChat, type Viewer } from './connect-chat.service.js';
+import { requireUuid } from './connect-messaging.js';
 import * as store from './connect-store.js';
 import { randomToken, sha256 } from './connect-store.js';
 
@@ -67,7 +66,7 @@ export class ConnectStaffService {
   constructor(
     private readonly databases: ConnectDatabases,
     private readonly limits: ConnectLimits,
-    private readonly messaging: ConnectMessaging,
+    private readonly chat: ConnectChat,
     private readonly storage: ConnectStorage,
     private readonly scanner: FileScanner,
     private readonly portalOrigin: string | null,
@@ -153,7 +152,7 @@ export class ConnectStaffService {
     const sql = `SELECT * FROM (
         SELECT c.id, c.kind, c.title, c.customer_id, c.status, c.assigned_user_id, c.last_message_at, c.last_message_preview, c.created_at,
                ca.display_name AS customer_name, ca.status AS customer_status, ca.created_at AS customer_created_at, ca.last_seen_at AS customer_last_seen,
-               ip.subject AS phone, (ip.verified_at IS NOT NULL) AS phone_verified, ie.subject AS email, ${unreadSql} AS unread
+               ip.subject AS phone, (ip.verified_at IS NOT NULL) AS phone_verified, ca.verification AS customer_verification, ${unreadSql} AS unread
           FROM connect_schema.conversations c ${store.CUSTOMER_JOIN}
          ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
       ) c ${unreadOnly ? 'WHERE unread > 0' : ''}
@@ -162,32 +161,30 @@ export class ConnectStaffService {
     return this.toConversations(p, db, result.rows);
   }
 
+  viewerOf(p: StaffPrincipal): Viewer {
+    return { type: 'staff', id: p.userId, name: p.displayName, groupAdmin: staffCan(p, CONNECT_PERMISSIONS.groupManage) };
+  }
+
+  /** Cổng vào lõi chat cho nhân viên: tính năng bật + quyền xem hộp thư; hội thoại cụ thể do `chat.access` kiểm (nhóm: thành viên hoặc quản lý nhóm). */
+  async chatFor(p: StaffPrincipal): Promise<{ tenantId: string; viewer: Viewer; chat: ConnectChat }> {
+    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    return { tenantId: p.tenantId, viewer: this.viewerOf(p), chat: this.chat };
+  }
+
   private async toConversations(p: StaffPrincipal, db: store.Db, rows: ConversationListRow[]): Promise<StaffConversation[]> {
+    const base = new Map((await this.chat.conversationViews(p.tenantId, this.viewerOf(p), rows.map((row) => row.id))).map((view) => [view.id, view]));
     const labels = await store.labelsOf(db, rows.map((row) => row.id));
     const names = await store.staffNames(db, rows.map((row) => row.assigned_user_id).filter((id): id is string => Boolean(id)));
     const out: StaffConversation[] = [];
     for (const row of rows) {
-      const members = row.kind === 'group' ? await this.members(db, row.id) : [];
+      const view = base.get(row.id);
+      if (!view) continue;
       const customer: StaffCustomer | null = row.customer_id
-        ? store.staffCustomerDto({ id: row.customer_id, display_name: row.customer_name ?? 'Khách', status: (row.customer_status as StaffCustomer['status']) ?? 'active', created_at: row.customer_created_at ?? row.created_at, last_seen_at: row.customer_last_seen ?? null, phone: row.phone, email: row.email, phone_verified: row.phone_verified })
+        ? store.staffCustomerDto({ id: row.customer_id, display_name: row.customer_name ?? 'Khách', status: (row.customer_status as StaffCustomer['status']) ?? 'active', created_at: row.customer_created_at ?? row.created_at, last_seen_at: row.customer_last_seen ?? null, phone: row.phone, phone_verified: row.phone_verified, verification: row.customer_verification as 'guest' | 'verified' | null })
         : null;
-      out.push({
-        id: row.id, kind: row.kind, title: row.kind === 'direct' ? (customer?.displayName ?? 'Khách') : (row.title ?? 'Nhóm'), status: row.status, customer,
-        assignedUserId: row.assigned_user_id, assignedName: row.assigned_user_id ? (names.get(row.assigned_user_id) ?? null) : null,
-        labels: labels.get(row.id) ?? [], unread: row.unread, lastMessageAt: store.iso(row.last_message_at), lastMessagePreview: row.last_message_preview, members,
-      });
+      out.push({ ...view, status: row.status, customer, assignedUserId: row.assigned_user_id, assignedName: row.assigned_user_id ? (names.get(row.assigned_user_id) ?? null) : null, labels: labels.get(row.id) ?? [] });
     }
-    void p;
     return out;
-  }
-
-  private async members(db: store.Db, conversationId: string): Promise<StaffConversation['members']> {
-    const participants = await store.activeParticipants(db, conversationId);
-    const names = await store.staffNames(db, participants.filter((m) => m.participant_type === 'staff').map((m) => m.participant_id));
-    return participants.map((m) => ({
-      type: m.participant_type, id: m.participant_id, role: m.role,
-      displayName: m.participant_type === 'staff' ? (names.get(m.participant_id) ?? 'Nhân viên') : (m.display_name ?? 'Khách'),
-    }));
   }
 
   async conversation(p: StaffPrincipal, id: string): Promise<StaffConversation> {
@@ -196,51 +193,15 @@ export class ConnectStaffService {
     const result = await db.query<ConversationListRow>(
       `SELECT c.id, c.kind, c.title, c.customer_id, c.status, c.assigned_user_id, c.last_message_at, c.last_message_preview, c.created_at,
               ca.display_name AS customer_name, ca.status AS customer_status, ca.created_at AS customer_created_at, ca.last_seen_at AS customer_last_seen,
-              ip.subject AS phone, (ip.verified_at IS NOT NULL) AS phone_verified, ie.subject AS email,
-              (SELECT count(*)::int FROM connect_schema.messages m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.sender_type = 'customer'
-                AND m.seq > coalesce((SELECT r.last_read_seq FROM connect_schema.reads r WHERE r.conversation_id = c.id AND r.participant_type = 'staff' AND r.participant_id = $2), 0)) AS unread
+              ip.subject AS phone, (ip.verified_at IS NOT NULL) AS phone_verified, ca.verification AS customer_verification, 0 AS unread
          FROM connect_schema.conversations c ${store.CUSTOMER_JOIN} WHERE c.id = $1`,
-      [conversation.id, p.userId],
+      [conversation.id],
     );
+    const found = (await this.toConversations(p, db, result.rows))[0];
+    if (found) return found;
+    // Hội thoại bị chính nhân viên ẩn khỏi danh sách: vẫn trả được chi tiết khi mở trực tiếp.
+    await db.query(`UPDATE connect_schema.conversation_prefs SET hidden_at = NULL WHERE conversation_id = $1 AND participant_type = 'staff' AND participant_id = $2`, [conversation.id, p.userId]);
     return (await this.toConversations(p, db, result.rows))[0];
-  }
-
-  toMessage(row: store.MessageRow, attachments: StaffMessage['attachments']): StaffMessage {
-    const deleted = row.deleted_at !== null;
-    return {
-      id: row.id, seq: Number(row.seq), conversationId: row.conversation_id, senderType: row.sender_type, senderId: row.sender_id, senderName: row.sender_name,
-      body: deleted ? '' : row.body, createdAt: store.iso(row.created_at) as string, deleted, attachments: deleted ? [] : attachments,
-    };
-  }
-
-  async messages(p: StaffPrincipal, id: string, query: { before?: unknown; limit?: unknown }): Promise<StaffMessage[]> {
-    const conversation = await this.conversationFor(p, id);
-    const db = await this.databases.pool(p.tenantId);
-    const before = Number(query.before);
-    const limit = Math.min(Math.max(Number(query.limit) || 40, 1), 100);
-    const rows = await store.messagesPage(db, conversation.id, { ...(Number.isFinite(before) && before > 0 ? { beforeSeq: before } : {}), limit });
-    const attachments = await store.attachmentsOfMessages(db, rows.map((row) => row.id));
-    return rows.map((row) => this.toMessage(row, attachments.get(row.id) ?? []));
-  }
-
-  async send(p: StaffPrincipal, id: string, body: SendMessageBody): Promise<StaffMessage> {
-    const conversation = await this.conversationFor(p, id, 'write');
-    const sent = await this.messaging.send(p.tenantId, { type: 'staff', id: p.userId, name: p.displayName }, conversation.id, body ?? {});
-    return this.toMessage(sent.row, sent.attachments);
-  }
-
-  async markRead(p: StaffPrincipal, id: string): Promise<{ readonly lastReadSeq: number }> {
-    const conversation = await this.conversationFor(p, id);
-    const lastReadSeq = await this.databases.transaction(p.tenantId, async (db) => {
-      const seq = await store.markRead(db, conversation.id, 'staff', p.userId);
-      const participants = await store.activeParticipants(db, conversation.id);
-      await writeChanged(db, p.tenantId, {
-        conversationId: conversation.id, change: 'read', actorType: 'staff', actorId: p.userId,
-        customerRecipientIds: participants.filter((m) => m.participant_type === 'customer').map((m) => m.participant_id),
-      });
-      return seq;
-    });
-    return { lastReadSeq };
   }
 
   /* ---------------------- Phân công, trạng thái, nhãn, ghi chú ---------------------- */
@@ -335,10 +296,9 @@ export class ConnectStaffService {
     const db = await this.databases.pool(p.tenantId);
     const like = typeof query.q === 'string' && query.q.trim() ? `%${escapeLike(query.q.trim())}%` : null;
     const result = await db.query(
-      `SELECT a.id, a.display_name, a.status, a.created_at, a.last_seen_at, ip.subject AS phone, ie.subject AS email, (ip.verified_at IS NOT NULL) AS phone_verified
+      `SELECT a.id, a.display_name, a.status, a.created_at, a.last_seen_at, ip.subject AS phone, (ip.verified_at IS NOT NULL) AS phone_verified, a.verification
          FROM connect_schema.customer_accounts a
          LEFT JOIN connect_schema.customer_identities ip ON ip.account_id = a.id AND ip.provider = 'phone'
-         LEFT JOIN connect_schema.customer_identities ie ON ie.account_id = a.id AND ie.provider = 'email'
         WHERE a.status <> 'deleted' AND ($1::text IS NULL OR a.display_name ILIKE $1 OR ip.subject ILIKE $1)
         ORDER BY a.display_name LIMIT 100`,
       [like],
@@ -436,6 +396,13 @@ export class ConnectStaffService {
     const hours = Math.min(Math.max(Number(body?.expiresInHours ?? 72) || 72, 1), INVITE_MAX_HOURS);
     const maxUses = body?.maxUses === null || body?.maxUses === undefined ? null : Math.min(Math.max(Math.floor(Number(body.maxUses)), 1), 100_000);
     if (maxUses !== null && !Number.isFinite(maxUses)) throw new BadRequestException('Số lần dùng không hợp lệ.');
+    const shared = kind === 'tenant' && body?.shared === true;
+    // Lời mời cá nhân (có tên/số biết trước) dùng MỘT LẦN; link chung thì dùng không giới hạn (có giới hạn tốc độ ở cổng khách).
+    const inviteeName = shared ? null : cleanDisplayName(body?.inviteeName, 80) || null;
+    const inviteePhoneRaw = shared ? null : (body?.inviteePhone ?? null);
+    const inviteePhone = inviteePhoneRaw ? normalizePhone(inviteePhoneRaw) : null;
+    if (inviteePhoneRaw && !inviteePhone) throw new BadRequestException('Số điện thoại của khách không hợp lệ.');
+    const personalMax = kind === 'tenant' && !shared && (inviteeName || inviteePhone) ? 1 : maxUses;
     const code = randomToken(24);
     const row = await this.databases.transaction(p.tenantId, async (db) => {
       let groupId: string | null = null;
@@ -447,12 +414,12 @@ export class ConnectStaffService {
       }
       let assignee: string | null = null;
       if (kind === 'tenant') {
-        assignee = body?.assignedUserId ? requireUuid(body.assignedUserId, 'Mã nhân viên') : null;
+        assignee = !shared && body?.assignedUserId ? requireUuid(body.assignedUserId, 'Mã nhân viên') : null;
         if (assignee && !(await store.activeStaffIds(db, [assignee])).has(assignee)) throw new BadRequestException('Nhân viên phụ trách không tồn tại hoặc đã ngừng hoạt động.');
       }
       const inserted = await store.insertInvitation(db, {
         tenantId: p.tenantId, kind, codeHash: sha256(code), codeHint: code.slice(-4), label: cleanDisplayName(body?.label, 120), assignedUserId: assignee, groupConversationId: groupId,
-        expiresAt: new Date(Date.now() + hours * 3_600_000), maxUses, createdBy: p.userId,
+        expiresAt: new Date(Date.now() + hours * 3_600_000), maxUses: personalMax, createdBy: p.userId, inviteeName, inviteePhone, shared,
       });
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'invitation.create', targetType: 'invitation', targetId: inserted.id, detail: { kind, hours, maxUses } });
       return inserted;
@@ -472,7 +439,7 @@ export class ConnectStaffService {
 
   /* ------------------------------------- Tệp ------------------------------------- */
 
-  async initiateAttachment(p: StaffPrincipal, id: string, input: InitiateAttachmentBody): Promise<InitiateAttachmentResponse> {
+  async initiateAttachment(p: StaffPrincipal, id: string, input: { fileName?: unknown; contentType?: unknown; sizeBytes?: unknown }): Promise<InitiateAttachmentResponse> {
     const conversation = await this.conversationFor(p, id, 'write');
     const fileName = cleanFileName(input?.fileName);
     if (!fileName) throw new BadRequestException('Tên tệp không hợp lệ.');
@@ -570,7 +537,7 @@ interface ConversationListRow {
   readonly customer_last_seen: Date | null;
   readonly phone: string | null;
   readonly phone_verified: boolean | null;
-  readonly email: string | null;
+  readonly customer_verification: string | null;
   readonly unread: number;
 }
 

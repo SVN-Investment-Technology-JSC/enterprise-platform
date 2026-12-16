@@ -1,11 +1,13 @@
 -- SVN Connect (kênh chat với khách hàng, đối tác): tài khoản khách, định danh, lời mời, phiên, thiết bị, yêu cầu OTP.
 -- * Khách KHÔNG nằm trong core_schema.users và không liên kết crm_schema: họ là danh bạ riêng của kênh này, nằm trong DB của đúng một tenant
 --   (cột tenant_id giữ để phòng thủ nhiều lớp và để audit; ranh giới thật là DB tenant). Không có bảng nào ở đây tham chiếu bảng của core hay chat nội bộ.
--- * customer_identities: số điện thoại (E.164) và email, duy nhất trong tenant. Số điện thoại chỉ "đã xác minh" khi mã OTP đến qua Zalo;
---   email chỉ "đã xác minh" khi mã đến qua email (kênh dự phòng).
+-- * customer_accounts.identity_id: danh tính khách dùng chung ở DB nền tảng (connect_platform_schema.connect_identities); KHÔNG có khoá ngoại (khác DB). Tài khoản
+--   của tenant là RIÊNG: tên hiển thị, trạng thái (chặn/rời) chỉ có hiệu lực ở tenant này; tenant không biết khách có tài khoản ở tenant khác.
+-- * customer_identities: số điện thoại (E.164) của khách trong tenant (nhân viên tenant thấy để liên hệ), duy nhất trong tenant; khách vãng lai không có số (hoặc số do lời mời cá nhân ghi sẵn, chưa xác minh). Sao chép từ danh tính khi
+--   khách tham gia và cập nhật khi khách đổi số.
 -- * customer_invitations: mã mời lưu BĂM (không lưu mã gốc), có hạn, số lần dùng, thu hồi; kind 'group' dẫn thẳng vào một nhóm.
 -- * customer_sessions: refresh token lưu BĂM; customer_devices: đăng ký nhận đẩy (web push / FCM) riêng cho khách.
--- * otp_requests: mã OTP lưu dạng HMAC (không lưu mã gốc), có hạn, số lần thử, khoá tạm.
+-- * otp_ledger: sổ đếm mã OTP đã gửi tính cho tenant (hạn mức theo ngày/tháng ở Super admin). Mã OTP và việc đối chiếu nằm ở DB nền tảng, không ở đây.
 -- Chỉ thêm bảng mới, chạy lại nhiều lần vẫn an toàn; không gán quyền cho ai (quyền connect.* cấu hình ở web).
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '30s';
@@ -16,18 +18,23 @@ CREATE TABLE IF NOT EXISTS connect_schema.customer_accounts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id uuid NOT NULL,
   display_name varchar(80) NOT NULL,
-  status varchar(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'blocked', 'deleted')),
+  identity_id uuid,
+  -- 'guest' = khách vãng lai (vào bằng link, chưa xác minh số điện thoại, không có danh tính nền tảng); 'verified' = đã xác minh số.
+  verification varchar(10) NOT NULL DEFAULT 'verified' CHECK (verification IN ('guest', 'verified')),
+  status varchar(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'blocked', 'deleted', 'left')),
   created_via_invitation_id uuid,
   last_seen_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS customer_accounts_identity_idx ON connect_schema.customer_accounts(identity_id) WHERE identity_id IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS connect_schema.customer_identities (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   account_id uuid NOT NULL REFERENCES connect_schema.customer_accounts(id) ON DELETE CASCADE,
   tenant_id uuid NOT NULL,
-  provider varchar(16) NOT NULL CHECK (provider IN ('phone', 'email')),
+  provider varchar(16) NOT NULL CHECK (provider IN ('phone')),
   subject varchar(254) NOT NULL,
   verified_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -42,6 +49,10 @@ CREATE TABLE IF NOT EXISTS connect_schema.customer_invitations (
   code_hash char(64) NOT NULL UNIQUE,
   code_hint varchar(8) NOT NULL DEFAULT '',
   label varchar(120) NOT NULL DEFAULT '',
+  -- Lời mời CÁ NHÂN (tên/số khách biết trước, dùng một lần) hoặc lời mời CHUNG của doanh nghiệp (shared: ai quét cũng tạo hội thoại MỚI vào hộp thư chung).
+  invitee_name varchar(80),
+  invitee_phone varchar(20),
+  shared boolean NOT NULL DEFAULT false,
   assigned_user_id uuid,
   group_conversation_id uuid,
   expires_at timestamptz NOT NULL,
@@ -64,6 +75,7 @@ CREATE TABLE IF NOT EXISTS connect_schema.customer_sessions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   account_id uuid NOT NULL REFERENCES connect_schema.customer_accounts(id) ON DELETE CASCADE,
   tenant_id uuid NOT NULL,
+  identity_session_id uuid,
   refresh_hash char(64) NOT NULL UNIQUE,
   previous_refresh_hash char(64),
   user_agent varchar(300) NOT NULL DEFAULT '',
@@ -91,23 +103,10 @@ CREATE TABLE IF NOT EXISTS connect_schema.customer_devices (
 );
 CREATE INDEX IF NOT EXISTS customer_devices_account_idx ON connect_schema.customer_devices(account_id) WHERE disabled_at IS NULL;
 
-CREATE TABLE IF NOT EXISTS connect_schema.otp_requests (
+CREATE TABLE IF NOT EXISTS connect_schema.otp_ledger (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  tenant_id uuid NOT NULL,
-  phone varchar(20) NOT NULL,
-  email varchar(254),
-  channel varchar(16) NOT NULL CHECK (channel IN ('zalo', 'email', 'fake', 'none')),
-  invitation_id uuid,
-  code_hash char(64) NOT NULL,
-  status varchar(16) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'verified', 'locked', 'expired', 'suppressed')),
-  attempts integer NOT NULL DEFAULT 0,
-  max_attempts integer NOT NULL,
-  expires_at timestamptz NOT NULL,
-  resend_after timestamptz NOT NULL,
-  ip_hash char(64),
-  provider_message_id varchar(100),
-  verified_at timestamptz,
+  channel varchar(16) NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS otp_requests_created_idx ON connect_schema.otp_requests(created_at DESC);
-CREATE INDEX IF NOT EXISTS otp_requests_phone_idx ON connect_schema.otp_requests(phone, created_at DESC);
+CREATE INDEX IF NOT EXISTS otp_ledger_created_idx ON connect_schema.otp_ledger(created_at DESC);
+CREATE INDEX IF NOT EXISTS customer_sessions_identity_idx ON connect_schema.customer_sessions(identity_session_id) WHERE identity_session_id IS NOT NULL;

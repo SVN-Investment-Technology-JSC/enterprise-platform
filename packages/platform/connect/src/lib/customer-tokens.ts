@@ -87,3 +87,66 @@ export function customerTokenFrom(authorization: string | undefined, cookie: str
   }
   return cookie?.startsWith(`${PREFIX}.`) ? cookie : undefined;
 }
+
+/* ------------------------------ Thẻ DANH TÍNH (xuyên tenant) ------------------------------ */
+
+const IDENTITY_PREFIX = 'cid1';
+
+export interface IdentityAccessClaims {
+  readonly identityId: string;
+  readonly sessionId: string;
+  readonly expiresAt: number;
+}
+
+/**
+ * Thẻ danh tính của khách: chỉ dùng để liệt kê doanh nghiệp của mình và ĐỔI LẤY thẻ theo tenant (`CustomerTokens`). Dạng `cid1.<payload>.<chữ ký>` với nhãn ký
+ * riêng, nên API dữ liệu chat (chỉ nhận `cx1.`) không bao giờ chấp nhận nó và ngược lại.
+ */
+export class IdentityTokens {
+  constructor(
+    private readonly secret: string,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  static fromEnv(env: NodeJS.ProcessEnv = process.env): IdentityTokens | undefined {
+    const secret = customerSessionSecret(env);
+    return secret ? new IdentityTokens(secret) : undefined;
+  }
+
+  issue(input: Omit<IdentityAccessClaims, 'expiresAt'>): { readonly token: string; readonly claims: IdentityAccessClaims } {
+    const claims: IdentityAccessClaims = { identityId: input.identityId.toLowerCase(), sessionId: input.sessionId.toLowerCase(), expiresAt: this.now() + CUSTOMER_ACCESS_TTL_MS };
+    const body = b64(JSON.stringify({ v: 1, i: claims.identityId, s: claims.sessionId, e: claims.expiresAt, n: randomBytes(6).toString('base64url') }));
+    return { token: `${IDENTITY_PREFIX}.${body}.${this.sign(body)}`, claims };
+  }
+
+  verify(token: string | undefined): IdentityAccessClaims | undefined {
+    if (!token || token.length > MAX_TOKEN_LENGTH) return undefined;
+    const parts = token.split('.');
+    if (parts.length !== 3 || parts[0] !== IDENTITY_PREFIX) return undefined;
+    const given = Buffer.from(parts[2], 'utf8');
+    const expected = Buffer.from(this.sign(parts[1]), 'utf8');
+    if (given.length !== expected.length || !timingSafeEqual(given, expected)) return undefined;
+    let raw: Record<string, unknown>;
+    try {
+      raw = JSON.parse(unb64(parts[1])) as Record<string, unknown>;
+    } catch {
+      return undefined;
+    }
+    const { v, i, s, e } = raw;
+    if (v !== 1 || typeof e !== 'number' || e <= this.now()) return undefined;
+    if (![i, s].every((value) => typeof value === 'string' && UUID.test(value))) return undefined;
+    return { identityId: i as string, sessionId: s as string, expiresAt: e };
+  }
+
+  private sign(body: string): string {
+    return createHmac('sha256', this.secret).update(`${IDENTITY_PREFIX}.${body}`).digest('base64url');
+  }
+}
+
+export function identityTokenFrom(authorization: string | undefined, cookie: string | undefined): string | undefined {
+  if (authorization?.startsWith('Bearer ')) {
+    const bearer = authorization.slice(7).trim();
+    return bearer.startsWith(`${IDENTITY_PREFIX}.`) ? bearer : undefined;
+  }
+  return cookie?.startsWith(`${IDENTITY_PREFIX}.`) ? cookie : undefined;
+}

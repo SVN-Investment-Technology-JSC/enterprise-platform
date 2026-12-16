@@ -25,12 +25,12 @@ export interface AccountRow {
   readonly id: string;
   readonly tenant_id: string;
   readonly display_name: string;
-  readonly status: 'active' | 'blocked' | 'deleted';
+  readonly status: 'active' | 'blocked' | 'deleted' | 'left';
   readonly created_at: Date;
   readonly last_seen_at: Date | null;
 }
 
-export async function findAccountByIdentity(db: Db, provider: 'phone' | 'email', subject: string): Promise<(AccountRow & { identity_verified: boolean }) | null> {
+export async function findAccountByIdentity(db: Db, provider: 'phone', subject: string): Promise<(AccountRow & { identity_verified: boolean }) | null> {
   const result = await db.query<AccountRow & { identity_verified: boolean }>(
     `SELECT a.id, a.tenant_id, a.display_name, a.status, a.created_at, a.last_seen_at, (i.verified_at IS NOT NULL) AS identity_verified
        FROM connect_schema.customer_identities i JOIN connect_schema.customer_accounts a ON a.id = i.account_id
@@ -40,24 +40,38 @@ export async function findAccountByIdentity(db: Db, provider: 'phone' | 'email',
   return result.rows[0] ?? null;
 }
 
-export async function accountVerifiedEmail(db: Db, accountId: string): Promise<string | null> {
-  const result = await db.query<{ subject: string }>(
-    `SELECT subject FROM connect_schema.customer_identities WHERE account_id = $1 AND provider = 'email' AND verified_at IS NOT NULL LIMIT 1`,
-    [accountId],
-  );
-  return result.rows[0]?.subject ?? null;
-}
-
-export async function insertAccount(db: Db, input: { tenantId: string; displayName: string; invitationId: string | null }): Promise<AccountRow> {
+export async function insertAccount(db: Db, input: { tenantId: string; displayName: string; invitationId: string | null; identityId: string | null; verification?: 'guest' | 'verified' }): Promise<AccountRow> {
   const result = await db.query<AccountRow>(
-    `INSERT INTO connect_schema.customer_accounts (tenant_id, display_name, created_via_invitation_id) VALUES ($1, $2, $3)
+    `INSERT INTO connect_schema.customer_accounts (tenant_id, display_name, created_via_invitation_id, identity_id, verification) VALUES ($1, $2, $3, $4, $5)
      RETURNING id, tenant_id, display_name, status, created_at, last_seen_at`,
-    [input.tenantId, input.displayName, input.invitationId],
+    [input.tenantId, input.displayName, input.invitationId, input.identityId, input.verification ?? 'verified'],
   );
   return result.rows[0];
 }
 
-export async function upsertIdentity(db: Db, input: { accountId: string; tenantId: string; provider: 'phone' | 'email'; subject: string; verified: boolean }): Promise<void> {
+export async function accountByIdentityId(db: Db, identityId: string): Promise<AccountRow | null> {
+  const result = await db.query<AccountRow>(
+    `SELECT id, tenant_id, display_name, status, created_at, last_seen_at FROM connect_schema.customer_accounts WHERE identity_id = $1`,
+    [identityId],
+  );
+  return result.rows[0] ?? null;
+}
+
+/** Số tin chưa đọc của một khách ở tenant này (cho danh sách doanh nghiệp của danh tính). */
+export async function customerUnread(db: Db, accountId: string): Promise<number> {
+  const result = await db.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM connect_schema.messages m
+       JOIN connect_schema.participants p ON p.conversation_id = m.conversation_id AND p.participant_type = 'customer' AND p.participant_id = $1 AND p.left_at IS NULL
+       LEFT JOIN connect_schema.reads r ON r.conversation_id = m.conversation_id AND r.participant_type = 'customer' AND r.participant_id = $1
+       LEFT JOIN connect_schema.conversation_prefs pr ON pr.conversation_id = m.conversation_id AND pr.participant_type = 'customer' AND pr.participant_id = $1
+      WHERE m.deleted_at IS NULL AND m.kind = 'text' AND NOT (m.sender_type = 'customer' AND m.sender_id = $1)
+        AND m.seq > greatest(coalesce(r.last_read_seq, 0), coalesce(pr.cleared_seq, 0)) AND coalesce(pr.muted, false) = false`,
+    [accountId],
+  );
+  return result.rows[0]?.n ?? 0;
+}
+
+export async function upsertIdentity(db: Db, input: { accountId: string; tenantId: string; provider: 'phone'; subject: string; verified: boolean }): Promise<void> {
   await db.query(
     `INSERT INTO connect_schema.customer_identities (account_id, tenant_id, provider, subject, verified_at)
      VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN now() END)
@@ -69,7 +83,7 @@ export async function upsertIdentity(db: Db, input: { accountId: string; tenantI
 }
 
 export async function countActiveAccounts(db: Db): Promise<number> {
-  const result = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM connect_schema.customer_accounts WHERE status <> 'deleted'`);
+  const result = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM connect_schema.customer_accounts WHERE status NOT IN ('deleted', 'left')`);
   return result.rows[0]?.n ?? 0;
 }
 
@@ -96,12 +110,12 @@ export interface SessionRow {
 
 export async function insertSession(
   db: Db,
-  input: { accountId: string; tenantId: string; refreshHash: string; userAgent: string; ipHash: string | null; platform: string; ttlDays: number },
+  input: { accountId: string; tenantId: string; refreshHash: string; userAgent: string; ipHash: string | null; platform: string; ttlDays: number; identitySessionId?: string | null },
 ): Promise<string> {
   const result = await db.query<{ id: string }>(
-    `INSERT INTO connect_schema.customer_sessions (account_id, tenant_id, refresh_hash, user_agent, ip_hash, platform, expires_at)
-     VALUES ($1, $2, $3, $4, $5, $6, now() + ($7 || ' days')::interval) RETURNING id`,
-    [input.accountId, input.tenantId, input.refreshHash, input.userAgent.slice(0, 300), input.ipHash, input.platform, String(input.ttlDays)],
+    `INSERT INTO connect_schema.customer_sessions (account_id, tenant_id, refresh_hash, user_agent, ip_hash, platform, expires_at, identity_session_id)
+     VALUES ($1, $2, $3, $4, $5, $6, now() + ($7 || ' days')::interval, $8) RETURNING id`,
+    [input.accountId, input.tenantId, input.refreshHash, input.userAgent.slice(0, 300), input.ipHash, input.platform, String(input.ttlDays), input.identitySessionId ?? null],
   );
   return result.rows[0].id;
 }
@@ -144,6 +158,11 @@ export async function revokeSession(db: Db, sessionId: string, accountId?: strin
   await db.query(`UPDATE connect_schema.customer_devices SET disabled_at = now() WHERE session_id = $1 AND disabled_at IS NULL`, [sessionId]);
 }
 
+export async function revokeSessionsOfIdentitySession(db: Db, identitySessionId: string): Promise<void> {
+  await db.query(`UPDATE connect_schema.customer_devices SET disabled_at = now() WHERE disabled_at IS NULL AND session_id IN (SELECT id FROM connect_schema.customer_sessions WHERE identity_session_id = $1)`, [identitySessionId]);
+  await db.query(`UPDATE connect_schema.customer_sessions SET revoked_at = now() WHERE identity_session_id = $1 AND revoked_at IS NULL`, [identitySessionId]);
+}
+
 export async function revokeAccountSessions(db: Db, accountId: string): Promise<void> {
   await db.query(`UPDATE connect_schema.customer_sessions SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL`, [accountId]);
   await db.query(`UPDATE connect_schema.customer_devices SET disabled_at = now() WHERE account_id = $1 AND disabled_at IS NULL`, [accountId]);
@@ -172,64 +191,6 @@ export async function removeDevice(db: Db, accountId: string, kind: string, toke
   await db.query(`UPDATE connect_schema.customer_devices SET disabled_at = now() WHERE account_id = $1 AND kind = $2 AND token = $3`, [accountId, kind, token]);
 }
 
-/* ------------------------------------ OTP ----------------------------------- */
-
-export interface OtpRow {
-  readonly id: string;
-  readonly tenant_id: string;
-  readonly phone: string;
-  readonly email: string | null;
-  readonly channel: string;
-  readonly invitation_id: string | null;
-  readonly code_hash: string;
-  readonly status: 'pending' | 'verified' | 'locked' | 'expired' | 'suppressed';
-  readonly attempts: number;
-  readonly max_attempts: number;
-  readonly expires_at: Date;
-  readonly resend_after: Date;
-}
-
-export async function insertOtp(
-  db: Db,
-  input: { id: string; tenantId: string; phone: string; email: string | null; channel: string; invitationId: string | null; codeHash: string; status: 'pending' | 'suppressed'; maxAttempts: number; ttlSeconds: number; resendSeconds: number; ipHash: string | null },
-): Promise<void> {
-  await db.query(
-    `INSERT INTO connect_schema.otp_requests (id, tenant_id, phone, email, channel, invitation_id, code_hash, status, max_attempts, expires_at, resend_after, ip_hash)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + ($10 || ' seconds')::interval, now() + ($11 || ' seconds')::interval, $12)`,
-    [input.id, input.tenantId, input.phone, input.email, input.channel, input.invitationId, input.codeHash, input.status, input.maxAttempts, String(input.ttlSeconds), String(input.resendSeconds), input.ipHash],
-  );
-}
-
-export async function setOtpDelivery(db: Db, id: string, messageId: string | null, status: 'pending' | 'suppressed'): Promise<void> {
-  await db.query(`UPDATE connect_schema.otp_requests SET provider_message_id = $2, status = $3 WHERE id = $1 AND status IN ('pending', 'suppressed')`, [id, messageId, status]);
-}
-
-export async function otpById(db: Db, id: string): Promise<OtpRow | null> {
-  const result = await db.query<OtpRow>(`SELECT * FROM connect_schema.otp_requests WHERE id = $1`, [id]);
-  return result.rows[0] ?? null;
-}
-
-/** Tăng số lần thử một cách nguyên tử; `null` nếu yêu cầu không còn thử được (hết hạn, đã khoá, đã dùng, hết lượt). */
-export async function consumeOtpAttempt(db: Db, id: string): Promise<OtpRow | null> {
-  const result = await db.query<OtpRow>(
-    `UPDATE connect_schema.otp_requests SET attempts = attempts + 1,
-            status = CASE WHEN attempts + 1 >= max_attempts THEN 'locked' ELSE status END
-      WHERE id = $1 AND status = 'pending' AND expires_at > now() AND attempts < max_attempts RETURNING *`,
-    [id],
-  );
-  return result.rows[0] ?? null;
-}
-
-/** Đánh dấu đã dùng; chỉ MỘT lời gọi thắng (mã không dùng lại được). Giữ được ngay cả khi lần thử cuối vừa chuyển trạng thái sang 'locked'. */
-export async function markOtpVerified(db: Db, id: string): Promise<boolean> {
-  const result = await db.query(
-    `UPDATE connect_schema.otp_requests SET status = 'verified', verified_at = now()
-      WHERE id = $1 AND status IN ('pending', 'locked') AND verified_at IS NULL AND expires_at > now()`,
-    [id],
-  );
-  return (result.rowCount ?? 0) === 1;
-}
-
 /* ---------------------------------- Lời mời ---------------------------------- */
 
 export interface InvitationRow {
@@ -244,17 +205,22 @@ export interface InvitationRow {
   readonly used_count: number;
   readonly revoked_at: Date | null;
   readonly created_at: Date;
+  readonly invitee_name: string | null;
+  readonly invitee_phone: string | null;
+  readonly shared: boolean;
 }
+
+const INVITATION_COLUMNS = `id, kind, label, code_hint, assigned_user_id, group_conversation_id, expires_at, max_uses, used_count, revoked_at, created_at, invitee_name, invitee_phone, shared`;
 
 export async function insertInvitation(
   db: Db,
-  input: { tenantId: string; kind: 'tenant' | 'group'; codeHash: string; codeHint: string; label: string; assignedUserId: string | null; groupConversationId: string | null; expiresAt: Date; maxUses: number | null; createdBy: string },
+  input: { tenantId: string; kind: 'tenant' | 'group'; codeHash: string; codeHint: string; label: string; assignedUserId: string | null; groupConversationId: string | null; expiresAt: Date; maxUses: number | null; createdBy: string; inviteeName?: string | null; inviteePhone?: string | null; shared?: boolean },
 ): Promise<InvitationRow> {
   const result = await db.query<InvitationRow>(
     `INSERT INTO connect_schema.customer_invitations
-       (tenant_id, kind, code_hash, code_hint, label, assigned_user_id, group_conversation_id, expires_at, max_uses, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, kind, label, code_hint, assigned_user_id, group_conversation_id, expires_at, max_uses, used_count, revoked_at, created_at`,
-    [input.tenantId, input.kind, input.codeHash, input.codeHint, input.label, input.assignedUserId, input.groupConversationId, input.expiresAt, input.maxUses, input.createdBy],
+       (tenant_id, kind, code_hash, code_hint, label, assigned_user_id, group_conversation_id, expires_at, max_uses, created_by, invitee_name, invitee_phone, shared)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING ${INVITATION_COLUMNS}`,
+    [input.tenantId, input.kind, input.codeHash, input.codeHint, input.label, input.assignedUserId, input.groupConversationId, input.expiresAt, input.maxUses, input.createdBy, input.inviteeName ?? null, input.inviteePhone ?? null, input.shared ?? false],
   );
   return result.rows[0];
 }
@@ -262,7 +228,7 @@ export async function insertInvitation(
 /** Mời dùng được ngay bây giờ (chưa tiêu thụ lượt). */
 export async function usableInvitation(db: Db, codeHash: string): Promise<InvitationRow | null> {
   const result = await db.query<InvitationRow>(
-    `SELECT id, kind, label, code_hint, assigned_user_id, group_conversation_id, expires_at, max_uses, used_count, revoked_at, created_at
+    `SELECT ${INVITATION_COLUMNS}
        FROM connect_schema.customer_invitations
       WHERE code_hash = $1 AND revoked_at IS NULL AND expires_at > now() AND (max_uses IS NULL OR used_count < max_uses)`,
     [codeHash],
@@ -272,7 +238,7 @@ export async function usableInvitation(db: Db, codeHash: string): Promise<Invita
 
 export async function invitationById(db: Db, id: string): Promise<InvitationRow | null> {
   const result = await db.query<InvitationRow>(
-    `SELECT id, kind, label, code_hint, assigned_user_id, group_conversation_id, expires_at, max_uses, used_count, revoked_at, created_at
+    `SELECT ${INVITATION_COLUMNS}
        FROM connect_schema.customer_invitations WHERE id = $1`,
     [id],
   );
@@ -295,7 +261,7 @@ export async function redeemInvitation(db: Db, invitationId: string, accountId: 
 
 export async function listInvitations(db: Db): Promise<StaffInvitation[]> {
   const result = await db.query<InvitationRow>(
-    `SELECT id, kind, label, code_hint, assigned_user_id, group_conversation_id, expires_at, max_uses, used_count, revoked_at, created_at
+    `SELECT ${INVITATION_COLUMNS}
        FROM connect_schema.customer_invitations ORDER BY created_at DESC LIMIT 200`,
   );
   return result.rows.map(invitationDto);
@@ -311,7 +277,7 @@ export function invitationDto(row: InvitationRow): StaffInvitation {
   const state: StaffInvitation['state'] = row.revoked_at ? 'revoked' : new Date(row.expires_at).getTime() <= now ? 'expired' : row.max_uses !== null && row.used_count >= row.max_uses ? 'used_up' : 'active';
   return {
     id: row.id, kind: row.kind, label: row.label, codeHint: row.code_hint, assignedUserId: row.assigned_user_id, groupConversationId: row.group_conversation_id,
-    expiresAt: iso(row.expires_at) as string, maxUses: row.max_uses, usedCount: row.used_count, revokedAt: iso(row.revoked_at), createdAt: iso(row.created_at) as string, state,
+    expiresAt: iso(row.expires_at) as string, maxUses: row.max_uses, usedCount: row.used_count, revokedAt: iso(row.revoked_at), createdAt: iso(row.created_at) as string, inviteeName: row.invitee_name, inviteePhone: row.invitee_phone, shared: row.shared, state,
   };
 }
 
@@ -327,9 +293,14 @@ export interface ConversationRow {
   readonly last_message_at: Date | null;
   readonly last_message_preview: string | null;
   readonly created_at: Date;
+  readonly group_settings: Record<string, unknown>;
+  readonly avatar_version: number | null;
+  readonly dissolved_at: Date | null;
 }
 
-const CONVERSATION_COLUMNS = `c.id, c.kind, c.title, c.customer_id, c.status, c.assigned_user_id, c.last_message_at, c.last_message_preview, c.created_at`;
+export const CONVERSATION_COLUMNS_PUBLIC = `id, kind, title, customer_id, status, assigned_user_id, last_message_at, last_message_preview, created_at, group_settings, avatar_version, dissolved_at`;
+
+const CONVERSATION_COLUMNS = `c.id, c.kind, c.title, c.customer_id, c.status, c.assigned_user_id, c.last_message_at, c.last_message_preview, c.created_at, c.group_settings, c.avatar_version, c.dissolved_at`;
 
 export async function conversationById(db: Db, id: string): Promise<ConversationRow | null> {
   const result = await db.query<ConversationRow>(`SELECT ${CONVERSATION_COLUMNS} FROM connect_schema.conversations c WHERE c.id = $1`, [id]);
@@ -437,21 +408,34 @@ export interface MessageRow {
   readonly body: string;
   readonly created_at: Date;
   readonly deleted_at: Date | null;
+  readonly kind: 'text' | 'system';
+  readonly reply_to_id: string | null;
+  readonly mentions: string[];
+  readonly system_event: Record<string, unknown> | null;
+  readonly edited_at: Date | null;
+  readonly updated_at: Date;
 }
+
+export const MESSAGE_COLUMNS = `id, seq::text, conversation_id, sender_type, sender_id, sender_name, body, created_at, deleted_at, kind, reply_to_id, mentions, system_event, edited_at, updated_at`;
+
+export const MESSAGE_COLUMNS_PREFIXED = (alias: string): string => MESSAGE_COLUMNS.split(', ').map((c) => (c === 'seq::text' ? `${alias}.seq::text AS seq` : `${alias}.${c}`)).join(', ');
 
 export async function insertMessage(
   db: Db,
-  input: { conversationId: string; senderType: 'staff' | 'customer' | 'system'; senderId: string | null; senderName: string; body: string; clientMsgId: string | null },
+  input: {
+    conversationId: string; senderType: 'staff' | 'customer' | 'system'; senderId: string | null; senderName: string; body: string; clientMsgId: string | null;
+    kind?: 'text' | 'system'; replyToId?: string | null; mentions?: readonly string[]; systemEvent?: Record<string, unknown> | null;
+  },
 ): Promise<{ row: MessageRow; duplicate: boolean }> {
   const inserted = await db.query<MessageRow>(
-    `INSERT INTO connect_schema.messages (conversation_id, sender_type, sender_id, sender_name, body, client_msg_id)
-     VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING
-     RETURNING id, seq::text, conversation_id, sender_type, sender_id, sender_name, body, created_at, deleted_at`,
-    [input.conversationId, input.senderType, input.senderId, input.senderName, input.body, input.clientMsgId],
+    `INSERT INTO connect_schema.messages (conversation_id, sender_type, sender_id, sender_name, body, client_msg_id, kind, reply_to_id, mentions, system_event)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid[], $10::jsonb) ON CONFLICT DO NOTHING
+     RETURNING ${MESSAGE_COLUMNS}`,
+    [input.conversationId, input.senderType, input.senderId, input.senderName, input.body, input.clientMsgId, input.kind ?? 'text', input.replyToId ?? null, input.mentions ?? [], input.systemEvent ? JSON.stringify(input.systemEvent) : null],
   );
   if (inserted.rows[0]) return { row: inserted.rows[0], duplicate: false };
   const existing = await db.query<MessageRow>(
-    `SELECT id, seq::text, conversation_id, sender_type, sender_id, sender_name, body, created_at, deleted_at FROM connect_schema.messages
+    `SELECT ${MESSAGE_COLUMNS} FROM connect_schema.messages
       WHERE conversation_id = $1 AND sender_type = $2 AND sender_id IS NOT DISTINCT FROM $3 AND client_msg_id = $4`,
     [input.conversationId, input.senderType, input.senderId, input.clientMsgId],
   );
@@ -466,18 +450,18 @@ export async function touchConversationLast(db: Db, id: string, preview: string,
   );
 }
 
-export async function messagesPage(db: Db, conversationId: string, options: { beforeSeq?: number; limit: number }): Promise<MessageRow[]> {
+export async function messagesPage(db: Db, conversationId: string, options: { beforeSeq?: number; limit: number; afterSeq?: number }): Promise<MessageRow[]> {
   const result = await db.query<MessageRow>(
-    `SELECT id, seq::text, conversation_id, sender_type, sender_id, sender_name, body, created_at, deleted_at FROM connect_schema.messages
-      WHERE conversation_id = $1 AND ($2::bigint IS NULL OR seq < $2) ORDER BY seq DESC LIMIT $3`,
-    [conversationId, options.beforeSeq ?? null, options.limit],
+    `SELECT ${MESSAGE_COLUMNS} FROM connect_schema.messages
+      WHERE conversation_id = $1 AND ($2::bigint IS NULL OR seq < $2) AND seq > $4 ORDER BY seq DESC LIMIT $3`,
+    [conversationId, options.beforeSeq ?? null, options.limit, options.afterSeq ?? 0],
   );
   return result.rows.reverse();
 }
 
 export async function messageById(db: Db, conversationId: string, id: string): Promise<MessageRow | null> {
   const result = await db.query<MessageRow>(
-    `SELECT id, seq::text, conversation_id, sender_type, sender_id, sender_name, body, created_at, deleted_at FROM connect_schema.messages WHERE conversation_id = $1 AND id = $2`,
+    `SELECT ${MESSAGE_COLUMNS} FROM connect_schema.messages WHERE conversation_id = $1 AND id = $2`,
     [conversationId, id],
   );
   return result.rows[0] ?? null;
@@ -646,17 +630,16 @@ export async function audit(db: Db, input: { actorType: 'staff' | 'customer' | '
   );
 }
 
-export function staffCustomerDto(row: { id: string; display_name: string; status: 'active' | 'blocked' | 'deleted'; created_at: Date; last_seen_at: Date | null; phone: string | null; email: string | null; phone_verified: boolean | null }): StaffCustomer {
+export function staffCustomerDto(row: { id: string; display_name: string; status: 'active' | 'blocked' | 'deleted' | 'left'; created_at: Date; last_seen_at: Date | null; phone: string | null; phone_verified: boolean | null; verification?: 'guest' | 'verified' | null }): StaffCustomer {
   return {
-    id: row.id, displayName: row.display_name, phone: row.phone ?? '', email: row.email, status: row.status, phoneVerified: Boolean(row.phone_verified),
+    id: row.id, displayName: row.display_name, phone: row.phone ?? '', status: row.status, phoneVerified: Boolean(row.phone_verified), verification: row.verification === 'guest' ? 'guest' : 'verified',
     createdAt: iso(row.created_at) as string, lastSeenAt: iso(row.last_seen_at),
   };
 }
 
 export const CUSTOMER_JOIN = `
   LEFT JOIN connect_schema.customer_accounts ca ON ca.id = c.customer_id
-  LEFT JOIN connect_schema.customer_identities ip ON ip.account_id = ca.id AND ip.provider = 'phone'
-  LEFT JOIN connect_schema.customer_identities ie ON ie.account_id = ca.id AND ie.provider = 'email'`;
+  LEFT JOIN connect_schema.customer_identities ip ON ip.account_id = ca.id AND ip.provider = 'phone'`;
 
 export { iso };
 

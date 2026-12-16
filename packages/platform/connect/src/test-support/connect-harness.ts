@@ -6,6 +6,7 @@ import { TENANT_CORE_MIGRATIONS } from '@enterprise-platform/platform-entitlemen
 import { HttpException } from '@nestjs/common';
 import { Pool, type PoolClient } from 'pg';
 import { ConnectAuthService } from '../lib/connect-auth.service.js';
+import { ConnectChat } from '../lib/connect-chat.service.js';
 import { ConnectCustomerService } from '../lib/connect-customer.service.js';
 import type { ConnectDatabases, ConnectLimits } from '../lib/connect-deps.js';
 import { NoopFileScanner, type ConnectStorage } from '../lib/connect-files.js';
@@ -15,7 +16,7 @@ import { ConnectPlatformStore } from '../lib/connect-platform-store.js';
 import { MemoryRateStore } from '../lib/connect-rate-limiter.js';
 import { ConnectSecrets } from '../lib/connect-secrets.js';
 import { ConnectStaffService, type StaffPrincipal } from '../lib/connect-staff.service.js';
-import { CustomerTokens } from '../lib/customer-tokens.js';
+import { CustomerTokens, IdentityTokens } from '../lib/customer-tokens.js';
 import { FakeOtpProvider } from '../lib/otp-providers.js';
 
 export const ADMIN_URL = process.env['CONNECT_TEST_ADMIN_URL'];
@@ -98,6 +99,8 @@ export interface Harness {
   readonly rates: MemoryRateStore;
   readonly secrets: ConnectSecrets;
   readonly tokens: CustomerTokens;
+  readonly identityTokens: IdentityTokens;
+  readonly chat: ConnectChat;
   readonly fake: FakeOtpProvider;
   readonly platform: ConnectPlatformStore;
   readonly otp: ConnectOtpService;
@@ -162,18 +165,20 @@ export async function buildHarness(): Promise<Harness> {
   const rates = new MemoryRateStore();
   const secrets = ConnectSecrets.fromSecret(SECRET);
   const tokens = new CustomerTokens('customer-session-secret-for-tests-0123456789');
+  const identityTokens = new IdentityTokens('customer-session-secret-for-tests-0123456789');
   const fake = new FakeOtpProvider();
   const platform = new ConnectPlatformStore(platformPool);
-  const otp = new ConnectOtpService(databases, platform, limits, rates, secrets, { fake }, { zaloReady: async () => false, emailReady: () => false }, noCaptcha);
-  const auth = new ConnectAuthService(databases, platform, limits, otp, tokens, null);
+  const otp = new ConnectOtpService(databases, platform, limits, rates, secrets, { fake }, { zaloReady: async () => false }, noCaptcha);
+  const auth = new ConnectAuthService(databases, platform, limits, otp, tokens, identityTokens, null);
   const storage = new FakeStorage();
   const messaging = new ConnectMessaging(databases);
   const scanner = new NoopFileScanner();
-  const customers = new ConnectCustomerService(databases, platform, limits, messaging, storage, scanner);
-  const staff = new ConnectStaffService(databases, limits, messaging, storage, scanner, 'https://connect.svndts.com');
+  const chat = new ConnectChat(databases, messaging, storage, async (tenantId) => (tenantId === a.id ? a.name : b.name));
+  const customers = new ConnectCustomerService(databases, limits, chat, storage, scanner);
+  const staff = new ConnectStaffService(databases, limits, chat, storage, scanner, 'https://connect.svndts.com');
 
   return {
-    admin, platformPool, tenants: { a, b }, databases, limits, rates, secrets, tokens, fake, platform, otp, auth, customers, staff, storage, migrationRoot: root,
+    admin, platformPool, tenants: { a, b }, databases, limits, rates, secrets, tokens, identityTokens, chat, fake, platform, otp, auth, customers, staff, storage, migrationRoot: root,
     async close() {
       await Promise.all([a.pool.end(), b.pool.end(), platformPool.end()]);
       for (const name of created) await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);

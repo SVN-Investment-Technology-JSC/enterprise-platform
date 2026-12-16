@@ -1,16 +1,29 @@
-import { CUSTOMER_REFRESH_COOKIE, type CustomerSessionResponse, type RegisterDeviceBody, type RequestOtpBody, type SendMessageBody, type VerifyOtpBody } from '@enterprise-platform/contracts-connect';
-import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
+import {
+  CUSTOMER_REFRESH_COOKIE,
+  IDENTITY_REFRESH_COOKIE,
+  type CustomerSessionResponse,
+  type IdentitySessionResponse,
+  type JoinTenantBody,
+  type RegisterDeviceBody,
+  type RequestOtpBody,
+  type StartGuestBody,
+  type VerifyOtpBody,
+} from '@enterprise-platform/contracts-connect';
+import type { ReactChatMessageRequest, SendChatMessageRequest, UpdateChatConversationRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
+import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { ConnectAuthService, type IssuedSession } from './connect-auth.service.js';
-import { clearCustomerCookies, requestContext, wantsTokens, writeCustomerCookies } from './connect-cookies.js';
-import { ConnectCustomerService } from './connect-customer.service.js';
+import { ConnectAuthService, type IssuedIdentity, type IssuedSession } from './connect-auth.service.js';
+import { clearIdentityCookies, clearTenantCookies, requestContext, wantsTokens, writeIdentityCookies, writeTenantCookies } from './connect-cookies.js';
+import { customerViewer, ConnectCustomerService } from './connect-customer.service.js';
 import { ConnectOtpService } from './connect-otp.service.js';
 
 const NO_STORE = 'no-store';
 
 /**
- * API của KHÁCH (`/api/connect/v1`). Xác thực bằng thẻ khách (cookie `ep_connect` hoặc Bearer `cx1...`), khác hẳn nhân viên. Route ghi dùng cookie phải kèm
- * `x-connect-csrf`. Tenant luôn lấy từ thẻ; không có tham số `tenant_id` ở bất kỳ route nào.
+ * API của KHÁCH (`/api/connect/v1`). Hai loại thẻ, KHÔNG thay thế nhau:
+ *  - thẻ DANH TÍNH (cookie `ep_connect_id` / Bearer `cid1.`): chỉ các route `identity/*` (liệt kê doanh nghiệp, đổi lấy thẻ theo tenant, đổi số, xoá danh tính);
+ *  - thẻ THEO TENANT (cookie `ep_connect` / Bearer `cx1.`): mọi route dữ liệu chat (`chat/*`...). Tenant luôn lấy từ thẻ; không có tham số `tenant_id` ở route nào.
+ * Route ghi dùng cookie phải kèm `x-connect-csrf`. Route chat mirror chat nội bộ (`/api/platform/v1/chat`) cùng hậu tố để giao diện và mobile tái dùng.
  */
 @Controller('connect/v1')
 export class ConnectCustomerController {
@@ -28,6 +41,15 @@ export class ConnectCustomerController {
     return { ...(await this.auth.portal(tenantCode, invitation)), captchaSiteKey: this.auth.captchaSiteKey };
   }
 
+  /** "Bắt đầu" không OTP bằng link/QR: luồng MẶC ĐỊNH của mọi khách (có hay không có Zalo). */
+  @Post('guest/start')
+  @HttpCode(200)
+  @Header('Cache-Control', NO_STORE)
+  async startGuest(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: StartGuestBody) {
+    return this.respondTenant(request, response, await this.auth.startGuest(body, requestContext(request)));
+  }
+
+  /** Xin mã OTP Zalo để xác minh số điện thoại (TUỲ CHỌN; chỉ chạy khi OA đã cấu hình, nếu không thì phản hồi chung nhưng không gửi gì). */
   @Post('auth/otp/request')
   @HttpCode(200)
   @Header('Cache-Control', NO_STORE)
@@ -39,19 +61,17 @@ export class ConnectCustomerController {
   @HttpCode(200)
   @Header('Cache-Control', NO_STORE)
   async verify(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: VerifyOtpBody) {
-    const issued = await this.auth.verify(body, requestContext(request));
-    return this.respond(request, response, issued);
+    return this.respondIdentity(request, response, await this.auth.verify(body, requestContext(request)));
   }
 
+  /** Làm mới thẻ THEO TENANT (xoay vòng refresh). */
   @Post('auth/refresh')
   @HttpCode(200)
   @Header('Cache-Control', NO_STORE)
   async refresh(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: { refreshToken?: string } | undefined) {
     const fromCookie = request.cookies?.[CUSTOMER_REFRESH_COOKIE] as string | undefined;
-    // Cookie refresh chỉ gửi tới đường /auth và SameSite=Strict; vẫn đòi CSRF khi dùng cookie.
-    if (fromCookie) this.auth.requireCsrf(request);
-    const issued = await this.auth.refresh(body?.refreshToken ?? fromCookie, requestContext(request));
-    return this.respond(request, response, issued);
+    if (fromCookie && !body?.refreshToken) this.auth.requireCsrf(request);
+    return this.respondTenant(request, response, await this.auth.refresh(body?.refreshToken ?? fromCookie, requestContext(request)));
   }
 
   @Post('auth/logout')
@@ -60,15 +80,168 @@ export class ConnectCustomerController {
     const principal = await this.auth.principal(request);
     this.auth.requireCsrf(request);
     await this.auth.logout(principal);
-    clearCustomerCookies(response);
+    clearTenantCookies(response);
   }
 
-  private respond(request: Request, response: Response, issued: IssuedSession): CustomerSessionResponse {
-    writeCustomerCookies(response, issued);
+  private respondTenant(request: Request, response: Response, issued: IssuedSession): CustomerSessionResponse {
+    writeTenantCookies(response, issued);
     return wantsTokens(request) ? { ...issued.response, accessToken: issued.accessToken, refreshToken: issued.refreshToken } : issued.response;
   }
 
-  /* ------------------------------ Hồ sơ, phiên ------------------------------ */
+  private respondIdentity(request: Request, response: Response, issued: IssuedIdentity): IdentitySessionResponse {
+    writeIdentityCookies(response, issued);
+    const mobile = wantsTokens(request);
+    const tenantSession = issued.tenantSession && mobile ? { ...issued.tenantSession.response, accessToken: issued.tenantSession.accessToken, refreshToken: issued.tenantSession.refreshToken } : (issued.tenantSession?.response ?? null);
+    return { ...issued.response, session: tenantSession, ...(mobile ? { accessToken: issued.accessToken, refreshToken: issued.refreshToken } : {}) };
+  }
+
+  /* ------------------------ Ghép thiết bị bằng QR / mã ngắn ------------------------ */
+
+  @Post('pairing/start')
+  @HttpCode(200)
+  @Header('Cache-Control', NO_STORE)
+  async pairingStart(@Req() request: Request, @Body() body: { deviceName?: string }) {
+    return this.auth.startPairing(body, requestContext(request));
+  }
+
+  @Post('pairing/claim')
+  @HttpCode(200)
+  @Header('Cache-Control', NO_STORE)
+  async pairingClaim(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: { pairingId?: string; pollSecret?: string }) {
+    const result = await this.auth.claimPairing(body?.pairingId, body?.pollSecret, requestContext(request));
+    return result.session ? { status: result.status, session: this.respondTenant(request, response, result.session) } : { status: result.status };
+  }
+
+  @Get('pairing/:code')
+  @Header('Cache-Control', NO_STORE)
+  async pairingInfo(@Req() request: Request, @Param('code') code: string) {
+    return this.auth.pairingInfo(await this.auth.principal(request), code);
+  }
+
+  @Post('pairing/:code/approve')
+  @HttpCode(204)
+  async pairingApprove(@Req() request: Request, @Param('code') code: string): Promise<void> {
+    const principal = await this.auth.principal(request);
+    this.auth.requireCsrf(request);
+    await this.auth.decidePairing(principal, code, true);
+  }
+
+  @Post('pairing/:code/deny')
+  @HttpCode(204)
+  async pairingDeny(@Req() request: Request, @Param('code') code: string): Promise<void> {
+    const principal = await this.auth.principal(request);
+    this.auth.requireCsrf(request);
+    await this.auth.decidePairing(principal, code, false);
+  }
+
+  /* --------------------- Nâng cấp vãng lai → đã xác minh (tuỳ chọn) --------------------- */
+
+  @Post('upgrade/request')
+  @HttpCode(200)
+  @Header('Cache-Control', NO_STORE)
+  async upgradeRequest(@Req() request: Request, @Body() body: { phone?: string }) {
+    const principal = await this.auth.principal(request);
+    this.auth.requireCsrf(request);
+    return this.auth.requestUpgrade(principal, body, requestContext(request));
+  }
+
+  @Post('upgrade/verify')
+  @HttpCode(200)
+  @Header('Cache-Control', NO_STORE)
+  async upgradeVerify(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: { requestId?: string; code?: string }) {
+    const principal = await this.auth.principal(request);
+    this.auth.requireCsrf(request);
+    return this.respondIdentity(request, response, await this.auth.verifyUpgrade(principal, body, requestContext(request)));
+  }
+
+  /* ----------------------- Danh tính: nhiều doanh nghiệp, đổi thẻ ----------------------- */
+
+  @Post('identity/refresh')
+  @HttpCode(200)
+  @Header('Cache-Control', NO_STORE)
+  async identityRefresh(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: { refreshToken?: string } | undefined) {
+    const fromCookie = request.cookies?.[IDENTITY_REFRESH_COOKIE] as string | undefined;
+    if (fromCookie && !body?.refreshToken) this.auth.requireCsrf(request);
+    return this.respondIdentity(request, response, await this.auth.refreshIdentity(body?.refreshToken ?? fromCookie));
+  }
+
+  @Get('identity/tenants')
+  @Header('Cache-Control', NO_STORE)
+  async identityTenants(@Req() request: Request) {
+    const identity = await this.auth.identityPrincipal(request);
+    return { identity: { id: identity.identityId, displayName: identity.displayName }, tenants: await this.auth.tenants(identity.identityId) };
+  }
+
+  /** Đổi doanh nghiệp: thẻ danh tính → thẻ theo tenant (không OTP lại). */
+  @Post('identity/tenants/:tenantCode/token')
+  @HttpCode(200)
+  @Header('Cache-Control', NO_STORE)
+  async identityToken(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Param('tenantCode') tenantCode: string) {
+    const identity = await this.auth.identityPrincipal(request);
+    this.auth.requireCsrf(request);
+    return this.respondTenant(request, response, await this.auth.tenantToken(identity, tenantCode, requestContext(request)));
+  }
+
+  /** Xác nhận "Tham gia <doanh nghiệp>?" bằng lời mời mới. */
+  @Post('identity/join')
+  @HttpCode(200)
+  @Header('Cache-Control', NO_STORE)
+  async identityJoin(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: JoinTenantBody) {
+    const identity = await this.auth.identityPrincipal(request);
+    this.auth.requireCsrf(request);
+    const result = await this.auth.join(identity, body, requestContext(request));
+    return { tenants: result.tenants, session: this.respondTenant(request, response, result.session) };
+  }
+
+  @Get('identity/sessions')
+  @Header('Cache-Control', NO_STORE)
+  async identitySessions(@Req() request: Request) {
+    return this.auth.identitySessions(await this.auth.identityPrincipal(request));
+  }
+
+  @Post('identity/logout')
+  @HttpCode(204)
+  async identityLogout(@Req() request: Request, @Res({ passthrough: true }) response: Response): Promise<void> {
+    const identity = await this.auth.identityPrincipal(request);
+    this.auth.requireCsrf(request);
+    await this.auth.logoutIdentity(identity);
+    clearIdentityCookies(response);
+  }
+
+  @Post('identity/phone/request')
+  @HttpCode(200)
+  async phoneRequest(@Req() request: Request, @Body() body: { phone?: string }) {
+    const identity = await this.auth.identityPrincipal(request);
+    this.auth.requireCsrf(request);
+    return this.auth.requestPhoneChange(identity, body?.phone, requestContext(request));
+  }
+
+  @Post('identity/phone/verify')
+  @HttpCode(200)
+  async phoneVerify(@Req() request: Request, @Body() body: { requestId?: string; code?: string }) {
+    const identity = await this.auth.identityPrincipal(request);
+    this.auth.requireCsrf(request);
+    return this.auth.verifyPhoneChange(identity, body, requestContext(request));
+  }
+
+  @Post('identity/delete/request')
+  @HttpCode(200)
+  async deleteRequest(@Req() request: Request) {
+    const identity = await this.auth.identityPrincipal(request);
+    this.auth.requireCsrf(request);
+    return this.auth.requestDelete(identity, requestContext(request));
+  }
+
+  @Post('identity/delete/verify')
+  @HttpCode(204)
+  async deleteVerify(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: { requestId?: string; code?: string }): Promise<void> {
+    const identity = await this.auth.identityPrincipal(request);
+    this.auth.requireCsrf(request);
+    await this.auth.verifyDelete(identity, body, requestContext(request));
+    clearIdentityCookies(response);
+  }
+
+  /* ------------------------------ Hồ sơ, phiên, thiết bị (theo tenant) ------------------------------ */
 
   @Get('me')
   @Header('Cache-Control', NO_STORE)
@@ -114,71 +287,160 @@ export class ConnectCustomerController {
     await this.customers.removeDevice(principal, body?.kind, body?.token);
   }
 
-  /* ------------------------------ Hội thoại ------------------------------ */
+  /* ------------------- Chat: mirror `/api/platform/v1/chat` (cùng hậu tố) ------------------- */
 
-  @Get('conversations')
+  private async viewer(request: Request) {
+    const principal = await this.auth.principal(request);
+    return { principal, viewer: customerViewer(principal) };
+  }
+
+  private async writer(request: Request) {
+    const context = await this.viewer(request);
+    this.auth.requireCsrf(request);
+    return context;
+  }
+
+  @Get('chat/conversations')
   @Header('Cache-Control', NO_STORE)
   async conversations(@Req() request: Request) {
-    return this.customers.conversations(await this.auth.principal(request));
+    return this.customers.list((await this.viewer(request)).principal);
   }
 
-  @Get('conversations/:id')
+  @Get('chat/unread')
+  @Header('Cache-Control', NO_STORE)
+  async unread(@Req() request: Request) {
+    const { items, unreadTotal } = await this.customers.list((await this.viewer(request)).principal);
+    return { unreadTotal, conversations: items.map((c) => ({ conversationId: c.id, unreadCount: c.unreadCount })) };
+  }
+
+  @Post('chat/conversations/read-all')
+  @HttpCode(200)
+  async readAll(@Req() request: Request) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.readAll(principal.tenantId, viewer, await this.customers.conversationIds(principal));
+  }
+
+  @Get('chat/conversations/:id')
   @Header('Cache-Control', NO_STORE)
   async conversation(@Req() request: Request, @Param('id') id: string) {
-    return this.customers.conversation(await this.auth.principal(request), id);
+    const { principal, viewer } = await this.viewer(request);
+    await this.customers.chat.access(principal.tenantId, viewer, id);
+    return (await this.customers.chat.conversationViews(principal.tenantId, viewer, [id]))[0];
   }
 
-  @Get('conversations/:id/messages')
+  @Patch('chat/conversations/:id')
+  async updateConversation(@Req() request: Request, @Param('id') id: string, @Body() body: UpdateChatConversationRequest) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.updatePrefs(principal.tenantId, viewer, id, body);
+  }
+
+  @Get('chat/conversations/:id/messages')
   @Header('Cache-Control', NO_STORE)
   async messages(@Req() request: Request, @Param('id') id: string, @Query() query: { before?: string; limit?: string }) {
-    return this.customers.messages(await this.auth.principal(request), id, query);
+    const { principal, viewer } = await this.viewer(request);
+    return this.customers.chat.page(principal.tenantId, viewer, id, query);
   }
 
-  @Post('conversations/:id/messages')
+  @Get('chat/conversations/:id/messages/search')
+  @Header('Cache-Control', NO_STORE)
+  async search(@Req() request: Request, @Param('id') id: string, @Query() query: { q?: string; before?: string }) {
+    const { principal, viewer } = await this.viewer(request);
+    return this.customers.chat.search(principal.tenantId, viewer, id, query);
+  }
+
+  @Post('chat/conversations/:id/messages')
   @HttpCode(201)
-  async send(@Req() request: Request, @Param('id') id: string, @Body() body: SendMessageBody) {
-    const principal = await this.auth.principal(request);
-    this.auth.requireCsrf(request);
-    return this.customers.send(principal, id, body);
+  async send(@Req() request: Request, @Param('id') id: string, @Body() body: SendChatMessageRequest) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.send(principal.tenantId, viewer, id, body);
   }
 
-  @Post('conversations/:id/read')
+  @Post('chat/conversations/:id/read')
   @HttpCode(200)
   async read(@Req() request: Request, @Param('id') id: string) {
-    const principal = await this.auth.principal(request);
-    this.auth.requireCsrf(request);
-    return this.customers.markRead(principal, id);
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.markRead(principal.tenantId, viewer, id);
   }
 
-  @Post('conversations/:id/leave')
+  @Post('chat/conversations/:id/clear')
+  @HttpCode(204)
+  async clear(@Req() request: Request, @Param('id') id: string): Promise<void> {
+    const { principal, viewer } = await this.writer(request);
+    await this.customers.chat.clear(principal.tenantId, viewer, id, false);
+  }
+
+  @Post('chat/conversations/:id/delete')
+  @HttpCode(204)
+  async deleteConversation(@Req() request: Request, @Param('id') id: string): Promise<void> {
+    const { principal, viewer } = await this.writer(request);
+    await this.customers.chat.clear(principal.tenantId, viewer, id, true);
+  }
+
+  @Post('chat/conversations/:id/leave')
   @HttpCode(204)
   async leave(@Req() request: Request, @Param('id') id: string): Promise<void> {
-    const principal = await this.auth.principal(request);
-    this.auth.requireCsrf(request);
+    const { principal } = await this.writer(request);
     await this.customers.leave(principal, id);
+  }
+
+  @Patch('chat/messages/:id')
+  async edit(@Req() request: Request, @Param('id') id: string, @Body() body: UpdateChatMessageRequest) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.edit(principal.tenantId, viewer, id, body?.body, body?.mentions);
+  }
+
+  @Delete('chat/messages/:id')
+  @HttpCode(204)
+  async recall(@Req() request: Request, @Param('id') id: string): Promise<void> {
+    const { principal, viewer } = await this.writer(request);
+    await this.customers.chat.recall(principal.tenantId, viewer, id);
+  }
+
+  @Put('chat/messages/:id/reaction')
+  async react(@Req() request: Request, @Param('id') id: string, @Body() body: ReactChatMessageRequest) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.react(principal.tenantId, viewer, id, body?.reaction ?? null);
+  }
+
+  @Put('chat/messages/:id/pin')
+  async pin(@Req() request: Request, @Param('id') id: string) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.pin(principal.tenantId, viewer, id, true);
+  }
+
+  @Delete('chat/messages/:id/pin')
+  async unpin(@Req() request: Request, @Param('id') id: string) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.pin(principal.tenantId, viewer, id, false);
+  }
+
+  @Post('chat/messages/:id/forward')
+  @HttpCode(201)
+  async forward(@Req() request: Request, @Param('id') id: string, @Body() body: { conversationIds?: string[] }) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.forward(principal.tenantId, viewer, id, body?.conversationIds);
   }
 
   /* ---------------------------------- Tệp ---------------------------------- */
 
-  @Post('conversations/:id/attachments')
+  @Post('chat/attachments/uploads')
   @HttpCode(201)
-  async initiate(@Req() request: Request, @Param('id') id: string, @Body() body: never) {
-    const principal = await this.auth.principal(request);
-    this.auth.requireCsrf(request);
-    return this.customers.initiateAttachment(principal, id, body);
+  async initiate(@Req() request: Request, @Body() body: { conversationId?: string; fileName?: string; contentType?: string; sizeBytes?: number }) {
+    const { principal } = await this.writer(request);
+    return this.customers.initiateAttachment(principal, body);
   }
 
-  @Post('attachments/:id/complete')
+  @Post('chat/attachments/:id/complete')
   @HttpCode(200)
   async complete(@Req() request: Request, @Param('id') id: string) {
-    const principal = await this.auth.principal(request);
-    this.auth.requireCsrf(request);
+    const { principal } = await this.writer(request);
     return this.customers.completeAttachment(principal, id);
   }
 
-  @Get('attachments/:id/url')
+  @Get('chat/attachments/:id/url')
   @Header('Cache-Control', NO_STORE)
   async url(@Req() request: Request, @Param('id') id: string, @Query('download') download?: string) {
-    return this.customers.attachmentUrl(await this.auth.principal(request), id, download === 'true');
+    const { principal } = await this.viewer(request);
+    return this.customers.attachmentUrl(principal, id, download === 'true');
   }
 }

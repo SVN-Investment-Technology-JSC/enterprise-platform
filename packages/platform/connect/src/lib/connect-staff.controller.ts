@@ -1,4 +1,5 @@
-import type { CreateInvitationBody, InitiateAttachmentBody, SendMessageBody } from '@enterprise-platform/contracts-connect';
+import type { ReactChatMessageRequest, SendChatMessageRequest, UpdateChatConversationRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
+import type { CreateInvitationBody } from '@enterprise-platform/contracts-connect';
 import { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
@@ -8,7 +9,8 @@ const NO_STORE = 'no-store';
 
 /**
  * API của NHÂN VIÊN cho hộp thư khách (`/api/platform/v1/connect`). Người dùng được giải quyền từ DB (`authorizedPrincipal`: JWT RS256 của Platform);
- * thẻ khách không phải JWT này nên không bao giờ qua được. Mọi route kiểm tính năng bật cho tenant và quyền connect.* ở tầng dịch vụ. Ghi cần CSRF.
+ * thẻ khách (`cx1`/`cid1`) không phải JWT này nên không bao giờ qua được. Mọi route kiểm tính năng bật cho tenant và quyền connect.* ở tầng dịch vụ. Ghi cần CSRF.
+ * Các route `chat/*` mirror chat nội bộ (`/api/platform/v1/chat`, cùng hậu tố) để giao diện và mobile tái dùng.
  */
 @Controller('platform/v1/connect')
 export class ConnectStaffController {
@@ -39,34 +41,19 @@ export class ConnectStaffController {
     return this.staff.unreadTotal(await this.reader(request));
   }
 
-  @Get('conversations')
+  /* ------------------------------ Hộp thư khách (inbox) ------------------------------ */
+
+  @Get('chat/conversations')
   @Header('Cache-Control', NO_STORE)
   async conversations(@Req() request: Request, @Query() query: InboxQuery) {
-    return this.staff.conversations(await this.reader(request), query);
+    const items = await this.staff.conversations(await this.reader(request), query);
+    return { items, unreadTotal: items.filter((c) => !c.muted).reduce((n, c) => n + c.unreadCount, 0) };
   }
 
-  @Get('conversations/:id')
+  @Get('chat/conversations/:id')
   @Header('Cache-Control', NO_STORE)
   async conversation(@Req() request: Request, @Param('id') id: string) {
     return this.staff.conversation(await this.reader(request), id);
-  }
-
-  @Get('conversations/:id/messages')
-  @Header('Cache-Control', NO_STORE)
-  async messages(@Req() request: Request, @Param('id') id: string, @Query() query: { before?: string; limit?: string }) {
-    return this.staff.messages(await this.reader(request), id, query);
-  }
-
-  @Post('conversations/:id/messages')
-  @HttpCode(201)
-  async send(@Req() request: Request, @Param('id') id: string, @Body() body: SendMessageBody) {
-    return this.staff.send(await this.writer(request), id, body);
-  }
-
-  @Post('conversations/:id/read')
-  @HttpCode(200)
-  async read(@Req() request: Request, @Param('id') id: string) {
-    return this.staff.markRead(await this.writer(request), id);
   }
 
   @Put('conversations/:id/assignee')
@@ -102,23 +89,113 @@ export class ConnectStaffController {
     return this.staff.assignments(await this.reader(request), id);
   }
 
-  @Post('conversations/:id/attachments')
-  @HttpCode(201)
-  async initiate(@Req() request: Request, @Param('id') id: string, @Body() body: InitiateAttachmentBody) {
-    return this.staff.initiateAttachment(await this.writer(request), id, body);
+  /* ------------------------- Chat: mirror `/api/platform/v1/chat` ------------------------- */
+
+  @Get('chat/conversations/:id/messages')
+  @Header('Cache-Control', NO_STORE)
+  async messages(@Req() request: Request, @Param('id') id: string, @Query() query: { before?: string; limit?: string }) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.reader(request));
+    return chat.page(tenantId, viewer, id, query);
   }
 
-  @Post('attachments/:id/complete')
+  @Get('chat/conversations/:id/messages/search')
+  @Header('Cache-Control', NO_STORE)
+  async search(@Req() request: Request, @Param('id') id: string, @Query() query: { q?: string; before?: string }) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.reader(request));
+    return chat.search(tenantId, viewer, id, query);
+  }
+
+  @Post('chat/conversations/:id/messages')
+  @HttpCode(201)
+  async send(@Req() request: Request, @Param('id') id: string, @Body() body: SendChatMessageRequest) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.send(tenantId, viewer, id, body);
+  }
+
+  @Post('chat/conversations/:id/read')
+  @HttpCode(200)
+  async read(@Req() request: Request, @Param('id') id: string) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.markRead(tenantId, viewer, id);
+  }
+
+  @Patch('chat/conversations/:id')
+  async updateConversation(@Req() request: Request, @Param('id') id: string, @Body() body: UpdateChatConversationRequest) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.updatePrefs(tenantId, viewer, id, body);
+  }
+
+  @Post('chat/conversations/:id/clear')
+  @HttpCode(204)
+  async clear(@Req() request: Request, @Param('id') id: string): Promise<void> {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    await chat.clear(tenantId, viewer, id, false);
+  }
+
+  @Post('chat/conversations/:id/delete')
+  @HttpCode(204)
+  async deleteConversation(@Req() request: Request, @Param('id') id: string): Promise<void> {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    await chat.clear(tenantId, viewer, id, true);
+  }
+
+  @Patch('chat/messages/:id')
+  async edit(@Req() request: Request, @Param('id') id: string, @Body() body: UpdateChatMessageRequest) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.edit(tenantId, viewer, id, body?.body, body?.mentions);
+  }
+
+  @Delete('chat/messages/:id')
+  @HttpCode(204)
+  async recall(@Req() request: Request, @Param('id') id: string): Promise<void> {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    await chat.recall(tenantId, viewer, id);
+  }
+
+  @Put('chat/messages/:id/reaction')
+  async react(@Req() request: Request, @Param('id') id: string, @Body() body: ReactChatMessageRequest) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.react(tenantId, viewer, id, body?.reaction ?? null);
+  }
+
+  @Put('chat/messages/:id/pin')
+  async pin(@Req() request: Request, @Param('id') id: string) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.pin(tenantId, viewer, id, true);
+  }
+
+  @Delete('chat/messages/:id/pin')
+  async unpin(@Req() request: Request, @Param('id') id: string) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.pin(tenantId, viewer, id, false);
+  }
+
+  @Post('chat/messages/:id/forward')
+  @HttpCode(201)
+  async forward(@Req() request: Request, @Param('id') id: string, @Body() body: { conversationIds?: string[] }) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.forward(tenantId, viewer, id, body?.conversationIds);
+  }
+
+  @Post('chat/attachments/uploads')
+  @HttpCode(201)
+  async initiate(@Req() request: Request, @Body() body: { conversationId?: string; fileName?: string; contentType?: string; sizeBytes?: number }) {
+    return this.staff.initiateAttachment(await this.writer(request), String(body?.conversationId ?? ''), body);
+  }
+
+  @Post('chat/attachments/:id/complete')
   @HttpCode(200)
   async complete(@Req() request: Request, @Param('id') id: string) {
     return this.staff.completeAttachment(await this.writer(request), id);
   }
 
-  @Get('attachments/:id/url')
+  @Get('chat/attachments/:id/url')
   @Header('Cache-Control', NO_STORE)
   async url(@Req() request: Request, @Param('id') id: string, @Query('download') download?: string) {
     return this.staff.attachmentUrl(await this.reader(request), id, download === 'true');
   }
+
+  /* ------------------------------ Nhãn, khách, nhóm, lời mời ------------------------------ */
 
   @Get('labels')
   @Header('Cache-Control', NO_STORE)

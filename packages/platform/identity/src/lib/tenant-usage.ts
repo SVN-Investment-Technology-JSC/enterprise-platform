@@ -155,14 +155,14 @@ export class TenantUsageService {
         };
       case 'connect_customers_total':
         return {
-          used: await safe(() => count(`SELECT count(*)::int AS n FROM connect_schema.customer_accounts WHERE status <> 'deleted'`)),
+          used: await safe(() => count(`SELECT count(*)::int AS n FROM connect_schema.customer_accounts WHERE status NOT IN ('deleted', 'left')`)),
           periodKey: null,
         };
       case 'connect_otp_month':
         // Kể cả mã bị chặn gửi (không có kênh) hay chưa đúng: chặn cả vòng "xin mã liên tục" tốn phí tin.
         return {
           used: await safe(() =>
-            count(`SELECT count(*)::int AS n FROM connect_schema.otp_requests WHERE channel <> 'none' AND created_at >= $1 AND created_at < $2`, [month.start, month.end]),
+            count(`SELECT count(*)::int AS n FROM connect_schema.otp_ledger WHERE created_at >= $1 AND created_at < $2`, [month.start, month.end]),
           ),
           periodKey: month.key,
         };
@@ -170,7 +170,7 @@ export class TenantUsageService {
         const day = vietnamDay(this.clock());
         return {
           used: await safe(() =>
-            count(`SELECT count(*)::int AS n FROM connect_schema.otp_requests WHERE channel <> 'none' AND created_at >= $1 AND created_at < $2`, [day.start, day.end]),
+            count(`SELECT count(*)::int AS n FROM connect_schema.otp_ledger WHERE created_at >= $1 AND created_at < $2`, [day.start, day.end]),
           ),
           periodKey: day.key,
         };

@@ -33,7 +33,6 @@ import type { Request } from 'express';
 import { ConnectPlatformStore } from './connect-platform-store.js';
 import { ZaloOaService } from './zalo-oa.service.js';
 import type { OtpChannel } from '@enterprise-platform/contracts-connect';
-import type { ChannelAvailability } from './connect-otp.service.js';
 
 const TEST_LIMIT = 5;
 const TEST_WINDOW_MS = 10 * 60_000;
@@ -56,7 +55,6 @@ export class ConnectAdminController {
     @Inject(PlatformIdentityService) private readonly identity: PlatformIdentityService,
     @Inject(ConnectPlatformStore) private readonly platform: ConnectPlatformStore,
     @Inject(ZaloOaService) private readonly zalo: ZaloOaService,
-    @Inject('CONNECT_CHANNELS') private readonly channels: ChannelAvailability,
   ) {}
 
   @Get()
@@ -64,7 +62,7 @@ export class ConnectAdminController {
   async overview(@Req() request: Request): Promise<ConnectAdminOverview> {
     await this.platformAdmin(request);
     const [zalo, settings, counts] = await Promise.all([this.zalo.status(), this.platform.settings(), this.platform.otpCounts()]);
-    const active: OtpChannel = settings.zaloEnabled && zalo.configured ? 'zalo' : settings.emailEnabled && this.channels.emailReady() ? 'email' : 'none';
+    const active: OtpChannel = settings.zaloEnabled && zalo.configured ? 'zalo' : 'none';
     return { zalo, settings, activeChannel: active, otpSentToday: counts.today, otpSentMonth: counts.month };
   }
 
@@ -114,7 +112,9 @@ export class ConnectAdminController {
     const current = await this.platform.settings();
     const next: OtpSettings = {
       zaloEnabled: body?.zaloEnabled === undefined ? current.zaloEnabled : Boolean(body.zaloEnabled),
-      emailEnabled: body?.emailEnabled === undefined ? current.emailEnabled : Boolean(body.emailEnabled),
+      guestSessionDays: body?.guestSessionDays === undefined ? current.guestSessionDays : INT(body.guestSessionDays, 'Số ngày nhớ phiên khách vãng lai', 1, 365),
+      guestFileMaxMb: body?.guestFileMaxMb === undefined ? current.guestFileMaxMb : INT(body.guestFileMaxMb, 'Tệp tối đa của khách vãng lai (MB)', 1, 100),
+      guestStartPerIpHour: body?.guestStartPerIpHour === undefined ? current.guestStartPerIpHour : INT(body.guestStartPerIpHour, 'Số lần Bắt đầu mỗi IP mỗi giờ', 1, 1000),
       otpTtlSeconds: body?.otpTtlSeconds === undefined ? current.otpTtlSeconds : INT(body.otpTtlSeconds, 'Hạn mã', 60, 1800),
       otpMaxAttempts: body?.otpMaxAttempts === undefined ? current.otpMaxAttempts : INT(body.otpMaxAttempts, 'Số lần thử', 1, 20),
       otpResendSeconds: body?.otpResendSeconds === undefined ? current.otpResendSeconds : INT(body.otpResendSeconds, 'Giãn cách gửi lại', 10, 900),
@@ -145,6 +145,8 @@ export class ConnectAdminController {
       otpTtlSeconds: NULLABLE_INT(body?.otpTtlSeconds, 'Hạn mã', 60, 1800),
       otpMaxAttempts: NULLABLE_INT(body?.otpMaxAttempts, 'Số lần thử', 1, 20),
       otpResendSeconds: NULLABLE_INT(body?.otpResendSeconds, 'Giãn cách gửi lại', 10, 900),
+      guestEnabled: body?.guestEnabled === undefined ? true : Boolean(body.guestEnabled),
+      verifiedOnlyFiles: body?.verifiedOnlyFiles === undefined ? false : Boolean(body.verifiedOnlyFiles),
     };
     await this.platform.saveTenantOverrides(value, admin.userId);
     return value;

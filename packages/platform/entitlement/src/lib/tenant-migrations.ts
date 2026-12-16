@@ -184,6 +184,7 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0060-connect-tai-khoan-khach', path: 'tenant/core/0060-connect-tai-khoan-khach.sql' },
   { version: '0061-connect-hoi-thoai', path: 'tenant/core/0061-connect-hoi-thoai.sql' },
   { version: '0062-connect-quan-ly-hoi-thoai', path: 'tenant/core/0062-connect-quan-ly-hoi-thoai.sql' },
+  { version: '0063-connect-chat-ngang-bang', path: 'tenant/core/0063-connect-chat-ngang-bang.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

@@ -37,8 +37,10 @@ export interface OtpLogEntry {
 }
 
 export const DEFAULT_OTP_SETTINGS: OtpSettings = {
+  guestSessionDays: 90,
+  guestFileMaxMb: 5,
+  guestStartPerIpHour: 10,
   zaloEnabled: false,
-  emailEnabled: true,
   otpTtlSeconds: 300,
   otpMaxAttempts: 5,
   otpResendSeconds: 60,
@@ -143,45 +145,50 @@ export class ConnectPlatformStore {
 
   async settings(): Promise<OtpSettings> {
     const result = await this.pool.query<{
-      zalo_enabled: boolean; email_enabled: boolean; otp_ttl_seconds: number; otp_max_attempts: number; otp_resend_seconds: number;
-      lock_seconds: number; per_phone_hour: number; per_ip_hour: number;
+      zalo_enabled: boolean; otp_ttl_seconds: number; otp_max_attempts: number; otp_resend_seconds: number;
+      lock_seconds: number; per_phone_hour: number; per_ip_hour: number; guest_session_days: number; guest_file_max_mb: number; guest_start_per_ip_hour: number;
     }>(`SELECT * FROM connect_platform_schema.otp_settings WHERE id = true`);
     const row = result.rows[0];
     if (!row) return DEFAULT_OTP_SETTINGS;
     return {
-      zaloEnabled: row.zalo_enabled, emailEnabled: row.email_enabled, otpTtlSeconds: row.otp_ttl_seconds, otpMaxAttempts: row.otp_max_attempts,
+      zaloEnabled: row.zalo_enabled, otpTtlSeconds: row.otp_ttl_seconds, otpMaxAttempts: row.otp_max_attempts,
       otpResendSeconds: row.otp_resend_seconds, lockSeconds: row.lock_seconds, perPhoneHour: row.per_phone_hour, perIpHour: row.per_ip_hour,
+      guestSessionDays: row.guest_session_days, guestFileMaxMb: row.guest_file_max_mb, guestStartPerIpHour: row.guest_start_per_ip_hour,
     };
   }
 
   async saveSettings(settings: OtpSettings, adminId: string): Promise<void> {
     await this.pool.query(
       `INSERT INTO connect_platform_schema.otp_settings
-         (id, zalo_enabled, email_enabled, otp_ttl_seconds, otp_max_attempts, otp_resend_seconds, lock_seconds, per_phone_hour, per_ip_hour, updated_by, updated_at)
-       VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, now())
-       ON CONFLICT (id) DO UPDATE SET zalo_enabled = EXCLUDED.zalo_enabled, email_enabled = EXCLUDED.email_enabled, otp_ttl_seconds = EXCLUDED.otp_ttl_seconds,
+         (id, zalo_enabled, otp_ttl_seconds, otp_max_attempts, otp_resend_seconds, lock_seconds, per_phone_hour, per_ip_hour, updated_by, guest_session_days, guest_file_max_mb, guest_start_per_ip_hour, updated_at)
+       VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())
+       ON CONFLICT (id) DO UPDATE SET zalo_enabled = EXCLUDED.zalo_enabled, otp_ttl_seconds = EXCLUDED.otp_ttl_seconds,
          otp_max_attempts = EXCLUDED.otp_max_attempts, otp_resend_seconds = EXCLUDED.otp_resend_seconds, lock_seconds = EXCLUDED.lock_seconds,
-         per_phone_hour = EXCLUDED.per_phone_hour, per_ip_hour = EXCLUDED.per_ip_hour, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-      [settings.zaloEnabled, settings.emailEnabled, settings.otpTtlSeconds, settings.otpMaxAttempts, settings.otpResendSeconds, settings.lockSeconds, settings.perPhoneHour, settings.perIpHour, adminId],
+         per_phone_hour = EXCLUDED.per_phone_hour, per_ip_hour = EXCLUDED.per_ip_hour, updated_by = EXCLUDED.updated_by,
+         guest_session_days = EXCLUDED.guest_session_days, guest_file_max_mb = EXCLUDED.guest_file_max_mb, guest_start_per_ip_hour = EXCLUDED.guest_start_per_ip_hour, updated_at = now()`,
+      [settings.zaloEnabled, settings.otpTtlSeconds, settings.otpMaxAttempts, settings.otpResendSeconds, settings.lockSeconds, settings.perPhoneHour, settings.perIpHour, adminId, settings.guestSessionDays, settings.guestFileMaxMb, settings.guestStartPerIpHour],
     );
   }
 
   async tenantOverrides(tenantId: string): Promise<TenantConnectOverrides> {
-    const result = await this.pool.query<{ otp_ttl_seconds: number | null; otp_max_attempts: number | null; otp_resend_seconds: number | null }>(
-      `SELECT otp_ttl_seconds, otp_max_attempts, otp_resend_seconds FROM connect_platform_schema.tenant_connect_overrides WHERE tenant_id = $1`,
+    const result = await this.pool.query<{ otp_ttl_seconds: number | null; otp_max_attempts: number | null; otp_resend_seconds: number | null; guest_enabled: boolean; verified_only_files: boolean }>(
+      `SELECT otp_ttl_seconds, otp_max_attempts, otp_resend_seconds, guest_enabled, verified_only_files FROM connect_platform_schema.tenant_connect_overrides WHERE tenant_id = $1`,
       [tenantId],
     );
     const row = result.rows[0];
-    return { tenantId, otpTtlSeconds: row?.otp_ttl_seconds ?? null, otpMaxAttempts: row?.otp_max_attempts ?? null, otpResendSeconds: row?.otp_resend_seconds ?? null };
+    return {
+      tenantId, otpTtlSeconds: row?.otp_ttl_seconds ?? null, otpMaxAttempts: row?.otp_max_attempts ?? null, otpResendSeconds: row?.otp_resend_seconds ?? null,
+      guestEnabled: row?.guest_enabled ?? true, verifiedOnlyFiles: row?.verified_only_files ?? false,
+    };
   }
 
   async saveTenantOverrides(value: TenantConnectOverrides, adminId: string): Promise<void> {
     await this.pool.query(
-      `INSERT INTO connect_platform_schema.tenant_connect_overrides (tenant_id, otp_ttl_seconds, otp_max_attempts, otp_resend_seconds, updated_by, updated_at)
-       VALUES ($1, $2, $3, $4, $5, now())
+      `INSERT INTO connect_platform_schema.tenant_connect_overrides (tenant_id, otp_ttl_seconds, otp_max_attempts, otp_resend_seconds, guest_enabled, verified_only_files, updated_by, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, now())
        ON CONFLICT (tenant_id) DO UPDATE SET otp_ttl_seconds = EXCLUDED.otp_ttl_seconds, otp_max_attempts = EXCLUDED.otp_max_attempts,
-         otp_resend_seconds = EXCLUDED.otp_resend_seconds, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-      [value.tenantId, value.otpTtlSeconds, value.otpMaxAttempts, value.otpResendSeconds, adminId],
+         otp_resend_seconds = EXCLUDED.otp_resend_seconds, guest_enabled = EXCLUDED.guest_enabled, verified_only_files = EXCLUDED.verified_only_files, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+      [value.tenantId, value.otpTtlSeconds, value.otpMaxAttempts, value.otpResendSeconds, value.guestEnabled, value.verifiedOnlyFiles, adminId],
     );
   }
 
@@ -202,4 +209,250 @@ export class ConnectPlatformStore {
     );
     return { today: Number(result.rows[0]?.today ?? 0), month: Number(result.rows[0]?.month ?? 0) };
   }
+
+  /* ------------------------------ Danh tính khách (xuyên tenant) ------------------------------ */
+
+  async identityByPhone(phone: string, db: Queryable = this.pool): Promise<IdentityRow | null> {
+    const result = await db.query<IdentityRow>(`SELECT * FROM connect_platform_schema.connect_identities WHERE phone_e164 = $1`, [phone]);
+    return result.rows[0] ?? null;
+  }
+
+  async identityById(id: string, db: Queryable = this.pool): Promise<IdentityRow | null> {
+    const result = await db.query<IdentityRow>(`SELECT * FROM connect_platform_schema.connect_identities WHERE id = $1`, [id]);
+    return result.rows[0] ?? null;
+  }
+
+  async createIdentity(input: { phone: string; phoneHash: string; displayName: string }): Promise<IdentityRow> {
+    const result = await this.pool.query<IdentityRow>(
+      `INSERT INTO connect_platform_schema.connect_identities (phone_e164, phone_hash, phone_verified_at, display_name) VALUES ($1, $2, now(), $3) RETURNING *`,
+      [input.phone, input.phoneHash, input.displayName],
+    );
+    return result.rows[0];
+  }
+
+  async markVerified(identityId: string): Promise<void> {
+    await this.pool.query(`UPDATE connect_platform_schema.connect_identities SET phone_verified_at = coalesce(phone_verified_at, now()), updated_at = now() WHERE id = $1`, [identityId]);
+  }
+
+  async updatePhone(identityId: string, phone: string, phoneHash: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE connect_platform_schema.connect_identities SET phone_e164 = $2, phone_hash = $3, phone_verified_at = now(), updated_at = now() WHERE id = $1`,
+      [identityId, phone, phoneHash],
+    );
+  }
+
+  async markIdentityLeft(identityId: string): Promise<void> {
+    await this.pool.query(`UPDATE connect_platform_schema.connect_identity_tenants SET status = 'left' WHERE identity_id = $1`, [identityId]);
+    await this.pool.query(`UPDATE connect_platform_schema.connect_identities SET status = 'left', updated_at = now() WHERE id = $1`, [identityId]);
+  }
+
+  async link(identityId: string, tenantId: string, accountId: string): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO connect_platform_schema.connect_identity_tenants (identity_id, tenant_id, customer_account_id) VALUES ($1, $2, $3)
+       ON CONFLICT (identity_id, tenant_id) DO UPDATE SET status = 'active', customer_account_id = EXCLUDED.customer_account_id`,
+      [identityId, tenantId, accountId],
+    );
+  }
+
+  async memberships(identityId: string): Promise<Array<{ tenant_id: string; slug: string; name: string; customer_account_id: string }>> {
+    const result = await this.pool.query(
+      `SELECT it.tenant_id, t.slug, t.name, it.customer_account_id FROM connect_platform_schema.connect_identity_tenants it
+         JOIN tenancy_schema.tenants t ON t.id = it.tenant_id AND t.status = 'active'
+        WHERE it.identity_id = $1 AND it.status = 'active' ORDER BY t.name`,
+      [identityId],
+    );
+    return result.rows as never;
+  }
+
+  async membership(identityId: string, tenantId: string): Promise<{ customer_account_id: string } | null> {
+    const result = await this.pool.query<{ customer_account_id: string }>(
+      `SELECT customer_account_id FROM connect_platform_schema.connect_identity_tenants WHERE identity_id = $1 AND tenant_id = $2 AND status = 'active'`,
+      [identityId, tenantId],
+    );
+    return result.rows[0] ?? null;
+  }
+
+  async insertIdentitySession(input: { identityId: string; refreshHash: string; userAgent: string; ipHash: string | null; platform: string; ttlDays: number }): Promise<string> {
+    const result = await this.pool.query<{ id: string }>(
+      `INSERT INTO connect_platform_schema.connect_identity_sessions (identity_id, refresh_hash, user_agent, ip_hash, platform, expires_at)
+       VALUES ($1, $2, $3, $4, $5, now() + ($6 || ' days')::interval) RETURNING id`,
+      [input.identityId, input.refreshHash, input.userAgent.slice(0, 300), input.ipHash, input.platform, String(input.ttlDays)],
+    );
+    return result.rows[0].id;
+  }
+
+  async liveIdentitySession(sessionId: string, identityId: string): Promise<IdentityRow | null> {
+    const result = await this.pool.query<IdentityRow>(
+      `SELECT i.* FROM connect_platform_schema.connect_identity_sessions s JOIN connect_platform_schema.connect_identities i ON i.id = s.identity_id
+        WHERE s.id = $1 AND s.identity_id = $2 AND s.revoked_at IS NULL AND s.expires_at > now() AND i.status = 'active'`,
+      [sessionId, identityId],
+    );
+    return result.rows[0] ?? null;
+  }
+
+  async identitySessionByRefresh(hash: string): Promise<{ id: string; identity_id: string; reused: boolean; live: boolean } | null> {
+    const result = await this.pool.query<{ id: string; identity_id: string; matches_previous: boolean; live: boolean }>(
+      `SELECT id, identity_id, (previous_refresh_hash = $1) AS matches_previous, (revoked_at IS NULL AND expires_at > now()) AS live
+         FROM connect_platform_schema.connect_identity_sessions WHERE refresh_hash = $1 OR previous_refresh_hash = $1`,
+      [hash],
+    );
+    const row = result.rows[0];
+    return row ? { id: row.id, identity_id: row.identity_id, reused: row.matches_previous, live: row.live } : null;
+  }
+
+  async rotateIdentityRefresh(sessionId: string, oldHash: string, newHash: string): Promise<boolean> {
+    const result = await this.pool.query(
+      `UPDATE connect_platform_schema.connect_identity_sessions SET previous_refresh_hash = refresh_hash, refresh_hash = $3, last_used_at = now()
+        WHERE id = $1 AND refresh_hash = $2 AND revoked_at IS NULL AND expires_at > now()`,
+      [sessionId, oldHash, newHash],
+    );
+    return (result.rowCount ?? 0) === 1;
+  }
+
+  async revokeIdentitySession(sessionId: string): Promise<void> {
+    await this.pool.query(`UPDATE connect_platform_schema.connect_identity_sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, [sessionId]);
+  }
+
+  async revokeAllIdentitySessions(identityId: string): Promise<string[]> {
+    const result = await this.pool.query<{ id: string }>(
+      `UPDATE connect_platform_schema.connect_identity_sessions SET revoked_at = now() WHERE identity_id = $1 AND revoked_at IS NULL RETURNING id`,
+      [identityId],
+    );
+    return result.rows.map((row) => row.id);
+  }
+
+  async identitySessions(identityId: string): Promise<Array<{ id: string; platform: string; user_agent: string; created_at: Date; last_used_at: Date }>> {
+    const result = await this.pool.query(
+      `SELECT id, platform, user_agent, created_at, last_used_at FROM connect_platform_schema.connect_identity_sessions
+        WHERE identity_id = $1 AND revoked_at IS NULL AND expires_at > now() ORDER BY last_used_at DESC LIMIT 20`,
+      [identityId],
+    );
+    return result.rows as never;
+  }
+
+  async audit(identityId: string | null, action: string, detail: Record<string, unknown> = {}): Promise<void> {
+    await this.pool.query(`INSERT INTO connect_platform_schema.identity_audit (identity_id, action, detail) VALUES ($1, $2, $3::jsonb)`, [identityId, action, JSON.stringify(detail)]);
+  }
+
+  /* --------------------------------------- OTP (mức danh tính) --------------------------------------- */
+
+  async insertOtp(input: {
+    id: string; purpose: 'login' | 'change_phone' | 'delete' | 'upgrade'; tenantId: string | null; identityId: string | null; accountId?: string | null; phone: string; channel: string;
+    invitationHash: string | null; codeHash: string; status: 'pending' | 'suppressed'; maxAttempts: number; ttlSeconds: number; resendSeconds: number; ipHash: string | null;
+  }): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO connect_platform_schema.connect_otp_requests
+         (id, purpose, tenant_id, identity_id, account_id, phone, channel, invitation_hash, code_hash, status, max_attempts, expires_at, resend_after, ip_hash)
+       VALUES ($1, $2, $3, $4, $14, $5, $6, $7, $8, $9, $10, now() + ($11 || ' seconds')::interval, now() + ($12 || ' seconds')::interval, $13)`,
+      [input.id, input.purpose, input.tenantId, input.identityId, input.phone, input.channel, input.invitationHash, input.codeHash, input.status, input.maxAttempts, String(input.ttlSeconds), String(input.resendSeconds), input.ipHash, input.accountId ?? null],
+    );
+  }
+
+  async setOtpDelivery(id: string, messageId: string | null, status: 'pending' | 'suppressed'): Promise<void> {
+    await this.pool.query(`UPDATE connect_platform_schema.connect_otp_requests SET provider_message_id = $2, status = $3 WHERE id = $1 AND status IN ('pending', 'suppressed')`, [id, messageId, status]);
+  }
+
+  async otpById(id: string): Promise<OtpRow | null> {
+    const result = await this.pool.query<OtpRow>(`SELECT * FROM connect_platform_schema.connect_otp_requests WHERE id = $1`, [id]);
+    return result.rows[0] ?? null;
+  }
+
+  /** Tăng số lần thử nguyên tử; `null` nếu không còn thử được (hết hạn, đã khoá, đã dùng, hết lượt). */
+  async consumeOtpAttempt(id: string): Promise<OtpRow | null> {
+    const result = await this.pool.query<OtpRow>(
+      `UPDATE connect_platform_schema.connect_otp_requests SET attempts = attempts + 1,
+              status = CASE WHEN attempts + 1 >= max_attempts THEN 'locked' ELSE status END
+        WHERE id = $1 AND status = 'pending' AND expires_at > now() AND attempts < max_attempts RETURNING *`,
+      [id],
+    );
+    return result.rows[0] ?? null;
+  }
+
+  /** Đánh dấu đã dùng; chỉ MỘT lời gọi thắng (mã không dùng lại được). */
+  async markOtpVerified(id: string, db: Queryable = this.pool): Promise<boolean> {
+    const result = await db.query(
+      `UPDATE connect_platform_schema.connect_otp_requests SET status = 'verified', verified_at = now()
+        WHERE id = $1 AND status IN ('pending', 'locked') AND verified_at IS NULL AND expires_at > now()`,
+      [id],
+    );
+    return (result.rowCount ?? 0) === 1;
+  }
+
+  /* ------------------------------ Ghép thiết bị bằng QR / mã ngắn ------------------------------ */
+
+  async createPairing(input: { codeHash: string; pollHash: string; deviceName: string; userAgent: string; ipHash: string | null; ttlSeconds: number }): Promise<string> {
+    const result = await this.pool.query<{ id: string }>(
+      `INSERT INTO connect_platform_schema.device_pairings (code_hash, poll_hash, device_name, user_agent, ip_hash, expires_at)
+       VALUES ($1, $2, $3, $4, $5, now() + ($6 || ' seconds')::interval) RETURNING id`,
+      [input.codeHash, input.pollHash, input.deviceName, input.userAgent.slice(0, 300), input.ipHash, String(input.ttlSeconds)],
+    );
+    return result.rows[0].id;
+  }
+
+  async pairingByCode(codeHash: string): Promise<PairingRow | null> {
+    const result = await this.pool.query<PairingRow>(`SELECT * FROM connect_platform_schema.device_pairings WHERE code_hash = $1 AND expires_at > now()`, [codeHash]);
+    return result.rows[0] ?? null;
+  }
+
+  async pairingById(id: string): Promise<PairingRow | null> {
+    const result = await this.pool.query<PairingRow>(`SELECT * FROM connect_platform_schema.device_pairings WHERE id = $1`, [id]);
+    return result.rows[0] ?? null;
+  }
+
+  /** Duyệt hoặc từ chối một lần (chỉ khi còn `pending` và chưa hết hạn). */
+  async decidePairing(id: string, decision: 'approved' | 'denied', tenantId: string, accountId: string, sessionId: string): Promise<boolean> {
+    const result = await this.pool.query(
+      `UPDATE connect_platform_schema.device_pairings SET status = $2, tenant_id = $3, account_id = $4, approved_by_session = $5, decided_at = now()
+        WHERE id = $1 AND status = 'pending' AND expires_at > now()`,
+      [id, decision, tenantId, accountId, sessionId],
+    );
+    return (result.rowCount ?? 0) === 1;
+  }
+
+  /** Thiết bị mới nhận phiên: chỉ MỘT lần, chỉ khi đã được duyệt. */
+  async claimPairing(id: string, pollHash: string): Promise<PairingRow | null> {
+    const result = await this.pool.query<PairingRow>(
+      `UPDATE connect_platform_schema.device_pairings SET status = 'claimed'
+        WHERE id = $1 AND poll_hash = $2 AND status = 'approved' AND expires_at + interval '2 minutes' > now() RETURNING *`,
+      [id, pollHash],
+    );
+    return result.rows[0] ?? null;
+  }
+}
+
+export interface PairingRow {
+  readonly id: string;
+  readonly code_hash: string;
+  readonly poll_hash: string;
+  readonly device_name: string;
+  readonly user_agent: string;
+  readonly status: 'pending' | 'approved' | 'denied' | 'claimed';
+  readonly tenant_id: string | null;
+  readonly account_id: string | null;
+  readonly expires_at: Date;
+}
+
+export interface IdentityRow {
+  readonly id: string;
+  readonly phone_e164: string;
+  readonly phone_hash: string;
+  readonly phone_verified_at: Date | null;
+  readonly display_name: string;
+  readonly status: 'active' | 'left';
+}
+
+export interface OtpRow {
+  readonly id: string;
+  readonly purpose: 'login' | 'change_phone' | 'delete' | 'upgrade';
+  readonly tenant_id: string | null;
+  readonly identity_id: string | null;
+  readonly account_id: string | null;
+  readonly phone: string;
+  readonly channel: string;
+  readonly invitation_hash: string | null;
+  readonly code_hash: string;
+  readonly status: 'pending' | 'verified' | 'locked' | 'expired' | 'suppressed';
+  readonly attempts: number;
+  readonly max_attempts: number;
+  readonly expires_at: Date;
 }

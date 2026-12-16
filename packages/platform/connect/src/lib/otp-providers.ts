@@ -1,4 +1,3 @@
-import { MailDeliveryError } from '@enterprise-platform/adapter-mail';
 import type { OtpChannel } from '@enterprise-platform/contracts-connect';
 
 /** Một lần gửi mã OTP. `code` là mã GỐC: chỉ nằm trong bộ nhớ lúc gửi, không được ghi log hay DB. */
@@ -7,7 +6,6 @@ export interface OtpDelivery {
   readonly tenantId: string;
   readonly tenantName: string;
   readonly phoneE164: string;
-  readonly email: string | null;
   readonly code: string;
   readonly ttlSeconds: number;
 }
@@ -47,36 +45,10 @@ export class ZaloZnsOtpProvider implements OtpProvider {
   }
 }
 
-export interface OtpMailer {
-  readonly configured: boolean;
-  send(message: { to: string; subject: string; text: string; html?: string }): Promise<{ messageId: string }>;
-}
-
-/** Dự phòng khi chưa có OA: gửi mã qua email bằng SMTP sẵn có của hệ thống. */
-export class EmailOtpProvider implements OtpProvider {
-  readonly channel = 'email' as const;
-  constructor(private readonly mailer: OtpMailer) {}
-
-  async send(delivery: OtpDelivery): Promise<{ messageId: string | null }> {
-    if (!delivery.email) throw new OtpDeliveryError('Thiếu địa chỉ email để nhận mã.', 'email_missing');
-    const minutes = Math.max(1, Math.round(delivery.ttlSeconds / 60));
-    try {
-      const result = await this.mailer.send({
-        to: delivery.email,
-        subject: `Mã xác nhận SVN Connect: ${delivery.code}`,
-        text: `Mã xác nhận của bạn để vào kênh trao đổi với ${delivery.tenantName} là ${delivery.code}.\nMã có hiệu lực trong ${minutes} phút. Không chia sẻ mã này cho bất kỳ ai.`,
-      });
-      return { messageId: result.messageId };
-    } catch (error) {
-      throw new OtpDeliveryError('Chưa gửi được mã qua email.', error instanceof MailDeliveryError ? (error.code ?? 'email_error') : 'email_error', error);
-    }
-  }
-}
-
 /** Bản giả cho test và chạy thử: giữ mã trong bộ nhớ, không gửi đi đâu. Chỉ được bật ngoài production (xem `fakeOtpEnabled`). */
 export class FakeOtpProvider implements OtpProvider {
   readonly channel = 'fake' as const;
-  readonly sent: Array<{ readonly phoneE164: string; readonly email: string | null; readonly code: string; readonly requestId: string }> = [];
+  readonly sent: Array<{ readonly phoneE164: string; readonly code: string; readonly requestId: string }> = [];
   failNext = false;
 
   async send(delivery: OtpDelivery): Promise<{ messageId: string | null }> {
@@ -84,11 +56,11 @@ export class FakeOtpProvider implements OtpProvider {
       this.failNext = false;
       throw new OtpDeliveryError('Bản giả được đặt để lỗi.', 'fake_failure');
     }
-    this.sent.push({ phoneE164: delivery.phoneE164, email: delivery.email, code: delivery.code, requestId: delivery.requestId });
+    this.sent.push({ phoneE164: delivery.phoneE164, code: delivery.code, requestId: delivery.requestId });
     return { messageId: `fake-${this.sent.length}` };
   }
 
-  last(): { phoneE164: string; code: string } | undefined {
+  last(): { phoneE164: string; code: string; requestId: string } | undefined {
     return this.sent.at(-1);
   }
 }

@@ -2,7 +2,6 @@ import { randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   CONNECT_LIMIT_OTP_DAY,
   CONNECT_LIMIT_OTP_MONTH,
-  normalizeEmail,
   normalizePhone,
   normalizeTenantCode,
   OTP_CODE_LENGTH,
@@ -12,9 +11,9 @@ import {
   type RequestOtpResponse,
 } from '@enterprise-platform/contracts-connect';
 import { BadRequestException, HttpException, HttpStatus, Logger, NotFoundException } from '@nestjs/common';
-import type { ConnectPlatformStore, TenantRef } from './connect-platform-store.js';
 import type { ConnectDatabases, ConnectLimits } from './connect-deps.js';
 import type { RateStore } from './connect-rate-limiter.js';
+import type { ConnectPlatformStore, IdentityRow, OtpRow, TenantRef } from './connect-platform-store.js';
 import type { ConnectSecrets } from './connect-secrets.js';
 import * as store from './connect-store.js';
 import { sha256 } from './connect-store.js';
@@ -28,24 +27,22 @@ export interface CaptchaGate {
 
 export interface OtpProviders {
   readonly zalo?: OtpProvider;
-  readonly email?: OtpProvider;
   readonly fake?: OtpProvider;
 }
 
-/** Trạng thái cấu hình các kênh tại thời điểm gửi (Zalo đã cấu hình đủ? SMTP có không?). */
+/** Trạng thái cấu hình kênh tại thời điểm gửi: Zalo OA đã cấu hình đủ và bật chưa. */
 export interface ChannelAvailability {
   zaloReady(): Promise<boolean>;
-  emailReady(): boolean;
 }
 
 const GENERIC_FAILURE = 'Mã xác nhận không đúng hoặc đã hết hạn.';
 
 export const genericOtpFailure = (): HttpException => new HttpException({ statusCode: 400, code: 'OTP_INVALID', message: GENERIC_FAILURE }, HttpStatus.BAD_REQUEST);
 
-export function chooseChannel(input: { settings: OtpSettings; zaloReady: boolean; emailReady: boolean; hasEmail: boolean; fake: boolean }): OtpChannel {
+/** Chọn kênh gửi mã. Chỉ có Zalo (và bản giả khi test): KHÔNG SMS, KHÔNG email. Không có kênh thì `none` (xác minh số bị ẩn, khách dùng link/QR). */
+export function chooseChannel(input: { settings: OtpSettings; zaloReady: boolean; fake: boolean }): OtpChannel {
   if (input.fake) return 'fake';
   if (input.settings.zaloEnabled && input.zaloReady) return 'zalo';
-  if (input.settings.emailEnabled && input.emailReady && input.hasEmail) return 'email';
   return 'none';
 }
 
@@ -54,9 +51,26 @@ export interface OtpRequestContext {
   readonly userAgent: string;
 }
 
+export interface RequestOtpResult extends RequestOtpResponse {
+  readonly requestId: string;
+}
+
+interface IssueInput {
+  readonly purpose: 'login' | 'change_phone' | 'delete' | 'upgrade';
+  readonly tenant: TenantRef | null;
+  readonly identity: IdentityRow | null;
+  readonly accountId?: string;
+  /** Số nhận mã. */
+  readonly phone: string;
+  readonly eligible: boolean;
+  readonly invitationHash: string | null;
+  readonly context: OtpRequestContext;
+}
+
 /**
- * Dịch vụ OTP: xin mã (giới hạn, chọn kênh, gửi) và đối chiếu mã. Phản hồi của "xin mã" GIỐNG HỆT dù tài khoản có hay không, kênh nào, có gửi hay không
- * (chống dò tài khoản). Mã chỉ lưu dạng HMAC; mỗi mã thử tối đa N lần, dùng một lần, hết hạn theo cấu hình của super admin.
+ * Dịch vụ OTP ở MỨC DANH TÍNH (số điện thoại): xin mã (giới hạn, gửi qua Zalo) và đối chiếu mã. Phản hồi của "xin mã" GIỐNG HỆT dù danh tính có hay không, có gửi hay không
+ * (chống dò tài khoản). Mã chỉ lưu dạng HMAC; mỗi mã thử tối đa N lần, dùng một lần, hết hạn theo cấu hình của super admin. Mã gắn với một doanh nghiệp (mã doanh nghiệp,
+ * lời mời, nâng cấp tài khoản vãng lai) được tính vào hạn mức OTP ngày/tháng của doanh nghiệp đó.
  */
 export class ConnectOtpService {
   private readonly logger = new Logger('ConnectOtp');
@@ -76,8 +90,14 @@ export class ConnectOtpService {
     return this.secrets.hmac('ip', ip || 'unknown');
   }
 
-  async settingsFor(tenantId: string): Promise<OtpSettings> {
-    const [settings, override] = await Promise.all([this.platform.settings(), this.platform.tenantOverrides(tenantId)]);
+  hashPhone(phone: string): string {
+    return this.secrets.hmac('identity-phone', phone);
+  }
+
+  async settingsFor(tenantId: string | null): Promise<OtpSettings> {
+    const settings = await this.platform.settings();
+    if (!tenantId) return settings;
+    const override = await this.platform.tenantOverrides(tenantId);
     return {
       ...settings,
       otpTtlSeconds: override.otpTtlSeconds ?? settings.otpTtlSeconds,
@@ -86,19 +106,34 @@ export class ConnectOtpService {
     };
   }
 
+  /** Xác minh số điện thoại có dùng được không (Zalo OA đã cấu hình và bật): giao diện ẩn nút xác minh khi chưa. */
+  async verificationAvailable(): Promise<boolean> {
+    if (this.providers.fake) return true;
+    const settings = await this.platform.settings();
+    return settings.zaloEnabled && (await this.availability.zaloReady());
+  }
+
+  /** Giới hạn "Bắt đầu" của khách vãng lai theo IP (dùng chung mọi replica) + captcha; ném 429 khi vượt. */
+  async guestThrottle(token: unknown, context: OtpRequestContext, perHour: number): Promise<void> {
+    await this.captcha.check({ token, ip: context.ip, action: 'connect-guest', client: context.userAgent.slice(0, 80) });
+    const hit = await this.rates.hit(`guest:ip:${this.hashIp(context.ip)}`, 3600);
+    if (hit.count > perHour) throw new HttpException({ statusCode: 429, code: 'GUEST_RATE_LIMITED', message: 'Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút.', retryAfterSeconds: hit.ttlSeconds }, HttpStatus.TOO_MANY_REQUESTS);
+  }
+
+  /** Giới hạn dùng chung (ghép thiết bị...): ném 429 khi vượt `limit` trong `windowSeconds`. */
+  async throttle(key: string, limit: number, windowSeconds: number): Promise<void> {
+    const hit = await this.rates.hit(key, windowSeconds);
+    if (hit.count > limit) throw new HttpException({ statusCode: 429, code: 'RATE_LIMITED', message: 'Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút.', retryAfterSeconds: hit.ttlSeconds }, HttpStatus.TOO_MANY_REQUESTS);
+  }
+
   codeHash(requestId: string, code: string): string {
     return this.secrets.hmac('otp', `${requestId}:${code}`);
   }
 
-  private async tenant(code: unknown): Promise<TenantRef> {
+  async tenantOrThrow(code: unknown): Promise<TenantRef> {
     const slug = normalizeTenantCode(code);
     const tenant = slug ? await this.platform.tenantBySlug(slug) : null;
     if (!tenant) throw new NotFoundException('Không tìm thấy doanh nghiệp. Vui lòng kiểm tra mã doanh nghiệp.');
-    return tenant;
-  }
-
-  async tenantOrThrow(code: unknown): Promise<TenantRef> {
-    const tenant = await this.tenant(code);
     try {
       await this.limits.assertFeature(tenant.id, 'feature.connect');
     } catch {
@@ -107,99 +142,122 @@ export class ConnectOtpService {
     return tenant;
   }
 
-  async request(body: RequestOtpBody, context: OtpRequestContext): Promise<RequestOtpResponse> {
+  /** Xin mã đăng nhập bằng SỐ ĐIỆN THOẠI (qua Zalo); `tenantCode`/`invitationCode` tuỳ chọn. */
+  async request(body: RequestOtpBody, context: OtpRequestContext): Promise<RequestOtpResult> {
     const phone = normalizePhone(body?.phone);
     if (!phone) throw new BadRequestException('Số điện thoại không hợp lệ.');
-    const email = body?.email === undefined || body.email === '' ? null : normalizeEmail(body.email);
-    if (body?.email && !email) throw new BadRequestException('Địa chỉ email không hợp lệ.');
-    const tenant = await this.tenantOrThrow(body?.tenantCode);
-    await this.captcha.check({ token: body?.captchaToken, ip: context.ip, action: 'connect-otp', client: context.userAgent.slice(0, 80) });
+    if (body?.invitationCode && !body?.tenantCode) throw new BadRequestException('Thiếu mã doanh nghiệp của lời mời.');
+    const tenant = body?.tenantCode ? await this.tenantOrThrow(body.tenantCode) : null;
+    const identity = await this.platform.identityByPhone(phone);
+    let invitationHash: string | null = null;
+    let invitationOk = false;
+    if (tenant && body?.invitationCode) {
+      invitationHash = sha256(String(body.invitationCode).trim());
+      invitationOk = (await store.usableInvitation(await this.databases.pool(tenant.id), invitationHash)) !== null;
+    }
+    const eligible = (identity !== null && identity.status === 'active') || invitationOk;
+    return this.issue({ purpose: 'login', tenant, identity: identity?.status === 'active' ? identity : null, phone, eligible, invitationHash: invitationOk ? invitationHash : null, context }, body?.captchaToken);
+  }
 
-    const settings = await this.settingsFor(tenant.id);
+  /** Xin mã cho thao tác nhạy cảm của danh tính đã đăng nhập: đổi số (mã tới SỐ MỚI) hoặc xoá danh tính (mã tới số hiện tại). */
+  async requestForIdentity(identity: IdentityRow, purpose: 'change_phone' | 'delete', newPhone: unknown, context: OtpRequestContext): Promise<RequestOtpResult> {
+    let phone = identity.phone_e164;
+    let eligible = true;
+    if (purpose === 'change_phone') {
+      const normalized = normalizePhone(newPhone);
+      if (!normalized) throw new BadRequestException('Số điện thoại mới không hợp lệ.');
+      phone = normalized;
+      // Số đã thuộc danh tính khác: không gửi, phản hồi vẫn chung (không lộ số đã có người dùng).
+      const other = await this.platform.identityByPhone(normalized);
+      eligible = !other || other.id === identity.id ? normalized !== identity.phone_e164 : false;
+    }
+    return this.issue({ purpose, tenant: null, identity, phone, eligible, invitationHash: null, context });
+  }
+
+  /** Khách vãng lai xác minh số điện thoại (tuỳ chọn) để nâng cấp tài khoản: mã tới số nhập vào, tính vào hạn mức OTP của doanh nghiệp. */
+  async requestUpgrade(tenant: TenantRef, accountId: string, phone: string, context: OtpRequestContext): Promise<RequestOtpResult> {
+    return this.issue({ purpose: 'upgrade', tenant, identity: null, phone, eligible: true, invitationHash: null, context, accountId });
+  }
+
+  private async issue(input: IssueInput, captchaToken?: unknown): Promise<RequestOtpResult> {
+    const { tenant, phone, context } = input;
+    await this.captcha.check({ token: captchaToken, ip: context.ip, action: 'connect-otp', client: context.userAgent.slice(0, 80) });
+    const settings = await this.settingsFor(tenant?.id ?? null);
     const ipHash = this.hashIp(context.ip);
-    const phoneHash = this.secrets.hmac('phone', `${tenant.id}:${phone}`);
+    const phoneHash = this.hashPhone(phone);
+    const logTenant = tenant?.id ?? '00000000-0000-0000-0000-000000000000';
+    const tail = phone.slice(-3);
 
-    // 1. Giới hạn theo IP, số điện thoại, giãn cách gửi lại: áp cho MỌI yêu cầu nên không tiết lộ tài khoản có thật hay không.
+    // 1. Giới hạn theo IP, số điện thoại, giãn cách gửi lại: áp cho MỌI yêu cầu nên không tiết lộ danh tính có thật hay không.
     const ipHit = await this.rates.hit(`otp:ip:${ipHash}`, 3600);
-    if (ipHit.count > settings.perIpHour) await this.tooMany(tenant.id, ipHash, phoneHash, phone, 'ip_limit', ipHit.ttlSeconds);
-    const phoneHit = await this.rates.hit(`otp:phone:${tenant.id}:${phoneHash}`, 3600);
-    if (phoneHit.count > settings.perPhoneHour) await this.tooMany(tenant.id, ipHash, phoneHash, phone, 'phone_limit', phoneHit.ttlSeconds);
-    const spacing = `otp:resend:${tenant.id}:${phoneHash}`;
+    if (ipHit.count > settings.perIpHour) await this.tooMany(logTenant, ipHash, phoneHash, tail, 'ip_limit', ipHit.ttlSeconds);
+    const phoneHit = await this.rates.hit(`otp:phone:${phoneHash}`, 3600);
+    if (phoneHit.count > settings.perPhoneHour) await this.tooMany(logTenant, ipHash, phoneHash, tail, 'phone_limit', phoneHit.ttlSeconds);
+    const spacing = `otp:resend:${phoneHash}`;
     if (!(await this.rates.setFlag(spacing, settings.otpResendSeconds))) {
-      await this.tooMany(tenant.id, ipHash, phoneHash, phone, 'resend_too_soon', Math.max(1, await this.rates.flagTtl(spacing)));
+      await this.tooMany(logTenant, ipHash, phoneHash, tail, 'resend_too_soon', Math.max(1, await this.rates.flagTtl(spacing)));
     }
 
-    // 2. Hạn mức OTP của tenant (ngày, tháng) do super admin đặt.
-    try {
-      await this.limits.assertWithin(tenant.id, CONNECT_LIMIT_OTP_DAY, 1);
-      await this.limits.assertWithin(tenant.id, CONNECT_LIMIT_OTP_MONTH, 1);
-    } catch (error) {
-      if (error instanceof HttpException && error.getStatus() === 402) {
-        await this.platform.logOtp({ tenantId: tenant.id, channel: 'none', outcome: 'throttled', phoneHash, phoneTail: phone.slice(-3), ipHash, errorCode: 'tenant_quota', messageId: null }).catch(() => undefined);
-        throw new HttpException({ statusCode: 429, code: 'OTP_QUOTA', message: 'Doanh nghiệp tạm thời chưa gửi thêm mã xác nhận được. Vui lòng thử lại sau hoặc liên hệ doanh nghiệp.' }, HttpStatus.TOO_MANY_REQUESTS);
+    // 2. Hạn mức OTP của doanh nghiệp (ngày, tháng) do super admin đặt, khi mã gắn với một doanh nghiệp.
+    if (tenant) {
+      try {
+        await this.limits.assertWithin(tenant.id, CONNECT_LIMIT_OTP_DAY, 1);
+        await this.limits.assertWithin(tenant.id, CONNECT_LIMIT_OTP_MONTH, 1);
+      } catch (error) {
+        if (error instanceof HttpException && error.getStatus() === 402) {
+          await this.platform.logOtp({ tenantId: tenant.id, channel: 'none', outcome: 'throttled', phoneHash, phoneTail: tail, ipHash, errorCode: 'tenant_quota', messageId: null }).catch(() => undefined);
+          throw new HttpException({ statusCode: 429, code: 'OTP_QUOTA', message: 'Doanh nghiệp tạm thời chưa gửi thêm mã xác nhận được. Vui lòng thử lại sau hoặc liên hệ doanh nghiệp.' }, HttpStatus.TOO_MANY_REQUESTS);
+        }
+        throw error;
       }
-      throw error;
     }
 
     const requestId = randomUUID();
-    const db = await this.databases.pool(tenant.id);
-    const account = await store.findAccountByIdentity(db, 'phone', phone);
-    const blocked = account?.status === 'blocked';
-    const invitation = body?.invitationCode ? await store.usableInvitation(db, sha256(String(body.invitationCode).trim())) : null;
-    // Đăng ký mới chỉ qua lời mời hợp lệ; đăng nhập tài khoản có sẵn không cần lời mời.
-    const eligible = !blocked && (account !== null || invitation !== null);
-    const accountEmail = account ? await store.accountVerifiedEmail(db, account.id) : null;
-    const emailTarget = account ? (accountEmail && (!email || email === accountEmail) ? accountEmail : null) : email;
-
-    const fakeOn = Boolean(this.providers.fake);
-    const channel = eligible
-      ? chooseChannel({ settings, zaloReady: await this.availability.zaloReady(), emailReady: this.availability.emailReady(), hasEmail: emailTarget !== null, fake: fakeOn })
-      : 'none';
-    // Có thông tin nhưng không có kênh nào dùng được thì cũng im lặng như trường hợp không đủ điều kiện (phản hồi vẫn chung).
-    const provider = channel === 'zalo' ? this.providers.zalo : channel === 'email' ? this.providers.email : channel === 'fake' ? this.providers.fake : undefined;
-    const send = provider !== undefined;
+    const channel: OtpChannel = input.eligible ? chooseChannel({ settings, zaloReady: await this.availability.zaloReady(), fake: Boolean(this.providers.fake) }) : 'none';
+    const provider = channel === 'zalo' ? this.providers.zalo : channel === 'fake' ? this.providers.fake : undefined;
     const code = String(randomInt(0, 10 ** OTP_CODE_LENGTH)).padStart(OTP_CODE_LENGTH, '0');
-    await store.insertOtp(db, {
-      id: requestId, tenantId: tenant.id, phone, email: emailTarget, channel: send ? channel : 'none', invitationId: invitation?.id ?? null,
-      codeHash: this.codeHash(requestId, send ? code : randomUUID()), status: send ? 'pending' : 'suppressed', maxAttempts: settings.otpMaxAttempts,
-      ttlSeconds: settings.otpTtlSeconds, resendSeconds: settings.otpResendSeconds, ipHash,
+    await this.platform.insertOtp({
+      id: requestId, purpose: input.purpose, tenantId: tenant?.id ?? null, identityId: input.identity?.id ?? null, accountId: input.accountId ?? null, phone,
+      channel: provider ? channel : 'none', invitationHash: input.invitationHash, codeHash: this.codeHash(requestId, provider ? code : randomUUID()), status: provider ? 'pending' : 'suppressed',
+      maxAttempts: settings.otpMaxAttempts, ttlSeconds: settings.otpTtlSeconds, resendSeconds: settings.otpResendSeconds, ipHash,
     });
 
-    if (send && provider) {
+    if (provider) {
       try {
-        const sent = await provider.send({ requestId, tenantId: tenant.id, tenantName: tenant.name, phoneE164: phone, email: emailTarget, code, ttlSeconds: settings.otpTtlSeconds });
-        await store.setOtpDelivery(db, requestId, sent.messageId, 'pending');
-        await this.platform.logOtp({ tenantId: tenant.id, channel, outcome: 'sent', phoneHash, phoneTail: phone.slice(-3), ipHash, errorCode: null, messageId: sent.messageId }).catch(() => undefined);
+        const sent = await provider.send({ requestId, tenantId: logTenant, tenantName: tenant?.name ?? 'SVN Connect', phoneE164: phone, code, ttlSeconds: settings.otpTtlSeconds });
+        await this.platform.setOtpDelivery(requestId, sent.messageId, 'pending');
+        if (tenant) await (await this.databases.pool(tenant.id)).query(`INSERT INTO connect_schema.otp_ledger (channel) VALUES ($1)`, [channel]).catch(() => undefined);
+        await this.platform.logOtp({ tenantId: logTenant, channel, outcome: 'sent', phoneHash, phoneTail: tail, ipHash, errorCode: null, messageId: sent.messageId }).catch(() => undefined);
       } catch (error) {
         // Không lộ lỗi gửi cho người gọi (có thể suy ra số có Zalo hay không); ghi nhật ký cho super admin xem.
         const errorCode = error instanceof Error && 'code' in error ? String((error as { code: unknown }).code).slice(0, 40) : 'send_error';
-        this.logger.warn(`Gửi OTP (${channel}) lỗi cho tenant ${tenant.slug}: ${errorCode}`);
-        await store.setOtpDelivery(db, requestId, null, 'suppressed');
-        await this.platform.logOtp({ tenantId: tenant.id, channel, outcome: 'failed', phoneHash, phoneTail: phone.slice(-3), ipHash, errorCode, messageId: null }).catch(() => undefined);
+        this.logger.warn(`Gửi OTP (${channel}) lỗi: ${errorCode}`);
+        await this.platform.setOtpDelivery(requestId, null, 'suppressed');
+        await this.platform.logOtp({ tenantId: logTenant, channel, outcome: 'failed', phoneHash, phoneTail: tail, ipHash, errorCode, messageId: null }).catch(() => undefined);
       }
     } else {
-      await this.platform.logOtp({ tenantId: tenant.id, channel: 'none', outcome: 'suppressed', phoneHash, phoneTail: phone.slice(-3), ipHash, errorCode: eligible ? 'no_channel' : 'not_eligible', messageId: null }).catch(() => undefined);
+      await this.platform.logOtp({ tenantId: logTenant, channel: 'none', outcome: 'suppressed', phoneHash, phoneTail: tail, ipHash, errorCode: input.eligible ? 'no_channel' : 'not_eligible', messageId: null }).catch(() => undefined);
     }
     return { requestId, expiresInSeconds: settings.otpTtlSeconds, resendAfterSeconds: settings.otpResendSeconds };
   }
 
-  private async tooMany(tenantId: string, ipHash: string, phoneHash: string, phone: string, reason: string, retryAfter: number): Promise<never> {
-    await this.platform.logOtp({ tenantId, channel: 'none', outcome: 'throttled', phoneHash, phoneTail: phone.slice(-3), ipHash, errorCode: reason, messageId: null }).catch(() => undefined);
+  private async tooMany(tenantId: string, ipHash: string, phoneHash: string, tail: string, reason: string, retryAfter: number): Promise<never> {
+    await this.platform.logOtp({ tenantId, channel: 'none', outcome: 'throttled', phoneHash, phoneTail: tail, ipHash, errorCode: reason, messageId: null }).catch(() => undefined);
     throw new HttpException({ statusCode: 429, code: 'OTP_RATE_LIMITED', message: 'Bạn yêu cầu mã quá nhanh. Vui lòng thử lại sau ít phút.', retryAfterSeconds: retryAfter }, HttpStatus.TOO_MANY_REQUESTS);
   }
 
   /**
-   * Đối chiếu mã. Mọi lý do thất bại (sai, hết hạn, đã dùng, đã khoá, yêu cầu không có thật, bị chặn gửi) trả CÙNG một lỗi chung.
-   * Trả hàng OTP đã khớp (CHƯA đánh dấu đã dùng: bước tạo phiên làm việc đó trong cùng giao dịch).
+   * Đối chiếu mã. Mọi lý do thất bại (sai, hết hạn, đã dùng, đã khoá, yêu cầu không có thật, bị chặn gửi, sai mục đích) trả CÙNG một lỗi chung.
+   * Trả hàng OTP đã khớp (CHƯA đánh dấu đã dùng: bước tạo phiên làm việc đó).
    */
-  async check(tenantId: string, requestId: string, code: unknown, context: OtpRequestContext): Promise<store.OtpRow> {
+  async check(requestId: unknown, code: unknown, purpose: OtpRow['purpose'], context: OtpRequestContext, identityId?: string): Promise<OtpRow> {
     const ipHit = await this.rates.hit(`otp:verify:ip:${this.hashIp(context.ip)}`, 600);
     if (ipHit.count > 40) throw new HttpException({ statusCode: 429, code: 'OTP_RATE_LIMITED', message: 'Bạn thử quá nhiều lần. Vui lòng thử lại sau ít phút.', retryAfterSeconds: ipHit.ttlSeconds }, HttpStatus.TOO_MANY_REQUESTS);
     if (typeof requestId !== 'string' || !/^[0-9a-f-]{36}$/i.test(requestId) || typeof code !== 'string' || !new RegExp(`^\\d{${OTP_CODE_LENGTH}}$`).test(code.trim())) throw genericOtpFailure();
-    const db = await this.databases.pool(tenantId);
-    const row = await store.otpById(db, requestId.toLowerCase());
-    if (!row || row.tenant_id !== tenantId || row.status === 'suppressed' || row.channel === 'none') throw genericOtpFailure();
-    const attempt = await store.consumeOtpAttempt(db, row.id);
+    const row = await this.platform.otpById(requestId.toLowerCase());
+    if (!row || row.purpose !== purpose || row.status === 'suppressed' || row.channel === 'none') throw genericOtpFailure();
+    if (identityId !== undefined && row.identity_id !== identityId) throw genericOtpFailure();
+    const attempt = await this.platform.consumeOtpAttempt(row.id);
     if (!attempt) throw genericOtpFailure();
     const given = Buffer.from(this.codeHash(row.id, code.trim()), 'utf8');
     const expected = Buffer.from(row.code_hash, 'utf8');

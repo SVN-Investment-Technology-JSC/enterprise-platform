@@ -24,6 +24,11 @@ export interface SendInput {
   readonly body?: unknown;
   readonly attachmentIds?: unknown;
   readonly clientMsgId?: unknown;
+  /** Tin được trả lời (đã kiểm cùng hội thoại) và người được nhắc (đã kiểm là thành viên). */
+  readonly replyToId?: string | null;
+  readonly mentions?: readonly string[];
+  readonly kind?: 'text' | 'system';
+  readonly systemEvent?: Record<string, unknown> | null;
 }
 
 export interface SentMessage {
@@ -50,6 +55,7 @@ export class ConnectMessaging {
       if (!conversation) throw new NotFoundException('Không tìm thấy hội thoại.');
       const { row, duplicate } = await store.insertMessage(db, {
         conversationId, senderType: actor.type, senderId: actor.id, senderName: actor.name, body, clientMsgId,
+        replyToId: input.replyToId ?? null, mentions: input.mentions ?? [],
       });
       if (duplicate) return { row, attachments: (await store.attachmentsOfMessages(db, [row.id])).get(row.id) ?? [], duplicate: true };
       const attached = await store.attachToMessage(db, row.id, conversationId, actor.type, actor.id, attachmentIds);

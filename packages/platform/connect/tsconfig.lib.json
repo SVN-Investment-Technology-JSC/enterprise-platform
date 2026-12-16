@@ -27,7 +27,7 @@
     { "path": "../../contracts/chat/tsconfig.lib.json" },
     { "path": "../../contracts/tenancy/tsconfig.lib.json" },
     { "path": "../../adapters/database/tsconfig.lib.json" },
-    { "path": "../../adapters/mail/tsconfig.lib.json" },
+    
     { "path": "../../adapters/storage/tsconfig.lib.json" },
     { "path": "../identity/tsconfig.lib.json" },
     { "path": "../entitlement/tsconfig.lib.json" }

@@ -1,3 +1,5 @@
+import type { ChatConversationView, ChatMessagePage, ChatMessageView } from '@enterprise-platform/contracts-chat';
+
 /**
  * SVN Connect: hợp đồng giữa web/mobile và API của kênh chat với khách hàng (docs/svn-connect.md).
  *
@@ -12,6 +14,9 @@ export const CONNECT_SOURCE = 'platform-connect';
 export const CUSTOMER_ACCESS_COOKIE = 'ep_connect';
 export const CUSTOMER_REFRESH_COOKIE = 'ep_connect_refresh';
 export const CUSTOMER_CSRF_COOKIE = 'ep_connect_csrf';
+/** Thẻ DANH TÍNH (xuyên tenant, chỉ để liệt kê doanh nghiệp và đổi lấy thẻ theo tenant). Cookie riêng, không đọc được dữ liệu chat. */
+export const IDENTITY_ACCESS_COOKIE = 'ep_connect_id';
+export const IDENTITY_REFRESH_COOKIE = 'ep_connect_id_refresh';
 export const CUSTOMER_CSRF_HEADER = 'x-connect-csrf';
 export const CUSTOMER_TOKEN_ISSUER = 'svn-connect';
 export const CUSTOMER_TOKEN_AUDIENCE = 'svn-connect-customers';
@@ -95,7 +100,7 @@ export type ParticipantType = 'staff' | 'customer';
 
 /* ------------------------------- Kênh OTP ------------------------------- */
 
-export type OtpChannel = 'zalo' | 'email' | 'fake' | 'none';
+export type OtpChannel = 'zalo' | 'fake' | 'none';
 
 export const OTP_CODE_LENGTH = 6;
 
@@ -106,14 +111,14 @@ export interface ConnectPortalInfo {
   readonly tenantName: string;
   readonly logoUrl: string | null;
   /** Kênh nhận mã đang bật; giao diện chỉ hiện ô email khi `email` bật và Zalo chưa bật. */
-  readonly channels: { readonly zalo: boolean; readonly email: boolean };
+  readonly channels: { readonly zalo: boolean };
   readonly invitation: { readonly kind: 'tenant' | 'group'; readonly label: string } | null;
 }
 
+/** Xin mã OTP đăng nhập. `tenantCode` (và `invitationCode`) chỉ cần khi đăng ký lần đầu qua lời mời hoặc khi muốn tính mã vào hạn mức của một doanh nghiệp. */
 export interface RequestOtpBody {
-  readonly tenantCode: string;
   readonly phone: string;
-  readonly email?: string;
+  readonly tenantCode?: string;
   readonly invitationCode?: string;
   readonly captchaToken?: string;
 }
@@ -126,16 +131,70 @@ export interface RequestOtpResponse {
 }
 
 export interface VerifyOtpBody {
-  readonly tenantCode: string;
   readonly requestId: string;
   readonly code: string;
   readonly displayName?: string;
-  readonly deviceName?: string;
+  readonly platform?: 'web' | 'android' | 'ios';
+}
+
+/** Doanh nghiệp mà danh tính đang làm việc cùng. Số chưa đọc chỉ do chính danh tính đó thấy. */
+export interface IdentityTenantInfo {
+  readonly tenantCode: string;
+  readonly tenantName: string;
+  readonly logoUrl: string | null;
+  readonly unread: number;
+}
+
+export interface IdentityProfile {
+  readonly id: string;
+  readonly displayName: string;
+  readonly phoneMasked: string;
+}
+
+/** Lời mời của một doanh nghiệp mà danh tính CHƯA tham gia: giao diện hỏi "Tham gia <tên doanh nghiệp>?" rồi mới gọi `identity/join`. */
+export interface PendingInvitation {
+  readonly tenantCode: string;
+  readonly tenantName: string;
+  readonly kind: 'tenant' | 'group';
+  readonly label: string;
+}
+
+/** Cookie là đường chính của web; `accessToken`/`refreshToken` (thẻ danh tính) chỉ trả khi gọi với `x-connect-client: mobile`. */
+export interface IdentitySessionResponse {
+  readonly identity: IdentityProfile;
+  readonly csrfToken: string;
+  readonly accessToken?: string;
+  readonly refreshToken?: string;
+  readonly accessExpiresAt: string;
+  readonly tenants: readonly IdentityTenantInfo[];
+  readonly pendingInvitation: PendingInvitation | null;
+  /** Có khi vừa tham gia một doanh nghiệp (đăng ký lần đầu, hoặc xác nhận lời mời): thẻ theo tenant đã sẵn để vào luôn. */
+  readonly session: CustomerSessionResponse | null;
+}
+
+export interface JoinTenantBody {
+  readonly tenantCode: string;
+  readonly invitationCode: string;
+  readonly displayName?: string;
+}
+
+export interface RequestIdentityOtpBody {
+  readonly phone?: string;
+}
+
+/** Vào nhanh không OTP: tên điền sẵn từ lời mời (cá nhân) hoặc tự gõ. Tạo tài khoản `guest` (chưa xác minh) ở đúng doanh nghiệp của lời mời. */
+export interface StartGuestBody {
+  readonly tenantCode: string;
+  readonly invitationCode: string;
+  readonly displayName?: string;
+  readonly captchaToken?: string;
   readonly platform?: 'web' | 'android' | 'ios';
 }
 
 export interface CustomerProfile {
   readonly id: string;
+  /** `guest`: vãng lai (chưa xác minh số, chỉ thấy hội thoại được mời, tệp nhỏ hơn); `verified`: đã xác minh qua OTP. */
+  readonly verification: 'guest' | 'verified';
   readonly displayName: string;
   readonly tenantCode: string;
   readonly tenantName: string;
@@ -162,12 +221,6 @@ export interface CustomerSessionRow {
   readonly current: boolean;
 }
 
-export interface CustomerMember {
-  readonly type: ParticipantType;
-  readonly displayName: string;
-  readonly isMe: boolean;
-}
-
 export interface CustomerAttachment {
   readonly id: string;
   readonly fileName: string;
@@ -176,27 +229,31 @@ export interface CustomerAttachment {
   readonly isImage: boolean;
 }
 
-export interface CustomerConversation {
+/** Người trong một hội thoại: danh bạ của khách CHỈ gồm những người này (tên hiển thị, không số điện thoại, không email). */
+export interface ConnectPerson {
   readonly id: string;
-  readonly kind: ConversationKind;
-  readonly title: string;
-  readonly lastMessageAt: string | null;
-  readonly lastMessagePreview: string | null;
-  readonly unread: number;
-  readonly members: readonly CustomerMember[];
+  readonly type: ParticipantType;
+  readonly displayName: string;
 }
 
-export interface CustomerMessage {
-  readonly id: string;
-  readonly seq: number;
-  readonly conversationId: string;
+/**
+ * Hội thoại và tin nhắn của Connect DÙNG LẠI hình dạng của chat nội bộ (`ChatConversationView`, `ChatMessageView`) để giao diện chat và mobile tái dùng.
+ * `senderId`, `memberIds`, `members[].userId`... là `participantId` (nhân viên hay khách đều là UUID); tên người lấy từ `people`.
+ */
+export interface ConnectConversationView extends ChatConversationView {
+  readonly people: readonly ConnectPerson[];
+}
+
+export interface ConnectMessageView extends ChatMessageView {
   readonly senderType: 'staff' | 'customer' | 'system';
   readonly senderName: string;
-  readonly isMine: boolean;
-  readonly body: string;
-  readonly createdAt: string;
-  readonly deleted: boolean;
-  readonly attachments: readonly CustomerAttachment[];
+  readonly seq: number;
+}
+
+export interface ConnectMessagePage extends Omit<ChatMessagePage, 'conversation' | 'messages'> {
+  readonly conversation: ConnectConversationView;
+  readonly messages: readonly ConnectMessageView[];
+  readonly people: readonly ConnectPerson[];
 }
 
 export interface SendMessageBody {
@@ -235,9 +292,10 @@ export interface StaffCustomer {
   readonly id: string;
   readonly displayName: string;
   readonly phone: string;
-  readonly email: string | null;
-  readonly status: 'active' | 'blocked' | 'deleted';
+  readonly status: 'active' | 'blocked' | 'deleted' | 'left';
   readonly phoneVerified: boolean;
+  /** Nhân viên thấy nhãn "Chưa xác minh" với khách vãng lai. */
+  readonly verification: 'guest' | 'verified';
   readonly createdAt: string;
   readonly lastSeenAt: string | null;
 }
@@ -248,39 +306,13 @@ export interface ConnectLabel {
   readonly color: string;
 }
 
-export interface StaffMember {
-  readonly type: ParticipantType;
-  readonly id: string;
-  readonly displayName: string;
-  readonly role: 'owner' | 'member';
-}
-
-export interface StaffConversation {
-  readonly id: string;
-  readonly kind: ConversationKind;
-  readonly title: string;
+/** Phần dành riêng cho nhân viên trên hội thoại: khách, trạng thái, phân công, nhãn. KHÔNG bao giờ có trong DTO của khách. */
+export interface StaffConversation extends ConnectConversationView {
   readonly status: ConversationStatus;
   readonly customer: StaffCustomer | null;
   readonly assignedUserId: string | null;
   readonly assignedName: string | null;
   readonly labels: readonly ConnectLabel[];
-  readonly unread: number;
-  readonly lastMessageAt: string | null;
-  readonly lastMessagePreview: string | null;
-  readonly members: readonly StaffMember[];
-}
-
-export interface StaffMessage {
-  readonly id: string;
-  readonly seq: number;
-  readonly conversationId: string;
-  readonly senderType: 'staff' | 'customer' | 'system';
-  readonly senderId: string | null;
-  readonly senderName: string;
-  readonly body: string;
-  readonly createdAt: string;
-  readonly deleted: boolean;
-  readonly attachments: readonly CustomerAttachment[];
 }
 
 export interface InternalNote {
@@ -311,11 +343,19 @@ export interface StaffInvitation {
   readonly usedCount: number;
   readonly revokedAt: string | null;
   readonly createdAt: string;
+  /** Lời mời cá nhân (tên/số biết trước, dùng một lần) hoặc chung của doanh nghiệp (`shared`). */
+  readonly inviteeName: string | null;
+  readonly inviteePhone: string | null;
+  readonly shared: boolean;
   readonly state: 'active' | 'expired' | 'revoked' | 'used_up';
 }
 
 export interface CreateInvitationBody {
   readonly kind?: 'tenant' | 'group';
+  /** Link/QR CHUNG của doanh nghiệp: ai quét cũng tạo hội thoại MỚI vào hộp thư chung (không vào hội thoại sẵn có). Không kèm tên/số. */
+  readonly shared?: boolean;
+  readonly inviteeName?: string;
+  readonly inviteePhone?: string;
   readonly label?: string;
   readonly groupConversationId?: string;
   readonly assignedUserId?: string;
@@ -371,8 +411,11 @@ export interface SaveZaloOaBody {
 }
 
 export interface OtpSettings {
+  /** Khách vãng lai: số ngày nhớ phiên, tệp tối đa (MB), số lần "Bắt đầu" tối đa mỗi IP mỗi giờ. */
+  readonly guestSessionDays: number;
+  readonly guestFileMaxMb: number;
+  readonly guestStartPerIpHour: number;
   readonly zaloEnabled: boolean;
-  readonly emailEnabled: boolean;
   readonly otpTtlSeconds: number;
   readonly otpMaxAttempts: number;
   readonly otpResendSeconds: number;
@@ -386,6 +429,9 @@ export interface TenantConnectOverrides {
   readonly otpTtlSeconds: number | null;
   readonly otpMaxAttempts: number | null;
   readonly otpResendSeconds: number | null;
+  /** Cho phép khách vãng lai ở doanh nghiệp này; tệp/nội dung nhạy cảm chỉ gửi khách đã xác minh. */
+  readonly guestEnabled: boolean;
+  readonly verifiedOnlyFiles: boolean;
 }
 
 export interface SendTestOtpBody {

@@ -20,7 +20,7 @@ export class ConnectInternalController {
       throw new UnauthorizedException('Service identity không hợp lệ.');
     }
     if (!/^[0-9a-f-]{36}$/i.test(tenantId) || !customerId || !/^[0-9a-f-]{36}$/i.test(customerId)) throw new NotFoundException();
-    const result = await this.customers.typingRecipients(tenantId.toLowerCase(), 'customer', customerId.toLowerCase(), conversationId);
+    const result = await this.customers.typingRecipients(tenantId.toLowerCase(), customerId.toLowerCase(), conversationId);
     if (!result) throw new NotFoundException();
     return result;
   }
