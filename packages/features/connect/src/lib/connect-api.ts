@@ -168,6 +168,8 @@ export const staffApi = {
   updateGroup: (id: string, body: { addCustomerIds?: string[]; addStaffUserIds?: string[] }) => staffJson<StaffConversation>(`/groups/${id}`, 'PATCH', body),
   settings: () => staffJson<ConnectScopeSettings>('/settings'),
   saveSettings: (body: Partial<ConnectScopeSettings>) => staffJson<ConnectScopeSettings>('/settings', 'PUT', body),
+  /** Họp bằng link cho khách (API họp của ERP): `guestUrl` là link khách vào bằng trình duyệt không cần tài khoản. */
+  createMeeting: (title: string) => staffFetch('/api/platform/v1/meetings', { method: 'POST', body: JSON.stringify({ title, allowGuests: true }) }).then((r) => read<{ code: string; path: string; guestUrl?: string; url: string }>(r)),
   people: () => staffFetch('/api/platform/v1/people', { method: 'GET' }).then((r) => read<{ people: Array<{ id: string; fullName: string; email: string }> }>(r)),
 };
 

@@ -138,6 +138,10 @@ QR chứa một đường dẫn https: link cá nhân `/<mã-dn>/moi/<mã>`, lin
 `GET shared?kind=media|file|link&before=&limit=` → `ChatSharedPage` (ảnh/video, tệp, liên kết; bỏ tin đã thu hồi). "Đã nhận": phía nào tải danh sách hội thoại thì phía đó được ghi `lastDeliveredAt` (khác `lastReadAt`).
 Cờ Super admin `verifiedOnlyFiles` (theo công ty): khách vãng lai chưa xác minh số chỉ gửi được ảnh, âm thanh, video; gửi tài liệu/bảng tính/văn bản trả 403.
 
+#### 4.3.7. Gọi, họp, chia sẻ màn hình với khách
+
+Dùng LẠI họp bằng link của ERP (LiveKit, `docs/meeting-link-api.md`), không tạo hạ tầng gọi riêng và không cho khách vào phòng nội bộ: nhân viên bấm "Gọi" (hộp thư khách hoặc danh bạ khách) → `POST /api/platform/v1/meetings {title, allowGuests: true}` → gửi `guestUrl` vào hội thoại (một tin chữ) → mở phòng cho nhân viên. Khách bấm link trong tin (cổng khách hiện link bấm được) và vào bằng trình duyệt không cần tài khoản; thoại, video, chia sẻ màn hình do hai bên bật trong phòng họp. `GET capabilities` có `canCall` (công ty có `feature.meeting_link` và người xem có quyền xem hộp thư khách); mobile dùng cùng hai lời gọi. Hạn chế: chưa có chuông gọi đến cho khách (khách nhận tin + thông báo đẩy kèm link), khách chưa chủ động gọi nhân viên từ cổng.
+
 ### 4.4. Super admin (`/api/platform/v1/connect-admin`, chỉ web)
 
 `GET` (tổng quan, KHÔNG có bí mật) · `PUT zalo` (ghi-chỉ App Secret/refresh token) · `POST zalo/refresh` · `POST zalo/test` · `PUT settings` (kênh Zalo, thông số OTP, khách vãng lai) · `GET|PUT tenants/:id/overrides`.
@@ -185,7 +189,7 @@ Trang tài liệu `developers.zalo.me` là ứng dụng một trang nên công c
 ## 9. Còn dở và chưa kiểm (trung thực)
 
 Chưa làm (có chỗ trong schema/API, KHÔNG phải do cô lập bảo mật):
-- Gọi thoại/video/chia sẻ màn hình/họp với khách (LiveKit): CHƯA làm. Thiết kế: thẻ LiveKit riêng cho khách gắn tenant + hội thoại, tái dùng `realtime-calls`; không dùng phòng nội bộ.
+- Gọi với khách: đã có qua họp bằng link (4.3.7); chưa có chuông cuộc gọi đến cho khách và khách chưa chủ động gọi nhân viên.
 - Thông báo Zalo "có tin nhắn mới" và gửi link qua Zalo: mới có giao diện (`CustomerZaloNotifier`), CHƯA có bản cài thật (cần mẫu giao dịch được duyệt). Web Push/FCM cho khách đã có bộ gửi ở worker nhưng CHƯA kiểm với dịch vụ push thật.
 - Chưa làm: nhắc hẹn, xem trước tệp Office, chia sẻ vị trí TRỰC TIẾP, nút quay video trong cổng khách (nhận và phát video tệp thì có), "đang nhập" hai chiều (socket khách → nhân viên có ở máy chủ nhưng chưa nối giao diện; nhân viên → khách chưa có).
 - Quét virus: chỉ có điểm móc `FileScanner` (mặc định không quét, tệp ghi `not_scanned`). Cờ `verifiedOnlyFiles` đã chặn tài liệu của khách chưa xác minh (xem 4.3.6).

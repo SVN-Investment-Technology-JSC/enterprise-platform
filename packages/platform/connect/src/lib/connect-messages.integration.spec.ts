@@ -119,4 +119,18 @@ integration('SVN Connect: loại tin, thông tin hội thoại, tệp nhạy c�
     void before;
     void viewer;
   });
+
+  it('nút Gọi chỉ hiện khi công ty có họp bằng link và người xem có quyền xem hộp thư khách', async () => {
+    const viewer = await A().newStaff('NV Gọi', [], ['connect.inbox.view']);
+    const nobody = await A().newStaff('NV không quyền', [], []);
+    h.limits.features.delete(`${A().id}:feature.meeting_link`);
+    expect((await h.staff.capabilities(viewer)).canCall).toBe(false);
+    h.limits.features.set(`${A().id}:feature.meeting_link`, true);
+    expect((await h.staff.capabilities(viewer)).canCall).toBe(true);
+    expect((await h.staff.capabilities(nobody)).canCall).toBe(false);
+    // Tenant khác không bị ảnh hưởng.
+    const other = await h.tenants.b.newStaff('NV B', [], ['connect.inbox.view']);
+    expect((await h.staff.capabilities(other)).canCall).toBe(false);
+    h.limits.features.delete(`${A().id}:feature.meeting_link`);
+  });
 });

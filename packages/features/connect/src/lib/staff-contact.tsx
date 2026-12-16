@@ -1,11 +1,12 @@
 'use client';
 
 import type { ConnectScopeSettings, ConnectStaffCapabilities, CustomerShare, ShareLevel, StaffConversation, StaffCustomer, StaffInvitation } from '@enterprise-platform/contracts-connect';
-import { Bell, Copy, Globe, HelpCircle, Link2, Lock, MessageSquarePlus, QrCode, Settings, Share2, Smartphone, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { Bell, Copy, Phone, Globe, HelpCircle, Link2, Lock, MessageSquarePlus, QrCode, Settings, Share2, Smartphone, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import QRCode from 'qrcode';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { staffApi } from './connect-api';
+import { createBackend, staffApi } from './connect-api';
+import { startCustomerCall } from './customer-call';
 import styles from './connect.module.css';
 
 /** Nhãn "?" gọn: giải thích nằm trong tooltip, không chiếm chỗ trên màn hình. */
@@ -273,6 +274,7 @@ export function CustomerDirectory({ caps, meId, groups, onOpen, onChanged }: { c
           {none(c) && c.verification === 'guest' ? <span className={styles.err} style={{ padding: 0, fontSize: 12 }}>Khách có thể không thấy tin ngay</span> : null}
           <div className={styles.reactions}>
             <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => void staffApi.openDirect(c.id).then((conversation) => { onOpen(conversation.id); onChanged(); }).catch(fail)}><MessageSquarePlus size={14} /> Nhắn tin</button>
+            {caps.canCall && c.status === 'active' ? <button type="button" className={styles.btn} aria-label={`Gọi ${c.displayName}`} onClick={() => void staffApi.openDirect(c.id).then((conversation) => startCustomerCall(createBackend('staff'), conversation.id, c.displayName).then(() => onOpen(conversation.id))).catch(fail)}><Phone size={14} /> Gọi</button> : null}
             {caps.canManageGroups && groups.length > 0 ? (
               <SearchableSelect
                 options={groups.map((g) => ({ value: g.id, label: g.title ?? 'Nhóm' }))}

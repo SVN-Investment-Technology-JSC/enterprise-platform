@@ -104,6 +104,7 @@ export class ConnectStaffService {
       canMessageAnyCustomer: enabled && staffCan(p, CONNECT_PERMISSIONS.customerMessage),
       canManageSharedInbox: enabled && staffCan(p, CONNECT_PERMISSIONS.inboxShared),
       canConfigure: enabled && this.canConfigure(p),
+      canCall: enabled && view && (await this.meetingEnabled(p.tenantId)),
       portalOrigin: this.portalOrigin,
       app: appLinksFromEnv(),
       tenantName: await this.chat.tenantDisplayName(p.tenantId).catch(() => ''),
@@ -118,6 +119,16 @@ export class ConnectStaffService {
       throw new ForbiddenException('Công ty chưa được bật tính năng Khách hàng (SVN Connect).');
     }
     if (!staffCan(p, action)) throw new ForbiddenException('Bạn chưa được cấp quyền này.');
+  }
+
+  /** Công ty có tính năng họp bằng link (dùng cho nút "Gọi" với khách). */
+  private async meetingEnabled(tenantId: string): Promise<boolean> {
+    try {
+      await this.limits.assertFeature(tenantId, 'feature.meeting_link');
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private canConfigure(p: StaffPrincipal): boolean {

@@ -11,6 +11,11 @@ import { currentPosition, mapLink, QUICK_STICKERS, stickerGlyph } from './extras
 import { Attachment } from './attachment';
 import { SharedPanel } from './shared-panel';
 
+/** Chữ có đường dẫn https: hiện thành liên kết bấm được (an toàn: chỉ http/https, mở thẻ mới, không gửi referrer); phần còn lại là chữ thường (React tự escape). */
+function linkify(text: string): ReactNode {
+  return text.split(/(https?:\/\/[^\s<>"']+)/g).map((part, index) => (index % 2 === 1 ? <a key={index} href={part} target="_blank" rel="noopener noreferrer">{part}</a> : part));
+}
+
 const clock = (iso: string) => new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
 const REFRESH_FALLBACK_MS = 20_000;
 
@@ -229,7 +234,7 @@ export function ConnectThread({ backend, conversationId, meId, title, onBack, he
               {!mine && (isGroup || backend.kind === 'staff') ? <span className={styles.sender}>{m.senderName || nameOf(m.senderId)}</span> : null}
               <div className={styles.bubble}>
                 {m.replyTo ? <div className={styles.reply}>{m.replyTo.isDeleted ? 'Tin đã thu hồi' : m.replyTo.excerpt || 'Tệp đính kèm'}</div> : null}
-                {m.isDeleted ? <span className={styles.recalled}>Tin nhắn đã được thu hồi</span> : m.sticker ? <span style={{ fontSize: 48, lineHeight: 1 }} role="img" aria-label="Nhãn dán">{stickerGlyph(m.sticker)}</span> : m.location ? <a className={styles.btn} href={mapLink(m.location.lat, m.location.lng)} target="_blank" rel="noopener noreferrer"><MapPin size={14} /> {m.location.label || 'Vị trí'}</a> : m.body}
+                {m.isDeleted ? <span className={styles.recalled}>Tin nhắn đã được thu hồi</span> : m.sticker ? <span style={{ fontSize: 48, lineHeight: 1 }} role="img" aria-label="Nhãn dán">{stickerGlyph(m.sticker)}</span> : m.location ? <a className={styles.btn} href={mapLink(m.location.lat, m.location.lng)} target="_blank" rel="noopener noreferrer"><MapPin size={14} /> {m.location.label || 'Vị trí'}</a> : linkify(m.body)}
                 {m.attachments.length > 0 ? (
                   <div className={styles.attach}>{m.attachments.map((a) => <Attachment key={a.id} backend={backend} id={a.id} name={a.fileName} isImage={a.isImage} contentType={a.contentType} />)}</div>
                 ) : null}

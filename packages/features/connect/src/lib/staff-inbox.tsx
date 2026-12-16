@@ -1,9 +1,10 @@
 'use client';
 
 import type { ConnectLabel, ConnectStaffCapabilities, InternalNote, StaffConversation } from '@enterprise-platform/contracts-connect';
-import { Link2, MessageSquarePlus, Settings, StickyNote } from 'lucide-react';
+import { Link2, MessageSquarePlus, Phone, Settings, StickyNote } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createBackend, staffApi } from './connect-api';
+import { startCustomerCall } from './customer-call';
 import { StaffChatThread } from './staff-chat-thread';
 import styles from './connect.module.css';
 import { GroupPanel } from './group-panel';
@@ -112,7 +113,7 @@ export function CustomerInbox({ meId, initialConversationId }: Props) {
           )) : null}
         </nav>
         {active ? (
-          <StaffChatThread key={active} backend={backend} conversationId={active} meId={meId} title={detail?.title ?? 'Hội thoại'} onBack={() => setActive(undefined)} onChanged={() => void loadList()} headerExtra={<button type="button" className={`${styles.btn} ${styles.infoBtn}`} aria-expanded={info} onClick={() => setInfo((v) => !v)}>Thông tin</button>} />
+          <StaffChatThread key={active} backend={backend} conversationId={active} meId={meId} title={detail?.title ?? 'Hội thoại'} onBack={() => setActive(undefined)} onChanged={() => void loadList()} headerExtra={<>{caps.canCall && detail?.kind === 'direct' ? <button type="button" className={styles.btn} aria-label="Gọi khách" onClick={() => void startCustomerCall(backend, active, detail.title ?? 'khách').catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không gọi được.'))}><Phone size={14} /> Gọi</button> : null}<button type="button" className={`${styles.btn} ${styles.infoBtn}`} aria-expanded={info} onClick={() => setInfo((v) => !v)}>Thông tin</button></>} />
         ) : (
           <div className={styles.empty}>Chọn một hội thoại</div>
         )}

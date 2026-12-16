@@ -520,6 +520,8 @@ export interface ConnectStaffCapabilities {
   readonly canManageSharedInbox: boolean;
   /** Được đổi cấu hình Connect của công ty (quản trị). */
   readonly canConfigure: boolean;
+  /** Gọi/họp với khách bằng link họp khách (cần tính năng họp bằng link của công ty). */
+  readonly canCall: boolean;
   /** Địa chỉ cổng khách (cấu hình bằng CONNECT_PORTAL_ORIGIN); null khi chưa cấu hình. */
   readonly portalOrigin: string | null;
   readonly app: ConnectAppLinks;
