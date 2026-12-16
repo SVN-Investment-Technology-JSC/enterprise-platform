@@ -31,7 +31,7 @@ function runtime(preferences: readonly NotificationPreference[] = [], active: Re
     directory: { usersWithPermission: jest.fn(async () => []), activeUsers: jest.fn(async (ids) => ids.filter((id) => active.has(id))) },
     store: {
       preferences: jest.fn(async () => preferences),
-      process: jest.fn(async () => ({ status: 'created' as const })),
+      process: jest.fn(async () => ({ status: 'duplicate' as const })),
       withdrawByMessage: jest.fn(async () => ({ withdrawn: 0, redacted: 0, users: 0 })),
       resolveByEntity: jest.fn(async () => ({ removed: 0, users: 0 })),
     },
