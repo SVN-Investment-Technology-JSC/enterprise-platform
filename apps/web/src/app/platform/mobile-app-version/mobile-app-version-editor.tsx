@@ -12,7 +12,7 @@ import {
   type MobileStoreLookupResult,
 } from '@enterprise-platform/contracts-identity';
 import { authFetch, Popconfirm } from '@enterprise-platform/shared-ui';
-import { BellRing, CloudDownload, KeyRound, Trash2 } from 'lucide-react';
+import { BellRing, CircleHelp, CloudDownload, KeyRound, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 const BOX = 'h-9 w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 text-sm';
@@ -110,12 +110,41 @@ function runLabel(run: MobileAppPushRun): string {
 
 const SOURCE_LABELS: Readonly<Record<MobileAppPushRun['source'], string>> = { manual: 'Gửi tay', save: 'Khi lưu', detect: 'Tự phát hiện' };
 
+/** Nút "?" thay đoạn văn giải thích: rê chuột thấy chú thích, bấm (màn cảm ứng) thì hiện/ẩn dòng giải thích ngay dưới. */
+function Help({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="relative inline-flex">
+      <button
+        type="button"
+        aria-label={text}
+        title={text}
+        aria-expanded={open}
+        onClick={(event) => {
+          event.preventDefault();
+          setOpen((value) => !value);
+        }}
+        className="inline-flex size-5 items-center justify-center rounded-full text-slate-400 hover:text-slate-700"
+      >
+        <CircleHelp size={14} aria-hidden />
+      </button>
+      {open ? (
+        <span role="note" className="absolute left-0 top-6 z-10 w-64 max-w-[80vw] rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs font-normal text-slate-600 shadow">
+          {text}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 function Field({ label, hint, children, wide }: { label: string; hint?: string; children: ReactNode; wide?: boolean }) {
   return (
     <label className={`flex min-w-0 flex-col gap-1 ${wide ? 'sm:col-span-2' : ''}`}>
-      <span className={LABEL}>{label}</span>
+      <span className={`${LABEL} inline-flex items-center gap-1`}>
+        {label}
+        {hint ? <Help text={hint} /> : null}
+      </span>
       {children}
-      {hint ? <span className="text-xs text-slate-500">{hint}</span> : null}
     </label>
   );
 }
@@ -324,7 +353,7 @@ export function MobileAppVersionEditor() {
           <Field label="Đường dẫn store" wide>
             <input aria-label={`${label}: đường dẫn store`} className={BOX} value={item.storeUrl} maxLength={500} onChange={(event) => setPlatform(platform, { storeUrl: event.target.value })} />
           </Field>
-          <Field label="Ghi chú phát hành (hiện trong app và thông báo)" wide>
+          <Field label="Ghi chú phát hành" hint="Hiện trong app và trong thông báo đẩy." wide>
             <textarea
               aria-label={`${label}: ghi chú phát hành`}
               className="min-h-20 w-full min-w-0 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm"
@@ -335,9 +364,10 @@ export function MobileAppVersionEditor() {
           </Field>
           <label className="inline-flex items-center gap-2 text-sm text-slate-700">
             <input type="checkbox" className="size-4" checked={item.promptEnabled} onChange={(event) => setPlatform(platform, { promptEnabled: event.target.checked })} />
-            Nhắc người dùng khi có bản mới
+            Nhắc bản mới
+            <Help text="Tắt thì app không nhắc bản mới; bản tối thiểu bắt buộc vẫn chặn." />
           </label>
-          <Field label='Bấm "Để sau" thì hoãn (giờ)'>
+          <Field label="Hoãn (giờ)" hint='Bấm "Để sau" thì không nhắc lại bản này trong số giờ này.'>
             <input aria-label={`${label}: số giờ hoãn`} className={BOX} inputMode="numeric" value={item.snoozeHours} onChange={(event) => setPlatform(platform, { snoozeHours: digits(event.target.value) })} />
           </Field>
         </div>
@@ -358,10 +388,10 @@ export function MobileAppVersionEditor() {
     <div className="mx-auto max-w-7xl space-y-4 p-4 md:p-6">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Phiên bản ứng dụng di động</h1>
-          <p className="text-sm text-slate-600">
-            App SVN ERP đọc cấu hình này mỗi lần mở để báo bản mới hoặc chặn bản quá cũ. Sau khi store duyệt xong bản mới, nhập phiên bản ở đây rồi lưu.
-          </p>
+          <h1 className="inline-flex items-center gap-1.5 text-2xl font-bold tracking-tight text-slate-900">
+            Phiên bản ứng dụng di động
+            <Help text="App SVN ERP đọc cấu hình này mỗi lần mở để báo bản mới hoặc chặn bản quá cũ. Store duyệt xong bản mới thì nhập phiên bản ở đây rồi lưu." />
+          </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {message ? (
@@ -387,11 +417,13 @@ export function MobileAppVersionEditor() {
         <div className="grid gap-3 px-4 py-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="inline-flex items-start gap-2 text-sm text-slate-700 sm:col-span-2">
             <input type="checkbox" className="mt-0.5 size-4" checked={settings.autoPushOnSave} onChange={(event) => setSettings({ autoPushOnSave: event.target.checked })} />
-            Tự gửi thông báo khi có bản mới (khi lưu phiên bản cao hơn bản đã lưu, hoặc khi tự phát hiện). Lần đầu điền phiên bản chỉ đặt mốc, không gửi.
+            Tự gửi thông báo khi có bản mới
+            <Help text="Gửi khi lưu phiên bản cao hơn bản đã lưu hoặc khi tự phát hiện. Lần đầu điền phiên bản chỉ đặt mốc, không gửi." />
           </label>
           <label className="inline-flex items-start gap-2 text-sm text-slate-700 sm:col-span-2">
             <input type="checkbox" className="mt-0.5 size-4" checked={settings.autoDetectEnabled} onChange={(event) => setSettings({ autoDetectEnabled: event.target.checked })} />
-            Tự phát hiện bản mới trên App Store (và Google Play nếu có service account)
+            Tự phát hiện bản mới
+            <Help text="App Store luôn kiểm được; Google Play chỉ khi đã có service account bên dưới." />
           </label>
           <Field label="Chu kỳ tự phát hiện (phút)">
             <input aria-label="Chu kỳ tự phát hiện (phút)" className={BOX} inputMode="numeric" value={settings.autoDetectIntervalMinutes} onChange={(event) => setSettings({ autoDetectIntervalMinutes: digits(event.target.value) })} />
@@ -413,10 +445,10 @@ export function MobileAppVersionEditor() {
 
       <section aria-label="Google Play" className="rounded-xl border border-slate-200 bg-white">
         <div className="border-b border-slate-200 px-4 py-2.5">
-          <h2 className="text-sm font-semibold text-slate-900">Google Play Developer API</h2>
-          <p className="text-xs text-slate-500">
-            Google Play không có API công khai cho phiên bản. Muốn tự phát hiện bản Android, dán JSON service account đã được cấp quyền xem app trong Play Console. Máy chủ chỉ lưu bản mã hoá, không bao giờ hiện lại.
-          </p>
+          <h2 className="inline-flex items-center gap-1 text-sm font-semibold text-slate-900">
+            Google Play Developer API
+            <Help text="Google Play không có API công khai cho phiên bản. Muốn tự phát hiện bản Android, dán JSON service account đã được cấp quyền xem app trong Play Console. Máy chủ chỉ lưu bản mã hoá, không hiện lại." />
+          </h2>
         </div>
         <div className="space-y-2 px-4 py-3">
           {!data.playCredentials.encryptionReady ? (
