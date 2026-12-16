@@ -6,6 +6,7 @@ import { useCallback, useState, type ReactNode } from 'react';
 import * as drive from '../google-drive-api';
 import { pickFromGoogle } from '../google-picker';
 import * as api from '../shared-api';
+import local from '../google-drive.module.scss';
 import styles from '../shared.module.scss';
 import { Dialog } from './dialog';
 
@@ -117,7 +118,7 @@ export function useShortcutViewer(): {
         {account ? <p className={styles.muted}>{account}</p> : null}
         {pending.shortcut.webViewLink ? (
           <p>
-            <a href={pending.shortcut.webViewLink} target="_blank" rel="noopener noreferrer">
+            <a className={local.linkButton} href={pending.shortcut.webViewLink} target="_blank" rel="noopener noreferrer">
               Mở trên Google
             </a>
           </p>

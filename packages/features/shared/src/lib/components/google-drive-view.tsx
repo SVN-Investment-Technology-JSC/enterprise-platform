@@ -286,7 +286,7 @@ export function GoogleDriveView({ status, capabilities, sub, onStatusChange, onS
       width: 150,
       sortValue: (row) => row.status,
       render: (row) => (
-        <span className={row.status === 'ok' ? styles.badgeSuccess : row.status === 'unknown' ? styles.badge : styles.badgeDanger} data-status={row.status}>
+        <span className={`${styles.badge} ${row.status === 'ok' ? styles.badgeSuccess : row.status === 'unknown' ? '' : styles.badgeDanger}`} data-status={row.status}>
           {shortcutStatusLabel(row.status)}
         </span>
       ),
@@ -793,7 +793,7 @@ function ExportFields({
         />
       </SelectField>
       <div className={local.pickList} role="group" aria-label="Tài liệu cần xuất">
-        {docs.length === 0 ? <span className={styles.muted} style={{ padding: 10 }}>Chưa có tài liệu.</span> : null}
+        {docs.length === 0 ? <span className={styles.muted} style={{ padding: 10 }}>{folderId ? 'Thư mục này chưa có tài liệu.' : 'Chọn thư mục để xem tài liệu.'}</span> : null}
         {docs.map((doc) => (
           <button
             key={doc.id}
