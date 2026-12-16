@@ -146,7 +146,9 @@ export type NotificationModule =
   | 'correspondence'
   | 'chat'
   | 'calendar'
-  | 'mail';
+  | 'mail'
+  /** Ứng dụng di động: chỉ nhóm "Cập nhật ứng dụng" (đẩy FCM khi có bản app mới, không vào chuông). */
+  | 'app';
 
 export interface NotificationRecord {
   readonly id: string;

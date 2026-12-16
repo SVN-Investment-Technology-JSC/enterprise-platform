@@ -18,10 +18,16 @@ describe('notificationPreferenceCatalog', () => {
       { ...base, eventType: 'a', module: 'hrm', category: 'x', priority: 'informational' },
       { ...base, eventType: 'b', module: 'hrm', category: 'x', priority: 'actionable' },
       { ...base, eventType: 'c', module: 'hrm', category: 'y', priority: 'informational' },
-    ]);
+    ], []);
     expect(items).toEqual([
       { module: 'hrm', category: 'x', priority: 'actionable' },
       { module: 'hrm', category: 'y', priority: 'informational' },
     ]);
+  });
+
+  it('có nhóm chỉ đẩy "Cập nhật ứng dụng" (app:update), mức thông tin nên người dùng tắt được', () => {
+    const items = notificationPreferenceCatalog();
+    expect(items).toContainEqual({ module: 'app', category: 'update', priority: 'informational' });
+    expect(DEFAULT_NOTIFICATION_POLICIES.some((policy) => policy.module === 'app')).toBe(false);
   });
 });

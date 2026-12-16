@@ -42,6 +42,7 @@ const MODULES = new Set<NotificationModule>([
   'chat',
   'calendar',
   'mail',
+  'app',
 ]);
 const PRIORITIES = new Set<NotificationPriority>([
   'required',

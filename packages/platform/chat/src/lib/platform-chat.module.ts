@@ -1,6 +1,11 @@
 import { OfficePreviewConverter, S3ObjectStorage, tenantStorageOptions } from '@enterprise-platform/adapter-storage';
-import { PlatformIdentityModule, TenantCoreAccess } from '@enterprise-platform/platform-identity';
+import { PlatformIdentityModule, PlatformIdentityService, TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Module } from '@nestjs/common';
+import { Pool } from 'pg';
+import { APP_RELEASE_AUTHENTICATOR, AppReleaseController } from './app-release/app-release.controller.js';
+import { AppReleaseSecrets } from './app-release/app-release-secrets.js';
+import { AppReleaseService } from './app-release/app-release.service.js';
+import { PgAppReleaseStore } from './app-release/app-release.store.js';
 import { ChatAliasController } from './chat-alias.controller.js';
 import { ChatAliasService } from './chat-alias.service.js';
 import { ChatReminderController } from './chat-reminder.controller.js';
@@ -17,8 +22,24 @@ import { PushController } from './push.controller.js';
  */
 @Module({
   imports: [PlatformIdentityModule],
-  controllers: [ChatController, ChatAliasController, ChatReminderController, MeetingController, PushController],
+  controllers: [ChatController, ChatAliasController, ChatReminderController, MeetingController, PushController, AppReleaseController],
   providers: [
+    // Phiên bản ứng dụng di động (docs/mobile-app-version.md): cấu hình ở DB platform (migration 0032), pool nhỏ riêng.
+    { provide: APP_RELEASE_AUTHENTICATOR, useExisting: PlatformIdentityService },
+    {
+      provide: AppReleaseService,
+      useFactory: () => {
+        const pool = new Pool({
+          connectionString: process.env.PLATFORM_DATABASE_URL ?? 'postgresql://platform:platform@localhost:55432/platform',
+          max: 2,
+          application_name: 'enterprise-platform:mobile-app-version',
+        });
+        pool.on('error', () => {
+          // pg tự bỏ kết nối hỏng; không có listener thì lỗi 'error' làm sập tiến trình.
+        });
+        return new AppReleaseService(new PgAppReleaseStore(pool), { secrets: AppReleaseSecrets.fromEnv() });
+      },
+    },
     {
       provide: ChatAliasService,
       inject: [TenantCoreAccess],

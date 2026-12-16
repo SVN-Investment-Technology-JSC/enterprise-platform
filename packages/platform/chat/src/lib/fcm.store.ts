@@ -33,6 +33,22 @@ export async function fcmTableReady(db: ChatDb): Promise<boolean> {
   return ready;
 }
 
+const appVersionReadyPools = new WeakSet<ChatDb>();
+
+/** DB tenant đã chạy migration core 0065 (cột `app_version`, `app_build`) chưa; có rồi thì nhớ, chưa thì hỏi lại lần sau. */
+export async function fcmAppVersionReady(db: ChatDb): Promise<boolean> {
+  if (appVersionReadyPools.has(db)) return true;
+  const result = await db.query<{ ready: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'core_schema' AND table_name = 'fcm_device_tokens' AND column_name = 'app_build'
+     ) AS ready`,
+  );
+  const ready = result.rows[0]?.ready === true;
+  if (ready) appVersionReadyPools.add(db);
+  return ready;
+}
+
 /**
  * Lưu FCM token của thiết bị cho người đang đăng nhập.
  * - Nếu cùng `deviceId` trên cùng người dùng vừa đổi token mới, dọn bản ghi token cũ của thiết bị đó.
@@ -49,6 +65,9 @@ export async function saveFcmDeviceToken(
     readonly userAgent: string | null;
     readonly voipToken?: string | null;
     readonly apnsSandbox?: boolean;
+    /** Phiên bản app (migration core 0065); thiếu thì giữ giá trị đã lưu. */
+    readonly appVersion?: string | null;
+    readonly appBuild?: number | null;
   },
 ): Promise<void> {
   if (input.deviceId) {
@@ -82,6 +101,17 @@ export async function saveFcmDeviceToken(
            failure_count = 0`,
     [input.userId, input.sessionId, input.token, input.platform, input.deviceId, input.userAgent, voipToken, input.apnsSandbox === true],
   );
+  // Phiên bản app: chỉ ghi khi app gửi lên và DB tenant đã có cột (0065); app cũ không gửi thì giữ giá trị cũ.
+  const appVersion = input.appVersion ?? null;
+  const appBuild = input.appBuild ?? null;
+  if ((appVersion !== null || appBuild !== null) && (await fcmAppVersionReady(db))) {
+    await db.query(
+      `UPDATE core_schema.fcm_device_tokens
+          SET app_version = COALESCE($2, app_version), app_build = COALESCE($3, app_build)
+        WHERE token = $1`,
+      [input.token, appVersion, appBuild],
+    );
+  }
   await db.query(
     `DELETE FROM core_schema.fcm_device_tokens
       WHERE user_id = $1 AND id NOT IN (

@@ -2545,11 +2545,23 @@ export const DEFAULT_NOTIFICATION_RESOLUTIONS: readonly NotificationResolutionRu
  * Danh mục loại thông báo hệ thống có thể phát (module + loại + độ ưu tiên, không trùng), sắp theo module rồi loại. Màn tuỳ chọn của
  * người dùng dùng để liệt kê đủ mọi loại, kể cả loại chưa từng nhận.
  */
+/**
+ * Nhóm thông báo CHỈ ĐẨY (không sinh từ sự kiện nên không có chính sách): vẫn hiện ở màn tuỳ chọn để người dùng tắt được.
+ * - `app:update` "Cập nhật ứng dụng": worker đẩy FCM "Đã có SVN ERP x.y.z" khi có bản app mới (docs/mobile-app-version.md), mặc định bật;
+ *   tắt (toast_enabled = false) thì không gửi cho người đó.
+ */
+export const PUSH_ONLY_NOTIFICATION_PREFERENCES: readonly {
+  readonly module: NotificationPolicy['module'];
+  readonly category: string;
+  readonly priority: NotificationPolicy['priority'];
+}[] = [{ module: 'app', category: 'update', priority: 'informational' }];
+
 export function notificationPreferenceCatalog(
   policies: readonly NotificationPolicy[] = DEFAULT_NOTIFICATION_POLICIES,
+  pushOnly: typeof PUSH_ONLY_NOTIFICATION_PREFERENCES = PUSH_ONLY_NOTIFICATION_PREFERENCES,
 ): readonly { readonly module: NotificationPolicy['module']; readonly category: string; readonly priority: NotificationPolicy['priority'] }[] {
   const seen = new Map<string, { module: NotificationPolicy['module']; category: string; priority: NotificationPolicy['priority'] }>();
-  for (const policy of policies) {
+  for (const policy of [...policies, ...pushOnly]) {
     const key = `${policy.module}:${policy.category}`;
     const existing = seen.get(key);
     // Cùng loại có nhiều sự kiện: lấy độ ưu tiên NGHIÊM NGẶT nhất (bắt buộc > cần xử lý > thông tin) để không hứa cho tắt thứ không tắt được.

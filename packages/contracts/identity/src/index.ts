@@ -9,3 +9,4 @@ export * from './lib/ui-theme-color.js';
 export * from './lib/home-hero.js';
 export * from './lib/data-scope.js';
 export * from './lib/tenant-email.js';
+export * from './lib/mobile-app-version.js';
