@@ -491,8 +491,9 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
   `sha256` hoặc không tải/cài được → lớp phủ chuyển sang "Chưa cập nhật được" kèm nút **Thử lại** (kiểm lại ngay) và **Thoát trợ lý**; app tự thử
   lại mỗi 2 phút, và vẫn chặn dùng tới khi cập nhật xong. Đã thử cài một bản mà vẫn chạy bản cũ → không tự thử lại bản đó (chống vòng lặp tải → cài
   → chạy lại → tải), chỉ thử khi người dùng bấm "Thử lại". Bộ cài chỉ ghi đè khi chính nó mới hơn bản đã cài. Máy chủ chưa có bản phát hành
-  (503) hoặc không kiểm được thì KHÔNG chặn (không biết có bản mới). Giới hạn: cửa sổ chat/trang nhúng (WebView riêng của app) không nằm dưới
-  lớp phủ; chúng đóng khi app thoát để cài.
+  (503) hoặc không kiểm được thì KHÔNG chặn (không biết có bản mới). Trong lúc bị chặn (`update_blocking`: biết có bản mới hơn bản đang chạy và chưa `upToDate`), app còn: bỏ các khung nhúng đang mở khi
+  vừa phát hiện bản mới (`chat_reset`: chat, hồ sơ, tài liệu, họp, lịch, đơn từ), và KHÔNG mở thêm khung nhúng nào (chat, hồ sơ, họp) dù bấm
+  thông báo hay tab. Cửa sổ làm việc/họp riêng đã mở thì đóng cùng app khi thoát để cài.
 - Sau khi bản mới chạy lại: tab Thông báo hiện một dòng (đóng được) "Đã cập nhật trợ lý lên bản X" một lần. Cài đặt hiện "Phiên bản
   đang chạy: X · Bản mới nhất: Y" và trạng thái ngắn (đang kiểm tra / đang tải / chờ rảnh tay / đang cài / mới nhất / lỗi).
 
