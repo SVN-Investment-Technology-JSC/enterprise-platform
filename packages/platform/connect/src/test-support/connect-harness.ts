@@ -6,8 +6,9 @@ import { TENANT_CORE_MIGRATIONS } from '@enterprise-platform/platform-entitlemen
 import { HttpException } from '@nestjs/common';
 import { Pool, type PoolClient } from 'pg';
 import { ConnectAuthService } from '../lib/connect-auth.service.js';
+import { ActionLimiter, DEFAULT_ACTION_LIMITS } from '../lib/connect-action-limiter.js';
 import { ConnectChat } from '../lib/connect-chat.service.js';
-import { ConnectCustomerService } from '../lib/connect-customer.service.js';
+import { ConnectCustomerService, fileRulesFrom } from '../lib/connect-customer.service.js';
 import type { ConnectDatabases, ConnectLimits } from '../lib/connect-deps.js';
 import { NoopFileScanner, type ConnectStorage } from '../lib/connect-files.js';
 import { ConnectMessaging } from '../lib/connect-messaging.js';
@@ -65,7 +66,9 @@ export class FakeLimits implements ConnectLimits {
 export class FakeStorage implements ConnectStorage {
   readonly objects = new Map<string, { sizeBytes: number; contentType: string }>();
   readonly deleted: string[] = [];
-  async createUploadUrl(input: { key: string }) {
+  readonly uploads: Array<{ key: string; sizeBytes?: number }> = [];
+  async createUploadUrl(input: { key: string; sizeBytes?: number }) {
+    this.uploads.push({ key: input.key, sizeBytes: input.sizeBytes });
     return `https://storage.test/upload/${input.key}`;
   }
   async createDownloadUrl(key: string, _ttl?: number, options?: { inline?: boolean; attachment?: boolean }) {
@@ -113,6 +116,10 @@ export interface Harness {
   readonly migrationRoot: string;
   close(): Promise<void>;
 }
+
+/** Giới hạn thao tác của khách trong kiểm thử: nới rộng để các bài chat dày không chạm trần; bài kiểm giới hạn tự hạ ở `limits`. */
+export const ACTION_LIMITS: Record<'message' | 'upload' | 'react' | 'group-edit', { limit: number; windowSeconds: number }> = { message: { limit: 5000, windowSeconds: 60 }, upload: { limit: 5000, windowSeconds: 600 }, react: { limit: 5000, windowSeconds: 60 }, 'group-edit': { limit: 5000, windowSeconds: 3600 } };
+void DEFAULT_ACTION_LIMITS;
 
 const noCaptcha = { siteKey: null, check: async () => undefined };
 
@@ -185,8 +192,8 @@ export async function buildHarness(): Promise<Harness> {
   const storage = new FakeStorage();
   const messaging = new ConnectMessaging(databases);
   const scanner = new NoopFileScanner();
-  const chat = new ConnectChat(databases, messaging, storage, async (tenantId) => (tenantId === a.id ? a.name : b.name));
-  const customers = new ConnectCustomerService(databases, limits, chat, storage, scanner, async (tenantId) => (await platform.tenantOverrides(tenantId)).verifiedOnlyFiles);
+  const chat = new ConnectChat(databases, messaging, storage, async (tenantId) => (tenantId === a.id ? a.name : b.name), new ActionLimiter(rates, ACTION_LIMITS));
+  const customers = new ConnectCustomerService(databases, limits, chat, storage, scanner, fileRulesFrom(platform), chat.limiter);
   const staff = new ConnectStaffService(databases, limits, chat, storage, scanner, 'https://connect.svndts.com');
 
   return {

@@ -28,7 +28,7 @@ const ACTIVE_ASSIGNMENT = `a.deleted_at IS NULL AND a.status = 'active'
   AND (a.end_date IS NULL OR a.end_date >= CURRENT_DATE)`;
 
 /** Điều kiện "chủ của khách": người phụ trách = người được phân công hội thoại riêng với khách. */
-const OWNER_SQL = (alias: string) => `(SELECT dc.assigned_user_id FROM connect_schema.conversations dc WHERE dc.kind = 'direct' AND dc.customer_id = ${alias}.id LIMIT 1)`;
+const OWNER_SQL = (alias: string) => `(SELECT dc.assigned_user_id FROM connect_schema.conversations dc WHERE dc.kind = 'direct' AND dc.peer_staff_id IS NULL AND dc.customer_id = ${alias}.id LIMIT 1)`;
 
 /**
  * Phạm vi xem khách của NHÂN VIÊN trong một tenant. Một khách hiện cho nhân viên khi (một trong):
@@ -105,7 +105,7 @@ export class ConnectScope {
     const parts = [
       `${owner} = ${user}::uuid`,
       `${alias}.share_level = 'company'`,
-      `EXISTS (SELECT 1 FROM connect_schema.participants pp JOIN connect_schema.conversations pc ON pc.id = pp.conversation_id AND pc.kind = 'direct' AND pc.customer_id = ${alias}.id
+      `EXISTS (SELECT 1 FROM connect_schema.participants pp JOIN connect_schema.conversations pc ON pc.id = pp.conversation_id AND pc.kind = 'direct' AND pc.peer_staff_id IS NULL AND pc.customer_id = ${alias}.id
                 WHERE pp.participant_type = 'staff' AND pp.participant_id = ${user}::uuid AND pp.left_at IS NULL)`,
       `EXISTS (SELECT 1 FROM connect_schema.customer_shares s WHERE s.customer_id = ${alias}.id AND s.revoked_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > now())
                 AND ((s.grantee_type = 'user' AND s.grantee_id = ${user}::uuid) OR (s.grantee_type = 'unit' AND s.grantee_id = ANY(${push(ctx.unitChain)}::uuid[]))))`,

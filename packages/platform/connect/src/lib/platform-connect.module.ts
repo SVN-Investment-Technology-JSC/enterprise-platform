@@ -5,9 +5,11 @@ import { PlatformIdentityModule, PlatformIdentityService, TenantCoreAccess, Tena
 import { Inject, Logger, Module, type OnModuleDestroy } from '@nestjs/common';
 import { ConnectAdminController } from './connect-admin.controller.js';
 import { ConnectAuthService } from './connect-auth.service.js';
+import { ActionLimiter } from './connect-action-limiter.js';
 import { ConnectChat } from './connect-chat.service.js';
+import { ConnectMaintenance } from './connect-maintenance.js';
 import { ConnectCustomerController } from './connect-customer.controller.js';
-import { ConnectCustomerService } from './connect-customer.service.js';
+import { ConnectCustomerService, fileRulesFrom } from './connect-customer.service.js';
 import type { ConnectDatabases, ConnectLimits } from './connect-deps.js';
 import { NoopFileScanner, type ConnectStorage, type FileScanner } from './connect-files.js';
 import { ConnectInternalController } from './connect-internal.controller.js';
@@ -115,11 +117,16 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
       useFactory: (databases: ConnectDatabases, platform: ConnectPlatformStore, limits: ConnectLimits, otp: ConnectOtpService, tokens: CustomerTokens, identityTokens: IdentityTokens, captcha: CaptchaGate) =>
         new ConnectAuthService(databases, platform, limits, otp, tokens, identityTokens, captcha.siteKey),
     },
+    {
+      provide: ConnectMaintenance,
+      inject: [ConnectPlatformStore, 'CONNECT_DATABASES', 'CONNECT_STORAGE'],
+      useFactory: (platform: ConnectPlatformStore, databases: ConnectDatabases, storage: ConnectStorage) => new ConnectMaintenance(platform, databases, storage),
+    },
     { provide: ConnectMessaging, inject: ['CONNECT_DATABASES'], useFactory: (databases: ConnectDatabases) => new ConnectMessaging(databases) },
     {
       provide: ConnectChat,
-      inject: ['CONNECT_DATABASES', ConnectMessaging, 'CONNECT_STORAGE', ConnectPlatformStore],
-      useFactory: (databases: ConnectDatabases, messaging: ConnectMessaging, storage: ConnectStorage, platform: ConnectPlatformStore) => {
+      inject: ['CONNECT_DATABASES', ConnectMessaging, 'CONNECT_STORAGE', ConnectPlatformStore, 'CONNECT_RATES'],
+      useFactory: (databases: ConnectDatabases, messaging: ConnectMessaging, storage: ConnectStorage, platform: ConnectPlatformStore, rates: RateStore) => {
         const names = new Map<string, string>();
         return new ConnectChat(databases, messaging, storage, async (tenantId) => {
           const cached = names.get(tenantId);
@@ -127,13 +134,13 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
           const name = (await platform.tenantById(tenantId))?.name ?? 'Doanh nghiệp';
           names.set(tenantId, name);
           return name;
-        });
+        }, new ActionLimiter(rates));
       },
     },
     {
       provide: ConnectCustomerService,
       inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, 'CONNECT_STORAGE', 'CONNECT_SCANNER', ConnectPlatformStore],
-      useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, storage: ConnectStorage, scanner: FileScanner, platform: ConnectPlatformStore) => new ConnectCustomerService(databases, limits, chat, storage, scanner, async (tenantId) => (await platform.tenantOverrides(tenantId)).verifiedOnlyFiles),
+      useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, storage: ConnectStorage, scanner: FileScanner, platform: ConnectPlatformStore) => new ConnectCustomerService(databases, limits, chat, storage, scanner, fileRulesFrom(platform), chat.limiter),
     },
     {
       provide: ConnectStaffService,
@@ -148,12 +155,15 @@ export class PlatformConnectModule implements OnModuleDestroy {
     @Inject('CONNECT_RATES') private readonly rates: RateStore,
     @Inject(ZaloOaService) private readonly zalo: ZaloOaService,
     @Inject(PlatformIdentityService) _identity: PlatformIdentityService,
+    @Inject(ConnectMaintenance) private readonly maintenance: ConnectMaintenance,
   ) {
     void _identity;
+    this.maintenance.start();
   }
 
   async onModuleDestroy(): Promise<void> {
     this.zalo.stop();
+    this.maintenance.stop();
     await this.rates.close?.();
   }
 }

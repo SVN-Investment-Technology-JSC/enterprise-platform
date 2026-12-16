@@ -165,3 +165,4 @@ CREATE TABLE IF NOT EXISTS connect_schema.settings (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO connect_schema.settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+CREATE INDEX IF NOT EXISTS customer_sessions_prev_idx ON connect_schema.customer_sessions(previous_refresh_hash) WHERE previous_refresh_hash IS NOT NULL;

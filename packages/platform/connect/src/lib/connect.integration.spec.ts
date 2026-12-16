@@ -683,14 +683,20 @@ integration('SVN Connect (PostgreSQL tạm)', () => {
       h.limits.maxima.set(`${t.id}:connect_file_max_mb`, 1);
       await rejects(init(one.principal, convOne, { fileName: 'hai.png', contentType: 'image/png', sizeBytes: 2 * 1024 * 1024 }), 403);
       h.limits.maxima.delete(`${t.id}:connect_file_max_mb`);
-      const upload = await init(one.principal, convOne, { fileName: '../../anh dep.png', contentType: 'image/png', sizeBytes: 1234 });
+      let upload = await init(one.principal, convOne, { fileName: '../../anh dep.png', contentType: 'image/png', sizeBytes: 1234 });
       expect(upload.attachment.fileName).toBe('anh dep.png');
       expect(upload.uploadUrl).toContain(`tenants/${t.id}/connect/${convOne}/`);
       await rejects(h.customers.completeAttachment(one.principal, upload.attachment.id), 409);
       const key = (await t.pool.query(`SELECT storage_key FROM connect_schema.attachments WHERE id = $1`, [upload.attachment.id])).rows[0].storage_key as string;
+      // Lệch dung lượng khai báo: xoá object và bản ghi (không để tệp lớn tuỳ ý chiếm kho); phải xin tải lại.
       h.storage.objects.set(key, { sizeBytes: 9999, contentType: 'image/png' });
       await rejects(h.customers.completeAttachment(one.principal, upload.attachment.id), 409, /không khớp/);
-      h.storage.objects.set(key, { sizeBytes: 1234, contentType: 'image/png' });
+      expect(h.storage.deleted).toContain(key);
+      await rejects(h.customers.completeAttachment(one.principal, upload.attachment.id), 404);
+      const retry = await init(one.principal, convOne, { fileName: 'anh dep.png', contentType: 'image/png', sizeBytes: 1234 });
+      upload.attachment = retry.attachment;
+      const key2 = (await t.pool.query(`SELECT storage_key FROM connect_schema.attachments WHERE id = $1`, [retry.attachment.id])).rows[0].storage_key as string;
+      h.storage.objects.set(key2, { sizeBytes: 1234, contentType: 'image/png' });
       await rejects(h.customers.completeAttachment(two.principal, upload.attachment.id), 404);
       await h.customers.completeAttachment(one.principal, upload.attachment.id);
       await rejects(h.customers.chat.send(t.id, customerViewer(two.principal), convTwo, { body: '', attachmentIds: [upload.attachment.id] }), 400);
@@ -704,7 +710,7 @@ integration('SVN Connect (PostgreSQL tạm)', () => {
       await rejects(h.staff.attachmentUrl(t.staff.nobody, upload.attachment.id), 403);
       // Thu hồi tin xoá luôn tệp khỏi kho.
       await h.customers.chat.recall(t.id, customerViewer(one.principal), message.message.id);
-      expect(h.storage.deleted).toContain(key);
+      expect(h.storage.deleted).toContain(key2);
     });
 
     it('chặn chuyển tiếp giữa chat nội bộ và kênh khách: mã hai kho tách biệt, không có đường chuyển tiếp', async () => {

@@ -14,11 +14,18 @@ import { BadRequestException, ConflictException, ForbiddenException, HttpExcepti
 import type { ConnectDatabases, ConnectLimits, CustomerPrincipal } from './connect-deps.js';
 import { writeChanged } from './connect-events.js';
 import { cleanFileName, customerFileTypeAllowed, isSensitiveCustomerFile, DEFAULT_CONNECT_FILE_MB, isImageType, storageSafeName, type ConnectStorage, type FileScanner } from './connect-files.js';
+import { ActionLimiter } from './connect-action-limiter.js';
 import { requireUuid } from './connect-messaging.js';
 import { ConnectChat, type Viewer } from './connect-chat.service.js';
 import * as store from './connect-store.js';
 
 const DOWNLOAD_TTL_SECONDS = 120;
+
+/** Quy tắc tệp theo công ty và theo cấu hình Super admin: cờ "chỉ khách đã xác minh gửi tài liệu" và dung lượng tối đa của khách vãng lai (guestFileMaxMb). */
+export const fileRulesFrom = (platform: { tenantOverrides(tenantId: string): Promise<{ verifiedOnlyFiles: boolean }>; settings(): Promise<{ guestFileMaxMb: number }> }) => async (tenantId: string) => ({
+  verifiedOnlyFiles: (await platform.tenantOverrides(tenantId)).verifiedOnlyFiles,
+  guestFileMaxMb: (await platform.settings()).guestFileMaxMb,
+});
 
 export const customerViewer = (p: CustomerPrincipal): Viewer => ({ type: 'customer', id: p.accountId, name: p.displayName });
 
@@ -34,7 +41,8 @@ export class ConnectCustomerService {
     private readonly storage: ConnectStorage,
     private readonly scanner: FileScanner,
     /** Cờ "chỉ khách đã xác minh gửi tệp" theo công ty (cấu hình ở Super admin); vắng = không chặn. */
-    private readonly verifiedOnlyFiles: (tenantId: string) => Promise<boolean> = async () => false,
+    private readonly fileRules: (tenantId: string) => Promise<{ verifiedOnlyFiles: boolean; guestFileMaxMb: number | null }> = async () => ({ verifiedOnlyFiles: false, guestFileMaxMb: null }),
+    private readonly limiter: ActionLimiter | null = null,
   ) {}
 
   /** Hội thoại khách là thành viên (mọi loại), cho danh sách. */
@@ -66,13 +74,15 @@ export class ConnectCustomerService {
     if (!fileName) throw new BadRequestException('Tên tệp không hợp lệ.');
     const contentType = typeof input?.contentType === 'string' ? input.contentType.toLowerCase().split(';')[0].trim() : '';
     if (!customerFileTypeAllowed(contentType)) throw new BadRequestException('Loại tệp này không gửi được. Chỉ nhận ảnh, PDF, tài liệu văn phòng và văn bản.');
-    if (isSensitiveCustomerFile(contentType) && (await this.verifiedOnlyFiles(p.tenantId))) {
-      const verification = (await (await this.databases.pool(p.tenantId)).query<{ verification: string }>(`SELECT verification FROM connect_schema.customer_accounts WHERE id = $1`, [p.accountId])).rows[0]?.verification;
-      if (verification !== 'verified') throw new ForbiddenException('Công ty chỉ nhận tài liệu từ khách đã xác minh số điện thoại. Bạn vẫn gửi được ảnh, ghi âm và video.');
-    }
+    await this.limiter?.check('upload', p.tenantId, p.accountId);
+    const rules = await this.fileRules(p.tenantId);
+    const verification = (await (await this.databases.pool(p.tenantId)).query<{ verification: string }>(`SELECT verification FROM connect_schema.customer_accounts WHERE id = $1`, [p.accountId])).rows[0]?.verification;
+    if (isSensitiveCustomerFile(contentType) && rules.verifiedOnlyFiles && verification !== 'verified') throw new ForbiddenException('Công ty chỉ nhận tài liệu từ khách đã xác minh số điện thoại. Bạn vẫn gửi được ảnh, ghi âm và video.');
     const sizeBytes = Number(input?.sizeBytes);
     if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) throw new BadRequestException('Dung lượng tệp không hợp lệ.');
-    const maxMb = Number(process.env['CONNECT_MAX_FILE_MB'] ?? DEFAULT_CONNECT_FILE_MB) || DEFAULT_CONNECT_FILE_MB;
+    const configuredMb = Number(process.env['CONNECT_MAX_FILE_MB'] ?? DEFAULT_CONNECT_FILE_MB) || DEFAULT_CONNECT_FILE_MB;
+    // Khách vãng lai còn bị giới hạn theo cấu hình Super admin (guestFileMaxMb).
+    const maxMb = verification === 'guest' && rules.guestFileMaxMb ? Math.min(configuredMb, rules.guestFileMaxMb) : configuredMb;
     if (sizeBytes > maxMb * 1024 * 1024) throw new BadRequestException(`Mỗi tệp tối đa ${maxMb} MB.`);
     const sizeMb = Math.max(1, Math.ceil(sizeBytes / 1_048_576));
     await this.limits.assertWithin(p.tenantId, CONNECT_LIMIT_FILE_MB, sizeMb).catch(rethrowLimit);
@@ -86,7 +96,7 @@ export class ConnectCustomerService {
     if (stale.length > 0) await this.storage.deleteObjects(stale).catch(() => undefined);
     return {
       attachment: { id: attachmentId, fileName, contentType, sizeBytes, isImage: isImageType(contentType) },
-      uploadUrl: await this.storage.createUploadUrl({ key: storageKey, contentType }),
+      uploadUrl: await this.storage.createUploadUrl({ key: storageKey, contentType, sizeBytes }),
       uploadHeaders: { 'content-type': contentType },
     };
   }
@@ -103,7 +113,12 @@ export class ConnectCustomerService {
     } catch {
       throw new ConflictException('Tệp chưa tải lên xong. Vui lòng thử lại.');
     }
-    if (actual !== Number(attachment.size_bytes)) throw new ConflictException('Dung lượng tệp không khớp với khai báo.');
+    if (actual !== Number(attachment.size_bytes)) {
+      // Tải lên lệch khai báo (có thể là tệp lớn tuỳ ý): xoá object và bản ghi, không để tệp chiếm dung lượng.
+      await this.storage.deleteObjects([attachment.storage_key]).catch(() => undefined);
+      await store.deleteAttachment(db, id);
+      throw new ConflictException('Dung lượng tệp không khớp với khai báo nên đã bị xoá. Vui lòng tải lại.');
+    }
     if ((await this.scanner.scan(attachment.storage_key)) === 'infected') {
       await this.storage.deleteObjects([attachment.storage_key]).catch(() => undefined);
       throw new BadRequestException('Tệp bị từ chối vì không an toàn.');

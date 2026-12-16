@@ -420,7 +420,7 @@ integration('SVN Connect: phạm vi xem khách và chủ động liên hệ (Pos
       const stranger = await A().newStaff('Không cùng nhóm', [], ['connect.inbox.view']);
       const ownerMgr = await A().newStaff('Chủ quản lý nhóm', [], ['connect.inbox.view', 'connect.invite.manage', 'connect.group.manage']);
       const mine = await h.staff.createCustomer(ownerMgr, { displayName: 'Khách Nhóm Hai' }, A().slug);
-      await enter(A(), mine.code);
+      const mineCustomer = await enter(A(), mine.code);
       const g = await h.staff.createGroup(ownerMgr, { title: 'Nhóm B', customerIds: [mine.customer.id], staffUserIds: [colleague.userId] });
       expect(g.kind).toBe('group');
       // Trước khi nhắn riêng: đồng nghiệp thấy khách TRONG nhóm nhưng không có hội thoại 1-1.
@@ -432,10 +432,25 @@ integration('SVN Connect: phạm vi xem khách và chủ động liên hệ (Pos
       expect(direct.kind).toBe('direct');
       expect(direct.customer?.id).toBe(mine.customer.id);
       expect((await outbox(A(), 'connect.access.granted')).at(-1)).toMatchObject({ kind: 'dm', recipientUserIds: [ownerMgr.userId], actorUserId: colleague.userId });
-      // Chủ vẫn thấy và đồng nghiệp tiếp tục nhắn được.
-      expect((await h.staff.conversations(ownerMgr, {})).map((c) => c.id)).toContain(direct.id);
+      // Hội thoại RIÊNG của (đồng nghiệp, khách): khác hội thoại chính của người phụ trách. Chủ KHÔNG thấy nội dung riêng (chỉ được báo), đồng nghiệp KHÔNG đọc được lịch sử chính.
+      expect(direct.id).not.toBe(mine.conversationId);
+      expect((await h.staff.conversations(ownerMgr, {})).map((c) => c.id)).not.toContain(direct.id);
+      await rejects(h.staff.conversation(ownerMgr, direct.id), 404);
+      expect((await h.staff.conversations(ownerMgr, {})).map((c) => c.id)).toContain(mine.conversationId);
+      expect((await h.staff.conversations(colleague, {})).map((c) => c.id)).not.toContain(mine.conversationId);
       const { chat, viewer, tenantId } = await h.staff.chatFor(colleague);
+      await rejects(chat.page(tenantId, viewer, mine.conversationId, {}), 404);
       await chat.send(tenantId, viewer, direct.id, { body: 'Chào anh, em là đồng nghiệp' });
+      // Khách thấy hai hội thoại với doanh nghiệp (chính và riêng); tin riêng không lẫn vào hội thoại chính.
+      const customerMsgs = (await h.customers.chat.page(A().id, customerViewer(mineCustomer.principal), direct.id, {})).messages.map((m) => m.body);
+      expect(customerMsgs).toEqual(['Chào anh, em là đồng nghiệp']);
+      expect((await h.customers.chat.page(A().id, customerViewer(mineCustomer.principal), mine.conversationId, {})).messages.some((m) => m.body.includes('đồng nghiệp'))).toBe(false);
+      expect((await outbox(A(), 'connect.message.sent')).at(-1)).toMatchObject({ staffRecipientIds: [], recipientPermissions: [] });
+      // Lịch sử chính (có tin của chủ) không bao giờ lộ qua hội thoại riêng; chủ nhắn trong hội thoại chính, khách trả lời ở hội thoại riêng thì chủ không nhận (không ai ngoài đồng nghiệp).
+      await h.customers.chat.send(A().id, customerViewer(mineCustomer.principal), direct.id, { body: 'Dạ em chào anh' });
+      const reply = (await outbox(A(), 'connect.message.sent')).at(-1) as { staffRecipientIds: string[]; recipientPermissions: string[] };
+      expect(reply.staffRecipientIds).toEqual([colleague.userId]);
+      expect(reply.recipientPermissions).toEqual([]);
       // Tenant tắt "nhắn riêng từ nhóm": người mới không có đường.
       const colleague2 = await A().newStaff('Đồng nghiệp hai', [], ['connect.inbox.view']);
       const admin = await A().newStaff('Quản trị', [], ['connect.inbox.view', 'tenant.manage']);
@@ -453,12 +468,18 @@ integration('SVN Connect: phạm vi xem khách và chủ động liên hệ (Pos
       expect(await h.staff.customers(plain, { q: 'Danh Bạ' })).toEqual([]);
       const found = await h.staff.customers(messenger, { q: 'Danh Bạ' });
       expect(found.map((c) => c.id)).toEqual([created.customer.id]);
-      expect(found[0].canShare).toBe(false);
+      // Khách ngoài phạm vi: chỉ đủ để nhắn (id, tên); không lộ người phụ trách, mức chia sẻ, số điện thoại, khả năng liên lạc.
+      expect(found[0]).toMatchObject({ displayName: 'Khách Danh Bạ', ownerUserId: null, ownerName: null, shareLevel: 'private', canShare: false, phone: '', lastSeenAt: null });
+      expect(found[0].reach).toEqual({ app: false, browser: false, zalo: false, joined: false, lastSeenAt: null });
       // Tìm quá ngắn thì không lộ danh bạ.
       expect(await h.staff.customers(messenger, { q: 'D' })).toEqual([]);
       const direct = await h.staff.openDirect(messenger, created.customer.id);
-      expect(direct.id).toBe(created.conversationId);
-      expect((await outbox(A(), 'connect.access.granted')).at(-1)).toMatchObject({ kind: 'dm', recipientUserIds: [owner.userId] });
+      expect(direct.id).not.toBe(created.conversationId);
+      expect((await outbox(A(), 'connect.access.granted')).at(-1)).toMatchObject({ kind: 'dm', recipientUserIds: [owner.userId], deepLink: `/connect/${created.conversationId}` });
+      // Không đọc được hội thoại chính (lịch sử riêng tư của người phụ trách).
+      const { chat: mchat, viewer: mviewer, tenantId: mtenant } = await h.staff.chatFor(messenger);
+      await rejects(mchat.page(mtenant, mviewer, created.conversationId, {}), 404);
+      await rejects(h.staff.conversation(messenger, created.conversationId), 404);
       // Người ngoài hai đường trên không mở được.
       await rejects(h.staff.openDirect(plain, created.customer.id), 404);
     });

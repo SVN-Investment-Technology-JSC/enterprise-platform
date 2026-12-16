@@ -58,6 +58,21 @@ export const DEFAULT_OTP_SETTINGS: OtpSettings = {
 export class ConnectPlatformStore {
   constructor(private readonly pool: Pool) {}
 
+  /** Dọn dữ liệu hết hạn ở DB nền tảng: ghép thiết bị, yêu cầu OTP, nhật ký OTP, phiên danh tính (giữ thời gian đủ để điều tra). Trả số dòng đã xoá. */
+  async purgeExpired(): Promise<{ pairings: number; otpRequests: number; otpLog: number; sessions: number }> {
+    const run = async (sql: string) => (await this.pool.query(sql)).rowCount ?? 0;
+    return {
+      pairings: await run(`DELETE FROM connect_platform_schema.device_pairings WHERE expires_at < now() - interval '7 days'`),
+      otpRequests: await run(`DELETE FROM connect_platform_schema.connect_otp_requests WHERE expires_at < now() - interval '30 days'`),
+      otpLog: await run(`DELETE FROM connect_platform_schema.otp_log WHERE created_at < now() - interval '180 days'`),
+      sessions: await run(`DELETE FROM connect_platform_schema.connect_identity_sessions WHERE expires_at < now() - interval '30 days' OR revoked_at < now() - interval '30 days'`),
+    };
+  }
+
+  async activeTenantIds(): Promise<string[]> {
+    return (await this.pool.query<{ id: string }>(`SELECT id FROM tenancy_schema.tenants WHERE status = 'active'`)).rows.map((row) => row.id);
+  }
+
   async tenantBySlug(slug: string): Promise<TenantRef | null> {
     const result = await this.pool.query<TenantRef>(
       `SELECT id, slug, name FROM tenancy_schema.tenants WHERE slug = $1 AND status = 'active'`,

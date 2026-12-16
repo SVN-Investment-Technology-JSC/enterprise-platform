@@ -51,8 +51,9 @@ export class ConnectGroups {
   ) {}
 
   /** Vào nhóm (thành viên hoặc quản lý nhóm); trả về cả quyền của người xem. */
-  private async group(tenantId: string, viewer: Viewer, id: unknown) {
+  private async group(tenantId: string, viewer: Viewer, id: unknown, edit = false) {
     const access = await this.chat.access(tenantId, viewer, id);
+    if (edit && viewer.type === 'customer') await this.chat.limiter?.check('group-edit', tenantId, viewer.id);
     if (access.conversation.kind !== 'group') throw new ConflictException('Chỉ áp dụng cho nhóm.');
     const db = await this.databases.pool(tenantId);
     const settings: ChatGroupSettings = { ...DEFAULT_CHAT_GROUP_SETTINGS, ...(access.conversation.group_settings as object) };
@@ -92,7 +93,7 @@ export class ConnectGroups {
   }
 
   async updateSettings(tenantId: string, viewer: Viewer, id: unknown, body: UpdateChatGroupSettingsRequest): Promise<ChatGroupSettings> {
-    const { access, db, settings, admin } = await this.group(tenantId, viewer, id);
+    const { access, db, settings, admin } = await this.group(tenantId, viewer, id, true);
     if (!admin) throw new ForbiddenException('Chỉ trưởng nhóm hoặc phó nhóm được đổi thiết lập.');
     const next: Record<string, boolean> = { ...settings };
     for (const key of SETTING_KEYS) if (typeof body?.[key] === 'boolean') next[key] = body[key] as boolean;
@@ -107,7 +108,7 @@ export class ConnectGroups {
 
   /** Trưởng nhóm bổ nhiệm/gỡ phó nhóm (mọi loại thành viên, kể cả khách). */
   async setRole(tenantId: string, viewer: Viewer, id: unknown, memberId: unknown, role: unknown): Promise<void> {
-    const { access, owner } = await this.group(tenantId, viewer, id);
+    const { access, owner } = await this.group(tenantId, viewer, id, true);
     if (!owner) throw new ForbiddenException('Chỉ trưởng nhóm được bổ nhiệm phó nhóm.');
     if (role !== 'deputy' && role !== 'member') throw new BadRequestException('Vai trò không hợp lệ.');
     const target = requireUuid(memberId, 'Mã thành viên');
@@ -122,7 +123,7 @@ export class ConnectGroups {
   }
 
   async transferOwner(tenantId: string, viewer: Viewer, id: unknown, memberId: unknown): Promise<void> {
-    const { access, owner } = await this.group(tenantId, viewer, id);
+    const { access, owner } = await this.group(tenantId, viewer, id, true);
     if (!owner) throw new ForbiddenException('Chỉ trưởng nhóm được nhường quyền.');
     const target = requireUuid(memberId, 'Mã thành viên');
     await this.databases.transaction(tenantId, async (tx) => {
@@ -137,7 +138,7 @@ export class ConnectGroups {
 
   /** Duyệt hoặc từ chối khách xin vào nhóm (nhóm bật `joinApproval`). */
   async decideJoin(tenantId: string, viewer: Viewer, id: unknown, customerId: unknown, approve: boolean): Promise<void> {
-    const { access, admin } = await this.group(tenantId, viewer, id);
+    const { access, admin } = await this.group(tenantId, viewer, id, true);
     if (!admin) throw new ForbiddenException('Chỉ trưởng nhóm hoặc phó nhóm được duyệt.');
     const target = requireUuid(customerId, 'Mã khách');
     await this.databases.transaction(tenantId, async (tx) => {
@@ -157,7 +158,7 @@ export class ConnectGroups {
 
   /** Đổi tên nhóm: trưởng/phó nhóm, hoặc thành viên khi `membersEditInfo` bật. */
   async rename(tenantId: string, viewer: Viewer, id: unknown, title: unknown): Promise<void> {
-    const { access, settings, admin } = await this.group(tenantId, viewer, id);
+    const { access, settings, admin } = await this.group(tenantId, viewer, id, true);
     if (!admin && !settings.membersEditInfo) throw new ForbiddenException('Nhóm đang tắt quyền đổi tên của thành viên.');
     const clean = text(title, 120);
     if (!clean) throw new BadRequestException('Tên nhóm không được trống.');
@@ -172,7 +173,7 @@ export class ConnectGroups {
 
   /** Đặt ảnh nhóm từ một ảnh đã tải lên (tệp của đúng nhóm, do chính người đặt tải, là ảnh, đã hoàn tất). */
   async setAvatar(tenantId: string, viewer: Viewer, id: unknown, attachmentId: unknown): Promise<{ avatarVersion: number }> {
-    const { access, settings, admin } = await this.group(tenantId, viewer, id);
+    const { access, settings, admin } = await this.group(tenantId, viewer, id, true);
     if (!admin && !settings.membersEditInfo) throw new ForbiddenException('Nhóm đang tắt quyền đổi ảnh của thành viên.');
     const aid = requireUuid(attachmentId, 'Mã ảnh');
     return this.databases.transaction(tenantId, async (tx) => {
@@ -191,7 +192,7 @@ export class ConnectGroups {
   }
 
   async removeAvatar(tenantId: string, viewer: Viewer, id: unknown): Promise<void> {
-    const { access, settings, admin } = await this.group(tenantId, viewer, id);
+    const { access, settings, admin } = await this.group(tenantId, viewer, id, true);
     if (!admin && !settings.membersEditInfo) throw new ForbiddenException('Nhóm đang tắt quyền đổi ảnh của thành viên.');
     await this.databases.transaction(tenantId, async (tx) => {
       await tx.query(`UPDATE connect_schema.conversations SET avatar_attachment_id = NULL, avatar_version = NULL WHERE id = $1`, [access.conversation.id]);
@@ -229,7 +230,7 @@ export class ConnectGroups {
   }
 
   async createNote(tenantId: string, viewer: Viewer, id: unknown, body: SaveChatNoteRequest): Promise<ChatNoteView> {
-    const { access, settings, admin } = await this.group(tenantId, viewer, id);
+    const { access, settings, admin } = await this.group(tenantId, viewer, id, true);
     this.assertCanEditShared(settings, admin);
     const title = text(body?.title, CHAT_NOTE_TITLE_MAX);
     if (!title) throw new BadRequestException('Tiêu đề ghi chú không được trống.');
@@ -253,7 +254,7 @@ export class ConnectGroups {
   }
 
   async updateNote(tenantId: string, viewer: Viewer, id: unknown, noteId: unknown, body: SaveChatNoteRequest): Promise<ChatNoteView> {
-    const { access, settings, admin } = await this.group(tenantId, viewer, id);
+    const { access, settings, admin } = await this.group(tenantId, viewer, id, true);
     this.assertCanEditShared(settings, admin);
     const nid = requireUuid(noteId, 'Mã ghi chú');
     return this.databases.transaction(tenantId, async (tx) => {
@@ -275,7 +276,7 @@ export class ConnectGroups {
   }
 
   async deleteNote(tenantId: string, viewer: Viewer, id: unknown, noteId: unknown): Promise<void> {
-    const { access, settings, admin } = await this.group(tenantId, viewer, id);
+    const { access, settings, admin } = await this.group(tenantId, viewer, id, true);
     this.assertCanEditShared(settings, admin);
     const removed = await (await this.databases.pool(tenantId)).query(`DELETE FROM connect_schema.group_notes WHERE id = $1 AND conversation_id = $2`, [requireUuid(noteId, 'Mã ghi chú'), access.conversation.id]);
     if (!removed.rowCount) throw new NotFoundException('Không tìm thấy ghi chú.');
@@ -313,7 +314,7 @@ export class ConnectGroups {
   }
 
   async createPoll(tenantId: string, viewer: Viewer, id: unknown, body: CreateChatPollRequest): Promise<ChatPollView> {
-    const { access, settings, admin } = await this.group(tenantId, viewer, id);
+    const { access, settings, admin } = await this.group(tenantId, viewer, id, true);
     this.assertCanEditShared(settings, admin);
     const question = text(body?.question, CHAT_POLL_QUESTION_MAX);
     const labels = [...new Set((Array.isArray(body?.options) ? body.options : []).map((o) => text(o, CHAT_POLL_OPTION_MAX)).filter(Boolean))];
@@ -335,7 +336,7 @@ export class ConnectGroups {
   }
 
   async vote(tenantId: string, viewer: Viewer, id: unknown, pollId: unknown, optionIds: unknown): Promise<ChatPollView> {
-    const { access } = await this.group(tenantId, viewer, id);
+    const { access } = await this.group(tenantId, viewer, id, true);
     const pid = requireUuid(pollId, 'Mã bình chọn');
     const wanted = [...new Set((Array.isArray(optionIds) ? optionIds : []).map((o) => requireUuid(o, 'Mã lựa chọn')))];
     return this.databases.transaction(tenantId, async (tx) => {
@@ -353,7 +354,7 @@ export class ConnectGroups {
   }
 
   async addOption(tenantId: string, viewer: Viewer, id: unknown, pollId: unknown, label: unknown): Promise<ChatPollView> {
-    const { access } = await this.group(tenantId, viewer, id);
+    const { access } = await this.group(tenantId, viewer, id, true);
     const pid = requireUuid(pollId, 'Mã bình chọn');
     const clean = text(label, CHAT_POLL_OPTION_MAX);
     if (!clean) throw new BadRequestException('Lựa chọn không được trống.');
@@ -372,7 +373,7 @@ export class ConnectGroups {
 
   /** Khoá bình chọn: người tạo hoặc trưởng/phó nhóm. */
   async closePoll(tenantId: string, viewer: Viewer, id: unknown, pollId: unknown): Promise<ChatPollView> {
-    const { access, admin } = await this.group(tenantId, viewer, id);
+    const { access, admin } = await this.group(tenantId, viewer, id, true);
     const pid = requireUuid(pollId, 'Mã bình chọn');
     return this.databases.transaction(tenantId, async (tx) => {
       const poll = (await tx.query<{ created_by: string }>(`SELECT created_by FROM connect_schema.polls WHERE id = $1 AND conversation_id = $2 FOR UPDATE`, [pid, access.conversation.id])).rows[0];

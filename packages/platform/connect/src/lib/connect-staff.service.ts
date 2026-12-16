@@ -169,7 +169,7 @@ export class ConnectStaffService {
   }
 
   private async ownerOf(db: store.Db, customerId: string): Promise<string | null> {
-    return (await db.query<{ assigned_user_id: string | null }>(`SELECT assigned_user_id FROM connect_schema.conversations WHERE kind = 'direct' AND customer_id = $1`, [customerId])).rows[0]?.assigned_user_id ?? null;
+    return (await db.query<{ assigned_user_id: string | null }>(`SELECT assigned_user_id FROM connect_schema.conversations WHERE kind = 'direct' AND peer_staff_id IS NULL AND customer_id = $1`, [customerId])).rows[0]?.assigned_user_id ?? null;
   }
 
   private async conversationFor(p: StaffPrincipal, id: string, mode: 'read' | 'write' = 'read'): Promise<store.ConversationRow> {
@@ -181,7 +181,10 @@ export class ConnectStaffService {
     if (conversation.kind === 'group' && !staffCan(p, CONNECT_PERMISSIONS.groupManage) && !(await store.isParticipant(db, conversation.id, 'staff', p.userId))) {
       throw new NotFoundException('Không tìm thấy hội thoại.');
     }
-    if (conversation.kind === 'direct' && conversation.customer_id) await this.assertCustomerVisible(p, db, conversation.customer_id);
+    if (conversation.kind === 'direct' && conversation.peer_staff_id) {
+      // Hội thoại riêng: chỉ nhân viên đó (kể cả quản trị cũng không đọc hội thoại riêng của người khác).
+      if (conversation.peer_staff_id !== p.userId) throw new NotFoundException('Không tìm thấy hội thoại.');
+    } else if (conversation.kind === 'direct' && conversation.customer_id) await this.assertCustomerVisible(p, db, conversation.customer_id);
     void mode;
     return conversation;
   }
@@ -199,7 +202,8 @@ export class ConnectStaffService {
       return `$${values.length}`;
     };
     // Hội thoại riêng với khách: chỉ khách trong phạm vi của nhân viên (người phụ trách, được giao, cùng nhánh theo mức chia sẻ, hộp thư chung...).
-    where.push(`(c.kind = 'group' OR ${this.chat.scope.predicate(await this.scopeCtx(p), 'ca', values)})`);
+    // Hội thoại 1-1 RIÊNG (peer_staff_id) chỉ hiện cho đúng nhân viên đó; hội thoại chính theo phạm vi.
+    where.push(`(c.kind = 'group' OR c.peer_staff_id = $1 OR (c.peer_staff_id IS NULL AND ${this.chat.scope.predicate(await this.scopeCtx(p), 'ca', values)}))`);
     // Nhóm: chỉ người quản lý nhóm hoặc thành viên nhóm mới thấy.
     if (!staffCan(p, CONNECT_PERMISSIONS.groupManage)) {
       where.push(`(c.kind = 'direct' OR EXISTS (SELECT 1 FROM connect_schema.participants gp WHERE gp.conversation_id = c.id AND gp.participant_type = 'staff' AND gp.participant_id = $1 AND gp.left_at IS NULL))`);
@@ -223,7 +227,7 @@ export class ConnectStaffService {
     const unreadSql = `(SELECT count(*)::int FROM connect_schema.messages m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.sender_type = 'customer'
         AND m.seq > coalesce((SELECT r.last_read_seq FROM connect_schema.reads r WHERE r.conversation_id = c.id AND r.participant_type = 'staff' AND r.participant_id = $1), 0))`;
     const sql = `SELECT * FROM (
-        SELECT c.id, c.kind, c.title, c.customer_id, c.status, c.assigned_user_id, c.last_message_at, c.last_message_preview, c.created_at,
+        SELECT c.id, c.kind, c.title, c.customer_id, c.status, c.assigned_user_id, c.peer_staff_id, c.last_message_at, c.last_message_preview, c.created_at,
                ca.display_name AS customer_name, ca.status AS customer_status, ca.created_at AS customer_created_at, ca.last_seen_at AS customer_last_seen,
                ip.subject AS phone, (ip.verified_at IS NOT NULL) AS phone_verified, ca.verification AS customer_verification, ca.joined_at AS customer_joined_at, ca.share_level AS customer_share_level, ${unreadSql} AS unread
           FROM connect_schema.conversations c ${store.CUSTOMER_JOIN}
@@ -254,7 +258,7 @@ export class ConnectStaffService {
       const view = base.get(row.id);
       if (!view) continue;
       const customer: StaffCustomer | null = row.customer_id
-        ? store.staffCustomerDto({ id: row.customer_id, display_name: row.customer_name ?? 'Khách', status: (row.customer_status as StaffCustomer['status']) ?? 'active', created_at: row.customer_created_at ?? row.created_at, last_seen_at: row.customer_last_seen ?? null, phone: row.phone, phone_verified: row.phone_verified, verification: row.customer_verification as 'guest' | 'verified' | null, joined_at: row.customer_joined_at, reach: reach.get(row.customer_id), share_level: row.customer_share_level, owner_user_id: row.assigned_user_id, owner_name: row.assigned_user_id ? (names.get(row.assigned_user_id) ?? null) : null, can_share: this.canShareCustomer(p, row.assigned_user_id) })
+        ? store.staffCustomerDto({ id: row.customer_id, display_name: row.customer_name ?? 'Khách', status: (row.customer_status as StaffCustomer['status']) ?? 'active', created_at: row.customer_created_at ?? row.created_at, last_seen_at: row.customer_last_seen ?? null, phone: row.phone, phone_verified: row.phone_verified, verification: row.customer_verification as 'guest' | 'verified' | null, joined_at: row.customer_joined_at, reach: reach.get(row.customer_id), share_level: row.peer_staff_id ? 'private' : row.customer_share_level, owner_user_id: row.assigned_user_id, owner_name: row.assigned_user_id ? (names.get(row.assigned_user_id) ?? null) : null, can_share: row.peer_staff_id ? false : this.canShareCustomer(p, row.assigned_user_id) })
         : null;
       out.push({ ...view, status: row.status, customer, assignedUserId: row.assigned_user_id, assignedName: row.assigned_user_id ? (names.get(row.assigned_user_id) ?? null) : null, labels: labels.get(row.id) ?? [] });
     }
@@ -389,7 +393,7 @@ export class ConnectStaffService {
     const visible = wide ? 'true' : this.chat.scope.predicate(await this.scopeCtx(p), 'a', values);
     const result = await db.query(
       `SELECT a.id, a.display_name, a.status, a.created_at, a.last_seen_at, a.joined_at, a.share_level, ip.subject AS phone, (ip.verified_at IS NOT NULL) AS phone_verified, a.verification,
-              (SELECT dc.assigned_user_id FROM connect_schema.conversations dc WHERE dc.kind = 'direct' AND dc.customer_id = a.id LIMIT 1) AS owner_user_id
+              (SELECT dc.assigned_user_id FROM connect_schema.conversations dc WHERE dc.kind = 'direct' AND dc.peer_staff_id IS NULL AND dc.customer_id = a.id LIMIT 1) AS owner_user_id
          FROM connect_schema.customer_accounts a
          LEFT JOIN connect_schema.customer_identities ip ON ip.account_id = a.id AND ip.provider = 'phone'
         WHERE a.status <> 'deleted' AND ($1::text IS NULL OR a.display_name ILIKE $1 OR ip.subject ILIKE $1) AND ($2::uuid[] IS NULL OR a.id = ANY($2::uuid[])) AND ${visible}
@@ -399,7 +403,14 @@ export class ConnectStaffService {
     const rows = result.rows as Array<Parameters<typeof store.staffCustomerDto>[0] & { owner_user_id: string | null }>;
     const reach = await store.reachOf(db, rows.map((row) => row.id));
     const names = await store.staffNames(db, rows.map((row) => row.owner_user_id).filter((id): id is string => Boolean(id)));
-    return rows.map((row) => store.staffCustomerDto({ ...row, reach: reach.get(row.id), owner_name: row.owner_user_id ? (names.get(row.owner_user_id) ?? null) : null, can_share: this.canShareCustomer(p, row.owner_user_id) }));
+    // Tìm rộng (quyền nhắn riêng): khách NGOÀI phạm vi chỉ trả đủ để nhắn (id, tên hiển thị); không lộ người phụ trách, mức chia sẻ, số điện thoại hay khả năng liên lạc.
+    const inScope = wide ? await this.chat.scope.visibleCustomerIds(db, await this.scopeCtx(p), rows.map((row) => row.id)) : null;
+    return rows.map((row) => {
+      if (inScope && !inScope.has(row.id)) {
+        return store.staffCustomerDto({ id: row.id, display_name: row.display_name, status: row.status, created_at: row.created_at, last_seen_at: null, phone: null, phone_verified: false, verification: row.verification, joined_at: row.joined_at, share_level: 'private', owner_user_id: null, owner_name: null, can_share: false });
+      }
+      return store.staffCustomerDto({ ...row, reach: reach.get(row.id), owner_name: row.owner_user_id ? (names.get(row.owner_user_id) ?? null) : null, can_share: this.canShareCustomer(p, row.owner_user_id) });
+    });
   }
 
   /**
@@ -423,16 +434,23 @@ export class ConnectStaffService {
         else if (settings.allowGroupDm && (await this.sharesGroup(db, p.userId, id))) via = 'group';
         else throw new NotFoundException('Không tìm thấy khách.');
       }
-      const direct = await store.ensureDirectConversation(db, id, via === 'scope' ? p.userId : null);
-      if (direct.created) await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'conversation.open', targetType: 'conversation', targetId: direct.id });
-      if (via !== 'scope' && (await store.addParticipant(db, direct.id, 'staff', p.userId))) {
-        await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'conversation.dm', targetType: 'conversation', targetId: direct.id, detail: { via } });
-        const owner = (await store.conversationById(db, direct.id))?.assigned_user_id ?? null;
+      if (via === 'scope') {
+        const direct = await store.ensureDirectConversation(db, id, p.userId);
+        if (direct.created) await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'conversation.open', targetType: 'conversation', targetId: direct.id });
+        return direct.id;
+      }
+      // Nhắn riêng ngoài phạm vi (cùng nhóm / quyền connect.customer.message): tạo hội thoại 1-1 RIÊNG của (nhân viên, khách), KHÔNG vào hội thoại chính nên không đọc được lịch sử
+      // của người phụ trách. Người phụ trách chỉ được BÁO (không thấy nội dung) và có nhật ký.
+      const main = await store.ensureDirectConversation(db, id, null);
+      const priv = await store.ensurePrivateDirect(db, id, p.userId);
+      if (priv.created) {
+        await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'conversation.dm', targetType: 'conversation', targetId: priv.id, detail: { via } });
+        const owner = (await store.conversationById(db, main.id))?.assigned_user_id ?? null;
         if (settings.notifyOwnerOnDm && owner && owner !== p.userId) {
-          await writeAccessGranted(db, p.tenantId, { conversationId: direct.id, customerName: account.display_name, kind: 'dm', actorUserId: p.userId, actorName: p.displayName, note: null, recipientUserIds: [owner], deepLink: `/connect/${direct.id}` });
+          await writeAccessGranted(db, p.tenantId, { conversationId: main.id, customerName: account.display_name, kind: 'dm', actorUserId: p.userId, actorName: p.displayName, note: null, recipientUserIds: [owner], deepLink: `/connect/${main.id}` });
         }
       }
-      return direct.id;
+      return priv.id;
     });
     return this.conversation(p, conversationId);
   }
@@ -737,7 +755,7 @@ export class ConnectStaffService {
     if (stale.length > 0) await this.storage.deleteObjects(stale).catch(() => undefined);
     return {
       attachment: { id: attachmentId, fileName, contentType, sizeBytes, isImage: isImageType(contentType) },
-      uploadUrl: await this.storage.createUploadUrl({ key: storageKey, contentType }),
+      uploadUrl: await this.storage.createUploadUrl({ key: storageKey, contentType, sizeBytes }),
       uploadHeaders: { 'content-type': contentType },
     };
   }
@@ -755,7 +773,12 @@ export class ConnectStaffService {
     } catch {
       throw new ConflictException('Tệp chưa tải lên xong. Vui lòng thử lại.');
     }
-    if (actual !== Number(attachment.size_bytes)) throw new ConflictException('Dung lượng tệp không khớp với khai báo.');
+    if (actual !== Number(attachment.size_bytes)) {
+      // Tải lên lệch khai báo (có thể là tệp lớn tuỳ ý): xoá object và bản ghi, không để tệp chiếm dung lượng.
+      await this.storage.deleteObjects([attachment.storage_key]).catch(() => undefined);
+      await store.deleteAttachment(db, id);
+      throw new ConflictException('Dung lượng tệp không khớp với khai báo nên đã bị xoá. Vui lòng tải lại.');
+    }
     if ((await this.scanner.scan(attachment.storage_key)) === 'infected') {
       await this.storage.deleteObjects([attachment.storage_key]).catch(() => undefined);
       throw new BadRequestException('Tệp bị từ chối vì không an toàn.');
@@ -788,7 +811,7 @@ export class ConnectStaffService {
     const visible = this.chat.scope.predicate(await this.scopeCtx(p), 'ca', values);
     const result = await db.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM connect_schema.conversations c LEFT JOIN connect_schema.customer_accounts ca ON ca.id = c.customer_id
-        WHERE ((c.kind = 'direct' AND ${visible}) OR (c.kind = 'group' AND ($2::boolean OR EXISTS (SELECT 1 FROM connect_schema.participants gp WHERE gp.conversation_id = c.id AND gp.participant_type = 'staff' AND gp.participant_id = $1 AND gp.left_at IS NULL))))
+        WHERE ((c.kind = 'direct' AND (c.peer_staff_id = $1 OR (c.peer_staff_id IS NULL AND ${visible}))) OR (c.kind = 'group' AND ($2::boolean OR EXISTS (SELECT 1 FROM connect_schema.participants gp WHERE gp.conversation_id = c.id AND gp.participant_type = 'staff' AND gp.participant_id = $1 AND gp.left_at IS NULL))))
           AND EXISTS (SELECT 1 FROM connect_schema.messages m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.sender_type = 'customer'
                 AND m.seq > coalesce((SELECT r.last_read_seq FROM connect_schema.reads r WHERE r.conversation_id = c.id AND r.participant_type = 'staff' AND r.participant_id = $1), 0))`,
       values,
@@ -969,7 +992,7 @@ export class ConnectStaffService {
     const id = requireUuid(customerId, 'Mã khách');
     const db = await this.databases.pool(p.tenantId);
     await this.assertCustomerVisible(p, db, id);
-    const conversation = (await db.query<{ id: string; assigned_user_id: string | null }>(`SELECT id, assigned_user_id FROM connect_schema.conversations WHERE kind = 'direct' AND customer_id = $1`, [id])).rows[0];
+    const conversation = (await db.query<{ id: string; assigned_user_id: string | null }>(`SELECT id, assigned_user_id FROM connect_schema.conversations WHERE kind = 'direct' AND peer_staff_id IS NULL AND customer_id = $1`, [id])).rows[0];
     const level = (await db.query<{ share_level: ShareLevel }>(`SELECT share_level FROM connect_schema.customer_accounts WHERE id = $1`, [id])).rows[0]?.share_level ?? 'private';
     const colleagues = conversation ? (await store.activeParticipants(db, conversation.id)).filter((m) => m.participant_type === 'staff').map((m) => m.participant_id) : [];
     const audit = await db.query<{ actor_id: string | null; action: string; detail: Record<string, unknown>; created_at: Date }>(
@@ -997,6 +1020,7 @@ interface ConversationListRow {
   readonly customer_id: string | null;
   readonly status: ConversationStatus;
   readonly assigned_user_id: string | null;
+  readonly peer_staff_id?: string | null;
   readonly last_message_at: Date | null;
   readonly last_message_preview: string | null;
   readonly created_at: Date;

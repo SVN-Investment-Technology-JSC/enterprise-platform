@@ -37,6 +37,7 @@ import { writeChanged } from './connect-events.js';
 import type { ConnectStorage } from './connect-files.js';
 import { ConnectMessaging, isUuid, requireUuid } from './connect-messaging.js';
 import * as store from './connect-store.js';
+import { ActionLimiter } from './connect-action-limiter.js';
 import { ConnectGroups } from './connect-groups.js';
 import { ConnectScope, type ScopeActor } from './connect-scope.js';
 
@@ -82,6 +83,8 @@ export class ConnectChat {
     readonly messaging: ConnectMessaging,
     private readonly storage: ConnectStorage & { copyObject?(input: { from: string; to: string }): Promise<void> },
     private readonly tenantName: (tenantId: string) => Promise<string>,
+    /** Giới hạn tốc độ thao tác của KHÁCH (tin, cảm xúc, chỉnh sửa nhóm); vắng = không giới hạn (test). */
+    readonly limiter: ActionLimiter | null = null,
   ) {
     this.scope = new ConnectScope(databases);
     this.groups = new ConnectGroups(databases, this, storage);
@@ -110,6 +113,11 @@ export class ConnectChat {
       if (!mine && !viewer.groupAdmin) throw new NotFoundException('Không tìm thấy hội thoại.');
       const role = mine?.role ?? null;
       return { conversation, role, admin: isChatGroupAdmin(role) || Boolean(viewer.groupAdmin), member: Boolean(mine) };
+    }
+    if (conversation.peer_staff_id) {
+      // Hội thoại 1-1 RIÊNG của một nhân viên với khách: chỉ nhân viên đó.
+      if (conversation.peer_staff_id !== viewer.id) throw new NotFoundException('Không tìm thấy hội thoại.');
+      return { conversation, role: null, admin: false, member: true };
     }
     if (conversation.customer_id) {
       const ctx = await this.scope.context(tenantId, viewer.scope ?? { userId: viewer.id, viewAll: false, inboxShared: false, messageAny: false });
@@ -200,7 +208,7 @@ export class ConnectChat {
       const peerName = row.kind === 'direct' ? ((await db.query<{ display_name: string }>(`SELECT display_name FROM connect_schema.customer_accounts WHERE id = $1`, [row.customer_id])).rows[0]?.display_name ?? 'Khách') : null;
       const mutedActive = Boolean(pref?.muted) && (!pref?.muted_until || new Date(pref.muted_until).getTime() > Date.now());
       out.push({
-        id, kind: row.kind, title: row.kind === 'group' ? (row.title ?? 'Nhóm') : viewer.type === 'customer' ? tenantName : (peerName ?? 'Khách'),
+        id, kind: row.kind, title: row.kind === 'group' ? (row.title ?? 'Nhóm') : viewer.type === 'customer' ? (row.peer_staff_id ? `${tenantName} · ${names.get(row.peer_staff_id) ?? 'Nhân viên'}` : tenantName) : (peerName ?? 'Khách'),
         peerUserId: row.kind === 'direct' && viewer.type === 'staff' ? row.customer_id : null,
         memberIds: people.map((p) => p.participant_id), memberCount: people.length, myRole: row.kind === 'group' ? mineRole : null,
         muted: mutedActive, mutedUntil: mutedActive ? store.iso(pref?.muted_until) : null, pinnedAt: store.iso(pref?.pinned_at), markedUnread: Boolean(pref?.marked_unread),
@@ -375,6 +383,7 @@ export class ConnectChat {
   async send(tenantId: string, viewer: Viewer, conversationId: string, request: SendChatMessageRequest): Promise<{ message: ConnectMessageView; droppedMentions: string[] }> {
     const access = await this.access(tenantId, viewer, conversationId);
     this.assertCanPost(access);
+    if (viewer.type === 'customer') await this.limiter?.check('message', tenantId, viewer.id);
     const db = await this.databases.pool(tenantId);
     let body = cleanMessageText(request?.body, MAX_BODY);
     // Nhãn dán và vị trí tĩnh: tin vẫn là chữ (kind 'text'), thêm id nhãn dán / toạ độ; `body` là chữ dự phòng cho bản cũ.
@@ -465,6 +474,7 @@ export class ConnectChat {
 
   async react(tenantId: string, viewer: Viewer, messageId: string, reaction: unknown): Promise<ConnectMessageView> {
     if (reaction !== null && !isChatReaction(reaction)) throw new BadRequestException(`Cảm xúc không hợp lệ (${CHAT_REACTIONS.join(', ')}).`);
+    if (viewer.type === 'customer') await this.limiter?.check('react', tenantId, viewer.id);
     const id = await this.databases.transaction(tenantId, async (db) => {
       const row = await this.ownMessage(tenantId, viewer, messageId, db);
       if (row.deleted_at) throw new ConflictException('Tin đã được thu hồi.');

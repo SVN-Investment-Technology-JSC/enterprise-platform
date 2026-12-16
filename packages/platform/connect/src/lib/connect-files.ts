@@ -64,7 +64,8 @@ export class NoopFileScanner implements FileScanner {
 
 /** Kho đối tượng: tập con của S3ObjectStorage mà Connect dùng. */
 export interface ConnectStorage {
-  createUploadUrl(input: { readonly key: string; readonly contentType: string; readonly expiresInSeconds?: number }): Promise<string>;
+  /** `sizeBytes`: ghim `content-length` vào chữ ký để URL chỉ nhận đúng số byte đã khai (không tải tệp lớn tuỳ ý). */
+  createUploadUrl(input: { readonly key: string; readonly contentType: string; readonly expiresInSeconds?: number; readonly sizeBytes?: number }): Promise<string>;
   createDownloadUrl(
     key: string,
     expiresInSeconds?: number,

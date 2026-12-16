@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS connect_schema.conversations (
   customer_id uuid REFERENCES connect_schema.customer_accounts(id) ON DELETE CASCADE,
   status varchar(16) NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'pending', 'resolved')),
   assigned_user_id uuid,
+  -- Hội thoại 1-1 RIÊNG giữa một nhân viên và khách (nhắn riêng từ nhóm / theo quyền connect.customer.message): chỉ nhân viên đó và khách thấy, KHÔNG đụng tới hội thoại chính của người phụ trách. NULL = hội thoại chính của khách.
+  peer_staff_id uuid,
   created_by_type varchar(8) NOT NULL DEFAULT 'staff' CHECK (created_by_type IN ('staff', 'customer', 'system')),
   created_by uuid,
   last_message_at timestamptz,
@@ -23,8 +25,9 @@ CREATE TABLE IF NOT EXISTS connect_schema.conversations (
   updated_at timestamptz NOT NULL DEFAULT now(),
   CHECK ((kind = 'direct' AND customer_id IS NOT NULL) OR (kind = 'group'))
 );
--- Mỗi khách có đúng một hội thoại direct.
-CREATE UNIQUE INDEX IF NOT EXISTS conversations_one_direct_per_customer_idx ON connect_schema.conversations(customer_id) WHERE kind = 'direct';
+-- Mỗi khách có đúng một hội thoại direct CHÍNH, và tối đa một hội thoại riêng với mỗi nhân viên.
+CREATE UNIQUE INDEX IF NOT EXISTS conversations_one_direct_per_customer_idx ON connect_schema.conversations(customer_id) WHERE kind = 'direct' AND peer_staff_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS conversations_private_dm_idx ON connect_schema.conversations(customer_id, peer_staff_id) WHERE kind = 'direct' AND peer_staff_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS conversations_last_message_idx ON connect_schema.conversations(last_message_at DESC NULLS LAST);
 CREATE INDEX IF NOT EXISTS conversations_assigned_idx ON connect_schema.conversations(assigned_user_id) WHERE assigned_user_id IS NOT NULL;
 

@@ -175,3 +175,6 @@ CREATE TABLE IF NOT EXISTS connect_platform_schema.device_pairings (
   decided_at timestamptz
 );
 CREATE INDEX IF NOT EXISTS device_pairings_created_idx ON connect_platform_schema.device_pairings(created_at DESC);
+
+-- Tra cứu phiên theo refresh token cũ (phát hiện dùng lại token đã xoay vòng) không quét cả bảng.
+CREATE INDEX IF NOT EXISTS connect_identity_sessions_prev_idx ON connect_platform_schema.connect_identity_sessions(previous_refresh_hash) WHERE previous_refresh_hash IS NOT NULL;

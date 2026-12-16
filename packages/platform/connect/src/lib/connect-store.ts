@@ -307,11 +307,13 @@ export interface ConversationRow {
   readonly group_settings: Record<string, unknown>;
   readonly avatar_version: number | null;
   readonly dissolved_at: Date | null;
+  /** Hội thoại riêng của một nhân viên với khách (null = hội thoại chính). */
+  readonly peer_staff_id: string | null;
 }
 
-export const CONVERSATION_COLUMNS_PUBLIC = `id, kind, title, customer_id, status, assigned_user_id, last_message_at, last_message_preview, created_at, group_settings, avatar_version, dissolved_at`;
+export const CONVERSATION_COLUMNS_PUBLIC = `id, kind, title, customer_id, status, assigned_user_id, last_message_at, last_message_preview, created_at, group_settings, avatar_version, dissolved_at, peer_staff_id`;
 
-const CONVERSATION_COLUMNS = `c.id, c.kind, c.title, c.customer_id, c.status, c.assigned_user_id, c.last_message_at, c.last_message_preview, c.created_at, c.group_settings, c.avatar_version, c.dissolved_at`;
+const CONVERSATION_COLUMNS = `c.id, c.kind, c.title, c.customer_id, c.status, c.assigned_user_id, c.last_message_at, c.last_message_preview, c.created_at, c.group_settings, c.avatar_version, c.dissolved_at, c.peer_staff_id`;
 
 export async function conversationById(db: Db, id: string): Promise<ConversationRow | null> {
   const result = await db.query<ConversationRow>(`SELECT ${CONVERSATION_COLUMNS} FROM connect_schema.conversations c WHERE c.id = $1`, [id]);
@@ -319,16 +321,31 @@ export async function conversationById(db: Db, id: string): Promise<Conversation
 }
 
 export async function ensureDirectConversation(db: Db, accountId: string, assignedUserId: string | null): Promise<{ id: string; created: boolean }> {
-  const found = await db.query<{ id: string }>(`SELECT id FROM connect_schema.conversations WHERE kind = 'direct' AND customer_id = $1`, [accountId]);
+  const found = await db.query<{ id: string }>(`SELECT id FROM connect_schema.conversations WHERE kind = 'direct' AND customer_id = $1 AND peer_staff_id IS NULL`, [accountId]);
   if (found.rows[0]) return { id: found.rows[0].id, created: false };
   const created = await db.query<{ id: string }>(
     `INSERT INTO connect_schema.conversations (kind, customer_id, assigned_user_id, created_by_type) VALUES ('direct', $1, $2, 'system')
-     ON CONFLICT (customer_id) WHERE kind = 'direct' DO NOTHING RETURNING id`,
+     ON CONFLICT (customer_id) WHERE kind = 'direct' AND peer_staff_id IS NULL DO NOTHING RETURNING id`,
     [accountId, assignedUserId],
   );
-  const id = created.rows[0]?.id ?? (await db.query<{ id: string }>(`SELECT id FROM connect_schema.conversations WHERE kind = 'direct' AND customer_id = $1`, [accountId])).rows[0].id;
+  const id = created.rows[0]?.id ?? (await db.query<{ id: string }>(`SELECT id FROM connect_schema.conversations WHERE kind = 'direct' AND customer_id = $1 AND peer_staff_id IS NULL`, [accountId])).rows[0].id;
   await addParticipant(db, id, 'customer', accountId, 'owner');
   if (assignedUserId && created.rows[0]) await db.query(`INSERT INTO connect_schema.assignments (conversation_id, from_user_id, to_user_id, by_user_id) VALUES ($1, NULL, $2, NULL)`, [id, assignedUserId]);
+  return { id, created: Boolean(created.rows[0]) };
+}
+
+/** Hội thoại 1-1 RIÊNG của một nhân viên với khách (không phải hội thoại chính của người phụ trách): chỉ hai bên là thành viên. */
+export async function ensurePrivateDirect(db: Db, accountId: string, staffId: string): Promise<{ id: string; created: boolean }> {
+  const found = await db.query<{ id: string }>(`SELECT id FROM connect_schema.conversations WHERE kind = 'direct' AND customer_id = $1 AND peer_staff_id = $2`, [accountId, staffId]);
+  if (found.rows[0]) return { id: found.rows[0].id, created: false };
+  const created = await db.query<{ id: string }>(
+    `INSERT INTO connect_schema.conversations (kind, customer_id, peer_staff_id, created_by_type, created_by) VALUES ('direct', $1, $2, 'staff', $2)
+     ON CONFLICT (customer_id, peer_staff_id) WHERE kind = 'direct' AND peer_staff_id IS NOT NULL DO NOTHING RETURNING id`,
+    [accountId, staffId],
+  );
+  const id = created.rows[0]?.id ?? (await db.query<{ id: string }>(`SELECT id FROM connect_schema.conversations WHERE kind = 'direct' AND customer_id = $1 AND peer_staff_id = $2`, [accountId, staffId])).rows[0].id;
+  await addParticipant(db, id, 'customer', accountId, 'owner');
+  await addParticipant(db, id, 'staff', staffId, 'member');
   return { id, created: Boolean(created.rows[0]) };
 }
 
@@ -527,6 +544,16 @@ export async function insertAttachment(
 export async function attachmentById(db: Db, id: string): Promise<AttachmentRow | null> {
   const result = await db.query<AttachmentRow>(`SELECT id, conversation_id, message_id, uploaded_by_type, uploaded_by, file_name, content_type, size_bytes::text, storage_key, is_image, completed FROM connect_schema.attachments WHERE id = $1`, [id]);
   return result.rows[0] ?? null;
+}
+
+export async function deleteAttachment(db: Db, id: string): Promise<void> {
+  await db.query(`DELETE FROM connect_schema.attachments WHERE id = $1 AND message_id IS NULL`, [id]);
+}
+
+/** Tệp chưa hoàn tất / chưa gắn tin quá hạn của MỌI người (job dọn định kỳ): trả khoá object để xoá khỏi kho. */
+export async function takeAllStaleAttachments(db: Db, olderThanHours = 24): Promise<string[]> {
+  const result = await db.query<{ storage_key: string }>(`DELETE FROM connect_schema.attachments WHERE message_id IS NULL AND created_at < now() - ($1 || ' hours')::interval RETURNING storage_key`, [String(olderThanHours)]);
+  return result.rows.map((row) => row.storage_key);
 }
 
 export async function completeAttachment(db: Db, id: string): Promise<void> {
