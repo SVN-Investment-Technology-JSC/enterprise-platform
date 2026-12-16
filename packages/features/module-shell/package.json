@@ -24,6 +24,9 @@
     "@enterprise-platform/contracts-task-approval": "workspace:*",
     "@enterprise-platform/feature-chat": "workspace:*",
     "@enterprise-platform/shared-ui": "workspace:*",
-    "react": "^19.2.8"
+    "@page-agent/core": "^1.12.4",
+    "@page-agent/page-controller": "^1.12.4",
+    "react": "^19.2.8",
+    "zod": "^4.4.3"
   }
 }
