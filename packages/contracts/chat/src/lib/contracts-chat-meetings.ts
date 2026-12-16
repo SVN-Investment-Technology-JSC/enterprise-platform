@@ -14,8 +14,43 @@ export const MEETING_TITLE_MAX_LENGTH = 120;
 export const MEETING_DESCRIPTION_MAX_LENGTH = 1000;
 /** Link hết hạn sau chừng này ngày kể từ lần dùng cuối (mở trang hoặc vào họp), hoặc khi người tạo thu hồi. */
 export const MEETING_EXPIRY_DAYS = 30;
-/** Số cuộc họp tối đa trả về ở "Cuộc họp của tôi". */
-export const MEETING_LIST_LIMIT = 100;
+/** Số cuộc họp tối đa trả về ở "Cuộc họp của tôi" (phòng tôi tạo + phòng tôi được mời). */
+export const MEETING_LIST_LIMIT = 200;
+/** Số người được mời tối đa của một cuộc họp (không tính người tạo). */
+export const MEETING_PARTICIPANTS_MAX = 200;
+/** Có giờ bắt đầu mà không đặt giờ kết thúc: giao diện gợi ý kết thúc sau chừng này phút. */
+export const MEETING_DEFAULT_DURATION_MINUTES = 60;
+
+/**
+ * Sự kiện outbox "được mời họp trực tuyến" (khi tạo cuộc họp có người tham gia, hoặc khi người tạo thêm người). notification-worker biến thành
+ * thông báo (chuông web, đẩy mobile, toast trợ lý) cho `recipientUserIds`; bấm mở `deepLink` = `/meet/<mã>` (vào phòng họp).
+ */
+export const CORE_MEETING_INVITED_EVENT = 'core.chat.meeting.invited';
+/** Category của thông báo mời họp (module `chat`). Đẩy FCM như thông báo thường (khác tin nhắc tên chat, đã có gói đẩy riêng). */
+export const MEETING_NOTIFICATION_CATEGORY = 'meeting';
+
+export interface CoreMeetingInvitedPayload {
+  readonly meetingId: string;
+  readonly code: string;
+  readonly title: string;
+  readonly scheduledAt: string | null;
+  readonly endAt: string | null;
+  readonly actorUserId: string;
+  readonly actorName: string;
+  readonly recipientUserIds: readonly string[];
+  /** Câu hiển thị sẵn: "<Tên> mời bạn họp trực tuyến: <tên phòng> lúc <giờ>". */
+  readonly summary: string;
+  /** `/meet/<mã>`. */
+  readonly deepLink: string;
+}
+
+/** Một người được mời, kèm chức danh và đơn vị (phòng ban) theo sơ đồ tổ chức hiện tại nếu có. */
+export interface MeetingParticipantView {
+  readonly userId: string;
+  readonly name: string;
+  readonly positionName: string | null;
+  readonly unitName: string | null;
+}
 
 /**
  * Chuẩn hoá mã người dùng dán/gõ: bỏ khoảng trắng và dấu gạch, đổi chữ thường, `i`/`l` thành `1`, `o` thành `0` (lỗi gõ thường gặp của Crockford).
@@ -67,8 +102,10 @@ export interface MeetingView {
   readonly path: string;
   readonly title: string;
   readonly description: string | null;
-  /** Giờ dự kiến (ISO UTC) chỉ để hiển thị; họp được bất kỳ lúc nào. */
+  /** Giờ bắt đầu dự kiến (ISO UTC) chỉ để hiển thị/thông báo; họp được bất kỳ lúc nào. */
   readonly scheduledAt: string | null;
+  /** Giờ kết thúc dự kiến (ISO UTC), sau `scheduledAt`; `null` nếu không đặt. */
+  readonly endAt: string | null;
   /** Người tạo = chủ phòng mặc định. */
   readonly createdBy: string;
   readonly createdByName: string;
@@ -77,13 +114,19 @@ export interface MeetingView {
   readonly lastUsedAt: string;
   /** Hết hạn nếu không ai dùng nữa (ISO UTC) = `lastUsedAt` + {@link MEETING_EXPIRY_DAYS} ngày. */
   readonly expiresAt: string;
-  /** `true` nếu người gọi API là người tạo (được thu hồi). */
+  /** `true` nếu người gọi API là người tạo (được thu hồi, sửa người tham gia, bật/tắt khách). */
   readonly isOwner: boolean;
+  /** Vai của người gọi: chủ phòng (người tạo) hay người được mời. Người khác mở bằng mã thì là `guest-link` (biết link, không được mời). */
+  readonly role: MeetingRole;
+  /** Người được mời (không gồm người tạo), theo tên. */
+  readonly participants: readonly MeetingParticipantView[];
   /** Khách (người ngoài, không tài khoản) được vào họp qua trình duyệt bằng {@link MeetingView.guestUrl}. */
   readonly allowGuests: boolean;
-  /** Link dành cho khách (`url` kèm `?org=<id công ty>`); chỉ có khi `allowGuests`. */
+  /** Link dành cho khách (`url` kèm `?org=<id công ty>`); chỉ có khi `allowGuests` VÀ người gọi là người tạo. */
   readonly guestUrl?: string;
 }
+
+export type MeetingRole = 'owner' | 'invited' | 'link';
 
 export interface CreateMeetingRequest {
   /** Bắt buộc, 1-{@link MEETING_TITLE_MAX_LENGTH} ký tự. */
@@ -91,13 +134,24 @@ export interface CreateMeetingRequest {
   readonly description?: string | null;
   /** ISO 8601 (có múi giờ); không đặt thì họp ngay/khi nào cũng được. */
   readonly scheduledAt?: string | null;
+  /** Giờ kết thúc ISO 8601; phải sau `scheduledAt` (cần có `scheduledAt`). */
+  readonly endAt?: string | null;
   /** Cho khách không có tài khoản vào họp (mặc định `false`). */
   readonly allowGuests?: boolean;
+  /**
+   * Người được mời (id người dùng ĐANG HOẠT ĐỘNG của công ty, tối đa {@link MEETING_PARTICIPANTS_MAX}); người tạo bị bỏ qua (luôn là chủ phòng).
+   * Mỗi người nhận thông báo "mời bạn họp trực tuyến". Vắng = không mời ai (vd Lịch biểu tạo phòng cho lịch, đã tự thông báo).
+   */
+  readonly participantUserIds?: readonly string[];
 }
 
-/** `PATCH /api/platform/v1/meetings/:id` (chỉ người tạo): bật/tắt cho khách vào họp. */
+/**
+ * `PATCH /api/platform/v1/meetings/:id` (chỉ người tạo): bật/tắt cho khách vào họp và/hoặc đặt lại danh sách người tham gia (thay toàn bộ;
+ * người MỚI được thêm nhận thông báo mời, người bị bỏ thì không còn thấy cuộc họp trong danh sách). Cần ít nhất một trường.
+ */
 export interface UpdateMeetingRequest {
-  readonly allowGuests: boolean;
+  readonly allowGuests?: boolean;
+  readonly participantUserIds?: readonly string[];
 }
 
 /**
@@ -112,7 +166,10 @@ export interface MeetingGuestLookup {
   readonly tenantId: string;
 }
 
-/** `GET /api/platform/v1/meetings/mine`: cuộc họp CÒN HẠN do chính người gọi tạo, mới nhất trước; chưa diễn ra (có giờ dự kiến sắp tới) lên đầu. */
+/**
+ * `GET /api/platform/v1/meetings/mine`: cuộc họp CÒN HẠN do người gọi tạo HOẶC người gọi được mời (`role`), mới nhất trước; chưa diễn ra (có giờ
+ * dự kiến sắp tới) lên đầu.
+ */
 export interface MeetingListResponse {
   readonly items: readonly MeetingView[];
 }

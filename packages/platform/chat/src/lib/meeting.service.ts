@@ -1,17 +1,24 @@
+import { randomUUID } from 'node:crypto';
 import {
+  CORE_MEETING_INVITED_EVENT,
   MEETING_DESCRIPTION_MAX_LENGTH,
   MEETING_EXPIRY_DAYS,
+  MEETING_PARTICIPANTS_MAX,
   MEETING_TITLE_MAX_LENGTH,
   meetingGuestPath,
   meetingPath,
   normalizeMeetingCode,
+  type CoreMeetingInvitedPayload,
   type MeetingGuestLookup,
   type MeetingListResponse,
+  type MeetingRole,
   type MeetingView,
 } from '@enterprise-platform/contracts-chat';
+import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import { BadRequestException, HttpException, HttpStatus, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import type { ChatDatabases } from './chat.service.js';
+import type { ChatDb } from './chat.store.js';
 import * as store from './meeting.store.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -94,6 +101,80 @@ export function cleanScheduledAt(value: unknown): string | null {
   return new Date(time).toISOString();
 }
 
+/** Cuộc họp dài tối đa chừng này (giờ kết thúc so với giờ bắt đầu). */
+const MAX_DURATION_MS = 7 * DAY_MS;
+/** Giờ trong thông báo theo giờ Việt Nam (máy chủ chạy UTC), cùng cách Lịch biểu ghi "lúc HH:mm ngày dd/MM/yyyy". */
+const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+/** Giờ kết thúc: tuỳ chọn; có thì phải có giờ bắt đầu, sau giờ bắt đầu và không quá 7 ngày. */
+export function cleanEndAt(value: unknown, scheduledAt: string | null): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string') throw new BadRequestException('Giờ kết thúc không hợp lệ.');
+  const time = Date.parse(value);
+  if (!Number.isFinite(time)) throw new BadRequestException('Giờ kết thúc không hợp lệ.');
+  if (!scheduledAt) throw new BadRequestException('Chọn giờ bắt đầu trước khi đặt giờ kết thúc.');
+  const start = Date.parse(scheduledAt);
+  if (time <= start) throw new BadRequestException('Giờ kết thúc phải sau giờ bắt đầu.');
+  if (time - start > MAX_DURATION_MS) throw new BadRequestException('Cuộc họp dài tối đa 7 ngày.');
+  return new Date(time).toISOString();
+}
+
+/**
+ * Người được mời: vắng thì `undefined` (không đổi gì); có thì phải là mảng id người dùng (UUID), bỏ trùng (không phân biệt hoa thường), bỏ chính
+ * người tạo (luôn là chủ phòng), tối đa {@link MEETING_PARTICIPANTS_MAX} người.
+ */
+export function cleanParticipantIds(value: unknown, ownerId: string): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) throw new BadRequestException('Danh sách người tham gia không hợp lệ.');
+  const owner = ownerId.toLowerCase();
+  const ids: string[] = [];
+  for (const raw of value) {
+    if (typeof raw !== 'string' || !UUID.test(raw.trim())) throw new BadRequestException('Danh sách người tham gia không hợp lệ.');
+    const id = raw.trim().toLowerCase();
+    if (id === owner || ids.includes(id)) continue;
+    ids.push(id);
+  }
+  if (ids.length > MEETING_PARTICIPANTS_MAX) throw new BadRequestException(`Mời tối đa ${MEETING_PARTICIPANTS_MAX} người tham gia.`);
+  return ids;
+}
+
+/** "HH:mm ngày dd/MM/yyyy" (giờ Việt Nam). */
+export function formatMeetingTimeVn(iso: string): string {
+  const shifted = new Date(Date.parse(iso) + VN_OFFSET_MS);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(shifted.getUTCHours())}:${pad(shifted.getUTCMinutes())} ngày ${pad(shifted.getUTCDate())}/${pad(shifted.getUTCMonth() + 1)}/${shifted.getUTCFullYear()}`;
+}
+
+/** Câu thông báo mời: "<Tên> mời bạn họp trực tuyến: <tên phòng> lúc <giờ>" (không đặt giờ thì bỏ phần "lúc"). */
+export function meetingInviteSummary(actorName: string, title: string, scheduledAt: string | null): string {
+  return `${actorName} mời bạn họp trực tuyến: ${title}${scheduledAt ? ` lúc ${formatMeetingTimeVn(scheduledAt)}` : ''}`;
+}
+
+/**
+ * Ghi sự kiện "được mời họp trực tuyến" vào outbox, trong CÙNG giao dịch với việc lưu người tham gia (skill erp-events). Không có ai nhận thì
+ * không ghi gì. notification-worker biến thành thông báo (chuông web, đẩy mobile, toast trợ lý).
+ */
+export async function writeMeetingInvite(db: ChatDb, tenantId: string, payload: CoreMeetingInvitedPayload, newId: () => string = randomUUID): Promise<boolean> {
+  const actor = payload.actorUserId.toLowerCase();
+  const recipients = [...new Set(payload.recipientUserIds.map((id) => id.toLowerCase()))].filter((id) => id !== actor);
+  if (recipients.length === 0) return false;
+  const event = createIntegrationEvent({
+    id: newId(),
+    type: CORE_MEETING_INVITED_EVENT,
+    tenantId,
+    source: 'platform-chat',
+    correlationId: payload.meetingId,
+    payload: { ...payload, recipientUserIds: recipients },
+  });
+  await db.query(
+    `INSERT INTO integration_schema.outbox_events
+       (id, aggregate_type, aggregate_id, event_type, event_version, payload, occurred_at)
+     VALUES ($1, 'core-chat-meeting', $2, $3, 1, $4::jsonb, $5)`,
+    [event.id, payload.meetingId, event.type, JSON.stringify(event), event.occurredAt],
+  );
+  return true;
+}
+
 /**
  * Cuộc họp bằng link của chat nội bộ (bền, trong DB công ty). Mọi người dùng doanh nghiệp tạo được; chỉ người tạo thu hồi; ai cùng công ty biết mã
  * đều đọc được (đó là cách vào họp). Công ty khác không bao giờ thấy: mỗi công ty một DB, tra theo công ty của phiên. Mã chỉ là bí mật chia sẻ
@@ -122,15 +203,23 @@ export class MeetingService {
     const title = cleanMeetingTitle(body['title']);
     const description = cleanMeetingDescription(body['description']);
     const scheduledAt = cleanScheduledAt(body['scheduledAt']);
+    const endAt = cleanEndAt(body['endAt'], scheduledAt);
     const allowGuests = cleanAllowGuests(body['allowGuests']) === true;
+    const participantIds = cleanParticipantIds(body['participantUserIds'], principal.userId) ?? [];
     if (!this.createLimit.allow(principal.userId)) throw tooMany('Bạn tạo cuộc họp quá nhanh, vui lòng thử lại sau ít phút.');
-    const pool = await this.databases.pool(principal.tenantId);
     try {
-      void store.sweepMeetings(pool).catch(() => undefined);
+      void this.databases.pool(principal.tenantId).then((pool) => store.sweepMeetings(pool)).catch(() => undefined);
       for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt += 1) {
         try {
-          const record = await store.insertMeeting(pool, { code: this.newCode(), title, description, scheduledAt, createdBy: principal.userId, allowGuests });
-          return this.view(record, principal.userId, principal.tenantId);
+          return await this.databases.transaction(principal.tenantId, async (db) => {
+            // Chỉ mời người đang hoạt động của công ty: id lạ, người đã nghỉ hay người công ty khác (không có trong DB này) đều bị từ chối.
+            const active = await store.activeUserIds(db, participantIds);
+            if (active.length !== participantIds.length) throw new BadRequestException('Có người tham gia không tồn tại hoặc đã ngừng hoạt động.');
+            const record = await store.insertMeeting(db, { code: this.newCode(), title, description, scheduledAt, endAt, createdBy: principal.userId, allowGuests });
+            const added = await store.addParticipants(db, record.id, active, principal.userId);
+            await this.notifyInvited(db, principal, record, added);
+            return (await this.views(db, [record], principal.userId, principal.tenantId))[0]!;
+          });
         } catch (error) {
           if (!store.isUniqueViolation(error)) throw error;
         }
@@ -142,12 +231,12 @@ export class MeetingService {
     }
   }
 
-  /** Cuộc họp còn hiệu lực do chính người gọi tạo. */
+  /** Cuộc họp còn hiệu lực do người gọi tạo hoặc người gọi được mời. */
   async mine(principal: TenantUserPrincipal): Promise<MeetingListResponse> {
     const pool = await this.databases.pool(principal.tenantId);
     try {
       const records = await store.liveMeetingsOf(pool, principal.userId);
-      return { items: records.map((record) => this.view(record, principal.userId, principal.tenantId)) };
+      return { items: await this.views(pool, records, principal.userId, principal.tenantId) };
     } catch (error) {
       if (store.isMissingMeetingTable(error)) return { items: [] };
       throw error;
@@ -167,7 +256,7 @@ export class MeetingService {
       const record = await store.liveMeetingByCode(pool, code);
       if (!record) throw new NotFoundException(MEETING_NOT_FOUND_MESSAGE);
       const touched = await store.touchMeeting(pool, record.id).catch(() => null);
-      return this.view(touched ? { ...record, lastUsedAt: touched } : record, principal.userId, principal.tenantId);
+      return (await this.views(pool, [touched ? { ...record, lastUsedAt: touched } : record], principal.userId, principal.tenantId))[0]!;
     } catch (error) {
       if (store.isMissingMeetingTable(error)) throw new NotFoundException(MEETING_NOT_FOUND_MESSAGE);
       throw error;
@@ -187,17 +276,37 @@ export class MeetingService {
     }
   }
 
-  /** Bật/tắt cho khách vào họp (chỉ người tạo). Người khác, không có, hết hạn: cùng một 404. Tắt thì khách mới không vào được nữa. */
+  /**
+   * Sửa cuộc họp (chỉ người tạo): bật/tắt cho khách và/hoặc đặt lại người tham gia (thay toàn bộ; người MỚI nhận thông báo mời). Người khác, không
+   * có, hết hạn: cùng một 404. Tắt khách thì khách mới không vào được nữa.
+   */
   async update(principal: TenantUserPrincipal, id: unknown, input: unknown): Promise<MeetingView> {
     if (typeof id !== 'string' || !UUID.test(id)) throw new NotFoundException(MEETING_NOT_FOUND_MESSAGE);
     const body = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
     const allowGuests = cleanAllowGuests(body['allowGuests']);
-    if (allowGuests === undefined) throw new BadRequestException('Thiếu tuỳ chọn cho khách tham gia.');
-    const pool = await this.databases.pool(principal.tenantId);
+    const participantIds = cleanParticipantIds(body['participantUserIds'], principal.userId);
+    if (allowGuests === undefined && participantIds === undefined) throw new BadRequestException('Không có gì để cập nhật.');
+    const meetingId = id.toLowerCase();
     try {
-      const record = await store.setMeetingGuests(pool, id.toLowerCase(), principal.userId, allowGuests);
-      if (!record) throw new NotFoundException(MEETING_NOT_FOUND_MESSAGE);
-      return this.view(record, principal.userId, principal.tenantId);
+      return await this.databases.transaction(principal.tenantId, async (db) => {
+        let record = await store.liveOwnedMeeting(db, meetingId, principal.userId);
+        if (!record) throw new NotFoundException(MEETING_NOT_FOUND_MESSAGE);
+        if (allowGuests !== undefined) {
+          record = await store.setMeetingGuests(db, meetingId, principal.userId, allowGuests);
+          if (!record) throw new NotFoundException(MEETING_NOT_FOUND_MESSAGE);
+        }
+        if (participantIds !== undefined) {
+          const current = new Set(await store.participantIdsOf(db, meetingId));
+          // Người đã được mời từ trước được giữ kể cả khi nay đã nghỉ; người MỚI phải đang hoạt động.
+          const fresh = participantIds.filter((userId) => !current.has(userId));
+          const active = await store.activeUserIds(db, fresh);
+          if (active.length !== fresh.length) throw new BadRequestException('Có người tham gia không tồn tại hoặc đã ngừng hoạt động.');
+          await store.removeParticipantsExcept(db, meetingId, participantIds);
+          const added = await store.addParticipants(db, meetingId, active, principal.userId);
+          await this.notifyInvited(db, principal, record, added);
+        }
+        return (await this.views(db, [record], principal.userId, principal.tenantId))[0]!;
+      });
     } catch (error) {
       if (store.isMissingMeetingTable(error)) throw unavailable();
       throw error;
@@ -230,25 +339,53 @@ export class MeetingService {
     }
   }
 
-  private view(record: store.MeetingRecord, viewerId: string, tenantId: string): MeetingView {
-    const isOwner = record.createdBy.toLowerCase() === viewerId.toLowerCase();
-    return {
-      id: record.id,
+  /** Báo "mời bạn họp trực tuyến" cho những người vừa được thêm. */
+  private async notifyInvited(db: ChatDb, actor: TenantUserPrincipal, record: store.MeetingRecord, added: readonly string[]): Promise<void> {
+    if (added.length === 0) return;
+    const actorName = actor.displayName?.trim() || record.createdByName;
+    await writeMeetingInvite(db, actor.tenantId, {
+      meetingId: record.id,
       code: record.code,
-      url: `${this.baseUrl}${meetingPath(record.code)}`,
-      path: meetingPath(record.code),
       title: record.title,
-      description: record.description,
       scheduledAt: record.scheduledAt,
-      createdBy: record.createdBy,
-      createdByName: record.createdByName,
-      createdAt: record.createdAt,
-      lastUsedAt: record.lastUsedAt,
-      expiresAt: new Date(Date.parse(record.lastUsedAt) + MEETING_EXPIRY_DAYS * DAY_MS).toISOString(),
-      isOwner,
-      allowGuests: record.allowGuests,
-      // Link khách chỉ đưa cho người tạo: người khác cùng công ty mở link thường vẫn vào được nhưng không tự phát tán link cho người ngoài.
-      ...(record.allowGuests && isOwner ? { guestUrl: `${this.baseUrl}${meetingGuestPath(record.code, tenantId)}` } : {}),
-    };
+      endAt: record.endAt,
+      actorUserId: actor.userId,
+      actorName,
+      recipientUserIds: added,
+      summary: meetingInviteSummary(actorName, record.title, record.scheduledAt),
+      deepLink: meetingPath(record.code),
+    });
+  }
+
+  /** Dạng trả về của nhiều cuộc họp, kèm người tham gia (một lần truy vấn) và vai của người xem. */
+  private async views(db: ChatDb, records: readonly store.MeetingRecord[], viewerId: string, tenantId: string): Promise<MeetingView[]> {
+    const participants = await store.participantsOf(db, records.map((record) => record.id));
+    const viewer = viewerId.toLowerCase();
+    return records.map((record) => {
+      const list = participants.get(record.id) ?? [];
+      const isOwner = record.createdBy.toLowerCase() === viewer;
+      const role: MeetingRole = isOwner ? 'owner' : list.some((item) => item.userId === viewer) ? 'invited' : 'link';
+      return {
+        id: record.id,
+        code: record.code,
+        url: `${this.baseUrl}${meetingPath(record.code)}`,
+        path: meetingPath(record.code),
+        title: record.title,
+        description: record.description,
+        scheduledAt: record.scheduledAt,
+        endAt: record.endAt,
+        createdBy: record.createdBy,
+        createdByName: record.createdByName,
+        createdAt: record.createdAt,
+        lastUsedAt: record.lastUsedAt,
+        expiresAt: new Date(Date.parse(record.lastUsedAt) + MEETING_EXPIRY_DAYS * DAY_MS).toISOString(),
+        isOwner,
+        role,
+        participants: list.map((item) => ({ userId: item.userId, name: item.name, positionName: item.positionName, unitName: item.unitName })),
+        allowGuests: record.allowGuests,
+        // Link khách chỉ đưa cho người tạo: người khác cùng công ty mở link thường vẫn vào được nhưng không tự phát tán link cho người ngoài.
+        ...(record.allowGuests && isOwner ? { guestUrl: `${this.baseUrl}${meetingGuestPath(record.code, tenantId)}` } : {}),
+      };
+    });
   }
 }

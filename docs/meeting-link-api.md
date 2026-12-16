@@ -6,17 +6,23 @@ Mô tả kiến trúc, bảo mật, triển khai: `docs/internal-calls.md`, mụ
 
 ## 1. Cuộc họp bền (core API, đường `/api/platform/v1/meetings`)
 
-Mọi người dùng doanh nghiệp đăng nhập đều dùng được (không cần quyền phân hệ). Ghi (POST, DELETE) cần mã CSRF như mọi request ghi của ERP.
+Mọi người dùng doanh nghiệp đăng nhập đều dùng được (không cần quyền phân hệ). Ghi (POST, PATCH, DELETE) cần mã CSRF như mọi request ghi của ERP.
 Cookie phiên `ep_access`. Mọi phản hồi `Cache-Control: no-store`.
 
 | Gọi | Kết quả |
 | --- | --- |
-| `POST /api/platform/v1/meetings` body `{ "title": "Họp giao ban", "description": "tuỳ chọn", "scheduledAt": "2026-12-07T02:00:00Z" }` | `201` `MeetingView` |
-| `GET /api/platform/v1/meetings/mine` | `200` `{ "items": MeetingView[] }`: cuộc họp CÒN HẠN do chính mình tạo (tối đa 100); sắp diễn ra (có giờ dự kiến chưa qua) lên đầu theo giờ gần nhất, rồi mới tạo trước |
+| `POST /api/platform/v1/meetings` body `{ "title": "Họp giao ban", "description": "tuỳ chọn", "scheduledAt": "2026-12-07T02:00:00Z", "endAt": "2026-12-07T03:00:00Z", "allowGuests": false, "participantUserIds": ["uuid"] }` | `201` `MeetingView` |
+| `GET /api/platform/v1/meetings/mine` | `200` `{ "items": MeetingView[] }`: cuộc họp CÒN HẠN do chính mình tạo HOẶC mình được mời (tối đa 200, `role` cho biết); sắp diễn ra (có giờ dự kiến chưa qua) lên đầu theo giờ gần nhất, rồi mới tạo trước |
+| `PATCH /api/platform/v1/meetings/:id` body `{ "allowGuests"?: boolean, "participantUserIds"?: ["uuid"] }` | `200` `MeetingView`; chỉ người tạo (người được mời/người khác: `404`). Ít nhất một trường. `participantUserIds` thay TOÀN BỘ danh sách, người MỚI nhận thông báo mời, người bị bỏ không còn thấy cuộc họp |
 | `GET /api/platform/v1/meetings/by-code/:code` | `200` `MeetingView` (cùng công ty, còn hạn); mở link cũng gia hạn 30 ngày. Mọi lý do khác: `404` chung |
 | `DELETE /api/platform/v1/meetings/:id` | `200` `{ "id": "...", "revoked": true }`; chỉ người tạo, người khác/không có/đã thu hồi: `404` |
 
 - `title`: bắt buộc, 1-120 ký tự (gọn khoảng trắng). `description` tối đa 1000, `scheduledAt` ISO 8601 có múi giờ (năm 2000-2100); cả hai tuỳ chọn (`null` được).
+- `endAt` (giờ kết thúc, migration `0060`): tuỳ chọn; có thì phải có `scheduledAt`, sau `scheduledAt` và cách không quá 7 ngày. Giao diện gợi ý `scheduledAt` + 60 phút
+  (`MEETING_DEFAULT_DURATION_MINUTES`).
+- `participantUserIds` (người tham gia, migration `0060`, bảng `chat_schema.meeting_participants`): id người dùng ĐANG HOẠT ĐỘNG của công ty, tối đa 200, bỏ trùng; người tạo bị bỏ qua
+  (luôn là chủ phòng). Id lạ/đã nghỉ/sai dạng: `400`, không tạo gì. Mỗi người được mời nhận thông báo "<Tên> mời bạn họp trực tuyến" (xem mục 5). Lịch biểu tạo phòng cho lịch Online thì KHÔNG
+  gửi danh sách này (lịch đã tự thông báo người tham dự).
 - Lỗi: `400` sai dữ liệu (tiếng Việt trong `message`); `404` message `"Cuộc họp không tồn tại hoặc bạn không có quyền."` (KHÔNG phân biệt không có / hết hạn / thu hồi /
   công ty khác); `429` quá nhanh (tạo 10/phút, tra 60/phút mỗi người); `503` DB công ty chưa chạy migration `0037` (khi tạo); danh sách thì trả rỗng.
 
@@ -36,9 +42,17 @@ Cookie phiên `ep_access`. Mọi phản hồi `Cache-Control: no-store`.
   "createdAt": "ISO UTC",
   "lastUsedAt": "ISO UTC",
   "expiresAt": "ISO UTC (= lastUsedAt + 30 ngày)",
-  "isOwner": true
+  "isOwner": true,
+  "role": "owner | invited | link",
+  "endAt": "2026-12-07T03:00:00.000Z",
+  "participants": [{ "userId": "uuid", "name": "Trần Thị B", "positionName": "Trưởng phòng", "unitName": "Hành chính" }],
+  "allowGuests": false,
+  "guestUrl": "chỉ có khi allowGuests VÀ người gọi là người tạo"
 }
 ```
+
+`role`: `owner` = người tạo (thu hồi, sửa người tham gia, bật/tắt khách); `invited` = người được mời (chỉ xem, vào họp); `link` = người cùng công ty mở bằng mã mà không được mời.
+`participants`: người được mời (không gồm người tạo), theo tên; chức danh/đơn vị lấy từ sơ đồ tổ chức hiện tại (phân công còn hiệu lực, ưu tiên phân công chính), không có thì `null`.
 
 Mã: 12 ký tự viết thường, bảng `0123456789abcdefghjkmnpqrstvwxyz` (60 bit ngẫu nhiên, CSPRNG). So khớp không phân biệt hoa/thường; client nên cắt khoảng trắng; máy chủ tự đổi `i/l` thành `1`,
 `o` thành `0`. `url` dựng từ biến môi trường tuỳ chọn `MEETING_PUBLIC_BASE_URL` (mặc định `https://erp.svndts.com`); client nên ưu tiên `url`, hoặc ghép `origin + path`.
@@ -79,3 +93,12 @@ Client dùng `call.meeting` để phân biệt lời mời họp (không có `co
 - Nginx gateway đã chuyển mọi đường không khớp sang `apps/web` (`location / -> platform_web`), nên `/meet/<mã>` tới được `apps/web` mà KHÔNG phải sửa nginx.
 - `apps/web/src/proxy.ts` phải coi `/meet/*` là trang cần đăng nhập (thêm vào `protectedTenantRoute`, `matcher`, và đặt `next` như `/call`), và `NEXT_PAGES` ở `login-form.tsx` phải cho phép
   `^/meet/[0-9a-hjkmnp-tv-z]{12}$` để đăng nhập xong quay lại đúng link. (Máy chủ không đụng phần này.)
+
+## 5. Thông báo mời họp
+
+Khi tạo cuộc họp có `participantUserIds` (hoặc PATCH thêm người), máy chủ ghi sự kiện outbox `core.chat.meeting.invited` (`CORE_MEETING_INVITED_EVENT`, payload
+`CoreMeetingInvitedPayload`: `meetingId, code, title, scheduledAt, endAt, actorUserId, actorName, recipientUserIds, summary, deepLink`) trong CÙNG giao dịch. notification-worker tạo thông báo
+module `chat`, category `meeting` ("Mời họp trực tuyến"): tiêu đề "<Tên> mời bạn họp trực tuyến", nội dung "<tên phòng> · <giờ bắt đầu - kết thúc>", `deepLink` = `/meet/<mã>` (đường cho phép
+của `notificationDeepLink`). Web mở trang vào họp, mobile mở phòng họp (`meetingCodeOf`), trợ lý mở cửa sổ họp (mục 5n). Thông báo này đẩy FCM như thông báo thường (`fcm-dispatcher.ts` chỉ bỏ
+các thông báo `chat` KHÁC `meeting`, vì tin nhắc tên đã có gói đẩy riêng).
+
