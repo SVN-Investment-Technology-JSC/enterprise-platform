@@ -12,7 +12,7 @@ import { requestDesktopPermission, updateChatSettings, useChatSettings } from '.
 import { CreateGroupDialog } from './group-dialog';
 import { ListResizer, useListWidth } from './list-resizer';
 import { PanelResizer, usePanelSize } from './panel-resizer';
-import { useChatExtraTab } from './chat-extra-tab';
+import { useChatExtraTab } from './chat-extra-tab.client';
 import { usePeople } from './people-directory';
 import { ThreadView } from './thread-view';
 import { WorkInboxList } from './work-inbox-list';

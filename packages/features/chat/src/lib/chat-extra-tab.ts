@@ -1,4 +1,4 @@
-import { useSyncExternalStore, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
 /**
  * Tab bổ sung của khung chat do MỘT nơi khác đăng ký (SVN Connect: tab "Khách hàng"). Khung chat không biết gì về nơi đăng ký (không phụ thuộc ngược),
@@ -33,15 +33,16 @@ export function registerChatExtraTab(tab: ChatExtraTab): () => void {
   };
 }
 
-export function useChatExtraTab(): ChatExtraTab | null {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => current,
-    () => null,
-  );
+/** Cho hook ở tệp client: đăng ký lắng nghe, đọc ảnh chụp hiện tại. Không dùng hook ở đây để tệp này import được từ Server Component. */
+export function subscribeChatExtraTab(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function getChatExtraTabSnapshot(): ChatExtraTab | null {
+  return current;
 }
 
 /** Chỉ cho kiểm thử. */
