@@ -93,6 +93,39 @@ Khách: `POST conversations/:id/leave` (chỉ nhóm).
 `PUT conversations/:id/status` (open|pending|resolved) · `PUT conversations/:id/labels` · `GET|POST conversations/:id/notes` (ghi chú nội bộ, KHÔNG BAO GIỜ trả cho khách) · `GET conversations/:id/assignments` ·
 `GET|POST labels`, `DELETE labels/:id` · `GET customers`, `PUT customers/:id/status` (chặn/bỏ chặn) · `POST groups`, `PATCH groups/:id` · `GET|POST invitations`, `DELETE invitations/:id`.
 
+#### 4.3.1. Chủ động liên hệ khách (mỗi thao tác MỘT lời gọi; cả web và mobile dùng chung)
+
+| Việc | Gọi | Ghi chú |
+|---|---|---|
+| Tạo khách TRƯỚC khi khách vào | `POST customers` `{displayName, phone?, firstMessage?, assignedUserId?, groupIds?, expiresInHours?}` → `{customer, conversationId, code, path, messageSent}` | Khách ở trạng thái "chờ tham gia" (`pending`), có hội thoại riêng, link cá nhân `/<mã-dn>/moi/<mã>` (mã gốc chỉ trả một lần). Người tạo là người phụ trách. Cần `connect.invite.manage` |
+| "Nhắn tin" / "Nhắn riêng" | `POST customers/:id/conversation` → `StaffConversation` | Mở hoặc tạo hội thoại 1-1 (xem 4.3.2 về khách ngoài phạm vi) |
+| "Gửi lại link" | `POST customers/:id/link` → `{code, path}` | Thu hồi link cũ, cấp link mới gắn đúng tài khoản. Khách đã xác minh số thì từ chối (409) |
+| Danh bạ khách | `GET customers?q=` → `StaffCustomer[]` (có `pending`, `reach`, `shareLevel`, `ownerName`, `canShare`) | Đã lọc theo phạm vi (4.3.2) |
+| Thêm vào nhóm / tạo nhóm từ danh bạ | `PATCH groups/:id {addCustomerIds}` · `POST groups {title, customerIds, staffUserIds}` | Server chỉ nhận khách trong phạm vi của người gọi |
+| Gọi | CHƯA có (cần LiveKit cho khách, cụm (e)) | |
+
+`StaffCustomer.reach = {app, browser, zalo, joined, lastSeenAt}`: kênh nào còn báo được tin mới cho khách khi khách không mở trang. Không kênh nào và khách chưa xác minh số → giao diện cảnh báo "Khách có thể không thấy tin ngay" kèm "Gửi lại link" (sao chép / QR / chia sẻ). Gửi link qua Zalo CHƯA làm (cần OA).
+
+#### 4.3.2. Phạm vi xem khách (chỉ nhân viên; DTO của khách KHÔNG BAO GIỜ có các trường này)
+
+- **Người phụ trách** = người được gán hội thoại riêng với khách (`assignedUserId`). Mặc định là người tạo link/khách; khách vào bằng QR/link chung thuộc **Hộp thư chung** (không ai phụ trách).
+- **Mức chia sẻ** (`shareLevel`): `private` (mặc định; chỉ người phụ trách và người được giao), `unit` (cả nhánh đơn vị của người phụ trách; cũng mở cho nhánh được cấp phạm vi xem `connect.customer`), `company` (mọi nhân viên có `connect.inbox.view`). Mức mặc định cho khách mới do công ty đặt (`GET|PUT settings`).
+- **Quyền** (cấu hình trên web, nhóm "Khách hàng · SVN Connect"): `connect.inbox.view` (xem khách của mình), `connect.customer.view_all` (xem tất cả; quản trị tenant có sẵn), `connect.customer.message` (nhắn riêng khách ngoài phạm vi khi tìm được trong danh bạ, tìm từ 2 ký tự), `connect.inbox.shared` (Hộp thư chung). Phạm vi dữ liệu theo nhánh: khu vực `connect.customer` ở màn Phân quyền → Phạm vi xem.
+- **Đường tiếp cận hợp lệ** (không chặn cứng): (a) cùng nhóm: `POST customers/:id/conversation` tự mở 1-1 khi người gọi cùng là thành viên một nhóm có khách đó và công ty bật `allowGroupDm` (mặc định bật); (b) quyền `connect.customer.message`; (c) giao trao đổi; (d) Hộp thư chung. Cả (a) và (b) thêm người gọi làm THÀNH VIÊN hội thoại 1-1, báo người phụ trách (`notifyOwnerOnDm`) và ghi nhật ký.
+- Giao trao đổi, mời đồng nghiệp, đổi mức chia sẻ, chuyển phụ trách (người phụ trách / `connect.inbox.manage` / xem tất cả):
+  `GET customers/:id/access` (phụ trách, mức chia sẻ, danh sách giao, thành viên, lịch sử) · `PUT customers/:id/share-level {level}` · `POST customers/:id/shares {userIds?, unitIds?, note?, expiresInHours?}` (có quyền NGAY, không bước chấp nhận; thông báo mở thẳng hội thoại) · `DELETE customers/:id/shares/:shareId` ·
+  `POST conversations/:id/colleagues {userIds, note?}` · `DELETE conversations/:id/colleagues/:userId` · `PUT conversations/:id/assignee {userId}` (chuyển phụ trách, có audit).
+- Áp phạm vi ở máy chủ cho: danh sách/tìm hội thoại, danh bạ khách, mở theo id (IDOR trả 404), chưa đọc, tệp đính kèm, ghi chú/nhãn/trạng thái/chặn, chọn khách vào nhóm, lời mời (người không xem tất cả chỉ thấy lời mời mình tạo), thông báo (chỉ người phụ trách, người được giao, thành viên hội thoại; khách chưa phân công báo theo `connect.inbox.shared`). Tín hiệu realtime tới nhân viên không còn mang mã hội thoại/khách. Ngoại lệ có chủ ý: người có `connect.group.manage` thấy mọi nhóm (kể cả tên khách trong nhóm).
+- Khách chỉ thấy tên nhân viên ĐÃ nhắn trong hội thoại; nhân viên được giao/mời im lặng không hiện với khách.
+
+#### 4.3.3. Thông báo cho khách (đẩy)
+
+Khách: `GET push/config` (`{vapidPublicKey}`) · `POST devices` (webpush: endpoint của dịch vụ push đã biết + khoá; fcm: token) · `GET|PUT me/notifications {browser?, app?, zalo?}`. Cổng khách chỉ gọi `Notification.requestPermission` khi khách bấm "Bật". Worker (hàng đợi `connect.push.v1`, sự kiện `connect.message.sent`) gửi Web Push và FCM mang `tenantCode` + `conversationId`; không kênh đẩy nào gửi được và khách đã xác minh số thì dùng Zalo qua giao diện `CustomerZaloNotifier` (CHƯA có bản cài thật). Không email, không SMS. Khách "chờ tham gia" hoặc đã tắt tiếng hội thoại thì không nhận.
+
+#### 4.3.4. Link, QR và trang đích
+
+QR chứa một đường dẫn https: link cá nhân `/<mã-dn>/moi/<mã>`, link chung `/<mã-dn>/chung/<mã>`. Trang đích: tên doanh nghiệp, tên khách điền sẵn, nút "Bắt đầu chat", nút CH Play / App Store theo hệ điều hành, "Mở trong ứng dụng" (Android `intent://` khi có `CONNECT_ANDROID_PACKAGE`). Cấu hình (biến môi trường, không viết cứng): `CONNECT_APP_NAME` (mặc định "SVN ERP"), `CONNECT_APP_IOS_URL`, `CONNECT_APP_ANDROID_URL`, `CONNECT_ANDROID_PACKAGE` (chỉ để nút "Mở trong ứng dụng" của Android; mặc định trống), App Links/Universal Links: `/.well-known/assetlinks.json` và `/.well-known/apple-app-site-association` trên host cổng khách dùng CHÍNH gói ứng dụng, Apple Team ID và vân tay chứng chỉ đã có ở `apps/web/src/lib/app-links.ts` (đổi vân tay bằng `ANDROID_APP_SHA256_FINGERPRINTS`, không phải làm thêm gì); iOS chỉ mở app cho `/<mã-dn>/moi|chung|nhom/*` và `/ghep/*`. Máy chưa cài app rơi về trang đích. Cài app xong KHÔNG giữ được lời mời (không có deferred deep link): mở lại link hoặc quét lại QR; trong app cần ô "Dán link mời" và quét QR (mobile).
+
 ### 4.4. Super admin (`/api/platform/v1/connect-admin`, chỉ web)
 
 `GET` (tổng quan, KHÔNG có bí mật) · `PUT zalo` (ghi-chỉ App Secret/refresh token) · `POST zalo/refresh` · `POST zalo/test` · `PUT settings` (kênh Zalo, thông số OTP, khách vãng lai) · `GET|PUT tenants/:id/overrides`.
@@ -142,11 +175,11 @@ Trang tài liệu `developers.zalo.me` là ứng dụng một trang nên công c
 Chưa làm (có chỗ trong schema/API, KHÔNG phải do cô lập bảo mật):
 - Nhóm nâng cao: vai trò trưởng/phó nhóm, thiết lập nhóm, duyệt vào nhóm, ghi chú nhóm, bình chọn, đổi tên/ảnh nhóm từ phía khách/nhân viên qua API mirror (hiện nhân viên tạo nhóm/thêm bớt/đổi tên qua `groups`).
 - Gọi thoại/video/chia sẻ màn hình/họp với khách (LiveKit): CHƯA làm. Thiết kế: thẻ LiveKit riêng cho khách gắn tenant + hội thoại, tái dùng `realtime-calls`; không dùng phòng nội bộ.
-- Gửi thông báo đẩy cho khách (web push / FCM): đã có đăng ký thiết bị (`devices`), CHƯA có bộ gửi ở worker. Thông báo Zalo "có tin nhắn mới", lời mời Zalo tự động: chưa làm (cần mẫu giao dịch được duyệt).
+- Thông báo Zalo "có tin nhắn mới" và gửi link qua Zalo: mới có giao diện (`CustomerZaloNotifier`), CHƯA có bản cài thật (cần mẫu giao dịch được duyệt). Web Push/FCM cho khách đã có bộ gửi ở worker nhưng CHƯA kiểm với dịch vụ push thật.
 - Nhắc hẹn, nhãn dán, vị trí, ghi âm/video, xem trước tệp Office, "thông tin hội thoại" (ảnh/tệp/liên kết đã chia sẻ), "đã nhận" riêng (hiện đã đọc), nhân viên → khách "đang nhập".
 - Quét virus: chỉ có điểm móc `FileScanner` (mặc định không quét, tệp ghi `not_scanned`). Cờ `verifiedOnlyFiles` đã lưu nhưng chưa chặn gửi tệp.
 - Tab "Khách hàng" nhúng trong khung chat (`chat-panel`) và tái dùng `MessageBubble`/`Composer` của `feature-chat`; mobile (agent khác làm theo hợp đồng ở mục 4).
-- Giao diện: ghi đè OTP theo công ty trong Super admin, chọn nhân viên khác để phân công (hiện "Nhận về mình"/"Trả về hộp chung"), nút "Chia sẻ Zalo", quét QR bằng camera ở máy cũ, ví nhiều doanh nghiệp trên web.
+- Giao diện: ghi đè OTP theo công ty trong Super admin, nút "Chia sẻ Zalo", quét QR bằng camera ở máy cũ, ví nhiều doanh nghiệp trên web, nút "Gọi" trong danh bạ khách (chờ LiveKit), service worker offline/PWA đầy đủ.
 - Trợ lý desktop: nhận thông báo `connect.*` như thông báo chuông thường; chưa kiểm trên máy Windows thật, không sửa Rust.
 
 Chưa kiểm được: Zalo thật (OTP/ZNS/token), DNS/subdomain thật, đầu-cuối với worker/RabbitMQ/MinIO thật, socket thật qua nginx, Turnstile thật, trình duyệt thật (chưa chụp ảnh giao diện).

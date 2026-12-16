@@ -21,7 +21,7 @@ export function requestHost(request: NextRequest): string {
 }
 
 /** Đường dẫn tĩnh/API mà host cổng khách được phép phục vụ nguyên trạng (còn lại đều viết lại vào `/connect-portal`). */
-const PORTAL_PASSTHROUGH = /^\/(_next\/|api\/connect\/|realtime\/|favicon\.ico$|apple-touch-icon\.png$|brand-icon-(192|512)\.png$|brand-logo\.(svg|jpg)$|fonts\/)/;
+const PORTAL_PASSTHROUGH = /^\/(_next\/|api\/connect\/|realtime\/|favicon\.ico$|apple-touch-icon\.png$|brand-icon-(192|512)\.png$|connect-sw\.js$|brand-logo\.(svg|jpg)$|fonts\/)/;
 
 /** Tiêu đề bảo mật của cổng khách: CSP chặt (nội dung khách gửi là chữ thuần), không cho nhúng khung, không lộ Referer. */
 export function portalSecurityHeaders(production = process.env.NODE_ENV === 'production'): Record<string, string> {

@@ -1,4 +1,5 @@
-import { normalizePhone, cleanMessageText, normalizeTenantCode, zaloPhone, maskPhone } from '@enterprise-platform/contracts-connect';
+import { appLinksFromEnv, normalizePhone, cleanMessageText, normalizeTenantCode, zaloPhone, maskPhone } from '@enterprise-platform/contracts-connect';
+import { connectNoticeTag, connectPushText, parseConnectMessage } from '../push.js';
 import { MemoryRateStore } from './connect-rate-limiter.js';
 import { ConnectSecrets } from './connect-secrets.js';
 import { CustomerTokens, IdentityTokens, customerTokenFrom, identityTokenFrom } from './customer-tokens.js';
@@ -124,5 +125,22 @@ describe('chọn kênh OTP', () => {
     expect(chooseChannel({ settings: { ...DEFAULT_OTP_SETTINGS, zaloEnabled: true }, zaloReady: false, fake: false })).toBe('none');
     expect(chooseChannel({ settings: { ...DEFAULT_OTP_SETTINGS, zaloEnabled: true }, zaloReady: true, fake: false })).toBe('zalo');
     expect(chooseChannel({ settings: DEFAULT_OTP_SETTINGS, zaloReady: false, fake: true })).toBe('fake');
+  });
+});
+
+describe('liên kết ứng dụng và gói thông báo', () => {
+  it('liên kết cửa hàng chỉ nhận https, thiếu thì null; tên mặc định SVN ERP', () => {
+    expect(appLinksFromEnv({})).toEqual({ name: 'SVN ERP', iosUrl: null, androidUrl: null, androidPackage: null });
+    expect(appLinksFromEnv({ CONNECT_APP_IOS_URL: 'http://x', CONNECT_APP_ANDROID_URL: 'https://play.google.com/store/apps/details?id=a.b', CONNECT_ANDROID_PACKAGE: 'a.b' } as never)).toMatchObject({ iosUrl: null, androidUrl: 'https://play.google.com/store/apps/details?id=a.b', androidPackage: 'a.b' });
+  });
+  it('gói thông báo: tiêu đề là tên doanh nghiệp, nội dung ngắn gọn và không mang mã nhân viên', () => {
+    const parsed = parseConnectMessage({ conversationId: 'c', messageId: 'm', senderType: 'staff', senderId: 'u', senderName: 'An', excerpt: 'x'.repeat(400), customerRecipientIds: ['k'], deepLink: '/connect/c' });
+    expect(parsed).not.toBeNull();
+    const text = connectPushText(parsed as never, { id: 't', code: 'cty', name: 'Công ty A' });
+    expect(text.title).toBe('Công ty A');
+    expect(text.body.length).toBeLessThanOrEqual(160);
+    expect(text.body).not.toContain('"u"');
+    expect(connectNoticeTag('cty', 'c')).toBe('connect:cty:c');
+    expect(parseConnectMessage({})).toBeNull();
   });
 });

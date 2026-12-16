@@ -148,6 +148,8 @@ export interface ConnectAppLinks {
   readonly name: string;
   readonly iosUrl: string | null;
   readonly androidUrl: string | null;
+  /** Mã gói Android để mở thẳng ứng dụng (cấu hình CONNECT_ANDROID_PACKAGE); null = chỉ hiện nút cửa hàng. */
+  readonly androidPackage: string | null;
 }
 
 export interface ConnectPortalInfo {
@@ -521,6 +523,7 @@ export interface ConnectStaffCapabilities {
   /** Địa chỉ cổng khách (cấu hình bằng CONNECT_PORTAL_ORIGIN); null khi chưa cấu hình. */
   readonly portalOrigin: string | null;
   readonly app: ConnectAppLinks;
+  readonly tenantName: string;
 }
 
 /* ------------------------------ Super admin ------------------------------ */

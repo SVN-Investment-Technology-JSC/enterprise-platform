@@ -78,6 +78,11 @@ export class ConnectChat {
     this.scope = new ConnectScope(databases);
   }
 
+  /** Tên doanh nghiệp (cho lời mời soạn sẵn ở giao diện nhân viên). */
+  tenantDisplayName(tenantId: string): Promise<string> {
+    return this.tenantName(tenantId);
+  }
+
   /* ------------------------------- Quyền vào hội thoại ------------------------------- */
 
   async access(tenantId: string, viewer: Viewer, conversationId: unknown, db?: store.Db): Promise<Access> {

@@ -106,6 +106,7 @@ export class ConnectStaffService {
       canConfigure: enabled && this.canConfigure(p),
       portalOrigin: this.portalOrigin,
       app: appLinksFromEnv(),
+      tenantName: await this.chat.tenantDisplayName(p.tenantId).catch(() => ''),
     };
   }
 

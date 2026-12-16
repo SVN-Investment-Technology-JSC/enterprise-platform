@@ -31,6 +31,13 @@ export function appleAppSiteAssociation() {
   };
 }
 
+/** Universal Links của host cổng khách (SVN Connect): cùng app, chỉ các đường dẫn mời khách và ghép thiết bị. */
+export function connectAppSiteAssociation() {
+  const appId = `${APPLE_TEAM_ID}.${APP_BUNDLE_ID}`;
+  const paths = ['/*/moi/*', '/*/chung/*', '/*/nhom/*', '/ghep/*'];
+  return { applinks: { apps: [], details: [{ appID: appId, appIDs: [appId], paths, components: paths.map((path) => ({ '/': path })) }] } };
+}
+
 /** `AA:BB:...` đủ 32 byte (SHA-256), viết hoa. */
 const FINGERPRINT = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
 

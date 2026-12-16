@@ -115,7 +115,7 @@ export class ConnectPushDispatcher {
     );
     const message = connectPushText(payload, tenant);
     const tag = connectNoticeTag(tenant.code, payload.conversationId);
-    const url = `/${tenant.code}/chat/${payload.conversationId}`;
+    const url = `/${tenant.code}?c=${payload.conversationId}`;
     const webMessage: ConnectWebPushMessage = { type: 'connect.message', tag, title: message.title, body: message.body, tenantCode: tenant.code, conversationId: payload.conversationId, url, icon: '/brand-icon-192.png' };
     const out = { webpush: 0, fcm: 0, zalo: 0, skipped: 0 };
     const dead: string[] = [];

@@ -6,6 +6,7 @@ import QRCode from 'qrcode';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ConnectApiError, createBackend, customerApi } from './connect-api';
 import { ConnectThread } from './connect-thread';
+import { NotifyPrefs, NotifyPrompt } from './customer-notify';
 import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
 
@@ -58,7 +59,7 @@ function Home({ navigate }: { navigate: (path: string) => void }) {
   return (
     <main className={`${styles.root} ${styles.page}`}>
       <h1 className={styles.title}>SVN Connect</h1>
-      <p className={styles.muted}>Trao đổi trực tiếp với doanh nghiệp bạn làm việc cùng. Mở đường link hoặc quét mã QR mà doanh nghiệp gửi để bắt đầu.</p>
+      <p className={styles.muted}>Mở link hoặc quét QR của doanh nghiệp để bắt đầu.</p>
       {known.length > 0 ? (
         <div className={styles.card}>
           <strong>Doanh nghiệp trên máy này</strong>
@@ -74,7 +75,7 @@ function Home({ navigate }: { navigate: (path: string) => void }) {
         </label>
         <button type="submit" className={`${styles.btn} ${styles.btnPrimary}`} disabled={!code.trim()}>Vào</button>
       </form>
-      <button type="button" className={styles.btn} onClick={() => navigate('/ghep')}><MonitorSmartphone size={16} /> Đăng nhập trên thiết bị này bằng mã từ thiết bị khác</button>
+      <button type="button" className={styles.btn} onClick={() => navigate('/ghep')}><MonitorSmartphone size={16} /> Đăng nhập bằng mã từ máy khác</button>
     </main>
   );
 }
@@ -95,19 +96,30 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
   }, [tenantCode, invitationCode]);
   if (error) return <main className={`${styles.root} ${styles.page}`}><p className={styles.err} role="alert">{error}</p></main>;
   if (!info) return <main className={`${styles.root} ${styles.page}`}><p className={styles.muted}>Đang mở lời mời…</p></main>;
-  if (!info.invitation) return <main className={`${styles.root} ${styles.page}`}><h1 className={styles.title}>{info.tenantName}</h1><p className={styles.err} role="alert">Lời mời đã hết hạn hoặc đã được dùng. Hãy nhờ doanh nghiệp gửi lại đường link mới.</p></main>;
+  if (!info.invitation) return <main className={`${styles.root} ${styles.page}`}><h1 className={styles.title}>{info.tenantName}</h1><p className={styles.err} role="alert">Link đã hết hạn. Nhờ doanh nghiệp gửi link mới.</p></main>;
+  const prepared = Boolean(info.invitation.prepared);
+  const ua = typeof navigator === 'undefined' ? '' : navigator.userAgent;
+  const android = /Android/i.test(ua);
+  const ios = /iPhone|iPad|iPod/i.test(ua);
+  const { app } = info;
+  const here = typeof window === 'undefined' ? '' : window.location.href;
+  const intent = android && app.androidPackage && here ? `intent://${here.replace(/^https?:\/\//, '')}#Intent;scheme=https;package=${app.androidPackage};${app.androidUrl ? `S.browser_fallback_url=${encodeURIComponent(app.androidUrl)};` : ''}end` : null;
   return (
     <main className={`${styles.root} ${styles.page}`}>
       <div className={styles.card}>
-        <h1 className={styles.title}>{info.tenantName}</h1>
-        <p className={styles.muted}>{info.invitation.kind === 'group' ? 'Bạn được mời vào nhóm trao đổi.' : 'Bạn được mời trao đổi trực tiếp với doanh nghiệp.'}</p>
-        <label className={styles.field}>
-          <span>Tên của bạn</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="name" />
-        </label>
+        {info.logoUrl ? <img src={info.logoUrl} alt="" width={56} height={56} style={{ justifySelf: 'center', borderRadius: 12 }} /> : null}
+        <h1 className={styles.title} style={{ textAlign: 'center' }}>{info.tenantName}</h1>
+        {prepared ? <p className={styles.muted} style={{ textAlign: 'center' }}>Bạn có tin nhắn đang chờ</p> : null}
+        {prepared ? <strong style={{ textAlign: 'center' }}>{name}</strong> : (
+          <label className={styles.field}>
+            <span>Tên của bạn</span>
+            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="name" />
+          </label>
+        )}
         <button
           type="button"
           className={`${styles.btn} ${styles.btnPrimary}`}
+          style={{ justifyContent: 'center', padding: '12px 16px', fontSize: 16 }}
           disabled={busy || !name.trim()}
           onClick={() => {
             setBusy(true);
@@ -123,9 +135,19 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
               });
           }}
         >
-          Bắt đầu
+          Bắt đầu chat
         </button>
-        <p className={styles.muted} style={{ fontSize: 12 }}>Không cần tạo tài khoản. Máy này sẽ nhớ bạn; bạn có thể xác minh số điện thoại sau nếu muốn dùng trên nhiều máy.</p>
+        {app.androidUrl || app.iosUrl ? (
+          <div style={{ display: 'grid', gap: 8 }}>
+            <span className={styles.muted} style={{ textAlign: 'center' }}>Hoặc dùng ứng dụng {app.name}</span>
+            <div className={styles.reactions} style={{ justifyContent: 'center' }}>
+              {app.androidUrl && !ios ? <a className={styles.btn} href={app.androidUrl} rel="noopener noreferrer">CH Play</a> : null}
+              {app.iosUrl && !android ? <a className={styles.btn} href={app.iosUrl} rel="noopener noreferrer">App Store</a> : null}
+              {intent ? <a className={styles.btn} href={intent}>Mở trong ứng dụng</a> : null}
+            </div>
+            <span className={styles.muted} style={{ textAlign: 'center', fontSize: 12 }}>Cài xong, mở lại link hoặc quét lại QR</span>
+          </div>
+        ) : null}
       </div>
     </main>
   );
@@ -144,7 +166,8 @@ function Chat({ tenantCode, navigate }: { tenantCode: string; navigate: (path: s
   const loadList = useCallback(async () => {
     const result = await backend.conversations();
     setList(result.items);
-    setActive((current) => current ?? result.items[0]?.id);
+    const wanted = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('c');
+    setActive((current) => current ?? result.items.find((item) => item.id === wanted)?.id ?? result.items[0]?.id);
   }, [backend]);
 
   useEffect(() => {
@@ -175,7 +198,7 @@ function Chat({ tenantCode, navigate }: { tenantCode: string; navigate: (path: s
       <main className={`${styles.root} ${styles.page}`}>
         <div className={styles.card}>
           <h1 className={styles.title}>Bạn chưa vào doanh nghiệp này</h1>
-          <p className={styles.muted}>Mở lại đường link hoặc mã QR mà doanh nghiệp đã gửi. Nếu đã dùng trên thiết bị khác, bạn có thể ghép thiết bị bằng mã.</p>
+          <p className={styles.muted}>Mở lại link hoặc quét lại QR của doanh nghiệp.</p>
           <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} onClick={() => navigate('/ghep')}>Ghép thiết bị bằng mã</button>
         </div>
       </main>
@@ -192,6 +215,7 @@ function Chat({ tenantCode, navigate }: { tenantCode: string; navigate: (path: s
       {panel === 'devices' ? (
         <div className={styles.page}>
           <h2 className={styles.title}>Thiết bị đăng nhập</h2>
+          <NotifyPrefs zaloAvailable={false} />
           <ApproveBox />
           {devices.map((d) => (
             <div key={d.id} className={styles.card}>
@@ -202,6 +226,8 @@ function Chat({ tenantCode, navigate }: { tenantCode: string; navigate: (path: s
           ))}
         </div>
       ) : (
+        <div style={{ display: 'grid', gridTemplateRows: 'auto minmax(0, 1fr)', minHeight: 0 }}>
+        <NotifyPrompt tenantName={name} tenantCode={tenantCode} />
         <div className={`${styles.shell} ${active ? styles.shellThread : ''}`}>
           {list.length > 1 || !active ? (
             <nav className={styles.list} aria-label="Hội thoại">
@@ -213,7 +239,8 @@ function Chat({ tenantCode, navigate }: { tenantCode: string; navigate: (path: s
               ))}
             </nav>
           ) : null}
-          {current ? <ConnectThread key={current.id} backend={backend} conversationId={current.id} meId={me.id} title={current.title ?? 'Hội thoại'} onBack={list.length > 1 ? () => setActive(undefined) : undefined} onChanged={() => void loadList()} /> : <div className={styles.empty}>Chưa có hội thoại.</div>}
+          {current ? <ConnectThread key={current.id} backend={backend} conversationId={current.id} meId={me.id} title={current.title ?? 'Hội thoại'} onBack={list.length > 1 ? () => setActive(undefined) : undefined} onChanged={() => void loadList()} /> : <div className={styles.empty}>Chưa có hội thoại</div>}
+        </div>
         </div>
       )}
     </main>
