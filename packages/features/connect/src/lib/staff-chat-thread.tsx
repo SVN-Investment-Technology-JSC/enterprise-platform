@@ -106,7 +106,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
       <header className={styles.head}>
         {onBack ? <button type="button" className={`${styles.iconBtn} ${styles.back}`} onClick={onBack} aria-label="Quay lại danh sách"><ArrowLeft size={18} /></button> : null}
         <div className={styles.headTitle}>{title}</div>
-        <button type="button" className={styles.btn} aria-expanded={infoOpen} onClick={() => setInfoOpen((v) => !v)}>Thông tin</button>
+        <button type="button" className={styles.btn} aria-expanded={infoOpen} onClick={() => setInfoOpen((v) => !v)}>Tệp</button>
         {headerExtra}
       </header>
       {infoOpen ? <SharedPanel backend={backend} conversationId={conversationId} /> : null}

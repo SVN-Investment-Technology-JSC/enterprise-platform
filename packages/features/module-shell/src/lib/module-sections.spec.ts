@@ -3,7 +3,7 @@ import { MODULE_SECTIONS, moduleSectionAllowed, moduleSectionsOf, moduleSectionU
 describe('Mục con của phân hệ cho ô tìm nhanh', () => {
   it('khai cho mọi phân hệ có menu riêng; khoá khớp key trong danh mục phân hệ', () => {
     expect(Object.keys(MODULE_SECTIONS).sort()).toEqual(
-      ['correspondence', 'crm', 'finance', 'hrm', 'inventory', 'maintenance', 'procedure-engine', 'shared', 'social', 'workspace'].sort(),
+      ['connect', 'correspondence', 'crm', 'finance', 'hrm', 'inventory', 'maintenance', 'procedure-engine', 'shared', 'social', 'workspace'].sort(),
     );
     expect(moduleSectionsOf('không-có')).toEqual([]);
   });
@@ -20,6 +20,18 @@ describe('Mục con của phân hệ cho ô tìm nhanh', () => {
       expect(sections.length).toBeGreaterThan(0);
       void key;
     }
+  });
+
+  it('Khách hàng (Connect): bốn điểm vào có quyền đúng, mở /customers kèm ?view=, tìm không dấu ra đúng mục', () => {
+    const sections = moduleSectionsOf('connect');
+    expect(sections.map((s) => s.label)).toEqual(['Hộp thư khách', 'Danh bạ khách', 'Mời khách', 'Cài đặt Khách hàng']);
+    expect(sections.map((s) => moduleSectionUrl('/customers', s))).toEqual(['/customers', '/customers/?view=customers', '/customers/?view=invite', '/customers/?view=settings']);
+    // Quyền: người chỉ xem hộp thư không thấy Mời khách/Cài đặt; quản trị tenant thấy hết.
+    const visible = (held: string[], admin = false) => sections.filter((s) => moduleSectionAllowed(s, held, admin)).map((s) => s.label);
+    expect(visible(['connect.inbox.view'])).toEqual(['Hộp thư khách', 'Danh bạ khách']);
+    expect(visible(['connect.inbox.view', 'connect.invite.manage'])).toEqual(['Hộp thư khách', 'Danh bạ khách', 'Mời khách']);
+    expect(visible([], true)).toHaveLength(4);
+    expect(visible([])).toEqual([]);
   });
 
   it('nối đường mở vào launchUrl: hash, đường dẫn, trang chủ', () => {

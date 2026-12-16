@@ -155,6 +155,18 @@ Dùng LẠI họp bằng link của ERP (LiveKit, `docs/meeting-link-api.md`), k
 - Nhân viên: `POST customers/:id/zalo-invite` (cần `connect.invite.manage`, `capabilities.canSendZalo`) cấp link mới và gửi tới số của khách, tối đa một lần mỗi 5 phút; Zalo lỗi vẫn trả `{sent: false, path}` để gửi cách khác. Có audit `customer.zalo-invite`.
 - CHƯA kiểm với Zalo thật (địa chỉ/tham số theo tài liệu công khai, kiểm bằng máy chủ Zalo giả); mẫu ZNS phải được Zalo duyệt trước khi dùng.
 
+### 4.3.10. Vị trí và biểu tượng (web và mobile đồng bộ)
+
+| Nơi | Mục | Ghi chú |
+|---|---|---|
+| Ứng dụng lõi (lưới ứng dụng, thanh bên "Ứng dụng đang dùng") | **Khách hàng**, mã `KH`, khe biểu tượng `module.connect` (mặc định hình hội thoại, gán lại ở Thư viện icon), mở `/customers`, cần `connect.inbox.view` | `packages/features/module-shell/src/lib/core-apps.ts`; mobile thêm mục tương ứng ở màn hình chính/menu |
+| Tìm nhanh (Ctrl+K) của công ty | Hộp thư khách · Danh bạ khách · Mời khách (`connect.invite.manage`) · Cài đặt Khách hàng (quản trị) | `module-sections.ts` (`connect`), mở `/customers?view=customers|invite|settings`; từ khoá không dấu |
+| Khung chat nội bộ | Tab **Khách hàng** (biểu tượng tai nghe, huy hiệu chưa đọc), chỉ khi Connect bật và có quyền | `registerChatExtraTab` (mobile: tab thứ ba cùng điều kiện, dùng `GET capabilities` và `GET unread`) |
+| Cài đặt công ty | Biểu tượng bánh răng trong ứng dụng Khách hàng (quản trị); điểm vào `?view=settings` | mobile: cùng `GET|PUT settings` |
+| Super admin | Mục **SVN Connect** (biểu tượng hội thoại, nhóm "Dữ liệu & Tích hợp") ở `/platform/connect`; tìm nhanh: Cấu hình Zalo OA, Kênh xác minh và thông số OTP, Hạn mức Khách hàng theo công ty, Bật Khách hàng cho công ty (hai mục sau mở trang Công ty) | chỉ web |
+| Cấu hình quyền | Nhóm "Khách hàng · SVN Connect": xem hộp thư, quản lý hội thoại, Hộp thư chung, mời khách, quản lý nhóm, nhắn riêng ngoài phạm vi, xem tất cả khách (nhóm quyền không có biểu tượng riêng) | gói chọn nhanh `connect-agent`, `connect-manager` |
+| Trợ lý máy tính (Windows) | KHÔNG thêm mục điều hướng (menu của trợ lý là ứng dụng Rust riêng, không đổi); nhận thông báo `connect.*` như thông báo chuông thường (bấm mở `/customers?conversation=`) | quyết định có chủ ý, kiểm khi có nhu cầu |
+
 ### 4.4. Super admin (`/api/platform/v1/connect-admin`, chỉ web)
 
 `GET` (tổng quan, KHÔNG có bí mật) · `PUT zalo` (ghi-chỉ App Secret/refresh token) · `POST zalo/refresh` · `POST zalo/test` · `PUT settings` (kênh Zalo, thông số OTP, khách vãng lai) · `GET|PUT tenants/:id/overrides`.

@@ -22,13 +22,15 @@ interface Props {
   /** Mã người dùng hiện tại (để nhận tin của mình và nút "Nhận về mình"). */
   readonly meId: string;
   readonly initialConversationId?: string;
+  /** Điểm vào từ tìm nhanh/menu: tab Khách, hộp "Mời khách" hoặc cài đặt công ty mở sẵn (chỉ mở khi người dùng có quyền). */
+  readonly initialView?: 'chats' | 'customers' | 'invite' | 'settings';
 }
 
 /**
  * Customer Inbox cho NHÂN VIÊN: hộp thư khách dựng bằng bong bóng và ô soạn của chat nội bộ (`StaffChatThread`), thêm phân công, trạng thái, nhãn, ghi chú nội bộ (chỉ nhân viên thấy)
  * và hộp "Mời khách" (link cá nhân/chung, QR, chia sẻ). Mọi nút ẩn/hiện theo `capabilities`; quyền thật kiểm ở API.
  */
-export function CustomerInbox({ meId, initialConversationId }: Props) {
+export function CustomerInbox({ meId, initialConversationId, initialView }: Props) {
   const backend = useMemo(() => createBackend('staff'), []);
   const [caps, setCaps] = useState<ConnectStaffCapabilities>();
   const [filter, setFilter] = useState('all');
@@ -41,7 +43,8 @@ export function CustomerInbox({ meId, initialConversationId }: Props) {
   const [noteDraft, setNoteDraft] = useState('');
   const [invite, setInvite] = useState(false);
   const [settings, setSettings] = useState(false);
-  const [view, setView] = useState<'chats' | 'customers'>('chats');
+  const [view, setView] = useState<'chats' | 'customers'>(initialView === 'customers' ? 'customers' : 'chats');
+  const [entryHandled, setEntryHandled] = useState(false);
   const [info, setInfo] = useState(false);
   const [error, setError] = useState<string>();
 
@@ -61,6 +64,13 @@ export function CustomerInbox({ meId, initialConversationId }: Props) {
   useEffect(() => {
     if (caps?.canView) void loadList();
   }, [caps, loadList]);
+  // Điểm vào "Mời khách" / "Cài đặt": mở hộp thoại một lần khi đã biết quyền.
+  useEffect(() => {
+    if (!caps || entryHandled) return;
+    setEntryHandled(true);
+    if (initialView === 'invite' && caps.canInvite) setInvite(true);
+    if (initialView === 'settings' && caps.canConfigure) setSettings(true);
+  }, [caps, entryHandled, initialView]);
   useEffect(() => {
     if (!active) return setDetail(undefined);
     staffApi.conversation(active).then(setDetail).catch(() => setDetail(undefined));

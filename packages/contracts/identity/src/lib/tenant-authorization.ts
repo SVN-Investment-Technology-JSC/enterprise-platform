@@ -922,11 +922,11 @@ export const TENANT_PERMISSION_ACTIONS = [
   // SVN Connect (kênh chat với khách hàng, đối tác): ứng dụng lõi, tenant phải được super admin bật tính năng `feature.connect`.
   { key: 'connect.inbox.view', group: 'Khách hàng · SVN Connect', label: 'Xem hộp thư khách: đọc và trả lời tin của khách, nhóm chat với khách mình tham gia' },
   { key: 'connect.inbox.manage', group: 'Khách hàng · SVN Connect', label: 'Quản lý hội thoại khách: phân công người phụ trách, đổi trạng thái, gắn nhãn, ghi chú nội bộ, chặn khách (đã gồm xem hộp thư khách)' },
-  { key: 'connect.invite.manage', group: 'Khách hàng · SVN Connect', label: 'Mời khách: tạo, xem và thu hồi link / QR mời khách và link vào nhóm' },
-  { key: 'connect.customer.view_all', group: 'Khách hàng · SVN Connect', label: 'Xem TẤT CẢ khách: kể cả khách riêng tư của người khác (chỉ cấp cho quản trị cấp cao; đã gồm xem hộp thư khách)' },
-  { key: 'connect.customer.message', group: 'Khách hàng · SVN Connect', label: 'Nhắn riêng với khách ngoài phạm vi của mình khi tìm thấy trong danh bạ khách; người phụ trách được báo (đã gồm xem hộp thư khách)' },
   { key: 'connect.inbox.shared', group: 'Khách hàng · SVN Connect', label: 'Hộp thư chung: thấy và nhận khách chưa có người phụ trách (vào bằng QR/link chung) (đã gồm xem hộp thư khách)' },
+  { key: 'connect.invite.manage', group: 'Khách hàng · SVN Connect', label: 'Mời khách: tạo, xem và thu hồi link / QR mời khách và link vào nhóm' },
   { key: 'connect.group.manage', group: 'Khách hàng · SVN Connect', label: 'Quản lý nhóm chat với khách: tạo nhóm, thêm bớt nhân viên và khách (đã gồm xem hộp thư khách)' },
+  { key: 'connect.customer.message', group: 'Khách hàng · SVN Connect', label: 'Nhắn riêng với khách ngoài phạm vi của mình khi tìm thấy trong danh bạ khách; người phụ trách được báo (đã gồm xem hộp thư khách)' },
+  { key: 'connect.customer.view_all', group: 'Khách hàng · SVN Connect', label: 'Xem TẤT CẢ khách: kể cả khách riêng tư của người khác (chỉ cấp cho quản trị cấp cao; đã gồm xem hộp thư khách)' },
 ] as const;
 export type TenantAction = (typeof TENANT_PERMISSION_ACTIONS)[number]['key'];
 export interface TenantPermission {

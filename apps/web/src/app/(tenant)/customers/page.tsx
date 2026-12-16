@@ -7,7 +7,7 @@ import { redirect } from 'next/navigation';
  * Khách hàng (SVN Connect): ứng dụng lõi, hộp thư khách hàng của nhân viên (như Mail, Lịch biểu). Quyền thật và tính năng bật theo công ty kiểm ở API;
  * trang chỉ chặn người không có quyền xem hộp thư khách. Hội thoại mở sẵn qua `?conversation=<id>` (từ thông báo).
  */
-export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ conversation?: string }> }) {
+export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ conversation?: string; view?: string }> }) {
   const api = process.env.API_BASE_URL ?? 'http://localhost:3333';
   const cookieHeader = (await cookies()).toString();
   const me = await fetch(`${api}/api/auth/v1/me`, { headers: { cookie: cookieHeader }, cache: 'no-store' });
@@ -25,10 +25,11 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
       </p>
     );
   }
-  const { conversation } = await searchParams;
+  const { conversation, view } = await searchParams;
+  const initialView = view === 'customers' || view === 'invite' || view === 'settings' ? view : undefined;
   return (
     <div style={{ height: 'calc(100dvh - 4rem)', minHeight: 480 }}>
-      <CustomerInbox meId={principal.userId} initialConversationId={conversation && /^[0-9a-f-]{36}$/i.test(conversation) ? conversation : undefined} />
+      <CustomerInbox initialView={initialView} meId={principal.userId} initialConversationId={conversation && /^[0-9a-f-]{36}$/i.test(conversation) ? conversation : undefined} />
     </div>
   );
 }

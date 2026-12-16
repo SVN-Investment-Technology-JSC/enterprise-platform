@@ -140,6 +140,13 @@ export const MODULE_SECTIONS: Readonly<Record<string, readonly ModuleSection[]>>
     hash('raci', 'Ma trận RCSI', 'Thiết kế'),
     hash('settings', 'Cài đặt', 'Quản trị'),
   ],
+  // Khách hàng (SVN Connect), ứng dụng lõi mở /customers: `?view=` chọn tab hoặc mở hộp thoại tương ứng (xem `CustomerInbox`).
+  connect: [
+    { label: 'Hộp thư khách', hint: 'Khách hàng', path: '/', anyOf: ['connect.inbox.view'] },
+    { label: 'Danh bạ khách', hint: 'Khách hàng', path: '/?view=customers', anyOf: ['connect.inbox.view'] },
+    { label: 'Mời khách', hint: 'Link, QR, tạo khách trước', path: '/?view=invite', anyOf: ['connect.invite.manage'] },
+    { label: 'Cài đặt Khách hàng', hint: 'Mặc định chia sẻ, nhắn riêng từ nhóm', path: '/?view=settings', anyOf: ['tenant.manage'] },
+  ],
   shared: [hash('library', 'Tài liệu công ty', 'Tài liệu')],
   social: [
     { label: 'Bảng tin', path: '/' },
