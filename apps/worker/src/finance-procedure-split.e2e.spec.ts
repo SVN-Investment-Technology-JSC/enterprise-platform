@@ -81,7 +81,6 @@ integration('Tài chính ↔ Quy trình: hồ sơ nhiều dự án, mỗi dự �
   const manager = person('Trưởng phòng');
   const accountantA = person('Kế toán A', { positionIds: [ACCOUNTANT_POSITION] });
   const accountantB = person('Kế toán B', { positionIds: [ACCOUNTANT_POSITION] });
-  const outsider = person('Kế toán ngoài bước');
 
   const financeActor = (actor: ProcedureActor, permissions: string[]): FinanceActor => ({
     tenantId,
@@ -93,7 +92,6 @@ integration('Tài chính ↔ Quy trình: hồ sơ nhiều dự án, mỗi dự �
   const SOURCE = ['finance.payment.approve', 'finance.payment.delete', 'finance.voucher.source.process', 'finance.voucher.source.unpost'];
   const cashierA = financeActor(accountantA, SOURCE);
   const cashierB = financeActor(accountantB, SOURCE);
-  const cashierOutside = financeActor(outsider, ['finance.payment.approve']);
 
   /** Sơ đồ tổ chức giả: Quy trình đọc chức danh hiện tại của người được hỏi. */
   const organization: InitiatorActorResolver = { resolve: async (_tenant, userId) => people.get(userId) ?? null };
@@ -223,7 +221,6 @@ integration('Tài chính ↔ Quy trình: hồ sơ nhiều dự án, mỗi dự �
     return finance.postSourced(cashier, voucherId, {});
   };
   const balance = async () => Number((await finance.account(financeManager, accountId)).balance);
-  const errorCode = (promise: Promise<unknown>) => promise.then(() => 'ok', (error: { code?: string }) => error.code ?? String(error));
 
   beforeAll(async () => {
     process.env['PROCEDURE_API_URL'] = PE;

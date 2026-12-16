@@ -248,7 +248,7 @@ describe('Hồ sơ nhiều dự án — mở và sửa hồ sơ', () => {
       ['DA03', 'pending', instance.projectAllocations?.[2]?.key],
     ]);
     const events = workspaceLinkEvents(before, (await store.read(TENANT)).instances).filter((event) => event.type === WORKSPACE_LINK_REQUESTED_EVENT);
-    expect(events.map((event) => [event.payload.projectId, (event.payload as { allocationKey?: string }).allocationKey])).toEqual([
+    expect(events.map((event) => [(event.payload as { projectId?: string }).projectId, (event.payload as { allocationKey?: string }).allocationKey])).toEqual([
       [PROJECTS[0]?.projectId, undefined],
       [PROJECTS[1]?.projectId, instance.projectAllocations?.[1]?.key],
       [PROJECTS[2]?.projectId, instance.projectAllocations?.[2]?.key],

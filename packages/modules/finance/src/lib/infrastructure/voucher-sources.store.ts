@@ -187,9 +187,11 @@ function parseAllocations(raw: readonly unknown[]): FinanceStepVoucherAllocation
  * yêu cầu gốc. Dùng lại nguyên `planRequestedVoucher` và luật của phiếu đơn cho từng dòng.
  */
 export function allocationPayload(payload: FinanceStepVoucherRequestedPayload, allocation: FinanceStepVoucherAllocation): FinanceStepVoucherRequestedPayload {
-  const { allocations: _all, projectId: _project, workItemId: _workItem, ...rest } = payload;
+  const next: { -readonly [K in keyof FinanceStepVoucherRequestedPayload]: FinanceStepVoucherRequestedPayload[K] } = { ...payload };
+  delete next.allocations;
+  delete next.workItemId;
   return {
-    ...rest,
+    ...next,
     values: {
       amount: allocation.amount,
       content: allocation.content,
