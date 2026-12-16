@@ -104,6 +104,27 @@ describe('SynologyGateway', () => {
     ]);
   });
 
+  it('quyền thư mục: tên gửi dạng chuỗi JSON (tên bắt đầu bằng số không bị DSM hiểu thành số); thư mục ảo báo 402 thì bỏ qua, thư mục khác vẫn đọc', async () => {
+    const seen: string[] = [];
+    const dsm = fakeDsm({
+      'SYNO.Core.User.list': () => ({ success: true, data: { users: [{ name: 'a' }] } }),
+      'SYNO.Core.Group.list': () => ({ success: true, data: { groups: [] } }),
+      'SYNO.Core.Share.Permission.list': (params) => {
+        const name = params.get('name') ?? '';
+        seen.push(name);
+        // DSM thật: tên không có ngoặc kép mà bắt đầu bằng số thì 403; "home" không phải thư mục chia sẻ thật thì 402.
+        if (name === '"home"') return { success: false, error: { code: 402 } };
+        if (!name.startsWith('"')) return { success: false, error: { code: 403 } };
+        return { success: true, data: { items: [{ name: 'a', is_writable: true }] } };
+      },
+    });
+    const snapshot = await new SynologyGateway(dsm.fetcher).directory(credentials, ['0. POSOTEC', 'home', '1. Phòng Ban']);
+    expect(seen.filter((name) => name === '"0. POSOTEC"').length).toBe(2);
+    expect(seen).toContain('"1. Phòng Ban"');
+    // Mỗi thư mục đọc được cho ra một luật người dùng và một luật nhóm; "home" (402) không có luật nào.
+    expect([...new Set(snapshot.permissions.map((rule) => rule.share))].sort()).toEqual(['0. POSOTEC', '1. Phòng Ban']);
+  });
+
   it('tìm kiếm: mở tác vụ, chờ tới khi xong, rồi dừng và dọn tác vụ trên NAS', async () => {
     let polls = 0;
     const dsm = fakeDsm({
