@@ -69,7 +69,11 @@ export class ConnectMessaging {
       const customerRecipientIds = participants.filter((p) => p.participant_type === 'customer' && !(actor.type === 'customer' && p.participant_id === actor.id)).map((p) => p.participant_id);
       const staffParticipants = participants.filter((p) => p.participant_type === 'staff' && !(actor.type === 'staff' && p.participant_id === actor.id)).map((p) => p.participant_id);
       const assigned = conversation.assigned_user_id && !(actor.type === 'staff' && actor.id === conversation.assigned_user_id) ? [conversation.assigned_user_id] : [];
-      const staffRecipientIds = actor.type === 'customer' || conversation.kind === 'group' ? [...new Set([...assigned, ...staffParticipants])] : [];
+      // Người được giao trao đổi đích danh (còn hạn) cũng nhận tin của khách trong hội thoại riêng; người ngoài phạm vi thì không bao giờ nhận.
+      const shared = actor.type === 'customer' && conversation.kind === 'direct' && conversation.customer_id
+        ? (await db.query<{ grantee_id: string }>(`SELECT grantee_id FROM connect_schema.customer_shares WHERE customer_id = $1 AND grantee_type = 'user' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())`, [conversation.customer_id])).rows.map((r) => r.grantee_id)
+        : [];
+      const staffRecipientIds = actor.type === 'customer' || conversation.kind === 'group' ? [...new Set([...assigned, ...staffParticipants, ...shared])] : [];
       const unassignedDirect = actor.type === 'customer' && conversation.kind === 'direct' && !conversation.assigned_user_id;
       const payload: ConnectMessageSentPayload = {
         conversationId,
@@ -83,7 +87,7 @@ export class ConnectMessaging {
         hasAttachments: attachments.length > 0,
         customerRecipientIds,
         staffRecipientIds,
-        recipientPermissions: unassignedDirect ? [CONNECT_PERMISSIONS.inboxView] : [],
+        recipientPermissions: unassignedDirect ? [CONNECT_PERMISSIONS.inboxShared] : [],
         deepLink: `/connect/${conversationId}`,
       };
       await writeMessageSent(db, tenantId, payload);

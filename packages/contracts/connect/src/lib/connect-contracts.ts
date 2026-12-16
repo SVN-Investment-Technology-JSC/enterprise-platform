@@ -35,14 +35,51 @@ export const CONNECT_PERMISSIONS = {
   inboxManage: 'connect.inbox.manage',
   inviteManage: 'connect.invite.manage',
   groupManage: 'connect.group.manage',
+  /** Xem MỌI khách, kể cả khách riêng tư của người khác (cấp cho quản trị cấp cao). */
+  customerViewAll: 'connect.customer.view_all',
+  /** Nhắn riêng với khách ngoài phạm vi của mình (tìm được trong danh bạ khách); người phụ trách được báo. */
+  customerMessage: 'connect.customer.message',
+  /** Quản lý Hộp thư chung: thấy và nhận khách chưa có người phụ trách (vào bằng QR/link chung). */
+  inboxShared: 'connect.inbox.shared',
 } as const;
+
+/** Khu vực phạm vi xem theo nhánh sơ đồ tổ chức (danh mục `data_scope_grants`): xem khách của nhân viên trong nhánh khi khách ở mức chia sẻ "Phòng ban" trở lên. */
+export const CONNECT_DATA_SCOPE_AREA = 'connect.customer';
+export const CONNECT_DATA_SCOPE = {
+  module: 'connect',
+  label: 'Khách hàng (SVN Connect)',
+  areas: [
+    {
+      key: CONNECT_DATA_SCOPE_AREA,
+      label: 'Khách hàng',
+      description: 'Khách do nhân viên trong nhánh phụ trách và để mức chia sẻ "Phòng ban" hoặc "Toàn công ty"; khách "Riêng tư" vẫn chỉ hiện cho người phụ trách và người được giao; chỉ xem',
+    },
+  ],
+} as const;
+
+/** Mức chia sẻ NỘI BỘ của khách; không bao giờ có trong DTO của khách. */
+export type ShareLevel = 'private' | 'unit' | 'company';
+export const SHARE_LEVELS: readonly ShareLevel[] = ['private', 'unit', 'company'];
 
 /** Sự kiện outbox. Không đổi tên sau khi đã phát. */
 export const CONNECT_MESSAGE_SENT_EVENT = 'connect.message.sent';
 export const CONNECT_CONVERSATION_ASSIGNED_EVENT = 'connect.conversation.assigned';
 export const CONNECT_CONVERSATION_CHANGED_EVENT = 'connect.conversation.changed';
 export const CONNECT_CUSTOMER_REGISTERED_EVENT = 'connect.customer.registered';
+/** Cấp quyền vào khách: giao trao đổi, mời đồng nghiệp, nhắn riêng từ nhóm. Người nhận do bên phát tính sẵn (`recipientUserIds`). */
+export const CONNECT_ACCESS_GRANTED_EVENT = 'connect.access.granted';
+export interface ConnectAccessGrantedPayload {
+  readonly conversationId: string;
+  readonly customerName: string;
+  readonly kind: 'share' | 'invite' | 'dm';
+  readonly actorUserId: string;
+  readonly actorName: string;
+  readonly note: string | null;
+  readonly recipientUserIds: readonly string[];
+  readonly deepLink: string;
+}
 export const CONNECT_EVENT_TYPES = [
+  CONNECT_ACCESS_GRANTED_EVENT,
   CONNECT_MESSAGE_SENT_EVENT,
   CONNECT_CONVERSATION_ASSIGNED_EVENT,
   CONNECT_CONVERSATION_CHANGED_EVENT,
@@ -106,14 +143,22 @@ export const OTP_CODE_LENGTH = 6;
 
 /* --------------------------------- Khách --------------------------------- */
 
+/** Ứng dụng di động của hệ thống (tên và liên kết cửa hàng lấy từ cấu hình, không viết cứng trong mã). */
+export interface ConnectAppLinks {
+  readonly name: string;
+  readonly iosUrl: string | null;
+  readonly androidUrl: string | null;
+}
+
 export interface ConnectPortalInfo {
+  readonly app: ConnectAppLinks;
   readonly tenantCode: string;
   readonly tenantName: string;
   readonly logoUrl: string | null;
   /** Kênh nhận mã đang bật; giao diện chỉ hiện ô email khi `email` bật và Zalo chưa bật. */
   readonly channels: { readonly zalo: boolean };
   /** `inviteeName`: tên điền sẵn của lời mời cá nhân. */
-  readonly invitation: { readonly kind: 'tenant' | 'group'; readonly label: string; readonly inviteeName?: string | null } | null;
+  readonly invitation: { readonly kind: 'tenant' | 'group'; readonly label: string; readonly inviteeName?: string | null; /** Khách đã được nhân viên tạo trước: có tin viết sẵn đang chờ. */ readonly prepared?: boolean } | null;
 }
 
 /** Xin mã OTP đăng nhập. `tenantCode` (và `invitationCode`) chỉ cần khi đăng ký lần đầu qua lời mời hoặc khi muốn tính mã vào hạn mức của một doanh nghiệp. */
@@ -297,8 +342,97 @@ export interface StaffCustomer {
   readonly phoneVerified: boolean;
   /** Nhân viên thấy nhãn "Chưa xác minh" với khách vãng lai. */
   readonly verification: 'guest' | 'verified';
+  /** Khách nhân viên tạo trước và CHƯA mở link lần nào ("chờ tham gia"). */
+  readonly pending: boolean;
+  /** Khả năng liên lạc: nhân viên biết tin nhắn có tới được khách khi khách không mở trang hay không. */
+  readonly reach: CustomerReach;
+  /** NỘI BỘ (chỉ nhân viên): mức chia sẻ và người phụ trách. Khách không bao giờ nhận hai trường này. */
+  readonly shareLevel: ShareLevel;
+  readonly ownerUserId: string | null;
+  readonly ownerName: string | null;
+  /** Nhân viên đang xem có quyền chỉnh/giao khách này (người phụ trách, người quản lý hộp thư, người xem tất cả). */
+  readonly canShare: boolean;
   readonly createdAt: string;
   readonly lastSeenAt: string | null;
+}
+
+/** Một lượt giao trao đổi đang hiệu lực (nhân viên hoặc cả đơn vị được cấp quyền vào khách). */
+export interface CustomerShare {
+  readonly id: string;
+  readonly granteeType: 'user' | 'unit';
+  readonly granteeId: string;
+  readonly granteeName: string;
+  readonly note: string | null;
+  readonly expiresAt: string | null;
+  readonly createdBy: string | null;
+  readonly createdByName: string | null;
+  readonly createdAt: string;
+}
+
+/** "Giao trao đổi": MỘT lời gọi, đồng nghiệp có quyền ngay (không bước chấp nhận). */
+export interface ShareCustomerBody {
+  readonly userIds?: readonly string[];
+  readonly unitIds?: readonly string[];
+  readonly note?: string;
+  /** Không điền = không hạn. */
+  readonly expiresInHours?: number;
+}
+
+/** "Mời đồng nghiệp vào hội thoại": thêm làm thành viên hội thoại riêng với khách (thấy lịch sử, nhắn được). */
+export interface InviteColleaguesBody {
+  readonly userIds: readonly string[];
+  readonly note?: string;
+}
+
+export interface ChangeShareLevelBody {
+  readonly level: ShareLevel;
+}
+
+export interface ConnectScopeSettings {
+  readonly defaultShareLevel: ShareLevel;
+  readonly ownersMayChangeShare: boolean;
+  readonly allowGroupDm: boolean;
+  readonly notifyOwnerOnDm: boolean;
+}
+
+/** Kênh còn dùng được để báo tin mới cho khách (thiết bị đã đăng ký và khách chưa tắt kênh đó). */
+export interface CustomerReach {
+  readonly app: boolean;
+  readonly browser: boolean;
+  /** Đã xác minh số điện thoại (và khách không tắt Zalo). Gửi thật chỉ khi Zalo OA cấu hình. */
+  readonly zalo: boolean;
+  readonly joined: boolean;
+  readonly lastSeenAt: string | null;
+}
+
+/** Tuỳ chọn nhận thông báo của khách; thiếu khoá = bật. */
+export interface CustomerNotifyPrefs {
+  readonly browser: boolean;
+  readonly app: boolean;
+  readonly zalo: boolean;
+}
+
+/** Nhân viên tạo khách TRƯỚC khi khách vào: tạo tài khoản "chờ tham gia" + hội thoại + link cá nhân; có thể viết sẵn tin đầu tiên và thêm vào nhóm. */
+export interface CreateCustomerBody {
+  readonly displayName: string;
+  readonly phone?: string;
+  readonly firstMessage?: string;
+  readonly assignedUserId?: string;
+  readonly groupIds?: readonly string[];
+  readonly expiresInHours?: number;
+}
+
+export interface CreateCustomerResponse {
+  readonly customer: StaffCustomer;
+  readonly conversationId: string;
+  /** Link cá nhân (mã gốc chỉ trả một lần). */
+  readonly code: string;
+  readonly path: string;
+}
+
+export interface ResendLinkResponse {
+  readonly code: string;
+  readonly path: string;
 }
 
 export interface ConnectLabel {
@@ -377,8 +511,16 @@ export interface ConnectStaffCapabilities {
   readonly canManage: boolean;
   readonly canInvite: boolean;
   readonly canManageGroups: boolean;
+  /** Xem được mọi khách (quyền xem tất cả hoặc quản trị). */
+  readonly canViewAll: boolean;
+  /** Được nhắn riêng với khách ngoài phạm vi (tìm trong danh bạ khách). */
+  readonly canMessageAnyCustomer: boolean;
+  readonly canManageSharedInbox: boolean;
+  /** Được đổi cấu hình Connect của công ty (quản trị). */
+  readonly canConfigure: boolean;
   /** Địa chỉ cổng khách (cấu hình bằng CONNECT_PORTAL_ORIGIN); null khi chưa cấu hình. */
   readonly portalOrigin: string | null;
+  readonly app: ConnectAppLinks;
 }
 
 /* ------------------------------ Super admin ------------------------------ */

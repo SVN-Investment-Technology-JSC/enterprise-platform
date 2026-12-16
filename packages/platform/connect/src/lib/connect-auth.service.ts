@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
+  appLinksFromEnv,
   CONNECT_FEATURE_KEY,
   CONNECT_LIMIT_CUSTOMERS,
   CONNECT_PERMISSIONS,
@@ -100,9 +101,9 @@ export class ConnectAuthService {
     let invitation: ConnectPortalInfo['invitation'] = null;
     if (typeof invitationCode === 'string' && invitationCode.trim()) {
       const row = await store.usableInvitation(await this.databases.pool(tenant.id), sha256(invitationCode.trim()));
-      if (row) invitation = { kind: row.kind, label: row.label, inviteeName: row.invitee_name };
+      if (row) invitation = { kind: row.kind, label: row.label, inviteeName: row.invitee_name, ...(row.account_id ? { prepared: true } : {}) };
     }
-    return { tenantCode: tenant.slug, tenantName: tenant.name, logoUrl: null, channels: { zalo: await this.otp.verificationAvailable() }, invitation };
+    return { app: appLinksFromEnv(), tenantCode: tenant.slug, tenantName: tenant.name, logoUrl: null, channels: { zalo: await this.otp.verificationAvailable() }, invitation };
   }
 
   /* ----------------------------- Đăng nhập (danh tính) ----------------------------- */
@@ -191,7 +192,7 @@ export class ConnectAuthService {
         created = true;
         await store.upsertIdentity(db, { accountId: account.id, tenantId: tenant.id, provider: 'phone', subject: identity.phone_e164, verified: identity.phone_verified_at !== null });
       }
-      const direct = await store.ensureDirectConversation(db, account.id, invitation?.assigned_user_id ?? null);
+      const direct = await store.ensureDirectConversation(db, account.id, invitation ? store.invitationOwner(invitation) : null);
       let joinedConversationId: string | null = direct.id;
       if (invitation) {
         const redeemed = await store.redeemInvitation(db, invitation.id, account.id);
@@ -205,8 +206,8 @@ export class ConnectAuthService {
       }
       if (direct.created) {
         await writeCustomerRegistered(db, tenant.id, {
-          customerId: account.id, displayName: account.display_name, conversationId: direct.id, assigneeUserId: invitation?.assigned_user_id ?? null,
-          deepLink: `/connect/${direct.id}`, recipientPermissions: invitation?.assigned_user_id ? [] : [CONNECT_PERMISSIONS.inboxView],
+          customerId: account.id, displayName: account.display_name, conversationId: direct.id, assigneeUserId: invitation ? store.invitationOwner(invitation) : null,
+          deepLink: `/connect/${direct.id}`, recipientPermissions: invitation && store.invitationOwner(invitation) ? [] : [CONNECT_PERMISSIONS.inboxShared],
         });
       }
       await store.audit(db, { actorType: 'customer', actorId: account.id, action: created ? 'customer.register' : 'customer.join', targetType: 'customer', targetId: account.id, detail: { invitationId: invitation?.id ?? null } });
@@ -373,36 +374,60 @@ export class ConnectAuthService {
     const tenant = await this.otp.tenantOrThrow(body?.tenantCode);
     const settings = await this.otp.settingsFor(tenant.id);
     const override = await this.platform.tenantOverrides(tenant.id);
-    if (!override.guestEnabled) throw new NotFoundException('Doanh nghiệp không nhận khách vào nhanh. Vui lòng xin link mời cá nhân từ doanh nghiệp.');
     await this.otp.guestThrottle(body?.captchaToken, context, settings.guestStartPerIpHour);
     const hash = sha256(String(body?.invitationCode ?? '').trim());
     const pool = await this.databases.pool(tenant.id);
-    if (!(await store.usableInvitation(pool, hash))) throw new NotFoundException('Lời mời không còn hiệu lực.');
-    await this.assertCustomerSlot(tenant.id);
+    const first = await store.usableInvitation(pool, hash);
+    if (!first) throw new NotFoundException('Lời mời không còn hiệu lực.');
+    // Tắt "vào nhanh" chặn link chung/QR chung; link gắn với khách nhân viên đã tạo trước vẫn dùng được.
+    if (!override.guestEnabled && !first.account_id) throw new NotFoundException('Doanh nghiệp không nhận khách vào nhanh. Vui lòng xin link mời cá nhân từ doanh nghiệp.');
     this.guestDays = settings.guestSessionDays;
     const refreshToken = `${TENANT_REFRESH_PREFIX}.${tenant.id}.${randomToken(32)}`;
+    // Link gắn với khách nhân viên đã tạo trước: không tạo tài khoản mới, không tính thêm vào hạn mức (đã tính lúc tạo).
+    if (!first.account_id) await this.assertCustomerSlot(tenant.id);
     const result = await this.databases.transaction(tenant.id, async (db) => {
       const invitation = await store.usableInvitation(db, hash);
       if (!invitation) throw new NotFoundException('Lời mời không còn hiệu lực.');
-      const name = cleanDisplayName(body?.displayName) || invitation.invitee_name || 'Khách';
-      const account = await store.insertAccount(db, { tenantId: tenant.id, displayName: name, invitationId: invitation.id, identityId: null, verification: 'guest' });
-      // Lời mời cá nhân có thể kèm số khách biết trước: chỉ để nhân viên liên hệ, CHƯA xác minh.
-      if (invitation.invitee_phone) await store.upsertIdentity(db, { accountId: account.id, tenantId: tenant.id, provider: 'phone', subject: invitation.invitee_phone, verified: false }).catch(() => undefined);
-      const redeemed = await store.redeemInvitation(db, invitation.id, account.id);
-      if (redeemed === 'unusable') throw new NotFoundException('Lời mời không còn hiệu lực.');
-      const direct = await store.ensureDirectConversation(db, account.id, invitation.shared ? null : invitation.assigned_user_id);
+      const owner = store.invitationOwner(invitation);
+      let accountId: string;
+      let name: string;
+      if (invitation.account_id) {
+        const existing = await store.accountById(db, invitation.account_id);
+        if (!existing || existing.status !== 'active' || existing.verification !== 'guest') throw new NotFoundException('Lời mời không còn hiệu lực.');
+        accountId = existing.id;
+        name = existing.display_name;
+        if (await store.markJoined(db, accountId)) {
+          const first = await store.ensureDirectConversation(db, accountId, owner);
+          await writeCustomerRegistered(db, tenant.id, {
+            customerId: accountId, displayName: name, conversationId: first.id, assigneeUserId: owner, deepLink: `/connect/${first.id}`,
+            recipientPermissions: owner ? [] : [CONNECT_PERMISSIONS.inboxShared],
+          });
+        }
+        const redeemed = await store.redeemInvitation(db, invitation.id, accountId);
+        if (redeemed === 'unusable') throw new NotFoundException('Lời mời không còn hiệu lực.');
+      } else {
+        name = cleanDisplayName(body?.displayName) || invitation.invitee_name || 'Khách';
+        const account = await store.insertAccount(db, { tenantId: tenant.id, displayName: name, invitationId: invitation.id, identityId: null, verification: 'guest' });
+        accountId = account.id;
+        // Lời mời cá nhân có thể kèm số khách biết trước: chỉ để nhân viên liên hệ, CHƯA xác minh.
+        if (invitation.invitee_phone) await store.upsertIdentity(db, { accountId, tenantId: tenant.id, provider: 'phone', subject: invitation.invitee_phone, verified: false }).catch(() => undefined);
+        const redeemed = await store.redeemInvitation(db, invitation.id, accountId);
+        if (redeemed === 'unusable') throw new NotFoundException('Lời mời không còn hiệu lực.');
+        const created = await store.ensureDirectConversation(db, accountId, owner);
+        await writeCustomerRegistered(db, tenant.id, {
+          customerId: accountId, displayName: name, conversationId: created.id, assigneeUserId: owner, deepLink: `/connect/${created.id}`,
+          recipientPermissions: owner ? [] : [CONNECT_PERMISSIONS.inboxShared],
+        });
+      }
+      const direct = await store.ensureDirectConversation(db, accountId, owner);
       let conversationId: string | null = direct.id;
       if (invitation.kind === 'group' && invitation.group_conversation_id) {
         const group = await store.conversationById(db, invitation.group_conversation_id);
-        if (group?.kind === 'group' && !group.dissolved_at) conversationId = await this.joinGroup(db, tenant.id, group, account.id);
+        if (group?.kind === 'group' && !group.dissolved_at) conversationId = await this.joinGroup(db, tenant.id, group, accountId);
       }
-      await writeCustomerRegistered(db, tenant.id, {
-        customerId: account.id, displayName: name, conversationId: direct.id, assigneeUserId: invitation.shared ? null : invitation.assigned_user_id,
-        deepLink: `/connect/${direct.id}`, recipientPermissions: !invitation.shared && invitation.assigned_user_id ? [] : [CONNECT_PERMISSIONS.inboxView],
-      });
-      await store.audit(db, { actorType: 'customer', actorId: account.id, action: 'customer.guest-start', targetType: 'customer', targetId: account.id, detail: { invitationId: invitation.id, shared: invitation.shared } });
-      const sessionId = await store.insertSession(db, { accountId: account.id, tenantId: tenant.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), platform: body?.platform === 'android' || body?.platform === 'ios' ? body.platform : 'web', ttlDays: settings.guestSessionDays });
-      return { accountId: account.id, sessionId, name, conversationId };
+      await store.audit(db, { actorType: 'customer', actorId: accountId, action: 'customer.guest-start', targetType: 'customer', targetId: accountId, detail: { invitationId: invitation.id, shared: invitation.shared, bound: Boolean(invitation.account_id) } });
+      const sessionId = await store.insertSession(db, { accountId, tenantId: tenant.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), platform: body?.platform === 'android' || body?.platform === 'ios' ? body.platform : 'web', ttlDays: settings.guestSessionDays });
+      return { accountId, sessionId, name, conversationId };
     });
     return this.issueTenant(tenant, result.accountId, result.name, '', result.sessionId, refreshToken, result.conversationId, 'guest');
   }

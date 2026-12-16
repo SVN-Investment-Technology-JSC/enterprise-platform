@@ -23,6 +23,13 @@ CREATE TABLE IF NOT EXISTS connect_schema.customer_accounts (
   verification varchar(10) NOT NULL DEFAULT 'verified' CHECK (verification IN ('guest', 'verified')),
   status varchar(16) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'blocked', 'deleted', 'left')),
   created_via_invitation_id uuid,
+  -- Khách do NHÂN VIÊN tạo trước ("chờ tham gia"): joined_at NULL cho tới khi khách mở link cá nhân lần đầu. Tài khoản chờ chưa có phiên nên không đọc được gì.
+  joined_at timestamptz DEFAULT now(),
+  created_by_user_id uuid,
+  -- Tuỳ chọn nhận thông báo của khách: {"browser": bool, "app": bool, "zalo": bool}; thiếu khoá = bật.
+  notify_prefs jsonb NOT NULL DEFAULT '{}'::jsonb,
+  -- Mức chia sẻ NỘI BỘ của khách (chỉ nhân viên thấy; không bao giờ có trong DTO của khách): private = người phụ trách + người được giao đích danh; unit = cả nhánh đơn vị của người phụ trách; company = mọi nhân viên có quyền xem hộp thư khách.
+  share_level varchar(16) NOT NULL DEFAULT 'private' CHECK (share_level IN ('private', 'unit', 'company')),
   last_seen_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
@@ -50,6 +57,8 @@ CREATE TABLE IF NOT EXISTS connect_schema.customer_invitations (
   code_hint varchar(8) NOT NULL DEFAULT '',
   label varchar(120) NOT NULL DEFAULT '',
   -- Lời mời CÁ NHÂN (tên/số khách biết trước, dùng một lần) hoặc lời mời CHUNG của doanh nghiệp (shared: ai quét cũng tạo hội thoại MỚI vào hộp thư chung).
+  -- Lời mời gắn sẵn với một tài khoản khách đã tạo trước (nhân viên tạo khách, hoặc cấp lại link cho khách đã có): mở link là vào đúng tài khoản đó.
+  account_id uuid,
   invitee_name varchar(80),
   invitee_phone varchar(20),
   shared boolean NOT NULL DEFAULT false,
@@ -110,3 +119,30 @@ CREATE TABLE IF NOT EXISTS connect_schema.otp_ledger (
 );
 CREATE INDEX IF NOT EXISTS otp_ledger_created_idx ON connect_schema.otp_ledger(created_at DESC);
 CREATE INDEX IF NOT EXISTS customer_sessions_identity_idx ON connect_schema.customer_sessions(identity_session_id) WHERE identity_session_id IS NOT NULL;
+
+-- Giao trao đổi: cấp quyền truy cập đích danh (một nhân viên hoặc cả một đơn vị) vào khách và hội thoại riêng của khách; có hạn tuỳ chọn, thu hồi được. Chỉ nhân viên thấy.
+CREATE TABLE IF NOT EXISTS connect_schema.customer_shares (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  customer_id uuid NOT NULL REFERENCES connect_schema.customer_accounts(id) ON DELETE CASCADE,
+  grantee_type varchar(8) NOT NULL CHECK (grantee_type IN ('user', 'unit')),
+  grantee_id uuid NOT NULL,
+  note text,
+  expires_at timestamptz,
+  revoked_at timestamptz,
+  created_by uuid,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS customer_shares_customer_idx ON connect_schema.customer_shares(customer_id) WHERE revoked_at IS NULL;
+CREATE INDEX IF NOT EXISTS customer_shares_grantee_idx ON connect_schema.customer_shares(grantee_type, grantee_id) WHERE revoked_at IS NULL;
+
+-- Cấu hình Connect của CÔNG TY (một dòng): mức chia sẻ mặc định của khách mới, nhân viên phụ trách có tự đổi mức chia sẻ không, nhắn riêng với khách từ nhóm chung.
+CREATE TABLE IF NOT EXISTS connect_schema.settings (
+  id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  default_share_level varchar(16) NOT NULL DEFAULT 'private' CHECK (default_share_level IN ('private', 'unit', 'company')),
+  owners_may_change_share boolean NOT NULL DEFAULT true,
+  allow_group_dm boolean NOT NULL DEFAULT true,
+  notify_owner_on_dm boolean NOT NULL DEFAULT true,
+  updated_by uuid,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO connect_schema.settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;

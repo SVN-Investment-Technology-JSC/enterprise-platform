@@ -1561,6 +1561,9 @@ importers:
       '@enterprise-platform/platform-chat':
         specifier: workspace:*
         version: link:../../packages/platform/chat
+      '@enterprise-platform/platform-connect':
+        specifier: workspace:*
+        version: link:../../packages/platform/connect
       '@enterprise-platform/platform-entitlement':
         specifier: workspace:*
         version: link:../../packages/platform/entitlement
@@ -2940,6 +2943,12 @@ importers:
       '@enterprise-platform/contracts-tenancy':
         specifier: workspace:*
         version: link:../../contracts/tenancy
+      '@enterprise-platform/platform-chat':
+        specifier: workspace:*
+        version: link:../chat
+      '@enterprise-platform/platform-data-scope':
+        specifier: workspace:*
+        version: link:../data-scope
       '@enterprise-platform/platform-identity':
         specifier: workspace:*
         version: link:../identity
@@ -3030,6 +3039,9 @@ importers:
       '@enterprise-platform/adapter-mail':
         specifier: workspace:*
         version: link:../../adapters/mail
+      '@enterprise-platform/contracts-connect':
+        specifier: workspace:*
+        version: link:../../contracts/connect
       '@enterprise-platform/contracts-crm':
         specifier: workspace:*
         version: link:../../contracts/crm

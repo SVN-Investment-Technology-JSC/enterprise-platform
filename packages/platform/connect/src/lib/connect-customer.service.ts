@@ -8,6 +8,8 @@ import {
   type InitiateAttachmentResponse,
   type RegisterDeviceBody,
 } from '@enterprise-platform/contracts-connect';
+import { isAllowedPushEndpoint } from '@enterprise-platform/contracts-chat';
+import { resolveVapid } from '@enterprise-platform/platform-chat/push-config';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, NotFoundException } from '@nestjs/common';
 import type { ConnectDatabases, ConnectLimits, CustomerPrincipal } from './connect-deps.js';
 import { writeChanged } from './connect-events.js';
@@ -142,7 +144,9 @@ export class ConnectCustomerService {
     const token = typeof body?.token === 'string' ? body.token.trim() : '';
     if (!token || token.length > 2048) throw new BadRequestException('Mã thiết bị không hợp lệ.');
     if (body.kind !== 'webpush' && body.kind !== 'fcm') throw new BadRequestException('Loại thiết bị không hợp lệ.');
-    if (body.kind === 'webpush' && (!/^https:\/\//.test(token) || !body.keys?.p256dh || !body.keys?.auth)) throw new BadRequestException('Đăng ký thông báo trình duyệt không hợp lệ.');
+    // Chỉ nhận địa chỉ của các dịch vụ push đã biết (chặn khách bắt máy chủ gọi địa chỉ tuỳ ý) và token FCM đúng dạng.
+    if (body.kind === 'webpush' && (!isAllowedPushEndpoint(token) || !body.keys?.p256dh || !body.keys?.auth)) throw new BadRequestException('Đăng ký thông báo trình duyệt không hợp lệ.');
+    if (body.kind === 'fcm' && !/^[\x21-\x7E]{20,4096}$/.test(token)) throw new BadRequestException('Mã thiết bị không hợp lệ.');
     const platform = ['web', 'android', 'ios'].includes(String(body.platform)) ? String(body.platform) : body.kind === 'webpush' ? 'web' : 'android';
     await store.upsertDevice(await this.databases.pool(p.tenantId), { accountId: p.accountId, sessionId: p.sessionId, kind: body.kind, platform, token, keys: body.kind === 'webpush' ? { p256dh: body.keys?.p256dh, auth: body.keys?.auth } : null });
   }
@@ -150,6 +154,30 @@ export class ConnectCustomerService {
   async removeDevice(p: CustomerPrincipal, kind: unknown, token: unknown): Promise<void> {
     if ((kind !== 'webpush' && kind !== 'fcm') || typeof token !== 'string') throw new BadRequestException('Thiết bị không hợp lệ.');
     await store.removeDevice(await this.databases.pool(p.tenantId), p.accountId, kind, token);
+  }
+
+  /** Tuỳ chọn nhận thông báo của khách (trình duyệt / ứng dụng / Zalo); mặc định bật. Chỉ ảnh hưởng nơi gửi, không đổi dữ liệu hội thoại. */
+  async notifyPrefs(p: CustomerPrincipal): Promise<{ browser: boolean; app: boolean; zalo: boolean }> {
+    return store.notifyPrefsOf(await this.databases.pool(p.tenantId), p.accountId);
+  }
+
+  async setNotifyPrefs(p: CustomerPrincipal, body: { browser?: unknown; app?: unknown; zalo?: unknown }): Promise<{ browser: boolean; app: boolean; zalo: boolean }> {
+    const db = await this.databases.pool(p.tenantId);
+    const current = await store.notifyPrefsOf(db, p.accountId);
+    const next = {
+      browser: typeof body?.browser === 'boolean' ? body.browser : current.browser,
+      app: typeof body?.app === 'boolean' ? body.app : current.app,
+      zalo: typeof body?.zalo === 'boolean' ? body.zalo : current.zalo,
+    };
+    await store.setNotifyPrefs(db, p.accountId, next);
+    return next;
+  }
+
+  /** Khoá công khai Web Push (VAPID) để trình duyệt của khách đăng ký nhận thông báo. */
+  async pushConfig(p: CustomerPrincipal): Promise<{ vapidPublicKey: string }> {
+    const db = await this.databases.pool(p.tenantId);
+    const vapid = await resolveVapid(db as never);
+    return { vapidPublicKey: vapid.publicKey };
   }
 
   /** Người nhận "đang nhập" của một khách trong hội thoại (đường nội bộ của realtime-api). Chỉ khi khách là thành viên. */

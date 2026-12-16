@@ -88,6 +88,8 @@ export interface TestTenant {
   readonly name: string;
   readonly pool: Pool;
   readonly staff: { readonly agent: StaffPrincipal; readonly manager: StaffPrincipal; readonly nobody: StaffPrincipal };
+  /** Tạo thêm nhân viên (quyền do bên gọi chọn). */
+  readonly newStaff: (label: string, roles: string[], permissions: string[]) => Promise<StaffPrincipal>;
 }
 
 export interface Harness {
@@ -139,15 +141,16 @@ export async function buildHarness(): Promise<Harness> {
     });
     const make = async (label: string, roles: string[], permissions: string[]): Promise<StaffPrincipal> => {
       const userId = randomUUID();
-      await pool.query(`INSERT INTO core_schema.users (id, username, full_name, email, password_hash, status, is_active) VALUES ($1, $2, $3, $2, 'x', 'active', true)`, [userId, `${label}-${slug}@test.local`, label]);
+      await pool.query(`INSERT INTO core_schema.users (id, username, full_name, email, password_hash, status, is_active) VALUES ($1, $2, $3, $2, 'x', 'active', true)`, [userId, `${label}-${slug}-${userId.slice(0, 6)}@test.local`, label]);
       return { tenantId: id, userId, displayName: label, roles, permissions };
     };
     const staff = {
-      agent: await make('Nhân viên An', [], ['connect.inbox.view']),
-      manager: await make('Quản lý Bình', [], ['connect.inbox.manage', 'connect.invite.manage', 'connect.group.manage']),
+      // Hai tài khoản mẫu có quyền xem tất cả để các bài kiểm thử chat cũ không phụ thuộc phạm vi; kiểm thử phạm vi dùng `newStaff` với quyền tối thiểu.
+      agent: await make('Nhân viên An', [], ['connect.inbox.view', 'connect.customer.view_all']),
+      manager: await make('Quản lý Bình', [], ['connect.inbox.manage', 'connect.invite.manage', 'connect.group.manage', 'connect.customer.view_all', 'connect.inbox.shared']),
       nobody: await make('Người ngoài', [], []),
     };
-    return { id, slug, name, pool, staff };
+    return { id, slug, name, pool, staff, newStaff: make };
   };
 
   const platformPool = await open('p', async (p) => {

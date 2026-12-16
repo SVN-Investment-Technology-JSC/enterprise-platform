@@ -1,5 +1,5 @@
 import type { ReactChatMessageRequest, SendChatMessageRequest, UpdateChatConversationRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
-import type { CreateInvitationBody } from '@enterprise-platform/contracts-connect';
+import type { ConnectScopeSettings, CreateCustomerBody, CreateInvitationBody, InviteColleaguesBody, ShareCustomerBody } from '@enterprise-platform/contracts-connect';
 import { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
@@ -236,6 +236,80 @@ export class ConnectStaffController {
   @Patch('groups/:id')
   async updateGroup(@Req() request: Request, @Param('id') id: string, @Body() body: { title?: string; addStaffUserIds?: string[]; addCustomerIds?: string[]; removeMembers?: Array<{ type: string; id: string }> }) {
     return this.staff.updateGroup(await this.writer(request), id, body);
+  }
+
+  /* ----- Chủ động liên hệ khách: tạo khách trước, nhắn riêng, gửi lại link (mỗi thao tác MỘT lời gọi) ----- */
+
+  @Post('customers')
+  @HttpCode(201)
+  @Header('Cache-Control', NO_STORE)
+  async createCustomer(@Req() request: Request, @Body() body: CreateCustomerBody) {
+    const principal = await this.writer(request);
+    return this.staff.createCustomer(principal, body, principal.tenantSlug);
+  }
+
+  /** "Nhắn tin" / "Nhắn riêng": mở hoặc tạo hội thoại riêng với khách và trả hội thoại. */
+  @Post('customers/:id/conversation')
+  @HttpCode(200)
+  async openDirect(@Req() request: Request, @Param('id') id: string) {
+    return this.staff.openDirect(await this.writer(request), id);
+  }
+
+  @Post('customers/:id/link')
+  @HttpCode(201)
+  @Header('Cache-Control', NO_STORE)
+  async resendLink(@Req() request: Request, @Param('id') id: string) {
+    const principal = await this.writer(request);
+    return this.staff.resendLink(principal, id, principal.tenantSlug);
+  }
+
+  /* ----- Phạm vi xem khách (chỉ nhân viên) ----- */
+
+  @Get('customers/:id/access')
+  @Header('Cache-Control', NO_STORE)
+  async customerAccess(@Req() request: Request, @Param('id') id: string) {
+    return this.staff.access(await this.reader(request), id);
+  }
+
+  @Put('customers/:id/share-level')
+  @HttpCode(204)
+  async shareLevel(@Req() request: Request, @Param('id') id: string, @Body() body: { level?: string }): Promise<void> {
+    await this.staff.changeShareLevel(await this.writer(request), id, body?.level);
+  }
+
+  @Post('customers/:id/shares')
+  @HttpCode(201)
+  async share(@Req() request: Request, @Param('id') id: string, @Body() body: ShareCustomerBody) {
+    return this.staff.shareCustomer(await this.writer(request), id, body);
+  }
+
+  @Delete('customers/:id/shares/:shareId')
+  @HttpCode(204)
+  async unshare(@Req() request: Request, @Param('id') id: string, @Param('shareId') shareId: string): Promise<void> {
+    await this.staff.unshare(await this.writer(request), id, shareId);
+  }
+
+  @Post('conversations/:id/colleagues')
+  @HttpCode(200)
+  async inviteColleagues(@Req() request: Request, @Param('id') id: string, @Body() body: InviteColleaguesBody) {
+    return this.staff.inviteColleagues(await this.writer(request), id, body);
+  }
+
+  @Delete('conversations/:id/colleagues/:userId')
+  @HttpCode(204)
+  async removeColleague(@Req() request: Request, @Param('id') id: string, @Param('userId') userId: string): Promise<void> {
+    await this.staff.removeColleague(await this.writer(request), id, userId);
+  }
+
+  @Get('settings')
+  @Header('Cache-Control', NO_STORE)
+  async settings(@Req() request: Request) {
+    return this.staff.scopeSettings(await this.reader(request));
+  }
+
+  @Put('settings')
+  async updateSettings(@Req() request: Request, @Body() body: Partial<ConnectScopeSettings>) {
+    return this.staff.updateScopeSettings(await this.writer(request), body);
   }
 
   @Get('invitations')

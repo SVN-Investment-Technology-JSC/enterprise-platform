@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
+  CONNECT_ACCESS_GRANTED_EVENT,
   CONNECT_CONVERSATION_ASSIGNED_EVENT,
   CONNECT_CONVERSATION_CHANGED_EVENT,
   CONNECT_CUSTOMER_REGISTERED_EVENT,
   CONNECT_MESSAGE_SENT_EVENT,
   CONNECT_SOURCE,
+  type ConnectAccessGrantedPayload,
   type ConnectAssignedPayload,
   type ConnectChange,
   type ConnectMessageSentPayload,
@@ -36,3 +38,4 @@ export const writeAssigned = (db: Db, tenantId: string, payload: ConnectAssigned
 export const writeChanged = (db: Db, tenantId: string, payload: ConnectChangedPayload) => insert(db, tenantId, CONNECT_CONVERSATION_CHANGED_EVENT, payload.conversationId, payload);
 export const writeCustomerRegistered = (db: Db, tenantId: string, payload: { customerId: string; displayName: string; conversationId: string; assigneeUserId: string | null; deepLink: string; recipientPermissions: readonly string[] }) =>
   insert(db, tenantId, CONNECT_CUSTOMER_REGISTERED_EVENT, payload.conversationId, payload);
+export const writeAccessGranted = (db: Db, tenantId: string, payload: ConnectAccessGrantedPayload) => insert(db, tenantId, CONNECT_ACCESS_GRANTED_EVENT, payload.conversationId, payload);

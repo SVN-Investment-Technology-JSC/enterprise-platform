@@ -138,7 +138,9 @@ export function connectDeliveries(event: { id: string; type: string; tenantId: s
     userId,
     sequence: 1,
     occurredAt: event.occurredAt,
-    data: name === 'connect.staff.changed' ? { ...signal, actorId } : signal,
+    // Tín hiệu tới MỌI nhân viên của tenant chỉ báo "có thay đổi, hãy tải lại": KHÔNG mang id hội thoại/tin/khách (khách ngoài phạm vi của nhân viên không được lộ dù chỉ là mã).
+    // Máy khách nhân viên tải lại qua API đã áp phạm vi.
+    data: name === 'connect.staff.changed' ? { conversationId: '', messageId: null, change: signal.change, actorType: signal.actorType, actorId: null } : signal,
   });
   return {
     customers: customers.map((accountId) => ({ room: connectCustomerRoom(event.tenantId, accountId), event: envelope(CONNECT_CUSTOMER_SIGNAL_EVENT, accountId) })),

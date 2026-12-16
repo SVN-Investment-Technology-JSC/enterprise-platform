@@ -32,6 +32,7 @@ import { writeChanged } from './connect-events.js';
 import type { ConnectStorage } from './connect-files.js';
 import { ConnectMessaging, isUuid, requireUuid } from './connect-messaging.js';
 import * as store from './connect-store.js';
+import { ConnectScope, type ScopeActor } from './connect-scope.js';
 
 /** Người đang thao tác: nhân viên (đã kiểm quyền xem hộp thư ở tầng gọi) hoặc khách (đã xác thực thẻ khách). */
 export interface Viewer {
@@ -40,6 +41,8 @@ export interface Viewer {
   readonly name: string;
   /** Nhân viên có `connect.group.manage`: quản lý được mọi nhóm kể cả khi không là thành viên. */
   readonly groupAdmin?: boolean;
+  /** Quyền xem khách của nhân viên (thiếu = không có quyền đặc biệt nào, chỉ khách của mình / được giao). */
+  readonly scope?: ScopeActor;
 }
 
 export interface Access {
@@ -63,12 +66,17 @@ export const asActor = (viewer: Viewer): Actor => ({ type: viewer.type, id: view
  * Mọi hàm kiểm quyền vào hội thoại TRƯỚC khi chạm dữ liệu: khách chỉ vào hội thoại mình là thành viên (404 nếu không), nhân viên theo luật hộp thư.
  */
 export class ConnectChat {
+  /** Phạm vi xem khách của nhân viên: mọi đường vào hội thoại riêng với khách của nhân viên đều qua đây. */
+  readonly scope: ConnectScope;
+
   constructor(
     private readonly databases: ConnectDatabases,
     readonly messaging: ConnectMessaging,
     private readonly storage: ConnectStorage & { copyObject?(input: { from: string; to: string }): Promise<void> },
     private readonly tenantName: (tenantId: string) => Promise<string>,
-  ) {}
+  ) {
+    this.scope = new ConnectScope(databases);
+  }
 
   /* ------------------------------- Quyền vào hội thoại ------------------------------- */
 
@@ -87,6 +95,10 @@ export class ConnectChat {
       if (!mine && !viewer.groupAdmin) throw new NotFoundException('Không tìm thấy hội thoại.');
       const role = mine?.role ?? null;
       return { conversation, role, admin: isChatGroupAdmin(role) || Boolean(viewer.groupAdmin), member: Boolean(mine) };
+    }
+    if (conversation.customer_id) {
+      const ctx = await this.scope.context(tenantId, viewer.scope ?? { userId: viewer.id, viewAll: false, inboxShared: false, messageAny: false });
+      if (!(await this.scope.canSee(pool, ctx, conversation.customer_id))) throw new NotFoundException('Không tìm thấy hội thoại.');
     }
     return { conversation, role: null, admin: false, member: true };
   }
@@ -156,6 +168,8 @@ export class ConnectChat {
         [ids],
       )
     ).rows;
+    // Khách không biết ai được mời/được giao vào hội thoại riêng: chỉ thấy nhân viên ĐÃ nhắn trong hội thoại đó.
+    const posters = viewer.type === 'customer' ? await this.staffPosters(db, ids) : null;
     const staffIds = [...allParticipants.filter((p) => p.participant_type === 'staff').map((p) => p.participant_id), ...rows.map((r) => r.assigned_user_id ?? '')];
     const names = await store.staffNames(db, staffIds);
     const tenantName = await this.tenantName(tenantId);
@@ -163,7 +177,7 @@ export class ConnectChat {
     for (const id of ids) {
       const row = byId.get(id);
       if (!row) continue;
-      const people = allParticipants.filter((p) => p.conversation_id === id);
+      const people = allParticipants.filter((p) => p.conversation_id === id && !(posters && row.kind === 'direct' && p.participant_type === 'staff' && !posters.has(`${id}:${p.participant_id}`)));
       const pref = prefs.get(id);
       const mineRole = people.find((p) => p.participant_type === viewer.type && p.participant_id === viewer.id)?.role ?? null;
       const count = unread.get(id);
@@ -189,6 +203,15 @@ export class ConnectChat {
       const hiddenAt = prefs.get(view.id)?.hidden_at;
       return !hiddenAt || (view.lastMessageAt !== null && new Date(view.lastMessageAt) > new Date(hiddenAt));
     });
+  }
+
+  /** Cặp `conversationId:staffId` của nhân viên đã gửi ít nhất một tin trong hội thoại. */
+  private async staffPosters(db: store.Db, conversationIds: readonly string[]): Promise<Set<string>> {
+    const result = await db.query<{ conversation_id: string; sender_id: string }>(
+      `SELECT DISTINCT conversation_id, sender_id FROM connect_schema.messages WHERE conversation_id = ANY($1::uuid[]) AND sender_type = 'staff' AND sender_id IS NOT NULL`,
+      [conversationIds],
+    );
+    return new Set(result.rows.map((row) => `${row.conversation_id}:${row.sender_id}`));
   }
 
   private preview(viewer: Viewer, row: store.MessageRow & { attachment_count?: number; has_image?: boolean }): ChatMessagePreview {
@@ -256,10 +279,11 @@ export class ConnectChat {
     const window = hasMore ? rows.slice(1) : rows;
     const messages = await this.messageViews(tenantId, viewer, window);
     const [conversation] = await this.conversationViews(tenantId, viewer, [access.conversation.id]);
+    const posters = viewer.type === 'customer' && access.conversation.kind === 'direct' ? await this.staffPosters(db, [access.conversation.id]) : null;
     const participants = await store.activeParticipants(db, access.conversation.id);
-    const people = await this.peopleOf(db, participants, window.map((m) => ({ type: m.sender_type === 'customer' ? ('customer' as const) : ('staff' as const), id: m.sender_id ?? '', name: m.sender_name })));
+    const people = await this.peopleOf(db, posters ? participants.filter((m) => m.participant_type !== 'staff' || posters.has(`${access.conversation.id}:${m.participant_id}`)) : participants, window.map((m) => ({ type: m.sender_type === 'customer' ? ('customer' as const) : ('staff' as const), id: m.sender_id ?? '', name: m.sender_name })));
     const reads = (await db.query<{ participant_id: string; participant_type: string; last_read_seq: string; updated_at: Date; delivered_at: Date | null }>(`SELECT participant_id, participant_type, last_read_seq::text, updated_at, delivered_at FROM connect_schema.reads WHERE conversation_id = $1`, [access.conversation.id])).rows;
-    const members: ChatMemberView[] = participants.filter((m) => !(m.participant_type === viewer.type && m.participant_id === viewer.id)).map((m) => {
+    const members: ChatMemberView[] = participants.filter((m) => !(m.participant_type === viewer.type && m.participant_id === viewer.id) && !(posters && m.participant_type === 'staff' && !posters.has(`${access.conversation.id}:${m.participant_id}`))).map((m) => {
       const read = reads.find((r) => r.participant_id === m.participant_id && r.participant_type === m.participant_type);
       return { userId: m.participant_id, role: m.role, lastReadAt: read && Number(read.last_read_seq) > 0 ? store.iso(read.updated_at) : null, lastDeliveredAt: store.iso(read?.delivered_at ?? read?.updated_at) };
     });

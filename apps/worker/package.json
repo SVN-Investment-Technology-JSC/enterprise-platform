@@ -147,6 +147,7 @@
     "@enterprise-platform/module-workspace": "workspace:*",
     "@enterprise-platform/platform-calendar": "workspace:*",
     "@enterprise-platform/platform-chat": "workspace:*",
+    "@enterprise-platform/platform-connect": "workspace:*",
     "@enterprise-platform/platform-entitlement": "workspace:*",
     "@enterprise-platform/platform-mail": "workspace:*",
     "@enterprise-platform/platform-tenancy": "workspace:*",

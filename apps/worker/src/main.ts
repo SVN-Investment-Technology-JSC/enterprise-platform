@@ -115,6 +115,7 @@ import {
   firebaseAdminSender,
   webPushSender,
 } from '@enterprise-platform/platform-chat/push';
+import { ConnectPushDispatcher } from '@enterprise-platform/platform-connect/push';
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
 import { mailScheduledReady, mailWatchReady, sweepMail, sweepScheduled, type WatcherPool } from '@enterprise-platform/platform-mail/watcher';
 import { chatReminderReady, sweepChatReminders } from '@enterprise-platform/platform-chat/reminders';
@@ -234,6 +235,7 @@ const FCM_PUSH_QUEUE = 'core.fcm.push.v1';
 const PUSH_MAX_AGE_MS = pushMaxAgeMs(process.env.WORKER_PUSH_MAX_AGE_MS);
 const chatPush = new ChatPushDispatcher(webPushSender());
 // APNs VoIP (iPhone tắt hẳn app): khoá .p8 ở biến môi trường APNS_AUTH_KEY; chưa đặt thì chỉ dùng FCM như trước.
+const connectPush = new ConnectPushDispatcher(webPushSender(), firebaseAdminSender());
 const fcmPush = new FcmPushDispatcher(firebaseAdminSender(), { voip: apnsVoipSenderFromEnv() });
 // Cuộc gọi đến khi app mobile tắt: realtime-api phát `core.call.push.*`, worker gửi FCM data-only. Hàng đợi riêng (không chờ sau thông báo khác),
 // không qua IdempotentInbox (gói trùng vô hại vì app chống trùng theo callId; không giữ giao dịch DB trong lúc gọi FCM).
@@ -258,6 +260,13 @@ const chatPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp:
   bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT, CORE_CHAT_CONVERSATION_READ_EVENT, ...WORKSPACE_PUSH_EVENTS],
   // Mỗi sự kiện giữ 2 kết nối DB (inbox + handler): xử lý song song ít thôi để không làm kẹt pool (mặc định 8 là quá nhiều).
   prefetch: Number(process.env.WORKER_CHAT_PUSH_PREFETCH ?? 2),
+});
+// Thông báo tin mới cho KHÁCH của SVN Connect (Web Push + FCM; Zalo sau): hàng đợi riêng, không đụng đường đẩy của chat nội bộ.
+const CONNECT_PUSH_QUEUE = 'connect.push.v1';
+const connectPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
+  queue: CONNECT_PUSH_QUEUE,
+  bindings: ['connect.message.sent'],
+  prefetch: Number(process.env.WORKER_CONNECT_PUSH_PREFETCH ?? 2),
 });
 const fcmPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
   queue: FCM_PUSH_QUEUE,
@@ -426,6 +435,36 @@ void chatPushConsumer
   .catch((error) =>
     console.error(
       'Chat push consumer requires restart:',
+      error instanceof Error ? error.message : 'Connection failed',
+    ),
+  );
+void connectPushConsumer
+  .start(async (event) => {
+    if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
+    const database = await activeTenantDatabase(event.tenantId);
+    if (!database) return;
+    const tenant = (await platformPool.query<{ slug: string; name: string }>(`SELECT slug, name FROM tenancy_schema.tenants WHERE id = $1`, [event.tenantId])).rows[0];
+    if (!tenant) return;
+    const outcome = await withActiveTenant(
+      platformPool,
+      event.tenantId,
+      async () => {
+        const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+        // Tenant chưa bật Connect (chưa có bảng) thì không có khách để báo.
+        const ready = await pool.query<{ relation: string | null }>(`SELECT to_regclass('connect_schema.customer_devices')::text AS relation`);
+        if (!ready.rows[0]?.relation) return;
+        await new IdempotentInbox(pool, CONNECT_PUSH_QUEUE).process(event, async () => {
+          await connectPush.handle(pool, { id: event.tenantId, code: tenant.slug, name: tenant.name }, event.payload);
+        });
+      },
+      { mode: 'shared' },
+    );
+    if (!outcome.executed && outcome.reason === 'busy')
+      throw new TransientConsumerError(`Tenant ${event.tenantId} đang bận (khóa exclusive)`);
+  })
+  .catch((error) =>
+    console.error(
+      'Connect push consumer requires restart:',
       error instanceof Error ? error.message : 'Connection failed',
     ),
   );
@@ -1233,6 +1272,7 @@ async function shutdown() {
     socialConsumer.close(),
     crmConsumer.close(),
     chatPushConsumer.close(),
+    connectPushConsumer.close(),
     fcmPushConsumer.close(),
     procedureConsumer.close(),
     tenantPools.closeAll(),

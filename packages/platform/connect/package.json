@@ -64,6 +64,8 @@
     "@enterprise-platform/contracts-identity": "workspace:*",
     "@enterprise-platform/contracts-integration": "workspace:*",
     "@enterprise-platform/contracts-tenancy": "workspace:*",
+    "@enterprise-platform/platform-chat": "workspace:*",
+    "@enterprise-platform/platform-data-scope": "workspace:*",
     "@enterprise-platform/platform-identity": "workspace:*",
     "@nestjs/common": "^11.2.1",
     "firebase-admin": "^14.5.1",

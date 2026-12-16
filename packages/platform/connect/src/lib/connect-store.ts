@@ -6,6 +6,7 @@ import type {
   CustomerAttachment,
   InternalNote,
   ParticipantType,
+  ShareLevel,
   StaffCustomer,
   StaffInvitation,
 } from '@enterprise-platform/contracts-connect';
@@ -40,11 +41,12 @@ export async function findAccountByIdentity(db: Db, provider: 'phone', subject: 
   return result.rows[0] ?? null;
 }
 
-export async function insertAccount(db: Db, input: { tenantId: string; displayName: string; invitationId: string | null; identityId: string | null; verification?: 'guest' | 'verified' }): Promise<AccountRow> {
+export async function insertAccount(db: Db, input: { tenantId: string; displayName: string; invitationId: string | null; identityId: string | null; verification?: 'guest' | 'verified'; pending?: boolean; createdByUserId?: string | null }): Promise<AccountRow> {
   const result = await db.query<AccountRow>(
-    `INSERT INTO connect_schema.customer_accounts (tenant_id, display_name, created_via_invitation_id, identity_id, verification) VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO connect_schema.customer_accounts (tenant_id, display_name, created_via_invitation_id, identity_id, verification, joined_at, created_by_user_id, share_level)
+     VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 THEN NULL ELSE now() END, $7, coalesce((SELECT default_share_level FROM connect_schema.settings WHERE id = 1), 'private'))
      RETURNING id, tenant_id, display_name, status, created_at, last_seen_at`,
-    [input.tenantId, input.displayName, input.invitationId, input.identityId, input.verification ?? 'verified'],
+    [input.tenantId, input.displayName, input.invitationId, input.identityId, input.verification ?? 'verified', input.pending ?? false, input.createdByUserId ?? null],
   );
   return result.rows[0];
 }
@@ -208,19 +210,26 @@ export interface InvitationRow {
   readonly invitee_name: string | null;
   readonly invitee_phone: string | null;
   readonly shared: boolean;
+  readonly account_id: string | null;
+  readonly created_by: string | null;
 }
 
-const INVITATION_COLUMNS = `id, kind, label, code_hint, assigned_user_id, group_conversation_id, expires_at, max_uses, used_count, revoked_at, created_at, invitee_name, invitee_phone, shared`;
+/** Người phụ trách mặc định của khách vào bằng lời mời: link chung/QR chung → Hộp thư chung (không ai); link cá nhân/nhóm → người phụ trách chỉ định, không có thì người tạo link. */
+export function invitationOwner(invitation: Pick<InvitationRow, 'shared' | 'assigned_user_id' | 'created_by'>): string | null {
+  return invitation.shared ? null : (invitation.assigned_user_id ?? invitation.created_by);
+}
+
+const INVITATION_COLUMNS = `id, account_id, created_by, kind, label, code_hint, assigned_user_id, group_conversation_id, expires_at, max_uses, used_count, revoked_at, created_at, invitee_name, invitee_phone, shared`;
 
 export async function insertInvitation(
   db: Db,
-  input: { tenantId: string; kind: 'tenant' | 'group'; codeHash: string; codeHint: string; label: string; assignedUserId: string | null; groupConversationId: string | null; expiresAt: Date; maxUses: number | null; createdBy: string; inviteeName?: string | null; inviteePhone?: string | null; shared?: boolean },
+  input: { tenantId: string; kind: 'tenant' | 'group'; codeHash: string; codeHint: string; label: string; assignedUserId: string | null; groupConversationId: string | null; expiresAt: Date; maxUses: number | null; createdBy: string; inviteeName?: string | null; inviteePhone?: string | null; shared?: boolean; accountId?: string | null },
 ): Promise<InvitationRow> {
   const result = await db.query<InvitationRow>(
     `INSERT INTO connect_schema.customer_invitations
-       (tenant_id, kind, code_hash, code_hint, label, assigned_user_id, group_conversation_id, expires_at, max_uses, created_by, invitee_name, invitee_phone, shared)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING ${INVITATION_COLUMNS}`,
-    [input.tenantId, input.kind, input.codeHash, input.codeHint, input.label, input.assignedUserId, input.groupConversationId, input.expiresAt, input.maxUses, input.createdBy, input.inviteeName ?? null, input.inviteePhone ?? null, input.shared ?? false],
+       (tenant_id, kind, code_hash, code_hint, label, assigned_user_id, group_conversation_id, expires_at, max_uses, created_by, invitee_name, invitee_phone, shared, account_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING ${INVITATION_COLUMNS}`,
+    [input.tenantId, input.kind, input.codeHash, input.codeHint, input.label, input.assignedUserId, input.groupConversationId, input.expiresAt, input.maxUses, input.createdBy, input.inviteeName ?? null, input.inviteePhone ?? null, input.shared ?? false, input.accountId ?? null],
   );
   return result.rows[0];
 }
@@ -259,16 +268,18 @@ export async function redeemInvitation(db: Db, invitationId: string, accountId: 
   return 'redeemed';
 }
 
-export async function listInvitations(db: Db): Promise<StaffInvitation[]> {
+/** `createdBy` khác null: chỉ lời mời do người đó tạo (nhân viên không xem tất cả thì không thấy tên khách trong lời mời của người khác). */
+export async function listInvitations(db: Db, createdBy: string | null = null): Promise<StaffInvitation[]> {
   const result = await db.query<InvitationRow>(
     `SELECT ${INVITATION_COLUMNS}
-       FROM connect_schema.customer_invitations ORDER BY created_at DESC LIMIT 200`,
+       FROM connect_schema.customer_invitations WHERE ($1::uuid IS NULL OR created_by = $1::uuid) ORDER BY created_at DESC LIMIT 200`,
+    [createdBy],
   );
   return result.rows.map(invitationDto);
 }
 
-export async function revokeInvitation(db: Db, id: string): Promise<boolean> {
-  const result = await db.query(`UPDATE connect_schema.customer_invitations SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, [id]);
+export async function revokeInvitation(db: Db, id: string, createdBy: string | null = null): Promise<boolean> {
+  const result = await db.query(`UPDATE connect_schema.customer_invitations SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL AND ($2::uuid IS NULL OR created_by = $2::uuid)`, [id, createdBy]);
   return (result.rowCount ?? 0) === 1;
 }
 
@@ -630,11 +641,67 @@ export async function audit(db: Db, input: { actorType: 'staff' | 'customer' | '
   );
 }
 
-export function staffCustomerDto(row: { id: string; display_name: string; status: 'active' | 'blocked' | 'deleted' | 'left'; created_at: Date; last_seen_at: Date | null; phone: string | null; phone_verified: boolean | null; verification?: 'guest' | 'verified' | null }): StaffCustomer {
+export function staffCustomerDto(row: { id: string; display_name: string; status: 'active' | 'blocked' | 'deleted' | 'left'; created_at: Date; last_seen_at: Date | null; phone: string | null; phone_verified: boolean | null; verification?: 'guest' | 'verified' | null; joined_at?: Date | null; reach?: { app: boolean; browser: boolean; zalo: boolean }; share_level?: ShareLevel | null; owner_user_id?: string | null; owner_name?: string | null; can_share?: boolean }): StaffCustomer {
   return {
     id: row.id, displayName: row.display_name, phone: row.phone ?? '', status: row.status, phoneVerified: Boolean(row.phone_verified), verification: row.verification === 'guest' ? 'guest' : 'verified',
+    pending: row.joined_at === null,
+    shareLevel: row.share_level ?? 'private', ownerUserId: row.owner_user_id ?? null, ownerName: row.owner_name ?? null, canShare: row.can_share ?? false,
+    reach: { app: row.reach?.app ?? false, browser: row.reach?.browser ?? false, zalo: row.reach?.zalo ?? false, joined: row.joined_at !== null, lastSeenAt: iso(row.last_seen_at) },
     createdAt: iso(row.created_at) as string, lastSeenAt: iso(row.last_seen_at),
   };
+}
+
+/** Khả năng liên lạc theo từng khách: có thiết bị nhận thông báo (ứng dụng / trình duyệt) và đã xác minh số (Zalo), trừ kênh khách đã tắt. */
+export async function reachOf(db: Db, accountIds: readonly string[]): Promise<Map<string, { app: boolean; browser: boolean; zalo: boolean }>> {
+  const map = new Map<string, { app: boolean; browser: boolean; zalo: boolean }>();
+  const ids = [...new Set(accountIds)];
+  if (ids.length === 0) return map;
+  const result = await db.query<{ id: string; notify_prefs: Record<string, unknown> | null; has_web: boolean; has_app: boolean; has_zalo: boolean }>(
+    `SELECT a.id, a.notify_prefs,
+            EXISTS (SELECT 1 FROM connect_schema.customer_devices d WHERE d.account_id = a.id AND d.disabled_at IS NULL AND d.kind = 'webpush') AS has_web,
+            EXISTS (SELECT 1 FROM connect_schema.customer_devices d WHERE d.account_id = a.id AND d.disabled_at IS NULL AND d.kind = 'fcm') AS has_app,
+            EXISTS (SELECT 1 FROM connect_schema.customer_identities i WHERE i.account_id = a.id AND i.provider = 'phone' AND i.verified_at IS NOT NULL) AS has_zalo
+       FROM connect_schema.customer_accounts a WHERE a.id = ANY($1::uuid[])`,
+    [ids],
+  );
+  for (const row of result.rows) {
+    const prefs = row.notify_prefs ?? {};
+    map.set(row.id, { app: row.has_app && prefs.app !== false, browser: row.has_web && prefs.browser !== false, zalo: row.has_zalo && prefs.zalo !== false });
+  }
+  return map;
+}
+
+export function parseNotifyPrefs(value: unknown): { browser: boolean; app: boolean; zalo: boolean } {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  return { browser: raw.browser !== false, app: raw.app !== false, zalo: raw.zalo !== false };
+}
+
+export async function setNotifyPrefs(db: Db, accountId: string, prefs: { browser: boolean; app: boolean; zalo: boolean }): Promise<void> {
+  await db.query(`UPDATE connect_schema.customer_accounts SET notify_prefs = $2::jsonb, updated_at = now() WHERE id = $1`, [accountId, JSON.stringify(prefs)]);
+}
+
+export async function notifyPrefsOf(db: Db, accountId: string): Promise<{ browser: boolean; app: boolean; zalo: boolean }> {
+  const result = await db.query<{ notify_prefs: unknown }>(`SELECT notify_prefs FROM connect_schema.customer_accounts WHERE id = $1`, [accountId]);
+  return parseNotifyPrefs(result.rows[0]?.notify_prefs);
+}
+
+/** Thu hồi mọi link còn hiệu lực gắn với tài khoản (khi cấp link mới). */
+export async function revokeAccountInvitations(db: Db, accountId: string): Promise<void> {
+  await db.query(`UPDATE connect_schema.customer_invitations SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL`, [accountId]);
+}
+
+/** Lần đầu khách mở link: bỏ trạng thái "chờ tham gia". Trả true nếu đây đúng là lần đầu. */
+export async function markJoined(db: Db, accountId: string): Promise<boolean> {
+  const result = await db.query(`UPDATE connect_schema.customer_accounts SET joined_at = now(), last_seen_at = now(), updated_at = now() WHERE id = $1 AND joined_at IS NULL`, [accountId]);
+  return (result.rowCount ?? 0) === 1;
+}
+
+export async function accountById(db: Db, id: string): Promise<(AccountRow & { verification: 'guest' | 'verified'; joined_at: Date | null }) | null> {
+  const result = await db.query<AccountRow & { verification: 'guest' | 'verified'; joined_at: Date | null }>(
+    `SELECT id, tenant_id, display_name, status, created_at, last_seen_at, verification, joined_at FROM connect_schema.customer_accounts WHERE id = $1`,
+    [id],
+  );
+  return result.rows[0] ?? null;
 }
 
 export const CUSTOMER_JOIN = `

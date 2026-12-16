@@ -124,6 +124,9 @@ describe('SVN Connect: giao sự kiện outbox', () => {
     expect(delivery.customers[0].event).toMatchObject({ event: 'connect.customer.changed', tenantId: TENANT, userId: ACCOUNT, data: { conversationId: 'conv-1', messageId: 'm-1', change: 'message', actorType: 'staff', actorId: null } });
     expect(delivery.staff).toMatchObject({ event: 'connect.staff.changed', tenantId: TENANT });
     expect(JSON.stringify(delivery.staff)).not.toContain('NỘI DUNG BÍ MẬT');
+    // Tín tới MỌI nhân viên của tenant chỉ là "có thay đổi, tải lại": không mang mã hội thoại, tin hay khách (khách ngoài phạm vi của nhân viên không được lộ dù chỉ là mã).
+    for (const leaked of ['conv-1', 'm-1', STAFF, ACCOUNT]) expect(JSON.stringify(delivery.staff)).not.toContain(leaked);
+    expect(delivery.staff?.data).toMatchObject({ conversationId: '', messageId: null, change: 'message', actorId: null });
   });
 
   it('phân công và khách mới chỉ báo nhân viên (không bao giờ tới phòng khách); đổi thành viên/đã đọc báo đúng khách', () => {

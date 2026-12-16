@@ -16,6 +16,9 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   // SVN Connect: cấp qua gói chọn nhanh "Khách hàng (Connect)"; giữ ở nhóm nâng cao để không vượt trần số action cơ bản.
   'connect.invite.manage',
   'connect.group.manage',
+  'connect.customer.view_all',
+  'connect.customer.message',
+  'connect.inbox.shared',
   'connect.inbox.manage',
   'connect.inbox.view',
   // Nhân sự & Công (47 action nâng cao / chi tiết -> giữ ~30 action cơ bản)
@@ -568,7 +571,7 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
     id: 'connect-manager',
     label: 'Khách hàng (Connect): quản lý hộp thư khách',
     moduleName: 'Khách hàng · SVN Connect',
-    actionKeys: ['connect.inbox.manage', 'connect.invite.manage', 'connect.group.manage'],
+    actionKeys: ['connect.inbox.manage', 'connect.invite.manage', 'connect.group.manage', 'connect.inbox.shared'],
   },
 ];
 

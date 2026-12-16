@@ -728,7 +728,7 @@ integration('SVN Connect (PostgreSQL tạm)', () => {
       await h.customers.chat.send(t.id, customerViewer(principal), conv.id, { body: 'một' });
       const first = (await outbox(t, 'connect.message.sent')).at(-1) as { staffRecipientIds: string[]; recipientPermissions: string[] };
       expect(first.staffRecipientIds).toEqual([]);
-      expect(first.recipientPermissions).toEqual(['connect.inbox.view']);
+      expect(first.recipientPermissions).toEqual(['connect.inbox.shared']);
       await h.staff.assign(t.staff.manager, conv.id, t.staff.agent.userId);
       await h.customers.chat.send(t.id, customerViewer(principal), conv.id, { body: 'hai' });
       const second = (await outbox(t, 'connect.message.sent')).at(-1) as { staffRecipientIds: string[]; recipientPermissions: string[] };

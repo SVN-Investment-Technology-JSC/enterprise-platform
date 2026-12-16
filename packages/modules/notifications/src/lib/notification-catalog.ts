@@ -2268,6 +2268,29 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       data: { conversationId: id(payload, 'conversationId') },
     }),
   }),
+  // Được giao trao đổi / mời vào hội thoại / đồng nghiệp nhắn riêng với khách của mình: bấm vào mở thẳng hội thoại (đã có quyền ngay).
+  directPolicy({
+    eventType: 'connect.access.granted',
+    module: 'chat',
+    category: 'customer-chat',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => {
+      const kind = text(payload, 'kind', 'share');
+      const who = text(payload, 'actorName', 'Đồng nghiệp');
+      const customer = text(payload, 'customerName', 'khách');
+      const note = text(payload, 'note', '');
+      return {
+        title: kind === 'dm' ? 'Đồng nghiệp đã nhắn riêng với khách của bạn' : kind === 'invite' ? 'Bạn được mời vào hội thoại với khách' : 'Bạn được giao trao đổi với khách',
+        body: kind === 'dm' ? `${who} đã nhắn riêng với khách ${customer}.` : `${who} giao bạn trao đổi với khách ${customer}.${note ? ` ${shortText(note, 120)}` : ''}`,
+        deepLink: text(payload, 'deepLink', '/dashboard'),
+        sourceType: 'connect_access',
+        sourceId: `${id(payload, 'conversationId')}:${event.id}`,
+        data: { conversationId: id(payload, 'conversationId') },
+      };
+    },
+  }),
   directPolicy({
     eventType: 'connect.customer.registered',
     module: 'chat',

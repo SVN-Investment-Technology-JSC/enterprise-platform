@@ -3,6 +3,7 @@ import type {
   DataScopeAreaGroup,
   DataScopeModuleDeclaration,
 } from '@enterprise-platform/contracts-identity';
+import { CONNECT_DATA_SCOPE } from '@enterprise-platform/contracts-connect';
 import { CRM_DATA_SCOPE } from '@enterprise-platform/contracts-crm';
 import { HRM_DATA_SCOPE } from '@enterprise-platform/contracts-hrm';
 import { PROCEDURE_DATA_SCOPE } from '@enterprise-platform/contracts-procedure-engine';
@@ -18,6 +19,7 @@ export const DATA_SCOPE_MODULES: readonly DataScopeModuleDeclaration[] = [
   PROCEDURE_DATA_SCOPE,
   WORKSPACE_DATA_SCOPE,
   CRM_DATA_SCOPE,
+  CONNECT_DATA_SCOPE,
 ];
 
 const AREAS = new Map<string, DataScopeAreaDeclaration & { module: string }>();

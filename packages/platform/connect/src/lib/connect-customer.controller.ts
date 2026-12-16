@@ -271,6 +271,25 @@ export class ConnectCustomerController {
     await this.customers.revokeSession(principal, id);
   }
 
+  @Get('me/notifications')
+  @Header('Cache-Control', NO_STORE)
+  async notifications(@Req() request: Request) {
+    return this.customers.notifyPrefs(await this.auth.principal(request));
+  }
+
+  @Put('me/notifications')
+  async setNotifications(@Req() request: Request, @Body() body: { browser?: boolean; app?: boolean; zalo?: boolean }) {
+    const principal = await this.auth.principal(request);
+    this.auth.requireCsrf(request);
+    return this.customers.setNotifyPrefs(principal, body);
+  }
+
+  @Get('push/config')
+  @Header('Cache-Control', NO_STORE)
+  async pushConfig(@Req() request: Request) {
+    return this.customers.pushConfig(await this.auth.principal(request));
+  }
+
   @Post('devices')
   @HttpCode(204)
   async registerDevice(@Req() request: Request, @Body() body: RegisterDeviceBody): Promise<void> {
