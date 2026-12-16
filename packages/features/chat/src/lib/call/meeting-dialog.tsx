@@ -2,7 +2,7 @@
 
 import { DataGrid, toast, type DataGridColumn } from '@enterprise-platform/shared-ui';
 import { DatePickerInput, TimePickerInput } from '@enterprise-platform/shared-ui/date-picker';
-import { CircleHelp, Copy, MoreHorizontal, RefreshCw, Send, Trash2, UserPlus, Video } from 'lucide-react';
+import { CircleHelp, Copy, MoreHorizontal, Send, Trash2, UserPlus, Video } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { chatApi } from '../chat-api';
@@ -35,11 +35,10 @@ async function copyGuestLink(meeting: Meeting): Promise<void> {
 }
 
 const pad = (value: number) => String(value).padStart(2, '0');
-/** Ngày (YYYY-MM-DD) và giờ (HH:mm) theo giờ máy của một thời điểm ISO; sai dạng thì rỗng. */
-function localParts(iso: string | undefined): { date: string; time: string } {
-  const at = iso ? new Date(iso) : null;
-  if (!at || Number.isNaN(at.getTime())) return { date: '', time: '' };
-  return { date: `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`, time: `${pad(at.getHours())}:${pad(at.getMinutes())}` };
+/** Ngày hôm nay (YYYY-MM-DD) theo giờ máy. */
+function todayLocal(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
 const errorText = (cause: unknown, fallback: string) => (cause instanceof Error && cause.message ? cause.message : fallback);
@@ -103,24 +102,10 @@ function OrganizerFields() {
 }
 
 /**
- * Phần thiết lập: tên + thời gian bắt đầu (+ mô tả khi cần), khung "Đường dẫn phòng họp" (trước khi tạo là nút Tạo cuộc họp, tạo xong là link
- * thật với Sao chép, Mời = gửi vào chat, Vào họp ngay; biểu tượng làm mới = tạo cuộc họp khác) và ô cho khách.
+ * Phần thiết lập phòng SẮP tạo: tên + thời gian bắt đầu (+ mô tả khi cần), khung "Đường dẫn phòng họp" (nút Tạo cuộc họp) và ô cho khách.
+ * Tạo xong thì form tự xoá để tạo phòng tiếp ngay; phòng vừa tạo lên đầu "Danh sách phòng họp" (tô sáng), mọi thao tác ở menu "…" của dòng đó.
  */
-function MeetingSetup({
-  api,
-  created,
-  onCreated,
-  onUpdated,
-  onReset,
-  onEnter,
-}: {
-  readonly api: MeetingApi;
-  readonly created: Meeting | null;
-  readonly onCreated: (meeting: Meeting) => void;
-  readonly onUpdated: (meeting: Meeting) => void;
-  readonly onReset: () => void;
-  readonly onEnter: (code: string) => void;
-}) {
+function MeetingSetup({ api, onCreated }: { readonly api: MeetingApi; readonly onCreated: (meeting: Meeting) => void }) {
   const [title, setTitle] = useState('');
   // Ngày và giờ chọn riêng (lịch tháng + cột giờ/phút) để popup vừa cả màn hẹp; ghép lại thành một thời điểm khi tạo.
   const [startDate, setStartDate] = useState('');
@@ -129,13 +114,22 @@ function MeetingSetup({
   const [describing, setDescribing] = useState(false);
   const [allowGuests, setAllowGuests] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [toggling, setToggling] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
 
+  /** Về form trống (giữ nguyên khi tạo lỗi để người dùng sửa). */
+  const clear = () => {
+    setTitle('');
+    setStartDate('');
+    setStartTime('');
+    setDescription('');
+    setDescribing(false);
+    setAllowGuests(false);
+    setError(null);
+  };
+
   const submit = async () => {
-    if (busy || created) return;
+    if (busy) return;
     const name = title.replace(/\s+/g, ' ').trim();
     if (!name) {
       setError('Nhập tên cuộc họp.');
@@ -152,65 +146,42 @@ function MeetingSetup({
     }
     setBusy(true);
     setError(null);
+    let meeting: Meeting;
     try {
       const note = description.trim();
-      const meeting = await api.create({
+      meeting = await api.create({
         title: name,
         ...(time ? { scheduledAt: time.toISOString() } : {}),
         ...(note ? { description: note } : {}),
         ...(allowGuests ? { allowGuests: true } : {}),
       });
-      onCreated(meeting);
     } catch (cause) {
       setError(errorText(cause, 'Không tạo được cuộc họp.'));
-    } finally {
       setBusy(false);
-    }
-  };
-
-  /** Tạo cuộc họp khác: xoá form, bỏ link vừa tạo. */
-  const reset = () => {
-    setTitle('');
-    setStartDate('');
-    setStartTime('');
-    setDescription('');
-    setDescribing(false);
-    setAllowGuests(false);
-    setError(null);
-    onReset();
-    titleRef.current?.focus();
-  };
-
-  /** Tạo xong thì ô khách đổi thẳng cuộc họp vừa tạo (cùng thao tác bật/tắt khách của danh sách). */
-  const changeGuests = async (value: boolean) => {
-    if (!created) {
-      setAllowGuests(value);
       return;
     }
-    if (!api.setGuests || toggling) return;
-    setToggling(true);
+    onCreated(meeting);
+    clear();
+    setBusy(false);
+    titleRef.current?.focus();
+    // Tự sao chép link để dán ngay; không sao chép được thì vẫn là tạo thành công.
+    let copied = false;
     try {
-      onUpdated(await api.setGuests(created.id, value));
-      guestToast(value);
-    } catch (cause) {
-      toast.error(errorText(cause, 'Không đổi được tuỳ chọn cho khách.'));
-    } finally {
-      setToggling(false);
+      copied = await copyText(meeting.url);
+    } catch {
+      copied = false;
     }
+    toast.success(copied ? 'Đã tạo cuộc họp và sao chép link.' : 'Đã tạo cuộc họp.');
   };
 
-  const locked = Boolean(created) || busy;
-  const shown = created ? localParts(created.scheduledAt) : { date: startDate, time: startTime };
   return (
     <>
       <div className={styles.meetingField}>
         <div className={styles.fieldHeader}>
           <span className={styles.meetingLabel}>Tên cuộc họp và thời gian bắt đầu</span>
-          {created ? null : (
-            <span className={styles.fieldHint}>
-              {title.length}/{MEETING_TITLE_MAX}
-            </span>
-          )}
+          <span className={styles.fieldHint}>
+            {title.length}/{MEETING_TITLE_MAX}
+          </span>
         </div>
         <div className={styles.meetingTitleRow}>
           <input
@@ -218,9 +189,9 @@ function MeetingSetup({
             id="meeting-title"
             aria-label="Tên cuộc họp"
             className={`${styles.meetingInput} ${styles.meetingTitleInput}`}
-            value={created ? created.title : title}
+            value={title}
             maxLength={MEETING_TITLE_MAX}
-            readOnly={locked}
+            readOnly={busy}
             autoFocus
             placeholder="Ví dụ: Họp giao ban tuần"
             onChange={(event) => setTitle(event.target.value)}
@@ -233,31 +204,31 @@ function MeetingSetup({
               id="meeting-date"
               aria-label="Ngày bắt đầu"
               placeholder="Ngày bắt đầu"
-              value={shown.date}
+              value={startDate}
               onChange={(value) => {
                 setStartDate(value);
                 if (!value) setStartTime('');
               }}
-              disabled={locked}
+              disabled={busy}
               height={38}
             />
           </div>
           <div className={styles.meetingClock} title="Giờ bắt đầu">
             <TimePickerInput
               aria-label="Giờ bắt đầu"
-              value={shown.time}
+              value={startTime}
               onChange={(value) => {
                 setStartTime(value);
                 // Chọn giờ trước khi chọn ngày: lấy ngày hôm nay (như "Today" của mẫu), đổi ngày sau nếu cần.
-                if (!startDate) setStartDate(localParts(new Date().toISOString()).date);
+                if (!startDate) setStartDate(todayLocal());
               }}
-              disabled={locked}
+              disabled={busy}
               height={38}
               minuteStep={5}
             />
           </div>
         </div>
-        {created ? null : describing ? (
+        {describing ? (
           <textarea
             id="meeting-description"
             aria-label="Mô tả"
@@ -284,66 +255,15 @@ function MeetingSetup({
         <h4 id="meeting-link-label">Đường dẫn phòng họp</h4>
         <div className={styles.meetingLinkRow}>
           <div className={styles.meetingLinkField}>
-            <input
-              id="meeting-link-url"
-              aria-label="Link cuộc họp"
-              readOnly
-              value={created?.url ?? ''}
-              placeholder="Có link sau khi tạo cuộc họp"
-              onFocus={(event) => event.currentTarget.select()}
-            />
-            {created ? (
-              <button type="button" className={styles.meetingIconButton} aria-label="Tạo cuộc họp khác" title="Tạo cuộc họp khác" onClick={reset}>
-                <RefreshCw aria-hidden="true" size={16} />
-              </button>
-            ) : null}
+            <input id="meeting-link-url" aria-label="Link cuộc họp" readOnly value="" placeholder="Có link sau khi tạo cuộc họp" />
           </div>
-          {created ? (
-            <button type="button" className={styles.meetingPrimary} aria-label="Sao chép link" onClick={() => void copyLink(created)}>
-              <Copy aria-hidden="true" size={15} /> Sao chép
-            </button>
-          ) : (
-            <button type="button" className={styles.meetingPrimary} disabled={busy} onClick={() => void submit()}>
-              {busy ? 'Đang tạo…' : 'Tạo cuộc họp'}
-            </button>
-          )}
+          <button type="button" className={styles.meetingPrimary} disabled={busy} onClick={() => void submit()}>
+            {busy ? 'Đang tạo…' : 'Tạo cuộc họp'}
+          </button>
         </div>
-        {created?.guestUrl ? (
-          <div className={styles.meetingLinkRow}>
-            <div className={styles.meetingLinkField}>
-              <span className={styles.meetingGuestTag}>Khách</span>
-              <input
-                id="meeting-guest-url"
-                aria-label="Link cho khách (người ngoài công ty)"
-                readOnly
-                value={created.guestUrl}
-                onFocus={(event) => event.currentTarget.select()}
-              />
-            </div>
-            <button type="button" className={styles.meetingSecondary} aria-label="Sao chép lời mời cho khách" title="Sao chép lời mời cho khách" onClick={() => void copyGuestLink(created)}>
-              <UserPlus aria-hidden="true" size={15} /> Mời khách
-            </button>
-          </div>
-        ) : null}
-        {created ? (
-          <div className={styles.meetingInviteRow}>
-            <button type="button" className={styles.meetingSecondary} onClick={() => onEnter(created.code)}>
-              <Video aria-hidden="true" size={16} /> Vào họp ngay
-            </button>
-            <button type="button" className={styles.meetingPrimary} aria-label="Mời: gửi vào chat" title="Gửi link họp vào cuộc trò chuyện" onClick={() => setSending(true)}>
-              <Send aria-hidden="true" size={15} /> Mời
-            </button>
-          </div>
-        ) : null}
       </section>
 
-      <GuestToggle
-        id="meeting-allow-guests"
-        checked={created ? created.allowGuests === true : allowGuests}
-        disabled={busy || toggling || (Boolean(created) && !api.setGuests)}
-        onChange={(value) => void changeGuests(value)}
-      />
-      {sending && created ? <SendToChat meeting={created} onClose={() => setSending(false)} /> : null}
+      <GuestToggle id="meeting-allow-guests" checked={allowGuests} disabled={busy} onChange={setAllowGuests} />
     </>
   );
 }
@@ -649,13 +569,14 @@ function MeetingTable({
 }
 
 /**
- * Hộp "Họp trực tuyến" (một màn, theo mẫu): người tổ chức, tên + thời gian bắt đầu, khung đường dẫn phòng họp (Tạo cuộc họp → Sao chép /
- * Mời vào chat / Vào họp ngay), cho khách tham gia, và danh sách phòng họp của tôi (menu "…": Vào họp, Sao chép, Mời, khách, Thu hồi do
- * người tạo). `api` để thử nghiệm bằng dữ liệu giả.
+ * Hộp "Họp trực tuyến" (một màn, theo mẫu): người tổ chức, tên + thời gian bắt đầu, khung đường dẫn phòng họp (nút Tạo cuộc họp), cho khách
+ * tham gia, và danh sách phòng họp của tôi. Tạo xong form tự xoá, link tự sao chép, phòng mới lên đầu danh sách (tô sáng); menu "…" của
+ * mỗi dòng: Vào họp, Sao chép, Mời (gửi vào chat), khách, Thu hồi do người tạo. `api` để thử nghiệm bằng dữ liệu giả.
  */
 export function MeetingDialog({ onClose, api = defaultApi }: { readonly onClose: () => void; readonly api?: MeetingApi }) {
   const opener = useMeetingOpener();
-  const [created, setCreated] = useState<Meeting | null>(null);
+  // Phòng vừa tạo: tô sáng dòng đó trong danh sách.
+  const [lastCreated, setLastCreated] = useState<string | null>(null);
   const [items, setItems] = useState<readonly Meeting[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
 
@@ -677,7 +598,6 @@ export function MeetingDialog({ onClose, api = defaultApi }: { readonly onClose:
 
   const replace = (meeting: Meeting) => {
     setItems((current) => (current ?? []).map((item) => (item.id === meeting.id ? meeting : item)));
-    setCreated((current) => (current?.id === meeting.id ? meeting : current));
   };
 
   return (
@@ -686,26 +606,21 @@ export function MeetingDialog({ onClose, api = defaultApi }: { readonly onClose:
         <OrganizerFields />
         <MeetingSetup
           api={api}
-          created={created}
           onCreated={(meeting) => {
-            setCreated(meeting);
-            setItems((current) => (current ? [meeting, ...current.filter((item) => item.id !== meeting.id)] : current));
+            setLastCreated(meeting.id);
+            setItems((current) => [meeting, ...(current ?? []).filter((item) => item.id !== meeting.id)]);
           }}
-          onUpdated={replace}
-          onReset={() => setCreated(null)}
-          onEnter={enter}
         />
         <MeetingTable
           api={api}
           items={items}
           error={listError}
-          highlight={created?.id ?? null}
+          highlight={lastCreated}
           onReload={load}
           onEnter={enter}
           onUpdated={replace}
           onRemoved={(meeting) => {
             setItems((current) => (current ?? []).filter((item) => item.id !== meeting.id));
-            setCreated((current) => (current?.id === meeting.id ? null : current));
           }}
         />
       </div>

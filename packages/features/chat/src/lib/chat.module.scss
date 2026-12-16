@@ -4440,8 +4440,7 @@ $meeting-line: var(--ept-neutral-300, #cbd5e1);
     flex-basis: 100%;
   }
 
-  .meetingLinkRow > button,
-  .meetingInviteRow > button {
+  .meetingLinkRow > button {
     flex: 1 1 0;
   }
 }
@@ -4556,14 +4555,6 @@ $meeting-line: var(--ept-neutral-300, #cbd5e1);
   }
 }
 
-.meetingInviteRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
 .meetingGuestTag {
   display: inline-flex;
   flex-shrink: 0;
@@ -4576,10 +4567,6 @@ $meeting-line: var(--ept-neutral-300, #cbd5e1);
   font-size: 11px;
   font-style: normal;
   font-weight: 700;
-}
-
-.meetingLinkField .meetingGuestTag {
-  align-self: center;
 }
 
 .meetingGuestToggle {

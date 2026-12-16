@@ -34,8 +34,7 @@
     '.box{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fff}.box h2{margin:0;font-size:12.5px;font-weight:700;color:#1e293b}',
     '.lrow{display:flex;gap:6px;align-items:center}.lnk{flex:1;min-width:0;height:34px;display:flex;align-items:center;gap:4px;padding:0 3px 0 10px;border:1px solid var(--field);border-radius:8px;background:var(--soft)}',
     '.lnk input{flex:1;height:100%;padding:0;border:0;background:transparent;font-style:italic;font-size:12px;text-overflow:ellipsis}.lnk input:focus{box-shadow:none}.lnk input::placeholder{color:#94a3b8}',
-    '.tag{display:inline-flex;align-self:flex-start;padding:1px 7px;border-radius:999px;background:rgb(22 163 74/12%);color:var(--go-strong);font-size:10.5px;font-weight:700;font-style:normal;flex:none}.lnk .tag{align-self:center}',
-    '.acts{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap}',
+    '.tag{display:inline-flex;align-self:flex-start;padding:1px 7px;border-radius:999px;background:rgb(22 163 74/12%);color:var(--go-strong);font-size:10.5px;font-weight:700;font-style:normal;flex:none}',
     '.add{align-self:flex-start;border:0;background:transparent;color:#1d4ed8;padding:0;font-size:12px;font-weight:600}.add:hover{text-decoration:underline}',
     '.chk{display:flex;align-items:center;gap:8px}.chk input{width:17px;height:17px;margin:0;flex:none;accent-color:var(--go);cursor:pointer}.chk label{font-weight:600;cursor:pointer}.help{display:inline-flex;color:#94a3b8;cursor:help}',
     '.err{margin:0;color:var(--danger);white-space:pre-wrap;font-size:12px}.empty{padding:14px;text-align:center;color:var(--mute)}',
@@ -61,7 +60,6 @@
     video: '<path d="m16 13 5.2 3.1a.5.5 0 0 0 .8-.4V8.3a.5.5 0 0 0-.8-.4L16 11"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
     back: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>',
     copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
-    refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
     more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
     help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
     trash: '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
@@ -146,7 +144,7 @@
     return CODE.test(code) ? code : null;
   }
 
-  var S = { mine: [], created: null, loading: true, error: '', room: null, sort: null, widths: {}, menuFor: null };
+  var S = { mine: [], lastCreated: null, loading: true, error: '', room: null, sort: null, widths: {}, menuFor: null };
   var listBox, roomBox, F = {};
   var NARROW = 720;
 
@@ -185,23 +183,21 @@
     roomBox.appendChild(el('div', { id: 'frameBox' }, [frame]));
   }
 
-  // ---- thao tác trên một cuộc họp (dùng chung cho khung đường dẫn và menu "…") ----
+  // ---- thao tác trên một cuộc họp (menu "…" của dòng) ----
   function replaceMeeting(id, patch) {
     S.mine = S.mine.map(function (x) { return x.id === id ? Object.assign({}, x, patch) : x; });
-    if (S.created && S.created.id === id) S.created = Object.assign({}, S.created, patch);
   }
   function setGuests(meeting, want) {
     return api('/' + encodeURIComponent(meeting.id), { method: 'PATCH', body: JSON.stringify({ allowGuests: want }) }).then(function (updated) {
       var m = asMeeting(updated);
       replaceMeeting(meeting.id, m ? { allowGuests: m.allowGuests, guestUrl: m.guestUrl } : { allowGuests: want });
-      renderSetup(); renderList();
+      renderList();
       toast(want ? 'Đã cho khách tham gia. Gửi link khách để mời.' : 'Đã tắt cho khách: khách không vào thêm được nữa.');
-    }).catch(function (e) { renderSetup(); renderList(); toast(msg(e, 'Không đổi được cài đặt khách.'), true); });
+    }).catch(function (e) { renderList(); toast(msg(e, 'Không đổi được cài đặt khách.'), true); });
   }
   function revoke(meeting) {
     return api('/' + encodeURIComponent(meeting.id), { method: 'DELETE' }).then(function () {
       S.mine = S.mine.filter(function (m) { return m.id !== meeting.id; });
-      if (S.created && S.created.id === meeting.id) { S.created = null; renderSetup(); }
       if (S.room && S.room.code === meeting.code) leaveRoom();
       closeMenu(); renderList(); toast('Đã thu hồi link.');
     }).catch(function (e) { toast(msg(e, 'Không thu hồi được.'), true); });
@@ -288,7 +284,7 @@
   }
   function row(meeting) {
     var live = S.room && S.room.code === meeting.code;
-    var isNew = S.created && S.created.id === meeting.id;
+    var isNew = S.lastCreated === meeting.id;
     var when = meeting.scheduledAt ? 'Dự kiến ' + fmtTime(meeting.scheduledAt) : meeting.createdAt ? 'Tạo ' + fmtTime(meeting.createdAt) : '';
     var more = el('button', { type: 'button', class: 'ico more', title: 'Chi tiết', 'aria-label': 'Chi tiết: ' + meeting.title, 'aria-haspopup': 'menu', html: svg('more') });
     more.addEventListener('click', function () { if (S.menuFor === meeting.id) closeMenu(); else openMenu(meeting, more); });
@@ -345,32 +341,20 @@
     }).catch(function () { /* chỉ để hiển thị */ });
   }
 
-  // ---- thiết lập: tên + thời gian, khung đường dẫn, ô khách ----
-  function resetForm() {
-    S.created = null;
+  // ---- thiết lập phòng SẮP tạo: tên + thời gian, khung đường dẫn (nút Tạo), ô khách. Tạo xong form tự xoá để tạo tiếp ngay. ----
+  function clearForm() {
     F.title.value = ''; F.when.value = ''; F.desc.value = ''; F.desc.hidden = true; F.descBtn.hidden = false; F.guest.checked = false; F.error.textContent = '';
-    renderSetup(); renderList(); F.title.focus();
+    F.count.textContent = '0/120';
   }
-  function renderSetup() {
-    var m = S.created;
-    F.title.readOnly = !!m; F.when.readOnly = !!m;
-    if (m) { F.title.value = m.title; F.when.value = m.scheduledAt && !isNaN(Date.parse(m.scheduledAt)) ? localValue(new Date(m.scheduledAt)) : ''; }
-    F.count.hidden = !!m; F.descBtn.hidden = !!m || !F.desc.hidden; if (m) F.desc.hidden = true;
-    F.link.value = m ? m.url : '';
-    F.refresh.hidden = !m;
-    F.submit.hidden = !!m; F.copy.hidden = !m;
-    F.guestRow.hidden = !(m && m.guestUrl); F.guestLink.value = m && m.guestUrl ? m.guestUrl : '';
-    F.actRow.hidden = !m;
-    F.guest.checked = m ? m.allowGuests === true : F.guest.checked;
-    F.guest.disabled = false;
-    F.count.textContent = F.title.value.length + '/120';
-  }
-  function localValue(d) {
-    function p(n) { return (n < 10 ? '0' : '') + n; }
-    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+  /** Sao chép không báo (để gộp vào thông báo "Đã tạo"); trả về có chép được không. */
+  function copyQuiet(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(function () { return true; }, function () { return false; });
+    } catch (e) { /* WebView không cho */ }
+    return Promise.resolve(false);
   }
   function create() {
-    if (S.created) return;
+    if (F.submit.disabled) return;
     var name = F.title.value.trim(); if (!name) { F.error.textContent = 'Nhập tên cuộc họp.'; F.title.focus(); return; }
     F.error.textContent = ''; F.submit.disabled = true; F.submit.textContent = 'Đang tạo…';
     var body = { title: name };
@@ -379,9 +363,10 @@
     if (F.guest.checked) body.allowGuests = true;
     api('', { method: 'POST', body: JSON.stringify(body) }).then(function (created) {
       var m = asMeeting(created); if (!m) throw { message: 'Máy chủ trả về dữ liệu cuộc họp không hợp lệ.' };
-      S.created = m; S.mine = [m].concat(S.mine.filter(function (x) { return x.id !== m.id; }));
-      F.desc.value = '';
-      renderSetup(); renderList(); toast('Đã tạo cuộc họp.');
+      // Phòng mới lên đầu danh sách (tô sáng), form trống để tạo tiếp; link tự sao chép nếu được.
+      S.lastCreated = m.id; S.mine = [m].concat(S.mine.filter(function (x) { return x.id !== m.id; }));
+      clearForm(); renderList(); F.title.focus();
+      copyQuiet(m.url).then(function (ok) { toast(ok ? 'Đã tạo cuộc họp và sao chép link.' : 'Đã tạo cuộc họp.'); });
     }).catch(function (e) { F.error.textContent = msg(e, 'Không tạo được cuộc họp.'); }).then(function () { F.submit.disabled = false; F.submit.textContent = 'Tạo cuộc họp'; });
   }
 
@@ -408,29 +393,14 @@
       el('div', { class: 'two' }, [F.title, F.when]), F.descBtn, F.desc, F.error
     ]);
 
-    F.link = el('input', { readonly: true, placeholder: 'Có link sau khi tạo cuộc họp', 'aria-label': 'Link cuộc họp', onfocus: function () { F.link.select(); } });
-    F.refresh = el('button', { type: 'button', class: 'ico', title: 'Tạo cuộc họp khác', 'aria-label': 'Tạo cuộc họp khác', html: svg('refresh'), onclick: resetForm });
+    F.link = el('input', { readonly: true, tabindex: '-1', placeholder: 'Có link sau khi tạo cuộc họp', 'aria-label': 'Link cuộc họp' });
     F.submit = el('button', { type: 'button', class: 'btn pri', text: 'Tạo cuộc họp', onclick: create });
-    F.copy = el('button', { type: 'button', class: 'btn pri', 'aria-label': 'Sao chép link', html: svg('copy') + '<span>Sao chép</span>', onclick: function () { if (S.created) copy(S.created.url, 'Đã sao chép link nội bộ.'); } });
-    F.guestLink = el('input', { readonly: true, 'aria-label': 'Link cho khách', onfocus: function () { F.guestLink.select(); } });
-    F.guestRow = el('div', { class: 'lrow' }, [
-      el('div', { class: 'lnk' }, [el('span', { class: 'tag', text: 'Khách' }), F.guestLink]),
-      el('button', { type: 'button', class: 'btn', title: 'Sao chép link cho khách', 'aria-label': 'Sao chép link cho khách', html: svg('copy') + '<span>Sao chép</span>', onclick: function () { if (S.created) copy(S.created.guestUrl, 'Đã sao chép link cho khách.'); } })
-    ]);
-    F.actRow = el('div', { class: 'acts' }, [
-      el('button', { type: 'button', class: 'btn', html: svg('video') + '<span>Vào họp ngay</span>', onclick: function () { if (S.created) enterRoom(S.created.code, S.created.title); } })
-    ]);
     var linkBox = el('section', { class: 'box', 'aria-label': 'Đường dẫn phòng họp' }, [
       el('h2', { text: 'Đường dẫn phòng họp' }),
-      el('div', { class: 'lrow' }, [el('div', { class: 'lnk' }, [F.link, F.refresh]), F.submit, F.copy]),
-      F.guestRow, F.actRow
+      el('div', { class: 'lrow' }, [el('div', { class: 'lnk' }, [F.link]), F.submit])
     ]);
 
     F.guest = el('input', { type: 'checkbox', id: 'newGuests' });
-    F.guest.addEventListener('change', function () {
-      if (!S.created) return;
-      F.guest.disabled = true; setGuests(S.created, F.guest.checked);
-    });
     var guestRow = el('div', { class: 'chk' }, [F.guest, el('label', { for: 'newGuests', text: 'Cho phép khách tham gia cuộc họp' }),
       el('span', { class: 'help', title: GUEST_HINT, 'aria-label': GUEST_HINT, role: 'img', html: svg('help') })]);
 
@@ -453,7 +423,7 @@
     document.body.appendChild(side);
     document.body.appendChild(roomBox);
     window.addEventListener('resize', function () { applyWidth(); closeMenu(); });
-    applyWidth(); renderSetup(); renderRoom();
+    applyWidth(); renderRoom();
   }
   function start() { build(); post({ type: 'ready' }); load(); loadOrganizer(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
