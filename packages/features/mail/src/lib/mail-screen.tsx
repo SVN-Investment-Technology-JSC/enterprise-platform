@@ -106,7 +106,7 @@ export function MailScreen() {
       {broken.length ? (
         <p role="alert" className="flex items-center gap-2 bg-red-50 px-4 py-1.5 text-[13px] text-red-800">
           Mật khẩu hộp thư {broken.map((account) => account.email).join(', ')} không còn đúng; hệ thống đã dừng tự thử lại.
-          <button type="button" className="cursor-pointer font-semibold underline" onClick={() => setDialog('settings')}>
+          <button type="button" className="cursor-pointer font-semibold underline" onClick={() => { setTab('account'); setDialog('settings'); }}>
             Nhập lại
           </button>
         </p>

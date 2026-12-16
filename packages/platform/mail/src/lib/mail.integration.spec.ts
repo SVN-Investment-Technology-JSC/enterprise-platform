@@ -114,6 +114,18 @@ describeIf('Mail với máy chủ IMAP/SMTP giả', () => {
     expect((await service.list(bob, { folder: 'INBOX' })).total).toBe(0);
   });
 
+  it('mật khẩu đã lưu không giải mã được (khoá máy chủ đổi): báo nhập lại ở Cài đặt Mail và đánh dấu hộp thư để giao diện hiện dải "Nhập lại"', async () => {
+    const eve = principal('erve');
+    const account = await service.connectAccount(eve, { email: 'alice@erp.test', password: 'alice-pass' });
+    // Mô phỏng khoá khác: thay bản mã bằng bản mã của khoá lạ.
+    const other = MailSecrets.fromSecret('mot-khoa-khac-hoan-toan-0123456789-abcdef');
+    const row = store.rows.get(account.id)!;
+    store.rows.set(account.id, { ...row, passwordCipher: other.encrypt('alice-pass', row.id) });
+    await expect(service.folders(eve, account.id)).rejects.toMatchObject({ code: 'MAIL_AUTH_FAILED', message: expect.stringContaining('Cài đặt Mail') });
+    expect((await store.accounts('t1', 'erve')).find((item) => item.id === account.id)?.status).toBe('auth_failed');
+    await service.disconnectAccount(eve, account.id);
+  });
+
   it('chỉ đọc được hộp thư của chính mình', async () => {
     const list = await service.list(alice, { folder: 'INBOX' });
     expect(list.items.every((item) => item.from?.address !== 'bob@erp.test')).toBe(true);
@@ -140,6 +152,9 @@ describeIf('Mail với máy chủ IMAP/SMTP giả', () => {
       expect((await service.folders(dave, account.id)).some((folder) => folder.path === 'KhachHang')).toBe(true);
       await service.move(dave, { accountId: account.id, folder: 'INBOX', uids: [uid], target: 'KhachHang' });
       expect((await service.list(dave, { account: account.id, folder: 'KhachHang' })).total).toBe(1);
+      // Đổi tên trùng tên cũ: bỏ qua, không lỗi "Can't rename mailbox to itself" của máy chủ.
+      await expect(service.manageFolder(dave, 'rename', { accountId: account.id, path: 'KhachHang', newPath: 'KhachHang' })).resolves.toBeUndefined();
+      expect((await service.folders(dave, account.id)).some((folder) => folder.path === 'KhachHang')).toBe(true);
       await service.manageFolder(dave, 'rename', { accountId: account.id, path: 'KhachHang', newPath: 'KhachHangMoi' });
       expect((await service.folders(dave, account.id)).some((folder) => folder.path === 'KhachHangMoi')).toBe(true);
       await expect(service.manageFolder(dave, 'delete', { accountId: account.id, path: 'INBOX' })).rejects.toMatchObject({ code: 'MAIL_INVALID' });
