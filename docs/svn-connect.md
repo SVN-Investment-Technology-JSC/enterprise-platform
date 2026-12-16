@@ -148,6 +148,13 @@ Dùng LẠI họp bằng link của ERP (LiveKit, `docs/meeting-link-api.md`), k
 - PWA: `manifest.webmanifest` + service worker `/connect-sw.js` (đăng ký khi mở cổng; nhận Web Push; khi mất mạng mở trang `/connect-offline.html`; KHÔNG lưu trang hay dữ liệu chat vào bộ nhớ đệm).
 - Turnstile: khi Super admin cấu hình khoá site, trang đích hiện ô kiểm tra và chỉ mở nút "Bắt đầu chat" khi có token; máy chủ kiểm lại token (CSP của cổng khách chỉ thêm `challenges.cloudflare.com` cho script và khung).
 
+#### 4.3.9. Zalo (sau giao diện, chỉ chạy khi OA đã cấu hình đủ VÀ đã nhập mẫu tương ứng)
+
+- Super admin nhập thêm hai mẫu ZNS: "Có tin nhắn mới" (một tham số: tên doanh nghiệp, KHÔNG kèm nội dung tin) và "Lời mời" (tham số tên khách và link). Trống = tính năng ẩn/bỏ qua.
+- Worker (`createZaloCustomerNotifier`): khi không kênh đẩy nào gửi được và khách đã xác minh số, chưa tắt Zalo thì báo qua Zalo, tối đa một tin mỗi 30 phút cho mỗi khách (`customer_accounts.zalo_notified_at`).
+- Nhân viên: `POST customers/:id/zalo-invite` (cần `connect.invite.manage`, `capabilities.canSendZalo`) cấp link mới và gửi tới số của khách, tối đa một lần mỗi 5 phút; Zalo lỗi vẫn trả `{sent: false, path}` để gửi cách khác. Có audit `customer.zalo-invite`.
+- CHƯA kiểm với Zalo thật (địa chỉ/tham số theo tài liệu công khai, kiểm bằng máy chủ Zalo giả); mẫu ZNS phải được Zalo duyệt trước khi dùng.
+
 ### 4.4. Super admin (`/api/platform/v1/connect-admin`, chỉ web)
 
 `GET` (tổng quan, KHÔNG có bí mật) · `PUT zalo` (ghi-chỉ App Secret/refresh token) · `POST zalo/refresh` · `POST zalo/test` · `PUT settings` (kênh Zalo, thông số OTP, khách vãng lai) · `GET|PUT tenants/:id/overrides`.
@@ -196,7 +203,7 @@ Trang tài liệu `developers.zalo.me` là ứng dụng một trang nên công c
 
 Chưa làm (có chỗ trong schema/API, KHÔNG phải do cô lập bảo mật):
 - Gọi với khách: đã có qua họp bằng link (4.3.7); chưa có chuông cuộc gọi đến cho khách và khách chưa chủ động gọi nhân viên.
-- Thông báo Zalo "có tin nhắn mới" và gửi link qua Zalo: mới có giao diện (`CustomerZaloNotifier`), CHƯA có bản cài thật (cần mẫu giao dịch được duyệt). Web Push/FCM cho khách đã có bộ gửi ở worker nhưng CHƯA kiểm với dịch vụ push thật.
+- Zalo "có tin nhắn mới" và gửi link qua Zalo: đã cài sau giao diện (4.3.9) nhưng CHƯA kiểm với Zalo thật (cần OA và mẫu ZNS được duyệt). Web Push/FCM cho khách có bộ gửi ở worker nhưng CHƯA kiểm với dịch vụ push thật.
 - Chưa làm: nhắc hẹn, xem trước tệp Office, chia sẻ vị trí TRỰC TIẾP, nút quay video trong cổng khách (nhận và phát video tệp thì có), "đang nhập" hai chiều (socket khách → nhân viên có ở máy chủ nhưng chưa nối giao diện; nhân viên → khách chưa có).
 - Cổng khách: PWA mới ở mức vỏ ngoại tuyến + thông báo đẩy (chưa có đồng bộ nền); Turnstile chưa kiểm với khoá thật.
 - Quét virus: chỉ có điểm móc `FileScanner` (mặc định không quét, tệp ghi `not_scanned`). Cờ `verifiedOnlyFiles` đã chặn tài liệu của khách chưa xác minh (xem 4.3.6).

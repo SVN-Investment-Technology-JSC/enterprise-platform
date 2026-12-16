@@ -235,6 +235,7 @@ export function CustomerDirectory({ caps, meId, groups, onOpen, onChanged }: { c
   const [rows, setRows] = useState<StaffCustomer[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState<string>();
+  const [notice, setNotice] = useState<string>();
   const [resend, setResend] = useState<string>();
   const [groupDialog, setGroupDialog] = useState(false);
   const [title, setTitle] = useState('');
@@ -258,6 +259,7 @@ export function CustomerDirectory({ caps, meId, groups, onOpen, onChanged }: { c
         </div>
       ) : null}
       {error ? <p className={styles.err} role="alert">{error}</p> : null}
+      {notice ? <p className={styles.muted} role="status">{notice}</p> : null}
       {rows.length === 0 ? <div className={styles.empty}>Không có khách</div> : null}
       {rows.map((c) => (
         <div key={c.id} className={styles.bar} style={{ display: 'grid', gap: 4, padding: 8 }}>
@@ -284,6 +286,7 @@ export function CustomerDirectory({ caps, meId, groups, onOpen, onChanged }: { c
                 onChange={(value) => { if (value) void staffApi.updateGroup(value, { addCustomerIds: [c.id] }).then(onChanged).catch(fail); }}
               />
             ) : null}
+            {caps.canSendZalo && c.phone && c.verification === 'guest' && c.status === 'active' ? <button type="button" className={styles.btn} onClick={() => void staffApi.zaloInvite(c.id).then((r) => { if (r.sent) { setError(undefined); setNotice(`Đã gửi qua Zalo cho ${c.displayName}`); } else { setError(r.reason); setResend(r.path); } }).catch(fail)}>Gửi qua Zalo</button> : null}
             {caps.canInvite && c.verification === 'guest' && c.status === 'active' && c.canShare ? <button type="button" className={styles.btn} onClick={() => void staffApi.resendLink(c.id).then((r) => setResend(r.path)).catch(fail)}><Link2 size={14} /> {none(c) || c.pending ? 'Gửi lại link' : 'Link mới'}</button> : null}
           </div>
         </div>

@@ -65,7 +65,7 @@ integration('Zalo OA: máy chủ Zalo giả (CHƯA kiểm với Zalo thật)', (
     seen.length = 0;
     refreshCounter = 0;
     Object.assign(behaviour, { znsError: 0, znsFailFirstWithInvalidToken: false, refreshFails: false, refreshDelayMs: 0 });
-    await h.platformPool.query(`UPDATE connect_platform_schema.zalo_oa_config SET app_id = '', oa_id = '', otp_template_id = '', app_secret_cipher = NULL, refresh_token_cipher = NULL, access_token_cipher = NULL, access_token_expires_at = NULL, last_error = NULL, consecutive_failures = 0`);
+    await h.platformPool.query(`UPDATE connect_platform_schema.zalo_oa_config SET app_id = '', oa_id = '', otp_template_id = '', notify_template_id = '', invite_template_id = '', app_secret_cipher = NULL, refresh_token_cipher = NULL, access_token_cipher = NULL, access_token_expires_at = NULL, last_error = NULL, consecutive_failures = 0`);
   });
 
   const service = () => new ZaloOaService(h.platform, ConnectSecrets.fromSecret(SECRET), new ZaloOaClient({ znsUrl: `${base}/zns`, oauthUrl: `${base}/oauth` }));
@@ -172,5 +172,24 @@ integration('Zalo OA: máy chủ Zalo giả (CHƯA kiểm với Zalo thật)', (
     await zalo.sendTest('+84912345678');
     const last = seen.filter((s) => s.url === '/zns').at(-1);
     expect(JSON.parse(last?.body ?? '{}').phone).toBe('84912345678');
+  });
+
+  it('tin "Bạn có tin nhắn mới" và lời mời: dùng mẫu riêng, tham số đúng, chỉ gửi khi đã nhập mẫu', async () => {
+    const zalo = service();
+    await configure(zalo);
+    expect(await zalo.noticeReady('notify')).toBe(false);
+    expect(await zalo.noticeReady('invite')).toBe(false);
+    await expect(zalo.sendNewMessageNotice({ phoneE164: '+84901234567', businessName: 'Công ty A', trackingId: 't1' })).rejects.toMatchObject({ status: 409 });
+    await zalo.save({ notifyTemplateId: 'tpl-new', notifyParamName: 'doanh_nghiep', inviteTemplateId: 'tpl-invite', inviteNameParam: 'ten', inviteLinkParam: 'duong_dan' }, '00000000-0000-0000-0000-000000000001');
+    expect(await zalo.noticeReady('notify')).toBe(true);
+    await zalo.sendNewMessageNotice({ phoneE164: '+84901234567', businessName: 'Công ty A', trackingId: 't2' });
+    const notice = JSON.parse(seen.filter((x) => x.url === '/zns').at(-1)?.body ?? '{}');
+    expect(notice).toMatchObject({ phone: '84901234567', template_id: 'tpl-new', template_data: { doanh_nghiep: 'Công ty A' } });
+    // "Có tin nhắn mới" không kèm nội dung tin.
+    expect(JSON.stringify(notice)).not.toMatch(/nội dung|excerpt/i);
+    await zalo.sendInvite({ phoneE164: '+84901234567', name: 'Chị Lan', link: 'https://connect.svndts.com/cty-a/moi/abc', trackingId: 't3' });
+    expect(JSON.parse(seen.filter((x) => x.url === '/zns').at(-1)?.body ?? '{}')).toMatchObject({ template_id: 'tpl-invite', template_data: { ten: 'Chị Lan', duong_dan: 'https://connect.svndts.com/cty-a/moi/abc' } });
+    // Tên tham số sai bị từ chối.
+    await expect(zalo.save({ inviteLinkParam: 'có dấu cách' }, '00000000-0000-0000-0000-000000000001')).rejects.toMatchObject({ status: 400 });
   });
 });

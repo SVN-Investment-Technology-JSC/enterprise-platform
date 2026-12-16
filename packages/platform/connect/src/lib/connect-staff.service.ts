@@ -52,6 +52,12 @@ function escapeLike(value: string): string {
   return value.slice(0, 80).replace(/[\\%_]/g, (m) => '\\' + m);
 }
 
+/** Phần Zalo mà nhân viên dùng: mẫu lời mời đã cấu hình chưa, và gửi lời mời. Hiện thực ở `ZaloOaService`. */
+export interface StaffZaloPort {
+  noticeReady(kind: 'invite'): Promise<boolean>;
+  sendInvite(input: { phoneE164: string; name: string; link: string; trackingId: string }): Promise<unknown>;
+}
+
 export type StaffPrincipal = Pick<TenantUserPrincipal, 'tenantId' | 'userId' | 'displayName' | 'roles' | 'permissions'>;
 
 export interface InboxQuery {
@@ -82,6 +88,8 @@ export class ConnectStaffService {
     private readonly storage: ConnectStorage,
     private readonly scanner: FileScanner,
     private readonly portalOrigin: string | null,
+    /** Gửi link mời qua Zalo (OA chung); vắng = tính năng ẩn. */
+    private readonly zalo: StaffZaloPort | null = null,
   ) {}
 
   /* --------------------------------- Quyền --------------------------------- */
@@ -104,6 +112,7 @@ export class ConnectStaffService {
       canMessageAnyCustomer: enabled && staffCan(p, CONNECT_PERMISSIONS.customerMessage),
       canManageSharedInbox: enabled && staffCan(p, CONNECT_PERMISSIONS.inboxShared),
       canConfigure: enabled && this.canConfigure(p),
+      canSendZalo: enabled && staffCan(p, CONNECT_PERMISSIONS.inviteManage) && Boolean(this.zalo) && (await this.zalo?.noticeReady('invite').catch(() => false)) === true,
       canCall: enabled && view && (await this.meetingEnabled(p.tenantId)),
       portalOrigin: this.portalOrigin,
       app: appLinksFromEnv(),
@@ -500,6 +509,33 @@ export class ConnectStaffService {
     }
     const [customer] = await this.customerRows(p, await this.databases.pool(p.tenantId), null, [created.accountId], true);
     return { customer, conversationId: created.conversationId, code, path: `/${tenantCode}/moi/${code}`, messageSent };
+  }
+
+  /**
+   * "Gửi qua Zalo": cấp link cá nhân mới và gửi cho SỐ ĐIỆN THOẠI đã biết của khách bằng mẫu ZNS lời mời (chỉ khi OA đã cấu hình và đã nhập mẫu). Mỗi khách tối đa một
+   * lần mỗi 5 phút. Lỗi Zalo không làm mất link: link mới vẫn được trả để nhân viên gửi cách khác.
+   */
+  async sendLinkViaZalo(p: StaffPrincipal, customerId: string, tenantCode: string): Promise<{ sent: boolean; code: string; path: string; reason?: string }> {
+    await this.require(p, CONNECT_PERMISSIONS.inviteManage);
+    if (!this.zalo || !this.portalOrigin) throw new ConflictException('Chưa bật gửi qua Zalo.');
+    if (!(await this.zalo.noticeReady('invite'))) throw new ConflictException('Zalo OA chưa cấu hình mẫu lời mời.');
+    const id = requireUuid(customerId, 'Mã khách');
+    const db = await this.databases.pool(p.tenantId);
+    await this.assertCustomerVisible(p, db, id);
+    const account = await store.accountById(db, id);
+    const phone = await store.accountPhone(db, id);
+    if (!account || !phone) throw new ConflictException('Khách chưa có số điện thoại.');
+    const recent = await db.query(`SELECT 1 FROM connect_schema.customer_accounts WHERE id = $1 AND zalo_invited_at > now() - interval '5 minutes'`, [id]);
+    if (recent.rowCount) throw new HttpException({ statusCode: 429, message: 'Vừa gửi qua Zalo, vui lòng chờ vài phút.' }, 429);
+    const link = await this.resendLink(p, id, tenantCode);
+    try {
+      await this.zalo.sendInvite({ phoneE164: phone, name: account.display_name, link: `${this.portalOrigin}${link.path}`, trackingId: randomUUID() });
+    } catch {
+      return { sent: false, ...link, reason: 'Zalo chưa gửi được. Hãy gửi link bằng cách khác.' };
+    }
+    await db.query(`UPDATE connect_schema.customer_accounts SET zalo_invited_at = now() WHERE id = $1`, [id]);
+    await this.databases.transaction(p.tenantId, (tx) => store.audit(tx, { actorType: 'staff', actorId: p.userId, action: 'customer.zalo-invite', targetType: 'customer', targetId: id }));
+    return { sent: true, ...link };
   }
 
   /**

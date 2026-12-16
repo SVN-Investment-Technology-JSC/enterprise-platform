@@ -156,6 +156,7 @@ export const staffApi = {
   customers: (q = '') => staffJson<StaffCustomer[]>(`/customers${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   createCustomer: (body: CreateCustomerBody) => staffJson<CreateCustomerResponse & { messageSent: boolean }>('/customers', 'POST', body),
   openDirect: (customerId: string) => staffJson<StaffConversation>(`/customers/${customerId}/conversation`, 'POST'),
+  zaloInvite: (customerId: string) => staffJson<{ sent: boolean; code: string; path: string; reason?: string }>(`/customers/${customerId}/zalo-invite`, 'POST'),
   resendLink: (customerId: string) => staffJson<ResendLinkResponse>(`/customers/${customerId}/link`, 'POST'),
   access: (customerId: string) =>
     staffJson<{ shareLevel: ShareLevel; ownerUserId: string | null; ownerName: string | null; canShare: boolean; colleagues: Array<{ userId: string; name: string }>; shares: CustomerShare[]; activity: Array<{ actorName: string; action: string; at: string }> }>(`/customers/${customerId}/access`),

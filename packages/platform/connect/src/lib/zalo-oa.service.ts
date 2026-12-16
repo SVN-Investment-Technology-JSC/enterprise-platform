@@ -58,6 +58,7 @@ export class ZaloOaService implements ZaloOtpSender {
       oaId: row.oa_id,
       otpTemplateId: row.otp_template_id,
       otpParamName: row.otp_param_name,
+      notifyTemplateId: row.notify_template_id, notifyParamName: row.notify_param_name, inviteTemplateId: row.invite_template_id, inviteNameParam: row.invite_name_param, inviteLinkParam: row.invite_link_param,
       accessTokenValid: expires !== null && expires > now,
       accessTokenExpiresAt: expires === null ? null : new Date(expires).toISOString(),
       lastRefreshedAt: row.last_refreshed_at?.toISOString() ?? null,
@@ -75,7 +76,15 @@ export class ZaloOaService implements ZaloOtpSender {
       oaId: text(body.oaId, 'OA ID'),
       otpTemplateId: text(body.otpTemplateId, 'ID mẫu OTP'),
       otpParamName: text(body.otpParamName, 'Tên tham số mã OTP', 40),
+      notifyTemplateId: text(body.notifyTemplateId, 'ID mẫu thông báo tin mới'),
+      notifyParamName: text(body.notifyParamName, 'Tên tham số thông báo', 40),
+      inviteTemplateId: text(body.inviteTemplateId, 'ID mẫu lời mời'),
+      inviteNameParam: text(body.inviteNameParam, 'Tên tham số tên khách', 40),
+      inviteLinkParam: text(body.inviteLinkParam, 'Tên tham số link', 40),
     };
+    for (const key of ['notifyParamName', 'inviteNameParam', 'inviteLinkParam'] as const) {
+      if (plain[key] !== undefined && !/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(plain[key] as string)) throw new BadRequestException('Tên tham số không hợp lệ.');
+    }
     if (plain.otpParamName !== undefined && !/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(plain.otpParamName)) throw new BadRequestException('Tên tham số mã OTP không hợp lệ.');
     const appSecret = typeof body.appSecret === 'string' ? body.appSecret.trim() : '';
     const refreshToken = typeof body.refreshToken === 'string' ? body.refreshToken.trim() : '';
@@ -145,6 +154,37 @@ export class ZaloOaService implements ZaloOtpSender {
         accessToken: token, phoneE164: input.phoneE164, templateId: row.otp_template_id, paramName: row.otp_param_name || 'otp',
         code: input.code, trackingId: input.trackingId, development: this.development,
       });
+    try {
+      return await attempt(await this.accessToken());
+    } catch (error) {
+      if (error instanceof ZaloApiError && error.invalidToken) return attempt(await this.refreshNow(true));
+      if (error instanceof ZaloApiError) await this.store.recordOaError(error.message).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /** Có thể gửi tin `notify` / `invite` (OA cấu hình đủ và mẫu tương ứng đã nhập). Chưa có thì giao diện ẩn nút và worker bỏ qua kênh Zalo. */
+  async noticeReady(kind: 'notify' | 'invite'): Promise<boolean> {
+    if (!(await this.configured())) return false;
+    const row = await this.store.oa();
+    return Boolean(kind === 'notify' ? row.notify_template_id : row.invite_template_id);
+  }
+
+  /** "Bạn có tin nhắn mới" (không kèm nội dung): tham số duy nhất là tên doanh nghiệp. */
+  sendNewMessageNotice(input: { readonly phoneE164: string; readonly businessName: string; readonly trackingId: string }): Promise<{ readonly messageId: string | null }> {
+    return this.sendNotice('notify', input.phoneE164, (row) => ({ [row.notify_param_name || 'name']: input.businessName.slice(0, 60) }), input.trackingId);
+  }
+
+  /** Lời mời vào chat qua Zalo: tên khách và link cá nhân. */
+  sendInvite(input: { readonly phoneE164: string; readonly name: string; readonly link: string; readonly trackingId: string }): Promise<{ readonly messageId: string | null }> {
+    return this.sendNotice('invite', input.phoneE164, (row) => ({ [row.invite_name_param || 'name']: input.name.slice(0, 60), [row.invite_link_param || 'link']: input.link }), input.trackingId);
+  }
+
+  private async sendNotice(kind: 'notify' | 'invite', phoneE164: string, data: (row: OaRow) => Record<string, string>, trackingId: string): Promise<{ readonly messageId: string | null }> {
+    const row = await this.store.oa();
+    const templateId = kind === 'notify' ? row.notify_template_id : row.invite_template_id;
+    if (!templateId) throw new ConflictException('Chưa nhập ID mẫu Zalo cho loại tin này.');
+    const attempt = (token: string) => this.client.sendTemplate({ accessToken: token, phoneE164, templateId, data: data(row), trackingId, development: this.development });
     try {
       return await attempt(await this.accessToken());
     } catch (error) {

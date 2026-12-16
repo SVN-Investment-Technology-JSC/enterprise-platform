@@ -520,6 +520,8 @@ export interface ConnectStaffCapabilities {
   readonly canManageSharedInbox: boolean;
   /** Được đổi cấu hình Connect của công ty (quản trị). */
   readonly canConfigure: boolean;
+  /** Gửi link mời qua Zalo (OA đã cấu hình và có mẫu lời mời). */
+  readonly canSendZalo: boolean;
   /** Gọi/họp với khách bằng link họp khách (cần tính năng họp bằng link của công ty). */
   readonly canCall: boolean;
   /** Địa chỉ cổng khách (cấu hình bằng CONNECT_PORTAL_ORIGIN); null khi chưa cấu hình. */
@@ -538,6 +540,12 @@ export interface ZaloOaStatus {
   readonly oaId: string;
   readonly otpTemplateId: string;
   readonly otpParamName: string;
+  /** Mẫu ZNS "Bạn có tin nhắn mới" và lời mời vào chat (trống = chưa bật). */
+  readonly notifyTemplateId: string;
+  readonly notifyParamName: string;
+  readonly inviteTemplateId: string;
+  readonly inviteNameParam: string;
+  readonly inviteLinkParam: string;
   readonly accessTokenValid: boolean;
   readonly accessTokenExpiresAt: string | null;
   readonly lastRefreshedAt: string | null;
@@ -554,6 +562,11 @@ export interface SaveZaloOaBody {
   readonly oaId?: string;
   readonly otpTemplateId?: string;
   readonly otpParamName?: string;
+  readonly notifyTemplateId?: string;
+  readonly notifyParamName?: string;
+  readonly inviteTemplateId?: string;
+  readonly inviteNameParam?: string;
+  readonly inviteLinkParam?: string;
   readonly appSecret?: string;
   readonly refreshToken?: string;
 }

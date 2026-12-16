@@ -81,10 +81,15 @@ export class ZaloOaClient {
   ) {}
 
   async sendOtp(input: SendOtpInput): Promise<{ readonly messageId: string | null }> {
+    return this.sendTemplate({ accessToken: input.accessToken, phoneE164: input.phoneE164, templateId: input.templateId, data: { [input.paramName]: input.code }, trackingId: input.trackingId, development: input.development });
+  }
+
+  /** Gửi một mẫu ZNS bất kỳ (OTP, "có tin nhắn mới", lời mời): cùng đường gửi và cùng xử lý lỗi. */
+  async sendTemplate(input: { readonly accessToken: string; readonly phoneE164: string; readonly templateId: string; readonly data: Record<string, string>; readonly trackingId: string; readonly development?: boolean }): Promise<{ readonly messageId: string | null }> {
     const body = {
       phone: zaloPhone(input.phoneE164),
       template_id: input.templateId,
-      template_data: { [input.paramName]: input.code },
+      template_data: input.data,
       tracking_id: input.trackingId,
       ...(input.development ? { mode: 'development' } : {}),
     };

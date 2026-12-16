@@ -4,7 +4,8 @@ import { ADMIN_URL, buildHarness, CTX, type Harness, type TestTenant } from '../
 import type { CustomerPrincipal } from './connect-deps.js';
 import { customerViewer } from './connect-customer.service.js';
 import { ConnectPushDispatcher, type CustomerZaloNotifier } from '../push.js';
-import type { StaffPrincipal } from './connect-staff.service.js';
+import { ConnectStaffService, type StaffPrincipal } from './connect-staff.service.js';
+import { NoopFileScanner } from './connect-files.js';
 
 const integration = ADMIN_URL ? describe : describe.skip;
 
@@ -170,9 +171,11 @@ integration('SVN Connect: phạm vi xem khách và chủ động liên hệ (Pos
       const { principal } = await enter(A(), created.code);
       await chatSend(owner, created.conversationId, 'Tin đầu');
       const s = makeSenders();
+      const reset = () => A().pool.query(`UPDATE connect_schema.customer_accounts SET zalo_notified_at = NULL WHERE id = $1`, [principal.accountId]);
       // Số chưa xác minh: không gửi Zalo.
       expect(await s.dispatcher({ zalo: true }).handle(A().pool, tenantRef(), await lastMessage())).toMatchObject({ zalo: 0, skipped: 1 });
       await A().pool.query(`UPDATE connect_schema.customer_identities SET verified_at = now() WHERE account_id = $1`, [principal.accountId]);
+      await reset();
       expect(await s.dispatcher({ zalo: true }).handle(A().pool, tenantRef(), await lastMessage())).toMatchObject({ zalo: 1 });
       expect(s.zaloCalls[0]).toEqual({ phone: '+84977000111', businessName: 'Công ty A' });
       // Khách tắt Zalo.
@@ -184,6 +187,7 @@ integration('SVN Connect: phạm vi xem khách và chủ động liên hệ (Pos
       const ok = makeSenders();
       expect(await ok.dispatcher({ zalo: true }).handle(A().pool, tenantRef(), await lastMessage())).toMatchObject({ fcm: 1, zalo: 0 });
       const bad = makeSenders();
+      await reset();
       expect(await bad.dispatcher({ zalo: true, fcmFails: true }).handle(A().pool, tenantRef(), await lastMessage())).toMatchObject({ fcm: 0, zalo: 1 });
       expect((await A().pool.query(`SELECT disabled_at FROM connect_schema.customer_devices WHERE token = 'fcm-dead-0000000000000'`)).rows[0].disabled_at).not.toBeNull();
     });
@@ -454,5 +458,61 @@ integration('SVN Connect: phạm vi xem khách và chủ động liên hệ (Pos
   it('kiểu Request (kiểm biên dịch)', () => {
     const none: Request | null = null;
     expect(none).toBeNull();
+  });
+
+  describe('Zalo: gửi link mời và báo tin mới (sau giao diện, chỉ khi OA cấu hình)', () => {
+    const fakeZalo = (ready = true) => {
+      const sent: Array<{ phoneE164: string; name: string; link: string }> = [];
+      return { sent, port: { noticeReady: async () => ready, sendInvite: async (input: { phoneE164: string; name: string; link: string; trackingId: string }) => void sent.push(input) } };
+    };
+    const staffWith = (port: { noticeReady(kind: 'invite'): Promise<boolean>; sendInvite(input: { phoneE164: string; name: string; link: string; trackingId: string }): Promise<unknown> } | null) =>
+      new ConnectStaffService(h.databases as never, h.limits, h.chat, h.storage, new NoopFileScanner(), 'https://connect.svndts.com', port);
+
+    it('Gửi qua Zalo: cấp link mới, gửi tới số của khách; ẩn khi OA chưa sẵn sàng; giới hạn 5 phút; lỗi Zalo vẫn trả link; người ngoài phạm vi không gửi được', async () => {
+      const owner = await sales('Sale Zalo');
+      const made = await h.staff.createCustomer(owner, { displayName: 'Chị Zalo', phone: '0966 123 456' }, A().slug);
+      const noPhone = await h.staff.createCustomer(owner, { displayName: 'Không số' }, A().slug);
+      const ok = fakeZalo();
+      const svc = staffWith(ok.port);
+      expect((await svc.capabilities(owner)).canSendZalo).toBe(true);
+      expect((await staffWith(fakeZalo(false).port).capabilities(owner)).canSendZalo).toBe(false);
+      expect((await staffWith(null).capabilities(owner)).canSendZalo).toBe(false);
+      await rejects(staffWith(fakeZalo(false).port).sendLinkViaZalo(owner, made.customer.id, A().slug), 409);
+      await rejects(svc.sendLinkViaZalo(owner, noPhone.customer.id, A().slug), 409);
+      const stranger = await sales('Người lạ Zalo');
+      await rejects(svc.sendLinkViaZalo(stranger, made.customer.id, A().slug), 404);
+      const result = await svc.sendLinkViaZalo(owner, made.customer.id, A().slug);
+      expect(result.sent).toBe(true);
+      expect(ok.sent).toHaveLength(1);
+      expect(ok.sent[0]).toMatchObject({ phoneE164: '+84966123456', name: 'Chị Zalo' });
+      expect(ok.sent[0].link).toBe(`https://connect.svndts.com${result.path}`);
+      await rejects(h.auth.startGuest({ tenantCode: A().slug, invitationCode: made.code }, CTX(freshIp())), 404);
+      expect((await enter(A(), result.code)).principal.accountId).toBe(made.customer.id);
+      await rejects(svc.sendLinkViaZalo(owner, made.customer.id, A().slug), 429);
+      const failing = { noticeReady: async () => true, sendInvite: async () => { throw new Error('zalo down'); } };
+      await A().pool.query(`UPDATE connect_schema.customer_accounts SET zalo_invited_at = NULL WHERE id = $1`, [made.customer.id]);
+      const lost = await staffWith(failing).sendLinkViaZalo(owner, made.customer.id, A().slug);
+      expect(lost).toMatchObject({ sent: false });
+      expect(lost.path).toContain('/moi/');
+    });
+
+    it('báo tin mới qua Zalo tối đa một lần mỗi 30 phút cho mỗi khách', async () => {
+      const owner = await sales('Sale Zalo 2');
+      const made = await h.staff.createCustomer(owner, { displayName: 'Khách Zalo Hai', phone: '0966 000 222' }, A().slug);
+      const { principal } = await enter(A(), made.code);
+      await A().pool.query(`UPDATE connect_schema.customer_identities SET verified_at = now() WHERE account_id = $1`, [principal.accountId]);
+      const calls: string[] = [];
+      const dispatcher = new ConnectPushDispatcher(null, null, { notifyNewMessage: async (i) => { calls.push(i.phone); return true; } } as CustomerZaloNotifier, async () => ({ publicKey: 'p', privateKey: 'k', subject: 'mailto:a@b.test' }));
+      const tenant = { id: A().id, code: A().slug, name: A().name };
+      for (const body of ['một', 'hai', 'ba']) {
+        await chatSend(owner, made.conversationId, body);
+        await dispatcher.handle(A().pool, tenant, (await outbox(A(), 'connect.message.sent')).at(-1));
+      }
+      expect(calls).toEqual(['+84966000222']);
+      await A().pool.query(`UPDATE connect_schema.customer_accounts SET zalo_notified_at = now() - interval '31 minutes' WHERE id = $1`, [principal.accountId]);
+      await chatSend(owner, made.conversationId, 'bốn');
+      await dispatcher.handle(A().pool, tenant, (await outbox(A(), 'connect.message.sent')).at(-1));
+      expect(calls).toHaveLength(2);
+    });
   });
 });

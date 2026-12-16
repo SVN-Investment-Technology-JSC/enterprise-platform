@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS connect_platform_schema.zalo_oa_config (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Mẫu ZNS cho tin KHÔNG phải OTP: "Bạn có tin nhắn mới" (tham số: tên doanh nghiệp) và lời mời vào chat (tham số: tên khách, link). Trống = chưa bật tin đó.
+ALTER TABLE connect_platform_schema.zalo_oa_config
+  ADD COLUMN IF NOT EXISTS notify_template_id varchar(64) NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS notify_param_name varchar(40) NOT NULL DEFAULT 'name',
+  ADD COLUMN IF NOT EXISTS invite_template_id varchar(64) NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS invite_name_param varchar(40) NOT NULL DEFAULT 'name',
+  ADD COLUMN IF NOT EXISTS invite_link_param varchar(40) NOT NULL DEFAULT 'link';
+
 CREATE TABLE IF NOT EXISTS connect_platform_schema.otp_settings (
   id boolean PRIMARY KEY DEFAULT true CHECK (id),
   zalo_enabled boolean NOT NULL DEFAULT false,

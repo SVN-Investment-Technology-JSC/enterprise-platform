@@ -2,7 +2,7 @@
 
 import type { ConnectAdminOverview, OtpSettings, SaveZaloOaBody, SendTestOtpResponse, ZaloOaStatus } from '@enterprise-platform/contracts-connect';
 import { authFetch } from '@enterprise-platform/shared-ui';
-import { RefreshCw, Save, Send } from 'lucide-react';
+import { HelpCircle, RefreshCw, Save, Send } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Badge, ErrorNote, Field, INPUT_CLASS, NoticeNote, PrimaryButton, Spinner } from '../limits/limits-controls';
 import { errorMessageOf } from '../limits/limits-api';
@@ -30,6 +30,11 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** Dấu "?" gọn: lời giải thích nằm trong tooltip thay vì đoạn chữ trên màn hình. */
+function Hint({ text }: { text: string }) {
+  return <span aria-label={text} className="inline-flex align-middle text-slate-400" role="img" title={text}><HelpCircle size={13} /></span>;
+}
+
 const time = (value: string | null) => (value ? new Date(value).toLocaleString('vi-VN') : 'Chưa có');
 
 interface OaForm {
@@ -37,11 +42,16 @@ interface OaForm {
   oaId: string;
   otpTemplateId: string;
   otpParamName: string;
+  notifyTemplateId: string;
+  notifyParamName: string;
+  inviteTemplateId: string;
+  inviteNameParam: string;
+  inviteLinkParam: string;
   appSecret: string;
   refreshToken: string;
 }
 
-const toForm = (status: ZaloOaStatus): OaForm => ({ appId: status.appId, oaId: status.oaId, otpTemplateId: status.otpTemplateId, otpParamName: status.otpParamName, appSecret: '', refreshToken: '' });
+const toForm = (status: ZaloOaStatus): OaForm => ({ appId: status.appId, oaId: status.oaId, otpTemplateId: status.otpTemplateId, otpParamName: status.otpParamName, notifyTemplateId: status.notifyTemplateId, notifyParamName: status.notifyParamName, inviteTemplateId: status.inviteTemplateId, inviteNameParam: status.inviteNameParam, inviteLinkParam: status.inviteLinkParam, appSecret: '', refreshToken: '' });
 
 const NUMBER_FIELDS: ReadonlyArray<{ key: keyof OtpSettings; label: string; min: number; max: number }> = [
   { key: 'otpTtlSeconds', label: 'Hạn mã OTP (giây)', min: 60, max: 1800 },
@@ -104,7 +114,7 @@ export function ConnectSettings() {
     event.preventDefault();
     if (!form) return;
     const body: SaveZaloOaBody = {
-      appId: form.appId, oaId: form.oaId, otpTemplateId: form.otpTemplateId, otpParamName: form.otpParamName,
+      appId: form.appId, oaId: form.oaId, otpTemplateId: form.otpTemplateId, otpParamName: form.otpParamName, notifyTemplateId: form.notifyTemplateId, notifyParamName: form.notifyParamName, inviteTemplateId: form.inviteTemplateId, inviteNameParam: form.inviteNameParam, inviteLinkParam: form.inviteLinkParam,
       ...(form.appSecret ? { appSecret: form.appSecret } : {}), ...(form.refreshToken ? { refreshToken: form.refreshToken } : {}),
     };
     void run('save', () => call(`${ROOT}/zalo`, { method: 'PUT', body: JSON.stringify(body) }, 'Không lưu được cấu hình Zalo OA.'), () => 'Đã lưu cấu hình Zalo OA. Ô bí mật đã được xoá khỏi màn hình.');
@@ -169,13 +179,18 @@ export function ConnectSettings() {
           <Field label="OA ID"><input aria-label="OA ID" className={INPUT_CLASS} maxLength={64} onChange={(e) => set({ oaId: e.target.value })} value={form.oaId} /></Field>
           <Field label="ID mẫu OTP (ZNS)"><input aria-label="ID mẫu OTP" className={INPUT_CLASS} maxLength={64} onChange={(e) => set({ otpTemplateId: e.target.value })} value={form.otpTemplateId} /></Field>
           <Field label="Tên tham số mã trong mẫu"><input aria-label="Tên tham số mã" className={INPUT_CLASS} maxLength={40} onChange={(e) => set({ otpParamName: e.target.value })} value={form.otpParamName} /></Field>
+          <Field label={<>Mẫu "Có tin nhắn mới" <Hint text="Mẫu ZNS báo khách có tin mới (không kèm nội dung). Trống = không gửi." /></>}><input aria-label="ID mẫu tin mới" className={INPUT_CLASS} maxLength={64} onChange={(e) => set({ notifyTemplateId: e.target.value })} value={form.notifyTemplateId} /></Field>
+          <Field label="Tham số tên doanh nghiệp"><input aria-label="Tham số tên doanh nghiệp" className={INPUT_CLASS} maxLength={40} onChange={(e) => set({ notifyParamName: e.target.value })} value={form.notifyParamName} /></Field>
+          <Field label={<>Mẫu lời mời <Hint text="Mẫu ZNS gửi link mời vào chat tới số điện thoại của khách. Trống = ẩn nút Gửi qua Zalo." /></>}><input aria-label="ID mẫu lời mời" className={INPUT_CLASS} maxLength={64} onChange={(e) => set({ inviteTemplateId: e.target.value })} value={form.inviteTemplateId} /></Field>
+          <Field label="Tham số tên khách"><input aria-label="Tham số tên khách" className={INPUT_CLASS} maxLength={40} onChange={(e) => set({ inviteNameParam: e.target.value })} value={form.inviteNameParam} /></Field>
+          <Field label="Tham số link"><input aria-label="Tham số link" className={INPUT_CLASS} maxLength={40} onChange={(e) => set({ inviteLinkParam: e.target.value })} value={form.inviteLinkParam} /></Field>
           <Field label={zalo.hasAppSecret ? 'App Secret (đã lưu, để trống để giữ nguyên)' : 'App Secret'}>
             <input aria-label="App Secret" autoComplete="new-password" className={INPUT_CLASS} maxLength={256} onChange={(e) => set({ appSecret: e.target.value })} placeholder={zalo.hasAppSecret ? '••••••••' : ''} type="password" value={form.appSecret} />
           </Field>
           <Field label={zalo.hasRefreshToken ? 'Refresh token (đã lưu, nhập token mới để thay)' : 'Refresh token'}>
             <input aria-label="Refresh token" autoComplete="new-password" className={INPUT_CLASS} maxLength={2048} onChange={(e) => set({ refreshToken: e.target.value })} placeholder={zalo.hasRefreshToken ? '••••••••' : ''} type="password" value={form.refreshToken} />
           </Field>
-          <p className="m-0 text-xs text-slate-500">Bí mật chỉ ghi vào, mã hoá ở máy chủ và không bao giờ hiện lại. Chưa kiểm với Zalo thật: gửi thử để xác nhận sau khi nhập.</p>
+          <p className="m-0 text-xs text-slate-500">Bí mật chỉ ghi, không hiện lại.</p>
           <ErrorNote message={error} />
           <NoticeNote message={notice} />
           <div>
@@ -192,7 +207,7 @@ export function ConnectSettings() {
         <form className="grid gap-4" onSubmit={saveSettings}>
           <label className="flex items-center gap-2 text-sm text-slate-900">
             <input checked={settings.zaloEnabled} className="h-4 w-4" onChange={(e) => setSettings({ ...settings, zaloEnabled: e.target.checked })} type="checkbox" />
-            Bật xác minh số điện thoại bằng OTP Zalo (chỉ chạy khi Zalo OA đã cấu hình đủ; tắt thì khách vẫn vào bằng link/QR)
+            Xác minh số điện thoại bằng OTP Zalo <Hint text="Chỉ chạy khi Zalo OA đã cấu hình đủ. Tắt thì khách vẫn vào bằng link/QR." />
           </label>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {NUMBER_FIELDS.map((field) => (

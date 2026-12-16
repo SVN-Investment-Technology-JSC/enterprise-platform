@@ -137,9 +137,9 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
     },
     {
       provide: ConnectStaffService,
-      inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, 'CONNECT_STORAGE', 'CONNECT_SCANNER'],
-      useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, storage: ConnectStorage, scanner: FileScanner) =>
-        new ConnectStaffService(databases, limits, chat, storage, scanner, portalOriginFromEnv()),
+      inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, 'CONNECT_STORAGE', 'CONNECT_SCANNER', ZaloOaService],
+      useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, storage: ConnectStorage, scanner: FileScanner, zalo: ZaloOaService) =>
+        new ConnectStaffService(databases, limits, chat, storage, scanner, portalOriginFromEnv(), zalo),
     },
   ],
 })

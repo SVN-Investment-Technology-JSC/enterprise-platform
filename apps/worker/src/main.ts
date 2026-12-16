@@ -115,7 +115,7 @@ import {
   firebaseAdminSender,
   webPushSender,
 } from '@enterprise-platform/platform-chat/push';
-import { ConnectPushDispatcher } from '@enterprise-platform/platform-connect/push';
+import { ConnectPushDispatcher, createZaloCustomerNotifier } from '@enterprise-platform/platform-connect/push';
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
 import { mailScheduledReady, mailWatchReady, sweepMail, sweepScheduled, type WatcherPool } from '@enterprise-platform/platform-mail/watcher';
 import { chatReminderReady, sweepChatReminders } from '@enterprise-platform/platform-chat/reminders';
@@ -235,7 +235,7 @@ const FCM_PUSH_QUEUE = 'core.fcm.push.v1';
 const PUSH_MAX_AGE_MS = pushMaxAgeMs(process.env.WORKER_PUSH_MAX_AGE_MS);
 const chatPush = new ChatPushDispatcher(webPushSender());
 // APNs VoIP (iPhone tắt hẳn app): khoá .p8 ở biến môi trường APNS_AUTH_KEY; chưa đặt thì chỉ dùng FCM như trước.
-const connectPush = new ConnectPushDispatcher(webPushSender(), firebaseAdminSender());
+const connectPush = new ConnectPushDispatcher(webPushSender(), firebaseAdminSender(), createZaloCustomerNotifier(platformPool));
 const fcmPush = new FcmPushDispatcher(firebaseAdminSender(), { voip: apnsVoipSenderFromEnv() });
 // Cuộc gọi đến khi app mobile tắt: realtime-api phát `core.call.push.*`, worker gửi FCM data-only. Hàng đợi riêng (không chờ sau thông báo khác),
 // không qua IdempotentInbox (gói trùng vô hại vì app chống trùng theo callId; không giữ giao dịch DB trong lúc gọi FCM).

@@ -4,8 +4,14 @@
  * thì báo qua Zalo (giao diện `CustomerZaloNotifier`, chỉ chạy khi OA đã cấu hình). Không email, không SMS. Gói thông báo chỉ mang tên doanh nghiệp, tên người gửi và
  * đoạn trích; kèm `tenantCode` + `conversationId` để bấm vào mở đúng hội thoại.
  */
+import { randomUUID } from 'node:crypto';
 import { isAllowedPushEndpoint } from '@enterprise-platform/contracts-chat';
 import type { ConnectMessageSentPayload } from '@enterprise-platform/contracts-connect';
+import type { Pool } from 'pg';
+import { ConnectPlatformStore } from './lib/connect-platform-store.js';
+import { ConnectSecrets } from './lib/connect-secrets.js';
+import { ZaloOaClient } from './lib/zalo-oa-client.js';
+import { ZaloOaService } from './lib/zalo-oa.service.js';
 import { resolveVapid, type FcmMulticastSender, type PushSender, type VapidConfig } from '@enterprise-platform/platform-chat/push';
 
 export interface ConnectPushDb {
@@ -157,11 +163,23 @@ export class ConnectPushDispatcher {
       }
       if (!delivered) {
         if (this.zalo && prefs.zalo !== false && account.phone && account.phone_verified) {
-          try {
-            if (await this.zalo.notifyNewMessage({ tenantId: tenant.id, phone: account.phone, businessName: tenant.name })) out.zalo += 1;
-            else out.skipped += 1;
-          } catch {
-            out.skipped += 1;
+          // Giới hạn tần suất: tối đa một tin Zalo mỗi 30 phút cho mỗi khách (chiếm chỗ trước khi gửi để hai worker không gửi trùng).
+          const claimed = await db.query(
+            `UPDATE connect_schema.customer_accounts SET zalo_notified_at = now() WHERE id = $1::uuid AND (zalo_notified_at IS NULL OR zalo_notified_at < now() - interval '30 minutes') RETURNING id`,
+            [account.id],
+          );
+          if (!claimed.rowCount) out.skipped += 1;
+          else {
+            try {
+              if (await this.zalo.notifyNewMessage({ tenantId: tenant.id, phone: account.phone, businessName: tenant.name })) out.zalo += 1;
+              else {
+                out.skipped += 1;
+                await db.query(`UPDATE connect_schema.customer_accounts SET zalo_notified_at = NULL WHERE id = $1::uuid`, [account.id]);
+              }
+            } catch {
+              out.skipped += 1;
+              await db.query(`UPDATE connect_schema.customer_accounts SET zalo_notified_at = NULL WHERE id = $1::uuid`, [account.id]).catch(() => undefined);
+            }
           }
         } else out.skipped += 1;
       }
@@ -169,4 +187,21 @@ export class ConnectPushDispatcher {
     if (dead.length > 0) await db.query(`UPDATE connect_schema.customer_devices SET disabled_at = now() WHERE id = ANY($1::uuid[])`, [dead]);
     return out;
   }
+}
+
+/**
+ * Bản cài thật của kênh Zalo "Bạn có tin nhắn mới" cho worker: dùng Zalo OA CHUNG (cấu hình ở Super admin, DB nền tảng) và mẫu ZNS "thông báo tin mới".
+ * Trả null khi chưa đặt CONNECT_SECRET_KEY; còn khi OA hay mẫu chưa cấu hình thì mỗi lần gọi trả false (bỏ qua êm). CHƯA kiểm với Zalo thật.
+ */
+export function createZaloCustomerNotifier(platformPool: Pick<Pool, 'query'>, env: NodeJS.ProcessEnv = process.env): CustomerZaloNotifier | null {
+  const secrets = ConnectSecrets.fromEnv(env);
+  if (!secrets) return null;
+  const service = new ZaloOaService(new ConnectPlatformStore(platformPool as Pool), secrets, new ZaloOaClient());
+  return {
+    async notifyNewMessage(input) {
+      if (!(await service.noticeReady('notify'))) return false;
+      await service.sendNewMessageNotice({ phoneE164: input.phone, businessName: input.businessName, trackingId: randomUUID() });
+      return true;
+    },
+  };
 }

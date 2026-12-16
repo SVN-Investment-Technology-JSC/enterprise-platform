@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS connect_schema.customer_accounts (
   -- Mức chia sẻ NỘI BỘ của khách (chỉ nhân viên thấy; không bao giờ có trong DTO của khách): private = người phụ trách + người được giao đích danh; unit = cả nhánh đơn vị của người phụ trách; company = mọi nhân viên có quyền xem hộp thư khách.
   share_level varchar(16) NOT NULL DEFAULT 'private' CHECK (share_level IN ('private', 'unit', 'company')),
   last_seen_at timestamptz,
+  -- Lần gần nhất báo "có tin nhắn mới" qua Zalo (giới hạn tần suất) và gửi lời mời qua Zalo.
+  zalo_notified_at timestamptz,
+  zalo_invited_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );

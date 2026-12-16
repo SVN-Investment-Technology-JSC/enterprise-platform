@@ -387,6 +387,15 @@ export class ConnectStaffController {
     return this.staff.openDirect(await this.writer(request), id);
   }
 
+  /** Gửi link mới cho số điện thoại của khách qua Zalo (khi OA đã cấu hình); luôn trả link để gửi cách khác nếu Zalo lỗi. */
+  @Post('customers/:id/zalo-invite')
+  @HttpCode(200)
+  @Header('Cache-Control', NO_STORE)
+  async zaloInvite(@Req() request: Request, @Param('id') id: string) {
+    const principal = await this.writer(request);
+    return this.staff.sendLinkViaZalo(principal, id, principal.tenantSlug);
+  }
+
   @Post('customers/:id/link')
   @HttpCode(201)
   @Header('Cache-Control', NO_STORE)

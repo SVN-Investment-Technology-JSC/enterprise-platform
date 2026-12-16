@@ -8,6 +8,11 @@ export interface OaRow {
   readonly oa_id: string;
   readonly otp_template_id: string;
   readonly otp_param_name: string;
+  readonly notify_template_id: string;
+  readonly notify_param_name: string;
+  readonly invite_template_id: string;
+  readonly invite_name_param: string;
+  readonly invite_link_param: string;
   readonly app_secret_cipher: string | null;
   readonly refresh_token_cipher: string | null;
   readonly access_token_cipher: string | null;
@@ -70,22 +75,24 @@ export class ConnectPlatformStore {
     const result = await db.query<OaRow>(`SELECT * FROM connect_platform_schema.zalo_oa_config WHERE id = true`);
     return (
       result.rows[0] ?? {
-        app_id: '', oa_id: '', otp_template_id: '', otp_param_name: 'otp', app_secret_cipher: null, refresh_token_cipher: null, access_token_cipher: null,
+        app_id: '', oa_id: '', otp_template_id: '', otp_param_name: 'otp', notify_template_id: '', notify_param_name: 'name', invite_template_id: '', invite_name_param: 'name', invite_link_param: 'link', app_secret_cipher: null, refresh_token_cipher: null, access_token_cipher: null,
         access_token_expires_at: null, refresh_token_obtained_at: null, last_refreshed_at: null, last_error: null, last_error_at: null, consecutive_failures: 0,
       }
     );
   }
 
-  async saveOaPlain(fields: { appId?: string; oaId?: string; otpTemplateId?: string; otpParamName?: string }, adminId: string): Promise<void> {
+  async saveOaPlain(fields: { appId?: string; oaId?: string; otpTemplateId?: string; otpParamName?: string; notifyTemplateId?: string; notifyParamName?: string; inviteTemplateId?: string; inviteNameParam?: string; inviteLinkParam?: string }, adminId: string): Promise<void> {
     await this.pool.query(
       `INSERT INTO connect_platform_schema.zalo_oa_config (id) VALUES (true) ON CONFLICT DO NOTHING`,
     );
     await this.pool.query(
       `UPDATE connect_platform_schema.zalo_oa_config
           SET app_id = coalesce($1, app_id), oa_id = coalesce($2, oa_id), otp_template_id = coalesce($3, otp_template_id),
-              otp_param_name = coalesce($4, otp_param_name), updated_by = $5, updated_at = now()
+              otp_param_name = coalesce($4, otp_param_name), notify_template_id = coalesce($6, notify_template_id), notify_param_name = coalesce($7, notify_param_name),
+              invite_template_id = coalesce($8, invite_template_id), invite_name_param = coalesce($9, invite_name_param), invite_link_param = coalesce($10, invite_link_param),
+              updated_by = $5, updated_at = now()
         WHERE id = true`,
-      [fields.appId ?? null, fields.oaId ?? null, fields.otpTemplateId ?? null, fields.otpParamName ?? null, adminId],
+      [fields.appId ?? null, fields.oaId ?? null, fields.otpTemplateId ?? null, fields.otpParamName ?? null, adminId, fields.notifyTemplateId ?? null, fields.notifyParamName ?? null, fields.inviteTemplateId ?? null, fields.inviteNameParam ?? null, fields.inviteLinkParam ?? null],
     );
   }
 
