@@ -142,6 +142,12 @@ Cờ Super admin `verifiedOnlyFiles` (theo công ty): khách vãng lai chưa xá
 
 Dùng LẠI họp bằng link của ERP (LiveKit, `docs/meeting-link-api.md`), không tạo hạ tầng gọi riêng và không cho khách vào phòng nội bộ: nhân viên bấm "Gọi" (hộp thư khách hoặc danh bạ khách) → `POST /api/platform/v1/meetings {title, allowGuests: true}` → gửi `guestUrl` vào hội thoại (một tin chữ) → mở phòng cho nhân viên. Khách bấm link trong tin (cổng khách hiện link bấm được) và vào bằng trình duyệt không cần tài khoản; thoại, video, chia sẻ màn hình do hai bên bật trong phòng họp. `GET capabilities` có `canCall` (công ty có `feature.meeting_link` và người xem có quyền xem hộp thư khách); mobile dùng cùng hai lời gọi. Hạn chế: chưa có chuông gọi đến cho khách (khách nhận tin + thông báo đẩy kèm link), khách chưa chủ động gọi nhân viên từ cổng.
 
+#### 4.3.8. Cổng khách: layout, PWA, Turnstile
+
+- Layout gốc của `apps/web` chỉ còn khung HTML và font; provider của ERP (thương hiệu, giao diện công ty, store, tooltip, toast, menu chuột phải) nằm ở `_components/erp-providers` và được bọc ở layout từng khu vực ERP (`(tenant)`, `platform`, `login`, `reset-password`, `call`, `meet`, `desktop`). `/connect-portal` không bọc gì nên trang khách không nạp trạng thái ERP.
+- PWA: `manifest.webmanifest` + service worker `/connect-sw.js` (đăng ký khi mở cổng; nhận Web Push; khi mất mạng mở trang `/connect-offline.html`; KHÔNG lưu trang hay dữ liệu chat vào bộ nhớ đệm).
+- Turnstile: khi Super admin cấu hình khoá site, trang đích hiện ô kiểm tra và chỉ mở nút "Bắt đầu chat" khi có token; máy chủ kiểm lại token (CSP của cổng khách chỉ thêm `challenges.cloudflare.com` cho script và khung).
+
 ### 4.4. Super admin (`/api/platform/v1/connect-admin`, chỉ web)
 
 `GET` (tổng quan, KHÔNG có bí mật) · `PUT zalo` (ghi-chỉ App Secret/refresh token) · `POST zalo/refresh` · `POST zalo/test` · `PUT settings` (kênh Zalo, thông số OTP, khách vãng lai) · `GET|PUT tenants/:id/overrides`.
@@ -192,6 +198,7 @@ Chưa làm (có chỗ trong schema/API, KHÔNG phải do cô lập bảo mật):
 - Gọi với khách: đã có qua họp bằng link (4.3.7); chưa có chuông cuộc gọi đến cho khách và khách chưa chủ động gọi nhân viên.
 - Thông báo Zalo "có tin nhắn mới" và gửi link qua Zalo: mới có giao diện (`CustomerZaloNotifier`), CHƯA có bản cài thật (cần mẫu giao dịch được duyệt). Web Push/FCM cho khách đã có bộ gửi ở worker nhưng CHƯA kiểm với dịch vụ push thật.
 - Chưa làm: nhắc hẹn, xem trước tệp Office, chia sẻ vị trí TRỰC TIẾP, nút quay video trong cổng khách (nhận và phát video tệp thì có), "đang nhập" hai chiều (socket khách → nhân viên có ở máy chủ nhưng chưa nối giao diện; nhân viên → khách chưa có).
+- Cổng khách: PWA mới ở mức vỏ ngoại tuyến + thông báo đẩy (chưa có đồng bộ nền); Turnstile chưa kiểm với khoá thật.
 - Quét virus: chỉ có điểm móc `FileScanner` (mặc định không quét, tệp ghi `not_scanned`). Cờ `verifiedOnlyFiles` đã chặn tài liệu của khách chưa xác minh (xem 4.3.6).
 - Mobile (agent khác làm theo hợp đồng ở mục 4). Tab "Khách hàng" trong khung chat nội bộ đã có (feature-chat nhận một tab bổ sung, feature-connect đăng ký khi Connect bật và có quyền).
 - Giao diện: ghi đè OTP theo công ty trong Super admin, nút "Chia sẻ Zalo", quét QR bằng camera ở máy cũ, ví nhiều doanh nghiệp trên web, nút "Gọi" trong danh bạ khách (chờ LiveKit), service worker offline/PWA đầy đủ.

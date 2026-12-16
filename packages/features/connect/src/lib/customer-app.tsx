@@ -8,6 +8,7 @@ import { ConnectApiError, createBackend, customerApi } from './connect-api';
 import { ConnectThread } from './connect-thread';
 import { GroupPanel } from './group-panel';
 import { NotifyPrefs, NotifyPrompt } from './customer-notify';
+import { TurnstileWidget } from './turnstile';
 import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
 
@@ -46,6 +47,10 @@ function recalled(): Array<{ code: string; name: string }> {
 const deviceName = () => (typeof navigator === 'undefined' ? 'Thiết bị mới' : `${navigator.platform || 'Thiết bị'} · ${navigator.userAgent.includes('Mobile') ? 'điện thoại' : 'máy tính'}`);
 
 export function CustomerPortalApp({ view, tenantCode, invitationCode, pairingCode, navigate }: Props) {
+  // PWA: service worker của cổng (vỏ ngoại tuyến + nhận thông báo đẩy); lỗi đăng ký thì bỏ qua, cổng vẫn chạy bình thường.
+  useEffect(() => {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/connect-sw.js').catch(() => undefined);
+  }, []);
   if (view === 'approve') return <main className={`${styles.root} ${styles.page}`}><ApproveBox initialCode={pairingCode ?? ''} /></main>;
   if (view === 'home') return <Home navigate={navigate} />;
   if (view === 'invite' && tenantCode && invitationCode) return <Invite tenantCode={tenantCode} invitationCode={invitationCode} navigate={navigate} />;
@@ -86,6 +91,7 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
   const [name, setName] = useState('');
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [captcha, setCaptcha] = useState<string | null>(null);
   useEffect(() => {
     customerApi
       .portal(tenantCode, invitationCode)
@@ -117,15 +123,16 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="name" />
           </label>
         )}
+        {info.captchaSiteKey ? <TurnstileWidget siteKey={info.captchaSiteKey} onToken={setCaptcha} /> : null}
         <button
           type="button"
           className={`${styles.btn} ${styles.btnPrimary}`}
           style={{ justifyContent: 'center', padding: '12px 16px', fontSize: 16 }}
-          disabled={busy || !name.trim()}
+          disabled={busy || !name.trim() || (Boolean(info.captchaSiteKey) && !captcha)}
           onClick={() => {
             setBusy(true);
             customerApi
-              .startGuest({ tenantCode, invitationCode, displayName: name.trim() })
+              .startGuest({ tenantCode, invitationCode, displayName: name.trim(), ...(captcha ? { captchaToken: captcha } : {}) })
               .then(() => {
                 remember(tenantCode, info.tenantName);
                 navigate(`/${tenantCode}`);

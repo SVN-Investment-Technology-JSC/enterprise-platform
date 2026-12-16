@@ -1,6 +1,22 @@
 /* Service worker của cổng khách SVN Connect: nhận Web Push tin mới và mở đúng hội thoại khi bấm. Không lưu dữ liệu chat. */
-self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
+const SHELL_CACHE = 'connect-shell-v1';
+const OFFLINE_URL = '/connect-offline.html';
+
+self.addEventListener('install', (event) => {
+  // Chỉ lưu trang "Mất kết nối" nhỏ; KHÔNG lưu trang hay dữ liệu chat (nội dung khách không nằm trong bộ nhớ đệm của trình duyệt).
+  event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.add(OFFLINE_URL)).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', (event) =>
+  event.waitUntil(
+    caches.keys().then((keys) => Promise.all(keys.filter((key) => key !== SHELL_CACHE && key.startsWith('connect-')).map((key) => caches.delete(key)))).then(() => self.clients.claim()),
+  ),
+);
+
+// Mở trang khi mất mạng: hiện trang "Mất kết nối" thay vì lỗi của trình duyệt. Mọi yêu cầu khác (API, tệp) đi thẳng ra mạng.
+self.addEventListener('fetch', (event) => {
+  if (event.request.mode !== 'navigate') return;
+  event.respondWith(fetch(event.request).catch(() => caches.match(OFFLINE_URL).then((cached) => cached || Response.error())));
+});
 
 self.addEventListener('push', (event) => {
   let data = null;

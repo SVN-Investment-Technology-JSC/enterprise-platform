@@ -4,8 +4,10 @@ export function GET(): Response {
     {
       name: 'SVN Connect',
       short_name: 'Connect',
+      id: '/',
       start_url: '/',
       scope: '/',
+      categories: ['business', 'productivity'],
       display: 'standalone',
       background_color: '#ffffff',
       theme_color: '#2563eb',
@@ -13,6 +15,7 @@ export function GET(): Response {
       icons: [
         { src: '/brand-icon-192.png', sizes: '192x192', type: 'image/png' },
         { src: '/brand-icon-512.png', sizes: '512x512', type: 'image/png' },
+        { src: '/brand-icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
       ],
     },
     { headers: { 'content-type': 'application/manifest+json', 'cache-control': 'public, max-age=3600' } },
