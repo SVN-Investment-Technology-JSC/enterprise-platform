@@ -65,6 +65,8 @@ CREATE TABLE IF NOT EXISTS connect_schema.customer_invitations (
   -- Lời mời CÁ NHÂN (tên/số khách biết trước, dùng một lần) hoặc lời mời CHUNG của doanh nghiệp (shared: ai quét cũng tạo hội thoại MỚI vào hộp thư chung).
   -- Lời mời gắn sẵn với một tài khoản khách đã tạo trước (nhân viên tạo khách, hoặc cấp lại link cho khách đã có): mở link là vào đúng tài khoản đó.
   account_id uuid,
+  -- Link cá nhân gắn tài khoản chỉ dùng được trên thiết bị ĐẦU TIÊN (phiên đầu): thiết bị khác phải ghép bằng QR hoặc nhân viên gửi lại link (thu hồi link cũ).
+  first_session_id uuid,
   invitee_name varchar(80),
   invitee_phone varchar(20),
   shared boolean NOT NULL DEFAULT false,

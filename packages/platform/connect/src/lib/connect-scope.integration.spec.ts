@@ -87,10 +87,21 @@ integration('SVN Connect: phạm vi xem khách và chủ động liên hệ (Pos
       const [after] = await h.staff.customers(owner, { q: 'Lan' });
       expect(after).toMatchObject({ pending: false, reach: { joined: true } });
       expect((await outbox(A(), 'connect.customer.registered')).at(-1)).toMatchObject({ customerId: entered.principal.accountId, assigneeUserId: owner.userId });
-      // Máy thứ hai dùng cùng link: cùng tài khoản (không tạo thêm), vẫn thấy tin.
-      const second = await enter(A(), created.code);
-      expect(second.principal.accountId).toBe(entered.principal.accountId);
-      expect((await h.customers.chat.page(A().id, customerViewer(second.principal), created.conversationId, {})).messages).toHaveLength(1);
+      // Link cá nhân GẮN THIẾT BỊ ĐẦU TIÊN: máy khác (không có phiên) mở lại bị từ chối; chính máy đó (còn phiên) mở lại được; nhân viên thấy "đã dùng trên thiết bị ...".
+      await rejects(h.auth.startGuest({ tenantCode: A().slug, invitationCode: created.code }, CTX(freshIp())), 409);
+      await rejects(h.auth.startGuest({ tenantCode: A().slug, invitationCode: created.code }, CTX(freshIp()), randomUUID()), 409);
+      const again = await h.auth.startGuest({ tenantCode: A().slug, invitationCode: created.code }, CTX(freshIp()), entered.principal.accountId);
+      expect(h.tokens.verify(again.accessToken)?.accountId).toBe(entered.principal.accountId);
+      expect((await A().pool.query(`SELECT count(*)::int AS n FROM connect_schema.customer_accounts WHERE display_name = 'Chị Lan'`)).rows[0].n).toBe(1);
+      const [afterUse] = await h.staff.customers(owner, { q: 'Lan' });
+      expect(afterUse.link).toMatchObject({ state: 'used', device: expect.stringContaining('·') });
+      // Nhân viên gửi lại link: link mới dùng được trên máy khác (một lần cho thiết bị đầu tiên), link cũ bị thu hồi.
+      const resentLink = await h.staff.resendLink(owner, created.customer.id, A().slug);
+      expect((await h.staff.customers(owner, { q: 'Lan' }))[0].link).toEqual({ state: 'unused', device: null });
+      const secondDevice = await enter(A(), resentLink.code);
+      expect(secondDevice.principal.accountId).toBe(entered.principal.accountId);
+      expect((await h.customers.chat.page(A().id, customerViewer(secondDevice.principal), created.conversationId, {})).messages).toHaveLength(1);
+      await rejects(h.auth.startGuest({ tenantCode: A().slug, invitationCode: resentLink.code }, CTX(freshIp())), 409);
     });
 
     it('gửi lại link: link cũ bị thu hồi, link mới vào đúng tài khoản; khách đã xác minh số không dùng link gắn tài khoản', async () => {
@@ -98,6 +109,10 @@ integration('SVN Connect: phạm vi xem khách và chủ động liên hệ (Pos
       const created = await h.staff.createCustomer(owner, { displayName: 'Anh Hùng' }, A().slug);
       const resent = await h.staff.resendLink(owner, created.customer.id, A().slug);
       await rejects(h.auth.startGuest({ tenantCode: 'cty-a', invitationCode: created.code }, CTX(freshIp())), 404);
+      // Hạn mặc định của link cá nhân là 48 giờ.
+      const expires = Number((await A().pool.query(`SELECT extract(epoch FROM (expires_at - now())) / 3600 AS h FROM connect_schema.customer_invitations WHERE account_id = $1 AND revoked_at IS NULL`, [created.customer.id])).rows[0].h as string);
+      expect(expires).toBeGreaterThan(47);
+      expect(expires).toBeLessThanOrEqual(48);
       const entered = await enter(A(), resent.code);
       expect(entered.principal.accountId).toBe(created.customer.id);
       // Người ngoài phạm vi không gửi lại link của khách riêng tư được.

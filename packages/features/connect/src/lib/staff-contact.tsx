@@ -270,6 +270,7 @@ export function CustomerDirectory({ caps, meId, groups, onOpen, onChanged }: { c
           </div>
           <span className={styles.reactions}>
             {c.pending ? <span className={`${styles.tag} ${styles.tagWarn}`}>Chờ tham gia</span> : c.verification === 'guest' ? <span className={`${styles.tag} ${styles.tagWarn}`}>Chưa xác minh</span> : null}
+            {c.link.state === 'unused' ? <span className={styles.tag}>Link: chưa dùng</span> : c.link.state === 'used' ? <span className={styles.tag} title="Link chỉ dùng trên thiết bị đầu tiên">Link: {c.link.device}</span> : null}
             {c.ownerName ? <span className={styles.tag}>Phụ trách: {c.ownerName}</span> : <span className={styles.tag}>Hộp thư chung</span>}
             <span className={styles.tag} title={SHARE_LABELS[c.shareLevel].label}>{SHARE_LABELS[c.shareLevel].icon} {SHARE_LABELS[c.shareLevel].label}</span>
           </span>

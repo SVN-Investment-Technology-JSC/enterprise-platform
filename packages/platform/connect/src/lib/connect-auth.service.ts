@@ -370,7 +370,8 @@ export class ConnectAuthService {
    * "Bắt đầu" không OTP: tạo tài khoản `guest` (chưa xác minh) ở đúng doanh nghiệp của lời mời, mỗi lần một tài khoản + hội thoại MỚI (không bao giờ vào hội thoại sẵn có).
    * Không có danh tính nền tảng, không gom nhiều doanh nghiệp. Link cá nhân dùng một lần; link chung có giới hạn tốc độ và captcha.
    */
-  async startGuest(body: StartGuestBody, context: OtpRequestContext): Promise<IssuedSession> {
+  /** `deviceAccountId`: tài khoản của phiên khách ĐANG có trên thiết bị này (cookie), dùng để cho phép mở lại link cá nhân đã gắn trên chính thiết bị đó. */
+  async startGuest(body: StartGuestBody, context: OtpRequestContext, deviceAccountId?: string | null): Promise<IssuedSession> {
     const tenant = await this.otp.tenantOrThrow(body?.tenantCode);
     const settings = await this.otp.settingsFor(tenant.id);
     const override = await this.platform.tenantOverrides(tenant.id);
@@ -394,6 +395,10 @@ export class ConnectAuthService {
       if (invitation.account_id) {
         const existing = await store.accountById(db, invitation.account_id);
         if (!existing || existing.status !== 'active' || existing.verification !== 'guest') throw new NotFoundException('Lời mời không còn hiệu lực.');
+        // Link cá nhân GẮN THIẾT BỊ ĐẦU TIÊN: đã có phiên đầu thì chỉ chính thiết bị đó (còn phiên) mở lại được; thiết bị khác phải ghép QR hoặc xin nhân viên gửi lại link.
+        if (invitation.first_session_id && deviceAccountId !== existing.id) {
+          throw new ConflictException('Link này đã được dùng trên một thiết bị khác. Hãy ghép thiết bị bằng mã QR hoặc nhờ doanh nghiệp gửi lại link mới.');
+        }
         accountId = existing.id;
         name = existing.display_name;
         if (await store.markJoined(db, accountId)) {
@@ -427,6 +432,7 @@ export class ConnectAuthService {
       }
       await store.audit(db, { actorType: 'customer', actorId: accountId, action: 'customer.guest-start', targetType: 'customer', targetId: accountId, detail: { invitationId: invitation.id, shared: invitation.shared, bound: Boolean(invitation.account_id) } });
       const sessionId = await store.insertSession(db, { accountId, tenantId: tenant.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), platform: body?.platform === 'android' || body?.platform === 'ios' ? body.platform : 'web', ttlDays: settings.guestSessionDays });
+      if (invitation.account_id && !invitation.first_session_id) await db.query(`UPDATE connect_schema.customer_invitations SET first_session_id = $2 WHERE id = $1 AND first_session_id IS NULL`, [invitation.id, sessionId]);
       return { accountId, sessionId, name, conversationId };
     });
     return this.issueTenant(tenant, result.accountId, result.name, '', result.sessionId, refreshToken, result.conversationId, 'guest');

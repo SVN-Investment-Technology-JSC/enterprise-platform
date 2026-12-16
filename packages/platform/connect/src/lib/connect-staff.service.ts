@@ -45,6 +45,8 @@ import { randomToken, sha256 } from './connect-store.js';
 const DOWNLOAD_TTL_SECONDS = 120;
 const STATUSES: readonly ConversationStatus[] = ['open', 'pending', 'resolved'];
 const INVITE_MAX_HOURS = 24 * 90;
+/** Hạn mặc định của link cá nhân gắn tài khoản (giờ); đổi bằng CONNECT_PERSONAL_LINK_HOURS hoặc `expiresInHours` khi tạo. */
+const PERSONAL_LINK_HOURS = Math.min(Math.max(Number(process.env['CONNECT_PERSONAL_LINK_HOURS']) || 48, 1), 24 * 90);
 const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Thoát ký tự đặc biệt của LIKE. */
@@ -402,6 +404,7 @@ export class ConnectStaffService {
     );
     const rows = result.rows as Array<Parameters<typeof store.staffCustomerDto>[0] & { owner_user_id: string | null }>;
     const reach = await store.reachOf(db, rows.map((row) => row.id));
+    const links = await store.linkStates(db, rows.map((row) => row.id));
     const names = await store.staffNames(db, rows.map((row) => row.owner_user_id).filter((id): id is string => Boolean(id)));
     // Tìm rộng (quyền nhắn riêng): khách NGOÀI phạm vi chỉ trả đủ để nhắn (id, tên hiển thị); không lộ người phụ trách, mức chia sẻ, số điện thoại hay khả năng liên lạc.
     const inScope = wide ? await this.chat.scope.visibleCustomerIds(db, await this.scopeCtx(p), rows.map((row) => row.id)) : null;
@@ -409,7 +412,7 @@ export class ConnectStaffService {
       if (inScope && !inScope.has(row.id)) {
         return store.staffCustomerDto({ id: row.id, display_name: row.display_name, status: row.status, created_at: row.created_at, last_seen_at: null, phone: null, phone_verified: false, verification: row.verification, joined_at: row.joined_at, share_level: 'private', owner_user_id: null, owner_name: null, can_share: false });
       }
-      return store.staffCustomerDto({ ...row, reach: reach.get(row.id), owner_name: row.owner_user_id ? (names.get(row.owner_user_id) ?? null) : null, can_share: this.canShareCustomer(p, row.owner_user_id) });
+      return store.staffCustomerDto({ ...row, reach: reach.get(row.id), link: links.get(row.id), owner_name: row.owner_user_id ? (names.get(row.owner_user_id) ?? null) : null, can_share: this.canShareCustomer(p, row.owner_user_id) });
     });
   }
 
@@ -486,7 +489,7 @@ export class ConnectStaffService {
     const phoneRaw = body?.phone;
     const phone = phoneRaw ? normalizePhone(phoneRaw) : null;
     if (phoneRaw && !phone) throw new BadRequestException('Số điện thoại của khách không hợp lệ.');
-    const hours = Math.min(Math.max(Number(body?.expiresInHours ?? 24 * 14) || 24 * 14, 1), INVITE_MAX_HOURS);
+    const hours = Math.min(Math.max(Number(body?.expiresInHours ?? PERSONAL_LINK_HOURS) || PERSONAL_LINK_HOURS, 1), INVITE_MAX_HOURS);
     const assignee = body?.assignedUserId ? requireUuid(body.assignedUserId, 'Mã nhân viên') : p.userId;
     const groupIds = [...new Set(Array.isArray(body?.groupIds) ? body.groupIds.map((x) => requireUuid(x, 'Mã nhóm')) : [])];
     const firstMessage = typeof body?.firstMessage === 'string' ? cleanMessageText(body.firstMessage, 4000) : '';
@@ -577,7 +580,7 @@ export class ConnectStaffService {
       await store.revokeAccountInvitations(db, id);
       const invitation = await store.insertInvitation(db, {
         tenantId: p.tenantId, kind: 'tenant', codeHash: sha256(code), codeHint: code.slice(-4), label: account.display_name, assignedUserId: conversation?.assigned_user_id ?? null, groupConversationId: null,
-        expiresAt: new Date(Date.now() + 24 * 14 * 3_600_000), maxUses: null, createdBy: p.userId, inviteeName: account.display_name, inviteePhone: phone || null, shared: false, accountId: id,
+        expiresAt: new Date(Date.now() + PERSONAL_LINK_HOURS * 3_600_000), maxUses: null, createdBy: p.userId, inviteeName: account.display_name, inviteePhone: phone || null, shared: false, accountId: id,
       });
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'customer.resend-link', targetType: 'customer', targetId: id, detail: { invitationId: invitation.id } });
     });

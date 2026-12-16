@@ -367,6 +367,8 @@ export interface StaffCustomer {
   readonly ownerName: string | null;
   /** Nhân viên đang xem có quyền chỉnh/giao khách này (người phụ trách, người quản lý hộp thư, người xem tất cả). */
   readonly canShare: boolean;
+  /** Link cá nhân còn hiệu lực của khách: chưa dùng / đã dùng (gắn thiết bị đầu tiên, `device` là mô tả thiết bị) / không có. Chỉ nhân viên thấy. */
+  readonly link: { readonly state: 'unused' | 'used' | 'none'; readonly device: string | null };
   readonly createdAt: string;
   readonly lastSeenAt: string | null;
 }

@@ -211,6 +211,7 @@ export interface InvitationRow {
   readonly invitee_phone: string | null;
   readonly shared: boolean;
   readonly account_id: string | null;
+  readonly first_session_id: string | null;
   readonly created_by: string | null;
 }
 
@@ -219,7 +220,7 @@ export function invitationOwner(invitation: Pick<InvitationRow, 'shared' | 'assi
   return invitation.shared ? null : (invitation.assigned_user_id ?? invitation.created_by);
 }
 
-const INVITATION_COLUMNS = `id, account_id, created_by, kind, label, code_hint, assigned_user_id, group_conversation_id, expires_at, max_uses, used_count, revoked_at, created_at, invitee_name, invitee_phone, shared`;
+const INVITATION_COLUMNS = `id, account_id, first_session_id, created_by, kind, label, code_hint, assigned_user_id, group_conversation_id, expires_at, max_uses, used_count, revoked_at, created_at, invitee_name, invitee_phone, shared`;
 
 export async function insertInvitation(
   db: Db,
@@ -671,11 +672,33 @@ export async function audit(db: Db, input: { actorType: 'staff' | 'customer' | '
   );
 }
 
-export function staffCustomerDto(row: { id: string; display_name: string; status: 'active' | 'blocked' | 'deleted' | 'left'; created_at: Date; last_seen_at: Date | null; phone: string | null; phone_verified: boolean | null; verification?: 'guest' | 'verified' | null; joined_at?: Date | null; reach?: { app: boolean; browser: boolean; zalo: boolean }; share_level?: ShareLevel | null; owner_user_id?: string | null; owner_name?: string | null; can_share?: boolean }): StaffCustomer {
+/** Mô tả thiết bị ngắn từ User-Agent (chỉ để nhân viên nhận biết "đã dùng trên máy nào"). */
+export function deviceLabel(userAgent: string, platform = 'web'): string {
+  const ua = userAgent.toLowerCase();
+  const os = /android/.test(ua) ? 'Android' : /iphone|ipad|ios/.test(ua) ? 'iPhone/iPad' : /windows/.test(ua) ? 'Windows' : /mac os|macintosh/.test(ua) ? 'Mac' : /linux/.test(ua) ? 'Linux' : platform === 'android' ? 'Android' : platform === 'ios' ? 'iPhone/iPad' : 'Thiết bị';
+  const browser = /edg\//.test(ua) ? 'Edge' : /firefox/.test(ua) ? 'Firefox' : /chrome|crios/.test(ua) ? 'Chrome' : /safari/.test(ua) ? 'Safari' : platform === 'web' ? 'trình duyệt' : 'ứng dụng';
+  return `${os} · ${browser}`;
+}
+
+/** Trạng thái link cá nhân còn hiệu lực của các khách (mới nhất mỗi khách). */
+export async function linkStates(db: Db, accountIds: readonly string[]): Promise<Map<string, StaffCustomer['link']>> {
+  const map = new Map<string, StaffCustomer['link']>();
+  if (accountIds.length === 0) return map;
+  const result = await db.query<{ account_id: string; first_session_id: string | null; user_agent: string | null; platform: string | null }>(
+    `SELECT DISTINCT ON (i.account_id) i.account_id, i.first_session_id, s.user_agent, s.platform
+       FROM connect_schema.customer_invitations i LEFT JOIN connect_schema.customer_sessions s ON s.id = i.first_session_id
+      WHERE i.account_id = ANY($1::uuid[]) AND i.revoked_at IS NULL AND i.expires_at > now() ORDER BY i.account_id, i.created_at DESC`,
+    [[...accountIds]],
+  );
+  for (const row of result.rows) map.set(row.account_id, row.first_session_id ? { state: 'used', device: deviceLabel(row.user_agent ?? '', row.platform ?? 'web') } : { state: 'unused', device: null });
+  return map;
+}
+
+export function staffCustomerDto(row: { id: string; display_name: string; status: 'active' | 'blocked' | 'deleted' | 'left'; created_at: Date; last_seen_at: Date | null; phone: string | null; phone_verified: boolean | null; verification?: 'guest' | 'verified' | null; joined_at?: Date | null; reach?: { app: boolean; browser: boolean; zalo: boolean }; share_level?: ShareLevel | null; owner_user_id?: string | null; owner_name?: string | null; can_share?: boolean; link?: StaffCustomer['link'] }): StaffCustomer {
   return {
     id: row.id, displayName: row.display_name, phone: row.phone ?? '', status: row.status, phoneVerified: Boolean(row.phone_verified), verification: row.verification === 'guest' ? 'guest' : 'verified',
     pending: row.joined_at === null,
-    shareLevel: row.share_level ?? 'private', ownerUserId: row.owner_user_id ?? null, ownerName: row.owner_name ?? null, canShare: row.can_share ?? false,
+    shareLevel: row.share_level ?? 'private', ownerUserId: row.owner_user_id ?? null, ownerName: row.owner_name ?? null, canShare: row.can_share ?? false, link: row.link ?? { state: 'none', device: null },
     reach: { app: row.reach?.app ?? false, browser: row.reach?.browser ?? false, zalo: row.reach?.zalo ?? false, joined: row.joined_at !== null, lastSeenAt: iso(row.last_seen_at) },
     createdAt: iso(row.created_at) as string, lastSeenAt: iso(row.last_seen_at),
   };

@@ -46,7 +46,9 @@ export class ConnectCustomerController {
   @HttpCode(200)
   @Header('Cache-Control', NO_STORE)
   async startGuest(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: StartGuestBody) {
-    return this.respondTenant(request, response, await this.auth.startGuest(body, requestContext(request)));
+    // Thiết bị đang có phiên khách (cookie hợp lệ) thì mở lại link cá nhân đã gắn trên chính nó được; không có phiên thì coi là thiết bị mới.
+    const device = await this.auth.principal(request).then((principal) => principal.accountId).catch(() => null);
+    return this.respondTenant(request, response, await this.auth.startGuest(body, requestContext(request), device));
   }
 
   /** Xin mã OTP Zalo để xác minh số điện thoại (TUỲ CHỌN; chỉ chạy khi OA đã cấu hình, nếu không thì phản hồi chung nhưng không gửi gì). */
