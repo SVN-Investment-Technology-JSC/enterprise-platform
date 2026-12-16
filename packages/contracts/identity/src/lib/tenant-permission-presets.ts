@@ -13,6 +13,11 @@ export type TenantActionTier = 'basic' | 'advanced';
  * trung vào ~100 hành động cốt lõi hàng ngày.
  */
 export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAction>([
+  // SVN Connect: cấp qua gói chọn nhanh "Khách hàng (Connect)"; giữ ở nhóm nâng cao để không vượt trần số action cơ bản.
+  'connect.invite.manage',
+  'connect.group.manage',
+  'connect.inbox.manage',
+  'connect.inbox.view',
   // Nhân sự & Công (47 action nâng cao / chi tiết -> giữ ~30 action cơ bản)
   'hrm.employee.link-account',
   'hrm.employee.deactivate',
