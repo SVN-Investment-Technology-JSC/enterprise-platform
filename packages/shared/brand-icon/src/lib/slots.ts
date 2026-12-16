@@ -230,6 +230,14 @@ export const ICON_SLOTS = [
     recommendedSize: 18,
   },
   {
+    id: 'nav.google-drive',
+    group: 'nav',
+    label: 'Google Drive',
+    description: 'Mục điều hướng cấu hình Google Drive cá nhân của quản trị nền tảng (nhóm Dữ liệu & Tích hợp).',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
     id: 'nav.settings',
     group: 'nav',
     label: 'Cài đặt phân hệ',
@@ -989,6 +997,15 @@ export const ICON_SLOTS = [
     label: 'Kho NAS (menu Tài liệu)',
     description:
       'Mục menu sidebar trái \'Kho NAS\' của phân hệ Kho tài liệu (nhóm Tài liệu, ngay dưới Tài liệu công ty), mở các thư mục chia sẻ của NAS công ty; cũng hiển thị ở rail thu gọn.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'sidebar.shared.google-drive',
+    group: 'sidebar',
+    label: 'Google Drive của tôi (menu Tài liệu)',
+    description:
+      'Mục menu sidebar trái \'Google Drive của tôi\' của phân hệ Kho tài liệu (nhóm Tài liệu, ngay dưới Kho NAS), mở lối tắt và duyệt Google Drive cá nhân; cũng là biểu tượng nhỏ nhận diện lối tắt Google Drive trong danh sách tài liệu.',
     colorMode: 'mono',
     recommendedSize: 18,
   },

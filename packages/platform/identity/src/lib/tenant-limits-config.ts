@@ -178,7 +178,7 @@ export class PlatformLimitConfigService {
       }),
       features: LIMIT_FEATURES.map((definition) => {
         const row = features.find((item) => item.feature_key === definition.key);
-        return { featureKey: definition.key, enabled: row ? row.enabled : true, isCustom: !!row, updatedAt: toIso(row?.updated_at) };
+        return { featureKey: definition.key, enabled: row ? row.enabled : definition.defaultEnabled !== false, isCustom: !!row, updatedAt: toIso(row?.updated_at) };
       }),
       settings: {
         warnPercent: Number(settingsRow?.warn_percent ?? LIMIT_WARN_PERCENT),

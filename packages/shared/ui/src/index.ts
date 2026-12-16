@@ -53,3 +53,4 @@ export * from './lib/open-in-app/open-in-app';
 export * from './lib/open-in-app/open-in-app-prompt';
 export * from './lib/context-menu';
 export * from './lib/data-grid';
+export * from './lib/google-drive-icon';

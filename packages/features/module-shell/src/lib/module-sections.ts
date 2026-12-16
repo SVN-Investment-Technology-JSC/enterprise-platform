@@ -147,7 +147,13 @@ export const MODULE_SECTIONS: Readonly<Record<string, readonly ModuleSection[]>>
     { label: 'Mời khách', hint: 'Link, QR, tạo khách trước', path: '/?view=invite', anyOf: ['connect.invite.manage'] },
     { label: 'Cài đặt Khách hàng', hint: 'Mặc định chia sẻ, nhắn riêng từ nhóm', path: '/?view=settings', anyOf: ['tenant.manage'] },
   ],
-  shared: [hash('library', 'Tài liệu công ty', 'Tài liệu')],
+  shared: [
+    hash('library', 'Tài liệu công ty', 'Tài liệu'),
+    // Mục Google Drive của tôi chỉ hiện với công ty đã bật tính năng; công ty tắt thì mở ra trang Tài liệu công ty.
+    hash('google-drive', 'Google Drive của tôi', 'Tài liệu · Google Drive'),
+    hash('google-drive/add', 'Thêm lối tắt Drive', 'Google Drive của tôi'),
+    hash('google-drive/connect', 'Kết nối Google Drive', 'Google Drive của tôi'),
+  ],
   social: [
     { label: 'Bảng tin', path: '/' },
     { label: 'Tường công ty', path: '/wall' },

@@ -43,7 +43,8 @@ export interface FeatureDefinition {
   readonly enforced: boolean;
   /**
    * Giá trị khi gói, ghi đè tenant và mặc định hệ thống đều chưa nói gì. Bỏ trống = bật (như mọi tính năng cũ). `false` cho tính
-   * năng phải được super admin bật tường minh cho từng tenant (vd. SVN Connect: có chi phí OTP và mở cổng ra Internet).
+   * năng phải được bật tường minh cho từng tenant hoặc gói (SVN Connect: chi phí OTP, mở cổng ra Internet; Google Drive cá nhân:
+   * tích hợp bên ngoài); gói "không giới hạn mặc định" cũng không tự bật.
    */
   readonly defaultEnabled?: boolean;
 }
@@ -281,6 +282,15 @@ export const LIMIT_FEATURES: readonly FeatureDefinition[] = [
     group: 'integration',
     moduleKey: null,
     enforced: false,
+  },
+  {
+    key: 'feature.google_drive',
+    label: 'Google Drive cá nhân',
+    description: 'Người dùng tự kết nối Google Drive của mình: lối tắt tới tệp trên Drive, xem ngay trong khu Tài liệu, nhập bản sao, xuất tệp lên Drive. Mặc định tắt.',
+    group: 'integration',
+    moduleKey: 'shared',
+    enforced: true,
+    defaultEnabled: false,
   },
   {
     key: 'feature.ai_assistant',

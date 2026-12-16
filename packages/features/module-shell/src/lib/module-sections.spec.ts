@@ -13,7 +13,7 @@ describe('Mục con của phân hệ cho ô tìm nhanh', () => {
       const seen = new Set<string>();
       for (const section of sections) {
         expect(section.label.trim()).not.toBe('');
-        expect(section.path).toMatch(/^(#[a-z-]+|\/[a-z0-9\-/?=]*)$/);
+        expect(section.path).toMatch(/^(#[a-z-]+(\/[a-z-]+)?|\/[a-z0-9\-/?=]*)$/);
         expect(seen.has(section.path)).toBe(false);
         seen.add(section.path);
       }
@@ -60,5 +60,17 @@ describe('Mục con của phân hệ cho ô tìm nhanh', () => {
     const entry = moduleSectionsOf('social').find((section) => section.label === 'Danh bạ');
     expect(entry?.path).toBe('/directory');
     expect(entry?.hint).toContain('số điện thoại');
+  });
+
+  it('Hồ sơ & Tài liệu có Google Drive của tôi, Thêm lối tắt Drive và Kết nối Google Drive, mở đúng vị trí trong menu Tài liệu', () => {
+    const shared = moduleSectionsOf('shared');
+    expect(shared.map((section) => section.label)).toEqual(
+      expect.arrayContaining(['Tài liệu công ty', 'Google Drive của tôi', 'Thêm lối tắt Drive', 'Kết nối Google Drive']),
+    );
+    const byLabel = (label: string) => shared.find((section) => section.label === label);
+    expect(moduleSectionUrl('/modules/shared', byLabel('Google Drive của tôi') as never)).toBe('/modules/shared#google-drive');
+    expect(moduleSectionUrl('/modules/shared', byLabel('Thêm lối tắt Drive') as never)).toBe('/modules/shared#google-drive/add');
+    expect(moduleSectionUrl('/modules/shared', byLabel('Kết nối Google Drive') as never)).toBe('/modules/shared#google-drive/connect');
+    expect(byLabel('Google Drive của tôi')?.hint).toContain('Tài liệu');
   });
 });

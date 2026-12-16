@@ -53,6 +53,7 @@ async function main() {
     await migrate(platform, 'platform-core', '0030-login-theme', 'platform/0030-login-theme.sql', platformApplied);
     await migrate(platform, 'platform-core', '0031-svn-connect', 'platform/0031-svn-connect.sql', platformApplied);
     await migrate(platform, 'platform-core', '0032-mobile-app-version', 'platform/0032-mobile-app-version.sql', platformApplied);
+    await migrate(platform, 'platform-core', '0033-google-drive-app', 'platform/0033-google-drive-app.sql', platformApplied);
     await migrateTenantCoreSchemas(platform);
     await processProvisioningJobs(platform);
     await upgradeActiveEntitlements(platform);

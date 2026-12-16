@@ -11,12 +11,15 @@ import {
   parseNasLink,
   type SharedCapabilities,
   type SharedNasLinkTarget,
+  type GoogleDriveStatus,
   type SharedStatus,
   type StorageUsage,
 } from '@enterprise-platform/contracts-shared';
-import { AppIcon } from '@enterprise-platform/shared-ui';
+import { AppIcon, GoogleDriveIcon, toast } from '@enterprise-platform/shared-ui';
 import { FolderOpen, FolderPlus, HardDrive, Server, Upload } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { GoogleDriveView } from './components/google-drive-view';
+import { loadDriveStatus } from './google-drive-api';
 import { LibraryView, type LibraryAbilities, type LibraryRequest } from './components/library-view';
 import { NasView } from './components/nas-view';
 import { StorageSettings } from './components/storage-settings';
@@ -30,9 +33,9 @@ import {
 } from './shared-api';
 import styles from './shared.module.scss';
 
-type Tab = 'library' | 'nas' | 'storage';
+type Tab = 'library' | 'nas' | 'google-drive' | 'storage';
 
-const VIEWS: readonly Tab[] = ['library', 'nas', 'storage'];
+const VIEWS: readonly Tab[] = ['library', 'nas', 'google-drive', 'storage'];
 
 const NO_RIGHTS: SharedCapabilities = {
   isTenantAdmin: false,
@@ -75,6 +78,7 @@ export function SharedScreen({ initialView = 'library' }: { readonly initialView
   const [me, setMe] = useState('');
   const [status, setStatus] = useState<SharedStatus>();
   const [usage, setUsage] = useState<StorageUsage>();
+  const [drive, setDrive] = useState<GoogleDriveStatus>();
   const [error, setError] = useState<string>();
   const [crumbs, setCrumbs] = useState<readonly string[]>([]);
   const [request, setRequest] = useState<LibraryRequest>();
@@ -91,6 +95,32 @@ export function SharedScreen({ initialView = 'library' }: { readonly initialView
       })
       .catch((cause) => setError(errorMessage(cause, 'Không tải được trạng thái Hệ dùng chung.')));
   }, []);
+
+  const reloadDrive = useCallback(() => {
+    // Tính năng tắt (hoặc chưa cấu hình) thì máy chủ trả `enabled: false`; lỗi mạng cũng coi như ẩn.
+    loadDriveStatus()
+      .then(setDrive)
+      .catch(() => setDrive(undefined));
+  }, []);
+
+  useEffect(() => {
+    reloadDrive();
+    // Google chuyển trình duyệt về `?gdrive=ok|error`: báo kết quả rồi gỡ tham số khỏi thanh địa chỉ.
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const result = params.get('gdrive');
+      if (result) {
+        if (result === 'ok') toast.success('Đã kết nối Google Drive.');
+        else toast.error(params.get('message') ?? 'Chưa kết nối được Google Drive.');
+        params.delete('gdrive');
+        params.delete('message');
+        const rest = params.toString();
+        window.history.replaceState(window.history.state, '', `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`);
+      }
+    } catch {
+      // Bỏ qua: chỉ là tiện ích báo kết quả.
+    }
+  }, [reloadDrive]);
 
   const reloadUsage = useCallback(() => {
     loadStorageUsage()
@@ -117,6 +147,13 @@ export function SharedScreen({ initialView = 'library' }: { readonly initialView
       group: 'Tài liệu',
       icon: <AppIcon slot="sidebar.shared.nas" fallback={Server} size={16} />,
       hidden: !status?.nasEnabled,
+    },
+    {
+      id: 'google-drive',
+      label: 'Google Drive của tôi',
+      group: 'Tài liệu',
+      icon: <AppIcon slot="sidebar.shared.google-drive" fallback={GoogleDriveIcon} size={16} />,
+      hidden: !drive?.enabled,
     },
     {
       id: 'storage',
@@ -205,6 +242,14 @@ export function SharedScreen({ initialView = 'library' }: { readonly initialView
         <p className={styles.notice}>Liên kết Kho NAS không hợp lệ.</p>
       ) : view === 'storage' && capabilities.canManage ? (
         <StorageSettings usage={usage} onChanged={reloadUsage} />
+      ) : view === 'google-drive' && drive?.enabled ? (
+        <GoogleDriveView
+          status={drive}
+          capabilities={capabilities}
+          sub={sub}
+          onStatusChange={reloadDrive}
+          onStorageChanged={reloadUsage}
+        />
       ) : view === 'nas' && status.nasEnabled ? (
         <NasView
           canDownload={capabilities.isTenantAdmin || capabilities.canDownloadDocuments === true}
@@ -223,6 +268,7 @@ export function SharedScreen({ initialView = 'library' }: { readonly initialView
           trash={inTrash}
           onOpenTrash={openTrash}
           onAbilitiesChange={setAbilities}
+          driveEnabled={drive?.enabled === true}
         />
       )}
     </ModuleShell>

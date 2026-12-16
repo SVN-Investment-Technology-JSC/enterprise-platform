@@ -1,0 +1,216 @@
+// Giao diện "Google Drive của tôi". Dùng các biến `--ep-*` của khung sáng như shared.module.scss.
+
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius-lg);
+  background: var(--ep-surface);
+
+}
+
+.spacer {
+  flex: 1;
+}
+
+.email {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ep-text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.help {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ep-text-faint);
+  cursor: help;
+}
+
+.connectCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 20px;
+  border: 1px dashed var(--ep-border-strong);
+  border-radius: var(--ep-radius-lg);
+  background: var(--ep-surface);
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  border-bottom: 1px solid var(--ep-border);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ep-text-muted);
+  font: inherit;
+  font-size: var(--fs-small, 13px);
+  font-weight: 600;
+  cursor: pointer;
+
+  &[aria-selected='true'] {
+    border-bottom-color: var(--ep-accent-strong);
+    color: var(--ep-text);
+  }
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  color: var(--ep-text-muted);
+  font-size: var(--fs-small, 13px);
+
+  button {
+    padding: 0 2px;
+    border: 0;
+    background: transparent;
+    color: var(--ep-link);
+    font: inherit;
+    cursor: pointer;
+  }
+}
+
+.nameCell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+
+  strong {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 6px;
+  border-radius: var(--ep-radius-sm);
+  background: var(--ept-info-100, #dbeafe);
+  color: var(--ept-info-700, #1e40af);
+  font-size: calc(var(--fs-caption, 12px) - 1px);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.rowActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.linkButton {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ep-link);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+.driveIcon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--ep-radius-sm);
+  background: var(--ept-info-100, #dbeafe);
+  color: var(--ept-info-700, #1e40af);
+
+  &[data-folder='true'] {
+    background: var(--ep-accent-soft);
+    color: var(--ep-accent-text);
+  }
+}
+
+.transferState {
+  &[data-status='failed'] {
+    color: var(--ep-danger);
+  }
+
+  &[data-status='done'] {
+    color: var(--ep-success);
+  }
+}
+
+.formGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pickList {
+  display: flex;
+  flex-direction: column;
+  max-height: 260px;
+  border: 1px solid var(--ep-border);
+  border-radius: var(--ep-radius-md);
+  overflow-y: auto;
+
+  button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border: 0;
+    border-bottom: 1px solid var(--ep-line);
+    background: var(--ep-surface);
+    color: var(--ep-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--ep-hover);
+    }
+  }
+}
+
+.checkCell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}

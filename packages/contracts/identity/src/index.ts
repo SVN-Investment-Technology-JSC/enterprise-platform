@@ -10,3 +10,4 @@ export * from './lib/home-hero.js';
 export * from './lib/data-scope.js';
 export * from './lib/tenant-email.js';
 export * from './lib/mobile-app-version.js';
+export * from './lib/platform-google-drive.js';
