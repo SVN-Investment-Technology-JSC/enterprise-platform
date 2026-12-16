@@ -3,6 +3,7 @@
 import type {
   ProcedureAttributeValue,
   ProcedureDefinition,
+  ProcedureProjectAllocationInput,
   ProcedureInstance,
   ProcedureApplyAction,
   ProcedureApprovalExceptionCatalog,
@@ -444,6 +445,8 @@ export function ProcedureEngineScreen() {
       /** Người submit (giữ vai S); khác người đang đăng nhập là tạo đơn hộ. */
       submitterUserId?: string;
       submitterName?: string;
+      /** Mẫu tách phiếu theo dự án: bảng phân bổ (dòng đầu là dự án của `workItem`). */
+      projectAllocations?: ProcedureProjectAllocationInput[];
     },
   ) =>
     perform(`start:${definition.id}`, async () => {
@@ -478,11 +481,14 @@ export function ProcedureEngineScreen() {
         title,
         ...schedule,
         workspaceLink: { projectId, projectCode, workItem: draft },
+        ...(customPayload?.projectAllocations?.length ? { projectAllocations: customPayload.projectAllocations } : {}),
         adjustmentOfInstanceId,
       });
+      const others = (customPayload?.projectAllocations?.length ?? 1) - 1;
       setNotice(
-        `Đã mở hồ sơ ${instance.code}. Workspace đang tạo công việc trong dự án ${projectCode}; ` +
-          'tên hồ sơ sẽ gắn mã công việc sau ít giây.',
+        `Đã mở hồ sơ ${instance.code}. Workspace đang tạo công việc trong dự án ${projectCode}` +
+          (others > 0 ? ` và ${others} dự án khác` : '') +
+          '; tên hồ sơ sẽ gắn mã công việc sau ít giây.',
       );
     }, { reloadInBackground: true }).then(() => {
       setHandoffTitle(undefined);

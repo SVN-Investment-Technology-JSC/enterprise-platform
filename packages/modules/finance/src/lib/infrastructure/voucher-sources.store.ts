@@ -4,6 +4,7 @@ import {
   FINANCE_MAX_AMOUNT,
   FINANCE_SOURCE_HANDLING_TTL_MINUTES,
   FINANCE_STEP_VOUCHER_KINDS,
+  FINANCE_VOUCHER_CANCELLED,
   FINANCE_VOUCHER_LINKED,
   FINANCE_VOUCHER_POSTED,
   FINANCE_VOUCHER_RETURNED,
@@ -11,6 +12,10 @@ import {
   roundMoney,
   type FinanceSourceLockedField,
   type FinanceStepAssigneeSubject,
+  type FinanceStepVoucherAllocation,
+  type FinanceVoucherAllocationRef,
+  type FinanceVoucherCancelledPayload,
+  type FinanceVoucherSourceAllocation,
   type FinanceStepVoucherRequestedPayload,
   type FinanceStepVoucherRequestedValues,
   type FinanceInstanceReversalCheck,
@@ -59,6 +64,10 @@ import {
  *   kể cả số tiền (chi một phần, phần còn lại nhân bản sang phiếu khác); chỉ mã phiếu không đổi.
  * - Phiếu sở hữu dữ liệu kế toán (tài khoản, lý do, ngày hạch toán, hoá đơn...).
  * - Một hồ sơ = một phiếu. Hồ sơ quay lại bước Tài chính thì cập nhật đúng phiếu nháp đó.
+ * - Ngoại lệ: bước Tài chính bật "Tách phiếu theo dự án" gửi kèm `allocations` — mỗi dòng (dự án) một phiếu, khoá theo
+ *   (hồ sơ, `allocation_key`). Mỗi phiếu xử lý độc lập theo đúng luật của phiếu đơn; chỉ khác: huỷ một phiếu nháp không trả hồ
+ *   sơ về (báo `finance.voucher.cancelled`), trả hồ sơ về thì các phiếu anh em đang chờ cũng chờ theo, huỷ ghi sổ thì các phiếu
+ *   anh em nhận lần kích hoạt mới cùng bước.
  * - Kết quả (ghi sổ / trả hồ sơ) báo cho Procedure bằng sự kiện ghi vào outbox CÙNG giao dịch với thay đổi của phiếu.
  */
 
@@ -67,6 +76,22 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Bảng nguồn đã có (migration 0006): worker chờ migration trước khi nhận yêu cầu tạo phiếu. */
 export async function financeVoucherSourcesReady(pool: Db): Promise<boolean> {
   return Boolean((await pool.query(`SELECT to_regclass('finance_schema.voucher_sources') AS relation`)).rows[0]?.relation);
+}
+
+/**
+ * Đã sinh được nhiều phiếu cho một hồ sơ chưa: có cột `allocation_key` (migration 0016) VÀ đã gỡ unique cũ một hồ sơ một phiếu
+ * (migration 0017, pha 2). Quy trình hỏi qua capabilities trước khi cho công bố mẫu bật "Tách phiếu theo dự án".
+ */
+export async function voucherSourceSplitReady(pool: Db): Promise<boolean> {
+  const row = (
+    await pool.query(
+      `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                       WHERE table_schema='finance_schema' AND table_name='voucher_sources' AND column_name='allocation_key') AS has_column,
+              EXISTS (SELECT 1 FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
+                       WHERE n.nspname='finance_schema' AND c.conname='uq_finance_voucher_sources_instance') AS has_old_unique`,
+    )
+  ).rows[0] as { has_column?: boolean; has_old_unique?: boolean } | undefined;
+  return Boolean(row?.has_column) && !row?.has_old_unique;
 }
 
 /* --------------------------------- Payload --------------------------------- */
@@ -120,7 +145,81 @@ export function parseVoucherRequested(raw: unknown): FinanceStepVoucherRequested
     assigneeSubjects: subjects,
     ...(clip(p.assigneeLabel, 255) ? { assigneeLabel: clip(p.assigneeLabel, 255) as string } : {}),
     requestedAt: typeof p.requestedAt === 'string' ? p.requestedAt : new Date().toISOString(),
+    ...(Array.isArray(p.allocations) && p.allocations.length ? { allocations: parseAllocations(p.allocations) } : {}),
   };
+}
+
+const ALLOCATION_KEY = /^[A-Za-z0-9_-]{1,100}$/;
+
+/** Dòng phân bổ của yêu cầu tách phiếu theo dự án. Sai cấu trúc (thiếu khoá, trùng khoá/dự án) thì ném: sự kiện hỏng. */
+function parseAllocations(raw: readonly unknown[]): FinanceStepVoucherAllocation[] {
+  const keys = new Set<string>();
+  const projects = new Set<string>();
+  return raw.map((item, position) => {
+    const a = (item ?? {}) as Partial<FinanceStepVoucherAllocation>;
+    if (typeof a.key !== 'string' || !ALLOCATION_KEY.test(a.key)) throw new Error('Dòng phân bổ thiếu khoá hợp lệ.');
+    if (typeof a.projectId !== 'string' || !UUID.test(a.projectId)) throw new Error('Dòng phân bổ thiếu dự án hợp lệ.');
+    const key = a.key.toLowerCase();
+    const projectId = a.projectId.toLowerCase();
+    if (keys.has(key) || projects.has(projectId)) throw new Error('Dòng phân bổ bị trùng khoá hoặc trùng dự án.');
+    keys.add(key);
+    projects.add(projectId);
+    const amount = typeof a.amount === 'number' && Number.isFinite(a.amount) ? a.amount : null;
+    return {
+      key,
+      index: Number.isInteger(a.index) && (a.index as number) > 0 ? (a.index as number) : position + 1,
+      projectId,
+      ...(clip(a.projectCode, 64) ? { projectCode: clip(a.projectCode, 64) as string } : {}),
+      ...(clip(a.projectName, 255) ? { projectName: clip(a.projectName, 255) as string } : {}),
+      amount: amount ?? 0,
+      content: clip(a.content, 500),
+      counterpartyName: clip(a.counterpartyName, 255),
+      counterpartyAccountNo: clip(a.counterpartyAccountNo, 60),
+      counterpartyBank: clip(a.counterpartyBank, 120),
+      voucherDate: typeof a.voucherDate === 'string' && isValidDate(a.voucherDate) ? a.voucherDate : null,
+      ...(typeof a.workItemId === 'string' && UUID.test(a.workItemId) ? { workItemId: a.workItemId.toLowerCase() } : {}),
+    };
+  });
+}
+
+/**
+ * Payload của MỘT phiếu trong yêu cầu tách theo dự án: giá trị và dự án của dòng, còn lại (hồ sơ, bước, người phụ trách) như
+ * yêu cầu gốc. Dùng lại nguyên `planRequestedVoucher` và luật của phiếu đơn cho từng dòng.
+ */
+export function allocationPayload(payload: FinanceStepVoucherRequestedPayload, allocation: FinanceStepVoucherAllocation): FinanceStepVoucherRequestedPayload {
+  const next: { -readonly [K in keyof FinanceStepVoucherRequestedPayload]: FinanceStepVoucherRequestedPayload[K] } = { ...payload };
+  delete next.allocations;
+  delete next.workItemId;
+  return {
+    ...next,
+    values: {
+      amount: allocation.amount,
+      content: allocation.content,
+      counterpartyName: allocation.counterpartyName,
+      counterpartyAccountNo: allocation.counterpartyAccountNo,
+      counterpartyBank: allocation.counterpartyBank,
+      voucherDate: allocation.voucherDate,
+    },
+    projectId: allocation.projectId,
+    ...(allocation.workItemId ? { workItemId: allocation.workItemId } : {}),
+  };
+}
+
+/**
+ * Dựng phiếu cho MỌI dòng của yêu cầu tách theo dự án (gọi Workspace ngoài giao dịch, tuần tự để không dồn N lời gọi cùng lúc).
+ * Khoá của map là khoá dòng.
+ */
+export async function planRequestedVouchers(
+  payload: FinanceStepVoucherRequestedPayload,
+  resolveAllocation: (allocation: NormalizedVoucher['allocation']) => Promise<ResolvedWorkspaceLinks>,
+  findWorkItemProject: (workItemId: string) => Promise<string | null>,
+  today: string = todayVn(),
+): Promise<Map<string, RequestedVoucherPlan>> {
+  const plans = new Map<string, RequestedVoucherPlan>();
+  for (const allocation of payload.allocations ?? []) {
+    plans.set(allocation.key, await planRequestedVoucher(allocationPayload(payload, allocation), resolveAllocation, findWorkItemProject, today));
+  }
+  return plans;
 }
 
 /** Phiếu dựng từ hồ sơ, cùng hạch toán đã xác nhận với Workspace (nếu có) và các trường bị khoá. */
@@ -234,7 +333,12 @@ export async function emitSourceEvent(
   tenantId: string,
   type: string,
   voucherId: string,
-  payload: FinanceVoucherLinkedPayload | FinanceVoucherPostedPayload | FinanceVoucherReturnedPayload | FinanceVoucherUnpostedPayload,
+  payload:
+    | FinanceVoucherLinkedPayload
+    | FinanceVoucherPostedPayload
+    | FinanceVoucherReturnedPayload
+    | FinanceVoucherUnpostedPayload
+    | FinanceVoucherCancelledPayload,
 ): Promise<void> {
   const event = createIntegrationEvent({
     id: randomUUID(),
@@ -277,6 +381,7 @@ export function mapSource(source: Row, canAct: boolean | null, canActReason: str
     requestedByName?: string;
   };
   const handler = activeHandler(source, now);
+  const allocation = allocationOfSource(source);
   return {
     ...sourceEventFields(source),
     instanceId: optStr(source.instance_id),
@@ -307,13 +412,56 @@ export function mapSource(source: Row, canAct: boolean | null, canActReason: str
     reversalError: optStr(source.reversal_error),
     requestedBy: optStr(snapshot.requestedBy),
     requestedByName: optStr(snapshot.requestedByName),
+    ...(allocation ? { allocation } : {}),
   };
 }
 
-const snapshotOf = (payload: FinanceStepVoucherRequestedPayload) =>
-  JSON.stringify({ values: payload.values, projectId: payload.projectId ?? null, workItemId: payload.workItemId ?? null, requestedAt: payload.requestedAt });
+/** Dòng phân bổ của phiếu (hồ sơ nhiều dự án), chụp trong `snapshot.allocation`; null với phiếu một-hồ-sơ-một-phiếu. */
+export function allocationOfSource(source: Row): FinanceVoucherSourceAllocation | null {
+  const raw = ((source.snapshot ?? {}) as { allocation?: Partial<FinanceVoucherSourceAllocation> }).allocation;
+  if (!raw || typeof raw.key !== 'string' || !raw.key) return null;
+  return {
+    key: raw.key,
+    index: Number(raw.index) || 1,
+    count: Number(raw.count) || 1,
+    projectId: String(raw.projectId ?? ''),
+    projectCode: raw.projectCode ?? null,
+    projectName: raw.projectName ?? null,
+  };
+}
 
-function linkedPayload(payload: FinanceStepVoucherRequestedPayload, voucher: Row): FinanceVoucherLinkedPayload {
+/** Trường `allocationKey`/`allocationCount` cho sự kiện gửi Quy trình; rỗng với phiếu đơn (sự kiện giữ nguyên như cũ). */
+export function allocationRef(source: Row): FinanceVoucherAllocationRef {
+  const allocation = allocationOfSource(source);
+  return allocation ? { allocationKey: allocation.key, allocationCount: allocation.count } : {};
+}
+
+interface SnapshotAllocation {
+  allocation: FinanceStepVoucherAllocation;
+  count: number;
+}
+
+const snapshotOf = (payload: FinanceStepVoucherRequestedPayload, split?: SnapshotAllocation) =>
+  JSON.stringify({
+    values: payload.values,
+    projectId: payload.projectId ?? null,
+    workItemId: payload.workItemId ?? null,
+    requestedAt: payload.requestedAt,
+    ...(split
+      ? {
+          allocation: {
+            key: split.allocation.key,
+            index: split.allocation.index,
+            count: split.count,
+            projectId: split.allocation.projectId,
+            projectCode: split.allocation.projectCode ?? null,
+            projectName: split.allocation.projectName ?? null,
+          },
+        }
+      : {}),
+  });
+
+function linkedPayload(payload: FinanceStepVoucherRequestedPayload, voucher: Row, split?: SnapshotAllocation): FinanceVoucherLinkedPayload {
   return {
     instanceId: payload.instanceId,
     stepInstanceId: payload.stepInstanceId,
@@ -322,6 +470,7 @@ function linkedPayload(payload: FinanceStepVoucherRequestedPayload, voucher: Row
     code: String(voucher.code),
     status: String(voucher.status),
     amount: num(voucher.total_amount),
+    ...(split ? { allocationKey: split.allocation.key, allocationCount: split.count } : {}),
   };
 }
 
@@ -350,17 +499,91 @@ export type VoucherRequestedOutcome = 'created' | 'updated' | 'relinked' | 'repo
  * - có phiếu nháp và lần kích hoạt mới hơn: cập nhật các trường lấy từ hồ sơ, giữ phần kế toán đã nhập;
  * - cùng lần kích hoạt (giao lại): báo lại `linked`;
  * - phiếu đã ghi sổ: báo lại `posted` (bù sự kiện bị mất); phiếu đã huỷ: bỏ qua.
+ *
+ * Yêu cầu có `allocations` (bước tách phiếu theo dự án) đi `applySplitVoucherRequested`: mỗi dòng một phiếu theo đúng các luật
+ * trên, khoá theo (hồ sơ, khoá dòng).
  */
 export async function applyVoucherRequested(
   db: Db,
   tenantId: string,
   payload: FinanceStepVoucherRequestedPayload,
-  plan: RequestedVoucherPlan,
+  plan: RequestedVoucherPlan | Map<string, RequestedVoucherPlan>,
 ): Promise<VoucherRequestedOutcome> {
+  if (payload.allocations?.length) {
+    if (!(plan instanceof Map)) throw new Error('Yêu cầu tách phiếu theo dự án thiếu phiếu dựng cho từng dòng.');
+    return applySplitVoucherRequested(db, tenantId, payload, plan);
+  }
+  if (plan instanceof Map) throw new Error('Yêu cầu một phiếu nhận nhầm phiếu dựng theo dòng.');
   const existing = (
     await db.query(`SELECT * FROM finance_schema.voucher_sources WHERE tenant_id=$1 AND instance_id=$2 FOR UPDATE`, [tenantId, payload.instanceId])
   ).rows[0] as Row | undefined;
+  return applySourceRequest(db, tenantId, payload, plan, existing);
+}
+
+const OUTCOME_RANK: Readonly<Record<VoucherRequestedOutcome, number>> = { ignored: 0, relinked: 1, reposted: 2, updated: 3, created: 4 };
+
+/**
+ * Yêu cầu tách phiếu theo dự án: tạo/cập nhật từng phiếu theo dòng; dòng đã bỏ khỏi hồ sơ (sửa phân bổ khi bị trả về) thì
+ * phiếu nháp của dòng đó chuyển ĐÃ HUỶ (không bút toán). Phiếu đã ghi sổ của dòng bị bỏ được giữ nguyên (Quy trình không cho bỏ
+ * dòng đã ghi sổ; giữ ở đây chỉ để phòng thủ). Kết quả trả về là kết quả "mạnh" nhất trong các dòng.
+ */
+async function applySplitVoucherRequested(
+  db: Db,
+  tenantId: string,
+  payload: FinanceStepVoucherRequestedPayload,
+  plans: Map<string, RequestedVoucherPlan>,
+): Promise<VoucherRequestedOutcome> {
+  const allocations = payload.allocations ?? [];
+  const rows = (
+    await db.query(`SELECT * FROM finance_schema.voucher_sources WHERE tenant_id=$1 AND instance_id=$2 ORDER BY created_at FOR UPDATE`, [
+      tenantId,
+      payload.instanceId,
+    ])
+  ).rows as Row[];
+  const byKey = new Map(rows.map((row) => [String(row.allocation_key ?? ''), row]));
+  let outcome: VoucherRequestedOutcome = 'ignored';
+  for (const allocation of allocations) {
+    const plan = plans.get(allocation.key);
+    if (!plan) throw new Error(`Thiếu phiếu dựng cho dòng ${allocation.key}.`);
+    const result = await applySourceRequest(db, tenantId, allocationPayload(payload, allocation), plan, byKey.get(allocation.key), {
+      allocation,
+      count: allocations.length,
+    });
+    if (OUTCOME_RANK[result] > OUTCOME_RANK[outcome]) outcome = result;
+  }
+  const kept = new Set(allocations.map((allocation) => allocation.key));
+  for (const row of rows) {
+    const key = String(row.allocation_key ?? '');
+    if (!key || kept.has(key) || row.status === 'CLOSED') continue;
+    const voucher = (await db.query(`SELECT * FROM finance_schema.vouchers WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, [tenantId, String(row.voucher_id)]))
+      .rows[0] as Row | undefined;
+    if (!voucher || voucher.status !== 'DRAFT') continue;
+    const project = allocationOfSource(row)?.projectCode;
+    await closeWithoutPosting(
+      db,
+      tenantId,
+      String(voucher.id),
+      'CANCELLED',
+      { userId: FINANCE_SYSTEM_ACTOR_ID, displayName: SOURCE_DECIDER_NAME },
+      `Hồ sơ ${payload.instanceCode} đã bỏ dự án${project ? ` ${project}` : ''} khỏi bảng phân bổ`,
+    );
+    await closeSource(db, tenantId, String(voucher.id));
+    if (OUTCOME_RANK.updated > OUTCOME_RANK[outcome]) outcome = 'updated';
+  }
+  return outcome;
+}
+
+/** Áp yêu cầu cho MỘT nguồn (phiếu đơn, hoặc một dòng của yêu cầu tách theo dự án khi có `split`). */
+async function applySourceRequest(
+  db: Db,
+  tenantId: string,
+  payload: FinanceStepVoucherRequestedPayload,
+  plan: RequestedVoucherPlan,
+  existing: Row | undefined,
+  split?: SnapshotAllocation,
+): Promise<VoucherRequestedOutcome> {
   const assignees = [payload.assigneeIds, JSON.stringify(payload.assigneeSubjects), payload.assigneeLabel ?? null];
+  const ref = split ? { allocationKey: split.allocation.key, allocationCount: split.count } : {};
 
   if (!existing) {
     const creator: FinanceActor = {
@@ -373,30 +596,42 @@ export async function applyVoucherRequested(
     const voucherId = await createVoucher(db, tenantId, creator, { ...plan.voucher, reasonId: last?.reasonId ?? null }, plan.links);
     await db.query(`UPDATE finance_schema.vouchers SET approval_mode='INHERITED' WHERE tenant_id=$1 AND id=$2`, [tenantId, voucherId]);
     const reasonNote = last ? `. Lý do ${payload.voucherKind === 'RECEIPT' ? 'thu' : 'chi'} theo phiếu ${last.code}.` : '';
+    const part = split
+      ? `, phiếu ${split.allocation.index}/${split.count} cho dự án ${split.allocation.projectCode ?? split.allocation.projectId}`
+      : '';
     await db.query(
       `UPDATE finance_schema.voucher_events SET note=$2 WHERE voucher_id=$1 AND action='CREATED'`,
-      [voucherId, `Tạo từ hồ sơ ${payload.instanceCode}${payload.stepName ? ` (bước ${payload.stepName})` : ''}${reasonNote}`],
+      [voucherId, `Tạo từ hồ sơ ${payload.instanceCode}${payload.stepName ? ` (bước ${payload.stepName})` : ''}${part}${reasonNote}`],
     );
     if (plan.allocationNote) await addEvent(db, tenantId, voucherId, 'UPDATED', null, plan.allocationNote);
+    // Phiếu đơn không nhắc tới cột allocation_key (DEFAULT ''), để chạy được cả khi migration 0016 chưa áp.
     await db.query(
       `INSERT INTO finance_schema.voucher_sources
          (voucher_id, tenant_id, instance_id, instance_code, instance_title, definition_id, definition_name, step_instance_id, step_name,
-          activation, snapshot, locked_fields, assignee_ids, assignee_subjects, assignee_label)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14::jsonb,$15)`,
+          activation, snapshot, locked_fields, assignee_ids, assignee_subjects, assignee_label${split ? ', allocation_key' : ''})
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14::jsonb,$15${split ? ',$16' : ''})`,
       [
         voucherId, tenantId, payload.instanceId, payload.instanceCode, payload.instanceTitle || null, payload.definitionId || null,
-        payload.definitionName || null, payload.stepInstanceId, payload.stepName || null, payload.activation, snapshotOf(payload),
-        plan.lockedFields, ...assignees,
+        payload.definitionName || null, payload.stepInstanceId, payload.stepName || null, payload.activation, snapshotOf(payload, split),
+        plan.lockedFields, ...assignees, ...(split ? [split.allocation.key] : []),
       ],
     );
     const voucher = (await db.query(`SELECT * FROM finance_schema.vouchers WHERE id=$1`, [voucherId])).rows[0] as Row;
-    await emitSourceEvent(db, tenantId, FINANCE_VOUCHER_LINKED, voucherId, linkedPayload(payload, voucher));
+    await emitSourceEvent(db, tenantId, FINANCE_VOUCHER_LINKED, voucherId, linkedPayload(payload, voucher, split));
     return 'created';
   }
 
   const voucherId = String(existing.voucher_id);
   const voucher = (await db.query(`SELECT * FROM finance_schema.vouchers WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, [tenantId, voucherId])).rows[0] as Row;
   if (voucher.status === 'APPROVED' && existing.status === 'POSTED') {
+    // Hồ sơ nhiều dự án bị trả về rồi quay lại: phiếu đã ghi sổ của dòng này giữ nguyên, chỉ theo lần kích hoạt mới của bước
+    // (để huỷ ghi sổ về sau khớp đúng lần kích hoạt đang chạy).
+    if (split && payload.activation > num(existing.activation))
+      await db.query(
+        `UPDATE finance_schema.voucher_sources SET activation=$3, step_instance_id=$4, step_name=$5, snapshot=$6::jsonb, updated_at=now()
+          WHERE tenant_id=$1 AND voucher_id=$2`,
+        [tenantId, voucherId, payload.activation, payload.stepInstanceId, payload.stepName || null, snapshotOf(payload, split)],
+      );
     await emitSourceEvent(db, tenantId, FINANCE_VOUCHER_POSTED, voucherId, {
       instanceId: payload.instanceId,
       stepInstanceId: payload.stepInstanceId,
@@ -409,6 +644,7 @@ export async function applyVoucherRequested(
       postedBy: String(voucher.decided_by ?? payload.initiatedBy),
       ...(voucher.decided_by_name ? { postedByName: String(voucher.decided_by_name) } : {}),
       ...sourceEventFields(existing),
+      ...ref,
     });
     return 'reposted';
   }
@@ -417,7 +653,7 @@ export async function applyVoucherRequested(
   if (payload.activation === num(existing.activation)) {
     // Đã trả hồ sơ về ở lần này: sự kiện giao lại của chính lần đó không mở lại phiếu.
     if (existing.status !== 'OPEN') return 'ignored';
-    await emitSourceEvent(db, tenantId, FINANCE_VOUCHER_LINKED, voucherId, linkedPayload(payload, voucher));
+    await emitSourceEvent(db, tenantId, FINANCE_VOUCHER_LINKED, voucherId, linkedPayload(payload, voucher, split));
     return 'relinked';
   }
 
@@ -450,7 +686,7 @@ export async function applyVoucherRequested(
             assignee_ids=$8, assignee_subjects=$9::jsonb, assignee_label=$10, status='OPEN',
             handling_by=NULL, handling_by_name=NULL, handling_since=NULL, updated_at=now()
       WHERE tenant_id=$1 AND voucher_id=$2`,
-    [tenantId, voucherId, payload.activation, payload.stepInstanceId, payload.stepName || null, snapshotOf(payload), [...locked], ...assignees],
+    [tenantId, voucherId, payload.activation, payload.stepInstanceId, payload.stepName || null, snapshotOf(payload, split), [...locked], ...assignees],
   );
   await addEvent(
     db,
@@ -461,7 +697,7 @@ export async function applyVoucherRequested(
     `Hồ sơ ${payload.instanceCode} quay lại bước Tài chính (lần ${payload.activation}); cập nhật theo hồ sơ.${plan.allocationNote ? ` ${plan.allocationNote}` : ''}`,
   );
   const updated = (await db.query(`SELECT * FROM finance_schema.vouchers WHERE id=$1`, [voucherId])).rows[0] as Row;
-  await emitSourceEvent(db, tenantId, FINANCE_VOUCHER_LINKED, voucherId, linkedPayload(payload, updated));
+  await emitSourceEvent(db, tenantId, FINANCE_VOUCHER_LINKED, voucherId, linkedPayload(payload, updated, split));
   return 'updated';
 }
 
@@ -571,6 +807,7 @@ export async function updateSourcedVoucher(
       code: String(updated.code),
       status: String(updated.status),
       amount: num(updated.total_amount),
+      ...allocationRef(source),
     });
 }
 
@@ -622,6 +859,35 @@ export async function cancelSourcedVoucher(
   if (row.status !== 'DRAFT' || (source.status !== 'OPEN' && source.status !== 'RETURNED'))
     throw conflict('FINANCE_SOURCE_STATE', row.status === 'CANCELLED' ? 'Phiếu đã huỷ.' : 'Phiếu không còn chờ ghi sổ.');
   const reason = `Kế toán huỷ phiếu ${String(row.code)}${note?.trim() ? `: ${note.trim()}` : ''}`.slice(0, 2000);
+  const split = isProcedureSource(source) ? allocationOfSource(source) : null;
+  if (split) {
+    // Hồ sơ nhiều dự án: huỷ RIÊNG phiếu này, không trả hồ sơ về và không đụng phiếu khác. Quy trình đánh dấu dòng hết hiệu lực;
+    // bước đóng khi các phiếu còn lại đã ghi sổ.
+    if (source.status === 'OPEN') {
+      if (!action || num(source.activation) !== action.activation)
+        throw conflict('FINANCE_SOURCE_STALE', 'Hồ sơ đã chuyển sang lần xử lý khác; tải lại phiếu.');
+      const handler = activeHandler(source);
+      if (handler && handler.userId !== actor.userId)
+        throw conflict('FINANCE_SOURCE_HANDLED', `${handler.name ?? 'Người khác'} đang xử lý phiếu này; dùng "Nhận xử lý thay" nếu cần.`);
+    }
+    const cancelled: FinanceVoucherCancelledPayload = {
+      instanceId: String(source.instance_id),
+      stepInstanceId: String(source.step_instance_id),
+      activation: num(source.activation),
+      voucherId,
+      code: String(row.code),
+      allocationKey: split.key,
+      allocationCount: split.count,
+      wasPosted: false,
+      reason,
+      actorId: actor.userId,
+      actorName: actor.displayName,
+      cancelledAt: new Date().toISOString(),
+    };
+    await emitSourceEvent(db, tenantId, FINANCE_VOUCHER_CANCELLED, voucherId, cancelled);
+    await deleteVoucherRow(db, tenantId, row, actor, reason);
+    return { id: voucherId, code: String(row.code), deleted: true };
+  }
   if (source.status === 'OPEN') {
     if (isProcedureSource(source)) {
       if (!action || num(source.activation) !== action.activation)
@@ -705,6 +971,7 @@ export async function postSourcedVoucher(
     postedBy: actor.userId,
     postedByName: actor.displayName,
     ...fields,
+    ...allocationRef(source),
   });
 }
 
@@ -751,6 +1018,15 @@ export async function unpostSourcedVoucher(
     [tenantId, voucherId, newActivation],
   );
   await addEvent(db, tenantId, voucherId, 'REVERSED', actor, `Huỷ ghi sổ, phiếu về chờ ghi sổ: ${input.reason}`.slice(0, 2000));
+  if (allocationOfSource(source)) {
+    // Hồ sơ nhiều dự án: bước Tài chính sang lần kích hoạt mới cho cả hồ sơ, nên các phiếu anh em còn hiệu lực theo cùng lần
+    // kích hoạt (phiếu đã ghi sổ giữ nguyên trạng thái, phiếu đang chờ vẫn ghi sổ/huỷ ghi sổ được ở lần mới).
+    await db.query(
+      `UPDATE finance_schema.voucher_sources SET activation=$4, updated_at=now()
+        WHERE tenant_id=$1 AND instance_id=$2 AND voucher_id<>$3 AND status IN ('OPEN','RETURNED','POSTED')`,
+      [tenantId, String(source.instance_id), voucherId, newActivation],
+    );
+  }
   await emitSourceEvent(db, tenantId, FINANCE_VOUCHER_UNPOSTED, voucherId, {
     instanceId: String(source.instance_id),
     stepInstanceId: String(source.step_instance_id),
@@ -761,6 +1037,7 @@ export async function unpostSourcedVoucher(
     reason: input.reason.slice(0, 1000),
     actorId: actor.userId,
     actorName: actor.displayName,
+    ...allocationRef(source),
   });
   return { newActivation };
 }
@@ -789,6 +1066,20 @@ export async function returnSourcedVoucher(
     [tenantId, voucherId],
   );
   await addEvent(db, tenantId, voucherId, 'RETURNED', actor, text.slice(0, 2000));
+  if (isProcedureSource(source) && allocationOfSource(source)) {
+    // Hồ sơ nhiều dự án: trả hồ sơ về là trả CẢ hồ sơ (như phiếu đơn), nên các phiếu anh em đang chờ ghi sổ cũng chờ hồ sơ quay
+    // lại. Phiếu đã ghi sổ giữ nguyên.
+    const siblings = (
+      await db.query(
+        `UPDATE finance_schema.voucher_sources SET status='RETURNED', handling_by=NULL, handling_by_name=NULL, handling_since=NULL, updated_at=now()
+          WHERE tenant_id=$1 AND instance_id=$2 AND voucher_id<>$3 AND status='OPEN' RETURNING voucher_id`,
+        [tenantId, String(source.instance_id), voucherId],
+      )
+    ).rows as Row[];
+    const code = String((await db.query(`SELECT code FROM finance_schema.vouchers WHERE id=$1`, [voucherId])).rows[0]?.code ?? '');
+    for (const sibling of siblings)
+      await addEvent(db, tenantId, String(sibling.voucher_id), 'RETURNED', actor, `Hồ sơ bị trả về theo phiếu ${code}: ${text}`.slice(0, 2000));
+  }
   await emitSourceEvent(db, tenantId, FINANCE_VOUCHER_RETURNED, voucherId, {
     ...procedureStepOf(source),
     voucherId,
@@ -796,6 +1087,7 @@ export async function returnSourcedVoucher(
     actorId: actor.userId,
     actorName: actor.displayName,
     ...sourceEventFields(source),
+    ...allocationRef(source),
   });
 }
 
@@ -826,14 +1118,25 @@ function deciderOf(actorId: string | null | undefined, actorName: string | null 
   return { userId, displayName: (userId !== FINANCE_SYSTEM_ACTOR_ID && actorName?.trim()) || SOURCE_DECIDER_NAME };
 }
 
-/** Nguồn phiếu của một hồ sơ (một hồ sơ = một phiếu). */
+/** Nguồn phiếu của một hồ sơ (phiếu đơn: dòng duy nhất; hồ sơ nhiều dự án: dòng đầu). */
 export async function sourceOfInstance(db: Db, tenantId: string, instanceId: string, lock = false): Promise<Row | undefined> {
+  return (await sourcesOfInstance(db, tenantId, instanceId, lock))[0];
+}
+
+/** Mọi nguồn phiếu của một hồ sơ (một phiếu, hoặc mỗi dự án một phiếu), theo thứ tự tạo. */
+export async function sourcesOfInstance(db: Db, tenantId: string, instanceId: string, lock = false): Promise<Row[]> {
   return (
-    await db.query(`SELECT * FROM finance_schema.voucher_sources WHERE tenant_id=$1 AND instance_id=$2${lock ? ' FOR UPDATE' : ''}`, [
-      tenantId,
-      instanceId.toLowerCase(),
-    ])
-  ).rows[0] as Row | undefined;
+    await db.query(
+      `SELECT * FROM finance_schema.voucher_sources WHERE tenant_id=$1 AND instance_id=$2 ORDER BY created_at, voucher_id${lock ? ' FOR UPDATE' : ''}`,
+      [tenantId, instanceId.toLowerCase()],
+    )
+  ).rows as Row[];
+}
+
+/** Gộp kết quả của nhiều phiếu: có xung đột thì xung đột, có phiếu đã áp thì đã áp. */
+function mergeOutcomes(outcomes: readonly SourceInstanceOutcome[]): SourceInstanceOutcome {
+  if (outcomes.includes('conflict')) return 'conflict';
+  return outcomes.includes('applied') ? 'applied' : 'ignored';
 }
 
 async function closeSource(db: Db, tenantId: string, voucherId: string): Promise<void> {
@@ -882,8 +1185,17 @@ export async function applySourceInstanceReversed(
   instanceId: string,
   input: { reason: string | null; actorId: string | null; actorName: string | null },
 ): Promise<SourceInstanceOutcome> {
-  const source = await sourceOfInstance(db, tenantId, instanceId, true);
-  if (!source) return 'ignored';
+  const outcomes: SourceInstanceOutcome[] = [];
+  for (const source of await sourcesOfInstance(db, tenantId, instanceId, true)) outcomes.push(await reverseSourceOfInstance(db, tenantId, source, input));
+  return mergeOutcomes(outcomes);
+}
+
+async function reverseSourceOfInstance(
+  db: Db,
+  tenantId: string,
+  source: Row,
+  input: { reason: string | null; actorId: string | null; actorName: string | null },
+): Promise<SourceInstanceOutcome> {
   const voucher = (await db.query(`SELECT * FROM finance_schema.vouchers WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, [tenantId, String(source.voucher_id)]))
     .rows[0] as Row | undefined;
   if (!voucher) return 'ignored';
@@ -906,8 +1218,18 @@ export async function applySourceInstanceClosed(
   result: 'rejected' | 'cancelled',
   input: { actorId: string | null; actorName: string | null },
 ): Promise<SourceInstanceOutcome> {
-  const source = await sourceOfInstance(db, tenantId, instanceId, true);
-  if (!source) return 'ignored';
+  const outcomes: SourceInstanceOutcome[] = [];
+  for (const source of await sourcesOfInstance(db, tenantId, instanceId, true)) outcomes.push(await closeSourceOfInstance(db, tenantId, source, result, input));
+  return mergeOutcomes(outcomes);
+}
+
+async function closeSourceOfInstance(
+  db: Db,
+  tenantId: string,
+  source: Row,
+  result: 'rejected' | 'cancelled',
+  input: { actorId: string | null; actorName: string | null },
+): Promise<SourceInstanceOutcome> {
   const voucher = (await db.query(`SELECT * FROM finance_schema.vouchers WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, [tenantId, String(source.voucher_id)]))
     .rows[0] as Row | undefined;
   if (!voucher || voucher.status !== 'DRAFT') return 'ignored';
@@ -940,13 +1262,18 @@ export async function retrySourceReversal(db: Db, tenantId: string, voucherId: s
 export async function sourceReversalCheck(db: Db, tenantId: string, instanceId: string): Promise<FinanceInstanceReversalCheck> {
   if (!UUID.test(instanceId)) return { allowed: true };
   if (!(await financeVoucherSourcesReady(db))) return { allowed: true };
-  const source = await sourceOfInstance(db, tenantId, instanceId);
-  if (!source) return { allowed: true };
-  const voucher = (await db.query(`SELECT * FROM finance_schema.vouchers WHERE tenant_id=$1 AND id=$2`, [tenantId, String(source.voucher_id)])).rows[0] as
-    | Row
-    | undefined;
-  if (!voucher || voucher.status !== 'APPROVED') return { allowed: true };
-  const blocker = await reversalBlocker(db, tenantId, voucher);
-  // Quy trình hiện lý do cho người huỷ hồ sơ, chưa chắc được xem số dư.
-  return blocker ? { allowed: false, reason: `${withoutBalances(blocker)} Mở khoá sổ hoặc bổ sung số dư rồi huỷ hiệu lực lại.` } : { allowed: true };
+  // Hồ sơ nhiều dự án: mọi phiếu đã ghi sổ đều phải đảo được ngay; một phiếu vướng là chặn cả hồ sơ.
+  for (const source of await sourcesOfInstance(db, tenantId, instanceId)) {
+    const voucher = (await db.query(`SELECT * FROM finance_schema.vouchers WHERE tenant_id=$1 AND id=$2`, [tenantId, String(source.voucher_id)]))
+      .rows[0] as Row | undefined;
+    if (!voucher || voucher.status !== 'APPROVED') continue;
+    const blocker = await reversalBlocker(db, tenantId, voucher);
+    // Quy trình hiện lý do cho người huỷ hồ sơ, chưa chắc được xem số dư.
+    if (blocker)
+      return {
+        allowed: false,
+        reason: `${allocationOfSource(source) ? `Phiếu ${String(voucher.code)}: ` : ''}${withoutBalances(blocker)} Mở khoá sổ hoặc bổ sung số dư rồi huỷ hiệu lực lại.`,
+      };
+  }
+  return { allowed: true };
 }

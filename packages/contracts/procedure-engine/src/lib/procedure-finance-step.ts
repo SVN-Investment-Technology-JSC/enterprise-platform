@@ -120,6 +120,13 @@ export interface ProcedureStepIntegration {
    * ghi mã bước; server đổi sang id. Bỏ trống = bước liền trước trên đường đã đi.
    */
   readonly returnToStepId?: string;
+  /**
+   * "Tách phiếu theo dự án": hồ sơ chia số tiền cho nhiều dự án (bảng phân bổ), bước này sinh MỖI DỰ ÁN MỘT PHIẾU với số
+   * tiền của dự án đó. Vắng/false = một hồ sơ một phiếu như cũ. Chỉ công bố được khi Tài chính báo `splitByProject`.
+   */
+  readonly splitByProject?: boolean;
+  /** Giới hạn số dự án trong một hồ sơ khi tách phiếu; vắng = không giới hạn. */
+  readonly maxProjects?: number;
 }
 
 /**
@@ -132,12 +139,48 @@ export interface ProcedureStepIntegration {
  */
 export type ProcedureFinanceVoucherState = 'requested' | 'linked' | 'posted' | 'returned';
 
+/**
+ * Một phiếu của bước Tài chính tách theo dự án (một dòng phân bổ).
+ *
+ * - `requested`: chờ Tài chính tạo phiếu; `linked`: phiếu nháp đang chờ ghi sổ; `posted`: đã ghi sổ;
+ * - `cancelled`: kế toán đã huỷ riêng phiếu này (không ảnh hưởng hồ sơ và phiếu khác), phiếu không còn hiệu lực.
+ */
+export type ProcedureFinanceVoucherItemState = 'requested' | 'linked' | 'posted' | 'cancelled';
+
+export interface ProcedureStepFinanceVoucherItem {
+  /** Khoá dòng phân bổ (`ProcedureProjectAllocation.key`). */
+  allocationKey: string;
+  projectId: string;
+  projectCode: string;
+  projectName?: string;
+  /** Số tiền hồ sơ đề nghị cho dự án này. */
+  requestedAmount?: number;
+  state: ProcedureFinanceVoucherItemState;
+  voucherId?: string;
+  code?: string;
+  /** Số tiền trên phiếu (kế toán có thể sửa). */
+  amount?: number;
+  postedAt?: string;
+  postedBy?: string;
+  postedByName?: string;
+  /** Lý do huỷ phiếu. */
+  cancelledReason?: string;
+  /** Phiếu bị huỷ sau khi đã ghi sổ (đã đảo bút toán). */
+  wasPosted?: boolean;
+  updatedAt?: string;
+}
+
 export interface ProcedureStepFinanceVoucher {
   /** Lần kích hoạt bước, tăng 1 mỗi lần bước được mở lại. Sự kiện của lần cũ bị bỏ qua. */
   activation: number;
   state: ProcedureFinanceVoucherState;
   requestedAt: string;
-  /** Giữ qua các lần kích hoạt: một hồ sơ chỉ có một phiếu. */
+  /**
+   * Bước tách phiếu theo dự án: mỗi dòng phân bổ một phiếu. Bước đóng (`state = posted`) khi MỌI phiếu còn hiệu lực
+   * (khác `cancelled`) đã ghi sổ. Các trường đơn lẻ bên dưới vẫn được điền (phiếu đầu, tổng tiền) cho ứng dụng cũ.
+   */
+  vouchers?: ProcedureStepFinanceVoucherItem[];
+  /** Giữ qua các lần kích hoạt: một hồ sơ chỉ có một phiếu (bước tách phiếu: phiếu của dòng đầu). */
   voucherId?: string;
   code?: string;
   amount?: number;
@@ -149,6 +192,38 @@ export interface ProcedureStepFinanceVoucher {
 }
 
 /* --------------------------------- Sự kiện --------------------------------- */
+
+/**
+ * Một dòng của yêu cầu tạo phiếu khi bước tách phiếu theo dự án. Trường người nhận/nội dung/ngày đã được Quy trình gộp sẵn
+ * (giá trị riêng của dòng, không có thì giá trị chung của hồ sơ). Khai lại ĐÚNG như vậy bên Tài chính
+ * (`FinanceStepVoucherAllocation`).
+ */
+export interface ProcedureFinanceVoucherAllocation {
+  /** Khoá dòng phân bổ, cố định suốt đời hồ sơ: Tài chính tạo/cập nhật phiếu theo (hồ sơ, khoá dòng). */
+  readonly key: string;
+  /** Thứ tự dòng, bắt đầu từ 1 ("Phiếu i/N"). */
+  readonly index: number;
+  readonly projectId: string;
+  readonly projectCode?: string;
+  readonly projectName?: string;
+  readonly amount: number;
+  readonly content: string | null;
+  readonly counterpartyName: string | null;
+  readonly counterpartyAccountNo: string | null;
+  readonly counterpartyBank: string | null;
+  /** YYYY-MM-DD. */
+  readonly voucherDate: string | null;
+  /** Công việc Workspace của hồ sơ trong dự án này (nếu đã tạo xong), để hiện ở mục "Liên quan" của phiếu. */
+  readonly workItemId?: string;
+}
+
+/** Trường thêm vào các sự kiện của Tài chính khi phiếu thuộc bước tách theo dự án; vắng ở phiếu một-hồ-sơ-một-phiếu. */
+export interface FinanceVoucherAllocationRef {
+  /** Khoá dòng phân bổ của phiếu. */
+  readonly allocationKey?: string;
+  /** Tổng số phiếu của hồ sơ ở lần kích hoạt này. */
+  readonly allocationCount?: number;
+}
 
 /** Quy trình → Tài chính: hồ sơ vừa tới bước Tài chính (hoặc tới lại sau khi bị trả về). */
 export const PROCEDURE_STEP_FINANCE_VOUCHER_REQUESTED = 'procedure.step.finance_voucher_requested';
@@ -163,6 +238,12 @@ export const FINANCE_VOUCHER_RETURNED = 'finance.voucher.returned';
  * xong (hoặc đã đi tiếp) được mở lại về bước Tài chính cho tới khi phiếu được ghi sổ lại.
  */
 export const FINANCE_VOUCHER_UNPOSTED = 'finance.voucher.unposted';
+/**
+ * Tài chính → Quy trình: kế toán HUỶ RIÊNG một phiếu của bước tách theo dự án (phiếu nháp bị xoá, hoặc phiếu đã ghi sổ được
+ * đảo bút toán rồi huỷ). Chỉ phiếu đó hết hiệu lực; hồ sơ và các phiếu khác giữ nguyên. Phiếu một-hồ-sơ-một-phiếu không phát
+ * sự kiện này (huỷ vẫn là "trả hồ sơ về" như cũ).
+ */
+export const FINANCE_VOUCHER_CANCELLED = 'finance.voucher.cancelled';
 
 /** Giá trị lấy từ thuộc tính hồ sơ; `null` khi hồ sơ không có. */
 export interface ProcedureFinanceVoucherRequestedValues {
@@ -209,9 +290,14 @@ export interface ProcedureFinanceVoucherRequestedPayload {
   /** Nhãn người phụ trách để hiển thị, ví dụ "Kế toán thanh toán". */
   readonly assigneeLabel?: string;
   readonly requestedAt: string;
+  /**
+   * Bước tách phiếu theo dự án: mỗi dòng một phiếu. Vắng (hoặc rỗng) = một phiếu như cũ (dự án ở `projectId`). Có thì
+   * `values.amount` là tổng các dòng, `projectId` là dự án của dòng đầu.
+   */
+  readonly allocations?: readonly ProcedureFinanceVoucherAllocation[];
 }
 
-export interface FinanceVoucherLinkedPayload {
+export interface FinanceVoucherLinkedPayload extends FinanceVoucherAllocationRef {
   readonly instanceId: string;
   readonly stepInstanceId: string;
   readonly activation: number;
@@ -221,7 +307,7 @@ export interface FinanceVoucherLinkedPayload {
   readonly amount: number;
 }
 
-export interface FinanceVoucherPostedPayload {
+export interface FinanceVoucherPostedPayload extends FinanceVoucherAllocationRef {
   readonly instanceId: string;
   readonly stepInstanceId: string;
   readonly activation: number;
@@ -233,7 +319,7 @@ export interface FinanceVoucherPostedPayload {
   readonly postedByName?: string;
 }
 
-export interface FinanceVoucherReturnedPayload {
+export interface FinanceVoucherReturnedPayload extends FinanceVoucherAllocationRef {
   readonly instanceId: string;
   readonly stepInstanceId: string;
   readonly activation: number;
@@ -249,7 +335,7 @@ export interface FinanceVoucherReturnedPayload {
  * phiếu nháp (= `activation + 1`) — Quy trình ghi nó vào bước để lần ghi sổ lại (`finance.voucher.posted` mang `newActivation`) được
  * áp, không bị khoá idempotency của lần cũ chặn.
  */
-export interface FinanceVoucherUnpostedPayload {
+export interface FinanceVoucherUnpostedPayload extends FinanceVoucherAllocationRef {
   readonly instanceId: string;
   readonly stepInstanceId: string;
   readonly activation: number;
@@ -261,11 +347,30 @@ export interface FinanceVoucherUnpostedPayload {
   readonly actorName?: string;
 }
 
+/** Tài chính → Quy trình: một phiếu của bước tách theo dự án bị huỷ riêng (`FINANCE_VOUCHER_CANCELLED`). */
+export interface FinanceVoucherCancelledPayload {
+  readonly instanceId: string;
+  readonly stepInstanceId: string;
+  readonly activation: number;
+  readonly voucherId: string;
+  readonly code: string;
+  readonly allocationKey: string;
+  readonly allocationCount: number;
+  /** Phiếu đã ghi sổ trước khi huỷ (đã đảo bút toán). */
+  readonly wasPosted: boolean;
+  readonly reason: string;
+  readonly actorId: string;
+  readonly actorName?: string;
+  readonly cancelledAt: string;
+}
+
 /* ------------------------------ API nội bộ ------------------------------ */
 
 /** `GET {FINANCE_API_URL}/v1/internal/integration/capabilities` — Quy trình hỏi lúc công bố. */
 export interface ProcedureFinanceCapabilities {
   readonly voucherKinds: readonly ProcedureFinanceVoucherKind[];
+  /** Tài chính đã sẵn sàng sinh nhiều phiếu cho một hồ sơ (code mới + migration pha 2 đã áp). Vắng = chưa. */
+  readonly splitByProject?: boolean;
 }
 
 /** `POST /api/procedure/v1/internal/instances/:instanceId/steps/:stepInstanceId/can-act`. */

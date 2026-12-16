@@ -6,6 +6,7 @@
  * Hồ sơ không có `flow` (mở trước khi có rẽ nhánh) được coi là tuyến tính: trục
  * chính là toàn bộ bước theo `order`, đúng như `currentIndex + 1` trước đây.
  */
+import { voucherItemsForActivation } from './procedure-project-allocations.js';
 import {
   PROCEDURE_STAGE_ORDER,
   attributeValueKey,
@@ -331,6 +332,10 @@ export function activateStep(
   // voucherId/code của lần trước — một hồ sơ chỉ có một phiếu.
   if (step.integration?.module === 'finance') {
     const previous = step.financeVoucher;
+    // Hồ sơ nhiều dự án: mỗi dòng phân bổ một phiếu, theo bảng phân bổ hiện tại (phiếu đã ghi sổ giữ nguyên).
+    const vouchers = step.integration.splitByProject && instance.projectAllocations?.length
+      ? voucherItemsForActivation(instance, previous?.vouchers)
+      : undefined;
     step.financeVoucher = {
       activation: (previous?.activation ?? 0) + 1,
       state: 'requested',
@@ -338,6 +343,7 @@ export function activateStep(
       ...(previous?.voucherId ? { voucherId: previous.voucherId } : {}),
       ...(previous?.code ? { code: previous.code } : {}),
       ...(previous?.amount !== undefined ? { amount: previous.amount } : {}),
+      ...(vouchers ? { vouchers } : {}),
     };
   }
   const autoComplete = exemptions.length > 0 && stage === null;

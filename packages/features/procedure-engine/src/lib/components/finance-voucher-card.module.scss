@@ -13,3 +13,12 @@
 .open:hover { border-color: var(--ept-info-500, #2563eb); }
 .waitingNote { margin: 0 0 .5rem; padding: .5rem .7rem; border-radius: .45rem; color: var(--ept-info-800, #1e3a8a); background: var(--ept-neutral-100, #eff6ff); font-size: calc(var(--fs-caption, 12px) + 0.8px); line-height: 1.45; }
 button.open { font-family: inherit; cursor: pointer; }
+/* Hồ sơ nhiều dự án: thẻ thành khối có bảng phiếu theo dự án (bảng tự cuộn khi nhiều dòng). */
+.cardList { display: grid; align-items: stretch; gap: .5rem; min-width: 0; }
+.listHead { display: flex; gap: .6rem; align-items: center; min-width: 0; }
+.itemActions { display: inline-flex; flex-wrap: wrap; gap: .3rem; }
+.itemState { font-weight: 600; overflow-wrap: anywhere; }
+.item_requested { color: var(--ept-neutral-500, #64748b); }
+.item_linked { color: var(--ept-info-600, #1d4ed8); }
+.item_posted { color: var(--ept-success-600, #15803d); }
+.item_cancelled { color: var(--ept-neutral-400, #94a3b8); text-decoration: line-through; }

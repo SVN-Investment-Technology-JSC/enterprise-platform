@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { Ban, BookCheck, Check, Copy, CornerUpLeft, Link2, Lock, Paperclip, Pencil, RefreshCw, Send, Undo2, UserCheck, X } from 'lucide-react';
+import { Ban, BookCheck, Check, CircleHelp, Copy, CornerUpLeft, Link2, Lock, Paperclip, Pencil, RefreshCw, Send, Undo2, UserCheck, X } from 'lucide-react';
 import {
   MODULE_EMBED_MESSAGE,
   postModuleEmbedMessage,
@@ -228,9 +228,28 @@ function SourceOpinions({ instanceId }: { instanceId: string }) {
   );
 }
 
+/** Trạng thái ngắn của một phiếu anh em trong hồ sơ nhiều dự án. */
+function siblingStatusText(status: string, sourceStatus: FinanceVoucherSource['status']): string {
+  if (status === 'APPROVED') return 'Đã ghi sổ';
+  if (status === 'CANCELLED') return 'Đã huỷ';
+  return SOURCE_STATUS_TEXT[sourceStatus] ?? 'Chờ ghi sổ';
+}
+
 /** Khối "Nguồn": hồ sơ quy trình đã tạo ra phiếu, giá trị nhận từ hồ sơ, ai phụ trách và ai đang xử lý. */
-function SourcePanel({ source, embedded }: { source: FinanceVoucherSource; embedded: boolean }) {
+function SourcePanel({
+  source,
+  embedded,
+  voucherHref,
+  currentId,
+}: {
+  source: FinanceVoucherSource;
+  embedded: boolean;
+  /** Đường mở một phiếu anh em (cùng loại phiếu, cùng kiểu trang đầy đủ/nhúng). */
+  voucherHref?: (voucherId: string) => string;
+  currentId?: string;
+}) {
   const values = source.values;
+  const allocation = source.allocation;
   return (
     <section aria-label="Nguồn hồ sơ quy trình" className="rounded-xl border border-sky-200 bg-white p-4 shadow-sm">
       {source.instanceId ? (
@@ -246,6 +265,41 @@ function SourcePanel({ source, embedded }: { source: FinanceVoucherSource; embed
           Nguồn: {SOURCE_MODULE_TEXT[source.sourceModule] ?? source.sourceModule} – {source.instanceCode}
         </h2>
       )}
+      {allocation ? (
+        <div className="mb-3 rounded-lg border border-sky-100 bg-sky-50 p-3 text-sm text-sky-900">
+          <p className="flex flex-wrap items-center gap-1 font-medium">
+            Phiếu {allocation.index}/{allocation.count} · {allocation.projectCode ?? ''}
+            {allocation.projectName ? ` - ${allocation.projectName}` : ''}
+            <span
+              role="img"
+              aria-label="Hồ sơ nhiều dự án: mỗi dự án một phiếu, ghi sổ/trả về/huỷ riêng từng phiếu; bước Tài chính đóng khi mọi phiếu còn hiệu lực đã ghi sổ."
+              title="Hồ sơ nhiều dự án: mỗi dự án một phiếu, ghi sổ/trả về/huỷ riêng từng phiếu; bước Tài chính đóng khi mọi phiếu còn hiệu lực đã ghi sổ."
+              className="inline-flex cursor-help text-sky-500"
+            >
+              <CircleHelp className="size-3.5" aria-hidden />
+            </span>
+          </p>
+          {source.siblings && source.siblings.length > 1 ? (
+            <ul aria-label="Các phiếu của hồ sơ" className="mt-2 max-h-48 space-y-1 overflow-y-auto">
+              {source.siblings.map((sibling) => (
+                <li key={sibling.voucherId} className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="tabular-nums text-slate-500">{sibling.index}.</span>
+                  {sibling.voucherId === currentId || !voucherHref ? (
+                    <span className="font-semibold">{sibling.code}</span>
+                  ) : (
+                    <a className="font-medium text-link hover:underline" href={voucherHref(sibling.voucherId)}>
+                      {sibling.code}
+                    </a>
+                  )}
+                  <span className="break-words">{[sibling.projectCode, sibling.projectName].filter(Boolean).join(' - ')}</span>
+                  <span className="tabular-nums">{money(sibling.amount)}</span>
+                  <span className="text-slate-600">{siblingStatusText(sibling.status, sibling.sourceStatus)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
       <dl className="grid gap-x-4 gap-y-3 sm:grid-cols-3">
         <Info label="Bước">{source.stepName}</Info>
         <Info label="Tình trạng">{SOURCE_STATUS_TEXT[source.status]}</Info>
@@ -588,7 +642,7 @@ export default function VoucherDetailScreen({ kind, id }: { kind: FinanceVoucher
         ) : null}
         <div className="mt-2 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="min-w-0 space-y-4">
-            {source ? <SourcePanel source={source} embedded={embedded} /> : null}
+            {source ? <SourcePanel source={source} embedded={embedded} voucherHref={(voucherId) => `${basePath}/${voucherId}`} currentId={id} /> : null}
             <section aria-label="Thông tin chung" className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
               <h2 className="mb-3 text-sm font-semibold text-slate-900">Thông tin chung</h2>
               <dl className="grid gap-x-4 gap-y-3 sm:grid-cols-3">

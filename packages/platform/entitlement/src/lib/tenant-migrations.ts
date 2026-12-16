@@ -271,6 +271,9 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0014-procedure-voucher-defaults', path: 'tenant/finance/0014-procedure-voucher-defaults.sql' },
     // Nhật ký thay đổi cấu hình tiền (khoá sổ, tự duyệt, gán quy trình duyệt, số dư đầu kỳ).
     { version: '0015-config-log', path: 'tenant/finance/0015-config-log.sql' },
+    // Hồ sơ nhiều dự án, pha 1: cột allocation_key + unique (hồ sơ, dòng phân bổ). Pha 2 (0017, gỡ unique cũ) cố ý chưa đăng
+    // ký: xem DELIBERATELY_UNREGISTERED trong tenant-migrations.spec.ts và docs/thanh-toan-nhieu-du-an.md.
+    { version: '0016-voucher-sources-allocation-key', path: 'tenant/finance/0016-voucher-sources-allocation-key.sql' },
   ],
   hrm: [
     { version: '0001-hrm', path: 'tenant/hrm/0001-hrm.sql' },
@@ -1090,6 +1093,8 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0050-project-soft-delete', path: 'tenant/workspace/0050-project-soft-delete.sql' },
     // Nhật ký hành động nhạy cảm của Workspace (tài chính, thành viên/chủ nhiệm, khách hàng/hợp đồng, cài đặt, xuất báo cáo).
     { version: '0051-workspace-audit-log', path: 'tenant/workspace/0051-workspace-audit-log.sql' },
+    // Hồ sơ quy trình nhiều dự án: công việc ở dự án phụ mang khoá dòng phân bổ.
+    { version: '0052-external-ref-allocation-key', path: 'tenant/workspace/0052-external-ref-allocation-key.sql' },
   ],
   // Hệ dùng chung: phần đầu là Tài liệu công ty (kho tách khỏi tài liệu dự án).
   shared: [

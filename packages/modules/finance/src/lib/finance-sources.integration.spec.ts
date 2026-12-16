@@ -182,8 +182,10 @@ integration('Tài chính: phiếu tạo từ bước Tài chính của quy trìn
     ws.available = true;
   });
 
-  it('capabilities nội bộ cho Procedure lúc công bố', () => {
-    expect(app.integrationCapabilities()).toEqual({ voucherKinds: ['PAYMENT', 'RECEIPT'] });
+  it('capabilities nội bộ cho Procedure lúc công bố', async () => {
+    // Không biết tenant: chỉ loại phiếu. DB test đã áp mọi migration (gồm pha 2) nên báo tách phiếu theo dự án.
+    expect(await app.integrationCapabilities()).toEqual({ voucherKinds: ['PAYMENT', 'RECEIPT'] });
+    expect(await app.integrationCapabilities(tenantId)).toEqual({ voucherKinds: ['PAYMENT', 'RECEIPT'], splitByProject: true });
   });
 
   it('nhận yêu cầu: tạo đúng một phiếu nháp INHERITED, khoá trường lấy từ hồ sơ, báo linked; giao lặp không sinh phiếu thứ hai', async () => {

@@ -30,6 +30,21 @@ export const INSTANCE_DELETED_EVENT = 'procedure.instance.deleted';
  * cùng tệp trong thư mục công việc của dự án.
  */
 export const ATTACHMENT_ADDED_EVENT = 'procedure.instance.attachment_added';
+/**
+ * Quy trình → Workspace: hồ sơ nhiều dự án bỏ một dự án khỏi bảng phân bổ; Workspace xoá công việc của hồ sơ ở dự án đó
+ * (công việc ở các dự án khác giữ nguyên).
+ */
+export const WORKSPACE_LINK_REMOVED_EVENT = 'procedure.instance.workspace_link_removed';
+
+export interface WorkspaceLinkRemovedPayload {
+  readonly instanceId: string;
+  readonly instanceCode: string;
+  readonly allocationKey: string;
+  readonly projectId: string;
+  /** Công việc cần xoá; vắng khi Workspace chưa kịp tạo (Workspace tự tra theo hồ sơ + dự án). */
+  readonly workItemId?: string;
+  readonly removedBy: string;
+}
 
 /** Workspace → Quy trình: công việc "Theo quy trình" vừa tạo, nhờ Quy trình mở hồ sơ. */
 export const WORK_ITEM_PROCEDURE_REQUESTED = 'workspace.work_item.procedure_requested';
@@ -133,6 +148,11 @@ export interface WorkspaceLinkRequestedPayload {
   /** Người yêu cầu là quản trị tenant, do Quy trình đã xác thực lúc nhận request. */
   readonly requestedByIsTenantAdmin: boolean;
   readonly workItem: ProcedureWorkspaceWorkItemDraft;
+  /**
+   * Hồ sơ nhiều dự án: dòng phân bổ của công việc này. Workspace chống trùng theo (hồ sơ, dự án) thay vì theo hồ sơ, và gửi lại
+   * khoá này trong `procedure_linked` / `procedure_link_rejected`. Vắng ở hồ sơ một dự án.
+   */
+  readonly allocationKey?: string;
   /** Hồ sơ điều chỉnh: công việc mới nối về công việc đã huỷ hiệu lực này. */
   readonly adjustmentOfWorkItemId?: string;
   /**
@@ -190,6 +210,8 @@ export interface WorkItemProcedureRequestedPayload {
 
 export interface WorkItemProcedureLinkedPayload {
   readonly instanceId: string;
+  /** Hồ sơ nhiều dự án: dòng phân bổ của công việc (gửi lại đúng khoá trong yêu cầu). */
+  readonly allocationKey?: string;
   readonly workItemId: string;
   readonly workItemCode: string;
   readonly projectId: string;
@@ -200,6 +222,7 @@ export interface WorkItemProcedureLinkedPayload {
 
 export interface WorkItemProcedureLinkRejectedPayload {
   readonly instanceId: string;
+  readonly allocationKey?: string;
   readonly reason: string;
 }
 
@@ -326,7 +349,8 @@ export interface WorkspaceLinkOutboxEvent {
     | WorkspaceRelinkRequestedPayload
     | InstanceDeletedPayload
     | StartedForWorkItemPayload
-    | StartedForStandaloneTaskPayload;
+    | StartedForStandaloneTaskPayload
+    | WorkspaceLinkRemovedPayload;
 }
 
 /**
@@ -375,6 +399,7 @@ export function workspaceLinkEvents(
         type: link.replacesWorkItemId ? WORKSPACE_RELINK_REQUESTED_EVENT : WORKSPACE_LINK_REQUESTED_EVENT,
         aggregateId: instance.id,
         payload: {
+          // Công việc chính không mang khoá dòng: với Workspace nó vẫn là "công việc của hồ sơ" như hồ sơ một dự án.
           ...(link.replacesWorkItemId ? { replacesWorkItemId: link.replacesWorkItemId } : {}),
           instanceId: instance.id,
           instanceCode: instance.code,
@@ -392,6 +417,53 @@ export function workspaceLinkEvents(
             : {}),
         },
       });
+    }
+    // Hồ sơ nhiều dự án: công việc ở các dự án phụ. Dòng mới (chưa có trong bản trước) → nhờ tạo; dòng vừa bị bỏ → nhờ gỡ.
+    if (link && !instance.deletion) {
+      const priorExtras = new Map((prior?.extraWorkspaceLinks ?? []).map((item) => [item.allocationKey, item]));
+      for (const extra of instance.extraWorkspaceLinks ?? []) {
+        const before = priorExtras.get(extra.allocationKey);
+        if (!extra.removedAt && extra.status === 'pending' && (!before || before.removedAt)) {
+          events.push({
+            type: WORKSPACE_LINK_REQUESTED_EVENT,
+            aggregateId: instance.id,
+            payload: {
+              instanceId: instance.id,
+              instanceCode: instance.code,
+              instanceStatus: instance.status,
+              projectId: extra.projectId,
+              title: link.baseTitle,
+              requestedBy: extra.requestedBy,
+              requestedByIsTenantAdmin: extra.requestedByIsTenantAdmin === true,
+              // Công việc cha, người phụ trách và giờ ước lượng thuộc dự án chính; công việc ở dự án phụ chỉ mang loại, mô tả,
+              // độ ưu tiên và lịch.
+              workItem: {
+                ...(link.workItem.itemType ? { itemType: link.workItem.itemType } : {}),
+                ...(link.workItem.description ? { description: link.workItem.description } : {}),
+                ...(link.workItem.priority ? { priority: link.workItem.priority } : {}),
+                ...(link.workItem.plannedStart ? { plannedStart: link.workItem.plannedStart } : {}),
+                ...(link.workItem.plannedEnd ? { plannedEnd: link.workItem.plannedEnd } : {}),
+              },
+              allocationKey: extra.allocationKey,
+              ...(instance.initiatedBy !== extra.requestedBy ? { submitterUserId: instance.initiatedBy } : {}),
+            },
+          });
+        }
+        if (extra.removedAt && before && !before.removedAt) {
+          events.push({
+            type: WORKSPACE_LINK_REMOVED_EVENT,
+            aggregateId: instance.id,
+            payload: {
+              instanceId: instance.id,
+              instanceCode: instance.code,
+              allocationKey: extra.allocationKey,
+              projectId: extra.projectId,
+              ...(extra.workItemId ? { workItemId: extra.workItemId } : {}),
+              removedBy: extra.removedBy ?? extra.requestedBy,
+            },
+          });
+        }
+      }
     }
     if (!prior && instance.sourceType === 'workspace_standalone_task' && instance.sourceId) {
       events.push({

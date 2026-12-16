@@ -1,3 +1,4 @@
+import type { ProcedureProjectAllocation, ProcedureProjectAllocationInput } from './procedure-project-allocation.js';
 import type {
   ProcedureApprovalMode,
   ProcedureApprovalSummary,
@@ -695,6 +696,16 @@ export interface ProcedureInstance {
   /** Liên kết với một công việc trong dự án Workspace, nếu hồ sơ được mở kèm dự án. */
   workspaceLink?: ProcedureWorkspaceLink;
   /**
+   * Hồ sơ nhiều dự án (mẫu bật "Tách phiếu theo dự án"): bảng phân bổ số tiền theo dự án, mỗi dòng một phiếu ở bước Tài
+   * chính và một công việc ở dự án đó. Vắng ở hồ sơ một dự án.
+   */
+  projectAllocations?: ProcedureProjectAllocation[];
+  /**
+   * Hồ sơ nhiều dự án: liên kết công việc ở các dự án TỪ DÒNG THỨ HAI trở đi (dự án của dòng đầu vẫn là `workspaceLink`,
+   * để mọi chỗ đọc một liên kết giữ nguyên). Mỗi phần tử ứng với một dòng phân bổ theo `allocationKey`.
+   */
+  extraWorkspaceLinks?: ProcedureExtraWorkspaceLink[];
+  /**
    * Dự án Workspace của công việc mà hồ sơ được mở cho (`sourceType = 'workspace_work_item'`), chụp từ sự kiện của
    * Workspace lúc mở hồ sơ. Hồ sơ gắn dự án từ phía Quy trình đọc dự án ở `workspaceLink`. Vắng ở hồ sơ cũ.
    */
@@ -928,6 +939,11 @@ export interface StartProcedureInstanceRequest {
     projectCode: string;
     workItem?: ProcedureWorkspaceWorkItemDraft;
   };
+  /**
+   * Mẫu bật "Tách phiếu theo dự án": bảng phân bổ (bắt buộc khi người dùng tự mở). Dòng đầu là dự án của `workspaceLink`
+   * (vắng `workspaceLink` thì server tự gắn theo dòng đầu); mỗi dòng sau có công việc riêng ở dự án đó.
+   */
+  projectAllocations?: ProcedureProjectAllocationInput[];
   /** Mở hồ sơ điều chỉnh cho một hồ sơ đã bị huỷ hiệu lực. */
   adjustmentOfInstanceId?: string;
 }
@@ -1270,7 +1286,30 @@ export interface ProcedureWorkspaceProjectRef {
   projectName?: string;
 }
 
+/**
+ * Liên kết công việc ở một dự án phụ của hồ sơ nhiều dự án. Workspace tạo công việc "Theo quy trình" trỏ về CÙNG hồ sơ
+ * và báo lại kèm `allocationKey`. `removed` khi dòng phân bổ bị bỏ: đã yêu cầu Workspace gỡ công việc, giữ lại để tra cứu.
+ */
+export interface ProcedureExtraWorkspaceLink {
+  allocationKey: string;
+  status: 'pending' | 'linked' | 'rejected';
+  projectId: string;
+  projectCode: string;
+  projectName?: string;
+  requestedBy: string;
+  requestedByIsTenantAdmin?: boolean;
+  requestedAt: string;
+  workItemId?: string;
+  workItemCode?: string;
+  error?: string;
+  resolvedAt?: string;
+  removedAt?: string;
+  removedBy?: string;
+}
+
 export interface ProcedureWorkspaceLink {
+  /** Hồ sơ nhiều dự án: dòng phân bổ ứng với liên kết này (dòng đầu). */
+  allocationKey?: string;
   status: 'pending' | 'linked' | 'rejected';
   projectId: string;
   projectCode: string;

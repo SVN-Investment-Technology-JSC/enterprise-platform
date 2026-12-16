@@ -362,7 +362,7 @@ export class FinanceController {
   integrationCapabilities(@Req() request: FinanceRequest) {
     return this.run(() => {
       this.actor(request);
-      return this.app.integrationCapabilities();
+      return this.app.integrationCapabilities(this.actor(request).tenantId);
     });
   }
 
