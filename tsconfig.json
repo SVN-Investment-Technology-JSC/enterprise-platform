@@ -296,6 +296,9 @@
     },
     {
       "path": "./packages/platform/connect"
+    },
+    {
+      "path": "./packages/features/connect"
     }
   ]
 }

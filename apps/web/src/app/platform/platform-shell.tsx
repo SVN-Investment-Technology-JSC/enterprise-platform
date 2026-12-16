@@ -14,6 +14,7 @@ import {
   Layers,
   LogIn,
   Mail,
+  MessagesSquare,
   Palette,
   Phone,
   ReceiptText,
@@ -38,6 +39,7 @@ export type PlatformView =
   | 'login-theme'
   | 'data-import'
   | 'mail'
+  | 'connect'
   | 'billing'
   | 'reports';
 
@@ -64,6 +66,7 @@ const PAGES: readonly PlatformPage[] = [
   { id: 'login-theme', label: 'Giao diện đăng nhập', href: '/platform/login-theme', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: LogIn },
   { id: 'data-import', label: 'Nhập dữ liệu', href: '/platform/data-import', group: 'Dữ liệu & Tích hợp', icon: FileUp },
   { id: 'mail', label: 'Thư điện tử', href: '/platform/mail', group: 'Dữ liệu & Tích hợp', icon: Mail },
+  { id: 'connect', label: 'SVN Connect (Zalo OA)', href: '/platform/connect', group: 'Dữ liệu & Tích hợp', icon: MessagesSquare },
   { id: 'billing', label: 'Phí dịch vụ', href: '/platform/billing', group: 'Phí & báo cáo', icon: ReceiptText },
   { id: 'reports', label: 'Sử dụng & cảnh báo', href: '/platform/reports', group: 'Phí & báo cáo', icon: BarChart3 },
 ];
@@ -112,6 +115,7 @@ export function PlatformShell({
     if (pathname.startsWith('/platform/tenants')) return 'tenants';
     if (pathname.startsWith('/platform/data-import')) return 'data-import';
     if (pathname.startsWith('/platform/mail')) return 'mail';
+    if (pathname.startsWith('/platform/connect')) return 'connect';
     if (pathname.startsWith('/platform/plans')) return 'plans';
     if (pathname.startsWith('/platform/limit-defaults')) return 'limit-defaults';
     if (pathname.startsWith('/platform/support-contact')) return 'support-contact';

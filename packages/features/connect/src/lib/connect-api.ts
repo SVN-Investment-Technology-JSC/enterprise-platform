@@ -1,0 +1,140 @@
+import {
+  CUSTOMER_CSRF_COOKIE,
+  CUSTOMER_CSRF_HEADER,
+  type ConnectConversationView,
+  type ConnectMessagePage,
+  type ConnectMessageView,
+  type CustomerSessionResponse,
+  type IdentitySessionResponse,
+  type StaffConversation,
+} from '@enterprise-platform/contracts-connect';
+import type { ChatAttachmentUrl, ChatPinList, ChatReaction, SendChatMessageRequest } from '@enterprise-platform/contracts-chat';
+import { authFetch } from '@enterprise-platform/shared-ui';
+
+export class ConnectApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = 'ConnectApiError';
+  }
+}
+
+export const CUSTOMER_API_ROOT = '/api/connect/v1';
+export const STAFF_API_ROOT = '/api/platform/v1/connect';
+
+type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
+
+function csrfCookie(): string {
+  if (typeof document === 'undefined') return '';
+  const match = document.cookie.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${CUSTOMER_CSRF_COOKIE}=`));
+  return match ? decodeURIComponent(match.slice(CUSTOMER_CSRF_COOKIE.length + 1)) : '';
+}
+
+/** Gọi API của KHÁCH: cookie phiên (cùng host cổng khách) + mã chống giả mạo `x-connect-csrf`. Không dùng authFetch của nhân viên (khác cookie, khác CSRF). */
+const customerFetch: Fetcher = (url, init) =>
+  fetch(url, { credentials: 'same-origin', cache: 'no-store', ...init, headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), [CUSTOMER_CSRF_HEADER]: csrfCookie(), ...(init.headers as Record<string, string> | undefined) } });
+
+const staffFetch: Fetcher = (url, init) => authFetch(url, { cache: 'no-store', ...init, headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.headers as Record<string, string> | undefined) } });
+
+async function read<T>(response: Response): Promise<T> {
+  if (response.status === 204) return undefined as T;
+  const payload = (await response.json().catch(() => ({}))) as { message?: string | string[] };
+  if (!response.ok) {
+    const message = Array.isArray(payload.message) ? payload.message[0] : payload.message;
+    throw new ConnectApiError(message ?? 'Có lỗi xảy ra. Vui lòng thử lại.', response.status);
+  }
+  return payload as T;
+}
+
+/**
+ * Nguồn dữ liệu của một khung chat Connect. CÙNG MỘT bộ thành phần (`ConnectThread`) phục vụ khách và nhân viên: chỉ khác phần cài đặt này (đường dẫn gốc, cách gọi,
+ * kiểu hội thoại). API hai phía mirror nhau (cùng hậu tố `/chat/...`), nên mobile cũng nối vào cùng hợp đồng.
+ */
+export interface ConnectBackend {
+  readonly kind: 'customer' | 'staff';
+  conversations(query?: Record<string, string>): Promise<{ items: readonly ConnectConversationView[]; unreadTotal: number }>;
+  page(conversationId: string, before?: string): Promise<ConnectMessagePage>;
+  send(conversationId: string, request: SendChatMessageRequest): Promise<{ message: ConnectMessageView }>;
+  edit(messageId: string, body: string): Promise<ConnectMessageView>;
+  recall(messageId: string): Promise<void>;
+  react(messageId: string, reaction: ChatReaction | null): Promise<ConnectMessageView>;
+  pin(messageId: string, pinned: boolean): Promise<ChatPinList>;
+  markRead(conversationId: string): Promise<unknown>;
+  search(conversationId: string, q: string): Promise<{ messages: readonly ConnectMessageView[]; hasMore: boolean }>;
+  /** Tải tệp lên (ký trước → PUT → xác nhận); trả mã tệp để gắn vào tin. */
+  upload(conversationId: string, file: File): Promise<string>;
+  attachmentUrl(attachmentId: string): Promise<ChatAttachmentUrl>;
+}
+
+export function createBackend(kind: 'customer' | 'staff', fetcher?: Fetcher): ConnectBackend {
+  const root = kind === 'customer' ? `${CUSTOMER_API_ROOT}/chat` : `${STAFF_API_ROOT}/chat`;
+  const call = fetcher ?? (kind === 'customer' ? customerFetch : staffFetch);
+  const json = <T,>(path: string, method: string, body?: unknown) => call(`${root}${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }).then((r) => read<T>(r));
+  return {
+    kind,
+    conversations: (query) => json(`/conversations${query && Object.keys(query).length ? `?${new URLSearchParams(query)}` : ''}`, 'GET'),
+    page: (id, before) => json(`/conversations/${id}/messages${before ? `?before=${encodeURIComponent(before)}` : ''}`, 'GET'),
+    send: (id, request) => json(`/conversations/${id}/messages`, 'POST', request),
+    edit: (messageId, body) => json(`/messages/${messageId}`, 'PATCH', { body }),
+    recall: (messageId) => json(`/messages/${messageId}`, 'DELETE'),
+    react: (messageId, reaction) => json(`/messages/${messageId}/reaction`, 'PUT', { reaction }),
+    pin: (messageId, pinned) => json(`/messages/${messageId}/pin`, pinned ? 'PUT' : 'DELETE'),
+    markRead: (id) => json(`/conversations/${id}/read`, 'POST'),
+    search: (id, q) => json(`/conversations/${id}/messages/search?q=${encodeURIComponent(q)}`, 'GET'),
+    upload: async (conversationId, file) => {
+      const init = await json<{ attachment: { id: string }; uploadUrl: string; uploadHeaders: Record<string, string> }>('/attachments/uploads', 'POST', {
+        conversationId, fileName: file.name, contentType: file.type || 'application/octet-stream', sizeBytes: file.size,
+      });
+      const put = await fetch(init.uploadUrl, { method: 'PUT', headers: init.uploadHeaders, body: file });
+      if (!put.ok) throw new ConnectApiError('Không tải được tệp lên. Vui lòng thử lại.', put.status);
+      await json(`/attachments/${init.attachment.id}/complete`, 'POST');
+      return init.attachment.id;
+    },
+    attachmentUrl: (id) => json(`/attachments/${id}/url`, 'GET'),
+  };
+}
+
+/* ------------------------------- Khách: đăng nhập, phiên ------------------------------- */
+
+const postJson = <T,>(path: string, body?: unknown) => customerFetch(`${CUSTOMER_API_ROOT}${path}`, { method: 'POST', ...(body === undefined ? {} : { body: JSON.stringify(body) }) }).then((r) => read<T>(r));
+
+export const customerApi = {
+  portal: (tenantCode: string, invitation?: string) =>
+    customerFetch(`${CUSTOMER_API_ROOT}/portal/${encodeURIComponent(tenantCode)}${invitation ? `?invitation=${encodeURIComponent(invitation)}` : ''}`, { method: 'GET' }).then((r) =>
+      read<{ tenantCode: string; tenantName: string; logoUrl: string | null; channels: { zalo: boolean }; invitation: { kind: 'tenant' | 'group'; label: string } | null; captchaSiteKey: string | null }>(r),
+    ),
+  startGuest: (body: { tenantCode: string; invitationCode: string; displayName?: string; captchaToken?: string }) => postJson<CustomerSessionResponse>('/guest/start', body),
+  me: () => customerFetch(`${CUSTOMER_API_ROOT}/me`, { method: 'GET' }).then((r) => read<{ id: string; displayName: string }>(r)),
+  refresh: () => postJson<CustomerSessionResponse>('/auth/refresh'),
+  logout: () => postJson<void>('/auth/logout'),
+  requestUpgrade: (phone: string) => postJson<{ requestId: string; expiresInSeconds: number; resendAfterSeconds: number }>('/upgrade/request', { phone }),
+  verifyUpgrade: (requestId: string, code: string) => postJson<IdentitySessionResponse>('/upgrade/verify', { requestId, code }),
+  pairingStart: (deviceName: string) => postJson<{ pairingId: string; code: string; pollSecret: string; expiresInSeconds: number }>('/pairing/start', { deviceName }),
+  pairingClaim: (pairingId: string, pollSecret: string) => postJson<{ status: 'pending' | 'denied' | 'expired' | 'approved'; session?: CustomerSessionResponse }>('/pairing/claim', { pairingId, pollSecret }),
+  pairingInfo: (code: string) => customerFetch(`${CUSTOMER_API_ROOT}/pairing/${encodeURIComponent(code)}`, { method: 'GET' }).then((r) => read<{ deviceName: string; userAgent: string; expiresAt: string }>(r)),
+  pairingDecide: (code: string, approve: boolean) => postJson<void>(`/pairing/${encodeURIComponent(code)}/${approve ? 'approve' : 'deny'}`),
+  sessions: () => customerFetch(`${CUSTOMER_API_ROOT}/sessions`, { method: 'GET' }).then((r) => read<Array<{ id: string; platform: string; userAgent: string; lastUsedAt: string; current: boolean }>>(r)),
+  revokeSession: (id: string) => customerFetch(`${CUSTOMER_API_ROOT}/sessions/${id}`, { method: 'DELETE' }).then((r) => read<void>(r)),
+};
+
+/* ------------------------------ Nhân viên: hộp thư khách ------------------------------ */
+
+const staffJson = <T,>(path: string, method = 'GET', body?: unknown) => staffFetch(`${STAFF_API_ROOT}${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }).then((r) => read<T>(r));
+
+export const staffApi = {
+  capabilities: () => staffJson<import('@enterprise-platform/contracts-connect').ConnectStaffCapabilities>('/capabilities'),
+  conversation: (id: string) => staffJson<StaffConversation>(`/chat/conversations/${id}`),
+  inbox: (query: Record<string, string>) => staffJson<{ items: StaffConversation[]; unreadTotal: number }>(`/chat/conversations?${new URLSearchParams(query)}`),
+  labels: () => staffJson<import('@enterprise-platform/contracts-connect').ConnectLabel[]>('/labels'),
+  assign: (id: string, userId: string | null) => staffJson<StaffConversation>(`/conversations/${id}/assignee`, 'PUT', { userId }),
+  setStatus: (id: string, status: string) => staffJson<StaffConversation>(`/conversations/${id}/status`, 'PUT', { status }),
+  setLabels: (id: string, labelIds: string[]) => staffJson<StaffConversation>(`/conversations/${id}/labels`, 'PUT', { labelIds }),
+  notes: (id: string) => staffJson<import('@enterprise-platform/contracts-connect').InternalNote[]>(`/conversations/${id}/notes`),
+  addNote: (id: string, body: string) => staffJson<import('@enterprise-platform/contracts-connect').InternalNote>(`/conversations/${id}/notes`, 'POST', { body }),
+  invitations: () => staffJson<import('@enterprise-platform/contracts-connect').StaffInvitation[]>('/invitations'),
+  createInvitation: (body: import('@enterprise-platform/contracts-connect').CreateInvitationBody) => staffJson<import('@enterprise-platform/contracts-connect').CreateInvitationResponse>('/invitations', 'POST', body),
+  revokeInvitation: (id: string) => staffJson<void>(`/invitations/${id}`, 'DELETE'),
+  setCustomerStatus: (id: string, status: 'active' | 'blocked') => staffJson<void>(`/customers/${id}/status`, 'PUT', { status }),
+};

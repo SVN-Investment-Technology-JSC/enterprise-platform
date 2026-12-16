@@ -1387,6 +1387,9 @@ importers:
       '@enterprise-platform/contracts-chat':
         specifier: workspace:*
         version: link:../../packages/contracts/chat
+      '@enterprise-platform/contracts-connect':
+        specifier: workspace:*
+        version: link:../../packages/contracts/connect
       '@enterprise-platform/contracts-data-import':
         specifier: workspace:*
         version: link:../../packages/contracts/data-import
