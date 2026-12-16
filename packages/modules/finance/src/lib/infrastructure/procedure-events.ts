@@ -10,6 +10,7 @@ import {
   financeVoucherSourcesReady,
   parseVoucherRequested,
   planRequestedVoucher,
+  planRequestedVouchers,
   sourceOfInstance,
   type VoucherRequestedOutcome,
 } from './voucher-sources.store.js';
@@ -127,17 +128,20 @@ export async function receiveFinanceProcedureEvent(
  * Hồ sơ tới bước Tài chính: tạo (hoặc cập nhật) phiếu nháp INHERITED cho hồ sơ.
  *
  * Hỏi Workspace dự án/công việc của hồ sơ TRƯỚC và NGOÀI giao dịch (không giữ kết nối khi chờ mạng); Workspace không trả lời thì
- * vẫn tạo phiếu, chỉ để trống hạch toán cho kế toán chọn. Idempotent theo mã sự kiện (hộp thư) và theo hồ sơ (một hồ sơ = một phiếu).
+ * vẫn tạo phiếu, chỉ để trống hạch toán cho kế toán chọn. Idempotent theo mã sự kiện (hộp thư) và theo hồ sơ (một hồ sơ = một phiếu;
+ * bước tách phiếu theo dự án: theo hồ sơ + khoá dòng).
  */
 async function receiveVoucherRequested(pool: Pool, tenantId: string, event: IntegrationEventEnvelope): Promise<VoucherRequestedOutcome> {
   if (event.source !== 'procedure-engine' || event.tenantId !== tenantId) return 'ignored';
   if (!UUID.test(event.id)) throw new Error('Sự kiện yêu cầu tạo phiếu không hợp lệ.');
   const payload = parseVoucherRequested(event.payload);
-  const plan = await planRequestedVoucher(
-    payload,
-    (allocation) => resolveWorkspaceLinks(tenantId, { allocation, relatedProjectIds: [] }, null),
-    async (workItemId) => (await fetchWorkspaceWorkItem(tenantId, workItemId))?.project.id ?? null,
-  );
+  const resolveAllocation = (allocation: Parameters<typeof resolveWorkspaceLinks>[1]['allocation']) =>
+    resolveWorkspaceLinks(tenantId, { allocation, relatedProjectIds: [] }, null);
+  const findWorkItemProject = async (workItemId: string) => (await fetchWorkspaceWorkItem(tenantId, workItemId))?.project.id ?? null;
+  // Bước tách phiếu theo dự án: dựng mỗi dòng một phiếu (mỗi dòng hỏi Workspace dự án của nó).
+  const plan = payload.allocations?.length
+    ? await planRequestedVouchers(payload, resolveAllocation, findWorkItemProject)
+    : await planRequestedVoucher(payload, resolveAllocation, findWorkItemProject);
   return inTransaction(pool, async (db) => {
     const claimed = await db.query(
       `INSERT INTO finance_schema.procedure_inbox (tenant_id, event_id, event_type, link_id) VALUES ($1,$2,$3,$4) ON CONFLICT (tenant_id, event_id) DO NOTHING RETURNING event_id`,

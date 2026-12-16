@@ -19,6 +19,8 @@ const MIGRATIONS_ROOT = join(REPO_ROOT, 'migrations');
 const DELIBERATELY_UNREGISTERED: Readonly<Record<string, string>> = {
   'tenant/inventory/0007-drop-legacy-assets.sql':
     'Bảng cũ là đường lui của lượt gộp 0006; chỉ đăng ký sau một chu kỳ vận hành ổn định.',
+  'tenant/finance/0017-voucher-sources-drop-instance-unique.sql':
+    'Pha 2 của hồ sơ nhiều dự án (nới lỏng ràng buộc một hồ sơ một phiếu): chỉ đăng ký sau khi code mới đã deploy hết; xem docs/thanh-toan-nhieu-du-an.md.',
 };
 
 const MODULE_DIRECTORIES: Readonly<Record<string, string>> = {

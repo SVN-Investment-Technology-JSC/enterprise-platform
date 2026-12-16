@@ -15,6 +15,8 @@ module.exports = {
   transform: {
     '^.+\\.[tj]s$': ['@swc/jest', swcJestConfig],
   },
+  // jose (nạp qua platform-identity) chỉ có bản ESM.
+  transformIgnorePatterns: ['node_modules/\\.pnpm/(?!(jose|htmlparser2|entities|domhandler|domutils|domelementtype|dom-serializer)@)'],
   moduleFileExtensions: ['ts', 'js', 'html'],
   coverageDirectory: 'test-output/jest/coverage',
 };

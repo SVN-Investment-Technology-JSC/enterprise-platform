@@ -20,6 +20,36 @@ export const FINANCE_VOUCHER_POSTED = 'finance.voucher.posted';
 export const FINANCE_VOUCHER_RETURNED = 'finance.voucher.returned';
 /** Tài chính → Quy trình: kế toán huỷ ghi sổ; hồ sơ được mở lại về bước Tài chính (khai lại đúng như bên Quy trình). */
 export const FINANCE_VOUCHER_UNPOSTED = 'finance.voucher.unposted';
+/** Tài chính → Quy trình: huỷ RIÊNG một phiếu của bước tách theo dự án (khai lại đúng như bên Quy trình). */
+export const FINANCE_VOUCHER_CANCELLED = 'finance.voucher.cancelled';
+
+/**
+ * Một dòng của yêu cầu tạo phiếu khi bước Tài chính tách phiếu theo dự án (`ProcedureFinanceVoucherAllocation` bên Quy
+ * trình): mỗi dòng một phiếu, idempotent theo (hồ sơ, `key`). Người nhận/nội dung/ngày đã gộp sẵn (riêng của dòng, không có
+ * thì chung của hồ sơ).
+ */
+export interface FinanceStepVoucherAllocation {
+  readonly key: string;
+  /** Thứ tự dòng, từ 1. */
+  readonly index: number;
+  readonly projectId: string;
+  readonly projectCode?: string;
+  readonly projectName?: string;
+  readonly amount: number;
+  readonly content: string | null;
+  readonly counterpartyName: string | null;
+  readonly counterpartyAccountNo: string | null;
+  readonly counterpartyBank: string | null;
+  /** YYYY-MM-DD. */
+  readonly voucherDate: string | null;
+  readonly workItemId?: string;
+}
+
+/** Trường thêm vào sự kiện của phiếu thuộc bước tách theo dự án; vắng ở phiếu một-hồ-sơ-một-phiếu. */
+export interface FinanceVoucherAllocationRef {
+  readonly allocationKey?: string;
+  readonly allocationCount?: number;
+}
 
 /** Giá trị lấy từ thuộc tính hồ sơ; `null` khi hồ sơ không có. */
 export interface FinanceStepVoucherRequestedValues {
@@ -63,9 +93,11 @@ export interface FinanceStepVoucherRequestedPayload {
   /** Nhãn người phụ trách để hiển thị, ví dụ "Kế toán thanh toán". */
   readonly assigneeLabel?: string;
   readonly requestedAt: string;
+  /** Bước tách phiếu theo dự án: mỗi dòng một phiếu. Vắng/rỗng = một phiếu như cũ. */
+  readonly allocations?: readonly FinanceStepVoucherAllocation[];
 }
 
-export interface FinanceVoucherLinkedPayload {
+export interface FinanceVoucherLinkedPayload extends FinanceVoucherAllocationRef {
   readonly instanceId: string;
   readonly stepInstanceId: string;
   readonly activation: number;
@@ -90,7 +122,7 @@ export type FinanceSourceModule = typeof FINANCE_SOURCE_MODULE_PROCEDURE | Finan
  * Ba trường `instanceId`, `stepInstanceId`, `activation` chỉ có với nguồn Quy trình; nguồn khác để null (Quy trình bỏ qua sự kiện
  * không nhắm tới bước nào). `sourceModule`, `sourceRef`, `voucherCode` là trường thêm sau, không thay trường cũ.
  */
-export interface FinanceVoucherPostedPayload {
+export interface FinanceVoucherPostedPayload extends FinanceVoucherAllocationRef {
   readonly instanceId: string | null;
   readonly stepInstanceId: string | null;
   readonly activation: number | null;
@@ -107,7 +139,7 @@ export interface FinanceVoucherPostedPayload {
   readonly sourceRef: string | null;
 }
 
-export interface FinanceVoucherReturnedPayload {
+export interface FinanceVoucherReturnedPayload extends FinanceVoucherAllocationRef {
   readonly instanceId: string | null;
   readonly stepInstanceId: string | null;
   readonly activation: number | null;
@@ -120,7 +152,7 @@ export interface FinanceVoucherReturnedPayload {
 }
 
 /** Giống `FinanceVoucherUnpostedPayload` của Quy trình: `newActivation` = `activation + 1` đã đặt cho phiếu nháp. */
-export interface FinanceVoucherUnpostedPayload {
+export interface FinanceVoucherUnpostedPayload extends FinanceVoucherAllocationRef {
   readonly instanceId: string;
   readonly stepInstanceId: string;
   readonly activation: number;
@@ -130,6 +162,22 @@ export interface FinanceVoucherUnpostedPayload {
   readonly reason: string;
   readonly actorId: string;
   readonly actorName?: string;
+}
+
+/** Giống `FinanceVoucherCancelledPayload` của Quy trình. */
+export interface FinanceVoucherCancelledPayload {
+  readonly instanceId: string;
+  readonly stepInstanceId: string;
+  readonly activation: number;
+  readonly voucherId: string;
+  readonly code: string;
+  readonly allocationKey: string;
+  readonly allocationCount: number;
+  readonly wasPosted: boolean;
+  readonly reason: string;
+  readonly actorId: string;
+  readonly actorName?: string;
+  readonly cancelledAt: string;
 }
 
 /** Procedure trả lời `GET .../unpost-check` (xem `ProcedureFinanceUnpostCheckResponse`). */
@@ -151,6 +199,8 @@ export interface FinanceUnpostSourcedRequest {
 /** `GET /api/finance/v1/internal/integration/capabilities`: Procedure hỏi lúc công bố quy trình có bước Tài chính. */
 export interface FinanceIntegrationCapabilities {
   readonly voucherKinds: readonly FinanceStepVoucherKind[];
+  /** Đã sinh được nhiều phiếu cho một hồ sơ (migration pha 2 đã áp). */
+  readonly splitByProject?: boolean;
 }
 
 /** `POST /api/procedure/v1/internal/instances/:instanceId/steps/:stepInstanceId/can-act`. */
@@ -237,6 +287,35 @@ export interface FinanceVoucherSource {
    */
   requestedBy?: string | null;
   requestedByName?: string | null;
+  /**
+   * Hồ sơ nhiều dự án (bước tách phiếu theo dự án): phiếu này là "Phiếu i/N" của hồ sơ, ứng với một dòng phân bổ. Vắng ở
+   * phiếu một-hồ-sơ-một-phiếu.
+   */
+  allocation?: FinanceVoucherSourceAllocation | null;
+  /** Các phiếu khác của cùng hồ sơ (anh em), theo thứ tự dòng; chỉ có khi `allocation` có. */
+  siblings?: FinanceVoucherSourceSibling[];
+}
+
+export interface FinanceVoucherSourceAllocation {
+  key: string;
+  /** Thứ tự dòng, từ 1. */
+  index: number;
+  count: number;
+  projectId: string;
+  projectCode: string | null;
+  projectName: string | null;
+}
+
+export interface FinanceVoucherSourceSibling {
+  voucherId: string;
+  code: string;
+  /** Trạng thái phiếu (DRAFT, APPROVED, CANCELLED...). */
+  status: string;
+  sourceStatus: FinanceVoucherSourceStatus;
+  index: number;
+  projectCode: string | null;
+  projectName: string | null;
+  amount: number;
 }
 
 /** Thao tác trên phiếu có nguồn. */

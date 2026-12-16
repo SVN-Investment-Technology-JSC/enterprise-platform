@@ -121,6 +121,19 @@ import {
   normalizeStepIntegrations,
 } from '../domain/procedure-finance-step.js';
 import {
+  allLiveVouchersPosted,
+  definitionMaxProjects,
+  definitionSplitsByProject,
+  extraLinksFor,
+  instanceSplitsByProject,
+  liveVoucherAmount,
+  liveVoucherItems,
+  planAllocationChange,
+  syncAllocationAmount,
+  validateAllocations,
+  voucherItemLabel,
+} from '../domain/procedure-project-allocations.js';
+import {
   missingRequiredAttributes,
   normalizeAttributeDefinitions,
   normalizeAttributeValue,
@@ -182,6 +195,12 @@ import {
   type ProcedureAttributeValueRecord,
   type FinanceVoucherLinkedPayload,
   type FinanceVoucherPostedPayload,
+  type FinanceVoucherCancelledPayload,
+  type ProcedureProjectAllocation,
+  type ProcedureExtraWorkspaceLink,
+  type SaveProcedureProjectAllocationsRequest,
+  type ProcedureStepFinanceVoucherItem,
+  PROJECT_ALLOCATION_UPDATE_APP_MESSAGE,
   type FinanceVoucherReturnedPayload,
   type FinanceVoucherUnpostedPayload,
   type ProcedureFinanceStepCanActRequest,
@@ -1464,8 +1483,11 @@ export class ProcedureEngineApplication {
       );
     }
     let supported: readonly ProcedureFinanceVoucherKind[];
+    let splitSupported = false;
     try {
-      supported = (await this.financeIntegration.capabilities(tenantId)).voucherKinds;
+      const capabilities = await this.financeIntegration.capabilities(tenantId);
+      supported = capabilities.voucherKinds;
+      splitSupported = capabilities.splitByProject === true;
     } catch (error) {
       if (error instanceof FinanceNotEntitledError) {
         throw new ProcedureEngineError(
@@ -1483,6 +1505,12 @@ export class ProcedureEngineApplication {
       throw new ProcedureEngineError(
         'validation',
         `Module Tài chính chưa nhận ${missing.map((kind) => (kind === 'PAYMENT' ? 'phiếu chi' : 'phiếu thu')).join(', ')} từ quy trình.`,
+      );
+    }
+    if (definitionSplitsByProject(definition) && !splitSupported) {
+      throw new ProcedureEngineError(
+        'conflict',
+        'Phân hệ Tài chính chưa sẵn sàng tách phiếu theo dự án (cần cập nhật hệ thống và nâng cấp dữ liệu Tài chính). Tắt “Tách phiếu theo dự án” hoặc nhờ quản trị cập nhật rồi công bố lại.',
       );
     }
   }
@@ -2641,9 +2669,17 @@ export class ProcedureEngineApplication {
       );
     }
     const sourceSummary = parseSourceSummary(input.sourceSummary);
-    const workspaceLink = input.workspaceLink
-      ? this.validateWorkspaceLinkRequest(input.workspaceLink, input.sourceType)
-      : undefined;
+    if (Array.isArray(input.projectAllocations) && !input.projectAllocations.length) {
+      throw new ProcedureEngineError('validation', 'Thêm ít nhất một dự án vào bảng phân bổ.');
+    }
+    // Hồ sơ nhiều dự án: dự án gắn công việc chính là dự án của dòng đầu bảng phân bổ (client không gửi `workspaceLink` riêng).
+    const firstAllocation = input.projectAllocations?.[0];
+    const requestedLink =
+      input.workspaceLink ??
+      (firstAllocation?.projectId && firstAllocation.projectCode
+        ? { projectId: firstAllocation.projectId, projectCode: firstAllocation.projectCode }
+        : undefined);
+    const workspaceLink = requestedLink ? this.validateWorkspaceLinkRequest(requestedLink, input.sourceType) : undefined;
     if (!workspaceLink && requiresWorkspaceProject(actor, input.sourceType, internal)) {
       throw new ProcedureEngineError('validation', PROJECT_REQUIRED_MESSAGE);
     }
@@ -2819,6 +2855,20 @@ export class ProcedureEngineApplication {
       if (input.expectedDefinitionSnapshot && canonicalSnapshot(input.expectedDefinitionSnapshot)!==canonicalSnapshot(definition)) {
         throw new ProcedureEngineError('conflict', 'Định nghĩa quy trình đã thay đổi từ lúc gửi đơn; cần đối soát cấu hình trước khi khởi tạo.');
       }
+      // Mẫu "Tách phiếu theo dự án": người dùng tự mở phải gửi bảng phân bổ. Ứng dụng cũ không biết bảng này thì nhận câu báo
+      // cập nhật ứng dụng thay vì mở ra hồ sơ một dự án sai mẫu.
+      let allocations: ProcedureProjectAllocation[] | undefined;
+      if (input.projectAllocations?.length) {
+        if (!definitionSplitsByProject(definition)) {
+          throw new ProcedureEngineError('validation', 'Quy trình này không chia số tiền theo dự án; bỏ bảng phân bổ rồi gửi lại.');
+        }
+        allocations = validateAllocations(input.projectAllocations, definitionMaxProjects(definition), () => this.ids.next());
+        if (workspaceLink && workspaceLink.projectId.toLowerCase() !== allocations[0]?.projectId) {
+          throw new ProcedureEngineError('validation', 'Dự án liên quan phải là dự án ở dòng đầu bảng phân bổ.');
+        }
+      } else if (definitionSplitsByProject(definition) && requiresWorkspaceProject(actor, input.sourceType, internal)) {
+        throw new ProcedureEngineError('validation', PROJECT_ALLOCATION_UPDATE_APP_MESSAGE);
+      }
       // Vai S: tự nộp thì người tạo phải có. Tạo hộ thì người tạo HOẶC người submit có là đủ — thư ký có
       // vai S nộp hộ cho bất kỳ ai trong tenant, hoặc người không có vai S nộp hộ cho người có vai S.
       const holdsStart = (who: ProcedureActor) =>
@@ -2914,6 +2964,17 @@ export class ProcedureEngineApplication {
           requestedByIsTenantAdmin: actor.isOverride,
           requestedAt: now,
         };
+      }
+      if (allocations) {
+        instance.projectAllocations = allocations;
+        const link = instance.workspaceLink;
+        if (link) {
+          // Mỗi dự án phụ một công việc "Theo quy trình" trỏ về cùng hồ sơ; sự kiện gửi Workspace phát cùng transaction.
+          link.allocationKey = allocations[0]?.key;
+          const extras = extraLinksFor(allocations.slice(1), link.requestedBy, link.requestedByIsTenantAdmin === true, now);
+          if (extras.length) instance.extraWorkspaceLinks = extras;
+        }
+        syncAllocationAmount(instance, initiatedBy, now);
       }
       if (input.adjustmentOfInstanceId) {
         // Hồ sơ điều chỉnh: chỉ cho hồ sơ gốc đã bị huỷ hiệu lực, cùng quy trình,
@@ -5333,6 +5394,8 @@ export class ProcedureEngineApplication {
       }
       const now = this.clock.now().toISOString();
       const changed = this.applyAttributeValues(instance, actor, input.values, now);
+      // Hồ sơ nhiều dự án: số tiền hồ sơ luôn bằng tổng bảng phân bổ, kể cả khi client gửi kèm ô số tiền.
+      syncAllocationAmount(instance, actor.userId, now);
       if (changed.length) {
         instance.activity.unshift({
           id: this.ids.next(),
@@ -5749,14 +5812,39 @@ export class ProcedureEngineApplication {
       | {
           instanceId: string;
           linked: { workItemId: string; workItemCode: string; projectCode: string; projectName?: string };
+          allocationKey?: string;
         }
-      | { instanceId: string; rejected: string },
+      | { instanceId: string; rejected: string; allocationKey?: string },
   ): Promise<void> {
     const now = this.clock.now().toISOString();
     await this.store.transaction(tenantId, (state) => {
       const instance = state.instances.find((item) => item.id === result.instanceId);
       const link = instance?.workspaceLink;
       if (!instance || !link) return;
+      // Hồ sơ nhiều dự án: kết quả của công việc ở một dự án phụ ghi vào đúng liên kết của dòng đó.
+      const extraIndex =
+        result.allocationKey && result.allocationKey !== link.allocationKey
+          ? (instance.extraWorkspaceLinks ?? []).findIndex((item) => item.allocationKey === result.allocationKey)
+          : -1;
+      if (result.allocationKey && result.allocationKey !== link.allocationKey) {
+        const extra = instance.extraWorkspaceLinks?.[extraIndex];
+        if (!extra || !instance.extraWorkspaceLinks) return;
+        if ('linked' in result) {
+          if (extra.status === 'linked' && extra.workItemId === result.linked.workItemId) return;
+          instance.extraWorkspaceLinks[extraIndex] = {
+            ...extra,
+            status: 'linked',
+            workItemId: result.linked.workItemId,
+            workItemCode: result.linked.workItemCode,
+            ...(result.linked.projectName?.trim() ? { projectName: result.linked.projectName.trim() } : {}),
+            error: undefined,
+            resolvedAt: now,
+          };
+        } else if (extra.status !== 'linked') {
+          instance.extraWorkspaceLinks[extraIndex] = { ...extra, status: 'rejected', error: result.rejected, resolvedAt: now };
+        }
+        return;
+      }
       if ('linked' in result) {
         if (link.status === 'linked' && link.workItemId === result.linked.workItemId) return;
         const settled = { ...link };
@@ -5824,6 +5912,16 @@ export class ProcedureEngineApplication {
       const target = this.waitingFinanceStep(state, payload);
       const voucher = target?.step.financeVoucher;
       if (!target || !voucher || voucher.state === 'returned') return;
+      if (payload.allocationKey && voucher.vouchers?.length) {
+        // Hồ sơ nhiều dự án: cập nhật đúng phiếu của dòng; phần đơn lẻ giữ phiếu dòng đầu và tổng tiền cho ứng dụng cũ.
+        const vouchers = voucher.vouchers.map((item) =>
+          item.allocationKey === payload.allocationKey && item.state !== 'posted' && item.state !== 'cancelled'
+            ? { ...item, state: 'linked' as const, voucherId: payload.voucherId, code: payload.code, amount: Number(payload.amount), updatedAt: now }
+            : item,
+        );
+        target.step.financeVoucher = { ...voucher, ...splitSummary(vouchers), state: 'linked', vouchers, updatedAt: now };
+        return;
+      }
       target.step.financeVoucher = {
         ...voucher,
         state: 'linked',
@@ -5851,13 +5949,64 @@ export class ProcedureEngineApplication {
     const permissionWarning = await this.financePosterWarning(tenantId, snapshot, payload);
 
     await this.store.transaction(tenantId, (state) => {
-      const idempotencyKey = `finance:posted:${payload.stepInstanceId}:${payload.activation}`;
+      const split = Boolean(payload.allocationKey);
+      // Phiếu của hồ sơ nhiều dự án: khoá theo từng dòng (một bước có N lần ghi sổ).
+      const idempotencyKey = split
+        ? `finance:posted:${payload.stepInstanceId}:${payload.activation}:${payload.allocationKey}`
+        : `finance:posted:${payload.stepInstanceId}:${payload.activation}`;
       if (state.idempotency[idempotencyKey]) return;
       const target = this.waitingFinanceStep(state, payload);
       if (!target) return;
       const { instance, step } = target;
       const now = this.clock.now().toISOString();
       const actorName = payload.postedByName?.trim() || 'Kế toán';
+      const current = step.financeVoucher as NonNullable<ProcedureInstanceStep['financeVoucher']>;
+      if (split && current.vouchers?.length) {
+        const vouchers: ProcedureStepFinanceVoucherItem[] = current.vouchers.map((item) =>
+          item.allocationKey === payload.allocationKey
+            ? {
+                ...item,
+                state: 'posted',
+                voucherId: payload.voucherId,
+                code: payload.code,
+                amount: Number(payload.amount),
+                postedAt: payload.postedAt,
+                postedBy: payload.postedBy,
+                ...(payload.postedByName ? { postedByName: payload.postedByName } : {}),
+                updatedAt: now,
+              }
+            : item,
+        );
+        step.financeVoucher = { ...current, ...splitSummary(vouchers), vouchers, updatedAt: now };
+        const label = voucherItemLabel(vouchers, payload.allocationKey as string, payload.code);
+        state.idempotency[idempotencyKey] = instance.id;
+        // Tài chính báo lại phiếu đã ghi sổ từ trước (hồ sơ bị trả về rồi quay lại): không ghi thêm nhật ký.
+        const already = current.vouchers.find((item) => item.allocationKey === payload.allocationKey);
+        const repeated = already?.state === 'posted' && already.voucherId === payload.voucherId && already.postedAt === payload.postedAt;
+        if (!allLiveVouchersPosted(vouchers)) {
+          if (repeated) return;
+          // Còn phiếu chưa ghi sổ: bước vẫn chờ, chỉ ghi nhật ký.
+          instance.activity.unshift({
+            id: this.ids.next(),
+            action: 'comment',
+            actorId: payload.postedBy,
+            actorName,
+            summary: `Đã ghi sổ ${label} bởi ${actorName}; còn ${liveVoucherItems(vouchers).filter((item) => item.state !== 'posted').length} phiếu chờ ghi sổ.`,
+            createdAt: now,
+            stepInstanceId: step.id,
+            idempotencyKey,
+          });
+          return;
+        }
+        this.closeSplitFinanceStep(state, instance, step, now, managers, {
+          actorId: payload.postedBy,
+          actorName,
+          summary: `Đã ghi sổ ${label} bởi ${actorName}; đủ ${liveVoucherItems(vouchers).length} phiếu của hồ sơ.`,
+          idempotencyKey,
+          warning: permissionWarning,
+        });
+        return;
+      }
       ensurePath(instance);
       step.financeVoucher = {
         ...(step.financeVoucher as NonNullable<ProcedureInstanceStep['financeVoucher']>),
@@ -5974,11 +6123,42 @@ export class ProcedureEngineApplication {
       : undefined;
 
     await this.store.transaction(tenantId, (state) => {
-      const idempotencyKey = `finance:unposted:${payload.stepInstanceId}:${payload.activation}`;
+      const idempotencyKey = payload.allocationKey
+        ? `finance:unposted:${payload.stepInstanceId}:${payload.activation}:${payload.allocationKey}`
+        : `finance:unposted:${payload.stepInstanceId}:${payload.activation}`;
       if (state.idempotency[idempotencyKey]) return;
       const instance = state.instances.find((candidate) => candidate.id === payload.instanceId);
       if (!instance) return;
       const evaluation = evaluateFinanceUnpost(state.instances, instance, payload.stepInstanceId, payload.activation);
+      if (evaluation.allowed && !evaluation.plan) {
+        // Hồ sơ nhiều dự án còn ở bước Tài chính: phiếu này về chờ ghi sổ, bước sang lần kích hoạt mới cùng Tài chính.
+        const { step } = evaluation;
+        const now = this.clock.now().toISOString();
+        const actorName = payload.actorName?.trim() || 'Kế toán';
+        const current = step.financeVoucher as NonNullable<ProcedureInstanceStep['financeVoucher']>;
+        const vouchers = (current.vouchers ?? []).map((item) =>
+          item.allocationKey === payload.allocationKey
+            ? (() => {
+                const { postedAt: _at, postedBy: _by, postedByName: _name, ...rest } = item;
+                return { ...rest, state: 'linked' as const, voucherId: payload.voucherId, code: payload.code, updatedAt: now };
+              })()
+            : item,
+        );
+        step.financeVoucher = { ...current, ...splitSummary(vouchers), activation: payload.newActivation, state: 'linked', vouchers, updatedAt: now };
+        instance.activity.unshift({
+          id: this.ids.next(),
+          action: 'comment',
+          actorId: payload.actorId,
+          actorName,
+          summary: `${actorName} đã huỷ ghi sổ ${voucherItemLabel(vouchers, payload.allocationKey ?? '', payload.code)}; phiếu về chờ ghi sổ.`,
+          comment: payload.reason?.trim() || undefined,
+          createdAt: now,
+          stepInstanceId: step.id,
+          idempotencyKey,
+        });
+        state.idempotency[idempotencyKey] = instance.id;
+        return;
+      }
       const now = this.clock.now().toISOString();
       const actorName = payload.actorName?.trim() || 'Kế toán';
       if (!evaluation.allowed) {
@@ -6015,6 +6195,17 @@ export class ProcedureEngineApplication {
       instance.currentStepId = step.id;
       step.stageDecisions = undefined;
       const voucher = step.financeVoucher as NonNullable<ProcedureInstanceStep['financeVoucher']>;
+      // Hồ sơ nhiều dự án: chỉ phiếu bị huỷ ghi sổ về chờ, các phiếu khác giữ trạng thái (đã ghi sổ vẫn là đã ghi sổ).
+      const vouchers = payload.allocationKey && voucher.vouchers?.length
+        ? voucher.vouchers.map((item) =>
+            item.allocationKey === payload.allocationKey
+              ? (() => {
+                  const { postedAt: _at, postedBy: _by, postedByName: _name, ...rest } = item;
+                  return { ...rest, state: 'linked' as const, voucherId: payload.voucherId, code: payload.code, updatedAt: now };
+                })()
+              : item,
+          )
+        : undefined;
       step.financeVoucher = {
         activation: payload.newActivation,
         state: 'linked',
@@ -6022,6 +6213,7 @@ export class ProcedureEngineApplication {
         voucherId: payload.voucherId,
         code: payload.code,
         ...(voucher.amount !== undefined ? { amount: voucher.amount } : {}),
+        ...(vouchers ? { ...splitSummary(vouchers), vouchers } : {}),
         updatedAt: now,
       };
       recomputeProgress(instance);
@@ -6041,6 +6233,220 @@ export class ProcedureEngineApplication {
       });
       state.idempotency[idempotencyKey] = instance.id;
     });
+  }
+
+  /**
+   * Tài chính đã HUỶ RIÊNG một phiếu của hồ sơ nhiều dự án: chỉ phiếu đó hết hiệu lực, hồ sơ và phiếu khác giữ nguyên. Bước đang
+   * chờ thì xét lại: mọi phiếu còn hiệu lực đã ghi sổ → đóng bước; không còn phiếu hiệu lực nào → trả hồ sơ về như kế toán trả về
+   * (đúng hành vi huỷ phiếu đơn: hồ sơ được duyệt lại thì có phiếu mới). Sự kiện của lần kích hoạt khác bị bỏ qua.
+   */
+  async applyFinanceVoucherCancelled(tenantId: string, payload: FinanceVoucherCancelledPayload): Promise<void> {
+    const read = await this.store.read(tenantId);
+    const snapshot = read.instances.find((candidate) => candidate.id === payload?.instanceId);
+    if (!snapshot || !payload.allocationKey) return;
+    const managers = needsManagerChainIncludingLinked(snapshot, read.definitions)
+      ? (await this.loadManagers(tenantId, snapshot.initiatedBy, snapshot.initiatorPositionId, true)).managers
+      : undefined;
+
+    await this.store.transaction(tenantId, (state) => {
+      const idempotencyKey = `finance:cancelled:${payload.stepInstanceId}:${payload.activation}:${payload.allocationKey}:${payload.voucherId}`;
+      if (state.idempotency[idempotencyKey]) return;
+      const instance = state.instances.find((candidate) => candidate.id === payload.instanceId);
+      const step = instance?.steps.find((candidate) => candidate.id === payload.stepInstanceId);
+      const current = step?.financeVoucher;
+      if (!instance || !step || !current?.vouchers?.length || current.activation !== payload.activation) return;
+      if (!current.vouchers.some((item) => item.allocationKey === payload.allocationKey)) return;
+      const now = this.clock.now().toISOString();
+      const actorName = payload.actorName?.trim() || 'Kế toán';
+      const vouchers = current.vouchers.map((item) =>
+        item.allocationKey === payload.allocationKey
+          ? {
+              ...item,
+              state: 'cancelled' as const,
+              code: payload.code || item.code,
+              cancelledReason: payload.reason?.trim() || 'Kế toán huỷ phiếu',
+              ...(payload.wasPosted ? { wasPosted: true } : {}),
+              updatedAt: now,
+            }
+          : item,
+      );
+      step.financeVoucher = { ...current, ...splitSummary(vouchers), vouchers, updatedAt: now };
+      state.idempotency[idempotencyKey] = instance.id;
+      const label = voucherItemLabel(vouchers, payload.allocationKey, payload.code);
+      const waiting = instance.status === 'running' && instance.currentStepId === step.id && isFinanceStepWaiting(step);
+      if (waiting && allLiveVouchersPosted(vouchers)) {
+        this.closeSplitFinanceStep(state, instance, step, now, managers, {
+          actorId: payload.actorId,
+          actorName,
+          summary: `${actorName} đã huỷ ${label}; các phiếu còn lại đã ghi sổ đủ nên bước Tài chính đóng.`,
+          comment: payload.reason,
+          idempotencyKey,
+        });
+        return;
+      }
+      if (waiting && !liveVoucherItems(vouchers).length) {
+        // Không còn phiếu nào hiệu lực: như huỷ phiếu đơn, hồ sơ về bước đã cấu hình để duyệt lại.
+        ensurePath(instance);
+        step.financeVoucher = { ...step.financeVoucher, state: 'returned', returnedReason: payload.reason, updatedAt: now };
+        const targets = returnTargetStepIds(instance);
+        const configured = step.integration?.returnToStepId ? stepByDefinitionId(instance, step.integration.returnToStepId)?.id : undefined;
+        this.returnToPreviousStep(instance, step, now, configured && targets.includes(configured) ? configured : undefined, managers);
+        recomputeProgress(instance);
+        instance.activity.unshift({
+          id: this.ids.next(),
+          action: 'return',
+          actorId: payload.actorId,
+          actorName,
+          summary: `${actorName} đã huỷ ${label}; mọi phiếu của hồ sơ đã bị huỷ nên hồ sơ được trả về từ bước ${step.name}.`,
+          comment: payload.reason,
+          createdAt: now,
+          stepInstanceId: step.id,
+          idempotencyKey,
+        });
+        return;
+      }
+      instance.activity.unshift({
+        id: this.ids.next(),
+        action: 'comment',
+        actorId: payload.actorId,
+        actorName,
+        summary: `${actorName} đã huỷ ${label}; hồ sơ và các phiếu khác giữ nguyên.`,
+        comment: payload.reason,
+        createdAt: now,
+        stepInstanceId: step.id,
+        idempotencyKey,
+      });
+    });
+  }
+
+  /** Đóng bước Tài chính tách phiếu khi mọi phiếu còn hiệu lực đã ghi sổ, rồi đi tiếp theo luồng (như ghi sổ phiếu đơn). */
+  private closeSplitFinanceStep(
+    state: ProcedureTenantState,
+    instance: ProcedureInstance,
+    step: ProcedureInstanceStep,
+    now: string,
+    managers: ProcedureManagerContext | undefined,
+    entry: { actorId: string; actorName: string; summary: string; idempotencyKey: string; comment?: string; warning?: string },
+  ): void {
+    ensurePath(instance);
+    const current = step.financeVoucher as NonNullable<ProcedureInstanceStep['financeVoucher']>;
+    const posted = (current.vouchers ?? []).filter((item) => item.state === 'posted');
+    const last = posted.reduce<ProcedureStepFinanceVoucherItem | undefined>(
+      (latest, item) => (!latest || (item.postedAt ?? '') > (latest.postedAt ?? '') ? item : latest),
+      undefined,
+    );
+    step.financeVoucher = {
+      ...current,
+      state: 'posted',
+      ...(last?.postedAt ? { postedAt: last.postedAt } : {}),
+      ...(last?.postedBy ? { postedBy: last.postedBy } : {}),
+      ...(last?.postedByName ? { postedByName: last.postedByName } : {}),
+      updatedAt: now,
+    };
+    for (let guard = 0; guard < 6 && step.status !== 'completed' && instance.currentStepId === step.id; guard += 1) {
+      this.advance(instance, step, now, state, managers);
+    }
+    recomputeProgress(instance);
+    if (entry.warning) {
+      instance.activity.unshift({
+        id: this.ids.next(),
+        action: 'comment',
+        actorId: PROCEDURE_SYSTEM_ACTOR_ID,
+        actorName: 'Hệ thống',
+        summary: entry.warning,
+        createdAt: now,
+        stepInstanceId: step.id,
+        idempotencyKey: `${entry.idempotencyKey}:warning`,
+      });
+    }
+    instance.activity.unshift({
+      id: this.ids.next(),
+      action: 'complete',
+      actorId: entry.actorId,
+      actorName: entry.actorName,
+      summary: entry.summary,
+      ...(entry.comment?.trim() ? { comment: entry.comment.trim() } : {}),
+      createdAt: now,
+      stepInstanceId: step.id,
+      idempotencyKey: entry.idempotencyKey,
+    });
+  }
+
+  /**
+   * Sửa bảng phân bổ của hồ sơ nhiều dự án khi hồ sơ còn ở trước bước Tài chính (kể cả khi kế toán đã trả hồ sơ về). Người được
+   * sửa: người đang xử lý bước hiện tại (hoặc quản trị). Dòng mới → thêm công việc ở dự án đó; dòng bỏ → gỡ công việc của dòng (sự
+   * kiện gửi Workspace cùng transaction). Số tiền hồ sơ tự bằng tổng. Phiếu nháp bên Tài chính cập nhật khi hồ sơ tới lại bước
+   * Tài chính.
+   */
+  async saveProjectAllocations(
+    actor: ProcedureActor,
+    instanceId: string,
+    input: SaveProcedureProjectAllocationsRequest,
+  ): Promise<ProcedureInstance> {
+    if (!input?.idempotencyKey?.trim()) {
+      throw new ProcedureEngineError('validation', 'Cần idempotency key khi lưu bảng phân bổ.');
+    }
+    const result = await this.store.transaction(actor.tenantId, (state) => {
+      const instance = state.instances.find((candidate) => candidate.id === instanceId);
+      if (!instance || instance.deletion || !isProcedureParticipant(instance, actor)) {
+        throw new ProcedureEngineError('not_found', 'Không tìm thấy hồ sơ.');
+      }
+      const key = `allocations:${input.idempotencyKey.trim()}`;
+      if (state.idempotency[key] === instance.id) return instance;
+      if (!instanceSplitsByProject(instance)) {
+        throw new ProcedureEngineError('validation', 'Hồ sơ này không chia số tiền theo dự án.');
+      }
+      if (instance.status !== 'running') throw new ProcedureEngineError('conflict', 'Hồ sơ không còn chạy.');
+      const current = instance.steps.find((step) => step.id === instance.currentStepId);
+      if (!current || isFinanceStep(current) || current.status === 'completed') {
+        throw new ProcedureEngineError(
+          'conflict',
+          'Hồ sơ đang ở bước Tài chính hoặc đã qua; chỉ sửa được bảng phân bổ khi hồ sơ ở bước trước (hoặc bị kế toán trả về).',
+        );
+      }
+      const actions = deriveProcedureAuthorization(instance, actor).availableActions;
+      if (!actor.isOverride && !actions.some((action) => action === 'complete' || action === 'approve')) {
+        throw new ProcedureEngineError('forbidden', 'Chỉ người đang xử lý bước hiện tại mới sửa được bảng phân bổ.');
+      }
+      const maxProjects = definitionMaxProjects(instance);
+      const change = planAllocationChange(instance, input.allocations, maxProjects, () => this.ids.next());
+      const now = this.clock.now().toISOString();
+      instance.projectAllocations = change.allocations;
+      const link = instance.workspaceLink;
+      if (link) {
+        if (!link.allocationKey) link.allocationKey = change.allocations[0]?.key;
+        const extras = [...(instance.extraWorkspaceLinks ?? [])];
+        for (const row of change.removed) {
+          const index = extras.findIndex((item) => item.allocationKey === row.key && !item.removedAt);
+          if (index >= 0) extras[index] = { ...(extras[index] as ProcedureExtraWorkspaceLink), removedAt: now, removedBy: actor.userId };
+        }
+        extras.push(
+          ...extraLinksFor(change.added.filter((row) => row.key !== link.allocationKey), actor.userId, actor.isOverride, now),
+        );
+        instance.extraWorkspaceLinks = extras.length ? extras : undefined;
+      }
+      syncAllocationAmount(instance, actor.userId, now);
+      const parts = [
+        change.added.length ? `thêm ${change.added.map((row) => row.projectCode).join(', ')}` : '',
+        change.removed.length ? `bỏ ${change.removed.map((row) => row.projectCode).join(', ')}` : '',
+        change.changed.length ? `sửa ${change.changed.map((row) => row.projectCode).join(', ')}` : '',
+      ].filter(Boolean);
+      if (parts.length) {
+        instance.activity.unshift({
+          id: this.ids.next(),
+          action: 'comment',
+          actorId: actor.userId,
+          actorName: actor.displayName,
+          summary: `Cập nhật phân bổ theo dự án: ${parts.join('; ')}.`,
+          createdAt: now,
+          stepInstanceId: instance.currentStepId,
+          idempotencyKey: key,
+        });
+      }
+      state.idempotency[key] = instance.id;
+      return instance;
+    });
+    return this.withAuthorization(result, actor);
   }
 
   /**
@@ -6162,4 +6568,17 @@ function vietnamDayStart(day: string, field: 'from' | 'to', plusDays = 0): strin
     throw new ProcedureEngineError('validation', `Ngày ${field === 'from' ? 'bắt đầu' : 'kết thúc'} không hợp lệ.`);
   }
   return new Date(time + plusDays * 86_400_000).toISOString();
+}
+
+/**
+ * Phần đơn lẻ của tiến trình phiếu cho ứng dụng cũ khi bước tách phiếu theo dự án: phiếu của dòng đầu còn hiệu lực và tổng tiền
+ * các phiếu còn hiệu lực.
+ */
+function splitSummary(vouchers: readonly ProcedureStepFinanceVoucherItem[]): { voucherId?: string; code?: string; amount: number } {
+  const first = liveVoucherItems(vouchers).find((item) => item.voucherId) ?? vouchers.find((item) => item.voucherId);
+  return {
+    ...(first?.voucherId ? { voucherId: first.voucherId } : {}),
+    ...(first?.code ? { code: first.code } : {}),
+    amount: liveVoucherAmount(vouchers),
+  };
 }

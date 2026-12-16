@@ -24,6 +24,7 @@ import {
   CalendarDays,
   Mail,
   MessagesSquare,
+  Smartphone,
   Wrench,
   X,
   type LucideIcon,
@@ -1190,6 +1191,7 @@ const MODULE_ICONS: Readonly<Record<NotificationRecord['module'], LucideIcon>> =
   chat: MessagesSquare,
   calendar: CalendarDays,
   mail: Mail,
+  app: Smartphone,
 };
 
 /** Nhóm thông báo đã có vị trí icon thương hiệu; nhóm khác giữ icon lucide cũ. */
@@ -1253,6 +1255,7 @@ function moduleLabel(module: NotificationRecord['module']): string {
     chat: 'Chat nội bộ',
     calendar: 'Lịch biểu',
     mail: 'Mail',
+    app: 'Ứng dụng di động',
   } as const)[module];
 }
 
@@ -1316,7 +1319,9 @@ const CATEGORY_LABELS: Readonly<Record<string, string>> = {
   'calendar-fleet': 'Điều xe',
   'calendar-reminder': 'Nhắc lịch',
   mail: 'Thư mới',
+  meeting: 'Mời họp trực tuyến',
   'chat-reminder': 'Nhắc hẹn trong chat',
+  'customer-chat': 'Khách hàng',
   comment: 'Trao đổi',
   deadline: 'Hạn xử lý',
   dispatch: 'Điều phối',
@@ -1336,6 +1341,7 @@ const CATEGORY_LABELS: Readonly<Record<string, string>> = {
   security: 'Bảo mật',
   sla: 'SLA',
   stocktake: 'Kiểm kê',
+  update: 'Cập nhật ứng dụng',
   'wall-post': 'Bài viết mới trên Tường công ty',
 };
 

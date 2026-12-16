@@ -189,7 +189,7 @@ export function blockingWarning(row: TenantLimitRow, draft: LimitDraft): string 
   const total = next.limitValue + (next.mode === 'limited' ? row.effective.addOnValue : 0);
   const used = row.usage.used;
   const unit = row.definition.unit;
-  const scope = row.definition.period === 'monthly' ? ' trong tháng này' : '';
+  const scope = row.definition.period === 'monthly' ? ' trong tháng này' : row.definition.period === 'daily' ? ' trong ngày hôm nay' : '';
   if (next.mode === 'blocked') {
     return `Chế độ Chặn không cho tạo thêm ${row.definition.label.toLocaleLowerCase('vi')} nào. Tenant đang dùng ${formatNumber(used)} ${unit}${scope}, các thao tác tạo mới sẽ bị chặn.`;
   }

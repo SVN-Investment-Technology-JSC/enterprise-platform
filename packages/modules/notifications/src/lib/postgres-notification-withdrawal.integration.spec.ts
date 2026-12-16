@@ -36,9 +36,12 @@ integration('Gỡ thông báo nhắc tên khi tin chat bị thu hồi (PostgreSQ
     const adminUrl = new URL(process.env.NOTIFICATIONS_TEST_ADMIN_URL as string);
     if (!['localhost', '127.0.0.1'].includes(adminUrl.hostname)) throw new Error('Use a local disposable PostgreSQL server');
     admin = new Pool({ connectionString: adminUrl.toString(), max: 1 });
+    // Máy chủ ngắt kết nối rảnh (57P01) khi DB tạm bị xoá phải không làm sập tiến trình kiểm thử bằng sự kiện 'error' không ai nghe.
+    admin.on('error', () => undefined);
     await admin.query(`CREATE DATABASE "${databaseName}"`);
     adminUrl.pathname = `/${databaseName}`;
     pool = new Pool({ connectionString: adminUrl.toString() });
+    pool.on('error', () => undefined);
     const root = resolve(__dirname, '../../../../..');
     for (const path of ['migrations/tenant/core/0001-core-schema.sql', 'migrations/tenant/core/0008-notifications.sql', 'migrations/tenant/core/0050-notification-pending-resolutions.sql']) {
       await pool.query(await readFile(resolve(root, path), 'utf8'));
@@ -53,10 +56,14 @@ integration('Gỡ thông báo nhắc tên khi tin chat bị thu hồi (PostgreSQ
   });
 
   afterAll(async () => {
-    await pool?.end();
+    // Đóng pool của DB tạm trước rồi mới xoá DB; admin luôn được đóng dù xoá lỗi.
+    await pool?.end().catch(() => undefined);
     if (!/^notification_test_[a-f0-9]{32}$/.test(databaseName)) throw new Error('Unsafe test database name');
-    await admin?.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
-    await admin?.end();
+    try {
+      await admin?.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+    } finally {
+      await admin?.end().catch(() => undefined);
+    }
   });
 
   /** Như NotificationProcessor.handle(): dựng thông báo từ chính sách thật rồi lưu cho từng người được nhắc. */

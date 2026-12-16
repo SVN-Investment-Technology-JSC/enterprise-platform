@@ -2,6 +2,7 @@
 
 import {
   formatBytes,
+  type GoogleDriveShortcut,
   type SharedDocumentSummary,
   type SharedFolder,
 } from '@enterprise-platform/contracts-shared';
@@ -10,11 +11,14 @@ import { useFolderDrop, type FolderDrop } from '../file-drop';
 import { expiryTone, fileBadge, formatDate, formatDateTime } from '../library.model';
 import styles from '../shared.module.scss';
 import { AssistantFlag } from './assistant-flag';
+import { DriveFileIcon, DriveTag } from './google-drive-view';
 import { anchorFromElement, anchorFromMouse, isMenuKey, type MenuAnchor } from './context-menu';
 
 export type ContentRow =
   | { readonly type: 'folder'; readonly folder: SharedFolder }
-  | { readonly type: 'document'; readonly document: SharedDocumentSummary };
+  | { readonly type: 'document'; readonly document: SharedDocumentSummary }
+  /** Lối tắt tới tệp Google Drive đặt trong thư mục: không phải tệp của ERP, mở bằng tài khoản Google của người xem. */
+  | { readonly type: 'shortcut'; readonly shortcut: GoogleDriveShortcut };
 
 export type Selection = { readonly type: 'folder' | 'document'; readonly id: string };
 
@@ -28,6 +32,8 @@ export interface ContentsTableProps {
   readonly onSelect: (selection: Selection) => void;
   readonly onOpenFolder: (folderId: string) => void;
   readonly onOpenDocument: (document: SharedDocumentSummary) => void;
+  /** Mở lối tắt Google Drive (xem ngay trong ERP). */
+  readonly onOpenShortcut?: (shortcut: GoogleDriveShortcut) => void;
   /** Chuột phải (hay phím Menu) trên một dòng. */
   readonly onRowMenu: (row: ContentRow, anchor: MenuAnchor) => void;
   /** Chuột phải ở chỗ trống; trả `false` khi không có menu nào để hiện, trình duyệt tự xử lý. */
@@ -59,13 +65,15 @@ export function ContentsTable({
   onSelect,
   onOpenFolder,
   onOpenDocument,
+  onOpenShortcut,
   onRowMenu,
   onBlankMenu,
   drop,
 }: ContentsTableProps) {
   const drops = useFolderDrop(drop);
   const folderCount = rows.filter((row) => row.type === 'folder').length;
-  const documentCount = rows.length - folderCount;
+  const shortcutCount = rows.filter((row) => row.type === 'shortcut').length;
+  const documentCount = rows.length - folderCount - shortcutCount;
 
   /** Chuột phải và phím Menu dùng chung cho dòng thư mục và dòng tài liệu. */
   const menuHandlers = (row: ContentRow) => ({
@@ -148,6 +156,31 @@ export function ContentsTable({
                   </button>
                 );
               }
+              if (row.type === 'shortcut') {
+                const { shortcut } = row;
+                return (
+                  <button
+                    key={`g-${shortcut.id}`}
+                    type="button"
+                    role="row"
+                    className={styles.tableRow}
+                    data-ep-grid-row=""
+                    onClick={() => onOpenShortcut?.(shortcut)}
+                  >
+                    <DriveFileIcon folder={shortcut.isFolder} />
+                    <span className={styles.cellName}>
+                      <strong title={shortcut.name}>
+                        {shortcut.name} <DriveTag />
+                      </strong>
+                      <small>{shortcut.ownerName}</small>
+                    </span>
+                    <span className={`${styles.cellNumber} ${styles.cellEmpty}`}>—</span>
+                    <span className={`${styles.cellNumber} ${styles.cellEmpty}`}>—</span>
+                    <span className={styles.cellDate}>{formatDateTime(shortcut.driveModifiedAt ?? shortcut.createdAt).slice(0, 5)}</span>
+                    <span className={`${styles.cellCount} ${styles.cellEmpty}`}>—</span>
+                  </button>
+                );
+              }
               const { document } = row;
               const version = document.currentVersion;
               const current = selection?.type === 'document' && selection.id === document.id;
@@ -191,6 +224,7 @@ export function ContentsTable({
           {[
             folderCount ? `${folderCount.toLocaleString('vi-VN')} thư mục` : '',
             `${documentCount.toLocaleString('vi-VN')} tài liệu`,
+            shortcutCount ? `${shortcutCount.toLocaleString('vi-VN')} lối tắt Google Drive` : '',
           ]
             .filter(Boolean)
             .join(' · ')}

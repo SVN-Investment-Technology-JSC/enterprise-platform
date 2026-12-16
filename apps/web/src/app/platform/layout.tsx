@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { ErpProviders } from '@/app/_components/erp-providers';
 import type { AuthenticatedPrincipal } from '@enterprise-platform/contracts-identity';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
@@ -38,8 +39,10 @@ export default async function PlatformLayout({
   const displayName = principal?.displayName ?? 'Platform Admin';
 
   return (
-    <PlatformShell displayName={displayName} principal={principal}>
-      {children}
-    </PlatformShell>
+    <ErpProviders>
+      <PlatformShell displayName={displayName} principal={principal}>
+        {children}
+      </PlatformShell>
+    </ErpProviders>
   );
 }

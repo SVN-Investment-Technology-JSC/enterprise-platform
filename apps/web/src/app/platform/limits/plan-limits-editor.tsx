@@ -108,7 +108,7 @@ export function PlanLimitsEditor({
               {definition.enforced ? null : <Badge tone="amber">Chưa áp dụng</Badge>}
             </div>
             <p className="text-xs text-slate-500">
-              {definition.unit}, {definition.period === 'monthly' ? 'tính theo tháng' : 'tính tổng'}
+              {definition.unit}, {definition.period === 'monthly' ? 'tính theo tháng' : definition.period === 'daily' ? 'tính theo ngày' : 'tính tổng'}
             </p>
           </div>
         ),

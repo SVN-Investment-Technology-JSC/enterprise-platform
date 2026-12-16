@@ -1,3 +1,4 @@
+import { moduleSectionsOf } from '@enterprise-platform/feature-module-shell';
 import { filterQuickSearch, type QuickSearchEntry } from './tenant-quick-search';
 
 const entry = (id: string, group: string, label: string, over: Partial<QuickSearchEntry> = {}): QuickSearchEntry => ({
@@ -42,5 +43,24 @@ describe('Ô tìm nhanh: lọc và xếp mục', () => {
 
   it('không khớp thì rỗng', () => {
     expect(filterQuickSearch(ENTRIES, 'xyz không có')).toEqual([]);
+  });
+});
+
+describe('Ô tìm nhanh: Google Drive cá nhân', () => {
+  const entries: QuickSearchEntry[] = [
+    entry('module:shared', 'Ứng dụng', 'Hồ sơ & Tài liệu'),
+    ...moduleSectionsOf('shared').map((section) =>
+      entry(`section:shared:${section.path}`, 'Hồ sơ & Tài liệu', section.label, { hint: section.hint, keywords: 'Hồ sơ & Tài liệu', searchOnly: true }),
+    ),
+  ];
+
+  it('"Google Drive của tôi", "Thêm lối tắt Drive", "Kết nối Google Drive" tìm được, kể cả gõ không dấu', () => {
+    const labels = (term: string) => filterQuickSearch(entries, term).map((item) => item.label);
+    expect(labels('google drive')).toEqual(expect.arrayContaining(['Google Drive của tôi', 'Thêm lối tắt Drive', 'Kết nối Google Drive']));
+    expect(labels('loi tat')).toContain('Thêm lối tắt Drive');
+    expect(labels('ket noi google')).toContain('Kết nối Google Drive');
+    expect(labels('google drive cua toi')[0]).toBe('Google Drive của tôi');
+    // Chưa gõ gì thì không đổ mục con ra.
+    expect(labels('')).toEqual(['Hồ sơ & Tài liệu']);
   });
 });

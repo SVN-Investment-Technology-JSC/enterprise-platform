@@ -109,7 +109,7 @@ export class TenantLimitsAdminService {
       const plan = snapshot.planFeatures.find((row) => row.feature_key === definition.key);
       return {
         definition,
-        enabled: effectiveFeature?.enabled ?? true,
+        enabled: effectiveFeature?.enabled ?? definition.defaultEnabled !== false,
         source: effectiveFeature?.source ?? 'default',
         override: override
           ? { enabled: override.enabled, expiresAt: toIso(override.expires_at), note: override.note ?? null }
@@ -186,7 +186,7 @@ export class TenantLimitsAdminService {
       features: LIMIT_FEATURES.filter((item) => visible(item.moduleKey)).map((definition) => ({
         featureKey: definition.key,
         label: definition.label,
-        enabled: features.find((item) => item.featureKey === definition.key)?.enabled ?? true,
+        enabled: features.find((item) => item.featureKey === definition.key)?.enabled ?? definition.defaultEnabled !== false,
       })),
     };
   }

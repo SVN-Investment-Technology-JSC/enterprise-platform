@@ -12,6 +12,7 @@ import { requestDesktopPermission, updateChatSettings, useChatSettings } from '.
 import { CreateGroupDialog } from './group-dialog';
 import { ListResizer, useListWidth } from './list-resizer';
 import { PanelResizer, usePanelSize } from './panel-resizer';
+import { useChatExtraTab } from './chat-extra-tab.client';
 import { usePeople } from './people-directory';
 import { ThreadView } from './thread-view';
 import { WorkInboxList } from './work-inbox-list';
@@ -160,6 +161,10 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
   const [panelSize, setPanelSize] = usePanelSize();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  // Tab bổ sung (Khách hàng) do nơi khác đăng ký; không có thì mọi thứ như cũ.
+  const extraTab = useChatExtraTab();
+  const [extraOpen, setExtraOpen] = useState(false);
+  const extraActive = Boolean(extraTab) && extraOpen;
   const active = conversations.find((conversation) => conversation.id === activeId) ?? null;
   // Mặc định như trước khi có thanh kéo: khung nổi 312px, trang riêng 300px (người dùng tự nới bằng thanh kéo).
   const defaultListWidth = page ? 300 : 312;
@@ -203,15 +208,18 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
     return () => window.removeEventListener('keydown', onKey);
   }, [hidden, page, setOpen]);
 
-  const messagesTab = !workTab && !workUnavailable && !assistantTab;
-  const tabBar = work.available || page || assistantAvailable ? (
+  const messagesTab = !workTab && !workUnavailable && !assistantTab && !extraActive;
+  const tabBar = work.available || page || assistantAvailable || extraTab ? (
     <div className={styles.tabs} role="tablist" aria-label="Loại trò chuyện">
       <button
         type="button"
         role="tab"
         aria-selected={messagesTab}
         className={messagesTab ? `${styles.tab} ${styles.tabActive}` : styles.tab}
-        onClick={() => setTab('messages')}
+        onClick={() => {
+          setExtraOpen(false);
+          setTab('messages');
+        }}
       >
         <MessageCircle size={15} aria-hidden="true" />
         {page ? 'Chat nội bộ' : 'Tin nhắn'}
@@ -220,9 +228,12 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
       <button
         type="button"
         role="tab"
-        aria-selected={workTab || workUnavailable}
-        className={workTab || workUnavailable ? `${styles.tab} ${styles.tabActive}` : styles.tab}
-        onClick={() => setTab('work')}
+        aria-selected={(workTab || workUnavailable) && !extraActive}
+        className={(workTab || workUnavailable) && !extraActive ? `${styles.tab} ${styles.tabActive}` : styles.tab}
+        onClick={() => {
+          setExtraOpen(false);
+          setTab('work');
+        }}
       >
         <Briefcase size={15} aria-hidden="true" />
         {page ? 'Chat công việc' : 'Dự án & Công việc'}
@@ -232,12 +243,22 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
         <button
           type="button"
           role="tab"
-          aria-selected={assistantTab}
-          className={assistantTab ? `${styles.tab} ${styles.tabActive}` : styles.tab}
-          onClick={() => setTab('assistant')}
+          aria-selected={assistantTab && !extraActive}
+          className={assistantTab && !extraActive ? `${styles.tab} ${styles.tabActive}` : styles.tab}
+          onClick={() => {
+            setExtraOpen(false);
+            setTab('assistant');
+          }}
         >
           <Bot size={15} aria-hidden="true" />
           Trợ lý AI
+        </button>
+      ) : null}
+      {extraTab ? (
+        <button type="button" role="tab" aria-selected={extraActive} className={extraActive ? `${styles.tab} ${styles.tabActive}` : styles.tab} onClick={() => setExtraOpen(true)}>
+          {extraTab.icon ?? <Briefcase size={15} aria-hidden="true" />}
+          {extraTab.label}
+          {(extraTab.unread ?? 0) > 0 ? <span className={styles.tabBadge}>{(extraTab.unread ?? 0) > 99 ? '99+' : extraTab.unread}</span> : null}
         </button>
       ) : null}
     </div>
@@ -293,8 +314,12 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
       )}
       {page ? null : <NotificationBar />}
       {page && !showTabs ? null : tabBar}
-      {assistantMounted ? <AssistantPane hidden={!assistantTab} onClose={page ? undefined : () => setOpen(false)} /> : null}
-      {assistantTab ? null : workUnavailable ? (
+      {assistantMounted ? <AssistantPane hidden={!assistantTab || extraActive} onClose={page ? undefined : () => setOpen(false)} /> : null}
+      {extraActive && extraTab ? (
+        <div className={`${styles.body} ${styles.bodySingle}`} data-chat-extra-tab={extraTab.key}>
+          {extraTab.render({ meId: me.userId })}
+        </div>
+      ) : assistantTab ? null : workUnavailable ? (
         <div className={`${styles.body} ${styles.bodySingle}`}>
           <section className={styles.thread}>
             <div className={styles.empty} role="status">

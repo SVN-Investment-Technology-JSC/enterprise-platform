@@ -230,6 +230,14 @@ export const ICON_SLOTS = [
     recommendedSize: 18,
   },
   {
+    id: 'nav.google-drive',
+    group: 'nav',
+    label: 'Google Drive',
+    description: 'Mục điều hướng cấu hình Google Drive cá nhân của quản trị nền tảng (nhóm Dữ liệu & Tích hợp).',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
     id: 'nav.settings',
     group: 'nav',
     label: 'Cài đặt phân hệ',
@@ -359,6 +367,15 @@ export const ICON_SLOTS = [
     label: 'Mail',
     description:
       'Biểu tượng nhận diện Mail (chức năng chung của hệ thống, không phải phân hệ): ô ứng dụng ở cuối lưới chuyển phân hệ, mục "Ứng dụng đang dùng" ở thanh bên Trang chủ, kết quả tìm nhanh và avatar thông báo thư mới. Chưa gán thì hiện hình phong bì mặc định.',
+    colorMode: 'brand',
+    recommendedSize: 24,
+  },
+  {
+    id: 'module.connect',
+    group: 'module',
+    label: 'Khách hàng (SVN Connect)',
+    description:
+      'Biểu tượng nhận diện Khách hàng - SVN Connect (chức năng chung của hệ thống, không phải phân hệ): ô ứng dụng ở cuối lưới chuyển phân hệ, mục "Ứng dụng đang dùng" ở thanh bên Trang chủ và kết quả tìm nhanh. Chưa gán thì hiện hình hội thoại mặc định.',
     colorMode: 'brand',
     recommendedSize: 24,
   },
@@ -980,6 +997,15 @@ export const ICON_SLOTS = [
     label: 'Kho NAS (menu Tài liệu)',
     description:
       'Mục menu sidebar trái \'Kho NAS\' của phân hệ Kho tài liệu (nhóm Tài liệu, ngay dưới Tài liệu công ty), mở các thư mục chia sẻ của NAS công ty; cũng hiển thị ở rail thu gọn.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'sidebar.shared.google-drive',
+    group: 'sidebar',
+    label: 'Google Drive của tôi (menu Tài liệu)',
+    description:
+      'Mục menu sidebar trái \'Google Drive của tôi\' của phân hệ Kho tài liệu (nhóm Tài liệu, ngay dưới Kho NAS), mở lối tắt và duyệt Google Drive cá nhân; cũng là biểu tượng nhỏ nhận diện lối tắt Google Drive trong danh sách tài liệu.',
     colorMode: 'mono',
     recommendedSize: 18,
   },

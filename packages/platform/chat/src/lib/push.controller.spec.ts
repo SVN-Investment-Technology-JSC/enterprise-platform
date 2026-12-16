@@ -106,6 +106,51 @@ describe('PushController (FCM mobile devices & status)', () => {
     });
   });
 
+  describe('phiên bản app (migration core 0065)', () => {
+    const req = {
+      headers: { authorization: 'Bearer valid-jwt-token' },
+      cookies: {},
+      get: () => 'Flutter/3.41 (Android)',
+    } as unknown as Request;
+    const FCM = 'fK7d91bHun2x0_abc-DEF:APA91bHun2x0';
+
+    it('gửi appVersion + appBuild: ghi vào dòng thiết bị (COALESCE, chỉ khi DB đã có cột)', async () => {
+      const { controller, db } = setup();
+      (db.query as jest.Mock).mockImplementation(async (sql: string) => {
+        if (sql.includes('information_schema.columns')) return { rows: [{ ready: true }] };
+        return { rows: [], rowCount: 1 };
+      });
+      await controller.registerDevice(req, { token: FCM, platform: 'android', deviceId: 'pixel-8', appVersion: '1.4.0', appBuild: 31 });
+      expect(db.query).toHaveBeenCalledWith(expect.stringContaining('SET app_version = COALESCE($2, app_version)'), [FCM, '1.4.0', 31]);
+    });
+
+    it('DB tenant chưa chạy 0065: vẫn đăng ký được, bỏ qua phiên bản', async () => {
+      const { controller, db } = setup();
+      (db.query as jest.Mock).mockImplementation(async (sql: string) => {
+        if (sql.includes('information_schema.columns')) return { rows: [{ ready: false }] };
+        return { rows: [], rowCount: 1 };
+      });
+      await expect(controller.registerDevice(req, { token: FCM, platform: 'android', appVersion: '1.4.0', appBuild: 31 })).resolves.toBeUndefined();
+      expect(db.query).not.toHaveBeenCalledWith(expect.stringContaining('SET app_version'), expect.anything());
+    });
+
+    it('app cũ không gửi phiên bản: không hỏi cột, không ghi đè', async () => {
+      const { controller, db } = setup();
+      await controller.registerDevice(req, { token: FCM, platform: 'android' });
+      expect(db.query).not.toHaveBeenCalledWith(expect.stringContaining('information_schema.columns'));
+      expect(db.query).not.toHaveBeenCalledWith(expect.stringContaining('SET app_version'), expect.anything());
+    });
+
+    it('phiên bản hoặc build sai dạng thì 400', async () => {
+      const { controller } = setup();
+      await expect(controller.registerDevice(req, { token: FCM, platform: 'android', appVersion: '1.4.0-beta' })).rejects.toThrow('appVersion');
+      await expect(controller.registerDevice(req, { token: FCM, platform: 'android', appVersion: '1'.repeat(33) })).rejects.toThrow('appVersion');
+      await expect(controller.registerDevice(req, { token: FCM, platform: 'android', appBuild: -1 })).rejects.toThrow('appBuild');
+      await expect(controller.registerDevice(req, { token: FCM, platform: 'android', appBuild: 1.5 })).rejects.toThrow('appBuild');
+      await expect(controller.registerDevice(req, { token: FCM, platform: 'android', appBuild: '31' as never })).rejects.toThrow('appBuild');
+    });
+  });
+
   it('vẫn bắt buộc CSRF khi gọi bằng cookie trình duyệt không có Bearer header', async () => {
     const { controller } = setup();
     const reqWithoutCsrf = {

@@ -3,6 +3,7 @@ import {
   chatConversationNoticeTag,
   chatNoticeTag,
   chatNotificationLink,
+  MEETING_NOTIFICATION_CATEGORY,
   parseWorkspaceDeletedPayload,
   parseWorkspacePushPayload,
   withProjectAdmins,
@@ -754,7 +755,8 @@ export class FcmPushDispatcher {
     if (!parsed || !parsed.toastEnabled) return none;
     // Tin nhắc tên trong chat nội bộ (`core.chat.mention`, module `chat`) đã được `core.chat.message` đẩy kèm nhãn
     // "nhắc đến bạn", bỏ qua ở đây để người nhận không bị rung điện thoại hai lần cho cùng một tin nhắn.
-    if (parsed.notification.module === 'chat') return none;
+    // Mời họp trực tuyến (category `meeting`) không có gói đẩy nào khác nên vẫn đẩy ở đây.
+    if (parsed.notification.module === 'chat' && parsed.notification.category !== MEETING_NOTIFICATION_CATEGORY) return none;
     // Tin và nhắc tên ở trao đổi CHUNG của dự án vừa sinh thông báo chuông vừa có gói đẩy riêng (`handleWorkspaceChat`): bỏ bản chuông để điện thoại
     // chỉ rung một lần cho một tin.
     if (parsed.notification.sourceType === WORKSPACE_CHAT_BELL_SOURCE) return none;

@@ -76,7 +76,12 @@ describe('gói unlimited_by_default (tenant đang chạy, gói full)', () => {
     expect(find(limits, 'active_users')).toMatchObject({ mode: 'unlimited', limitValue: null, source: 'plan', planKey: 'full' });
     expect(find(limits, 'projects_total')).toMatchObject({ mode: 'unlimited' });
     expect(find(limits, 'customers_total')).toMatchObject({ mode: 'unlimited' });
-    expect(resolveEffectiveFeatures(full).every((feature) => feature.enabled)).toBe(true);
+    const features = resolveEffectiveFeatures(full);
+    // Tính năng phải bật tường minh (SVN Connect: mở cổng công khai, có chi phí OTP; Google Drive cá nhân: tích hợp ngoài) không tự bật theo gói full.
+    const explicitOnly = ['feature.connect', 'feature.google_drive'];
+    expect(features.filter((feature) => !explicitOnly.includes(feature.featureKey)).every((feature) => feature.enabled)).toBe(true);
+    expect(features.find((feature) => feature.featureKey === 'feature.connect')?.enabled).toBe(false);
+    expect(features.find((feature) => feature.featureKey === 'feature.google_drive')).toMatchObject({ enabled: false, source: 'default' });
   });
 
   it('dung lượng khai báo rõ trong gói được giữ nguyên (50 GB chặn cứng như trước)', () => {

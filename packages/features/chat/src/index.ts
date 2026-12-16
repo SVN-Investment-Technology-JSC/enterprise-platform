@@ -8,3 +8,8 @@ export { prepareAvatarImage, avatarSourceProblem } from './lib/avatar-image';
 export { DesktopChat } from './lib/desktop-chat';
 export { CallWindowApp } from './lib/call/call-window-app';
 export { MeetingApp } from './lib/call/meeting-app';
+export { registerChatExtraTab, type ChatExtraTab } from './lib/chat-extra-tab';
+export { useChatExtraTab } from './lib/chat-extra-tab.client';
+export { MessageBubble, type BubbleProps } from './lib/message-bubble';
+export { Composer, type ComposerHandle, type ComposerProps, type ComposerSubmit } from './lib/composer';
+export { deliveryStatus, type DeliveryStatus } from './lib/chat-model';

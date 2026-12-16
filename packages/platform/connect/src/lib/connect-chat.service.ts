@@ -1,0 +1,656 @@
+import { randomUUID } from 'node:crypto';
+import {
+  CHAT_EDIT_WINDOW_MINUTES,
+  CHAT_MAX_FORWARD_TARGETS,
+  CHAT_MAX_PINS,
+  CHAT_MENTION_ALL_ID,
+  CHAT_MENTION_ALL_PATTERN,
+  CHAT_REACTIONS,
+  CHAT_SEARCH_MAX_LENGTH,
+  CHAT_SEARCH_PAGE_SIZE,
+  DEFAULT_CHAT_GROUP_SETTINGS,
+  isChatGroupAdmin,
+  isChatStickerId,
+  isChatReaction,
+  type ChatMemberRole,
+  type ChatSharedItem,
+  type ChatSharedKind,
+  type ChatSharedPage,
+  CHAT_SHARED_PAGE_SIZE,
+  type ChatMemberView,
+  type ChatMessagePreview,
+  type ChatPinnedMessageView,
+  type ChatReaction,
+  type SendChatMessageRequest,
+  type UpdateChatConversationRequest,
+} from '@enterprise-platform/contracts-chat';
+import {
+  cleanMessageText,
+  type ConnectConversationView,
+  type ConnectMessagePage,
+  type ConnectMessageView,
+  type ConnectPerson,
+} from '@enterprise-platform/contracts-connect';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import type { Actor, ConnectDatabases } from './connect-deps.js';
+import { writeChanged } from './connect-events.js';
+import type { ConnectStorage } from './connect-files.js';
+import { ConnectMessaging, isUuid, requireUuid } from './connect-messaging.js';
+import * as store from './connect-store.js';
+import { ActionLimiter } from './connect-action-limiter.js';
+import { ConnectGroups } from './connect-groups.js';
+import { ConnectScope, type ScopeActor } from './connect-scope.js';
+
+/** Người đang thao tác: nhân viên (đã kiểm quyền xem hộp thư ở tầng gọi) hoặc khách (đã xác thực thẻ khách). */
+export interface Viewer {
+  readonly type: 'staff' | 'customer';
+  readonly id: string;
+  readonly name: string;
+  /** Nhân viên có `connect.group.manage`: quản lý được mọi nhóm kể cả khi không là thành viên. */
+  readonly groupAdmin?: boolean;
+  /** Quyền xem khách của nhân viên (thiếu = không có quyền đặc biệt nào, chỉ khách của mình / được giao). */
+  readonly scope?: ScopeActor;
+}
+
+export interface Access {
+  readonly conversation: store.ConversationRow;
+  readonly role: ChatMemberRole | null;
+  /** Được quản lý nhóm (trưởng/phó nhóm hoặc nhân viên quản lý nhóm). Luôn false ở hội thoại riêng. */
+  readonly admin: boolean;
+  readonly member: boolean;
+}
+
+const MAX_BODY = 5000;
+const PAGE = 30;
+const MAX_PAGE = 100;
+const LIKE_ESCAPE = /[\\%_]/g;
+
+export const asActor = (viewer: Viewer): Actor => ({ type: viewer.type, id: viewer.id, name: viewer.name });
+
+/**
+ * Lõi chat của Connect, MIRROR chat nội bộ: cùng hình dạng `ChatConversationView` / `ChatMessageView` để giao diện chat sẵn có (bubble, composer, đã xem...) và
+ * mobile tái dùng. Khác chat nội bộ ở chỗ người trong hội thoại là (loại, id) chứ không phải người dùng ERP, và danh bạ chỉ gồm người của chính hội thoại.
+ * Mọi hàm kiểm quyền vào hội thoại TRƯỚC khi chạm dữ liệu: khách chỉ vào hội thoại mình là thành viên (404 nếu không), nhân viên theo luật hộp thư.
+ */
+export class ConnectChat {
+  /** Phạm vi xem khách của nhân viên: mọi đường vào hội thoại riêng với khách của nhân viên đều qua đây. */
+  readonly scope: ConnectScope;
+  /** Quản lý nhóm nâng cao (trưởng/phó, thiết lập, duyệt vào nhóm, ghi chú, bình chọn, ảnh nhóm). */
+  readonly groups: ConnectGroups;
+
+  constructor(
+    private readonly databases: ConnectDatabases,
+    readonly messaging: ConnectMessaging,
+    private readonly storage: ConnectStorage & { copyObject?(input: { from: string; to: string }): Promise<void> },
+    private readonly tenantName: (tenantId: string) => Promise<string>,
+    /** Giới hạn tốc độ thao tác của KHÁCH (tin, cảm xúc, chỉnh sửa nhóm); vắng = không giới hạn (test). */
+    readonly limiter: ActionLimiter | null = null,
+  ) {
+    this.scope = new ConnectScope(databases);
+    this.groups = new ConnectGroups(databases, this, storage);
+  }
+
+  /** Tên doanh nghiệp (cho lời mời soạn sẵn ở giao diện nhân viên). */
+  tenantDisplayName(tenantId: string): Promise<string> {
+    return this.tenantName(tenantId);
+  }
+
+  /* ------------------------------- Quyền vào hội thoại ------------------------------- */
+
+  async access(tenantId: string, viewer: Viewer, conversationId: unknown, db?: store.Db): Promise<Access> {
+    const id = requireUuid(conversationId, 'Mã hội thoại');
+    const pool = db ?? (await this.databases.pool(tenantId));
+    const conversation = await store.conversationById(pool, id);
+    if (!conversation || conversation.dissolved_at) throw new NotFoundException('Không tìm thấy hội thoại.');
+    const participants = await store.activeParticipants(pool, id);
+    const mine = participants.find((m) => m.participant_type === viewer.type && m.participant_id === viewer.id);
+    if (viewer.type === 'customer') {
+      if (!mine) throw new NotFoundException('Không tìm thấy hội thoại.');
+      // Khách được trưởng nhóm bổ nhiệm làm phó nhóm thì quản lý nhóm được như phó nhóm nhân viên.
+      return { conversation, role: conversation.kind === 'group' ? mine.role : null, admin: conversation.kind === 'group' && isChatGroupAdmin(mine.role), member: true };
+    }
+    if (conversation.kind === 'group') {
+      if (!mine && !viewer.groupAdmin) throw new NotFoundException('Không tìm thấy hội thoại.');
+      const role = mine?.role ?? null;
+      return { conversation, role, admin: isChatGroupAdmin(role) || Boolean(viewer.groupAdmin), member: Boolean(mine) };
+    }
+    if (conversation.peer_staff_id) {
+      // Hội thoại 1-1 RIÊNG của một nhân viên với khách: chỉ nhân viên đó.
+      if (conversation.peer_staff_id !== viewer.id) throw new NotFoundException('Không tìm thấy hội thoại.');
+      return { conversation, role: null, admin: false, member: true };
+    }
+    if (conversation.customer_id) {
+      const ctx = await this.scope.context(tenantId, viewer.scope ?? { userId: viewer.id, viewAll: false, inboxShared: false, messageAny: false });
+      if (!(await this.scope.canSee(pool, ctx, conversation.customer_id))) throw new NotFoundException('Không tìm thấy hội thoại.');
+    }
+    return { conversation, role: null, admin: false, member: true };
+  }
+
+  private settings(conversation: store.ConversationRow) {
+    return { ...DEFAULT_CHAT_GROUP_SETTINGS, ...(conversation.group_settings as object) };
+  }
+
+  /** Được gửi tin: nhóm tắt `membersPost` thì chỉ trưởng/phó nhóm (và nhân viên quản lý nhóm) gửi. */
+  private assertCanPost(access: Access): void {
+    if (access.conversation.kind === 'group' && !this.settings(access.conversation).membersPost && !access.admin) throw new ForbiddenException('Nhóm đang tắt quyền gửi tin của thành viên.');
+  }
+
+  /* ----------------------------------- Dựng DTO ----------------------------------- */
+
+  private async peopleOf(db: store.Db, participants: Awaited<ReturnType<typeof store.activeParticipants>>, extra: Array<{ type: 'staff' | 'customer'; id: string; name: string }> = []): Promise<ConnectPerson[]> {
+    const names = await store.staffNames(db, participants.filter((m) => m.participant_type === 'staff').map((m) => m.participant_id));
+    const people = new Map<string, ConnectPerson>();
+    for (const m of participants) {
+      people.set(m.participant_id, { id: m.participant_id, type: m.participant_type, displayName: m.participant_type === 'staff' ? (names.get(m.participant_id) ?? 'Nhân viên') : (m.display_name ?? 'Khách') });
+    }
+    // Người đã rời nhóm vẫn còn tin cũ: tên lấy từ tên chụp lúc gửi.
+    for (const e of extra) if (e.id && !people.has(e.id)) people.set(e.id, { id: e.id, type: e.type, displayName: e.name || (e.type === 'staff' ? 'Nhân viên' : 'Khách') });
+    return [...people.values()];
+  }
+
+  /** Dựng danh sách `ConnectConversationView` cho nhiều hội thoại của một người xem (gom truy vấn, không N+1 theo số tin). */
+  async conversationViews(tenantId: string, viewer: Viewer, ids: readonly string[]): Promise<ConnectConversationView[]> {
+    if (ids.length === 0) return [];
+    const db = await this.databases.pool(tenantId);
+    const rows = (await db.query<store.ConversationRow>(`SELECT ${store.CONVERSATION_COLUMNS_PUBLIC} FROM connect_schema.conversations c WHERE c.id = ANY($1::uuid[]) AND c.dissolved_at IS NULL`, [ids])).rows;
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const prefs = new Map((await db.query<PrefRow>(`SELECT * FROM connect_schema.conversation_prefs WHERE participant_type = $1 AND participant_id = $2 AND conversation_id = ANY($3::uuid[])`, [viewer.type, viewer.id, ids])).rows.map((r) => [r.conversation_id, r]));
+    const unread = new Map(
+      (
+        await db.query<{ conversation_id: string; unread: number; mentions: number }>(
+          `SELECT m.conversation_id, count(*)::int AS unread, count(*) FILTER (WHERE $2::uuid = ANY(m.mentions) OR $4::uuid = ANY(m.mentions))::int AS mentions
+             FROM connect_schema.messages m JOIN connect_schema.conversations c ON c.id = m.conversation_id
+             LEFT JOIN connect_schema.reads r ON r.conversation_id = m.conversation_id AND r.participant_type = $1 AND r.participant_id = $2
+             LEFT JOIN connect_schema.conversation_prefs p ON p.conversation_id = m.conversation_id AND p.participant_type = $1 AND p.participant_id = $2
+            WHERE m.conversation_id = ANY($3::uuid[]) AND m.deleted_at IS NULL AND m.kind = 'text' AND NOT (m.sender_type = $1 AND m.sender_id = $2)
+              AND ($1 = 'customer' OR c.kind = 'group' OR m.sender_type = 'customer')
+              AND m.seq > greatest(coalesce(r.last_read_seq, 0), coalesce(p.cleared_seq, 0))
+            GROUP BY m.conversation_id`,
+          [viewer.type, viewer.id, ids, CHAT_MENTION_ALL_ID],
+        )
+      ).rows.map((r) => [r.conversation_id, r]),
+    );
+    const last = new Map(
+      (
+        await db.query<store.MessageRow & { attachment_count: number; has_image: boolean }>(
+          `SELECT DISTINCT ON (m.conversation_id) ${store.MESSAGE_COLUMNS_PREFIXED('m')},
+                  (SELECT count(*)::int FROM connect_schema.attachments a WHERE a.message_id = m.id AND a.completed) AS attachment_count,
+                  EXISTS (SELECT 1 FROM connect_schema.attachments a WHERE a.message_id = m.id AND a.completed AND a.is_image) AS has_image
+             FROM connect_schema.messages m LEFT JOIN connect_schema.conversation_prefs p ON p.conversation_id = m.conversation_id AND p.participant_type = $1 AND p.participant_id = $2
+            WHERE m.conversation_id = ANY($3::uuid[]) AND m.seq > coalesce(p.cleared_seq, 0)
+            ORDER BY m.conversation_id, m.seq DESC`,
+          [viewer.type, viewer.id, ids],
+        )
+      ).rows.map((r) => [r.conversation_id, r]),
+    );
+    const allParticipants = (
+      await db.query<{ conversation_id: string; participant_type: 'staff' | 'customer'; participant_id: string; role: ChatMemberRole; display_name: string | null }>(
+        `SELECT p.conversation_id, p.participant_type, p.participant_id, p.role, a.display_name
+           FROM connect_schema.participants p LEFT JOIN connect_schema.customer_accounts a ON p.participant_type = 'customer' AND a.id = p.participant_id
+          WHERE p.conversation_id = ANY($1::uuid[]) AND p.left_at IS NULL ORDER BY p.joined_at`,
+        [ids],
+      )
+    ).rows;
+    // Khách không biết ai được mời/được giao vào hội thoại riêng: chỉ thấy nhân viên ĐÃ nhắn trong hội thoại đó.
+    const posters = viewer.type === 'customer' ? await this.staffPosters(db, ids) : null;
+    const staffIds = [...allParticipants.filter((p) => p.participant_type === 'staff').map((p) => p.participant_id), ...rows.map((r) => r.assigned_user_id ?? '')];
+    const names = await store.staffNames(db, staffIds);
+    const tenantName = await this.tenantName(tenantId);
+    const out: ConnectConversationView[] = [];
+    for (const id of ids) {
+      const row = byId.get(id);
+      if (!row) continue;
+      const people = allParticipants.filter((p) => p.conversation_id === id && !(posters && row.kind === 'direct' && p.participant_type === 'staff' && !posters.has(`${id}:${p.participant_id}`)));
+      const pref = prefs.get(id);
+      const mineRole = people.find((p) => p.participant_type === viewer.type && p.participant_id === viewer.id)?.role ?? null;
+      const count = unread.get(id);
+      const lastRow = last.get(id);
+      const peerName = row.kind === 'direct' ? ((await db.query<{ display_name: string }>(`SELECT display_name FROM connect_schema.customer_accounts WHERE id = $1`, [row.customer_id])).rows[0]?.display_name ?? 'Khách') : null;
+      const mutedActive = Boolean(pref?.muted) && (!pref?.muted_until || new Date(pref.muted_until).getTime() > Date.now());
+      out.push({
+        id, kind: row.kind, title: row.kind === 'group' ? (row.title ?? 'Nhóm') : viewer.type === 'customer' ? (row.peer_staff_id ? `${tenantName} · ${names.get(row.peer_staff_id) ?? 'Nhân viên'}` : tenantName) : (peerName ?? 'Khách'),
+        peerUserId: row.kind === 'direct' && viewer.type === 'staff' ? row.customer_id : null,
+        memberIds: people.map((p) => p.participant_id), memberCount: people.length, myRole: row.kind === 'group' ? mineRole : null,
+        muted: mutedActive, mutedUntil: mutedActive ? store.iso(pref?.muted_until) : null, pinnedAt: store.iso(pref?.pinned_at), markedUnread: Boolean(pref?.marked_unread),
+        unreadCount: count?.unread ?? 0, unreadMentionCount: count?.mentions ?? 0,
+        lastMessage: lastRow ? this.preview(viewer, lastRow) : null,
+        lastMessageAt: store.iso(lastRow?.created_at ?? row.last_message_at), createdAt: store.iso(row.created_at) as string, avatarVersion: row.avatar_version,
+        canManage: row.kind === 'group' ? isChatGroupAdmin(mineRole) || Boolean(viewer.groupAdmin && viewer.type === 'staff') : false,
+        groupSettings: { ...DEFAULT_CHAT_GROUP_SETTINGS, ...(row.group_settings as object) },
+        people: people.map((p) => ({ id: p.participant_id, type: p.participant_type, displayName: p.participant_type === 'staff' ? (names.get(p.participant_id) ?? 'Nhân viên') : (p.display_name ?? 'Khách') })),
+        ...(viewer.type === 'staff' ? { hiddenAt: store.iso(pref?.hidden_at) } : {}),
+      } as ConnectConversationView);
+    }
+    // Hội thoại bị ẩn chỉ hiện lại khi có tin mới hơn lúc ẩn (như chat nội bộ).
+    return out.filter((view) => {
+      const hiddenAt = prefs.get(view.id)?.hidden_at;
+      return !hiddenAt || (view.lastMessageAt !== null && new Date(view.lastMessageAt) > new Date(hiddenAt));
+    });
+  }
+
+  /** Cặp `conversationId:staffId` của nhân viên đã gửi ít nhất một tin trong hội thoại. */
+  private async staffPosters(db: store.Db, conversationIds: readonly string[]): Promise<Set<string>> {
+    const result = await db.query<{ conversation_id: string; sender_id: string }>(
+      `SELECT DISTINCT conversation_id, sender_id FROM connect_schema.messages WHERE conversation_id = ANY($1::uuid[]) AND sender_type = 'staff' AND sender_id IS NOT NULL`,
+      [conversationIds],
+    );
+    return new Set(result.rows.map((row) => `${row.conversation_id}:${row.sender_id}`));
+  }
+
+  private preview(viewer: Viewer, row: store.MessageRow & { attachment_count?: number; has_image?: boolean }): ChatMessagePreview {
+    const deleted = row.deleted_at !== null;
+    return {
+      id: row.id, senderId: row.sender_id ?? CHAT_MENTION_ALL_ID, kind: row.kind, excerpt: deleted ? '' : row.body.replace(/\s+/g, ' ').slice(0, 120),
+      attachmentCount: deleted ? 0 : (row.attachment_count ?? 0), hasImage: deleted ? false : Boolean(row.has_image), isDeleted: deleted,
+      systemEvent: (row.system_event as ChatMessagePreview['systemEvent']) ?? null, createdAt: store.iso(row.created_at) as string,
+      mentionsMe: row.mentions.includes(viewer.id) || row.mentions.includes(CHAT_MENTION_ALL_ID),
+    };
+  }
+
+  async messageViews(tenantId: string, viewer: Viewer, rows: readonly store.MessageRow[]): Promise<ConnectMessageView[]> {
+    if (rows.length === 0) return [];
+    const db = await this.databases.pool(tenantId);
+    const ids = rows.map((r) => r.id);
+    const attachments = await store.attachmentsOfMessages(db, ids);
+    const reactions = (await db.query<{ message_id: string; participant_id: string; reaction: ChatReaction }>(`SELECT message_id, participant_id, reaction FROM connect_schema.message_reactions WHERE message_id = ANY($1::uuid[]) ORDER BY created_at`, [ids])).rows;
+    const replyIds = [...new Set(rows.map((r) => r.reply_to_id).filter((id): id is string => Boolean(id)))];
+    const replies = new Map(
+      replyIds.length === 0
+        ? []
+        : (await db.query<store.MessageRow & { attachment_count: number }>(
+            `SELECT ${store.MESSAGE_COLUMNS_PREFIXED('m')}, (SELECT count(*)::int FROM connect_schema.attachments a WHERE a.message_id = m.id AND a.completed) AS attachment_count FROM connect_schema.messages m WHERE m.id = ANY($1::uuid[])`,
+            [replyIds],
+          )).rows.map((r) => [r.id, r]),
+    );
+    void viewer;
+    return rows.map((row) => {
+      const deleted = row.deleted_at !== null;
+      const reply = row.reply_to_id ? replies.get(row.reply_to_id) : undefined;
+      const byReaction = new Map<ChatReaction, string[]>();
+      for (const r of reactions.filter((x) => x.message_id === row.id)) byReaction.set(r.reaction, [...(byReaction.get(r.reaction) ?? []), r.participant_id]);
+      return {
+        id: row.id, conversationId: row.conversation_id, senderId: row.sender_id ?? CHAT_MENTION_ALL_ID, kind: row.kind, body: deleted ? '' : row.body, mentions: deleted ? [] : row.mentions,
+        replyTo: reply ? { id: reply.id, senderId: reply.sender_id ?? CHAT_MENTION_ALL_ID, excerpt: reply.deleted_at ? '' : reply.body.replace(/\s+/g, ' ').slice(0, 120), isDeleted: reply.deleted_at !== null, hasAttachments: (reply.attachment_count ?? 0) > 0 } : null,
+        attachments: deleted ? [] : (attachments.get(row.id) ?? []),
+        reactions: deleted ? [] : [...byReaction.entries()].map(([reaction, userIds]) => ({ reaction, userIds })),
+        ...(row.sticker_id && !deleted ? { sticker: row.sticker_id } : {}),
+        ...(row.location_meta && !deleted ? { location: { lat: row.location_meta.lat, lng: row.location_meta.lng, accuracy: row.location_meta.accuracy ?? null, label: row.location_meta.label ?? null, startedAt: store.iso(row.created_at) as string, updatedAt: store.iso(row.created_at) as string, liveUntil: null, endedAt: null, live: false, distanceMeters: 0 } } : {}),
+        systemEvent: (row.system_event as ConnectMessageView['systemEvent']) ?? null, clientId: null, isEdited: row.edited_at !== null, isDeleted: deleted,
+        createdAt: store.iso(row.created_at) as string, updatedAt: store.iso(row.updated_at) as string, senderType: row.sender_type, senderName: row.sender_name, seq: Number(row.seq),
+      };
+    });
+  }
+
+  /* ----------------------------- Thông tin hội thoại: ảnh/video, tệp, liên kết ----------------------------- */
+
+  /** Mục "Thông tin hội thoại" (cùng hình dạng chat nội bộ): ảnh/video, tệp và liên kết đã chia sẻ, mới đến cũ, bỏ qua tin đã xoá hoặc đã xoá lịch sử phía mình. */
+  async shared(tenantId: string, viewer: Viewer, conversationId: string, query: { kind?: unknown; before?: unknown; limit?: unknown }): Promise<ChatSharedPage> {
+    const access = await this.access(tenantId, viewer, conversationId);
+    const kind: ChatSharedKind = query.kind === 'file' || query.kind === 'link' ? query.kind : 'media';
+    const limit = Math.min(Math.max(Number(query.limit) || CHAT_SHARED_PAGE_SIZE, 1), 60);
+    const db = await this.databases.pool(tenantId);
+    const cleared = Number((await db.query<{ cleared_seq: string }>(`SELECT cleared_seq::text FROM connect_schema.conversation_prefs WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3`, [access.conversation.id, viewer.type, viewer.id])).rows[0]?.cleared_seq ?? 0);
+    const before = typeof query.before === 'string' ? query.before : null;
+    if (kind === 'link') {
+      const rows = (await db.query<{ id: string; sender_id: string | null; body: string; created_at: Date }>(
+        `SELECT id, sender_id, body, created_at FROM connect_schema.messages WHERE conversation_id = $1 AND deleted_at IS NULL AND seq > $2 AND body ~* 'https?://' ORDER BY seq DESC LIMIT 400`,
+        [access.conversation.id, cleared],
+      )).rows;
+      const all: ChatSharedItem[] = [];
+      for (const row of rows) {
+        [...new Set(row.body.match(/https?:\/\/[^\s<>"']+/gi) ?? [])].forEach((url, index) => all.push({ kind: 'link', key: `${row.id}:${index}`, messageId: row.id, senderId: row.sender_id ?? '', createdAt: store.iso(row.created_at) as string, attachment: null, url, isVideo: false }));
+      }
+      const start = before ? all.findIndex((item) => item.key === before) + 1 : 0;
+      const items = all.slice(start, start + limit);
+      return { items, hasMore: start + limit < all.length, nextBefore: start + limit < all.length ? items[items.length - 1]?.key ?? null : null };
+    }
+    const mediaSql = `(a.is_image OR a.content_type LIKE 'video/%')`;
+    const rows = (await db.query<{ id: string; message_id: string; seq: string; sender_id: string | null; created_at: Date; file_name: string; content_type: string; size_bytes: string; is_image: boolean }>(
+      `SELECT a.id, a.message_id, m.seq::text AS seq, m.sender_id, m.created_at, a.file_name, a.content_type, a.size_bytes::text, a.is_image
+         FROM connect_schema.attachments a JOIN connect_schema.messages m ON m.id = a.message_id
+        WHERE a.conversation_id = $1 AND a.completed AND m.deleted_at IS NULL AND m.seq > $2 AND ${kind === 'media' ? mediaSql : `NOT ${mediaSql}`}
+          AND ($3::uuid IS NULL OR (m.seq, a.id) < (SELECT m2.seq, a2.id FROM connect_schema.attachments a2 JOIN connect_schema.messages m2 ON m2.id = a2.message_id WHERE a2.id = $3::uuid))
+        ORDER BY m.seq DESC, a.id DESC LIMIT $4`,
+      [access.conversation.id, cleared, before && isUuid(before) ? before : null, limit + 1],
+    )).rows;
+    const page = rows.slice(0, limit);
+    return {
+      items: page.map((row) => ({
+        kind, key: row.id, messageId: row.message_id, senderId: row.sender_id ?? '', createdAt: store.iso(row.created_at) as string,
+        attachment: { id: row.id, fileName: row.file_name, contentType: row.content_type, sizeBytes: Number(row.size_bytes), isImage: row.is_image }, url: null, isVideo: row.content_type.startsWith('video/'),
+      })),
+      hasMore: rows.length > limit,
+      nextBefore: rows.length > limit ? (page[page.length - 1]?.id ?? null) : null,
+    };
+  }
+
+  /* ----------------------------------- Danh sách, tin ----------------------------------- */
+
+  async list(tenantId: string, viewer: Viewer, ids: readonly string[]): Promise<{ items: ConnectConversationView[]; unreadTotal: number }> {
+    const items = await this.conversationViews(tenantId, viewer, ids);
+    // Máy này đã tải danh sách tức là đã NHẬN tin mới của các hội thoại: ghi "đã nhận" (khác "đã xem") để bên kia thấy dấu đã nhận.
+    if (items.length > 0) {
+      const db = await this.databases.pool(tenantId);
+      await db.query(
+        `INSERT INTO connect_schema.reads (conversation_id, participant_type, participant_id, last_read_seq, last_delivered_seq, delivered_at)
+         SELECT c.id, $2, $3, 0, coalesce((SELECT max(seq) FROM connect_schema.messages m WHERE m.conversation_id = c.id), 0), now() FROM connect_schema.conversations c WHERE c.id = ANY($1::uuid[])
+         ON CONFLICT (conversation_id, participant_type, participant_id) DO UPDATE SET last_delivered_seq = GREATEST(connect_schema.reads.last_delivered_seq, EXCLUDED.last_delivered_seq), delivered_at = now()`,
+        [items.map((item) => item.id), viewer.type, viewer.id],
+      ).catch(() => undefined);
+    }
+    const ordered = [...items].sort((a, b) => (b.pinnedAt ? 1 : 0) - (a.pinnedAt ? 1 : 0) || (b.pinnedAt ?? '').localeCompare(a.pinnedAt ?? '') || (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt));
+    return { items: ordered, unreadTotal: ordered.filter((i) => !i.muted).reduce((n, i) => n + i.unreadCount, 0) };
+  }
+
+  async page(tenantId: string, viewer: Viewer, conversationId: string, query: { before?: unknown; limit?: unknown }): Promise<ConnectMessagePage> {
+    const access = await this.access(tenantId, viewer, conversationId);
+    const db = await this.databases.pool(tenantId);
+    const pref = (await db.query<PrefRow>(`SELECT * FROM connect_schema.conversation_prefs WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3`, [access.conversation.id, viewer.type, viewer.id])).rows[0];
+    let beforeSeq: number | undefined;
+    if (typeof query.before === 'string' && isUuid(query.before)) {
+      const found = await store.messageById(db, access.conversation.id, query.before);
+      if (found) beforeSeq = Number(found.seq);
+    }
+    const limit = Math.min(Math.max(Number(query.limit) || PAGE, 1), MAX_PAGE);
+    const rows = await store.messagesPage(db, access.conversation.id, { limit: limit + 1, ...(beforeSeq ? { beforeSeq } : {}), afterSeq: Number(pref?.cleared_seq ?? 0) });
+    const hasMore = rows.length > limit;
+    const window = hasMore ? rows.slice(1) : rows;
+    const messages = await this.messageViews(tenantId, viewer, window);
+    const [conversation] = await this.conversationViews(tenantId, viewer, [access.conversation.id]);
+    const posters = viewer.type === 'customer' && access.conversation.kind === 'direct' ? await this.staffPosters(db, [access.conversation.id]) : null;
+    const participants = await store.activeParticipants(db, access.conversation.id);
+    const people = await this.peopleOf(db, posters ? participants.filter((m) => m.participant_type !== 'staff' || posters.has(`${access.conversation.id}:${m.participant_id}`)) : participants, window.map((m) => ({ type: m.sender_type === 'customer' ? ('customer' as const) : ('staff' as const), id: m.sender_id ?? '', name: m.sender_name })));
+    const reads = (await db.query<{ participant_id: string; participant_type: string; last_read_seq: string; updated_at: Date; delivered_at: Date | null }>(`SELECT participant_id, participant_type, last_read_seq::text, updated_at, delivered_at FROM connect_schema.reads WHERE conversation_id = $1`, [access.conversation.id])).rows;
+    const members: ChatMemberView[] = participants.filter((m) => !(m.participant_type === viewer.type && m.participant_id === viewer.id) && !(posters && m.participant_type === 'staff' && !posters.has(`${access.conversation.id}:${m.participant_id}`))).map((m) => {
+      const read = reads.find((r) => r.participant_id === m.participant_id && r.participant_type === m.participant_type);
+      return { userId: m.participant_id, role: m.role, lastReadAt: read && Number(read.last_read_seq) > 0 ? store.iso(read.updated_at) : null, lastDeliveredAt: store.iso(read?.delivered_at ?? read?.updated_at) };
+    });
+    const pins = beforeSeq ? undefined : await this.pins(tenantId, viewer, access.conversation.id);
+    return { conversation, messages, hasMore, members, people, ...(pins ? { pins } : {}) };
+  }
+
+  async pins(tenantId: string, viewer: Viewer, conversationId: string): Promise<ChatPinnedMessageView[]> {
+    const db = await this.databases.pool(tenantId);
+    const rows = (await db.query<store.MessageRow & { pinned_by: string; pinned_at: Date }>(
+      `SELECT ${store.MESSAGE_COLUMNS_PREFIXED('m')}, p.pinned_by, p.pinned_at FROM connect_schema.pinned_messages p JOIN connect_schema.messages m ON m.id = p.message_id
+        WHERE p.conversation_id = $1 AND m.deleted_at IS NULL ORDER BY p.pinned_at DESC`,
+      [conversationId],
+    )).rows;
+    const views = await this.messageViews(tenantId, viewer, rows);
+    return rows.map((row, i) => ({ message: views[i], pinnedBy: row.pinned_by, pinnedAt: store.iso(row.pinned_at) as string }));
+  }
+
+  async send(tenantId: string, viewer: Viewer, conversationId: string, request: SendChatMessageRequest): Promise<{ message: ConnectMessageView; droppedMentions: string[] }> {
+    const access = await this.access(tenantId, viewer, conversationId);
+    this.assertCanPost(access);
+    if (viewer.type === 'customer') await this.limiter?.check('message', tenantId, viewer.id);
+    const db = await this.databases.pool(tenantId);
+    let body = cleanMessageText(request?.body, MAX_BODY);
+    // Nhãn dán và vị trí tĩnh: tin vẫn là chữ (kind 'text'), thêm id nhãn dán / toạ độ; `body` là chữ dự phòng cho bản cũ.
+    let stickerId: string | null = null;
+    let location: { lat: number; lng: number; accuracy: number | null; label: string | null } | null = null;
+    const attachmentCount = Array.isArray(request?.attachmentIds) ? request.attachmentIds.length : 0;
+    if (request?.sticker !== undefined) {
+      if (!isChatStickerId(request.sticker)) throw new BadRequestException('Nhãn dán không hợp lệ.');
+      if (attachmentCount > 0 || request.location) throw new BadRequestException('Nhãn dán không kèm tệp hay vị trí.');
+      stickerId = request.sticker;
+      body = body || '[Nhãn dán]';
+    }
+    if (request?.location) {
+      const lat = Number(request.location.lat);
+      const lng = Number(request.location.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) throw new BadRequestException('Toạ độ không hợp lệ.');
+      if (request.location.liveMinutes) throw new BadRequestException('Kênh khách chưa hỗ trợ chia sẻ vị trí trực tiếp.');
+      const accuracy = Number(request.location.accuracy);
+      const label = typeof request.location.label === 'string' ? request.location.label.trim().slice(0, 120) || null : null;
+      location = { lat, lng, accuracy: Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null, label };
+      body = body || `Vị trí${label ? `: ${label}` : ''} https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=17/${lat}/${lng}`;
+    }
+    const participants = await store.activeParticipants(db, access.conversation.id);
+    const memberIds = new Set(participants.map((p) => p.participant_id));
+    const wanted = Array.isArray(request?.mentions) ? request.mentions.filter(isUuid).map((id) => id.toLowerCase()) : [];
+    const accepted: string[] = [];
+    const dropped: string[] = [];
+    for (const id of new Set(wanted)) {
+      if (id === CHAT_MENTION_ALL_ID) {
+        if (access.conversation.kind === 'group' && memberIds.size >= 2 && CHAT_MENTION_ALL_PATTERN.test(body)) accepted.push(id);
+      } else if (id !== viewer.id && memberIds.has(id)) accepted.push(id);
+      else dropped.push(id);
+    }
+    let replyToId: string | null = null;
+    if (request?.replyToId) {
+      replyToId = requireUuid(request.replyToId, 'Tin được trả lời');
+      const target = await store.messageById(db, access.conversation.id, replyToId);
+      if (!target) throw new BadRequestException('Tin được trả lời không còn trong hội thoại.');
+    }
+    const sent = await this.messaging.send(tenantId, asActor(viewer), access.conversation.id, { body, attachmentIds: request?.attachmentIds, clientMsgId: request?.clientId, replyToId, mentions: accepted, stickerId, location });
+    const [view] = await this.messageViews(tenantId, viewer, [sent.row]);
+    return { message: { ...view, clientId: typeof request?.clientId === 'string' ? request.clientId : null }, droppedMentions: dropped };
+  }
+
+  private async ownMessage(tenantId: string, viewer: Viewer, messageId: string, db: store.Db): Promise<store.MessageRow & { access: Access }> {
+    const id = requireUuid(messageId, 'Mã tin');
+    const row = (await db.query<store.MessageRow>(`SELECT ${store.MESSAGE_COLUMNS} FROM connect_schema.messages WHERE id = $1`, [id])).rows[0];
+    if (!row) throw new NotFoundException('Không tìm thấy tin nhắn.');
+    const access = await this.access(tenantId, viewer, row.conversation_id, db);
+    return { ...row, access };
+  }
+
+  private async signal(db: store.Db, tenantId: string, viewer: Viewer, conversationId: string): Promise<void> {
+    const customers = (await store.activeParticipants(db, conversationId)).filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);
+    await writeChanged(db, tenantId, { conversationId, change: 'message', actorType: viewer.type, actorId: viewer.id, customerRecipientIds: customers });
+  }
+
+  async edit(tenantId: string, viewer: Viewer, messageId: string, body: unknown, mentions: unknown): Promise<ConnectMessageView> {
+    const text = cleanMessageText(body, MAX_BODY);
+    if (!text) throw new BadRequestException('Nội dung tin trống.');
+    const id = await this.databases.transaction(tenantId, async (db) => {
+      const row = await this.ownMessage(tenantId, viewer, messageId, db);
+      if (row.deleted_at || row.sender_type !== viewer.type || row.sender_id !== viewer.id) throw new ForbiddenException('Chỉ sửa được tin của chính mình.');
+      if (Date.now() - new Date(row.created_at).getTime() > CHAT_EDIT_WINDOW_MINUTES * 60_000) throw new ConflictException(`Chỉ sửa được tin trong ${CHAT_EDIT_WINDOW_MINUTES} phút sau khi gửi.`);
+      const members = new Set((await store.activeParticipants(db, row.conversation_id)).map((p) => p.participant_id));
+      const kept = Array.isArray(mentions) ? mentions.filter(isUuid).map((m) => m.toLowerCase()).filter((m) => m !== viewer.id && (members.has(m) || (m === CHAT_MENTION_ALL_ID && CHAT_MENTION_ALL_PATTERN.test(text)))) : row.mentions;
+      await db.query(`UPDATE connect_schema.messages SET body = $2, mentions = $3::uuid[], edited_at = now(), updated_at = now() WHERE id = $1`, [row.id, text, kept]);
+      await this.signal(db, tenantId, viewer, row.conversation_id);
+      return row.id;
+    });
+    return this.one(tenantId, viewer, id);
+  }
+
+  /** Thu hồi: tin thành "đã thu hồi" cho mọi người, tệp đính kèm bị xoá khỏi kho. */
+  async recall(tenantId: string, viewer: Viewer, messageId: string): Promise<void> {
+    const keys = await this.databases.transaction(tenantId, async (db) => {
+      const row = await this.ownMessage(tenantId, viewer, messageId, db);
+      if (row.sender_type !== viewer.type || row.sender_id !== viewer.id) throw new ForbiddenException('Chỉ thu hồi được tin của chính mình.');
+      if (row.deleted_at) return [];
+      await db.query(`UPDATE connect_schema.messages SET deleted_at = now(), body = '', mentions = '{}', updated_at = now() WHERE id = $1`, [row.id]);
+      await db.query(`DELETE FROM connect_schema.pinned_messages WHERE message_id = $1`, [row.id]);
+      const files = (await db.query<{ storage_key: string }>(`DELETE FROM connect_schema.attachments WHERE message_id = $1 RETURNING storage_key`, [row.id])).rows;
+      await this.signal(db, tenantId, viewer, row.conversation_id);
+      return files.map((f) => f.storage_key);
+    });
+    if (keys.length > 0) await this.storage.deleteObjects(keys).catch(() => undefined);
+  }
+
+  async react(tenantId: string, viewer: Viewer, messageId: string, reaction: unknown): Promise<ConnectMessageView> {
+    if (reaction !== null && !isChatReaction(reaction)) throw new BadRequestException(`Cảm xúc không hợp lệ (${CHAT_REACTIONS.join(', ')}).`);
+    if (viewer.type === 'customer') await this.limiter?.check('react', tenantId, viewer.id);
+    const id = await this.databases.transaction(tenantId, async (db) => {
+      const row = await this.ownMessage(tenantId, viewer, messageId, db);
+      if (row.deleted_at) throw new ConflictException('Tin đã được thu hồi.');
+      if (reaction === null) await db.query(`DELETE FROM connect_schema.message_reactions WHERE message_id = $1 AND participant_type = $2 AND participant_id = $3`, [row.id, viewer.type, viewer.id]);
+      else {
+        await db.query(
+          `INSERT INTO connect_schema.message_reactions (message_id, participant_type, participant_id, reaction) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (message_id, participant_type, participant_id) DO UPDATE SET reaction = EXCLUDED.reaction, created_at = now()`,
+          [row.id, viewer.type, viewer.id, reaction],
+        );
+      }
+      await this.signal(db, tenantId, viewer, row.conversation_id);
+      return row.id;
+    });
+    return this.one(tenantId, viewer, id);
+  }
+
+  private async one(tenantId: string, viewer: Viewer, id: string): Promise<ConnectMessageView> {
+    const db = await this.databases.pool(tenantId);
+    const row = (await db.query<store.MessageRow>(`SELECT ${store.MESSAGE_COLUMNS} FROM connect_schema.messages WHERE id = $1`, [id])).rows[0];
+    return (await this.messageViews(tenantId, viewer, [row]))[0];
+  }
+
+  /** Ghim tin: tối đa 5 mỗi hội thoại; nhóm tắt `membersPin` thì chỉ trưởng/phó nhóm. */
+  async pin(tenantId: string, viewer: Viewer, messageId: string, on: boolean): Promise<{ pins: ChatPinnedMessageView[] }> {
+    const conversationId = await this.databases.transaction(tenantId, async (db) => {
+      const row = await this.ownMessage(tenantId, viewer, messageId, db);
+      const { access } = row;
+      if (access.conversation.kind === 'group' && !this.settings(access.conversation).membersPin && !access.admin) throw new ForbiddenException('Nhóm đang tắt quyền ghim của thành viên.');
+      if (!on) await db.query(`DELETE FROM connect_schema.pinned_messages WHERE conversation_id = $1 AND message_id = $2`, [row.conversation_id, row.id]);
+      else {
+        if (row.deleted_at || row.kind !== 'text') throw new ConflictException('Không ghim được tin này.');
+        const count = (await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM connect_schema.pinned_messages WHERE conversation_id = $1 AND message_id <> $2`, [row.conversation_id, row.id])).rows[0].n;
+        if (count >= CHAT_MAX_PINS) throw new ConflictException(`Mỗi hội thoại ghim tối đa ${CHAT_MAX_PINS} tin.`);
+        await db.query(`INSERT INTO connect_schema.pinned_messages (conversation_id, message_id, pinned_by_type, pinned_by) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, [row.conversation_id, row.id, viewer.type, viewer.id]);
+      }
+      await this.signal(db, tenantId, viewer, row.conversation_id);
+      return row.conversation_id;
+    });
+    return { pins: await this.pins(tenantId, viewer, conversationId) };
+  }
+
+  async search(tenantId: string, viewer: Viewer, conversationId: string, query: { q?: unknown; before?: unknown }): Promise<{ messages: ConnectMessageView[]; hasMore: boolean }> {
+    const access = await this.access(tenantId, viewer, conversationId);
+    const q = typeof query.q === 'string' ? query.q.trim().slice(0, CHAT_SEARCH_MAX_LENGTH) : '';
+    if (!q) return { messages: [], hasMore: false };
+    const db = await this.databases.pool(tenantId);
+    let beforeSeq: number | null = null;
+    if (typeof query.before === 'string' && isUuid(query.before)) beforeSeq = Number((await store.messageById(db, access.conversation.id, query.before))?.seq ?? 0) || null;
+    const rows = (await db.query<store.MessageRow>(
+      `SELECT ${store.MESSAGE_COLUMNS_PREFIXED('m')} FROM connect_schema.messages m
+        LEFT JOIN connect_schema.conversation_prefs p ON p.conversation_id = m.conversation_id AND p.participant_type = $2 AND p.participant_id = $3
+        WHERE m.conversation_id = $1 AND m.deleted_at IS NULL AND m.kind = 'text' AND m.body ILIKE $4 AND m.seq > coalesce(p.cleared_seq, 0) AND ($5::bigint IS NULL OR m.seq < $5)
+        ORDER BY m.seq DESC LIMIT $6`,
+      [access.conversation.id, viewer.type, viewer.id, `%${q.replace(LIKE_ESCAPE, (c) => `\\${c}`)}%`, beforeSeq, CHAT_SEARCH_PAGE_SIZE + 1],
+    )).rows;
+    const hasMore = rows.length > CHAT_SEARCH_PAGE_SIZE;
+    return { messages: await this.messageViews(tenantId, viewer, rows.slice(0, CHAT_SEARCH_PAGE_SIZE)), hasMore };
+  }
+
+  /**
+   * Chuyển tiếp CHỈ giữa các hội thoại Connect mà người chuyển là thành viên (và được gửi tin). Không có đường nào từ/đến chat nội bộ:
+   * mã tin Connect không tồn tại trong `chat_schema` và ngược lại.
+   */
+  async forward(tenantId: string, viewer: Viewer, messageId: string, targetIds: unknown): Promise<{ messages: ConnectMessageView[] }> {
+    const targets = Array.isArray(targetIds) ? [...new Set(targetIds.map((id) => requireUuid(id, 'Hội thoại đích')))] : [];
+    if (targets.length === 0 || targets.length > CHAT_MAX_FORWARD_TARGETS) throw new BadRequestException(`Chọn từ 1 đến ${CHAT_MAX_FORWARD_TARGETS} hội thoại.`);
+    const db = await this.databases.pool(tenantId);
+    const source = await this.ownMessage(tenantId, viewer, messageId, db);
+    if (source.deleted_at || source.kind !== 'text') throw new ConflictException('Không chuyển tiếp được tin này.');
+    const files = (await db.query<store.AttachmentRow>(`SELECT id, conversation_id, message_id, uploaded_by_type, uploaded_by, file_name, content_type, size_bytes::text, storage_key, is_image, completed FROM connect_schema.attachments WHERE message_id = $1 AND completed`, [source.id])).rows;
+    if (files.length > 0 && !this.storage.copyObject) throw new ConflictException('Kho tệp chưa hỗ trợ chuyển tiếp tin có tệp đính kèm.');
+    const messages: ConnectMessageView[] = [];
+    for (const target of targets) {
+      const access = await this.access(tenantId, viewer, target, db);
+      this.assertCanPost(access);
+      const attachmentIds: string[] = [];
+      for (const file of files) {
+        const copyId = randomUUID();
+        const key = `tenants/${tenantId}/connect/${access.conversation.id}/${copyId}/${file.storage_key.split('/').pop()}`;
+        await (this.storage.copyObject as NonNullable<typeof this.storage.copyObject>)({ from: file.storage_key, to: key });
+        await this.databases.transaction(tenantId, async (tx) => {
+          await store.insertAttachment(tx, { id: copyId, conversationId: access.conversation.id, uploadedByType: viewer.type, uploadedBy: viewer.id, fileName: file.file_name, contentType: file.content_type, sizeBytes: Number(file.size_bytes), storageKey: key, isImage: file.is_image });
+          await store.completeAttachment(tx, copyId);
+        });
+        attachmentIds.push(copyId);
+      }
+      const sent = await this.messaging.send(tenantId, asActor(viewer), access.conversation.id, { body: source.body, attachmentIds, mentions: [] });
+      messages.push((await this.messageViews(tenantId, viewer, [sent.row]))[0]);
+    }
+    return { messages };
+  }
+
+  /* ------------------------------------ Tuỳ chọn, đọc ------------------------------------ */
+
+  async updatePrefs(tenantId: string, viewer: Viewer, conversationId: string, request: UpdateChatConversationRequest): Promise<ConnectConversationView> {
+    const access = await this.access(tenantId, viewer, conversationId);
+    const db = await this.databases.pool(tenantId);
+    await db.query(`INSERT INTO connect_schema.conversation_prefs (conversation_id, participant_type, participant_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [access.conversation.id, viewer.type, viewer.id]);
+    const sets: string[] = ['updated_at = now()'];
+    const values: unknown[] = [access.conversation.id, viewer.type, viewer.id];
+    const param = (value: unknown) => {
+      values.push(value);
+      return `$${values.length}`;
+    };
+    if (typeof request?.muted === 'boolean') {
+      sets.push(`muted = ${param(request.muted)}`);
+      let until: Date | null = null;
+      if (request.muted && request.mutedUntil) {
+        until = new Date(request.mutedUntil);
+        if (Number.isNaN(until.getTime()) || until.getTime() <= Date.now()) throw new BadRequestException('Thời điểm bật lại thông báo không hợp lệ.');
+      }
+      sets.push(`muted_until = ${param(until)}`);
+    }
+    if (typeof request?.pinned === 'boolean') sets.push(`pinned_at = ${request.pinned ? 'now()' : 'NULL'}`);
+    if (typeof request?.markedUnread === 'boolean') sets.push(`marked_unread = ${param(request.markedUnread)}`);
+    if (typeof request?.hidden === 'boolean') sets.push(`hidden_at = ${request.hidden ? 'now()' : 'NULL'}`);
+    await db.query(`UPDATE connect_schema.conversation_prefs SET ${sets.join(', ')} WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3`, values);
+    return (await this.conversationViews(tenantId, { ...viewer }, [access.conversation.id]))[0] ?? (await this.forceView(tenantId, viewer, access.conversation.id));
+  }
+
+  /** Cuộc vừa bị ẩn không còn trong danh sách nhưng vẫn phải trả được trạng thái mới cho người gọi. */
+  private async forceView(tenantId: string, viewer: Viewer, id: string): Promise<ConnectConversationView> {
+    const db = await this.databases.pool(tenantId);
+    await db.query(`UPDATE connect_schema.conversation_prefs SET hidden_at = NULL WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3 AND false`, [id, viewer.type, viewer.id]);
+    const [view] = await this.conversationViews(tenantId, viewer, [id]);
+    if (view) return view;
+    const access = await this.access(tenantId, viewer, id);
+    return { id, kind: access.conversation.kind, title: access.conversation.title ?? '', peerUserId: null, memberIds: [], memberCount: 0, myRole: null, muted: false, unreadCount: 0, unreadMentionCount: 0, lastMessage: null, lastMessageAt: null, createdAt: store.iso(access.conversation.created_at) as string, avatarVersion: null, people: [] };
+  }
+
+  /** Xoá lịch sử phía mình (`delete`: kèm ẩn khỏi danh sách). Người khác vẫn thấy đủ. */
+  async clear(tenantId: string, viewer: Viewer, conversationId: string, hide: boolean): Promise<void> {
+    const access = await this.access(tenantId, viewer, conversationId);
+    const db = await this.databases.pool(tenantId);
+    await db.query(
+      `INSERT INTO connect_schema.conversation_prefs (conversation_id, participant_type, participant_id, cleared_seq, hidden_at)
+       VALUES ($1, $2, $3, coalesce((SELECT max(seq) FROM connect_schema.messages WHERE conversation_id = $1), 0), CASE WHEN $4 THEN now() END)
+       ON CONFLICT (conversation_id, participant_type, participant_id) DO UPDATE SET cleared_seq = EXCLUDED.cleared_seq, hidden_at = CASE WHEN $4 THEN now() ELSE connect_schema.conversation_prefs.hidden_at END, updated_at = now()`,
+      [access.conversation.id, viewer.type, viewer.id, hide],
+    );
+    await store.markRead(db, access.conversation.id, viewer.type, viewer.id);
+  }
+
+  async markRead(tenantId: string, viewer: Viewer, conversationId: string): Promise<{ lastReadSeq: number }> {
+    const access = await this.access(tenantId, viewer, conversationId);
+    const lastReadSeq = await this.databases.transaction(tenantId, async (db) => {
+      const seq = await store.markRead(db, access.conversation.id, viewer.type, viewer.id);
+      await db.query(`UPDATE connect_schema.reads SET last_delivered_seq = GREATEST(last_delivered_seq, last_read_seq), delivered_at = now() WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3`, [access.conversation.id, viewer.type, viewer.id]);
+      await db.query(`UPDATE connect_schema.conversation_prefs SET marked_unread = false WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3`, [access.conversation.id, viewer.type, viewer.id]);
+      const customers = (await store.activeParticipants(db, access.conversation.id)).filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);
+      await writeChanged(db, tenantId, { conversationId: access.conversation.id, change: 'read', actorType: viewer.type, actorId: viewer.id, customerRecipientIds: customers });
+      return seq;
+    });
+    return { lastReadSeq };
+  }
+
+  async readAll(tenantId: string, viewer: Viewer, ids: readonly string[]): Promise<{ count: number }> {
+    const views = await this.conversationViews(tenantId, viewer, ids);
+    let count = 0;
+    for (const view of views) {
+      if (view.unreadCount > 0 || view.markedUnread) {
+        await this.markRead(tenantId, viewer, view.id);
+        count += 1;
+      }
+    }
+    return { count };
+  }
+}
+
+interface PrefRow {
+  readonly conversation_id: string;
+  readonly muted: boolean;
+  readonly muted_until: Date | null;
+  readonly pinned_at: Date | null;
+  readonly hidden_at: Date | null;
+  readonly marked_unread: boolean;
+  readonly cleared_seq: string;
+}

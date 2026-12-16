@@ -41,6 +41,19 @@ export function vietnamMonth(at: Date): { key: string; start: Date; end: Date } 
   };
 }
 
+/** Ngày hiện tại theo giờ Việt Nam (cho hạn mức theo ngày). */
+export function vietnamDay(at: Date): { key: string; start: Date; end: Date } {
+  const local = new Date(at.getTime() + VIETNAM_OFFSET_MS);
+  const year = local.getUTCFullYear();
+  const month = local.getUTCMonth();
+  const day = local.getUTCDate();
+  return {
+    key: `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`,
+    start: new Date(Date.UTC(year, month, day) - VIETNAM_OFFSET_MS),
+    end: new Date(Date.UTC(year, month, day + 1) - VIETNAM_OFFSET_MS),
+  };
+}
+
 function errorCode(error: unknown): string {
   return typeof error === 'object' && error !== null && 'code' in error ? String((error as { code: unknown }).code) : '';
 }
@@ -139,6 +152,35 @@ export class TenantUsageService {
             ]),
           ),
           periodKey: month.key,
+        };
+      case 'connect_customers_total':
+        return {
+          used: await safe(() => count(`SELECT count(*)::int AS n FROM connect_schema.customer_accounts WHERE status NOT IN ('deleted', 'left')`)),
+          periodKey: null,
+        };
+      case 'connect_otp_month':
+        // Kể cả mã bị chặn gửi (không có kênh) hay chưa đúng: chặn cả vòng "xin mã liên tục" tốn phí tin.
+        return {
+          used: await safe(() =>
+            count(`SELECT count(*)::int AS n FROM connect_schema.otp_ledger WHERE created_at >= $1 AND created_at < $2`, [month.start, month.end]),
+          ),
+          periodKey: month.key,
+        };
+      case 'connect_otp_day': {
+        const day = vietnamDay(this.clock());
+        return {
+          used: await safe(() =>
+            count(`SELECT count(*)::int AS n FROM connect_schema.otp_ledger WHERE created_at >= $1 AND created_at < $2`, [day.start, day.end]),
+          ),
+          periodKey: day.key,
+        };
+      }
+      case 'connect_storage_mb':
+        return {
+          used: await safe(() =>
+            count(`SELECT coalesce(ceil(sum(size_bytes) / 1048576.0), 0)::int AS n FROM connect_schema.attachments WHERE completed`),
+          ),
+          periodKey: null,
         };
       default:
         return { used: 0, periodKey: LIMIT_PERIOD_MONTHLY.has(resourceKey) ? month.key : null };

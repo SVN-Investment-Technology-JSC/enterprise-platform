@@ -739,6 +739,29 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     },
   }),
   directPolicy({
+    // Mời họp trực tuyến (core, phòng họp bằng link): người tạo cuộc họp chọn người tham gia, hoặc thêm người sau. Người nhận do bên phát
+    // tính sẵn (`recipientUserIds`, đã bỏ người mời). Bấm vào mở `/meet/<mã>` = vào phòng họp (web, mobile, trợ lý đều hiểu link này).
+    // Hợp đồng: `CORE_MEETING_INVITED_EVENT` / `CoreMeetingInvitedPayload` trong contracts-chat (không import để module thông báo không phụ thuộc chat).
+    eventType: 'core.chat.meeting.invited',
+    module: 'chat',
+    category: 'meeting',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => {
+      // Phòng họp chỉ có giờ BẮT ĐẦU (giao diện không còn giờ kết thúc; `endAt` của phòng cũ nếu có cũng bỏ qua).
+      const when = formatDue(payload.scheduledAt) ?? '';
+      return {
+        title: `${text(payload, 'actorName', 'Một đồng nghiệp')} mời bạn họp trực tuyến`,
+        body: [text(payload, 'title', 'Cuộc họp'), when].filter(Boolean).join(' · '),
+        deepLink: text(payload, 'deepLink', '/dashboard'),
+        sourceType: 'core_chat_meeting',
+        sourceId: `${id(payload, 'meetingId')}:invited:${calendarStamp(event.occurredAt)}`,
+        data: { meetingId: id(payload, 'meetingId'), code: id(payload, 'code') },
+      };
+    },
+  }),
+  directPolicy({
     // Nhắc hẹn trong trao đổi của công việc hoặc trao đổi chung của dự án (Workspace) đến giờ. Cùng luật với nhắc hẹn chat
     // nội bộ: người nhận do bên phát tính sẵn (người tạo, hoặc mọi thành viên dự án), người tạo cũng nhận, mỗi lần nhắc là
     // một thông báo riêng. Bấm vào mở đúng cuộc trò chuyện trong khung chat (tab "Dự án & Công việc").
@@ -2229,6 +2252,84 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     },
     aggregation: { windowMinutes: 5, key: ({ payload }) => `mail:${text(payload, 'accountId', '')}` },
   }),
+  // SVN Connect (kênh chat với khách hàng, core): khách nhắn nhân viên phụ trách (hoặc mọi người giữ connect.inbox.view khi chưa phân công), nhân viên được phân công
+  // hội thoại, khách mới vào. Nhóm thông báo "Khách hàng" thuộc module chat. Tin của nhân viên gửi cho khách KHÔNG tạo chuông (như chat nội bộ).
+  // Người nhận do bên phát tính sẵn (`staffRecipientIds`, `recipientPermissions`); người gửi không tự nhận.
+  directPolicy({
+    eventType: 'connect.message.sent',
+    module: 'chat',
+    category: 'customer-chat',
+    priority: 'actionable',
+    recipients: {
+      kind: 'conditional',
+      select: (payload) => (payload.senderType === 'customer' ? { kind: 'permissions-in-payload', field: 'recipientPermissions', userFields: ['staffRecipientIds'] } : undefined),
+    },
+    actorField: 'senderId',
+    template: ({ payload }) => ({
+      title: payload.conversationKind === 'group' ? `${text(payload, 'senderName', 'Khách')} nhắn trong nhóm ${text(payload, 'conversationTitle', '')}`.trim() : `${text(payload, 'senderName', 'Khách')} đã nhắn tin`,
+      body: payload.hasAttachments === true && !text(payload, 'excerpt', '') ? 'Đã gửi tệp đính kèm' : shortText(text(payload, 'excerpt', 'Tin nhắn mới từ khách.'), 160),
+      deepLink: text(payload, 'deepLink', '/dashboard'),
+      sourceType: 'connect_conversation',
+      sourceId: id(payload, 'conversationId'),
+      data: { conversationId: id(payload, 'conversationId') },
+    }),
+    aggregation: { windowMinutes: 5, key: ({ payload }) => `connect:message:${id(payload, 'conversationId')}` },
+  }),
+  directPolicy({
+    eventType: 'connect.conversation.assigned',
+    module: 'chat',
+    category: 'customer-chat',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['assigneeUserId'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: 'Bạn được phân công một khách hàng',
+      body: `${text(payload, 'customerName', 'Khách')} được ${text(payload, 'actorName', 'đồng nghiệp')} giao cho bạn phụ trách.`,
+      deepLink: text(payload, 'deepLink', '/dashboard'),
+      sourceType: 'connect_assignment',
+      sourceId: `${id(payload, 'conversationId')}:${event.id}`,
+      data: { conversationId: id(payload, 'conversationId') },
+    }),
+  }),
+  // Được giao trao đổi / mời vào hội thoại / đồng nghiệp nhắn riêng với khách của mình: bấm vào mở thẳng hội thoại (đã có quyền ngay).
+  directPolicy({
+    eventType: 'connect.access.granted',
+    module: 'chat',
+    category: 'customer-chat',
+    priority: 'actionable',
+    recipients: { kind: 'payload', fields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => {
+      const kind = text(payload, 'kind', 'share');
+      const who = text(payload, 'actorName', 'Đồng nghiệp');
+      const customer = text(payload, 'customerName', 'khách');
+      const note = text(payload, 'note', '');
+      return {
+        title: kind === 'dm' ? 'Đồng nghiệp đã nhắn riêng với khách của bạn' : kind === 'invite' ? 'Bạn được mời vào hội thoại với khách' : 'Bạn được giao trao đổi với khách',
+        body: kind === 'dm' ? `${who} đã nhắn riêng với khách ${customer}.` : `${who} giao bạn trao đổi với khách ${customer}.${note ? ` ${shortText(note, 120)}` : ''}`,
+        deepLink: text(payload, 'deepLink', '/dashboard'),
+        sourceType: 'connect_access',
+        sourceId: `${id(payload, 'conversationId')}:${event.id}`,
+        data: { conversationId: id(payload, 'conversationId') },
+      };
+    },
+  }),
+  directPolicy({
+    eventType: 'connect.customer.registered',
+    module: 'chat',
+    category: 'customer-chat',
+    priority: 'informational',
+    recipients: { kind: 'permissions-in-payload', field: 'recipientPermissions', userFields: ['assigneeUserId'] },
+    actorField: 'customerId',
+    template: ({ payload }) => ({
+      title: 'Khách mới vào kênh chat',
+      body: `${text(payload, 'displayName', 'Khách')} vừa vào kênh chat với công ty.`,
+      deepLink: text(payload, 'deepLink', '/dashboard'),
+      sourceType: 'connect_customer',
+      sourceId: id(payload, 'conversationId'),
+      data: { conversationId: id(payload, 'conversationId') },
+    }),
+  }),
   // Lịch biểu (core): mời, sửa, huỷ, phản hồi, nhắc giờ. Người nhận do bên phát tính sẵn trong `recipientUserIds`.
   // `sourceId` gắn id lịch với loại và dấu thời gian của sự kiện để mỗi lần mời/sửa/huỷ là một thông báo riêng,
   // không đè nhau trên UNIQUE (user, source_type, source_id, category); riêng nhắc giờ dùng giờ bắt đầu của buổi
@@ -2545,11 +2646,23 @@ export const DEFAULT_NOTIFICATION_RESOLUTIONS: readonly NotificationResolutionRu
  * Danh mục loại thông báo hệ thống có thể phát (module + loại + độ ưu tiên, không trùng), sắp theo module rồi loại. Màn tuỳ chọn của
  * người dùng dùng để liệt kê đủ mọi loại, kể cả loại chưa từng nhận.
  */
+/**
+ * Nhóm thông báo CHỈ ĐẨY (không sinh từ sự kiện nên không có chính sách): vẫn hiện ở màn tuỳ chọn để người dùng tắt được.
+ * - `app:update` "Cập nhật ứng dụng": worker đẩy FCM "Đã có SVN ERP x.y.z" khi có bản app mới (docs/mobile-app-version.md), mặc định bật;
+ *   tắt (toast_enabled = false) thì không gửi cho người đó.
+ */
+export const PUSH_ONLY_NOTIFICATION_PREFERENCES: readonly {
+  readonly module: NotificationPolicy['module'];
+  readonly category: string;
+  readonly priority: NotificationPolicy['priority'];
+}[] = [{ module: 'app', category: 'update', priority: 'informational' }];
+
 export function notificationPreferenceCatalog(
   policies: readonly NotificationPolicy[] = DEFAULT_NOTIFICATION_POLICIES,
+  pushOnly: typeof PUSH_ONLY_NOTIFICATION_PREFERENCES = PUSH_ONLY_NOTIFICATION_PREFERENCES,
 ): readonly { readonly module: NotificationPolicy['module']; readonly category: string; readonly priority: NotificationPolicy['priority'] }[] {
   const seen = new Map<string, { module: NotificationPolicy['module']; category: string; priority: NotificationPolicy['priority'] }>();
-  for (const policy of policies) {
+  for (const policy of [...policies, ...pushOnly]) {
     const key = `${policy.module}:${policy.category}`;
     const existing = seen.get(key);
     // Cùng loại có nhiều sự kiện: lấy độ ưu tiên NGHIÊM NGẶT nhất (bắt buộc > cần xử lý > thông tin) để không hứa cho tắt thứ không tắt được.

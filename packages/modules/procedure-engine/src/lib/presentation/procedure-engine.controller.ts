@@ -20,6 +20,7 @@ import type {
   ProcedureSettingsKey,
   RequestProcedureMaterialsRequest,
   SaveProcedureAttributeValuesRequest,
+  SaveProcedureProjectAllocationsRequest,
   SetProcedureSubtasksRequest,
   UpdateProcedureDefinitionRequest,
   UpdateProcedureSettingsRequest,
@@ -203,6 +204,18 @@ export class ProcedureEngineController {
   ) {
     return this.execute(() =>
       this.procedures.saveAttributeValues(this.actor(request), instanceId, input),
+    );
+  }
+
+  /** Hồ sơ nhiều dự án: sửa bảng phân bổ theo dự án (trước bước Tài chính, hoặc khi bị kế toán trả về). */
+  @Put('instances/:instanceId/project-allocations')
+  saveProjectAllocations(
+    @Req() request: ProcedureRequest,
+    @Param('instanceId') instanceId: string,
+    @Body() input: SaveProcedureProjectAllocationsRequest,
+  ) {
+    return this.execute(() =>
+      this.procedures.saveProjectAllocations(this.actor(request), instanceId, input),
     );
   }
 
