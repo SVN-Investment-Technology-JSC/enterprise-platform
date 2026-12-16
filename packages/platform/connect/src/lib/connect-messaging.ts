@@ -84,7 +84,7 @@ export class ConnectMessaging {
         customerRecipientIds,
         staffRecipientIds,
         recipientPermissions: unassignedDirect ? [CONNECT_PERMISSIONS.inboxView] : [],
-        deepLink: `/chat?tab=customers&conversation=${conversationId}`,
+        deepLink: `/dashboard#connect/${conversationId}`,
       };
       await writeMessageSent(db, tenantId, payload);
       return { row, attachments, duplicate: false };
