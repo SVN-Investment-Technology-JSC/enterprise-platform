@@ -1,4 +1,4 @@
-.root { --c-bg: #ffffff; --c-soft: #f1f5f9; --c-line: #e2e8f0; --c-text: #0f172a; --c-muted: #64748b; --c-brand: #2563eb; --c-brand-text: #ffffff; --c-mine: #dbeafe; --c-warn: #b45309; --c-err: #b91c1c; color: var(--c-text); background: var(--c-bg); font-size: 14px; line-height: 1.45; }
+.root { container-type: inline-size; --c-bg: #ffffff; --c-soft: #f1f5f9; --c-line: #e2e8f0; --c-text: #0f172a; --c-muted: #64748b; --c-brand: #2563eb; --c-brand-text: #ffffff; --c-mine: #dbeafe; --c-warn: #b45309; --c-err: #b91c1c; color: var(--c-text); background: var(--c-bg); font-size: 14px; line-height: 1.45; }
 @media (prefers-color-scheme: dark) { .root { --c-bg: #0b1220; --c-soft: #111a2e; --c-line: #1e293b; --c-text: #e2e8f0; --c-muted: #94a3b8; --c-brand: #3b82f6; --c-mine: #1e3a8a; --c-warn: #fbbf24; --c-err: #f87171; } }
 .shell { display: grid; grid-template-columns: minmax(0, 20rem) minmax(0, 1fr); height: 100%; min-height: 0; }
 .shellThread { grid-template-columns: minmax(0, 1fr); }
@@ -15,7 +15,7 @@
 .head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--c-line); }
 .headTitle { font-weight: 700; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .messages { overflow: auto; padding: 12px 14px; display: grid; gap: 4px; align-content: start; min-height: 0; }
-.msg { display: grid; gap: 2px; max-width: min(34rem, 86%); }
+.msg { display: grid; gap: 2px; max-width: min(34rem, 86%); position: relative; margin-top: 6px; }
 .msgMine { justify-self: end; }
 .bubble { background: var(--c-soft); border-radius: 12px; padding: 7px 11px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .msgMine .bubble { background: var(--c-mine); }
@@ -25,9 +25,11 @@
 .recalled { font-style: italic; color: var(--c-muted); }
 .reactions { display: flex; gap: 4px; flex-wrap: wrap; }
 .chip { border: 1px solid var(--c-line); border-radius: 999px; padding: 0 8px; font-size: 12px; background: var(--c-bg); color: inherit; cursor: pointer; }
-.actions { display: flex; gap: 2px; flex-wrap: wrap; opacity: 0; transition: opacity 0.12s; }
+.actions { display: flex; gap: 2px; flex-wrap: wrap; opacity: 0; transition: opacity 0.12s; position: absolute; top: -14px; z-index: 2; background: var(--c-bg); border: 1px solid var(--c-line); border-radius: 8px; padding: 0 2px; }
+.msgMine .actions { right: 4px; }
+.msg:not(.msgMine) .actions { left: 4px; }
 .msg:hover .actions, .msg:focus-within .actions { opacity: 1; }
-@media (hover: none) { .actions { opacity: 1; } }
+@media (hover: none) { .actions { opacity: 1; position: static; border: 0; padding: 0; } }
 .iconBtn { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; border: 0; background: none; color: var(--c-muted); cursor: pointer; border-radius: 6px; padding: 0 4px; font-size: 12px; gap: 4px; }
 .iconBtn:hover { background: var(--c-soft); color: var(--c-text); }
 .composer { border-top: 1px solid var(--c-line); padding: 8px 12px; display: grid; gap: 6px; }
@@ -52,5 +54,22 @@
 @media (max-width: 760px) {
   .shell:not(.shellThread) .thread { display: none; }
   .shell.shellThread .list { display: none; }
+  .back { display: inline-flex; }
+}
+
+/* Customer Inbox (nhân viên): ba cột khi đủ rộng; theo bề rộng của KHUNG chứa (trang nằm trong khung ERP có thanh bên) chứ không theo màn hình. */
+.shell3 { display: grid; grid-template-columns: minmax(0, 18rem) minmax(0, 1fr) minmax(0, 17rem); height: 100%; min-height: 0; position: relative; }
+.aside { border-left: 1px solid var(--c-line); overflow: auto; padding: 12px; display: grid; gap: 12px; align-content: start; min-height: 0; background: var(--c-bg); }
+.infoBtn { display: none; }
+@container (max-width: 1000px) {
+  .shell3 { grid-template-columns: minmax(0, 16rem) minmax(0, 1fr); }
+  .aside { display: none; position: absolute; right: 0; top: 0; bottom: 0; width: min(18rem, 100%); z-index: 10; box-shadow: -8px 0 24px rgba(15, 23, 42, 0.18); }
+  .asideOpen { display: grid; }
+  .infoBtn { display: inline-flex; }
+}
+@container (max-width: 640px) {
+  .shell3 { grid-template-columns: minmax(0, 1fr); }
+  .shell3.hasActive .list { display: none; }
+  .shell3:not(.hasActive) .thread { display: none; }
   .back { display: inline-flex; }
 }

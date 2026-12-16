@@ -38,6 +38,7 @@ export function CustomerInbox({ meId, initialConversationId }: Props) {
   const [notes, setNotes] = useState<InternalNote[]>([]);
   const [noteDraft, setNoteDraft] = useState('');
   const [invite, setInvite] = useState(false);
+  const [info, setInfo] = useState(false);
   const [error, setError] = useState<string>();
 
   const loadList = useCallback(async () => {
@@ -69,7 +70,7 @@ export function CustomerInbox({ meId, initialConversationId }: Props) {
 
   return (
     <div className={styles.root} style={{ height: '100%' }}>
-      <div className={`${styles.shell} ${active ? styles.shellThread : ''}`} style={{ gridTemplateColumns: active ? 'minmax(0, 20rem) minmax(0, 1fr) minmax(0, 17rem)' : undefined }}>
+      <div className={`${styles.shell3} ${active ? styles.hasActive : ''}`}>
         <nav className={styles.list} aria-label="Hộp thư khách">
           <div style={{ padding: 8, display: 'grid', gap: 6 }}>
             <input className={styles.input} aria-label="Tìm khách" placeholder="Tìm khách, số điện thoại" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -98,12 +99,12 @@ export function CustomerInbox({ meId, initialConversationId }: Props) {
           ))}
         </nav>
         {active ? (
-          <ConnectThread key={active} backend={backend} conversationId={active} meId={meId} title={detail?.title ?? 'Hội thoại'} onBack={() => setActive(undefined)} onChanged={() => void loadList()} />
+          <ConnectThread key={active} backend={backend} conversationId={active} meId={meId} title={detail?.title ?? 'Hội thoại'} onBack={() => setActive(undefined)} onChanged={() => void loadList()} headerExtra={<button type="button" className={`${styles.btn} ${styles.infoBtn}`} aria-expanded={info} onClick={() => setInfo((v) => !v)}>Thông tin</button>} />
         ) : (
           <div className={styles.empty}>Chọn một hội thoại để trả lời khách.</div>
         )}
         {active && detail ? (
-          <aside className={styles.list} style={{ borderLeft: '1px solid var(--c-line)', borderRight: 0, padding: 12, display: 'grid', gap: 12, alignContent: 'start' }} aria-label="Thông tin khách">
+          <aside className={`${styles.aside} ${info ? styles.asideOpen : ''}`} aria-label="Thông tin khách">
             {detail.customer ? (
               <div style={{ display: 'grid', gap: 2 }}>
                 <strong>{detail.customer.displayName}</strong>

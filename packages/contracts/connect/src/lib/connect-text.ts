@@ -3,15 +3,30 @@
  * bằng textContent (React escape), máy chủ chỉ bỏ ký tự điều khiển, ký tự ẩn dùng để giả mạo hiển thị và chuẩn hoá xuống dòng.
  */
 
-/** Ký tự điều khiển (trừ xuống dòng, tab), zero-width, đảo chiều chữ (bidi) và dấu thứ tự byte. */
-const INVISIBLE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
+/**
+ * Ký tự điều khiển (trừ xuống dòng, tab), ký tự ẩn (zero-width), ký tự đảo chiều chữ (bidi) và dấu thứ tự byte: dùng để giả mạo hiển thị.
+ * Kiểm theo mã ký tự (không dùng biểu thức chính quy chứa ký tự điều khiển).
+ */
+function isInvisible(code: number): boolean {
+  if (code <= 0x08 || code === 0x0b || code === 0x0c || (code >= 0x0e && code <= 0x1f) || code === 0x7f) return true;
+  return (
+    (code >= 0x200b && code <= 0x200f) || // zero-width, dấu hướng chữ
+    (code >= 0x202a && code <= 0x202e) || // bidi nhúng/ghi đè
+    (code >= 0x2060 && code <= 0x2064) ||
+    (code >= 0x2066 && code <= 0x2069) || // bidi cô lập
+    code === 0xfeff
+  );
+}
+
+function stripInvisible(value: string): string {
+  let out = '';
+  for (const char of value) if (!isInvisible(char.codePointAt(0) ?? 0)) out += char;
+  return out;
+}
 
 export function cleanMessageText(input: unknown, maxLength = 4000): string {
   if (typeof input !== 'string') return '';
-  return input
-    .normalize('NFC')
-    .replace(/\r\n?/g, '\n')
-    .replace(INVISIBLE, '')
+  return stripInvisible(input.normalize('NFC').replace(/\r\n?/g, '\n'))
     .replace(/\n{4,}/g, '\n\n\n')
     .trim()
     .slice(0, maxLength);
@@ -19,7 +34,7 @@ export function cleanMessageText(input: unknown, maxLength = 4000): string {
 
 export function cleanDisplayName(input: unknown, maxLength = 80): string {
   if (typeof input !== 'string') return '';
-  return input.normalize('NFC').replace(INVISIBLE, '').replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, maxLength);
+  return stripInvisible(input.normalize('NFC')).replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, maxLength);
 }
 
 /**
@@ -49,14 +64,6 @@ export function zaloPhone(e164: string): string {
 
 export function maskPhone(e164: string): string {
   return e164.length <= 6 ? '***' : `${e164.slice(0, 3)}${'*'.repeat(Math.max(3, e164.length - 6))}${e164.slice(-3)}`;
-}
-
-const EMAIL = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]{2,}$/;
-
-export function normalizeEmail(input: unknown): string | null {
-  if (typeof input !== 'string') return null;
-  const value = input.trim().toLowerCase();
-  return value.length <= 254 && EMAIL.test(value) ? value : null;
 }
 
 /** Mã doanh nghiệp (slug tenant) chỉ gồm chữ thường, số và gạch ngang. */

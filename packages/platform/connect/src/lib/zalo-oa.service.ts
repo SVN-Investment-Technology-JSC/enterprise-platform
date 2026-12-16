@@ -10,7 +10,7 @@ import type { ZaloOtpSender } from './otp-providers.js';
 const REFRESH_AHEAD_MS = 2 * 60 * 60 * 1000;
 /** Cảnh báo khi refresh token sắp hết hạn (Zalo cấp refresh token sống khoảng 3 tháng); chỉ để nhắc, không dùng để chặn. */
 const REFRESH_TOKEN_WARN_AGE_MS = 80 * 24 * 60 * 60 * 1000;
-const CLEAN = /^[\w.\-]{0,64}$/;
+const CLEAN = /^[\w.-]{0,64}$/;
 
 const text = (value: unknown, label: string, max = 64): string | undefined => {
   if (value === undefined) return undefined;

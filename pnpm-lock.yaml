@@ -310,6 +310,9 @@ importers:
       '@types/cookie-parser':
         specifier: ^1.4.10
         version: 1.4.10(@types/express@5.0.6)
+      jose:
+        specifier: ^6.2.9
+        version: 6.2.9
 
   apps/api-e2e: {}
 

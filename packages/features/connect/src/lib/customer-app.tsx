@@ -249,7 +249,7 @@ function Pair({ navigate }: { navigate: (path: string) => void }) {
   const [status, setStatus] = useState<string>('Đang tạo mã…');
   const start = useCallback(async () => {
     const started = await customerApi.pairingStart(deviceName());
-    const qr = await QRCode.toDataURL(`${location.origin}/ghep/${started.code}`, { margin: 1, width: 220 });
+    const qr = await QRCode.toDataURL(`${window.location.origin}/ghep/${started.code}`, { margin: 1, width: 220 });
     setState({ code: started.code, pairingId: started.pairingId, pollSecret: started.pollSecret, qr, expiresAt: Date.now() + started.expiresInSeconds * 1000 });
     setStatus('Mở SVN Connect trên máy đang đăng nhập, vào Thiết bị đăng nhập, rồi quét mã hoặc nhập mã bên dưới.');
   }, []);
