@@ -14,7 +14,7 @@ import { SignJWT, importPKCS8 } from 'jose';
  */
 const PUBLIC_PREFIXES = ['/api/connect/v1/'];
 /** Route công khai CÓ CHỦ ĐÍCH của nhân viên (đăng nhập, quên mật khẩu, JWKS, kiểm sống...): không yêu cầu thẻ nên thẻ khách không cần bị từ chối. */
-const STAFF_PUBLIC = [/\/health/, /\/auth\/(login|refresh|logout|forgot|reset|password)/, /\/jwks/, /\/\.well-known\//, /\/login-theme/, /\/turnstile/, /\/internal\//, /^\/api$/, /\/auth\/.*(mobile|device|desktop)/, /\/desktop\//, /\/brand\/(icons|public)/, /\/limits\/support/, /\/identity\/(login|refresh)/, /\/platform\/v1\/(app|meetings\/guest)/, /\/auth\/v1\/login-options/, /\/brand\/slots\/manifest/];
+const STAFF_PUBLIC = [/\/health/, /\/auth\/(login|refresh|logout|forgot|reset|password)/, /\/jwks/, /\/\.well-known\//, /\/login-theme/, /\/turnstile/, /\/internal\//, /^\/api$/, /\/auth\/.*(mobile|device|desktop)/, /\/desktop\//, /\/brand\/(icons|public)/, /\/limits\/support/, /\/identity\/(login|refresh)/, /\/platform\/v1\/(app|meetings\/guest|public\/mobile-app-version)/, /\/auth\/v1\/login-options/, /\/brand\/slots\/manifest/];
 
 interface RouteInfo {
   readonly method: string;
