@@ -414,6 +414,7 @@ Phần web của "Họp bằng link" (hợp đồng máy chủ: `docs/meeting-li
 | `LIVEKIT_TURN_DOMAIN` | Coolify | Tên miền/IP của TURN; mặc định bằng `LIVEKIT_NODE_IP`. |
 | `LIVEKIT_TURN_TLS_DOMAIN` | Coolify (livekit) | Tên miền RIÊNG cho TURN/TLS qua 443 (ví dụ `turn.erp.svndts.com`). Trống = tắt TURN/TLS (TURN UDP 3478 vẫn chạy). Cần thêm router TCP ở proxy 443, xem "TURN/TLS". |
 | `LIVEKIT_TURN_TLS_LISTEN_PORT` | tuỳ chọn | Cổng TCP trong container nhận TURN đã giải TLS (mặc định 5349). |
+| `LIVEKIT_TURN_TLS_TRAEFIK` | Coolify | `true` bật router TCP của Traefik (nhãn trong `compose.coolify.yml`) cho tên miền TURN/TLS. Mặc định `false`. |
 | `CALL_ROOM_MAX_PARTICIPANTS` | Coolify | Trần số người một cuộc/phòng (mặc định 25 trên VPS dùng chung). |
 | `LIVEKIT_SUBSCRIPTION_LIMIT_VIDEO` | Coolify | Mỗi người nhận tối đa chừng này luồng hình cùng lúc (mặc định 16). |
 | `CALL_ENABLED` | Coolify | `false` để tắt hẳn tính năng gọi. |
@@ -449,22 +450,17 @@ báo client địa chỉ `turns:<LIVEKIT_TURN_TLS_DOMAIN>:443`; `coolify-proxy` 
 (`external_tls: true`). Mặc định TẮT (biến trống), không ảnh hưởng gì. Bật (việc của người phụ trách hạ tầng, chưa làm):
 
 1. DNS: bản ghi A `turn.erp.svndts.com` -> `103.146.22.214` (không bật proxy CDN).
-2. Coolify, service `livekit`: đặt `LIVEKIT_TURN_TLS_DOMAIN=turn.erp.svndts.com`; thêm nhãn Traefik (router TCP theo SNI, Traefik tự lấy chứng chỉ Let's Encrypt):
-   ```text
-   traefik.enable=true
-   traefik.tcp.routers.erp-turn.rule=HostSNI(`turn.erp.svndts.com`)
-   traefik.tcp.routers.erp-turn.entrypoints=https
-   traefik.tcp.routers.erp-turn.tls=true
-   traefik.tcp.routers.erp-turn.tls.certresolver=letsencrypt
-   traefik.tcp.services.erp-turn.loadbalancer.server.port=5349
-   ```
+2. Coolify (biến của app): `LIVEKIT_TURN_TLS_DOMAIN=turn.erp.svndts.com` và `LIVEKIT_TURN_TLS_TRAEFIK=true`. Nhãn Traefik (router TCP
+   `erp-livekit-turn` theo SNI, Traefik tự lấy chứng chỉ Let's Encrypt qua HTTP-01) đã nằm sẵn trong `compose.coolify.yml`, chỉ bật khi
+   `LIVEKIT_TURN_TLS_TRAEFIK=true`; mạng Docker mặc định `fhad5x6mtrudc6ds8fedlwu9` (đổi bằng `LIVEKIT_TRAEFIK_NETWORK` nếu app khác uuid).
    Router chỉ khớp đúng tên miền TURN nên không đụng các tên miền khác (Traefik vẫn chuyển `erp.svndts.com` như cũ). Không cần mở cổng mới ở tường lửa.
 3. Deploy lại `livekit`; log có dòng `TURN/TLS bật cho turn.erp.svndts.com`. Kiểm: `openssl s_client -connect turn.erp.svndts.com:443 -servername turn.erp.svndts.com`
    thấy chứng chỉ hợp lệ; gọi thử từ mạng chỉ mở 443.
 
 ### Bộ đệm UDP
 
-LiveKit cảnh báo `UDP receive buffer is too small` (VPS đang `net.core.rmem_max = 212992`, gợi ý 5 MB): bộ đệm nhỏ làm rơi gói khi VPS bận, nghe như mất tiếng.
+ĐÃ LÀM 17/12/2026 trên VPS prod (`/etc/sysctl.d/90-livekit.conf`, 5 MB); có hiệu lực cho LiveKit từ lần khởi động/deploy kế tiếp.
+LiveKit cảnh báo `UDP receive buffer is too small` (VPS từng `net.core.rmem_max = 212992`, gợi ý 5 MB): bộ đệm nhỏ làm rơi gói khi VPS bận, nghe như mất tiếng.
 Trên MÁY CHỦ (không đặt được trong container): `sysctl -w net.core.rmem_max=5000000 net.core.wmem_max=5000000` và ghi vào `/etc/sysctl.d/90-livekit.conf`
 cho lần khởi động sau, rồi khởi động lại `livekit`.
 4. **Biến môi trường** trong Coolify theo bảng trên, rồi bấm Deploy (việc của người phụ trách, không tự động).
