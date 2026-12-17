@@ -1,5 +1,9 @@
 'use client';
 
+// Gọi khách thật cho nút gọi của hộp thư khách (call-slot phía nhân viên): đăng ký khi nạp component PHÍA TRÌNH DUYỆT. Không đặt ở index.ts:
+// index được trang server (/customers) nạp, gọi hàm client từ server làm build Next.js lỗi.
+import './call/staff-calls';
+
 import { inboxState, type ConnectInboxCounts, type ConnectLabel, type ConnectStaffCapabilities, type InboxTab, type StaffConversation, type StaffCustomer } from '@enterprise-platform/contracts-connect';
 import { ArrowLeft, Check, Info, MoreHorizontal, Phone, Plus, RotateCcw, Search, Settings, Users, Video } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';

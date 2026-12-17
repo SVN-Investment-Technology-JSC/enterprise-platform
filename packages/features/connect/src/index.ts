@@ -1,5 +1,3 @@
-// Gọi khách thật cho nút gọi của hộp thư khách (call-slot phía nhân viên): tự đăng ký khi nạp gói.
-import './lib/call/staff-calls';
 export * from './lib/connect-api';
 export * from './lib/connect-thread';
 export { CustomerPortalApp, deviceKind, openAppHref, type PortalView } from './lib/customer-app';
