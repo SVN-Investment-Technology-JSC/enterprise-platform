@@ -51,6 +51,30 @@ export class ConnectStaffController {
     return { items, unreadTotal: items.filter((c) => !c.muted).reduce((n, c) => n + c.unreadCount, 0) };
   }
 
+  /** Số hội thoại của tab "Của tôi" và "Chờ nhận" (huy hiệu trên màn Khách hàng, web và mobile). */
+  @Get('inbox/counts')
+  @Header('Cache-Control', NO_STORE)
+  async inboxCounts(@Req() request: Request) {
+    return this.staff.inboxCounts(await this.reader(request));
+  }
+
+  /** QR CÔNG TY cố định (chỉ quản trị): lần đầu tự tạo, sau đó luôn cùng một link. */
+  @Get('company-link')
+  @Header('Cache-Control', NO_STORE)
+  async companyLink(@Req() request: Request) {
+    const principal = await this.reader(request);
+    return this.staff.companyLink(principal, principal.tenantSlug);
+  }
+
+  /** "Đổi mã": thu hồi QR công ty cũ (QR đã in không dùng được nữa) và cấp mã mới. */
+  @Post('company-link/rotate')
+  @HttpCode(200)
+  @Header('Cache-Control', NO_STORE)
+  async rotateCompanyLink(@Req() request: Request) {
+    const principal = await this.writer(request);
+    return this.staff.companyLink(principal, principal.tenantSlug, true);
+  }
+
   @Get('chat/conversations/:id')
   @Header('Cache-Control', NO_STORE)
   async conversation(@Req() request: Request, @Param('id') id: string) {

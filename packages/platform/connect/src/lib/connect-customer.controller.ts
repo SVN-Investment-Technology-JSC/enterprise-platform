@@ -545,6 +545,14 @@ export class ConnectCustomerController {
     return this.customers.chat.groups.avatarUrl(principal.tenantId, viewer, id);
   }
 
+  /** Ảnh nhân viên đang chat với khách (chỉ nhân viên đã nhắn trong hội thoại này / thành viên nhóm); không có ảnh thì 404 và giao diện dùng chữ cái đầu. */
+  @Get('chat/conversations/:id/people/:personId/avatar')
+  @Header('Cache-Control', NO_STORE)
+  async staffAvatar(@Req() request: Request, @Param('id') id: string, @Param('personId') personId: string) {
+    const { principal, viewer } = await this.viewer(request);
+    return this.customers.chat.staffAvatarUrl(principal.tenantId, viewer, id, personId);
+  }
+
   @Get('chat/conversations/:id/group-notes')
   @Header('Cache-Control', NO_STORE)
   async groupNotes(@Req() request: Request, @Param('id') id: string) {

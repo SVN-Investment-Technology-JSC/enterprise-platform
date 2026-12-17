@@ -74,6 +74,8 @@ export interface BubbleProps {
   readonly extraMenuItems?: (message: ChatMessageView) => MenuItemSpec[];
   /** Tin đang được ghim ở đầu cuộc. */
   readonly pinned?: boolean;
+  /** Ảnh người gửi do nơi dùng tự dựng (vd. khách của SVN Connect không có trong danh bạ nhân viên); trả `undefined` hoặc bỏ trống: ảnh đại diện nhân viên như cũ. */
+  readonly renderAvatar?: (senderId: string) => ReactNode;
 }
 
 /**
@@ -283,7 +285,7 @@ function BubbleImpl(props: BubbleProps) {
                 <UserAvatar userId={message.senderId} size={30} />
               </button>
             ) : (
-              <UserAvatar userId={message.senderId} size={30} />
+              (props.renderAvatar?.(message.senderId) ?? <UserAvatar userId={message.senderId} size={30} />)
             )
           ) : null}
         </div>

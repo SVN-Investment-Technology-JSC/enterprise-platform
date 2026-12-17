@@ -140,12 +140,12 @@ export const MODULE_SECTIONS: Readonly<Record<string, readonly ModuleSection[]>>
     hash('raci', 'Ma trận RCSI', 'Thiết kế'),
     hash('settings', 'Cài đặt', 'Quản trị'),
   ],
-  // Khách hàng (SVN Connect), ứng dụng lõi mở /customers: `?view=` chọn tab hoặc mở hộp thoại tương ứng (xem `CustomerInbox`).
+  // Khách hàng (SVN Connect), ứng dụng lõi mở /customers (một màn: Của tôi / Chờ nhận / Tất cả / Đã xong): `?view=` chọn tab hoặc mở hộp thoại (xem `CustomerInbox`).
   connect: [
-    { label: 'Hộp thư khách', hint: 'Khách hàng', path: '/', anyOf: ['connect.inbox.view'] },
-    { label: 'Danh bạ khách', hint: 'Khách hàng', path: '/?view=customers', anyOf: ['connect.inbox.view'] },
-    { label: 'Mời khách', hint: 'Link, QR, tạo khách trước', path: '/?view=invite', anyOf: ['connect.invite.manage'] },
-    { label: 'Cài đặt Khách hàng', hint: 'Mặc định chia sẻ, nhắn riêng từ nhóm', path: '/?view=settings', anyOf: ['tenant.manage'] },
+    { label: 'Khách của tôi', hint: 'Khách hàng', path: '/', anyOf: ['connect.inbox.view'] },
+    { label: 'Khách chờ nhận', hint: 'Khách hàng · QR công ty, link chung', path: '/?view=waiting', anyOf: ['connect.inbox.shared', 'connect.inbox.manage', 'connect.customer.view_all'] },
+    { label: 'Mời khách', hint: 'Link, QR dùng 1 lần, gửi qua Zalo', path: '/?view=invite', anyOf: ['connect.invite.manage'] },
+    { label: 'Cài đặt Khách hàng', hint: 'QR công ty, tin chào tự động', path: '/?view=settings', anyOf: ['tenant.manage'] },
   ],
   shared: [
     hash('library', 'Tài liệu công ty', 'Tài liệu'),

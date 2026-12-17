@@ -3,7 +3,9 @@ import {
   CUSTOMER_CSRF_HEADER,
   type ConnectConversationView,
   type ConnectMessagePage,
-  type ConnectAppLinks,
+  type ConnectCompanyLink,
+  type ConnectInboxCounts,
+  type ConnectPortalInfo,
   type ConnectMessageView,
   type ConnectScopeSettings,
   type CreateCustomerBody,
@@ -115,7 +117,7 @@ const postJson = <T,>(path: string, body?: unknown) => customerFetch(`${CUSTOMER
 export const customerApi = {
   portal: (tenantCode: string, invitation?: string) =>
     customerFetch(`${CUSTOMER_API_ROOT}/portal/${encodeURIComponent(tenantCode)}${invitation ? `?invitation=${encodeURIComponent(invitation)}` : ''}`, { method: 'GET' }).then((r) =>
-      read<{ tenantCode: string; tenantName: string; logoUrl: string | null; channels: { zalo: boolean }; invitation: { kind: 'tenant' | 'group'; label: string; inviteeName?: string | null; prepared?: boolean } | null; app: ConnectAppLinks; captchaSiteKey: string | null }>(r),
+      read<ConnectPortalInfo & { captchaSiteKey: string | null }>(r),
     ),
   startGuest: (body: { tenantCode: string; invitationCode: string; displayName?: string; captchaToken?: string }) => postJson<CustomerSessionResponse>('/guest/start', body),
   notifications: () => customerFetch(`${CUSTOMER_API_ROOT}/me/notifications`, { method: 'GET' }).then((r) => read<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }>(r)),
@@ -126,6 +128,8 @@ export const customerApi = {
   pushConfig: () => customerFetch(`${CUSTOMER_API_ROOT}/push/config`, { method: 'GET' }).then((r) => read<{ vapidPublicKey: string }>(r)),
   registerDevice: (body: { kind: 'webpush'; token: string; keys: { p256dh: string; auth: string }; platform: 'web' }) => postJson<void>('/devices', body),
   me: () => customerFetch(`${CUSTOMER_API_ROOT}/me`, { method: 'GET' }).then((r) => read<{ id: string; displayName: string }>(r)),
+  /** Ảnh nhân viên đang chat (chỉ người đã nhắn trong hội thoại); 404 = không có ảnh. */
+  staffAvatar: (conversationId: string, staffId: string) => customerFetch(`${CUSTOMER_API_ROOT}/chat/conversations/${conversationId}/people/${staffId}/avatar`, { method: 'GET' }).then((r) => read<{ url: string; version: number }>(r)),
   refresh: () => postJson<CustomerSessionResponse>('/auth/refresh'),
   logout: () => postJson<void>('/auth/logout'),
   requestUpgrade: (phone: string) => postJson<{ requestId: string; expiresInSeconds: number; resendAfterSeconds: number }>('/upgrade/request', { phone }),
@@ -146,6 +150,11 @@ export const staffApi = {
   capabilities: () => staffJson<import('@enterprise-platform/contracts-connect').ConnectStaffCapabilities>('/capabilities'),
   conversation: (id: string) => staffJson<StaffConversation>(`/chat/conversations/${id}`),
   inbox: (query: Record<string, string>) => staffJson<{ items: StaffConversation[]; unreadTotal: number }>(`/chat/conversations?${new URLSearchParams(query)}`),
+  /** Số hội thoại tab "Của tôi" và "Chờ nhận". */
+  counts: () => staffJson<ConnectInboxCounts>('/inbox/counts'),
+  /** QR công ty cố định (chỉ quản trị); `rotate` thu hồi mã cũ và cấp mã mới. */
+  companyLink: () => staffJson<ConnectCompanyLink>('/company-link'),
+  rotateCompanyLink: () => staffJson<ConnectCompanyLink>('/company-link/rotate', 'POST'),
   labels: () => staffJson<import('@enterprise-platform/contracts-connect').ConnectLabel[]>('/labels'),
   assign: (id: string, userId: string | null) => staffJson<StaffConversation>(`/conversations/${id}/assignee`, 'PUT', { userId }),
   setStatus: (id: string, status: string) => staffJson<StaffConversation>(`/conversations/${id}/status`, 'PUT', { status }),

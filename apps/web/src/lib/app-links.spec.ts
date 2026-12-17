@@ -1,4 +1,4 @@
-import { androidAssetLinks, androidFingerprints, appleAppSiteAssociation } from './app-links';
+import { androidAssetLinks, androidFingerprints, appleAppSiteAssociation, connectAppSiteAssociation, connectAssetLinks } from './app-links';
 
 const FP_A = 'AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99';
 const FP_B = FP_A.replace(/AA/g, '12');
@@ -42,5 +42,18 @@ describe('Universal Links / App Links', () => {
 
   it('Android: nhiều vân tay (phẩy hoặc xuống dòng), viết thường vẫn nhận, mục hỏng bị bỏ', () => {
     expect(androidFingerprints(`${FP_A.toLowerCase()}, rác\n${FP_B}`)).toEqual([FP_A, FP_B]);
+  });
+
+  it('cổng khách (connect.svndts.com): iOS chỉ mở app cho link mời và ghép thiết bị; Android lấy vân tay từ CONNECT_ANDROID_SHA256, trống thì []', () => {
+    const [detail] = connectAppSiteAssociation().applinks.details;
+    expect(detail.appID).toBe('W689RPSPTX.com.savina.enterprise.platform');
+    expect(detail.paths).toEqual(['/*/moi/*', '/*/chung/*', '/*/nhom/*', '/ghep/*']);
+    expect(detail.components).toEqual(detail.paths.map((path) => ({ '/': path })));
+    expect(connectAssetLinks(undefined)).toEqual([]);
+    expect(connectAssetLinks('  ')).toEqual([]);
+    expect(connectAssetLinks('rác')).toEqual([]);
+    const hex = FP_B.replace(/:/g, '').toLowerCase();
+    const links = connectAssetLinks(`${FP_A}, ${hex}`);
+    expect(links).toEqual([{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: 'com.savina.enterprise.platform', sha256_cert_fingerprints: [FP_A, FP_B] } }]);
   });
 });

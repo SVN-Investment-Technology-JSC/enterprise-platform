@@ -173,7 +173,15 @@ export interface ConnectPortalInfo {
   /** Kênh nhận mã đang bật; giao diện chỉ hiện ô email khi `email` bật và Zalo chưa bật. */
   readonly channels: { readonly zalo: boolean };
   /** `inviteeName`: tên điền sẵn của lời mời cá nhân. */
-  readonly invitation: { readonly kind: 'tenant' | 'group'; readonly label: string; readonly inviteeName?: string | null; /** Khách đã được nhân viên tạo trước: có tin viết sẵn đang chờ. */ readonly prepared?: boolean } | null;
+  readonly invitation: {
+    readonly kind: 'tenant' | 'group';
+    readonly label: string;
+    readonly inviteeName?: string | null;
+    /** Khách đã được nhân viên tạo trước: có tin viết sẵn đang chờ. */
+    readonly prepared?: boolean;
+    /** Tên nhân viên mời (người phụ trách của lời mời cá nhân); link chung/QR công ty thì null. Trang mời hiện "<tên> mời bạn trò chuyện". */
+    readonly inviterName?: string | null;
+  } | null;
 }
 
 /** Xin mã OTP đăng nhập. `tenantCode` (và `invitationCode`) chỉ cần khi đăng ký lần đầu qua lời mời hoặc khi muốn tính mã vào hạn mức của một doanh nghiệp. */
@@ -414,6 +422,34 @@ export interface ConnectScopeSettings {
   readonly customerPushPreview: boolean;
   /** Số tin Zalo "có tin nhắn mới" tối đa mỗi ngày của công ty (0 = không gửi). */
   readonly zaloNoticeDailyMax: number;
+  /** Tin chào tự động: gửi MỘT lần khi khách vào lần đầu (tên người gửi là người phụ trách; khách vào bằng QR công ty thì là tên công ty). Migration core 0066. */
+  readonly welcomeEnabled: boolean;
+  readonly welcomeMessage: string;
+}
+
+/** Tab của màn "Khách hàng" (nhân viên). Trạng thái hiển thị: Chờ nhận = chưa ai phụ trách; Đang xử lý = có người phụ trách; Đã xong = `resolved`. */
+export type InboxTab = 'mine' | 'waiting' | 'all' | 'done';
+export const INBOX_TABS: readonly InboxTab[] = ['mine', 'waiting', 'all', 'done'];
+
+/** Số hội thoại theo tab (huy hiệu "Chờ nhận (n)"), đã lọc theo phạm vi của người xem. */
+export interface ConnectInboxCounts {
+  readonly mine: number;
+  readonly waiting: number;
+}
+
+/** Trạng thái hiển thị của một hội thoại riêng với khách (suy từ `status` và `assignedUserId`). */
+export type InboxState = 'waiting' | 'active' | 'done';
+export function inboxState(conversation: { readonly status: ConversationStatus; readonly assignedUserId: string | null; readonly kind?: string }): InboxState {
+  if (conversation.status === 'resolved') return 'done';
+  if (conversation.kind === 'direct' && !conversation.assignedUserId) return 'waiting';
+  return 'active';
+}
+
+/** QR CÔNG TY cố định (link chung, in danh thiếp/website): ai quét cũng vào mục "Chờ nhận". Chỉ quản trị xem/đổi. */
+export interface ConnectCompanyLink {
+  /** Đường dẫn `/<mã-dn>/chung/<mã>` (ghép với `portalOrigin`). */
+  readonly path: string;
+  readonly createdAt: string;
 }
 
 /** Kênh còn dùng được để báo tin mới cho khách (thiết bị đã đăng ký và khách chưa tắt kênh đó). */
