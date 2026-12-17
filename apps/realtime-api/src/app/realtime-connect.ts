@@ -3,6 +3,7 @@ import { CustomerTokens, customerTokenFrom, type CustomerAccessClaims } from '@e
 import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_STAFF_SIGNAL_EVENT, CONNECT_TYPING_EVENT, type ConnectSignal } from '@enterprise-platform/contracts-connect';
 import type { RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import type { ConnectCallDirectory, ConnectCallTarget } from './realtime-call-ports';
+import { readCookie } from './realtime-runtime';
 
 /**
  * SVN Connect ở realtime-api: loại socket thứ ba "customer" (xem docs/svn-connect.md). Socket khách CHỈ vào phòng riêng của chính khách
@@ -72,9 +73,11 @@ export class HttpConnectDirectory implements ConnectCallDirectory {
 
   /** Nhân viên gọi khách: api kiểm bằng COOKIE của chính nhân viên (quyền hộp thư + phạm vi xem khách), không bằng mã dịch vụ. */
   async staffTarget(cookieHeader: string | undefined, conversationId: string): Promise<ConnectCallTarget> {
-    if (!cookieHeader) return { ok: false, reason: 'forbidden' };
+    // Chỉ chuyển cookie phiên nhân viên (như các đường hỏi core khác), không chuyển cookie nào khác.
+    const access = readCookie(cookieHeader, 'ep_access');
+    if (!access) return { ok: false, reason: 'forbidden' };
     const response = await this.fetcher(`${this.baseUrl}/api/platform/v1/connect/chat/conversations/${encodeURIComponent(conversationId)}/call-target`, {
-      headers: { cookie: cookieHeader, accept: 'application/json' },
+      headers: { cookie: `ep_access=${access}`, accept: 'application/json' },
       signal: AbortSignal.timeout(4_000),
     });
     return parseConnectCallTarget(response.status, response.ok ? await response.json().catch(() => null) : null);

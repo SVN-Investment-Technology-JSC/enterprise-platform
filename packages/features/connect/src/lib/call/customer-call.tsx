@@ -8,6 +8,7 @@ import { io, type Socket } from 'socket.io-client';
 import { customerCallApi, type CustomerCallApi } from './customer-call-api';
 import { CustomerCallController, formatCallClock, type CustomerCallSnapshot } from './customer-call-controller';
 import styles from './customer-call.module.css';
+import { registerConnectCallHandler } from '../call-slot';
 
 interface CustomerCallContextValue {
   readonly controller: CustomerCallController;
@@ -25,21 +26,34 @@ export function useCustomerCall(): CustomerCallContextValue | null {
  * Cuộc gọi của KHÁCH trên cổng SVN Connect: bọc khu chat của khách. Nghe `call.incoming` / `call.state` qua socket riêng (phòng của chính khách), nhặt chuông đã lỡ khi
  * mở trang / trang hiện lại / socket nối lại (gồm cả khi bấm thông báo đẩy `?call=`), báo rời khi đóng trang. Màn cuộc gọi toàn màn hình: {@link CustomerCallScreen}.
  */
-export function CustomerCallProvider({ me, children, api = customerCallApi }: { readonly me: string; readonly children: ReactNode; readonly api?: CustomerCallApi }) {
-  const controller = useMemo(() => new CustomerCallController({ me, api, createRoom: createLiveKitCallRoom, prewarm: prewarmLiveKit }), [me, api]);
+export function CustomerCallProvider({ me, children, api = customerCallApi }: { readonly me?: string; readonly children?: ReactNode; readonly api?: CustomerCallApi }) {
+  const controller = useMemo(() => new CustomerCallController({ ...(me ? { me } : {}), api, createRoom: createLiveKitCallRoom, prewarm: prewarmLiveKit }), [me, api]);
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const [enabled, setEnabled] = useState(false);
+  // Hỏi máy chủ có bật gọi không. Chưa vào doanh nghiệp nào (401) hay doanh nghiệp tắt gọi thì hỏi lại mỗi 30 giây khi trang hiện (khách vừa vào / đổi doanh nghiệp).
   useEffect(() => {
+    if (enabled) return undefined;
     let active = true;
-    void api.config().then((config) => {
-      if (!active) return;
-      setEnabled(Boolean(config.enabled));
-      controller.liveKitUrl = config.liveKitUrl;
-    });
+    const check = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void api.config().then((config) => {
+        if (!active) return;
+        controller.liveKitUrl = config.liveKitUrl;
+        if (config.enabled) setEnabled(true);
+      });
+    };
+    check();
+    const timer = setInterval(check, 30_000);
     return () => {
       active = false;
+      clearInterval(timer);
     };
-  }, [api, controller]);
+  }, [api, controller, enabled]);
+  // Nút gọi ở đầu khung chat của khách (chỗ cắm `call-slot`): gọi vào đúng hội thoại.
+  useEffect(() => {
+    if (!enabled) return undefined;
+    return registerConnectCallHandler('customer', (request) => controller.start(request.conversationId, request.mode === 'video' ? 'video' : 'audio'));
+  }, [controller, enabled]);
   useEffect(() => {
     if (!enabled) return;
     let socket: Socket | undefined;
@@ -280,4 +294,12 @@ export function CustomerCallScreen() {
       ) : null}
     </div>
   );
+}
+
+/**
+ * Gắn MỘT lần ở cổng khách (cạnh `CustomerPortalApp`): nghe chuông, màn cuộc gọi toàn màn hình, và đăng ký nút gọi của khung chat khách (`registerConnectCallHandler('customer')`).
+ * Không cần biết khách là ai trước (lấy từ cuộc gọi); chưa vào doanh nghiệp nào thì im lặng.
+ */
+export function ConnectCustomerCalls() {
+  return <CustomerCallProvider />;
 }

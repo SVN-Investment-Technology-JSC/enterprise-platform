@@ -9,6 +9,11 @@
       "import": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./connect-call": {
+      "types": "./src/lib/call/connect-call-start.ts",
+      "import": "./src/lib/call/connect-call-start.ts",
+      "default": "./src/lib/call/connect-call-start.ts"
+    },
     "./call-room": {
       "types": "./src/lib/call/call-room.ts",
       "import": "./src/lib/call/call-room.ts",

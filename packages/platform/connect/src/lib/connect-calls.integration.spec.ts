@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ConnectCallEndedPayload } from '@enterprise-platform/contracts-realtime';
-import type { FcmCallMessagePayload } from '@enterprise-platform/platform-chat/push';
+import type { ApnsVoipSender, ApnsVoipTarget, FcmCallMessagePayload } from '@enterprise-platform/platform-chat/push';
 import { ADMIN_URL, buildHarness, CTX, type Harness, type TestTenant } from '../test-support/connect-harness.js';
 import type { CustomerPrincipal } from './connect-deps.js';
 import { customerViewer } from './connect-customer.service.js';
@@ -233,7 +233,7 @@ integration('SVN Connect: gọi khách ↔ nhân viên (PostgreSQL tạm)', () =
             return tokens.map(() => ({ success: true }));
           },
         },
-        { sendIncoming: async (targets) => targets.map((t) => (voipSent.push(t.voipToken), { id: t.id, success: true, sandbox: t.sandbox })) } as never,
+        { sendIncoming: async (targets: readonly ApnsVoipTarget[]) => targets.map((t) => (voipSent.push(t.voipToken), { id: t.id, success: true, sandbox: t.sandbox })) } as unknown as ApnsVoipSender,
         async () => ({ subject: 'mailto:x@y.z', publicKey: 'p', privateKey: 'k' }),
       );
       const callId = randomUUID();

@@ -40,7 +40,8 @@ export interface CustomerCallSnapshot {
 }
 
 export interface CustomerCallDeps {
-  readonly me: string;
+  /** Mã khách; vắng thì lấy từ chính cuộc gọi (`call.connect.customerId` luôn là khách đang xem trong bản máy chủ gửi cho khách). */
+  readonly me?: string;
   readonly api: CustomerCallApi;
   readonly createRoom: (handlers: CallRoomHandlers) => CallRoom;
   readonly prewarm?: (url?: string) => void;
@@ -87,7 +88,7 @@ export function customerEndedText(call: CallState, me: string, now: number): str
   return outgoing ? 'Không trả lời' : 'Cuộc gọi nhỡ';
 }
 
-const statusOf = (call: CallState, userId: string) => call.participants.find((p) => p.userId === userId)?.status;
+const statusOf = (call: CallState, userId: string | undefined) => (userId ? call.participants.find((p) => p.userId === userId)?.status : undefined);
 
 export class CustomerCallController {
   private snapshotValue: CustomerCallSnapshot = IDLE;
@@ -112,6 +113,11 @@ export class CustomerCallController {
         const id = setTimeout(fn, ms);
         return () => clearTimeout(id);
       });
+  }
+
+  /** Khách đang xem: theo cấu hình, không thì theo cuộc gọi. */
+  private meOf(call: CallState): string | undefined {
+    return this.deps.me ?? call.connect?.customerId;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -151,7 +157,7 @@ export class CustomerCallController {
   /** `call.incoming` (socket) hoặc mục của `GET calls/ringing`. */
   onIncoming(incoming: CallIncoming): void {
     const { call } = incoming;
-    if (this.handled.has(call.callId) || call.status === 'ended' || statusOf(call, this.deps.me) !== 'invited') return;
+    if (this.handled.has(call.callId) || call.status === 'ended' || statusOf(call, this.meOf(call)) !== 'invited') return;
     const s = this.snapshotValue;
     if (s.call?.callId === call.callId) return;
     if (s.phase !== 'idle' && s.phase !== 'ended') return;
@@ -218,10 +224,10 @@ export class CustomerCallController {
     const s = this.snapshotValue;
     if (!s.call || s.call.callId !== call.callId) {
       // Cuộc gọi đến mà lỡ `call.incoming` (vd. socket vừa nối lại): coi như cuộc gọi đến.
-      if (call.status === 'ringing' && statusOf(call, this.deps.me) === 'invited') this.onIncoming({ call, ringTimeoutMs: 30_000, ringOn: 'all' });
+      if (call.status === 'ringing' && statusOf(call, this.meOf(call)) === 'invited') this.onIncoming({ call, ringTimeoutMs: 30_000, ringOn: 'all' });
       return;
     }
-    const mine = statusOf(call, this.deps.me);
+    const mine = statusOf(call, this.meOf(call));
     // Đang đổ chuông ở máy này mà mình đã nhận / từ chối ở máy khác (app, tab khác): tắt chuông, không hiện gì thêm.
     if (s.phase === 'incoming' && mine !== 'invited' && call.status !== 'ended') {
       this.handled.add(call.callId);
@@ -369,7 +375,7 @@ export class CustomerCallController {
   private finish(call: CallState, text?: string): void {
     this.handled.add(call.callId);
     const ended = call.status === 'ended' ? call : { ...call, endedAt: new Date(this.now()).toISOString() };
-    this.showEnded(text ?? (call.participants ? customerEndedText(ended, this.deps.me, this.now()) : 'Đã kết thúc'));
+    this.showEnded(text ?? (call.participants ? customerEndedText(ended, this.meOf(ended) ?? '', this.now()) : 'Đã kết thúc'));
   }
 
   private showEnded(text: string, asError = false): void {

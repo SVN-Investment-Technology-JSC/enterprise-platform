@@ -6,7 +6,6 @@ import QRCode from 'qrcode';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ConnectApiError, createBackend, customerApi } from './connect-api';
 import { ConnectThread } from './connect-thread';
-import { CustomerCallButtons, CustomerCallProvider } from './call/customer-call';
 import { GroupPanel } from './group-panel';
 import { NotifyPrefs, NotifyPrompt, refreshBrowserSubscription, unsubscribeBrowserNotifications } from './customer-notify';
 import { TurnstileWidget } from './turnstile';
@@ -222,7 +221,6 @@ function Chat({ tenantCode, initialConversationId, navigate }: { tenantCode: str
   }
   const current = list.find((c) => c.id === active);
   return (
-    <CustomerCallProvider me={me.id}>
     <main className={styles.root} style={{ height: '100dvh', display: 'grid', gridTemplateRows: 'auto minmax(0, 1fr)' }}>
       <header className={styles.head}>
         <div className={styles.headTitle}>{name || tenantCode} · {me.displayName}</div>
@@ -256,13 +254,12 @@ function Chat({ tenantCode, initialConversationId, navigate }: { tenantCode: str
               ))}
             </nav>
           ) : null}
-          {current ? <ConnectThread key={current.id} backend={backend} conversationId={current.id} meId={me.id} title={current.title ?? 'Hội thoại'} onBack={list.length > 1 ? () => setActive(undefined) : undefined} onChanged={() => void loadList()} headerExtra={current.kind === 'group' ? <button type="button" className={styles.btn} aria-expanded={groupInfoOpen} onClick={() => setGroupInfoOpen((v) => !v)}>Nhóm</button> : <CustomerCallButtons conversationId={current.id} />} /> : <div className={styles.empty}>Chưa có hội thoại</div>}
+          {current ? <ConnectThread key={current.id} backend={backend} conversationId={current.id} meId={me.id} title={current.title ?? 'Hội thoại'} onBack={list.length > 1 ? () => setActive(undefined) : undefined} onChanged={() => void loadList()} headerExtra={current.kind === 'group' ? <button type="button" className={styles.btn} aria-expanded={groupInfoOpen} onClick={() => setGroupInfoOpen((v) => !v)}>Nhóm</button> : undefined} /> : <div className={styles.empty}>Chưa có hội thoại</div>}
         </div>
         {groupInfoOpen && current?.kind === 'group' ? <div className={styles.card} style={{ margin: 8, maxHeight: '45dvh', overflow: 'auto' }}><GroupPanel kind="customer" conversationId={current.id} meId={me.id} people={current.people} backend={backend} onChanged={() => void loadList()} /></div> : null}
         </div>
       )}
     </main>
-    </CustomerCallProvider>
   );
 }
 

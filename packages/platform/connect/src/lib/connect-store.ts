@@ -187,7 +187,7 @@ export async function upsertDevice(
   db: Db,
   input: { accountId: string; sessionId: string; kind: 'webpush' | 'fcm'; platform: string; token: string; keys: unknown; voipToken?: string | null; apnsSandbox?: boolean },
 ): Promise<boolean> {
-  // Token VoIP (PushKit, iPhone) đi cùng dòng FCM của máy: đổ chuông cuộc gọi khi app đã tắt hẳn (migration core 0066).
+  // Token VoIP (PushKit, iPhone) đi cùng dòng FCM của máy: đổ chuông cuộc gọi khi app đã tắt hẳn (migration core 0067).
   const result = await db.query(
     `INSERT INTO connect_schema.customer_devices (account_id, session_id, kind, platform, token, keys, voip_token, apns_sandbox)
      VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
@@ -465,7 +465,7 @@ export interface MessageRow {
   readonly updated_at: Date;
   readonly sticker_id: string | null;
   readonly location_meta: { lat: number; lng: number; accuracy: number | null; label: string | null } | null;
-  /** Thẻ cuộc gọi (`kind = 'call'`, migration core 0066): `ConnectCallCardMeta`. */
+  /** Thẻ cuộc gọi (`kind = 'call'`, migration core 0067): `ConnectCallCardMeta`. */
   readonly call_meta: Record<string, unknown> | null;
 }
 

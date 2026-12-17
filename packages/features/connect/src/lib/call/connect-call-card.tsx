@@ -4,7 +4,7 @@ import type { ConnectMessageView } from '@enterprise-platform/contracts-connect'
 import type { ConnectCallCardMeta } from '@enterprise-platform/contracts-realtime';
 import { Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Video } from 'lucide-react';
 import styles from './connect-call-card.module.css';
-import { useCustomerCall } from './customer-call';
+import { useConnectCallHandler } from '../call-slot';
 
 /** Kết quả hiển thị của thẻ cuộc gọi theo PHÍA người xem (khách / nhân viên), như Zalo. */
 export interface ConnectCallCardText {
@@ -53,11 +53,10 @@ export function ConnectCallCard({
   readonly onCallBack?: (media: 'audio' | 'video') => void;
 }) {
   const meta = message.call as ConnectCallCardMeta | null | undefined;
-  // Cổng khách: "Gọi lại" gọi vào đúng hội thoại này (khi doanh nghiệp bật gọi và khách đang rảnh).
-  const customerCall = useCustomerCall();
-  const idle = customerCall?.snapshot.phase === 'idle' || customerCall?.snapshot.phase === 'ended';
+  // "Gọi lại" đi qua cùng chỗ cắm với nút gọi ở đầu khung chat (call-slot): có phần gọi đăng ký thì mới hiện.
+  const handler = useConnectCallHandler(side);
   const callBack =
-    onCallBack ?? (side === 'customer' && customerCall?.enabled && idle ? (media: 'audio' | 'video') => void customerCall.controller.start(message.conversationId, media) : undefined);
+    onCallBack ?? (handler ? (media: 'audio' | 'video') => void handler({ side, conversationId: message.conversationId, mode: media === 'video' ? 'video' : 'voice', peerName: '' }) : undefined);
   if (!meta || !meta.media) return <span>{message.body}</span>;
   const text = connectCallCardText(meta, side);
   const Icon = text.direction === 'missed' ? PhoneMissed : meta.media === 'video' ? Video : text.direction === 'out' ? PhoneOutgoing : text.direction === 'in' ? PhoneIncoming : Phone;

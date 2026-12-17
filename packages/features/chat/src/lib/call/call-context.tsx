@@ -7,6 +7,7 @@ import { isChatHostQuiet } from '../desktop-notify';
 import { usePeople } from '../people-directory';
 import { callApi } from './call-api';
 import { meetingApi, type MeetingApi } from './meeting-api';
+import { setConnectCallStarter } from './connect-call-start';
 import { CallController, type CallSnapshot } from './call-controller';
 import { browserRecordingDeps } from './call-recorder';
 import { createLiveKitCallRoom, prewarmLiveKit } from './call-room';
@@ -229,6 +230,15 @@ export function CallProvider({
 
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const launcher = useLauncher(mode === 'launcher', controller, snapshot);
+  // Gọi KHÁCH (SVN Connect) từ hộp thư khách: trang phân hệ mở cửa sổ cuộc gọi riêng, trợ lý gọi ngay trong khung. Cửa sổ cuộc gọi / khách họp thì không.
+  const requestWindow = launcher?.requestWindow;
+  useEffect(() => {
+    if (mode === 'window' || guest) return undefined;
+    return setConnectCallStarter((conversationId, media, title) => {
+      if (requestWindow) requestWindow({ kind: 'start', conversationId, media, title, connect: true });
+      else controller.beginStart(conversationId, media, title, { connect: true });
+    });
+  }, [controller, mode, guest, requestWindow]);
   const value = useMemo(() => ({ snapshot, controller, mode, launcher }), [snapshot, controller, mode, launcher]);
   return <CallContext.Provider value={value}>{children}</CallContext.Provider>;
 }

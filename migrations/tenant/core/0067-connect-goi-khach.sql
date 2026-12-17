@@ -1,4 +1,4 @@
--- 0066: SVN Connect, gọi thoại/video giữa KHÁCH và NHÂN VIÊN (hợp đồng ERP-local/connect-goi-hop-dong.md; docs/svn-connect.md mục 4.3.7).
+-- 0067: SVN Connect, gọi thoại/video giữa KHÁCH và NHÂN VIÊN (hợp đồng ERP-local/connect-goi-hop-dong.md; docs/svn-connect.md mục 4.3.7).
 -- * Thẻ cuộc gọi trong hội thoại Connect: tin `kind = 'call'` do worker ghi khi cuộc gọi kết thúc, `call_meta` (ConnectCallCardMeta), MỘT thẻ cho mỗi
 --   cuộc gọi (chỉ mục duy nhất theo callId: sự kiện giao lại không tạo thẻ thứ hai).
 -- * Token VoIP (PushKit) của iPhone khách đi cùng dòng thiết bị FCM: đổ chuông khi app đã tắt hẳn; `apns_sandbox` cho bản Debug.

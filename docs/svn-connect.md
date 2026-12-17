@@ -239,7 +239,7 @@ Biến môi trường mới: `CONNECT_PERSONAL_LINK_HOURS` (api, mặc định 4
 | `migrations/tenant/core/0061-connect-tai-khoan-khach.sql` | tài khoản khách (`verification guest|verified`, `identity_id`), định danh số điện thoại, lời mời (cá nhân/chung/nhóm), phiên, thiết bị, `otp_ledger` |
 | `0062-connect-hoi-thoai.sql` | hội thoại direct/group, thành viên, tin nhắn, tệp, đã đọc |
 | `0063-connect-quan-ly-hoi-thoai.sql` | phân công, nhãn, ghi chú nội bộ, audit |
-| `0066-connect-goi-khach.sql` | thẻ cuộc gọi (`kind = 'call'`, `call_meta`, một thẻ mỗi callId), `voip_token`/`apns_sandbox` cho thiết bị khách. Chạy TRƯỚC api/worker mới |
+| `0067-connect-goi-khach.sql` | thẻ cuộc gọi (`kind = 'call'`, `call_meta`, một thẻ mỗi callId), `voip_token`/`apns_sandbox` cho thiết bị khách. Chạy TRƯỚC api/worker mới |
 | `0064-connect-chat-ngang-bang.sql` | trả lời/sửa/thu hồi/nhắc tên, cảm xúc, ghim, tuỳ chọn hội thoại, vai trò nhóm, thiết lập nhóm, yêu cầu vào nhóm, ghi chú nhóm, bình chọn |
 | `migrations/platform/0031-svn-connect.sql` | cấu hình Zalo OA (mã hoá), thông số OTP, ghi đè theo tenant, nhật ký OTP, danh tính khách, phiên danh tính, OTP, ghép thiết bị, audit danh tính |
 
@@ -271,7 +271,7 @@ Trang tài liệu `developers.zalo.me` là ứng dụng một trang nên công c
 4. Kho tệp: thêm origin `https://connect.svndts.com` vào CORS của bucket/NAS MinIO (khách PUT tệp lên URL ký từ trình duyệt).
 5. Nginx: đã thêm `location ^~ /api/connect/` → `platform_api` (nginx.conf và nginx.docker.conf). Đảm bảo gateway chặn `/api/*/internal/v1` từ ngoài như đang làm.
 6. Sau deploy: bật `feature.connect` cho từng công ty (Super admin → công ty → tính năng), cấp quyền `connect.*` ở Phân quyền (gói chọn nhanh "Khách hàng (Connect)"), đặt hạn mức OTP/khách.
-7. Chạy migrator (áp core 0061-0064, 0066 và platform 0031) như quy trình deploy thường lệ.
+7. Chạy migrator (áp core 0061-0064, 0067 và platform 0031 (0066 là của nhánh giao diện)) như quy trình deploy thường lệ.
 8. Gọi với khách: deploy lại gateway (nginx có `location ^~ /api/connect/v1/calls` → realtime-api, cả hai server block); tuỳ chọn `CONNECT_LIVEKIT_URL` (realtime-api) nếu muốn khách nối LiveKit qua host khác `LIVEKIT_URL`; worker cần `FIREBASE_SERVICE_ACCOUNT`, `APNS_*` (đã có) để đổ chuông app khách.
 
 ## 9. Còn dở và chưa kiểm (trung thực)
