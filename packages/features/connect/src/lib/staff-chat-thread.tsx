@@ -10,6 +10,7 @@ import { Attachment } from './attachment';
 import styles from './connect.module.css';
 import { SharedPanel } from './shared-panel';
 import { useConnectRealtime } from './connect-realtime';
+import { ConnectCallCard } from './call/connect-call-card';
 import { Avatar } from './ui-parts';
 
 const REFRESH_FALLBACK_MS = 20_000;
@@ -129,6 +130,14 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
         {data && messages.length === 0 ? <div className={styles.empty}>Chưa có tin nhắn</div> : null}
         {messages.map((m, index) => {
           if (m.kind === 'system') return null;
+          // Thẻ cuộc gọi với khách (nhỡ / thời lượng / gọi lại): không có thao tác tin (sửa, thu hồi, cảm xúc, ghim).
+          if (m.kind === 'call') {
+            return (
+              <div key={m.id} style={{ display: 'flex', justifyContent: m.senderId === meId ? 'flex-end' : 'flex-start', padding: '2px 0' }}>
+                <ConnectCallCard message={m} side="staff" />
+              </div>
+            );
+          }
           const mine = m.senderId === meId;
           const prev = messages[index - 1];
           const next = messages[index + 1];

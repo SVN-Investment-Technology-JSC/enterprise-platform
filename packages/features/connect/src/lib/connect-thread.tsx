@@ -12,6 +12,7 @@ import { Attachment } from './attachment';
 import { customerApi } from './connect-api';
 import { closeConversationNotifications } from './customer-notify';
 import { SharedPanel } from './shared-panel';
+import { ConnectCallCard } from './call/connect-call-card';
 import ui from './ui.module.css';
 
 /** Chữ có đường dẫn https: hiện thành liên kết bấm được (an toàn: chỉ http/https, mở thẻ mới, không gửi referrer); phần còn lại là chữ thường (React tự escape). */
@@ -294,7 +295,7 @@ export function ConnectThread({ backend, conversationId, meId, title, header, se
               {showName ? <span className={ui.sender}>{m.senderName || nameOf(m.senderId)}</span> : null}
               <div className={`${ui.bb} ${sticker ? ui.bbSticker : ''}`}>
                 {m.replyTo ? <div className={ui.quote}>{m.replyTo.isDeleted ? 'Tin đã thu hồi' : m.replyTo.excerpt || 'Tệp đính kèm'}</div> : null}
-                {m.isDeleted ? <span className={ui.recalled}>Tin nhắn đã được thu hồi</span> : m.sticker ? <span role="img" aria-label="Nhãn dán">{stickerGlyph(m.sticker)}</span> : m.location ? <a href={mapLink(m.location.lat, m.location.lng)} target="_blank" rel="noopener noreferrer"><MapPin size={14} /> {m.location.label || 'Vị trí'}</a> : linkify(m.body)}
+                {m.kind === 'call' && !m.isDeleted ? <ConnectCallCard message={m} side={backend.kind} /> : m.isDeleted ? <span className={ui.recalled}>Tin nhắn đã được thu hồi</span> : m.sticker ? <span role="img" aria-label="Nhãn dán">{stickerGlyph(m.sticker)}</span> : m.location ? <a href={mapLink(m.location.lat, m.location.lng)} target="_blank" rel="noopener noreferrer"><MapPin size={14} /> {m.location.label || 'Vị trí'}</a> : linkify(m.body)}
                 {m.attachments.length > 0 ? <div className={`${ui.attachments} ${styles.vars}`} style={{ background: 'transparent', color: 'inherit' }}>{m.attachments.map((a) => (a.isImage || a.contentType.startsWith('audio/') || a.contentType.startsWith('video/') ? <Attachment key={a.id} backend={backend} id={a.id} name={a.fileName} isImage={a.isImage} contentType={a.contentType} /> : <FileCard key={a.id} backend={backend} id={a.id} name={a.fileName} size={a.sizeBytes} />))}</div> : null}
                 {!sticker ? <small className={ui.bbMeta}>{clock(m.createdAt)}{m.isEdited && !m.isDeleted ? ' · đã sửa' : ''}{pinned.has(m.id) ? ' · đã ghim' : ''}{mine && lastMine?.id === m.id && seen ? ' · Đã xem' : ''}</small> : null}
               </div>
@@ -310,7 +311,7 @@ export function ConnectThread({ backend, conversationId, meId, title, header, se
                   {CHAT_REACTIONS.map((reaction: ChatReaction) => <button key={reaction} type="button" className={ui.reactChip} onClick={() => { setReactFor(undefined); void guard(() => backend.react(m.id, reaction)).then(load); }}>{CHAT_REACTION_LABELS[reaction]}</button>)}
                 </div>
               ) : null}
-              {!m.isDeleted ? (
+              {!m.isDeleted && m.kind !== 'call' ? (
                 <div className={ui.msgTools}>
                   <button type="button" className={ui.tool} onClick={() => setReplyTo(m)} aria-label="Trả lời"><CornerUpLeft size={14} /></button>
                   <button type="button" className={ui.tool} onClick={() => setReactFor(reactFor === m.id ? undefined : m.id)} aria-label="Cảm xúc" aria-expanded={reactFor === m.id}><SmilePlus size={14} /></button>
