@@ -77,6 +77,11 @@ pub struct PanelWindow {
     pub chat_deadline: Option<Instant>,
     /// Đã báo cho trang chat là khung đang được nhìn thấy (hiện và không thu nhỏ) hay không: chỉ báo khi đổi.
     page_visible: std::cell::Cell<bool>,
+    /// Trang chat có đang chiếm một vùng của khung (phần thân hoặc một khung chia) ở lần dàn gần nhất không. Cuộc gọi đến mà trang chat không
+    /// có chỗ (đang ở khu khác, cài đặt) thì phải đổi sang khu chat thì người dùng mới thấy hộp Nhận/Từ chối.
+    chat_on_screen: std::cell::Cell<bool>,
+    /// Trang chat đang đổ chuông / đang gọi (`call::CallWatch`): không hạ mức bộ nhớ của trang chat khi khung ẩn.
+    call_busy: std::cell::Cell<bool>,
     /// Trạng thái cửa sổ ở lần hỏi `mode_changed` gần nhất.
     seen_mode: std::cell::Cell<WindowMode>,
     base: String,
@@ -138,6 +143,8 @@ impl PanelWindow {
             chat_ready: false, pending_open: None,
             chat_deadline: None,
             page_visible: std::cell::Cell::new(false),
+            chat_on_screen: std::cell::Cell::new(false),
+            call_busy: std::cell::Cell::new(false),
             seen_mode: std::cell::Cell::new(WindowMode::Normal),
             base: base.to_owned(),
             proxy,
@@ -265,13 +272,35 @@ impl PanelWindow {
             webview::set_hidden(case, true);
         }
         self.sync_page_visibility();
-        if let Some(chat) = &self.chat {
+        // Đang đổ chuông / đang gọi: trang chat giữ mức bộ nhớ bình thường (mức thấp làm WebView2 dọn bộ nhớ, giảm ưu tiên: tiếng dễ rè/đứt).
+        if let Some(chat) = self.chat.as_ref().filter(|_| !self.call_busy.get()) {
             webview::set_hidden(chat, true);
         }
         for view in [&self.docs, &self.meet, &self.cal, &self.req, &self.proj, &self.procs, &self.soc, &self.corr, &self.crm, &self.fin, &self.inv, &self.mnt, &self.rep, &self.mail].into_iter().flatten() {
             webview::set_hidden(view, true);
         }
         self.low_mask.set(u16::MAX);
+    }
+
+    /// Trang chat bắt đầu / thôi đổ chuông hoặc gọi. Bắt đầu: trang chat về mức bộ nhớ bình thường ngay (kể cả khung đang ẩn). Hết: khung đang ẩn thì
+    /// hạ lại mức thấp như lúc ẩn.
+    pub fn set_call_busy(&self, busy: bool) {
+        if self.call_busy.replace(busy) == busy {
+            return;
+        }
+        if let Some(chat) = &self.chat {
+            webview::set_hidden(chat, !busy && !self.window.is_visible());
+        }
+    }
+
+    /// Trang chat có đang chiếm một vùng của khung ở lần dàn gần nhất không (xem `chat_on_screen`).
+    pub fn chat_on_screen(&self) -> bool {
+        self.chat_on_screen.get()
+    }
+
+    /// "Luôn nằm trên" của khung: tạm bật khi có cuộc gọi đến (như cửa sổ chuông của Zalo), hết chuông thì về theo nút Ghim.
+    pub fn set_topmost(&self, on: bool) {
+        self.window.set_always_on_top(on);
     }
 
     /// Trang chat có đang được nhìn thấy không (hiện và không thu nhỏ xuống thanh tác vụ).
@@ -370,6 +399,8 @@ impl PanelWindow {
         let _ = self.internal.set_bounds(webview::bounds(internal));
         let rect_of = |tab: Tab| -> Option<Rect> { if dragging { None } else { assign.iter().find(|(t, _)| *t == tab).map(|(_, r)| *r) } };
         let chat_rect = if dragging { None } else { assign.iter().find(|(t, _)| t.chat().is_some()).map(|(_, r)| *r) };
+        // Đang kéo khu vào (ẩn tạm vài giây) vẫn tính là trang chat đang có chỗ.
+        self.chat_on_screen.set(assign.iter().any(|(t, _)| t.chat().is_some()) && self.chat.is_some());
         let case_rect = (case_shown && !dragging).then_some(body);
         for (index, (view, rect)) in [
             (&self.chat, chat_rect),

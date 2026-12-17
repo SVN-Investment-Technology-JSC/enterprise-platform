@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use erp_assistant::badge::with_unread_dot;
 use erp_assistant::chat::{
-    chat_path, doc_drag_targets, parse_bridge, BridgeMessage, CallBridgeState, ChatTab, ChatTarget, DocDrag, DragPeer, PageLogLevel,
+    chat_path, doc_drag_targets, parse_bridge, BridgeMessage, ChatTab, ChatTarget, DocDrag, DragPeer, PageLogLevel,
 };
 use erp_assistant::deeplink::{self, StartupAction};
 use erp_assistant::engine::{Command, Core, CoreConfig, CoreDeps, LinkView, Snapshot};
@@ -51,6 +51,9 @@ mod context_menu;
 // Cắt màn hình kiểu Lightshot/Zalo (mục 5o): phím tắt toàn cục, nút cắt ảnh của trang chat, lớp phủ kéo chọn + chú thích.
 #[path = "tray_shot.rs"]
 mod shot_glue;
+// Cuộc gọi trong trang chat (mục 5m): mở sẵn trang chat ở nền, đổ chuông nổi trên cùng ở đúng trang chat, giữ máy thức khi gọi, tự thử lại / nối lại.
+#[path = "tray_call.rs"]
+mod call_glue;
 
 use super::bubble::{Bubble, BubbleEvent};
 use super::credential::CredentialStore;
@@ -214,6 +217,19 @@ struct App {
     meeting_probe_deadline: Option<Instant>,
     /// Trang chat của khung đang báo có cuộc gọi hoặc họp diễn ra (`call: active`): link họp từ ngoài không mở cửa sổ họp thứ hai.
     chat_calls: Vec<Remote>,
+    /// Cuộc gọi của trang chat (đổ chuông / đang gọi / rảnh), `erp_assistant::call`.
+    call: erp_assistant::call::CallWatch,
+    /// Hẹn giờ mở sẵn trang chat ở nền (sau khi app chạy / vừa liên kết) để cuộc gọi đến luôn đổ chuông ở trợ lý, kể cả khi người dùng chưa mở chat.
+    chat_boot_at: Option<Instant>,
+    /// Trang chat không tải được: hẹn giờ tự thử lại và số lần đã thử (`call::retry_delay`).
+    chat_retry_at: Option<Instant>,
+    chat_retry_attempt: u32,
+    /// Lần gần nhất bảo trang chat nối lại realtime (máy thức dậy / đổi mạng).
+    last_wake: Option<Instant>,
+    /// Trang chat sẵn sàng lúc khung CHƯA từng hiện (mở sẵn ở nền): hoãn tạo sẵn các khu tới lần khung hiện đầu tiên (đỡ tốn RAM khi chỉ cần nghe chuông).
+    prewarm_deferred: bool,
+    /// Người dùng bấm Đóng lúc đang gọi (khung chỉ thu nhỏ): gọi xong thì ẩn khung vào khay.
+    hide_after_call: bool,
     /// Cửa sổ vừa được app đưa lên trước: (cửa sổ, số lần đã đưa lại, giờ kiểm tra tiếp), xem `zorder`.
     raise: Option<(isize, u8, Instant)>,
     /// Cửa sổ công việc riêng đang mở (mục 5k), theo thứ tự dùng lâu nhất trước; số hiệu đã cấp; cửa sổ vừa đóng còn giữ ẩn cho trang rời êm.
@@ -268,6 +284,8 @@ const PREWARM_VISIBLE_GAP: Duration = Duration::from_secs(8);
 /// Tối đa số khu tạo sẵn (theo thứ tự thanh điều hướng của người dùng, khu hay dùng ở trên): mỗi khu thêm một tiến trình vẽ chừng 60–120 MB, nên không tạo hết;
 /// khu còn lại tạo khi bấm lần đầu như cũ.
 const PREWARM_MAX: usize = 4;
+/// Đang gọi thì hoãn tạo sẵn khu, kiểm lại sau chừng này.
+const PREWARM_DURING_CALL: Duration = Duration::from_secs(30);
 /// Thử dựng lại biểu tượng khay khi lần đầu lỗi: cách nhau bấy nhiêu, tối đa bấy nhiêu lần (khoảng 1 phút).
 const TRAY_RETRY_GAP: Duration = Duration::from_secs(3);
 const TRAY_RETRY_MAX: u32 = 20;
@@ -312,6 +330,9 @@ impl App {
             if self.panel_window.as_ref().is_some_and(|w| w.has_chat()) {
                 let next = chat_path(&ChatTarget::tab(self.panel.tab.chat().unwrap_or(ChatTab::Internal)));
                 self.core.send(Command::ChatSession { next });
+            } else if self.chat_boot_at.is_none() {
+                // Vừa liên kết mà chưa có trang chat: mở sẵn ở nền để nghe được cuộc gọi.
+                self.chat_boot_at = Some(Instant::now() + erp_assistant::call::CHAT_BOOT_DELAY);
             }
         }
         self.was_linked = snapshot.linked;
@@ -556,15 +577,24 @@ impl App {
         if !matches!(self.runtime, RuntimeState::Ready(_)) {
             return false;
         }
-        match PanelWindow::create(target, self.proxy.clone(), &self.base_url, &toast::data_dir()) {
-            Ok(window) => {
-                self.panel_window = Some(window);
-                true
-            }
-            Err(error) => {
-                log::warn(&format!("không tạo được khung trợ lý: {error}"));
-                self.runtime = RuntimeState::Missing(error);
-                false
+        let mut attempt = 0;
+        loop {
+            match PanelWindow::create(target, self.proxy.clone(), &self.base_url, &toast::data_dir()) {
+                Ok(window) => {
+                    self.panel_window = Some(window);
+                    return true;
+                }
+                // Trình duyệt WebView2 của bản cũ (cờ khác, vừa tự cập nhật) chưa tắt hẳn: chờ chút rồi thử lại, không coi là thiếu WebView2.
+                Err(error) if erp_assistant::call::env_mismatch(&error) && attempt < erp_assistant::call::ENV_RETRIES => {
+                    attempt += 1;
+                    log::warn(&format!("tạo khung: trình duyệt WebView2 cũ còn chạy với cờ khác, thử lại lần {attempt}"));
+                    std::thread::sleep(erp_assistant::call::ENV_RETRY_GAP);
+                }
+                Err(error) => {
+                    log::warn(&format!("không tạo được khung trợ lý: {error}"));
+                    self.runtime = RuntimeState::Missing(error);
+                    return false;
+                }
             }
         }
     }
@@ -671,6 +701,10 @@ impl App {
                 }
                 log::info(&format!("khung: hiện (trước đó {}{}, ghim {})", if hidden { "ẩn vào khay" } else { before.label() }, if zoom { ", phóng to như lần trước" } else { "" }, self.panel.pinned));
             }
+            // Trang chat đã mở sẵn ở nền từ trước: giờ khung mới hiện lần đầu thì mới tạo sẵn các khu.
+            if std::mem::take(&mut self.prewarm_deferred) && self.prewarm_at.is_none() {
+                self.prewarm_at = Some(Instant::now() + PREWARM_FIRST);
+            }
         }
         if effect.hide {
             // Ẩn vào khay (nút Đóng, Alt+F4): app vẫn chạy. Ghi chỗ + cỡ: cửa sổ giữ chỗ cho lần sổ sau. Cửa sổ công việc riêng (mục 5k) là cửa
@@ -702,6 +736,16 @@ impl App {
     }
 
     fn panel_event(&mut self, target: &EventLoopWindowTarget<UserEvent>, event: PanelEvent) {
+        // Đang đổ chuông / đang gọi: Đóng (X, Alt+F4, bấm biểu tượng) chỉ THU NHỎ xuống thanh tác vụ, không ẩn vào khay: cuộc gọi vẫn chạy trong trang
+        // chat nên người dùng phải luôn thấy đường quay lại (ẩn hẳn thì tưởng đã cúp máy mà micro vẫn mở).
+        if event == PanelEvent::Collapse && self.call.busy() {
+            if let Some(window) = self.panel_window.as_ref().filter(|w| w.is_visible()) {
+                log::info(&format!("khung: đóng khi {} → chỉ thu nhỏ (cuộc gọi vẫn tiếp tục)", self.call.phase().label()));
+                window.minimize();
+                self.hide_after_call = true;
+                return;
+            }
+        }
         let opening = matches!(event, PanelEvent::Show(_) | PanelEvent::OpenChat(_));
         if opening && !self.ensure_panel(target) {
             // Chưa có WebView2: hỏi chuyển tài khoản bằng hộp thoại của Windows (nếu đang chờ), còn lại menu rút gọn ở biểu tượng.
@@ -1330,6 +1374,8 @@ impl App {
                 match &message {
                     BridgeMessage::Ready | BridgeMessage::Unread { .. } => {
                         self.chat_error = None;
+                        self.chat_retry_at = None;
+                        self.chat_retry_attempt = 0;
                         let mut just_ready = false;
                         if let Some(window) = &mut self.panel_window {
                             if !window.chat_ready() {
@@ -1347,7 +1393,13 @@ impl App {
                             self.reload_waiting_works();
                             self.push_work_windows();
                             // Khung đã đăng nhập xong: tạo sẵn các khu ở nền (khu theo quyền do script chèn báo sau đó, nên mỗi bước kiểm lại).
-                            self.prewarm_at = Some(Instant::now() + PREWARM_FIRST);
+                            // Trang chat chỉ vừa được mở sẵn ở nền (khung chưa hiện lần nào): hoãn tới lần khung hiện đầu tiên.
+                            if self.panel.visible || self.panel_placed {
+                                self.prewarm_at = Some(Instant::now() + PREWARM_FIRST);
+                            } else {
+                                self.prewarm_deferred = true;
+                            }
+                            log::info("khung chat: trang chat sẵn sàng (nhận được cuộc gọi đến)");
                         }
                     }
                     // Trang chat báo tenant có phân hệ Trợ lý hay không: hiện/ẩn tab Trợ lý AI (mất quyền khi đang ở tab đó thì về Chat nội bộ).
@@ -1428,13 +1480,14 @@ impl App {
                         self.refresh();
                         return;
                     }
-                    // Cuộc gọi trong trang chat: đổ chuông thì hiện khung chat lên, kể cả khi đang thu nhỏ hay ẩn vào khay (trang tự vẽ hộp thoại
-                    // Nhận/Từ chối). Khung là cửa sổ thường nên đang gọi cũng không tự thu khi bấm sang ứng dụng khác.
+                    // Cuộc gọi trong trang chat: đổ chuông thì hiện khung ĐÚNG Ở TRANG CHAT (trang tự vẽ hộp thoại Nhận/Từ chối), kể cả khi đang thu nhỏ,
+                    // ẩn vào khay hay đang ở khu khác; nổi trên cùng tới khi hết chuông. Khung là cửa sổ thường nên đang gọi cũng không tự thu khi bấm
+                    // sang ứng dụng khác (`on_call_change`).
                     BridgeMessage::Call { state, .. } => {
-                        self.note_call(Remote::Chat, *state);
-                        if matches!(state, CallBridgeState::Incoming) {
-                            self.panel_event(target, PanelEvent::Show(None));
-                        }
+                        let state = *state;
+                        self.note_call(Remote::Chat, state);
+                        let change = self.call.observe(state);
+                        self.on_call_change(target, change);
                         return;
                     }
                     // Trang xin mở cuộc họp trong CỬA SỔ HỌP RIÊNG (lựa chọn "Mở cửa sổ riêng"; mặc định web vào họp ngay trong khung).
@@ -1585,7 +1638,24 @@ impl App {
         }
         let chat = self.panel_window.as_ref().and_then(|w| w.chat_deadline);
         let case = self.panel_window.as_ref().and_then(|w| w.case_deadline);
-        [self.tray_retry_at, self.save_size_at, self.prewarm_at, self.keep_visible_at, chat, case, self.layout_deadline(), self.meeting_deadline(), self.work_deadline(), self.raise.map(|(_, _, at)| at), self.shot_deadline].into_iter().flatten().min()
+        [
+            self.tray_retry_at,
+            self.save_size_at,
+            self.prewarm_at,
+            self.keep_visible_at,
+            chat,
+            case,
+            self.layout_deadline(),
+            self.meeting_deadline(),
+            self.work_deadline(),
+            self.raise.map(|(_, _, at)| at),
+            self.shot_deadline,
+            self.chat_boot_at,
+            self.chat_retry_at,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// Tạo sẵn MỘT khu (WebView + nạp trang, ở nền, không hiện) rồi hẹn bước kế. Chỉ các khu người dùng CÓ (đã được báo quyền), theo thứ tự thanh điều hướng, tối đa
@@ -1593,6 +1663,11 @@ impl App {
     fn prewarm_step(&mut self) {
         self.prewarm_at = None;
         if !self.core.is_linked() || !matches!(self.runtime, erp_assistant::system::RuntimeState::Ready(_)) {
+            return;
+        }
+        // Đang đổ chuông / đang gọi: không tạo WebView mới (tốn CPU lúc đó làm tiếng giật trên máy yếu); để sau.
+        if self.call.busy() {
+            self.prewarm_at = Some(Instant::now() + PREWARM_DURING_CALL);
             return;
         }
         let snapshot = self.snapshot();
@@ -1630,6 +1705,12 @@ impl App {
         if self.prewarm_at.is_some_and(|at| at <= now) {
             self.prewarm_step();
         }
+        if self.chat_boot_at.is_some_and(|at| at <= now) {
+            self.chat_boot_step(target);
+        }
+        if self.chat_retry_at.is_some_and(|at| at <= now) {
+            self.chat_retry_step();
+        }
         if self.keep_visible_at.is_some_and(|at| at <= now) {
             self.keep_visible_at = None;
             // Chỉ ở trạng thái thường: phóng to là kín vùng làm việc, thu nhỏ có toạ độ -32000 (kéo "vào màn hình" sẽ làm hỏng cả hai).
@@ -1651,6 +1732,8 @@ impl App {
             }
             log::warn("trang chat không phản hồi sau khi mở");
             self.chat_error = Some("Không tải được trang chat. Kiểm tra mạng rồi bấm Thử lại.".into());
+            // Trang chat là nơi nhận cuộc gọi đến: tự thử lại, không chờ người dùng bấm "Thử lại".
+            self.schedule_chat_retry();
             self.refresh();
         }
     }
@@ -1920,6 +2003,13 @@ pub fn run() {
         meeting_probe: erp_assistant::meeting::Probe::default(),
         meeting_probe_deadline: None,
         chat_calls: Vec::new(),
+        call: erp_assistant::call::CallWatch::default(),
+        chat_boot_at: None,
+        chat_retry_at: None,
+        chat_retry_attempt: 0,
+        last_wake: None,
+        prewarm_deferred: false,
+        hide_after_call: false,
         raise: None,
         works: Vec::new(),
         work_serial: 0,
@@ -1970,6 +2060,8 @@ pub fn run() {
                 if let (StartupAction::Meeting { code }, false) = (&action, silent) {
                     state.open_meeting(target, code);
                 }
+                // Mở sẵn trang chat ở nền (đã liên kết): cuộc gọi đến đổ chuông ở trợ lý ngay cả khi người dùng chưa mở khu chat lần nào.
+                state.chat_boot_at = Some(Instant::now() + erp_assistant::call::CHAT_BOOT_DELAY);
                 state.refresh();
             }
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => state.on_timers(target),
@@ -2054,8 +2146,15 @@ pub fn run() {
                         }
                     }
                 }
-                UserEvent::Bubble(BubbleEvent::Resumed) => state.core.send(Command::Reconnect { force: true }),
-                UserEvent::NetworkChanged => state.core.send(Command::Reconnect { force: false }),
+                UserEvent::Bubble(BubbleEvent::Resumed) => {
+                    state.core.send(Command::Reconnect { force: true });
+                    // Socket của trang chat (nơi nhận cuộc gọi) sau khi máy ngủ thường "treo" tới ~45 giây: bảo trang nối lại ngay.
+                    state.wake_chat(erp_assistant::call::WakeReason::Resume);
+                }
+                UserEvent::NetworkChanged => {
+                    state.core.send(Command::Reconnect { force: false });
+                    state.wake_chat(erp_assistant::call::WakeReason::Network);
+                }
                 UserEvent::Bubble(BubbleEvent::DisplayChanged) => {
                     state.keep_bubble_visible(false);
                     state.keep_visible_at = Some(Instant::now() + Duration::from_millis(400));
@@ -2086,18 +2185,27 @@ pub fn run() {
                     state.case_failed(target);
                 }
                 UserEvent::ChatLoad(url) => {
+                    let mut loaded = false;
                     if let Some(window) = &mut state.panel_window {
                         if window.has_chat() {
                             window.chat_load(url.expose());
+                            loaded = true;
                         }
                     }
                     drop(url);
+                    // Trang chat nạp lại từ đầu: cuộc gọi của trang cũ (nếu có) đã mất, trang mới tự báo lại.
+                    if loaded {
+                        state.reset_call(target);
+                    }
                     state.refresh();
                 }
                 UserEvent::ChatReset => {
                     if let Some(window) = &mut state.panel_window {
                         window.chat_reset();
                     }
+                    state.reset_call(target);
+                    state.chat_retry_at = None;
+                    state.chat_retry_attempt = 0;
                     state.reset_meeting();
                     // Tài khoản đổi/gỡ: đóng cửa sổ công việc của tài khoản cũ.
                     state.reset_works();
@@ -2108,6 +2216,8 @@ pub fn run() {
                     let ready = state.panel_window.as_ref().is_some_and(|w| w.chat_ready());
                     if !ready {
                         state.chat_error = Some(message);
+                        // Không xin được phiên cho trang chat (mất mạng lúc bật máy...): tự thử lại để không lỡ cuộc gọi.
+                        state.schedule_chat_retry();
                         state.refresh();
                     }
                 }
@@ -2124,6 +2234,10 @@ pub fn run() {
                             RuntimeState::Missing(reason)
                         }
                     };
+                    // Vừa có WebView2: mở sẵn trang chat ở nền như lúc app chạy.
+                    if matches!(state.runtime, RuntimeState::Ready(_)) && state.chat_boot_at.is_none() {
+                        state.chat_boot_at = Some(Instant::now() + erp_assistant::call::CHAT_BOOT_DELAY);
+                    }
                     state.refresh();
                 }
                 UserEvent::ApplyUpdate(installer) => {
