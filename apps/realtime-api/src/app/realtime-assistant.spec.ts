@@ -289,6 +289,18 @@ describe('RealtimeAssistantDelivery', () => {
     return { delivery, emitted, deviceUsers, stored, tick: (ms: number) => (clock += ms) };
   }
 
+  it('cuộc gọi nhỡ: thông báo loại chat mở đúng hội thoại, chỉ người có máy, không gửi người gọi, không lặp khi báo lại', async () => {
+    const { delivery, emitted } = build({ devices: [U1] });
+    const missed = { callId: 'call-9', conversationId: 'conv-9', initiatorId: ACTOR, media: 'video' as const, missedUserIds: [U1, U2, ACTOR], occurredAt: '2026-12-17T01:00:00.000Z' };
+    await delivery.missedCall('t1', missed);
+    await delivery.missedCall('t1', missed);
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toMatchObject({
+      userId: U1,
+      notice: { category: 'chat', title: 'Cuộc gọi nhỡ', body: 'Người gửi · Video', link: '/dashboard#chat/conv-9', alert: true },
+    });
+  });
+
   it('chỉ giao cho người có máy liên kết', async () => {
     const { delivery, emitted } = build({ devices: [U1] });
     await delivery.handle(event('core.chat.message', chatPayload));

@@ -516,12 +516,12 @@ describe('RealtimeCalls: có trợ lý máy tính thì chỉ trợ lý đổ chu
     await s.advance(10_000);
     s.desktop.delete(U.binh);
     s.calls.desktopLeft(T, U.binh, s.emit);
-    await s.advance(1_000);
+    await s.advance(4_000);
     expect(incomingOf(s, U.binh)).toHaveLength(1);
     await s.advance(2_000);
     const again = incomingOf(s, U.binh);
     expect(again).toHaveLength(2);
-    expect(again[1]).toMatchObject({ ringOn: 'all', ringTimeoutMs: 45_000 - 13_000 });
+    expect(again[1]).toMatchObject({ ringOn: 'all', ringTimeoutMs: 45_000 - 16_000 });
     expect(again[1]!.call.callId).toBe(call.callId);
     // Người gọi không nhận gì thêm.
     expect(s.to(U.an, 'call.incoming')).toHaveLength(0);
@@ -556,10 +556,10 @@ describe('RealtimeCalls: có trợ lý máy tính thì chỉ trợ lý đổ chu
     const s = setup();
     s.desktop.add(U.binh);
     await ringBinh(s);
-    await s.advance(41_000);
+    await s.advance(38_000);
     s.desktop.delete(U.binh);
     s.calls.desktopLeft(T, U.binh, s.emit);
-    await s.advance(3_000);
+    await s.advance(6_000);
     expect(incomingOf(s, U.binh)).toHaveLength(1);
   });
 });

@@ -188,6 +188,31 @@ export function draftsFromChat(event: IntegrationEventEnvelope): DraftFor[] {
     });
 }
 
+/** Cuộc gọi nhỡ (hết chuông / người gọi huỷ) cho người được mời mà không nhận, không tự từ chối. */
+export interface MissedCallInput {
+  readonly callId: string;
+  readonly conversationId: string;
+  readonly initiatorId: string;
+  readonly media: 'audio' | 'video';
+  readonly missedUserIds: readonly string[];
+  readonly occurredAt: string;
+}
+
+/**
+ * Thông báo "Cuộc gọi nhỡ" cho trợ lý máy tính (loại `chat`, bấm mở đúng hội thoại `/dashboard#chat/<id>`): cùng câu chữ với thông báo đẩy của
+ * mobile (`<tên người gọi> · Thoại|Video`). Mỗi (người, cuộc gọi) một mục.
+ */
+export function draftsFromMissedCall(input: MissedCallInput, callerName: string): DraftFor[] {
+  const link = safeLink(`/dashboard#chat/${input.conversationId}`) ?? FALLBACK_LINK;
+  const body = clip(`${callerName} · ${input.media === 'video' ? 'Video' : 'Thoại'}`, BODY_MAX);
+  return [...new Set(input.missedUserIds.map((id) => id.toLowerCase()))]
+    .filter((userId) => userId !== input.initiatorId.toLowerCase())
+    .map((userId) => ({
+      userId,
+      notice: { id: `m:${input.callId}`, category: 'chat' as const, title: 'Cuộc gọi nhỡ', body, link, occurredAt: input.occurredAt },
+    }));
+}
+
 /** Tin chat công việc / dự án và nhắc tên (`workspace.chat.message.created`, `workspace.mention.created`). */
 export async function draftsFromWorkChat(
   event: IntegrationEventEnvelope,
@@ -278,6 +303,22 @@ export class RealtimeAssistantDelivery {
       }
     } catch (error) {
       this.deps.log?.('assistant event failed', error);
+    }
+  }
+
+  /** Cuộc gọi nhỡ (do realtime-api biết ngay lúc hết chuông): chỉ người có máy trợ lý liên kết. Không bao giờ ném. */
+  async missedCall(tenantId: string, input: MissedCallInput): Promise<void> {
+    if (!this.enabled || input.missedUserIds.length === 0) return;
+    try {
+      const users = await this.deviceUsersOf(tenantId);
+      const wanted = input.missedUserIds.filter((id) => users.has(id.toLowerCase()));
+      if (wanted.length === 0) return;
+      const callerName = await this.deps.actorName(tenantId, input.initiatorId.toLowerCase());
+      for (const draft of draftsFromMissedCall({ ...input, missedUserIds: wanted }, callerName)) {
+        await this.deliverOne(tenantId, draft).catch((error) => this.deps.log?.('assistant missed call failed', error));
+      }
+    } catch (error) {
+      this.deps.log?.('assistant missed call failed', error);
     }
   }
 

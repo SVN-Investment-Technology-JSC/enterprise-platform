@@ -291,3 +291,33 @@ describe('Gọi cho người đang bận', () => {
     expect(s.logged('call.invite')).toEqual([expect.objectContaining({ outcome: 'busy' })]);
   });
 });
+
+describe('Báo cuộc gọi nhỡ cho trợ lý máy tính (onMissed)', () => {
+  it('hết chuông: báo đúng người nhỡ một lần; nhận máy hay từ chối thì không báo', async () => {
+    const s = setup();
+    const seen: string[][] = [];
+    s.calls.onMissed((_tenant, _call, ids) => void seen.push([...ids]));
+    await start(s);
+    await s.advance(45_000);
+    expect(seen).toEqual([[U.binh]]);
+
+    const t = setup();
+    const quiet: string[][] = [];
+    t.calls.onMissed((_tenant, _call, ids) => void quiet.push([...ids]));
+    const callId = await start(t);
+    ok(await t.calls.decline(principal(U.binh), { callId }, t.emit));
+    const second = await start(t);
+    ok(await t.calls.accept(principal(U.binh), null, { callId: second }, t.emit, 'rest'));
+    ok(await t.calls.end(principal(U.an), { callId: second }, t.emit));
+    expect(quiet).toEqual([]);
+  });
+
+  it('người gọi huỷ khi đang đổ chuông: người được mời là nhỡ', async () => {
+    const s = setup();
+    const seen: string[][] = [];
+    s.calls.onMissed((_tenant, _call, ids) => void seen.push([...ids]));
+    const callId = await start(s);
+    ok(await s.calls.end(principal(U.an), { callId }, s.emit));
+    expect(seen).toEqual([[U.binh]]);
+  });
+});

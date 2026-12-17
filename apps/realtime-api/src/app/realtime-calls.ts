@@ -48,9 +48,10 @@ const ENDED_RECORD_TTL_MS = 2 * 60 * 1000;
 const MAX_ADD_PER_REQUEST = 50;
 /**
  * Trang chat của trợ lý vừa ngắt: chờ chừng này rồi mới coi là trợ lý đã mất (trang tải lại / nối lại ngay thì không làm web đổ chuông
- * thừa). Sau đó còn đang đổ chuông thì gửi lại cuộc gọi đến cho web.
+ * thừa). Sau đó còn đang đổ chuông thì gửi lại cuộc gọi đến cho web. 6 giây: trang chat của WebView2 tải lại + bắt tay socket trên máy chậm
+ * thường mất 3-5 giây (3 giây trước đây làm web đổ chuông thừa rồi tắt).
  */
-export const DESKTOP_RECONNECT_GRACE_MS = 3_000;
+export const DESKTOP_RECONNECT_GRACE_MS = 6_000;
 /** Chuông còn ít hơn chừng này thì thôi không chuyển sang web nữa (sắp tự nhỡ). */
 const MIN_REROUTE_RING_MS = 2_000;
 /** Nhặt cuộc đang đổ chuông (`GET calls/ringing`): còn ít hơn chừng này thì không báo nữa (tới nơi đã tự nhỡ). */
@@ -240,6 +241,7 @@ export class RealtimeCalls {
   private readonly liveness = new Map<string, () => void>();
   private readonly reconnectGraceMs: number;
   private readonly log: CallLifecycleLog;
+  private missedListener: ((tenantId: string, call: CallState, missedUserIds: readonly string[]) => void) | undefined;
 
   constructor(
     private readonly store: CallStore,
@@ -265,6 +267,14 @@ export class RealtimeCalls {
     this.guestDirectory = options.guestMeetings;
     this.reconnectGraceMs = Math.max(0, options.reconnectGraceMs ?? CALL_RECONNECT_GRACE_MS);
     this.log = options.log ?? defaultCallLifecycleLog;
+  }
+
+  /**
+   * Người nghe "cuộc gọi nhỡ" (đặt sau khi dựng, ví dụ trợ lý máy tính: tránh vòng phụ thuộc). Gọi khi cuộc gọi trong hội thoại kết thúc mà có người
+   * được mời không nhận, không tự từ chối (trạng thái cuối `missed`). Lỗi không ảnh hưởng cuộc gọi.
+   */
+  onMissed(listener: (tenantId: string, call: CallState, missedUserIds: readonly string[]) => void): void {
+    this.missedListener = listener;
   }
 
   /** Ghi một dòng nhật ký vòng đời (cũng dùng ở controller khi cấp thẻ). Không bao giờ ném. */
@@ -1101,6 +1111,7 @@ export class RealtimeCalls {
         });
       }
       for (const p of call.participants) this.stopWatch(call.callId, p.userId);
+      if (!cause?.before || cause.before.status !== 'ended') this.notifyMissed(tenantId, call, cause?.before);
       for (const cancel of this.ringTimers.get(call.callId) ?? []) cancel();
       this.ringTimers.delete(call.callId);
       await Promise.allSettled(call.participants.map((p) => this.store.releaseUser(tenantId, p.userId, call.callId)));
@@ -1166,6 +1177,20 @@ export class RealtimeCalls {
         })),
       };
       this.endedPort.ended(tenantId, payload);
+    } catch {
+      // Báo hỏng không được làm hỏng cuộc gọi.
+    }
+  }
+
+  private notifyMissed(tenantId: string, call: CallState, before: CallState | undefined): void {
+    if (!this.missedListener || call.meeting || !call.conversationId) return;
+    // Chỉ người vừa chuyển từ "đang được mời" sang "nhỡ" trong lần kết thúc này.
+    const missed = call.participants
+      .filter((p) => p.status === 'missed' && (!before || statusOf(before, p.userId) === 'invited'))
+      .map((p) => p.userId);
+    if (missed.length === 0) return;
+    try {
+      this.missedListener(tenantId, call, missed);
     } catch {
       // Báo hỏng không được làm hỏng cuộc gọi.
     }

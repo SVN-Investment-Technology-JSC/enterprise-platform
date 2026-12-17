@@ -260,15 +260,16 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
     {
       // Giao thông báo cho trợ lý máy tính. Tắt bằng REALTIME_ASSISTANT_ENABLED=false (vẫn nhận và bỏ qua sự kiện, không lỗi).
       provide: RealtimeAssistantDelivery,
-      inject: [REALTIME_PLATFORM_POOL, REALTIME_STORE_REGISTRY, RealtimePresence, RealtimeGateway, PostgresAssistantInbox],
+      inject: [REALTIME_PLATFORM_POOL, REALTIME_STORE_REGISTRY, RealtimePresence, RealtimeGateway, PostgresAssistantInbox, RealtimeCalls],
       useFactory: (
         platform: ReturnType<typeof createPostgresPool>,
         stores: PostgresRealtimeStoreRegistry,
         presence: RealtimePresence,
         gateway: RealtimeGateway,
         inbox: PostgresAssistantInbox,
-      ) =>
-        new RealtimeAssistantDelivery(
+        calls: RealtimeCalls,
+      ) => {
+        const delivery = new RealtimeAssistantDelivery(
           {
             deviceUsers: async (tenantId) => {
               try {
@@ -305,7 +306,21 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
           },
           Date.now,
           featureFlag(process.env.REALTIME_ASSISTANT_ENABLED, true),
-        ),
+        );
+        // "Cuộc gọi nhỡ" hiện ngay ở trợ lý máy tính (loại chat, mở đúng hội thoại), không đợi worker.
+        calls.onMissed((tenantId, call, missedUserIds) => {
+          if (!call.conversationId) return;
+          void delivery.missedCall(tenantId, {
+            callId: call.callId,
+            conversationId: call.conversationId,
+            initiatorId: call.initiatorId,
+            media: call.media,
+            missedUserIds,
+            occurredAt: call.endedAt ?? new Date().toISOString(),
+          });
+        });
+        return delivery;
+      },
     },
     {
       provide: RealtimeDeliveryHandler,
