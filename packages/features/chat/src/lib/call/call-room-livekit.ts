@@ -5,7 +5,9 @@ import {
   RoomEvent,
   Track,
   VideoPresets,
+  createLocalAudioTrack,
   type ByteStreamReader,
+  type LocalAudioTrack,
   type Participant,
   type RemoteTrack,
 } from 'livekit-client';
@@ -25,6 +27,7 @@ import {
   type CallConnection,
   type CallDeviceKind,
   type CallParticipantView,
+  type CallQuality,
   type CallRoom,
   type CallRoomHandlers,
   type JoinMedia,
@@ -56,7 +59,46 @@ function viewOf(participant: Participant, speaking: Set<string>): CallParticipan
     screenOn: Boolean(screenTrack),
     ...(cameraTrack ? { cameraTrack } : {}),
     ...(screenTrack ? { screenTrack } : {}),
+    quality: qualityOf(participant.connectionQuality),
   };
+}
+
+function qualityOf(value: string | undefined): CallQuality {
+  return value === 'excellent' || value === 'good' || value === 'poor' || value === 'lost' ? value : 'unknown';
+}
+
+/** Lọc tiếng của micro: khử vọng, giảm ồn, tự cân âm lượng (cả khi bật mic lúc vào phòng lẫn bật lại giữa cuộc). */
+const AUDIO_CAPTURE = { echoCancellation: true, noiseSuppression: true, autoGainControl: true } as const;
+
+/** Mở micro; micro đã nhớ không còn (rút ra, đổi máy) thì dùng micro mặc định thay vì không có tiếng. Trả `Error` thay vì ném. */
+async function openMic(deviceId: string | undefined): Promise<LocalAudioTrack | Error> {
+  const asError = (error: unknown) => (error instanceof Error ? error : new Error(String(error)));
+  try {
+    return await createLocalAudioTrack({ ...AUDIO_CAPTURE, ...(deviceId ? { deviceId } : {}) });
+  } catch (error) {
+    const name = (error as { name?: unknown } | null)?.name;
+    if (deviceId && (name === 'OverconstrainedError' || name === 'NotFoundError' || name === 'DeviceNotFoundError')) {
+      try {
+        return await createLocalAudioTrack({ ...AUDIO_CAPTURE });
+      } catch (fallback) {
+        return asError(fallback);
+      }
+    }
+    return asError(error);
+  }
+}
+
+/**
+ * Làm nóng kết nối tới máy chủ LiveKit trong lúc đang đổ chuông: phân giải tên miền, bắt tay TLS (một yêu cầu HTTP kiểm tra, không vào phòng,
+ * không đụng micro/camera). Không có địa chỉ thì chỉ cần nạp thư viện (đã xong khi tới đây).
+ */
+export async function prepareLiveKitConnection(url?: string): Promise<void> {
+  if (!url) return;
+  try {
+    await new Room().prepareConnection(url);
+  } catch {
+    // Chỉ là làm nóng: lỗi thì lúc nối thật sẽ báo.
+  }
 }
 
 function connectionOf(state: ConnectionState): CallConnection {
@@ -78,7 +120,7 @@ export class LiveKitCallRoom implements CallRoom {
       // Chỉ nhận hình ở cỡ vừa ô hiển thị và chỉ gửi những lớp có người xem: tiết kiệm CPU/băng thông của máy chủ.
       adaptiveStream: true,
       dynacast: true,
-      audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      audioCaptureDefaults: AUDIO_CAPTURE,
       videoCaptureDefaults: { resolution: VideoPresets.h540.resolution },
       publishDefaults: {
         simulcast: true,
@@ -98,9 +140,12 @@ export class LiveKitCallRoom implements CallRoom {
       RoomEvent.LocalTrackPublished,
       RoomEvent.LocalTrackUnpublished,
       RoomEvent.ParticipantNameChanged,
+      RoomEvent.ConnectionQualityChanged,
     ] as const) {
       this.room.on(event, change);
     }
+    // Trình duyệt chặn tự phát tiếng (cửa sổ vừa mở chưa có thao tác của người dùng): báo để giao diện hiện nút "Bật âm thanh".
+    this.room.on(RoomEvent.AudioPlaybackStatusChanged, () => handlers.onAudioBlocked?.(!this.room.canPlaybackAudio));
     this.room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _publication, participant) => {
       if (track.kind === Track.Kind.Audio) {
         const element = track.attach();
@@ -158,12 +203,45 @@ export class LiveKitCallRoom implements CallRoom {
   }
 
   async connect(url: string, token: string, media: JoinMedia): Promise<void> {
-    await this.room.connect(url, token, { autoSubscribe: true });
+    // Mở micro SONG SONG với việc nối phòng (người dùng đã bấm Nhận/Gọi): bỏ được thời gian xin micro khỏi đường "bấm là nói được ngay".
+    // Micro hỏng (bị chiếm, rút thiết bị, bị từ chối) thì vẫn vào phòng, giao diện báo lý do.
+    const mic: Promise<LocalAudioTrack | Error> | null = media.micOn ? openMic(media.micId) : null;
+    try {
+      await this.room.connect(url, token, { autoSubscribe: true });
+    } catch (error) {
+      void mic?.then((track) => {
+        if (!(track instanceof Error)) track.stop();
+      });
+      throw error;
+    }
+    // Loa đã nhớ không còn (rút tai nghe) thì giữ loa mặc định, không lỗi.
     if (media.speakerId) await this.room.switchActiveDevice('audiooutput', media.speakerId).catch(() => undefined);
-    // Mic/camera có thể thất bại (bị chiếm, rút thiết bị): vào phòng vẫn được, giao diện báo lý do.
-    if (media.micOn) await this.setMic(true, media.micId).catch((error) => this.handlers.onDeviceError(error, 'audioinput'));
-    if (media.cameraOn) await this.setCamera(true, media.cameraId).catch((error) => this.handlers.onDeviceError(error, 'videoinput'));
+    // Đã ở trong phòng (nghe được người kia) TRƯỚC khi micro sẵn sàng: hộp xin quyền micro hay micro chậm không chặn việc vào phòng.
+    if (mic) void this.publishMic(mic);
+    if (media.cameraOn) void this.setCamera(true, media.cameraId).catch((error) => this.handlers.onDeviceError(error, 'videoinput'));
+    // Phòng vừa nối mà trình duyệt đã chặn phát tiếng: báo ngay (sự kiện chỉ bắn khi trạng thái đổi).
+    if (!this.room.canPlaybackAudio) this.handlers.onAudioBlocked?.(true);
     this.handlers.onChange();
+  }
+
+  private async publishMic(pending: Promise<LocalAudioTrack | Error>): Promise<void> {
+    const track = await pending;
+    if (track instanceof Error) {
+      this.handlers.onDeviceError(track, 'audioinput');
+      return;
+    }
+    try {
+      await this.room.localParticipant.publishTrack(track, { source: Track.Source.Microphone });
+    } catch (error) {
+      track.stop();
+      this.handlers.onDeviceError(error, 'audioinput');
+    }
+    this.handlers.onChange();
+  }
+
+  async startAudio(): Promise<void> {
+    await this.room.startAudio();
+    this.handlers.onAudioBlocked?.(!this.room.canPlaybackAudio);
   }
 
   disconnect(): void {

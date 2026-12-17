@@ -1,5 +1,6 @@
 import { TokenVerifier } from 'livekit-server-sdk';
 import { RealtimeCallsController } from './realtime-calls.controller';
+import { RealtimeOriginPolicy } from './realtime.gateway';
 
 const ENV = { LIVEKIT_URL: 'wss://call.example.vn', LIVEKIT_API_KEY: 'khoa-api', LIVEKIT_API_SECRET: 'bi-mat-rat-dai-de-ky-hmac-256-bit-xxxxxxxx' };
 const principal = { tenantId: 't1', userId: 'u1', displayName: 'Nguyễn An', email: 'an@x.vn' };
@@ -12,8 +13,16 @@ describe('RealtimeCallsController', () => {
     process.env = { ...saved };
   });
 
+  const emitted: unknown[] = [];
+  const gateway = { callEmitter: () => ({ user: async (event: unknown) => void emitted.push(event) }) };
   const controller = (calls: Record<string, unknown>, authenticate = jest.fn().mockResolvedValue(principal)) =>
-    new RealtimeCallsController({ authenticate } as never, calls as never);
+    new RealtimeCallsController(
+      { authenticate } as never,
+      { lifecycle: jest.fn(), sinceStart: () => undefined, settings: { enabled: true, maxParticipants: 50 }, ...calls } as never,
+      null,
+      gateway as never,
+      new RealtimeOriginPolicy(['https://erp.example.vn']),
+    );
 
   it('phiên hết hạn thì 401, cả cấu hình lẫn thẻ', async () => {
     const c = controller({ settings: { enabled: true, maxParticipants: 50 } }, jest.fn().mockRejectedValue(new Error('x')));
@@ -53,10 +62,72 @@ describe('RealtimeCallsController', () => {
     expect(claims.sub).toBe('u1');
   });
 
-  it('calls/config: trả cấu hình theo công ty của người gọi (trần số người đã thu hẹp theo gói)', async () => {
+  it('calls/config: trả cấu hình theo công ty của người gọi (trần số người đã thu hẹp theo gói) và địa chỉ LiveKit để làm nóng kết nối', async () => {
     const settingsFor = jest.fn().mockResolvedValue({ enabled: true, maxParticipants: 8 });
+    Object.assign(process.env, { LIVEKIT_URL: '', LIVEKIT_API_KEY: '', LIVEKIT_API_SECRET: '' });
     expect(await controller({ settingsFor }).config(request)).toEqual({ enabled: true, maxParticipants: 8 });
     expect(settingsFor).toHaveBeenCalledWith('t1');
+    Object.assign(process.env, ENV);
+    expect(await controller({ settingsFor }).config(request)).toEqual({ enabled: true, maxParticipants: 8, liveKitUrl: 'wss://call.example.vn' });
+    settingsFor.mockResolvedValueOnce({ enabled: false, maxParticipants: 8 });
+    expect(await controller({ settingsFor }).config(request)).toEqual({ enabled: false, maxParticipants: 8 });
+  });
+
+  describe('REST nhận / từ chối / rời / nhịp tim', () => {
+    const state = { callId: CALL, hostId: 'u0', startedAt: '2026-12-17T00:00:00.000Z', participants: [] };
+
+    it('accept: nhận + thẻ vào phòng trong một lượt, gọi đúng logic chung (không socket, kênh rest) và phát sự kiện qua gateway', async () => {
+      Object.assign(process.env, ENV);
+      const accept = jest.fn(async (_p: unknown, _socket: unknown, _raw: unknown, emit: { user: (e: unknown) => Promise<void> }) => {
+        await emit.user({ event: 'call.state' });
+        return { ok: true, call: state };
+      });
+      const lifecycle = jest.fn();
+      const response = await controller({ accept, lifecycle }).accept(request, CALL);
+      expect(accept).toHaveBeenCalledWith(principal, null, { callId: CALL }, expect.any(Object), 'rest');
+      expect(emitted).toContainEqual({ event: 'call.state' });
+      if (!response.ok) throw new Error('expected ok');
+      expect(response.call).toBe(state);
+      expect(response.token).toMatchObject({ url: 'wss://call.example.vn', roomName: `ep-t1-${CALL}`, identity: 'u1', isHost: false });
+      const claims = await new TokenVerifier(ENV.LIVEKIT_API_KEY, ENV.LIVEKIT_API_SECRET).verify(response.token.token);
+      expect(claims.video?.room).toBe(`ep-t1-${CALL}`);
+      expect(lifecycle).toHaveBeenCalledWith('call.token', expect.objectContaining({ callId: CALL, userId: 'u1', via: 'accept' }));
+    });
+
+    it('accept: lỗi nghiệp vụ là HTTP 200 { ok: false }; chưa đăng nhập 401; chưa cấu hình LiveKit "not_supported"; lỗi bất ngờ "unavailable"', async () => {
+      Object.assign(process.env, ENV);
+      const accept = jest.fn().mockResolvedValueOnce({ ok: false, error: 'ended', message: 'Cuộc gọi đã kết thúc.' });
+      expect(await controller({ accept }).accept(request, CALL)).toEqual({ ok: false, error: 'ended', message: 'Cuộc gọi đã kết thúc.' });
+      await expect(controller({ accept }, jest.fn().mockRejectedValue(new Error('x'))).accept(request, CALL)).rejects.toMatchObject({ status: 401 });
+      accept.mockRejectedValueOnce(new Error('valkey down'));
+      expect(await controller({ accept }).accept(request, CALL)).toMatchObject({ ok: false, error: 'unavailable' });
+      Object.assign(process.env, { LIVEKIT_URL: '', LIVEKIT_API_KEY: '', LIVEKIT_API_SECRET: '' });
+      accept.mockClear();
+      expect(await controller({ accept }).accept(request, CALL)).toMatchObject({ ok: false, error: 'not_supported' });
+      expect(accept).not.toHaveBeenCalled();
+    });
+
+    it('trang lạ (Origin không được phép) bị chặn 403; app không gửi Origin vẫn dùng được', async () => {
+      Object.assign(process.env, ENV);
+      const decline = jest.fn().mockResolvedValue({ ok: true, call: state });
+      const evil = { headers: { cookie: 'ep_access=abc', origin: 'https://evil.example' } } as never;
+      await expect(controller({ decline }).decline(evil, CALL)).rejects.toMatchObject({ status: 403 });
+      expect(decline).not.toHaveBeenCalled();
+      const ours = { headers: { cookie: 'ep_access=abc', origin: 'https://erp.example.vn' } } as never;
+      expect(await controller({ decline }).decline(ours, CALL)).toEqual({ ok: true });
+      expect(await controller({ decline }).decline(request, CALL)).toEqual({ ok: true });
+      expect(decline).toHaveBeenCalledWith(principal, { callId: CALL }, expect.any(Object), 'rest');
+    });
+
+    it('decline / end trả { ok: true } hoặc lỗi nghiệp vụ; heartbeat trả trạng thái như socket', async () => {
+      const end = jest.fn().mockResolvedValueOnce({ ok: true, call: state }).mockResolvedValueOnce({ ok: false, error: 'forbidden', message: 'Bạn không thuộc cuộc gọi này.' });
+      expect(await controller({ end }).end(request, CALL)).toEqual({ ok: true });
+      expect(await controller({ end }).end(request, CALL)).toEqual({ ok: false, error: 'forbidden', message: 'Bạn không thuộc cuộc gọi này.' });
+      expect(end).toHaveBeenCalledWith(principal, { callId: CALL }, expect.any(Object), 'rest');
+      const heartbeat = jest.fn().mockResolvedValue({ ok: true, call: state });
+      expect(await controller({ heartbeat }).heartbeat(request, CALL)).toEqual({ ok: true, call: state });
+      expect(heartbeat).toHaveBeenCalledWith(principal, { callId: CALL }, null, expect.any(Object));
+    });
   });
 
   it('calls/:id/recording: cho phép thì ok; tính năng bị tắt thì 403 TENANT_FEATURE_DISABLED kèm thông báo; chưa tham gia 403; hết cuộc 404', async () => {

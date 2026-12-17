@@ -307,7 +307,8 @@ describe('Họp bằng link: chủ phòng', () => {
 
   it('socket ngắt: người đó tự rời phòng họp', async () => {
     const { s, callId } = await room();
-    await s.calls.forgetSocket(`sock-${U.chi}`, s.emit);
+    // Hết thời gian chờ nối lại (đi thẳng: bộ hẹn giờ của bài thử này không chạy).
+    await s.calls.forgetSocket(`sock-${U.chi}`, s.emit, { immediate: true });
     expect((await s.store.get(T, callId))?.participants.find((p) => p.userId === U.chi)?.status).toBe('left');
     expect(await s.store.userCall(T, U.chi)).toBeNull();
   });

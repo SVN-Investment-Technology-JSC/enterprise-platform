@@ -10,6 +10,7 @@ const CALL_RECORD_ACTION = 'core.chat.call.record';
 import {
   CALL_DEFAULT_MAX_PARTICIPANTS,
   CALL_HEARTBEAT_TTL_MS,
+  CALL_RECONNECT_GRACE_MS,
   CALL_INCOMING_EVENT,
   CALL_MODERATE_ACTIONS,
   CALL_RING_TIMEOUT_MS,
@@ -47,9 +48,10 @@ const ENDED_RECORD_TTL_MS = 2 * 60 * 1000;
 const MAX_ADD_PER_REQUEST = 50;
 /**
  * Trang chat của trợ lý vừa ngắt: chờ chừng này rồi mới coi là trợ lý đã mất (trang tải lại / nối lại ngay thì không làm web đổ chuông
- * thừa). Sau đó còn đang đổ chuông thì gửi lại cuộc gọi đến cho web.
+ * thừa). Sau đó còn đang đổ chuông thì gửi lại cuộc gọi đến cho web. 6 giây: trang chat của WebView2 tải lại + bắt tay socket trên máy chậm
+ * thường mất 3-5 giây (3 giây trước đây làm web đổ chuông thừa rồi tắt).
  */
-export const DESKTOP_RECONNECT_GRACE_MS = 3_000;
+export const DESKTOP_RECONNECT_GRACE_MS = 6_000;
 /** Chuông còn ít hơn chừng này thì thôi không chuyển sang web nữa (sắp tự nhỡ). */
 const MIN_REROUTE_RING_MS = 2_000;
 /** Nhặt cuộc đang đổ chuông (`GET calls/ringing`): còn ít hơn chừng này thì không báo nữa (tới nơi đã tự nhỡ). */
@@ -63,6 +65,27 @@ export interface CallEmitter {
   /** Gửi vào phòng cá nhân của một người (mọi thiết bị của họ). */
   user(event: RealtimeEventEnvelope): Promise<void>;
 }
+
+/** Thao tác đến từ đâu: socket realtime hay REST (`POST calls/:id/accept|decline|end|heartbeat`). Chỉ để ghi nhật ký. */
+export type CallChannel = 'socket' | 'rest';
+
+/**
+ * Nhật ký vòng đời cuộc gọi: MỘT dòng JSON mỗi việc (mời, chuông, nhận, từ chối, hết giờ, cấp thẻ, rời, kết thúc, nhặt chuông), chỉ chứa id và số
+ * đo (không tên, không số điện thoại, không thẻ), để chẩn đoán sau sự cố (trạng thái cuộc gọi chỉ ở Valkey và bị xoá 2 phút sau khi kết thúc).
+ */
+export type CallLifecycleLog = (event: string, fields: Readonly<Record<string, unknown>>) => void;
+
+const lifecycleLogger = new Logger('CallLifecycle');
+
+/** Mặc định: in qua Logger của Nest (stdout của container), không bao giờ ném. Chạy thử nghiệm (Jest đặt `NODE_ENV=test`) thì im. */
+export const defaultCallLifecycleLog: CallLifecycleLog = (event, fields) => {
+  if (process.env['NODE_ENV'] === 'test') return;
+  try {
+    lifecycleLogger.log(JSON.stringify({ event, at: new Date().toISOString(), ...fields }));
+  } catch {
+    // Ghi nhật ký hỏng không được làm hỏng cuộc gọi.
+  }
+};
 
 export interface RealtimeCallsOptions {
   /** Tắt khi chưa cấu hình LiveKit hoặc đặt `CALL_ENABLED=false`. */
@@ -82,6 +105,10 @@ export interface RealtimeCallsOptions {
   readonly limits?: CallTenantLimits;
   /** Tra cuộc họp KHÁCH được vào (đường nội bộ của core). Vắng thì khách không vào được (người trong công ty không ảnh hưởng). */
   readonly guestMeetings?: MeetingGuestDirectory;
+  /** Socket của người đang trong cuộc ngắt thì chờ chừng này (nối lại + nhịp tim) rồi mới cho rời; 0 = rời ngay như trước. */
+  readonly reconnectGraceMs?: number;
+  /** Nhật ký vòng đời cuộc gọi; vắng thì in JSON một dòng qua Logger. */
+  readonly log?: CallLifecycleLog;
 }
 
 const fail = (error: CallErrorCode, message: string): CallAck => ({ ok: false, error, message });
@@ -207,6 +234,14 @@ export class RealtimeCalls {
   /** Cuộc gọi mà từng socket đã tham gia (để dọn khi socket ngắt). */
   private readonly sockets = new Map<string, Map<string, Tracked>>();
   private readonly inviteLog = new Map<string, number[]>();
+  /**
+   * Người đang trong cuộc mà không còn socket nào giữ (socket vừa ngắt, hoặc nhận máy bằng REST): hẹn giờ kiểm "còn sống không" theo
+   * `callId:userId`. Có nhịp tim mới thì thôi; quá hạn mà không thấy thì cho rời như trước.
+   */
+  private readonly liveness = new Map<string, () => void>();
+  private readonly reconnectGraceMs: number;
+  private readonly log: CallLifecycleLog;
+  private missedListener: ((tenantId: string, call: CallState, missedUserIds: readonly string[]) => void) | undefined;
 
   constructor(
     private readonly store: CallStore,
@@ -230,6 +265,31 @@ export class RealtimeCalls {
     this.meetingDirectory = options.meetings;
     this.tenantLimits = options.limits;
     this.guestDirectory = options.guestMeetings;
+    this.reconnectGraceMs = Math.max(0, options.reconnectGraceMs ?? CALL_RECONNECT_GRACE_MS);
+    this.log = options.log ?? defaultCallLifecycleLog;
+  }
+
+  /**
+   * Người nghe "cuộc gọi nhỡ" (đặt sau khi dựng, ví dụ trợ lý máy tính: tránh vòng phụ thuộc). Gọi khi cuộc gọi trong hội thoại kết thúc mà có người
+   * được mời không nhận, không tự từ chối (trạng thái cuối `missed`). Lỗi không ảnh hưởng cuộc gọi.
+   */
+  onMissed(listener: (tenantId: string, call: CallState, missedUserIds: readonly string[]) => void): void {
+    this.missedListener = listener;
+  }
+
+  /** Ghi một dòng nhật ký vòng đời (cũng dùng ở controller khi cấp thẻ). Không bao giờ ném. */
+  lifecycle(event: string, fields: Readonly<Record<string, unknown>>): void {
+    try {
+      this.log(event, fields);
+    } catch {
+      // bỏ qua
+    }
+  }
+
+  /** Số mili giây kể từ lúc cuộc gọi bắt đầu đổ chuông (để đo "bắt máy sau bao lâu", "thẻ cấp sau bao lâu"). */
+  sinceStart(call: Pick<CallState, 'startedAt'> | null | undefined): number | undefined {
+    const started = call ? Date.parse(call.startedAt) : Number.NaN;
+    return Number.isFinite(started) ? Math.max(0, this.now() - started) : undefined;
   }
 
   /** Khách vào họp được không (đã cấu hình đường tra cuộc họp cho khách). */
@@ -396,7 +456,7 @@ export class RealtimeCalls {
       await this.store.releaseUser(tenantId, principal.userId, callId);
       // Ai cũng đang bận: vẫn ghi thẻ cuộc gọi "máy bận" vào hội thoại (người gọi thấy "Người nhận đang bận", người bận thấy và được báo
       // "Cuộc gọi nhỡ") thay vì lặng lẽ bỏ qua.
-      this.logEnded(tenantId, {
+      const busyCall: CallState = {
         callId,
         conversationId,
         media,
@@ -409,7 +469,11 @@ export class RealtimeCalls {
         startedAt,
         endedAt: startedAt,
         endReason: 'busy',
-      });
+      };
+      this.logEnded(tenantId, busyCall);
+      this.lifecycle('call.invite', { tenantId, callId, userId: principal.userId, media, outcome: 'busy', busy: participants.length - 1 });
+      // Người bận đang ở cuộc khác vẫn được báo ngay (giao diện đang gọi hiện "X vừa gọi bạn") thay vì chỉ thấy thẻ "nhỡ" sau khi xong cuộc.
+      await this.broadcastState(tenantId, busyCall, emit, [principal.userId]);
       return fail('busy', invitees.length === 1 ? 'Người này đang trong một cuộc gọi khác.' : 'Mọi người đều đang bận.');
     }
 
@@ -428,6 +492,15 @@ export class RealtimeCalls {
     await this.store.create(tenantId, call, CALL_RECORD_TTL_MS);
     this.track(socketId, { tenantId, callId, userId: principal.userId });
     this.scheduleRing(tenantId, callId, emit);
+    this.lifecycle('call.invite', {
+      tenantId,
+      callId,
+      userId: principal.userId,
+      media,
+      outcome: 'ringing',
+      invited: ringing,
+      busy: participants.filter((p) => p.status === 'busy').map((p) => p.userId),
+    });
     await this.ring(tenantId, call, ringing, emit, principal.userId);
     return { ok: true, call };
   }
@@ -547,11 +620,17 @@ export class RealtimeCalls {
     return fail('unavailable', 'Chưa vào được cuộc họp, vui lòng thử lại.');
   }
 
-  async accept(principal: TenantUserPrincipal, socketId: string, raw: unknown, emit: CallEmitter): Promise<CallAck> {
+  /**
+   * Nhận cuộc gọi. Dùng chung cho socket `call.accept` (`socketId` = socket nhận; ngắt socket đó là rời cuộc, có thời gian chờ nối lại) và REST
+   * `POST calls/:id/accept` (`socketId = null`: chưa có socket nào giữ người này, máy chủ chờ nhịp tim như khi socket vừa ngắt). Phát cùng sự
+   * kiện cho mọi bên: người gọi thấy "đã nhận", thiết bị khác của người nhận tắt chuông, huỷ push.
+   */
+  async accept(principal: TenantUserPrincipal, socketId: string | null, raw: unknown, emit: CallEmitter, via: CallChannel = 'socket'): Promise<CallAck> {
     const callId = this.callIdOf(raw);
     if (!callId) return fail('invalid', 'Yêu cầu không hợp lệ.');
     const { tenantId, userId } = principal;
     if ((await this.store.claimUser(tenantId, userId, callId, CALL_HEARTBEAT_TTL_MS)) !== null) {
+      this.lifecycle('call.accept', { tenantId, callId, userId, via, ok: false, error: 'busy' });
       return fail('busy', 'Bạn đang trong một cuộc gọi khác.');
     }
     const at = new Date(this.now()).toISOString();
@@ -569,16 +648,34 @@ export class RealtimeCalls {
     });
     if (!outcome.ok) {
       await this.store.releaseUser(tenantId, userId, callId);
+      this.lifecycle('call.accept', { tenantId, callId, userId, via, ok: false, error: outcome.error, sinceStartMs: this.sinceStart(seen.before) });
       return outcome;
     }
-    this.track(socketId, { tenantId, callId, userId });
+    await this.store.markSeen(tenantId, callId, userId, CALL_HEARTBEAT_TTL_MS).catch(() => undefined);
+    const entry: Tracked = { tenantId, callId, userId };
+    if (socketId) {
+      this.track(socketId, entry);
+      this.stopWatch(callId, userId);
+    } else if (!this.trackedLocally(callId, userId)) {
+      // Nhận bằng REST: chưa socket nào giữ người này. Nhịp tim (socket hoặc REST) giữ họ trong cuộc; im lặng quá hạn thì coi như đã rời.
+      this.watch(entry, CALL_HEARTBEAT_TTL_MS, emit, 'heartbeat_lost');
+    }
+    this.lifecycle('call.accept', {
+      tenantId,
+      callId,
+      userId,
+      via,
+      ok: true,
+      again: seen.before ? statusOf(seen.before, userId) === 'joined' : false,
+      sinceStartMs: this.sinceStart(outcome.call),
+    });
     // Nhận ở một thiết bị: các thiết bị khác của người này (kể cả điện thoại đang đổ chuông) tắt chuông.
     this.pushCancels(tenantId, seen.before, outcome.call, userId);
     await this.broadcastState(tenantId, outcome.call, emit);
     return outcome;
   }
 
-  async decline(principal: TenantUserPrincipal, raw: unknown, emit: CallEmitter): Promise<CallAck> {
+  async decline(principal: TenantUserPrincipal, raw: unknown, emit: CallEmitter, via: CallChannel = 'socket'): Promise<CallAck> {
     const callId = this.callIdOf(raw);
     if (!callId) return fail('invalid', 'Yêu cầu không hợp lệ.');
     const { tenantId, userId } = principal;
@@ -593,6 +690,15 @@ export class RealtimeCalls {
       const next = settle(withStatus(call, userId, 'declined', at), at);
       return { next, result: { ok: true, call: next } as CallAck };
     });
+    this.lifecycle('call.decline', {
+      tenantId,
+      callId,
+      userId,
+      via,
+      ok: outcome.ok,
+      ...(outcome.ok ? { changed: seen.before ? statusOf(seen.before, userId) === 'invited' && seen.before.status !== 'ended' : false } : { error: outcome.error }),
+      sinceStartMs: this.sinceStart(seen.before),
+    });
     if (!outcome.ok) return outcome;
     await this.store.releaseUser(tenantId, userId, callId);
     await this.afterChange(tenantId, outcome.call, emit, { before: seen.before, actorId: userId });
@@ -603,11 +709,11 @@ export class RealtimeCalls {
    * Rời cuộc gọi. Người gọi bấm trong lúc đang đổ chuông là "huỷ" cho cả cuộc. Chủ phòng gửi `all: true` thì kết thúc cho tất cả
    * (đóng phòng LiveKit, mọi người ra).
    */
-  async end(principal: TenantUserPrincipal, raw: unknown, emit: CallEmitter): Promise<CallAck> {
+  async end(principal: TenantUserPrincipal, raw: unknown, emit: CallEmitter, via: CallChannel = 'socket'): Promise<CallAck> {
     const callId = this.callIdOf(raw);
     if (!callId) return fail('invalid', 'Yêu cầu không hợp lệ.');
     if (objectOf(raw)['all'] === true) return this.endForAll(principal, callId, emit);
-    return this.leave(principal.tenantId, principal.userId, callId, emit);
+    return this.leave(principal.tenantId, principal.userId, callId, emit, via === 'rest' ? 'hangup_rest' : 'hangup');
   }
 
   /** Chủ phòng mời thêm người (cùng công ty) vào cuộc gọi đang diễn ra; cuộc gọi trở thành phòng họp. */
@@ -691,8 +797,12 @@ export class RealtimeCalls {
     return this.runModeration(tenantId, callId, target, action, emit, call);
   }
 
-  /** Nhịp tim: gia hạn dấu bận và trả trạng thái hiện tại để client biết cuộc gọi còn không. */
-  async heartbeat(principal: TenantUserPrincipal, raw: unknown): Promise<CallAck> {
+  /**
+   * Nhịp tim: gia hạn dấu bận và trả trạng thái hiện tại để client biết cuộc gọi còn không. Người đang trong cuộc: ghi "còn sống" (dùng chung
+   * giữa các replica) và, nếu đến từ socket, cho socket đó giữ người này trong cuộc (socket vừa nối lại sau khi rớt mạng / bị ngắt vì token hết
+   * hạn thì KHÔNG bị cho rời).
+   */
+  async heartbeat(principal: TenantUserPrincipal, raw: unknown, socketId: string | null = null, emit?: CallEmitter): Promise<CallAck> {
     const callId = this.callIdOf(raw);
     if (!callId) return fail('invalid', 'Yêu cầu không hợp lệ.');
     const call = await this.store.get(principal.tenantId, callId);
@@ -701,6 +811,22 @@ export class RealtimeCalls {
     if (status === undefined) return fail('forbidden', 'Bạn không thuộc cuộc gọi này.');
     if (call.status !== 'ended' && (status === 'joined' || status === 'invited')) {
       await this.store.refreshUser(principal.tenantId, principal.userId, callId, status === 'joined' ? CALL_HEARTBEAT_TTL_MS : this.ringTimeoutMs + 15_000);
+    }
+    if (call.status !== 'ended' && status === 'joined') {
+      const { tenantId, userId } = principal;
+      await this.store.markSeen(tenantId, callId, userId, CALL_HEARTBEAT_TTL_MS).catch(() => undefined);
+      const entry: Tracked = { tenantId, callId, userId };
+      const waiting = this.liveness.has(`${callId}:${userId}`);
+      if (socketId) {
+        const fresh = !this.sockets.get(socketId)?.has(callId);
+        this.track(socketId, entry);
+        this.stopWatch(callId, userId);
+        if (fresh && waiting) this.lifecycle('call.reattach', { tenantId, callId, userId, via: 'socket' });
+      } else if (emit && !this.trackedLocally(callId, userId)) {
+        // REST: không có socket nào giữ; gia hạn chờ thêm một lượt nhịp tim.
+        this.watch(entry, CALL_HEARTBEAT_TTL_MS, emit, 'heartbeat_lost');
+        if (waiting) this.lifecycle('call.reattach', { tenantId, callId, userId, via: 'rest' });
+      }
     }
     return { ok: true, call };
   }
@@ -731,18 +857,28 @@ export class RealtimeCalls {
   async ringing(principal: TenantUserPrincipal): Promise<CallRingingResponse> {
     if (!this.enabled) return { items: [] };
     const { tenantId, userId } = principal;
+    // Ghi lý do khi KHÔNG có gì (để lần sau biết vì sao "đang đổ chuông mà nhặt không thấy"): không có dấu bận / có dấu nhưng không phải
+    // đang được mời / cuộc đã hết / chuông sắp tắt / kho lỗi.
+    const empty = (reason: string, extra: Record<string, unknown> = {}): CallRingingResponse => {
+      this.lifecycle('call.ringing', { tenantId, userId, found: false, reason, ...extra });
+      return { items: [] };
+    };
     try {
       const callId = await this.store.userCall(tenantId, userId);
-      if (!callId) return { items: [] };
+      if (!callId) return empty('no_busy_key');
       const call = await this.store.get(tenantId, callId);
-      const me = call?.participants.find((p) => p.userId === userId);
-      if (!call || call.status === 'ended' || me?.status !== 'invited') return { items: [] };
+      if (!call) return empty('call_missing', { callId });
+      if (call.status === 'ended') return empty('ended', { callId });
+      const me = call.participants.find((p) => p.userId === userId);
+      if (me?.status !== 'invited') return empty('not_invited', { callId, status: me?.status ?? null });
       const invitedAt = Date.parse(me.invitedAt ?? call.startedAt);
       const left = this.ringTimeoutMs - (this.now() - (Number.isFinite(invitedAt) ? invitedAt : this.now()));
-      if (left < MIN_PICKUP_RING_MS) return { items: [] };
-      return { items: [{ call, ringTimeoutMs: Math.min(left, this.ringTimeoutMs), ringOn: await this.ringTarget(tenantId, userId) }] };
+      if (left < MIN_PICKUP_RING_MS) return empty('ring_over', { callId, leftMs: left });
+      const ringOn = await this.ringTarget(tenantId, userId);
+      this.lifecycle('call.ringing', { tenantId, callId, userId, found: true, leftMs: left, ringOn });
+      return { items: [{ call, ringTimeoutMs: Math.min(left, this.ringTimeoutMs), ringOn }] };
     } catch {
-      return { items: [] };
+      return empty('store_error');
     }
   }
 
@@ -758,12 +894,73 @@ export class RealtimeCalls {
     }, DESKTOP_RECONNECT_GRACE_MS);
   }
 
-  /** Socket ngắt: mọi cuộc gọi socket này đang tham gia coi như đã rời (đóng tab, mất mạng). */
-  async forgetSocket(socketId: string, emit: CallEmitter): Promise<void> {
+  /**
+   * Socket ngắt (đóng tab, mất mạng, đổi mạng, máy chủ ngắt vì access token hết hạn). Trước đây người đó rời cuộc NGAY, nên cuộc 1-1 kết thúc
+   * cả khi chỉ socket tín hiệu chập chờn mà tiếng (LiveKit) vẫn tốt. Nay: chờ {@link CALL_RECONNECT_GRACE_MS}; thiết bị nối lại và gửi nhịp tim
+   * (socket hoặc REST) trong lúc đó thì ở lại; không thì rời như trước. `immediate` (đóng hẳn có chủ ý) thì rời ngay.
+   */
+  async forgetSocket(socketId: string, emit: CallEmitter, options: { readonly immediate?: boolean } = {}): Promise<void> {
     const tracked = this.sockets.get(socketId);
     this.sockets.delete(socketId);
     if (!tracked) return;
-    await Promise.allSettled([...tracked.values()].map((entry) => this.leave(entry.tenantId, entry.userId, entry.callId, emit)));
+    const entries = [...tracked.values()];
+    if (options.immediate || this.reconnectGraceMs <= 0) {
+      await Promise.allSettled(entries.map((entry) => this.leave(entry.tenantId, entry.userId, entry.callId, emit, 'socket_closed')));
+      return;
+    }
+    for (const entry of entries) {
+      // Socket khác (tab khác, thiết bị khác cùng người) vẫn đang giữ người này trong cuộc thì không cần chờ.
+      if (this.trackedLocally(entry.callId, entry.userId)) continue;
+      this.lifecycle('call.socket_lost', { tenantId: entry.tenantId, callId: entry.callId, userId: entry.userId, graceMs: this.reconnectGraceMs });
+      this.watch(entry, this.reconnectGraceMs, emit, 'socket_lost');
+    }
+  }
+
+  /** Hẹn kiểm "người này còn sống trong cuộc không" sau `windowMs`; hẹn mới thay hẹn cũ. */
+  private watch(entry: Tracked, windowMs: number, emit: CallEmitter, cause: string): void {
+    const key = `${entry.callId}:${entry.userId}`;
+    this.liveness.get(key)?.();
+    const since = this.now();
+    const cancel = this.schedule(() => {
+      if (this.liveness.get(key) === cancel) this.liveness.delete(key);
+      void this.checkAlive(entry, since, emit, cause).catch(() => undefined);
+    }, windowMs);
+    this.liveness.set(key, cancel);
+  }
+
+  private stopWatch(callId: string, userId: string): void {
+    const key = `${callId}:${userId}`;
+    this.liveness.get(key)?.();
+    this.liveness.delete(key);
+  }
+
+  /** Có socket nào ở replica này đang giữ người này trong cuộc `callId` không. */
+  private trackedLocally(callId: string, userId: string): boolean {
+    for (const map of this.sockets.values()) if (map.get(callId)?.userId === userId) return true;
+    return false;
+  }
+
+  private async checkAlive(entry: Tracked, since: number, emit: CallEmitter, cause: string): Promise<void> {
+    const { tenantId, callId, userId } = entry;
+    if (this.trackedLocally(callId, userId)) return;
+    const call = await this.store.get(tenantId, callId);
+    const status = call ? statusOf(call, userId) : undefined;
+    if (!call || call.status === 'ended' || (status !== 'joined' && status !== 'invited')) return;
+    // Có nhịp tim sau lúc bắt đầu chờ (ở replica khác, hoặc qua REST): còn sống, chờ thêm một lượt nhịp tim.
+    const seen = await this.store.lastSeen(tenantId, callId, userId).catch(() => null);
+    if (seen !== null && seen > since) {
+      const remaining = seen + CALL_HEARTBEAT_TTL_MS - this.now();
+      if (remaining > 0) {
+        const key = `${callId}:${userId}`;
+        const cancel = this.schedule(() => {
+          if (this.liveness.get(key) === cancel) this.liveness.delete(key);
+          void this.checkAlive(entry, seen, emit, 'heartbeat_lost').catch(() => undefined);
+        }, remaining);
+        this.liveness.set(key, cancel);
+        return;
+      }
+    }
+    await this.leave(tenantId, userId, callId, emit, cause);
   }
 
   private async runModeration(
@@ -790,7 +987,7 @@ export class RealtimeCalls {
           );
         }
         await this.media.removeParticipant(room, target).catch(() => undefined);
-        return this.leave(tenantId, target, callId, emit);
+        return this.leave(tenantId, target, callId, emit, 'kicked');
       }
     } catch {
       return fail('unavailable', 'Máy chủ cuộc gọi chưa phản hồi, vui lòng thử lại.');
@@ -819,11 +1016,12 @@ export class RealtimeCalls {
       return { next, result: { ok: true, call: next } as CallAck };
     });
     if (!outcome.ok) return outcome;
-    await this.afterChange(tenantId, outcome.call, emit, { before: seen.before, actorId: userId });
+    await this.afterChange(tenantId, outcome.call, emit, { before: seen.before, actorId: userId, cause: 'end_all' });
     return outcome;
   }
 
-  private async leave(tenantId: string, userId: string, callId: string, emit: CallEmitter): Promise<CallAck> {
+  private async leave(tenantId: string, userId: string, callId: string, emit: CallEmitter, cause = 'hangup'): Promise<CallAck> {
+    this.stopWatch(callId, userId);
     const at = new Date(this.now()).toISOString();
     const seen: { before?: CallState } = {};
     const outcome = await this.store.mutate(tenantId, callId, (call) => {
@@ -840,9 +1038,13 @@ export class RealtimeCalls {
       return { next, result: { ok: true, call: next } as CallAck };
     });
     if (!outcome.ok) return outcome;
+    const wasIn = seen.before ? statusOf(seen.before, userId) : undefined;
+    if (seen.before && seen.before.status !== 'ended' && (wasIn === 'joined' || wasIn === 'invited')) {
+      this.lifecycle('call.leave', { tenantId, callId, userId, cause, was: wasIn, sinceStartMs: this.sinceStart(seen.before) });
+    }
     await this.store.releaseUser(tenantId, userId, callId);
     this.untrack(callId, userId);
-    await this.afterChange(tenantId, outcome.call, emit, { before: seen.before, actorId: userId });
+    await this.afterChange(tenantId, outcome.call, emit, { before: seen.before, actorId: userId, cause });
     return outcome;
   }
 
@@ -865,6 +1067,10 @@ export class RealtimeCalls {
         return { next: settled, result: settled };
       });
       if (next) {
+        const missed = next.participants
+          .filter((p) => p.status === 'missed' && seen.before && statusOf(seen.before, p.userId) === 'invited')
+          .map((p) => p.userId);
+        this.lifecycle('call.timeout', { tenantId, callId, missed, sinceStartMs: this.sinceStart(next) });
         // Người vừa nhỡ không còn bị giữ bận.
         await Promise.allSettled(
           next.participants.filter((p) => p.status === 'missed').map((p) => this.store.releaseUser(tenantId, p.userId, callId)),
@@ -881,13 +1087,31 @@ export class RealtimeCalls {
     tenantId: string,
     call: CallState,
     emit: CallEmitter,
-    cause?: { readonly before: CallState | undefined; readonly actorId?: string },
+    cause?: { readonly before: CallState | undefined; readonly actorId?: string; readonly cause?: string },
   ): Promise<void> {
     // Đẩy huỷ chuông trước mọi việc dọn dẹp (không đợi): điện thoại của người còn đang đổ chuông tắt càng sớm càng tốt.
     if (cause) this.pushCancels(tenantId, cause.before, call, cause.actorId);
     if (call.status === 'ended') {
       // Chỉ lần chuyển sang "đã kết thúc" mới báo worker (gọi lại trên cuộc đã kết thúc thì bỏ; worker cũng idempotent theo callId).
-      if (!cause?.before || cause.before.status !== 'ended') this.logEnded(tenantId, call);
+      if (!cause?.before || cause.before.status !== 'ended') {
+        this.logEnded(tenantId, call);
+        const answered = call.answeredAt ? Date.parse(call.answeredAt) : Number.NaN;
+        const ended = call.endedAt ? Date.parse(call.endedAt) : this.now();
+        this.lifecycle('call.end', {
+          tenantId,
+          callId: call.callId,
+          reason: call.endReason ?? 'hangup',
+          ...(cause?.actorId ? { by: cause.actorId } : {}),
+          ...(cause?.cause ? { cause: cause.cause } : {}),
+          mode: call.mode,
+          media: call.media,
+          talkMs: Number.isFinite(answered) ? Math.max(0, ended - answered) : 0,
+          sinceStartMs: this.sinceStart(call),
+          participants: call.participants.map((p) => `${p.userId}:${p.status}`),
+        });
+      }
+      for (const p of call.participants) this.stopWatch(call.callId, p.userId);
+      if (!cause?.before || cause.before.status !== 'ended') this.notifyMissed(tenantId, call, cause?.before);
       for (const cancel of this.ringTimers.get(call.callId) ?? []) cancel();
       this.ringTimers.delete(call.callId);
       await Promise.allSettled(call.participants.map((p) => this.store.releaseUser(tenantId, p.userId, call.callId)));
@@ -915,8 +1139,14 @@ export class RealtimeCalls {
     this.pushIncoming(tenantId, call, userIds, fromUserId);
     await Promise.allSettled(
       userIds.map(async (userId) => {
-        const incoming: CallIncoming = { call, ringTimeoutMs: this.ringTimeoutMs, ringOn: await this.ringTarget(tenantId, userId) };
-        await emit.user(this.envelope(tenantId, userId, CALL_INCOMING_EVENT, incoming));
+        const ringOn = await this.ringTarget(tenantId, userId);
+        const incoming: CallIncoming = { call, ringTimeoutMs: this.ringTimeoutMs, ringOn };
+        try {
+          await emit.user(this.envelope(tenantId, userId, CALL_INCOMING_EVENT, incoming));
+          this.lifecycle('call.ring', { tenantId, callId: call.callId, userId, ringOn, socket: 'sent' });
+        } catch {
+          this.lifecycle('call.ring', { tenantId, callId: call.callId, userId, ringOn, socket: 'failed' });
+        }
       }),
     );
     // Những người vừa được mời đã nhận `call.incoming` (có kèm trạng thái); còn lại nhận trạng thái mới.
@@ -952,12 +1182,27 @@ export class RealtimeCalls {
     }
   }
 
+  private notifyMissed(tenantId: string, call: CallState, before: CallState | undefined): void {
+    if (!this.missedListener || call.meeting || !call.conversationId) return;
+    // Chỉ người vừa chuyển từ "đang được mời" sang "nhỡ" trong lần kết thúc này.
+    const missed = call.participants
+      .filter((p) => p.status === 'missed' && (!before || statusOf(before, p.userId) === 'invited'))
+      .map((p) => p.userId);
+    if (missed.length === 0) return;
+    try {
+      this.missedListener(tenantId, call, missed);
+    } catch {
+      // Báo hỏng không được làm hỏng cuộc gọi.
+    }
+  }
+
   private pushIncoming(tenantId: string, call: CallState, userIds: readonly string[], fromUserId: string): void {
     // Mời vào họp bằng link chỉ đổ chuông qua socket (trang web/app đang mở); chưa có push FCM riêng cho cuộc họp.
     if (!this.push || call.meeting || !call.conversationId) return;
     try {
       const recipients = userIds.filter((id) => id.toLowerCase() !== fromUserId.toLowerCase());
       if (recipients.length === 0) return;
+      this.lifecycle('call.push', { tenantId, callId: call.callId, kind: 'incoming', recipients: recipients.length });
       this.push.incoming(tenantId, {
         callId: call.callId,
         conversationId: call.conversationId,
@@ -993,6 +1238,7 @@ export class RealtimeCalls {
         groups.set(key, group);
       }
       for (const group of groups.values()) {
+        this.lifecycle('call.push', { tenantId, callId: after.callId, kind: 'cancelled', reason: group.reason, self: group.self, recipients: group.ids.length });
         this.push.cancelled(tenantId, {
           callId: after.callId,
           reason: group.reason,

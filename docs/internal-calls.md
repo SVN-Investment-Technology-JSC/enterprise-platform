@@ -27,13 +27,15 @@ trình duyệt / trợ lý ──socket.io──▶ realtime-api  : mời, chuô
     hiện hộp Nhận/Từ chối và bật khung chat lên. Các tab web của người đó **không kêu, không bật hộp**, không thông báo hệ điều hành; một tab hiện dải nhỏ
     "<người gọi> đang gọi · đang hiện ở Trợ lý máy tính" có nút **Nhận ở đây** (mở cửa sổ cuộc gọi như bấm Nhận).
   - Không có trợ lý (hoặc máy chủ không biết được: Valkey lỗi, tắt trạng thái trực tuyến) → `ringOn: 'all'`: web đổ chuông như trước. Vắng trường = `all`.
-  - **Trợ lý mất kết nối giữa lúc đổ chuông** (tắt app, mất mạng, trang chat tải lại không kịp): máy chủ chờ 3 giây (`DESKTOP_RECONNECT_GRACE_MS`), người đó vẫn
+  - **Trợ lý mất kết nối giữa lúc đổ chuông** (tắt app, mất mạng, trang chat tải lại không kịp): máy chủ chờ 6 giây (`DESKTOP_RECONNECT_GRACE_MS`; trang chat của WebView2 tải lại + bắt tay socket thường 3-5 giây), người đó vẫn
     không có trợ lý nào nối và vẫn đang được mời thì gửi lại `call.incoming` với `ringOn: 'all'` và thời gian chuông còn lại: tab web chuyển từ dải im sang đổ
     chuông. Chuông còn dưới 2 giây thì thôi.
   - Cách máy chủ biết: trang `/desktop/chat` trong trợ lý nối socket với `auth: { client: 'desktop-chat', calls: true }` (nhãn `desktop-chat-calls` của
     `NotificationProvider`); realtime-api ghi socket đó vào trạng thái trực tuyến trong Valkey với tiền tố `desktop-chat:calls:` (vẫn không tính "đang mở web").
     Chỉ trang chat (có `CallProvider`) mang nhãn này; trang hồ sơ/công việc nhúng trong trợ lý thì không. Không dựa vào kết nối của lõi Rust (khoá thiết bị):
-    WebView chat chỉ tạo khi người dùng mở khu chat lần đầu, trước đó trợ lý có chạy cũng không đổ chuông được, nên vẫn để web đổ chuông.
+    Trợ lý nay mở sẵn trang chat ngay khi chạy (không đợi người dùng mở khu chat), nên **trợ lý đang chạy là web chỉ hiện dải im**. Cố ý giữ như vậy
+    (không đổ chuông thêm ở tab web): hai nơi cùng kêu trên một máy là thừa, điện thoại vẫn đổ chuông qua push, và trợ lý rớt thì sau 6 giây web tự đổ
+    chuông. Nếu sau này cần "đổ chuông ở mọi nơi", chỉ đổi `ringTarget` ở máy chủ.
   - Nhãn chỉ ảnh hưởng nơi đổ chuông, không cho thêm quyền gì (đăng nhập vẫn bằng cookie phiên). Mã: `realtime-calls.ts` (`ringTarget`, `desktopLeft`),
     `realtime-presence.ts` (`hasDesktopCalls`), `realtime.gateway.ts`, `call-layer.tsx` (`IncomingOnAssistantBar`).
 - **Chuông** 45 giây rồi tự nhỡ. Người gọi bấm huỷ khi chưa ai nhận là huỷ cả cuộc. Cuộc 1-1/nhóm vừa gọi kết thúc khi hết người nghe; cuộc đã mời thêm người giữa chừng thành "phòng họp",
@@ -184,6 +186,50 @@ web / mobile ──POST /api/platform/v1/meetings (tạo), GET .../mine, GET ...
   realtime `apps/realtime-api/src/app/realtime-calls.ts` (`joinMeeting`), `realtime-meeting-directory.ts`, `realtime-call-store.ts` (con trỏ phòng), `realtime.gateway.ts` (`meeting.join`).
 - **Cách kiểm**: `pnpm nx test realtime-api` (`realtime-meetings.spec.ts`), `pnpm nx test platform-chat`; với PostgreSQL thật: `CORE_CHAT_TEST_ADMIN_URL=postgresql://<user>:<mk>@127.0.0.1:<cổng>/postgres pnpm --filter @enterprise-platform/platform-chat exec jest meeting`.
 
+### Bắt máy nhanh và không rớt cuộc gọi (17/12/2026)
+
+Sự cố 16-17/12: người nhận bấm bắt máy thì xoay lâu / không vào được; bắt được thì không nghe tiếng; cuộc gọi dài hay rớt. Nguyên nhân và cách sửa:
+
+- **Nhận máy phụ thuộc socket.** App vừa thức dậy từ push có cookie hết hạn: bắt tay socket bị từ chối (400 "Session is not active."), làm mới phiên rồi
+  socket.io lùi dần 2-30 giây mới nối lại; nhận máy (`call.accept`) chỉ đi socket nên chờ tới hết chuông. Nay có REST (không cần socket), dùng chung logic với socket:
+
+  | Đường (`POST /api/realtime/v1/calls/:callId/...`) | Trả về (HTTP 200) | Ghi chú |
+  | --- | --- | --- |
+  | `accept` | `{ ok: true, call, token }` (`token` đúng dạng `POST .../token`) hoặc `{ ok: false, error, message }` | Nhận + thẻ LiveKit MỘT lượt. Nhận lại khi đã nhận vẫn `ok`. |
+  | `decline` | `{ ok: true }` hoặc lỗi | Như `call.decline`. |
+  | `end` | `{ ok: true }` hoặc lỗi | Như `call.end` (không có "kết thúc cho tất cả"). Web gọi bằng `navigator.sendBeacon` khi đóng cửa sổ cuộc gọi. |
+  | `heartbeat` | như `CallAck` | Nhịp tim khi socket chưa nối lại được. |
+
+  Đăng nhập như các đường `calls/*` (401 khi chưa đăng nhập). Có `Origin` mà không nằm trong `REALTIME_ALLOWED_ORIGINS` thì 403 (chặn trang lạ bấm hộ); app
+  không gửi `Origin` thì cho qua. Mọi bên nhận đúng sự kiện như khi dùng socket (người gọi thấy "đã nhận", thiết bị khác tắt chuông, huỷ push). Máy chủ cũ trả
+  404: client lùi về socket. Hợp đồng: `CallAcceptResponse`, `CallDeclineResponse`, `CallEndResponse`, `callRestPath` trong `contracts-realtime`.
+- **Socket ngắt là rời cuộc ngay.** Trước đây socket ngắt (mất mạng, đổi 4G/wifi, hoặc `RealtimeSessionRevalidator` ngắt khi access token 1 giờ của lúc bắt tay
+  hết hạn) thì người đó rời NGAY, cuộc 1-1 kết thúc và phòng LiveKit bị xoá dù tiếng vẫn tốt. Nay máy chủ chờ `CALL_RECONNECT_GRACE_MS` (30 giây): trong lúc đó
+  thiết bị gửi nhịp tim (socket mới hoặc REST, ở replica nào cũng được, ghi "còn sống" trong Valkey `enterprise:call:<t>:seen:<call>:<user>`) thì ở lại và
+  socket mới giữ người đó trong cuộc; không thì rời như trước. Người nhận bằng REST (chưa socket nào giữ) im lặng quá 75 giây (`CALL_HEARTBEAT_TTL_MS`) thì rời.
+  Web gửi nhịp tim ngay khi vào phòng và ngay khi realtime nối lại.
+- **Socket web nối lại ngay** (`packages/shared/ui/src/lib/notification-client.ts`): có mạng lại (`online`, kể cả khi trang ẩn), trang hiện lại / được
+  chọn, hoặc trợ lý máy tính gửi tin `{type:'wake', reason:'resume'|'network'}` lúc máy thức dậy / đổi mạng: nếu socket đang đứt (kể cả đang chờ nhịp
+  lùi tới 30 giây của socket.io) thì làm mới phiên, đóng hẳn rồi mở lại để bắt tay ngay; socket đang nối tốt (kể cả đang gọi) thì không đụng. Nối xong
+  trang tự nhặt cuộc gọi đang đổ chuông (`GET calls/ringing`, `useRingingPickup`).
+- **Kiểm lại phiên của socket**: phiên hết hạn / bị thu hồi / đổi người (401/403) vẫn ngắt ngay như trước (không nới bảo mật; thu hồi chủ động vẫn ngắt tức thì
+  qua `session.revoked`). Dịch vụ xác thực lỗi TẠM (503, VPS quá tải) thì không ngắt hàng loạt: hỏi lại sau 15 giây, lỗi tạm 3 lần liên tiếp mới ngắt.
+- **Web bắt máy**: một lượt REST `accept` (cửa sổ cuộc gọi mới mở không chờ socket nữa); lúc ĐANG ĐỔ CHUÔNG nạp sẵn `livekit-client` và `prepareConnection` tới
+  địa chỉ LiveKit (`calls/config` trả thêm `liveKitUrl`), KHÔNG đụng micro/camera trước khi bấm Nhận; khi vào phòng, micro mở song song và không chặn việc vào
+  phòng (nghe được người kia trước khi micro sẵn sàng); micro/loa đã nhớ không còn thì dùng mặc định.
+- **Không nghe tiếng trên web**: cửa sổ cuộc gọi mở bằng "Nhận" chưa có thao tác của người dùng nên trình duyệt có thể CHẶN phát tiếng. Web theo dõi
+  `AudioPlaybackStatusChanged`, hiện nút "Bấm để bật âm thanh" và cú bấm/phím đầu tiên trên trang gọi `room.startAudio()`.
+- **Lúc nghe lúc không**: máy chủ LiveKit chưa bật codec `audio/red` (client đã bật RED) nên mất gói là mất tiếng; đã thêm vào `enabled_codecs`. Có chỉ báo
+  "Mạng yếu" (ConnectionQuality) cho mình và từng người. Mạng chặn UDP cần TURN/TLS 443 (mục "Triển khai").
+- **Gọi người đang bận**: người bận nhận `call.state` của cuộc "máy bận" ngay; web hiện "X vừa gọi ... cho bạn lúc bạn đang bận". Chưa có "cuộc gọi chờ" thật
+  (giữ máy để nghe cuộc thứ hai).
+- **Cuộc gọi nhỡ ở trợ lý máy tính**: realtime-api báo ngay thông báo loại `chat` "Cuộc gọi nhỡ" (`<người gọi> · Thoại|Video`, mở `/dashboard#chat/<hội thoại>`).
+- **Nhật ký vòng đời** (realtime-api, Logger `CallLifecycle`, MỘT dòng JSON mỗi việc, chỉ id và số đo): `call.invite` (người mời, danh sách được mời/bận),
+  `call.ring` (`ringOn`, socket gửi được không), `call.push` (incoming/cancelled, số người), `call.accept` / `call.decline` (`via: socket|rest`, `sinceStartMs`),
+  `call.token` (`via: accept|token`), `call.socket_lost`, `call.reattach`, `call.leave` (`cause`: hangup, hangup_rest, socket_lost, heartbeat_lost, kicked,
+  socket_closed), `call.timeout` (người nhỡ), `call.end` (lý do, `talkMs`, `sinceStartMs`, trạng thái cuối từng người), `call.ringing` (nhặt chuông; rỗng
+  thì có `reason`: `no_busy_key`, `not_invited`, `ended`, `ring_over`, `call_missing`, `store_error`). Xem: `docker logs <realtime-api> | grep CallLifecycle`.
+
 ### Nhặt cuộc gọi đang đổ chuông (chống lỡ chuông)
 
 Client (mobile khi app trở lại phía trước hoặc socket nối lại; web khi tab hiện lại hoặc socket nối lại) có thể lỡ `call.incoming`. `GET /api/realtime/v1/calls/ringing` (đăng nhập thường như `calls/config`, `Cache-Control: no-store`):
@@ -220,7 +266,8 @@ nên đang gọi vẫn chuyển phân hệ (tải lại trang) bình thường m
 - **Nhiều tab ERP cùng mở**: (khi web là nơi đổ chuông, xem "Đổ chuông ở đâu") chỉ MỘT tab đổ chuông và hiện hộp Nhận/Từ chối. Tab người dùng đang nhìn được ưu tiên, giành quyền qua localStorage; nhận hay từ chối ở một tab thì các tab khác
   tắt chuông (BroadcastChannel, không có thì sự kiện `storage`). Cửa sổ cuộc gọi báo "còn mở" mỗi 2 giây; quá 6 giây không báo thì các tab coi như đã đóng.
 - **Trình duyệt chặn popup**: hiện hộp "Trình duyệt đã chặn cửa sổ cuộc gọi" có nút **Mở cửa sổ cuộc gọi** (người dùng bấm thì trình duyệt cho mở).
-- **Đóng cửa sổ = rời cuộc gọi**: trình duyệt hỏi xác nhận khi đang gọi; máy chủ thấy kết nối của cửa sổ đóng thì cho người đó rời. Huỷ ở màn xem trước thì cửa sổ tự đóng.
+- **Đóng cửa sổ = rời cuộc gọi**: trình duyệt hỏi xác nhận khi đang gọi; đóng thật thì cửa sổ gửi `POST calls/:id/end` bằng `sendBeacon` (rời ngay); không gửi
+  được thì máy chủ cho rời sau thời gian chờ nối lại (30 giây). Huỷ ở màn xem trước thì cửa sổ tự đóng.
 - **Trợ lý máy tính** không mở popup trình duyệt: cuộc gọi chạy ngay trong khung chat như trước (chế độ `embedded`). Cầu nối `{type:'call', state, from}` (mục "Trợ lý máy tính") đủ để app mở
   cửa sổ riêng của nó sau này. Link họp (`/meet/<mã>`) cũng vào ngay trong khung (xem "Giao diện họp bằng link").
 - Mã: `packages/features/chat/src/lib/call/call-window-link.ts` (điều phối thuần, có test), `call-window-app.tsx` (trang cửa sổ), `apps/web/src/app/call/page.tsx`; ba chế độ của
@@ -365,6 +412,8 @@ Phần web của "Họp bằng link" (hợp đồng máy chủ: `docs/meeting-li
 | `LIVEKIT_PUBLIC_URL` | Coolify | Địa chỉ trình duyệt nối tới, qua gateway: `wss://<miền ERP>/livekit`. |
 | `LIVEKIT_NODE_IP` | Coolify | IP công khai của VPS (WebRTC báo cho trình duyệt). Chưa đặt thì `livekit` ở chế độ nghỉ. |
 | `LIVEKIT_TURN_DOMAIN` | Coolify | Tên miền/IP của TURN; mặc định bằng `LIVEKIT_NODE_IP`. |
+| `LIVEKIT_TURN_TLS_DOMAIN` | Coolify (livekit) | Tên miền RIÊNG cho TURN/TLS qua 443 (ví dụ `turn.erp.svndts.com`). Trống = tắt TURN/TLS (TURN UDP 3478 vẫn chạy). Cần thêm router TCP ở proxy 443, xem "TURN/TLS". |
+| `LIVEKIT_TURN_TLS_LISTEN_PORT` | tuỳ chọn | Cổng TCP trong container nhận TURN đã giải TLS (mặc định 5349). |
 | `CALL_ROOM_MAX_PARTICIPANTS` | Coolify | Trần số người một cuộc/phòng (mặc định 25 trên VPS dùng chung). |
 | `LIVEKIT_SUBSCRIPTION_LIMIT_VIDEO` | Coolify | Mỗi người nhận tối đa chừng này luồng hình cùng lúc (mặc định 16). |
 | `CALL_ENABLED` | Coolify | `false` để tắt hẳn tính năng gọi. |
@@ -391,7 +440,33 @@ Chạy **ngay trên VPS đang dùng** (103.146.22.214), cùng stack với ERP:
    | 3478 | UDP | TURN nhúng của LiveKit |
    | 50000-50100 | UDP | Dải relay của TURN |
 
-   UDP 443 do `coolify-proxy` giữ (HTTP/3) nên LiveKit không dùng 443.
+   UDP 443 do `coolify-proxy` giữ (HTTP/3) nên LiveKit không dùng 443. TURN/TLS dùng TCP 443 chung với `coolify-proxy` theo tên miền (mục dưới).
+
+### TURN/TLS qua 443 (mạng chặn UDP)
+
+Mạng công ty/khách sạn/4G một số nhà mạng chặn UDP và cả 7881: không có TURN/TLS thì cuộc gọi không có tiếng hoặc lùi về TCP 7881 (chậm, giật). LiveKit luôn
+báo client địa chỉ `turns:<LIVEKIT_TURN_TLS_DOMAIN>:443`; `coolify-proxy` (Traefik) giữ 443 nên giải TLS ở đó rồi chuyển TCP thường vào `livekit:5349`
+(`external_tls: true`). Mặc định TẮT (biến trống), không ảnh hưởng gì. Bật (việc của người phụ trách hạ tầng, chưa làm):
+
+1. DNS: bản ghi A `turn.erp.svndts.com` -> `103.146.22.214` (không bật proxy CDN).
+2. Coolify, service `livekit`: đặt `LIVEKIT_TURN_TLS_DOMAIN=turn.erp.svndts.com`; thêm nhãn Traefik (router TCP theo SNI, Traefik tự lấy chứng chỉ Let's Encrypt):
+   ```text
+   traefik.enable=true
+   traefik.tcp.routers.erp-turn.rule=HostSNI(`turn.erp.svndts.com`)
+   traefik.tcp.routers.erp-turn.entrypoints=https
+   traefik.tcp.routers.erp-turn.tls=true
+   traefik.tcp.routers.erp-turn.tls.certresolver=letsencrypt
+   traefik.tcp.services.erp-turn.loadbalancer.server.port=5349
+   ```
+   Router chỉ khớp đúng tên miền TURN nên không đụng các tên miền khác (Traefik vẫn chuyển `erp.svndts.com` như cũ). Không cần mở cổng mới ở tường lửa.
+3. Deploy lại `livekit`; log có dòng `TURN/TLS bật cho turn.erp.svndts.com`. Kiểm: `openssl s_client -connect turn.erp.svndts.com:443 -servername turn.erp.svndts.com`
+   thấy chứng chỉ hợp lệ; gọi thử từ mạng chỉ mở 443.
+
+### Bộ đệm UDP
+
+LiveKit cảnh báo `UDP receive buffer is too small` (VPS đang `net.core.rmem_max = 212992`, gợi ý 5 MB): bộ đệm nhỏ làm rơi gói khi VPS bận, nghe như mất tiếng.
+Trên MÁY CHỦ (không đặt được trong container): `sysctl -w net.core.rmem_max=5000000 net.core.wmem_max=5000000` và ghi vào `/etc/sysctl.d/90-livekit.conf`
+cho lần khởi động sau, rồi khởi động lại `livekit`.
 4. **Biến môi trường** trong Coolify theo bảng trên, rồi bấm Deploy (việc của người phụ trách, không tự động).
 5. **Kiểm tra sau deploy**: mở chat bằng hai tài khoản ở hai trình duyệt, gọi nhau; trong cuộc gọi có hình/tiếng hai chiều. Nếu nối được tín hiệu mà không có hình/tiếng: gần như chắc chắn là cổng UDP/TCP ở
    trên chưa mở hoặc `LIVEKIT_NODE_IP` sai.

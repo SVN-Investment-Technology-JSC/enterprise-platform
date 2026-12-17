@@ -448,6 +448,8 @@ services:
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
       LIVEKIT_NODE_IP: ${LIVEKIT_NODE_IP:-}
       LIVEKIT_TURN_DOMAIN: ${LIVEKIT_TURN_DOMAIN:-}
+      # TURN/TLS qua 443 cho mạng chặn UDP: tên miền riêng trỏ về VPS + router TCP của proxy 443 (docs/internal-calls.md). Trống = tắt.
+      LIVEKIT_TURN_TLS_DOMAIN: ${LIVEKIT_TURN_TLS_DOMAIN:-}
     ports:
       - '7881:7881/tcp'
       - '7882:7882/udp'

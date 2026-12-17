@@ -178,12 +178,65 @@ export const CALL_HEARTBEAT_INTERVAL_MS = 20_000;
 export const CALL_HEARTBEAT_TTL_MS = 75_000;
 export const CALL_DEFAULT_MAX_PARTICIPANTS = 50;
 
+/**
+ * Socket của một người đang trong cuộc gọi ngắt (mất mạng, đổi mạng, máy chủ ngắt vì access token hết hạn): chờ chừng này cho thiết bị nối lại và
+ * gửi nhịp tim (socket hoặc REST) rồi mới coi người đó đã rời. Âm thanh đi qua LiveKit nên vẫn nghe được trong lúc socket nối lại.
+ */
+export const CALL_RECONNECT_GRACE_MS = 30_000;
+
 /** Cấu hình tính năng gọi cho giao diện (`GET realtime/v1/calls/config`). */
 export interface CallConfig {
   /** `false` khi tắt bằng biến môi trường hoặc chưa cấu hình máy chủ LiveKit: giao diện ẩn nút gọi. */
   readonly enabled: boolean;
   readonly maxParticipants: number;
+  /**
+   * Địa chỉ LiveKit (`wss://...`) để client làm nóng kết nối (tải sẵn thư viện, mở sẵn TLS) trong lúc ĐANG ĐỔ CHUÔNG, trước khi bấm nhận. Không
+   * phải bí mật (thẻ vào phòng mới là thứ cấp quyền). Vắng ở máy chủ cũ hoặc khi tắt tính năng gọi.
+   */
+  readonly liveKitUrl?: string;
 }
+
+/** Gốc REST của cuộc gọi (qua gateway). */
+export const CALL_REST_ROOT = '/api/realtime/v1/calls';
+
+/** Thao tác REST trên một cuộc gọi. */
+export type CallRestAction = 'accept' | 'decline' | 'end' | 'heartbeat' | 'token' | 'recording';
+
+/** Đường REST của một thao tác trên một cuộc gọi. */
+export function callRestPath(callId: string, action: CallRestAction): string {
+  return `${CALL_REST_ROOT}/${encodeURIComponent(callId)}/${action}`;
+}
+
+/** Thất bại nghiệp vụ của các đường REST thao tác cuộc gọi: HTTP 200, cùng mã lỗi với {@link CallAck}. */
+export interface CallRestFailure {
+  readonly ok: false;
+  readonly error: CallErrorCode;
+  /** Câu tiếng Việt hiện cho người dùng. */
+  readonly message: string;
+}
+
+/**
+ * `POST realtime/v1/calls/:callId/accept` (đăng nhập như các đường `calls/*`; thân JSON tuỳ chọn `{}`): NHẬN cuộc gọi và cấp thẻ vào phòng
+ * LiveKit trong MỘT lượt, không cần socket. Cùng logic với socket `call.accept` (người gọi thấy "đã nhận", thiết bị khác của người nhận tắt
+ * chuông, huỷ push). Gọi lại khi đã nhận rồi vẫn `ok` (cấp thẻ mới). Máy chủ cũ trả 404: client lùi về `call.accept` + `POST .../token`.
+ * 401 khi chưa đăng nhập; mọi lỗi nghiệp vụ là HTTP 200 với {@link CallRestFailure}.
+ */
+export type CallAcceptResponse =
+  | { readonly ok: true; readonly call: CallState; readonly token: CallTokenResponse }
+  | CallRestFailure;
+
+/**
+ * `POST realtime/v1/calls/:callId/decline` (từ chối khi đang đổ chuông) và `POST .../end` (rời; người gọi khi chưa ai nhận là huỷ; dùng được
+ * với `navigator.sendBeacon` lúc đóng cửa sổ): `{ ok: true }` hoặc {@link CallRestFailure}. Gọi lại khi đã xử lý rồi vẫn `ok`.
+ */
+export type CallDeclineResponse = { readonly ok: true } | CallRestFailure;
+export type CallEndResponse = CallDeclineResponse;
+
+/**
+ * `POST realtime/v1/calls/:callId/heartbeat`: nhịp tim không cần socket (thiết bị đang trong cuộc gọi mà socket chưa nối lại được), trả như
+ * {@link CallAck}. Nhịp tim (socket hay REST) giữ người đó trong cuộc khi socket vừa ngắt ({@link CALL_RECONNECT_GRACE_MS}).
+ */
+export type CallHeartbeatResponse = CallAck;
 
 /** Thẻ vào phòng LiveKit (`POST realtime/v1/calls/:callId/token`): ngắn hạn, riêng từng người, chỉ cấp cho người đang `joined`. */
 export interface CallTokenResponse {

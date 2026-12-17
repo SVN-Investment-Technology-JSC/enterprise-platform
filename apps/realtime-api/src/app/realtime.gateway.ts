@@ -12,7 +12,7 @@ import {
   type RealtimeEventEnvelope,
 } from '@enterprise-platform/contracts-realtime';
 import { randomUUID } from 'node:crypto';
-import { Inject, Optional, UnauthorizedException } from '@nestjs/common';
+import { Inject, Optional, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
@@ -92,8 +92,20 @@ export class RealtimeOriginPolicy {
 
 type Schedule = (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
 
+/** Dịch vụ xác thực lỗi tạm (quá tải, mất kết nối nội bộ) liên tiếp quá chừng này lần thì mới ngắt socket. */
+export const REVALIDATE_MAX_TRANSIENT_FAILURES = 3;
+/** Sau một lần lỗi tạm, hỏi lại sớm hơn nhịp thường. */
+export const REVALIDATE_RETRY_MS = 15_000;
+
+/**
+ * Kiểm lại phiên của socket định kỳ bằng cookie lúc bắt tay. Phiên không còn (401/403: hết hạn, bị thu hồi, đổi người) thì ngắt NGAY như trước.
+ * Dịch vụ xác thực lỗi TẠM (503: VPS quá tải, core chậm quá 5 giây) thì KHÔNG ngắt ngay hàng loạt socket đang sống (trước đây một lần core chậm là
+ * mọi người mất chuông cuộc gọi đến và rớt cuộc gọi): hỏi lại sau 15 giây, lỗi tạm liên tiếp {@link REVALIDATE_MAX_TRANSIENT_FAILURES} lần mới ngắt.
+ * Thu hồi phiên chủ động vẫn ngắt tức thì qua `disconnectSession` (sự kiện `session.revoked`), không phụ thuộc vòng kiểm này.
+ */
 export class RealtimeSessionRevalidator {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly failures = new Map<string, number>();
 
   constructor(
     private readonly auth: RealtimeAuthClient,
@@ -104,9 +116,9 @@ export class RealtimeSessionRevalidator {
 
   watch(client: Socket, cookieHeader: string | undefined, expected: TenantUserPrincipal): void {
     this.unwatch(client);
-    const scheduleNext = () => {
+    const scheduleNext = (retry = false) => {
       if (!client.connected) return;
-      const delay = this.intervalMs * (0.8 + this.random() * 0.4);
+      const delay = retry ? REVALIDATE_RETRY_MS : this.intervalMs * (0.8 + this.random() * 0.4);
       const timer = this.schedule(() => {
         void this.revalidate(client, cookieHeader, expected, scheduleNext);
       }, delay);
@@ -119,13 +131,14 @@ export class RealtimeSessionRevalidator {
     const timer = this.timers.get(client.id);
     if (timer !== undefined) clearTimeout(timer);
     this.timers.delete(client.id);
+    this.failures.delete(client.id);
   }
 
   private async revalidate(
     client: Socket,
     cookieHeader: string | undefined,
     expected: TenantUserPrincipal,
-    scheduleNext: () => void,
+    scheduleNext: (retry?: boolean) => void,
   ): Promise<void> {
     try {
       const current = await this.auth.authenticate(cookieHeader);
@@ -139,8 +152,17 @@ export class RealtimeSessionRevalidator {
         this.unwatch(client);
         return;
       }
+      this.failures.delete(client.id);
       scheduleNext();
-    } catch {
+    } catch (error) {
+      if (error instanceof ServiceUnavailableException && client.connected) {
+        const count = (this.failures.get(client.id) ?? 0) + 1;
+        if (count < REVALIDATE_MAX_TRANSIENT_FAILURES) {
+          this.failures.set(client.id, count);
+          scheduleNext(true);
+          return;
+        }
+      }
       client.disconnect(true);
       this.unwatch(client);
     }
@@ -524,8 +546,9 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   @SubscribeMessage(CALL_HEARTBEAT_CLIENT_EVENT)
   async handleCallHeartbeat(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
     const guest = this.guestOf(client);
-    if (guest) return this.guestCallAction((calls) => calls.heartbeat(guestAsPrincipal(guest), body));
-    return this.callAction(client, (calls, principal) => calls.heartbeat(principal, body));
+    // Nhịp tim từ socket này cũng cho socket này giữ người đó trong cuộc (socket vừa nối lại sau khi rớt mạng không làm rớt cuộc gọi).
+    if (guest) return this.guestCallAction((calls) => calls.heartbeat(guestAsPrincipal(guest), body, client.id, this.callEmitter()));
+    return this.callAction(client, (calls, principal) => calls.heartbeat(principal, body, client.id, this.callEmitter()));
   }
 
   /** Khách của socket này (chỉ khi socket là socket khách, không phải người dùng đăng nhập). */
@@ -559,7 +582,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
   }
 
-  private callEmitter() {
+  /** Bộ phát sự kiện cuộc gọi (vào phòng cá nhân của từng người, mọi replica). Dùng cả ở REST (`RealtimeCallsController`). */
+  callEmitter() {
     return { user: (event: RealtimeEventEnvelope) => this.emitUserEvent(event) };
   }
 
