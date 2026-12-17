@@ -271,9 +271,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0014-procedure-voucher-defaults', path: 'tenant/finance/0014-procedure-voucher-defaults.sql' },
     // Nhật ký thay đổi cấu hình tiền (khoá sổ, tự duyệt, gán quy trình duyệt, số dư đầu kỳ).
     { version: '0015-config-log', path: 'tenant/finance/0015-config-log.sql' },
-    // Hồ sơ nhiều dự án, pha 1: cột allocation_key + unique (hồ sơ, dòng phân bổ). Pha 2 (0017, gỡ unique cũ) cố ý chưa đăng
-    // ký: xem DELIBERATELY_UNREGISTERED trong tenant-migrations.spec.ts và docs/thanh-toan-nhieu-du-an.md.
+    // Hồ sơ nhiều dự án, pha 1: cột allocation_key + unique (hồ sơ, dòng phân bổ).
     { version: '0016-voucher-sources-allocation-key', path: 'tenant/finance/0016-voucher-sources-allocation-key.sql' },
+    // Pha 2 (đăng ký 17/12/2026 sau khi code pha 1 đã chạy trên prod): gỡ unique cũ một hồ sơ một phiếu, mở công tắc "Tách phiếu theo dự án".
+    { version: '0017-voucher-sources-drop-instance-unique', path: 'tenant/finance/0017-voucher-sources-drop-instance-unique.sql' },
   ],
   hrm: [
     { version: '0001-hrm', path: 'tenant/hrm/0001-hrm.sql' },
