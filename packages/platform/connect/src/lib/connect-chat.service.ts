@@ -622,11 +622,27 @@ export class ConnectChat {
   async markRead(tenantId: string, viewer: Viewer, conversationId: string): Promise<{ lastReadSeq: number }> {
     const access = await this.access(tenantId, viewer, conversationId);
     const lastReadSeq = await this.databases.transaction(tenantId, async (db) => {
+      const key = [access.conversation.id, viewer.type, viewer.id];
+      const before = await db.query<{ seq: string }>(
+        `SELECT last_read_seq::text AS seq FROM connect_schema.reads WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3`,
+        key,
+      );
       const seq = await store.markRead(db, access.conversation.id, viewer.type, viewer.id);
-      await db.query(`UPDATE connect_schema.reads SET last_delivered_seq = GREATEST(last_delivered_seq, last_read_seq), delivered_at = now() WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3`, [access.conversation.id, viewer.type, viewer.id]);
-      await db.query(`UPDATE connect_schema.conversation_prefs SET marked_unread = false WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3`, [access.conversation.id, viewer.type, viewer.id]);
-      const customers = (await store.activeParticipants(db, access.conversation.id)).filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);
-      await writeChanged(db, tenantId, { conversationId: access.conversation.id, change: 'read', actorType: viewer.type, actorId: viewer.id, customerRecipientIds: customers });
+      const delivered = await db.query(
+        `UPDATE connect_schema.reads SET last_delivered_seq = GREATEST(last_delivered_seq, last_read_seq), delivered_at = now() WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3 AND last_delivered_seq < last_read_seq`,
+        key,
+      );
+      const unmarked = await db.query(
+        `UPDATE connect_schema.conversation_prefs SET marked_unread = false WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3 AND marked_unread = true`,
+        key,
+      );
+      // Chỉ phát sự kiện khi THỰC SỰ có đổi (vị trí đã đọc tiến, đã nhận, hoặc bỏ "đánh dấu chưa đọc"). Phát vô điều kiện làm giao diện nhận sự kiện, tải lại
+      // rồi lại "đánh dấu đã đọc" => vòng lặp vô tận (hàng trăm sự kiện mỗi phút cho một khách đang mở chat).
+      const advanced = before.rows.length === 0 || Number(before.rows[0].seq) !== seq;
+      if (advanced || (delivered.rowCount ?? 0) > 0 || (unmarked.rowCount ?? 0) > 0) {
+        const customers = (await store.activeParticipants(db, access.conversation.id)).filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);
+        await writeChanged(db, tenantId, { conversationId: access.conversation.id, change: 'read', actorType: viewer.type, actorId: viewer.id, customerRecipientIds: customers });
+      }
       return seq;
     });
     return { lastReadSeq };

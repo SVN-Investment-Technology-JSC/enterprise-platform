@@ -8,6 +8,13 @@ jest.mock('./connect-realtime', () => ({ useConnectRealtime: () => undefined }))
 
 const msg = (over: Record<string, unknown>) => ({ id: 'm', conversationId: 'c1', senderId: 'staff-1', senderType: 'staff', senderName: 'Nhân viên An', kind: 'text', body: 'x', mentions: [], replyTo: null, attachments: [], reactions: [], systemEvent: null, clientId: null, isEdited: false, isDeleted: false, createdAt: '2026-12-16T09:00:00Z', updatedAt: '', seq: 1, ...over });
 
+const mockRealtime: { signal: () => void } = { signal: () => undefined };
+jest.mock('./connect-realtime', () => ({
+  useConnectRealtime: (_kind: string, onSignal: () => void) => {
+    mockRealtime.signal = onSignal;
+  },
+}));
+
 function backend(): jest.Mocked<ConnectBackend> {
   const page = {
     conversation: { kind: 'direct' },
@@ -47,5 +54,24 @@ describe('ConnectThread (cổng khách): nhãn dán, vị trí, âm thanh, thôn
     await waitFor(() => expect(b.shared).toHaveBeenCalledWith('c1', 'media', undefined));
     fireEvent.click(screen.getByRole('tab', { name: 'Liên kết' }));
     expect(await screen.findByText('https://example.com/x')).toBeTruthy();
+  });
+
+  it('đánh dấu đã đọc MỘT lần cho tin cuối: tải lại do tín hiệu realtime không gọi lại, chỉ gọi khi có tin mới', async () => {
+    const b = backend();
+    render(<ConnectThread backend={b} conversationId="c1" meId="cus-1" title="Công ty" />);
+    await screen.findByLabelText('Nhãn dán', { selector: 'span' });
+    await waitFor(() => expect(b.markRead).toHaveBeenCalledTimes(1));
+    // Tín hiệu realtime làm tải lại cùng một trang: KHÔNG được gọi markRead nữa (nếu gọi, máy chủ phát sự kiện mới => vòng lặp vô tận).
+    for (let i = 0; i < 3; i += 1) {
+      mockRealtime.signal();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(b.page.mock.calls.length).toBeGreaterThanOrEqual(4);
+    expect(b.markRead).toHaveBeenCalledTimes(1);
+    // Có tin mới ở cuối: đọc lại đúng một lần.
+    const page = await b.page('c1');
+    b.page.mockResolvedValue({ ...page, messages: [...page.messages, msg({ id: 'm9', body: 'tin mới' })] } as never);
+    mockRealtime.signal();
+    await waitFor(() => expect(b.markRead).toHaveBeenCalledTimes(2));
   });
 });
