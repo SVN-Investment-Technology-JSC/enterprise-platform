@@ -15,6 +15,8 @@ export class MemoryAppReleaseStore implements AppReleaseStore {
   playClientEmail: string | null = null;
   detectStatus: Partial<Record<MobilePlatform, MobileAppDetectStatus>> = {};
   runs: PendingPushRun[] = [];
+  /** Đồng hồ cho `createdAt` của lượt gửi. Ghi cứng một ngày làm test tự đỏ sau 24 giờ (job bỏ cuộc lượt quá 24 giờ). */
+  clock: () => number = Date.now;
   tenantRows = new Map<string, TenantPushOutcome>();
   isReady = true;
   private sequence = 0;
@@ -61,7 +63,7 @@ export class MemoryAppReleaseStore implements AppReleaseStore {
       build: run.build,
       source: run.source,
       status: 'pending',
-      createdAt: '2026-12-16T00:00:00.000Z',
+      createdAt: new Date(this.clock()).toISOString(),
       completedAt: null,
       tenantsDone: 0,
       devicesSent: 0,
