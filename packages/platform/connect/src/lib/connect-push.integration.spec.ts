@@ -319,6 +319,24 @@ integration('SVN Connect: chuỗi thông báo cho KHÁCH (PostgreSQL tạm + FCM
     expect(await s.dispatcher(true).handle(A().pool, tenantRef(), { ...event, id: randomUUID(), payload: { ...(event.payload as object), senderType: 'system' } })).toEqual({ webpush: 0, fcm: 0, zalo: 0, skipped: 0 });
   });
 
+  it('đánh dấu đã đọc lặp lại không phát thêm sự kiện (chống vòng lặp giao diện <-> realtime)', async () => {
+    const owner = await staff('Sale Chống Lặp');
+    const c = await joined(owner, 'Khách Đọc Lặp');
+    await send(owner, c.conv, 'xin chào');
+    const count = async () =>
+      Number((await A().pool.query<{ n: string }>(`SELECT count(*)::text AS n FROM integration_schema.outbox_events WHERE event_type = 'connect.conversation.changed' AND payload->'payload'->>'change' = 'read' AND payload->'payload'->>'conversationId' = $1`, [c.conv])).rows[0].n);
+    await h.customers.chat.markRead(A().id, c.viewer, c.conv);
+    const first = await count();
+    expect(first).toBeGreaterThanOrEqual(1);
+    await h.customers.chat.markRead(A().id, c.viewer, c.conv);
+    await h.customers.chat.markRead(A().id, c.viewer, c.conv);
+    expect(await count()).toBe(first);
+    // Có tin mới thì đọc lại phải phát sự kiện (vị trí đã đọc tiến).
+    await send(owner, c.conv, 'tin mới');
+    await h.customers.chat.markRead(A().id, c.viewer, c.conv);
+    expect(await count()).toBe(first + 1);
+  });
+
   it('đã đọc ở một thiết bị: gói im lặng gỡ thông báo trên các thiết bị ứng dụng của CHÍNH khách đó, không ai khác', async () => {
     const owner = await staff('Sale Mười Một');
     const c = await joined(owner, 'Khách Đọc');

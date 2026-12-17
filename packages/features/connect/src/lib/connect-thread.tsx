@@ -54,6 +54,8 @@ export function ConnectThread({ backend, conversationId, meId, title, onBack, he
   const [recording, setRecording] = useState<MediaRecorder>();
   const [infoOpen, setInfoOpen] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
+  // Tin cuối đã "đánh dấu đã đọc": chỉ gọi lại khi có tin mới hoặc đổi hội thoại (tải lại do sự kiện realtime không được tự gọi lại, tránh vòng lặp).
+  const markedRead = useRef('');
   const fileInput = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
@@ -62,7 +64,11 @@ export function ConnectThread({ backend, conversationId, meId, title, onBack, he
       setData(page);
       setHasMore(page.hasMore);
       setError(undefined);
-      void backend.markRead(conversationId).then(() => onChanged?.()).catch(() => undefined);
+      const lastId = `${conversationId}:${page.messages[page.messages.length - 1]?.id ?? ''}`;
+      if (markedRead.current !== lastId) {
+        markedRead.current = lastId;
+        void backend.markRead(conversationId).then(() => onChanged?.()).catch(() => { markedRead.current = ''; });
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không tải được hội thoại.');
     }
