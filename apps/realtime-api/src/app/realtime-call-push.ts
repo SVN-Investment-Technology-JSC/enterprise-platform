@@ -4,11 +4,17 @@ import {
   CORE_CALL_ENDED_EVENT,
   CORE_CALL_PUSH_CANCELLED_EVENT,
   CORE_CALL_PUSH_INCOMING_EVENT,
+  CONNECT_CALL_ENDED_EVENT,
+  CONNECT_CALL_PUSH_CANCELLED_EVENT,
+  CONNECT_CALL_PUSH_INCOMING_EVENT,
   type CallEndedPayload,
+  type ConnectCallEndedPayload,
+  type ConnectCallPushCancelledPayload,
+  type ConnectCallPushIncomingPayload,
   type CallPushCancelledPayload,
   type CallPushIncomingPayload,
 } from '@enterprise-platform/contracts-realtime';
-import type { CallEndedPort, CallPushPort } from './realtime-call-ports';
+import type { CallEndedPort, CallPushPort, ConnectCallEventsPort } from './realtime-call-ports';
 
 /** Phần của `RabbitMqPublisher` mà bộ báo push cần (tách ra để thử nghiệm không cần RabbitMQ). */
 export interface CallPushPublisher {
@@ -62,6 +68,22 @@ export class RabbitCallPush implements CallPushPort, CallEndedPort {
 
   ended(tenantId: string, payload: CallEndedPayload): void {
     this.enqueue(tenantId, CORE_CALL_ENDED_EVENT, payload.callId, payload);
+  }
+
+  /**
+   * Cuộc gọi SVN Connect (khách ↔ nhân viên): chuông/huỷ chuông tới thiết bị của KHÁCH (`connect.call.push.*`, tôn trọng CALL_PUSH_ENABLED) và thẻ cuộc gọi
+   * (`connect.call.ended`, luôn bật). Cùng hàng chờ, cùng cách phát với cuộc gọi nội bộ.
+   */
+  get connect(): ConnectCallEventsPort {
+    return {
+      incoming: (tenantId: string, payload: ConnectCallPushIncomingPayload) => {
+        if (this.pushEnabled) this.enqueue(tenantId, CONNECT_CALL_PUSH_INCOMING_EVENT, payload.callId, payload);
+      },
+      cancelled: (tenantId: string, payload: ConnectCallPushCancelledPayload) => {
+        if (this.pushEnabled) this.enqueue(tenantId, CONNECT_CALL_PUSH_CANCELLED_EVENT, payload.callId, payload);
+      },
+      ended: (tenantId: string, payload: ConnectCallEndedPayload) => this.enqueue(tenantId, CONNECT_CALL_ENDED_EVENT, payload.callId, payload),
+    };
   }
 
   private enqueue(tenantId: string, type: string, callId: string, payload: unknown): void {

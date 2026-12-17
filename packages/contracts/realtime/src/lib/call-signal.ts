@@ -46,9 +46,30 @@ export interface CallMeetingRef {
   readonly ownerId: string;
 }
 
+/**
+ * Cuộc gọi giữa KHÁCH và NHÂN VIÊN trong một hội thoại SVN Connect (hợp đồng: `ERP-local/connect-goi-hop-dong.md`, docs/svn-connect.md).
+ * Có khối này thì `CallState.conversationId` (hội thoại chat nội bộ) VẮNG; luôn `mode: 'pair'`, tối đa hai người nói chuyện.
+ */
+export interface CallConnectRef {
+  /** Hội thoại Connect (kind `direct`). */
+  readonly conversationId: string;
+  /** Tài khoản khách (participantId của khách); khách là một người trong `participants`. */
+  readonly customerId: string;
+  readonly customerName: string;
+  /** Nhân viên đang/đã ở trong cuộc (người gọi, hoặc người nhận cuộc khách gọi). `null` khi khách gọi mà chưa ai nhận. */
+  readonly staffName: string | null;
+  /** Ai bấm gọi. */
+  readonly callerType: 'staff' | 'customer';
+  /** Mã doanh nghiệp (app khách chọn đúng thẻ trong "ví") và tên doanh nghiệp (khách hiển thị). */
+  readonly tenantCode: string;
+  readonly businessName: string;
+}
+
 /** Ảnh chụp trạng thái cuộc gọi (sự kiện `call.state`, và phần thân của `call.incoming`). Máy chủ là nguồn sự thật. */
 export interface CallState {
   readonly callId: string;
+  /** Có = cuộc gọi giữa khách và nhân viên của SVN Connect ({@link CallConnectRef}); khi đó không có `conversationId`. */
+  readonly connect?: CallConnectRef;
   /** Hội thoại của cuộc gọi. VẮNG ở cuộc họp bằng link (có `meeting`): cuộc họp không gắn hội thoại, không sinh thẻ cuộc gọi, không có push "đang gọi". */
   readonly conversationId?: string;
   /** Có = đây là phòng của một cuộc họp bằng link ({@link CallMeetingRef}); `mode` luôn là `room`, ai cùng công ty có link đều vào được. */
@@ -198,6 +219,26 @@ export interface CallConfig {
 
 /** Gốc REST của cuộc gọi (qua gateway). */
 export const CALL_REST_ROOT = '/api/realtime/v1/calls';
+
+/** Gọi trong hội thoại SVN Connect (socket của khách HOẶC nhân viên): `{ conversationId, media }`, ack {@link CallAck}. */
+export const CONNECT_CALL_INVITE_CLIENT_EVENT = 'connect.call.invite';
+/** Gốc REST cuộc gọi của KHÁCH (realtime-api phục vụ qua gateway; thẻ `cx1`). */
+export const CONNECT_CALL_REST_ROOT = '/api/connect/v1/calls';
+/** Nhân viên gọi khách bằng REST (`{ conversationId, media }` → {@link CallStartResponse}). */
+export const CONNECT_CALL_STAFF_START_PATH = '/api/realtime/v1/calls/connect';
+
+/** Đường REST của một thao tác trên cuộc gọi của KHÁCH. */
+export function connectCallRestPath(callId: string, action: Exclude<CallRestAction, 'recording'>): string {
+  return `${CONNECT_CALL_REST_ROOT}/${encodeURIComponent(callId)}/${action}`;
+}
+
+/**
+ * Bắt đầu một cuộc gọi bằng REST (khách `POST /api/connect/v1/calls`, nhân viên `POST /api/realtime/v1/calls/connect`): người gọi đã `joined` nên
+ * có thẻ vào phòng ngay trong cùng một lượt. Lỗi nghiệp vụ HTTP 200 {@link CallRestFailure}.
+ */
+export type CallStartResponse =
+  | { readonly ok: true; readonly call: CallState; readonly token: CallTokenResponse }
+  | CallRestFailure;
 
 /** Thao tác REST trên một cuộc gọi. */
 export type CallRestAction = 'accept' | 'decline' | 'end' | 'heartbeat' | 'token' | 'recording';

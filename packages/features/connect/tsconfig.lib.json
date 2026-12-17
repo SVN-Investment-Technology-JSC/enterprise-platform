@@ -44,6 +44,9 @@
       "path": "../../contracts/connect/tsconfig.lib.json"
     },
     {
+      "path": "../../contracts/realtime/tsconfig.lib.json"
+    },
+    {
       "path": "../../contracts/chat/tsconfig.lib.json"
     }
   ]

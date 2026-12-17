@@ -1,0 +1,305 @@
+'use client';
+
+import { CALL_INCOMING_EVENT, CALL_STATE_EVENT, type CallIncoming, type CallState, type RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
+import { createLiveKitCallRoom, prewarmLiveKit, type AttachableTrack } from '@enterprise-platform/feature-chat/call-room';
+import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, VolumeX, Wifi } from 'lucide-react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { io, type Socket } from 'socket.io-client';
+import { customerCallApi, type CustomerCallApi } from './customer-call-api';
+import { CustomerCallController, formatCallClock, type CustomerCallSnapshot } from './customer-call-controller';
+import styles from './customer-call.module.css';
+import { registerConnectCallHandler } from '../call-slot';
+
+interface CustomerCallContextValue {
+  readonly controller: CustomerCallController;
+  readonly snapshot: CustomerCallSnapshot;
+  readonly enabled: boolean;
+}
+
+const CustomerCallContext = createContext<CustomerCallContextValue | null>(null);
+
+export function useCustomerCall(): CustomerCallContextValue | null {
+  return useContext(CustomerCallContext);
+}
+
+/**
+ * Cuộc gọi của KHÁCH trên cổng SVN Connect: bọc khu chat của khách. Nghe `call.incoming` / `call.state` qua socket riêng (phòng của chính khách), nhặt chuông đã lỡ khi
+ * mở trang / trang hiện lại / socket nối lại (gồm cả khi bấm thông báo đẩy `?call=`), báo rời khi đóng trang. Màn cuộc gọi toàn màn hình: {@link CustomerCallScreen}.
+ */
+export function CustomerCallProvider({ me, children, api = customerCallApi }: { readonly me?: string; readonly children?: ReactNode; readonly api?: CustomerCallApi }) {
+  const controller = useMemo(() => new CustomerCallController({ ...(me ? { me } : {}), api, createRoom: createLiveKitCallRoom, prewarm: prewarmLiveKit }), [me, api]);
+  const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
+  const [enabled, setEnabled] = useState(false);
+  // Hỏi máy chủ có bật gọi không. Chưa vào doanh nghiệp nào (401) hay doanh nghiệp tắt gọi thì hỏi lại mỗi 30 giây khi trang hiện (khách vừa vào / đổi doanh nghiệp).
+  useEffect(() => {
+    if (enabled) return undefined;
+    let active = true;
+    const check = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void api.config().then((config) => {
+        if (!active) return;
+        controller.liveKitUrl = config.liveKitUrl;
+        if (config.enabled) setEnabled(true);
+      });
+    };
+    check();
+    const timer = setInterval(check, 30_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [api, controller, enabled]);
+  // Nút gọi ở đầu khung chat của khách (chỗ cắm `call-slot`): gọi vào đúng hội thoại.
+  useEffect(() => {
+    if (!enabled) return undefined;
+    return registerConnectCallHandler('customer', (request) => controller.start(request.conversationId, request.mode === 'video' ? 'video' : 'audio'));
+  }, [controller, enabled]);
+  useEffect(() => {
+    if (!enabled) return;
+    let socket: Socket | undefined;
+    const data = <T,>(raw: unknown): T | null => {
+      const envelope = raw as RealtimeEventEnvelope<T> | null;
+      return envelope && typeof envelope === 'object' && 'data' in envelope ? (envelope.data as T) : null;
+    };
+    try {
+      socket = io('/', { path: '/realtime/socket.io', transports: ['websocket'], withCredentials: true });
+      socket.on(CALL_INCOMING_EVENT, (raw: unknown) => {
+        const incoming = data<CallIncoming>(raw);
+        if (incoming?.call) controller.onIncoming(incoming);
+      });
+      socket.on(CALL_STATE_EVENT, (raw: unknown) => {
+        const call = data<CallState>(raw);
+        if (call?.callId) controller.applyState(call);
+      });
+      socket.on('connect', () => void controller.pickup());
+    } catch {
+      socket = undefined;
+    }
+    void controller.pickup();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void controller.pickup();
+    };
+    const onLeave = () => controller.onUnload();
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('pagehide', onLeave);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('pagehide', onLeave);
+      socket?.disconnect();
+    };
+  }, [controller, enabled]);
+  useEffect(() => () => controller.dispose(), [controller]);
+  // Đang gọi mà đóng tab: trình duyệt hỏi lại (lỡ tay).
+  useEffect(() => {
+    if (snapshot.phase !== 'active' && snapshot.phase !== 'outgoing') return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [snapshot.phase]);
+  const value = useMemo(() => ({ controller, snapshot, enabled }), [controller, snapshot, enabled]);
+  return (
+    <CustomerCallContext.Provider value={value}>
+      {children}
+      <CustomerCallScreen />
+    </CustomerCallContext.Provider>
+  );
+}
+
+/** Nút gọi thoại / video ở đầu khung chat của khách (hội thoại riêng). Ẩn khi doanh nghiệp chưa bật gọi. */
+export function CustomerCallButtons({ conversationId }: { readonly conversationId: string }) {
+  const ctx = useCustomerCall();
+  if (!ctx?.enabled) return null;
+  const busy = ctx.snapshot.phase !== 'idle' && ctx.snapshot.phase !== 'ended';
+  const label = (text: string) => (busy ? 'Bạn đang trong một cuộc gọi' : text);
+  return (
+    <>
+      <button type="button" className={styles.headBtn} aria-label="Gọi thoại" title={label('Gọi thoại')} disabled={busy} onClick={() => void ctx.controller.start(conversationId, 'audio')}>
+        <Phone aria-hidden="true" />
+      </button>
+      <button type="button" className={styles.headBtn} aria-label="Gọi video" title={label('Gọi video')} disabled={busy} onClick={() => void ctx.controller.start(conversationId, 'video')}>
+        <Video aria-hidden="true" />
+      </button>
+    </>
+  );
+}
+
+function VideoTrack({ track, className, muted }: { readonly track: AttachableTrack; readonly className: string; readonly muted?: boolean }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    track.attach(element);
+    return () => {
+      track.detach(element);
+    };
+  }, [track]);
+  return <video ref={ref} className={className} autoPlay playsInline muted={muted} />;
+}
+
+/** Tiếng chuông (đến) / chuông chờ (đi) bằng WebAudio: không cần tệp âm thanh (CSP chặt), kèm rung trên điện thoại. */
+function useTone(kind: 'ring' | 'back' | null): void {
+  useEffect(() => {
+    if (!kind || typeof window === 'undefined') return;
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    let ctx: AudioContext | null = null;
+    try {
+      ctx = Ctx ? new Ctx() : null;
+    } catch {
+      ctx = null;
+    }
+    const beep = () => {
+      if (kind === 'ring') navigator.vibrate?.([400, 200, 400]);
+      if (!ctx) return;
+      void ctx.resume().catch(() => undefined);
+      const start = ctx.currentTime;
+      const notes = kind === 'ring' ? [[880, 0, 0.35], [660, 0.4, 0.35]] : [[440, 0, 1]];
+      for (const [freq, at, length] of notes) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, start + at);
+        gain.gain.exponentialRampToValueAtTime(kind === 'ring' ? 0.25 : 0.08, start + at + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + at + length);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(start + at);
+        osc.stop(start + at + length + 0.05);
+      }
+    };
+    beep();
+    const timer = setInterval(beep, kind === 'ring' ? 2_000 : 3_000);
+    return () => {
+      clearInterval(timer);
+      navigator.vibrate?.(0);
+      void ctx?.close().catch(() => undefined);
+    };
+  }, [kind]);
+}
+
+/** Loa tắt: im các phần tử <audio> mà phòng gắn vào trang (tiếng của người bên kia). */
+function useSpeaker(on: boolean, phase: CustomerCallSnapshot['phase'], remote: unknown): void {
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    for (const element of Array.from(document.body.querySelectorAll(':scope > audio'))) (element as HTMLAudioElement).muted = !on;
+  }, [on, phase, remote]);
+}
+
+function useClock(from: number | null): string {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!from) return;
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [from]);
+  return from ? formatCallClock((now - from) / 1000) : '';
+}
+
+/** Màn cuộc gọi toàn màn hình (đến / đang gọi / trong cuộc / kết thúc). */
+export function CustomerCallScreen() {
+  const ctx = useCustomerCall();
+  const snapshot = ctx?.snapshot;
+  const phase = snapshot?.phase ?? 'idle';
+  useTone(phase === 'incoming' ? 'ring' : phase === 'outgoing' ? 'back' : null);
+  useSpeaker(snapshot?.speakerOn ?? true, phase, snapshot?.remote);
+  const clock = useClock(phase === 'active' ? (snapshot?.answeredAt ?? null) : null);
+  if (!ctx || !snapshot || phase === 'idle') return null;
+  const { controller, snapshot: s } = { controller: ctx.controller, snapshot };
+  const connect = s.call?.connect;
+  const business = connect?.businessName ?? '';
+  const peer = connect?.staffName || business || 'Doanh nghiệp';
+  const video = s.media === 'video';
+  const status =
+    phase === 'incoming'
+      ? `Cuộc gọi ${video ? 'video' : 'thoại'} đến`
+      : phase === 'outgoing'
+        ? s.call ? 'Đang đổ chuông...' : 'Đang gọi...'
+        : phase === 'connecting'
+          ? 'Đang kết nối...'
+          : phase === 'active'
+            ? s.connection === 'reconnecting' ? 'Đang kết nối lại...' : clock
+            : (s.endedText ?? 'Đã kết thúc');
+  const remoteVideo = s.remote?.cameraTrack;
+  const localVideo = s.cameraOn ? s.local?.cameraTrack : undefined;
+  const initial = (peer.trim()[0] ?? '?').toUpperCase();
+  return (
+    <div className={styles.overlay} role="dialog" aria-modal="true" aria-label={`Cuộc gọi với ${peer}`}>
+      <div className={styles.top}>
+        {connect?.staffName && business ? <span className={styles.business}>{business}</span> : null}
+        <span className={styles.name}>{peer}</span>
+        <span className={styles.status} aria-live="polite">{status}</span>
+      </div>
+      <div className={styles.stage}>
+        {s.audioBlocked ? (
+          <button type="button" className={styles.banner} onClick={() => void controller.unblockAudio()}>
+            <Volume2 size={16} aria-hidden="true" /> Bấm để nghe
+          </button>
+        ) : null}
+        {s.remote?.quality === 'poor' || s.remote?.quality === 'lost' ? (
+          <span className={styles.weak}>
+            <Wifi size={14} aria-hidden="true" /> Mạng yếu
+          </span>
+        ) : null}
+        {phase === 'active' && remoteVideo ? (
+          <VideoTrack track={remoteVideo} className={styles.remoteVideo} />
+        ) : (
+          <span className={`${styles.avatar} ${phase === 'incoming' || phase === 'outgoing' ? styles.pulse : ''}`} aria-hidden="true">
+            {initial}
+          </span>
+        )}
+        {localVideo && phase !== 'ended' ? <VideoTrack track={localVideo} className={styles.localVideo} muted /> : null}
+      </div>
+      {phase === 'incoming' ? (
+        <div className={styles.controls}>
+          <button type="button" className={styles.control} onClick={() => void controller.decline()}>
+            <span className={`${styles.circle} ${styles.circleDanger}`}>
+              <PhoneOff aria-hidden="true" />
+            </span>
+            Từ chối
+          </button>
+          <button type="button" className={styles.control} onClick={() => void controller.accept()}>
+            <span className={`${styles.circle} ${styles.circleOk}`}>{video ? <Video aria-hidden="true" /> : <Phone aria-hidden="true" />}</span>
+            Nghe
+          </button>
+        </div>
+      ) : phase === 'ended' ? (
+        <div className={styles.controls} />
+      ) : (
+        <div className={styles.controls}>
+          <button type="button" className={styles.control} aria-pressed={!s.micOn} onClick={() => void controller.toggleMic()}>
+            <span className={`${styles.circle} ${s.micOn ? '' : styles.circleOff}`}>{s.micOn ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}</span>
+            {s.micOn ? 'Tắt mic' : 'Bật mic'}
+          </button>
+          <button type="button" className={styles.control} aria-pressed={!s.speakerOn} onClick={() => controller.toggleSpeaker()}>
+            <span className={`${styles.circle} ${s.speakerOn ? '' : styles.circleOff}`}>{s.speakerOn ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}</span>
+            Loa
+          </button>
+          <button type="button" className={styles.control} aria-pressed={s.cameraOn} disabled={phase === 'connecting'} onClick={() => void controller.toggleCamera()}>
+            <span className={`${styles.circle} ${s.cameraOn ? styles.circleOff : ''}`}>{s.cameraOn ? <Video aria-hidden="true" /> : <VideoOff aria-hidden="true" />}</span>
+            Camera
+          </button>
+          <button type="button" className={styles.control} onClick={() => void controller.hangup()}>
+            <span className={`${styles.circle} ${styles.circleDanger}`}>
+              <PhoneOff aria-hidden="true" />
+            </span>
+            Kết thúc
+          </button>
+        </div>
+      )}
+      {s.error ? (
+        <p className={styles.error} role="alert">
+          {s.error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Gắn MỘT lần ở cổng khách (cạnh `CustomerPortalApp`): nghe chuông, màn cuộc gọi toàn màn hình, và đăng ký nút gọi của khung chat khách (`registerConnectCallHandler('customer')`).
+ * Không cần biết khách là ai trước (lấy từ cuộc gọi); chưa vào doanh nghiệp nào thì im lặng.
+ */
+export function ConnectCustomerCalls() {
+  return <CustomerCallProvider />;
+}

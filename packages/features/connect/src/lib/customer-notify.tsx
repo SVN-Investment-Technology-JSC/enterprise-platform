@@ -1,9 +1,10 @@
 'use client';
 
-import { Bell } from 'lucide-react';
+import { Bell, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { customerApi } from './connect-api';
 import styles from './connect.module.css';
+import ui from './ui.module.css';
 
 const urlBase64ToUint8Array = (value: string): Uint8Array<ArrayBuffer> => {
   const padded = (value + '='.repeat((4 - (value.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/');
@@ -84,26 +85,24 @@ export function NotifyPrompt({ tenantName, tenantCode }: { tenantName: string; t
     setShow(false);
   };
   return (
-    <div className={styles.bar} role="status" style={{ margin: 8, padding: '8px 12px', justifyContent: 'space-between' }}>
-      <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}><Bell size={16} /> Bật thông báo để nhận tin từ {tenantName || 'doanh nghiệp'}</span>
-      <span className={styles.reactions}>
-        <button
-          type="button"
-          className={`${styles.btn} ${styles.btnPrimary}`}
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            void enableBrowserNotifications()
-              .then((result) => (result === 'granted' ? hide(true) : (setFailed(true), hide(true))))
-              .catch(() => setFailed(true))
-              .finally(() => setBusy(false));
-          }}
-        >
-          Bật
-        </button>
-        <button type="button" className={styles.btn} onClick={() => hide(true)}>Để sau</button>
-      </span>
-      {failed ? <span className={styles.err} role="alert">Chưa bật được</span> : null}
+    <div className={ui.notice} role="status">
+      <Bell size={15} aria-hidden="true" />
+      <span>{failed ? 'Chưa bật được thông báo' : `Bật thông báo để nhận tin từ ${tenantName || 'doanh nghiệp'}`}</span>
+      <button
+        type="button"
+        className={`${ui.btn} ${ui.sm} ${ui.primary}`}
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          void enableBrowserNotifications()
+            .then((result) => (result === 'granted' ? hide(true) : setFailed(true)))
+            .catch(() => setFailed(true))
+            .finally(() => setBusy(false));
+        }}
+      >
+        Bật
+      </button>
+      <button type="button" className={`${ui.icon} ${ui.iconMuted}`} style={{ width: 28, height: 28 }} aria-label="Để sau" title="Để sau" onClick={() => hide(true)}><X size={15} /></button>
     </div>
   );
 }

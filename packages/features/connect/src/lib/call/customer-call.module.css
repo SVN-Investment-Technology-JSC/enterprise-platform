@@ -1,0 +1,51 @@
+/* Màn cuộc gọi của KHÁCH (cổng SVN Connect): nền tối toàn màn hình như điện thoại, tự chứa màu (không phụ thuộc giao diện chat), co giãn 1920 → 375. */
+.overlay {
+  --k-bg: #0b1220;
+  --k-text: #f8fafc;
+  --k-muted: #94a3b8;
+  --k-btn: rgba(255, 255, 255, 0.14);
+  --k-btn-on: #f8fafc;
+  --k-ok: #16a34a;
+  --k-danger: #dc2626;
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: var(--k-bg);
+  color: var(--k-text);
+  padding: max(16px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom));
+  font-size: 15px;
+  line-height: 1.4;
+}
+.top { display: grid; justify-items: center; gap: 4px; text-align: center; padding-top: 12px; }
+.business { color: var(--k-muted); font-size: 13px; overflow-wrap: anywhere; }
+.name { font-size: 22px; font-weight: 700; overflow-wrap: anywhere; }
+.status { color: var(--k-muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.stage { position: relative; display: grid; place-items: center; min-height: 0; overflow: hidden; border-radius: 16px; margin: 12px 0; }
+.remoteVideo { width: 100%; height: 100%; object-fit: contain; background: #000; border-radius: 16px; }
+.localVideo { position: absolute; right: 10px; bottom: 10px; width: clamp(96px, 24%, 200px); aspect-ratio: 3 / 4; object-fit: cover; border-radius: 12px; border: 2px solid rgba(255, 255, 255, 0.4); background: #111; transform: scaleX(-1); }
+.avatar { width: clamp(96px, 26vmin, 160px); aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; background: #1e3a8a; color: #fff; font-size: clamp(36px, 10vmin, 60px); font-weight: 700; }
+.pulse { animation: pulse 1.6s ease-out infinite; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.55); } 100% { box-shadow: 0 0 0 28px rgba(59, 130, 246, 0); } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+.controls { display: flex; justify-content: center; align-items: flex-start; gap: clamp(14px, 5vw, 36px); flex-wrap: wrap; }
+.control { display: grid; justify-items: center; gap: 6px; background: none; border: 0; color: var(--k-text); font: inherit; font-size: 12px; cursor: pointer; padding: 0; }
+.control:disabled { opacity: 0.5; cursor: not-allowed; }
+.circle { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center; background: var(--k-btn); }
+.circle svg { width: 26px; height: 26px; }
+.circleOff { background: var(--k-btn-on); color: #0b1220; }
+.circleOk { background: var(--k-ok); }
+.circleDanger { background: var(--k-danger); }
+.control:focus-visible .circle { outline: 3px solid #93c5fd; outline-offset: 3px; }
+.banner { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 999px; padding: 8px 14px; background: #f59e0b; color: #111827; font: inherit; font-weight: 600; cursor: pointer; z-index: 2; }
+.weak { position: absolute; top: 10px; left: 10px; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: rgba(0, 0, 0, 0.55); font-size: 12px; z-index: 2; }
+.error { justify-self: center; margin-top: 8px; color: #fecaca; text-align: center; max-width: 32rem; }
+.headBtn { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 8px; border: 0; background: none; color: inherit; cursor: pointer; }
+.headBtn:hover:not(:disabled) { background: rgba(127, 127, 127, 0.15); }
+.headBtn:disabled { opacity: 0.45; cursor: not-allowed; }
+.headBtn svg { width: 19px; height: 19px; }
+@media (min-width: 900px) {
+  .overlay { padding: 24px 32px 32px; }
+  .stage { max-width: 1100px; width: 100%; justify-self: center; }
+}

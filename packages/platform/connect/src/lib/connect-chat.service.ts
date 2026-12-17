@@ -228,6 +228,27 @@ export class ConnectChat {
     });
   }
 
+  /**
+   * Ảnh đại diện của NHÂN VIÊN cho người xem hội thoại (khách thấy tên và ảnh nhân viên đang chat). Khách chỉ lấy được ảnh của nhân viên ĐÃ nhắn trong hội thoại
+   * của mình (hội thoại riêng) hoặc thành viên nhóm mình đang ở; người khác trả 404 như không có ảnh. URL ký ngắn hạn, mở inline.
+   */
+  async staffAvatarUrl(tenantId: string, viewer: Viewer, conversationId: unknown, staffId: unknown): Promise<{ url: string; version: number }> {
+    const access = await this.access(tenantId, viewer, conversationId);
+    const uid = requireUuid(staffId, 'Mã nhân viên');
+    const db = await this.databases.pool(tenantId);
+    const visible = access.conversation.kind === 'group'
+      ? (await store.activeParticipants(db, access.conversation.id)).some((m) => m.participant_type === 'staff' && m.participant_id === uid)
+      : (await this.staffPosters(db, [access.conversation.id])).has(`${access.conversation.id}:${uid}`);
+    if (!visible) throw new NotFoundException('Không có ảnh.');
+    const row = (await db.query<{ avatar_key: string | null; avatar_content_type: string | null; avatar_version: number | null }>(
+      `SELECT avatar_key, avatar_content_type, avatar_version FROM core_schema.user_profiles WHERE user_id = $1`,
+      [uid],
+    ).catch(() => ({ rows: [] }))).rows[0];
+    if (!row?.avatar_key) throw new NotFoundException('Không có ảnh.');
+    const url = await this.storage.createDownloadUrl(row.avatar_key, 600, { inline: true, contentType: row.avatar_content_type ?? 'image/jpeg', fileName: 'avatar' });
+    return { url, version: Number(row.avatar_version ?? 0) };
+  }
+
   /** Cặp `conversationId:staffId` của nhân viên đã gửi ít nhất một tin trong hội thoại. */
   private async staffPosters(db: store.Db, conversationIds: readonly string[]): Promise<Set<string>> {
     const result = await db.query<{ conversation_id: string; sender_id: string }>(
@@ -275,6 +296,7 @@ export class ConnectChat {
         reactions: deleted ? [] : [...byReaction.entries()].map(([reaction, userIds]) => ({ reaction, userIds })),
         ...(row.sticker_id && !deleted ? { sticker: row.sticker_id } : {}),
         ...(row.location_meta && !deleted ? { location: { lat: row.location_meta.lat, lng: row.location_meta.lng, accuracy: row.location_meta.accuracy ?? null, label: row.location_meta.label ?? null, startedAt: store.iso(row.created_at) as string, updatedAt: store.iso(row.created_at) as string, liveUntil: null, endedAt: null, live: false, distanceMeters: 0 } } : {}),
+        ...(row.kind === 'call' && row.call_meta ? { call: row.call_meta as unknown as NonNullable<ConnectMessageView['call']> } : {}),
         systemEvent: (row.system_event as ConnectMessageView['systemEvent']) ?? null, clientId: null, isEdited: row.edited_at !== null, isDeleted: deleted,
         createdAt: store.iso(row.created_at) as string, updatedAt: store.iso(row.updated_at) as string, senderType: row.sender_type, senderName: row.sender_name, seq: Number(row.seq),
       };
@@ -422,6 +444,7 @@ export class ConnectChat {
       replyToId = requireUuid(request.replyToId, 'Tin được trả lời');
       const target = await store.messageById(db, access.conversation.id, replyToId);
       if (!target) throw new BadRequestException('Tin được trả lời không còn trong hội thoại.');
+      if (target.kind === 'call') throw new BadRequestException('Không trả lời thẻ cuộc gọi.');
     }
     const sent = await this.messaging.send(tenantId, asActor(viewer), access.conversation.id, { body, attachmentIds: request?.attachmentIds, clientMsgId: request?.clientId, replyToId, mentions: accepted, stickerId, location });
     const [view] = await this.messageViews(tenantId, viewer, [sent.row]);
@@ -446,6 +469,7 @@ export class ConnectChat {
     if (!text) throw new BadRequestException('Nội dung tin trống.');
     const id = await this.databases.transaction(tenantId, async (db) => {
       const row = await this.ownMessage(tenantId, viewer, messageId, db);
+      if (row.kind === 'call') throw new ConflictException('Không sửa được thẻ cuộc gọi.');
       if (row.deleted_at || row.sender_type !== viewer.type || row.sender_id !== viewer.id) throw new ForbiddenException('Chỉ sửa được tin của chính mình.');
       if (Date.now() - new Date(row.created_at).getTime() > CHAT_EDIT_WINDOW_MINUTES * 60_000) throw new ConflictException(`Chỉ sửa được tin trong ${CHAT_EDIT_WINDOW_MINUTES} phút sau khi gửi.`);
       const members = new Set((await store.activeParticipants(db, row.conversation_id)).map((p) => p.participant_id));
@@ -461,6 +485,7 @@ export class ConnectChat {
   async recall(tenantId: string, viewer: Viewer, messageId: string): Promise<void> {
     const keys = await this.databases.transaction(tenantId, async (db) => {
       const row = await this.ownMessage(tenantId, viewer, messageId, db);
+      if (row.kind === 'call') throw new ConflictException('Không thu hồi được thẻ cuộc gọi.');
       if (row.sender_type !== viewer.type || row.sender_id !== viewer.id) throw new ForbiddenException('Chỉ thu hồi được tin của chính mình.');
       if (row.deleted_at) return [];
       await db.query(`UPDATE connect_schema.messages SET deleted_at = now(), body = '', mentions = '{}', updated_at = now() WHERE id = $1`, [row.id]);
@@ -478,6 +503,7 @@ export class ConnectChat {
     const id = await this.databases.transaction(tenantId, async (db) => {
       const row = await this.ownMessage(tenantId, viewer, messageId, db);
       if (row.deleted_at) throw new ConflictException('Tin đã được thu hồi.');
+      if (row.kind === 'call') throw new ConflictException('Không thả cảm xúc cho thẻ cuộc gọi.');
       if (reaction === null) await db.query(`DELETE FROM connect_schema.message_reactions WHERE message_id = $1 AND participant_type = $2 AND participant_id = $3`, [row.id, viewer.type, viewer.id]);
       else {
         await db.query(
@@ -622,11 +648,27 @@ export class ConnectChat {
   async markRead(tenantId: string, viewer: Viewer, conversationId: string): Promise<{ lastReadSeq: number }> {
     const access = await this.access(tenantId, viewer, conversationId);
     const lastReadSeq = await this.databases.transaction(tenantId, async (db) => {
+      const key = [access.conversation.id, viewer.type, viewer.id];
+      const before = await db.query<{ seq: string }>(
+        `SELECT last_read_seq::text AS seq FROM connect_schema.reads WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3`,
+        key,
+      );
       const seq = await store.markRead(db, access.conversation.id, viewer.type, viewer.id);
-      await db.query(`UPDATE connect_schema.reads SET last_delivered_seq = GREATEST(last_delivered_seq, last_read_seq), delivered_at = now() WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3`, [access.conversation.id, viewer.type, viewer.id]);
-      await db.query(`UPDATE connect_schema.conversation_prefs SET marked_unread = false WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3`, [access.conversation.id, viewer.type, viewer.id]);
-      const customers = (await store.activeParticipants(db, access.conversation.id)).filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);
-      await writeChanged(db, tenantId, { conversationId: access.conversation.id, change: 'read', actorType: viewer.type, actorId: viewer.id, customerRecipientIds: customers });
+      const delivered = await db.query(
+        `UPDATE connect_schema.reads SET last_delivered_seq = GREATEST(last_delivered_seq, last_read_seq), delivered_at = now() WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3 AND last_delivered_seq < last_read_seq`,
+        key,
+      );
+      const unmarked = await db.query(
+        `UPDATE connect_schema.conversation_prefs SET marked_unread = false WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3 AND marked_unread = true`,
+        key,
+      );
+      // Chỉ phát sự kiện khi THỰC SỰ có đổi (vị trí đã đọc tiến, đã nhận, hoặc bỏ "đánh dấu chưa đọc"). Phát vô điều kiện làm giao diện nhận sự kiện, tải lại
+      // rồi lại "đánh dấu đã đọc" => vòng lặp vô tận (hàng trăm sự kiện mỗi phút cho một khách đang mở chat).
+      const advanced = before.rows.length === 0 || Number(before.rows[0].seq) !== seq;
+      if (advanced || (delivered.rowCount ?? 0) > 0 || (unmarked.rowCount ?? 0) > 0) {
+        const customers = (await store.activeParticipants(db, access.conversation.id)).filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);
+        await writeChanged(db, tenantId, { conversationId: access.conversation.id, change: 'read', actorType: viewer.type, actorId: viewer.id, customerRecipientIds: customers });
+      }
       return seq;
     });
     return { lastReadSeq };

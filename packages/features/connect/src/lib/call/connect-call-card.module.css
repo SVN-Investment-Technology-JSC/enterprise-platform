@@ -1,0 +1,6 @@
+/* Thẻ cuộc gọi trong khung chat Connect: ô gọn, tiêu đề đậm, dòng phụ có biểu tượng, nút chữ "Gọi lại". Màu kế thừa bong bóng chat. */
+.card { display: grid; gap: 2px; min-width: 11rem; }
+.missed { color: #dc2626; }
+.detail { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; opacity: 0.8; }
+.again { justify-self: start; margin-top: 6px; padding: 4px 0 0; border: 0; border-top: 1px solid rgba(127, 127, 127, 0.3); width: 100%; text-align: left; background: none; color: #2563eb; font: inherit; font-weight: 700; text-transform: uppercase; font-size: 12px; cursor: pointer; }
+@media (prefers-color-scheme: dark) { .missed { color: #f87171; } .again { color: #60a5fa; } }

@@ -41,7 +41,8 @@ import {
 export type CallPhase = 'idle' | 'preview' | 'joining' | 'in-call' | 'ended';
 
 export type PreviewIntent =
-  | { readonly kind: 'start'; readonly conversationId: string; readonly media: CallMedia; readonly title: string }
+  /** `connect`: gọi KHÁCH trong hội thoại SVN Connect (socket `connect.call.invite`). */
+  | { readonly kind: 'start'; readonly conversationId: string; readonly media: CallMedia; readonly title: string; readonly connect?: boolean }
   | { readonly kind: 'accept'; readonly call: CallState }
   /** Vào họp bằng link (`/meet/<mã>`): không đổ chuông, ai cùng công ty có link đều vào được. */
   | { readonly kind: 'meeting'; readonly meeting: Meeting };
@@ -294,9 +295,14 @@ export class CallController {
     this.set({ nameOf: this.withGuests(nameOf) });
   }
 
-  /** Tên trong cuộc: KHÁCH (người ngoài vào bằng link khách, `call.guests`) lấy tên tự đặt kèm "(Khách)", còn lại theo danh bạ. */
+  /**
+   * Tên trong cuộc: KHÁCH (người ngoài vào bằng link khách, `call.guests`) lấy tên tự đặt kèm "(Khách)"; KHÁCH HÀNG của SVN Connect (`call.connect`) lấy tên
+   * khách máy chủ gửi kèm (khách không có trong danh bạ nhân viên); còn lại theo danh bạ.
+   */
   private withGuests(resolve: (userId: string) => string): (userId: string) => string {
     return (userId) => {
+      const connect = this.snapshotValue?.call?.connect ?? this.snapshotValue?.incoming?.call.connect;
+      if (connect && userId === connect.customerId && userId !== this.deps.me) return connect.customerName || 'Khách hàng';
       const guests = this.snapshotValue?.call?.guests;
       const name = guests && Object.prototype.hasOwnProperty.call(guests, userId) ? guests[userId] : undefined;
       if (!name) return resolve(userId);
@@ -315,11 +321,15 @@ export class CallController {
   /* ------------------------------------------------------------ bắt đầu và nhận */
 
   /** Bấm nút gọi: mở màn xem trước thiết bị (chưa gọi ai). */
-  beginStart(conversationId: string, media: CallMedia, title: string): void {
+  beginStart(conversationId: string, media: CallMedia, title: string, options: { readonly connect?: boolean } = {}): void {
     const s = this.snapshotValue;
     if (!s.enabled) return this.fail('Tính năng gọi chưa được bật cho công ty của bạn.');
     if (s.phase !== 'idle' || s.incoming) return this.fail('Bạn đang trong một cuộc gọi khác.');
-    this.openPreview({ kind: 'start', conversationId, media, title }, media === 'video' ? { cameraOn: true } : { cameraOn: false });
+    if (options.connect && !this.deps.api.inviteConnect) return this.fail('Chưa gọi được khách trên phiên bản này.');
+    this.openPreview(
+      { kind: 'start', conversationId, media, title, ...(options.connect ? { connect: true } : {}) },
+      media === 'video' ? { cameraOn: true } : { cameraOn: false },
+    );
   }
 
   /**
@@ -503,7 +513,12 @@ export class CallController {
         ack = await this.deps.api.accept(intent.call.callId);
       }
     } else {
-      ack = intent.kind === 'start' ? await this.deps.api.invite(intent.conversationId, intent.media) : await this.deps.api.accept(intent.call.callId);
+      ack =
+        intent.kind === 'start'
+          ? intent.connect && this.deps.api.inviteConnect
+            ? await this.deps.api.inviteConnect(intent.conversationId, intent.media)
+            : await this.deps.api.invite(intent.conversationId, intent.media)
+          : await this.deps.api.accept(intent.call.callId);
     }
     if (!ack.ok) {
       // Gọi đi mà máy bận: hiện màn "máy bận" như điện thoại (máy chủ đã ghi thẻ cuộc gọi và báo nhỡ cho người bận), không tắt lặng lẽ.

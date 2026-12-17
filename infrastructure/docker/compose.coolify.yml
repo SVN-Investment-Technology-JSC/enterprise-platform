@@ -657,6 +657,10 @@ services:
       ANDROID_APP_SHA256_FINGERPRINTS: ${ANDROID_APP_SHA256_FINGERPRINTS:-}
       # SVN Connect: host cổng khách (vd. connect.svndts.com). Không đặt thì cổng khách tắt hoàn toàn. Trên host này chỉ phục vụ giao diện khách, mọi trang ERP trả 404.
       CONNECT_PORTAL_HOST: ${CONNECT_PORTAL_HOST:-}
+      # Vân tay SHA-256 app Android cho `connect.svndts.com/.well-known/assetlinks.json` (link mời mở thẳng app); nhiều giá trị cách dấu phẩy; trống thì [].
+      CONNECT_ANDROID_SHA256: ${CONNECT_ANDROID_SHA256:-}
+      # Trang mời trên iPhone hiện thanh "Mở trong app" của Safari theo mã app App Store (trống = app SVN ERP chính thức).
+      CONNECT_APP_IOS_URL: ${CONNECT_APP_IOS_URL:-}
     depends_on:
       api:
         condition: service_healthy

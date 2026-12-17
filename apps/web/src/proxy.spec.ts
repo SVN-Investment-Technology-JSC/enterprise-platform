@@ -100,6 +100,11 @@ describe('SVN Connect: tách host cổng khách và host ERP', () => {
     expect(new URL(at('/cty-a/chung/ma', PORTAL).headers.get('x-middleware-rewrite') as string).pathname).toBe('/connect-portal/cty-a/chung/ma');
     for (const file of ['/connect-sw.js', '/connect-offline.html']) expect(at(file, PORTAL).headers.get('x-middleware-next')).toBe('1');
     expect(new URL(at('/.well-known/assetlinks.json', PORTAL).headers.get('x-middleware-rewrite') as string).pathname).toBe('/connect-portal/.well-known/assetlinks.json');
+    // App Links / Universal Links: viết lại (không chuyển hướng) vào route của cổng khách.
+    const aasa = at('/.well-known/apple-app-site-association', PORTAL);
+    expect(aasa.status).toBe(200);
+    expect(aasa.headers.get('location')).toBeNull();
+    expect(new URL(aasa.headers.get('x-middleware-rewrite') as string).pathname).toBe('/connect-portal/.well-known/apple-app-site-association');
   });
 
   it('host khách: tiêu đề bảo mật (CSP chặt, cấm nhúng khung, không lộ Referer)', () => {

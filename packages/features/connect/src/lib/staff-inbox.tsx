@@ -1,193 +1,290 @@
 'use client';
 
-import type { ConnectLabel, ConnectStaffCapabilities, InternalNote, StaffConversation } from '@enterprise-platform/contracts-connect';
-import { Link2, MessageSquarePlus, Phone, Settings, StickyNote } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+// Gọi khách thật cho nút gọi của hộp thư khách (call-slot phía nhân viên): đăng ký khi nạp component PHÍA TRÌNH DUYỆT. Không đặt ở index.ts:
+// index được trang server (/customers) nạp, gọi hàm client từ server làm build Next.js lỗi.
+import './call/staff-calls';
+
+import { inboxState, type ConnectInboxCounts, type ConnectLabel, type ConnectStaffCapabilities, type InboxTab, type StaffConversation, type StaffCustomer } from '@enterprise-platform/contracts-connect';
+import { ArrowLeft, Check, Info, MoreHorizontal, Phone, Plus, RotateCcw, Search, Settings, Users, Video } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useConnectCallHandler, type ConnectCallHandler } from './call-slot';
 import { createBackend, staffApi } from './connect-api';
+import styles from './connect.module.css';
+import { useConnectRealtime } from './connect-realtime';
 import { startCustomerCall } from './customer-call';
 import { StaffChatThread } from './staff-chat-thread';
-import styles from './connect.module.css';
-import { GroupPanel } from './group-panel';
-import { AccessPanel, CustomerDirectory, Hint, InviteDialog, SettingsDialog, SHARE_LABELS } from './staff-contact';
+import { GroupDialog, InviteDialog, SettingsDialog } from './staff-contact';
+import { StaffInfo } from './staff-info';
+import { Avatar, shortTime } from './ui-parts';
+import ui from './ui.module.css';
 
-const STATUS_LABELS = { open: 'Đang mở', pending: 'Chờ khách', resolved: 'Đã xử lý' } as const;
-const FILTERS: ReadonlyArray<{ key: string; label: string; query: Record<string, string> }> = [
-  { key: 'all', label: 'Tất cả', query: {} },
-  { key: 'mine', label: 'Của tôi', query: { assignee: 'me' } },
-  { key: 'free', label: 'Chưa phân công', query: { assignee: 'unassigned' } },
-  { key: 'unread', label: 'Chưa đọc', query: { unread: 'true' } },
+const TABS: ReadonlyArray<{ key: InboxTab; label: string }> = [
+  { key: 'mine', label: 'Của tôi' },
+  { key: 'waiting', label: 'Chờ nhận' },
+  { key: 'all', label: 'Tất cả' },
+  { key: 'done', label: 'Đã xong' },
 ];
+const STATE_LABEL = { waiting: 'Chờ nhận', active: 'Đang xử lý', done: 'Đã xong' } as const;
+const STATE_CLASS = { waiting: ui.pWaiting, active: ui.pActive, done: ui.pDone } as const;
+/** Bề rộng khung (px) từ đó hiện đủ 3 cột; hẹp hơn thì cột thông tin thành ngăn trượt (khớp `ui.module.css`). */
+const WIDE = 1020;
 
 interface Props {
-  /** Mã người dùng hiện tại (để nhận tin của mình và nút "Nhận về mình"). */
+  /** Mã người dùng hiện tại (nhận tin của mình, nút Nhận/Xong). */
   readonly meId: string;
+  /** Tên người dùng hiện tại (câu mời soạn sẵn "<tên> bên <công ty> mời..."). */
+  readonly meName?: string;
   readonly initialConversationId?: string;
-  /** Điểm vào từ tìm nhanh/menu: tab Khách, hộp "Mời khách" hoặc cài đặt công ty mở sẵn (chỉ mở khi người dùng có quyền). */
-  readonly initialView?: 'chats' | 'customers' | 'invite' | 'settings';
+  /** Điểm vào từ tìm nhanh/menu: tab (`mine|waiting|all|done`), hộp "Mời khách" hoặc Cài đặt (chỉ mở khi có quyền). `customers` (cũ) = tab Tất cả. */
+  readonly initialView?: 'chats' | 'customers' | 'invite' | 'settings' | InboxTab;
+  /** Nút gọi trong đầu khung chat (phần gọi thật làm ở nơi khác). Thiếu thì dùng hàm đã đăng ký (`registerConnectCallHandler`), rồi tới "Gọi" bằng link họp. */
+  readonly onCall?: ConnectCallHandler;
+}
+
+/** Hàm có định danh cố định nhưng luôn gọi bản mới nhất (không làm khung chat tải lại mỗi lần danh sách đổi). */
+function useStable<T extends (...args: never[]) => unknown>(fn: T): T {
+  const ref = useRef(fn);
+  ref.current = fn;
+  return useCallback(((...args: never[]) => ref.current(...args)) as T, []);
 }
 
 /**
- * Customer Inbox cho NHÂN VIÊN: hộp thư khách dựng bằng bong bóng và ô soạn của chat nội bộ (`StaffChatThread`), thêm phân công, trạng thái, nhãn, ghi chú nội bộ (chỉ nhân viên thấy)
- * và hộp "Mời khách" (link cá nhân/chung, QR, chia sẻ). Mọi nút ẩn/hiện theo `capabilities`; quyền thật kiểm ở API.
+ * Màn "Khách hàng" của NHÂN VIÊN (web và trợ lý dùng chung): 3 cột danh sách (tìm, Của tôi / Chờ nhận / Tất cả / Đã xong, Mời khách) · khung chat
+ * (tên, phụ trách, trạng thái, Nhận / Xong, gọi, thông tin) · thông tin khách. Khung hẹp: cột thông tin thành ngăn trượt; rất hẹp: một cột có nút quay lại.
+ * Mọi nút ẩn/hiện theo `capabilities`; quyền thật kiểm ở API.
  */
-export function CustomerInbox({ meId, initialConversationId, initialView }: Props) {
+export function CustomerInbox({ meId, meName, initialConversationId, initialView, onCall }: Props) {
   const backend = useMemo(() => createBackend('staff'), []);
+  const registered = useConnectCallHandler('staff');
   const [caps, setCaps] = useState<ConnectStaffCapabilities>();
-  const [filter, setFilter] = useState('all');
+  const [tab, setTab] = useState<InboxTab>(initialView === 'mine' || initialView === 'waiting' || initialView === 'done' || initialView === 'all' ? initialView : initialView === 'customers' ? 'all' : initialConversationId ? 'all' : 'mine');
   const [search, setSearch] = useState('');
   const [items, setItems] = useState<StaffConversation[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [counts, setCounts] = useState<ConnectInboxCounts>({ mine: 0, waiting: 0 });
+  const [others, setOthers] = useState<StaffCustomer[]>([]);
   const [active, setActive] = useState<string | undefined>(initialConversationId);
   const [detail, setDetail] = useState<StaffConversation>();
   const [labels, setLabels] = useState<ConnectLabel[]>([]);
-  const [notes, setNotes] = useState<InternalNote[]>([]);
-  const [noteDraft, setNoteDraft] = useState('');
-  const [invite, setInvite] = useState(false);
-  const [settings, setSettings] = useState(false);
-  const [view, setView] = useState<'chats' | 'customers'>(initialView === 'customers' ? 'customers' : 'chats');
-  const [entryHandled, setEntryHandled] = useState(false);
-  const [info, setInfo] = useState(false);
+  const [dialog, setDialog] = useState<'invite' | 'settings' | 'group'>();
+  const [infoPref, setInfoPref] = useState<'open' | 'closed'>();
+  const [wide, setWide] = useState(true);
   const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const entryHandled = useRef(false);
+  const [more, setMore] = useState(false);
+  const moreRef = useRef<HTMLSpanElement>(null);
+  // Menu "Thêm" đóng khi bấm ra ngoài.
+  useEffect(() => {
+    if (!more) return undefined;
+    const close = (event: MouseEvent) => {
+      if (!moreRef.current?.contains(event.target as Node)) setMore(false);
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [more]);
+
+  // Bề rộng KHUNG chứa (trang ERP có thanh bên, hoặc tab trong khung chat): quyết định cột thông tin mặc định mở hay đóng.
+  useEffect(() => {
+    const node = rootRef.current;
+    if (!node || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver((entries) => setWide((entries[0]?.contentRect.width ?? WIDE) >= WIDE));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [caps]);
 
   const loadList = useCallback(async () => {
     try {
-      const query = { ...(FILTERS.find((f) => f.key === filter)?.query ?? {}), ...(search.trim() ? { q: search.trim() } : {}) };
-      setItems((await staffApi.inbox(query)).items);
+      const query: Record<string, string> = tab === 'all' ? {} : { tab };
+      if (search.trim()) query['q'] = search.trim();
+      const [list, n] = await Promise.all([staffApi.inbox(query), staffApi.counts().catch(() => undefined)]);
+      setItems(list.items);
+      if (n) setCounts(n);
+      setLoaded(true);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Không tải được hộp thư khách.');
+      setError(cause instanceof Error ? cause.message : 'Không tải được danh sách khách.');
     }
-  }, [filter, search]);
+  }, [tab, search]);
+  const reload = useStable(() => void loadList());
 
   useEffect(() => {
     staffApi.capabilities().then(setCaps).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tải được quyền.'));
     staffApi.labels().then(setLabels).catch(() => undefined);
   }, []);
   useEffect(() => {
-    if (caps?.canView) void loadList();
-  }, [caps, loadList]);
+    if (!caps?.canView) return undefined;
+    const timer = setTimeout(() => void loadList(), search ? 250 : 0);
+    return () => clearTimeout(timer);
+  }, [caps, loadList, search]);
+  useConnectRealtime('staff', reload, 30_000);
+  // Tìm rộng (quyền nhắn riêng khách ngoài phạm vi): hiện thêm khách chưa có trong danh sách.
+  useEffect(() => {
+    if (!caps?.canMessageAnyCustomer || search.trim().length < 2) return setOthers([]);
+    const timer = setTimeout(() => void staffApi.customers(search.trim()).then(setOthers).catch(() => setOthers([])), 300);
+    return () => clearTimeout(timer);
+  }, [caps, search]);
   // Điểm vào "Mời khách" / "Cài đặt": mở hộp thoại một lần khi đã biết quyền.
   useEffect(() => {
-    if (!caps || entryHandled) return;
-    setEntryHandled(true);
-    if (initialView === 'invite' && caps.canInvite) setInvite(true);
-    if (initialView === 'settings' && caps.canConfigure) setSettings(true);
-  }, [caps, entryHandled, initialView]);
+    if (!caps || entryHandled.current) return;
+    entryHandled.current = true;
+    if (initialView === 'invite' && caps.canInvite) setDialog('invite');
+    if (initialView === 'settings' && caps.canConfigure) setDialog('settings');
+  }, [caps, initialView]);
+  // Chi tiết hội thoại đang mở: lấy lại khi đổi hội thoại hoặc danh sách vừa tải lại (trạng thái/phụ trách có thể đã đổi).
   useEffect(() => {
     if (!active) return setDetail(undefined);
-    staffApi.conversation(active).then(setDetail).catch(() => setDetail(undefined));
-    if (caps?.canManage) staffApi.notes(active).then(setNotes).catch(() => setNotes([]));
-  }, [active, caps, items]);
+    const fromList = items.find((c) => c.id === active);
+    if (fromList) setDetail(fromList);
+    else staffApi.conversation(active).then(setDetail).catch(() => setDetail(undefined));
+  }, [active, items]);
 
-  if (!caps) return <div className={styles.root}>{error ? <p className={styles.err} role="alert">{error}</p> : <p className={styles.muted}>Đang tải…</p>}</div>;
-  if (!caps.enabled) return <div className={`${styles.root} ${styles.empty}`}>Công ty chưa bật Khách hàng (SVN Connect).</div>;
-  if (!caps.canView) return <div className={`${styles.root} ${styles.empty}`}>Bạn chưa có quyền xem hộp thư khách.</div>;
-  const act = (work: Promise<unknown>) => work.then(() => loadList()).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Thao tác không thành công.'));
+  const open = useCallback((id: string) => {
+    setActive(id);
+    setInfoPref(undefined);
+  }, []);
+  const call = onCall ?? registered;
+
+  if (!caps) return <div className={ui.root}><div className={ui.empty}>{error ? <span className={ui.err} role="alert">{error}</span> : 'Đang tải…'}</div></div>;
+  if (!caps.enabled) return <div className={ui.root}><div className={ui.empty}>Công ty chưa bật Khách hàng (SVN Connect).</div></div>;
+  if (!caps.canView) return <div className={ui.root}><div className={ui.empty}>Bạn chưa có quyền xem khách hàng.</div></div>;
+
+  const infoOpen = (infoPref ?? (wide ? 'open' : 'closed')) === 'open';
+  const run = async (work: Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await work;
+      setError(undefined);
+      await loadList();
+      if (active) setDetail(await staffApi.conversation(active));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Thao tác không thành công.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const state = detail ? inboxState(detail) : undefined;
+  const direct = detail?.kind === 'direct' && Boolean(detail.customer);
+  const canTake = direct && !detail?.assignedUserId && (caps.canManageSharedInbox || caps.canManage || caps.canViewAll);
+  const canResolve = direct && (caps.canManage || detail?.assignedUserId === meId);
+  const knownCustomers = new Set(items.map((c) => c.customer?.id).filter(Boolean));
+  const extra = others.filter((c) => !knownCustomers.has(c.id) && c.status === 'active');
+
+  const header = detail ? (
+    <div className={ui.topbar}>
+      <button type="button" className={`${ui.icon} ${ui.back}`} aria-label="Quay lại danh sách" onClick={() => setActive(undefined)}><ArrowLeft size={18} /></button>
+      <Avatar seed={detail.customer?.id ?? detail.id} name={detail.title ?? 'Khách'} size={34} />
+      <div className={ui.who}>
+        <b>{detail.title ?? 'Khách'}</b>
+        <span>{detail.kind === 'group' ? `${detail.memberCount} thành viên` : detail.assignedName ? `Phụ trách: ${detail.assignedName}` : 'Chưa ai nhận'}</span>
+      </div>
+      {state && direct ? <span className={`${ui.pill} ${STATE_CLASS[state]} ${ui.hideNarrow}`}>{STATE_LABEL[state]}</span> : null}
+      {state === 'waiting' && canTake ? <button type="button" className={`${ui.btn} ${ui.sm} ${ui.primary}`} disabled={busy} onClick={() => void run(staffApi.assign(detail.id, meId))}>Nhận</button> : null}
+      {state === 'active' && canResolve ? <button type="button" className={`${ui.btn} ${ui.sm}`} disabled={busy} onClick={() => void run(staffApi.setStatus(detail.id, 'resolved'))}><Check size={15} /> Xong</button> : null}
+      {state === 'done' && canResolve ? <button type="button" className={`${ui.btn} ${ui.sm}`} disabled={busy} title="Mở lại" aria-label="Mở lại" onClick={() => void run(staffApi.setStatus(detail.id, 'open'))}><RotateCcw size={15} /></button> : null}
+      {call && direct ? (
+        <>
+          <button type="button" className={ui.icon} aria-label="Gọi thoại" title="Gọi thoại" onClick={() => void call({ side: 'staff', conversationId: detail.id, mode: 'voice', peerName: detail.title ?? 'Khách' })}><Phone size={18} /></button>
+          <button type="button" className={`${ui.icon} ${ui.hideNarrow}`} aria-label="Gọi video" title="Gọi video" onClick={() => void call({ side: 'staff', conversationId: detail.id, mode: 'video', peerName: detail.title ?? 'Khách' })}><Video size={18} /></button>
+        </>
+      ) : !call && caps.canCall && direct ? (
+        <button type="button" className={ui.icon} aria-label="Gọi khách" title="Gọi (link họp)" onClick={() => void startCustomerCall(backend, detail.id, detail.title ?? 'khách').catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không gọi được.'))}><Phone size={18} /></button>
+      ) : null}
+      <button type="button" className={`${ui.icon} ${infoOpen ? '' : ui.iconMuted}`} aria-label="Thông tin khách" title="Thông tin khách" aria-expanded={infoOpen} onClick={() => setInfoPref(infoOpen ? 'closed' : 'open')}><Info size={18} /></button>
+    </div>
+  ) : null;
 
   return (
-    <div className={styles.root} style={{ height: '100%' }}>
-      <div className={`${styles.shell3} ${active ? styles.hasActive : ''}`}>
-        <nav className={styles.list} aria-label="Hộp thư khách">
-          <div style={{ padding: 8, display: 'grid', gap: 6 }}>
-            <div className={styles.reactions} role="tablist">
-              <button type="button" role="tab" aria-selected={view === 'chats'} className={styles.chip} style={view === 'chats' ? { borderColor: 'var(--c-brand)' } : undefined} onClick={() => setView('chats')}>Hội thoại</button>
-              <button type="button" role="tab" aria-selected={view === 'customers'} className={styles.chip} style={view === 'customers' ? { borderColor: 'var(--c-brand)' } : undefined} onClick={() => setView('customers')}>Khách</button>
-              {caps.canInvite ? <button type="button" className={styles.btn} onClick={() => setInvite(true)}><Link2 size={14} /> Mời khách</button> : null}
-              {caps.canConfigure ? <button type="button" className={styles.iconBtn} aria-label="Cài đặt" title="Cài đặt" onClick={() => setSettings(true)}><Settings size={16} /></button> : null}
-            </div>
-            {view === 'chats' ? (
+    <div ref={rootRef} className={ui.root}>
+      <div className={ui.layout} data-pane={active ? 'chat' : 'list'} data-info={active && detail && infoOpen ? 'open' : 'closed'}>
+        <aside className={ui.list} aria-label="Danh sách khách">
+          <div className={ui.listHead}>
+            <label className={ui.search}>
+              <Search size={15} aria-hidden="true" />
+              <input aria-label="Tìm khách theo tên hoặc số điện thoại" placeholder="Tìm tên, SĐT" value={search} onChange={(e) => setSearch(e.target.value)} />
+            </label>
+            {caps.canInvite ? <button type="button" className={`${ui.btn} ${ui.sm} ${ui.primary}`} onClick={() => setDialog('invite')}><Plus size={15} /> Mời khách</button> : null}
+            {caps.canManageGroups || caps.canConfigure ? (
+              <span style={{ position: 'relative' }} ref={moreRef}>
+                <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Thêm" title="Thêm" aria-expanded={more} onClick={() => setMore((v) => !v)}><MoreHorizontal size={18} /></button>
+                {more ? (
+                  <div className={ui.menu} role="menu" aria-label="Thêm" style={{ top: 38, right: 0 }}>
+                    {caps.canManageGroups ? <button type="button" role="menuitem" className={ui.menuItem} onClick={() => { setMore(false); setDialog('group'); }}><Users size={16} /> Tạo nhóm khách</button> : null}
+                    {caps.canConfigure ? <button type="button" role="menuitem" className={ui.menuItem} onClick={() => { setMore(false); setDialog('settings'); }}><Settings size={16} /> Cài đặt Khách hàng</button> : null}
+                  </div>
+                ) : null}
+              </span>
+            ) : null}
+          </div>
+          <div className={ui.chips} role="tablist" aria-label="Lọc khách">
+            {TABS.map((t) => (
+              <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={ui.chip} onClick={() => setTab(t.key)}>
+                {t.label}
+                {t.key === 'waiting' && counts.waiting > 0 ? <i className={ui.chipCount}>{counts.waiting}</i> : null}
+              </button>
+            ))}
+          </div>
+          {error ? <p className={ui.err} role="alert" style={{ padding: '0 12px' }}>{error}</p> : null}
+          <div className={ui.rows}>
+            {loaded && items.length === 0 ? (
+              <div className={ui.empty}>
+                <span>{search ? 'Không tìm thấy' : tab === 'waiting' ? 'Không có khách chờ nhận' : tab === 'done' ? 'Chưa có cuộc nào xong' : 'Chưa có khách'}</span>
+                {!search && tab === 'mine' && caps.canInvite ? <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={() => setDialog('invite')}><Plus size={14} /> Mời khách</button> : null}
+              </div>
+            ) : null}
+            {items.map((c) => {
+              const s = inboxState(c);
+              const last = c.lastMessage;
+              const preview = last ? `${last.senderId === meId ? 'Bạn: ' : ''}${last.isDeleted ? 'Tin đã thu hồi' : last.excerpt || (last.attachmentCount ? 'Tệp đính kèm' : '')}` : c.customer?.pending ? 'Chưa mở link' : '';
+              return (
+                <button key={c.id} type="button" className={`${ui.row} ${c.id === active ? ui.rowSel : ''} ${c.unreadCount > 0 ? ui.unread : ''}`} aria-current={c.id === active ? 'true' : undefined} onClick={() => open(c.id)}>
+                  <Avatar seed={c.customer?.id ?? c.id} name={c.title ?? 'Khách'} />
+                  <span className={ui.rowText}>
+                    <span className={ui.r1}><b>{c.title ?? 'Khách'}</b><span className={ui.time}>{shortTime(c.lastMessageAt ?? c.createdAt)}</span></span>
+                    <span className={ui.r2}>
+                      <span>{preview}</span>
+                      {tab === 'all' && c.kind === 'direct' && s !== 'active' ? <span className={`${ui.pill} ${STATE_CLASS[s]}`}>{STATE_LABEL[s]}</span> : null}
+                      {c.kind === 'group' ? <span className={`${ui.pill} ${ui.pPlain}`}>Nhóm</span> : null}
+                      {c.unreadCount > 0 ? <span className={ui.badge}>{c.unreadCount > 99 ? '99+' : c.unreadCount}</span> : null}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+            {extra.length > 0 ? (
               <>
-                <input className={styles.input} aria-label="Tìm khách" placeholder="Tìm khách, số điện thoại" value={search} onChange={(e) => setSearch(e.target.value)} />
-                <div className={styles.reactions} role="tablist">
-                  {FILTERS.map((f) => <button key={f.key} type="button" role="tab" aria-selected={filter === f.key} className={styles.chip} style={filter === f.key ? { borderColor: 'var(--c-brand)' } : undefined} onClick={() => setFilter(f.key)}>{f.label}</button>)}
-                </div>
+                <div className={ui.sectionTitle}>Khách khác</div>
+                {extra.map((c) => (
+                  <button key={c.id} type="button" className={ui.row} onClick={() => void staffApi.openDirect(c.id).then((conv) => { open(conv.id); reload(); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không nhắn riêng được.'))}>
+                    <Avatar seed={c.id} name={c.displayName} />
+                    <span className={ui.rowText}><span className={ui.r1}><b>{c.displayName}</b></span><span className={ui.r2}><span>Nhắn riêng</span></span></span>
+                  </button>
+                ))}
               </>
             ) : null}
           </div>
-          {error ? <p className={styles.err} role="alert">{error}</p> : null}
-          {view === 'customers' ? <CustomerDirectory caps={caps} meId={meId} groups={items.filter((c) => c.kind === 'group')} onOpen={(id) => { setActive(id); setView('chats'); }} onChanged={() => void loadList()} /> : null}
-          {view === 'chats' && items.length === 0 ? <div className={styles.empty}>Chưa có hội thoại</div> : null}
-          {view === 'chats' ? items.map((c) => (
-            <button key={c.id} type="button" className={`${styles.row} ${c.id === active ? styles.rowActive : ''}`} onClick={() => setActive(c.id)}>
-              <span className={styles.rowTop}>
-                <span className={styles.rowTitle}>{c.title}</span>
-                {c.unreadCount > 0 ? <span className={styles.badge}>{c.unreadCount}</span> : null}
-              </span>
-              <span className={styles.reactions}>
-                {c.customer?.verification === 'guest' ? <span className={`${styles.tag} ${styles.tagWarn}`}>Chưa xác minh</span> : null}
-                <span className={styles.tag}>{STATUS_LABELS[c.status]}</span>
-                {c.kind === 'group' ? <span className={styles.tag}>Nhóm</span> : null}
-                {c.kind === 'direct' ? <span className={styles.tag} title={c.customer ? SHARE_LABELS[c.customer.shareLevel].label : undefined}>{c.assignedName ? `Phụ trách: ${c.assignedName}` : 'Hộp thư chung'}{c.customer ? <> {SHARE_LABELS[c.customer.shareLevel].icon}</> : null}</span> : null}
-                {c.labels.map((l) => <span key={l.id} className={styles.tag} style={{ borderColor: l.color }}>{l.name}</span>)}
-              </span>
-              <span className={styles.rowPreview}>{c.lastMessage?.excerpt || (c.lastMessage?.attachmentCount ? 'Tệp đính kèm' : '')}</span>
-            </button>
-          )) : null}
-        </nav>
-        {active ? (
-          <StaffChatThread key={active} backend={backend} conversationId={active} meId={meId} title={detail?.title ?? 'Hội thoại'} onBack={() => setActive(undefined)} onChanged={() => void loadList()} headerExtra={<>{caps.canCall && detail?.kind === 'direct' ? <button type="button" className={styles.btn} aria-label="Gọi khách" onClick={() => void startCustomerCall(backend, active, detail.title ?? 'khách').catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không gọi được.'))}><Phone size={14} /> Gọi</button> : null}<button type="button" className={`${styles.btn} ${styles.infoBtn}`} aria-expanded={info} onClick={() => setInfo((v) => !v)}>Thông tin</button></>} />
-        ) : (
-          <div className={styles.empty}>Chọn một hội thoại</div>
-        )}
+        </aside>
+
+        <main className={ui.chat} aria-label="Khung chat">
+          {active && detail ? (
+            <div className={styles.vars} style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateRows: 'minmax(0, 1fr)', background: 'var(--bg)' }}>
+              <StaffChatThread key={active} backend={backend} conversationId={active} meId={meId} title={detail.title ?? 'Khách'} header={header} onChanged={reload} />
+            </div>
+          ) : (
+            <div className={ui.empty} style={{ margin: 'auto' }}>{active ? 'Đang tải…' : 'Chọn một khách để trò chuyện'}</div>
+          )}
+        </main>
+
         {active && detail ? (
-          <aside className={`${styles.aside} ${info ? styles.asideOpen : ''}`} aria-label="Thông tin khách">
-            {detail.customer ? (
-              <div style={{ display: 'grid', gap: 2 }}>
-                <strong>{detail.customer.displayName}</strong>
-                {detail.customer.verification === 'guest' ? <span className={`${styles.tag} ${styles.tagWarn}`}>Chưa xác minh số điện thoại</span> : <span className={styles.tag}>Đã xác minh</span>}
-                {detail.customer.phone ? <span className={styles.muted}>{detail.customer.phone}{detail.customer.phoneVerified ? '' : ' (chưa xác minh)'}</span> : null}
-                {caps.canManage ? (
-                  <button type="button" className={styles.btn} onClick={() => void act(staffApi.setCustomerStatus(detail.customer?.id ?? '', detail.customer?.status === 'blocked' ? 'active' : 'blocked'))}>
-                    {detail.customer.status === 'blocked' ? 'Bỏ chặn khách' : 'Chặn khách'}
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-            {detail.kind === 'direct' && detail.customer ? <AccessPanel customerId={detail.customer.id} conversationId={detail.id} meId={meId} canViewAll={caps.canViewAll} onChanged={() => void loadList()} /> : null}
-            {detail.kind === 'group' ? <GroupPanel kind="staff" conversationId={detail.id} meId={meId} people={detail.people} backend={backend} onChanged={() => void loadList()} /> : null}
-            {detail.kind === 'group' ? (
-              <div style={{ display: 'grid', gap: 6 }}>
-                <strong>Khách trong nhóm</strong>
-                {detail.people.filter((person) => person.type === 'customer').map((person) => (
-                  <div key={person.id} className={styles.bar}>
-                    <span style={{ flex: 1 }}>{person.displayName}</span>
-                    <button type="button" className={styles.btn} onClick={() => void staffApi.openDirect(person.id).then((conversation) => { setActive(conversation.id); void loadList(); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không nhắn riêng được.'))}><MessageSquarePlus size={14} /> Nhắn riêng</button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-            {caps.canManage && detail.kind === 'direct' ? (
-              <div style={{ display: 'grid', gap: 6 }}>
-                <strong>Trạng thái</strong>
-                <div className={styles.reactions}>
-                  {(Object.keys(STATUS_LABELS) as Array<keyof typeof STATUS_LABELS>).map((s) => (
-                    <button key={s} type="button" className={styles.chip} aria-pressed={detail.status === s} style={detail.status === s ? { borderColor: 'var(--c-brand)' } : undefined} onClick={() => void act(staffApi.setStatus(detail.id, s))}>{STATUS_LABELS[s]}</button>
-                  ))}
-                </div>
-                {labels.length > 0 ? (
-                  <>
-                    <strong>Nhãn</strong>
-                    <div className={styles.reactions}>
-                      {labels.map((l) => {
-                        const on = detail.labels.some((x) => x.id === l.id);
-                        return <button key={l.id} type="button" className={styles.chip} aria-pressed={on} style={on ? { borderColor: l.color } : undefined} onClick={() => void act(staffApi.setLabels(detail.id, on ? detail.labels.filter((x) => x.id !== l.id).map((x) => x.id) : [...detail.labels.map((x) => x.id), l.id]))}>{l.name}</button>;
-                      })}
-                    </div>
-                  </>
-                ) : null}
-              </div>
-            ) : null}
-            {caps.canManage ? (
-              <div style={{ display: 'grid', gap: 6 }}>
-                <strong><StickyNote size={14} /> Ghi chú nội bộ <Hint text="Chỉ nhân viên thấy, khách không bao giờ thấy." /></strong>
-                {notes.map((n) => <div key={n.id} className={styles.bar} style={{ display: 'grid' }}><span>{n.body}</span><span style={{ fontSize: 11 }}>{n.authorName} · {new Date(n.createdAt).toLocaleString('vi-VN')}</span></div>)}
-                <textarea className={styles.input} rows={2} aria-label="Ghi chú nội bộ" value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} />
-                <button type="button" className={styles.btn} disabled={!noteDraft.trim()} onClick={() => void staffApi.addNote(detail.id, noteDraft.trim()).then((n) => { setNotes([n, ...notes]); setNoteDraft(''); })}>Lưu ghi chú</button>
-              </div>
-            ) : null}
-          </aside>
+          <>
+            <button type="button" className={ui.scrim} aria-label="Đóng thông tin" tabIndex={-1} onClick={() => setInfoPref('closed')} />
+            <StaffInfo conversation={detail} caps={caps} meId={meId} meName={meName} labels={labels} backend={backend} onChanged={() => void run(Promise.resolve())} onOpen={open} onClose={wide ? undefined : () => setInfoPref('closed')} />
+          </>
         ) : null}
       </div>
-      {invite ? <InviteDialog caps={caps} onClose={() => setInvite(false)} onOpenConversation={(id) => { setActive(id); setView('chats'); void loadList(); }} /> : null}
-      {settings ? <SettingsDialog onClose={() => setSettings(false)} /> : null}
+      {dialog === 'invite' ? <InviteDialog caps={caps} meName={meName} onClose={() => setDialog(undefined)} onOpenConversation={(id) => { setTab('mine'); open(id); reload(); }} /> : null}
+      {dialog === 'settings' ? <SettingsDialog caps={caps} onClose={() => setDialog(undefined)} /> : null}
+      {dialog === 'group' ? <GroupDialog meId={meId} onClose={() => setDialog(undefined)} onCreated={(id) => { setTab('all'); open(id); reload(); }} /> : null}
     </div>
   );
 }

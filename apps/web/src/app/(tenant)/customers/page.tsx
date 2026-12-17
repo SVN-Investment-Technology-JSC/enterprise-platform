@@ -4,8 +4,9 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 
 /**
- * Khách hàng (SVN Connect): ứng dụng lõi, hộp thư khách hàng của nhân viên (như Mail, Lịch biểu). Quyền thật và tính năng bật theo công ty kiểm ở API;
- * trang chỉ chặn người không có quyền xem hộp thư khách. Hội thoại mở sẵn qua `?conversation=<id>` (từ thông báo).
+ * Khách hàng (SVN Connect): ứng dụng lõi, màn "Khách hàng" của nhân viên (web và trợ lý máy tính dùng chung trang này). Quyền thật và tính năng bật theo công ty
+ * kiểm ở API; trang chỉ chặn người không có quyền. Hội thoại mở sẵn qua `?conversation=<id>` (từ thông báo); `?view=` mở tab (mine|waiting|all|done), "Mời khách"
+ * (invite) hoặc Cài đặt (settings).
  */
 export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ conversation?: string; view?: string }> }) {
   const api = process.env.API_BASE_URL ?? 'http://localhost:3333';
@@ -21,15 +22,16 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
   if (!allowed) {
     return (
       <p role="alert" className="p-6">
-        Bạn chưa được xem hộp thư khách hàng. Liên hệ quản trị để được cấp quyền.
+        Bạn chưa được dùng Khách hàng. Liên hệ quản trị để được cấp quyền.
       </p>
     );
   }
   const { conversation, view } = await searchParams;
-  const initialView = view === 'customers' || view === 'invite' || view === 'settings' ? view : undefined;
+  const views = ['customers', 'invite', 'settings', 'mine', 'waiting', 'all', 'done'] as const;
+  const initialView = views.find((key) => key === view);
   return (
     <div style={{ height: 'calc(100dvh - 4rem)', minHeight: 480 }}>
-      <CustomerInbox initialView={initialView} meId={principal.userId} initialConversationId={conversation && /^[0-9a-f-]{36}$/i.test(conversation) ? conversation : undefined} />
+      <CustomerInbox initialView={initialView} meId={principal.userId} meName={principal.displayName} initialConversationId={conversation && /^[0-9a-f-]{36}$/i.test(conversation) ? conversation : undefined} />
     </div>
   );
 }
