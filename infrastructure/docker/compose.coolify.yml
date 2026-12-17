@@ -490,6 +490,8 @@ services:
       # IP công khai của VPS (WebRTC báo địa chỉ này cho trình duyệt).
       LIVEKIT_NODE_IP: ${LIVEKIT_NODE_IP:-}
       LIVEKIT_TURN_DOMAIN: ${LIVEKIT_TURN_DOMAIN:-}
+      # TURN/TLS qua 443 cho mạng chặn UDP: tên miền riêng trỏ về VPS + router TCP của proxy 443 (docs/internal-calls.md). Trống = tắt.
+      LIVEKIT_TURN_TLS_DOMAIN: ${LIVEKIT_TURN_TLS_DOMAIN:-}
       CALL_ROOM_MAX_PARTICIPANTS: ${CALL_ROOM_MAX_PARTICIPANTS:-25}
       LIVEKIT_SUBSCRIPTION_LIMIT_VIDEO: ${LIVEKIT_SUBSCRIPTION_LIMIT_VIDEO:-16}
     ports:
