@@ -25,6 +25,10 @@ self.addEventListener('push', (event) => {
   } catch {
     data = null;
   }
+  if (data && (data.type === 'connect.call' || data.type === 'connect.call.cancel')) {
+    event.waitUntil(handleCallPush(data));
+    return;
+  }
   if (!data || data.type !== 'connect.message') return;
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
@@ -55,3 +59,40 @@ self.addEventListener('notificationclick', (event) => {
     }),
   );
 });
+
+/**
+ * Cuộc gọi đến (nhân viên gọi khách) khi trang cổng không mở / đang ẩn: thông báo "<tên> đang gọi" (giữ tới khi bấm, rung), bấm thì mở hội thoại với `?call=<id>` và trang
+ * tự hiện màn Nghe/Từ chối. Trang đang mở và được nhìn thì KHÔNG hiện (trang tự đổ chuông qua socket). Gói huỷ: đóng thông báo cùng thẻ; nhỡ thì thay bằng "Cuộc gọi nhỡ".
+ */
+function handleCallPush(data) {
+  const tag = typeof data.tag === 'string' ? data.tag : 'connect-call';
+  if (data.type === 'connect.call.cancel') {
+    return self.registration.getNotifications({ tag }).then((list) => {
+      const shown = list.length > 0;
+      list.forEach((n) => n.close());
+      // Chỉ báo nhỡ khi chuông đã hiện mà khách không nghe (hết giờ / người gọi huỷ); nhận/từ chối ở máy khác thì chỉ tắt.
+      if (!shown || (data.reason !== 'timeout' && data.reason !== 'cancelled')) return undefined;
+      const old = list[0];
+      return self.registration.showNotification('Cuộc gọi nhỡ', {
+        body: old && old.body ? String(old.body).replace(/ đang gọi /, ' đã gọi ') : '',
+        tag,
+        icon: '/brand-icon-192.png',
+        data: old && old.data ? { url: String(old.data.url || '/').split('?')[0] } : { url: '/' },
+      });
+    });
+  }
+  const expires = Date.parse(data.expiresAt || '');
+  if (Number.isFinite(expires) && expires < Date.now()) return Promise.resolve();
+  return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+    if (clients.some((client) => client.visibilityState === 'visible' && client.focused)) return undefined;
+    return self.registration.showNotification(String(data.title || 'Cuộc gọi đến'), {
+      body: String(data.body || 'Cuộc gọi đến'),
+      tag,
+      icon: String(data.icon || '/brand-icon-192.png'),
+      renotify: true,
+      requireInteraction: true,
+      vibrate: [400, 200, 400, 200, 400],
+      data: { url: typeof data.url === 'string' && data.url.startsWith('/') && !data.url.startsWith('//') ? data.url : '/', callId: data.callId },
+    });
+  });
+}

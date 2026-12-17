@@ -1,0 +1,202 @@
+import type { CallAcceptResponse, CallAck, CallDeclineResponse, CallIncoming, CallMedia, CallStartResponse, CallState, CallTokenResponse } from '@enterprise-platform/contracts-realtime';
+import type { CallParticipantView, CallRoom, CallRoomHandlers } from '@enterprise-platform/feature-chat/call-room';
+import type { CustomerCallApi } from './customer-call-api';
+import { CustomerCallController, customerEndedText, ENDED_SCREEN_MS } from './customer-call-controller';
+
+const ME = 'cccccccc-0000-4000-8000-00000000000a';
+const STAFF = 'aaaaaaaa-0000-4000-8000-000000000001';
+const CONV = '11111111-1111-4111-8111-111111111111';
+const TOKEN: CallTokenResponse = { url: 'wss://lk', token: 't', roomName: 'r', identity: ME, isHost: false };
+
+const call = (over: Partial<CallState> = {}): CallState => ({
+  callId: 'call-1',
+  connect: { conversationId: CONV, customerId: ME, customerName: 'Khách', staffName: 'Lan', callerType: 'staff', tenantCode: 'savina', businessName: 'SAVINA' },
+  media: 'audio',
+  initiatorId: STAFF,
+  hostId: STAFF,
+  mode: 'pair',
+  status: 'ringing',
+  participants: [
+    { userId: STAFF, status: 'joined' },
+    { userId: ME, status: 'invited' },
+  ],
+  maxParticipants: 2,
+  startedAt: '2026-12-18T01:00:00.000Z',
+  ...over,
+});
+
+function setup() {
+  let now = 1_800_000_000_000;
+  const timers: { fn: () => void; at: number; off: boolean }[] = [];
+  let handlers: CallRoomHandlers | null = null;
+  const people: CallParticipantView[] = [];
+  const room: CallRoom = {
+    connect: jest.fn(async () => undefined),
+    disconnect: jest.fn(),
+    setMic: jest.fn(async () => undefined),
+    setCamera: jest.fn(async () => undefined),
+    setScreenShare: jest.fn(async () => false),
+    switchDevice: jest.fn(async () => undefined),
+    sendChat: jest.fn(async () => undefined),
+    sendFile: jest.fn(async () => undefined),
+    audioTracks: () => [],
+    participants: () => people,
+    activeSpeakers: () => [],
+    micEnabled: true,
+    cameraEnabled: false,
+    screenEnabled: false,
+    startAudio: jest.fn(async () => undefined),
+  };
+  const api: jest.Mocked<CustomerCallApi> = {
+    config: jest.fn(async () => ({ enabled: true, maxParticipants: 2 })),
+    start: jest.fn(async (_conversationId: string, _media: CallMedia): Promise<CallStartResponse> => ({ ok: true as const, call: call({ initiatorId: ME, hostId: ME, connect: { ...call().connect!, callerType: 'customer', staffName: null }, participants: [{ userId: ME, status: 'joined' }] }), token: TOKEN })),
+    accept: jest.fn(async (_callId: string): Promise<CallAcceptResponse> => ({ ok: true as const, call: call({ status: 'active', answeredAt: '2026-12-18T01:00:05.000Z', participants: [{ userId: STAFF, status: 'joined' }, { userId: ME, status: 'joined' }] }), token: TOKEN })),
+    decline: jest.fn(async (_callId: string): Promise<CallDeclineResponse> => ({ ok: true as const })),
+    end: jest.fn(async (_callId: string): Promise<CallDeclineResponse> => ({ ok: true as const })),
+    heartbeat: jest.fn(async (_callId: string): Promise<CallAck> => ({ ok: false, error: 'unavailable', message: '' })),
+    token: jest.fn(async (_callId: string) => TOKEN),
+    ringing: jest.fn(async (): Promise<readonly CallIncoming[]> => []),
+    endOnUnload: jest.fn((_callId: string) => undefined),
+  };
+  const controller = new CustomerCallController({
+    me: ME,
+    api,
+    createRoom: (h) => {
+      handlers = h;
+      return room;
+    },
+    now: () => now,
+    setTimer: (fn, ms) => {
+      const timer = { fn, at: now + ms, off: false };
+      timers.push(timer);
+      return () => {
+        timer.off = true;
+      };
+    },
+  });
+  const advance = async (ms: number) => {
+    const goal = now + ms;
+    for (;;) {
+      const due = timers.filter((t) => !t.off && t.at <= goal).sort((a, b) => a.at - b.at)[0];
+      if (!due) break;
+      now = due.at;
+      due.off = true;
+      due.fn();
+      await Promise.resolve();
+    }
+    now = goal;
+  };
+  return { controller, api, room, people, advance, handlers: () => handlers };
+}
+
+describe('Cuộc gọi của khách (cổng SVN Connect)', () => {
+  it('cuộc gọi đến: đổ chuông, Nghe một lượt REST rồi vào phòng; trạng thái từ máy chủ đưa về "đang nói chuyện"', async () => {
+    const s = setup();
+    s.controller.onIncoming({ call: call(), ringTimeoutMs: 45_000, ringOn: 'all' });
+    expect(s.controller.getSnapshot().phase).toBe('incoming');
+    await s.controller.accept();
+    expect(s.api.accept).toHaveBeenCalledWith('call-1');
+    expect(s.room.connect).toHaveBeenCalledWith('wss://lk', 't', { micOn: true, cameraOn: false });
+    expect(s.controller.getSnapshot().phase).toBe('active');
+    expect(s.controller.getSnapshot().answeredAt).toBe(Date.parse('2026-12-18T01:00:05.000Z'));
+  });
+
+  it('nhận ở máy khác (mình không còn "invited") thì chỉ tắt chuông, không hiện "nhỡ"', () => {
+    const s = setup();
+    s.controller.onIncoming({ call: call(), ringTimeoutMs: 45_000, ringOn: 'all' });
+    s.controller.applyState(call({ status: 'active', participants: [{ userId: STAFF, status: 'joined' }, { userId: ME, status: 'joined' }] }));
+    expect(s.controller.getSnapshot().phase).toBe('idle');
+    expect(s.controller.getSnapshot().endedText).toBeNull();
+    // Tín hiệu muộn của cùng cuộc không bật lại chuông.
+    s.controller.onIncoming({ call: call(), ringTimeoutMs: 30_000, ringOn: 'all' });
+    expect(s.controller.getSnapshot().phase).toBe('idle');
+  });
+
+  it('hết chuông không nghe: màn "Cuộc gọi nhỡ" rồi tự đóng; tín hiệu đến muộn không bật lại chuông', async () => {
+    const s = setup();
+    s.controller.onIncoming({ call: call(), ringTimeoutMs: 45_000, ringOn: 'all' });
+    s.controller.applyState(call({ status: 'ended', endReason: 'timeout', participants: [{ userId: STAFF, status: 'left' }, { userId: ME, status: 'missed' }] }));
+    expect(s.controller.getSnapshot()).toMatchObject({ phase: 'ended', endedText: 'Cuộc gọi nhỡ' });
+    await s.advance(ENDED_SCREEN_MS);
+    expect(s.controller.getSnapshot().phase).toBe('idle');
+    s.controller.onIncoming({ call: call(), ringTimeoutMs: 30_000, ringOn: 'all' });
+    expect(s.controller.getSnapshot().phase).toBe('idle');
+  });
+
+  it('từ chối: gọi REST decline, về trạng thái rảnh', async () => {
+    const s = setup();
+    s.controller.onIncoming({ call: call(), ringTimeoutMs: 45_000, ringOn: 'all' });
+    await s.controller.decline();
+    expect(s.api.decline).toHaveBeenCalledWith('call-1');
+    expect(s.controller.getSnapshot().phase).toBe('idle');
+  });
+
+  it('gọi đi: có thẻ ngay → vào phòng nghe chuông chờ; nhân viên nhận (call.state active) → đang nói chuyện; kết thúc → "Đã kết thúc · mm:ss"', async () => {
+    const s = setup();
+    await s.controller.start(CONV, 'video');
+    expect(s.api.start).toHaveBeenCalledWith(CONV, 'video');
+    expect(s.controller.getSnapshot()).toMatchObject({ phase: 'outgoing', cameraOn: true });
+    expect(s.room.connect).toHaveBeenCalledWith('wss://lk', 't', { micOn: true, cameraOn: true });
+    const active = call({ initiatorId: ME, status: 'active', answeredAt: '2026-12-18T01:00:03.000Z', participants: [{ userId: ME, status: 'joined' }, { userId: STAFF, status: 'joined' }] });
+    s.controller.applyState(active);
+    expect(s.controller.getSnapshot().phase).toBe('active');
+    s.controller.applyState({ ...active, status: 'ended', endReason: 'hangup', endedAt: '2026-12-18T01:03:15.000Z', participants: [{ userId: ME, status: 'left' }, { userId: STAFF, status: 'left' }] });
+    expect(s.controller.getSnapshot()).toMatchObject({ phase: 'ended', endedText: 'Đã kết thúc · 03:12' });
+    expect(s.room.disconnect).toHaveBeenCalled();
+  });
+
+  it('gọi đi: người bên kia vào phòng mà socket chưa báo → vẫn chuyển sang "đang nói chuyện"', async () => {
+    const s = setup();
+    await s.controller.start(CONV, 'audio');
+    s.people.push({ identity: STAFF, name: 'Lan', isLocal: false, speaking: false, micOn: true, cameraOn: false, screenOn: false });
+    s.handlers()?.onChange();
+    expect(s.controller.getSnapshot().phase).toBe('active');
+  });
+
+  it('máy chủ từ chối gọi (bận / không có nhân viên): hiện câu của máy chủ, không vào phòng', async () => {
+    const s = setup();
+    s.api.start.mockResolvedValueOnce({ ok: false, error: 'unavailable', message: 'Chưa có nhân viên nhận cuộc gọi lúc này, bạn hãy nhắn tin.' });
+    await s.controller.start(CONV, 'audio');
+    expect(s.controller.getSnapshot()).toMatchObject({ phase: 'ended', endedText: 'Chưa có nhân viên nhận cuộc gọi lúc này, bạn hãy nhắn tin.' });
+    expect(s.room.connect).not.toHaveBeenCalled();
+  });
+
+  it('huỷ khi đang gọi đi: báo máy chủ (end) và hiện "Đã hủy"', async () => {
+    const s = setup();
+    await s.controller.start(CONV, 'audio');
+    await s.controller.hangup();
+    expect(s.api.end).toHaveBeenCalledWith('call-1');
+    expect(s.controller.getSnapshot().endedText).toBe('Đã hủy');
+  });
+
+  it('nhịp tim mỗi 20 s khi đang gọi; nhịp tim báo cuộc đã hết thì đóng màn', async () => {
+    const s = setup();
+    await s.controller.start(CONV, 'audio');
+    s.api.heartbeat.mockResolvedValueOnce({ ok: true, call: call({ initiatorId: ME, status: 'ended', endReason: 'timeout', participants: [{ userId: ME, status: 'left' }] }) });
+    await s.advance(20_000);
+    await Promise.resolve();
+    expect(s.api.heartbeat).toHaveBeenCalledWith('call-1');
+    expect(s.controller.getSnapshot()).toMatchObject({ phase: 'ended', endedText: 'Không trả lời' });
+  });
+
+  it('nhặt chuông khi mở trang (bấm thông báo đẩy): cuộc đang đổ chuông hiện màn Nghe/Từ chối', async () => {
+    const s = setup();
+    s.api.ringing.mockResolvedValueOnce([{ call: call(), ringTimeoutMs: 20_000, ringOn: 'all' }]);
+    await s.controller.pickup();
+    expect(s.controller.getSnapshot().phase).toBe('incoming');
+  });
+
+  it('đóng trang khi đang gọi: báo rời bằng sendBeacon', async () => {
+    const s = setup();
+    await s.controller.start(CONV, 'audio');
+    s.controller.onUnload();
+    expect(s.api.endOnUnload).toHaveBeenCalledWith('call-1');
+  });
+
+  it('câu kết thúc theo góc nhìn khách không lộ việc nhân viên từ chối', () => {
+    const base = call({ initiatorId: ME, status: 'ended', participants: [{ userId: ME, status: 'left' }] });
+    expect(customerEndedText({ ...base, endReason: 'declined' }, ME, 0)).toBe('Không trả lời');
+    expect(customerEndedText({ ...base, endReason: 'busy' }, ME, 0)).toBe('Đang bận, bạn thử lại sau');
+    expect(customerEndedText({ ...base, initiatorId: STAFF, endReason: 'cancelled' }, ME, 0)).toBe('Cuộc gọi nhỡ');
+  });
+});

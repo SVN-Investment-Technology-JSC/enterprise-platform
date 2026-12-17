@@ -17,7 +17,8 @@ export const ALIVE_INTERVAL_MS = 2_000;
 export const ALIVE_TTL_MS = 6_000;
 
 export type CallWindowRequest =
-  | { readonly kind: 'start'; readonly conversationId: string; readonly media: CallMedia; readonly title: string }
+  /** `connect`: gọi KHÁCH trong hội thoại SVN Connect (`conversationId` là hội thoại Connect). */
+  | { readonly kind: 'start'; readonly conversationId: string; readonly media: CallMedia; readonly title: string; readonly connect?: boolean }
   | { readonly kind: 'accept'; readonly callId: string; readonly preview: boolean }
   /** Vào họp bằng link: cửa sổ riêng là trang `/meet/<mã>` (không phải `/call`). */
   | { readonly kind: 'meeting'; readonly code: string };
@@ -29,6 +30,7 @@ export function callWindowUrl(request: CallWindowRequest): string {
     params.set('start', request.conversationId);
     params.set('media', request.media);
     params.set('title', request.title.slice(0, 120));
+    if (request.connect) params.set('connect', '1');
   } else {
     params.set('accept', request.callId);
     if (request.preview) params.set('preview', '1');
@@ -45,7 +47,8 @@ export function parseCallWindowRequest(search: string): CallWindowRequest | null
   const accept = params.get('accept');
   if (start && ID.test(start)) {
     const media = params.get('media') === 'video' ? 'video' : 'audio';
-    return { kind: 'start', conversationId: start, media, title: (params.get('title') ?? '').slice(0, 120) };
+    const connect = params.get('connect') === '1';
+    return { kind: 'start', conversationId: start, media, title: (params.get('title') ?? '').slice(0, 120), ...(connect ? { connect: true } : {}) };
   }
   if (accept && ID.test(accept)) return { kind: 'accept', callId: accept, preview: params.get('preview') === '1' };
   return null;
