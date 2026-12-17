@@ -228,6 +228,27 @@ export class ConnectChat {
     });
   }
 
+  /**
+   * Ảnh đại diện của NHÂN VIÊN cho người xem hội thoại (khách thấy tên và ảnh nhân viên đang chat). Khách chỉ lấy được ảnh của nhân viên ĐÃ nhắn trong hội thoại
+   * của mình (hội thoại riêng) hoặc thành viên nhóm mình đang ở; người khác trả 404 như không có ảnh. URL ký ngắn hạn, mở inline.
+   */
+  async staffAvatarUrl(tenantId: string, viewer: Viewer, conversationId: unknown, staffId: unknown): Promise<{ url: string; version: number }> {
+    const access = await this.access(tenantId, viewer, conversationId);
+    const uid = requireUuid(staffId, 'Mã nhân viên');
+    const db = await this.databases.pool(tenantId);
+    const visible = access.conversation.kind === 'group'
+      ? (await store.activeParticipants(db, access.conversation.id)).some((m) => m.participant_type === 'staff' && m.participant_id === uid)
+      : (await this.staffPosters(db, [access.conversation.id])).has(`${access.conversation.id}:${uid}`);
+    if (!visible) throw new NotFoundException('Không có ảnh.');
+    const row = (await db.query<{ avatar_key: string | null; avatar_content_type: string | null; avatar_version: number | null }>(
+      `SELECT avatar_key, avatar_content_type, avatar_version FROM core_schema.user_profiles WHERE user_id = $1`,
+      [uid],
+    ).catch(() => ({ rows: [] }))).rows[0];
+    if (!row?.avatar_key) throw new NotFoundException('Không có ảnh.');
+    const url = await this.storage.createDownloadUrl(row.avatar_key, 600, { inline: true, contentType: row.avatar_content_type ?? 'image/jpeg', fileName: 'avatar' });
+    return { url, version: Number(row.avatar_version ?? 0) };
+  }
+
   /** Cặp `conversationId:staffId` của nhân viên đã gửi ít nhất một tin trong hội thoại. */
   private async staffPosters(db: store.Db, conversationIds: readonly string[]): Promise<Set<string>> {
     const result = await db.query<{ conversation_id: string; sender_id: string }>(

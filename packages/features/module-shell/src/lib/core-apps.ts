@@ -51,7 +51,7 @@ export const CORE_APPS: readonly CoreApp[] = [
   {
     key: 'connect',
     name: 'Khách hàng',
-    description: 'Hộp thư khách hàng (SVN Connect): trả lời, phân công, mời khách bằng link hoặc QR',
+    description: 'Chat với khách hàng (SVN Connect): mời bằng link hoặc QR, nhận khách, trả lời, đánh dấu xong',
     launchUrl: '/customers',
     icon: 'KH',
     entitlementStatus: 'active',

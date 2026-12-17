@@ -80,6 +80,25 @@ export function androidAssetLinks(raw: string | undefined) {
 }
 
 /**
+ * App Links của host CỔNG KHÁCH (connect.svndts.com): vân tay lấy từ `CONNECT_ANDROID_SHA256` (nhiều giá trị cách dấu phẩy; nhận dạng `AA:BB:...` hoặc 64 ký tự
+ * hex liền). Trống (hoặc không giá trị nào hợp lệ) thì trả `[]`: Android không mở app từ link mời, khách vẫn dùng trang mời trên trình duyệt như thường.
+ */
+export function connectAssetLinks(raw: string | undefined) {
+  const fingerprints = (raw ?? '')
+    .split(/[\s,]+/)
+    .map((entry) => entry.trim().toUpperCase())
+    .map((entry) => (/^[0-9A-F]{64}$/.test(entry) ? (entry.match(/.{2}/g) ?? []).join(':') : entry))
+    .filter((entry) => FINGERPRINT.test(entry));
+  if (fingerprints.length === 0) return [];
+  return [
+    {
+      relation: ['delegate_permission/common.handle_all_urls'],
+      target: { namespace: 'android_app', package_name: APP_BUNDLE_ID, sha256_cert_fingerprints: [...new Set(fingerprints)] },
+    },
+  ];
+}
+
+/**
  * Hai tệp phải trả 200 trực tiếp (không chuyển hướng), `application/json`, không cần đăng nhập. Cho phép bộ nhớ đệm ngắn:
  * Apple và Google tự đệm, còn đổi cấu hình thì có hiệu lực sau vài phút.
  */

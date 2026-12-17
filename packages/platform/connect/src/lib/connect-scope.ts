@@ -21,7 +21,25 @@ export interface ScopeContext extends ScopeActor {
   readonly branchUserIds: readonly string[];
 }
 
-export const DEFAULT_SCOPE_SETTINGS: ConnectScopeSettings = { defaultShareLevel: 'private', ownersMayChangeShare: true, allowGroupDm: true, notifyOwnerOnDm: true, customerPushPreview: true, zaloNoticeDailyMax: 200 };
+export const DEFAULT_SCOPE_SETTINGS: ConnectScopeSettings = { defaultShareLevel: 'private', ownersMayChangeShare: true, allowGroupDm: true, notifyOwnerOnDm: true, customerPushPreview: true, zaloNoticeDailyMax: 200, welcomeEnabled: false, welcomeMessage: '' };
+
+/** Dòng cấu hình đọc bằng `to_jsonb`: DB chưa chạy migration 0066 (thiếu cột tin chào, QR công ty) vẫn đọc được, cột thiếu coi như mặc định. */
+export interface SettingsJson {
+  readonly default_share_level?: ShareLevel;
+  readonly owners_may_change_share?: boolean;
+  readonly allow_group_dm?: boolean;
+  readonly notify_owner_on_dm?: boolean;
+  readonly customer_push_preview?: boolean;
+  readonly zalo_notice_daily_max?: number;
+  readonly welcome_enabled?: boolean;
+  readonly welcome_message?: string;
+  readonly company_link_code?: string | null;
+  readonly company_link_invitation_id?: string | null;
+}
+
+export async function settingsRow(db: Pick<Db, 'query'>): Promise<SettingsJson | undefined> {
+  return (await db.query<{ row: SettingsJson }>(`SELECT to_jsonb(s) AS row FROM connect_schema.settings s WHERE id = 1`)).rows[0]?.row;
+}
 
 const ACTIVE_ASSIGNMENT = `a.deleted_at IS NULL AND a.status = 'active'
   AND (a.start_date IS NULL OR a.start_date <= CURRENT_DATE)
@@ -41,14 +59,14 @@ export class ConnectScope {
   constructor(private readonly databases: ConnectDatabases) {}
 
   async settings(db: Db): Promise<ConnectScopeSettings> {
-    const row = (await db.query<{ default_share_level: ShareLevel; owners_may_change_share: boolean; allow_group_dm: boolean; notify_owner_on_dm: boolean; customer_push_preview: boolean; zalo_notice_daily_max: number }>(
-      `SELECT default_share_level, owners_may_change_share, allow_group_dm, notify_owner_on_dm, customer_push_preview, zalo_notice_daily_max FROM connect_schema.settings WHERE id = 1`,
-    )).rows[0];
+    const row = await settingsRow(db);
     if (!row) return DEFAULT_SCOPE_SETTINGS;
+    const d = DEFAULT_SCOPE_SETTINGS;
     return {
-      defaultShareLevel: SHARE_LEVELS.includes(row.default_share_level) ? row.default_share_level : 'private',
-      ownersMayChangeShare: row.owners_may_change_share, allowGroupDm: row.allow_group_dm, notifyOwnerOnDm: row.notify_owner_on_dm,
-      customerPushPreview: row.customer_push_preview, zaloNoticeDailyMax: row.zalo_notice_daily_max,
+      defaultShareLevel: row.default_share_level && SHARE_LEVELS.includes(row.default_share_level) ? row.default_share_level : 'private',
+      ownersMayChangeShare: row.owners_may_change_share ?? d.ownersMayChangeShare, allowGroupDm: row.allow_group_dm ?? d.allowGroupDm, notifyOwnerOnDm: row.notify_owner_on_dm ?? d.notifyOwnerOnDm,
+      customerPushPreview: row.customer_push_preview ?? d.customerPushPreview, zaloNoticeDailyMax: row.zalo_notice_daily_max ?? d.zaloNoticeDailyMax,
+      welcomeEnabled: row.welcome_enabled ?? false, welcomeMessage: row.welcome_message ?? '',
     };
   }
 

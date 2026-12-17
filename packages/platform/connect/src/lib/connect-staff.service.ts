@@ -11,6 +11,10 @@ import {
   normalizePhone,
   type AssignmentHistory,
   type AttachmentUrl,
+  type ConnectCompanyLink,
+  type ConnectInboxCounts,
+  INBOX_TABS,
+  type InboxTab,
   type ConnectLabel,
   type ConnectScopeSettings,
   type ConnectStaffCapabilities,
@@ -37,7 +41,7 @@ import type { ConnectDatabases, ConnectLimits } from './connect-deps.js';
 import { writeAccessGranted, writeAssigned, writeChanged, writeNotice } from './connect-events.js';
 import { cleanFileName, DEFAULT_CONNECT_FILE_MB, isImageType, staffFileTypeAllowed, storageSafeName, type ConnectStorage, type FileScanner } from './connect-files.js';
 import { ConnectChat, type Viewer } from './connect-chat.service.js';
-import type { ScopeActor, ScopeContext } from './connect-scope.js';
+import { settingsRow, type ScopeActor, type ScopeContext } from './connect-scope.js';
 import { requireUuid } from './connect-messaging.js';
 import * as store from './connect-store.js';
 import { randomToken, sha256 } from './connect-store.js';
@@ -63,7 +67,10 @@ export interface StaffZaloPort {
 export type StaffPrincipal = Pick<TenantUserPrincipal, 'tenantId' | 'userId' | 'displayName' | 'roles' | 'permissions'>;
 
 export interface InboxQuery {
+  /** `open|pending|resolved` hoặc `active` (chưa xong). */
   readonly status?: unknown;
+  /** Tab của màn "Khách hàng": `mine|waiting|all|done` (xem `InboxTab`). */
+  readonly tab?: unknown;
   readonly assignee?: unknown;
   readonly kind?: unknown;
   readonly label?: unknown;
@@ -193,12 +200,12 @@ export class ConnectStaffService {
 
   /* -------------------------------- Hộp thư -------------------------------- */
 
-  async conversations(p: StaffPrincipal, query: InboxQuery): Promise<StaffConversation[]> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
-    const db = await this.databases.pool(p.tenantId);
+  /**
+   * Điều kiện chung của hộp thư: phạm vi xem (khách trong phạm vi, hội thoại 1-1 riêng của chính mình, nhóm mình tham gia) và tab của màn "Khách hàng".
+   * `$1` luôn là mã nhân viên đang xem. Dùng chung cho danh sách và số đếm của tab để hai bên luôn khớp nhau.
+   */
+  private async inboxWhere(p: StaffPrincipal, query: Pick<InboxQuery, 'status' | 'tab'>, values: unknown[]): Promise<string[]> {
     const where: string[] = [];
-    const values: unknown[] = [p.userId];
-    /** Thêm một tham số và trả chỗ giữ `$n` của nó. */
     const param = (value: unknown): string => {
       values.push(value);
       return `$${values.length}`;
@@ -210,7 +217,41 @@ export class ConnectStaffService {
     if (!staffCan(p, CONNECT_PERMISSIONS.groupManage)) {
       where.push(`(c.kind = 'direct' OR EXISTS (SELECT 1 FROM connect_schema.participants gp WHERE gp.conversation_id = c.id AND gp.participant_type = 'staff' AND gp.participant_id = $1 AND gp.left_at IS NULL))`);
     }
-    if (typeof query.status === 'string' && (STATUSES as readonly string[]).includes(query.status)) where.push(`c.status = ${param(query.status)}`);
+    if (query.status === 'active') where.push(`c.status <> 'resolved'`);
+    else if (typeof query.status === 'string' && (STATUSES as readonly string[]).includes(query.status)) where.push(`c.status = ${param(query.status)}`);
+    // Tab: Của tôi = mình phụ trách, mình được mời vào, hội thoại riêng của mình, nhóm mình tham gia (chưa xong); Chờ nhận = hội thoại chính chưa ai phụ trách (chưa xong);
+    // Đã xong = `resolved`; Tất cả = không lọc thêm.
+    const memberSql = `EXISTS (SELECT 1 FROM connect_schema.participants mp WHERE mp.conversation_id = c.id AND mp.participant_type = 'staff' AND mp.participant_id = $1 AND mp.left_at IS NULL)`;
+    if (query.tab === 'mine') where.push(`c.status <> 'resolved' AND (c.assigned_user_id = $1 OR c.peer_staff_id = $1 OR ${memberSql})`);
+    else if (query.tab === 'waiting') where.push(`c.status <> 'resolved' AND c.kind = 'direct' AND c.peer_staff_id IS NULL AND c.assigned_user_id IS NULL`);
+    else if (query.tab === 'done') where.push(`c.status = 'resolved'`);
+    return where;
+  }
+
+  /** Số hội thoại của hai tab "Của tôi" và "Chờ nhận" (huy hiệu), cùng điều kiện với danh sách. */
+  async inboxCounts(p: StaffPrincipal): Promise<ConnectInboxCounts> {
+    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    const db = await this.databases.pool(p.tenantId);
+    const count = async (tab: InboxTab): Promise<number> => {
+      const values: unknown[] = [p.userId];
+      const where = await this.inboxWhere(p, { tab }, values);
+      const result = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM connect_schema.conversations c ${store.CUSTOMER_JOIN} WHERE c.dissolved_at IS NULL AND ${where.join(' AND ')}`, values);
+      return result.rows[0]?.n ?? 0;
+    };
+    return { mine: await count('mine'), waiting: await count('waiting') };
+  }
+
+  async conversations(p: StaffPrincipal, query: InboxQuery): Promise<StaffConversation[]> {
+    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    const db = await this.databases.pool(p.tenantId);
+    const values: unknown[] = [p.userId];
+    /** Thêm một tham số và trả chỗ giữ `$n` của nó. */
+    const param = (value: unknown): string => {
+      values.push(value);
+      return `$${values.length}`;
+    };
+    const tab = typeof query.tab === 'string' && (INBOX_TABS as readonly string[]).includes(query.tab) ? (query.tab as InboxTab) : undefined;
+    const where = await this.inboxWhere(p, { status: query.status, tab }, values);
     if (query.kind === 'direct' || query.kind === 'group') where.push(`c.kind = ${param(query.kind)}`);
     if (query.assignee === 'me') where.push('c.assigned_user_id = $1');
     else if (query.assignee === 'unassigned') where.push('c.assigned_user_id IS NULL');
@@ -312,9 +353,11 @@ export class ConnectStaffService {
     return this.buildConversation(p, conversation);
   }
 
+  /** Đổi trạng thái ("Xong" = `resolved`): người quản lý hộp thư, hoặc chính người phụ trách hội thoại. Khách nhắn lại thì tự về `open` (xem `touchConversationLast`). */
   async setStatus(p: StaffPrincipal, id: string, status: unknown): Promise<StaffConversation> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxManage);
+    await this.require(p, CONNECT_PERMISSIONS.inboxView);
     const conversation = await this.conversationFor(p, id, 'write');
+    if (!staffCan(p, CONNECT_PERMISSIONS.inboxManage) && !(conversation.assigned_user_id && conversation.assigned_user_id === p.userId)) throw new ForbiddenException('Chỉ người phụ trách hoặc người quản lý hộp thư mới đổi được trạng thái.');
     if (typeof status !== 'string' || !(STATUSES as readonly string[]).includes(status)) throw new BadRequestException('Trạng thái không hợp lệ.');
     await this.databases.transaction(p.tenantId, async (db) => {
       await store.setConversationStatus(db, conversation.id, status as ConversationStatus);
@@ -736,6 +779,36 @@ export class ConnectStaffService {
     });
   }
 
+  /**
+   * QR CÔNG TY cố định (link chung in danh thiếp/website): lần đầu tự tạo, sau đó luôn trả CÙNG một link cho tới khi quản trị bấm "Đổi mã" (`rotate`).
+   * Link không hạn (100 năm), không giới hạn lượt; khách vào bằng link này nằm ở "Chờ nhận". Chỉ quản trị công ty.
+   */
+  async companyLink(p: StaffPrincipal, tenantCode: string, rotate = false): Promise<ConnectCompanyLink> {
+    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    if (!this.canConfigure(p)) throw new ForbiddenException('Chỉ quản trị công ty xem được QR công ty.');
+    return this.databases.transaction(p.tenantId, async (db) => {
+      await db.query(`SELECT pg_advisory_xact_lock(hashtext('connect-company-link'))`);
+      const row = await settingsRow(db);
+      if (!row || !('company_link_code' in row)) throw new ConflictException('Máy chủ chưa cập nhật CSDL cho QR công ty (migration 0066). Vui lòng thử lại sau.');
+      if (!rotate && row.company_link_code && row.company_link_invitation_id) {
+        const current = await db.query<{ created_at: Date }>(
+          `SELECT created_at FROM connect_schema.customer_invitations WHERE id = $1 AND revoked_at IS NULL AND expires_at > now() AND shared`,
+          [row.company_link_invitation_id],
+        );
+        if (current.rows[0]) return { path: `/${tenantCode}/chung/${row.company_link_code}`, createdAt: store.iso(current.rows[0].created_at) as string };
+      }
+      if (row.company_link_invitation_id) await db.query(`UPDATE connect_schema.customer_invitations SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, [row.company_link_invitation_id]);
+      const code = randomToken(24);
+      const inserted = await store.insertInvitation(db, {
+        tenantId: p.tenantId, kind: 'tenant', codeHash: sha256(code), codeHint: code.slice(-4), label: 'QR công ty', assignedUserId: null, groupConversationId: null,
+        expiresAt: new Date(Date.now() + 100 * 365 * 24 * 3_600_000), maxUses: null, createdBy: p.userId, inviteeName: null, inviteePhone: null, shared: true,
+      });
+      await db.query(`UPDATE connect_schema.settings SET company_link_code = $1, company_link_invitation_id = $2, updated_by = $3, updated_at = now() WHERE id = 1`, [code, inserted.id, p.userId]);
+      await store.audit(db, { actorType: 'staff', actorId: p.userId, action: rotate ? 'company-link.rotate' : 'company-link.create', targetType: 'invitation', targetId: inserted.id });
+      return { path: `/${tenantCode}/chung/${code}`, createdAt: store.iso(inserted.created_at) as string };
+    });
+  }
+
   /* ------------------------------------- Tệp ------------------------------------- */
 
   async initiateAttachment(p: StaffPrincipal, id: string, input: { fileName?: unknown; contentType?: unknown; sizeBytes?: unknown }): Promise<InitiateAttachmentResponse> {
@@ -847,8 +920,11 @@ export class ConnectStaffService {
       notifyOwnerOnDm: typeof body?.notifyOwnerOnDm === 'boolean' ? body.notifyOwnerOnDm : current.notifyOwnerOnDm,
       customerPushPreview: typeof body?.customerPushPreview === 'boolean' ? body.customerPushPreview : current.customerPushPreview,
       zaloNoticeDailyMax: body?.zaloNoticeDailyMax === undefined ? current.zaloNoticeDailyMax : Math.min(Math.max(Math.floor(Number(body.zaloNoticeDailyMax)), 0), 100_000),
+      welcomeEnabled: typeof body?.welcomeEnabled === 'boolean' ? body.welcomeEnabled : current.welcomeEnabled,
+      welcomeMessage: typeof body?.welcomeMessage === 'string' ? cleanMessageText(body.welcomeMessage, 1000) : current.welcomeMessage,
     };
     if (!Number.isFinite(next.zaloNoticeDailyMax)) throw new BadRequestException('Số tin Zalo mỗi ngày không hợp lệ.');
+    const welcomeChanged = next.welcomeEnabled !== current.welcomeEnabled || next.welcomeMessage !== current.welcomeMessage;
     await this.databases.transaction(p.tenantId, async (db) => {
       await db.query(
         `INSERT INTO connect_schema.settings (id, default_share_level, owners_may_change_share, allow_group_dm, notify_owner_on_dm, customer_push_preview, zalo_notice_daily_max, updated_by, updated_at) VALUES (1, $1, $2, $3, $4, $6, $7, $5, now())
@@ -856,6 +932,10 @@ export class ConnectStaffService {
            notify_owner_on_dm = EXCLUDED.notify_owner_on_dm, customer_push_preview = EXCLUDED.customer_push_preview, zalo_notice_daily_max = EXCLUDED.zalo_notice_daily_max, updated_by = EXCLUDED.updated_by, updated_at = now()`,
         [next.defaultShareLevel, next.ownersMayChangeShare, next.allowGroupDm, next.notifyOwnerOnDm, p.userId, next.customerPushPreview, next.zaloNoticeDailyMax],
       );
+      if (welcomeChanged) {
+        if (!('welcome_enabled' in ((await settingsRow(db)) ?? {}))) throw new ConflictException('Máy chủ chưa cập nhật CSDL cho tin chào (migration 0066). Vui lòng thử lại sau.');
+        await db.query(`UPDATE connect_schema.settings SET welcome_enabled = $1, welcome_message = $2 WHERE id = 1`, [next.welcomeEnabled, next.welcomeMessage]);
+      }
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'settings.update', targetType: 'settings', detail: { ...next } });
     });
     return next;

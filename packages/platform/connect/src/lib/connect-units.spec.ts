@@ -1,4 +1,4 @@
-import { appLinksFromEnv, normalizePhone, cleanMessageText, normalizeTenantCode, zaloPhone, maskPhone } from '@enterprise-platform/contracts-connect';
+import { appLinksFromEnv, appStoreId, normalizePhone, cleanMessageText, normalizeTenantCode, zaloPhone, maskPhone } from '@enterprise-platform/contracts-connect';
 import { connectNoticeTag, connectPushText, parseConnectMessage } from '../push.js';
 import { MemoryRateStore } from './connect-rate-limiter.js';
 import { ConnectSecrets } from './connect-secrets.js';
@@ -129,8 +129,11 @@ describe('chọn kênh OTP', () => {
 });
 
 describe('liên kết ứng dụng và gói thông báo', () => {
-  it('liên kết cửa hàng chỉ nhận https, thiếu thì null; tên mặc định SVN ERP', () => {
-    expect(appLinksFromEnv({})).toEqual({ name: 'SVN ERP', iosUrl: null, androidUrl: null, androidPackage: null });
+  it('liên kết cửa hàng chỉ nhận https; thiếu thì là app SVN ERP chính thức; `none` tắt nút; tên mặc định SVN ERP', () => {
+    expect(appLinksFromEnv({})).toEqual({ name: 'SVN ERP', iosUrl: 'https://apps.apple.com/app/svn-erp/id6833822060', androidUrl: 'https://play.google.com/store/apps/details?id=com.savina.enterprise.platform', androidPackage: 'com.savina.enterprise.platform' });
+    expect(appLinksFromEnv({ CONNECT_APP_IOS_URL: 'none', CONNECT_ANDROID_PACKAGE: 'none' } as never)).toMatchObject({ iosUrl: null, androidPackage: null });
+    expect(appStoreId('https://apps.apple.com/app/svn-erp/id6833822060')).toBe('6833822060');
+    expect(appStoreId(null)).toBeNull();
     expect(appLinksFromEnv({ CONNECT_APP_IOS_URL: 'http://x', CONNECT_APP_ANDROID_URL: 'https://play.google.com/store/apps/details?id=a.b', CONNECT_ANDROID_PACKAGE: 'a.b' } as never)).toMatchObject({ iosUrl: null, androidUrl: 'https://play.google.com/store/apps/details?id=a.b', androidPackage: 'a.b' });
   });
   it('gói thông báo: tiêu đề là tên doanh nghiệp, nội dung ngắn gọn và không mang mã nhân viên', () => {

@@ -40,20 +40,31 @@ describe('ConnectThread (cổng khách): nhãn dán, vị trí, âm thanh, thôn
     await waitFor(() => expect(document.querySelector('audio')?.getAttribute('src')).toBe('https://files.test/a1'));
   });
 
-  it('gửi nhãn dán và vị trí đúng backend; Thông tin hội thoại tải mục chia sẻ', async () => {
+  it('gửi nhãn dán và vị trí từ menu "+" đúng backend; mục ảnh/tệp/liên kết tải mục chia sẻ', async () => {
     const b = backend();
     Object.defineProperty(navigator, 'geolocation', { configurable: true, value: { getCurrentPosition: (ok: (p: { coords: { latitude: number; longitude: number; accuracy: number } }) => void) => ok({ coords: { latitude: 10.1, longitude: 106.2, accuracy: 20 } }) } });
-    render(<ConnectThread backend={b} conversationId="c1" meId="cus-1" title="Công ty" />);
+    const view = render(<ConnectThread backend={b} conversationId="c1" meId="cus-1" title="Công ty" />);
     await screen.findByLabelText('Nhãn dán', { selector: 'span' });
-    fireEvent.click(screen.getByRole('button', { name: 'Nhãn dán' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Nhãn dán' }));
     fireEvent.click((await screen.findByRole('menu', { name: 'Chọn nhãn dán' })).querySelector('button') as HTMLElement);
     await waitFor(() => expect(b.send).toHaveBeenCalledWith('c1', expect.objectContaining({ body: '', sticker: expect.stringMatching(/^noto-/) })));
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi vị trí' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Gửi vị trí' }));
     await waitFor(() => expect(b.send).toHaveBeenCalledWith('c1', expect.objectContaining({ location: { lat: 10.1, lng: 106.2, accuracy: 20 } })));
-    fireEvent.click(screen.getByRole('button', { name: 'Thông tin' }));
+    view.rerender(<ConnectThread backend={b} conversationId="c1" meId="cus-1" title="Công ty" sharedOpen />);
     await waitFor(() => expect(b.shared).toHaveBeenCalledWith('c1', 'media', undefined));
     fireEvent.click(screen.getByRole('tab', { name: 'Liên kết' }));
     expect(await screen.findByText('https://example.com/x')).toBeTruthy();
+  });
+
+  it('đầu khung nhận nhân viên đang chat (người gửi tin nhân viên gần nhất) để hiện tên và ảnh cho khách', async () => {
+    const b = backend();
+    const header = jest.fn((agent: { id: string | null; name: string } | null) => <span data-testid="agent">{agent?.name}</span>);
+    render(<ConnectThread backend={b} conversationId="c1" meId="cus-1" title="Công ty" header={header} />);
+    await screen.findByLabelText('Nhãn dán', { selector: 'span' });
+    expect(screen.getByTestId('agent').textContent).toBe('Nhân viên An');
+    expect(header).toHaveBeenLastCalledWith({ id: 'staff-1', name: 'Nhân viên An' });
   });
 
   it('đánh dấu đã đọc MỘT lần cho tin cuối: tải lại do tín hiệu realtime không gọi lại, chỉ gọi khi có tin mới', async () => {
