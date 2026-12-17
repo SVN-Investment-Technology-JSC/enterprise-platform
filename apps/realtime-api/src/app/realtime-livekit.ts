@@ -55,6 +55,8 @@ export interface CallTokenInput {
   readonly identity: string;
   readonly name: string;
   readonly ttlSeconds: number;
+  /** Người ngoài công ty (khách SVN Connect): không tự đổi tên/metadata trong phòng. */
+  readonly external?: boolean;
 }
 
 /**
@@ -74,7 +76,7 @@ export async function createCallToken(config: LiveKitConfig, input: CallTokenInp
     canPublish: true,
     canSubscribe: true,
     canPublishData: true,
-    canUpdateOwnMetadata: true,
+    canUpdateOwnMetadata: !input.external,
     roomAdmin: false,
     roomCreate: false,
     roomRecord: false,

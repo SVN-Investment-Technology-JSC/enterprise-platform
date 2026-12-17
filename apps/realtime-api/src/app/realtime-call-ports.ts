@@ -1,4 +1,11 @@
-import type { CallEndedPayload, CallPushCancelledPayload, CallPushIncomingPayload } from '@enterprise-platform/contracts-realtime';
+import type {
+  CallEndedPayload,
+  CallPushCancelledPayload,
+  CallPushIncomingPayload,
+  ConnectCallEndedPayload,
+  ConnectCallPushCancelledPayload,
+  ConnectCallPushIncomingPayload,
+} from '@enterprise-platform/contracts-realtime';
 
 /** Việc quản trị phòng trên máy chủ LiveKit mà realtime-api cần làm (tách ra để thử nghiệm không cần máy chủ thật). */
 export interface CallMediaAdmin {
@@ -57,4 +64,33 @@ export type MeetingLookup =
 /** Hỏi core API (bằng cookie của người vào) xem mã link có phải cuộc họp còn hiệu lực của công ty người đó không; realtime-api không chạm DB công ty. */
 export interface MeetingDirectoryClient {
   lookup(cookieHeader: string | undefined, code: string): Promise<MeetingLookup>;
+}
+
+/**
+ * Hội thoại SVN Connect mà người gọi được gọi trong đó (api quyết, realtime-api không chạm DB công ty). `staffIds`: nhân viên đổ chuông khi KHÁCH gọi
+ * (đã áp quy tắc phụ trách / thành viên / được giao / Hộp thư chung, tối đa 20 người); rỗng khi nhân viên gọi. Không bao giờ gửi cho khách.
+ */
+export type ConnectCallTarget =
+  | {
+      readonly ok: true;
+      readonly customerId: string;
+      readonly customerName: string;
+      readonly tenantCode: string;
+      readonly businessName: string;
+      readonly staffIds: readonly string[];
+    }
+  | { readonly ok: false; readonly reason: 'not_found' | 'not_supported' | 'forbidden' | 'feature_disabled' | 'unavailable'; readonly message?: string };
+
+export interface ConnectCallDirectory {
+  /** Nhân viên (cookie của chính họ) gọi khách trong hội thoại: kiểm quyền hộp thư + phạm vi xem khách như mọi đường đọc. */
+  staffTarget(cookieHeader: string | undefined, conversationId: string): Promise<ConnectCallTarget>;
+  /** Khách gọi doanh nghiệp trong hội thoại riêng của chính khách (đường nội bộ, mã dịch vụ): ai đổ chuông. */
+  customerTarget(tenantId: string, customerId: string, conversationId: string): Promise<ConnectCallTarget>;
+}
+
+/** Đẩy chuông/huỷ chuông tới thiết bị của KHÁCH và báo cuộc gọi Connect đã kết thúc (worker ghi thẻ). Không đợi, không ném. */
+export interface ConnectCallEventsPort {
+  incoming(tenantId: string, payload: ConnectCallPushIncomingPayload): void;
+  cancelled(tenantId: string, payload: ConnectCallPushCancelledPayload): void;
+  ended(tenantId: string, payload: ConnectCallEndedPayload): void;
 }
