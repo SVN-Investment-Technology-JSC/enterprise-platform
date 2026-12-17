@@ -29,4 +29,16 @@ describe('explainMailError', () => {
     const failure = explainMailError({ responseCode: 554, response: '554 5.7.1 Spam detected' }, 'SMTP');
     expect(failure.message).toContain('Spam detected');
   });
+  it('IMAP NO với mã quen thuộc được dịch sang tiếng Việt; mã lạ giữ câu của máy chủ', () => {
+    const same = explainMailError({ responseStatus: 'NO', serverResponseCode: 'ALREADYEXISTS', response: "20 NO [ALREADYEXISTS] Can't rename mailbox to itself (0.001 + 0.000 secs)." }, 'IMAP');
+    expect(same.message).toBe('Tên thư mục chưa thay đổi.');
+    const exists = explainMailError({ responseStatus: 'NO', response: '21 NO [ALREADYEXISTS] Mailbox already exists' }, 'IMAP');
+    expect(exists.message).toBe('Đã có thư mục tên này. Chọn tên khác.');
+    expect(explainMailError({ responseStatus: 'NO', response: '5 NO [NONEXISTENT] Mailbox does not exist' }, 'IMAP').message).toContain('Không tìm thấy thư mục');
+    const perm = explainMailError({ responseStatus: 'NO', response: '6 NO [NOPERM] Permission denied' }, 'IMAP');
+    expect(perm.message).toContain('Không có quyền');
+    expect(perm.getStatus()).toBe(403);
+    expect(explainMailError({ responseStatus: 'NO', response: '7 NO [OVERQUOTA] Quota exceeded' }, 'IMAP').message).toContain('đầy dung lượng');
+    expect(explainMailError({ responseStatus: 'NO', response: '8 NO Something weird' }, 'IMAP').message).toContain('Something weird');
+  });
 });

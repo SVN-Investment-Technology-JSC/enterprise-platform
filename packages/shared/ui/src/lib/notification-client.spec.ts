@@ -162,6 +162,71 @@ describe('BrowserNotificationClient: nối lại khi máy chủ ngắt vì phiê
     expect(socket.connect).toHaveBeenCalledTimes(1);
   });
 
+  it('đang chờ nhịp lùi của socket.io (connect() không làm gì): đóng hẳn rồi mở lại để nối NGAY', async () => {
+    const { socket } = fakeSocket();
+    const order: string[] = [];
+    socket.disconnect.mockImplementation(() => void order.push('disconnect'));
+    socket.connect.mockImplementation(() => {
+      order.push('connect');
+      socket.connected = true;
+    });
+    jest.mocked(io).mockReturnValue(socket as never);
+    new BrowserNotificationClient().connect({ onConnected: jest.fn(), onEvent: jest.fn() });
+    window.dispatchEvent(new Event('online'));
+    await jest.advanceTimersByTimeAsync(10);
+    expect(order).toEqual(['disconnect', 'connect']);
+  });
+
+  it('có mạng lại khi trang đang ẩn (khung chat trợ lý ẩn) vẫn nối ngay; focus/hiện trang khi đang ẩn thì không', async () => {
+    const hidden = jest.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    try {
+      const { socket } = fakeSocket();
+      jest.mocked(io).mockReturnValue(socket as never);
+      new BrowserNotificationClient().connect({ onConnected: jest.fn(), onEvent: jest.fn() });
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      await jest.advanceTimersByTimeAsync(10);
+      expect(socket.connect).not.toHaveBeenCalled();
+      window.dispatchEvent(new Event('online'));
+      await jest.advanceTimersByTimeAsync(10);
+      expect(socket.connect).toHaveBeenCalledTimes(1);
+    } finally {
+      hidden.mockRestore();
+    }
+  });
+
+  it('trợ lý máy tính gửi {type:"wake"}: socket đứt thì nối lại ngay; socket đang nối tốt (đang gọi) thì không đụng; đóng kết nối thì thôi nghe', async () => {
+    const listeners = new Set<(event: { data: unknown }) => void>();
+    const webview = {
+      postMessage: jest.fn(),
+      addEventListener: jest.fn((_type: string, listener: (event: { data: unknown }) => void) => void listeners.add(listener)),
+      removeEventListener: jest.fn((_type: string, listener: (event: { data: unknown }) => void) => void listeners.delete(listener)),
+    };
+    const win = window as unknown as { chrome?: unknown };
+    win.chrome = { webview };
+    try {
+      const { socket } = fakeSocket();
+      jest.mocked(io).mockReturnValue(socket as never);
+      const connection = new BrowserNotificationClient().connect({ onConnected: jest.fn(), onEvent: jest.fn() });
+      const send = (data: unknown) => listeners.forEach((listener) => listener({ data }));
+      send({ type: 'visibility', visible: true });
+      await jest.advanceTimersByTimeAsync(10);
+      expect(socket.connect).not.toHaveBeenCalled();
+      send({ type: 'wake', reason: 'resume' });
+      await jest.advanceTimersByTimeAsync(10);
+      expect(socket.disconnect).toHaveBeenCalledTimes(1);
+      expect(socket.connect).toHaveBeenCalledTimes(1);
+      // Đã nối tốt: tin wake tiếp theo không ngắt socket đang dùng.
+      send('{"type":"wake","reason":"network"}');
+      await jest.advanceTimersByTimeAsync(10);
+      expect(socket.disconnect).toHaveBeenCalledTimes(1);
+      connection.disconnect();
+      expect(listeners.size).toBe(0);
+    } finally {
+      delete win.chrome;
+    }
+  });
+
   it('chủ động ngắt (đóng trang) rồi máy chủ báo "io server disconnect" thì không nối lại', async () => {
     const { socket, handlers } = fakeSocket();
     jest.mocked(io).mockReturnValue(socket as never);

@@ -547,7 +547,13 @@ export function MailWorkspace({ status, onSettings, onAccountsChanged, onServerS
         // Giữ nguyên phần cha (nếu có) của đường dẫn cũ, chỉ đổi tên cuối.
         const delimiter = folder.delimiter || '/';
         const parent = folder.path.includes(delimiter) ? folder.path.slice(0, folder.path.lastIndexOf(delimiter) + delimiter.length) : '';
-        await mailApi.renameFolder(accountId, folder.path, `${parent}${name}`);
+        const target = `${parent}${name}`;
+        // Tên không đổi (bấm OK khi chưa sửa): chỉ đóng hộp thoại.
+        if (target === folder.path) {
+          setFolderDialog(null);
+          return;
+        }
+        await mailApi.renameFolder(accountId, folder.path, target);
       } else if (action === 'delete' && folder) {
         await mailApi.deleteFolder(accountId, folder.path);
         if (view.account === accountId && view.folder === folder.path) select(accountId, 'INBOX');

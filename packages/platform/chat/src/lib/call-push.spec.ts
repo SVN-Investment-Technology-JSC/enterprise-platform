@@ -176,6 +176,25 @@ describe('FcmPushDispatcher: cuộc gọi đến', () => {
     expect(tokenQuery[1]).toEqual([[BINH, CHI]]);
   });
 
+  it('cuộc gọi THỬ (test: true): không tra tên người gọi/nhóm, hiện "Cuộc gọi thử", vẫn data-only ưu tiên cao', async () => {
+    const { db } = makeDb({ kind: 'group', title: 'Không được dùng' });
+    const sender = okSender();
+    const outcome = await dispatcher(sender).handleCallIncoming(db as never, incoming({ test: true, recipientUserIds: [BINH] }));
+    expect(outcome.sent).toBe(2);
+    const [, message] = (sender.sendCallEachForMulticast as jest.Mock).mock.calls[0]!;
+    expect(message.data).toMatchObject({ type: 'call.incoming', fromName: 'Cuộc gọi thử', groupName: '' });
+    expect(db.query.mock.calls.some(([sql]) => String(sql).includes('SELECT full_name FROM core_schema.users'))).toBe(false);
+    const built = firebaseCallMulticastMessage(['t'], message, NOW);
+    expect(built.android.priority).toBe('high');
+    expect('notification' in built).toBe(false);
+  });
+
+  it('payload không có test thì parse không thêm trường test (tương thích ngược)', () => {
+    expect(parseCallIncomingPayload(incoming())).not.toHaveProperty('test');
+    expect(parseCallIncomingPayload(incoming({ test: true }))).toHaveProperty('test', true);
+    expect(parseCallIncomingPayload({ ...incoming(), test: 'true' })).not.toHaveProperty('test');
+  });
+
   it('cuộc 1-1: groupName rỗng', async () => {
     const { db } = makeDb({ kind: 'direct', title: 'Tiêu đề không được dùng' });
     const sender = okSender();

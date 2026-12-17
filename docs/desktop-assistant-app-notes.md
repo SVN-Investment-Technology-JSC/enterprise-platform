@@ -269,3 +269,44 @@ thông báo "đã sẵn sàng" một lần (cờ im lặng không đi theo bản
 5. Mã liên kết không xuất hiện trong `assistant.log` (kiểm bằng mắt sau một lần cài thật) và không còn tệp `forward.txt`.
 
 8. Gỡ liên kết thật (bấm "Gỡ liên kết máy này" rồi vào trang quản lý máy của web để xác nhận máy đã biến mất); liên kết lại sang tài khoản khác không để lại máy cũ.
+
+## Cuộc gọi: việc web/máy chủ cần làm để trợ lý thay được Zalo PC (2026-12-17)
+
+App đã làm phần của mình (hợp đồng mục 5m: mở sẵn trang chat ở nền, đổ chuông nổi trên cùng ở đúng trang chat, cờ WebView2 chống hãm trang ẩn, giữ máy
+thức khi gọi, tự thử lại, đánh thức socket sau khi máy ngủ). Những việc sau KHÔNG làm được ở app:
+
+### Máy chủ (`apps/realtime-api`)
+
+1. **Cuộc gọi bị cắt giữa chừng khi máy chủ ngắt socket.** `RealtimeSessionRevalidator` (`realtime.gateway.ts`) kiểm lại phiên mỗi ~60 s bằng cookie LÚC BẮT TAY
+   (`HttpRealtimeAuthClient.authenticate` đọc `ep_access`); access token sống 1 giờ nên tới hạn là `client.disconnect(true)`, lỗi tạm của dịch vụ xác thực
+   (`catch`) cũng ngắt. `handleDisconnect` → `calls.forgetSocket` → `leave` NGAY: người đó thành `left`, cuộc 1-1 kết thúc, phòng LiveKit bị xoá. Cuộc gọi nào
+   vắt qua lúc token của lần bắt tay hết hạn đều rớt (ngẫu nhiên, tối đa ~1 lần/giờ/người): khớp "đang nghe thì mất". Đề xuất: (a) không ngắt khi dịch vụ
+   xác thực lỗi tạm; chỉ ngắt khi PHIÊN bị thu hồi (không ngắt vì access token hết hạn khi phiên còn sống), hoặc cho client gửi lại cookie mới qua sự kiện
+   thay vì ngắt; (b) `forgetSocket` chờ một khoảng (ví dụ 20 s, dưới `CALL_HEARTBEAT_TTL_MS`) — người đó nối lại bằng socket mới và gửi `call.heartbeat` thì
+   gắn cuộc gọi vào socket mới (`track`) thay vì `leave`.
+2. **Thông báo "Cuộc gọi nhỡ" cho trợ lý.** Hiện chỉ có FCM cho điện thoại (`handleCallMissed`). Đề xuất: cùng lúc đó giao `assistant.notice` loại `chat`,
+   `title` "Cuộc gọi nhỡ", `body` "<tên> · Thoại|Video", `link` `/dashboard#chat/<conversationId>`, `alert: true` (cùng luật người nhận với FCM). App KHÔNG cần
+   sửa: đã toast thông báo chat và bấm vào mở đúng hội thoại, nơi thẻ cuộc gọi có nút GỌI LẠI. (App không tự đoán "nhỡ" từ `incoming → idle` vì không phân
+   biệt được nhỡ / tự từ chối / đã nhận ở điện thoại.)
+3. **Giữ chuông cho trợ lý (`ringOn: 'desktop'`) KHÔNG làm điện thoại đổ chuông trễ**: đã kiểm mã — `ring()` gọi `pushIncoming` cho mọi thiết bị trước và độc lập
+   với `ringTarget`; app mobile luôn đổ chuông bất kể `ringOn` (`call_service.dart`); `GET /calls/ringing` không phụ thuộc trợ lý. `DESKTOP_RECONNECT_GRACE_MS`
+   3 s hơi ngắn so với lần nối lại hằng giờ của trang chat (chờ ngẫu nhiên 0,5–3 s + làm mới phiên): đề xuất 6 s (quá hạn thì chỉ là web cũng đổ chuông, trợ
+   lý vẫn nhặt lại chuông khi nối lại).
+
+### Web (`packages/features/chat/src/lib/call`, `packages/shared/ui/src/lib/notification-client.ts`)
+
+1. **Nút Nhận có `autoFocus`** (`call-incoming.tsx`): người đang gõ trong ô soạn chat của trợ lý mà chuông tới thì Enter/Space "Nhận" nhầm. Bỏ `autoFocus` hoặc
+   bỏ qua phím trong ~1,5 s đầu.
+2. **Nối lại socket ngay khi có mạng/thức dậy**: `recover()` gọi `socket.connect()` — khi socket.io đang lùi dần (tối đa 30 s, `reconnectionDelayMax`) lệnh này
+   không làm gì, nên có mạng lại vẫn chờ tới 30 s. Và `onWake` bỏ qua trang `hidden` (trang chat của trợ lý thường ẩn). Đề xuất: ở trang `desktop-chat-calls`,
+   khi `online` / tin app `{type:'wake'}` / `visibilitychange` mà socket chưa nối thì `socket.disconnect(); socket.connect()` (đặt lại nhịp lùi), rồi nhặt chuông
+   (`useRingingPickup`). App đã gửi `{type:'wake', reason:'resume'|'network'}` khi máy thức dậy / đổi mạng (trang rảnh).
+3. **Bắt máy < 1 s**: dùng REST mới `POST /calls/:id/accept` (nhận + thẻ một lượt), gọi `room.prepareConnection(url)` của LiveKit ngay lúc đổ chuông (DNS/TLS sẵn),
+   vào phòng trước rồi bật micro khi `getUserMedia` xong (không chặn vào phòng vì mở thiết bị).
+4. **Loa/micro đã nhớ không còn** (rút tai nghe USB): `setSinkId`/`deviceId` cũ lỗi thì về thiết bị mặc định, không im lặng.
+5. `docs/internal-calls.md` mục "Đổ chuông ở đâu" còn ghi "WebView chat chỉ tạo khi người dùng mở khu chat lần đầu": nay app mở sẵn trang chat ở nền.
+
+### Hạ tầng
+
+TURN đang tắt trên prod (`LIVEKIT_TURN_ENABLED` chưa đặt, điều tra 17/12): mạng chặn UDP 7882 thì lùi về TCP 7881 (chậm, giật), chặn cả 7881 thì không có
+tiếng. Cần bật TURN/TLS 443 — không làm được ở app.

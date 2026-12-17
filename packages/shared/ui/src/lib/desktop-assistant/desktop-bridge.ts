@@ -77,6 +77,11 @@ export type DesktopBridgeInbound =
    * tượng "Xem chi tiết công việc" ở dòng sáng/tắt đúng. Id sai dạng bị bỏ khỏi tập.
    */
   | { readonly type: 'work-windows'; readonly workItemIds: readonly string[] }
+  /**
+   * Máy vừa thức dậy (`resume`) hoặc mạng vừa đổi (`network`): trang nối lại realtime ngay nếu socket đang đứt (không đụng socket đang nối tốt)
+   * rồi nhặt cuộc gọi đang đổ chuông. App chỉ gửi khi không đổ chuông / không đang gọi.
+   */
+  | { readonly type: 'wake'; readonly reason: 'resume' | 'network' | 'unknown' }
   /** Trang bên kia đang kéo một tài liệu (`payload`) hoặc đã thôi (`null`); xem `document-drag.ts`. */
   | { readonly type: 'doc-drag'; readonly payload: string | null };
 
@@ -155,6 +160,10 @@ export function parseHostMessage(data: unknown): DesktopBridgeInbound | null {
   }
   if (typeof value !== 'object' || value === null) return null;
   const record = value as Record<string, unknown>;
+  if (record['type'] === 'wake') {
+    const reason = record['reason'] === 'resume' || record['reason'] === 'network' ? record['reason'] : 'unknown';
+    return { type: 'wake', reason };
+  }
   if (record['type'] === 'visibility') {
     return typeof record['visible'] === 'boolean' ? { type: 'visibility', visible: record['visible'] } : null;
   }

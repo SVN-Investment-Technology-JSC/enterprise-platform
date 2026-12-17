@@ -83,7 +83,7 @@ bắt lệch kiểu/tên giữa hai bản.
 | File | Pha | Đăng ký | Nội dung |
 |---|---|---|---|
 | `migrations/tenant/finance/0016-voucher-sources-allocation-key.sql` | 1 | có | thêm cột `allocation_key` + unique mới. Chỉ thêm. |
-| `migrations/tenant/finance/0017-voucher-sources-drop-instance-unique.sql` | 2 | **CHƯA** (`DELIBERATELY_UNREGISTERED`) | gỡ unique cũ một hồ sơ một phiếu (nới lỏng). |
+| `migrations/tenant/finance/0017-voucher-sources-drop-instance-unique.sql` | 2 | có (đăng ký 17/12/2026, sau khi pha 1 chạy trên prod) | gỡ unique cũ một hồ sơ một phiếu (nới lỏng). |
 | `migrations/tenant/workspace/0052-external-ref-allocation-key.sql` | 1 | có | thêm cột `allocation_key` (NULL). Chỉ thêm. |
 
 Mỗi file một giao dịch (migrator bọc), chạy lại được (`IF NOT EXISTS`/`IF EXISTS`).

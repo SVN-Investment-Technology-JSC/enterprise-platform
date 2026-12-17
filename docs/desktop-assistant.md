@@ -377,7 +377,8 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
     Không dùng một WebView phủ chồng lên WebView khác (tránh nháy và lỗi vẽ của cửa sổ con chồng nhau).
   - Khu Thông báo = danh sách nội bộ (chỉ mục `notification`); bấm mục thì mở trang xử lý trong khung (mục 6).
   - Hai khu chat và Trợ lý AI = WebView trang `/desktop/chat?embed=1` (từ xa, qua 5b; trang ẩn thanh tab riêng khi `embed=1`), app đổi tab bằng tin
-    `{type:'open', tab: 'internal'|'work'|'assistant', ...}`. WebView chat tạo khi cần (mở khu chat lần đầu) để máy yếu không tốn RAM khi chưa dùng.
+    `{type:'open', tab: 'internal'|'work'|'assistant', ...}`. WebView chat được mở sẵn ở nền 3 giây sau khi app chạy (đã liên kết) để cuộc gọi đến luôn đổ chuông ở trợ lý
+    (mục 5m); trước 2026-12-17 chỉ tạo khi mở khu chat lần đầu.
   - **Ba nút cửa sổ** (làm bằng chính Windows, `winctl`, mọi ca đều có nhật ký, mục 6d):
     - **Thu nhỏ** = thu xuống thanh tác vụ; trợ lý VẪN CHẠY (khay, biểu tượng nổi, thông báo, cuộc gọi). Mở lại bằng nút trên thanh tác vụ,
       biểu tượng khay hoặc biểu tượng nổi, bấm thông báo, hoặc cuộc gọi đến. Trang chat được báo "không thấy" khi thu nhỏ (không đánh dấu đã
@@ -1048,8 +1049,42 @@ Một ngôn ngữ cho `ui/index.src.html` của app và các trang nhúng của 
 ## 5m. Cuộc gọi trong cửa sổ chat
 
 Trang chat có gọi thoại/video (xem [internal-calls.md](internal-calls.md)). Cầu nối thêm một tin trang → app: `{type:'call', state:'incoming'|'active'|'idle', from?}`. `incoming`: có cuộc gọi đến
-đang đổ chuông, app hiện khung chat lên (bỏ thu nhỏ/ẩn vào khay, lấy focus) để người dùng thấy hộp Nhận/Từ chối; `active`: đang trong cuộc gọi (khung là cửa sổ thường nên không
-tự thu khi bấm sang ứng dụng khác; Thu nhỏ/Đóng cửa sổ thì cuộc gọi vẫn tiếp tục); `idle`: không còn cuộc gọi. App cấp **micro và camera** cho gốc ERP (các quyền khác của gốc lạ bị từ chối) ở `platform/webview.rs`. Chia sẻ màn hình dùng `getDisplayMedia` của WebView2.
+đang đổ chuông, app hiện khung chat lên để người dùng thấy hộp Nhận/Từ chối; `active`: đang trong cuộc gọi (kể cả đang vào phòng, cuộc mình gọi đi, họp trong khung chat); `idle`: không còn cuộc gọi.
+App cấp **micro và camera** cho gốc ERP (các quyền khác của gốc lạ bị từ chối, mỗi lần cấp/từ chối có nhật ký) ở `platform/webview.rs`. Chia sẻ màn hình dùng `getDisplayMedia` của WebView2.
+
+**Để thay Zalo PC (2026-12-17, nhánh `fix/tro-ly-goi-on-dinh`)**: cuộc gọi vẫn chạy NGAY TRONG trang `/desktop/chat` (không có cửa sổ cuộc gọi riêng, nên bấm Nhận không phải chờ tạo WebView hay
+tải trang nào); app lo để trang đó luôn sống, luôn nghe được, nổi lên đúng lúc. Phần thuần (có test) ở `src/call.rs`, phần Windows ở `platform/tray_call.rs`:
+
+- **Luôn có trang chat để nhận chuông**: trước đây WebView chat chỉ tạo khi người dùng mở khu chat lần đầu, nên bật máy xong (trợ lý tự chạy, nằm ở khay) mà chưa mở chat thì trợ lý
+  KHÔNG BAO GIỜ đổ chuông (máy chủ chỉ biết trợ lý qua socket của trang chat, `desktop-chat-calls`). Nay app mở sẵn trang chat ở nền (khung không hiện) 3 giây sau khi chạy / vừa liên kết /
+  vừa cài xong WebView2 (`call::CHAT_BOOT_DELAY`, `chat_boot_step`). Các khu tạo sẵn (mục 5l, `prewarm`) thì hoãn tới lần khung hiện đầu tiên (chỉ nghe chuông không tốn thêm RAM).
+- **Trang chat không tải được** (mất mạng lúc bật máy, máy chủ lỗi): tự thử lại sau 10 s, 20 s, 40 s rồi mỗi phút (`call::retry_delay`), máy thức dậy/có mạng lại thì thử ngay; không còn
+  phải chờ người dùng bấm "Thử lại".
+- **Cuộc gọi đến**: khung hiện ở ĐÚNG trang chat (đang ở khu Thông báo/Lịch/phân hệ/Cài đặt thì đổi sang Chat nội bộ, vì hộp Nhận/Từ chối nằm trong trang chat; trước đây khung hiện nhưng
+  vẫn ở khu cũ, người dùng không thấy nút Nhận), bỏ thu nhỏ/ẩn khay, và **nổi trên cùng** tới khi hết chuông (như cửa sổ chuông của Zalo; hết chuông về theo nút Ghim). App KHÔNG ép
+  giành focus (không lặp lại `SetForegroundWindow` như khi mở cửa sổ công việc; Windows thường không cho app ở nền lấy focus, "nổi trên cùng" bảo đảm vẫn thấy): người đang gõ ở ứng dụng
+  khác không bị Enter/Space "Nhận" nhầm (nút Nhận của trang tự nhận focus, xem app-notes mục "Cuộc gọi").
+- **Đang đổ chuông / đang gọi**: nút Đóng (X, Alt+F4, bấm biểu tượng nổi) chỉ **thu nhỏ** xuống thanh tác vụ, không ẩn vào khay (ẩn hẳn thì tưởng đã cúp máy mà micro vẫn mở); xong cuộc gọi
+  mà khung vẫn thu nhỏ thì tự ẩn vào khay như người dùng muốn. Trang chat giữ **mức bộ nhớ bình thường** kể cả khi khung ẩn (mức thấp làm WebView2 dọn bộ nhớ, hạ ưu tiên). Đang gọi thì
+  **giữ máy không tự ngủ** (`SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)`; màn hình vẫn tắt theo Windows; gập máy/nút nguồn vẫn ngủ).
+- **Cờ trình duyệt WebView2** (`call::BROWSER_ARGS`, đặt cho MỌI WebView vì dùng chung thư mục dữ liệu): giữ cờ mặc định của wry (`msWebOOUI,msPdfOOUI,msSmartScreenProtection` và
+  `--autoplay-policy=no-user-gesture-required`: chuông và tiếng người kia phát được cả khi trang vừa tải lại chưa có cú bấm nào), thêm `IntensiveWakeUpThrottling` (tắt),
+  `--disable-background-timer-throttling`, `--disable-renderer-backgrounding`, `--disable-backgrounding-occluded-windows`: trang chat ẩn (khung ở khay/khu khác) vẫn chạy hẹn giờ đúng nhịp
+  (socket realtime nối lại ngay, không bị dồn 1 lần/phút sau 5 phút ẩn), tiến trình không bị hạ ưu tiên (tiếng không rè khi máy bận). KHÔNG tắt `CalculateNativeWinOcclusion` (đánh
+  dấu đã đọc theo `visibilityState` giữ như cũ). Đổi cờ = trình duyệt WebView2 của bản cũ (vừa tự cập nhật) có thể còn chạy với cờ khác → tạo khung lỗi `0x8007139F`: app chờ 0,7 s thử
+  lại tối đa 4 lần (`call::env_mismatch`), không coi là thiếu WebView2.
+- **Máy thức dậy / đổi mạng**: socket của trang chat sau khi máy ngủ thường "treo" tới ~45 giây (hết hạn ping) mới nối lại, trong lúc đó trợ lý không nhận chuông. App phát sự kiện
+  `offline` rồi `online` vào trang chat (`call::WAKE_REALTIME_JS`: engine.io-client đóng kết nối treo ngay, socket.io nối lại sau 0-4 giây, trang nhặt cuộc gọi đang đổ chuông khi nối lại)
+  và gửi tin `{type:'wake', reason:'resume'|'network'}` (trang bản mới có thể dùng). Chỉ khi trang RẢNH (đang đổ chuông/đang gọi mà ngắt socket thì máy chủ coi như rời cuộc gọi), cách
+  nhau ≥ 10 giây (thức dậy) / ≥ 60 giây (đổi mạng).
+- **Nhật ký** (mục 6d): `cuộc gọi: trang chat báo đang đổ chuông|đang gọi|rảnh`, `cuộc gọi đến: hiện khung ở trang chat, nổi trên cùng…`, `khung: đóng khi đang gọi → chỉ thu nhỏ`,
+  `cuộc gọi: giữ máy không tự ngủ…`, `khung chat: mở sẵn trang chat ở nền…`, `khung chat: tự thử lại sau N giây`, `khung chat: máy vừa thức dậy → bảo trang chat nối lại realtime ngay`,
+  `cấp micro|camera cho trang ERP`, `tạo khung: trình duyệt WebView2 cũ còn chạy với cờ khác, thử lại lần N`.
+- **Chỉ kiểm được trên Windows thật** (`cargo test` chạy phần thuần; `cargo check --target x86_64-pc-windows-msvc` cho phần Windows): trang ẩn có thật sự không bị hãm (đo bằng nhật ký
+  thời gian nối lại socket trong `/api/realtime/v1/calls/ringing`), khung nổi trên cùng khi đang dùng ứng dụng khác/toàn màn hình, thu nhỏ thay vì ẩn khi đang gọi, máy không ngủ khi gọi
+  (`powercfg /requests` thấy `erp-assistant.exe` ở mục SYSTEM), thức dậy → nối lại < 5 giây, nâng cấp từ bản cũ không báo "thiếu WebView2".
+- **Cần web/máy chủ** (không làm ở app, ghi ở `docs/desktop-assistant-app-notes.md` mục "Cuộc gọi"): thông báo "Cuộc gọi nhỡ" cho trợ lý, socket không bị máy chủ ngắt giữa cuộc gọi, nút
+  Nhận không tự nhận focus, nối lại socket ngay khi có `online`/`wake`.
 
 
 ### 5e-2. Cập nhật nhanh (không chờ bộ nhớ đệm của máy chủ)

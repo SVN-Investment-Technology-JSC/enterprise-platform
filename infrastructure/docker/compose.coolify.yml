@@ -490,6 +490,8 @@ services:
       # IP công khai của VPS (WebRTC báo địa chỉ này cho trình duyệt).
       LIVEKIT_NODE_IP: ${LIVEKIT_NODE_IP:-}
       LIVEKIT_TURN_DOMAIN: ${LIVEKIT_TURN_DOMAIN:-}
+      # TURN/TLS qua 443 cho mạng chặn UDP: tên miền riêng trỏ về VPS + router TCP của proxy 443 (docs/internal-calls.md). Trống = tắt.
+      LIVEKIT_TURN_TLS_DOMAIN: ${LIVEKIT_TURN_TLS_DOMAIN:-}
       CALL_ROOM_MAX_PARTICIPANTS: ${CALL_ROOM_MAX_PARTICIPANTS:-25}
       LIVEKIT_SUBSCRIPTION_LIMIT_VIDEO: ${LIVEKIT_SUBSCRIPTION_LIMIT_VIDEO:-16}
     ports:
@@ -497,6 +499,16 @@ services:
       - '7882:7882/udp'
       - '3478:3478/udp'
       - '50000-50100:50000-50100/udp'
+    # TURN/TLS qua 443 (mạng chỉ mở 443, như Zalo): Traefik của Coolify nhận TLS cho LIVEKIT_TURN_TLS_DOMAIN theo SNI, giải TLS rồi chuyển
+    # TCP thường vào cổng TURN 5349 của LiveKit (external_tls). Mặc định TẮT; bật bằng LIVEKIT_TURN_TLS_TRAEFIK=true khi tên miền đã trỏ về VPS.
+    labels:
+      - traefik.enable=${LIVEKIT_TURN_TLS_TRAEFIK:-false}
+      - traefik.docker.network=${LIVEKIT_TRAEFIK_NETWORK:-fhad5x6mtrudc6ds8fedlwu9}
+      - traefik.tcp.routers.erp-livekit-turn.rule=HostSNI(`${LIVEKIT_TURN_TLS_DOMAIN:-turn.invalid}`)
+      - traefik.tcp.routers.erp-livekit-turn.entrypoints=https
+      - traefik.tcp.routers.erp-livekit-turn.tls=true
+      - traefik.tcp.routers.erp-livekit-turn.tls.certresolver=letsencrypt
+      - traefik.tcp.services.erp-livekit-turn.loadbalancer.server.port=5349
     init: true
     restart: unless-stopped
 

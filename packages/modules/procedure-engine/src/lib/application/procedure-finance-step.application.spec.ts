@@ -9,10 +9,7 @@ import type {
 import type { ProcedureActor } from '../domain/procedure-authorization.js';
 import { financeStepEvents } from '../domain/procedure-finance-step.js';
 import { findWithdrawPlan } from '../domain/procedure-runtime-flow.js';
-import {
-  PROCEDURE_APPROVAL_NOT_REQUIRED,
-  procedureNotificationEvents,
-} from '../infrastructure/procedure-notification-events.js';
+import { procedureNotificationEvents } from '../infrastructure/procedure-notification-events.js';
 import { InMemoryProcedureStore } from '../infrastructure/in-memory-procedure-store.js';
 import { FinanceNotEntitledError, type FinanceIntegrationResolver } from './finance-integration.port.js';
 import { ProcedureFinanceEvents } from './finance-step-events.js';
@@ -565,7 +562,7 @@ describe('Bước Tài chính — kết quả từ Tài chính', () => {
     });
     const after = await read();
     expect(after.status).toBe('completed');
-    expect(procedureNotificationEvents([before], [after]).filter((event) => event.type === PROCEDURE_APPROVAL_NOT_REQUIRED)).toEqual([]);
+    expect(procedureNotificationEvents([before], [after]).filter((event) => (event.type as string) === 'procedure.approval.not_required')).toEqual([]);
   });
 
   it('posted bởi người không phụ trách bước: vẫn áp kết quả, nhật ký có cảnh báo', async () => {

@@ -43,6 +43,10 @@ describe('cầu nối trợ lý: nhận diện app và gửi tin', () => {
 describe('cầu nối trợ lý: tin từ app', () => {
   it('open: nhận đối tượng hoặc chuỗi JSON, chuẩn hoá id, suy tab từ id khi thiếu', () => {
     expect(parseHostMessage({ type: 'open', tab: 'internal', conversation: C.toUpperCase() })).toEqual({ type: 'open', tab: 'internal', conversation: C });
+    // Máy thức dậy / đổi mạng: lý do lạ vẫn nhận (unknown), chuỗi JSON cũng được.
+    expect(parseHostMessage({ type: 'wake', reason: 'resume' })).toEqual({ type: 'wake', reason: 'resume' });
+    expect(parseHostMessage('{"type":"wake","reason":"network"}')).toEqual({ type: 'wake', reason: 'network' });
+    expect(parseHostMessage({ type: 'wake', reason: 42 })).toEqual({ type: 'wake', reason: 'unknown' });
     expect(parseHostMessage(JSON.stringify({ type: 'open', tab: 'work', work: W }))).toEqual({ type: 'open', tab: 'work', work: W });
     expect(parseHostMessage({ type: 'open', work: W })).toEqual({ type: 'open', tab: 'work', work: W });
     expect(parseHostMessage({ type: 'open', tab: 'work' })).toEqual({ type: 'open', tab: 'work' });
