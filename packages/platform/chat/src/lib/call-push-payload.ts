@@ -57,7 +57,21 @@ export function parseCallIncomingPayload(raw: unknown): CallPushIncomingPayload 
   if (!callId || !conversationId || !fromUserId || !media || ringTimeoutMs === null || ringTimeoutMs <= 0 || !expiresAt) return null;
   const recipientUserIds = uuidList(body['recipientUserIds']).filter((id) => id !== fromUserId);
   if (recipientUserIds.length === 0) return null;
-  return { callId, conversationId, media, fromUserId, participantCount, ringTimeoutMs, expiresAt, recipientUserIds, ...(body['test'] === true ? { test: true as const } : {}) };
+  const connect = record(body['connect']);
+  const customerName = typeof connect?.['customerName'] === 'string' ? connect['customerName'].trim().slice(0, MAX_CALL_PUSH_NAME_LENGTH) : null;
+  return {
+    callId,
+    conversationId,
+    media,
+    fromUserId,
+    participantCount,
+    ringTimeoutMs,
+    expiresAt,
+    recipientUserIds,
+    ...(body['test'] === true ? { test: true as const } : {}),
+    // Cuộc gọi SVN Connect (khách gọi doanh nghiệp): conversationId là hội thoại Connect, người gọi là khách.
+    ...(connect ? { connect: { customerName: customerName || 'Khách' } } : {}),
+  };
 }
 
 export function parseCallCancelledPayload(raw: unknown): CallPushCancelledPayload | null {
@@ -89,14 +103,16 @@ export function callIncomingMessage(
   names: { readonly fromName: string; readonly groupName: string },
   remainingMs: number,
 ): FcmCallMessagePayload {
-  const fromName = clip(names.fromName, MAX_CALL_PUSH_NAME_LENGTH) || 'Đồng nghiệp';
+  const fromName = clip(names.fromName, MAX_CALL_PUSH_NAME_LENGTH) || (payload.connect ? 'Khách' : 'Đồng nghiệp');
   const groupName = clip(names.groupName, MAX_CALL_PUSH_NAME_LENGTH);
-  const deepLink = chatNotificationLink(payload.conversationId).slice(0, MAX_CALL_PUSH_DEEPLINK_LENGTH);
+  // Cuộc khách gọi (SVN Connect): mở hộp thư khách (`/connect/<id>` → `/customers?conversation=<id>`), không phải chat nội bộ.
+  const deepLink = (payload.connect ? `/connect/${payload.conversationId}` : chatNotificationLink(payload.conversationId)).slice(0, MAX_CALL_PUSH_DEEPLINK_LENGTH);
   const kind = payload.media === 'video' ? 'Cuộc gọi video' : 'Cuộc gọi thoại';
   return {
     kind: 'incoming',
     callId: payload.callId,
     data: {
+      ...(payload.connect ? { kind: 'connect' } : {}),
       type: CALL_PUSH_DATA_INCOMING,
       callId: payload.callId,
       conversationId: payload.conversationId,

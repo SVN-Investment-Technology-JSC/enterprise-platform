@@ -296,6 +296,7 @@ export class ConnectChat {
         reactions: deleted ? [] : [...byReaction.entries()].map(([reaction, userIds]) => ({ reaction, userIds })),
         ...(row.sticker_id && !deleted ? { sticker: row.sticker_id } : {}),
         ...(row.location_meta && !deleted ? { location: { lat: row.location_meta.lat, lng: row.location_meta.lng, accuracy: row.location_meta.accuracy ?? null, label: row.location_meta.label ?? null, startedAt: store.iso(row.created_at) as string, updatedAt: store.iso(row.created_at) as string, liveUntil: null, endedAt: null, live: false, distanceMeters: 0 } } : {}),
+        ...(row.kind === 'call' && row.call_meta ? { call: row.call_meta as unknown as NonNullable<ConnectMessageView['call']> } : {}),
         systemEvent: (row.system_event as ConnectMessageView['systemEvent']) ?? null, clientId: null, isEdited: row.edited_at !== null, isDeleted: deleted,
         createdAt: store.iso(row.created_at) as string, updatedAt: store.iso(row.updated_at) as string, senderType: row.sender_type, senderName: row.sender_name, seq: Number(row.seq),
       };
@@ -443,6 +444,7 @@ export class ConnectChat {
       replyToId = requireUuid(request.replyToId, 'Tin được trả lời');
       const target = await store.messageById(db, access.conversation.id, replyToId);
       if (!target) throw new BadRequestException('Tin được trả lời không còn trong hội thoại.');
+      if (target.kind === 'call') throw new BadRequestException('Không trả lời thẻ cuộc gọi.');
     }
     const sent = await this.messaging.send(tenantId, asActor(viewer), access.conversation.id, { body, attachmentIds: request?.attachmentIds, clientMsgId: request?.clientId, replyToId, mentions: accepted, stickerId, location });
     const [view] = await this.messageViews(tenantId, viewer, [sent.row]);
@@ -467,6 +469,7 @@ export class ConnectChat {
     if (!text) throw new BadRequestException('Nội dung tin trống.');
     const id = await this.databases.transaction(tenantId, async (db) => {
       const row = await this.ownMessage(tenantId, viewer, messageId, db);
+      if (row.kind === 'call') throw new ConflictException('Không sửa được thẻ cuộc gọi.');
       if (row.deleted_at || row.sender_type !== viewer.type || row.sender_id !== viewer.id) throw new ForbiddenException('Chỉ sửa được tin của chính mình.');
       if (Date.now() - new Date(row.created_at).getTime() > CHAT_EDIT_WINDOW_MINUTES * 60_000) throw new ConflictException(`Chỉ sửa được tin trong ${CHAT_EDIT_WINDOW_MINUTES} phút sau khi gửi.`);
       const members = new Set((await store.activeParticipants(db, row.conversation_id)).map((p) => p.participant_id));
@@ -482,6 +485,7 @@ export class ConnectChat {
   async recall(tenantId: string, viewer: Viewer, messageId: string): Promise<void> {
     const keys = await this.databases.transaction(tenantId, async (db) => {
       const row = await this.ownMessage(tenantId, viewer, messageId, db);
+      if (row.kind === 'call') throw new ConflictException('Không thu hồi được thẻ cuộc gọi.');
       if (row.sender_type !== viewer.type || row.sender_id !== viewer.id) throw new ForbiddenException('Chỉ thu hồi được tin của chính mình.');
       if (row.deleted_at) return [];
       await db.query(`UPDATE connect_schema.messages SET deleted_at = now(), body = '', mentions = '{}', updated_at = now() WHERE id = $1`, [row.id]);
@@ -499,6 +503,7 @@ export class ConnectChat {
     const id = await this.databases.transaction(tenantId, async (db) => {
       const row = await this.ownMessage(tenantId, viewer, messageId, db);
       if (row.deleted_at) throw new ConflictException('Tin đã được thu hồi.');
+      if (row.kind === 'call') throw new ConflictException('Không thả cảm xúc cho thẻ cuộc gọi.');
       if (reaction === null) await db.query(`DELETE FROM connect_schema.message_reactions WHERE message_id = $1 AND participant_type = $2 AND participant_id = $3`, [row.id, viewer.type, viewer.id]);
       else {
         await db.query(

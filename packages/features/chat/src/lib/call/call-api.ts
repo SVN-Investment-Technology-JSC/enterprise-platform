@@ -6,6 +6,7 @@ import {
   CALL_END_CLIENT_EVENT,
   CALL_HEARTBEAT_CLIENT_EVENT,
   CALL_INVITE_CLIENT_EVENT,
+  CONNECT_CALL_INVITE_CLIENT_EVENT,
   CALL_MODERATE_CLIENT_EVENT,
   type CallAck,
   type CallAcceptResponse,
@@ -22,6 +23,8 @@ import { authFetch, requestRealtime } from '@enterprise-platform/shared-ui';
 /** Cổng nói chuyện với máy chủ cho cuộc gọi (tách ra để thử nghiệm dùng bản giả). */
 export interface CallApi {
   invite(conversationId: string, media: CallMedia): Promise<CallAck>;
+  /** Gọi KHÁCH trong hội thoại SVN Connect (socket `connect.call.invite`). Vắng ở bản giả cũ. */
+  inviteConnect?(conversationId: string, media: CallMedia): Promise<CallAck>;
   accept(callId: string): Promise<CallAck>;
   decline(callId: string): Promise<CallAck>;
   end(callId: string, all?: boolean): Promise<CallAck>;
@@ -164,6 +167,7 @@ async function ringing(): Promise<readonly CallIncoming[]> {
 
 export const callApi: CallApi = {
   invite: (conversationId, media) => send(CALL_INVITE_CLIENT_EVENT, { conversationId, media }),
+  inviteConnect: (conversationId, media) => send(CONNECT_CALL_INVITE_CLIENT_EVENT, { conversationId, media }),
   accept: (callId) => send(CALL_ACCEPT_CLIENT_EVENT, { callId }),
   decline,
   end: (callId, all) => send(CALL_END_CLIENT_EVENT, { callId, ...(all ? { all: true } : {}) }),

@@ -1997,6 +1997,9 @@ importers:
       '@enterprise-platform/contracts-connect':
         specifier: workspace:*
         version: link:../../contracts/connect
+      '@enterprise-platform/contracts-realtime':
+        specifier: workspace:*
+        version: link:../../contracts/realtime
       '@enterprise-platform/feature-chat':
         specifier: workspace:*
         version: link:../chat
@@ -2952,6 +2955,9 @@ importers:
       '@enterprise-platform/contracts-integration':
         specifier: workspace:*
         version: link:../../contracts/integration
+      '@enterprise-platform/contracts-realtime':
+        specifier: workspace:*
+        version: link:../../contracts/realtime
       '@enterprise-platform/contracts-tenancy':
         specifier: workspace:*
         version: link:../../contracts/tenancy

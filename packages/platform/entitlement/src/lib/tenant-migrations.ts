@@ -188,6 +188,7 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0064-connect-chat-ngang-bang', path: 'tenant/core/0064-connect-chat-ngang-bang.sql' },
   { version: '0065-fcm-app-version', path: 'tenant/core/0065-fcm-app-version.sql' },
   { version: '0066-connect-tin-chao-qr-cong-ty', path: 'tenant/core/0066-connect-tin-chao-qr-cong-ty.sql' },
+  { version: '0067-connect-goi-khach', path: 'tenant/core/0067-connect-goi-khach.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

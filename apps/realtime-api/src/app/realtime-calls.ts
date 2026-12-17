@@ -18,8 +18,10 @@ import {
   callRoomName,
   MEETING_JOIN_NOT_FOUND_MESSAGE,
   type CallAck,
+  type CallConnectRef,
   type CallEndReason,
   type CallEndedPayload,
+  type CallMedia,
   type CallErrorCode,
   type CallIncoming,
   type CallMeetingRef,
@@ -30,10 +32,22 @@ import {
   type CallRingingResponse,
   type CallRingTarget,
   type CallState,
+  type ConnectCallEndedParticipant,
+  type ConnectCallEndedPayload,
   type RealtimeEventEnvelope,
   type RealtimeServerEvent,
 } from '@enterprise-platform/contracts-realtime';
-import type { CallDirectoryClient, CallEndedPort, CallMediaAdmin, CallPushPort, CallRingDevices, MeetingDirectoryClient } from './realtime-call-ports';
+import type {
+  CallDirectoryClient,
+  CallEndedPort,
+  CallMediaAdmin,
+  CallPushPort,
+  CallRingDevices,
+  ConnectCallDirectory,
+  ConnectCallEventsPort,
+  ConnectCallTarget,
+  MeetingDirectoryClient,
+} from './realtime-call-ports';
 import type { MeetingGuest, MeetingGuestDirectory, MeetingGuestLookup } from './realtime-meeting-guests';
 import type { CallTenantLimits } from './realtime-tenant-limits';
 import type { CoreChatTypingRecipientsClient } from './realtime-core-chat-typing';
@@ -69,7 +83,81 @@ const MEETING_JOIN_ATTEMPTS = 3;
 export interface CallEmitter {
   /** Gửi vào phòng cá nhân của một người (mọi thiết bị của họ). */
   user(event: RealtimeEventEnvelope): Promise<void>;
+  /**
+   * Gửi vào phòng riêng của KHÁCH SVN Connect (`connect:customer:<tenant>:<khách>`, `event.userId` = mã khách). Vắng thì không gửi được tới khách (khách
+   * vẫn nhặt được bằng `GET /api/connect/v1/calls/ringing` và nhịp tim). Khách không bao giờ ở phòng cá nhân của nhân viên.
+   */
+  customer?(event: RealtimeEventEnvelope): Promise<void>;
 }
+
+/** Khách SVN Connect đang thao tác cuộc gọi (đã xác thực thẻ `cx1` + phiên còn sống ở tầng gọi). */
+export interface ConnectCustomerCaller {
+  readonly tenantId: string;
+  readonly customerId: string;
+}
+
+/** Ai bắt đầu một cuộc gọi Connect: nhân viên (cookie của chính họ để api kiểm phạm vi) hoặc khách. */
+export type ConnectCaller =
+  | { readonly kind: 'staff'; readonly principal: TenantUserPrincipal; readonly cookieHeader: string | undefined }
+  | { readonly kind: 'customer'; readonly customer: ConnectCustomerCaller };
+
+/** Khách gọi tối đa chừng này lần mỗi phút / mỗi giờ (mỗi khách mỗi doanh nghiệp) để không làm phiền nhân viên. */
+export const CONNECT_CUSTOMER_CALLS_PER_MINUTE = 3;
+export const CONNECT_CUSTOMER_CALLS_PER_HOUR = 20;
+/** Thẻ LiveKit của khách sống tối đa chừng này (giây): chỉ dùng để VÀO phòng; rớt hẳn thì xin lại. */
+export const CONNECT_CUSTOMER_TOKEN_TTL_SECONDS = 600;
+const CONNECT_NOT_FOUND = 'Cuộc gọi không còn.';
+
+/** Phiên "giả" của khách để dùng lại máy trạng thái (chỉ `tenantId`/`userId` được đọc). Không có quyền gì. */
+export function connectCustomerPrincipal(customer: ConnectCustomerCaller): TenantUserPrincipal {
+  return {
+    kind: 'tenant-user',
+    tenantId: customer.tenantId,
+    tenantSlug: '',
+    membershipId: '',
+    userId: customer.customerId,
+    sessionId: `connect:${customer.customerId}`,
+    email: '',
+    displayName: '',
+    roles: [],
+    permissions: [],
+  };
+}
+
+/** Người này là KHÁCH của cuộc gọi Connect. */
+function isConnectCustomer(call: Pick<CallState, 'connect'>, userId: string): boolean {
+  return Boolean(call.connect && call.connect.customerId.toLowerCase() === userId.toLowerCase());
+}
+
+/**
+ * Bản cuộc gọi Connect gửi cho KHÁCH: chỉ có khách và nhân viên đã gọi / đã nhận máy (không lộ danh sách nhân viên đang được đổ chuông, đã từ chối,
+ * đang bận). Không có các khối của họp/khách họp.
+ */
+export function connectCustomerView(call: CallState): CallState {
+  if (!call.connect) return call;
+  const customerId = call.connect.customerId;
+  const visible = (p: CallParticipant) =>
+    p.userId === customerId || p.userId === call.initiatorId || p.status === 'joined' || (p.status === 'left' && Boolean(p.joinedAt));
+  const participants = call.participants.filter(visible);
+  const view: CallState = {
+    ...call,
+    hostId: participants.some((p) => p.userId === call.hostId) ? call.hostId : customerId,
+    participants,
+  };
+  const { kicked, guests, meeting, ...rest } = view;
+  void kicked;
+  void guests;
+  void meeting;
+  return rest;
+}
+
+const CONNECT_TARGET_FAILURES: Record<Exclude<ConnectCallTarget, { ok: true }>['reason'], [CallErrorCode, string]> = {
+  not_found: ['not_found', 'Không tìm thấy hội thoại.'],
+  not_supported: ['not_supported', 'Chỉ gọi được trong hội thoại riêng với khách.'],
+  forbidden: ['forbidden', 'Bạn không gọi được trong hội thoại này.'],
+  feature_disabled: ['feature_disabled', 'Công ty chưa bật tính năng gọi.'],
+  unavailable: ['unavailable', 'Chưa kiểm tra được hội thoại, vui lòng thử lại.'],
+};
 
 /** Thao tác đến từ đâu: socket realtime hay REST (`POST calls/:id/accept|decline|end|heartbeat`). Chỉ để ghi nhật ký. */
 export type CallChannel = 'socket' | 'rest';
@@ -114,6 +202,10 @@ export interface RealtimeCallsOptions {
   readonly reconnectGraceMs?: number;
   /** Nhật ký vòng đời cuộc gọi; vắng thì in JSON một dòng qua Logger. */
   readonly log?: CallLifecycleLog;
+  /** SVN Connect: hỏi api ai được gọi ai trong hội thoại với khách. Vắng thì cuộc gọi với khách tắt (cuộc gọi nội bộ không ảnh hưởng). */
+  readonly connectDirectory?: ConnectCallDirectory;
+  /** SVN Connect: đẩy chuông tới thiết bị của khách và báo cuộc gọi kết thúc (worker ghi thẻ). Vắng thì chỉ đổ chuông qua socket, không có thẻ. */
+  readonly connectEvents?: ConnectCallEventsPort;
 }
 
 const fail = (error: CallErrorCode, message: string): CallAck => ({ ok: false, error, message });
@@ -249,6 +341,10 @@ export class RealtimeCalls {
   private missedListener: ((tenantId: string, call: CallState, missedUserIds: readonly string[]) => void) | undefined;
   /** Lần thử cuộc gọi đến gần nhất của từng người (chống bấm dồn). */
   private readonly testRingLog = new Map<string, number>();
+  private readonly connectDirectory: ConnectCallDirectory | undefined;
+  private readonly connectEvents: ConnectCallEventsPort | undefined;
+  /** Lần khách bấm gọi (theo tenant:khách), giữ một giờ: chống khách gọi dồn làm phiền nhân viên. */
+  private readonly customerCallLog = new Map<string, number[]>();
 
   constructor(
     private readonly store: CallStore,
@@ -274,6 +370,8 @@ export class RealtimeCalls {
     this.guestDirectory = options.guestMeetings;
     this.reconnectGraceMs = Math.max(0, options.reconnectGraceMs ?? CALL_RECONNECT_GRACE_MS);
     this.log = options.log ?? defaultCallLifecycleLog;
+    this.connectDirectory = options.connectDirectory;
+    this.connectEvents = options.connectEvents;
   }
 
   /**
@@ -401,6 +499,7 @@ export class RealtimeCalls {
   async authorizeRecording(principal: TenantUserPrincipal, callId: string): Promise<{ readonly ok: true } | Extract<CallAck, { ok: false }>> {
     const allowed = await this.authorizeToken(principal, callId);
     if (!allowed.ok) return allowed;
+    if (allowed.call.connect) return fail('forbidden', 'Không ghi âm cuộc gọi với khách.') as Extract<CallAck, { ok: false }>;
     // Ghi âm là ghi lại giọng nói của đồng nghiệp nên cần quyền riêng (migration core 0040 đã cấp sẵn cho mọi vai trò hiện có).
     if (!isTenantAdmin(principal.roles) && !tenantActionHeld(principal.permissions ?? [], CALL_RECORD_ACTION))
       return fail('forbidden', 'Bạn chưa được cấp quyền ghi âm cuộc gọi. Hãy liên hệ quản trị viên.');
@@ -510,6 +609,187 @@ export class RealtimeCalls {
     });
     await this.ring(tenantId, call, ringing, emit, principal.userId);
     return { ok: true, call };
+  }
+
+  /* ------------------------------- SVN Connect: khách ↔ nhân viên ------------------------------- */
+
+  /** Cuộc gọi với khách có bật không (tính năng gọi bật và đã cấu hình đường hỏi api). */
+  get connectEnabled(): boolean {
+    return this.enabled && Boolean(this.connectDirectory);
+  }
+
+  /**
+   * Bắt đầu cuộc gọi 1-1 trong hội thoại SVN Connect. Nhân viên gọi khách: api kiểm quyền hộp thư + phạm vi xem khách bằng cookie của chính nhân viên; mọi
+   * thiết bị của khách đổ chuông. Khách gọi: api chọn nhân viên đổ chuông (phụ trách / thành viên / được giao / Hộp thư chung), khách không thấy danh sách;
+   * ai nhận trước thì được, những người còn lại tắt chuông. Dùng lại nguyên máy trạng thái (chuông, bận, nhịp tim, chờ nối lại, thẻ cuộc gọi).
+   * `socketId = null` (REST): người gọi phải gửi nhịp tim, im lặng quá hạn thì rời.
+   */
+  async startConnect(caller: ConnectCaller, socketId: string | null, raw: unknown, emit: CallEmitter, via: CallChannel = 'socket'): Promise<CallAck> {
+    if (!this.connectEnabled || !this.connectDirectory) return fail('not_supported', 'Tính năng gọi chưa được bật.');
+    const tenantId = caller.kind === 'staff' ? caller.principal.tenantId : caller.customer.tenantId;
+    const callerId = caller.kind === 'staff' ? caller.principal.userId : caller.customer.customerId;
+    const denied = await this.featureDenied(tenantId, 'feature.video_call');
+    if (denied) return denied;
+    const body = objectOf(raw);
+    const conversationId = parseUuid(body['conversationId']);
+    const media: CallMedia | undefined = body['media'] === 'audio' || body['media'] === 'video' ? body['media'] : undefined;
+    if (!conversationId || !media) return fail('invalid', 'Yêu cầu gọi không hợp lệ.');
+    const allowed = caller.kind === 'staff' ? this.allowInvite(callerId) : this.allowCustomerCall(tenantId, callerId);
+    if (!allowed) return fail('rate_limited', 'Bạn gọi quá nhiều lần, vui lòng thử lại sau ít phút.');
+
+    let target: ConnectCallTarget;
+    try {
+      target =
+        caller.kind === 'staff'
+          ? await this.connectDirectory.staffTarget(caller.cookieHeader, conversationId)
+          : await this.connectDirectory.customerTarget(tenantId, callerId, conversationId);
+    } catch {
+      target = { ok: false, reason: 'unavailable' };
+    }
+    if (!target.ok) {
+      const [error, message] = CONNECT_TARGET_FAILURES[target.reason] ?? CONNECT_TARGET_FAILURES.unavailable;
+      this.lifecycle('call.invite', { tenantId, userId: callerId, connect: true, outcome: 'denied', reason: target.reason });
+      return fail(error, target.message || message);
+    }
+    if (caller.kind === 'customer' && target.customerId.toLowerCase() !== callerId.toLowerCase()) return fail('not_found', 'Không tìm thấy hội thoại.');
+    const invitees =
+      caller.kind === 'staff'
+        ? [target.customerId]
+        : [...new Set(target.staffIds.map((id) => id.toLowerCase()))].filter((id) => id !== callerId.toLowerCase()).slice(0, 20);
+    if (invitees.length === 0) return fail('unavailable', 'Chưa có nhân viên nhận cuộc gọi lúc này, bạn hãy nhắn tin.');
+    const connect: CallConnectRef = {
+      conversationId,
+      customerId: target.customerId,
+      customerName: target.customerName || 'Khách',
+      staffName: caller.kind === 'staff' ? caller.principal.displayName || caller.principal.email || 'Nhân viên' : null,
+      callerType: caller.kind,
+      tenantCode: target.tenantCode,
+      businessName: target.businessName,
+    };
+
+    const callId = randomUUID();
+    const holdMs = this.ringTimeoutMs + 15_000;
+    if ((await this.store.claimUser(tenantId, callerId, callId, holdMs)) !== null) return fail('busy', 'Bạn đang trong một cuộc gọi khác.');
+    const startedAt = new Date(this.now()).toISOString();
+    const participants: CallParticipant[] = [{ userId: callerId, status: 'joined', joinedAt: startedAt }];
+    const ringing: string[] = [];
+    for (const userId of invitees) {
+      const other = await this.store.claimUser(tenantId, userId, callId, holdMs);
+      participants.push(other === null ? { userId, status: 'invited', invitedAt: startedAt } : { userId, status: 'busy' });
+      if (other === null) ringing.push(userId);
+    }
+    const base = { callId, connect, media, initiatorId: callerId, hostId: callerId, mode: 'pair' as const, maxParticipants: 2, startedAt };
+    if (ringing.length === 0) {
+      await this.store.releaseUser(tenantId, callerId, callId);
+      const busyCall: CallState = {
+        ...base,
+        status: 'ended',
+        participants: participants.map((p): CallParticipant => (p.status === 'joined' ? { userId: p.userId, status: 'left', joinedAt: startedAt, leftAt: startedAt } : p)),
+        endedAt: startedAt,
+        endReason: 'busy',
+      };
+      this.logEnded(tenantId, busyCall);
+      this.lifecycle('call.invite', { tenantId, callId, userId: callerId, media, connect: caller.kind, outcome: 'busy', busy: invitees.length });
+      await this.broadcastState(tenantId, busyCall, emit, [callerId]);
+      return fail('busy', caller.kind === 'staff' ? 'Khách đang trong một cuộc gọi khác.' : 'Nhân viên đang bận, bạn hãy thử lại sau hoặc nhắn tin.');
+    }
+    const call: CallState = { ...base, status: 'ringing', participants };
+    await this.store.create(tenantId, call, CALL_RECORD_TTL_MS);
+    const entry: Tracked = { tenantId, callId, userId: callerId };
+    await this.store.markSeen(tenantId, callId, callerId, CALL_HEARTBEAT_TTL_MS).catch(() => undefined);
+    if (socketId) this.track(socketId, entry);
+    else this.watch(entry, CALL_HEARTBEAT_TTL_MS, emit, 'heartbeat_lost');
+    this.scheduleRing(tenantId, callId, emit);
+    this.lifecycle('call.invite', {
+      tenantId,
+      callId,
+      userId: callerId,
+      media,
+      connect: caller.kind,
+      via,
+      outcome: 'ringing',
+      invited: ringing,
+      busy: participants.filter((p) => p.status === 'busy').map((p) => p.userId),
+    });
+    await this.ring(tenantId, call, ringing, emit, callerId);
+    return { ok: true, call: caller.kind === 'customer' ? connectCustomerView(call) : call };
+  }
+
+  /** Cuộc gọi `callId` có phải của chính khách này không (khách KHÔNG BAO GIỜ thao tác được cuộc gọi nội bộ hay cuộc của khách khác: cùng câu "không còn"). */
+  private async customerCall(customer: ConnectCustomerCaller, raw: unknown): Promise<CallState | Extract<CallAck, { ok: false }>> {
+    if (!this.connectEnabled) return fail('not_supported', 'Tính năng gọi chưa được bật.') as Extract<CallAck, { ok: false }>;
+    const callId = this.callIdOf(raw);
+    if (!callId) return fail('invalid', 'Yêu cầu không hợp lệ.') as Extract<CallAck, { ok: false }>;
+    const call = await this.store.get(customer.tenantId, callId);
+    if (!call || !isConnectCustomer(call, customer.customerId)) return fail('not_found', CONNECT_NOT_FOUND) as Extract<CallAck, { ok: false }>;
+    return call;
+  }
+
+  private static customerAck(ack: CallAck): CallAck {
+    return ack.ok ? { ok: true, call: connectCustomerView(ack.call) } : ack;
+  }
+
+  /** Khách NHẬN cuộc gọi nhân viên gọi tới (socket hoặc REST một lượt). */
+  async customerAccept(customer: ConnectCustomerCaller, socketId: string | null, raw: unknown, emit: CallEmitter, via: CallChannel = 'socket'): Promise<CallAck> {
+    const call = await this.customerCall(customer, raw);
+    if ('ok' in call) return call;
+    return RealtimeCalls.customerAck(await this.accept(connectCustomerPrincipal(customer), socketId, { callId: call.callId }, emit, via));
+  }
+
+  async customerDecline(customer: ConnectCustomerCaller, raw: unknown, emit: CallEmitter, via: CallChannel = 'socket'): Promise<CallAck> {
+    const call = await this.customerCall(customer, raw);
+    if ('ok' in call) return call;
+    return RealtimeCalls.customerAck(await this.decline(connectCustomerPrincipal(customer), { callId: call.callId }, emit, via));
+  }
+
+  /** Khách rời / kết thúc (người gọi khi chưa ai nhận là huỷ). Không có "kết thúc cho tất cả". */
+  async customerEnd(customer: ConnectCustomerCaller, raw: unknown, emit: CallEmitter, via: CallChannel = 'socket'): Promise<CallAck> {
+    const call = await this.customerCall(customer, raw);
+    if ('ok' in call) return call;
+    return RealtimeCalls.customerAck(await this.end(connectCustomerPrincipal(customer), { callId: call.callId }, emit, via));
+  }
+
+  async customerHeartbeat(customer: ConnectCustomerCaller, raw: unknown, socketId: string | null, emit?: CallEmitter): Promise<CallAck> {
+    const call = await this.customerCall(customer, raw);
+    if ('ok' in call) return call;
+    return RealtimeCalls.customerAck(await this.heartbeat(connectCustomerPrincipal(customer), { callId: call.callId }, socketId, emit));
+  }
+
+  /** Khách xin thẻ LiveKit: chỉ cho cuộc của chính khách mà khách đang `joined`. */
+  async customerAuthorizeToken(customer: ConnectCustomerCaller, callId: string): Promise<Awaited<ReturnType<RealtimeCalls['authorizeToken']>>> {
+    const call = await this.customerCall(customer, { callId });
+    if ('ok' in call) return call;
+    const allowed = await this.authorizeToken(connectCustomerPrincipal(customer), call.callId);
+    return allowed.ok ? { ...allowed, call: connectCustomerView(allowed.call), isHost: false } : allowed;
+  }
+
+  /** Cuộc gọi đang đổ chuông cho khách (nhặt chuông đã lỡ). */
+  async customerRinging(customer: ConnectCustomerCaller): Promise<CallRingingResponse> {
+    if (!this.connectEnabled) return { items: [] };
+    const result = await this.ringing(connectCustomerPrincipal(customer));
+    return {
+      items: result.items
+        .filter((item) => isConnectCustomer(item.call, customer.customerId))
+        .map((item) => ({ call: connectCustomerView(item.call), ringTimeoutMs: item.ringTimeoutMs, ringOn: 'all' as const })),
+    };
+  }
+
+  /** Khách gọi tối đa {@link CONNECT_CUSTOMER_CALLS_PER_MINUTE} lần/phút và {@link CONNECT_CUSTOMER_CALLS_PER_HOUR} lần/giờ. */
+  private allowCustomerCall(tenantId: string, customerId: string): boolean {
+    const at = this.now();
+    const key = `${tenantId}:${customerId}`;
+    const recent = (this.customerCallLog.get(key) ?? []).filter((time) => at - time < 3_600_000);
+    const lastMinute = recent.filter((time) => at - time < 60_000).length;
+    if (lastMinute >= CONNECT_CUSTOMER_CALLS_PER_MINUTE || recent.length >= CONNECT_CUSTOMER_CALLS_PER_HOUR) {
+      this.customerCallLog.set(key, recent);
+      return false;
+    }
+    recent.push(at);
+    if (this.customerCallLog.size > 5_000) {
+      for (const [k, times] of this.customerCallLog) if (times.every((time) => at - time >= 3_600_000)) this.customerCallLog.delete(k);
+    }
+    this.customerCallLog.set(key, recent);
+    return true;
   }
 
   /**
@@ -648,9 +928,21 @@ export class RealtimeCalls {
       if (call.status === 'ended') return { result: fail('ended', 'Cuộc gọi đã kết thúc.') };
       const status = statusOf(call, userId);
       if (status === undefined) return { result: fail('forbidden', 'Bạn không được mời vào cuộc gọi này.') };
+      if (call.connect && status === 'missed' && call.status === 'active' && !isConnectCustomer(call, userId)) {
+        return { result: fail('ended', 'Đồng nghiệp đã nhận cuộc gọi này.') };
+      }
       if (status !== 'invited' && status !== 'joined') return { result: fail('ended', 'Bạn đã rời cuộc gọi này.') };
-      const next: CallState =
+      let next: CallState =
         status === 'joined' ? call : { ...withStatus(call, userId, 'joined', at), status: 'active', answeredAt: call.answeredAt ?? at };
+      if (status === 'invited' && next.connect && next.connect.callerType === 'customer' && !isConnectCustomer(next, userId)) {
+        // Khách gọi doanh nghiệp: nhân viên nhận trước được cuộc gọi, những người còn đang đổ chuông tắt chuông (không tính "cuộc gọi nhỡ" của họ).
+        const customerId = next.connect.customerId;
+        next = {
+          ...next,
+          connect: { ...next.connect, staffName: principal.displayName || principal.email || 'Nhân viên' },
+          participants: next.participants.map((p): CallParticipant => (p.status === 'invited' && p.userId !== customerId ? { userId: p.userId, status: 'missed' } : p)),
+        };
+      }
       return { next, result: { ok: true, call: next } as CallAck };
     });
     if (!outcome.ok) {
@@ -659,6 +951,11 @@ export class RealtimeCalls {
       return outcome;
     }
     await this.store.markSeen(tenantId, callId, userId, CALL_HEARTBEAT_TTL_MS).catch(() => undefined);
+    if (seen.before?.connect) {
+      // Nhân viên không được nhận (đồng nghiệp đã nhận) không còn bị giữ bận.
+      const dropped = seen.before.participants.filter((p) => p.status === 'invited' && p.userId !== userId && statusOf(outcome.call, p.userId) === 'missed');
+      await Promise.allSettled(dropped.map((p) => this.store.releaseUser(tenantId, p.userId, callId)));
+    }
     const entry: Tracked = { tenantId, callId, userId };
     if (socketId) {
       this.track(socketId, entry);
@@ -719,7 +1016,10 @@ export class RealtimeCalls {
   async end(principal: TenantUserPrincipal, raw: unknown, emit: CallEmitter, via: CallChannel = 'socket'): Promise<CallAck> {
     const callId = this.callIdOf(raw);
     if (!callId) return fail('invalid', 'Yêu cầu không hợp lệ.');
-    if (objectOf(raw)['all'] === true) return this.endForAll(principal, callId, emit);
+    if (objectOf(raw)['all'] === true) {
+      const current = await this.store.get(principal.tenantId, callId);
+      if (!current?.connect) return this.endForAll(principal, callId, emit);
+    }
     return this.leave(principal.tenantId, principal.userId, callId, emit, via === 'rest' ? 'hangup_rest' : 'hangup');
   }
 
@@ -739,6 +1039,7 @@ export class RealtimeCalls {
     // Chỉ chủ phòng của một cuộc còn diễn ra mới mời thêm (kiểm trước, chưa chạm kho nào).
     const current = await this.store.get(tenantId, callId);
     if (!current) return fail('not_found', 'Cuộc gọi không còn.');
+    if (current.connect) return fail('not_supported', 'Cuộc gọi với khách chỉ gồm hai người.');
     if (current.status === 'ended') return fail('ended', 'Cuộc gọi đã kết thúc.');
     if (current.hostId !== principal.userId || statusOf(current, principal.userId) !== 'joined') {
       return fail('forbidden', 'Chỉ chủ phòng mới mời thêm người.');
@@ -798,6 +1099,7 @@ export class RealtimeCalls {
     const { tenantId, userId } = principal;
     const call = await this.store.get(tenantId, callId);
     if (!call) return fail('not_found', 'Cuộc gọi không còn.');
+    if (call.connect) return fail('not_supported', 'Cuộc gọi với khách không có quyền chủ phòng.');
     if (call.status === 'ended') return fail('ended', 'Cuộc gọi đã kết thúc.');
     if (call.hostId !== userId || statusOf(call, userId) !== 'joined') return fail('forbidden', 'Chỉ chủ phòng mới có quyền này.');
     if (target === userId || statusOf(call, target) !== 'joined') return fail('forbidden', 'Không thực hiện được với người này.');
@@ -1191,10 +1493,11 @@ export class RealtimeCalls {
     this.pushIncoming(tenantId, call, userIds, fromUserId);
     await Promise.allSettled(
       userIds.map(async (userId) => {
-        const ringOn = await this.ringTarget(tenantId, userId);
-        const incoming: CallIncoming = { call, ringTimeoutMs: this.ringTimeoutMs, ringOn };
+        const customer = isConnectCustomer(call, userId);
+        const ringOn = customer ? 'all' : await this.ringTarget(tenantId, userId);
+        const incoming: CallIncoming = { call: customer ? connectCustomerView(call) : call, ringTimeoutMs: this.ringTimeoutMs, ringOn };
         try {
-          await emit.user(this.envelope(tenantId, userId, CALL_INCOMING_EVENT, incoming));
+          await this.deliver(emit, this.envelope(tenantId, userId, CALL_INCOMING_EVENT, incoming), customer);
           this.lifecycle('call.ring', { tenantId, callId: call.callId, userId, ringOn, socket: 'sent' });
         } catch {
           this.lifecycle('call.ring', { tenantId, callId: call.callId, userId, ringOn, socket: 'failed' });
@@ -1207,6 +1510,10 @@ export class RealtimeCalls {
 
   /** Báo worker tạo thẻ cuộc gọi vừa kết thúc. Không đợi, không ném lỗi: báo hỏng không được làm hỏng cuộc gọi. */
   private logEnded(tenantId: string, call: CallState): void {
+    if (call.connect) {
+      this.logConnectEnded(tenantId, call, call.connect);
+      return;
+    }
     // Cuộc họp bằng link không gắn hội thoại: không có thẻ cuộc gọi, không có thông báo cuộc gọi nhỡ.
     if (!this.endedPort || call.meeting || !call.conversationId) return;
     try {
@@ -1234,6 +1541,46 @@ export class RealtimeCalls {
     }
   }
 
+  /**
+   * Cuộc gọi Connect kết thúc: báo worker ghi thẻ vào hội thoại Connect. Chỉ khách và nhân viên đã gọi/đã nghe nằm trong thẻ (danh sách nhân viên được đổ chuông
+   * không bao giờ tới khách); nhân viên nhỡ cuộc khách gọi (không ai nghe) nằm riêng ở `missedStaffIds` để được báo.
+   */
+  private logConnectEnded(tenantId: string, call: CallState, connect: CallConnectRef): void {
+    if (!this.connectEvents) return;
+    try {
+      const endedAt = call.endedAt ?? new Date(this.now()).toISOString();
+      const customerId = connect.customerId;
+      const staff = call.participants.filter((p) => p.userId !== customerId);
+      const talked = staff.find((p) => Boolean(p.joinedAt));
+      const staffId = connect.callerType === 'staff' ? call.initiatorId : (talked?.userId ?? null);
+      const participants: ConnectCallEndedParticipant[] = call.participants
+        .filter((p) => p.userId === customerId || p.userId === staffId)
+        .map((p) => ({ type: p.userId === customerId ? 'customer' : 'staff', id: p.userId, status: p.status }));
+      const missedStaffIds =
+        connect.callerType === 'customer' && !call.answeredAt ? staff.filter((p) => p.status === 'missed' || p.status === 'busy').map((p) => p.userId) : [];
+      const payload: ConnectCallEndedPayload = {
+        callId: call.callId,
+        conversationId: connect.conversationId,
+        customerId,
+        callerType: connect.callerType,
+        initiatorId: call.initiatorId,
+        staffId,
+        staffName: staffId ? connect.staffName : null,
+        customerName: connect.customerName,
+        media: call.media,
+        startedAt: call.startedAt,
+        ...(call.answeredAt ? { answeredAt: call.answeredAt } : {}),
+        endedAt,
+        endReason: call.endReason ?? 'hangup',
+        participants,
+        missedStaffIds,
+      };
+      this.connectEvents.ended(tenantId, payload);
+    } catch {
+      // Báo hỏng không được làm hỏng cuộc gọi.
+    }
+  }
+
   private notifyMissed(tenantId: string, call: CallState, before: CallState | undefined): void {
     if (!this.missedListener || call.meeting || !call.conversationId) return;
     // Chỉ người vừa chuyển từ "đang được mời" sang "nhỡ" trong lần kết thúc này.
@@ -1249,6 +1596,10 @@ export class RealtimeCalls {
   }
 
   private pushIncoming(tenantId: string, call: CallState, userIds: readonly string[], fromUserId: string): void {
+    if (call.connect) {
+      this.pushConnectIncoming(tenantId, call, call.connect, userIds, fromUserId);
+      return;
+    }
     // Mời vào họp bằng link chỉ đổ chuông qua socket (trang web/app đang mở); chưa có push FCM riêng cho cuộc họp.
     if (!this.push || call.meeting || !call.conversationId) return;
     try {
@@ -1271,11 +1622,54 @@ export class RealtimeCalls {
   }
 
   /**
+   * Chuông cuộc gọi Connect: KHÁCH đổ chuông ở mọi thiết bị của khách (app FCM/VoIP, trình duyệt Web Push) qua `connect.call.push.incoming`; NHÂN VIÊN được
+   * đổ chuông (khách gọi) qua đường push cuộc gọi nội bộ có sẵn, kèm `connect` để app hiện tên khách và mở đúng hội thoại.
+   */
+  private pushConnectIncoming(tenantId: string, call: CallState, connect: CallConnectRef, userIds: readonly string[], fromUserId: string): void {
+    const recipients = userIds.filter((id) => id.toLowerCase() !== fromUserId.toLowerCase());
+    if (recipients.length === 0) return;
+    const expiresAt = new Date(this.now() + this.ringTimeoutMs).toISOString();
+    try {
+      if (recipients.some((id) => isConnectCustomer(call, id)) && this.connectEvents) {
+        this.lifecycle('call.push', { tenantId, callId: call.callId, kind: 'incoming', connect: 'customer', recipients: 1 });
+        this.connectEvents.incoming(tenantId, {
+          callId: call.callId,
+          conversationId: connect.conversationId,
+          customerId: connect.customerId,
+          tenantCode: connect.tenantCode,
+          businessName: connect.businessName,
+          media: call.media,
+          fromName: connect.staffName ?? 'Nhân viên',
+          ringTimeoutMs: this.ringTimeoutMs,
+          expiresAt,
+        });
+      }
+      const staff = recipients.filter((id) => !isConnectCustomer(call, id));
+      if (staff.length > 0 && this.push) {
+        this.lifecycle('call.push', { tenantId, callId: call.callId, kind: 'incoming', connect: 'staff', recipients: staff.length });
+        this.push.incoming(tenantId, {
+          callId: call.callId,
+          conversationId: connect.conversationId,
+          media: call.media,
+          fromUserId,
+          participantCount: 2,
+          ringTimeoutMs: this.ringTimeoutMs,
+          expiresAt,
+          recipientUserIds: staff,
+          connect: { customerName: connect.customerName },
+        });
+      }
+    } catch {
+      // Đẩy hỏng không được làm hỏng cuộc gọi.
+    }
+  }
+
+  /**
    * Những người trước đó đang được mời mà giờ không còn ở trạng thái "đang được mời" thì chuông của họ phải tắt trên điện thoại. Gom theo
    * (lý do, đã tự xử lý): người tự nhận/từ chối (`actorId`) nhận `handledBy: 'self'` để điện thoại của họ biết là chính họ xử lý ở nơi khác.
    */
   private pushCancels(tenantId: string, before: CallState | undefined, after: CallState, actorId?: string): void {
-    if (!this.push || !before || after.meeting) return;
+    if ((!this.push && !(after.connect && this.connectEvents)) || !before || after.meeting) return;
     try {
       const groups = new Map<string, { reason: CallPushCancelReason; self: boolean; ids: string[] }>();
       for (const p of before.participants) {
@@ -1283,7 +1677,9 @@ export class RealtimeCalls {
         const next = statusOf(after, p.userId);
         if (next === 'invited') continue;
         const self = actorId !== undefined && p.userId === actorId;
-        const reason = self ? cancelReasonForSelf(next) : cancelReasonForOthers(after, next);
+        // Cuộc khách gọi: đồng nghiệp đã nhận máy thì chuông của những người còn lại tắt với lý do "đã có người nhận" (không phải nhỡ).
+        const takenByColleague = Boolean(after.connect) && after.status === 'active' && next === 'missed';
+        const reason = self ? cancelReasonForSelf(next) : takenByColleague ? 'accepted' : cancelReasonForOthers(after, next);
         const key = `${reason}:${self}`;
         const group = groups.get(key) ?? { reason, self, ids: [] };
         group.ids.push(p.userId);
@@ -1291,11 +1687,24 @@ export class RealtimeCalls {
       }
       for (const group of groups.values()) {
         this.lifecycle('call.push', { tenantId, callId: after.callId, kind: 'cancelled', reason: group.reason, self: group.self, recipients: group.ids.length });
+        const connect = after.connect;
+        const customerHere = connect ? group.ids.some((id) => isConnectCustomer(after, id)) : false;
+        if (connect && customerHere && this.connectEvents) {
+          this.connectEvents.cancelled(tenantId, {
+            callId: after.callId,
+            customerId: connect.customerId,
+            tenantCode: connect.tenantCode,
+            reason: group.reason,
+            ...(group.self ? { handledBy: 'self' as const } : {}),
+          });
+        }
+        const staffIds = connect ? group.ids.filter((id) => !isConnectCustomer(after, id)) : group.ids;
+        if (staffIds.length === 0 || !this.push) continue;
         this.push.cancelled(tenantId, {
           callId: after.callId,
           reason: group.reason,
           ...(group.self ? { handledBy: 'self' as const } : {}),
-          recipientUserIds: group.ids,
+          recipientUserIds: staffIds,
         });
       }
     } catch {
@@ -1341,8 +1750,19 @@ export class RealtimeCalls {
     // Mọi người trong cuộc đều nhận (kể cả người đã từ chối: các thiết bị khác của họ cần tắt chuông).
     const skip = new Set(except);
     await Promise.allSettled(
-      call.participants.filter((p) => !skip.has(p.userId)).map((p) => emit.user(this.envelope(tenantId, p.userId, CALL_STATE_EVENT, call))),
+      call.participants
+        .filter((p) => !skip.has(p.userId))
+        .map((p) => {
+          const customer = isConnectCustomer(call, p.userId);
+          return this.deliver(emit, this.envelope(tenantId, p.userId, CALL_STATE_EVENT, customer ? connectCustomerView(call) : call), customer);
+        }),
     );
+  }
+
+  /** Khách SVN Connect nhận ở phòng riêng của khách; mọi người khác ở phòng cá nhân như trước. */
+  private async deliver(emit: CallEmitter, event: RealtimeEventEnvelope, customer: boolean): Promise<void> {
+    if (!customer) return emit.user(event);
+    if (emit.customer) await emit.customer(event);
   }
 
   private envelope(tenantId: string, userId: string, event: RealtimeServerEvent, data: unknown): RealtimeEventEnvelope {

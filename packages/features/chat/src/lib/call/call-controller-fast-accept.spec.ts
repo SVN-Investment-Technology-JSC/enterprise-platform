@@ -236,3 +236,30 @@ describe('Có người gọi lúc mình đang bận', () => {
     expect(controller.getSnapshot().call?.callId).toBe(CALL);
   });
 });
+
+describe('Cuộc gọi với KHÁCH (SVN Connect) trên lớp cuộc gọi của nhân viên', () => {
+  const CUSTOMER = 'customer-1';
+  const connectRef = { conversationId: 'connect-conv', customerId: CUSTOMER, customerName: 'Chị Mai', staffName: null, callerType: 'customer' as const, tenantCode: 'savina', businessName: 'SAVINA' };
+
+  it('gọi khách: màn xem trước rồi socket connect.call.invite (không phải call.invite của chat nội bộ)', async () => {
+    const calls: string[] = [];
+    const { controller } = setup({
+      invite: async () => (calls.push('invite'), { ok: true, call: incomingCall() }),
+      inviteConnect: async (id, media) => (calls.push(`connect:${id}:${media}`), { ok: true, call: incomingCall({ conversationId: undefined, connect: { ...connectRef, callerType: 'staff' } }) }),
+    });
+    controller.beginStart('connect-conv', 'video', 'Chị Mai', { connect: true });
+    expect(controller.getSnapshot().preview).toMatchObject({ kind: 'start', connect: true });
+    await controller.confirmPreview({ micOn: true, cameraOn: true });
+    expect(calls).toEqual(['connect:connect-conv:video']);
+  });
+
+  it('khách gọi đến: tên khách lấy từ cuộc gọi (khách không có trong danh bạ nhân viên)', () => {
+    const { controller } = setup();
+    controller.onIncoming({
+      call: incomingCall({ conversationId: undefined, connect: connectRef, initiatorId: CUSTOMER, participants: [{ userId: CUSTOMER, status: 'joined' }, { userId: ME, status: 'invited' }] }),
+      ringTimeoutMs: 45_000,
+    });
+    expect(controller.getSnapshot().nameOf(CUSTOMER)).toBe('Chị Mai');
+    expect(controller.getSnapshot().nameOf(PEER)).toBe('Bình');
+  });
+});

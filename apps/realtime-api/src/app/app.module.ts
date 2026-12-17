@@ -19,6 +19,7 @@ import { RealtimeMeetingGuestController } from './realtime-meeting-guest.control
 import { HttpMeetingGuestDirectory, MeetingGuestTokens, meetingGuestSecret } from './realtime-meeting-guests';
 import { CustomerTokens } from '@enterprise-platform/platform-connect/tokens';
 import { HttpConnectDirectory, RealtimeConnect } from './realtime-connect';
+import { RealtimeConnectCallsController } from './realtime-connect-calls.controller';
 import { HttpCoreChatTypingClient, RealtimeCoreChatTyping } from './realtime-core-chat-typing';
 import { RealtimePresence, RedisPresenceStore } from './realtime-presence';
 import { RealtimePresenceController } from './realtime-presence.controller';
@@ -50,11 +51,18 @@ import {
 } from './realtime-tokens';
 
 /** Bộ phát sự kiện cuộc gọi lên RabbitMQ dùng chung cho push (có thể tắt) và thẻ cuộc gọi. */
-function callEvents(env: NodeJS.ProcessEnv): { push: RabbitCallPush; ended: RabbitCallPush } {
+function callEvents(env: NodeJS.ProcessEnv): { push: RabbitCallPush; ended: RabbitCallPush; connectEvents: RabbitCallPush['connect'] } {
   const events = new RabbitCallPush(new RabbitMqPublisher(env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672'), {
     pushEnabled: callPushEnabled(env),
   });
-  return { push: events, ended: events };
+  return { push: events, ended: events, connectEvents: events.connect };
+}
+
+/** SVN Connect: hỏi api ai gọi được ai trong hội thoại với khách. Cần khoá phiên khách và mã dịch vụ (như socket khách); thiếu thì cuộc gọi với khách tắt. */
+function connectCallDirectory(env: NodeJS.ProcessEnv): { connectDirectory?: HttpConnectDirectory } {
+  const service = env.INTERNAL_SERVICE_TOKEN?.trim();
+  if (!service || !CustomerTokens.fromEnv(env)) return {};
+  return { connectDirectory: new HttpConnectDirectory(env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333', service) };
 }
 
 function allowedOrigins(): readonly string[] {
@@ -76,7 +84,7 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
 
 @Module({
   imports: [],
-  controllers: [RealtimeNotificationsController, RealtimeHealthController, RealtimePresenceController, RealtimeAssistantController, RealtimeCallsController, RealtimeMeetingGuestController],
+  controllers: [RealtimeNotificationsController, RealtimeHealthController, RealtimePresenceController, RealtimeAssistantController, RealtimeCallsController, RealtimeMeetingGuestController, RealtimeConnectCallsController],
   providers: [
     {
       provide: REALTIME_PLATFORM_POOL,
@@ -199,6 +207,8 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
             // Một bộ phát RabbitMQ cho `core.call.push.*` (điện thoại đổ chuông cả khi app tắt; tắt bằng CALL_PUSH_ENABLED=false) và `core.call.ended`
             // (worker tạo thẻ cuộc gọi trong hội thoại + báo cuộc gọi nhỡ; luôn bật). Bất đồng bộ, lỗi không ảnh hưởng cuộc gọi.
             ...callEvents(process.env),
+            // Gọi giữa khách và nhân viên (SVN Connect): api quyết ai gọi được ai; đẩy chuông/thẻ cuộc gọi qua cùng bộ phát RabbitMQ.
+            ...connectCallDirectory(process.env),
           },
         ),
     },

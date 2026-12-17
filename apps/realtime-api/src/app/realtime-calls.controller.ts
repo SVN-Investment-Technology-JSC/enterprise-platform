@@ -7,10 +7,11 @@ import {
   type CallEndResponse,
   type CallHeartbeatResponse,
   type CallRingingResponse,
+  type CallStartResponse,
   type CallState,
   type CallTokenResponse,
 } from '@enterprise-platform/contracts-realtime';
-import { Controller, ForbiddenException, Get, Header, HttpCode, HttpException, HttpStatus, Inject, NotFoundException, Optional, Param, Post, Req, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Header, HttpCode, HttpException, HttpStatus, Inject, NotFoundException, Optional, Param, Post, Req, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import { RealtimeCalls, type CallEmitter } from './realtime-calls';
 import { callTokenTtlSeconds, createCallToken, liveKitConfig } from './realtime-livekit';
@@ -77,6 +78,32 @@ export class RealtimeCallsController {
       throw new ServiceUnavailableException('Tính năng gọi hoặc thông báo đẩy chưa được bật.');
     }
     return { scheduled: true, delayMs: result.delayMs };
+  }
+
+  /**
+   * NHÂN VIÊN gọi KHÁCH trong hội thoại SVN Connect (`{ conversationId, media }`): cuộc gọi + thẻ vào phòng trong MỘT lượt (hợp đồng `CallStartResponse`). Quyền vào
+   * hội thoại do api kiểm bằng cookie của chính nhân viên (phạm vi xem khách như mọi đường đọc). Cùng logic với socket `connect.call.invite`.
+   */
+  @Post('calls/connect')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async startConnect(@Req() request: Request, @Body() body: unknown): Promise<CallStartResponse> {
+    const caller = await this.member(request);
+    if (!caller.ok) return caller.failure;
+    const { principal } = caller;
+    if (!liveKitConfig(process.env) || !this.calls.connectEnabled) return failure('not_supported', 'Tính năng gọi chưa được bật.');
+    let ack: CallAck;
+    try {
+      ack = await this.calls.startConnect({ kind: 'staff', principal, cookieHeader: request.headers.cookie }, null, body, this.emitter(), 'rest');
+    } catch {
+      return failure('unavailable', 'Chưa gọi được, vui lòng thử lại.');
+    }
+    if (!ack.ok) return ack;
+    try {
+      return { ok: true, call: ack.call, token: await this.issueToken({ principal }, ack.call, true, 'accept') };
+    } catch {
+      return failure('unavailable', 'Đã gọi nhưng chưa lấy được thẻ vào phòng, vui lòng thử lại.');
+    }
   }
 
   @Post('calls/:callId/token')

@@ -1,0 +1,215 @@
+import {
+  callRoomName,
+  type CallAcceptResponse,
+  type CallAck,
+  type CallConfig,
+  type CallDeclineResponse,
+  type CallEndResponse,
+  type CallHeartbeatResponse,
+  type CallRingingResponse,
+  type CallStartResponse,
+  type CallState,
+  type CallTokenResponse,
+} from '@enterprise-platform/contracts-realtime';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Header,
+  HttpCode,
+  Inject,
+  NotFoundException,
+  Optional,
+  Param,
+  Post,
+  Req,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import type { Request } from 'express';
+import { CONNECT_CUSTOMER_TOKEN_TTL_SECONDS, RealtimeCalls, type CallEmitter, type ConnectCustomerCaller } from './realtime-calls';
+import { RealtimeConnect } from './realtime-connect';
+import { callTokenTtlSeconds, createCallToken, liveKitConfig } from './realtime-livekit';
+import { readCookie } from './realtime-runtime';
+import { RealtimeGateway, RealtimeOriginPolicy } from './realtime.gateway';
+
+/** Địa chỉ LiveKit cho KHÁCH (`CONNECT_LIVEKIT_URL`, vd. khi cổng khách có đường /livekit riêng); vắng thì dùng `LIVEKIT_URL`. */
+export function connectLiveKitUrl(env: NodeJS.ProcessEnv, fallback: string): string {
+  const own = env['CONNECT_LIVEKIT_URL']?.trim();
+  return own && /^wss?:\/\//i.test(own) ? own : fallback;
+}
+
+function unauthorized(): UnauthorizedException {
+  return new UnauthorizedException({ statusCode: 401, code: 'CONNECT_UNAUTHORIZED', message: 'Phiên của bạn đã hết hạn, vui lòng mở lại trang.' });
+}
+
+/**
+ * Cuộc gọi của KHÁCH SVN Connect bằng REST (`/api/connect/v1/calls`, gateway chuyển tới realtime-api; hợp đồng `ERP-local/connect-goi-hop-dong.md`). Cùng logic
+ * với socket khách (`connect.call.invite`, `call.accept`...). Xác thực: thẻ `cx1` (Bearer cho app, cookie `ep_connect` cho web) + phiên còn sống ở api. Web dùng cookie
+ * thì BẮT BUỘC có `Origin` được phép (chặn trang lạ bấm hộ; `sendBeacon` vẫn gửi Origin). Khách chỉ chạm được cuộc gọi của CHÍNH mình.
+ */
+@Controller('connect/v1/calls')
+export class RealtimeConnectCallsController {
+  constructor(
+    private readonly calls: RealtimeCalls,
+    @Optional() @Inject(RealtimeConnect) private readonly connect?: RealtimeConnect | null,
+    @Optional() private readonly gateway?: RealtimeGateway | null,
+    @Optional() private readonly origins?: RealtimeOriginPolicy | null,
+  ) {}
+
+  @Get('config')
+  @Header('Cache-Control', 'no-store')
+  async config(@Req() request: Request): Promise<CallConfig> {
+    await this.customer(request, false);
+    const config = liveKitConfig(process.env);
+    const enabled = this.calls.connectEnabled && config !== null;
+    return enabled && config ? { enabled, maxParticipants: 2, liveKitUrl: connectLiveKitUrl(process.env, config.url) } : { enabled: false, maxParticipants: 2 };
+  }
+
+  /** Khách gọi doanh nghiệp: `{ conversationId, media }` → cuộc gọi + thẻ vào phòng trong một lượt. */
+  @Post()
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async start(@Req() request: Request, @Body() body: unknown): Promise<CallStartResponse> {
+    const customer = await this.customer(request, true);
+    if (!liveKitConfig(process.env) || !this.calls.connectEnabled) return failure('not_supported', 'Tính năng gọi chưa được bật.');
+    let ack: CallAck;
+    try {
+      ack = await this.calls.startConnect({ kind: 'customer', customer }, null, body, this.emitter(), 'rest');
+    } catch {
+      return failure('unavailable', 'Chưa gọi được, vui lòng thử lại.');
+    }
+    if (!ack.ok) return ack;
+    try {
+      return { ok: true, call: ack.call, token: await this.issueToken(customer, ack.call, 'start') };
+    } catch {
+      return failure('unavailable', 'Đã gọi nhưng chưa lấy được thẻ vào phòng, vui lòng thử lại.');
+    }
+  }
+
+  @Get('ringing')
+  @Header('Cache-Control', 'no-store')
+  async ringing(@Req() request: Request): Promise<CallRingingResponse> {
+    const customer = await this.customer(request, false);
+    try {
+      return await this.calls.customerRinging(customer);
+    } catch {
+      return { items: [] };
+    }
+  }
+
+  @Post(':callId/accept')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async accept(@Req() request: Request, @Param('callId') callId: string): Promise<CallAcceptResponse> {
+    const customer = await this.customer(request, true);
+    if (!liveKitConfig(process.env) || !this.calls.connectEnabled) return failure('not_supported', 'Tính năng gọi chưa được bật.');
+    let ack: CallAck;
+    try {
+      ack = await this.calls.customerAccept(customer, null, { callId }, this.emitter(), 'rest');
+    } catch {
+      return failure('unavailable', 'Chưa xử lý được cuộc gọi, vui lòng thử lại.');
+    }
+    if (!ack.ok) return ack;
+    try {
+      return { ok: true, call: ack.call, token: await this.issueToken(customer, ack.call, 'accept') };
+    } catch {
+      return failure('unavailable', 'Đã nhận cuộc gọi nhưng chưa lấy được thẻ vào phòng, vui lòng thử lại.');
+    }
+  }
+
+  @Post(':callId/decline')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async decline(@Req() request: Request, @Param('callId') callId: string): Promise<CallDeclineResponse> {
+    const customer = await this.customer(request, true);
+    return simple(() => this.calls.customerDecline(customer, { callId }, this.emitter(), 'rest'));
+  }
+
+  @Post(':callId/end')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async end(@Req() request: Request, @Param('callId') callId: string): Promise<CallEndResponse> {
+    const customer = await this.customer(request, true);
+    return simple(() => this.calls.customerEnd(customer, { callId }, this.emitter(), 'rest'));
+  }
+
+  @Post(':callId/heartbeat')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async heartbeat(@Req() request: Request, @Param('callId') callId: string): Promise<CallHeartbeatResponse> {
+    const customer = await this.customer(request, true);
+    try {
+      return await this.calls.customerHeartbeat(customer, { callId }, null, this.emitter());
+    } catch {
+      return failure('unavailable', 'Chưa xử lý được cuộc gọi, vui lòng thử lại.');
+    }
+  }
+
+  @Post(':callId/token')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async token(@Req() request: Request, @Param('callId') callId: string): Promise<CallTokenResponse> {
+    const customer = await this.customer(request, true);
+    if (!liveKitConfig(process.env)) throw new ServiceUnavailableException('Tính năng gọi chưa được cấu hình.');
+    const allowed = await this.calls.customerAuthorizeToken(customer, callId);
+    if (!allowed.ok) {
+      if (allowed.error === 'forbidden') throw new ForbiddenException(allowed.message);
+      if (allowed.error === 'not_found' || allowed.error === 'ended' || allowed.error === 'invalid') throw new NotFoundException(allowed.message);
+      throw new ServiceUnavailableException(allowed.message);
+    }
+    return this.issueToken(customer, allowed.call, 'token');
+  }
+
+  /**
+   * Khách đang gọi API: thẻ `cx1` hợp lệ + phiên còn sống. Cookie (web) thì yêu cầu ghi phải có `Origin` được phép; Bearer (app) không có Origin thì cho qua, có Origin lạ
+   * thì 403. api tạm không trả lời được về phiên thì vẫn cho (thẻ đã ký, còn hạn) để cuộc gọi không rớt khi api chậm; phiên đã thu hồi (404) thì 401.
+   */
+  private async customer(request: Request, write: boolean): Promise<ConnectCustomerCaller> {
+    const connect = this.connect;
+    if (!connect) throw new ServiceUnavailableException('Kênh khách chưa được bật.');
+    const authorization = typeof request.headers.authorization === 'string' ? request.headers.authorization : '';
+    const bearer = /^Bearer\s+(.+)$/i.exec(authorization)?.[1]?.trim();
+    const claims = connect.claimsFrom(bearer ? undefined : readCookie(request.headers.cookie, 'ep_connect'), bearer);
+    if (!claims) throw unauthorized();
+    const origin = typeof request.headers.origin === 'string' ? request.headers.origin : '';
+    if (origin && this.origins && !this.origins.allows(origin)) throw new ForbiddenException('Nguồn yêu cầu không được phép.');
+    if (write && !bearer && !origin) throw new ForbiddenException('Nguồn yêu cầu không được phép.');
+    if ((await connect.directory.sessionAlive(claims)) === 'dead') throw unauthorized();
+    return { tenantId: claims.tenantId, customerId: claims.accountId };
+  }
+
+  private emitter(): CallEmitter {
+    const gateway = this.gateway;
+    return gateway ? gateway.callEmitter() : { user: async () => undefined };
+  }
+
+  private async issueToken(customer: ConnectCustomerCaller, call: CallState, via: 'start' | 'accept' | 'token'): Promise<CallTokenResponse> {
+    const config = liveKitConfig(process.env);
+    if (!config) throw new ServiceUnavailableException('Tính năng gọi chưa được cấu hình.');
+    const roomName = callRoomName(customer.tenantId, call.callId);
+    const token = await createCallToken(config, {
+      roomName,
+      identity: customer.customerId,
+      name: call.connect?.customerName || 'Khách',
+      ttlSeconds: Math.min(callTokenTtlSeconds(process.env), CONNECT_CUSTOMER_TOKEN_TTL_SECONDS),
+      external: true,
+    });
+    this.calls.lifecycle('call.token', { tenantId: customer.tenantId, callId: call.callId, userId: customer.customerId, via, connect: 'customer', sinceStartMs: this.calls.sinceStart(call) });
+    return { url: connectLiveKitUrl(process.env, config.url), token, roomName, identity: customer.customerId, isHost: false };
+  }
+}
+
+function failure(error: Extract<CallAck, { ok: false }>['error'], message: string): Extract<CallAcceptResponse, { ok: false }> {
+  return { ok: false, error, message };
+}
+
+async function simple(run: () => Promise<CallAck>): Promise<CallDeclineResponse> {
+  try {
+    const ack = await run();
+    return ack.ok ? { ok: true } : ack;
+  } catch {
+    return failure('unavailable', 'Chưa xử lý được cuộc gọi, vui lòng thử lại.');
+  }
+}

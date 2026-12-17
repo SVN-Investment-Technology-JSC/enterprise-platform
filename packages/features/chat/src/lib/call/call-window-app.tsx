@@ -139,7 +139,7 @@ export function CallWindowRunner({ request }: { readonly request: CallWindowRequ
   useEffect(() => {
     if (!snapshot?.enabled || !controller || started.current) return;
     started.current = true;
-    if (request.kind === 'start') controller.beginStart(request.conversationId, request.media, request.title || 'cuộc trò chuyện');
+    if (request.kind === 'start') controller.beginStart(request.conversationId, request.media, request.title || 'cuộc trò chuyện', { connect: request.connect === true });
     else if (request.kind === 'accept') void controller.beginAcceptRemote(request.callId, request.preview);
   }, [controller, request, snapshot?.enabled]);
   useEffect(() => {

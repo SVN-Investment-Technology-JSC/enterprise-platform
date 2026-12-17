@@ -183,14 +183,18 @@ export async function listSessions(db: Db, accountId: string): Promise<Array<{ i
  * Đăng ký thiết bị: token đã đăng ký cho khách KHÁC (còn hiệu lực) thì KHÔNG cho giành lại (trả false); chỉ cập nhật khi cùng tài khoản hoặc đăng ký cũ đã bị
  * thu hồi (đăng xuất/ngắt thiết bị).
  */
-export async function upsertDevice(db: Db, input: { accountId: string; sessionId: string; kind: 'webpush' | 'fcm'; platform: string; token: string; keys: unknown }): Promise<boolean> {
+export async function upsertDevice(
+  db: Db,
+  input: { accountId: string; sessionId: string; kind: 'webpush' | 'fcm'; platform: string; token: string; keys: unknown; voipToken?: string | null; apnsSandbox?: boolean },
+): Promise<boolean> {
+  // Token VoIP (PushKit, iPhone) đi cùng dòng FCM của máy: đổ chuông cuộc gọi khi app đã tắt hẳn (migration core 0067).
   const result = await db.query(
-    `INSERT INTO connect_schema.customer_devices (account_id, session_id, kind, platform, token, keys)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+    `INSERT INTO connect_schema.customer_devices (account_id, session_id, kind, platform, token, keys, voip_token, apns_sandbox)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
      ON CONFLICT (kind, token) DO UPDATE SET account_id = EXCLUDED.account_id, session_id = EXCLUDED.session_id, platform = EXCLUDED.platform,
-       keys = EXCLUDED.keys, disabled_at = NULL, last_seen_at = now()
+       keys = EXCLUDED.keys, voip_token = EXCLUDED.voip_token, apns_sandbox = EXCLUDED.apns_sandbox, disabled_at = NULL, last_seen_at = now()
      WHERE connect_schema.customer_devices.account_id = EXCLUDED.account_id OR connect_schema.customer_devices.disabled_at IS NOT NULL`,
-    [input.accountId, input.sessionId, input.kind, input.platform, input.token, input.keys ? JSON.stringify(input.keys) : null],
+    [input.accountId, input.sessionId, input.kind, input.platform, input.token, input.keys ? JSON.stringify(input.keys) : null, input.voipToken ?? null, input.apnsSandbox === true],
   );
   return (result.rowCount ?? 0) > 0;
 }
@@ -453,7 +457,7 @@ export interface MessageRow {
   readonly body: string;
   readonly created_at: Date;
   readonly deleted_at: Date | null;
-  readonly kind: 'text' | 'system';
+  readonly kind: 'text' | 'system' | 'call';
   readonly reply_to_id: string | null;
   readonly mentions: string[];
   readonly system_event: Record<string, unknown> | null;
@@ -461,9 +465,11 @@ export interface MessageRow {
   readonly updated_at: Date;
   readonly sticker_id: string | null;
   readonly location_meta: { lat: number; lng: number; accuracy: number | null; label: string | null } | null;
+  /** Thẻ cuộc gọi (`kind = 'call'`, migration core 0067): `ConnectCallCardMeta`. */
+  readonly call_meta: Record<string, unknown> | null;
 }
 
-export const MESSAGE_COLUMNS = `id, seq::text, conversation_id, sender_type, sender_id, sender_name, body, created_at, deleted_at, kind, reply_to_id, mentions, system_event, edited_at, updated_at, sticker_id, location_meta`;
+export const MESSAGE_COLUMNS = `id, seq::text, conversation_id, sender_type, sender_id, sender_name, body, created_at, deleted_at, kind, reply_to_id, mentions, system_event, edited_at, updated_at, sticker_id, location_meta, call_meta`;
 
 export const MESSAGE_COLUMNS_PREFIXED = (alias: string): string => MESSAGE_COLUMNS.split(', ').map((c) => (c === 'seq::text' ? `${alias}.seq::text AS seq` : `${alias}.${c}`)).join(', ');
 

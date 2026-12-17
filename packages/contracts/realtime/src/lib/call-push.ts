@@ -34,6 +34,11 @@ export interface CallPushIncomingPayload {
    * thật phía sau; worker không tra tên người gọi/nhóm mà hiện "Cuộc gọi thử". Tương thích ngược: bản worker cũ bỏ qua trường này.
    */
   readonly test?: true;
+  /**
+   * Cuộc gọi của SVN Connect (khách gọi doanh nghiệp): `conversationId` là hội thoại CONNECT, `fromUserId` là mã khách. Worker không tra tên trong danh bạ
+   * nhân viên mà dùng `customerName`, mở `/connect/<id>`. Bản worker cũ bỏ qua trường này.
+   */
+  readonly connect?: { readonly customerName: string };
 }
 
 /** Nội dung sự kiện {@link CORE_CALL_PUSH_CANCELLED_EVENT}: những người này không còn ở trạng thái đang được mời. */

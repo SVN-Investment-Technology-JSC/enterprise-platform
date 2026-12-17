@@ -13,3 +13,4 @@ export { useChatExtraTab } from './lib/chat-extra-tab.client';
 export { MessageBubble, type BubbleProps } from './lib/message-bubble';
 export { Composer, type ComposerHandle, type ComposerProps, type ComposerSubmit } from './lib/composer';
 export { deliveryStatus, type DeliveryStatus } from './lib/chat-model';
+export { ConnectCallButtons } from './lib/call/connect-call-buttons';

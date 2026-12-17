@@ -8,6 +8,7 @@ import {
   CALL_INVITE_CLIENT_EVENT,
   CALL_MEETING_JOIN_CLIENT_EVENT,
   CALL_MODERATE_CLIENT_EVENT,
+  CONNECT_CALL_INVITE_CLIENT_EVENT,
   type CallAck,
   type RealtimeEventEnvelope,
 } from '@enterprise-platform/contracts-realtime';
@@ -33,7 +34,7 @@ import {
   type AssistantNoticeRemoval,
 } from './realtime-assistant';
 import { RealtimeChatTyping } from './realtime-chat-typing';
-import { RealtimeCalls } from './realtime-calls';
+import { RealtimeCalls, type ConnectCustomerCaller } from './realtime-calls';
 import { RealtimeCoreChatTyping } from './realtime-core-chat-typing';
 import { RealtimePresence } from './realtime-presence';
 import { RealtimeProcedureRooms } from './realtime-procedure-rooms';
@@ -514,18 +515,37 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     );
   }
 
+  /**
+   * Gọi trong hội thoại SVN Connect: socket của KHÁCH (khách gọi doanh nghiệp) hoặc của NHÂN VIÊN (nhân viên gọi khách). Người gọi lấy từ phiên của socket;
+   * quyền vào hội thoại do api quyết (nhân viên bằng cookie của chính họ, khách bằng đường nội bộ).
+   */
+  @SubscribeMessage(CONNECT_CALL_INVITE_CLIENT_EVENT)
+  async handleConnectCallInvite(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    const customer = this.customerOf(client);
+    if (customer) return this.customerCallAction((calls) => calls.startConnect({ kind: 'customer', customer }, client.id, body, this.callEmitter()));
+    return this.callAction(client, (calls, principal) =>
+      calls.startConnect({ kind: 'staff', principal, cookieHeader: headerText(client.handshake.headers.cookie) }, client.id, body, this.callEmitter()),
+    );
+  }
+
   @SubscribeMessage(CALL_ACCEPT_CLIENT_EVENT)
   async handleCallAccept(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    const customer = this.customerOf(client);
+    if (customer) return this.customerCallAction((calls) => calls.customerAccept(customer, client.id, body, this.callEmitter()));
     return this.callAction(client, (calls, principal) => calls.accept(principal, client.id, body, this.callEmitter()));
   }
 
   @SubscribeMessage(CALL_DECLINE_CLIENT_EVENT)
   async handleCallDecline(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    const customer = this.customerOf(client);
+    if (customer) return this.customerCallAction((calls) => calls.customerDecline(customer, body, this.callEmitter()));
     return this.callAction(client, (calls, principal) => calls.decline(principal, body, this.callEmitter()));
   }
 
   @SubscribeMessage(CALL_END_CLIENT_EVENT)
   async handleCallEnd(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    const customer = this.customerOf(client);
+    if (customer) return this.customerCallAction((calls) => calls.customerEnd(customer, body, this.callEmitter()));
     const guest = this.guestOf(client);
     if (guest) return this.guestCallAction((calls) => calls.end(guestAsPrincipal(guest), body, this.callEmitter()));
     return this.callAction(client, (calls, principal) => calls.end(principal, body, this.callEmitter()));
@@ -545,10 +565,28 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
 
   @SubscribeMessage(CALL_HEARTBEAT_CLIENT_EVENT)
   async handleCallHeartbeat(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    const customer = this.customerOf(client);
+    if (customer) return this.customerCallAction((calls) => calls.customerHeartbeat(customer, body, client.id, this.callEmitter()));
     const guest = this.guestOf(client);
     // Nhịp tim từ socket này cũng cho socket này giữ người đó trong cuộc (socket vừa nối lại sau khi rớt mạng không làm rớt cuộc gọi).
     if (guest) return this.guestCallAction((calls) => calls.heartbeat(guestAsPrincipal(guest), body, client.id, this.callEmitter()));
     return this.callAction(client, (calls, principal) => calls.heartbeat(principal, body, client.id, this.callEmitter()));
+  }
+
+  /** Khách SVN Connect của socket này (chỉ socket khách đã xác thực; không bao giờ là socket nhân viên). */
+  private customerOf(client: Socket): ConnectCustomerCaller | undefined {
+    if (!this.customerSockets.has(client.id) || this.authenticatedSockets.has(client.id)) return undefined;
+    const claims = client.data?.customer as { tenantId?: string; accountId?: string } | undefined;
+    return claims?.tenantId && claims.accountId ? { tenantId: claims.tenantId, customerId: claims.accountId } : undefined;
+  }
+
+  private async customerCallAction(run: (calls: RealtimeCalls) => Promise<CallAck>): Promise<CallAck> {
+    if (!this.calls?.connectEnabled) return { ok: false, error: 'not_supported', message: 'Tính năng gọi chưa được bật.' };
+    try {
+      return await run(this.calls);
+    } catch {
+      return { ok: false, error: 'unavailable', message: 'Chưa xử lý được cuộc gọi, vui lòng thử lại.' };
+    }
   }
 
   /** Khách của socket này (chỉ khi socket là socket khách, không phải người dùng đăng nhập). */
@@ -584,7 +622,11 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
 
   /** Bộ phát sự kiện cuộc gọi (vào phòng cá nhân của từng người, mọi replica). Dùng cả ở REST (`RealtimeCallsController`). */
   callEmitter() {
-    return { user: (event: RealtimeEventEnvelope) => this.emitUserEvent(event) };
+    return {
+      user: (event: RealtimeEventEnvelope) => this.emitUserEvent(event),
+      // Khách SVN Connect: chỉ phòng riêng của chính khách (`event.userId` là mã khách).
+      customer: (event: RealtimeEventEnvelope) => this.emitRoomEvent(connectCustomerRoom(event.tenantId, event.userId), event),
+    };
   }
 
   /**

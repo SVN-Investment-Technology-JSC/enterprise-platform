@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { CustomerTokens, customerTokenFrom, type CustomerAccessClaims } from '@enterprise-platform/platform-connect/tokens';
 import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_STAFF_SIGNAL_EVENT, CONNECT_TYPING_EVENT, type ConnectSignal } from '@enterprise-platform/contracts-connect';
 import type { RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
+import type { ConnectCallDirectory, ConnectCallTarget } from './realtime-call-ports';
+import { readCookie } from './realtime-runtime';
 
 /**
  * SVN Connect ở realtime-api: loại socket thứ ba "customer" (xem docs/svn-connect.md). Socket khách CHỈ vào phòng riêng của chính khách
@@ -17,13 +19,32 @@ const TYPING_CACHE_MS = 30_000;
 
 type FetchLike = (input: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
+const TARGET_REASONS = new Set(['not_found', 'not_supported', 'forbidden', 'feature_disabled', 'unavailable']);
+
+/** Đọc phản hồi "ai gọi được ai" của api (cùng hình dạng cho nhân viên và khách); sai dạng = không gọi được. */
+export function parseConnectCallTarget(status: number, body: unknown): ConnectCallTarget {
+  if (status === 404) return { ok: false, reason: 'not_found' };
+  if (status === 401 || status === 403) return { ok: false, reason: 'forbidden' };
+  if (status < 200 || status >= 300) return { ok: false, reason: 'unavailable' };
+  const value = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
+  if (value['ok'] === false) {
+    const reason = typeof value['reason'] === 'string' && TARGET_REASONS.has(value['reason']) ? (value['reason'] as Exclude<ConnectCallTarget, { ok: true }>['reason']) : 'unavailable';
+    return { ok: false, reason, ...(typeof value['message'] === 'string' ? { message: value['message'].slice(0, 200) } : {}) };
+  }
+  const text = (key: string) => (typeof value[key] === 'string' ? (value[key] as string) : '');
+  const customerId = text('customerId');
+  if (!/^[0-9a-f-]{36}$/i.test(customerId)) return { ok: false, reason: 'unavailable' };
+  const staffIds = Array.isArray(value['staffIds']) ? value['staffIds'].filter((id): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)).slice(0, 20) : [];
+  return { ok: true, customerId: customerId.toLowerCase(), customerName: text('customerName').slice(0, 80), tenantCode: text('tenantCode'), businessName: text('businessName').slice(0, 120), staffIds };
+}
+
 export interface ConnectTypingRecipients {
   readonly customers: readonly string[];
   readonly staffUserIds: readonly string[];
 }
 
-/** Hỏi `api` (đường nội bộ, `x-service-token`): phiên khách còn sống không, và ai nhận "đang nhập" của khách trong một hội thoại. */
-export class HttpConnectDirectory {
+/** Hỏi `api` (đường nội bộ, `x-service-token`): phiên khách còn sống không, ai nhận "đang nhập" của khách, và ai gọi được ai (cuộc gọi khách ↔ nhân viên). */
+export class HttpConnectDirectory implements ConnectCallDirectory {
   private readonly baseUrl: string;
   private readonly typingCache = new Map<string, { readonly at: number; readonly value: ConnectTypingRecipients | null }>();
 
@@ -48,6 +69,27 @@ export class HttpConnectDirectory {
     } catch {
       return 'unknown';
     }
+  }
+
+  /** Nhân viên gọi khách: api kiểm bằng COOKIE của chính nhân viên (quyền hộp thư + phạm vi xem khách), không bằng mã dịch vụ. */
+  async staffTarget(cookieHeader: string | undefined, conversationId: string): Promise<ConnectCallTarget> {
+    // Chỉ chuyển cookie phiên nhân viên (như các đường hỏi core khác), không chuyển cookie nào khác.
+    const access = readCookie(cookieHeader, 'ep_access');
+    if (!access) return { ok: false, reason: 'forbidden' };
+    const response = await this.fetcher(`${this.baseUrl}/api/platform/v1/connect/chat/conversations/${encodeURIComponent(conversationId)}/call-target`, {
+      headers: { cookie: `ep_access=${access}`, accept: 'application/json' },
+      signal: AbortSignal.timeout(4_000),
+    });
+    return parseConnectCallTarget(response.status, response.ok ? await response.json().catch(() => null) : null);
+  }
+
+  /** Khách gọi doanh nghiệp: đường nội bộ trả nhân viên đổ chuông (KHÔNG BAO GIỜ đi tới khách). */
+  async customerTarget(tenantId: string, customerId: string, conversationId: string): Promise<ConnectCallTarget> {
+    const response = await this.fetcher(this.url(`calls/target/${tenantId}/${encodeURIComponent(conversationId)}?customerId=${encodeURIComponent(customerId)}`), {
+      headers: { 'x-service-token': this.serviceToken },
+      signal: AbortSignal.timeout(4_000),
+    });
+    return parseConnectCallTarget(response.status, response.ok ? await response.json().catch(() => null) : null);
   }
 
   async typingRecipients(claims: CustomerAccessClaims, conversationId: string): Promise<ConnectTypingRecipients | null> {

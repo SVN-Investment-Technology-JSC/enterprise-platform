@@ -13,6 +13,8 @@ import { ConnectCustomerService, fileRulesFrom } from './connect-customer.servic
 import type { ConnectDatabases, ConnectLimits } from './connect-deps.js';
 import { NoopFileScanner, type ConnectStorage, type FileScanner } from './connect-files.js';
 import { ConnectInternalController } from './connect-internal.controller.js';
+import { ConnectCallController } from './connect-call.controller.js';
+import { ConnectCallService } from './connect-call.service.js';
 import { ConnectMessaging } from './connect-messaging.js';
 import { ConnectOtpService, type CaptchaGate, type ChannelAvailability } from './connect-otp.service.js';
 import { ConnectPlatformStore } from './connect-platform-store.js';
@@ -43,7 +45,7 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
  */
 @Module({
   imports: [PlatformIdentityModule],
-  controllers: [ConnectCustomerController, ConnectStaffController, ConnectAdminController, ConnectInternalController],
+  controllers: [ConnectCustomerController, ConnectStaffController, ConnectAdminController, ConnectInternalController, ConnectCallController],
   providers: [
     { provide: ConnectPlatformStore, useFactory: () => new ConnectPlatformStore(platformPool(3)) },
     {
@@ -147,6 +149,13 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
       inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, 'CONNECT_STORAGE', 'CONNECT_SCANNER', ZaloOaService],
       useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, storage: ConnectStorage, scanner: FileScanner, zalo: ZaloOaService) =>
         new ConnectStaffService(databases, limits, chat, storage, scanner, portalOriginFromEnv(), zalo),
+    },
+    {
+      // Gọi thoại/video giữa khách và nhân viên: realtime-api hỏi ai gọi được ai (ERP-local/connect-goi-hop-dong.md).
+      provide: ConnectCallService,
+      inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, ConnectStaffService, ConnectPlatformStore],
+      useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, staff: ConnectStaffService, platform: ConnectPlatformStore) =>
+        new ConnectCallService(databases, limits, chat, staff, platform),
     },
   ],
 })
