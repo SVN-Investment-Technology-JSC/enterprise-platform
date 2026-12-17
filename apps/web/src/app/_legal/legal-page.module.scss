@@ -1,0 +1,65 @@
+.page {
+  min-height: 100vh;
+  padding: 2rem 1rem 4rem;
+  background: #f5f7fa;
+  color: #1a2433;
+}
+
+.sheet {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 2rem 1.5rem;
+  border: 1px solid #dde3ea;
+  border-radius: 0.75rem;
+  background: #fff;
+  line-height: 1.65;
+}
+
+.sheet h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.6rem;
+  line-height: 1.25;
+}
+
+.sheet h2 {
+  margin: 2rem 0 0.5rem;
+  font-size: 1.1rem;
+}
+
+.sheet p,
+.sheet ul {
+  margin: 0.5rem 0;
+}
+
+.sheet ul {
+  padding-left: 1.25rem;
+}
+
+.meta {
+  margin: 0 0 1.5rem;
+  color: #5a6b80;
+  font-size: 0.9rem;
+}
+
+.nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  max-width: 46rem;
+  margin: 0 auto 1rem;
+  font-size: 0.9rem;
+}
+
+.nav a {
+  color: #0b4f8a;
+}
+
+@media (max-width: 480px) {
+  .page {
+    padding: 1rem 0.5rem 3rem;
+  }
+
+  .sheet {
+    padding: 1.25rem 1rem;
+  }
+}
