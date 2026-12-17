@@ -208,6 +208,10 @@ Sự cố 16-17/12: người nhận bấm bắt máy thì xoay lâu / không và
   thiết bị gửi nhịp tim (socket mới hoặc REST, ở replica nào cũng được, ghi "còn sống" trong Valkey `enterprise:call:<t>:seen:<call>:<user>`) thì ở lại và
   socket mới giữ người đó trong cuộc; không thì rời như trước. Người nhận bằng REST (chưa socket nào giữ) im lặng quá 75 giây (`CALL_HEARTBEAT_TTL_MS`) thì rời.
   Web gửi nhịp tim ngay khi vào phòng và ngay khi realtime nối lại.
+- **Socket web nối lại ngay** (`packages/shared/ui/src/lib/notification-client.ts`): có mạng lại (`online`, kể cả khi trang ẩn), trang hiện lại / được
+  chọn, hoặc trợ lý máy tính gửi tin `{type:'wake', reason:'resume'|'network'}` lúc máy thức dậy / đổi mạng: nếu socket đang đứt (kể cả đang chờ nhịp
+  lùi tới 30 giây của socket.io) thì làm mới phiên, đóng hẳn rồi mở lại để bắt tay ngay; socket đang nối tốt (kể cả đang gọi) thì không đụng. Nối xong
+  trang tự nhặt cuộc gọi đang đổ chuông (`GET calls/ringing`, `useRingingPickup`).
 - **Kiểm lại phiên của socket**: phiên hết hạn / bị thu hồi / đổi người (401/403) vẫn ngắt ngay như trước (không nới bảo mật; thu hồi chủ động vẫn ngắt tức thì
   qua `session.revoked`). Dịch vụ xác thực lỗi TẠM (503, VPS quá tải) thì không ngắt hàng loạt: hỏi lại sau 15 giây, lỗi tạm 3 lần liên tiếp mới ngắt.
 - **Web bắt máy**: một lượt REST `accept` (cửa sổ cuộc gọi mới mở không chờ socket nữa); lúc ĐANG ĐỔ CHUÔNG nạp sẵn `livekit-client` và `prepareConnection` tới
