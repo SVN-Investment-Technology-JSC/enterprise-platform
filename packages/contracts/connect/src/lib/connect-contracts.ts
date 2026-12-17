@@ -132,6 +132,8 @@ export interface ConnectMessageSentPayload {
   /** Không ai phụ trách: báo mọi người có các quyền này. */
   readonly recipientPermissions: readonly string[];
   readonly deepLink: string;
+  /** `call`: thẻ cuộc gọi NHỠ (gọi thoại/video với khách). Thông báo nhân viên dùng tiêu đề "Cuộc gọi nhỡ từ <khách>". Vắng = tin thường. */
+  readonly messageKind?: 'call';
 }
 
 export interface ConnectAssignedPayload {
@@ -345,6 +347,10 @@ export interface RegisterDeviceBody {
   readonly platform?: 'web' | 'android' | 'ios';
   readonly token: string;
   readonly keys?: { readonly p256dh: string; readonly auth: string };
+  /** iPhone (`kind: 'fcm'`, `platform: 'ios'`): token VoIP PushKit (hex) để đổ chuông cuộc gọi khi app tắt hẳn. */
+  readonly voipToken?: string;
+  /** Bản Debug Xcode: token VoIP thuộc môi trường sandbox của APNs. */
+  readonly apnsSandbox?: boolean;
 }
 
 /* ------------------------------- Nhân viên ------------------------------- */

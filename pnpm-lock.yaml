@@ -2952,6 +2952,9 @@ importers:
       '@enterprise-platform/contracts-integration':
         specifier: workspace:*
         version: link:../../contracts/integration
+      '@enterprise-platform/contracts-realtime':
+        specifier: workspace:*
+        version: link:../../contracts/realtime
       '@enterprise-platform/contracts-tenancy':
         specifier: workspace:*
         version: link:../../contracts/tenancy

@@ -2235,7 +2235,10 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     },
     actorField: 'senderId',
     template: ({ payload }) => ({
-      title: payload.conversationKind === 'group' ? `${text(payload, 'senderName', 'Khách')} nhắn trong nhóm ${text(payload, 'conversationTitle', '')}`.trim() : `${text(payload, 'senderName', 'Khách')} đã nhắn tin`,
+      // Thẻ cuộc gọi nhỡ (khách gọi mà không ai nghe): "Cuộc gọi nhỡ từ <khách>".
+      title: payload.messageKind === 'call'
+        ? `Cuộc gọi nhỡ từ ${text(payload, 'senderName', 'Khách')}`
+        : payload.conversationKind === 'group' ? `${text(payload, 'senderName', 'Khách')} nhắn trong nhóm ${text(payload, 'conversationTitle', '')}`.trim() : `${text(payload, 'senderName', 'Khách')} đã nhắn tin`,
       body: payload.hasAttachments === true && !text(payload, 'excerpt', '') ? 'Đã gửi tệp đính kèm' : shortText(text(payload, 'excerpt', 'Tin nhắn mới từ khách.'), 160),
       deepLink: text(payload, 'deepLink', '/dashboard'),
       sourceType: 'connect_conversation',

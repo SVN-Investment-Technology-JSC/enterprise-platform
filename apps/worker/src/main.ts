@@ -113,9 +113,19 @@ import {
   FcmPushDispatcher,
   apnsVoipSenderFromEnv,
   firebaseAdminSender,
+  resolveVapid,
   webPushSender,
 } from '@enterprise-platform/platform-chat/push';
-import { ConnectPushDispatcher, createZaloCustomerNotifier } from '@enterprise-platform/platform-connect/push';
+import {
+  CONNECT_CALL_ENDED_EVENT,
+  CONNECT_CALL_PUSH_CANCELLED_EVENT,
+  CONNECT_CALL_PUSH_INCOMING_EVENT,
+  ConnectCallPushDispatcher,
+  ConnectPushDispatcher,
+  createZaloCustomerNotifier,
+  parseConnectCallEnded,
+  recordConnectCallMessage,
+} from '@enterprise-platform/platform-connect/push';
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
 import { mailScheduledReady, mailWatchReady, sweepMail, sweepScheduled, type WatcherPool } from '@enterprise-platform/platform-mail/watcher';
 import { chatReminderReady, sweepChatReminders } from '@enterprise-platform/platform-chat/reminders';
@@ -238,6 +248,20 @@ const chatPush = new ChatPushDispatcher(webPushSender());
 // APNs VoIP (iPhone tắt hẳn app): khoá .p8 ở biến môi trường APNS_AUTH_KEY; chưa đặt thì chỉ dùng FCM như trước.
 const connectPush = new ConnectPushDispatcher(webPushSender(), firebaseAdminSender(), createZaloCustomerNotifier(platformPool));
 const fcmPush = new FcmPushDispatcher(firebaseAdminSender(), { voip: apnsVoipSenderFromEnv() });
+// Gọi thoại/video giữa khách và nhân viên (SVN Connect): đổ chuông/tắt chuông thiết bị KHÁCH (Web Push, FCM, VoIP) và thẻ cuộc gọi trong hội thoại Connect.
+const connectCallPush = new ConnectCallPushDispatcher(webPushSender(), firebaseAdminSender(), apnsVoipSenderFromEnv(), (db) => resolveVapid(db as never));
+const CONNECT_CALL_PUSH_QUEUE = 'connect.call.push.v1';
+const connectCallPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
+  queue: CONNECT_CALL_PUSH_QUEUE,
+  bindings: [CONNECT_CALL_PUSH_INCOMING_EVENT, CONNECT_CALL_PUSH_CANCELLED_EVENT],
+  prefetch: Number(process.env.WORKER_CALL_PUSH_PREFETCH ?? 8),
+});
+const CONNECT_CALL_ENDED_QUEUE = 'connect.call.ended.v1';
+const connectCallEndedConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
+  queue: CONNECT_CALL_ENDED_QUEUE,
+  bindings: [CONNECT_CALL_ENDED_EVENT],
+  prefetch: Number(process.env.WORKER_CALL_ENDED_PREFETCH ?? 8),
+});
 // Cuộc gọi đến khi app mobile tắt: realtime-api phát `core.call.push.*`, worker gửi FCM data-only. Hàng đợi riêng (không chờ sau thông báo khác),
 // không qua IdempotentInbox (gói trùng vô hại vì app chống trùng theo callId; không giữ giao dịch DB trong lúc gọi FCM).
 const CALL_PUSH_QUEUE = 'core.call.push.v1';
@@ -552,6 +576,55 @@ void callEndedConsumer
   .catch((error) =>
     console.error(
       'Call ended consumer requires restart:',
+      error instanceof Error ? error.message : 'Connection failed',
+    ),
+  );
+void connectCallPushConsumer
+  .start(async (event) => {
+    if ((process.env.CALL_PUSH_ENABLED ?? '').trim().toLowerCase() === 'false') return;
+    const database = await activeTenantDatabase(event.tenantId);
+    if (!database) return;
+    // Như chuông nội bộ: tenant bận thì bỏ (chuông chỉ có nghĩa trong vài chục giây), không thử lại; lỗi gửi chỉ ghi log ở bộ gửi.
+    await withActiveTenant(
+      platformPool,
+      event.tenantId,
+      async () => {
+        const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+        const outcome =
+          event.type === CONNECT_CALL_PUSH_CANCELLED_EVENT ? await connectCallPush.handleCancelled(pool, event.payload) : await connectCallPush.handleIncoming(pool, event.payload);
+        console.info(`connect.call.push event=${event.type} tenant=${event.tenantId} webpush=${outcome.webpush} fcm=${outcome.fcm} voip=${outcome.voip}`);
+      },
+      { mode: 'shared' },
+    );
+  })
+  .catch((error) =>
+    console.error(
+      'Connect call push consumer requires restart:',
+      error instanceof Error ? error.message : 'Connection failed',
+    ),
+  );
+void connectCallEndedConsumer
+  .start(async (event) => {
+    const call = parseConnectCallEnded(event.payload);
+    if (!call) return;
+    const database = await activeTenantDatabase(event.tenantId);
+    if (!database) return;
+    const outcome = await withActiveTenant(
+      platformPool,
+      event.tenantId,
+      async () => {
+        const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+        // Idempotent theo callId (giao lại không tạo thẻ thứ hai); lỗi DB ném ra để hàng đợi thử lại (thẻ là dữ liệu bền).
+        await recordConnectCallMessage(pool, event.tenantId, call);
+      },
+      { mode: 'shared' },
+    );
+    if (!outcome.executed && outcome.reason === 'busy')
+      throw new TransientConsumerError(`Tenant ${event.tenantId} đang bận (khóa exclusive)`);
+  })
+  .catch((error) =>
+    console.error(
+      'Connect call ended consumer requires restart:',
       error instanceof Error ? error.message : 'Connection failed',
     ),
   );
@@ -1312,6 +1385,8 @@ async function shutdown() {
     crmConsumer.close(),
     chatPushConsumer.close(),
     connectPushConsumer.close(),
+    connectCallPushConsumer.close(),
+    connectCallEndedConsumer.close(),
     fcmPushConsumer.close(),
     procedureConsumer.close(),
     tenantPools.closeAll(),

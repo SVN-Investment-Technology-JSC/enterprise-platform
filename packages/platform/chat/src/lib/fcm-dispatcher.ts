@@ -386,9 +386,12 @@ export class FcmPushDispatcher {
       const devices = await fcmTokensOf(db, payload.recipientUserIds);
       if (devices.length === 0) return none;
       // Cuộc gọi THỬ (nút "Thử cuộc gọi đến" của app): không có người gọi/nhóm thật để tra.
+      // Cuộc khách gọi (SVN Connect): người gọi là khách (không có trong danh bạ nhân viên), tên đã có sẵn trong gói.
       const [fromName, groupName] = payload.test
         ? [CALL_PUSH_TEST_CALLER_NAME, '']
-        : await Promise.all([callerDisplayName(db, payload.fromUserId), callGroupName(db, payload.conversationId)]);
+        : payload.connect
+          ? [payload.connect.customerName, 'Khách hàng']
+          : await Promise.all([callerDisplayName(db, payload.fromUserId), callGroupName(db, payload.conversationId)]);
       // Tra tên mất thời gian: tính lại thời gian chuông còn lại để gói không sống quá hạn.
       const left = callRingRemainingMs(payload, this.now());
       if (left <= 0) return none;
