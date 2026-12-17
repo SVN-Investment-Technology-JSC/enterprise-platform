@@ -28,6 +28,13 @@ export interface CallStore {
   meetingRoom(tenantId: string, meetingId: string): Promise<string | null>;
   /** Xoá con trỏ (chỉ khi còn trỏ đúng phòng này): phòng đã đóng hoặc không còn. */
   releaseMeetingRoom(tenantId: string, meetingId: string, callId: string): Promise<void>;
+  /**
+   * Ghi "vừa thấy thiết bị của người này còn sống trong cuộc `callId`" (nhịp tim, nhận máy), dùng chung giữa các replica: socket ngắt thì máy chủ
+   * chờ một lúc rồi mới cho người đó rời; trong lúc chờ mà có nhịp tim mới (ở replica nào cũng được) thì thôi.
+   */
+  markSeen(tenantId: string, callId: string, userId: string, ttlMs: number): Promise<void>;
+  /** Lần cuối thấy người này còn sống trong cuộc `callId` (epoch ms), chưa thấy / đã hết hạn thì `null`. */
+  lastSeen(tenantId: string, callId: string, userId: string): Promise<number | null>;
   create(tenantId: string, call: CallState, ttlMs: number): Promise<void>;
   /** Đọc không khoá (chuyển tín hiệu WebRTC rất dày, không được xếp hàng chờ khoá). */
   get(tenantId: string, callId: string): Promise<CallState | null>;
@@ -48,8 +55,18 @@ export class InMemoryCallStore implements CallStore {
   private readonly calls = new Map<string, { call: CallState; expiresAt: number }>();
   private readonly chains = new Map<string, Promise<unknown>>();
   private readonly meetingRooms = new Map<string, { callId: string; expiresAt: number }>();
+  private readonly seen = new Map<string, { at: number; expiresAt: number }>();
 
   constructor(private readonly now: () => number = Date.now) {}
+
+  async markSeen(tenantId: string, callId: string, userId: string, ttlMs: number): Promise<void> {
+    this.seen.set(`${tenantId}:${callId}:${userId}`, { at: this.now(), expiresAt: this.now() + ttlMs });
+  }
+
+  async lastSeen(tenantId: string, callId: string, userId: string): Promise<number | null> {
+    const entry = this.seen.get(`${tenantId}:${callId}:${userId}`);
+    return entry && entry.expiresAt > this.now() ? entry.at : null;
+  }
 
   async claimMeetingRoom(tenantId: string, meetingId: string, callId: string, ttlMs: number): Promise<string | null> {
     const key = `${tenantId}:${meetingId}`;
@@ -129,6 +146,7 @@ const keys = {
   call: (tenantId: string, callId: string) => `enterprise:call:${tenantId}:call:${callId}`,
   lock: (tenantId: string, callId: string) => `enterprise:call:${tenantId}:lock:${callId}`,
   meeting: (tenantId: string, meetingId: string) => `enterprise:call:${tenantId}:meeting:${meetingId}`,
+  seen: (tenantId: string, callId: string, userId: string) => `enterprise:call:${tenantId}:seen:${callId}:${userId}`,
 };
 
 /** Kho trong Valkey, dùng chung giữa các replica. */
@@ -180,6 +198,16 @@ export class RedisCallStore implements CallStore {
   async releaseMeetingRoom(tenantId: string, meetingId: string, callId: string): Promise<void> {
     const key = keys.meeting(tenantId, meetingId);
     if ((await this.redis.get(key)) === callId) await this.redis.del(key);
+  }
+
+  async markSeen(tenantId: string, callId: string, userId: string, ttlMs: number): Promise<void> {
+    await this.redis.set(keys.seen(tenantId, callId, userId), String(Date.now()), { PX: ttlMs });
+  }
+
+  async lastSeen(tenantId: string, callId: string, userId: string): Promise<number | null> {
+    const raw = await this.redis.get(keys.seen(tenantId, callId, userId));
+    const at = raw ? Number(raw) : Number.NaN;
+    return Number.isFinite(at) ? at : null;
   }
 
   async create(tenantId: string, call: CallState, ttlMs: number): Promise<void> {

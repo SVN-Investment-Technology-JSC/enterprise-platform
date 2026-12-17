@@ -273,19 +273,32 @@ describe('RealtimeCalls: nhận, từ chối, kết thúc, hết giờ chuông',
     expect(ack.call.participants.filter((p) => p.status === 'joined').map((p) => p.userId).sort()).toEqual([U.an, U.binh, U.chi].sort());
   });
 
-  it('socket ngắt (đóng tab, mất mạng) thì người đó rời cuộc gọi', async () => {
+  it('socket ngắt (đóng tab, mất mạng) mà không nối lại trong thời gian chờ thì người đó rời cuộc gọi', async () => {
     const s = setup();
     const callId = await started(s);
     await s.calls.accept(principal(U.binh), 'sock-binh', { callId }, s.emit);
     await s.calls.forgetSocket('sock-binh', s.emit);
+    // Chưa rời ngay: chờ thiết bị nối lại.
+    expect(s.lastState(U.an)?.status).toBe('active');
+    await s.advance(30_000);
     expect(s.lastState(U.an)?.status).toBe('ended');
     expect(await s.store.claimUser(T, U.binh, 'new', 1000)).toBeNull();
   });
 
-  it('người gọi đóng tab khi đang đổ chuông: cuộc bị huỷ', async () => {
+  it('đóng có chủ ý (immediate) thì rời ngay như trước', async () => {
+    const s = setup();
+    const callId = await started(s);
+    await s.calls.accept(principal(U.binh), 'sock-binh', { callId }, s.emit);
+    await s.calls.forgetSocket('sock-binh', s.emit, { immediate: true });
+    expect(s.lastState(U.an)?.status).toBe('ended');
+  });
+
+  it('người gọi đóng tab khi đang đổ chuông: cuộc bị huỷ (sau thời gian chờ nối lại)', async () => {
     const s = setup();
     await started(s);
     await s.calls.forgetSocket('sock-an', s.emit);
+    expect(s.to(U.binh, 'call.state')).toHaveLength(0);
+    await s.advance(30_000);
     expect(s.lastState(U.binh)?.endReason).toBe('cancelled');
   });
 
