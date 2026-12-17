@@ -945,6 +945,12 @@
     white-space: nowrap;
   }
 
+  /* "Thư mục của tôi" đứng đầu, tách khỏi các thư mục chia sẻ của công ty. */
+  &[data-personal='true'] {
+    margin-bottom: 6px;
+    box-shadow: 0 1px 0 var(--ep-border);
+  }
+
   &:hover {
     background: var(--ep-surface-hover, var(--ept-neutral-100, #f6f7f9));
   }

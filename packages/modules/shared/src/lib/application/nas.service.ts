@@ -1,4 +1,7 @@
 import {
+  SHARED_NAS_HOME_LABEL,
+  SHARED_NAS_HOME_SHARE,
+  SHARED_NAS_HOMES_SHARE,
   SHARED_NAS_MAX_UPLOAD_BYTES,
   SHARED_NAS_PROVIDERS,
   SHARED_PRESIGNED_URL_TTL_SECONDS,
@@ -15,6 +18,7 @@ import {
   type SharedNasOverview,
   type SharedNasPermission,
   type SharedNasProvider,
+  type SharedNasShare,
   type SharedNasShareConfig,
   type SharedNasSyncResult,
   type SharedNasTestResult,
@@ -34,11 +38,15 @@ import type { NasCredentials, NasFileStream, NasGateway } from './nas-gateway.po
 import {
   hiddenNasEntry,
   nasAccess,
+  nasDenied,
   nasEntryName,
+  nasFirstSegment,
   nasFullPath,
+  nasHomeFolderName,
   normalizeNasPath,
   suggestLinks,
   type NasAccountRecord,
+  type NasRuleRecord,
 } from './nas-rules.js';
 import { recordAdminLog } from './admin-log.js';
 import { isSharedManager, type SharedActor } from './shared-actor.js';
@@ -74,6 +82,38 @@ const LIST_LIMIT_MAX = 1000;
 const SEARCH_LIMIT = 200;
 const SEARCH_MIN_LENGTH = 2;
 const SEARCH_MAX_LENGTH = 100;
+const HOMES = SHARED_NAS_HOMES_SHARE;
+const HOME = SHARED_NAS_HOME_SHARE;
+/** Nhớ tên thư mục cá nhân đã tìm thấy trên NAS trong ngần này (đỡ hỏi NAS mỗi thao tác). */
+const HOME_CACHE_MS = 60_000;
+/** Duyệt `homes` tìm thư mục cá nhân (khác hoa thường) tối đa ngần này trang. */
+const HOME_SCAN_PAGES = 10;
+
+const UNLINKED_MESSAGE = 'Chưa liên kết tài khoản NAS. Nhờ quản trị ghép trong Dung lượng → Kết nối NAS.';
+const NO_HOME_MESSAGE =
+  'Chưa có thư mục cá nhân trên NAS. Nhờ quản trị bật User Home trên DSM (Bảng điều khiển → Người dùng và Nhóm → Nâng cao).';
+
+/**
+ * Phạm vi một thao tác sau khi đã kiểm quyền: đường dẫn API (tương đối, "" là gốc) ứng với `root` trên NAS.
+ *
+ * - Thư mục chia sẻ thường, hay `homes` với người được DSM cấp quyền cả thư mục chia sẻ: `root` = "/<share>".
+ * - `home` (Thư mục của tôi): `root` = "/homes/<thư mục của người xem>", quyền như chủ.
+ * - `homes` với người KHÔNG có quyền cả thư mục chia sẻ: chỉ đường dẫn bắt đầu bằng đúng thư mục của mình (`owner`), hoặc
+ *   xem gốc mà chỉ thấy thư mục của mình (`ownOnly`).
+ */
+interface NasScope {
+  readonly credentials: NasCredentials;
+  readonly access: Exclude<SharedNasAccess, 'none'>;
+  readonly canWrite: boolean;
+  readonly root: string;
+  /** Tên thư mục cá nhân của người xem trong `homes` (đã kiểm có trên NAS); `ownOnly` thì có thể trống (chưa có thư mục). */
+  readonly homeFolder?: string;
+  /** Quyền có được vì là chủ thư mục cá nhân (không nhờ quyền cả `homes`). */
+  readonly owner: boolean;
+  readonly ownOnly: boolean;
+}
+
+const scopedPath = (scope: Pick<NasScope, 'root'>, path: string) => (path ? `${scope.root}/${path}` : scope.root);
 
 /**
  * Kho NAS: ánh xạ thư mục chia sẻ của NAS công ty vào Tài liệu chung, không sao chép.
@@ -88,6 +128,7 @@ const SEARCH_MAX_LENGTH = 100;
 export class NasService {
   private readonly logger = new Logger(NasService.name);
   private readonly syncing = new Map<string, Promise<SharedNasSyncResult>>();
+  private readonly homes = new Map<string, { readonly folder: string; readonly at: number }>();
 
   constructor(
     private readonly store: SharedStore,
@@ -279,7 +320,9 @@ export class NasService {
       this.store.nas.accountForUser(actor.tenantId, actor.userId),
       this.store.nas.rules(actor.tenantId),
     ]);
-    const shares = connection.shares.flatMap((share) => {
+    const shares: SharedNasShare[] = connection.shares.flatMap((share) => {
+      // `home` là thư mục chia sẻ ảo của DSM (không có bảng quyền): hiện thành "Thư mục của tôi" bên dưới.
+      if (share.name === HOME) return [];
       const { access, via } = nasAccess(account, rules, share.name);
       if (access === 'none') return [];
       return [
@@ -292,6 +335,16 @@ export class NasService {
         },
       ];
     });
+    if (account && this.homeMapped(connection) && this.homeAllowed(account, rules)) {
+      shares.unshift({
+        name: HOME,
+        label: this.homeLabel(connection),
+        access: 'write',
+        via: [`thư mục cá nhân của tài khoản ${account.name}`],
+        writeCappedByErp: !this.erpCanWrite(actor),
+        personal: true,
+      });
+    }
     return {
       enabled: true,
       label: connection.label || 'Kho NAS',
@@ -302,18 +355,28 @@ export class NasService {
   }
 
   async list(actor: SharedActor, share: string, pathValue: unknown, offsetValue?: unknown, limitValue?: unknown): Promise<SharedNasListing> {
-    const context = await this.resolve(actor, share, 'read');
     const path = normalizeNasPath(pathValue);
+    const scope = await this.resolve(actor, share, 'read', [path]);
     const offset = Math.max(0, Number.parseInt(String(offsetValue ?? 0), 10) || 0);
     const limit = Math.min(LIST_LIMIT_MAX, Math.max(1, Number.parseInt(String(limitValue ?? LIST_LIMIT_MAX), 10) || LIST_LIMIT_MAX));
-    const prefix = `${nasFullPath(share, '')}/`;
-    const result = await this.gateway.list(context.credentials, nasFullPath(share, path), { offset, limit });
-    return {
+    const base = {
       share,
       path,
-      access: context.access,
-      canWrite: context.canWrite,
-      canDelete: context.canWrite && (actor.isTenantAdmin || actor.canDeleteNas === true),
+      access: scope.access,
+      canWrite: scope.canWrite,
+      canDelete: this.canDelete(actor, scope),
+      ...(share === HOME ? { homeFolder: scope.homeFolder } : {}),
+      offset,
+    };
+    // Gốc `homes` với người chỉ được vào thư mục của mình: chỉ hiện đúng thư mục đó, không hỏi NAS danh sách người khác.
+    if (scope.ownOnly) {
+      const entries = scope.homeFolder && offset === 0 ? [{ name: scope.homeFolder, path: scope.homeFolder, isDir: true }] : [];
+      return { ...base, entries, total: scope.homeFolder ? 1 : 0 };
+    }
+    const prefix = `${scope.root}/`;
+    const result = await this.gateway.list(scope.credentials, scopedPath(scope, path), { offset, limit });
+    return {
+      ...base,
       entries: result.entries
         .filter((entry) => !hiddenNasEntry(entry.name))
         .map((entry) => ({
@@ -324,7 +387,6 @@ export class NasService {
           modifiedAt: entry.modifiedAt,
         })),
       total: result.total,
-      offset,
     };
   }
 
@@ -339,27 +401,42 @@ export class NasService {
     if (typeof share !== 'string' || !share || share.length > 255 || share.includes('/') || share.includes('\\')) {
       throw new SharedValidationError('Liên kết Kho NAS không hợp lệ.');
     }
-    const path = normalizeNasPath(pathValue);
+    const requested = normalizeNasPath(pathValue);
     const connection = await this.store.nas.connection(actor.tenantId);
     if (!connection?.enabled) return { status: 'disabled', message: 'Kho NAS chưa được bật cho công ty của bạn.' };
     const denied: SharedNasLinkPreview = { status: 'no_access', message: 'Bạn không có quyền xem mục này.' };
-    const mapped = connection.shares.find((item) => item.name === share);
-    if (!mapped) return denied;
+    if (!this.findShare(connection, share)) return denied;
     const account = await this.store.nas.accountForUser(actor.tenantId, actor.userId);
     if (!account) return denied;
-    const { access } = nasAccess(account, await this.store.nas.rules(actor.tenantId), share);
-    if (access === 'none') return denied;
-    const shareLabel = mapped.label || mapped.name;
-    if (!path) return { status: 'ok', share, shareLabel, path: '', name: shareLabel, isDir: true, folderPath: '' };
-    const credentials = this.decrypt(connection);
+    let scope: NasScope;
+    try {
+      scope = await this.scopeFor(actor, connection, account, await this.store.nas.rules(actor.tenantId), share, 'read', [requested]);
+    } catch (error) {
+      if (error instanceof SharedForbiddenError) return denied;
+      if (error instanceof SharedNasNotFoundError) return { status: 'missing', message: error.message };
+      if (error instanceof SharedNasUnavailableError) return { status: 'unavailable', message: error.message };
+      throw error;
+    }
+    // Chủ thư mục mở liên kết `homes/<mình>/…` mà không có quyền cả `homes`: mở trong "Thư mục của tôi".
+    let view = { share, root: scope.root, path: requested, label: share === HOME ? this.homeLabel(connection) : (this.findShare(connection, share)?.label || share) };
+    if (share === HOMES && (scope.owner || scope.ownOnly)) {
+      if (!scope.homeFolder) return denied;
+      const inner = requested === scope.homeFolder ? '' : requested.slice(scope.homeFolder.length + 1);
+      view = { share: HOME, root: nasFullPath(HOMES, scope.homeFolder), path: scope.ownOnly ? '' : inner, label: this.homeLabel(connection) };
+    }
+    const path = view.path;
+    const shareLabel = view.label;
+    const shown = view.share;
+    if (!path) return { status: 'ok', share: shown, shareLabel, path: '', name: shareLabel, isDir: true, folderPath: '' };
+    const credentials = scope.credentials;
     try {
       // Mục hệ thống (thư mục chỉ mục, ảnh chụp nhanh) không hiện ở danh sách nên cũng không có liên kết tới.
       const hidden = path.split('/').some(hiddenNasEntry);
-      const found = hidden ? undefined : await this.infoOrUndefined(credentials, nasFullPath(share, path));
+      const found = hidden ? undefined : await this.infoOrUndefined(credentials, scopedPath(view, path));
       if (found) {
         return {
           status: 'ok',
-          share,
+          share: shown,
           shareLabel,
           path,
           name: found.name,
@@ -372,14 +449,14 @@ export class NasService {
       // Không còn ở vị trí cũ: tìm thư mục cha gần nhất còn tồn tại (người xem đã có quyền vào thư mục chia sẻ nên không lộ gì thêm).
       let ancestor = path.split('/').slice(0, -1);
       while (ancestor.length > 0) {
-        const entry = await this.infoOrUndefined(credentials, nasFullPath(share, ancestor.join('/')));
+        const entry = await this.infoOrUndefined(credentials, scopedPath(view, ancestor.join('/')));
         if (entry?.isDir) break;
         ancestor = ancestor.slice(0, -1);
       }
       return {
         status: 'missing',
         message: 'Tệp hoặc thư mục này không còn ở vị trí cũ.',
-        share,
+        share: shown,
         shareLabel,
         nearestFolder: ancestor.join('/'),
       };
@@ -391,14 +468,21 @@ export class NasService {
 
   /** Tìm tệp, thư mục theo tên trong `path` và mọi thư mục con (như ô tìm kiếm của Windows). */
   async search(actor: SharedActor, share: string, pathValue: unknown, queryValue: unknown): Promise<SharedNasSearchResult> {
-    const context = await this.resolve(actor, share, 'read');
     const path = normalizeNasPath(pathValue);
+    const scope = await this.resolve(actor, share, 'read', [path]);
     const query = typeof queryValue === 'string' ? queryValue.trim().replace(/\s+/g, ' ') : '';
     if (query.length < SEARCH_MIN_LENGTH) throw new SharedValidationError(`Gõ ít nhất ${SEARCH_MIN_LENGTH} ký tự để tìm.`);
     if (query.length > SEARCH_MAX_LENGTH) throw new SharedValidationError(`Từ khoá tìm kiếm tối đa ${SEARCH_MAX_LENGTH} ký tự.`);
-    const prefix = `${nasFullPath(share, '')}/`;
-    const result = await this.gateway.search(context.credentials, nasFullPath(share, path), query, { limit: SEARCH_LIMIT });
+    // Gốc `homes` với người chỉ được vào thư mục của mình: chỉ tìm trong thư mục đó.
+    const folder = scope.ownOnly ? scope.homeFolder : path;
+    if (folder === undefined) return { share, path, query, entries: [], truncated: false };
+    const prefix = `${scope.root}/`;
+    const result = await this.gateway.search(scope.credentials, scopedPath(scope, folder), query, { limit: SEARCH_LIMIT });
+    const within = `${scopedPath(scope, folder)}/`;
+    const confined = share === HOME || scope.owner || scope.ownOnly;
     const entries = result.entries
+      // Thư mục cá nhân: bỏ mọi kết quả NAS trả nằm ngoài thư mục đang tìm, không đoán.
+      .filter((entry) => !confined || entry.path.startsWith(within))
       .map((entry) => ({
         name: entry.name,
         path: entry.path.startsWith(prefix) ? entry.path.slice(prefix.length) : entry.path.replace(/^\/+/, ''),
@@ -415,18 +499,18 @@ export class NasService {
     if (mode !== 'preview' && !actor.isTenantAdmin && actor.canDownloadDocuments !== true) {
       throw new SharedForbiddenError('Bạn không có quyền tải xuống tài liệu.');
     }
-    await this.resolve(actor, share, 'read');
     const path = normalizeNasPath(pathValue);
     if (!path) throw new SharedValidationError('Chọn một tệp để tải.');
+    const scope = await this.resolve(actor, share, 'read', [path]);
     const fileName = path.split('/').pop()!;
     const previewType = PREVIEW_TYPES[fileName.split('.').pop()?.toLowerCase() ?? ''];
     const inline = mode === 'preview';
     if (inline && !previewType) throw new SharedValidationError('Định dạng này chưa xem trước được, hãy tải xuống để mở.');
-    await this.store.nas.log(actor.tenantId, actor.userId, { share, path, action: inline ? 'view' : 'download' });
+    await this.store.nas.log(actor.tenantId, actor.userId, { ...this.logTarget(scope, share, path), action: inline ? 'view' : 'download' });
     return {
       downloadUrl: this.tickets.nasDownloadUrl({
         tenantId: actor.tenantId,
-        fullPath: nasFullPath(share, path),
+        fullPath: scopedPath(scope, path),
         fileName,
         inline,
         contentType: previewType,
@@ -438,39 +522,39 @@ export class NasService {
   }
 
   async uploadTicket(actor: SharedActor, share: string, input: CreateSharedNasUploadRequest): Promise<SharedNasUploadTicket> {
-    await this.resolve(actor, share, 'write');
     const folder = normalizeNasPath(input?.path);
+    const scope = await this.resolve(actor, share, 'write', [folder]);
     const fileName = nasEntryName(input?.fileName, 'Tên tệp');
     const sizeBytes = Number(input?.sizeBytes);
     if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0) throw new SharedValidationError('Dung lượng tệp không hợp lệ.');
     if (sizeBytes > SHARED_NAS_MAX_UPLOAD_BYTES) throw new SharedValidationError('Tệp tải lên qua ERP tối đa 5 GB; tệp lớn hơn chép thẳng vào NAS.');
     await this.store.nas.log(actor.tenantId, actor.userId, {
-      share,
-      path: folder ? `${folder}/${fileName}` : fileName,
+      ...this.logTarget(scope, share, folder ? `${folder}/${fileName}` : fileName),
       action: 'upload',
       detail: `${sizeBytes} byte`,
     });
     return {
-      uploadUrl: this.tickets.nasUploadUrl({ tenantId: actor.tenantId, folderFullPath: nasFullPath(share, folder), fileName, sizeBytes }),
+      uploadUrl: this.tickets.nasUploadUrl({ tenantId: actor.tenantId, folderFullPath: scopedPath(scope, folder), fileName, sizeBytes }),
       expiresInSeconds: SHARED_PRESIGNED_URL_TTL_SECONDS,
     };
   }
 
   async createFolder(actor: SharedActor, share: string, input: { path?: unknown; name?: unknown }): Promise<void> {
-    const context = await this.resolve(actor, share, 'write');
     const parent = normalizeNasPath(input?.path);
+    const scope = await this.resolve(actor, share, 'write', [parent]);
     const name = nasEntryName(input?.name, 'Tên thư mục');
-    await this.gateway.createFolder(context.credentials, nasFullPath(share, parent), name);
-    await this.store.nas.log(actor.tenantId, actor.userId, { share, path: parent ? `${parent}/${name}` : name, action: 'create_folder' });
+    await this.gateway.createFolder(scope.credentials, scopedPath(scope, parent), name);
+    await this.store.nas.log(actor.tenantId, actor.userId, { ...this.logTarget(scope, share, parent ? `${parent}/${name}` : name), action: 'create_folder' });
   }
 
   async rename(actor: SharedActor, share: string, input: { path?: unknown; name?: unknown }): Promise<void> {
-    const context = await this.resolve(actor, share, 'write');
     const path = normalizeNasPath(input?.path);
     if (!path) throw new SharedValidationError('Không đổi tên được thư mục chia sẻ từ ERP.');
+    const scope = await this.resolve(actor, share, 'write', [path]);
+    this.keepHomeFolder(scope, [path]);
     const name = nasEntryName(input?.name, 'Tên mới');
-    await this.gateway.rename(context.credentials, nasFullPath(share, path), name);
-    await this.store.nas.log(actor.tenantId, actor.userId, { share, path, action: 'rename', detail: name });
+    await this.gateway.rename(scope.credentials, scopedPath(scope, path), name);
+    await this.store.nas.log(actor.tenantId, actor.userId, { ...this.logTarget(scope, share, path), action: 'rename', detail: name });
   }
 
   /**
@@ -478,12 +562,14 @@ export class NasService {
    * Không chuyển được thư mục vào chính nó hay thư mục con của nó; mục đã nằm sẵn ở đích thì bỏ qua.
    */
   async move(actor: SharedActor, share: string, input: { paths?: unknown; to?: unknown }): Promise<{ moved: number }> {
-    const context = await this.resolve(actor, share, 'write');
     const destination = normalizeNasPath(input?.to);
     const raw = Array.isArray(input?.paths) ? input.paths : [];
     if (raw.length === 0 || raw.length > 200) throw new SharedValidationError('Chọn từ 1 đến 200 mục để chuyển.');
     const paths = [...new Set(raw.map((value) => normalizeNasPath(value)))];
     if (paths.some((path) => !path)) throw new SharedValidationError('Không chuyển được thư mục chia sẻ.');
+    // Kiểm quyền trên MỌI nguồn và đích: không kéo được tệp từ thư mục người khác vào, hay từ thư mục mình ra ngoài.
+    const scope = await this.resolve(actor, share, 'write', [...paths, destination]);
+    this.keepHomeFolder(scope, paths);
     for (const path of paths) {
       if (destination === path || destination.startsWith(`${path}/`)) {
         throw new SharedValidationError('Không chuyển được thư mục vào chính nó hay thư mục con của nó.');
@@ -493,23 +579,25 @@ export class NasService {
     const moving = paths.filter((path) => parentOf(path) !== destination);
     if (moving.length === 0) return { moved: 0 };
     await this.gateway.move(
-      context.credentials,
-      moving.map((path) => nasFullPath(share, path)),
-      nasFullPath(share, destination),
+      scope.credentials,
+      moving.map((path) => scopedPath(scope, path)),
+      scopedPath(scope, destination),
     );
+    const to = this.logTarget(scope, share, destination).path;
     for (const path of moving) {
-      await this.store.nas.log(actor.tenantId, actor.userId, { share, path, action: 'move', detail: destination || '/' });
+      await this.store.nas.log(actor.tenantId, actor.userId, { ...this.logTarget(scope, share, path), action: 'move', detail: to || '/' });
     }
     return { moved: moving.length };
   }
 
   async remove(actor: SharedActor, share: string, input: { path?: unknown }): Promise<void> {
-    if (!actor.isTenantAdmin && actor.canDeleteNas !== true) throw new SharedForbiddenError('Bạn không có quyền xoá trên Kho NAS.');
-    const context = await this.resolve(actor, share, 'write');
     const path = normalizeNasPath(input?.path);
     if (!path) throw new SharedValidationError('Không xoá được thư mục chia sẻ từ ERP.');
-    await this.gateway.remove(context.credentials, nasFullPath(share, path));
-    await this.store.nas.log(actor.tenantId, actor.userId, { share, path, action: 'delete' });
+    const scope = await this.resolve(actor, share, 'write', [path]);
+    if (!this.canDelete(actor, scope)) throw new SharedForbiddenError('Bạn không có quyền xoá trên Kho NAS.');
+    this.keepHomeFolder(scope, [path]);
+    await this.gateway.remove(scope.credentials, scopedPath(scope, path));
+    await this.store.nas.log(actor.tenantId, actor.userId, { ...this.logTarget(scope, share, path), action: 'delete' });
   }
 
   /* ------------------------------------------- route chuyển tiếp (phiếu đã ký) */
@@ -529,7 +617,11 @@ export class NasService {
   private async runSync(tenantId: string): Promise<SharedNasSyncResult> {
     const connection = await this.enabledConnection(tenantId);
     try {
-      const snapshot = await this.gateway.directory(this.decrypt(connection), connection.shares.map((share) => share.name));
+      // `home` là thư mục chia sẻ ảo của DSM, không có bảng quyền riêng (DSM trả mã 402): không hỏi.
+      const snapshot = await this.gateway.directory(
+        this.decrypt(connection),
+        connection.shares.map((share) => share.name).filter((name) => name !== HOME),
+      );
       const [existing, people] = await Promise.all([this.store.nas.accounts(tenantId), this.store.people.list(tenantId)]);
       const personIds = new Set(people.map((person) => person.id));
       const manual = new Map(existing.filter((account) => account.linkSource === 'manual').map((account) => [account.name, account]));
@@ -570,24 +662,130 @@ export class NasService {
     );
   }
 
-  private async resolve(actor: SharedActor, share: string, need: 'read' | 'write') {
+  /** Kiểm quyền của người xem trên `share` cho các đường dẫn `paths` (đã chuẩn hoá) rồi trả phạm vi thao tác. */
+  private async resolve(actor: SharedActor, share: string, need: 'read' | 'write', paths: readonly string[] = ['']): Promise<NasScope> {
     const connection = await this.enabledConnection(actor.tenantId);
     this.mappedShare(connection, share);
     const account = await this.store.nas.accountForUser(actor.tenantId, actor.userId);
-    if (!account) {
-      throw new SharedForbiddenError('Tài khoản ERP của bạn chưa được ghép với tài khoản NAS. Nhờ quản trị ghép trong Dung lượng → Kết nối NAS.');
+    if (!account) throw new SharedForbiddenError(UNLINKED_MESSAGE);
+    return this.scopeFor(actor, connection, account, await this.store.nas.rules(actor.tenantId), share, need, paths);
+  }
+
+  /**
+   * Luật như DSM. Thư mục chia sẻ thường: quyền đồng bộ từ NAS. `home`: thư mục cá nhân của người xem, quyền như chủ.
+   * `homes`: ai được DSM cấp Đọc/Ghi cả thư mục chia sẻ thì duyệt hết; còn lại chỉ đường dẫn nằm trong ĐÚNG thư mục của mình
+   * (so khớp chính xác tên thư mục trên NAS), quyền như chủ; người có Chỉ đọc cả `homes` vẫn đọc được thư mục người khác.
+   * Quản trị ERP không có thêm quyền gì ở đây: chỉ tài khoản NAS ghép với họ quyết định.
+   */
+  private async scopeFor(
+    actor: SharedActor,
+    connection: NasConnectionRow,
+    account: NasAccountRecord,
+    rules: readonly NasRuleRecord[],
+    share: string,
+    need: 'read' | 'write',
+    paths: readonly string[],
+  ): Promise<NasScope> {
+    const credentials = this.decrypt(connection);
+    if (share === HOME) {
+      if (!this.homeAllowed(account, rules)) throw new SharedForbiddenError(`Tài khoản NAS ${account.name} không được vào thư mục cá nhân trên NAS.`);
+      const folder = await this.homeFolder(actor.tenantId, credentials, account);
+      if (!folder) throw new SharedNasNotFoundError(NO_HOME_MESSAGE);
+      return this.grant(actor, need, account, share, { credentials, access: 'write', root: nasFullPath(HOMES, folder), homeFolder: folder, owner: true, ownOnly: false });
     }
-    const { access } = nasAccess(account, await this.store.nas.rules(actor.tenantId), share);
+    const { access } = nasAccess(account, rules, share);
+    if (share === HOMES && access !== 'write' && this.homeAllowed(account, rules)) {
+      const own = account.name.toLowerCase();
+      if (paths.length > 0 && paths.every((path) => path !== '' && nasFirstSegment(path).toLowerCase() === own)) {
+        const folder = await this.homeFolder(actor.tenantId, credentials, account);
+        // Khớp chính xác tên thư mục trên NAS (hệ tệp phân biệt hoa thường): "THUY" không phải thư mục của "thuy".
+        if (folder && paths.every((path) => nasFirstSegment(path) === folder)) {
+          return this.grant(actor, need, account, share, { credentials, access: 'write', root: nasFullPath(HOMES, ''), homeFolder: folder, owner: true, ownOnly: false });
+        }
+      }
+      if (access === 'none' && need === 'read' && paths.every((path) => path === '')) {
+        const folder = await this.homeFolder(actor.tenantId, credentials, account);
+        return { credentials, access: 'read', canWrite: false, root: nasFullPath(HOMES, ''), homeFolder: folder, owner: false, ownOnly: true };
+      }
+      if (access === 'none') throw new SharedForbiddenError(`Trong ${share} bạn chỉ vào được thư mục cá nhân của mình.`);
+    }
     if (access === 'none') throw new SharedForbiddenError(`Tài khoản NAS ${account.name} không có quyền vào thư mục ${share}.`);
-    const canWrite = access === 'write' && this.erpCanWrite(actor);
+    return this.grant(actor, need, account, share, { credentials, access, root: nasFullPath(share, ''), owner: false, ownOnly: false });
+  }
+
+  /** Áp trần quyền ghi của ERP; thao tác ghi mà không được ghi thì báo lý do. */
+  private grant(
+    actor: SharedActor,
+    need: 'read' | 'write',
+    account: NasAccountRecord,
+    share: string,
+    scope: Omit<NasScope, 'canWrite'>,
+  ): NasScope {
+    const canWrite = scope.access === 'write' && this.erpCanWrite(actor);
     if (need === 'write' && !canWrite) {
       throw new SharedForbiddenError(
-        access === 'write'
+        scope.access === 'write'
           ? 'NAS cho bạn ghi nhưng tài khoản ERP chưa có quyền ghi tài liệu công ty.'
           : `Tài khoản NAS ${account.name} chỉ có quyền đọc thư mục ${share}.`,
       );
     }
-    return { credentials: this.decrypt(connection), access: access as Exclude<SharedNasAccess, 'none'>, canWrite };
+    return { ...scope, canWrite };
+  }
+
+  /** Xoá: cần quyền ghi; trong thư mục cá nhân của mình thì xoá như chủ, nơi khác cần quyền xoá trên Kho NAS của ERP. */
+  private canDelete(actor: SharedActor, scope: NasScope): boolean {
+    return scope.canWrite && (scope.owner || actor.isTenantAdmin || actor.canDeleteNas === true);
+  }
+
+  /** Chính thư mục cá nhân (trong `homes`) không đổi tên, xoá, chuyển được từ ERP: DSM quản lý nó theo tài khoản. */
+  private keepHomeFolder(scope: NasScope, paths: readonly string[]): void {
+    if (scope.owner && scope.root === nasFullPath(HOMES, '') && paths.some((path) => path === scope.homeFolder)) {
+      throw new SharedValidationError('Không đổi tên, xoá hay chuyển được thư mục cá nhân.');
+    }
+  }
+
+  /** Nhật ký ghi vị trí thật trên NAS: "Thư mục của tôi" ghi thành `homes/<thư mục>/…`. */
+  private logTarget(scope: NasScope, share: string, path: string): { share: string; path: string } {
+    if (share === HOME && scope.homeFolder) return { share: HOMES, path: path ? `${scope.homeFolder}/${path}` : scope.homeFolder };
+    return { share, path };
+  }
+
+  /** Thư mục cá nhân dùng được: tài khoản không bị khoá, không bị đặt Không truy cập trên `homes`. */
+  private homeAllowed(account: NasAccountRecord, rules: readonly NasRuleRecord[]): boolean {
+    return !account.disabled && !nasDenied(account, rules, HOMES);
+  }
+
+  private homeMapped(connection: NasConnectionRow): boolean {
+    return connection.shares.some((share) => share.name === HOMES || share.name === HOME);
+  }
+
+  private homeLabel(connection: NasConnectionRow): string {
+    return connection.shares.find((share) => share.name === HOME)?.label || SHARED_NAS_HOME_LABEL;
+  }
+
+  /**
+   * Tên thật của thư mục cá nhân trong `homes` (DSM đặt theo tên tài khoản). Hỏi đúng tên trước; không có thì duyệt `homes`
+   * tìm thư mục trùng tên không phân biệt hoa thường (tài khoản "ThuyPTD" có thể có thư mục "thuyptd"). Chưa có thì `undefined`.
+   */
+  private async homeFolder(tenantId: string, credentials: NasCredentials, account: NasAccountRecord): Promise<string | undefined> {
+    const name = nasHomeFolderName(account.name);
+    if (!name) return undefined;
+    const key = `${tenantId}|${name.toLowerCase()}`;
+    const cached = this.homes.get(key);
+    if (cached && this.now() - cached.at < HOME_CACHE_MS) return cached.folder;
+    const matches = (candidate: string | undefined) =>
+      candidate !== undefined && candidate.toLowerCase() === name.toLowerCase() && nasHomeFolderName(candidate) === candidate;
+    const direct = await this.infoOrUndefined(credentials, nasFullPath(HOMES, name));
+    let folder = direct?.isDir && matches(direct.name) ? direct.name : undefined;
+    for (let page = 0, offset = 0; !folder && page < HOME_SCAN_PAGES; page += 1) {
+      const result = await this.gateway.list(credentials, nasFullPath(HOMES, ''), { offset, limit: LIST_LIMIT_MAX });
+      folder = result.entries.find((entry) => entry.isDir && matches(entry.name))?.name;
+      offset += result.entries.length;
+      if (result.entries.length === 0 || offset >= result.total) break;
+    }
+    if (folder) this.homes.set(key, { folder, at: this.now() });
+    else this.homes.delete(key);
+    return folder;
   }
 
   /** `gateway.info`; NAS báo "không thấy" bằng lỗi thì cũng coi là không có. */
@@ -610,8 +808,15 @@ export class NasService {
     return connection;
   }
 
-  private mappedShare(connection: NasConnectionRow, share: string): SharedNasShareConfig {
+  /** Cấu hình thư mục chia sẻ được ánh xạ; `home` (Thư mục của tôi) có khi `home` hay `homes` được ánh xạ. */
+  private findShare(connection: NasConnectionRow, share: string): SharedNasShareConfig | undefined {
     const found = connection.shares.find((item) => item.name === share);
+    if (found) return found;
+    return share === HOME && this.homeMapped(connection) ? { name: HOME, label: this.homeLabel(connection) } : undefined;
+  }
+
+  private mappedShare(connection: NasConnectionRow, share: string): SharedNasShareConfig {
+    const found = this.findShare(connection, share);
     if (!found) throw new SharedNasNotFoundError(`Thư mục ${share} không nằm trong các thư mục NAS được ánh xạ.`);
     return found;
   }

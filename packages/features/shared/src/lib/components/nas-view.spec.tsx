@@ -187,8 +187,24 @@ describe('NasView', () => {
   it('chưa ghép tài khoản NAS thì báo ngắn gọn, không đọc thư mục', async () => {
     mocked.loadNasOverview.mockResolvedValue({ ...overview, account: undefined, shares: [] });
     render(<NasView />);
-    expect(await screen.findByText(/chưa được ghép với tài khoản NAS/)).toBeTruthy();
+    expect(await screen.findByText('Chưa liên kết tài khoản NAS')).toBeTruthy();
+    expect(screen.getByText(/Kết nối NAS/)).toBeTruthy();
     expect(mocked.listNasEntries).not.toHaveBeenCalled();
+  });
+
+  it('Thư mục của tôi đứng đầu nhưng mở sẵn thư mục chia sẻ của công ty; bấm vào thì đọc "home"; chưa có thư mục thì báo', async () => {
+    const personal = { name: 'home', label: 'Thư mục của tôi', access: 'write' as const, via: [], writeCappedByErp: false, personal: true };
+    mocked.loadNasOverview.mockResolvedValue({ ...overview, shares: [personal, ...overview.shares] });
+    mocked.listNasEntries.mockResolvedValue(listing());
+    render(<NasView />);
+    const shares = within(await screen.findByRole('complementary', { name: 'Thư mục chia sẻ' })).getAllByRole('button');
+    expect(shares[0].textContent).toBe('Thư mục của tôi');
+    expect(shares[0].getAttribute('data-personal')).toBe('true');
+    await waitFor(() => expect(mocked.listNasEntries).toHaveBeenLastCalledWith('SAVINA', '', 0));
+    mocked.listNasEntries.mockRejectedValue({ message: 'Chưa có thư mục cá nhân trên NAS.' });
+    fireEvent.click(shares[0]);
+    await waitFor(() => expect(mocked.listNasEntries).toHaveBeenLastCalledWith('home', '', 0));
+    expect(await screen.findByText('Chưa có thư mục cá nhân trên NAS.')).toBeTruthy();
   });
 });
 

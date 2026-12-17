@@ -13,7 +13,7 @@ import {
   type SharedNasShare,
 } from '@enterprise-platform/contracts-shared';
 import { Popconfirm, copyTextToClipboard, toast } from '@enterprise-platform/shared-ui';
-import { Download, File, Folder, FolderOpen, FolderUp, Link2, MoreHorizontal, Search, Upload, X } from 'lucide-react';
+import { Download, File, Folder, FolderOpen, FolderUp, House, Link2, MoreHorizontal, Search, Upload, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { draggingFiles, guardWindowFileDrop, readDrop } from '../file-drop';
@@ -48,6 +48,9 @@ interface LinkNotice {
 type NameDialog = { readonly kind: 'folder' } | { readonly kind: 'rename'; readonly entry: SharedNasEntry };
 
 const parentOf = (path: string) => path.split('/').slice(0, -1).join('/');
+
+/** Thư mục mở sẵn khi vào: thư mục chia sẻ đầu tiên; chỉ có "Thư mục của tôi" thì mở nó. */
+const firstShare = (overview: SharedNasOverview) => overview.shares.find((item) => !item.personal) ?? overview.shares[0];
 
 /** Màn hẹp (điện thoại, cửa sổ nhỏ): theo `matchMedia`, không có thì coi là rộng. */
 function useNarrow(): boolean {
@@ -119,7 +122,7 @@ export function NasView({
       .then((next) => {
         setOverview(next);
         // Mở từ liên kết thì chờ xử lý liên kết chọn thư mục chia sẻ (khỏi nạp thư mục đầu tiên rồi nạp lại); liên kết lỗi thì mới về thư mục đầu.
-        setShare((current) => current ?? (link ? undefined : next.shares[0]));
+        setShare((current) => current ?? (link ? undefined : firstShare(next)));
       })
       .catch((cause) => setError(api.errorMessage(cause, 'Không tải được Kho NAS.')));
     // Chỉ nạp một lần khi vào; `link` đổi sau đó không nạp lại.
@@ -185,7 +188,7 @@ export function NasView({
   useEffect(() => {
     if (!link || !overview || linkHandled.current) return;
     linkHandled.current = true;
-    const fallback = () => setShare((current) => current ?? overview.shares[0]);
+    const fallback = () => setShare((current) => current ?? firstShare(overview));
     const finish = () => onLinkHandled?.();
     if (!overview.enabled || !overview.account || overview.shares.length === 0) {
       finish();
@@ -252,7 +255,12 @@ export function NasView({
   if (!overview) return <p className={styles.muted}>Đang tải…</p>;
   if (!overview.enabled) return <p className={styles.notice}>Kho NAS chưa được bật.</p>;
   if (!overview.account) {
-    return <p className={styles.notice}>Tài khoản của bạn chưa được ghép với tài khoản NAS. Liên hệ quản trị.</p>;
+    return (
+      <div className={styles.notice} role="status">
+        <strong>Chưa liên kết tài khoản NAS</strong>
+        <p className={styles.muted}>Quản trị ghép tài khoản NAS cho bạn ở Dung lượng → Kết nối NAS.</p>
+      </div>
+    );
   }
   if (overview.shares.length === 0) {
     return <p className={styles.notice}>{link ? 'Bạn không có quyền xem mục này.' : 'Bạn chưa được cấp quyền thư mục nào trên NAS.'}</p>;
@@ -491,7 +499,8 @@ export function NasView({
             type="button"
             className={styles.nasShare}
             data-active={item.name === share?.name}
-            title={item.label}
+            data-personal={item.personal ? 'true' : undefined}
+            title={item.personal ? `${item.label} (${overview.account})` : item.label}
             onClick={() => {
               setShare(item);
               setQuery('');
@@ -499,7 +508,7 @@ export function NasView({
               setPath('');
             }}
           >
-            <Folder size={15} />
+            {item.personal ? <House size={15} /> : <Folder size={15} />}
             <span>{item.label}</span>
           </button>
         ))}
@@ -613,7 +622,7 @@ export function NasView({
           <p className={styles.notice}>Chưa hiện hết kết quả. Gõ thêm từ khoá hoặc mở thư mục con rồi tìm lại để thu hẹp.</p>
         ) : null}
         {searchError ? <p className={styles.alert}>{searchError}</p> : null}
-        {listError && !inSearch ? <p className={styles.alert}>{listError}</p> : null}
+        {listError && !inSearch ? <p className={share?.personal ? styles.notice : styles.alert}>{listError}</p> : null}
 
         <div className={styles.tableScroll}>
           <table className={styles.storageTable}>
