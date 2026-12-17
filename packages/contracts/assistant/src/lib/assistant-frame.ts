@@ -28,6 +28,14 @@ export const ASSISTANT_MESSAGE = {
   formReady: 'savina-assistant:form-ready',
   /** Trang form nhúng báo chiều cao nội dung để card co giãn theo. */
   formSize: 'savina-assistant:form-size',
+  /** Khung chat yêu cầu Trợ lý thao tác trực tiếp trên màn hình ERP hiện tại. */
+  screenRun: 'savina-assistant:screen-run',
+  /** Khung chat yêu cầu dừng phiên thao tác màn hình đang chạy. */
+  screenStop: 'savina-assistant:screen-stop',
+  /** Khung ERP báo tiến độ/kết quả phiên thao tác màn hình về khung chat. */
+  screenStatus: 'savina-assistant:screen-status',
+  /** Khung ERP báo khả năng bật/tắt thao tác màn hình cho khung chat khi sẵn sàng. */
+  screenCapability: 'savina-assistant:screen-capability',
 } as const;
 
 export type AssistantMessageType =
@@ -76,6 +84,36 @@ export interface AssistantAsk {
   readonly page: string;
 }
 
+/** Chế độ hỏi xác nhận trước khi Trợ lý bấm nút có thể thay đổi dữ liệu. */
+export type ScreenConfirmMode = 'all-mutations' | 'destructive-only';
+
+/** Trạng thái vòng đời của một phiên thao tác trực tiếp trên màn hình ERP. */
+export type ScreenRunStatus = 'running' | 'confirming' | 'completed' | 'stopped' | 'error';
+
+export interface AssistantScreenRunRequest {
+  readonly runId: string;
+  readonly task: string;
+}
+
+export interface AssistantScreenStopRequest {
+  readonly runId?: string;
+}
+
+export interface AssistantScreenStatus {
+  readonly runId: string;
+  readonly status: ScreenRunStatus;
+  readonly step?: number;
+  readonly maxSteps?: number;
+  readonly message?: string;
+  readonly action?: string;
+}
+
+export interface AssistantScreenCapability {
+  readonly enabled: boolean;
+  readonly maxSteps: number;
+  readonly confirmMode: ScreenConfirmMode;
+}
+
 export type AssistantFrameMessage =
   | { readonly type: typeof ASSISTANT_MESSAGE.page; readonly page: string }
   | { readonly type: typeof ASSISTANT_MESSAGE.ready }
@@ -85,9 +123,15 @@ export type AssistantFrameMessage =
   | { readonly type: typeof ASSISTANT_MESSAGE.formReady; readonly requestId: string }
   | { readonly type: typeof ASSISTANT_MESSAGE.formSize; readonly requestId: string; readonly height: number }
   | ({ readonly type: typeof ASSISTANT_MESSAGE.action } & AssistantActionRequest)
-  | ({ readonly type: typeof ASSISTANT_MESSAGE.result } & AssistantActionResult);
+  | ({ readonly type: typeof ASSISTANT_MESSAGE.result } & AssistantActionResult)
+  | ({ readonly type: typeof ASSISTANT_MESSAGE.screenRun } & AssistantScreenRunRequest)
+  | ({ readonly type: typeof ASSISTANT_MESSAGE.screenStop } & AssistantScreenStopRequest)
+  | ({ readonly type: typeof ASSISTANT_MESSAGE.screenStatus } & AssistantScreenStatus)
+  | ({ readonly type: typeof ASSISTANT_MESSAGE.screenCapability } & AssistantScreenCapability);
 
 const OUTCOMES: readonly string[] = ['saved', 'cancelled', 'unavailable', 'failed'];
+const SCREEN_CONFIRM_MODES: readonly string[] = ['all-mutations', 'destructive-only'];
+const SCREEN_RUN_STATUSES: readonly string[] = ['running', 'confirming', 'completed', 'stopped', 'error'];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -95,6 +139,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function optionalString(value: unknown): boolean {
   return value === undefined || typeof value === 'string';
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isNonNegativeFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function optionalNonNegativeFiniteNumber(value: unknown): boolean {
+  return value === undefined || isNonNegativeFiniteNumber(value);
 }
 
 /** Kiểm hình dạng tin nhắn nhận qua `postMessage`; không thay cho việc kiểm `event.origin`. */
@@ -136,6 +192,25 @@ export function isAssistantFrameMessage(value: unknown): value is AssistantFrame
         optionalString(value['label']) &&
         optionalString(value['href']) &&
         optionalString(value['message'])
+      );
+    case ASSISTANT_MESSAGE.screenRun:
+      return isNonEmptyString(value['runId']) && isNonEmptyString(value['task']);
+    case ASSISTANT_MESSAGE.screenStop:
+      return value['runId'] === undefined || isNonEmptyString(value['runId']);
+    case ASSISTANT_MESSAGE.screenStatus:
+      return (
+        isNonEmptyString(value['runId']) &&
+        SCREEN_RUN_STATUSES.includes(value['status'] as string) &&
+        optionalNonNegativeFiniteNumber(value['step']) &&
+        optionalNonNegativeFiniteNumber(value['maxSteps']) &&
+        optionalString(value['message']) &&
+        optionalString(value['action'])
+      );
+    case ASSISTANT_MESSAGE.screenCapability:
+      return (
+        typeof value['enabled'] === 'boolean' &&
+        isNonNegativeFiniteNumber(value['maxSteps']) &&
+        SCREEN_CONFIRM_MODES.includes(value['confirmMode'] as string)
       );
     default:
       return false;
