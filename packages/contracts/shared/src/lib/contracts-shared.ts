@@ -878,6 +878,16 @@ export interface LinkSharedNasAccountRequest {
   readonly erpUserId?: string | null;
 }
 
+/**
+ * Thư mục cá nhân trên Synology: thư mục chia sẻ `homes` chứa một thư mục cho mỗi tài khoản (`homes/<tài khoản>`);
+ * `home` là thư mục chia sẻ ảo của DSM trỏ về thư mục của chính người đang xem. Trong Kho NAS, `home` là "Thư mục của tôi"
+ * (gốc là `homes/<tài khoản NAS ghép với người xem>`). Ai không được DSM cấp quyền trên cả `homes` thì trong `homes` chỉ vào
+ * được thư mục của chính mình.
+ */
+export const SHARED_NAS_HOMES_SHARE = 'homes';
+export const SHARED_NAS_HOME_SHARE = 'home';
+export const SHARED_NAS_HOME_LABEL = 'Thư mục của tôi';
+
 /** Thư mục chia sẻ người đang xem được vào, kèm quyền và lý do (nhóm hay tài khoản nào cho quyền đó). */
 export interface SharedNasShare {
   readonly name: string;
@@ -886,6 +896,8 @@ export interface SharedNasShare {
   readonly via: readonly string[];
   /** NAS cho ghi nhưng người này không có quyền ghi tài liệu của phân hệ trong ERP. */
   readonly writeCappedByErp: boolean;
+  /** Thư mục cá nhân của người xem (`name` = `home`, gốc là `homes/<tài khoản NAS>`). */
+  readonly personal?: boolean;
 }
 
 export interface SharedNasOverview {
@@ -912,6 +924,8 @@ export interface SharedNasListing {
   readonly path: string;
   readonly access: Exclude<SharedNasAccess, 'none'>;
   readonly canWrite: boolean;
+  /** Chỉ với `home`: tên thư mục cá nhân trên NAS (`homes/<homeFolder>`). */
+  readonly homeFolder?: string;
   readonly entries: readonly SharedNasEntry[];
   readonly total: number;
   readonly offset: number;

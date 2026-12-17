@@ -49,7 +49,8 @@ const PEOPLE: TenantPerson[] = [
   { id: 'u-admin', name: 'Quản Trị Viên', active: true },
 ];
 
-function setup(options: { connection?: Partial<NasConnectionRow> | null } = {}) {
+function setup(options: { connection?: Partial<NasConnectionRow> | null; homeFolders?: readonly string[] } = {}) {
+  const homeFolders = options.homeFolders ?? [];
   const state: {
     connection?: NasConnectionRow;
     accounts: NasAccountRecord[];
@@ -131,6 +132,10 @@ function setup(options: { connection?: Partial<NasConnectionRow> | null } = {}) 
     },
     list: async (_credentials, fullPath) => {
       calls.push(`list ${fullPath}`);
+      if (fullPath === '/homes') {
+        const entries = ['@eaDir', ...homeFolders].map((name) => ({ name, path: `/homes/${name}`, isDir: true }));
+        return { total: entries.length, entries };
+      }
       return {
         total: 3,
         entries: [
@@ -159,6 +164,13 @@ function setup(options: { connection?: Partial<NasConnectionRow> | null } = {}) 
         '/SAVINA/HỢP ĐỒNG/Báo giá.pdf': { isDir: false, sizeBytes: 1200 },
         '/KINH DOANH/Mật.pdf': { isDir: false, sizeBytes: 9 },
       };
+      // Thư mục cá nhân giả: `/homes/<thư mục có thật>` là thư mục; bên trong, tên có đuôi là tệp.
+      const homes = /^\/homes\/([^/]+)(\/.*)?$/.exec(fullPath);
+      if (homes && homeFolders.includes(homes[1]!)) {
+        const name = fullPath.split('/').pop()!;
+        const isDir = !homes[2] || !/\.[a-z]+$/i.test(name);
+        return { name, path: fullPath, isDir, sizeBytes: isDir ? undefined : 5 };
+      }
       const entry = known[fullPath];
       return entry ? { name: fullPath.split('/').pop()!, path: fullPath, modifiedAt: '2026-12-01T00:00:00.000Z', ...entry } : undefined;
     },
@@ -265,7 +277,7 @@ describe('NasService – duyệt và thao tác tệp', () => {
     const { service } = await synced();
     const stranger = actor({ userId: 'u-la' });
     expect((await service.overview(stranger)).shares).toEqual([]);
-    await expect(service.list(stranger, 'SAVINA', '')).rejects.toThrow(/chưa được ghép/);
+    await expect(service.list(stranger, 'SAVINA', '')).rejects.toThrow(/Chưa liên kết tài khoản NAS/);
     const off = setup({ connection: { enabled: false } });
     await expect(off.service.overview(actor())).resolves.toEqual({ enabled: false, label: '', shares: [] });
     await expect(off.service.list(actor(), 'SAVINA', '')).rejects.toBeInstanceOf(SharedNasNotFoundError);
@@ -419,5 +431,248 @@ describe('NasService – duyệt và thao tác tệp', () => {
       { principalType: 'group', principalName: 'users', rule: 'read', members: 4 },
       { principalType: 'group', principalName: 'Văn Thư', rule: 'write', members: 2 },
     ]);
+  });
+});
+
+describe('NasService – thư mục cá nhân (homes, home)', () => {
+  const account = (name: string, erpUserId: string, groups: string[] = ['users'], patch: Partial<NasAccountRecord> = {}): NasAccountRecord => ({
+    name,
+    description: '',
+    disabled: false,
+    groups,
+    erpUserId,
+    linkSource: 'manual',
+    ...patch,
+  });
+
+  /** NAS như savina: `homes` chỉ nhóm administrators có Đọc/Ghi; người thường không có dòng quyền nào trên `homes`. */
+  function homes(options: { shares?: NasConnectionRow['shares']; homeFolders?: readonly string[] } = {}) {
+    const context = setup({
+      connection: { shares: options.shares ?? [{ name: 'SAVINA' }, { name: 'homes', label: 'DL CÁ NHÂN' }] },
+      homeFolders: options.homeFolders ?? ['thuyptd', 'baodt', 'ChiHN', 'admin', 'docgia'],
+    });
+    context.state.accounts = [
+      account('thuyptd', 'u-thuy'),
+      account('baodt', 'u-bao'),
+      account('chihn', 'u-chi'),
+      account('admin', 'u-nas-admin', ['administrators', 'users']),
+      account('docgia', 'u-doc', ['users', 'Đọc homes']),
+      account('moi', 'u-moi'),
+      account('quantri', 'u-admin'),
+      account('bichan', 'u-chan'),
+      account('nghiviec', 'u-nghi', ['users'], { disabled: true }),
+      account('../baodt', 'u-xau'),
+    ];
+    context.state.rules = [
+      { share: 'SAVINA', principalType: 'group', principalName: 'users', rule: 'read' },
+      { share: 'homes', principalType: 'group', principalName: 'administrators', rule: 'write' },
+      { share: 'homes', principalType: 'group', principalName: 'Đọc homes', rule: 'read' },
+      { share: 'homes', principalType: 'user', principalName: 'bichan', rule: 'deny' },
+    ];
+    return context;
+  }
+  const thuy = actor();
+  const nasAdmin = actor({ userId: 'u-nas-admin' });
+  // Quản trị ERP (tenant admin) nhưng tài khoản NAS ghép với họ là người thường.
+  const erpAdmin = actor({ userId: 'u-admin', isTenantAdmin: true, canManage: true });
+
+  it('tổng quan: người thường thấy "Thư mục của tôi" (không thấy cả homes); người có quyền homes thấy cả hai', async () => {
+    const { service } = homes();
+    const mine = await service.overview(thuy);
+    expect(mine.shares.map((share) => [share.name, share.label, share.access, share.personal ?? false])).toEqual([
+      ['home', 'Thư mục của tôi', 'write', true],
+      ['SAVINA', 'SAVINA', 'read', false],
+    ]);
+    const admin = await service.overview(nasAdmin);
+    expect(admin.shares.map((share) => share.name)).toEqual(['home', 'SAVINA', 'homes']);
+    expect(admin.shares.find((share) => share.name === 'homes')).toMatchObject({ label: 'DL CÁ NHÂN', access: 'write' });
+    expect((await service.overview(actor({ canWriteDocuments: false }))).shares[0]).toMatchObject({ name: 'home', writeCappedByErp: true });
+    // Bị đặt Không truy cập trên homes, hay tài khoản NAS bị khoá: không có thư mục cá nhân.
+    expect((await service.overview(actor({ userId: 'u-chan' }))).shares.map((share) => share.name)).toEqual(['SAVINA']);
+    expect((await service.overview(actor({ userId: 'u-nghi' }))).shares).toEqual([]);
+  });
+
+  it('tổng quan: cấu hình có cả "home" (ảo) và "homes" chỉ hiện một mục cá nhân, dùng tên hiển thị của "home"', async () => {
+    const { service } = homes({ shares: [{ name: 'home', label: 'Của tôi' }, { name: 'homes' }, { name: 'SAVINA' }] });
+    const overview = await service.overview(thuy);
+    expect(overview.shares.map((share) => [share.name, share.label])).toEqual([
+      ['home', 'Của tôi'],
+      ['SAVINA', 'SAVINA'],
+    ]);
+  });
+
+  it('Thư mục của tôi: gốc là /homes/<tài khoản>, đọc/ghi/xoá như chủ (không cần quyền xoá Kho NAS); không bao giờ gọi /home của tài khoản kết nối', async () => {
+    const { service, calls, state } = homes();
+    const listing = await service.list(thuy, 'home', '');
+    expect(calls).toContain('list /homes/thuyptd');
+    expect(listing).toMatchObject({ share: 'home', path: '', homeFolder: 'thuyptd', access: 'write', canWrite: true, canDelete: true });
+    expect(listing.entries.map((entry) => entry.path)).toEqual(['HỢP ĐỒNG', 'Báo giá.pdf']);
+    await service.list(thuy, 'home', 'HỢP ĐỒNG/');
+    expect(calls).toContain('list /homes/thuyptd/HỢP ĐỒNG');
+
+    const ticket = await service.download(thuy, 'home', 'HỢP ĐỒNG/HĐ 01.pdf', 'preview');
+    expect(ticket.downloadUrl).toBe('/files/get:/homes/thuyptd/HỢP ĐỒNG/HĐ 01.pdf:inline');
+    await expect(service.uploadTicket(thuy, 'home', { path: 'Mới', fileName: 'a.pdf', sizeBytes: 3 })).resolves.toMatchObject({
+      uploadUrl: '/files/put:/homes/thuyptd/Mới:a.pdf:3',
+    });
+    await service.createFolder(thuy, 'home', { path: '', name: 'Năm 2026' });
+    await service.rename(thuy, 'home', { path: 'Năm 2026', name: 'Năm 2027' });
+    await service.move(thuy, 'home', { paths: ['Báo giá.pdf'], to: 'Năm 2027' });
+    await service.remove(thuy, 'home', { path: 'Năm 2027/Báo giá.pdf' });
+    expect(calls.slice(-4)).toEqual([
+      'mkdir /homes/thuyptd Năm 2026',
+      'rename /homes/thuyptd/Năm 2026 Năm 2027',
+      'move /homes/thuyptd/Báo giá.pdf -> /homes/thuyptd/Năm 2027',
+      'remove /homes/thuyptd/Năm 2027/Báo giá.pdf',
+    ]);
+    expect(calls.some((call) => / \/home(\/| |$)/.test(call))).toBe(false);
+    // Nhật ký ghi vị trí thật trên NAS.
+    expect(state.logs.map((log) => `${log.action} ${log.share}:${log.path}`)).toEqual([
+      'view homes:thuyptd/HỢP ĐỒNG/HĐ 01.pdf',
+      'upload homes:thuyptd/Mới/a.pdf',
+      'create_folder homes:thuyptd/Năm 2026',
+      'rename homes:thuyptd/Năm 2026',
+      'move homes:thuyptd/Báo giá.pdf',
+      'delete homes:thuyptd/Năm 2027/Báo giá.pdf',
+    ]);
+    // Gốc thư mục cá nhân không đổi tên, xoá được (đường dẫn trống).
+    await expect(service.remove(thuy, 'home', { path: '' })).rejects.toBeInstanceOf(SharedValidationError);
+  });
+
+  it('Thư mục của tôi: thư mục trên NAS khác hoa thường vẫn tìm đúng; chưa có thư mục thì báo rõ; tên tài khoản lạ không ghép vào đường dẫn', async () => {
+    const { service, calls } = homes();
+    await expect(service.list(actor({ userId: 'u-chi' }), 'home', '')).resolves.toMatchObject({ homeFolder: 'ChiHN' });
+    expect(calls).toContain('list /homes');
+    expect(calls).toContain('list /homes/ChiHN');
+    await expect(service.list(actor({ userId: 'u-moi' }), 'home', '')).rejects.toThrow(/Chưa có thư mục cá nhân trên NAS/);
+    await expect(service.list(actor({ userId: 'u-moi' }), 'home', '')).rejects.toBeInstanceOf(SharedNasNotFoundError);
+    const before = calls.length;
+    await expect(service.list(actor({ userId: 'u-xau' }), 'home', '')).rejects.toThrow(/Chưa có thư mục cá nhân/);
+    expect(calls.slice(before)).toEqual([]);
+  });
+
+  it('Thư mục của tôi: chặn vượt thư mục; đường dẫn tuyệt đối vẫn tính trong thư mục của mình', async () => {
+    const { service, calls } = homes();
+    for (const bad of ['../baodt', 'a/../../baodt', '..', 'a\\..\\b', 'a\0b']) {
+      await expect(service.list(thuy, 'home', bad)).rejects.toBeInstanceOf(SharedValidationError);
+      await expect(service.download(thuy, 'home', `${bad}/x.pdf`)).rejects.toBeInstanceOf(SharedValidationError);
+      await expect(service.uploadTicket(thuy, 'home', { path: bad, fileName: 'x.pdf', sizeBytes: 1 })).rejects.toBeInstanceOf(SharedValidationError);
+      await expect(service.move(thuy, 'home', { paths: ['a.pdf'], to: bad })).rejects.toBeInstanceOf(SharedValidationError);
+    }
+    await expect(service.uploadTicket(thuy, 'home', { path: '', fileName: '../x.pdf', sizeBytes: 1 })).rejects.toBeInstanceOf(SharedValidationError);
+    await expect(service.rename(thuy, 'home', { path: 'a.pdf', name: '../../baodt/a.pdf' })).rejects.toBeInstanceOf(SharedValidationError);
+    await service.list(thuy, 'home', '/baodt');
+    expect(calls.at(-1)).toBe('list /homes/thuyptd/baodt');
+  });
+
+  it('homes với người thường: gốc chỉ thấy thư mục của mình; trong thư mục của mình làm như chủ', async () => {
+    const { service, calls } = homes();
+    const root = await service.list(thuy, 'homes', '');
+    expect(root).toMatchObject({ access: 'read', canWrite: false, total: 1 });
+    expect(root.entries).toEqual([{ name: 'thuyptd', path: 'thuyptd', isDir: true }]);
+    expect(calls).not.toContain('list /homes');
+    await expect(service.list(thuy, 'homes', 'thuyptd/HỢP ĐỒNG')).resolves.toMatchObject({ access: 'write', canWrite: true, canDelete: true });
+    expect(calls).toContain('list /homes/thuyptd/HỢP ĐỒNG');
+    await service.move(thuy, 'homes', { paths: ['thuyptd/a.pdf'], to: 'thuyptd/Con' });
+    expect(calls.at(-1)).toBe('move /homes/thuyptd/a.pdf -> /homes/thuyptd/Con');
+    // Tìm từ gốc homes: chỉ tìm trong thư mục của mình.
+    await service.search(thuy, 'homes', '', 'hđ');
+    expect(calls).toContain('search /homes/thuyptd hđ 200');
+    // Chính thư mục cá nhân không đổi tên, xoá, chuyển được.
+    await expect(service.rename(thuy, 'homes', { path: 'thuyptd', name: 'khac' })).rejects.toThrow(/thư mục cá nhân/);
+    await expect(service.remove(thuy, 'homes', { path: 'thuyptd' })).rejects.toThrow(/thư mục cá nhân/);
+    // Gốc homes không ghi được.
+    await expect(service.createFolder(thuy, 'homes', { path: '', name: 'x' })).rejects.toBeInstanceOf(SharedForbiddenError);
+    await expect(service.uploadTicket(thuy, 'homes', { path: '', fileName: 'x.pdf', sizeBytes: 1 })).rejects.toBeInstanceOf(SharedForbiddenError);
+  });
+
+  it('IDOR: sửa đường dẫn sang thư mục người khác bị chặn ở MỌI thao tác, kể cả khác hoa thường, và không gọi NAS', async () => {
+    const { service, calls } = homes();
+    await service.list(thuy, 'home', '');
+    const before = calls.length;
+    const forbidden = [
+      service.list(thuy, 'homes', 'baodt'),
+      service.list(thuy, 'homes', 'baodt/HỢP ĐỒNG'),
+      service.list(thuy, 'homes', 'THUYPTD'),
+      service.search(thuy, 'homes', 'baodt', 'hđ'),
+      service.download(thuy, 'homes', 'baodt/Lương.pdf'),
+      service.download(thuy, 'homes', 'baodt/Lương.pdf', 'preview'),
+      service.uploadTicket(thuy, 'homes', { path: 'baodt', fileName: 'x.pdf', sizeBytes: 1 }),
+      service.createFolder(thuy, 'homes', { path: 'baodt', name: 'x' }),
+      service.rename(thuy, 'homes', { path: 'baodt/a.pdf', name: 'b.pdf' }),
+      service.remove(thuy, 'homes', { path: 'baodt/a.pdf' }),
+      // Kéo từ thư mục người khác về thư mục mình, hay từ thư mục mình sang thư mục người khác.
+      service.move(thuy, 'homes', { paths: ['baodt/a.pdf'], to: 'thuyptd' }),
+      service.move(thuy, 'homes', { paths: ['thuyptd/a.pdf'], to: 'baodt' }),
+      service.move(thuy, 'homes', { paths: ['thuyptd/a.pdf', 'baodt/b.pdf'], to: 'thuyptd/Con' }),
+      service.move(thuy, 'homes', { paths: ['thuyptd/a.pdf'], to: '' }),
+    ];
+    for (const attempt of forbidden) await expect(attempt).rejects.toBeInstanceOf(SharedForbiddenError);
+    expect(calls.slice(before).filter((call) => call.includes('baodt') || call.includes('THUYPTD'))).toEqual([]);
+    // Liên kết tới thư mục người khác: cùng một câu "không có quyền", không hỏi NAS về mục đó.
+    await expect(service.linkPreview(thuy, 'homes', 'baodt/Lương.pdf')).resolves.toEqual({ status: 'no_access', message: 'Bạn không có quyền xem mục này.' });
+    expect(calls.slice(before).filter((call) => call.includes('baodt'))).toEqual([]);
+  });
+
+  it('người được DSM cấp quyền cả homes duyệt toàn bộ như hiện nay; quản trị ERP KHÔNG tự xem thư mục người khác', async () => {
+    const { service, calls } = homes();
+    const root = await service.list(nasAdmin, 'homes', '');
+    expect(calls).toContain('list /homes');
+    expect(root.entries.map((entry) => entry.name)).toEqual(['thuyptd', 'baodt', 'ChiHN', 'admin', 'docgia']);
+    await expect(service.list(nasAdmin, 'homes', 'baodt')).resolves.toMatchObject({ access: 'write', canWrite: true, canDelete: false });
+    await service.rename(nasAdmin, 'homes', { path: 'baodt/a.pdf', name: 'b.pdf' });
+    expect(calls.at(-1)).toBe('rename /homes/baodt/a.pdf b.pdf');
+    // Chỉ đọc cả homes (nhóm "Đọc homes"): đọc được thư mục người khác, không ghi; thư mục của mình vẫn ghi như chủ.
+    const reader = actor({ userId: 'u-doc' });
+    await expect(service.list(reader, 'homes', 'baodt')).resolves.toMatchObject({ access: 'read', canWrite: false });
+    await expect(service.uploadTicket(reader, 'homes', { path: 'baodt', fileName: 'x.pdf', sizeBytes: 1 })).rejects.toThrow(/chỉ có quyền đọc/);
+    await expect(service.uploadTicket(reader, 'homes', { path: 'docgia', fileName: 'x.pdf', sizeBytes: 1 })).resolves.toMatchObject({
+      uploadUrl: '/files/put:/homes/docgia:x.pdf:1',
+    });
+    // Quản trị ERP ghép với tài khoản NAS thường.
+    await expect(service.list(erpAdmin, 'homes', 'baodt')).rejects.toBeInstanceOf(SharedForbiddenError);
+    await expect(service.download(erpAdmin, 'homes', 'baodt/Lương.pdf')).rejects.toBeInstanceOf(SharedForbiddenError);
+    await expect(service.list(erpAdmin, 'homes', '')).resolves.toMatchObject({ entries: [] });
+  });
+
+  it('chưa ghép tài khoản NAS, bị chặn homes, tài khoản khoá, homes không được ánh xạ: không vào được thư mục cá nhân', async () => {
+    const { service } = homes();
+    await expect(service.list(actor({ userId: 'u-la' }), 'home', '')).rejects.toThrow(/Chưa liên kết tài khoản NAS/);
+    await expect(service.list(actor({ userId: 'u-chan' }), 'home', '')).rejects.toBeInstanceOf(SharedForbiddenError);
+    await expect(service.list(actor({ userId: 'u-chan' }), 'homes', 'bichan')).rejects.toBeInstanceOf(SharedForbiddenError);
+    await expect(service.list(actor({ userId: 'u-nghi' }), 'home', '')).rejects.toBeInstanceOf(SharedForbiddenError);
+    const plain = homes({ shares: [{ name: 'SAVINA' }] });
+    await expect(plain.service.list(thuy, 'home', '')).rejects.toBeInstanceOf(SharedNasNotFoundError);
+    expect((await plain.service.overview(thuy)).shares.map((share) => share.name)).toEqual(['SAVINA']);
+  });
+
+  it('ERP chỉ cho xem: thư mục cá nhân chỉ đọc', async () => {
+    const { service } = homes();
+    const reader = actor({ canWriteDocuments: false });
+    await expect(service.list(reader, 'home', '')).resolves.toMatchObject({ access: 'write', canWrite: false, canDelete: false });
+    await expect(service.uploadTicket(reader, 'home', { fileName: 'a.pdf', sizeBytes: 1 })).rejects.toThrow(/tài khoản ERP/);
+  });
+
+  it('liên kết: home của người xem; homes/<mình>/… mở trong Thư mục của tôi; chưa có thư mục thì báo', async () => {
+    const { service } = homes();
+    await expect(service.linkPreview(thuy, 'home', 'HĐ.pdf')).resolves.toMatchObject({
+      status: 'ok',
+      share: 'home',
+      shareLabel: 'Thư mục của tôi',
+      path: 'HĐ.pdf',
+      isDir: false,
+      folderPath: '',
+    });
+    await expect(service.linkPreview(thuy, 'homes', 'thuyptd/Con/HĐ.pdf')).resolves.toMatchObject({ status: 'ok', share: 'home', path: 'Con/HĐ.pdf', folderPath: 'Con' });
+    await expect(service.linkPreview(thuy, 'homes', '')).resolves.toMatchObject({ status: 'ok', share: 'home', path: '' });
+    await expect(service.linkPreview(nasAdmin, 'homes', 'thuyptd/HĐ.pdf')).resolves.toMatchObject({ status: 'ok', share: 'homes', path: 'thuyptd/HĐ.pdf' });
+    await expect(service.linkPreview(actor({ userId: 'u-moi' }), 'home', 'a.pdf')).resolves.toMatchObject({ status: 'missing', message: expect.stringMatching(/Chưa có thư mục cá nhân/) });
+    await expect(service.linkPreview(thuy, 'home', '../baodt/a.pdf')).rejects.toBeInstanceOf(SharedValidationError);
+  });
+
+  it('đồng bộ: không hỏi bảng quyền của "home" ảo (DSM trả 402)', async () => {
+    const { service, calls } = homes({ shares: [{ name: 'home' }, { name: 'homes' }, { name: 'SAVINA' }] });
+    await service.sync(admin);
+    expect(calls).toContain('directory homes,SAVINA');
   });
 });
