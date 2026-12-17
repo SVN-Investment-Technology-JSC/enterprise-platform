@@ -24,7 +24,10 @@ import {
   Users,
   Video,
   VideoOff,
+  Volume2,
   VolumeX,
+  Wifi,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -262,15 +265,32 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
   const elapsed = useElapsed(call?.answeredAt);
   const canShare = typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
 
-  // Rời trang khi đang gọi sẽ ngắt cuộc gọi: nhắc trước.
+  // Rời trang khi đang gọi sẽ ngắt cuộc gọi: nhắc trước. Trang đóng thật thì báo máy chủ cho mình rời NGAY (không chờ thời gian nối lại).
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = '';
     };
+    const leave = () => controller.leaveOnUnload();
     window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, []);
+    window.addEventListener('pagehide', leave);
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      window.removeEventListener('pagehide', leave);
+    };
+  }, [controller]);
+
+  // Trình duyệt chặn phát tiếng: thao tác ĐẦU TIÊN của người dùng ở bất kỳ đâu trên trang (bấm, gõ phím) cũng mở lại tiếng.
+  useEffect(() => {
+    if (!snapshot.audioBlocked) return undefined;
+    const unlock = () => controller.startAudio();
+    document.addEventListener('pointerdown', unlock, true);
+    document.addEventListener('keydown', unlock, true);
+    return () => {
+      document.removeEventListener('pointerdown', unlock, true);
+      document.removeEventListener('keydown', unlock, true);
+    };
+  }, [controller, snapshot.audioBlocked]);
 
   useEffect(() => controller.setChatOpen(panel === 'chat' && !minimized), [controller, panel, minimized]);
 
@@ -339,6 +359,11 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
         {elapsed ? <span className={styles.callBadge}>{elapsed}</span> : meeting ? null : <span className={styles.callBadge}>Đang đổ chuông</span>}
         {snapshot.isHost ? <span className={styles.callBadge}>Chủ phòng</span> : null}
         {snapshot.connection !== 'connected' ? <span className={`${styles.callBadge} ${styles.callBadgeWarn}`}>{snapshot.connection === 'reconnecting' ? 'Đang nối lại...' : 'Đang kết nối...'}</span> : null}
+        {snapshot.connection === 'connected' && (snapshot.quality === 'poor' || snapshot.quality === 'lost') ? (
+          <span className={`${styles.callBadge} ${styles.callBadgeWarn}`} role="status" title="Đường truyền của bạn đang kém, tiếng/hình có thể bị giật">
+            {snapshot.quality === 'lost' ? <WifiOff aria-hidden="true" size={12} /> : <Wifi aria-hidden="true" size={12} />} Mạng yếu
+          </span>
+        ) : null}
         <span className={styles.spacer} />
         {meeting ? (
           <button type="button" className={styles.ctl} aria-label="Sao chép link cuộc họp" title="Sao chép link cuộc họp để mời người khác" onClick={() => void copyLink()}>
@@ -362,6 +387,11 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
 
       <div className={styles.callBody}>
         {snapshot.connection === 'reconnecting' ? <div className={styles.banner}>Mất kết nối, đang nối lại...</div> : null}
+        {snapshot.audioBlocked && snapshot.connection !== 'reconnecting' ? (
+          <button type="button" className={`${styles.banner} ${styles.bannerAction}`} onClick={() => controller.startAudio()}>
+            <Volume2 aria-hidden="true" size={16} /> Bấm để bật âm thanh
+          </button>
+        ) : null}
         {snapshot.recordingBy.length > 0 ? (
           <div className={`${styles.banner} ${styles.recBanner}`} role="status">
             <Circle aria-hidden="true" className={styles.recIcon} />

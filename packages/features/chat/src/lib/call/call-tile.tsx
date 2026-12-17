@@ -58,6 +58,11 @@ export function ParticipantTile({
       <span className={styles.tileName}>
         {!screen && !participant.micOn ? <MicOff aria-label="Đã tắt micro" /> : !screen ? <Mic aria-hidden="true" /> : null}
         {screen ? `Màn hình của ${name}` : participant.isLocal ? `${name} (Bạn)` : name}
+        {!screen && !participant.isLocal && (participant.quality === 'poor' || participant.quality === 'lost') ? (
+          <span className={styles.tileWeak} title="Đường truyền của người này đang kém">
+            Mạng yếu
+          </span>
+        ) : null}
       </span>
       {onPin ? (
         <button type="button" className={`${styles.round} ${styles.tilePin}`} aria-label={pinned ? `Bỏ ghim ${name}` : `Ghim ${name}`} title={pinned ? `Bỏ ghim ${name}` : `Ghim ${name} làm khung chính`} onClick={onPin}>

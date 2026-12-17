@@ -7,6 +7,8 @@ import type { CallChatMessage } from '@enterprise-platform/contracts-realtime';
 
 export type CallConnection = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 export type CallDeviceKind = 'audioinput' | 'videoinput' | 'audiooutput';
+/** Chất lượng đường truyền của một người do LiveKit đo (mất gói, trễ, giật). */
+export type CallQuality = 'excellent' | 'good' | 'poor' | 'lost' | 'unknown';
 
 /** Một người trong phòng, đúng như giao diện cần vẽ (cập nhật lại mỗi khi phòng đổi). */
 export interface CallParticipantView {
@@ -20,6 +22,8 @@ export interface CallParticipantView {
   /** Luồng hình camera / màn hình chia sẻ để gắn vào thẻ video (`track.attach(element)`). */
   readonly cameraTrack?: AttachableTrack;
   readonly screenTrack?: AttachableTrack;
+  /** Chất lượng mạng của người này; vắng = chưa đo. */
+  readonly quality?: CallQuality;
 }
 
 export interface AttachableTrack {
@@ -56,6 +60,11 @@ export interface CallRoomHandlers {
   /** Bị đưa ra khỏi phòng (mời ra, đóng phòng, mất kết nối hẳn). */
   readonly onDisconnected: (reason: 'removed' | 'closed' | 'lost') => void;
   readonly onDeviceError: (error: unknown, kind: CallDeviceKind | undefined) => void;
+  /**
+   * Trình duyệt CHẶN phát tiếng (chính sách tự phát: trang chưa có thao tác của người dùng, hay gặp ở cửa sổ cuộc gọi vừa mở bằng "Nhận"):
+   * `true` = đang không nghe được gì cho tới khi người dùng bấm vào trang; giao diện phải hiện nút "Bật âm thanh" (gọi {@link CallRoom.startAudio}).
+   */
+  readonly onAudioBlocked?: (blocked: boolean) => void;
 }
 
 export interface JoinMedia {
@@ -90,6 +99,8 @@ export interface CallRoom {
   readonly micEnabled: boolean;
   readonly cameraEnabled: boolean;
   readonly screenEnabled: boolean;
+  /** Bật phát tiếng sau khi trình duyệt chặn; PHẢI gọi trong thao tác của người dùng (bấm, gõ phím). */
+  startAudio?(): Promise<void>;
 }
 
 /** Trần bitrate để không nghẹt đường truyền của máy chủ: camera 720p tối đa ~1,2 Mb/s, chia sẻ màn hình ~2,5 Mb/s. */
@@ -106,9 +117,13 @@ class LazyCallRoom implements CallRoom {
   constructor(private readonly handlers: CallRoomHandlers) {}
 
   async connect(url: string, token: string, media: JoinMedia): Promise<void> {
-    const { createRealLiveKitRoom } = await import('./call-room-livekit');
+    const { createRealLiveKitRoom } = await loadLiveKit();
     this.real = createRealLiveKitRoom(this.handlers);
     await this.real.connect(url, token, media);
+  }
+
+  startAudio(): Promise<void> {
+    return this.real?.startAudio?.() ?? Promise.resolve();
   }
 
   disconnect(): void {
@@ -175,4 +190,27 @@ class LazyCallRoom implements CallRoom {
 
 export function createLiveKitCallRoom(handlers: CallRoomHandlers): CallRoom {
   return new LazyCallRoom(handlers);
+}
+
+let liveKitModule: Promise<typeof import('./call-room-livekit')> | null = null;
+
+/** Nạp `livekit-client` một lần (lần sau dùng lại); nạp hỏng thì lần sau thử lại. */
+function loadLiveKit(): Promise<typeof import('./call-room-livekit')> {
+  if (!liveKitModule) {
+    liveKitModule = import('./call-room-livekit').catch((error: unknown) => {
+      liveKitModule = null;
+      throw error;
+    });
+  }
+  return liveKitModule;
+}
+
+/**
+ * Làm nóng trong lúc ĐANG ĐỔ CHUÔNG (trước khi bấm Nhận) để bấm là vào ngay: nạp sẵn thư viện LiveKit và mở sẵn kết nối HTTPS/TLS tới máy chủ
+ * LiveKit (`prepareConnection`, chỉ gửi một yêu cầu kiểm tra, không vào phòng). KHÔNG bật micro/camera, không nghe/thu gì. Lỗi thì bỏ qua.
+ */
+export function prewarmLiveKit(url?: string): void {
+  void loadLiveKit()
+    .then((module) => module.prepareLiveKitConnection(url))
+    .catch(() => undefined);
 }

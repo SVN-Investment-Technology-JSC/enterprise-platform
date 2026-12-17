@@ -1,7 +1,11 @@
 import { callApi } from './call-api';
 
 const mockAuthFetch = jest.fn();
-jest.mock('@enterprise-platform/shared-ui', () => ({ authFetch: (...args: unknown[]) => mockAuthFetch(...args), requestRealtime: jest.fn() }));
+const mockRequestRealtime = jest.fn();
+jest.mock('@enterprise-platform/shared-ui', () => ({
+  authFetch: (...args: unknown[]) => mockAuthFetch(...args),
+  requestRealtime: (...args: unknown[]) => mockRequestRealtime(...args),
+}));
 
 const response = (ok: boolean, status: number, body?: unknown) => ({ ok, status, json: async () => body }) as Response;
 const call = { callId: 'c1', conversationId: 'v1', participants: [{ userId: 'u', status: 'invited' }] };
@@ -33,5 +37,56 @@ describe('callApi.ringing', () => {
     await expect(callApi.ringing()).resolves.toEqual([{ call, ringTimeoutMs: 15_000, ringOn: 'all' }]);
     mockAuthFetch.mockResolvedValue(response(true, 200, { unexpected: true }));
     await expect(callApi.ringing()).resolves.toEqual([]);
+  });
+});
+
+describe('callApi: thao tác REST (nhận một lượt, từ chối, nhịp tim, rời khi đóng trang)', () => {
+  const token = { url: 'wss://lk', token: 'jwt', roomName: 'r', identity: 'u', isHost: false };
+  beforeEach(() => {
+    mockAuthFetch.mockReset();
+    mockRequestRealtime.mockReset();
+  });
+
+  it('acceptWithToken: POST đúng đường, trả ack + thẻ; lỗi nghiệp vụ thành ack lỗi; 404 = máy chủ cũ (null)', async () => {
+    mockAuthFetch.mockResolvedValueOnce(response(true, 200, { ok: true, call, token }));
+    await expect(callApi.acceptWithToken!('c1')).resolves.toEqual({ ack: { ok: true, call }, token });
+    expect(mockAuthFetch.mock.calls[0][0]).toBe('/api/realtime/v1/calls/c1/accept');
+    expect(mockAuthFetch.mock.calls[0][1]).toMatchObject({ method: 'POST' });
+    mockAuthFetch.mockResolvedValueOnce(response(true, 200, { ok: false, error: 'ended', message: 'Cuộc gọi đã kết thúc.' }));
+    await expect(callApi.acceptWithToken!('c1')).resolves.toEqual({ ack: { ok: false, error: 'ended', message: 'Cuộc gọi đã kết thúc.' } });
+    mockAuthFetch.mockResolvedValueOnce(response(false, 404));
+    await expect(callApi.acceptWithToken!('c1')).resolves.toBeNull();
+    mockAuthFetch.mockRejectedValueOnce(new Error('mạng'));
+    await expect(callApi.acceptWithToken!('c1')).resolves.toMatchObject({ ack: { ok: false, error: 'unavailable' } });
+    // Thân thiếu thẻ: không tin.
+    mockAuthFetch.mockResolvedValueOnce(response(true, 200, { ok: true, call }));
+    await expect(callApi.acceptWithToken!('c1')).resolves.toMatchObject({ ack: { ok: false, error: 'unavailable' } });
+  });
+
+  it('decline: REST trước (không cần socket); máy chủ cũ hoặc mất mạng thì socket', async () => {
+    mockAuthFetch.mockResolvedValueOnce(response(true, 200, { ok: true }));
+    await expect(callApi.decline('c1')).resolves.toMatchObject({ ok: true });
+    expect(mockRequestRealtime).not.toHaveBeenCalled();
+    mockAuthFetch.mockResolvedValueOnce(response(false, 404));
+    mockRequestRealtime.mockResolvedValueOnce({ ok: true, call });
+    await expect(callApi.decline('c1')).resolves.toEqual({ ok: true, call });
+    expect(mockRequestRealtime).toHaveBeenCalledWith('call.decline', { callId: 'c1' });
+  });
+
+  it('heartbeat: socket trước; socket chưa nối thì REST', async () => {
+    mockRequestRealtime.mockResolvedValueOnce({ ok: true, call });
+    await expect(callApi.heartbeat('c1')).resolves.toEqual({ ok: true, call });
+    expect(mockAuthFetch).not.toHaveBeenCalled();
+    mockRequestRealtime.mockRejectedValueOnce(new Error('Chưa kết nối máy chủ.'));
+    mockAuthFetch.mockResolvedValueOnce(response(true, 200, { ok: true, call }));
+    await expect(callApi.heartbeat('c1')).resolves.toEqual({ ok: true, call });
+    expect(mockAuthFetch.mock.calls[0][0]).toBe('/api/realtime/v1/calls/c1/heartbeat');
+  });
+
+  it('endOnUnload: gửi beacon tới đường rời của cuộc gọi', () => {
+    const sendBeacon = jest.fn(() => true);
+    Object.defineProperty(navigator, 'sendBeacon', { value: sendBeacon, configurable: true });
+    callApi.endOnUnload!('c1');
+    expect(sendBeacon).toHaveBeenCalledWith('/api/realtime/v1/calls/c1/end', expect.any(Blob));
   });
 });

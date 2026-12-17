@@ -121,7 +121,8 @@ export function IncomingCallDialog({
         <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={onDecline}>
           <PhoneOff aria-hidden="true" /> Từ chối
         </button>
-        <button type="button" className={`${styles.btn} ${styles.btnOk}`} onClick={onAccept} autoFocus>
+        {/* Không tự lấy focus: đang gõ (Enter/Space) không được vô tình nhận máy. */}
+        <button type="button" className={`${styles.btn} ${styles.btnOk}`} onClick={onAccept}>
           {call.media === 'video' ? <Video aria-hidden="true" /> : <Phone aria-hidden="true" />} Nhận
         </button>
       </div>
