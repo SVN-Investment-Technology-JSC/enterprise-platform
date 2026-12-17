@@ -9,6 +9,7 @@ import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
 import { currentPosition, mapLink, QUICK_STICKERS, stickerGlyph } from './extras';
 import { Attachment } from './attachment';
+import { ConnectCallCard } from './call/connect-call-card';
 import { customerApi } from './connect-api';
 import { closeConversationNotifications } from './customer-notify';
 import { SharedPanel } from './shared-panel';
@@ -260,7 +261,7 @@ export function ConnectThread({ backend, conversationId, meId, title, onBack, he
               {!mine && (isGroup || backend.kind === 'staff') ? <span className={styles.sender}>{m.senderName || nameOf(m.senderId)}</span> : null}
               <div className={styles.bubble}>
                 {m.replyTo ? <div className={styles.reply}>{m.replyTo.isDeleted ? 'Tin đã thu hồi' : m.replyTo.excerpt || 'Tệp đính kèm'}</div> : null}
-                {m.isDeleted ? <span className={styles.recalled}>Tin nhắn đã được thu hồi</span> : m.sticker ? <span style={{ fontSize: 48, lineHeight: 1 }} role="img" aria-label="Nhãn dán">{stickerGlyph(m.sticker)}</span> : m.location ? <a className={styles.btn} href={mapLink(m.location.lat, m.location.lng)} target="_blank" rel="noopener noreferrer"><MapPin size={14} /> {m.location.label || 'Vị trí'}</a> : linkify(m.body)}
+                {m.kind === 'call' ? <ConnectCallCard message={m} side={backend.kind} /> : m.isDeleted ? <span className={styles.recalled}>Tin nhắn đã được thu hồi</span> : m.sticker ? <span style={{ fontSize: 48, lineHeight: 1 }} role="img" aria-label="Nhãn dán">{stickerGlyph(m.sticker)}</span> : m.location ? <a className={styles.btn} href={mapLink(m.location.lat, m.location.lng)} target="_blank" rel="noopener noreferrer"><MapPin size={14} /> {m.location.label || 'Vị trí'}</a> : linkify(m.body)}
                 {m.attachments.length > 0 ? (
                   <div className={styles.attach}>{m.attachments.map((a) => <Attachment key={a.id} backend={backend} id={a.id} name={a.fileName} isImage={a.isImage} contentType={a.contentType} />)}</div>
                 ) : null}
@@ -280,7 +281,7 @@ export function ConnectThread({ backend, conversationId, meId, title, onBack, he
                 {pinned.has(m.id) ? <span>đã ghim</span> : null}
                 {mine && data?.members.some((x) => x.lastReadAt && x.lastReadAt >= m.createdAt) ? <span>đã xem</span> : null}
               </div>
-              {!m.isDeleted ? (
+              {!m.isDeleted && m.kind !== 'call' ? (
                 <div className={styles.actions}>
                   <button type="button" className={styles.iconBtn} onClick={() => setReplyTo(m)} aria-label="Trả lời"><CornerUpLeft size={14} /></button>
                   <ReactionMenu onPick={(reaction) => void guard(() => backend.react(m.id, reaction)).then(load)} />
