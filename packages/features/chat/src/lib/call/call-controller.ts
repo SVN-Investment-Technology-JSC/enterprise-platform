@@ -26,6 +26,7 @@ import {
   type DevicePrefs,
 } from './call-media';
 import type { CallConnection, CallDeviceKind, CallIncomingFile, CallParticipantView, CallQuality, CallRoom, CallRoomHandlers, JoinMedia } from './call-room';
+import { CALL_ANSWER_POLL_MS, callAnsweredByMedia, callAwaitingAnswer, callStateAdvances } from './call-state-merge';
 import {
   RECORDING_IDLE,
   nextRecordingState,
@@ -659,6 +660,9 @@ export class CallController {
       return;
     }
     if (!s.call) return;
+    // Đã biết bên kia bắt máy (gói trước, hoặc thấy họ trong phòng LiveKit) mà gói này chưa có `answeredAt`: gói cũ đến muộn — bỏ, không quay lại
+    // "Đang gọi...". Máy chủ không bao giờ xoá `answeredAt` của một cuộc chưa kết thúc.
+    if (call.status !== 'ended' && !call.answeredAt && s.call.callId === call.callId && s.call.answeredAt) return;
     this.set({ call, isHost: call.hostId === this.deps.me });
     if (call.status === 'ended') return this.finish(call);
     if (mine === 'left' || mine === 'declined' || mine === 'missed') {
@@ -1190,6 +1194,18 @@ export class CallController {
     const room = this.room;
     if (!room) return;
     const participants = room.participants();
+    // Người được mời đã vào phòng (nghe/nói được rồi) mà chưa có gói "đã nhận" của máy chủ (lỡ qua socket): coi như đã bắt máy ngay — tắt nhạc chờ,
+    // bắt đầu tính giờ. Gói thật của máy chủ (socket / nhịp tim) đến sau thay bản này.
+    const current = this.snapshotValue.call;
+    if (current && this.snapshotValue.phase === 'in-call') {
+      const answered = callAnsweredByMedia(
+        current,
+        participants.filter((participant) => !participant.isLocal).map((participant) => participant.identity),
+        this.deps.me,
+        this.now(),
+      );
+      if (answered) this.set({ call: answered });
+    }
     this.set({
       participants,
       activeSpeakers: room.activeSpeakers(),
@@ -1258,7 +1274,16 @@ export class CallController {
     clearInterval(this.heartbeat);
     // Một nhịp ngay khi vào phòng: socket của trang này nhận giữ mình trong cuộc (vào bằng REST thì chưa socket nào giữ).
     void this.beat(callId);
-    this.heartbeat = setInterval(() => void this.beat(callId), CALL_HEARTBEAT_INTERVAL_MS);
+    // Nhịp tim thường mỗi CALL_HEARTBEAT_INTERVAL_MS; gọi đi chưa ai bắt máy thì hỏi mỗi CALL_ANSWER_POLL_MS (lưới an toàn khi lỡ `call.state`).
+    const perBeat = Math.max(1, Math.floor(CALL_HEARTBEAT_INTERVAL_MS / CALL_ANSWER_POLL_MS));
+    let ticks = 0;
+    this.heartbeat = setInterval(() => {
+      ticks += 1;
+      if (ticks >= perBeat || callAwaitingAnswer(this.snapshotValue.call)) {
+        ticks = 0;
+        void this.beat(callId);
+      }
+    }, CALL_ANSWER_POLL_MS);
   }
 
   private async beat(callId: string): Promise<void> {
@@ -1268,12 +1293,10 @@ export class CallController {
       this.endLocal({ text: 'Cuộc gọi đã kết thúc.', reason: 'hangup' }, call);
       return;
     }
-    // Trong lúc mất socket có thể đã lỡ `call.state` báo cuộc gọi đã kết thúc / mình đã bị cho rời: nhịp tim trả trạng thái thật. Chỉ áp các
-    // trạng thái "hết" (không đè trạng thái đang diễn ra mới hơn đã tới qua socket).
-    if (ack.ok && ack.call.callId === callId && this.snapshotValue.call?.callId === callId) {
-      const mine = ack.call.participants.find((p) => p.userId === this.deps.me)?.status;
-      if (ack.call.status === 'ended' || mine === 'left' || mine === 'declined' || mine === 'missed') this.onState(ack.call);
-    }
+    // Trong lúc mất socket có thể đã lỡ `call.state` (bên kia bắt máy, có người rời, cuộc đã kết thúc, mình bị cho rời): nhịp tim trả trạng thái
+    // thật. Chỉ áp khi MỚI hơn bản đang giữ — gói cũ không đè trạng thái mới hơn đã tới qua socket.
+    const local = this.snapshotValue.call;
+    if (ack.ok && ack.call.callId === callId && local?.callId === callId && callStateAdvances(local, ack.call)) this.onState(ack.call);
   }
 
   /**
