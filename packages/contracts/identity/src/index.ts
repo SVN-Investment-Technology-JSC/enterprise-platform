@@ -6,6 +6,7 @@ export * from './lib/login-theme.js';
 export * from './lib/platform-mail.js';
 export * from './lib/ui-theme.js';
 export * from './lib/ui-theme-color.js';
+export * from './lib/ui-theme-native.js';
 export * from './lib/home-hero.js';
 export * from './lib/data-scope.js';
 export * from './lib/tenant-email.js';
