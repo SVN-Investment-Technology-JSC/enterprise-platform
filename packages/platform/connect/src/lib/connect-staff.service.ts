@@ -308,13 +308,16 @@ export class ConnectStaffService {
   }
 
   /**
-   * Hội thoại khách hiện trong DANH SÁCH CHAT NỘI BỘ của nhân viên (web và mobile, nhãn "Khách"): hội thoại riêng với khách mà mình là người phụ trách (khách mình mời,
-   * khách mình đã Nhận), hội thoại 1-1 riêng của mình với khách, hội thoại riêng mình được mời làm thành viên. Không lọc trạng thái (bấm "Xong" vẫn còn như chat thường);
+   * Hội thoại khách hiện trong DANH SÁCH CHAT NỘI BỘ của nhân viên (web và mobile, nhãn "Khách"), luật user chốt 20/12: khách MÌNH PHỤ TRÁCH (khách mình mời,
+   * khách mình đã Nhận; chuyển cho người khác thì thôi hiện), hoặc khách mình ĐƯỢC THÊM QUYỀN xem: được chia sẻ đích danh / chia sẻ cho đơn vị mình (còn hạn),
+   * được thêm làm thành viên hội thoại; cộng hội thoại 1-1 riêng của mình với khách. Khách chỉ thấy nhờ mức chia sẻ "Toàn công ty"/"Phòng ban" hay Hộp thư chung
+   * thì KHÔNG vào danh sách chat (vẫn ở màn Khách hàng). Không lọc trạng thái (bấm "Xong" vẫn còn như chat thường);
    * khách đã bị xoá thì bỏ; hội thoại tự ẩn thì hiện lại khi có tin mới. Mới nhất trước, tối đa {@link CONNECT_CHAT_LIST_LIMIT}. Nhóm khách vẫn ở màn Khách hàng.
    */
   async chatList(p: StaffPrincipal): Promise<StaffConversation[]> {
     await this.requireAccess(p);
     const db = await this.databases.pool(p.tenantId);
+    const { unitChain } = await this.scopeCtx(p);
     const result = await db.query<ConversationListRow>(
       `SELECT c.id, c.kind, c.title, c.customer_id, c.status, c.assigned_user_id, c.peer_staff_id, c.last_message_at, c.last_message_preview, c.created_at,
               ca.display_name AS customer_name, ca.status AS customer_status, ca.created_at AS customer_created_at, ca.last_seen_at AS customer_last_seen,
@@ -322,9 +325,12 @@ export class ConnectStaffService {
          FROM connect_schema.conversations c ${store.CUSTOMER_JOIN}
         WHERE c.kind = 'direct' AND c.dissolved_at IS NULL AND ca.status IS DISTINCT FROM 'deleted'
           AND (c.assigned_user_id = $1 OR c.peer_staff_id = $1
-               OR EXISTS (SELECT 1 FROM connect_schema.participants mp WHERE mp.conversation_id = c.id AND mp.participant_type = 'staff' AND mp.participant_id = $1 AND mp.left_at IS NULL))
+               OR EXISTS (SELECT 1 FROM connect_schema.participants mp WHERE mp.conversation_id = c.id AND mp.participant_type = 'staff' AND mp.participant_id = $1 AND mp.left_at IS NULL)
+               OR (c.peer_staff_id IS NULL AND EXISTS (SELECT 1 FROM connect_schema.customer_shares s WHERE s.customer_id = c.customer_id AND s.revoked_at IS NULL
+                     AND (s.expires_at IS NULL OR s.expires_at > now())
+                     AND ((s.grantee_type = 'user' AND s.grantee_id = $1::uuid) OR (s.grantee_type = 'unit' AND s.grantee_id = ANY($2::uuid[]))))))
         ORDER BY coalesce(c.last_message_at, c.created_at) DESC LIMIT ${CONNECT_CHAT_LIST_LIMIT}`,
-      [p.userId],
+      [p.userId, unitChain],
     );
     return this.toConversations(p, db, result.rows);
   }

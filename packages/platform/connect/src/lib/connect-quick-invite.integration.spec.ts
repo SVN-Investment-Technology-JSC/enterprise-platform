@@ -123,6 +123,37 @@ integration('SVN Connect: mời khách nhanh từ khung chat (PostgreSQL tạm)'
     h.limits.features.set(`${A().id}:feature.connect`, true);
   });
 
+  it('danh sách chat (luật 20/12): khách mình phụ trách hoặc được chia sẻ quyền; khách "Toàn công ty" không vào; thu hồi / chuyển phụ trách thì thôi hiện', async () => {
+    const owner = await A().newStaff('Sale Chủ', [], ['connect.inbox.view', 'connect.invite.manage']);
+    const helper = await inviter('Sale Được Chia Sẻ');
+    const res = await h.staff.quickInvite(owner, { phone: freshPhone(), displayName: 'Chị Hạnh' }, A().slug);
+    const customerId = res.conversation.customer?.id as string;
+    expect(await listIds(owner)).toContain(res.conversationId);
+    expect(await listIds(helper)).not.toContain(res.conversationId);
+
+    // Mức "Toàn công ty" chỉ cho thấy ở màn Khách hàng (người đủ quyền), không đưa vào danh sách chat của ai.
+    await A().pool.query(`UPDATE connect_schema.customer_accounts SET share_level = 'company' WHERE id = $1`, [customerId]);
+    const fullUser = await A().newStaff('Dùng đủ 2', [], ['connect.inbox.view']);
+    expect((await h.staff.conversations(fullUser, {})).map((c) => c.id)).toContain(res.conversationId);
+    expect(await listIds(fullUser)).not.toContain(res.conversationId);
+
+    // Được chia sẻ đích danh → hiện trong danh sách chat, mở và nhắn được.
+    await h.staff.shareCustomer(owner, customerId, { userIds: [helper.userId] });
+    expect(await listIds(helper)).toContain(res.conversationId);
+    const { tenantId, viewer, chat } = await h.staff.chatFor(helper);
+    await chat.send(tenantId, viewer, res.conversationId, { body: 'Em hỗ trợ chị ạ' });
+    // Thu hồi → thôi hiện.
+    const share = (await h.staff.shares(owner, customerId)).find((x) => x.granteeId === helper.userId);
+    await A().pool.query(`UPDATE connect_schema.customer_shares SET revoked_at = now() WHERE id = $1`, [share?.id]);
+    expect(await listIds(helper)).not.toContain(res.conversationId);
+
+    // Chuyển phụ trách sang người khác → người cũ thôi thấy (trừ khi là thành viên hội thoại).
+    await A().pool.query(`UPDATE connect_schema.conversations SET assigned_user_id = $1 WHERE id = $2`, [fullUser.userId, res.conversationId]);
+    await A().pool.query(`UPDATE connect_schema.participants SET left_at = now() WHERE conversation_id = $1 AND participant_type = 'staff' AND participant_id = $2`, [res.conversationId, owner.userId]);
+    expect(await listIds(owner)).not.toContain(res.conversationId);
+    expect(await listIds(fullUser)).toContain(res.conversationId);
+  });
+
   it('SĐT đã có: chưa vào → cấp link mới (link cũ hết hiệu lực); đã vào → chỉ mở trò chuyện; của người khác → 409; chưa ai phụ trách → người mời nhận', async () => {
     const sale = await inviter('Sale Lặp');
     const phone = freshPhone();
