@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { UI_THEME_NATIVE_VERSION, nativeUiTheme } from './ui-theme-native.js';
 
 /**
- * Tệp chụp giao diện mặc định của web cho mobile. Mobile (Flutter) đóng gói bản sao ở `assets/theme/web_theme_defaults.json` để vẽ
+ * Tệp chụp giao diện mặc định của web cho mobile. Mobile (Flutter) đóng gói bản sao (`dart run tool/sync_web_theme.dart <tệp này>` sinh `lib/core/theme/web_theme/web_theme_defaults.g.dart`) để vẽ
  * đúng mặc định khi chưa tải được giao diện của công ty, và kiểm thử của mobile so ánh xạ với tệp này. Xem `docs/mobile-theme-sync.md`.
  */
 const SNAPSHOT = resolve(__dirname, '../../mobile/web-theme-defaults.json');
@@ -11,7 +11,7 @@ const SNAPSHOT = resolve(__dirname, '../../mobile/web-theme-defaults.json');
 const FIX =
   'Token giao diện web đã đổi nên packages/contracts/identity/mobile/web-theme-defaults.json không còn khớp. Chạy lại kiểm thử với ' +
   'UPDATE_MOBILE_THEME=1 (ví dụ: UPDATE_MOBILE_THEME=1 npx jest -c packages/contracts/identity/jest.config.cts web-theme-defaults) ' +
-  'để sinh lại tệp, commit tệp đó, rồi chép sang repo mobile ở assets/theme/web_theme_defaults.json.';
+  'để sinh lại tệp, commit tệp đó, rồi ở repo mobile chạy `dart run tool/sync_web_theme.dart <đường dẫn tệp này>` và commit.';
 
 describe('tệp mặc định giao diện cho mobile', () => {
   it('khớp với token giao diện hiện tại của web', () => {
