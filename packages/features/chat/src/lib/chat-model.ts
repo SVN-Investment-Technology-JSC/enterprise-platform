@@ -305,7 +305,8 @@ export function systemText(event: ChatSystemEvent, actor: string, nameOf: NameOf
     case 'member.removed':
       return `${actor} đã mời ${nameOf(event.userId)} ra khỏi nhóm`;
     case 'member.left':
-      return `${actor} đã rời nhóm`;
+      // Rời trong im lặng: tin này chỉ trưởng/phó nhóm nhận được từ máy chủ.
+      return event.silent ? `${actor} đã rời nhóm trong im lặng` : `${actor} đã rời nhóm`;
     case 'title.changed':
       return kind === 'company' ? `${actor} đã đổi tên cuộc trò chuyện thành "${event.title}"` : `${actor} đã đổi tên nhóm thành "${event.title}"`;
     case 'avatar.changed':

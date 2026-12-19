@@ -25,6 +25,13 @@ const TYPE_BY_EXTENSION: Readonly<Record<string, string>> = {
   gif: 'image/gif',
   csv: 'text/csv',
   txt: 'text/plain',
+  mp4: 'video/mp4',
+  m4v: 'video/x-m4v',
+  mov: 'video/quicktime',
+  webm: 'video/webm',
+  '3gp': 'video/3gpp',
+  heic: 'image/heic',
+  heif: 'image/heif',
 };
 
 export function chatFileContentType(file: Pick<File, 'name' | 'type'>): string {

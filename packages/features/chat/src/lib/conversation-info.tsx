@@ -21,6 +21,7 @@ import { prepareAvatarImage } from './avatar-image';
 import { chatApi } from './chat-api';
 import { dateTimeLabel, formatBytes, isSafeLink, linkHost, type NameOf } from './chat-model';
 import styles from './chat.module.scss';
+import { LeaveSilentOption } from './leave-silent-option';
 import { ConversationAvatar } from './conversation-avatar';
 import { AliasDialog } from './alias-dialog';
 import { DeleteConversationDialog } from './conversation-dialogs';
@@ -665,6 +666,7 @@ export function ConversationInfoPanel({
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [renamingCompany, setRenamingCompany] = useState(false);
   const [renamingGroup, setRenamingGroup] = useState(false);
+  const [leaveSilently, setLeaveSilently] = useState(false);
   const [dialog, setDialog] = useState<'members' | 'add' | 'manage' | 'notes' | 'polls' | 'new-group' | 'dissolve' | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   // Gộp các lần tăng liền nhau (nhiều tín hiệu cùng lúc) thành một lần tải lại.
@@ -728,7 +730,7 @@ export function ConversationInfoPanel({
 
   const leave = () =>
     run(async () => {
-      await chatApi.leave(id);
+      await chatApi.leave(id, { silent: leaveSilently });
       onLeft();
     }, 'Không rời nhóm được.');
 
@@ -974,6 +976,7 @@ export function ConversationInfoPanel({
                     ? 'Bạn là trưởng nhóm: quyền trưởng nhóm sẽ chuyển cho phó nhóm (hoặc người vào nhóm sớm nhất). Người trong nhóm có thể thêm bạn lại.'
                     : 'Bạn sẽ không còn nhận tin của nhóm này. Người trong nhóm có thể thêm bạn lại.'
                 }
+                extra={<LeaveSilentOption checked={leaveSilently} onChange={setLeaveSilently} />}
                 okText="Rời nhóm"
                 okType="danger"
                 placement="top"

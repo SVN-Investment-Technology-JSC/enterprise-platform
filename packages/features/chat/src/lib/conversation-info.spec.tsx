@@ -276,7 +276,21 @@ describe('Panel "Thông tin hội thoại"', () => {
     await act(async () => {
       fireEvent.click(confirm[confirm.length - 1]);
     });
-    expect(api.leave).toHaveBeenCalledWith('c1');
+    expect(api.leave).toHaveBeenCalledWith('c1', { silent: false });
+    expect(props.onLeft).toHaveBeenCalled();
+  });
+
+  it('rời nhóm trong im lặng: tích ô trong hộp xác nhận thì gửi silent', async () => {
+    mockShared({});
+    api.leave.mockResolvedValue(undefined);
+    const props = setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Rời nhóm' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Rời nhóm trong im lặng/ }));
+    const confirm = screen.getAllByRole('button', { name: 'Rời nhóm' });
+    await act(async () => {
+      fireEvent.click(confirm[confirm.length - 1]);
+    });
+    expect(api.leave).toHaveBeenCalledWith('c1', { silent: true });
     expect(props.onLeft).toHaveBeenCalled();
   });
 

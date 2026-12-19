@@ -46,6 +46,9 @@ import { LottieSticker } from './stickers/lottie-sticker';
 import { UserAvatar } from './user-avatar';
 import { fetchWorkDocumentFile } from './work-forward';
 
+/** Nút "Gửi ảnh" của chat nội bộ: chọn được cả ảnh lẫn video (máy chủ nhận mp4, mov, webm). Chat công việc truyền `imageAccept` riêng. */
+const CHAT_MEDIA_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif,video/mp4,video/quicktime,video/webm,video/3gpp,.mov,.m4v,.heic';
+
 /** Mục đầu danh sách gợi ý khi gõ `@`: nhắc tất cả mọi người trong nhóm. */
 const ALL_OPTION = { all: true } as const;
 type MentionOption = ChatPerson | typeof ALL_OPTION;
@@ -950,7 +953,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           type="button"
           className={styles.iconButton}
           aria-label="Gửi ảnh"
-          title={attachDisabledReason ?? 'Gửi ảnh'}
+          title={attachDisabledReason ?? (props.imageAccept ? 'Gửi ảnh' : 'Gửi ảnh, video')}
           disabled={attachBlocked}
           onClick={() => imageInput.current?.click()}
         >
@@ -973,7 +976,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         <input
           ref={imageInput}
           type="file"
-          accept={props.imageAccept ?? 'image/png,image/jpeg,image/webp,image/gif'}
+          accept={props.imageAccept ?? CHAT_MEDIA_ACCEPT}
           multiple
           hidden
           aria-label="Chọn ảnh"

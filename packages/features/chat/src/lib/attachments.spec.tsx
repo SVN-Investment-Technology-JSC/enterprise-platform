@@ -32,6 +32,17 @@ describe('MessageAttachments: tệp đính kèm trong tin nhắn', () => {
     expect(chip.querySelector('.fileText .fileSize')?.textContent).toBe('1.4 MB');
   });
 
+  it('video hiện thành ô có nút phát (không phải thẻ tệp); bấm mở khung xem trước để phát', async () => {
+    const VIDEO = file('v1', 'cong-truong.mp4', 'video/mp4', 12_000_000);
+    render(<MessageAttachments attachments={[VIDEO, PDF]} />);
+    const tile = screen.getByRole('button', { name: `Phát video ${VIDEO.fileName}` });
+    expect(tile.className).toContain('videoThumb');
+    expect(screen.queryByRole('button', { name: `Mở ${VIDEO.fileName}` })).toBeNull();
+    expect(screen.getByRole('button', { name: `Mở ${PDF.fileName}` })).toBeTruthy();
+    fireEvent.click(tile);
+    expect(await screen.findByRole('dialog', { name: `Xem trước ${VIDEO.fileName}` })).toBeTruthy();
+  });
+
   it('bấm PDF mở khung xem trước trong trang, có nút Tải về; không mở tab mới', async () => {
     const open = jest.spyOn(window, 'open').mockReturnValue(null);
     render(<MessageAttachments attachments={[PDF, XLSX]} />);

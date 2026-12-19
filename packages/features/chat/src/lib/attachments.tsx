@@ -1,8 +1,8 @@
 'use client';
 
-import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
+import { isChatVideoType, type ChatAttachmentView } from '@enterprise-platform/contracts-chat';
 import { Popconfirm, downloadFromUrl, extensionOf, isOfficeConvertible, logToHost, previewKindOf, useFilePreview, type PreviewAction, type PreviewFile } from '@enterprise-platform/shared-ui';
-import { Download, FileArchive, FileSpreadsheet, FileText, File as FileIcon, Forward, ImageUp, LoaderCircle, Minus, Plus, Reply, X } from 'lucide-react';
+import { Download, FileArchive, FileSpreadsheet, FileText, File as FileIcon, Forward, ImageUp, LoaderCircle, Minus, Play, Plus, Reply, X } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -140,6 +140,32 @@ function ImageThumb({ attachment, onOpen, single }: { attachment: ChatAttachment
       aria-label={`Xem ảnh ${attachment.fileName}`}
     >
       {url ? <img src={url} alt={attachment.fileName} data-file-name={attachment.fileName} loading="lazy" onLoad={fit.onLoad} /> : null}
+    </button>
+  );
+}
+
+/**
+ * Ô video trong tin (như Zalo): khung đen có nút phát, khung hình đầu nạp khi cuộn tới (`preload="metadata"`, không tự phát, không tiếng).
+ * Bấm thì mở khung xem trước (trình phát của trình duyệt).
+ */
+function VideoThumb({ attachment, onOpen }: { attachment: ChatAttachmentView; onOpen: () => void }) {
+  const [ref, inView] = useInView<HTMLButtonElement>();
+  const url = useAttachmentUrl(attachment.id, inView);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className={styles.videoThumb}
+      data-attachment-id={attachment.id}
+      onClick={onOpen}
+      title={attachment.fileName}
+      aria-label={`Phát video ${attachment.fileName}`}
+    >
+      {url ? <video src={`${url}#t=0.1`} preload="metadata" muted playsInline tabIndex={-1} aria-hidden="true" /> : null}
+      <span className={styles.videoPlay} aria-hidden="true">
+        <Play />
+      </span>
+      <span className={styles.videoSize}>{formatBytes(attachment.sizeBytes)}</span>
     </button>
   );
 }
@@ -618,7 +644,8 @@ export function MessageAttachments({
   );
   const { preview: filePreview, open: openFilePreview } = useChatFilePreview(actions);
   const images = attachments.filter((attachment) => attachment.isImage);
-  const files = attachments.filter((attachment) => !attachment.isImage);
+  const videos = attachments.filter((attachment) => !attachment.isImage && isChatVideoType(attachment.contentType));
+  const files = attachments.filter((attachment) => !attachment.isImage && !isChatVideoType(attachment.contentType));
   if (attachments.length === 0) return null;
   return (
     <>
@@ -626,6 +653,13 @@ export function MessageAttachments({
         <div className={images.length === 1 ? `${styles.images} ${styles.imagesSingle}` : styles.images}>
           {images.map((attachment) => (
             <ImageThumb key={attachment.id} attachment={attachment} single={images.length === 1} onOpen={(url) => setPreview({ url, attachment })} />
+          ))}
+        </div>
+      ) : null}
+      {videos.length > 0 ? (
+        <div className={styles.videos}>
+          {videos.map((attachment) => (
+            <VideoThumb key={attachment.id} attachment={attachment} onOpen={() => openFilePreview(attachment, videos)} />
           ))}
         </div>
       ) : null}

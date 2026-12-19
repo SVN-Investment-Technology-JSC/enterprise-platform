@@ -27,6 +27,8 @@ export type PopconfirmPlacement =
 export interface PopconfirmProps {
   readonly title: string;
   readonly description?: string;
+  /** Nội dung thêm dưới mô tả (ví dụ một ô tích tuỳ chọn); trạng thái do bên gọi giữ. */
+  readonly extra?: ReactNode;
   readonly icon?: ReactNode;
   readonly okText?: string;
   readonly cancelText?: string;
@@ -53,6 +55,7 @@ export interface PopconfirmProps {
 export function Popconfirm({
   title,
   description,
+  extra,
   icon = '',
   okText = 'Xác nhận',
   cancelText = 'Hủy',
@@ -358,6 +361,8 @@ export function Popconfirm({
                     ) : null}
                   </div>
                 </div>
+
+                {extra ? <div style={{ marginTop: '8px' }}>{extra}</div> : null}
 
                 {hasReason && !confirmInput ? (
                   <div
