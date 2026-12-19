@@ -57,6 +57,14 @@ export function normalizePhone(input: unknown): string | null {
   return `+${digits}`;
 }
 
+/** Số hiển thị kiểu Việt Nam cho người đọc (`+84901234567` → `0901 234 567`); số nước ngoài giữ nguyên E.164. */
+export function localPhoneLabel(e164: string): string {
+  const vn = /^\+84(\d{9})$/.exec(e164);
+  if (!vn) return e164;
+  const local = `0${vn[1]}`;
+  return `${local.slice(0, 4)} ${local.slice(4, 7)} ${local.slice(7)}`;
+}
+
 /** Dạng Zalo ZNS cần: số điện thoại bắt đầu bằng mã nước, không có dấu cộng (84901234567). */
 export function zaloPhone(e164: string): string {
   return e164.replace(/^\+/, '');

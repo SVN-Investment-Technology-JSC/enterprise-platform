@@ -254,3 +254,38 @@ describe('ConversationList: nháp chưa gửi', () => {
     expect(screen.queryByText('Chưa gửi')).toBeNull();
   });
 });
+
+describe('ConversationList: hội thoại khách (nguồn ngoài) chen vào danh sách', () => {
+  const external = (onOpen = jest.fn()) => ({
+    items: [
+      { id: 'k1', title: 'Chị Mai', preview: 'Chào em', lastMessageAt: '2026-12-05T01:00:00Z', createdAt: '2026-12-01T01:00:00Z', unreadCount: 2, tag: 'Khách', tagTitle: 'Khách hàng ngoài công ty' },
+      { id: 'k2', title: 'Anh Tuấn', preview: 'Chưa mở link', lastMessageAt: null, createdAt: '2026-12-01T01:00:00Z', unreadCount: 0, tag: 'Khách' },
+    ],
+    activeId: null,
+    onOpen,
+    toolbar: <button type="button" aria-label="Mời khách" />,
+  });
+
+  it('xếp theo thời gian cùng hội thoại nội bộ, có nhãn "Khách" và số chưa đọc; bấm thì mở qua nguồn; nút của nguồn nằm trên thanh công cụ', () => {
+    const onOpen = jest.fn();
+    render(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} external={external(onOpen)} />);
+    const names = screen.getAllByRole('listitem').map((row) => row.querySelector('button')?.textContent ?? '');
+    expect(names.slice(0, 4).map((text) => text.replace(/\d{2}\/\d{2}|\d{2}:\d{2}|T\d|Hôm qua/g, ''))).toEqual([
+      expect.stringContaining('Toàn công ty'),
+      expect.stringContaining('Chị MaiKhách'),
+      expect.stringContaining('Nguyễn An'),
+      expect.stringContaining('Nhóm Kế toán'),
+    ]);
+    expect(screen.getByLabelText('2 tin chưa đọc')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Mời khách' })).toBeTruthy();
+    fireEvent.click(screen.getByText('Chị Mai'));
+    expect(onOpen).toHaveBeenCalledWith('k1');
+  });
+
+  it('ô tìm lọc cả hội thoại khách theo tên (không dấu)', () => {
+    render(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} external={external()} />);
+    fireEvent.change(screen.getByLabelText('Tìm người hoặc nhóm'), { target: { value: 'tuan' } });
+    expect(screen.getByText('Anh Tuấn')).toBeTruthy();
+    expect(screen.queryByText('Chị Mai')).toBeNull();
+  });
+});

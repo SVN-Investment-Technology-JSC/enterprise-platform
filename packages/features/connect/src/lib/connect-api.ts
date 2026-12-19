@@ -17,6 +17,8 @@ import {
   type ShareCustomerBody,
   type CustomerSessionResponse,
   type IdentitySessionResponse,
+  type QuickInviteBody,
+  type QuickInviteResponse,
   type StaffConversation,
 } from '@enterprise-platform/contracts-connect';
 import type { ChatSharedPage, ChatGroupSettings, ChatNoteView, ChatPollView, CreateChatPollRequest, SaveChatNoteRequest, ChatAttachmentUrl, ChatPinList, ChatReaction, SendChatMessageRequest } from '@enterprise-platform/contracts-chat';
@@ -149,6 +151,10 @@ const staffJson = <T,>(path: string, method = 'GET', body?: unknown) => staffFet
 export const staffApi = {
   capabilities: () => staffJson<import('@enterprise-platform/contracts-connect').ConnectStaffCapabilities>('/capabilities'),
   conversation: (id: string) => staffJson<StaffConversation>(`/chat/conversations/${id}`),
+  /** Hội thoại khách hiện trong danh sách chat nội bộ (khách mình mời/phụ trách, hội thoại mình là thành viên). */
+  chatList: () => staffJson<{ items: StaffConversation[]; unreadTotal: number }>('/chat-list'),
+  /** "Mời khách nhanh": SĐT (và/hoặc tên) → khách do mình phụ trách + link 1 lần; Zalo OA tự gửi khi đã cấu hình. */
+  quickInvite: (body: QuickInviteBody) => staffJson<QuickInviteResponse>('/customers/quick-invite', 'POST', body),
   inbox: (query: Record<string, string>) => staffJson<{ items: StaffConversation[]; unreadTotal: number }>(`/chat/conversations?${new URLSearchParams(query)}`),
   /** Số hội thoại tab "Của tôi" và "Chờ nhận". */
   counts: () => staffJson<ConnectInboxCounts>('/inbox/counts'),
