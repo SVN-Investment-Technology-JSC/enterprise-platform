@@ -22,6 +22,15 @@
         "dependsOn": ["^build"],
         "outputs": ["{projectRoot}/dist"],
         "options": { "cwd": "packages/contracts/identity", "command": "tsc --build tsconfig.lib.json" }
+      },
+      "test": {
+        "inputs": [
+          "default",
+          "^production",
+          "{workspaceRoot}/jest.preset.js",
+          { "env": "UPDATE_MOBILE_THEME" },
+          { "externalDependencies": ["jest", "@nx/jest", "@swc/jest"] }
+        ]
       }
     },
     "tags": [

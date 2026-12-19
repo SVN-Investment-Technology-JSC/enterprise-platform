@@ -1,4 +1,4 @@
-import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
+import { nativeUiTheme, type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { ThemeService } from './theme.service';
 
@@ -20,11 +20,23 @@ function setup() {
 describe('ThemeService', () => {
   it('ai cũng đọc được; khoá lạ trong dữ liệu cũ bị bỏ', async () => {
     const { service } = setup();
-    expect(await service.get(principal([]))).toEqual({
+    const theme = await service.get(principal([]));
+    expect(theme).toEqual({
       overrides: { thSize: '13' },
       updatedAt: '2026-12-02T00:00:00.000Z',
       css: { vars: { '--ep-th-size': '13px' }, flags: ['th'], fonts: [] },
+      native: nativeUiTheme({ thSize: '13' }),
     });
+    // Mobile đọc bản đã tính đủ: giá trị công ty đặt cùng mặc định của mọi mục còn lại.
+    expect(theme.native.overridden).toEqual(['thSize']);
+    expect(theme.native.table.thSize).toBe(13);
+    expect(theme.native.fontSizes.body).toBe(14);
+  });
+
+  it('bản lưu trả về cũng kèm bản native', async () => {
+    const { service } = setup();
+    const saved = await service.save(principal(['tenant-admin']), { overrides: { accent: '#dc2626' } });
+    expect(saved.native.families.primary).toMatchObject({ base: '#dc2626', overridden: true });
   });
 
   it('người không phải quản trị không đổi được', async () => {
