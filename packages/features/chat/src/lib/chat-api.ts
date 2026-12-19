@@ -86,7 +86,9 @@ export const chatApi = {
     request<ChatConversationView>(`${conversation(id)}/members`, json('POST', { userIds })),
   removeMember: (id: string, userId: string) =>
     request<ChatConversationView>(`${conversation(id)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
-  leave: (id: string) => request<void>(`${conversation(id)}/leave`, { method: 'POST' }),
+  /** Rời nhóm; `silent` = rời trong im lặng (chỉ trưởng/phó nhóm biết). */
+  leave: (id: string, options: { readonly silent?: boolean } = {}) =>
+    request<void>(`${conversation(id)}/leave`, options.silent ? json('POST', { silent: true }) : { method: 'POST' }),
   /** Xoá hội thoại phía mình: xoá lịch sử phía mình rồi ẩn cuộc khỏi danh sách (không rời nhóm); người khác vẫn thấy đủ. */
   deleteConversation: (id: string) => request<void>(`${conversation(id)}/delete`, { method: 'POST' }),
   /** Xoá lịch sử trò chuyện phía mình (người khác vẫn thấy đủ). */
