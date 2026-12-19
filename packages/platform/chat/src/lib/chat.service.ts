@@ -481,9 +481,14 @@ export class ChatService {
     return this.conversation(principal, id);
   }
 
-  /** Rời nhóm; trưởng nhóm rời thì người vào nhóm sớm nhất còn lại làm trưởng nhóm. */
-  async leave(principal: TenantUserPrincipal, conversationId: string): Promise<void> {
+  /**
+   * Rời nhóm; trưởng nhóm rời thì phó nhóm (hoặc người vào nhóm sớm nhất) còn lại làm trưởng nhóm.
+   * `silent` = "Rời nhóm trong im lặng" (như Zalo): tin "đã rời nhóm" chỉ trưởng/phó nhóm (sau khi kế nhiệm) thấy, thành viên khác không
+   * thấy tin nào và nhóm không nhảy lên đầu danh sách của ai; danh sách thành viên vẫn cập nhật như thường.
+   */
+  async leave(principal: TenantUserPrincipal, conversationId: string, options: { readonly silent?: unknown } = {}): Promise<void> {
     const id = uuid(conversationId, 'Mã cuộc trò chuyện');
+    const silent = options.silent === true;
     await this.databases.transaction(principal.tenantId, async (db) => {
       const access = await this.requireAccess(db, principal, id, true);
       if (access.conversation.kind !== 'group') throw new BadRequestException('Chỉ rời được nhóm.');
@@ -494,7 +499,21 @@ export class ChatService {
         // Phó nhóm (vào nhóm sớm nhất) kế nhiệm trước; không có phó nhóm thì người vào nhóm sớm nhất.
         await store.setMemberRole(db, id, (rest.find((m) => m.role === 'deputy') ?? rest[0]).userId, 'owner');
       }
-      await this.systemMessage(db, principal, id, { type: 'member.left' });
+      if (silent) {
+        const leaders = (await store.activeMembers(db, id)).filter((m) => m.role === 'owner' || m.role === 'deputy');
+        // Không còn ai quản lý nhóm (rời người cuối) thì không cần tin.
+        if (leaders.length > 0) {
+          await this.systemMessage(
+            db,
+            principal,
+            id,
+            { type: 'member.left', silent: true, audience: leaders.map((m) => m.userId.toLowerCase()) } as ChatSystemEvent,
+            { touchConversation: false },
+          );
+        }
+      } else {
+        await this.systemMessage(db, principal, id, { type: 'member.left' });
+      }
       await this.signal(db, principal, id, null, 'members.changed', 'members', before.map((m) => m.userId));
     });
   }
@@ -637,7 +656,7 @@ export class ChatService {
     const access = await this.requireAccess(pool, principal, id);
     const clearedAt = access.member?.clearedAt ?? null;
     const [page, members, views, pins] = await Promise.all([
-      store.listMessages(pool, id, before, limit, clearedAt),
+      store.listMessages(pool, id, before, limit, clearedAt, principal.userId),
       store.memberWatermarks(pool, id, access.conversation.kind, { viewerId: principal.userId, hideReceipts: await this.settingsReady(pool, principal.tenantId) }),
       store.listConversations(pool, principal.userId, id),
       // Tin ghim chỉ cần ở trang mới nhất (trang cũ hơn chỉ là cuộn lại quá khứ).
@@ -1486,8 +1505,15 @@ export class ChatService {
     };
   }
 
-  private async systemMessage(db: ChatDb, principal: TenantUserPrincipal, conversationId: string, event: ChatSystemEvent): Promise<void> {
+  private async systemMessage(
+    db: ChatDb,
+    principal: TenantUserPrincipal,
+    conversationId: string,
+    event: ChatSystemEvent,
+    options: { readonly touchConversation?: boolean } = {},
+  ): Promise<void> {
     const created = await store.insertMessage(db, {
+      ...(options.touchConversation === false ? { touchConversation: false } : {}),
       conversationId,
       senderId: principal.userId,
       kind: 'system',

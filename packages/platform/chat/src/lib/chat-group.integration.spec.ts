@@ -148,6 +148,27 @@ integration('Quản lý nhóm kiểu Zalo (PostgreSQL)', () => {
     await rejects(chat.conversation(binh, id), 404);
   });
 
+  it('rời nhóm trong im lặng: chỉ trưởng/phó nhóm thấy tin, thành viên khác không thấy và nhóm không nhảy lên đầu', async () => {
+    const id = await newGroup();
+    await chat.groups.setRole(an, id, ids.binh, 'deputy');
+    const leftNotices = async (who: TenantUserPrincipal) =>
+      (await chat.messages(who, id)).messages.filter((m) => m.systemEvent?.type === 'member.left');
+    const chiBefore = (await chat.conversations(chi)).items.find((item) => item.id === id);
+    await chat.leave(dung, id, { silent: true });
+    // Trưởng và phó nhóm thấy "đã rời nhóm trong im lặng"; danh sách người được xem không lộ ra ngoài.
+    expect((await leftNotices(an)).map((m) => m.systemEvent)).toEqual([{ type: 'member.left', silent: true }]);
+    expect(await leftNotices(binh)).toHaveLength(1);
+    // Thành viên thường: không có tin, tin cuối và mốc xếp danh sách không đổi, nhưng danh sách thành viên vẫn cập nhật.
+    expect(await leftNotices(chi)).toHaveLength(0);
+    const chiAfter = (await chat.conversations(chi)).items.find((item) => item.id === id);
+    expect(chiAfter?.lastMessage?.id).toBe(chiBefore?.lastMessage?.id);
+    expect(chiAfter?.lastMessageAt).toBe(chiBefore?.lastMessageAt);
+    expect(chiAfter?.memberIds).not.toContain(ids.dung);
+    // Rời bình thường thì cả nhóm thấy như cũ.
+    await chat.leave(chi, id);
+    expect((await leftNotices(binh)).at(-1)?.systemEvent).toEqual({ type: 'member.left' });
+  });
+
   it('liên kết mời: bật, xem trước, vào nhóm; duyệt/từ chối khi bật phê duyệt; tắt liên kết thì hết hiệu lực', async () => {
     const id = await newGroup();
     await rejects(chat.groups.createInvite(binh, id), 403);

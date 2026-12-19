@@ -7,6 +7,7 @@ import type {
   InitiateChatAttachmentRequest,
   MarkChatReadRequest,
   ReactChatMessageRequest,
+  LeaveChatGroupRequest,
   SaveChatNoteRequest,
   SendChatMessageRequest,
   SetChatMemberRoleRequest,
@@ -228,9 +229,9 @@ export class ChatController {
 
   @Post('conversations/:id/leave')
   @HttpCode(204)
-  async leave(@Req() request: Request, @Param('id') id: string) {
+  async leave(@Req() request: Request, @Param('id') id: string, @Body() body?: LeaveChatGroupRequest) {
     const principal = await this.writer(request);
-    await this.chat.leave(principal, id);
+    await this.chat.leave(principal, id, { silent: body?.silent });
   }
 
   /** Xoá lịch sử trò chuyện phía mình; chỉ ảnh hưởng người gọi, người khác vẫn thấy đầy đủ. */

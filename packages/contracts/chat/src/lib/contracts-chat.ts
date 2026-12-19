@@ -49,6 +49,7 @@ export const CHAT_GROUP_AVATAR_MAX_BYTES = 5 * 1024 * 1024;
 export const CHAT_RECEIPT_SIGNAL_MAX_MEMBERS = 50;
 
 export const CHAT_IMAGE_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
+export const CHAT_VIDEO_CONTENT_TYPES = ['video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp', 'video/x-m4v'] as const;
 export const CHAT_ALLOWED_CONTENT_TYPES = [
   ...CHAT_IMAGE_CONTENT_TYPES,
   'application/pdf',
@@ -64,10 +65,19 @@ export const CHAT_ALLOWED_CONTENT_TYPES = [
   'application/vnd.rar',
   'text/plain',
   'text/csv',
+  // Video (chọn ảnh/video trong chat, chia sẻ từ ứng dụng khác): gửi như tệp, xem trước bằng trình phát của trình duyệt/app.
+  ...CHAT_VIDEO_CONTENT_TYPES,
+  // Ảnh HEIC/HEIF gốc của iPhone: app tự đổi sang JPEG trước khi gửi; còn sót (máy cũ, tệp từ Files) thì vẫn gửi được như tệp.
+  'image/heic',
+  'image/heif',
 ] as const;
 
 export function isChatImageType(contentType: string): boolean {
   return (CHAT_IMAGE_CONTENT_TYPES as readonly string[]).includes(contentType.toLowerCase());
+}
+
+export function isChatVideoType(contentType: string): boolean {
+  return (CHAT_VIDEO_CONTENT_TYPES as readonly string[]).includes(contentType.toLowerCase());
 }
 
 export function isChatAllowedType(contentType: string): boolean {
@@ -159,7 +169,11 @@ export type ChatSystemEvent =
   | { readonly type: 'group.created'; readonly title: string }
   | { readonly type: 'members.added'; readonly userIds: readonly string[] }
   | { readonly type: 'member.removed'; readonly userId: string }
-  | { readonly type: 'member.left' }
+  /**
+   * Tự rời nhóm. `silent`: "Rời nhóm trong im lặng" (như Zalo): tin này CHỈ trưởng/phó nhóm lúc đó thấy, thành viên khác không thấy,
+   * cuộc không nhảy lên đầu danh sách của ai.
+   */
+  | { readonly type: 'member.left'; readonly silent?: boolean }
   | { readonly type: 'title.changed'; readonly title: string }
   /** Đặt ảnh đại diện nhóm; gỡ ảnh thì có `removed: true`. */
   | { readonly type: 'avatar.changed'; readonly removed?: boolean }
@@ -691,6 +705,12 @@ export interface UpdateChatConversationRequest {
 
 export interface AddChatMembersRequest {
   readonly userIds: readonly string[];
+}
+
+/** `POST /conversations/:id/leave` (thân rỗng = rời bình thường, cả nhóm thấy "đã rời nhóm"). */
+export interface LeaveChatGroupRequest {
+  /** Rời nhóm trong im lặng (như Zalo): chỉ trưởng/phó nhóm biết, thành viên khác không thấy tin nào. */
+  readonly silent?: boolean;
 }
 
 export interface MarkChatReadRequest {
