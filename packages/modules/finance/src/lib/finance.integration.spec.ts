@@ -528,6 +528,13 @@ integration('Tài chính: phiếu thu, chi, chuyển tiền và sổ cái (Postg
     const one = await app.ledgerReport(approver, { from: '2026-01-01', to: today, accountId: accountA, limit: 1000 });
     expect(one.items.every((r) => r.accountId === accountA)).toBe(true);
     expect(one.closingBalance).toBe(await balance(accountA));
+    // Chọn nhiều tài khoản: chỉ dòng của các tài khoản đó, tồn quỹ cuối bằng tổng số dư của chúng.
+    const two = await app.ledgerReport(approver, { from: '2026-01-01', to: today, accountIds: [accountA, accountB], limit: 1000 });
+    expect(two.items.every((r) => r.accountId === accountA || r.accountId === accountB)).toBe(true);
+    expect(two.closingBalance).toBe(Number(await balance(accountA)) + Number(await balance(accountB)));
+    const twoSummary = await app.report(approver, { from: '2026-01-01', to: today, accountIds: [accountA, accountB] });
+    expect(twoSummary.accounts.map((a) => a.accountId).sort()).toEqual([accountA, accountB].sort());
+    await expect(app.ledgerReport(approver, { from: today, to: today, accountIds: ['khong-phai-ma'] })).rejects.toMatchObject({ code: 'FINANCE_INVALID' });
     // Kỳ trước mọi phát sinh: không có dòng, dư đầu kỳ là số dư đầu kỳ tài khoản.
     const empty = await app.ledgerReport(approver, { from: '2026-01-02', to: '2026-01-05', accountId: accountA });
     expect(empty).toMatchObject({ total: 0, items: [], openingBalance: 10_000_000, closingBalance: 10_000_000 });

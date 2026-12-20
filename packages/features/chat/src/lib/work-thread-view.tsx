@@ -114,6 +114,12 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
     (userId: string) => (userId.toLowerCase() === myId ? 'Bạn' : (byId.get(userId.toLowerCase())?.fullName ?? 'Người dùng')),
     [byId, myId],
   );
+  // Tên thật (kể cả của mình) để tô "@Họ Tên" trong tin: người khác tag mình thì tên mình cũng xanh như tag người khác.
+  const mentionNameOf = useCallback(
+    (userId: string) =>
+      byId.get(userId.toLowerCase())?.fullName ?? (userId.toLowerCase() === myId ? me.fullName : 'Người dùng'),
+    [byId, me.fullName, myId],
+  );
 
   /** Lúc bắt đầu lần tải luồng gần nhất (bỏ qua tải lại thừa khi vừa có lại kết nối). */
   const lastLoadAt = useRef(0);
@@ -596,6 +602,7 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
                   last={entry.last}
                   showSender
                   nameOf={nameOf}
+                  mentionNameOf={mentionNameOf}
                   status={statusOf(message)}
                   deleteMode="delete"
                   editWindowMinutes={WORK_CHAT_EDIT_WINDOW_MINUTES}

@@ -199,6 +199,12 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     (userId: string) => (userId.toLowerCase() === myId.toLowerCase() ? 'Bạn' : (byId.get(userId.toLowerCase())?.fullName ?? 'Người dùng')),
     [byId, myId],
   );
+  // Tên thật (kể cả của mình) để tô "@Họ Tên" trong tin: người khác tag mình thì tên mình cũng xanh như tag người khác.
+  const mentionNameOf = useCallback(
+    (userId: string) =>
+      byId.get(userId.toLowerCase())?.fullName ?? (userId.toLowerCase() === myId.toLowerCase() ? me.fullName : 'Người dùng'),
+    [byId, me.fullName, myId],
+  );
 
   const loadLatest = useCallback(async () => {
     lastLoadAt.current = Date.now();
@@ -823,6 +829,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
                 last={item.last}
                 showSender={conversation.kind !== 'direct'}
                 nameOf={nameOf}
+                mentionNameOf={mentionNameOf}
                 status={statusOf(message)}
                 onReply={(target) => {
                   setEditing(null);

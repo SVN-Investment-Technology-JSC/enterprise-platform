@@ -10,6 +10,7 @@ import { buildCsv, downloadCsv } from '../finance-csv';
 import { dateVn, money, periodPresets, todayVn } from '../finance-format';
 import { LedgerReport } from './reports-ledger';
 import { loadWorkspaceProjects, projectLabel, type WorkspaceProjectOption } from '../workspace-links';
+import { AccountMultiSelect } from '../ui/account-multi-select';
 import { Button } from '../ui/button';
 import { CashflowChart } from '../ui/cashflow-chart';
 import { EmptyState, ErrorBanner } from '../ui/form-parts';
@@ -61,7 +62,7 @@ function Breakdown({ rows, total }: { rows: readonly FinanceBreakdownRow[]; tota
 
 type ReportTab = 'ledger' | 'analysis';
 
-function AnalysisView({ from, to, accountId, refreshKey }: { from: string; to: string; accountId: string; refreshKey: number }) {
+function AnalysisView({ from, to, accountIds, refreshKey }: { from: string; to: string; accountIds: string; refreshKey: number }) {
   const [projectId, setProjectId] = useState('');
   // Dự án lấy từ Workspace; Workspace tắt hoặc chưa kết nối thì không có ô lọc dự án, báo cáo vẫn chạy bình thường.
   const [projects, setProjects] = useState<WorkspaceProjectOption[]>([]);
@@ -77,14 +78,14 @@ function AnalysisView({ from, to, accountId, refreshKey }: { from: string; to: s
     if (!from || !to) return;
     setLoading(true);
     try {
-      setReport(await financeFetch<FinanceReport>(`/reports/summary${toQuery({ from, to, accountId, projectId })}`));
+      setReport(await financeFetch<FinanceReport>(`/reports/summary${toQuery({ from, to, accountIds, projectId })}`));
       setError(null);
     } catch (e) {
       setError(financeErrorMessage(e, 'Không tải được báo cáo.'));
     } finally {
       setLoading(false);
     }
-  }, [from, to, accountId, projectId]);
+  }, [from, to, accountIds, projectId]);
 
   useEffect(() => {
     void load();
@@ -185,13 +186,35 @@ function AnalysisView({ from, to, accountId, refreshKey }: { from: string; to: s
   );
 }
 
+/** Tài khoản người dùng chọn lần cuối ở báo cáo thu chi: mở lại vẫn giữ (trống = mọi tài khoản). */
+export const REPORT_ACCOUNTS_STORAGE_KEY = 'ep-finance.report-accounts.v1';
+
+function readSavedAccounts(): string[] {
+  try {
+    const raw = typeof window === 'undefined' ? null : window.localStorage.getItem(REPORT_ACCOUNTS_STORAGE_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string' && id !== '') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveAccounts(ids: readonly string[]): void {
+  try {
+    if (ids.length === 0) window.localStorage.removeItem(REPORT_ACCOUNTS_STORAGE_KEY);
+    else window.localStorage.setItem(REPORT_ACCOUNTS_STORAGE_KEY, JSON.stringify(ids));
+  } catch {
+    // Trình duyệt chặn lưu: vẫn lọc được, chỉ không nhớ.
+  }
+}
+
 export default function ReportsScreen() {
   const today = todayVn();
   const presets = useMemo(() => periodPresets(today), [today]);
   const [from, setFrom] = useState(presets[0].from);
   const [to, setTo] = useState(presets[0].to);
-  const [accountId, setAccountId] = useState('');
-  const [accounts, setAccounts] = useState<FinanceAccount[]>([]);
+  const [selectedAccounts, setSelectedAccounts] = useState<string[]>(readSavedAccounts);
+  const [accounts, setAccounts] = useState<FinanceAccount[] | null>(null);
   const [tab, setTab] = useState<ReportTab>('ledger');
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -200,6 +223,16 @@ export default function ReportsScreen() {
   }, []);
 
   const activePreset = presets.find((p) => p.from === from && p.to === to)?.id;
+  // Bỏ tài khoản đã lưu nhưng nay không còn (đã xoá, mất quyền); danh sách chưa tải thì giữ nguyên.
+  const effectiveAccounts = useMemo(
+    () => (accounts ? selectedAccounts.filter((id) => accounts.some((a) => a.id === id)) : selectedAccounts),
+    [accounts, selectedAccounts],
+  );
+  const accountIds = effectiveAccounts.join(',');
+  const chooseAccounts = useCallback((ids: string[]) => {
+    saveAccounts(ids);
+    setSelectedAccounts(ids);
+  }, []);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -228,8 +261,8 @@ export default function ReportsScreen() {
           </div>
           <div className="w-36"><DatePickerInput aria-label="Từ ngày" value={from} onChange={setFrom} /></div>
           <div className="w-36"><DatePickerInput aria-label="Đến ngày" value={to} onChange={setTo} /></div>
-          <div className="w-52">
-            <SearchableSelect options={accounts.map((a) => ({ value: a.id, label: a.name }))} value={accountId} onChange={setAccountId} placeholder="Mọi tài khoản" clearable height={32} />
+          <div className="w-52 max-w-full">
+            <AccountMultiSelect options={accounts ?? []} value={effectiveAccounts} onChange={chooseAccounts} />
           </div>
           <div role="tablist" aria-label="Kiểu báo cáo" className="ml-auto flex gap-1">
             {([{ id: 'ledger', label: 'Sổ thu chi' }, { id: 'analysis', label: 'Phân tích' }] as const).map((item) => (
@@ -247,7 +280,7 @@ export default function ReportsScreen() {
           </div>
         </div>
 
-        {tab === 'ledger' ? <LedgerReport key={refreshKey} from={from} to={to} accountId={accountId} /> : <AnalysisView from={from} to={to} accountId={accountId} refreshKey={refreshKey} />}
+        {tab === 'ledger' ? <LedgerReport key={refreshKey} from={from} to={to} accountIds={accountIds} /> : <AnalysisView from={from} to={to} accountIds={accountIds} refreshKey={refreshKey} />}
       </div>
     </div>
   );

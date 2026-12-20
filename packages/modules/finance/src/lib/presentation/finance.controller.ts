@@ -55,6 +55,11 @@ const sessionOf = (request: FinanceRequest): ForwardedSession => ({
 
 const bool = (value: string | undefined) => value === 'true' || value === '1';
 const int = (value: string | undefined) => (value === undefined || value === '' ? undefined : Number(value));
+/** "a,b,c" → ["a","b","c"]; bỏ trống → undefined (mọi tài khoản). */
+const idList = (value: string | undefined) => {
+  const ids = (value ?? '').split(',').map((id) => id.trim()).filter(Boolean);
+  return ids.length ? ids : undefined;
+};
 
 @Controller('v1')
 export class FinanceController {
@@ -410,9 +415,10 @@ export class FinanceController {
     @Query('to') to: string,
     @Query('accountId') accountId?: string,
     @Query('projectId') projectId?: string,
+    @Query('accountIds') accountIds?: string,
   ) {
     return this.run(() =>
-      this.app.report(this.actor(request), { from, to, accountId: accountId || undefined, projectId: projectId || undefined }),
+      this.app.report(this.actor(request), { from, to, accountId: accountId || undefined, accountIds: idList(accountIds), projectId: projectId || undefined }),
     );
   }
 
@@ -425,9 +431,10 @@ export class FinanceController {
     @Query('offset') offset?: string,
     @Query('limit') limit?: string,
     @Query('search') search?: string,
+    @Query('accountIds') accountIds?: string,
   ) {
     return this.run(() =>
-      this.app.ledgerReport(this.actor(request), { from, to, accountId: accountId || undefined, offset: int(offset), limit: int(limit), search: search || undefined }),
+      this.app.ledgerReport(this.actor(request), { from, to, accountId: accountId || undefined, accountIds: idList(accountIds), offset: int(offset), limit: int(limit), search: search || undefined }),
     );
   }
 
