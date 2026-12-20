@@ -815,6 +815,126 @@ export async function assignedRequestIds(
 
 const ALL_REQUEST_KINDS = Object.keys(HRM_APPROVE_PERMISSIONS) as HrmRequestKind[];
 
+/** Hành động ở Procedure được tính là người đó đã xử lý đơn (bình luận, rút đơn... không tính). */
+const PROCEDURE_DECISION_ACTIONS = ['approve', 'reject', 'return', 'complete'];
+
+/**
+ * Bảng nhật ký hành động của Procedure (`procedure_schema.actions`) có trong cơ sở dữ liệu của tenant và đọc được không.
+ * Thiếu bảng hoặc thiếu quyền thì phần "đã xử lý qua quy trình" bỏ qua, không làm hỏng danh sách.
+ */
+async function procedureActionsReadable(db: Queryable): Promise<boolean> {
+  const res = await db.query(
+    `SELECT CASE WHEN to_regclass('procedure_schema.actions') IS NULL THEN false
+                 ELSE has_schema_privilege('procedure_schema', 'USAGE')
+                      AND has_table_privilege(to_regclass('procedure_schema.actions')::oid, 'SELECT') END AS ready`,
+  );
+  return res.rows[0]?.ready === true;
+}
+
+/** Đơn của chính người dùng (theo nhân viên gắn với tài khoản) không tính là "xử lý cho người khác". */
+const notOwnRequestSql = (alias: string) =>
+  `NOT EXISTS (SELECT 1 FROM core_schema.employees own WHERE own.tenant_id = ${alias}.tenant_id AND own.id = ${alias}.employee_id AND own.user_id = $2::uuid)`;
+
+/** Hồ sơ Procedure có hành động xử lý của người dùng `$2` và đơn HRM liên kết (cả hồ sơ cũ qua `procedure_correlations`). */
+const PROCEDURE_ACTED_LINKS_SQL = `acted AS (
+     SELECT DISTINCT a.instance_id FROM procedure_schema.actions a
+      WHERE a.actor_id = $2::uuid AND a.action = ANY($3::text[])
+   ), acted_links AS (
+     SELECT l.request_kind, l.request_id FROM hrm_schema.procedure_links l JOIN acted ON acted.instance_id = l.instance_id
+      WHERE l.tenant_id = $1
+     UNION
+     SELECT l.request_kind, l.request_id FROM hrm_schema.procedure_correlations c
+       JOIN acted ON acted.instance_id = c.instance_id
+       JOIN hrm_schema.procedure_links l ON l.tenant_id = c.tenant_id AND l.id = c.link_id
+      WHERE c.tenant_id = $1
+   )`;
+
+/**
+ * Mã các đơn loại `kind` của NGƯỜI KHÁC mà chính `userId` đã ghi một quyết định, ở mọi trạng thái của đơn (tab "Đã xử lý"):
+ *  - quyết định chốt ghi trên đơn (`approved_by`: duyệt, từ chối, huỷ do người duyệt; đơn qua Procedure ghi người thao tác cuối);
+ *  - lượt duyệt trực tiếp của người này (`direct_approval_decisions`, mọi phiên bản nội dung, kể cả khi đơn đã chốt);
+ *  - hành động duyệt / từ chối / trả lại / hoàn thành của người này trên hồ sơ Procedure liên kết với đơn.
+ * Chỉ dùng cho phạm vi XEM: không mở rộng theo sơ đồ tổ chức, không cho duyệt (`assertCanDecide` kiểm riêng).
+ */
+export async function decidedByUserRequestIds(
+  db: Queryable,
+  tenantId: string,
+  kind: HrmRequestKind,
+  userId: string,
+): Promise<string[]> {
+  const table = HRM_REQUEST_TABLES[kind];
+  const direct = await directApprovalSchemaReady(db);
+  const rows = (
+    await db.query(
+      `SELECT r.id::text AS id FROM hrm_schema.${table} r
+        WHERE r.tenant_id = $1 AND r.approved_by = $2::uuid AND ${notOwnRequestSql('r')}
+       ${
+         direct
+           ? `UNION
+       SELECT r.id::text FROM hrm_schema.direct_approval_decisions d
+         JOIN hrm_schema.${table} r ON r.tenant_id = d.tenant_id AND r.id = d.request_id
+        WHERE d.tenant_id = $1 AND d.request_kind = $3 AND d.user_id = $2::uuid AND ${notOwnRequestSql('r')}`
+           : ''
+       }`,
+      direct ? [tenantId, userId, kind] : [tenantId, userId],
+    )
+  ).rows as { id: string }[];
+  const ids = new Set(rows.map((row) => row.id));
+  try {
+    if (await procedureActionsReadable(db)) {
+      const linked = (
+        await db.query(
+          `WITH ${PROCEDURE_ACTED_LINKS_SQL}
+           SELECT DISTINCT r.id::text AS id FROM hrm_schema.${table} r
+             JOIN acted_links al ON al.request_id = r.id AND al.request_kind = $4
+            WHERE r.tenant_id = $1 AND ${notOwnRequestSql('r')}`,
+          [tenantId, userId, PROCEDURE_DECISION_ACTIONS, kind],
+        )
+      ).rows as { id: string }[];
+      for (const row of linked) ids.add(row.id);
+    }
+  } catch {
+    // Không đọc được nhật ký Procedure: chỉ thiếu phần đơn đã xử lý qua quy trình.
+  }
+  return [...ids];
+}
+
+/**
+ * Các loại đơn mà `userId` đã ghi quyết định trên đơn của người khác (như `decidedByUserRequestIds`), một truy vấn cho mọi loại.
+ * Dùng để mở danh sách duyệt (phạm vi xem) và số đếm tab cho người không có quyền duyệt HRM, hiện không được giao đơn nào.
+ */
+export async function decidedKindsOfUser(db: Queryable, tenantId: string, userId: string): Promise<HrmRequestKind[]> {
+  const direct = await directApprovalSchemaReady(db);
+  const parts = ALL_REQUEST_KINDS.map(
+    (kind) =>
+      `SELECT '${kind}'::text AS kind WHERE EXISTS (SELECT 1 FROM hrm_schema.${HRM_REQUEST_TABLES[kind]} r
+         WHERE r.tenant_id = $1 AND r.approved_by = $2::uuid AND ${notOwnRequestSql('r')})`,
+  );
+  if (direct)
+    parts.push(
+      `SELECT DISTINCT d.request_kind FROM hrm_schema.direct_approval_decisions d
+        WHERE d.tenant_id = $1 AND d.user_id = $2::uuid`,
+    );
+  const kinds = new Set(
+    ((await db.query(parts.join('\nUNION ALL\n'), [tenantId, userId])).rows as { kind: string }[]).map((row) => row.kind),
+  );
+  try {
+    if (await procedureActionsReadable(db)) {
+      const rows = (
+        await db.query(`WITH ${PROCEDURE_ACTED_LINKS_SQL} SELECT DISTINCT request_kind AS kind FROM acted_links`, [
+          tenantId,
+          userId,
+          PROCEDURE_DECISION_ACTIONS,
+        ])
+      ).rows as { kind: string }[];
+      for (const row of rows) kinds.add(row.kind);
+    }
+  } catch {
+    // Như trên: thiếu nhật ký Procedure thì chỉ thiếu phần đó.
+  }
+  return ALL_REQUEST_KINDS.filter((kind) => kinds.has(kind));
+}
+
 /** Các loại đơn mà người này CHƯA có quyền duyệt HRM nhưng đang được giao xử lý (người dự phòng, người được PE chọn). */
 export async function assignedKindsWithoutPermission(
   db: Queryable,
@@ -1253,14 +1373,25 @@ export class HrmApprovalPolicyService {
       // nên trả 'TRUE' ở đây sẽ lộ toàn bộ đơn của những loại không được giao.
       // Hỏi riêng đơn mình duyệt được thì đơn của chính mình không phải "chờ tôi duyệt".
       if (!requestIds.length && decidableOnly) return { sql: 'FALSE', params: [] as unknown[] };
-      if (!requestIds.length)
+      // Phạm vi XEM (tab "Đã xử lý", "Tất cả"): thêm đơn của người khác mà chính người này đã duyệt / từ chối, kể cả khi đơn
+      // đã xong và không còn được giao. Chỉ đúng các đơn đó, không mở theo sơ đồ tổ chức.
+      const decided = decidableOnly ? [] : await decidedByUserRequestIds(ctx.pool, ctx.tenantId, kind, ctx.principal.userId);
+      if (!requestIds.length) {
+        const own = `${alias}.employee_id IN (SELECT oe.id FROM core_schema.employees oe WHERE oe.tenant_id = ${alias}.tenant_id AND oe.user_id = $${firstParam}::uuid)`;
+        if (!decided.length) return { sql: own, params: [ctx.principal.userId] as unknown[] };
         return {
-          sql: `${alias}.employee_id IN (SELECT oe.id FROM core_schema.employees oe WHERE oe.tenant_id = ${alias}.tenant_id AND oe.user_id = $${firstParam}::uuid)`,
-          params: [ctx.principal.userId] as unknown[],
+          sql: `(${own} OR ${alias}.id = ANY($${firstParam + 1}::uuid[]))`,
+          params: [ctx.principal.userId, decided] as unknown[],
         };
+      }
       const allowSelf = await loadAllowSelfApproval(ctx.pool, ctx.tenantId);
       return approvalScopeSql(
-        { all: false, userIds: [], requestIds, excludeUserId: allowSelf ? null : ctx.principal.userId },
+        {
+          all: false,
+          userIds: [],
+          requestIds: [...new Set([...requestIds, ...decided])],
+          excludeUserId: allowSelf ? null : ctx.principal.userId,
+        },
         alias,
         firstParam,
       );
@@ -1270,6 +1401,11 @@ export class HrmApprovalPolicyService {
       tenantId: ctx.tenantId,
       orgScope: this.orgScope,
     });
+    // Có quyền duyệt trong phạm vi: đơn đã xử lý ngoài cấp dưới (được giao qua Procedure / chức danh) cũng phải còn ở tab xem.
+    if (!decidableOnly && !scope.all) {
+      const decided = await decidedByUserRequestIds(ctx.pool, ctx.tenantId, kind, ctx.principal.userId);
+      if (decided.length) return approvalScopeSql({ ...scope, requestIds: [...new Set([...(scope.requestIds ?? []), ...decided])] }, alias, firstParam);
+    }
     return approvalScopeSql(scope, alias, firstParam);
   }
 }
