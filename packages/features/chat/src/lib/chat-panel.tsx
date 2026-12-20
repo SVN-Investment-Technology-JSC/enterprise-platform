@@ -2,7 +2,7 @@
 
 import { AppIcon, useBrandSlot, useRealtimeStatus } from '@enterprise-platform/shared-ui';
 import { BellRing, Bot, Briefcase, CheckCircle2, Maximize2, MessageCircle, Minimize2, Settings, ShieldAlert, Wifi, WifiOff, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { AssistantPane, useAssistantAvailable } from './assistant-pane';
 import { useChat } from './chat-context';
 import { refreshServerSettings, setHideReadReceipts, useServerChatSettings } from './chat-server-settings';
@@ -13,6 +13,8 @@ import { CreateGroupDialog } from './group-dialog';
 import { ListResizer, useListWidth } from './list-resizer';
 import { PanelResizer, usePanelSize } from './panel-resizer';
 import { useChatExtraTab } from './chat-extra-tab.client';
+import type { ChatListItem } from './chat-list-source';
+import { useChatListSource } from './chat-list-source.client';
 import { usePeople } from './people-directory';
 import { ThreadView } from './thread-view';
 import { WorkInboxList } from './work-inbox-list';
@@ -165,7 +167,29 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
   const extraTab = useChatExtraTab();
   const [extraOpen, setExtraOpen] = useState(false);
   const extraActive = Boolean(extraTab) && extraOpen;
-  const active = conversations.find((conversation) => conversation.id === activeId) ?? null;
+  // Hội thoại ngoài (khách của mình) chen vào danh sách Tin nhắn; mở một mục thì khung bên phải là `Thread` của nguồn đó.
+  const listSource = useChatListSource();
+  const [externalItems, setExternalItems] = useState<readonly ChatListItem[]>([]);
+  const [externalId, setExternalId] = useState<string | null>(null);
+  const [externalVersion, setExternalVersion] = useState(0);
+  const reloadExternal = useCallback(() => setExternalVersion((value) => value + 1), []);
+  const viewer = useMemo(() => ({ userId: me.userId, name: me.fullName }), [me.fullName, me.userId]);
+  const activeExternal = listSource && externalId ? externalId : null;
+  const active = activeExternal ? null : (conversations.find((conversation) => conversation.id === activeId) ?? null);
+  const openExternal = useCallback(
+    (id: string) => {
+      setActiveId(null);
+      setExternalId(id);
+    },
+    [setActiveId],
+  );
+  // Mở một cuộc nội bộ (bấm dòng, thông báo...) thì đóng khung khách.
+  useEffect(() => {
+    if (activeId) setExternalId(null);
+  }, [activeId]);
+  useEffect(() => {
+    if (!listSource) setExternalItems([]);
+  }, [listSource]);
   // Mặc định như trước khi có thanh kéo: khung nổi 312px, trang riêng 300px (người dùng tự nới bằng thanh kéo).
   const defaultListWidth = page ? 300 : 312;
   const [listWidth, setListWidth] = useListWidth(defaultListWidth);
@@ -181,7 +205,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
   const workUnavailable = page && tab === 'work' && !work.available;
   const activeWork = activeWorkId ? work.find(activeWorkId) : undefined;
   // Số chưa đọc riêng của từng tab (huy hiệu trên tab); chấm đỏ của biểu tượng chat là tổng của cả hai (cùng một nguồn, xem ChatProvider).
-  const messagesUnread = unreadMessages;
+  const messagesUnread = unreadMessages + (listSource ? externalItems.reduce((sum, item) => sum + (item.muted ? 0 : item.unreadCount), 0) : 0);
   const workUnread = unreadWork;
   const myId = me.userId.toLowerCase();
 
@@ -192,11 +216,11 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
 
   // Mở khung lần đầu mà chưa chọn cuộc nào: mở cuộc chung toàn công ty (màn hình rộng).
   useEffect(() => {
-    if (!shown || activeId || conversations.length === 0 || workTab || workUnavailable || assistantTab) return;
+    if (!shown || activeId || activeExternal || conversations.length === 0 || workTab || workUnavailable || assistantTab) return;
     // Màn hẹp (một cột) thì để danh sách hiện trước. Ngưỡng một cột: khung nổi 720px, trang riêng 560px (xem chat.module.scss).
     if (typeof window !== 'undefined' && window.matchMedia?.(page ? '(max-width: 559px)' : '(max-width: 720px)').matches) return;
     setActiveId(conversations[0].id);
-  }, [activeId, assistantTab, conversations, page, shown, setActiveId, workTab, workUnavailable]);
+  }, [activeExternal, activeId, assistantTab, conversations, page, shown, setActiveId, workTab, workUnavailable]);
 
   // Esc đóng khung (bảng nổi bên trong tự chặn Esc trước khi tới đây).
   useEffect(() => {
@@ -332,10 +356,30 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
       // Khoá theo tab: đổi Nội bộ ↔ Công việc thì phần thân dựng lại (hai tab vốn là hai danh sách khác nhau), trong trợ lý thì hiện mờ dần.
       <div
         key={workTab ? 'work' : 'internal'}
-        className={[styles.body, (workTab ? activeWorkId : active) ? styles.bodyThreadOpen : '', styles.bodyResizable].filter(Boolean).join(' ')}
+        className={[styles.body, (workTab ? activeWorkId : active || activeExternal) ? styles.bodyThreadOpen : '', styles.bodyResizable].filter(Boolean).join(' ')}
         style={{ '--chat-list-w': `${listWidth}px` } as CSSProperties}
       >
-        {workTab ? <WorkInboxList /> : <ConversationList people={people} nameOf={nameOf} onCreateGroup={() => setCreating(true)} onOpenSettings={page ? () => setSettingsOpen((value) => !value) : undefined} />}
+        {!workTab && listSource && shown ? <listSource.Loader onItems={setExternalItems} version={externalVersion} me={viewer} /> : null}
+        {workTab ? (
+          <WorkInboxList />
+        ) : (
+          <ConversationList
+            people={people}
+            nameOf={nameOf}
+            onCreateGroup={() => setCreating(true)}
+            onOpenSettings={page ? () => setSettingsOpen((value) => !value) : undefined}
+            external={
+              listSource
+                ? {
+                    items: externalItems,
+                    activeId: activeExternal,
+                    onOpen: openExternal,
+                    toolbar: listSource.Toolbar ? <listSource.Toolbar onOpen={openExternal} onChanged={reloadExternal} me={viewer} /> : undefined,
+                  }
+                : undefined
+            }
+          />
+        )}
         <ListResizer width={listWidth} onChange={setListWidth} defaultWidth={defaultListWidth} />
         {workTab ? (
           activeWorkId ? (
@@ -349,6 +393,8 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
               </div>
             </section>
           )
+        ) : activeExternal && listSource ? (
+          <listSource.Thread key={`external:${activeExternal}`} id={activeExternal} me={viewer} onBack={() => setExternalId(null)} onChanged={reloadExternal} />
         ) : active ? (
           <ThreadView key={active.id} conversation={active} onBack={() => setActiveId(null)} />
         ) : (

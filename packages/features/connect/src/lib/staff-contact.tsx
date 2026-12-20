@@ -2,7 +2,7 @@
 
 import type { ConnectCompanyLink, ConnectScopeSettings, ConnectStaffCapabilities, ShareLevel, StaffCustomer } from '@enterprise-platform/contracts-connect';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { Copy, Download, Globe, Lock, MessageSquare, RefreshCw, Send, UserPlus, Users } from 'lucide-react';
+import { Copy, Download, Globe, Lock, RefreshCw, Send, UserPlus, Users } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { staffApi } from './connect-api';
@@ -145,52 +145,6 @@ export function LinkActions({ link, message, phone }: { link: string; message: s
       </button>
       <input className={ui.input} readOnly value={link.replace(/^https?:\/\//, '')} aria-label="Link" onFocus={(e) => e.currentTarget.select()} style={{ fontSize: 12, textAlign: 'center' }} />
     </div>
-  );
-}
-
-/**
- * "Mời khách": chỉ cần tên (số điện thoại không bắt buộc, người phụ trách mặc định là mình) → QR + Gửi qua Zalo + Sao chép link. Link dùng 1 lần, hạn 48 giờ.
- */
-export function InviteDialog({ caps, meName, onClose, onOpenConversation }: { caps: ConnectStaffCapabilities; meName?: string; onClose: () => void; onOpenConversation: (conversationId: string) => void }) {
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [made, setMade] = useState<{ path: string; conversationId: string; name: string; phone: string }>();
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const link = made && caps.portalOrigin ? `${caps.portalOrigin}${made.path}` : undefined;
-  const create = async () => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      const res = await staffApi.createCustomer({ displayName: name.trim(), ...(phone.trim() ? { phone: phone.trim() } : {}) });
-      setMade({ path: res.path, conversationId: res.conversationId, name: name.trim(), phone: phone.trim() });
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Không tạo được lời mời.');
-    } finally {
-      setBusy(false);
-    }
-  };
-  if (made && link) {
-    return (
-      <Dialog label={`Mời ${made.name}`} onClose={onClose} head={<div style={{ flex: 1, minWidth: 0 }}><h2 style={{ margin: 0, fontSize: 17 }}>Mời {made.name}</h2><span className={ui.dialogSub}>Dùng 1 lần · 48 giờ</span></div>}>
-        <LinkActions link={link} phone={made.phone} message={inviteMessage({ customerName: made.name, staffName: meName, tenantName: caps.tenantName, appName: caps.app.name, link })} />
-        <div className={ui.actions}>
-          <button type="button" className={ui.link} onClick={() => { onOpenConversation(made.conversationId); onClose(); }}><MessageSquare size={14} /> Mở trò chuyện</button>
-          <button type="button" className={ui.link} style={{ textAlign: 'right' }} onClick={() => { setMade(undefined); setName(''); setPhone(''); }}>Mời thêm</button>
-        </div>
-      </Dialog>
-    );
-  }
-  return (
-    <Dialog label="Mời khách" onClose={onClose}>
-      {!caps.portalOrigin ? <p className={ui.err} role="alert">Chưa cấu hình địa chỉ cổng khách (CONNECT_PORTAL_ORIGIN).</p> : null}
-      <form className={ui.stack} onSubmit={(e) => { e.preventDefault(); if (name.trim() && !busy) void create(); }}>
-        <label className={ui.field}><span className={ui.label}>Tên</span><input className={ui.input} autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Anh Trần Hùng" /></label>
-        <label className={ui.field}><span className={ui.label}>Số điện thoại <Hint text="Không bắt buộc. Có số thì nút Gửi qua Zalo mở đúng khung chat với khách." /></span><input className={ui.input} value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" placeholder="Không bắt buộc" /></label>
-        {error ? <p className={ui.err} role="alert">{error}</p> : null}
-        <button type="submit" className={`${ui.btn} ${ui.primary}`} disabled={busy || !name.trim()}>Tạo lời mời</button>
-      </form>
-    </Dialog>
   );
 }
 

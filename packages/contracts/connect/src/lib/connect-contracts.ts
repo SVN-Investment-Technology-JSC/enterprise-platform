@@ -570,8 +570,39 @@ export interface CreateInvitationResponse {
   readonly path: string;
 }
 
+/**
+ * "Mời khách nhanh" ngay ở khung chat của nhân viên (quyền `connect.invite.manage`): nhập SĐT (và tên nếu biết) → hệ thống tạo khách "chờ tham gia" do chính người mời
+ * phụ trách + link cá nhân. Cần SĐT hoặc tên. SĐT đã là khách thì không tạo trùng (xem `QuickInviteResponse.outcome`).
+ */
+export interface QuickInviteBody {
+  readonly phone?: string;
+  readonly displayName?: string;
+}
+
+/** Zalo tự gửi lời mời tới SĐT của khách: `sent` đã gửi, `off` chưa bật (OA chưa cấu hình mẫu lời mời, hoặc không có SĐT), `failed` gửi lỗi (vẫn còn link để gửi cách khác). */
+export type QuickInviteZalo = 'sent' | 'off' | 'failed';
+
+export interface QuickInviteResponse {
+  /** `created`: khách mới; `relinked`: SĐT đã có (khách chưa vào) nên cấp link mới, link cũ hết hiệu lực; `existing`: khách đã vào rồi, chỉ cần mở trò chuyện. */
+  readonly outcome: 'created' | 'relinked' | 'existing';
+  readonly conversationId: string;
+  readonly conversation: StaffConversation;
+  /** Đường dẫn link cá nhân `/<mã-dn>/moi/<mã>` (ghép với `portalOrigin`); null khi `existing`. Mã gốc chỉ trả đúng một lần ở đây. */
+  readonly path: string | null;
+  readonly zalo: QuickInviteZalo;
+}
+
+/** Số hội thoại khách tối đa hiện trong danh sách chat nội bộ của một nhân viên (mới nhất trước). */
+export const CONNECT_CHAT_LIST_LIMIT = 100;
+
 export interface ConnectStaffCapabilities {
   readonly enabled: boolean;
+  /**
+   * Chat với khách CỦA MÌNH ngay trong danh sách chat nội bộ (khách mình mời/phụ trách, hội thoại mình là thành viên, khách được giao đích danh).
+   * Có khi giữ `connect.inbox.view` HOẶC `connect.invite.manage`; người chỉ có quyền mời thì phạm vi chỉ gồm khách của mình (không thấy khách "Toàn công ty"/"Phòng ban"/Chờ nhận).
+   */
+  readonly canChat: boolean;
+  /** Mở được màn "Khách hàng" đầy đủ (tab Chờ nhận, Tất cả...): quyền `connect.inbox.view`. */
   readonly canView: boolean;
   readonly canManage: boolean;
   readonly canInvite: boolean;

@@ -923,7 +923,7 @@ export const TENANT_PERMISSION_ACTIONS = [
   { key: 'connect.inbox.view', group: 'Khách hàng · SVN Connect', label: 'Dùng Khách hàng: chat với khách mình phụ trách hoặc được giao, nhóm khách mình tham gia, bấm Xong khi xử lý xong' },
   { key: 'connect.inbox.manage', group: 'Khách hàng · SVN Connect', label: 'Quản lý cuộc trò chuyện với khách: đổi người phụ trách, đổi trạng thái mọi cuộc, gắn nhãn, ghi chú nội bộ, chặn khách (đã gồm dùng Khách hàng)' },
   { key: 'connect.inbox.shared', group: 'Khách hàng · SVN Connect', label: 'Chờ nhận: thấy và bấm Nhận khách chưa có người phụ trách (vào bằng QR công ty/link chung) (đã gồm dùng Khách hàng)' },
-  { key: 'connect.invite.manage', group: 'Khách hàng · SVN Connect', label: 'Mời khách: tạo link / QR mời một lần, gửi lại link, link vào nhóm' },
+  { key: 'connect.invite.manage', group: 'Khách hàng · SVN Connect', label: 'Mời khách: nhập SĐT ở khung Chat để gửi link / QR mời một lần, rồi chat với khách mình mời ngay trong Chat; gửi lại link, link vào nhóm' },
   { key: 'connect.group.manage', group: 'Khách hàng · SVN Connect', label: 'Quản lý nhóm khách: tạo nhóm, thêm bớt nhân viên và khách (đã gồm dùng Khách hàng)' },
   { key: 'connect.customer.message', group: 'Khách hàng · SVN Connect', label: 'Nhắn riêng với khách ngoài phạm vi của mình khi tìm thấy ở ô tìm; người phụ trách được báo (đã gồm dùng Khách hàng)' },
   { key: 'connect.customer.view_all', group: 'Khách hàng · SVN Connect', label: 'Xem TẤT CẢ khách: kể cả khách riêng tư của người khác (chỉ cấp cho quản trị cấp cao; đã gồm dùng Khách hàng)' },

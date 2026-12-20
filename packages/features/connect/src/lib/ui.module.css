@@ -49,6 +49,7 @@ textarea.input { resize: vertical; min-height: 64px; }
 .label { font-size: 12.5px; font-weight: 600; display: flex; gap: 4px; align-items: center; }
 .field { display: grid; gap: 5px; }
 .muted { color: var(--muted); }
+.okText { color: var(--ok); }
 .small { font-size: 12px; }
 .err { color: var(--danger); font-size: 13px; }
 .pill { padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }

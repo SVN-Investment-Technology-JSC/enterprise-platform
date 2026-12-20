@@ -12,6 +12,11 @@ export interface ScopeActor {
   readonly inboxShared: boolean;
   /** Có `connect.customer.message`: nhắn riêng với khách ngoài phạm vi. */
   readonly messageAny: boolean;
+  /**
+   * Chỉ có quyền mời khách (`connect.invite.manage`), KHÔNG có `connect.inbox.view`: phạm vi chỉ gồm khách CỦA MÌNH (mình phụ trách, mình là thành viên hội thoại,
+   * được giao đích danh hoặc đơn vị mình được giao). Không thấy khách theo mức chia sẻ "Toàn công ty"/"Phòng ban" và không thấy Chờ nhận.
+   */
+  readonly personalOnly?: boolean;
 }
 
 export interface ScopeContext extends ScopeActor {
@@ -93,6 +98,8 @@ export class ConnectScope {
          ) SELECT id::text FROM up`,
         [own],
       )).rows.map((row) => row.id);
+      // Chỉ có quyền mời: không cần nhánh dưới (khách mức "Phòng ban" không thuộc phạm vi của họ).
+      if (actor.personalOnly) return { ...actor, unitChain, branchUserIds: [] };
       const down = (await db.query<{ id: string }>(
         `WITH RECURSIVE tree AS (
            SELECT n.id FROM core_schema.organization_nodes n WHERE n.id = ANY($1::uuid[]) AND n.category = 'unit' AND n.deleted_at IS NULL
@@ -103,6 +110,7 @@ export class ConnectScope {
       )).rows.map((row) => row.id);
       branchUserIds = (await membersOfUnits(db, down)).userIds;
     }
+    if (actor.personalOnly) return { ...actor, unitChain, branchUserIds };
     const granted = await resolveDataScope(db, actor.userId, CONNECT_DATA_SCOPE_AREA);
     if (granted) branchUserIds = [...new Set([...branchUserIds, ...granted.userIds])];
     return { ...actor, unitChain, branchUserIds };
@@ -122,14 +130,16 @@ export class ConnectScope {
     const owner = OWNER_SQL(alias);
     const parts = [
       `${owner} = ${user}::uuid`,
-      `${alias}.share_level = 'company'`,
       `EXISTS (SELECT 1 FROM connect_schema.participants pp JOIN connect_schema.conversations pc ON pc.id = pp.conversation_id AND pc.kind = 'direct' AND pc.peer_staff_id IS NULL AND pc.customer_id = ${alias}.id
                 WHERE pp.participant_type = 'staff' AND pp.participant_id = ${user}::uuid AND pp.left_at IS NULL)`,
       `EXISTS (SELECT 1 FROM connect_schema.customer_shares s WHERE s.customer_id = ${alias}.id AND s.revoked_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > now())
                 AND ((s.grantee_type = 'user' AND s.grantee_id = ${user}::uuid) OR (s.grantee_type = 'unit' AND s.grantee_id = ANY(${push(ctx.unitChain)}::uuid[]))))`,
-      `(${alias}.share_level = 'unit' AND ${owner} = ANY(${push(ctx.branchUserIds)}::uuid[]))`,
     ];
-    if (ctx.inboxShared) parts.push(`${owner} IS NULL`);
+    // Người chỉ có quyền mời: chỉ khách của mình (ba điều kiện trên). Người dùng Khách hàng đầy đủ: thêm khách theo mức chia sẻ và Hộp thư chung.
+    if (!ctx.personalOnly) {
+      parts.push(`${alias}.share_level = 'company'`, `(${alias}.share_level = 'unit' AND ${owner} = ANY(${push(ctx.branchUserIds)}::uuid[]))`);
+      if (ctx.inboxShared) parts.push(`${owner} IS NULL`);
+    }
     return `(${parts.join(' OR ')})`;
   }
 

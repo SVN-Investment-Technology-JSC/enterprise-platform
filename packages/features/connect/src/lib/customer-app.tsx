@@ -173,7 +173,8 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
       </Shell>
     );
   }
-  const prepared = Boolean(info.invitation.prepared);
+  // Lời mời nhân viên tạo sẵn CÓ tên: chào bằng tên; mời chỉ bằng SĐT (không có tên) thì khách tự nhập tên.
+  const prepared = Boolean(info.invitation.prepared && info.invitation.inviteeName);
   const { app } = info;
   const store = device === 'android' ? app.androidUrl : device === 'ios' ? app.iosUrl : null;
   const openApp = openAppHref(device, href, app);
