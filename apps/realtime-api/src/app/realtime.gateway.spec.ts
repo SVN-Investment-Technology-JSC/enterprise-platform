@@ -619,6 +619,19 @@ describe('RealtimeSessionRevalidator', () => {
 });
 
 describe('RealtimeDeliveryHandler', () => {
+  it('tin khách Connect: vẫn phát tín hiệu cho web VÀ chuyển cho trợ lý máy tính; sự kiện Connect khác không tới trợ lý', async () => {
+    const gateway = { emitRoomEvent: jest.fn() };
+    const assistant = { handle: jest.fn(async () => undefined) };
+    const handler = new RealtimeDeliveryHandler(gateway as never, async (_id, operation) => operation(), assistant as never);
+    const base = { id: '10000000-0000-4000-8000-0000000000c1', version: 1, occurredAt: '2026-12-20T00:00:00.000Z', tenantId: 'tenant-a', source: 'test' };
+    const sent = { ...base, type: 'connect.message.sent', payload: { conversationId: 'c1', messageId: 'm1', senderType: 'customer', customerRecipientIds: [] } } as unknown as IntegrationEventEnvelope;
+    await handler.handle(sent);
+    expect(gateway.emitRoomEvent).toHaveBeenCalled();
+    expect(assistant.handle).toHaveBeenCalledWith(sent);
+    await handler.handle({ ...base, type: 'connect.conversation.changed', payload: { conversationId: 'c1', change: 'read' } } as unknown as IntegrationEventEnvelope);
+    expect(assistant.handle).toHaveBeenCalledTimes(1);
+  });
+
   it('does not emit queued deliveries after the tenant becomes inactive', async () => {
     const gateway = { emitUserEvent: jest.fn() };
     const guard = jest.fn(async () => undefined);

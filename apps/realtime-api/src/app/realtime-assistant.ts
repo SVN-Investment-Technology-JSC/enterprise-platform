@@ -10,6 +10,8 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import type { IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
 import { notificationDeepLink, type NotificationRecord } from '@enterprise-platform/contracts-realtime';
+import { CONNECT_MESSAGE_SENT_EVENT } from '@enterprise-platform/contracts-connect';
+import { connectStaffPushText, parseConnectMessage } from '@enterprise-platform/platform-connect/staff-notify';
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 
@@ -213,6 +215,32 @@ export function draftsFromMissedCall(input: MissedCallInput, callerName: string)
     }));
 }
 
+/** Sự kiện tin của SVN Connect (khách ↔ nhân viên); realtime-api đã nhận nó cho tín hiệu Connect. */
+export const CONNECT_MESSAGE_EVENT = CONNECT_MESSAGE_SENT_EVENT;
+
+/**
+ * Tin KHÁCH nhắn (hoặc thẻ cuộc gọi nhỡ của khách) → thông báo trợ lý loại `chat` (tin khách không lên chuông nên trợ lý báo ở đây, như chat nội bộ).
+ * Người nhận do bên gọi tính (cùng người nhận với thông báo đẩy điện thoại: phụ trách, thành viên, được giao, Hộp thư chung; bỏ người tắt thông báo hội thoại).
+ * Bấm mở `/dashboard#chat/<id>`: khung chat mở đúng hội thoại khách. Tin của nhân viên / tin hệ thống: không ai.
+ */
+export function draftsFromConnect(event: IntegrationEventEnvelope, recipients: readonly string[]): DraftFor[] {
+  const payload = parseConnectMessage(event.payload);
+  if (!payload || payload.senderType !== 'customer') return [];
+  const content = connectStaffPushText(payload);
+  const link = safeLink(`/dashboard#chat/${payload.conversationId}`) ?? FALLBACK_LINK;
+  return [...new Set(recipients.map((id) => id.toLowerCase()))].map((userId) => ({
+    userId,
+    notice: {
+      id: `x:${payload.messageId}`,
+      category: 'chat' as const,
+      title: clip(content.title, TITLE_MAX),
+      body: clip(content.body, BODY_MAX),
+      link,
+      occurredAt: event.occurredAt,
+    },
+  }));
+}
+
 /** Tin chat công việc / dự án và nhắc tên (`workspace.chat.message.created`, `workspace.mention.created`). */
 export async function draftsFromWorkChat(
   event: IntegrationEventEnvelope,
@@ -262,6 +290,10 @@ export interface AssistantDeliveryDeps {
   /** Báo mọi máy của người dùng gỡ các mục (`assistant.notice.removed`). */
   readonly emitRemoved?: (tenantId: string, userId: string, removal: AssistantNoticeRemoval) => Promise<void>;
   readonly actorName: (tenantId: string, userId: string) => Promise<string>;
+  /**
+   * Nhân viên được báo khi khách nhắn (gói `connect.message.sent` gốc): cùng luật với thông báo đẩy điện thoại. Vắng thì trợ lý không báo tin khách.
+   */
+  readonly connectRecipients?: (tenantId: string, payload: unknown) => Promise<readonly string[]>;
   /** Mã (chữ thường) người thấy mọi dự án của công ty: quản trị tenant hoặc giữ `workspace.project.admin`. Vắng thì không cộng ai. */
   readonly projectAdmins?: (tenantId: string) => Promise<readonly string[]>;
   readonly log?: (message: string, error: unknown) => void;
@@ -338,6 +370,12 @@ export class RealtimeAssistantDelivery {
   private async drafts(event: IntegrationEventEnvelope): Promise<DraftFor[]> {
     if (event.type === 'notification.delivery.v1') return draftsFromBell(event);
     if (event.type === CORE_CHAT_MESSAGE_EVENT) return draftsFromChat(event);
+    if (event.type === CONNECT_MESSAGE_EVENT) {
+      // Chỉ tin của KHÁCH; hỏi người nhận (truy vấn DB) sau khi đã lọc để tin nhân viên không tốn gì.
+      const parsed = parseConnectMessage(event.payload);
+      if (!parsed || parsed.senderType !== 'customer' || !this.deps.connectRecipients) return [];
+      return draftsFromConnect(event, await this.deps.connectRecipients(event.tenantId, event.payload));
+    }
     if (event.type === WORKSPACE_CHAT_MESSAGE_CREATED || event.type === WORKSPACE_MENTION_CREATED) {
       // Mention: giữ nguyên chỉ người được nhắc, không cần tra quản trị.
       const admins = event.type === WORKSPACE_CHAT_MESSAGE_CREATED ? await this.projectAdminsOf(event.tenantId) : [];
