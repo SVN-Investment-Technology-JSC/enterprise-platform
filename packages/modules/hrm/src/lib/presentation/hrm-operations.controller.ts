@@ -613,8 +613,13 @@ export class HrmOperationsController {
       if (value) requireDate(value, field);
     const has = (action: HrmAction) => Boolean(this.ctx.has(context, action));
     const mayRead = has('hrm.request.approve') || has('hrm.request.approve.all') || has('hrm.request.read') || has('hrm.request.manage');
-    const assigned = mayRead ? [] : await this.ctx.assignedKinds(context, { fresh: true });
-    const kinds = mayRead ? APPROVAL_COUNT_KINDS : APPROVAL_COUNT_KINDS.filter((kind) => assigned.includes(kind));
+    // Người không có quyền đọc/duyệt đơn: đếm loại đang được giao và loại đã duyệt / từ chối đơn của người khác ("Đã xử lý").
+    const [assigned, decided]: HrmRequestKind[][] = mayRead
+      ? [[], []]
+      : await Promise.all([this.ctx.assignedKinds(context, { fresh: true }), this.ctx.decidedKinds(context)]);
+    const kinds = mayRead
+      ? APPROVAL_COUNT_KINDS
+      : APPROVAL_COUNT_KINDS.filter((kind) => assigned.includes(kind) || decided.includes(kind));
     const result = await countApprovalTabsFor(
       this.approvals,
       { pool: context.pool, tenantId: context.tenantId, principal: context.principal },

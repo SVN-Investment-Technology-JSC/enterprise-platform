@@ -7,7 +7,7 @@ import type {
 import { branchEmployeeIds } from './hrm-data-scope.js';
 import { PlatformIdentityService } from '@enterprise-platform/platform-identity';
 import type { HrmRequestKind } from '@enterprise-platform/contracts-hrm';
-import { assignedKindsWithoutPermission, assignedRequestIds } from './hrm-approval-policy.js';
+import { assignedKindsWithoutPermission, assignedRequestIds, decidedKindsOfUser } from './hrm-approval-policy.js';
 import {
   ForbiddenException,
   Injectable,
@@ -39,6 +39,8 @@ export class HrmContextService {
 
   /** Kết quả "được giao duyệt riêng" của từng người, giữ ngắn hạn và dùng chung giữa năng lực, danh sách duyệt và Bàn làm việc. */
   private readonly assignedKindsCache = new Map<string, { at: number; kinds: HrmRequestKind[]; running?: Promise<HrmRequestKind[]> }>();
+  /** Lần tính "loại đơn đã xử lý cho người khác" đang chạy của từng người (không giữ kết quả sau khi xong). */
+  private readonly decidedKindsRunning = new Map<string, Promise<HrmRequestKind[]>>();
 
   constructor(
     private readonly identity: PlatformIdentityService,
@@ -279,6 +281,24 @@ export class HrmContextService {
   }
 
   /**
+   * Các loại đơn mà người dùng đã duyệt / từ chối đơn của người khác (xem `decidedKindsOfUser`). Luôn tính lại (đơn vừa xử lý
+   * phải hiện ngay ở "Đã xử lý"); các danh sách mở đồng thời dùng chung MỘT lần tính đang chạy. Lỗi thì coi như không có.
+   */
+  async decidedKinds(
+    context: { pool: Pool; tenantId: string; principal: { userId: string } },
+  ): Promise<HrmRequestKind[]> {
+    const key = `${context.tenantId}:${context.principal.userId}`;
+    const running = this.decidedKindsRunning.get(key);
+    if (running) return running;
+    const next = Promise.resolve()
+      .then(() => decidedKindsOfUser(context.pool, context.tenantId, context.principal.userId))
+      .catch(() => [] as HrmRequestKind[])
+      .finally(() => this.decidedKindsRunning.delete(key));
+    this.decidedKindsRunning.set(key, next);
+    return next;
+  }
+
+  /**
    * Phạm vi đọc: có `permission` (đọc toàn tenant) thì xem mọi nhân viên; ngược lại chỉ xem dữ liệu của chính mình.
    * `approverPermissions` chỉ truyền khi người dùng đang mở danh sách CHỜ DUYỆT (forApproval): người có một trong
    * các quyền duyệt được đọc, và danh sách khi đó bị giới hạn theo phạm vi cấp dưới bởi bộ lọc duyệt của handler.
@@ -313,7 +333,10 @@ export class HrmContextService {
     if (
       approverPermissions.length > 0 &&
       // Danh sách duyệt luôn tính lại (đơn mới giao phải hiện ngay); các danh sách mở đồng thời dùng chung MỘT lần tính.
-      (await this.assignedKinds(context, { fresh: true })).length > 0
+      ((await this.assignedKinds(context, { fresh: true })).length > 0 ||
+        // Đã duyệt / từ chối đơn của người khác: tab "Đã xử lý" phải thấy các đơn đó dù hiện không được giao đơn nào. Bộ lọc
+        // duyệt của handler (phạm vi xem) chỉ thêm đúng các đơn người này đã xử lý.
+        (await this.decidedKinds(context)).length > 0)
     )
       return { ...context, employeeId: requestedEmployeeId };
     if (area) {
