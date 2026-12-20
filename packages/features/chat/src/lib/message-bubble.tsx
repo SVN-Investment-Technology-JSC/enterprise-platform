@@ -39,6 +39,11 @@ export interface BubbleProps {
   readonly last: boolean;
   readonly showSender: boolean;
   readonly nameOf: NameOf;
+  /**
+   * Tên THẬT để dò "@Họ Tên" trong nội dung tin. `nameOf` trả "Bạn" cho chính mình nên người khác tag mình ("@Hồ Thọ") không
+   * khớp và hiện như chữ thường; bỏ trống thì dùng `nameOf`.
+   */
+  readonly mentionNameOf?: NameOf;
   /** Trạng thái gửi (chỉ cho tin cuối của mình). */
   readonly status?: DeliveryStatus;
   readonly onReply: (message: ChatMessageView) => void;
@@ -347,7 +352,7 @@ function BubbleImpl(props: BubbleProps) {
                   <LocationCard message={message} mine={mine} />
                 </>
               ) : message.body ? (
-                <Body message={message} me={me} nameOf={nameOf} />
+                <Body message={message} me={me} nameOf={props.mentionNameOf ?? nameOf} />
               ) : null}
               {message.isEdited ? <span className={styles.edited}>(đã sửa)</span> : null}
               {props.renderAttachments ? (

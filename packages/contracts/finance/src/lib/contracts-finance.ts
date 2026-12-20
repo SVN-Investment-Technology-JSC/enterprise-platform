@@ -737,6 +737,8 @@ export interface FinanceReportQuery {
   from: string;
   to: string;
   accountId?: string;
+  /** Nhiều tài khoản (báo cáo chọn theo danh sách); có thì thay cho `accountId`. Bỏ trống: mọi tài khoản. */
+  accountIds?: readonly string[];
   /** Chỉ phiếu hạch toán cho dự án này. */
   projectId?: string;
 }
@@ -786,6 +788,8 @@ export interface FinanceLedgerReportQuery {
   to: string;
   /** Bỏ trống: tồn quỹ toàn công ty (chuyển tiền nội bộ không hiện vì tổng không đổi). */
   accountId?: string;
+  /** Nhiều tài khoản; có thì thay cho `accountId`. Chuyển tiền giữa các tài khoản đã chọn hiện cả hai chiều. */
+  accountIds?: readonly string[];
   /** Vị trí dòng bắt đầu của trang. */
   offset?: number;
   limit?: number;
