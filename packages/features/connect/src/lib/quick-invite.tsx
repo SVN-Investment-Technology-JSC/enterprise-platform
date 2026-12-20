@@ -16,9 +16,16 @@ export function zaloStatusText(result: Pick<QuickInviteResponse, 'zalo' | 'outco
   return null;
 }
 
+/** Dòng phụ dưới tiêu đề: thời hạn và tác dụng của link vừa cấp. */
+export function quickInviteSubtitle(outcome: QuickInviteResponse['outcome']): string {
+  if (outcome === 'reentry') return 'Khách đã vào: vào lại đúng tài khoản cũ · dùng 1 lần · 7 ngày';
+  if (outcome === 'relinked') return 'Link mới, link cũ hết hiệu lực · 48 giờ';
+  return 'Dùng 1 lần · 48 giờ';
+}
+
 /**
  * "Mời khách" gọn: SĐT (tên không bắt buộc) → Mời → QR + "Gửi qua Zalo" + "Sao chép link" (+ báo khi Zalo OA đã tự gửi). Khách vào là hiện ngay trong danh sách chat
- * của người mời. SĐT đã là khách: chưa vào thì cấp link mới, đã vào thì mở luôn trò chuyện. Dùng ở nút "Mời khách" của khung chat và màn Khách hàng.
+ * của người mời. SĐT đã là khách: chưa vào thì cấp link mới, đã vào thì cấp "link vào lại" (khách mất phiên/đổi máy) kèm nút mở trò chuyện. Dùng ở nút "Mời khách" của khung chat và màn Khách hàng.
  */
 export function QuickInviteDialog({ caps, meName, onClose, onOpenConversation, onInvited }: {
   readonly caps: ConnectStaffCapabilities;
@@ -74,8 +81,8 @@ export function QuickInviteDialog({ caps, meName, onClose, onOpenConversation, o
         onClose={onClose}
         head={
           <div style={{ flex: 1, minWidth: 0 }}>
-            <h2 style={{ margin: 0, fontSize: 17, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Mời {title}</h2>
-            <span className={ui.dialogSub}>{made.result.outcome === 'relinked' ? 'Link mới, link cũ hết hiệu lực · 48 giờ' : 'Dùng 1 lần · 48 giờ'}</span>
+            <h2 style={{ margin: 0, fontSize: 17, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{made.result.outcome === 'reentry' ? `Link vào lại cho ${title}` : `Mời ${title}`}</h2>
+            <span className={ui.dialogSub}>{quickInviteSubtitle(made.result.outcome)}</span>
           </div>
         }
       >

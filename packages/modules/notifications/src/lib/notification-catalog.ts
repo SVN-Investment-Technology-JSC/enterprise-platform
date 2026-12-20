@@ -2221,32 +2221,9 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     },
     aggregation: { windowMinutes: 5, key: ({ payload }) => `mail:${text(payload, 'accountId', '')}` },
   }),
-  // SVN Connect (kênh chat với khách hàng, core): khách nhắn nhân viên phụ trách (hoặc mọi người giữ connect.inbox.view khi chưa phân công), nhân viên được phân công
-  // hội thoại, khách mới vào. Nhóm thông báo "Khách hàng" thuộc module chat. Tin của nhân viên gửi cho khách KHÔNG tạo chuông (như chat nội bộ).
-  // Người nhận do bên phát tính sẵn (`staffRecipientIds`, `recipientPermissions`); người gửi không tự nhận.
-  directPolicy({
-    eventType: 'connect.message.sent',
-    module: 'chat',
-    category: 'customer-chat',
-    priority: 'actionable',
-    recipients: {
-      kind: 'conditional',
-      select: (payload) => (payload.senderType === 'customer' ? { kind: 'permissions-in-payload', field: 'recipientPermissions', userFields: ['staffRecipientIds'] } : undefined),
-    },
-    actorField: 'senderId',
-    template: ({ payload }) => ({
-      // Thẻ cuộc gọi nhỡ (khách gọi mà không ai nghe): "Cuộc gọi nhỡ từ <khách>".
-      title: payload.messageKind === 'call'
-        ? `Cuộc gọi nhỡ từ ${text(payload, 'senderName', 'Khách')}`
-        : payload.conversationKind === 'group' ? `${text(payload, 'senderName', 'Khách')} nhắn trong nhóm ${text(payload, 'conversationTitle', '')}`.trim() : `${text(payload, 'senderName', 'Khách')} đã nhắn tin`,
-      body: payload.hasAttachments === true && !text(payload, 'excerpt', '') ? 'Đã gửi tệp đính kèm' : shortText(text(payload, 'excerpt', 'Tin nhắn mới từ khách.'), 160),
-      deepLink: text(payload, 'deepLink', '/dashboard'),
-      sourceType: 'connect_conversation',
-      sourceId: id(payload, 'conversationId'),
-      data: { conversationId: id(payload, 'conversationId') },
-    }),
-    aggregation: { windowMinutes: 5, key: ({ payload }) => `connect:message:${id(payload, 'conversationId')}` },
-  }),
+  // SVN Connect (kênh chat với khách hàng, core): nhân viên được phân công hội thoại, được giao trao đổi, khách mới vào. Nhóm thông báo "Khách hàng" thuộc module chat.
+  // Tin khách nhắn và thẻ cuộc gọi nhỡ của khách (`connect.message.sent`) KHÔNG tạo chuông, như chat nội bộ: chúng hiện ở số chưa đọc của biểu tượng chat; thông báo
+  // đẩy điện thoại (FCM), Web Push và toast trên web do hạ tầng chat phát (`ConnectStaffPushDispatcher` ở platform-connect, hàng đợi `core.chat.push.v1`).
   directPolicy({
     eventType: 'connect.conversation.assigned',
     module: 'chat',

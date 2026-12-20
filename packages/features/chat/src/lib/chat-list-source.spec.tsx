@@ -1,9 +1,8 @@
 /** @jest-environment jsdom */
 import type { ChatConversationView } from '@enterprise-platform/contracts-chat';
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { useEffect } from 'react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { ChatPanel } from './chat-panel';
-import { mergeChatRows, registerChatListSource, resetChatListSourceForTest, type ChatListItem, type ChatListSource } from './chat-list-source';
+import { mergeChatRows, resetChatListSourceForTest, type ChatListItem, type ChatListSource } from './chat-list-source';
 import { resetChatExtraTabForTest } from './chat-extra-tab';
 
 const ME = 'aaaaaaaa-0000-4000-8000-000000000001';
@@ -71,6 +70,7 @@ function chat(over: Record<string, unknown> = {}) {
     unreadMessages: 2,
     unreadWork: 0,
     unreadTotal: 2,
+    external: { source: null, items: [], unread: 0, activeId: null, open: jest.fn(), close: jest.fn(), reload: jest.fn(), viewer: { userId: ME, name: 'Tôi' } },
     ...over,
   };
 }
@@ -105,18 +105,12 @@ describe('nguồn hội thoại ngoài (khách) trong khung chat: chưa đăng k
     expect(screen.queryByRole('button', { name: 'Mời khách' })).toBeNull();
   });
 
-  it('đăng ký: Loader chỉ chạy khi khung mở; mục khách xếp chung, có nhãn; mở mục thì khung phải là Thread của nguồn; chưa đọc cộng vào tab Tin nhắn', () => {
-    const loaded: number[] = [];
-    const Loader: ChatListSource['Loader'] = ({ onItems, version }) => {
-      useEffect(() => {
-        loaded.push(version);
-        onItems([item('k1', { title: 'Chị Mai', lastMessageAt: '2026-12-11T00:00:00.000Z', unreadCount: 3 })]);
-      }, [onItems, version]);
-      return null;
-    };
+  it('đăng ký: mục khách (từ ChatProvider) xếp chung, có nhãn; mở mục thì khung phải là Thread của nguồn; số chưa đọc của tab Tin nhắn lấy từ provider (đã gồm khách)', () => {
+    const reload = jest.fn();
+    let activeId: string | null = null;
     const source: ChatListSource = {
       key: 'connect',
-      Loader,
+      Loader: () => null,
       Toolbar: ({ onChanged }) => (
         <button type="button" aria-label="Mời khách" onClick={onChanged}>
           +
@@ -130,18 +124,41 @@ describe('nguồn hội thoại ngoài (khách) trong khung chat: chưa đăng k
         </section>
       ),
     };
-    mockChat.value = chat({ work: { available: true, loaded: true, items: [], find: () => undefined } });
-    render(<ChatPanel variant="page" />);
-    act(() => {
-      registerChatListSource(source);
-    });
-    expect(loaded).toEqual([0]);
+    const state = () =>
+      chat({
+        work: { available: true, loaded: true, items: [], find: () => undefined },
+        // Provider đã cộng: 2 nội bộ + 3 khách.
+        unreadMessages: 5,
+        external: {
+          source,
+          items: [item('k1', { title: 'Chị Mai', lastMessageAt: '2026-12-11T00:00:00.000Z', unreadCount: 3 })],
+          unread: 3,
+          activeId,
+          open: (id: string) => {
+            (mockChat.value.setActiveId as jest.Mock)(null);
+            activeId = id;
+            rerender();
+          },
+          close: () => {
+            activeId = null;
+            rerender();
+          },
+          reload,
+          viewer: { userId: ME, name: 'Tôi' },
+        },
+      });
+    mockChat.value = state();
+    const view = render(<ChatPanel variant="page" />);
+    const rerender = () => {
+      const setActiveId = mockChat.value.setActiveId;
+      mockChat.value = { ...state(), setActiveId };
+      view.rerender(<ChatPanel variant="page" />);
+    };
     const list = screen.getByTestId('conversation-list');
     expect(list.textContent).toBe('+companyChị Mai Kháchnoi-bo');
-    // Tab Tin nhắn: 2 nội bộ + 3 khách.
     expect(screen.getByRole('tab', { name: /Chat nội bộ/ }).textContent).toBe('Chat nội bộ5');
     fireEvent.click(screen.getByRole('button', { name: 'Mời khách' }));
-    expect(loaded).toEqual([0, 1]);
+    expect(reload).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: /Chị Mai/ }));
     expect(screen.getByTestId('external-thread').getAttribute('data-id')).toBe('k1');
     expect(screen.getByTestId('external-thread').getAttribute('data-me')).toBe(ME);
@@ -151,12 +168,11 @@ describe('nguồn hội thoại ngoài (khách) trong khung chat: chưa đăng k
     expect(screen.queryByTestId('external-thread')).toBeNull();
   });
 
-  it('khung nổi đang ẩn: không dựng Loader (không gọi API khi không xem chat)', () => {
+  it('khung chat KHÔNG tự dựng Loader nữa (provider tải suốt để biểu tượng chat đếm được cả khi khung đóng)', () => {
     const Loader = jest.fn(() => null);
-    act(() => {
-      registerChatListSource({ key: 'connect', Loader, Thread: () => null });
-    });
-    render(<ChatPanel hidden />);
+    const source: ChatListSource = { key: 'connect', Loader, Thread: () => null };
+    mockChat.value = chat({ external: { source, items: [], unread: 0, activeId: null, open: jest.fn(), close: jest.fn(), reload: jest.fn(), viewer: { userId: ME, name: 'Tôi' } } });
+    render(<ChatPanel variant="page" />);
     expect(Loader).not.toHaveBeenCalled();
   });
 });

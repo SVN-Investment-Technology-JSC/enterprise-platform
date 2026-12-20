@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { ADMIN_URL, buildHarness, CTX, type Harness, type TestTenant } from '../test-support/connect-harness.js';
-import { ConnectPushDispatcher, ConnectPushTransientError, type CustomerZaloNotifier } from '../push.js';
+import { ConnectPushDispatcher, ConnectPushTransientError, ConnectStaffPushDispatcher, type CustomerZaloNotifier } from '../push.js';
 import type { CustomerPrincipal } from './connect-deps.js';
 import { customerViewer } from './connect-customer.service.js';
 import type { StaffPrincipal } from './connect-staff.service.js';
@@ -85,6 +85,29 @@ integration('SVN Connect: chuỗi thông báo cho KHÁCH (PostgreSQL tạm + FCM
     if (!type.startsWith('connect.') || type.startsWith('connect.inbox.')) return null;
     return { tenantCode: (data.tenantCode ?? '').trim().toLowerCase(), conversationId: (data.conversationId ?? '').trim() || null };
   };
+
+  it('NHÂN VIÊN (thay chuông): khách nhắn → đẩy cho người phụ trách bằng FCM + Web Push của chat nội bộ; người tắt thông báo hội thoại thì không; nhân viên nhắn thì không ai', async () => {
+    const owner = await staff('Sale Đẩy');
+    const c = await joined(owner, 'Khách Đẩy NV');
+    const calls: Array<{ channel: string; userIds: readonly string[]; data?: Record<string, string> }> = [];
+    const dispatcher = new ConnectStaffPushDispatcher({
+      fcm: { sendToUsers: async (_db, userIds, message) => (calls.push({ channel: 'fcm', userIds, data: { ...message.data } }), { sent: userIds.length, removed: 0, failed: 0 }) },
+      web: { sendToUsers: async (_db, userIds) => (calls.push({ channel: 'web', userIds }), { sent: userIds.length, removed: 0, failed: 0 }) },
+    });
+    await h.customers.chat.send(A().id, c.viewer, c.conv, { body: 'Em cần báo giá' });
+    expect(await dispatcher.handle(A().pool, (await lastEvent()).payload)).toEqual({ recipients: 1, fcm: 1, webpush: 1 });
+    expect(calls.map((x) => [x.channel, x.userIds])).toEqual([['fcm', [owner.userId]], ['web', [owner.userId]]]);
+    expect(calls[0].data).toMatchObject({ type: 'connect.inbox.message', conversationId: c.conv, deepLink: `/connect/${c.conv}` });
+    // Người phụ trách tắt thông báo hội thoại: không đẩy.
+    const { chat, viewer, tenantId } = await h.staff.chatFor(owner);
+    await chat.updatePrefs(tenantId, viewer, c.conv, { muted: true });
+    await h.customers.chat.send(A().id, c.viewer, c.conv, { body: 'Anh ơi' });
+    expect(await dispatcher.handle(A().pool, (await lastEvent()).payload)).toEqual({ recipients: 0, fcm: 0, webpush: 0 });
+    await chat.updatePrefs(tenantId, viewer, c.conv, { muted: false });
+    // Nhân viên nhắn khách: không đẩy cho nhân viên nào.
+    await send(owner, c.conv, 'Dạ em gửi');
+    expect(await dispatcher.handle(A().pool, (await lastEvent()).payload)).toEqual({ recipients: 0, fcm: 0, webpush: 0 });
+  });
 
   it('tin 1-1: tên doanh nghiệp là tiêu đề, tên nhân viên + xem trước, thẻ theo hội thoại, đường mở /<mã-dn>/chat/<id>; mọi thiết bị nhận; người gửi không nhận', async () => {
     const owner = await staff('Sale Một');

@@ -34,6 +34,7 @@ import {
   type QuickInviteBody,
   type QuickInviteResponse,
   type QuickInviteZalo,
+  type ReentryLinkResponse,
   type ResendLinkResponse,
   type StaffConversation,
   type StaffCustomer,
@@ -684,14 +685,19 @@ export class ConnectStaffService {
       }
       return direct.id;
     });
-    // Chưa vào lần nào (khách vãng lai chờ tham gia): cấp link mới. Đã vào: không cần link, mở trò chuyện là nhắn được.
+    // Chưa vào lần nào (khách vãng lai chờ tham gia): cấp link mới. Đã vào: mở trò chuyện là nhắn được, kèm "link vào lại" dùng một lần (khách mất phiên/đổi máy
+    // vẫn vào lại ĐÚNG tài khoản cũ); link này KHÔNG tự gửi Zalo (nhân viên chỉ gõ số để mở trò chuyện thì khách không bị nhắn), nhân viên tự đưa QR/link khi cần.
     let path: string | null = null;
     let zalo: QuickInviteZalo = 'off';
+    let outcome: QuickInviteResponse['outcome'];
     if (account.verification === 'guest' && !account.joined_at) {
       path = (await this.resendLink(p, customerId, tenantCode)).path;
       zalo = await this.autoZalo(p, customerId, phone, account.display_name, path, false);
+      outcome = 'relinked';
+    } else {
+      path = (await this.reentryLink(p, customerId, tenantCode)).path;
+      outcome = 'reentry';
     }
-    const outcome = path ? 'relinked' : 'existing';
     await this.databases.transaction(p.tenantId, (tx) => store.audit(tx, { actorType: 'staff', actorId: p.userId, action: 'customer.quick-invite', targetType: 'customer', targetId: customerId, detail: { outcome, zalo } }));
     return { outcome, conversationId, conversation: await this.conversation(p, conversationId), path, zalo };
   }
@@ -770,6 +776,41 @@ export class ConnectStaffService {
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'customer.resend-link', targetType: 'customer', targetId: id, detail: { invitationId: invitation.id } });
     });
     return { code, path: `/${tenantCode}/moi/${code}` };
+  }
+
+  /**
+   * "Cấp lại link vào": khách ĐÃ vào (mất phiên, đổi máy, mất link cũ) nhận link/QR dùng MỘT lần, hết hạn sau 7 ngày, đưa thiết bị vào lại ĐÚNG tài khoản cũ (không tạo
+   * tài khoản trùng), kể cả khách đã xác minh số. Cấp link mới thì link cũ chưa dùng hết hiệu lực. Ai được: người dùng Khách hàng thấy khách này theo đúng phạm vi của chat
+   * (phụ trách, được giao, thành viên, người quản lý hộp thư...). Ghi nhật ký. `sendZalo`: gửi luôn qua Zalo OA (ZNS mẫu lời mời) khi đã cấu hình và khách có số.
+   */
+  async reentryLink(p: StaffPrincipal, customerId: string, tenantCode: string, options: { sendZalo?: boolean } = {}): Promise<ReentryLinkResponse> {
+    await this.requireAccess(p);
+    const id = requireUuid(customerId, 'Mã khách');
+    const code = randomToken(24);
+    const expiresAt = new Date(Date.now() + store.REENTRY_LINK_DAYS * 24 * 3_600_000);
+    const account = await this.databases.transaction(p.tenantId, async (db) => {
+      const row = await store.accountById(db, id);
+      if (!row || row.status === 'deleted') throw new NotFoundException('Không tìm thấy khách.');
+      await this.assertCustomerVisible(p, db, id);
+      if (row.status !== 'active') throw new ConflictException('Khách đã bị chặn hoặc đã rời, không cấp lại link được.');
+      const direct = await store.ensureDirectConversation(db, id, null);
+      const conversation = await store.conversationById(db, direct.id);
+      // Link mới thay link cũ: mọi lời mời gắn tài khoản này còn hiệu lực đều bị thu hồi.
+      await store.revokeAccountInvitations(db, id);
+      const invitation = await store.insertInvitation(db, {
+        tenantId: p.tenantId, kind: 'tenant', codeHash: sha256(code), codeHint: code.slice(-4), label: row.display_name, assignedUserId: conversation?.assigned_user_id ?? null, groupConversationId: null,
+        expiresAt, maxUses: 1, createdBy: p.userId, inviteeName: row.display_name, inviteePhone: (await store.accountPhone(db, id)) || null, shared: false, accountId: id,
+      });
+      await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'customer.reentry-link', targetType: 'customer', targetId: id, detail: { invitationId: invitation.id } });
+      return row;
+    });
+    const path = `/${tenantCode}/moi/${code}`;
+    let zalo: QuickInviteZalo = 'off';
+    if (options.sendZalo) {
+      const phone = await store.accountPhone(await this.databases.pool(p.tenantId), id);
+      if (phone) zalo = await this.autoZalo(p, id, phone, account.display_name, path, false);
+    }
+    return { code, path, expiresAt: expiresAt.toISOString(), zalo };
   }
 
   async setCustomerStatus(p: StaffPrincipal, customerId: string, status: unknown): Promise<void> {

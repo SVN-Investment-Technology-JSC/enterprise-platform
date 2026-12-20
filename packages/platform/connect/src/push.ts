@@ -5,14 +5,14 @@
  * đoạn trích; kèm `tenantCode` + `conversationId` để bấm vào mở đúng hội thoại.
  */
 import { randomUUID } from 'node:crypto';
-import { isAllowedPushEndpoint } from '@enterprise-platform/contracts-chat';
+import { chatExternalNoticeTag, isAllowedPushEndpoint } from '@enterprise-platform/contracts-chat';
 import type { ConnectMessageSentPayload, ConnectNoticePayload } from '@enterprise-platform/contracts-connect';
 import type { Pool } from 'pg';
 import { ConnectPlatformStore } from './lib/connect-platform-store.js';
 import { ConnectSecrets } from './lib/connect-secrets.js';
 import { ZaloOaClient } from './lib/zalo-oa-client.js';
 import { ZaloOaService } from './lib/zalo-oa.service.js';
-import { resolveVapid, type FcmMulticastSender, type PushSender, type VapidConfig } from '@enterprise-platform/platform-chat/push';
+import { resolveVapid, type ChatPushDispatcher, type FcmMulticastSender, type FcmPushDispatcher, type PushSender, type VapidConfig } from '@enterprise-platform/platform-chat/push';
 
 export interface ConnectPushDb {
   query<R = Record<string, unknown>>(text: string, values?: unknown[]): Promise<{ rows: R[]; rowCount?: number | null }>;
@@ -61,7 +61,7 @@ export function parseConnectMessage(raw: unknown): ConnectMessageSentPayload | n
     conversationId: text(p.conversationId), messageId: text(p.messageId), conversationKind: p.conversationKind === 'group' ? 'group' : 'direct', conversationTitle: text(p.conversationTitle) || null,
     senderType: p.senderType === 'customer' ? 'customer' : p.senderType === 'system' ? 'system' : 'staff', senderId: text(p.senderId) || null, senderName: text(p.senderName) || 'Nhân viên',
     excerpt: text(p.excerpt), hasAttachments: p.hasAttachments === true, customerRecipientIds: list(p.customerRecipientIds), mentionedIds: list(p.mentionedIds), staffRecipientIds: list(p.staffRecipientIds),
-    recipientPermissions: list(p.recipientPermissions), deepLink: text(p.deepLink),
+    recipientPermissions: list(p.recipientPermissions), deepLink: text(p.deepLink), ...(p.messageKind === 'call' ? { messageKind: 'call' as const } : {}),
   };
 }
 
@@ -315,6 +315,139 @@ export class ConnectPushDispatcher {
       return 0;
     }
     return devices.rows.length;
+  }
+}
+
+/* ------------------------- Thông báo đẩy cho NHÂN VIÊN ------------------------- */
+
+/** `data.type` của gói FCM báo nhân viên tin khách nhắn / khách gọi nhỡ. Ứng dụng di động mở tab "Khách hàng" đúng hội thoại với mọi gói `connect.inbox.*`. */
+export const CONNECT_STAFF_PUSH_MESSAGE_TYPE = 'connect.inbox.message';
+export const CONNECT_STAFF_PUSH_MISSED_CALL_TYPE = 'connect.inbox.call-missed';
+/** Nguồn hội thoại ngoài của khung chat (cùng khoá `connect` với `CONNECT_CHAT_LIST_SOURCE` trên web): thẻ thông báo chung giữa máy chủ và trang. */
+const CONNECT_CHAT_SOURCE_KEY = 'connect';
+
+/** Kênh đẩy của hạ tầng chat nội bộ (platform-chat) mà tin khách đi nhờ: FCM điện thoại và Web Push trình duyệt (cùng đăng ký thiết bị với chat nội bộ). */
+export interface ConnectStaffPushChannels {
+  readonly fcm?: Pick<FcmPushDispatcher, 'sendToUsers'> | null;
+  readonly web?: Pick<ChatPushDispatcher, 'sendToUsers'> | null;
+}
+
+export interface ConnectStaffPushOutcome {
+  readonly recipients: number;
+  readonly fcm: number;
+  readonly webpush: number;
+}
+
+/** Người dùng đang hoạt động giữ quyền `$1` (hoặc quản trị tenant): cùng cách tính với danh bạ người nhận của module Thông báo (chuông cũ). */
+const ACTIVE_HOLDERS_SQL = `SELECT DISTINCT users.id::text AS id
+   FROM core_schema.users users
+  WHERE users.status = 'active' AND users.is_active = true
+    AND (
+      EXISTS (
+        SELECT 1 FROM core_schema.user_roles user_roles
+          JOIN core_schema.roles roles ON roles.id = user_roles.role_id
+          LEFT JOIN core_schema.role_permissions role_permissions ON role_permissions.role_id = roles.id
+          LEFT JOIN core_schema.permission_actions permission_actions ON permission_actions.permission_id = role_permissions.permission_id
+         WHERE user_roles.user_id = users.id AND (roles.key = 'tenant-admin' OR permission_actions.action_key = $1)
+      )
+      OR EXISTS (SELECT 1 FROM core_schema.user_permission_grants grants WHERE grants.user_id = users.id AND grants.action_key = $1)
+    )`;
+
+/** Đường mở trên web của hội thoại khách phía nhân viên (cùng đích với bảng dịch `/connect/<id>` của trung tâm thông báo). */
+export const connectStaffWebLink = (conversationId: string): string => `/customers?conversation=${encodeURIComponent(conversationId)}`;
+
+/**
+ * Chữ thông báo nhân viên nhận khi khách nhắn (giống chat nội bộ: tiêu đề là người gửi, nội dung là tin): "<khách> · Khách hàng" / "<khách> · <tên nhóm>";
+ * thẻ cuộc gọi nhỡ: "Cuộc gọi nhỡ từ <khách>".
+ */
+export function connectStaffPushText(payload: ConnectMessageSentPayload): ConnectPushContent {
+  const name = payload.senderName.trim() || 'Khách';
+  if (payload.messageKind === 'call') return { title: `Cuộc gọi nhỡ từ ${name}`, body: (payload.excerpt.trim() || 'Khách đã gọi nhưng chưa ai nghe máy.').slice(0, MAX_BODY) };
+  const what = payload.excerpt.trim() || (payload.hasAttachments ? 'Đã gửi tệp đính kèm' : 'Tin nhắn mới');
+  const where = payload.conversationKind === 'group' ? payload.conversationTitle?.trim() || 'Nhóm khách' : 'Khách hàng';
+  return { title: `${name} · ${where}`, body: what.slice(0, MAX_BODY) };
+}
+
+/**
+ * Nhân viên nhận thông báo đẩy khi KHÁCH nhắn (cùng người nhận với chuông cũ): nhân viên do bên phát tính sẵn (`staffRecipientIds`: phụ trách, thành viên nhóm,
+ * được giao đích danh; thẻ cuộc gọi nhỡ: những người đã đổ chuông) và người giữ các quyền trong `recipientPermissions` (Hộp thư chung khi chưa ai phụ trách). Bỏ người
+ * gửi và người đã tắt thông báo hội thoại này (trừ khi được @nhắc tên). Tin của nhân viên hay tin hệ thống: không ai.
+ */
+export async function connectStaffPushRecipients(db: ConnectPushDb, payload: ConnectMessageSentPayload): Promise<string[]> {
+  if (payload.senderType !== 'customer') return [];
+  const holders = await Promise.all([...new Set(payload.recipientPermissions)].map(async (permission) => (await db.query<{ id: string }>(ACTIVE_HOLDERS_SQL, [permission])).rows.map((r) => r.id)));
+  const sender = payload.senderId?.toLowerCase();
+  const candidates = [...new Set([...payload.staffRecipientIds, ...holders.flat()].map((id) => id.toLowerCase()))].filter((id) => id !== sender);
+  if (candidates.length === 0) return [];
+  const muted = new Set(
+    (
+      await db.query<{ participant_id: string }>(
+        `SELECT participant_id::text AS participant_id FROM connect_schema.conversation_prefs
+          WHERE conversation_id = $1::uuid AND participant_type = 'staff' AND participant_id = ANY($2::uuid[])
+            AND coalesce(muted, false) AND (muted_until IS NULL OR muted_until > now())`,
+        [payload.conversationId, candidates],
+      )
+    ).rows.map((r) => r.participant_id.toLowerCase()),
+  );
+  const mentioned = new Set((payload.mentionedIds ?? []).map((id) => id.toLowerCase()));
+  return candidates.filter((id) => !muted.has(id) || mentioned.has(id));
+}
+
+/**
+ * Báo NHÂN VIÊN khi khách nhắn hoặc khách gọi nhỡ (worker gọi khi nhận `connect.message.sent` trên hàng đợi đẩy của chat nội bộ). Tin khách KHÔNG tạo chuông
+ * (như chat nội bộ), nên điện thoại (FCM) và trình duyệt (Web Push) được báo thẳng ở đây, dùng lại đăng ký thiết bị và đường gửi của chat nội bộ; trang web đang
+ * mở tự báo bằng toast/thông báo Windows khi số chưa đọc của hội thoại khách tăng. Gói FCM: `type` `connect.inbox.*`, `conversationId`, `deepLink` `/connect/<id>`
+ * → ứng dụng mở tab "Khách hàng" đúng hội thoại. Cố gắng tốt nhất: không ném lỗi (hàng đợi không gửi lại cho người đã nhận).
+ */
+export class ConnectStaffPushDispatcher {
+  constructor(private readonly channels: ConnectStaffPushChannels) {}
+
+  async handle(db: ConnectPushDb, raw: unknown): Promise<ConnectStaffPushOutcome> {
+    const none: ConnectStaffPushOutcome = { recipients: 0, fcm: 0, webpush: 0 };
+    const message = parseConnectMessage(raw);
+    if (!message || message.senderType !== 'customer' || (!this.channels.fcm && !this.channels.web)) return none;
+    try {
+      // Tenant chưa bật Connect (chưa có bảng) thì không có gì để báo.
+      const ready = await db.query<{ relation: string | null }>(`SELECT to_regclass('connect_schema.conversation_prefs')::text AS relation`);
+      if (!ready.rows[0]?.relation) return none;
+      // Tin đã thu hồi trong lúc chờ thì không đẩy nội dung.
+      const alive = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM connect_schema.messages WHERE id = $1::uuid AND deleted_at IS NULL`, [message.messageId]);
+      if (!alive.rows[0]?.n) return none;
+      const recipients = await connectStaffPushRecipients(db, message);
+      if (recipients.length === 0) return none;
+      const content = connectStaffPushText(message);
+      const tag = chatExternalNoticeTag(CONNECT_CHAT_SOURCE_KEY, message.conversationId);
+      const webLink = connectStaffWebLink(message.conversationId);
+      const [fcm, web] = await Promise.all([
+        this.channels.fcm?.sendToUsers(db as never, recipients, {
+          notification: content,
+          data: {
+            type: message.messageKind === 'call' ? CONNECT_STAFF_PUSH_MISSED_CALL_TYPE : CONNECT_STAFF_PUSH_MESSAGE_TYPE,
+            module: 'connect',
+            conversationId: message.conversationId,
+            targetId: message.conversationId,
+            messageId: message.messageId,
+            deepLink: `/connect/${message.conversationId}`,
+            webLink,
+            tag,
+          },
+          tag,
+        }),
+        this.channels.web?.sendToUsers(db as never, recipients, message.conversationId, {
+          type: 'chat.message',
+          tag,
+          title: content.title,
+          body: content.body,
+          conversationId: message.conversationId,
+          external: true,
+          url: webLink,
+          icon: '/brand-icon-192.png',
+        }),
+      ]);
+      return { recipients: recipients.length, fcm: fcm?.sent ?? 0, webpush: web?.sent ?? 0 };
+    } catch {
+      return none;
+    }
   }
 }
 

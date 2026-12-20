@@ -32,8 +32,9 @@ export interface ChatListViewer {
 export interface ChatListSource {
   readonly key: string;
   /**
-   * Thành phần vô hình, chỉ dựng khi khung chat đang mở tab Tin nhắn: tải các mục, tự làm mới (realtime + dự phòng) và báo qua `onItems`.
-   * `version` tăng = tải lại ngay (sau khi mời khách, đọc tin...).
+   * Thành phần vô hình do ChatProvider dựng SUỐT khi nguồn đã đăng ký (kể cả lúc khung chat đóng): tải các mục, tự làm mới (realtime + dự phòng) và báo qua
+   * `onItems`. Số chưa đọc của các mục (trừ mục đã tắt thông báo) cộng vào chấm đỏ của biểu tượng chat; số chưa đọc của một mục tăng thì trang báo tin mới như chat
+   * nội bộ. `version` tăng = tải lại ngay (sau khi mời khách, đọc tin...).
    */
   readonly Loader: ComponentType<{ readonly onItems: (items: readonly ChatListItem[]) => void; readonly version: number; readonly me: ChatListViewer }>;
   /** Nút ở thanh công cụ của danh sách (ví dụ "Mời khách"). `onOpen` mở một mục; `onChanged` xin tải lại danh sách. */

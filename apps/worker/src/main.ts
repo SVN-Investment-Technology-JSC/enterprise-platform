@@ -122,6 +122,7 @@ import {
   CONNECT_CALL_PUSH_INCOMING_EVENT,
   ConnectCallPushDispatcher,
   ConnectPushDispatcher,
+  ConnectStaffPushDispatcher,
   createZaloCustomerNotifier,
   parseConnectCallEnded,
   recordConnectCallMessage,
@@ -248,6 +249,10 @@ const chatPush = new ChatPushDispatcher(webPushSender());
 // APNs VoIP (iPhone tắt hẳn app): khoá .p8 ở biến môi trường APNS_AUTH_KEY; chưa đặt thì chỉ dùng FCM như trước.
 const connectPush = new ConnectPushDispatcher(webPushSender(), firebaseAdminSender(), createZaloCustomerNotifier(platformPool));
 const fcmPush = new FcmPushDispatcher(firebaseAdminSender(), { voip: apnsVoipSenderFromEnv() });
+// Tin khách nhắn ở SVN Connect (không tạo chuông, như chat nội bộ): báo nhân viên bằng chính FCM + Web Push của chat nội bộ.
+const connectStaffPush = new ConnectStaffPushDispatcher({ fcm: fcmPush, web: chatPush });
+/** Tin mới của SVN Connect: hàng đợi đẩy của chat nội bộ báo NHÂN VIÊN khi khách nhắn (hàng đợi `connect.push.v1` báo khách). */
+const CONNECT_MESSAGE_SENT = 'connect.message.sent';
 // Gọi thoại/video giữa khách và nhân viên (SVN Connect): đổ chuông/tắt chuông thiết bị KHÁCH (Web Push, FCM, VoIP) và thẻ cuộc gọi trong hội thoại Connect.
 const connectCallPush = new ConnectCallPushDispatcher(webPushSender(), firebaseAdminSender(), apnsVoipSenderFromEnv(), (db) => resolveVapid(db as never));
 const CONNECT_CALL_PUSH_QUEUE = 'connect.call.push.v1';
@@ -282,7 +287,8 @@ const chatPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp:
   queue: CHAT_PUSH_QUEUE,
   // Tin mới và tin bị thu hồi chung hàng đợi: thu hồi gửi thông báo thay thế cùng thẻ lên máy đã nhận tin gốc.
   // Chat công việc / trao đổi chung dự án (Workspace) dùng lại cùng đường đẩy: tin mới, nhắc tên và tin bị xoá.
-  bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT, CORE_CHAT_CONVERSATION_READ_EVENT, ...WORKSPACE_PUSH_EVENTS],
+  // Tin khách nhắn ở SVN Connect (`connect.message.sent`) cũng đi đường này để báo nhân viên (khách được báo ở hàng đợi `connect.push.v1`).
+  bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT, CORE_CHAT_CONVERSATION_READ_EVENT, ...WORKSPACE_PUSH_EVENTS, CONNECT_MESSAGE_SENT],
   // Mỗi sự kiện giữ 2 kết nối DB (inbox + handler): xử lý song song ít thôi để không làm kẹt pool (mặc định 8 là quá nhiều).
   prefetch: Number(process.env.WORKER_CHAT_PUSH_PREFETCH ?? 2),
 });
@@ -436,6 +442,13 @@ void chatPushConsumer
             if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
             await chatPush.handleWorkspace(pool, event.type, event.payload);
             await fcmPush.handleWorkspaceChat(pool, event.type, event.payload);
+            return;
+          }
+          if (event.type === CONNECT_MESSAGE_SENT) {
+            if (isStalePush(event.occurredAt, PUSH_MAX_AGE_MS)) return;
+            const outcome = await connectStaffPush.handle(pool, event.payload);
+            // Chỉ số: số người nhận và số thiết bị theo kênh, không kèm nội dung.
+            if (outcome.recipients > 0) console.info(`connect.staff.push tenant=${event.tenantId} recipients=${outcome.recipients} fcm=${outcome.fcm} webpush=${outcome.webpush}`);
             return;
           }
           if (event.type === CORE_CHAT_CONVERSATION_READ_EVENT) {

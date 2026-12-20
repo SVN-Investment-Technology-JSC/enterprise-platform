@@ -38,13 +38,15 @@ describe('thông báo SVN Connect (kênh khách hàng)', () => {
       holders,
     );
 
-  it('khách nhắn khi đã có người phụ trách: chỉ người đó nhận; khi chưa phân công: chỉ người giữ quyền Hộp thư chung (không phải mọi người xem hộp thư)', async () => {
-    const assigned = await message({ staffRecipientIds: ['agent-1'] });
-    expect([...(assigned?.recipients ?? [])]).toEqual(['agent-1']);
-    expect(assigned?.template).toMatchObject({ title: 'Anh Nam đã nhắn tin', body: 'Báo giá giúp em', sourceType: 'connect_conversation', sourceId: 'conv-1' });
-    expect(assigned?.policy).toMatchObject({ module: 'chat', category: 'customer-chat' });
-    const open = await message({ recipientPermissions: ['connect.inbox.shared'] });
-    expect([...(open?.recipients ?? [])].sort()).toEqual(['agent-1', 'agent-2']);
+  it('tin khách nhắn KHÔNG tạo chuông (chỉ hiện ở số chưa đọc của chat; đẩy điện thoại/toast do hạ tầng chat phát), dù có người phụ trách hay Hộp thư chung', async () => {
+    expect(await message({ staffRecipientIds: ['agent-1'] })).toBeUndefined();
+    expect(await message({ recipientPermissions: ['connect.inbox.shared'] })).toBeUndefined();
+    expect(await message({ conversationKind: 'group', conversationTitle: 'Nhóm A', staffRecipientIds: ['agent-1'] })).toBeUndefined();
+    expect(DEFAULT_NOTIFICATION_POLICIES.some((policy) => policy.eventType === 'connect.message.sent')).toBe(false);
+  });
+
+  it('thẻ cuộc gọi nhỡ của khách cũng KHÔNG tạo chuông (như cuộc gọi nhỡ của chat nội bộ)', async () => {
+    expect(await message({ messageKind: 'call', excerpt: 'Cuộc gọi thoại nhỡ', staffRecipientIds: ['agent-1'] })).toBeUndefined();
   });
 
   it('nhân viên nhắn cho khách KHÔNG tạo chuông cho ai', async () => {
@@ -52,12 +54,17 @@ describe('thông báo SVN Connect (kênh khách hàng)', () => {
     expect([...(reply?.recipients ?? [])]).toEqual([]);
   });
 
-  it('phân công báo đúng người được giao; khách mới vào báo người phụ trách hoặc người giữ quyền xem', async () => {
+  it('phân công VẪN có chuông cho đúng người được giao; khách mới vào VẪN có chuông cho người phụ trách hoặc người giữ quyền Hộp thư chung', async () => {
     const assigned = await registry.resolve(event('connect.conversation.assigned', { conversationId: 'conv-1', customerName: 'Anh Nam', assigneeUserId: 'agent-2', actorUserId: 'mgr', actorName: 'Quản lý', deepLink: '/connect/c' }), holders);
     expect([...(assigned?.recipients ?? [])]).toEqual(['agent-2']);
     expect(assigned?.template.title).toBe('Bạn được phân công một khách hàng');
+    expect(assigned?.policy).toMatchObject({ module: 'chat', category: 'customer-chat' });
     const fresh = await registry.resolve(event('connect.customer.registered', { customerId: 'cus-9', displayName: 'Chị Lan', conversationId: 'conv-9', assigneeUserId: null, recipientPermissions: ['connect.inbox.shared'], deepLink: '/connect/c' }), holders);
     expect([...(fresh?.recipients ?? [])].sort()).toEqual(['agent-1', 'agent-2']);
+    expect(fresh?.template).toMatchObject({ title: 'Khách mới vào kênh chat', sourceType: 'connect_customer', sourceId: 'conv-9' });
+    expect(fresh?.policy).toMatchObject({ module: 'chat', category: 'customer-chat' });
+    const owned = await registry.resolve(event('connect.customer.registered', { customerId: 'cus-9', displayName: 'Chị Lan', conversationId: 'conv-9', assigneeUserId: 'agent-1', recipientPermissions: [], deepLink: '/connect/c' }), holders);
+    expect([...(owned?.recipients ?? [])]).toEqual(['agent-1']);
   });
 
   it('được giao trao đổi / mời vào hội thoại / đồng nghiệp nhắn riêng: chỉ người nhận đích danh, bấm vào mở thẳng hội thoại', async () => {
