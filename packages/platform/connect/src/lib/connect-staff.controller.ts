@@ -1,6 +1,6 @@
 import type { ReactChatMessageRequest, SendChatMessageRequest, UpdateChatConversationRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
 import type { CreateChatPollRequest, SaveChatNoteRequest, UpdateChatGroupSettingsRequest } from '@enterprise-platform/contracts-chat';
-import type { ConnectScopeSettings, CreateCustomerBody, CreateInvitationBody, InviteColleaguesBody, ShareCustomerBody } from '@enterprise-platform/contracts-connect';
+import type { ConnectScopeSettings, CreateCustomerBody, CreateInvitationBody, InviteColleaguesBody, QuickInviteBody, ShareCustomerBody } from '@enterprise-platform/contracts-connect';
 import { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
@@ -48,6 +48,14 @@ export class ConnectStaffController {
   @Header('Cache-Control', NO_STORE)
   async conversations(@Req() request: Request, @Query() query: InboxQuery) {
     const items = await this.staff.conversations(await this.reader(request), query);
+    return { items, unreadTotal: items.filter((c) => !c.muted).reduce((n, c) => n + c.unreadCount, 0) };
+  }
+
+  /** Hội thoại khách hiện trong danh sách chat NỘI BỘ của nhân viên (web, mobile): khách mình mời/phụ trách, hội thoại mình là thành viên. */
+  @Get('chat-list')
+  @Header('Cache-Control', NO_STORE)
+  async chatList(@Req() request: Request) {
+    const items = await this.staff.chatList(await this.reader(request));
     return { items, unreadTotal: items.filter((c) => !c.muted).reduce((n, c) => n + c.unreadCount, 0) };
   }
 
@@ -402,6 +410,15 @@ export class ConnectStaffController {
   async createCustomer(@Req() request: Request, @Body() body: CreateCustomerBody) {
     const principal = await this.writer(request);
     return this.staff.createCustomer(principal, body, principal.tenantSlug);
+  }
+
+  /** "Mời khách nhanh" từ khung chat: SĐT (và/hoặc tên) → khách do mình phụ trách + link cá nhân; Zalo OA tự gửi khi đã cấu hình. */
+  @Post('customers/quick-invite')
+  @HttpCode(200)
+  @Header('Cache-Control', NO_STORE)
+  async quickInvite(@Req() request: Request, @Body() body: QuickInviteBody) {
+    const principal = await this.writer(request);
+    return this.staff.quickInvite(principal, body, principal.tenantSlug);
   }
 
   /** "Nhắn tin" / "Nhắn riêng": mở hoặc tạo hội thoại riêng với khách và trả hội thoại. */

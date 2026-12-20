@@ -15,14 +15,14 @@ jest.mock('./connect-api', () => ({
   createBackend: () => ({ kind: 'staff' }),
   staffApi: {
     capabilities: jest.fn(), labels: jest.fn(), inbox: jest.fn(), counts: jest.fn(), conversation: jest.fn(), assign: jest.fn(), setStatus: jest.fn(), notes: jest.fn(), access: jest.fn(),
-    createCustomer: jest.fn(), customers: jest.fn(), settings: jest.fn(), companyLink: jest.fn(),
+    createCustomer: jest.fn(), quickInvite: jest.fn(), customers: jest.fn(), settings: jest.fn(), companyLink: jest.fn(),
   },
 }));
 const { staffApi } = require('./connect-api') as { staffApi: Record<string, jest.Mock> };
 
 const ME = 'staff-me';
 const caps = (over: Record<string, unknown> = {}) => ({
-  enabled: true, canView: true, canManage: false, canInvite: true, canManageGroups: false, canViewAll: false, canMessageAnyCustomer: false, canManageSharedInbox: true, canConfigure: false,
+  enabled: true, canChat: true, canView: true, canManage: false, canInvite: true, canManageGroups: false, canViewAll: false, canMessageAnyCustomer: false, canManageSharedInbox: true, canConfigure: false,
   canSendZalo: false, canCall: false, portalOrigin: 'https://connect.svndts.com', app: { name: 'SVN ERP', iosUrl: null, androidUrl: null, androidPackage: null }, tenantName: 'SAVINA', ...over,
 });
 const conv = (id: string, over: Record<string, unknown> = {}) => ({
@@ -75,22 +75,35 @@ describe('Màn Khách hàng của nhân viên (CustomerInbox)', () => {
     expect(screen.getByText('0903 ••• 218')).toBeTruthy();
   });
 
-  it('Mời khách: chỉ cần tên → QR, Gửi qua Zalo, Sao chép link (dùng 1 lần, 48 giờ)', async () => {
+  it('Mời khách (cùng hộp với khung chat): SĐT → QR, Gửi qua Zalo, Sao chép link (dùng 1 lần, 48 giờ); SĐT sai thì khoá nút', async () => {
     staffApi.capabilities.mockResolvedValue(caps());
     staffApi.inbox.mockResolvedValue({ items: [], unreadTotal: 0 });
-    staffApi.createCustomer.mockResolvedValue({ path: '/savina/moi/abc', conversationId: 'c9', code: 'abc', customer: {}, messageSent: true });
+    staffApi.quickInvite.mockResolvedValue({ outcome: 'created', path: '/savina/moi/abc', conversationId: 'c9', conversation: conv('c9', { title: '0903 123 218' }), zalo: 'off' });
     render(<CustomerInbox meId={ME} meName="Hồ Thọ" />);
     fireEvent.click((await screen.findAllByRole('button', { name: /Mời khách/ }))[0]);
     const dialog = await screen.findByRole('dialog', { name: 'Mời khách' });
-    const create = within(dialog).getByRole('button', { name: 'Tạo lời mời' }) as HTMLButtonElement;
+    const create = within(dialog).getByRole('button', { name: 'Mời' }) as HTMLButtonElement;
     expect(create.disabled).toBe(true);
-    fireEvent.change(within(dialog).getByPlaceholderText('Anh Trần Hùng'), { target: { value: 'Anh Hùng' } });
+    fireEvent.change(within(dialog).getByPlaceholderText('0912 345 678'), { target: { value: '12' } });
+    expect(create.disabled).toBe(true);
+    expect(within(dialog).getByRole('alert').textContent).toBe('Số điện thoại chưa đúng.');
+    fireEvent.change(within(dialog).getByPlaceholderText('0912 345 678'), { target: { value: '0903 123 218' } });
     fireEvent.click(create);
-    await waitFor(() => expect(staffApi.createCustomer).toHaveBeenCalledWith({ displayName: 'Anh Hùng' }));
-    const result = await screen.findByRole('dialog', { name: 'Mời Anh Hùng' });
+    await waitFor(() => expect(staffApi.quickInvite).toHaveBeenCalledWith({ phone: '0903 123 218' }));
+    const result = await screen.findByRole('dialog', { name: 'Mời 0903 123 218' });
     expect(within(result).getByText('Dùng 1 lần · 48 giờ')).toBeTruthy();
     expect(within(result).getByRole('button', { name: /Gửi qua Zalo/ })).toBeTruthy();
     expect((within(result).getByLabelText('Link') as HTMLInputElement).value).toBe('connect.svndts.com/savina/moi/abc');
+  });
+
+  it('chỉ có quyền mời khách: chế độ thu gọn (không có tab Chờ nhận), vẫn mở được khách của mình', async () => {
+    staffApi.capabilities.mockResolvedValue(caps({ canView: false, canManageSharedInbox: false }));
+    staffApi.inbox.mockResolvedValue({ items: [conv('a', { assignedUserId: ME, assignedName: 'Tôi' })], unreadTotal: 0 });
+    render(<CustomerInbox meId={ME} initialView="waiting" />);
+    await waitFor(() => expect(staffApi.inbox).toHaveBeenLastCalledWith({ tab: 'mine' }));
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Của tôi', 'Tất cả', 'Đã xong']);
+    fireEvent.click(await screen.findByRole('button', { name: /Khách a/ }));
+    expect((await screen.findByTestId('thread')).getAttribute('data-id')).toBe('a');
   });
 
   it('chỗ cắm nút gọi: có hàm đăng ký thì hiện Gọi thoại / Gọi video và gọi đúng hội thoại', async () => {

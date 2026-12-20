@@ -99,6 +99,8 @@ Khách: `POST conversations/:id/leave` (chỉ nhóm).
 | Việc | Gọi | Ghi chú |
 |---|---|---|
 | Tạo khách TRƯỚC khi khách vào | `POST customers` `{displayName, phone?, firstMessage?, assignedUserId?, groupIds?, expiresInHours?}` → `{customer, conversationId, code, path, messageSent}` | Khách ở trạng thái "chờ tham gia" (`pending`), có hội thoại riêng, link cá nhân `/<mã-dn>/moi/<mã>` (mã gốc chỉ trả một lần). Người tạo là người phụ trách. Cần `connect.invite.manage` |
+| "Mời khách nhanh" (khung chat) | `POST customers/quick-invite` `{phone?, displayName?}` → `{outcome: created\|relinked\|existing, conversationId, conversation, path, zalo: sent\|off\|failed}` | Cần SĐT hoặc tên. Khách "chờ tham gia" do người mời phụ trách + link 1 lần (`path`). SĐT đã là khách: trong phạm vi và chưa vào → link mới (`relinked`, link cũ hết hiệu lực); đã vào → `existing` (mở chat); chưa ai phụ trách → người mời nhận; ngoài phạm vi → 409. Zalo OA đã cấu hình mẫu lời mời → tự gửi ZNS (`zalo: sent`), không thì `off` và giao diện đưa link/QR (cùng một giao diện). Mời chỉ bằng SĐT: tên tạm là số, khách tự nhập tên lúc vào. Cần `connect.invite.manage` |
+| Khách của tôi trong danh sách chat nội bộ | `GET chat-list` → `{items: StaffConversation[], unreadTotal}` | Hội thoại riêng với khách mình phụ trách, 1-1 riêng của mình, hội thoại mình là thành viên; mọi trạng thái; tối đa `CONNECT_CHAT_LIST_LIMIT`. Cần `connect.inbox.view` hoặc `connect.invite.manage` |
 | "Nhắn tin" / "Nhắn riêng" | `POST customers/:id/conversation` → `StaffConversation` | Mở hoặc tạo hội thoại 1-1 (xem 4.3.2 về khách ngoài phạm vi) |
 | "Gửi lại link" | `POST customers/:id/link` → `{code, path}` | Thu hồi link cũ, cấp link mới gắn đúng tài khoản. Khách đã xác minh số thì từ chối (409) |
 | Danh bạ khách | `GET customers?q=` → `StaffCustomer[]` (có `pending`, `reach`, `shareLevel`, `ownerName`, `canShare`) | Đã lọc theo phạm vi (4.3.2) |
@@ -187,13 +189,20 @@ REST nhận máy một lượt, nhịp tim 20 s, chờ nối lại 30 s, nhật 
 - **Màu tối**: cổng khách theo cài đặt máy; màn nhân viên theo giao diện ERP (lớp `.dark`), không theo máy, để không lệch màu với phần còn lại của ERP.
 - Migration: `migrations/tenant/core/0066-connect-tin-chao-qr-cong-ty.sql` (cột `settings.welcome_enabled`, `welcome_message`, `company_link_code`, `company_link_invitation_id`, `customer_accounts.welcomed_at`; idempotent). Máy chủ đọc cấu hình bằng `to_jsonb` nên DB chưa chạy 0066 vẫn chạy (tin chào tắt; lưu tin chào / xem QR công ty báo "chưa cập nhật CSDL").
 
+### 4.3.9b. Quyền "khách của tôi" (người chỉ có `connect.invite.manage`)
+
+Người có `connect.invite.manage` mà KHÔNG có `connect.inbox.view` (vai trò "Nhân viên"): dùng được mọi đường chat với khách (`capabilities.canChat`, cổng `requireAccess`) nhưng phạm vi hẹp (`ScopeActor.personalOnly`): chỉ khách mình phụ trách (khách mình mời tự giao cho mình), hội thoại mình là thành viên, khách được giao đích danh (hoặc đơn vị mình được giao). KHÔNG thấy khách theo mức chia sẻ "Toàn công ty"/"Phòng ban", KHÔNG thấy Chờ nhận, không có tab Khách hàng trong khung chat; trang `/customers` (mở từ thông báo) chạy chế độ thu gọn (Của tôi / Tất cả / Đã xong). Ứng dụng lõi "Khách hàng" trên lưới vẫn cần `connect.inbox.view`. Không cấp quyền nào bằng migration.
+
+Khách xác minh SĐT bằng OTP qua link mời (hoặc link khác của công ty) mà số trùng khách nhân viên đã mời trước và khách đó CHƯA vào lần nào → nhận lại đúng tài khoản/hội thoại đó (`customer.claim`), không tạo trùng; khách đã vào (vãng lai) thì không bao giờ bị nhận bằng OTP từ link khác.
+
 ### 4.3.10. Vị trí và biểu tượng (web và mobile đồng bộ)
 
 | Nơi | Mục | Ghi chú |
 |---|---|---|
 | Ứng dụng lõi (lưới ứng dụng, thanh bên "Ứng dụng đang dùng") | **Khách hàng**, mã `KH`, khe biểu tượng `module.connect` (mặc định hình hội thoại, gán lại ở Thư viện icon), mở `/customers`, cần `connect.inbox.view` | `packages/features/module-shell/src/lib/core-apps.ts`; mobile thêm mục tương ứng ở màn hình chính/menu |
 | Tìm nhanh (Ctrl+K) của công ty | Khách của tôi · Khách chờ nhận (`connect.inbox.shared`/quản lý/xem tất cả) · Mời khách (`connect.invite.manage`) · Cài đặt Khách hàng (quản trị; QR công ty, tin chào) | `module-sections.ts` (`connect`), mở `/customers?view=waiting|invite|settings` (`?view=` còn nhận `mine|all|done`, và `customers` cũ = Tất cả); từ khoá không dấu |
-| Khung chat nội bộ | Tab **Khách hàng** (biểu tượng tai nghe, huy hiệu chưa đọc), chỉ khi Connect bật và có quyền | `registerChatExtraTab` (mobile: tab thứ ba cùng điều kiện, dùng `GET capabilities` và `GET unread`) |
+| Khung chat nội bộ | Tab **Khách hàng** (biểu tượng tai nghe, huy hiệu chưa đọc), chỉ khi Connect bật và có `connect.inbox.view` | `registerChatExtraTab` (mobile: tab thứ ba cùng điều kiện, dùng `GET capabilities` và `GET unread`) |
+| Danh sách Tin nhắn của khung chat nội bộ (web, trang chat của trợ lý, mobile tab Nội bộ) | Khách CỦA MÌNH xen theo thời gian với chat nội bộ, nhãn **Khách**; nút **Mời khách** (biểu tượng người + dấu cộng) trên thanh công cụ → nhập SĐT → QR/Gửi qua Zalo/Sao chép link; bấm dòng mở khung chat Connect (gọi thoại/video, Link mời, Thông tin) | Khi Connect bật và có `connect.inbox.view` hoặc `connect.invite.manage` (`capabilities.canChat`); web: `registerChatListSource` của feature-chat; tải lại khi có `connect.staff.changed` (socket chung) + 60 giây dự phòng |
 | Cài đặt công ty | Menu "..." ở đầu danh sách → Cài đặt Khách hàng (quản trị): QR công ty, tin chào tự động, mặc định chia sẻ; điểm vào `?view=settings` | mobile: cùng `GET|PUT settings`, `GET company-link` |
 | Super admin | Mục **SVN Connect** (biểu tượng hội thoại, nhóm "Dữ liệu & Tích hợp") ở `/platform/connect`; tìm nhanh: Cấu hình Zalo OA, Kênh xác minh và thông số OTP, Hạn mức Khách hàng theo công ty, Bật Khách hàng cho công ty (hai mục sau mở trang Công ty) | chỉ web |
 | Cấu hình quyền | Nhóm "Khách hàng · SVN Connect": xem hộp thư, quản lý hội thoại, Hộp thư chung, mời khách, quản lý nhóm, nhắn riêng ngoài phạm vi, xem tất cả khách (nhóm quyền không có biểu tượng riêng) | gói chọn nhanh `connect-agent`, `connect-manager` |

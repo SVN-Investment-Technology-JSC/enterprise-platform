@@ -10,6 +10,7 @@ export { CallWindowApp } from './lib/call/call-window-app';
 export { MeetingApp } from './lib/call/meeting-app';
 export { registerChatExtraTab, type ChatExtraTab } from './lib/chat-extra-tab';
 export { useChatExtraTab } from './lib/chat-extra-tab.client';
+export { registerChatListSource, mergeChatRows, type ChatListItem, type ChatListSource, type ChatListViewer } from './lib/chat-list-source';
 export { MessageBubble, type BubbleProps } from './lib/message-bubble';
 export { Composer, type ComposerHandle, type ComposerProps, type ComposerSubmit } from './lib/composer';
 export { deliveryStatus, type DeliveryStatus } from './lib/chat-model';

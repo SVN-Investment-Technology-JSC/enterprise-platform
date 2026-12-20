@@ -126,7 +126,8 @@ export class ConnectAuthService {
       // Danh tính mới chỉ sinh ra qua lời mời hợp lệ của một doanh nghiệp.
       if (!tenant || !otp.invitation_hash || !(await store.usableInvitation(await this.databases.pool(tenant.id), otp.invitation_hash))) throw genericOtpFailure();
       if (!displayName) throw new HttpException({ statusCode: 422, code: 'DISPLAY_NAME_REQUIRED', message: 'Vui lòng nhập tên hiển thị của bạn.' }, HttpStatus.UNPROCESSABLE_ENTITY);
-      await this.assertCustomerSlot(tenant.id);
+      // Số đã được nhân viên mời trước (khách "chờ tham gia" đã tính vào hạn mức): không chặn vì hạn mức.
+      if (!(await store.pendingAccountByPhone(await this.databases.pool(tenant.id), otp.phone))) await this.assertCustomerSlot(tenant.id);
     }
     if (!(await this.platform.markOtpVerified(otp.id))) throw genericOtpFailure();
     if (!identity) {
@@ -184,19 +185,27 @@ export class ConnectAuthService {
    * Khách bị doanh nghiệp này chặn thì không vào lại được (chỉ ảnh hưởng doanh nghiệp này).
    */
   async joinTenant(identity: IdentityRow, tenant: TenantRef, invitationHash: string | null, displayName: string): Promise<{ accountId: string; joinedConversationId: string | null; created: boolean }> {
-    const existing = await store.accountByIdentityId(await this.databases.pool(tenant.id), identity.id);
-    if (!existing) await this.assertCustomerSlot(tenant.id);
     const result = await this.databases.transaction(tenant.id, async (db) => {
       let account = await store.accountByIdentityId(db, identity.id);
       const invitation = invitationHash ? await store.usableInvitation(db, invitationHash) : null;
       let created = false;
+      let claimedFirstJoin = false;
       if (account) {
         if (account.status !== 'active') throw new ForbiddenException('Không thể tham gia doanh nghiệp này.');
       } else {
         if (!invitation) throw genericOtpFailure();
-        account = await store.insertAccount(db, { tenantId: tenant.id, displayName: cleanDisplayName(displayName) || identity.display_name || 'Khách', invitationId: invitation.id, identityId: identity.id });
-        created = true;
-        await store.upsertIdentity(db, { accountId: account.id, tenantId: tenant.id, provider: 'phone', subject: identity.phone_e164, verified: identity.phone_verified_at !== null });
+        // Khách nhân viên đã mời trước bằng SĐT (khách "chờ tham gia"): nhận LẠI đúng tài khoản đó (cùng hội thoại với người mời), không tạo trùng.
+        const prepared = await this.claimPrepared(db, invitation, identity, cleanDisplayName(displayName));
+        if (prepared) {
+          account = prepared.account;
+          claimedFirstJoin = prepared.firstJoin;
+        } else {
+          // Hạn mức số khách chỉ tính khi tạo tài khoản MỚI (khách mời trước đã tính lúc nhân viên tạo).
+          await this.assertCustomerSlot(tenant.id);
+          account = await store.insertAccount(db, { tenantId: tenant.id, displayName: cleanDisplayName(displayName) || identity.display_name || 'Khách', invitationId: invitation.id, identityId: identity.id });
+          created = true;
+          await store.upsertIdentity(db, { accountId: account.id, tenantId: tenant.id, provider: 'phone', subject: identity.phone_e164, verified: identity.phone_verified_at !== null });
+        }
       }
       const direct = await store.ensureDirectConversation(db, account.id, invitation ? store.invitationOwner(invitation) : null);
       let joinedConversationId: string | null = direct.id;
@@ -215,13 +224,52 @@ export class ConnectAuthService {
           customerId: account.id, displayName: account.display_name, conversationId: direct.id, assigneeUserId: invitation ? store.invitationOwner(invitation) : null,
           deepLink: `/connect/${direct.id}`, recipientPermissions: invitation && store.invitationOwner(invitation) ? [] : [CONNECT_PERMISSIONS.inboxShared],
         });
+      } else if (claimedFirstJoin) {
+        // Khách mời trước vừa vào lần đầu: báo người phụ trách (người mời) và làm mới danh sách chat của họ.
+        const owner = (await store.conversationById(db, direct.id))?.assigned_user_id ?? null;
+        await writeCustomerRegistered(db, tenant.id, {
+          customerId: account.id, displayName: account.display_name, conversationId: direct.id, assigneeUserId: owner, deepLink: `/connect/${direct.id}`, recipientPermissions: owner ? [] : [CONNECT_PERMISSIONS.inboxShared],
+        });
       }
-      await store.audit(db, { actorType: 'customer', actorId: account.id, action: created ? 'customer.register' : 'customer.join', targetType: 'customer', targetId: account.id, detail: { invitationId: invitation?.id ?? null } });
-      return { accountId: account.id, joinedConversationId, created, directId: direct.id, directCreated: direct.created };
+      await store.audit(db, { actorType: 'customer', actorId: account.id, action: created ? 'customer.register' : claimedFirstJoin ? 'customer.claim' : 'customer.join', targetType: 'customer', targetId: account.id, detail: { invitationId: invitation?.id ?? null } });
+      return { accountId: account.id, joinedConversationId, created, directId: direct.id, directCreated: direct.created || claimedFirstJoin };
     });
     await this.platform.link(identity.id, tenant.id, result.accountId);
     if (result.created || result.directCreated) await sendWelcome(this.databases, tenant, result.accountId, result.directId);
     return { accountId: result.accountId, joinedConversationId: result.joinedConversationId, created: result.created };
+  }
+
+  /**
+   * Tài khoản khách nhân viên đã tạo TRƯỚC mà danh tính này được nhận: (1) lời mời là link cá nhân gắn tài khoản đó và số của tài khoản (nếu có) trùng số đã xác minh;
+   * hoặc (2) tài khoản có đúng số điện thoại đã xác minh. CHỈ khi tài khoản còn "chờ tham gia" (chưa ai vào, chưa gắn danh tính): tài khoản đã có người dùng trên thiết bị
+   * (vãng lai) không bao giờ bị nhận bằng OTP từ link khác (người đó tự xác minh số trong phiên của mình). Gắn danh tính, chuyển "đã xác minh", đánh dấu đã vào.
+   * Không khớp → null (tạo mới như cũ). Lời mời không điền sẵn tên (nhân viên chỉ nhập SĐT) thì dùng tên khách vừa nhập.
+   */
+  private async claimPrepared(db: store.Db, invitation: store.InvitationRow, identity: IdentityRow, typedName: string): Promise<{ account: store.AccountRow; firstJoin: boolean } | null> {
+    const phone = identity.phone_e164;
+    let candidate: string | null = null;
+    if (invitation.account_id) {
+      const bound = invitation.account_id;
+      const boundPhone = await store.accountPhone(db, bound);
+      if (!boundPhone || boundPhone === phone) candidate = bound;
+    }
+    candidate ??= await store.pendingAccountByPhone(db, phone);
+    if (!candidate) return null;
+    const anonymous = invitation.account_id === candidate && invitation.invitee_name === null && Boolean(typedName);
+    const locked = await db.query<{ pending: boolean }>(
+      `SELECT true AS pending FROM connect_schema.customer_accounts WHERE id = $1 AND identity_id IS NULL AND status = 'active' AND joined_at IS NULL FOR UPDATE`,
+      [candidate],
+    );
+    if (!locked.rows[0]) return null;
+    const claimed = await db.query<store.AccountRow>(
+      `UPDATE connect_schema.customer_accounts SET identity_id = $2, verification = 'verified', joined_at = coalesce(joined_at, now()), last_seen_at = now(), updated_at = now(),
+              display_name = coalesce($3::text, display_name)
+        WHERE id = $1 RETURNING id, tenant_id, display_name, status, created_at, last_seen_at`,
+      [candidate, identity.id, anonymous ? typedName : null],
+    );
+    const account = claimed.rows[0];
+    await store.upsertIdentity(db, { accountId: account.id, tenantId: account.tenant_id, provider: 'phone', subject: phone, verified: identity.phone_verified_at !== null });
+    return { account, firstJoin: locked.rows[0].pending };
   }
 
   /** Vào nhóm bằng lời mời: nhóm bật duyệt thì chỉ tạo yêu cầu chờ trưởng/phó nhóm duyệt (trả null), ngược lại vào ngay. */
@@ -415,6 +463,12 @@ export class ConnectAuthService {
         name = existing.display_name;
         if (await store.markJoined(db, accountId)) {
           firstJoin = true;
+          // Nhân viên mời chỉ bằng SĐT (lời mời không điền tên): tên khách tự nhập lúc vào lần đầu thay cho tên tạm (số điện thoại).
+          const typed = cleanDisplayName(body?.displayName);
+          if (invitation.invitee_name === null && typed) {
+            await db.query(`UPDATE connect_schema.customer_accounts SET display_name = $2, updated_at = now() WHERE id = $1`, [accountId, typed]);
+            name = typed;
+          }
           const first = await store.ensureDirectConversation(db, accountId, owner);
           await writeCustomerRegistered(db, tenant.id, {
             customerId: accountId, displayName: name, conversationId: first.id, assigneeUserId: owner, deepLink: `/connect/${first.id}`,

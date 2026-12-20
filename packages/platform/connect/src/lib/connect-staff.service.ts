@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   appLinksFromEnv,
+  CONNECT_CHAT_LIST_LIMIT,
   CONNECT_FEATURE_KEY,
   CONNECT_LIMIT_CUSTOMERS,
   CONNECT_LIMIT_FILE_MB,
@@ -8,6 +9,7 @@ import {
   CONNECT_PERMISSIONS,
   cleanDisplayName,
   cleanMessageText,
+  localPhoneLabel,
   normalizePhone,
   type AssignmentHistory,
   type AttachmentUrl,
@@ -29,6 +31,9 @@ import {
   SHARE_LEVELS,
   type InitiateAttachmentResponse,
   type InternalNote,
+  type QuickInviteBody,
+  type QuickInviteResponse,
+  type QuickInviteZalo,
   type ResendLinkResponse,
   type StaffConversation,
   type StaffCustomer,
@@ -85,6 +90,11 @@ export function staffCan(p: Pick<StaffPrincipal, 'roles' | 'permissions'>, actio
   return isTenantAdmin(p.roles) || p.permissions.includes('tenant.manage') || tenantActionHeld(p.permissions, action);
 }
 
+/** Được chat với khách (ít nhất là khách của mình): `connect.inbox.view` hoặc `connect.invite.manage`. Xem `ConnectStaffService.requireAccess`. */
+export function staffHasAccess(p: Pick<StaffPrincipal, 'roles' | 'permissions'>): boolean {
+  return staffCan(p, CONNECT_PERMISSIONS.inboxView) || staffCan(p, CONNECT_PERMISSIONS.inviteManage);
+}
+
 /**
  * API của NHÂN VIÊN (Customer Inbox). Người gọi là người dùng ERP đã giải quyền từ DB (`authorizedPrincipal`); khách không bao giờ tới được đây vì thẻ khách
  * không phải JWT của Platform. Ghi chú nội bộ chỉ nằm ở các hàm của lớp này.
@@ -113,6 +123,7 @@ export class ConnectStaffService {
     const view = staffCan(p, CONNECT_PERMISSIONS.inboxView);
     return {
       enabled,
+      canChat: enabled && staffHasAccess(p),
       canView: enabled && view,
       canManage: enabled && staffCan(p, CONNECT_PERMISSIONS.inboxManage),
       canInvite: enabled && staffCan(p, CONNECT_PERMISSIONS.inviteManage),
@@ -122,7 +133,7 @@ export class ConnectStaffService {
       canManageSharedInbox: enabled && staffCan(p, CONNECT_PERMISSIONS.inboxShared),
       canConfigure: enabled && this.canConfigure(p),
       canSendZalo: enabled && staffCan(p, CONNECT_PERMISSIONS.inviteManage) && Boolean(this.zalo) && (await this.zalo?.noticeReady('invite').catch(() => false)) === true,
-      canCall: enabled && view && (await this.meetingEnabled(p.tenantId)),
+      canCall: enabled && staffHasAccess(p) && (await this.meetingEnabled(p.tenantId)),
       portalOrigin: this.portalOrigin,
       app: appLinksFromEnv(),
       tenantName: await this.chat.tenantDisplayName(p.tenantId).catch(() => ''),
@@ -137,6 +148,19 @@ export class ConnectStaffService {
       throw new ForbiddenException('Công ty chưa được bật tính năng Khách hàng (SVN Connect).');
     }
     if (!staffCan(p, action)) throw new ForbiddenException('Bạn chưa được cấp quyền này.');
+  }
+
+  /**
+   * Cổng chung của mọi đường "dùng Khách hàng" (danh sách, khung chat, tệp, gọi...): tính năng bật VÀ giữ `connect.inbox.view` hoặc `connect.invite.manage`.
+   * Người chỉ có quyền mời thì phạm vi hẹp (`ScopeActor.personalOnly`): chỉ khách của mình; mọi đường đọc vẫn lọc theo phạm vi ở máy chủ.
+   */
+  async requireAccess(p: StaffPrincipal): Promise<void> {
+    try {
+      await this.limits.assertFeature(p.tenantId, CONNECT_FEATURE_KEY);
+    } catch {
+      throw new ForbiddenException('Công ty chưa được bật tính năng Khách hàng (SVN Connect).');
+    }
+    if (!staffHasAccess(p)) throw new ForbiddenException('Bạn chưa được cấp quyền này.');
   }
 
   /** Công ty có tính năng họp bằng link (dùng cho nút "Gọi" với khách). */
@@ -155,11 +179,13 @@ export class ConnectStaffService {
 
   /** Quyền xem khách của nhân viên (tính từ vai trò/quyền đã giải). */
   scopeActor(p: StaffPrincipal): ScopeActor {
+    const personalOnly = !staffCan(p, CONNECT_PERMISSIONS.inboxView);
     return {
       userId: p.userId,
-      viewAll: staffCan(p, CONNECT_PERMISSIONS.customerViewAll),
-      inboxShared: staffCan(p, CONNECT_PERMISSIONS.inboxShared),
-      messageAny: staffCan(p, CONNECT_PERMISSIONS.customerMessage),
+      viewAll: !personalOnly && staffCan(p, CONNECT_PERMISSIONS.customerViewAll),
+      inboxShared: !personalOnly && staffCan(p, CONNECT_PERMISSIONS.inboxShared),
+      messageAny: !personalOnly && staffCan(p, CONNECT_PERMISSIONS.customerMessage),
+      personalOnly,
     };
   }
 
@@ -182,7 +208,7 @@ export class ConnectStaffService {
   }
 
   private async conversationFor(p: StaffPrincipal, id: string, mode: 'read' | 'write' = 'read'): Promise<store.ConversationRow> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     const conversationId = requireUuid(id, 'Mã hội thoại');
     const db = await this.databases.pool(p.tenantId);
     const conversation = await store.conversationById(db, conversationId);
@@ -230,7 +256,7 @@ export class ConnectStaffService {
 
   /** Số hội thoại của hai tab "Của tôi" và "Chờ nhận" (huy hiệu), cùng điều kiện với danh sách. */
   async inboxCounts(p: StaffPrincipal): Promise<ConnectInboxCounts> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     const db = await this.databases.pool(p.tenantId);
     const count = async (tab: InboxTab): Promise<number> => {
       const values: unknown[] = [p.userId];
@@ -242,7 +268,7 @@ export class ConnectStaffService {
   }
 
   async conversations(p: StaffPrincipal, query: InboxQuery): Promise<StaffConversation[]> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     const db = await this.databases.pool(p.tenantId);
     const values: unknown[] = [p.userId];
     /** Thêm một tham số và trả chỗ giữ `$n` của nó. */
@@ -281,13 +307,41 @@ export class ConnectStaffService {
     return this.toConversations(p, db, result.rows);
   }
 
+  /**
+   * Hội thoại khách hiện trong DANH SÁCH CHAT NỘI BỘ của nhân viên (web và mobile, nhãn "Khách"), luật user chốt 20/12: khách MÌNH PHỤ TRÁCH (khách mình mời,
+   * khách mình đã Nhận; chuyển cho người khác thì thôi hiện), hoặc khách mình ĐƯỢC THÊM QUYỀN xem: được chia sẻ đích danh / chia sẻ cho đơn vị mình (còn hạn),
+   * được thêm làm thành viên hội thoại; cộng hội thoại 1-1 riêng của mình với khách. Khách chỉ thấy nhờ mức chia sẻ "Toàn công ty"/"Phòng ban" hay Hộp thư chung
+   * thì KHÔNG vào danh sách chat (vẫn ở màn Khách hàng). Không lọc trạng thái (bấm "Xong" vẫn còn như chat thường);
+   * khách đã bị xoá thì bỏ; hội thoại tự ẩn thì hiện lại khi có tin mới. Mới nhất trước, tối đa {@link CONNECT_CHAT_LIST_LIMIT}. Nhóm khách vẫn ở màn Khách hàng.
+   */
+  async chatList(p: StaffPrincipal): Promise<StaffConversation[]> {
+    await this.requireAccess(p);
+    const db = await this.databases.pool(p.tenantId);
+    const { unitChain } = await this.scopeCtx(p);
+    const result = await db.query<ConversationListRow>(
+      `SELECT c.id, c.kind, c.title, c.customer_id, c.status, c.assigned_user_id, c.peer_staff_id, c.last_message_at, c.last_message_preview, c.created_at,
+              ca.display_name AS customer_name, ca.status AS customer_status, ca.created_at AS customer_created_at, ca.last_seen_at AS customer_last_seen,
+              ip.subject AS phone, (ip.verified_at IS NOT NULL) AS phone_verified, ca.verification AS customer_verification, ca.joined_at AS customer_joined_at, ca.share_level AS customer_share_level, 0 AS unread
+         FROM connect_schema.conversations c ${store.CUSTOMER_JOIN}
+        WHERE c.kind = 'direct' AND c.dissolved_at IS NULL AND ca.status IS DISTINCT FROM 'deleted'
+          AND (c.assigned_user_id = $1 OR c.peer_staff_id = $1
+               OR EXISTS (SELECT 1 FROM connect_schema.participants mp WHERE mp.conversation_id = c.id AND mp.participant_type = 'staff' AND mp.participant_id = $1 AND mp.left_at IS NULL)
+               OR (c.peer_staff_id IS NULL AND EXISTS (SELECT 1 FROM connect_schema.customer_shares s WHERE s.customer_id = c.customer_id AND s.revoked_at IS NULL
+                     AND (s.expires_at IS NULL OR s.expires_at > now())
+                     AND ((s.grantee_type = 'user' AND s.grantee_id = $1::uuid) OR (s.grantee_type = 'unit' AND s.grantee_id = ANY($2::uuid[]))))))
+        ORDER BY coalesce(c.last_message_at, c.created_at) DESC LIMIT ${CONNECT_CHAT_LIST_LIMIT}`,
+      [p.userId, unitChain],
+    );
+    return this.toConversations(p, db, result.rows);
+  }
+
   viewerOf(p: StaffPrincipal): Viewer {
     return { type: 'staff', id: p.userId, name: p.displayName, groupAdmin: staffCan(p, CONNECT_PERMISSIONS.groupManage), scope: this.scopeActor(p) };
   }
 
   /** Cổng vào lõi chat cho nhân viên: tính năng bật + quyền xem hộp thư; hội thoại cụ thể do `chat.access` kiểm (nhóm: thành viên hoặc quản lý nhóm). */
   async chatFor(p: StaffPrincipal): Promise<{ tenantId: string; viewer: Viewer; chat: ConnectChat }> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     return { tenantId: p.tenantId, viewer: this.viewerOf(p), chat: this.chat };
   }
 
@@ -333,7 +387,7 @@ export class ConnectStaffService {
 
   /** "Chuyển phụ trách": người phụ trách hiện tại, người quản lý hộp thư hoặc người xem tất cả. */
   async assign(p: StaffPrincipal, id: string, assigneeUserId: unknown): Promise<StaffConversation> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     const conversation = await this.conversationFor(p, id, 'write');
     if (!this.canShareCustomer(p, conversation.assigned_user_id) && !(conversation.assigned_user_id === null && staffCan(p, CONNECT_PERMISSIONS.inboxShared))) throw new ForbiddenException('Chỉ người phụ trách hoặc người quản lý hộp thư mới chuyển phụ trách được.');
     if (conversation.kind !== 'direct') throw new ConflictException('Chỉ phân công được hội thoại riêng với khách.');
@@ -355,7 +409,7 @@ export class ConnectStaffService {
 
   /** Đổi trạng thái ("Xong" = `resolved`): người quản lý hộp thư, hoặc chính người phụ trách hội thoại. Khách nhắn lại thì tự về `open` (xem `touchConversationLast`). */
   async setStatus(p: StaffPrincipal, id: string, status: unknown): Promise<StaffConversation> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     const conversation = await this.conversationFor(p, id, 'write');
     if (!staffCan(p, CONNECT_PERMISSIONS.inboxManage) && !(conversation.assigned_user_id && conversation.assigned_user_id === p.userId)) throw new ForbiddenException('Chỉ người phụ trách hoặc người quản lý hộp thư mới đổi được trạng thái.');
     if (typeof status !== 'string' || !(STATUSES as readonly string[]).includes(status)) throw new BadRequestException('Trạng thái không hợp lệ.');
@@ -368,7 +422,7 @@ export class ConnectStaffService {
   }
 
   async labels(p: StaffPrincipal): Promise<ConnectLabel[]> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     return store.listLabels(await this.databases.pool(p.tenantId));
   }
 
@@ -425,7 +479,7 @@ export class ConnectStaffService {
    * (tên, số và khả năng liên lạc; hội thoại chỉ mở được khi nhắn riêng).
    */
   async customers(p: StaffPrincipal, query: { q?: unknown }): Promise<StaffCustomer[]> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     const db = await this.databases.pool(p.tenantId);
     const text = typeof query.q === 'string' ? query.q.trim() : '';
     const like = text ? `%${escapeLike(text)}%` : null;
@@ -465,7 +519,7 @@ export class ConnectStaffService {
    * THÀNH VIÊN hội thoại, báo cho người phụ trách và ghi nhật ký; ngoài ra không có đường nào khác.
    */
   async openDirect(p: StaffPrincipal, customerId: string): Promise<StaffConversation> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     const id = requireUuid(customerId, 'Mã khách');
     const settings = await this.chat.scope.settings(await this.databases.pool(p.tenantId));
     const ctx = await this.scopeCtx(p);
@@ -525,7 +579,7 @@ export class ConnectStaffService {
    * Tạo khách TRƯỚC khi khách vào ("chờ tham gia"): tài khoản + hội thoại riêng + link cá nhân (gắn với tài khoản). Nhân viên có thể viết sẵn tin đầu tiên và thêm vào nhóm.
    * Khách chỉ thấy tin sau khi mở link (chưa có phiên thì không đọc được gì). Mã gốc của link chỉ trả đúng một lần ở đây.
    */
-  async createCustomer(p: StaffPrincipal, body: CreateCustomerBody, tenantCode: string): Promise<CreateCustomerResponse & { readonly messageSent: boolean }> {
+  async createCustomer(p: StaffPrincipal, body: CreateCustomerBody, tenantCode: string, options: { readonly anonymous?: boolean } = {}): Promise<CreateCustomerResponse & { readonly messageSent: boolean }> {
     await this.require(p, CONNECT_PERMISSIONS.inviteManage);
     const name = cleanDisplayName(body?.displayName, 80);
     if (!name) throw new BadRequestException('Vui lòng nhập tên khách.');
@@ -540,6 +594,8 @@ export class ConnectStaffService {
     const code = randomToken(24);
     const created = await this.databases.transaction(p.tenantId, async (db) => {
       if (!(await store.activeStaffIds(db, [assignee])).has(assignee)) throw new BadRequestException('Nhân viên phụ trách không tồn tại hoặc đã ngừng hoạt động.');
+      // Hai người mời cùng một số cùng lúc: khoá theo số để chỉ một khách được tạo (số là duy nhất trong tenant).
+      if (phone) await db.query(`SELECT pg_advisory_xact_lock(hashtext('connect-phone:' || $1))`, [phone]);
       if (phone && (await store.findAccountByIdentity(db, 'phone', phone))) throw new ConflictException('Số điện thoại này đã có trong danh sách khách. Hãy mở khách đó để nhắn tin.');
       const groups: store.ConversationRow[] = [];
       for (const groupId of groupIds) {
@@ -553,7 +609,8 @@ export class ConnectStaffService {
       const direct = await store.ensureDirectConversation(db, account.id, assignee);
       const invitation = await store.insertInvitation(db, {
         tenantId: p.tenantId, kind: 'tenant', codeHash: sha256(code), codeHint: code.slice(-4), label: name, assignedUserId: assignee, groupConversationId: null,
-        expiresAt: new Date(Date.now() + hours * 3_600_000), maxUses: null, createdBy: p.userId, inviteeName: name, inviteePhone: phone, shared: false, accountId: account.id,
+        // Mời chỉ bằng SĐT (không biết tên): lời mời không điền sẵn tên, khách tự nhập tên lúc vào (tên tạm của khách là số điện thoại).
+        expiresAt: new Date(Date.now() + hours * 3_600_000), maxUses: null, createdBy: p.userId, inviteeName: options.anonymous ? null : name, inviteePhone: phone, shared: false, accountId: account.id,
       });
       await db.query(`UPDATE connect_schema.customer_accounts SET created_via_invitation_id = $2 WHERE id = $1`, [account.id, invitation.id]);
       for (const group of groups) {
@@ -574,6 +631,88 @@ export class ConnectStaffService {
     }
     const [customer] = await this.customerRows(p, await this.databases.pool(p.tenantId), null, [created.accountId], true);
     return { customer, conversationId: created.conversationId, code, path: `/${tenantCode}/moi/${code}`, messageSent };
+  }
+
+  /**
+   * "Mời khách nhanh" từ khung chat của nhân viên: SĐT (và/hoặc tên) → khách "chờ tham gia" do chính người mời phụ trách + link cá nhân (dùng 1 lần). Khách mở link
+   * (app hoặc trình duyệt) và bấm Bắt đầu, hoặc xác minh đúng số này, là vào ĐÚNG hội thoại đó → hiện ngay trong danh sách chat của người mời.
+   * SĐT đã là khách của công ty: không tạo trùng. Khách trong phạm vi của mình mà chưa vào → cấp link mới (link cũ hết hiệu lực); đã vào → chỉ mở trò chuyện;
+   * chưa ai phụ trách → người mời thành người phụ trách. Khách ngoài phạm vi → 409 (không mở được hội thoại của người khác).
+   * Zalo OA đã cấu hình mẫu lời mời và có SĐT → TỰ GỬI lời mời qua Zalo (ZNS); không thì `zalo: 'off'` và giao diện đưa link/QR để nhân viên tự gửi. Cùng một giao diện cho cả hai.
+   */
+  async quickInvite(p: StaffPrincipal, body: QuickInviteBody, tenantCode: string): Promise<QuickInviteResponse> {
+    await this.require(p, CONNECT_PERMISSIONS.inviteManage);
+    const phoneRaw = typeof body?.phone === 'string' ? body.phone.trim() : '';
+    const phone = phoneRaw ? normalizePhone(phoneRaw) : null;
+    if (phoneRaw && !phone) throw new BadRequestException('Số điện thoại không hợp lệ.');
+    const name = cleanDisplayName(body?.displayName, 80);
+    if (!phone && !name) throw new BadRequestException('Nhập số điện thoại hoặc tên khách.');
+    const db = await this.databases.pool(p.tenantId);
+    const existing = phone ? await store.findAccountByIdentity(db, 'phone', phone) : null;
+    if (existing && phone) return this.reinvite(p, existing.id, phone, tenantCode);
+    let created: CreateCustomerResponse;
+    try {
+      created = await this.createCustomer(p, { displayName: name || localPhoneLabel(phone as string), ...(phone ? { phone } : {}) }, tenantCode, { anonymous: !name });
+    } catch (error) {
+      // Vừa có người khác mời đúng số này (cùng lúc): xử lý như số đã có.
+      const again = phone && error instanceof ConflictException ? await store.findAccountByIdentity(db, 'phone', phone) : null;
+      if (again && phone) return this.reinvite(p, again.id, phone, tenantCode);
+      throw error;
+    }
+    const zalo = phone ? await this.autoZalo(p, created.customer.id, phone, created.customer.displayName, created.path, !name) : 'off';
+    await this.databases.transaction(p.tenantId, (tx) => store.audit(tx, { actorType: 'staff', actorId: p.userId, action: 'customer.quick-invite', targetType: 'customer', targetId: created.customer.id, detail: { outcome: 'created', zalo } }));
+    return { outcome: 'created', conversationId: created.conversationId, conversation: await this.conversation(p, created.conversationId), path: created.path, zalo };
+  }
+
+  /** SĐT đã là khách: mở lại / cấp link mới (xem `quickInvite`). */
+  private async reinvite(p: StaffPrincipal, customerId: string, phone: string, tenantCode: string): Promise<QuickInviteResponse> {
+    const db = await this.databases.pool(p.tenantId);
+    const account = await store.accountById(db, customerId);
+    if (!account || account.status === 'deleted') throw new NotFoundException('Không tìm thấy khách.');
+    if (account.status !== 'active') throw new ConflictException('Khách có số này đã bị chặn hoặc đã rời kênh chat.');
+    if (!(await this.chat.scope.canSee(db, await this.scopeCtx(p), customerId))) {
+      throw new ConflictException('Số này đã là khách của công ty, do đồng nghiệp khác phụ trách. Nhờ người phụ trách giao trao đổi cho bạn.');
+    }
+    // Khách chưa ai phụ trách (vào bằng QR công ty): người mời nhận luôn.
+    const conversationId = await this.databases.transaction(p.tenantId, async (tx) => {
+      const direct = await store.ensureDirectConversation(tx, customerId, p.userId);
+      const row = await store.conversationById(tx, direct.id);
+      if (row && !row.assigned_user_id && !direct.created) {
+        await store.assignConversation(tx, direct.id, p.userId, p.userId);
+        await store.audit(tx, { actorType: 'staff', actorId: p.userId, action: 'conversation.assign', targetType: 'conversation', targetId: direct.id, detail: { from: null, to: p.userId, via: 'quick-invite' } });
+        await writeChanged(tx, p.tenantId, { conversationId: direct.id, change: 'assignment', actorType: 'staff', actorId: p.userId, customerRecipientIds: [] });
+      }
+      return direct.id;
+    });
+    // Chưa vào lần nào (khách vãng lai chờ tham gia): cấp link mới. Đã vào: không cần link, mở trò chuyện là nhắn được.
+    let path: string | null = null;
+    let zalo: QuickInviteZalo = 'off';
+    if (account.verification === 'guest' && !account.joined_at) {
+      path = (await this.resendLink(p, customerId, tenantCode)).path;
+      zalo = await this.autoZalo(p, customerId, phone, account.display_name, path, false);
+    }
+    const outcome = path ? 'relinked' : 'existing';
+    await this.databases.transaction(p.tenantId, (tx) => store.audit(tx, { actorType: 'staff', actorId: p.userId, action: 'customer.quick-invite', targetType: 'customer', targetId: customerId, detail: { outcome, zalo } }));
+    return { outcome, conversationId, conversation: await this.conversation(p, conversationId), path, zalo };
+  }
+
+  /**
+   * Gửi lời mời qua Zalo OA (ZNS) NGAY khi OA đã cấu hình mẫu lời mời; chưa cấu hình thì `off` (không lỗi). Lỗi Zalo không làm hỏng lời mời: link vẫn còn để gửi cách khác.
+   * Tên trong tin là tên nhân viên nhập; mời chỉ bằng số thì dùng "anh/chị".
+   */
+  private async autoZalo(p: StaffPrincipal, customerId: string, phone: string, name: string, path: string, anonymous: boolean): Promise<QuickInviteZalo> {
+    if (!this.zalo || !this.portalOrigin) return 'off';
+    if (!(await this.zalo.noticeReady('invite').catch(() => false))) return 'off';
+    const db = await this.databases.pool(p.tenantId);
+    const recent = await db.query(`SELECT 1 FROM connect_schema.customer_accounts WHERE id = $1 AND zalo_invited_at > now() - interval '5 minutes'`, [customerId]);
+    if (recent.rowCount) return 'failed';
+    try {
+      await this.zalo.sendInvite({ phoneE164: phone, name: anonymous ? 'anh/chị' : name, link: `${this.portalOrigin}${path}`, trackingId: randomUUID() });
+    } catch {
+      return 'failed';
+    }
+    await db.query(`UPDATE connect_schema.customer_accounts SET zalo_invited_at = now() WHERE id = $1`, [customerId]);
+    return 'sent';
   }
 
   /**
@@ -620,10 +759,13 @@ export class ConnectStaffService {
       const direct = await store.ensureDirectConversation(db, id, p.userId);
       const conversation = await store.conversationById(db, direct.id);
       const phone = await store.accountPhone(db, id);
+      // Khách mời chỉ bằng SĐT (lời mời trước không điền tên): link mới cũng không điền tên để khách tự nhập tên lúc vào.
+      const previous = await db.query<{ invitee_name: string | null }>(`SELECT invitee_name FROM connect_schema.customer_invitations WHERE account_id = $1 ORDER BY created_at DESC LIMIT 1`, [id]);
+      const anonymous = previous.rows[0] !== undefined && previous.rows[0].invitee_name === null && !account.joined_at;
       await store.revokeAccountInvitations(db, id);
       const invitation = await store.insertInvitation(db, {
         tenantId: p.tenantId, kind: 'tenant', codeHash: sha256(code), codeHint: code.slice(-4), label: account.display_name, assignedUserId: conversation?.assigned_user_id ?? null, groupConversationId: null,
-        expiresAt: new Date(Date.now() + PERSONAL_LINK_HOURS * 3_600_000), maxUses: null, createdBy: p.userId, inviteeName: account.display_name, inviteePhone: phone || null, shared: false, accountId: id,
+        expiresAt: new Date(Date.now() + PERSONAL_LINK_HOURS * 3_600_000), maxUses: null, createdBy: p.userId, inviteeName: anonymous ? null : account.display_name, inviteePhone: phone || null, shared: false, accountId: id,
       });
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'customer.resend-link', targetType: 'customer', targetId: id, detail: { invitationId: invitation.id } });
     });
@@ -784,7 +926,7 @@ export class ConnectStaffService {
    * Link không hạn (100 năm), không giới hạn lượt; khách vào bằng link này nằm ở "Chờ nhận". Chỉ quản trị công ty.
    */
   async companyLink(p: StaffPrincipal, tenantCode: string, rotate = false): Promise<ConnectCompanyLink> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     if (!this.canConfigure(p)) throw new ForbiddenException('Chỉ quản trị công ty xem được QR công ty.');
     return this.databases.transaction(p.tenantId, async (db) => {
       await db.query(`SELECT pg_advisory_xact_lock(hashtext('connect-company-link'))`);
@@ -841,7 +983,7 @@ export class ConnectStaffService {
   }
 
   async completeAttachment(p: StaffPrincipal, attachmentId: string): Promise<{ readonly id: string }> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     const id = requireUuid(attachmentId, 'Mã tệp');
     const db = await this.databases.pool(p.tenantId);
     const attachment = await store.attachmentById(db, id);
@@ -869,7 +1011,7 @@ export class ConnectStaffService {
 
   /** URL tải có hạn: tệp của khách LUÔN tải về (không mở inline) trừ ảnh, để tệp lạ không chạy trong trang. */
   async attachmentUrl(p: StaffPrincipal, attachmentId: string, download = false): Promise<AttachmentUrl & { readonly scanStatus: string }> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     const id = requireUuid(attachmentId, 'Mã tệp');
     const db = await this.databases.pool(p.tenantId);
     const attachment = await store.attachmentById(db, id);
@@ -885,7 +1027,7 @@ export class ConnectStaffService {
 
   /** Số tin chưa đọc cho huy hiệu tab Khách hàng. */
   async unreadTotal(p: StaffPrincipal): Promise<{ readonly unread: number }> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     const db = await this.databases.pool(p.tenantId);
     const values: unknown[] = [p.userId, staffCan(p, CONNECT_PERMISSIONS.groupManage)];
     const visible = this.chat.scope.predicate(await this.scopeCtx(p), 'ca', values);
@@ -902,13 +1044,13 @@ export class ConnectStaffService {
   /* ------------------- Phạm vi: chia sẻ, giao trao đổi, mời đồng nghiệp, cấu hình ------------------- */
 
   async scopeSettings(p: StaffPrincipal): Promise<ConnectScopeSettings> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     return this.chat.scope.settings(await this.databases.pool(p.tenantId));
   }
 
   /** Cấu hình Connect của công ty (chỉ quản trị): mặc định đã chạy được, đây chỉ là tuỳ chọn nâng cao. */
   async updateScopeSettings(p: StaffPrincipal, body: Partial<ConnectScopeSettings>): Promise<ConnectScopeSettings> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     if (!this.canConfigure(p)) throw new ForbiddenException('Chỉ quản trị công ty được đổi cấu hình này.');
     const current = await this.scopeSettings(p);
     const level = body?.defaultShareLevel === undefined ? current.defaultShareLevel : body.defaultShareLevel;
@@ -942,7 +1084,7 @@ export class ConnectStaffService {
   }
 
   async changeShareLevel(p: StaffPrincipal, customerId: string, level: unknown): Promise<void> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     const id = requireUuid(customerId, 'Mã khách');
     if (typeof level !== 'string' || !SHARE_LEVELS.includes(level as ShareLevel)) throw new BadRequestException('Mức chia sẻ không hợp lệ.');
     const settings = await this.chat.scope.settings(await this.databases.pool(p.tenantId));
@@ -969,7 +1111,7 @@ export class ConnectStaffService {
    * Người nhận được báo; thu hồi được; mọi lượt ghi nhật ký. Người phụ trách, người quản lý hộp thư và người xem tất cả mới giao được.
    */
   async shareCustomer(p: StaffPrincipal, customerId: string, body: ShareCustomerBody): Promise<CustomerShare[]> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     const id = requireUuid(customerId, 'Mã khách');
     const userIds = [...new Set(Array.isArray(body?.userIds) ? body.userIds.map((x) => requireUuid(x, 'Mã nhân viên')) : [])];
     const unitIds = [...new Set(Array.isArray(body?.unitIds) ? body.unitIds.map((x) => requireUuid(x, 'Mã đơn vị')) : [])];
@@ -1008,7 +1150,7 @@ export class ConnectStaffService {
   }
 
   async shares(p: StaffPrincipal, customerId: string): Promise<CustomerShare[]> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     const id = requireUuid(customerId, 'Mã khách');
     const db = await this.databases.pool(p.tenantId);
     await this.assertCustomerVisible(p, db, id);
@@ -1026,7 +1168,7 @@ export class ConnectStaffService {
   }
 
   async unshare(p: StaffPrincipal, customerId: string, shareId: string): Promise<void> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     const id = requireUuid(customerId, 'Mã khách');
     const sid = requireUuid(shareId, 'Mã lượt giao');
     await this.databases.transaction(p.tenantId, async (db) => {
@@ -1075,7 +1217,7 @@ export class ConnectStaffService {
 
   /** Bảng thông tin truy cập NỘI BỘ của khách: phụ trách, mức chia sẻ, ai được giao, ai là thành viên, nhật ký gần đây (ai đã giao/nhắn riêng). */
   async access(p: StaffPrincipal, customerId: string) {
-    await this.require(p, CONNECT_PERMISSIONS.inboxView);
+    await this.requireAccess(p);
     const id = requireUuid(customerId, 'Mã khách');
     const db = await this.databases.pool(p.tenantId);
     await this.assertCustomerVisible(p, db, id);

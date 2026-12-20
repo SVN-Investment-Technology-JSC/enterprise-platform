@@ -1,0 +1,219 @@
+{
+  "version": 1,
+  "defaults": {
+    "version": 1,
+    "overridden": [],
+    "font": {
+      "id": "default",
+      "overridden": false
+    },
+    "families": {
+      "primary": {
+        "base": "#ffc90a",
+        "overridden": false,
+        "contrast": "#18181b",
+        "ramp": {
+          "50": "#fffbeb",
+          "100": "#fff6d8",
+          "200": "#ffeeb1",
+          "300": "#ffe485",
+          "400": "#ffd747",
+          "500": "#ffc90a",
+          "600": "#e0b109",
+          "700": "#b89107",
+          "800": "#8f7106",
+          "900": "#665004",
+          "950": "#3d3002"
+        }
+      },
+      "info": {
+        "base": "#2563eb",
+        "overridden": false,
+        "contrast": "#ffffff",
+        "ramp": {
+          "50": "#eef3fd",
+          "100": "#dce6fc",
+          "200": "#b9cdf9",
+          "300": "#92b1f5",
+          "400": "#5c8af0",
+          "500": "#2563eb",
+          "600": "#2157cf",
+          "700": "#1b47a9",
+          "800": "#153784",
+          "900": "#0f285e",
+          "950": "#091838"
+        }
+      },
+      "success": {
+        "base": "#16a34a",
+        "overridden": false,
+        "contrast": "#18181b",
+        "ramp": {
+          "50": "#ecf8f1",
+          "100": "#daf0e2",
+          "200": "#b4e2c5",
+          "300": "#8bd1a5",
+          "400": "#50ba77",
+          "500": "#16a34a",
+          "600": "#138f41",
+          "700": "#107535",
+          "800": "#0c5b29",
+          "900": "#09411e",
+          "950": "#052712"
+        }
+      },
+      "warning": {
+        "base": "#f59e0b",
+        "overridden": false,
+        "contrast": "#18181b",
+        "ramp": {
+          "50": "#fef7eb",
+          "100": "#fdefd8",
+          "200": "#fce0b1",
+          "300": "#facf85",
+          "400": "#f8b648",
+          "500": "#f59e0b",
+          "600": "#d88b0a",
+          "700": "#b07208",
+          "800": "#895806",
+          "900": "#623f04",
+          "950": "#3b2603"
+        }
+      },
+      "danger": {
+        "base": "#dc2626",
+        "overridden": false,
+        "contrast": "#ffffff",
+        "ramp": {
+          "50": "#fceeee",
+          "100": "#f9dcdc",
+          "200": "#f4baba",
+          "300": "#ee9393",
+          "400": "#e55c5c",
+          "500": "#dc2626",
+          "600": "#c22121",
+          "700": "#9e1b1b",
+          "800": "#7b1515",
+          "900": "#580f0f",
+          "950": "#350909"
+        }
+      }
+    },
+    "neutral": {
+      "tone": "slate",
+      "overridden": false,
+      "ramp": {
+        "50": "#f8fafc",
+        "100": "#f1f5f9",
+        "200": "#e2e8f0",
+        "300": "#cbd5e1",
+        "400": "#94a3b8",
+        "500": "#64748b",
+        "600": "#475569",
+        "700": "#334155",
+        "800": "#1e293b",
+        "900": "#0f172a",
+        "950": "#020617"
+      }
+    },
+    "colors": {
+      "text": "#18181b",
+      "textSub": "#4b5563",
+      "textMuted": "#6b7280",
+      "bg": "#f6f7f9",
+      "surface": "#ffffff",
+      "border": "#eef0f3",
+      "borderStrong": "#e5e7eb",
+      "link": "#1b47a9"
+    },
+    "fontSizes": {
+      "caption": 12,
+      "small": 13,
+      "body": 14,
+      "title": 16,
+      "heading": 20
+    },
+    "roles": {
+      "page-title": {
+        "size": 20,
+        "weight": 700
+      },
+      "section-title": {
+        "size": 16,
+        "weight": 600
+      },
+      "nav-group": {
+        "size": 12,
+        "weight": 700
+      },
+      "nav-item": {
+        "size": 14,
+        "weight": 500
+      },
+      "nav-user": {
+        "size": 14,
+        "weight": 600
+      },
+      "nav-user-sub": {
+        "size": 12,
+        "weight": 400
+      },
+      "nav-search": {
+        "size": 14,
+        "weight": 400
+      },
+      "nav-count": {
+        "size": 11,
+        "weight": 600
+      },
+      "nav-tile": {
+        "size": 12,
+        "weight": 800
+      },
+      "badge": {
+        "size": 12,
+        "weight": 600
+      },
+      "button": {
+        "size": 13,
+        "weight": 600
+      },
+      "label": {
+        "size": 13,
+        "weight": 600
+      },
+      "input": {
+        "size": 14,
+        "weight": 400
+      },
+      "tab": {
+        "size": 13,
+        "weight": 600
+      },
+      "breadcrumb": {
+        "size": 14,
+        "weight": 500
+      }
+    },
+    "icons": {
+      "xs": 12,
+      "sm": 14,
+      "md": 16,
+      "lg": 20,
+      "xl": 24
+    },
+    "table": {
+      "thBg": "#f8fafc",
+      "thColor": "#475569",
+      "thSize": 12,
+      "thWeight": 700,
+      "thTransform": "uppercase",
+      "thHeight": 40,
+      "tdSize": 13,
+      "tdColor": "#18181b",
+      "rowHeight": 44,
+      "rowHover": "#f4f6f9",
+      "border": "#eef0f3"
+    }
+  }
+}

@@ -13,7 +13,8 @@ import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
 import { startCustomerCall } from './customer-call';
 import { StaffChatThread } from './staff-chat-thread';
-import { GroupDialog, InviteDialog, SettingsDialog } from './staff-contact';
+import { QuickInviteDialog } from './quick-invite';
+import { GroupDialog, SettingsDialog } from './staff-contact';
 import { StaffInfo } from './staff-info';
 import { Avatar, shortTime } from './ui-parts';
 import ui from './ui.module.css';
@@ -113,7 +114,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
     staffApi.labels().then(setLabels).catch(() => undefined);
   }, []);
   useEffect(() => {
-    if (!caps?.canView) return undefined;
+    if (!caps?.canView && !caps?.canChat) return undefined;
     const timer = setTimeout(() => void loadList(), search ? 250 : 0);
     return () => clearTimeout(timer);
   }, [caps, loadList, search]);
@@ -124,6 +125,10 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
     const timer = setTimeout(() => void staffApi.customers(search.trim()).then(setOthers).catch(() => setOthers([])), 300);
     return () => clearTimeout(timer);
   }, [caps, search]);
+  // Người chỉ có quyền mời khách không có tab Chờ nhận.
+  useEffect(() => {
+    if (caps && !caps.canView && tab === 'waiting') setTab('mine');
+  }, [caps, tab]);
   // Điểm vào "Mời khách" / "Cài đặt": mở hộp thoại một lần khi đã biết quyền.
   useEffect(() => {
     if (!caps || entryHandled.current) return;
@@ -147,7 +152,10 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
 
   if (!caps) return <div className={ui.root}><div className={ui.empty}>{error ? <span className={ui.err} role="alert">{error}</span> : 'Đang tải…'}</div></div>;
   if (!caps.enabled) return <div className={ui.root}><div className={ui.empty}>Công ty chưa bật Khách hàng (SVN Connect).</div></div>;
-  if (!caps.canView) return <div className={ui.root}><div className={ui.empty}>Bạn chưa có quyền xem khách hàng.</div></div>;
+  if (!caps.canView && !caps.canChat) return <div className={ui.root}><div className={ui.empty}>Bạn chưa có quyền xem khách hàng.</div></div>;
+  // Chỉ có quyền mời khách: chế độ thu gọn "khách của tôi" (không có Chờ nhận; API chỉ trả khách của mình). Đường vào chính của họ là khung Chat.
+  const personal = !caps.canView;
+  const tabs = personal ? TABS.filter((t) => t.key !== 'waiting') : TABS;
 
   const infoOpen = (infoPref ?? (wide ? 'open' : 'closed')) === 'open';
   const run = async (work: Promise<unknown>) => {
@@ -217,7 +225,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
             ) : null}
           </div>
           <div className={ui.chips} role="tablist" aria-label="Lọc khách">
-            {TABS.map((t) => (
+            {tabs.map((t) => (
               <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={ui.chip} onClick={() => setTab(t.key)}>
                 {t.label}
                 {t.key === 'waiting' && counts.waiting > 0 ? <i className={ui.chipCount}>{counts.waiting}</i> : null}
@@ -282,7 +290,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
           </>
         ) : null}
       </div>
-      {dialog === 'invite' ? <InviteDialog caps={caps} meName={meName} onClose={() => setDialog(undefined)} onOpenConversation={(id) => { setTab('mine'); open(id); reload(); }} /> : null}
+      {dialog === 'invite' ? <QuickInviteDialog caps={caps} meName={meName} onClose={() => setDialog(undefined)} onInvited={reload} onOpenConversation={(id) => { setTab('mine'); open(id); reload(); }} /> : null}
       {dialog === 'settings' ? <SettingsDialog caps={caps} onClose={() => setDialog(undefined)} /> : null}
       {dialog === 'group' ? <GroupDialog meId={meId} onClose={() => setDialog(undefined)} onCreated={(id) => { setTab('all'); open(id); reload(); }} /> : null}
     </div>

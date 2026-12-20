@@ -41,6 +41,16 @@ export async function findAccountByIdentity(db: Db, provider: 'phone', subject: 
   return result.rows[0] ?? null;
 }
 
+/** Khách nhân viên đã mời trước bằng SĐT mà CHƯA vào lần nào (chưa gắn danh tính, còn hoạt động): xác minh đúng số này thì nhận lại tài khoản đó. */
+export async function pendingAccountByPhone(db: Db, phone: string): Promise<string | null> {
+  const result = await db.query<{ id: string }>(
+    `SELECT a.id FROM connect_schema.customer_identities i JOIN connect_schema.customer_accounts a ON a.id = i.account_id
+      WHERE i.provider = 'phone' AND i.subject = $1 AND a.status = 'active' AND a.identity_id IS NULL AND a.joined_at IS NULL`,
+    [phone],
+  );
+  return result.rows[0]?.id ?? null;
+}
+
 export async function insertAccount(db: Db, input: { tenantId: string; displayName: string; invitationId: string | null; identityId: string | null; verification?: 'guest' | 'verified'; pending?: boolean; createdByUserId?: string | null }): Promise<AccountRow> {
   const result = await db.query<AccountRow>(
     `INSERT INTO connect_schema.customer_accounts (tenant_id, display_name, created_via_invitation_id, identity_id, verification, joined_at, created_by_user_id, share_level)

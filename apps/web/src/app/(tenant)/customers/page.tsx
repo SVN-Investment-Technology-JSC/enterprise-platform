@@ -15,10 +15,10 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
   if (!me.ok) redirect('/');
   const principal = (await me.json()) as AuthenticatedPrincipal;
   if (principal.kind === 'platform-admin') redirect('/platform');
-  const allowed =
-    isTenantAdmin(principal.roles) ||
-    principal.permissions.includes('tenant.manage') ||
-    expandTenantActions(principal.permissions).includes('connect.inbox.view');
+  // Người chỉ có quyền mời khách (`connect.invite.manage`) cũng vào được: thông báo "khách đã vào / khách nhắn" mở đúng hội thoại với khách CỦA MÌNH
+  // (màn hiện chế độ thu gọn "Của tôi"; API lọc phạm vi).
+  const actions = expandTenantActions(principal.permissions);
+  const allowed = isTenantAdmin(principal.roles) || principal.permissions.includes('tenant.manage') || actions.includes('connect.inbox.view') || actions.includes('connect.invite.manage');
   if (!allowed) {
     return (
       <p role="alert" className="p-6">

@@ -312,7 +312,9 @@ export function NotificationProvider({ children, client: suppliedClient, toasts 
               event.event === 'core.chat.typing' ||
               event.event === 'core.presence.changed' ||
               event.event === 'call.incoming' ||
-              event.event === 'call.state'
+              event.event === 'call.state' ||
+              // SVN Connect: "hội thoại khách có thay đổi" (chỉ để tải lại danh sách chat có khách, không thuộc chuỗi thông báo).
+              event.event === 'connect.staff.changed'
             ) {
               publishRealtimeEvent(event);
               return;

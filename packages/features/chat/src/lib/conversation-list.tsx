@@ -3,7 +3,8 @@
 import { CHAT_COMPANY_TITLE, CHAT_MAX_TITLE_LENGTH, type ChatConversationView, type ChatPerson } from '@enterprise-platform/contracts-chat';
 import { AtSign, BellOff, CheckCheck, Pin, Settings, UsersRound } from 'lucide-react';
 import { toast } from '@enterprise-platform/shared-ui';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { mergeChatRows, type ChatListItem } from './chat-list-source';
 import { chatApi } from './chat-api';
 import { useChat } from './chat-context';
 import { fold, matchesPerson, previewText, shortTime, type NameOf } from './chat-model';
@@ -36,12 +37,20 @@ export function ConversationList({
   nameOf,
   onCreateGroup,
   onOpenSettings,
+  external,
 }: {
   people: readonly ChatPerson[];
   nameOf: NameOf;
   onCreateGroup: () => void;
   /** Có thì hiện nút bánh răng "Cài đặt chat" (trang chat riêng và trợ lý không có tiêu đề nổi chứa nút này). */
   onOpenSettings?: () => void;
+  /** Hội thoại ngoài chen vào danh sách (SVN Connect: khách của mình, nhãn "Khách") và nút của nguồn đó trên thanh công cụ. Vắng = danh sách như cũ. */
+  external?: {
+    readonly items: readonly ChatListItem[];
+    readonly activeId: string | null;
+    readonly onOpen: (id: string) => void;
+    readonly toolbar?: ReactNode;
+  };
 }) {
   const { me, conversations, activeId, setActiveId, openDirect, loaded, error, upsert, setConversationPrefs, markConversationRead, markAllRead, deleteConversation } = useChat();
   const drafts = useDraftTexts(me.userId, 'chat');
@@ -75,6 +84,14 @@ export function ConversationList({
     titleOf(conversation),
     conversation.kind === 'direct' ? nameOf(conversation.peerUserId ?? '') : null,
   ]);
+
+  // Hội thoại ngoài (khách): khớp tên khi tìm, xếp chung theo thời gian với hội thoại nội bộ (đang tìm thì nối sau kết quả nội bộ).
+  const externalNeedle = fold(query.trim());
+  const rows = mergeChatRows(
+    visibleConversations,
+    (external?.items ?? []).filter((item) => !externalNeedle || fold(item.title).includes(externalNeedle)),
+    !externalNeedle,
+  );
 
   // Người chưa có chat 1-1 với mình: theo tên (chưa có lượt chat nào để xếp; trực tuyến không làm đổi thứ tự).
   const others = useMemo(() => {
@@ -158,6 +175,7 @@ export function ConversationList({
           <CheckCheck aria-hidden="true" />
         </button>
         <MeetingButton className={styles.iconButton} style={{ width: 36, height: 36 }} />
+        {external?.toolbar ?? null}
         <button type="button" className={styles.iconButton} aria-label="Tạo nhóm chat" title="Tạo nhóm chat" onClick={onCreateGroup} style={{ width: 36, height: 36 }}>
           <UsersRound aria-hidden="true" />
         </button>
@@ -170,7 +188,48 @@ export function ConversationList({
       <div className={styles.list} role="list">
         {!loaded ? <p className={styles.emptyList}>Đang tải…</p> : null}
         {loaded && error && conversations.length === 0 ? <p className={styles.emptyList}>{error}</p> : null}
-        {visibleConversations.map((conversation) => {
+        {rows.map((row) => {
+          if (row.type === 'external') {
+            const item = row.item;
+            const activeExternal = item.id === external?.activeId;
+            const unreadExternal = item.unreadCount > 0;
+            return (
+              <ConversationRow
+                key={`external:${item.id}`}
+                label={item.title}
+                active={activeExternal}
+                className={[styles.item, activeExternal ? styles.itemActive : '', unreadExternal ? styles.itemUnread : ''].filter(Boolean).join(' ')}
+                onOpen={() => external?.onOpen(item.id)}
+                buildMenu={() => [{ id: 'open', label: 'Mở trò chuyện', onSelect: () => external?.onOpen(item.id) }]}
+              >
+                <UserAvatar name={item.title} avatarVersion={null} size={38} />
+                <span className={styles.itemText}>
+                  <span className={styles.itemTop}>
+                    <span className={styles.itemName} title={item.title}>
+                      {item.title}
+                    </span>
+                    <span className={styles.itemTag} title={item.tagTitle}>
+                      {item.tag}
+                    </span>
+                    <span className={styles.itemTime}>{shortTime(item.lastMessageAt ?? item.createdAt)}</span>
+                  </span>
+                  <span className={styles.itemTop}>
+                    <span className={styles.itemSub}>{item.preview}</span>
+                    <span className={styles.itemBadges}>
+                      {item.pinnedAt ? <Pin className={styles.pinIcon} aria-label="Đã ghim" /> : null}
+                      {item.muted ? <BellOff className={styles.mutedIcon} aria-label="Đã tắt thông báo" /> : null}
+                      {unreadExternal ? (
+                        <span className={item.muted ? `${styles.unreadBadge} ${styles.unreadBadgeMuted}` : styles.unreadBadge} aria-label={`${item.unreadCount} tin chưa đọc`}>
+                          {badge(item.unreadCount)}
+                        </span>
+                      ) : null}
+                    </span>
+                  </span>
+                </span>
+              </ConversationRow>
+            );
+          }
+          const conversation = row.conversation;
           const active = conversation.id === activeId;
           const peer = conversation.peerUserId?.toLowerCase();
           const online = peer ? presence.online.has(peer) : false;
@@ -270,7 +329,7 @@ export function ConversationList({
             </ConversationRow>
           );
         })}
-        {loaded && visibleConversations.length === 0 && others.length === 0 ? <p className={styles.emptyList}>Không tìm thấy người hoặc nhóm phù hợp.</p> : null}
+        {loaded && rows.length === 0 && others.length === 0 ? <p className={styles.emptyList}>Không tìm thấy người hoặc nhóm phù hợp.</p> : null}
       </div>
       {renaming ? (
         <AliasDialog

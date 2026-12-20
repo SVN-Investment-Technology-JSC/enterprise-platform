@@ -51,11 +51,15 @@ export function Avatar({ seed, name, src, size = 40, className, text }: { seed: 
 /** Hộp thoại: bấm ra ngoài hoặc Esc là đóng; màn hẹp thành ngăn trượt từ dưới. */
 export function Dialog({ label, onClose, wide, children, head }: { label: string; onClose: () => void; wide?: boolean; children: ReactNode; head?: ReactNode }) {
   useEffect(() => {
+    // Bắt Esc trước (capture) và chặn lan: hộp thoại nằm trong khung chat nổi thì Esc chỉ đóng hộp thoại, không đóng cả khung chat.
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
   return (
     <div className={`${ui.root} ${ui.overlay}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }} style={{ height: 'auto' }}>

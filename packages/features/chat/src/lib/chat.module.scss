@@ -5484,3 +5484,15 @@ $meeting-line: var(--ept-neutral-300, #cbd5e1);
     text-decoration: underline;
   }
 }
+
+/* Nhãn ngắn cạnh tên của hội thoại ngoài trong danh sách chat (SVN Connect: "Khách"). */
+.itemTag {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 9999px;
+  background: var(--ept-info-50, #e8eefb);
+  color: var(--ept-info-600, #1d4ed8);
+  font-size: calc(var(--fs-caption, 12px) - 1.5px);
+  font-weight: 700;
+  line-height: 16px;
+}
