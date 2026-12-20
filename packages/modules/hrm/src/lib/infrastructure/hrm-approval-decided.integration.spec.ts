@@ -37,12 +37,10 @@ integration('Phạm vi xem "Đã xử lý": đơn người khác mà mình đã 
   let lead: Person;
   let rejecter: Person;
   let peer: Person;
-  let peApprover: Person;
   let colleague: Person;
   let approvedByLead: string;
   let rejectedByRejecter: string;
   let peerPartThenApproved: string;
-  let viaProcedure: string;
   let pendingOfStaff: string;
   let leadOwnApproved: string;
   let leadOwnCancelled: string;
@@ -108,12 +106,6 @@ integration('Phạm vi xem "Đã xử lý": đơn người khác mà mình đã 
     pool = createPostgresPool(url.toString());
     for (const path of await registeredMigrations())
       await pool.query(`BEGIN;\n${await readFile(resolve(process.cwd(), '../../../migrations', path), 'utf8')}\nCOMMIT;`);
-    // Nhật ký hành động của Procedure (cùng cơ sở dữ liệu tenant); chỉ cần các cột HRM đọc.
-    await pool.query(`CREATE SCHEMA IF NOT EXISTS procedure_schema;
-      CREATE TABLE IF NOT EXISTS procedure_schema.actions (
-        id uuid PRIMARY KEY, instance_id uuid NOT NULL, step_instance_id uuid, actor_id uuid NOT NULL,
-        action varchar(30) NOT NULL, comment text, metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
-        idempotency_key varchar(180) NOT NULL UNIQUE, created_at timestamptz NOT NULL DEFAULT now())`);
 
     tenantId = randomUUID();
     const tree = randomUUID();
@@ -142,7 +134,6 @@ integration('Phạm vi xem "Đã xử lý": đơn người khác mà mình đã 
     lead = await person('Trưởng phòng B', posLead);
     rejecter = await person('Quản lý C', posOther);
     peer = await person('Quản lý D', posOther);
-    peApprover = await person('Người duyệt quy trình E', posOther);
     colleague = await person('Đồng nghiệp F', posOther);
     leaveTypeId = (
       await pool.query(`INSERT INTO hrm_schema.leave_types (tenant_id, code, name) VALUES ($1, 'PN', 'Phép năm') RETURNING id`, [tenantId])
@@ -157,24 +148,6 @@ integration('Phạm vi xem "Đã xử lý": đơn người khác mà mình đã 
        VALUES ($1, 'leave', $2, 'FALLBACK', 'phien-ban-cu', $3, 'Quản lý D')`,
       [tenantId, peerPartThenApproved, peer.userId],
     );
-    // Đơn qua Procedure: E duyệt bước giữa; người chốt cuối (approved_by) là người khác.
-    viaProcedure = await insertLeave(staff, 'APPROVED', null);
-    const instanceId = randomUUID();
-    await pool.query(
-      `INSERT INTO hrm_schema.procedure_links (tenant_id, request_kind, request_id, employee_id, initiated_by, title, instance_id, source_id,
-         start_idempotency_key, sync_status)
-       VALUES ($1, 'leave', $2, $3, $4, 'Nghỉ phép', $5, $2, $6, 'APPLIED')`,
-      [tenantId, viaProcedure, staff.employeeId, staff.userId, instanceId, `start-${viaProcedure}`],
-    );
-    for (const [actor, action] of [
-      [staff.userId, 'start'],
-      [peApprover.userId, 'approve'],
-      [colleague.userId, 'comment'],
-    ])
-      await pool.query(
-        `INSERT INTO procedure_schema.actions (id, instance_id, actor_id, action, idempotency_key) VALUES (gen_random_uuid(), $1, $2, $3, gen_random_uuid()::text)`,
-        [instanceId, actor, action],
-      );
     pendingOfStaff = await insertLeave(staff, 'PENDING', null);
     // Đơn của B do C duyệt (C xử lý cho người khác), và đơn B tự rút (approved_by = chính B: không phải xử lý cho người khác).
     leadOwnApproved = await insertLeave(lead, 'APPROVED', rejecter.userId);
@@ -210,13 +183,6 @@ integration('Phạm vi xem "Đã xử lý": đơn người khác mà mình đã 
     expect(await listedFor(peer.userId, NO_APPROVE, true)).toEqual([]);
   });
 
-  it('người duyệt một bước Procedure thấy đơn đã xong; bình luận không tính là xử lý', async () => {
-    expect(await listedFor(peApprover.userId, NO_APPROVE)).toEqual([viaProcedure]);
-    // Có quyền duyệt trong phạm vi nhưng nhân viên không phải cấp dưới: vẫn thấy đơn mình đã duyệt ở bước quy trình.
-    expect(await listedFor(peApprover.userId, APPROVE)).toEqual([viaProcedure]);
-    expect(await listedFor(peApprover.userId, APPROVE, true)).toEqual([]);
-  });
-
   it('đồng nghiệp không xử lý đơn nào không thấy đơn của người khác', async () => {
     expect(await listedFor(colleague.userId, NO_APPROVE)).toEqual([]);
     expect(await listedFor(colleague.userId, APPROVE)).toEqual([]);
@@ -228,24 +194,13 @@ integration('Phạm vi xem "Đã xử lý": đơn người khác mà mình đã 
       [approvedByLead, peerPartThenApproved].sort(),
     );
     expect(await listedFor(lead.userId, NO_APPROVE)).not.toContain(leadOwnCancelled);
-    expect(await decidedKindsOfUser(pool as never, tenantId, peApprover.userId)).toEqual(['leave']);
     expect(await decidedKindsOfUser(pool as never, tenantId, peer.userId)).toEqual(['leave']);
     expect(await decidedByUserRequestIds(pool as never, tenantId, 'ot', lead.userId)).toEqual([]);
   });
 
   it('quản lý có quyền duyệt trong phạm vi: giữ nguyên mọi đơn của cấp dưới', async () => {
     expect(await listedFor(lead.userId, APPROVE)).toEqual(
-      [approvedByLead, rejectedByRejecter, peerPartThenApproved, viaProcedure, pendingOfStaff].sort(),
+      [approvedByLead, rejectedByRejecter, peerPartThenApproved, pendingOfStaff].sort(),
     );
-  });
-
-  it('thiếu nhật ký Procedure (hoặc không có quyền đọc) thì bỏ qua phần đó, không làm hỏng danh sách', async () => {
-    await pool.query(`ALTER TABLE procedure_schema.actions RENAME TO actions_tmp`);
-    try {
-      expect(await listedFor(peApprover.userId, NO_APPROVE)).toEqual([]);
-      expect(await listedFor(rejecter.userId, NO_APPROVE)).toEqual([rejectedByRejecter, leadOwnApproved].sort());
-    } finally {
-      await pool.query(`ALTER TABLE procedure_schema.actions_tmp RENAME TO actions`);
-    }
   });
 });

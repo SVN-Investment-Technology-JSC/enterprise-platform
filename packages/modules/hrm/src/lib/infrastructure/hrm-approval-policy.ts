@@ -815,45 +815,14 @@ export async function assignedRequestIds(
 
 const ALL_REQUEST_KINDS = Object.keys(HRM_APPROVE_PERMISSIONS) as HrmRequestKind[];
 
-/** Hành động ở Procedure được tính là người đó đã xử lý đơn (bình luận, rút đơn... không tính). */
-const PROCEDURE_DECISION_ACTIONS = ['approve', 'reject', 'return', 'complete'];
-
-/**
- * Bảng nhật ký hành động của Procedure (`procedure_schema.actions`) có trong cơ sở dữ liệu của tenant và đọc được không.
- * Thiếu bảng hoặc thiếu quyền thì phần "đã xử lý qua quy trình" bỏ qua, không làm hỏng danh sách.
- */
-async function procedureActionsReadable(db: Queryable): Promise<boolean> {
-  const res = await db.query(
-    `SELECT CASE WHEN to_regclass('procedure_schema.actions') IS NULL THEN false
-                 ELSE has_schema_privilege('procedure_schema', 'USAGE')
-                      AND has_table_privilege(to_regclass('procedure_schema.actions')::oid, 'SELECT') END AS ready`,
-  );
-  return res.rows[0]?.ready === true;
-}
-
 /** Đơn của chính người dùng (theo nhân viên gắn với tài khoản) không tính là "xử lý cho người khác". */
 const notOwnRequestSql = (alias: string) =>
   `NOT EXISTS (SELECT 1 FROM core_schema.employees own WHERE own.tenant_id = ${alias}.tenant_id AND own.id = ${alias}.employee_id AND own.user_id = $2::uuid)`;
 
-/** Hồ sơ Procedure có hành động xử lý của người dùng `$2` và đơn HRM liên kết (cả hồ sơ cũ qua `procedure_correlations`). */
-const PROCEDURE_ACTED_LINKS_SQL = `acted AS (
-     SELECT DISTINCT a.instance_id FROM procedure_schema.actions a
-      WHERE a.actor_id = $2::uuid AND a.action = ANY($3::text[])
-   ), acted_links AS (
-     SELECT l.request_kind, l.request_id FROM hrm_schema.procedure_links l JOIN acted ON acted.instance_id = l.instance_id
-      WHERE l.tenant_id = $1
-     UNION
-     SELECT l.request_kind, l.request_id FROM hrm_schema.procedure_correlations c
-       JOIN acted ON acted.instance_id = c.instance_id
-       JOIN hrm_schema.procedure_links l ON l.tenant_id = c.tenant_id AND l.id = c.link_id
-      WHERE c.tenant_id = $1
-   )`;
-
 /**
  * Mã các đơn loại `kind` của NGƯỜI KHÁC mà chính `userId` đã ghi một quyết định, ở mọi trạng thái của đơn (tab "Đã xử lý"):
- *  - quyết định chốt ghi trên đơn (`approved_by`: duyệt, từ chối, huỷ do người duyệt; đơn qua Procedure ghi người thao tác cuối);
+ *  - quyết định chốt ghi trên đơn (`approved_by`: duyệt, từ chối, huỷ do người duyệt; đơn qua Procedure ghi người thao tác cuối). Người chỉ duyệt một bước giữa của Procedure chưa được tính: HRM không đọc DB của Procedure (xem hrm-architecture-boundary.spec), cần endpoint nội bộ riêng;
  *  - lượt duyệt trực tiếp của người này (`direct_approval_decisions`, mọi phiên bản nội dung, kể cả khi đơn đã chốt);
- *  - hành động duyệt / từ chối / trả lại / hoàn thành của người này trên hồ sơ Procedure liên kết với đơn.
  * Chỉ dùng cho phạm vi XEM: không mở rộng theo sơ đồ tổ chức, không cho duyệt (`assertCanDecide` kiểm riêng).
  */
 export async function decidedByUserRequestIds(
@@ -880,22 +849,6 @@ export async function decidedByUserRequestIds(
     )
   ).rows as { id: string }[];
   const ids = new Set(rows.map((row) => row.id));
-  try {
-    if (await procedureActionsReadable(db)) {
-      const linked = (
-        await db.query(
-          `WITH ${PROCEDURE_ACTED_LINKS_SQL}
-           SELECT DISTINCT r.id::text AS id FROM hrm_schema.${table} r
-             JOIN acted_links al ON al.request_id = r.id AND al.request_kind = $4
-            WHERE r.tenant_id = $1 AND ${notOwnRequestSql('r')}`,
-          [tenantId, userId, PROCEDURE_DECISION_ACTIONS, kind],
-        )
-      ).rows as { id: string }[];
-      for (const row of linked) ids.add(row.id);
-    }
-  } catch {
-    // Không đọc được nhật ký Procedure: chỉ thiếu phần đơn đã xử lý qua quy trình.
-  }
   return [...ids];
 }
 
@@ -918,20 +871,6 @@ export async function decidedKindsOfUser(db: Queryable, tenantId: string, userId
   const kinds = new Set(
     ((await db.query(parts.join('\nUNION ALL\n'), [tenantId, userId])).rows as { kind: string }[]).map((row) => row.kind),
   );
-  try {
-    if (await procedureActionsReadable(db)) {
-      const rows = (
-        await db.query(`WITH ${PROCEDURE_ACTED_LINKS_SQL} SELECT DISTINCT request_kind AS kind FROM acted_links`, [
-          tenantId,
-          userId,
-          PROCEDURE_DECISION_ACTIONS,
-        ])
-      ).rows as { kind: string }[];
-      for (const row of rows) kinds.add(row.kind);
-    }
-  } catch {
-    // Như trên: thiếu nhật ký Procedure thì chỉ thiếu phần đó.
-  }
   return ALL_REQUEST_KINDS.filter((kind) => kinds.has(kind));
 }
 
