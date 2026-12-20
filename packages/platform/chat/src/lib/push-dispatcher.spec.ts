@@ -202,3 +202,27 @@ describe('thu hồi tin: thông báo đẩy thay thế', () => {
     expect(send).not.toHaveBeenCalled();
   });
 });
+
+describe('Web Push: sendToUsers (tin khách nhắn ở SVN Connect đi nhờ đường gửi của chat nội bộ)', () => {
+  it('gửi đúng gói dựng sẵn tới mọi trình duyệt của người nhận, topic theo hội thoại; không người nhận thì không gọi DB', async () => {
+    const sent: Array<{ endpoint: string; payload: Record<string, unknown>; topic: string }> = [];
+    const db = {
+      query: jest.fn(async (sql: string) =>
+        sql.includes('FROM core_schema.web_push_subscriptions s')
+          ? { rows: [{ id: 's1', user_id: RECIPIENT, endpoint: 'https://fcm.googleapis.com/fcm/send/abc', p256dh: 'k', auth: 'a' }] }
+          : { rows: [], rowCount: 1 },
+      ),
+    };
+    const dispatcher = new ChatPushDispatcher(
+      { send: async (subscription, body, options) => void sent.push({ endpoint: subscription.endpoint, payload: JSON.parse(body), topic: options.topic }) },
+      async () => ({ publicKey: 'pub', privateKey: 'priv', subject: 'mailto:a@b.c' }),
+    );
+    const conversationId = '3f2a9c1e-0000-4000-8000-000000000001';
+    const message = { type: 'chat.message' as const, tag: `ep-chat-x:connect:${conversationId}`, title: 'Anh Nam · Khách hàng', body: 'Báo giá', conversationId, external: true, url: `/customers?conversation=${conversationId}`, icon: '/brand-icon-192.png' };
+    await expect(dispatcher.sendToUsers(db as never, [RECIPIENT], conversationId, message)).resolves.toEqual({ sent: 1, removed: 0, failed: 0 });
+    expect(sent).toEqual([{ endpoint: 'https://fcm.googleapis.com/fcm/send/abc', payload: message, topic: conversationId.replace(/-/g, '') }]);
+    const idle = { query: jest.fn() };
+    await expect(dispatcher.sendToUsers(idle as never, [], conversationId, message)).resolves.toEqual({ sent: 0, removed: 0, failed: 0 });
+    expect(idle.query).not.toHaveBeenCalled();
+  });
+});

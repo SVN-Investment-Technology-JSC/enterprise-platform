@@ -16,6 +16,11 @@
       "import": "./src/tokens.ts",
       "default": "./src/tokens.ts"
     },
+    "./staff-notify": {
+      "types": "./src/staff-notify.ts",
+      "import": "./src/staff-notify.ts",
+      "default": "./src/staff-notify.ts"
+    },
     "./push": {
       "types": "./src/push.ts",
       "import": "./src/push.ts",

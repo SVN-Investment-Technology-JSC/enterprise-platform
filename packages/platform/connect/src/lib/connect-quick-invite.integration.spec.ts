@@ -2,6 +2,7 @@ import { ADMIN_URL, buildHarness, CTX, type Harness, type TestTenant } from '../
 import type { IssuedSession } from './connect-auth.service.js';
 import type { CustomerPrincipal } from './connect-deps.js';
 import { customerViewer } from './connect-customer.service.js';
+import { sha256 } from './connect-store.js';
 import { NoopFileScanner } from './connect-files.js';
 import { ConnectStaffService, type StaffPrincipal, type StaffZaloPort } from './connect-staff.service.js';
 
@@ -154,7 +155,7 @@ integration('SVN Connect: mời khách nhanh từ khung chat (PostgreSQL tạm)'
     expect(await listIds(fullUser)).toContain(res.conversationId);
   });
 
-  it('SĐT đã có: chưa vào → cấp link mới (link cũ hết hiệu lực); đã vào → chỉ mở trò chuyện; của người khác → 409; chưa ai phụ trách → người mời nhận', async () => {
+  it('SĐT đã có: chưa vào → cấp link mới (link cũ hết hiệu lực); đã vào → link vào lại (dùng 1 lần) + mở trò chuyện; của người khác → 409; chưa ai phụ trách → người mời nhận', async () => {
     const sale = await inviter('Sale Lặp');
     const phone = freshPhone();
     const first = await h.staff.quickInvite(sale, { phone, displayName: 'Anh Tuấn' }, A().slug);
@@ -167,7 +168,8 @@ integration('SVN Connect: mời khách nhanh từ khung chat (PostgreSQL tạm)'
     expect((await h.auth.portal(A().slug, codeOf(again.path))).invitation).toMatchObject({ inviteeName: 'Anh Tuấn', prepared: true });
     await guestStart(A(), codeOf(again.path));
     const joined = await h.staff.quickInvite(sale, { phone }, A().slug);
-    expect(joined).toMatchObject({ outcome: 'existing', path: null, conversationId: first.conversationId });
+    expect(joined).toMatchObject({ outcome: 'reentry', zalo: 'off', conversationId: first.conversationId });
+    expect(joined.path).toMatch(new RegExp(`^/${A().slug}/moi/[A-Za-z0-9_-]{20,}$`));
     expect(await listIds(sale)).toContain(first.conversationId);
 
     await rejects(h.staff.quickInvite(await inviter('Sale Khác'), { phone }, A().slug), 409, /đồng nghiệp khác phụ trách/);
@@ -180,9 +182,61 @@ integration('SVN Connect: mời khách nhanh từ khung chat (PostgreSQL tạm)'
     await A().pool.query(`INSERT INTO connect_schema.customer_identities (account_id, tenant_id, provider, subject) VALUES ($1, $2, 'phone', $3)`, [walkIn.principal.accountId, A().id, `+84${walkPhone.slice(1)}`]);
     const desk = await A().newStaff('Trực', [], ['connect.inbox.view', 'connect.inbox.shared', 'connect.invite.manage']);
     const taken = await h.staff.quickInvite(desk, { phone: walkPhone }, A().slug);
-    expect(taken.outcome).toBe('existing');
+    expect(taken.outcome).toBe('reentry');
     expect(taken.conversation.assignedUserId).toBe(desk.userId);
     expect(await listIds(desk)).toContain(taken.conversationId);
+  });
+
+  it('cấp lại link vào: khách đã vào mất phiên/đổi máy → link 1 lần (7 ngày) vào lại ĐÚNG tài khoản và hội thoại cũ, không tạo trùng; link mới thay link cũ; ngoài phạm vi 404; bị chặn 409', async () => {
+    const sale = await inviter('Sale Vào Lại');
+    const phone = freshPhone();
+    const res = await h.staff.quickInvite(sale, { phone, displayName: 'Chú Bảy' }, A().slug);
+    const first = await guestStart(A(), codeOf(res.path));
+    const accountId = first.principal.accountId;
+    // Máy khác mở lại link cũ: bị từ chối (link gắn thiết bị đầu tiên) như trước.
+    await rejects(guestStart(A(), codeOf(res.path)), 409);
+
+    const old = await h.staff.reentryLink(sale, accountId, A().slug);
+    expect(old).toMatchObject({ zalo: 'off', path: expect.stringMatching(new RegExp(`^/${A().slug}/moi/[A-Za-z0-9_-]{20,}$`)) });
+    expect(Date.parse(old.expiresAt) - Date.now()).toBeGreaterThan(6.9 * 86_400_000);
+    // Cấp link mới: link trước chưa dùng hết hiệu lực.
+    const link = await h.staff.reentryLink(sale, accountId, A().slug);
+    await rejects(guestStart(A(), codeOf(old.path)), 404);
+    const back = await guestStart(A(), codeOf(link.path));
+    expect(back.principal.accountId).toBe(accountId);
+    expect(back.issued.response.joinedConversationId).toBe(res.conversationId);
+    expect(back.issued.response.profile.displayName).toBe('Chú Bảy');
+    // Dùng một lần.
+    await rejects(guestStart(A(), codeOf(link.path)), 404);
+    const accounts = await A().pool.query(`SELECT count(*)::int AS n FROM connect_schema.customer_accounts a JOIN connect_schema.customer_identities i ON i.account_id = a.id WHERE i.subject = $1`, [`+84${phone.slice(1)}`]);
+    expect(accounts.rows[0].n).toBe(1);
+    // Hai phiên (máy cũ, máy mới) cùng tài khoản; nhật ký ghi cả việc cấp link và việc vào lại.
+    expect((await A().pool.query(`SELECT count(*)::int AS n FROM connect_schema.customer_sessions WHERE account_id = $1 AND revoked_at IS NULL`, [accountId])).rows[0].n).toBe(2);
+    const audit = (await A().pool.query<{ action: string }>(`SELECT action FROM connect_schema.audit_logs WHERE target_id::text = $1`, [accountId])).rows.map((r) => r.action);
+    expect(audit).toEqual(expect.arrayContaining(['customer.reentry-link', 'customer.reentry']));
+    // Hết hạn: không vào được.
+    const expired = await h.staff.reentryLink(sale, accountId, A().slug);
+    await A().pool.query(`UPDATE connect_schema.customer_invitations SET expires_at = now() - interval '1 minute' WHERE code_hash = $1`, [sha256(codeOf(expired.path))]);
+    await rejects(guestStart(A(), codeOf(expired.path)), 404);
+
+    // Khách đã xác minh số cũng vào lại được đúng tài khoản (link gắn tài khoản thường thì không).
+    const vPhone = freshPhone();
+    const invited = await h.staff.quickInvite(sale, { phone: vPhone }, A().slug);
+    const ctx = CTX(freshIp());
+    resetRates();
+    const requested = await h.otp.request({ tenantCode: A().slug, phone: vPhone, invitationCode: codeOf(invited.path) }, ctx);
+    const verified = (await h.auth.verify({ requestId: requested.requestId, code: h.fake.last()?.code ?? '', displayName: 'Chị Xác Minh' }, ctx)).tenantSession as IssuedSession;
+    const vAccount = verified.response.profile.id;
+    const vLink = await h.staff.quickInvite(sale, { phone: vPhone }, A().slug);
+    expect(vLink.outcome).toBe('reentry');
+    const app = await h.auth.startGuest({ tenantCode: A().slug, invitationCode: codeOf(vLink.path), platform: 'android' }, CTX(freshIp()));
+    expect(app.response.profile).toMatchObject({ id: vAccount, verification: 'verified' });
+
+    // Ngoài phạm vi: không thấy khách → 404; khách bị chặn → 409.
+    await rejects(h.staff.reentryLink(await inviter('Sale Ngoài'), accountId, A().slug), 404);
+    const boss = await A().newStaff('Quản trị Chặn', [], ['tenant.manage']);
+    await h.staff.setCustomerStatus(boss, accountId, 'blocked');
+    await rejects(h.staff.reentryLink(sale, accountId, A().slug), 409);
   });
 
   it('kiểm tra đầu vào: cần SĐT hoặc tên, SĐT sai bị từ chối; chỉ tên vẫn mời được (không có Zalo)', async () => {

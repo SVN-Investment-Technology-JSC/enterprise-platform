@@ -3,6 +3,7 @@ import {
   createPostgresPool,
   withActiveTenant,
 } from '@enterprise-platform/adapter-database';
+import { connectStaffPushRecipients, parseConnectMessage } from '@enterprise-platform/platform-connect/staff-notify';
 import { Module } from '@nestjs/common';
 import { createClient } from 'redis';
 import { HttpTypingRecipientsClient, RealtimeChatTyping } from './realtime-chat-typing';
@@ -306,6 +307,15 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
               } catch {
                 return 'Đồng nghiệp';
               }
+            },
+            connectRecipients: async (tenantId, payload) => {
+              const message = parseConnectMessage(payload);
+              if (!message) return [];
+              const pool = await stores.poolFor(tenantId);
+              // Tenant chưa bật Connect (chưa có bảng) thì không ai.
+              const ready = await pool.query<{ relation: string | null }>(`SELECT to_regclass('connect_schema.conversation_prefs')::text AS relation`);
+              if (!ready.rows[0]?.relation) return [];
+              return connectStaffPushRecipients(pool, message);
             },
             projectAdmins: async (tenantId) => {
               const pool = await stores.poolFor(tenantId);

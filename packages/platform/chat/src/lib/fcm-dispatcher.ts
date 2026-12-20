@@ -49,6 +49,8 @@ import { projectAdminUserIds } from './workspace-admins.js';
 
 /** `sourceType` của thông báo chuông sinh từ tin chat Workspace (xem `notification-catalog`). */
 const WORKSPACE_CHAT_BELL_SOURCE = 'workspace_chat_message';
+/** Nhóm chuông "Khách hàng" của SVN Connect (xem `notification-catalog`): khách mới vào, phân công, giao trao đổi. */
+const CUSTOMER_CHAT_BELL_CATEGORY = 'customer-chat';
 
 const FCM_APP_NAME = 'enterprise-platform-fcm';
 /** Giới hạn tối đa mỗi lần gọi `sendEachForMulticast` của Firebase Admin SDK. */
@@ -708,6 +710,33 @@ export class FcmPushDispatcher {
     return { sent: sent.length, removed: removed.length, failed: failed.length };
   }
 
+  /**
+   * Gửi MỘT gói thông báo đã dựng sẵn tới mọi điện thoại của các người dùng `userIds` (người dùng ngừng hoạt động tự bị loại khi lấy token). Dành cho nơi
+   * khác của hạ tầng chat có danh sách người nhận riêng (tin khách nhắn ở SVN Connect): dùng chung đăng ký thiết bị, cách gửi và dọn token hỏng. Không ném lỗi.
+   */
+  async sendToUsers(db: ChatDb, userIds: readonly string[], message: FcmMessagePayload): Promise<DispatchOutcome> {
+    const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };
+    if (!this.sender || userIds.length === 0) return none;
+    try {
+      if (!(await fcmTableReady(db))) return none;
+      const devices = await fcmTokensOf(db, userIds);
+      if (devices.length === 0) return none;
+      const bounded: FcmMessagePayload = {
+        notification: { title: truncatePushText(message.notification.title, MAX_PUSH_TITLE_LENGTH), body: truncatePushText(message.notification.body, MAX_PUSH_BODY_LENGTH) },
+        data: message.data,
+        ...(message.tag ? { tag: message.tag } : {}),
+      };
+      const sent: string[] = [];
+      const removed: string[] = [];
+      const failed: string[] = [];
+      await this.dispatchBatch(devices, bounded, sent, removed, failed);
+      await Promise.allSettled([markFcmSent(db, sent), removeFcmTokens(db, removed), markFcmFailed(db, failed)]);
+      return { sent: sent.length, removed: removed.length, failed: failed.length };
+    } catch {
+      return { sent: 0, removed: 0, failed: userIds.length };
+    }
+  }
+
   /** Chống bão: cùng (người, cuộc) đọc nhiều lần trong cửa sổ ngắn chỉ gửi một gói gỡ. */
   private readonly recentReads = new Map<string, number>();
 
@@ -759,8 +788,9 @@ export class FcmPushDispatcher {
     if (!parsed || !parsed.toastEnabled) return none;
     // Tin nhắc tên trong chat nội bộ (`core.chat.mention`, module `chat`) đã được `core.chat.message` đẩy kèm nhãn
     // "nhắc đến bạn", bỏ qua ở đây để người nhận không bị rung điện thoại hai lần cho cùng một tin nhắn.
-    // Mời họp trực tuyến (category `meeting`) không có gói đẩy nào khác nên vẫn đẩy ở đây.
-    if (parsed.notification.module === 'chat' && parsed.notification.category !== MEETING_NOTIFICATION_CATEGORY) return none;
+    // Mời họp trực tuyến (category `meeting`) và chuông kênh khách (category `customer-chat`: khách mới vào, được phân công, được giao trao đổi) không có gói
+    // đẩy nào khác nên vẫn đẩy ở đây. Tin khách nhắn không có chuông (gói đẩy riêng `connect.inbox.message`).
+    if (parsed.notification.module === 'chat' && parsed.notification.category !== MEETING_NOTIFICATION_CATEGORY && parsed.notification.category !== CUSTOMER_CHAT_BELL_CATEGORY) return none;
     // Tin và nhắc tên ở trao đổi CHUNG của dự án vừa sinh thông báo chuông vừa có gói đẩy riêng (`handleWorkspaceChat`): bỏ bản chuông để điện thoại
     // chỉ rung một lần cho một tin.
     if (parsed.notification.sourceType === WORKSPACE_CHAT_BELL_SOURCE) return none;

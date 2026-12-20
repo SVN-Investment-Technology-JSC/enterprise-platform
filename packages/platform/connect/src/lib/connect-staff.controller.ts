@@ -437,6 +437,15 @@ export class ConnectStaffController {
     return this.staff.sendLinkViaZalo(principal, id, principal.tenantSlug);
   }
 
+  /** "Cấp lại link vào": khách đã vào mất phiên/đổi máy nhận link dùng một lần (7 ngày) vào lại đúng tài khoản; `sendZalo` gửi luôn qua Zalo OA khi đã cấu hình. */
+  @Post('customers/:id/reentry-link')
+  @HttpCode(201)
+  @Header('Cache-Control', NO_STORE)
+  async reentryLink(@Req() request: Request, @Param('id') id: string, @Body() body: { sendZalo?: unknown }) {
+    const principal = await this.writer(request);
+    return this.staff.reentryLink(principal, id, principal.tenantSlug, { sendZalo: body?.sendZalo === true });
+  }
+
   @Post('customers/:id/link')
   @HttpCode(201)
   @Header('Cache-Control', NO_STORE)

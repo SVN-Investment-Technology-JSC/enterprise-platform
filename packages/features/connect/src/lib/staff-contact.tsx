@@ -165,6 +165,43 @@ export function ResendDialog({ customer, caps, meName, onClose }: { customer: St
 }
 
 /** Tạo nhóm khách: tên + chọn khách (tìm theo tên/số) + thêm nhân viên. */
+/**
+ * "Cấp lại link vào": khách ĐÃ vào nhưng mất phiên/đổi máy/mất link cũ. Link dùng MỘT lần, 7 ngày, vào lại đúng tài khoản cũ (giữ lịch sử); cấp link mới thì link cũ chưa dùng
+ * hết hiệu lực. Zalo OA đã cấu hình thì có nút gửi thẳng tới số của khách.
+ */
+export function ReentryDialog({ customer, caps, meName, onClose }: { customer: StaffCustomer; caps: ConnectStaffCapabilities; meName?: string; onClose: () => void }) {
+  const [path, setPath] = useState<string>();
+  const [error, setError] = useState<string>();
+  const [sending, setSending] = useState(false);
+  useEffect(() => {
+    staffApi.reentryLink(customer.id).then((r) => setPath(r.path)).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tạo được link vào lại.'));
+  }, [customer.id]);
+  const link = path && caps.portalOrigin ? `${caps.portalOrigin}${path}` : undefined;
+  const sendOa = () => {
+    setSending(true);
+    // Gửi qua Zalo OA cấp một link MỚI (link đang hiện hết hiệu lực) rồi gửi đúng link đó tới số của khách.
+    staffApi
+      .reentryLink(customer.id, true)
+      .then((r) => {
+        setPath(r.path);
+        notify(r.zalo === 'sent' ? 'Đã gửi link vào lại qua Zalo.' : 'Zalo chưa gửi được. Hãy gửi link bằng cách khác.', r.zalo === 'sent' ? 'success' : 'error');
+      })
+      .catch((cause: unknown) => notify(cause instanceof Error ? cause.message : 'Không gửi được.', 'error'))
+      .finally(() => setSending(false));
+  };
+  return (
+    <Dialog label="Cấp lại link vào" onClose={onClose} head={<div style={{ flex: 1, minWidth: 0 }}><h2 style={{ margin: 0, fontSize: 17 }}>Link vào lại cho {customer.displayName}</h2><span className={ui.dialogSub}>Dùng 1 lần · 7 ngày · vào lại đúng tài khoản cũ</span></div>}>
+      {error ? <p className={ui.err} role="alert">{error}</p> : null}
+      {link ? <LinkActions link={link} phone={customer.phone} message={inviteMessage({ customerName: customer.displayName, staffName: meName, tenantName: caps.tenantName, appName: caps.app.name, link })} /> : !error ? <p className={ui.muted}>Đang tạo link…</p> : null}
+      {link && caps.canSendZalo && customer.phone ? (
+        <button type="button" className={`${ui.btn} ${ui.sm}`} disabled={sending} onClick={sendOa} style={{ justifySelf: 'center' }}>
+          <Send size={14} /> {sending ? 'Đang gửi…' : 'Gửi bằng Zalo OA tới số của khách'}
+        </button>
+      ) : null}
+    </Dialog>
+  );
+}
+
 export function GroupDialog({ meId, onClose, onCreated }: { meId: string; onClose: () => void; onCreated: (conversationId: string) => void }) {
   const [title, setTitle] = useState('');
   const [q, setQ] = useState('');

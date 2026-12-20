@@ -66,6 +66,7 @@ function chat(over: Record<string, unknown> = {}) {
     unreadMessages: 0,
     unreadWork: 0,
     unreadTotal: 0,
+    external: { source: null, items: [], unread: 0, activeId: null, open: jest.fn(), close: jest.fn(), reload: jest.fn(), viewer: { userId: 'me', name: 'Tôi' } },
     ...over,
   };
 }

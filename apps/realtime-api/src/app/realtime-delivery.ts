@@ -16,7 +16,7 @@ import {
   type ProcedureInstanceSignal,
   type WorkspaceChatSignal,
 } from '@enterprise-platform/contracts-realtime';
-import { ASSISTANT_SOURCE_EVENTS, RealtimeAssistantDelivery } from './realtime-assistant';
+import { ASSISTANT_SOURCE_EVENTS, CONNECT_MESSAGE_EVENT, RealtimeAssistantDelivery } from './realtime-assistant';
 import { RealtimeGateway, tenantRoom } from './realtime.gateway';
 import { connectDeliveries } from './realtime-connect';
 import { CONNECT_EVENT_TYPES } from '@enterprise-platform/contracts-connect';
@@ -210,6 +210,8 @@ export class RealtimeDeliveryHandler {
         await forEachBounded(deliveries.customers, FANOUT_CONCURRENCY, (delivery) => this.gateway.emitRoomEvent(delivery.room, delivery.event));
         if (deliveries.staff) await this.gateway.emitRoomEvent(tenantRoom(event.tenantId), deliveries.staff);
       });
+      // Tin khách nhắn cũng báo trợ lý máy tính của nhân viên được nhận (tin khách không lên chuông). Không bao giờ ném lỗi.
+      if (event.type === CONNECT_MESSAGE_EVENT) await this.assistant?.handle(event);
       return;
     }
     if (event.type === 'identity.session.revoked') {

@@ -154,6 +154,101 @@ integration('SVN Connect (PostgreSQL tạm)', () => {
       await rejects(h.auth.principal(bearer(other.issued.accessToken)), 401);
     });
 
+    it('phiên TRƯỢT: mỗi lần làm mới thành công kéo hạn phiên ra đủ số ngày (vãng lai theo cấu hình, đã xác minh 30 ngày, danh tính 30 ngày); hết hạn hay thu hồi thì không hồi sinh', async () => {
+      const t = h.tenants.a;
+      const daysLeft = async (pool: { query: (sql: string, values: unknown[]) => Promise<{ rows: Array<{ d: number }> }> }, table: string, id: string) =>
+        Math.round(Number((await pool.query(`SELECT extract(epoch FROM expires_at - now()) / 86400 AS d FROM ${table} WHERE id = $1`, [id])).rows[0].d));
+      await h.platformPool.query(`UPDATE connect_platform_schema.otp_settings SET guest_session_days = 45`);
+      // Khách vãng lai dùng đều đặn: phiên còn 2 ngày, làm mới → còn đủ 45 ngày; cookie refresh cũng 45 ngày.
+      const g = await guest(t, 'Khách Trượt');
+      await t.pool.query(`UPDATE connect_schema.customer_sessions SET expires_at = now() + interval '2 days' WHERE id = $1`, [g.principal.sessionId]);
+      const rotated = await h.auth.refresh(g.issued.refreshToken, CTX());
+      expect(rotated.sessionDays).toBe(45);
+      expect(await daysLeft(t.pool, 'connect_schema.customer_sessions', g.principal.sessionId)).toBe(45);
+      // Không bao giờ rút ngắn: phiên đang còn dài hơn số ngày cấu hình thì giữ nguyên.
+      await t.pool.query(`UPDATE connect_schema.customer_sessions SET expires_at = now() + interval '200 days' WHERE id = $1`, [g.principal.sessionId]);
+      await h.auth.refresh(rotated.refreshToken, CTX());
+      expect(await daysLeft(t.pool, 'connect_schema.customer_sessions', g.principal.sessionId)).toBe(200);
+
+      // Đã hết hạn: làm mới bị từ chối, hạn không bị kéo ra (không hồi sinh).
+      const expired = await guest(t, 'Khách Hết Hạn');
+      await t.pool.query(`UPDATE connect_schema.customer_sessions SET expires_at = now() - interval '1 minute' WHERE id = $1`, [expired.principal.sessionId]);
+      await rejects(h.auth.refresh(expired.issued.refreshToken, CTX()), 401);
+      expect((await t.pool.query(`SELECT expires_at < now() AS gone FROM connect_schema.customer_sessions WHERE id = $1`, [expired.principal.sessionId])).rows[0].gone).toBe(true);
+
+      // Đã thu hồi (đăng xuất): làm mới bị từ chối, hạn không đổi.
+      const revoked = await guest(t, 'Khách Đăng Xuất Trượt');
+      await t.pool.query(`UPDATE connect_schema.customer_sessions SET expires_at = now() + interval '2 days' WHERE id = $1`, [revoked.principal.sessionId]);
+      await h.auth.logout(revoked.principal);
+      await rejects(h.auth.refresh(revoked.issued.refreshToken, CTX()), 401);
+      expect(await daysLeft(t.pool, 'connect_schema.customer_sessions', revoked.principal.sessionId)).toBe(2);
+      await h.platformPool.query(`UPDATE connect_platform_schema.otp_settings SET guest_session_days = 90`);
+
+      // Khách đã xác minh: thẻ theo tenant trượt 30 ngày, phiên danh tính trượt 30 ngày.
+      const v = await verified(t, 'Khách Xác Minh Trượt', freshPhone());
+      const tenantSession = v.issued.tenantSession as IssuedSession;
+      await t.pool.query(`UPDATE connect_schema.customer_sessions SET expires_at = now() + interval '1 day' WHERE id = $1`, [v.principal.sessionId]);
+      const vRotated = await h.auth.refresh(tenantSession.refreshToken, CTX());
+      expect(vRotated.sessionDays).toBe(30);
+      expect(await daysLeft(t.pool, 'connect_schema.customer_sessions', v.principal.sessionId)).toBe(30);
+      const identitySession = (await h.auth.identityPrincipal(bearer(v.identityToken))).sessionId;
+      await h.platformPool.query(`UPDATE connect_platform_schema.connect_identity_sessions SET expires_at = now() + interval '1 day' WHERE id = $1`, [identitySession]);
+      const idRotated = await h.auth.refreshIdentity(v.issued.refreshToken);
+      expect(await daysLeft(h.platformPool, 'connect_platform_schema.connect_identity_sessions', identitySession)).toBe(30);
+      // Phiên danh tính đã hết hạn: không hồi sinh.
+      await h.platformPool.query(`UPDATE connect_platform_schema.connect_identity_sessions SET expires_at = now() - interval '1 minute' WHERE id = $1`, [identitySession]);
+      await rejects(h.auth.refreshIdentity(idRotated.refreshToken), 401);
+      expect((await h.platformPool.query(`SELECT expires_at < now() AS gone FROM connect_platform_schema.connect_identity_sessions WHERE id = $1`, [identitySession])).rows[0].gone).toBe(true);
+      // Phiên danh tính đã thu hồi: không hồi sinh.
+      const w = await verified(t, 'Khách Danh Tính Thu Hồi', freshPhone());
+      const wSession = (await h.auth.identityPrincipal(bearer(w.identityToken))).sessionId;
+      await h.platformPool.query(`UPDATE connect_platform_schema.connect_identity_sessions SET expires_at = now() + interval '1 day' WHERE id = $1`, [wSession]);
+      await h.auth.logoutIdentity(await h.auth.identityPrincipal(bearer(w.identityToken)));
+      await rejects(h.auth.refreshIdentity(w.issued.refreshToken), 401);
+      expect(await daysLeft(h.platformPool, 'connect_platform_schema.connect_identity_sessions', wSession)).toBe(1);
+    });
+
+    it('phiên của ỨNG DỤNG (android/ios) không hết hạn theo thời gian nhưng vẫn thu hồi được, vẫn xoay vòng refresh và phát hiện dùng lại', async () => {
+      const t = h.tenants.a;
+      const yearsLeft = async (pool: { query: (sql: string, values: unknown[]) => Promise<{ rows: Array<{ y: number }> }> }, table: string, id: string) =>
+        Number((await pool.query(`SELECT extract(epoch FROM expires_at - now()) / (365.25 * 86400) AS y FROM ${table} WHERE id = $1`, [id])).rows[0].y);
+      const invitation = (await invite(t, { shared: true })).code;
+      const app = await h.auth.startGuest({ tenantCode: t.slug, invitationCode: invitation, displayName: 'Khách App', platform: 'android' }, CTX(freshIp()));
+      const appPrincipal = principalOf(t, app, 'Khách App');
+      expect(await yearsLeft(t.pool, 'connect_schema.customer_sessions', appPrincipal.sessionId)).toBeGreaterThan(99);
+      // Làm mới: vẫn không hết hạn, refresh cũ bị từ chối (dùng lại → thu hồi cả phiên).
+      const next = await h.auth.refresh(app.refreshToken, CTX());
+      expect(await yearsLeft(t.pool, 'connect_schema.customer_sessions', appPrincipal.sessionId)).toBeGreaterThan(99);
+      await rejects(h.auth.refresh(app.refreshToken, CTX()), 401);
+      await rejects(h.auth.refresh(next.refreshToken, CTX()), 401);
+      // Thu hồi (đăng xuất) vẫn có tác dụng.
+      const app2 = await h.auth.startGuest({ tenantCode: t.slug, invitationCode: invitation, displayName: 'Khách App 2', platform: 'ios' }, CTX(freshIp()));
+      const p2 = principalOf(t, app2, 'Khách App 2');
+      await h.auth.logout(p2);
+      await rejects(h.auth.principal(bearer(app2.accessToken)), 401);
+      await rejects(h.auth.refresh(app2.refreshToken, CTX()), 401);
+      // Trình duyệt vẫn có hạn (trượt theo cấu hình), không phải 100 năm.
+      const web = await guest(t, 'Khách Web');
+      expect(await yearsLeft(t.pool, 'connect_schema.customer_sessions', web.principal.sessionId)).toBeLessThan(1);
+
+      // Đăng nhập bằng OTP trên ứng dụng: phiên danh tính và thẻ theo tenant cấp từ nó đều không hết hạn; đăng xuất danh tính thu hồi cả hai.
+      const code = (await invite(t)).code;
+      const ctx = CTX(freshIp());
+      resetRates();
+      const requested = await h.otp.request({ tenantCode: t.slug, phone: freshPhone(), invitationCode: code }, ctx);
+      const issued = await h.auth.verify({ requestId: requested.requestId, code: h.fake.last()?.code ?? '', displayName: 'Khách OTP App', platform: 'ios' }, ctx);
+      const identity = await h.auth.identityPrincipal(bearer(issued.accessToken));
+      expect(await yearsLeft(h.platformPool, 'connect_platform_schema.connect_identity_sessions', identity.sessionId)).toBeGreaterThan(99);
+      const tenantSession = issued.tenantSession as IssuedSession;
+      const tp = principalOf(t, tenantSession, 'Khách OTP App');
+      expect(await yearsLeft(t.pool, 'connect_schema.customer_sessions', tp.sessionId)).toBeGreaterThan(99);
+      const rotated = await h.auth.refreshIdentity(issued.refreshToken);
+      expect(await yearsLeft(h.platformPool, 'connect_platform_schema.connect_identity_sessions', identity.sessionId)).toBeGreaterThan(99);
+      await h.auth.logoutIdentity(identity);
+      await rejects(h.auth.refreshIdentity(rotated.refreshToken), 401);
+      await rejects(h.auth.refresh(tenantSession.refreshToken, CTX()), 401);
+    });
+
     it('nâng cấp lên đã xác minh giữ nguyên tài khoản và lịch sử, gắn danh tính; trùng danh tính cùng doanh nghiệp bị từ chối', async () => {
       const t = h.tenants.a;
       const { principal } = await guest(t, 'Khách Nâng Cấp');

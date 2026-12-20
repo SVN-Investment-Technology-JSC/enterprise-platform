@@ -500,6 +500,19 @@ export interface ResendLinkResponse {
   readonly path: string;
 }
 
+/**
+ * "Cấp lại link vào" (`POST platform/v1/connect/customers/:id/reentry-link`, body `{ sendZalo?: boolean }`): link dùng MỘT lần, hết hạn sau 7 ngày, đưa thiết bị vào lại
+ * đúng tài khoản khách đã có (kể cả khách đã xác minh số). Cùng dạng link mời `/<mã-dn>/moi/<mã>` nên ứng dụng và cổng web mở như link mời. Cấp link mới thì link cũ chưa dùng hết hiệu lực.
+ */
+export interface ReentryLinkResponse {
+  readonly code: string;
+  /** `/<mã-dn>/moi/<mã>` (ghép với `portalOrigin`). Mã gốc chỉ trả đúng một lần ở đây. */
+  readonly path: string;
+  readonly expiresAt: string;
+  /** Đã gửi qua Zalo OA hay chưa (chỉ khi yêu cầu `sendZalo`). */
+  readonly zalo: QuickInviteZalo;
+}
+
 export interface ConnectLabel {
   readonly id: string;
   readonly name: string;
@@ -583,11 +596,14 @@ export interface QuickInviteBody {
 export type QuickInviteZalo = 'sent' | 'off' | 'failed';
 
 export interface QuickInviteResponse {
-  /** `created`: khách mới; `relinked`: SĐT đã có (khách chưa vào) nên cấp link mới, link cũ hết hiệu lực; `existing`: khách đã vào rồi, chỉ cần mở trò chuyện. */
-  readonly outcome: 'created' | 'relinked' | 'existing';
+  /**
+   * `created`: khách mới; `relinked`: SĐT đã có (khách chưa vào) nên cấp link mới, link cũ hết hiệu lực; `reentry`: khách đã vào rồi: mở trò chuyện là nhắn được, kèm link
+   * "vào lại" dùng một lần (7 ngày) cho khách mất phiên/đổi máy, không tự gửi Zalo; `existing`: bản máy chủ cũ (không có link).
+   */
+  readonly outcome: 'created' | 'relinked' | 'reentry' | 'existing';
   readonly conversationId: string;
   readonly conversation: StaffConversation;
-  /** Đường dẫn link cá nhân `/<mã-dn>/moi/<mã>` (ghép với `portalOrigin`); null khi `existing`. Mã gốc chỉ trả đúng một lần ở đây. */
+  /** Đường dẫn link cá nhân `/<mã-dn>/moi/<mã>` (ghép với `portalOrigin`), kể cả link vào lại (`reentry`); null khi `existing`. Mã gốc chỉ trả đúng một lần ở đây. */
   readonly path: string | null;
   readonly zalo: QuickInviteZalo;
 }

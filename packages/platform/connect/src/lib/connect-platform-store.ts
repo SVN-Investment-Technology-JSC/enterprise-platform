@@ -1,5 +1,6 @@
 import type { OtpSettings, TenantConnectOverrides } from '@enterprise-platform/contracts-connect';
 import type { Pool, PoolClient } from 'pg';
+import { sessionExpirySql } from './connect-store.js';
 
 type Queryable = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 
@@ -297,7 +298,7 @@ export class ConnectPlatformStore {
   async insertIdentitySession(input: { identityId: string; refreshHash: string; userAgent: string; ipHash: string | null; platform: string; ttlDays: number }): Promise<string> {
     const result = await this.pool.query<{ id: string }>(
       `INSERT INTO connect_platform_schema.connect_identity_sessions (identity_id, refresh_hash, user_agent, ip_hash, platform, expires_at)
-       VALUES ($1, $2, $3, $4, $5, now() + ($6 || ' days')::interval) RETURNING id`,
+       VALUES ($1, $2, $3, $4, $5, ${sessionExpirySql('$5::varchar', '$6')}) RETURNING id`,
       [input.identityId, input.refreshHash, input.userAgent.slice(0, 300), input.ipHash, input.platform, String(input.ttlDays)],
     );
     return result.rows[0].id;
@@ -322,11 +323,19 @@ export class ConnectPlatformStore {
     return row ? { id: row.id, identity_id: row.identity_id, reused: row.matches_previous, live: row.live } : null;
   }
 
-  async rotateIdentityRefresh(sessionId: string, oldHash: string, newHash: string): Promise<boolean> {
+  /** Nền tảng của phiên danh tính (`web`/`android`/`ios`): thẻ theo tenant cấp từ phiên này cùng nền tảng (phiên ứng dụng không hết hạn theo thời gian). */
+  async identitySessionPlatform(sessionId: string): Promise<string> {
+    const result = await this.pool.query<{ platform: string }>(`SELECT platform FROM connect_platform_schema.connect_identity_sessions WHERE id = $1`, [sessionId]);
+    return result.rows[0]?.platform ?? 'web';
+  }
+
+  /** Xoay vòng refresh danh tính và TRƯỢT hạn phiên (trình duyệt `now() + ttlDays`, ứng dụng không hết hạn; không rút ngắn); phiên đã thu hồi hay hết hạn không được làm mới. */
+  async rotateIdentityRefresh(sessionId: string, oldHash: string, newHash: string, ttlDays: number): Promise<boolean> {
     const result = await this.pool.query(
-      `UPDATE connect_platform_schema.connect_identity_sessions SET previous_refresh_hash = refresh_hash, refresh_hash = $3, last_used_at = now()
+      `UPDATE connect_platform_schema.connect_identity_sessions
+          SET previous_refresh_hash = refresh_hash, refresh_hash = $3, last_used_at = now(), expires_at = GREATEST(expires_at, ${sessionExpirySql('platform', '$4')})
         WHERE id = $1 AND refresh_hash = $2 AND revoked_at IS NULL AND expires_at > now()`,
-      [sessionId, oldHash, newHash],
+      [sessionId, oldHash, newHash, String(ttlDays)],
     );
     return (result.rowCount ?? 0) === 1;
   }

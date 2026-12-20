@@ -889,6 +889,11 @@ export interface ChatPushMessage {
   readonly conversationId: string;
   /** Tin của chat công việc / trao đổi chung dự án: id công việc (hoặc dự án) để mở tab "Dự án & Công việc"; chat nội bộ không có. */
   readonly workId?: string;
+  /**
+   * Hội thoại KHÔNG thuộc chat nội bộ (tin khách nhắn ở SVN Connect): bấm thông báo khi còn tab ERP thì trang mở hội thoại khách trong khung chat (nếu có trong
+   * danh sách của mình), không có thì chuyển tới `url`. Vắng = chat nội bộ / chat công việc.
+   */
+  readonly external?: boolean;
   readonly url: string;
   readonly icon: string;
 }
@@ -925,6 +930,14 @@ export const CHAT_CONVERSATION_NOTICE_TAG_PREFIX = 'ep-chat-c:';
  */
 export function chatConversationNoticeTag(conversationId: string): string {
   return `${CHAT_CONVERSATION_NOTICE_TAG_PREFIX}${conversationId.toLowerCase()}`;
+}
+
+/**
+ * Thẻ thông báo của một hội thoại NGOÀI chen vào danh sách chat (nguồn `sourceKey`, ví dụ `connect` = tin khách nhắn ở SVN Connect): máy chủ (Web Push, FCM) và trang
+ * (thông báo Windows, toast) dùng cùng thẻ để không báo trùng; tin sau thay tin trước. `ep-chat-x:connect:` + uuid = 54 byte, dưới trần 64 byte của `apns-collapse-id`.
+ */
+export function chatExternalNoticeTag(sourceKey: string, conversationId: string): string {
+  return `ep-chat-x:${sourceKey}:${conversationId.toLowerCase()}`;
 }
 
 /**

@@ -110,6 +110,17 @@ export async function accountPhone(db: Db, accountId: string): Promise<string> {
 
 /* ---------------------------------- Phiên --------------------------------- */
 
+/**
+ * Phiên tạo từ ỨNG DỤNG di động của khách (`android`/`ios`) KHÔNG hết hạn theo thời gian: hạn đặt rất xa (100 năm, cột `expires_at` bắt buộc có giá trị nên không dùng NULL).
+ * Vẫn thu hồi được (khách đăng xuất, "đăng xuất thiết bị", nhân viên chặn/xoá khách, quản trị thu hồi) và vẫn xoay vòng refresh token, phát hiện dùng lại. Phiên trình duyệt
+ * (`web`) trượt: mỗi lần làm mới kéo hạn ra đủ số ngày của loại phiên. Dùng chung cho phiên theo tenant và phiên danh tính.
+ */
+export const APP_SESSION_PLATFORMS: readonly string[] = ['android', 'ios'];
+export const isAppSessionPlatform = (platform: string | null | undefined): boolean => APP_SESSION_PLATFORMS.includes(String(platform ?? ''));
+/** Hạn phiên theo nền tảng (SQL): `platformExpr` là cột/tham số nền tảng, `daysParam` là tham số số ngày (chuỗi). */
+export const sessionExpirySql = (platformExpr: string, daysParam: string): string =>
+  `CASE WHEN ${platformExpr} IN ('android', 'ios') THEN now() + interval '100 years' ELSE now() + (${daysParam} || ' days')::interval END`;
+
 export interface SessionRow {
   readonly id: string;
   readonly account_id: string;
@@ -126,7 +137,7 @@ export async function insertSession(
 ): Promise<string> {
   const result = await db.query<{ id: string }>(
     `INSERT INTO connect_schema.customer_sessions (account_id, tenant_id, refresh_hash, user_agent, ip_hash, platform, expires_at, identity_session_id)
-     VALUES ($1, $2, $3, $4, $5, $6, now() + ($7 || ' days')::interval, $8) RETURNING id`,
+     VALUES ($1, $2, $3, $4, $5, $6, ${sessionExpirySql('$6::varchar', '$7')}, $8) RETURNING id`,
     [input.accountId, input.tenantId, input.refreshHash, input.userAgent.slice(0, 300), input.ipHash, input.platform, String(input.ttlDays), input.identitySessionId ?? null],
   );
   return result.rows[0].id;
@@ -153,11 +164,17 @@ export async function sessionByRefresh(db: Db, refreshHash: string): Promise<{ i
   return row ? { id: row.id, account_id: row.account_id, reused: row.matches_previous, live: row.live } : null;
 }
 
-export async function rotateRefresh(db: Db, sessionId: string, oldHash: string, newHash: string): Promise<boolean> {
+/**
+ * Xoay vòng refresh token và TRƯỢT hạn phiên: mỗi lần làm mới thành công, hạn phiên thành `now() + ttlDays` với phiên trình duyệt, không hết hạn với phiên ứng dụng
+ * (không bao giờ rút ngắn), để khách dùng đều đặn không phải vào lại bằng link. Phiên đã thu hồi hoặc đã hết hạn KHÔNG được làm mới (không hồi sinh).
+ * `ttlDays`: khách vãng lai = số ngày cấu hình, đã xác minh = SESSION_DAYS.
+ */
+export async function rotateRefresh(db: Db, sessionId: string, oldHash: string, newHash: string, ttlDays: number): Promise<boolean> {
   const result = await db.query(
-    `UPDATE connect_schema.customer_sessions SET previous_refresh_hash = refresh_hash, refresh_hash = $3, last_used_at = now()
+    `UPDATE connect_schema.customer_sessions
+        SET previous_refresh_hash = refresh_hash, refresh_hash = $3, last_used_at = now(), expires_at = GREATEST(expires_at, ${sessionExpirySql('platform', '$4')})
       WHERE id = $1 AND refresh_hash = $2 AND revoked_at IS NULL AND expires_at > now()`,
-    [sessionId, oldHash, newHash],
+    [sessionId, oldHash, newHash, String(ttlDays)],
   );
   return (result.rowCount ?? 0) === 1;
 }
@@ -253,6 +270,15 @@ export async function insertInvitation(
     [input.tenantId, input.kind, input.codeHash, input.codeHint, input.label, input.assignedUserId, input.groupConversationId, input.expiresAt, input.maxUses, input.createdBy, input.inviteeName ?? null, input.inviteePhone ?? null, input.shared ?? false, input.accountId ?? null],
   );
   return result.rows[0];
+}
+
+/**
+ * Link "Cấp lại link vào" cho khách ĐÃ có tài khoản (mất phiên/mất link cũ): lời mời gắn tài khoản (`account_id`) và dùng đúng MỘT lần (`max_uses = 1`). Các lời mời gắn tài
+ * khoản khác (nhân viên tạo khách, gửi lại link) luôn để `max_uses` trống, nên không cần cột mới để phân biệt. Chỉ loại này đưa được cả khách đã xác minh số vào lại tài khoản.
+ */
+export const REENTRY_LINK_DAYS = 7;
+export function isReentryInvitation(row: Pick<InvitationRow, 'account_id' | 'max_uses'>): boolean {
+  return Boolean(row.account_id) && row.max_uses === 1;
 }
 
 /** Mời dùng được ngay bây giờ (chưa tiêu thụ lượt). */

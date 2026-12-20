@@ -5,18 +5,16 @@
  * đoạn trích; kèm `tenantCode` + `conversationId` để bấm vào mở đúng hội thoại.
  */
 import { randomUUID } from 'node:crypto';
-import { isAllowedPushEndpoint } from '@enterprise-platform/contracts-chat';
+import { chatExternalNoticeTag, isAllowedPushEndpoint } from '@enterprise-platform/contracts-chat';
 import type { ConnectMessageSentPayload, ConnectNoticePayload } from '@enterprise-platform/contracts-connect';
 import type { Pool } from 'pg';
+import { connectStaffPushRecipients, connectStaffPushText, connectStaffWebLink, list, MAX_BODY, parseConnectMessage, text, type ConnectPushContent, type ConnectPushDb } from './lib/connect-staff-notify.js';
 import { ConnectPlatformStore } from './lib/connect-platform-store.js';
 import { ConnectSecrets } from './lib/connect-secrets.js';
+export { connectStaffPushRecipients, connectStaffPushText, connectStaffWebLink, parseConnectMessage, type ConnectPushContent, type ConnectPushDb } from './lib/connect-staff-notify.js';
 import { ZaloOaClient } from './lib/zalo-oa-client.js';
 import { ZaloOaService } from './lib/zalo-oa.service.js';
-import { resolveVapid, type FcmMulticastSender, type PushSender, type VapidConfig } from '@enterprise-platform/platform-chat/push';
-
-export interface ConnectPushDb {
-  query<R = Record<string, unknown>>(text: string, values?: unknown[]): Promise<{ rows: R[]; rowCount?: number | null }>;
-}
+import { resolveVapid, type ChatPushDispatcher, type FcmMulticastSender, type FcmPushDispatcher, type PushSender, type VapidConfig } from '@enterprise-platform/platform-chat/push';
 
 /** Kênh Zalo báo "Bạn có tin nhắn mới" (không kèm nội dung). Trả true khi đã gửi. */
 export interface CustomerZaloNotifier {
@@ -37,7 +35,6 @@ export interface ConnectPushOutcome {
 }
 
 const TTL_SECONDS = 24 * 60 * 60;
-const MAX_BODY = 160;
 
 /** Gói Web Push của khách (service worker của cổng khách đọc `type`, `url`, `tag`). */
 export interface ConnectWebPushMessage {
@@ -49,20 +46,6 @@ export interface ConnectWebPushMessage {
   readonly conversationId: string;
   readonly url: string;
   readonly icon: string;
-}
-
-const text = (value: unknown): string => (typeof value === 'string' ? value : '');
-const list = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : []);
-
-export function parseConnectMessage(raw: unknown): ConnectMessageSentPayload | null {
-  const p = (typeof raw === 'object' && raw !== null ? raw : null) as Record<string, unknown> | null;
-  if (!p || !text(p.conversationId) || !text(p.messageId)) return null;
-  return {
-    conversationId: text(p.conversationId), messageId: text(p.messageId), conversationKind: p.conversationKind === 'group' ? 'group' : 'direct', conversationTitle: text(p.conversationTitle) || null,
-    senderType: p.senderType === 'customer' ? 'customer' : p.senderType === 'system' ? 'system' : 'staff', senderId: text(p.senderId) || null, senderName: text(p.senderName) || 'Nhân viên',
-    excerpt: text(p.excerpt), hasAttachments: p.hasAttachments === true, customerRecipientIds: list(p.customerRecipientIds), mentionedIds: list(p.mentionedIds), staffRecipientIds: list(p.staffRecipientIds),
-    recipientPermissions: list(p.recipientPermissions), deepLink: text(p.deepLink),
-  };
 }
 
 export function parseConnectNotice(raw: unknown): ConnectNoticePayload | null {
@@ -78,11 +61,6 @@ export function connectNoticeTag(tenantCode: string, conversationId: string): st
 
 /** Đường mở khi bấm thông báo trên web: đúng doanh nghiệp và đúng hội thoại. */
 export const connectChatPath = (tenantCode: string, conversationId: string): string => `/${tenantCode}/chat/${conversationId}`;
-
-export interface ConnectPushContent {
-  readonly title: string;
-  readonly body: string;
-}
 
 /**
  * Chữ thông báo: tiêu đề là tên doanh nghiệp (thương hiệu của công ty), nội dung có tên người gửi và đoạn xem trước rút gọn. Tắt xem trước (công ty hoặc khách) thì chỉ "Bạn có
@@ -315,6 +293,84 @@ export class ConnectPushDispatcher {
       return 0;
     }
     return devices.rows.length;
+  }
+}
+
+/* ------------------------- Thông báo đẩy cho NHÂN VIÊN ------------------------- */
+
+/** `data.type` của gói FCM báo nhân viên tin khách nhắn / khách gọi nhỡ. Ứng dụng di động mở tab "Khách hàng" đúng hội thoại với mọi gói `connect.inbox.*`. */
+export const CONNECT_STAFF_PUSH_MESSAGE_TYPE = 'connect.inbox.message';
+export const CONNECT_STAFF_PUSH_MISSED_CALL_TYPE = 'connect.inbox.call-missed';
+/** Nguồn hội thoại ngoài của khung chat (cùng khoá `connect` với `CONNECT_CHAT_LIST_SOURCE` trên web): thẻ thông báo chung giữa máy chủ và trang. */
+const CONNECT_CHAT_SOURCE_KEY = 'connect';
+
+/** Kênh đẩy của hạ tầng chat nội bộ (platform-chat) mà tin khách đi nhờ: FCM điện thoại và Web Push trình duyệt (cùng đăng ký thiết bị với chat nội bộ). */
+export interface ConnectStaffPushChannels {
+  readonly fcm?: Pick<FcmPushDispatcher, 'sendToUsers'> | null;
+  readonly web?: Pick<ChatPushDispatcher, 'sendToUsers'> | null;
+}
+
+export interface ConnectStaffPushOutcome {
+  readonly recipients: number;
+  readonly fcm: number;
+  readonly webpush: number;
+}
+
+/**
+ * Báo NHÂN VIÊN khi khách nhắn hoặc khách gọi nhỡ (worker gọi khi nhận `connect.message.sent` trên hàng đợi đẩy của chat nội bộ). Tin khách KHÔNG tạo chuông
+ * (như chat nội bộ), nên điện thoại (FCM) và trình duyệt (Web Push) được báo thẳng ở đây, dùng lại đăng ký thiết bị và đường gửi của chat nội bộ; trang web đang
+ * mở tự báo bằng toast/thông báo Windows khi số chưa đọc của hội thoại khách tăng. Gói FCM: `type` `connect.inbox.*`, `conversationId`, `deepLink` `/connect/<id>`
+ * → ứng dụng mở tab "Khách hàng" đúng hội thoại. Cố gắng tốt nhất: không ném lỗi (hàng đợi không gửi lại cho người đã nhận).
+ */
+export class ConnectStaffPushDispatcher {
+  constructor(private readonly channels: ConnectStaffPushChannels) {}
+
+  async handle(db: ConnectPushDb, raw: unknown): Promise<ConnectStaffPushOutcome> {
+    const none: ConnectStaffPushOutcome = { recipients: 0, fcm: 0, webpush: 0 };
+    const message = parseConnectMessage(raw);
+    if (!message || message.senderType !== 'customer' || (!this.channels.fcm && !this.channels.web)) return none;
+    try {
+      // Tenant chưa bật Connect (chưa có bảng) thì không có gì để báo.
+      const ready = await db.query<{ relation: string | null }>(`SELECT to_regclass('connect_schema.conversation_prefs')::text AS relation`);
+      if (!ready.rows[0]?.relation) return none;
+      // Tin đã thu hồi trong lúc chờ thì không đẩy nội dung.
+      const alive = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM connect_schema.messages WHERE id = $1::uuid AND deleted_at IS NULL`, [message.messageId]);
+      if (!alive.rows[0]?.n) return none;
+      const recipients = await connectStaffPushRecipients(db, message);
+      if (recipients.length === 0) return none;
+      const content = connectStaffPushText(message);
+      const tag = chatExternalNoticeTag(CONNECT_CHAT_SOURCE_KEY, message.conversationId);
+      const webLink = connectStaffWebLink(message.conversationId);
+      const [fcm, web] = await Promise.all([
+        this.channels.fcm?.sendToUsers(db as never, recipients, {
+          notification: content,
+          data: {
+            type: message.messageKind === 'call' ? CONNECT_STAFF_PUSH_MISSED_CALL_TYPE : CONNECT_STAFF_PUSH_MESSAGE_TYPE,
+            module: 'connect',
+            conversationId: message.conversationId,
+            targetId: message.conversationId,
+            messageId: message.messageId,
+            deepLink: `/connect/${message.conversationId}`,
+            webLink,
+            tag,
+          },
+          tag,
+        }),
+        this.channels.web?.sendToUsers(db as never, recipients, message.conversationId, {
+          type: 'chat.message',
+          tag,
+          title: content.title,
+          body: content.body,
+          conversationId: message.conversationId,
+          external: true,
+          url: webLink,
+          icon: '/brand-icon-192.png',
+        }),
+      ]);
+      return { recipients: recipients.length, fcm: fcm?.sent ?? 0, webpush: web?.sent ?? 0 };
+    } catch {
+      return none;
+    }
   }
 }
 

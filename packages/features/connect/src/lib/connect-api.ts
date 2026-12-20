@@ -11,6 +11,7 @@ import {
   type CreateCustomerBody,
   type CreateCustomerResponse,
   type CustomerShare,
+  type ReentryLinkResponse,
   type ResendLinkResponse,
   type ShareLevel,
   type StaffCustomer,
@@ -176,6 +177,7 @@ export const staffApi = {
   openDirect: (customerId: string) => staffJson<StaffConversation>(`/customers/${customerId}/conversation`, 'POST'),
   zaloInvite: (customerId: string) => staffJson<{ sent: boolean; code: string; path: string; reason?: string }>(`/customers/${customerId}/zalo-invite`, 'POST'),
   resendLink: (customerId: string) => staffJson<ResendLinkResponse>(`/customers/${customerId}/link`, 'POST'),
+  reentryLink: (customerId: string, sendZalo = false) => staffJson<ReentryLinkResponse>(`/customers/${customerId}/reentry-link`, 'POST', { sendZalo }),
   access: (customerId: string) =>
     staffJson<{ shareLevel: ShareLevel; ownerUserId: string | null; ownerName: string | null; canShare: boolean; colleagues: Array<{ userId: string; name: string }>; shares: CustomerShare[]; activity: Array<{ actorName: string; action: string; at: string }> }>(`/customers/${customerId}/access`),
   setShareLevel: (customerId: string, level: ShareLevel) => staffJson<void>(`/customers/${customerId}/share-level`, 'PUT', { level }),

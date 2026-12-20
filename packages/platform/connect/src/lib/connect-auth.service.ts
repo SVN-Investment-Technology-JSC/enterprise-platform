@@ -292,10 +292,12 @@ export class ConnectAuthService {
 
   private async issueTenantSession(identity: IdentityRow, tenant: TenantRef, accountId: string, identitySessionId: string, context: OtpRequestContext, joinedConversationId: string | null): Promise<IssuedSession> {
     const refreshToken = `${TENANT_REFRESH_PREFIX}.${tenant.id}.${randomToken(32)}`;
+    // Thẻ theo tenant cùng nền tảng với phiên danh tính: phiên của ứng dụng không hết hạn theo thời gian.
+    const platform = await this.platform.identitySessionPlatform(identitySessionId);
     const { sessionId, displayName } = await this.databases.transaction(tenant.id, async (db) => {
       const account = await db.query<{ display_name: string; status: string }>(`SELECT display_name, status FROM connect_schema.customer_accounts WHERE id = $1 AND identity_id = $2`, [accountId, identity.id]);
       if (account.rows[0]?.status !== 'active') throw new ForbiddenException('Không thể vào doanh nghiệp này.');
-      const id = await store.insertSession(db, { accountId, tenantId: tenant.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), platform: 'web', ttlDays: SESSION_DAYS, identitySessionId });
+      const id = await store.insertSession(db, { accountId, tenantId: tenant.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), platform, ttlDays: SESSION_DAYS, identitySessionId });
       await store.audit(db, { actorType: 'customer', actorId: accountId, action: 'customer.session', targetType: 'session', targetId: id });
       return { sessionId: id, displayName: account.rows[0].display_name };
     });
@@ -452,9 +454,13 @@ export class ConnectAuthService {
       let accountId: string;
       let name: string;
       let firstJoin = false;
+      let verification: 'guest' | 'verified' = 'guest';
+      const reentry = store.isReentryInvitation(invitation);
       if (invitation.account_id) {
         const existing = await store.accountById(db, invitation.account_id);
-        if (!existing || existing.status !== 'active' || existing.verification !== 'guest') throw new NotFoundException('Lời mời không còn hiệu lực.');
+        // Link "Cấp lại link vào" (dùng một lần) đưa thiết bị vào lại ĐÚNG tài khoản, kể cả khách đã xác minh số; link gắn tài khoản thường chỉ cho khách vãng lai.
+        if (!existing || existing.status !== 'active' || (existing.verification !== 'guest' && !reentry)) throw new NotFoundException('Lời mời không còn hiệu lực.');
+        verification = existing.verification;
         // Link cá nhân GẮN THIẾT BỊ ĐẦU TIÊN: đã có phiên đầu thì chỉ chính thiết bị đó (còn phiên) mở lại được; thiết bị khác phải ghép QR hoặc xin nhân viên gửi lại link.
         if (invitation.first_session_id && deviceAccountId !== existing.id) {
           throw new ConflictException('Link này đã được dùng trên một thiết bị khác. Hãy ghép thiết bị bằng mã QR hoặc nhờ doanh nghiệp gửi lại link mới.');
@@ -498,13 +504,15 @@ export class ConnectAuthService {
         const group = await store.conversationById(db, invitation.group_conversation_id);
         if (group?.kind === 'group' && !group.dissolved_at) conversationId = await this.joinGroup(db, tenant.id, group, accountId);
       }
-      await store.audit(db, { actorType: 'customer', actorId: accountId, action: 'customer.guest-start', targetType: 'customer', targetId: accountId, detail: { invitationId: invitation.id, shared: invitation.shared, bound: Boolean(invitation.account_id) } });
-      const sessionId = await store.insertSession(db, { accountId, tenantId: tenant.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), platform: body?.platform === 'android' || body?.platform === 'ios' ? body.platform : 'web', ttlDays: settings.guestSessionDays });
+      await store.audit(db, { actorType: 'customer', actorId: accountId, action: reentry ? 'customer.reentry' : 'customer.guest-start', targetType: 'customer', targetId: accountId, detail: { invitationId: invitation.id, shared: invitation.shared, bound: Boolean(invitation.account_id) } });
+      const days = verification === 'guest' ? settings.guestSessionDays : SESSION_DAYS;
+      const sessionId = await store.insertSession(db, { accountId, tenantId: tenant.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), platform: body?.platform === 'android' || body?.platform === 'ios' ? body.platform : 'web', ttlDays: days });
       if (invitation.account_id && !invitation.first_session_id) await db.query(`UPDATE connect_schema.customer_invitations SET first_session_id = $2 WHERE id = $1 AND first_session_id IS NULL`, [invitation.id, sessionId]);
-      return { accountId, sessionId, name, conversationId, directId: direct.id, firstJoin };
+      const contact = verification === 'verified' ? await store.accountPhone(db, accountId) : null;
+      return { accountId, sessionId, name, conversationId, directId: direct.id, firstJoin, verification, days, contact: contact ? maskPhone(contact) : '' };
     });
     if (result.firstJoin) await sendWelcome(this.databases, tenant, result.accountId, result.directId);
-    return this.issueTenant(tenant, result.accountId, result.name, '', result.sessionId, refreshToken, result.conversationId, 'guest', settings.guestSessionDays);
+    return this.issueTenant(tenant, result.accountId, result.name, result.contact, result.sessionId, refreshToken, result.conversationId, result.verification, result.days);
   }
 
   /** Khách vãng lai xin mã để xác minh số điện thoại (TUỲ CHỌN, chỉ khi Zalo OA đã cấu hình). Phản hồi chung như đăng nhập. */
@@ -567,7 +575,7 @@ export class ConnectAuthService {
     }
     const identity = await this.platform.identityById(found.identity_id);
     const next = `${IDENTITY_REFRESH_PREFIX}.${randomToken(32)}`;
-    if (!identity || identity.status !== 'active' || !(await this.platform.rotateIdentityRefresh(found.id, oldHash, sha256(next)))) throw new UnauthorizedException('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
+    if (!identity || identity.status !== 'active' || !(await this.platform.rotateIdentityRefresh(found.id, oldHash, sha256(next), SESSION_DAYS))) throw new UnauthorizedException('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
     return this.identityResponse(identity, found.id, next, null, null);
   }
 
@@ -580,6 +588,8 @@ export class ConnectAuthService {
     await this.assertFeatureOn(tenant.id);
     const oldHash = sha256(refreshToken as string);
     const next = `${TENANT_REFRESH_PREFIX}.${tenant.id}.${randomToken(32)}`;
+    // Hạn phiên trượt theo loại khách: vãng lai theo cấu hình "nhớ phiên khách vãng lai", đã xác minh SESSION_DAYS.
+    const settings = await this.otp.settingsFor(tenant.id);
     const outcome = await this.databases.transaction(tenant.id, async (db) => {
       const found = await store.sessionByRefresh(db, oldHash);
       if (!found) return null;
@@ -592,13 +602,15 @@ export class ConnectAuthService {
       }
       const account = await db.query<{ display_name: string; status: string; verification: 'guest' | 'verified' }>(`SELECT display_name, status, verification FROM connect_schema.customer_accounts WHERE id = $1`, [found.account_id]);
       if (account.rows[0]?.status !== 'active') return null;
-      if (!(await store.rotateRefresh(db, found.id, oldHash, sha256(next)))) return null;
+      const days = account.rows[0].verification === 'guest' ? settings.guestSessionDays : SESSION_DAYS;
+      if (!(await store.rotateRefresh(db, found.id, oldHash, sha256(next), days))) return null;
       const phone = await store.accountPhone(db, found.account_id);
-      return { accountId: found.account_id, sessionId: found.id, displayName: account.rows[0].display_name, contact: phone ? maskPhone(phone) : '', verification: account.rows[0].verification };
+      return { accountId: found.account_id, sessionId: found.id, displayName: account.rows[0].display_name, contact: phone ? maskPhone(phone) : '', verification: account.rows[0].verification, days };
     });
     if (!outcome) throw new UnauthorizedException('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
     void context;
-    return this.issueTenant(tenant, outcome.accountId, outcome.displayName, outcome.contact, outcome.sessionId, next, null, outcome.verification);
+    // Cookie refresh (web) sống đúng bằng hạn phiên vừa trượt (khách vãng lai không bị cắt còn 30 ngày).
+    return this.issueTenant(tenant, outcome.accountId, outcome.displayName, outcome.contact, outcome.sessionId, next, null, outcome.verification, outcome.days);
   }
 
   /** Đăng xuất khỏi MỘT doanh nghiệp (thu hồi thẻ theo tenant). */

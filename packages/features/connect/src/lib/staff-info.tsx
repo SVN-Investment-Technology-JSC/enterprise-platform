@@ -2,13 +2,13 @@
 
 import type { ConnectLabel, ConnectStaffCapabilities, CustomerShare, InternalNote, ShareLevel, StaffConversation } from '@enterprise-platform/contracts-connect';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
-import { Ban, Copy, Eye, Link2, MessageSquarePlus, Plus, X } from 'lucide-react';
+import { Ban, Copy, Eye, KeyRound, Link2, MessageSquarePlus, Plus, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { staffApi, type ConnectBackend } from './connect-api';
 import styles from './connect.module.css';
 import { GroupPanel } from './group-panel';
 import { SharedPanel } from './shared-panel';
-import { PersonPicker, ResendDialog, SHARE_LABELS } from './staff-contact';
+import { PersonPicker, ReentryDialog, ResendDialog, SHARE_LABELS } from './staff-contact';
 import { Avatar, copyText, Hint, maskPhone } from './ui-parts';
 import ui from './ui.module.css';
 
@@ -46,6 +46,7 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
   const [showPhone, setShowPhone] = useState(false);
   const [picker, setPicker] = useState<'owner' | 'colleague'>();
   const [resend, setResend] = useState(false);
+  const [reentry, setReentry] = useState(false);
   const [error, setError] = useState<string>();
   const direct = conversation.kind === 'direct' && customer !== null;
 
@@ -146,8 +147,14 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
         </div>
       ) : null}
 
-      {direct && customer && caps.canInvite && customer.verification === 'guest' && customer.status === 'active' && canShare ? (
+      {direct && customer && caps.canInvite && customer.verification === 'guest' && customer.status === 'active' && customer.pending && canShare ? (
         <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={() => setResend(true)}><Link2 size={14} /> Gửi lại link</button>
+      ) : null}
+      {direct && customer && customer.status === 'active' && !customer.pending ? (
+        <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+          <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={() => setReentry(true)}><KeyRound size={14} /> Cấp lại link vào</button>
+          <Hint text="Khách mất phiên, đổi máy hoặc mất link cũ: link/QR dùng 1 lần trong 7 ngày, vào lại đúng tài khoản và lịch sử cũ. Cấp link mới thì link cũ chưa dùng hết hiệu lực." />
+        </span>
       ) : null}
 
       {conversation.kind === 'group' ? (
@@ -180,6 +187,7 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
       {picker === 'owner' ? <PersonPicker meId="" title="Đổi người phụ trách" exclude={conversation.assignedUserId ? [conversation.assignedUserId] : []} onConfirm={(ids) => staffApi.assign(conversation.id, ids[0]).then(() => { loadAccess(); onChanged(); })} onClose={() => setPicker(undefined)} /> : null}
       {picker === 'colleague' ? <PersonPicker meId={meId} title="Thêm người cùng xem" multi confirmLabel="Thêm" exclude={access?.colleagues.map((c) => c.userId)} onConfirm={(ids) => staffApi.inviteColleagues(conversation.id, ids).then(() => { loadAccess(); onChanged(); })} onClose={() => setPicker(undefined)} /> : null}
       {resend && customer ? <ResendDialog customer={customer} caps={caps} meName={meName} onClose={() => setResend(false)} /> : null}
+      {reentry && customer ? <ReentryDialog customer={customer} caps={caps} meName={meName} onClose={() => setReentry(false)} /> : null}
     </aside>
   );
 }
