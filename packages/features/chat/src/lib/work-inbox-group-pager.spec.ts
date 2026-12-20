@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useWorkInboxGroupPager, WORK_GROUP_PAGE_SIZE } from './work-inbox-group-pager';
+import { useWorkInboxGroupPager, WORK_FILTER_STORAGE_KEY, WORK_GROUP_PAGE_SIZE } from './work-inbox-group-pager';
 import type { WorkInboxGroup, WorkInboxGroupPage, WorkInboxPageQuery } from './work-chat-types';
 
 const mockInboxGroups = jest.fn<Promise<WorkInboxGroupPage>, [WorkInboxPageQuery]>();
@@ -12,6 +12,7 @@ const reply = (page: number, pageCount: number, count: number): WorkInboxGroupPa
   ({ groups: groups((page - 1) * WORK_GROUP_PAGE_SIZE, count), hasMore: page < pageCount, total: 45, channelTotal: 45, page, pageCount, pageSize: WORK_GROUP_PAGE_SIZE }) as WorkInboxGroupPage;
 
 beforeEach(() => {
+  window.localStorage.clear();
   mockInboxGroups.mockReset();
   mockInboxGroups.mockImplementation(async ({ page }) => reply(page, 3, page === 3 ? 5 : WORK_GROUP_PAGE_SIZE));
 });
@@ -55,5 +56,24 @@ describe('useWorkInboxGroupPager', () => {
     });
     await waitFor(() => expect(result.current.fetching).toBe(false));
     expect(result.current.groups).toHaveLength(45);
+  });
+
+  it('nhớ bộ lọc chọn lần cuối cho lần mở sau; "Bỏ lọc" quay về Tất cả', async () => {
+    const first = renderHook(() => useWorkInboxGroupPager({ refreshTick: 0 }));
+    await waitFor(() => expect(first.result.current.groups).toHaveLength(20));
+    act(() => first.result.current.setFilter('unread'));
+    first.unmount();
+
+    const again = renderHook(() => useWorkInboxGroupPager({ refreshTick: 0 }));
+    expect(again.result.current.filter).toBe('unread');
+    await waitFor(() => expect(mockInboxGroups).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, filter: 'unread' })));
+    act(() => again.result.current.clearFilters());
+    again.unmount();
+
+    const third = renderHook(() => useWorkInboxGroupPager({ refreshTick: 0 }));
+    expect(third.result.current.filter).toBe('all');
+    window.localStorage.setItem(WORK_FILTER_STORAGE_KEY, 'rác');
+    third.unmount();
+    expect(renderHook(() => useWorkInboxGroupPager({ refreshTick: 0 })).result.current.filter).toBe('all');
   });
 });
