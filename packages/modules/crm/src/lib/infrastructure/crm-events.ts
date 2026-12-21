@@ -47,6 +47,8 @@ import {
   CRM_BUSINESS_PLAN_SOURCE_TYPE,
 } from './postgres-business-plan.store.js';
 import { HttpOrganizationScope } from './http-organization-scope.js';
+import { HttpTestinghubClient, testinghubConfigFromEnv, type TestinghubClient, type TestinghubConfig } from './http-testinghub-client.js';
+import { TestinghubSync } from './testinghub-sync.js';
 import type { PeopleDirectory } from '../application/sales-store.port.js';
 import { PostgresReceivableStore } from './postgres-receivable.store.js';
 import { CRM_ORDER_CREDIT_SOURCE_TYPE } from '../application/receivable-store.port.js';
@@ -287,6 +289,8 @@ export function createCrmJobs(
     readonly finance?: FinanceClient;
     /** Danh bạ ghi tên người phụ trách vào thông tin nguồn gửi Quy trình. */
     readonly people?: PeopleDirectory;
+    /** Kết nối Testinghub; vắng thì đọc `TESTINGHUB_*`, `null` là tắt đồng bộ. */
+    readonly testinghub?: { readonly config: TestinghubConfig; readonly client: TestinghubClient } | null;
   } = {},
 ): CrmJobs {
   const database = new CrmDatabase(references, pools);
@@ -305,10 +309,25 @@ export function createCrmJobs(
   const now = options.now ?? (() => new Date());
   const balances = new PostgresReceivableStore(database);
   const lastRun = new Map<string, { expiry: number; sync: number; reconcile: number }>();
+  const testinghub = testinghubSyncOf(database, options.testinghub, options.people ?? new HttpOrganizationScope());
+  let testinghubLastRun = 0;
   return {
     ready: (tenantId) => crmTablesReady(references, pools, tenantId),
     run: async (tenantId) => {
       const at = now().getTime();
+      // Đồng bộ báo giá với Testinghub (chỉ tenant đã cấu hình), mỗi 2 phút; lỗi ghi log, lượt sau làm lại.
+      if (testinghub?.tenantId === tenantId.toLowerCase() && at - testinghubLastRun >= TESTINGHUB_SYNC_INTERVAL_MS) {
+        testinghubLastRun = at;
+        await testinghub.sync
+          .run(tenantId)
+          .then((result) => {
+            if (result?.error) jobLogger.warn(`Đồng bộ Testinghub lỗi kết nối (tenant ${tenantId}): ${result.error}`);
+            else if (result && (result.sent || result.rejected || result.statusChanges)) {
+              jobLogger.log(`Đồng bộ Testinghub (tenant ${tenantId}): ${JSON.stringify(result)}`);
+            }
+          })
+          .catch((error: unknown) => jobLogger.warn(`Đồng bộ Testinghub lỗi (tenant ${tenantId}): ${(error as Error).message}`));
+      }
       const last = lastRun.get(tenantId) ?? { expiry: 0, sync: 0, reconcile: 0 };
       const dueExpiry = at - last.expiry >= QUOTE_EXPIRY_INTERVAL_MS;
       const dueSync = at - last.sync >= PROCEDURE_SYNC_INTERVAL_MS;
@@ -353,6 +372,20 @@ export function createCrmJobs(
       if (dueSync) await requests.dispatch(tenantId);
     },
   };
+}
+
+const TESTINGHUB_SYNC_INTERVAL_MS = 120_000;
+
+function testinghubSyncOf(
+  database: CrmDatabase,
+  option: { readonly config: TestinghubConfig; readonly client: TestinghubClient } | null | undefined,
+  people: PeopleDirectory,
+): { readonly tenantId: string; readonly sync: TestinghubSync } | null {
+  if (option === null) return null;
+  const config = option?.config ?? testinghubConfigFromEnv();
+  if (!config) return null;
+  const client = option?.client ?? new HttpTestinghubClient(config);
+  return { tenantId: config.tenantId, sync: new TestinghubSync(database, client, config, people) };
 }
 
 /** Áp kết quả hồ sơ đã kết thúc mà chưa nhận được sự kiện, như consumer (T3-20). */

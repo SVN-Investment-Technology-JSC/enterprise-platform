@@ -70,6 +70,7 @@ import { QuoteDocumentReferences } from './quote-document-references';
 import { QuotePromotionsPanel } from './quote-promotions-panel';
 import { lineErrorsOf } from './quote-line-picker.model';
 import { LineDetailsDialog, LineDialog, MaterialPicker } from './quote-line-dialogs';
+import { TestinghubErrorCallout, TestinghubPill } from './quote-external';
 import { QuoteLinesTable } from './quote-lines-table';
 import { QuoteLineColumnsPanel, type ColumnsPatch } from './quote-line-columns-panel';
 import type { FreeLineInput } from './quote-free-line-row';
@@ -624,6 +625,7 @@ export function QuoteEditor({
           <>
             <StatusPill tone={QUOTE_STATUS_TONE[version.status]}>{QUOTE_STATUS_LABELS[version.status]}</StatusPill>
             {detail.readOnly ? <ReadOnlyPill /> : null}
+            <TestinghubPill link={detail.external} />
           </>
         }
         eyebrow={
@@ -873,6 +875,7 @@ export function QuoteEditor({
   const left = (
     <>
       <ApprovalCheckCallout detail={detail} />
+      <TestinghubErrorCallout link={detail.external} />
       {conversion}
       <QuoteSellerSection
         value={shownSeller}

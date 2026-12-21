@@ -277,6 +277,8 @@ export const QUOTE_ACTION_LABELS: Readonly<Record<string, string>> = {
   convert: 'Chuyển thành hợp đồng, đơn',
   'link-contract': 'Gắn vào hợp đồng',
   'procedure-reversed': 'Quy trình thu hồi kết quả duyệt',
+  'testinghub-sent': 'Đã tạo phiếu khối lượng Testinghub',
+  'testinghub-status': 'Phiếu khối lượng Testinghub đổi trạng thái',
 };
 
 

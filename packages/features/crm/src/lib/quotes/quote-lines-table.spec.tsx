@@ -85,6 +85,19 @@ describe('E-03: dòng chưa có giá vốn', () => {
   });
 });
 
+describe('Thiết bị của dòng (Testinghub)', () => {
+  it('dòng gắn thiết bị hiện "Nhà máy · cấp áp · thiết bị" dưới tên mặt hàng; dòng không gắn thì không', () => {
+    setup({
+      lines: [
+        fixtureLine({ id: 'd1', lineNo: 1, materialCode: 'MBA-01', plantName: 'NMĐ Tân An', voltageKv: 22.5, deviceName: 'MBA T1' }),
+        fixtureLine({ id: 'd2', lineNo: 2, materialCode: 'CONG-TAC' }),
+      ],
+    });
+    expect(within(row(1)).getByText('NMĐ Tân An · 22,5 kV · MBA T1')).toBeTruthy();
+    expect(within(row(2)).queryByText(/kV/)).toBeNull();
+  });
+});
+
 describe('QuoteLinesTable (P3C4-04)', () => {
   it('menu theo quyền sửa: Nháp có Thêm / Hiệu chỉnh / Chèn / Xoá; không còn Nháp chỉ có Xem', () => {
     expect(lineMenuItems(true)).toEqual(['add', 'edit', 'insert', 'remove']);

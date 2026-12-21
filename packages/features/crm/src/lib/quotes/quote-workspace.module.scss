@@ -570,6 +570,12 @@ $border: var(--ep-border, var(--ept-neutral-200, #e6e9ee));
   gap: 6px;
 }
 
+.lineDevice {
+  color: $muted;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .cellPills {
   display: inline-flex;
   flex-wrap: wrap;
