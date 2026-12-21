@@ -172,6 +172,27 @@ export interface QuoteLine {
   readonly availableStock: number | null;
   /** Giá trị các cột thêm nhanh của dòng (`{ [id cột]: giá trị }`, xem `QuoteFormData.lineColumns`); không có ô nào thì không có khoá này. */
   readonly extraValues?: QuoteLineExtraValues;
+  /**
+   * Thiết bị của dòng dịch vụ thí nghiệm: nhà máy, cấp điện áp (kV), ký hiệu thiết bị. Dòng có thiết bị là chỉ tiêu của
+   * thiết bị đó trên phiếu khối lượng Testinghub; vắng hoặc rỗng là dòng không gắn thiết bị.
+   */
+  readonly plantName?: string | null;
+  readonly voltageKv?: number | null;
+  readonly deviceName?: string | null;
+}
+
+/** Giới hạn độ dài các ô Thiết bị của dòng báo giá. */
+export const QUOTE_LINE_DEVICE_TEXT_MAX = 500;
+
+/** Thiết bị của dòng có đủ để gửi sang Testinghub (có nhà máy và ký hiệu thiết bị). */
+export function hasQuoteLineDevice(line: Pick<QuoteLine, 'plantName' | 'deviceName'>): boolean {
+  return Boolean(line.plantName?.trim() && line.deviceName?.trim());
+}
+
+/** Chữ hiển thị thiết bị của dòng: "Nhà máy · 110 kV · MBA T1"; rỗng khi dòng không gắn thiết bị. */
+export function quoteLineDeviceText(line: Pick<QuoteLine, 'plantName' | 'voltageKv' | 'deviceName'>): string {
+  const voltage = line.voltageKv === null || line.voltageKv === undefined ? '' : `${String(line.voltageKv).replace('.', ',')} kV`;
+  return [line.plantName?.trim() ?? '', voltage, line.deviceName?.trim() ?? ''].filter(Boolean).join(' · ');
 }
 
 export interface QuoteShipping {
@@ -279,6 +300,33 @@ export interface QuoteSummary {
 
 export type ProcedureLinkStatus = 'START_PENDING' | 'RUNNING' | 'FAILED' | 'APPLIED' | 'CLOSED';
 
+/** Hệ ngoài liên kết với báo giá. */
+export const QUOTE_EXTERNAL_SYSTEMS = ['testinghub'] as const;
+export type QuoteExternalSystem = (typeof QUOTE_EXTERNAL_SYSTEMS)[number];
+export const QUOTE_EXTERNAL_SYSTEM_LABELS: Readonly<Record<QuoteExternalSystem, string>> = { testinghub: 'Testinghub' };
+
+/** Trạng thái phiếu khối lượng bên Testinghub. */
+export const TESTINGHUB_VOLUME_STATUS_LABELS: Readonly<Record<string, string>> = {
+  draft: 'Nháp',
+  confirmed: 'Đã chốt',
+  cancelled: 'Đã huỷ',
+};
+
+/**
+ * Liên kết của báo giá với hệ ngoài (phiếu khối lượng Testinghub). `origin`: `ERP` là báo giá lập ở ERP đã gửi sang,
+ * `EXTERNAL` là báo giá tạo từ phiếu lập bên đó. Chưa gửi được thì `externalId` rỗng và `error` là lý do.
+ */
+export interface QuoteExternalLink {
+  readonly system: QuoteExternalSystem;
+  readonly externalId: string | null;
+  readonly origin: 'ERP' | 'EXTERNAL' | null;
+  /** Trạng thái phiếu bên hệ ngoài ở lần đọc gần nhất (`draft`, `confirmed`, `cancelled`); rỗng là chưa đọc. */
+  readonly externalStatus: string | null;
+  readonly syncedAt: string | null;
+  readonly error: string | null;
+  readonly errorAt: string | null;
+}
+
 /** Phiên duyệt qua Quy trình của phiên bản đang xem. */
 export interface QuoteProcedureLink {
   readonly id: string;
@@ -326,6 +374,8 @@ export interface QuoteDetail extends QuoteSummary {
   /** Phiên bản đang xem (mặc định phiên bản hiện tại). */
   readonly version: QuoteVersion;
   readonly procedure: QuoteProcedureLink | null;
+  /** Liên kết với phiếu khối lượng Testinghub; rỗng khi báo giá chưa liên kết và chưa có lỗi gửi. */
+  readonly external?: QuoteExternalLink | null;
   readonly history: readonly QuoteHistoryEntry[];
   /**
    * Phiên bản hiện tại đang Nháp: lý do sẽ cần duyệt nếu người đang xem gửi
@@ -467,6 +517,10 @@ export interface SaveQuoteLineRequest {
   readonly overrideDiscountPercent?: number | null;
   /** Thuế suất sửa tay (0–100%, 2 chữ số thập phân); rỗng là theo bảng giá hoặc hợp đồng. */
   readonly overrideVatRate?: number | null;
+  /** Thiết bị của dòng (xem `QuoteLine.plantName`); vắng là giữ như cũ, `null` hoặc chuỗi rỗng là xoá. */
+  readonly plantName?: string | null;
+  readonly voltageKv?: number | null;
+  readonly deviceName?: string | null;
 }
 
 /** Một mặt hàng trong lô thêm dòng; `revision` chung nằm ở `AddQuoteLinesRequest`. */

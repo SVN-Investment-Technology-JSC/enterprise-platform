@@ -597,6 +597,11 @@ services:
       # của handler) nên 8 kết nối bị 4 sự kiện song song chiếm hết, các consumer khác chờ tới hết hạn (sự cố 14/12: tin chat, thông báo đẩy
       # chậm cả giờ). Mặc định 32; DB tối đa 300 kết nối.
       WORKER_MAX_CONNECTIONS_PER_TENANT: ${WORKER_MAX_CONNECTIONS_PER_TENANT:-32}
+      # Kinh doanh: báo giá khách chấp nhận có dòng gắn thiết bị gửi sang Testinghub thành phiếu khối lượng nháp (docs/testinghub-sync.md).
+      # TESTINGHUB_API_TOKEN là API token tạo ở Testinghub (Cài đặt › API token), chỉ đặt ở biến môi trường. Thiếu một trong ba thì không đồng bộ.
+      TESTINGHUB_API_URL: ${TESTINGHUB_API_URL:-}
+      TESTINGHUB_API_TOKEN: ${TESTINGHUB_API_TOKEN:-}
+      TESTINGHUB_TENANT_ID: ${TESTINGHUB_TENANT_ID:-}
     depends_on:
       migrator:
         condition: service_completed_successfully

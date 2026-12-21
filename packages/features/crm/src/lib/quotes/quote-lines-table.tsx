@@ -8,7 +8,7 @@
  * Thêm / Hiệu chỉnh / Chèn / Xoá; `Enter` sửa, `Delete` xoá (có hỏi), mũi tên lên xuống chọn dòng; nút Sửa, Xoá ở cuối
  * dòng. Báo giá không còn Nháp: chỉ xem. Bảng chỉ phát sự kiện; gọi API vẫn do `QuoteEditor` làm.
  */
-import { PRICE_SOURCE_LABELS, isQuoteFreeLine, lineColumnAlign, type QuoteLine, type QuoteLineCellValue, type QuoteLineColumn } from '@enterprise-platform/contracts-crm';
+import { PRICE_SOURCE_LABELS, isQuoteFreeLine, lineColumnAlign, quoteLineDeviceText, type QuoteLine, type QuoteLineCellValue, type QuoteLineColumn } from '@enterprise-platform/contracts-crm';
 import { Columns3, Eye, ListPlus, Lock, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
   useLayoutEffect,
@@ -123,6 +123,7 @@ function tableColumns(
               </>
             )}
           </span>
+          {quoteLineDeviceText(row) ? <span className={styles.lineDevice}>{quoteLineDeviceText(row)}</span> : null}
         </span>
       ),
     },

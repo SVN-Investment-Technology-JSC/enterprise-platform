@@ -40,6 +40,7 @@ import {
   type QuoteLineError,
   type SaveQuoteLineRequest,
   type UpdateQuoteVersionRequest,
+  QUOTE_LINE_DEVICE_TEXT_MAX,
 } from '@enterprise-platform/contracts-crm';
 import { CrmConflictError, CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import { isUuid, normalizeSearch, optionalDate, optionalEnum, optionalId, optionalText, requiredText } from '../domain/fields.js';
@@ -119,7 +120,14 @@ interface LineDraft {
   readonly overrideVatRate: number | null;
   /** Giá vốn đã biết ở lần tính trước, dùng khi danh mục không còn mặt hàng. */
   readonly previousUnitCost: number | null;
+  /** Thiết bị của dòng (Testinghub); rỗng là dòng không gắn thiết bị. */
+  readonly plantName: string | null;
+  readonly voltageKv: number | null;
+  readonly deviceName: string | null;
 }
+
+type LineDevice = Pick<LineDraft, 'plantName' | 'voltageKv' | 'deviceName'>;
+const NO_DEVICE: LineDevice = { plantName: null, voltageKv: null, deviceName: null };
 
 /** Cờ trên query string: `true`, `1` là bật. */
 function flagOf(value: unknown): boolean {
@@ -728,7 +736,8 @@ export class QuoteService {
               unit: request.unit === undefined || request.unit === null ? current.unit : requiredText(request.unit, 50, 'đơn vị tính'),
               ...overridesOf(request, current),
             };
-      return { ...unchanged(quote), lines: lines.map((line, position) => (position === index ? next : line)) };
+      const updated = { ...next, ...devicesOf(request, current) };
+      return { ...unchanged(quote), lines: lines.map((line, position) => (position === index ? updated : line)) };
     });
   }
 
@@ -1139,6 +1148,9 @@ export class QuoteService {
         overrideDiscountPercent: line.overrideDiscountPercent,
         overrideVatRate: line.overrideVatRate,
         previousUnitCost: line.estUnitCost,
+        plantName: line.plantName ?? null,
+        voltageKv: line.voltageKv ?? null,
+        deviceName: line.deviceName ?? null,
       }),
     );
     const next = await change(quote, drafts);
@@ -1281,6 +1293,9 @@ export class QuoteService {
         estUnitCost: cost.estUnitCost,
         estCost: cost.estCost,
         margin: cost.margin,
+        plantName: line.plantName,
+        voltageKv: line.voltageKv,
+        deviceName: line.deviceName,
       };
     });
     const totals = quoteTotals(
@@ -1339,6 +1354,7 @@ export class QuoteService {
       quantity: quantityOf(request.quantity),
       ...overridesOf(request, { overrideUnitPrice: null, overrideDiscountPercent: null, overrideVatRate: null }),
       previousUnitCost: null,
+      ...devicesOf(request, NO_DEVICE),
     };
   }
 
@@ -1365,6 +1381,7 @@ export class QuoteService {
       quantity: quantityOf(request.quantity),
       ...overridesOf(request, { overrideUnitPrice: null, overrideDiscountPercent: null, overrideVatRate: null }),
       previousUnitCost: null,
+      ...devicesOf(request, NO_DEVICE),
     };
   }
 
@@ -1601,6 +1618,26 @@ function overridesOf(request: SaveQuoteLineRequest, current: LineOverrides): Lin
   }
   const overrideVatRate = read(request.overrideVatRate, 100, 'thuế suất sửa tay', 2, current.overrideVatRate);
   return { overrideUnitPrice, overrideDiscountPercent, overrideVatRate };
+}
+
+/**
+ * Thiết bị của dòng từ request: vắng là giữ `current`; `null` hoặc chuỗi rỗng là xoá. Cấp áp là số kV không âm, tối đa 2
+ * chữ số thập phân.
+ */
+function devicesOf(request: SaveQuoteLineRequest, current: LineDevice): LineDevice {
+  const text = (value: unknown, label: string, fallback: string | null) =>
+    value === undefined ? fallback : optionalText(value, QUOTE_LINE_DEVICE_TEXT_MAX, label);
+  const voltage = request.voltageKv;
+  return {
+    plantName: text(request.plantName, 'nhà máy', current.plantName),
+    voltageKv:
+      voltage === undefined
+        ? current.voltageKv
+        : voltage === null || (voltage as unknown) === ''
+          ? null
+          : boundedNumber(voltage, 0, 999_999, 'cấp điện áp (kV)', 2),
+    deviceName: text(request.deviceName, 'thiết bị', current.deviceName),
+  };
 }
 
 function shippingOf(value: UpdateQuoteVersionRequest['shipping']): QuoteShipping {

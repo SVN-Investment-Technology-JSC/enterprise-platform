@@ -23,6 +23,7 @@ import {
   type QuoteFormData,
   type QuoteHistoryEntry,
   type QuoteLine,
+  type QuoteExternalLink,
   type QuoteProcedureLink,
   type QuoteStatus,
   type QuoteSummary,
@@ -196,6 +197,9 @@ interface LineRow {
   est_unit_cost: string | null;
   est_cost: string;
   margin: string | null;
+  plant_name: string | null;
+  voltage_kv: string | null;
+  device_name: string | null;
 }
 
 interface PolicyRow {
@@ -315,7 +319,7 @@ export class PostgresQuoteStore implements QuoteStore {
     if (!head) return undefined;
     const version = await readVersion(pool, id, versionNo ?? head.current_version, true);
     if (!version) return undefined;
-    const [versions, link, history, conversion] = await Promise.all([
+    const [versions, link, history, conversion, external] = await Promise.all([
       pool.query<{ version_no: number; status: QuoteStatus; total_amount: string; created_at: Date }>(
         `SELECT version_no, status, total_amount, created_at FROM crm_schema.quote_versions
           WHERE quote_id = $1 ORDER BY version_no DESC`,
@@ -362,6 +366,7 @@ export class PostgresQuoteStore implements QuoteStore {
             [id],
           )
         : Promise.resolve({ rows: [] }),
+      readExternalLink(pool, id),
     ]);
     const conversionRow = conversion.rows[0];
     const linkRow = link.rows[0];
@@ -401,6 +406,7 @@ export class PostgresQuoteStore implements QuoteStore {
       ),
       version,
       procedure,
+      external,
       history: history.rows.map(
         (row): QuoteHistoryEntry => ({
           id: row.id,
@@ -1388,9 +1394,10 @@ async function insertLines(client: CrmSqlClient, versionId: string, lines: reado
          (id, version_id, line_no, material_id, material_code, material_name, unit, material_kind, category, quantity,
           list_price, price_source, price_reference_id, price_reference_code, policy_percent, discount_percent, capped_at,
           overridden, override_unit_price, override_discount_percent, unit_price, gross_amount, discount_amount, vat_rate,
-          line_amount, vat_amount, line_total, est_unit_cost, est_cost, margin, created_by, override_vat_rate)
+          line_amount, vat_amount, line_total, est_unit_cost, est_cost, margin, created_by, override_vat_rate,
+          plant_name, voltage_kv, device_name)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23,
-               $24, $25, $26, $27, $28, $29, $30, $31, $32)`,
+               $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35)`,
       [
         line.id,
         versionId,
@@ -1424,6 +1431,9 @@ async function insertLines(client: CrmSqlClient, versionId: string, lines: reado
         line.margin,
         actorId,
         line.overrideVatRate,
+        line.plantName?.slice(0, 500) ?? null,
+        line.voltageKv ?? null,
+        line.deviceName?.slice(0, 500) ?? null,
       ],
     );
     for (const policy of line.appliedPolicies) {
@@ -1618,6 +1628,34 @@ function toVersion(row: VersionRow, lines: QuoteLine[], fees: readonly { feeType
   };
 }
 
+/** Liên kết của báo giá với phiếu Testinghub (migration 0043); chưa liên kết và chưa có lỗi gửi thì rỗng. */
+async function readExternalLink(pool: CrmSqlClient, quoteId: string): Promise<QuoteExternalLink | null> {
+  const result = await pool.query<{
+    external_system: string | null;
+    external_id: string | null;
+    external_origin: 'ERP' | 'EXTERNAL' | null;
+    external_status: string | null;
+    external_synced_at: Date | null;
+    external_error: string | null;
+    external_error_at: Date | null;
+  }>(
+    `SELECT external_system, external_id, external_origin, external_status, external_synced_at, external_error, external_error_at
+       FROM crm_schema.quotes WHERE id = $1`,
+    [quoteId],
+  );
+  const row = result.rows[0];
+  if (!row || (!row.external_id && !row.external_error)) return null;
+  return {
+    system: 'testinghub',
+    externalId: row.external_id,
+    origin: row.external_origin,
+    externalStatus: row.external_status,
+    syncedAt: toIso(row.external_synced_at),
+    error: row.external_error,
+    errorAt: toIso(row.external_error_at),
+  };
+}
+
 function toLine(row: LineRow, policies: AppliedDiscountPolicy[]): QuoteLine {
   return {
     id: row.id,
@@ -1651,5 +1689,8 @@ function toLine(row: LineRow, policies: AppliedDiscountPolicy[]): QuoteLine {
     estCost: num(row.est_cost),
     margin: toNumber(row.margin),
     availableStock: null,
+    plantName: row.plant_name ?? null,
+    voltageKv: toNumber(row.voltage_kv ?? null),
+    deviceName: row.device_name ?? null,
   };
 }
