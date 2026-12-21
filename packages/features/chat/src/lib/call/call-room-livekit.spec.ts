@@ -14,6 +14,7 @@ const mockRoom = {
   connect: jest.fn(),
   publishTrack: jest.fn(),
   createLocalAudioTrack: jest.fn(),
+  setScreenShareEnabled: jest.fn(),
   canPlaybackAudio: true,
   startAudio: jest.fn(),
 };
@@ -26,7 +27,7 @@ jest.mock('livekit-client', () => ({
   createLocalAudioTrack: (...args: unknown[]) => mockRoom.createLocalAudioTrack(...args),
   Room: class {
     remoteParticipants = mockRoom.remoteParticipants;
-    localParticipant = { streamBytes: mockRoom.streamBytes, audioTrackPublications: mockRoom.localAudio, publishTrack: mockRoom.publishTrack };
+    localParticipant = { streamBytes: mockRoom.streamBytes, audioTrackPublications: mockRoom.localAudio, publishTrack: mockRoom.publishTrack, setScreenShareEnabled: mockRoom.setScreenShareEnabled };
     on(event: string, listener: (...args: unknown[]) => void) {
       mockRoom.listeners.set(event, listener);
       return this;
@@ -317,5 +318,16 @@ describe('LiveKitCallRoom: vào phòng nhanh và nghe được tiếng', () => {
     mockRoom.canPlaybackAudio = false;
     mockRoom.listeners.get('AudioPlaybackStatusChanged')?.();
     expect(onAudioBlocked).toHaveBeenLastCalledWith(true);
+  });
+});
+
+describe('chia sẻ màn hình không làm vọng tiếng', () => {
+  it('không lấy âm thanh hệ thống và không cho chọn chính tab đang gọi (cả hai đều chứa tiếng cuộc gọi); tắt thì không gửi tuỳ chọn', async () => {
+    const { room } = setup();
+    mockRoom.setScreenShareEnabled.mockResolvedValue({});
+    await expect(room.setScreenShare(true)).resolves.toBe(true);
+    expect(mockRoom.setScreenShareEnabled).toHaveBeenLastCalledWith(true, expect.objectContaining({ audio: true, systemAudio: 'exclude', selfBrowserSurface: 'exclude' }));
+    await room.setScreenShare(false);
+    expect(mockRoom.setScreenShareEnabled).toHaveBeenLastCalledWith(false, undefined);
   });
 });

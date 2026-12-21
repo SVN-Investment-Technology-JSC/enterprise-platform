@@ -70,6 +70,14 @@ function qualityOf(value: string | undefined): CallQuality {
 /** Lọc tiếng của micro: khử vọng, giảm ồn, tự cân âm lượng (cả khi bật mic lúc vào phòng lẫn bật lại giữa cuộc). */
 const AUDIO_CAPTURE = { echoCancellation: true, noiseSuppression: true, autoGainControl: true } as const;
 
+/**
+ * Chia sẻ màn hình. Âm thanh chỉ lấy từ MỘT TAB KHÁC (vd. tab đang phát video). Không cho lấy:
+ * - âm thanh hệ thống (`systemAudio: 'exclude'`): âm thanh hệ thống gồm cả tiếng cuộc gọi đang phát ra loa, gửi đi thì mọi người nghe lại giọng
+ *   của chính mình (vọng tiếng). Khử vọng của trình duyệt chỉ áp cho micro, không áp cho luồng chia sẻ.
+ * - chính tab đang gọi (`selfBrowserSurface: 'exclude'`): âm thanh tab này cũng là tiếng cuộc gọi, nên cũng vọng như trên.
+ */
+export const SCREEN_SHARE_CAPTURE = { audio: true, systemAudio: 'exclude', selfBrowserSurface: 'exclude', contentHint: 'detail' } as const;
+
 /** Mở micro; micro đã nhớ không còn (rút ra, đổi máy) thì dùng micro mặc định thay vì không có tiếng. Trả `Error` thay vì ném. */
 async function openMic(deviceId: string | undefined): Promise<LocalAudioTrack | Error> {
   const asError = (error: unknown) => (error instanceof Error ? error : new Error(String(error)));
@@ -260,8 +268,7 @@ export class LiveKitCallRoom implements CallRoom {
 
   async setScreenShare(on: boolean): Promise<boolean> {
     try {
-      // Kèm âm thanh hệ thống nếu trình duyệt cho (hộp chọn có ô "Chia sẻ âm thanh").
-      const publication = await this.room.localParticipant.setScreenShareEnabled(on, on ? { audio: true, contentHint: 'detail' } : undefined);
+      const publication = await this.room.localParticipant.setScreenShareEnabled(on, on ? SCREEN_SHARE_CAPTURE : undefined);
       this.handlers.onChange();
       return on ? Boolean(publication) : true;
     } catch {
