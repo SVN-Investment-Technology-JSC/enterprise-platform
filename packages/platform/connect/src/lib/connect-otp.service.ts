@@ -71,6 +71,20 @@ export function chooseChannel(input: { settings: OtpSettings; zaloReady: boolean
 export interface OtpRequestContext {
   readonly ip: string;
   readonly userAgent: string;
+  /** Yêu cầu đến từ app di động (header `x-connect-client: mobile`): app không giải được captcha trình duyệt nên đi đường hạn mức chặt hơn. */
+  readonly app?: boolean;
+}
+
+/**
+ * Hạn mức khi xin OTP từ app KHÔNG kèm captcha (chỉ áp khi máy chủ bật captcha): mỗi IP và mỗi số tối đa từng này mã mỗi giờ.
+ * Header của app tự khai nên kẻ xấu giả được; vì vậy đường này chặt hơn hẳn đường có captcha (cùng chặn theo IP, số, giãn cách gửi lại).
+ */
+export const APP_OTP_NO_CAPTCHA_PER_IP_HOUR = 5;
+export const APP_OTP_NO_CAPTCHA_PER_PHONE_HOUR = 3;
+
+/** Có bỏ qua captcha cho yêu cầu này không: chỉ khi từ app, máy chủ đang bật captcha và yêu cầu không mang token captcha. */
+export function skipsCaptchaForApp(input: { app: boolean | undefined; siteKey: string | null; token: unknown }): boolean {
+  return input.app === true && input.siteKey !== null && (typeof input.token !== 'string' || input.token.trim() === '');
 }
 
 export interface RequestOtpResult extends RequestOtpResponse {
@@ -224,7 +238,8 @@ export class ConnectOtpService {
 
   private async issueNow(input: IssueInput, captchaToken?: unknown): Promise<RequestOtpResult> {
     const { tenant, phone, context } = input;
-    await this.captcha.check({ token: captchaToken, ip: context.ip, action: 'connect-otp', client: context.userAgent.slice(0, 80) });
+    const appNoCaptcha = skipsCaptchaForApp({ app: context.app, siteKey: this.captcha.siteKey, token: captchaToken });
+    if (!appNoCaptcha) await this.captcha.check({ token: captchaToken, ip: context.ip, action: 'connect-otp', client: context.userAgent.slice(0, 80) });
     const settings = await this.settingsFor(tenant?.id ?? null);
     const ipHash = this.hashIp(context.ip);
     const phoneHash = this.hashPhone(phone);
@@ -238,6 +253,13 @@ export class ConnectOtpService {
     if (ipHit.count > settings.perIpHour) await this.tooMany(logTenant, ipHash, phoneHash, tail, 'ip_limit', ipHit.ttlSeconds);
     const phoneHit = await this.rates.hit(`otp:phone:${phoneHash}`, 3600);
     if (phoneHit.count > settings.perPhoneHour) await this.tooMany(logTenant, ipHash, phoneHash, tail, 'phone_limit', phoneHit.ttlSeconds);
+    if (appNoCaptcha) {
+      // Đường app không captcha: thêm hạn mức riêng, chặt hơn (đếm riêng nên không lấy mất lượt của web có captcha).
+      const appIp = await this.rates.hit(`otp:app:ip:${ipHash}`, 3600);
+      if (appIp.count > APP_OTP_NO_CAPTCHA_PER_IP_HOUR) await this.tooMany(logTenant, ipHash, phoneHash, tail, 'app_ip_limit', appIp.ttlSeconds);
+      const appPhone = await this.rates.hit(`otp:app:phone:${phoneHash}`, 3600);
+      if (appPhone.count > APP_OTP_NO_CAPTCHA_PER_PHONE_HOUR) await this.tooMany(logTenant, ipHash, phoneHash, tail, 'app_phone_limit', appPhone.ttlSeconds);
+    }
     const spacing = `otp:resend:${phoneHash}`;
     if (!(await this.rates.setFlag(spacing, settings.otpResendSeconds))) {
       await this.tooMany(logTenant, ipHash, phoneHash, tail, 'resend_too_soon', Math.max(1, await this.rates.flagTtl(spacing)));
