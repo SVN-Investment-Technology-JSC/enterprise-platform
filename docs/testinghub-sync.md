@@ -1,9 +1,13 @@
 # Đồng bộ báo giá với Testinghub
 
-Báo giá dịch vụ thí nghiệm lập ở ERP (Kinh doanh) sang Testinghub thành phiếu khối lượng, để bên thí nghiệm chốt phiếu,
-lập dự án và thử nghiệm như hiện nay.
+Hai chiều:
+- báo giá dịch vụ thí nghiệm lập ở ERP (Kinh doanh) sang Testinghub thành phiếu khối lượng, để bên thí nghiệm chốt
+  phiếu, lập dự án và thử nghiệm như hiện nay;
+- phiếu khối lượng lập bên Testinghub sang ERP thành báo giá, để Kinh doanh lập hợp đồng, theo dõi doanh thu.
 
-## Luồng
+Bản ghi tạo ở hệ nào thì sửa ở hệ đó; bên kia chỉ xem.
+
+## ERP → Testinghub
 
 1. Ở báo giá, dòng dịch vụ thí nghiệm ghi **Thiết bị**: nhà máy, cấp áp (kV), ký hiệu thiết bị. Nhập ở hộp **Thêm dòng
    báo giá** (áp cho mọi dòng của lần thêm) hoặc **Hiệu chỉnh** từng dòng. Mã dịch vụ phải trùng mã giá ở Testinghub.
@@ -22,6 +26,28 @@ lập dự án và thử nghiệm như hiện nay.
 Chỉ báo giá khách chấp nhận **sau lúc bật** mới gửi: lần chạy đầu của job ghi mốc vào
 `crm_schema.external_sync_state.enabled_at`.
 
+## Testinghub → ERP
+
+1. Job đọc danh sách thay đổi; phiếu lập bên Testinghub (không có `external_ref`) vào hàng đợi
+   `crm_schema.external_inbound`. Phiếu tạo trước lúc bật chiều này (`external_sync_state.inbound_enabled_at`) không
+   sang.
+2. Job đọc chi tiết phiếu (`GET /integrations/erp/volume-lists/:id`) rồi ghi báo giá qua đường ghi riêng của Kinh doanh
+   (không qua bảng giá, chính sách, duyệt):
+   - mỗi chỉ tiêu một dòng: mặt hàng Kho cùng mã với mã giá, số lượng, đơn giá của phiếu, VAT 0, ba ô Thiết bị theo cây
+     phiếu; chiết khấu của phiếu thành chiết khấu tổng đơn;
+   - khách: khách CRM trùng tên (bỏ dấu, hoa thường, khoảng trắng); không có thì tạo khách mới;
+   - người phụ trách: người lập phiếu, khớp nhân viên ERP theo email; không khớp thì `TESTINGHUB_DEFAULT_OWNER_ID`.
+3. Trạng thái báo giá theo phiếu: nháp → Nháp, đã chốt → Khách chấp nhận, đã huỷ hoặc xoá → Khách từ chối. Phiếu sửa khi
+   còn nháp thì báo giá ghi lại tại chỗ.
+4. Bản điều chỉnh: bản trước chưa chốt thì thành phiên bản mới của cùng báo giá; bản trước đã chốt thì thành **báo giá
+   mới** liên kết báo giá cũ (Đối tượng liên quan).
+5. Báo giá này có nhãn **Từ Testinghub #id** và bị chặn sửa, gửi duyệt, chuyển trạng thái, xoá ở ERP (409
+   `QUOTE_MANAGED_BY_TESTINGHUB`); vẫn lập hợp đồng, đơn từ báo giá đã chấp nhận được.
+
+Phiếu chưa ghi được (mã giá chưa có trong danh mục Kho, chỉ tiêu chưa có đơn giá, không tìm được người phụ trách...)
+hiện ở khung **Phiếu Testinghub chưa sang báo giá** trên trang Báo giá kèm lý do. Job thử lại sau một giờ, hoặc ngay khi
+phiếu đổi bên Testinghub.
+
 ## Cấu hình (biến môi trường của `worker` trên Coolify)
 
 | Biến | Giá trị |
@@ -29,6 +55,7 @@ Chỉ báo giá khách chấp nhận **sau lúc bật** mới gửi: lần chạ
 | `TESTINGHUB_API_URL` | `https://backend.savinatestinghub.com/api/v1` |
 | `TESTINGHUB_API_TOKEN` | API token tạo ở Testinghub › Cài đặt › API token, tài khoản "ERP đồng bộ", phạm vi ERP. Chỉ đặt ở Coolify. |
 | `TESTINGHUB_TENANT_ID` | id tenant ERP được đồng bộ (bảng `tenancy_schema.tenants` của DB nền tảng) |
+| `TESTINGHUB_DEFAULT_OWNER_ID` | (tuỳ chọn) userId người phụ trách báo giá từ Testinghub khi email người lập không khớp ai |
 
 Thiếu một trong ba biến thì job không chạy. Thu hồi token ở Testinghub là job ngừng gửi ngay.
 
@@ -41,6 +68,3 @@ Thiếu một trong ba biến thì job không chạy. Thu hồi token ở Testin
   `crm_schema.external_sync_state.last_error` và log worker dòng "Đồng bộ Testinghub lỗi kết nối"; lượt sau làm lại.
   Báo giá không bị đánh lỗi.
 
-## Chưa có
-
-Phiếu lập bên Testinghub chưa tạo báo giá ở ERP; job hiện bỏ qua các phiếu đó trong danh sách thay đổi.

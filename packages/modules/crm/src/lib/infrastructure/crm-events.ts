@@ -49,6 +49,9 @@ import {
 import { HttpOrganizationScope } from './http-organization-scope.js';
 import { HttpTestinghubClient, testinghubConfigFromEnv, type TestinghubClient, type TestinghubConfig } from './http-testinghub-client.js';
 import { TestinghubSync } from './testinghub-sync.js';
+import { TestinghubInbound } from './testinghub-inbound.js';
+import { HttpInventoryCatalogReader } from './http-inventory-catalog-reader.js';
+import { PostgresCustomerStore } from './postgres-customer.store.js';
 import type { PeopleDirectory } from '../application/sales-store.port.js';
 import { PostgresReceivableStore } from './postgres-receivable.store.js';
 import { CRM_ORDER_CREDIT_SOURCE_TYPE } from '../application/receivable-store.port.js';
@@ -309,7 +312,7 @@ export function createCrmJobs(
   const now = options.now ?? (() => new Date());
   const balances = new PostgresReceivableStore(database);
   const lastRun = new Map<string, { expiry: number; sync: number; reconcile: number }>();
-  const testinghub = testinghubSyncOf(database, options.testinghub, options.people ?? new HttpOrganizationScope());
+  const testinghub = testinghubSyncOf(database, quotes, options.testinghub, options.people ?? new HttpOrganizationScope());
   let testinghubLastRun = 0;
   return {
     ready: (tenantId) => crmTablesReady(references, pools, tenantId),
@@ -322,7 +325,7 @@ export function createCrmJobs(
           .run(tenantId)
           .then((result) => {
             if (result?.error) jobLogger.warn(`Đồng bộ Testinghub lỗi kết nối (tenant ${tenantId}): ${result.error}`);
-            else if (result && (result.sent || result.rejected || result.statusChanges)) {
+            else if (result && (result.sent || result.rejected || result.statusChanges || result.received || result.receiveFailed)) {
               jobLogger.log(`Đồng bộ Testinghub (tenant ${tenantId}): ${JSON.stringify(result)}`);
             }
           })
@@ -378,6 +381,7 @@ const TESTINGHUB_SYNC_INTERVAL_MS = 120_000;
 
 function testinghubSyncOf(
   database: CrmDatabase,
+  quotes: PostgresQuoteStore,
   option: { readonly config: TestinghubConfig; readonly client: TestinghubClient } | null | undefined,
   people: PeopleDirectory,
 ): { readonly tenantId: string; readonly sync: TestinghubSync } | null {
@@ -385,7 +389,19 @@ function testinghubSyncOf(
   const config = option?.config ?? testinghubConfigFromEnv();
   if (!config) return null;
   const client = option?.client ?? new HttpTestinghubClient(config);
-  return { tenantId: config.tenantId, sync: new TestinghubSync(database, client, config, people) };
+  // Chiều Testinghub → ERP: phiếu lập bên Testinghub thành báo giá (khách khớp tên, người phụ trách khớp email).
+  const catalog = new HttpInventoryCatalogReader();
+  const directory = new HttpOrganizationScope();
+  const inbound = new TestinghubInbound({
+    database,
+    client,
+    quotes,
+    customers: new PostgresCustomerStore(database),
+    materialsByCode: (tenantId, codes) => catalog.materialsByCode(tenantId, codes),
+    userIdsByEmail: (tenantId) => directory.userIdsByEmail(tenantId),
+    defaultOwnerId: process.env['TESTINGHUB_DEFAULT_OWNER_ID']?.trim().toLowerCase() || null,
+  });
+  return { tenantId: config.tenantId, sync: new TestinghubSync(database, client, config, people, inbound) };
 }
 
 /** Áp kết quả hồ sơ đã kết thúc mà chưa nhận được sự kiện, như consumer (T3-20). */

@@ -570,6 +570,18 @@ $border: var(--ep-border, var(--ept-neutral-200, #e6e9ee));
   gap: 6px;
 }
 
+.inboundList {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 2px;
+}
+
+.inboundMeta {
+  color: $muted;
+  font-size: 12px;
+}
+
 .lineDevice {
   color: $muted;
   font-size: 12px;

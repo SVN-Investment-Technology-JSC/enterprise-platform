@@ -312,6 +312,18 @@ export const TESTINGHUB_VOLUME_STATUS_LABELS: Readonly<Record<string, string>> =
   cancelled: 'Đã huỷ',
 };
 
+/** Phiếu lập bên Testinghub chưa thành báo giá ERP (đang chờ hoặc lỗi, ví dụ mã dịch vụ chưa có ở Kho). */
+export interface QuoteExternalInboundItem {
+  readonly externalId: string;
+  readonly versionNo: number;
+  readonly status: 'PENDING' | 'ERROR';
+  /** "Mã phiếu · khách · phạm vi"; rỗng khi chưa đọc được phiếu. */
+  readonly title: string | null;
+  readonly error: string | null;
+  readonly attempts: number;
+  readonly updatedAt: string;
+}
+
 /**
  * Liên kết của báo giá với hệ ngoài (phiếu khối lượng Testinghub). `origin`: `ERP` là báo giá lập ở ERP đã gửi sang,
  * `EXTERNAL` là báo giá tạo từ phiếu lập bên đó. Chưa gửi được thì `externalId` rỗng và `error` là lý do.

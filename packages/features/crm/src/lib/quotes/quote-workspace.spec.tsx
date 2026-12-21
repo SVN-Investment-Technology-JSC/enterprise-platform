@@ -208,6 +208,7 @@ const mockApi = {
   getMyQuoteSavedItems: jest.fn(),
   saveMyQuoteSavedItems: jest.fn(),
   listQuoteExtraFieldLabels: jest.fn(),
+  loadTestinghubInbound: jest.fn().mockResolvedValue([]),
 };
 jest.mock('../crm-api', () => ({
   errorMessage: (cause: { message?: string } | undefined, fallback: string) => cause?.message || fallback,
@@ -220,6 +221,7 @@ jest.mock('../crm-api', () => ({
       'listSalesOrganizations', 'getSalesOrganization', 'getMyTasks', 'deleteQuote', 'loadQuoteLinePickerSettings', 'listCatalogTradeCategories',
       'listPriceLists', 'getMyQuoteSavedFields', 'saveMyQuoteSavedFields', 'listQuoteExtraFieldLabels', 'addQuoteLine',
       'getMyQuoteSavedColumns', 'saveMyQuoteSavedColumns', 'getMyQuoteSavedLayout', 'saveMyQuoteSavedLayout', 'getMyQuoteSavedItems', 'saveMyQuoteSavedItems',
+      'loadTestinghubInbound',
     ].map((name) => [name, (...args: unknown[]) => mockApi[name as keyof typeof mockApi](...args)]),
   ),
 }));

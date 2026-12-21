@@ -24,6 +24,7 @@ import {
   type QuoteHistoryEntry,
   type QuoteLine,
   type QuoteExternalLink,
+  type QuoteExternalInboundItem,
   type QuoteProcedureLink,
   type QuoteStatus,
   type QuoteSummary,
@@ -102,6 +103,7 @@ interface HeadRow {
   created_at: Date;
   updated_at: Date;
   cursor_at: string;
+  external_origin: 'ERP' | 'EXTERNAL' | null;
 }
 
 interface VersionRow {
@@ -216,7 +218,7 @@ const HEAD_COLUMNS = `
   q.id, q.code, q.opportunity_id, o.name AS opportunity_name, q.customer_id, c.code AS customer_code,
   c.name AS customer_name, c.group_id AS customer_group_id, q.owner_user_id, q.status, q.current_version,
   v.quote_name, q.valid_until::text AS valid_until, q.accepted_version, q.converted_at, v.total_amount, q.created_at, q.updated_at,
-  ${cursorAt('q.updated_at')} AS cursor_at`;
+  q.external_origin, ${cursorAt('q.updated_at')} AS cursor_at`;
 
 const HEAD_FROM = `
   FROM crm_schema.quotes q
@@ -439,6 +441,7 @@ export class PostgresQuoteStore implements QuoteStore {
       ownerUserId: head.owner_user_id,
       status: head.status,
       currentVersion: head.current_version,
+      externalOrigin: head.external_origin ?? null,
     };
     return { head: quoteHead, version };
   }
@@ -768,6 +771,36 @@ export class PostgresQuoteStore implements QuoteStore {
       }
       return due.rows.length;
     });
+  }
+
+  async externalInbound(tenantId: string): Promise<QuoteExternalInboundItem[]> {
+    const pool = await this.database.pool(tenantId);
+    const ready = await pool.query<{ ready: boolean }>(`SELECT to_regclass('crm_schema.external_inbound') IS NOT NULL AS ready`);
+    if (ready.rows[0]?.ready !== true) return [];
+    const result = await pool.query<{
+      external_id: string;
+      version_no: number;
+      status: 'PENDING' | 'ERROR';
+      title: string | null;
+      error: string | null;
+      attempts: number;
+      updated_at: Date;
+    }>(
+      `SELECT external_id, version_no, status, title, error, attempts, updated_at
+         FROM crm_schema.external_inbound
+        WHERE status <> 'DONE'
+        ORDER BY updated_at DESC, external_id
+        LIMIT 100`,
+    );
+    return result.rows.map((row) => ({
+      externalId: row.external_id,
+      versionNo: row.version_no,
+      status: row.status,
+      title: row.title,
+      error: row.error,
+      attempts: row.attempts,
+      updatedAt: toIso(row.updated_at) ?? '',
+    }));
   }
 
   async reversalCheck(tenantId: string, instanceOrLinkId: string): Promise<{ allowed: boolean; reason?: string }> {

@@ -1,3 +1,4 @@
+import type { TestinghubVolumeDetail, TestinghubVolumeDevice } from '../domain/testinghub-inbound.js';
 import type { TestinghubVolumePayload } from '../domain/testinghub-volume.js';
 
 /**
@@ -37,6 +38,8 @@ export interface TestinghubChange {
   readonly volumeCode: string | null;
   readonly externalRef: string | null;
   readonly deleted: boolean;
+  /** Lúc tạo phiếu (ISO); rỗng khi Testinghub không trả. */
+  readonly createdAt: string | null;
 }
 
 export interface TestinghubChangesPage {
@@ -48,6 +51,8 @@ export interface TestinghubChangesPage {
 export interface TestinghubClient {
   importVolumeList(payload: TestinghubVolumePayload): Promise<TestinghubImported>;
   changes(after: string | null, limit: number): Promise<TestinghubChangesPage>;
+  /** Chi tiết một phiếu; rỗng khi phiếu không còn. */
+  volumeList(id: string): Promise<TestinghubVolumeDetail | null>;
 }
 
 /** Testinghub từ chối nội dung (400, 404): ghi lên báo giá, không thử lại tới khi báo giá đổi hoặc quá thời gian chờ. */
@@ -96,10 +101,24 @@ export class HttpTestinghubClient implements TestinghubClient {
         volumeCode: typeof row['volume_code'] === 'string' ? row['volume_code'] : null,
         externalRef: typeof row['external_ref'] === 'string' ? row['external_ref'] : null,
         deleted: row['deleted'] === true,
+        createdAt: typeof row['created_at'] === 'string' ? row['created_at'] : null,
       })),
       cursor,
       hasMore: body?.['has_more'] === true,
     };
+  }
+
+  async volumeList(id: string): Promise<TestinghubVolumeDetail | null> {
+    let body: Record<string, unknown> | null;
+    try {
+      body = await this.call('GET', `/integrations/erp/volume-lists/${encodeURIComponent(id)}`);
+    } catch (error) {
+      if (error instanceof TestinghubRejectedError && error.status === 404) return null;
+      throw error;
+    }
+    const data = body?.['data'];
+    if (!data || typeof data !== 'object') return null;
+    return parseVolumeDetail(data as Record<string, unknown>);
   }
 
   private async call(method: 'GET' | 'POST', path: string, payload?: unknown): Promise<Record<string, unknown> | null> {
@@ -124,4 +143,63 @@ export class HttpTestinghubClient implements TestinghubClient {
     const message = typeof body?.['message'] === 'string' ? ` ${body['message']}` : '';
     throw new TestinghubUnavailableError(`Testinghub trả ${response.status}.${message}`);
   }
+}
+
+const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null);
+const numberOrNull = (value: unknown): number | null => {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+};
+
+/**
+ * Chi tiết phiếu Testinghub (`GET /integrations/erp/volume-lists/:id`) thành nội dung phẳng: mỗi nút thiết bị một thiết
+ * bị, nhà máy là nút `plant` gần nhất phía trên, cấp áp là `effective_voltage_kv`, chỉ tiêu lấy số lượng thực.
+ */
+export function parseVolumeDetail(data: Record<string, unknown>): TestinghubVolumeDetail {
+  const nodes = Array.isArray(data['nodes']) ? (data['nodes'] as Record<string, unknown>[]) : [];
+  const byId = new Map(nodes.map((node) => [String(node['volume_node_id']), node]));
+  const plantOf = (node: Record<string, unknown>): string => {
+    let current: Record<string, unknown> | undefined = node;
+    for (let depth = 0; current && depth < 20; depth += 1) {
+      if (current['node_type'] === 'plant') return text(current['node_name']) ?? '';
+      const parent: unknown = current['parent_id'];
+      current = parent === null || parent === undefined ? undefined : byId.get(String(parent));
+    }
+    return '';
+  };
+  const devices = nodes
+    .filter((node) => node['node_type'] === 'device')
+    .map((node): TestinghubVolumeDevice => {
+      const indicators = Array.isArray(node['indicators']) ? (node['indicators'] as Record<string, unknown>[]) : [];
+      return {
+        plantName: plantOf(node),
+        voltageKv: numberOrNull(node['effective_voltage_kv'] ?? node['voltage_kv']),
+        deviceName: text(node['node_name']) ?? '',
+        indicators: indicators.map((indicator) => ({
+          priceCode: text(indicator['price_code']),
+          categoryName: text(indicator['testing_category_name']) ?? '',
+          quantity: numberOrNull(indicator['effective_quantity']) ?? numberOrNull(indicator['quantity']) ?? 1,
+          unitPrice: numberOrNull(indicator['unit_price']),
+        })),
+      };
+    });
+  const root = data['root_volume_list_id'];
+  return {
+    id: String(data['volume_list_id']),
+    rootId: root === null || root === undefined ? null : String(root),
+    versionNo: Number(data['version_no']) || 1,
+    status: text(data['volume_status']) ?? 'draft',
+    code: text(data['volume_code']),
+    externalRef: text(data['external_ref']),
+    customerName: text(data['customer_name']) ?? '',
+    customerAddress: text(data['customer_address']),
+    scopeName: text(data['scope_name']) ?? '',
+    receivedDate: text(data['received_date']),
+    note: text(data['volume_note']),
+    discountPercent: numberOrNull(data['discount_percent']) ?? 0,
+    createdByEmail: text(data['created_by_email'])?.toLowerCase() ?? null,
+    createdByName: text(data['created_by_name']),
+    devices,
+  };
 }
