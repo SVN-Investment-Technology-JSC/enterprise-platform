@@ -30,6 +30,8 @@ export {
   ChatInfoMore,
   ChatInfoNotice,
   ChatInfoPanel,
+  ChatInfoQuick,
+  ChatInfoQuickRow,
   ChatInfoRow,
   ChatInfoSection,
 } from './lib/info-kit';

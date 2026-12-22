@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { ConnectChatListLoader, ConnectChatListThread, ConnectInviteButton, customerPreview, resetCapsForTest, toChatListItem } from './chat-list';
+import { resetViewingForTest, retainViewing } from './viewing';
 
 let mockRealtime: ((event: { event: string }) => void) | undefined;
 jest.mock('@enterprise-platform/shared-ui', () => ({
@@ -17,9 +18,11 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
 jest.mock('@enterprise-platform/feature-chat/connect-call', () => ({ startConnectCall: jest.fn() }));
 jest.mock('qrcode', () => ({ __esModule: true, default: { toDataURL: () => Promise.resolve('data:image/png;base64,AA') } }));
 jest.mock('./staff-chat-thread', () => ({ StaffChatThread: (props: { header?: ReactNode; conversationId: string }) => <div data-testid="thread" data-id={props.conversationId}>{props.header}</div> }));
+jest.mock('./group-panel', () => ({ GroupPanel: () => null }));
+jest.mock('./shared-sections', () => ({ SharedSections: () => null }));
 jest.mock('./connect-api', () => ({
   createBackend: () => ({ kind: 'staff' }),
-  staffApi: { capabilities: jest.fn(), chatList: jest.fn(), quickInvite: jest.fn(), conversation: jest.fn(), resendLink: jest.fn() },
+  staffApi: { capabilities: jest.fn(), chatList: jest.fn(), quickInvite: jest.fn(), conversation: jest.fn(), resendLink: jest.fn(), labels: jest.fn(), access: jest.fn(), notes: jest.fn(), people: jest.fn(), inviteColleagues: jest.fn(), createGroup: jest.fn(), customers: jest.fn() },
 }));
 const { staffApi } = require('./connect-api') as { staffApi: Record<string, jest.Mock> };
 
@@ -140,8 +143,59 @@ describe('Connect trong danh sách chat nội bộ', () => {
     fireEvent.click(await within(thread).findByRole('button', { name: 'Link mời' }));
     const dialog = await screen.findByRole('dialog', { name: 'Gửi lại link' });
     await waitFor(() => expect((within(dialog).getByLabelText('Link') as HTMLInputElement).value).toBe('connect.svndts.com/savina/moi/new'));
-    expect(within(thread).getByRole('link', { name: 'Thông tin khách' }).getAttribute('href')).toBe('/customers?conversation=k1');
     fireEvent.click(within(thread).getByRole('button', { name: 'Quay lại danh sách' }));
     expect(onBack).toHaveBeenCalled();
+  });
+
+  it('Loader: hội thoại đang mở trước mắt (khung đang hiện) không bật số chưa đọc; đóng khung thì số hiện lại', async () => {
+    resetViewingForTest();
+    staffApi.chatList.mockResolvedValue({ items: [conv({ unreadCount: 3 }), conv({ id: 'k2', unreadCount: 1 })], unreadTotal: 4 });
+    const onItems = jest.fn();
+    const release = retainViewing('k1');
+    const view = render(<ConnectChatListLoader onItems={onItems} version={0} meId={ME} />);
+    await waitFor(() => expect(onItems).toHaveBeenCalled());
+    expect(onItems.mock.calls[0][0].map((i: { id: string; unreadCount: number }) => [i.id, i.unreadCount])).toEqual([['k1', 0], ['k2', 1]]);
+    release();
+    view.rerender(<ConnectChatListLoader onItems={onItems} version={1} meId={ME} />);
+    await waitFor(() => expect(onItems).toHaveBeenCalledTimes(2));
+    expect(onItems.mock.calls[1][0].map((i: { unreadCount: number }) => i.unreadCount)).toEqual([3, 1]);
+  });
+
+  it('nút Thông tin khách mở cột thông tin dạng ngăn trượt ngay trong khung (có Giao trao đổi, Chuyển phụ trách, Tạo nhóm); Esc / bấm ra ngoài là đóng', async () => {
+    staffApi.capabilities.mockResolvedValue(caps({ canManageGroups: true }));
+    staffApi.conversation.mockResolvedValue(conv({ customer: customer({ pending: false }) }));
+    staffApi.access.mockResolvedValue({ shareLevel: 'private', ownerUserId: ME, ownerName: 'Tôi', canShare: true, colleagues: [], shares: [], activity: [] });
+    staffApi.notes.mockResolvedValue([]);
+    staffApi.labels.mockResolvedValue([]);
+    staffApi.people.mockResolvedValue({ people: [{ id: 'u-an', fullName: 'Nguyễn An', email: '' }] });
+    staffApi.customers.mockResolvedValue([]);
+    staffApi.createGroup.mockResolvedValue({ id: 'g1' });
+    const onOpen = jest.fn();
+    const onChanged = jest.fn();
+    render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={onChanged} onOpen={onOpen} />);
+    const thread = await screen.findByTestId('thread');
+    const infoButton = await within(thread).findByRole('button', { name: 'Thông tin khách' });
+    fireEvent.click(infoButton);
+    const panel = await screen.findByRole('complementary', { name: 'Thông tin khách' });
+    const row = within(panel).getByRole('group', { name: 'Thao tác với khách' });
+    expect(within(row).getAllByRole('button').map((b) => b.textContent)).toEqual(['Giao trao đổi', 'Chuyển phụ trách', 'Tạo nhóm', 'Cấp lại link vào']);
+    expect(infoButton.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Thông tin khách' })).toBeNull());
+
+    fireEvent.click(infoButton);
+    await screen.findByRole('complementary', { name: 'Thông tin khách' });
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng thông tin' }));
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Thông tin khách' })).toBeNull());
+
+    // Tạo nhóm từ cột thông tin: nhóm mới mở ngay trong khung chat (onOpen của khung chat nội bộ).
+    fireEvent.click(infoButton);
+    const again = await screen.findByRole('complementary', { name: 'Thông tin khách' });
+    fireEvent.click(within(again).getByRole('button', { name: 'Tạo nhóm' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Tạo nhóm khách' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo nhóm' }));
+    await waitFor(() => expect(staffApi.createGroup).toHaveBeenCalledWith({ title: 'Nhóm Chị Mai', customerIds: ['cus-1'], staffUserIds: [] }));
+    expect(onOpen).toHaveBeenCalledWith('g1');
+    expect(onChanged).toHaveBeenCalled();
   });
 });

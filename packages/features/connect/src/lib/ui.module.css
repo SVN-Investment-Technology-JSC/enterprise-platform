@@ -121,6 +121,13 @@ aside.info { display: flex; flex-direction: column; width: auto; min-width: 0; m
 .box { display: grid; gap: 8px; }
 .boxHead { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
 .scrim { display: none; }
+/* Cột thông tin khách dạng NGĂN TRƯỢT đè lên khung chat (khung chat khách trong danh sách Tin nhắn: khung nổi ~360px, trang chat của trợ lý), ở mọi bề rộng. */
+aside.info.slideInfo { display: flex; position: absolute; top: 0; right: 0; bottom: 0; width: min(340px, 100%); z-index: 20; box-shadow: -10px 0 28px var(--shade); }
+.slideScrim { position: absolute; inset: 0; z-index: 19; border: 0; padding: 0; background: rgba(18, 28, 43, 0.28); cursor: default; }
+@container (max-width: 419px) {
+  .hideTiny { display: none; }
+  aside.info.slideInfo { width: 100%; }
+}
 
 @container (max-width: 1019px) {
   .layout, .layout[data-info='closed'] { grid-template-columns: minmax(240px, 290px) minmax(0, 1fr); }

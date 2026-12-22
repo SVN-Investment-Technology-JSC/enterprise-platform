@@ -39,8 +39,11 @@ export interface ChatListSource {
   readonly Loader: ComponentType<{ readonly onItems: (items: readonly ChatListItem[]) => void; readonly version: number; readonly me: ChatListViewer }>;
   /** Nút ở thanh công cụ của danh sách (ví dụ "Mời khách"). `onOpen` mở một mục; `onChanged` xin tải lại danh sách. */
   readonly Toolbar?: ComponentType<{ readonly onOpen: (id: string) => void; readonly onChanged: () => void; readonly me: ChatListViewer }>;
-  /** Khung hội thoại bên phải khi mở một mục. */
-  readonly Thread: ComponentType<{ readonly id: string; readonly me: ChatListViewer; readonly onBack: () => void; readonly onChanged: () => void }>;
+  /**
+   * Khung hội thoại bên phải khi mở một mục. `onOpen` (tuỳ chọn) chuyển khung sang một hội thoại khác của cùng nguồn (ví dụ nhóm vừa tạo từ cột thông tin khách),
+   * kể cả khi hội thoại đó không có trong danh sách.
+   */
+  readonly Thread: ComponentType<{ readonly id: string; readonly me: ChatListViewer; readonly onBack: () => void; readonly onChanged: () => void; readonly onOpen?: (id: string) => void }>;
 }
 
 let current: ChatListSource | null = null;

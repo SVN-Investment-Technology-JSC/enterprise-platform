@@ -3,6 +3,7 @@
 import { ChevronDown, Film, X } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
 import styles from './chat.module.scss';
+import info from './group-info.module.scss';
 
 /**
  * Khối giao diện của cột "Thông tin hội thoại" (chat nội bộ) cho nơi khác dựng cột thông tin cùng kiểu, ví dụ Khách hàng (SVN Connect):
@@ -51,6 +52,36 @@ export function ChatInfoChip({ icon, children, title, disabled, onClick }: { rea
   return (
     <button type="button" className={styles.infoChip} title={title} disabled={disabled} onClick={onClick}>
       {icon}
+      {children}
+    </button>
+  );
+}
+
+/**
+ * Hàng nút nhanh dạng TRÒN dưới tên (cùng kiểu `InfoQuickActions` của chat nội bộ: Tắt thông báo, Ghim, Tạo nhóm...): biểu tượng trong vòng tròn, chữ nhỏ bên dưới,
+ * tự chia cột theo bề rộng cột thông tin (hẹp thì xuống dòng).
+ */
+export function ChatInfoQuickRow({ label = 'Thao tác nhanh', children }: { readonly label?: string; readonly children: ReactNode }) {
+  return (
+    <div className={info.quickRow} role="group" aria-label={label}>
+      {children}
+    </div>
+  );
+}
+
+export function ChatInfoQuick({ icon, children, title, pressed, disabled, onClick }: {
+  readonly icon: ReactNode;
+  readonly children: ReactNode;
+  readonly title?: string;
+  readonly pressed?: boolean;
+  readonly disabled?: boolean;
+  readonly onClick: () => void;
+}) {
+  return (
+    <button type="button" className={info.quick} title={title} aria-pressed={pressed} disabled={disabled} onClick={onClick}>
+      <span className={info.quickIcon} aria-hidden="true">
+        {icon}
+      </span>
       {children}
     </button>
   );
