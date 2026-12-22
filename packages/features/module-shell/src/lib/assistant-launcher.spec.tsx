@@ -173,6 +173,23 @@ describe('AssistantLauncher + Screen Agent', () => {
       window.location.origin,
     );
 
+    // Trợ lý chuyển mục (đổi hash) rồi báo tiến độ: khung chat không được tải lại, nếu không mất hội thoại và kết quả
+    const frameSrc = iframe.getAttribute('src');
+    await act(async () => {
+      window.location.hash = '#contracts';
+      capturedCallbacks.onHudChange?.({
+        runId: 'run-msg-1',
+        task: 'Mở danh sách hợp đồng',
+        status: 'running',
+        step: 2,
+        maxSteps: 12,
+        actionLabel: 'Đang quan sát bước 2/12...',
+      });
+    });
+    expect(screen.getByTitle('Trợ lý Savina')).toBe(iframe);
+    expect(iframe.getAttribute('src')).toBe(frameSrc);
+    window.location.hash = '';
+
     // Khung chat gửi screenStop -> gọi stop()
     await act(async () => {
       window.dispatchEvent(

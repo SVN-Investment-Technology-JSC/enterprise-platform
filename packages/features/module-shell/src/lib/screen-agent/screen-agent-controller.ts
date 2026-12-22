@@ -70,6 +70,15 @@ function setMaskPassThrough(enabled: boolean): void {
   window.dispatchEvent(new CustomEvent(enabled ? PASS_THROUGH_ENABLE_EVENT : PASS_THROUGH_DISABLE_EVENT));
 }
 
+/** Cuộn tới phần tử nếu tâm của nó đang ngoài màn hình, để xét đúng chỗ sắp bấm và người dùng thấy nút khi được hỏi. */
+function revealElement(element: HTMLElement): void {
+  const rect = element.getBoundingClientRect();
+  const x = rect.left + rect.width / 2;
+  const y = rect.top + rect.height / 2;
+  if (x >= 0 && y >= 0 && x <= window.innerWidth && y <= window.innerHeight) return;
+  element.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'instant' });
+}
+
 function createAbortError(message: string): Error {
   const error = new Error(message);
   error.name = 'AbortError';
@@ -540,6 +549,7 @@ export class ErpScreenAgent {
             return res.message;
           }
 
+          revealElement(element);
           const rect = element.getBoundingClientRect();
           const centerX = rect.left + rect.width / 2;
           const centerY = rect.top + rect.height / 2;
