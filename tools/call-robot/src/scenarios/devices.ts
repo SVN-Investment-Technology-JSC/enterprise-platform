@@ -1,7 +1,7 @@
 /** Nhiều thiết bị cùng tài khoản, đua huỷ/nghe, bấm nghe hai lần, hai người gọi cùng lúc, nhận máy mà không vào phòng. */
 import type { Device } from '../browser';
 import type { Scenario } from '../framework';
-import { after, connectPair, countEvents, dismiss, noteCard, ringStoppedAt, sleep, timeline } from './helpers';
+import { after, countEvents, dismiss, noteCard, ringStoppedAt, sleep, timeline } from './helpers';
 
 export const S08: Scenario = {
   id: '08-hai-thiet-bi-nghe',
