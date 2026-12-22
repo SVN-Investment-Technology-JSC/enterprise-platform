@@ -35,6 +35,15 @@ export function ipBucket(ip: string): string {
 }
 
 /** Địa chỉ đã che để hiển thị cho người duyệt (203.0.113.x; IPv6 chỉ giữ 3 nhóm đầu). */
+/**
+ * IP gốc của client để LƯU (theo yêu cầu pháp lý: nhật ký truy cập có IP): `request.ip` đã lấy đúng IP thật qua `trust proxy` (xem apps/api main.ts);
+ * bỏ tiền tố IPv4-mapped `::ffff:`, tối đa 64 ký tự; không có thì null.
+ */
+export function clientIp(ip: string | undefined | null): string | null {
+  const value = (ip ?? '').trim().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '');
+  return value && value !== 'unknown' ? value.slice(0, 64) : null;
+}
+
 export function maskIp(ip: string): string {
   if (!ip) return '';
   if (ip.includes(':')) return `${ipBucket(ip).split(':').slice(0, 3).join(':')}::/48`;
@@ -242,27 +251,28 @@ export class ConnectOtpService {
     if (!appNoCaptcha) await this.captcha.check({ token: captchaToken, ip: context.ip, action: 'connect-otp', client: context.userAgent.slice(0, 80) });
     const settings = await this.settingsFor(tenant?.id ?? null);
     const ipHash = this.hashIp(context.ip);
+    const ip = clientIp(context.ip);
     const phoneHash = this.hashPhone(phone);
     const logTenant = tenant?.id ?? '00000000-0000-0000-0000-000000000000';
     const tail = phone.slice(-3);
 
     const lockTtl = await this.rates.flagTtl(`otp:lock:${phoneHash}`);
-    if (lockTtl > 0) await this.tooMany(logTenant, ipHash, phoneHash, tail, 'locked', lockTtl);
+    if (lockTtl > 0) await this.tooMany(logTenant, ipHash, ip, phoneHash, tail, 'locked', lockTtl);
     // 1. Giới hạn theo IP, số điện thoại, giãn cách gửi lại: áp cho MỌI yêu cầu nên không tiết lộ danh tính có thật hay không.
     const ipHit = await this.rates.hit(`otp:ip:${ipHash}`, 3600);
-    if (ipHit.count > settings.perIpHour) await this.tooMany(logTenant, ipHash, phoneHash, tail, 'ip_limit', ipHit.ttlSeconds);
+    if (ipHit.count > settings.perIpHour) await this.tooMany(logTenant, ipHash, ip, phoneHash, tail, 'ip_limit', ipHit.ttlSeconds);
     const phoneHit = await this.rates.hit(`otp:phone:${phoneHash}`, 3600);
-    if (phoneHit.count > settings.perPhoneHour) await this.tooMany(logTenant, ipHash, phoneHash, tail, 'phone_limit', phoneHit.ttlSeconds);
+    if (phoneHit.count > settings.perPhoneHour) await this.tooMany(logTenant, ipHash, ip, phoneHash, tail, 'phone_limit', phoneHit.ttlSeconds);
     if (appNoCaptcha) {
       // Đường app không captcha: thêm hạn mức riêng, chặt hơn (đếm riêng nên không lấy mất lượt của web có captcha).
       const appIp = await this.rates.hit(`otp:app:ip:${ipHash}`, 3600);
-      if (appIp.count > APP_OTP_NO_CAPTCHA_PER_IP_HOUR) await this.tooMany(logTenant, ipHash, phoneHash, tail, 'app_ip_limit', appIp.ttlSeconds);
+      if (appIp.count > APP_OTP_NO_CAPTCHA_PER_IP_HOUR) await this.tooMany(logTenant, ipHash, ip, phoneHash, tail, 'app_ip_limit', appIp.ttlSeconds);
       const appPhone = await this.rates.hit(`otp:app:phone:${phoneHash}`, 3600);
-      if (appPhone.count > APP_OTP_NO_CAPTCHA_PER_PHONE_HOUR) await this.tooMany(logTenant, ipHash, phoneHash, tail, 'app_phone_limit', appPhone.ttlSeconds);
+      if (appPhone.count > APP_OTP_NO_CAPTCHA_PER_PHONE_HOUR) await this.tooMany(logTenant, ipHash, ip, phoneHash, tail, 'app_phone_limit', appPhone.ttlSeconds);
     }
     const spacing = `otp:resend:${phoneHash}`;
     if (!(await this.rates.setFlag(spacing, settings.otpResendSeconds))) {
-      await this.tooMany(logTenant, ipHash, phoneHash, tail, 'resend_too_soon', Math.max(1, await this.rates.flagTtl(spacing)));
+      await this.tooMany(logTenant, ipHash, ip, phoneHash, tail, 'resend_too_soon', Math.max(1, await this.rates.flagTtl(spacing)));
     }
 
     // 2. Hạn mức OTP của doanh nghiệp (ngày, tháng) do super admin đặt, khi mã gắn với một doanh nghiệp.
@@ -272,7 +282,7 @@ export class ConnectOtpService {
         await this.limits.assertWithin(tenant.id, CONNECT_LIMIT_OTP_MONTH, 1);
       } catch (error) {
         if (error instanceof HttpException && error.getStatus() === 402) {
-          await this.platform.logOtp({ tenantId: tenant.id, channel: 'none', outcome: 'throttled', phoneHash, phoneTail: tail, ipHash, errorCode: 'tenant_quota', messageId: null }).catch(() => undefined);
+          await this.platform.logOtp({ tenantId: tenant.id, channel: 'none', outcome: 'throttled', phoneHash, phoneTail: tail, ipHash, ip, errorCode: 'tenant_quota', messageId: null }).catch(() => undefined);
           throw new HttpException({ statusCode: 429, code: 'OTP_QUOTA', message: 'Doanh nghiệp tạm thời chưa gửi thêm mã xác nhận được. Vui lòng thử lại sau hoặc liên hệ doanh nghiệp.' }, HttpStatus.TOO_MANY_REQUESTS);
         }
         throw error;
@@ -286,7 +296,7 @@ export class ConnectOtpService {
     await this.platform.insertOtp({
       id: requestId, purpose: input.purpose, tenantId: tenant?.id ?? null, identityId: input.identity?.id ?? null, accountId: input.accountId ?? null, phone,
       channel: provider ? channel : 'none', invitationHash: input.invitationHash, codeHash: this.codeHash(requestId, provider ? code : randomUUID()), status: provider ? 'pending' : 'suppressed',
-      maxAttempts: settings.otpMaxAttempts, ttlSeconds: settings.otpTtlSeconds, resendSeconds: settings.otpResendSeconds, ipHash,
+      maxAttempts: settings.otpMaxAttempts, ttlSeconds: settings.otpTtlSeconds, resendSeconds: settings.otpResendSeconds, ipHash, ip,
     });
 
     if (provider) {
@@ -294,22 +304,22 @@ export class ConnectOtpService {
         const sent = await provider.send({ requestId, tenantId: logTenant, tenantName: tenant?.name ?? 'SVN Connect', phoneE164: phone, code, ttlSeconds: settings.otpTtlSeconds });
         await this.platform.setOtpDelivery(requestId, sent.messageId, 'pending');
         if (tenant) await (await this.databases.pool(tenant.id)).query(`INSERT INTO connect_schema.otp_ledger (channel) VALUES ($1)`, [channel]).catch(() => undefined);
-        await this.platform.logOtp({ tenantId: logTenant, channel, outcome: 'sent', phoneHash, phoneTail: tail, ipHash, errorCode: null, messageId: sent.messageId }).catch(() => undefined);
+        await this.platform.logOtp({ tenantId: logTenant, channel, outcome: 'sent', phoneHash, phoneTail: tail, ipHash, ip, errorCode: null, messageId: sent.messageId }).catch(() => undefined);
       } catch (error) {
         // Không lộ lỗi gửi cho người gọi (có thể suy ra số có Zalo hay không); ghi nhật ký cho super admin xem.
         const errorCode = error instanceof Error && 'code' in error ? String((error as { code: unknown }).code).slice(0, 40) : 'send_error';
         this.logger.warn(`Gửi OTP (${channel}) lỗi: ${errorCode}`);
         await this.platform.setOtpDelivery(requestId, null, 'suppressed');
-        await this.platform.logOtp({ tenantId: logTenant, channel, outcome: 'failed', phoneHash, phoneTail: tail, ipHash, errorCode, messageId: null }).catch(() => undefined);
+        await this.platform.logOtp({ tenantId: logTenant, channel, outcome: 'failed', phoneHash, phoneTail: tail, ipHash, ip, errorCode, messageId: null }).catch(() => undefined);
       }
     } else {
-      await this.platform.logOtp({ tenantId: logTenant, channel: 'none', outcome: 'suppressed', phoneHash, phoneTail: tail, ipHash, errorCode: input.eligible ? 'no_channel' : 'not_eligible', messageId: null }).catch(() => undefined);
+      await this.platform.logOtp({ tenantId: logTenant, channel: 'none', outcome: 'suppressed', phoneHash, phoneTail: tail, ipHash, ip, errorCode: input.eligible ? 'no_channel' : 'not_eligible', messageId: null }).catch(() => undefined);
     }
     return { requestId, expiresInSeconds: settings.otpTtlSeconds, resendAfterSeconds: settings.otpResendSeconds };
   }
 
-  private async tooMany(tenantId: string, ipHash: string, phoneHash: string, tail: string, reason: string, retryAfter: number): Promise<never> {
-    await this.platform.logOtp({ tenantId, channel: 'none', outcome: 'throttled', phoneHash, phoneTail: tail, ipHash, errorCode: reason, messageId: null }).catch(() => undefined);
+  private async tooMany(tenantId: string, ipHash: string, ip: string | null, phoneHash: string, tail: string, reason: string, retryAfter: number): Promise<never> {
+    await this.platform.logOtp({ tenantId, channel: 'none', outcome: 'throttled', phoneHash, phoneTail: tail, ipHash, ip, errorCode: reason, messageId: null }).catch(() => undefined);
     throw new HttpException({ statusCode: 429, code: 'OTP_RATE_LIMITED', message: 'Bạn yêu cầu mã quá nhanh. Vui lòng thử lại sau ít phút.', retryAfterSeconds: retryAfter }, HttpStatus.TOO_MANY_REQUESTS);
   }
 

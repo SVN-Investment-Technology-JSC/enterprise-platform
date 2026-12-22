@@ -133,12 +133,12 @@ export interface SessionRow {
 
 export async function insertSession(
   db: Db,
-  input: { accountId: string; tenantId: string; refreshHash: string; userAgent: string; ipHash: string | null; platform: string; ttlDays: number; identitySessionId?: string | null },
+  input: { accountId: string; tenantId: string; refreshHash: string; userAgent: string; ipHash: string | null; ip?: string | null; platform: string; ttlDays: number; identitySessionId?: string | null },
 ): Promise<string> {
   const result = await db.query<{ id: string }>(
-    `INSERT INTO connect_schema.customer_sessions (account_id, tenant_id, refresh_hash, user_agent, ip_hash, platform, expires_at, identity_session_id)
-     VALUES ($1, $2, $3, $4, $5, $6, ${sessionExpirySql('$6::varchar', '$7')}, $8) RETURNING id`,
-    [input.accountId, input.tenantId, input.refreshHash, input.userAgent.slice(0, 300), input.ipHash, input.platform, String(input.ttlDays), input.identitySessionId ?? null],
+    `INSERT INTO connect_schema.customer_sessions (account_id, tenant_id, refresh_hash, user_agent, ip_hash, platform, expires_at, identity_session_id, ip, last_ip)
+     VALUES ($1, $2, $3, $4, $5, $6, ${sessionExpirySql('$6::varchar', '$7')}, $8, $9, $9) RETURNING id`,
+    [input.accountId, input.tenantId, input.refreshHash, input.userAgent.slice(0, 300), input.ipHash, input.platform, String(input.ttlDays), input.identitySessionId ?? null, input.ip ?? null],
   );
   return result.rows[0].id;
 }
@@ -169,12 +169,13 @@ export async function sessionByRefresh(db: Db, refreshHash: string): Promise<{ i
  * (không bao giờ rút ngắn), để khách dùng đều đặn không phải vào lại bằng link. Phiên đã thu hồi hoặc đã hết hạn KHÔNG được làm mới (không hồi sinh).
  * `ttlDays`: khách vãng lai = số ngày cấu hình, đã xác minh = SESSION_DAYS.
  */
-export async function rotateRefresh(db: Db, sessionId: string, oldHash: string, newHash: string, ttlDays: number): Promise<boolean> {
+export async function rotateRefresh(db: Db, sessionId: string, oldHash: string, newHash: string, ttlDays: number, ip?: string | null): Promise<boolean> {
   const result = await db.query(
     `UPDATE connect_schema.customer_sessions
-        SET previous_refresh_hash = refresh_hash, refresh_hash = $3, last_used_at = now(), expires_at = GREATEST(expires_at, ${sessionExpirySql('platform', '$4')})
+        SET previous_refresh_hash = refresh_hash, refresh_hash = $3, last_used_at = now(), expires_at = GREATEST(expires_at, ${sessionExpirySql('platform', '$4')}),
+            last_ip = COALESCE($5, last_ip)
       WHERE id = $1 AND refresh_hash = $2 AND revoked_at IS NULL AND expires_at > now()`,
-    [sessionId, oldHash, newHash, String(ttlDays)],
+    [sessionId, oldHash, newHash, String(ttlDays), ip ?? null],
   );
   return (result.rowCount ?? 0) === 1;
 }
@@ -302,7 +303,7 @@ export async function invitationById(db: Db, id: string): Promise<InvitationRow 
 }
 
 /** Tiêu thụ một lượt NGUYÊN TỬ (hai người dùng cùng lượt cuối: chỉ một người thắng). Đã dùng bởi cùng tài khoản thì không tính thêm. */
-export async function redeemInvitation(db: Db, invitationId: string, accountId: string): Promise<'redeemed' | 'already' | 'unusable'> {
+export async function redeemInvitation(db: Db, invitationId: string, accountId: string, ip?: string | null): Promise<'redeemed' | 'already' | 'unusable'> {
   const already = await db.query(`SELECT 1 FROM connect_schema.invitation_redemptions WHERE invitation_id = $1 AND account_id = $2`, [invitationId, accountId]);
   if (already.rowCount) return 'already';
   const updated = await db.query(
@@ -311,7 +312,7 @@ export async function redeemInvitation(db: Db, invitationId: string, accountId: 
     [invitationId],
   );
   if ((updated.rowCount ?? 0) !== 1) return 'unusable';
-  await db.query(`INSERT INTO connect_schema.invitation_redemptions (invitation_id, account_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [invitationId, accountId]);
+  await db.query(`INSERT INTO connect_schema.invitation_redemptions (invitation_id, account_id, ip) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [invitationId, accountId, ip ?? null]);
   return 'redeemed';
 }
 
@@ -723,10 +724,10 @@ export async function listAssignments(db: Db, conversationId: string): Promise<A
   return result.rows as never;
 }
 
-export async function audit(db: Db, input: { actorType: 'staff' | 'customer' | 'system'; actorId: string | null; action: string; targetType?: string; targetId?: string | null; detail?: Record<string, unknown> }): Promise<void> {
+export async function audit(db: Db, input: { actorType: 'staff' | 'customer' | 'system'; actorId: string | null; action: string; targetType?: string; targetId?: string | null; detail?: Record<string, unknown>; ip?: string | null }): Promise<void> {
   await db.query(
-    `INSERT INTO connect_schema.audit_logs (actor_type, actor_id, action, target_type, target_id, detail) VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
-    [input.actorType, input.actorId, input.action, input.targetType ?? null, input.targetId ?? null, JSON.stringify(input.detail ?? {})],
+    `INSERT INTO connect_schema.audit_logs (actor_type, actor_id, action, target_type, target_id, detail, ip) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)`,
+    [input.actorType, input.actorId, input.action, input.targetType ?? null, input.targetId ?? null, JSON.stringify(input.detail ?? {}), input.ip ?? null],
   );
 }
 

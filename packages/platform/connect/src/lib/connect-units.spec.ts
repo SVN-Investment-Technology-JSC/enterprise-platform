@@ -3,7 +3,7 @@ import { connectNoticeTag, connectPushText, parseConnectMessage } from '../push.
 import { MemoryRateStore } from './connect-rate-limiter.js';
 import { ConnectSecrets } from './connect-secrets.js';
 import { CustomerTokens, IdentityTokens, customerTokenFrom, identityTokenFrom } from './customer-tokens.js';
-import { APP_OTP_NO_CAPTCHA_PER_IP_HOUR, APP_OTP_NO_CAPTCHA_PER_PHONE_HOUR, chooseChannel, skipsCaptchaForApp } from './connect-otp.service.js';
+import { APP_OTP_NO_CAPTCHA_PER_IP_HOUR, APP_OTP_NO_CAPTCHA_PER_PHONE_HOUR, chooseChannel, clientIp, skipsCaptchaForApp } from './connect-otp.service.js';
 import { DEFAULT_OTP_SETTINGS } from './connect-platform-store.js';
 
 const SECRET = 'a-test-secret-that-is-long-enough-0123456789';
@@ -161,5 +161,18 @@ describe('liên kết ứng dụng và gói thông báo', () => {
     expect(text.body).not.toContain('"u"');
     expect(connectNoticeTag('cty', 'c')).toBe('connect:cty:c');
     expect(parseConnectMessage({})).toBeNull();
+  });
+});
+
+describe('clientIp: IP gốc lưu theo yêu cầu pháp lý', () => {
+  it('giữ nguyên IPv4/IPv6, bỏ tiền tố IPv4-mapped, không có thì null', () => {
+    expect(clientIp('113.161.5.20')).toBe('113.161.5.20');
+    expect(clientIp('::ffff:113.161.5.20')).toBe('113.161.5.20');
+    expect(clientIp('2001:ee0:4f0b:1::7')).toBe('2001:ee0:4f0b:1::7');
+    expect(clientIp('  10.0.0.1 ')).toBe('10.0.0.1');
+    expect(clientIp('unknown')).toBeNull();
+    expect(clientIp('')).toBeNull();
+    expect(clientIp(undefined)).toBeNull();
+    expect(clientIp('x'.repeat(100))).toHaveLength(64);
   });
 });
