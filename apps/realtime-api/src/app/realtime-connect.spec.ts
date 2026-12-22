@@ -1,5 +1,6 @@
 import { CustomerTokens } from '@enterprise-platform/platform-connect/tokens';
 import type { Socket } from 'socket.io';
+import { parseRealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import { RealtimeDeliveryHandler } from './realtime-delivery';
 import { RealtimeConnect, connectCustomerRoom, connectDeliveries } from './realtime-connect';
 import { RealtimeGateway, RealtimeOriginPolicy, sessionRoom, tenantRoom, userRoom } from './realtime.gateway';
@@ -142,6 +143,10 @@ describe('SVN Connect: giao sự kiện outbox', () => {
     // Tín tới MỌI nhân viên của tenant chỉ là "có thay đổi, tải lại": không mang mã hội thoại, tin hay khách (khách ngoài phạm vi của nhân viên không được lộ dù chỉ là mã).
     for (const leaked of ['conv-1', 'm-1', STAFF, ACCOUNT]) expect(JSON.stringify(delivery.staff)).not.toContain(leaked);
     expect(delivery.staff?.data).toMatchObject({ conversationId: '', messageId: null, change: 'message', actorId: null });
+    // Máy khách web/trợ lý đọc bao thư bằng parseRealtimeEventEnvelope: userId rỗng thì bị bỏ (lỗi cũ: nhân viên phải F5 mới thấy tin khách).
+    expect(delivery.staff?.userId).toBe('*');
+    expect(() => parseRealtimeEventEnvelope(delivery.staff)).not.toThrow();
+    for (const customer of delivery.customers) expect(() => parseRealtimeEventEnvelope(customer.event)).not.toThrow();
   });
 
   it('connect.notice (thêm vào nhóm, bình chọn): tới đúng khách nhận, KHÔNG mang chữ thông báo, tín hiệu nhân viên không mang mã', () => {

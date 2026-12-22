@@ -710,7 +710,7 @@ describe('RealtimeDeliveryHandler', () => {
         event: 'authorization.changed',
         version: 1,
         tenantId: 'tenant-a',
-        userId: '',
+        userId: '*',
         sequence: 1,
         occurredAt: '2026-10-18T00:00:00.000Z',
         data: { revision: '7' },
