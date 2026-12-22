@@ -2,8 +2,9 @@
 import type { Scenario } from '../framework';
 import { BASIC } from './basic';
 import { CONNECT } from './connect';
+import { CONNECTING } from './connecting';
 import { DEVICES } from './devices';
 import { MEDIA } from './media';
 import { NETWORK } from './network';
 
-export const SCENARIOS: readonly Scenario[] = [...BASIC, ...DEVICES, ...NETWORK, ...MEDIA, ...CONNECT];
+export const SCENARIOS: readonly Scenario[] = [...BASIC, ...DEVICES, ...NETWORK, ...MEDIA, ...CONNECT, ...CONNECTING];

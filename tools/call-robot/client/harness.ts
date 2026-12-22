@@ -24,6 +24,7 @@ import { CallController, type CallSnapshot } from '../../../packages/features/ch
 import { callApi } from '../../../packages/features/chat/src/lib/call/call-api';
 import { createLiveKitCallRoom, prewarmLiveKit, type CallRoom } from '../../../packages/features/chat/src/lib/call/call-room';
 import { PICKUP_MIN_GAP_MS } from '../../../packages/features/chat/src/lib/call/call-ringing';
+import { createCallTelemetry } from '../../../packages/features/chat/src/lib/call/call-telemetry';
 import { createProbe, sockets } from './probe';
 
 interface RobotConfig {
@@ -48,16 +49,34 @@ let currentRoom: CallRoom | null = null;
 let roomCount = 0;
 const probe = createProbe(() => (currentRoom as unknown as { real?: { room?: unknown } } | null)?.real?.room ?? null);
 const log = probe.log;
+/** Giả lập mạng chậm lúc vào phòng: `delayJoin(ms, số phòng)` làm `connect` của các phòng tạo tiếp theo chờ `ms` rồi mới nối LiveKit. */
+let joinDelay = { ms: 0, rooms: 0 };
 
 /* ------------------------------------------------------------ bộ điều khiển cuộc gọi thật */
 
+const sendEvents = callApi.sendEvents;
 const controller = new CallController({
   me: config.me,
   api: callApi,
+  // Đo đạc như CallProvider của web (`call-context.tsx`): gửi `POST /calls/:id/events` thật; robot ghi lại từng lần gửi.
+  ...(sendEvents
+    ? {
+        telemetry: createCallTelemetry({
+          send: (callId, body, keepalive) => {
+            log('tm:send', { callId, stages: body.events.map((event) => event.stage).join(','), keepalive });
+            sendEvents(callId, body, keepalive);
+          },
+          platform: 'web',
+          appVersion: 'robot',
+        }),
+      }
+    : {}),
   createRoom: (handlers) => {
     roomCount += 1;
     const index = roomCount;
     log('lk:create', { index });
+    const delayMs = joinDelay.rooms > 0 ? joinDelay.ms : 0;
+    if (joinDelay.rooms > 0) joinDelay = { ms: joinDelay.ms, rooms: joinDelay.rooms - 1 };
     const room = createLiveKitCallRoom({
       ...handlers,
       onConnection: (state) => {
@@ -77,6 +96,14 @@ const controller = new CallController({
         handlers.onDeviceError(error, kind);
       },
     });
+    if (delayMs > 0) {
+      const connect = room.connect.bind(room);
+      room.connect = async (url, token, media) => {
+        log('lk:delay-join', { ms: delayMs, index });
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        return connect(url, token, media);
+      };
+    }
     currentRoom = room;
     return room;
   },
@@ -109,6 +136,8 @@ controller.subscribe(() => {
   if (next.notice !== before.notice && next.notice) log('snap:notice', { text: next.notice });
   if (next.error !== before.error && next.error) log('snap:error', { text: next.error });
   if (next.connection !== before.connection) log('snap:connection', { connection: next.connection });
+  if (next.talkStartedAt !== before.talkStartedAt) log('snap:talk', { talkStartedAt: next.talkStartedAt });
+  if (next.joinAttempt !== before.joinAttempt) log('snap:join-attempt', { attempt: next.joinAttempt });
   if (next.audioBlocked !== before.audioBlocked) log('snap:audio-blocked', { blocked: next.audioBlocked });
   const ids = next.participants.map((p) => p.identity).sort().join(',');
   if (ids !== before.participants.map((p) => p.identity).sort().join(',')) log('snap:participants', { identities: ids ? ids.split(',') : [] });
@@ -203,6 +232,7 @@ function compact(snapshot: CallSnapshot) {
           mode: call.mode,
           endReason: call.endReason ?? null,
           answeredAt: call.answeredAt ?? null,
+          connectedAt: call.connectedAt ?? null,
           hostId: call.hostId,
           participants: call.participants.map((p) => ({ userId: p.userId, status: p.status })),
         }
@@ -211,6 +241,9 @@ function compact(snapshot: CallSnapshot) {
     notice: snapshot.notice,
     error: snapshot.error,
     connection: snapshot.connection,
+    /** Mốc đồng hồ cuộc gọi bắt đầu chạy (có tiếng bên kia); null = đang kết nối. */
+    talkStartedAt: snapshot.talkStartedAt,
+    joinAttempt: snapshot.joinAttempt,
     participants: snapshot.participants.map((p) => ({ identity: p.identity, micOn: p.micOn, cameraOn: p.cameraOn, isLocal: p.isLocal })),
     micOn: snapshot.micOn,
     cameraOn: snapshot.cameraOn,
@@ -280,6 +313,14 @@ const robot = {
     return controller.addPeople(userIds);
   },
   dismissEnded: () => controller.dismissEnded(),
+  redial(): void {
+    log('act:redial');
+    void controller.redial();
+  },
+  delayJoin(ms: number, rooms = 1): void {
+    log('act:delay-join', { ms, rooms });
+    joinDelay = { ms: Math.max(0, ms), rooms: Math.max(0, rooms) };
+  },
   async toggleMic(): Promise<void> {
     log('act:toggle-mic');
     await controller.toggleMic();

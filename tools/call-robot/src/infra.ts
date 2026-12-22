@@ -6,7 +6,8 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { createServer as createHttpServer, request as httpRequest } from 'node:http';
+import { createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -83,7 +84,81 @@ export async function removeAllRobotContainers(): Promise<string[]> {
   return ids;
 }
 
-export async function startInfra(outDir: string, worktree: string, log: (message: string) => void): Promise<Infra> {
+/** Đường webhook LiveKit của realtime-api (gateway thật chặn từ internet; LiveKit gọi thẳng trong mạng Docker). */
+export const LIVEKIT_WEBHOOK_PATH = '/api/realtime/v1/internal/livekit/webhook';
+
+/**
+ * Cầu chuyển webhook LiveKit (trong container) → máy chủ robot (chỉ nghe 127.0.0.1). Nghe ở địa chỉ cổng nối Docker (docker0, vd. 172.17.0.1) nên chỉ
+ * container trên máy này gọi tới được; chỉ chuyển ĐÚNG `POST` đường webhook, giữ nguyên thân và chữ ký (`Authorization`).
+ */
+export interface WebhookRelay {
+  /** Địa chỉ đặt vào `LIVEKIT_WEBHOOK_URL` của container LiveKit. */
+  readonly url: string;
+  /** Máy chủ robot đã nghe ở cổng này (trước đó webhook trả 503, LiveKit tự gửi lại). */
+  setTarget(port: number): void;
+  /** Số webhook nhận được theo mã trả lời của máy chủ robot. */
+  stats(): Record<string, number>;
+  stop(): Promise<void>;
+}
+
+export async function startWebhookRelay(): Promise<WebhookRelay> {
+  const gateway = await docker(['network', 'inspect', 'bridge', '--format', '{{range .IPAM.Config}}{{.Gateway}}{{end}}']);
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(gateway)) throw new Error(`Không đọc được địa chỉ cổng nối Docker (bridge): "${gateway}".`);
+  let target = 0;
+  const counts: Record<string, number> = {};
+  const count = (key: string) => {
+    counts[key] = (counts[key] ?? 0) + 1;
+  };
+  const server = createHttpServer((request, response) => {
+    if (request.method !== 'POST' || request.url !== LIVEKIT_WEBHOOK_PATH || !target) {
+      count(target ? 'sai-duong' : 'chua-san-sang');
+      response.statusCode = target ? 404 : 503;
+      response.end();
+      return;
+    }
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => {
+      const body = Buffer.concat(chunks);
+      const headers: Record<string, string> = {
+        'content-type': String(request.headers['content-type'] ?? 'application/webhook+json'),
+        'content-length': String(body.length),
+      };
+      if (typeof request.headers.authorization === 'string') headers['authorization'] = request.headers.authorization;
+      const upstream = httpRequest({ host: '127.0.0.1', port: target, method: 'POST', path: LIVEKIT_WEBHOOK_PATH, headers }, (reply) => {
+        count(String(reply.statusCode ?? 0));
+        response.statusCode = reply.statusCode ?? 502;
+        reply.pipe(response);
+      });
+      upstream.on('error', () => {
+        count('loi-chuyen');
+        response.statusCode = 502;
+        response.end();
+      });
+      upstream.end(body);
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, gateway, () => resolve());
+  });
+  const port = (server.address() as AddressInfo).port;
+  return {
+    url: `http://${gateway}:${port}${LIVEKIT_WEBHOOK_PATH}`,
+    setTarget: (value) => {
+      target = value;
+    },
+    stats: () => ({ ...counts }),
+    stop: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+export interface InfraOptions {
+  /** Bật webhook sự kiện phòng của LiveKit (như đặt `LIVEKIT_WEBHOOK_URL` trên VPS). */
+  readonly webhookUrl?: string;
+}
+
+export async function startInfra(outDir: string, worktree: string, log: (message: string) => void, options: InfraOptions = {}): Promise<Infra> {
   const runId = `${new Date().toISOString().replace(/[-:TZ.]/g, '').slice(4, 14)}${randomBytes(2).toString('hex')}`;
   const containers: string[] = [];
   const stop = async () => {
@@ -118,10 +193,14 @@ export async function startInfra(outDir: string, worktree: string, log: (message
     const secret = randomBytes(32).toString('hex');
     const liveKit = `goi-robot-${runId}-livekit`;
     containers.push(liveKit);
+    // Entrypoint của worktree (không phải bản đóng trong image cũ): sinh cấu hình đúng như image sẽ build từ nhánh này (kể cả khối webhook).
+    const entrypoint = join(worktree, 'infrastructure/livekit/entrypoint.sh');
     await docker([
       'run', '-d', '--name', liveKit, '--label', 'goi-robot=1', '--memory', '768m',
       '-e', `LIVEKIT_API_KEY=${key}`, '-e', `LIVEKIT_API_SECRET=${secret}`, '-e', 'LIVEKIT_NODE_IP=127.0.0.1', '-e', 'LIVEKIT_TURN_ENABLED=false',
       '-e', 'LIVEKIT_LOG_LEVEL=info',
+      ...(options.webhookUrl ? ['-e', `LIVEKIT_WEBHOOK_URL=${options.webhookUrl}`] : []),
+      '-v', `${entrypoint}:/usr/local/bin/livekit-entrypoint:ro`,
       '-v', `${templateFile}:/etc/livekit/livekit.yaml.tmpl:ro`,
       '-p', `127.0.0.1:${signal}:${signal}`, '-p', `127.0.0.1:${tcp}:${tcp}`, '-p', `127.0.0.1:${udp}:${udp}/udp`,
       LIVEKIT_IMAGE,
@@ -141,6 +220,11 @@ export async function startInfra(outDir: string, worktree: string, log: (message
     }, 30_000, 'Valkey');
     await waitFor(async () => (await fetch(`http://127.0.0.1:${signal}/`, { signal: AbortSignal.timeout(1_000) })).ok, 45_000, 'LiveKit');
     log(`hạ tầng thử: Valkey 127.0.0.1:${redisPort}, LiveKit 127.0.0.1:${signal}/${tcp}/${udp}udp (container ${valkey}, ${liveKit})`);
+    if (options.webhookUrl) {
+      const logs = await containerLogs(liveKit);
+      if (!logs.includes('webhook sự kiện phòng bật')) throw new Error('LiveKit không bật webhook (entrypoint không nhận LIVEKIT_WEBHOOK_URL).');
+      log(`LiveKit gửi webhook sự kiện phòng tới ${options.webhookUrl}`);
+    }
     return {
       runId,
       redisUrl,

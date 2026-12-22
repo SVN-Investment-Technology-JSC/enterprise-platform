@@ -11,6 +11,7 @@ flock /tmp/erp-heavy.lock node tools/call-robot/run.mjs            # mọi kịc
 flock /tmp/erp-heavy.lock node tools/call-robot/run.mjs --nhanh    # bỏ kịch bản lâu (~3 phút)
 flock /tmp/erp-heavy.lock node tools/call-robot/run.mjs --chi 01,08,22   # chỉ vài kịch bản (theo tiền tố mã)
 node tools/call-robot/run.mjs --chuong 20    # thời gian đổ chuông của máy chủ robot (giây, mặc định 15; VPS là 45)
+flock /tmp/erp-heavy.lock node tools/call-robot/run.mjs --webhook   # LiveKit gửi webhook sự kiện phòng tới realtime-api (như đặt LIVEKIT_WEBHOOK_URL trên VPS)
 node tools/call-robot/run.mjs --don-dep      # xoá container goi-robot-* còn sót (lần chạy bị kill -9)
 ```
 
@@ -33,8 +34,8 @@ xoá khi robot dừng (kể cả lỗi hay Ctrl+C).
 | --- | --- |
 | realtime-api: `RealtimeGateway` (socket.io + `RedisStreamsIoAdapter`), `RealtimeCalls`, `RealtimeCallsController`, `RealtimeConnectCallsController`, `RealtimePresence`, `RabbitCallPush` | **Thật**, chạy trong Nest ngay trong tiến trình robot, biên dịch bằng TypeScript của repo đúng cấu hình build (decorator metadata giống hệt VPS) |
 | Kho cuộc gọi / trạng thái trực tuyến | **Thật**: `RedisCallStore`, `RedisPresenceStore` trên Valkey (container) |
-| LiveKit (SFU) | **Thật**: image `erp-livekit` + mẫu `infrastructure/livekit/livekit.yaml.tmpl` của worktree (chỉ đổi số cổng để không đụng LiveKit khác trên máy), khoá thử ngẫu nhiên, TURN tắt |
-| Máy khách web | **Thật**: `CallController`, `callApi`, `createLiveKitCallRoom` + `livekit-client`, `BrowserNotificationClient`, `realtime-bus`, `authFetch` trong Chrome; lớp vỏ `client/harness.ts` chỉ thay phần React (`CallProvider`/`NotificationCenter`) |
+| LiveKit (SFU) | **Thật**: image `erp-livekit` + `entrypoint.sh` và mẫu `infrastructure/livekit/livekit.yaml.tmpl` của worktree (chỉ đổi số cổng để không đụng LiveKit khác trên máy), khoá thử ngẫu nhiên, TURN tắt. `--webhook`: LiveKit gửi webhook (ký thật) qua cầu chuyển nghe ở địa chỉ docker0 tới `RealtimeLiveKitWebhookController` thật |
+| Máy khách web | **Thật**: `CallController`, `callApi`, `createLiveKitCallRoom` + `livekit-client`, `BrowserNotificationClient`, `realtime-bus`, `authFetch`, đo đạc `createCallTelemetry` (`POST calls/:id/events`) trong Chrome; lớp vỏ `client/harness.ts` chỉ thay phần React (`CallProvider`/`NotificationCenter`) |
 | Máy khách cổng khách SVN Connect | **Thật**: `CustomerCallController`, `customerCallApi` (`client/customer-harness.ts`) |
 | Core API (phiên đăng nhập, thành viên hội thoại, danh bạ, Connect) | **Giả** (`src/core-fake.ts`); realtime-api vẫn gọi bằng các máy khách HTTP thật của nó |
 | RabbitMQ → worker → FCM/APNs, thẻ cuộc gọi trong DB | **Giả**: bộ phát RabbitMQ bị thay bằng bộ GHI; robot kiểm gói push (`core.call.push.*`) và thẻ cuộc gọi (`core.call.ended` → `callMetaOf` + `callCardText` thật) |
@@ -47,7 +48,7 @@ xoá khi robot dừng (kể cả lỗi hay Ctrl+C).
 
 | Mã | Nội dung | Điều kiện đạt chính |
 | --- | --- | --- |
-| 00 | Nest tiêm đủ gateway + chính sách Origin cho controller REST | REST phát `call.state`, có kiểm Origin |
+| 00 | Nest tiêm đủ gateway + chính sách Origin cho controller REST (và gateway cho controller webhook) | REST phát `call.state`, có kiểm Origin |
 | 01 | Thoại 1-1: chuông, nghe, nói 6 s, người gọi cúp | chuông ≤ 1,5 s; nghe hai chiều ≤ 2 s; mất tiếng ≤ 1,5 s; bên kia biết kết thúc ≤ 1 s; thẻ "đã nghe" đúng thời lượng ±2 s; dọn sạch |
 | 02 | Người nhận cúp | người gọi biết ≤ 1 s, lý do `hangup` |
 | 03 | Từ chối | người gọi biết ≤ 1 s, màn "Người nhận đã từ chối", thẻ `declined`, push huỷ chuông `handledBy: self` |
@@ -62,7 +63,7 @@ xoá khi robot dừng (kể cả lỗi hay Ctrl+C).
 | 10 | Đua huỷ/nghe 20 lần | 20/20 vòng trạng thái cuối nhất quán, không cuộc "ma", không kẹt |
 | 11 | Bấm Nhận hai lần / hai yêu cầu nhận cùng lúc | một phòng, idempotent |
 | 12 | Hai người gọi cùng lúc cho một người | một cuộc chuông, một cuộc "bận" |
-| 13 | Nhận máy nhưng không vào phòng (app treo) | **[mục tiêu nhánh sửa]** tự kết thúc ≤ 30 s (join_timeout); ghi hành vi hiện tại |
+| 13 | Nhận máy nhưng không vào phòng (app treo), REST và socket | người gọi "Đang kết nối…" (không chạy đồng hồ); tự kết thúc ≤ 30 s `join_timeout`, nhật ký `call.join_timeout`; màn "Không kết nối được" + Gọi lại; thẻ "Không kết nối được", 0 s |
 | 14 | LiveKit signal/resume/full reconnect, ép TCP | tiếng trở lại, cuộc không bị cúp, TCP thật |
 | 14b | Ép TURN/TLS | bỏ qua: cấu hình thử (và VPS) chưa có TURN/TLS |
 | 15 | Rớt socket realtime 5 s / 40 s, offline 8 s | cuộc không bị cúp, tiếng không mất |
@@ -74,6 +75,8 @@ xoá khi robot dừng (kể cả lỗi hay Ctrl+C).
 | 20 | Khung nhúng (trợ lý): cuộc gọi đến khi màn "đã kết thúc" chưa đóng | vẫn đổ chuông |
 | 21 | SVN Connect: nhân viên gọi khách | như 1-1 |
 | 22 | SVN Connect: khách gọi, 2 nhân viên đổ chuông | nhân viên đổ chuông, người kia tắt chuông khi một người nghe |
+| 23 | Người nhận vào phòng chậm 6 s | hai bên "Đang kết nối…" (không đồng hồ), không bị cúp; đồng hồ và `connectedAt` từ lúc có tiếng; thẻ tính từ lúc có tiếng; đo đạc của cả hai máy tới máy chủ (`call.client`), không gói nào bị bỏ; `--webhook`: `participant_joined` của cả hai |
+| 24 | Người nhận không vào được phòng (mọi lần nối treo) rồi bấm Gọi lại | B tự thử lại (lần 2, thẻ mới); máy chủ kết thúc `join_timeout` ≤ 32 s; hai bên "Không kết nối được" + Gọi lại; Gọi lại đổ chuông ≤ 1,5 s, nghe hai chiều ≤ 2 s |
 
 ## Đọc kết quả
 

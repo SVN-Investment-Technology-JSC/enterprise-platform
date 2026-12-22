@@ -7,9 +7,10 @@ export const S00: Scenario = {
   title: 'Máy chủ: controller REST cuộc gọi nhận đủ gateway + chính sách Origin (DI như bản build thật)',
   timeoutMs: 10_000,
   async run(ctx) {
-    const { callsController, connectController } = ctx.server.injection;
+    const { callsController, connectController, webhookController } = ctx.server.injection;
     ctx.evidence(`design:paramtypes RealtimeCallsController = [${callsController.paramTypes.join(', ')}]`);
     ctx.evidence(`design:paramtypes RealtimeConnectCallsController = [${connectController.paramTypes.join(', ')}]`);
+    ctx.evidence(`design:paramtypes RealtimeLiveKitWebhookController = [${webhookController.paramTypes.join(', ')}]`);
     ctx.check(
       'RealtimeCallsController có gateway (REST accept/decline/end/heartbeat phát call.state tới các bên)',
       callsController.gateway,
@@ -22,6 +23,11 @@ export const S00: Scenario = {
     );
     ctx.check('RealtimeConnectCallsController có gateway', connectController.gateway, connectController.gateway ? undefined : 'gateway = undefined');
     ctx.check('RealtimeConnectCallsController có chính sách Origin', connectController.origins, connectController.origins ? undefined : 'origins = undefined');
+    ctx.check(
+      'RealtimeLiveKitWebhookController có gateway + RealtimeCalls (webhook phát call.state "đã kết nối")',
+      webhookController.gateway && webhookController.calls,
+      webhookController.gateway ? undefined : 'gateway = undefined',
+    );
     if (!callsController.gateway || !callsController.origins) {
       ctx.note(
         'Nguyên nhân: tham số `@Optional() gateway?: RealtimeGateway | null` và `origins?: RealtimeOriginPolicy | null`. TypeScript (strictNullChecks, đúng cấu hình build của realtime-api) ghi kiểu `X | null` vào `design:paramtypes` là `Object`; Nest tìm nhà cung cấp `Object`, không có, và vì @Optional nên tiêm `undefined`. Kiểm thử đơn vị tự `new` controller nên không lộ. Sửa: thêm `@Inject(RealtimeGateway)` / `@Inject(RealtimeOriginPolicy)` (hoặc bỏ `| null`).',

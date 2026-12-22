@@ -19,6 +19,7 @@ import { CustomerTokens } from '@enterprise-platform/platform-connect/tokens';
 import { RealtimeGateway, RealtimeOriginPolicy, RealtimeSessionRevalidator } from '../../../apps/realtime-api/src/app/realtime.gateway';
 import { RealtimeCallsController } from '../../../apps/realtime-api/src/app/realtime-calls.controller';
 import { RealtimeConnectCallsController } from '../../../apps/realtime-api/src/app/realtime-connect-calls.controller';
+import { RealtimeLiveKitWebhookController } from '../../../apps/realtime-api/src/app/realtime-livekit-webhook.controller';
 import { RealtimeCalls } from '../../../apps/realtime-api/src/app/realtime-calls';
 import { RedisCallStore } from '../../../apps/realtime-api/src/app/realtime-call-store';
 import { LiveKitMediaAdmin, liveKitConfig } from '../../../apps/realtime-api/src/app/realtime-livekit';
@@ -70,6 +71,7 @@ export interface RobotServerOptions {
 export interface InjectionReport {
   readonly callsController: { readonly gateway: boolean; readonly origins: boolean; readonly calls: boolean; readonly paramTypes: readonly string[] };
   readonly connectController: { readonly gateway: boolean; readonly origins: boolean; readonly connect: boolean; readonly paramTypes: readonly string[] };
+  readonly webhookController: { readonly gateway: boolean; readonly calls: boolean; readonly paramTypes: readonly string[] };
 }
 
 export interface RobotServer {
@@ -179,7 +181,8 @@ export async function startRobotServer(options: RobotServerOptions): Promise<Rob
   const origins = new RealtimeOriginPolicy([origin]);
 
   @Module({
-    controllers: [RealtimeCallsController, RealtimeConnectCallsController],
+    // Webhook LiveKit: chỉ có người gọi tới khi robot chạy `--webhook` (LiveKit có LIVEKIT_WEBHOOK_URL).
+    controllers: [RealtimeCallsController, RealtimeConnectCallsController, RealtimeLiveKitWebhookController],
     providers: [
       { provide: REALTIME_AUTH_CLIENT, useValue: auth },
       { provide: REALTIME_REDIS_CLIENT, useValue: redis },
@@ -216,6 +219,7 @@ export async function startRobotServer(options: RobotServerOptions): Promise<Rob
   // Ghi lại Nest đã tiêm gì vào gateway/controller (biên dịch giống hệt bản build thật, nên đây cũng là tình trạng trên VPS).
   const controller = app.get(RealtimeCallsController) as unknown as { gateway?: unknown; origins?: unknown; calls?: unknown };
   const connectController = app.get(RealtimeConnectCallsController) as unknown as { gateway?: unknown; origins?: unknown; connect?: unknown };
+  const webhookController = app.get(RealtimeLiveKitWebhookController) as unknown as { gateway?: unknown; calls?: unknown };
   const gateway = app.get(RealtimeGateway) as unknown as { calls?: unknown; presence?: unknown; server?: unknown };
   if (gateway.calls !== calls || gateway.presence !== presence || !gateway.server) {
     throw new Error('RealtimeGateway không nhận đủ phụ thuộc (calls/presence/server): robot không chạy được.');
@@ -236,6 +240,11 @@ export async function startRobotServer(options: RobotServerOptions): Promise<Rob
       origins: connectController.origins === origins,
       connect: connectController.connect === connect,
       paramTypes: paramTypes(RealtimeConnectCallsController),
+    },
+    webhookController: {
+      gateway: webhookController.gateway instanceof RealtimeGateway,
+      calls: webhookController.calls === calls,
+      paramTypes: paramTypes(RealtimeLiveKitWebhookController),
     },
   };
 

@@ -55,6 +55,8 @@ export interface RobotEnv {
   readonly devices: DeviceFactory;
   readonly liveKitAdmin: RoomServiceClient;
   readonly ringTimeoutMs: number;
+  /** LiveKit có gửi webhook sự kiện phòng tới máy chủ robot không (`--webhook`). */
+  readonly webhook: boolean;
   readonly log: (message: string) => void;
 }
 

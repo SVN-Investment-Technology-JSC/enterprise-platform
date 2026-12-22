@@ -333,22 +333,46 @@ export const S13: Scenario = {
     ctx.check('Nhận bằng REST được chấp nhận', Boolean(rest?.ok), JSON.stringify(rest));
     ctx.check('Nhận bằng socket được chấp nhận', Boolean(socket?.ok), JSON.stringify(socket?.ok ?? socket));
     const aAnswered = await dA.waitState('(s) => s.call && s.call.status === "active"', 8_000);
-    ctx.note(`A thấy "đã nhận" (đồng hồ chạy) dù B chưa vào phòng: ${aAnswered ? 'có' : 'không'}`);
+    const waiting = await dA.state();
+    // Máy chủ báo "B đã nhận" nhưng B chưa vào phòng: A phải thấy "Đang kết nối…", KHÔNG chạy đồng hồ (trước đây chạy từ lúc B bấm nghe).
+    ctx.check(
+      'A: B đã nhận nhưng chưa vào phòng → A "Đang kết nối…" (đồng hồ chưa chạy)',
+      aAnswered && waiting.talkStartedAt === null,
+      `status=${waiting.call?.status ?? '-'}, talkStartedAt=${waiting.talkStartedAt ?? 'null'}`,
+    );
     const limit = 100_000;
     const end1 = ctx.waitFor(async () => (await ctx.record(call1))?.status === 'ended' || (await ctx.record(call1)) === null, limit, 500).then((ok) => (ok ? Date.now() - acceptRest : null));
     const end2 = ctx.waitFor(async () => (await ctx.record(call2))?.status === 'ended' || (await ctx.record(call2)) === null, 45_000, 500).then((ok) => (ok ? Date.now() - acceptSocket : null));
     const [ended1, ended2] = await Promise.all([end1, end2]);
     ctx.metric('Biến thể REST: bấm nghe → máy chủ tự kết thúc cuộc gọi', ended1);
     ctx.metric('Biến thể socket: bấm nghe → máy chủ tự kết thúc cuộc gọi (theo dõi 45 s)', ended2);
-    ctx.check('Biến thể REST: cuộc gọi tự kết thúc trong ≤ 30 s (join_timeout)', ended1 !== null && ended1 <= 30_000, ended1 === null ? 'chưa kết thúc' : `${Math.round(ended1 / 1000)} s`, { target: true });
-    ctx.check('Biến thể socket: cuộc gọi tự kết thúc trong ≤ 30 s (join_timeout)', ended2 !== null && ended2 <= 30_000, ended2 === null ? 'sau 45 s vẫn chưa kết thúc' : `${Math.round(ended2 / 1000)} s`, { target: true });
+    ctx.check('Biến thể REST: cuộc gọi tự kết thúc trong ≤ 30 s (join_timeout)', ended1 !== null && ended1 <= 30_000, ended1 === null ? 'chưa kết thúc' : `${Math.round(ended1 / 1000)} s`);
+    ctx.check('Biến thể socket: cuộc gọi tự kết thúc trong ≤ 30 s (join_timeout)', ended2 !== null && ended2 <= 30_000, ended2 === null ? 'sau 45 s vẫn chưa kết thúc' : `${Math.round(ended2 / 1000)} s`);
     const heardB = await dA.heardAfter(b.id, acceptRest);
     ctx.check('A không nghe được gì từ B (đúng: B không vào phòng)', heardB === null);
+    const talkEvents = (await dA.events(acceptRest)).filter((event) => event.type === 'snap:talk' && event['talkStartedAt'] !== null);
+    ctx.check('A: đồng hồ không chạy suốt lúc chờ (không có tiếng B)', talkEvents.length === 0, talkEvents.length ? `đồng hồ chạy lúc +${talkEvents[0]!.t - acceptRest} ms` : undefined);
+    const timeouts = ctx.server.lifecycle.filter((entry) => entry.event === 'call.join_timeout');
+    ctx.check(
+      'Máy chủ ghi call.join_timeout cho cả hai biến thể (người vắng mặt)',
+      [call1, call2].every((id) => timeouts.some((entry) => entry.callId === id)),
+      timeouts.filter((entry) => entry.callId === call1 || entry.callId === call2).map((entry) => JSON.stringify(entry.absent)).join(' | ') || 'không có',
+    );
     const aEnded = await dA.waitState('(s) => s.phase === "ended"', 5_000);
     const sA = await dA.state();
-    ctx.note(`Màn A khi cuộc gọi tự kết thúc: ${aEnded ? JSON.stringify(sA.ended) : `chưa kết thúc (${sA.phase})`}`);
+    ctx.check(
+      'A: màn kết thúc "Không kết nối được…" kèm nút "Gọi lại"',
+      aEnded && sA.ended?.reason === 'join_timeout' && /Không kết nối được/.test(sA.ended.text) && sA.ended.canRedial === true,
+      aEnded ? JSON.stringify(sA.ended) : `chưa kết thúc (${sA.phase})`,
+    );
     const card = noteCard(ctx, call1, [a, b]);
-    if (card?.meta.answeredAt) ctx.note(`Thẻ cuộc gọi ghi "đã nghe" ${card.meta.durationSeconds} giây dù hai bên chưa hề nói chuyện.`);
+    ctx.check(
+      'Thẻ cuộc gọi (REST): "Không kết nối được", 0 giây (không ghi "đã nghe")',
+      card?.meta.endReason === 'join_timeout' && card.meta.durationSeconds === 0 && Object.values(card.texts).every((text) => text.startsWith('Không kết nối được')),
+      card ? `${card.meta.endReason}, ${card.meta.durationSeconds} s, ${Object.values(card.texts).join(' / ')}` : 'không có thẻ',
+    );
+    const card2 = ctx.card(call2, [c, d]);
+    ctx.check('Thẻ cuộc gọi (socket): "Không kết nối được"', card2?.meta.endReason === 'join_timeout', card2 ? `${card2.meta.endReason}, ${card2.meta.durationSeconds} s` : 'không có thẻ');
     for (const device of [dC, dD]) await device.hangup().catch(() => undefined);
     await dA.hangup().catch(() => undefined);
   },

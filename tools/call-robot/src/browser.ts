@@ -73,13 +73,19 @@ export interface DeviceState {
     mode: string;
     endReason: string | null;
     answeredAt: string | null;
+    /** Máy chủ biết hai bên đã có tiếng (webhook LiveKit / đo đạc của máy khách / hỏi LiveKit). */
+    connectedAt: string | null;
     hostId: string;
     participants: { userId: string; status: string }[];
   } | null;
-  ended: { text: string; reason: string | null } | null;
+  ended: { text: string; reason: string | null; canRedial?: boolean } | null;
   notice: string | null;
   error: string | null;
   connection: string;
+  /** Đồng hồ cuộc gọi chạy từ mốc này (đã có tiếng bên kia); null = còn "Đang kết nối…". */
+  talkStartedAt: number | null;
+  /** Lần thử vào phòng LiveKit đang chạy (0 = không thử / đã vào). */
+  joinAttempt: number;
   participants: { identity: string; micOn: boolean; cameraOn: boolean; isLocal: boolean }[];
   micOn: boolean;
   cameraOn: boolean;
@@ -245,6 +251,18 @@ export class Device {
 
   dismissEnded(): Promise<void> {
     return this.eval('(robot) => robot.dismissEnded()');
+  }
+
+  /** Bấm "Gọi lại" trên màn kết thúc. */
+  async redial(): Promise<number> {
+    const at = Date.now();
+    await this.eval('(robot) => robot.redial()');
+    return at;
+  }
+
+  /** Mạng chậm lúc vào phòng: `rooms` phòng LiveKit tạo tiếp theo chờ `ms` rồi mới nối. */
+  delayJoin(ms: number, rooms = 1): Promise<void> {
+    return this.eval('(robot, arg) => robot.delayJoin(arg.ms, arg.rooms)', { ms, rooms });
   }
 
   toggleMic(): Promise<void> {

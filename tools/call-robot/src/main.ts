@@ -9,7 +9,7 @@ import { RoomServiceClient } from 'livekit-server-sdk';
 import { CLIENT_DIR, DeviceFactory, launchChrome } from './browser';
 import { FakeCore } from './core-fake';
 import { runScenario, type RobotEnv, type ScenarioResult } from './framework';
-import { containerLogs, startInfra, type Infra } from './infra';
+import { containerLogs, startInfra, startWebhookRelay, type Infra, type WebhookRelay } from './infra';
 import { renderReport, type RunInfo } from './report';
 import { SCENARIOS } from './scenarios/index';
 import { startRobotServer, type RobotServer } from './server';
@@ -23,6 +23,8 @@ export interface MainOptions {
   readonly only: readonly string[];
   readonly fast: boolean;
   readonly ringTimeoutMs: number;
+  /** Bật webhook sự kiện phòng LiveKit → realtime-api (cấu hình khuyến nghị trên VPS: `LIVEKIT_WEBHOOK_URL`). */
+  readonly webhook?: boolean;
   readonly git: { readonly branch: string; readonly commit: string; readonly productCommit?: string; readonly dirty: boolean };
 }
 
@@ -38,6 +40,7 @@ export async function main(options: MainOptions): Promise<number> {
   };
 
   let infra: Infra | null = null;
+  let relay: WebhookRelay | null = null;
   let core: FakeCore | null = null;
   let server: RobotServer | null = null;
   let browser: Awaited<ReturnType<typeof launchChrome>> | null = null;
@@ -52,6 +55,7 @@ export async function main(options: MainOptions): Promise<number> {
     await server?.stop().catch((error) => log(`lỗi tắt máy chủ: ${String(error)}`));
     await core?.stop().catch(() => undefined);
     await infra?.stop().catch((error) => log(`lỗi xoá container: ${String(error)}`));
+    await relay?.stop().catch(() => undefined);
   };
   const onSignal = (signal: string) => {
     log(`nhận ${signal}: dừng robot`);
@@ -74,7 +78,8 @@ export async function main(options: MainOptions): Promise<number> {
     selected: selected.map((scenario) => scenario.id),
   };
   try {
-    infra = await startInfra(outDir, options.worktree, log);
+    if (options.webhook) relay = await startWebhookRelay();
+    infra = await startInfra(outDir, options.worktree, log, relay ? { webhookUrl: relay.url } : {});
     const serviceToken = randomBytes(32).toString('hex');
     core = new FakeCore(serviceToken);
     const coreUrl = await core.start();
@@ -88,24 +93,31 @@ export async function main(options: MainOptions): Promise<number> {
       buildDir: options.buildDir,
       clientDir: CLIENT_DIR,
     });
-    log(`máy chủ gọi thật (realtime-api) ở ${server.origin}, core giả ở ${coreUrl}`);
+    relay?.setTarget(server.port);
+    log(`máy chủ gọi thật (realtime-api) ở ${server.origin}, core giả ở ${coreUrl}; webhook LiveKit: ${relay ? 'BẬT' : 'tắt'}`);
     browser = await launchChrome();
     log(`Chrome ${browser.version()} (headless, micro/camera giả)`);
     devices = new DeviceFactory(browser, core, server.origin, join(outDir, 'browser-console.log'));
     const liveKitAdmin = new RoomServiceClient(infra.liveKit.url.replace(/^ws/, 'http'), infra.liveKit.key, infra.liveKit.secret);
     run.environment = {
       chrome: browser.version(),
-      liveKitImage: 'erp-livekit:latest (mẫu cấu hình của worktree, đổi số cổng)',
+      liveKitImage: 'erp-livekit:latest (entrypoint + mẫu cấu hình của worktree, đổi số cổng)',
+      liveKitWebhook: relay ? `bật (${relay.url} → realtime-api)` : 'tắt (như VPS chưa đặt LIVEKIT_WEBHOOK_URL)',
       valkey: 'valkey/valkey:9.1.2-alpine',
       node: process.version,
     };
-    const env: RobotEnv = { core, server, devices, liveKitAdmin, ringTimeoutMs: options.ringTimeoutMs, log };
+    const env: RobotEnv = { core, server, devices, liveKitAdmin, ringTimeoutMs: options.ringTimeoutMs, webhook: relay !== null, log };
     for (const scenario of selected) {
       const result = await runScenario(scenario, env);
       results.push(result);
       writeFileSync(join(outDir, 'ket-qua.json'), JSON.stringify({ run, results }, null, 2));
     }
     run.peakDevices = devices.peak;
+    if (relay) {
+      const stats = relay.stats();
+      run.environment = { ...run.environment, liveKitWebhookStats: JSON.stringify(stats) };
+      log(`webhook LiveKit đã nhận (theo mã trả lời của realtime-api): ${JSON.stringify(stats)}`);
+    }
   } catch (error) {
     log(`LỖI DỰNG MÔI TRƯỜNG: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
     results.push({
