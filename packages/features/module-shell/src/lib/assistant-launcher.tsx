@@ -96,6 +96,7 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [hudState, setHudState] = useState<ScreenHudState | null>(null);
+  const [hudOutcome, setHudOutcome] = useState<AssistantScreenStatus | null>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const ready = useRef(false);
@@ -116,6 +117,7 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
   }, []);
 
   const postScreenStatus = useCallback((status: AssistantScreenStatus) => {
+    setHudOutcome(status.status === 'running' || status.status === 'confirming' ? null : status);
     frameRef.current?.contentWindow?.postMessage(
       { type: ASSISTANT_MESSAGE.screenStatus, ...status },
       window.location.origin,
@@ -151,6 +153,7 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
   }, []);
 
   const handleOpenChatFromHud = useCallback(() => {
+    setHudOutcome(null);
     setMounted(true);
     setOpen(true);
   }, []);
@@ -337,6 +340,8 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
       ) : null}
       <ScreenAgentHud
         state={hudState}
+        outcome={hudOutcome}
+        icon={<AppIcon slot="header.assistant" fallback={AssistantFallback} />}
         onStop={handleStopScreenRun}
         onOpenChat={handleOpenChatFromHud}
         onConfirmDecision={handleConfirmDecision}
