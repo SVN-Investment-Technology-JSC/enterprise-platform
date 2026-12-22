@@ -87,21 +87,20 @@ integration('SVN Connect: phạm vi xem khách và chủ động liên hệ (Pos
       const [after] = await h.staff.customers(owner, { q: 'Lan' });
       expect(after).toMatchObject({ pending: false, reach: { joined: true } });
       expect((await outbox(A(), 'connect.customer.registered')).at(-1)).toMatchObject({ customerId: entered.principal.accountId, assigneeUserId: owner.userId });
-      // Link cá nhân GẮN THIẾT BỊ ĐẦU TIÊN: máy khác (không có phiên) mở lại bị từ chối; chính máy đó (còn phiên) mở lại được; nhân viên thấy "đã dùng trên thiết bị ...".
-      await rejects(h.auth.startGuest({ tenantCode: A().slug, invitationCode: created.code }, CTX(freshIp())), 409);
-      await rejects(h.auth.startGuest({ tenantCode: A().slug, invitationCode: created.code }, CTX(freshIp()), randomUUID()), 409);
-      const again = await h.auth.startGuest({ tenantCode: A().slug, invitationCode: created.code }, CTX(freshIp()), entered.principal.accountId);
+      // Link cá nhân mở được trên nhiều máy cùng lúc: máy khác mở lại vào ĐÚNG tài khoản (không tạo khách mới); nhân viên thấy "đã dùng trên thiết bị ...".
+      const again = await h.auth.startGuest({ tenantCode: A().slug, invitationCode: created.code }, CTX(freshIp()));
       expect(h.tokens.verify(again.accessToken)?.accountId).toBe(entered.principal.accountId);
       expect((await A().pool.query(`SELECT count(*)::int AS n FROM connect_schema.customer_accounts WHERE display_name = 'Chị Lan'`)).rows[0].n).toBe(1);
       const [afterUse] = await h.staff.customers(owner, { q: 'Lan' });
       expect(afterUse.link).toMatchObject({ state: 'used', device: expect.stringContaining('·') });
-      // Nhân viên gửi lại link: link mới dùng được trên máy khác (một lần cho thiết bị đầu tiên), link cũ bị thu hồi.
+      // Nhân viên gửi lại link: link mới dùng được trên mọi máy, link cũ bị thu hồi.
       const resentLink = await h.staff.resendLink(owner, created.customer.id, A().slug);
       expect((await h.staff.customers(owner, { q: 'Lan' }))[0].link).toEqual({ state: 'unused', device: null });
       const secondDevice = await enter(A(), resentLink.code);
       expect(secondDevice.principal.accountId).toBe(entered.principal.accountId);
       expect((await h.customers.chat.page(A().id, customerViewer(secondDevice.principal), created.conversationId, {})).messages).toHaveLength(1);
-      await rejects(h.auth.startGuest({ tenantCode: A().slug, invitationCode: resentLink.code }, CTX(freshIp())), 409);
+      const third = await h.auth.startGuest({ tenantCode: A().slug, invitationCode: resentLink.code }, CTX(freshIp()));
+      expect(h.tokens.verify(third.accessToken)?.accountId).toBe(entered.principal.accountId);
     });
 
     it('gửi lại link: link cũ bị thu hồi, link mới vào đúng tài khoản; khách đã xác minh số không dùng link gắn tài khoản', async () => {
