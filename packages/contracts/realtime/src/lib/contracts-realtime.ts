@@ -1,3 +1,9 @@
+/**
+ * `userId` của bao thư gửi tới CẢ phòng công ty (không dành riêng ai: tín hiệu "khách nhắn, tải lại" `connect.staff.changed`, `authorization.changed`).
+ * Không được để rỗng: máy khách (`parseRealtimeEventEnvelope`) bỏ bao thư có `userId` rỗng nên trước đây nhân viên không nhận tín hiệu tin khách, phải F5.
+ */
+export const REALTIME_TENANT_BROADCAST_USER_ID = '*';
+
 export const REALTIME_SERVER_EVENTS = [
   'session.ready',
   'session.expiring',
