@@ -84,10 +84,13 @@ pub enum Tab {
     Reports,
     /// Thư (ứng dụng lõi `/mail` của web, trang nhúng `chat::MAIL_PAGE`): hộp thư công ty qua IMAP/SMTP. Chỉ hiện khi người dùng có quyền `mail.*` (hoặc quản trị).
     Mail,
+    /// Khách hàng (ứng dụng lõi `/customers` của web, SVN Connect, trang nhúng `chat::CUSTOMERS_PAGE`): trao đổi với khách ngoài. Chỉ hiện khi công ty bật
+    /// Connect và người dùng xem được hộp thư khách hoặc chat với khách của mình (`capabilities.enabled && (canView || canChat)`).
+    Customers,
 }
 
 /// Mọi khu theo thứ tự mặc định của thanh điều hướng trái (người dùng đổi được: `crate::nav`). Trợ lý AI LUÔN ở cuối (`crate::nav::resolve` ép lại).
-pub const ALL_TABS: [Tab; 18] = [
+pub const ALL_TABS: [Tab; 19] = [
     Tab::Notification,
     Tab::Internal,
     Tab::Work,
@@ -104,6 +107,7 @@ pub const ALL_TABS: [Tab; 18] = [
     Tab::Maintenance,
     Tab::Reports,
     Tab::Mail,
+    Tab::Customers,
     Tab::Social,
     Tab::Assistant,
 ];
@@ -129,6 +133,7 @@ impl Tab {
             "maintenance" => Some(Tab::Maintenance),
             "reports" => Some(Tab::Reports),
             "mail" => Some(Tab::Mail),
+            "customers" => Some(Tab::Customers),
             _ => None,
         }
     }
@@ -139,18 +144,18 @@ impl Tab {
             Tab::Internal => Some(ChatTab::Internal),
             Tab::Work => Some(ChatTab::Work),
             Tab::Assistant => Some(ChatTab::Assistant),
-            Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests | Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence | Tab::Crm | Tab::Finance | Tab::Inventory | Tab::Maintenance | Tab::Reports | Tab::Mail => None,
+            Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests | Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence | Tab::Crm | Tab::Finance | Tab::Inventory | Tab::Maintenance | Tab::Reports | Tab::Mail | Tab::Customers => None,
         }
     }
 
     /// Khu có WebView riêng trong phần thân khung (không phải trang chat hay danh sách nội bộ): Tài liệu, Họp, Lịch, Đơn từ, Dự án, Quy trình, Mạng nội bộ, Văn thư.
     pub fn is_tool(self) -> bool {
-        matches!(self, Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests | Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence | Tab::Crm | Tab::Finance | Tab::Inventory | Tab::Maintenance | Tab::Reports | Tab::Mail)
+        matches!(self, Tab::Documents | Tab::Meetings | Tab::Calendar | Tab::Requests | Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence | Tab::Crm | Tab::Finance | Tab::Inventory | Tab::Maintenance | Tab::Reports | Tab::Mail | Tab::Customers)
     }
 
     /// Khu là CẢ MỘT phân hệ của web mở nhúng (có thanh tab chuyển màn): Dự án, Quy trình, Mạng nội bộ, Văn thư. Đường dẫn ở `chat::module_page`.
     pub fn is_module(self) -> bool {
-        matches!(self, Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence | Tab::Crm | Tab::Finance | Tab::Inventory | Tab::Maintenance | Tab::Reports | Tab::Mail | Tab::Requests)
+        matches!(self, Tab::Projects | Tab::Procedures | Tab::Social | Tab::Correspondence | Tab::Crm | Tab::Finance | Tab::Inventory | Tab::Maintenance | Tab::Reports | Tab::Mail | Tab::Customers | Tab::Requests)
     }
 
     pub fn of_chat(tab: ChatTab) -> Tab {
@@ -278,6 +283,11 @@ pub struct Panel {
     pub reports: bool,
     /// Người này có ứng dụng Mail (script chèn báo: quản trị hoặc một quyền `mail.*`): hiện khu "Thư".
     pub mail: bool,
+    /// Người này dùng được Khách hàng (SVN Connect; script chèn báo theo `/api/platform/v1/connect/capabilities`): hiện khu "Khách hàng".
+    pub customers: bool,
+    /// Số hội thoại khách có tin CHƯA ĐỌC (huy hiệu của khu Khách hàng; script chèn hỏi `/api/platform/v1/connect/unread`). KHÔNG cộng vào huy hiệu của
+    /// biểu tượng nổi: chat nội bộ (do trang chat báo) đã gồm tin khách của mình, cộng thêm sẽ đếm trùng.
+    pub customers_unread: u32,
     /// Các khung đang chia của vùng hiển thị (`crate::split`).
     pub split: crate::split::Split,
 }
@@ -306,6 +316,8 @@ impl Default for Panel {
             maintenance: false,
             reports: false,
             mail: false,
+            customers: false,
+            customers_unread: 0,
             split: crate::split::Split::default(),
         }
     }
@@ -464,6 +476,7 @@ impl Panel {
             Tab::Maintenance => self.maintenance,
             Tab::Reports => self.reports,
             Tab::Mail => self.mail,
+            Tab::Customers => self.customers,
         }
     }
 
@@ -506,6 +519,7 @@ impl Panel {
             Tab::Maintenance => self.maintenance,
             Tab::Reports => self.reports,
             Tab::Mail => self.mail,
+            Tab::Customers => self.customers,
             _ => false,
         };
         allowed
@@ -592,6 +606,8 @@ pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, maximized: boo
                 "maintenance": panel.maintenance,
                 "reports": panel.reports,
                 "mail": panel.mail,
+                "customers": panel.customers,
+                "customersUnread": if panel.customers { panel.customers_unread } else { 0 },
                 "version": version,
             }),
         );
@@ -676,7 +692,7 @@ mod tests {
     #[test]
     fn khu_du_an_quy_trinh_mang_noi_bo_hien_theo_quyen_va_la_khu_web() {
         let mut panel = Panel::default();
-        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Crm, Tab::Finance, Tab::Inventory, Tab::Maintenance, Tab::Reports, Tab::Mail, Tab::Requests] {
+        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Crm, Tab::Finance, Tab::Inventory, Tab::Maintenance, Tab::Reports, Tab::Mail, Tab::Customers, Tab::Requests] {
             assert!(tab.is_tool() && tab.is_module() && tab.chat().is_none(), "{tab:?}");
             let effect = panel.handle(PanelEvent::SelectTab(tab));
             assert_eq!(effect.need_tool, Some(tab), "{tab:?}: cần tạo WebView khu");
@@ -695,11 +711,32 @@ mod tests {
         panel.finance = true;
         let value = ui_payload(serde_json::json!({}), &panel, false, &ChatView::Ready, false, "1");
         assert_eq!((&value["panel"]["projects"], &value["panel"]["procedures"], &value["panel"]["social"], &value["panel"]["correspondence"], &value["panel"]["crm"], &value["panel"]["finance"]), (&true.into(), &true.into(), &true.into(), &true.into(), &true.into(), &true.into()));
-        for key in ["projects", "procedures", "social", "correspondence", "crm", "finance", "inventory", "maintenance", "reports", "mail"] {
+        for key in ["projects", "procedures", "social", "correspondence", "crm", "finance", "inventory", "maintenance", "reports", "mail", "customers"] {
             assert!(Tab::parse(key).is_some_and(|tab| tab.is_module()), "{key}");
         }
         assert!(!Tab::Calendar.is_module() && !Tab::Assistant.is_module());
         assert_eq!(*crate::panel::ALL_TABS.last().unwrap(), Tab::Assistant, "Trợ lý AI luôn cuối mặc định");
+    }
+
+    #[test]
+    fn khu_khach_hang_hien_theo_kha_nang_connect_va_co_so_chua_doc_rieng() {
+        let mut panel = Panel::default();
+        assert!(Tab::Customers.is_tool() && Tab::Customers.is_module() && Tab::Customers.chat().is_none());
+        assert_eq!(Tab::parse("customers"), Some(Tab::Customers));
+        assert_eq!(crate::settings::tab_key(Tab::Customers), "customers");
+        assert!(!panel.available(Tab::Customers), "mặc định ẩn tới khi script chèn báo");
+        panel.customers_unread = 3;
+        let value = ui_payload(serde_json::json!({}), &panel, false, &ChatView::Ready, false, "1");
+        assert_eq!((&value["panel"]["customers"], &value["panel"]["customersUnread"]), (&false.into(), &0.into()), "không có khu thì không hiện số");
+        panel.customers = true;
+        assert!(panel.available(Tab::Customers));
+        panel.handle(PanelEvent::SelectTab(Tab::Customers));
+        assert!(panel.tool_shown(&ChatView::Ready));
+        let value = ui_payload(serde_json::json!({}), &panel, false, &ChatView::Ready, false, "1");
+        assert_eq!((&value["panel"]["customers"], &value["panel"]["customersUnread"]), (&true.into(), &3.into()));
+        // Khu Khách hàng đứng ngay sau Thư trong thứ tự mặc định.
+        let at = |tab: Tab| ALL_TABS.iter().position(|t| *t == tab).unwrap();
+        assert_eq!(at(Tab::Customers), at(Tab::Mail) + 1);
     }
 
     #[test]

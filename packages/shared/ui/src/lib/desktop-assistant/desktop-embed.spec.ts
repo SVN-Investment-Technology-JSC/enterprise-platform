@@ -25,10 +25,10 @@ describe('trang phân hệ nhúng trong khung xử lý của trợ lý (desktop-
   });
 
   it('trang phân hệ, lịch, ứng dụng vẽ được ở chế độ nhúng', () => {
-    for (const path of ['/modules/hrm/approvals', '/modules/crm', '/modules/finance/payments/x', '/calendar', '/reports', '/reports/x', '/applications']) {
+    for (const path of ['/modules/hrm/approvals', '/modules/crm', '/modules/finance/payments/x', '/calendar', '/reports', '/reports/x', '/mail', '/customers', '/applications']) {
       expect(isEmbeddablePage(path)).toBe(true);
     }
-    for (const path of ['/dashboard', '/login', '/account/security', '/modulesx', '/modules/', '/calendarx', '/reportsx']) {
+    for (const path of ['/dashboard', '/login', '/account/security', '/modulesx', '/modules/', '/calendarx', '/reportsx', '/customersx', '/customer']) {
       expect(isEmbeddablePage(path)).toBe(false);
     }
   });

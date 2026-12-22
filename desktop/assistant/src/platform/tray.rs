@@ -262,7 +262,7 @@ fn drag_peer_of(remote: Remote) -> DragPeer {
         Remote::Docs => DragPeer::Docs,
         Remote::Meet => DragPeer::Meet,
         // Lịch và Đơn từ không phải nguồn/đích kéo tài liệu (`on_tool_remote` bỏ tin `doc-drag` của hai khu này); giá trị này không dùng tới.
-        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance | Remote::Inventory | Remote::Maintenance | Remote::Reports | Remote::Mail => DragPeer::Chat,
+        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance | Remote::Inventory | Remote::Maintenance | Remote::Reports | Remote::Mail | Remote::Customers => DragPeer::Chat,
     }
 }
 
@@ -1157,6 +1157,7 @@ impl App {
                     Tab::Maintenance if self.panel.maintenance => erp_assistant::chat::module_page(tab),
                     Tab::Reports if self.panel.reports => erp_assistant::chat::module_page(tab),
                     Tab::Mail if self.panel.mail => erp_assistant::chat::module_page(tab),
+                    Tab::Customers if self.panel.customers => erp_assistant::chat::module_page(tab),
                     _ => None,
                 };
                 if let Some(key) = key {
@@ -1455,12 +1456,21 @@ impl App {
                             Tab::Maintenance => self.panel.maintenance = available,
                             Tab::Reports => self.panel.reports = available,
                             Tab::Mail => self.panel.mail = available,
+                            Tab::Customers => self.panel.customers = available,
                             _ => self.panel.social = available,
                         }
                         if !available && self.panel.tab == tab {
                             self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
                         }
                         self.refresh();
+                        return;
+                    }
+                    // Số hội thoại khách có tin chưa đọc (huy hiệu khu Khách hàng ở thanh điều hướng; không cộng vào biểu tượng nổi).
+                    BridgeMessage::CustomersUnread { count } => {
+                        if self.panel.customers_unread != *count {
+                            self.panel.customers_unread = *count;
+                            self.refresh();
+                        }
                         return;
                     }
                     // Icon phân hệ của web (đã lọc): đổi thì vẽ lại thanh điều hướng.

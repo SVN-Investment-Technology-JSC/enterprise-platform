@@ -1432,6 +1432,8 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 | BridgeMessage::Requests { .. }
                 | BridgeMessage::BrandIcons(_)
                 | BridgeMessage::Module { .. }
+                // Số chưa đọc của khu Khách hàng chỉ là huy hiệu ở thanh điều hướng (platform giữ trong `Panel`), không vào bộ điều phối.
+                | BridgeMessage::CustomersUnread { .. }
                 | BridgeMessage::Call { .. }
                 // `meeting` (trang xin mở cửa sổ họp riêng) do app (platform) xử lý, không vào bộ điều phối.
                 | BridgeMessage::Meeting { .. }

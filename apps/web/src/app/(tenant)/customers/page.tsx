@@ -2,11 +2,12 @@ import { expandTenantActions, isTenantAdmin, type AuthenticatedPrincipal } from 
 import { CustomerInbox } from '@enterprise-platform/feature-connect';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
+import styles from './customers-page.module.css';
 
 /**
  * Khách hàng (SVN Connect): ứng dụng lõi, màn "Khách hàng" của nhân viên (web và trợ lý máy tính dùng chung trang này). Quyền thật và tính năng bật theo công ty
  * kiểm ở API; trang chỉ chặn người không có quyền. Hội thoại mở sẵn qua `?conversation=<id>` (từ thông báo); `?view=` mở tab (mine|waiting|all|done), "Mời khách"
- * (invite) hoặc Cài đặt (settings).
+ * (invite) hoặc Cài đặt (settings). Trợ lý máy tính nhúng trang này ở khu "Khách hàng" (`/customers?desktop=1&tabs=1`): màn phủ kín khu (xem CSS).
  */
 export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ conversation?: string; view?: string }> }) {
   const api = process.env.API_BASE_URL ?? 'http://localhost:3333';
@@ -30,7 +31,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
   const views = ['customers', 'invite', 'settings', 'mine', 'waiting', 'all', 'done'] as const;
   const initialView = views.find((key) => key === view);
   return (
-    <div style={{ height: 'calc(100dvh - 4rem)', minHeight: 480 }}>
+    <div className={styles.frame}>
       <CustomerInbox initialView={initialView} meId={principal.userId} meName={principal.displayName} initialConversationId={conversation && /^[0-9a-f-]{36}$/i.test(conversation) ? conversation : undefined} />
     </div>
   );

@@ -121,10 +121,10 @@ pub fn is_mail_link(link: &str) -> bool {
     path == "/mail"
 }
 
-/// Đường dẫn (không truy vấn) của trang vẽ được ở chế độ nhúng: `/modules/<phân hệ>[/...]`, `/calendar`, `/reports`, `/mail`, `/applications`.
+/// Đường dẫn (không truy vấn) của trang vẽ được ở chế độ nhúng: `/modules/<phân hệ>[/...]`, `/calendar`, `/reports`, `/mail`, `/customers`, `/applications`.
 pub fn is_embeddable_path(path: &str) -> bool {
     let path = path.trim_end_matches('/');
-    if path == "/calendar" || path == "/reports" || path == "/mail" || path == "/applications" {
+    if path == "/calendar" || path == "/reports" || path == "/mail" || path == "/customers" || path == "/applications" {
         return true;
     }
     let Some(rest) = path.strip_prefix("/modules/") else { return false };
@@ -305,6 +305,8 @@ pub fn kind_of(link: &str) -> (&'static str, &'static str) {
         (_, "/calendar") => ("calendar", "Lịch"),
         (_, "/reports") => ("report", "Báo cáo"),
         (_, "/mail") => ("mail", "Thư"),
+        // Khách hàng (SVN Connect, ứng dụng lõi `/customers`): khác "Khách hàng" của phân hệ Kinh doanh (`crm`).
+        (_, "/customers") => ("connect", "Khách hàng (Connect)"),
         _ if path.starts_with("/procedures/") => ("procedure", "Quy trình"),
         _ => ("other", "Khác"),
     }
@@ -323,6 +325,7 @@ pub const KINDS: &[(&str, &str)] = &[
     ("calendar", "Lịch"),
     ("report", "Báo cáo"),
     ("mail", "Thư"),
+    ("connect", "Khách hàng (Connect)"),
     ("shared", "Tài liệu"),
     ("social", "Mạng nội bộ"),
     ("chat", "Chat"),
@@ -523,6 +526,9 @@ mod tests {
             ("/reports?edit=new".to_owned(), "/reports?edit=new&desktop=1".to_owned()),
             // Mail (ứng dụng lõi): thông báo thư mới `core.mail.received` mở đúng thư trong hộp thư đó.
             (format!("/mail?account={ID}&uid=42"), format!("/mail?account={ID}&uid=42&desktop=1")),
+            // Khách hàng (SVN Connect, ứng dụng lõi): liên kết thông báo của web (`connectStaffWebLink`) mở đúng hội thoại với khách.
+            (format!("/customers?conversation={ID}"), format!("/customers?conversation={ID}&desktop=1")),
+            ("/customers?view=waiting".to_owned(), "/customers?view=waiting&desktop=1".to_owned()),
             // Liên kết trong chuông của các phân hệ (báo giá, hợp đồng, đơn hàng, công văn, quyết định/phụ lục nhân sự, điều động...).
             (format!("/modules/crm#quotes/{ID}"), format!("/modules/crm?desktop=1#quotes/{ID}")),
             (format!("/modules/crm#contracts/{ID}"), format!("/modules/crm?desktop=1#contracts/{ID}")),
@@ -542,7 +548,7 @@ mod tests {
             assert_eq!(browser_link(&expected), link, "mở trên web: bỏ dấu nhúng");
         }
         // Lạ: vẫn trình duyệt.
-        for link in ["/reportsx", "/reports/../account", "/reports?x=a b", "//evil.test/reports", "/report"] {
+        for link in ["/reportsx", "/reports/../account", "/reports?x=a b", "//evil.test/reports", "/report", "/customersx", "/customers/../account", "/customer"] {
             assert_eq!(route(link), NoticeRoute::Browser, "{link:?}");
         }
         assert_eq!(page_navigation(BASE, "https://erp.svndts.com/reports?r=1"), Navigation::Allow);
@@ -551,6 +557,8 @@ mod tests {
         assert_eq!(kind_of(&format!("/calendar?dispatch={ID}&at=x")), ("calendar", "Lịch"));
         assert_eq!(kind_of(&format!("/calendar?fleetRequest={ID}")), ("calendar", "Lịch"));
         assert_eq!(kind_of("/reports?r=1"), ("report", "Báo cáo"));
+        assert_eq!(kind_of(&format!("/customers?conversation={ID}")), ("connect", "Khách hàng (Connect)"));
+        assert_eq!(page_navigation(BASE, &format!("https://erp.svndts.com/customers?conversation={ID}")), Navigation::Allow);
         assert_eq!(kind_of("/modules/shared/nas?share=A"), ("shared", "Tài liệu"));
         assert!(KINDS.iter().any(|(key, _)| *key == "report") && KINDS.iter().any(|(key, _)| *key == "shared"));
     }
