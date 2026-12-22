@@ -5,7 +5,7 @@ import { deviceBearer, secureRealtimeRecovery } from './realtime-recovery-securi
 
 type Done = (error: string | null | undefined, success: boolean) => void;
 
-function setup(options: { deviceOk?: boolean; deviceSupported?: boolean } = {}) {
+function setup(options: { deviceOk?: boolean; deviceSupported?: boolean; customers?: boolean } = {}) {
   const server = new Server(createServer(), { transports: ['websocket'] });
   const authenticate = jest.fn(async (cookie: string | undefined) => {
     if (cookie !== 'ep_access=ok') throw new Error('no session');
@@ -21,6 +21,8 @@ function setup(options: { deviceOk?: boolean; deviceSupported?: boolean } = {}) 
     options.deviceSupported === false ? { authenticate } : { authenticate, authenticateDevice },
     new RealtimeOriginPolicy(['https://erp.example']),
     metrics,
+    null,
+    options.customers ? { fromCookie: (cookie: string | undefined) => cookie === 'ep_connect=ok' } : null,
   );
   const allow = (headers: Record<string, string>) =>
     new Promise<{ error: string | null | undefined; success: boolean }>((resolve) => {
@@ -70,5 +72,17 @@ describe('allowRequest của realtime: web và trợ lý máy tính', () => {
     expect(deviceBearer({ headers: { authorization: `Basic ${TOKEN}` } })).toBeUndefined();
     expect(deviceBearer({ headers: {} })).toBeUndefined();
     expect(deviceBearer({ headers: { authorization: `Bearer ${'x'.repeat(250)}` } })).toBeUndefined();
+  });
+
+  it('khách SVN Connect: trình duyệt cần Origin đúng + cookie ep_connect hợp lệ; app (không Origin, không cookie) cho qua để gateway kiểm thẻ auth.token', async () => {
+    const { allow } = setup({ customers: true });
+    expect(await allow({ origin: 'https://erp.example', cookie: 'ep_connect=ok' })).toEqual({ error: null, success: true });
+    expect((await allow({ origin: 'https://evil.example', cookie: 'ep_connect=ok' })).success).toBe(false);
+    expect((await allow({ origin: 'https://erp.example', cookie: 'ep_connect=bad' })).success).toBe(false);
+    expect(await allow({})).toEqual({ error: null, success: true });
+    // Có cookie mà không Origin (không phải app): vẫn phải qua kiểm Origin.
+    expect((await allow({ cookie: 'ep_connect=ok' })).success).toBe(false);
+    // Không bật Connect: như cũ.
+    expect((await setup().allow({})).success).toBe(false);
   });
 });

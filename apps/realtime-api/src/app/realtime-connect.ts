@@ -128,6 +128,11 @@ export class RealtimeConnect {
     return this.tokens.verify(customerTokenFrom(bearer, cookieValue));
   }
 
+  /** Lượt bắt tay của trình duyệt khách: có cookie `ep_connect` hợp lệ không (gateway vẫn kiểm lại đầy đủ khi vào). */
+  fromCookie(cookieHeader: string | undefined): boolean {
+    return Boolean(this.claimsFrom(readCookie(cookieHeader, 'ep_connect'), undefined));
+  }
+
   /** Chặn gõ dồn dập: tối đa một tín hiệu mỗi socket mỗi 2 giây. */
   allowTyping(socketId: string): boolean {
     const last = this.lastTyping.get(socketId) ?? 0;

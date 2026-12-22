@@ -17,6 +17,7 @@ export class RedisStreamsIoAdapter extends IoAdapter {
     private readonly origins: RealtimeOriginPolicy,
     private readonly metrics: RealtimeMetrics,
     private readonly guests: MeetingGuestTokens | null = null,
+    private readonly customers: { fromCookie(cookieHeader: string | undefined): boolean } | null = null,
   ) {
     super(app);
   }
@@ -33,7 +34,7 @@ export class RedisStreamsIoAdapter extends IoAdapter {
         onlyPlaintext: true,
       }),
     );
-    secureRealtimeRecovery(server, this.auth, this.origins, this.metrics, this.guests);
+    secureRealtimeRecovery(server, this.auth, this.origins, this.metrics, this.guests, this.customers);
     return server;
   }
 }

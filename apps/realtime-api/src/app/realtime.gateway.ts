@@ -218,14 +218,23 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       return;
     }
     const origin = headerText(client.handshake.headers.origin);
+    const cookieHeader = headerText(client.handshake.headers.cookie);
+    const authToken = (client.handshake.auth as { token?: unknown } | undefined)?.token;
+    // App khách SVN Connect: không Origin, không cookie, thẻ `cx1` trong `auth.token` (không phải thông tin trình duyệt tự gửi kèm nên không cần kiểm Origin).
+    if (!origin && !cookieHeader && this.connect) {
+      const appClaims = this.connect.claimsFrom(undefined, authToken);
+      if (appClaims) {
+        await this.handleCustomerConnection(client, appClaims);
+        return;
+      }
+    }
     if (!this.origins.allows(origin)) {
       this.metrics.authFailed('origin');
       client.disconnect(true);
       return;
     }
-    const cookieHeader = headerText(client.handshake.headers.cookie);
     // Khách SVN Connect (thẻ `cx1`): đi đường riêng, không bao giờ qua xác thực của nhân viên.
-    const customerClaims = this.connect?.claimsFrom(readCookie(cookieHeader, 'ep_connect'), (client.handshake.auth as { token?: unknown } | undefined)?.token);
+    const customerClaims = this.connect?.claimsFrom(readCookie(cookieHeader, 'ep_connect'), authToken);
     if (customerClaims && this.connect) {
       await this.handleCustomerConnection(client, customerClaims);
       return;
