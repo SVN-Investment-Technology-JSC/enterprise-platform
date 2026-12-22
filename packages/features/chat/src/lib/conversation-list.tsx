@@ -3,7 +3,8 @@
 import { CHAT_COMPANY_TITLE, CHAT_MAX_TITLE_LENGTH, type ChatConversationView, type ChatPerson } from '@enterprise-platform/contracts-chat';
 import { AtSign, BellOff, CheckCheck, Pin, Settings, UsersRound } from 'lucide-react';
 import { toast } from '@enterprise-platform/shared-ui';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import type { ChatListSegment } from './chat-list-segment';
 import { mergeChatRows, type ChatListItem } from './chat-list-source';
 import { chatApi } from './chat-api';
 import { useChat } from './chat-context';
@@ -28,9 +29,55 @@ function badge(count: number): string {
   return count > 99 ? '99+' : String(count);
 }
 
+const SEGMENTS: readonly { readonly key: ChatListSegment; readonly label: string }[] = [
+  { key: 'internal', label: 'Nội bộ' },
+  { key: 'customers', label: 'Khách hàng' },
+];
+
+/** Thanh tab con "Nội bộ | Khách hàng" đầu cột danh sách; mũi tên trái/phải đổi tab như thanh tab thường. */
+function SegmentBar({ active, onChange, unread }: { readonly active: ChatListSegment; readonly onChange: (segment: ChatListSegment) => void; readonly unread: Readonly<Record<ChatListSegment, number>> }) {
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const next = active === 'internal' ? 'customers' : 'internal';
+    onChange(next);
+    event.currentTarget.querySelector<HTMLButtonElement>(`[data-segment="${next}"]`)?.focus();
+  };
+  return (
+    <div className={styles.segments} role="tablist" aria-label="Nhóm hội thoại" onKeyDown={onKeyDown}>
+      {SEGMENTS.map((segment) => {
+        const selected = segment.key === active;
+        const count = unread[segment.key];
+        return (
+          <button
+            key={segment.key}
+            type="button"
+            role="tab"
+            data-segment={segment.key}
+            aria-selected={selected}
+            tabIndex={selected ? 0 : -1}
+            className={selected ? `${styles.segment} ${styles.segmentActive}` : styles.segment}
+            onClick={() => onChange(segment.key)}
+          >
+            <span className={styles.segmentLabel}>{segment.label}</span>
+            {count > 0 ? (
+              <span className={styles.segmentBadge} aria-label={`${count} chưa đọc`}>
+                {badge(count)}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 /**
  * Cột trái: tìm người hoặc nhóm, nút tạo nhóm, danh sách cuộc trò chuyện (cuộc chung đứng đầu, rồi theo tin mới
  * nhất) và những người chưa từng nhắn (kèm trạng thái trực tuyến) để bắt đầu chat 1-1.
+ *
+ * Có nguồn ngoài (`external`) kèm `segments`: đầu cột có tab con "Nội bộ | Khách hàng"; mỗi tab chỉ hiện hội thoại của nó, ô tìm DÙNG CHUNG (chữ đang gõ
+ * giữ nguyên khi đổi tab) nhưng chỉ lọc tab đang chọn. Có `external` mà không có `segments`: hội thoại ngoài chen chung danh sách (cách cũ).
  */
 export function ConversationList({
   people,
@@ -38,6 +85,7 @@ export function ConversationList({
   onCreateGroup,
   onOpenSettings,
   external,
+  segments,
 }: {
   people: readonly ChatPerson[];
   nameOf: NameOf;
@@ -50,6 +98,12 @@ export function ConversationList({
     readonly activeId: string | null;
     readonly onOpen: (id: string) => void;
     readonly toolbar?: ReactNode;
+  };
+  /** Tab con Nội bộ / Khách hàng (chỉ có nghĩa khi có `external`): tab đang chọn, đổi tab, số chưa đọc của từng tab. */
+  segments?: {
+    readonly active: ChatListSegment;
+    readonly onChange: (segment: ChatListSegment) => void;
+    readonly unread: Readonly<Record<ChatListSegment, number>>;
   };
 }) {
   const { me, conversations, activeId, setActiveId, openDirect, loaded, error, upsert, setConversationPrefs, markConversationRead, markAllRead, deleteConversation } = useChat();
@@ -85,16 +139,20 @@ export function ConversationList({
     conversation.kind === 'direct' ? nameOf(conversation.peerUserId ?? '') : null,
   ]);
 
-  // Hội thoại ngoài (khách): khớp tên khi tìm, xếp chung theo thời gian với hội thoại nội bộ (đang tìm thì nối sau kết quả nội bộ).
+  // Tab con: chỉ khi có nguồn ngoài. Tab Khách hàng: chỉ hội thoại khách; tab Nội bộ: không còn khách chen vào.
+  const segment: ChatListSegment | null = external && segments ? segments.active : null;
+  const customersOnly = segment === 'customers';
+  // Hội thoại ngoài (khách): khớp tên khi tìm, xếp theo thời gian (không có tab con thì xếp chung với hội thoại nội bộ; đang tìm thì nối sau kết quả nội bộ).
   const externalNeedle = fold(query.trim());
   const rows = mergeChatRows(
-    visibleConversations,
-    (external?.items ?? []).filter((item) => !externalNeedle || fold(item.title).includes(externalNeedle)),
+    customersOnly ? [] : visibleConversations,
+    segment === 'internal' ? [] : (external?.items ?? []).filter((item) => !externalNeedle || fold(item.title).includes(externalNeedle)),
     !externalNeedle,
   );
 
   // Người chưa có chat 1-1 với mình: theo tên (chưa có lượt chat nào để xếp; trực tuyến không làm đổi thứ tự).
   const others = useMemo(() => {
+    if (customersOnly) return [];
     const withDirect = new Set(
       conversations.filter((conversation) => conversation.kind === 'direct' && conversation.peerUserId).map((c) => (c.peerUserId as string).toLowerCase()),
     );
@@ -109,7 +167,7 @@ export function ConversationList({
         directDisplayName(aliases.get(a.id.toLowerCase()), a.fullName).localeCompare(directDisplayName(aliases.get(b.id.toLowerCase()), b.fullName), 'vi'),
       );
     return rankByName(found, query, (person) => [directDisplayName(aliases.get(person.id.toLowerCase()), person.fullName), person.fullName]);
-  }, [aliases, conversations, myId, people, query]);
+  }, [aliases, conversations, customersOnly, myId, people, query]);
 
   // Cuộc còn tin chưa đọc, tin nhắc tên chưa đọc, hoặc đang bị "đánh dấu chưa đọc" (kể cả cuộc tắt thông báo): đối tượng của "Đánh dấu đã đọc tất cả".
   const unreadConversations = useMemo(
@@ -160,25 +218,38 @@ export function ConversationList({
 
   return (
     <aside className={styles.sidebar} aria-label="Cuộc trò chuyện">
+      {segment && segments ? <SegmentBar active={segment} onChange={segments.onChange} unread={segments.unread} /> : null}
       <div className={styles.sidebarTools}>
-        <ChatSearchBox value={query} onChange={setQuery} placeholder="Tìm người hoặc nhóm..." label="Tìm người hoặc nhóm" />
-        <button
-          type="button"
-          className={styles.iconButton}
-          aria-label="Đánh dấu đã đọc tất cả"
-          title="Đánh dấu đã đọc tất cả"
-          disabled={unreadConversations === 0}
-          // Nhiều cuộc thì hỏi lại cho chắc; chỉ một cuộc thì làm luôn.
-          onClick={() => (unreadConversations > 1 ? setConfirmingReadAll(true) : void readAll())}
-          style={{ width: 36, height: 36 }}
-        >
-          <CheckCheck aria-hidden="true" />
-        </button>
-        <MeetingButton className={styles.iconButton} style={{ width: 36, height: 36 }} />
-        {external?.toolbar ?? null}
-        <button type="button" className={styles.iconButton} aria-label="Tạo nhóm chat" title="Tạo nhóm chat" onClick={onCreateGroup} style={{ width: 36, height: 36 }}>
-          <UsersRound aria-hidden="true" />
-        </button>
+        <ChatSearchBox
+          value={query}
+          onChange={setQuery}
+          placeholder={customersOnly ? 'Tìm khách hàng...' : 'Tìm người hoặc nhóm...'}
+          label={customersOnly ? 'Tìm khách hàng' : 'Tìm người hoặc nhóm'}
+        />
+        {customersOnly ? null : (
+          <>
+            <button
+              type="button"
+              className={styles.iconButton}
+              aria-label="Đánh dấu đã đọc tất cả"
+              title="Đánh dấu đã đọc tất cả"
+              disabled={unreadConversations === 0}
+              // Nhiều cuộc thì hỏi lại cho chắc; chỉ một cuộc thì làm luôn.
+              onClick={() => (unreadConversations > 1 ? setConfirmingReadAll(true) : void readAll())}
+              style={{ width: 36, height: 36 }}
+            >
+              <CheckCheck aria-hidden="true" />
+            </button>
+            <MeetingButton className={styles.iconButton} style={{ width: 36, height: 36 }} />
+          </>
+        )}
+        {/* Nút của nguồn ngoài (Mời khách) chỉ ở tab Khách hàng; không có tab con thì như cũ. */}
+        {segment === 'internal' ? null : (external?.toolbar ?? null)}
+        {customersOnly ? null : (
+          <button type="button" className={styles.iconButton} aria-label="Tạo nhóm chat" title="Tạo nhóm chat" onClick={onCreateGroup} style={{ width: 36, height: 36 }}>
+            <UsersRound aria-hidden="true" />
+          </button>
+        )}
         {onOpenSettings ? (
           <button type="button" className={styles.iconButton} aria-label="Cài đặt chat" title="Cài đặt chat" onClick={onOpenSettings} style={{ width: 36, height: 36 }}>
             <Settings aria-hidden="true" />
@@ -186,8 +257,8 @@ export function ConversationList({
         ) : null}
       </div>
       <div className={styles.list} role="list">
-        {!loaded ? <p className={styles.emptyList}>Đang tải…</p> : null}
-        {loaded && error && conversations.length === 0 ? <p className={styles.emptyList}>{error}</p> : null}
+        {!loaded && !customersOnly ? <p className={styles.emptyList}>Đang tải…</p> : null}
+        {loaded && error && conversations.length === 0 && !customersOnly ? <p className={styles.emptyList}>{error}</p> : null}
         {rows.map((row) => {
           if (row.type === 'external') {
             const item = row.item;
@@ -208,9 +279,12 @@ export function ConversationList({
                     <span className={styles.itemName} title={item.title}>
                       {item.title}
                     </span>
-                    <span className={styles.itemTag} title={item.tagTitle}>
-                      {item.tag}
-                    </span>
+                    {/* Tab Khách hàng: mọi dòng đều là khách, bỏ nhãn cho gọn. */}
+                    {customersOnly ? null : (
+                      <span className={styles.itemTag} title={item.tagTitle}>
+                        {item.tag}
+                      </span>
+                    )}
                     <span className={styles.itemTime}>{shortTime(item.lastMessageAt ?? item.createdAt)}</span>
                   </span>
                   <span className={styles.itemTop}>
@@ -329,7 +403,13 @@ export function ConversationList({
             </ConversationRow>
           );
         })}
-        {loaded && rows.length === 0 && others.length === 0 ? <p className={styles.emptyList}>Không tìm thấy người hoặc nhóm phù hợp.</p> : null}
+        {customersOnly ? (
+          rows.length === 0 ? (
+            <p className={styles.emptyList}>{externalNeedle ? 'Không tìm thấy khách hàng phù hợp.' : 'Chưa có hội thoại nào với khách hàng.'}</p>
+          ) : null
+        ) : loaded && rows.length === 0 && others.length === 0 ? (
+          <p className={styles.emptyList}>Không tìm thấy người hoặc nhóm phù hợp.</p>
+        ) : null}
       </div>
       {renaming ? (
         <AliasDialog
