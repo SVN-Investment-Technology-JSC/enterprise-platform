@@ -1154,6 +1154,7 @@ describe('Văn thư', () => {
     ['correspondence.letter.addressed', 'Công văn gửi đích danh bạn', 'informational'],
     ['correspondence.letter.mentioned', 'Bạn được nhắc tên trong công văn', 'actionable'],
     ['correspondence.letter.commented', 'Trao đổi mới trong công văn', 'informational'],
+    ['correspondence.letter.attached', 'Tệp mới trong công văn', 'informational'],
     ['correspondence.letter.archive-requested', 'Công văn chờ lưu trữ', 'actionable'],
     ['correspondence.letter.archived', 'Hồ sơ công văn đã lưu trữ', 'informational'],
   ])('%s báo người trong payload, không báo người thao tác, mở đúng công văn', async (type, title, priority) => {

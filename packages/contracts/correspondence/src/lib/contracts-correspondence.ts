@@ -1393,6 +1393,8 @@ export const CORRESPONDENCE_EVENTS = {
   /** Văn bản gửi đích danh một người: báo người đó lúc tiếp nhận. */
   addressed: 'correspondence.letter.addressed',
   commented: 'correspondence.letter.commented',
+  /** Có người đính kèm tệp (đã tải lên xong) ở bước đang xử lý: báo những người khác đang ở bước đó. */
+  attached: 'correspondence.letter.attached',
   mentioned: 'correspondence.letter.mentioned',
   dueSoon: 'correspondence.letter.due-soon',
   overdue: 'correspondence.letter.overdue',
