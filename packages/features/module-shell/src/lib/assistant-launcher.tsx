@@ -1,11 +1,25 @@
 'use client';
 
-import { ASSISTANT_MESSAGE, isAssistantFrameMessage, type AssistantAsk } from '@enterprise-platform/contracts-assistant';
+import {
+  ASSISTANT_MESSAGE,
+  isAssistantFrameMessage,
+  type AssistantAsk,
+  type AssistantScreenStatus,
+} from '@enterprise-platform/contracts-assistant';
 import { AppIcon, authFetch, useRealtimeEvent } from '@enterprise-platform/shared-ui';
 import { useGlobalContextMenu } from '@enterprise-platform/shared-ui/context-menu';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import styles from './assistant-launcher.module.scss';
 import { ASSISTANT_MODULE_KEY } from './launcher-only-modules';
+import {
+  DEFAULT_SCREEN_AGENT_CONFIG,
+  ErpScreenAgent,
+  fetchScreenAgentConfig,
+  loadPendingRun,
+  ScreenAgentHud,
+  type ScreenAgentServerConfig,
+  type ScreenHudState,
+} from './screen-agent';
 import { AssistantFallback } from './shell-icons';
 
 /** Giao diện chat (savina-agent) mà gateway chuyển về; `embed=1` là bản gọn cho ngăn bên phải. */
@@ -33,6 +47,13 @@ interface CatalogEntry {
 
 /** Danh mục chỉ tải một lần cho cả trang: khung render lại không gọi lại API. */
 let activeModules: Promise<ReadonlySet<string>> | undefined;
+/** Cấu hình Screen Agent chỉ tải một lần cho cả trang. */
+let screenAgentConfigPromise: Promise<ScreenAgentServerConfig> | undefined;
+
+function loadScreenAgentConfig(): Promise<ScreenAgentServerConfig> {
+  screenAgentConfigPromise ??= fetchScreenAgentConfig();
+  return screenAgentConfigPromise;
+}
 
 function loadActiveModules(): Promise<ReadonlySet<string>> {
   activeModules ??= authFetch('/api/platform/v1/modules/catalog', { cache: 'no-store' })
@@ -74,10 +95,15 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
   const [enabled, setEnabled] = useState(false);
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [hudState, setHudState] = useState<ScreenHudState | null>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const ready = useRef(false);
   const pendingAsk = useRef<AssistantAsk>(undefined);
+  const screenConfigRef = useRef<ScreenAgentServerConfig>(DEFAULT_SCREEN_AGENT_CONFIG);
+  const screenConfigLoadedRef = useRef(false);
+  const screenAgentRef = useRef<ErpScreenAgent | null>(null);
+  const resumedPendingRunRef = useRef(false);
 
   /** Khung chat chưa tải xong thì giữ câu hỏi lại, tới khi nó báo sẵn sàng. */
   const postAsk = useCallback(() => {
@@ -87,6 +113,50 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
       window.location.origin,
     );
     pendingAsk.current = undefined;
+  }, []);
+
+  const postScreenStatus = useCallback((status: AssistantScreenStatus) => {
+    frameRef.current?.contentWindow?.postMessage(
+      { type: ASSISTANT_MESSAGE.screenStatus, ...status },
+      window.location.origin,
+    );
+  }, []);
+
+  const postScreenCapability = useCallback((config: ScreenAgentServerConfig) => {
+    if (!ready.current) return;
+    frameRef.current?.contentWindow?.postMessage(
+      {
+        type: ASSISTANT_MESSAGE.screenCapability,
+        enabled: config.enabled,
+        maxSteps: config.max_steps,
+        confirmMode: config.confirm_mode,
+      },
+      window.location.origin,
+    );
+  }, []);
+
+  const getScreenAgent = useCallback(() => {
+    if (!screenAgentRef.current) {
+      screenAgentRef.current = new ErpScreenAgent({
+        config: screenConfigRef.current,
+        onHudChange: setHudState,
+        onStatus: postScreenStatus,
+      });
+    }
+    return screenAgentRef.current;
+  }, [postScreenStatus]);
+
+  const handleStopScreenRun = useCallback(() => {
+    screenAgentRef.current?.stop();
+  }, []);
+
+  const handleOpenChatFromHud = useCallback(() => {
+    setMounted(true);
+    setOpen(true);
+  }, []);
+
+  const handleConfirmDecision = useCallback((confirmId: string, approved: boolean) => {
+    screenAgentRef.current?.resolveConfirm(confirmId, approved);
   }, []);
 
   // Quản trị đổi vai trò hay quyền trong công ty: báo khung chat lấy lại hàng phím (gộp các lần đổi liền nhau).
@@ -117,6 +187,39 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
     };
   }, []);
 
+  // Khi phân hệ Trợ lý bật: tải cấu hình Screen Agent và tự động nối tiếp phiên dang dở (nếu có) sau khi chuyển trang.
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    void loadScreenAgentConfig().then((config) => {
+      if (!active) return;
+      screenConfigRef.current = config;
+      screenConfigLoadedRef.current = true;
+      screenAgentRef.current?.setConfig(config);
+      postScreenCapability(config);
+
+      if (config.enabled && !resumedPendingRunRef.current) {
+        const pendingRun = loadPendingRun();
+        if (pendingRun) {
+          resumedPendingRunRef.current = true;
+          const agent = getScreenAgent();
+          agent.setConfig(config);
+          void agent.run(pendingRun.runId, pendingRun.task, pendingRun);
+        }
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [enabled, getScreenAgent, postScreenCapability]);
+
+  useEffect(
+    () => () => {
+      screenAgentRef.current?.detach();
+    },
+    [],
+  );
+
   const toggle = useCallback(() => {
     setMounted(true);
     setOpen((value) => !value);
@@ -145,7 +248,8 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
     };
   }, [enabled, toggle, postAsk]);
 
-  // Tin từ khung chat: đã sẵn sàng, xin đóng ngăn. Chỉ nhận tin từ chính khung chat cùng tên miền, và chỉ khi đúng hình dạng.
+  // Tin từ khung chat: đã sẵn sàng, xin đóng ngăn, hoặc điều khiển phiên thao tác màn hình.
+  // Chỉ nhận tin từ chính khung chat cùng tên miền, và chỉ khi đúng hình dạng.
   useEffect(() => {
     if (!mounted) return;
     const onMessage = (event: MessageEvent) => {
@@ -156,11 +260,29 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
       if (message.type === ASSISTANT_MESSAGE.ready) {
         ready.current = true;
         postAsk();
+        if (screenConfigLoadedRef.current) {
+          postScreenCapability(screenConfigRef.current);
+        } else {
+          void loadScreenAgentConfig().then((config) => {
+            screenConfigRef.current = config;
+            screenConfigLoadedRef.current = true;
+            postScreenCapability(config);
+          });
+        }
+      }
+      if (message.type === ASSISTANT_MESSAGE.screenRun) {
+        setOpen(false);
+        const agent = getScreenAgent();
+        agent.setConfig(screenConfigRef.current);
+        void agent.run(message.runId, message.task);
+      }
+      if (message.type === ASSISTANT_MESSAGE.screenStop) {
+        screenAgentRef.current?.stop();
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [mounted, postAsk]);
+  }, [mounted, postAsk, postScreenCapability, getScreenAgent]);
 
   // Module chuyển màn bằng hash hoặc ?view=: báo Trợ lý trang hiện tại mỗi lần mở ngăn và khi đổi trang.
   useEffect(() => {
@@ -190,6 +312,8 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
         title="Trợ lý Savina (Ctrl+/)"
         aria-expanded={open}
         aria-controls="savina-assistant-panel"
+        data-page-agent-ignore="true"
+        data-browser-use-ignore="true"
         onClick={toggle}
       >
         <AppIcon slot="header.assistant" fallback={AssistantFallback} className={styles.icon} />
@@ -199,6 +323,8 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
           id="savina-assistant-panel"
           className={styles.panel}
           aria-label="Trợ lý Savina"
+          data-page-agent-ignore="true"
+          data-browser-use-ignore="true"
           hidden={!open}
         >
           <iframe
@@ -209,6 +335,12 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
           />
         </aside>
       ) : null}
+      <ScreenAgentHud
+        state={hudState}
+        onStop={handleStopScreenRun}
+        onOpenChat={handleOpenChatFromHud}
+        onConfirmDecision={handleConfirmDecision}
+      />
     </>
   );
 }

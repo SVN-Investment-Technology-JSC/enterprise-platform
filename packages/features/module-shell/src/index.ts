@@ -22,3 +22,4 @@ export * from './lib/task-drawer';
 export * from './lib/module-embed';
 export * from './lib/use-can-go-back';
 export * from './lib/module-sections';
+export * from './lib/screen-agent';

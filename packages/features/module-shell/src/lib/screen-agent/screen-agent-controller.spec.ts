@@ -1,0 +1,519 @@
+import type { AssistantScreenStatus } from '@enterprise-platform/contracts-assistant';
+import { ErpScreenAgent, fetchScreenAgentConfig } from './screen-agent-controller';
+import { loadPendingRun, PENDING_RUN_KEY, PENDING_RUN_TTL_MS } from './screen-agent-storage';
+import type { PendingScreenRun, ScreenAgentServerConfig, ScreenHudState } from './screen-agent-types';
+
+type MockTool = {
+  execute: (input: Record<string, unknown>, ctx: { signal: AbortSignal }) => Promise<string>;
+};
+
+type CapturedAgentConfig = {
+  pageController: MockPageController;
+  baseURL: string;
+  apiKey?: string;
+  model: string;
+  customFetch: typeof globalThis.fetch;
+  maxSteps: number;
+  disableNamedToolChoice?: boolean;
+  experimentalScriptExecutionTool?: boolean;
+  instructions?: { system?: string };
+  customTools?: Record<string, MockTool>;
+  onBeforeStep?: (agent: MockPageAgentCore, stepCount: number) => Promise<void> | void;
+};
+
+const mockAgentInstances: MockPageAgentCore[] = [];
+const mockControllerInstances: MockPageController[] = [];
+let mockExecuteHandler: (agent: MockPageAgentCore, task: string) => Promise<{ success: boolean; data: string; history: unknown[] }>;
+
+class MockPageController extends EventTarget {
+  config: Record<string, unknown>;
+  selectorMap = new Map<number, { ref: HTMLElement }>();
+  clickElement = jest.fn(async (index: number) => ({ success: true, message: `Clicked ${index}` }));
+  inputText = jest.fn(async (index: number, text: string) => ({ success: true, message: `Input ${text} at ${index}` }));
+  selectOption = jest.fn(async (index: number, text: string) => ({ success: true, message: `Selected ${text} at ${index}` }));
+  hideMask = jest.fn(async () => undefined);
+  dispose = jest.fn();
+
+  constructor(config: Record<string, unknown> = {}) {
+    super();
+    this.config = config;
+    mockControllerInstances.push(this);
+  }
+}
+
+class MockPageAgentCore extends EventTarget {
+  config: CapturedAgentConfig;
+  pageController: MockPageController;
+  history: unknown[] = [];
+  status: 'idle' | 'running' | 'completed' | 'error' | 'stopped' = 'idle';
+  onAskUser?: (question: string, opts?: { signal: AbortSignal }) => Promise<string>;
+  abortController = new AbortController();
+  dispose = jest.fn();
+  stop = jest.fn(async () => {
+    this.status = 'stopped';
+    this.abortController.abort();
+  });
+
+  constructor(config: CapturedAgentConfig) {
+    super();
+    this.config = config;
+    this.pageController = config.pageController;
+    mockAgentInstances.push(this);
+  }
+
+  async execute(task: string) {
+    this.status = 'running';
+    try {
+      const result = await mockExecuteHandler(this, task);
+      if (this.status === 'running') {
+        this.status = result.success ? 'completed' : 'error';
+      }
+      return result;
+    } catch (error) {
+      const isAbort = error instanceof Error && error.name === 'AbortError';
+      this.status = isAbort ? 'stopped' : 'error';
+      return {
+        success: false,
+        data: isAbort ? 'Task aborted' : String(error),
+        history: this.history,
+      };
+    }
+  }
+}
+
+jest.mock('@page-agent/core', () => ({
+  PageAgentCore: MockPageAgentCore,
+  tool: <T,>(definition: T) => definition,
+}));
+
+jest.mock('@page-agent/page-controller', () => ({
+  PageController: MockPageController,
+}));
+
+const mockAuthFetch = jest.fn();
+jest.mock('@enterprise-platform/shared-ui', () => {
+  const actual = jest.requireActual('@enterprise-platform/shared-ui');
+  return {
+    ...actual,
+    authFetch: (...args: unknown[]) => mockAuthFetch(...args),
+  };
+});
+
+function createServerConfig(overrides: Partial<ScreenAgentServerConfig> = {}): ScreenAgentServerConfig {
+  return {
+    enabled: true,
+    max_steps: 10,
+    confirm_mode: 'all-mutations',
+    disable_named_tool_choice: true,
+    model: 'qwen-test',
+    ...overrides,
+  };
+}
+
+function makeJsonResponse(body: unknown, status = 200): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  } as unknown as Response;
+}
+
+describe('ErpScreenAgent', () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    mockAgentInstances.length = 0;
+    mockControllerInstances.length = 0;
+    mockAuthFetch.mockReset();
+    mockAuthFetch.mockResolvedValue(makeJsonResponse({ ok: true }));
+    window.sessionStorage.clear();
+    document.body.innerHTML = '';
+    window.history.pushState({}, '', '/modules/hrm/employees');
+    Object.defineProperty(document, 'cookie', {
+      configurable: true,
+      writable: true,
+      value: 'ep_csrf=csrf-initial',
+    });
+    mockExecuteHandler = async () => ({ success: true, data: 'Hoàn tất tác vụ', history: [] });
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  it('fetchScreenAgentConfig trả về mặc định tắt khi máy chủ trả 404 hoặc lỗi mạng', async () => {
+    mockAuthFetch.mockResolvedValueOnce(makeJsonResponse({}, 404));
+    expect(await fetchScreenAgentConfig()).toEqual({
+      enabled: false,
+      max_steps: 12,
+      confirm_mode: 'all-mutations',
+      disable_named_tool_choice: false,
+    });
+
+    mockAuthFetch.mockRejectedValueOnce(new Error('Network down'));
+    expect(await fetchScreenAgentConfig()).toEqual({
+      enabled: false,
+      max_steps: 12,
+      confirm_mode: 'all-mutations',
+      disable_named_tool_choice: false,
+    });
+  });
+
+  it('từ chối chạy trên đường dẫn /platform và không khởi tạo PageAgentCore', async () => {
+    window.history.pushState({}, '', '/platform/tenants');
+    const statuses: AssistantScreenStatus[] = [];
+    const agent = new ErpScreenAgent({
+      config: createServerConfig(),
+      onStatus: (s) => statuses.push(s),
+    });
+
+    const result = await agent.run('run-platform', 'Tắt phân hệ');
+    expect(result.status).toBe('error');
+    expect(result.message).toContain('/platform');
+    expect(mockAgentInstances).toHaveLength(0);
+    expect(statuses[0]?.status).toBe('error');
+  });
+
+  it('luôn tắt experimentalScriptExecutionTool, truyền cấu hình đúng và lưu/dọn PendingScreenRun theo từng bước', async () => {
+    let savedDuringStep: PendingScreenRun | null = null;
+    mockExecuteHandler = async (core) => {
+      await core.config.onBeforeStep?.(core, 2);
+      savedDuringStep = loadPendingRun();
+      return { success: true, data: 'Đã lọc xong', history: [] };
+    };
+
+    const agent = new ErpScreenAgent({
+      config: createServerConfig({ max_steps: 10, disable_named_tool_choice: true, model: 'qwen-erp' }),
+    });
+
+    const result = await agent.run('run-steps', 'Lọc danh sách nhân viên');
+    expect(result.status).toBe('completed');
+    expect(result.message).toBe('Đã lọc xong');
+
+    const core = mockAgentInstances[0];
+    expect(core?.config.experimentalScriptExecutionTool).toBe(false);
+    expect(core?.config.disableNamedToolChoice).toBe(true);
+    expect(core?.config.model).toBe('qwen-erp');
+    expect(core?.config.baseURL).toBe('/api/assistant/v1/screen-agent');
+    expect(core?.config.maxSteps).toBe(10);
+
+    // Tại bước stepCount=2, remainingSteps = 10 - 2 = 8 đã được lưu vào sessionStorage
+    expect(savedDuringStep).not.toBeNull();
+    expect(savedDuringStep).toMatchObject({
+      runId: 'run-steps',
+      task: 'Lọc danh sách nhân viên',
+      remainingSteps: 8,
+      maxSteps: 10,
+      confirmMode: 'all-mutations',
+      originPath: '/modules/hrm/employees',
+    });
+
+    // Khi hoàn thành trên cùng trang, sessionStorage phải được dọn sạch
+    expect(window.sessionStorage.getItem(PENDING_RUN_KEY)).toBeNull();
+  });
+
+  it('Confirm Gate chặn nút ghi dữ liệu cho đến khi người dùng đồng ý và ghi log confirm_approved', async () => {
+    const saveButton = document.createElement('button');
+    saveButton.textContent = 'Lưu phiếu';
+    saveButton.getBoundingClientRect = () =>
+      ({ top: 120, left: 200, width: 100, height: 36, right: 300, bottom: 156, x: 200, y: 120, toJSON: () => ({}) }) as DOMRect;
+    document.body.appendChild(saveButton);
+
+    const hudStates: Array<ScreenHudState | null> = [];
+    const passThroughEvents: string[] = [];
+    const onEnable = () => passThroughEvents.push('enable');
+    const onDisable = () => passThroughEvents.push('disable');
+    window.addEventListener('PageAgent::EnablePassThrough', onEnable);
+    window.addEventListener('PageAgent::DisablePassThrough', onDisable);
+
+    const agent = new ErpScreenAgent({
+      config: createServerConfig({ confirm_mode: 'all-mutations' }),
+      onHudChange: (state) => hudStates.push(state),
+    });
+
+    let clickPromise: Promise<string> | undefined;
+    mockExecuteHandler = async (core) => {
+      core.pageController.selectorMap.set(3, { ref: saveButton });
+      const clickTool = core.config.customTools?.['click_element_by_index'];
+      if (!clickTool) throw new Error('Expected click_element_by_index override');
+
+      clickPromise = clickTool.execute({ index: 3 }, { signal: core.abortController.signal });
+      // Chờ microtask để Confirm Gate xuất hiện nhưng chưa bấm thật
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(core.pageController.clickElement).not.toHaveBeenCalled();
+
+      const confirmHud = [...hudStates].reverse().find((s) => s?.confirm);
+      expect(confirmHud?.status).toBe('confirming');
+      expect(confirmHud?.confirm?.label).toBe('Lưu phiếu');
+      expect(confirmHud?.confirm?.risk).toBe('commit');
+      if (!confirmHud?.confirm) throw new Error('Expected confirm dialog state');
+
+      agent.resolveConfirm(confirmHud.confirm.id, true);
+      const toolOutput = await clickPromise;
+      expect(toolOutput).toBe('Clicked 3');
+      expect(core.pageController.clickElement).toHaveBeenCalledWith(3);
+
+      return { success: true, data: 'Đã lưu phiếu', history: [] };
+    };
+
+    try {
+      const result = await agent.run('run-confirm-ok', 'Lưu phiếu nghỉ phép');
+      expect(result.status).toBe('completed');
+      expect(passThroughEvents).toContain('enable');
+      expect(passThroughEvents).toContain('disable');
+
+      const postedBodies = mockAuthFetch.mock.calls
+        .filter(([url]) => String(url).includes('/runs/run-confirm-ok/events'))
+        .map(([, init]) => JSON.parse((init as RequestInit).body as string) as { status: string; target_summary?: string });
+      expect(postedBodies).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ status: 'confirm_approved', target_summary: 'Lưu phiếu' }),
+          expect.objectContaining({ status: 'completed' }),
+        ]),
+      );
+    } finally {
+      window.removeEventListener('PageAgent::EnablePassThrough', onEnable);
+      window.removeEventListener('PageAgent::DisablePassThrough', onDisable);
+    }
+  });
+
+  it('Confirm Gate từ chối bấm sẽ hủy phiên, không gọi clickElement và ghi log confirm_rejected', async () => {
+    const deleteButton = document.createElement('button');
+    deleteButton.className = 'ant-btn ant-btn-dangerous';
+    deleteButton.textContent = 'Xóa chứng từ';
+    document.body.appendChild(deleteButton);
+
+    const agent = new ErpScreenAgent({
+      config: createServerConfig({ confirm_mode: 'destructive-only' }),
+      onConfirmRequest: async (req) => {
+        expect(req.risk).toBe('destructive');
+        expect(req.label).toBe('Xóa chứng từ');
+        return false;
+      },
+    });
+
+    mockExecuteHandler = async (core) => {
+      core.pageController.selectorMap.set(7, { ref: deleteButton });
+      const clickTool = core.config.customTools?.['click_element_by_index'];
+      if (!clickTool) throw new Error('Expected click_element_by_index override');
+      await clickTool.execute({ index: 7 }, { signal: core.abortController.signal });
+      return { success: true, data: 'Không được tới đây', history: [] };
+    };
+
+    const result = await agent.run('run-confirm-reject', 'Xóa chứng từ cũ');
+    expect(result.status).toBe('stopped');
+    expect(result.message).toContain('Xóa chứng từ');
+    expect(mockControllerInstances[0]?.clickElement).not.toHaveBeenCalled();
+
+    const postedBodies = mockAuthFetch.mock.calls
+      .filter(([url]) => String(url).includes('/runs/run-confirm-reject/events'))
+      .map(([, init]) => JSON.parse((init as RequestInit).body as string) as { status: string; target_summary?: string });
+    expect(postedBodies).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ status: 'confirm_rejected', target_summary: 'Xóa chứng từ' }),
+        expect.objectContaining({ status: 'stopped' }),
+      ]),
+    );
+  });
+
+  it('chặn click lên phần tử nằm trong vùng cấm của Trợ lý', async () => {
+    document.body.innerHTML = `<aside id="savina-assistant-panel"><button id="panel-btn">Đóng</button></aside>`;
+    const panelBtn = document.getElementById('panel-btn') as HTMLElement;
+
+    let toolMessage = '';
+    mockExecuteHandler = async (core) => {
+      core.pageController.selectorMap.set(1, { ref: panelBtn });
+      const clickTool = core.config.customTools?.['click_element_by_index'];
+      if (!clickTool) throw new Error('Expected click_element_by_index override');
+      toolMessage = await clickTool.execute({ index: 1 }, { signal: core.abortController.signal });
+      return { success: true, data: 'Xong', history: [] };
+    };
+
+    const agent = new ErpScreenAgent({ config: createServerConfig() });
+    await agent.run('run-block', 'Thử bấm vùng cấm');
+
+    expect(toolMessage).toContain('Phần tử được bảo vệ');
+    expect(mockControllerInstances[0]?.clickElement).not.toHaveBeenCalled();
+  });
+
+  it('từ chối bấm (fail-closed) nếu không đọc được selectorMap để kiểm tra an toàn', async () => {
+    let toolMessage = '';
+    mockExecuteHandler = async (core) => {
+      (core.pageController as unknown as { selectorMap?: unknown }).selectorMap = undefined;
+      const clickTool = core.config.customTools?.['click_element_by_index'];
+      if (!clickTool) throw new Error('Expected click_element_by_index override');
+      toolMessage = await clickTool.execute({ index: 0 }, { signal: core.abortController.signal });
+      return { success: true, data: 'Xong', history: [] };
+    };
+
+    const agent = new ErpScreenAgent({ config: createServerConfig() });
+    await agent.run('run-fail-closed', 'Thử bấm khi thiếu selectorMap');
+
+    expect(toolMessage).toContain('Không thể xác minh phần tử mục tiêu');
+    expect(mockControllerInstances[0]?.clickElement).not.toHaveBeenCalled();
+  });
+
+  it('customFetch gửi đầy đủ header audit + CSRF và tự refresh một lần khi gặp 401', async () => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/auth/v1/refresh') {
+        document.cookie = 'ep_csrf=csrf-rotated';
+        return makeJsonResponse({ ok: true }, 200);
+      }
+      const headers = new Headers(init?.headers);
+      if (headers.get('x-csrf-token') === 'csrf-initial') {
+        return makeJsonResponse({ error: 'unauthorized' }, 401);
+      }
+      return makeJsonResponse({ choices: [] }, 200);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+
+    mockExecuteHandler = async (core) => {
+      await core.config.onBeforeStep?.(core, 0);
+      const res = await core.config.customFetch('/api/assistant/v1/screen-agent/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer erp-session',
+        },
+        body: '{}',
+      });
+      expect(res.status).toBe(200);
+      return { success: true, data: 'OK', history: [] };
+    };
+
+    const agent = new ErpScreenAgent({ config: createServerConfig() });
+    const result = await agent.run('run-fetch', 'Tìm nhân viên An');
+    expect(result.status).toBe('completed');
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const firstCallHeaders = new Headers((fetchMock.mock.calls[0]?.[1] as RequestInit).headers);
+    expect(firstCallHeaders.get('authorization')).toBeNull();
+    expect(firstCallHeaders.get('x-csrf-token')).toBe('csrf-initial');
+    expect(firstCallHeaders.get('X-Screen-Run-Id')).toBe('run-fetch');
+    expect(firstCallHeaders.get('X-Screen-Step')).toBe('1');
+    expect(firstCallHeaders.get('X-Screen-Page')).toBe('/modules/hrm/employees');
+    expect(firstCallHeaders.get('X-Screen-Task')).toBe(encodeURIComponent('Tìm nhân viên An'));
+    expect((fetchMock.mock.calls[0]?.[1] as RequestInit).credentials).toBe('include');
+
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/auth/v1/refresh');
+    const retryHeaders = new Headers((fetchMock.mock.calls[2]?.[1] as RequestInit).headers);
+    expect(retryHeaders.get('x-csrf-token')).toBe('csrf-rotated');
+  });
+
+  it('nối tiếp phiên xuyên trang dùng đúng remainingSteps và truyền ngữ cảnh lịch sử vào system instructions', async () => {
+    const now = Date.now();
+    const resume: PendingScreenRun = {
+      runId: 'run-resume',
+      task: 'Mở bảng chấm công tháng 6',
+      remainingSteps: 4,
+      maxSteps: 10,
+      confirmMode: 'destructive-only',
+      originPath: '/modules/workspace',
+      historySummary: ['click_element_by_index: Mở phân hệ Nhân sự'],
+      startedAt: now - 5000,
+      expiresAt: now + PENDING_RUN_TTL_MS,
+    };
+
+    const agent = new ErpScreenAgent({ config: createServerConfig({ max_steps: 10 }) });
+    const result = await agent.run(resume.runId, resume.task, resume);
+
+    expect(result.status).toBe('completed');
+    const core = mockAgentInstances[0];
+    expect(core?.config.maxSteps).toBe(4);
+    expect(core?.config.instructions?.system).toContain('/modules/workspace');
+    expect(core?.config.instructions?.system).toContain('Mở phân hệ Nhân sự');
+  });
+
+  it('stop() hủy phiên đang chờ, ẩn mask và dọn sessionStorage', async () => {
+    const agent = new ErpScreenAgent({ config: createServerConfig() });
+
+    mockExecuteHandler = async (core) => {
+      await core.config.onBeforeStep?.(core, 0);
+      await new Promise<void>((_, reject) => {
+        core.abortController.signal.addEventListener('abort', () => {
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      });
+      return { success: true, data: 'never', history: [] };
+    };
+
+    const runPromise = agent.run('run-stop', 'Chờ người dùng dừng');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(loadPendingRun()).not.toBeNull();
+
+    agent.stop();
+    const result = await runPromise;
+
+    expect(result.status).toBe('stopped');
+    expect(mockControllerInstances[0]?.hideMask).toHaveBeenCalled();
+    expect(window.sessionStorage.getItem(PENDING_RUN_KEY)).toBeNull();
+  });
+
+  it('override select_dropdown_option và input_text dùng patch Antd Select / DatePicker, còn ask_user dừng gọn kèm câu hỏi', async () => {
+    document.body.innerHTML = `
+      <div class="ant-select">
+        <div class="ant-select-selector" id="antd-sel">
+          <input role="combobox" readonly />
+        </div>
+      </div>
+      <div class="ant-picker">
+        <input id="antd-date" />
+      </div>
+    `;
+    const selector = document.getElementById('antd-sel') as HTMLElement;
+    const dateInput = document.getElementById('antd-date') as HTMLInputElement;
+
+    const optionClicked = jest.fn();
+    selector.addEventListener('click', () => {
+      const dropdown = document.createElement('div');
+      dropdown.className = 'ant-select-dropdown';
+      const opt = document.createElement('div');
+      opt.className = 'ant-select-item-option';
+      opt.textContent = 'Phòng Nhân sự';
+      opt.addEventListener('click', optionClicked);
+      dropdown.appendChild(opt);
+      document.body.appendChild(dropdown);
+    });
+
+    let selectResult = '';
+    let dateResult = '';
+    mockExecuteHandler = async (core) => {
+      core.pageController.selectorMap.set(10, { ref: selector });
+      core.pageController.selectorMap.set(11, { ref: dateInput });
+
+      const selectTool = core.config.customTools?.['select_dropdown_option'];
+      const inputTool = core.config.customTools?.['input_text'];
+      const askTool = core.config.customTools?.['ask_user'];
+      if (!selectTool || !inputTool || !askTool) {
+        throw new Error('Expected select/input/ask customTools');
+      }
+
+      selectResult = await selectTool.execute({ index: 10, text: 'Phòng Nhân sự' }, { signal: core.abortController.signal });
+      dateResult = await inputTool.execute({ index: 11, text: '20/06/2026' }, { signal: core.abortController.signal });
+
+      // Đảm bảo onAskUser đã được gắn để PageAgentCore không xóa ask_user
+      expect(typeof core.onAskUser).toBe('function');
+      await askTool.execute({ question: 'Bạn muốn chọn chi nhánh Hà Nội hay TP.HCM?' }, { signal: core.abortController.signal });
+      return { success: true, data: 'unreachable', history: [] };
+    };
+
+    const agent = new ErpScreenAgent({ config: createServerConfig() });
+    const result = await agent.run('run-antd-ask', 'Điền đơn công tác');
+
+    expect(selectResult).toContain('Phòng Nhân sự');
+    expect(optionClicked).toHaveBeenCalledTimes(1);
+    expect(mockControllerInstances[0]?.selectOption).not.toHaveBeenCalled();
+
+    expect(dateResult).toContain('20/06/2026');
+    expect(dateInput.value).toBe('20/06/2026');
+    expect(mockControllerInstances[0]?.inputText).not.toHaveBeenCalled();
+
+    expect(result.status).toBe('stopped');
+    expect(result.message).toBe('Bạn muốn chọn chi nhánh Hà Nội hay TP.HCM?');
+  });
+});
