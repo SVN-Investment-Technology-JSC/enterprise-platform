@@ -824,7 +824,9 @@ impl PanelWindow {
     }
 
     /// Nạp lại hai khu là trang web nhúng (Lịch, Đơn từ) sau khi khung vừa đăng nhập lại: trang bị đẩy ra màn đăng nhập lúc hết phiên thì quay về đúng trang.
-    pub fn reload_web_tools(&self) {
+    /// `customers_conversation`: hội thoại khách đang mở ở khu Khách hàng, để nạp lại mở lại đúng hội thoại đó (`chat::customers_page`).
+    pub fn reload_web_tools(&self, customers_conversation: Option<&str>) {
+        let customers = erp_assistant::chat::customers_page(customers_conversation);
         for (view, path) in [
             (&self.cal, erp_assistant::chat::CALENDAR_PAGE),
             (&self.req, erp_assistant::chat::HRM_PAGE),
@@ -838,7 +840,7 @@ impl PanelWindow {
             (&self.mnt, erp_assistant::chat::MAINTENANCE_PAGE),
             (&self.rep, erp_assistant::chat::REPORTS_PAGE),
             (&self.mail, erp_assistant::chat::MAIL_PAGE),
-            (&self.cust, erp_assistant::chat::CUSTOMERS_PAGE),
+            (&self.cust, customers.as_str()),
         ] {
             let (Some(view), Some(url)) = (view, erp_assistant::workwin::page_url(&self.base, path)) else { continue };
             if let Err(error) = view.load_url(&url) {

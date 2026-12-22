@@ -9,6 +9,7 @@ import { ArrowLeft, Check, Info, MoreHorizontal, Phone, Plus, RotateCcw, Search,
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useConnectCallHandler, type ConnectCallHandler } from './call-slot';
 import { createBackend, staffApi } from './connect-api';
+import { useDesktopActiveConversation } from './desktop-active';
 import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
 import { startCustomerCall } from './customer-call';
@@ -40,6 +41,8 @@ interface Props {
   readonly initialView?: 'chats' | 'customers' | 'invite' | 'settings' | InboxTab;
   /** Nút gọi trong đầu khung chat (phần gọi thật làm ở nơi khác). Thiếu thì dùng hàm đã đăng ký (`registerConnectCallHandler`), rồi tới "Gọi" bằng link họp. */
   readonly onCall?: ConnectCallHandler;
+  /** Trang `/customers` riêng (không phải tab trong khung chat): trong trợ lý máy tính thì báo app hội thoại đang mở (`useDesktopActiveConversation`). */
+  readonly reportDesktopActive?: boolean;
 }
 
 /** Hàm có định danh cố định nhưng luôn gọi bản mới nhất (không làm khung chat tải lại mỗi lần danh sách đổi). */
@@ -54,7 +57,7 @@ function useStable<T extends (...args: never[]) => unknown>(fn: T): T {
  * (tên, phụ trách, trạng thái, Nhận / Xong, gọi, thông tin) · thông tin khách. Khung hẹp: cột thông tin thành ngăn trượt; rất hẹp: một cột có nút quay lại.
  * Mọi nút ẩn/hiện theo `capabilities`; quyền thật kiểm ở API.
  */
-export function CustomerInbox({ meId, meName, initialConversationId, initialView, onCall }: Props) {
+export function CustomerInbox({ meId, meName, initialConversationId, initialView, onCall, reportDesktopActive = false }: Props) {
   const backend = useMemo(() => createBackend('staff'), []);
   const registered = useConnectCallHandler('staff');
   const [caps, setCaps] = useState<ConnectStaffCapabilities>();
@@ -65,6 +68,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
   const [counts, setCounts] = useState<ConnectInboxCounts>({ mine: 0, waiting: 0 });
   const [others, setOthers] = useState<StaffCustomer[]>([]);
   const [active, setActive] = useState<string | undefined>(initialConversationId);
+  useDesktopActiveConversation(reportDesktopActive, active);
   const [detail, setDetail] = useState<StaffConversation>();
   const [labels, setLabels] = useState<ConnectLabel[]>([]);
   const [dialog, setDialog] = useState<'invite' | 'settings' | 'group'>();

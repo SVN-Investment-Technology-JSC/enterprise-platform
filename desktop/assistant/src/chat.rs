@@ -857,6 +857,23 @@ pub fn reading_now(active: Option<&ChatTarget>, page_visible: bool, panel_focuse
     target.thread().is_some() && active.tab == target.tab && active.thread() == target.thread()
 }
 
+/// Người dùng đang đọc đúng hội thoại KHÁCH (SVN Connect) của tin này ở khu "Khách hàng" (trang `/customers` nhúng báo `active` với `conversation` là
+/// mã hội thoại khách; khu đang hiện và khung được chọn). Tin khách tới trợ lý là thông báo loại chat với liên kết `/dashboard#chat/<mã hội thoại>`
+/// (realtime-api `draftsFromConnect`), cùng dạng với chat nội bộ, nên so như `reading_now` với tab Chat nội bộ.
+pub fn reading_customer(active: Option<&str>, page_visible: bool, focused: bool, link: &str) -> bool {
+    let Some(id) = active.filter(|id| valid_thread_id(id)) else { return false };
+    reading_now(Some(&ChatTarget { tab: ChatTab::Internal, conversation: Some(id.to_owned()), work: None }), page_visible, focused, link)
+}
+
+/// Trang của khu Khách hàng, mở lại ĐÚNG hội thoại đang xem (nạp lại sau khi đăng nhập lại): `CUSTOMERS_PAGE` thêm `&conversation=<mã>`; mã không hợp
+/// lệ hoặc không có thì trang khu như thường.
+pub fn customers_page(conversation: Option<&str>) -> String {
+    match conversation.filter(|id| valid_thread_id(id)) {
+        Some(id) => format!("{CUSTOMERS_PAGE}&conversation={}", encode_query(id)),
+        None => CUSTOMERS_PAGE.to_owned(),
+    }
+}
+
 /// Chữ của huy hiệu: 0 → không hiện, quá 99 → `99+`.
 pub fn badge_text(count: u64) -> Option<String> {
     match count {
@@ -1216,6 +1233,33 @@ mod tests {
         assert!(!reading_now(None, true, true, "/dashboard#chat/c-1"));
         assert!(!reading_now(Some(&ChatTarget::tab(ChatTab::Internal)), true, true, "/dashboard#chat"), "không có đoạn cụ thể");
         assert!(reading_now(Some(&work("w")), true, true, "/dashboard#chat/work/w"));
+    }
+
+    #[test]
+    fn hoi_thoai_khach_dang_mo_cung_khong_bao_trung_va_mo_lai_dung_cho() {
+        // Trang chat (tab Khách hàng của khung chat) báo `active` với mã hội thoại KHÁCH: cùng đường với chat nội bộ, không phân biệt.
+        let message = format!(r#"{{"type":"active","tab":"internal","conversation":"{P}","visible":true}}"#);
+        let Some(BridgeMessage::Active { target, visible: true }) = parse_bridge(&message) else { panic!("phải nhận tin active") };
+        assert_eq!(target, internal(P));
+        // Tin khách tới trợ lý (`draftsFromConnect`): `/dashboard#chat/<mã hội thoại khách>` → không toast khi đang đọc đúng hội thoại đó.
+        let link = format!("/dashboard#chat/{P}");
+        assert!(reading_now(Some(&target), true, true, &link));
+        assert!(!reading_now(Some(&target), true, true, &format!("/dashboard#chat/{D}")), "khách khác vẫn báo");
+        // Hết phiên / tải lại trang chat: xin phiên với `next` mở lại đúng hội thoại khách đang xem.
+        assert_eq!(chat_path(&target), format!("/desktop/chat?embed=1&tab=internal&conversation={P}"));
+        // Khu Khách hàng (trang `/customers` nhúng) báo hội thoại đang mở: cũng không toast trùng khi khu đang hiện và khung được chọn.
+        assert!(reading_customer(Some(P), true, true, &link));
+        assert!(!reading_customer(Some(P), false, true, &link), "khu đang ẩn");
+        assert!(!reading_customer(Some(P), true, false, &link), "khung không được chọn / không ở khu Khách hàng");
+        assert!(!reading_customer(Some(D), true, true, &link), "hội thoại khác");
+        assert!(!reading_customer(None, true, true, &link));
+        assert!(!reading_customer(Some("a b"), true, true, "/dashboard#chat/a b"), "mã không hợp lệ");
+        assert!(!reading_customer(Some(P), true, true, &format!("/dashboard#chat/work/{P}")), "chat công việc không phải hội thoại khách");
+        // Nạp lại khu Khách hàng (sau đăng nhập lại) mở lại đúng hội thoại.
+        assert_eq!(customers_page(Some(P)), format!("/customers?desktop=1&tabs=1&conversation={P}"));
+        assert_eq!(customers_page(None), CUSTOMERS_PAGE);
+        assert_eq!(customers_page(Some("x&y=1 2")), CUSTOMERS_PAGE);
+        assert!(crate::route::is_page(&customers_page(Some(P))));
     }
 
     #[test]

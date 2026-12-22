@@ -32,7 +32,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
   const initialView = views.find((key) => key === view);
   return (
     <div className={styles.frame}>
-      <CustomerInbox initialView={initialView} meId={principal.userId} meName={principal.displayName} initialConversationId={conversation && /^[0-9a-f-]{36}$/i.test(conversation) ? conversation : undefined} />
+      <CustomerInbox reportDesktopActive initialView={initialView} meId={principal.userId} meName={principal.displayName} initialConversationId={conversation && /^[0-9a-f-]{36}$/i.test(conversation) ? conversation : undefined} />
     </div>
   );
 }
