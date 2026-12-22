@@ -450,6 +450,8 @@ services:
       LIVEKIT_TURN_DOMAIN: ${LIVEKIT_TURN_DOMAIN:-}
       # TURN/TLS qua 443 cho mạng chặn UDP: tên miền riêng trỏ về VPS + router TCP của proxy 443 (docs/internal-calls.md). Trống = tắt.
       LIVEKIT_TURN_TLS_DOMAIN: ${LIVEKIT_TURN_TLS_DOMAIN:-}
+      # Webhook sự kiện phòng gửi realtime-api (đường nội bộ, kiểm chữ ký); máy phát triển bật sẵn. Đặt rỗng để tắt.
+      LIVEKIT_WEBHOOK_URL: ${LIVEKIT_WEBHOOK_URL-http://realtime-api:3338/api/realtime/v1/internal/livekit/webhook}
     ports:
       - '7881:7881/tcp'
       - '7882:7882/udp'
@@ -509,6 +511,8 @@ services:
       # Báo worker đẩy FCM khi có người được mời vào cuộc gọi (điện thoại đổ chuông cả khi app tắt); `false` để tắt.
       CALL_PUSH_ENABLED: ${CALL_PUSH_ENABLED:-true}
       CALL_MAX_PARTICIPANTS: ${CALL_ROOM_MAX_PARTICIPANTS:-25}
+      # Nhận máy mà quá hạn này (ms) hai bên chưa có tiếng (theo webhook LiveKit) thì kết thúc "Không kết nối được"; 0 = tắt.
+      CALL_JOIN_TIMEOUT_MS: ${CALL_JOIN_TIMEOUT_MS:-20000}
       PORT: '3338'
     depends_on:
       api:

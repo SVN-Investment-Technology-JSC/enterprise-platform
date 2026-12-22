@@ -1,4 +1,5 @@
 # Mẫu cấu hình LiveKit; entrypoint.sh điền các ${BIEN} từ môi trường. Khoá API KHÔNG ở đây: LiveKit đọc `LIVEKIT_KEYS` ("khoá: bí mật").
+# Khối `webhook:` (sự kiện phòng gửi realtime-api) do entrypoint.sh thêm vào cuối khi có LIVEKIT_WEBHOOK_URL (envsubst không có điều kiện).
 port: 7880
 log_level: ${LIVEKIT_LOG_LEVEL}
 rtc:
