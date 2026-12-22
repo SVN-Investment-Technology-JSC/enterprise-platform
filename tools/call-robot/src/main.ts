@@ -23,7 +23,7 @@ export interface MainOptions {
   readonly only: readonly string[];
   readonly fast: boolean;
   readonly ringTimeoutMs: number;
-  readonly git: { readonly branch: string; readonly commit: string; readonly dirty: boolean };
+  readonly git: { readonly branch: string; readonly commit: string; readonly productCommit?: string; readonly dirty: boolean };
 }
 
 export async function main(options: MainOptions): Promise<number> {

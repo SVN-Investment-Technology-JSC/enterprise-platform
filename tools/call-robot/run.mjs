@@ -63,6 +63,8 @@ const code = await robot.main({
   git: {
     branch: git('rev-parse', '--abbrev-ref', 'HEAD') || '?',
     commit: git('rev-parse', '--short', 'HEAD') || '?',
+    // Commit cuối cùng đụng tới mã sản phẩm (không tính chính robot): để so báo cáo giữa các nhánh.
+    productCommit: git('log', '-1', '--first-parent', '--format=%h %s', '--', '.', ':!tools/call-robot') || '?',
     dirty: git('status', '--porcelain', '--', ':!tools/call-robot').length > 0,
   },
 });

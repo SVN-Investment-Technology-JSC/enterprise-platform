@@ -4,7 +4,7 @@ import type { Check, Metric, ScenarioResult } from './framework';
 export interface RunInfo {
   readonly startedAt: string;
   finishedAt: string;
-  readonly git: { readonly branch: string; readonly commit: string; readonly dirty: boolean };
+  readonly git: { readonly branch: string; readonly commit: string; readonly productCommit?: string; readonly dirty: boolean };
   readonly ringTimeoutMs: number;
   environment: Record<string, string>;
   peakDevices: number;
@@ -47,7 +47,8 @@ export function renderReport(run: RunInfo, results: readonly ScenarioResult[], e
   const skipped = results.filter((r) => r.status === 'skip').length;
   lines.push(`# Báo cáo robot kiểm thử cuộc gọi`);
   lines.push('');
-  lines.push(`- Nhánh: \`${run.git.branch}\` @ \`${run.git.commit}\`${run.git.dirty ? ' (có thay đổi chưa commit)' : ''}`);
+  lines.push(`- Nhánh: \`${run.git.branch}\` @ \`${run.git.commit}\`${run.git.dirty ? ' (có thay đổi chưa commit ngoài robot)' : ''}`);
+  if (run.git.productCommit) lines.push(`- Mã sản phẩm được kiểm: commit cuối ngoài \`tools/call-robot\`: \`${run.git.productCommit}\``);
   lines.push(`- Chạy: ${run.startedAt} → ${run.finishedAt}`);
   lines.push(`- Kết quả: **${passed} đạt**, **${failed} không đạt**, ${errored} lỗi, ${skipped} bỏ qua (tổng ${results.length} kịch bản)${run.fast ? ' — chế độ `--nhanh` (bỏ kịch bản chạy lâu)' : ''}`);
   lines.push(`- Môi trường: ${Object.entries(run.environment).map(([key, value]) => `${key} ${value}`).join(', ') || 'không dựng được'}`);

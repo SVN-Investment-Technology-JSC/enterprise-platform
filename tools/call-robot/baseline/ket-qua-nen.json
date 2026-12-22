@@ -1,0 +1,2168 @@
+{
+  "run": {
+    "startedAt": "2026-12-22T10:36:16.082Z",
+    "finishedAt": "2026-12-22T10:42:38.616Z",
+    "git": {
+      "branch": "test/goi-robot-e2e",
+      "commit": "ab8b489d",
+      "productCommit": "c002d473 Merge pull request #344 (origin/dev/release)",
+      "dirty": false
+    },
+    "ringTimeoutMs": 15000,
+    "environment": {
+      "chrome": "158.0.8127.88",
+      "liveKitImage": "erp-livekit:latest (mẫu cấu hình của worktree, đổi số cổng)",
+      "valkey": "valkey/valkey:9.1.2-alpine",
+      "node": "v24.22.3"
+    },
+    "peakDevices": 10,
+    "fast": false,
+    "selected": [
+      "00-tiem-phu-thuoc",
+      "01-goi-thoai-1-1",
+      "02-nguoi-nhan-cup",
+      "03-tu-choi",
+      "04-khong-ai-nghe",
+      "05-nguoi-goi-huy",
+      "06-may-ban",
+      "07-offline-roi-online",
+      "08-hai-thiet-bi-nghe",
+      "08b-hai-thiet-bi-cung-bam-nghe",
+      "08c-may-2-bam-nghe-khi-may-1-dang-noi",
+      "09-hai-thiet-bi-tu-choi",
+      "10-dua-huy-nghe",
+      "11-bam-nghe-hai-lan",
+      "12-hai-nguoi-goi-mot-nguoi",
+      "13-nhan-may-khong-vao-phong",
+      "14-livekit-noi-lai",
+      "14b-livekit-force-tls",
+      "15-socket-realtime-rot",
+      "16-video-1-1",
+      "17-goi-nhom",
+      "18-tai-5-cuoc",
+      "19-nhan-qua-cua-so-rieng",
+      "19b-dong-cua-so-cuoc-goi",
+      "20-goi-den-khi-con-man-ket-thuc",
+      "21-connect-nhan-vien-goi-khach",
+      "22-connect-khach-goi"
+    ]
+  },
+  "results": [
+    {
+      "id": "00-tiem-phu-thuoc",
+      "title": "Máy chủ: controller REST cuộc gọi nhận đủ gateway + chính sách Origin (DI như bản build thật)",
+      "status": "fail",
+      "durationMs": 1,
+      "checks": [
+        {
+          "name": "RealtimeCallsController có gateway (REST accept/decline/end/heartbeat phát call.state tới các bên)",
+          "ok": false,
+          "detail": "gateway = undefined: REST chỉ đổi kho, KHÔNG báo người gọi/thiết bị khác qua socket"
+        },
+        {
+          "name": "RealtimeCallsController có chính sách Origin (chặn trang lạ bấm nhận/từ chối hộ)",
+          "ok": false,
+          "detail": "origins = undefined: REST không kiểm Origin"
+        },
+        {
+          "name": "RealtimeConnectCallsController có gateway",
+          "ok": false,
+          "detail": "gateway = undefined"
+        },
+        {
+          "name": "RealtimeConnectCallsController có chính sách Origin",
+          "ok": false,
+          "detail": "origins = undefined"
+        }
+      ],
+      "metrics": [],
+      "notes": [
+        "Nguyên nhân: tham số `@Optional() gateway?: RealtimeGateway | null` và `origins?: RealtimeOriginPolicy | null`. TypeScript (strictNullChecks, đúng cấu hình build của realtime-api) ghi kiểu `X | null` vào `design:paramtypes` là `Object`; Nest tìm nhà cung cấp `Object`, không có, và vì @Optional nên tiêm `undefined`. Kiểm thử đơn vị tự `new` controller nên không lộ. Sửa: thêm `@Inject(RealtimeGateway)` / `@Inject(RealtimeOriginPolicy)` (hoặc bỏ `| null`)."
+      ],
+      "evidence": [
+        "design:paramtypes RealtimeCallsController = [Object, RealtimeCalls, Object, Object, Object]",
+        "design:paramtypes RealtimeConnectCallsController = [RealtimeCalls, Object, Object, Object]"
+      ]
+    },
+    {
+      "id": "01-goi-thoai-1-1",
+      "title": "Gọi thoại 1-1: đổ chuông, nghe, nói 6 giây, người gọi cúp, thẻ cuộc gọi",
+      "status": "pass",
+      "durationMs": 11221,
+      "checks": [
+        {
+          "name": "Đổ chuông: A bấm gọi → máy B hiện cuộc gọi đến ≤ 1500 ms",
+          "ok": true,
+          "detail": "13 ms"
+        },
+        {
+          "name": "push \"đổ chuông\" (FCM) được phát cho B",
+          "ok": true,
+          "detail": "1 gói"
+        },
+        {
+          "name": "B bấm nghe → A thấy \"đã nhận\" ≤ 1000 ms",
+          "ok": true,
+          "detail": "196 ms"
+        },
+        {
+          "name": "B bấm nghe → nghe được hai chiều ≤ 2000 ms",
+          "ok": true,
+          "detail": "1003 ms"
+        },
+        {
+          "name": "Khoảng mất tiếng dài nhất khi đang nói (6 s) ≤ 1500 ms",
+          "ok": true,
+          "detail": "100 ms"
+        },
+        {
+          "name": "Tự kiểm bộ đo: B tắt micro thì A không nghe thấy B",
+          "ok": true,
+          "detail": "0 mẫu \"nghe được\" khi B tắt micro"
+        },
+        {
+          "name": "B bật lại micro thì A nghe lại B",
+          "ok": true
+        },
+        {
+          "name": "A cúp → B biết cuộc gọi kết thúc ≤ 1000 ms",
+          "ok": true,
+          "detail": "23 ms"
+        },
+        {
+          "name": "A: màn kết thúc \"hangup\"",
+          "ok": true,
+          "detail": "{\"text\":\"Cuộc gọi đã kết thúc · 00:09\",\"reason\":\"hangup\"}"
+        },
+        {
+          "name": "B: màn kết thúc \"hangup\"",
+          "ok": true,
+          "detail": "{\"text\":\"Cuộc gọi đã kết thúc · 00:09\",\"reason\":\"hangup\"}"
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        },
+        {
+          "name": "thẻ cuộc gọi: đã nghe (có answeredAt)",
+          "ok": true,
+          "detail": "answeredAt=2026-12-22T10:36:18.446Z"
+        },
+        {
+          "name": "thẻ cuộc gọi: thời lượng ≈ thời gian nói thật (±2 giây)",
+          "ok": true,
+          "detail": "thẻ 10 s, thực tế 9.9 s"
+        },
+        {
+          "name": "thẻ cuộc gọi: lý do hangup, A và B đều \"left\"",
+          "ok": true,
+          "detail": "[\"left\",\"left\"]"
+        },
+        {
+          "name": "không có thông báo \"cuộc gọi nhỡ\"",
+          "ok": true
+        }
+      ],
+      "metrics": [
+        {
+          "name": "Đổ chuông: A bấm gọi → máy B hiện cuộc gọi đến",
+          "ms": 13,
+          "limitMs": 1500
+        },
+        {
+          "name": "B bấm nghe → B vào phòng",
+          "ms": 191
+        },
+        {
+          "name": "B bấm nghe → A thấy \"đã nhận\"",
+          "ms": 196,
+          "limitMs": 1000
+        },
+        {
+          "name": "B bấm nghe → nghe được hai chiều",
+          "ms": 1003,
+          "limitMs": 2000
+        },
+        {
+          "name": "Khoảng mất tiếng dài nhất khi đang nói (6 s)",
+          "ms": 100,
+          "limitMs": 1500
+        },
+        {
+          "name": "A cúp → B biết cuộc gọi kết thúc",
+          "ms": 23,
+          "limitMs": 1000
+        }
+      ],
+      "notes": [
+        "A biết \"đã nhận\" qua: KHÔNG có call.state qua socket — A tự suy từ việc B có mặt trong phòng LiveKit / nhịp tim",
+        "Thẻ cuộc gọi: endReason=hangup, answeredAt=2026-12-22T10:36:18.446Z, 10 s, người: left/left; hiển thị: A: \"Cuộc gọi thoại đi · 10 giây\"; B: \"Cuộc gọi thoại đến · 10 giây\""
+      ],
+      "evidence": [
+        "mức tiếng A nghe B: {\"first\":1797935779430,\"last\":1797935785430,\"bytes\":20305,\"energy\":1.8031794296893469,\"packets\":180,\"samples\":6.639999999999903,\"level\":0.7575344444862702,\"peak\":1.000000000000011,\"lastPacketAt\":1797935785430,\"count\":61}; B nghe A: {\"first\":1797935779243,\"last\":1797935785443,\"bytes\":20108,\"energy\":1.685532791736999,\"packets\":175,\"samples\":6.669999999999902,\"level\":0.49999084478245975,\"peak\":1.000000000000011,\"lastPacketAt\":1797935785443,\"count\":63}"
+      ]
+    },
+    {
+      "id": "02-nguoi-nhan-cup",
+      "title": "Người nhận cúp máy giữa cuộc",
+      "status": "pass",
+      "durationMs": 5143,
+      "checks": [
+        {
+          "name": "B bấm nghe → nghe được hai chiều ≤ 2000 ms",
+          "ok": true,
+          "detail": "793 ms"
+        },
+        {
+          "name": "B cúp → A biết cuộc gọi kết thúc ≤ 1000 ms",
+          "ok": true,
+          "detail": "15 ms"
+        },
+        {
+          "name": "A: màn kết thúc \"hangup\" (\"Cuộc gọi đã kết thúc · mm:ss\")",
+          "ok": true,
+          "detail": "{\"text\":\"Cuộc gọi đã kết thúc · 00:03\",\"reason\":\"hangup\"}"
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        },
+        {
+          "name": "thẻ cuộc gọi: đã nghe, lý do hangup",
+          "ok": true,
+          "detail": "hangup"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "B bấm nghe → nghe được hai chiều",
+          "ms": 793,
+          "limitMs": 2000
+        },
+        {
+          "name": "B cúp → A biết cuộc gọi kết thúc",
+          "ms": 15,
+          "limitMs": 1000
+        }
+      ],
+      "notes": [
+        "Thẻ cuộc gọi: endReason=hangup, answeredAt=2026-12-22T10:36:29.633Z, 4 s, người: left/left; hiển thị: A: \"Cuộc gọi thoại đi · 4 giây\"; B: \"Cuộc gọi thoại đến · 4 giây\""
+      ],
+      "evidence": []
+    },
+    {
+      "id": "03-tu-choi",
+      "title": "Người nhận bấm Từ chối",
+      "status": "fail",
+      "durationMs": 2103,
+      "checks": [
+        {
+          "name": "B từ chối → A biết ≤ 1000 ms",
+          "ok": true,
+          "detail": "18 ms"
+        },
+        {
+          "name": "A: màn \"Người nhận đã từ chối cuộc gọi.\"",
+          "ok": false,
+          "detail": "{\"text\":\"Bạn đã rời cuộc gọi.\",\"reason\":\"removed\"}"
+        },
+        {
+          "name": "A nhận call.state \"đã từ chối\" qua socket",
+          "ok": false,
+          "detail": "không có call.state nào tới A sau khi B từ chối"
+        },
+        {
+          "name": "B: hết chuông, về rảnh",
+          "ok": true,
+          "detail": "{\"phase\":\"idle\",\"incoming\":null}"
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        },
+        {
+          "name": "thẻ cuộc gọi: lý do declined, B \"declined\"",
+          "ok": true
+        },
+        {
+          "name": "push huỷ chuông cho các máy khác của B: lý do declined, handledBy self",
+          "ok": true,
+          "detail": "[{\"reason\":\"declined\",\"handledBy\":\"self\"}]"
+        },
+        {
+          "name": "không có thông báo \"cuộc gọi nhỡ\" (B tự từ chối)",
+          "ok": true
+        }
+      ],
+      "metrics": [
+        {
+          "name": "B từ chối → A biết",
+          "ms": 18,
+          "limitMs": 1000
+        }
+      ],
+      "notes": [
+        "Thẻ cuộc gọi: endReason=declined, answeredAt=không, 0 s, người: left/declined; hiển thị: A: \"Người nhận đã từ chối · Cuộc gọi thoại\"; B: \"Bạn đã từ chối · Cuộc gọi thoại\""
+      ],
+      "evidence": [
+        "03-tu-choi:A: +18ms lk:connection state=disconnected index=1 | +18ms snap:connection connection=disconnected | +18ms lk:disconnected reason=removed index=1 | +18ms snap:phase phase=ended callId=dfa99574-ae40-4696-a190-7098166f8569 | +18ms snap:ended reason=removed text=Bạn đã rời cuộc gọi. | +18ms snap:participants identities=[]"
+      ]
+    },
+    {
+      "id": "04-khong-ai-nghe",
+      "title": "Không ai nghe máy: hết giờ chuông",
+      "status": "pass",
+      "durationMs": 15966,
+      "checks": [
+        {
+          "name": "A bấm gọi → hết chuông (máy chủ đặt 15 s) ≤ 16500 ms",
+          "ok": true,
+          "detail": "15015 ms"
+        },
+        {
+          "name": "A bấm gọi → máy B tắt chuông ≤ 16500 ms",
+          "ok": true,
+          "detail": "15015 ms"
+        },
+        {
+          "name": "A: màn \"Không ai bắt máy.\"",
+          "ok": true,
+          "detail": "{\"text\":\"Không ai bắt máy.\",\"reason\":\"timeout\"}"
+        },
+        {
+          "name": "B: thông báo cuộc gọi nhỡ",
+          "ok": true,
+          "detail": "\"Cuộc gọi thoại nhỡ từ Người dùng.\""
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        },
+        {
+          "name": "thẻ cuộc gọi: lý do timeout, B \"missed\"",
+          "ok": true
+        },
+        {
+          "name": "push huỷ chuông cho B: lý do timeout",
+          "ok": true,
+          "detail": "[{\"reason\":\"timeout\"}]"
+        },
+        {
+          "name": "báo \"cuộc gọi nhỡ\" cho B",
+          "ok": true
+        }
+      ],
+      "metrics": [
+        {
+          "name": "A bấm gọi → hết chuông (máy chủ đặt 15 s)",
+          "ms": 15015,
+          "limitMs": 16500
+        },
+        {
+          "name": "A bấm gọi → máy B tắt chuông",
+          "ms": 15015,
+          "limitMs": 16500
+        }
+      ],
+      "notes": [
+        "Thẻ cuộc gọi: endReason=timeout, answeredAt=không, 0 s, người: left/missed; hiển thị: A: \"Không trả lời · Cuộc gọi thoại\"; B: \"Cuộc gọi nhỡ · Cuộc gọi thoại\""
+      ],
+      "evidence": []
+    },
+    {
+      "id": "05-nguoi-goi-huy",
+      "title": "Người gọi huỷ khi đang đổ chuông",
+      "status": "pass",
+      "durationMs": 2451,
+      "checks": [
+        {
+          "name": "A huỷ → máy B tắt chuông ≤ 1000 ms",
+          "ok": true,
+          "detail": "20 ms"
+        },
+        {
+          "name": "A huỷ → màn A kết thúc ≤ 1000 ms",
+          "ok": true,
+          "detail": "13 ms"
+        },
+        {
+          "name": "A: màn \"Cuộc gọi đã huỷ.\"",
+          "ok": true,
+          "detail": "{\"text\":\"Cuộc gọi đã huỷ.\",\"reason\":\"cancelled\"}"
+        },
+        {
+          "name": "B: thông báo cuộc gọi nhỡ",
+          "ok": true,
+          "detail": "\"Cuộc gọi thoại nhỡ từ Người dùng.\""
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        },
+        {
+          "name": "thẻ cuộc gọi: lý do cancelled, B \"missed\"",
+          "ok": true
+        },
+        {
+          "name": "push huỷ chuông cho B: lý do cancelled",
+          "ok": true,
+          "detail": "[{\"reason\":\"cancelled\"}]"
+        },
+        {
+          "name": "báo \"cuộc gọi nhỡ\" cho B",
+          "ok": true
+        }
+      ],
+      "metrics": [
+        {
+          "name": "A huỷ → máy B tắt chuông",
+          "ms": 20,
+          "limitMs": 1000
+        },
+        {
+          "name": "A huỷ → màn A kết thúc",
+          "ms": 13,
+          "limitMs": 1000
+        }
+      ],
+      "notes": [
+        "Thẻ cuộc gọi: endReason=cancelled, answeredAt=không, 0 s, người: left/missed; hiển thị: A: \"Bạn đã hủy · Cuộc gọi thoại\"; B: \"Cuộc gọi nhỡ · Cuộc gọi thoại\""
+      ],
+      "evidence": []
+    },
+    {
+      "id": "06-may-ban",
+      "title": "Gọi người đang trong cuộc khác (máy bận)",
+      "status": "pass",
+      "durationMs": 4234,
+      "checks": [
+        {
+          "name": "A–B nghe được nhau",
+          "ok": true
+        },
+        {
+          "name": "C gọi → C thấy \"máy bận\" ≤ 1500 ms",
+          "ok": true,
+          "detail": "8 ms"
+        },
+        {
+          "name": "C: màn \"Người nhận đang bận\"",
+          "ok": true,
+          "detail": "{\"text\":\"Người này đang trong một cuộc gọi khác.\",\"reason\":\"busy\"}"
+        },
+        {
+          "name": "B đang nói chuyện vẫn được báo \"C vừa gọi lúc bạn đang bận\"",
+          "ok": true,
+          "detail": "\"Người dùng vừa gọi thoại cho bạn lúc bạn đang bận.\""
+        },
+        {
+          "name": "thẻ cuộc gọi \"máy bận\" được ghi",
+          "ok": true,
+          "detail": "busy"
+        },
+        {
+          "name": "không push \"đổ chuông\" cho B khi B bận",
+          "ok": true
+        },
+        {
+          "name": "A–B: khoảng mất tiếng dài nhất trong lúc C gọi ≤ 1500 ms",
+          "ok": true,
+          "detail": "101 ms"
+        },
+        {
+          "name": "A–B vẫn trong cuộc gọi",
+          "ok": true,
+          "detail": "B in-call"
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "C gọi → C thấy \"máy bận\"",
+          "ms": 8,
+          "limitMs": 1500
+        },
+        {
+          "name": "A–B: khoảng mất tiếng dài nhất trong lúc C gọi",
+          "ms": 101,
+          "limitMs": 1500
+        }
+      ],
+      "notes": [
+        "Thẻ cuộc gọi: endReason=busy, answeredAt=không, 0 s, người: left/busy; hiển thị: C: \"Người nhận đang bận · Cuộc gọi thoại\"; B: \"Cuộc gọi nhỡ · Cuộc gọi thoại\""
+      ],
+      "evidence": []
+    },
+    {
+      "id": "07-offline-roi-online",
+      "title": "Người nhận offline lúc gọi (push được ghi) → lên mạng khi còn chuông → nhặt /calls/ringing → nghe",
+      "status": "pass",
+      "durationMs": 4321,
+      "checks": [
+        {
+          "name": "push \"đổ chuông\" (FCM) được phát cho B dù B không có socket",
+          "ok": true,
+          "detail": "[\"5468863e-23ee-4c50-b22d-0c222ddad2f2\"]"
+        },
+        {
+          "name": "gói push có đủ callId, hội thoại, loại, người gọi, hạn chuông",
+          "ok": true,
+          "detail": "{\"media\":\"audio\",\"ringTimeoutMs\":15000,\"expiresAt\":\"2026-12-22T10:37:14.143Z\"}"
+        },
+        {
+          "name": "A bấm gọi → push được phát ≤ 1000 ms",
+          "ok": true,
+          "detail": "16 ms"
+        },
+        {
+          "name": "B lên mạng → hiện cuộc gọi đến (nhặt GET /calls/ringing) ≤ 2000 ms",
+          "ok": true,
+          "detail": "16 ms"
+        },
+        {
+          "name": "B bấm nghe → nghe được hai chiều ≤ 2000 ms",
+          "ok": true,
+          "detail": "814 ms"
+        },
+        {
+          "name": "A cúp → B biết ≤ 1000 ms",
+          "ok": true,
+          "detail": "16 ms"
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "A bấm gọi → push được phát",
+          "ms": 16,
+          "limitMs": 1000
+        },
+        {
+          "name": "B lên mạng → hiện cuộc gọi đến (nhặt GET /calls/ringing)",
+          "ms": 16,
+          "limitMs": 2000
+        },
+        {
+          "name": "B bấm nghe → nghe được hai chiều",
+          "ms": 814,
+          "limitMs": 2000
+        },
+        {
+          "name": "A cúp → B biết",
+          "ms": 16,
+          "limitMs": 1000
+        }
+      ],
+      "notes": [
+        "B thấy cuộc gọi qua: nhặt GET /calls/ringing"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "08-hai-thiet-bi-nghe",
+      "title": "Hai thiết bị cùng tài khoản: cả hai đổ chuông, nghe ở máy 1 → máy 2 tắt chuông, máy 2 không vào được cuộc",
+      "status": "fail",
+      "durationMs": 7409,
+      "checks": [
+        {
+          "name": "Đổ chuông ở B-may1 ≤ 1500 ms",
+          "ok": true,
+          "detail": "9 ms"
+        },
+        {
+          "name": "Đổ chuông ở B-may2 ≤ 1500 ms",
+          "ok": true,
+          "detail": "9 ms"
+        },
+        {
+          "name": "Máy 1 nghe → máy 2 tắt chuông ≤ 1000 ms",
+          "ok": false,
+          "detail": "không đo được"
+        },
+        {
+          "name": "Máy 2 báo \"Bạn đã nhận cuộc gọi này ở một thiết bị khác.\"",
+          "ok": false,
+          "detail": "null"
+        },
+        {
+          "name": "Máy 2 nhận call.state \"đã nhận\" qua socket",
+          "ok": false
+        },
+        {
+          "name": "Máy 1 nghe → nghe được hai chiều với A ≤ 2000 ms",
+          "ok": true,
+          "detail": "818 ms"
+        },
+        {
+          "name": "Máy 2 bấm Nhận muộn bị máy chủ từ chối (không cấp thẻ vào phòng)",
+          "ok": false,
+          "detail": "{\"ok\":true,\"error\":null,\"token\":true}"
+        },
+        {
+          "name": "Cuộc gọi vẫn của máy 1 (A và B đang nghe)",
+          "ok": true,
+          "detail": "active"
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "Đổ chuông ở B-may1",
+          "ms": 9,
+          "limitMs": 1500
+        },
+        {
+          "name": "Đổ chuông ở B-may2",
+          "ms": 9,
+          "limitMs": 1500
+        },
+        {
+          "name": "Máy 1 nghe → máy 2 tắt chuông",
+          "ms": null,
+          "limitMs": 1000
+        },
+        {
+          "name": "Máy 1 nghe → nghe được hai chiều với A",
+          "ms": 818,
+          "limitMs": 2000
+        }
+      ],
+      "notes": [],
+      "evidence": [
+        "08-hai-thiet-bi-nghe:B-may2: +9ms rt:call.incoming callId=8de5a140-5462-4a5a-9ded-59a4841c2eff ringOn=all ringTimeoutMs=15000 | +9ms snap:incoming callId=8de5a140-5462-4a5a-9ded-59a4841c2eff ringOn=all ringTimeoutMs=15000"
+      ]
+    },
+    {
+      "id": "08b-hai-thiet-bi-cung-bam-nghe",
+      "title": "Hai thiết bị cùng tài khoản bấm Nhận gần như cùng lúc",
+      "status": "fail",
+      "durationMs": 13472,
+      "checks": [
+        {
+          "name": "Đúng MỘT thiết bị ở trong cuộc gọi",
+          "ok": false,
+          "detail": "0 thiết bị in-call"
+        },
+        {
+          "name": "Không thiết bị nào bị đá qua lại (LiveKit DUPLICATE_IDENTITY)",
+          "ok": false,
+          "detail": "máy 1 bị ngắt 1 lần, máy 2 1 lần"
+        },
+        {
+          "name": "A nghe B: khoảng mất tiếng dài nhất (từ giây thứ 3 sau khi bấm nghe) ≤ 1500 ms",
+          "ok": false,
+          "detail": "9120 ms"
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "A nghe B: khoảng mất tiếng dài nhất (từ giây thứ 3 sau khi bấm nghe)",
+          "ms": 9120,
+          "limitMs": 1500
+        }
+      ],
+      "notes": [
+        "Sau 12 giây: máy 1 idle, máy 2 idle; phòng LiveKit tạo: máy 1 1, máy 2 1; bị đá khỏi phòng: máy 1 1, máy 2 1"
+      ],
+      "evidence": [
+        "08b-hai-thiet-bi-cung-bam-nghe:B-may1: +2ms act:accept callId=fd9f8d25-6cd3-45b0-91e8-0e8659ab4bfa preview=false | +3ms snap:phase phase=joining | +13ms lk:create index=1 | +16ms lk:connection state=connecting index=1 | +162ms lk:connection state=disconnected index=1 | +162ms lk:disconnected reason=lost index=1 | +169ms snap:phase phase=idle | +169ms snap:error text=Không nối được tới máy chủ cuộc gọi. Kiểm tra mạng rồi thử l",
+        "08b-hai-thiet-bi-cung-bam-nghe:B-may2: +105ms act:accept callId=fd9f8d25-6cd3-45b0-91e8-0e8659ab4bfa preview=false | +105ms snap:phase phase=joining | +117ms lk:create index=1 | +121ms lk:connection state=connecting index=1 | +182ms lk:connection state=disconnected index=1 | +182ms lk:disconnected reason=removed index=1 | +191ms snap:phase phase=idle | +191ms snap:error text=Không nối được tới máy chủ cuộc gọi. Kiểm tra mạng rồi thử l"
+      ]
+    },
+    {
+      "id": "08c-may-2-bam-nghe-khi-may-1-dang-noi",
+      "title": "Máy 1 đang nói; máy 2 (cùng tài khoản) còn hộp cuộc gọi đến và người dùng bấm Nhận ở máy 2",
+      "status": "fail",
+      "durationMs": 15346,
+      "checks": [
+        {
+          "name": "A và máy 1 nghe được nhau",
+          "ok": true
+        },
+        {
+          "name": "Sau khi bấm Nhận ở máy 2: A mất tiếng B dài nhất (10 s) ≤ 1500 ms",
+          "ok": true,
+          "detail": "700 ms"
+        },
+        {
+          "name": "Sau khi bấm Nhận ở máy 2: máy 1 mất tiếng A dài nhất (10 s) ≤ 1500 ms",
+          "ok": false,
+          "detail": "2200 ms"
+        },
+        {
+          "name": "Cuộc gọi vẫn còn (máy chủ active)",
+          "ok": true,
+          "detail": "active"
+        },
+        {
+          "name": "Máy 1 vẫn trong cuộc gọi",
+          "ok": true,
+          "detail": "in-call"
+        },
+        {
+          "name": "Máy 1 không bị đẩy khỏi phòng LiveKit",
+          "ok": false,
+          "detail": "máy 1 bị ngắt 4 lần, máy 2 3 lần trong 10 giây (hai máy cùng danh tính LiveKit đá nhau)"
+        },
+        {
+          "name": "Máy 2 không vào được cuộc của máy 1",
+          "ok": false,
+          "detail": "máy 2: in-call"
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "Sau khi bấm Nhận ở máy 2: A mất tiếng B dài nhất (10 s)",
+          "ms": 700,
+          "limitMs": 1500
+        },
+        {
+          "name": "Sau khi bấm Nhận ở máy 2: máy 1 mất tiếng A dài nhất (10 s)",
+          "ms": 2200,
+          "limitMs": 1500
+        }
+      ],
+      "notes": [
+        "Máy 2 VẪN còn hộp cuộc gọi đến 4 giây sau khi máy 1 nghe; người dùng bấm Nhận ở máy 2."
+      ],
+      "evidence": [
+        "08c-may-2-bam-nghe-khi-may-1-dang-noi:B-may1: +64ms lk:connection state=disconnected index=1 | +64ms lk:disconnected reason=lost index=1 | +1571ms lk:create index=2 | +1572ms lk:connection state=connecting index=2 | +1644ms lk:connection state=connected index=2 | +3124ms lk:connection state=disconnected index=2 | +3124ms lk:disconnected reason=lost index=2 | +4631ms lk:create index=3 | +4632ms lk:connection state=connecting index=3 | +4705ms lk:connection state=connected index=3 | +6187ms lk:connection state=disconnected index=3 | +6187ms lk:disconnected reason=lost index=3 | +7694ms lk:create index=4 | +7694ms lk:connection state=connecting index=4 | +7768ms lk:connection state=connected index=4 | +9241ms lk:connection state=disconnected index=4 | +9241ms lk:disconnected reason=lost index=4",
+        "08c-may-2-bam-nghe-khi-may-1-dang-noi:B-may2: +3ms act:accept callId=7b200bf3-2059-42fb-9fe4-065828bc35dc preview=false | +3ms snap:phase phase=joining | +13ms lk:create index=1 | +18ms lk:connection state=connecting index=1 | +118ms lk:connection state=connected index=1 | +123ms snap:phase phase=in-call callId=7b200bf3-2059-42fb-9fe4-065828bc35dc | +1594ms lk:connection state=disconnected index=1 | +1594ms lk:disconnected reason=lost index=1 | +3100ms lk:create index=2 | +3101ms lk:connection state=connecting index=2 | +3173ms lk:connection state=connected index=2 | +4656ms lk:connection state=disconnected index=2 | +4656ms lk:disconnected reason=lost index=2 | +6165ms lk:create index=3 | +6166ms lk:connection state=connecting index=3 | +6237ms lk:connection state=connected index=3 | +7716ms lk:connection state=disconnected index=3 | +7716ms lk:disconnected reason=lost index=3 | +9223ms lk:create index=4 | +9223ms lk:connection state=connecting index=4 | +9291ms lk:connection state=connected index=4"
+      ]
+    },
+    {
+      "id": "09-hai-thiet-bi-tu-choi",
+      "title": "Hai thiết bị cùng tài khoản: từ chối ở máy 1 → cả hai tắt chuông",
+      "status": "fail",
+      "durationMs": 19159,
+      "checks": [
+        {
+          "name": "Máy 1 từ chối → máy 2 tắt chuông ≤ 1000 ms",
+          "ok": false,
+          "detail": "16967 ms"
+        },
+        {
+          "name": "Máy 1 từ chối → A biết ≤ 1000 ms",
+          "ok": true,
+          "detail": "14 ms"
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "Máy 1 từ chối → máy 2 tắt chuông",
+          "ms": 16967,
+          "limitMs": 1000
+        },
+        {
+          "name": "Máy 1 từ chối → A biết",
+          "ms": 14,
+          "limitMs": 1000
+        }
+      ],
+      "notes": [],
+      "evidence": [
+        "09-hai-thiet-bi-tu-choi:B-may2: +16967ms snap:incoming",
+        "09-hai-thiet-bi-tu-choi:A: +14ms lk:connection state=disconnected index=1 | +14ms snap:connection connection=disconnected | +14ms lk:disconnected reason=removed index=1 | +14ms snap:phase phase=ended callId=b58d67df-53f2-41e1-8f3f-ee59c654e7f4 | +14ms snap:ended reason=removed text=Bạn đã rời cuộc gọi. | +14ms snap:participants identities=[]"
+      ]
+    },
+    {
+      "id": "10-dua-huy-nghe",
+      "title": "Đua: người gọi huỷ đúng lúc người nhận bấm nghe (20 lần)",
+      "status": "pass",
+      "durationMs": 34846,
+      "checks": [
+        {
+          "name": "20/20 vòng có trạng thái cuối nhất quán, không cuộc \"ma\", không kẹt",
+          "ok": true,
+          "detail": "0 vòng lỗi"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "Số vòng có trạng thái cuối không nhất quán",
+          "ms": 0,
+          "unit": "count"
+        },
+        {
+          "name": "Thời gian ổn định chậm nhất sau khi đua",
+          "ms": 239
+        }
+      ],
+      "notes": [
+        "Kết cục 20 vòng: cancelled ×14, hangup/đã nghe ×6"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "11-bam-nghe-hai-lan",
+      "title": "Bấm Nhận hai lần (giao diện) và gửi nhận hai lần cùng lúc (giao thức)",
+      "status": "pass",
+      "durationMs": 2478,
+      "checks": [
+        {
+          "name": "Bấm nghe (2 lần) → nghe được hai chiều ≤ 2000 ms",
+          "ok": true,
+          "detail": "859 ms"
+        },
+        {
+          "name": "Chỉ một phòng LiveKit được mở ở máy B",
+          "ok": true
+        },
+        {
+          "name": "Phòng LiveKit có đúng 2 người",
+          "ok": true,
+          "detail": "[\"17623d70-8276-4f00-8a8b-ba24821b531c\",\"ef027bb8-bebe-4d76-8156-f51f6ef29cae\"]"
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        },
+        {
+          "name": "Hai lần nhận cùng lúc đều trả \"đã nhận\" (idempotent)",
+          "ok": true,
+          "detail": "{\"first\":{\"ok\":true,\"error\":null,\"token\":true},\"second\":{\"ok\":true,\"error\":null,\"token\":true}}"
+        },
+        {
+          "name": "Bản ghi có đúng một B (joined)",
+          "ok": true,
+          "detail": "[{\"userId\":\"17623d70-8276-4f00-8a8b-ba24821b531c\",\"status\":\"joined\",\"joinedAt\":\"2026-12-22T10:38:35.173Z\"},{\"userId\":\"ef027bb8-bebe-4d76-8156-f51f6ef29cae\",\"status\":\"joined\",\"joinedAt\":\"2026-12-22T10:38:35.240Z\"}]"
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "Bấm nghe (2 lần) → nghe được hai chiều",
+          "ms": 859,
+          "limitMs": 2000
+        }
+      ],
+      "notes": [],
+      "evidence": []
+    },
+    {
+      "id": "12-hai-nguoi-goi-mot-nguoi",
+      "title": "Hai người gọi cùng lúc cho một người",
+      "status": "pass",
+      "durationMs": 2251,
+      "checks": [
+        {
+          "name": "Đúng một cuộc đổ chuông, cuộc kia \"máy bận\"",
+          "ok": true,
+          "detail": "đổ chuông 1, bận 1"
+        },
+        {
+          "name": "B đổ chuông đúng cuộc thắng",
+          "ok": true
+        },
+        {
+          "name": "B được báo người kia vừa gọi lúc bận",
+          "ok": true,
+          "detail": "\"Người dùng vừa gọi thoại cho bạn lúc bạn đang bận.\""
+        },
+        {
+          "name": "B nghe → nghe được hai chiều với người thắng ≤ 2000 ms",
+          "ok": true,
+          "detail": "779 ms"
+        },
+        {
+          "name": "Cuộc thua có thẻ \"máy bận\"",
+          "ok": true,
+          "detail": "busy"
+        },
+        {
+          "name": "Dấu bận của người thua đã nhả",
+          "ok": true
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "B nghe → nghe được hai chiều với người thắng",
+          "ms": 779,
+          "limitMs": 2000
+        }
+      ],
+      "notes": [],
+      "evidence": []
+    },
+    {
+      "id": "13-nhan-may-khong-vao-phong",
+      "title": "Người nhận bấm nghe nhưng không vào phòng (app treo): hệ thống xử lý thế nào",
+      "status": "fail",
+      "durationMs": 76426,
+      "checks": [
+        {
+          "name": "Nhận bằng REST được chấp nhận",
+          "ok": true,
+          "detail": "{\"ok\":true,\"error\":null,\"token\":true}"
+        },
+        {
+          "name": "Nhận bằng socket được chấp nhận",
+          "ok": true,
+          "detail": "true"
+        },
+        {
+          "name": "Biến thể REST: cuộc gọi tự kết thúc trong ≤ 30 s (join_timeout)",
+          "ok": false,
+          "detail": "75 s",
+          "target": true
+        },
+        {
+          "name": "Biến thể socket: cuộc gọi tự kết thúc trong ≤ 30 s (join_timeout)",
+          "ok": false,
+          "detail": "sau 45 s vẫn chưa kết thúc",
+          "target": true
+        },
+        {
+          "name": "A không nghe được gì từ B (đúng: B không vào phòng)",
+          "ok": true
+        }
+      ],
+      "metrics": [
+        {
+          "name": "Biến thể REST: bấm nghe → máy chủ tự kết thúc cuộc gọi",
+          "ms": 75133
+        },
+        {
+          "name": "Biến thể socket: bấm nghe → máy chủ tự kết thúc cuộc gọi (theo dõi 45 s)",
+          "ms": null
+        }
+      ],
+      "notes": [
+        "A thấy \"đã nhận\" (đồng hồ chạy) dù B chưa vào phòng: có",
+        "Màn A khi cuộc gọi tự kết thúc: {\"text\":\"Bạn đã rời cuộc gọi.\",\"reason\":\"removed\"}",
+        "Thẻ cuộc gọi: endReason=hangup, answeredAt=2026-12-22T10:38:39.170Z, 75 s, người: left/left; hiển thị: A: \"Cuộc gọi thoại đi · 1 phút 15 giây\"; B: \"Cuộc gọi thoại đến · 1 phút 15 giây\"",
+        "Thẻ cuộc gọi ghi \"đã nghe\" 75 giây dù hai bên chưa hề nói chuyện."
+      ],
+      "evidence": []
+    },
+    {
+      "id": "14-livekit-noi-lai",
+      "title": "Gián đoạn mạng LiveKit (signal/resume/full reconnect) và ép đi TCP: tiếng trở lại, cuộc không bị cúp",
+      "status": "pass",
+      "durationMs": 27901,
+      "checks": [
+        {
+          "name": "Nghe được hai chiều trước khi thử",
+          "ok": true
+        },
+        {
+          "name": "signal-reconnect: mất tiếng dài nhất (14-livekit-noi-lai:B<-14-livekit-noi-lai:A) ≤ 3000 ms",
+          "ok": true,
+          "detail": "2100 ms"
+        },
+        {
+          "name": "signal-reconnect: tiếng trở lại hai chiều",
+          "ok": true
+        },
+        {
+          "name": "signal-reconnect: cuộc gọi không bị cúp (A, B in-call; máy chủ active)",
+          "ok": true,
+          "detail": "A in-call, B in-call, máy chủ active"
+        },
+        {
+          "name": "resume-reconnect: mất tiếng dài nhất (14-livekit-noi-lai:B<-14-livekit-noi-lai:A) ≤ 3000 ms",
+          "ok": true,
+          "detail": "2900 ms"
+        },
+        {
+          "name": "resume-reconnect: tiếng trở lại hai chiều",
+          "ok": true
+        },
+        {
+          "name": "resume-reconnect: cuộc gọi không bị cúp (A, B in-call; máy chủ active)",
+          "ok": true,
+          "detail": "A in-call, B in-call, máy chủ active"
+        },
+        {
+          "name": "full-reconnect: mất tiếng dài nhất (14-livekit-noi-lai:B<-14-livekit-noi-lai:A) ≤ 5000 ms",
+          "ok": true,
+          "detail": "2300 ms"
+        },
+        {
+          "name": "full-reconnect: tiếng trở lại hai chiều",
+          "ok": true
+        },
+        {
+          "name": "full-reconnect: cuộc gọi không bị cúp (A, B in-call; máy chủ active)",
+          "ok": true,
+          "detail": "A in-call, B in-call, máy chủ active"
+        },
+        {
+          "name": "force-tcp: mất tiếng dài nhất (14-livekit-noi-lai:B<-14-livekit-noi-lai:A) ≤ 5000 ms",
+          "ok": true,
+          "detail": "2389 ms"
+        },
+        {
+          "name": "force-tcp: tiếng trở lại hai chiều",
+          "ok": true
+        },
+        {
+          "name": "force-tcp: cuộc gọi không bị cúp (A, B in-call; máy chủ active)",
+          "ok": true,
+          "detail": "A in-call, B in-call, máy chủ active"
+        },
+        {
+          "name": "force-tcp: B nhận tiếng qua TCP",
+          "ok": true,
+          "detail": "{\"protocol\":\"tcp\",\"candidateType\":\"prflx\",\"relayProtocol\":null}"
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "signal-reconnect: mất tiếng dài nhất (14-livekit-noi-lai:B<-14-livekit-noi-lai:A)",
+          "ms": 2100,
+          "limitMs": 3000
+        },
+        {
+          "name": "resume-reconnect: mất tiếng dài nhất (14-livekit-noi-lai:B<-14-livekit-noi-lai:A)",
+          "ms": 2900,
+          "limitMs": 3000
+        },
+        {
+          "name": "full-reconnect: mất tiếng dài nhất (14-livekit-noi-lai:B<-14-livekit-noi-lai:A)",
+          "ms": 2300,
+          "limitMs": 5000
+        },
+        {
+          "name": "force-tcp: mất tiếng dài nhất (14-livekit-noi-lai:B<-14-livekit-noi-lai:A)",
+          "ms": 2389,
+          "limitMs": 5000
+        }
+      ],
+      "notes": [
+        "signal-reconnect: B đổi trạng thái kết nối LiveKit 2 lần; 14-livekit-noi-lai:B: +225ms lk:connection state=reconnecting index=1 | +225ms snap:connection connection=reconnecting | +2239ms lk:connection state=connected index=1 | +2239ms snap:connection connection=connected",
+        "resume-reconnect: B đổi trạng thái kết nối LiveKit 3 lần; 14-livekit-noi-lai:B: +70ms lk:connection state=reconnecting index=1 | +70ms snap:connection connection=reconnecting | +513ms lk:connection state=reconnecting index=1 | +2547ms lk:connection state=connected index=1 | +2547ms snap:connection connection=connected",
+        "full-reconnect: B đổi trạng thái kết nối LiveKit 2 lần; 14-livekit-noi-lai:B: +130ms lk:connection state=reconnecting index=1 | +130ms snap:connection connection=reconnecting | +2159ms lk:connection state=connected index=1 | +2159ms snap:connection connection=connected",
+        "force-tcp: B đổi trạng thái kết nối LiveKit 2 lần; 14-livekit-noi-lai:B: +42ms lk:connection state=reconnecting index=1 | +42ms snap:connection connection=reconnecting | +2070ms lk:connection state=connected index=1 | +2070ms snap:connection connection=connected"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "14b-livekit-force-tls",
+      "title": "Ép đi TURN/TLS 443 (force-tls)",
+      "status": "skip",
+      "durationMs": 1,
+      "checks": [],
+      "metrics": [],
+      "notes": [],
+      "evidence": [],
+      "skipReason": "cấu hình thử không có TURN/TLS: cần tên miền + chứng chỉ (LIVEKIT_TURN_TLS_DOMAIN, proxy 443 giải TLS); trên VPS mục này cũng đang TẮT theo docs/internal-calls.md (\"TURN/TLS qua 443... chưa làm\"). Mạng chỉ mở 443 hiện sẽ không gọi được."
+    },
+    {
+      "id": "15-socket-realtime-rot",
+      "title": "Rớt socket realtime (tiếng LiveKit vẫn tốt): 5 giây và 40 giây (quá thời gian chờ 30 giây) → cuộc gọi không bị cúp",
+      "status": "pass",
+      "durationMs": 63214,
+      "checks": [
+        {
+          "name": "Nghe được hai chiều trước khi thử",
+          "ok": true
+        },
+        {
+          "name": "Mất socket 5 giây: máy chủ vẫn giữ B trong cuộc",
+          "ok": true,
+          "detail": "active / B joined"
+        },
+        {
+          "name": "Mất socket 5 giây: socket nối lại sau khi có mạng ≤ 3000 ms",
+          "ok": true,
+          "detail": "104 ms"
+        },
+        {
+          "name": "Mất socket 5 giây: mất tiếng dài nhất ≤ 1500 ms",
+          "ok": true,
+          "detail": "101 ms"
+        },
+        {
+          "name": "Mất socket 5 giây: cuộc gọi tiếp tục (A, B in-call; máy chủ active)",
+          "ok": true,
+          "detail": "A in-call, B in-call, máy chủ active"
+        },
+        {
+          "name": "Mất socket 40 giây: máy chủ vẫn giữ B trong cuộc",
+          "ok": true,
+          "detail": "active / B joined"
+        },
+        {
+          "name": "Mất socket 40 giây: socket nối lại sau khi có mạng ≤ 3000 ms",
+          "ok": true,
+          "detail": "105 ms"
+        },
+        {
+          "name": "Mất socket 40 giây: mất tiếng dài nhất ≤ 1500 ms",
+          "ok": true,
+          "detail": "109 ms"
+        },
+        {
+          "name": "Mất socket 40 giây: cuộc gọi tiếp tục (A, B in-call; máy chủ active)",
+          "ok": true,
+          "detail": "A in-call, B in-call, máy chủ active"
+        },
+        {
+          "name": "Offline 8 giây: socket realtime nối lại sau khi có mạng ≤ 3000 ms",
+          "ok": true,
+          "detail": "118 ms"
+        },
+        {
+          "name": "Offline 8 giây: cuộc gọi tiếp tục",
+          "ok": true,
+          "detail": "A in-call, B in-call, máy chủ active"
+        },
+        {
+          "name": "Offline 8 giây: tiếng hai chiều sau khi có mạng",
+          "ok": true
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "Mất socket 5 giây: socket nối lại sau khi có mạng",
+          "ms": 104,
+          "limitMs": 3000
+        },
+        {
+          "name": "Mất socket 5 giây: mất tiếng dài nhất",
+          "ms": 101,
+          "limitMs": 1500
+        },
+        {
+          "name": "Mất socket 40 giây: socket nối lại sau khi có mạng",
+          "ms": 105,
+          "limitMs": 3000
+        },
+        {
+          "name": "Mất socket 40 giây: mất tiếng dài nhất",
+          "ms": 109,
+          "limitMs": 1500
+        },
+        {
+          "name": "Offline 8 giây: socket realtime nối lại sau khi có mạng",
+          "ms": 118,
+          "limitMs": 3000
+        }
+      ],
+      "notes": [
+        "Mất socket 5 giây: nhật ký máy chủ call.socket_lost, call.reattach(socket)",
+        "Mất socket 40 giây: nhật ký máy chủ call.socket_lost, call.reattach(rest), call.reattach(rest), call.reattach(socket)",
+        "Offline 8 giây: mất tiếng dài nhất 2200 ms (15-socket-realtime-rot:B<-15-socket-realtime-rot:A); 15-socket-realtime-rot:B: +1ms rt:disconnected | +8008ms lk:connection state=reconnecting index=1 | +8008ms snap:connection connection=reconnecting | +8027ms rt:connected | +10033ms lk:connection state=connected index=1 | +10033ms snap:connection connection=connected"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "16-video-1-1",
+      "title": "Gọi video 1-1: hình + tiếng hai chiều",
+      "status": "pass",
+      "durationMs": 5996,
+      "checks": [
+        {
+          "name": "B nghe (xem trước, bật camera) → tiếng hai chiều ≤ 2000 ms",
+          "ok": true,
+          "detail": "783 ms"
+        },
+        {
+          "name": "B nghe → thấy hình hai chiều ≤ 3000 ms",
+          "ok": true,
+          "detail": "583 ms"
+        },
+        {
+          "name": "A thấy hình B và B thấy hình A",
+          "ok": true,
+          "detail": "{\"aSees\":1797936086797,\"bSees\":1797936086789}"
+        },
+        {
+          "name": "Hình có kích thước thật (> 0) và khung hình vẫn chạy",
+          "ok": true,
+          "detail": "{\"A\":{\"first\":1797936086797,\"last\":1797936091099,\"frames\":89,\"width\":320,\"height\":180},\"B\":{\"first\":1797936086789,\"last\":1797936091089,\"frames\":89,\"width\":320,\"height\":180}}"
+        },
+        {
+          "name": "Mất tiếng dài nhất trong cuộc video (4 s) ≤ 1500 ms",
+          "ok": true,
+          "detail": "102 ms"
+        },
+        {
+          "name": "A biết B cúp",
+          "ok": true
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "B nghe (xem trước, bật camera) → tiếng hai chiều",
+          "ms": 783,
+          "limitMs": 2000
+        },
+        {
+          "name": "B nghe → thấy hình hai chiều",
+          "ms": 583,
+          "limitMs": 3000
+        },
+        {
+          "name": "Mất tiếng dài nhất trong cuộc video (4 s)",
+          "ms": 102,
+          "limitMs": 1500
+        }
+      ],
+      "notes": [
+        "Thẻ cuộc gọi: endReason=hangup, answeredAt=2026-12-22T10:41:26.223Z, 5 s, người: left/left; hiển thị: A: \"Cuộc gọi video đi · 5 giây\"; B: \"Cuộc gọi video đến · 5 giây\""
+      ],
+      "evidence": []
+    },
+    {
+      "id": "17-goi-nhom",
+      "title": "Gọi nhóm 3 người, thêm người thứ 4 giữa cuộc, một người rời rồi được mời vào lại, chủ phòng kết thúc cho tất cả",
+      "status": "pass",
+      "durationMs": 8117,
+      "checks": [
+        {
+          "name": "Nhóm: đổ chuông ở B ≤ 1500 ms",
+          "ok": true,
+          "detail": "10 ms"
+        },
+        {
+          "name": "Nhóm: đổ chuông ở C ≤ 1500 ms",
+          "ok": true,
+          "detail": "9 ms"
+        },
+        {
+          "name": "3 người: người cuối bấm nghe → mọi cặp nghe được nhau (6 cặp) ≤ 3000 ms",
+          "ok": true,
+          "detail": "836 ms"
+        },
+        {
+          "name": "Chủ phòng mời thêm D được",
+          "ok": true
+        },
+        {
+          "name": "Mời thêm → D đổ chuông ≤ 1500 ms",
+          "ok": true,
+          "detail": "9 ms"
+        },
+        {
+          "name": "4 người: D bấm nghe → mọi cặp nghe được nhau (12 cặp) ≤ 3000 ms",
+          "ok": true,
+          "detail": "867 ms"
+        },
+        {
+          "name": "A thấy C rời phòng",
+          "ok": true
+        },
+        {
+          "name": "Sau khi C rời: A, B, D mất tiếng dài nhất ≤ 1500 ms",
+          "ok": true,
+          "detail": "105 ms"
+        },
+        {
+          "name": "Cuộc gọi vẫn diễn ra sau khi C rời",
+          "ok": true,
+          "detail": "active"
+        },
+        {
+          "name": "Chủ phòng mời C vào lại được",
+          "ok": true
+        },
+        {
+          "name": "C đổ chuông lần hai",
+          "ok": true
+        },
+        {
+          "name": "C vào lại → mọi cặp nghe được nhau ≤ 3000 ms",
+          "ok": true,
+          "detail": "829 ms"
+        },
+        {
+          "name": "Chủ phòng kết thúc → B biết ≤ 1000 ms",
+          "ok": true,
+          "detail": "16 ms"
+        },
+        {
+          "name": "Chủ phòng kết thúc → C biết ≤ 1000 ms",
+          "ok": true,
+          "detail": "14 ms"
+        },
+        {
+          "name": "Chủ phòng kết thúc → D biết ≤ 1000 ms",
+          "ok": true,
+          "detail": "15 ms"
+        },
+        {
+          "name": "Mọi người thấy \"Chủ phòng đã kết thúc\"",
+          "ok": true,
+          "detail": "[\"host_ended\",\"host_ended\",\"host_ended\"]"
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "Nhóm: đổ chuông ở B",
+          "ms": 10,
+          "limitMs": 1500
+        },
+        {
+          "name": "Nhóm: đổ chuông ở C",
+          "ms": 9,
+          "limitMs": 1500
+        },
+        {
+          "name": "3 người: người cuối bấm nghe → mọi cặp nghe được nhau (6 cặp)",
+          "ms": 836,
+          "limitMs": 3000
+        },
+        {
+          "name": "Mời thêm → D đổ chuông",
+          "ms": 9,
+          "limitMs": 1500
+        },
+        {
+          "name": "4 người: D bấm nghe → mọi cặp nghe được nhau (12 cặp)",
+          "ms": 867,
+          "limitMs": 3000
+        },
+        {
+          "name": "Sau khi C rời: A, B, D mất tiếng dài nhất",
+          "ms": 105,
+          "limitMs": 1500
+        },
+        {
+          "name": "C vào lại → mọi cặp nghe được nhau",
+          "ms": 829,
+          "limitMs": 3000
+        },
+        {
+          "name": "Chủ phòng kết thúc → B biết",
+          "ms": 16,
+          "limitMs": 1000
+        },
+        {
+          "name": "Chủ phòng kết thúc → C biết",
+          "ms": 14,
+          "limitMs": 1000
+        },
+        {
+          "name": "Chủ phòng kết thúc → D biết",
+          "ms": 15,
+          "limitMs": 1000
+        }
+      ],
+      "notes": [
+        "Thẻ cuộc gọi: endReason=host_ended, answeredAt=2026-12-22T10:41:32.860Z, 6 s, người: left/left/left/left; hiển thị: A: \"Cuộc gọi thoại nhóm đi · 6 giây\"; B: \"Cuộc gọi thoại nhóm đến · 6 giây\"; C: \"Cuộc gọi thoại nhóm đến · 6 giây\"; D: \"Cuộc gọi thoại nhóm đến · 6 giây\""
+      ],
+      "evidence": []
+    },
+    {
+      "id": "18-tai-5-cuoc",
+      "title": "Tải: 5 cuộc gọi 1-1 đồng thời (10 thiết bị)",
+      "status": "pass",
+      "durationMs": 16057,
+      "checks": [
+        {
+          "name": "5 cuộc: đổ chuông chậm nhất ≤ 2000 ms",
+          "ok": true,
+          "detail": "12 ms"
+        },
+        {
+          "name": "5 cuộc: bấm nghe → hai chiều, chậm nhất ≤ 3000 ms",
+          "ok": true,
+          "detail": "1468 ms"
+        },
+        {
+          "name": "Cả 5 cuộc đều nghe được hai chiều",
+          "ok": true,
+          "detail": "1: ok; 2: ok; 3: ok; 4: ok; 5: ok"
+        },
+        {
+          "name": "5 cuộc trong 10 giây: mất tiếng dài nhất ≤ 1500 ms",
+          "ok": true,
+          "detail": "102 ms"
+        },
+        {
+          "name": "5 cuộc: cúp → bên kia biết, chậm nhất ≤ 1000 ms",
+          "ok": true,
+          "detail": "26 ms"
+        },
+        {
+          "name": "cuộc 1: bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "cuộc 1: dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "cuộc 1: phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "cuộc 1: đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        },
+        {
+          "name": "cuộc 2: bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "cuộc 2: dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "cuộc 2: phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "cuộc 2: đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        },
+        {
+          "name": "cuộc 3: bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "cuộc 3: dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "cuộc 3: phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "cuộc 3: đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        },
+        {
+          "name": "cuộc 4: bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "cuộc 4: dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "cuộc 4: phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "cuộc 4: đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        },
+        {
+          "name": "cuộc 5: bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "cuộc 5: dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "cuộc 5: phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "cuộc 5: đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "5 cuộc: đổ chuông chậm nhất",
+          "ms": 12,
+          "limitMs": 2000
+        },
+        {
+          "name": "5 cuộc: bấm nghe → hai chiều, chậm nhất",
+          "ms": 1468,
+          "limitMs": 3000
+        },
+        {
+          "name": "5 cuộc trong 10 giây: mất tiếng dài nhất",
+          "ms": 102,
+          "limitMs": 1500
+        },
+        {
+          "name": "5 cuộc: cúp → bên kia biết, chậm nhất",
+          "ms": 26,
+          "limitMs": 1000
+        }
+      ],
+      "notes": [],
+      "evidence": []
+    },
+    {
+      "id": "19-nhan-qua-cua-so-rieng",
+      "title": "Web: nhận ở tab chính → mở cửa sổ cuộc gọi riêng (/call?accept=) → nghe được",
+      "status": "pass",
+      "durationMs": 1945,
+      "checks": [
+        {
+          "name": "Bấm Nhận ở tab → nghe được hai chiều ở cửa sổ cuộc gọi ≤ 3000 ms",
+          "ok": true,
+          "detail": "985 ms"
+        },
+        {
+          "name": "Tab chính hết chuông",
+          "ok": true
+        },
+        {
+          "name": "A cúp → cửa sổ cuộc gọi biết ≤ 1000 ms",
+          "ok": true,
+          "detail": "14 ms"
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "Bấm Nhận ở tab → nghe được hai chiều ở cửa sổ cuộc gọi",
+          "ms": 985,
+          "limitMs": 3000
+        },
+        {
+          "name": "A cúp → cửa sổ cuộc gọi biết",
+          "ms": 14,
+          "limitMs": 1000
+        }
+      ],
+      "notes": [
+        "Trang cửa sổ của robot nhẹ hơn trang /call thật (Next.js): số đo không gồm thời gian tải ứng dụng web."
+      ],
+      "evidence": []
+    },
+    {
+      "id": "19b-dong-cua-so-cuoc-goi",
+      "title": "Web: đóng cửa sổ cuộc gọi khi đang nói (sendBeacon REST end) → bên kia biết cuộc gọi kết thúc",
+      "status": "fail",
+      "durationMs": 4082,
+      "checks": [
+        {
+          "name": "A và cửa sổ cuộc gọi của B nghe được nhau",
+          "ok": true
+        },
+        {
+          "name": "B đóng cửa sổ → A biết cuộc gọi kết thúc ≤ 1000 ms",
+          "ok": true,
+          "detail": "16 ms"
+        },
+        {
+          "name": "A: màn \"Cuộc gọi đã kết thúc · mm:ss\" (lý do hangup)",
+          "ok": false,
+          "detail": "{\"text\":\"Bạn đã rời cuộc gọi.\",\"reason\":\"removed\"}"
+        },
+        {
+          "name": "A nhận call.state \"đã kết thúc\" qua socket",
+          "ok": false
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "B đóng cửa sổ → A biết cuộc gọi kết thúc",
+          "ms": 16,
+          "limitMs": 1000
+        }
+      ],
+      "notes": [],
+      "evidence": [
+        "19b-dong-cua-so-cuoc-goi:A: +10ms snap:participants identities=[\"f5093c97-cd9e-44f7-bac7-cebcc6bc9f18\"] | +16ms lk:connection state=disconnected index=1 | +16ms snap:connection connection=disconnected | +16ms lk:disconnected reason=removed index=1 | +16ms snap:phase phase=ended callId=4b45f199-e14c-441d-9bd1-987e0c9e5f25 | +16ms snap:ended reason=removed text=Bạn đã rời cuộc gọi. | +16ms snap:participants identities=[]"
+      ]
+    },
+    {
+      "id": "20-goi-den-khi-con-man-ket-thuc",
+      "title": "Trợ lý/khung nhúng: cuộc gọi đến ngay sau cuộc trước khi màn \"đã kết thúc\" chưa đóng",
+      "status": "fail",
+      "durationMs": 12459,
+      "checks": [
+        {
+          "name": "B đổ chuông cuộc của C dù màn \"đã kết thúc\" cuộc trước còn mở",
+          "ok": false,
+          "detail": "B ended: cuộc gọi đến bị bỏ qua"
+        },
+        {
+          "name": "cuộc 1: bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "cuộc 1: dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "cuộc 1: phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "cuộc 1: đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        },
+        {
+          "name": "cuộc 2: bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "cuộc 2: dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "cuộc 2: phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "cuộc 2: đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện core.call.ended"
+        }
+      ],
+      "metrics": [],
+      "notes": [
+        "Sau khi B bấm \"Đóng\": chuông KHÔNG hiện lại (chỉ nhặt khi socket nối lại/tab hiện lại)"
+      ],
+      "evidence": [
+        "20-goi-den-khi-con-man-ket-thuc:B: +6ms rt:call.incoming callId=aead0ebb-553f-478a-b283-f611779c6066 ringOn=all ringTimeoutMs=15000"
+      ]
+    },
+    {
+      "id": "21-connect-nhan-vien-goi-khach",
+      "title": "SVN Connect: nhân viên gọi khách → khách nghe → nhân viên cúp",
+      "status": "pass",
+      "durationMs": 4768,
+      "checks": [
+        {
+          "name": "Nhân viên bấm gọi → máy khách đổ chuông ≤ 1500 ms",
+          "ok": true,
+          "detail": "8 ms"
+        },
+        {
+          "name": "push đổ chuông tới thiết bị của khách được phát",
+          "ok": true
+        },
+        {
+          "name": "Khách bấm nghe → nghe được hai chiều ≤ 2000 ms",
+          "ok": true,
+          "detail": "743 ms"
+        },
+        {
+          "name": "Nhân viên thấy khách đã nhận",
+          "ok": true
+        },
+        {
+          "name": "Nhân viên cúp → khách biết ≤ 1000 ms",
+          "ok": true,
+          "detail": "25 ms"
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện connect.call.ended"
+        },
+        {
+          "name": "thẻ cuộc gọi Connect: đã nghe, lý do hangup",
+          "ok": true,
+          "detail": "hangup, answeredAt=2026-12-22T10:42:14.791Z"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "Nhân viên bấm gọi → máy khách đổ chuông",
+          "ms": 8,
+          "limitMs": 1500
+        },
+        {
+          "name": "Khách bấm nghe → nghe được hai chiều",
+          "ms": 743,
+          "limitMs": 2000
+        },
+        {
+          "name": "Nhân viên cúp → khách biết",
+          "ms": 25,
+          "limitMs": 1000
+        }
+      ],
+      "notes": [
+        "Màn khách khi kết thúc: {\"phase\":\"ended\",\"callId\":\"36c078ac-7a67-45e0-86a5-09a0e7499c1d\",\"status\":\"active\",\"endReason\":null,\"endedText\":\"Đã kết thúc · 00:03\",\"error\":null,\"connection\":\"idle\"}"
+      ],
+      "evidence": []
+    },
+    {
+      "id": "22-connect-khach-goi",
+      "title": "SVN Connect: khách gọi doanh nghiệp → 2 nhân viên đổ chuông → NV1 nghe → NV2 tắt chuông → khách cúp",
+      "status": "fail",
+      "durationMs": 18687,
+      "checks": [
+        {
+          "name": "Khách bấm gọi → NV1 đổ chuông (socket) ≤ 1500 ms",
+          "ok": false,
+          "detail": "không đo được"
+        },
+        {
+          "name": "Khách bấm gọi → NV2 đổ chuông (socket) ≤ 1500 ms",
+          "ok": false,
+          "detail": "không đo được"
+        },
+        {
+          "name": "push đổ chuông (FCM) cho nhân viên được phát",
+          "ok": true
+        },
+        {
+          "name": "NV1 nghe → NV2 tắt chuông ≤ 1000 ms",
+          "ok": false,
+          "detail": "không đo được"
+        },
+        {
+          "name": "NV1 bấm nghe → nghe được hai chiều với khách ≤ 2000 ms",
+          "ok": true,
+          "detail": "755 ms"
+        },
+        {
+          "name": "NV1 bấm nghe → khách thấy \"đã nhận\" (đồng hồ chạy) ≤ 1000 ms",
+          "ok": true,
+          "detail": "145 ms"
+        },
+        {
+          "name": "Khách cúp → NV1 biết ≤ 1000 ms",
+          "ok": true,
+          "detail": "15 ms"
+        },
+        {
+          "name": "NV1: màn \"Cuộc gọi đã kết thúc\" (lý do hangup)",
+          "ok": false,
+          "detail": "{\"text\":\"Bạn đã rời cuộc gọi.\",\"reason\":\"removed\"}"
+        },
+        {
+          "name": "bản ghi cuộc gọi đã kết thúc",
+          "ok": true,
+          "detail": "status=ended"
+        },
+        {
+          "name": "dấu bận đã nhả cho mọi người",
+          "ok": true
+        },
+        {
+          "name": "phòng LiveKit không còn ai (không có cuộc \"ma\")",
+          "ok": true,
+          "detail": "phòng đã đóng"
+        },
+        {
+          "name": "đúng một sự kiện \"cuộc gọi kết thúc\" (thẻ cuộc gọi)",
+          "ok": true,
+          "detail": "1 sự kiện connect.call.ended"
+        }
+      ],
+      "metrics": [
+        {
+          "name": "Khách bấm gọi → NV1 đổ chuông (socket)",
+          "ms": null,
+          "limitMs": 1500
+        },
+        {
+          "name": "Khách bấm gọi → NV2 đổ chuông (socket)",
+          "ms": null,
+          "limitMs": 1500
+        },
+        {
+          "name": "NV1 nghe → NV2 tắt chuông",
+          "ms": null,
+          "limitMs": 1000
+        },
+        {
+          "name": "NV1 bấm nghe → nghe được hai chiều với khách",
+          "ms": 755,
+          "limitMs": 2000
+        },
+        {
+          "name": "NV1 bấm nghe → khách thấy \"đã nhận\" (đồng hồ chạy)",
+          "ms": 145,
+          "limitMs": 1000
+        },
+        {
+          "name": "Khách cúp → NV1 biết",
+          "ms": 15,
+          "limitMs": 1000
+        }
+      ],
+      "notes": [
+        "Nhân viên KHÔNG đổ chuông qua socket; chỉ khi tab hiện lại (nhặt /calls/ringing) mới thấy: có, sau 69 ms"
+      ],
+      "evidence": [
+        "22-connect-khach-goi:NV1: ",
+        "22-connect-khach-goi:NV2: ",
+        "22-connect-khach-goi:NV1: +7ms snap:participants identities=[\"c3fb16ec-8ad7-47d7-be95-ff825279b81a\"] | +14ms lk:connection state=disconnected index=1 | +14ms snap:connection connection=disconnected | +14ms lk:disconnected reason=removed index=1 | +15ms snap:phase phase=ended callId=7d17820f-a3d8-45e4-b830-7b15edfcc995 | +15ms snap:ended reason=removed text=Bạn đã rời cuộc gọi. | +15ms snap:participants identities=[]"
+      ]
+    }
+  ]
+}
