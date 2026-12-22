@@ -230,7 +230,7 @@ function DesktopChatSync({
   readonly pending: DesktopChatTarget | null;
   readonly onApplied: () => void;
 }) {
-  const { tab, setTab, activeId, setActiveId, activeWorkId, setActiveWorkId, unreadMessages, unreadWork, loaded } = useChat();
+  const { tab, setTab, activeId, setActiveId, activeWorkId, setActiveWorkId, unreadMessages, unreadWork, loaded, external } = useChat();
   const apply = useRef({ setTab, setActiveId, setActiveWorkId });
   apply.current = { setTab, setActiveId, setActiveWorkId };
 
@@ -249,7 +249,9 @@ function DesktopChatSync({
   }, [onApplied, openTarget, pending]);
 
   const desktopTab = toDesktopTab(tab);
-  const conversation = desktopTab === 'internal' ? (activeId ?? undefined) : undefined;
+  // Hội thoại khách (nguồn ngoài, SVN Connect) đang mở cũng là "đoạn đang mở": app không báo trùng tin của đúng khách đang xem, tải lại cửa sổ vẫn về đúng khách
+  // (mã mở qua `?conversation=` được ChatProvider tự chuyển sang mục ngoài).
+  const conversation = desktopTab === 'internal' ? (activeId ?? external.activeId ?? undefined) : undefined;
   const work = desktopTab === 'work' ? (activeWorkId ?? undefined) : undefined;
 
   // Thanh địa chỉ phản ánh đúng đoạn đang mở (tải lại cửa sổ vẫn về đúng chỗ); thay tại chỗ, không thêm lịch sử, không tải lại.

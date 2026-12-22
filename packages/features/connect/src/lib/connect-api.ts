@@ -157,6 +157,8 @@ export const staffApi = {
   /** "Mời khách nhanh": SĐT (và/hoặc tên) → khách do mình phụ trách + link 1 lần; Zalo OA tự gửi khi đã cấu hình. */
   quickInvite: (body: QuickInviteBody) => staffJson<QuickInviteResponse>('/customers/quick-invite', 'POST', body),
   inbox: (query: Record<string, string>) => staffJson<{ items: StaffConversation[]; unreadTotal: number }>(`/chat/conversations?${new URLSearchParams(query)}`),
+  /** Số HỘI THOẠI khách có tin chưa đọc trong phạm vi của mình (huy hiệu tab "Khách hàng" của khung chat; cùng API với mobile). */
+  unread: () => staffJson<{ unread: number }>('/unread'),
   /** Số hội thoại tab "Của tôi" và "Chờ nhận". */
   counts: () => staffJson<ConnectInboxCounts>('/inbox/counts'),
   /** QR công ty cố định (chỉ quản trị); `rotate` thu hồi mã cũ và cấp mã mới. */

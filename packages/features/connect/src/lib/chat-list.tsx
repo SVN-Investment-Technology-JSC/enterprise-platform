@@ -16,6 +16,7 @@ import { ResendDialog } from './staff-contact';
 import { StaffChatThread } from './staff-chat-thread';
 import { Avatar } from './ui-parts';
 import ui from './ui.module.css';
+import { isViewing } from './viewing';
 
 /** Làm mới dự phòng khi socket không nối được (chỉ khi tab đang hiện). */
 const FALLBACK_MS = 60_000;
@@ -74,7 +75,8 @@ export function ConnectChatListLoader({ onItems, version, meId }: { readonly onI
     const mine = ++seq.current;
     try {
       const result = await staffApi.chatList();
-      if (mine === seq.current) onItems(result.items.map((c) => toChatListItem(c, meId)));
+      // Hội thoại đang mở trước mắt (khung đang hiện ở đâu đó trên trang) sắp được đánh dấu đã đọc: không bật số đỏ / không báo tin mới cho nó.
+      if (mine === seq.current) onItems(result.items.map((c) => toChatListItem(isViewing(c.id) ? { ...c, unreadCount: 0 } : c, meId)));
     } catch {
       /* giữ danh sách cũ */
     }
