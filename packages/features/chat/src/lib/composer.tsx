@@ -10,6 +10,7 @@ import {
   type ChatAttachmentView,
   type ChatMessageView,
   type ChatPerson,
+  type ChatReplyAttachment,
   type SendChatLocation,
 } from '@enterprise-platform/contracts-chat';
 import { useDocumentDrop, type DraggedDocument } from '@enterprise-platform/shared-ui';
@@ -17,6 +18,7 @@ import { AtSign, File as FileIcon, ImagePlus, Paperclip, SendHorizontal, Smile, 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { chatFileContentType } from './chat-file-type';
 import { chatApi } from './chat-api';
+import { ReplyThumb } from './attachments';
 import { COMPOSER_DROP_ATTR } from './thread-drop';
 import { decideDraftSync, messageRefOf, type DraftKind, type DraftMessageRef } from './chat-draft';
 import { useChatDraftStore } from './chat-draft-react';
@@ -30,6 +32,8 @@ import {
   matchesMentionAll,
   mentionIdsOf,
   namePastedFile,
+  replyPreviewOf,
+  replyQuoteLine,
   suggestPeople,
   type MentionQuery,
   type NameOf,
@@ -55,6 +59,8 @@ export interface ComposerSubmit {
   readonly mentions: string[];
   readonly attachments: ChatAttachmentView[];
   readonly replyTo: ChatMessageView | null;
+  /** Ảnh/tệp cụ thể của `replyTo` đang được trả lời (một ảnh trong album); vắng là trả lời cả tin. */
+  readonly replyAttachmentId?: string | null;
   /** Tin nhãn dán (id trong `CHAT_STICKERS`): `body` rỗng, không kèm tệp. */
   readonly sticker?: string;
 }
@@ -91,6 +97,13 @@ export interface ComposerProps {
    */
   readonly allowMentionAll?: boolean;
   readonly replyTo: ChatMessageView | null;
+  /** Ảnh/tệp cụ thể của `replyTo` đang được trả lời (một ảnh trong album); vắng/null là cả tin. */
+  readonly replyAttachmentId?: string | null;
+  /**
+   * URL ảnh thu nhỏ cho khung "Đang trả lời". Có thì khung hiện ảnh/tệp được trả lời (ảnh thu nhỏ đúng ảnh đã chọn, "Ảnh 2/5" hoặc chữ kèm,
+   * tệp: biểu tượng + tên); vắng thì khung chỉ có chữ như cũ (trao đổi công việc: tệp là tài liệu dự án).
+   */
+  readonly replyThumbUrl?: (attachment: ChatReplyAttachment) => Promise<string>;
   readonly editing: ChatMessageView | null;
   readonly onCancelContext: () => void;
   readonly onSubmit: (value: ComposerSubmit) => Promise<void> | void;
@@ -98,8 +111,11 @@ export interface ComposerProps {
   readonly onTyping: (typing: boolean) => void;
   /** Có thì hiện nút "Chia sẻ vị trí" (chat nội bộ; trao đổi công việc không có). Gửi xong hộp tự đóng; lỗi ném ra để hộp báo. */
   readonly onSendLocation?: (location: SendChatLocation) => Promise<void> | void;
-  /** Có thì bảng emoji có thêm tab "Nhãn dán" và hiện gợi ý nhãn dán khi gõ từ khoá; bấm một nhãn dán là gửi ngay (chat nội bộ; trao đổi công việc không có). */
-  readonly onSendSticker?: (stickerId: string, replyTo: ChatMessageView | null) => Promise<void> | void;
+  /**
+   * Có thì bảng emoji có thêm tab "Nhãn dán" và hiện gợi ý nhãn dán khi gõ từ khoá; bấm một nhãn dán là gửi ngay (chat nội bộ; trao đổi công
+   * việc không có). `replyAttachmentId` chỉ truyền khi đang trả lời riêng một ảnh.
+   */
+  readonly onSendSticker?: (stickerId: string, replyTo: ChatMessageView | null, replyAttachmentId?: string) => Promise<void> | void;
   /** Cho chia sẻ vị trí TRỰC TIẾP (không dùng ở cuộc chung toàn công ty). */
   readonly allowLiveLocation?: boolean;
   /**
@@ -136,8 +152,9 @@ export interface ComposerProps {
   readonly draftKind?: DraftKind;
   /**
    * Nháp đã lưu kèm tin đang trả lời / đang sửa: ô soạn nhờ nơi dùng (giữ state `replyTo`/`editing`) dựng lại ngữ cảnh đó.
+   * `replyAttachmentId`: nháp trả lời riêng một ảnh của tin.
    */
-  readonly onRestoreContext?: (context: { replyTo: ChatMessageView | null; editing: ChatMessageView | null }) => void;
+  readonly onRestoreContext?: (context: { replyTo: ChatMessageView | null; editing: ChatMessageView | null; replyAttachmentId?: string }) => void;
   /** Nút thêm của nơi dùng đặt cạnh các nút đính kèm (ví dụ "Ghi âm" ở cổng khách SVN Connect). Vắng thì hàng nút như cũ. */
   readonly extraTools?: ReactNode;
 }
@@ -201,6 +218,12 @@ function problemOf(file: File): string | null {
  */
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(props, ref) {
   const { conversationId, me, people, nameOf, replyTo, editing, attachDisabledReason } = props;
+  /** Ảnh/tệp đang được trả lời riêng (chỉ có nghĩa khi đang trả lời một tin). */
+  const replyAttachmentId = replyTo ? (props.replyAttachmentId ?? null) : null;
+  const replyThumbUrl = props.replyThumbUrl;
+  // Khung "Đang trả lời" có ảnh/tệp (chỉ khi nơi dùng lấy được ảnh thu nhỏ): dựng như trích dẫn của máy chủ, nhớ theo tin + ảnh đang chọn.
+  const richReply = Boolean(replyThumbUrl);
+  const replyPreview = useMemo(() => (replyTo && richReply ? replyPreviewOf(replyTo, replyAttachmentId) : null), [replyTo, replyAttachmentId, richReply]);
   const validate = props.validateFile ?? problemOf;
   const maxFiles = props.maxFiles ?? CHAT_MAX_ATTACHMENTS_PER_MESSAGE;
   const attachBlocked = Boolean(editing) || Boolean(attachDisabledReason);
@@ -254,6 +277,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   pickedRef.current = picked;
   const replyRef = useRef(replyTo);
   replyRef.current = replyTo;
+  const replyFileRef = useRef(replyAttachmentId);
+  replyFileRef.current = replyAttachmentId;
   const editingRef = useRef(editing);
   editingRef.current = editing;
   const restoreContext = useRef(props.onRestoreContext);
@@ -277,7 +302,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       if (current && textRef.current === current.body) store.remove(draftKind, conversationId, true);
       else store.write(draftKind, conversationId, { text: textRef.current, mentions, message: editRef }, true);
     }
-    else store.write(draftKind, conversationId, { text: textRef.current, mentions, message: replyRef.current ? messageRefOf(replyRef.current) : null });
+    else store.write(draftKind, conversationId, { text: textRef.current, mentions, message: replyRef.current ? messageRefOf(replyRef.current, replyFileRef.current) : null });
     dirty.current = false;
   }, [draftKind, store, conversationId]);
   const saveDraftRef = useRef(saveDraft);
@@ -329,7 +354,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       setPicked(pairs(normal.mentions));
       if (normal.message) {
         const view = viewOfRef(conversationId, normal.message);
-        restore = setTimeout(() => restoreContext.current?.({ replyTo: view, editing: null }), 0);
+        const file = normal.message.attachmentId;
+        restore = setTimeout(() => restoreContext.current?.({ replyTo: view, editing: null, ...(file ? { replyAttachmentId: file } : {}) }), 0);
       }
     } else {
       textRef.current = '';
@@ -354,12 +380,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     };
   }, [conversationId, draftKind, me, store, discardFiles]);
 
-  // Ghi nháp sau khi ngừng gõ ~300ms (đổi chữ, người được nhắc, tin đang trả lời/sửa).
+  // Ghi nháp sau khi ngừng gõ ~300ms (đổi chữ, người được nhắc, tin/ảnh đang trả lời, tin đang sửa).
   useEffect(() => {
     if (!draftKind) return;
     const timer = setTimeout(() => saveDraftRef.current(), 300);
     return () => clearTimeout(timer);
-  }, [draftKind, text, picked, replyTo, editing]);
+  }, [draftKind, text, picked, replyTo, replyAttachmentId, editing]);
 
   // Rời ô soạn / đổi tab trình duyệt / đóng hay tải lại trang: ghi ngay phần còn dở.
   useEffect(() => {
@@ -636,7 +662,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const sendSticker = async (stickerId: string, fromSuggestion: boolean) => {
     if (!props.onSendSticker || editing) return;
     try {
-      await props.onSendSticker(stickerId, replyTo);
+      await (replyTo && replyAttachmentId ? props.onSendSticker(stickerId, replyTo, replyAttachmentId) : props.onSendSticker(stickerId, replyTo));
       setError(null);
       if (fromSuggestion) {
         if (draftKind) store.remove(draftKind, conversationId);
@@ -698,7 +724,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       if (editing) {
         await props.onSaveEdit(editing, body, mentions);
       } else {
-        await props.onSubmit({ body, mentions, attachments: ready.map((file) => file.attachment as ChatAttachmentView), replyTo });
+        await props.onSubmit({
+          body,
+          mentions,
+          attachments: ready.map((file) => file.attachment as ChatAttachmentView),
+          replyTo,
+          ...(replyTo && replyAttachmentId ? { replyAttachmentId } : {}),
+        });
         for (const file of files) if (file.preview) URL.revokeObjectURL(file.preview);
         setFiles((current) => current.filter((file) => file.state === 'error'));
       }
@@ -810,17 +842,29 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     <div className={styles.composer} {...{ [COMPOSER_DROP_ATTR]: '' }} {...drop.handlers}>
       {editing || replyTo ? (
         <div className={styles.contextBar}>
-          <span>
-            {editing ? (
-              <>
-                <strong>Đang sửa tin</strong> · Esc để huỷ
-              </>
-            ) : (
-              <>
-                Trả lời <strong>{nameOf(replyTo?.senderId ?? '')}</strong>: {replyTo?.body || 'Tệp đính kèm'}
-              </>
-            )}
-          </span>
+          {!editing && replyPreview?.attachment ? (
+            <>
+              <ReplyThumb attachment={replyPreview.attachment} {...(replyThumbUrl ? { resolveUrl: replyThumbUrl } : {})} />
+              <div className={styles.contextReply}>
+                <span>
+                  Trả lời <strong>{nameOf(replyPreview.senderId)}</strong>
+                </span>
+                <span className={styles.contextReplyLine}>{replyQuoteLine(replyPreview)}</span>
+              </div>
+            </>
+          ) : (
+            <span>
+              {editing ? (
+                <>
+                  <strong>Đang sửa tin</strong> · Esc để huỷ
+                </>
+              ) : (
+                <>
+                  Trả lời <strong>{nameOf(replyTo?.senderId ?? '')}</strong>: {replyTo?.body || 'Tệp đính kèm'}
+                </>
+              )}
+            </span>
+          )}
           <button
             type="button"
             className={styles.iconButton}

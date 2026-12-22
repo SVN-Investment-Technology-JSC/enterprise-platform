@@ -3,7 +3,7 @@
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
 import { ArrowDown, ArrowLeft, BellOff, Pin } from 'lucide-react';
 import { forwardRef, useEffect, useState, type CSSProperties, type ReactNode, type UIEventHandler } from 'react';
-import { fileIcon, useFittedImage } from './attachments';
+import { fileIcon, ImageReplyButton, useFittedImage } from './attachments';
 import { formatBytes } from './chat-model';
 import { ListResizer, useListWidth } from './list-resizer';
 import styles from './chat.module.scss';
@@ -316,11 +316,13 @@ export function ChatPostLocked({ icon, children }: { readonly icon?: ReactNode; 
 
 /* --------------------------- Tệp trong tin (nguồn ngoài) --------------------------- */
 
-function ExternalImageThumb({ attachment, single, resolveUrl, onOpen }: {
+function ExternalImageThumb({ attachment, single, resolveUrl, onOpen, onReply }: {
   attachment: ChatAttachmentView;
   single: boolean;
   resolveUrl: (attachment: ChatAttachmentView) => Promise<string>;
   onOpen: (attachment: ChatAttachmentView, url: string) => void;
+  /** Ảnh trong album: nút "Trả lời ảnh này" khi rê chuột. */
+  onReply?: () => void;
 }) {
   const [ref, inView] = useInView<HTMLButtonElement>();
   const [url, setUrl] = useState<string>();
@@ -333,7 +335,7 @@ function ExternalImageThumb({ attachment, single, resolveUrl, onOpen }: {
       live = false;
     };
   }, [attachment, inView, resolveUrl]);
-  return (
+  const thumb = (
     <button
       ref={ref}
       type="button"
@@ -346,22 +348,38 @@ function ExternalImageThumb({ attachment, single, resolveUrl, onOpen }: {
       {url ? <img src={url} alt={attachment.fileName} loading="lazy" onLoad={fit.onLoad} /> : null}
     </button>
   );
+  if (!onReply) return thumb;
+  return (
+    <div className={styles.imageCell}>
+      {thumb}
+      <ImageReplyButton onReply={onReply} />
+    </div>
+  );
 }
 
 /**
  * Ảnh trong tin xếp như chat nội bộ (một ảnh: trọn theo tỉ lệ thật; nhiều ảnh: lưới ô vuông), với URL do nơi dùng cấp (`resolveUrl`)
- * thay cho API tệp của chat nội bộ. Bấm ảnh gọi `onOpen` (nơi dùng mở màn xem ảnh).
+ * thay cho API tệp của chat nội bộ. Bấm ảnh gọi `onOpen` (nơi dùng mở màn xem ảnh). `onReplyImage`: album có nút "Trả lời ảnh này" trên
+ * từng ảnh (rê chuột), trả lời đúng ảnh đó.
  */
-export function ChatImageGrid({ attachments, resolveUrl, onOpen }: {
+export function ChatImageGrid({ attachments, resolveUrl, onOpen, onReplyImage }: {
   readonly attachments: readonly ChatAttachmentView[];
   readonly resolveUrl: (attachment: ChatAttachmentView) => Promise<string>;
   readonly onOpen: (attachment: ChatAttachmentView, url: string) => void;
+  readonly onReplyImage?: (attachment: ChatAttachmentView) => void;
 }) {
   if (attachments.length === 0) return null;
   return (
     <div className={attachments.length === 1 ? `${styles.images} ${styles.imagesSingle}` : styles.images}>
       {attachments.map((attachment) => (
-        <ExternalImageThumb key={attachment.id} attachment={attachment} single={attachments.length === 1} resolveUrl={resolveUrl} onOpen={onOpen} />
+        <ExternalImageThumb
+          key={attachment.id}
+          attachment={attachment}
+          single={attachments.length === 1}
+          resolveUrl={resolveUrl}
+          onOpen={onOpen}
+          {...(onReplyImage && attachments.length > 1 ? { onReply: () => onReplyImage(attachment) } : {})}
+        />
       ))}
     </div>
   );

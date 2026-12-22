@@ -1,8 +1,8 @@
 'use client';
 
-import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatPerson, type ChatReaction } from '@enterprise-platform/contracts-chat';
+import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatPerson, type ChatReaction, type ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
 import type { ConnectMessagePage, ConnectMessageView } from '@enterprise-platform/contracts-connect';
-import { Composer, deliveryStatus, MessageBubble, type ComposerSubmit } from '@enterprise-platform/feature-chat';
+import { Composer, deliveryStatus, flashMessage, MessageBubble, type ComposerSubmit } from '@enterprise-platform/feature-chat';
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ConnectBackend } from './connect-api';
@@ -39,6 +39,8 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   const [older, setOlder] = useState<ConnectMessageView[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [replyTo, setReplyTo] = useState<ConnectMessageView | null>(null);
+  /** Ảnh/tệp cụ thể của `replyTo` đang được trả lời (một ảnh trong album); null là cả tin. */
+  const [replyAttachment, setReplyAttachment] = useState<string | null>(null);
   const [editing, setEditing] = useState<ConnectMessageView | null>(null);
   const [error, setError] = useState<string>();
   const [infoOpen, setInfoOpen] = useState(false);
@@ -120,6 +122,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
     setData(undefined);
     setOlder([]);
     setReplyTo(null);
+    setReplyAttachment(null);
     setEditing(null);
     void load();
   }, [load]);
@@ -151,9 +154,24 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
     }
   }, [load]);
 
+  /** Trả lời một tin; `attachmentId` là ảnh/tệp cụ thể (một ảnh trong album). */
+  const startReply = (message: ConnectMessageView, attachmentId?: string | null) => {
+    setEditing(null);
+    setReplyTo(message);
+    setReplyAttachment(attachmentId ?? null);
+  };
+  /** Ảnh thu nhỏ trong trích dẫn và khung "Đang trả lời": đường lấy tệp của Connect (kiểm người xem ở trong hội thoại). */
+  const thumbUrl = useCallback(async (attachment: ChatReplyAttachment) => (await backend.attachmentUrl(attachment.id)).url, [backend]);
   const submit = async (value: ComposerSubmit) => {
-    await backend.send(conversationId, { body: value.body, attachmentIds: value.attachments.map((a) => a.id), replyToId: value.replyTo?.id ?? null, clientId: crypto.randomUUID() });
+    await backend.send(conversationId, {
+      body: value.body,
+      attachmentIds: value.attachments.map((a) => a.id),
+      replyToId: value.replyTo?.id ?? null,
+      ...(value.replyTo && value.replyAttachmentId ? { replyToAttachmentId: value.replyAttachmentId } : {}),
+      clientId: crypto.randomUUID(),
+    });
     setReplyTo(null);
+    setReplyAttachment(null);
     await load();
   };
   const upload = async (file: File): Promise<ChatAttachmentView> => {
@@ -213,8 +231,17 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
               nameOf={(id) => (id === m.senderId && m.senderName ? m.senderName : nameOf(id))}
               status={lastMine ? deliveryStatus(m, data?.members ?? [], meId) : undefined}
               pinned={pinned.has(m.id)}
-              onReply={(message) => setReplyTo(message as ConnectMessageView)}
-              onEdit={(message) => setEditing(message as ConnectMessageView)}
+              onReply={(message, attachmentId) => startReply(message as ConnectMessageView, attachmentId)}
+              onEdit={(message) => {
+                setReplyTo(null);
+                setReplyAttachment(null);
+                setEditing(message as ConnectMessageView);
+              }}
+              onJump={(id, attachmentId) => {
+                if (!flashMessage(root.current, id, attachmentId)) setError('Tin gốc chưa có trên màn hình: bấm "Tải tin cũ hơn" rồi thử lại.');
+              }}
+              replyThumbUrl={thumbUrl}
+              replyPerAttachment
               onRecall={(message) => void guard(() => backend.recall(message.id))}
               onReact={(message, reaction: ChatReaction | null) => void guard(() => backend.react(message.id, reaction))}
               onPin={(message, pin) => void guard(() => backend.pin(message.id, pin))}
@@ -225,11 +252,25 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
               }}
               editWindowMinutes={CHAT_EDIT_WINDOW_MINUTES}
               renderAvatar={(id) => (customerIds.has(id) ? <Avatar seed={id} name={nameOf(id)} size={30} /> : undefined)}
-              renderAttachments={(message) => (
-                <div className={styles.attach}>
-                  {message.attachments.map((a) => <Attachment key={a.id} backend={backend} id={a.id} name={a.fileName} isImage={a.isImage} contentType={a.contentType} />)}
-                </div>
-              )}
+              renderAttachments={(message, pending) => {
+                const album = message.attachments.filter((a) => a.isImage).length > 1;
+                return (
+                  <div className={styles.attach}>
+                    {message.attachments.map((a) => (
+                      <Attachment
+                        key={a.id}
+                        backend={backend}
+                        id={a.id}
+                        name={a.fileName}
+                        isImage={a.isImage}
+                        contentType={a.contentType}
+                        inAlbum={album}
+                        {...(pending ? {} : { onReply: () => startReply(message as ConnectMessageView, a.id) })}
+                      />
+                    ))}
+                  </div>
+                );
+              }}
             />
           );
         })}
@@ -243,9 +284,12 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
         nameOf={nameOf}
         allowMentionAll={false}
         replyTo={replyTo}
+        replyAttachmentId={replyAttachment}
+        replyThumbUrl={thumbUrl}
         editing={editing}
         onCancelContext={() => {
           setReplyTo(null);
+          setReplyAttachment(null);
           setEditing(null);
         }}
         onSubmit={submit}
@@ -255,9 +299,16 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
           await load();
         }}
         onTyping={noop}
-        onSendSticker={async (stickerId, reply) => {
-          await backend.send(conversationId, { body: '', sticker: stickerId, replyToId: reply?.id ?? null, clientId: crypto.randomUUID() });
+        onSendSticker={async (stickerId, reply, attachmentId) => {
+          await backend.send(conversationId, {
+            body: '',
+            sticker: stickerId,
+            replyToId: reply?.id ?? null,
+            ...(reply && attachmentId ? { replyToAttachmentId: attachmentId } : {}),
+            clientId: crypto.randomUUID(),
+          });
           setReplyTo(null);
+          setReplyAttachment(null);
           await load();
         }}
         onSendLocation={async (location) => {

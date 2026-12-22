@@ -1,6 +1,6 @@
 'use client';
 
-import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
+import type { ChatAttachmentView, ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
 import { Popconfirm, downloadFromUrl, extensionOf, isOfficeConvertible, logToHost, previewKindOf, useFilePreview, type PreviewAction, type PreviewFile } from '@enterprise-platform/shared-ui';
 import { Download, FileArchive, FileSpreadsheet, FileText, File as FileIcon, Forward, ImageUp, LoaderCircle, Minus, Plus, Reply, X } from 'lucide-react';
 import {
@@ -125,11 +125,44 @@ export function useFittedImage(id: string, single: boolean) {
   return { className: `${styles.imageThumb} ${styles.imageThumbFull}`, style: singleImageBox(ratio ?? 4 / 3), onLoad };
 }
 
-function ImageThumb({ attachment, onOpen, single }: { attachment: ChatAttachmentView; onOpen: (url: string) => void; single: boolean }) {
+/**
+ * Nút "Trả lời ảnh này" nổi ở góc một ảnh trong album, hiện khi rê chuột lên ảnh (như Zalo). Đặt cạnh (không lồng trong) nút ảnh; bấm
+ * không mở màn xem ảnh, bấm đúp không thả tim.
+ */
+export function ImageReplyButton({ onReply }: { onReply: () => void }) {
+  return (
+    <button
+      type="button"
+      className={styles.imageReply}
+      aria-label="Trả lời ảnh này"
+      title="Trả lời ảnh này"
+      onClick={(event) => {
+        event.stopPropagation();
+        onReply();
+      }}
+      onDoubleClick={(event) => event.stopPropagation()}
+    >
+      <Reply aria-hidden="true" />
+    </button>
+  );
+}
+
+function ImageThumb({
+  attachment,
+  onOpen,
+  single,
+  onReply,
+}: {
+  attachment: ChatAttachmentView;
+  onOpen: (url: string) => void;
+  single: boolean;
+  /** Ảnh trong album: có nút "Trả lời ảnh này" khi rê chuột. */
+  onReply?: () => void;
+}) {
   const [ref, inView] = useInView<HTMLButtonElement>();
   const url = useAttachmentUrl(attachment.id, inView);
   const fit = useFittedImage(attachment.id, single);
-  return (
+  const thumb = (
     <button
       ref={ref}
       type="button"
@@ -141,6 +174,62 @@ function ImageThumb({ attachment, onOpen, single }: { attachment: ChatAttachment
     >
       {url ? <img src={url} alt={attachment.fileName} data-file-name={attachment.fileName} loading="lazy" onLoad={fit.onLoad} /> : null}
     </button>
+  );
+  if (!onReply) return thumb;
+  return (
+    <div className={styles.imageCell}>
+      {thumb}
+      <ImageReplyButton onReply={onReply} />
+    </div>
+  );
+}
+
+/** URL ảnh thu nhỏ trong trích dẫn của chat nội bộ: đúng đường xem ảnh trong hội thoại (máy chủ kiểm người xem ở trong cuộc). */
+export const chatReplyThumbUrl = (attachment: Pick<ChatReplyAttachment, 'id'>): Promise<string> => attachmentUrl(attachment.id);
+
+/**
+ * Ảnh/tệp được trả lời thu nhỏ (vuông, bo góc) trong trích dẫn của tin và khung "Đang trả lời": ảnh xin URL qua `resolveUrl` khi cuộn tới
+ * (mặc định tệp chat nội bộ), tệp không phải ảnh là biểu tượng theo loại. Chỉ để nhìn: chữ bên cạnh ("Ảnh 2/5", tên tệp) mang nghĩa.
+ */
+export function ReplyThumb({
+  attachment,
+  resolveUrl = chatReplyThumbUrl,
+}: {
+  attachment: ChatReplyAttachment;
+  resolveUrl?: (attachment: ChatReplyAttachment) => Promise<string>;
+}) {
+  const [ref, inView] = useInView<HTMLSpanElement>();
+  const [loaded, setLoaded] = useState<{ readonly id: string; readonly url: string } | null>(null);
+  // Hàm lấy URL do nơi dùng truyền có thể đổi mỗi lần vẽ: giữ bản mới nhất, chỉ xin lại khi đổi ảnh.
+  const latest = useRef({ attachment, resolveUrl });
+  latest.current = { attachment, resolveUrl };
+  const { id, isImage } = attachment;
+  useEffect(() => {
+    if (!isImage || !inView) return undefined;
+    let live = true;
+    latest.current.resolveUrl(latest.current.attachment).then(
+      (url) => {
+        if (live) setLoaded({ id, url });
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [id, isImage, inView]);
+  const url = loaded?.id === id ? loaded.url : undefined;
+  if (!isImage) {
+    const Icon = fileIcon(attachment.contentType);
+    return (
+      <span ref={ref} className={`${styles.replyThumb} ${styles.replyThumbFile}`} data-reply-attachment-id={id} aria-hidden="true">
+        <Icon />
+      </span>
+    );
+  }
+  return (
+    <span ref={ref} className={styles.replyThumb} data-reply-attachment-id={id} aria-hidden="true">
+      {url ? <img src={url} alt="" draggable={false} /> : null}
+    </span>
   );
 }
 
@@ -336,7 +425,7 @@ function useImageZoom(frame: RefObject<HTMLDivElement | null>) {
  *
  * Có `gallery` (các ảnh của cuộc trò chuyện, cũ đến mới) thì có thêm: nút Ảnh trước/Ảnh sau, phím ←/→, vuốt ngang trên màn cảm ứng,
  * "3 / 12", người gửi + giờ gửi, dải ảnh thu nhỏ. Đổi ảnh thì về vừa khung; ảnh kề được nạp trước. Mọi nút (tải về, đặt ảnh nhóm...)
- * áp cho ảnh đang xem; "Trả lời"/"Chuyển tiếp" chỉ hiện với ảnh của chính tin đã mở màn xem.
+ * áp cho ảnh đang xem; "Trả lời"/"Chuyển tiếp" chỉ hiện với ảnh của chính tin đã mở màn xem. "Trả lời" trả lời ĐÚNG ảnh đang xem.
  */
 export function ImageLightbox({
   url,
@@ -354,8 +443,9 @@ export function ImageLightbox({
   /** Tải ảnh về khi ảnh không thuộc chat nội bộ (vd khách hàng SVN Connect); mặc định tải qua API tệp chat nội bộ. */
   download?: (attachment: ChatAttachmentView) => Promise<void>;
   onSetGroupAvatar?: SetGroupAvatar;
-  /** Trả lời / chuyển tiếp TIN chứa ảnh ngay trong màn xem ảnh (như Zalo); bấm xong đóng màn xem. */
-  onReply?: () => void;
+  /** Trả lời ĐÚNG ảnh đang xem (ảnh của tin đã mở màn xem) ngay trong màn xem ảnh (như Zalo); bấm xong đóng màn xem. */
+  onReply?: (attachment: ChatAttachmentView) => void;
+  /** Chuyển tiếp TIN chứa ảnh; bấm xong đóng màn xem. */
   onForward?: () => void;
   gallery?: ImageGallery;
 }) {
@@ -503,9 +593,10 @@ export function ImageLightbox({
           <button
             type="button"
             className={styles.lightboxAction}
+            title="Trả lời ảnh này"
             onClick={() => {
               onClose();
-              onReply();
+              onReply(current);
             }}
           >
             <Reply aria-hidden="true" /> Trả lời
@@ -581,7 +672,7 @@ export function ChatImageViewer({
   attachment: ChatAttachmentView;
   onClose: () => void;
   onSetGroupAvatar?: SetGroupAvatar;
-  onReply?: () => void;
+  onReply?: (attachment: ChatAttachmentView) => void;
   onForward?: () => void;
 }) {
   const gallery = useConversationGallery(target.conversationId, target.seed, chatGalleryUrl, target.nameOf);
@@ -599,8 +690,11 @@ export function MessageAttachments({
   attachments: readonly ChatAttachmentView[];
   /** Chỉ truyền với ảnh trong nhóm: hiện "Đặt làm ảnh nhóm" khi xem ảnh lớn. */
   onSetGroupAvatar?: SetGroupAvatar;
-  /** Trả lời / chuyển tiếp tin chứa ảnh/tệp: hiện sẵn nút có chữ trong màn xem ảnh và khung xem tệp. */
-  onReply?: () => void;
+  /**
+   * Trả lời tin chứa ảnh/tệp: có `attachment` là trả lời ĐÚNG ảnh đó (nút "Trả lời ảnh này" trên từng ảnh của album, nút "Trả lời" của màn
+   * xem ảnh); vắng là trả lời cả tin (khung xem tệp).
+   */
+  onReply?: (attachment?: ChatAttachmentView) => void;
   onForward?: () => void;
   /** Tin chứa ảnh: có thì màn xem ảnh cho duyệt các ảnh trước/sau của cả cuộc trò chuyện (tin đang gửi thì bỏ trống). */
   source?: {
@@ -628,7 +722,13 @@ export function MessageAttachments({
       {images.length > 0 ? (
         <div className={images.length === 1 ? `${styles.images} ${styles.imagesSingle}` : styles.images}>
           {images.map((attachment) => (
-            <ImageThumb key={attachment.id} attachment={attachment} single={images.length === 1} onOpen={(url) => setPreview({ url, attachment })} />
+            <ImageThumb
+              key={attachment.id}
+              attachment={attachment}
+              single={images.length === 1}
+              onOpen={(url) => setPreview({ url, attachment })}
+              {...(onReply && images.length > 1 ? { onReply: () => onReply(attachment) } : {})}
+            />
           ))}
         </div>
       ) : null}

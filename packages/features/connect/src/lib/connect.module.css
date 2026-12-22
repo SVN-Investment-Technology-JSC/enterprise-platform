@@ -57,6 +57,14 @@
 .img { max-width: min(16rem, 100%); border-radius: 8px; display: block; }
 .imgButton { display: block; padding: 0; margin: 0; border: 0; background: none; cursor: zoom-in; border-radius: 8px; max-width: 100%; }
 .imgButton:focus-visible { outline: 2px solid var(--c-brand); outline-offset: 2px; }
+/* Ảnh trong album: nút "Trả lời ảnh này" ở góc, hiện khi rê chuột (máy cảm ứng: luôn hiện mờ). */
+.imgCell { position: relative; display: inline-block; max-width: 100%; }
+.imgReply {
+  position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;
+  padding: 0; border: 0; border-radius: 9999px; background: rgb(15 23 42 / 60%); color: #ffffff; cursor: pointer; opacity: 0; transition: opacity 0.12s ease;
+}
+.imgCell:hover .imgReply, .imgCell:focus-within .imgReply { opacity: 1; }
+@media (hover: none) { .imgReply { opacity: 0.85; } }
 /* Hộp xem ảnh dựng ra document.body nên không dùng biến --c-*: màu cố định trên nền tối. */
 .back { display: none; }
 @media (max-width: 760px) {
