@@ -45,6 +45,12 @@ export interface CallParticipant {
   readonly inRoom?: boolean;
   /** Lần ĐẦU người này vào được phòng LiveKit (ISO, giờ máy chủ). */
   readonly roomJoinedAt?: string;
+  /**
+   * Thiết bị đang giữ người này trong cuộc (mã băm của phiên đăng nhập, không lộ phiên): người gọi = thiết bị bấm gọi; người nhận = thiết bị bấm Nhận
+   * ĐẦU TIÊN. Thiết bị khác của cùng người không nhận được (`answered_elsewhere`), không xin được thẻ vào phòng, và `end` của nó không làm rớt cuộc gọi.
+   * Danh tính LiveKit vẫn là `userId` nên hai thiết bị cùng vào phòng sẽ đá nhau: máy chủ chặn từ gốc. Vắng ở bản ghi cũ / cuộc họp bằng link.
+   */
+  readonly device?: string;
 }
 
 /** Cuộc họp bằng link mà phòng này thuộc về (`GET/POST platform/v1/meetings`, docs/meeting-link-api.md). */
@@ -215,6 +221,11 @@ export const CALL_ERROR_CODES = [
   'feature_disabled',
   /** Khách vào họp khi phòng chưa có người trong công ty: chờ rồi thử lại (giao diện tự thử lại). */
   'not_started',
+  /**
+   * Cùng người đã nhận cuộc gọi này trên THIẾT BỊ KHÁC (lần nhận đầu thắng): thiết bị này thôi đổ chuông, KHÔNG vào phòng, KHÔNG gửi `end` (sẽ không có
+   * tác dụng). REST `accept`/`token` trả HTTP 409 kèm mã này; socket `call.accept` trả `{ ok: false, error: 'answered_elsewhere' }`.
+   */
+  'answered_elsewhere',
 ] as const;
 export type CallErrorCode = (typeof CALL_ERROR_CODES)[number];
 

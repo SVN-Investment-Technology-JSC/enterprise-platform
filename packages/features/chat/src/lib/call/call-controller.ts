@@ -277,6 +277,13 @@ function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<
 
 const errorText = (error: unknown) => String((error as { message?: unknown } | null)?.message ?? error ?? '').slice(0, 120);
 
+/** Máy chủ nói cuộc gọi này đang ở thiết bị khác của chính mình (`answered_elsewhere`, HTTP 409): thôi, không vào phòng, KHÔNG gửi `end`. */
+const ANSWERED_ELSEWHERE_TEXT = 'Bạn đã nhận cuộc gọi này ở một thiết bị khác.';
+function answeredElsewhere(error: unknown): boolean {
+  const detail = error as { status?: unknown; code?: unknown } | null;
+  return detail?.code === 'answered_elsewhere' || detail?.status === 409;
+}
+
 export class CallController {
   private snapshotValue: CallSnapshot;
   private readonly listeners = new Set<() => void>();
@@ -523,7 +530,10 @@ export class CallController {
       this.mark(callId, 'ended_local', `accept_failed:${ack.error}`);
       this.set({
         phase: 'ended',
-        ended: { text: gone ? 'Cuộc gọi đã kết thúc hoặc đã được nhận ở nơi khác.' : ack.message, reason: 'hangup' },
+        ended: {
+          text: ack.error === 'answered_elsewhere' ? ANSWERED_ELSEWHERE_TEXT : gone ? 'Cuộc gọi đã kết thúc hoặc đã được nhận ở nơi khác.' : ack.message,
+          reason: ack.error === 'answered_elsewhere' ? 'removed' : 'hangup',
+        },
       });
       return true;
     }
@@ -623,6 +633,8 @@ export class CallController {
       }
       if (intent.kind === 'accept') this.mark(intent.call.callId, 'ended_local', `accept_failed:${ack.error}`);
       this.set({ phase: 'idle', meeting: null });
+      // Đã nhận ở thiết bị khác của mình: không phải lỗi, chỉ báo nhẹ.
+      if (ack.error === 'answered_elsewhere') return this.showNotice(ANSWERED_ELSEWHERE_TEXT);
       return this.fail(ack.message);
     }
     if (intent.kind === 'accept') this.mark(ack.call.callId, 'accept_ok', readyToken ? 'rest' : 'socket');
@@ -639,6 +651,10 @@ export class CallController {
     this.resetMedia();
     const outcome = await this.connectRoom(call, media, ready, JOIN_ATTEMPT_TIMEOUTS_MS.length);
     if (outcome.result === 'stale') return;
+    if (outcome.result === 'elsewhere') {
+      this.endLocal({ text: ANSWERED_ELSEWHERE_TEXT, reason: 'removed' }, call, 'answered_elsewhere');
+      return;
+    }
     if (outcome.result === 'failed') {
       await this.abortJoin(call, outcome.message);
       return;
@@ -665,7 +681,9 @@ export class CallController {
     ready: CallTokenResponse | undefined,
     attempts: number,
     quiet = false,
-  ): Promise<{ readonly result: 'connected' } | { readonly result: 'stale' } | { readonly result: 'failed'; readonly message: string }> {
+  ): Promise<
+    { readonly result: 'connected' } | { readonly result: 'stale' } | { readonly result: 'elsewhere' } | { readonly result: 'failed'; readonly message: string }
+  > {
     let token = ready;
     let reason = '';
     let message = 'Không nối được tới máy chủ cuộc gọi. Kiểm tra mạng rồi gọi lại.';
@@ -682,6 +700,8 @@ export class CallController {
         try {
           token = await this.deps.api.token(call.callId);
         } catch (error) {
+          // Cuộc gọi đang ở thiết bị khác của mình: thử lại vô ích, và vào phòng sẽ đá thiết bị kia ra.
+          if (answeredElsewhere(error)) return { result: 'elsewhere' };
           reason = `token:${errorText(error)}`;
           message = (error as Error)?.message || 'Không vào được phòng cuộc gọi.';
           token = undefined;
@@ -1647,6 +1667,10 @@ export class CallController {
         }
         const outcome = await this.connectRoom(call, this.joinChoice ?? { micOn: false, cameraOn: false }, undefined, 1, true);
         if (outcome.result === 'stale') return;
+        if (outcome.result === 'elsewhere') {
+          this.endLocal({ text: ANSWERED_ELSEWHERE_TEXT, reason: 'removed' }, call, 'answered_elsewhere');
+          return;
+        }
         if (outcome.result === 'connected') {
           this.set({ connection: 'connected' });
           this.mark(call.callId, 'reconnected', `lần ${attempt + 1}`);

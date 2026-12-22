@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { normalizeMeetingCode } from '@enterprise-platform/contracts-chat';
 import { isTenantAdmin, tenantActionHeld, type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
@@ -112,7 +112,19 @@ export interface CallEmitter {
 export interface ConnectCustomerCaller {
   readonly tenantId: string;
   readonly customerId: string;
+  /** Phiên của thẻ `cx1` (mỗi máy/trình duyệt của khách một phiên): để chỉ MỘT máy của khách nhận được cuộc gọi. */
+  readonly sessionId?: string;
 }
+
+/**
+ * Mã thiết bị của một yêu cầu: băm phiên đăng nhập (mỗi trình duyệt / app / trợ lý một phiên; làm mới thẻ không đổi phiên). Ghi vào
+ * `CallParticipant.device` nên chỉ để băm, không bao giờ để lộ phiên. Không có phiên thì `undefined` (không ràng buộc).
+ */
+export function callDeviceOf(sessionId: string | undefined): string | undefined {
+  return sessionId ? createHash('sha256').update(`call-device:${sessionId}`).digest('base64url').slice(0, 16) : undefined;
+}
+
+const ANSWERED_ELSEWHERE = 'Bạn đã nhận cuộc gọi này trên thiết bị khác.';
 
 /** Ai bắt đầu một cuộc gọi Connect: nhân viên (cookie của chính họ để api kiểm phạm vi) hoặc khách. */
 export type ConnectCaller =
@@ -134,7 +146,7 @@ export function connectCustomerPrincipal(customer: ConnectCustomerCaller): Tenan
     tenantSlug: '',
     membershipId: '',
     userId: customer.customerId,
-    sessionId: `connect:${customer.customerId}`,
+    sessionId: `connect:${customer.sessionId ?? customer.customerId}`,
     email: '',
     displayName: '',
     roles: [],
@@ -248,13 +260,17 @@ const countOf = (call: CallState, status: CallParticipantStatus) => call.partici
 const statusOf = (call: CallState, userId: string): CallParticipantStatus | undefined =>
   call.participants.find((p) => p.userId === userId)?.status;
 
-/** Đổi trạng thái một người, ghi dấu thời gian vào/rời (cho nhật ký cuộc gọi); giữ `joinedAt` và thông tin phòng LiveKit đã có. */
-function withStatus(call: CallState, userId: string, status: CallParticipantStatus, at?: string): CallState {
+/**
+ * Đổi trạng thái một người, ghi dấu thời gian vào/rời (cho nhật ký cuộc gọi); giữ `joinedAt`, thông tin phòng LiveKit và thiết bị đã có. `device`: thiết bị
+ * vừa đưa người này vào cuộc (chỉ ghi khi chưa có).
+ */
+function withStatus(call: CallState, userId: string, status: CallParticipantStatus, at?: string, device?: string): CallState {
   return {
     ...call,
     participants: call.participants.map((p): CallParticipant => {
       if (p.userId !== userId) return p;
       const joinedAt = status === 'joined' ? (at ?? p.joinedAt) : p.joinedAt;
+      const holder = p.device ?? (status === 'joined' ? device : undefined);
       return {
         userId,
         status,
@@ -262,9 +278,17 @@ function withStatus(call: CallState, userId: string, status: CallParticipantStat
         ...(status === 'left' && at ? { leftAt: at } : {}),
         ...(p.inRoom !== undefined ? { inRoom: p.inRoom } : {}),
         ...(p.roomJoinedAt ? { roomJoinedAt: p.roomJoinedAt } : {}),
+        ...(holder ? { device: holder } : {}),
       };
     }),
   };
+}
+
+/** Thiết bị đang giữ `userId` trong cuộc là thiết bị KHÁC `device` (cuộc họp bằng link không ràng buộc thiết bị). */
+function heldElsewhere(call: CallState, userId: string, device: string | undefined): boolean {
+  if (call.meeting || !device) return false;
+  const holder = call.participants.find((p) => p.userId === userId)?.device;
+  return Boolean(holder && holder !== device);
 }
 
 /**
@@ -601,7 +625,8 @@ export class RealtimeCalls {
       return fail('busy', 'Bạn đang trong một cuộc gọi khác.');
     }
     const startedAt = new Date(this.now()).toISOString();
-    const participants: CallParticipant[] = [{ userId: principal.userId, status: 'joined', joinedAt: startedAt }];
+    const callerDevice = callDeviceOf(principal.sessionId);
+    const participants: CallParticipant[] = [{ userId: principal.userId, status: 'joined', joinedAt: startedAt, ...(callerDevice ? { device: callerDevice } : {}) }];
     const ringing: string[] = [];
     for (const userId of invitees) {
       const other = await this.store.claimUser(tenantId, userId, callId, holdMs);
@@ -721,7 +746,8 @@ export class RealtimeCalls {
     const holdMs = this.ringTimeoutMs + 15_000;
     if ((await this.store.claimUser(tenantId, callerId, callId, holdMs)) !== null) return fail('busy', 'Bạn đang trong một cuộc gọi khác.');
     const startedAt = new Date(this.now()).toISOString();
-    const participants: CallParticipant[] = [{ userId: callerId, status: 'joined', joinedAt: startedAt }];
+    const callerDevice = callDeviceOf(caller.kind === 'staff' ? caller.principal.sessionId : connectCustomerPrincipal(caller.customer).sessionId);
+    const participants: CallParticipant[] = [{ userId: callerId, status: 'joined', joinedAt: startedAt, ...(callerDevice ? { device: callerDevice } : {}) }];
     const ringing: string[] = [];
     for (const userId of invitees) {
       const other = await this.store.claimUser(tenantId, userId, callId, holdMs);
@@ -971,6 +997,8 @@ export class RealtimeCalls {
       return fail('busy', 'Bạn đang trong một cuộc gọi khác.');
     }
     const at = new Date(this.now()).toISOString();
+    // Lần nhận ĐẦU TIÊN thắng: thiết bị nhận được ghi lại; thiết bị khác của cùng người (danh tính LiveKit giống nhau, vào phòng sẽ đá nhau) bị từ chối.
+    const device = callDeviceOf(principal.sessionId);
     const seen: { before?: CallState } = {};
     const outcome = await this.store.mutate(tenantId, callId, (call) => {
       if (!call) return { result: fail('not_found', 'Cuộc gọi không còn.') };
@@ -981,9 +1009,16 @@ export class RealtimeCalls {
       if (call.connect && status === 'missed' && call.status === 'active' && !isConnectCustomer(call, userId)) {
         return { result: fail('ended', 'Đồng nghiệp đã nhận cuộc gọi này.') };
       }
+      if (status === 'missed') return { result: fail('ended', 'Cuộc gọi đã kết thúc.') };
       if (status !== 'invited' && status !== 'joined') return { result: fail('ended', 'Bạn đã rời cuộc gọi này.') };
+      if (status === 'joined' && heldElsewhere(call, userId, device)) return { result: fail('answered_elsewhere', ANSWERED_ELSEWHERE) };
+      const bind = call.meeting ? undefined : device;
       let next: CallState =
-        status === 'joined' ? call : { ...withStatus(call, userId, 'joined', at), status: 'active', answeredAt: call.answeredAt ?? at };
+        status === 'joined'
+          ? bind && !call.participants.find((p) => p.userId === userId)?.device
+            ? withStatus(call, userId, 'joined', undefined, bind)
+            : call
+          : { ...withStatus(call, userId, 'joined', at, bind), status: 'active', answeredAt: call.answeredAt ?? at };
       if (status === 'invited' && next.connect && next.connect.callerType === 'customer' && !isConnectCustomer(next, userId)) {
         // Khách gọi doanh nghiệp: nhân viên nhận trước được cuộc gọi, những người còn đang đổ chuông tắt chuông (không tính "cuộc gọi nhỡ" của họ).
         const customerId = next.connect.customerId;
@@ -996,8 +1031,14 @@ export class RealtimeCalls {
       return { next, result: { ok: true, call: next } as CallAck };
     });
     if (!outcome.ok) {
-      await this.store.releaseUser(tenantId, userId, callId);
       this.lifecycle('call.accept', { tenantId, callId, userId, via, ok: false, error: outcome.error, sinceStartMs: this.sinceStart(seen.before) });
+      if (outcome.error === 'answered_elsewhere' && seen.before) {
+        // Người này ĐANG trong cuộc ở thiết bị khác: GIỮ dấu bận; báo lại trạng thái cho mọi thiết bị của người đó (thiết bị này thôi đổ chuông).
+        const customer = isConnectCustomer(seen.before, userId);
+        await this.deliver(emit, this.envelope(tenantId, userId, CALL_STATE_EVENT, customer ? connectCustomerView(seen.before) : seen.before), customer).catch(() => undefined);
+        return outcome;
+      }
+      await this.store.releaseUser(tenantId, userId, callId);
       return outcome;
     }
     await this.store.markSeen(tenantId, callId, userId, CALL_HEARTBEAT_TTL_MS).catch(() => undefined);
@@ -1069,8 +1110,14 @@ export class RealtimeCalls {
   async end(principal: TenantUserPrincipal, raw: unknown, emit: CallEmitter, via: CallChannel = 'socket'): Promise<CallAck> {
     const callId = this.callIdOf(raw);
     if (!callId) return fail('invalid', 'Yêu cầu không hợp lệ.');
+    const current = await this.store.get(principal.tenantId, callId);
+    // Thiết bị KHÔNG giữ người này trong cuộc (bấm Nhận muộn bị từ chối, bị LiveKit đá vì trùng danh tính, đóng cửa sổ cũ): `end` của nó không được làm rớt
+    // cuộc gọi đang nói ở thiết bị kia.
+    if (current && current.status !== 'ended' && statusOf(current, principal.userId) === 'joined' && heldElsewhere(current, principal.userId, callDeviceOf(principal.sessionId))) {
+      this.lifecycle('call.end_ignored', { tenantId: principal.tenantId, callId, userId: principal.userId, via, reason: 'other_device' });
+      return { ok: true, call: current };
+    }
     if (objectOf(raw)['all'] === true) {
-      const current = await this.store.get(principal.tenantId, callId);
       if (!current?.connect) return this.endForAll(principal, callId, emit);
     }
     return this.leave(principal.tenantId, principal.userId, callId, emit, via === 'rest' ? 'hangup_rest' : 'hangup');
@@ -1214,6 +1261,10 @@ export class RealtimeCalls {
     if (!call) return fail('not_found', 'Cuộc gọi không còn.') as Extract<CallAck, { ok: false }>;
     if (call.status === 'ended') return fail('ended', 'Cuộc gọi đã kết thúc.') as Extract<CallAck, { ok: false }>;
     if (statusOf(call, principal.userId) !== 'joined') return fail('forbidden', 'Bạn chưa tham gia cuộc gọi này.') as Extract<CallAck, { ok: false }>;
+    // Chỉ thiết bị đang giữ người này trong cuộc mới được thẻ (danh tính LiveKit = userId: hai thiết bị cùng vào phòng sẽ đá nhau).
+    if (heldElsewhere(call, principal.userId, callDeviceOf(principal.sessionId))) {
+      return fail('answered_elsewhere', ANSWERED_ELSEWHERE) as Extract<CallAck, { ok: false }>;
+    }
     return { ok: true, call, roomName: callRoomName(principal.tenantId, id), isHost: call.hostId === principal.userId };
   }
 
@@ -1447,11 +1498,12 @@ export class RealtimeCalls {
   }
 
   /**
-   * Đã có người nhận máy từ {@link joinTimeoutMs} trước mà hai bên vẫn chưa cùng có tiếng. Cẩn thận để KHÔNG cúp nhầm khi mạng chậm:
-   * - máy chủ không theo dõi được phòng của cuộc này (chưa cấu hình webhook / webhook hỏng): không làm gì, chạy như cũ;
+   * Đã có người nhận máy từ {@link joinTimeoutMs} trước mà hai bên vẫn chưa cùng có tiếng (theo những gì máy chủ biết). Cẩn thận để KHÔNG cúp nhầm khi mạng
+   * chậm:
    * - còn người đang đổ chuông (cuộc nhóm): kiểm lại khi hết chuông;
-   * - HỎI THẲNG LiveKit (không tin riêng webhook): người vắng thật ra đã ở trong phòng (webhook trễ/mất) thì ghi nhận; đang nối dở (vào phòng rồi, ICE chưa
-   *   thông) thì chờ thêm {@link joinGraceMs} một lần; LiveKit không trả lời thì KHÔNG cúp;
+   * - HỎI THẲNG LiveKit (nguồn sự thật, có hay không có webhook): người "vắng" thật ra đã ở trong phòng (webhook trễ/mất, hoặc chưa cấu hình webhook) thì
+   *   ghi nhận theo giờ vào phòng của LiveKit (thời lượng vẫn đúng); đang nối dở (vào phòng rồi, ICE chưa thông) thì chờ thêm {@link joinGraceMs} một lần;
+   *   LiveKit không trả lời thì KHÔNG cúp;
    * - vắng thật: kết thúc `failed` ("Không kết nối được"), ghi `call.join_timeout`.
    */
   private async checkJoin(tenantId: string, callId: string, emit: CallEmitter, attempt: number): Promise<void> {
@@ -1462,27 +1514,35 @@ export class RealtimeCalls {
       this.scheduleJoinCheck(tenantId, callId, emit, ringing + 1_000, attempt);
       return;
     }
-    if (!call.mediaTracked) return;
     const absent = absentFromRoom(call);
     if (absent.length === 0 || call.participants.filter((p) => p.status === 'joined').length < 2) return;
     const fields = { tenantId, callId, attempt, sinceStartMs: this.sinceStart(call), sinceAnswerMs: Math.max(0, this.now() - Date.parse(call.answeredAt)) };
     if (!this.media.participants) return;
-    let live: ReadonlyMap<string, boolean>;
+    let live: ReadonlyMap<string, { readonly active: boolean; readonly joinedAtMs?: number }>;
     try {
-      live = new Map((await this.media.participants(callRoomName(tenantId, callId))).map((p) => [p.identity.toLowerCase(), p.active] as const));
+      live = new Map((await this.media.participants(callRoomName(tenantId, callId))).map((p) => [p.identity.toLowerCase(), p] as const));
     } catch {
       // Không hỏi được LiveKit: không bao giờ cúp máy vì lý do này.
       this.lifecycle('call.join_check', { ...fields, result: 'livekit_unavailable' });
       return;
     }
-    const at = new Date(this.now()).toISOString();
-    const activeIds = absent.filter((p) => live.get(p.userId.toLowerCase()) === true).map((p) => p.userId);
-    if (activeIds.length > 0) {
-      // Webhook trễ/mất: LiveKit nói họ đã ở trong phòng. Ghi nhận (có thể đủ hai người → đã kết nối).
+    const nowMs = this.now();
+    const at = new Date(nowMs).toISOString();
+    // Người LiveKit nói đã ở trong phòng (ICE thông), theo thứ tự vào phòng: mốc "hai bên có tiếng" là lúc người thứ hai vào.
+    const active = absent
+      .map((p) => ({ userId: p.userId, info: live.get(p.userId.toLowerCase()) }))
+      .filter((entry) => entry.info?.active === true)
+      .sort((x, y) => (x.info?.joinedAtMs ?? nowMs) - (y.info?.joinedAtMs ?? nowMs));
+    const activeIds = active.map((entry) => entry.userId);
+    if (active.length > 0) {
       const outcome = await this.store.mutate<{ readonly call: CallState; readonly connectedNow: boolean } | null>(tenantId, callId, (current) => {
         if (!current || current.status === 'ended') return { result: null };
         let next: CallState = current;
-        for (const userId of activeIds) next = withRoomPresence(next, userId, true, at) ?? next;
+        for (const entry of active) {
+          const joined = entry.info?.joinedAtMs;
+          const when = joined && joined <= nowMs ? new Date(joined).toISOString() : at;
+          next = withRoomPresence(next, entry.userId, true, when) ?? next;
+        }
         return next === current ? { result: null } : { next, result: { call: next, connectedNow: !current.connectedAt && Boolean(next.connectedAt) } };
       });
       this.lifecycle('call.join_check', { ...fields, result: 'present', userIds: activeIds });
@@ -1494,6 +1554,7 @@ export class RealtimeCalls {
     }
     const missing = absent.filter((p) => !activeIds.includes(p.userId));
     if (missing.length === 0) return;
+    // Tới đây nghĩa là chưa tới hai người cùng có tiếng (đủ hai thì đã có `connectedAt` ở trên): không ai nói chuyện được với ai.
     const joining = missing.filter((p) => live.has(p.userId.toLowerCase()));
     if (joining.length > 0 && attempt === 0 && this.joinGraceMs > 0) {
       this.lifecycle('call.join_check', { ...fields, result: 'joining', userIds: joining.map((p) => p.userId), graceMs: this.joinGraceMs });

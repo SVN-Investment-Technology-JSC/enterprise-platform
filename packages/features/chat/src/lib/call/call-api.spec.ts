@@ -90,3 +90,19 @@ describe('callApi: thao tác REST (nhận một lượt, từ chối, nhịp tim
     expect(sendBeacon).toHaveBeenCalledWith('/api/realtime/v1/calls/c1/end', expect.any(Blob));
   });
 });
+
+describe('callApi: đã nhận ở thiết bị khác (409 answered_elsewhere)', () => {
+  beforeEach(() => mockAuthFetch.mockReset());
+
+  it('acceptWithToken: 409 là lỗi nghiệp vụ có mã (không phải "mất mạng"), không có thẻ', async () => {
+    mockAuthFetch.mockResolvedValue(response(false, 409, { ok: false, error: 'answered_elsewhere', message: 'Bạn đã nhận cuộc gọi này trên thiết bị khác.' }));
+    await expect(callApi.acceptWithToken?.('c1')).resolves.toEqual({
+      ack: { ok: false, error: 'answered_elsewhere', message: 'Bạn đã nhận cuộc gọi này trên thiết bị khác.' },
+    });
+  });
+
+  it('token: 409 ném lỗi kèm mã trạng thái và mã lỗi để bộ điều khiển không thử lại / không gửi end', async () => {
+    mockAuthFetch.mockResolvedValue(response(false, 409, { statusCode: 409, code: 'answered_elsewhere', message: 'Bạn đã nhận cuộc gọi này trên thiết bị khác.' }));
+    await expect(callApi.token('c1')).rejects.toMatchObject({ status: 409, code: 'answered_elsewhere', message: 'Bạn đã nhận cuộc gọi này trên thiết bị khác.' });
+  });
+});

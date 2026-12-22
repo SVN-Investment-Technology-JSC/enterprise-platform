@@ -13,6 +13,7 @@ import {
 } from '@enterprise-platform/contracts-realtime';
 import {
   Body,
+  ConflictException,
   Controller,
   ForbiddenException,
   Get,
@@ -114,6 +115,8 @@ export class RealtimeConnectCallsController {
     } catch {
       return failure('unavailable', 'Chưa xử lý được cuộc gọi, vui lòng thử lại.');
     }
+    // Khách đã nhận ở máy khác: 409, KHÔNG cấp thẻ.
+    if (!ack.ok && ack.error === 'answered_elsewhere') throw new ConflictException(ack);
     if (!ack.ok) return ack;
     try {
       return { ok: true, call: ack.call, token: await this.issueToken(customer, ack.call, 'accept') };
@@ -168,6 +171,7 @@ export class RealtimeConnectCallsController {
     if (!liveKitConfig(process.env)) throw new ServiceUnavailableException('Tính năng gọi chưa được cấu hình.');
     const allowed = await this.calls.customerAuthorizeToken(customer, callId);
     if (!allowed.ok) {
+      if (allowed.error === 'answered_elsewhere') throw new ConflictException({ statusCode: 409, ok: false, error: allowed.error, code: allowed.error, message: allowed.message });
       if (allowed.error === 'forbidden') throw new ForbiddenException(allowed.message);
       if (allowed.error === 'not_found' || allowed.error === 'ended' || allowed.error === 'invalid') throw new NotFoundException(allowed.message);
       throw new ServiceUnavailableException(allowed.message);
@@ -190,7 +194,7 @@ export class RealtimeConnectCallsController {
     if (origin && this.origins && !this.origins.allows(origin)) throw new ForbiddenException('Nguồn yêu cầu không được phép.');
     if (write && !bearer && !origin) throw new ForbiddenException('Nguồn yêu cầu không được phép.');
     if ((await connect.directory.sessionAlive(claims)) === 'dead') throw unauthorized();
-    return { tenantId: claims.tenantId, customerId: claims.accountId };
+    return { tenantId: claims.tenantId, customerId: claims.accountId, ...(claims.sessionId ? { sessionId: claims.sessionId } : {}) };
   }
 
   private emitter(): CallEmitter {

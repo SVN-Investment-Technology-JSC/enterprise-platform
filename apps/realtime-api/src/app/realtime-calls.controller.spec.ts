@@ -119,6 +119,15 @@ describe('RealtimeCallsController', () => {
       expect(accept).not.toHaveBeenCalled();
     });
 
+    it('đã nhận ở thiết bị khác (answered_elsewhere): accept và token trả 409 kèm mã, KHÔNG cấp thẻ', async () => {
+      Object.assign(process.env, ENV);
+      const message = 'Bạn đã nhận cuộc gọi này trên thiết bị khác.';
+      const accept = jest.fn().mockResolvedValue({ ok: false, error: 'answered_elsewhere', message });
+      await expect(controller({ accept }).accept(request, CALL)).rejects.toMatchObject({ status: 409, response: { ok: false, error: 'answered_elsewhere', message } });
+      const authorizeToken = jest.fn().mockResolvedValue({ ok: false, error: 'answered_elsewhere', message });
+      await expect(controller({ authorizeToken }).token(request, CALL)).rejects.toMatchObject({ status: 409, response: { code: 'answered_elsewhere', error: 'answered_elsewhere' } });
+    });
+
     it('trang lạ (Origin không được phép) bị chặn 403; app không gửi Origin vẫn dùng được', async () => {
       Object.assign(process.env, ENV);
       const decline = jest.fn().mockResolvedValue({ ok: true, call: state });

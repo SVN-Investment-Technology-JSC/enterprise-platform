@@ -116,11 +116,21 @@ export class LiveKitMediaAdmin implements CallMediaAdmin {
     }
   }
 
-  /** Ai đang ở trong phòng và đã thông đường tiếng chưa (ICE đã nối = `ACTIVE`). Phòng không có = rỗng; LiveKit không trả lời (quá 5 giây) thì ném. */
-  async participants(roomName: string): Promise<readonly { readonly identity: string; readonly active: boolean }[]> {
+  /**
+   * Ai đang ở trong phòng, đã thông đường tiếng chưa (ICE đã nối = `ACTIVE`) và vào phòng lúc nào (giờ của LiveKit). Phòng không có = rỗng; LiveKit không trả
+   * lời (quá 5 giây) thì ném.
+   */
+  async participants(roomName: string): Promise<readonly { readonly identity: string; readonly active: boolean; readonly joinedAtMs?: number }[]> {
     try {
       const list = await withTimeout(this.client.listParticipants(roomName), LIVEKIT_QUERY_TIMEOUT_MS);
-      return list.map((participant) => ({ identity: participant.identity.toLowerCase(), active: participant.state === ParticipantInfo_State.ACTIVE }));
+      return list.map((participant) => {
+        const joinedAtMs = participant.joinedAtMs ? Number(participant.joinedAtMs) : Number(participant.joinedAt) * 1000;
+        return {
+          identity: participant.identity.toLowerCase(),
+          active: participant.state === ParticipantInfo_State.ACTIVE,
+          ...(Number.isFinite(joinedAtMs) && joinedAtMs > 0 ? { joinedAtMs } : {}),
+        };
+      });
     } catch (error) {
       if (roomGone(error)) return [];
       throw error;

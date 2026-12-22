@@ -11,7 +11,25 @@ import {
   type CallState,
   type CallTokenResponse,
 } from '@enterprise-platform/contracts-realtime';
-import { Body, Controller, ForbiddenException, Get, Header, HttpCode, HttpException, HttpStatus, Inject, NotFoundException, Optional, Param, Post, Req, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import {
+  Body,
+  ConflictException,
+  Controller,
+  ForbiddenException,
+  Get,
+  Header,
+  HttpCode,
+  HttpException,
+  HttpStatus,
+  Inject,
+  NotFoundException,
+  Optional,
+  Param,
+  Post,
+  Req,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import type { Request } from 'express';
 import { RealtimeCalls, type CallEmitter } from './realtime-calls';
 import { CALL_CLIENT_EVENTS_MAX_BYTES } from './realtime-call-telemetry';
@@ -118,6 +136,7 @@ export class RealtimeCallsController {
     if (!config) throw new ServiceUnavailableException('Tính năng gọi chưa được cấu hình.');
     const allowed = await this.calls.authorizeToken(principal, callId);
     if (!allowed.ok) {
+      if (allowed.error === 'answered_elsewhere') throw new ConflictException({ statusCode: 409, ok: false, error: allowed.error, code: allowed.error, message: allowed.message });
       if (allowed.error === 'forbidden') throw new ForbiddenException(allowed.message);
       if (allowed.error === 'not_found' || allowed.error === 'ended') throw new NotFoundException(allowed.message);
       throw new ServiceUnavailableException(allowed.message);
@@ -144,6 +163,8 @@ export class RealtimeCallsController {
     } catch {
       return failure('unavailable', 'Chưa xử lý được cuộc gọi, vui lòng thử lại.');
     }
+    // Đã nhận ở thiết bị khác của chính người này: 409, KHÔNG cấp thẻ (thân vẫn đúng dạng `{ ok: false, error, message }`).
+    if (!ack.ok && ack.error === 'answered_elsewhere') throw new ConflictException(ack);
     if (!ack.ok) return ack;
     try {
       const token = await this.issueToken({ principal }, ack.call, ack.call.hostId === principal.userId, 'accept');

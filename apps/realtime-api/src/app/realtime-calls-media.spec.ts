@@ -21,7 +21,7 @@ const U = {
 const principal = (userId: string): TenantUserPrincipal =>
   ({ tenantId: T, userId, sessionId: `s-${userId}`, displayName: `Tên ${userId}` }) as unknown as TenantUserPrincipal;
 
-type LiveRoom = Array<{ identity: string; active: boolean }> | 'down';
+type LiveRoom = Array<{ identity: string; active: boolean; joinedAtMs?: number }> | 'down';
 
 function setup(options: RealtimeCallsOptions = {}) {
   let clock = 1_800_000_000_000;
@@ -149,19 +149,48 @@ describe('Webhook LiveKit: biết lúc hai bên có tiếng', () => {
     expect(s.ended[0]?.connectedAt).toBeUndefined();
   });
 
-  it('KHÔNG có webhook (máy chủ không theo dõi được phòng): như cũ, thời lượng từ lúc nhận máy, không bao giờ "failed", không kiểm vào phòng', async () => {
+  it('KHÔNG có webhook, cuộc ngắn (< 20 giây): như cũ, thời lượng từ lúc nhận máy, không "failed", không hỏi LiveKit', async () => {
     const s = setup();
     const callId = await start(s);
     await s.advance(9_000);
     ok(await s.calls.accept(principal(U.binh), null, { callId }, s.emit, 'rest'));
     ok(await s.calls.heartbeat(principal(U.binh), { callId }, 'sock-binh', s.emit));
-    await s.advance(60_000);
-    expect(s.room.asked).toBe(0);
+    await s.advance(15_000);
     ok(await s.calls.end(principal(U.an), { callId }, s.emit));
+    expect(s.room.asked).toBe(0);
     expect(s.lastState(U.an)).toMatchObject({ endReason: 'hangup' });
-    expect(s.logged('call.end')[0]).toMatchObject({ reason: 'hangup', talkMs: 60_000, mediaTracked: false });
+    expect(s.logged('call.end')[0]).toMatchObject({ reason: 'hangup', talkMs: 15_000, mediaTracked: false });
     expect(s.ended[0]?.connectedAt).toBeUndefined();
     expect(s.logged('call.join_timeout')).toEqual([]);
+  });
+
+  it('KHÔNG có webhook, cuộc dài: 20 giây sau khi nhận máy, LiveKit xác nhận hai bên trong phòng → connectedAt theo GIỜ VÀO PHÒNG của LiveKit, thời lượng đúng', async () => {
+    const s = setup();
+    const callId = await start(s);
+    await s.advance(9_000);
+    ok(await s.calls.accept(principal(U.binh), 'sock-binh', { callId }, s.emit));
+    const answeredAt = s.now();
+    s.room.live = [
+      { identity: U.an, active: true, joinedAtMs: answeredAt - 8_000 },
+      { identity: U.binh, active: true, joinedAtMs: answeredAt + 1_500 },
+    ];
+    await s.advance(CALL_JOIN_TIMEOUT_MS);
+    expect(s.room.asked).toBe(1);
+    expect((await s.store.get(T, callId))?.connectedAt).toBe(new Date(answeredAt + 1_500).toISOString());
+    await s.advance(40_000);
+    ok(await s.calls.end(principal(U.an), { callId }, s.emit));
+    expect(s.logged('call.end')[0]).toMatchObject({ reason: 'hangup', talkMs: CALL_JOIN_TIMEOUT_MS + 40_000 - 1_500 });
+  });
+
+  it('KHÔNG có webhook, người nhận bấm nghe nhưng không vào phòng (app treo): LiveKit xác nhận vắng → "Không kết nối được" sau 20 giây', async () => {
+    const s = setup();
+    const callId = await start(s);
+    await s.advance(9_000);
+    ok(await s.calls.accept(principal(U.binh), null, { callId }, s.emit, 'rest'));
+    s.room.live = [{ identity: U.an, active: true }];
+    await s.advance(CALL_JOIN_TIMEOUT_MS);
+    expect(s.lastState(U.an)).toMatchObject({ status: 'ended', endReason: 'failed' });
+    expect(s.ended[0]).toMatchObject({ endReason: 'failed' });
   });
 
   it('người rời phòng giữa cuộc (mạng rớt) thì phát trạng thái inRoom=false; cuộc không kết thúc vì việc đó', async () => {
@@ -401,5 +430,68 @@ describe('Chuông không bao giờ kẹt khi hẹn giờ chuông bị mất (rep
     s.setClock(s.now() + 30_000);
     expect(ok(await s.calls.heartbeat(principal(U.an), { callId }, 'sock-an', s.emit)).status).toBe('ringing');
     expect(s.logged('call.ring_overdue')).toEqual([]);
+  });
+});
+
+describe('Chỉ MỘT thiết bị của một người nhận được cuộc gọi (sự cố 08/08b/08c của robot)', () => {
+  /** Cùng người, thiết bị khác = phiên đăng nhập khác. */
+  const onDevice = (userId: string, device: number): TenantUserPrincipal =>
+    ({ tenantId: T, userId, sessionId: `s-${userId}-may${device}`, displayName: `Tên ${userId}` }) as unknown as TenantUserPrincipal;
+  const err = (ack: CallAck) => (ack.ok ? 'ok' : ack.error);
+
+  it('lần nhận đầu thắng; máy 2 nhận muộn (REST hoặc socket) bị từ chối answered_elsewhere, không xin được thẻ; cuộc vẫn của máy 1', async () => {
+    const s = setup();
+    const callId = await start(s);
+    const first = ok(await s.calls.accept(onDevice(U.binh, 1), null, { callId }, s.emit, 'rest'));
+    expect(first.participants.find((p) => p.userId === U.binh)?.device).toEqual(expect.any(String));
+    const eventsBefore = s.states(U.binh).length;
+    expect(err(await s.calls.accept(onDevice(U.binh, 2), null, { callId }, s.emit, 'rest'))).toBe('answered_elsewhere');
+    expect(err(await s.calls.accept(onDevice(U.binh, 2), 'sock-may2', { callId }, s.emit))).toBe('answered_elsewhere');
+    // Máy 2 được báo lại trạng thái (thôi đổ chuông), dấu bận của người này vẫn giữ (đang nói ở máy 1).
+    expect(s.states(U.binh).length).toBeGreaterThan(eventsBefore);
+    expect(await s.store.userCall(T, U.binh)).toBe(callId);
+    expect(await s.calls.authorizeToken(onDevice(U.binh, 2), callId)).toMatchObject({ ok: false, error: 'answered_elsewhere' });
+    expect(await s.calls.authorizeToken(onDevice(U.binh, 1), callId)).toMatchObject({ ok: true });
+    // Máy 1 nhận lại (mạng chập chờn, bấm lại) vẫn ok.
+    expect(err(await s.calls.accept(onDevice(U.binh, 1), null, { callId }, s.emit, 'rest'))).toBe('ok');
+    expect(s.logged('call.accept').filter((f) => f['error'] === 'answered_elsewhere')).toHaveLength(2);
+  });
+
+  it('máy không giữ cuộc gửi end (bị đá / đóng cửa sổ cũ): không làm rớt cuộc gọi; máy giữ cuộc cúp thì kết thúc như thường', async () => {
+    const s = setup();
+    const callId = await start(s);
+    ok(await s.calls.accept(onDevice(U.binh, 1), 'sock-may1', { callId }, s.emit));
+    ok(await s.calls.end(onDevice(U.binh, 2), { callId }, s.emit, 'rest'));
+    expect((await s.store.get(T, callId))?.status).toBe('active');
+    expect(s.logged('call.end_ignored')).toEqual([expect.objectContaining({ callId, userId: U.binh, reason: 'other_device' })]);
+    ok(await s.calls.end(onDevice(U.binh, 1), { callId }, s.emit));
+    expect(s.lastState(U.an)).toMatchObject({ status: 'ended', endReason: 'hangup' });
+  });
+
+  it('người gọi: chỉ thiết bị bấm gọi xin được thẻ; thiết bị khác của người gọi không rớt được cuộc', async () => {
+    const s = setup();
+    s.conversations.set(CONV, { audience: 'members', userIds: [U.binh] });
+    const call = ok(await s.calls.invite(onDevice(U.an, 1), 'sock-an', 'cookie', { conversationId: CONV, media: 'audio' }, s.emit));
+    expect(await s.calls.authorizeToken(onDevice(U.an, 2), call.callId)).toMatchObject({ ok: false, error: 'answered_elsewhere' });
+    ok(await s.calls.end(onDevice(U.an, 2), { callId: call.callId }, s.emit));
+    expect((await s.store.get(T, call.callId))?.status).toBe('ringing');
+    ok(await s.calls.end(onDevice(U.an, 1), { callId: call.callId }, s.emit));
+    expect((await s.store.get(T, call.callId))?.endReason).toBe('cancelled');
+  });
+
+  it('bản ghi cũ chưa có thiết bị: lần nhận/xin thẻ đầu ghi thiết bị, như trước không chặn ai; từ chối khi đang chuông không bị ảnh hưởng', async () => {
+    const s = setup();
+    const callId = await start(s);
+    // Bản ghi do bản máy chủ cũ tạo: không có `device`.
+    await s.store.mutate(T, callId, (current) => ({
+      next: { ...current!, participants: current!.participants.map((p) => ({ userId: p.userId, status: p.status, ...(p.joinedAt ? { joinedAt: p.joinedAt } : {}) })) },
+      result: undefined,
+    }));
+    ok(await s.calls.accept(onDevice(U.binh, 1), null, { callId }, s.emit, 'rest'));
+    expect(err(await s.calls.accept(onDevice(U.binh, 2), null, { callId }, s.emit, 'rest'))).toBe('answered_elsewhere');
+    const t = setup();
+    const second = await start(t);
+    ok(await t.calls.decline(onDevice(U.binh, 2), { callId: second }, t.emit, 'rest'));
+    expect(t.lastState(U.an)).toMatchObject({ status: 'ended', endReason: 'declined' });
   });
 });

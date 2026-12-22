@@ -19,7 +19,7 @@ export interface CallMediaAdmin {
    * Ai đang ở trong phòng (danh tính, chữ thường) và đã thông đường tiếng chưa (`active`: ICE đã nối). Phòng không có thì danh sách rỗng; LiveKit không trả
    * lời được thì NÉM (người gọi coi như "không biết", không bao giờ cúp máy vì lỗi này). Vắng ở bản giả cũ: coi như không hỏi được.
    */
-  participants?(roomName: string): Promise<readonly { readonly identity: string; readonly active: boolean }[]>;
+  participants?(roomName: string): Promise<readonly { readonly identity: string; readonly active: boolean; readonly joinedAtMs?: number }[]>;
 }
 
 /** Hỏi danh bạ công ty bằng cookie của người mời: những id nào thật sự là người dùng của công ty. */

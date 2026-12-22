@@ -87,7 +87,8 @@ async function post<T extends { readonly ok: boolean }>(callId: string, action: 
     return null;
   }
   if (response.status === 404 || response.status === 405) return OLD_SERVER;
-  if (!response.ok) return null;
+  // 409 = lỗi nghiệp vụ có mã (vd. `answered_elsewhere`: đã nhận ở thiết bị khác), thân vẫn là `{ ok: false, error, message }`.
+  if (!response.ok && response.status !== 409) return null;
   try {
     const body = (await response.json()) as T;
     return body && typeof body === 'object' && typeof body.ok === 'boolean' ? body : null;
@@ -149,17 +150,32 @@ function endOnUnload(callId: string): void {
   }
 }
 
+/** Lỗi HTTP của đường gọi: kèm mã trạng thái và mã lỗi của máy chủ (vd. 409 `answered_elsewhere`) để bên gọi xử lý đúng. */
+export class CallHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string | null,
+  ) {
+    super(message);
+    this.name = 'CallHttpError';
+  }
+}
+
 async function http<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await authFetch(path, { cache: 'no-store', ...init });
   if (!response.ok) {
     let message = 'Không vào được cuộc gọi, vui lòng thử lại.';
+    let code: string | null = null;
     try {
-      const body = (await response.json()) as { message?: unknown };
+      const body = (await response.json()) as { message?: unknown; code?: unknown; error?: unknown };
       if (typeof body.message === 'string') message = body.message;
+      if (typeof body.code === 'string') code = body.code;
+      else if (typeof body.error === 'string') code = body.error;
     } catch {
       // Giữ câu mặc định.
     }
-    throw new Error(message);
+    throw new CallHttpError(message, response.status, code);
   }
   return (await response.json()) as T;
 }

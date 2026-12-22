@@ -430,3 +430,35 @@ describe('Mốc đo đạc của web (createCallTelemetry)', () => {
     expect(sent.every((s) => s.keepalive)).toBe(true);
   });
 });
+
+describe('Đã nhận ở thiết bị khác của mình (answered_elsewhere)', () => {
+  const ringingFromPeer = () => state({ initiatorId: PEER, hostId: PEER, participants: [{ userId: PEER, status: 'joined' }, { userId: ME, status: 'invited' }] });
+
+  it('nhận bằng REST bị 409: báo "đã nhận ở thiết bị khác", KHÔNG vào phòng, KHÔNG gửi end', async () => {
+    const s = setup({
+      acceptWithToken: async () => ({ ack: { ok: false, error: 'answered_elsewhere', message: 'Bạn đã nhận cuộc gọi này trên thiết bị khác.' } }),
+    });
+    s.controller.onIncoming({ call: ringingFromPeer(), ringTimeoutMs: 45_000, ringOn: 'all' });
+    s.controller.beginAccept(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(s.controller.getSnapshot()).toMatchObject({ phase: 'idle', notice: 'Bạn đã nhận cuộc gọi này ở một thiết bị khác.', error: null });
+    expect(s.rooms).toHaveLength(0);
+    expect(s.calls).toEqual([]);
+    s.controller.dispose();
+  });
+
+  it('xin thẻ bị 409 (cuộc đang ở thiết bị khác): thôi ngay, không thử lại, không gửi end', async () => {
+    const token = jest.fn(async () => {
+      throw Object.assign(new Error('Bạn đã nhận cuộc gọi này trên thiết bị khác.'), { status: 409, code: 'answered_elsewhere' });
+    });
+    const s = setup({ token });
+    s.controller.onIncoming({ call: ringingFromPeer(), ringTimeoutMs: 45_000, ringOn: 'all' });
+    s.controller.beginAccept(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(token).toHaveBeenCalledTimes(1);
+    expect(s.controller.getSnapshot()).toMatchObject({ phase: 'ended', ended: { text: 'Bạn đã nhận cuộc gọi này ở một thiết bị khác.', reason: 'removed' } });
+    expect(s.rooms).toHaveLength(0);
+    expect(s.calls).toEqual([]);
+    expect(s.marks.at(-1)).toMatchObject({ stage: 'ended_local', detail: 'answered_elsewhere' });
+  });
+});
