@@ -7,3 +7,4 @@ export * from './lib/project-code.js';
 export * from './lib/custom-reports.js';
 export * from './lib/report-center.js';
 export * from './lib/workspace-data-scope.js';
+export * from './lib/search-match.js';

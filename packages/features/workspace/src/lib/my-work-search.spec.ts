@@ -55,4 +55,11 @@ describe('my-work-search', () => {
     const ranges = highlightRanges(text, ['ca']);
     expect(text.slice(ranges[0][0], ranges[0][1])).toBe('Cá');
   });
+
+  it('tô theo đầu từ: "hong" không tô giữa "Phòng" nhưng tô "Hồng"', () => {
+    const text = 'Phòng Hồng Phong';
+    const ranges = highlightRanges(text, ['hong'], true);
+    expect(ranges.map(([a, b]) => text.slice(a, b))).toEqual(['Hồng']);
+    expect(highlightRanges(text, ['hong']).length).toBe(3);
+  });
 });
