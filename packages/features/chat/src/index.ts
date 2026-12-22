@@ -35,3 +35,30 @@ export {
   ChatInfoRow,
   ChatInfoSection,
 } from './lib/info-kit';
+export {
+  ChatDateDivider,
+  ChatFileChips,
+  ChatIconButton,
+  ChatImageGrid,
+  ChatInfoScrim,
+  ChatJumpLatest,
+  ChatConversationItem,
+  ChatListNotice,
+  ChatMessageList,
+  ChatPageBody,
+  ChatPageFrame,
+  ChatPostLocked,
+  ChatSidebar,
+  ChatSystemLine,
+  ChatThreadArea,
+  ChatThreadEmpty,
+  ChatThreadFrame,
+  ChatThreadHeader,
+  ChatThreadNotice,
+  ChatThreadStatus,
+} from './lib/chat-kit';
+export { ChatSearchBox } from './lib/chat-search-box';
+export { PinnedBar, type PinnedItem } from './lib/pinned-bar';
+export { ThreadSearch, type SearchHit, type SearchPage } from './lib/thread-search';
+export { flashMessage } from './lib/jump-to-message';
+export type { GalleryImage, ImageGallery } from './lib/image-gallery';

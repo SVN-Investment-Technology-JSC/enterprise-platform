@@ -20,8 +20,8 @@ export function requestHost(request: NextRequest): string {
   return (request.headers.get('x-forwarded-host') ?? request.headers.get('host') ?? '').split(',')[0].trim().toLowerCase().replace(/:\d+$/, '');
 }
 
-/** Đường dẫn tĩnh/API mà host cổng khách được phép phục vụ nguyên trạng (còn lại đều viết lại vào `/connect-portal`). */
-const PORTAL_PASSTHROUGH = /^\/(_next\/|api\/connect\/|realtime\/|favicon\.ico$|apple-touch-icon\.png$|brand-icon-(192|512)\.png$|connect-(sw\.js|offline\.html)$|brand-logo\.(svg|jpg)$|fonts\/)/;
+/** Đường dẫn tĩnh/API mà host cổng khách được phép phục vụ nguyên trạng (còn lại đều viết lại vào `/connect-portal`); `stickers/` là ảnh động nhãn dán của khung chat. */
+const PORTAL_PASSTHROUGH = /^\/(_next\/|api\/connect\/|realtime\/|favicon\.ico$|apple-touch-icon\.png$|brand-icon-(192|512)\.png$|connect-(sw\.js|offline\.html)$|brand-logo\.(svg|jpg)$|fonts\/|stickers\/)/;
 
 /** Tiêu đề bảo mật của cổng khách: CSP chặt (nội dung khách gửi là chữ thuần), không cho nhúng khung, không lộ Referer. */
 export function portalSecurityHeaders(production = process.env.NODE_ENV === 'production'): Record<string, string> {

@@ -14,7 +14,7 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import { useDocumentDrop, type DraggedDocument } from '@enterprise-platform/shared-ui';
 import { AtSign, File as FileIcon, ImagePlus, Paperclip, SendHorizontal, Smile, X } from 'lucide-react';
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { chatFileContentType } from './chat-file-type';
 import { chatApi } from './chat-api';
 import { COMPOSER_DROP_ATTR } from './thread-drop';
@@ -138,6 +138,8 @@ export interface ComposerProps {
    * Nháp đã lưu kèm tin đang trả lời / đang sửa: ô soạn nhờ nơi dùng (giữ state `replyTo`/`editing`) dựng lại ngữ cảnh đó.
    */
   readonly onRestoreContext?: (context: { replyTo: ChatMessageView | null; editing: ChatMessageView | null }) => void;
+  /** Nút thêm của nơi dùng đặt cạnh các nút đính kèm (ví dụ "Ghi âm" ở cổng khách SVN Connect). Vắng thì hàng nút như cũ. */
+  readonly extraTools?: ReactNode;
 }
 
 let keySeed = 0;
@@ -970,6 +972,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           <LocationButton className={styles.iconButton} disabled={Boolean(editing)} allowLive={props.allowLiveLocation ?? false} onSend={props.onSendLocation} />
         ) : null}
         <ScreenshotButton className={styles.iconButton} disabled={attachBlocked} title={attachDisabledReason ?? undefined} onPick={(file) => upload([file])} />
+        {props.extraTools ?? null}
         <input
           ref={imageInput}
           type="file"
