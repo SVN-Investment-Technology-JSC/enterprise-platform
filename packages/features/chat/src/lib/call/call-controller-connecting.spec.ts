@@ -210,6 +210,13 @@ describe('Bên kia đã nghe mà chưa có tiếng: "Đang kết nối…", ch�
     await callOut(s);
     s.controller.onState(answered({ mediaTracked: true, connectedAt: '2026-12-22T01:00:12.000Z' }));
     expect(s.controller.getSnapshot().talkStartedAt).toBe(Date.parse('2026-12-22T01:00:12.000Z'));
+    // Đồng hồ đã chạy theo máy chủ (bên kia báo trước) nhưng máy này vẫn báo mốc "nghe được tiếng" của chính nó, đúng một lần (biết tiếng thông hai chiều).
+    expect(s.marks.filter((m) => m.stage === 'remote_audio')).toHaveLength(0);
+    s.rooms[0]!.peers = [{ identity: PEER, audioPublished: true, audioReceived: true }];
+    s.rooms[0]!.handlers.onChange();
+    s.rooms[0]!.handlers.onChange();
+    expect(s.marks.filter((m) => m.stage === 'remote_audio')).toHaveLength(1);
+    expect(s.controller.getSnapshot().talkStartedAt).toBe(Date.parse('2026-12-22T01:00:12.000Z'));
     s.controller.dispose();
 
     const t = setup();
@@ -232,7 +239,7 @@ describe('Bên kia đã nghe mà chưa có tiếng: "Đang kết nối…", ch�
     expect(s.controller.getSnapshot().phase).toBe('in-call');
     await jest.advanceTimersByTimeAsync(1);
     expect(s.controller.getSnapshot().phase).toBe('ended');
-    expect(s.controller.getSnapshot().ended).toMatchObject({ reason: 'failed', canRedial: true });
+    expect(s.controller.getSnapshot().ended).toMatchObject({ reason: 'join_timeout', canRedial: true });
     expect(s.controller.getSnapshot().ended?.text).toContain('Không kết nối được');
     expect(s.calls).toEqual(['end:call-1']);
     expect(s.marks.at(-1)).toMatchObject({ stage: 'ended_local', detail: 'no_media' });
@@ -248,14 +255,14 @@ describe('Bên kia đã nghe mà chưa có tiếng: "Đang kết nối…", ch�
     t.controller.dispose();
   });
 
-  it('máy chủ kết thúc "failed" (không kết nối được): lời báo rõ ràng và có Gọi lại; Gọi lại gọi đúng hội thoại, cùng loại', async () => {
+  it('máy chủ kết thúc "join_timeout" (không kết nối được): lời báo rõ ràng và có Gọi lại; Gọi lại gọi đúng hội thoại, cùng loại', async () => {
     const invite = jest.fn(async (): Promise<CallAck> => ({ ok: true, call: state({ callId: 'call-2' }) }));
     invite.mockResolvedValueOnce({ ok: true, call: state() });
     const s = setup({ invite });
     await callOut(s);
-    s.controller.onState(answered({ status: 'ended', endReason: 'failed', endedAt: '2026-12-22T01:00:30.000Z', participants: [{ userId: ME, status: 'left' }, { userId: PEER, status: 'left' }] }));
+    s.controller.onState(answered({ status: 'ended', endReason: 'join_timeout', endedAt: '2026-12-22T01:00:30.000Z', participants: [{ userId: ME, status: 'left' }, { userId: PEER, status: 'left' }] }));
     const ended = s.controller.getSnapshot().ended;
-    expect(ended).toMatchObject({ reason: 'failed', canRedial: true });
+    expect(ended).toMatchObject({ reason: 'join_timeout', canRedial: true });
     expect(ended?.text).toContain('Không kết nối được');
     s.controller.redial();
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -267,7 +274,7 @@ describe('Bên kia đã nghe mà chưa có tiếng: "Đang kết nối…", ch�
   it('màn "Không kết nối được" còn hiện mà bên kia gọi lại: đóng màn đó, chuông kêu ngay (không bỏ lỡ); gói "đổ chuông" muộn của chính cuộc vừa hết thì bỏ', async () => {
     const s = setup();
     await callOut(s);
-    const ended = answered({ status: 'ended', endReason: 'failed', endedAt: '2026-12-22T01:00:30.000Z', participants: [{ userId: ME, status: 'left' }, { userId: PEER, status: 'left' }] });
+    const ended = answered({ status: 'ended', endReason: 'join_timeout', endedAt: '2026-12-22T01:00:30.000Z', participants: [{ userId: ME, status: 'left' }, { userId: PEER, status: 'left' }] });
     s.controller.onState(ended);
     expect(s.controller.getSnapshot().phase).toBe('ended');
     s.controller.onIncoming({ call: state({ status: 'ringing', initiatorId: PEER }), ringTimeoutMs: 45_000, ringOn: 'all' });
@@ -420,6 +427,9 @@ describe('Mốc đo đạc của web (createCallTelemetry)', () => {
     t.mark('c1', 'remote_audio');
     t.mark('c1', 'ended_local', 'hangup');
     expect(sent[2]?.body.events).toEqual([{ stage: 'ended_local', at: expect.any(String), detail: 'hangup' }]);
+    // Máy chủ xác nhận kết thúc sau khi mình đã cúp: không gửi mốc kết thúc lần nữa (lý do đầu tiên mới đúng).
+    t.mark('c1', 'ended_local', 'hangup');
+    expect(sent).toHaveLength(3);
   });
 
   it('nhiều hơn 20 mốc thì chia nhiều lượt; flush(true) khi trang đóng dùng keepalive', () => {

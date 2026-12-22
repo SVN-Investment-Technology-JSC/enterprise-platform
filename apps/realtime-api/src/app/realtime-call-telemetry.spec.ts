@@ -42,14 +42,36 @@ describe('đọc mốc đo đạc của máy khách', () => {
 
   it('dung sai: mốc lạ / giờ sai / không phải đối tượng bị bỏ; quá 20 mốc thì cắt; nền tảng, mạng lạ thành unknown', () => {
     const events = Array.from({ length: 30 }, (_, i) => ({ stage: 'reconnecting', at: new Date(NOW - i * 1000).toISOString() }));
-    const parsed = parseClientCallEvents({ platform: 'symbian', network: '5g', events: [{ stage: 'hack', at: '2026-12-22T01:00:00Z' }, { stage: 'accept_ok', at: 'hôm qua' }, null, 'x', ...events] }, NOW);
+    const parsed = parseClientCallEvents({ platform: 'symbian', network: 'bồ câu', events: [{ stage: 'hack', at: '2026-12-22T01:00:00Z' }, { stage: 'accept_ok', at: 'hôm qua' }, null, 'x', ...events] }, NOW);
     expect(parsed?.platform).toBe('unknown');
     expect(parsed?.network).toBe('unknown');
+    expect(parsed?.unknownStages).toEqual(['hack']);
     // 20 phần tử đầu (4 sai + 16 hợp lệ).
     expect(parsed?.events).toHaveLength(CALL_CLIENT_EVENTS_MAX - 4);
     expect(parseClientCallEvents(null, NOW)).toBeNull();
     expect(parseClientCallEvents({ platform: 'web' }, NOW)).toBeNull();
     expect(parseClientCallEvents([], NOW)).toBeNull();
+  });
+
+  it('dung sai cho app: mạng kiểu connectivity_plus (`mobile`, `4g`...) quy về cellular, giờ dạng số mili-giây vẫn đọc được, tên mốc lạ được liệt kê', () => {
+    const parsed = parseClientCallEvents(
+      {
+        platform: 'android',
+        network: 'mobile',
+        events: [
+          { stage: 'remote_audio', at: Date.parse('2026-12-22T01:00:20.000Z') },
+          { stage: 'audio_route_changed', at: '2026-12-22T01:00:21.000Z' },
+          { stage: 'audio_route_changed', at: '2026-12-22T01:00:22.000Z' },
+          { stage: 'callkit_shown\n', at: '2026-12-22T01:00:23.000Z' },
+        ],
+      },
+      NOW,
+    );
+    expect(parsed?.network).toBe('cellular');
+    expect(parsed?.events).toEqual([{ stage: 'remote_audio', clientAt: '2026-12-22T01:00:20.000Z', atMs: Date.parse('2026-12-22T01:00:20.000Z') }]);
+    expect(parsed?.unknownStages).toEqual(['audio_route_changed', 'callkit_shown']);
+    expect(parseClientCallEvents({ platform: 'ios', network: '4G', events: [] }, NOW)?.network).toBe('cellular');
+    expect(parseClientCallEvents({ platform: 'ios', network: 'Wi-Fi', events: [] }, NOW)?.network).toBe('wifi');
   });
 
   it('chuỗi của máy khách: bỏ xuống dòng/ký tự điều khiển (không chèn được dòng nhật ký giả), cắt độ dài', () => {

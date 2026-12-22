@@ -115,9 +115,9 @@ describe('thời lượng và chữ dự phòng', () => {
   });
 
   it('nhận máy mà không nối được (failed): thời lượng 0, chữ "không kết nối được", cả hai bên thấy "Không kết nối được", không tính nhỡ', () => {
-    const failed = { ...answered, endReason: 'failed' as const, endedAt: '2026-12-05T10:00:17.000Z' };
+    const failed = { ...answered, endReason: 'join_timeout' as const, endedAt: '2026-12-05T10:00:17.000Z' };
     const parsed = parseCallEndedPayload(failed);
-    expect(parsed?.endReason).toBe('failed');
+    expect(parsed?.endReason).toBe('join_timeout');
     const meta = callMetaOf(parsed as CallEndedPayload);
     expect(meta.durationSeconds).toBe(0);
     expect(callFallbackBody(meta)).toBe('Cuộc gọi video · không kết nối được');

@@ -3,7 +3,7 @@ import type { CallEndedParticipant, CallEndedPayload } from '@enterprise-platfor
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STATUSES = new Set(['invited', 'joined', 'declined', 'missed', 'left', 'busy']);
-const END_REASONS = new Set(['hangup', 'cancelled', 'declined', 'timeout', 'busy', 'host_ended', 'failed']);
+const END_REASONS = new Set(['hangup', 'cancelled', 'declined', 'timeout', 'busy', 'host_ended', 'join_timeout']);
 /** Một cuộc không có quá chừng này người (trần cao hơn nhiều so với `CALL_MAX_PARTICIPANTS`, chỉ để chặn gói bậy). */
 const MAX_PARTICIPANTS = 500;
 
@@ -72,10 +72,10 @@ export function parseCallEndedPayload(raw: unknown): CallEndedPayload | null {
 
 /**
  * Thời lượng đàm thoại (giây): từ lúc hai bên có tiếng (`connectedAt`, realtime-api mới) tới lúc kết thúc; máy chủ cũ / không theo dõi được phòng thì từ lúc có
- * người nhận như trước. Không ai nhận, hoặc nhận mà không nối được (`failed`), thì 0.
+ * người nhận như trước. Không ai nhận, hoặc nhận mà không nối được (`join_timeout`), thì 0.
  */
 export function callDurationSeconds(payload: Pick<CallEndedPayload, 'answeredAt' | 'endedAt'> & Partial<Pick<CallEndedPayload, 'connectedAt' | 'endReason'>>): number {
-  if (!payload.answeredAt || payload.endReason === 'failed') return 0;
+  if (!payload.answeredAt || payload.endReason === 'join_timeout') return 0;
   const from = payload.connectedAt ?? payload.answeredAt;
   const ms = Date.parse(payload.endedAt) - Date.parse(from);
   return Number.isFinite(ms) && ms > 0 ? Math.round(ms / 1000) : 0;
@@ -121,7 +121,7 @@ const mediaWord = (media: ChatCallMeta['media']) => (media === 'video' ? 'video'
  */
 export function callFallbackBody(meta: ChatCallMeta): string {
   const base = `Cuộc gọi ${mediaWord(meta.media)}`;
-  if (meta.endReason === 'failed') return `${base} · không kết nối được`;
+  if (meta.endReason === 'join_timeout') return `${base} · không kết nối được`;
   if (meta.answeredAt) return `${base} · ${formatCallDuration(meta.durationSeconds)}`;
   if (meta.endReason === 'declined') return `${base} bị từ chối`;
   if (meta.endReason === 'busy') return `${base} · máy bận`;
@@ -134,7 +134,7 @@ export type CallViewResult = 'answered' | 'missed' | 'declined' | 'cancelled' | 
 export function callResultFor(meta: ChatCallMeta, viewerId: string): { readonly outgoing: boolean; readonly result: CallViewResult } {
   const me = viewerId.toLowerCase();
   // Đã nhận máy mà không nối được: như nhau với mọi người đã ở trong cuộc (người được mời chưa nghe máy thì vẫn là nhỡ / từ chối).
-  if (meta.endReason === 'failed') {
+  if (meta.endReason === 'join_timeout') {
     const own = meta.participants.find((p) => p.userId === me)?.status;
     if (me === meta.initiatorId || own === 'left' || own === 'joined') return { outgoing: me === meta.initiatorId, result: 'failed' };
   }

@@ -24,7 +24,7 @@ export interface CallCard {
   readonly answeredAt: string | null;
   readonly endedAt: string | null;
   readonly durationSeconds: number;
-  /** hangup | cancelled | declined | timeout | busy | host_ended | failed (có thể vắng). */
+  /** hangup | cancelled | declined | timeout | busy | host_ended | join_timeout (có thể vắng). */
   readonly endReason: string | null;
   readonly participants: readonly CallCardParticipant[];
 }
@@ -85,7 +85,7 @@ const JOINED = new Set(['joined', 'left']);
 /** Kết quả của cuộc gọi theo góc nhìn của `me`. */
 export function callOutcome(card: CallCard, me: string): CallOutcome {
   const others = card.participants.filter((p) => !same(p.userId, card.initiatorId));
-  if (card.endReason === 'failed') {
+  if (card.endReason === 'join_timeout') {
     // Người đã ở trong cuộc (người gọi, người đã bấm nghe) thấy "Không kết nối được"; người chưa nghe máy (cuộc nhóm) vẫn theo trạng thái của mình.
     const mine = card.participants.find((p) => same(p.userId, me))?.status;
     if (same(card.initiatorId, me) || mine === undefined || JOINED.has(mine)) return 'failed';

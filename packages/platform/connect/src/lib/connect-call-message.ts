@@ -14,7 +14,7 @@ export interface ConnectCallPool extends ConnectCallDb {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const END_REASONS: readonly CallEndReason[] = ['hangup', 'cancelled', 'declined', 'timeout', 'busy', 'host_ended', 'failed'];
+const END_REASONS: readonly CallEndReason[] = ['hangup', 'cancelled', 'declined', 'timeout', 'busy', 'host_ended', 'join_timeout'];
 const STATUSES: readonly CallParticipantStatus[] = ['invited', 'joined', 'declined', 'missed', 'left', 'busy'];
 
 const text = (value: unknown, max = 200): string => (typeof value === 'string' ? value.slice(0, max) : '');
@@ -67,11 +67,11 @@ export function parseConnectCallEnded(raw: unknown): ConnectCallEndedPayload | n
   };
 }
 
-/** Thời lượng (giây): từ lúc hai bên có tiếng (`connectedAt`) nếu có, không thì từ lúc nhận máy như trước; không ai nhận hoặc `failed` thì 0. */
+/** Thời lượng (giây): từ lúc hai bên có tiếng (`connectedAt`) nếu có, không thì từ lúc nhận máy như trước; không ai nhận hoặc `join_timeout` thì 0. */
 export function connectCallDurationSeconds(
   call: Pick<ConnectCallEndedPayload, 'answeredAt' | 'endedAt'> & Partial<Pick<ConnectCallEndedPayload, 'connectedAt' | 'endReason'>>,
 ): number {
-  if (!call.answeredAt || call.endReason === 'failed') return 0;
+  if (!call.answeredAt || call.endReason === 'join_timeout') return 0;
   const ms = Date.parse(call.endedAt) - Date.parse(call.connectedAt ?? call.answeredAt);
   return Number.isFinite(ms) && ms > 0 ? Math.round(ms / 1000) : 0;
 }
@@ -110,7 +110,7 @@ export function connectCallMetaOf(call: ConnectCallEndedPayload): ConnectCallCar
  */
 export function connectCallFallbackBody(call: ConnectCallEndedPayload): string {
   const base = `Cuộc gọi ${call.media === 'video' ? 'video' : 'thoại'}`;
-  if (call.endReason === 'failed') return `${base} · không kết nối được`;
+  if (call.endReason === 'join_timeout') return `${base} · không kết nối được`;
   if (call.answeredAt) return `${base} · ${duration(connectCallDurationSeconds(call))}`;
   if (call.endReason === 'busy') return `${base} · máy bận`;
   if (call.endReason === 'declined' && call.callerType === 'staff') return `${base} bị từ chối`;

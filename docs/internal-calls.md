@@ -134,8 +134,8 @@ realtime-api (cuộc gọi thực sự kết thúc, MỌI endReason)
   | --- | --- |
   | `callId`, `media` (`audio`\|`video`), `mode` (`pair`\|`room`), `initiatorId` | định danh, loại, người gọi |
   | `startedAt`, `answeredAt` (hoặc `null` nếu không ai nhận), `endedAt` | ISO UTC |
-  | `durationSeconds` | thời lượng đàm thoại (từ lúc hai bên có tiếng `connectedAt`; máy chủ cũ / không có webhook: từ lúc có người nhận); 0 nếu không ai nhận hoặc `failed` |
-  | `endReason` | `hangup`, `cancelled` (người gọi huỷ khi chưa ai nhận), `declined` (mọi người từ chối), `timeout` (hết chuông), `busy`, `host_ended`, `failed` (đã nhận máy nhưng không nối được tiếng: "Không kết nối được") |
+  | `durationSeconds` | thời lượng đàm thoại (từ lúc hai bên có tiếng `connectedAt`; máy chủ cũ / chưa biết mốc có tiếng: từ lúc có người nhận); 0 nếu không ai nhận hoặc `join_timeout` |
+  | `endReason` | `hangup`, `cancelled` (người gọi huỷ khi chưa ai nhận), `declined` (mọi người từ chối), `timeout` (hết chuông), `busy`, `host_ended`, `join_timeout` (đã nhận máy nhưng không nối được tiếng: "Không kết nối được") |
   | `participants[]` | `{ userId, status }`, trạng thái CUỐI: `left` (đã vào cuộc, kể cả người gọi), `declined` (từ chối, hoặc bấm kết thúc khi đang đổ chuông), `missed` (hết chuông / người gọi huỷ), `busy`, `invited`, `joined` |
 
   **Hiển thị theo góc nhìn từng người do client tự suy** từ `participants` + id người xem: người gọi (`initiatorId` = mình): có `answeredAt` thì "đã gọi + thời lượng", không thì theo `endReason`
@@ -252,16 +252,20 @@ chủ vẫn ghi `talkMs` 17 s và thẻ "17 giây" vì tính từ lúc bấm Nh�
 - **Webhook**: `POST /api/realtime/v1/internal/livekit/webhook`, chỉ trong mạng Docker (gateway chặn mọi `/api/<x>/v1/internal/...` từ internet). Kiểm chữ ký
   bằng `WebhookReceiver` của `livekit-server-sdk`: tiêu đề `Authorization` là JWT ký bằng `LIVEKIT_API_SECRET`, claim `sha256` = băm thân GỐC (LiveKit gửi
   `application/webhook+json`, realtime-api tự đọc thân thô). Sai chữ ký 401, chưa cấu hình LiveKit 404. Bật phía LiveKit: `LIVEKIT_WEBHOOK_URL` (entrypoint thêm
-  khối `webhook:` với `api_key` = `LIVEKIT_API_KEY`). **Không đặt thì không có webhook: mọi thứ chạy như cũ** (thời lượng từ `answeredAt`, không bao giờ `failed`).
+  khối `webhook:` với `api_key` = `LIVEKIT_API_KEY`). **Không đặt thì không có webhook** nhưng máy chủ vẫn biết lúc có tiếng nhờ mốc `remote_audio` của máy khách
+  và nhờ hỏi thẳng LiveKit lúc kiểm "nhận rồi mà không vào phòng" (dưới); chỉ thiếu mốc vào/rời phòng tức thời (đã chạy thử bằng robot cả hai cách).
 - **Thời lượng** (`talkMs` của `call.end`, `durationSeconds` của thẻ): từ `connectedAt`; theo dõi được phòng mà chưa bao giờ có tiếng thì 0. `CallEndedPayload` và
   `ConnectCallEndedPayload` thêm `connectedAt` (worker tính từ đó; máy chủ cũ thì như trước).
-- **`endReason: 'failed'` ("Không kết nối được")**: đã có người nhận máy, máy chủ theo dõi được phòng mà hai bên CHƯA BAO GIỜ cùng có tiếng; kết thúc vì cúp máy
-  (như `4ce70054`) hay vì quá hạn vào phòng (dưới) đều ra `failed`. Thẻ: hai bên thấy "Không kết nối được" + "Gọi lại"; chữ dự phòng "Cuộc gọi thoại · không
-  kết nối được"; xem trước "Cuộc gọi không kết nối được"; không tính nhỡ. App cũ: lý do lạ → chữ chung.
-- **Nhận máy mà không vào được phòng** (`CALL_JOIN_TIMEOUT_MS`, mặc định 20 s; 0 = tắt): 20 s sau khi có người bấm Nhận mà chưa có `connectedAt`, máy chủ kiểm
-  (cẩn thận để KHÔNG cúp nhầm khi mạng chậm): không theo dõi được phòng → không làm gì; còn người đang đổ chuông (cuộc nhóm) → kiểm lại khi hết chuông; hỏi
-  thẳng LiveKit: người "vắng" thật ra đã ở trong phòng (webhook trễ/mất) → ghi nhận; đang nối dở (đã vào phòng, ICE chưa thông) → chờ thêm 10 s một lần;
-  LiveKit không trả lời → KHÔNG cúp; vắng thật → kết thúc `failed`, nhật ký `call.join_timeout`.
+- **`endReason: 'join_timeout'` ("Không kết nối được")**: đã có người nhận máy mà hai bên CHƯA BAO GIỜ cùng có tiếng: người nhận quá hạn vào phòng (dưới), hoặc
+  một bên cúp / bỏ cuộc khi còn "Đang kết nối…" mà máy chủ đã theo dõi được phòng (như `4ce70054`). Thẻ: hai bên thấy "Không kết nối được" + "Gọi lại"; chữ dự
+  phòng "Cuộc gọi thoại · không kết nối được"; xem trước "Cuộc gọi không kết nối được"; thời lượng 0; không tính nhỡ. App cũ: lý do lạ → chữ chung. (Tên này
+  khớp app mobile; trên web/trợ lý màn kết thúc cũng mang `reason: 'join_timeout'` + `canRedial`.)
+- **Nhận máy mà không vào được phòng** (`CALL_JOIN_TIMEOUT_MS`, mặc định 20 s; 0 = tắt; có hay không có webhook): 20 s sau khi có người bấm Nhận mà chưa có
+  `connectedAt`, máy chủ kiểm (cẩn thận để KHÔNG cúp nhầm khi mạng chậm): còn người đang đổ chuông (cuộc nhóm) → kiểm lại khi hết chuông; hỏi thẳng LiveKit
+  (`listParticipants`): người "vắng" thật ra đã ở trong phòng (webhook trễ/mất/chưa cấu hình) → ghi nhận theo giờ vào phòng của LiveKit (thời lượng vẫn đúng);
+  đang nối dở (đã vào phòng, ICE chưa thông) → chờ thêm 10 s một lần; LiveKit không trả lời → KHÔNG cúp; vắng thật → kết thúc `join_timeout`, nhật ký
+  `call.join_timeout` (`absent: ["<userId>:absent|joining"]`). Hẹn kiểm chỉ ở replica nhận lệnh Nhận (replica đó tắt giữa chừng thì không kiểm; web/app tự bỏ
+  cuộc sau 30 s).
 - **Nhật ký mới** (`CallLifecycle`): `call.media` (sự kiện phòng: `kind`, `userId`, `track`, `reason`), `call.connected` (`via: webhook|livekit_api|client`,
   `answerToConnectMs` = bấm Nhận → có tiếng: con số chính để theo dõi), `call.join_check`, `call.join_timeout`, `call.ring_overdue`, `call.client`,
   `call.client_dropped`, `call.webhook_rejected`; `call.end` thêm `answeredMs`, `connectedMs`, `mediaTracked`.
@@ -277,16 +281,32 @@ phiên web hoặc phiên app như các đường `calls/*`; khách vào họp c�
 - `stage` ∈ `incoming_shown`, `answer_tapped`, `accept_ok`, `token_ok`, `room_connecting`, `room_connected`, `remote_audio`, `reconnecting`, `reconnected`,
   `connect_retry`, `connect_failed`, `ended_local`. Tối đa 20 mốc/lần (thừa bỏ), mốc lạ / giờ sai bị bỏ, chuỗi bị làm sạch (bỏ xuống dòng) và cắt.
 - Luôn **204** (sai dạng, không thuộc cuộc gọi, quá 30 lần/phút cũng 204: đo đạc không làm phiền cuộc gọi); 401 chưa đăng nhập, 403 `Origin` lạ. Nhận cả thân
-  `text/plain` (`sendBeacon`). Chỉ người trong cuộc; cuộc đã kết thúc vẫn nhận (bản ghi giữ 10 phút sau khi kết thúc).
+  `text/plain` (`sendBeacon`). Chỉ người trong cuộc; cuộc đã kết thúc vẫn nhận (bản ghi giữ 10 phút sau khi kết thúc). Máy chủ cũ (chưa có đường này) trả 404:
+  app tắt đo đạc.
+- Dung sai cho app: `network` kiểu `connectivity_plus` (`mobile`, `4g`, `lte`... → `cellular`; `wi-fi` → `wifi`); `at`/`sentAt` dạng số mili-giây cũng đọc được;
+  mốc lạ bị bỏ riêng mốc đó (mốc đúng vẫn ghi) và tên mốc lạ ghi vào `call.client_dropped` (`reason: unknown_stage`, `stages`) để sửa app.
 - Mỗi mốc một dòng `{"event":"call.client", callId, userId, stage, sinceStartMs, lagMs, clientAt, platform, appVersion, network, detail}`; `sinceStartMs` theo giờ
   máy chủ (có `sentAt` thì bù lệch giờ máy khách, không thì tin đồng hồ máy khách); `lagMs` = gửi muộn bao lâu.
-- `remote_audio` (nghe được tiếng người khác) mà máy chủ chưa có `connectedAt` thì lấy làm `connectedAt` (cứu khi webhook trễ/mất hoặc chưa cấu hình). Nên gửi
-  `remote_audio`, `room_connected`, `connect_failed`, `ended_local` NGAY (không gom), các mốc khác gom ~1 s.
+- `remote_audio` (nghe được tiếng người khác) mà máy chủ chưa có `connectedAt` thì lấy làm `connectedAt` (cứu khi webhook trễ/mất hoặc chưa cấu hình). MỖI máy
+  gửi `remote_audio` của chính nó (kể cả khi đồng hồ đã chạy theo `connectedAt` của máy chủ): có mốc của cả hai bên mới biết tiếng thông hai chiều. Nên gửi
+  `remote_audio`, `room_connected`, `connect_failed`, `ended_local` NGAY (không gom), các mốc khác gom ~1 s; `ended_local` một lần mỗi cuộc.
 - Xem: `docker logs <realtime-api> 2>&1 | grep '"call.client"' | grep <callId>`.
 
 **Máy chủ — rà máy trạng thái (22/12)**: hẹn giờ chuông chỉ ở replica nhận lệnh gọi; replica đó tắt (deploy) thì người gọi kẹt "Đang đổ chuông" mãi. Nay nhịp tim
-thấy chuông quá hạn hơn 5 s thì tự cho hết chuông (`call.ring_overdue`). Kiểm "còn sống" lỗi Valkey thì thử lại một lần sau 5 s. Bấm Nhận ở hai thiết bị cùng
-lúc: LiveKit đá kết nối cũ (`DUPLICATE_IDENTITY`), máy chủ không coi người đó đã rời phòng; máy khách bị đá phải nhường (không vào lại, không gọi `end`).
+thấy chuông quá hạn hơn 5 s thì tự cho hết chuông (`call.ring_overdue`). Kiểm "còn sống" lỗi Valkey thì thử lại một lần sau 5 s. Controller REST/webhook nhận
+gateway bằng `@Inject(...)` tường minh: trước đây `@Optional() gateway?: RealtimeGateway | null` bị TypeScript ghi kiểu `Object` nên Nest tiêm `undefined` và
+REST nhận/từ chối/cúp KHÔNG báo ai qua socket (robot kịch bản 00; `app.module.spec.ts` chặn lặp lại).
+
+**Một người — MỘT thiết bị nhận máy (22/12)**: cùng tài khoản mở ở nhiều nơi (điện thoại, web, trợ lý) thì đổ chuông ở mọi nơi nhưng chỉ nơi bấm Nhận ĐẦU TIÊN
+giữ cuộc gọi. Thiết bị = băm của phiên đăng nhập (`participants[].device`, ổn định qua làm mới phiên; khách Connect theo phiên thẻ `cx1`). Hợp đồng:
+
+- Nhận ở thiết bị thứ hai (REST `POST calls/:id/accept`, `POST connect/v1/calls/:id/accept`): **HTTP 409**, thân
+  `{ "statusCode": 409, "ok": false, "error": "answered_elsewhere", "code": "answered_elsewhere", "message": "Bạn đã nhận cuộc gọi này trên thiết bị khác." }`,
+  KHÔNG có thẻ; socket `call.accept` trả ack `{ ok: false, error: "answered_elsewhere", message }`. Lấy thẻ (`POST .../token`) từ thiết bị đó cũng 409 như trên.
+  Máy chủ gửi `call.state` cho người đó để mọi thiết bị khác tắt chuông (mình là `joined`).
+- Thiết bị không giữ cuộc gọi gửi `end` (REST hay socket) thì bị BỎ QUA (`call.end_ignored`): thiết bị bị từ chối không được làm rớt cuộc đang nói.
+- Thiết bị bị LiveKit đá vì trùng danh tính (`DUPLICATE_IDENTITY`) thì nhường: không vào lại, không gọi `end`. Định danh LiveKit vẫn là `userId` (không thêm hậu
+  tố thiết bị: hậu tố làm một người thành hai trong phòng, đếm người/chủ phòng sai).
 
 **Web và trợ lý máy tính** (`packages/features/chat/src/lib/call/`): nối LiveKit tối đa 3 lần (chờ 10/12/15 s, thẻ mới từ lần 2), màn "Đang kết nối…" (lần 2+:
 "Mạng chậm, đang thử kết nối lại (lần N/3)…", có nút Huỷ); bên kia đã nghe mà chưa có tiếng: "Đang kết nối…" + ô "<tên> · Đang kết nối…", CHỈ đếm giờ khi nhận
@@ -306,6 +326,8 @@ Client (mobile khi app trở lại phía trước hoặc socket nối lại; web
   `ringOn` quyết như `call.incoming` (`desktop` nếu người đó có trợ lý máy tính đang mở trang chat). Mỗi người một lúc chỉ ở một cuộc nên tối đa một mục. Tắt tính năng gọi hoặc kho Valkey lỗi thì `items: []`. Người ngoài cuộc, người gọi,
   người đã nhận/từ chối không bao giờ thấy.
 - Client nhận được `items` thì hiện hộp Nhận/Từ chối như khi nhận `call.incoming` (chống trùng theo `callId`).
+- App mobile hỏi đường này mỗi 3 giây suốt lúc đổ chuông: mỗi lần chỉ là xác thực phiên + 2-3 lần đọc Valkey; nhật ký `call.ringing` giống hệt nhau chỉ ghi
+  một dòng mỗi 30 giây (mỗi replica) nên không ngập log.
 - Mã: `RealtimeCalls.ringing` và `RealtimeCallsController.ringing` (`apps/realtime-api/src/app/realtime-calls*.ts`).
 
 ### Thông báo "Cuộc gọi nhỡ" (FCM)
@@ -485,7 +507,7 @@ Phần web của "Họp bằng link" (hợp đồng máy chủ: `docs/meeting-li
 | `CALL_PUSH_ENABLED` | Coolify | `false` để tắt đẩy FCM cho cuộc gọi đến khi app mobile tắt (đặt cho cả `realtime-api` và `worker`; mặc định bật, cần `FIREBASE_SERVICE_ACCOUNT` ở worker). Cũng tắt thông báo "Cuộc gọi nhỡ" (ở worker); thẻ cuộc gọi trong hội thoại không phụ thuộc cờ này. |
 | `CALL_TOKEN_TTL_SECONDS` | tuỳ chọn | Tuổi thọ thẻ vào phòng (mặc định 900 giây, chỉ dùng lúc nối). |
 | `LIVEKIT_WEBHOOK_URL` | Coolify (livekit) | Bật webhook sự kiện phòng gửi realtime-api: `http://realtime-api:3338/api/realtime/v1/internal/livekit/webhook`. Trống = tắt (như cũ). Xem "Biết khi nào hai bên thật sự có tiếng". |
-| `CALL_JOIN_TIMEOUT_MS` | Coolify (realtime-api) | Nhận máy mà quá hạn này (ms) hai bên chưa có tiếng thì kiểm với LiveKit, vắng thật thì kết thúc `failed`. Mặc định 20000; 0 = tắt; chỉ chạy khi có webhook. |
+| `CALL_JOIN_TIMEOUT_MS` | Coolify (realtime-api) | Nhận máy mà quá hạn này (ms) hai bên chưa có tiếng thì kiểm với LiveKit, vắng thật thì kết thúc `join_timeout` ("Không kết nối được"). Mặc định 20000 (10000–120000); 0 = tắt. Chạy cả khi chưa có webhook. |
 | `LIVEKIT_TURN_RELAY_START` / `_END`, `LIVEKIT_LOG_LEVEL` | tuỳ chọn | Dải UDP của TURN (mặc định 50000-50100), mức log. |
 
 **Không đặt `LIVEKIT_API_KEY`** thì không có gì thay đổi với phần còn lại của hệ thống: `livekit` ở chế độ nghỉ, `realtime-api` không có cấu hình nên nút gọi tự ẩn. Có thể deploy trước, bật gọi sau.

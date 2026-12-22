@@ -202,7 +202,7 @@ describe('Cuộc gọi của khách (cổng SVN Connect)', () => {
 
   it('câu kết thúc: nhận máy mà không nối được thì "Không kết nối được"; thời lượng tính từ lúc hai bên có tiếng', () => {
     const base = call({ initiatorId: ME, status: 'ended', participants: [{ userId: ME, status: 'left' }], answeredAt: '2026-12-22T01:00:09.000Z', endedAt: '2026-12-22T01:01:30.000Z' });
-    expect(customerEndedText({ ...base, endReason: 'failed' }, ME, 0)).toBe('Không kết nối được');
+    expect(customerEndedText({ ...base, endReason: 'join_timeout' }, ME, 0)).toBe('Không kết nối được');
     expect(customerEndedText({ ...base, endReason: 'hangup', mediaTracked: true, connectedAt: '2026-12-22T01:00:30.000Z' }, ME, 0)).toBe('Đã kết thúc · 01:00');
     expect(customerEndedText({ ...base, endReason: 'hangup' }, ME, 0)).toBe('Đã kết thúc · 01:21');
   });

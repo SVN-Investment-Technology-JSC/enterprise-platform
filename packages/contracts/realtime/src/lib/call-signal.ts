@@ -18,10 +18,11 @@ export type CallStatus = 'ringing' | 'active' | 'ended';
 
 /**
  * Lý do cuộc gọi kết thúc, cho giao diện chọn câu chữ ("Cuộc gọi nhỡ", "Người gọi đã huỷ"...).
- * `failed` ("Không kết nối được"): đã có người nhận máy nhưng hai bên CHƯA BAO GIỜ cùng ở trong phòng LiveKit (không nghe được nhau). Máy chủ chỉ dùng lý do này
- * khi biết chắc chuyện trong phòng ({@link CallState.mediaTracked}); thời lượng của cuộc như vậy là 0. Bản app cũ chưa biết thì coi như lý do lạ (chữ chung).
+ * `join_timeout` ("Không kết nối được"): đã có người nhận máy nhưng hai bên CHƯA BAO GIỜ cùng có tiếng trong phòng LiveKit (không nghe được nhau): người nhận
+ * quá hạn vào phòng (máy chủ hỏi LiveKit), hoặc một bên cúp/bỏ cuộc khi còn "Đang kết nối…" mà máy chủ biết chắc chuyện trong phòng
+ * ({@link CallState.mediaTracked}). Thời lượng của cuộc như vậy là 0. Bản app cũ chưa biết thì coi như lý do lạ (chữ chung).
  */
-export type CallEndReason = 'hangup' | 'cancelled' | 'declined' | 'timeout' | 'busy' | 'host_ended' | 'failed';
+export type CallEndReason = 'hangup' | 'cancelled' | 'declined' | 'timeout' | 'busy' | 'host_ended' | 'join_timeout';
 
 /**
  * `pair`: cuộc 1-1 hoặc nhóm vừa bắt đầu, hết người nghe là kết thúc. `room`: đã có người được mời thêm giữa chừng, thành phòng họp:
@@ -127,10 +128,10 @@ export interface CallState {
 
 /**
  * Mốc bắt đầu tính thời lượng đàm thoại (ISO) theo những gì máy chủ biết: `connectedAt` (hai bên đã có tiếng) nếu có; máy chủ theo dõi được phòng mà chưa có
- * `connectedAt` thì CHƯA tính (đang kết nối / không kết nối được); máy chủ không theo dõi được phòng thì như trước (`answeredAt`). Cuộc `failed` luôn 0.
+ * `connectedAt` thì CHƯA tính (đang kết nối / không kết nối được); máy chủ không theo dõi được phòng thì như trước (`answeredAt`). Cuộc `join_timeout` luôn 0.
  */
 export function callTalkStartedAt(call: Pick<CallState, 'answeredAt' | 'connectedAt' | 'mediaTracked' | 'endReason'>): string | undefined {
-  if (call.endReason === 'failed') return undefined;
+  if (call.endReason === 'join_timeout') return undefined;
   if (call.connectedAt) return call.connectedAt;
   return call.mediaTracked ? undefined : call.answeredAt;
 }

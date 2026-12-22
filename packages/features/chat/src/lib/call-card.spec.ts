@@ -126,7 +126,7 @@ describe('xem trước dòng cuối danh sách hội thoại', () => {
 });
 
 describe('nhận máy mà không kết nối được (endReason failed)', () => {
-  const failed = answered({ endReason: 'failed', durationSeconds: 0 });
+  const failed = answered({ endReason: 'join_timeout', durationSeconds: 0 });
 
   it('người gọi và người đã nghe máy đều thấy "Không kết nối được" (không phải "đã gọi 0 giây"); xem trước nói rõ', () => {
     expect(callOutcome(failed, ME)).toBe('failed');
@@ -137,7 +137,7 @@ describe('nhận máy mà không kết nối được (endReason failed)', () =>
   });
 
   it('cuộc nhóm: người chưa bấm nghe (nhỡ) vẫn thấy "Cuộc gọi nhỡ"', () => {
-    const group = answered({ endReason: 'failed', mode: 'room', participants: [...failed.participants, { userId: THIRD, status: 'missed' }] });
+    const group = answered({ endReason: 'join_timeout', mode: 'room', participants: [...failed.participants, { userId: THIRD, status: 'missed' }] });
     expect(callOutcome(group, THIRD)).toBe('missed');
   });
 });

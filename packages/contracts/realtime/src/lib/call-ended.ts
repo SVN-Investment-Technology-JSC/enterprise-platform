@@ -31,7 +31,7 @@ export interface CallEndedPayload {
   readonly answeredAt?: string;
   /**
    * Lần đầu hai bên cùng có tiếng (cùng ở trong phòng LiveKit): có thì thời lượng tính từ đây thay vì từ `answeredAt`. Vắng ở máy chủ cũ / khi không theo dõi
-   * được phòng (worker tính như trước). `endReason: 'failed'` (nhận máy mà không nối được) thì thời lượng luôn 0.
+   * được phòng (worker tính như trước). `endReason: 'join_timeout'` (nhận máy mà không nối được) thì thời lượng luôn 0.
    */
   readonly connectedAt?: string;
   readonly endedAt: string;

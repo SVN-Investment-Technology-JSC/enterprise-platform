@@ -1,7 +1,7 @@
 import type { ConnectCallEndedPayload } from '@enterprise-platform/contracts-realtime';
 import { connectCallDurationSeconds, connectCallFallbackBody, connectCallMetaOf, customerMissed, parseConnectCallEnded } from './connect-call-message.js';
 
-/** Thẻ cuộc gọi Connect: thời lượng tính từ lúc hai bên có tiếng (`connectedAt`), cuộc nhận máy mà không nối được (`failed`) không tính thời lượng. */
+/** Thẻ cuộc gọi Connect: thời lượng tính từ lúc hai bên có tiếng (`connectedAt`), cuộc nhận máy mà không nối được (`join_timeout`) không tính thời lượng. */
 
 const CALL = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const CONV = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -43,11 +43,11 @@ describe('thẻ cuộc gọi Connect', () => {
     expect(parseConnectCallEnded(call({ answeredAt: undefined, connectedAt: '2026-12-22T01:00:21.000Z' }))?.connectedAt).toBeUndefined();
   });
 
-  it('failed (nhận máy mà không nối được): đọc được, thời lượng 0, chữ "không kết nối được", khách không bị báo nhỡ', () => {
-    const failed = parseConnectCallEnded(call({ endReason: 'failed', endedAt: '2026-12-22T01:00:26.000Z' })) as ConnectCallEndedPayload;
-    expect(failed.endReason).toBe('failed');
+  it('join_timeout (nhận máy mà không nối được): đọc được, thời lượng 0, chữ "không kết nối được", khách không bị báo nhỡ', () => {
+    const failed = parseConnectCallEnded(call({ endReason: 'join_timeout', endedAt: '2026-12-22T01:00:26.000Z' })) as ConnectCallEndedPayload;
+    expect(failed.endReason).toBe('join_timeout');
     expect(connectCallDurationSeconds(failed)).toBe(0);
-    expect(connectCallMetaOf(failed)).toMatchObject({ endReason: 'failed', durationSeconds: 0 });
+    expect(connectCallMetaOf(failed)).toMatchObject({ endReason: 'join_timeout', durationSeconds: 0 });
     expect(connectCallFallbackBody(failed)).toBe('Cuộc gọi thoại · không kết nối được');
     expect(customerMissed(failed)).toBe(false);
   });

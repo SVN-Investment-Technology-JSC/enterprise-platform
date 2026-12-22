@@ -322,6 +322,8 @@ export class CallController {
   private connectingSince: number | null = null;
   private giveupTimer: ReturnType<typeof setTimeout> | undefined;
   private noMicTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Cuộc gọi mà máy này đã báo đo đạc "nghe được tiếng bên kia" (mỗi cuộc một lần). */
+  private remoteAudioCallId: string | null = null;
 
   constructor(private readonly deps: CallDeps) {
     this.now = deps.now ?? Date.now;
@@ -760,7 +762,7 @@ export class CallController {
     // Như Zalo: nói rõ "không kết nối được" và cho gọi lại ngay, không chỉ thoáng một thông báo lỗi.
     this.set({
       phase: 'ended',
-      ended: { text: message, reason: 'failed', canRedial: this.redialTarget(call) !== null },
+      ended: { text: message, reason: 'join_timeout', canRedial: this.redialTarget(call) !== null },
       call,
       participants: [],
       recordingBy: [],
@@ -926,7 +928,7 @@ export class CallController {
     if (!call || call.callId !== callId || s.phase !== 'in-call' || s.talkStartedAt !== null || call.status === 'ended') return;
     void this.deps.api.end(callId);
     this.endLocal(
-      { text: 'Không kết nối được. Hai bên chưa nghe được nhau, hãy kiểm tra mạng rồi gọi lại.', reason: 'failed', canRedial: this.redialTarget(call) !== null },
+      { text: 'Không kết nối được. Hai bên chưa nghe được nhau, hãy kiểm tra mạng rồi gọi lại.', reason: 'join_timeout', canRedial: this.redialTarget(call) !== null },
       call,
       'no_media',
     );
@@ -975,7 +977,7 @@ export class CallController {
   /** Cuộc kết thúc theo máy chủ thì có nút "Gọi lại" khi: không kết nối được; người gọi thấy không ai bắt máy / máy bận / bị từ chối. */
   private canRedialAfter(call: CallState): boolean {
     if (!this.redialTarget(call)) return false;
-    if (call.endReason === 'failed') return true;
+    if (call.endReason === 'join_timeout') return true;
     return call.initiatorId === this.deps.me && (call.endReason === 'timeout' || call.endReason === 'busy' || call.endReason === 'declined');
   }
 
@@ -987,7 +989,7 @@ export class CallController {
     const duration = talkFrom && call.endedAt ? Date.parse(call.endedAt) - Date.parse(talkFrom) : local !== null ? this.now() - local : 0;
     let text: string;
     switch (call.endReason) {
-      case 'failed':
+      case 'join_timeout':
         text = 'Không kết nối được. Hai bên chưa nghe được nhau, hãy kiểm tra mạng rồi gọi lại.';
         break;
       case 'declined':
@@ -1555,8 +1557,14 @@ export class CallController {
     const now = this.now();
     const remotes = participants.filter((participant) => !participant.isLocal);
     for (const participant of remotes) if (!this.remoteSeenAt.has(participant.identity)) this.remoteSeenAt.set(participant.identity, now);
-    if (s.talkStartedAt !== null || remotes.length === 0) return;
     const heard = remotes.some((participant) => participant.audioReceived === true);
+    // Mốc "nghe được tiếng bên kia" của CHÍNH máy này, kể cả khi đồng hồ đã chạy theo mốc của máy chủ (bên kia báo trước): máy chủ cần mốc của cả hai
+    // máy mới biết tiếng có thông hai chiều không.
+    if (heard && this.remoteAudioCallId !== call.callId) {
+      this.remoteAudioCallId = call.callId;
+      this.mark(call.callId, 'remote_audio');
+    }
+    if (s.talkStartedAt !== null || remotes.length === 0) return;
     const legacy = remotes.some((participant) => participant.audioPublished === undefined && participant.audioReceived === undefined);
     const silentSince = remotes
       .filter((participant) => participant.audioPublished === false)
@@ -1564,7 +1572,6 @@ export class CallController {
     const firstSilent = silentSince.length > 0 ? Math.min(...silentSince) : null;
     if (heard || legacy) {
       this.set({ talkStartedAt: now });
-      if (heard) this.mark(call.callId, 'remote_audio');
       return;
     }
     if (firstSilent !== null && now - firstSilent >= NO_MIC_GRACE_MS) {

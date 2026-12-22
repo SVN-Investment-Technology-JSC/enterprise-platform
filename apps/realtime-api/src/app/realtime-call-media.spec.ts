@@ -85,7 +85,7 @@ describe('mốc tính thời lượng (callTalkStartedAt)', () => {
     expect(callTalkStartedAt(base({ connectedAt: '2026-12-22T01:00:15.000Z', mediaTracked: true }))).toBe('2026-12-22T01:00:15.000Z');
     expect(callTalkStartedAt(base({ mediaTracked: true }))).toBeUndefined();
     expect(callTalkStartedAt(base())).toBe('2026-12-22T01:00:09.000Z');
-    expect(callTalkStartedAt(base({ endReason: 'failed', connectedAt: '2026-12-22T01:00:15.000Z' }))).toBeUndefined();
+    expect(callTalkStartedAt(base({ endReason: 'join_timeout', connectedAt: '2026-12-22T01:00:15.000Z' }))).toBeUndefined();
   });
 });
 

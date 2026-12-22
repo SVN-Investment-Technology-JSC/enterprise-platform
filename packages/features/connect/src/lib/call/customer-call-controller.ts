@@ -80,7 +80,7 @@ export function formatCallClock(totalSeconds: number): string {
 /** Câu kết thúc theo góc nhìn khách (không lộ việc nhân viên nào từ chối). Thời lượng tính từ lúc hai bên có tiếng nếu máy chủ biết. */
 export function customerEndedText(call: CallState, me: string, now: number): string {
   // Đã nhận máy nhưng hai bên chưa bao giờ nghe được nhau.
-  if (call.endReason === 'failed') return 'Không kết nối được';
+  if (call.endReason === 'join_timeout') return 'Không kết nối được';
   const talkFrom = callTalkStartedAt(call);
   const answered = talkFrom ? Date.parse(talkFrom) : Number.NaN;
   const ended = call.endedAt ? Date.parse(call.endedAt) : now;

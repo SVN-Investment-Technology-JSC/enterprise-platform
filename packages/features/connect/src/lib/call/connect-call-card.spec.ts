@@ -31,7 +31,7 @@ describe('Chữ thẻ cuộc gọi Connect theo phía người xem', () => {
   });
 
   it('nhận máy mà không nối được tiếng (failed): cả hai phía "Không kết nối được", không phải "0 giây"', () => {
-    const failed = { ...base, answeredAt: '2026-12-18T01:00:09.000Z', endReason: 'failed' as const, staffName: 'Lan' };
+    const failed = { ...base, answeredAt: '2026-12-18T01:00:09.000Z', endReason: 'join_timeout' as const, staffName: 'Lan' };
     expect(connectCallCardText(failed, 'customer')).toMatchObject({ title: 'Không kết nối được', detail: 'Cuộc gọi thoại', direction: 'out' });
     expect(connectCallCardText(failed, 'staff')).toMatchObject({ title: 'Không kết nối được', detail: 'Cuộc gọi thoại · Lan', direction: 'in' });
   });

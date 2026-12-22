@@ -123,7 +123,7 @@ describe('RealtimeCallsController', () => {
       Object.assign(process.env, ENV);
       const message = 'Bạn đã nhận cuộc gọi này trên thiết bị khác.';
       const accept = jest.fn().mockResolvedValue({ ok: false, error: 'answered_elsewhere', message });
-      await expect(controller({ accept }).accept(request, CALL)).rejects.toMatchObject({ status: 409, response: { ok: false, error: 'answered_elsewhere', message } });
+      await expect(controller({ accept }).accept(request, CALL)).rejects.toMatchObject({ status: 409, response: { statusCode: 409, ok: false, error: 'answered_elsewhere', code: 'answered_elsewhere', message } });
       const authorizeToken = jest.fn().mockResolvedValue({ ok: false, error: 'answered_elsewhere', message });
       await expect(controller({ authorizeToken }).token(request, CALL)).rejects.toMatchObject({ status: 409, response: { code: 'answered_elsewhere', error: 'answered_elsewhere' } });
     });

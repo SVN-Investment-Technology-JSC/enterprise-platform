@@ -64,9 +64,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  */
 const CALL_RECORD_TTL_MS = 12 * 60 * 60 * 1000;
 const ENDED_RECORD_TTL_MS = 10 * 60 * 1000;
+/** Nhật ký `call.ringing` giống hệt nhau (app hỏi dồn lúc đổ chuông) chỉ ghi một lần trong chừng này. */
+const RINGING_LOG_GAP_MS = 30_000;
 /**
  * Người nhận đã bấm Nhận mà sau chừng này hai bên vẫn chưa cùng ở trong phòng LiveKit (chưa có tiếng) thì máy chủ kiểm với LiveKit; vắng thật thì kết thúc gọn
- * "Không kết nối được" (`failed`) thay vì để người gọi nghe im lặng rồi tự cúp. Chỉ khi máy chủ theo dõi được phòng (webhook). `CALL_JOIN_TIMEOUT_MS`.
+ * "Không kết nối được" (`endReason: 'join_timeout'`) thay vì để người gọi nghe im lặng rồi tự cúp. `CALL_JOIN_TIMEOUT_MS`.
  */
 export const CALL_JOIN_TIMEOUT_MS = 20_000;
 /** Lúc kiểm, LiveKit thấy người đó ĐANG nối (đã vào phòng, chưa thông ICE: mạng chậm) thì chờ thêm chừng này (một lần) rồi mới quyết. */
@@ -237,7 +239,7 @@ export interface RealtimeCallsOptions {
   /** SVN Connect: đẩy chuông tới thiết bị của khách và báo cuộc gọi kết thúc (worker ghi thẻ). Vắng thì chỉ đổ chuông qua socket, không có thẻ. */
   readonly connectEvents?: ConnectCallEventsPort;
   /**
-   * Nhận máy mà sau chừng này hai bên chưa cùng có tiếng thì kiểm với LiveKit, vắng thật thì kết thúc `failed` (chỉ khi theo dõi được phòng). Mặc định
+   * Nhận máy mà sau chừng này hai bên chưa cùng có tiếng thì kiểm với LiveKit (có hay không có webhook), vắng thật thì kết thúc `join_timeout`. Mặc định
    * {@link CALL_JOIN_TIMEOUT_MS}; 0 = tắt (`CALL_JOIN_TIMEOUT_MS=0`).
    */
   readonly joinTimeoutMs?: number;
@@ -293,7 +295,7 @@ function heldElsewhere(call: CallState, userId: string, device: string | undefin
 
 /**
  * Kết thúc cuộc gọi: người đang đổ chuông thành "nhỡ", người đang nghe thành "đã rời". Đã có người nhận máy, máy chủ theo dõi được phòng LiveKit mà hai bên
- * CHƯA BAO GIỜ cùng có tiếng (vd. người gọi nghe im lặng rồi cúp, người nhận mãi không vào được phòng) thì lý do là `failed` ("Không kết nối được"), không
+ * CHƯA BAO GIỜ cùng có tiếng (vd. người gọi nghe im lặng rồi cúp, người nhận mãi không vào được phòng) thì lý do là `join_timeout` ("Không kết nối được"), không
  * phải "đã nói chuyện".
  */
 function finish(call: CallState, reason: CallEndReason, at: string): CallState {
@@ -303,7 +305,7 @@ function finish(call: CallState, reason: CallEndReason, at: string): CallState {
     ...call,
     status: 'ended',
     endedAt: at,
-    endReason: neverConnected ? 'failed' : reason,
+    endReason: neverConnected ? 'join_timeout' : reason,
     participants: call.participants.map((p): CallParticipant => {
       if (p.status === 'invited') return { userId: p.userId, status: 'missed' };
       if (p.status === 'joined') return { ...p, status: 'left', leftAt: at };
@@ -417,6 +419,8 @@ export class RealtimeCalls {
   private readonly joinTimers = new Map<string, Set<() => void>>();
   /** Giới hạn tần suất gửi mốc đo đạc của máy khách. */
   private readonly clientEventsLimiter = new ClientEventsLimiter();
+  /** Lần cuối ghi từng kiểu nhật ký `call.ringing` (chống ngập khi app hỏi dồn). */
+  private readonly ringingLogged = new Map<string, number>();
 
   constructor(
     private readonly store: CallStore,
@@ -1324,7 +1328,7 @@ export class RealtimeCalls {
     // Ghi lý do khi KHÔNG có gì (để lần sau biết vì sao "đang đổ chuông mà nhặt không thấy"): không có dấu bận / có dấu nhưng không phải
     // đang được mời / cuộc đã hết / chuông sắp tắt / kho lỗi.
     const empty = (reason: string, extra: Record<string, unknown> = {}): CallRingingResponse => {
-      this.lifecycle('call.ringing', { tenantId, userId, found: false, reason, ...extra });
+      this.logRinging({ tenantId, userId, found: false, reason, ...extra });
       return { items: [] };
     };
     try {
@@ -1339,11 +1343,27 @@ export class RealtimeCalls {
       const left = this.ringTimeoutMs - (this.now() - (Number.isFinite(invitedAt) ? invitedAt : this.now()));
       if (left < MIN_PICKUP_RING_MS) return empty('ring_over', { callId, leftMs: left });
       const ringOn = await this.ringTarget(tenantId, userId);
-      this.lifecycle('call.ringing', { tenantId, callId, userId, found: true, leftMs: left, ringOn });
+      this.logRinging({ tenantId, callId, userId, found: true, leftMs: left, ringOn });
       return { items: [{ call, ringTimeoutMs: Math.min(left, this.ringTimeoutMs), ringOn }] };
     } catch {
       return empty('store_error');
     }
+  }
+
+  /**
+   * App mobile hỏi `GET calls/ringing` mỗi 3 giây suốt lúc đổ chuông: cùng một kết quả (người, cuộc, thấy/không, lý do) chỉ ghi nhật ký một lần mỗi
+   * {@link RINGING_LOG_GAP_MS} (mỗi replica) để nhật ký không bị ngập; kết quả trả về vẫn luôn mới.
+   */
+  private logRinging(fields: { readonly tenantId: string; readonly userId: string; readonly [key: string]: unknown }): void {
+    const now = this.now();
+    const key = `${fields.tenantId}:${fields.userId}:${String(fields['callId'] ?? '')}:${String(fields['found'])}:${String(fields['reason'] ?? '')}`;
+    const last = this.ringingLogged.get(key);
+    if (last !== undefined && now - last < RINGING_LOG_GAP_MS) return;
+    if (this.ringingLogged.size >= 2_000) {
+      for (const [entry, at] of this.ringingLogged) if (now - at >= RINGING_LOG_GAP_MS) this.ringingLogged.delete(entry);
+    }
+    this.ringingLogged.set(key, now);
+    this.lifecycle('call.ringing', fields);
   }
 
   /* ------------------------------- phòng LiveKit và đo đạc máy khách ------------------------------- */
@@ -1424,6 +1444,8 @@ export class RealtimeCalls {
         this.lifecycle('call.client_dropped', { tenantId, callId, userId, reason: call ? 'not_participant' : 'not_found' });
         return;
       }
+      // Mốc lạ (app gửi lệch hợp đồng): bỏ mốc đó, các mốc đúng vẫn ghi; ghi tên mốc lạ để sửa app.
+      if (parsed.unknownStages) this.lifecycle('call.client_dropped', { tenantId, callId, userId, reason: 'unknown_stage', stages: parsed.unknownStages, platform: parsed.platform });
       const started = Date.parse(call.startedAt);
       for (const event of parsed.events) {
         this.lifecycle('call.client', {
@@ -1504,7 +1526,7 @@ export class RealtimeCalls {
    * - HỎI THẲNG LiveKit (nguồn sự thật, có hay không có webhook): người "vắng" thật ra đã ở trong phòng (webhook trễ/mất, hoặc chưa cấu hình webhook) thì
    *   ghi nhận theo giờ vào phòng của LiveKit (thời lượng vẫn đúng); đang nối dở (vào phòng rồi, ICE chưa thông) thì chờ thêm {@link joinGraceMs} một lần;
    *   LiveKit không trả lời thì KHÔNG cúp;
-   * - vắng thật: kết thúc `failed` ("Không kết nối được"), ghi `call.join_timeout`.
+   * - vắng thật: kết thúc `join_timeout` ("Không kết nối được"), ghi `call.join_timeout`.
    */
   private async checkJoin(tenantId: string, callId: string, emit: CallEmitter, attempt: number): Promise<void> {
     const call = await this.store.get(tenantId, callId);
@@ -1565,7 +1587,7 @@ export class RealtimeCalls {
     const ended = await this.store.mutate<CallState | null>(tenantId, callId, (current) => {
       if (!current || current.status === 'ended' || current.connectedAt || current.meeting) return { result: null };
       seen.before = current;
-      const next = finish(current, 'failed', at);
+      const next = finish(current, 'join_timeout', at);
       return { next, result: next };
     });
     if (!ended) return;

@@ -111,7 +111,7 @@ describe('CallLayer: đang kết nối, không kết nối được, gọi lại
 
   it('không kết nối được: lời báo kèm "Gọi lại" (gọi lại đúng hội thoại); cuộc kết thúc bình thường thì chỉ có "Đóng"', () => {
     const c = withActions();
-    mockValue = { snapshot: snapshot({ phase: 'ended', ended: { text: 'Không kết nối được.', reason: 'failed', canRedial: true } }), controller: c };
+    mockValue = { snapshot: snapshot({ phase: 'ended', ended: { text: 'Không kết nối được.', reason: 'join_timeout', canRedial: true } }), controller: c };
     const view = render(<CallLayer />);
     expect(view.getByText('Không kết nối được.')).toBeTruthy();
     fireEvent.click(view.getByRole('button', { name: 'Gọi lại' }));

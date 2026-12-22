@@ -116,7 +116,7 @@ export class RealtimeConnectCallsController {
       return failure('unavailable', 'Chưa xử lý được cuộc gọi, vui lòng thử lại.');
     }
     // Khách đã nhận ở máy khác: 409, KHÔNG cấp thẻ.
-    if (!ack.ok && ack.error === 'answered_elsewhere') throw new ConflictException(ack);
+    if (!ack.ok && ack.error === 'answered_elsewhere') throw new ConflictException({ statusCode: 409, ok: false, error: ack.error, code: ack.error, message: ack.message });
     if (!ack.ok) return ack;
     try {
       return { ok: true, call: ack.call, token: await this.issueToken(customer, ack.call, 'accept') };

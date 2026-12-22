@@ -200,7 +200,7 @@ describe('CallController: gọi đi', () => {
       await done;
       expect(attempts).toBe(3);
       expect(controller.getSnapshot().phase).toBe('ended');
-      expect(controller.getSnapshot().ended).toMatchObject({ reason: 'failed', canRedial: true });
+      expect(controller.getSnapshot().ended).toMatchObject({ reason: 'join_timeout', canRedial: true });
       expect(controller.getSnapshot().ended?.text).toContain('máy chủ cuộc gọi');
       expect(calls).toContain('end:call-1:');
     } finally {

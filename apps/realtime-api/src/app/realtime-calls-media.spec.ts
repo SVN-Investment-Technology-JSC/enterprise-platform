@@ -143,13 +143,13 @@ describe('Webhook LiveKit: biết lúc hai bên có tiếng', () => {
     ok(await s.calls.accept(principal(U.binh), null, { callId }, s.emit, 'rest'));
     await s.advance(17_000);
     ok(await s.calls.end(principal(U.an), { callId }, s.emit));
-    expect(s.lastState(U.an)).toMatchObject({ status: 'ended', endReason: 'failed' });
-    expect(s.logged('call.end')[0]).toMatchObject({ reason: 'failed', talkMs: 0 });
-    expect(s.ended[0]).toMatchObject({ endReason: 'failed' });
+    expect(s.lastState(U.an)).toMatchObject({ status: 'ended', endReason: 'join_timeout' });
+    expect(s.logged('call.end')[0]).toMatchObject({ reason: 'join_timeout', talkMs: 0 });
+    expect(s.ended[0]).toMatchObject({ endReason: 'join_timeout' });
     expect(s.ended[0]?.connectedAt).toBeUndefined();
   });
 
-  it('KHÔNG có webhook, cuộc ngắn (< 20 giây): như cũ, thời lượng từ lúc nhận máy, không "failed", không hỏi LiveKit', async () => {
+  it('KHÔNG có webhook, cuộc ngắn (< 20 giây): như cũ, thời lượng từ lúc nhận máy, không "join_timeout", không hỏi LiveKit', async () => {
     const s = setup();
     const callId = await start(s);
     await s.advance(9_000);
@@ -189,8 +189,8 @@ describe('Webhook LiveKit: biết lúc hai bên có tiếng', () => {
     ok(await s.calls.accept(principal(U.binh), null, { callId }, s.emit, 'rest'));
     s.room.live = [{ identity: U.an, active: true }];
     await s.advance(CALL_JOIN_TIMEOUT_MS);
-    expect(s.lastState(U.an)).toMatchObject({ status: 'ended', endReason: 'failed' });
-    expect(s.ended[0]).toMatchObject({ endReason: 'failed' });
+    expect(s.lastState(U.an)).toMatchObject({ status: 'ended', endReason: 'join_timeout' });
+    expect(s.ended[0]).toMatchObject({ endReason: 'join_timeout' });
   });
 
   it('người rời phòng giữa cuộc (mạng rớt) thì phát trạng thái inRoom=false; cuộc không kết thúc vì việc đó', async () => {
@@ -238,18 +238,18 @@ describe('Nhận máy mà không vào được phòng (kiểm sau 20 giây)', ()
     return callId;
   }
 
-  it('LiveKit xác nhận người nhận không có trong phòng: kết thúc "failed" sau 20 giây, ghi call.join_timeout, thẻ cuộc gọi "không kết nối được"', async () => {
+  it('LiveKit xác nhận người nhận không có trong phòng: kết thúc "join_timeout" sau 20 giây, ghi call.join_timeout, thẻ cuộc gọi "không kết nối được"', async () => {
     const s = setup();
     s.room.live = [{ identity: U.an, active: true }];
     const callId = await answered(s);
     await s.advance(CALL_JOIN_TIMEOUT_MS - 1);
     expect(s.lastState(U.an)?.status).toBe('active');
     await s.advance(1);
-    expect(s.lastState(U.an)).toMatchObject({ status: 'ended', endReason: 'failed' });
-    expect(s.lastState(U.binh)).toMatchObject({ status: 'ended', endReason: 'failed' });
+    expect(s.lastState(U.an)).toMatchObject({ status: 'ended', endReason: 'join_timeout' });
+    expect(s.lastState(U.binh)).toMatchObject({ status: 'ended', endReason: 'join_timeout' });
     expect(s.logged('call.join_timeout')).toEqual([expect.objectContaining({ callId, absent: [`${U.binh}:absent`], sinceAnswerMs: CALL_JOIN_TIMEOUT_MS })]);
-    expect(s.logged('call.end')[0]).toMatchObject({ reason: 'failed', cause: 'join_timeout', talkMs: 0 });
-    expect(s.ended[0]).toMatchObject({ endReason: 'failed' });
+    expect(s.logged('call.end')[0]).toMatchObject({ reason: 'join_timeout', cause: 'join_timeout', talkMs: 0 });
+    expect(s.ended[0]).toMatchObject({ endReason: 'join_timeout' });
     // Người dùng rảnh lại ngay (dấu bận đã bỏ).
     expect(await s.store.userCall(T, U.an)).toBeNull();
     expect(await s.store.userCall(T, U.binh)).toBeNull();
@@ -287,7 +287,7 @@ describe('Nhận máy mà không vào được phòng (kiểm sau 20 giây)', ()
     expect(s.logged('call.join_timeout')).toEqual([]);
   });
 
-  it('mạng chậm mà hết thời gian chờ thêm vẫn chưa thông: kết thúc "failed" (ghi rõ đang nối dở)', async () => {
+  it('mạng chậm mà hết thời gian chờ thêm vẫn chưa thông: kết thúc "join_timeout" (ghi rõ đang nối dở)', async () => {
     const s = setup();
     s.room.live = [
       { identity: U.an, active: true },
@@ -295,7 +295,7 @@ describe('Nhận máy mà không vào được phòng (kiểm sau 20 giây)', ()
     ];
     await answered(s);
     await s.advance(CALL_JOIN_TIMEOUT_MS + CALL_JOIN_GRACE_MS);
-    expect(s.lastState(U.an)).toMatchObject({ status: 'ended', endReason: 'failed' });
+    expect(s.lastState(U.an)).toMatchObject({ status: 'ended', endReason: 'join_timeout' });
     expect(s.logged('call.join_timeout')).toEqual([expect.objectContaining({ absent: [`${U.binh}:joining`], attempt: 1 })]);
   });
 
@@ -334,9 +334,9 @@ describe('Nhận máy mà không vào được phòng (kiểm sau 20 giây)', ()
     await s.advance(CALL_JOIN_TIMEOUT_MS);
     expect(s.room.asked).toBe(0);
     expect(s.lastState(U.chi)?.participants.find((p) => p.userId === U.chi)?.status).toBe('invited');
-    // Hết chuông của Chi (45 giây) → kiểm → Bình vẫn vắng → "failed".
+    // Hết chuông của Chi (45 giây) → kiểm → Bình vẫn vắng → "join_timeout".
     await s.advance(25_000);
-    expect(s.lastState(U.an)).toMatchObject({ status: 'ended', endReason: 'failed' });
+    expect(s.lastState(U.an)).toMatchObject({ status: 'ended', endReason: 'join_timeout' });
   });
 
   it('biến môi trường CALL_JOIN_TIMEOUT_MS: 0 tắt, sai/quá ngưỡng thì mặc định', () => {
@@ -373,6 +373,20 @@ describe('Đo đạc phía máy khách (POST calls/:id/events)', () => {
     await s.calls.clientEvents({ tenantId: T, userId: U.binh }, callId, 'rác', s.emit);
     expect(s.logged('call.client')).toHaveLength(2);
     expect(s.logged('call.client_dropped').map((f) => f['reason'])).toEqual(['not_participant', 'not_found', 'invalid']);
+  });
+
+  it('app gửi mốc lạ (lệch hợp đồng): mốc đúng vẫn ghi, mốc lạ ghi tên vào call.client_dropped (unknown_stage) để sửa app', async () => {
+    const s = setup();
+    const callId = await start(s);
+    const at = new Date(s.now()).toISOString();
+    await s.calls.clientEvents(
+      { tenantId: T, userId: U.binh },
+      callId,
+      { platform: 'ios', network: 'mobile', events: [{ stage: 'incoming_shown', at }, { stage: 'pushkit_received', at }] },
+      s.emit,
+    );
+    expect(s.logged('call.client')).toEqual([expect.objectContaining({ stage: 'incoming_shown', platform: 'ios', network: 'cellular' })]);
+    expect(s.logged('call.client_dropped')).toEqual([expect.objectContaining({ callId, userId: U.binh, reason: 'unknown_stage', stages: ['pushkit_received'], platform: 'ios' })]);
   });
 
   it('cuộc vừa kết thúc vẫn nhận mốc gửi muộn (bản ghi giữ 10 phút)', async () => {
