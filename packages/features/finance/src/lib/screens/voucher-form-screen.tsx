@@ -10,7 +10,7 @@ import {
   postModuleEmbedMessage,
   type AssistantActionContext,
 } from '@enterprise-platform/feature-module-shell';
-import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, fileDropGuardProps, toast } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import {
   FINANCE_SOURCE_MODULE_PROCEDURE,
@@ -771,8 +771,9 @@ export default function VoucherFormScreen({ kind, id, assistant }: { kind: Finan
   /** Card Trợ lý hẹp: ô ngắn xếp hai cột cho form đỡ dài. */
   const cardColumns = assistant ? ' grid-cols-2' : '';
 
+  // Tệp kéo vào form mà thả trượt ra ngoài ô "Đính kèm": không để trình duyệt mở tệp (mất dữ liệu đang nhập).
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col" {...fileDropGuardProps}>
       {embedded ? null : (
         <header className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-3">
           <h1 className="text-lg font-semibold text-slate-900">{id ? `Sửa ${config.singular}` : config.createTitle}</h1>

@@ -33,6 +33,7 @@ export * from './lib/color-picker';
 export * from './lib/download-file';
 export * from './lib/document-drag-payload';
 export * from './lib/document-drag';
+export * from './lib/file-drop';
 export * from './lib/file-preview/file-preview-dialog';
 export * from './lib/file-preview/preview-kind';
 export * from './lib/desktop-assistant/desktop-assistant-contract';
