@@ -15,7 +15,8 @@
 .badge { background: var(--c-brand); color: var(--c-brand-text); border-radius: 999px; padding: 0 7px; font-size: 12px; min-width: 20px; text-align: center; }
 .tag { border: 1px solid var(--c-line); border-radius: 6px; padding: 0 6px; font-size: 12px; color: var(--c-muted); white-space: nowrap; display: inline-flex; align-items: center; gap: 3px; }
 .tagWarn { color: var(--c-warn); border-color: var(--c-warn); }
-.thread { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; height: 100%; }
+/* Nền trắng như khung chat nội bộ ($surface của feature-chat): bong bóng tin người khác (xám nhạt) mới nổi lên, không chìm vào nền xám của trang. */
+.thread { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; height: 100%; background: #ffffff; }
 .head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--c-line); }
 .headTitle { font-weight: 700; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .messages { overflow: auto; padding: 12px 14px; display: grid; gap: 4px; align-content: start; min-height: 0; }
