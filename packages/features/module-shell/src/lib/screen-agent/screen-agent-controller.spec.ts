@@ -1,6 +1,7 @@
 import type { AssistantScreenStatus } from '@enterprise-platform/contracts-assistant';
 import { ErpScreenAgent, fetchScreenAgentConfig } from './screen-agent-controller';
 import { HUD_HIT_THROUGH_ATTRIBUTE } from './hud-hit-test';
+import { NO_ACTION_MESSAGE } from './screen-agent-result';
 import { loadPendingRun, PENDING_RUN_KEY, PENDING_RUN_TTL_MS } from './screen-agent-storage';
 import type { PendingScreenRun, ScreenAgentServerConfig, ScreenHudState } from './screen-agent-types';
 
@@ -119,6 +120,9 @@ function makeJsonResponse(body: unknown, status = 200): Response {
   } as unknown as Response;
 }
 
+/** Một thao tác thật trong lịch sử: không có thao tác nào thì phiên bị nhắc chạy thêm một lượt. */
+const SCROLL_STEP = { type: 'step', action: { name: 'scroll', input: {}, output: '' }, reflection: {} };
+
 describe('ErpScreenAgent', () => {
   const originalFetch = globalThis.fetch;
 
@@ -181,6 +185,7 @@ describe('ErpScreenAgent', () => {
     mockExecuteHandler = async (core) => {
       await core.config.onBeforeStep?.(core, 2);
       savedDuringStep = loadPendingRun();
+      core.history.push(SCROLL_STEP);
       return { success: true, data: 'Đã lọc xong', history: [] };
     };
 
@@ -367,6 +372,65 @@ describe('ErpScreenAgent', () => {
     }
   });
 
+  describe('Trợ lý báo xong mà chưa thao tác gì', () => {
+    async function runWith(turns: ReadonlyArray<(core: MockPageAgentCore) => Promise<string>>) {
+      const tasks: string[] = [];
+      mockExecuteHandler = async (core, task) => {
+        const turn = turns[Math.min(tasks.length, turns.length - 1)];
+        tasks.push(task);
+        await core.config.onBeforeStep?.(core, 0);
+        return { success: true, data: (await turn?.(core)) ?? '', history: [] };
+      };
+      const statuses: AssistantScreenStatus[] = [];
+      const agent = new ErpScreenAgent({ config: createServerConfig(), onStatus: (status) => statuses.push(status) });
+      const result = await agent.run('run-no-action', 'Bấm nút Lưu');
+      return { result, tasks, last: statuses[statuses.length - 1] };
+    }
+
+    it('nhắc làm lại đúng một lần; vẫn không làm thì báo chưa bấm gì, không báo xong', async () => {
+      const { result, tasks, last } = await runWith([async () => 'Đã nhấn nút "Lưu" theo yêu cầu.']);
+      expect(tasks).toHaveLength(2);
+      expect(tasks[0]).toBe('Bấm nút Lưu');
+      expect(tasks[1]).toContain('Bấm nút Lưu\n\n[Nhắc]');
+      expect(mockAgentInstances[0]?.config.maxSteps).toBe(9);
+      expect(result).toMatchObject({ status: 'error', message: NO_ACTION_MESSAGE, step: 2 });
+      expect(last).toMatchObject({ status: 'error', message: NO_ACTION_MESSAGE });
+    });
+
+    it('lần nhắc làm thật thì báo xong như bình thường', async () => {
+      document.body.innerHTML = '<button id="next">Trang sau</button>';
+      const { result, tasks } = await runWith([
+        async () => 'Đã bấm nút.',
+        async (core) => {
+          core.pageController.selectorMap.set(1, { ref: document.getElementById('next') as HTMLElement });
+          await core.config.customTools?.['click_element_by_index']?.execute(
+            { index: 1 },
+            { signal: core.abortController.signal },
+          );
+          return 'Đã bấm "Trang sau".';
+        },
+      ]);
+      expect(tasks).toHaveLength(2);
+      expect(result).toMatchObject({ status: 'completed', message: 'Đã bấm "Trang sau".' });
+    });
+
+    it('chỉ hỏi thông tin thì giữ câu trả lời', async () => {
+      const { result } = await runWith([async () => 'Danh sách có 3 hợp đồng.']);
+      expect(result).toMatchObject({ status: 'completed', message: 'Danh sách có 3 hợp đồng.' });
+    });
+
+    it('chỉ cuộn trang cũng là đã làm, không nhắc lại', async () => {
+      const { result, tasks } = await runWith([
+        async (core) => {
+          core.history.push(SCROLL_STEP);
+          return 'Đã cuộn xuống cuối trang.';
+        },
+      ]);
+      expect(tasks).toHaveLength(1);
+      expect(result.status).toBe('completed');
+    });
+  });
+
   it('nút ngoài màn hình thì cuộn tới trước khi hỏi, để viền sáng nằm đúng nút', async () => {
     const button = document.createElement('button');
     button.textContent = 'Lưu phiếu';
@@ -445,6 +509,7 @@ describe('ErpScreenAgent', () => {
         body: '{}',
       });
       expect(res.status).toBe(200);
+      core.history.push(SCROLL_STEP);
       return { success: true, data: 'OK', history: [] };
     };
 
