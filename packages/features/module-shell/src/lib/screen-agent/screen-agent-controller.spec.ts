@@ -367,6 +367,41 @@ describe('ErpScreenAgent', () => {
     }
   });
 
+  it('nút ngoài màn hình thì cuộn tới trước khi hỏi, để viền sáng nằm đúng nút', async () => {
+    const button = document.createElement('button');
+    button.textContent = 'Lưu phiếu';
+    document.body.append(button);
+    let top = window.innerHeight + 400;
+    button.getBoundingClientRect = () => new DOMRect(100, top, 80, 30);
+    button.scrollIntoView = jest.fn(() => {
+      top = 200;
+    });
+    mockExecuteHandler = async (core) => {
+      core.pageController.selectorMap.set(1, { ref: button });
+      await core.config.customTools?.['click_element_by_index']?.execute(
+        { index: 1 },
+        { signal: core.abortController.signal },
+      );
+      return { success: true, data: 'Xong', history: [] };
+    };
+
+    const tops: number[] = [];
+    const agent = new ErpScreenAgent({
+      config: createServerConfig(),
+      onHudChange: (state) => {
+        if (!state?.confirm) return;
+        tops.push(state.confirm.rect.top);
+        const { id } = state.confirm;
+        queueMicrotask(() => agent.resolveConfirm(id, true));
+      },
+    });
+    await agent.run('run-offscreen', 'Bấm Lưu phiếu');
+
+    expect(button.scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(tops[0]).toBe(200);
+    button.remove();
+  });
+
   it('từ chối bấm (fail-closed) nếu không đọc được selectorMap để kiểm tra an toàn', async () => {
     let toolMessage = '';
     mockExecuteHandler = async (core) => {
