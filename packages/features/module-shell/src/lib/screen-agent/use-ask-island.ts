@@ -1,3 +1,5 @@
+'use client';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 /** `rest`: vạch nhỏ sát đỉnh màn hình; `greet`: viên thuốc chào khi vào trang; `ask`: thẻ có ô nhập yêu cầu. */
