@@ -14,6 +14,8 @@ import {
 import { Body, Controller, ForbiddenException, Get, Header, HttpCode, HttpException, HttpStatus, Inject, NotFoundException, Optional, Param, Post, Req, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import { RealtimeCalls, type CallEmitter } from './realtime-calls';
+import { CALL_CLIENT_EVENTS_MAX_BYTES } from './realtime-call-telemetry';
+import { readJsonBody } from './realtime-http-body';
 import { callTokenTtlSeconds, createCallToken, liveKitConfig } from './realtime-livekit';
 import type { RealtimeAuthClient } from './realtime-runtime';
 import { REALTIME_AUTH_CLIENT } from './realtime-tokens';
@@ -173,6 +175,22 @@ export class RealtimeCallsController {
     if (!caller.ok) return caller.failure;
     const principal = caller.guest ? guestAsPrincipal(caller.guest) : caller.principal;
     return this.simple(() => this.calls.end(principal, { callId }, this.emitter(), 'rest'));
+  }
+
+  /**
+   * Mốc đo đạc của máy khách (hợp đồng `CallClientEventsRequest`, contracts-realtime `call-telemetry.ts`): mỗi mốc một dòng `call.client` trong nhật ký. Luôn
+   * 204: sai dạng, không thuộc cuộc gọi, quá tần suất thì bỏ lặng lẽ (đo đạc không được làm phiền cuộc gọi). Đăng nhập như các đường `calls/*` (cả khách vào
+   * họp); `Origin` lạ thì 403. Nhận cả thân `text/plain` (gửi bằng `sendBeacon` lúc đóng trang).
+   */
+  @Post('calls/:callId/events')
+  @HttpCode(204)
+  @Header('Cache-Control', 'no-store')
+  async events(@Req() request: Request, @Param('callId') callId: string, @Body() body: unknown): Promise<void> {
+    const caller = await this.member(request, true);
+    if (!caller.ok) return;
+    const principal = caller.guest ? guestAsPrincipal(caller.guest) : caller.principal;
+    const payload = await readJsonBody(request, body, CALL_CLIENT_EVENTS_MAX_BYTES);
+    await this.calls.clientEvents({ tenantId: principal.tenantId, userId: principal.userId }, callId, payload, this.emitter());
   }
 
   /** Nhịp tim không cần socket (như socket `call.heartbeat`): giữ người đang trong cuộc khi socket chưa nối lại được. */

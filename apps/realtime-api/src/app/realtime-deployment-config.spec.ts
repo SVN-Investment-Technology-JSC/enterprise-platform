@@ -66,6 +66,8 @@ describe('realtime deployment configuration', () => {
       '/api/finance/v1/internal/vouchers',
       '/api/platform/internal/v1/tenant-databases/t1',
       '/api/platform/INTERNAL/V1/access-decisions',
+      // Webhook của LiveKit gọi thẳng realtime-api trong mạng Docker; từ internet không chạm được.
+      '/api/realtime/v1/internal/livekit/webhook',
     ]) {
       expect(pattern.test(path)).toBe(true);
     }

@@ -57,6 +57,18 @@ describe('RealtimeConnectCallsController (khách)', () => {
     await expect(controller.end(req({ authorization: 'Bearer good' }), 'c')).resolves.toEqual({ ok: false, error: 'not_found', message: 'Cuộc gọi không còn.' });
   });
 
+  it('đo đạc của khách (:id/events): khách lấy từ thẻ; cookie web phải có Origin; luôn trả không nội dung', async () => {
+    const { controller, calls } = setup();
+    const customerClientEvents = jest.fn(async () => undefined);
+    Object.assign(calls, { customerClientEvents });
+    const body = { platform: 'web', events: [{ stage: 'room_connected', at: '2026-12-22T01:00:09.000Z' }] };
+    await expect(controller.events(req({ authorization: 'Bearer good' }), 'call-1', body)).resolves.toBeUndefined();
+    expect(customerClientEvents).toHaveBeenCalledWith({ tenantId: 't-1', customerId: CLAIMS.accountId }, 'call-1', body, expect.anything());
+    await expect(controller.events(req({ cookie: 'ep_connect=good' }), 'call-1', body)).rejects.toMatchObject({ status: 403 });
+    await expect(controller.events(req({ authorization: 'Bearer bad' }), 'call-1', body)).rejects.toMatchObject({ status: 401 });
+    expect(customerClientEvents).toHaveBeenCalledTimes(1);
+  });
+
   it('địa chỉ LiveKit riêng cho khách (CONNECT_LIVEKIT_URL) chỉ nhận ws/wss', () => {
     expect(connectLiveKitUrl({ CONNECT_LIVEKIT_URL: 'wss://connect.svndts.com/livekit' }, 'wss://erp/livekit')).toBe('wss://connect.svndts.com/livekit');
     expect(connectLiveKitUrl({ CONNECT_LIVEKIT_URL: 'javascript:alert(1)' }, 'wss://erp/livekit')).toBe('wss://erp/livekit');

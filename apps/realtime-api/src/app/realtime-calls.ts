@@ -16,6 +16,7 @@ import {
   CALL_RING_TIMEOUT_MS,
   CALL_STATE_EVENT,
   callRoomName,
+  callTalkStartedAt,
   MEETING_JOIN_NOT_FOUND_MESSAGE,
   type CallAck,
   type CallConnectRef,
@@ -52,12 +53,29 @@ import type { MeetingGuest, MeetingGuestDirectory, MeetingGuestLookup } from './
 import type { CallTenantLimits } from './realtime-tenant-limits';
 import type { CoreChatTypingRecipientsClient } from './realtime-core-chat-typing';
 import type { CallStore } from './realtime-call-store';
+import { absentFromRoom, markMediaTracked, parseCallRoomName, withClientConnected, withRoomPresence, type CallMediaEvent } from './realtime-call-media';
+import { ClientEventsLimiter, parseClientCallEvents } from './realtime-call-telemetry';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Bản ghi cuộc gọi giữ tối đa chừng này (đề phòng bản ghi mồ côi); cuộc đã kết thúc giữ ngắn để người đến muộn thấy "đã kết thúc". */
+/**
+ * Bản ghi cuộc gọi giữ tối đa chừng này (đề phòng bản ghi mồ côi); cuộc đã kết thúc giữ thêm ít phút để người đến muộn thấy "đã kết thúc" và để máy khách
+ * gửi nốt mốc đo đạc (`POST calls/:id/events`) sau khi cúp máy.
+ */
 const CALL_RECORD_TTL_MS = 12 * 60 * 60 * 1000;
-const ENDED_RECORD_TTL_MS = 2 * 60 * 1000;
+const ENDED_RECORD_TTL_MS = 10 * 60 * 1000;
+/**
+ * Người nhận đã bấm Nhận mà sau chừng này hai bên vẫn chưa cùng ở trong phòng LiveKit (chưa có tiếng) thì máy chủ kiểm với LiveKit; vắng thật thì kết thúc gọn
+ * "Không kết nối được" (`failed`) thay vì để người gọi nghe im lặng rồi tự cúp. Chỉ khi máy chủ theo dõi được phòng (webhook). `CALL_JOIN_TIMEOUT_MS`.
+ */
+export const CALL_JOIN_TIMEOUT_MS = 20_000;
+/** Lúc kiểm, LiveKit thấy người đó ĐANG nối (đã vào phòng, chưa thông ICE: mạng chậm) thì chờ thêm chừng này (một lần) rồi mới quyết. */
+export const CALL_JOIN_GRACE_MS = 10_000;
+/**
+ * Hẹn giờ chuông chỉ nằm ở replica nhận lệnh gọi; replica đó tắt (triển khai lại) thì chuông không bao giờ tự hết và người gọi kẹt "Đang đổ chuông". Nhịp tim
+ * thấy chuông đã quá hạn chừng này mà chưa hết thì tự cho hết chuông.
+ */
+const RING_OVERDUE_SLACK_MS = 5_000;
 /** Số người mời thêm tối đa mỗi lần bấm. */
 const MAX_ADD_PER_REQUEST = 50;
 /**
@@ -206,6 +224,22 @@ export interface RealtimeCallsOptions {
   readonly connectDirectory?: ConnectCallDirectory;
   /** SVN Connect: đẩy chuông tới thiết bị của khách và báo cuộc gọi kết thúc (worker ghi thẻ). Vắng thì chỉ đổ chuông qua socket, không có thẻ. */
   readonly connectEvents?: ConnectCallEventsPort;
+  /**
+   * Nhận máy mà sau chừng này hai bên chưa cùng có tiếng thì kiểm với LiveKit, vắng thật thì kết thúc `failed` (chỉ khi theo dõi được phòng). Mặc định
+   * {@link CALL_JOIN_TIMEOUT_MS}; 0 = tắt (`CALL_JOIN_TIMEOUT_MS=0`).
+   */
+  readonly joinTimeoutMs?: number;
+  /** Chờ thêm khi LiveKit thấy người đó đang nối dở; mặc định {@link CALL_JOIN_GRACE_MS}. */
+  readonly joinGraceMs?: number;
+}
+
+/** `CALL_JOIN_TIMEOUT_MS` (mili giây): 0 = tắt kiểm "nhận máy mà không vào được phòng"; sai / vắng thì mặc định; nhỏ nhất 10 giây, lớn nhất 2 phút. */
+export function callJoinTimeoutMs(env: { readonly CALL_JOIN_TIMEOUT_MS?: string }): number {
+  const raw = env.CALL_JOIN_TIMEOUT_MS?.trim();
+  if (!raw) return CALL_JOIN_TIMEOUT_MS;
+  const parsed = Number(raw);
+  if (parsed === 0) return 0;
+  return Number.isInteger(parsed) && parsed >= 10_000 && parsed <= 120_000 ? parsed : CALL_JOIN_TIMEOUT_MS;
 }
 
 const fail = (error: CallErrorCode, message: string): CallAck => ({ ok: false, error, message });
@@ -214,7 +248,7 @@ const countOf = (call: CallState, status: CallParticipantStatus) => call.partici
 const statusOf = (call: CallState, userId: string): CallParticipantStatus | undefined =>
   call.participants.find((p) => p.userId === userId)?.status;
 
-/** Đổi trạng thái một người, ghi dấu thời gian vào/rời (cho nhật ký cuộc gọi); giữ `joinedAt` đã có. */
+/** Đổi trạng thái một người, ghi dấu thời gian vào/rời (cho nhật ký cuộc gọi); giữ `joinedAt` và thông tin phòng LiveKit đã có. */
 function withStatus(call: CallState, userId: string, status: CallParticipantStatus, at?: string): CallState {
   return {
     ...call,
@@ -226,21 +260,29 @@ function withStatus(call: CallState, userId: string, status: CallParticipantStat
         status,
         ...(joinedAt ? { joinedAt } : {}),
         ...(status === 'left' && at ? { leftAt: at } : {}),
+        ...(p.inRoom !== undefined ? { inRoom: p.inRoom } : {}),
+        ...(p.roomJoinedAt ? { roomJoinedAt: p.roomJoinedAt } : {}),
       };
     }),
   };
 }
 
-/** Kết thúc cuộc gọi: người đang đổ chuông thành "nhỡ", người đang nghe thành "đã rời". */
+/**
+ * Kết thúc cuộc gọi: người đang đổ chuông thành "nhỡ", người đang nghe thành "đã rời". Đã có người nhận máy, máy chủ theo dõi được phòng LiveKit mà hai bên
+ * CHƯA BAO GIỜ cùng có tiếng (vd. người gọi nghe im lặng rồi cúp, người nhận mãi không vào được phòng) thì lý do là `failed` ("Không kết nối được"), không
+ * phải "đã nói chuyện".
+ */
 function finish(call: CallState, reason: CallEndReason, at: string): CallState {
+  const neverConnected =
+    (reason === 'hangup' || reason === 'host_ended') && Boolean(call.answeredAt) && call.mediaTracked === true && !call.connectedAt && !call.meeting;
   return {
     ...call,
     status: 'ended',
     endedAt: at,
-    endReason: reason,
+    endReason: neverConnected ? 'failed' : reason,
     participants: call.participants.map((p): CallParticipant => {
       if (p.status === 'invited') return { userId: p.userId, status: 'missed' };
-      if (p.status === 'joined') return { userId: p.userId, status: 'left', ...(p.joinedAt ? { joinedAt: p.joinedAt } : {}), leftAt: at };
+      if (p.status === 'joined') return { ...p, status: 'left', leftAt: at };
       return p;
     }),
   };
@@ -345,6 +387,12 @@ export class RealtimeCalls {
   private readonly connectEvents: ConnectCallEventsPort | undefined;
   /** Lần khách bấm gọi (theo tenant:khách), giữ một giờ: chống khách gọi dồn làm phiền nhân viên. */
   private readonly customerCallLog = new Map<string, number[]>();
+  private readonly joinTimeoutMs: number;
+  private readonly joinGraceMs: number;
+  /** Hẹn kiểm "nhận máy mà không vào được phòng" theo cuộc gọi (chỉ replica nhận máy giữ; dọn khi cuộc kết thúc). */
+  private readonly joinTimers = new Map<string, Set<() => void>>();
+  /** Giới hạn tần suất gửi mốc đo đạc của máy khách. */
+  private readonly clientEventsLimiter = new ClientEventsLimiter();
 
   constructor(
     private readonly store: CallStore,
@@ -372,6 +420,8 @@ export class RealtimeCalls {
     this.log = options.log ?? defaultCallLifecycleLog;
     this.connectDirectory = options.connectDirectory;
     this.connectEvents = options.connectEvents;
+    this.joinTimeoutMs = Math.max(0, options.joinTimeoutMs ?? CALL_JOIN_TIMEOUT_MS);
+    this.joinGraceMs = Math.max(0, options.joinGraceMs ?? CALL_JOIN_GRACE_MS);
   }
 
   /**
@@ -964,17 +1014,20 @@ export class RealtimeCalls {
       // Nhận bằng REST: chưa socket nào giữ người này. Nhịp tim (socket hoặc REST) giữ họ trong cuộc; im lặng quá hạn thì coi như đã rời.
       this.watch(entry, CALL_HEARTBEAT_TTL_MS, emit, 'heartbeat_lost');
     }
+    const again = seen.before ? statusOf(seen.before, userId) === 'joined' : false;
     this.lifecycle('call.accept', {
       tenantId,
       callId,
       userId,
       via,
       ok: true,
-      again: seen.before ? statusOf(seen.before, userId) === 'joined' : false,
+      again,
       sinceStartMs: this.sinceStart(outcome.call),
     });
     // Nhận ở một thiết bị: các thiết bị khác của người này (kể cả điện thoại đang đổ chuông) tắt chuông.
     this.pushCancels(tenantId, seen.before, outcome.call, userId);
+    // Hẹn kiểm "nhận rồi mà không vào được phòng" (chỉ làm gì khi máy chủ theo dõi được phòng LiveKit; xem `checkJoin`).
+    if (!again && !outcome.call.meeting && !outcome.call.connectedAt) this.scheduleJoinCheck(tenantId, callId, emit, this.joinTimeoutMs, 0);
     await this.broadcastState(tenantId, outcome.call, emit);
     return outcome;
   }
@@ -1114,8 +1167,14 @@ export class RealtimeCalls {
   async heartbeat(principal: TenantUserPrincipal, raw: unknown, socketId: string | null = null, emit?: CallEmitter): Promise<CallAck> {
     const callId = this.callIdOf(raw);
     if (!callId) return fail('invalid', 'Yêu cầu không hợp lệ.');
-    const call = await this.store.get(principal.tenantId, callId);
+    let call = await this.store.get(principal.tenantId, callId);
     if (!call) return fail('not_found', 'Cuộc gọi không còn.');
+    if (emit && this.ringOverdue(call)) {
+      // Hẹn giờ chuông đã mất (replica giữ nó vừa tắt): cho hết chuông ngay để người gọi không kẹt "Đang đổ chuông" mãi.
+      this.lifecycle('call.ring_overdue', { tenantId: principal.tenantId, callId, by: principal.userId, sinceStartMs: this.sinceStart(call) });
+      await this.expire(principal.tenantId, callId, emit);
+      call = (await this.store.get(principal.tenantId, callId)) ?? call;
+    }
     const status = statusOf(call, principal.userId);
     if (status === undefined) return fail('forbidden', 'Bạn không thuộc cuộc gọi này.');
     if (call.status !== 'ended' && (status === 'joined' || status === 'invited')) {
@@ -1236,6 +1295,220 @@ export class RealtimeCalls {
     }
   }
 
+  /* ------------------------------- phòng LiveKit và đo đạc máy khách ------------------------------- */
+
+  /**
+   * Sự kiện phòng LiveKit (webhook đã kiểm chữ ký ở `RealtimeLiveKitWebhookController`): ghi một dòng `call.media`; người vào/rời phòng thì cập nhật `inRoom`,
+   * `roomJoinedAt`, `connectedAt` (lần đầu hai người cùng có mặt) và phát `call.state` (người gọi thấy "đã kết nối" thay vì "đang kết nối"). Sự kiện khác chỉ
+   * đánh dấu theo dõi được phòng. Phòng họp bằng link chỉ ghi nhật ký. Không bao giờ ném.
+   */
+  async mediaEvent(event: CallMediaEvent, emit: CallEmitter): Promise<void> {
+    if (!this.enabled) return;
+    const ref = parseCallRoomName(event.roomName);
+    if (!ref) return;
+    const { tenantId, callId } = ref;
+    try {
+      const call = await this.store.get(tenantId, callId);
+      if (!call) return;
+      const identity = event.identity?.toLowerCase();
+      const member = identity ? call.participants.find((p) => p.userId.toLowerCase() === identity) : undefined;
+      this.lifecycle('call.media', {
+        tenantId,
+        callId,
+        kind: event.kind,
+        ...(member ? { userId: member.userId } : identity ? { outsider: true } : {}),
+        ...(event.track ? { track: `${event.track.type}:${event.track.source}${event.track.muted ? ':muted' : ''}` } : {}),
+        ...(event.reason ? { reason: event.reason } : {}),
+        sinceStartMs: this.sinceStart(call),
+      });
+      if (call.status === 'ended' || call.meeting) return;
+      const presence =
+        event.kind === 'participant_joined' ? true : event.kind === 'participant_left' || event.kind === 'participant_connection_aborted' ? false : undefined;
+      const at = new Date(this.now()).toISOString();
+      const outcome = await this.store.mutate<{ readonly call: CallState; readonly connectedNow: boolean } | null>(tenantId, callId, (current) => {
+        if (!current || current.status === 'ended' || current.meeting) return { result: null };
+        const next = presence !== undefined && identity ? withRoomPresence(current, identity, presence, at) : markMediaTracked(current);
+        return next ? { next, result: { call: next, connectedNow: !current.connectedAt && Boolean(next.connectedAt) } } : { result: null };
+      });
+      if (!outcome) return;
+      if (outcome.connectedNow) this.logConnected(tenantId, outcome.call, 'webhook');
+      // Chỉ phát khi cuộc đang diễn ra (đã có người nhận): lúc đang đổ chuông, việc người gọi vào phòng chẳng ai cần biết (đỡ phát thừa tới máy đang đổ chuông).
+      if (presence !== undefined && outcome.call.status === 'active') await this.broadcastState(tenantId, outcome.call, emit);
+    } catch {
+      // Webhook hỏng không được làm hỏng cuộc gọi.
+    }
+  }
+
+  /**
+   * Mốc đo đạc của máy khách (`POST calls/:id/events`, hợp đồng `call-telemetry.ts`): mỗi mốc một dòng `call.client` (giờ đã quy về đồng hồ máy chủ). Chỉ người
+   * thuộc cuộc gọi (kể cả cuộc vừa kết thúc: bản ghi còn giữ ít phút); sai dạng / không thuộc cuộc / quá tần suất thì bỏ lặng lẽ. `remote_audio` mà máy chủ chưa
+   * có `connectedAt` thì lấy làm mốc "hai bên có tiếng" (webhook trễ/mất hoặc chưa cấu hình). Không bao giờ ném.
+   */
+  async clientEvents(caller: { readonly tenantId: string; readonly userId: string }, rawCallId: unknown, raw: unknown, emit?: CallEmitter): Promise<void> {
+    try {
+      if (!this.enabled) return;
+      const { tenantId, userId } = caller;
+      const callId = parseUuid(rawCallId);
+      if (!callId) return;
+      const now = this.now();
+      const gate = this.clientEventsLimiter.take(`${tenantId}:${userId}`, now);
+      if (!gate.allowed) {
+        if (gate.first) this.lifecycle('call.client_dropped', { tenantId, callId, userId, reason: 'rate_limited' });
+        return;
+      }
+      const parsed = parseClientCallEvents(raw, now);
+      if (!parsed) {
+        this.lifecycle('call.client_dropped', { tenantId, callId, userId, reason: 'invalid' });
+        return;
+      }
+      const call = await this.store.get(tenantId, callId);
+      const member = call?.participants.find((p) => p.userId.toLowerCase() === userId.toLowerCase());
+      if (!call || !member) {
+        this.lifecycle('call.client_dropped', { tenantId, callId, userId, reason: call ? 'not_participant' : 'not_found' });
+        return;
+      }
+      const started = Date.parse(call.startedAt);
+      for (const event of parsed.events) {
+        this.lifecycle('call.client', {
+          tenantId,
+          callId,
+          userId: member.userId,
+          stage: event.stage,
+          ...(Number.isFinite(started) ? { sinceStartMs: Math.round(event.atMs - started) } : {}),
+          lagMs: Math.max(0, Math.round(now - event.atMs)),
+          clientAt: event.clientAt,
+          platform: parsed.platform,
+          ...(parsed.appVersion ? { appVersion: parsed.appVersion } : {}),
+          network: parsed.network,
+          ...(event.detail ? { detail: event.detail } : {}),
+        });
+      }
+      const heard = parsed.events.find((event) => event.stage === 'remote_audio');
+      if (heard && emit && !call.connectedAt && call.status !== 'ended' && call.answeredAt && !call.meeting) {
+        const updated = await this.store.mutate<CallState | null>(tenantId, callId, (current) => {
+          const next = current ? withClientConnected(current, heard.atMs, this.now()) : null;
+          return next ? { next, result: next } : { result: null };
+        });
+        if (updated) {
+          this.logConnected(tenantId, updated, 'client');
+          await this.broadcastState(tenantId, updated, emit);
+        }
+      }
+    } catch {
+      // Đo đạc hỏng không được làm hỏng cuộc gọi.
+    }
+  }
+
+  /** Mốc đo đạc của KHÁCH SVN Connect: chỉ cuộc gọi của chính khách (cuộc khác: bỏ lặng lẽ, như "không còn"). */
+  async customerClientEvents(customer: ConnectCustomerCaller, rawCallId: unknown, raw: unknown, emit?: CallEmitter): Promise<void> {
+    if (!this.connectEnabled) return;
+    const callId = parseUuid(rawCallId);
+    if (!callId) return;
+    try {
+      const call = await this.store.get(customer.tenantId, callId);
+      if (!call || !isConnectCustomer(call, customer.customerId)) return;
+    } catch {
+      return;
+    }
+    await this.clientEvents({ tenantId: customer.tenantId, userId: customer.customerId }, callId, raw, emit);
+  }
+
+  /** Một dòng `call.connected` khi lần đầu biết hai bên có tiếng: nhận máy → có tiếng mất bao lâu là con số quan trọng nhất để theo dõi. */
+  private logConnected(tenantId: string, call: CallState, via: 'webhook' | 'livekit_api' | 'client'): void {
+    const connected = call.connectedAt ? Date.parse(call.connectedAt) : Number.NaN;
+    const answered = call.answeredAt ? Date.parse(call.answeredAt) : Number.NaN;
+    const started = Date.parse(call.startedAt);
+    this.lifecycle('call.connected', {
+      tenantId,
+      callId: call.callId,
+      via,
+      ...(Number.isFinite(connected) && Number.isFinite(started) ? { sinceStartMs: Math.max(0, connected - started) } : {}),
+      ...(Number.isFinite(connected) && Number.isFinite(answered) ? { answerToConnectMs: Math.max(0, connected - answered) } : {}),
+    });
+  }
+
+  /** Hẹn kiểm "nhận máy mà không vào được phòng" sau `delayMs` (0 = tắt tính năng). */
+  private scheduleJoinCheck(tenantId: string, callId: string, emit: CallEmitter, delayMs: number, attempt: number): void {
+    if (this.joinTimeoutMs <= 0) return;
+    const set = this.joinTimers.get(callId) ?? new Set<() => void>();
+    const cancel = this.schedule(() => {
+      set.delete(cancel);
+      if (set.size === 0 && this.joinTimers.get(callId) === set) this.joinTimers.delete(callId);
+      void this.checkJoin(tenantId, callId, emit, attempt).catch(() => undefined);
+    }, delayMs);
+    set.add(cancel);
+    this.joinTimers.set(callId, set);
+  }
+
+  /**
+   * Đã có người nhận máy từ {@link joinTimeoutMs} trước mà hai bên vẫn chưa cùng có tiếng. Cẩn thận để KHÔNG cúp nhầm khi mạng chậm:
+   * - máy chủ không theo dõi được phòng của cuộc này (chưa cấu hình webhook / webhook hỏng): không làm gì, chạy như cũ;
+   * - còn người đang đổ chuông (cuộc nhóm): kiểm lại khi hết chuông;
+   * - HỎI THẲNG LiveKit (không tin riêng webhook): người vắng thật ra đã ở trong phòng (webhook trễ/mất) thì ghi nhận; đang nối dở (vào phòng rồi, ICE chưa
+   *   thông) thì chờ thêm {@link joinGraceMs} một lần; LiveKit không trả lời thì KHÔNG cúp;
+   * - vắng thật: kết thúc `failed` ("Không kết nối được"), ghi `call.join_timeout`.
+   */
+  private async checkJoin(tenantId: string, callId: string, emit: CallEmitter, attempt: number): Promise<void> {
+    const call = await this.store.get(tenantId, callId);
+    if (!call || call.status === 'ended' || call.meeting || call.connectedAt || !call.answeredAt) return;
+    const ringing = this.ringLeftMs(call);
+    if (ringing !== null) {
+      this.scheduleJoinCheck(tenantId, callId, emit, ringing + 1_000, attempt);
+      return;
+    }
+    if (!call.mediaTracked) return;
+    const absent = absentFromRoom(call);
+    if (absent.length === 0 || call.participants.filter((p) => p.status === 'joined').length < 2) return;
+    const fields = { tenantId, callId, attempt, sinceStartMs: this.sinceStart(call), sinceAnswerMs: Math.max(0, this.now() - Date.parse(call.answeredAt)) };
+    if (!this.media.participants) return;
+    let live: ReadonlyMap<string, boolean>;
+    try {
+      live = new Map((await this.media.participants(callRoomName(tenantId, callId))).map((p) => [p.identity.toLowerCase(), p.active] as const));
+    } catch {
+      // Không hỏi được LiveKit: không bao giờ cúp máy vì lý do này.
+      this.lifecycle('call.join_check', { ...fields, result: 'livekit_unavailable' });
+      return;
+    }
+    const at = new Date(this.now()).toISOString();
+    const activeIds = absent.filter((p) => live.get(p.userId.toLowerCase()) === true).map((p) => p.userId);
+    if (activeIds.length > 0) {
+      // Webhook trễ/mất: LiveKit nói họ đã ở trong phòng. Ghi nhận (có thể đủ hai người → đã kết nối).
+      const outcome = await this.store.mutate<{ readonly call: CallState; readonly connectedNow: boolean } | null>(tenantId, callId, (current) => {
+        if (!current || current.status === 'ended') return { result: null };
+        let next: CallState = current;
+        for (const userId of activeIds) next = withRoomPresence(next, userId, true, at) ?? next;
+        return next === current ? { result: null } : { next, result: { call: next, connectedNow: !current.connectedAt && Boolean(next.connectedAt) } };
+      });
+      this.lifecycle('call.join_check', { ...fields, result: 'present', userIds: activeIds });
+      if (outcome) {
+        if (outcome.connectedNow) this.logConnected(tenantId, outcome.call, 'livekit_api');
+        await this.broadcastState(tenantId, outcome.call, emit);
+        if (outcome.call.connectedAt) return;
+      }
+    }
+    const missing = absent.filter((p) => !activeIds.includes(p.userId));
+    if (missing.length === 0) return;
+    const joining = missing.filter((p) => live.has(p.userId.toLowerCase()));
+    if (joining.length > 0 && attempt === 0 && this.joinGraceMs > 0) {
+      this.lifecycle('call.join_check', { ...fields, result: 'joining', userIds: joining.map((p) => p.userId), graceMs: this.joinGraceMs });
+      this.scheduleJoinCheck(tenantId, callId, emit, this.joinGraceMs, 1);
+      return;
+    }
+    const seen: { before?: CallState } = {};
+    const ended = await this.store.mutate<CallState | null>(tenantId, callId, (current) => {
+      if (!current || current.status === 'ended' || current.connectedAt || current.meeting) return { result: null };
+      seen.before = current;
+      const next = finish(current, 'failed', at);
+      return { next, result: next };
+    });
+    if (!ended) return;
+    this.lifecycle('call.join_timeout', {
+      ...fields,
+      absent: missing.map((p) => `${p.userId}:${live.has(p.userId.toLowerCase()) ? 'joining' : 'absent'}`),
+    });
+    await this.afterChange(tenantId, ended, emit, { before: seen.before, cause: 'join_timeout' });
+  }
+
   /**
    * Trang chat của trợ lý máy tính (nơi đang đổ chuông thay cho web) vừa ngắt. Sau {@link DESKTOP_RECONNECT_GRACE_MS}, nếu người đó không
    * còn trợ lý nào nối và vẫn đang được mời vào một cuộc chưa kết thúc, gửi lại `call.incoming` với `ringOn: 'all'` (thời gian chuông còn
@@ -1270,6 +1543,30 @@ export class RealtimeCalls {
     }
   }
 
+  /** Có người đang được mời mà chuông đã quá hạn hẳn (hẹn giờ chuông lẽ ra đã chạy). */
+  private ringOverdue(call: CallState): boolean {
+    if (call.status === 'ended') return false;
+    const now = this.now();
+    return call.participants.some((p) => {
+      if (p.status !== 'invited') return false;
+      const invitedAt = Date.parse(p.invitedAt ?? call.startedAt);
+      return Number.isFinite(invitedAt) && now - invitedAt >= this.ringTimeoutMs + RING_OVERDUE_SLACK_MS;
+    });
+  }
+
+  /** Thời gian chuông còn lại lâu nhất trong những người đang được mời; không ai đang được mời thì `null`. */
+  private ringLeftMs(call: CallState): number | null {
+    const now = this.now();
+    let left: number | null = null;
+    for (const p of call.participants) {
+      if (p.status !== 'invited') continue;
+      const invitedAt = Date.parse(p.invitedAt ?? call.startedAt);
+      const remaining = Number.isFinite(invitedAt) ? Math.max(0, this.ringTimeoutMs - (now - invitedAt)) : 0;
+      left = left === null ? remaining : Math.max(left, remaining);
+    }
+    return left;
+  }
+
   /** Hẹn kiểm "người này còn sống trong cuộc không" sau `windowMs`; hẹn mới thay hẹn cũ. */
   private watch(entry: Tracked, windowMs: number, emit: CallEmitter, cause: string): void {
     const key = `${entry.callId}:${entry.userId}`;
@@ -1277,8 +1574,19 @@ export class RealtimeCalls {
     const since = this.now();
     const cancel = this.schedule(() => {
       if (this.liveness.get(key) === cancel) this.liveness.delete(key);
-      void this.checkAlive(entry, since, emit, cause).catch(() => undefined);
+      void this.checkAlive(entry, since, emit, cause).catch(() => this.retryAlive(entry, since, emit, cause));
     }, windowMs);
+    this.liveness.set(key, cancel);
+  }
+
+  /** Kiểm "còn sống" vừa lỗi (Valkey chập chờn, khoá cuộc gọi bận): thử lại MỘT lần sau 5 giây, để người đã mất không kẹt "đang trong cuộc" mãi. */
+  private retryAlive(entry: Tracked, since: number, emit: CallEmitter, cause: string): void {
+    const key = `${entry.callId}:${entry.userId}`;
+    if (this.liveness.has(key)) return;
+    const cancel = this.schedule(() => {
+      if (this.liveness.get(key) === cancel) this.liveness.delete(key);
+      void this.checkAlive(entry, since, emit, cause).catch(() => undefined);
+    }, 5_000);
     this.liveness.set(key, cancel);
   }
 
@@ -1449,8 +1757,15 @@ export class RealtimeCalls {
       // Chỉ lần chuyển sang "đã kết thúc" mới báo worker (gọi lại trên cuộc đã kết thúc thì bỏ; worker cũng idempotent theo callId).
       if (!cause?.before || cause.before.status !== 'ended') {
         this.logEnded(tenantId, call);
-        const answered = call.answeredAt ? Date.parse(call.answeredAt) : Number.NaN;
+        // Thời lượng tính từ lúc hai bên có tiếng (`connectedAt`) nếu biết; không theo dõi được phòng thì từ lúc nhận máy như trước.
+        const talkFrom = callTalkStartedAt(call);
+        const talk = talkFrom ? Date.parse(talkFrom) : Number.NaN;
         const ended = call.endedAt ? Date.parse(call.endedAt) : this.now();
+        const started = Date.parse(call.startedAt);
+        const offset = (iso: string | undefined) => {
+          const at = iso ? Date.parse(iso) : Number.NaN;
+          return Number.isFinite(at) && Number.isFinite(started) ? Math.max(0, at - started) : undefined;
+        };
         this.lifecycle('call.end', {
           tenantId,
           callId: call.callId,
@@ -1459,8 +1774,11 @@ export class RealtimeCalls {
           ...(cause?.cause ? { cause: cause.cause } : {}),
           mode: call.mode,
           media: call.media,
-          talkMs: Number.isFinite(answered) ? Math.max(0, ended - answered) : 0,
+          talkMs: Number.isFinite(talk) ? Math.max(0, ended - talk) : 0,
           sinceStartMs: this.sinceStart(call),
+          ...(call.answeredAt ? { answeredMs: offset(call.answeredAt) } : {}),
+          ...(call.connectedAt ? { connectedMs: offset(call.connectedAt) } : {}),
+          mediaTracked: call.mediaTracked === true,
           participants: call.participants.map((p) => `${p.userId}:${p.status}`),
         });
       }
@@ -1468,6 +1786,8 @@ export class RealtimeCalls {
       if (!cause?.before || cause.before.status !== 'ended') this.notifyMissed(tenantId, call, cause?.before);
       for (const cancel of this.ringTimers.get(call.callId) ?? []) cancel();
       this.ringTimers.delete(call.callId);
+      for (const cancel of this.joinTimers.get(call.callId) ?? []) cancel();
+      this.joinTimers.delete(call.callId);
       await Promise.allSettled(call.participants.map((p) => this.store.releaseUser(tenantId, p.userId, call.callId)));
       // Họp bằng link: phòng đóng thì link vẫn dùng được, người vào sau mở phòng mới.
       if (call.meeting) await this.store.releaseMeetingRoom(tenantId, call.meeting.id, call.callId).catch(() => undefined);
@@ -1526,6 +1846,7 @@ export class RealtimeCalls {
         mode: call.mode,
         startedAt: call.startedAt,
         ...(call.answeredAt ? { answeredAt: call.answeredAt } : {}),
+        ...(call.answeredAt && call.connectedAt ? { connectedAt: call.connectedAt } : {}),
         endedAt,
         endReason: call.endReason ?? 'hangup',
         participants: call.participants.map((p) => ({
@@ -1570,6 +1891,7 @@ export class RealtimeCalls {
         media: call.media,
         startedAt: call.startedAt,
         ...(call.answeredAt ? { answeredAt: call.answeredAt } : {}),
+        ...(call.answeredAt && call.connectedAt ? { connectedAt: call.connectedAt } : {}),
         endedAt,
         endReason: call.endReason ?? 'hangup',
         participants,

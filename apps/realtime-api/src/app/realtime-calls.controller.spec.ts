@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { TokenVerifier } from 'livekit-server-sdk';
 import { RealtimeCallsController } from './realtime-calls.controller';
 import { RealtimeOriginPolicy } from './realtime.gateway';
@@ -138,6 +139,30 @@ describe('RealtimeCallsController', () => {
       const heartbeat = jest.fn().mockResolvedValue({ ok: true, call: state });
       expect(await controller({ heartbeat }).heartbeat(request, CALL)).toEqual({ ok: true, call: state });
       expect(heartbeat).toHaveBeenCalledWith(principal, { callId: CALL }, null, expect.any(Object));
+    });
+  });
+
+  describe('calls/:id/events (đo đạc máy khách)', () => {
+    const body = { platform: 'web', events: [{ stage: 'answer_tapped', at: '2026-12-22T01:00:09.000Z' }] };
+
+    it('người dùng lấy từ phiên (không từ thân), chuyển nguyên thân JSON đã parse; chưa đăng nhập 401; Origin lạ 403', async () => {
+      const clientEvents = jest.fn(async () => undefined);
+      await expect(controller({ clientEvents }).events(request, CALL, body)).resolves.toBeUndefined();
+      expect(clientEvents).toHaveBeenCalledWith({ tenantId: 't1', userId: 'u1' }, CALL, body, expect.any(Object));
+      await expect(controller({ clientEvents }, jest.fn().mockRejectedValue(new Error('x'))).events(request, CALL, body)).rejects.toMatchObject({ status: 401 });
+      const evil = { headers: { cookie: 'ep_access=abc', origin: 'https://evil.example' } } as never;
+      await expect(controller({ clientEvents }).events(evil, CALL, body)).rejects.toMatchObject({ status: 403 });
+      expect(clientEvents).toHaveBeenCalledTimes(1);
+    });
+
+    it('thân text/plain (sendBeacon lúc đóng trang): đọc thân gốc rồi parse; thân rác thì chuyển null (RealtimeCalls tự bỏ)', async () => {
+      const clientEvents = jest.fn(async () => undefined);
+      const beacon = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { headers: { cookie: 'ep_access=abc', 'content-type': 'text/plain' } });
+      await controller({ clientEvents }).events(beacon as never, CALL, undefined);
+      expect(clientEvents).toHaveBeenLastCalledWith({ tenantId: 't1', userId: 'u1' }, CALL, body, expect.any(Object));
+      const junk = Object.assign(Readable.from([Buffer.from('không phải json')]), { headers: { cookie: 'ep_access=abc' } });
+      await controller({ clientEvents }).events(junk as never, CALL, undefined);
+      expect(clientEvents).toHaveBeenLastCalledWith({ tenantId: 't1', userId: 'u1' }, CALL, null, expect.any(Object));
     });
   });
 

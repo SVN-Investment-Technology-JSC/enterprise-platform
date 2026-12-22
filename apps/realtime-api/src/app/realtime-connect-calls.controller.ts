@@ -29,7 +29,9 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { CONNECT_CUSTOMER_TOKEN_TTL_SECONDS, RealtimeCalls, type CallEmitter, type ConnectCustomerCaller } from './realtime-calls';
+import { CALL_CLIENT_EVENTS_MAX_BYTES } from './realtime-call-telemetry';
 import { RealtimeConnect } from './realtime-connect';
+import { readJsonBody } from './realtime-http-body';
 import { callTokenTtlSeconds, createCallToken, liveKitConfig } from './realtime-livekit';
 import { readCookie } from './realtime-runtime';
 import { RealtimeGateway, RealtimeOriginPolicy } from './realtime.gateway';
@@ -145,6 +147,16 @@ export class RealtimeConnectCallsController {
     } catch {
       return failure('unavailable', 'Chưa xử lý được cuộc gọi, vui lòng thử lại.');
     }
+  }
+
+  /** Mốc đo đạc của máy khách (như `POST /api/realtime/v1/calls/:id/events`): chỉ cuộc gọi của chính khách; luôn 204. */
+  @Post(':callId/events')
+  @HttpCode(204)
+  @Header('Cache-Control', 'no-store')
+  async events(@Req() request: Request, @Param('callId') callId: string, @Body() body: unknown): Promise<void> {
+    const customer = await this.customer(request, true);
+    const payload = await readJsonBody(request, body, CALL_CLIENT_EVENTS_MAX_BYTES);
+    await this.calls.customerClientEvents(customer, callId, payload, this.emitter());
   }
 
   @Post(':callId/token')

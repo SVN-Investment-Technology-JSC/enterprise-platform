@@ -1,5 +1,6 @@
-import { AccessToken, RoomServiceClient, TrackType } from 'livekit-server-sdk';
+import { AccessToken, ParticipantInfo_State, RoomServiceClient, TrackType, WebhookReceiver } from 'livekit-server-sdk';
 import { CALL_DEFAULT_MAX_PARTICIPANTS } from '@enterprise-platform/contracts-realtime';
+import type { LiveKitWebhookShape } from './realtime-call-media';
 import type { CallMediaAdmin } from './realtime-call-ports';
 
 /** Biến môi trường của hệ gọi (xem docs/internal-calls.md). Khoá/bí mật KHÔNG nằm trong mã nguồn. */
@@ -110,10 +111,58 @@ export class LiveKitMediaAdmin implements CallMediaAdmin {
       await this.client.deleteRoom(roomName);
     } catch (error) {
       // Phòng chưa từng được tạo / đã đóng: coi như xong.
-      if (/not.?found|does not exist/i.test(String((error as { message?: string })?.message ?? ''))) return;
+      if (roomGone(error)) return;
       throw error;
     }
   }
+
+  /** Ai đang ở trong phòng và đã thông đường tiếng chưa (ICE đã nối = `ACTIVE`). Phòng không có = rỗng; LiveKit không trả lời (quá 5 giây) thì ném. */
+  async participants(roomName: string): Promise<readonly { readonly identity: string; readonly active: boolean }[]> {
+    try {
+      const list = await withTimeout(this.client.listParticipants(roomName), LIVEKIT_QUERY_TIMEOUT_MS);
+      return list.map((participant) => ({ identity: participant.identity.toLowerCase(), active: participant.state === ParticipantInfo_State.ACTIVE }));
+    } catch (error) {
+      if (roomGone(error)) return [];
+      throw error;
+    }
+  }
+}
+
+/** Hỏi LiveKit quá chừng này thì coi như không trả lời. */
+const LIVEKIT_QUERY_TIMEOUT_MS = 5_000;
+
+function roomGone(error: unknown): boolean {
+  return /not.?found|does not exist/i.test(String((error as { message?: string })?.message ?? ''));
+}
+
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('LiveKit không trả lời.')), ms);
+    timer.unref?.();
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+/** Thân webhook lớn hơn chừng này thì bỏ (sự kiện phòng của LiveKit chỉ vài KB). */
+export const LIVEKIT_WEBHOOK_MAX_BYTES = 64 * 1024;
+
+/**
+ * Kiểm chữ ký webhook của LiveKit: tiêu đề `Authorization` là JWT ký bằng API secret (đúng cặp khoá của realtime-api), có claim `sha256` = băm của THÂN GỐC
+ * (chưa parse). Sai chữ ký / thân bị sửa / hết hạn thì NÉM. Trả sự kiện đã đọc (protobuf của livekit-server-sdk, đọc qua {@link LiveKitWebhookShape}).
+ */
+export async function verifyLiveKitWebhook(config: LiveKitConfig, body: string, authorization: string | undefined): Promise<LiveKitWebhookShape> {
+  const token = typeof authorization === 'string' ? authorization.replace(/^Bearer\s+/i, '').trim() : '';
+  if (!token) throw new Error('Thiếu chữ ký webhook.');
+  return new WebhookReceiver(config.apiKey, config.apiSecret).receive(body, token);
 }
 
 /** Không có LiveKit (chưa cấu hình): mọi thao tác quản trị là no-op; tính năng gọi vốn đã tắt nên không bao giờ tới đây. */
