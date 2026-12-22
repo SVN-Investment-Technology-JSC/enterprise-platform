@@ -37,8 +37,9 @@ export class RealtimeCallsController {
     @Inject(REALTIME_AUTH_CLIENT) private readonly auth: RealtimeAuthClient,
     private readonly calls: RealtimeCalls,
     @Optional() @Inject(MeetingGuestTokens) private readonly guestTokens?: MeetingGuestTokens | null,
-    @Optional() private readonly gateway?: RealtimeGateway | null,
-    @Optional() private readonly origins?: RealtimeOriginPolicy | null,
+    // @Inject bắt buộc: không có nó TypeScript ghi kiểu `X | null` thành Object và Nest tiêm undefined (REST không báo ai, không kiểm Origin).
+    @Optional() @Inject(RealtimeGateway) private readonly gateway?: RealtimeGateway | null,
+    @Optional() @Inject(RealtimeOriginPolicy) private readonly origins?: RealtimeOriginPolicy | null,
   ) {}
 
   /** Giao diện hỏi trước khi hiện nút gọi. */

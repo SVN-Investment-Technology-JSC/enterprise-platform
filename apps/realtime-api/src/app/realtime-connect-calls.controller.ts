@@ -56,8 +56,9 @@ export class RealtimeConnectCallsController {
   constructor(
     private readonly calls: RealtimeCalls,
     @Optional() @Inject(RealtimeConnect) private readonly connect?: RealtimeConnect | null,
-    @Optional() private readonly gateway?: RealtimeGateway | null,
-    @Optional() private readonly origins?: RealtimeOriginPolicy | null,
+    // @Inject bắt buộc: không có nó TypeScript ghi kiểu `X | null` thành Object và Nest tiêm undefined (REST của khách không báo ai).
+    @Optional() @Inject(RealtimeGateway) private readonly gateway?: RealtimeGateway | null,
+    @Optional() @Inject(RealtimeOriginPolicy) private readonly origins?: RealtimeOriginPolicy | null,
   ) {}
 
   @Get('config')

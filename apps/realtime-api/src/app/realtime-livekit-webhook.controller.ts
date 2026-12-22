@@ -1,4 +1,4 @@
-import { Controller, Header, HttpCode, NotFoundException, Optional, Post, Req, UnauthorizedException } from '@nestjs/common';
+import { Controller, Header, HttpCode, Inject, NotFoundException, Optional, Post, Req, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import { mediaEventOf, type LiveKitWebhookShape } from './realtime-call-media';
 import { RealtimeCalls, type CallEmitter } from './realtime-calls';
@@ -21,7 +21,8 @@ export class RealtimeLiveKitWebhookController {
 
   constructor(
     private readonly calls: RealtimeCalls,
-    @Optional() private readonly gateway?: RealtimeGateway | null,
+    // @Inject bắt buộc: không có nó TypeScript ghi kiểu `X | null` thành Object và Nest tiêm undefined.
+    @Optional() @Inject(RealtimeGateway) private readonly gateway?: RealtimeGateway | null,
   ) {}
 
   @Post('webhook')
