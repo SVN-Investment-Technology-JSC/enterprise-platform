@@ -1,7 +1,7 @@
 'use client';
 
 import { AppIcon, useBrandSlot, useRealtimeStatus } from '@enterprise-platform/shared-ui';
-import { BellRing, Bot, Briefcase, CheckCircle2, Maximize2, MessageCircle, Minimize2, Settings, ShieldAlert, Wifi, WifiOff, X } from 'lucide-react';
+import { BellRing, Bot, Briefcase, CheckCircle2, Headset, Maximize2, MessageCircle, Minimize2, Settings, ShieldAlert, Wifi, WifiOff, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AssistantPane, useAssistantAvailable } from './assistant-pane';
 import { useChat } from './chat-context';
@@ -13,6 +13,7 @@ import { CreateGroupDialog } from './group-dialog';
 import { ListResizer, useListWidth } from './list-resizer';
 import { PanelResizer, usePanelSize } from './panel-resizer';
 import { useChatExtraTab } from './chat-extra-tab.client';
+import { useListSegment } from './chat-list-segment';
 import { usePeople } from './people-directory';
 import { ThreadView } from './thread-view';
 import { WorkInboxList } from './work-inbox-list';
@@ -169,6 +170,19 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
   // mục đang mở) nằm ở ChatProvider để biểu tượng chat đếm được cả khi khung đóng.
   const { source: listSource, items: externalItems, activeId: activeExternal, open: openExternal, close: closeExternal, reload: reloadExternal, viewer } = external;
   const active = activeExternal ? null : (conversations.find((conversation) => conversation.id === activeId) ?? null);
+  // Tab con "Nội bộ | Khách hàng" của cột danh sách: chỉ khi có nguồn khách (chưa có/mất nguồn thì coi như Nội bộ, không hiện thanh tab con).
+  const [savedSegment, setSegment] = useListSegment();
+  const segment = listSource ? savedSegment : 'internal';
+  // Danh sách theo cuộc đang mở: mở hội thoại khách (bấm thông báo, liên kết, app gửi "open") thì sang tab Khách hàng, mở cuộc nội bộ thì sang Nội bộ.
+  // Chỉ chạy khi cuộc đang mở ĐỔI (kể cả lúc dựng), không chạy lại khi nguồn khách vừa nạp xong, nên tự bấm đổi tab con trong lúc một cuộc đang mở
+  // không bị kéo ngược lại và tab đã nhớ không bị ghi đè lúc mở trang.
+  const activeInternalId = active?.id ?? null;
+  useEffect(() => {
+    if (activeExternal) setSegment('customers');
+  }, [activeExternal, setSegment]);
+  useEffect(() => {
+    if (activeInternalId) setSegment('internal');
+  }, [activeInternalId, setSegment]);
   // Mặc định như trước khi có thanh kéo: khung nổi 312px, trang riêng 300px (người dùng tự nới bằng thanh kéo).
   const defaultListWidth = page ? 300 : 312;
   const [listWidth, setListWidth] = useListWidth(defaultListWidth);
@@ -193,13 +207,14 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
     [byId, myId],
   );
 
-  // Mở khung lần đầu mà chưa chọn cuộc nào: mở cuộc chung toàn công ty (màn hình rộng).
+  // Mở khung lần đầu mà chưa chọn cuộc nào: mở cuộc chung toàn công ty (màn hình rộng). Đang nhớ tab con Khách hàng thì để trống, chờ chọn khách
+  // (xét tab đã nhớ chứ không xét `segment`: nguồn khách nạp sau, không để lúc chưa nạp lỡ mở cuộc chung rồi kéo tab con về Nội bộ).
   useEffect(() => {
-    if (!shown || activeId || activeExternal || conversations.length === 0 || workTab || workUnavailable || assistantTab) return;
+    if (!shown || activeId || activeExternal || conversations.length === 0 || workTab || workUnavailable || assistantTab || savedSegment === 'customers') return;
     // Màn hẹp (một cột) thì để danh sách hiện trước. Ngưỡng một cột: khung nổi 720px, trang riêng 560px (xem chat.module.scss).
     if (typeof window !== 'undefined' && window.matchMedia?.(page ? '(max-width: 559px)' : '(max-width: 720px)').matches) return;
     setActiveId(conversations[0].id);
-  }, [activeExternal, activeId, assistantTab, conversations, page, shown, setActiveId, workTab, workUnavailable]);
+  }, [activeExternal, activeId, assistantTab, conversations, page, savedSegment, shown, setActiveId, workTab, workUnavailable]);
 
   // Esc đóng khung (bảng nổi bên trong tự chặn Esc trước khi tới đây).
   useEffect(() => {
@@ -356,6 +371,16 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
                   }
                 : undefined
             }
+            segments={
+              listSource
+                ? {
+                    active: segment,
+                    onChange: setSegment,
+                    // Số của tab Tin nhắn (provider) đã gồm tin khách: tách ra cho từng tab con.
+                    unread: { internal: Math.max(0, messagesUnread - external.unread), customers: external.unread },
+                  }
+                : undefined
+            }
           />
         )}
         <ListResizer width={listWidth} onChange={setListWidth} defaultWidth={defaultListWidth} />
@@ -375,6 +400,14 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
           <listSource.Thread key={`external:${activeExternal}`} id={activeExternal} me={viewer} onBack={closeExternal} onChanged={reloadExternal} onOpen={openExternal} />
         ) : active ? (
           <ThreadView key={active.id} conversation={active} onBack={() => setActiveId(null)} />
+        ) : segment === 'customers' ? (
+          <section className={styles.thread}>
+            <div className={styles.empty}>
+              <Headset aria-hidden="true" />
+              <strong>Chọn một khách hàng</strong>
+              Hội thoại với khách hàng của bạn hiện ở cột bên trái.
+            </div>
+          </section>
         ) : (
           <section className={styles.thread}>
             <div className={styles.empty}>

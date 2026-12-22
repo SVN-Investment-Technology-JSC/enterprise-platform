@@ -467,6 +467,80 @@ $danger: var(--ept-danger-500, #dc2626);
   padding: 10px;
 }
 
+/* Tab con "Nội bộ | Khách hàng" đầu cột danh sách (chỉ khi có hội thoại khách): kiểu segmented gọn, tab đang chọn nền trắng + gạch nhấn màu chủ đạo. */
+.segments {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  margin: 10px 10px 0;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--ept-neutral-200, #eceff3);
+}
+
+.segment {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ept-neutral-600, #475569);
+  font: inherit;
+  font-size: var(--fs-small, 13px);
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    color: $text;
+    background: color-mix(in srgb, #ffffff 55%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid $accent-strong;
+    outline-offset: -2px;
+  }
+}
+
+.segmentActive {
+  background: $surface;
+  color: $text;
+  box-shadow:
+    inset 0 -2px 0 $accent,
+    0 1px 2px rgba(15, 23, 42, 0.12);
+
+  &:hover {
+    background: $surface;
+  }
+}
+
+.segmentLabel {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.segmentBadge {
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9999px;
+  background: $danger;
+  color: #ffffff;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
 .search {
   display: flex;
   flex: 1;
