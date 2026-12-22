@@ -6,3 +6,4 @@ export * from './screen-agent-result';
 export * from './screen-agent-storage';
 export * from './screen-agent-controller';
 export * from './screen-agent-hud';
+export * from './use-ask-island';
