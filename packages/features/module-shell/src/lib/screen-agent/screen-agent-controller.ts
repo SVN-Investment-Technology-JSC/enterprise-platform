@@ -15,6 +15,7 @@ import {
   patchAntdElements,
   selectAntdOption,
 } from './antd-patch';
+import { hideElementMarks } from './element-marks';
 import { withHudHitThrough } from './hud-hit-test';
 import {
   classifyElementRisk,
@@ -533,6 +534,7 @@ export class ErpScreenAgent {
         };
       }
 
+      hideElementMarks();
       pageController = new ControllerClass({
         enableMask: true,
         interactiveBlacklist: buildInteractiveBlacklist(),
