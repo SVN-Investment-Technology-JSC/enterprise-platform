@@ -20,7 +20,7 @@ import {
   PROJECT_SEARCH_FIELDS,
   PROJECT_SEARCH_LABELS,
   PROJECT_SEARCH_MAX_LENGTH,
-  matchProjectSearch,
+  projectSearchScore,
   type ProjectSearchField,
 } from '../project-search.model';
 import {
@@ -793,19 +793,22 @@ export function ProjectsListView({
     setSelected(new Set());
   };
 
-  const visible = useMemo(
-    () =>
-      inTab.filter((project) => {
-        const today = new Date();
-        if (statusFilter && project.status !== statusFilter) return false;
-        if (typeFilter && (project.projectType ?? '') !== typeFilter) return false;
-        if (tagFilter && !(project.tagIds ?? []).includes(tagFilter)) return false;
-        if (customerFilter && (project.customerId ?? '') !== customerFilter) return false;
-        if (!matchCreatedRange(project.createdAt, createdRange, today)) return false;
-        return matchProjectSearch(project, { q: searchQuery, fields: searchFields }, searchContext);
-      }),
-    [inTab, statusFilter, typeFilter, tagFilter, customerFilter, createdRange, searchQuery, searchFields, searchContext],
-  );
+  // Điểm liên quan với ô tìm (0 = không khớp); đang tìm mà chưa chọn sắp theo cột thì dự án liên quan nhất lên đầu mỗi nhóm.
+  const { visible, searchRank } = useMemo(() => {
+    const today = new Date();
+    const rank = new Map<string, number>();
+    const rows = inTab.filter((project) => {
+      if (statusFilter && project.status !== statusFilter) return false;
+      if (typeFilter && (project.projectType ?? '') !== typeFilter) return false;
+      if (tagFilter && !(project.tagIds ?? []).includes(tagFilter)) return false;
+      if (customerFilter && (project.customerId ?? '') !== customerFilter) return false;
+      if (!matchCreatedRange(project.createdAt, createdRange, today)) return false;
+      const score = projectSearchScore(project, { q: searchQuery, fields: searchFields }, searchContext);
+      rank.set(project.id, score);
+      return score > 0;
+    });
+    return { visible: rows, searchRank: searchQuery.trim() ? rank : undefined };
+  }, [inTab, statusFilter, typeFilter, tagFilter, customerFilter, createdRange, searchQuery, searchFields, searchContext]);
 
   // Quay về từ một dự án: mở nhóm chứa nó (nếu người dùng đã thu gọn) rồi đưa dòng đó vào giữa khung nhìn. Dấu "Vừa xem"
   // tự tắt sau một lúc hoặc khi người dùng bấm vào đâu đó.
@@ -859,7 +862,11 @@ export function ProjectsListView({
       },
     };
     for (const rows of byType.values()) {
-      rows.sort((a, b) => (columnSort ? compareByColumn(columnSort, lookups, a, b) : 0) || compareNewestFirst(a, b));
+      rows.sort(
+        (a, b) =>
+          (columnSort ? compareByColumn(columnSort, lookups, a, b) : searchRank ? (searchRank.get(b.id) ?? 0) - (searchRank.get(a.id) ?? 0) : 0) ||
+          compareNewestFirst(a, b),
+      );
     }
     return [...byType.entries()].sort(([a], [b]) => {
       // "Chưa phân loại" xuống cuối; còn lại xếp theo chữ cái tiếng Việt.
@@ -867,7 +874,7 @@ export function ProjectsListView({
       if (b === UNCLASSIFIED) return -1;
       return a.localeCompare(b, 'vi');
     });
-  }, [visible, flatList, columnSort, customerOf, tags]);
+  }, [visible, flatList, columnSort, customerOf, tags, searchRank]);
 
   /** Số dự án đang chạy / đã hoàn thành trong phần đang hiện, cho dòng tóm tắt. */
   const { activeCount, completedCount } = useMemo(() => {
