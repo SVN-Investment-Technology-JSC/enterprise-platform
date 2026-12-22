@@ -50,7 +50,6 @@ export function ImageViewer({ url, name, onClose }: { url: string; name: string;
         </button>
       </div>
       <div className={zoomed ? `${styles.viewerStage} ${styles.viewerStageZoom}` : styles.viewerStage}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           className={zoomed ? styles.viewerImgZoom : styles.viewerImg}
           src={url}
