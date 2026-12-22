@@ -64,6 +64,19 @@ describe('SVN Connect: socket khách', () => {
     await mobile.gateway.handleConnection(app);
     expect(app.join).toHaveBeenCalledTimes(1);
     mobile.gateway.handleDisconnect(app);
+    // App thật (Dart) không gửi Origin lẫn cookie: thẻ auth.token hợp lệ là đủ; không thẻ / thẻ giả thì ngắt.
+    const native = build();
+    const nativeApp = socket({}, { token });
+    await native.gateway.handleConnection(nativeApp);
+    expect(nativeApp.join.mock.calls.map(([room]) => room)).toEqual([connectCustomerRoom(TENANT, ACCOUNT)]);
+    native.gateway.handleDisconnect(nativeApp);
+    for (const auth of [{}, { token: 'cx1.abc.def' }]) {
+      const { gateway } = build();
+      const bare = socket({}, auth);
+      await gateway.handleConnection(bare);
+      expect(bare.join).not.toHaveBeenCalled();
+      expect(bare.disconnect).toHaveBeenCalledWith(true);
+    }
 
     for (const [label, client, state] of [
       ['phiên đã thu hồi', socket({ ...origin, cookie: `ep_connect=${token}` }), 'dead'],

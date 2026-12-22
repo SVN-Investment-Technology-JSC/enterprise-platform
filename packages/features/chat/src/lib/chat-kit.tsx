@@ -5,6 +5,7 @@ import { ArrowDown, ArrowLeft, BellOff, Pin } from 'lucide-react';
 import { forwardRef, useEffect, useState, type CSSProperties, type ReactNode, type UIEventHandler } from 'react';
 import { fileIcon, useFittedImage } from './attachments';
 import { formatBytes } from './chat-model';
+import { ListResizer, useListWidth } from './list-resizer';
 import styles from './chat.module.scss';
 import groupStyles from './group-info.module.scss';
 import { useInView } from './use-in-view';
@@ -25,9 +26,18 @@ export function ChatPageFrame({ label, className, children }: { readonly label: 
   );
 }
 
-/** Thân hai cột (danh sách | cuộc đang mở). `threadOpen`: màn hẹp ẩn danh sách, hiện cuộc đang mở (có nút quay lại). */
+/**
+ * Thân hai cột (danh sách | cuộc đang mở). `threadOpen`: màn hẹp ẩn danh sách, hiện cuộc đang mở (có nút quay lại).
+ * Màn rộng có thanh kéo giữa hai cột như chat nội bộ (kéo chuột/mũi tên trái phải, nhớ bề rộng trên máy).
+ */
 export function ChatPageBody({ threadOpen, children }: { readonly threadOpen: boolean; readonly children: ReactNode }) {
-  return <div className={[styles.body, threadOpen ? styles.bodyThreadOpen : ''].filter(Boolean).join(' ')}>{children}</div>;
+  const [listWidth, setListWidth] = useListWidth();
+  return (
+    <div className={[styles.body, threadOpen ? styles.bodyThreadOpen : '', styles.bodyResizable].filter(Boolean).join(' ')} style={{ '--chat-list-w': `${listWidth}px` } as CSSProperties}>
+      {children}
+      <ListResizer width={listWidth} onChange={setListWidth} />
+    </div>
+  );
 }
 
 /** Cột danh sách: phần đầu tuỳ ý (`head`), hàng công cụ (ô tìm, nút) và danh sách cuộn. */

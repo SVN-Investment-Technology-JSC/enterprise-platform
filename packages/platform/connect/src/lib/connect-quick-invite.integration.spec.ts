@@ -92,8 +92,10 @@ integration('SVN Connect: mời khách nhanh từ khung chat (PostgreSQL tạm)'
     await chat.send(tenantId, viewer, res.conversationId, { body: 'Dạ em chào chị' });
     const page = await chat.page(tenantId, viewer, res.conversationId, {});
     expect(page.messages.map((m) => m.body)).toEqual(['Chào em', 'Dạ em chào chị']);
-    // Link cá nhân đã gắn thiết bị đầu tiên: người khác mở lại không vào được.
-    await rejects(guestStart(A(), codeOf(res.path), 'Kẻ lạ'), 409);
+    // Link cá nhân mở được trên nhiều thiết bị cùng lúc (điện thoại + web): máy thứ hai vào ĐÚNG tài khoản và hội thoại đó, không tạo khách mới.
+    const second = await guestStart(A(), codeOf(res.path), 'Tên khác');
+    expect(second.principal.accountId).toBe(principal.accountId);
+    expect((await h.customers.list(second.principal)).items.map((c) => c.id)).toContain(res.conversationId);
   });
 
   it('phạm vi người chỉ có quyền mời: chỉ khách của mình (không thấy khách "Toàn công ty" của người khác, không thấy Chờ nhận); người không có quyền nào bị chặn', async () => {
@@ -193,8 +195,8 @@ integration('SVN Connect: mời khách nhanh từ khung chat (PostgreSQL tạm)'
     const res = await h.staff.quickInvite(sale, { phone, displayName: 'Chú Bảy' }, A().slug);
     const first = await guestStart(A(), codeOf(res.path));
     const accountId = first.principal.accountId;
-    // Máy khác mở lại link cũ: bị từ chối (link gắn thiết bị đầu tiên) như trước.
-    await rejects(guestStart(A(), codeOf(res.path)), 409);
+    // Máy khác mở lại link cũ: vào được đúng tài khoản (link cá nhân không còn gắn một thiết bị).
+    expect((await guestStart(A(), codeOf(res.path))).principal.accountId).toBe(accountId);
 
     const old = await h.staff.reentryLink(sale, accountId, A().slug);
     expect(old).toMatchObject({ zalo: 'off', path: expect.stringMatching(new RegExp(`^/${A().slug}/moi/[A-Za-z0-9_-]{20,}$`)) });
@@ -210,8 +212,8 @@ integration('SVN Connect: mời khách nhanh từ khung chat (PostgreSQL tạm)'
     await rejects(guestStart(A(), codeOf(link.path)), 404);
     const accounts = await A().pool.query(`SELECT count(*)::int AS n FROM connect_schema.customer_accounts a JOIN connect_schema.customer_identities i ON i.account_id = a.id WHERE i.subject = $1`, [`+84${phone.slice(1)}`]);
     expect(accounts.rows[0].n).toBe(1);
-    // Hai phiên (máy cũ, máy mới) cùng tài khoản; nhật ký ghi cả việc cấp link và việc vào lại.
-    expect((await A().pool.query(`SELECT count(*)::int AS n FROM connect_schema.customer_sessions WHERE account_id = $1 AND revoked_at IS NULL`, [accountId])).rows[0].n).toBe(2);
+    // Ba phiên (máy đầu, máy thứ hai mở link cũ, máy vào bằng link vào lại) cùng tài khoản; nhật ký ghi cả việc cấp link và việc vào lại.
+    expect((await A().pool.query(`SELECT count(*)::int AS n FROM connect_schema.customer_sessions WHERE account_id = $1 AND revoked_at IS NULL`, [accountId])).rows[0].n).toBe(3);
     const audit = (await A().pool.query<{ action: string }>(`SELECT action FROM connect_schema.audit_logs WHERE target_id::text = $1`, [accountId])).rows.map((r) => r.action);
     expect(audit).toEqual(expect.arrayContaining(['customer.reentry-link', 'customer.reentry']));
     // Hết hạn: không vào được.

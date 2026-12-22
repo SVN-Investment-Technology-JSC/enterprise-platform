@@ -36,8 +36,8 @@ integration('SVN Connect: luồng màn Khách hàng làm lại (PostgreSQL tạm
   const sales = (label: string) => A().newStaff(label, [], ['connect.inbox.view', 'connect.invite.manage']);
   const ids = async (p: StaffPrincipal, tab: string) => (await h.staff.conversations(p, { tab })).map((c) => c.id);
 
-  async function enter(tenant: TestTenant, code: string, name?: string, deviceAccountId?: string) {
-    const issued = await h.auth.startGuest({ tenantCode: tenant.slug, invitationCode: code, ...(name ? { displayName: name } : {}) }, CTX(freshIp()), deviceAccountId);
+  async function enter(tenant: TestTenant, code: string, name?: string) {
+    const issued = await h.auth.startGuest({ tenantCode: tenant.slug, invitationCode: code, ...(name ? { displayName: name } : {}) }, CTX(freshIp()));
     const claims = h.tokens.verify(issued.accessToken);
     const principal: CustomerPrincipal = { kind: 'customer', tenantId: tenant.id, accountId: claims?.accountId as string, sessionId: claims?.sessionId as string, displayName: name ?? 'Khách' };
     return { issued, principal };
@@ -101,8 +101,8 @@ integration('SVN Connect: luồng màn Khách hàng làm lại (PostgreSQL tạm
     expect(welcome[0]).toMatchObject({ senderType: 'staff', senderId: owner.userId, senderName: 'Hồ Thọ' });
     // Khách thấy tên nhân viên đang chat (người đã nhắn) trong danh sách người của hội thoại.
     expect(page.people.some((p) => p.id === owner.userId && p.displayName === 'Hồ Thọ')).toBe(true);
-    // Mở lại link trên chính thiết bị đó: không chào lần nữa.
-    await enter(A(), created.code, undefined, principal.accountId);
+    // Mở lại link (thiết bị đó hay máy khác): vào ĐÚNG tài khoản cũ, không chào lần nữa.
+    expect((await enter(A(), created.code)).principal.accountId).toBe(principal.accountId);
     expect((await h.customers.chat.page(A().id, customerViewer(principal), created.conversationId, {})).messages.filter((m) => m.body.startsWith('Chào anh chị'))).toHaveLength(1);
     // QR công ty: chưa ai phụ trách, người gửi là tên công ty.
     const link = await h.staff.companyLink(boss, A().slug);

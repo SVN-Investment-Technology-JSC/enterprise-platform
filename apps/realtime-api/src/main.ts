@@ -7,6 +7,7 @@ import { RealtimeDeliveryConsumer } from './app/realtime-delivery';
 import { RedisStreamsIoAdapter } from './app/realtime-io.adapter';
 import { MeetingGuestTokens } from './app/realtime-meeting-guests';
 import { RealtimeOriginPolicy } from './app/realtime.gateway';
+import { RealtimeConnect } from './app/realtime-connect';
 import { RealtimeMetrics } from './app/realtime-health';
 import type { RealtimeAuthClient } from './app/realtime-runtime';
 import { operationalLog } from './app/realtime-operational';
@@ -36,6 +37,7 @@ async function bootstrap() {
   app.useWebSocketAdapter(new RedisStreamsIoAdapter(
     app, redis, app.get<RealtimeAuthClient>(REALTIME_AUTH_CLIENT), app.get(RealtimeOriginPolicy), app.get(RealtimeMetrics),
     app.get<MeetingGuestTokens | null>(MeetingGuestTokens, { strict: false }),
+    app.get<RealtimeConnect | null>(RealtimeConnect, { strict: false }),
   ));
   const globalPrefix = 'api';
   app.setGlobalPrefix(globalPrefix);

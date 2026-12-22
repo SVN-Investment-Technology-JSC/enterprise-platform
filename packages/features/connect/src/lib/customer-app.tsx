@@ -157,10 +157,11 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
   const brand = (
     <div className={ui.brand}>
       <span className={ui.logo}>{info.logoUrl ? <img src={info.logoUrl} alt="" /> : brandInitials(info.tenantName)}</span>
-      <h1>{info.tenantName}</h1>
+      {/* Link cá nhân: khách trò chuyện với NHÂN VIÊN mời (tên người đứng đầu, công ty ở dòng dưới); link chung/QR công ty/nhóm: tên công ty. */}
+      <h1>{info.invitation?.kind !== 'group' && info.invitation?.inviterName ? `Trò chuyện với ${info.invitation.inviterName}` : info.tenantName}</h1>
       {info.invitation ? (
         <span className={ui.brandSub}>
-          {info.invitation.kind === 'group' ? `Mời bạn vào nhóm “${info.invitation.label}”` : info.invitation.inviterName ? `${info.invitation.inviterName} mời bạn trò chuyện` : 'Mời bạn trò chuyện'}
+          {info.invitation.kind === 'group' ? `Mời bạn vào nhóm “${info.invitation.label}”` : info.invitation.inviterName ? info.tenantName : 'Mời bạn trò chuyện'}
         </span>
       ) : null}
     </div>

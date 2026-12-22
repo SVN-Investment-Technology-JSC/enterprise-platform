@@ -36,13 +36,13 @@ describe('Trang đích của khách (link/QR)', () => {
     delete (window as unknown as { turnstile?: unknown }).turnstile;
   });
 
-  it('máy tính: tên doanh nghiệp + "<nhân viên> mời bạn trò chuyện", QR để quét bằng điện thoại, "Chat trên trình duyệt" mở ô Bắt đầu chat (không Turnstile thì không gửi token)', async () => {
+  it('máy tính: "Trò chuyện với <nhân viên>" + tên doanh nghiệp, QR để quét bằng điện thoại, "Chat trên trình duyệt" mở ô Bắt đầu chat (không Turnstile thì không gửi token)', async () => {
     customerApi.portal.mockResolvedValue(info());
     customerApi.startGuest.mockResolvedValue({});
     const navigate = jest.fn();
     render(<CustomerPortalApp view="invite" tenantCode="cty-a" invitationCode="code" navigate={navigate} />);
-    expect(await screen.findByText('Hồ Thọ mời bạn trò chuyện')).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Công ty A' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Trò chuyện với Hồ Thọ' })).toBeTruthy();
+    expect(screen.getAllByText('Công ty A').length).toBeGreaterThan(0);
     expect(screen.getByText('App Store')).toBeTruthy();
     expect(screen.getByText('CH Play')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Bắt đầu chat' })).toBeNull();

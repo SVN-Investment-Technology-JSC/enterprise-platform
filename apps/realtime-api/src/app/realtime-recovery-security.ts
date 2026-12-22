@@ -35,6 +35,11 @@ export function secureRealtimeRecovery(
   metrics: Pick<RealtimeMetrics, 'authFailed'>,
   /** Phiên khách vào họp; vắng/null thì không nhận khách (như trước). */
   guests?: Pick<MeetingGuestTokens, 'fromCookie'> | null,
+  /**
+   * Khách SVN Connect; vắng/null thì không nhận. Trình duyệt: cookie `ep_connect` hợp lệ (Origin vẫn phải đúng). App: không cookie, không Origin, thẻ nằm trong
+   * `auth.token` của gói CONNECT nên chưa đọc được ở lượt bắt tay: cho qua để gateway tự kiểm thẻ (không có thẻ khách hợp lệ là ngắt), không khôi phục phiên.
+   */
+  customers?: { fromCookie(cookieHeader: string | undefined): boolean } | null,
 ): void {
   const context = new AsyncLocalStorage<TenantUserPrincipal>();
   server.engine.opts.allowRequest = (request, done) => {
@@ -46,6 +51,10 @@ export function secureRealtimeRecovery(
         metrics.authFailed('session');
         done('Device is not active.', false);
       });
+      return;
+    }
+    if (customers && !request.headers.origin && !request.headers.cookie) {
+      done(null, true);
       return;
     }
     if (!origins.allows(request.headers.origin)) {
@@ -61,6 +70,10 @@ export function secureRealtimeRecovery(
       const guest = guests?.fromCookie(request.headers.cookie);
       if (guest) {
         verifiedGuests.set(request, guest);
+        done(null, true);
+        return;
+      }
+      if (customers?.fromCookie(request.headers.cookie)) {
         done(null, true);
         return;
       }

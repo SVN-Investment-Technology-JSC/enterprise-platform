@@ -193,14 +193,22 @@ export class ConnectChat {
     ).rows;
     // Khách không biết ai được mời/được giao vào hội thoại riêng: chỉ thấy nhân viên ĐÃ nhắn trong hội thoại đó.
     const posters = viewer.type === 'customer' ? await this.staffPosters(db, ids) : null;
-    const staffIds = [...allParticipants.filter((p) => p.participant_type === 'staff').map((p) => p.participant_id), ...rows.map((r) => r.assigned_user_id ?? '')];
+    const staffIds = [...allParticipants.filter((p) => p.participant_type === 'staff').map((p) => p.participant_id), ...rows.flatMap((r) => [r.assigned_user_id ?? '', r.peer_staff_id ?? ''])];
     const names = await store.staffNames(db, staffIds);
     const tenantName = await this.tenantName(tenantId);
     const out: ConnectConversationView[] = [];
     for (const id of ids) {
       const row = byId.get(id);
       if (!row) continue;
-      const people = allParticipants.filter((p) => p.conversation_id === id && !(posters && row.kind === 'direct' && p.participant_type === 'staff' && !posters.has(`${id}:${p.participant_id}`)));
+      // Hội thoại riêng: khách thấy NGƯỜI PHỤ TRÁCH (đứng đầu, kể cả khi chưa nhắn) + nhân viên đã nhắn; người được mời/giao khác vẫn ẩn.
+      const owner = row.kind === 'direct' ? (row.peer_staff_id ?? row.assigned_user_id ?? null) : null;
+      const people = allParticipants.filter((p) => p.conversation_id === id && !(posters && row.kind === 'direct' && p.participant_type === 'staff' && p.participant_id !== owner && !posters.has(`${id}:${p.participant_id}`)));
+      if (posters && owner) {
+        const at = people.findIndex((p) => p.participant_type === 'staff' && p.participant_id === owner);
+        const ownerRow = at >= 0 ? people.splice(at, 1)[0] : { conversation_id: id, participant_type: 'staff' as const, participant_id: owner, role: 'member' as ChatMemberRole, display_name: null };
+        people.unshift(ownerRow);
+      }
+      const ownerName = owner ? (names.get(owner) ?? null) : null;
       const pref = prefs.get(id);
       const mineRole = people.find((p) => p.participant_type === viewer.type && p.participant_id === viewer.id)?.role ?? null;
       const count = unread.get(id);
@@ -208,7 +216,7 @@ export class ConnectChat {
       const peerName = row.kind === 'direct' ? ((await db.query<{ display_name: string }>(`SELECT display_name FROM connect_schema.customer_accounts WHERE id = $1`, [row.customer_id])).rows[0]?.display_name ?? 'Khách') : null;
       const mutedActive = Boolean(pref?.muted) && (!pref?.muted_until || new Date(pref.muted_until).getTime() > Date.now());
       out.push({
-        id, kind: row.kind, title: row.kind === 'group' ? (row.title ?? 'Nhóm') : viewer.type === 'customer' ? (row.peer_staff_id ? `${tenantName} · ${names.get(row.peer_staff_id) ?? 'Nhân viên'}` : tenantName) : (peerName ?? 'Khách'),
+        id, kind: row.kind, title: row.kind === 'group' ? (row.title ?? 'Nhóm') : viewer.type === 'customer' ? (ownerName ?? tenantName) : (peerName ?? 'Khách'),
         peerUserId: row.kind === 'direct' && viewer.type === 'staff' ? row.customer_id : null,
         memberIds: people.map((p) => p.participant_id), memberCount: people.length, myRole: row.kind === 'group' ? mineRole : null,
         muted: mutedActive, mutedUntil: mutedActive ? store.iso(pref?.muted_until) : null, pinnedAt: store.iso(pref?.pinned_at), markedUnread: Boolean(pref?.marked_unread),
@@ -238,7 +246,7 @@ export class ConnectChat {
     const db = await this.databases.pool(tenantId);
     const visible = access.conversation.kind === 'group'
       ? (await store.activeParticipants(db, access.conversation.id)).some((m) => m.participant_type === 'staff' && m.participant_id === uid)
-      : (await this.staffPosters(db, [access.conversation.id])).has(`${access.conversation.id}:${uid}`);
+      : (access.conversation.peer_staff_id ?? access.conversation.assigned_user_id) === uid || (await this.staffPosters(db, [access.conversation.id])).has(`${access.conversation.id}:${uid}`);
     if (!visible) throw new NotFoundException('Không có ảnh.');
     const row = (await db.query<{ avatar_key: string | null; avatar_content_type: string | null; avatar_version: number | null }>(
       `SELECT avatar_key, avatar_content_type, avatar_version FROM core_schema.user_profiles WHERE user_id = $1`,
