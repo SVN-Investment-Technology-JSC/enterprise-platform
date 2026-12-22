@@ -1732,3 +1732,40 @@ describe('thông báo thư mới (Mail)', () => {
     expect(resolved?.template.title).toBe('5 thư mới');
   });
 });
+
+describe('mời họp trực tuyến (core.chat.meeting.invited)', () => {
+  const payload = {
+    meetingId: 'meeting-1',
+    code: 'k3m9x2tq7d4h',
+    title: 'Họp kế hoạch',
+    scheduledAt: '2026-12-20T02:00:00.000Z',
+    endAt: '2026-12-20T03:00:00.000Z',
+    actorUserId: 'user-a',
+    actorName: 'Nguyễn Văn An',
+    recipientUserIds: ['user-a', 'user-b', 'user-c'],
+    summary: 'Nguyễn Văn An mời bạn họp trực tuyến: Họp kế hoạch lúc 09:00 ngày 20/12/2026',
+    deepLink: '/meet/k3m9x2tq7d4h',
+  };
+
+  it('báo người được mời (không gồm người mời), module chat, category meeting, bấm vào mở phòng họp', async () => {
+    const resolved = await registry.resolve(event('core.chat.meeting.invited', payload), directory());
+    expect(resolved?.policy.module).toBe('chat');
+    expect(resolved?.policy.category).toBe('meeting');
+    expect(resolved?.recipients).toEqual(['user-b', 'user-c']);
+    expect(resolved?.template).toMatchObject({
+      title: 'Nguyễn Văn An mời bạn họp trực tuyến',
+      // Chỉ giờ bắt đầu, kể cả khi phòng cũ còn endAt.
+      body: 'Họp kế hoạch · 20/12/2026 09:00',
+      deepLink: '/meet/k3m9x2tq7d4h',
+      sourceType: 'core_chat_meeting',
+      data: { meetingId: 'meeting-1', code: 'k3m9x2tq7d4h' },
+    });
+  });
+
+  it('không đặt giờ thì chỉ có tên phòng; thiếu endAt (client không gửi) vẫn ghi giờ bắt đầu', async () => {
+    const resolved = await registry.resolve(event('core.chat.meeting.invited', { ...payload, scheduledAt: null, endAt: null }), directory());
+    expect(resolved?.template.body).toBe('Họp kế hoạch');
+    const noEnd = await registry.resolve(event('core.chat.meeting.invited', { ...payload, endAt: null }), directory());
+    expect(noEnd?.template.body).toBe('Họp kế hoạch · 20/12/2026 09:00');
+  });
+});

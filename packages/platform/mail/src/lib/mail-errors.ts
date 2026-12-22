@@ -123,7 +123,25 @@ export function explainMailError(error: unknown, where: 'IMAP' | 'SMTP'): MailFa
   }
   if (where === 'IMAP' && typeof e.responseStatus === 'string' && (e.responseStatus === 'NO' || e.responseStatus === 'BAD')) {
     const text = server.replace(/\s+/g, ' ').trim().slice(0, 200);
+    const known = explainImapResponse(`${typeof e.serverResponseCode === 'string' ? e.serverResponseCode : ''} ${text}`);
+    if (known) return new MailFailure('MAIL_SERVER_ERROR', known, known.startsWith('Không có quyền') ? 403 : 422);
     return new MailFailure('MAIL_SERVER_ERROR', `Máy chủ nhận thư báo lỗi${text ? `: ${text}` : ''}.`, 502);
   }
   return new MailFailure('MAIL_SERVER_ERROR', `Không làm việc được với máy chủ ${where}. Thử lại sau; nếu còn lỗi, báo quản trị.`, 502);
+}
+
+/** Câu tiếng Việt cho các mã trả lời IMAP hay gặp (RFC 5530); không nhận ra thì trả `undefined` và giữ nguyên câu của máy chủ. */
+export function explainImapResponse(raw: string): string | undefined {
+  const text = raw.toUpperCase();
+  if (/ALREADYEXISTS|MAILBOX ALREADY EXISTS|ALREADY EXISTS/.test(text)) {
+    if (/RENAME MAILBOX TO ITSELF/.test(text)) return 'Tên thư mục chưa thay đổi.';
+    return 'Đã có thư mục tên này. Chọn tên khác.';
+  }
+  if (/NONEXISTENT|NO SUCH MAILBOX|MAILBOX DOES NOT EXIST|UNKNOWN MAILBOX/.test(text)) return 'Không tìm thấy thư mục trên máy chủ mail (có thể đã bị đổi tên hoặc xoá). Làm mới danh sách thư mục.';
+  if (/NOPERM|PERMISSION DENIED|ACCESS DENIED/.test(text)) return 'Không có quyền thực hiện thao tác này trên máy chủ mail.';
+  if (/OVERQUOTA|QUOTA EXCEEDED|OVER QUOTA/.test(text)) return 'Hộp thư đã đầy dung lượng. Xoá bớt thư hoặc liên hệ quản trị hosting.';
+  if (/INUSE|MAILBOX IN USE|IN USE/.test(text)) return 'Thư mục đang được dùng ở nơi khác. Thử lại sau ít phút.';
+  if (/CANNOT|NOT ALLOWED|NOT PERMITTED/.test(text)) return 'Máy chủ mail không cho phép thao tác này.';
+  if (/UNAVAILABLE|TEMPORARY|TRYAGAIN/.test(text)) return 'Máy chủ mail đang tạm bận. Thử lại sau ít phút.';
+  return undefined;
 }

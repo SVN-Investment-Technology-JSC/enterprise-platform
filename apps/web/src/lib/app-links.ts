@@ -31,6 +31,13 @@ export function appleAppSiteAssociation() {
   };
 }
 
+/** Universal Links của host cổng khách (SVN Connect): cùng app, chỉ các đường dẫn mời khách và ghép thiết bị. */
+export function connectAppSiteAssociation() {
+  const appId = `${APPLE_TEAM_ID}.${APP_BUNDLE_ID}`;
+  const paths = ['/*/moi/*', '/*/chung/*', '/*/nhom/*', '/ghep/*'];
+  return { applinks: { apps: [], details: [{ appID: appId, appIDs: [appId], paths, components: paths.map((path) => ({ '/': path })) }] } };
+}
+
 /** `AA:BB:...` đủ 32 byte (SHA-256), viết hoa. */
 const FINGERPRINT = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
 
@@ -68,6 +75,25 @@ export function androidAssetLinks(raw: string | undefined) {
         package_name: APP_BUNDLE_ID,
         sha256_cert_fingerprints: fingerprints,
       },
+    },
+  ];
+}
+
+/**
+ * App Links của host CỔNG KHÁCH (connect.svndts.com): vân tay lấy từ `CONNECT_ANDROID_SHA256` (nhiều giá trị cách dấu phẩy; nhận dạng `AA:BB:...` hoặc 64 ký tự
+ * hex liền). Trống (hoặc không giá trị nào hợp lệ) thì trả `[]`: Android không mở app từ link mời, khách vẫn dùng trang mời trên trình duyệt như thường.
+ */
+export function connectAssetLinks(raw: string | undefined) {
+  const fingerprints = (raw ?? '')
+    .split(/[\s,]+/)
+    .map((entry) => entry.trim().toUpperCase())
+    .map((entry) => (/^[0-9A-F]{64}$/.test(entry) ? (entry.match(/.{2}/g) ?? []).join(':') : entry))
+    .filter((entry) => FINGERPRINT.test(entry));
+  if (fingerprints.length === 0) return [];
+  return [
+    {
+      relation: ['delegate_permission/common.handle_all_urls'],
+      target: { namespace: 'android_app', package_name: APP_BUNDLE_ID, sha256_cert_fingerprints: [...new Set(fingerprints)] },
     },
   ];
 }

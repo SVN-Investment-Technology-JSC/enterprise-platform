@@ -10,6 +10,7 @@ import type {
   DeleteProcedureAttachmentResponse,
   CreateProcedureStepInput,
   ProcedureDefinition,
+  ProcedureProjectAllocationInput,
   ProcedureAttachment,
   ProcedureInstance,
   ProcedureInstanceExportRow,
@@ -185,6 +186,17 @@ export function saveProcedureAttributeValues(
   });
 }
 
+/** Hồ sơ nhiều dự án: lưu bảng phân bổ theo dự án (khi hồ sơ còn ở bước trước bước Tài chính hoặc bị trả về). */
+export function saveProcedureProjectAllocations(
+  instanceId: string,
+  allocations: readonly ProcedureProjectAllocationInput[],
+): Promise<ProcedureInstance> {
+  return request<ProcedureInstance>(`/instances/${instanceId}/project-allocations`, {
+    method: 'PUT',
+    body: JSON.stringify({ allocations, idempotencyKey: newIdempotencyKey() }),
+  });
+}
+
 /**
  * Đổi nhóm quy trình. Dùng route riêng chứ không dùng đường PATCH chung, vì chỉ
  * route này chạy được trên quy trình đã công bố.
@@ -252,6 +264,8 @@ export function startProcedureInstance(
         idempotencyKey?: string;
         /** Gắn dự án Workspace; công việc do Workspace tự tạo khi nhận sự kiện. */
         workspaceLink?: StartProcedureInstanceRequest['workspaceLink'];
+        /** Mẫu tách phiếu theo dự án: bảng phân bổ (dòng đầu là dự án của `workspaceLink`). */
+        projectAllocations?: StartProcedureInstanceRequest['projectAllocations'];
         /** Hồ sơ điều chỉnh của một hồ sơ đã huỷ hiệu lực. */
         adjustmentOfInstanceId?: string;
         /** Người submit (giữ vai S); khác người đang đăng nhập là tạo đơn hộ. */

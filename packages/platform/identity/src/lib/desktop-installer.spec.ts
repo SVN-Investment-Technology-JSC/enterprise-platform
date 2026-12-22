@@ -1,4 +1,4 @@
-import { DesktopInstallerSource, DesktopLatestSource, InstallerUnavailableError, INSTALLER_CACHE_MS, installerFileName } from './desktop-installer.js';
+import { DesktopInstallerSource, DesktopLatestSource, InstallerUnavailableError, INSTALLER_CACHE_MS, INSTALLER_FILE_NAME, withLinkCode } from './desktop-installer.js';
 
 const exe = (size = 4096) => {
   const bytes = Buffer.alloc(size);
@@ -9,8 +9,16 @@ const exe = (size = 4096) => {
 const okResponse = (bytes: Buffer) => ({ ok: true, status: 200, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) as ArrayBuffer });
 
 describe('DesktopInstallerSource', () => {
-  it('tên file mang mã liên kết', () => {
-    expect(installerFileName('abc_DEF-123')).toBe('SVN-ERP-Assistant-abc_DEF-123.exe');
+  it('tên file cố định; mã liên kết gắn ở cuối nội dung, không sửa bản gốc, mã sai dạng bị từ chối', () => {
+    expect(INSTALLER_FILE_NAME).toBe('SVN-ERP-Assistant.exe');
+    const original = Buffer.from('MZ-binary');
+    const code = 'A'.repeat(43);
+    const out = withLinkCode(original, code);
+    expect(out.subarray(0, original.length).equals(original)).toBe(true);
+    expect(out.subarray(original.length).toString('latin1')).toBe(`\0SVNERP-LINK:${code}:END\0`);
+    expect(original.toString()).toBe('MZ-binary');
+    expect(() => withLinkCode(original, 'ngan')).toThrow(InstallerUnavailableError);
+    expect(() => withLinkCode(original, `${'A'.repeat(30)}\0x`)).toThrow(InstallerUnavailableError);
   });
 
   it('tải một lần, dùng bộ nhớ đệm, hết hạn đệm thì tải lại; nhiều người cùng lúc dùng chung một lần tải', async () => {

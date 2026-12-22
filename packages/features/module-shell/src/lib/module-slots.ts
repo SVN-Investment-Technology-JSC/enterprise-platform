@@ -22,5 +22,6 @@ export const MODULE_SLOT_MAP: Partial<Record<string, ModuleSlotId>> = {
   calendar: 'module.calendar',
   report: 'module.report',
   mail: 'module.mail',
+  connect: 'module.connect',
   correspondence: 'module.correspondence',
 };

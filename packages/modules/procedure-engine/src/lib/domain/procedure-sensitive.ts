@@ -75,13 +75,21 @@ export function redactSensitiveForActor(source: ProcedureInstance, actor: Proced
     ? Object.fromEntries(Object.entries(values).filter(([, record]) => record.value.type !== 'money'))
     : undefined;
   const steps = instance.steps.map((step) => {
-    if (step.financeVoucher?.amount === undefined) return step;
+    if (!step.financeVoucher) return step;
+    if (step.financeVoucher.amount === undefined && !step.financeVoucher.vouchers?.length) return step;
     const { amount: _amount, ...financeVoucher } = step.financeVoucher;
-    return { ...step, financeVoucher };
+    // Hồ sơ nhiều dự án: che cả số tiền đề nghị và số tiền trên từng phiếu.
+    const vouchers = financeVoucher.vouchers?.map(({ amount: _a, requestedAmount: _r, ...item }) => item);
+    return { ...step, financeVoucher: { ...financeVoucher, ...(vouchers ? { vouchers } : {}) } };
   });
+  // Bảng phân bổ: giữ dự án, bỏ số tiền (client hiểu `sensitiveRedacted`).
+  const projectAllocations = instance.projectAllocations?.map(
+    ({ amount: _amount, ...row }) => row as typeof row & { amount: number },
+  );
   return {
     ...instance,
     ...(keptValues ? { attributeValues: keptValues } : {}),
+    ...(projectAllocations ? { projectAllocations } : {}),
     steps,
     sensitiveRedacted: true,
   };

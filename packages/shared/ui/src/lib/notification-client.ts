@@ -17,6 +17,7 @@ import type {
   RealtimeEventEnvelope,
 } from '@enterprise-platform/contracts-realtime';
 import { authFetch, refreshSession } from './auth-fetch';
+import { getDesktopHost, parseHostMessage } from './desktop-assistant/desktop-bridge';
 
 export { NOTIFICATION_MODULE_PREFERENCE_CATEGORY, findNotificationPreference, normalizeNotificationPreference };
 export type { NotificationPreferenceCatalogItem };
@@ -102,6 +103,8 @@ const NOTIFICATION_EVENTS = [
   // Cuộc gọi thoại/video (tín hiệu mời/chuông; hình và tiếng đi qua LiveKit).
   'call.incoming',
   'call.state',
+  // SVN Connect: hội thoại khách có thay đổi (chỉ báo "tải lại"; danh sách chat có khách tự gọi API đã lọc phạm vi).
+  'connect.staff.changed',
 ] as const;
 
 /**
@@ -192,6 +195,10 @@ export class BrowserNotificationClient implements NotificationClient {
     // Máy chủ kiểm lại phiên của socket định kỳ bằng cookie LÚC BẮT TAY; access token chỉ sống 1 giờ nên sau đó máy chủ ngắt socket
     // ("io server disconnect") dù trang vẫn đăng nhập (cookie mới đã được làm mới). Với ngắt kiểu này socket.io KHÔNG tự nối lại, nên trang mở lâu
     // (cửa sổ chat của trợ lý máy tính) đứng im, tin mới không tới. Ở đây: làm mới phiên rồi nối lại để bắt tay mang cookie mới.
+    //
+    // Nối lại NGAY (có mạng lại, trang hiện lại, trợ lý máy tính báo máy vừa thức dậy / đổi mạng bằng tin `{type:'wake'}`): socket đang nối tốt thì
+    // KHÔNG đụng (đang gọi vẫn giữ nguyên). Socket đang đứt mà socket.io đang chờ nhịp lùi (tới 30 giây) thì `connect()` không làm gì, nên đóng
+    // hẳn rồi mở lại để bắt tay ngay (nhịp lùi đặt lại). Nối xong, trang nhận `connected` và tự nhặt cuộc gọi đang đổ chuông (`GET calls/ringing`).
     let closedByUs = false;
     let recovering = false;
     const recover = async (): Promise<void> => {
@@ -202,14 +209,25 @@ export class BrowserNotificationClient implements NotificationClient {
       } finally {
         recovering = false;
       }
-      if (!closedByUs && !socket.connected) socket.connect();
+      if (closedByUs || socket.connected) return;
+      socket.disconnect();
+      socket.connect();
     };
+    // Trang hiện lại / được chọn: chỉ khi trang đang hiện (tab nền không cần vội).
     const onWake = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       void recover();
     };
+    // Có mạng lại: nối ngay cả khi trang đang ẩn (khung chat của trợ lý thường ẩn nhưng vẫn phải đổ chuông được).
+    const onOnline = () => void recover();
+    // Tin của trợ lý máy tính (WebView2): `{type:'wake', reason}` lúc máy thức dậy / đổi mạng.
+    const host = getDesktopHost();
+    const onHostMessage = (event: { data: unknown }) => {
+      if (parseHostMessage(event.data)?.type === 'wake') void recover();
+    };
+    host?.addEventListener('message', onHostMessage);
     if (typeof window !== 'undefined') {
-      window.addEventListener('online', onWake);
+      window.addEventListener('online', onOnline);
       window.addEventListener('focus', onWake);
     }
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onWake);
@@ -250,9 +268,10 @@ export class BrowserNotificationClient implements NotificationClient {
         closedByUs = true;
         stopLooking();
         if (typeof window !== 'undefined') {
-          window.removeEventListener('online', onWake);
+          window.removeEventListener('online', onOnline);
           window.removeEventListener('focus', onWake);
         }
+        host?.removeEventListener('message', onHostMessage);
         if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onWake);
         socket.disconnect();
       },

@@ -40,3 +40,27 @@ describe('startDraftToPrefill', () => {
     });
   });
 });
+
+describe('startDraftToPrefill: bảng phân bổ theo dự án', () => {
+  it('giữ dòng hợp lệ theo thứ tự, bỏ dòng thiếu dự án, số tiền không dương hoặc trùng dự án', () => {
+    const values = startDraftToPrefill(
+      {
+        projectAllocations: [
+          { projectId: 'p1', amount: 1_000_000 },
+          { projectId: 'p2', amount: '2.500.000', content: 'Vật tư B' },
+          { projectId: 'p1', amount: 5 },
+          { projectId: '', amount: 10 },
+          { projectId: 'p3', amount: 0 },
+          'rác',
+        ],
+      },
+      undefined,
+      [],
+    );
+    expect(values.allocations).toEqual([
+      { projectId: 'p1', amount: 1_000_000 },
+      { projectId: 'p2', amount: 2_500_000, content: 'Vật tư B' },
+    ]);
+    expect(startDraftToPrefill({ projectAllocations: [] }, undefined, []).allocations).toBeUndefined();
+  });
+});

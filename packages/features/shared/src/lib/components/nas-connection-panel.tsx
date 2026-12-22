@@ -25,6 +25,12 @@ interface Draft {
   shares: SharedNasShareConfig[];
 }
 
+/** `homes`, `home` của DSM: mỗi người có "Thư mục của tôi" trỏ về `homes/<tài khoản NAS>`. */
+const PERSONAL_HINTS: Readonly<Record<string, string>> = {
+  homes: '· mỗi người thấy thư mục của mình',
+  home: '· thư mục cá nhân (ảo)',
+};
+
 const PROVIDER_OPTIONS = Object.entries(SHARED_NAS_PROVIDER_LABELS).map(([value, label]) => ({ value, label }));
 
 function draftOf(settings: SharedNasConnectionSettings): Draft {
@@ -212,6 +218,7 @@ export function NasConnectionPanel() {
                   <label className={styles.checkRow}>
                     <input type="checkbox" checked={Boolean(chosen)} disabled={!editable} onChange={(event) => toggleShare(name, event.target.checked)} />
                     {name}
+                    {PERSONAL_HINTS[name] ? <span className={styles.muted}>{PERSONAL_HINTS[name]}</span> : null}
                   </label>
                   {chosen ? (
                     <input

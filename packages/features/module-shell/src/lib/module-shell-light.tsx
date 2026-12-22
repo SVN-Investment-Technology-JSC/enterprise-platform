@@ -417,8 +417,8 @@ export function ModuleShellLight<TViewId extends string = string>(
               : undefined
           }
         >
-          {desktop && (props.embedTabs || tabsRequested) ? <EmbedTabs nav={props.embedNav ?? props.nav} view={props.view} onChange={props.onViewChange} label={props.title} /> : null}
-          {props.hideBreadcrumb && !props.actions ? null : (
+          {desktop && !props.noEmbedTabs && (props.embedTabs || tabsRequested) ? <EmbedTabs nav={props.embedNav ?? props.nav} view={props.view} onChange={props.onViewChange} label={props.title} /> : null}
+          {(props.hideBreadcrumb || (desktop && props.noEmbedTabs)) && !props.actions ? null : (
           <div className={styles.head}>
             {canGoBack ? (
               <button

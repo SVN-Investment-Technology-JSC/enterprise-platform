@@ -2,6 +2,7 @@ import { PlatformBrandModule } from '@enterprise-platform/platform-brand';
 import { PlatformCalendarModule } from '@enterprise-platform/platform-calendar';
 import { PlatformReportModule } from '@enterprise-platform/platform-report';
 import { PlatformChatModule } from '@enterprise-platform/platform-chat';
+import { PlatformConnectModule } from '@enterprise-platform/platform-connect';
 import { PlatformDataImportModule } from '@enterprise-platform/platform-data-import';
 import { PlatformMailModule } from '@enterprise-platform/platform-mail';
 import { PlatformIdentityModule } from '@enterprise-platform/platform-identity';
@@ -25,6 +26,8 @@ import { AppService } from './app.service';
     PlatformReportModule,
     // Mail: webmail nối hộp thư của nhà cung cấp mail hosting (IMAP/SMTP), bảng core_schema.mail_* (migration core 0057).
     PlatformMailModule,
+    // SVN Connect: kênh chat với khách hàng (cổng khách, hộp thư khách, Zalo OA/OTP), bảng connect_schema.* (migration core 0061-0064).
+    PlatformConnectModule,
   ],
   controllers: [AppController],
   providers: [AppService],

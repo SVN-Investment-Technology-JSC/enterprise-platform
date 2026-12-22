@@ -46,7 +46,8 @@ self.addEventListener('push', (event) => {
         tag: typeof message.tag === 'string' ? message.tag : undefined,
         // Một thông báo cho mỗi cuộc (thẻ theo cuộc): tin mới thay thông báo cũ nhưng vẫn rung/kêu để người dùng biết có tin mới.
         renotify: typeof message.tag === 'string',
-        data: { url: message.url, conversationId: message.conversationId, workId: message.workId },
+        // `external`: hội thoại khách (SVN Connect) chen trong danh sách chat, không phải cuộc của chat nội bộ.
+        data: { url: message.url, conversationId: message.conversationId, workId: message.workId, external: message.external === true },
       });
     })(),
   );
@@ -85,6 +86,7 @@ self.addEventListener('notificationclick', (event) => {
   // Chat công việc / trao đổi chung dự án: `workId` là id công việc hoặc dự án (tab "Dự án & Công việc"), `conversationId` là id kênh.
   const workId = typeof data.workId === 'string' ? data.workId : '';
   const url = typeof data.url === 'string' && data.url.startsWith('/') ? data.url : '/dashboard';
+  const external = data.external === true;
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
@@ -92,7 +94,8 @@ self.addEventListener('notificationclick', (event) => {
       const target = windows.find(isLooking) || windows[0];
       if (target) {
         await target.focus();
-        target.postMessage({ type: 'ep-chat:open', conversationId, workId });
+        // Hội thoại khách: trang mở trong khung chat nếu có trong danh sách của mình, không thì tự chuyển tới `url`.
+        target.postMessage(external ? { type: 'ep-chat:open', conversationId, external: true, url } : { type: 'ep-chat:open', conversationId, workId });
         return;
       }
       await self.clients.openWindow(url);

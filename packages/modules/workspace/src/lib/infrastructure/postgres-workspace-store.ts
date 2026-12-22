@@ -688,7 +688,7 @@ function mapFolderRef(row: Row): DocumentFolderRef {
 }
 
 const EXTERNAL_REF_COLUMNS = `id, entity_type, entity_id, project_id, module_key, external_id,
-       external_code, launch_url, cached_label, cached_status, synced_at, created_at`;
+       external_code, launch_url, cached_label, cached_status, synced_at, created_at, allocation_key`;
 
 function mapExternalRef(row: Row): ExternalReference {
   return {
@@ -704,6 +704,7 @@ function mapExternalRef(row: Row): ExternalReference {
     cachedStatus: opt(row.cached_status),
     syncedAt: row.synced_at == null ? undefined : iso(row.synced_at),
     createdAt: iso(row.created_at),
+    ...(opt(row.allocation_key) ? { allocationKey: opt(row.allocation_key) } : {}),
   };
 }
 const CHANNEL_COLUMNS = `id, entity_type, entity_id, project_id, last_message_at`;
@@ -2557,12 +2558,21 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
             cachedLabel: null,
             cachedStatus: linked.instanceStatus,
           });
+          if (linked.allocationKey) {
+            // Công việc ở dự án phụ của hồ sơ nhiều dự án: đánh dấu để "công việc chính của hồ sơ" vẫn là một.
+            await client.query(
+              `UPDATE workspace_schema.external_references SET allocation_key = $1
+                WHERE entity_type = 'work_item' AND entity_id = $2 AND module_key = 'procedure-engine' AND external_id = $3`,
+              [linked.allocationKey, item.id, linked.instanceId],
+            );
+          }
           await writeOutbox(client, tenantId, {
             type: WORK_ITEM_PROCEDURE_LINKED,
             aggregateType: 'workspace-work-item',
             aggregateId: item.id,
             payload: {
               instanceId: linked.instanceId,
+              ...(linked.allocationKey ? { allocationKey: linked.allocationKey } : {}),
               workItemId: item.id,
               workItemCode: item.code,
               projectId: item.projectId,
@@ -6754,12 +6764,22 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         // Mới nhất trước: lúc đổi công việc liên kết có một quãng hồ sơ trỏ cả công việc cũ lẫn mới
         // (công việc cũ chưa xoá); liên kết mới mới là liên kết đúng.
         `SELECT ${EXTERNAL_REF_COLUMNS} FROM workspace_schema.external_references
-          WHERE module_key = $1 AND external_id = $2
+          WHERE module_key = $1 AND external_id = $2 AND allocation_key IS NULL
           ORDER BY created_at DESC LIMIT 1`,
         [moduleKey, externalId],
       );
       const row = result.rows[0];
       return row ? mapExternalRef(row) : undefined;
+    },
+    /** Mọi con trỏ tới một hồ sơ: công việc chính và công việc ở các dự án phụ (hồ sơ nhiều dự án). Cũ trước. */
+    listByExternalId: async (tenantId: string, moduleKey: ExternalModuleKey, externalId: string) => {
+      const pool = await this.poolFor(tenantId);
+      const result = await pool.query<Row>(
+        `SELECT ${EXTERNAL_REF_COLUMNS} FROM workspace_schema.external_references
+          WHERE module_key = $1 AND external_id = $2 ORDER BY created_at, id`,
+        [moduleKey, externalId],
+      );
+      return result.rows.map(mapExternalRef);
     },
 
     refreshCache: async (

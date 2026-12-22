@@ -5,7 +5,7 @@
       "id": "api",
       "dockerfile": "apps/api/Dockerfile",
       "runtimeCheck": {
-        "nodeModules": ["imapflow", "mailparser", "nodemailer", "sanitize-html", "tslib"]
+        "nodeModules": ["imapflow", "mailparser", "nodemailer", "redis", "sanitize-html", "tslib"]
       }
     },
     {

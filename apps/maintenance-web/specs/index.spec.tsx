@@ -37,6 +37,7 @@ describe('Page', () => {
     const { baseElement } = render(<Page />);
 
     expect(baseElement).toBeTruthy();
-    expect(await screen.findByText('Test Admin')).toBeTruthy();
+    // Trang nạp lười nhiều lớp; CI chạy song song nhiều test nên chờ rộng hơn mặc định 1 giây (test từng đỏ thất thường).
+    expect(await screen.findByText('Test Admin', undefined, { timeout: 10000 })).toBeTruthy();
   });
 });

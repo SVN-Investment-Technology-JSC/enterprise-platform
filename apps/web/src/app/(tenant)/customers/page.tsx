@@ -1,0 +1,37 @@
+import { expandTenantActions, isTenantAdmin, type AuthenticatedPrincipal } from '@enterprise-platform/contracts-identity';
+import { CustomerInbox } from '@enterprise-platform/feature-connect';
+import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
+
+/**
+ * Khách hàng (SVN Connect): ứng dụng lõi, màn "Khách hàng" của nhân viên (web và trợ lý máy tính dùng chung trang này). Quyền thật và tính năng bật theo công ty
+ * kiểm ở API; trang chỉ chặn người không có quyền. Hội thoại mở sẵn qua `?conversation=<id>` (từ thông báo); `?view=` mở tab (mine|waiting|all|done), "Mời khách"
+ * (invite) hoặc Cài đặt (settings).
+ */
+export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ conversation?: string; view?: string }> }) {
+  const api = process.env.API_BASE_URL ?? 'http://localhost:3333';
+  const cookieHeader = (await cookies()).toString();
+  const me = await fetch(`${api}/api/auth/v1/me`, { headers: { cookie: cookieHeader }, cache: 'no-store' });
+  if (!me.ok) redirect('/');
+  const principal = (await me.json()) as AuthenticatedPrincipal;
+  if (principal.kind === 'platform-admin') redirect('/platform');
+  // Người chỉ có quyền mời khách (`connect.invite.manage`) cũng vào được: thông báo "khách đã vào / khách nhắn" mở đúng hội thoại với khách CỦA MÌNH
+  // (màn hiện chế độ thu gọn "Của tôi"; API lọc phạm vi).
+  const actions = expandTenantActions(principal.permissions);
+  const allowed = isTenantAdmin(principal.roles) || principal.permissions.includes('tenant.manage') || actions.includes('connect.inbox.view') || actions.includes('connect.invite.manage');
+  if (!allowed) {
+    return (
+      <p role="alert" className="p-6">
+        Bạn chưa được dùng Khách hàng. Liên hệ quản trị để được cấp quyền.
+      </p>
+    );
+  }
+  const { conversation, view } = await searchParams;
+  const views = ['customers', 'invite', 'settings', 'mine', 'waiting', 'all', 'done'] as const;
+  const initialView = views.find((key) => key === view);
+  return (
+    <div style={{ height: 'calc(100dvh - 4rem)', minHeight: 480 }}>
+      <CustomerInbox initialView={initialView} meId={principal.userId} meName={principal.displayName} initialConversationId={conversation && /^[0-9a-f-]{36}$/i.test(conversation) ? conversation : undefined} />
+    </div>
+  );
+}

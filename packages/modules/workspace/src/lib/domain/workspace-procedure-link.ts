@@ -110,6 +110,11 @@ export interface ProcedureLinkRequestedPayload {
   readonly adjustmentOfWorkItemId?: string;
   /** Người submit của đơn tạo hộ; chưa thuộc dự án thì được thêm vào (quyền của người yêu cầu). */
   readonly submitterUserId?: string;
+  /**
+   * Hồ sơ nhiều dự án: công việc ở một dự án PHỤ (dòng phân bổ). Chống trùng theo (hồ sơ, khoá dòng); trả lời
+   * `procedure_linked` / `procedure_link_rejected` kèm đúng khoá này. Vắng = công việc chính như cũ.
+   */
+  readonly allocationKey?: string;
 }
 
 /**
@@ -121,6 +126,18 @@ export const PROCEDURE_WORKSPACE_RELINK_REQUESTED = 'procedure.instance.workspac
 export interface ProcedureRelinkRequestedPayload extends ProcedureLinkRequestedPayload {
   /** Công việc đang gắn hồ sơ; bị xoá sau khi tài liệu đã chuyển sang công việc mới. */
   readonly replacesWorkItemId: string;
+}
+
+/** Quy trình → Workspace: hồ sơ nhiều dự án bỏ một dự án phụ; xoá công việc của hồ sơ ở dự án đó. */
+export const PROCEDURE_WORKSPACE_LINK_REMOVED = 'procedure.instance.workspace_link_removed';
+
+export interface ProcedureWorkspaceLinkRemovedPayload {
+  readonly instanceId: string;
+  readonly instanceCode: string;
+  readonly allocationKey: string;
+  readonly projectId: string;
+  readonly workItemId?: string;
+  readonly removedBy: string;
 }
 
 /** Quy trình → Workspace: hồ sơ bị xoá (xoá mềm); xoá công việc liên kết. */
@@ -180,6 +197,8 @@ export interface WorkItemLinkedInstanceDraft {
   readonly instanceId: string;
   readonly instanceCode: string;
   readonly instanceStatus: string;
+  /** Công việc ở dự án phụ của hồ sơ nhiều dự án; vắng ở công việc chính. */
+  readonly allocationKey?: string;
   readonly projectCode: string;
   /** Tên dự án gửi kèm `procedure_linked`. */
   readonly projectName?: string;

@@ -25,6 +25,7 @@ import {
   type CallConnection,
   type CallDeviceKind,
   type CallParticipantView,
+  type CallQuality,
   type CallRoom,
   type CallRoomHandlers,
   type JoinMedia,
@@ -56,7 +57,42 @@ function viewOf(participant: Participant, speaking: Set<string>): CallParticipan
     screenOn: Boolean(screenTrack),
     ...(cameraTrack ? { cameraTrack } : {}),
     ...(screenTrack ? { screenTrack } : {}),
+    quality: qualityOf(participant.connectionQuality),
   };
+}
+
+function qualityOf(value: string | undefined): CallQuality {
+  return value === 'excellent' || value === 'good' || value === 'poor' || value === 'lost' ? value : 'unknown';
+}
+
+/** Lọc tiếng của micro: khử vọng, giảm ồn, tự cân âm lượng (cả khi bật mic lúc vào phòng lẫn bật lại giữa cuộc). */
+const AUDIO_CAPTURE = { echoCancellation: true, noiseSuppression: true, autoGainControl: true } as const;
+
+/**
+ * Chia sẻ màn hình. Âm thanh chỉ lấy từ MỘT TAB KHÁC (vd. tab đang phát video). Không cho lấy:
+ * - âm thanh hệ thống (`systemAudio: 'exclude'`): âm thanh hệ thống gồm cả tiếng cuộc gọi đang phát ra loa, gửi đi thì mọi người nghe lại giọng
+ *   của chính mình (vọng tiếng). Khử vọng của trình duyệt chỉ áp cho micro, không áp cho luồng chia sẻ.
+ * - chính tab đang gọi (`selfBrowserSurface: 'exclude'`): âm thanh tab này cũng là tiếng cuộc gọi, nên cũng vọng như trên.
+ */
+export const SCREEN_SHARE_CAPTURE = { audio: true, systemAudio: 'exclude', selfBrowserSurface: 'exclude', contentHint: 'detail' } as const;
+
+/** Micro đã nhớ không còn (rút ra, đổi máy): lỗi kiểu này thì thử lại bằng micro mặc định. */
+function isMissingDevice(error: unknown): boolean {
+  const name = (error as { name?: unknown } | null)?.name;
+  return name === 'OverconstrainedError' || name === 'NotFoundError' || name === 'DeviceNotFoundError';
+}
+
+/**
+ * Làm nóng kết nối tới máy chủ LiveKit trong lúc đang đổ chuông: phân giải tên miền, bắt tay TLS (một yêu cầu HTTP kiểm tra, không vào phòng,
+ * không đụng micro/camera). Không có địa chỉ thì chỉ cần nạp thư viện (đã xong khi tới đây).
+ */
+export async function prepareLiveKitConnection(url?: string): Promise<void> {
+  if (!url) return;
+  try {
+    await new Room().prepareConnection(url);
+  } catch {
+    // Chỉ là làm nóng: lỗi thì lúc nối thật sẽ báo.
+  }
 }
 
 function connectionOf(state: ConnectionState): CallConnection {
@@ -78,7 +114,7 @@ export class LiveKitCallRoom implements CallRoom {
       // Chỉ nhận hình ở cỡ vừa ô hiển thị và chỉ gửi những lớp có người xem: tiết kiệm CPU/băng thông của máy chủ.
       adaptiveStream: true,
       dynacast: true,
-      audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      audioCaptureDefaults: AUDIO_CAPTURE,
       videoCaptureDefaults: { resolution: VideoPresets.h540.resolution },
       publishDefaults: {
         simulcast: true,
@@ -98,9 +134,12 @@ export class LiveKitCallRoom implements CallRoom {
       RoomEvent.LocalTrackPublished,
       RoomEvent.LocalTrackUnpublished,
       RoomEvent.ParticipantNameChanged,
+      RoomEvent.ConnectionQualityChanged,
     ] as const) {
       this.room.on(event, change);
     }
+    // Trình duyệt chặn tự phát tiếng (cửa sổ vừa mở chưa có thao tác của người dùng): báo để giao diện hiện nút "Bật âm thanh".
+    this.room.on(RoomEvent.AudioPlaybackStatusChanged, () => handlers.onAudioBlocked?.(!this.room.canPlaybackAudio));
     this.room.on(RoomEvent.TrackSubscribed, (track: RemoteTrack, _publication, participant) => {
       if (track.kind === Track.Kind.Audio) {
         const element = track.attach();
@@ -159,11 +198,35 @@ export class LiveKitCallRoom implements CallRoom {
 
   async connect(url: string, token: string, media: JoinMedia): Promise<void> {
     await this.room.connect(url, token, { autoSubscribe: true });
+    // Loa đã nhớ không còn (rút tai nghe) thì giữ loa mặc định, không lỗi.
     if (media.speakerId) await this.room.switchActiveDevice('audiooutput', media.speakerId).catch(() => undefined);
-    // Mic/camera có thể thất bại (bị chiếm, rút thiết bị): vào phòng vẫn được, giao diện báo lý do.
-    if (media.micOn) await this.setMic(true, media.micId).catch((error) => this.handlers.onDeviceError(error, 'audioinput'));
-    if (media.cameraOn) await this.setCamera(true, media.cameraId).catch((error) => this.handlers.onDeviceError(error, 'videoinput'));
+    // Micro mở SAU khi đã vào phòng và đã chọn loa, bằng đường chuẩn của LiveKit (`setMicrophoneEnabled`), đúng như bản chạy tốt trước 17/12.
+    // Bản 17/12 mở micro riêng (`createLocalAudioTrack`) SONG SONG với nối phòng cho nhanh, và từ đó máy phòng họp bị vọng/hú (14/12 cùng máy,
+    // cùng trợ lý thì không). Không chờ: hộp xin quyền micro hay micro chậm không chặn việc vào phòng.
+    if (media.micOn) void this.openMicAfterJoin(media.micId);
+    if (media.cameraOn) void this.setCamera(true, media.cameraId).catch((error) => this.handlers.onDeviceError(error, 'videoinput'));
+    // Phòng vừa nối mà trình duyệt đã chặn phát tiếng: báo ngay (sự kiện chỉ bắn khi trạng thái đổi).
+    if (!this.room.canPlaybackAudio) this.handlers.onAudioBlocked?.(true);
     this.handlers.onChange();
+  }
+
+  /** Bật micro khi vừa vào phòng. Micro hỏng (bị chiếm, bị từ chối) thì vẫn ở trong phòng, giao diện báo lý do. */
+  private async openMicAfterJoin(micId: string | undefined): Promise<void> {
+    try {
+      await this.setMic(true, micId);
+    } catch (error) {
+      if (!micId || !isMissingDevice(error)) {
+        this.handlers.onDeviceError(error, 'audioinput');
+        return;
+      }
+      // Micro đã nhớ không còn: dùng micro mặc định thay vì không có tiếng.
+      await this.setMic(true).catch((fallback) => this.handlers.onDeviceError(fallback, 'audioinput'));
+    }
+  }
+
+  async startAudio(): Promise<void> {
+    await this.room.startAudio();
+    this.handlers.onAudioBlocked?.(!this.room.canPlaybackAudio);
   }
 
   disconnect(): void {
@@ -182,8 +245,7 @@ export class LiveKitCallRoom implements CallRoom {
 
   async setScreenShare(on: boolean): Promise<boolean> {
     try {
-      // Kèm âm thanh hệ thống nếu trình duyệt cho (hộp chọn có ô "Chia sẻ âm thanh").
-      const publication = await this.room.localParticipant.setScreenShareEnabled(on, on ? { audio: true, contentHint: 'detail' } : undefined);
+      const publication = await this.room.localParticipant.setScreenShareEnabled(on, on ? SCREEN_SHARE_CAPTURE : undefined);
       this.handlers.onChange();
       return on ? Boolean(publication) : true;
     } catch {

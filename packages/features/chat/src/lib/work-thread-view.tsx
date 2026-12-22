@@ -20,7 +20,7 @@ import { MessageBubble } from './message-bubble';
 import { usePeople } from './people-directory';
 import { PinnedBar } from './pinned-bar';
 import { ThreadSearch, type SearchPage } from './thread-search';
-import { WorkMessageAttachments, downloadWorkAttachment } from './work-attachments';
+import { WorkGalleryContext, WorkMessageAttachments, downloadWorkAttachment, type WorkGallerySource } from './work-attachments';
 import { attachmentIdsOf, mergeWork, toThreadMessage, withReader, workDeliveryStatus } from './work-chat-adapter';
 import { workChatApi } from './work-chat-api';
 import { isChatHostQuiet } from './desktop-notify';
@@ -113,6 +113,12 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
   const nameOf = useCallback(
     (userId: string) => (userId.toLowerCase() === myId ? 'Bạn' : (byId.get(userId.toLowerCase())?.fullName ?? 'Người dùng')),
     [byId, myId],
+  );
+  // Tên thật (kể cả của mình) để tô "@Họ Tên" trong tin: người khác tag mình thì tên mình cũng xanh như tag người khác.
+  const mentionNameOf = useCallback(
+    (userId: string) =>
+      byId.get(userId.toLowerCase())?.fullName ?? (userId.toLowerCase() === myId ? me.fullName : 'Người dùng'),
+    [byId, me.fullName, myId],
   );
 
   /** Lúc bắt đầu lần tải luồng gần nhất (bỏ qua tải lại thừa khi vừa có lại kết nối). */
@@ -280,9 +286,10 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
     } else setUnseenBelow(true);
   }, [items.length]);
 
-  const loadOlder = useCallback(async () => {
+  /** Tải trang tin cũ hơn; `false` khi lỗi (màn xem ảnh dựa vào đó để không tự thử lại mãi). */
+  const loadOlder = useCallback(async (): Promise<boolean> => {
     const first = live.current.messages[0];
-    if (loadingOlder || !live.current.hasMore || !first) return;
+    if (loadingOlder || !live.current.hasMore || !first) return true;
     const element = scroller.current;
     setLoadingOlder(true);
     try {
@@ -290,12 +297,27 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
       if (element) prepend.current = { height: element.scrollHeight, top: element.scrollTop };
       setMessages((current) => mergeWork(current, thread.messages));
       setHasMore(Boolean(thread.hasMore));
+      return true;
     } catch (cause) {
       setError(cause instanceof ChatApiError ? cause.message : 'Không tải được tin cũ hơn.');
+      return false;
     } finally {
       setLoadingOlder(false);
     }
   }, [entityType, loadingOlder, workItemId]);
+
+  const gallerySource = useMemo<WorkGallerySource>(
+    () => ({
+      messages: allViews
+        .filter((message) => !message.isDeleted && message.attachments.length > 0)
+        .map((message) => ({ id: message.id, senderId: message.senderId, createdAt: message.createdAt, documentIds: message.attachments.map((attachment) => attachment.id) })),
+      hasOlder: hasMore,
+      loadingOlder,
+      loadOlder,
+      nameOf,
+    }),
+    [allViews, hasMore, loadingOlder, loadOlder, nameOf],
+  );
 
   const onScroll = () => {
     const element = scroller.current;
@@ -563,59 +585,62 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
               Gửi tin đầu tiên để trao đổi về công việc này.
             </div>
           ) : null}
-          {items.map((entry) => {
-            if (entry.kind === 'date') return <div key={entry.key} className={styles.dateDivider}>{entry.label}</div>;
-            if (entry.kind === 'system' || entry.kind === 'call') return null;
-            const message = entry.message;
-            const mine = message.senderId.toLowerCase() === myId;
-            const failed = pending.find((candidate) => candidate.view.id === message.id && candidate.state === 'failed');
-            return (
-              <MessageBubble
-                key={entry.key}
-                message={message}
-                me={me.userId}
-                mine={mine}
-                first={entry.first}
-                last={entry.last}
-                showSender
-                nameOf={nameOf}
-                status={statusOf(message)}
-                deleteMode="delete"
-                editWindowMinutes={WORK_CHAT_EDIT_WINDOW_MINUTES}
-                renderAttachments={(target) => <WorkMessageAttachments documentIds={target.attachments.map((attachment) => attachment.id)} />}
-                onReply={(target) => {
-                  setEditing(null);
-                  setReplyTo(target);
-                }}
-                onEdit={(target) => {
-                  setReplyTo(null);
-                  setEditing(target);
-                }}
-                onRecall={(target) => void remove(target).catch(() => undefined)}
-                onReact={(target, reaction) => void react(target, reaction)}
-                onRetry={failed ? () => void send(failed.request, failed.clientId) : undefined}
-                onJump={(messageId) => void jumpTo(messageId).catch(() => undefined)}
-                onCopy={(target) => void copyMessageBody(target.body)}
-                onOpenDirect={openDirect ? (userId) => void openDirect(userId) : undefined}
-                onDownloadAttachment={downloadWorkAttachment}
-                onForward={setForwarding}
-                onPin={(target, pin) => void pinMessage(target, pin)}
-                onCreateTask={createTask && ((target) => createTask(taskPromptFromMessage(target, target.senderId.toLowerCase() === myId ? 'tôi' : nameOf(target.senderId), subtitle)))}
-                pinned={pins.some((pin) => pin.message.id === message.id)}
-                extraMenuItems={(target) =>
-                  target.kind === 'text' && !target.isDeleted && !target.id.startsWith('pending:')
-                    ? [
-                        {
-                          id: 'remind',
-                          label: 'Nhắc về tin này',
-                          onSelect: () => setReminderDraft({ title: reminderTitleFromMessage(target.body), messageId: target.id }),
-                        },
-                      ]
-                    : []
-                }
-              />
-            );
-          })}
+          <WorkGalleryContext.Provider value={gallerySource}>
+            {items.map((entry) => {
+              if (entry.kind === 'date') return <div key={entry.key} className={styles.dateDivider}>{entry.label}</div>;
+              if (entry.kind === 'system' || entry.kind === 'call') return null;
+              const message = entry.message;
+              const mine = message.senderId.toLowerCase() === myId;
+              const failed = pending.find((candidate) => candidate.view.id === message.id && candidate.state === 'failed');
+              return (
+                <MessageBubble
+                  key={entry.key}
+                  message={message}
+                  me={me.userId}
+                  mine={mine}
+                  first={entry.first}
+                  last={entry.last}
+                  showSender
+                  nameOf={nameOf}
+                  mentionNameOf={mentionNameOf}
+                  status={statusOf(message)}
+                  deleteMode="delete"
+                  editWindowMinutes={WORK_CHAT_EDIT_WINDOW_MINUTES}
+                  renderAttachments={(target) => <WorkMessageAttachments documentIds={target.attachments.map((attachment) => attachment.id)} />}
+                  onReply={(target) => {
+                    setEditing(null);
+                    setReplyTo(target);
+                  }}
+                  onEdit={(target) => {
+                    setReplyTo(null);
+                    setEditing(target);
+                  }}
+                  onRecall={(target) => void remove(target).catch(() => undefined)}
+                  onReact={(target, reaction) => void react(target, reaction)}
+                  onRetry={failed ? () => void send(failed.request, failed.clientId) : undefined}
+                  onJump={(messageId) => void jumpTo(messageId).catch(() => undefined)}
+                  onCopy={(target) => void copyMessageBody(target.body)}
+                  onOpenDirect={openDirect ? (userId) => void openDirect(userId) : undefined}
+                  onDownloadAttachment={downloadWorkAttachment}
+                  onForward={setForwarding}
+                  onPin={(target, pin) => void pinMessage(target, pin)}
+                  onCreateTask={createTask && ((target) => createTask(taskPromptFromMessage(target, target.senderId.toLowerCase() === myId ? 'tôi' : nameOf(target.senderId), subtitle)))}
+                  pinned={pins.some((pin) => pin.message.id === message.id)}
+                  extraMenuItems={(target) =>
+                    target.kind === 'text' && !target.isDeleted && !target.id.startsWith('pending:')
+                      ? [
+                          {
+                            id: 'remind',
+                            label: 'Nhắc về tin này',
+                            onSelect: () => setReminderDraft({ title: reminderTitleFromMessage(target.body), messageId: target.id }),
+                          },
+                        ]
+                      : []
+                  }
+                />
+              );
+            })}
+          </WorkGalleryContext.Provider>
         </div>
 
         {unseenBelow ? (

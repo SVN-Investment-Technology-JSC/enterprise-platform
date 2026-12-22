@@ -99,7 +99,7 @@ describe('DesktopDevicesController', () => {
     expect(devices.revoke).toHaveBeenLastCalledWith('tenant-1', 'user-1', 'd1');
   });
 
-  it('tải file cài đặt: tên file mang mã, mã sai/hết hạn thì 404, nơi phát hành chưa có bản thì 503, bị giới hạn tần suất', async () => {
+  it('tải file cài đặt: tên file cố định, mã gắn ở cuối nội dung, mã sai/hết hạn thì 404, nơi phát hành chưa có bản thì 503, bị giới hạn tần suất', async () => {
     const { controller, devices } = build();
     const code = 'A'.repeat(43);
     const headers: Record<string, string> = {};
@@ -117,9 +117,11 @@ describe('DesktopDevicesController', () => {
     (controller as unknown as { installer: typeof installer }).installer = installer;
 
     await controller.download(code, request(), asResponse);
-    expect(headers['Content-Disposition']).toBe(`attachment; filename="SVN-ERP-Assistant-${code}.exe"`);
+    expect(headers['Content-Disposition']).toBe('attachment; filename="SVN-ERP-Assistant.exe"');
+    expect(headers['Content-Disposition']).not.toContain(code);
     expect(headers['Cache-Control']).toBe('no-store');
-    expect(sent[0].toString()).toBe('MZ-binary');
+    expect(sent[0].toString('latin1')).toBe(`MZ-binary\0SVNERP-LINK:${code}:END\0`);
+    expect(headers['Content-Length']).toBe(String(sent[0].length));
 
     // Không kèm mã: bộ cài chung, không kiểm mã.
     devices.isInstallCodeLive.mockClear();

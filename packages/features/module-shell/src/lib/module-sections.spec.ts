@@ -3,7 +3,7 @@ import { MODULE_SECTIONS, moduleSectionAllowed, moduleSectionsOf, moduleSectionU
 describe('Mục con của phân hệ cho ô tìm nhanh', () => {
   it('khai cho mọi phân hệ có menu riêng; khoá khớp key trong danh mục phân hệ', () => {
     expect(Object.keys(MODULE_SECTIONS).sort()).toEqual(
-      ['correspondence', 'crm', 'finance', 'hrm', 'inventory', 'maintenance', 'procedure-engine', 'shared', 'social', 'workspace'].sort(),
+      ['connect', 'correspondence', 'crm', 'finance', 'hrm', 'inventory', 'maintenance', 'procedure-engine', 'shared', 'social', 'workspace'].sort(),
     );
     expect(moduleSectionsOf('không-có')).toEqual([]);
   });
@@ -13,13 +13,26 @@ describe('Mục con của phân hệ cho ô tìm nhanh', () => {
       const seen = new Set<string>();
       for (const section of sections) {
         expect(section.label.trim()).not.toBe('');
-        expect(section.path).toMatch(/^(#[a-z-]+|\/[a-z0-9\-/?=]*)$/);
+        expect(section.path).toMatch(/^(#[a-z-]+(\/[a-z-]+)?|\/[a-z0-9\-/?=]*)$/);
         expect(seen.has(section.path)).toBe(false);
         seen.add(section.path);
       }
       expect(sections.length).toBeGreaterThan(0);
       void key;
     }
+  });
+
+  it('Khách hàng (Connect): bốn điểm vào có quyền đúng, mở /customers kèm ?view=, tìm không dấu ra đúng mục', () => {
+    const sections = moduleSectionsOf('connect');
+    expect(sections.map((s) => s.label)).toEqual(['Khách của tôi', 'Khách chờ nhận', 'Mời khách', 'Cài đặt Khách hàng']);
+    expect(sections.map((s) => moduleSectionUrl('/customers', s))).toEqual(['/customers', '/customers/?view=waiting', '/customers/?view=invite', '/customers/?view=settings']);
+    // Quyền: người chỉ xem khách của mình không thấy Chờ nhận/Mời khách/Cài đặt; quản trị tenant thấy hết.
+    const visible = (held: string[], admin = false) => sections.filter((s) => moduleSectionAllowed(s, held, admin)).map((s) => s.label);
+    expect(visible(['connect.inbox.view'])).toEqual(['Khách của tôi']);
+    expect(visible(['connect.inbox.view', 'connect.inbox.shared'])).toEqual(['Khách của tôi', 'Khách chờ nhận']);
+    expect(visible(['connect.inbox.view', 'connect.invite.manage'])).toEqual(['Khách của tôi', 'Mời khách']);
+    expect(visible([], true)).toHaveLength(4);
+    expect(visible([])).toEqual([]);
   });
 
   it('nối đường mở vào launchUrl: hash, đường dẫn, trang chủ', () => {
@@ -48,5 +61,17 @@ describe('Mục con của phân hệ cho ô tìm nhanh', () => {
     const entry = moduleSectionsOf('social').find((section) => section.label === 'Danh bạ');
     expect(entry?.path).toBe('/directory');
     expect(entry?.hint).toContain('số điện thoại');
+  });
+
+  it('Hồ sơ & Tài liệu có Google Drive của tôi, Thêm lối tắt Drive và Kết nối Google Drive, mở đúng vị trí trong menu Tài liệu', () => {
+    const shared = moduleSectionsOf('shared');
+    expect(shared.map((section) => section.label)).toEqual(
+      expect.arrayContaining(['Tài liệu công ty', 'Google Drive của tôi', 'Thêm lối tắt Drive', 'Kết nối Google Drive']),
+    );
+    const byLabel = (label: string) => shared.find((section) => section.label === label);
+    expect(moduleSectionUrl('/modules/shared', byLabel('Google Drive của tôi') as never)).toBe('/modules/shared#google-drive');
+    expect(moduleSectionUrl('/modules/shared', byLabel('Thêm lối tắt Drive') as never)).toBe('/modules/shared#google-drive/add');
+    expect(moduleSectionUrl('/modules/shared', byLabel('Kết nối Google Drive') as never)).toBe('/modules/shared#google-drive/connect');
+    expect(byLabel('Google Drive của tôi')?.hint).toContain('Tài liệu');
   });
 });

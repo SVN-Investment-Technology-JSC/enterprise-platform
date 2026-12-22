@@ -137,6 +137,8 @@ impl InternalMode {
 /// Trang nội bộ: HTML nhúng, chỉ nói lệnh `{cmd:...}`; không bao giờ điều hướng ra ngoài.
 pub fn internal(window: &Window, context: &mut WebContext, rect: Rect, proxy: EventLoopProxy<UserEvent>, mode: InternalMode) -> Result<WebView, String> {
     WebViewBuilder::new_with_web_context(context)
+        // Mọi WebView của app dùng chung thư mục dữ liệu: cùng một chuỗi cờ trình duyệt (`call::BROWSER_ARGS`), kể cả trang nội bộ.
+        .with_additional_browser_args(erp_assistant::call::BROWSER_ARGS)
         .with_initialization_script(&mode.script())
         .with_html(HTML)
         .with_bounds(bounds(rect))
@@ -167,6 +169,8 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
     let done_proxy = proxy.clone();
     let owner_raw = owner.0 as isize;
     let webview = WebViewBuilder::new_with_web_context(context)
+        // Cuộc gọi (trang chat, cửa sổ họp): tự phát chuông/tiếng không cần cú bấm, trang ẩn không bị hãm hẹn giờ/hạ ưu tiên (`call::BROWSER_ARGS`).
+        .with_additional_browser_args(erp_assistant::call::BROWSER_ARGS)
         .with_url("about:blank")
         .with_bounds(bounds(rect))
         .with_theme(Theme::Light)
@@ -387,7 +391,8 @@ fn attach_bridge(webview: &WebView, base: &str, kind: Remote, proxy: EventLoopPr
 
 /// Quyền thiết bị cho cuộc gọi: gốc ERP được dùng micro và camera ngay (người dùng đã bấm Gọi/Nhận và xem màn xem trước của trang; Windows vẫn có công
 /// tắt quyền riêng tư của micro/camera); mọi yêu cầu quyền từ gốc KHÁC bị từ chối. Quyền khác của gốc ERP (clipboard...) giữ nguyên cách xử lý
-/// sẵn có của wry (không đặt lại ở đây).
+/// sẵn có của wry (không đặt lại ở đây). Tự phát âm thanh (chuông, tiếng người kia) không đi qua đây mà do cờ `--autoplay-policy` (`call::BROWSER_ARGS`).
+/// Mỗi lần cấp/từ chối micro-camera đều ghi nhật ký (không ghi đường dẫn đầy đủ) để chẩn đoán "bắt máy mà không nói được".
 fn attach_permissions(webview: &WebView, base: &str) {
     let core: ICoreWebView2 = webview.webview();
     let origin = origin_of(base);
@@ -399,10 +404,14 @@ fn attach_permissions(webview: &WebView, base: &str) {
         let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
         unsafe { args.PermissionKind(&mut kind)? };
         let ours = origin.is_some() && origin_of(&uri) == origin;
+        let device = kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA;
+        let what = if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE { "micro" } else if kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA { "camera" } else { "quyền khác" };
         if !ours {
             unsafe { args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)? };
-        } else if kind == COREWEBVIEW2_PERMISSION_KIND_MICROPHONE || kind == COREWEBVIEW2_PERMISSION_KIND_CAMERA {
+            log::warn(&format!("từ chối {what} (loại {}) cho trang ngoài ERP", kind.0));
+        } else if device {
             unsafe { args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)? };
+            log::info(&format!("cấp {what} cho trang ERP"));
         }
         Ok(())
     }));
@@ -448,6 +457,15 @@ pub fn download_in_page(webview: &WebView, url: &str) {
 pub fn popup_in_page(webview: &WebView, url: &str) {
     let Ok(quoted) = serde_json::to_string(url) else { return };
     let _ = webview.evaluate_script(&format!("window.open({quoted}, '_blank');"));
+}
+
+/// Bảo trang (chat) nối lại realtime ngay: máy vừa thức dậy / đổi mạng (`call::WAKE_REALTIME_JS`), kèm tin `{type:'wake'}` cho trang bản mới.
+/// Người gọi đã kiểm `call::may_wake` (không bao giờ khi đang đổ chuông/đang gọi).
+pub fn wake_realtime(webview: &WebView, reason: erp_assistant::call::WakeReason) {
+    post_json(webview, &erp_assistant::call::wake_message(reason));
+    if let Err(error) = webview.evaluate_script(erp_assistant::call::WAKE_REALTIME_JS) {
+        log::warn(&format!("không chạy được script nối lại realtime của trang chat: {error}"));
+    }
 }
 
 /// Khung ẩn: giảm bộ nhớ của WebView; hiện lại thì về bình thường.

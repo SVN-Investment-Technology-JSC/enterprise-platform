@@ -5,7 +5,7 @@ import {
   ModuleShell,
   type ModuleNavItem,
 } from '@enterprise-platform/feature-module-shell';
-import { AppIcon, type AppIconProps } from '@enterprise-platform/shared-ui';
+import { AppIcon, GoogleDriveIcon, type AppIconProps } from '@enterprise-platform/shared-ui';
 import {
   BarChart3,
   FileUp,
@@ -14,9 +14,11 @@ import {
   Layers,
   LogIn,
   Mail,
+  MessagesSquare,
   Palette,
   Phone,
   ReceiptText,
+  Smartphone,
   SlidersHorizontal,
   Sparkles,
   Users,
@@ -24,6 +26,7 @@ import {
 } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { CONNECT_SEARCH } from './connect/connect-search';
 import { TenantQuickSearch, type QuickSearchEntry } from '../(tenant)/tenant-quick-search';
 
 export type PlatformView =
@@ -32,12 +35,15 @@ export type PlatformView =
   | 'plans'
   | 'limit-defaults'
   | 'support-contact'
+  | 'mobile-app-version'
   | 'brand-studio'
   | 'brand-standards'
   | 'brand-slots'
   | 'login-theme'
   | 'data-import'
   | 'mail'
+  | 'connect'
+  | 'google-drive'
   | 'billing'
   | 'reports';
 
@@ -58,12 +64,15 @@ const PAGES: readonly PlatformPage[] = [
   { id: 'plans', label: 'Gói dịch vụ & Hạn mức', href: '/platform/plans', group: 'Tổng quan & Quản trị', icon: Layers },
   { id: 'limit-defaults', label: 'Mặc định hệ thống', href: '/platform/limit-defaults', group: 'Tổng quan & Quản trị', icon: SlidersHorizontal },
   { id: 'support-contact', label: 'Thông tin liên hệ', href: '/platform/support-contact', group: 'Tổng quan & Quản trị', icon: Phone },
+  { id: 'mobile-app-version', label: 'Phiên bản ứng dụng di động', href: '/platform/mobile-app-version', group: 'Tổng quan & Quản trị', icon: Smartphone },
   { id: 'brand-studio', label: 'Thư viện icon', href: '/platform/brand-studio', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: Sparkles },
   { id: 'brand-standards', label: 'Bảng màu & quy chuẩn', href: '/platform/brand-studio/standards', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: Palette },
   { id: 'brand-slots', label: 'Vị trí sử dụng', href: '/platform/brand-studio/slots', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: LayoutGrid },
   { id: 'login-theme', label: 'Giao diện đăng nhập', href: '/platform/login-theme', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: LogIn },
   { id: 'data-import', label: 'Nhập dữ liệu', href: '/platform/data-import', group: 'Dữ liệu & Tích hợp', icon: FileUp },
   { id: 'mail', label: 'Thư điện tử', href: '/platform/mail', group: 'Dữ liệu & Tích hợp', icon: Mail },
+  { id: 'connect', label: 'SVN Connect', href: '/platform/connect', group: 'Dữ liệu & Tích hợp', icon: MessagesSquare },
+  { id: 'google-drive', label: 'Google Drive', href: '/platform/google-drive', group: 'Dữ liệu & Tích hợp', icon: GoogleDriveIcon },
   { id: 'billing', label: 'Phí dịch vụ', href: '/platform/billing', group: 'Phí & báo cáo', icon: ReceiptText },
   { id: 'reports', label: 'Sử dụng & cảnh báo', href: '/platform/reports', group: 'Phí & báo cáo', icon: BarChart3 },
 ];
@@ -76,6 +85,7 @@ const PLATFORM_VIEW_SLOT: Partial<Record<PlatformView, AppIconProps['slot']>> = 
   'brand-standards': 'nav.brand-standards',
   'brand-slots': 'nav.brand-slots',
   'data-import': 'nav.data-import',
+  'google-drive': 'nav.google-drive',
   reports: 'nav.reports',
 };
 
@@ -112,9 +122,12 @@ export function PlatformShell({
     if (pathname.startsWith('/platform/tenants')) return 'tenants';
     if (pathname.startsWith('/platform/data-import')) return 'data-import';
     if (pathname.startsWith('/platform/mail')) return 'mail';
+    if (pathname.startsWith('/platform/connect')) return 'connect';
+    if (pathname.startsWith('/platform/google-drive')) return 'google-drive';
     if (pathname.startsWith('/platform/plans')) return 'plans';
     if (pathname.startsWith('/platform/limit-defaults')) return 'limit-defaults';
     if (pathname.startsWith('/platform/support-contact')) return 'support-contact';
+    if (pathname.startsWith('/platform/mobile-app-version')) return 'mobile-app-version';
     if (pathname.startsWith('/platform/billing')) return 'billing';
     if (pathname.startsWith('/platform/reports')) return 'reports';
     return 'dashboard';
@@ -146,13 +159,16 @@ export function PlatformShell({
   }, []);
 
   const searchEntries: QuickSearchEntry[] = useMemo(() => {
-    return PAGES.filter((p) => !p.disabled && p.href !== '#').map((page) => ({
+    const pages = PAGES.filter((p) => !p.disabled && p.href !== '#').map((page) => ({
       id: `page:${page.id}`,
       group: page.group,
       label: page.label,
       hint: page.href,
       onSelect: () => router.push(page.href as never),
     }));
+    // Điểm vào sâu của SVN Connect (tìm không dấu): cấu hình Zalo OA, kênh xác minh, hạn mức và bật tính năng theo công ty.
+    const connect = CONNECT_SEARCH.map((entry) => ({ id: `connect:${entry.label}`, group: 'Dữ liệu & Tích hợp', label: entry.label, hint: entry.hint, keywords: entry.keywords, searchOnly: true, onSelect: () => router.push(entry.href as never) }));
+    return [...pages, ...connect];
   }, [router]);
 
   return (

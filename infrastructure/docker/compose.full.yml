@@ -164,6 +164,8 @@ services:
       <<: [*database-environment, *tenant-deletion-environment]
       PORT: '3333'
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-local-internal-service-token-change-before-sharing}
+      # Google Drive cá nhân: khoá gốc (>= 32 ký tự) mã hoá client secret của ứng dụng Google. Trống thì không lưu được mã bí mật. Cùng giá trị với shared-api (docs/google-drive-ca-nhan.md).
+      GOOGLE_DRIVE_SECRET_KEY: ${GOOGLE_DRIVE_SECRET_KEY:-}
       # Lịch biểu lấy nghỉ phép, công tác, sinh nhật, ngày lễ từ HRM qua route nội bộ (cần service token ở trên).
       HRM_API_URL: http://hrm-api:3339/api/hrm
       INVENTORY_INTERNAL_API_URL: http://inventory-api:3336/api/inventory
@@ -346,6 +348,8 @@ services:
       <<: [*database-environment, *platform-access-environment]
       PORT: '3342'
       PLATFORM_TENANT_LIMITS_URL: http://api:3333/api/platform/internal/v1/tenant-limits
+      # Google Drive cá nhân: khoá gốc (>= 32 ký tự) mã hoá refresh token của từng người dùng. Trống thì tính năng tự ẩn. Cùng giá trị với api.
+      GOOGLE_DRIVE_SECRET_KEY: ${GOOGLE_DRIVE_SECRET_KEY:-}
       # Token riêng cho Trợ lý Savina đọc sẵn thư mục được đánh dấu; trống thì tắt.
       ASSISTANT_INDEX_TOKEN: ${ASSISTANT_INDEX_TOKEN:-}
       # Như workspace-api: server gọi kho qua mạng Docker, URL ký sẵn mang host
@@ -444,6 +448,8 @@ services:
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:-}
       LIVEKIT_NODE_IP: ${LIVEKIT_NODE_IP:-}
       LIVEKIT_TURN_DOMAIN: ${LIVEKIT_TURN_DOMAIN:-}
+      # TURN/TLS qua 443 cho mạng chặn UDP: tên miền riêng trỏ về VPS + router TCP của proxy 443 (docs/internal-calls.md). Trống = tắt.
+      LIVEKIT_TURN_TLS_DOMAIN: ${LIVEKIT_TURN_TLS_DOMAIN:-}
     ports:
       - '7881:7881/tcp'
       - '7882:7882/udp'

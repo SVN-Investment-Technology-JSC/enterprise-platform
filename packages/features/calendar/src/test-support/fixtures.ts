@@ -132,6 +132,7 @@ export function makeEvent(overrides: Partial<CalendarEvent> = {}): CalendarEvent
 export function fakeApi(overrides: Partial<Record<keyof CalendarApi, unknown>> = {}): { readonly [K in keyof CalendarApi]: jest.Mock } {
   const base: Record<keyof CalendarApi, jest.Mock> = {
     scope: jest.fn(async () => SCOPE_STAFF),
+    createMeetingRoom: jest.fn(async () => ({ url: 'https://erp.test/meet/k3m9x2tq7d4h' })),
     peopleTree: jest.fn(async () => PEOPLE_TREE),
     items: jest.fn(async () => ({ items: [] })),
     pending: jest.fn(async () => ({ items: [] })),

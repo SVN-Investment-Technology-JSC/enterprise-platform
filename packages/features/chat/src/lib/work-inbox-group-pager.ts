@@ -10,6 +10,28 @@ import { mergeGroups, normalizeGroup, patchChannel, removeChannel } from './work
 export const WORK_GROUP_PAGE_SIZE = 20;
 const SEARCH_DEBOUNCE_MS = 250;
 
+/** Bộ lọc Tất cả / Chưa đọc / Có @ người dùng chọn lần cuối: mở lại khung chat thì giữ nguyên, không quay về "Tất cả". */
+export const WORK_FILTER_STORAGE_KEY = 'ep-chat.work-filter.v1';
+const WORK_FILTERS: readonly WorkInboxFilter[] = ['all', 'unread', 'mentions'];
+
+export function readSavedWorkFilter(): WorkInboxFilter {
+  try {
+    const raw = typeof window === 'undefined' ? null : window.localStorage.getItem(WORK_FILTER_STORAGE_KEY);
+    return WORK_FILTERS.includes(raw as WorkInboxFilter) ? (raw as WorkInboxFilter) : 'all';
+  } catch {
+    return 'all';
+  }
+}
+
+function saveWorkFilter(value: WorkInboxFilter): void {
+  try {
+    if (value === 'all') window.localStorage.removeItem(WORK_FILTER_STORAGE_KEY);
+    else window.localStorage.setItem(WORK_FILTER_STORAGE_KEY, value);
+  } catch {
+    // Trình duyệt chặn lưu (chế độ riêng tư...): vẫn lọc được, chỉ không nhớ.
+  }
+}
+
 export interface WorkInboxGroupPager {
   readonly groups: readonly WorkInboxGroup[];
   /** Tổng số dự án (khớp bộ lọc) và tổng số kênh bên trong. */
@@ -59,7 +81,7 @@ export function useWorkInboxGroupPager(options: { readonly refreshTick: number; 
   const enabled = options.enabled !== false;
   const [query, setQueryState] = useState('');
   const [debounced, setDebounced] = useState('');
-  const [filter, setFilterState] = useState<WorkInboxFilter>('all');
+  const [filter, setFilterState] = useState<WorkInboxFilter>(readSavedWorkFilter);
   const [projectId, setProjectIdState] = useState('');
   const [data, setData] = useState<Loaded | null>(null);
   const [fetching, setFetching] = useState(false);
@@ -156,11 +178,15 @@ export function useWorkInboxGroupPager(options: { readonly refreshTick: number; 
   }, [debounced, filter, projectId, scope]);
 
   const setQuery = useCallback((value: string) => setQueryState(value), []);
-  const setFilter = useCallback((value: WorkInboxFilter) => setFilterState(value), []);
+  const setFilter = useCallback((value: WorkInboxFilter) => {
+    saveWorkFilter(value);
+    setFilterState(value);
+  }, []);
   const setProjectId = useCallback((value: string) => setProjectIdState(value), []);
   const clearFilters = useCallback(() => {
     setQueryState('');
     setDebounced('');
+    saveWorkFilter('all');
     setFilterState('all');
     setProjectIdState('');
   }, []);

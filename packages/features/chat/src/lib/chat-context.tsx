@@ -1,6 +1,6 @@
 'use client';
 
-import { chatConversationNoticeTag, userAvatarUrl, type ChatConversationView, type MyProfile } from '@enterprise-platform/contracts-chat';
+import { chatConversationNoticeTag, chatExternalNoticeTag, userAvatarUrl, type ChatConversationView, type MyProfile } from '@enterprise-platform/contracts-chat';
 import type { CoreChatSignal } from '@enterprise-platform/contracts-realtime';
 import { toast, useRealtimeEvent, useRealtimeStatus } from '@enterprise-platform/shared-ui';
 import {
@@ -14,6 +14,8 @@ import {
   type ReactNode,
 } from 'react';
 import { ChatApiError, chatApi } from './chat-api';
+import type { ChatListItem, ChatListSource, ChatListViewer } from './chat-list-source';
+import { useChatListSource } from './chat-list-source.client';
 import { coalesceRefresh, planListRefresh, reconnectDelay, refreshDelay, shouldRefreshOnVisible } from './chat-refresh-plan';
 import { previewText } from './chat-model';
 import { ensureAliases, getAliasSnapshot, resolvePersonName } from './contact-aliases';
@@ -56,7 +58,10 @@ export interface ChatContextValue {
   readonly setActiveId: (id: string | null) => void;
   readonly conversations: readonly ChatConversationView[];
   readonly unreadTotal: number;
-  /** Số chưa đọc của riêng chat nội bộ (tab "Tin nhắn" / "Chat nội bộ"); `unreadTotal = unreadMessages + unreadWork`. */
+  /**
+   * Số chưa đọc của tab "Tin nhắn" / "Chat nội bộ": chat nội bộ cộng hội thoại ngoài chen trong danh sách (khách của mình ở SVN Connect, trừ hội thoại đã tắt
+   * thông báo); `unreadTotal = unreadMessages + unreadWork`.
+   */
   readonly unreadMessages: number;
   /** Số chưa đọc của riêng chat công việc (0 khi tenant không có chat công việc). */
   readonly unreadWork: number;
@@ -94,6 +99,41 @@ export interface ChatContextValue {
   readonly createTask?: (prompt: string) => void;
   /** Tóm tắt tin chưa đọc của cuộc nhóm (Trợ lý). */
   readonly renderUnread?: (props: ChatUnreadProps) => ReactNode;
+  /** Hội thoại ngoài chen vào danh sách Tin nhắn (khách của mình): nguồn đã đăng ký, các mục, mục đang mở. */
+  readonly external: ChatExternalState;
+}
+
+/**
+ * Hội thoại NGOÀI (nguồn đăng ký qua `registerChatListSource`, ví dụ khách của mình ở SVN Connect). Provider tải suốt (không chỉ khi khung mở) để biểu tượng chat
+ * đếm cả tin khách chưa đọc và báo tin khách mới như tin chat nội bộ.
+ */
+export interface ChatExternalState {
+  readonly source: ChatListSource | null;
+  readonly items: readonly ChatListItem[];
+  /** Tổng tin chưa đọc của các mục ngoài, trừ mục đã tắt thông báo. */
+  readonly unread: number;
+  /** Mục ngoài đang mở ở khung bên phải (null = không mở mục ngoài nào). */
+  readonly activeId: string | null;
+  /** Chọn một mục ngoài (đóng cuộc nội bộ đang mở); không tự mở khung chat. */
+  readonly open: (id: string) => void;
+  readonly close: () => void;
+  /** Xin nguồn tải lại ngay (sau khi mời khách, đọc tin...). */
+  readonly reload: () => void;
+  readonly viewer: ChatListViewer;
+}
+
+/** Số chưa đọc của các mục ngoài cho chấm đỏ: mục đã tắt thông báo không tính (như cuộc chat nội bộ đã tắt). */
+export function externalUnread(items: readonly Pick<ChatListItem, 'unreadCount' | 'muted'>[]): number {
+  return items.reduce((sum, item) => sum + (item.muted ? 0 : Math.max(0, item.unreadCount)), 0);
+}
+
+/**
+ * Mục ngoài vừa có tin chưa đọc MỚI so với lần tải trước (số chưa đọc tăng), để báo như tin chat nội bộ. Lần tải đầu (`previous` null) chỉ ghi mốc, không báo
+ * (tin cũ đã có trước khi mở trang). Mục đã tắt thông báo không báo.
+ */
+export function freshExternalItems(previous: ReadonlyMap<string, number> | null, items: readonly ChatListItem[]): ChatListItem[] {
+  if (!previous) return [];
+  return items.filter((item) => !item.muted && item.unreadCount > (previous.get(item.id) ?? 0));
 }
 
 /** Tin chữ chưa đọc lúc mở một cuộc nhóm, cũ trước; số tài khoản, giấy tờ đã che. */
@@ -172,6 +212,12 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
   const [joinToken, setJoinToken] = useState<string | null>(null);
   const [activeWorkId, setActiveWorkId] = useState<string | null>(null);
   const [conversations, setConversations] = useState<readonly ChatConversationView[]>([]);
+  // Hội thoại ngoài (khách của mình): nguồn do nơi khác đăng ký; tải suốt để chấm đỏ của biểu tượng chat có cả tin khách.
+  const listSource = useChatListSource();
+  const [externalItems, setExternalItems] = useState<readonly ChatListItem[]>([]);
+  const [externalVersion, setExternalVersion] = useState(0);
+  const [activeExternalId, setActiveExternalId] = useState<string | null>(null);
+  const externalSeen = useRef<Map<string, number> | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const connected = useRealtimeStatus();
@@ -184,8 +230,8 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
   const pendingNotices = useRef(new Set<string>());
   /** Lúc thiết bị này vừa tự đổi tuỳ chọn: tín hiệu `prefs.changed` dội lại ngay sau đó không cần tải lại. */
   const lastSelfPrefsAt = useRef(0);
-  const state = useRef({ open, activeId, byId, conversations, tab, activeWorkId });
-  state.current = { open, activeId, byId, conversations, tab, activeWorkId };
+  const state = useRef({ open, activeId, byId, conversations, tab, activeWorkId, activeExternalId, externalItems });
+  state.current = { open, activeId, byId, conversations, tab, activeWorkId, activeExternalId, externalItems };
 
   const setOpen = useCallback((next: boolean) => {
     setOpenState(next);
@@ -268,6 +314,70 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
     // Tin không còn là tin mới nhất (đã có tin khác đè) thì thôi báo, tránh dồn thông báo cũ.
     if (pendingNotices.current.size > 20) pendingNotices.current.clear();
   }, [me.userId, setOpen]);
+
+  const viewer = useMemo<ChatListViewer>(() => ({ userId: me.userId, name: me.fullName }), [me.fullName, me.userId]);
+  const reloadExternal = useCallback(() => setExternalVersion((value) => value + 1), []);
+  const openExternalItem = useCallback((id: string) => {
+    setActiveId(null);
+    setActiveExternalId(id);
+  }, []);
+  const closeExternal = useCallback(() => setActiveExternalId(null), []);
+  useEffect(() => {
+    if (listSource) return;
+    setExternalItems([]);
+    setActiveExternalId(null);
+    externalSeen.current = null;
+  }, [listSource]);
+
+  /**
+   * Nguồn ngoài vừa tải lại: tin khách mới (số chưa đọc của một mục tăng) được báo như tin chat nội bộ (toast trong trang / thông báo Windows, âm báo), trừ khi
+   * đang nhìn đúng hội thoại đó hoặc đã tắt thông báo. Thông báo đẩy (điện thoại, Web Push) do máy chủ gửi, cùng thẻ nên không trùng.
+   */
+  const onExternalItems = useCallback(
+    (items: readonly ChatListItem[]) => {
+      setExternalItems(items);
+      const fresh = freshExternalItems(externalSeen.current, items);
+      externalSeen.current = new Map(items.map((item) => [item.id, item.unreadCount]));
+      const source = listSource;
+      if (!source) return;
+      for (const item of fresh) {
+        const current = state.current;
+        if (current.open && current.tab === 'messages' && current.activeExternalId === item.id && isLookingAtPage()) continue;
+        const heading = `${item.title} · ${item.tag}`;
+        const openItem = () => {
+          setTabState('messages');
+          setActiveId(null);
+          setActiveExternalId(item.id);
+          setOpen(true);
+        };
+        void notifyChat({
+          id: `x:${source.key}:${item.id}:${item.lastMessageAt ?? item.unreadCount}`,
+          title: heading,
+          body: item.preview,
+          tag: chatExternalNoticeTag(source.key, item.id),
+          userId: me.userId,
+          onClick: openItem,
+          inApp: () =>
+            toast(
+              { title: heading, description: item.preview },
+              { id: `ep-chat-x:${item.id}`, duration: 6_000, action: { label: 'Xem', onClick: openItem } },
+            ),
+        });
+      }
+    },
+    [listSource, me.userId, setOpen],
+  );
+
+  // Mở một cuộc theo mã (liên kết `#chat/<id>`, sự kiện mở chat, bấm thông báo) mà mã đó là hội thoại ngoài: mở mục ngoài. Mở một cuộc nội bộ thì đóng mục ngoài.
+  useEffect(() => {
+    if (!activeId) return;
+    if (!conversations.some((item) => item.id === activeId) && externalItems.some((item) => item.id === activeId)) {
+      setActiveExternalId(activeId);
+      setActiveId(null);
+      return;
+    }
+    setActiveExternalId(null);
+  }, [activeId, conversations, externalItems]);
 
   /** Cuộc cần làm mới riêng / cần tải cả danh sách trong nhịp gộp kế tiếp, và lúc bắt đầu lần tải cả danh sách gần nhất. */
   const pendingIds = useRef(new Set<string>());
@@ -577,8 +687,21 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
   useEffect(() => {
     if (quiet || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
     const onMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: unknown; conversationId?: unknown; workId?: unknown } | null;
+      const data = event.data as { type?: unknown; conversationId?: unknown; workId?: unknown; external?: unknown; url?: unknown } | null;
       if (data?.type !== 'ep-chat:open') return;
+      // Hội thoại khách (SVN Connect): có trong danh sách chat của mình thì mở ngay trong khung chat, không thì sang trang của nó (`url`, ví dụ màn Khách hàng).
+      if (data.external === true && typeof data.conversationId === 'string' && data.conversationId) {
+        const id = data.conversationId;
+        if (state.current.externalItems.some((item) => item.id === id)) {
+          setTabState('messages');
+          setActiveId(null);
+          setActiveExternalId(id);
+          setOpen(true);
+        } else if (typeof data.url === 'string' && data.url.startsWith('/') && !data.url.startsWith('//')) {
+          window.location.assign(data.url);
+        }
+        return;
+      }
       // Tin của chat công việc / trao đổi chung dự án: mở tab "Dự án & Công việc" đúng luồng (cùng cách với liên kết `#chat/work/<id>`).
       if (typeof data.workId === 'string' && /^[0-9a-f-]{36}$/i.test(data.workId)) {
         openWork(data.workId.toLowerCase());
@@ -607,8 +730,10 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
           (sum, item) => sum + unreadWeight({ unread: item.unread, markedUnread: item.markedUnread, muted: isMutedNow(item), mentions: item.unreadMentions }),
           0,
         );
-    return { unreadMessages: messages, unreadWork: work.available ? tasks : 0 };
-  }, [conversations, work.available, work.hasMore, work.items, work.unread.total]);
+    // Tin khách chưa đọc (hội thoại ngoài chen trong danh sách Tin nhắn) cũng tính vào tab Tin nhắn và chấm đỏ của biểu tượng chat.
+    const external = listSource ? externalUnread(externalItems) : 0;
+    return { unreadMessages: messages + external, unreadWork: work.available ? tasks : 0 };
+  }, [conversations, externalItems, listSource, work.available, work.hasMore, work.items, work.unread.total]);
   const unreadTotal = unreadMessages + unreadWork;
 
   // Mở một cuộc đang "đánh dấu chưa đọc" là đã đọc: bỏ dấu (chỉ khi đổi cuộc hoặc mở khung, không phải khi vừa đánh dấu cuộc đang xem).
@@ -620,12 +745,28 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
     // eslint-disable-next-line react-hooks/exhaustive-deps -- chỉ chạy khi đổi cuộc/tab/mở khung, không chạy khi danh sách đổi.
   }, [open, tab, activeId, activeWorkId]);
 
+  const external = useMemo<ChatExternalState>(
+    () => ({
+      source: listSource,
+      items: listSource ? externalItems : [],
+      unread: listSource ? externalUnread(externalItems) : 0,
+      activeId: listSource ? activeExternalId : null,
+      open: openExternalItem,
+      close: closeExternal,
+      reload: reloadExternal,
+      viewer,
+    }),
+    [activeExternalId, closeExternal, externalItems, listSource, openExternalItem, reloadExternal, viewer],
+  );
+
   const value = useMemo<ChatContextValue>(
-    () => ({ me, open, setOpen, activeId, setActiveId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, setActiveWorkId, work, workDetail, createTask, renderUnread }),
-    [me, open, setOpen, activeId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, work, workDetail, createTask, renderUnread],
+    () => ({ me, open, setOpen, activeId, setActiveId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, setActiveWorkId, work, workDetail, createTask, renderUnread, external }),
+    [me, open, setOpen, activeId, conversations, unreadTotal, unreadMessages, unreadWork, surface, loaded, error, refresh, upsert, remove, setConversationPrefs, markConversationRead, markAllRead, deleteConversation, openDirect, push, tab, setTab, activeWorkId, work, workDetail, createTask, renderUnread, external],
   );
   return (
     <ChatContext.Provider value={value}>
+      {/* Nguồn ngoài (khách của mình) tải suốt, kể cả khi khung chat đóng: số chưa đọc của biểu tượng chat và báo tin khách mới cần dữ liệu này. */}
+      {listSource ? <listSource.Loader onItems={onExternalItems} version={externalVersion} me={viewer} /> : null}
       {children}
       {joinToken ? (
         <JoinGroupDialog

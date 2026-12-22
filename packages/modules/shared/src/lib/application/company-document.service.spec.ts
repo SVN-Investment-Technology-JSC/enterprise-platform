@@ -1832,3 +1832,117 @@ describe('Nhật ký quản trị của Tài liệu chung (TL-04)', () => {
     await expect(service.createFolder(admin, { name: 'Thư mục mới' })).resolves.toMatchObject({ name: 'Thư mục mới' });
   });
 });
+
+describe('CompanyDocumentService – nhập, xuất bằng luồng (Google Drive)', () => {
+  /** Kho có ghi, đọc bằng luồng: giữ nội dung trong bộ nhớ để so sánh. */
+  function streamingSetup(options: Parameters<typeof setup>[0] = {}) {
+    const context = setup(options);
+    // Như chỉ mục duy nhất của DB thật: cùng thư mục không có hai tài liệu trùng tên (không phân biệt hoa thường).
+    const create = context.store.documents.create.bind(context.store.documents);
+    (context.store.documents as { create: typeof create }).create = async (tenantId, userId, insert) => {
+      const taken = [...context.documents.values()].some((doc) => doc.folderId === insert.folderId && doc.name.toLowerCase() === insert.name.toLowerCase() && !doc.deletedAt);
+      if (taken) throw new SharedNameTakenError(insert.name);
+      return create(tenantId, userId, insert);
+    };
+    const objects = new Map<string, Buffer>();
+    const streams = {
+      ...context.files.port,
+      uploadStream: async (key: string, body: AsyncIterable<Uint8Array | string>, _type: string, opts?: { maxBytes?: number }) => {
+        const parts: Buffer[] = [];
+        let total = 0;
+        for await (const chunk of body) {
+          const buffer = Buffer.from(chunk);
+          total += buffer.length;
+          if (opts?.maxBytes !== undefined && total > opts.maxBytes) throw new Error('quá lớn');
+          parts.push(buffer);
+        }
+        objects.set(key, Buffer.concat(parts));
+        return { sizeBytes: total };
+      },
+      openStream: async (key: string) => {
+        const buffer = objects.get(key);
+        if (!buffer) throw new Error('không có');
+        const { Readable } = await import('node:stream');
+        return { body: Readable.from([buffer]), contentType: 'application/pdf', contentLength: buffer.length };
+      },
+    };
+    const router: SharedStorageRouter = { ...singleStorage(streams), streamsAt: async () => streams as never };
+    const access = new FolderAccessService(context.store, fakeOrganization().reader, () => TODAY);
+    const quota = new StorageQuotaService(context.store, { storageLimit: async () => options.limit }, () => 0);
+    const service = new CompanyDocumentService(context.store, quota, access, router);
+    return { ...context, service, objects };
+  }
+
+  async function* body(text: string) {
+    yield Buffer.from(text);
+  }
+
+  const input = (folderId: string, patch: Record<string, unknown> = {}) => ({
+    folderId,
+    name: 'Báo giá',
+    fileName: 'bao-gia.pdf',
+    contentType: 'application/pdf',
+    body: body('nội dung từ Drive'),
+    sourceLabel: 'Google Drive',
+    changeNote: 'Nhập từ Google Drive',
+    ...patch,
+  });
+
+  it('nhập từ luồng: ghi thẳng vào kho, tạo tài liệu hoàn chỉnh (có dung lượng), cùng quyền ghi thư mục như tải lên thường', async () => {
+    const { service, objects, documents, versions } = streamingSetup();
+    const folder = await service.createFolder(admin, { name: 'Hồ sơ' });
+    const result = await service.importStream(actor(), input(folder.id) as never);
+    expect(result.sizeBytes).toBe(Buffer.byteLength('nội dung từ Drive'));
+    expect(documents.get(result.documentId)).toMatchObject({ name: 'Báo giá', folderId: folder.id });
+    const version = versions.get(result.versionId);
+    expect(version).toMatchObject({ sizeBytes: result.sizeBytes, fileName: 'bao-gia.pdf' });
+    expect(objects.get(version?.storageKey as string)?.toString()).toBe('nội dung từ Drive');
+    // Người chỉ đọc không nhập được.
+    await expect(service.importStream(reader, input(folder.id) as never)).rejects.toBeInstanceOf(SharedForbiddenError);
+  });
+
+  it('tên trùng thì thêm hậu tố, không ghi đè tài liệu cũ', async () => {
+    const { service, documents } = streamingSetup();
+    const folder = await service.createFolder(admin, { name: 'Hồ sơ' });
+    await service.importStream(actor(), input(folder.id) as never);
+    const second = await service.importStream(actor(), input(folder.id, { body: body('bản hai') }) as never);
+    expect(documents.get(second.documentId)?.name).toBe('Báo giá (nhập)');
+  });
+
+  it('hết hạn mức dung lượng thì từ chối và dọn tệp vừa ghi (kho nền tảng); kho ngoài không tính hạn mức', async () => {
+    const { service, objects, documents } = streamingSetup({ limit: { resourceKey: 'storage_gb', mode: 'limited', limitValue: 1, enforcement: 'hard', source: 'plan' } as never, usage: [{ moduleKey: 'shared', bytes: GB, files: 1 } as never] });
+    const folder = await service.createFolder(admin, { name: 'Hồ sơ' });
+    await expect(service.importStream(actor(), input(folder.id, { expectedSizeBytes: 10 }) as never)).rejects.toMatchObject({ code: 'STORAGE_QUOTA_EXCEEDED' });
+    expect([...documents.values()].filter((doc) => doc.folderId === folder.id)).toHaveLength(0);
+    expect(objects.size).toBe(0);
+  });
+
+  it('xuất: kiểm quyền tải xuống như tải thường; người không có quyền hay không thấy tài liệu thì bị chặn', async () => {
+    const { service } = streamingSetup();
+    const folder = await service.createFolder(admin, { name: 'Hồ sơ' });
+    const created = await service.create(actor(), { folderId: folder.id, name: 'Hợp đồng', ...pdf });
+    await service.completeUpload(actor(), created.document.id, created.version.id, pdf.sizeBytes);
+    const source = await service.exportSource(actor(), created.document.id);
+    expect(source).toMatchObject({ name: 'Hợp đồng', fileName: pdf.fileName, contentType: 'application/pdf', sizeBytes: pdf.sizeBytes });
+    await expect(service.exportSource(actor({ canDownloadDocuments: false }), created.document.id)).rejects.toBeInstanceOf(SharedForbiddenError);
+    await expect(service.exportSource(actor(), 'khong-co')).rejects.toBeInstanceOf(SharedDocumentNotFoundError);
+    // Chưa tải lên xong thì chưa xuất được.
+    const pending = await service.create(actor(), { folderId: folder.id, name: 'Chưa xong', ...pdf });
+    await expect(service.exportSource(actor(), pending.document.id)).rejects.toBeInstanceOf(SharedValidationError);
+  });
+
+  it('xuất rồi mở luồng đọc đúng nội dung; log "tải xuống" chỉ ghi khi không tắt', async () => {
+    const { service, objects } = streamingSetup();
+    const folder = await service.createFolder(admin, { name: 'Hồ sơ' });
+    const imported = await service.importStream(actor(), input(folder.id) as never);
+    const document = await service.detail(actor(), imported.documentId);
+    const source = await service.exportSource(actor(), imported.documentId, { log: false });
+    expect(source.sizeBytes).toBe(imported.sizeBytes);
+    const opened = await service.openStored(TENANT, source.stored);
+    const parts: Buffer[] = [];
+    for await (const chunk of opened.body) parts.push(Buffer.from(chunk));
+    expect(Buffer.concat(parts).toString()).toBe('nội dung từ Drive');
+    expect(document.name).toBe('Báo giá');
+    expect(objects.size).toBe(1);
+  });
+});

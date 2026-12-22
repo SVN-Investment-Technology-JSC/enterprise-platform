@@ -69,3 +69,68 @@ describe('proxy route guard', () => {
     expect(run('/platform/brand-studio', 'ep_access=token').headers.get('location')).toBeNull();
   });
 });
+
+describe('SVN Connect: tách host cổng khách và host ERP', () => {
+  const PORTAL = 'connect.svndts.com';
+  const at = (path: string, host: string, headers: Record<string, string> = {}) => proxy(new NextRequest(`https://${host}${path}`, { headers: { host, ...headers } }));
+  const original = process.env.CONNECT_PORTAL_HOST;
+  beforeEach(() => {
+    process.env.CONNECT_PORTAL_HOST = PORTAL;
+  });
+  afterAll(() => {
+    if (original === undefined) delete process.env.CONNECT_PORTAL_HOST;
+    else process.env.CONNECT_PORTAL_HOST = original;
+  });
+
+  it('host khách: chỉ giao diện khách; đường dẫn ERP KHÔNG bao giờ tới trang ERP (viết lại vào cổng khách hoặc 404)', () => {
+    const home = at('/', PORTAL);
+    expect(home.headers.get('x-middleware-rewrite')).toContain('/connect-portal');
+    const invite = at('/cty-a/moi/ma-moi', PORTAL);
+    expect(new URL(invite.headers.get('x-middleware-rewrite') as string).pathname).toBe('/connect-portal/cty-a/moi/ma-moi');
+    for (const erp of ['/dashboard', '/platform', '/platform/mail', '/login', '/users/1', '/modules/hrm']) {
+      const response = at(erp, PORTAL);
+      expect(new URL(response.headers.get('x-middleware-rewrite') as string).pathname.startsWith('/connect-portal/')).toBe(true);
+      expect(response.headers.get('location')).toBeNull();
+    }
+    for (const api of ['/api/platform/v1/chat/conversations', '/api/auth/v1/login', '/api/hrm/v1/x', '/api/crm']) expect(at(api, PORTAL).status).toBe(404);
+    expect(at('/api/connect/v1/me', PORTAL).headers.get('x-middleware-next')).toBe('1');
+    expect(at('/realtime/socket.io/', PORTAL).headers.get('x-middleware-next')).toBe('1');
+    expect(at('/connect-portal/cty-a', PORTAL).status).toBe(404);
+    // Link chung, service worker, trang ngoại tuyến và App Links/Universal Links của cổng khách.
+    expect(new URL(at('/cty-a/chung/ma', PORTAL).headers.get('x-middleware-rewrite') as string).pathname).toBe('/connect-portal/cty-a/chung/ma');
+    for (const file of ['/connect-sw.js', '/connect-offline.html']) expect(at(file, PORTAL).headers.get('x-middleware-next')).toBe('1');
+    expect(new URL(at('/.well-known/assetlinks.json', PORTAL).headers.get('x-middleware-rewrite') as string).pathname).toBe('/connect-portal/.well-known/assetlinks.json');
+    // App Links / Universal Links: viết lại (không chuyển hướng) vào route của cổng khách.
+    const aasa = at('/.well-known/apple-app-site-association', PORTAL);
+    expect(aasa.status).toBe(200);
+    expect(aasa.headers.get('location')).toBeNull();
+    expect(new URL(aasa.headers.get('x-middleware-rewrite') as string).pathname).toBe('/connect-portal/.well-known/apple-app-site-association');
+  });
+
+  it('host khách: tiêu đề bảo mật (CSP chặt, cấm nhúng khung, không lộ Referer)', () => {
+    const headers = at('/', PORTAL).headers;
+    expect(headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+    // Chỉ Turnstile được tải script và nhúng khung; không nguồn ngoài nào khác.
+    expect(headers.get('content-security-policy')).toMatch(/script-src [^;]*https:\/\/challenges\.cloudflare\.com/);
+    expect(headers.get('content-security-policy')).toContain('frame-src https://challenges.cloudflare.com');
+    expect(headers.get('content-security-policy')).toContain("object-src 'none'");
+    expect(headers.get('x-frame-options')).toBe('DENY');
+    expect(headers.get('referrer-policy')).toBe('no-referrer');
+  });
+
+  it('host khách qua proxy (x-forwarded-host) và có cổng đều nhận ra; host ERP không bị ảnh hưởng', () => {
+    expect(at('/', 'erp.svndts.com', { 'x-forwarded-host': PORTAL }).headers.get('x-middleware-rewrite')).toContain('/connect-portal');
+    expect(at('/', `${PORTAL}:443`).headers.get('x-middleware-rewrite')).toContain('/connect-portal');
+    // Host ERP: giao diện khách trả 404; trang ERP giữ nguyên hành vi cũ (chuyển về đăng nhập); trang thường đi tiếp.
+    expect(at('/connect-portal/cty-a', 'erp.svndts.com').status).toBe(404);
+    expect(at('/dashboard', 'erp.svndts.com').headers.get('location')).toBe('https://erp.svndts.com/login');
+    expect(at('/', 'erp.svndts.com').headers.get('x-middleware-next')).toBe('1');
+    expect(at('/api/platform/v1/chat/conversations', 'erp.svndts.com').headers.get('x-middleware-next')).toBe('1');
+  });
+
+  it('không đặt CONNECT_PORTAL_HOST thì cổng khách tắt hoàn toàn (không host nào được viết lại)', () => {
+    delete process.env.CONNECT_PORTAL_HOST;
+    expect(at('/', PORTAL).headers.get('x-middleware-rewrite')).toBeNull();
+    expect(at('/connect-portal', PORTAL).status).toBe(404);
+  });
+});

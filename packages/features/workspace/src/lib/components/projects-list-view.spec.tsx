@@ -5,7 +5,7 @@ import { downloadProjectReportXlsx, downloadProjectsXlsx } from '../project-expo
 import { PROJECT_CELL_WRAP_STORAGE_KEY } from '../project-cell-wrap';
 import type { ProjectReportSheet } from '../project-report-export';
 import { resetProjectListMemoryForTests } from '../project-list-memory';
-import { ProjectsListView, projectPageUrl } from './projects-list-view';
+import { PROJECT_NAME_MIN_WIDTH, ProjectsListView, projectColumnWidths, projectPageUrl, projectsTableMinWidth } from './projects-list-view';
 
 jest.mock('../workspace-api', () => ({
   listAllProjects: jest.fn(),
@@ -140,6 +140,24 @@ describe('bảng dự án: xuống dòng hay gọn một dòng', () => {
     fireEvent(title, new MouseEvent('auxclick', { button: 2, bubbles: true }));
     expect(open).toHaveBeenCalledTimes(3);
     open.mockRestore();
+  });
+
+  it('bề ngang tối thiểu của bảng theo các cột đang hiện: cột "Dự án" luôn còn chỗ (không bị ép về 0 khi tìm kiếm thêm cột Nhóm)', async () => {
+    const table = await renderList();
+    const order = Array.from(table.querySelectorAll('thead th[data-column-id]')).map((th) => th.getAttribute('data-column-id') ?? '');
+    expect(order).toContain('project');
+    expect(table.style.minWidth).toBe(`${projectsTableMinWidth(order)}px`);
+    // Khi tìm kiếm (danh sách phẳng có cột Nhóm) và có cột giá trị hợp đồng: tổng các cột cố định đã vượt 1380px cũ.
+    const searching = ['select', 'index', 'project', 'group', 'customer', 'contractValue', 'tags', 'status', 'startDate', 'endDate', 'progress', 'createdAt', 'actions'];
+    expect(projectsTableMinWidth(searching) - PROJECT_NAME_MIN_WIDTH).toBeGreaterThan(1380);
+    expect(projectsTableMinWidth(['select', 'project'])).toBe(40 + PROJECT_NAME_MIN_WIDTH);
+  });
+
+  it('độ rộng đã kéo: cột "Dự án" bị lưu quá hẹp (bản lưu cũ) thì nới về mức đọc được, cột khác giữ nguyên', () => {
+    expect(projectColumnWidths(undefined)).toBeUndefined();
+    expect(projectColumnWidths({ project: 48, status: 90 })).toEqual({ project: 200, status: 90 });
+    expect(projectColumnWidths({ project: 320, status: 90 })).toEqual({ project: 320, status: 90 });
+    expect(projectColumnWidths({ status: 90 })).toEqual({ status: 90 });
   });
 
   it('STT vẫn đánh số và căn phải như cột số', async () => {

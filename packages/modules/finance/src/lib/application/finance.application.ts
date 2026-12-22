@@ -12,6 +12,7 @@ import {
   type FinanceListColumns,
   type FinanceInstanceReversalCheck,
   type FinanceIntegrationCapabilities,
+  type FinanceVoucherSourceSibling,
   type FinanceVoucherSource,
   type FinanceVoucherSourceState,
   type FinanceApprovalBinding,
@@ -103,6 +104,9 @@ import {
   takeOverSourcedVoucher,
   unpostSourcedVoucher,
   updateSourcedVoucher,
+  voucherSourceSplitReady,
+  sourcesOfInstance,
+  allocationOfSource,
 } from '../infrastructure/voucher-sources.store.js';
 import {
   bindingFor,
@@ -521,6 +525,7 @@ export class FinanceApplication {
           reversalError: message(optStr(sourceRow.reversal_error)),
           requestedBy: requester?.userId ?? null,
           requestedByName: requester?.name ?? null,
+          ...(procedureSource && allocationOfSource(sourceRow) ? { siblings: await this.voucherSiblings(db, actor, sourceRow) } : {}),
         };
         const handler = activeHandler(sourceRow);
         const heldByOther = Boolean(handler && handler.userId !== actor.userId);
@@ -587,6 +592,39 @@ export class FinanceApplication {
       linkedWorkItem: await this.linkedWorkItem(actor.tenantId, source?.requestedWorkItemId ?? null),
       permissions,
     };
+  }
+
+  /** Các phiếu của cùng hồ sơ nhiều dự án (kể cả phiếu đang xem), theo thứ tự dòng; phiếu người xem không thấy thì bỏ. */
+  private async voucherSiblings(db: Parameters<typeof loadVoucherRecord>[0], actor: FinanceActor, source: Record<string, unknown>): Promise<FinanceVoucherSourceSibling[]> {
+    const rows = await sourcesOfInstance(db, actor.tenantId, String(source.instance_id));
+    if (!rows.length) return [];
+    const vouchers = new Map(
+      (
+        (
+          await db.query(`SELECT * FROM finance_schema.vouchers WHERE tenant_id=$1 AND id = ANY($2::uuid[])`, [
+            actor.tenantId,
+            rows.map((row) => String(row.voucher_id)),
+          ])
+        ).rows as Record<string, unknown>[]
+      ).map((row) => [String(row.id), row]),
+    );
+    const siblings: FinanceVoucherSourceSibling[] = [];
+    for (const row of rows) {
+      const voucher = vouchers.get(String(row.voucher_id));
+      const allocation = allocationOfSource(row);
+      if (!voucher || !allocation || !canViewVoucher(actor, voucher)) continue;
+      siblings.push({
+        voucherId: String(voucher.id),
+        code: String(voucher.code),
+        status: String(voucher.status),
+        sourceStatus: row.status as FinanceVoucherSourceSibling['sourceStatus'],
+        index: allocation.index,
+        projectCode: allocation.projectCode,
+        projectName: allocation.projectName,
+        amount: num(voucher.total_amount),
+      });
+    }
+    return siblings.sort((left, right) => left.index - right.index);
   }
 
   /**
@@ -1068,9 +1106,13 @@ export class FinanceApplication {
     return externalSourceState(await this.database.pool(tenantId), tenantId, sourceModule ?? '', sourceRef);
   }
 
-  /** Procedure hỏi lúc công bố quy trình có bước Tài chính (dịch vụ nội bộ, không có người dùng). */
-  integrationCapabilities(): FinanceIntegrationCapabilities {
-    return { voucherKinds: [...FINANCE_STEP_VOUCHER_KINDS] };
+  /**
+   * Procedure hỏi lúc công bố quy trình có bước Tài chính (dịch vụ nội bộ, không có người dùng). `splitByProject` chỉ báo khi DB
+   * tenant đã sẵn sàng nhiều phiếu cho một hồ sơ (migration pha 2 đã áp).
+   */
+  async integrationCapabilities(tenantId?: string): Promise<FinanceIntegrationCapabilities> {
+    const split = tenantId ? await voucherSourceSplitReady(await this.database.pool(tenantId)).catch(() => false) : false;
+    return { voucherKinds: [...FINANCE_STEP_VOUCHER_KINDS], ...(split ? { splitByProject: true } : {}) };
   }
 
   /* ------------------------------- Đính kèm ------------------------------- */

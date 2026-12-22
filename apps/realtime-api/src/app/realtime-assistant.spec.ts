@@ -8,6 +8,7 @@ import {
   assistantRoom,
   draftsFromBell,
   draftsFromChat,
+  draftsFromConnect,
   draftsFromWorkChat,
   removalsFromBell,
   safeLink,
@@ -95,6 +96,11 @@ describe('dựng thông báo cho trợ lý', () => {
       },
     });
     expect(draft.notice.body).toContain('Kế toán kiểm tra');
+  });
+
+  it('mời họp trực tuyến: trợ lý nhận thông báo (toast) với link /meet/<mã> (bấm là mở cửa sổ họp)', () => {
+    const [draft] = draftsFromBell(bell({}, { module: 'chat', category: 'meeting', title: 'An mời bạn họp trực tuyến', body: 'Họp kế hoạch · 20/12/2026 09:00', deepLink: '/meet/k3m9x2tq7d4h' }));
+    expect(draft).toMatchObject({ userId: U1, notice: { category: 'notification', title: 'An mời bạn họp trực tuyến', link: '/meet/k3m9x2tq7d4h' } });
   });
 
   it('chuông: chỉ thông báo MỚI; đường dẫn đi qua danh sách cho phép của web', () => {
@@ -257,6 +263,64 @@ describe('dựng thông báo cho trợ lý', () => {
   });
 });
 
+const CONV = '33333333-3333-4333-8333-333333333333';
+const connectPayload = (over: Record<string, unknown> = {}) => ({
+  conversationId: CONV,
+  messageId: '44444444-4444-4444-8444-444444444444',
+  conversationKind: 'direct',
+  senderType: 'customer',
+  senderId: '55555555-5555-4555-8555-555555555555',
+  senderName: 'Chị Lan',
+  excerpt: 'Báo giá giúp em',
+  hasAttachments: false,
+  customerRecipientIds: [],
+  mentionedIds: [],
+  staffRecipientIds: [U1],
+  recipientPermissions: [],
+  deepLink: `/connect/${CONV}`,
+  ...over,
+});
+
+describe('tin khách (SVN Connect) → trợ lý', () => {
+  it('tin khách: loại chat, tiêu đề như thông báo điện thoại, bấm mở đúng hội thoại khách trong khung chat', () => {
+    const drafts = draftsFromConnect(event('connect.message.sent', connectPayload()), [U1, U1.toUpperCase()]);
+    expect(drafts).toEqual([
+      { userId: U1, notice: { id: 'x:44444444-4444-4444-8444-444444444444', category: 'chat', title: 'Chị Lan · Khách hàng', body: 'Báo giá giúp em', link: `/dashboard#chat/${CONV}`, occurredAt: '2026-12-03T10:00:00.000Z' } },
+    ]);
+  });
+
+  it('khách gọi nhỡ: "Cuộc gọi nhỡ từ <khách>"; tin nhân viên / hệ thống: không báo', () => {
+    expect(draftsFromConnect(event('connect.message.sent', connectPayload({ messageKind: 'call', excerpt: '' })), [U1])[0]?.notice.title).toBe('Cuộc gọi nhỡ từ Chị Lan');
+    expect(draftsFromConnect(event('connect.message.sent', connectPayload({ senderType: 'staff' })), [U1])).toEqual([]);
+    expect(draftsFromConnect(event('connect.message.sent', connectPayload({ senderType: 'system' })), [U1])).toEqual([]);
+  });
+
+  it('giao: chỉ hỏi người nhận khi là tin khách; người có máy được báo, không lặp khi sự kiện giao lại; thiếu cổng người nhận thì im', async () => {
+    const emitted: Array<{ userId: string; notice: AssistantNotice }> = [];
+    const stored = new Set<string>();
+    const connectRecipients = jest.fn().mockResolvedValue([U1, U2]);
+    const deps = {
+      deviceUsers: async () => new Set([U1]),
+      inbox: { add: async (_t: string, userId: string, notice: DraftNotice) => (stored.has(`${userId}:${notice.id}`) ? false : (stored.add(`${userId}:${notice.id}`), true)) },
+      webLooking: async () => false,
+      emit: async (_t: string, userId: string, notice: AssistantNotice) => void emitted.push({ userId, notice }),
+      actorName: async () => 'x',
+      connectRecipients,
+    };
+    const delivery = new RealtimeAssistantDelivery(deps);
+    await delivery.handle(event('connect.message.sent', connectPayload()));
+    await delivery.handle(event('connect.message.sent', connectPayload()));
+    await delivery.handle(event('connect.message.sent', connectPayload({ senderType: 'staff' })));
+    expect(connectRecipients).toHaveBeenCalledTimes(2);
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toMatchObject({ userId: U1, notice: { category: 'chat', title: 'Chị Lan · Khách hàng', alert: true } });
+
+    const silent = new RealtimeAssistantDelivery({ ...deps, connectRecipients: undefined });
+    await silent.handle(event('connect.message.sent', connectPayload({ messageId: '66666666-6666-4666-8666-666666666666' })));
+    expect(emitted).toHaveLength(1);
+  });
+});
+
 describe('RealtimeAssistantDelivery', () => {
   function build(options: { devices?: string[]; online?: string[]; stored?: Set<string> } = {}) {
     const stored = options.stored ?? new Set<string>();
@@ -283,6 +347,18 @@ describe('RealtimeAssistantDelivery', () => {
     );
     return { delivery, emitted, deviceUsers, stored, tick: (ms: number) => (clock += ms) };
   }
+
+  it('cuộc gọi nhỡ: thông báo loại chat mở đúng hội thoại, chỉ người có máy, không gửi người gọi, không lặp khi báo lại', async () => {
+    const { delivery, emitted } = build({ devices: [U1] });
+    const missed = { callId: 'call-9', conversationId: 'conv-9', initiatorId: ACTOR, media: 'video' as const, missedUserIds: [U1, U2, ACTOR], occurredAt: '2026-12-17T01:00:00.000Z' };
+    await delivery.missedCall('t1', missed);
+    await delivery.missedCall('t1', missed);
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]).toMatchObject({
+      userId: U1,
+      notice: { category: 'chat', title: 'Cuộc gọi nhỡ', body: 'Người gửi · Video', link: '/dashboard#chat/conv-9', alert: true },
+    });
+  });
 
   it('chỉ giao cho người có máy liên kết', async () => {
     const { delivery, emitted } = build({ devices: [U1] });

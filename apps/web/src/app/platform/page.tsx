@@ -13,6 +13,7 @@ import {
   ShieldCheck,
   Sparkles,
   Plus,
+  Smartphone,
   type LucideIcon,
 } from 'lucide-react';
 import { cookies } from 'next/headers';
@@ -566,6 +567,7 @@ export default async function PlatformPage() {
                   { href: '/platform/brand-studio', label: 'Thư viện icon', icon: Sparkles },
                   { href: '/platform/brand-studio/standards', label: 'Bảng màu & quy chuẩn', icon: Palette },
                   { href: '/platform/login-theme', label: 'Giao diện đăng nhập', icon: Palette },
+                  { href: '/platform/mobile-app-version', label: 'Phiên bản ứng dụng di động', icon: Smartphone },
                 ] as const
               ).map((link) => (
                 <li key={link.href}>

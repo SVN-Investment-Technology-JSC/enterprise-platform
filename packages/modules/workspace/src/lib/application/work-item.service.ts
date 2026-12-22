@@ -236,7 +236,7 @@ export class WorkItemService {
   async create(
     actor: WorkspaceActor,
     input: CreateWorkItemRequest,
-    linkedInstance?: { instanceId: string; instanceCode: string; instanceStatus: string },
+    linkedInstance?: { instanceId: string; instanceCode: string; instanceStatus: string; allocationKey?: string },
   ): Promise<WorkItem> {
     const access = await this.projects.access(actor, String(input.projectId ?? ''));
     requireProjectRole(access, 'member');

@@ -1,6 +1,8 @@
 import {
   isAllowedPushEndpoint,
   isFcmPlatform,
+  isValidAppBuild,
+  isValidAppVersion,
   isValidFcmToken,
   isValidVoipToken,
   type DeleteFcmDeviceRequest,
@@ -127,6 +129,15 @@ export class PushController implements OnModuleInit {
     if (body?.apnsSandbox !== undefined && typeof body.apnsSandbox !== 'boolean') {
       throw new BadRequestException('apnsSandbox phải là true hoặc false.');
     }
+    // Phiên bản app (tuỳ chọn, app cũ không gửi): để chỉ báo "có bản mới" cho máy còn bản cũ.
+    const appVersion = body?.appVersion === undefined || body.appVersion === null ? null : body.appVersion;
+    if (appVersion !== null && !isValidAppVersion(appVersion)) {
+      throw new BadRequestException('appVersion phải có dạng số chấm, ví dụ 1.4.0.');
+    }
+    const appBuild = body?.appBuild === undefined || body.appBuild === null ? null : body.appBuild;
+    if (appBuild !== null && !isValidAppBuild(appBuild)) {
+      throw new BadRequestException('appBuild phải là số nguyên không âm.');
+    }
     await this.access.transaction(principal.tenantId, (db) =>
       saveFcmDeviceToken(db, {
         userId: principal.userId,
@@ -137,6 +148,8 @@ export class PushController implements OnModuleInit {
         userAgent,
         voipToken,
         apnsSandbox: body?.apnsSandbox === true,
+        appVersion,
+        appBuild,
       }),
     );
   }

@@ -133,17 +133,20 @@ Cài lại / nâng cấp: chạy tệp mới thì ghi đè bản cũ (đóng b�
 
 Đường dẫn `svnerp-assistant://` chỉ cần `link`; từ chối mọi lệnh khác. Bản đang chạy nhận đường dẫn qua cơ chế một bản duy nhất.
 
-### 1d. Cài tự động: file tải về mang sẵn mã liên kết
+### 1d. Cài tự động: file tải về tên cố định, mã liên kết gắn ở cuối nội dung file
 
 Người dùng chỉ bấm "Cài trợ lý" trên web rồi chạy file vừa tải; không gõ mã, không bấm "Mở trợ lý".
 
 1. Web gọi `POST /api/auth/v1/desktop/link-codes` (cookie + CSRF). Trả `{ deviceCode, expiresIn: 900, downloadUrl }`, với
    `downloadUrl = /api/auth/v1/desktop/installer?code=<deviceCode>`.
 2. Trình duyệt mở `downloadUrl` (không cần cookie, mã là bằng chứng). Server kiểm mã còn dùng được (đã duyệt sẵn, chưa đổi,
-   chưa hết hạn; sai thì `404`), rồi trả file `.exe` với `Content-Disposition: attachment; filename="SVN-ERP-Assistant-<deviceCode>.exe"`.
+   chưa hết hạn; sai thì `404`), rồi trả file `.exe` với `Content-Disposition: attachment; filename="SVN-ERP-Assistant.exe"` (tên cố định, KHÔNG kèm mã nên không lộ mã khi gửi file
+   cho nhau). Mã được gắn vào CUỐI nội dung file: `\0SVNERP-LINK:<deviceCode>:END\0` (phần dư sau chương trình PE; bộ cài không ký số nên không hỏng chữ ký; bản
+   trong bộ nhớ đệm không bị sửa).
    File lấy từ `DESKTOP_ASSISTANT_DOWNLOAD_URL` (mặc định GitHub Release cố định `desktop-assistant-latest`, tệp `erp-assistant.exe`),
    giữ trong bộ nhớ 10 phút; nơi phát hành chưa có bản thì `503`. Giới hạn 60 lượt/10 phút/IP.
-3. Lần chạy đầu, app đọc tên file của chính nó (`SVN-ERP-Assistant-([A-Za-z0-9_-]{20,200})`, chịu hậu tố " (1)" của Windows), tự cài
+3. Lần chạy đầu, app đọc mã ở CUỐI nội dung file của chính nó (ưu tiên; 512 byte cuối, mã 20–200 ký tự `A-Za-z0-9_-`), nếu không có thì đọc tên file
+   (`SVN-ERP-Assistant-([A-Za-z0-9_-]{20,200})`, chịu hậu tố " (1)" của Windows; chỉ còn gặp với file do bản web cũ hoặc bên khác tạo), tự cài
    vào `%LOCALAPPDATA%\SVN ERP Assistant\`, chạy bản đã cài với mã đó và đổi lấy khoá thiết bị như mục 1 (không cần xác nhận thêm).
 4. Web hỏi `GET …/devices` tới khi thấy máy mới online thì báo "Đã liên kết".
 4b. Trang đăng nhập (chưa biết người dùng là ai): web phát cùng thẻ mời, nhưng tải `GET /api/auth/v1/desktop/installer` KHÔNG kèm mã, trả
@@ -152,7 +155,7 @@ Người dùng chỉ bấm "Cài trợ lý" trên web rồi chạy file vừa t�
    đúng trang để người dùng bấm Đồng ý. Chỉ nhận `next` là đường dẫn `/account/desktop-assistant…` cùng nguồn.
 5. IT đẩy hàng loạt: `erp-assistant.exe --install --silent [--link-code <mã>]` (script `deploy/Install-SvnErpAssistant.ps1`).
 
-Mã nằm trong tên file trên đĩa của người dùng tới khi họ xoá file; vì vậy mã chỉ sống 15 phút và chỉ đổi được một lần.
+Mã nằm trong file trên đĩa của người dùng tới khi họ xoá file; vì vậy mã chỉ sống 15 phút và chỉ đổi được một lần. Bản đã cài (có cùng phần cuối file) KHÔNG đọc lại mã: chỉ tệp chạy ngoài thư mục cài đặt mới đọc.
 
 ### 1e. Gỡ liên kết và liên kết lại
 
@@ -374,7 +377,8 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
     Không dùng một WebView phủ chồng lên WebView khác (tránh nháy và lỗi vẽ của cửa sổ con chồng nhau).
   - Khu Thông báo = danh sách nội bộ (chỉ mục `notification`); bấm mục thì mở trang xử lý trong khung (mục 6).
   - Hai khu chat và Trợ lý AI = WebView trang `/desktop/chat?embed=1` (từ xa, qua 5b; trang ẩn thanh tab riêng khi `embed=1`), app đổi tab bằng tin
-    `{type:'open', tab: 'internal'|'work'|'assistant', ...}`. WebView chat tạo khi cần (mở khu chat lần đầu) để máy yếu không tốn RAM khi chưa dùng.
+    `{type:'open', tab: 'internal'|'work'|'assistant', ...}`. WebView chat được mở sẵn ở nền 3 giây sau khi app chạy (đã liên kết) để cuộc gọi đến luôn đổ chuông ở trợ lý
+    (mục 5m); trước 2026-12-17 chỉ tạo khi mở khu chat lần đầu.
   - **Ba nút cửa sổ** (làm bằng chính Windows, `winctl`, mọi ca đều có nhật ký, mục 6d):
     - **Thu nhỏ** = thu xuống thanh tác vụ; trợ lý VẪN CHẠY (khay, biểu tượng nổi, thông báo, cuộc gọi). Mở lại bằng nút trên thanh tác vụ,
       biểu tượng khay hoặc biểu tượng nổi, bấm thông báo, hoặc cuộc gọi đến. Trang chat được báo "không thấy" khi thu nhỏ (không đánh dấu đã
@@ -406,6 +410,7 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
     trợ lý dùng thẳng URL; trong trợ lý PDF báo "Không mở được bản xem trước… Hãy tải về để xem" kèm nút **Tải về** (hộp Lưu), không tự tải.
     Bấm tệp loại chưa xem được (Word/Excel/PowerPoint đời cũ…) mở hộp với lời giải thích + nút Tải về, không tự tải xuống; chỉ tệp nén (zip, rar,
     7z) bấm là tải thẳng.
+  - **Xem ảnh trong chat (2026-12-16):** bấm ảnh ở chat nội bộ, mục Ảnh/Video của Thông tin hội thoại, hoặc trao đổi công việc mở màn xem ảnh của web (`ImageLightbox`) có nút Ảnh trước/sau, phím ←/→, "3 / 12", dải ảnh thu nhỏ (ẩn khi cửa sổ <= 640px). Trợ lý không đổi gì: cùng trang web, ảnh vẫn nạp bằng URL ký như cũ; vuốt chỉ áp cho màn cảm ứng. Chat nội bộ nạp thêm ảnh qua `GET .../conversations/:id/shared?kind=media` (`before`/`after`).
 - **Khay hệ thống**: chỉ là đường dự phòng: Hiện trợ lý (đưa biểu tượng về mép phải giữa màn hình chính và sổ khung), Tạm dừng báo,
   Tự chạy khi bật máy, Tạo lại shortcut ngoài Desktop, Gỡ cài đặt, Thoát trợ lý.
 - **Toast**: toast chat (link `/dashboard#chat/<id>` hoặc `/dashboard#chat/work/<entityId>`) → sổ khung ở tab chat đúng đoạn, không
@@ -479,12 +484,17 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
 - Job Release đưa thêm `latest.json` `{ version, sha256, size, publishedAt }` cạnh `erp-assistant.exe`. Phiên bản = `ASSISTANT_VERSION`
   CI đặt khi dựng (`<major.minor của Cargo.toml>.<số lần chạy CI>`), app dùng đúng số này cho so sánh, `appVersion` và Cài đặt.
 - `GET /api/auth/v1/desktop/latest` (không cần đăng nhập) → `latest.json` đó (server lấy từ nơi phát hành, giữ 10 phút; chưa có → 503).
-- App kiểm lúc khởi động (sau 15 giây), mỗi 5 phút, và ngay khi bấm "Kiểm tra bản mới" trong Cài đặt; chỉ khi bản mới **lớn hơn** bản
-  đang chạy (semver) → tải `GET /api/auth/v1/desktop/installer` (không mã), kiểm `sha256` (và `size` nếu có), ghi tệp tạm cạnh bản cài,
-  hiện ngay một thông báo Windows "Trợ lý SVN ERP có bản mới X" (một lần cho mỗi bản; nút Cài đặt đổi thành "Cập nhật ngay" để cài
-  liền), chờ người dùng rảnh tay 1 phút (không gõ/bấm), chạy `--install --silent --update` rồi thoát; bản mới tự chạy lại, giữ khoá, cài đặt,
-  danh sách, vị trí biểu tượng, cỡ khung. Sai `sha256` → bỏ tệp, thử lại lần sau. Đã thử cài một bản mà vẫn chạy bản cũ → không tự thử lại
-  bản đó (chống vòng lặp), chỉ thử khi người dùng bấm "Kiểm tra bản mới". Bộ cài chỉ ghi đè khi chính nó mới hơn bản đã cài.
+- App kiểm lúc khởi động (sau 15 giây), mỗi 2 phút, và ngay khi bấm "Kiểm tra bản mới" trong Cài đặt; khi bản mới **lớn hơn** bản đang
+  chạy (semver) → tải `GET /api/auth/v1/desktop/installer` (không mã), kiểm `sha256` (và `size` nếu có), ghi tệp tạm cạnh bản cài, hiện một
+  thông báo Windows "Trợ lý SVN ERP đang cập nhật lên bản X" (một lần cho mỗi bản) rồi **cài NGAY** (`--install --silent --update`), không chờ
+  người dùng rảnh tay: **cập nhật là BẮT BUỘC**. Từ lúc phát hiện bản mới tới khi cài xong, khung trợ lý hiện lớp phủ chặn dùng ("Đang cập nhật
+  lên bản X ... tự mở lại sau vài giây"); app thoát, bản mới tự chạy lại, giữ khoá, cài đặt, danh sách, vị trí biểu tượng, cỡ khung. Sai
+  `sha256` hoặc không tải/cài được → lớp phủ chuyển sang "Chưa cập nhật được" kèm nút **Thử lại** (kiểm lại ngay) và **Thoát trợ lý**; app tự thử
+  lại mỗi 2 phút, và vẫn chặn dùng tới khi cập nhật xong. Đã thử cài một bản mà vẫn chạy bản cũ → không tự thử lại bản đó (chống vòng lặp tải → cài
+  → chạy lại → tải), chỉ thử khi người dùng bấm "Thử lại". Bộ cài chỉ ghi đè khi chính nó mới hơn bản đã cài. Máy chủ chưa có bản phát hành
+  (503) hoặc không kiểm được thì KHÔNG chặn (không biết có bản mới). Trong lúc bị chặn (`update_blocking`: biết có bản mới hơn bản đang chạy và chưa `upToDate`), app còn: bỏ các khung nhúng đang mở khi
+  vừa phát hiện bản mới (`chat_reset`: chat, hồ sơ, tài liệu, họp, lịch, đơn từ), và KHÔNG mở thêm khung nhúng nào (chat, hồ sơ, họp) dù bấm
+  thông báo hay tab. Cửa sổ làm việc/họp riêng đã mở thì đóng cùng app khi thoát để cài.
 - Sau khi bản mới chạy lại: tab Thông báo hiện một dòng (đóng được) "Đã cập nhật trợ lý lên bản X" một lần. Cài đặt hiện "Phiên bản
   đang chạy: X · Bản mới nhất: Y" và trạng thái ngắn (đang kiểm tra / đang tải / chờ rảnh tay / đang cài / mới nhất / lỗi).
 
@@ -711,10 +721,15 @@ phải sửa hay deploy web/API; không migration.
   Chọn khu lần đầu thì khung tự nới lên ít nhất 1040×680 (logic) cho đủ chỗ (`widen_for_tools`).
 - **Kéo icon ra để tách cửa sổ riêng:** kéo icon Họp hoặc Tài liệu ra xa thanh điều hướng (≥ 36 điểm) → lệnh `detachTool` → app mở CỬA SỔ RIÊNG của khu đó (cùng cơ chế cửa sổ công việc, khoá `DOCUMENTS_PAGE` /
   `MEETINGS_PAGE` nên mở lại là đưa lên, không mở trùng); khu trong khung vẫn còn. Cửa sổ riêng vẫn nhắn tin song song.
-- **Họp = tạo + danh sách + phòng họp trong cùng không gian:** cột trái gọn (form tạo cuộc họp một hàng: tên, giờ dự kiến, nút Tạo; mô tả mở khi cần; ô Tham gia bằng link/mã; danh sách "Cuộc họp của tôi" với
-  Vào họp, Sao chép link, Thu hồi) và vùng bên phải là PHÒNG HỌP: bấm "Vào họp" thì trang `/meet/<mã>` của web nhúng ngay vào vùng đó (iframe, cho phép camera/mic), có nút Về danh sách / Rời phòng /
-  Sao chép link. Khung hẹp (<720 px) chỉ hiện một vùng, vào họp thì phòng họp chiếm cả khung. Dữ liệu bằng API của web (`/api/platform/v1/meetings`, phiên người dùng, CSRF, tự làm mới phiên).
-  Kéo icon Họp ra khỏi thanh điều hướng để họp ở cửa sổ riêng (cửa sổ tách ra dùng đúng giao diện này). Link họp bấm ở nơi khác (chat, thông báo) vẫn mở cửa sổ họp riêng (mục 5n).
+- **Họp = tạo + danh sách + phòng họp trong cùng không gian:** cột trái theo mẫu "Họp trực tuyến" như hộp họp của web (2026-12-16, bố cục mẫu 76): Người tổ chức (chỉ đọc, `/api/auth/v1/me`), ngay dưới là Chức danh/Phòng ban CỦA NGƯỜI TỔ CHỨC (chỉ đọc, theo sơ đồ tổ chức `/api/platform/v1/people/organization`; không có chỗ của mình thì ẩn),
+  Tên cuộc họp + thời gian BẮT ĐẦU (không có giờ kết thúc; client không gửi `endAt`; mô tả mở khi cần), khung "Đường dẫn phòng họp": ô link + nút Tạo cuộc họp, rồi hàng mời "N thành viên"/"Chưa mời ai" + nút xanh "Mời" (bảng chọn HÀNG LOẠT: tab Phòng ban (cây, tích cả phòng kèm phòng con, trạng thái một phần), Chức danh, Cá nhân (tìm không dấu + chọn tất cả kết quả lọc), Bỏ chọn tất cả, số người sẽ mời; dữ liệu từ danh bạ `/api/platform/v1/people` + sơ đồ tổ chức),
+  dưới hàng mời là chip gọn "Phòng · N người" (bấm xem/bớt từng người; tối đa 4 chip rồi "Xem thêm", nhóm mở tối đa 12 người rồi "Xem thêm"; bấm "N thành viên" để ẩn/hiện). Tạo xong form tự xoá để tạo tiếp, phòng mới lên đầu danh sách và được tô sáng, link tự sao chép nếu WebView cho dùng clipboard, thông báo có nút "Chia sẻ".
+  Ô "Cho phép khách tham gia cuộc họp", khung "Danh sách phòng họp" (phòng mình tạo + được mời; ô Tham gia bằng link/mã; bảng 3 cột Tên phòng họp (dưới tên: giờ bắt đầu · N thành viên · Chủ phòng/Mời bởi · Có khách) | Link (Link của tôi, và Link khách nếu là phòng mình đang bật khách; đủ link, xuống dòng, nút sao chép nhỏ) | Chi tiết, sắp xếp/kéo cột,
+  menu "…": Xem chi tiết (giờ bắt đầu, hai link, đủ người tham gia kèm chức danh · phòng ban), Vào họp, Sao chép link, Chia sẻ vào chat, bật/tắt khách, Sao chép link cho khách, Thu hồi; ba mục cuối chỉ chủ phòng). **Chia sẻ vào chat**: chọn NHIỀU nhóm/hội thoại (`/api/platform/v1/chat/conversations`) và người (tìm không dấu; chưa có hội thoại thì `POST …/chat/conversations/direct` rồi gửi),
+  ghi chú tuỳ chọn; chủ phòng đang bật khách có "Kèm link cho khách" (mặc định tắt), người được mời không bao giờ gửi link khách; gửi lần lượt `POST …/conversations/<id>/messages`, nơi lỗi hiện lý do + "Thử lại" riêng, nơi đã gửi không gửi lại; gửi đủ thì báo "Đã chia sẻ vào N cuộc trò chuyện.".
+  Vùng bên phải là PHÒNG HỌP: bấm "Vào họp" thì trang `/meet/<mã>` của web nhúng ngay vào vùng đó (iframe, cho phép camera/mic), có nút Về danh sách / Rời phòng / Sao chép link. Giữa hai vùng là THANH CHIA kéo được (chuột/cảm ứng, phím ←/→; danh sách ít nhất 320px, phòng họp ít nhất 360px, phòng hẹp thì nút đầu phòng chỉ còn biểu tượng; lúc kéo có lớp phủ để iframe không nuốt chuột;
+  nhớ vị trí ở `localStorage` khoá `erp-assistant.meetings.side-width`; bấm đúp về mặc định clamp(380px, 30vw, 520px)). Khung hẹp (<720 px) chỉ hiện một vùng, không có thanh chia, vào họp thì phòng họp chiếm cả khung. Dữ liệu bằng API của web (`/api/platform/v1/meetings`, phiên người dùng, CSRF, tự làm mới phiên).
+  Kéo icon Họp ra khỏi thanh điều hướng để họp ở cửa sổ riêng (cửa sổ tách ra dùng đúng giao diện này; cửa sổ tách và cửa sổ họp riêng là cửa sổ Windows đổi cỡ được: `workwin.rs`/`meeting.rs` `with_resizable(true)`). Link họp bấm ở nơi khác (chat, thông báo) vẫn mở cửa sổ họp riêng (mục 5n).
   Nút Họp cũ ở khung chat bị ẩn bằng CSS của `chat-inject.js` (trong trợ lý).
 - **Tài liệu = Explorer của Windows** cho Kho NAS: cây thư mục, thanh đường dẫn, Quay lại/Tiến tới/Lên/Làm mới, ô tìm, thanh lệnh (Thư mục mới, Tải lên, Mở, Tải về, Sao chép, Cắt, Dán, Đổi tên, Xoá), danh sách chi tiết có sắp xếp,
   bấm đúp để mở, menu chuột phải, phím tắt, kéo thả tải lên. Cắt+Dán dùng API di chuyển (cùng thư mục chia sẻ); Sao chép+Dán do app tải về rồi tải lên lại (thư mục đệ quy, trùng tên thêm " - Bản sao").
@@ -856,7 +871,7 @@ dùng lớp phủ native; phím tắt/khay chạy được ngay khi trợ lý c�
 vùng trên cả khung, **thả chuột là sang bước chú thích** (không còn bấm "Tiếp tục"; bấm một cái/Enter/Tiếp tục = lấy cả khung), rồi Gửi vào tin nhắn / Sao chép / Tải về như cũ.
 
 **Kiểm thử**: `cargo test` (phím tắt, màn hình ảo nhiều DPI, CSS ↔ điểm ảnh, BMP/DIB/PNG/base64, lệnh trang, cài đặt, tin cầu nối), `cargo check --target x86_64-pc-windows-msvc --tests`, trang lớp phủ và ô Cài đặt chạy bằng jsdom
-(`node desktop/assistant/ui/tools/screenshot-page.test.js`), jest của `feature-chat` (`screenshot-*.spec.*`).
+(`node desktop/assistant/ui/tools/screenshot-page.test.js`, khu Họp: `node desktop/assistant/ui/tools/meetings-page.test.js`), jest của `feature-chat` (`screenshot-*.spec.*`).
 **Chưa thử trên Windows thật**: cảm giác kéo, tốc độ mở lớp phủ (dự kiến 0,3–0,8 giây, phần lớn là tạo WebView2), focus sau phím tắt, dán vào Zalo/Word, nhiều màn hình khác DPI, ứng dụng toàn màn hình/game (DirectX độc quyền có thể ra ảnh đen),
 cửa sổ được bảo vệ (`SetWindowDisplayAffinity`) ra ô đen — đúng như Windows cho phép.
 
@@ -1034,8 +1049,42 @@ Một ngôn ngữ cho `ui/index.src.html` của app và các trang nhúng của 
 ## 5m. Cuộc gọi trong cửa sổ chat
 
 Trang chat có gọi thoại/video (xem [internal-calls.md](internal-calls.md)). Cầu nối thêm một tin trang → app: `{type:'call', state:'incoming'|'active'|'idle', from?}`. `incoming`: có cuộc gọi đến
-đang đổ chuông, app hiện khung chat lên (bỏ thu nhỏ/ẩn vào khay, lấy focus) để người dùng thấy hộp Nhận/Từ chối; `active`: đang trong cuộc gọi (khung là cửa sổ thường nên không
-tự thu khi bấm sang ứng dụng khác; Thu nhỏ/Đóng cửa sổ thì cuộc gọi vẫn tiếp tục); `idle`: không còn cuộc gọi. App cấp **micro và camera** cho gốc ERP (các quyền khác của gốc lạ bị từ chối) ở `platform/webview.rs`. Chia sẻ màn hình dùng `getDisplayMedia` của WebView2.
+đang đổ chuông, app hiện khung chat lên để người dùng thấy hộp Nhận/Từ chối; `active`: đang trong cuộc gọi (kể cả đang vào phòng, cuộc mình gọi đi, họp trong khung chat); `idle`: không còn cuộc gọi.
+App cấp **micro và camera** cho gốc ERP (các quyền khác của gốc lạ bị từ chối, mỗi lần cấp/từ chối có nhật ký) ở `platform/webview.rs`. Chia sẻ màn hình dùng `getDisplayMedia` của WebView2.
+
+**Để thay Zalo PC (2026-12-17, nhánh `fix/tro-ly-goi-on-dinh`)**: cuộc gọi vẫn chạy NGAY TRONG trang `/desktop/chat` (không có cửa sổ cuộc gọi riêng, nên bấm Nhận không phải chờ tạo WebView hay
+tải trang nào); app lo để trang đó luôn sống, luôn nghe được, nổi lên đúng lúc. Phần thuần (có test) ở `src/call.rs`, phần Windows ở `platform/tray_call.rs`:
+
+- **Luôn có trang chat để nhận chuông**: trước đây WebView chat chỉ tạo khi người dùng mở khu chat lần đầu, nên bật máy xong (trợ lý tự chạy, nằm ở khay) mà chưa mở chat thì trợ lý
+  KHÔNG BAO GIỜ đổ chuông (máy chủ chỉ biết trợ lý qua socket của trang chat, `desktop-chat-calls`). Nay app mở sẵn trang chat ở nền (khung không hiện) 3 giây sau khi chạy / vừa liên kết /
+  vừa cài xong WebView2 (`call::CHAT_BOOT_DELAY`, `chat_boot_step`). Các khu tạo sẵn (mục 5l, `prewarm`) thì hoãn tới lần khung hiện đầu tiên (chỉ nghe chuông không tốn thêm RAM).
+- **Trang chat không tải được** (mất mạng lúc bật máy, máy chủ lỗi): tự thử lại sau 10 s, 20 s, 40 s rồi mỗi phút (`call::retry_delay`), máy thức dậy/có mạng lại thì thử ngay; không còn
+  phải chờ người dùng bấm "Thử lại".
+- **Cuộc gọi đến**: khung hiện ở ĐÚNG trang chat (đang ở khu Thông báo/Lịch/phân hệ/Cài đặt thì đổi sang Chat nội bộ, vì hộp Nhận/Từ chối nằm trong trang chat; trước đây khung hiện nhưng
+  vẫn ở khu cũ, người dùng không thấy nút Nhận), bỏ thu nhỏ/ẩn khay, và **nổi trên cùng** tới khi hết chuông (như cửa sổ chuông của Zalo; hết chuông về theo nút Ghim). App KHÔNG ép
+  giành focus (không lặp lại `SetForegroundWindow` như khi mở cửa sổ công việc; Windows thường không cho app ở nền lấy focus, "nổi trên cùng" bảo đảm vẫn thấy): người đang gõ ở ứng dụng
+  khác không bị Enter/Space "Nhận" nhầm (nút Nhận của trang tự nhận focus, xem app-notes mục "Cuộc gọi").
+- **Đang đổ chuông / đang gọi**: nút Đóng (X, Alt+F4, bấm biểu tượng nổi) chỉ **thu nhỏ** xuống thanh tác vụ, không ẩn vào khay (ẩn hẳn thì tưởng đã cúp máy mà micro vẫn mở); xong cuộc gọi
+  mà khung vẫn thu nhỏ thì tự ẩn vào khay như người dùng muốn. Trang chat giữ **mức bộ nhớ bình thường** kể cả khi khung ẩn (mức thấp làm WebView2 dọn bộ nhớ, hạ ưu tiên). Đang gọi thì
+  **giữ máy không tự ngủ** (`SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)`; màn hình vẫn tắt theo Windows; gập máy/nút nguồn vẫn ngủ).
+- **Cờ trình duyệt WebView2** (`call::BROWSER_ARGS`, đặt cho MỌI WebView vì dùng chung thư mục dữ liệu): giữ cờ mặc định của wry (`msWebOOUI,msPdfOOUI,msSmartScreenProtection` và
+  `--autoplay-policy=no-user-gesture-required`: chuông và tiếng người kia phát được cả khi trang vừa tải lại chưa có cú bấm nào), thêm `IntensiveWakeUpThrottling` (tắt),
+  `--disable-background-timer-throttling`, `--disable-renderer-backgrounding`, `--disable-backgrounding-occluded-windows`: trang chat ẩn (khung ở khay/khu khác) vẫn chạy hẹn giờ đúng nhịp
+  (socket realtime nối lại ngay, không bị dồn 1 lần/phút sau 5 phút ẩn), tiến trình không bị hạ ưu tiên (tiếng không rè khi máy bận). KHÔNG tắt `CalculateNativeWinOcclusion` (đánh
+  dấu đã đọc theo `visibilityState` giữ như cũ). Đổi cờ = trình duyệt WebView2 của bản cũ (vừa tự cập nhật) có thể còn chạy với cờ khác → tạo khung lỗi `0x8007139F`: app chờ 0,7 s thử
+  lại tối đa 4 lần (`call::env_mismatch`), không coi là thiếu WebView2.
+- **Máy thức dậy / đổi mạng**: socket của trang chat sau khi máy ngủ thường "treo" tới ~45 giây (hết hạn ping) mới nối lại, trong lúc đó trợ lý không nhận chuông. App phát sự kiện
+  `offline` rồi `online` vào trang chat (`call::WAKE_REALTIME_JS`: engine.io-client đóng kết nối treo ngay, socket.io nối lại sau 0-4 giây, trang nhặt cuộc gọi đang đổ chuông khi nối lại)
+  và gửi tin `{type:'wake', reason:'resume'|'network'}` (trang bản mới có thể dùng). Chỉ khi trang RẢNH (đang đổ chuông/đang gọi mà ngắt socket thì máy chủ coi như rời cuộc gọi), cách
+  nhau ≥ 10 giây (thức dậy) / ≥ 60 giây (đổi mạng).
+- **Nhật ký** (mục 6d): `cuộc gọi: trang chat báo đang đổ chuông|đang gọi|rảnh`, `cuộc gọi đến: hiện khung ở trang chat, nổi trên cùng…`, `khung: đóng khi đang gọi → chỉ thu nhỏ`,
+  `cuộc gọi: giữ máy không tự ngủ…`, `khung chat: mở sẵn trang chat ở nền…`, `khung chat: tự thử lại sau N giây`, `khung chat: máy vừa thức dậy → bảo trang chat nối lại realtime ngay`,
+  `cấp micro|camera cho trang ERP`, `tạo khung: trình duyệt WebView2 cũ còn chạy với cờ khác, thử lại lần N`.
+- **Chỉ kiểm được trên Windows thật** (`cargo test` chạy phần thuần; `cargo check --target x86_64-pc-windows-msvc` cho phần Windows): trang ẩn có thật sự không bị hãm (đo bằng nhật ký
+  thời gian nối lại socket trong `/api/realtime/v1/calls/ringing`), khung nổi trên cùng khi đang dùng ứng dụng khác/toàn màn hình, thu nhỏ thay vì ẩn khi đang gọi, máy không ngủ khi gọi
+  (`powercfg /requests` thấy `erp-assistant.exe` ở mục SYSTEM), thức dậy → nối lại < 5 giây, nâng cấp từ bản cũ không báo "thiếu WebView2".
+- **Cần web/máy chủ** (không làm ở app, ghi ở `docs/desktop-assistant-app-notes.md` mục "Cuộc gọi"): thông báo "Cuộc gọi nhỡ" cho trợ lý, socket không bị máy chủ ngắt giữa cuộc gọi, nút
+  Nhận không tự nhận focus, nối lại socket ngay khi có `online`/`wake`.
 
 
 ### 5e-2. Cập nhật nhanh (không chờ bộ nhớ đệm của máy chủ)

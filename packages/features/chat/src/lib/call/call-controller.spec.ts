@@ -1110,3 +1110,59 @@ describe('CallController: ghi âm (chỉ trên máy người ghi)', () => {
     expect(ctx.saves).toHaveLength(0);
   });
 });
+
+describe('CallController: người gọi không kẹt "Đang gọi..." khi lỡ gói "đã nhận" qua socket', () => {
+  const answered = (): CallState =>
+    state({
+      status: 'active',
+      answeredAt: '2026-12-18T00:55:26.000Z',
+      participants: [
+        { userId: ME, status: 'joined' },
+        { userId: PEER, status: 'joined' },
+      ],
+    });
+
+  it('bên kia vào phòng LiveKit → hết "Đang gọi" ngay; gói "đang đổ chuông" cũ không kéo lại; gói thật thay thế', async () => {
+    const { controller, rooms } = setup();
+    controller.beginStart(CONV, 'audio', 'Bình');
+    await controller.confirmPreview({ micOn: true, cameraOn: false });
+    expect(controller.getSnapshot().call?.answeredAt).toBeUndefined();
+
+    rooms[0]!.others = [PEER];
+    rooms[0]!.handlers.onChange();
+    expect(controller.getSnapshot().call?.answeredAt).toBeTruthy();
+    expect(controller.getSnapshot().call?.participants.find((p) => p.userId === PEER)?.status).toBe('joined');
+
+    controller.onState(state());
+    expect(controller.getSnapshot().call?.answeredAt).toBeTruthy();
+
+    controller.onState(answered());
+    expect(controller.getSnapshot().call?.answeredAt).toBe('2026-12-18T00:55:26.000Z');
+    controller.dispose();
+  });
+
+  it('chưa ai bắt máy: hỏi máy chủ mỗi 3 giây; nhịp tim trả "đã nhận" là cập nhật, rồi về nhịp tim thường', async () => {
+    jest.useFakeTimers();
+    try {
+      let reply: CallState = state();
+      const heartbeat = jest.fn(async () => ({ ok: true as const, call: reply }));
+      const { controller } = setup({ heartbeat });
+      controller.beginStart(CONV, 'audio', 'Bình');
+      await controller.confirmPreview({ micOn: true, cameraOn: false });
+      await jest.advanceTimersByTimeAsync(9_100);
+      expect(heartbeat.mock.calls.length).toBeGreaterThanOrEqual(4);
+      expect(controller.getSnapshot().call?.answeredAt).toBeUndefined();
+
+      reply = answered();
+      await jest.advanceTimersByTimeAsync(3_100);
+      expect(controller.getSnapshot().call?.answeredAt).toBe('2026-12-18T00:55:26.000Z');
+
+      heartbeat.mockClear();
+      await jest.advanceTimersByTimeAsync(9_000);
+      expect(heartbeat).not.toHaveBeenCalled();
+      controller.dispose();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

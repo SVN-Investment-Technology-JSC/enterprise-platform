@@ -3,6 +3,7 @@ import {
   createPostgresPool,
   withActiveTenant,
 } from '@enterprise-platform/adapter-database';
+import { connectStaffPushRecipients, parseConnectMessage } from '@enterprise-platform/platform-connect/staff-notify';
 import { Module } from '@nestjs/common';
 import { createClient } from 'redis';
 import { HttpTypingRecipientsClient, RealtimeChatTyping } from './realtime-chat-typing';
@@ -17,6 +18,9 @@ import { PlatformCallTenantLimits } from './realtime-tenant-limits';
 import { RealtimeCallsController } from './realtime-calls.controller';
 import { RealtimeMeetingGuestController } from './realtime-meeting-guest.controller';
 import { HttpMeetingGuestDirectory, MeetingGuestTokens, meetingGuestSecret } from './realtime-meeting-guests';
+import { CustomerTokens } from '@enterprise-platform/platform-connect/tokens';
+import { HttpConnectDirectory, RealtimeConnect } from './realtime-connect';
+import { RealtimeConnectCallsController } from './realtime-connect-calls.controller';
 import { HttpCoreChatTypingClient, RealtimeCoreChatTyping } from './realtime-core-chat-typing';
 import { RealtimePresence, RedisPresenceStore } from './realtime-presence';
 import { RealtimePresenceController } from './realtime-presence.controller';
@@ -48,11 +52,18 @@ import {
 } from './realtime-tokens';
 
 /** Bộ phát sự kiện cuộc gọi lên RabbitMQ dùng chung cho push (có thể tắt) và thẻ cuộc gọi. */
-function callEvents(env: NodeJS.ProcessEnv): { push: RabbitCallPush; ended: RabbitCallPush } {
+function callEvents(env: NodeJS.ProcessEnv): { push: RabbitCallPush; ended: RabbitCallPush; connectEvents: RabbitCallPush['connect'] } {
   const events = new RabbitCallPush(new RabbitMqPublisher(env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672'), {
     pushEnabled: callPushEnabled(env),
   });
-  return { push: events, ended: events };
+  return { push: events, ended: events, connectEvents: events.connect };
+}
+
+/** SVN Connect: hỏi api ai gọi được ai trong hội thoại với khách. Cần khoá phiên khách và mã dịch vụ (như socket khách); thiếu thì cuộc gọi với khách tắt. */
+function connectCallDirectory(env: NodeJS.ProcessEnv): { connectDirectory?: HttpConnectDirectory } {
+  const service = env.INTERNAL_SERVICE_TOKEN?.trim();
+  if (!service || !CustomerTokens.fromEnv(env)) return {};
+  return { connectDirectory: new HttpConnectDirectory(env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333', service) };
 }
 
 function allowedOrigins(): readonly string[] {
@@ -66,9 +77,15 @@ function allowedOrigins(): readonly string[] {
   return ['http://localhost:4200', 'http://localhost:3000'];
 }
 
+/** Cổng khách SVN Connect (CONNECT_PORTAL_ORIGIN) cũng được nối socket, cộng vào danh sách cho phép. */
+function withConnectPortal(origins: readonly string[]): readonly string[] {
+  const portal = process.env.CONNECT_PORTAL_ORIGIN?.trim();
+  return portal ? [...origins, portal] : origins;
+}
+
 @Module({
   imports: [],
-  controllers: [RealtimeNotificationsController, RealtimeHealthController, RealtimePresenceController, RealtimeAssistantController, RealtimeCallsController, RealtimeMeetingGuestController],
+  controllers: [RealtimeNotificationsController, RealtimeHealthController, RealtimePresenceController, RealtimeAssistantController, RealtimeCallsController, RealtimeMeetingGuestController, RealtimeConnectCallsController],
   providers: [
     {
       provide: REALTIME_PLATFORM_POOL,
@@ -122,8 +139,18 @@ function allowedOrigins(): readonly string[] {
       },
     },
     {
+      // Socket của KHÁCH SVN Connect (thẻ cx1, khoá riêng). Không có khoá hoặc INTERNAL_SERVICE_TOKEN thì null: tắt.
+      provide: RealtimeConnect,
+      useFactory: () => {
+        const tokens = CustomerTokens.fromEnv(process.env);
+        const service = process.env.INTERNAL_SERVICE_TOKEN?.trim();
+        if (!tokens || !service) return null;
+        return new RealtimeConnect(tokens, new HttpConnectDirectory(process.env.PLATFORM_INTERNAL_URL ?? 'http://localhost:3333', service));
+      },
+    },
+    {
       provide: RealtimeOriginPolicy,
-      useFactory: () => new RealtimeOriginPolicy(allowedOrigins()),
+      useFactory: () => new RealtimeOriginPolicy(withConnectPortal(allowedOrigins())),
     },
     {
       provide: RealtimeSessionRevalidator,
@@ -181,6 +208,8 @@ function allowedOrigins(): readonly string[] {
             // Một bộ phát RabbitMQ cho `core.call.push.*` (điện thoại đổ chuông cả khi app tắt; tắt bằng CALL_PUSH_ENABLED=false) và `core.call.ended`
             // (worker tạo thẻ cuộc gọi trong hội thoại + báo cuộc gọi nhỡ; luôn bật). Bất đồng bộ, lỗi không ảnh hưởng cuộc gọi.
             ...callEvents(process.env),
+            // Gọi giữa khách và nhân viên (SVN Connect): api quyết ai gọi được ai; đẩy chuông/thẻ cuộc gọi qua cùng bộ phát RabbitMQ.
+            ...connectCallDirectory(process.env),
           },
         ),
     },
@@ -242,15 +271,16 @@ function allowedOrigins(): readonly string[] {
     {
       // Giao thông báo cho trợ lý máy tính. Tắt bằng REALTIME_ASSISTANT_ENABLED=false (vẫn nhận và bỏ qua sự kiện, không lỗi).
       provide: RealtimeAssistantDelivery,
-      inject: [REALTIME_PLATFORM_POOL, REALTIME_STORE_REGISTRY, RealtimePresence, RealtimeGateway, PostgresAssistantInbox],
+      inject: [REALTIME_PLATFORM_POOL, REALTIME_STORE_REGISTRY, RealtimePresence, RealtimeGateway, PostgresAssistantInbox, RealtimeCalls],
       useFactory: (
         platform: ReturnType<typeof createPostgresPool>,
         stores: PostgresRealtimeStoreRegistry,
         presence: RealtimePresence,
         gateway: RealtimeGateway,
         inbox: PostgresAssistantInbox,
-      ) =>
-        new RealtimeAssistantDelivery(
+        calls: RealtimeCalls,
+      ) => {
+        const delivery = new RealtimeAssistantDelivery(
           {
             deviceUsers: async (tenantId) => {
               try {
@@ -278,6 +308,15 @@ function allowedOrigins(): readonly string[] {
                 return 'Đồng nghiệp';
               }
             },
+            connectRecipients: async (tenantId, payload) => {
+              const message = parseConnectMessage(payload);
+              if (!message) return [];
+              const pool = await stores.poolFor(tenantId);
+              // Tenant chưa bật Connect (chưa có bảng) thì không ai.
+              const ready = await pool.query<{ relation: string | null }>(`SELECT to_regclass('connect_schema.conversation_prefs')::text AS relation`);
+              if (!ready.rows[0]?.relation) return [];
+              return connectStaffPushRecipients(pool, message);
+            },
             projectAdmins: async (tenantId) => {
               const pool = await stores.poolFor(tenantId);
               const result = await pool.query<{ id: string }>(PROJECT_ADMINS_SQL, [WORKSPACE_PROJECT_ADMIN_PERMISSION]);
@@ -287,7 +326,21 @@ function allowedOrigins(): readonly string[] {
           },
           Date.now,
           featureFlag(process.env.REALTIME_ASSISTANT_ENABLED, true),
-        ),
+        );
+        // "Cuộc gọi nhỡ" hiện ngay ở trợ lý máy tính (loại chat, mở đúng hội thoại), không đợi worker.
+        calls.onMissed((tenantId, call, missedUserIds) => {
+          if (!call.conversationId) return;
+          void delivery.missedCall(tenantId, {
+            callId: call.callId,
+            conversationId: call.conversationId,
+            initiatorId: call.initiatorId,
+            media: call.media,
+            missedUserIds,
+            occurredAt: call.endedAt ?? new Date().toISOString(),
+          });
+        });
+        return delivery;
+      },
     },
     {
       provide: RealtimeDeliveryHandler,

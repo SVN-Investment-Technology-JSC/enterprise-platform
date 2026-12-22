@@ -116,3 +116,54 @@ describe('ContentsTable – dấu Trợ lý được đọc', () => {
     expect(within(row('Chỉ xem')).queryByRole('img', { name: 'Trợ lý được đọc' })).toBeNull();
   });
 });
+
+describe('ContentsTable: lối tắt Google Drive trong danh sách Tài liệu', () => {
+  const SHORTCUT = {
+    id: 'sc-1',
+    driveFileId: 'f1',
+    name: 'Hợp đồng gốc.pdf',
+    mimeType: 'application/pdf',
+    isFolder: false,
+    webViewLink: 'https://drive.google.com/file/d/f1/view',
+    iconLink: null,
+    thumbnailLink: null,
+    driveOwner: 'Chủ tệp',
+    driveModifiedAt: null,
+    status: 'ok',
+    checkedAt: null,
+    folderId: 'current',
+    ownerUserId: 'u-2',
+    ownerName: 'Nguyễn Văn A',
+    mine: false,
+    createdAt: '2026-11-05T00:00:00Z',
+  } as const;
+
+  it('có biểu tượng và nhãn "Google Drive" phân biệt với tệp ERP; bấm là mở xem trong ERP; không tính vào số tài liệu', () => {
+    const onOpenShortcut = jest.fn();
+    const onOpenDocument = jest.fn();
+    render(
+      <ContentsTable
+        rows={[...ROWS, { type: 'shortcut', shortcut: SHORTCUT }]}
+        loading={false}
+        showPath={false}
+        label="Hồ sơ dự án"
+        onSelect={jest.fn()}
+        onOpenFolder={jest.fn()}
+        onOpenDocument={onOpenDocument}
+        onOpenShortcut={onOpenShortcut}
+        onRowMenu={jest.fn()}
+        onBlankMenu={() => false}
+      />,
+    );
+    const row = screen.getByText('Hợp đồng gốc.pdf').closest('[role="row"]') as HTMLElement;
+    expect(within(row).getByText('Google Drive')).toBeTruthy();
+    expect(within(row).getByText('Nguyễn Văn A')).toBeTruthy();
+    // Tệp ERP thường không có nhãn.
+    expect(within(screen.getByText('Biên bản').closest('[role="row"]') as HTMLElement).queryByText('Google Drive')).toBeNull();
+    fireEvent.click(row);
+    expect(onOpenShortcut).toHaveBeenCalledWith(SHORTCUT);
+    expect(onOpenDocument).not.toHaveBeenCalled();
+    expect(screen.getByText(/1 tài liệu/)).toBeTruthy();
+    expect(screen.getByText(/1 lối tắt Google Drive/)).toBeTruthy();
+  });
+});

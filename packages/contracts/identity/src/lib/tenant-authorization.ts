@@ -919,6 +919,14 @@ export const TENANT_PERMISSION_ACTIONS = [
   // (mật khẩu hộp thư do từng người nhập); không ai, kể cả quản trị, đọc được thư người khác. Không gán sẵn cho vai trò nào.
   { key: 'mail.use', group: 'Mail', label: 'Dùng Mail: nối hộp thư công ty của mình, đọc và gửi thư' },
   { key: 'mail.settings', group: 'Mail', label: 'Cấu hình máy chủ Mail của công ty (đã gồm dùng Mail; không đọc được thư người khác)' },
+  // SVN Connect (kênh chat với khách hàng, đối tác): ứng dụng lõi, tenant phải được super admin bật tính năng `feature.connect`.
+  { key: 'connect.inbox.view', group: 'Khách hàng · SVN Connect', label: 'Dùng Khách hàng: chat với khách mình phụ trách hoặc được giao, nhóm khách mình tham gia, bấm Xong khi xử lý xong' },
+  { key: 'connect.inbox.manage', group: 'Khách hàng · SVN Connect', label: 'Quản lý cuộc trò chuyện với khách: đổi người phụ trách, đổi trạng thái mọi cuộc, gắn nhãn, ghi chú nội bộ, chặn khách (đã gồm dùng Khách hàng)' },
+  { key: 'connect.inbox.shared', group: 'Khách hàng · SVN Connect', label: 'Chờ nhận: thấy và bấm Nhận khách chưa có người phụ trách (vào bằng QR công ty/link chung) (đã gồm dùng Khách hàng)' },
+  { key: 'connect.invite.manage', group: 'Khách hàng · SVN Connect', label: 'Mời khách: nhập SĐT ở khung Chat để gửi link / QR mời một lần, rồi chat với khách mình mời ngay trong Chat; gửi lại link, link vào nhóm' },
+  { key: 'connect.group.manage', group: 'Khách hàng · SVN Connect', label: 'Quản lý nhóm khách: tạo nhóm, thêm bớt nhân viên và khách (đã gồm dùng Khách hàng)' },
+  { key: 'connect.customer.message', group: 'Khách hàng · SVN Connect', label: 'Nhắn riêng với khách ngoài phạm vi của mình khi tìm thấy ở ô tìm; người phụ trách được báo (đã gồm dùng Khách hàng)' },
+  { key: 'connect.customer.view_all', group: 'Khách hàng · SVN Connect', label: 'Xem TẤT CẢ khách: kể cả khách riêng tư của người khác (chỉ cấp cho quản trị cấp cao; đã gồm dùng Khách hàng)' },
 ] as const;
 export type TenantAction = (typeof TENANT_PERMISSION_ACTIONS)[number]['key'];
 export interface TenantPermission {
@@ -1176,6 +1184,12 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'report.export': ['report.access'],
   'report.manage': ['report.access', 'report.create', 'report.share', 'report.export'],
   'mail.settings': ['mail.use'],
+  // SVN Connect: quản lý hội thoại, quản lý nhóm đều cần xem được hộp thư khách; mời khách đứng riêng.
+  'connect.inbox.manage': ['connect.inbox.view'],
+  'connect.group.manage': ['connect.inbox.view'],
+  'connect.customer.view_all': ['connect.inbox.view'],
+  'connect.customer.message': ['connect.inbox.view'],
+  'connect.inbox.shared': ['connect.inbox.view'],
   'report.source.hrm': ['report.access'],
   'report.source.workspace': ['report.access'],
   'report.source.finance': ['report.access'],

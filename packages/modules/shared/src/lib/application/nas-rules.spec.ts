@@ -2,7 +2,10 @@ import {
   accountNameCandidates,
   hiddenNasEntry,
   nasAccess,
+  nasDenied,
   nasEntryName,
+  nasFirstSegment,
+  nasHomeFolderName,
   normalizeNasPath,
   suggestLinks,
   type NasRuleRecord,
@@ -89,5 +92,23 @@ describe('đường dẫn và tên trên NAS', () => {
     expect(hiddenNasEntry('#snapshot')).toBe(true);
     expect(hiddenNasEntry('#recycle')).toBe(false);
     expect(hiddenNasEntry('HỢP ĐỒNG')).toBe(false);
+  });
+});
+
+describe('thư mục cá nhân', () => {
+  it('nasDenied: chỉ khi có dòng Không truy cập cho tài khoản hay nhóm của nó (không có dòng nào thì không phải bị chặn)', () => {
+    expect(nasDenied({ name: 'NhanVienB', groups: [] }, rules, 'SAVINA')).toBe(true);
+    expect(nasDenied({ name: 'nhanviena', groups: ['users'] }, rules, 'SAVINA')).toBe(false);
+    expect(nasDenied({ name: 'nhanviena', groups: ['users'] }, rules, 'homes')).toBe(false);
+  });
+
+  it('nasHomeFolderName: tên tài khoản dùng làm một đoạn đường dẫn, từ chối tên có thể thoát thư mục', () => {
+    expect(nasHomeFolderName('thuyptd')).toBe('thuyptd');
+    expect(nasHomeFolderName('Chi.HN-01')).toBe('Chi.HN-01');
+    for (const bad of ['', ' a', 'a ', '.', '..', '../b', 'a/b', 'a\\b', 'a\0b', '@DH-CONG', 'x'.repeat(256)]) {
+      expect(nasHomeFolderName(bad)).toBeUndefined();
+    }
+    expect(nasFirstSegment('a/b/c')).toBe('a');
+    expect(nasFirstSegment('')).toBe('');
   });
 });

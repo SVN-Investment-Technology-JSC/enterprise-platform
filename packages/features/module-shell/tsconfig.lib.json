@@ -33,6 +33,9 @@
       "path": "../../shared/ui/tsconfig.lib.json"
     },
     {
+      "path": "../connect/tsconfig.lib.json"
+    },
+    {
       "path": "../chat/tsconfig.lib.json"
     },
     {

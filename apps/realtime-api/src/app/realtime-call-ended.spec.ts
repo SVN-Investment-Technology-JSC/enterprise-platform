@@ -190,6 +190,8 @@ describe('RealtimeCalls: báo cuộc gọi đã kết thúc (core.call.ended)', 
     const callId = await start(s);
     ok(await s.calls.accept(principal(U.binh), 'sock-binh', { callId }, s.emit));
     await s.calls.forgetSocket('sock-an', s.emit);
+    expect(s.ended).toHaveLength(0);
+    await s.advance(30_000);
     expect(s.ended).toHaveLength(1);
     expect(s.ended[0]!.payload.callId).toBe(callId);
   });

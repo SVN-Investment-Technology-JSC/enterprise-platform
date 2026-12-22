@@ -1,16 +1,21 @@
 import {
+  callRestPath,
   CALL_ACCEPT_CLIENT_EVENT,
   CALL_ADD_CLIENT_EVENT,
   CALL_DECLINE_CLIENT_EVENT,
   CALL_END_CLIENT_EVENT,
   CALL_HEARTBEAT_CLIENT_EVENT,
   CALL_INVITE_CLIENT_EVENT,
+  CONNECT_CALL_INVITE_CLIENT_EVENT,
   CALL_MODERATE_CLIENT_EVENT,
   type CallAck,
+  type CallAcceptResponse,
   type CallConfig,
+  type CallErrorCode,
   type CallIncoming,
   type CallMedia,
   type CallModerateAction,
+  type CallState,
   type CallTokenResponse,
 } from '@enterprise-platform/contracts-realtime';
 import { authFetch, requestRealtime } from '@enterprise-platform/shared-ui';
@@ -18,6 +23,8 @@ import { authFetch, requestRealtime } from '@enterprise-platform/shared-ui';
 /** Cổng nói chuyện với máy chủ cho cuộc gọi (tách ra để thử nghiệm dùng bản giả). */
 export interface CallApi {
   invite(conversationId: string, media: CallMedia): Promise<CallAck>;
+  /** Gọi KHÁCH trong hội thoại SVN Connect (socket `connect.call.invite`). Vắng ở bản giả cũ. */
+  inviteConnect?(conversationId: string, media: CallMedia): Promise<CallAck>;
   accept(callId: string): Promise<CallAck>;
   decline(callId: string): Promise<CallAck>;
   end(callId: string, all?: boolean): Promise<CallAck>;
@@ -33,6 +40,13 @@ export interface CallApi {
    * chủ khi tính năng bị tắt; máy chủ cũ (404), mất mạng hay lỗi khác thì cho qua như trước.
    */
   authorizeRecording?(callId: string): Promise<void>;
+  /**
+   * NHẬN + thẻ vào phòng trong MỘT lượt HTTP (`POST calls/:id/accept`), không cần socket. `null` = máy chủ cũ chưa có đường này (404/405):
+   * người gọi lùi về {@link accept} + {@link token}.
+   */
+  acceptWithToken?(callId: string): Promise<{ readonly ack: CallAck; readonly token?: CallTokenResponse } | null>;
+  /** Báo rời cuộc gọi khi trang đang đóng (`navigator.sendBeacon`, không chờ trả lời). */
+  endOnUnload?(callId: string): void;
 }
 
 const ROOT = '/api/realtime/v1/calls';
@@ -44,6 +58,73 @@ async function send(event: string, payload: unknown): Promise<CallAck> {
     return ack && typeof ack === 'object' && 'ok' in ack ? ack : OFFLINE;
   } catch {
     return OFFLINE;
+  }
+}
+
+/** Máy chủ cũ chưa có đường REST này. */
+const OLD_SERVER = Symbol('old-server');
+
+/**
+ * POST một thao tác REST của cuộc gọi (`accept`, `decline`, `end`, `heartbeat`). Lỗi nghiệp vụ máy chủ trả HTTP 200 `{ ok: false }`. 404/405 = máy
+ * chủ cũ ({@link OLD_SERVER}); mất mạng / lỗi khác = "chưa kết nối" (người gọi tự lùi về socket nếu cần).
+ */
+async function post<T extends { readonly ok: boolean }>(callId: string, action: 'accept' | 'decline' | 'end' | 'heartbeat'): Promise<T | typeof OLD_SERVER | null> {
+  let response: Response;
+  try {
+    response = await authFetch(callRestPath(callId, action), {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+  } catch {
+    return null;
+  }
+  if (response.status === 404 || response.status === 405) return OLD_SERVER;
+  if (!response.ok) return null;
+  try {
+    const body = (await response.json()) as T;
+    return body && typeof body === 'object' && typeof body.ok === 'boolean' ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+const failure = (error: CallErrorCode, message: string): CallAck => ({ ok: false, error, message });
+
+/** Nhận máy bằng REST (một lượt: nhận + thẻ). `null` = máy chủ cũ, dùng đường socket. */
+async function acceptWithToken(callId: string): Promise<{ readonly ack: CallAck; readonly token?: CallTokenResponse } | null> {
+  const body = await post<CallAcceptResponse>(callId, 'accept');
+  if (body === OLD_SERVER) return null;
+  if (!body) return { ack: OFFLINE };
+  if (!body.ok) return { ack: failure(body.error, body.message) };
+  const token = body.token as Partial<CallTokenResponse> | undefined;
+  if (!body.call || !token || typeof token.url !== 'string' || typeof token.token !== 'string') return { ack: OFFLINE };
+  return { ack: { ok: true, call: body.call }, token: body.token };
+}
+
+/** Từ chối: REST trước (không cần socket: cửa sổ vừa mở, socket chưa nối), máy chủ cũ hoặc mất mạng thì socket. */
+async function decline(callId: string): Promise<CallAck> {
+  const body = await post<{ ok: true } | { ok: false; error: CallErrorCode; message: string }>(callId, 'decline');
+  // REST không trả trạng thái cuộc gọi; trạng thái thật tới qua `call.state` (người dùng ở trang này chỉ cần biết đã từ chối xong).
+  if (body && body !== OLD_SERVER) return body.ok ? { ok: true, call: { callId } as unknown as CallState } : failure(body.error, body.message);
+  return send(CALL_DECLINE_CLIENT_EVENT, { callId });
+}
+
+/** Nhịp tim: socket (để socket này giữ mình trong cuộc); socket chưa nối thì REST (máy chủ vẫn biết mình còn sống). */
+async function heartbeat(callId: string): Promise<CallAck> {
+  const ack = await send(CALL_HEARTBEAT_CLIENT_EVENT, { callId });
+  if (ack.ok || ack.error !== 'unavailable') return ack;
+  const body = await post<CallAck>(callId, 'heartbeat');
+  return body && body !== OLD_SERVER ? body : ack;
+}
+
+function endOnUnload(callId: string): void {
+  try {
+    if (typeof navigator === 'undefined' || typeof navigator.sendBeacon !== 'function') return;
+    navigator.sendBeacon(callRestPath(callId, 'end'), new Blob(['{}'], { type: 'text/plain' }));
+  } catch {
+    // Trang đang đóng: không làm được gì thêm, máy chủ tự cho rời sau thời gian chờ nối lại.
   }
 }
 
@@ -86,12 +167,15 @@ async function ringing(): Promise<readonly CallIncoming[]> {
 
 export const callApi: CallApi = {
   invite: (conversationId, media) => send(CALL_INVITE_CLIENT_EVENT, { conversationId, media }),
+  inviteConnect: (conversationId, media) => send(CONNECT_CALL_INVITE_CLIENT_EVENT, { conversationId, media }),
   accept: (callId) => send(CALL_ACCEPT_CLIENT_EVENT, { callId }),
-  decline: (callId) => send(CALL_DECLINE_CLIENT_EVENT, { callId }),
+  decline,
   end: (callId, all) => send(CALL_END_CLIENT_EVENT, { callId, ...(all ? { all: true } : {}) }),
   add: (callId, userIds) => send(CALL_ADD_CLIENT_EVENT, { callId, userIds }),
   moderate: (callId, userId, action) => send(CALL_MODERATE_CLIENT_EVENT, { callId, userId, action }),
-  heartbeat: (callId) => send(CALL_HEARTBEAT_CLIENT_EVENT, { callId }),
+  heartbeat,
+  acceptWithToken,
+  endOnUnload,
   token: (callId) => http<CallTokenResponse>(`${ROOT}/${encodeURIComponent(callId)}/token`, { method: 'POST' }),
   config: () => http<CallConfig>(`${ROOT}/config`),
   ringing,

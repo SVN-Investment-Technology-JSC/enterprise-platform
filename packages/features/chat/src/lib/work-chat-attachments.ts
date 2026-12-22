@@ -237,6 +237,11 @@ const urlInFlight = new Map<string, Promise<string>>();
  * chuyển từ tệp Office đời cũ (.doc, .xls, .ppt...; lỗi tiếng Việt của máy chủ được ném ra khi chưa bật hoặc không chuyển được). Nhớ tới gần
  * lúc hết hạn để ảnh trong luồng không xin lại ở mỗi lần cuộn.
  */
+/** Bỏ URL đã nhớ của một tài liệu (mọi chế độ): lần xin sau lấy URL mới. */
+export function forgetWorkAttachmentUrl(id: string): void {
+  for (const mode of ['preview', 'download', 'pdf']) urls.delete(`${id}:${mode}`);
+}
+
 export function workAttachmentUrl(id: string, mode: 'preview' | 'download' | 'pdf'): Promise<string> {
   const key = `${id}:${mode}`;
   const cached = urls.get(key);

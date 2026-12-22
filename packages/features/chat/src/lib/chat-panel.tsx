@@ -12,6 +12,7 @@ import { requestDesktopPermission, updateChatSettings, useChatSettings } from '.
 import { CreateGroupDialog } from './group-dialog';
 import { ListResizer, useListWidth } from './list-resizer';
 import { PanelResizer, usePanelSize } from './panel-resizer';
+import { useChatExtraTab } from './chat-extra-tab.client';
 import { usePeople } from './people-directory';
 import { ThreadView } from './thread-view';
 import { WorkInboxList } from './work-inbox-list';
@@ -147,7 +148,7 @@ function SettingsPopover({ onClose, accountOnly = false }: { onClose: () => void
  * luôn thanh tab (app vẽ tab của nó và đổi tab qua cầu nối), chỉ còn nội dung của tab đang chọn.
  */
 export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs = true }: { hidden?: boolean; variant?: 'floating' | 'page'; tabs?: boolean }) {
-  const { me, conversations, activeId, setActiveId, setOpen, open, upsert, tab, setTab, work, activeWorkId, setActiveWorkId, unreadMessages, unreadWork } = useChat();
+  const { me, conversations, activeId, setActiveId, setOpen, open, upsert, tab, setTab, work, activeWorkId, setActiveWorkId, unreadMessages, unreadWork, external } = useChat();
   const page = variant === 'page';
   // Trang riêng: "đang hiện" theo cửa sổ (do ChatProvider quyết), không theo thuộc tính `hidden` của khung nổi.
   const shown = page ? open : !hidden;
@@ -160,7 +161,14 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
   const [panelSize, setPanelSize] = usePanelSize();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const active = conversations.find((conversation) => conversation.id === activeId) ?? null;
+  // Tab bổ sung (Khách hàng) do nơi khác đăng ký; không có thì mọi thứ như cũ.
+  const extraTab = useChatExtraTab();
+  const [extraOpen, setExtraOpen] = useState(false);
+  const extraActive = Boolean(extraTab) && extraOpen;
+  // Hội thoại ngoài (khách của mình) chen vào danh sách Tin nhắn; mở một mục thì khung bên phải là `Thread` của nguồn đó. Dữ liệu (tải, realtime, số chưa đọc,
+  // mục đang mở) nằm ở ChatProvider để biểu tượng chat đếm được cả khi khung đóng.
+  const { source: listSource, items: externalItems, activeId: activeExternal, open: openExternal, close: closeExternal, reload: reloadExternal, viewer } = external;
+  const active = activeExternal ? null : (conversations.find((conversation) => conversation.id === activeId) ?? null);
   // Mặc định như trước khi có thanh kéo: khung nổi 312px, trang riêng 300px (người dùng tự nới bằng thanh kéo).
   const defaultListWidth = page ? 300 : 312;
   const [listWidth, setListWidth] = useListWidth(defaultListWidth);
@@ -187,11 +195,11 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
 
   // Mở khung lần đầu mà chưa chọn cuộc nào: mở cuộc chung toàn công ty (màn hình rộng).
   useEffect(() => {
-    if (!shown || activeId || conversations.length === 0 || workTab || workUnavailable || assistantTab) return;
+    if (!shown || activeId || activeExternal || conversations.length === 0 || workTab || workUnavailable || assistantTab) return;
     // Màn hẹp (một cột) thì để danh sách hiện trước. Ngưỡng một cột: khung nổi 720px, trang riêng 560px (xem chat.module.scss).
     if (typeof window !== 'undefined' && window.matchMedia?.(page ? '(max-width: 559px)' : '(max-width: 720px)').matches) return;
     setActiveId(conversations[0].id);
-  }, [activeId, assistantTab, conversations, page, shown, setActiveId, workTab, workUnavailable]);
+  }, [activeExternal, activeId, assistantTab, conversations, page, shown, setActiveId, workTab, workUnavailable]);
 
   // Esc đóng khung (bảng nổi bên trong tự chặn Esc trước khi tới đây).
   useEffect(() => {
@@ -203,15 +211,18 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
     return () => window.removeEventListener('keydown', onKey);
   }, [hidden, page, setOpen]);
 
-  const messagesTab = !workTab && !workUnavailable && !assistantTab;
-  const tabBar = work.available || page || assistantAvailable ? (
+  const messagesTab = !workTab && !workUnavailable && !assistantTab && !extraActive;
+  const tabBar = work.available || page || assistantAvailable || extraTab ? (
     <div className={styles.tabs} role="tablist" aria-label="Loại trò chuyện">
       <button
         type="button"
         role="tab"
         aria-selected={messagesTab}
         className={messagesTab ? `${styles.tab} ${styles.tabActive}` : styles.tab}
-        onClick={() => setTab('messages')}
+        onClick={() => {
+          setExtraOpen(false);
+          setTab('messages');
+        }}
       >
         <MessageCircle size={15} aria-hidden="true" />
         {page ? 'Chat nội bộ' : 'Tin nhắn'}
@@ -220,9 +231,12 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
       <button
         type="button"
         role="tab"
-        aria-selected={workTab || workUnavailable}
-        className={workTab || workUnavailable ? `${styles.tab} ${styles.tabActive}` : styles.tab}
-        onClick={() => setTab('work')}
+        aria-selected={(workTab || workUnavailable) && !extraActive}
+        className={(workTab || workUnavailable) && !extraActive ? `${styles.tab} ${styles.tabActive}` : styles.tab}
+        onClick={() => {
+          setExtraOpen(false);
+          setTab('work');
+        }}
       >
         <Briefcase size={15} aria-hidden="true" />
         {page ? 'Chat công việc' : 'Dự án & Công việc'}
@@ -232,12 +246,22 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
         <button
           type="button"
           role="tab"
-          aria-selected={assistantTab}
-          className={assistantTab ? `${styles.tab} ${styles.tabActive}` : styles.tab}
-          onClick={() => setTab('assistant')}
+          aria-selected={assistantTab && !extraActive}
+          className={assistantTab && !extraActive ? `${styles.tab} ${styles.tabActive}` : styles.tab}
+          onClick={() => {
+            setExtraOpen(false);
+            setTab('assistant');
+          }}
         >
           <Bot size={15} aria-hidden="true" />
           Trợ lý AI
+        </button>
+      ) : null}
+      {extraTab ? (
+        <button type="button" role="tab" aria-selected={extraActive} className={extraActive ? `${styles.tab} ${styles.tabActive}` : styles.tab} onClick={() => setExtraOpen(true)}>
+          {extraTab.icon ?? <Briefcase size={15} aria-hidden="true" />}
+          {extraTab.label}
+          {(extraTab.unread ?? 0) > 0 ? <span className={styles.tabBadge}>{(extraTab.unread ?? 0) > 99 ? '99+' : extraTab.unread}</span> : null}
         </button>
       ) : null}
     </div>
@@ -293,8 +317,12 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
       )}
       {page ? null : <NotificationBar />}
       {page && !showTabs ? null : tabBar}
-      {assistantMounted ? <AssistantPane hidden={!assistantTab} onClose={page ? undefined : () => setOpen(false)} /> : null}
-      {assistantTab ? null : workUnavailable ? (
+      {assistantMounted ? <AssistantPane hidden={!assistantTab || extraActive} onClose={page ? undefined : () => setOpen(false)} /> : null}
+      {extraActive && extraTab ? (
+        <div className={`${styles.body} ${styles.bodySingle}`} data-chat-extra-tab={extraTab.key}>
+          {extraTab.render({ meId: me.userId })}
+        </div>
+      ) : assistantTab ? null : workUnavailable ? (
         <div className={`${styles.body} ${styles.bodySingle}`}>
           <section className={styles.thread}>
             <div className={styles.empty} role="status">
@@ -307,10 +335,29 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
       // Khoá theo tab: đổi Nội bộ ↔ Công việc thì phần thân dựng lại (hai tab vốn là hai danh sách khác nhau), trong trợ lý thì hiện mờ dần.
       <div
         key={workTab ? 'work' : 'internal'}
-        className={[styles.body, (workTab ? activeWorkId : active) ? styles.bodyThreadOpen : '', styles.bodyResizable].filter(Boolean).join(' ')}
+        className={[styles.body, (workTab ? activeWorkId : active || activeExternal) ? styles.bodyThreadOpen : '', styles.bodyResizable].filter(Boolean).join(' ')}
         style={{ '--chat-list-w': `${listWidth}px` } as CSSProperties}
       >
-        {workTab ? <WorkInboxList /> : <ConversationList people={people} nameOf={nameOf} onCreateGroup={() => setCreating(true)} onOpenSettings={page ? () => setSettingsOpen((value) => !value) : undefined} />}
+        {workTab ? (
+          <WorkInboxList />
+        ) : (
+          <ConversationList
+            people={people}
+            nameOf={nameOf}
+            onCreateGroup={() => setCreating(true)}
+            onOpenSettings={page ? () => setSettingsOpen((value) => !value) : undefined}
+            external={
+              listSource
+                ? {
+                    items: externalItems,
+                    activeId: activeExternal,
+                    onOpen: openExternal,
+                    toolbar: listSource.Toolbar ? <listSource.Toolbar onOpen={openExternal} onChanged={reloadExternal} me={viewer} /> : undefined,
+                  }
+                : undefined
+            }
+          />
+        )}
         <ListResizer width={listWidth} onChange={setListWidth} defaultWidth={defaultListWidth} />
         {workTab ? (
           activeWorkId ? (
@@ -324,6 +371,8 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
               </div>
             </section>
           )
+        ) : activeExternal && listSource ? (
+          <listSource.Thread key={`external:${activeExternal}`} id={activeExternal} me={viewer} onBack={closeExternal} onChanged={reloadExternal} />
         ) : active ? (
           <ThreadView key={active.id} conversation={active} onBack={() => setActiveId(null)} />
         ) : (

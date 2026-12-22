@@ -114,7 +114,7 @@ const DOWNLOAD_URL_TTL_SECONDS = 300;
 /** Mục "Liên kết": mỗi lô đọc chừng này tin; một lần gọi đọc tối đa `LINK_SCAN_MAX_MESSAGES` tin rồi trả trang dở. */
 const LINK_SCAN_BATCH = 50;
 const LINK_SCAN_MAX_MESSAGES = 2000;
-const SHARED_KEY = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):(\d{1,4})$/i;
+const SHARED_KEY = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):(-1|\d{1,4})$/i;
 
 /** Kho đối tượng cho tệp đính kèm (MinIO/S3 qua `adapter-storage`). */
 export interface ChatStorage {
@@ -776,24 +776,32 @@ export class ChatService {
 
   /**
    * Mục chia sẻ trong "Thông tin hội thoại", mới đến cũ: `media` (ảnh, video), `file` (tệp khác), `link` (liên kết
-   * http(s) trong tin chữ). Phân trang theo khoá `<messageId>:<index>` của mục cuối trang trước. Bỏ tin đã thu hồi và
+   * http(s) trong tin chữ). Phân trang theo khoá `<messageId>:<index>` của mục cuối trang trước; `after` (chỉ ảnh/video và tệp)
+   * đi ngược lại: các mục mới hơn mốc, cũ đến mới (để màn xem ảnh duyệt cả hai chiều). Bỏ tin đã thu hồi và
    * tin trước mốc "Xoá lịch sử trò chuyện" của người xem.
    */
   async shared(
     principal: TenantUserPrincipal,
     conversationId: string,
-    options: { readonly kind?: unknown; readonly before?: string; readonly limit?: string | number } = {},
+    options: { readonly kind?: unknown; readonly before?: string; readonly after?: string; readonly limit?: string | number } = {},
   ): Promise<ChatSharedPage> {
     const id = uuid(conversationId, 'Mã cuộc trò chuyện');
     const kind = sharedKind(options.kind);
     const before = options.before ? sharedCursor(options.before) : null;
+    const after = options.after ? sharedCursor(options.after) : null;
+    if (before && after) throw new BadRequestException('Chỉ chọn một mốc phân trang: trước hoặc sau.');
+    if (after && kind === 'link') throw new BadRequestException('Liên kết chỉ phân trang từ mới đến cũ.');
     const limit = pageLimit(options.limit, CHAT_SHARED_PAGE_SIZE);
     const pool = await this.databases.pool(principal.tenantId);
     const access = await this.requireAccess(pool, principal, id);
     const clearedAt = access.member?.clearedAt ?? null;
     if (kind === 'link') return this.sharedLinks(pool, principal.tenantId, id, clearedAt, before, limit);
-    const page = await store.listSharedAttachments(pool, { conversationId: id, media: kind === 'media', clearedAt, before, limit });
-    return { items: page.items, hasMore: page.hasMore, nextBefore: page.hasMore ? (page.items[page.items.length - 1]?.key ?? null) : null };
+    const page = await store.listSharedAttachments(pool, { conversationId: id, media: kind === 'media', clearedAt, before, after, limit });
+    const lastKey = page.hasMore ? (page.items[page.items.length - 1]?.key ?? null) : null;
+    // `after`: trang cũ đến mới, mốc kế tiếp là `nextAfter`; ngược lại mới đến cũ với `nextBefore`.
+    return after
+      ? { items: page.items, hasMore: page.hasMore, nextBefore: null, nextAfter: lastKey }
+      : { items: page.items, hasMore: page.hasMore, nextBefore: lastKey };
   }
 
   /* ------------------------------ Cài đặt chat của người dùng ------------------------------ */

@@ -8,8 +8,10 @@ import {
   DEFAULT_QUOTE_LINE_PICKER_COLUMNS,
   PRICE_SOURCE_LABELS,
   QUOTE_FREE_LINE_NAME_MAX,
+  QUOTE_LINE_DEVICE_TEXT_MAX,
   QUOTE_LINE_PICKER_COLUMNS,
   isQuoteFreeLine,
+  quoteLineDeviceText,
   type CrmCatalogMaterial,
   type QuoteLine,
   type QuoteLineError,
@@ -41,6 +43,14 @@ import {
   vatPlaceholder,
   type PickedMap,
 } from './quote-line-picker.model';
+import {
+  EMPTY_DEVICE_TEXTS,
+  deviceTextsOf,
+  isDeviceTextsEmpty,
+  parseDeviceTexts,
+  sameDeviceTexts,
+  type DeviceTexts,
+} from './quote-line-device.model';
 import local from './quote-workspace.module.scss';
 
 /** Mẫu báo giá tính thuế theo tổng đơn: ô thuế suất dòng bị khoá. */
@@ -56,6 +66,35 @@ export interface AddFailure {
 }
 
 const NO_PRICED_MATERIAL = 'Chưa có mặt hàng nào có giá bán cho khách này.';
+
+/** Ba ô Thiết bị của dòng (nhà máy, cấp áp kV, ký hiệu thiết bị) cho phiếu khối lượng Testinghub. */
+function DeviceFields({ value, error, onChange }: { value: DeviceTexts; error?: string; onChange: (next: DeviceTexts) => void }) {
+  return (
+    <FormSection title="Thiết bị">
+      <Field label="Nhà máy" error={error}>
+        <input
+          className={styles.input}
+          maxLength={QUOTE_LINE_DEVICE_TEXT_MAX}
+          value={value.plant}
+          aria-invalid={error ? true : undefined}
+          onChange={(event) => onChange({ ...value, plant: event.target.value })}
+        />
+      </Field>
+      <Field label="Cấp áp (kV)">
+        <VnNumberInput className={styles.input} maxDecimals={2} value={value.voltage} onChange={(voltage) => onChange({ ...value, voltage })} />
+      </Field>
+      <Field label="Thiết bị">
+        <input
+          className={styles.input}
+          maxLength={QUOTE_LINE_DEVICE_TEXT_MAX}
+          value={value.device}
+          aria-invalid={error ? true : undefined}
+          onChange={(event) => onChange({ ...value, device: event.target.value })}
+        />
+      </Field>
+    </FormSection>
+  );
+}
 
 /**
  * Chọn nhiều mặt hàng từ danh mục Kho (`GET /catalog/materials`) rồi thêm một lần (`POST .../lines/batch`, tất cả hoặc
@@ -92,6 +131,8 @@ export function MaterialPicker({
   const [lineErrors, setLineErrors] = useState<readonly string[]>([]);
   const [lineHint, setLineHint] = useState<string>();
   const [shown, setShown] = useState<readonly QuoteLinePickerColumn[]>(DEFAULT_QUOTE_LINE_PICKER_COLUMNS);
+  const [device, setDevice] = useState<DeviceTexts>(EMPTY_DEVICE_TEXTS);
+  const [deviceError, setDeviceError] = useState<string>();
 
   // Cột hiện do quản trị chọn ở Cài đặt; không tải được thì hiện mọi cột.
   useEffect(() => {
@@ -232,13 +273,21 @@ export function MaterialPicker({
       setInvalidIds(built.invalidIds);
       return setError(built.error);
     }
+    // Ô Thiết bị áp cho mọi dòng của lần thêm này.
+    const parsedDevice = parseDeviceTexts(device);
+    if (!parsedDevice.ok) {
+      setDeviceError(parsedDevice.error);
+      return setError(parsedDevice.error);
+    }
+    setDeviceError(undefined);
+    const lines = isDeviceTextsEmpty(device) ? built.lines : built.lines.map((line) => ({ ...line, ...parsedDevice.value }));
     if (duplicates.length && !confirmingDuplicates) {
       setConfirmingDuplicates(true);
       return;
     }
     setSaving(true);
     try {
-      const failure = await onAdd(built.lines);
+      const failure = await onAdd(lines);
       if (failure) {
         setError(failure.message);
         setLineErrors(describeLineErrors(failure.lineErrors, picked));
@@ -256,7 +305,7 @@ export function MaterialPicker({
       title={beforeLineNo ? `Chèn dòng trước dòng ${beforeLineNo}` : 'Thêm dòng báo giá'}
       submitLabel={addLinesLabel(picked.size, confirmingDuplicates)}
       submitting={saving}
-      dirty={picked.size > 0}
+      dirty={picked.size > 0 || !isDeviceTextsEmpty(device)}
       error={error ?? catalog.error}
       footerStart={<span className={styles.muted}>Đã chọn {picked.size} mặt hàng</span>}
       notice={
@@ -278,6 +327,7 @@ export function MaterialPicker({
       onClose={onClose}
       onSubmit={() => void save()}
     >
+      <DeviceFields value={device} error={deviceError} onChange={setDevice} />
       <CatalogSearchBar catalog={catalog} />
       {picked.size ? (
         <div className={local.pickerBar}>
@@ -330,6 +380,9 @@ export interface LinePatch {
   readonly overrideUnitPrice: number | null;
   readonly overrideDiscountPercent: number | null;
   readonly overrideVatRate: number | null;
+  readonly plantName: string | null;
+  readonly voltageKv: number | null;
+  readonly deviceName: string | null;
 }
 
 /** Thông tin giá đang áp của dòng (đầu hộp sửa và hộp xem). */
@@ -401,6 +454,9 @@ export function LineDialog({
   const [price, setPrice] = useState(initial.price);
   const [discount, setDiscount] = useState(initial.discount);
   const [vat, setVat] = useState(initial.vat);
+  const [initialDevice] = useState(() => deviceTextsOf(line));
+  const [device, setDevice] = useState(initialDevice);
+  const [deviceError, setDeviceError] = useState<string>();
   const [quantityError, setQuantityError] = useState<string>();
   const [vatError, setVatError] = useState<string>();
   const [saving, setSaving] = useState(false);
@@ -411,7 +467,8 @@ export function LineDialog({
     unit !== initial.unit ||
     price !== initial.price ||
     discount !== initial.discount ||
-    vat !== initial.vat;
+    vat !== initial.vat ||
+    !sameDeviceTexts(device, initialDevice);
   // Dòng tự do: đơn giá là giá bán, không phải ghi đè nên không cần duyệt.
   const overriding = !free && Boolean(price.trim() || (!lockDiscountOverride && discount.trim()));
 
@@ -432,6 +489,12 @@ export function LineDialog({
     const parsedVat = !lockVatOverride && vat.trim() ? parseVatRate(vat) : undefined;
     if (parsedVat && !parsedVat.ok) return setVatError(parsedVat.error);
     setVatError(undefined);
+    const parsedDevice = parseDeviceTexts(device);
+    if (!parsedDevice.ok) {
+      setDeviceError(parsedDevice.error);
+      return setError(parsedDevice.error);
+    }
+    setDeviceError(undefined);
     setError(undefined);
     setSaving(true);
     try {
@@ -442,6 +505,7 @@ export function LineDialog({
         overrideUnitPrice: price.trim() ? (parseNumber(price) ?? Number.NaN) : null,
         overrideDiscountPercent: !free && !lockDiscountOverride && discount.trim() ? (parseNumber(discount) ?? Number.NaN) : null,
         overrideVatRate: lockVatOverride ? (line.overrideVatRate ?? null) : parsedVat?.ok ? parsedVat.value : null,
+        ...parsedDevice.value,
       });
     } finally {
       setSaving(false);
@@ -528,6 +592,7 @@ export function LineDialog({
           />
         </Field>
       </FormSection>
+      <DeviceFields value={device} error={deviceError} onChange={setDevice} />
     </CrmDialog>
   );
 }
@@ -541,6 +606,7 @@ export function LineDetailsDialog({ line, costHidden, onClose }: { line: QuoteLi
         <InfoItem label="Ghi đè đơn giá">{line.overrideUnitPrice === null ? null : formatMoney(line.overrideUnitPrice)}</InfoItem>
         <InfoItem label="Ghi đè chiết khấu">{line.overrideDiscountPercent === null ? null : formatPercent(line.overrideDiscountPercent)}</InfoItem>
         <InfoItem label="Thuế suất sửa tay">{line.overrideVatRate == null ? null : formatPercent(line.overrideVatRate)}</InfoItem>
+        <InfoItem label="Thiết bị">{quoteLineDeviceText(line) || null}</InfoItem>
       </InfoList>
       <LinePricing line={line} costHidden={costHidden} />
       {line.appliedPolicies.length ? (

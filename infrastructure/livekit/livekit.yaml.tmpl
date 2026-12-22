@@ -17,6 +17,11 @@ turn:
   enabled: ${LIVEKIT_TURN_ENABLED}
   domain: "${LIVEKIT_TURN_DOMAIN}"
   udp_port: 3478
+  # TURN/TLS cho mạng chặn UDP (chỉ mở cổng 443): bật khi đặt LIVEKIT_TURN_TLS_DOMAIN (tên miền riêng, ví dụ turn.erp.svndts.com). LiveKit
+  # luôn báo cho client địa chỉ `turns:<tên miền>:443`; TLS do proxy ở cổng 443 (Traefik của Coolify) giải rồi chuyển TCP thường vào cổng
+  # này (external_tls). Chưa đặt tên miền thì tls_port = 0 (tắt), như trước.
+  tls_port: ${LIVEKIT_TURN_TLS_PORT}
+  external_tls: ${LIVEKIT_TURN_EXTERNAL_TLS}
   # Dải UDP hẹp cho TURN relay (mở cùng cổng 3478 trên VPS).
   relay_range_start: ${LIVEKIT_TURN_RELAY_START}
   relay_range_end: ${LIVEKIT_TURN_RELAY_END}
@@ -29,6 +34,9 @@ room:
   max_participants: ${CALL_ROOM_MAX_PARTICIPANTS}
   enabled_codecs:
     - mime: audio/opus
+    # RED (gói tiếng dự phòng): client đã bật `red: true` nhưng thiếu dòng này thì máy chủ không thương lượng RED, mất gói là mất tiếng
+    # ("lúc nghe lúc không" trên 4G/wifi yếu). Có RED: mỗi gói mang kèm bản sao các khung trước, mất lẻ tẻ vẫn nghe liền.
+    - mime: audio/red
     - mime: video/vp8
     - mime: video/h264
 limit:

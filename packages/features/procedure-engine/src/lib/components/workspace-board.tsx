@@ -71,6 +71,7 @@ import { assistantCaseNotes } from '../assistant-case-notes';
 import { chatPeopleOf } from '../chat-people';
 import { ChatPanel } from './chat-panel';
 import { FinanceVoucherCard, FinanceWaitingNote } from './finance-voucher-card';
+import { ProjectAllocationPanel } from './project-allocation-panel';
 import { HistoryPanel } from './history-panel';
 import { HISTORY_PAGE_SIZE, HistorySection } from './history-section';
 import {
@@ -2076,6 +2077,7 @@ export function WorkspaceBoard({
                 </dl>
 
                 {workspaceLinkNote}
+                <ProjectAllocationPanel instance={selected} onSaved={() => onRefreshInstance?.(selected.id)} />
 
                 <div className={styles.detailTabs} role="tablist" aria-label="Nội dung hồ sơ">
                   {detailTabItems.map((tab) => (

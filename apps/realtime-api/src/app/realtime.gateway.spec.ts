@@ -1,3 +1,4 @@
+import { ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { PermanentMessageError } from '@enterprise-platform/adapter-events';
 import type { IntegrationEventEnvelope } from '@enterprise-platform/contracts-integration';
 import type { RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
@@ -573,9 +574,64 @@ describe('RealtimeSessionRevalidator', () => {
     await Promise.resolve();
     expect(client.disconnect).toHaveBeenCalledWith(true);
   });
+
+  it('dịch vụ xác thực lỗi tạm (503) thì không ngắt ngay: hỏi lại sau 15 giây, lỗi tạm liên tiếp 3 lần mới ngắt; hết hạn (401) ngắt ngay', async () => {
+    const auth = { authenticate: jest.fn().mockRejectedValue(new ServiceUnavailableException('core chậm')) };
+    const queue: { callback: () => void; ms: number }[] = [];
+    const revalidator = new RealtimeSessionRevalidator(auth, (callback, ms) => {
+      queue.push({ callback, ms });
+      return 1 as never;
+    }, () => 0.5, 60_000);
+    const client = socket();
+    const flush = async () => {
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    };
+    revalidator.watch(client, 'ep_access=signed', principal);
+    queue.shift()?.callback();
+    await flush();
+    expect(client.disconnect).not.toHaveBeenCalled();
+    expect(queue[0]?.ms).toBe(15_000);
+    // Hồi phục: về nhịp thường, đếm lại từ đầu.
+    auth.authenticate.mockResolvedValueOnce(principal);
+    queue.shift()?.callback();
+    await flush();
+    expect(queue[0]?.ms).toBe(60_000);
+    for (let i = 0; i < 2; i += 1) {
+      queue.shift()?.callback();
+      await flush();
+      expect(client.disconnect).not.toHaveBeenCalled();
+    }
+    queue.shift()?.callback();
+    await flush();
+    expect(client.disconnect).toHaveBeenCalledWith(true);
+
+    const expired = socket();
+    const auth401 = { authenticate: jest.fn().mockRejectedValue(new UnauthorizedException('hết hạn')) };
+    let scheduled: (() => void) | undefined;
+    new RealtimeSessionRevalidator(auth401, (callback) => {
+      scheduled = callback;
+      return 1 as never;
+    }).watch(expired, 'ep_access=old', principal);
+    scheduled?.();
+    await flush();
+    expect(expired.disconnect).toHaveBeenCalledWith(true);
+  });
 });
 
 describe('RealtimeDeliveryHandler', () => {
+  it('tin khách Connect: vẫn phát tín hiệu cho web VÀ chuyển cho trợ lý máy tính; sự kiện Connect khác không tới trợ lý', async () => {
+    const gateway = { emitRoomEvent: jest.fn() };
+    const assistant = { handle: jest.fn(async () => undefined) };
+    const handler = new RealtimeDeliveryHandler(gateway as never, async (_id, operation) => operation(), assistant as never);
+    const base = { id: '10000000-0000-4000-8000-0000000000c1', version: 1, occurredAt: '2026-12-20T00:00:00.000Z', tenantId: 'tenant-a', source: 'test' };
+    const sent = { ...base, type: 'connect.message.sent', payload: { conversationId: 'c1', messageId: 'm1', senderType: 'customer', customerRecipientIds: [] } } as unknown as IntegrationEventEnvelope;
+    await handler.handle(sent);
+    expect(gateway.emitRoomEvent).toHaveBeenCalled();
+    expect(assistant.handle).toHaveBeenCalledWith(sent);
+    await handler.handle({ ...base, type: 'connect.conversation.changed', payload: { conversationId: 'c1', change: 'read' } } as unknown as IntegrationEventEnvelope);
+    expect(assistant.handle).toHaveBeenCalledTimes(1);
+  });
+
   it('does not emit queued deliveries after the tenant becomes inactive', async () => {
     const gateway = { emitUserEvent: jest.fn() };
     const guard = jest.fn(async () => undefined);

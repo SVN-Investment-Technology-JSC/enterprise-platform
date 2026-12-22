@@ -16,7 +16,24 @@ export LIVEKIT_KEYS="${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}"
 export LIVEKIT_LOG_LEVEL="${LIVEKIT_LOG_LEVEL:-info}"
 export LIVEKIT_USE_EXTERNAL_IP="${LIVEKIT_USE_EXTERNAL_IP:-false}"
 export LIVEKIT_TURN_ENABLED="${LIVEKIT_TURN_ENABLED:-true}"
+case "$LIVEKIT_TURN_ENABLED" in true|false) ;; *) echo "LiveKit: LIVEKIT_TURN_ENABLED không hợp lệ, dùng true."; LIVEKIT_TURN_ENABLED=true ;; esac
 export LIVEKIT_TURN_DOMAIN="${LIVEKIT_TURN_DOMAIN:-$LIVEKIT_NODE_IP}"
+# TURN/TLS (mạng chỉ mở 443): bật khi có LIVEKIT_TURN_TLS_DOMAIN. Thiếu hoặc sai thì tắt TLS, TURN UDP 3478 vẫn chạy như trước.
+export LIVEKIT_TURN_TLS_PORT=0
+export LIVEKIT_TURN_EXTERNAL_TLS=false
+if [ -n "${LIVEKIT_TURN_TLS_DOMAIN:-}" ] && [ "$LIVEKIT_TURN_ENABLED" = "true" ]; then
+  TLS_PORT="${LIVEKIT_TURN_TLS_LISTEN_PORT:-5349}"
+  case "$TLS_PORT" in
+    ''|*[!0-9]*) echo "LiveKit: LIVEKIT_TURN_TLS_LISTEN_PORT không hợp lệ, tắt TURN/TLS." ;;
+    *)
+      export LIVEKIT_TURN_DOMAIN="$LIVEKIT_TURN_TLS_DOMAIN"
+      export LIVEKIT_TURN_TLS_PORT="$TLS_PORT"
+      # Mặc định TLS do proxy 443 giải (Traefik); đặt false chỉ khi tự cấp chứng chỉ cho LiveKit (chưa hỗ trợ trong image này).
+      export LIVEKIT_TURN_EXTERNAL_TLS="${LIVEKIT_TURN_EXTERNAL_TLS_OVERRIDE:-true}"
+      echo "LiveKit: TURN/TLS bật cho ${LIVEKIT_TURN_TLS_DOMAIN} (cổng nghe ${TLS_PORT}, TLS ở proxy: ${LIVEKIT_TURN_EXTERNAL_TLS})."
+      ;;
+  esac
+fi
 export LIVEKIT_TURN_RELAY_START="${LIVEKIT_TURN_RELAY_START:-50000}"
 export LIVEKIT_TURN_RELAY_END="${LIVEKIT_TURN_RELAY_END:-50100}"
 export CALL_ROOM_MAX_PARTICIPANTS="${CALL_ROOM_MAX_PARTICIPANTS:-25}"

@@ -31,7 +31,7 @@ function message(over: Partial<ChatMessageView> = {}): ChatMessageView {
   };
 }
 
-function setup(view: ChatMessageView) {
+function setup(view: ChatMessageView, extra: Partial<BubbleProps> = {}) {
   const onReact = jest.fn();
   render(
     <MessageBubble
@@ -46,6 +46,7 @@ function setup(view: ChatMessageView) {
       onEdit={jest.fn()}
       onRecall={jest.fn()}
       onReact={onReact}
+      {...extra}
     />,
   );
   return { onReact };
@@ -157,6 +158,29 @@ describe('thẻ @all', () => {
   it('client cũ/tin không mang id đặc biệt: @all hiện như chữ thường', () => {
     setup(message({ id: 'm2', body: '@all họp lúc 9h', mentions: [] }));
     expect(screen.getByText('@all họp lúc 9h').className).not.toContain('mention');
+  });
+});
+
+describe('tag tên người', () => {
+  const realName = (id: string) => (id === ME ? 'Hồ Thọ' : 'Nguyễn Văn An');
+
+  it('người khác tag mình: tên mình tô xanh (dò theo tên thật, không theo "Bạn")', () => {
+    setup(message({ body: '@Hồ Thọ xem giúp', mentions: [ME] }), { mentionNameOf: realName });
+    const tag = screen.getByText('@Hồ Thọ');
+    expect(tag.className).toContain('mention');
+    expect(tag.className).toContain('mentionMe');
+  });
+
+  it('không có tên thật thì tên mình không khớp "@Bạn" và hiện như chữ thường (lỗi cũ)', () => {
+    setup(message({ id: 'm3', body: '@Hồ Thọ xem giúp', mentions: [ME] }));
+    expect(screen.getByText('@Hồ Thọ xem giúp').className).not.toContain('mention');
+  });
+
+  it('tag người khác vẫn tô như cũ', () => {
+    setup(message({ id: 'm4', senderId: ME, body: 'Nhờ @Nguyễn Văn An nhé', mentions: [AN] }), { mentionNameOf: realName });
+    const tag = screen.getByText('@Nguyễn Văn An');
+    expect(tag.className).toContain('mention');
+    expect(tag.className).not.toContain('mentionMe');
   });
 });
 

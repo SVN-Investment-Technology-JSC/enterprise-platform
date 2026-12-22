@@ -24,16 +24,19 @@
       "path": "../../packages/platform/tenancy/tsconfig.lib.json"
     },
     {
+      "path": "../../packages/platform/mail/tsconfig.lib.json"
+    },
+    {
       "path": "../../packages/platform/entitlement/tsconfig.lib.json"
+    },
+    {
+      "path": "../../packages/platform/connect/tsconfig.lib.json"
     },
     {
       "path": "../../packages/platform/chat/tsconfig.lib.json"
     },
     {
       "path": "../../packages/platform/calendar/tsconfig.lib.json"
-    },
-    {
-      "path": "../../packages/platform/mail/tsconfig.lib.json"
     },
     {
       "path": "../../packages/modules/workspace/tsconfig.lib.json"

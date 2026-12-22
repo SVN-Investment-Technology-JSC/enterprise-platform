@@ -39,6 +39,11 @@ export interface BubbleProps {
   readonly last: boolean;
   readonly showSender: boolean;
   readonly nameOf: NameOf;
+  /**
+   * Tên THẬT để dò "@Họ Tên" trong nội dung tin. `nameOf` trả "Bạn" cho chính mình nên người khác tag mình ("@Hồ Thọ") không
+   * khớp và hiện như chữ thường; bỏ trống thì dùng `nameOf`.
+   */
+  readonly mentionNameOf?: NameOf;
   /** Trạng thái gửi (chỉ cho tin cuối của mình). */
   readonly status?: DeliveryStatus;
   readonly onReply: (message: ChatMessageView) => void;
@@ -74,6 +79,8 @@ export interface BubbleProps {
   readonly extraMenuItems?: (message: ChatMessageView) => MenuItemSpec[];
   /** Tin đang được ghim ở đầu cuộc. */
   readonly pinned?: boolean;
+  /** Ảnh người gửi do nơi dùng tự dựng (vd. khách của SVN Connect không có trong danh bạ nhân viên); trả `undefined` hoặc bỏ trống: ảnh đại diện nhân viên như cũ. */
+  readonly renderAvatar?: (senderId: string) => ReactNode;
 }
 
 /**
@@ -283,7 +290,7 @@ function BubbleImpl(props: BubbleProps) {
                 <UserAvatar userId={message.senderId} size={30} />
               </button>
             ) : (
-              <UserAvatar userId={message.senderId} size={30} />
+              (props.renderAvatar?.(message.senderId) ?? <UserAvatar userId={message.senderId} size={30} />)
             )
           ) : null}
         </div>
@@ -345,7 +352,7 @@ function BubbleImpl(props: BubbleProps) {
                   <LocationCard message={message} mine={mine} />
                 </>
               ) : message.body ? (
-                <Body message={message} me={me} nameOf={nameOf} />
+                <Body message={message} me={me} nameOf={props.mentionNameOf ?? nameOf} />
               ) : null}
               {message.isEdited ? <span className={styles.edited}>(đã sửa)</span> : null}
               {props.renderAttachments ? (
@@ -353,6 +360,7 @@ function BubbleImpl(props: BubbleProps) {
               ) : (
                 <MessageAttachments
                   attachments={message.attachments}
+                  {...(pending ? {} : { source: { conversationId: message.conversationId, messageId: message.id, senderId: message.senderId, createdAt: message.createdAt, nameOf } })}
                   onSetGroupAvatar={pending ? undefined : props.onSetGroupAvatar}
                   {...(pending ? {} : { onReply: () => props.onReply(message) })}
                   {...(!pending && props.onForward ? { onForward: () => props.onForward?.(message) } : {})}

@@ -35,6 +35,16 @@ function emptyBreakdown(rows: Row[]): FinanceBreakdownRow[] {
   return rows.map((row) => ({ id: row.id ? String(row.id) : null, name: String(row.name), amount: roundMoney(num(row.amount)), count: num(row.n) }));
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Danh sách tài khoản cần lọc (null: mọi tài khoản). `accountIds` thay cho `accountId` cũ; mã sai định dạng báo lỗi 400, không để lỗi SQL. */
+export function reportAccountFilter(query: { readonly accountId?: string; readonly accountIds?: readonly string[] }): string[] | null {
+  const ids = [...new Set((query.accountIds?.length ? query.accountIds : query.accountId ? [query.accountId] : []).map((id) => id.trim().toLowerCase()).filter(Boolean))];
+  if (ids.length === 0) return null;
+  if (ids.length > 200 || ids.some((id) => !UUID_RE.test(id))) throw invalid('Tài khoản lọc không hợp lệ.');
+  return ids;
+}
+
 /**
  * Báo cáo thu chi tính từ SỔ CÁI theo ngày ghi sổ, không từ trạng thái phiếu: phiếu đã huỷ bằng bút toán đảo
  * ghi vào kỳ hiện tại, nên số của kỳ đã qua không bị đổi ngầm. Chuyển tiền nội bộ không tính vào thu/chi.
@@ -44,11 +54,11 @@ export async function financeReport(db: Db, tenantId: string, query: FinanceRepo
   if (query.to < query.from) throw invalid('Đến ngày phải sau hoặc bằng từ ngày.');
   if (spanDays(query.from, query.to) > 3660) throw invalid('Khoảng thời gian tối đa 10 năm.');
   const granularity = reportGranularity(query.from, query.to);
-  const params = [tenantId, query.from, query.to, query.accountId ?? null, query.projectId ?? null];
+  const params = [tenantId, query.from, query.to, reportAccountFilter(query), query.projectId ?? null];
   // Lọc theo tài khoản và dự án hạch toán (hạch toán chỉ có ở phiếu thu/chi).
   const scope = `
     l.tenant_id = $1 AND l.posted_date BETWEEN $2::date AND $3::date
-    AND ($4::uuid IS NULL OR l.account_id = $4::uuid)
+    AND ($4::uuid[] IS NULL OR l.account_id = ANY($4::uuid[]))
     AND ($5::uuid IS NULL OR v.alloc_project_id = $5::uuid)
     AND v.status <> 'CANCELLED'`;
   const from = `FROM finance_schema.ledger_entries l JOIN finance_schema.vouchers v ON v.id = l.voucher_id`;
@@ -126,7 +136,7 @@ export async function financeReport(db: Db, tenantId: string, query: FinanceRepo
          FROM finance_schema.accounts a
          LEFT JOIN finance_schema.ledger_entries l ON l.account_id = a.id AND l.posted_date BETWEEN $2::date AND $3::date
          LEFT JOIN finance_schema.vouchers v ON v.id = l.voucher_id AND v.status <> 'CANCELLED'
-        WHERE a.tenant_id = $1 AND ($4::uuid IS NULL OR a.id = $4::uuid)
+        WHERE a.tenant_id = $1 AND ($4::uuid[] IS NULL OR a.id = ANY($4::uuid[]))
         GROUP BY a.id, a.name, a.opening_balance, a.account_type
         ORDER BY a.account_type, a.name`,
       // Truy vấn này không dùng dự án ($5): truyền thừa tham số sẽ bị PostgreSQL từ chối.
@@ -191,8 +201,8 @@ export async function financeLedgerReport(db: Db, tenantId: string, query: Finan
   const scope = `
     l.tenant_id = $1
     AND v.status <> 'CANCELLED'
-    AND ($4::uuid IS NULL OR l.account_id = $4::uuid)
-    AND ($4::uuid IS NOT NULL OR v.kind <> 'TRANSFER')`;
+    AND ($4::uuid[] IS NULL OR l.account_id = ANY($4::uuid[]))
+    AND ($4::uuid[] IS NOT NULL OR v.kind <> 'TRANSFER')`;
   // Tìm kiếm chung theo mã phiếu, nội dung và số tiền; $5 là mẫu ILIKE (null: không tìm), $6 là mẫu số tiền (chỉ khi ô tìm
   // kiếm toàn chữ số, dấu chấm, phẩy: "1.500.000" và "1500000" cùng khớp phần nguyên của số tiền).
   const matchesOn = (code: string, content: string, amount: string) =>
@@ -203,13 +213,14 @@ export async function financeLedgerReport(db: Db, tenantId: string, query: Finan
   const digits = /^[\d.,\s]+$/.test(search) ? search.replace(/\D/g, '') : '';
   const amountPattern = digits ? `%${digits}%` : null;
   const joined = `FROM finance_schema.ledger_entries l JOIN finance_schema.vouchers v ON v.id = l.voucher_id`;
-  const base = [tenantId, query.from, query.to, query.accountId ?? null];
+  const accounts = reportAccountFilter(query);
+  const base = [tenantId, query.from, query.to, accounts];
   const withPattern = [...base, pattern, amountPattern];
 
   const accountOpening = (
     await db.query(
-      `SELECT COALESCE(SUM(opening_balance), 0) AS n FROM finance_schema.accounts WHERE tenant_id = $1 AND ($2::uuid IS NULL OR id = $2::uuid)`,
-      [tenantId, query.accountId ?? null],
+      `SELECT COALESCE(SUM(opening_balance), 0) AS n FROM finance_schema.accounts WHERE tenant_id = $1 AND ($2::uuid[] IS NULL OR id = ANY($2::uuid[]))`,
+      [tenantId, accounts],
     )
   ).rows[0] as Row;
   const before = (

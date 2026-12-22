@@ -51,6 +51,38 @@ export function nasAccess(
   return { access: 'none', via: [] };
 }
 
+/** Có dòng Không truy cập đặt cho chính tài khoản hay một nhóm của nó trên thư mục chia sẻ (khác với "không có dòng nào"). */
+export function nasDenied(
+  account: Pick<NasAccountRecord, 'name' | 'groups'>,
+  rules: readonly NasRuleRecord[],
+  share: string,
+): boolean {
+  return rules.some(
+    (rule) =>
+      rule.rule === 'deny' &&
+      same(rule.share, share) &&
+      (rule.principalType === 'user' ? same(rule.principalName, account.name) : account.groups.some((group) => same(group, rule.principalName))),
+  );
+}
+
+/**
+ * Tên thư mục cá nhân DSM tạo cho tài khoản trong `homes` (chính tên tài khoản). Tên không dùng được làm một đoạn đường dẫn
+ * ("/", "\", ".", "..", ký tự điều khiển…) thì `undefined`: coi như không có thư mục cá nhân, không bao giờ ghép vào đường dẫn.
+ */
+export function nasHomeFolderName(accountName: string): string | undefined {
+  const name = accountName.trim();
+  if (!name || name !== accountName || name.length > 255 || name === '.' || name === '..') return undefined;
+  // eslint-disable-next-line no-control-regex
+  if (/[\\/:*?"<>|\u0000-\u001f\u007f]/.test(name) || name.startsWith('@')) return undefined;
+  return name;
+}
+
+/** Đoạn đầu của đường dẫn đã chuẩn hoá ("a/b" → "a", "" → ""). */
+export function nasFirstSegment(path: string): string {
+  const index = path.indexOf('/');
+  return index < 0 ? path : path.slice(0, index);
+}
+
 /** Bỏ dấu tiếng Việt, chữ thường: "Phạm Thị Diễm Thúy" → "pham thi diem thuy". */
 export function foldName(value: string): string {
   return value

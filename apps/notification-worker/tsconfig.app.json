@@ -43,6 +43,9 @@
       "path": "../../packages/contracts/integration/tsconfig.lib.json"
     },
     {
+      "path": "../../packages/contracts/chat/tsconfig.lib.json"
+    },
+    {
       "path": "../../packages/adapters/events/tsconfig.lib.json"
     },
     {

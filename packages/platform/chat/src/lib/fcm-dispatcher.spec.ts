@@ -129,6 +129,79 @@ describe('FcmPushDispatcher', () => {
     });
   });
 
+  it('mời họp trực tuyến (module chat, category meeting) VẪN đẩy FCM: bấm mở /meet/<mã>', async () => {
+    const db = {
+      query: jest.fn(async (sql: string) => {
+        if (sql.includes('to_regclass')) return { rows: [{ relation: 'core_schema.fcm_device_tokens' }] };
+        if (sql.includes('FROM core_schema.fcm_device_tokens t')) return { rows: [{ id: 'tok-ok', user_id: RECIPIENT_1, token: 'valid_token_android_001', platform: 'android' }] };
+        return { rows: [], rowCount: 1 };
+      }),
+    };
+    const sender: FcmMulticastSender = { sendEachForMulticast: jest.fn(async () => [{ success: true }]) };
+    const base = notificationEnvelope({ module: 'chat' });
+    const data = base.data as { toastEnabled: boolean; notification: Record<string, unknown> };
+    const meeting: RealtimeEventEnvelope = {
+      ...base,
+      data: {
+        ...data,
+        notification: { ...data.notification, category: 'meeting', title: 'An mời bạn họp trực tuyến', body: 'Họp kế hoạch · 20/12/2026 09:00', deepLink: '/meet/k3m9x2tq7d4h', sourceType: 'core_chat_meeting', sourceId: 'm1:invited:1' },
+      },
+    };
+    await expect(new FcmPushDispatcher(sender).handleNotificationDelivery(db as never, meeting)).resolves.toEqual({ sent: 1, removed: 0, failed: 0 });
+    expect(sender.sendEachForMulticast).toHaveBeenCalledWith(
+      ['valid_token_android_001'],
+      expect.objectContaining({
+        notification: { title: 'An mời bạn họp trực tuyến', body: 'Họp kế hoạch · 20/12/2026 09:00' },
+        data: expect.objectContaining({ module: 'chat', category: 'meeting', deepLink: '/meet/k3m9x2tq7d4h' }),
+      }),
+    );
+  });
+
+  it('chuông kênh khách (module chat, category customer-chat: khách mới vào, phân công) VẪN đẩy FCM; bấm mở đúng hội thoại khách', async () => {
+    const db = {
+      query: jest.fn(async (sql: string) => {
+        if (sql.includes('to_regclass')) return { rows: [{ relation: 'core_schema.fcm_device_tokens' }] };
+        if (sql.includes('FROM core_schema.fcm_device_tokens t')) return { rows: [{ id: 'tok-ok', user_id: RECIPIENT_1, token: 'valid_token_android_001', platform: 'android' }] };
+        return { rows: [], rowCount: 1 };
+      }),
+    };
+    const sender: FcmMulticastSender = { sendEachForMulticast: jest.fn(async () => [{ success: true }]) };
+    const base = notificationEnvelope({ module: 'chat' });
+    const data = base.data as { toastEnabled: boolean; notification: Record<string, unknown> };
+    const joined: RealtimeEventEnvelope = {
+      ...base,
+      data: { ...data, notification: { ...data.notification, category: 'customer-chat', title: 'Khách mới vào kênh chat', body: 'Chị Lan vừa vào kênh chat với công ty.', deepLink: '/connect/conv-9', sourceType: 'connect_customer', sourceId: 'conv-9' } },
+    };
+    await expect(new FcmPushDispatcher(sender).handleNotificationDelivery(db as never, joined)).resolves.toEqual({ sent: 1, removed: 0, failed: 0 });
+    expect(sender.sendEachForMulticast).toHaveBeenCalledWith(
+      ['valid_token_android_001'],
+      expect.objectContaining({ data: expect.objectContaining({ module: 'chat', category: 'customer-chat', deepLink: '/connect/conv-9', webLink: '/customers?conversation=conv-9' }) }),
+    );
+  });
+
+  it('sendToUsers: một gói dựng sẵn tới mọi điện thoại của các người nhận (tiêu đề/nội dung bị cắt gọn, giữ thẻ), dọn token hỏng; không có ai thì không gọi DB', async () => {
+    const queries: string[] = [];
+    const db = {
+      query: jest.fn(async (sql: string) => {
+        queries.push(sql.trim());
+        if (sql.includes('to_regclass')) return { rows: [{ relation: 'core_schema.fcm_device_tokens' }] };
+        if (sql.includes('FROM core_schema.fcm_device_tokens t')) return { rows: [{ id: 'tok-ok', user_id: RECIPIENT_1, token: 'valid_token_android_001', platform: 'android' }, { id: 'tok-dead', user_id: RECIPIENT_1, token: 'dead_token_ios_000002', platform: 'ios' }] };
+        return { rows: [], rowCount: 1 };
+      }),
+    };
+    const sender: FcmMulticastSender = { sendEachForMulticast: jest.fn(async () => [{ success: true }, { success: false, errorCode: 'messaging/registration-token-not-registered' }]) };
+    const dispatcher = new FcmPushDispatcher(sender);
+    const outcome = await dispatcher.sendToUsers(db as never, [RECIPIENT_1], { notification: { title: 'x'.repeat(300), body: 'Báo giá' }, data: { type: 'connect.inbox.message', conversationId: 'c1' }, tag: 'ep-chat-x:connect:c1' });
+    expect(outcome).toEqual({ sent: 1, removed: 1, failed: 0 });
+    const message = (sender.sendEachForMulticast as jest.Mock).mock.calls[0][1];
+    expect(message.notification.title.length).toBeLessThanOrEqual(160);
+    expect(message).toMatchObject({ data: { type: 'connect.inbox.message', conversationId: 'c1' }, tag: 'ep-chat-x:connect:c1' });
+    expect(queries).toContain('DELETE FROM core_schema.fcm_device_tokens WHERE id = ANY($1::uuid[])');
+    const idle = { query: jest.fn() };
+    await expect(dispatcher.sendToUsers(idle as never, [], { notification: { title: 't', body: 'b' }, data: {} })).resolves.toEqual({ sent: 0, removed: 0, failed: 0 });
+    expect(idle.query).not.toHaveBeenCalled();
+  });
+
   it('bỏ qua khi người dùng tắt thông báo nổi (toastEnabled=false) hoặc thông báo module chat (đã gửi qua core.chat.message)', async () => {
     const db = { query: jest.fn() };
     const sender: FcmMulticastSender = { sendEachForMulticast: jest.fn() };

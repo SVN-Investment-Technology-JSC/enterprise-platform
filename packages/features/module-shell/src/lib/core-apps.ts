@@ -48,6 +48,15 @@ export const CORE_APPS: readonly CoreApp[] = [
     entitlementStatus: 'active',
     requiredAction: 'mail.use',
   },
+  {
+    key: 'connect',
+    name: 'Khách hàng',
+    description: 'Chat với khách hàng (SVN Connect): mời bằng link hoặc QR, nhận khách, trả lời, đánh dấu xong',
+    launchUrl: '/customers',
+    icon: 'KH',
+    entitlementStatus: 'active',
+    requiredAction: 'connect.inbox.view',
+  },
 ];
 
 export function isCoreApp(key: string): boolean {

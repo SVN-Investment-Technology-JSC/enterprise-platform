@@ -25,7 +25,7 @@ use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM
 use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_NOREPEAT};
 use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, SetWindowPos, HWND_TOPMOST, MSG, SWP_NOACTIVATE, WM_HOTKEY};
 use wry::http::{Request, Response};
-use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
+use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
 
 use super::{webview, Remote, UserEvent};
 
@@ -293,6 +293,8 @@ impl Overlay {
         let action_proxy = Mutex::new(proxy.clone());
         let ipc_proxy = proxy;
         let view = WebViewBuilder::new_with_web_context(context)
+            // Cùng thư mục dữ liệu với khung: phải cùng cờ trình duyệt (xem `call::BROWSER_ARGS`).
+            .with_additional_browser_args(erp_assistant::call::BROWSER_ARGS)
             .with_custom_protocol("svnshot".into(), move |_id, request: Request<Vec<u8>>| serve(&request, &frame, &action_proxy))
             .with_initialization_script(&info)
             .with_url(PAGE_URL)

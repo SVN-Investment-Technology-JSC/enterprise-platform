@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import type { FinanceLedgerReport, FinanceLedgerReportRow, FinanceReport } from '@enterprise-platform/contracts-finance';
 import { financeFetch } from '../finance-api';
 import { periodPresets, todayVn } from '../finance-format';
-import ReportsScreen from './reports-screen';
+import ReportsScreen, { REPORT_ACCOUNTS_STORAGE_KEY } from './reports-screen';
 
 jest.mock('../finance-api', () => {
   const actual = jest.requireActual('../finance-api');
@@ -80,12 +80,19 @@ beforeAll(() => {
     writable: true,
     value: (query: string) => ({ matches: /min-width/.test(query), media: query, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined, onchange: null, dispatchEvent: () => false }),
   });
+  // Popover của antd (ô chọn tài khoản) đo kích thước bằng ResizeObserver; jsdom không có.
+  const noop = () => undefined;
+  (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
+    observe = noop;
+    unobserve = noop;
+    disconnect = noop;
+  };
 });
 
 beforeEach(() => {
   jest.clearAllMocks();
   fetchMock.mockImplementation(async (path: string) => {
-    if (path.startsWith('/accounts')) return [{ id: 'a1', name: 'Vietcombank' }] as never;
+    if (path.startsWith('/accounts')) return [{ id: 'a1', name: 'Vietcombank' }, { id: 'a2', name: 'Techcombank' }, { id: 'a3', name: 'ACB' }] as never;
     if (path.startsWith('/workspace/projects')) return { items: [{ id: 'p1', code: 'DA001', name: 'Trạm biến áp Đà Nẵng', status: 'active' }], truncated: false } as never;
     if (path.startsWith('/reports/summary')) return report as never;
     if (path.startsWith('/reports/ledger')) {
@@ -149,7 +156,7 @@ describe('Báo cáo thu chi', () => {
 
   it('Workspace không trả về dự án nào thì ẩn ô lọc dự án, báo cáo vẫn hiện', async () => {
     fetchMock.mockImplementation(async (path: string) => {
-      if (path.startsWith('/accounts')) return [{ id: 'a1', name: 'Vietcombank' }] as never;
+      if (path.startsWith('/accounts')) return [{ id: 'a1', name: 'Vietcombank' }, { id: 'a2', name: 'Techcombank' }, { id: 'a3', name: 'ACB' }] as never;
       if (path.startsWith('/workspace/projects')) throw new Error('Workspace đang không khả dụng.');
       if (path.startsWith('/reports/summary')) return report as never;
       throw new Error(`route lạ ${path}`);
@@ -204,12 +211,33 @@ describe('Báo cáo thu chi', () => {
     expect(await screen.findByRole('group', { name: 'Cộng phát sinh (kết quả tìm kiếm)' })).toBeTruthy();
   });
 
-  it('lọc theo tài khoản gửi accountId; Export tải đủ dòng gồm dư đầu kỳ và cộng phát sinh', async () => {
-    render(<ReportsScreen />);
+  it('lọc theo một hay nhiều tài khoản gửi accountIds, nhớ lựa chọn; Export tải đủ dòng gồm dư đầu kỳ và cộng phát sinh', async () => {
+    window.localStorage.removeItem(REPORT_ACCOUNTS_STORAGE_KEY);
+    const { unmount } = render(<ReportsScreen />);
     await screen.findByText('PT-2610-0001');
-    fireEvent.click(screen.getByPlaceholderText('Mọi tài khoản'));
-    fireEvent.click(await screen.findByRole('option', { name: 'Vietcombank' }));
-    await waitFor(() => expect(ledgerPaths().some((p) => p.includes('accountId=a1'))).toBe(true));
+    expect(ledgerPaths()[0]).not.toContain('accountIds');
+    fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Mọi tài khoản' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Vietcombank' }));
+    await waitFor(() => expect(ledgerPaths().some((p) => p.includes('accountIds=a1') && !p.includes('a2'))).toBe(true));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Techcombank' }));
+    await waitFor(() => expect(ledgerPaths().some((p) => p.includes(`accountIds=${encodeURIComponent('a1,a2')}`))).toBe(true));
+    // Đủ mọi tài khoản thì về "Mọi tài khoản" (không gửi danh sách).
+    fireEvent.click(screen.getByRole('checkbox', { name: 'ACB' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Tài khoản: Mọi tài khoản' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Vietcombank' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Techcombank' }));
+    expect(screen.getByRole('button', { name: 'Tài khoản: Vietcombank, Techcombank' })).toBeTruthy();
+    expect(JSON.parse(window.localStorage.getItem(REPORT_ACCOUNTS_STORAGE_KEY) ?? '[]')).toEqual(['a1', 'a2']);
+    // Mở lại màn: giữ lựa chọn cũ; bấm X để về mọi tài khoản.
+    unmount();
+    render(<ReportsScreen />);
+    expect(await screen.findByRole('button', { name: 'Tài khoản: Vietcombank, Techcombank' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ lọc tài khoản' }));
+    expect(screen.getByRole('button', { name: 'Tài khoản: Mọi tài khoản' })).toBeTruthy();
+    expect(window.localStorage.getItem(REPORT_ACCOUNTS_STORAGE_KEY)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Tài khoản: Mọi tài khoản' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Vietcombank' }));
+    await waitFor(() => expect(ledgerPaths().some((p) => p.includes('accountIds=a1'))).toBe(true));
     await screen.findByText('PT-2610-0001');
     fireEvent.click(screen.getByRole('button', { name: /Export/ }));
     await waitFor(() => expect(mockDownload).toHaveBeenCalledTimes(1));

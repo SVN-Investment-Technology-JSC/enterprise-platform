@@ -139,6 +139,17 @@ pub fn foreground_root() -> HWND {
     }
 }
 
+/// Đang gọi: không cho máy tự ngủ (`SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`, như Zalo/Teams). Màn hình vẫn tắt theo cài
+/// đặt của Windows; người dùng tự cho máy ngủ (gập máy, nút nguồn) vẫn được. Hết gọi thì trả về như thường. Gọi trên luồng giao diện (luồng sống suốt
+/// đời app: cờ gắn với luồng gọi).
+pub fn keep_awake(on: bool) {
+    use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
+    let flags = if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS };
+    unsafe {
+        SetThreadExecutionState(flags);
+    }
+}
+
 /// Luồng nền chờ Windows báo địa chỉ mạng đổi (`NotifyAddrChange`, có từ mọi bản Windows) → `UserEvent::NetworkChanged`.
 pub fn watch_network(proxy: tao::event_loop::EventLoopProxy<super::UserEvent>) {
     std::thread::Builder::new()

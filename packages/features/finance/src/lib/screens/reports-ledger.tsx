@@ -36,7 +36,8 @@ const moneyOrBlank = (value: number) => (value ? money(value) : '');
  * Báo cáo thu chi dạng sổ: dòng "Dư đầu kỳ", mỗi chứng từ một dòng với tồn quỹ chạy, thanh cộng phát sinh bên dưới, cắt trang
  * theo máy chủ và ô tìm chung (mã phiếu, nội dung). Phiếu đã huỷ không hiện. Màn từ 768px hiện bảng, hẹp hơn hiện từng thẻ.
  */
-export function LedgerReport({ from, to, accountId }: { from: string; to: string; accountId: string }) {
+/** `accountIds`: các mã tài khoản cách nhau dấu phẩy, trống là mọi tài khoản. */
+export function LedgerReport({ from, to, accountIds }: { from: string; to: string; accountIds: string }) {
   const [report, setReport] = useState<FinanceLedgerReport | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -63,11 +64,11 @@ export function LedgerReport({ from, to, accountId }: { from: string; to: string
   // Đổi kỳ hoặc tài khoản thì về trang 1.
   useEffect(() => {
     setPage(1);
-  }, [from, to, accountId]);
+  }, [from, to, accountIds]);
 
   const fetchPage = useCallback(
-    (offset: number, limit: number) => financeFetch<FinanceLedgerReport>(`/reports/ledger${toQuery({ from, to, accountId, search: keyword, offset, limit })}`),
-    [from, to, accountId, keyword],
+    (offset: number, limit: number) => financeFetch<FinanceLedgerReport>(`/reports/ledger${toQuery({ from, to, accountIds, search: keyword, offset, limit })}`),
+    [from, to, accountIds, keyword],
   );
 
   useEffect(() => {

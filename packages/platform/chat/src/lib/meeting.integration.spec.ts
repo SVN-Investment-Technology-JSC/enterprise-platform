@@ -3,17 +3,32 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import { TENANT_CORE_MIGRATIONS } from '@enterprise-platform/platform-entitlement/migrations';
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import type { ChatDatabases } from './chat.service.js';
 import { MeetingService } from './meeting.service.js';
 
 const integration = process.env.CORE_CHAT_TEST_ADMIN_URL ? describe : describe.skip;
 const MEETING_MIGRATION = '0037-chat-meetings';
+const PARTICIPANT_MIGRATION = '0060-chat-meeting-participants';
 
 class TestDatabases {
   constructor(private readonly testPool: Pool) {}
   async pool() {
     return this.testPool;
+  }
+  async transaction<T>(_tenantId: string, work: (client: PoolClient) => Promise<T>): Promise<T> {
+    const client = await this.testPool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await work(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 }
 
@@ -34,11 +49,12 @@ function principal(userId: string, tenantId: string, displayName: string): Tenan
 
 integration('Họp bằng link (PostgreSQL)', () => {
   const suffix = randomUUID().replace(/-/g, '');
-  const ids = { an: randomUUID(), binh: randomUUID() };
+  const ids = { an: randomUUID(), binh: randomUUID(), chi: randomUUID(), nghi: randomUUID() };
   const TENANT_A = randomUUID();
   const TENANT_B = randomUUID();
   const an = principal(ids.an, TENANT_A, 'An');
   const binh = principal(ids.binh, TENANT_A, 'Binh');
+  const chi = principal(ids.chi, TENANT_A, 'Chi');
   const outsider = principal(randomUUID(), TENANT_B, 'Ngoai');
   let admin: Pool;
   let poolA: Pool;
@@ -66,7 +82,9 @@ integration('Họp bằng link (PostgreSQL)', () => {
       if (!includeMeetings && migration.version === MEETING_MIGRATION) continue;
       await created.query(await readFile(resolve(root, migration.path), 'utf8'));
       // Chạy lại lần hai: migration phải chạy lại được.
-      if (migration.version === MEETING_MIGRATION) await created.query(await readFile(resolve(root, migration.path), 'utf8'));
+      if (migration.version === MEETING_MIGRATION || migration.version === PARTICIPANT_MIGRATION) {
+        await created.query(await readFile(resolve(root, migration.path), 'utf8'));
+      }
     }
     for (const [id, name2] of Object.entries(users)) {
       await created.query(
@@ -81,7 +99,16 @@ integration('Họp bằng link (PostgreSQL)', () => {
     const url = new URL(process.env.CORE_CHAT_TEST_ADMIN_URL as string);
     if (!['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Only local disposable PostgreSQL is allowed');
     admin = new Pool({ connectionString: url.toString(), max: 1 });
-    poolA = await createDatabase(`core_meet_a_${suffix}`, true, { [ids.an]: 'An', [ids.binh]: 'Binh' });
+    poolA = await createDatabase(`core_meet_a_${suffix}`, true, { [ids.an]: 'An', [ids.binh]: 'Binh', [ids.chi]: 'Chi', [ids.nghi]: 'Nghi' });
+    await poolA.query(`UPDATE core_schema.users SET status = 'disabled', is_active = false WHERE id = $1`, [ids.nghi]);
+    // Sơ đồ tổ chức: Binh là "Trưởng phòng" (vị trí) thuộc "Hành chính" (đơn vị).
+    const tree = randomUUID();
+    const unit = randomUUID();
+    const position = randomUUID();
+    await poolA.query(`INSERT INTO core_schema.organization_trees (id, code, name) VALUES ($1, 'main', 'Chính')`, [tree]);
+    await poolA.query(`INSERT INTO core_schema.organization_nodes (id, tree_id, parent_id, category, code, name) VALUES ($1, $2, NULL, 'unit', 'hc', 'Hành chính')`, [unit, tree]);
+    await poolA.query(`INSERT INTO core_schema.organization_nodes (id, tree_id, parent_id, category, code, name) VALUES ($1, $2, $3, 'position', 'tp', 'Trưởng phòng')`, [position, tree, unit]);
+    await poolA.query(`INSERT INTO core_schema.organization_node_assignments (id, node_id, user_id, is_primary) VALUES ($1, $2, $3, true)`, [randomUUID(), position, ids.binh]);
     poolB = await createDatabase(`core_meet_b_${suffix}`, true, { [outsider.userId]: 'Ngoai' });
     legacy = await createDatabase(`core_meet_old_${suffix}`, false, { [ids.an]: 'An' });
     const make = (pool: Pool) => new MeetingService(new TestDatabases(pool) as unknown as ChatDatabases, () => clock, () => codes.shift() ?? undefined as never, 'https://erp.test');
@@ -261,5 +288,87 @@ integration('Họp bằng link (PostgreSQL)', () => {
     await expect(insert('abcdefghjkmi')).rejects.toThrow();
     await insert('tttttttttt01');
     await expect(insert('tttttttttt01')).rejects.toThrow();
+  });
+
+  it('người tham gia: mời người đang hoạt động, người tạo tự là chủ; người được mời thấy phòng (vai "invited", không có link khách); có tên + chức danh + đơn vị', async () => {
+    codes = ['ssssssssss01'];
+    const start = '2026-12-20T02:00:00.000Z';
+    const meeting = await service.create(an, {
+      title: 'Họp kế hoạch',
+      scheduledAt: start,
+      endAt: '2026-12-20T03:00:00.000Z',
+      allowGuests: true,
+      participantUserIds: [ids.binh.toUpperCase(), ids.binh, ids.an, ids.chi],
+    });
+    expect(meeting).toMatchObject({ role: 'owner', isOwner: true, endAt: '2026-12-20T03:00:00.000Z' });
+    expect(meeting.participants.map((item) => item.userId).sort()).toEqual([ids.binh, ids.chi].sort());
+    expect(meeting.participants.find((item) => item.userId === ids.binh)).toMatchObject({ name: 'Binh', positionName: 'Trưởng phòng', unitName: 'Hành chính' });
+    expect(meeting.participants.find((item) => item.userId === ids.chi)).toMatchObject({ name: 'Chi', positionName: null, unitName: null });
+
+    const invited = (await service.mine(binh)).items.find((item) => item.id === meeting.id);
+    expect(invited).toMatchObject({ role: 'invited', isOwner: false, allowGuests: true, createdByName: 'An' });
+    expect(invited?.guestUrl).toBeUndefined();
+    // Người được mời không sửa/thu hồi/bật khách được.
+    expect((await status(service.update(binh, meeting.id, { allowGuests: false }))).status).toBe(404);
+    expect((await status(service.update(binh, meeting.id, { participantUserIds: [] }))).status).toBe(404);
+    expect((await status(service.revoke(binh, meeting.id))).status).toBe(404);
+
+    // Thông báo mời: một sự kiện outbox cho Binh + Chi (không gồm người tạo), bấm mở /meet/<mã>.
+    const outbox = await poolA.query<{ payload: { type: string; payload: { recipientUserIds: string[]; deepLink: string; summary: string; actorName: string } } }>(
+      `SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'core.chat.meeting.invited' AND aggregate_id = $1`,
+      [meeting.id],
+    );
+    expect(outbox.rows).toHaveLength(1);
+    const event = outbox.rows[0]!.payload.payload;
+    expect(event.recipientUserIds.sort()).toEqual([ids.binh, ids.chi].sort());
+    expect(event.deepLink).toBe(`/meet/${meeting.code}`);
+    expect(event.summary).toBe('An mời bạn họp trực tuyến: Họp kế hoạch lúc 09:00 ngày 20/12/2026');
+  });
+
+  it('người tham gia không hợp lệ (đã nghỉ, không tồn tại, sai dạng, quá nhiều) thì 400 và không tạo gì', async () => {
+    const before = (await service.mine(an)).items.length;
+    codes = ['ssssssssss02', 'ssssssssss03', 'ssssssssss04'];
+    expect((await status(service.create(an, { title: 'Mời người nghỉ', participantUserIds: [ids.nghi] }))).status).toBe(400);
+    expect((await status(service.create(an, { title: 'Mời người lạ', participantUserIds: [randomUUID()] }))).status).toBe(400);
+    expect((await status(service.create(an, { title: 'Sai dạng', participantUserIds: ['abc'] }))).status).toBe(400);
+    expect((await status(service.create(an, { title: 'Sai dạng', participantUserIds: 'abc' }))).status).toBe(400);
+    expect((await status(service.create(an, { title: 'Quá nhiều', participantUserIds: Array.from({ length: 201 }, () => randomUUID()) }))).status).toBe(400);
+    expect((await service.mine(an)).items.length).toBe(before);
+  });
+
+  it('giờ kết thúc: phải có giờ bắt đầu, sau giờ bắt đầu, tối đa 7 ngày; ràng buộc trong DB cũng chặn', async () => {
+    const start = '2026-12-20T02:00:00.000Z';
+    expect((await status(service.create(an, { title: 'x', endAt: '2026-12-20T03:00:00.000Z' }))).status).toBe(400);
+    expect((await status(service.create(an, { title: 'x', scheduledAt: start, endAt: start }))).status).toBe(400);
+    expect((await status(service.create(an, { title: 'x', scheduledAt: start, endAt: '2026-12-28T03:00:00.000Z' }))).status).toBe(400);
+    expect((await status(service.create(an, { title: 'x', scheduledAt: start, endAt: 'sai' }))).status).toBe(400);
+    await expect(
+      poolA.query(`INSERT INTO chat_schema.meetings (code, title, created_by, scheduled_at, end_at) VALUES ('uuuuuuuuuu01', 'x', $1, $2, $2)`, [ids.an, start]),
+    ).rejects.toThrow();
+  });
+
+  it('sửa người tham gia (chỉ người tạo): thay toàn bộ, chỉ người MỚI nhận thông báo, người bị bỏ không còn thấy phòng', async () => {
+    codes = ['vvvvvvvvvv01'];
+    const meeting = await service.create(an, { title: 'Họp sửa danh sách', participantUserIds: [ids.binh] });
+    const updated = await service.update(an, meeting.id, { participantUserIds: [ids.chi] });
+    expect(updated.participants.map((item) => item.userId)).toEqual([ids.chi]);
+    expect((await service.mine(binh)).items.map((item) => item.id)).not.toContain(meeting.id);
+    expect((await service.mine(chi)).items.find((item) => item.id === meeting.id)?.role).toBe('invited');
+    const events = await poolA.query<{ payload: { payload: { recipientUserIds: string[] } } }>(
+      `SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'core.chat.meeting.invited' AND aggregate_id = $1 ORDER BY occurred_at`,
+      [meeting.id],
+    );
+    expect(events.rows.map((row) => row.payload.payload.recipientUserIds)).toEqual([[ids.binh], [ids.chi]]);
+    // Gửi lại đúng danh sách cũ: không ai mới, không thông báo thêm.
+    await service.update(an, meeting.id, { participantUserIds: [ids.chi] });
+    const again = await poolA.query(`SELECT 1 FROM integration_schema.outbox_events WHERE event_type = 'core.chat.meeting.invited' AND aggregate_id = $1`, [meeting.id]);
+    expect(again.rowCount).toBe(2);
+    expect((await status(service.update(an, meeting.id, { participantUserIds: [ids.nghi] }))).status).toBe(400);
+  });
+
+  it('người biết link mà không được mời: đọc theo mã có vai "link"', async () => {
+    codes = ['wwwwwwwwww01'];
+    const meeting = await service.create(an, { title: 'Họp mở' });
+    expect((await service.byCode(chi, meeting.code)).role).toBe('link');
   });
 });

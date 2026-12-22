@@ -660,6 +660,8 @@ export interface ChatSharedPage {
   readonly hasMore: boolean;
   /** Truyền lại làm `before` để lấy trang kế tiếp; null khi hết. */
   readonly nextBefore: string | null;
+  /** Chỉ khi hỏi bằng `after` (trang cũ đến mới): truyền lại làm `after` để lấy trang mới hơn; null khi hết. */
+  readonly nextAfter?: string | null;
 }
 
 export const CHAT_SHARED_PAGE_SIZE = 24;
@@ -887,6 +889,11 @@ export interface ChatPushMessage {
   readonly conversationId: string;
   /** Tin của chat công việc / trao đổi chung dự án: id công việc (hoặc dự án) để mở tab "Dự án & Công việc"; chat nội bộ không có. */
   readonly workId?: string;
+  /**
+   * Hội thoại KHÔNG thuộc chat nội bộ (tin khách nhắn ở SVN Connect): bấm thông báo khi còn tab ERP thì trang mở hội thoại khách trong khung chat (nếu có trong
+   * danh sách của mình), không có thì chuyển tới `url`. Vắng = chat nội bộ / chat công việc.
+   */
+  readonly external?: boolean;
   readonly url: string;
   readonly icon: string;
 }
@@ -923,6 +930,14 @@ export const CHAT_CONVERSATION_NOTICE_TAG_PREFIX = 'ep-chat-c:';
  */
 export function chatConversationNoticeTag(conversationId: string): string {
   return `${CHAT_CONVERSATION_NOTICE_TAG_PREFIX}${conversationId.toLowerCase()}`;
+}
+
+/**
+ * Thẻ thông báo của một hội thoại NGOÀI chen vào danh sách chat (nguồn `sourceKey`, ví dụ `connect` = tin khách nhắn ở SVN Connect): máy chủ (Web Push, FCM) và trang
+ * (thông báo Windows, toast) dùng cùng thẻ để không báo trùng; tin sau thay tin trước. `ep-chat-x:connect:` + uuid = 54 byte, dưới trần 64 byte của `apns-collapse-id`.
+ */
+export function chatExternalNoticeTag(sourceKey: string, conversationId: string): string {
+  return `ep-chat-x:${sourceKey}:${conversationId.toLowerCase()}`;
 }
 
 /**
@@ -981,6 +996,21 @@ export interface RegisterFcmDeviceRequest {
   readonly voipToken?: string;
   /** Máy chạy bản Debug Xcode: đẩy VoIP sang `api.sandbox.push.apple.com`. */
   readonly apnsSandbox?: boolean;
+  /** Phiên bản app đang chạy (vd `1.4.0`), để chỉ báo "có bản mới" cho máy còn bản cũ. App cũ không gửi. */
+  readonly appVersion?: string;
+  /** Số build (Android = versionCode, iOS = CFBundleVersion). */
+  readonly appBuild?: number;
+}
+
+/** Phiên bản app gửi khi đăng ký thiết bị: số chấm tối đa 4 phần, ≤ 32 ký tự. */
+const APP_VERSION_PATTERN = /^\d+(\.\d+){0,3}$/;
+
+export function isValidAppVersion(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 32 && APP_VERSION_PATTERN.test(value);
+}
+
+export function isValidAppBuild(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 2_147_483_647;
 }
 
 export interface DeleteFcmDeviceRequest {

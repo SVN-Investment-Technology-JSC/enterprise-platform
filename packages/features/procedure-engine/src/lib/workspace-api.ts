@@ -135,6 +135,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 /**
+ * Ngân sách còn lại của dự án (ngân sách trừ chi phí dự kiến, `budgetVariance` của Workspace) để form phân bổ CẢNH BÁO khi số
+ * tiền vượt; không chặn. Người không được xem tài chính dự án, dự án chưa đặt ngân sách, hay Workspace lỗi: trả null (không
+ * cảnh báo).
+ */
+export async function loadProjectBudgetRoom(projectId: string): Promise<number | null> {
+  try {
+    const finance = await request<{ budgetVariance?: number | null }>(`/projects/${encodeURIComponent(projectId)}/finance`, { cache: 'no-store' });
+    return typeof finance.budgetVariance === 'number' ? finance.budgetVariance : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Dự án mà người này **tham gia**, tạo được việc và đang **thực hiện** (dự án hoàn thành, huỷ, tạm dừng hay đã lưu trữ thì
  * `project-options` không trả, Workspace cũng từ chối). Đường cũ lật trang cũng lọc lại cùng luật.
  *

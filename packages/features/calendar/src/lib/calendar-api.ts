@@ -146,6 +146,18 @@ export interface CalendarApi {
   attendeeGroups(): Promise<CalendarAttendeeGroup[]>;
   saveAttendeeGroup(body: SaveCalendarAttendeeGroupRequest): Promise<CalendarAttendeeGroup>;
   deleteAttendeeGroup(groupId: string): Promise<void>;
+  /**
+   * Tạo phòng họp bằng link (API Họp trực tuyến của core) cho lịch Online: tên = tiêu đề lịch, giờ = giờ lịch. KHÔNG gửi người tham gia: Lịch biểu tự
+   * thông báo người tham dự, phòng họp không báo thêm. Trả link phòng để điền vào "Đường dẫn họp trực tuyến". Vắng (bản giả trong test) thì ẩn nút.
+   */
+  createMeetingRoom?(input: CreateMeetingRoomRequest): Promise<{ readonly url: string }>;
+}
+
+/** `POST /api/platform/v1/meetings` (hợp đồng ở contracts-chat `CreateMeetingRequest`, không import để Lịch không phụ thuộc chat). */
+export const MEETINGS_API_ROOT = '/api/platform/v1/meetings';
+export interface CreateMeetingRoomRequest {
+  readonly title: string;
+  readonly scheduledAt?: string;
 }
 
 function itemsQueryString(query: CalendarItemsQuery): string {
@@ -157,6 +169,12 @@ function itemsQueryString(query: CalendarItemsQuery): string {
 }
 
 export const calendarApi: CalendarApi = {
+  createMeetingRoom: async (input) => {
+    const meeting = await request<{ url?: unknown; path?: unknown; code?: unknown } | undefined>(MEETINGS_API_ROOT, json('POST', input));
+    const url = typeof meeting?.url === 'string' && meeting.url ? meeting.url : typeof meeting?.path === 'string' && typeof window !== 'undefined' ? `${window.location.origin}${meeting.path}` : '';
+    if (!url) throw new CalendarApiError('Máy chủ trả về dữ liệu phòng họp không hợp lệ.', 502);
+    return { url };
+  },
   scope: () => request<CalendarScope>(`${CALENDAR_API_ROOT}/scope`),
   peopleTree: () => request<CalendarPeopleTree>(`${CALENDAR_API_ROOT}/people-tree`),
   items: (query) => request<CalendarItemsResponse>(`${CALENDAR_API_ROOT}/items?${itemsQueryString(query)}`),

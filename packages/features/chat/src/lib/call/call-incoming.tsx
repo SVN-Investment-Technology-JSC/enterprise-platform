@@ -101,7 +101,8 @@ export function IncomingCallDialog({
   useRingtone(true);
   const { call } = incoming;
   const caller = nameOf(call.initiatorId);
-  const others = call.participants.length - 2;
+  // Khách SVN Connect gọi: nhiều nhân viên cùng đổ chuông nhưng đây là cuộc 1-1 với khách.
+  const others = call.connect ? 0 : call.participants.length - 2;
   const kind = call.media === 'video' ? 'video' : 'thoại';
   return (
     <div className={styles.incoming} role="alertdialog" aria-label={`Cuộc gọi ${kind} đến từ ${caller}`} aria-live="assertive">
@@ -112,7 +113,7 @@ export function IncomingCallDialog({
         <span className={styles.incomingText}>
           <strong>{caller}</strong>
           <span>
-            Cuộc gọi {kind}
+            {call.connect ? 'Khách hàng · ' : ''}Cuộc gọi {kind}
             {others > 0 ? ` nhóm (và ${others} người khác)` : ''}
           </span>
         </span>
@@ -121,7 +122,8 @@ export function IncomingCallDialog({
         <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={onDecline}>
           <PhoneOff aria-hidden="true" /> Từ chối
         </button>
-        <button type="button" className={`${styles.btn} ${styles.btnOk}`} onClick={onAccept} autoFocus>
+        {/* Không tự lấy focus: đang gõ (Enter/Space) không được vô tình nhận máy. */}
+        <button type="button" className={`${styles.btn} ${styles.btnOk}`} onClick={onAccept}>
           {call.media === 'video' ? <Video aria-hidden="true" /> : <Phone aria-hidden="true" />} Nhận
         </button>
       </div>

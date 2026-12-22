@@ -1,0 +1,147 @@
+/** @jest-environment jsdom */
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { ConnectChatListLoader, ConnectChatListThread, ConnectInviteButton, customerPreview, resetCapsForTest, toChatListItem } from './chat-list';
+
+let mockRealtime: ((event: { event: string }) => void) | undefined;
+jest.mock('@enterprise-platform/shared-ui', () => ({
+  SearchableSelect: () => null,
+  toast: { success: jest.fn(), error: jest.fn() },
+  subscribeRealtime: (listener: (event: { event: string }) => void) => {
+    mockRealtime = listener;
+    return () => {
+      mockRealtime = undefined;
+    };
+  },
+}));
+jest.mock('@enterprise-platform/feature-chat/connect-call', () => ({ startConnectCall: jest.fn() }));
+jest.mock('qrcode', () => ({ __esModule: true, default: { toDataURL: () => Promise.resolve('data:image/png;base64,AA') } }));
+jest.mock('./staff-chat-thread', () => ({ StaffChatThread: (props: { header?: ReactNode; conversationId: string }) => <div data-testid="thread" data-id={props.conversationId}>{props.header}</div> }));
+jest.mock('./connect-api', () => ({
+  createBackend: () => ({ kind: 'staff' }),
+  staffApi: { capabilities: jest.fn(), chatList: jest.fn(), quickInvite: jest.fn(), conversation: jest.fn(), resendLink: jest.fn() },
+}));
+const { staffApi } = require('./connect-api') as { staffApi: Record<string, jest.Mock> };
+
+const ME = 'staff-me';
+const caps = (over: Record<string, unknown> = {}) => ({
+  enabled: true, canChat: true, canView: false, canManage: false, canInvite: true, canManageGroups: false, canViewAll: false, canMessageAnyCustomer: false, canManageSharedInbox: false, canConfigure: false,
+  canSendZalo: false, canCall: false, portalOrigin: 'https://connect.svndts.com', app: { name: 'SVN ERP', iosUrl: null, androidUrl: null, androidPackage: null }, tenantName: 'SAVINA', ...over,
+});
+const customer = (over: Record<string, unknown> = {}) => ({
+  id: 'cus-1', displayName: 'Chị Mai', phone: '+84903123218', status: 'active', phoneVerified: false, verification: 'guest', pending: true, reach: { app: false, browser: false, zalo: false, joined: false, lastSeenAt: null },
+  shareLevel: 'private', ownerUserId: ME, ownerName: 'Tôi', canShare: true, link: { state: 'unused', device: null }, createdAt: '', lastSeenAt: null, ...over,
+});
+const conv = (over: Record<string, unknown> = {}) => ({
+  id: 'k1', kind: 'direct', title: 'Chị Mai', status: 'open', assignedUserId: ME, assignedName: 'Tôi', labels: [], people: [], memberIds: [], memberCount: 1, unreadCount: 0, unreadMentionCount: 0,
+  lastMessage: null, lastMessageAt: null, createdAt: '2026-12-20T01:00:00.000Z', muted: false, pinnedAt: null, avatarVersion: null, peerUserId: 'cus-1', myRole: null, customer: customer(), ...over,
+});
+
+describe('Connect trong danh sách chat nội bộ', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    resetCapsForTest();
+    staffApi.capabilities.mockResolvedValue(caps());
+  });
+
+  it('dòng khách: nhãn "Khách", dòng phụ là tin cuối ("Bạn: ...") hoặc trạng thái lời mời', () => {
+    expect(customerPreview(conv() as never, ME)).toBe('Chưa mở link mời');
+    expect(customerPreview(conv({ customer: customer({ pending: false }) }) as never, ME)).toBe('Khách đã vào, nhắn trước nhé');
+    const last = { id: 'm', senderId: ME, kind: 'text', excerpt: 'Dạ em gửi báo giá', attachmentCount: 0, hasImage: false, isDeleted: false, systemEvent: null, createdAt: '' };
+    expect(customerPreview(conv({ lastMessage: last }) as never, ME)).toBe('Bạn: Dạ em gửi báo giá');
+    expect(customerPreview(conv({ lastMessage: { ...last, senderId: 'cus-1', excerpt: '', attachmentCount: 2 } }) as never, ME)).toBe('Tệp đính kèm');
+    expect(toChatListItem(conv({ unreadCount: 2 }) as never, ME)).toMatchObject({ id: 'k1', title: 'Chị Mai', tag: 'Khách', unreadCount: 2, lastMessageAt: null, createdAt: '2026-12-20T01:00:00.000Z' });
+  });
+
+  it('Loader: tải khi dựng và khi `version` đổi; tín hiệu connect.staff.changed thì tải lại (gom nhịp)', async () => {
+    jest.useFakeTimers();
+    try {
+      staffApi.chatList.mockResolvedValue({ items: [conv()], unreadTotal: 0 });
+      const onItems = jest.fn();
+      const view = render(<ConnectChatListLoader onItems={onItems} version={0} meId={ME} />);
+      await act(async () => undefined);
+      expect(onItems).toHaveBeenLastCalledWith([expect.objectContaining({ id: 'k1', tag: 'Khách' })]);
+      view.rerender(<ConnectChatListLoader onItems={onItems} version={1} meId={ME} />);
+      await act(async () => undefined);
+      expect(staffApi.chatList).toHaveBeenCalledTimes(2);
+      act(() => {
+        mockRealtime?.({ event: 'core.chat.changed' });
+        mockRealtime?.({ event: 'connect.staff.changed' });
+        mockRealtime?.({ event: 'connect.staff.changed' });
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(1_500);
+      });
+      expect(staffApi.chatList).toHaveBeenCalledTimes(3);
+      view.unmount();
+      expect(mockRealtime).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('nút Mời khách chỉ hiện khi có quyền mời', async () => {
+    staffApi.capabilities.mockResolvedValue(caps({ canInvite: false }));
+    render(<ConnectInviteButton onOpen={jest.fn()} onChanged={jest.fn()} />);
+    await waitFor(() => expect(staffApi.capabilities).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Mời khách' })).toBeNull();
+  });
+
+  it('Mời khách: SĐT → Mời → QR + Gửi qua Zalo; Zalo OA đã tự gửi thì báo ngay; "Mở trò chuyện" mở đúng hội thoại', async () => {
+    staffApi.quickInvite.mockResolvedValue({ outcome: 'created', path: '/savina/moi/abc', conversationId: 'k1', conversation: conv({ title: '0903 123 218' }), zalo: 'sent' });
+    const onOpen = jest.fn();
+    const onChanged = jest.fn();
+    render(<ConnectInviteButton onOpen={onOpen} onChanged={onChanged} meName="Hồ Thọ" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mời khách' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Mời khách' });
+    fireEvent.change(within(dialog).getByPlaceholderText('0912 345 678'), { target: { value: '0903123218' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mời' }));
+    await waitFor(() => expect(staffApi.quickInvite).toHaveBeenCalledWith({ phone: '0903123218' }));
+    expect(onChanged).toHaveBeenCalled();
+    const result = await screen.findByRole('dialog', { name: 'Mời 0903 123 218' });
+    expect(within(result).getByRole('status').textContent).toBe('Đã gửi lời mời qua Zalo tới 0903 123 218');
+    expect((within(result).getByLabelText('Link') as HTMLInputElement).value).toBe('connect.svndts.com/savina/moi/abc');
+    fireEvent.click(within(result).getByRole('button', { name: /Mở trò chuyện/ }));
+    expect(onOpen).toHaveBeenCalledWith('k1');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('SĐT của khách đã vào: không cần link, mở thẳng trò chuyện; lỗi máy chủ hiện trong hộp; bấm ra ngoài là đóng', async () => {
+    staffApi.quickInvite.mockResolvedValueOnce({ outcome: 'existing', path: null, conversationId: 'k7', conversation: conv({ id: 'k7' }), zalo: 'off' });
+    const onOpen = jest.fn();
+    render(<ConnectInviteButton onOpen={onOpen} onChanged={jest.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mời khách' }));
+    let dialog = await screen.findByRole('dialog', { name: 'Mời khách' });
+    fireEvent.change(within(dialog).getByPlaceholderText('0912 345 678'), { target: { value: '0903123218' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mời' }));
+    await waitFor(() => expect(onOpen).toHaveBeenCalledWith('k7'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    staffApi.quickInvite.mockRejectedValueOnce(new Error('Số này đã là khách của công ty, do đồng nghiệp khác phụ trách.'));
+    fireEvent.click(screen.getByRole('button', { name: 'Mời khách' }));
+    dialog = await screen.findByRole('dialog', { name: 'Mời khách' });
+    fireEvent.change(within(dialog).getByPlaceholderText('Không bắt buộc'), { target: { value: 'Anh Nam' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mời' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toMatch(/đồng nghiệp khác phụ trách/);
+    fireEvent.mouseDown(dialog.parentElement as HTMLElement);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('khung trò chuyện: đầu khung có nhãn Khách, "Chưa mở link mời" và nút gửi lại link cho khách chưa vào; quay lại', async () => {
+    staffApi.conversation.mockResolvedValue(conv());
+    staffApi.resendLink.mockResolvedValue({ code: 'x', path: '/savina/moi/new' });
+    const onBack = jest.fn();
+    render(<ConnectChatListThread id="k1" meId={ME} onBack={onBack} onChanged={jest.fn()} />);
+    const thread = await screen.findByTestId('thread');
+    expect(await within(thread).findByText('Chị Mai')).toBeTruthy();
+    expect(within(thread).getByText('Khách')).toBeTruthy();
+    expect(within(thread).getByText('Chưa mở link mời')).toBeTruthy();
+    expect(within(thread).queryByRole('button', { name: 'Gọi thoại' })).toBeNull();
+    fireEvent.click(await within(thread).findByRole('button', { name: 'Link mời' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Gửi lại link' });
+    await waitFor(() => expect((within(dialog).getByLabelText('Link') as HTMLInputElement).value).toBe('connect.svndts.com/savina/moi/new'));
+    expect(within(thread).getByRole('link', { name: 'Thông tin khách' }).getAttribute('href')).toBe('/customers?conversation=k1');
+    fireEvent.click(within(thread).getByRole('button', { name: 'Quay lại danh sách' }));
+    expect(onBack).toHaveBeenCalled();
+  });
+});

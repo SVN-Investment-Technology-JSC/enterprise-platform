@@ -208,6 +208,22 @@ export class ChatPushDispatcher {
     return this.deliver(db, subscriptions, pushTopic(payload.threadId), () => message);
   }
 
+  /**
+   * Gửi MỘT gói Web Push đã dựng sẵn tới mọi trình duyệt đã đăng ký của các người dùng `userIds` (dùng chung đăng ký và đường gửi của chat nội bộ). Dành cho nơi
+   * khác của hạ tầng chat có danh sách người nhận riêng (tin khách nhắn ở SVN Connect). `topic` gom tin chờ giao cùng chủ đề. Cố gắng tốt nhất, không ném lỗi.
+   */
+  async sendToUsers(db: ChatDb, userIds: readonly string[], topicKey: string, message: ChatPushMessage): Promise<DispatchOutcome> {
+    const none = { sent: 0, removed: 0, failed: 0 };
+    if (!this.sender || userIds.length === 0) return none;
+    try {
+      const subscriptions = await subscriptionsOf(db, userIds);
+      if (subscriptions.length === 0) return none;
+      return await this.deliver(db, subscriptions, pushTopic(topicKey), () => message);
+    } catch {
+      return { sent: 0, removed: 0, failed: userIds.length };
+    }
+  }
+
   private async deliver(
     db: ChatDb,
     subscriptions: readonly PushSubscriptionRecord[],

@@ -44,6 +44,7 @@ import {
   type ProcedureValidationReport,
 } from '@enterprise-platform/contracts-procedure-engine';
 import { ProcedureEngineError } from './procedure-engine.error.js';
+import { amountAttributeFor, buildFinanceAllocations, isSplitFinanceStep } from './procedure-project-allocations.js';
 import { livePath, type ProcedureWithdrawPlan } from './procedure-runtime-flow.js';
 
 /** Tiền tố mọi lỗi công bố của bước Tài chính; `inspectDefinitionForPublish` dựa vào nó. */
@@ -146,6 +147,16 @@ export function validateStepIntegrationDraft(step: CreateProcedureStepInput): vo
   if (value.returnToStepId !== undefined && typeof value.returnToStepId !== 'string') {
     throw new ProcedureEngineError('validation', `${where}: bước nhận hồ sơ khi trả về không hợp lệ.`);
   }
+  if (value.splitByProject !== undefined && typeof value.splitByProject !== 'boolean') {
+    throw new ProcedureEngineError('validation', `${where}: công tắc “Tách phiếu theo dự án” không hợp lệ.`);
+  }
+  if (
+    value.maxProjects !== undefined &&
+    value.maxProjects !== null &&
+    (!Number.isInteger(value.maxProjects) || (value.maxProjects as number) < 1)
+  ) {
+    throw new ProcedureEngineError('validation', `${where}: số dự án tối đa phải là số nguyên dương (bỏ trống = không giới hạn).`);
+  }
 }
 
 /**
@@ -176,6 +187,7 @@ export function normalizeStepIntegrations(steps: ProcedureStepDefinition[]): voi
       if (typeof source === 'string' && source.trim()) formulas[field] = source.trim();
     }
     const returnTo = integration.returnToStepId?.trim();
+    const split = integration.splitByProject === true;
     step.integration = {
       module: 'finance',
       action: 'voucher',
@@ -183,6 +195,10 @@ export function normalizeStepIntegrations(steps: ProcedureStepDefinition[]): voi
       ...(Object.keys(mapping).length ? { mapping } : {}),
       ...(Object.keys(formulas).length ? { formulas } : {}),
       ...(returnTo ? { returnToStepId: resolve(returnTo) } : {}),
+      ...(split ? { splitByProject: true } : {}),
+      ...(split && Number.isInteger(integration.maxProjects) && (integration.maxProjects as number) > 0
+        ? { maxProjects: integration.maxProjects }
+        : {}),
     };
   }
 }
@@ -384,6 +400,26 @@ export function collectFinanceStepIssues(definition: ProcedureDefinition): Proce
       }
     }
 
+    if (integration.splitByProject) {
+      // Tách phiếu theo dự án: số tiền mỗi phiếu là số tiền của dòng, số tiền hồ sơ là tổng các dòng (server tự ghi vào thuộc tính
+      // số tiền cấp quy trình). Nên số tiền phải đọc từ một thuộc tính cấp quy trình và không tính bằng công thức.
+      if (integration.formulas?.amount) {
+        errors.push({
+          level: 'error',
+          message: `${prefix}: đã bật “Tách phiếu theo dự án” thì số tiền lấy theo từng dự án, không dùng công thức số tiền.`,
+          ...at,
+        });
+      }
+      const amountTarget = amountAttributeFor(integration, definition.attributes ?? []);
+      if (!amountTarget) {
+        errors.push({
+          level: 'error',
+          message: `${prefix}: “Tách phiếu theo dự án” cần thuộc tính số tiền CẤP QUY TRÌNH (kiểu Số tiền hoặc Số, mã so_tien hoặc ánh xạ “Số tiền”); số tiền này tự bằng tổng các dự án.`,
+          ...at,
+        });
+      }
+    }
+
     if (integration.returnToStepId && !before.has(integration.returnToStepId)) {
       errors.push({
         level: 'error',
@@ -551,6 +587,9 @@ export function buildFinanceVoucherRequestedPayload(
       : instance.sourceType === 'workspace_work_item'
         ? instance.sourceId
         : undefined;
+  const values = resolveFinanceVoucherValues(instance, step);
+  // Tách phiếu theo dự án: mỗi dòng phân bổ một phiếu; số tiền hồ sơ là tổng các dòng.
+  const allocations = isSplitFinanceStep(instance, step) ? buildFinanceAllocations(instance, values) : undefined;
   return {
     instanceId: instance.id,
     instanceCode: instance.code,
@@ -561,7 +600,7 @@ export function buildFinanceVoucherRequestedPayload(
     stepName: step.name,
     activation: voucher?.activation ?? 1,
     voucherKind: integration.voucherKind,
-    values: resolveFinanceVoucherValues(instance, step),
+    values: allocations ? { ...values, amount: allocations.reduce((sum, item) => sum + item.amount, 0) } : values,
     ...(instance.workspaceLink?.projectId ? { projectId: instance.workspaceLink.projectId } : {}),
     ...(workItemId ? { workItemId } : {}),
     initiatedBy: instance.initiatedBy,
@@ -570,6 +609,7 @@ export function buildFinanceVoucherRequestedPayload(
     assigneeSubjects: assignees.subjects,
     ...(assignees.label ? { assigneeLabel: assignees.label } : {}),
     requestedAt: voucher?.requestedAt ?? step.startedAt ?? instance.startedAt,
+    ...(allocations?.length ? { allocations } : {}),
   };
 }
 
@@ -625,6 +665,8 @@ const UNPOST_UNSUPPORTED_SOURCES: Readonly<Record<string, string>> = {
 /** Kết quả đánh giá huỷ ghi sổ: có kế hoạch mở lại, hoặc lý do không mở lại được. */
 export type FinanceUnpostEvaluation =
   | { readonly allowed: true; readonly plan: ProcedureWithdrawPlan; readonly step: ProcedureInstanceStep }
+  /** Bước tách phiếu theo dự án còn đang chờ (chưa đủ phiếu ghi sổ): huỷ ghi sổ một phiếu không phải mở lại hồ sơ. */
+  | { readonly allowed: true; readonly plan?: undefined; readonly step: ProcedureInstanceStep }
   | { readonly allowed: false; readonly reason: string };
 
 /** Bước kế tiếp còn nguyên chưa ai đụng tới: đúng tinh thần điều kiện của `findWithdrawPlan` (kind `step`). */
@@ -662,6 +704,19 @@ export function evaluateFinanceUnpost(
   const step = instance.steps.find((candidate) => candidate.id === stepInstanceId);
   if (!step || !isFinanceStep(step)) return refuse(`Bước ${stepInstanceId} không phải bước Tài chính của hồ sơ ${instance.code}.`);
   const voucher = step.financeVoucher;
+  // Hồ sơ nhiều dự án đang ở bước Tài chính (còn phiếu chưa ghi sổ): phiếu đã ghi sổ huỷ ghi sổ được ngay, hồ sơ vẫn ở bước này.
+  if (
+    voucher?.vouchers?.length &&
+    instance.status === 'running' &&
+    instance.currentStepId === step.id &&
+    isFinanceStepWaiting(step)
+  ) {
+    if (voucher.activation !== activation) return refuse(`Hồ sơ ${instance.code} đã sang lần xử lý khác ở bước “${step.name}”; tải lại phiếu.`);
+    if (!voucher.vouchers.some((item) => item.state === 'posted')) {
+      return refuse(`Hồ sơ ${instance.code} chưa có phiếu nào đã ghi sổ ở bước “${step.name}”.`);
+    }
+    return { allowed: true, step };
+  }
   if (!voucher || voucher.state !== 'posted' || step.status !== 'completed') {
     return refuse(`Phiếu của bước “${step.name}” chưa ghi sổ nên hồ sơ ${instance.code} không có gì để mở lại.`);
   }

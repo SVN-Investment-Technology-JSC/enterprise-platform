@@ -3,9 +3,11 @@
 import type { CalendarAttendeeGroup, CalendarRoom, CalendarSettings } from '@enterprise-platform/contracts-calendar';
 import { SearchableSelect, VnNumberInput } from '@enterprise-platform/shared-ui';
 import { DatePickerInput, TimePickerInput } from '@enterprise-platform/shared-ui/date-picker';
+import { Video } from 'lucide-react';
+import { useState } from 'react';
 import type { CalendarApi } from './calendar-api';
 import { AttendeePicker } from './attendee-picker';
-import { assignRole, lockedForRole, shiftEndWithStart, type EventForm, type FormErrors } from './event-form-model';
+import { assignRole, lockedForRole, meetingRoomRequest, shiftEndWithStart, type EventForm, type FormErrors } from './event-form-model';
 import { CheckRow, Chip, Field, Notice } from './fields';
 import type { PeopleIndex } from './people-tree-model';
 import { conflictSummary, roomOptionLabel } from './room-model';
@@ -50,6 +52,28 @@ export function EventFormDetailTab({
   const toolName = (id: string) => settings?.tools.find((tool) => tool.id === id)?.name ?? 'Công cụ';
   const room = rooms.find((entry) => entry.id === form.roomId);
   const expectedOver = room?.capacity && Number(form.expected) > room.capacity;
+  const [creatingRoom, setCreatingRoom] = useState(false);
+  const [roomError, setRoomError] = useState<string | null>(null);
+
+  /** Tạo phòng họp bằng link cho lịch Online rồi điền link vào ô (không mời ai: Lịch biểu tự báo người tham dự). */
+  const createRoom = async () => {
+    if (!api.createMeetingRoom || creatingRoom) return;
+    const request = meetingRoomRequest(form);
+    if ('error' in request) {
+      setRoomError(request.error);
+      return;
+    }
+    setRoomError(null);
+    setCreatingRoom(true);
+    try {
+      const { url } = await api.createMeetingRoom(request);
+      onChange({ ...form, onlineUrl: url });
+    } catch (cause) {
+      setRoomError(cause instanceof Error && cause.message ? cause.message : 'Không tạo được phòng họp.');
+    } finally {
+      setCreatingRoom(false);
+    }
+  };
 
   return (
     <div className={styles.tabPanel}>
@@ -87,8 +111,17 @@ export function EventFormDetailTab({
       </div>
 
       {form.mode === 'ONLINE' ? (
-        <Field label="Đường dẫn họp trực tuyến" error={errors.onlineUrl}>
-          {(id) => <input id={id} className={ui.input} value={form.onlineUrl} placeholder="https://meet.example.com/..." inputMode="url" onChange={(event) => set('onlineUrl', event.target.value)} />}
+        <Field label="Đường dẫn họp trực tuyến" error={errors.onlineUrl ?? roomError ?? undefined} help="Bấm “Tạo phòng họp” để có link phòng họp của ERP, hoặc dán link họp bên ngoài.">
+          {(id) => (
+            <div className={styles.onlineRow}>
+              <input id={id} className={ui.input} value={form.onlineUrl} placeholder="https://meet.example.com/..." inputMode="url" onChange={(event) => set('onlineUrl', event.target.value)} />
+              {api.createMeetingRoom ? (
+                <button type="button" className={ui.btnGhostSm} disabled={creatingRoom} onClick={() => void createRoom()}>
+                  <Video size={15} aria-hidden /> {creatingRoom ? 'Đang tạo…' : 'Tạo phòng họp'}
+                </button>
+              ) : null}
+            </div>
+          )}
         </Field>
       ) : (
         <Field label="Địa điểm">

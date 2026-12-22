@@ -211,10 +211,7 @@ export interface UiThemeConfig {
   readonly updatedAt: string | null;
 }
 
-/** Phản hồi của API: cấu hình kèm CSS đã dựng sẵn, để mọi ứng dụng chỉ việc áp dụng mà không phải biết danh sách token. */
-export interface UiThemeResponse extends UiThemeConfig {
-  readonly css: UiThemeCss;
-}
+// Phản hồi của API (`UiThemeResponse`, `withUiThemeCss`: CSS cho web kèm bản đã tính đủ cho mobile) nằm ở `ui-theme-native.ts`.
 
 export interface UiThemeSanitized {
   /** Chỉ gồm các cặp hợp lệ, đã chuẩn hoá (màu chữ thường, số nguyên). */
@@ -274,7 +271,8 @@ export interface UiThemeCss {
   readonly flags: readonly string[];
 }
 
-const FAMILY_KEY: Readonly<Record<ColorFamily, string>> = { primary: 'accent', info: 'info', success: 'success', warning: 'warning', danger: 'danger' };
+/** Họ màu → key token lưu màu gốc của họ đó (họ `primary` lưu ở token `accent`). */
+export const FAMILY_KEY: Readonly<Record<ColorFamily, string>> = { primary: 'accent', info: 'info', success: 'success', warning: 'warning', danger: 'danger' };
 
 /** Đổi cấu hình đã kiểm thành biến CSS và cờ. Chỉ token có trong cấu hình mới sinh biến (còn lại giữ mặc định). */
 export function uiThemeCss(overrides: UiThemeOverrides): UiThemeCss {
@@ -324,9 +322,4 @@ export function uiThemeCss(overrides: UiThemeOverrides): UiThemeCss {
     flag('c-neutral');
   }
   return { vars, flags, fonts };
-}
-
-
-export function withUiThemeCss(config: UiThemeConfig): UiThemeResponse {
-  return { ...config, css: uiThemeCss(config.overrides) };
 }

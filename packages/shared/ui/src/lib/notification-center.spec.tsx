@@ -877,3 +877,14 @@ describe('NotificationPreferencesPanel (trang tùy chọn riêng của trợ lý
     expect(document.querySelector('[data-module="hrm"]')).toBeTruthy();
   });
 });
+
+describe('cài đặt thông báo: nhóm "Mời họp trực tuyến"', () => {
+  it('có trong phân hệ Chat nội bộ, nhãn tiếng Việt, mặc định bật cả chuông lẫn popup', async () => {
+    const { buildPreferenceSections, categoryLabel } = await import('./notification-center');
+    const sections = buildPreferenceSections([], [{ module: 'chat', category: 'meeting', priority: 'actionable' }], []);
+    const chat = sections.find((section) => section.module === 'chat');
+    expect(chat?.muted).toBe(false);
+    expect(chat?.rows).toContainEqual(expect.objectContaining({ category: 'meeting', feedEnabled: true, toastEnabled: true }));
+    expect(categoryLabel('meeting')).toBe('Mời họp trực tuyến');
+  });
+});

@@ -7,9 +7,10 @@ import { isChatHostQuiet } from '../desktop-notify';
 import { usePeople } from '../people-directory';
 import { callApi } from './call-api';
 import { meetingApi, type MeetingApi } from './meeting-api';
+import { setConnectCallStarter } from './connect-call-start';
 import { CallController, type CallSnapshot } from './call-controller';
 import { browserRecordingDeps } from './call-recorder';
-import { createLiveKitCallRoom } from './call-room';
+import { createLiveKitCallRoom, prewarmLiveKit } from './call-room';
 import { useRingingPickup } from './call-ringing';
 import {
   ALIVE_INTERVAL_MS,
@@ -185,6 +186,8 @@ export function CallProvider({
         api: callApi,
         meetingApi: meetingApiOverride ?? meetingApi,
         createRoom: createLiveKitCallRoom,
+        // Khách vào họp không bao giờ đổ chuông; trang khác làm nóng LiveKit lúc đổ chuông để bấm Nhận là vào ngay.
+        ...(guest ? {} : { prewarm: prewarmLiveKit }),
         nameOf,
         inAssistant: isChatHostQuiet() || Boolean(getDesktopHost()),
         // Trang phân hệ (launcher) không chạy cuộc gọi nên không cần ghi âm.
@@ -211,6 +214,11 @@ export function CallProvider({
     };
   }, [controller, connected]);
 
+  // Realtime nối lại giữa cuộc gọi: nhịp tim ngay để máy chủ không cho mình rời (máy chủ chờ 30 giây sau khi socket cũ ngắt).
+  useEffect(() => {
+    if (connected) controller.resync();
+  }, [controller, connected]);
+
   // Lỡ tín hiệu `call.incoming` (tab ngủ, mất socket, vừa mở trang): hỏi máy chủ cuộc nào đang đổ chuông. Cửa sổ cuộc gọi riêng không đổ chuông.
   useRingingPickup(controller, mode !== 'window' && !guest, connected);
 
@@ -222,6 +230,15 @@ export function CallProvider({
 
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const launcher = useLauncher(mode === 'launcher', controller, snapshot);
+  // Gọi KHÁCH (SVN Connect) từ hộp thư khách: trang phân hệ mở cửa sổ cuộc gọi riêng, trợ lý gọi ngay trong khung. Cửa sổ cuộc gọi / khách họp thì không.
+  const requestWindow = launcher?.requestWindow;
+  useEffect(() => {
+    if (mode === 'window' || guest) return undefined;
+    return setConnectCallStarter((conversationId, media, title) => {
+      if (requestWindow) requestWindow({ kind: 'start', conversationId, media, title, connect: true });
+      else controller.beginStart(conversationId, media, title, { connect: true });
+    });
+  }, [controller, mode, guest, requestWindow]);
   const value = useMemo(() => ({ snapshot, controller, mode, launcher }), [snapshot, controller, mode, launcher]);
   return <CallContext.Provider value={value}>{children}</CallContext.Provider>;
 }

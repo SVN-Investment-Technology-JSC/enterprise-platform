@@ -3,6 +3,7 @@ import type {
   DataScopeAreaGroup,
   DataScopeModuleDeclaration,
 } from '@enterprise-platform/contracts-identity';
+import { CONNECT_DATA_SCOPE } from '@enterprise-platform/contracts-connect';
 import { CRM_DATA_SCOPE } from '@enterprise-platform/contracts-crm';
 import { HRM_DATA_SCOPE } from '@enterprise-platform/contracts-hrm';
 import { PROCEDURE_DATA_SCOPE } from '@enterprise-platform/contracts-procedure-engine';
@@ -18,6 +19,7 @@ export const DATA_SCOPE_MODULES: readonly DataScopeModuleDeclaration[] = [
   PROCEDURE_DATA_SCOPE,
   WORKSPACE_DATA_SCOPE,
   CRM_DATA_SCOPE,
+  CONNECT_DATA_SCOPE,
 ];
 
 const AREAS = new Map<string, DataScopeAreaDeclaration & { module: string }>();
@@ -29,6 +31,9 @@ for (const group of DATA_SCOPE_MODULES)
 for (const area of AREAS.values())
   for (const required of area.requires ?? [])
     if (!AREAS.has(required)) throw new Error(`Khu vực ${area.key} đòi ${required} không có trong danh mục`);
+
+/** Ứng dụng lõi (không nằm trong gói ứng dụng của tenant): luôn cho chọn; tính năng bật/tắt theo `feature.connect` của tenant. */
+const CORE_SCOPE_MODULES: ReadonlySet<string> = new Set(['connect']);
 
 /** Thứ tự chuẩn của mọi khoá (theo nhóm rồi theo khai báo), để lưu và hiển thị ổn định. */
 export const DATA_SCOPE_AREA_KEYS: readonly string[] = [...AREAS.keys()];
@@ -63,7 +68,7 @@ export function dataScopeAreaGroups(enabledModules?: readonly string[]): DataSco
   return DATA_SCOPE_MODULES.map((group) => ({
     module: group.module,
     label: group.label,
-    enabled: !enabledModules || enabledModules.includes('*') || enabledModules.includes(group.module),
+    enabled: !enabledModules || enabledModules.includes('*') || enabledModules.includes(group.module) || CORE_SCOPE_MODULES.has(group.module),
     areas: group.areas.map((area) => ({ ...area, ...(area.requires ? { requires: [...area.requires] } : {}) })),
   }));
 }
