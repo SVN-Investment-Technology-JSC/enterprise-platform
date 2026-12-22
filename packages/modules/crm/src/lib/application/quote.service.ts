@@ -41,6 +41,7 @@ import {
   type SaveQuoteLineRequest,
   type UpdateQuoteVersionRequest,
   QUOTE_LINE_DEVICE_TEXT_MAX,
+  type QuoteExternalInboundItem,
 } from '@enterprise-platform/contracts-crm';
 import { CrmConflictError, CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import { isUuid, normalizeSearch, optionalDate, optionalEnum, optionalId, optionalText, requiredText } from '../domain/fields.js';
@@ -99,13 +100,13 @@ const AMOUNT_MAX = 1e13;
 const CATALOG_SEARCH_LIMIT = 30;
 
 /** Phần sửa một phiên bản trước khi tính giá: dòng và trường theo mẫu do người dùng nhập. */
-type QuoteChange = Omit<QuoteVersionWrite, 'pricedOn' | 'totals' | 'lines' | 'form'> & {
+export type QuoteChange = Omit<QuoteVersionWrite, 'pricedOn' | 'totals' | 'lines' | 'form'> & {
   lines: LineDraft[];
   form: QuoteFormInput;
 };
 
 /** Dòng trước khi tính giá: phần người dùng nhập cộng bản chụp danh mục. */
-interface LineDraft {
+export interface LineDraft {
   readonly id: string;
   readonly materialId: string;
   readonly materialCode: string;
@@ -827,6 +828,12 @@ export class QuoteService {
 
   /** Phân loại đang dùng trên mặt hàng ở Kho, cho ô lọc Phân loại; `kind` thu hẹp theo nhóm. */
   /** Gợi ý tên trường thêm nhanh: tên đã dùng ở các báo giá của công ty, dùng nhiều trước (tối đa 200). */
+  /** Phiếu lập bên Testinghub chưa thành báo giá (chờ hoặc lỗi): người lập báo giá xem để xử lý (thêm mã ở Kho...). */
+  async testinghubInbound(actor: CrmActor): Promise<QuoteExternalInboundItem[]> {
+    requireQuoteWriter(actor);
+    return (await this.quotes.externalInbound?.(actor.tenantId)) ?? [];
+  }
+
   async extraFieldLabels(actor: CrmActor): Promise<string[]> {
     const labels = await this.quotes.extraFieldLabels(actor.tenantId);
     return labels.slice(0, 200).map((entry) => entry.label);
@@ -899,6 +906,7 @@ export class QuoteService {
   async submit(actor: CrmActor, id: string, versionNo: unknown, request: QuoteRevisionRequest): Promise<QuoteDetail> {
     requireQuoteWriter(actor);
     const quote = await this.requireEditable(actor, id, versionNoOf(versionNo));
+    assertNotFromTestinghub(quote.head.externalOrigin);
     const base = this.ref(quote, request?.revision);
     if (quote.version.status !== 'DRAFT') {
       throw new CrmConflictError('QUOTE_ALREADY_SUBMITTED', 'Phiên bản này đã được gửi duyệt.');
@@ -985,6 +993,7 @@ export class QuoteService {
     const manager = actor.isTenantAdmin || actor.canManage;
     if (!manager) requireQuoteWriter(actor);
     const detail = await this.require(actor, id);
+    assertNotFromTestinghub(detail.external?.origin);
     if (!manager && detail.ownerUserId !== actor.userId) {
       throw new CrmForbiddenError('Chỉ người phụ trách báo giá hoặc quản trị bán hàng được xoá báo giá.');
     }
@@ -1059,6 +1068,7 @@ export class QuoteService {
   ): Promise<QuoteDetail> {
     requireQuoteApprover(actor);
     const detail = await this.require(actor, id, versionNoOf(versionNo));
+    assertNotFromTestinghub(detail.external?.origin);
     const version = detail.version;
     assertQuoteTransition(version.status, to);
     if (version.submittedBy === actor.userId) {
@@ -1094,6 +1104,7 @@ export class QuoteService {
   ): Promise<QuoteDetail> {
     requireQuoteWriter(actor);
     const detail = await this.require(actor, id, versionNoOf(versionNo));
+    assertNotFromTestinghub(detail.external?.origin);
     const version = detail.version;
     if (version.versionNo !== detail.currentVersion) {
       throw new CrmConflictError('QUOTE_VERSION_READ_ONLY', 'Phiên bản cũ chỉ đọc.');
@@ -1125,6 +1136,7 @@ export class QuoteService {
   ): Promise<QuoteDetail> {
     requireQuoteWriter(actor);
     const quote = await this.requireEditable(actor, id, versionNoOf(versionNo));
+    assertNotFromTestinghub(quote.head.externalOrigin);
     const base = this.ref(quote, revision);
     const plan = planQuoteEdit({
       currentVersion: quote.head.currentVersion,
@@ -1507,6 +1519,21 @@ function linesInvalid(errors: readonly QuoteLineError[]): CrmValidationError {
     `Có ${errors.length} dòng không hợp lệ (dòng ${lines}), chưa thêm dòng nào vào báo giá.`,
     { errors },
   );
+}
+
+/** Báo giá tạo từ phiếu khối lượng Testinghub: nội dung và trạng thái theo phiếu, sửa trên Testinghub (409). */
+export function assertNotFromTestinghub(origin: string | null | undefined): void {
+  if (origin === 'EXTERNAL') {
+    throw new CrmConflictError(
+      'QUOTE_MANAGED_BY_TESTINGHUB',
+      'Báo giá tạo từ phiếu khối lượng Testinghub; sửa, chốt, huỷ trên Testinghub.',
+    );
+  }
+}
+
+/** Phần không đổi của phiên bản (trường theo mẫu, hạn, vận chuyển...) khi ghi lại dòng; dùng cả cho đường ghi từ hệ ngoài. */
+export function currentQuoteChange(quote: EditableQuote): Omit<QuoteChange, 'lines'> {
+  return unchanged(quote);
 }
 
 function unchanged(quote: EditableQuote): Omit<QuoteChange, 'lines'> {

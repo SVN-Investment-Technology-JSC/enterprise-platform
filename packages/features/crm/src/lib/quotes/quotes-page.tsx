@@ -75,6 +75,7 @@ import {
   type SortState,
 } from '../ui';
 import local from './quote-workspace.module.scss';
+import { TestinghubInboundBlock } from './testinghub-inbound-block';
 
 /** Được lập, sửa báo giá (`crm.quote.write`). */
 export function useCanWriteQuote(): boolean {
@@ -181,6 +182,7 @@ export function QuotesPage({
         actions={createButton}
       />
       <AwaitingApprovalBlock onOpenQuote={onOpen} onOpenProcedure={onOpenProcedure} />
+      {canWrite ? <TestinghubInboundBlock /> : null}
       <Card flush aria-label="Danh sách báo giá">
         <FilterBar active={filtered} onReset={resetFilters}>
           <ChipGroup<QuoteScope> aria-label="Phạm vi báo giá" options={SCOPE_OPTIONS} value={scope} onChange={setScope} />

@@ -70,7 +70,7 @@ import { QuoteDocumentReferences } from './quote-document-references';
 import { QuotePromotionsPanel } from './quote-promotions-panel';
 import { lineErrorsOf } from './quote-line-picker.model';
 import { LineDetailsDialog, LineDialog, MaterialPicker } from './quote-line-dialogs';
-import { TestinghubErrorCallout, TestinghubPill } from './quote-external';
+import { TestinghubErrorCallout, TestinghubPill, lockedByTestinghub } from './quote-external';
 import { QuoteLinesTable } from './quote-lines-table';
 import { QuoteLineColumnsPanel, type ColumnsPatch } from './quote-line-columns-panel';
 import type { FreeLineInput } from './quote-free-line-row';
@@ -172,7 +172,11 @@ export function QuoteEditor({
   const { people, currentUserId, capabilities: roleCapabilities } = useCrm();
   const [detail, setDetail] = useState<QuoteDetail>();
   // Báo giá chỉ thấy nhờ phạm vi xem theo nhánh: mọi quyền ghi tắt (không sửa, trình, duyệt, xoá; máy chủ vẫn chặn 403).
-  const capabilities = detail?.readOnly ? readOnlyCapabilities(roleCapabilities) : roleCapabilities;
+  const capabilities = detail?.readOnly
+    ? readOnlyCapabilities(roleCapabilities)
+    : detail?.external?.origin === 'EXTERNAL'
+      ? lockedByTestinghub(roleCapabilities)
+      : roleCapabilities;
   const [viewing, setViewing] = useState<number>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);

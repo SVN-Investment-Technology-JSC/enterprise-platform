@@ -602,6 +602,8 @@ services:
       TESTINGHUB_API_URL: ${TESTINGHUB_API_URL:-}
       TESTINGHUB_API_TOKEN: ${TESTINGHUB_API_TOKEN:-}
       TESTINGHUB_TENANT_ID: ${TESTINGHUB_TENANT_ID:-}
+      # Người phụ trách báo giá tạo từ phiếu lập bên Testinghub khi email người lập không khớp nhân viên ERP nào (userId).
+      TESTINGHUB_DEFAULT_OWNER_ID: ${TESTINGHUB_DEFAULT_OWNER_ID:-}
     depends_on:
       migrator:
         condition: service_completed_successfully

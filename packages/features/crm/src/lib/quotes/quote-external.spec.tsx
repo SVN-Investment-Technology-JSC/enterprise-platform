@@ -3,7 +3,8 @@
  */
 import type { QuoteExternalLink } from '@enterprise-platform/contracts-crm';
 import { cleanup, render, screen } from '@testing-library/react';
-import { TestinghubErrorCallout, TestinghubPill, testinghubPillText } from './quote-external';
+import { CRM_NO_CAPABILITIES } from '@enterprise-platform/contracts-crm';
+import { TestinghubErrorCallout, TestinghubPill, lockedByTestinghub, testinghubPillText } from './quote-external';
 
 jest.mock('../sales.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
 
@@ -26,6 +27,14 @@ describe('liên kết Testinghub của báo giá', () => {
     expect(testinghubPillText(link({ externalStatus: 'confirmed' }))).toBe('Testinghub #120 · Đã chốt');
     expect(testinghubPillText(link({ externalStatus: 'deleted' }))).toBe('Testinghub #120 · Đã xoá');
     expect(testinghubPillText(link({ externalStatus: null }))).toBe('Testinghub #120');
+    expect(testinghubPillText(link({ origin: 'EXTERNAL', externalStatus: 'confirmed' }))).toBe('Từ Testinghub #120 · Đã chốt');
+  });
+
+  it('báo giá từ Testinghub: tắt quyền sửa, trình, duyệt, xoá; giữ quyền lập hợp đồng, đơn', () => {
+    const admin = lockedByTestinghub({ ...CRM_NO_CAPABILITIES, isTenantAdmin: true });
+    expect(admin).toMatchObject({ isTenantAdmin: false, canWriteQuote: false, canApproveQuote: false, canDeleteQuote: false, canWriteOrder: true });
+    const seller = lockedByTestinghub({ ...CRM_NO_CAPABILITIES, canWriteQuote: true, canWriteOrder: false });
+    expect(seller).toMatchObject({ canWriteQuote: false, canWriteOrder: false });
   });
 
   it('chưa có phiếu mà có lỗi: nhãn "Chưa sang Testinghub" và khung lỗi ghi lý do', () => {
