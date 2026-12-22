@@ -516,13 +516,19 @@ export async function insertMessage(
     conversationId: string; senderType: 'staff' | 'customer' | 'system'; senderId: string | null; senderName: string; body: string; clientMsgId: string | null;
     kind?: 'text' | 'system'; replyToId?: string | null; mentions?: readonly string[]; systemEvent?: Record<string, unknown> | null;
     stickerId?: string | null; location?: { lat: number; lng: number; accuracy: number | null; label: string | null } | null;
+    /** Ảnh/tệp cụ thể của tin `replyToId` được trả lời (migration core 0069); chỉ truyền khi DB đã có cột. */
+    replyToAttachmentId?: string | null;
   },
 ): Promise<{ row: MessageRow; duplicate: boolean }> {
+  const replyFile = input.replyToAttachmentId ?? null;
   const inserted = await db.query<MessageRow>(
-    `INSERT INTO connect_schema.messages (conversation_id, sender_type, sender_id, sender_name, body, client_msg_id, kind, reply_to_id, mentions, system_event, sticker_id, location_meta)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid[], $10::jsonb, $11, $12::jsonb) ON CONFLICT DO NOTHING
+    `INSERT INTO connect_schema.messages (conversation_id, sender_type, sender_id, sender_name, body, client_msg_id, kind, reply_to_id, mentions, system_event, sticker_id, location_meta${replyFile ? ', reply_to_attachment_id' : ''})
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid[], $10::jsonb, $11, $12::jsonb${replyFile ? ', $13::uuid' : ''}) ON CONFLICT DO NOTHING
      RETURNING ${MESSAGE_COLUMNS}`,
-    [input.conversationId, input.senderType, input.senderId, input.senderName, input.body, input.clientMsgId, input.kind ?? 'text', input.replyToId ?? null, input.mentions ?? [], input.systemEvent ? JSON.stringify(input.systemEvent) : null, input.stickerId ?? null, input.location ? JSON.stringify(input.location) : null],
+    [
+      input.conversationId, input.senderType, input.senderId, input.senderName, input.body, input.clientMsgId, input.kind ?? 'text', input.replyToId ?? null, input.mentions ?? [], input.systemEvent ? JSON.stringify(input.systemEvent) : null, input.stickerId ?? null, input.location ? JSON.stringify(input.location) : null,
+      ...(replyFile ? [replyFile] : []),
+    ],
   );
   if (inserted.rows[0]) return { row: inserted.rows[0], duplicate: false };
   const existing = await db.query<MessageRow>(
@@ -548,6 +554,30 @@ export async function messagesPage(db: Db, conversationId: string, options: { be
     [conversationId, options.beforeSeq ?? null, options.limit, options.afterSeq ?? 0],
   );
   return result.rows.reverse();
+}
+
+/** DB đã có cột `messages.reply_to_attachment_id` (migration core 0069) chưa: kiểm bằng catalog nên không làm hỏng giao dịch đang chạy. */
+export async function hasReplyAttachmentColumn(db: Db): Promise<boolean> {
+  const result = await db.query<{ ready: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                     WHERE table_schema = 'connect_schema' AND table_name = 'messages' AND column_name = 'reply_to_attachment_id') AS ready`,
+  );
+  return Boolean(result.rows[0]?.ready);
+}
+
+/**
+ * Ảnh/tệp mà các tin trả lời trích (`reply_to_attachment_id`), theo id tin; chỉ tin có giá trị. Đọc qua `to_jsonb` để DB chưa chạy
+ * migration 0069 vẫn chạy (ra rỗng: trích dẫn lấy ảnh đầu).
+ */
+export async function replyAttachmentIds(db: Db, messageIds: readonly string[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  if (messageIds.length === 0) return map;
+  const result = await db.query<{ id: string; reply_attachment_id: string | null }>(
+    `SELECT m.id, to_jsonb(m)->>'reply_to_attachment_id' AS reply_attachment_id FROM connect_schema.messages m WHERE m.id = ANY($1::uuid[])`,
+    [messageIds],
+  );
+  for (const row of result.rows) if (row.reply_attachment_id) map.set(row.id, row.reply_attachment_id);
+  return map;
 }
 
 export async function messageById(db: Db, conversationId: string, id: string): Promise<MessageRow | null> {

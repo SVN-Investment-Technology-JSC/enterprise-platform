@@ -93,6 +93,42 @@ integration('SVN Connect: loại tin, thông tin hội thoại, tệp nhạy c�
     await rejects(o.chat.shared(o.tenantId, o.viewer, conv, { kind: 'media' }), 404);
   });
 
+  it('trả lời đúng một ảnh trong album: trích dẫn có ảnh đã chọn ("Ảnh 2/3"), cả tin thì ảnh đầu, tệp sai tin bị từ chối, thu hồi thì không còn ảnh', async () => {
+    const { principal, viewer, conv, sv } = await pair();
+    const photos = [await uploaded(principal, conv, '1.png', 'image/png'), await uploaded(principal, conv, '2.png', 'image/png'), await uploaded(principal, conv, '3.png', 'image/png')];
+    const album = await h.customers.chat.send(A().id, viewer, conv, { body: '', attachmentIds: photos });
+    // Nhân viên trả lời ảnh thứ hai (mã viết hoa vẫn nhận).
+    const second = await sv.chat.send(sv.tenantId, sv.viewer, conv, { body: 'ảnh này', replyToId: album.message.id, replyToAttachmentId: photos[1].toUpperCase() });
+    expect(second.message.replyTo).toMatchObject({
+      id: album.message.id,
+      text: '',
+      excerpt: '[Ảnh 2/3]',
+      hasAttachments: true,
+      attachment: { id: photos[1], isImage: true, fileName: '2.png', contentType: 'image/png' },
+      attachmentIndex: 1,
+      attachmentCount: 3,
+    });
+    const stored = await A().pool.query<{ reply_to_attachment_id: string | null }>(`SELECT reply_to_attachment_id FROM connect_schema.messages WHERE id = $1`, [second.message.id]);
+    expect(stored.rows[0]?.reply_to_attachment_id).toBe(photos[1]);
+    // Trả lời cả tin (cũng là cách tin cũ không có cột hiện ra): ảnh đầu, nhãn "[Ảnh 1/3]" cho app cũ. Khách thấy y như nhân viên.
+    const whole = await h.customers.chat.send(A().id, viewer, conv, { body: 'cả album', replyToId: album.message.id });
+    expect(whole.message.replyTo).toMatchObject({ excerpt: '[Ảnh 1/3]', attachment: { id: photos[0] }, attachmentIndex: 0, attachmentCount: 3 });
+    const seen = (await h.customers.chat.page(A().id, viewer, conv, {})).messages.find((m) => m.id === second.message.id);
+    expect(seen?.replyTo?.attachment?.id).toBe(photos[1]);
+    // Ảnh của tin khác, hoặc chọn ảnh mà không kèm tin được trả lời: 400.
+    const other = await uploaded(principal, conv, 'khac.png', 'image/png');
+    const lone = await h.customers.chat.send(A().id, viewer, conv, { body: 'ảnh khác', attachmentIds: [other] });
+    await rejects(sv.chat.send(sv.tenantId, sv.viewer, conv, { body: 'sai', replyToId: album.message.id, replyToAttachmentId: other }), 400);
+    await rejects(sv.chat.send(sv.tenantId, sv.viewer, conv, { body: 'thiếu tin', replyToAttachmentId: photos[0] }), 400);
+    expect((await sv.chat.send(sv.tenantId, sv.viewer, conv, { body: 'tin lẻ', replyToId: lone.message.id })).message.replyTo).toMatchObject({ excerpt: 'ảnh khác', text: 'ảnh khác', attachment: { id: other }, attachmentCount: 1 });
+    // Tin gốc thu hồi: trích dẫn "đã thu hồi", không còn ảnh; trả lời tin đã thu hồi kèm ảnh cũ thì bỏ qua ảnh.
+    await h.customers.chat.recall(A().id, viewer, album.message.id);
+    const after = (await sv.chat.page(sv.tenantId, sv.viewer, conv, {})).messages.find((m) => m.id === second.message.id);
+    expect(after?.replyTo).toMatchObject({ isDeleted: true, excerpt: '', attachment: null });
+    const late = await sv.chat.send(sv.tenantId, sv.viewer, conv, { body: 'muộn', replyToId: album.message.id, replyToAttachmentId: photos[2] });
+    expect(late.message.replyTo).toMatchObject({ isDeleted: true, attachment: null });
+  });
+
   it('ghi âm/quay video được nhận; cờ "chỉ khách đã xác minh gửi tệp" chặn tài liệu của khách vãng lai nhưng vẫn cho ảnh/âm thanh/video', async () => {
     const { principal, conv, accountId } = await pair();
     await uploaded(principal, conv, 'ghi-am.webm', 'audio/webm');

@@ -1,4 +1,5 @@
 import {
+  buildChatReplyPreview,
   CHAT_COMPANY_TITLE,
   isChatReaction,
   type ChatAttachmentView,
@@ -820,18 +821,23 @@ interface MessageRow {
   is_deleted: boolean;
   created_at: Date;
   updated_at: Date;
+  /** Ảnh/tệp của tin gốc được trả lời (migration 0069); null khi trả lời cả tin hoặc tenant chưa có cột. */
+  reply_attachment_id: string | null;
   r_id: string | null;
   r_sender_id: string | null;
   r_body: string | null;
   r_is_deleted: boolean | null;
-  r_attachments: string | null;
 }
 
+/**
+ * `reply_attachment_id` đọc qua `to_jsonb` để tenant CHƯA chạy migration 0069 vẫn tải được tin (ra null: trích dẫn lấy ảnh đầu), như
+ * `group_settings`. Tệp của tin gốc (ảnh thu nhỏ trong trích dẫn) lấy chung lượt với tệp của các tin ở `hydrate`.
+ */
 const MESSAGE_SELECT = `
   SELECT m.id, m.conversation_id, m.sender_id, m.kind, m.body, m.mentions, m.reply_to_id, m.client_id,
          m.system_event, m.call_meta, m.location_meta, m.sticker_id, m.is_edited, m.is_deleted, m.created_at, m.updated_at,
-         r.id AS r_id, r.sender_id AS r_sender_id, r.body AS r_body, r.is_deleted AS r_is_deleted,
-         (SELECT count(*) FROM chat_schema.attachments ra WHERE ra.message_id = r.id) AS r_attachments
+         to_jsonb(m)->>'reply_to_attachment_id' AS reply_attachment_id,
+         r.id AS r_id, r.sender_id AS r_sender_id, r.body AS r_body, r.is_deleted AS r_is_deleted
     FROM chat_schema.messages m
     LEFT JOIN chat_schema.messages r ON r.id = m.reply_to_id`;
 
@@ -998,11 +1004,14 @@ export async function loadMessageView(db: ChatDb, id: string): Promise<ChatMessa
 async function hydrate(db: ChatDb, rows: readonly MessageRow[]): Promise<ChatMessageView[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((row) => row.id);
+  // Tin gốc của các tin trả lời (chưa thu hồi): lấy tệp cùng lượt để trích dẫn có ảnh thu nhỏ đúng ảnh được trả lời.
+  const replied = rows.flatMap((row) => (row.r_id && !row.r_is_deleted ? [row.r_id] : []));
+  const owners = [...new Set([...ids, ...replied])];
   const [attachments, reactions] = await Promise.all([
     db.query<{ id: string; message_id: string; file_name: string; content_type: string; size_bytes: string; is_image: boolean }>(
       `SELECT id, message_id, file_name, content_type, size_bytes, is_image
          FROM chat_schema.attachments WHERE message_id = ANY($1::uuid[]) ORDER BY created_at, id`,
-      [ids],
+      [owners],
     ),
     db.query<{ message_id: string; reaction: string; user_ids: string[] }>(
       `SELECT message_id, reaction, array_agg(user_id ORDER BY created_at) AS user_ids
@@ -1032,13 +1041,17 @@ async function hydrate(db: ChatDb, rows: readonly MessageRow[]): Promise<ChatMes
     body: row.is_deleted ? '' : row.body,
     mentions: row.is_deleted ? [] : (row.mentions ?? []),
     replyTo: row.r_id
-      ? {
-          id: row.r_id,
-          senderId: row.r_sender_id as string,
-          excerpt: row.r_is_deleted ? '' : excerptOf(row.r_body ?? ''),
-          isDeleted: Boolean(row.r_is_deleted),
-          hasAttachments: !row.r_is_deleted && Number(row.r_attachments ?? 0) > 0,
-        }
+      ? buildChatReplyPreview(
+          {
+            id: row.r_id,
+            senderId: row.r_sender_id as string,
+            body: row.r_body ?? '',
+            isDeleted: Boolean(row.r_is_deleted),
+            attachments: filesOf.get(row.r_id) ?? [],
+          },
+          row.reply_attachment_id,
+          excerptOf,
+        )
       : null,
     attachments: row.is_deleted ? [] : (filesOf.get(row.id) ?? []),
     reactions: row.is_deleted ? [] : (reactionsOf.get(row.id) ?? []),
@@ -1084,15 +1097,23 @@ export interface StorageFeatures {
   readonly clientKeys: boolean;
   /** Cột `messages.has_link` (thay chỉ mục điều kiện theo `body`). */
   readonly hasLink: boolean;
+  /** Cột `messages.reply_to_attachment_id` (migration 0069): lưu được ảnh/tệp cụ thể mà tin trả lời trích. */
+  readonly replyAttachment: boolean;
 }
 
 export async function storageFeatures(db: ChatDb): Promise<StorageFeatures> {
-  const result = await db.query<{ keys: boolean; has_link: boolean }>(
+  const result = await db.query<{ keys: boolean; has_link: boolean; reply_attachment: boolean }>(
     `SELECT to_regclass('chat_schema.message_client_keys') IS NOT NULL AS keys,
             EXISTS (SELECT 1 FROM information_schema.columns
-                     WHERE table_schema = 'chat_schema' AND table_name = 'messages' AND column_name = 'has_link') AS has_link`,
+                     WHERE table_schema = 'chat_schema' AND table_name = 'messages' AND column_name = 'has_link') AS has_link,
+            EXISTS (SELECT 1 FROM information_schema.columns
+                     WHERE table_schema = 'chat_schema' AND table_name = 'messages' AND column_name = 'reply_to_attachment_id') AS reply_attachment`,
   );
-  return { clientKeys: Boolean(result.rows[0]?.keys), hasLink: Boolean(result.rows[0]?.has_link) };
+  return {
+    clientKeys: Boolean(result.rows[0]?.keys),
+    hasLink: Boolean(result.rows[0]?.has_link),
+    replyAttachment: Boolean(result.rows[0]?.reply_attachment),
+  };
 }
 
 /**
@@ -1152,6 +1173,8 @@ export async function insertMessage(
     readonly locationMeta?: StoredLocation;
     /** Tin nhãn dán (migration 0048); chỉ truyền khi gửi nhãn dán. */
     readonly stickerId?: string;
+    /** Ảnh/tệp cụ thể của tin `replyToId` được trả lời (migration 0069); chỉ truyền khi tenant đã có cột và người gửi chọn một ảnh. */
+    readonly replyToAttachmentId?: string;
   },
 ): Promise<{ id: string; createdAt: string }> {
   const columns = ['conversation_id', 'sender_id', 'kind', 'body', 'mentions', 'reply_to_id', 'client_id', 'system_event'];
@@ -1185,6 +1208,11 @@ export async function insertMessage(
     values.push(input.stickerId);
     columns.push('sticker_id');
     placeholders.push(`$${values.length}::text`);
+  }
+  if (input.replyToAttachmentId) {
+    values.push(input.replyToAttachmentId);
+    columns.push('reply_to_attachment_id');
+    placeholders.push(`$${values.length}::uuid`);
   }
   const result = await db.query<{ id: string; created_at: Date }>(
     `INSERT INTO chat_schema.messages (${columns.join(', ')}) VALUES (${placeholders.join(', ')}) RETURNING id, created_at`,

@@ -264,6 +264,7 @@ Biến môi trường mới (đợt trước): `CONNECT_PERSONAL_LINK_HOURS` (ap
 | `0063-connect-quan-ly-hoi-thoai.sql` | phân công, nhãn, ghi chú nội bộ, audit |
 | `0067-connect-goi-khach.sql` | thẻ cuộc gọi (`kind = 'call'`, `call_meta`, một thẻ mỗi callId), `voip_token`/`apns_sandbox` cho thiết bị khách. Chạy TRƯỚC api/worker mới |
 | `0064-connect-chat-ngang-bang.sql` | trả lời/sửa/thu hồi/nhắc tên, cảm xúc, ghim, tuỳ chọn hội thoại, vai trò nhóm, thiết lập nhóm, yêu cầu vào nhóm, ghi chú nhóm, bình chọn |
+| `0069-chat-tra-loi-anh.sql` | cột `messages.reply_to_attachment_id` (có thể rỗng) ở cả `chat_schema` và `connect_schema`: trả lời đúng một ảnh trong album. Api đọc qua `to_jsonb` nên DB chưa chạy vẫn chạy (trích ảnh đầu); chạy TRƯỚC api mới để lưu được ảnh đã chọn |
 | `migrations/platform/0031-svn-connect.sql` | cấu hình Zalo OA (mã hoá), thông số OTP, ghi đè theo tenant, nhật ký OTP, danh tính khách, phiên danh tính, OTP, ghép thiết bị, audit danh tính |
 
 Bảng `0064` cho nhóm vai trò/thiết lập/ghi chú nhóm/bình chọn/yêu cầu vào nhóm đã có nhưng API/giao diện chưa làm (xem mục 9).
