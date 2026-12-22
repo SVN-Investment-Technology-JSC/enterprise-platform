@@ -16,7 +16,7 @@ import {
 } from '../domain/testinghub-inbound.js';
 import { applyQuoteAdjustments } from '../domain/quote-totals.js';
 import { quoteTotals } from '../domain/quote-version.js';
-import { writeAuditLog } from './audit-log.js';
+import { writeAuditLog, type CrmSqlClient } from './audit-log.js';
 import type { CrmDatabase } from './crm.database.js';
 import { TestinghubUnavailableError, type TestinghubChange, type TestinghubClient } from './http-testinghub-client.js';
 import { insertQuote, QUOTE_AUDIT_ENTITY, type PostgresQuoteStore } from './postgres-quote.store.js';
@@ -45,9 +45,6 @@ interface InboundRow {
   external_id: string;
   root_id: string | null;
   version_no: number;
-  quote_id: string | null;
-  detail_hash: string | null;
-  attempts: number;
 }
 
 interface LinkedVersion {
@@ -59,6 +56,10 @@ interface LinkedVersion {
   quote_status: QuoteStatus;
   converted_at: Date | null;
   owner_user_id: string;
+  /** Mã băm nội dung phiếu đã ghi vào phiên bản hiện tại; rỗng là chưa ghi xong. */
+  external_hash: string | null;
+  /** Tên khách trên phiếu lúc ghi gần nhất. */
+  inbound_customer: string | null;
 }
 
 /** Không ghi được phiếu thành báo giá: lý do ghi vào hàng đợi, thử lại sau. */
@@ -77,7 +78,9 @@ export interface TestinghubInboundResult {
  * - phiếu đã liên kết đổi nội dung khi phiên bản ERP còn Nháp thì ghi lại tại chỗ; trạng thái luôn theo phiếu (nháp →
  *   Nháp, đã chốt → Khách chấp nhận, đã huỷ → Khách từ chối);
  * - bản điều chỉnh (bản 2 trở đi): bản trước chưa chốt thì thành phiên bản mới của cùng báo giá; bản trước đã chốt thì
- *   thành báo giá mới liên kết báo giá cũ.
+ *   thành báo giá mới liên kết báo giá cũ; bản trước chưa sang ERP (bỏ dở) thì thành báo giá mới. Đã có bản mới hơn ở
+ *   ERP thì bản cũ không ghi nữa.
+ * Báo giá và liên kết phiếu ghi trong cùng một transaction, nên lượt lỗi giữa chừng được làm tiếp, không tạo trùng.
  * Báo giá này bị chặn sửa ở ERP (`QUOTE_MANAGED_BY_TESTINGHUB`).
  */
 export class TestinghubInbound {
@@ -89,7 +92,8 @@ export class TestinghubInbound {
    */
   async enqueue(pool: Pool, items: readonly TestinghubChange[], enabledAt: Date): Promise<number> {
     let queued = 0;
-    for (const item of items) {
+    // Bản 1 trước: bản điều chỉnh chỉ nhận khi đã biết nhóm phiếu, mà danh sách xếp theo lần đổi cuối.
+    for (const item of [...items].sort((left, right) => left.versionNo - right.versionNo)) {
       if (item.externalRef) continue;
       const root = item.rootVolumeListId ?? item.volumeListId;
       const known = await pool.query(
@@ -117,7 +121,7 @@ export class TestinghubInbound {
   /** Ghi các phiếu đến hạn trong hàng đợi. Không gọi được Testinghub thì ném `TestinghubUnavailableError` (dừng lượt). */
   async process(tenantId: string, pool: Pool): Promise<TestinghubInboundResult> {
     const due = await pool.query<InboundRow>(
-      `SELECT external_id, root_id, version_no, quote_id, detail_hash, attempts
+      `SELECT external_id, root_id, version_no
          FROM crm_schema.external_inbound
         WHERE system = $1 AND status <> 'DONE' AND next_attempt_at <= now()
         ORDER BY root_id, version_no, external_id
@@ -134,14 +138,9 @@ export class TestinghubInbound {
           await this.closeRemoved(tenantId, row);
           continue;
         }
-        const hash = inboundDetailHash(detail);
-        if (row.quote_id && row.detail_hash === hash) {
-          await this.done(pool, row.external_id, row.quote_id, hash, detail);
-          continue;
-        }
-        const quoteId = await this.write(tenantId, pool, detail, hash);
-        await this.done(pool, row.external_id, quoteId, hash, detail);
-        written += 1;
+        const result = await this.write(tenantId, pool, detail, inboundDetailHash(detail));
+        await this.done(pool, row.external_id, result.quoteId, detail);
+        if (result.changed) written += 1;
       } catch (error) {
         if (error instanceof TestinghubUnavailableError) throw error;
         const reason = error instanceof InboundProblem ? error.message : `Lỗi ghi báo giá: ${(error as Error).message}`;
@@ -158,21 +157,21 @@ export class TestinghubInbound {
     return { written, failed };
   }
 
-  private async done(pool: Pool, externalId: string, quoteId: string, hash: string, detail: TestinghubVolumeDetail) {
-    const title = inboundTitle(detail);
+  private async done(pool: Pool, externalId: string, quoteId: string, detail: TestinghubVolumeDetail) {
     await pool.query(
       `UPDATE crm_schema.external_inbound
-          SET status = 'DONE', quote_id = $3, detail_hash = $4, title = $5, error = NULL, updated_at = now()
+          SET status = 'DONE', quote_id = $3, title = $4, customer_name = $5, error = NULL, updated_at = now()
         WHERE system = $1 AND external_id = $2`,
-      [SYSTEM, externalId, quoteId, hash, title],
+      [SYSTEM, externalId, quoteId, inboundTitle(detail), detail.customerName.slice(0, 500)],
     );
   }
 
-  /** Phiếu không còn bên Testinghub: báo giá đã liên kết thành Khách từ chối (nếu chưa chuyển hợp đồng). */
+  /** Phiếu không còn bên Testinghub: báo giá đã liên kết thành Khách từ chối. */
   private async closeRemoved(tenantId: string, row: InboundRow): Promise<void> {
     const pool = await this.deps.database.pool(tenantId);
     const linked = await this.linkedVersion(pool, row.external_id);
-    if (linked && !linked.converted_at) await this.mirrorStatus(tenantId, linked, 'deleted', row.external_id);
+    if (linked?.converted_at) throw new InboundProblem('Phiếu đã xoá bên Testinghub nhưng báo giá đã chuyển thành hợp đồng.');
+    if (linked) await this.mirrorStatus(tenantId, linked, 'deleted', row.external_id);
     await pool.query(
       `UPDATE crm_schema.external_inbound SET status = 'DONE', error = NULL, updated_at = now() WHERE system = $1 AND external_id = $2`,
       [SYSTEM, row.external_id],
@@ -182,78 +181,130 @@ export class TestinghubInbound {
   private async linkedVersion(pool: Pool, externalId: string): Promise<LinkedVersion | null> {
     const result = await pool.query<LinkedVersion>(
       `SELECT v.id AS version_id, v.quote_id, v.version_no, v.status AS version_status, q.current_version, q.status AS quote_status,
-              q.converted_at, q.owner_user_id
+              q.converted_at, q.owner_user_id, q.external_hash, i.customer_name AS inbound_customer
          FROM crm_schema.quote_versions v JOIN crm_schema.quotes q ON q.id = v.quote_id
+         LEFT JOIN crm_schema.external_inbound i ON i.system = $2 AND i.external_id = v.external_id
         WHERE v.external_id = $1`,
-      [externalId],
+      [externalId, SYSTEM],
     );
     return result.rows[0] ?? null;
   }
 
-  private async write(tenantId: string, pool: Pool, detail: TestinghubVolumeDetail, hash: string): Promise<string> {
+  private async write(
+    tenantId: string,
+    pool: Pool,
+    detail: TestinghubVolumeDetail,
+    hash: string,
+  ): Promise<{ readonly quoteId: string; readonly changed: boolean }> {
+    const linked = await this.linkedVersion(pool, detail.id);
+    if (linked && linked.version_no !== linked.current_version) return this.outdated(linked.quote_id, linked.version_status, detail);
+    if (linked && linked.external_hash === hash && linked.quote_status === inboundQuoteStatus(detail.status)) {
+      await this.markQuote(pool, linked.quote_id, detail, hash);
+      return { quoteId: linked.quote_id, changed: false };
+    }
+    if (linked?.converted_at) throw new InboundProblem('Phiếu đổi sau khi báo giá đã chuyển thành hợp đồng; báo giá giữ nguyên.');
+    if (!linked) {
+      const newer = await this.groupVersion(pool, detail, 'newer');
+      if (newer) return this.outdated(newer.quote_id, null, detail);
+    }
+
+    if (!linked || linked.external_hash !== hash) {
+      const materials = await this.materialsOf(tenantId, detail);
+      const target = linked ?? (await this.createLinked(tenantId, pool, detail, materials));
+      // Phiếu mở lại rồi sửa giữa hai lượt: về Nháp trước, ghi nội dung, rồi mới áp trạng thái của phiếu.
+      if (target.version_status !== 'DRAFT') await this.mirrorStatus(tenantId, target, 'draft', detail.id);
+      if (target.inbound_customer !== null && normalizePartyName(target.inbound_customer) !== normalizePartyName(detail.customerName)) {
+        const customerId = await this.customerFor(tenantId, pool, detail, target.owner_user_id);
+        await pool.query(`UPDATE crm_schema.quotes SET customer_id = $2 WHERE id = $1`, [target.quote_id, customerId]);
+      }
+      await this.writeVersion(tenantId, target.quote_id, target.version_no, 'IN_PLACE', detail, materials, target.owner_user_id);
+    }
+    const current = await this.requireLinked(pool, detail.id);
+    await this.markQuote(pool, current.quote_id, detail, hash);
+    await this.mirrorStatus(tenantId, current, detail.status, detail.id);
+    return { quoteId: current.quote_id, changed: true };
+  }
+
+  /** Bản cũ của phiếu khi báo giá đã theo bản mới hơn: không ghi; bản cũ được chốt thì báo để xử lý bên Testinghub. */
+  private outdated(quoteId: string, versionStatus: QuoteStatus | null, detail: TestinghubVolumeDetail) {
+    if (detail.status === 'confirmed' && versionStatus !== 'ACCEPTED') {
+      throw new InboundProblem(`Bản ${detail.versionNo} được chốt nhưng báo giá đang theo bản mới hơn của phiếu.`);
+    }
+    return { quoteId, changed: false };
+  }
+
+  /** Mặt hàng Kho của mọi mã giá trong phiếu; phiếu chưa đủ hoặc Kho thiếu mã thì báo lý do. */
+  private async materialsOf(tenantId: string, detail: TestinghubVolumeDetail): Promise<ReadonlyMap<string, CatalogMaterial>> {
+    if (!detail.devices.some((device) => device.indicators.length)) throw new InboundProblem('Phiếu chưa có chỉ tiêu nào.');
     const problems = inboundIndicatorProblems(detail);
-    if (!detail.devices.length || !detail.devices.some((device) => device.indicators.length)) throw new InboundProblem('Phiếu chưa có chỉ tiêu nào.');
     if (problems.length) throw new InboundProblem(`Phiếu chưa đủ: ${problems.slice(0, 5).join('; ')}${problems.length > 5 ? '…' : ''}.`);
     const codes = inboundPriceCodes(detail);
     const materials = await this.deps.materialsByCode(tenantId, codes);
     const missing = codes.filter((code) => !materials.has(code));
     if (missing.length) throw new InboundProblem(`Mã dịch vụ chưa có trong danh mục Kho ERP: ${missing.join(', ')}.`);
+    return materials;
+  }
 
-    const linked = await this.linkedVersion(pool, detail.id);
-    if (linked) {
-      // Nội dung chỉ ghi lại khi phiên bản ERP là phiên bản hiện tại và còn Nháp; trạng thái luôn theo phiếu.
-      if (linked.version_no === linked.current_version && linked.version_status === 'DRAFT') {
-        await this.writeVersion(tenantId, linked.quote_id, linked.version_no, 'IN_PLACE', detail, materials, linked.owner_user_id);
-      }
-      await this.markQuote(pool, linked.quote_id, detail, hash);
-      if (!linked.converted_at) await this.mirrorStatus(tenantId, await this.requireLinked(pool, detail.id), detail.status, detail.id);
-      return linked.quote_id;
-    }
-
+  /**
+   * Phiên bản Nháp mới gắn phiếu `detail.id`: phiên bản kế tiếp của báo giá bản trước (chưa chốt), hoặc báo giá mới. Báo
+   * giá mới và liên kết phiếu ghi cùng transaction; nội dung ghi sau, lỗi thì lượt sau ghi tiếp vào đúng phiên bản này.
+   */
+  private async createLinked(
+    tenantId: string,
+    pool: Pool,
+    detail: TestinghubVolumeDetail,
+    materials: ReadonlyMap<string, CatalogMaterial>,
+  ): Promise<LinkedVersion> {
     const owner = await this.ownerOf(tenantId, detail);
-    const previous = detail.versionNo > 1 ? await this.previousLinked(pool, detail) : null;
-    if (detail.versionNo > 1 && !previous) throw new InboundProblem('Bản trước của phiếu chưa sang ERP.');
-    let quoteId: string;
+    const previous = detail.versionNo > 1 ? await this.groupVersion(pool, detail, 'older') : null;
     if (previous && previous.quote_status !== 'ACCEPTED') {
-      // Bản trước chưa chốt: bản điều chỉnh là phiên bản mới của cùng báo giá.
-      quoteId = previous.quote_id;
-      await this.writeVersion(tenantId, quoteId, previous.current_version, 'NEW_VERSION', detail, materials, owner);
-    } else {
-      const customerId = await this.customerFor(tenantId, pool, detail, owner);
-      quoteId = await this.deps.database.transaction(tenantId, (client) =>
-        insertQuote(
-          client,
-          {
-            opportunityId: null,
-            customerId,
-            ownerUserId: owner,
-            validUntil: null,
-            note: detail.note,
-            quoteName: detail.scopeName || null,
-            quoteDate: detail.receivedDate,
-          },
-          owner,
-        ),
+      // Báo giá này không sửa được ở ERP, nên phiên bản hiện tại chưa gắn phiếu chỉ có thể do lượt trước lỗi giữa chừng.
+      const pending = await pool.query(
+        `SELECT 1 FROM crm_schema.quote_versions WHERE quote_id = $1 AND version_no = $2 AND external_id IS NULL`,
+        [previous.quote_id, previous.current_version],
       );
-      await this.writeVersion(tenantId, quoteId, 1, 'IN_PLACE', detail, materials, owner);
+      if (!pending.rowCount) await this.writeVersion(tenantId, previous.quote_id, previous.current_version, 'NEW_VERSION', detail, materials, owner);
+      await this.deps.database.transaction(tenantId, (client) => this.linkCurrent(client, previous.quote_id, detail));
+      return this.requireLinked(pool, detail.id);
+    }
+    const customerId = await this.customerFor(tenantId, pool, detail, owner);
+    await this.deps.database.transaction(tenantId, async (client) => {
+      const quoteId = await insertQuote(
+        client,
+        {
+          opportunityId: null,
+          customerId,
+          ownerUserId: owner,
+          validUntil: null,
+          note: detail.note,
+          quoteName: detail.scopeName.slice(0, 300) || null,
+          quoteDate: detail.receivedDate,
+        },
+        owner,
+      );
+      await this.linkCurrent(client, quoteId, detail);
       if (previous) {
-        // Bản trước đã chốt: báo giá mới, liên kết hai chiều với báo giá cũ.
-        await pool.query(
+        // Bản trước đã chốt: liên kết hai chiều với báo giá cũ.
+        await client.query(
           `INSERT INTO crm_schema.quote_links (quote_id, target_type, target_id, created_by)
            VALUES ($1, 'QUOTE', $2, $3), ($2, 'QUOTE', $1, $3)
            ON CONFLICT (quote_id, target_type, target_id) DO NOTHING`,
           [quoteId, previous.quote_id, owner],
         );
       }
-    }
-    const current = await pool.query<{ version_id: string }>(
-      `SELECT v.id AS version_id FROM crm_schema.quote_versions v JOIN crm_schema.quotes q ON q.id = v.quote_id AND v.version_no = q.current_version
-        WHERE q.id = $1`,
-      [quoteId],
+    });
+    return this.requireLinked(pool, detail.id);
+  }
+
+  /** Gắn phiếu vào phiên bản hiện tại của báo giá; mã băm để rỗng tới khi ghi xong nội dung. */
+  private async linkCurrent(client: CrmSqlClient, quoteId: string, detail: TestinghubVolumeDetail): Promise<void> {
+    await client.query(
+      `UPDATE crm_schema.quote_versions v SET external_id = $2
+         FROM crm_schema.quotes q WHERE q.id = $1 AND v.quote_id = q.id AND v.version_no = q.current_version`,
+      [quoteId, detail.id],
     );
-    await pool.query(`UPDATE crm_schema.quote_versions SET external_id = $2 WHERE id = $1`, [current.rows[0].version_id, detail.id]);
-    await this.markQuote(pool, quoteId, detail, hash);
-    await writeAuditLog(pool, {
+    await this.markQuote(client, quoteId, detail, null);
+    await writeAuditLog(client, {
       entityType: QUOTE_AUDIT_ENTITY,
       entityId: quoteId,
       action: 'testinghub-created',
@@ -261,8 +312,6 @@ export class TestinghubInbound {
       reason: `Phiếu #${detail.id}${detail.code ? ` (${detail.code})` : ''}`,
       metadata: { volumeListId: detail.id, versionNo: detail.versionNo },
     });
-    await this.mirrorStatus(tenantId, await this.requireLinked(pool, detail.id), detail.status, detail.id);
-    return quoteId;
   }
 
   private async requireLinked(pool: Pool, externalId: string): Promise<LinkedVersion> {
@@ -271,20 +320,20 @@ export class TestinghubInbound {
     return linked;
   }
 
-  /** Bản trước gần nhất (cùng nhóm, số bản nhỏ hơn) đã sang ERP. */
-  private async previousLinked(pool: Pool, detail: TestinghubVolumeDetail): Promise<LinkedVersion | null> {
-    const root = detail.rootId ?? detail.id;
-    const previous = await pool.query<{ external_id: string }>(
-      `SELECT external_id FROM crm_schema.external_inbound
-        WHERE system = $1 AND (root_id = $2 OR external_id = $2) AND version_no < $3 AND quote_id IS NOT NULL
-        ORDER BY version_no DESC LIMIT 1`,
-      [SYSTEM, root, detail.versionNo],
+  /** Bản liền trước (`older`) hoặc mới nhất phía sau (`newer`) của cùng nhóm phiếu đã sang ERP. */
+  private async groupVersion(pool: Pool, detail: TestinghubVolumeDetail, side: 'older' | 'newer'): Promise<LinkedVersion | null> {
+    const found = await pool.query<{ external_id: string }>(
+      `SELECT i.external_id
+         FROM crm_schema.external_inbound i JOIN crm_schema.quote_versions v ON v.external_id = i.external_id
+        WHERE i.system = $1 AND i.root_id = $2 AND i.version_no ${side === 'older' ? '<' : '>'} $3
+        ORDER BY i.version_no DESC LIMIT 1`,
+      [SYSTEM, detail.rootId ?? detail.id, detail.versionNo],
     );
-    return previous.rows[0] ? this.linkedVersion(pool, previous.rows[0].external_id) : null;
+    return found.rows[0] ? this.linkedVersion(pool, found.rows[0].external_id) : null;
   }
 
-  private async markQuote(pool: Pool, quoteId: string, detail: TestinghubVolumeDetail, hash: string): Promise<void> {
-    await pool.query(
+  private async markQuote(client: CrmSqlClient, quoteId: string, detail: TestinghubVolumeDetail, hash: string | null): Promise<void> {
+    await client.query(
       `UPDATE crm_schema.quotes
           SET external_system = $2, external_id = COALESCE(external_id, $3), external_origin = 'EXTERNAL', external_status = $4,
               external_hash = $5, external_synced_at = now(), external_error = NULL, external_error_at = NULL

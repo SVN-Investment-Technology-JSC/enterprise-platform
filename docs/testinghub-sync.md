@@ -40,11 +40,13 @@ Chỉ báo giá khách chấp nhận **sau lúc bật** mới gửi: lần chạ
 3. Trạng thái báo giá theo phiếu: nháp → Nháp, đã chốt → Khách chấp nhận, đã huỷ hoặc xoá → Khách từ chối. Phiếu sửa khi
    còn nháp thì báo giá ghi lại tại chỗ.
 4. Bản điều chỉnh: bản trước chưa chốt thì thành phiên bản mới của cùng báo giá; bản trước đã chốt thì thành **báo giá
-   mới** liên kết báo giá cũ (Đối tượng liên quan).
+   mới** liên kết báo giá cũ (Đối tượng liên quan). Bản trước bỏ dở, chưa sang ERP thì bản mới thành báo giá riêng. Đã có
+   bản mới hơn ở ERP thì bản cũ không ghi nữa; bản cũ được chốt thì báo ở khung phiếu chưa sang.
 5. Báo giá này có nhãn **Từ Testinghub #id** và bị chặn sửa, gửi duyệt, chuyển trạng thái, xoá ở ERP (409
    `QUOTE_MANAGED_BY_TESTINGHUB`); vẫn lập hợp đồng, đơn từ báo giá đã chấp nhận được.
 
-Phiếu chưa ghi được (mã giá chưa có trong danh mục Kho, chỉ tiêu chưa có đơn giá, không tìm được người phụ trách...)
+Phiếu chưa ghi được (mã giá chưa có trong danh mục Kho, chỉ tiêu chưa có đơn giá, không tìm được người phụ trách, phiếu
+đổi sau khi báo giá đã chuyển hợp đồng...)
 hiện ở khung **Phiếu Testinghub chưa sang báo giá** trên trang Báo giá kèm lý do. Job thử lại sau một giờ, hoặc ngay khi
 phiếu đổi bên Testinghub.
 

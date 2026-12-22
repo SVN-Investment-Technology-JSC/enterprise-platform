@@ -48,17 +48,14 @@ export function inboundQuoteStatus(status: string): Extract<QuoteStatus, 'DRAFT'
   return 'DRAFT';
 }
 
-/** Mã băm phần nội dung phiếu ghi vào báo giá; phiếu đổi mà mã băm như cũ thì không ghi lại. */
+/** Mã băm nội dung phiếu ghi vào báo giá (không gồm trạng thái); như cũ thì không ghi lại dòng, tổng. */
 export function inboundDetailHash(detail: TestinghubVolumeDetail): string {
   const content = {
-    status: detail.status,
-    customer: detail.customerName,
-    address: detail.customerAddress,
+    customer: normalizePartyName(detail.customerName),
     scope: detail.scopeName,
     received: detail.receivedDate,
     note: detail.note,
     discount: detail.discountPercent,
-    owner: detail.createdByEmail,
     devices: detail.devices.map((device) => [
       device.plantName,
       device.voltageKv,
