@@ -351,6 +351,9 @@ pub enum BridgeMessage {
     /// Icon phân hệ của web (Brand Studio) cho thanh điều hướng, ĐÃ LỌC SẠCH (`crate::brand_icons::clean`): `{<vị trí>: {key, viewBox, rootAttrs, defs, children}}`.
     BrandIcons(Value),
     Unread { internal: u32, work: u32 },
+    /// Số hội thoại khách (SVN Connect) có tin chưa đọc, cho huy hiệu khu "Khách hàng" (`{type:'customers-unread', count}`, do `ui/chat-inject.js` hỏi
+    /// `/api/platform/v1/connect/unread`). Chỉ hiện ở thanh điều hướng, KHÔNG cộng vào huy hiệu biểu tượng nổi (chat nội bộ đã gồm tin khách của mình).
+    CustomersUnread { count: u32 },
     Active { target: ChatTarget, visible: bool },
     OpenExternal(String),
     SessionExpired,
@@ -376,7 +379,7 @@ pub enum BridgeMessage {
     Calendar { available: bool },
     /// Người này có phân hệ Nhân sự (đơn từ) hay không (`{type:'requests', available}`, do `ui/chat-inject.js` gửi): app hiện/ẩn khu "Đơn từ".
     Requests { available: bool },
-    /// Người này có phân hệ Dự án & Công việc / Quy trình / Mạng nội bộ / Văn thư / Tài chính hay không (`{type:'projects'|'procedures'|'social'|'correspondence'|'crm'|'finance'|'inventory'|'maintenance'|'reports'|'mail', available}`, do `ui/chat-inject.js` gửi):
+    /// Người này có phân hệ Dự án & Công việc / Quy trình / Mạng nội bộ / Văn thư / Tài chính hay không (`{type:'projects'|'procedures'|'social'|'correspondence'|'crm'|'finance'|'inventory'|'maintenance'|'reports'|'mail'|'customers', available}`, do `ui/chat-inject.js` gửi):
     /// app hiện/ẩn khu tương ứng (`tab` luôn là một khu `Tab::is_module`).
     Module { tab: crate::panel::Tab, available: bool },
     /// Cuộc gọi trong trang chat: có cuộc gọi đến (app hiện khung chat lên), đang gọi, hay đã hết.
@@ -446,6 +449,7 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
     };
     Some(match object.get("type")?.as_str()? {
         "unread" => BridgeMessage::Unread { internal: count("internal")?, work: count("work")? },
+        "customers-unread" => BridgeMessage::CustomersUnread { count: count("count")? },
         "active" => {
             let tab = ChatTab::parse(object.get("tab")?.as_str()?)?;
             let (conversation, work) = (id("conversation")?, id("work")?);
@@ -473,7 +477,7 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
         "meetings" => BridgeMessage::Meetings { available: object.get("available")?.as_bool()? },
         "calendar" => BridgeMessage::Calendar { available: object.get("available")?.as_bool()? },
         "requests" => BridgeMessage::Requests { available: object.get("available")?.as_bool()? },
-        kind @ ("projects" | "procedures" | "social" | "correspondence" | "crm" | "finance" | "inventory" | "maintenance" | "reports" | "mail") => {
+        kind @ ("projects" | "procedures" | "social" | "correspondence" | "crm" | "finance" | "inventory" | "maintenance" | "reports" | "mail" | "customers") => {
             BridgeMessage::Module { tab: crate::panel::Tab::parse(kind)?, available: object.get("available")?.as_bool()? }
         }
         "work-detail" => BridgeMessage::WorkDetail {
@@ -583,6 +587,10 @@ pub const REPORTS_PAGE: &str = "/reports?desktop=1&tabs=1";
 pub const MAIL_PAGE: &str = "/mail?desktop=1&tabs=1";
 /// Cửa sổ soạn thư mới (nút "Thư mới" ở khay và menu chuột phải khu Thư): trang Mail mở sẵn khung soạn, trong cửa sổ riêng.
 pub const MAIL_COMPOSE_PATH: &str = "/mail?compose=new";
+/// - Khách hàng: ứng dụng lõi `/customers` (SVN Connect, hộp thư khách của nhân viên: Của tôi, Chờ nhận, Tất cả...) theo quyền như web; không phải phân hệ
+///   (script chèn báo theo `/api/platform/v1/connect/capabilities`: công ty bật Connect và người dùng `canView || canChat`). Trang chỉ ẩn khung web nhờ dấu
+///   `data-ep-desktop` của app; `desktop=1&tabs=1` như các khu khác (tên cửa sổ riêng nhận ra khu).
+pub const CUSTOMERS_PAGE: &str = "/customers?desktop=1&tabs=1";
 /// - Tài chính: cả phân hệ Tài chính (tổng quan, phiếu thu, phiếu chi, tài khoản, báo cáo) theo quyền như web; khoá phân hệ trong danh mục là `finance`.
 pub const FINANCE_PAGE: &str = "/modules/finance?desktop=1&tabs=1";
 
@@ -600,6 +608,7 @@ pub fn module_page(tab: crate::panel::Tab) -> Option<&'static str> {
         Tab::Maintenance => Some(MAINTENANCE_PAGE),
         Tab::Reports => Some(REPORTS_PAGE),
         Tab::Mail => Some(MAIL_PAGE),
+        Tab::Customers => Some(CUSTOMERS_PAGE),
         Tab::Requests => Some(HRM_PAGE),
         _ => None,
     }
@@ -616,7 +625,7 @@ pub fn module_tab_of_page(path: &str) -> Option<crate::panel::Tab> {
         return None;
     }
     let bare = bare.trim_end_matches('/');
-    [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Crm, Tab::Finance, Tab::Inventory, Tab::Maintenance, Tab::Reports, Tab::Mail, Tab::Requests].into_iter().find(|tab| module_page(*tab).is_some_and(|page| key(page) == bare))
+    [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Crm, Tab::Finance, Tab::Inventory, Tab::Maintenance, Tab::Reports, Tab::Mail, Tab::Customers, Tab::Requests].into_iter().find(|tab| module_page(*tab).is_some_and(|page| key(page) == bare))
 }
 /// - Công văn: xem và xử lý công văn đi/đến của Văn thư; trang mở từ thông báo; khu Tài liệu không còn thẻ này (đã có khu Văn thư).
 pub const LETTERS_PAGE: &str = "/modules/correspondence/desktop/cong-van?embed=1";
@@ -846,6 +855,23 @@ pub fn reading_now(active: Option<&ChatTarget>, page_visible: bool, panel_focuse
         return false;
     };
     target.thread().is_some() && active.tab == target.tab && active.thread() == target.thread()
+}
+
+/// Người dùng đang đọc đúng hội thoại KHÁCH (SVN Connect) của tin này ở khu "Khách hàng" (trang `/customers` nhúng báo `active` với `conversation` là
+/// mã hội thoại khách; khu đang hiện và khung được chọn). Tin khách tới trợ lý là thông báo loại chat với liên kết `/dashboard#chat/<mã hội thoại>`
+/// (realtime-api `draftsFromConnect`), cùng dạng với chat nội bộ, nên so như `reading_now` với tab Chat nội bộ.
+pub fn reading_customer(active: Option<&str>, page_visible: bool, focused: bool, link: &str) -> bool {
+    let Some(id) = active.filter(|id| valid_thread_id(id)) else { return false };
+    reading_now(Some(&ChatTarget { tab: ChatTab::Internal, conversation: Some(id.to_owned()), work: None }), page_visible, focused, link)
+}
+
+/// Trang của khu Khách hàng, mở lại ĐÚNG hội thoại đang xem (nạp lại sau khi đăng nhập lại): `CUSTOMERS_PAGE` thêm `&conversation=<mã>`; mã không hợp
+/// lệ hoặc không có thì trang khu như thường.
+pub fn customers_page(conversation: Option<&str>) -> String {
+    match conversation.filter(|id| valid_thread_id(id)) {
+        Some(id) => format!("{CUSTOMERS_PAGE}&conversation={}", encode_query(id)),
+        None => CUSTOMERS_PAGE.to_owned(),
+    }
 }
 
 /// Chữ của huy hiệu: 0 → không hiện, quá 99 → `99+`.
@@ -1210,6 +1236,33 @@ mod tests {
     }
 
     #[test]
+    fn hoi_thoai_khach_dang_mo_cung_khong_bao_trung_va_mo_lai_dung_cho() {
+        // Trang chat (tab Khách hàng của khung chat) báo `active` với mã hội thoại KHÁCH: cùng đường với chat nội bộ, không phân biệt.
+        let message = format!(r#"{{"type":"active","tab":"internal","conversation":"{P}","visible":true}}"#);
+        let Some(BridgeMessage::Active { target, visible: true }) = parse_bridge(&message) else { panic!("phải nhận tin active") };
+        assert_eq!(target, internal(P));
+        // Tin khách tới trợ lý (`draftsFromConnect`): `/dashboard#chat/<mã hội thoại khách>` → không toast khi đang đọc đúng hội thoại đó.
+        let link = format!("/dashboard#chat/{P}");
+        assert!(reading_now(Some(&target), true, true, &link));
+        assert!(!reading_now(Some(&target), true, true, &format!("/dashboard#chat/{D}")), "khách khác vẫn báo");
+        // Hết phiên / tải lại trang chat: xin phiên với `next` mở lại đúng hội thoại khách đang xem.
+        assert_eq!(chat_path(&target), format!("/desktop/chat?embed=1&tab=internal&conversation={P}"));
+        // Khu Khách hàng (trang `/customers` nhúng) báo hội thoại đang mở: cũng không toast trùng khi khu đang hiện và khung được chọn.
+        assert!(reading_customer(Some(P), true, true, &link));
+        assert!(!reading_customer(Some(P), false, true, &link), "khu đang ẩn");
+        assert!(!reading_customer(Some(P), true, false, &link), "khung không được chọn / không ở khu Khách hàng");
+        assert!(!reading_customer(Some(D), true, true, &link), "hội thoại khác");
+        assert!(!reading_customer(None, true, true, &link));
+        assert!(!reading_customer(Some("a b"), true, true, "/dashboard#chat/a b"), "mã không hợp lệ");
+        assert!(!reading_customer(Some(P), true, true, &format!("/dashboard#chat/work/{P}")), "chat công việc không phải hội thoại khách");
+        // Nạp lại khu Khách hàng (sau đăng nhập lại) mở lại đúng hội thoại.
+        assert_eq!(customers_page(Some(P)), format!("/customers?desktop=1&tabs=1&conversation={P}"));
+        assert_eq!(customers_page(None), CUSTOMERS_PAGE);
+        assert_eq!(customers_page(Some("x&y=1 2")), CUSTOMERS_PAGE);
+        assert!(crate::route::is_page(&customers_page(Some(P))));
+    }
+
+    #[test]
     fn trang_nhung_cua_lich_don_tu_cong_van_la_hop_dong_co_dinh() {
         assert_eq!(CALENDAR_PAGE, "/desktop/lich?embed=1");
         assert_eq!(REQUESTS_PAGE, "/modules/hrm/desktop/don-tu?embed=1");
@@ -1289,6 +1342,12 @@ mod tests {
         assert_eq!(parse_bridge(r#"{"type":"inventory","available":true}"#), Some(BridgeMessage::Module { tab: crate::panel::Tab::Inventory, available: true }));
         assert_eq!(parse_bridge(r#"{"type":"maintenance","available":false}"#), Some(BridgeMessage::Module { tab: crate::panel::Tab::Maintenance, available: false }));
         assert_eq!(parse_bridge(r#"{"type":"finance","available":true}"#), Some(BridgeMessage::Module { tab: crate::panel::Tab::Finance, available: true }));
+        assert_eq!(parse_bridge(r#"{"type":"customers","available":true}"#), Some(BridgeMessage::Module { tab: crate::panel::Tab::Customers, available: true }));
+        assert_eq!(parse_bridge(r#"{"type":"customers-unread","count":4}"#), Some(BridgeMessage::CustomersUnread { count: 4 }));
+        assert_eq!(parse_bridge(r#"{"type":"customers-unread","count":-1}"#), None);
+        assert_eq!(parse_bridge(r#"{"type":"customers-unread","count":"4"}"#), None);
+        assert_eq!(parse_bridge(r#"{"type":"customers-unread"}"#), None);
+        assert_eq!(parse_bridge(r#"{"type":"customers-unread","count":2000000}"#), None, "số vô lý bị bỏ");
         assert_eq!(parse_bridge(r#"{"type":"social","available":"yes"}"#), None);
         assert_eq!(parse_bridge(r#"{"type":"calendar"}"#), None);
         assert_eq!(parse_bridge(r#"{"type":"requests","available":"yes"}"#), None);
@@ -1447,6 +1506,7 @@ mod module_tabs_tests {
         assert_eq!(module_page(Tab::Requests), Some("/modules/hrm?desktop=1&tabs=1"));
         assert_eq!(module_page(Tab::Reports), Some("/reports?desktop=1&tabs=1"));
         assert_eq!(module_page(Tab::Mail), Some("/mail?desktop=1&tabs=1"));
+        assert_eq!(module_page(Tab::Customers), Some("/customers?desktop=1&tabs=1"));
         for tab in crate::panel::ALL_TABS {
             assert_eq!(module_page(tab).is_some(), tab.is_module(), "{tab:?}");
             assert_eq!(tab.is_tool(), tab.is_module() || matches!(tab, Tab::Documents | Tab::Meetings | Tab::Calendar), "{tab:?}");
@@ -1457,7 +1517,7 @@ mod module_tabs_tests {
     fn trang_phan_he_o_lai_trong_khung_va_mo_duoc_o_cua_so_rieng() {
         use crate::chat::Navigation;
         use crate::route::page_navigation;
-        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Crm, Tab::Finance, Tab::Inventory, Tab::Maintenance, Tab::Reports, Tab::Mail, Tab::Requests] {
+        for tab in [Tab::Projects, Tab::Procedures, Tab::Social, Tab::Correspondence, Tab::Crm, Tab::Finance, Tab::Inventory, Tab::Maintenance, Tab::Reports, Tab::Mail, Tab::Customers, Tab::Requests] {
             let page = module_page(tab).unwrap();
             let url = crate::workwin::page_url(BASE, page).expect("địa chỉ hợp lệ");
             assert_eq!(page_navigation(BASE, &url), Navigation::Allow, "{tab:?}: điều hướng trong phân hệ ở lại khung");
@@ -1465,6 +1525,11 @@ mod module_tabs_tests {
             // Đi vào màn con của phân hệ (đổi màn, mở bản ghi) vẫn ở lại khung. Báo cáo là ứng dụng lõi một trang (`/reports?r=<id>` ở lại khung).
             if tab == Tab::Mail {
                 assert_eq!(page_navigation(BASE, &format!("{BASE}/mail?account=1&uid=2&desktop=1")), Navigation::Allow);
+                continue;
+            }
+            if tab == Tab::Customers {
+                // Thông báo "khách nhắn / khách đã vào" mở đúng hội thoại (`/customers?conversation=<id>`), vẫn ở lại khung.
+                assert_eq!(page_navigation(BASE, &format!("{BASE}/customers?conversation=1&desktop=1")), Navigation::Allow);
                 continue;
             }
             if tab == Tab::Reports {
@@ -1493,6 +1558,7 @@ mod module_tabs_tests {
         assert_eq!(crate::workwin::titles(HRM_PAGE), ("Nhân sự", "Nhân sự & Công"));
         assert_eq!(crate::workwin::titles(REPORTS_PAGE), ("Báo cáo", "Báo cáo tuỳ biến"));
         assert_eq!(crate::workwin::titles(MAIL_PAGE), ("Thư", "Hộp thư công ty"));
+        assert_eq!(crate::workwin::titles(CUSTOMERS_PAGE), ("Khách hàng", "Trao đổi với khách"));
     }
 
     #[test]
@@ -1504,5 +1570,9 @@ mod module_tabs_tests {
         // Báo cáo là ứng dụng lõi (như Lịch): báo theo quyền `report.*` của `/me`, không theo danh mục phân hệ.
         assert!(inject.contains("report('reports',") && inject.contains("'report.'"), "chat-inject.js thiếu khu Báo cáo");
         assert!(inject.contains("report('mail',") && inject.contains("'mail.'"), "chat-inject.js thiếu khu Thư");
+        // Khách hàng (SVN Connect): theo khả năng Connect của máy chủ (công ty bật + quyền xem hộp thư khách hoặc chat với khách), số chưa đọc riêng.
+        assert!(inject.contains("/api/platform/v1/connect/capabilities") && inject.contains("report('customers',"), "chat-inject.js thiếu khu Khách hàng");
+        assert!(inject.contains("/api/platform/v1/connect/unread") && inject.contains("'customers-unread'"), "chat-inject.js thiếu số chưa đọc của khu Khách hàng");
+        assert!(inject.contains("'module.connect'"), "chat-inject.js thiếu icon Khách hàng");
     }
 }

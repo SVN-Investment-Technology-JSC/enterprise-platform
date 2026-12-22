@@ -184,6 +184,10 @@ struct App {
     shake: ShakeGate,
     last_quiet_seq: u64,
     chat_focused: bool,
+    /// Khung đang hiện + được chọn + đang hiện khu Khách hàng (báo bộ điều phối khi đổi).
+    customers_focused: bool,
+    /// Hội thoại khách đang mở ở khu Khách hàng (trang khu báo `active`): nạp lại khu sau khi đăng nhập lại thì mở lại đúng hội thoại này.
+    customers_conversation: Option<String>,
     /// Đã có trang chat chạy được thì giữ thẻ "ready"; lỗi gần nhất khi xin phiên.
     chat_error: Option<String>,
     /// Hẹn giờ: lưu cỡ khung sau khi kéo đổi cỡ; kiểm khung nằm trong màn hình sau khi kéo đi.
@@ -262,7 +266,7 @@ fn drag_peer_of(remote: Remote) -> DragPeer {
         Remote::Docs => DragPeer::Docs,
         Remote::Meet => DragPeer::Meet,
         // Lịch và Đơn từ không phải nguồn/đích kéo tài liệu (`on_tool_remote` bỏ tin `doc-drag` của hai khu này); giá trị này không dùng tới.
-        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance | Remote::Inventory | Remote::Maintenance | Remote::Reports | Remote::Mail => DragPeer::Chat,
+        Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance | Remote::Inventory | Remote::Maintenance | Remote::Reports | Remote::Mail | Remote::Customers => DragPeer::Chat,
     }
 }
 
@@ -408,6 +412,19 @@ impl App {
         if focused != self.chat_focused {
             self.chat_focused = focused;
             self.core.send(Command::ChatFocus(focused));
+        }
+        // Khu Khách hàng đang hiện (khu được chọn, hoặc một khung khi đang chia) trong khung đang được chọn: tin của khách đang xem không toast trùng.
+        let customers = match &self.panel_window {
+            Some(window) => {
+                let shown = self.panel.pane_shown(Tab::Customers, &view)
+                    && ((self.panel.tab == Tab::Customers && !self.panel.split_shown()) || (self.panel.split_shown() && self.panel.split.panes.contains(&Tab::Customers)));
+                window.is_visible() && shown && winsys::foreground_root() == window.hwnd()
+            }
+            None => false,
+        };
+        if customers != self.customers_focused {
+            self.customers_focused = customers;
+            self.core.send(Command::CustomersFocus(customers));
         }
     }
 
@@ -1157,6 +1174,7 @@ impl App {
                     Tab::Maintenance if self.panel.maintenance => erp_assistant::chat::module_page(tab),
                     Tab::Reports if self.panel.reports => erp_assistant::chat::module_page(tab),
                     Tab::Mail if self.panel.mail => erp_assistant::chat::module_page(tab),
+                    Tab::Customers if self.panel.customers => erp_assistant::chat::module_page(tab),
                     _ => None,
                 };
                 if let Some(key) = key {
@@ -1311,6 +1329,12 @@ impl App {
                 Some(BridgeMessage::DocDrag { payload }) => self.relay_doc_drag(kind, payload),
                 Some(BridgeMessage::Log { level, message }) => self.page_log(kind, level, &message),
                 Some(BridgeMessage::Screenshot { id }) => self.start_screenshot(Some(super::shot::ShotOrigin { remote: kind, id })),
+                // Khu Khách hàng báo hội thoại khách đang mở (chỉ tab Chat nội bộ có nghĩa): không toast trùng tin của khách đó, nạp lại thì mở lại đúng chỗ.
+                Some(BridgeMessage::Active { target, visible }) if kind == Remote::Customers => {
+                    let conversation = if target.tab == ChatTab::Internal { target.conversation } else { None };
+                    self.customers_conversation = conversation.clone();
+                    self.core.send(Command::CustomersActive { conversation, visible });
+                }
                 _ => {}
             },
             RemoteRequest::Popup(url) => {
@@ -1387,7 +1411,7 @@ impl App {
                         // mới sẵn sàng được báo công việc nào đang có cửa sổ riêng (biểu tượng ở dòng cuộc chat).
                         if just_ready {
                             if let Some(window) = &self.panel_window {
-                                window.reload_web_tools();
+                                window.reload_web_tools(self.customers_conversation.as_deref());
                             }
                             self.reload_waiting_meeting();
                             self.reload_waiting_works();
@@ -1455,12 +1479,21 @@ impl App {
                             Tab::Maintenance => self.panel.maintenance = available,
                             Tab::Reports => self.panel.reports = available,
                             Tab::Mail => self.panel.mail = available,
+                            Tab::Customers => self.panel.customers = available,
                             _ => self.panel.social = available,
                         }
                         if !available && self.panel.tab == tab {
                             self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
                         }
                         self.refresh();
+                        return;
+                    }
+                    // Số hội thoại khách có tin chưa đọc (huy hiệu khu Khách hàng ở thanh điều hướng; không cộng vào biểu tượng nổi).
+                    BridgeMessage::CustomersUnread { count } => {
+                        if self.panel.customers_unread != *count {
+                            self.panel.customers_unread = *count;
+                            self.refresh();
+                        }
                         return;
                     }
                     // Icon phân hệ của web (đã lọc): đổi thì vẽ lại thanh điều hướng.
@@ -1984,6 +2017,8 @@ pub fn run() {
         shake: ShakeGate::default(),
         last_quiet_seq: 0,
         chat_focused: false,
+        customers_focused: false,
+        customers_conversation: None,
         chat_error: None,
         save_size_at: None,
         prewarm_at: None,
@@ -2203,6 +2238,8 @@ pub fn run() {
                     if let Some(window) = &mut state.panel_window {
                         window.chat_reset();
                     }
+                    // Tài khoản đổi/gỡ: quên hội thoại khách đang mở của tài khoản cũ (khu Khách hàng tạo lại từ đầu).
+                    state.customers_conversation = None;
                     state.reset_call(target);
                     state.chat_retry_at = None;
                     state.chat_retry_attempt = 0;

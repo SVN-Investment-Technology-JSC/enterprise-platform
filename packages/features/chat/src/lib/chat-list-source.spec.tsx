@@ -116,10 +116,13 @@ describe('nguồn hội thoại ngoài (khách) trong khung chat: chưa đăng k
           +
         </button>
       ),
-      Thread: ({ id, me, onBack }) => (
+      Thread: ({ id, me, onBack, onOpen }) => (
         <section data-testid="external-thread" data-id={id} data-me={me.userId}>
           <button type="button" onClick={onBack}>
             Quay lại
+          </button>
+          <button type="button" onClick={() => onOpen?.('nhom-moi')}>
+            Mở nhóm
           </button>
         </section>
       ),
@@ -164,6 +167,9 @@ describe('nguồn hội thoại ngoài (khách) trong khung chat: chưa đăng k
     expect(screen.getByTestId('external-thread').getAttribute('data-me')).toBe(ME);
     expect(screen.queryByTestId('thread')).toBeNull();
     expect((mockChat.value.setActiveId as jest.Mock)).toHaveBeenCalledWith(null);
+    // Khung của nguồn chuyển sang hội thoại khác của cùng nguồn (vd. nhóm khách vừa tạo), kể cả khi không có trong danh sách.
+    fireEvent.click(screen.getByRole('button', { name: 'Mở nhóm' }));
+    expect(screen.getByTestId('external-thread').getAttribute('data-id')).toBe('nhom-moi');
     fireEvent.click(screen.getByRole('button', { name: 'Quay lại' }));
     expect(screen.queryByTestId('external-thread')).toBeNull();
   });

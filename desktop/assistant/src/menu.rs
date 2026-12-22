@@ -74,6 +74,7 @@ pub fn tab_title(tab: Tab) -> &'static str {
         Tab::Maintenance => "Bảo trì",
         Tab::Reports => "Báo cáo",
         Tab::Mail => "Thư",
+        Tab::Customers => "Khách hàng",
     }
 }
 
@@ -98,6 +99,7 @@ pub fn browser_path(tab: Tab) -> &'static str {
         Tab::Maintenance => "/modules/maintenance",
         Tab::Reports => "/reports",
         Tab::Mail => "/mail",
+        Tab::Customers => "/customers",
     }
 }
 
@@ -143,6 +145,7 @@ fn tab_icon(tab: Tab) -> &'static str {
         Tab::Maintenance => "wrench",
         Tab::Reports => "chartBar",
         Tab::Mail => "mail",
+        Tab::Customers => "headset",
     }
 }
 
@@ -203,6 +206,15 @@ mod tests {
         let items = nav_menu(Tab::Mail, NavContext::default());
         assert_eq!(actions(&items), vec![MenuAction::Open(Tab::Mail), MenuAction::ComposeMail, MenuAction::OpenInBrowser(Tab::Mail)]);
         assert_eq!(items[1].label, "Thư mới");
+    }
+
+    #[test]
+    fn khu_khach_hang_co_mo_va_mo_tren_trinh_duyet() {
+        let items = nav_menu(Tab::Customers, NavContext::default());
+        assert_eq!(actions(&items), vec![MenuAction::Open(Tab::Customers), MenuAction::OpenInBrowser(Tab::Customers)]);
+        assert_eq!((items[0].label.as_str(), items[0].icon), ("Mở khách hàng", "headset"));
+        assert_eq!(browser_path(Tab::Customers), "/customers");
+        assert_eq!(tab_title(Tab::Customers), "Khách hàng");
     }
 
     #[test]

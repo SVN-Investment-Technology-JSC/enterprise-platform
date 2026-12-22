@@ -70,6 +70,8 @@ pub enum Remote {
     Reports,
     /// Khu Thư của khung: ứng dụng lõi `/mail` nhúng (`chat::MAIL_PAGE`).
     Mail,
+    /// Khu Khách hàng của khung: ứng dụng lõi `/customers` (SVN Connect) nhúng (`chat::CUSTOMERS_PAGE`).
+    Customers,
     /// Khu Tài chính của khung: cả phân hệ web nhúng `chat::FINANCE_PAGE`.
     Finance,
 }
@@ -77,7 +79,7 @@ pub enum Remote {
 impl Remote {
     /// Khu của khung là TRANG WEB nhúng cùng gốc ERP (không phải trang của app): Lịch, Đơn từ, Dự án, Quy trình, Mạng nội bộ, Văn thư. Hết phiên thì xin phiên mới như khung chat.
     pub fn is_web_tool(self) -> bool {
-        matches!(self, Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance | Remote::Inventory | Remote::Maintenance | Remote::Reports | Remote::Mail)
+        matches!(self, Remote::Calendar | Remote::Requests | Remote::Projects | Remote::Procedures | Remote::Social | Remote::Correspondence | Remote::Crm | Remote::Finance | Remote::Inventory | Remote::Maintenance | Remote::Reports | Remote::Mail | Remote::Customers)
     }
 }
 

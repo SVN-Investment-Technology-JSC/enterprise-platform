@@ -38,6 +38,8 @@ export interface OtpLogEntry {
   readonly phoneHash: string | null;
   readonly phoneTail: string | null;
   readonly ipHash: string | null;
+  /** IP gốc của client (lưu theo yêu cầu pháp lý); `ipHash` vẫn dùng cho giới hạn tần suất. */
+  readonly ip?: string | null;
   readonly errorCode: string | null;
   readonly messageId: string | null;
 }
@@ -217,9 +219,9 @@ export class ConnectPlatformStore {
 
   async logOtp(entry: OtpLogEntry): Promise<void> {
     await this.pool.query(
-      `INSERT INTO connect_platform_schema.otp_log (tenant_id, channel, outcome, phone_hash, phone_tail, ip_hash, error_code, provider_message_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [entry.tenantId, entry.channel, entry.outcome, entry.phoneHash, entry.phoneTail, entry.ipHash, entry.errorCode, entry.messageId],
+      `INSERT INTO connect_platform_schema.otp_log (tenant_id, channel, outcome, phone_hash, phone_tail, ip_hash, error_code, provider_message_id, ip)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [entry.tenantId, entry.channel, entry.outcome, entry.phoneHash, entry.phoneTail, entry.ipHash, entry.errorCode, entry.messageId, entry.ip ?? null],
     );
   }
 
@@ -295,11 +297,11 @@ export class ConnectPlatformStore {
     return result.rows[0] ?? null;
   }
 
-  async insertIdentitySession(input: { identityId: string; refreshHash: string; userAgent: string; ipHash: string | null; platform: string; ttlDays: number }): Promise<string> {
+  async insertIdentitySession(input: { identityId: string; refreshHash: string; userAgent: string; ipHash: string | null; ip?: string | null; platform: string; ttlDays: number }): Promise<string> {
     const result = await this.pool.query<{ id: string }>(
-      `INSERT INTO connect_platform_schema.connect_identity_sessions (identity_id, refresh_hash, user_agent, ip_hash, platform, expires_at)
-       VALUES ($1, $2, $3, $4, $5, ${sessionExpirySql('$5::varchar', '$6')}) RETURNING id`,
-      [input.identityId, input.refreshHash, input.userAgent.slice(0, 300), input.ipHash, input.platform, String(input.ttlDays)],
+      `INSERT INTO connect_platform_schema.connect_identity_sessions (identity_id, refresh_hash, user_agent, ip_hash, platform, expires_at, ip, last_ip)
+       VALUES ($1, $2, $3, $4, $5, ${sessionExpirySql('$5::varchar', '$6')}, $7, $7) RETURNING id`,
+      [input.identityId, input.refreshHash, input.userAgent.slice(0, 300), input.ipHash, input.platform, String(input.ttlDays), input.ip ?? null],
     );
     return result.rows[0].id;
   }
@@ -330,12 +332,13 @@ export class ConnectPlatformStore {
   }
 
   /** Xoay vòng refresh danh tính và TRƯỢT hạn phiên (trình duyệt `now() + ttlDays`, ứng dụng không hết hạn; không rút ngắn); phiên đã thu hồi hay hết hạn không được làm mới. */
-  async rotateIdentityRefresh(sessionId: string, oldHash: string, newHash: string, ttlDays: number): Promise<boolean> {
+  async rotateIdentityRefresh(sessionId: string, oldHash: string, newHash: string, ttlDays: number, ip?: string | null): Promise<boolean> {
     const result = await this.pool.query(
       `UPDATE connect_platform_schema.connect_identity_sessions
-          SET previous_refresh_hash = refresh_hash, refresh_hash = $3, last_used_at = now(), expires_at = GREATEST(expires_at, ${sessionExpirySql('platform', '$4')})
+          SET previous_refresh_hash = refresh_hash, refresh_hash = $3, last_used_at = now(), expires_at = GREATEST(expires_at, ${sessionExpirySql('platform', '$4')}),
+              last_ip = COALESCE($5, last_ip)
         WHERE id = $1 AND refresh_hash = $2 AND revoked_at IS NULL AND expires_at > now()`,
-      [sessionId, oldHash, newHash, String(ttlDays)],
+      [sessionId, oldHash, newHash, String(ttlDays), ip ?? null],
     );
     return (result.rowCount ?? 0) === 1;
   }
@@ -361,21 +364,21 @@ export class ConnectPlatformStore {
     return result.rows as never;
   }
 
-  async audit(identityId: string | null, action: string, detail: Record<string, unknown> = {}): Promise<void> {
-    await this.pool.query(`INSERT INTO connect_platform_schema.identity_audit (identity_id, action, detail) VALUES ($1, $2, $3::jsonb)`, [identityId, action, JSON.stringify(detail)]);
+  async audit(identityId: string | null, action: string, detail: Record<string, unknown> = {}, ip?: string | null): Promise<void> {
+    await this.pool.query(`INSERT INTO connect_platform_schema.identity_audit (identity_id, action, detail, ip) VALUES ($1, $2, $3::jsonb, $4)`, [identityId, action, JSON.stringify(detail), ip ?? null]);
   }
 
   /* --------------------------------------- OTP (mức danh tính) --------------------------------------- */
 
   async insertOtp(input: {
     id: string; purpose: 'login' | 'change_phone' | 'change_phone_old' | 'delete' | 'upgrade'; tenantId: string | null; identityId: string | null; accountId?: string | null; phone: string; channel: string;
-    invitationHash: string | null; codeHash: string; status: 'pending' | 'suppressed'; maxAttempts: number; ttlSeconds: number; resendSeconds: number; ipHash: string | null;
+    invitationHash: string | null; codeHash: string; status: 'pending' | 'suppressed'; maxAttempts: number; ttlSeconds: number; resendSeconds: number; ipHash: string | null; ip?: string | null;
   }): Promise<void> {
     await this.pool.query(
       `INSERT INTO connect_platform_schema.connect_otp_requests
-         (id, purpose, tenant_id, identity_id, account_id, phone, channel, invitation_hash, code_hash, status, max_attempts, expires_at, resend_after, ip_hash)
-       VALUES ($1, $2, $3, $4, $14, $5, $6, $7, $8, $9, $10, now() + ($11 || ' seconds')::interval, now() + ($12 || ' seconds')::interval, $13)`,
-      [input.id, input.purpose, input.tenantId, input.identityId, input.phone, input.channel, input.invitationHash, input.codeHash, input.status, input.maxAttempts, String(input.ttlSeconds), String(input.resendSeconds), input.ipHash, input.accountId ?? null],
+         (id, purpose, tenant_id, identity_id, account_id, phone, channel, invitation_hash, code_hash, status, max_attempts, expires_at, resend_after, ip_hash, ip)
+       VALUES ($1, $2, $3, $4, $14, $5, $6, $7, $8, $9, $10, now() + ($11 || ' seconds')::interval, now() + ($12 || ' seconds')::interval, $13, $15)`,
+      [input.id, input.purpose, input.tenantId, input.identityId, input.phone, input.channel, input.invitationHash, input.codeHash, input.status, input.maxAttempts, String(input.ttlSeconds), String(input.resendSeconds), input.ipHash, input.accountId ?? null, input.ip ?? null],
     );
   }
 
@@ -411,11 +414,11 @@ export class ConnectPlatformStore {
 
   /* ------------------------------ Ghép thiết bị bằng QR / mã ngắn ------------------------------ */
 
-  async createPairing(input: { codeHash: string; pollHash: string; deviceName: string; userAgent: string; ipHash: string | null; ipHint?: string; ttlSeconds: number }): Promise<string> {
+  async createPairing(input: { codeHash: string; pollHash: string; deviceName: string; userAgent: string; ipHash: string | null; ip?: string | null; ipHint?: string; ttlSeconds: number }): Promise<string> {
     const result = await this.pool.query<{ id: string }>(
-      `INSERT INTO connect_platform_schema.device_pairings (code_hash, poll_hash, device_name, user_agent, ip_hash, ip_hint, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $7, now() + ($6 || ' seconds')::interval) RETURNING id`,
-      [input.codeHash, input.pollHash, input.deviceName, input.userAgent.slice(0, 300), input.ipHash, String(input.ttlSeconds), input.ipHint ?? ''],
+      `INSERT INTO connect_platform_schema.device_pairings (code_hash, poll_hash, device_name, user_agent, ip_hash, ip_hint, expires_at, ip)
+       VALUES ($1, $2, $3, $4, $5, $7, now() + ($6 || ' seconds')::interval, $8) RETURNING id`,
+      [input.codeHash, input.pollHash, input.deviceName, input.userAgent.slice(0, 300), input.ipHash, String(input.ttlSeconds), input.ipHint ?? '', input.ip ?? null],
     );
     return result.rows[0].id;
   }

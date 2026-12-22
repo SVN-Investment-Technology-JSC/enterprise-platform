@@ -12,6 +12,7 @@ import { SharedPanel } from './shared-panel';
 import { useConnectRealtime } from './connect-realtime';
 import { ConnectCallCard } from './call/connect-call-card';
 import { Avatar } from './ui-parts';
+import { retainViewing } from './viewing';
 
 const REFRESH_FALLBACK_MS = 20_000;
 const noop = () => undefined;
@@ -42,8 +43,28 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   const [error, setError] = useState<string>();
   const [infoOpen, setInfoOpen] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLElement>(null);
   // Tin cuối đã "đánh dấu đã đọc": chỉ gọi lại khi có tin mới hoặc đổi hội thoại (tải lại do sự kiện realtime không tự gọi lại, tránh vòng lặp).
   const markedRead = useRef('');
+  // Tin cuối đã tải, chờ đánh dấu đã đọc khi người dùng THẬT SỰ nhìn thấy khung.
+  const latest = useRef('');
+  // Khung đang hiện trên màn hình (không nằm trong khung chat nổi đã đóng, tab đang ẩn...). Không có IntersectionObserver (máy cũ, kiểm thử) thì coi như đang hiện.
+  const shown = useRef(typeof IntersectionObserver === 'undefined');
+  const stale = useRef(false);
+  const changedRef = useRef(onChanged);
+  changedRef.current = onChanged;
+
+  /**
+   * Đánh dấu đã đọc chỉ khi khung đang hiện VÀ cửa sổ đang hiện (như chat nội bộ). Trước đây khung giữ trong khung chat nổi đã đóng (hoặc trang ở tab nền) vẫn tự
+   * đánh dấu đã đọc mỗi khi khách nhắn: số đỏ trên biểu tượng chat không bao giờ hiện và không có thông báo tin khách.
+   */
+  const markIfSeen = useCallback(() => {
+    const lastId = latest.current;
+    if (!lastId || markedRead.current === lastId) return;
+    if (!shown.current || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) return;
+    markedRead.current = lastId;
+    void backend.markRead(conversationId).then(() => changedRef.current?.()).catch(() => { markedRead.current = ''; });
+  }, [backend, conversationId]);
 
   const load = useCallback(async () => {
     try {
@@ -51,15 +72,49 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
       setData(page);
       setHasMore(page.hasMore);
       setError(undefined);
-      const lastId = `${conversationId}:${page.messages[page.messages.length - 1]?.id ?? ''}`;
-      if (markedRead.current !== lastId) {
-        markedRead.current = lastId;
-        void backend.markRead(conversationId).then(() => onChanged?.()).catch(() => { markedRead.current = ''; });
-      }
+      latest.current = `${conversationId}:${page.messages[page.messages.length - 1]?.id ?? ''}`;
+      markIfSeen();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không tải được hội thoại.');
     }
-  }, [backend, conversationId, onChanged]);
+  }, [backend, conversationId, markIfSeen]);
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
+  // Khung hiện ra (mở lại khung chat nổi, chuyển tab về) hoặc cửa sổ hiện lại: đánh dấu đã đọc phần tin đã tải; giữ chỗ "đang xem" để danh sách Tin nhắn không báo trùng.
+  useEffect(() => {
+    let release: (() => void) | undefined;
+    const sync = () => {
+      const visible = shown.current && (typeof document === 'undefined' || document.visibilityState === 'visible');
+      if (visible && !release) release = retainViewing(conversationId);
+      if (!visible && release) {
+        release();
+        release = undefined;
+      }
+      // Có tín hiệu tin mới trong lúc khung bị ẩn: tải lại khi hiện ra.
+      if (visible && stale.current) {
+        stale.current = false;
+        void loadRef.current();
+      }
+      markIfSeen();
+    };
+    const node = root.current;
+    let observer: IntersectionObserver | undefined;
+    if (node && typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver((entries) => {
+        shown.current = entries.some((entry) => entry.isIntersecting);
+        sync();
+      });
+      observer.observe(node);
+    }
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      observer?.disconnect();
+      document.removeEventListener('visibilitychange', sync);
+      release?.();
+    };
+  }, [conversationId, markIfSeen]);
 
   useEffect(() => {
     setData(undefined);
@@ -68,7 +123,11 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
     setEditing(null);
     void load();
   }, [load]);
-  useConnectRealtime(backend.kind, () => void load(), REFRESH_FALLBACK_MS);
+  // Khung đang ẩn (khung chat nổi đã đóng): không tải theo từng tín hiệu, chỉ ghi nhớ để tải khi hiện lại.
+  useConnectRealtime(backend.kind, () => {
+    if (shown.current) void load();
+    else stale.current = true;
+  }, REFRESH_FALLBACK_MS);
   useEffect(() => {
     bottom.current?.scrollIntoView?.({ block: 'end' });
   }, [data?.messages.length]);
@@ -114,7 +173,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   };
 
   return (
-    <section className={styles.thread} aria-label={`Hội thoại ${title}`} data-connect-thread="staff-bubble">
+    <section ref={root} className={styles.thread} aria-label={`Hội thoại ${title}`} data-connect-thread="staff-bubble">
       {header ?? (
         <header className={styles.head}>
           {onBack ? <button type="button" className={`${styles.iconBtn} ${styles.back}`} onClick={onBack} aria-label="Quay lại danh sách"><ArrowLeft size={18} /></button> : null}

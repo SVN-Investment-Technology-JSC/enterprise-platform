@@ -2,7 +2,7 @@
 
 import { HelpCircle, X } from 'lucide-react';
 import QRCode from 'qrcode';
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import ui from './ui.module.css';
 
 /** Nhãn "?" gọn: giải thích nằm trong tooltip, không chiếm chỗ trên màn hình. */
@@ -48,19 +48,30 @@ export function Avatar({ seed, name, src, size = 40, className, text }: { seed: 
   );
 }
 
+/** Các hộp thoại đang mở, mới nhất cuối: Esc chỉ đóng hộp trên cùng (vd. "Chọn nhân viên" mở từ "Tạo nhóm" thì Esc không đóng luôn hộp Tạo nhóm). */
+const openDialogs: symbol[] = [];
+
 /** Hộp thoại: bấm ra ngoài hoặc Esc là đóng; màn hẹp thành ngăn trượt từ dưới. */
 export function Dialog({ label, onClose, wide, children, head }: { label: string; onClose: () => void; wide?: boolean; children: ReactNode; head?: ReactNode }) {
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
+    const me = Symbol('dialog');
+    openDialogs.push(me);
     // Bắt Esc trước (capture) và chặn lan: hộp thoại nằm trong khung chat nổi thì Esc chỉ đóng hộp thoại, không đóng cả khung chat.
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || openDialogs[openDialogs.length - 1] !== me) return;
       event.preventDefault();
       event.stopPropagation();
-      onClose();
+      close.current();
     };
     window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      const at = openDialogs.indexOf(me);
+      if (at >= 0) openDialogs.splice(at, 1);
+    };
+  }, []);
   return (
     <div className={`${ui.root} ${ui.overlay}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }} style={{ height: 'auto' }}>
       <div role="dialog" aria-modal="true" aria-label={label} className={`${ui.dialog} ${wide ? ui.dialogWide : ''}`}>

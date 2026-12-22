@@ -372,7 +372,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
             </section>
           )
         ) : activeExternal && listSource ? (
-          <listSource.Thread key={`external:${activeExternal}`} id={activeExternal} me={viewer} onBack={closeExternal} onChanged={reloadExternal} />
+          <listSource.Thread key={`external:${activeExternal}`} id={activeExternal} me={viewer} onBack={closeExternal} onChanged={reloadExternal} onOpen={openExternal} />
         ) : active ? (
           <ThreadView key={active.id} conversation={active} onBack={() => setActiveId(null)} />
         ) : (

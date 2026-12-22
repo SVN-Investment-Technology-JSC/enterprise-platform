@@ -9,6 +9,7 @@ jest.mock('qrcode', () => ({ __esModule: true, default: { toDataURL: () => Promi
 jest.mock('@enterprise-platform/shared-ui', () => ({ SearchableSelect: () => null, toast: { success: jest.fn(), error: jest.fn() } }));
 jest.mock('./group-panel', () => ({ GroupPanel: () => null }));
 jest.mock('./shared-panel', () => ({ SharedPanel: () => null }));
+jest.mock('./shared-sections', () => ({ SharedSections: () => null }));
 // Khung chat thật đã có kiểm thử riêng; ở đây chỉ cần đầu khung (header) do màn Khách hàng dựng.
 jest.mock('./staff-chat-thread', () => ({ StaffChatThread: (props: { header?: ReactNode; conversationId: string }) => <div data-testid="thread" data-id={props.conversationId}>{props.header}</div> }));
 jest.mock('./connect-api', () => ({

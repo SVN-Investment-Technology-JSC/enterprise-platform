@@ -2,7 +2,7 @@
 
 import type { ConnectCompanyLink, ConnectScopeSettings, ConnectStaffCapabilities, ShareLevel, StaffCustomer } from '@enterprise-platform/contracts-connect';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { Copy, Download, Globe, Lock, RefreshCw, Send, UserPlus, Users } from 'lucide-react';
+import { Copy, Download, Globe, Lock, RefreshCw, Send, UserPlus, Users, X } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { staffApi } from './connect-api';
@@ -48,18 +48,23 @@ function notify(message: string, kind: 'success' | 'error' = 'success'): void {
 /**
  * Chọn đồng nghiệp: gõ là ra (tìm không dấu), gợi ý người hay chọn gần đây. `multi` = false: bấm một người là xong; `multi`: tích nhiều người rồi bấm xác nhận.
  */
-export function PersonPicker({ meId, title, multi = false, confirmLabel = 'Xác nhận', exclude, onConfirm, onClose }: {
+export function PersonPicker({ meId, title, multi = false, confirmLabel = 'Xác nhận', exclude, description, noteLabel, onConfirm, onClose }: {
   readonly meId: string;
   readonly title: string;
   readonly multi?: boolean;
   readonly confirmLabel?: string;
   readonly exclude?: readonly string[];
-  readonly onConfirm: (ids: string[]) => Promise<unknown> | void;
+  /** Dòng giải thích ngắn dưới tiêu đề (vd. ai thấy gì). */
+  readonly description?: string;
+  /** Có thì hiện ô "lời nhắn" (không bắt buộc) gửi kèm thông báo cho người được chọn. */
+  readonly noteLabel?: string;
+  readonly onConfirm: (ids: string[], note?: string) => Promise<unknown> | void;
   readonly onClose: () => void;
 }) {
   const [people, setPeople] = useState<Array<{ id: string; fullName: string; email: string }>>([]);
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
+  const [note, setNote] = useState('');
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -75,7 +80,7 @@ export function PersonPicker({ meId, title, multi = false, confirmLabel = 'Xác 
   const run = async (ids: string[]) => {
     setBusy(true);
     try {
-      await onConfirm(ids);
+      await onConfirm(ids, note.trim() || undefined);
       rememberIds(ids);
       onClose();
     } catch (cause) {
@@ -85,6 +90,7 @@ export function PersonPicker({ meId, title, multi = false, confirmLabel = 'Xác 
   };
   return (
     <Dialog label={title} onClose={onClose}>
+      {description ? <span className={ui.dialogSub} style={{ marginTop: -6 }}>{description}</span> : null}
       <input className={ui.input} autoFocus aria-label="Tìm nhân viên" placeholder="Tên nhân viên" value={query} onChange={(e) => setQuery(e.target.value)} />
       <div className={ui.pick}>
         {shown.slice(0, 80).map((p) => {
@@ -98,6 +104,7 @@ export function PersonPicker({ meId, title, multi = false, confirmLabel = 'Xác 
         })}
         {shown.length === 0 ? <div className={ui.empty}>Không có kết quả</div> : null}
       </div>
+      {noteLabel ? <textarea className={ui.input} rows={2} maxLength={300} style={{ minHeight: 48 }} aria-label={noteLabel} placeholder={`${noteLabel} (không bắt buộc)`} value={note} onChange={(e) => setNote(e.target.value)} /> : null}
       {error ? <p className={ui.err} role="alert">{error}</p> : null}
       {multi ? <button type="button" className={`${ui.btn} ${ui.primary}`} disabled={busy || picked.length === 0} onClick={() => void run(picked)}>{confirmLabel}{picked.length ? ` (${picked.length})` : ''}</button> : null}
     </Dialog>
@@ -164,7 +171,6 @@ export function ResendDialog({ customer, caps, meName, onClose }: { customer: St
   );
 }
 
-/** Tạo nhóm khách: tên + chọn khách (tìm theo tên/số) + thêm nhân viên. */
 /**
  * "Cấp lại link vào": khách ĐÃ vào nhưng mất phiên/đổi máy/mất link cũ. Link dùng MỘT lần, 7 ngày, vào lại đúng tài khoản cũ (giữ lịch sử); cấp link mới thì link cũ chưa dùng
  * hết hiệu lực. Zalo OA đã cấu hình thì có nút gửi thẳng tới số của khách.
@@ -202,11 +208,21 @@ export function ReentryDialog({ customer, caps, meName, onClose }: { customer: S
   );
 }
 
-export function GroupDialog({ meId, onClose, onCreated }: { meId: string; onClose: () => void; onCreated: (conversationId: string) => void }) {
-  const [title, setTitle] = useState('');
+/**
+ * Tạo nhóm khách: tên + chọn khách (tìm theo tên/số) + thêm nhân viên. `customers` = khách chọn sẵn (nút "Tạo nhóm" ở cột thông tin một khách: nhóm gồm khách đó và
+ * những nhân viên được chọn), `defaultTitle` = tên gợi ý.
+ */
+export function GroupDialog({ meId, customers, defaultTitle = '', onClose, onCreated }: {
+  meId: string;
+  customers?: ReadonlyArray<{ id: string; displayName: string }>;
+  defaultTitle?: string;
+  onClose: () => void;
+  onCreated: (conversationId: string) => void;
+}) {
+  const [title, setTitle] = useState(defaultTitle);
   const [q, setQ] = useState('');
   const [rows, setRows] = useState<StaffCustomer[]>([]);
-  const [picked, setPicked] = useState<Map<string, string>>(new Map());
+  const [picked, setPicked] = useState<Map<string, string>>(() => new Map((customers ?? []).map((c) => [c.id, c.displayName])));
   const [staffIds, setStaffIds] = useState<string[]>([]);
   const [staffPick, setStaffPick] = useState(false);
   const [error, setError] = useState<string>();
@@ -215,7 +231,7 @@ export function GroupDialog({ meId, onClose, onCreated }: { meId: string; onClos
     const timer = setTimeout(() => void staffApi.customers(q.trim()).then(setRows).catch(() => setRows([])), 200);
     return () => clearTimeout(timer);
   }, [q]);
-  const toggle = (c: StaffCustomer) => setPicked((current) => {
+  const toggle = (c: { id: string; displayName: string }) => setPicked((current) => {
     const next = new Map(current);
     if (next.has(c.id)) next.delete(c.id);
     else next.set(c.id, c.displayName);
@@ -236,6 +252,16 @@ export function GroupDialog({ meId, onClose, onCreated }: { meId: string; onClos
     <Dialog label="Tạo nhóm khách" onClose={onClose}>
       <label className={ui.field}><span className={ui.label}>Tên nhóm</span><input className={ui.input} autoFocus value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="Nhóm Phúc Thịnh Solar" /></label>
       <label className={ui.field}><span className={ui.label}>Khách</span><input className={ui.input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Tìm tên, số điện thoại" aria-label="Tìm khách" /></label>
+      {picked.size > 0 ? (
+        <div className={ui.chips} style={{ padding: 0 }} aria-label="Khách đã chọn">
+          {[...picked].map(([id, name]) => (
+            <span key={id} className={ui.tag}>
+              {name}
+              <button type="button" className={ui.tool} style={{ width: 16, height: 16 }} aria-label={`Bỏ ${name}`} onClick={() => toggle({ id, displayName: name })}><X size={11} /></button>
+            </span>
+          ))}
+        </div>
+      ) : null}
       <div className={ui.pick} role="group" aria-label="Chọn khách">
         {rows.filter((c) => c.status === 'active').map((c) => (
           <label key={c.id} className={ui.pickRow}>

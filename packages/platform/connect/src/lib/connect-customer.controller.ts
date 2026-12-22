@@ -174,7 +174,7 @@ export class ConnectCustomerController {
   async identityRefresh(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: { refreshToken?: string } | undefined) {
     const fromCookie = request.cookies?.[IDENTITY_REFRESH_COOKIE] as string | undefined;
     if (fromCookie && !body?.refreshToken) this.auth.requireCsrf(request);
-    return this.respondIdentity(request, response, await this.auth.refreshIdentity(body?.refreshToken ?? fromCookie));
+    return this.respondIdentity(request, response, await this.auth.refreshIdentity(body?.refreshToken ?? fromCookie, requestContext(request)));
   }
 
   @Get('identity/tenants')

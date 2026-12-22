@@ -4,7 +4,7 @@
 import './call/staff-calls';
 
 import type { ChatListItem, ChatListSource } from '@enterprise-platform/feature-chat';
-import type { ConnectStaffCapabilities, StaffConversation } from '@enterprise-platform/contracts-connect';
+import type { ConnectLabel, ConnectStaffCapabilities, StaffConversation } from '@enterprise-platform/contracts-connect';
 import { subscribeRealtime } from '@enterprise-platform/shared-ui';
 import { ArrowLeft, Info, Link2, Phone, UserRoundPlus, Video } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
@@ -14,8 +14,10 @@ import styles from './connect.module.css';
 import { QuickInviteDialog } from './quick-invite';
 import { ResendDialog } from './staff-contact';
 import { StaffChatThread } from './staff-chat-thread';
+import { customerLinkActions, StaffInfo } from './staff-info';
 import { Avatar } from './ui-parts';
 import ui from './ui.module.css';
+import { isViewing } from './viewing';
 
 /** Làm mới dự phòng khi socket không nối được (chỉ khi tab đang hiện). */
 const FALLBACK_MS = 60_000;
@@ -74,7 +76,8 @@ export function ConnectChatListLoader({ onItems, version, meId }: { readonly onI
     const mine = ++seq.current;
     try {
       const result = await staffApi.chatList();
-      if (mine === seq.current) onItems(result.items.map((c) => toChatListItem(c, meId)));
+      // Hội thoại đang mở trước mắt (khung đang hiện ở đâu đó trên trang) sắp được đánh dấu đã đọc: không bật số đỏ / không báo tin mới cho nó.
+      if (mine === seq.current) onItems(result.items.map((c) => toChatListItem(isViewing(c.id) ? { ...c, unreadCount: 0 } : c, meId)));
     } catch {
       /* giữ danh sách cũ */
     }
@@ -132,34 +135,68 @@ export function ConnectInviteButton({ onOpen, onChanged, meName }: { readonly on
 
 /**
  * Khung trò chuyện với khách mở từ danh sách chat nội bộ: cùng bong bóng/ô soạn với chat nội bộ (StaffChatThread). Đầu khung gọn: quay lại, tên + nhãn "Khách",
- * trạng thái lời mời, gọi thoại/video, "Link mời" (khách chưa vào), "Thông tin" (mở màn Khách hàng đúng hội thoại).
+ * trạng thái lời mời, gọi thoại/video, "Link mời" (khách chưa mở link), "Thông tin khách". Nút Thông tin mở cột "Thông tin khách" (cùng cột với màn Khách hàng:
+ * Giao trao đổi, Chuyển phụ trách, Tạo nhóm, Gửi lại link / Cấp lại link vào, ghi chú...) dạng ngăn trượt đè lên khung chat, bấm ra ngoài hoặc Esc là đóng.
+ * `onOpen` (khung chat nội bộ truyền vào) chuyển sang hội thoại khác, ví dụ nhóm vừa tạo; thiếu thì mở màn Khách hàng đúng hội thoại.
  */
-export function ConnectChatListThread({ id, meId, meName, onBack, onChanged }: { readonly id: string; readonly meId: string; readonly meName?: string; readonly onBack: () => void; readonly onChanged: () => void }) {
+export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onOpen }: {
+  readonly id: string;
+  readonly meId: string;
+  readonly meName?: string;
+  readonly onBack: () => void;
+  readonly onChanged: () => void;
+  readonly onOpen?: (id: string) => void;
+}) {
   const backend = useMemo(() => createBackend('staff'), []);
   const call = useConnectCallHandler('staff');
   const [detail, setDetail] = useState<StaffConversation>();
   const [error, setError] = useState<string>();
   const [caps, setCaps] = useState<ConnectStaffCapabilities>();
   const [resend, setResend] = useState(false);
+  const [info, setInfo] = useState(false);
+  const [labels, setLabels] = useState<ConnectLabel[]>([]);
   const refresh = useCallback(() => {
     staffApi.conversation(id).then((value) => { setDetail(value); setError(undefined); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được hội thoại.'));
   }, [id]);
   useEffect(() => {
     setDetail(undefined);
+    setInfo(false);
     refresh();
   }, [refresh]);
   useEffect(() => {
     void loadCaps().then(setCaps).catch(() => undefined);
   }, []);
+  // Nhãn chỉ cần khi mở cột thông tin (người quản lý gắn nhãn ngay tại đó).
+  useEffect(() => {
+    if (!info || labels.length > 0) return;
+    void staffApi.labels().then(setLabels).catch(() => undefined);
+  }, [info, labels.length]);
+  // Esc đóng cột thông tin trước (không đóng cả khung chat nổi): nghe ở `document` để chạy trước bộ nghe Esc của khung chat (ở `window`).
+  useEffect(() => {
+    if (!info) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      setInfo(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [info]);
   const changed = useCallback(() => {
     onChanged();
     refresh();
   }, [onChanged, refresh]);
+  const openOther = useCallback((other: string) => {
+    if (other === id) return;
+    if (onOpen) onOpen(other);
+    else if (typeof window !== 'undefined') window.location.assign(`/customers?conversation=${encodeURIComponent(other)}`);
+  }, [id, onOpen]);
 
   const title = detail ? (detail.title ?? CUSTOMER_TAG) : '…';
   const customer = detail?.customer ?? null;
-  const sub = !detail ? '' : customer?.pending ? 'Chưa mở link mời' : customer?.status === 'blocked' ? 'Đã chặn' : customer?.verification === 'guest' ? 'Chưa xác minh SĐT' : 'Khách hàng';
-  const canResend = Boolean(caps?.canInvite && customer && customer.verification === 'guest' && customer.status === 'active' && caps.portalOrigin);
+  const group = detail?.kind === 'group';
+  const sub = !detail ? '' : group ? `Nhóm khách · ${detail.memberCount} thành viên` : customer?.pending ? 'Chưa mở link mời' : customer?.status === 'blocked' ? 'Đã chặn' : customer?.verification === 'guest' ? 'Chưa xác minh SĐT' : 'Khách hàng';
+  const canResend = Boolean(detail && caps && caps.portalOrigin && customerLinkActions(detail, caps, customer?.canShare ?? false).resend);
   const header = (
     <div className={ui.topbar}>
       <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Quay lại danh sách" title="Quay lại" onClick={onBack}><ArrowLeft size={18} /></button>
@@ -168,20 +205,22 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged }: {
         <b>{title}</b>
         <span>{sub}</span>
       </div>
-      <span className={`${ui.pill} ${ui.pActive}`} title={CUSTOMER_TAG_TITLE}>{CUSTOMER_TAG}</span>
-      {call && detail && customer && !customer.pending ? (
+      <span className={`${ui.pill} ${ui.pActive} ${ui.hideTiny}`} title={CUSTOMER_TAG_TITLE}>{group ? 'Nhóm khách' : CUSTOMER_TAG}</span>
+      {call && detail && customer && !customer.pending && !group ? (
         <>
           <button type="button" className={ui.icon} aria-label="Gọi thoại" title="Gọi thoại" onClick={() => void call({ side: 'staff', conversationId: id, mode: 'voice', peerName: title })}><Phone size={18} /></button>
-          <button type="button" className={ui.icon} aria-label="Gọi video" title="Gọi video" onClick={() => void call({ side: 'staff', conversationId: id, mode: 'video', peerName: title })}><Video size={18} /></button>
+          <button type="button" className={`${ui.icon} ${ui.hideTiny}`} aria-label="Gọi video" title="Gọi video" onClick={() => void call({ side: 'staff', conversationId: id, mode: 'video', peerName: title })}><Video size={18} /></button>
         </>
       ) : null}
-      {canResend ? <button type="button" className={ui.icon} aria-label="Link mời" title="Gửi lại link mời (link cũ hết hiệu lực)" onClick={() => setResend(true)}><Link2 size={18} /></button> : null}
-      <a className={`${ui.icon} ${ui.iconMuted}`} aria-label="Thông tin khách" title="Thông tin khách (màn Khách hàng)" href={`/customers?conversation=${encodeURIComponent(id)}`}><Info size={18} /></a>
+      {canResend ? <button type="button" className={`${ui.icon} ${ui.hideTiny}`} aria-label="Link mời" title="Gửi lại link mời (link cũ hết hiệu lực)" onClick={() => setResend(true)}><Link2 size={18} /></button> : null}
+      {detail && caps ? (
+        <button type="button" className={`${ui.icon} ${info ? '' : ui.iconMuted}`} aria-label="Thông tin khách" title="Thông tin khách" aria-expanded={info} onClick={() => setInfo((value) => !value)}><Info size={18} /></button>
+      ) : null}
     </div>
   );
 
   return (
-    <section className={ui.root} aria-label={`Trò chuyện với ${title}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, height: '100%' }} data-connect-chat-list-thread={id}>
+    <section className={ui.root} aria-label={`Trò chuyện với ${title}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, height: '100%', position: 'relative' }} data-connect-chat-list-thread={id}>
       {error && !detail ? (
         <>
           <div className={ui.topbar}>
@@ -194,6 +233,23 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged }: {
           <StaffChatThread key={id} backend={backend} conversationId={id} meId={meId} title={title} header={header} onChanged={changed} />
         </div>
       )}
+      {info && detail && caps ? (
+        <>
+          <button type="button" className={ui.slideScrim} aria-label="Đóng thông tin" tabIndex={-1} onClick={() => setInfo(false)} />
+          <StaffInfo
+            className={ui.slideInfo}
+            conversation={detail}
+            caps={caps}
+            meId={meId}
+            meName={meName}
+            labels={labels}
+            backend={backend}
+            onChanged={changed}
+            onOpen={(other) => { setInfo(false); openOther(other); }}
+            onClose={() => setInfo(false)}
+          />
+        </>
+      ) : null}
       {resend && customer && caps ? <ResendDialog customer={customer} caps={caps} meName={meName} onClose={() => { setResend(false); changed(); }} /> : null}
     </section>
   );
@@ -207,8 +263,8 @@ function SourceToolbar({ onOpen, onChanged, me }: ComponentProps<NonNullable<Cha
   return <ConnectInviteButton onOpen={onOpen} onChanged={onChanged} meName={me.name} />;
 }
 
-function SourceThread({ id, me, onBack, onChanged }: ComponentProps<ChatListSource['Thread']>) {
-  return <ConnectChatListThread id={id} meId={me.userId} meName={me.name} onBack={onBack} onChanged={onChanged} />;
+function SourceThread({ id, me, onBack, onChanged, onOpen }: ComponentProps<ChatListSource['Thread']>) {
+  return <ConnectChatListThread id={id} meId={me.userId} meName={me.name} onBack={onBack} onChanged={onChanged} onOpen={onOpen} />;
 }
 
 /** Nguồn "khách của tôi" cho danh sách chat nội bộ (feature-chat `registerChatListSource`); một đối tượng cố định cho cả trang. */

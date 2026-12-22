@@ -26,7 +26,8 @@
 }
 .root *, .root *::before, .root *::after { box-sizing: border-box; }
 .root button { font: inherit; }
-.root :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+/* Viền nét cho nút/liên kết khi đi bằng bàn phím; ô nhập chữ (ô soạn tin...) tự có cách báo đang gõ, không kẻ thêm khung xanh. */
+.root :focus-visible:not(input, textarea, select, [contenteditable]) { outline: 2px solid var(--brand); outline-offset: 2px; }
 
 /* ------------------------------- Nút, ô nhập, nhãn ------------------------------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 10px; padding: 8px 12px; font-weight: 600; font-size: 13.5px; border: 1.5px solid var(--line); background: var(--paper); cursor: pointer; white-space: nowrap; text-decoration: none; color: var(--ink); min-height: 36px; }
@@ -106,7 +107,8 @@ button.tag { cursor: pointer; }
 .back { display: none; }
 .chatBody { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
 
-.info { display: flex; flex-direction: column; gap: 14px; min-width: 0; min-height: 0; overflow-y: auto; border-left: 1px solid var(--line); padding: 14px; background: var(--paper); }
+/* Cột thông tin khách: giao diện bên trong là khung "Thông tin hội thoại" của chat nội bộ (ChatInfoPanel); ở đây chỉ đặt vị trí cột trong bố cục. */
+aside.info { display: flex; flex-direction: column; width: auto; min-width: 0; min-height: 0; overflow: hidden; border-left: 1px solid var(--line); background: var(--paper); }
 .infoClose { display: none; }
 .prof { display: grid; justify-items: center; gap: 6px; text-align: center; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .prof b { font-size: 15px; overflow-wrap: anywhere; }
@@ -119,10 +121,17 @@ button.tag { cursor: pointer; }
 .box { display: grid; gap: 8px; }
 .boxHead { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
 .scrim { display: none; }
+/* Cột thông tin khách dạng NGĂN TRƯỢT đè lên khung chat (khung chat khách trong danh sách Tin nhắn: khung nổi ~360px, trang chat của trợ lý), ở mọi bề rộng. */
+aside.info.slideInfo { display: flex; position: absolute; top: 0; right: 0; bottom: 0; width: min(340px, 100%); z-index: 20; box-shadow: -10px 0 28px var(--shade); }
+.slideScrim { position: absolute; inset: 0; z-index: 19; border: 0; padding: 0; background: rgba(18, 28, 43, 0.28); cursor: default; }
+@container (max-width: 419px) {
+  .hideTiny { display: none; }
+  aside.info.slideInfo { width: 100%; }
+}
 
 @container (max-width: 1019px) {
   .layout, .layout[data-info='closed'] { grid-template-columns: minmax(240px, 290px) minmax(0, 1fr); }
-  .info { position: absolute; top: 0; right: 0; bottom: 0; width: min(300px, 100%); z-index: 20; box-shadow: -10px 0 28px var(--shade); }
+  aside.info { position: absolute; top: 0; right: 0; bottom: 0; width: min(320px, 100%); z-index: 20; box-shadow: -10px 0 28px var(--shade); }
   .layout[data-info='closed'] .info { display: none; }
   .layout[data-info='open'] .scrim { display: block; position: absolute; inset: 0; background: rgba(18, 28, 43, 0.28); z-index: 19; border: 0; padding: 0; }
   .infoClose { display: inline-grid; }
@@ -134,7 +143,7 @@ button.tag { cursor: pointer; }
   .layout[data-pane='list'] .chat { display: none; }
   .back { display: inline-grid; }
   .hideNarrow { display: none; }
-  .info { width: 100%; }
+  aside.info { width: 100%; }
 }
 
 /* ------------------------------- Hộp thoại ------------------------------- */
@@ -228,7 +237,7 @@ button.tag { cursor: pointer; }
 .composer { display: grid; gap: 6px; padding: 7px 9px; padding-bottom: max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--paper); position: relative; }
 .composerRow { display: flex; gap: 6px; align-items: flex-end; }
 .cin { flex: 1; min-width: 0; background: var(--bg); border: 0; border-radius: 18px; padding: 8px 13px; font: inherit; font-size: 14px; color: var(--ink); resize: none; max-height: 8rem; line-height: 1.4; }
-.cin:focus { outline: 2px solid var(--brand-soft); }
+.cin:focus { outline: none; }
 .send { width: 36px; height: 36px; border-radius: 50%; background: var(--brand); color: #fff; display: grid; place-items: center; flex: none; border: 0; cursor: pointer; padding: 0; }
 .send:disabled { opacity: 0.5; cursor: not-allowed; }
 .plusMenu { position: absolute; bottom: calc(100% + 6px); left: 8px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 28px var(--shade); padding: 4px; display: grid; z-index: 10; min-width: 190px; }

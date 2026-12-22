@@ -346,10 +346,13 @@ export function ImageLightbox({
   onReply,
   onForward,
   gallery,
+  download,
 }: {
   url: string;
   attachment: ChatAttachmentView;
   onClose: () => void;
+  /** Tải ảnh về khi ảnh không thuộc chat nội bộ (vd khách hàng SVN Connect); mặc định tải qua API tệp chat nội bộ. */
+  download?: (attachment: ChatAttachmentView) => Promise<void>;
   onSetGroupAvatar?: SetGroupAvatar;
   /** Trả lời / chuyển tiếp TIN chứa ảnh ngay trong màn xem ảnh (như Zalo); bấm xong đóng màn xem. */
   onReply?: () => void;
@@ -520,7 +523,7 @@ export function ImageLightbox({
             <Forward aria-hidden="true" /> Chuyển tiếp
           </button>
         ) : null}
-        <button type="button" className={styles.lightboxAction} onClick={() => void (gallery?.download ?? downloadChatAttachment)(current).catch(() => undefined)}>
+        <button type="button" className={styles.lightboxAction} onClick={() => void (gallery?.download ?? download ?? downloadChatAttachment)(current).catch(() => undefined)}>
           <Download aria-hidden="true" /> Tải về
         </button>
         <button type="button" className={`${styles.iconButton} ${styles.lightboxClose}`} aria-label="Đóng" onClick={onClose}>

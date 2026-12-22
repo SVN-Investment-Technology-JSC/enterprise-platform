@@ -83,6 +83,38 @@ describe('StaffChatThread (bộ chuyển ConnectBackend → bong bóng/ô soạn
     expect((globalThis as unknown as { __up: { id: string; isImage: boolean } }).__up).toMatchObject({ id: 'att-9', isImage: true });
   });
 
+  it('khung bị ẩn (khung chat nổi đã đóng, tab nền) thì KHÔNG đánh dấu đã đọc; hiện ra mới đánh dấu', async () => {
+    const observers: Array<(entries: Array<{ isIntersecting: boolean }>) => void> = [];
+    const original = (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver;
+    (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = class {
+      constructor(callback: (entries: Array<{ isIntersecting: boolean }>) => void) {
+        observers.push(callback);
+      }
+      observe(): void {
+        /* bỏ qua */
+      }
+      disconnect(): void {
+        /* bỏ qua */
+      }
+    };
+    try {
+      const b = backend();
+      render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
+      await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(2));
+      act(() => observers.forEach((cb) => cb([{ isIntersecting: false }])));
+      expect(b.markRead).not.toHaveBeenCalled();
+      act(() => observers.forEach((cb) => cb([{ isIntersecting: true }])));
+      await waitFor(() => expect(b.markRead).toHaveBeenCalledTimes(1));
+      // Cửa sổ ẩn rồi hiện lại: tin đã đọc thì không gọi lại.
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(b.markRead).toHaveBeenCalledTimes(1);
+    } finally {
+      (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = original;
+    }
+  });
+
   it('lỗi từ máy chủ hiện thông báo, không văng', async () => {
     const b = backend();
     b.react.mockRejectedValueOnce(new Error('Không có quyền'));

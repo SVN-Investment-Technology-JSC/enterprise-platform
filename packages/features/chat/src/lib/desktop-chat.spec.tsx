@@ -3,6 +3,7 @@ import type { ChatConversationView, MyProfile } from '@enterprise-platform/contr
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { setUserGestureCheckForTest } from '@enterprise-platform/shared-ui';
+import { registerChatListSource } from './chat-list-source';
 import { DesktopChat } from './desktop-chat';
 
 const mockProviderProps: { last?: { toasts?: boolean; realtimeClient?: string; onSessionRevoked?: unknown } } = {};
@@ -23,6 +24,7 @@ const ME: MyProfile = { userId: 'aaaaaaaa-0000-4000-8000-000000000001', fullName
 const C1 = 'bbbbbbbb-0000-4000-8000-00000000000a';
 const C2 = 'bbbbbbbb-0000-4000-8000-00000000000b';
 const W1 = 'cccccccc-0000-4000-8000-00000000000c';
+const K1 = 'eeeeeeee-0000-4000-8000-00000000000e';
 
 function view(id: string, over: Partial<ChatConversationView> = {}): ChatConversationView {
   return {
@@ -92,6 +94,7 @@ jest.mock('./chat-panel', () => ({
         <button type="button" onClick={() => chat.workDetail?.open(W1)}>chi tiết W1</button>
         <button type="button" onClick={() => chat.workDetail?.open(W2)}>chi tiết W2</button>
         <button type="button" onClick={() => { chat.setTab('work'); chat.setActiveWorkId(W2); }}>mở chat W2</button>
+        <button type="button" onClick={() => { chat.setTab('messages'); chat.external.open(K1); }}>mở khách K1</button>
         <a href="/modules/workspace/tasks/1">trang công việc</a>
         <a href="https://example.com/tai-lieu">trang ngoài</a>
         <a href={`/dashboard#chat/work/${W1}`}>đoạn chat công việc</a>
@@ -188,6 +191,20 @@ describe('trang /desktop/chat', () => {
     fireEvent.click(screen.getByRole('button', { name: 'mở C2' }));
     await waitFor(() => expect(window.location.search).toBe(`?tab=internal&conversation=${C2}&embed=1`));
     expect(state()).toMatchObject({ tab: 'messages', activeId: C2 });
+  });
+
+  it('hội thoại khách (nguồn ngoài) đang mở: active và thanh địa chỉ báo đúng mã hội thoại khách để app không báo trùng tin của khách đang xem', async () => {
+    const off = registerChatListSource({ key: 'connect', Loader: () => null, Thread: () => null });
+    try {
+      const host = installHost();
+      render(<DesktopChat search="?embed=1" />);
+      await screen.findByTestId('panel');
+      fireEvent.click(screen.getByRole('button', { name: 'mở khách K1' }));
+      await waitFor(() => expect(host.ofType('active').at(-1)).toMatchObject({ type: 'active', tab: 'internal', conversation: K1 }));
+      expect(window.location.search).toContain(`conversation=${K1}`);
+    } finally {
+      act(() => off());
+    }
   });
 
   it('tin open của app đổi tab/đoạn tại chỗ; active báo đúng đoạn và trạng thái hiện', async () => {

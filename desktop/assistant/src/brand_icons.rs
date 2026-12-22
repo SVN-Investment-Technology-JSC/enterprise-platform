@@ -8,7 +8,7 @@
 use serde_json::{Map, Value};
 
 /// Vị trí icon của web mà thanh điều hướng dùng (khu nào không có vị trí tương ứng thì giữ icon sẵn có của app).
-pub const SLOTS: [&str; 17] = [
+pub const SLOTS: [&str; 18] = [
     "header.notifications",
     "module.chat",
     "module.workspace",
@@ -23,6 +23,7 @@ pub const SLOTS: [&str; 17] = [
     "module.maintenance",
     "module.report",
     "module.mail",
+    "module.connect",
     "module.social",
     "module.assistant",
     "nav.settings",

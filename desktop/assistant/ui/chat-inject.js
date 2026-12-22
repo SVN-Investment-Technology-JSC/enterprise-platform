@@ -26,7 +26,7 @@
   var last = {};
   // Vị trí icon của web mà thanh điều hướng dùng (khớp `brand_icons::SLOTS` của app).
   var BRAND_SLOTS = ['header.notifications', 'module.chat', 'module.workspace', 'module.procedure', 'module.calendar', 'module.hrm', 'module.shared',
-    'module.correspondence', 'module.crm', 'module.finance', 'module.inventory', 'module.maintenance', 'module.report', 'module.mail', 'module.social', 'module.assistant', 'nav.settings'];
+    'module.correspondence', 'module.crm', 'module.finance', 'module.inventory', 'module.maintenance', 'module.report', 'module.mail', 'module.connect', 'module.social', 'module.assistant', 'nav.settings'];
   var brandKey = null;
   function report(type, available) {
     if (last[type] === available) return;
@@ -70,6 +70,16 @@
       // Thư (`/mail`) cũng là ứng dụng lõi: hiện khi quản trị tenant hoặc có một quyền `mail.*` (`mail.settings` đã gồm `mail.use`, như trang web).
       report('mail', admin || permissions.some(function (key) { return String(key).indexOf('mail.') === 0; }));
     }).catch(fail);
+    // Khách hàng (SVN Connect, `/customers`) cũng là ứng dụng lõi: hiện khi công ty bật Connect và người này xem được hộp thư khách (`connect.inbox.view`)
+    // hoặc chat với khách của mình (`connect.invite.manage`): đúng `capabilities` mà màn Khách hàng của web dùng. Máy chủ chưa có API (404) thì ẩn.
+    var connect = getJson('/api/platform/v1/connect/capabilities').then(function (caps) {
+      setCustomers(!!(caps && caps.enabled && (caps.canView || caps.canChat)));
+    }, function (error) {
+      // 403/404: không dùng được (ẩn khu); hết phiên (401), lỗi mạng/máy chủ: giữ như cũ và thử lại sớm.
+      var status = Number(error && error.message);
+      if (status === 403 || status === 404) setCustomers(false);
+      else fail();
+    });
     var calls = getJson('/api/realtime/v1/calls/config').then(function (config) {
       report('meetings', !!(config && config.enabled));
     }).catch(fail);
@@ -87,8 +97,62 @@
       brandKey = key;
       post({ type: 'brand-icons', icons: icons });
     }).catch(function () { /* giữ icon sẵn có */ });
-    Promise.all([catalog, calls, me]).then(function () { window.setTimeout(check, ok ? 5 * 60 * 1000 : 20 * 1000); });
+    Promise.all([catalog, calls, me, connect]).then(function () { window.setTimeout(check, ok ? 5 * 60 * 1000 : 20 * 1000); });
   }
+  // Số hội thoại khách có tin chưa đọc (huy hiệu khu Khách hàng): cùng nguồn với huy hiệu "Khách hàng" của web (`/api/platform/v1/connect/unread`, đếm
+  // hội thoại trong phạm vi người này thấy có tin khách chưa đọc). Hỏi lại mỗi 30 giây khi người này có khu, ngay khi cửa sổ được chọn lại, và khi trang chat
+  // báo số chưa đọc đổi (tin khách của mình nằm trong chat nội bộ). Không có khu thì báo 0 một lần và thôi hỏi.
+  var customers = false;
+  var customersTimer = null;
+  var unreadBusy = false;
+  function setCustomers(available) {
+    report('customers', available);
+    if (available === customers) return;
+    customers = available;
+    if (customersTimer) { window.clearInterval(customersTimer); customersTimer = null; }
+    if (available) {
+      customersTimer = window.setInterval(refreshCustomersUnread, 30 * 1000);
+      refreshCustomersUnread();
+    } else {
+      postCustomersUnread(0);
+    }
+  }
+  var lastCustomersUnread = null;
+  function postCustomersUnread(count) {
+    if (count === lastCustomersUnread) return;
+    lastCustomersUnread = count;
+    post({ type: 'customers-unread', count: count });
+  }
+  function refreshCustomersUnread() {
+    if (!customers || unreadBusy) return;
+    unreadBusy = true;
+    getJson('/api/platform/v1/connect/unread').then(function (payload) {
+      var count = Number(payload && payload.unread);
+      if (isFinite(count) && count >= 0) postCustomersUnread(Math.floor(count));
+    }).catch(function () { /* giữ số cũ, lần sau hỏi lại */ }).then(function () { unreadBusy = false; });
+  }
+  var soonTimer = null;
+  function refreshCustomersSoon() {
+    if (!customers) return;
+    if (soonTimer) window.clearTimeout(soonTimer);
+    soonTimer = window.setTimeout(function () { soonTimer = null; refreshCustomersUnread(); }, 1500);
+  }
+  window.addEventListener('focus', refreshCustomersSoon);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshCustomersSoon(); });
+  // Trang chat báo app số chưa đọc của chat (`{type:'unread'}`) qua `chrome.webview.postMessage`: soi tin đó (không đổi tin) để hỏi lại số của khách ngay.
+  if (host && typeof host.postMessage === 'function') {
+    try {
+      var original = host.postMessage;
+      host.postMessage = function (message) {
+        try {
+          var data = typeof message === 'string' ? JSON.parse(message) : message;
+          if (data && data.type === 'unread') refreshCustomersSoon();
+        } catch (e) { /* không phải JSON: bỏ qua */ }
+        return original.apply(host, arguments);
+      };
+    } catch (e) { /* không ghi đè được: chỉ hỏi định kỳ */ }
+  }
+
   // Chờ trang sẵn sàng (đã có phiên) rồi mới hỏi; app đặt `ready` sau khi trang chat tải xong.
   if (document.readyState === 'complete') window.setTimeout(check, 800);
   else window.addEventListener('load', function () { window.setTimeout(check, 800); });

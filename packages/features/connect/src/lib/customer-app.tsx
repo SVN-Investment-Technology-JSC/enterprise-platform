@@ -1,12 +1,14 @@
 'use client';
 
 import type { ConnectConversationView, ConnectPortalInfo, CustomerSessionResponse } from '@enterprise-platform/contracts-connect';
-import { ArrowLeft, Bell, Download, FolderOpen, Lock, LogOut, MonitorSmartphone, MoreVertical, Phone, Search, ShieldCheck, Smartphone, Users, Video } from 'lucide-react';
+import { ChatIconButton, ChatConversationItem, ChatListNotice, ChatPageBody, ChatPageFrame, ChatSearchBox, ChatSidebar, ChatThreadEmpty, ChatThreadFrame } from '@enterprise-platform/feature-chat';
+import { ArrowLeft, Bell, Building2, Download, Lock, LogOut, MessageCircle, MonitorSmartphone, MoreVertical, ShieldCheck, Smartphone } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useConnectCallHandler, type ConnectCallHandler } from './call-slot';
 import { ConnectApiError, createBackend, customerApi } from './connect-api';
-import { ConnectThread, type ThreadAgent } from './connect-thread';
-import { GroupPanel } from './group-panel';
+import { ConnectThread } from './connect-thread';
+import { PeerAvatar, useGroupAvatar } from './customer-avatars';
+import cx from './customer-chat.module.css';
 import { NotifyPrefs, NotifyPrompt, refreshBrowserSubscription, unsubscribeBrowserNotifications } from './customer-notify';
 import { TurnstileWidget } from './turnstile';
 import styles from './connect.module.css';
@@ -238,43 +240,38 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
   );
 }
 
-/** Ảnh nhân viên đang chat (URL ký ngắn hạn; nhớ trong phiên trang). */
-const avatarCache = new Map<string, Promise<string | null>>();
-function useStaffAvatar(conversationId: string, staffId: string | null | undefined): string | null {
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    setUrl(null);
-    if (!staffId) return undefined;
-    const key = `${conversationId}:${staffId}`;
-    if (!avatarCache.has(key)) avatarCache.set(key, customerApi.staffAvatar(conversationId, staffId).then((r) => r.url).catch(() => null));
-    let live = true;
-    void avatarCache.get(key)?.then((value) => live && setUrl(value));
-    return () => {
-      live = false;
-    };
-  }, [conversationId, staffId]);
-  return url;
+/** So khớp tìm kiếm không phân biệt hoa thường và dấu ("hung" khớp "Hùng"). */
+const fold = (value: string) => value.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
+
+/** Dòng xem trước của một hội thoại trong danh sách: "Bạn: …", "<Tên>: …", ảnh/tệp, tin thu hồi. */
+export function previewText(conversation: ConnectConversationView, meId: string): string {
+  const last = conversation.lastMessage;
+  if (!last) return 'Chưa có tin nhắn';
+  if (last.kind === 'call') return last.excerpt || 'Cuộc gọi';
+  if (last.kind === 'system') return last.excerpt || 'Thông báo của nhóm';
+  const body = last.isDeleted ? 'Tin nhắn đã được thu hồi' : last.excerpt || (last.hasImage ? '[Hình ảnh]' : last.attachmentCount > 0 ? '[Tệp đính kèm]' : '');
+  if (last.senderId === meId) return `Bạn: ${body}`;
+  const name = conversation.people.find((p) => p.id === last.senderId)?.displayName;
+  return name ? `${name}: ${body}` : body;
 }
 
-function ChatHeader({ conversation, agent, tenantName, onBack, onMenu, call }: { conversation: ConnectConversationView; agent: ThreadAgent | null; tenantName: string; onBack?: () => void; onMenu: () => void; call?: (mode: 'voice' | 'video') => void }) {
+/** Thứ tự danh sách: hội thoại đã ghim lên đầu (ghim sau đứng trên), rồi theo tin mới nhất. */
+export function sortConversations(list: readonly ConnectConversationView[]): ConnectConversationView[] {
+  const at = (c: ConnectConversationView) => Date.parse(c.lastMessageAt ?? c.createdAt) || 0;
+  return [...list].sort((a, b) => {
+    const pa = a.pinnedAt ? Date.parse(a.pinnedAt) : 0;
+    const pb = b.pinnedAt ? Date.parse(b.pinnedAt) : 0;
+    if (pa !== pb) return pb - pa;
+    return at(b) - at(a);
+  });
+}
+
+/** Ảnh của một hội thoại trong danh sách: nhóm dùng ảnh nhóm, 1-1 là logo chữ của doanh nghiệp. */
+function ListPicture({ conversation, tenantName }: { conversation: ConnectConversationView; tenantName: string }) {
   const group = conversation.kind === 'group';
-  const avatar = useStaffAvatar(conversation.id, group ? null : agent?.id);
-  const name = group ? (conversation.title ?? 'Nhóm') : (agent?.name ?? tenantName);
-  const sub = group ? `${conversation.memberCount} thành viên` : agent && agent.name !== tenantName ? tenantName : 'Trò chuyện với doanh nghiệp';
-  return (
-    <div className={ui.topbar}>
-      {onBack ? <button type="button" className={ui.icon} onClick={onBack} aria-label="Quay lại danh sách"><ArrowLeft size={18} /></button> : null}
-      <Avatar seed={group ? conversation.id : (agent?.id ?? conversation.id)} name={name} src={avatar} size={34} text={!group && (!agent || agent.name === tenantName) ? brandInitials(tenantName) : undefined} />
-      <div className={ui.who}><b>{name}</b><span>{sub}</span></div>
-      {call && !group ? (
-        <>
-          <button type="button" className={ui.icon} aria-label="Gọi thoại" title="Gọi thoại" onClick={() => call('voice')}><Phone size={18} /></button>
-          <button type="button" className={ui.icon} aria-label="Gọi video" title="Gọi video" onClick={() => call('video')}><Video size={18} /></button>
-        </>
-      ) : null}
-      <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Tuỳ chọn" data-menu-toggle onClick={onMenu}><MoreVertical size={18} /></button>
-    </div>
-  );
+  const src = useGroupAvatar(conversation.id, group && conversation.avatarVersion !== null, conversation.avatarVersion);
+  const name = conversation.title ?? tenantName;
+  return <PeerAvatar seed={group ? conversation.id : tenantName || conversation.id} name={name} src={group ? src : null} size={40} text={group ? undefined : brandInitials(name)} />;
 }
 
 function Chat({ tenantCode, initialConversationId, navigate, onCall }: { tenantCode: string; initialConversationId?: string; navigate: (path: string) => void; onCall?: ConnectCallHandler }) {
@@ -284,22 +281,28 @@ function Chat({ tenantCode, initialConversationId, navigate, onCall }: { tenantC
   const [session, setSession] = useState<'loading' | 'out' | 'in'>('loading');
   const [me, setMe] = useState<{ id: string; displayName: string }>();
   const [name, setName] = useState('');
-  const [list, setList] = useState<readonly ConnectConversationView[]>([]);
+  const [list, setList] = useState<readonly ConnectConversationView[]>();
+  const [listError, setListError] = useState<string>();
   const [active, setActive] = useState<string>();
-  const [screen, setScreen] = useState<'chat' | 'settings' | 'group'>('chat');
+  const [query, setQuery] = useState('');
+  const [screen, setScreen] = useState<'chat' | 'settings'>('chat');
   const [menu, setMenu] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [sharedOpen, setSharedOpen] = useState(false);
   const [devices, setDevices] = useState<Awaited<ReturnType<typeof customerApi.sessions>>>([]);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const loadList = useCallback(async () => {
-    const result = await backend.conversations();
-    setList(result.items);
-    const wanted = initialConversationId ?? (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('c'));
-    setActive((current) => current ?? result.items.find((item) => item.id === wanted)?.id ?? (result.items.length === 1 ? result.items[0]?.id : undefined));
+    try {
+      const result = await backend.conversations();
+      setList(result.items);
+      setListError(undefined);
+      const wanted = initialConversationId ?? (typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('c'));
+      // Mở sẵn: hội thoại từ thông báo đẩy / đường dẫn; chỉ có một hội thoại thì mở luôn (khách thường chỉ chat với một doanh nghiệp).
+      setActive((current) => current ?? result.items.find((item) => item.id === wanted)?.id ?? (result.items.length === 1 ? result.items[0]?.id : undefined));
+    } catch (cause) {
+      setListError(cause instanceof Error ? cause.message : 'Không tải được danh sách trò chuyện.');
+    }
   }, [backend, initialConversationId]);
-  const reload = useCallback(() => void loadList().catch(() => undefined), [loadList]);
+  const reload = useCallback(() => void loadList(), [loadList]);
 
   useEffect(() => {
     customerApi
@@ -329,16 +332,24 @@ function Chat({ tenantCode, initialConversationId, navigate, onCall }: { tenantC
   useEffect(() => {
     if (session === 'in') void refreshBrowserSubscription().catch(() => undefined);
   }, [session]);
-  // Menu đóng khi bấm ra ngoài.
+  // Menu đóng khi bấm ra ngoài hoặc Esc.
   useEffect(() => {
     if (!menu) return undefined;
     const close = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
       if (!menuRef.current?.contains(target) && !target?.closest?.('[data-menu-toggle]')) setMenu(false);
     };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenu(false);
+    };
     document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', onKey);
+    };
   }, [menu]);
+  const sorted = useMemo(() => sortConversations(list ?? []), [list]);
 
   if (session === 'loading') return <Shell><div className={ui.landing}><div className={ui.brand}><span className={ui.muted}>Đang tải…</span></div></div></Shell>;
   if (session === 'out' || !me) {
@@ -352,92 +363,121 @@ function Chat({ tenantCode, initialConversationId, navigate, onCall }: { tenantC
       </Shell>
     );
   }
-  const current = list.find((c) => c.id === active);
+  const current = sorted.find((c) => c.id === active);
   const tenantName = name || tenantCode;
-  const back = list.length > 1 ? () => { setActive(undefined); setSearchOpen(false); setSharedOpen(false); } : undefined;
-  const menuItems = (
-    <div className={ui.menu} role="menu" aria-label="Tuỳ chọn" ref={menuRef}>
-      {current ? <button type="button" role="menuitem" className={ui.menuItem} onClick={() => { setMenu(false); setSearchOpen(true); }}><Search size={16} /> Tìm tin nhắn</button> : null}
-      {current ? <button type="button" role="menuitem" className={ui.menuItem} onClick={() => { setMenu(false); setSharedOpen((v) => !v); }}><FolderOpen size={16} /> Ảnh, tệp, liên kết</button> : null}
-      {current?.kind === 'group' ? <button type="button" role="menuitem" className={ui.menuItem} onClick={() => { setMenu(false); setScreen('group'); }}><Users size={16} /> Thông tin nhóm</button> : null}
-      <button type="button" role="menuitem" className={ui.menuItem} onClick={() => { setMenu(false); setScreen('settings'); void customerApi.sessions().then(setDevices).catch(() => undefined); }}><Bell size={16} /> Thông báo, thiết bị</button>
-      <button type="button" role="menuitem" className={ui.menuItem} onClick={() => void unsubscribeBrowserNotifications().catch(() => undefined).then(() => customerApi.logout()).then(() => navigate('/'))}><LogOut size={16} /> Đăng xuất</button>
-    </div>
-  );
 
-  if (screen !== 'chat') {
+  if (screen === 'settings') {
     return (
       <Shell>
         <div className={ui.portalChat}>
           <div className={ui.topbar}>
             <button type="button" className={ui.icon} aria-label="Quay lại" onClick={() => setScreen('chat')}><ArrowLeft size={18} /></button>
-            <div className={ui.who}><b>{screen === 'group' ? 'Thông tin nhóm' : 'Thông báo, thiết bị'}</b><span>{tenantName}</span></div>
+            <div className={ui.who}><b>Thông báo, thiết bị</b><span>{tenantName}</span></div>
           </div>
           <div className={ui.panel}>
-            {screen === 'group' && current ? <div className={styles.vars}><GroupPanel kind="customer" conversationId={current.id} meId={me.id} people={current.people} backend={backend} onChanged={reload} /></div> : null}
-            {screen === 'settings' ? (
-              <div className={styles.vars} style={{ display: 'grid', gap: 12 }}>
-                <NotifyPrefs zaloAvailable={false} />
-                <ApproveBox />
-                {devices.map((d) => (
-                  <div key={d.id} className={styles.card}>
-                    <strong>{d.platform}{d.current ? ' (máy này)' : ''}</strong>
-                    <span className={styles.muted}>{d.userAgent.slice(0, 80)}</span>
-                    {!d.current ? <button type="button" className={styles.btn} onClick={() => void customerApi.revokeSession(d.id).then(() => customerApi.sessions().then(setDevices))}>Đăng xuất thiết bị này</button> : null}
-                  </div>
-                ))}
-              </div>
-            ) : null}
+            <div className={styles.vars} style={{ display: 'grid', gap: 12 }}>
+              <NotifyPrefs zaloAvailable={false} />
+              <ApproveBox />
+              {devices.map((d) => (
+                <div key={d.id} className={styles.card}>
+                  <strong>{d.platform}{d.current ? ' (máy này)' : ''}</strong>
+                  <span className={styles.muted}>{d.userAgent.slice(0, 80)}</span>
+                  {!d.current ? <button type="button" className={styles.btn} onClick={() => void customerApi.revokeSession(d.id).then(() => customerApi.sessions().then(setDevices))}>Đăng xuất thiết bị này</button> : null}
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </Shell>
     );
   }
 
-  return (
-    <Shell>
-      <div className={ui.portalChat} style={{ position: 'relative' }}>
-        {current ? (
-          <ConnectThread
-            key={current.id}
-            backend={backend}
-            conversationId={current.id}
-            meId={me.id}
-            title={current.title ?? tenantName}
-            searchOpen={searchOpen}
-            sharedOpen={sharedOpen}
-            onCloseSearch={() => setSearchOpen(false)}
-            onChanged={reload}
-            header={(agent) => (
-              <>
-                <ChatHeader conversation={current} agent={agent} tenantName={tenantName} onBack={back} onMenu={() => setMenu((v) => !v)} call={call ? (mode) => void call({ side: 'customer', conversationId: current.id, mode, peerName: agent?.name ?? tenantName, tenantCode }) : undefined} />
-                <div className={styles.vars} style={{ background: 'transparent' }}><NotifyPrompt tenantName={tenantName} tenantCode={tenantCode} /></div>
-              </>
-            )}
-          />
-        ) : (
-          <>
-            <div className={ui.portalHead}>
-              <b>Tin nhắn</b>
-              <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Tuỳ chọn" data-menu-toggle onClick={() => setMenu((v) => !v)}><MoreVertical size={18} /></button>
-            </div>
-            <div className={ui.portalList}>
-              {list.length === 0 ? <div className={ui.empty}>Chưa có cuộc trò chuyện</div> : null}
-              {list.map((c) => (
-                <button key={c.id} type="button" className={`${ui.row} ${c.unreadCount > 0 ? ui.unread : ''}`} onClick={() => setActive(c.id)}>
-                  <Avatar seed={c.id} name={c.title ?? tenantName} text={c.kind === 'group' ? undefined : brandInitials(c.title ?? tenantName)} />
-                  <span className={ui.rowText}>
-                    <span className={ui.r1}><b>{c.title ?? tenantName}</b><span className={ui.time}>{shortTime(c.lastMessageAt ?? c.createdAt)}</span></span>
-                    <span className={ui.r2}><span>{c.lastMessage?.excerpt || (c.lastMessage?.attachmentCount ? 'Tệp đính kèm' : '')}</span>{c.unreadCount > 0 ? <span className={ui.badge}>{c.unreadCount}</span> : null}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          </>
-        )}
-        {menu ? menuItems : null}
+  const needle = fold(query.trim());
+  const shown = needle ? sorted.filter((c) => fold(`${c.title ?? tenantName} ${c.people.map((p) => p.displayName).join(' ')}`).includes(needle)) : sorted;
+  const head = (
+    <div className={cx.sideHead}>
+      <PeerAvatar seed={tenantCode} name={tenantName} text={brandInitials(tenantName)} size={36} />
+      <div className={cx.sideTitle}>
+        <b>Tin nhắn</b>
+        <span>{tenantName}</span>
       </div>
-    </Shell>
+      <ChatIconButton label="Tuỳ chọn" expanded={menu} data-menu-toggle="" onClick={() => setMenu((value) => !value)}>
+        <MoreVertical aria-hidden="true" />
+      </ChatIconButton>
+      {menu ? (
+        <div className={cx.menu} role="menu" aria-label="Tuỳ chọn" ref={menuRef}>
+          <button type="button" role="menuitem" className={cx.menuItem} onClick={() => { setMenu(false); setScreen('settings'); void customerApi.sessions().then(setDevices).catch(() => undefined); }}><Bell aria-hidden="true" /> Thông báo, thiết bị</button>
+          <button type="button" role="menuitem" className={cx.menuItem} onClick={() => { setMenu(false); navigate('/'); }}><Building2 aria-hidden="true" /> Doanh nghiệp khác</button>
+          <button type="button" role="menuitem" className={cx.menuItem} onClick={() => void unsubscribeBrowserNotifications().catch(() => undefined).then(() => customerApi.logout()).then(() => navigate('/'))}><LogOut aria-hidden="true" /> Đăng xuất</button>
+        </div>
+      ) : null}
+    </div>
+  );
+
+  return (
+    <main className={`${ui.root} ${cx.app}`}>
+      <ChatPageFrame label={`Trò chuyện với ${tenantName}`}>
+        <ChatPageBody threadOpen={Boolean(current)}>
+          <ChatSidebar
+            label="Cuộc trò chuyện"
+            head={
+              <>
+                {head}
+                <div className={cx.prompt}><NotifyPrompt tenantName={tenantName} tenantCode={tenantCode} /></div>
+              </>
+            }
+            tools={<ChatSearchBox value={query} onChange={setQuery} placeholder="Tìm cuộc trò chuyện..." label="Tìm cuộc trò chuyện" />}
+          >
+            {!list && !listError ? <ChatListNotice>Đang tải…</ChatListNotice> : null}
+            {listError && !list ? (
+              <ChatListNotice alert>
+                {listError}{' '}
+                <button type="button" className={ui.link} onClick={reload}>Thử lại</button>
+              </ChatListNotice>
+            ) : null}
+            {list && list.length === 0 ? <ChatListNotice>Chưa có cuộc trò chuyện. Mở link hoặc quét QR của doanh nghiệp để bắt đầu.</ChatListNotice> : null}
+            {list && list.length > 0 && shown.length === 0 ? <ChatListNotice>Không thấy cuộc trò chuyện nào khớp “{query.trim()}”.</ChatListNotice> : null}
+            {shown.map((c) => (
+              <ChatConversationItem
+                key={c.id}
+                avatar={<ListPicture conversation={c} tenantName={tenantName} />}
+                title={c.title ?? tenantName}
+                time={shortTime(c.lastMessageAt ?? c.createdAt)}
+                preview={previewText(c, me.id)}
+                unread={c.id === active ? 0 : c.unreadCount}
+                active={c.id === active}
+                muted={c.muted}
+                pinned={Boolean(c.pinnedAt)}
+                onOpen={() => setActive(c.id)}
+              />
+            ))}
+          </ChatSidebar>
+          {current ? (
+            <ConnectThread
+              key={current.id}
+              backend={backend}
+              conversation={current}
+              meId={me.id}
+              tenantName={tenantName}
+              forwardTargets={sorted}
+              onBack={() => setActive(undefined)}
+              onCall={call ? (mode, peerName) => void call({ side: 'customer', conversationId: current.id, mode, peerName, tenantCode }) : undefined}
+              onChanged={reload}
+              onLeft={() => {
+                setActive(undefined);
+                reload();
+              }}
+            />
+          ) : (
+            <ChatThreadFrame label="Chưa chọn cuộc trò chuyện">
+              <ChatThreadEmpty icon={<MessageCircle aria-hidden="true" />} title={list && list.length === 0 ? 'Chưa có cuộc trò chuyện' : 'Chọn một cuộc trò chuyện'}>
+                {list && list.length === 0 ? `Khi ${tenantName} nhắn cho bạn, cuộc trò chuyện sẽ hiện ở đây.` : 'Chọn một cuộc trò chuyện ở cột bên trái để xem tin nhắn.'}
+              </ChatThreadEmpty>
+            </ChatThreadFrame>
+          )}
+        </ChatPageBody>
+      </ChatPageFrame>
+    </main>
   );
 }
 

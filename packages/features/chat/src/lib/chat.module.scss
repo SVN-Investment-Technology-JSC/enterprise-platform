@@ -3278,6 +3278,33 @@ $danger: var(--ept-danger-500, #dc2626);
   padding: 0 14px 12px;
 }
 
+/* Bảng "nhãn: giá trị" trong cột thông tin (vd thông tin khách của SVN Connect, xem info-kit). */
+.infoFields {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 10px 8px;
+  align-items: center;
+  margin: 0;
+  font-size: var(--fs-small, 13px);
+
+  dt {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: $muted;
+  }
+
+  dd {
+    display: flex;
+    min-width: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
 .infoNotice {
   margin: 0;
   color: $muted;
