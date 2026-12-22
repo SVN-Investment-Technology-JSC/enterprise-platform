@@ -1,12 +1,13 @@
 import {
   CALL_HEARTBEAT_INTERVAL_MS,
+  callTalkStartedAt,
   type CallAck,
   type CallIncoming,
   type CallMedia,
   type CallState,
   type CallTokenResponse,
 } from '@enterprise-platform/contracts-realtime';
-import type { CallConnection, CallParticipantView, CallRoom, CallRoomHandlers } from '@enterprise-platform/feature-chat/call-room';
+import type { CallConnection, CallParticipantView, CallRoom, CallRoomHandlers, CallRoomLeaveReason } from '@enterprise-platform/feature-chat/call-room';
 import type { CustomerCallApi } from './customer-call-api';
 
 /**
@@ -76,11 +77,15 @@ export function formatCallClock(totalSeconds: number): string {
   return h > 0 ? `${h}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}` : `${two(Math.floor(s / 60))}:${two(s % 60)}`;
 }
 
-/** Câu kết thúc theo góc nhìn khách (không lộ việc nhân viên nào từ chối). */
+/** Câu kết thúc theo góc nhìn khách (không lộ việc nhân viên nào từ chối). Thời lượng tính từ lúc hai bên có tiếng nếu máy chủ biết. */
 export function customerEndedText(call: CallState, me: string, now: number): string {
-  const answered = call.answeredAt ? Date.parse(call.answeredAt) : Number.NaN;
+  // Đã nhận máy nhưng hai bên chưa bao giờ nghe được nhau.
+  if (call.endReason === 'failed') return 'Không kết nối được';
+  const talkFrom = callTalkStartedAt(call);
+  const answered = talkFrom ? Date.parse(talkFrom) : Number.NaN;
   const ended = call.endedAt ? Date.parse(call.endedAt) : now;
   if (Number.isFinite(answered)) return `Đã kết thúc · ${formatCallClock((ended - answered) / 1000)}`;
+  if (call.answeredAt) return 'Đã kết thúc';
   const outgoing = call.initiatorId === me;
   if (call.endReason === 'busy') return outgoing ? 'Đang bận, bạn thử lại sau' : 'Cuộc gọi nhỡ';
   if (call.endReason === 'cancelled') return outgoing ? 'Đã hủy' : 'Cuộc gọi nhỡ';
@@ -331,8 +336,14 @@ export class CustomerCallController {
     }
   }
 
-  private async onRoomLost(callId: string, reason: 'removed' | 'closed' | 'lost'): Promise<void> {
-    if (this.snapshotValue.call?.callId !== callId) return;
+  private async onRoomLost(callId: string, reason: CallRoomLeaveReason): Promise<void> {
+    const current = this.snapshotValue.call;
+    if (current?.callId !== callId) return;
+    if (reason === 'replaced') {
+      // Khách vừa vào cuộc này ở máy/tab khác: nhường cho nơi đó, KHÔNG báo máy chủ rời (sẽ làm rớt cả nơi kia).
+      this.finish(current, 'Cuộc gọi đã chuyển sang máy khác');
+      return;
+    }
     if (reason !== 'lost') {
       // Phòng đóng / bị đưa ra: hỏi ngay máy chủ (không đợi nhịp tim 20 s) phòng khi socket không mang được `call.state` "ended".
       const ack = await this.deps.api.heartbeat(callId);

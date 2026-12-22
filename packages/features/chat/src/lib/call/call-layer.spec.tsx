@@ -94,6 +94,36 @@ describe('CallLayer: cầu nối với trợ lý máy tính', () => {
   });
 });
 
+describe('CallLayer: đang kết nối, không kết nối được, gọi lại', () => {
+  const withActions = () => ({ ...controller(), redial: jest.fn(), hangup: jest.fn() });
+
+  it('đang vào phòng: "Đang kết nối…"; lần nối đầu hỏng thì nói rõ đang thử lại lần mấy; có nút Huỷ', () => {
+    const c = withActions();
+    mockValue = { snapshot: snapshot({ phase: 'joining', joinAttempt: 1, call: { callId: 'k' } as never }), controller: c };
+    const view = render(<CallLayer />);
+    expect(view.getByText('Đang kết nối…')).toBeTruthy();
+    mockValue = { snapshot: snapshot({ phase: 'joining', joinAttempt: 2, call: { callId: 'k' } as never }), controller: c };
+    view.rerender(<CallLayer />);
+    expect(view.getByText(/đang thử kết nối lại \(lần 2\/3\)/)).toBeTruthy();
+    fireEvent.click(view.getByRole('button', { name: 'Huỷ' }));
+    expect(c.hangup).toHaveBeenCalled();
+  });
+
+  it('không kết nối được: lời báo kèm "Gọi lại" (gọi lại đúng hội thoại); cuộc kết thúc bình thường thì chỉ có "Đóng"', () => {
+    const c = withActions();
+    mockValue = { snapshot: snapshot({ phase: 'ended', ended: { text: 'Không kết nối được.', reason: 'failed', canRedial: true } }), controller: c };
+    const view = render(<CallLayer />);
+    expect(view.getByText('Không kết nối được.')).toBeTruthy();
+    fireEvent.click(view.getByRole('button', { name: 'Gọi lại' }));
+    expect(c.redial).toHaveBeenCalled();
+    mockValue = { snapshot: snapshot({ phase: 'ended', ended: { text: 'Cuộc gọi đã kết thúc · 01:00', reason: 'hangup' } }), controller: c };
+    view.rerender(<CallLayer />);
+    expect(view.queryByRole('button', { name: 'Gọi lại' })).toBeNull();
+    fireEvent.click(view.getByRole('button', { name: 'Đóng' }));
+    expect(c.dismissEnded).toHaveBeenCalled();
+  });
+});
+
 describe('CallLayer: lưu bản ghi âm', () => {
   const pending = (step: 'choose' | 'confirm-discard', busy = false) => ({ fileName: 'ghi-am-binh-20261207-0905.webm', durationMs: 65_000, size: 2 * 1024 * 1024, step, busy });
 

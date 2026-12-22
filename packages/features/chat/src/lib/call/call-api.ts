@@ -10,6 +10,7 @@ import {
   CALL_MODERATE_CLIENT_EVENT,
   type CallAck,
   type CallAcceptResponse,
+  type CallClientEventsRequest,
   type CallConfig,
   type CallErrorCode,
   type CallIncoming,
@@ -47,6 +48,11 @@ export interface CallApi {
   acceptWithToken?(callId: string): Promise<{ readonly ack: CallAck; readonly token?: CallTokenResponse } | null>;
   /** Báo rời cuộc gọi khi trang đang đóng (`navigator.sendBeacon`, không chờ trả lời). */
   endOnUnload?(callId: string): void;
+  /**
+   * Gửi mốc đo đạc phía máy khách (`POST calls/:id/events`, hợp đồng `CallClientEventsRequest`). Không chờ, không ném; `keepalive` khi trang đang đóng.
+   * Vắng ở bản giả cũ.
+   */
+  sendEvents?(callId: string, body: CallClientEventsRequest, keepalive: boolean): void;
 }
 
 const ROOT = '/api/realtime/v1/calls';
@@ -119,6 +125,21 @@ async function heartbeat(callId: string): Promise<CallAck> {
   return body && body !== OLD_SERVER ? body : ack;
 }
 
+/** Mốc đo đạc: một lượt POST, không chờ, lỗi bỏ qua (đo đạc không bao giờ được làm phiền cuộc gọi). `keepalive` gửi được cả khi trang đang đóng. */
+function sendEvents(callId: string, body: CallClientEventsRequest, keepalive: boolean): void {
+  try {
+    void authFetch(callRestPath(callId, 'events'), {
+      method: 'POST',
+      cache: 'no-store',
+      keepalive,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }).catch(() => undefined);
+  } catch {
+    // Không có fetch (môi trường lạ): bỏ.
+  }
+}
+
 function endOnUnload(callId: string): void {
   try {
     if (typeof navigator === 'undefined' || typeof navigator.sendBeacon !== 'function') return;
@@ -176,6 +197,7 @@ export const callApi: CallApi = {
   heartbeat,
   acceptWithToken,
   endOnUnload,
+  sendEvents,
   token: (callId) => http<CallTokenResponse>(`${ROOT}/${encodeURIComponent(callId)}/token`, { method: 'POST' }),
   config: () => http<CallConfig>(`${ROOT}/config`),
   ringing,

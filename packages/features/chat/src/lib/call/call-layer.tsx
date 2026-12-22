@@ -1,14 +1,14 @@
 'use client';
 
 import { getDesktopHost, postToHost, toast } from '@enterprise-platform/shared-ui';
-import { PhoneCall } from 'lucide-react';
+import { Phone, PhoneCall, PhoneOff } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { isChatHostQuiet, notifyChat } from '../desktop-notify';
 import { CallErrorBoundary } from './call-error-boundary';
 import { CallPreJoin } from './call-prejoin';
 import { IncomingCallDialog, IncomingOnAssistantBar, useRingback } from './call-incoming';
 import { CallWindow } from './call-window';
-import { formatDuration, type CallController, type CallSnapshot } from './call-controller';
+import { formatDuration, JOIN_ATTEMPT_TIMEOUTS_MS, type CallController, type CallSnapshot } from './call-controller';
 import { formatBytes } from './call-recording';
 import { useCall } from './call-context';
 import styles from './call.module.scss';
@@ -58,6 +58,13 @@ export function RecordingSaveDialog({ snapshot, controller }: { snapshot: CallSn
       </div>
     </div>
   );
+}
+
+/** Chữ của màn "đang vào": họp; nối phòng lần đầu ("Đang kết nối…"); nối lại sau lần hỏng (kèm số lần, để người dùng biết máy vẫn đang cố). */
+export function joiningText(snapshot: Pick<CallSnapshot, 'meeting' | 'joinAttempt'>): string {
+  if (snapshot.meeting) return 'Đang vào cuộc họp...';
+  const attempt = snapshot.joinAttempt;
+  return attempt > 1 ? `Mạng chậm, đang thử kết nối lại (lần ${attempt}/${JOIN_ATTEMPT_TIMEOUTS_MS.length})…` : 'Đang kết nối…';
 }
 
 /**
@@ -229,7 +236,12 @@ export function CallLayer() {
       {snapshot.phase === 'joining' ? (
         <div className={styles.backdrop} role="status" aria-live="polite">
           <div className={styles.endedCard}>
-            <strong>{snapshot.meeting ? 'Đang vào cuộc họp...' : 'Đang vào cuộc gọi...'}</strong>
+            <strong>{joiningText(snapshot)}</strong>
+            {snapshot.call && !snapshot.meeting ? (
+              <button type="button" className={`${styles.btn} ${styles.btnDanger}`} onClick={() => void controller.hangup()}>
+                <PhoneOff aria-hidden="true" /> Huỷ
+              </button>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -242,15 +254,23 @@ export function CallLayer() {
         <div className={styles.backdrop} role="alertdialog" aria-label={snapshot.meeting ? 'Cuộc họp đã kết thúc' : 'Cuộc gọi đã kết thúc'}>
           <div className={styles.endedCard}>
             <strong>{snapshot.ended.text}</strong>
-            <button
-              type="button"
-              className={`${styles.btn} ${styles.btnPrimary}`}
-              // Cửa sổ họp là một trang (có thể là tab thường, không đóng bằng `window.close`): đóng thẻ rồi trang `/meet` hiện lối vào lại / về ERP.
-              onClick={() => (standalone && !snapshot.meeting ? window.close() : controller.dismissEnded())}
-              autoFocus
-            >
-              {standalone && !snapshot.meeting ? 'Đóng cửa sổ' : 'Đóng'}
-            </button>
+            <div className={styles.rowEnd}>
+              <button
+                type="button"
+                className={`${styles.btn} ${snapshot.ended.canRedial ? '' : styles.btnPrimary}`}
+                // Cửa sổ họp là một trang (có thể là tab thường, không đóng bằng `window.close`): đóng thẻ rồi trang `/meet` hiện lối vào lại / về ERP.
+                onClick={() => (standalone && !snapshot.meeting ? window.close() : controller.dismissEnded())}
+                autoFocus={!snapshot.ended.canRedial}
+              >
+                {standalone && !snapshot.meeting ? 'Đóng cửa sổ' : 'Đóng'}
+              </button>
+              {snapshot.ended.canRedial ? (
+                // Không kết nối được / mất kết nối / không ai bắt máy: gọi lại ngay đúng hội thoại, cùng loại.
+                <button type="button" className={`${styles.btn} ${styles.btnOk}`} onClick={() => controller.redial()} autoFocus>
+                  <Phone aria-hidden="true" /> Gọi lại
+                </button>
+              ) : null}
+            </div>
           </div>
         </div>
       ) : null}

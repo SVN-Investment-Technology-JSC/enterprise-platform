@@ -30,6 +30,8 @@ export function connectCallCardText(meta: ConnectCallCardMeta, side: 'customer' 
   const answered = Boolean(meta.answeredAt);
   const outgoing = meta.callerType === side;
   const staffSuffix = side === 'staff' && meta.staffName ? ` · ${meta.staffName}` : '';
+  // Đã nhận máy nhưng hai bên chưa bao giờ nghe được nhau: nói thẳng "không kết nối được" (không phải "đã gọi 0 giây"), có Gọi lại.
+  if (meta.endReason === 'failed') return { title: 'Không kết nối được', detail: `${plain}${staffSuffix}`, tone: 'missed', direction: outgoing ? 'out' : 'in' };
   if (answered) return { title: outgoing ? `${plain} đi` : `${plain} đến`, detail: `${duration(meta.durationSeconds)}${staffSuffix}`, tone: 'normal', direction: outgoing ? 'out' : 'in' };
   if (outgoing) {
     if (meta.endReason === 'cancelled') return { title: 'Bạn đã hủy', detail: plain, tone: 'normal', direction: 'out' };

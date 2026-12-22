@@ -24,13 +24,13 @@ export interface CallCard {
   readonly answeredAt: string | null;
   readonly endedAt: string | null;
   readonly durationSeconds: number;
-  /** hangup | cancelled | declined | timeout | busy | host_ended (có thể vắng). */
+  /** hangup | cancelled | declined | timeout | busy | host_ended | failed (có thể vắng). */
   readonly endReason: string | null;
   readonly participants: readonly CallCardParticipant[];
 }
 
-/** Kết quả theo người xem. */
-export type CallOutcome = 'answered' | 'cancelled' | 'missed' | 'declined' | 'busy';
+/** Kết quả theo người xem. `failed`: đã nhận máy nhưng hai bên không nối được tiếng ("Không kết nối được"). */
+export type CallOutcome = 'answered' | 'cancelled' | 'missed' | 'declined' | 'busy' | 'failed';
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const text = (value: unknown): string | null => (typeof value === 'string' && value.length > 0 ? value : null);
@@ -85,6 +85,11 @@ const JOINED = new Set(['joined', 'left']);
 /** Kết quả của cuộc gọi theo góc nhìn của `me`. */
 export function callOutcome(card: CallCard, me: string): CallOutcome {
   const others = card.participants.filter((p) => !same(p.userId, card.initiatorId));
+  if (card.endReason === 'failed') {
+    // Người đã ở trong cuộc (người gọi, người đã bấm nghe) thấy "Không kết nối được"; người chưa nghe máy (cuộc nhóm) vẫn theo trạng thái của mình.
+    const mine = card.participants.find((p) => same(p.userId, me))?.status;
+    if (same(card.initiatorId, me) || mine === undefined || JOINED.has(mine)) return 'failed';
+  }
   if (same(card.initiatorId, me)) {
     if (card.answeredAt || others.some((p) => JOINED.has(p.status))) return 'answered';
     if (card.endReason === 'cancelled') return 'cancelled';
@@ -150,11 +155,15 @@ export function callCardText(card: CallCard, me: string, group = card.mode === '
       return outgoing
         ? { ...base, title: 'Không trả lời', subtitle: plain, icon: 'missed' }
         : { ...base, title: 'Cuộc gọi nhỡ', subtitle: plain, missed: true, icon: 'missed' };
+    case 'failed':
+      return { ...base, title: 'Không kết nối được', subtitle: plain, icon: 'missed' };
   }
 }
 
 /** Dòng cuối ở danh sách hội thoại: "Cuộc gọi video" / "Cuộc gọi thoại", cuộc nhỡ của người nhận là "Cuộc gọi nhỡ". */
 export function callPreviewText(card: CallCard, me: string): string {
-  if (callOutcome(card, me) === 'missed' && !same(card.initiatorId, me)) return 'Cuộc gọi nhỡ';
+  const outcome = callOutcome(card, me);
+  if (outcome === 'missed' && !same(card.initiatorId, me)) return 'Cuộc gọi nhỡ';
+  if (outcome === 'failed') return 'Cuộc gọi không kết nối được';
   return `Cuộc gọi ${kindWord(card.media)}`;
 }

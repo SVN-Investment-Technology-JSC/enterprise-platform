@@ -52,14 +52,36 @@ const STATUS_TEXT: Record<string, string> = {
   busy: 'Đang bận',
 };
 
-function useElapsed(since: string | undefined): string {
+/** Đồng hồ cuộc gọi (mm:ss) từ `since` (epoch ms); `null` = chưa đếm (đang đổ chuông / đang kết nối). */
+function useElapsed(since: number | null): string {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!since) return undefined;
+    if (since === null) return undefined;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
   }, [since]);
-  return since ? formatDuration(now - Date.parse(since)) : '';
+  return since === null ? '' : formatDuration(now - since);
+}
+
+/**
+ * Đếm giờ từ khi nào: họp bằng link từ lúc mở phòng; cuộc gọi chỉ từ lúc HAI BÊN CÓ TIẾNG (`talkStartedAt`), không phải lúc bấm Nhận (bấm Nhận mà chưa có
+ * tiếng thì hiện "Đang kết nối…", như Zalo).
+ */
+export function callClockStart(snapshot: Pick<CallSnapshot, 'call' | 'meeting' | 'talkStartedAt'>): number | null {
+  const call = snapshot.call;
+  if (!call) return null;
+  if (snapshot.meeting || call.meeting) {
+    const opened = call.answeredAt ? Date.parse(call.answeredAt) : Number.NaN;
+    return Number.isFinite(opened) ? opened : null;
+  }
+  return snapshot.talkStartedAt ?? null;
+}
+
+/** Chữ trạng thái khi chưa đếm giờ: người gọi chờ bắt máy thì "Đang đổ chuông", đã có người nhận mà chưa có tiếng thì "Đang kết nối…". */
+export function callWaitingText(snapshot: Pick<CallSnapshot, 'call' | 'me'>): string {
+  const call = snapshot.call;
+  return call && !call.answeredAt && call.initiatorId === snapshot.me ? 'Đang đổ chuông' : 'Đang kết nối…';
 }
 
 /** Đồng hồ của bản ghi âm đang chạy (mm:ss), cập nhật mỗi giây. */
@@ -262,7 +284,8 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
   const [minimized, setMinimized] = useState(false);
   const fullscreen = useFullscreen();
   const call = snapshot.call;
-  const elapsed = useElapsed(call?.answeredAt);
+  const elapsed = useElapsed(callClockStart(snapshot));
+  const waitingText = callWaitingText(snapshot);
   const canShare = typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
 
   // Rời trang khi đang gọi sẽ ngắt cuộc gọi: nhắc trước. Trang đóng thật thì báo máy chủ cho mình rời NGAY (không chờ thời gian nối lại).
@@ -317,12 +340,21 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
     />
   ));
   const screenTiles = participants.filter((p) => p.screenOn).map((p) => <ParticipantTile key={`${p.identity}:screen`} participant={p} name={nameOf(p.identity)} screen />);
-  const waitingTiles = waiting.map((p) => (
+  // Đã bấm Nhận nhưng chưa vào được phòng (chưa có tiếng): cho người gọi thấy "bên kia đã nghe, đang kết nối" thay vì im lặng.
+  const joining = (call?.participants ?? []).filter(
+    (p) => !meeting && p.status === 'joined' && p.userId !== snapshot.me && !participants.some((view) => view.identity === p.userId),
+  );
+  const waitingTiles = [
+    ...waiting.map((p) => ({ userId: p.userId, label: 'Đang gọi...' })),
+    ...joining.map((p) => ({ userId: p.userId, label: 'Đang kết nối…' })),
+  ].map((p) => (
     <div key={p.userId} className={styles.tile}>
       <span className={styles.tileAvatar}>
         <UserAvatar userId={p.userId} name={nameOf(p.userId)} size={72} />
       </span>
-      <span className={styles.tileName}>{nameOf(p.userId)} · Đang gọi...</span>
+      <span className={styles.tileName}>
+        {nameOf(p.userId)} · {p.label}
+      </span>
     </div>
   ));
 
@@ -336,7 +368,7 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
   if (minimized) {
     return (
       <div className={styles.callMini} role="region" aria-label="Cuộc gọi đang diễn ra">
-        <strong>{elapsed || 'Đang gọi...'}</strong>
+        <strong>{elapsed || waitingText}</strong>
         <RecordButton snapshot={snapshot} controller={controller} compact />
         <button type="button" className={`${styles.ctl} ${!snapshot.micOn ? styles.ctlOff : ''}`} aria-label={snapshot.micOn ? 'Tắt micro' : 'Bật micro'} title={snapshot.micOn ? 'Tắt micro (mọi người sẽ không nghe thấy bạn)' : 'Bật micro'} onClick={() => void controller.toggleMic()}>
           {snapshot.micOn ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}
@@ -356,9 +388,16 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
       <div className={styles.callTop}>
         <strong>{title}</strong>
         <span className={styles.callBadge}>{meeting ? 'Họp' : call?.media === 'video' ? 'Video' : 'Thoại'}</span>
-        {elapsed ? <span className={styles.callBadge}>{elapsed}</span> : meeting ? null : <span className={styles.callBadge}>Đang đổ chuông</span>}
+        {elapsed ? (
+          <span className={styles.callBadge}>{elapsed}</span>
+        ) : meeting || (snapshot.connection !== 'connected' && waitingText !== 'Đang đổ chuông') ? null : (
+          // Đường truyền của chính mình đang nối/nối lại thì nhãn cảnh báo bên cạnh đã nói, không lặp "Đang kết nối…" hai lần.
+          <span className={styles.callBadge} aria-live="polite">
+            {waitingText}
+          </span>
+        )}
         {snapshot.isHost ? <span className={styles.callBadge}>Chủ phòng</span> : null}
-        {snapshot.connection !== 'connected' ? <span className={`${styles.callBadge} ${styles.callBadgeWarn}`}>{snapshot.connection === 'reconnecting' ? 'Đang nối lại...' : 'Đang kết nối...'}</span> : null}
+        {snapshot.connection !== 'connected' ? <span className={`${styles.callBadge} ${styles.callBadgeWarn}`}>{snapshot.connection === 'reconnecting' ? 'Đang kết nối lại…' : 'Đang kết nối…'}</span> : null}
         {snapshot.connection === 'connected' && (snapshot.quality === 'poor' || snapshot.quality === 'lost') ? (
           <span className={`${styles.callBadge} ${styles.callBadgeWarn}`} role="status" title="Đường truyền của bạn đang kém, tiếng/hình có thể bị giật">
             {snapshot.quality === 'lost' ? <WifiOff aria-hidden="true" size={12} /> : <Wifi aria-hidden="true" size={12} />} Mạng yếu
@@ -386,7 +425,11 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
       </div>
 
       <div className={styles.callBody}>
-        {snapshot.connection === 'reconnecting' ? <div className={styles.banner}>Mất kết nối, đang nối lại...</div> : null}
+        {snapshot.connection === 'reconnecting' ? (
+          <div className={styles.banner} role="status">
+            Mất kết nối, đang kết nối lại… Cuộc gọi vẫn giữ, có mạng lại là nghe tiếp.
+          </div>
+        ) : null}
         {snapshot.audioBlocked && snapshot.connection !== 'reconnecting' ? (
           <button type="button" className={`${styles.banner} ${styles.bannerAction}`} onClick={() => controller.startAudio()}>
             <Volume2 aria-hidden="true" size={16} /> Bấm để bật âm thanh

@@ -30,6 +30,12 @@ describe('Chữ thẻ cuộc gọi Connect theo phía người xem', () => {
     expect(connectCallCardText({ ...base, endReason: 'cancelled' }, 'staff').title).toBe('Cuộc gọi nhỡ');
   });
 
+  it('nhận máy mà không nối được tiếng (failed): cả hai phía "Không kết nối được", không phải "0 giây"', () => {
+    const failed = { ...base, answeredAt: '2026-12-18T01:00:09.000Z', endReason: 'failed' as const, staffName: 'Lan' };
+    expect(connectCallCardText(failed, 'customer')).toMatchObject({ title: 'Không kết nối được', detail: 'Cuộc gọi thoại', direction: 'out' });
+    expect(connectCallCardText(failed, 'staff')).toMatchObject({ title: 'Không kết nối được', detail: 'Cuộc gọi thoại · Lan', direction: 'in' });
+  });
+
   it('nhân viên gọi video: khách nhỡ / khách từ chối / khách bận', () => {
     const staffCall = { ...base, media: 'video' as const, callerType: 'staff' as const, staffName: 'Lan' };
     expect(connectCallCardText(staffCall, 'customer')).toMatchObject({ title: 'Cuộc gọi nhỡ', detail: 'Cuộc gọi video', tone: 'missed' });

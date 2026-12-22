@@ -1,9 +1,11 @@
 import {
   CALL_FILE_MAX_COUNT,
   CALL_HEARTBEAT_INTERVAL_MS,
+  callTalkStartedAt,
   type CallAck,
   type CallChatFile,
   type CallChatMessage,
+  type CallClientStage,
   type CallConfig,
   type CallIncoming,
   type CallMedia,
@@ -25,8 +27,19 @@ import {
   type DeviceLists,
   type DevicePrefs,
 } from './call-media';
-import type { CallConnection, CallDeviceKind, CallIncomingFile, CallParticipantView, CallQuality, CallRoom, CallRoomHandlers, JoinMedia } from './call-room';
+import type {
+  CallConnection,
+  CallDeviceKind,
+  CallIncomingFile,
+  CallParticipantView,
+  CallQuality,
+  CallRoom,
+  CallRoomHandlers,
+  CallRoomLeaveReason,
+  JoinMedia,
+} from './call-room';
 import { CALL_ANSWER_POLL_MS, callAnsweredByMedia, callAwaitingAnswer, callStateAdvances } from './call-state-merge';
+import type { CallTelemetry } from './call-telemetry';
 import {
   RECORDING_IDLE,
   nextRecordingState,
@@ -65,6 +78,8 @@ export interface IncomingView {
 export interface CallEndedView {
   readonly text: string;
   readonly reason: CallState['endReason'] | 'removed' | 'lost';
+  /** Hiện nút "Gọi lại" (không kết nối được, mất kết nối, người gọi thấy không ai bắt máy / máy bận / bị từ chối). Xem {@link CallController.redial}. */
+  readonly canRedial?: boolean;
 }
 
 export type CallLayout = 'grid' | 'speaker';
@@ -150,6 +165,13 @@ export interface CallSnapshot {
   readonly audioBlocked: boolean;
   /** Chất lượng mạng của chính mình trong phòng (LiveKit đo). */
   readonly quality: CallQuality;
+  /**
+   * Lúc hai bên thật sự có tiếng (giờ máy này, epoch ms): lần đầu nhận được tiếng của người khác, hoặc máy chủ báo `connectedAt`. `null` = chưa: đã nhận máy
+   * mà chưa có thì giao diện hiện "Đang kết nối…" thay vì đếm giờ. Họp bằng link không dùng (đếm từ lúc vào phòng).
+   */
+  readonly talkStartedAt: number | null;
+  /** Lần thử nối phòng LiveKit hiện tại (1, 2, 3...) khi đang vào phòng; 0 khi không nối. */
+  readonly joinAttempt: number;
 }
 
 export interface CallDeps {
@@ -168,6 +190,8 @@ export interface CallDeps {
    * micro/camera hay nghe/thu gì trước khi người dùng bấm Nhận.
    */
   readonly prewarm?: (liveKitUrl?: string) => void;
+  /** Đo đạc phía máy khách (`POST calls/:id/events`); vắng thì không đo. */
+  readonly telemetry?: CallTelemetry;
 }
 
 /** Cuộc họp gắn trong trạng thái cuộc gọi (`call.meeting = { id, code, title, ownerId }`, docs/meeting-link-api.md) nếu có. */
@@ -203,6 +227,55 @@ const MIN_PICKUP_RING_MS = 2_000;
 const HANDLED_MEMORY_MS = 60_000;
 const CONNECT_RETRY_MS = 400;
 const CONNECT_RETRIES = 30;
+/**
+ * Nối phòng LiveKit: thử tối đa chừng này lần, mỗi lần chờ tối đa thời gian tương ứng (thẻ mới từ lần 2), nghỉ ngắn giữa các lần. Lần nối đầu hỏng (vd. sự cố
+ * 4ce70054: hỏng rồi 18 giây sau mới nối được) thì thử lại ngay, không bỏ cuộc gọi.
+ */
+export const JOIN_ATTEMPT_TIMEOUTS_MS = [10_000, 12_000, 15_000] as const;
+const JOIN_RETRY_BACKOFF_MS = [0, 500, 1_500] as const;
+/** Mất phòng giữa cuộc (mất mạng, đổi mạng): cố vào lại trong chừng này, không cúp sớm (máy chủ cũng chờ 30 giây khi socket rớt). */
+export const REJOIN_WINDOW_MS = 45_000;
+const REJOIN_DELAYS_MS = [1_000, 2_000, 3_000, 5_000, 8_000, 10_000] as const;
+/** Người kia đã vào phòng nhưng KHÔNG phát micro (micro hỏng / bị chặn): sau chừng này vẫn coi là đã kết nối (họ nghe được mình). */
+const NO_MIC_GRACE_MS = 3_000;
+/** Cuộc 1-1 đã nhận máy mà chừng này vẫn chưa có tiếng: báo "Không kết nối được" (kèm Gọi lại) thay vì để im lặng mãi. */
+export const CONNECT_GIVEUP_MS = 30_000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Chờ `ms`, hoặc sớm hơn nếu trình duyệt báo có mạng lại (`online`). */
+function sleepUntilOnline(ms: number): Promise<void> {
+  if (typeof window === 'undefined') return sleep(ms);
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      window.removeEventListener('online', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    window.addEventListener('online', done);
+  });
+}
+
+function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+const errorText = (error: unknown) => String((error as { message?: unknown } | null)?.message ?? error ?? '').slice(0, 120);
 
 export class CallController {
   private snapshotValue: CallSnapshot;
@@ -226,6 +299,8 @@ export class CallController {
   /** Tên dùng đặt tên tệp, chốt lúc bắt đầu ghi. */
   private recordingTitle = '';
   private recordingStartedAt = 0;
+  /** Cuộc gọi đi gần nhất (để "Gọi lại" khi máy bận ngay lúc gọi: chưa có cuộc gọi nào). */
+  private lastStart: Extract<PreviewIntent, { kind: 'start' }> | null = null;
   /** Người khác đang ghi âm (tín hiệu `onRecordingSignal`), lọc theo người còn trong phòng ở `syncRoom`. */
   private readonly recorders = new Set<string>();
   /** Những người đang trong phòng lúc mình báo "đang ghi âm" gần nhất; có người mới vào thì báo lại để họ cũng thấy banner. */
@@ -234,6 +309,12 @@ export class CallController {
   private liveKitUrl: string | undefined;
   /** Cuộc gọi "máy bận" đã báo cho mình (mỗi cuộc một lần). */
   private readonly busyNoticed = new Set<string>();
+  /** Lần đầu thấy từng người khác trong phòng (cuộc hiện tại), để biết "vào phòng mà không phát micro" đã bao lâu. */
+  private readonly remoteSeenAt = new Map<string, number>();
+  /** Từ lúc nào cuộc 1-1 "đã nhận máy mà chưa có tiếng" (giờ máy này); `null` khi không ở tình trạng đó. */
+  private connectingSince: number | null = null;
+  private giveupTimer: ReturnType<typeof setTimeout> | undefined;
+  private noMicTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly deps: CallDeps) {
     this.now = deps.now ?? Date.now;
@@ -270,6 +351,8 @@ export class CallController {
       recordingBy: [],
       audioBlocked: false,
       quality: 'unknown',
+      talkStartedAt: null,
+      joinAttempt: 0,
     };
   }
 
@@ -315,8 +398,14 @@ export class CallController {
     this.cleanup();
     this.clearIncomingTimer();
     clearTimeout(this.noticeTimer);
+    this.deps.telemetry?.flush(true);
     this.disposed = true;
     this.listeners.clear();
+  }
+
+  /** Ghi một mốc đo đạc của cuộc gọi (không bao giờ ném). */
+  private mark(callId: string | undefined, stage: CallClientStage, detail?: string): void {
+    if (callId) this.deps.telemetry?.mark(callId, stage, detail);
   }
 
   /* ------------------------------------------------------------ bắt đầu và nhận */
@@ -367,6 +456,7 @@ export class CallController {
     const incoming = this.snapshotValue.incoming;
     if (!incoming || this.snapshotValue.phase !== 'idle') return;
     this.markHandled(incoming.call.callId);
+    this.mark(incoming.call.callId, 'answer_tapped', withPreview ? 'preview' : undefined);
     this.clearIncomingTimer();
     this.set({ incoming: null });
     if (withPreview) {
@@ -385,6 +475,7 @@ export class CallController {
   async beginAcceptRemote(callId: string, withPreview: boolean): Promise<void> {
     const s = this.snapshotValue;
     if (s.phase !== 'idle') return;
+    this.mark(callId, 'answer_tapped', withPreview ? 'window_preview' : 'window');
     // Nhận ngay (không xem trước): một lượt REST nhận + thẻ, KHÔNG chờ socket của cửa sổ mới nối (trước đây chờ socket rồi mới hỏi trạng thái,
     // nhận, xin thẻ: ba vòng nối tiếp). Máy chủ cũ (404) thì đi đường cũ bên dưới.
     if (!withPreview && this.deps.api.acceptWithToken) {
@@ -429,12 +520,14 @@ export class CallController {
     const { ack, token } = result;
     if (!ack.ok) {
       const gone = ack.error === 'ended' || ack.error === 'not_found' || ack.error === 'forbidden';
+      this.mark(callId, 'ended_local', `accept_failed:${ack.error}`);
       this.set({
         phase: 'ended',
         ended: { text: gone ? 'Cuộc gọi đã kết thúc hoặc đã được nhận ở nơi khác.' : ack.message, reason: 'hangup' },
       });
       return true;
     }
+    this.mark(callId, 'accept_ok', 'rest');
     const prefs = this.snapshotValue.prefs;
     const choice: DevicePrefs = { ...prefs, cameraOn: ack.call.media === 'video' && prefs.cameraOn };
     this.joinChoice = choice;
@@ -491,8 +584,9 @@ export class CallController {
     const intent = forced ?? this.snapshotValue.preview;
     if (!intent) return;
     writeDevicePrefs(choice);
-    this.set({ prefs: choice, preview: null, phase: 'joining', error: null, ended: null });
+    this.set({ prefs: choice, preview: null, phase: 'joining', error: null, ended: null, joinAttempt: 0 });
     this.joinChoice = choice;
+    if (intent.kind === 'start') this.lastStart = intent;
     let ack: CallAck;
     let readyToken: CallTokenResponse | undefined;
     if (intent.kind === 'meeting') {
@@ -524,12 +618,14 @@ export class CallController {
     if (!ack.ok) {
       // Gọi đi mà máy bận: hiện màn "máy bận" như điện thoại (máy chủ đã ghi thẻ cuộc gọi và báo nhỡ cho người bận), không tắt lặng lẽ.
       if (intent.kind === 'start' && ack.error === 'busy') {
-        this.set({ phase: 'ended', ended: { text: ack.message || 'Người nhận đang bận.', reason: 'busy' }, call: null, meeting: null });
+        this.set({ phase: 'ended', ended: { text: ack.message || 'Người nhận đang bận.', reason: 'busy', canRedial: true }, call: null, meeting: null });
         return;
       }
+      if (intent.kind === 'accept') this.mark(intent.call.callId, 'ended_local', `accept_failed:${ack.error}`);
       this.set({ phase: 'idle', meeting: null });
       return this.fail(ack.message);
     }
+    if (intent.kind === 'accept') this.mark(ack.call.callId, 'accept_ok', readyToken ? 'rest' : 'socket');
     this.clearChat();
     // Lời mời vào họp (`call.add` của chủ phòng): máy chủ gắn `call.meeting`, nên nhận máy cũng hiện như cuộc họp.
     const invited = intent.kind === 'accept' ? invitedMeeting(ack.call) : null;
@@ -537,27 +633,96 @@ export class CallController {
     await this.joinRoom(ack.call, choice, readyToken);
   }
 
+  /** Vào phòng LiveKit của cuộc gọi vừa gọi / vừa nhận (thử lại nhanh vài lần); hỏng hẳn thì báo "Không kết nối được" kèm Gọi lại. */
   private async joinRoom(call: CallState, media: JoinMedia, ready?: CallTokenResponse): Promise<void> {
     this.cleanupRoom();
-    let tokenResponse;
-    try {
-      tokenResponse = ready ?? (await this.deps.api.token(call.callId));
-    } catch (error) {
-      await this.abortJoin(call, (error as Error)?.message || 'Không vào được phòng cuộc gọi.');
+    this.resetMedia();
+    const outcome = await this.connectRoom(call, media, ready, JOIN_ATTEMPT_TIMEOUTS_MS.length);
+    if (outcome.result === 'stale') return;
+    if (outcome.result === 'failed') {
+      await this.abortJoin(call, outcome.message);
       return;
     }
-    const room = this.deps.createRoom(this.roomHandlers());
-    this.room = room;
-    try {
-      await room.connect(tokenResponse.url, tokenResponse.token, media);
-    } catch {
-      await this.abortJoin(call, 'Không nối được tới máy chủ cuộc gọi. Kiểm tra mạng rồi thử lại.');
-      return;
-    }
-    if (this.disposed || this.room !== room) return;
-    this.set({ phase: 'in-call', connection: 'connected' });
+    this.set({ phase: 'in-call', connection: 'connected', joinAttempt: 0 });
+    // Người nhận: vào phòng xong là "đã nhận máy" ở phía mình; chưa nghe được tiếng thì đếm giờ bỏ cuộc từ đây.
     this.syncRoom();
     this.startHeartbeat(call.callId);
+  }
+
+  /** Cuộc `call` không còn là cuộc đang vào/đang gọi ở trang này (đã kết thúc, đã rời, trang đã đóng). */
+  private stale(call: CallState): boolean {
+    const s = this.snapshotValue;
+    return this.disposed || s.call?.callId !== call.callId || s.phase === 'ended' || s.phase === 'idle';
+  }
+
+  /**
+   * Nối phòng LiveKit, tối đa `attempts` lần: lần đầu dùng thẻ có sẵn (nhận máy bằng REST trả kèm thẻ), các lần sau xin thẻ mới; mỗi lần chờ tối đa
+   * {@link JOIN_ATTEMPT_TIMEOUTS_MS}. Ghi mốc đo đạc từng lần. `stale`: cuộc gọi đã thôi trong lúc nối (máy chủ kết thúc, người dùng cúp).
+   */
+  private async connectRoom(
+    call: CallState,
+    media: JoinMedia,
+    ready: CallTokenResponse | undefined,
+    attempts: number,
+    quiet = false,
+  ): Promise<{ readonly result: 'connected' } | { readonly result: 'stale' } | { readonly result: 'failed'; readonly message: string }> {
+    let token = ready;
+    let reason = '';
+    let message = 'Không nối được tới máy chủ cuộc gọi. Kiểm tra mạng rồi gọi lại.';
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      if (this.stale(call)) return { result: 'stale' };
+      if (this.snapshotValue.phase === 'joining') this.set({ joinAttempt: attempt });
+      if (attempt > 1) {
+        this.mark(call.callId, 'connect_retry', `${attempt}/${attempts} ${reason}`.trim());
+        const backoff = JOIN_RETRY_BACKOFF_MS[Math.min(attempt - 1, JOIN_RETRY_BACKOFF_MS.length - 1)] ?? 0;
+        if (backoff > 0) await sleep(backoff);
+        if (this.stale(call)) return { result: 'stale' };
+      }
+      if (!token || attempt > 1) {
+        try {
+          token = await this.deps.api.token(call.callId);
+        } catch (error) {
+          reason = `token:${errorText(error)}`;
+          message = (error as Error)?.message || 'Không vào được phòng cuộc gọi.';
+          token = undefined;
+          continue;
+        }
+      }
+      if (this.stale(call)) return { result: 'stale' };
+      this.mark(call.callId, 'token_ok');
+      const room = this.createBoundRoom();
+      this.mark(call.callId, 'room_connecting', attempt > 1 ? `lần ${attempt}` : undefined);
+      const timeout = JOIN_ATTEMPT_TIMEOUTS_MS[Math.min(attempt - 1, JOIN_ATTEMPT_TIMEOUTS_MS.length - 1)] ?? JOIN_ATTEMPT_TIMEOUTS_MS[0];
+      try {
+        await withTimeout(room.connect(token.url, token.token, media), timeout, `quá ${Math.round(timeout / 1000)} giây`);
+      } catch (error) {
+        reason = `room:${errorText(error)}`;
+        message = 'Không nối được tới máy chủ cuộc gọi. Kiểm tra mạng rồi gọi lại.';
+        // Bỏ phòng hỏng (kể cả đang nối dở) để nó không tự nối tiếp ngầm.
+        if (this.room === room) this.room = null;
+        room.disconnect();
+        continue;
+      }
+      if (this.disposed || this.room !== room) return { result: 'stale' };
+      this.mark(call.callId, 'room_connected', attempt > 1 ? `lần ${attempt}` : undefined);
+      return { result: 'connected' };
+    }
+    // Vòng vào lại giữa cuộc (`quiet`) tự ghi mốc khi thật sự bỏ cuộc.
+    if (quiet) this.mark(call.callId, 'connect_retry', reason);
+    else this.mark(call.callId, 'connect_failed', reason);
+    return { result: 'failed', message };
+  }
+
+  /** Tạo phòng mới làm phòng hiện tại; sự kiện của phòng CŨ (đã bỏ) không còn tác dụng lên cuộc gọi. */
+  private createBoundRoom(): CallRoom {
+    const previous = this.room;
+    this.room = null;
+    previous?.disconnect();
+    const holder: { room: CallRoom | null } = { room: null };
+    const room = this.deps.createRoom(this.roomHandlers(() => holder.room !== null && holder.room === this.room));
+    holder.room = room;
+    this.room = room;
+    return room;
   }
 
   private async abortJoin(call: CallState, message: string): Promise<void> {
@@ -565,13 +730,38 @@ export class CallController {
     this.cleanupRoom();
     void this.deps.api.end(call.callId);
     this.recorders.clear();
-    this.set({ phase: 'idle', call: null, participants: [], meeting: null, recordingBy: [] });
-    this.fail(message);
+    this.mark(call.callId, 'ended_local', 'connect_failed');
+    if (call.meeting || this.snapshotValue.meeting) {
+      // Họp bằng link: về trang họp (có nút vào lại) như trước.
+      this.set({ phase: 'idle', call: null, participants: [], meeting: null, recordingBy: [], joinAttempt: 0 });
+      this.fail(message);
+      return;
+    }
+    // Như Zalo: nói rõ "không kết nối được" và cho gọi lại ngay, không chỉ thoáng một thông báo lỗi.
+    this.set({
+      phase: 'ended',
+      ended: { text: message, reason: 'failed', canRedial: this.redialTarget(call) !== null },
+      call,
+      participants: [],
+      recordingBy: [],
+      connection: 'disconnected',
+      joinAttempt: 0,
+    });
   }
 
   /* ------------------------------------------------------------ sự kiện từ máy chủ */
 
   onIncoming(message: CallIncoming): void {
+    // Màn "đã kết thúc / không kết nối được" còn đang hiện mà có cuộc gọi đến (vd. bên kia vừa bấm "Gọi lại"): đóng màn đó để chuông kêu, không bỏ lỡ.
+    const shown = this.snapshotValue;
+    if (
+      shown.phase === 'ended' &&
+      message.call.status !== 'ended' &&
+      message.call.initiatorId !== this.deps.me &&
+      message.call.callId !== shown.call?.callId
+    ) {
+      this.set({ phase: 'idle', ended: null, call: null, meeting: null });
+    }
     const s = this.snapshotValue;
     const call = message.call;
     const ringOn: CallRingTarget = message.ringOn === 'desktop' ? 'desktop' : 'all';
@@ -581,6 +771,7 @@ export class CallController {
     this.set({ incoming: { call, ringTimeoutMs: message.ringTimeoutMs, receivedAt: this.now(), ringOn }, notice: null });
     // Đang đổ chuông: làm nóng thư viện + kết nối LiveKit (không đụng micro/camera) để bấm Nhận là vào ngay.
     if (!upgrade) this.deps.prewarm?.(this.liveKitUrl);
+    this.mark(call.callId, 'incoming_shown', `ring:${ringOn}${upgrade ? ':upgrade' : ''}`);
     this.clearIncomingTimer();
     // Chuông tự tắt khi máy chủ đã coi là nhỡ (máy chủ cũng gửi `call.state` kết thúc; đây là lưới an toàn nếu mất tín hiệu).
     this.incomingTimer = setTimeout(() => {
@@ -600,7 +791,7 @@ export class CallController {
    * vào {@link onIncoming}, nên theo đúng luật hiện có: chỉ khi đang rảnh, không trùng cuộc đang hiện, `ringOn` quyết nơi đổ chuông. Lỗi/404 thì bỏ qua lặng lẽ.
    */
   async pickupRinging(): Promise<void> {
-    if (this.disposed || this.snapshotValue.phase !== 'idle') return;
+    if (this.disposed || (this.snapshotValue.phase !== 'idle' && this.snapshotValue.phase !== 'ended')) return;
     let items: readonly CallIncoming[];
     try {
       items = await this.deps.api.ringing();
@@ -668,14 +859,117 @@ export class CallController {
     if (mine === 'left' || mine === 'declined' || mine === 'missed') {
       // Bị chủ phòng mời ra (hoặc rời ở tab khác).
       this.endLocal({ text: this.snapshotValue.meeting ? 'Bạn đã rời cuộc họp.' : 'Bạn đã rời cuộc gọi.', reason: 'removed' }, call);
+      return;
     }
+    // Máy chủ báo hai bên đã có tiếng (webhook LiveKit) / bên kia đã nhận máy: cập nhật "Đang kết nối…" và hẹn bỏ cuộc.
+    this.noteServerConnected(call);
+    this.updateConnecting();
+  }
+
+  /** Máy chủ có `connectedAt` mà máy này chưa biết lúc có tiếng: lấy mốc của máy chủ (không muộn hơn bây giờ). */
+  private noteServerConnected(call: CallState | null): void {
+    if (!call?.connectedAt || this.snapshotValue.talkStartedAt !== null || this.snapshotValue.phase !== 'in-call') return;
+    const at = Date.parse(call.connectedAt);
+    this.set({ talkStartedAt: Number.isFinite(at) ? Math.min(at, this.now()) : this.now() });
+  }
+
+  /** Cuộc 1-1 (không phải họp, chưa thành phòng nhiều người). */
+  private oneToOne(call: CallState): boolean {
+    return !call.meeting && call.mode === 'pair' && call.participants.filter((p) => p.status === 'joined' || p.status === 'invited').length <= 2;
+  }
+
+  /**
+   * Cuộc 1-1 đã nhận máy (người gọi: bên kia đã bấm Nhận; người nhận: đã vào phòng) mà chưa có tiếng: hẹn {@link CONNECT_GIVEUP_MS} rồi báo "Không kết nối
+   * được" (máy chủ có webhook thì thường tự kết thúc `failed` sớm hơn). Có tiếng / hết cuộc thì huỷ hẹn.
+   */
+  private updateConnecting(): void {
+    const s = this.snapshotValue;
+    const call = s.call;
+    const answered = call ? call.initiatorId !== this.deps.me || Boolean(call.answeredAt) : false;
+    const waiting = Boolean(call && s.phase === 'in-call' && call.status !== 'ended' && s.talkStartedAt === null && answered && this.oneToOne(call));
+    if (!waiting || !call) {
+      this.connectingSince = null;
+      clearTimeout(this.giveupTimer);
+      this.giveupTimer = undefined;
+      return;
+    }
+    if (this.connectingSince !== null) return;
+    this.connectingSince = this.now();
+    const callId = call.callId;
+    this.giveupTimer = setTimeout(() => this.giveUpConnecting(callId), CONNECT_GIVEUP_MS);
+  }
+
+  private giveUpConnecting(callId: string): void {
+    this.giveupTimer = undefined;
+    const s = this.snapshotValue;
+    const call = s.call;
+    if (!call || call.callId !== callId || s.phase !== 'in-call' || s.talkStartedAt !== null || call.status === 'ended') return;
+    void this.deps.api.end(callId);
+    this.endLocal(
+      { text: 'Không kết nối được. Hai bên chưa nghe được nhau, hãy kiểm tra mạng rồi gọi lại.', reason: 'failed', canRedial: this.redialTarget(call) !== null },
+      call,
+      'no_media',
+    );
+  }
+
+  /** Gọi lại được không (đúng hội thoại, cùng loại): có hội thoại (không phải họp bằng link). */
+  private redialTarget(call: CallState | null): { conversationId: string; media: CallMedia; title: string; connect: boolean } | null {
+    if (!call) {
+      const last = this.lastStart;
+      return last ? { conversationId: last.conversationId, media: last.media, title: last.title, connect: last.connect === true } : null;
+    }
+    if (call.meeting) return null;
+    const conversationId = call.connect?.conversationId ?? call.conversationId;
+    if (!conversationId) return null;
+    const others = call.participants.filter((p) => p.userId !== this.deps.me);
+    const title = call.connect
+      ? call.connect.customerName || 'Khách hàng'
+      : others.length === 1 && others[0]
+        ? this.snapshotValue.nameOf(others[0].userId)
+        : 'cuộc trò chuyện';
+    return { conversationId, media: call.media, title, connect: Boolean(call.connect) };
+  }
+
+  /**
+   * Bấm "Gọi lại" ở màn kết thúc (không kết nối được, mất kết nối, không ai bắt máy...): gọi lại đúng hội thoại, cùng loại (thoại/video), vào thẳng với
+   * micro/camera như lần trước (không qua màn xem trước).
+   */
+  redial(): void {
+    const s = this.snapshotValue;
+    if (s.phase !== 'ended') return;
+    const target = this.redialTarget(s.call);
+    if (!target) return;
+    if (!s.enabled || (target.connect && !this.deps.api.inviteConnect)) {
+      this.set({ phase: 'idle', ended: null, call: null, meeting: null });
+      return this.fail(s.enabled ? 'Chưa gọi được khách trên phiên bản này.' : 'Tính năng gọi chưa được bật cho công ty của bạn.');
+    }
+    // Không qua "idle" (cửa sổ cuộc gọi riêng coi "idle" là đã thôi): bỏ cuộc cũ rồi vào thẳng "đang kết nối".
+    this.set({ ended: null, call: null, meeting: null });
+    const prefs = s.prefs;
+    void this.confirmPreview(
+      { ...prefs, cameraOn: target.media === 'video' && prefs.cameraOn },
+      { kind: 'start', conversationId: target.conversationId, media: target.media, title: target.title, ...(target.connect ? { connect: true } : {}) },
+    );
+  }
+
+  /** Cuộc kết thúc theo máy chủ thì có nút "Gọi lại" khi: không kết nối được; người gọi thấy không ai bắt máy / máy bận / bị từ chối. */
+  private canRedialAfter(call: CallState): boolean {
+    if (!this.redialTarget(call)) return false;
+    if (call.endReason === 'failed') return true;
+    return call.initiatorId === this.deps.me && (call.endReason === 'timeout' || call.endReason === 'busy' || call.endReason === 'declined');
   }
 
   /** Cuộc gọi kết thúc theo máy chủ. */
   private finish(call: CallState): void {
-    const duration = call.answeredAt && call.endedAt ? Date.parse(call.endedAt) - Date.parse(call.answeredAt) : 0;
+    // Thời lượng tính từ lúc hai bên có tiếng (máy chủ biết thì theo máy chủ); máy chủ không theo dõi được phòng thì như trước (từ lúc nhận máy).
+    const talkFrom = callTalkStartedAt(call);
+    const local = this.snapshotValue.talkStartedAt;
+    const duration = talkFrom && call.endedAt ? Date.parse(call.endedAt) - Date.parse(talkFrom) : local !== null ? this.now() - local : 0;
     let text: string;
     switch (call.endReason) {
+      case 'failed':
+        text = 'Không kết nối được. Hai bên chưa nghe được nhau, hãy kiểm tra mạng rồi gọi lại.';
+        break;
       case 'declined':
         text = 'Người nhận đã từ chối cuộc gọi.';
         break;
@@ -694,13 +988,14 @@ export class CallController {
       default:
         text = `${this.snapshotValue.meeting ? 'Cuộc họp' : 'Cuộc gọi'} đã kết thúc${duration > 0 ? ` · ${formatDuration(duration)}` : '.'}`;
     }
-    this.endLocal({ text, reason: call.endReason }, call);
+    this.endLocal({ text, reason: call.endReason, ...(this.canRedialAfter(call) ? { canRedial: true } : {}) }, call);
   }
 
-  private endLocal(ended: CallEndedView, call: CallState): void {
+  private endLocal(ended: CallEndedView, call: CallState, detail?: string): void {
+    this.mark(call.callId, 'ended_local', detail ?? String(ended.reason ?? 'hangup'));
     this.cleanup();
     this.recorders.clear();
-    this.set({ phase: 'ended', ended, call, participants: [], connection: 'disconnected', recordingBy: [] });
+    this.set({ phase: 'ended', ended, call, participants: [], connection: 'disconnected', recordingBy: [], joinAttempt: 0 });
     this.showNotice(null);
   }
 
@@ -724,8 +1019,13 @@ export class CallController {
   async hangup(): Promise<void> {
     const call = this.snapshotValue.call;
     if (!call) return;
+    // Bấm Huỷ khi còn đang kết nối (màn "Đang kết nối…"): dừng ngay ở máy này, không chờ máy chủ báo lại qua socket (có thể chưa nối).
+    const joining = this.snapshotValue.phase === 'joining';
     const ack = await this.deps.api.end(call.callId);
-    if (!ack.ok && this.snapshotValue.call?.callId === call.callId) {
+    const still = this.snapshotValue.call?.callId === call.callId && this.snapshotValue.phase !== 'ended';
+    if (still && joining) {
+      this.endLocal({ text: 'Đã huỷ cuộc gọi.', reason: 'cancelled' }, call, 'cancel_joining');
+    } else if (still && !ack.ok) {
       // Máy chủ không còn cuộc này: dọn phía mình.
       this.endLocal({ text: 'Cuộc gọi đã kết thúc.', reason: 'hangup' }, call);
     }
@@ -1157,21 +1457,27 @@ export class CallController {
 
   /* ------------------------------------------------------------ phòng LiveKit */
 
-  private roomHandlers(): CallRoomHandlers {
+  /**
+   * Sự kiện của một phòng LiveKit. `live()` = phòng này còn là phòng hiện tại: phòng đã bỏ (lần nối hỏng, phòng cũ trước khi vào lại) báo gì cũng không được
+   * đụng tới cuộc gọi (nếu không, phòng cũ báo "mất kết nối" sẽ kéo cả cuộc vào vòng nối lại).
+   */
+  private roomHandlers(live: () => boolean = () => true): CallRoomHandlers {
     return {
-      onChange: () => this.syncRoom(),
+      onChange: () => {
+        if (live()) this.syncRoom();
+      },
       onChat: (message) => {
-        if (message.from === this.deps.me) return;
+        if (!live() || message.from === this.deps.me) return;
         // Tin chữ thôi: tệp chỉ đi qua byte stream (onFile*), tin trên kênh chat không được tự khai có tệp.
         this.pushChat({ id: message.id, from: message.from, text: message.text, at: message.at }, undefined, true);
       },
       onRecordingSignal: (from, recording) => {
-        if (from === this.deps.me) return;
+        if (!live() || from === this.deps.me) return;
         if (recording) this.recorders.add(from);
         else this.recorders.delete(from);
         this.set({ recordingBy: [...this.recorders] });
       },
-      onFileStart: (file) => this.acceptIncomingFile(file),
+      onFileStart: (file) => live() && this.acceptIncomingFile(file),
       onFileProgress: (id, progress) => {
         if (this.snapshotValue.chatFiles[id]?.status === 'receiving') this.updateFile(id, { progress });
       },
@@ -1179,15 +1485,79 @@ export class CallController {
       onFileFailed: (id) => {
         if (this.snapshotValue.chatFiles[id]?.status === 'receiving') this.updateFile(id, { status: 'failed' });
       },
-      onConnection: (connection) => this.set({ connection }),
-      onAudioBlocked: (blocked) => this.set({ audioBlocked: blocked }),
-      onDisconnected: (reason) => void this.onRoomDisconnected(reason),
+      onConnection: (connection) => {
+        if (live()) this.noteConnection(connection);
+      },
+      onAudioBlocked: (blocked) => {
+        if (live()) this.set({ audioBlocked: blocked });
+      },
+      onDisconnected: (reason) => {
+        if (live()) void this.onRoomDisconnected(reason);
+      },
       onDeviceError: (error, kind) => {
+        if (!live()) return;
         const wanted = kind === 'videoinput' ? 'camera' : kind === 'audioinput' ? 'mic' : 'both';
         this.fail(describeMediaProblem(error, wanted, this.deps.inAssistant).message);
         this.syncRoom();
       },
     };
+  }
+
+  /** Trạng thái đường truyền của phòng; LiveKit tự nối lại (đổi mạng ngắn) thì ghi mốc rớt / nối lại. */
+  private noteConnection(connection: CallConnection): void {
+    const before = this.snapshotValue.connection;
+    this.set({ connection });
+    if (this.rejoining || this.snapshotValue.phase !== 'in-call') return;
+    const callId = this.snapshotValue.call?.callId;
+    if (connection === 'reconnecting' && before === 'connected') this.mark(callId, 'reconnecting', 'livekit');
+    if (connection === 'connected' && before === 'reconnecting') this.mark(callId, 'reconnected', 'livekit');
+  }
+
+  /** Cuộc gọi mới: quên mốc có tiếng / người đã thấy của cuộc trước. */
+  private resetMedia(): void {
+    this.remoteSeenAt.clear();
+    clearTimeout(this.noMicTimer);
+    this.noMicTimer = undefined;
+    clearTimeout(this.giveupTimer);
+    this.giveupTimer = undefined;
+    this.connectingSince = null;
+    this.set({ talkStartedAt: null });
+  }
+
+  /**
+   * Hai bên đã có tiếng chưa, theo phòng của máy này: nhận được luồng micro của người khác (chắc chắn nhất), hoặc người khác ở trong phòng mà KHÔNG phát micro
+   * quá {@link NO_MIC_GRACE_MS} (micro của họ hỏng/bị chặn, nhưng họ vẫn nghe được mình). Phòng không báo thông tin micro (phòng giả cũ) thì có mặt là đủ.
+   */
+  private noteRemoteMedia(participants: readonly CallParticipantView[]): void {
+    const s = this.snapshotValue;
+    const call = s.call;
+    if (!call || s.phase !== 'in-call') return;
+    const now = this.now();
+    const remotes = participants.filter((participant) => !participant.isLocal);
+    for (const participant of remotes) if (!this.remoteSeenAt.has(participant.identity)) this.remoteSeenAt.set(participant.identity, now);
+    if (s.talkStartedAt !== null || remotes.length === 0) return;
+    const heard = remotes.some((participant) => participant.audioReceived === true);
+    const legacy = remotes.some((participant) => participant.audioPublished === undefined && participant.audioReceived === undefined);
+    const silentSince = remotes
+      .filter((participant) => participant.audioPublished === false)
+      .map((participant) => this.remoteSeenAt.get(participant.identity) ?? now);
+    const firstSilent = silentSince.length > 0 ? Math.min(...silentSince) : null;
+    if (heard || legacy) {
+      this.set({ talkStartedAt: now });
+      if (heard) this.mark(call.callId, 'remote_audio');
+      return;
+    }
+    if (firstSilent !== null && now - firstSilent >= NO_MIC_GRACE_MS) {
+      this.set({ talkStartedAt: firstSilent });
+      this.mark(call.callId, 'remote_audio', 'no_mic');
+      return;
+    }
+    if (firstSilent !== null && !this.noMicTimer) {
+      this.noMicTimer = setTimeout(() => {
+        this.noMicTimer = undefined;
+        this.syncRoom();
+      }, NO_MIC_GRACE_MS - (now - firstSilent) + 50);
+    }
   }
 
   private syncRoom(): void {
@@ -1214,6 +1584,10 @@ export class CallController {
       screenOn: room.screenEnabled,
       quality: participants.find((participant) => participant.isLocal)?.quality ?? 'unknown',
     });
+    // Có tiếng chưa (để thôi "Đang kết nối…" và bắt đầu đếm giờ), theo máy này và theo máy chủ.
+    this.noteServerConnected(this.snapshotValue.call);
+    this.noteRemoteMedia(participants);
+    this.updateConnecting();
     // Người đã ra khỏi phòng thì thôi tính là đang ghi âm.
     const present = new Set(this.snapshotValue.participants.map((participant) => participant.identity));
     const stillRecording = [...this.recorders].filter((identity) => present.has(identity));
@@ -1230,44 +1604,62 @@ export class CallController {
     }
   }
 
-  /** Mất kết nối hẳn với LiveKit: thử vào lại vài lần nếu cuộc gọi còn; bị mời ra / phòng đã đóng thì dừng. */
-  private async onRoomDisconnected(reason: 'removed' | 'closed' | 'lost'): Promise<void> {
+  /**
+   * Mất phòng LiveKit giữa cuộc (mất mạng, đổi mạng, LiveKit tự nối lại không được): giữ cuộc gọi, hiện "Đang kết nối lại…" và cố vào lại trong
+   * {@link REJOIN_WINDOW_MS} (dậy sớm khi trình duyệt báo có mạng lại). Trong lúc mất mạng, nhịp tim không tới được máy chủ là CHUYỆN BÌNH THƯỜNG: chờ tiếp,
+   * không cúp. Chỉ dừng khi máy chủ nói cuộc gọi không còn, cuộc đã kết thúc, hoặc hết thời gian. Bị mời ra / phòng đóng thì dừng ngay; cùng tài khoản vừa vào
+   * phòng ở nơi khác (`replaced`) thì nhường, KHÔNG báo máy chủ rời (sẽ làm rớt luôn nơi kia).
+   */
+  private async onRoomDisconnected(reason: CallRoomLeaveReason): Promise<void> {
     const call = this.snapshotValue.call;
     if (!call || this.snapshotValue.phase === 'ended' || reason === 'closed') return;
+    if (reason === 'replaced') {
+      this.endLocal({ text: 'Cuộc gọi đã chuyển sang thiết bị hoặc cửa sổ khác của bạn.', reason: 'removed' }, call, 'replaced');
+      return;
+    }
     if (reason === 'removed') {
       // Chủ phòng mời ra hoặc cuộc gọi đã đóng: máy chủ cũng gửi `call.state`; dọn ngay nếu chưa.
       if (this.snapshotValue.phase === 'in-call') this.endLocal({ text: this.snapshotValue.meeting ? 'Bạn đã rời cuộc họp.' : 'Bạn đã rời cuộc gọi.', reason: 'removed' }, call);
       return;
     }
-    if (this.rejoining) return;
+    // Đang vào phòng lần đầu: vòng thử lại của `connectRoom` lo.
+    if (this.snapshotValue.phase !== 'in-call' || this.rejoining) return;
     this.rejoining = true;
     // Phòng đã đứt: tệp đang truyền/nhận dở không thể tiếp tục (vào lại phòng là phòng mới).
     this.failFilesInFlight();
     this.set({ connection: 'reconnecting' });
+    this.mark(call.callId, 'reconnecting', 'room_lost');
+    const deadline = this.now() + REJOIN_WINDOW_MS;
     try {
-      for (const delay of [1_500, 4_000, 9_000]) {
-        await new Promise((resolve) => setTimeout(resolve, delay));
-        if (this.disposed || this.snapshotValue.call?.callId !== call.callId || this.currentPhase() === 'ended') return;
+      for (let attempt = 0; this.now() < deadline; attempt += 1) {
+        await sleepUntilOnline(REJOIN_DELAYS_MS[Math.min(attempt, REJOIN_DELAYS_MS.length - 1)] ?? 10_000);
+        if (this.stale(call)) return;
         const heartbeat = await this.deps.api.heartbeat(call.callId);
-        if (!heartbeat.ok || heartbeat.call.status === 'ended') break;
-        try {
-          await this.joinRoom(call, this.joinChoice ?? { micOn: false, cameraOn: false });
-          if (this.currentPhase() === 'in-call') return;
-        } catch {
-          // thử lại ở lần sau
+        if (this.stale(call)) return;
+        if (!heartbeat.ok) {
+          if (heartbeat.error === 'unavailable') continue;
+          this.endLocal({ text: 'Cuộc gọi đã kết thúc.', reason: 'hangup' }, call, `rejoin:${heartbeat.error}`);
+          return;
+        }
+        if (heartbeat.call.status === 'ended') {
+          this.onState(heartbeat.call);
+          return;
+        }
+        const outcome = await this.connectRoom(call, this.joinChoice ?? { micOn: false, cameraOn: false }, undefined, 1, true);
+        if (outcome.result === 'stale') return;
+        if (outcome.result === 'connected') {
+          this.set({ connection: 'connected' });
+          this.mark(call.callId, 'reconnected', `lần ${attempt + 1}`);
+          this.syncRoom();
+          return;
         }
       }
       this.fail('Mất kết nối cuộc gọi.');
       void this.deps.api.end(call.callId);
-      this.endLocal({ text: 'Mất kết nối cuộc gọi.', reason: 'lost' }, call);
+      this.endLocal({ text: 'Mất kết nối cuộc gọi. Kiểm tra mạng rồi gọi lại.', reason: 'lost', canRedial: this.redialTarget(call) !== null }, call, 'lost');
     } finally {
       this.rejoining = false;
     }
-  }
-
-  /** Giai đoạn hiện tại (đọc lại sau mỗi lần chờ, vì trong lúc chờ nó có thể đã đổi). */
-  private currentPhase(): CallPhase {
-    return this.snapshotValue.phase;
   }
 
   private startHeartbeat(callId: string): void {
@@ -1324,8 +1716,12 @@ export class CallController {
   leaveOnUnload(): void {
     const call = this.snapshotValue.call;
     const phase = this.snapshotValue.phase;
-    if (!call || (phase !== 'in-call' && phase !== 'joining')) return;
-    this.deps.api.endOnUnload?.(call.callId);
+    if (call && (phase === 'in-call' || phase === 'joining')) {
+      this.mark(call.callId, 'ended_local', 'page_closed');
+      this.deps.api.endOnUnload?.(call.callId);
+    }
+    // Mốc đo đạc còn chờ: gửi nốt bằng `keepalive` (trang đang đóng).
+    this.deps.telemetry?.flush(true);
   }
 
   private cleanupRoom(): void {
@@ -1341,6 +1737,11 @@ export class CallController {
     // Cuộc gọi kết thúc / rời / mất kết nối hẳn: dừng ghi (bản ghi giữ lại để hỏi nơi lưu).
     void this.stopRecording(false);
     this.cleanupRoom();
+    clearTimeout(this.giveupTimer);
+    this.giveupTimer = undefined;
+    clearTimeout(this.noMicTimer);
+    this.noMicTimer = undefined;
+    this.connectingSince = null;
     this.chatOpen = false;
     // Chat trong cuộc gọi không lưu lịch sử: hết cuộc là mất hết (tin, tệp, URL blob), cuộc sau bắt đầu trống.
     this.clearChat();

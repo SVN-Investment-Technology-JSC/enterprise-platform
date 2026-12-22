@@ -45,6 +45,7 @@ const SAFE_MESSAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 function viewOf(participant: Participant, speaking: Set<string>): CallParticipantView {
   const camera = participant.getTrackPublication(Track.Source.Camera);
   const screen = participant.getTrackPublication(Track.Source.ScreenShare);
+  const mic = participant.getTrackPublication(Track.Source.Microphone);
   const cameraTrack = camera?.track && !camera.isMuted ? (camera.track as AttachableTrack) : undefined;
   const screenTrack = screen?.track && !screen.isMuted ? (screen.track as AttachableTrack) : undefined;
   return {
@@ -58,6 +59,9 @@ function viewOf(participant: Participant, speaking: Set<string>): CallParticipan
     ...(cameraTrack ? { cameraTrack } : {}),
     ...(screenTrack ? { screenTrack } : {}),
     quality: qualityOf(participant.connectionQuality),
+    audioPublished: Boolean(mic),
+    // Luồng tiếng của người khác chỉ có `track` khi đã đăng ký nhận xong (tiếng đã chảy về máy mình).
+    audioReceived: !participant.isLocal && Boolean(mic?.track),
   };
 }
 
@@ -129,6 +133,9 @@ export class LiveKitCallRoom implements CallRoom {
     for (const event of [
       RoomEvent.ParticipantConnected,
       RoomEvent.ParticipantDisconnected,
+      // Người khác công bố / gỡ micro (chưa chắc đã nhận được tiếng): để biết "đang kết nối" hay "không có micro".
+      RoomEvent.TrackPublished,
+      RoomEvent.TrackUnpublished,
       RoomEvent.TrackMuted,
       RoomEvent.TrackUnmuted,
       RoomEvent.LocalTrackPublished,
@@ -192,7 +199,9 @@ export class LiveKitCallRoom implements CallRoom {
       this.audioElements.clear();
       const removed = reason === DisconnectReason.PARTICIPANT_REMOVED || reason === DisconnectReason.ROOM_DELETED;
       const closed = reason === DisconnectReason.CLIENT_INITIATED;
-      handlers.onDisconnected(removed ? 'removed' : closed ? 'closed' : 'lost');
+      // Cùng tài khoản vừa vào phòng ở nơi khác (bấm Nhận ở hai thiết bị cùng lúc): nhường, không vào lại.
+      const replaced = reason === DisconnectReason.DUPLICATE_IDENTITY;
+      handlers.onDisconnected(removed ? 'removed' : closed ? 'closed' : replaced ? 'replaced' : 'lost');
     });
   }
 
