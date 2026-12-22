@@ -8,7 +8,7 @@ import {
 } from '@enterprise-platform/contracts-assistant';
 import { AppIcon, authFetch, useRealtimeEvent } from '@enterprise-platform/shared-ui';
 import { useGlobalContextMenu } from '@enterprise-platform/shared-ui/context-menu';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styles from './assistant-launcher.module.scss';
 import { ASSISTANT_MODULE_KEY } from './launcher-only-modules';
 import {
@@ -304,6 +304,13 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
     };
   }, [mounted, open]);
 
+  // Địa chỉ khung chat giữ nguyên từ lúc mở: tính lại theo trang thì mỗi lần đổi mục khung chat tải lại, mất hội thoại và
+  // kết quả đang chờ của phiên thao tác màn hình. Trang hiện tại đã báo qua postMessage ở trên.
+  const frameSrc = useMemo(
+    () => (mounted ? `${ASSISTANT_URL}?embed=1&page=${encodeURIComponent(currentPage())}` : undefined),
+    [mounted],
+  );
+
   if (!enabled) return null;
 
   return (
@@ -334,7 +341,7 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
             ref={frameRef}
             className={styles.frame}
             title="Trợ lý Savina"
-            src={`${ASSISTANT_URL}?embed=1&page=${encodeURIComponent(currentPage())}`}
+            src={frameSrc}
           />
         </aside>
       ) : null}
