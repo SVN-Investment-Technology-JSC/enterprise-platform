@@ -176,6 +176,17 @@ describe('Webhook LiveKit: biết lúc hai bên có tiếng', () => {
     expect(s.lastState(U.an)?.connectedAt).toBeDefined();
   });
 
+  it('bấm Nhận ở hai thiết bị: LiveKit đá kết nối cũ (DUPLICATE_IDENTITY) thì người đó vẫn được tính là đang ở trong phòng', async () => {
+    const s = setup();
+    const callId = await start(s);
+    await s.media('participant_joined', callId, U.an);
+    ok(await s.calls.accept(principal(U.binh), 'sock-binh', { callId }, s.emit));
+    await s.media('participant_joined', callId, U.binh);
+    await s.calls.mediaEvent({ kind: 'participant_left', roomName: callRoomName(T, callId), identity: U.binh, reason: 'DUPLICATE_IDENTITY' }, s.emit);
+    expect((await s.store.get(T, callId))?.participants.find((p) => p.userId === U.binh)?.inRoom).toBe(true);
+    expect(s.logged('call.media').at(-1)).toMatchObject({ kind: 'participant_left', reason: 'DUPLICATE_IDENTITY' });
+  });
+
   it('webhook của cuộc lạ / đã kết thúc / phòng họp: chỉ ghi nhật ký (hoặc bỏ), không đổi gì, không ném', async () => {
     const s = setup();
     await expect(s.calls.mediaEvent({ kind: 'participant_joined', roomName: 'phong-la', identity: U.an }, s.emit)).resolves.toBeUndefined();

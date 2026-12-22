@@ -1322,8 +1322,14 @@ export class RealtimeCalls {
         sinceStartMs: this.sinceStart(call),
       });
       if (call.status === 'ended' || call.meeting) return;
+      // Cùng tài khoản vào phòng lần nữa (bấm Nhận ở hai thiết bị): LiveKit đá kết nối CŨ ra nhưng người đó vẫn ở trong phòng bằng kết nối mới.
+      const replaced = event.kind === 'participant_left' && event.reason === 'DUPLICATE_IDENTITY';
       const presence =
-        event.kind === 'participant_joined' ? true : event.kind === 'participant_left' || event.kind === 'participant_connection_aborted' ? false : undefined;
+        event.kind === 'participant_joined'
+          ? true
+          : (event.kind === 'participant_left' && !replaced) || event.kind === 'participant_connection_aborted'
+            ? false
+            : undefined;
       const at = new Date(this.now()).toISOString();
       const outcome = await this.store.mutate<{ readonly call: CallState; readonly connectedNow: boolean } | null>(tenantId, callId, (current) => {
         if (!current || current.status === 'ended' || current.meeting) return { result: null };
