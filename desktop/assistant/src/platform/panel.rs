@@ -67,8 +67,10 @@ pub struct PanelWindow {
     mnt: Option<WebView>,
     rep: Option<WebView>,
     mail: Option<WebView>,
-    /// Bit i (thứ tự `docs, meet, cal, req, proj, procs, soc, corr, crm, fin, inv, mnt, rep, mail`) = khu i đang ở mức bộ nhớ thấp (đang ẩn). Chỉ đổi mức khi trạng thái đổi, không gọi mỗi lần dàn lại.
-    low_mask: std::cell::Cell<u16>,
+    /// Khách hàng (SVN Connect, ứng dụng lõi `/customers`).
+    cust: Option<WebView>,
+    /// Bit i (thứ tự `docs, meet, cal, req, proj, procs, soc, corr, crm, fin, inv, mnt, rep, mail, cust`) = khu i đang ở mức bộ nhớ thấp (đang ẩn). Chỉ đổi mức khi trạng thái đổi, không gọi mỗi lần dàn lại.
+    low_mask: std::cell::Cell<u32>,
     pub case_deadline: Option<Instant>,
     /// Trang chat đã chạy (báo `ready`/`unread`) kể từ lần giao địa chỉ gần nhất.
     chat_ready: bool,
@@ -138,6 +140,7 @@ impl PanelWindow {
             mnt: None,
             rep: None,
             mail: None,
+            cust: None,
             low_mask: std::cell::Cell::new(0),
             case_deadline: None,
             chat_ready: false, pending_open: None,
@@ -255,7 +258,7 @@ impl PanelWindow {
         if let Some(chat) = &self.chat {
             webview::set_hidden(chat, false);
         }
-        for view in [&self.docs, &self.meet, &self.cal, &self.req, &self.proj, &self.procs, &self.soc, &self.corr, &self.crm, &self.fin, &self.inv, &self.mnt, &self.rep, &self.mail].into_iter().flatten() {
+        for view in [&self.docs, &self.meet, &self.cal, &self.req, &self.proj, &self.procs, &self.soc, &self.corr, &self.crm, &self.fin, &self.inv, &self.mnt, &self.rep, &self.mail, &self.cust].into_iter().flatten() {
             webview::set_hidden(view, false);
         }
         // Mọi khu vừa về mức bình thường; lần dàn lại ngay sau đó hạ lại mức thấp cho khu không được chọn.
@@ -276,10 +279,10 @@ impl PanelWindow {
         if let Some(chat) = self.chat.as_ref().filter(|_| !self.call_busy.get()) {
             webview::set_hidden(chat, true);
         }
-        for view in [&self.docs, &self.meet, &self.cal, &self.req, &self.proj, &self.procs, &self.soc, &self.corr, &self.crm, &self.fin, &self.inv, &self.mnt, &self.rep, &self.mail].into_iter().flatten() {
+        for view in [&self.docs, &self.meet, &self.cal, &self.req, &self.proj, &self.procs, &self.soc, &self.corr, &self.crm, &self.fin, &self.inv, &self.mnt, &self.rep, &self.mail, &self.cust].into_iter().flatten() {
             webview::set_hidden(view, true);
         }
-        self.low_mask.set(u16::MAX);
+        self.low_mask.set(u32::MAX);
     }
 
     /// Trang chat bắt đầu / thôi đổ chuông hoặc gọi. Bắt đầu: trang chat về mức bộ nhớ bình thường ngay (kể cả khung đang ẩn). Hết: khung đang ẩn thì
@@ -419,6 +422,7 @@ impl PanelWindow {
             (&self.mnt, rect_of(Tab::Maintenance)),
             (&self.rep, rect_of(Tab::Reports)),
             (&self.mail, rect_of(Tab::Mail)),
+            (&self.cust, rect_of(Tab::Customers)),
         ]
         .into_iter()
         .enumerate()
@@ -439,7 +443,7 @@ impl PanelWindow {
             if dragging {
                 continue;
             }
-            if let Some(bit) = index.checked_sub(2).map(|i| 1u16 << i) {
+            if let Some(bit) = index.checked_sub(2).map(|i| 1u32 << i) {
                 let low = self.low_mask.get() & bit != 0;
                 if shown && low {
                     webview::set_hidden(view, false);
@@ -678,6 +682,7 @@ impl PanelWindow {
         self.mnt = None;
         self.rep = None;
         self.mail = None;
+        self.cust = None;
     }
 
     /// Trang chat báo sẵn sàng/đã đăng nhập: gửi đoạn đang chờ mở.
@@ -723,6 +728,7 @@ impl PanelWindow {
             Tab::Maintenance => self.mnt.as_ref(),
             Tab::Reports => self.rep.as_ref(),
             Tab::Mail => self.mail.as_ref(),
+            Tab::Customers => self.cust.as_ref(),
             _ => None,
         }
     }
@@ -745,6 +751,7 @@ impl PanelWindow {
             Tab::Maintenance => (Remote::Maintenance, erp_assistant::chat::MAINTENANCE_PAGE),
             Tab::Reports => (Remote::Reports, erp_assistant::chat::REPORTS_PAGE),
             Tab::Mail => (Remote::Mail, erp_assistant::chat::MAIL_PAGE),
+            Tab::Customers => (Remote::Customers, erp_assistant::chat::CUSTOMERS_PAGE),
             Tab::Finance => (Remote::Finance, erp_assistant::chat::FINANCE_PAGE),
             _ => return false,
         };
@@ -778,6 +785,7 @@ impl PanelWindow {
                     Tab::Maintenance => self.mnt = Some(view),
                     Tab::Reports => self.rep = Some(view),
                     Tab::Mail => self.mail = Some(view),
+                    Tab::Customers => self.cust = Some(view),
                     _ => self.req = Some(view),
                 }
                 true
@@ -810,12 +818,15 @@ impl PanelWindow {
             Remote::Maintenance => self.mnt.as_ref(),
             Remote::Reports => self.rep.as_ref(),
             Remote::Mail => self.mail.as_ref(),
+            Remote::Customers => self.cust.as_ref(),
             _ => None,
         }
     }
 
     /// Nạp lại hai khu là trang web nhúng (Lịch, Đơn từ) sau khi khung vừa đăng nhập lại: trang bị đẩy ra màn đăng nhập lúc hết phiên thì quay về đúng trang.
-    pub fn reload_web_tools(&self) {
+    /// `customers_conversation`: hội thoại khách đang mở ở khu Khách hàng, để nạp lại mở lại đúng hội thoại đó (`chat::customers_page`).
+    pub fn reload_web_tools(&self, customers_conversation: Option<&str>) {
+        let customers = erp_assistant::chat::customers_page(customers_conversation);
         for (view, path) in [
             (&self.cal, erp_assistant::chat::CALENDAR_PAGE),
             (&self.req, erp_assistant::chat::HRM_PAGE),
@@ -829,6 +840,7 @@ impl PanelWindow {
             (&self.mnt, erp_assistant::chat::MAINTENANCE_PAGE),
             (&self.rep, erp_assistant::chat::REPORTS_PAGE),
             (&self.mail, erp_assistant::chat::MAIL_PAGE),
+            (&self.cust, customers.as_str()),
         ] {
             let (Some(view), Some(url)) = (view, erp_assistant::workwin::page_url(&self.base, path)) else { continue };
             if let Err(error) = view.load_url(&url) {

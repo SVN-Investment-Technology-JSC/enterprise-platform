@@ -178,6 +178,10 @@ pub enum Command {
     Bridge(BridgeMessage),
     /// Khung đang hiện, đang được chọn và đang hiện trang chat (để không bắn toast cho đoạn người dùng đang đọc).
     ChatFocus(bool),
+    /// Khu Khách hàng báo hội thoại khách đang mở (`None`: đang ở danh sách) và trang khu có đang hiện không.
+    CustomersActive { conversation: Option<String>, visible: bool },
+    /// Khung đang hiện, đang được chọn và đang hiện khu Khách hàng.
+    CustomersFocus(bool),
     /// Xin phiên web mới cho WebView chat rồi mở `next` (đường dẫn `/desktop/...`).
     ChatSession { next: String },
     /// Kết quả xin phiên (nội bộ).
@@ -391,6 +395,11 @@ struct State {
     chat_page_visible: bool,
     /// Khung đang hiện + được chọn + đang hiện trang chat.
     chat_focused: bool,
+    /// Hội thoại KHÁCH đang mở ở khu "Khách hàng" (trang `/customers` nhúng báo `active`), trang khu có đang hiện không, và khung đang hiện + được chọn
+    /// + đang hiện khu Khách hàng: để không toast trùng tin của khách người dùng đang xem ở khu này.
+    customers_active: Option<String>,
+    customers_visible: bool,
+    customers_focused: bool,
     /// Đang xin phiên web.
     /// Đang xin phiên: [khung chat, trang hồ sơ].
     session_busy: [bool; 2],
@@ -440,6 +449,9 @@ impl State {
             chat_active: None,
             chat_page_visible: false,
             chat_focused: false,
+            customers_active: None,
+            customers_visible: false,
+            customers_focused: false,
             session_busy: [false; 2],
             session_failures: [0; 2],
             update: UpdateView { state: "idle", latest: None, message: None },
@@ -1003,6 +1015,8 @@ fn forget_account(inner: &Inner, message: Option<&str>) {
     state.chat_new_since_start = (0, 0);
     state.chat_active = None;
     state.chat_page_visible = false;
+    state.customers_active = None;
+    state.customers_visible = false;
     state.session_failures = [0; 2];
     state.link = match message {
         Some(text) => LinkState::Failed(text.to_owned()),
@@ -1332,7 +1346,8 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 let chat_target = ChatTab::of_category(notice.category).and_then(|_| chat::target_from_link(&notice.link));
                 // Người dùng đang đọc đúng đoạn chat này trong khung (khung hiện + được chọn): không báo trùng.
                 let reading = chat_target.is_some()
-                    && chat::reading_now(state.chat_active.as_ref(), state.chat_page_visible, state.chat_focused, &notice.link);
+                    && (chat::reading_now(state.chat_active.as_ref(), state.chat_page_visible, state.chat_focused, &notice.link)
+                        || chat::reading_customer(state.customers_active.as_deref(), state.customers_visible, state.customers_focused, &notice.link));
                 // Chẩn đoán "có tin chat mà không thấy toast": ghi lý do (không ghi nội dung) cho tin chat nội bộ / chat công việc bị bỏ toast.
                 let block = if reading { Some("người dùng đang đọc đúng đoạn chat này trong khung") } else { policy::alert_block_reason(&notice, is_new, &state.settings, now) };
                 if let (Some(reason), Category::Chat | Category::WorkChat) = (block, notice.category) {
@@ -1432,6 +1447,8 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 | BridgeMessage::Requests { .. }
                 | BridgeMessage::BrandIcons(_)
                 | BridgeMessage::Module { .. }
+                // Số chưa đọc của khu Khách hàng chỉ là huy hiệu ở thanh điều hướng (platform giữ trong `Panel`), không vào bộ điều phối.
+                | BridgeMessage::CustomersUnread { .. }
                 | BridgeMessage::Call { .. }
                 // `meeting` (trang xin mở cửa sổ họp riêng) do app (platform) xử lý, không vào bộ điều phối.
                 | BridgeMessage::Meeting { .. }
@@ -1464,6 +1481,11 @@ fn handle(inner: &Arc<Inner>, command: Command) {
                 }
             },
             Command::ChatFocus(focused) => state.chat_focused = focused,
+            Command::CustomersActive { conversation, visible } => {
+                state.customers_active = conversation;
+                state.customers_visible = visible;
+            }
+            Command::CustomersFocus(focused) => state.customers_focused = focused,
             Command::ChatSession { next } => {
                 drop(state);
                 request_chat_session(inner, next);
