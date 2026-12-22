@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  buildChatReplyPreview,
   CHAT_EDIT_WINDOW_MINUTES,
   CHAT_MAX_FORWARD_TARGETS,
   CHAT_MAX_PINS,
@@ -280,17 +281,16 @@ export class ConnectChat {
     if (rows.length === 0) return [];
     const db = await this.databases.pool(tenantId);
     const ids = rows.map((r) => r.id);
-    const attachments = await store.attachmentsOfMessages(db, ids);
     const reactions = (await db.query<{ message_id: string; participant_id: string; reaction: ChatReaction }>(`SELECT message_id, participant_id, reaction FROM connect_schema.message_reactions WHERE message_id = ANY($1::uuid[]) ORDER BY created_at`, [ids])).rows;
     const replyIds = [...new Set(rows.map((r) => r.reply_to_id).filter((id): id is string => Boolean(id)))];
     const replies = new Map(
       replyIds.length === 0
         ? []
-        : (await db.query<store.MessageRow & { attachment_count: number }>(
-            `SELECT ${store.MESSAGE_COLUMNS_PREFIXED('m')}, (SELECT count(*)::int FROM connect_schema.attachments a WHERE a.message_id = m.id AND a.completed) AS attachment_count FROM connect_schema.messages m WHERE m.id = ANY($1::uuid[])`,
-            [replyIds],
-          )).rows.map((r) => [r.id, r]),
+        : (await db.query<store.MessageRow>(`SELECT ${store.MESSAGE_COLUMNS_PREFIXED('m')} FROM connect_schema.messages m WHERE m.id = ANY($1::uuid[])`, [replyIds])).rows.map((r) => [r.id, r]),
     );
+    // Tệp của các tin và của tin gốc được trả lời (một lượt): trích dẫn có ảnh thu nhỏ đúng ảnh được trả lời ("Ảnh 3/6").
+    const attachments = await store.attachmentsOfMessages(db, [...new Set([...ids, ...[...replies.values()].filter((r) => r.deleted_at === null).map((r) => r.id)])]);
+    const pickedFiles = replyIds.length === 0 ? new Map<string, string>() : await store.replyAttachmentIds(db, rows.filter((r) => r.reply_to_id).map((r) => r.id));
     void viewer;
     return rows.map((row) => {
       const deleted = row.deleted_at !== null;
@@ -299,7 +299,13 @@ export class ConnectChat {
       for (const r of reactions.filter((x) => x.message_id === row.id)) byReaction.set(r.reaction, [...(byReaction.get(r.reaction) ?? []), r.participant_id]);
       return {
         id: row.id, conversationId: row.conversation_id, senderId: row.sender_id ?? CHAT_MENTION_ALL_ID, kind: row.kind, body: deleted ? '' : row.body, mentions: deleted ? [] : row.mentions,
-        replyTo: reply ? { id: reply.id, senderId: reply.sender_id ?? CHAT_MENTION_ALL_ID, excerpt: reply.deleted_at ? '' : reply.body.replace(/\s+/g, ' ').slice(0, 120), isDeleted: reply.deleted_at !== null, hasAttachments: (reply.attachment_count ?? 0) > 0 } : null,
+        replyTo: reply
+          ? buildChatReplyPreview(
+              { id: reply.id, senderId: reply.sender_id ?? CHAT_MENTION_ALL_ID, body: reply.body, isDeleted: reply.deleted_at !== null, attachments: attachments.get(reply.id) ?? [] },
+              pickedFiles.get(row.id),
+              (text) => text.replace(/\s+/g, ' ').slice(0, 120),
+            )
+          : null,
         attachments: deleted ? [] : (attachments.get(row.id) ?? []),
         reactions: deleted ? [] : [...byReaction.entries()].map(([reaction, userIds]) => ({ reaction, userIds })),
         ...(row.sticker_id && !deleted ? { sticker: row.sticker_id } : {}),
@@ -448,13 +454,22 @@ export class ConnectChat {
       else dropped.push(id);
     }
     let replyToId: string | null = null;
+    let replyToAttachmentId: string | null = null;
+    const pickedFile = request?.replyToAttachmentId ? requireUuid(request.replyToAttachmentId, 'Ảnh được trả lời') : null;
+    if (pickedFile && !request?.replyToId) throw new BadRequestException('Chọn ảnh để trả lời thì phải kèm tin chứa ảnh đó.');
     if (request?.replyToId) {
       replyToId = requireUuid(request.replyToId, 'Tin được trả lời');
       const target = await store.messageById(db, access.conversation.id, replyToId);
       if (!target) throw new BadRequestException('Tin được trả lời không còn trong hội thoại.');
       if (target.kind === 'call') throw new BadRequestException('Không trả lời thẻ cuộc gọi.');
+      // Trả lời đúng một ảnh/tệp: phải là tệp của CHÍNH tin được trả lời. Tin gốc đã thu hồi (tệp đã xoá) thì bỏ qua, trích dẫn hiện "đã thu hồi".
+      if (pickedFile && !target.deleted_at) {
+        const file = await store.attachmentById(db, pickedFile);
+        if (!file || file.message_id !== replyToId || !file.completed) throw new BadRequestException('Ảnh được trả lời không thuộc tin được trả lời.');
+        replyToAttachmentId = pickedFile;
+      }
     }
-    const sent = await this.messaging.send(tenantId, asActor(viewer), access.conversation.id, { body, attachmentIds: request?.attachmentIds, clientMsgId: request?.clientId, replyToId, mentions: accepted, stickerId, location });
+    const sent = await this.messaging.send(tenantId, asActor(viewer), access.conversation.id, { body, attachmentIds: request?.attachmentIds, clientMsgId: request?.clientId, replyToId, replyToAttachmentId, mentions: accepted, stickerId, location });
     const [view] = await this.messageViews(tenantId, viewer, [sent.row]);
     return { message: { ...view, clientId: typeof request?.clientId === 'string' ? request.clientId : null }, droppedMentions: dropped };
   }

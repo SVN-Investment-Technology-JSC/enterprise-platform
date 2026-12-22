@@ -177,12 +177,40 @@ export interface ChatReactionSummary {
   readonly userIds: readonly string[];
 }
 
+/** Ảnh/tệp của tin gốc được trích trong tin trả lời: đủ để vẽ ảnh thu nhỏ (qua đường lấy URL tệp sẵn có, kiểm quyền như xem ảnh) hoặc biểu tượng + tên tệp. */
+export interface ChatReplyAttachment {
+  readonly id: string;
+  readonly isImage: boolean;
+  readonly fileName: string;
+  readonly contentType: string;
+}
+
+/**
+ * Trích dẫn tin gốc trong tin trả lời (như Zalo). Các trường sau `hasAttachments` là THÊM sau (trả lời đúng một ảnh trong album): vắng ở
+ * máy chủ cũ, app cũ bỏ qua được.
+ */
 export interface ChatReplyPreview {
   readonly id: string;
   readonly senderId: string;
+  /**
+   * Chữ trích của tin gốc. Tin gốc không có chữ mà có tệp: máy chủ điền nhãn thay thế (`[Ảnh]`, `[Ảnh 3/6]`, `[Tệp] bao-gia.pdf`; xem
+   * `chatReplyFallbackExcerpt`) để app bản cũ (chỉ đọc `excerpt`) không hiện ô trống. App mới đọc `text` + `attachment`. Rỗng khi tin gốc đã thu hồi.
+   */
   readonly excerpt: string;
   readonly isDeleted: boolean;
   readonly hasAttachments: boolean;
+  /** Chữ THẬT của tin gốc (đã rút gọn), rỗng khi tin gốc chỉ có tệp. Vắng ở máy chủ cũ: dùng `excerpt`. */
+  readonly text?: string;
+  /**
+   * Ảnh/tệp được trả lời: ảnh người trả lời đã chọn trong album (`SendChatMessageRequest.replyToAttachmentId`); không chọn mà tin gốc có
+   * tệp thì là ảnh đầu (không có ảnh thì tệp đầu), kể cả tin trả lời gửi trước khi có tính năng này. `null` khi tin gốc đã thu hồi, không
+   * có tệp, hoặc ảnh đã chọn không còn.
+   */
+  readonly attachment?: ChatReplyAttachment | null;
+  /** Vị trí (tính từ 0) của `attachment` giữa các tệp CÙNG LOẠI của tin gốc (ảnh với ảnh, tệp khác với tệp khác), theo thứ tự gửi. */
+  readonly attachmentIndex?: number;
+  /** Số tệp cùng loại với `attachment` trong tin gốc (album 6 ảnh: 6), để ghi "Ảnh 3/6". */
+  readonly attachmentCount?: number;
 }
 
 /**
@@ -609,6 +637,11 @@ export interface SendChatMessageRequest {
   readonly sticker?: string;
   readonly mentions?: readonly string[];
   readonly replyToId?: string | null;
+  /**
+   * Trả lời đúng MỘT ảnh/tệp của tin `replyToId` (một ảnh trong album). Phải là tệp của chính tin đó (sai thì 400; tin gốc đã thu hồi thì
+   * bỏ qua). Vắng: trả lời cả tin (trích dẫn lấy ảnh đầu).
+   */
+  readonly replyToAttachmentId?: string | null;
   readonly attachmentIds?: readonly string[];
   readonly clientId?: string;
 }

@@ -7,18 +7,21 @@ jest.mock('./connect-realtime', () => ({ useConnectRealtime: () => undefined }))
 // Bong bóng và ô soạn thật là của chat nội bộ (đã có kiểm thử riêng); ở đây kiểm BỘ CHUYỂN: dữ liệu Connect đi vào đúng props và thao tác đi ra đúng backend.
 jest.mock('@enterprise-platform/feature-chat', () => ({
   deliveryStatus: () => ({ kind: 'sent' }),
-  MessageBubble: (props: { message: { id: string; body: string; senderName: string }; mine: boolean; showSender: boolean; onReact: (m: unknown, r: string | null) => void; onRecall: (m: unknown) => void; onPin: (m: unknown, pin: boolean) => void; pinned?: boolean }) => (
-    <div data-testid="bubble" data-mine={String(props.mine)} data-show-sender={String(props.showSender)} data-pinned={String(Boolean(props.pinned))}>
+  MessageBubble: (props: { message: { id: string; body: string; senderName: string }; mine: boolean; showSender: boolean; onReact: (m: unknown, r: string | null) => void; onRecall: (m: unknown) => void; onPin: (m: unknown, pin: boolean) => void; onReply: (m: unknown, attachmentId?: string) => void; pinned?: boolean; replyPerAttachment?: boolean; replyThumbUrl?: unknown }) => (
+    <div data-testid="bubble" data-mine={String(props.mine)} data-show-sender={String(props.showSender)} data-pinned={String(Boolean(props.pinned))} data-reply-per-attachment={String(Boolean(props.replyPerAttachment))} data-reply-thumb={String(typeof props.replyThumbUrl === 'function')}>
       {props.message.senderName}: {props.message.body}
       <button type="button" onClick={() => props.onReact(props.message, 'like')}>react</button>
       <button type="button" onClick={() => props.onRecall(props.message)}>recall</button>
       <button type="button" onClick={() => props.onPin(props.message, true)}>pin</button>
+      <button type="button" onClick={() => props.onReply(props.message, 'att-2')}>reply-image</button>
     </div>
   ),
-  Composer: (props: { onSubmit: (v: { body: string; mentions: string[]; attachments: Array<{ id: string }>; replyTo: null }) => Promise<void>; uploadFile: (f: File) => Promise<{ id: string; fileName: string }>; allowMentionAll: boolean }) => (
+  Composer: (props: { onSubmit: (v: { body: string; mentions: string[]; attachments: Array<{ id: string }>; replyTo: unknown; replyAttachmentId?: string | null }) => Promise<void>; uploadFile: (f: File) => Promise<{ id: string; fileName: string }>; allowMentionAll: boolean; replyTo: unknown; replyAttachmentId?: string | null }) => (
     <div>
       <span data-testid="mention-all">{String(props.allowMentionAll)}</span>
+      <span data-testid="reply-attachment">{props.replyAttachmentId ?? ''}</span>
       <button type="button" onClick={() => void props.onSubmit({ body: 'Xin chào', mentions: [], attachments: [{ id: 'att-1' }], replyTo: null })}>submit</button>
+      <button type="button" onClick={() => void props.onSubmit({ body: 'Ảnh này', mentions: [], attachments: [], replyTo: props.replyTo, replyAttachmentId: props.replyAttachmentId })}>submit-reply</button>
       <button type="button" onClick={() => void props.uploadFile(new File(['x'], 'a.png', { type: 'image/png' })).then((a) => ((globalThis as unknown as { __up: unknown }).__up = a))}>upload</button>
     </div>
   ),
@@ -113,6 +116,21 @@ describe('StaffChatThread (bộ chuyển ConnectBackend → bong bóng/ô soạn
     } finally {
       (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = original;
     }
+  });
+
+  it('trả lời một ảnh của tin: bong bóng bật trả lời từng ảnh + ảnh thu nhỏ; ô soạn nhận mã ảnh; gửi kèm replyToAttachmentId', async () => {
+    const b = backend();
+    render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
+    await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(2));
+    expect(screen.getAllByTestId('bubble')[0].getAttribute('data-reply-per-attachment')).toBe('true');
+    expect(screen.getAllByTestId('bubble')[0].getAttribute('data-reply-thumb')).toBe('true');
+    fireEvent.click(screen.getAllByText('reply-image')[0]);
+    expect(screen.getByTestId('reply-attachment').textContent).toBe('att-2');
+    await act(async () => {
+      fireEvent.click(screen.getByText('submit-reply'));
+    });
+    await waitFor(() => expect(b.send).toHaveBeenCalledWith('c1', expect.objectContaining({ body: 'Ảnh này', replyToId: 'm1', replyToAttachmentId: 'att-2' })));
+    expect(screen.getByTestId('reply-attachment').textContent).toBe('');
   });
 
   it('lỗi từ máy chủ hiện thông báo, không văng', async () => {

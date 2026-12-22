@@ -275,7 +275,10 @@ export class ChatService {
   private readonly prefsColumns = new Map<string, { ready: boolean; checkedAt: number }>();
   /** Tenant đã chạy migration 0049 (cài đặt chat theo người) chưa; xem `settingsReady`. */
   private readonly settingsTable = new Map<string, { ready: boolean; checkedAt: number }>();
-  /** Tính năng lưu trữ của migration 0029 mà từng tenant đã có (khoá chống gửi trùng tạm, cột has_link); xem `storageFeatures`. */
+  /**
+   * Tính năng lưu trữ mà từng tenant đã có (migration 0029: khoá chống gửi trùng tạm, cột has_link; 0069: cột reply_to_attachment_id);
+   * xem `storageFeatures`.
+   */
   private readonly storageCache = new Map<string, { features: store.StorageFeatures; checkedAt: number }>();
   /** Lần dọn khoá chống gửi trùng gần nhất của từng tenant (dọn theo lô, tối đa vài phút một lần). */
   private readonly keysPrunedAt = new Map<string, number>();
@@ -915,6 +918,9 @@ export class ChatService {
     }
     const requestedMentions = uuidList(input?.mentions, 'Người được nhắc');
     const replyToId = input?.replyToId ? uuid(input.replyToId, 'Tin được trả lời') : null;
+    // Trả lời đúng một ảnh/tệp của tin gốc (một ảnh trong album): chỉ có nghĩa khi có tin được trả lời.
+    const replyToAttachmentId = input?.replyToAttachmentId ? uuid(input.replyToAttachmentId, 'Ảnh được trả lời') : null;
+    if (replyToAttachmentId && !replyToId) throw new BadRequestException('Chọn ảnh để trả lời thì phải kèm tin chứa ảnh đó.');
     const clientId = typeof input?.clientId === 'string' && input.clientId.trim() ? input.clientId.trim().slice(0, 64) : null;
 
     const outcome = await this.databases.transaction(principal.tenantId, async (db) => {
@@ -941,9 +947,16 @@ export class ChatService {
       if (sharedLocation?.live && access.conversation.kind === 'company') {
         throw new BadRequestException('Chia sẻ vị trí trực tiếp chỉ dùng trong chat 1-1 hoặc nhóm, không dùng ở cuộc chung toàn công ty.');
       }
+      let replyFile: string | null = null;
       if (replyToId) {
         const parent = await store.findMessage(db, replyToId);
         if (!parent || parent.conversationId !== id || parent.kind !== 'text') throw new BadRequestException('Tin được trả lời không còn trong cuộc trò chuyện.');
+        // Ảnh được chọn phải là tệp của CHÍNH tin được trả lời. Tin gốc vừa bị thu hồi (tệp đã xoá) thì bỏ qua, trích dẫn hiện "đã thu hồi".
+        if (replyToAttachmentId && !parent.isDeleted) {
+          const file = await store.findAttachment(db, replyToAttachmentId);
+          if (!file || file.messageId !== replyToId) throw new BadRequestException('Ảnh được trả lời không thuộc tin được trả lời.');
+          replyFile = replyToAttachmentId;
+        }
       }
       const { kept, dropped, all } = await this.filterMentions(db, access.conversation, requestedMentions, body);
       // @all: MỌI thành viên (cuộc chung: mọi người đang hoạt động), kể cả người đã tắt thông báo, như `@tên` đích danh.
@@ -962,6 +975,8 @@ export class ChatService {
         ...(features.hasLink ? { hasLink: store.bodyHasLink(body) } : {}),
         ...(sharedLocation ? { locationMeta: sharedLocation.stored } : {}),
         ...(stickerId ? { stickerId } : {}),
+        // Tenant chưa chạy migration 0069: không lưu được ảnh đã chọn, trích dẫn lấy ảnh đầu (tin vẫn gửi được).
+        ...(replyFile && features.replyAttachment ? { replyToAttachmentId: replyFile } : {}),
       });
       if (sharedLocation?.live) await insertFirstPoint(db, created.id, sharedLocation.stored);
       const attached = await store.attachToMessage(db, { messageId: created.id, conversationId: id, uploadedBy: principal.userId, attachmentIds });
@@ -1551,7 +1566,7 @@ export class ChatService {
    */
   private async storageFeatures(db: ChatDb, tenantId: string): Promise<store.StorageFeatures> {
     const known = this.storageCache.get(tenantId);
-    const complete = known?.features.clientKeys && known.features.hasLink;
+    const complete = known?.features.clientKeys && known.features.hasLink && known.features.replyAttachment;
     if (known && (complete || this.now().getTime() - known.checkedAt < PREFS_RECHECK_MS)) return known.features;
     const features = await store.storageFeatures(db);
     this.storageCache.set(tenantId, { features, checkedAt: this.now().getTime() });

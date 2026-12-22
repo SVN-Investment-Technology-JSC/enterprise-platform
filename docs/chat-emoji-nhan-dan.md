@@ -15,7 +15,7 @@ Hợp đồng chung cho web, trợ lý máy tính (nhúng trang chat web) và mo
 
 ### API
 
-- Gửi: `POST /api/platform/v1/chat/conversations/:id/messages` với `{ sticker: "noto-1f600", replyToId?, clientId? }`. `body` bỏ qua; máy chủ đặt `[Nhãn dán]`
+- Gửi: `POST /api/platform/v1/chat/conversations/:id/messages` với `{ sticker: "noto-1f600", replyToId?, replyToAttachmentId?, clientId? }`. `body` bỏ qua; máy chủ đặt `[Nhãn dán]`
   (app cũ hiện chữ này). Id lạ, kèm `attachmentIds` hoặc `location` là 400.
 - Xem: `ChatMessageView.sticker?: string` (vắng ở tin thường; tin thu hồi không còn `sticker`). Vẫn là `kind: 'text'`, nên trả lời, thả cảm xúc,
   ghim, chuyển tiếp (giữ `sticker`), thu hồi, tìm kiếm (theo chữ "Nhãn dán"), đếm chưa đọc, đã nhận/đã xem chạy như tin thường. Sửa tin nhãn dán: 409.

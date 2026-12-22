@@ -8,12 +8,14 @@ import {
   type ChatAttachmentView,
   type ChatMessageView,
   type ChatReaction,
+  type ChatReplyAttachment,
+  type ChatReplyPreview,
 } from '@enterprise-platform/contracts-chat';
 import { Popconfirm } from '@enterprise-platform/shared-ui';
 import { addContextMenuSection, isContextMenuRootActive } from '@enterprise-platform/shared-ui/context-menu';
 import { AlertCircle, Check, CheckCheck, Clock, CornerUpLeft, Heart, MoreHorizontal, Pencil, Pin, SmilePlus, Trash2 } from 'lucide-react';
 import { Fragment, memo, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
-import { MessageAttachments, type SetGroupAvatar } from './attachments';
+import { MessageAttachments, ReplyThumb, type SetGroupAvatar } from './attachments';
 import { downloadAttachments } from './download-attachments';
 import styles2 from './emoji-sticker.module.scss';
 import { LocationCard } from './location/location-card';
@@ -22,7 +24,7 @@ import { parseNasLink } from './nas-link';
 import { typedTextOfLocationMessage } from './location/location-model';
 import { useMeetingOpener } from './call/call-button';
 import { meetingCodeFromHref } from './call/meeting-link';
-import { canEdit, clockTime, splitBody, type DeliveryStatus, type NameOf } from './chat-model';
+import { canEdit, clockTime, replyQuoteLine, splitBody, type DeliveryStatus, type NameOf } from './chat-model';
 import styles from './chat.module.scss';
 import { DeleteConversationDialog } from './conversation-dialogs';
 import { ConversationMenu } from './conversation-menu';
@@ -46,12 +48,24 @@ export interface BubbleProps {
   readonly mentionNameOf?: NameOf;
   /** Trạng thái gửi (chỉ cho tin cuối của mình). */
   readonly status?: DeliveryStatus;
-  readonly onReply: (message: ChatMessageView) => void;
+  /** Trả lời tin; `attachmentId` là ảnh/tệp cụ thể được chọn (một ảnh trong album), vắng là cả tin. */
+  readonly onReply: (message: ChatMessageView, attachmentId?: string) => void;
   readonly onEdit: (message: ChatMessageView) => void;
   readonly onRecall: (message: ChatMessageView) => void;
   readonly onReact: (message: ChatMessageView, reaction: ChatReaction | null) => void;
   readonly onRetry?: () => void;
-  readonly onJump?: (messageId: string) => void;
+  /** Bấm trích dẫn: tới tin gốc; `attachmentId` là ảnh được trả lời (để làm nổi đúng ảnh đó trong album). */
+  readonly onJump?: (messageId: string, attachmentId?: string) => void;
+  /**
+   * URL ảnh thu nhỏ trong trích dẫn (ảnh được trả lời). Mặc định tệp chat nội bộ; Connect truyền đường lấy tệp của mình. Trao đổi công việc
+   * không có ảnh trong trích dẫn nên không cần.
+   */
+  readonly replyThumbUrl?: (attachment: ChatReplyAttachment) => Promise<string>;
+  /**
+   * Cho trả lời từng ảnh/tệp ("Trả lời ảnh này" trong menu chuột phải khi trỏ vào một ảnh của tin nhiều tệp). Mặc định bật khi bong bóng tự
+   * vẽ tệp (chat nội bộ); nơi tự vẽ tệp (`renderAttachments`) bật khi nơi đó gửi được ảnh được chọn (Connect), trao đổi công việc thì không.
+   */
+  readonly replyPerAttachment?: boolean;
   /** Chỉ có ở nhóm: "Đặt làm ảnh nhóm" khi xem ảnh lớn. */
   readonly onSetGroupAvatar?: SetGroupAvatar;
   /**
@@ -188,6 +202,48 @@ function StatusLine({ status, nameOf, onRetry, renderReader }: { status: Deliver
   );
 }
 
+/**
+ * Trích dẫn tin gốc trong tin trả lời (như Zalo). Tin gốc có ảnh/tệp: ảnh thu nhỏ đúng ảnh được trả lời (tệp: biểu tượng) bên trái, tên
+ * người gửi và "Ảnh 2/5" / tên tệp (kèm chữ của tin nếu có) bên phải. Tin chữ: "Tên: chữ" như cũ. Bấm: tới tin gốc, làm nổi đúng ảnh đó.
+ */
+function ReplyQuote({
+  reply,
+  nameOf,
+  onJump,
+  thumbUrl,
+}: {
+  reply: ChatReplyPreview;
+  nameOf: NameOf;
+  onJump?: (messageId: string, attachmentId?: string) => void;
+  thumbUrl?: (attachment: ChatReplyAttachment) => Promise<string>;
+}) {
+  const attachment = reply.isDeleted ? null : (reply.attachment ?? null);
+  const line = replyQuoteLine(reply);
+  if (!attachment) {
+    return (
+      <button type="button" className={styles.quote} onClick={() => onJump?.(reply.id)}>
+        <strong>{nameOf(reply.senderId)}</strong>
+        {': '}
+        {line}
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={`${styles.quote} ${styles.quoteMedia}`}
+      title={`${nameOf(reply.senderId)}: ${line}`}
+      onClick={() => onJump?.(reply.id, attachment.id)}
+    >
+      <ReplyThumb attachment={attachment} {...(thumbUrl ? { resolveUrl: thumbUrl } : {})} />
+      <span className={styles.quoteBody}>
+        <strong className={styles.quoteName}>{nameOf(reply.senderId)}</strong>
+        <span className={styles.quoteLine}>{line}</span>
+      </span>
+    </button>
+  );
+}
+
 /** Mã tệp/ảnh đính kèm dưới con trỏ chuột phải (ô ảnh, thẻ tệp mang `data-attachment-id`); ngoài tệp thì `undefined`. */
 function attachmentIdAt(target: EventTarget | null): string | undefined {
   return target instanceof Element ? (target.closest('[data-attachment-id]')?.getAttribute('data-attachment-id') ?? undefined) : undefined;
@@ -213,6 +269,7 @@ function BubbleImpl(props: BubbleProps) {
   // Menu chuột phải (và nút "…") luôn có cho tin đã gửi: thao tác nào chưa có hàm xử lý thì không hiện mục đó.
   const hasMenu = true;
   const removeLabel = deleteMode === 'delete' ? 'Xoá tin nhắn' : 'Thu hồi';
+  const replyPerAttachment = props.replyPerAttachment ?? !props.renderAttachments;
 
   /**
    * Menu "…" và chuột phải: mọi thao tác của tin (nhanh ở thanh công cụ, đủ ở đây). `attachmentId`: tệp/ảnh đang trỏ chuột phải vào
@@ -232,6 +289,15 @@ function BubbleImpl(props: BubbleProps) {
       },
       { id: 'reply', label: 'Trả lời', onSelect: () => props.onReply(message) },
     ];
+    // Trỏ chuột phải ĐÚNG vào một ảnh/tệp của tin nhiều tệp (album): trả lời riêng ảnh đó (trích dẫn hiện đúng ảnh, "Ảnh 2/5").
+    const pointedFile = replyPerAttachment && message.attachments.length > 1 ? message.attachments.find((file) => file.id === attachmentId) : undefined;
+    if (pointedFile) {
+      items.push({
+        id: 'reply-attachment',
+        label: pointedFile.isImage ? 'Trả lời ảnh này' : 'Trả lời tệp này',
+        onSelect: () => props.onReply(message, pointedFile.id),
+      });
+    }
     if (props.onCopy && message.body && !message.sticker) items.push({ id: 'copy', label: 'Sao chép nội dung', onSelect: () => props.onCopy?.(message) });
     if (props.onForward) items.push({ id: 'forward', label: 'Chuyển tiếp', onSelect: () => props.onForward?.(message) });
     const download = props.onDownloadAttachment;
@@ -255,7 +321,7 @@ function BubbleImpl(props: BubbleProps) {
     if (mine) items.push({ id: 'remove', label: removeLabel, danger: true, separatorBefore: true, onSelect: () => setConfirming(true) });
     return items;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- các hàm xử lý do nơi dùng truyền vào, đổi theo mỗi lần vẽ
-  }, [message, props.pinned, props.onCopy, props.onForward, props.onPin, props.onCreateTask, props.onDownloadAttachment, props.extraMenuItems, myReaction, editable, mine, removeLabel]);
+  }, [message, props.pinned, props.onCopy, props.onForward, props.onPin, props.onCreateTask, props.onDownloadAttachment, props.extraMenuItems, myReaction, editable, mine, removeLabel, replyPerAttachment]);
   const openMenu = (event: MouseEvent<HTMLElement>) => {
     if (!hasMenu || recalled || pending) return;
     // Có menu chung của ứng dụng: góp mục của tin vào đó; chữ đang bôi đen thì menu chung tự có "Sao chép" đứng đầu.
@@ -339,13 +405,7 @@ function BubbleImpl(props: BubbleProps) {
             mine ? 'Bạn đã thu hồi một tin nhắn' : 'Tin nhắn đã được thu hồi'
           ) : (
             <>
-              {message.replyTo ? (
-                <button type="button" className={styles.quote} onClick={() => props.onJump?.(message.replyTo?.id ?? '')}>
-                  <strong>{nameOf(message.replyTo.senderId)}</strong>
-                  {': '}
-                  {message.replyTo.isDeleted ? 'Tin nhắn đã được thu hồi' : message.replyTo.excerpt || 'Tệp đính kèm'}
-                </button>
-              ) : null}
+              {message.replyTo ? <ReplyQuote reply={message.replyTo} nameOf={nameOf} onJump={props.onJump} thumbUrl={props.replyThumbUrl} /> : null}
               {sticker ? (
                 <StickerMessage stickerId={sticker} mine={mine} createdAt={message.createdAt} />
               ) : message.location ? (
@@ -364,7 +424,7 @@ function BubbleImpl(props: BubbleProps) {
                   attachments={message.attachments}
                   {...(pending ? {} : { source: { conversationId: message.conversationId, messageId: message.id, senderId: message.senderId, createdAt: message.createdAt, nameOf } })}
                   onSetGroupAvatar={pending ? undefined : props.onSetGroupAvatar}
-                  {...(pending ? {} : { onReply: () => props.onReply(message) })}
+                  {...(pending ? {} : { onReply: (attachment?: ChatAttachmentView) => props.onReply(message, attachment?.id) })}
                   {...(!pending && props.onForward ? { onForward: () => props.onForward?.(message) } : {})}
                 />
               )}
@@ -497,7 +557,7 @@ function BubbleImpl(props: BubbleProps) {
 /** Props là hàm xử lý/vẽ thêm: so theo "có hay không" (xem {@link bubblePropsEqual}). */
 const HANDLER_PROPS = new Set<keyof BubbleProps>([
   'onReply', 'onEdit', 'onRecall', 'onReact', 'onRetry', 'onJump', 'onSetGroupAvatar', 'onCopy', 'onForward', 'onPin', 'onCreateTask',
-  'onDownloadAttachment', 'onOpenDirect', 'extraMenuItems', 'renderAttachments', 'renderReaderAvatar',
+  'onDownloadAttachment', 'onOpenDirect', 'extraMenuItems', 'renderAttachments', 'renderReaderAvatar', 'replyThumbUrl',
 ]);
 
 /**

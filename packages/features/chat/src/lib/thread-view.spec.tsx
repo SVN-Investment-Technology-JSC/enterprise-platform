@@ -593,3 +593,73 @@ describe('ThreadView: gửi nhãn dán', () => {
     expect(api.send.mock.calls[1][1]).toMatchObject({ body: '', sticker: expect.stringMatching(/^noto-/) });
   });
 });
+
+describe('ThreadView: trả lời một ảnh trong album (như Zalo)', () => {
+  const photo = (id: string) => ({ id, fileName: `${id}.jpg`, contentType: 'image/jpeg', sizeBytes: 10, isImage: true });
+  const album: ChatMessageView = { ...imageMessage, id: 'm-album', body: '', attachments: [photo('img-a'), photo('img-b'), photo('img-c')] };
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = jest.fn();
+  });
+
+  it('nút "Trả lời ảnh này" trên ảnh 2: khung trả lời hiện "Ảnh 2/3", gửi kèm replyToAttachmentId; tin đang gửi đã trích đúng ảnh', async () => {
+    api.messages.mockResolvedValue(messagePage([album]));
+    let finish: (value: Awaited<ReturnType<typeof chatApi.send>>) => void = () => undefined;
+    api.send.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    const buttons = await screen.findAllByRole('button', { name: 'Trả lời ảnh này' });
+    fireEvent.click(buttons[1]);
+    expect(screen.getByText('Ảnh 2/3')).toBeTruthy();
+    const input = screen.getByLabelText('Nội dung tin nhắn');
+    fireEvent.change(input, { target: { value: 'cái này', selectionStart: 7 } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(api.send).toHaveBeenCalledWith('c1', expect.objectContaining({ body: 'cái này', replyToId: 'm-album', replyToAttachmentId: 'img-b' }));
+    // Tin "đang gửi" hiện ngay với trích dẫn đúng ảnh; khung trả lời đã đóng.
+    const pendingQuote = screen.getByRole('button', { name: /Ảnh 2\/3/ });
+    expect(pendingQuote.querySelector('[data-reply-attachment-id="img-b"]')).not.toBeNull();
+    await act(async () => {
+      finish({ message: { ...imageMessage, id: 'm-reply', senderId: ME, body: 'cái này', attachments: [], replyTo: pendingQuoteView(album) }, droppedMentions: [] });
+    });
+  });
+
+  it('trả lời cả tin (nút Trả lời của tin): ảnh đầu "Ảnh 1/3", không gửi replyToAttachmentId', async () => {
+    api.messages.mockResolvedValue(messagePage([album]));
+    api.send.mockResolvedValue({ message: { ...imageMessage, id: 'm-reply2', senderId: ME, body: 'ok', attachments: [] }, droppedMentions: [] });
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    await screen.findAllByRole('button', { name: 'Trả lời ảnh này' });
+    fireEvent.click(screen.getByRole('button', { name: 'Trả lời' }));
+    expect(screen.getByText('Ảnh 1/3')).toBeTruthy();
+    const input = screen.getByLabelText('Nội dung tin nhắn');
+    fireEvent.change(input, { target: { value: 'ok', selectionStart: 2 } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(api.send.mock.calls[0][1]).toMatchObject({ replyToId: 'm-album' });
+    expect(api.send.mock.calls[0][1]).not.toHaveProperty('replyToAttachmentId');
+  });
+
+  it('bấm trích dẫn của tin trả lời ảnh 3: cuộn tới tin gốc, nháy đúng ảnh 3', async () => {
+    const reply: ChatMessageView = {
+      ...imageMessage,
+      id: 'm-reply3',
+      senderId: ME,
+      body: 'ảnh này',
+      attachments: [],
+      createdAt: new Date(Date.now() + 1000).toISOString(),
+      replyTo: { id: 'm-album', senderId: AN, excerpt: '[Ảnh 3/3]', text: '', isDeleted: false, hasAttachments: true, attachment: { id: 'img-c', isImage: true, fileName: 'img-c.jpg', contentType: 'image/jpeg' }, attachmentIndex: 2, attachmentCount: 3 },
+    };
+    api.messages.mockResolvedValue(messagePage([album, reply]));
+    render(<ThreadView conversation={conversation()} onBack={jest.fn()} />);
+    const quote = await screen.findByRole('button', { name: /Ảnh 3\/3/ });
+    fireEvent.click(quote);
+    const target = document.querySelector('[data-message-id="m-album"] [data-attachment-id="img-c"]');
+    expect(target?.className).toMatch(/attachmentFlash/);
+  });
+});
+
+/** Trích dẫn máy chủ trả cho tin trả lời ảnh 2 của album (để tin đã gửi thay tin "đang gửi" như thật). */
+function pendingQuoteView(album: ChatMessageView): ChatMessageView['replyTo'] {
+  return { id: album.id, senderId: album.senderId, excerpt: '[Ảnh 2/3]', text: '', isDeleted: false, hasAttachments: true, attachment: { id: 'img-b', isImage: true, fileName: 'img-b.jpg', contentType: 'image/jpeg' }, attachmentIndex: 1, attachmentCount: 3 };
+}
