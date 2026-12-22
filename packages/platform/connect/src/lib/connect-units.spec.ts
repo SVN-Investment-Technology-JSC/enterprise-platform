@@ -3,7 +3,7 @@ import { connectNoticeTag, connectPushText, parseConnectMessage } from '../push.
 import { MemoryRateStore } from './connect-rate-limiter.js';
 import { ConnectSecrets } from './connect-secrets.js';
 import { CustomerTokens, IdentityTokens, customerTokenFrom, identityTokenFrom } from './customer-tokens.js';
-import { chooseChannel } from './connect-otp.service.js';
+import { APP_OTP_NO_CAPTCHA_PER_IP_HOUR, APP_OTP_NO_CAPTCHA_PER_PHONE_HOUR, chooseChannel, skipsCaptchaForApp } from './connect-otp.service.js';
 import { DEFAULT_OTP_SETTINGS } from './connect-platform-store.js';
 
 const SECRET = 'a-test-secret-that-is-long-enough-0123456789';
@@ -116,6 +116,22 @@ describe('bộ đếm giới hạn', () => {
     expect(await store.flagTtl('f')).toBeGreaterThan(0);
     now += 11_000;
     expect(await store.setFlag('f', 10)).toBe(true);
+  });
+});
+
+describe('xin OTP từ app khi máy chủ bật captcha', () => {
+  it('chỉ app, có bật captcha và không kèm token mới bỏ qua captcha', () => {
+    expect(skipsCaptchaForApp({ app: true, siteKey: 'site', token: undefined })).toBe(true);
+    expect(skipsCaptchaForApp({ app: true, siteKey: 'site', token: '   ' })).toBe(true);
+    expect(skipsCaptchaForApp({ app: true, siteKey: 'site', token: 'tok' })).toBe(false);
+    expect(skipsCaptchaForApp({ app: false, siteKey: 'site', token: undefined })).toBe(false);
+    expect(skipsCaptchaForApp({ app: undefined, siteKey: 'site', token: undefined })).toBe(false);
+    expect(skipsCaptchaForApp({ app: true, siteKey: null, token: undefined })).toBe(false);
+  });
+
+  it('hạn mức không captcha của app chặt hơn hạn mức mặc định', () => {
+    expect(APP_OTP_NO_CAPTCHA_PER_IP_HOUR).toBeLessThan(DEFAULT_OTP_SETTINGS.perIpHour);
+    expect(APP_OTP_NO_CAPTCHA_PER_PHONE_HOUR).toBeLessThanOrEqual(DEFAULT_OTP_SETTINGS.perPhoneHour);
   });
 });
 

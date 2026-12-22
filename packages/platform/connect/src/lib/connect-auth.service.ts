@@ -12,6 +12,7 @@ import {
   maskPhone,
   normalizePhone,
   type StartGuestBody,
+  type ConnectLoginOptionsInfo,
   type ConnectPortalInfo,
   type CustomerProfile,
   type CustomerSessionResponse,
@@ -94,6 +95,11 @@ export class ConnectAuthService {
 
   get captchaSiteKey(): string | null {
     return this.siteKey;
+  }
+
+  /** Tuỳ chọn đăng nhập CHUNG (không cần mã doanh nghiệp): app hỏi trước khi khách quét link để biết có hiện "Đăng nhập bằng số điện thoại" không. */
+  async loginOptions(): Promise<ConnectLoginOptionsInfo> {
+    return { channels: { zalo: await this.otp.verificationAvailable() }, captchaSiteKey: this.captchaSiteKey };
   }
 
   async portal(tenantCode: unknown, invitationCode?: unknown): Promise<ConnectPortalInfo> {

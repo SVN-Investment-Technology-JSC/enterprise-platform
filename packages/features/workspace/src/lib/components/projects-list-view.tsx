@@ -195,6 +195,46 @@ const PROJECT_COLUMNS: readonly ProjectColumn[] = [
 /** Ô chọn và cột tên dự án luôn đứng đầu, không kéo được. */
 const PROJECT_PINNED: readonly ProjectColumn[] = ['select', 'index', 'project'];
 
+/**
+ * Bề rộng mặc định của các cột cố định (khớp `.projectsCol*` trong workspace.module.scss). Cột "Dự án" không có bề rộng: bảng bố
+ * cục cố định nên nó nhận phần còn lại; vì vậy bề ngang tối thiểu của bảng phải bằng tổng các cột ĐANG HIỆN cộng chỗ cho tên dự án.
+ * Trước đây đặt cứng 1380px: khi tìm kiếm (thêm cột "Nhóm dự án") hay có cột giá trị hợp đồng, tổng các cột cố định vượt 1380px,
+ * màn hẹp (MacBook) thì cột "Dự án" còn 0px, tên dự án tràn đè sang các cột bên cạnh.
+ */
+const PROJECT_FIXED_COL_WIDTH: Partial<Record<ProjectColumn, number>> = {
+  select: 40,
+  index: 52,
+  group: 156,
+  customer: 164,
+  contractValue: 168,
+  tags: 180,
+  status: 164,
+  startDate: 112,
+  endDate: 112,
+  progress: 140,
+  createdAt: 112,
+  actions: 44,
+};
+
+/** Chỗ tối thiểu cho tên dự án (bảng rộng hơn khung thì khung cuộn ngang). */
+export const PROJECT_NAME_MIN_WIDTH = 280;
+/** Cột "Dự án" đã kéo độ rộng không hẹp hơn mức này. */
+const PROJECT_NAME_FLOOR = 200;
+
+/** Bề ngang tối thiểu của bảng theo các cột đang hiện. */
+export function projectsTableMinWidth(order: readonly string[]): number {
+  return order.reduce((sum, id) => sum + (PROJECT_FIXED_COL_WIDTH[id as ProjectColumn] ?? 0), 0) + PROJECT_NAME_MIN_WIDTH;
+}
+
+/**
+ * Độ rộng cột đã kéo (lưu theo trình duyệt): cột "Dự án" không nhỏ hơn mức đọc được. Bản lưu cũ có thể đã chụp cột này lúc nó bị
+ * ép còn vài chục px (lỗi ở trên), kéo theo lỗi mãi.
+ */
+export function projectColumnWidths(widths: Readonly<Record<string, number>> | undefined): Record<string, number> | undefined {
+  if (!widths || widths.project === undefined || widths.project >= PROJECT_NAME_FLOOR) return widths ? { ...widths } : undefined;
+  return { ...widths, project: PROJECT_NAME_FLOOR };
+}
+
 /** Cột còn giữ khi danh sách chia đôi màn hình với khung xem nhanh; các cột phụ ẩn bớt (xem trong khung). */
 const SPLIT_COLUMNS: ReadonlySet<ProjectColumn> = new Set<ProjectColumn>([
   'select',
@@ -454,7 +494,10 @@ export function ProjectsListView({
     [orderKey, flatList, showContract, splitActive],
   );
   const sizing = useColumnWidths('projects-list', undefined, PROJECT_COLUMNS);
-  const tableSizeStyle = explicitTableStyle(order, sizing.widths);
+  const columnWidths = useMemo(() => projectColumnWidths(sizing.widths), [sizing.widths]);
+  const tableSizeStyle = explicitTableStyle(order, columnWidths);
+  // Chưa kéo cột: bề ngang tối thiểu theo các cột đang hiện (khung chia đôi với xem nhanh giữ kiểu gọn riêng).
+  const tableStyle = tableSizeStyle ?? (splitActive ? undefined : { minWidth: projectsTableMinWidth(order) });
   /** Chữ dài xuống dòng (mặc định) hay gọn một dòng; lưu theo trình duyệt. */
   const [cellWrap, setCellWrap] = useProjectCellWrap();
   const wrapCells = cellWrap === 'wrap';
@@ -1347,7 +1390,7 @@ export function ProjectsListView({
           <div className={styles.ledgerScroll}>
             <table
               className={`${styles.table} ${styles.ledgerTable} ${styles.treeTable} ${styles.projectsTable}${wrapCells ? ` ${styles.projectsWrap}` : ''}${sizing.customized ? ` ${styles.columnsResized}` : ''}${splitActive ? ` ${quickStyles.compactTable}` : ''}`}
-              style={tableSizeStyle}
+              style={tableStyle}
             >
               {/* Chiều rộng cột cố định: mở hay thu một nhóm không làm các cột dịch chỗ. */}
               <colgroup>
@@ -1355,7 +1398,7 @@ export function ProjectsListView({
                   <col
                     key={id}
                     className={PROJECT_COL_CLASS[id]}
-                    style={tableSizeStyle && sizing.widths ? { width: sizing.widths[id] } : undefined}
+                    style={tableSizeStyle && columnWidths ? { width: columnWidths[id] } : undefined}
                   />
                 ))}
               </colgroup>
