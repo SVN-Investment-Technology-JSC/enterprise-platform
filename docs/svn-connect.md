@@ -82,7 +82,7 @@ Lỗi `{ statusCode, code, message }` (tiếng Việt). Không route nào nhận
 Hai phía MIRROR chat nội bộ (`/api/platform/v1/chat`) cùng hậu tố; DTO là `ChatConversationView`/`ChatMessageView` mở rộng (`people`, `senderType`, `senderName`, `seq`).
 
 `GET conversations` · `GET conversations/:id` · `PATCH conversations/:id` (muted, mutedUntil, pinned, markedUnread, hidden) · `GET conversations/:id/messages?before=&limit=` (kèm `people`, `members`, `pins`) ·
-`GET conversations/:id/messages/search?q=&before=` · `POST conversations/:id/messages` (`body`, `replyToId`, `mentions`, `attachmentIds`, `clientId`) · `POST conversations/:id/read` · `POST conversations/:id/clear` · `POST conversations/:id/delete` ·
+`GET conversations/:id/messages/search?q=&before=` · `POST conversations/:id/messages` (`body`, `replyToId`, `replyToAttachmentId` (trả lời đúng một ảnh/tệp của tin `replyToId`, sai tin thì 400), `mentions`, `attachmentIds`, `clientId`) · `POST conversations/:id/read` · `POST conversations/:id/clear` · `POST conversations/:id/delete` ·
 `POST conversations/read-all` · `GET unread` (khách) · `PATCH messages/:id` (sửa ≤ 15 phút) · `DELETE messages/:id` (thu hồi) · `PUT messages/:id/reaction` · `PUT|DELETE messages/:id/pin` (≤ 5) ·
 `POST messages/:id/forward` (chỉ giữa hội thoại Connect của chính người đó) · `POST attachments/uploads` → PUT URL ký → `POST attachments/:id/complete` · `GET attachments/:id/url`.
 Khách: `POST conversations/:id/leave` (chỉ nhóm).
