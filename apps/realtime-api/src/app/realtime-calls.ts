@@ -74,6 +74,11 @@ export const CALL_JOIN_TIMEOUT_MS = 20_000;
 /** Lúc kiểm, LiveKit thấy người đó ĐANG nối (đã vào phòng, chưa thông ICE: mạng chậm) thì chờ thêm chừng này (một lần) rồi mới quyết. */
 export const CALL_JOIN_GRACE_MS = 10_000;
 /**
+ * Cúp máy chưa tới chừng này sau khi có người nhận (vẫn đang nối, chưa có tiếng) là cúp bình thường, vd. người gọi huỷ đúng lúc bên kia bấm nghe (nối tốt mất
+ * ~1 giây): lý do vẫn `hangup` (thời lượng 0), không báo "Không kết nối được" + "kiểm tra mạng" cho một cú bấm có chủ ý.
+ */
+export const CALL_CONNECT_FAILED_MIN_MS = 5_000;
+/**
  * Hẹn giờ chuông chỉ nằm ở replica nhận lệnh gọi; replica đó tắt (triển khai lại) thì chuông không bao giờ tự hết và người gọi kẹt "Đang đổ chuông". Nhịp tim
  * thấy chuông đã quá hạn chừng này mà chưa hết thì tự cho hết chuông.
  */
@@ -294,13 +299,20 @@ function heldElsewhere(call: CallState, userId: string, device: string | undefin
 }
 
 /**
- * Kết thúc cuộc gọi: người đang đổ chuông thành "nhỡ", người đang nghe thành "đã rời". Đã có người nhận máy, máy chủ theo dõi được phòng LiveKit mà hai bên
- * CHƯA BAO GIỜ cùng có tiếng (vd. người gọi nghe im lặng rồi cúp, người nhận mãi không vào được phòng) thì lý do là `join_timeout` ("Không kết nối được"), không
- * phải "đã nói chuyện".
+ * Kết thúc cuộc gọi: người đang đổ chuông thành "nhỡ", người đang nghe thành "đã rời". Đã có người nhận máy (từ {@link CALL_CONNECT_FAILED_MIN_MS} trở lên), máy
+ * chủ theo dõi được phòng LiveKit mà hai bên CHƯA BAO GIỜ cùng có tiếng (vd. người gọi nghe im lặng rồi cúp, người nhận mãi không vào được phòng) thì lý do là
+ * `join_timeout` ("Không kết nối được"), không phải "đã nói chuyện".
  */
 function finish(call: CallState, reason: CallEndReason, at: string): CallState {
+  const answeredMs = call.answeredAt ? Date.parse(call.answeredAt) : Number.NaN;
+  const waitedMs = Date.parse(at) - answeredMs;
   const neverConnected =
-    (reason === 'hangup' || reason === 'host_ended') && Boolean(call.answeredAt) && call.mediaTracked === true && !call.connectedAt && !call.meeting;
+    (reason === 'hangup' || reason === 'host_ended') &&
+    Number.isFinite(waitedMs) &&
+    waitedMs >= CALL_CONNECT_FAILED_MIN_MS &&
+    call.mediaTracked === true &&
+    !call.connectedAt &&
+    !call.meeting;
   return {
     ...call,
     status: 'ended',

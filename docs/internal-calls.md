@@ -257,7 +257,8 @@ chủ vẫn ghi `talkMs` 17 s và thẻ "17 giây" vì tính từ lúc bấm Nh�
 - **Thời lượng** (`talkMs` của `call.end`, `durationSeconds` của thẻ): từ `connectedAt`; theo dõi được phòng mà chưa bao giờ có tiếng thì 0. `CallEndedPayload` và
   `ConnectCallEndedPayload` thêm `connectedAt` (worker tính từ đó; máy chủ cũ thì như trước).
 - **`endReason: 'join_timeout'` ("Không kết nối được")**: đã có người nhận máy mà hai bên CHƯA BAO GIỜ cùng có tiếng: người nhận quá hạn vào phòng (dưới), hoặc
-  một bên cúp / bỏ cuộc khi còn "Đang kết nối…" mà máy chủ đã theo dõi được phòng (như `4ce70054`). Thẻ: hai bên thấy "Không kết nối được" + "Gọi lại"; chữ dự
+  một bên cúp / bỏ cuộc khi còn "Đang kết nối…" (từ 5 s sau lúc nhận máy; cúp sớm hơn, vd. người gọi huỷ đúng lúc bên kia bấm nghe, là `hangup` 0 giây) mà
+  máy chủ đã theo dõi được phòng (như `4ce70054`). Thẻ: hai bên thấy "Không kết nối được" + "Gọi lại"; chữ dự
   phòng "Cuộc gọi thoại · không kết nối được"; xem trước "Cuộc gọi không kết nối được"; thời lượng 0; không tính nhỡ. App cũ: lý do lạ → chữ chung. (Tên này
   khớp app mobile; trên web/trợ lý màn kết thúc cũng mang `reason: 'join_timeout'` + `canRedial`.)
 - **Nhận máy mà không vào được phòng** (`CALL_JOIN_TIMEOUT_MS`, mặc định 20 s; 0 = tắt; có hay không có webhook): 20 s sau khi có người bấm Nhận mà chưa có

@@ -3,7 +3,7 @@ import type { ChatTypingRecipients } from '@enterprise-platform/contracts-chat';
 import { callRoomName, type CallAck, type CallEndedPayload, type CallState, type RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import { InMemoryCallStore } from './realtime-call-store';
 import type { CallMediaEvent } from './realtime-call-media';
-import { CALL_JOIN_GRACE_MS, CALL_JOIN_TIMEOUT_MS, callJoinTimeoutMs, RealtimeCalls, type RealtimeCallsOptions } from './realtime-calls';
+import { CALL_CONNECT_FAILED_MIN_MS, CALL_JOIN_GRACE_MS, CALL_JOIN_TIMEOUT_MS, callJoinTimeoutMs, RealtimeCalls, type RealtimeCallsOptions } from './realtime-calls';
 
 /**
  * Biết chính xác khi nào hai bên có tiếng (webhook LiveKit, hỏi thẳng LiveKit, mốc `remote_audio` của máy khách): thời lượng tính từ lúc có tiếng, cuộc nhận máy
@@ -147,6 +147,19 @@ describe('Webhook LiveKit: biết lúc hai bên có tiếng', () => {
     expect(s.logged('call.end')[0]).toMatchObject({ reason: 'join_timeout', talkMs: 0 });
     expect(s.ended[0]).toMatchObject({ endReason: 'join_timeout' });
     expect(s.ended[0]?.connectedAt).toBeUndefined();
+  });
+
+  it('người gọi cúp ngay khi bên kia vừa bấm nghe (dưới 5 giây, chưa kịp có tiếng): cúp bình thường (hangup, 0 giây), không báo "Không kết nối được"', async () => {
+    const s = setup();
+    const callId = await start(s);
+    await s.media('participant_joined', callId, U.an);
+    await s.advance(9_000);
+    ok(await s.calls.accept(principal(U.binh), null, { callId }, s.emit, 'rest'));
+    await s.advance(CALL_CONNECT_FAILED_MIN_MS - 1_000);
+    ok(await s.calls.end(principal(U.an), { callId }, s.emit));
+    expect(s.lastState(U.binh)).toMatchObject({ status: 'ended', endReason: 'hangup' });
+    expect(s.logged('call.end')[0]).toMatchObject({ reason: 'hangup', talkMs: 0 });
+    expect(s.ended[0]).toMatchObject({ endReason: 'hangup', answeredAt: expect.any(String) });
   });
 
   it('KHÔNG có webhook, cuộc ngắn (< 20 giây): như cũ, thời lượng từ lúc nhận máy, không "join_timeout", không hỏi LiveKit', async () => {
