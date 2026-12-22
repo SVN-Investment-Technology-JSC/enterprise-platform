@@ -12,7 +12,7 @@ import {
 import { Popconfirm } from '@enterprise-platform/shared-ui';
 import { addContextMenuSection, isContextMenuRootActive } from '@enterprise-platform/shared-ui/context-menu';
 import { AlertCircle, Check, CheckCheck, Clock, CornerUpLeft, Heart, MoreHorizontal, Pencil, Pin, SmilePlus, Trash2 } from 'lucide-react';
-import { memo, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, memo, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import { MessageAttachments, type SetGroupAvatar } from './attachments';
 import { downloadAttachments } from './download-attachments';
 import styles2 from './emoji-sticker.module.scss';
@@ -81,6 +81,8 @@ export interface BubbleProps {
   readonly pinned?: boolean;
   /** Ảnh người gửi do nơi dùng tự dựng (vd. khách của SVN Connect không có trong danh bạ nhân viên); trả `undefined` hoặc bỏ trống: ảnh đại diện nhân viên như cũ. */
   readonly renderAvatar?: (senderId: string) => ReactNode;
+  /** Ảnh nhỏ của người đã xem ở dòng "Đã xem" do nơi dùng tự dựng (cổng khách không có danh bạ nhân viên); vắng: ảnh đại diện nhân viên như cũ. */
+  readonly renderReaderAvatar?: (userId: string) => ReactNode;
 }
 
 /**
@@ -142,7 +144,7 @@ function Body({ message, me, nameOf }: { message: ChatMessageView; me: string; n
   });
 }
 
-function StatusLine({ status, nameOf, onRetry }: { status: DeliveryStatus; nameOf: NameOf; onRetry?: () => void }) {
+function StatusLine({ status, nameOf, onRetry, renderReader }: { status: DeliveryStatus; nameOf: NameOf; onRetry?: () => void; renderReader?: (userId: string) => ReactNode }) {
   if (status.kind === 'sending')
     return (
       <span className={styles.status}>
@@ -177,9 +179,9 @@ function StatusLine({ status, nameOf, onRetry }: { status: DeliveryStatus; nameO
     <span className={styles.status} title={`Đã xem: ${names.join(', ')}`}>
       Đã xem
       <span className={styles.readers}>
-        {status.readers.slice(0, 4).map((userId) => (
-          <UserAvatar key={userId} userId={userId} size={16} />
-        ))}
+        {status.readers.slice(0, 4).map((userId) =>
+          renderReader ? <Fragment key={userId}>{renderReader(userId)}</Fragment> : <UserAvatar key={userId} userId={userId} size={16} />,
+        )}
       </span>
       {status.readers.length > 4 ? `+${status.readers.length - 4}` : null}
     </span>
@@ -389,7 +391,7 @@ function BubbleImpl(props: BubbleProps) {
             })}
           </div>
         ) : null}
-        {status ? <StatusLine status={status} nameOf={nameOf} onRetry={props.onRetry} /> : null}
+        {status ? <StatusLine status={status} nameOf={nameOf} onRetry={props.onRetry} renderReader={props.renderReaderAvatar} /> : null}
       </div>
 
       {!recalled && !pending ? (
@@ -495,7 +497,7 @@ function BubbleImpl(props: BubbleProps) {
 /** Props là hàm xử lý/vẽ thêm: so theo "có hay không" (xem {@link bubblePropsEqual}). */
 const HANDLER_PROPS = new Set<keyof BubbleProps>([
   'onReply', 'onEdit', 'onRecall', 'onReact', 'onRetry', 'onJump', 'onSetGroupAvatar', 'onCopy', 'onForward', 'onPin', 'onCreateTask',
-  'onDownloadAttachment', 'onOpenDirect', 'extraMenuItems', 'renderAttachments',
+  'onDownloadAttachment', 'onOpenDirect', 'extraMenuItems', 'renderAttachments', 'renderReaderAvatar',
 ]);
 
 /**
