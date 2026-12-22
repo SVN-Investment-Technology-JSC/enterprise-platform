@@ -103,6 +103,33 @@ describe('thời lượng và chữ dự phòng', () => {
     expect(callFallbackBody(callMetaOf(ended({ endReason: 'declined', media: 'audio' })))).toBe('Cuộc gọi thoại bị từ chối');
     expect(callFallbackBody(callMetaOf(ended({ endReason: 'busy', media: 'audio' })))).toBe('Cuộc gọi thoại · máy bận');
   });
+
+  it('có connectedAt (hai bên có tiếng, realtime-api mới): thời lượng tính từ đó, không từ lúc bấm nhận', () => {
+    const talked = { ...answered, connectedAt: '2026-12-05T10:00:27.000Z' };
+    expect(callDurationSeconds(talked)).toBe(285);
+    expect(callMetaOf(talked).durationSeconds).toBe(285);
+    expect(callFallbackBody(callMetaOf(talked))).toBe('Cuộc gọi video · 04:45');
+    // Đọc sự kiện: giữ connectedAt khi đã có người nhận; không ai nhận thì bỏ (vô nghĩa).
+    expect(parseCallEndedPayload(talked)?.connectedAt).toBe('2026-12-05T10:00:27.000Z');
+    expect(parseCallEndedPayload({ ...ended(), connectedAt: '2026-12-05T10:00:27.000Z' })?.connectedAt).toBeUndefined();
+  });
+
+  it('nhận máy mà không nối được (failed): thời lượng 0, chữ "không kết nối được", cả hai bên thấy "Không kết nối được", không tính nhỡ', () => {
+    const failed = { ...answered, endReason: 'failed' as const, endedAt: '2026-12-05T10:00:17.000Z' };
+    const parsed = parseCallEndedPayload(failed);
+    expect(parsed?.endReason).toBe('failed');
+    const meta = callMetaOf(parsed as CallEndedPayload);
+    expect(meta.durationSeconds).toBe(0);
+    expect(callFallbackBody(meta)).toBe('Cuộc gọi video · không kết nối được');
+    expect(callResultFor(meta, AN)).toEqual({ outgoing: true, result: 'failed' });
+    expect(callResultFor(meta, BINH)).toEqual({ outgoing: false, result: 'failed' });
+    expect(callPreviewExcerpt(meta, AN)).toBe('Cuộc gọi không kết nối được');
+    expect(callPreviewExcerpt(meta, BINH)).toBe('Cuộc gọi không kết nối được');
+    expect(missedCallRecipients(parsed as CallEndedPayload)).toEqual([]);
+    // Nhóm: người được mời chưa nghe máy (nhỡ) vẫn là nhỡ.
+    const group = callMetaOf({ ...failed, participants: [...failed.participants, { userId: CHI, status: 'missed' }] });
+    expect(callResultFor(group, CHI)).toEqual({ outgoing: false, result: 'missed' });
+  });
 });
 
 describe('callMetaOf (hợp đồng tin call)', () => {

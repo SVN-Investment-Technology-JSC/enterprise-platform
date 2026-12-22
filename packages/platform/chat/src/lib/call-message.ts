@@ -3,7 +3,7 @@ import type { CallEndedParticipant, CallEndedPayload } from '@enterprise-platfor
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STATUSES = new Set(['invited', 'joined', 'declined', 'missed', 'left', 'busy']);
-const END_REASONS = new Set(['hangup', 'cancelled', 'declined', 'timeout', 'busy', 'host_ended']);
+const END_REASONS = new Set(['hangup', 'cancelled', 'declined', 'timeout', 'busy', 'host_ended', 'failed']);
 /** Một cuộc không có quá chừng này người (trần cao hơn nhiều so với `CALL_MAX_PARTICIPANTS`, chỉ để chặn gói bậy). */
 const MAX_PARTICIPANTS = 500;
 
@@ -33,6 +33,7 @@ export function parseCallEndedPayload(raw: unknown): CallEndedPayload | null {
   const startedAt = isoOrNull(body['startedAt']);
   const endedAtRaw = isoOrNull(body['endedAt']);
   const answeredAt = isoOrNull(body['answeredAt']);
+  const connectedAt = isoOrNull(body['connectedAt']);
   const endReason =
     typeof body['endReason'] === 'string' && END_REASONS.has(body['endReason']) ? (body['endReason'] as CallEndedPayload['endReason']) : null;
   if (!callId || !conversationId || !initiatorId || !media || !mode || !startedAt || !endedAtRaw || !endReason) return null;
@@ -61,16 +62,22 @@ export function parseCallEndedPayload(raw: unknown): CallEndedPayload | null {
     mode,
     startedAt,
     ...(answeredAt ? { answeredAt } : {}),
+    // Mốc "hai bên có tiếng" chỉ có nghĩa khi đã có người nhận.
+    ...(answeredAt && connectedAt ? { connectedAt } : {}),
     endedAt,
     endReason,
     participants: [...byUser.values()],
   };
 }
 
-/** Thời lượng đàm thoại (giây): từ lúc có người nhận tới lúc kết thúc; không ai nhận thì 0. */
-export function callDurationSeconds(payload: Pick<CallEndedPayload, 'answeredAt' | 'endedAt'>): number {
-  if (!payload.answeredAt) return 0;
-  const ms = Date.parse(payload.endedAt) - Date.parse(payload.answeredAt);
+/**
+ * Thời lượng đàm thoại (giây): từ lúc hai bên có tiếng (`connectedAt`, realtime-api mới) tới lúc kết thúc; máy chủ cũ / không theo dõi được phòng thì từ lúc có
+ * người nhận như trước. Không ai nhận, hoặc nhận mà không nối được (`failed`), thì 0.
+ */
+export function callDurationSeconds(payload: Pick<CallEndedPayload, 'answeredAt' | 'endedAt'> & Partial<Pick<CallEndedPayload, 'connectedAt' | 'endReason'>>): number {
+  if (!payload.answeredAt || payload.endReason === 'failed') return 0;
+  const from = payload.connectedAt ?? payload.answeredAt;
+  const ms = Date.parse(payload.endedAt) - Date.parse(from);
   return Number.isFinite(ms) && ms > 0 ? Math.round(ms / 1000) : 0;
 }
 
@@ -110,21 +117,27 @@ const mediaWord = (media: ChatCallMeta['media']) => (media === 'video' ? 'video'
 
 /**
  * Chữ dự phòng ở `body` (bản app cũ chưa biết kind `call` hiện được): trung tính, không theo người xem.
- * "Cuộc gọi video · 05:12", "Cuộc gọi thoại nhỡ", "Cuộc gọi thoại bị từ chối", "Cuộc gọi thoại · máy bận".
+ * "Cuộc gọi video · 05:12", "Cuộc gọi thoại nhỡ", "Cuộc gọi thoại bị từ chối", "Cuộc gọi thoại · máy bận", "Cuộc gọi thoại · không kết nối được".
  */
 export function callFallbackBody(meta: ChatCallMeta): string {
   const base = `Cuộc gọi ${mediaWord(meta.media)}`;
+  if (meta.endReason === 'failed') return `${base} · không kết nối được`;
   if (meta.answeredAt) return `${base} · ${formatCallDuration(meta.durationSeconds)}`;
   if (meta.endReason === 'declined') return `${base} bị từ chối`;
   if (meta.endReason === 'busy') return `${base} · máy bận`;
   return `${base} nhỡ`;
 }
 
-export type CallViewResult = 'answered' | 'missed' | 'declined' | 'cancelled' | 'busy';
+export type CallViewResult = 'answered' | 'missed' | 'declined' | 'cancelled' | 'busy' | 'failed';
 
 /** Kết quả theo góc nhìn một người (cùng quy tắc client dùng; máy chủ dùng cho xem trước dòng cuối và tính chưa đọc). */
 export function callResultFor(meta: ChatCallMeta, viewerId: string): { readonly outgoing: boolean; readonly result: CallViewResult } {
   const me = viewerId.toLowerCase();
+  // Đã nhận máy mà không nối được: như nhau với mọi người đã ở trong cuộc (người được mời chưa nghe máy thì vẫn là nhỡ / từ chối).
+  if (meta.endReason === 'failed') {
+    const own = meta.participants.find((p) => p.userId === me)?.status;
+    if (me === meta.initiatorId || own === 'left' || own === 'joined') return { outgoing: me === meta.initiatorId, result: 'failed' };
+  }
   if (me === meta.initiatorId) {
     if (meta.answeredAt) return { outgoing: true, result: 'answered' };
     if (meta.endReason === 'cancelled') return { outgoing: true, result: 'cancelled' };
@@ -151,6 +164,8 @@ export function callPreviewExcerpt(meta: ChatCallMeta, viewerId: string): string
       return 'Cuộc gọi đã huỷ';
     case 'busy':
       return 'Người nhận đang bận';
+    case 'failed':
+      return 'Cuộc gọi không kết nối được';
     default:
       return outgoing ? 'Cuộc gọi không trả lời' : 'Cuộc gọi nhỡ';
   }

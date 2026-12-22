@@ -29,6 +29,11 @@ export interface CallEndedPayload {
   readonly startedAt: string;
   /** Lúc có người được mời nhận đầu tiên; vắng nếu không ai nhận. */
   readonly answeredAt?: string;
+  /**
+   * Lần đầu hai bên cùng có tiếng (cùng ở trong phòng LiveKit): có thì thời lượng tính từ đây thay vì từ `answeredAt`. Vắng ở máy chủ cũ / khi không theo dõi
+   * được phòng (worker tính như trước). `endReason: 'failed'` (nhận máy mà không nối được) thì thời lượng luôn 0.
+   */
+  readonly connectedAt?: string;
   readonly endedAt: string;
   readonly endReason: CallEndReason;
   readonly participants: readonly CallEndedParticipant[];

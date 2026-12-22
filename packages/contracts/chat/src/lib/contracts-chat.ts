@@ -191,6 +191,7 @@ export interface ChatReplyPreview {
  * - người gọi (`initiatorId` = mình): có `answeredAt` thì "đã gọi, <thời lượng>"; không thì `endReason` `cancelled` = "đã huỷ", `declined` = "bị từ chối",
  *   `busy` = "máy bận", còn lại (`timeout`) = "không trả lời";
  * - người được mời: trạng thái của mình `left` (đã nghe máy) = "cuộc gọi, <thời lượng>", `declined` = "đã từ chối", `missed`/`busy`/`invited` = "cuộc gọi nhỡ".
+ * - `endReason: 'failed'` (đã nhận máy nhưng không nối được tiếng): cả hai bên thấy "Không kết nối được" (kèm "Gọi lại"), không tính thời lượng.
  * `participants[].status` là trạng thái CUỐI: `left` (đã vào cuộc; người gọi cũng `left`), `declined` (từ chối, hoặc bấm kết thúc khi đang đổ chuông),
  * `missed` (hết chuông/người gọi huỷ), `busy`, `invited`, `joined`.
  */
@@ -202,9 +203,10 @@ export interface ChatCallMeta {
   readonly startedAt: string;
   readonly answeredAt: string | null;
   readonly endedAt: string;
-  /** Thời lượng đàm thoại (giây, từ lúc có người nhận); 0 khi không ai nhận. */
+  /** Thời lượng đàm thoại (giây, từ lúc hai bên có tiếng; máy chủ cũ / không theo dõi được phòng: từ lúc có người nhận); 0 khi không ai nhận hoặc `failed`. */
   readonly durationSeconds: number;
-  readonly endReason: 'hangup' | 'cancelled' | 'declined' | 'timeout' | 'busy' | 'host_ended';
+  /** `failed`: đã nhận máy nhưng không nối được tiếng ("Không kết nối được"); bản app cũ chưa biết thì hiện như lý do lạ. */
+  readonly endReason: 'hangup' | 'cancelled' | 'declined' | 'timeout' | 'busy' | 'host_ended' | 'failed';
   readonly participants: readonly { readonly userId: string; readonly status: 'invited' | 'joined' | 'declined' | 'missed' | 'left' | 'busy' }[];
 }
 
