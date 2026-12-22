@@ -1,9 +1,11 @@
 /**
  * Ô tìm kiếm của trang danh sách "Dự án" (thay nút "Lọc sâu"): một ô gõ chữ, chọn "Tìm theo" những trường nào, giống ô tìm của
- * "Công việc của tôi". Tìm ngay trên danh sách đã tải (không gọi máy chủ), không phân biệt hoa thường và dấu: gõ "dich vu" vẫn
- * khớp "Dịch vụ". Nhiều từ thì dự án phải chứa TẤT CẢ các từ (mỗi từ ở trường nào cũng được trong các trường đã chọn).
+ * "Công việc của tôi". Tìm ngay trên danh sách đã tải (không gọi máy chủ). Luật khớp dùng chung với Công việc (`search-match` của
+ * contracts-workspace): mỗi từ khớp ĐẦU một từ (gõ "hong" không ra "Phòng"), gõ có dấu thì so cả dấu, gõ không dấu thì như cũ ("dich vu"
+ * khớp "Dịch vụ"); mã dự án khớp bất kỳ đoạn nào. Nhiều từ thì dự án phải chứa TẤT CẢ các từ. Kết quả xếp theo độ liên quan
+ * (`projectSearchScore`): cụm từ liền nhau trong tên lên đầu.
  */
-import { fold } from './project-filter.model';
+import { compileSearch, searchScore, type SearchField } from '@enterprise-platform/contracts-workspace';
 
 /** Dự án trong danh sách chỉ có người chủ nhiệm (thành viên khác không nằm trong bản tóm tắt), nên "người" là chủ nhiệm. */
 export const PROJECT_SEARCH_FIELDS = ['code', 'name', 'description', 'customer', 'owner', 'tag'] as const;
@@ -54,27 +56,31 @@ export function parseProjectSearch(value: unknown): ProjectSearch {
   return { q, fields: picked.length > 0 ? picked : PROJECT_SEARCH_FIELDS };
 }
 
-function valuesOf(project: SearchableProject, field: ProjectSearchField, context: ProjectSearchContext): string[] {
+function fieldsOf(project: SearchableProject, field: ProjectSearchField, context: ProjectSearchContext): SearchField[] {
   switch (field) {
     case 'code':
-      return [project.code];
+      return [{ text: project.code, substring: true }];
     case 'name':
-      return [project.name];
+      return [{ text: project.name, primary: true }];
     case 'description':
-      return [project.description ?? ''];
+      return [{ text: project.description ?? '' }];
     case 'customer':
-      return [context.customerName(project.customerId)];
+      return [{ text: context.customerName(project.customerId) }];
     case 'owner':
-      return [context.personName(project.ownerUserId)];
+      return [{ text: context.personName(project.ownerUserId) }];
     case 'tag':
-      return (project.tagIds ?? []).map((tagId) => context.tagName(tagId));
+      return (project.tagIds ?? []).map((tagId) => ({ text: context.tagName(tagId) }));
   }
+}
+
+/** Điểm liên quan của dự án với ô tìm: 0 là không khớp; ô trống thì mọi dự án đều 1. */
+export function projectSearchScore(project: SearchableProject, search: ProjectSearch, context: ProjectSearchContext): number {
+  const compiled = compileSearch(search.q, PROJECT_SEARCH_MAX_LENGTH);
+  if (!compiled) return 1;
+  return searchScore(compiled, search.fields.flatMap((field) => fieldsOf(project, field, context)));
 }
 
 /** Dự án có khớp ô tìm không. Ô trống khớp mọi dự án. */
 export function matchProjectSearch(project: SearchableProject, search: ProjectSearch, context: ProjectSearchContext): boolean {
-  const words = fold(search.q.trim()).split(/\s+/).filter(Boolean);
-  if (words.length === 0) return true;
-  const haystack = fold(search.fields.flatMap((field) => valuesOf(project, field, context)).join(' \n '));
-  return words.every((word) => haystack.includes(word));
+  return projectSearchScore(project, search, context) > 0;
 }

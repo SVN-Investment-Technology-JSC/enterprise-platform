@@ -1,5 +1,6 @@
 'use client';
 
+import { fileDropGuardProps } from '@enterprise-platform/shared-ui';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -133,6 +134,8 @@ export function CaseModal({
   return createPortal(
     <div
       className={styles.modalBackdrop}
+      // Tệp kéo vào cửa sổ hồ sơ mà thả trượt ra ngoài vùng đính kèm: không để trình duyệt mở tệp (mất dữ liệu đang nhập).
+      {...fileDropGuardProps}
       onMouseDown={(event) => {
         downOnBackdrop.current = event.target === event.currentTarget;
       }}

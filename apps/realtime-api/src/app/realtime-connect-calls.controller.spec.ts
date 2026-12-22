@@ -34,7 +34,7 @@ describe('RealtimeConnectCallsController (khách)', () => {
   it('Bearer của app: không cần Origin; khách lấy từ thẻ, không từ thân yêu cầu', async () => {
     const { controller, calls } = setup();
     await expect(controller.decline(req({ authorization: 'Bearer good' }), 'call-1')).resolves.toEqual({ ok: true });
-    expect(calls.customerDecline).toHaveBeenCalledWith({ tenantId: 't-1', customerId: CLAIMS.accountId }, { callId: 'call-1' }, expect.anything(), 'rest');
+    expect(calls.customerDecline).toHaveBeenCalledWith({ tenantId: 't-1', customerId: CLAIMS.accountId, sessionId: 's-1' }, { callId: 'call-1' }, expect.anything(), 'rest');
   });
 
   it('cookie của web: ghi phải có Origin được phép; Origin lạ 403; đọc (ringing) thì không bắt Origin', async () => {
@@ -55,6 +55,18 @@ describe('RealtimeConnectCallsController (khách)', () => {
   it('lỗi nghiệp vụ trả HTTP 200 { ok: false }', async () => {
     const { controller } = setup();
     await expect(controller.end(req({ authorization: 'Bearer good' }), 'c')).resolves.toEqual({ ok: false, error: 'not_found', message: 'Cuộc gọi không còn.' });
+  });
+
+  it('đo đạc của khách (:id/events): khách lấy từ thẻ; cookie web phải có Origin; luôn trả không nội dung', async () => {
+    const { controller, calls } = setup();
+    const customerClientEvents = jest.fn(async () => undefined);
+    Object.assign(calls, { customerClientEvents });
+    const body = { platform: 'web', events: [{ stage: 'room_connected', at: '2026-12-22T01:00:09.000Z' }] };
+    await expect(controller.events(req({ authorization: 'Bearer good' }), 'call-1', body)).resolves.toBeUndefined();
+    expect(customerClientEvents).toHaveBeenCalledWith({ tenantId: 't-1', customerId: CLAIMS.accountId, sessionId: 's-1' }, 'call-1', body, expect.anything());
+    await expect(controller.events(req({ cookie: 'ep_connect=good' }), 'call-1', body)).rejects.toMatchObject({ status: 403 });
+    await expect(controller.events(req({ authorization: 'Bearer bad' }), 'call-1', body)).rejects.toMatchObject({ status: 401 });
+    expect(customerClientEvents).toHaveBeenCalledTimes(1);
   });
 
   it('địa chỉ LiveKit riêng cho khách (CONNECT_LIVEKIT_URL) chỉ nhận ws/wss', () => {

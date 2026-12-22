@@ -24,6 +24,8 @@ export interface DraftMessageRef {
   readonly senderId: string;
   readonly excerpt: string;
   readonly attachmentCount: number;
+  /** Nháp trả lời ĐÚNG một ảnh/tệp của tin (một ảnh trong album); vắng là trả lời cả tin (nháp cũ cũng vậy). */
+  readonly attachmentId?: string;
 }
 
 export interface ChatDraft {
@@ -72,7 +74,13 @@ export function parseDraftKey(key: string): ParsedDraftKey | null {
 
 export function serializeDraft(draft: ChatDraft): string {
   const message = draft.message
-    ? { id: draft.message.id, s: draft.message.senderId, b: draft.message.excerpt.slice(0, DRAFT_EXCERPT_MAX), a: draft.message.attachmentCount }
+    ? {
+        id: draft.message.id,
+        s: draft.message.senderId,
+        b: draft.message.excerpt.slice(0, DRAFT_EXCERPT_MAX),
+        a: draft.message.attachmentCount,
+        ...(draft.message.attachmentId ? { f: draft.message.attachmentId } : {}),
+      }
     : undefined;
   return JSON.stringify({ v: 1, t: draft.text.slice(0, DRAFT_MAX_TEXT), m: draft.mentions.length > 0 ? draft.mentions : undefined, r: message, u: draft.updatedAt });
 }
@@ -94,6 +102,7 @@ export function parseDraft(raw: string | null): ChatDraft | null {
             senderId: ref['s'],
             excerpt: typeof ref['b'] === 'string' ? ref['b'] : '',
             attachmentCount: typeof ref['a'] === 'number' ? ref['a'] : 0,
+            ...(typeof ref['f'] === 'string' && ref['f'] ? { attachmentId: ref['f'] } : {}),
           }
         : null;
     return { text: value['t'], mentions, message, updatedAt: value['u'] };
@@ -166,6 +175,13 @@ export interface MessageLike {
   readonly attachments: readonly unknown[];
 }
 
-export function messageRefOf(message: MessageLike): DraftMessageRef {
-  return { id: message.id, senderId: message.senderId, excerpt: message.body.slice(0, DRAFT_EXCERPT_MAX), attachmentCount: message.attachments.length };
+/** `attachmentId`: ảnh/tệp đang được trả lời riêng (chỉ có ở nháp trả lời). */
+export function messageRefOf(message: MessageLike, attachmentId?: string | null): DraftMessageRef {
+  return {
+    id: message.id,
+    senderId: message.senderId,
+    excerpt: message.body.slice(0, DRAFT_EXCERPT_MAX),
+    attachmentCount: message.attachments.length,
+    ...(attachmentId ? { attachmentId } : {}),
+  };
 }

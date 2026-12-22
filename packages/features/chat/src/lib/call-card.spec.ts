@@ -125,6 +125,23 @@ describe('xem trước dòng cuối danh sách hội thoại', () => {
   });
 });
 
+describe('nhận máy mà không kết nối được (endReason failed)', () => {
+  const failed = answered({ endReason: 'join_timeout', durationSeconds: 0 });
+
+  it('người gọi và người đã nghe máy đều thấy "Không kết nối được" (không phải "đã gọi 0 giây"); xem trước nói rõ', () => {
+    expect(callOutcome(failed, ME)).toBe('failed');
+    expect(callOutcome(failed, PEER)).toBe('failed');
+    expect(callCardText(failed, ME)).toMatchObject({ title: 'Không kết nối được', subtitle: 'Cuộc gọi video', icon: 'missed', missed: false });
+    expect(callCardText(failed, PEER).title).toBe('Không kết nối được');
+    expect(callPreviewText(failed, PEER)).toBe('Cuộc gọi không kết nối được');
+  });
+
+  it('cuộc nhóm: người chưa bấm nghe (nhỡ) vẫn thấy "Cuộc gọi nhỡ"', () => {
+    const group = answered({ endReason: 'join_timeout', mode: 'room', participants: [...failed.participants, { userId: THIRD, status: 'missed' }] });
+    expect(callOutcome(group, THIRD)).toBe('missed');
+  });
+});
+
 describe('đọc dữ liệu dung sai', () => {
   it('đủ trường thì đọc đúng; thiếu trường tuỳ chọn thì suy ra (thời lượng từ mốc nhận và kết thúc, người gọi từ người gửi tin)', () => {
     const parsed = parseCallCard({ media: 'audio', answeredAt: '2026-12-05T03:00:00.000Z', endedAt: '2026-12-05T03:01:30.000Z' }, PEER);

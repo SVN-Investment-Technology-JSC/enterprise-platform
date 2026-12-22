@@ -2,6 +2,9 @@ import {
   ATTACHMENT_KINDS,
   ATTACHMENT_KIND_LABELS,
   CORRESPONDENCE_ATTACHMENT_MAX_BYTES,
+  CORRESPONDENCE_EVENTS,
+  LETTER_STAGE_LABELS,
+  isOpenStage,
   type AttachmentDownloadMode,
   type AttachmentDownloadTicket,
   type AttachmentUploadTicket,
@@ -17,7 +20,8 @@ import {
   LetterStageConflictError,
 } from '../../domain/correspondence.error.js';
 import { canDeleteAttachment, canViewLetter, dossierFolderName } from '../../domain/letter-rules.js';
-import { FileStoreMissingError, type CorrespondenceActor } from '../ports.js';
+import { unitHeads, unitMembers } from '../../domain/organization.js';
+import { FileStoreMissingError, type AttachmentRecord, type CorrespondenceActor } from '../ports.js';
 import {
   CORRESPONDENCE_FILING_ROOT,
   FOLDER_BY_DIRECTION,
@@ -30,6 +34,7 @@ import {
   validateUpload,
   optionalText,
   requireEnum,
+  ROUTE_PERMISSIONS,
 } from '../core/letter-helpers.js';
 import { CorrespondenceCore } from '../core/correspondence-core.js';
 
@@ -171,8 +176,65 @@ export class LetterAttachments extends CorrespondenceCore {
     }
     await this.files.complete(actor.tenantId, attachment.sharedDocumentId, attachment.sharedVersionId, size);
     await this.store.completeAttachment(actor.tenantId, attachmentId, size);
+    // Lần báo xong đầu tiên (tệp mới hay phiên bản mới; gọi lại khi đã xong thì không báo lại): báo người đang ở bước hiện tại.
+    // Lỗi gửi báo không làm hỏng việc tải tệp.
+    if (attachment.sizeBytes == null) await this.notifyAttached(actor, letterId, attachment).catch(() => undefined);
     const names = await this.store.userNames(actor.tenantId, [attachment.uploadedBy]);
     return attachmentView({ ...attachment, sizeBytes: size }, names, { canDelete: true, canVersion: true });
+  }
+
+  /**
+   * Báo những người KHÁC đang ở bước hiện tại rằng có tệp mới (người tải lên không nhận):
+   * - phòng ban xử lý: mọi phòng được giao xử lý (chủ trì, phối hợp) — trưởng đơn vị, người đã gửi kết quả, và người được phân công
+   *   (phòng chưa phân công ai: cả phòng);
+   * - bước duyệt (và văn thư kiểm tra có người riêng): người đang phải duyệt bước đó;
+   * - soạn thảo: người soạn; hoàn tất / ban hành có người riêng: những người đó; còn lại: văn thư.
+   * Công văn chưa giao (văn thư đang tiếp nhận) hay đã đóng thì không báo.
+   */
+  private async notifyAttached(actor: CorrespondenceActor, letterId: string, attachment: AttachmentRecord): Promise<void> {
+    const snapshot = await this.organization.snapshot(actor.tenantId);
+    await this.store.withLetter(actor.tenantId, letterId, async (tx) => {
+      const stage = tx.letter.stage;
+      if (!isOpenStage(stage) || stage === 'received') return;
+      const active = tx.steps.find((item) => item.status === 'active');
+      let recipients: string[] = [];
+      let notifyPermissions: string[] = [];
+      if (stage === 'processing') {
+        // Như đôn đốc: phòng có người được phân công thì báo người đó (kèm trưởng đơn vị), phòng "cả phòng cùng nhận" thì báo cả phòng.
+        recipients = tx.assignments
+          .filter((item) => item.role !== 'info')
+          .flatMap((item) => [
+            item.submittedBy,
+            ...unitHeads(snapshot, item.unitId),
+            ...(item.handlerUserId ? [item.handlerUserId] : unitMembers(snapshot, item.unitId).map((member) => member.userId)),
+          ])
+          .filter((id): id is string => Boolean(id));
+      } else if (stage === 'reviewing' || (stage === 'checking' && active?.approver)) {
+        recipients = [...(active?.assigneeUserIds ?? [])];
+      } else if (stage === 'drafting') {
+        recipients = tx.letter.authorUserId ? [tx.letter.authorUserId] : [];
+      } else if ((stage === 'closing' || stage === 'publishing') && tx.letter.closerIds?.length) {
+        recipients = [...tx.letter.closerIds];
+      } else {
+        const permission = stage === 'publishing' ? ROUTE_PERMISSIONS.publish : stage === 'closing' ? ROUTE_PERMISSIONS.archive : ROUTE_PERMISSIONS.register;
+        const clerks = await this.clerkTargets(actor.tenantId, permission);
+        recipients = clerks.recipients;
+        notifyPermissions = clerks.notifyPermissions;
+      }
+      recipients = [...new Set(recipients)].filter((userId) => userId !== actor.userId);
+      if (recipients.length === 0 && notifyPermissions.length === 0) return;
+      const stepName = active?.name ?? LETTER_STAGE_LABELS[stage];
+      const unit = attachment.assignmentId ? tx.assignments.find((item) => item.id === attachment.assignmentId)?.unitName : undefined;
+      const kindLabel = ATTACHMENT_KIND_LABELS[attachment.kind].toLowerCase();
+      await tx.outbox(
+        this.event(CORRESPONDENCE_EVENTS.attached, tx.letter, actor, recipients, {
+          summary: `${actor.displayName}${unit ? ` (${unit})` : ''} đã đính kèm ${kindLabel} "${attachment.fileName}" vào công văn ${displayNo(tx.letter)} ở bước "${stepName}".`,
+          attachmentId: attachment.id,
+          fileName: attachment.fileName,
+          ...(notifyPermissions.length > 0 ? { notifyPermissions } : {}),
+        }),
+      );
+    });
   }
 
   /** URL ký sẵn để xem trước (ghi nhật ký là "xem") hay tải xuống. */

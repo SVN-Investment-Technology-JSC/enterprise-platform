@@ -467,6 +467,80 @@ $danger: var(--ept-danger-500, #dc2626);
   padding: 10px;
 }
 
+/* Tab con "Nội bộ | Khách hàng" đầu cột danh sách (chỉ khi có hội thoại khách): kiểu segmented gọn, tab đang chọn nền trắng + gạch nhấn màu chủ đạo. */
+.segments {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  margin: 10px 10px 0;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--ept-neutral-200, #eceff3);
+}
+
+.segment {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ept-neutral-600, #475569);
+  font: inherit;
+  font-size: var(--fs-small, 13px);
+  font-weight: 600;
+  cursor: pointer;
+
+  &:hover {
+    color: $text;
+    background: color-mix(in srgb, #ffffff 55%, transparent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid $accent-strong;
+    outline-offset: -2px;
+  }
+}
+
+.segmentActive {
+  background: $surface;
+  color: $text;
+  box-shadow:
+    inset 0 -2px 0 $accent,
+    0 1px 2px rgba(15, 23, 42, 0.12);
+
+  &:hover {
+    background: $surface;
+  }
+}
+
+.segmentLabel {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.segmentBadge {
+  flex-shrink: 0;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9999px;
+  background: $danger;
+  color: #ffffff;
+  font-size: calc(var(--fs-caption, 12px) - 1px);
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
 .search {
   display: flex;
   flex: 1;
@@ -1188,6 +1262,61 @@ $danger: var(--ept-danger-500, #dc2626);
   cursor: pointer;
 }
 
+/* Trích dẫn tin có ảnh/tệp (như Zalo): ảnh thu nhỏ đúng ảnh được trả lời bên trái, tên + "Ảnh 2/5" bên phải. */
+.quoteMedia {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 10px 4px 4px;
+  text-align: left;
+}
+
+.quoteBody {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  line-height: 1.35;
+}
+
+.quoteName,
+.quoteLine {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Ảnh/tệp được trả lời thu nhỏ: vuông 40px, bo góc (trích dẫn trong bong bóng và khung "Đang trả lời"). */
+.replyThumb {
+  display: inline-flex;
+  overflow: hidden;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  background: var(--ept-neutral-200, #e5e7eb);
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+}
+
+.replyThumbFile {
+  background: $surface;
+  color: var(--ept-neutral-600, #475569);
+
+  svg {
+    width: 20px;
+    height: 20px;
+  }
+}
+
 .edited {
   margin-left: 6px;
   color: $muted;
@@ -1400,6 +1529,57 @@ $danger: var(--ept-danger-500, #dc2626);
   }
 }
 
+/* Một ảnh trong album kèm nút "Trả lời ảnh này" ở góc, hiện khi rê chuột (nút đứng cạnh nút ảnh, không lồng nút trong nút). */
+.imageCell {
+  position: relative;
+  min-width: 0;
+
+  > button:first-child {
+    display: block;
+    width: 100%;
+  }
+
+  &:hover .imageReply,
+  &:focus-within .imageReply {
+    opacity: 1;
+  }
+}
+
+.imageReply {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: rgb(15 23 42 / 60%);
+  color: #ffffff;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+
+  svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  &:hover {
+    background: rgb(15 23 42 / 80%);
+  }
+}
+
+/* Máy không rê chuột được (cảm ứng): nút luôn hiện mờ. */
+@media (hover: none) {
+  .imageReply {
+    opacity: 0.85;
+  }
+}
+
 .files {
   display: flex;
   flex-direction: column;
@@ -1604,6 +1784,27 @@ $danger: var(--ept-danger-500, #dc2626);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+
+  /* Khung "Đang trả lời" một ảnh/tệp: ảnh thu nhỏ cố định bên trái, hai dòng chữ bên phải. */
+  .replyThumb {
+    flex: none;
+  }
+}
+
+.contextReply {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  line-height: 1.35;
+
+  span {
+    flex: none;
+  }
+}
+
+.contextReplyLine {
+  color: $muted;
 }
 
 .pending {
@@ -3730,6 +3931,19 @@ div.sharedRow {
   }
   100% {
     background: transparent;
+  }
+}
+/* Bấm trích dẫn của tin trả lời MỘT ảnh: nháy viền đúng ảnh đó trong album. */
+.attachmentFlash {
+  animation: attachmentFlash 1.6s ease-out;
+}
+@keyframes attachmentFlash {
+  0%,
+  60% {
+    box-shadow: 0 0 0 3px var(--ept-accent-strong, #d9ab00);
+  }
+  100% {
+    box-shadow: 0 0 0 3px transparent;
   }
 }
 .pinnedMark {

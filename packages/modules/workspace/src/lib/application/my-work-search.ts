@@ -4,6 +4,10 @@ import {
   type MyWorkItem,
   type MyWorkSearchField,
   type MyWorkStandaloneTask,
+  type CompiledSearch,
+  type SearchField,
+  compileSearch,
+  searchMatches,
 } from '@enterprise-platform/contracts-workspace';
 
 /** Tìm kiếm thô từ query string; `parseSearch` tự kiểm giá trị. */
@@ -16,6 +20,8 @@ export interface RawMyWorkSearch {
 /** Điều kiện tìm đã chuẩn hoá. `words` không rỗng; `fields` luôn có ít nhất một phần tử. */
 export interface ParsedSearch {
   readonly words: readonly string[];
+  /** Từ tìm giữ dấu để so khớp đầu từ / có dấu (luật chung `search-match`). */
+  readonly compiled: CompiledSearch;
   readonly fields: ReadonlySet<MyWorkSearchField>;
   readonly personIds: ReadonlySet<string>;
 }
@@ -54,7 +60,8 @@ export function parseSearch(raw: RawMyWorkSearch): ParsedSearch | undefined {
     0,
     MY_WORK_SEARCH_MAX_LENGTH,
   );
-  if (!normalized) return undefined;
+  const compiled = compileSearch(raw.q, MY_WORK_SEARCH_MAX_LENGTH);
+  if (!normalized || !compiled) return undefined;
 
   const known = new Set<string>(MY_WORK_SEARCH_FIELDS);
   const picked = csvOf(raw.fields).filter((field): field is MyWorkSearchField => known.has(field));
@@ -65,14 +72,15 @@ export function parseSearch(raw: RawMyWorkSearch): ParsedSearch | undefined {
 
   return {
     words: normalized.split(' '),
+    compiled,
     fields: new Set(picked.length > 0 ? picked : MY_WORK_SEARCH_FIELDS),
     personIds: new Set(personIds),
   };
 }
 
-function textMatches(search: ParsedSearch, texts: readonly (string | undefined)[]): boolean {
-  const haystack = texts.map((text) => normalizeSearchText(text ?? ''));
-  return search.words.every((word) => haystack.some((text) => text.includes(word)));
+/** Khớp chữ theo luật chung: mỗi từ khớp ĐẦU một từ (gõ "hong" không ra "phòng"), có dấu thì so dấu; mã khớp bất kỳ đoạn nào. */
+function textMatches(search: ParsedSearch, fields: readonly SearchField[]): boolean {
+  return fields.length > 0 && searchMatches(search.compiled, fields);
 }
 
 function peopleMatch(search: ParsedSearch, ids: readonly (string | undefined)[]): boolean {
@@ -83,11 +91,11 @@ function peopleMatch(search: ParsedSearch, ids: readonly (string | undefined)[])
 /** Việc trong dự án khớp khi khớp chữ (mọi từ có trong ít nhất một trường chọn) HOẶC khớp người. */
 export function matchesItemSearch(entry: MyWorkItem, search: ParsedSearch): boolean {
   const { item } = entry;
-  const texts: (string | undefined)[] = [];
-  if (search.fields.has('code')) texts.push(item.code);
-  if (search.fields.has('title')) texts.push(item.title);
-  if (search.fields.has('description')) texts.push(item.description);
-  if (search.fields.has('project')) texts.push(`${entry.projectCode} ${entry.projectName}`);
+  const texts: SearchField[] = [];
+  if (search.fields.has('code')) texts.push({ text: item.code, substring: true });
+  if (search.fields.has('title')) texts.push({ text: item.title, primary: true });
+  if (search.fields.has('description')) texts.push({ text: item.description });
+  if (search.fields.has('project')) texts.push({ text: entry.projectCode, substring: true }, { text: entry.projectName });
   return (
     textMatches(search, texts) ||
     peopleMatch(search, [item.createdBy, item.assigneeUserId, ...(item.participantUserIds ?? [])])
@@ -97,10 +105,10 @@ export function matchesItemSearch(entry: MyWorkItem, search: ParsedSearch): bool
 /** Việc ngoài dự án: như trên nhưng không có trường `project`, và có thêm người theo dõi. */
 export function matchesTaskSearch(entry: MyWorkStandaloneTask, search: ParsedSearch): boolean {
   const { task } = entry;
-  const texts: (string | undefined)[] = [];
-  if (search.fields.has('code')) texts.push(task.code);
-  if (search.fields.has('title')) texts.push(task.title);
-  if (search.fields.has('description')) texts.push(task.description);
+  const texts: SearchField[] = [];
+  if (search.fields.has('code')) texts.push({ text: task.code, substring: true });
+  if (search.fields.has('title')) texts.push({ text: task.title, primary: true });
+  if (search.fields.has('description')) texts.push({ text: task.description });
   return (
     textMatches(search, texts) ||
     peopleMatch(search, [

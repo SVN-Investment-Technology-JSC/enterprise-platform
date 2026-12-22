@@ -41,4 +41,17 @@ export LIVEKIT_SUBSCRIPTION_LIMIT_VIDEO="${LIVEKIT_SUBSCRIPTION_LIMIT_VIDEO:-16}
 export LIVEKIT_SUBSCRIPTION_LIMIT_AUDIO="${LIVEKIT_SUBSCRIPTION_LIMIT_AUDIO:-0}"
 
 envsubst < /etc/livekit/livekit.yaml.tmpl > /tmp/livekit.yaml
+
+# Webhook sự kiện phòng (người vào/rời phòng, phát tiếng) gửi realtime-api để biết CHÍNH XÁC lúc hai bên có tiếng (docs/internal-calls.md, mục "Biết khi nào hai
+# bên thật sự vào phòng"). Bật khi đặt LIVEKIT_WEBHOOK_URL, vd. http://realtime-api:3338/api/realtime/v1/internal/livekit/webhook (đường nội bộ trong mạng
+# Docker; gateway chặn từ internet). Ký bằng chính cặp khoá API ở trên (realtime-api kiểm chữ ký). Không đặt = như trước (không webhook).
+if [ -n "${LIVEKIT_WEBHOOK_URL:-}" ]; then
+  if printf '%s' "$LIVEKIT_WEBHOOK_URL" | grep -Eq '^https?://[A-Za-z0-9._:/-]+$' && printf '%s' "$LIVEKIT_API_KEY" | grep -Eq '^[A-Za-z0-9_.-]+$'; then
+    printf '\nwebhook:\n  api_key: "%s"\n  urls:\n    - "%s"\n' "$LIVEKIT_API_KEY" "$LIVEKIT_WEBHOOK_URL" >> /tmp/livekit.yaml
+    echo "LiveKit: webhook sự kiện phòng bật -> ${LIVEKIT_WEBHOOK_URL}"
+  else
+    echo "LiveKit: LIVEKIT_WEBHOOK_URL (hoặc dạng khoá API) không hợp lệ, không bật webhook."
+  fi
+fi
+
 exec /usr/local/bin/livekit-server --config /tmp/livekit.yaml

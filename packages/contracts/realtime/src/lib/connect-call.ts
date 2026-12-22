@@ -68,6 +68,8 @@ export interface ConnectCallEndedPayload {
   readonly media: CallMedia;
   readonly startedAt: string;
   readonly answeredAt?: string;
+  /** Lần đầu hai bên cùng có tiếng (như `CallEndedPayload.connectedAt`): có thì thời lượng tính từ đây. `endReason: 'join_timeout'` thì thời lượng 0. */
+  readonly connectedAt?: string;
   readonly endedAt: string;
   readonly endReason: CallEndReason;
   readonly participants: readonly ConnectCallEndedParticipant[];

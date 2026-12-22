@@ -10,6 +10,7 @@ import {
   CALL_MODERATE_CLIENT_EVENT,
   type CallAck,
   type CallAcceptResponse,
+  type CallClientEventsRequest,
   type CallConfig,
   type CallErrorCode,
   type CallIncoming,
@@ -47,6 +48,11 @@ export interface CallApi {
   acceptWithToken?(callId: string): Promise<{ readonly ack: CallAck; readonly token?: CallTokenResponse } | null>;
   /** Báo rời cuộc gọi khi trang đang đóng (`navigator.sendBeacon`, không chờ trả lời). */
   endOnUnload?(callId: string): void;
+  /**
+   * Gửi mốc đo đạc phía máy khách (`POST calls/:id/events`, hợp đồng `CallClientEventsRequest`). Không chờ, không ném; `keepalive` khi trang đang đóng.
+   * Vắng ở bản giả cũ.
+   */
+  sendEvents?(callId: string, body: CallClientEventsRequest, keepalive: boolean): void;
 }
 
 const ROOT = '/api/realtime/v1/calls';
@@ -81,7 +87,8 @@ async function post<T extends { readonly ok: boolean }>(callId: string, action: 
     return null;
   }
   if (response.status === 404 || response.status === 405) return OLD_SERVER;
-  if (!response.ok) return null;
+  // 409 = lỗi nghiệp vụ có mã (vd. `answered_elsewhere`: đã nhận ở thiết bị khác), thân vẫn là `{ ok: false, error, message }`.
+  if (!response.ok && response.status !== 409) return null;
   try {
     const body = (await response.json()) as T;
     return body && typeof body === 'object' && typeof body.ok === 'boolean' ? body : null;
@@ -119,6 +126,21 @@ async function heartbeat(callId: string): Promise<CallAck> {
   return body && body !== OLD_SERVER ? body : ack;
 }
 
+/** Mốc đo đạc: một lượt POST, không chờ, lỗi bỏ qua (đo đạc không bao giờ được làm phiền cuộc gọi). `keepalive` gửi được cả khi trang đang đóng. */
+function sendEvents(callId: string, body: CallClientEventsRequest, keepalive: boolean): void {
+  try {
+    void authFetch(callRestPath(callId, 'events'), {
+      method: 'POST',
+      cache: 'no-store',
+      keepalive,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    }).catch(() => undefined);
+  } catch {
+    // Không có fetch (môi trường lạ): bỏ.
+  }
+}
+
 function endOnUnload(callId: string): void {
   try {
     if (typeof navigator === 'undefined' || typeof navigator.sendBeacon !== 'function') return;
@@ -128,17 +150,32 @@ function endOnUnload(callId: string): void {
   }
 }
 
+/** Lỗi HTTP của đường gọi: kèm mã trạng thái và mã lỗi của máy chủ (vd. 409 `answered_elsewhere`) để bên gọi xử lý đúng. */
+export class CallHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string | null,
+  ) {
+    super(message);
+    this.name = 'CallHttpError';
+  }
+}
+
 async function http<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await authFetch(path, { cache: 'no-store', ...init });
   if (!response.ok) {
     let message = 'Không vào được cuộc gọi, vui lòng thử lại.';
+    let code: string | null = null;
     try {
-      const body = (await response.json()) as { message?: unknown };
+      const body = (await response.json()) as { message?: unknown; code?: unknown; error?: unknown };
       if (typeof body.message === 'string') message = body.message;
+      if (typeof body.code === 'string') code = body.code;
+      else if (typeof body.error === 'string') code = body.error;
     } catch {
       // Giữ câu mặc định.
     }
-    throw new Error(message);
+    throw new CallHttpError(message, response.status, code);
   }
   return (await response.json()) as T;
 }
@@ -176,6 +213,7 @@ export const callApi: CallApi = {
   heartbeat,
   acceptWithToken,
   endOnUnload,
+  sendEvents,
   token: (callId) => http<CallTokenResponse>(`${ROOT}/${encodeURIComponent(callId)}/token`, { method: 'POST' }),
   config: () => http<CallConfig>(`${ROOT}/config`),
   ringing,

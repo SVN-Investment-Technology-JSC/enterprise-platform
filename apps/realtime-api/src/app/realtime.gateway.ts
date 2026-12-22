@@ -585,8 +585,10 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   /** Khách SVN Connect của socket này (chỉ socket khách đã xác thực; không bao giờ là socket nhân viên). */
   private customerOf(client: Socket): ConnectCustomerCaller | undefined {
     if (!this.customerSockets.has(client.id) || this.authenticatedSockets.has(client.id)) return undefined;
-    const claims = client.data?.customer as { tenantId?: string; accountId?: string } | undefined;
-    return claims?.tenantId && claims.accountId ? { tenantId: claims.tenantId, customerId: claims.accountId } : undefined;
+    const claims = client.data?.customer as { tenantId?: string; accountId?: string; sessionId?: string } | undefined;
+    if (!claims?.tenantId || !claims.accountId) return undefined;
+    // Phiên của thẻ khách: để chỉ một máy của khách nhận được cuộc gọi (máy khác bị `answered_elsewhere`).
+    return { tenantId: claims.tenantId, customerId: claims.accountId, ...(claims.sessionId ? { sessionId: claims.sessionId } : {}) };
   }
 
   private async customerCallAction(run: (calls: RealtimeCalls) => Promise<CallAck>): Promise<CallAck> {

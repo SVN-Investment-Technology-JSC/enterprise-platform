@@ -418,10 +418,31 @@ describe('CallWindow', () => {
     expect(c['sendChat']).toHaveBeenCalledWith('Xin chào');
   });
 
+  it('bên kia đã bấm Nhận mà chưa có tiếng: "Đang kết nối…" (không đếm giờ) và ô "Đang kết nối…" cho người chưa vào phòng; có tiếng thì đếm giờ', () => {
+    const pair: CallState = {
+      ...call,
+      mode: 'pair',
+      participants: [
+        { userId: 'me', status: 'joined' },
+        { userId: 'peer', status: 'joined' },
+      ],
+    };
+    const ui = render(<CallWindow snapshot={snapshot({ call: pair, participants: [view('me')], talkStartedAt: null })} controller={controller()} />);
+    expect(ui.getAllByText('Đang kết nối…').length).toBeGreaterThanOrEqual(1);
+    expect(ui.getByText(/Bình · Đang kết nối…/)).toBeTruthy();
+    ui.rerender(<CallWindow snapshot={snapshot({ call: pair, participants: [view('me'), view('peer')], talkStartedAt: Date.now() - 65_000 })} controller={controller()} />);
+    expect(ui.queryByText('Đang kết nối…')).toBeNull();
+    expect(ui.getByText('01:05')).toBeTruthy();
+    // Người gọi, chưa ai bắt máy: "Đang đổ chuông".
+    ui.rerender(<CallWindow snapshot={snapshot({ call: { ...pair, status: 'ringing', answeredAt: undefined }, participants: [view('me')], talkStartedAt: null })} controller={controller()} />);
+    expect(ui.getByText('Đang đổ chuông')).toBeTruthy();
+  });
+
   it('mất kết nối: hiện cảnh báo đang nối lại; thu nhỏ thành thanh nhỏ vẫn tắt mic/rời được', () => {
     const c = controller();
     render(<CallWindow snapshot={snapshot({ connection: 'reconnecting' })} controller={c} />);
-    expect(screen.getByText('Mất kết nối, đang nối lại...')).toBeTruthy();
+    expect(screen.getByText(/Mất kết nối, đang kết nối lại…/)).toBeTruthy();
+    expect(screen.getByText('Đang kết nối lại…')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Thu nhỏ cuộc gọi' }));
     expect(screen.getByRole('region', { name: 'Cuộc gọi đang diễn ra' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Rời cuộc gọi' }));

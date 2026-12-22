@@ -56,7 +56,7 @@ export function buildMyWorkSearch(
  * Khoảng [bắt đầu, kết thúc) trong chuỗi GỐC khớp với các từ tìm. Chuẩn hoá từng ký tự một và ghi lại vị trí gốc của
  * mỗi ký tự đã chuẩn hoá, nên chỉ số luôn khớp dù chuỗi gốc có dấu tổ hợp.
  */
-export function highlightRanges(text: string, words: readonly string[]): Array<[number, number]> {
+export function highlightRanges(text: string, words: readonly string[], wordStart = false): Array<[number, number]> {
   if (!text || words.length === 0) return [];
   let folded = '';
   const starts: number[] = [];
@@ -78,7 +78,8 @@ export function highlightRanges(text: string, words: readonly string[]): Array<[
     if (!word) continue;
     let from = folded.indexOf(word);
     while (from >= 0) {
-      raw.push([starts[from], ends[from + word.length - 1]]);
+      // Tiêu đề: chỉ tô phần khớp ĐẦU từ (như luật tìm: "hong" không khớp giữa "phong"); mã thì tô mọi đoạn.
+      if (!wordStart || from === 0 || !/[\p{L}\p{M}\p{N}]/u.test(folded[from - 1])) raw.push([starts[from], ends[from + word.length - 1]]);
       from = folded.indexOf(word, from + word.length);
     }
   }
@@ -98,8 +99,8 @@ export interface HighlightSegment {
 }
 
 /** Cắt chuỗi gốc thành các đoạn, đoạn `hit` là phần khớp chữ tìm. */
-export function splitHighlight(text: string, words: readonly string[]): HighlightSegment[] {
-  const ranges = highlightRanges(text, words);
+export function splitHighlight(text: string, words: readonly string[], wordStart = false): HighlightSegment[] {
+  const ranges = highlightRanges(text, words, wordStart);
   if (ranges.length === 0) return [{ text, hit: false }];
   const segments: HighlightSegment[] = [];
   let cursor = 0;

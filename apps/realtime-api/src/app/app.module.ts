@@ -13,7 +13,8 @@ import { HttpCallDirectoryClient } from './realtime-call-directory';
 import { HttpMeetingDirectoryClient } from './realtime-meeting-directory';
 import { callPushEnabled, RabbitCallPush } from './realtime-call-push';
 import { callEnabled, callMaxParticipants, liveKitConfig, LiveKitMediaAdmin, NoopMediaAdmin } from './realtime-livekit';
-import { RealtimeCalls } from './realtime-calls';
+import { callJoinTimeoutMs, RealtimeCalls } from './realtime-calls';
+import { RealtimeLiveKitWebhookController } from './realtime-livekit-webhook.controller';
 import { PlatformCallTenantLimits } from './realtime-tenant-limits';
 import { RealtimeCallsController } from './realtime-calls.controller';
 import { RealtimeMeetingGuestController } from './realtime-meeting-guest.controller';
@@ -85,7 +86,17 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
 
 @Module({
   imports: [],
-  controllers: [RealtimeNotificationsController, RealtimeHealthController, RealtimePresenceController, RealtimeAssistantController, RealtimeCallsController, RealtimeMeetingGuestController, RealtimeConnectCallsController],
+  controllers: [
+    RealtimeNotificationsController,
+    RealtimeHealthController,
+    RealtimePresenceController,
+    RealtimeAssistantController,
+    RealtimeCallsController,
+    RealtimeMeetingGuestController,
+    RealtimeConnectCallsController,
+    // Webhook phòng LiveKit (đường nội bộ, kiểm chữ ký): biết chính xác lúc hai bên có tiếng.
+    RealtimeLiveKitWebhookController,
+  ],
   providers: [
     {
       provide: REALTIME_PLATFORM_POOL,
@@ -210,6 +221,8 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
             ...callEvents(process.env),
             // Gọi giữa khách và nhân viên (SVN Connect): api quyết ai gọi được ai; đẩy chuông/thẻ cuộc gọi qua cùng bộ phát RabbitMQ.
             ...connectCallDirectory(process.env),
+            // Nhận máy mà quá hạn này hai bên chưa có tiếng (theo webhook LiveKit + hỏi thẳng LiveKit) thì kết thúc "Không kết nối được"; 0 = tắt.
+            joinTimeoutMs: callJoinTimeoutMs(process.env),
           },
         ),
     },

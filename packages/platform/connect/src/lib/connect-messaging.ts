@@ -26,6 +26,8 @@ export interface SendInput {
   readonly clientMsgId?: unknown;
   /** Tin được trả lời (đã kiểm cùng hội thoại) và người được nhắc (đã kiểm là thành viên). */
   readonly replyToId?: string | null;
+  /** Ảnh/tệp cụ thể của tin được trả lời (đã kiểm thuộc đúng tin đó). DB chưa có cột (migration core 0069) thì không lưu, tin vẫn gửi. */
+  readonly replyToAttachmentId?: string | null;
   readonly mentions?: readonly string[];
   readonly kind?: 'text' | 'system';
   /** Nhãn dán (đã kiểm id) hoặc vị trí tĩnh (đã kiểm toạ độ): `body` có thể trống, chữ dự phòng do bên gọi dựng. */
@@ -45,7 +47,18 @@ export interface SentMessage {
  * tệp đính kèm (đúng hội thoại, đúng người tải lên), cập nhật hội thoại, đánh dấu đã đọc cho người gửi, và sự kiện outbox cùng giao dịch.
  */
 export class ConnectMessaging {
+  /** Tenant đã có cột `messages.reply_to_attachment_id` (migration core 0069) chưa; đã có thì nhớ mãi, chưa có thì hỏi lại sau mỗi phút. */
+  private readonly replyColumn = new Map<string, { ready: boolean; checkedAt: number }>();
+
   constructor(private readonly databases: ConnectDatabases) {}
+
+  private async replyColumnReady(tenantId: string, db: store.Db): Promise<boolean> {
+    const known = this.replyColumn.get(tenantId);
+    if (known && (known.ready || Date.now() - known.checkedAt < 60_000)) return known.ready;
+    const ready = await store.hasReplyAttachmentColumn(db);
+    this.replyColumn.set(tenantId, { ready, checkedAt: Date.now() });
+    return ready;
+  }
 
   async send(tenantId: string, actor: Actor, conversationId: string, input: SendInput): Promise<SentMessage> {
     const body = cleanMessageText(input.body);
@@ -56,9 +69,11 @@ export class ConnectMessaging {
     return this.databases.transaction(tenantId, async (db) => {
       const conversation = await store.conversationById(db, conversationId);
       if (!conversation) throw new NotFoundException('Không tìm thấy hội thoại.');
+      const replyFile = input.replyToId && input.replyToAttachmentId && (await this.replyColumnReady(tenantId, db)) ? input.replyToAttachmentId : null;
       const { row, duplicate } = await store.insertMessage(db, {
         conversationId, senderType: actor.type, senderId: actor.id, senderName: actor.name, body, clientMsgId,
         replyToId: input.replyToId ?? null, mentions: input.mentions ?? [], stickerId: input.stickerId ?? null, location: input.location ?? null,
+        ...(replyFile ? { replyToAttachmentId: replyFile } : {}),
       });
       if (duplicate) return { row, attachments: (await store.attachmentsOfMessages(db, [row.id])).get(row.id) ?? [], duplicate: true };
       const attached = await store.attachToMessage(db, row.id, conversationId, actor.type, actor.id, attachmentIds);

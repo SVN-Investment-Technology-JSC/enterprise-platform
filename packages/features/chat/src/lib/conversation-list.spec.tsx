@@ -5,6 +5,7 @@ import { toast } from '@enterprise-platform/shared-ui';
 import { chatApi } from './chat-api';
 import { chatDraftStoreFor, resetChatDraftStores } from './chat-draft-react';
 import { ConversationList } from './conversation-list';
+import { useState } from 'react';
 
 const ME = 'aaaaaaaa-0000-4000-8000-000000000001';
 const AN = 'aaaaaaaa-0000-4000-8000-000000000002';
@@ -256,7 +257,7 @@ describe('ConversationList: nháp chưa gửi', () => {
 });
 
 describe('ConversationList: hội thoại khách (nguồn ngoài) chen vào danh sách', () => {
-  const external = (onOpen = jest.fn()) => ({
+  const external = (onOpen: (id: string) => void = jest.fn()) => ({
     items: [
       { id: 'k1', title: 'Chị Mai', preview: 'Chào em', lastMessageAt: '2026-12-05T01:00:00Z', createdAt: '2026-12-01T01:00:00Z', unreadCount: 2, tag: 'Khách', tagTitle: 'Khách hàng ngoài công ty' },
       { id: 'k2', title: 'Anh Tuấn', preview: 'Chưa mở link', lastMessageAt: null, createdAt: '2026-12-01T01:00:00Z', unreadCount: 0, tag: 'Khách' },
@@ -287,5 +288,87 @@ describe('ConversationList: hội thoại khách (nguồn ngoài) chen vào danh
     fireEvent.change(screen.getByLabelText('Tìm người hoặc nhóm'), { target: { value: 'tuan' } });
     expect(screen.getByText('Anh Tuấn')).toBeTruthy();
     expect(screen.queryByText('Chị Mai')).toBeNull();
+  });
+});
+
+describe('ConversationList: tab con "Nội bộ | Khách hàng" (có nguồn khách)', () => {
+  const external = (onOpen: (id: string) => void = jest.fn()) => ({
+    items: [
+      { id: 'k1', title: 'Chị Mai', preview: 'Chào em', lastMessageAt: '2026-12-05T01:00:00Z', createdAt: '2026-12-01T01:00:00Z', unreadCount: 2, tag: 'Khách' },
+      { id: 'k2', title: 'Anh Tuấn', preview: 'Chưa mở link', lastMessageAt: null, createdAt: '2026-12-01T01:00:00Z', unreadCount: 0, tag: 'Khách' },
+    ],
+    activeId: null,
+    onOpen,
+    toolbar: <button type="button" aria-label="Mời khách" />,
+  });
+
+  function Harness({ initial = 'internal', onOpen = jest.fn() }: { initial?: 'internal' | 'customers'; onOpen?: (id: string) => void }) {
+    const [active, setActive] = useState<'internal' | 'customers'>(initial);
+    return (
+      <ConversationList
+        people={people}
+        nameOf={nameOf}
+        onCreateGroup={jest.fn()}
+        external={external(onOpen)}
+        segments={{ active, onChange: setActive, unread: { internal: 3, customers: 2 } }}
+      />
+    );
+  }
+
+  it('không có nguồn khách thì không có thanh tab con', () => {
+    renderList();
+    expect(screen.queryByRole('tablist', { name: 'Nhóm hội thoại' })).toBeNull();
+  });
+
+  it('tab Nội bộ: chỉ hội thoại nội bộ + Mọi người, không trộn khách, không nút Mời khách; huy hiệu số chưa đọc riêng từng tab', () => {
+    render(<Harness />);
+    const tabs = within(screen.getByRole('tablist', { name: 'Nhóm hội thoại' })).getAllByRole('tab');
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Nội bộ3', 'Khách hàng2']);
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByText('Toàn công ty')).toBeTruthy();
+    expect(screen.queryByText('Chị Mai')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Mời khách' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Tạo nhóm chat' })).toBeTruthy();
+    expect(screen.getByPlaceholderText('Tìm người hoặc nhóm...')).toBeTruthy();
+  });
+
+  it('tab Khách hàng: chỉ khách (không nhãn "Khách", không Mọi người), nút Mời khách, ô tìm "Tìm khách hàng..."; bấm khách thì mở qua nguồn', () => {
+    const onOpen = jest.fn();
+    render(<Harness initial="customers" onOpen={onOpen} />);
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getByText('Chị Mai')).toBeTruthy();
+    expect(screen.getByText('Anh Tuấn')).toBeTruthy();
+    expect(screen.queryByText('Toàn công ty')).toBeNull();
+    expect(screen.queryByText('Mọi người')).toBeNull();
+    expect(screen.queryByText('Khách')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Mời khách' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Tạo nhóm chat' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Đánh dấu đã đọc tất cả' })).toBeNull();
+    expect(screen.getByPlaceholderText('Tìm khách hàng...')).toBeTruthy();
+    fireEvent.click(screen.getByText('Chị Mai'));
+    expect(onOpen).toHaveBeenCalledWith('k1');
+  });
+
+  it('ô tìm DÙNG CHUNG: đổi tab giữ nguyên chữ đang gõ và chỉ lọc tab đang chọn', () => {
+    render(<Harness />);
+    fireEvent.change(screen.getByLabelText('Tìm người hoặc nhóm'), { target: { value: 'an' } });
+    // Nội bộ: "Nguyễn An" khớp, khách "Anh Tuấn" không được trộn vào.
+    expect(screen.getByText('Nguyễn An')).toBeTruthy();
+    expect(screen.queryByText('Anh Tuấn')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /Khách hàng/ }));
+    const box = screen.getByLabelText('Tìm khách hàng') as HTMLInputElement;
+    expect(box.value).toBe('an');
+    expect(screen.getByText('Anh Tuấn')).toBeTruthy();
+    expect(screen.queryByText('Chị Mai')).toBeNull();
+    expect(screen.queryByText('Nguyễn An')).toBeNull();
+    fireEvent.change(box, { target: { value: 'không ai' } });
+    expect(screen.getByText('Không tìm thấy khách hàng phù hợp.')).toBeTruthy();
+  });
+
+  it('mũi tên trái/phải đổi tab con', () => {
+    render(<Harness />);
+    fireEvent.keyDown(screen.getByRole('tab', { name: /Nội bộ/ }), { key: 'ArrowRight' });
+    expect(screen.getByRole('tab', { name: /Khách hàng/ }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByText('Chị Mai')).toBeTruthy();
   });
 });

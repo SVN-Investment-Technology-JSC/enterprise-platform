@@ -1994,6 +1994,48 @@ describe('Tệp kèm: lưu ở Hệ dùng chung, có phiên bản', () => {
     expect(detail.history.at(-1)).toMatchObject({ action: 'version' });
   });
 
+  it('đính kèm tệp ở bước đang xử lý: tải xong thì báo người khác ở bước đó (không báo người tải, không báo lại khi gọi xong lần nữa); phiên bản mới báo lại', async () => {
+    const { service, outbox } = setup();
+    const letter = await dispatched(service);
+    const [finance] = letter.assignments;
+    const ticket = await service.createAttachment(accountant, letter.id, {
+      kind: 'draft',
+      assignmentId: finance.id,
+      fileName: 'ket-qua.docx',
+      contentType: 'application/msword',
+      sizeBytes: 100,
+    });
+    // Mới xin tải lên (chưa xong): chưa báo.
+    expect(outbox.filter((event) => event.type === CORRESPONDENCE_EVENTS.attached)).toHaveLength(0);
+    await service.completeAttachment(accountant, letter.id, ticket.attachment.id, 100);
+    const attached = outbox.filter((event) => event.type === CORRESPONDENCE_EVENTS.attached);
+    expect(attached).toHaveLength(1);
+    const payload = attached[0].payload as { recipientUserIds: string[]; summary: string; fileName: string };
+    // Hai phòng được giao: trưởng đơn vị Kế toán, người xử lý và trưởng đơn vị Pháp chế; người tải lên không nhận.
+    expect([...payload.recipientUserIds].sort()).toEqual(['u-fin-head', 'u-lawyer', 'u-legal-head']);
+    expect(payload.summary).toContain('ket-qua.docx');
+    expect(payload.summary).toContain('Phòng ban xử lý');
+    expect(payload.fileName).toBe('ket-qua.docx');
+    // Gọi "xong" lần nữa (thử lại mạng): không báo trùng.
+    await service.completeAttachment(accountant, letter.id, ticket.attachment.id, 100);
+    expect(outbox.filter((event) => event.type === CORRESPONDENCE_EVENTS.attached)).toHaveLength(1);
+    // Phiên bản mới do trưởng phòng tải: báo lại, lần này người kế toán nhận.
+    await service.addAttachmentVersion(financeHead, letter.id, ticket.attachment.id, { fileName: 'ket-qua-v2.docx', contentType: 'application/msword', sizeBytes: 120 });
+    await service.completeAttachment(financeHead, letter.id, ticket.attachment.id, 120);
+    const again = outbox.filter((event) => event.type === CORRESPONDENCE_EVENTS.attached);
+    expect(again).toHaveLength(2);
+    expect((again[1].payload as { recipientUserIds: string[] }).recipientUserIds).toContain('u-accountant');
+    expect((again[1].payload as { recipientUserIds: string[] }).recipientUserIds).not.toContain('u-fin-head');
+  });
+
+  it('văn thư đính kèm khi đang tiếp nhận (chưa giao): không báo ai', async () => {
+    const { service, outbox } = setup();
+    const letter = await service.create(clerk, intake);
+    const ticket = await service.createAttachment(clerk, letter.id, { kind: 'incoming', fileName: 'scan.pdf', contentType: 'application/pdf', sizeBytes: 1 });
+    await service.completeAttachment(clerk, letter.id, ticket.attachment.id, 1);
+    expect(outbox.filter((event) => event.type === CORRESPONDENCE_EVENTS.attached)).toHaveLength(0);
+  });
+
   it('xem trước lấy URL chế độ xem; tệp chưa tải xong thì chưa mở được', async () => {
     const { service } = setup();
     const letter = await service.create(clerk, intake);

@@ -3,6 +3,7 @@ import {
   PROJECT_SEARCH_FIELDS,
   matchProjectSearch,
   parseProjectSearch,
+  projectSearchScore,
   type ProjectSearchContext,
   type SearchableProject,
 } from './project-search.model';
@@ -64,5 +65,35 @@ describe('parseProjectSearch', () => {
     expect(parseProjectSearch({ q: 'abc', fields: ['name', 'la'] })).toEqual({ q: 'abc', fields: ['name'] });
     expect(parseProjectSearch({ q: 'abc', fields: ['la'] }).fields).toEqual(PROJECT_SEARCH_FIELDS);
     expect(parseProjectSearch({ q: 'a'.repeat(500) }).q).toHaveLength(120);
+  });
+});
+
+describe('độ chính xác: khớp đầu từ, so dấu khi gõ có dấu, xếp theo liên quan', () => {
+  const make = (code: string, name: string, description = ''): SearchableProject => ({ code, name, description, ownerUserId: 'u1' });
+  const hongPhong = make('DA-01', 'Nhà máy Hồng Phong', 'Lắp đặt trạm biến áp');
+  const phongBan = make('DA-02', 'Cải tạo phòng họp', 'Phòng Kinh doanh không dùng nữa');
+  const hongPhongRai = make('DA-03', 'Bảo trì Hồng Lĩnh', 'Bàn giao cho Phòng Kỹ thuật');
+  const hongKhac = make('DA-04', 'Kho hông sau', 'Phong thủy');
+
+  it('"hong" không còn khớp giữa từ ("phòng", "không")', () => {
+    expect(matchProjectSearch(phongBan, search('hong phong'), context)).toBe(false);
+    expect(matchProjectSearch(hongPhong, search('hong phong'), context)).toBe(true);
+  });
+
+  it('gõ có dấu thì so cả dấu: "hồng" không khớp "hông"', () => {
+    expect(matchProjectSearch(hongKhac, search('hồng phong'), context)).toBe(false);
+    expect(matchProjectSearch(hongKhac, search('hong phong'), context)).toBe(true);
+    expect(matchProjectSearch(hongPhong, search('hồng phong'), context)).toBe(true);
+  });
+
+  it('mã dự án vẫn khớp bất kỳ đoạn nào', () => {
+    expect(matchProjectSearch(hongPhong, search('a-01'), context)).toBe(true);
+  });
+
+  it('cụm từ liền nhau trong tên xếp trên khớp rải rác', () => {
+    const exact = projectSearchScore(hongPhong, search('hồng phong'), context);
+    const scattered = projectSearchScore(hongPhongRai, search('hồng phong'), context);
+    expect(scattered).toBeGreaterThan(0);
+    expect(exact).toBeGreaterThan(scattered);
   });
 });

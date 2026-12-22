@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { CustomerTokens, customerTokenFrom, type CustomerAccessClaims } from '@enterprise-platform/platform-connect/tokens';
 import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_STAFF_SIGNAL_EVENT, CONNECT_TYPING_EVENT, type ConnectSignal } from '@enterprise-platform/contracts-connect';
-import type { RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
+import { REALTIME_TENANT_BROADCAST_USER_ID, type RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import type { ConnectCallDirectory, ConnectCallTarget } from './realtime-call-ports';
 import { readCookie } from './realtime-runtime';
 
@@ -178,7 +178,7 @@ export function connectDeliveries(event: { id: string; type: string; tenantId: s
   };
   const customers = event.type === 'connect.conversation.assigned' || event.type === 'connect.customer.registered' ? [] : [...new Set(strings(payload.customerRecipientIds))].slice(0, 1_000);
   const envelope = (name: 'connect.customer.changed' | 'connect.staff.changed', userId: string): RealtimeEventEnvelope<ConnectSignal> => ({
-    id: `${event.id}:${userId || 'staff'}`,
+    id: `${event.id}:${userId === REALTIME_TENANT_BROADCAST_USER_ID ? 'staff' : userId}`,
     event: name,
     version: 1,
     tenantId: event.tenantId,
@@ -191,7 +191,7 @@ export function connectDeliveries(event: { id: string; type: string; tenantId: s
   });
   return {
     customers: customers.map((accountId) => ({ room: connectCustomerRoom(event.tenantId, accountId), event: envelope(CONNECT_CUSTOMER_SIGNAL_EVENT, accountId) })),
-    staff: envelope(CONNECT_STAFF_SIGNAL_EVENT, ''),
+    staff: envelope(CONNECT_STAFF_SIGNAL_EVENT, REALTIME_TENANT_BROADCAST_USER_ID),
   };
 }
 

@@ -141,11 +141,11 @@ interface SearchHighlight {
 }
 
 /** Chữ có tô đậm phần khớp chữ tìm; không có từ nào thì trả nguyên chữ. */
-function Highlight({ text, words }: { text: string; words?: readonly string[] }) {
+function Highlight({ text, words, wordStart = false }: { text: string; words?: readonly string[]; wordStart?: boolean }) {
   if (!words || words.length === 0) return <>{text}</>;
   return (
     <>
-      {splitHighlight(text, words).map((segment, index) =>
+      {splitHighlight(text, words, wordStart).map((segment, index) =>
         segment.hit ? (
           <mark key={index} className={styles.mwSearchMark}>
             {segment.text}
@@ -1754,7 +1754,7 @@ function MyWorkRow({
             </span>
             <Tooltip content={item.title}>
               <span className={styles.workTitle}>
-                <Highlight text={item.title} words={highlight.title} />
+                <Highlight text={item.title} words={highlight.title} wordStart />
               </span>
             </Tooltip>
           </button>
@@ -1902,7 +1902,7 @@ function StandaloneTaskRow({
             </span>
             <Tooltip content={task.title}>
               <span className={styles.workTitle}>
-                <Highlight text={task.title} words={highlight.title} />
+                <Highlight text={task.title} words={highlight.title} wordStart />
               </span>
             </Tooltip>
           </button>

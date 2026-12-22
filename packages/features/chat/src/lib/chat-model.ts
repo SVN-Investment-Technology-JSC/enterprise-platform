@@ -1,15 +1,44 @@
 import {
+  buildChatReplyPreview,
   CHAT_MENTION_ALL_ID,
   CHAT_MENTION_ALL_PATTERN,
   CHAT_MENTION_ALL_TOKEN,
+  chatReplyAttachmentLabel,
   type ChatConversationKind,
   type ChatMemberView,
   type ChatMessagePreview,
   type ChatMessageView,
   type ChatPerson,
+  type ChatReplyPreview,
   type ChatSystemEvent,
 } from '@enterprise-platform/contracts-chat';
 import { callPreviewText, readCallCard, type CallCard } from './call-card';
+
+/* --------------------------------- Trả lời --------------------------------- */
+
+/**
+ * Trích dẫn của tin đang được trả lời (khung "Đang trả lời" trên ô soạn, tin "đang gửi"), dựng y như máy chủ (`buildChatReplyPreview`):
+ * `attachmentId` là ảnh/tệp người dùng chọn (một ảnh trong album), vắng là cả tin (ảnh đầu).
+ */
+export function replyPreviewOf(message: ChatMessageView, attachmentId?: string | null): ChatReplyPreview {
+  return buildChatReplyPreview(
+    { id: message.id, senderId: message.senderId, body: message.body, isDeleted: message.isDeleted, attachments: message.attachments },
+    attachmentId,
+    (body) => body.replace(/\s+/g, ' ').trim(),
+  );
+}
+
+/**
+ * Dòng chữ của trích dẫn: "Ảnh 2/5" / tên tệp (kèm " · chữ của tin" nếu có), hoặc chữ của tin; tin gốc thu hồi thì dòng thu hồi. Máy chủ cũ
+ * (chưa có `text`/`attachment`) thì dùng `excerpt`, trống thì "Tệp đính kèm" như trước.
+ */
+export function replyQuoteLine(reply: ChatReplyPreview): string {
+  if (reply.isDeleted) return 'Tin nhắn đã được thu hồi';
+  const text = reply.text ?? reply.excerpt;
+  const label = chatReplyAttachmentLabel(reply);
+  if (label) return text ? `${label} · ${text}` : label;
+  return text || 'Tệp đính kèm';
+}
 
 /* -------------------------------- Chữ và tên -------------------------------- */
 

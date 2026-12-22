@@ -10,6 +10,7 @@ import type {
   RelinkProcedureWorkspaceRequest,
   ReverseProcedureInstanceRequest,
 } from '@enterprise-platform/contracts-procedure-engine';
+import { fileDropGuardProps } from '@enterprise-platform/shared-ui';
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadOrganization } from '../organization-api';
@@ -466,6 +467,7 @@ export function ProcedureInstanceDrawer({
         aria-modal="true"
         aria-label={instance ? `Xử lý hồ sơ ${instance.code}` : 'Xử lý hồ sơ'}
         tabIndex={-1}
+        {...fileDropGuardProps}
       >
         <header className={styles.head}>
           <div className={styles.headText}>

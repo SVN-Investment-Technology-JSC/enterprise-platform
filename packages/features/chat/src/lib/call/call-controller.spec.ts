@@ -164,7 +164,8 @@ describe('CallController: gọi đi', () => {
     controller.beginStart(CONV, 'audio', 'Bình');
     await controller.confirmPreview({ micOn: true, cameraOn: false });
     expect(controller.getSnapshot().phase).toBe('ended');
-    expect(controller.getSnapshot().ended).toEqual({ text: 'Người này đang trong một cuộc gọi khác.', reason: 'busy' });
+    // Như Zalo: máy bận thì có "Gọi lại".
+    expect(controller.getSnapshot().ended).toEqual({ text: 'Người này đang trong một cuộc gọi khác.', reason: 'busy', canRedial: true });
     expect(rooms).toHaveLength(0);
     controller.dismissEnded();
     expect(controller.getSnapshot().phase).toBe('idle');
@@ -179,21 +180,32 @@ describe('CallController: gọi đi', () => {
     expect(rooms).toHaveLength(0);
   });
 
-  it('không nối được LiveKit: rời cuộc gọi phía máy chủ và báo lỗi, không kẹt ở "đang vào"', async () => {
-    const { controller, calls } = setup();
-    // Phòng giả lỗi khi nối.
-    (controller as unknown as { deps: { createRoom: unknown } }).deps.createRoom = (handlers: CallRoomHandlers) => {
-      const room = new FakeRoom(handlers);
-      room.connect = async () => {
-        throw new Error('down');
+  it('không nối được LiveKit sau mọi lần thử: rời cuộc gọi phía máy chủ, báo "không kết nối được" kèm Gọi lại, không kẹt ở "đang vào"', async () => {
+    jest.useFakeTimers();
+    try {
+      const { controller, calls } = setup();
+      let attempts = 0;
+      // Phòng giả lỗi khi nối.
+      (controller as unknown as { deps: { createRoom: unknown } }).deps.createRoom = (handlers: CallRoomHandlers) => {
+        const room = new FakeRoom(handlers);
+        room.connect = async () => {
+          attempts += 1;
+          throw new Error('down');
+        };
+        return room;
       };
-      return room;
-    };
-    controller.beginStart(CONV, 'audio', 'Bình');
-    await controller.confirmPreview({ micOn: true, cameraOn: false });
-    expect(controller.getSnapshot().phase).toBe('idle');
-    expect(controller.getSnapshot().error).toContain('máy chủ cuộc gọi');
-    expect(calls).toContain('end:call-1:');
+      controller.beginStart(CONV, 'audio', 'Bình');
+      const done = controller.confirmPreview({ micOn: true, cameraOn: false });
+      await jest.advanceTimersByTimeAsync(5_000);
+      await done;
+      expect(attempts).toBe(3);
+      expect(controller.getSnapshot().phase).toBe('ended');
+      expect(controller.getSnapshot().ended).toMatchObject({ reason: 'join_timeout', canRedial: true });
+      expect(controller.getSnapshot().ended?.text).toContain('máy chủ cuộc gọi');
+      expect(calls).toContain('end:call-1:');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('đang trong cuộc gọi hoặc tính năng tắt thì không bắt đầu cuộc khác', async () => {

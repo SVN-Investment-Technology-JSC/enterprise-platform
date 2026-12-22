@@ -4,7 +4,7 @@
 import type { CorrespondenceConfig } from '@enterprise-platform/contracts-correspondence';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { loadLetter } from '../correspondence-api';
-import { LetterDrawer } from './letter-drawer';
+import { LetterDrawer, stepStatus } from './letter-drawer';
 
 jest.mock('../correspondence-api', () => ({
   ...jest.requireActual('../correspondence-api'),
@@ -56,5 +56,19 @@ describe('LetterDrawer', () => {
     const { onClose } = open();
     fireEvent.click(screen.getByRole('button', { name: 'Đóng' }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('stepStatus (nhãn trạng thái bước)', () => {
+  it('bước phòng ban xử lý đang chạy là "Đang xử lý", không phải "Đang chờ duyệt"', () => {
+    expect(stepStatus({ status: 'active', type: 'process' }).label).toBe('Đang xử lý');
+    expect(stepStatus({ status: 'active', type: 'check' }).label).toBe('Đang kiểm tra');
+    expect(stepStatus({ status: 'active', type: 'approve' }).label).toBe('Đang chờ duyệt');
+  });
+
+  it('bước vừa bị trả lại là "Không đạt"; đã xong là "Đạt"; chưa tới là "Chưa tới"', () => {
+    expect(stepStatus({ status: 'waiting', type: 'approve', decision: 'returned' }).label).toBe('Không đạt');
+    expect(stepStatus({ status: 'done', type: 'approve', decision: 'approved' }).label).toBe('Đạt');
+    expect(stepStatus({ status: 'waiting', type: 'approve' }).label).toBe('Chưa tới');
   });
 });

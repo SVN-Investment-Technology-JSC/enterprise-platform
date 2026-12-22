@@ -6,6 +6,8 @@ import type { CallChatMessage } from '@enterprise-platform/contracts-realtime';
  */
 
 export type CallConnection = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
+/** Vì sao rời phòng LiveKit (xem {@link CallRoomHandlers.onDisconnected}). */
+export type CallRoomLeaveReason = 'removed' | 'closed' | 'lost' | 'replaced';
 export type CallDeviceKind = 'audioinput' | 'videoinput' | 'audiooutput';
 /** Chất lượng đường truyền của một người do LiveKit đo (mất gói, trễ, giật). */
 export type CallQuality = 'excellent' | 'good' | 'poor' | 'lost' | 'unknown';
@@ -24,6 +26,10 @@ export interface CallParticipantView {
   readonly screenTrack?: AttachableTrack;
   /** Chất lượng mạng của người này; vắng = chưa đo. */
   readonly quality?: CallQuality;
+  /** Người này có phát micro không (đã công bố luồng tiếng, kể cả đang tắt tiếng). Vắng ở phòng giả cũ. */
+  readonly audioPublished?: boolean;
+  /** Đã nhận được luồng tiếng của người này về máy mình (chỉ người khác): tiếng đã thông. Vắng ở phòng giả cũ. */
+  readonly audioReceived?: boolean;
 }
 
 export interface AttachableTrack {
@@ -57,8 +63,11 @@ export interface CallRoomHandlers {
   readonly onFileDone: (id: string, blob: Blob) => void;
   readonly onFileFailed: (id: string) => void;
   readonly onConnection: (state: CallConnection) => void;
-  /** Bị đưa ra khỏi phòng (mời ra, đóng phòng, mất kết nối hẳn). */
-  readonly onDisconnected: (reason: 'removed' | 'closed' | 'lost') => void;
+  /**
+   * Bị đưa ra khỏi phòng: `removed` (mời ra, đóng phòng), `closed` (chính mình rời), `lost` (mất kết nối hẳn), `replaced` (cùng tài khoản vừa vào phòng ở
+   * thiết bị/cửa sổ khác: LiveKit đá kết nối cũ ra; KHÔNG được vào lại, nếu không hai nơi đá nhau mãi).
+   */
+  readonly onDisconnected: (reason: CallRoomLeaveReason) => void;
   readonly onDeviceError: (error: unknown, kind: CallDeviceKind | undefined) => void;
   /**
    * Trình duyệt CHẶN phát tiếng (chính sách tự phát: trang chưa có thao tác của người dùng, hay gặp ở cửa sổ cuộc gọi vừa mở bằng "Nhận"):
@@ -113,13 +122,22 @@ export const CALL_SCREEN_MAX_BITRATE = 2_500_000;
  */
 class LazyCallRoom implements CallRoom {
   private real: CallRoom | null = null;
+  /** Đã bị bỏ (hết thời gian chờ nối, cuộc gọi kết thúc) trong lúc còn đang nạp thư viện / đang nối: không được nối tiếp ngầm. */
+  private closed = false;
 
   constructor(private readonly handlers: CallRoomHandlers) {}
 
   async connect(url: string, token: string, media: JoinMedia): Promise<void> {
     const { createRealLiveKitRoom } = await loadLiveKit();
-    this.real = createRealLiveKitRoom(this.handlers);
-    await this.real.connect(url, token, media);
+    if (this.closed) throw new Error('Phòng cuộc gọi đã đóng.');
+    const real = createRealLiveKitRoom(this.handlers);
+    this.real = real;
+    await real.connect(url, token, media);
+    if (this.closed) {
+      // Bị bỏ giữa lúc đang nối: đóng ngay phòng vừa nối xong (không để một kết nối ma nghe/phát tiếng).
+      real.disconnect();
+      throw new Error('Phòng cuộc gọi đã đóng.');
+    }
   }
 
   startAudio(): Promise<void> {
@@ -127,6 +145,7 @@ class LazyCallRoom implements CallRoom {
   }
 
   disconnect(): void {
+    this.closed = true;
     this.real?.disconnect();
   }
 

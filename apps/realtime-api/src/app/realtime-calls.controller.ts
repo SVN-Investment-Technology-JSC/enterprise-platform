@@ -11,9 +11,29 @@ import {
   type CallState,
   type CallTokenResponse,
 } from '@enterprise-platform/contracts-realtime';
-import { Body, Controller, ForbiddenException, Get, Header, HttpCode, HttpException, HttpStatus, Inject, NotFoundException, Optional, Param, Post, Req, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import {
+  Body,
+  ConflictException,
+  Controller,
+  ForbiddenException,
+  Get,
+  Header,
+  HttpCode,
+  HttpException,
+  HttpStatus,
+  Inject,
+  NotFoundException,
+  Optional,
+  Param,
+  Post,
+  Req,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import type { Request } from 'express';
 import { RealtimeCalls, type CallEmitter } from './realtime-calls';
+import { CALL_CLIENT_EVENTS_MAX_BYTES } from './realtime-call-telemetry';
+import { readJsonBody } from './realtime-http-body';
 import { callTokenTtlSeconds, createCallToken, liveKitConfig } from './realtime-livekit';
 import type { RealtimeAuthClient } from './realtime-runtime';
 import { REALTIME_AUTH_CLIENT } from './realtime-tokens';
@@ -35,8 +55,9 @@ export class RealtimeCallsController {
     @Inject(REALTIME_AUTH_CLIENT) private readonly auth: RealtimeAuthClient,
     private readonly calls: RealtimeCalls,
     @Optional() @Inject(MeetingGuestTokens) private readonly guestTokens?: MeetingGuestTokens | null,
-    @Optional() private readonly gateway?: RealtimeGateway | null,
-    @Optional() private readonly origins?: RealtimeOriginPolicy | null,
+    // @Inject bắt buộc: không có nó TypeScript ghi kiểu `X | null` thành Object và Nest tiêm undefined (REST không báo ai, không kiểm Origin).
+    @Optional() @Inject(RealtimeGateway) private readonly gateway?: RealtimeGateway | null,
+    @Optional() @Inject(RealtimeOriginPolicy) private readonly origins?: RealtimeOriginPolicy | null,
   ) {}
 
   /** Giao diện hỏi trước khi hiện nút gọi. */
@@ -115,6 +136,7 @@ export class RealtimeCallsController {
     if (!config) throw new ServiceUnavailableException('Tính năng gọi chưa được cấu hình.');
     const allowed = await this.calls.authorizeToken(principal, callId);
     if (!allowed.ok) {
+      if (allowed.error === 'answered_elsewhere') throw new ConflictException({ statusCode: 409, ok: false, error: allowed.error, code: allowed.error, message: allowed.message });
       if (allowed.error === 'forbidden') throw new ForbiddenException(allowed.message);
       if (allowed.error === 'not_found' || allowed.error === 'ended') throw new NotFoundException(allowed.message);
       throw new ServiceUnavailableException(allowed.message);
@@ -141,6 +163,8 @@ export class RealtimeCallsController {
     } catch {
       return failure('unavailable', 'Chưa xử lý được cuộc gọi, vui lòng thử lại.');
     }
+    // Đã nhận ở thiết bị khác của chính người này: 409, KHÔNG cấp thẻ (thân vẫn đúng dạng `{ ok: false, error, message }`).
+    if (!ack.ok && ack.error === 'answered_elsewhere') throw new ConflictException({ statusCode: 409, ok: false, error: ack.error, code: ack.error, message: ack.message });
     if (!ack.ok) return ack;
     try {
       const token = await this.issueToken({ principal }, ack.call, ack.call.hostId === principal.userId, 'accept');
@@ -173,6 +197,22 @@ export class RealtimeCallsController {
     if (!caller.ok) return caller.failure;
     const principal = caller.guest ? guestAsPrincipal(caller.guest) : caller.principal;
     return this.simple(() => this.calls.end(principal, { callId }, this.emitter(), 'rest'));
+  }
+
+  /**
+   * Mốc đo đạc của máy khách (hợp đồng `CallClientEventsRequest`, contracts-realtime `call-telemetry.ts`): mỗi mốc một dòng `call.client` trong nhật ký. Luôn
+   * 204: sai dạng, không thuộc cuộc gọi, quá tần suất thì bỏ lặng lẽ (đo đạc không được làm phiền cuộc gọi). Đăng nhập như các đường `calls/*` (cả khách vào
+   * họp); `Origin` lạ thì 403. Nhận cả thân `text/plain` (gửi bằng `sendBeacon` lúc đóng trang).
+   */
+  @Post('calls/:callId/events')
+  @HttpCode(204)
+  @Header('Cache-Control', 'no-store')
+  async events(@Req() request: Request, @Param('callId') callId: string, @Body() body: unknown): Promise<void> {
+    const caller = await this.member(request, true);
+    if (!caller.ok) return;
+    const principal = caller.guest ? guestAsPrincipal(caller.guest) : caller.principal;
+    const payload = await readJsonBody(request, body, CALL_CLIENT_EVENTS_MAX_BYTES);
+    await this.calls.clientEvents({ tenantId: principal.tenantId, userId: principal.userId }, callId, payload, this.emitter());
   }
 
   /** Nhịp tim không cần socket (như socket `call.heartbeat`): giữ người đang trong cuộc khi socket chưa nối lại được. */

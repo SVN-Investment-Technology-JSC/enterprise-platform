@@ -5,7 +5,7 @@ import {
   type ProcedureAttachment,
   type ProcedureInstance,
 } from '@enterprise-platform/contracts-procedure-engine';
-import { SearchableSelect, formatDateTime } from '@enterprise-platform/shared-ui';
+import { FileDropZone, SearchableSelect, formatDateTime, toast } from '@enterprise-platform/shared-ui';
 import { Download, Eye, FilePlus, FileText, Trash2 } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useFilePreview } from '../file-preview/file-preview-dialog';
@@ -18,6 +18,9 @@ function formatSize(bytes?: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
+
+/** Định dạng nhận khi bổ sung tài liệu: dùng chung cho nút chọn tệp và kéo thả. */
+const SUPPLEMENT_ACCEPT = '.jpg,.jpeg,.png,.pdf,.docx,.xlsx,.txt,.csv';
 
 /** Thẻ nguồn của tệp: tải ở bước nào, bổ sung ngoài bước, hay do hệ thống sinh. */
 export function attachmentOriginTag(
@@ -85,8 +88,18 @@ export function AttachmentPanel({
     [mine, stepFilter, history],
   );
 
+  // Kéo tệp từ máy thả vào khung = bấm "Bổ sung tài liệu" rồi chọn các tệp đó (cùng định dạng nhận).
   return (
-    <article className={styles.panel}>
+    <FileDropZone
+      as="article"
+      className={styles.panel}
+      disabled={!canSupplement || supplementing}
+      accept={SUPPLEMENT_ACCEPT}
+      onFiles={(files) => {
+        for (const file of files) onSupplement?.(file);
+      }}
+      onNotice={(message) => toast.warning(message)}
+    >
       <header className={styles.panelHead}>
         <div>
           <h3 className={styles.panelTitle}>Tệp &amp; Tài liệu đính kèm</h3>
@@ -99,7 +112,7 @@ export function AttachmentPanel({
               type="file"
               hidden
               multiple
-              accept=".jpg,.jpeg,.png,.pdf,.docx,.xlsx,.txt,.csv"
+              accept={SUPPLEMENT_ACCEPT}
               onChange={(event) => {
                 for (const file of Array.from(event.target.files ?? [])) onSupplement?.(file);
                 event.target.value = '';
@@ -109,6 +122,7 @@ export function AttachmentPanel({
               type="button"
               className={styles.fileActionBtn}
               disabled={supplementing}
+              title="Chọn tệp, hoặc kéo thả tệp vào khung này"
               onClick={() => picker.current?.click()}
             >
               <FilePlus size={13} strokeWidth={2} />
@@ -227,6 +241,6 @@ export function AttachmentPanel({
       {deleting && onDelete ? (
         <DeleteAttachmentDialog file={deleting} onClose={() => setDeleting(undefined)} onDelete={onDelete} />
       ) : null}
-    </article>
+    </FileDropZone>
   );
 }

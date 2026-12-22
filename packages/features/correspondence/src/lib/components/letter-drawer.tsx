@@ -438,6 +438,17 @@ const STEP_STATUS: Readonly<Record<LetterStep['status'], { label: string; tone: 
   skipped: { label: 'Dừng', tone: 'tone-muted' },
 };
 
+/**
+ * Nhãn trạng thái một bước. Bước đang chạy: bước phòng ban xử lý là "Đang xử lý" (chờ phòng ban gửi kết quả), văn thư kiểm tra là
+ * "Đang kiểm tra"; chỉ bước duyệt mới là "Đang chờ duyệt". Bước vừa bị trả lại (chưa chạy lại xong) là "Không đạt".
+ */
+export function stepStatus(step: Pick<LetterStep, 'status' | 'type' | 'decision'>): { label: string; tone: string } {
+  if (step.decision === 'returned' && step.status !== 'done') return { label: 'Không đạt', tone: 'tone-danger' };
+  if (step.status === 'active' && step.type === 'process') return { label: 'Đang xử lý', tone: 'tone-warning' };
+  if (step.status === 'active' && step.type === 'check') return { label: 'Đang kiểm tra', tone: 'tone-warning' };
+  return STEP_STATUS[step.status];
+}
+
 /** Kết quả từng bước duyệt: ai duyệt, đạt hay không đạt (trả lại), ý kiến. */
 function StepsSection({ steps }: { readonly steps: readonly LetterStep[] }) {
   return (
@@ -446,7 +457,7 @@ function StepsSection({ steps }: { readonly steps: readonly LetterStep[] }) {
       <div className={styles.list}>
         {steps.map((step) => {
           const returned = step.decision === 'returned' && step.status !== 'done';
-          const status = returned ? { label: 'Không đạt', tone: 'tone-danger' } : STEP_STATUS[step.status];
+          const status = stepStatus(step);
           return (
             <div key={step.id} className={styles.listRow}>
               <div className={styles.listMain}>

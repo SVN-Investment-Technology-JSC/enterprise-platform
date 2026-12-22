@@ -190,6 +190,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0066-connect-tin-chao-qr-cong-ty', path: 'tenant/core/0066-connect-tin-chao-qr-cong-ty.sql' },
   { version: '0067-connect-goi-khach', path: 'tenant/core/0067-connect-goi-khach.sql' },
   { version: '0068-connect-ip-goc', path: 'tenant/core/0068-connect-ip-goc.sql' },
+  // Trả lời đúng một ảnh/tệp của tin (chat nội bộ và SVN Connect): cột `reply_to_attachment_id` có thể rỗng.
+  { version: '0069-chat-tra-loi-anh', path: 'tenant/core/0069-chat-tra-loi-anh.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

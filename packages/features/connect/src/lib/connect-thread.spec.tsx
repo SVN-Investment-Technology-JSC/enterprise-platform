@@ -138,6 +138,44 @@ describe('ConnectThread (cổng khách) dựng bằng bong bóng / ô soạn c�
     await waitFor(() => expect(b.markRead).toHaveBeenCalledTimes(2));
   });
 
+  it('trả lời một ảnh trong album: nút "Trả lời ảnh này" trên ảnh 2, khung trả lời "Ảnh 2/3", gửi kèm replyToAttachmentId', async () => {
+    const photo = (id: string) => ({ id, fileName: `${id}.jpg`, contentType: 'image/jpeg', sizeBytes: 10, isImage: true });
+    const b = backend([msg({ id: 'm-album', body: '', attachments: [photo('p1'), photo('p2'), photo('p3')] })]);
+    view(b);
+    const buttons = await screen.findAllByRole('button', { name: 'Trả lời ảnh này' });
+    expect(buttons).toHaveLength(3);
+    fireEvent.click(buttons[1]);
+    expect(screen.getByText('Ảnh 2/3')).toBeTruthy();
+    expect(document.querySelector('[data-reply-attachment-id="p2"]')).not.toBeNull();
+    const box = screen.getByRole('textbox', { name: 'Nhập tin nhắn' });
+    fireEvent.change(box, { target: { value: 'ảnh này' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(b.send).toHaveBeenCalledWith('c1', expect.objectContaining({ body: 'ảnh này', replyToId: 'm-album', replyToAttachmentId: 'p2' })));
+  });
+
+  it('trích dẫn tin trả lời ảnh: ghi "Ảnh 3/3", ảnh thu nhỏ lấy qua API tệp của khách; bấm thì nháy đúng ảnh', async () => {
+    const photo = (id: string) => ({ id, fileName: `${id}.jpg`, contentType: 'image/jpeg', sizeBytes: 10, isImage: true });
+    const album = msg({ id: 'm-album', body: '', attachments: [photo('p1'), photo('p2'), photo('p3')] });
+    const reply = msg({
+      id: 'm-reply', senderId: 'cus-1', senderType: 'customer', senderName: 'Anh Nam', body: 'cái này', createdAt: '2026-12-16T09:06:00Z',
+      replyTo: { id: 'm-album', senderId: 'staff-1', excerpt: '[Ảnh 3/3]', text: '', isDeleted: false, hasAttachments: true, attachment: { id: 'p3', isImage: true, fileName: 'p3.jpg', contentType: 'image/jpeg' }, attachmentIndex: 2, attachmentCount: 3 },
+    });
+    const b = backend([album, reply]);
+    const original = (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver;
+    // Không có IntersectionObserver: ảnh coi như đã cuộn tới (xin URL ngay).
+    (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = undefined;
+    try {
+      view(b);
+      const quote = await screen.findByRole('button', { name: /Ảnh 3\/3/ });
+      await waitFor(() => expect(quote.querySelector('[data-reply-attachment-id="p3"] img')?.getAttribute('src')).toBe('https://files.test/a1'));
+      expect(b.attachmentUrl).toHaveBeenCalledWith('p3');
+      fireEvent.click(quote);
+      expect(document.querySelector('[data-message-id="m-album"] [data-attachment-id="p3"]')?.className).toMatch(/attachmentFlash/);
+    } finally {
+      (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = original;
+    }
+  });
+
   it('nhân viên đang chat là người gửi tin nhân viên gần nhất; chưa có tin thì nhân viên đầu tiên trong hội thoại', () => {
     expect(currentAgent([msg({ senderId: 's1', senderName: 'A' }), msg({ senderId: 'c', senderType: 'customer' }), msg({ senderId: 's2', senderName: 'B' })] as never, [])).toEqual({ id: 's2', name: 'B' });
     expect(currentAgent([], people as never)).toEqual({ id: 'staff-1', name: 'Nhân viên An' });

@@ -177,12 +177,40 @@ export interface ChatReactionSummary {
   readonly userIds: readonly string[];
 }
 
+/** Ảnh/tệp của tin gốc được trích trong tin trả lời: đủ để vẽ ảnh thu nhỏ (qua đường lấy URL tệp sẵn có, kiểm quyền như xem ảnh) hoặc biểu tượng + tên tệp. */
+export interface ChatReplyAttachment {
+  readonly id: string;
+  readonly isImage: boolean;
+  readonly fileName: string;
+  readonly contentType: string;
+}
+
+/**
+ * Trích dẫn tin gốc trong tin trả lời (như Zalo). Các trường sau `hasAttachments` là THÊM sau (trả lời đúng một ảnh trong album): vắng ở
+ * máy chủ cũ, app cũ bỏ qua được.
+ */
 export interface ChatReplyPreview {
   readonly id: string;
   readonly senderId: string;
+  /**
+   * Chữ trích của tin gốc. Tin gốc không có chữ mà có tệp: máy chủ điền nhãn thay thế (`[Ảnh]`, `[Ảnh 3/6]`, `[Tệp] bao-gia.pdf`; xem
+   * `chatReplyFallbackExcerpt`) để app bản cũ (chỉ đọc `excerpt`) không hiện ô trống. App mới đọc `text` + `attachment`. Rỗng khi tin gốc đã thu hồi.
+   */
   readonly excerpt: string;
   readonly isDeleted: boolean;
   readonly hasAttachments: boolean;
+  /** Chữ THẬT của tin gốc (đã rút gọn), rỗng khi tin gốc chỉ có tệp. Vắng ở máy chủ cũ: dùng `excerpt`. */
+  readonly text?: string;
+  /**
+   * Ảnh/tệp được trả lời: ảnh người trả lời đã chọn trong album (`SendChatMessageRequest.replyToAttachmentId`); không chọn mà tin gốc có
+   * tệp thì là ảnh đầu (không có ảnh thì tệp đầu), kể cả tin trả lời gửi trước khi có tính năng này. `null` khi tin gốc đã thu hồi, không
+   * có tệp, hoặc ảnh đã chọn không còn.
+   */
+  readonly attachment?: ChatReplyAttachment | null;
+  /** Vị trí (tính từ 0) của `attachment` giữa các tệp CÙNG LOẠI của tin gốc (ảnh với ảnh, tệp khác với tệp khác), theo thứ tự gửi. */
+  readonly attachmentIndex?: number;
+  /** Số tệp cùng loại với `attachment` trong tin gốc (album 6 ảnh: 6), để ghi "Ảnh 3/6". */
+  readonly attachmentCount?: number;
 }
 
 /**
@@ -191,6 +219,7 @@ export interface ChatReplyPreview {
  * - người gọi (`initiatorId` = mình): có `answeredAt` thì "đã gọi, <thời lượng>"; không thì `endReason` `cancelled` = "đã huỷ", `declined` = "bị từ chối",
  *   `busy` = "máy bận", còn lại (`timeout`) = "không trả lời";
  * - người được mời: trạng thái của mình `left` (đã nghe máy) = "cuộc gọi, <thời lượng>", `declined` = "đã từ chối", `missed`/`busy`/`invited` = "cuộc gọi nhỡ".
+ * - `endReason: 'join_timeout'` (đã nhận máy nhưng không nối được tiếng): cả hai bên thấy "Không kết nối được" (kèm "Gọi lại"), không tính thời lượng.
  * `participants[].status` là trạng thái CUỐI: `left` (đã vào cuộc; người gọi cũng `left`), `declined` (từ chối, hoặc bấm kết thúc khi đang đổ chuông),
  * `missed` (hết chuông/người gọi huỷ), `busy`, `invited`, `joined`.
  */
@@ -202,9 +231,10 @@ export interface ChatCallMeta {
   readonly startedAt: string;
   readonly answeredAt: string | null;
   readonly endedAt: string;
-  /** Thời lượng đàm thoại (giây, từ lúc có người nhận); 0 khi không ai nhận. */
+  /** Thời lượng đàm thoại (giây, từ lúc hai bên có tiếng; máy chủ cũ / không theo dõi được phòng: từ lúc có người nhận); 0 khi không ai nhận hoặc `failed`. */
   readonly durationSeconds: number;
-  readonly endReason: 'hangup' | 'cancelled' | 'declined' | 'timeout' | 'busy' | 'host_ended';
+  /** `failed`: đã nhận máy nhưng không nối được tiếng ("Không kết nối được"); bản app cũ chưa biết thì hiện như lý do lạ. */
+  readonly endReason: 'hangup' | 'cancelled' | 'declined' | 'timeout' | 'busy' | 'host_ended' | 'join_timeout';
   readonly participants: readonly { readonly userId: string; readonly status: 'invited' | 'joined' | 'declined' | 'missed' | 'left' | 'busy' }[];
 }
 
@@ -607,6 +637,11 @@ export interface SendChatMessageRequest {
   readonly sticker?: string;
   readonly mentions?: readonly string[];
   readonly replyToId?: string | null;
+  /**
+   * Trả lời đúng MỘT ảnh/tệp của tin `replyToId` (một ảnh trong album). Phải là tệp của chính tin đó (sai thì 400; tin gốc đã thu hồi thì
+   * bỏ qua). Vắng: trả lời cả tin (trích dẫn lấy ảnh đầu).
+   */
+  readonly replyToAttachmentId?: string | null;
   readonly attachmentIds?: readonly string[];
   readonly clientId?: string;
 }

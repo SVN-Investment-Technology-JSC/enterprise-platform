@@ -1,6 +1,6 @@
 'use client';
 
-import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatPerson, type ChatReaction } from '@enterprise-platform/contracts-chat';
+import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatPerson, type ChatReaction, type ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
 import type { ConnectConversationView, ConnectMessagePage, ConnectMessageView, ConnectPerson } from '@enterprise-platform/contracts-connect';
 import {
   ChatDateDivider,
@@ -247,6 +247,8 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   const [loadError, setLoadError] = useState<string>();
   const [error, setError] = useState<string | null>(null);
   const [replyTo, setReplyTo] = useState<ConnectMessageView | null>(null);
+  /** Ảnh/tệp cụ thể của `replyTo` đang được trả lời (một ảnh trong album); null là cả tin. */
+  const [replyAttachment, setReplyAttachment] = useState<string | null>(null);
   const [editing, setEditing] = useState<ConnectMessageView | null>(null);
   const [searching, setSearching] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -287,6 +289,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     setOlder([]);
     olderLoaded.current = false;
     setReplyTo(null);
+    setReplyAttachment(null);
     setEditing(null);
     atBottom.current = true;
     void load();
@@ -402,10 +405,17 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     void backend.attachmentUrl(attachment.id).then((value) => window.open(value.url, '_blank', 'noopener,noreferrer')).catch(() => setError('Không mở được tệp.'));
   }, [backend]);
   const download = useCallback((attachment: ChatAttachmentView) => downloadConnectFile(backend, attachment.id, attachment.fileName), [backend]);
+  /** Ảnh thu nhỏ trong trích dẫn và khung "Đang trả lời": đúng đường lấy tệp của Connect (kiểm người xem ở trong hội thoại). */
+  const thumbUrl = useCallback((attachment: ChatReplyAttachment) => resolveUrl({ ...attachment, sizeBytes: 0 }), [resolveUrl]);
+  const startReply = useCallback((message: ConnectMessageView, attachmentId?: string | null) => {
+    setEditing(null);
+    setReplyTo(message);
+    setReplyAttachment(attachmentId ?? null);
+  }, []);
 
   const jumpTo = useCallback(
-    async (messageId: string) => {
-      if (flashMessage(scroller.current, messageId)) return;
+    async (messageId: string, attachmentId?: string | null) => {
+      if (flashMessage(scroller.current, messageId, attachmentId)) return;
       let more = hasMore;
       for (let page = 0; page < MAX_JUMP_PAGES && more; page += 1) {
         const loaded = await loadOlder();
@@ -413,7 +423,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
         if (loaded.some((m) => m.id === messageId)) break;
       }
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      if (!flashMessage(scroller.current, messageId)) throw new Error('Không mở được tin nhắn này (tin đã thu hồi hoặc quá cũ).');
+      if (!flashMessage(scroller.current, messageId, attachmentId)) throw new Error('Không mở được tin nhắn này (tin đã thu hồi hoặc quá cũ).');
     },
     [hasMore, loadOlder],
   );
@@ -448,8 +458,15 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   );
 
   const submit = async (value: ComposerSubmit) => {
-    await backend.send(conversationId, { body: value.body, attachmentIds: value.attachments.map((a) => a.id), replyToId: value.replyTo?.id ?? null, clientId: crypto.randomUUID() });
+    await backend.send(conversationId, {
+      body: value.body,
+      attachmentIds: value.attachments.map((a) => a.id),
+      replyToId: value.replyTo?.id ?? null,
+      ...(value.replyTo && value.replyAttachmentId ? { replyToAttachmentId: value.replyAttachmentId } : {}),
+      clientId: crypto.randomUUID(),
+    });
     setReplyTo(null);
+    setReplyAttachment(null);
     atBottom.current = true;
     await load();
     onChanged?.();
@@ -506,12 +523,10 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
         nameOf={nameOf}
         status={m.id === lastMineId ? deliveryStatus(m, data?.members ?? [], meId) : undefined}
         pinned={pinned.has(m.id)}
-        onReply={(message) => {
-          setEditing(null);
-          setReplyTo(message as ConnectMessageView);
-        }}
+        onReply={(message, attachmentId) => startReply(message as ConnectMessageView, attachmentId)}
         onEdit={(message) => {
           setReplyTo(null);
+          setReplyAttachment(null);
           setEditing(message as ConnectMessageView);
         }}
         onRecall={(message) => void run(() => backend.recall(message.id))}
@@ -519,8 +534,10 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
         onPin={canPin ? (message, pin) => void run(() => backend.pin(message.id, pin)) : undefined}
         onCopy={(message) => void navigator.clipboard?.writeText(message.body).catch(() => undefined)}
         onForward={otherTargets.length > 0 ? (message) => setForwarding(message as ConnectMessageView) : undefined}
-        onJump={(id) => void jumpTo(id).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.'))}
+        onJump={(id, attachmentId) => void jumpTo(id, attachmentId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.'))}
         onDownloadAttachment={download}
+        replyThumbUrl={thumbUrl}
+        replyPerAttachment
         editWindowMinutes={CHAT_EDIT_WINDOW_MINUTES}
         renderAvatar={(id) => <SenderAvatar conversationId={conversationId} id={id} name={nameOf(id)} staff={isStaff(id)} size={30} />}
         renderReaderAvatar={(id) => <SenderAvatar conversationId={conversationId} id={id} name={nameOf(id)} staff={isStaff(id)} size={16} />}
@@ -530,7 +547,12 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
           const files = message.attachments.filter((a) => !a.isImage && !media.includes(a));
           return (
             <>
-              <ChatImageGrid attachments={images} resolveUrl={resolveUrl} onOpen={(attachment, url) => setViewer({ attachment, url, messageId: message.id })} />
+              <ChatImageGrid
+                attachments={images}
+                resolveUrl={resolveUrl}
+                onOpen={(attachment, url) => setViewer({ attachment, url, messageId: message.id })}
+                onReplyImage={(attachment) => startReply(message as ConnectMessageView, attachment.id)}
+              />
               {media.length > 0 ? (
                 <div className={cx.players}>
                   {media.map((a) => <Attachment key={a.id} backend={backend} id={a.id} name={a.fileName} isImage={false} contentType={a.contentType} />)}
@@ -629,9 +651,12 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
             nameOf={nameOf}
             allowMentionAll={false}
             replyTo={replyTo}
+            replyAttachmentId={replyAttachment}
+            replyThumbUrl={thumbUrl}
             editing={editing}
             onCancelContext={() => {
               setReplyTo(null);
+              setReplyAttachment(null);
               setEditing(null);
             }}
             onSubmit={submit}
@@ -641,9 +666,16 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
               await load();
             }}
             onTyping={noop}
-            onSendSticker={async (stickerId, reply) => {
-              await backend.send(conversationId, { body: '', sticker: stickerId, replyToId: reply?.id ?? null, clientId: crypto.randomUUID() });
+            onSendSticker={async (stickerId, reply, attachmentId) => {
+              await backend.send(conversationId, {
+                body: '',
+                sticker: stickerId,
+                replyToId: reply?.id ?? null,
+                ...(reply && attachmentId ? { replyToAttachmentId: attachmentId } : {}),
+                clientId: crypto.randomUUID(),
+              });
               setReplyTo(null);
+              setReplyAttachment(null);
               atBottom.current = true;
               await load();
               onChanged?.();
@@ -702,9 +734,10 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
         </>
       ) : null}
 
-      {viewer ? <ImageLightbox url={viewer.url} attachment={viewer.attachment} download={download} gallery={gallery} onReply={() => {
+      {viewer ? <ImageLightbox url={viewer.url} attachment={viewer.attachment} download={download} gallery={gallery} onReply={(attachment) => {
+        // "Trả lời" trong màn xem ảnh: trả lời đúng ảnh đang xem.
         const target = messages.find((m) => m.id === viewer.messageId);
-        if (target) setReplyTo(target);
+        if (target) startReply(target, attachment.id);
       }} onClose={() => setViewer(null)} /> : null}
       {forwarding ? (
         <ForwardDialog

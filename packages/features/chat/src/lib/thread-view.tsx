@@ -15,11 +15,11 @@ import type { CoreChatSignal, CoreChatTyping } from '@enterprise-platform/contra
 import { sendRealtime, toast, useRealtimeEvent, useRealtimeStatus } from '@enterprise-platform/shared-ui';
 import { ArrowDown, ArrowLeft, Bell, BellOff, Lock, PanelRight, Search } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { downloadChatAttachment } from './attachments';
+import { chatReplyThumbUrl, downloadChatAttachment } from './attachments';
 import { chatApi } from './chat-api';
 import { useChat } from './chat-context';
 import { copyMessageBody } from './clipboard';
-import { deliveryStatus, mergeMessages, systemText, threadItems, type DeliveryStatus } from './chat-model';
+import { deliveryStatus, mergeMessages, replyPreviewOf, systemText, threadItems, type DeliveryStatus } from './chat-model';
 import { reconnectDelay } from './chat-refresh-plan';
 import styles from './chat.module.scss';
 import { Composer, type ComposerHandle, type ComposerSubmit } from './composer';
@@ -154,6 +154,8 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<readonly PendingMessage[]>([]);
   const [replyTo, setReplyTo] = useState<ChatMessageView | null>(null);
+  /** Ảnh/tệp cụ thể của `replyTo` đang được trả lời (một ảnh trong album); null là cả tin. */
+  const [replyAttachment, setReplyAttachment] = useState<string | null>(null);
   const [editing, setEditing] = useState<ChatMessageView | null>(null);
   const [typers, setTypers] = useState<ReadonlyMap<string, number>>(new Map());
   const [pins, setPins] = useState<readonly ChatPinnedMessageView[]>([]);
@@ -233,6 +235,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     setMembers([]);
     setPending([]);
     setReplyTo(null);
+    setReplyAttachment(null);
     setEditing(null);
     setTypers(new Map());
     setPins([]);
@@ -396,6 +399,8 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
 
   const allMessages = useMemo(() => [...messages, ...pending.map((item) => item.view)], [messages, pending]);
   const items = useMemo(() => threadItems(allMessages), [allMessages]);
+  // Tin đang được trả lời: nháp khôi phục chỉ giữ mã + chữ của tin; tin đã có trong dải tin thì dùng bản đầy đủ (có ảnh cho khung trả lời).
+  const replyMessage = useMemo(() => (replyTo ? (messages.find((message) => message.id === replyTo.id) ?? replyTo) : null), [messages, replyTo]);
 
   // Giữ vị trí khi chèn tin cũ lên trên; tự cuộn xuống khi có tin mới mà đang ở cuối.
   useLayoutEffect(() => {
@@ -433,12 +438,12 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   };
 
   /**
-   * Cuộn tới một tin và làm nháy nền. Tin chưa được tải (cũ hơn các trang đã có) thì tải lùi từng trang cho tới khi gặp; không
-   * gặp (tin đã thu hồi, trước mốc xoá lịch sử, hoặc quá xa) thì ném lỗi để nơi gọi báo.
+   * Cuộn tới một tin và làm nháy nền (có `attachmentId`: nháy viền đúng ảnh đó trong album). Tin chưa được tải (cũ hơn các trang đã có) thì
+   * tải lùi từng trang cho tới khi gặp; không gặp (tin đã thu hồi, trước mốc xoá lịch sử, hoặc quá xa) thì ném lỗi để nơi gọi báo.
    */
   const jumpTo = useCallback(
-    async (messageId: string) => {
-      if (flashMessage(scroller.current, messageId)) return;
+    async (messageId: string, attachmentId?: string | null) => {
+      if (flashMessage(scroller.current, messageId, attachmentId)) return;
       const element = scroller.current;
       let found = false;
       let more = live.current.hasMore;
@@ -456,7 +461,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
       }
       // Chờ React vẽ xong các tin vừa chèn rồi mới cuộn.
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      if (!flashMessage(scroller.current, messageId)) {
+      if (!flashMessage(scroller.current, messageId, attachmentId)) {
         throw new Error('Không mở được tin nhắn này (tin đã thu hồi, quá cũ hoặc trước lúc bạn xoá lịch sử).');
       }
     },
@@ -499,9 +504,8 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
         body: request.sticker ? CHAT_STICKER_FALLBACK_BODY : request.body,
         ...(request.sticker ? { sticker: request.sticker } : {}),
         mentions: request.mentions,
-        replyTo: request.replyTo
-          ? { id: request.replyTo.id, senderId: request.replyTo.senderId, excerpt: request.replyTo.body, isDeleted: false, hasAttachments: request.replyTo.attachments.length > 0 }
-          : null,
+        // Tin "đang gửi" đã có trích dẫn đúng ảnh được trả lời (dựng như máy chủ).
+        replyTo: request.replyTo ? replyPreviewOf(request.replyTo, request.replyAttachmentId) : null,
         attachments: request.attachments,
         reactions: [],
         systemEvent: null,
@@ -514,12 +518,14 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
       atBottom.current = true;
       setPending((current) => [...current.filter((item) => item.clientId !== clientId), { clientId, view, request, state: 'sending' }]);
       setReplyTo(null);
+      setReplyAttachment(null);
       try {
         const result = await chatApi.send(id, {
           body: request.sticker ? '' : request.body,
           ...(request.sticker ? { sticker: request.sticker } : {}),
           mentions: request.mentions,
           replyToId: request.replyTo?.id ?? null,
+          ...(request.replyTo && request.replyAttachmentId ? { replyToAttachmentId: request.replyAttachmentId } : {}),
           attachmentIds: request.attachments.map((attachment) => attachment.id),
           clientId,
         });
@@ -627,6 +633,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     setMessages([]);
     setPending([]);
     setReplyTo(null);
+    setReplyAttachment(null);
     setEditing(null);
     setHasMore(false);
     setLoading(false);
@@ -831,18 +838,20 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
                 nameOf={nameOf}
                 mentionNameOf={mentionNameOf}
                 status={statusOf(message)}
-                onReply={(target) => {
+                onReply={(target, attachmentId) => {
                   setEditing(null);
                   setReplyTo(target);
+                  setReplyAttachment(attachmentId ?? null);
                 }}
                 onEdit={(target) => {
                   setReplyTo(null);
+                  setReplyAttachment(null);
                   setEditing(target);
                 }}
                 onRecall={(target) => void recall(target)}
                 onReact={(target, reaction) => void react(target, reaction)}
                 onRetry={failed ? () => void send(failed.request, failed.clientId) : undefined}
-                onJump={(messageId) => void jumpTo(messageId).catch(() => undefined)}
+                onJump={(messageId, attachmentId) => void jumpTo(messageId, attachmentId).catch(() => undefined)}
                 onSetGroupAvatar={canSetAvatar ? setGroupAvatar : undefined}
                 onCopy={(target) => void copyMessageBody(target.body)}
                 onOpenDirect={(userId) => void openDirect(userId)}
@@ -901,24 +910,33 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
             people={mentionable}
             nameOf={nameOf}
             allowMentionAll={conversation.kind === 'company' || (conversation.kind === 'group' && conversation.memberCount >= 2)}
-            replyTo={replyTo}
+            replyTo={replyMessage}
+            replyAttachmentId={replyAttachment}
+            replyThumbUrl={chatReplyThumbUrl}
             editing={editing}
             onCancelContext={() => {
               setReplyTo(null);
+              setReplyAttachment(null);
               setEditing(null);
             }}
             onSubmit={(request) => send(request)}
             onSaveEdit={saveEdit}
             onTyping={onTyping}
             onSendLocation={sendLocation}
-            onSendSticker={(stickerId, reply) => send({ body: '', mentions: [], attachments: [], replyTo: reply, sticker: stickerId })}
+            onSendSticker={(stickerId, reply, attachmentId) =>
+              send({ body: '', mentions: [], attachments: [], replyTo: reply, ...(attachmentId ? { replyAttachmentId: attachmentId } : {}), sticker: stickerId })
+            }
             allowLiveLocation={conversation.kind !== 'company'}
             draftKind="chat"
             onRestoreContext={(context) => {
               if (context.editing) {
                 setReplyTo(null);
+                setReplyAttachment(null);
                 setEditing(context.editing);
-              } else setReplyTo(context.replyTo);
+              } else {
+                setReplyTo(context.replyTo);
+                setReplyAttachment(context.replyAttachmentId ?? null);
+              }
             }}
           />
         ) : (
