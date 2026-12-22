@@ -15,6 +15,7 @@ import {
   patchAntdElements,
   selectAntdOption,
 } from './antd-patch';
+import { withHudHitThrough } from './hud-hit-test';
 import {
   classifyElementRisk,
   extractElementLabel,
@@ -547,7 +548,9 @@ export class ErpScreenAgent {
           setMaskPassThrough(true);
           let classification;
           try {
-            classification = classifyElementRisk(element, confirmMode, { x: centerX, y: centerY });
+            classification = withHudHitThrough(() =>
+              classifyElementRisk(element, confirmMode, { x: centerX, y: centerY }),
+            );
           } catch (error) {
             setMaskPassThrough(false);
             throw error;

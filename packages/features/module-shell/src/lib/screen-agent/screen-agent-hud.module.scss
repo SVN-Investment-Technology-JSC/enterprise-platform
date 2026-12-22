@@ -1,264 +1,414 @@
-/* Thanh nổi điều khiển phiên Trợ lý thao tác màn hình và hộp xác nhận (Confirm Gate). */
-.hud {
+/* Trạng thái phiên Trợ lý thao tác màn hình, kiểu Dynamic Island: cùng dáng, màu và độ nảy với Trợ lý bên savinatestinghub. */
+$pill: 44px;
+$blue: #2563eb;
+$blue-deep: #1d4ed8;
+$ease-spring: cubic-bezier(0.3, 1.25, 0.5, 1);
+/* Lò xo damping 25, stiffness 300. */
+$spring: linear(0, 0.081, 0.258, 0.46, 0.644, 0.792, 0.9, 0.971, 1.013, 1.032, 1.038, 1.035, 1.029, 1.021, 1.014, 1.008, 1.004, 1.001, 1);
+
+.island {
   position: fixed;
   z-index: 2147483647;
-  bottom: 20px;
+  top: max(16px, calc(env(safe-area-inset-top, 0px) + 8px));
   left: 50%;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  max-width: min(760px, calc(100vw - 24px));
-  padding: 10px 14px;
+  overflow: hidden;
+  box-sizing: border-box;
+  width: $pill;
+  height: $pill;
   transform: translateX(-50%);
-  border: 1px solid var(--ept-neutral-200, #e5e7eb);
-  border-radius: 14px;
-  background: rgb(255 255 255 / 96%);
-  color: var(--ept-neutral-900, #111827);
-  box-shadow: 0 12px 32px rgb(15 23 42 / 16%), 0 2px 6px rgb(15 23 42 / 8%);
-  backdrop-filter: blur(10px);
+  border-radius: 22px;
+  background: linear-gradient(90deg, $blue, $blue-deep);
+  color: #ffffff;
+  box-shadow: 0 18px 40px rgb(15 23 42 / 28%), 0 4px 12px rgb(29 78 216 / 28%);
   font-size: 13px;
   line-height: 1.4;
-}
+  text-align: left;
+  transition: width 520ms $ease-spring, height 520ms $ease-spring, top 420ms $ease-spring;
+  animation: savinaIslandIn 520ms $ease-spring both;
 
-.hudConfirming {
-  border-color: #f59e0b;
-}
-
-.statusDot {
-  position: relative;
-  flex-shrink: 0;
-  width: 10px;
-  height: 10px;
-  border-radius: 999px;
-  background: #16a34a;
-
-  &::after {
-    content: '';
-    position: absolute;
-    inset: -4px;
-    border-radius: 999px;
-    background: rgb(22 163 74 / 28%);
-    animation: savinaScreenPulse 1.6s ease-out infinite;
+  @supports (transition-timing-function: linear(0, 1)) {
+    transition-timing-function: $spring;
+    animation-timing-function: $spring;
   }
 }
 
-.statusDotConfirming {
-  background: #d97706;
-
-  &::after {
-    background: rgb(217 119 6 / 30%);
-  }
+.leaving {
+  pointer-events: none;
+  animation: savinaIslandOut 260ms cubic-bezier(0.4, 0, 1, 1) both;
 }
 
-@keyframes savinaScreenPulse {
-  0% {
-    transform: scale(0.75);
-    opacity: 0.9;
-  }
-  70% {
-    transform: scale(1.65);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(1.65);
-    opacity: 0;
-  }
+/* Lúc Trợ lý dò phần tử dưới một điểm (chạy đồng bộ, không vẽ ra màn hình) thì viên thuốc không được che trang. */
+:global(html[data-screen-agent-hit-through]) .island,
+:global(html[data-screen-agent-hit-through]) .island * {
+  pointer-events: none !important;
 }
 
-.info {
-  display: flex;
-  flex: 1 1 220px;
-  flex-direction: column;
-  min-width: 0;
-  gap: 2px;
-}
-
-.headerRow {
+.header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  height: $pill;
+  padding: 0 8px 0 5px;
+  user-select: none;
+  cursor: pointer;
 }
 
-.task {
-  overflow: hidden;
-  font-weight: 600;
-  color: var(--ept-neutral-900, #111827);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.stepBadge {
+.badge {
+  position: relative;
+  display: grid;
   flex-shrink: 0;
-  padding: 1px 7px;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+}
+
+.ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  fill: none;
+  stroke: rgb(255 255 255 / 28%);
+  stroke-width: 2;
+
+  circle + circle {
+    stroke: #ffffff;
+    stroke-dasharray: 1;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 500ms ease-out;
+  }
+}
+
+.badgeIcon {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  width: 26px;
+  height: 26px;
   border-radius: 999px;
-  background: var(--ept-neutral-100, #f3f4f6);
-  color: var(--ept-neutral-700, #374151);
-  font-size: 11px;
+  background: #ffffff;
+  color: $blue-deep;
+
+  > svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentcolor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  // Icon thương hiệu tự có màu và nền, không thừa hưởng nét viền.
+  > svg[data-brand-slot]:not([stroke]) {
+    width: 26px;
+    height: 26px;
+    stroke: none;
+  }
+}
+
+.badgeIcon > svg.resultIcon {
+  color: #16a34a;
+  stroke-width: 2.6;
+  stroke-dasharray: 24;
+  animation: savinaIslandDraw 420ms 160ms ease-out both;
+
+  &[data-status='stopped'] {
+    color: #475569;
+  }
+
+  &[data-status='error'] {
+    color: #dc2626;
+  }
+}
+
+.label {
+  flex: 1 1 0;
+  overflow: hidden;
+  min-width: 0;
+  font-weight: 500;
+  white-space: nowrap;
+
+  &[data-clipped] {
+    mask-image: linear-gradient(90deg, #000000 calc(100% - 24px), transparent);
+  }
+}
+
+.labelText {
+  display: inline-block;
+  white-space: nowrap;
+  animation: savinaIslandText 280ms ease-out both;
+}
+
+.pulse {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #ffffff;
+  animation: savinaIslandPulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+.step {
+  flex-shrink: 0;
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
-.actionLabel {
-  overflow: hidden;
-  color: var(--ept-neutral-600, #4b5563);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.controls {
-  display: flex;
+.stopIcon {
+  display: grid;
   flex-shrink: 0;
-  align-items: center;
-  gap: 8px;
-}
-
-.chatButton {
-  padding: 6px 11px;
-  border: 1px solid var(--ept-neutral-200, #e5e7eb);
-  border-radius: 8px;
-  background: #ffffff;
-  color: var(--ept-neutral-800, #1f2937);
-  font-size: 12px;
-  font-weight: 500;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 20%);
   cursor: pointer;
 
+  > span {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    background: #ffffff;
+  }
+
   &:hover {
-    border-color: var(--ept-accent-strong, #d9ab00);
-    background: color-mix(in srgb, var(--ept-accent, #ffc90a) 12%, transparent);
+    background: #dc2626;
   }
 
   &:focus-visible {
-    outline: 2px solid var(--ept-accent-strong, #d9ab00);
-    outline-offset: 2px;
+    outline: 2px solid #ffffff;
+    outline-offset: 1px;
   }
 }
 
-.stopButton {
-  padding: 6px 12px;
-  border: 1px solid #dc2626;
-  border-radius: 8px;
-  background: #dc2626;
-  color: #ffffff;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-
-  &:hover {
-    border-color: #b91c1c;
-    background: #b91c1c;
-  }
-
-  &:focus-visible {
-    outline: 2px solid #dc2626;
-    outline-offset: 2px;
-  }
+/* Thẻ đã có nút dừng ghi rõ chữ. */
+.island[data-expanded] .stopIcon {
+  display: none;
 }
 
-.confirmPopover {
-  position: fixed;
-  z-index: 2147483647;
-  width: 320px;
-  max-width: calc(100vw - 24px);
-  padding: 14px 16px;
-  border-radius: 12px;
+.body {
+  position: absolute;
+  top: $pill;
+  right: 0;
+  bottom: 0;
+  left: 0;
   background: #ffffff;
-  color: var(--ept-neutral-900, #111827);
-  box-shadow: 0 18px 40px rgb(15 23 42 / 24%), 0 4px 12px rgb(15 23 42 / 10%);
-  font-size: 13px;
-  line-height: 1.45;
+  color: #111827;
+  opacity: 0;
+  transition: opacity 140ms ease-out;
 }
 
-.confirmCommit {
-  border: 1.5px solid #f59e0b;
-  background: #fffbeb;
+.island[data-expanded] .body {
+  opacity: 1;
+  transition: opacity 260ms 90ms ease-out;
 }
 
-.confirmDestructive {
-  border: 1.5px solid #ef4444;
-  background: #fef2f2;
+.bodyMeasure {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  box-sizing: border-box;
+  width: min(360px, calc(100vw - 24px));
+  transform: translateX(-50%) scale(0.96);
+  transform-origin: top center;
+  filter: blur(6px);
+  transition: transform 420ms $ease-spring, filter 260ms ease-out;
 }
 
-.confirmTitle {
-  margin: 0 0 6px;
+.island[data-expanded] .bodyMeasure {
+  transform: translateX(-50%) scale(1);
+  filter: none;
+}
+
+.bodyInner {
+  padding: 12px 14px 14px;
+}
+
+.bodyTitle {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  color: #111827;
   font-size: 13px;
   font-weight: 500;
-  color: var(--ept-neutral-900, #111827);
-  word-break: break-word;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  line-clamp: 5;
 }
 
-.confirmNote {
-  margin: 0 0 12px;
+.bodyNote {
+  margin: 4px 0 0;
+  color: #4b5563;
   font-size: 12px;
-  color: var(--ept-neutral-700, #374151);
 }
 
-.confirmActions {
+.steps {
+  display: flex;
+  gap: 4px;
+  margin-top: 10px;
+
+  > i {
+    flex: 1 1 0;
+    height: 4px;
+    border-radius: 999px;
+    background: #e5e7eb;
+    transition: flex-grow 400ms ease-out, background-color 200ms ease-out;
+
+    &[data-state='done'] {
+      background: #93c5fd;
+    }
+
+    &[data-state='current'] {
+      flex-grow: 2.4;
+      background: $blue;
+    }
+  }
+}
+
+.actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  margin-top: 12px;
 }
 
-.confirmRejectButton {
-  padding: 6px 12px;
-  border: 1px solid var(--ept-neutral-300, #d1d5db);
-  border-radius: 8px;
-  background: #ffffff;
-  color: var(--ept-neutral-800, #1f2937);
+@mixin action($background, $border, $color, $hover) {
+  padding: 7px 14px;
+  border: 1px solid $border;
+  border-radius: 999px;
+  background: $background;
+  color: $color;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
 
   &:hover {
-    background: var(--ept-neutral-100, #f3f4f6);
+    background: $hover;
   }
 
   &:focus-visible {
-    outline: 2px solid var(--ept-neutral-500, #6b7280);
+    outline: 2px solid $blue;
     outline-offset: 2px;
   }
 }
 
-.confirmApproveCommit {
-  padding: 6px 12px;
-  border: 1px solid #d97706;
-  border-radius: 8px;
-  background: #d97706;
-  color: #ffffff;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
+.secondaryButton {
+  @include action(#ffffff, #d1d5db, #1f2937, #f3f4f6);
+}
 
-  &:hover {
-    border-color: #b45309;
-    background: #b45309;
-  }
+.primaryButton {
+  @include action($blue, $blue, #ffffff, $blue-deep);
+}
 
-  &:focus-visible {
-    outline: 2px solid #d97706;
-    outline-offset: 2px;
+.dangerButton {
+  @include action(#dc2626, #dc2626, #ffffff, #b91c1c);
+}
+
+/* Viền sáng quanh nút Trợ lý sắp bấm. */
+.targetRing {
+  position: fixed;
+  z-index: 2147483646;
+  box-sizing: border-box;
+  border: 2px solid $blue;
+  border-radius: 10px;
+  pointer-events: none;
+  animation: savinaIslandTarget 1.4s ease-out infinite;
+
+  &[data-risk='destructive'] {
+    border-color: #dc2626;
+    animation-name: savinaIslandTargetDanger;
   }
 }
 
-.confirmApproveDestructive {
-  padding: 6px 12px;
-  border: 1px solid #dc2626;
-  border-radius: 8px;
-  background: #dc2626;
-  color: #ffffff;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
+@keyframes savinaIslandIn {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-20px) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+}
 
-  &:hover {
-    border-color: #b91c1c;
-    background: #b91c1c;
+@keyframes savinaIslandOut {
+  from {
+    opacity: 1;
+    transform: translateX(-50%);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-20px) scale(0.9);
+  }
+}
+
+@keyframes savinaIslandText {
+  from {
+    opacity: 0;
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    filter: none;
+  }
+}
+
+@keyframes savinaIslandPulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@keyframes savinaIslandDraw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes savinaIslandTarget {
+  from {
+    box-shadow: 0 0 0 0 rgb(37 99 235 / 45%);
+  }
+  to {
+    box-shadow: 0 0 0 12px rgb(37 99 235 / 0%);
+  }
+}
+
+@keyframes savinaIslandTargetDanger {
+  from {
+    box-shadow: 0 0 0 0 rgb(220 38 38 / 45%);
+  }
+  to {
+    box-shadow: 0 0 0 12px rgb(220 38 38 / 0%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .island,
+  .leaving,
+  .labelText,
+  .pulse,
+  .targetRing,
+  .badgeIcon > svg.resultIcon {
+    animation: none;
   }
 
-  &:focus-visible {
-    outline: 2px solid #dc2626;
-    outline-offset: 2px;
+  .island,
+  .body,
+  .bodyMeasure,
+  .steps > i,
+  .ring circle + circle {
+    transition: none;
   }
 }

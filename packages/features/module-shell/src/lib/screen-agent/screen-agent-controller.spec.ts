@@ -1,5 +1,6 @@
 import type { AssistantScreenStatus } from '@enterprise-platform/contracts-assistant';
 import { ErpScreenAgent, fetchScreenAgentConfig } from './screen-agent-controller';
+import { HUD_HIT_THROUGH_ATTRIBUTE } from './hud-hit-test';
 import { loadPendingRun, PENDING_RUN_KEY, PENDING_RUN_TTL_MS } from './screen-agent-storage';
 import type { PendingScreenRun, ScreenAgentServerConfig, ScreenHudState } from './screen-agent-types';
 
@@ -336,6 +337,34 @@ describe('ErpScreenAgent', () => {
 
     expect(toolMessage).toContain('Phần tử được bảo vệ');
     expect(mockControllerInstances[0]?.clickElement).not.toHaveBeenCalled();
+  });
+
+  it('nút nằm dưới thanh trạng thái vẫn bấm được: thanh trong suốt lúc xét rủi ro', async () => {
+    const button = document.createElement('button');
+    button.textContent = 'Xem chi tiết';
+    const hud = document.createElement('div');
+    hud.id = 'savina-screen-agent-hud';
+    document.body.append(button, hud);
+    const original = document.elementFromPoint;
+    document.elementFromPoint = () =>
+      document.documentElement.hasAttribute(HUD_HIT_THROUGH_ATTRIBUTE) ? button : hud;
+
+    mockExecuteHandler = async (agent) => {
+      agent.pageController.selectorMap.set(1, { ref: button });
+      const click = agent.config.customTools?.['click_element_by_index'];
+      const message = await click?.execute({ index: 1 }, { signal: agent.abortController.signal });
+      return { success: true, data: message ?? '', history: [] };
+    };
+
+    try {
+      const agent = new ErpScreenAgent({ config: createServerConfig() });
+      const result = await agent.run('run-under-hud', 'Xem chi tiết');
+      expect(result.message).toBe('Clicked 1');
+    } finally {
+      document.elementFromPoint = original;
+      button.remove();
+      hud.remove();
+    }
   });
 
   it('từ chối bấm (fail-closed) nếu không đọc được selectorMap để kiểm tra an toàn', async () => {
