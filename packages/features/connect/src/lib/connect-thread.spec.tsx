@@ -30,8 +30,8 @@ beforeAll(() => {
   // jsdom không có các API này; khung chat dùng để cuộn/nhảy tới tin và nạp ảnh khi cuộn tới.
   Element.prototype.scrollIntoView = jest.fn();
   (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = class {
-    observe() {}
-    disconnect() {}
+    observe = jest.fn();
+    disconnect = jest.fn();
   };
   (globalThis as unknown as { crypto: { randomUUID: () => string } }).crypto.randomUUID ??= () => 'uuid';
 });
