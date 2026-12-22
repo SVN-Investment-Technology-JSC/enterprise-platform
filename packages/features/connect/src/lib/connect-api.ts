@@ -76,7 +76,8 @@ export interface ConnectBackend {
   react(messageId: string, reaction: ChatReaction | null): Promise<ConnectMessageView>;
   pin(messageId: string, pinned: boolean): Promise<ChatPinList>;
   markRead(conversationId: string): Promise<unknown>;
-  search(conversationId: string, q: string): Promise<{ messages: readonly ConnectMessageView[]; hasMore: boolean }>;
+  /** `before`: mã tin cũ nhất của trang trước (trang kế của kết quả tìm). */
+  search(conversationId: string, q: string, before?: string): Promise<{ messages: readonly ConnectMessageView[]; hasMore: boolean }>;
   /** Tải tệp lên (ký trước → PUT → xác nhận); trả mã tệp để gắn vào tin. */
   upload(conversationId: string, file: File): Promise<string>;
   attachmentUrl(attachmentId: string): Promise<ChatAttachmentUrl>;
@@ -98,7 +99,7 @@ export function createBackend(kind: 'customer' | 'staff', fetcher?: Fetcher): Co
     react: (messageId, reaction) => json(`/messages/${messageId}/reaction`, 'PUT', { reaction }),
     pin: (messageId, pinned) => json(`/messages/${messageId}/pin`, pinned ? 'PUT' : 'DELETE'),
     markRead: (id) => json(`/conversations/${id}/read`, 'POST'),
-    search: (id, q) => json(`/conversations/${id}/messages/search?q=${encodeURIComponent(q)}`, 'GET'),
+    search: (id, q, before) => json(`/conversations/${id}/messages/search?q=${encodeURIComponent(q)}${before ? `&before=${encodeURIComponent(before)}` : ''}`, 'GET'),
     upload: async (conversationId, file) => {
       const init = await json<{ attachment: { id: string }; uploadUrl: string; uploadHeaders: Record<string, string> }>('/attachments/uploads', 'POST', {
         conversationId, fileName: file.name, contentType: file.type || 'application/octet-stream', sizeBytes: file.size,
@@ -143,6 +144,15 @@ export const customerApi = {
   pairingDecide: (code: string, approve: boolean) => postJson<void>(`/pairing/${encodeURIComponent(code)}/${approve ? 'approve' : 'deny'}`),
   sessions: () => customerFetch(`${CUSTOMER_API_ROOT}/sessions`, { method: 'GET' }).then((r) => read<Array<{ id: string; platform: string; userAgent: string; lastUsedAt: string; current: boolean }>>(r)),
   revokeSession: (id: string) => customerFetch(`${CUSTOMER_API_ROOT}/sessions/${id}`, { method: 'DELETE' }).then((r) => read<void>(r)),
+  /** Tuỳ chọn riêng của khách với một hội thoại: tắt/bật thông báo, ghim lên đầu danh sách, đánh dấu chưa đọc. */
+  updateConversation: (conversationId: string, body: { muted?: boolean; mutedUntil?: string | null; pinned?: boolean; markedUnread?: boolean }) =>
+    customerFetch(`${CUSTOMER_API_ROOT}/chat/conversations/${conversationId}`, { method: 'PATCH', body: JSON.stringify(body) }).then((r) => read<ConnectConversationView>(r)),
+  /** Xoá lịch sử trò chuyện ở phía khách (người khác vẫn còn). */
+  clearHistory: (conversationId: string) => postJson<void>(`/chat/conversations/${conversationId}/clear`),
+  /** Khách rời nhóm. */
+  leave: (conversationId: string) => postJson<void>(`/chat/conversations/${conversationId}/leave`),
+  /** Chuyển tiếp một tin sang các hội thoại Connect KHÁC của chính khách (máy chủ kiểm khách là thành viên từng hội thoại). */
+  forward: (messageId: string, conversationIds: readonly string[]) => postJson<unknown>(`/chat/messages/${messageId}/forward`, { conversationIds }),
 };
 
 /* ------------------------------ Nhân viên: hộp thư khách ------------------------------ */

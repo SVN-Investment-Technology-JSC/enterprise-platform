@@ -1,0 +1,227 @@
+/*
+ * Cổng KHÁCH dựng bằng bộ khung của chat nội bộ (feature-chat: ChatPageFrame, MessageBubble, Composer, ChatInfo*); file này chỉ thêm
+ * vài phần riêng của khách: đầu cột danh sách (doanh nghiệp + menu), thanh mời bật thông báo, ghi âm, trình phát âm thanh/video trong tin,
+ * hộp chuyển tiếp. Màu theo token của chat nội bộ (--ept-*), có giá trị dự phòng.
+ */
+.app {
+  height: 100dvh;
+  overflow: hidden;
+  background: #ffffff;
+  color-scheme: light;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+.sideHead {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  padding: max(10px, env(safe-area-inset-top)) 10px 2px 12px;
+}
+
+.sideTitle {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.sideTitle b {
+  overflow: hidden;
+  color: var(--ep-text, #18181b);
+  font-size: 17px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sideTitle span {
+  overflow: hidden;
+  color: var(--ept-neutral-500, #64748b);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 2px);
+  right: 10px;
+  display: grid;
+  min-width: 220px;
+  padding: 4px;
+  border: 1px solid var(--ept-neutral-200, #e5e7eb);
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 12px 28px rgb(15 23 42 / 16%);
+}
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ep-text, #18181b);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menuItem:hover,
+.menuItem:focus-visible {
+  outline: none;
+  background: var(--ept-neutral-100, #f1f3f6);
+}
+
+.menuItem svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--ept-neutral-600, #475569);
+}
+
+.prompt {
+  padding: 0 10px 6px;
+}
+
+.callRow {
+  display: flex;
+  padding: 4px 0;
+}
+
+.callRowMine {
+  justify-content: flex-end;
+}
+
+/* Âm thanh/video trong bong bóng: trình phát gọn, không tràn bong bóng trên điện thoại. */
+.players {
+  display: grid;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: 4px;
+}
+
+.players audio {
+  width: min(280px, 100%);
+  height: 40px;
+}
+
+.players video {
+  display: block;
+  width: min(320px, 100%);
+  max-width: 100%;
+  border-radius: 12px;
+  background: #000000;
+}
+
+.recording {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ept-danger-600, #b91c1c);
+  font-weight: 600;
+}
+
+.recordDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--ept-danger-500, #dc2626);
+  animation: recordPulse 1.1s ease-in-out infinite;
+}
+
+@keyframes recordPulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+/* Hộp chuyển tiếp / xác nhận (dùng Dialog của Connect). */
+.dialogBody {
+  display: grid;
+  gap: 10px;
+  padding: 4px 16px 16px;
+}
+
+.pickList {
+  display: grid;
+  gap: 2px;
+  max-height: min(50dvh, 360px);
+  overflow-y: auto;
+}
+
+.pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pick:hover {
+  background: var(--ept-neutral-100, #f1f3f6);
+}
+
+.pick[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--ept-accent, #ffc90a) 22%, transparent);
+}
+
+.pickName {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pickCheck {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border: 1.5px solid var(--ept-neutral-300, #cbd5e1);
+  border-radius: 6px;
+  place-items: center;
+}
+
+.pick[aria-pressed='true'] .pickCheck {
+  border-color: var(--ept-accent-strong, #d9ab00);
+  background: var(--ept-accent, #ffc90a);
+}
+
+.pickCheck svg {
+  width: 14px;
+  height: 14px;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.groupBox {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+}
+
+/* Điện thoại: đầu khung chỉ giữ gọi + thông tin (tìm, tắt thông báo có trong cột thông tin). */
+@media (max-width: 520px) {
+  .hideNarrow {
+    display: none !important;
+  }
+}
