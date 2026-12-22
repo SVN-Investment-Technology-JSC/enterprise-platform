@@ -256,6 +256,7 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0041-delivery-returns', path: 'tenant/crm/0041-delivery-returns.sql' },
     { version: '0042-object-approvals', path: 'tenant/crm/0042-object-approvals.sql' },
     { version: '0043-testinghub-sync', path: 'tenant/crm/0043-testinghub-sync.sql' },
+    { version: '0044-testinghub-inbound', path: 'tenant/crm/0044-testinghub-inbound.sql' },
   ],
   finance: [
     { version: '0001-finance', path: 'tenant/finance/0001-finance.sql' },

@@ -16,6 +16,7 @@ import {
   type TestinghubConfig,
 } from './http-testinghub-client.js';
 import { QUOTE_AUDIT_ENTITY } from './postgres-quote.store.js';
+import type { TestinghubInbound } from './testinghub-inbound.js';
 
 const SYSTEM = 'testinghub';
 /** Khoá advisory của job: hai worker cùng chạy thì một bên bỏ lượt. */
@@ -31,6 +32,9 @@ export interface TestinghubSyncResult {
   readonly sent: number;
   readonly rejected: number;
   readonly statusChanges: number;
+  /** Phiếu lập bên Testinghub đã ghi thành báo giá / chưa ghi được ở lượt này. */
+  readonly received: number;
+  readonly receiveFailed: number;
   /** Lỗi kết nối của lượt này (đã ghi vào `external_sync_state.last_error`); rỗng là chạy trọn. */
   readonly error: string | null;
 }
@@ -77,6 +81,8 @@ export class TestinghubSync {
     private readonly client: TestinghubClient,
     private readonly config: TestinghubConfig,
     private readonly people?: PeopleDirectory,
+    /** Chiều Testinghub → ERP; vắng là chỉ gửi báo giá sang. */
+    private readonly inbound?: TestinghubInbound,
   ) {}
 
   /** Rỗng khi tenant không phải tenant đã cấu hình, migration 0043 chưa chạy, hoặc worker khác đang chạy lượt này. */
@@ -101,18 +107,29 @@ export class TestinghubSync {
 
   private async runLocked(tenantId: string, pool: Pool): Promise<TestinghubSyncResult> {
     await pool.query(`INSERT INTO crm_schema.external_sync_state (system) VALUES ($1) ON CONFLICT (system) DO NOTHING`, [SYSTEM]);
-    const state = await pool.query<{ enabled_at: Date; changes_cursor: string | null }>(
-      `SELECT enabled_at, changes_cursor FROM crm_schema.external_sync_state WHERE system = $1`,
+    // Chiều Testinghub → ERP: lần chạy đầu ghi mốc bật (migration 0044); phiếu tạo trước mốc này không sang.
+    if (this.inbound) {
+      await pool.query(
+        `UPDATE crm_schema.external_sync_state SET inbound_enabled_at = now() WHERE system = $1 AND inbound_enabled_at IS NULL`,
+        [SYSTEM],
+      );
+    }
+    const state = await pool.query<{ enabled_at: Date; changes_cursor: string | null; inbound_enabled_at: Date | null }>(
+      `SELECT enabled_at, changes_cursor, ${this.inbound ? 'inbound_enabled_at' : 'NULL::timestamptz AS inbound_enabled_at'}
+         FROM crm_schema.external_sync_state WHERE system = $1`,
       [SYSTEM],
     );
-    const { enabled_at: enabledAt, changes_cursor: cursor } = state.rows[0];
+    const { enabled_at: enabledAt, changes_cursor: cursor, inbound_enabled_at: inboundEnabledAt } = state.rows[0];
     let sent = 0;
     let rejected = 0;
     let statusChanges = 0;
+    let received = 0;
+    let receiveFailed = 0;
     let error: string | null = null;
     try {
       ({ sent, rejected } = await this.sendAccepted(tenantId, pool, enabledAt));
-      statusChanges = await this.readChanges(tenantId, pool, cursor);
+      statusChanges = await this.readChanges(tenantId, pool, cursor, inboundEnabledAt);
+      if (this.inbound) ({ written: received, failed: receiveFailed } = await this.inbound.process(tenantId, pool));
     } catch (caught) {
       if (!(caught instanceof TestinghubUnavailableError)) throw caught;
       error = caught.message.slice(0, 1000);
@@ -124,7 +141,7 @@ export class TestinghubSync {
         WHERE system = $1`,
       [SYSTEM, error],
     );
-    return { sent, rejected, statusChanges, error };
+    return { sent, rejected, statusChanges, received, receiveFailed, error };
   }
 
   private async sendAccepted(tenantId: string, pool: Pool, enabledAt: Date): Promise<{ sent: number; rejected: number }> {
@@ -210,12 +227,16 @@ export class TestinghubSync {
     return { sent, rejected };
   }
 
-  /** Phiếu gửi từ ERP đổi trạng thái bên Testinghub: ghi lên báo giá. Phiếu lập bên Testinghub chưa đồng bộ về. */
-  private async readChanges(tenantId: string, pool: Pool, start: string | null): Promise<number> {
+  /**
+   * Phiếu gửi từ ERP đổi trạng thái bên Testinghub: ghi lên báo giá. Phiếu lập bên Testinghub: vào hàng đợi ghi báo giá
+   * (khi bật chiều này).
+   */
+  private async readChanges(tenantId: string, pool: Pool, start: string | null, inboundEnabledAt: Date | null): Promise<number> {
     let cursor = start;
     let changed = 0;
     for (let page = 0; page < CHANGES_PAGES_PER_RUN; page += 1) {
       const result = await this.client.changes(cursor, CHANGES_PAGE);
+      if (this.inbound && inboundEnabledAt) await this.inbound.enqueue(pool, result.items, inboundEnabledAt);
       for (const item of result.items) {
         if (!item.externalRef) continue;
         const status = item.deleted ? 'deleted' : item.volumeStatus;

@@ -3,6 +3,7 @@ import {
   HttpTestinghubClient,
   TestinghubRejectedError,
   TestinghubUnavailableError,
+  parseVolumeDetail,
   testinghubConfigFromEnv,
 } from './http-testinghub-client.js';
 
@@ -68,7 +69,16 @@ describe('HttpTestinghubClient', () => {
       statusCode: 200,
       data: [
         { volume_list_id: 7, root_volume_list_id: null, version_no: 1, volume_status: 'confirmed', volume_code: 'KL-7', external_ref: 'BG1', deleted: false },
-        { volume_list_id: 9, root_volume_list_id: 8, version_no: 2, volume_status: 'draft', volume_code: null, external_ref: null, deleted: true },
+        {
+          volume_list_id: 9,
+          root_volume_list_id: 8,
+          version_no: 2,
+          volume_status: 'draft',
+          volume_code: null,
+          external_ref: null,
+          deleted: true,
+          created_at: '2026-12-21T08:00:00.000Z',
+        },
       ],
       cursor: '123:9',
       has_more: true,
@@ -79,8 +89,73 @@ describe('HttpTestinghubClient', () => {
       cursor: '123:9',
       hasMore: true,
       items: [
-        { volumeListId: '7', rootVolumeListId: null, versionNo: 1, volumeStatus: 'confirmed', volumeCode: 'KL-7', externalRef: 'BG1', deleted: false },
-        { volumeListId: '9', rootVolumeListId: '8', versionNo: 2, volumeStatus: 'draft', volumeCode: null, externalRef: null, deleted: true },
+        { volumeListId: '7', rootVolumeListId: null, versionNo: 1, volumeStatus: 'confirmed', volumeCode: 'KL-7', externalRef: 'BG1', deleted: false, createdAt: null },
+        {
+          volumeListId: '9',
+          rootVolumeListId: '8',
+          versionNo: 2,
+          volumeStatus: 'draft',
+          volumeCode: null,
+          externalRef: null,
+          deleted: true,
+          createdAt: '2026-12-21T08:00:00.000Z',
+        },
+      ],
+    });
+  });
+});
+
+describe('parseVolumeDetail', () => {
+  it('phẳng cây Nhà máy › Cấp áp › Thiết bị: nhà máy là nút plant phía trên, cấp áp thực, số lượng thực của chỉ tiêu', () => {
+    const detail = parseVolumeDetail({
+      volume_list_id: 12,
+      root_volume_list_id: 10,
+      version_no: 2,
+      volume_status: 'confirmed',
+      volume_code: 'KL-12',
+      external_ref: null,
+      customer_name: ' Công ty A ',
+      customer_address: null,
+      scope_name: 'TBA 110 kV',
+      received_date: '2026-12-20',
+      volume_note: null,
+      discount_percent: '5',
+      created_by_email: 'NV1@Savina.vn',
+      created_by_name: 'Nhân viên 1',
+      nodes: [
+        { volume_node_id: 1, parent_id: null, node_type: 'plant', node_name: 'TBA Hoà Khánh', indicators: [] },
+        { volume_node_id: 2, parent_id: 1, node_type: 'voltage', node_name: '110 kV', voltage_kv: 110, indicators: [] },
+        {
+          volume_node_id: 3,
+          parent_id: 2,
+          node_type: 'device',
+          node_name: 'MBA T1',
+          effective_voltage_kv: 110,
+          indicators: [
+            { price_code: 'MBA-01', testing_category_name: 'Đo cách điện', quantity: null, effective_quantity: 2, unit_price: 900000 },
+            { price_code: null, testing_category_name: 'Hạng mục riêng', quantity: 1, effective_quantity: 1, unit_price: null },
+          ],
+        },
+      ],
+    });
+    expect(detail).toMatchObject({
+      id: '12',
+      rootId: '10',
+      versionNo: 2,
+      status: 'confirmed',
+      customerName: 'Công ty A',
+      discountPercent: 5,
+      createdByEmail: 'nv1@savina.vn',
+      devices: [
+        {
+          plantName: 'TBA Hoà Khánh',
+          voltageKv: 110,
+          deviceName: 'MBA T1',
+          indicators: [
+            { priceCode: 'MBA-01', categoryName: 'Đo cách điện', quantity: 2, unitPrice: 900000 },
+            { priceCode: null, categoryName: 'Hạng mục riêng', quantity: 1, unitPrice: null },
+          ],
+        },
       ],
     });
   });

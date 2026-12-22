@@ -27,7 +27,14 @@ const TIMEOUT_MS = 5_000;
 export class HttpOrganizationScope implements ReportingLineReader, PeopleDirectory, OrganizationDirectory {
   private readonly cache = new Map<
     string,
-    { expiresAt: number; snapshot: ReportingLineSnapshot; people: CrmPerson[]; formerPeople: CrmPerson[]; structure: OrganizationStructure }
+    {
+      expiresAt: number;
+      snapshot: ReportingLineSnapshot;
+      people: CrmPerson[];
+      formerPeople: CrmPerson[];
+      structure: OrganizationStructure;
+      emails: ReadonlyMap<string, string>;
+    }
   >();
   private readonly logger = new Logger(HttpOrganizationScope.name);
 
@@ -58,9 +65,20 @@ export class HttpOrganizationScope implements ReportingLineReader, PeopleDirecto
     return (await this.load(tenantId)).formerPeople;
   }
 
+  /** Người đang làm theo email (chữ thường), để khớp người từ hệ ngoài; cùng payload và cùng bản cache. */
+  async userIdsByEmail(tenantId: string): Promise<ReadonlyMap<string, string>> {
+    return (await this.load(tenantId)).emails;
+  }
+
   private async load(
     tenantId: string,
-  ): Promise<{ snapshot: ReportingLineSnapshot; people: CrmPerson[]; formerPeople: CrmPerson[]; structure: OrganizationStructure }> {
+  ): Promise<{
+    snapshot: ReportingLineSnapshot;
+    people: CrmPerson[];
+    formerPeople: CrmPerson[];
+    structure: OrganizationStructure;
+    emails: ReadonlyMap<string, string>;
+  }> {
     const cached = this.cache.get(tenantId);
     if (cached && cached.expiresAt > this.now()) return cached;
     try {
@@ -77,6 +95,7 @@ export class HttpOrganizationScope implements ReportingLineReader, PeopleDirecto
         people,
         formerPeople: parseFormerPeople(payload, people),
         structure: parseOrganizationStructure(payload),
+        emails: parseMemberEmails(payload),
       };
       this.cache.set(tenantId, entry);
       return entry;
@@ -183,6 +202,22 @@ export function parseOrganizationStructure(payload: unknown): OrganizationStruct
     memberUnits,
     memberNodes: new Map([...memberNodes].map(([userId, nodes]) => [userId, [...nodes]])),
   };
+}
+
+/** Email (chữ thường) → userId của người đang làm (`members`, `otherMembers`); email trùng thì lấy người đầu. */
+export function parseMemberEmails(payload: unknown): Map<string, string> {
+  const root = asRecord(payload);
+  const emails = new Map<string, string>();
+  for (const key of ['members', 'otherMembers']) {
+    const entries = Array.isArray(root?.[key]) ? (root[key] as unknown[]) : [];
+    for (const entry of entries) {
+      const member = asRecord(entry);
+      const userId = text(member?.['userId']);
+      const email = text(member?.['email'])?.toLowerCase();
+      if (userId && email && !emails.has(email)) emails.set(email, userId);
+    }
+  }
+  return emails;
 }
 
 /** Người trong tổ chức: một dòng mỗi `userId` (một người có thể có nhiều phân công), sắp theo tên. */

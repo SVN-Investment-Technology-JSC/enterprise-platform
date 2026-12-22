@@ -16,6 +16,7 @@ import type {
   QuoteComparison,
   QuoteDecisionRequest,
   QuoteDetail,
+  QuoteExternalInboundItem,
   QuoteListQuery,
   QuoteCodeSettings,
   QuoteLinePickerSettings,
@@ -106,6 +107,12 @@ export class QuotesController {
   @Get('quotes/extra-field-labels')
   extraFieldLabels(@Req() request: CrmRequest): Promise<string[]> {
     return runCrm(() => this.quotes.extraFieldLabels(crmActor(request)));
+  }
+
+  /** Phiếu lập bên Testinghub chưa thành báo giá (chờ, lỗi). Khai báo trước `quotes/:id`. */
+  @Get('quotes/testinghub-inbound')
+  testinghubInbound(@Req() request: CrmRequest): Promise<QuoteExternalInboundItem[]> {
+    return runCrm(() => this.quotes.testinghubInbound(crmActor(request)));
   }
 
   @Get('quotes/:id')

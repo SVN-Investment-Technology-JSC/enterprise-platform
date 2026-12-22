@@ -79,6 +79,7 @@ import type {
   CreateQuoteRequest,
   CrmCatalogPage,
   QuoteLinePickerSettings,
+  QuoteExternalInboundItem,
   ProcedureDefinitionOption,
   QuoteApprovalSettings,
   QuoteComparison,
@@ -455,6 +456,8 @@ export const searchCatalog = ({ search, cursor, kind, tradeCategory, pricedFor }
 export const listCatalogTradeCategories = (kind?: string) =>
   request<string[]>(`/catalog/trade-categories${toQuery({ kind })}`, { cache: 'no-store' });
 export const loadQuoteLinePickerSettings = () => request<QuoteLinePickerSettings>('/quote-line-picker-settings', { cache: 'no-store' });
+/** Phiếu lập bên Testinghub chưa thành báo giá (chờ, lỗi). */
+export const loadTestinghubInbound = () => request<QuoteExternalInboundItem[]>('/quotes/testinghub-inbound', { cache: 'no-store' });
 export const saveQuoteLinePickerSettings = (body: QuoteLinePickerSettings) =>
   send<QuoteLinePickerSettings>('PUT', '/quote-line-picker-settings', body);
 

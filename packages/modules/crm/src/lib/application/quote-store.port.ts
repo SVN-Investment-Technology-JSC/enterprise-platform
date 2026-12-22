@@ -20,6 +20,7 @@ import type {
   QuoteSummary,
   QuoteTotals,
   QuoteVersion,
+  QuoteExternalInboundItem,
 } from '@enterprise-platform/contracts-crm';
 import type { ActiveApprovalFlowRef, ManagedDefinitionRequest, ProcedureStepOverview } from './approval-flow.port.js';
 import type { PlanAttachment } from './business-plan-store.port.js';
@@ -72,6 +73,8 @@ export interface QuoteHead {
   readonly ownerUserId: string;
   readonly status: QuoteStatus;
   readonly currentVersion: number;
+  /** `EXTERNAL`: báo giá tạo từ phiếu Testinghub, chỉ sửa bên đó. */
+  readonly externalOrigin?: 'ERP' | 'EXTERNAL' | null;
 }
 
 export interface EditableQuote {
@@ -257,6 +260,8 @@ export interface QuoteStore {
   expireDue(tenantId: string, today: string, limit: number): Promise<number>;
   /** Quy trình hỏi trước khi thu hồi phiên duyệt (`instanceId`, hoặc id liên kết). */
   reversalCheck(tenantId: string, instanceOrLinkId: string): Promise<{ allowed: boolean; reason?: string }>;
+  /** Phiếu Testinghub chưa thành báo giá (chờ hoặc lỗi), mới đổi trước; chưa có bảng (migration 0044) thì rỗng. */
+  externalInbound?(tenantId: string): Promise<QuoteExternalInboundItem[]>;
 }
 
 export interface QuoteSettingsStore {
