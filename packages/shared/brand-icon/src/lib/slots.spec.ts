@@ -14,10 +14,12 @@ describe('vị trí icon thương hiệu', () => {
       expect({ colorMode: sibling.colorMode, recommendedSize: sibling.recommendedSize }).toEqual({ colorMode: 'mono', recommendedSize: 18 });
   });
 
-  it('ứng dụng lõi (Lịch biểu, Báo cáo) có ô icon riêng nhóm phân hệ để superadmin gán, ánh xạ từ khoá ứng dụng', () => {
+  it('ứng dụng lõi (Lịch biểu, Báo cáo, Mail, Khách hàng) có ô icon riêng nhóm phân hệ để superadmin gán, ánh xạ từ khoá ứng dụng', () => {
     for (const [key, slot, label] of [
       ['calendar', 'module.calendar', 'Lịch biểu'],
       ['report', 'module.report', 'Báo cáo'],
+      ['mail', 'module.mail', 'Mail'],
+      ['connect', 'module.connect', 'Khách hàng (SVN Connect)'],
     ] as const) {
       expect(moduleSlotId(key)).toBe(slot);
       expect(getIconSlotMeta(slot)).toMatchObject({ group: 'module', label, colorMode: 'brand' });

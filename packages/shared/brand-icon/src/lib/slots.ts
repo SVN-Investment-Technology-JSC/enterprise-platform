@@ -1165,6 +1165,7 @@ const MODULE_KEY_TO_SLOT: Record<string, IconSlotId> = {
   calendar: 'module.calendar',
   report: 'module.report',
   mail: 'module.mail',
+  connect: 'module.connect',
   correspondence: 'module.correspondence',
 };
 
