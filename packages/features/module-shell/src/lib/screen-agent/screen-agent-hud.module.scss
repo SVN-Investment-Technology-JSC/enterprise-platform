@@ -23,12 +23,52 @@ $spring: linear(0, 0.081, 0.258, 0.46, 0.644, 0.792, 0.9, 0.971, 1.013, 1.032, 1
   font-size: 13px;
   line-height: 1.4;
   text-align: left;
-  transition: width 520ms $ease-spring, height 520ms $ease-spring, top 420ms $ease-spring;
+  transition:
+    width 520ms $ease-spring,
+    height 520ms $ease-spring,
+    top 420ms $ease-spring,
+    border-radius 320ms ease-out,
+    opacity 200ms ease-out;
   animation: savinaIslandIn 520ms $ease-spring both;
 
   @supports (transition-timing-function: linear(0, 1)) {
     transition-timing-function: $spring;
     animation-timing-function: $spring;
+  }
+}
+
+/* Lúc rảnh: vạch nhỏ dính sát đỉnh màn hình, không che nội dung trang. */
+.island[data-tone='rest'] {
+  top: env(safe-area-inset-top, 0px);
+  border-radius: 0 0 12px 12px;
+  box-shadow: 0 2px 8px rgb(29 78 216 / 28%);
+  opacity: 0.85;
+
+  &:hover {
+    opacity: 1;
+  }
+
+  &:has(:focus-visible) {
+    outline: 2px solid $blue;
+    outline-offset: 2px;
+    opacity: 1;
+  }
+
+  &::after {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 28px;
+    height: 3px;
+    transform: translate(-50%, -50%);
+    border-radius: 999px;
+    background: rgb(255 255 255 / 80%);
+    content: '';
+    pointer-events: none;
+  }
+
+  .header {
+    opacity: 0;
   }
 }
 
@@ -51,8 +91,25 @@ $spring: linear(0, 0.081, 0.258, 0.46, 0.644, 0.792, 0.9, 0.971, 1.013, 1.032, 1
   width: 100%;
   height: $pill;
   padding: 0 8px 0 5px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   user-select: none;
   cursor: pointer;
+  transition: opacity 160ms ease-out;
+
+  &:focus-visible {
+    outline: 2px solid #ffffff;
+    outline-offset: -4px;
+    border-radius: 22px;
+  }
+}
+
+.island[data-tone='greet'] .header,
+.island[data-tone='ask'] .header {
+  padding-right: 16px;
 }
 
 .badge {
@@ -239,6 +296,7 @@ $spring: linear(0, 0.081, 0.258, 0.46, 0.644, 0.792, 0.9, 0.971, 1.013, 1.032, 1
   font-size: 13px;
   font-weight: 500;
   overflow-wrap: anywhere;
+  white-space: pre-line;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 5;
   line-clamp: 5;
@@ -248,6 +306,98 @@ $spring: linear(0, 0.081, 0.258, 0.46, 0.644, 0.792, 0.9, 0.971, 1.013, 1.032, 1
   margin: 4px 0 0;
   color: #4b5563;
   font-size: 12px;
+}
+
+.form {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 20px;
+  background: #ffffff;
+
+  &:focus-within {
+    border-color: $blue;
+    box-shadow: 0 0 0 3px rgb(37 99 235 / 16%);
+  }
+}
+
+.bodyTitle + .form {
+  margin-top: 10px;
+}
+
+.input {
+  flex: 1 1 0;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 32px;
+  max-height: 112px;
+  padding: 7px 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #111827;
+  font: inherit;
+  line-height: 18px;
+  resize: none;
+  field-sizing: content;
+
+  &::placeholder {
+    color: #6b7280;
+  }
+}
+
+.sendButton {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: $blue;
+  color: #ffffff;
+  cursor: pointer;
+
+  > svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentcolor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  &:hover:not(:disabled) {
+    background: $blue-deep;
+  }
+
+  &:disabled {
+    background: #e5e7eb;
+    color: #6b7280;
+    cursor: default;
+  }
+
+  &:focus-visible {
+    outline: 2px solid $blue;
+    outline-offset: 2px;
+  }
+}
+
+/* Điện thoại: chữ dưới 16px thì iOS tự phóng to trang khi chạm vào ô. */
+@media (pointer: coarse) {
+  .input {
+    font-size: 16px;
+  }
+}
+
+@media print {
+  .island {
+    display: none;
+  }
 }
 
 .steps {
@@ -405,6 +555,7 @@ $spring: linear(0, 0.081, 0.258, 0.46, 0.644, 0.792, 0.9, 0.971, 1.013, 1.032, 1
   }
 
   .island,
+  .header,
   .body,
   .bodyMeasure,
   .steps > i,

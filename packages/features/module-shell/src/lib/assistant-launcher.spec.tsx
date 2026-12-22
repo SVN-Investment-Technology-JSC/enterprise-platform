@@ -224,4 +224,47 @@ describe('AssistantLauncher + Screen Agent', () => {
       expect(mockRun).toHaveBeenCalledWith('run-cross-1', 'Mở đơn nghỉ phép của tôi', pending);
     });
   });
+
+  it('gõ yêu cầu ngay trên trang thì chạy luôn, không mở chat; Trợ lý hỏi lại thì câu trả lời đi kèm yêu cầu gốc và câu hỏi', async () => {
+    render(<AssistantLauncher />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Bạn đang cần trợ giúp?' }));
+
+    const question = 'Không tìm thấy "Điện lực Long An". Bạn muốn dùng tên khác hay thêm mới?';
+    mockRun.mockImplementationOnce(async (runId: string) => {
+      capturedCallbacks.onStatus?.({ runId, status: 'stopped', message: question });
+      return { runId, status: 'stopped', step: 3, maxSteps: 12, message: question, asked: true };
+    });
+    const input = screen.getByRole('textbox', { name: 'Nhập yêu cầu' });
+    fireEvent.change(input, { target: { value: 'Lập báo giá cho Điện lực Long An.' } });
+    await act(async () => void fireEvent.keyDown(input, { key: 'Enter' }));
+
+    expect(mockRun).toHaveBeenCalledTimes(1);
+    expect(mockRun.mock.calls[0]).toEqual([expect.any(String), 'Lập báo giá cho Điện lực Long An.']);
+    expect(document.getElementById('savina-assistant-panel')).toBeNull();
+    expect(screen.getByText(question)).toBeTruthy();
+
+    const reply = screen.getByRole('textbox', { name: 'Trả lời' });
+    fireEvent.change(reply, { target: { value: 'Thêm mới' } });
+    await act(async () => void fireEvent.keyDown(reply, { key: 'Enter' }));
+    expect(mockRun).toHaveBeenCalledTimes(2);
+    expect(mockRun.mock.calls[1]?.[1]).toBe(
+      `Lập báo giá cho Điện lực Long An.\nTrợ lý hỏi: ${question}\nTrả lời: Thêm mới`,
+    );
+    expect(mockRun.mock.calls[1]?.[0]).not.toBe(mockRun.mock.calls[0]?.[0]);
+  });
+
+  it('mở ngăn chat thì cất viên thuốc, đóng thì hiện lại; ẩn nút vẫn còn viên thuốc', async () => {
+    const { rerender } = render(<AssistantLauncher />);
+    const hud = () => document.getElementById('savina-screen-agent-hud');
+    await waitFor(() => expect(hud()).not.toBeNull());
+    const button = screen.getByRole('button', { name: 'Trợ lý Savina (Ctrl+/)' });
+    fireEvent.click(button);
+    await waitFor(() => expect(hud()).toBeNull());
+    fireEvent.click(button);
+    expect(hud()).not.toBeNull();
+
+    rerender(<AssistantLauncher hideButton />);
+    expect(screen.queryByRole('button', { name: 'Trợ lý Savina (Ctrl+/)' })).toBeNull();
+    expect(hud()).not.toBeNull();
+  });
 });

@@ -255,7 +255,7 @@ export function ModuleShellLight<TViewId extends string = string>(
               )}
             </a>
             {collapsed ? null : <NotificationBell className={styles.bell} />}
-            {collapsed ? null : <AssistantLauncher className={styles.bell} />}
+            <AssistantLauncher className={styles.bell} hideButton={collapsed} />
           </div>
 
           {onQuickSearch ? (

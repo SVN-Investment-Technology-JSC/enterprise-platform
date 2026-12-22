@@ -15,8 +15,10 @@ import {
   DEFAULT_SCREEN_AGENT_CONFIG,
   ErpScreenAgent,
   fetchScreenAgentConfig,
+  isRouteBlockedForScreenAgent,
   loadPendingRun,
   ScreenAgentHud,
+  type PendingScreenRun,
   type ScreenAgentServerConfig,
   type ScreenHudState,
 } from './screen-agent';
@@ -80,7 +82,12 @@ function currentPage(): string {
 export interface AssistantLauncherProps {
   /** Class của nút, để cùng cỡ với chuông Thông báo của từng kiểu khung. */
   readonly className?: string;
+  /** Thanh bên thu gọn: ẩn nút nhưng giữ viên thuốc, phím tắt và phiên đang chạy. */
+  readonly hideButton?: boolean;
 }
+
+const newRunId = () =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
 
 /**
  * Nút Trợ lý cạnh chuông Thông báo và ngăn chat bên phải.
@@ -90,13 +97,18 @@ export interface AssistantLauncherProps {
  * được gửi kèm để Trợ lý trả lời đúng ngữ cảnh "trang này". Ngăn chỉ tạo khi mở lần đầu và
  * giữ lại khi đóng, để không mất cuộc trò chuyện. Form Trợ lý mở nằm trong card của khung chat
  * (trang form nhúng của phân hệ), nên khung này không chuyển trang hay mở popup thay Trợ lý.
+ *
+ * Trợ lý thao tác màn hình nhận yêu cầu từ khung chat, hoặc gõ thẳng vào viên thuốc ở đỉnh trang (`ScreenAgentHud`).
  */
-export function AssistantLauncher({ className }: AssistantLauncherProps) {
+export function AssistantLauncher({ className, hideButton = false }: AssistantLauncherProps) {
   const [enabled, setEnabled] = useState(false);
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [hudState, setHudState] = useState<ScreenHudState | null>(null);
   const [hudOutcome, setHudOutcome] = useState<AssistantScreenStatus | null>(null);
+  const [screenEnabled, setScreenEnabled] = useState(false);
+  /** Yêu cầu mà Trợ lý đang hỏi lại, kèm câu hỏi. */
+  const [asked, setAsked] = useState<{ readonly task: string; readonly question: string } | null>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const ready = useRef(false);
@@ -147,6 +159,30 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
     }
     return screenAgentRef.current;
   }, [postScreenStatus]);
+
+  const startScreenRun = useCallback(
+    async (runId: string, task: string, pending?: PendingScreenRun) => {
+      setAsked(null);
+      const agent = getScreenAgent();
+      agent.setConfig(screenConfigRef.current);
+      const result = await (pending ? agent.run(runId, task, pending) : agent.run(runId, task));
+      if (result?.asked) setAsked({ task, question: result.message });
+    },
+    [getScreenAgent],
+  );
+
+  const handleAsk = useCallback((request: string) => void startScreenRun(newRunId(), request), [startScreenRun]);
+
+  /**
+   * Mỗi phiên chỉ biết yêu cầu của chính nó nên câu trả lời đi kèm yêu cầu gốc và câu hỏi; thiếu câu hỏi thì "Thêm mới" bị
+   * hỏi lại, "Điện lực Long An" bị gõ nhầm ô. savina-agent (`screen_jev.py`) đọc dòng "Trả lời:" này.
+   */
+  const handleReply = useCallback(
+    (answer: string) => {
+      if (asked) void startScreenRun(newRunId(), `${asked.task}\nTrợ lý hỏi: ${asked.question}\nTrả lời: ${answer}`);
+    },
+    [asked, startScreenRun],
+  );
 
   const handleStopScreenRun = useCallback(() => {
     screenAgentRef.current?.stop();
@@ -200,21 +236,20 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
       screenConfigLoadedRef.current = true;
       screenAgentRef.current?.setConfig(config);
       postScreenCapability(config);
+      setScreenEnabled(config.enabled && !isRouteBlockedForScreenAgent(window.location.pathname));
 
       if (config.enabled && !resumedPendingRunRef.current) {
         const pendingRun = loadPendingRun();
         if (pendingRun) {
           resumedPendingRunRef.current = true;
-          const agent = getScreenAgent();
-          agent.setConfig(config);
-          void agent.run(pendingRun.runId, pendingRun.task, pendingRun);
+          void startScreenRun(pendingRun.runId, pendingRun.task, pendingRun);
         }
       }
     });
     return () => {
       active = false;
     };
-  }, [enabled, getScreenAgent, postScreenCapability]);
+  }, [enabled, startScreenRun, postScreenCapability]);
 
   useEffect(
     () => () => {
@@ -275,9 +310,7 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
       }
       if (message.type === ASSISTANT_MESSAGE.screenRun) {
         setOpen(false);
-        const agent = getScreenAgent();
-        agent.setConfig(screenConfigRef.current);
-        void agent.run(message.runId, message.task);
+        void startScreenRun(message.runId, message.task);
       }
       if (message.type === ASSISTANT_MESSAGE.screenStop) {
         screenAgentRef.current?.stop();
@@ -285,7 +318,7 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [mounted, postAsk, postScreenCapability, getScreenAgent]);
+  }, [mounted, postAsk, postScreenCapability, startScreenRun]);
 
   // Module chuyển màn bằng hash hoặc ?view=: báo Trợ lý trang hiện tại mỗi lần mở ngăn và khi đổi trang.
   useEffect(() => {
@@ -315,19 +348,21 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
 
   return (
     <>
-      <button
-        type="button"
-        className={[styles.button, className, open ? styles.buttonActive : ''].filter(Boolean).join(' ')}
-        aria-label="Trợ lý Savina (Ctrl+/)"
-        title="Trợ lý Savina (Ctrl+/)"
-        aria-expanded={open}
-        aria-controls="savina-assistant-panel"
-        data-page-agent-ignore="true"
-        data-browser-use-ignore="true"
-        onClick={toggle}
-      >
-        <AppIcon slot="header.assistant" fallback={AssistantFallback} className={styles.icon} />
-      </button>
+      {hideButton ? null : (
+        <button
+          type="button"
+          className={[styles.button, className, open ? styles.buttonActive : ''].filter(Boolean).join(' ')}
+          aria-label="Trợ lý Savina (Ctrl+/)"
+          title="Trợ lý Savina (Ctrl+/)"
+          aria-expanded={open}
+          aria-controls="savina-assistant-panel"
+          data-page-agent-ignore="true"
+          data-browser-use-ignore="true"
+          onClick={toggle}
+        >
+          <AppIcon slot="header.assistant" fallback={AssistantFallback} className={styles.icon} />
+        </button>
+      )}
       {mounted ? (
         <aside
           id="savina-assistant-panel"
@@ -352,6 +387,8 @@ export function AssistantLauncher({ className }: AssistantLauncherProps) {
         onStop={handleStopScreenRun}
         onOpenChat={handleOpenChatFromHud}
         onConfirmDecision={handleConfirmDecision}
+        onAsk={screenEnabled && !open ? handleAsk : undefined}
+        onReply={asked ? handleReply : undefined}
       />
     </>
   );

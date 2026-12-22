@@ -55,6 +55,8 @@ export interface ErpScreenRunResult {
   readonly step: number;
   readonly maxSteps: number;
   readonly message: string;
+  /** Phiên dừng vì Trợ lý cần hỏi lại; `message` là câu hỏi. */
+  readonly asked?: boolean;
 }
 
 interface InternalPageController {
@@ -878,6 +880,7 @@ export class ErpScreenAgent {
       step: currentStep,
       maxSteps: totalMaxSteps,
       message: finalMessage,
+      ...(askedQuestion ? { asked: true } : {}),
     };
   }
 }
