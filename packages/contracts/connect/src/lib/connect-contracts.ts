@@ -167,6 +167,14 @@ export interface ConnectAppLinks {
   readonly androidPackage: string | null;
 }
 
+/** `GET auth/options`: tuỳ chọn đăng nhập chung, không cần mã doanh nghiệp. */
+export interface ConnectLoginOptionsInfo {
+  /** Kênh nhận mã OTP đang bật (Zalo OA đã cấu hình đủ và bật). */
+  readonly channels: { readonly zalo: boolean };
+  /** Khoá site captcha của web; null = máy chủ không bật captcha. App di động không giải được captcha nên đi đường hạn mức chặt hơn. */
+  readonly captchaSiteKey: string | null;
+}
+
 export interface ConnectPortalInfo {
   readonly app: ConnectAppLinks;
   readonly tenantCode: string;

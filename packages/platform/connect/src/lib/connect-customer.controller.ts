@@ -35,6 +35,14 @@ export class ConnectCustomerController {
 
   /* ------------------------------ Công khai ------------------------------ */
 
+  /** Tuỳ chọn đăng nhập chung (kênh Zalo bật chưa, có captcha không); không lộ gì về doanh nghiệp nào. */
+  @Get('auth/options')
+  @Header('Cache-Control', NO_STORE)
+  async loginOptions(@Req() request: Request) {
+    await this.otp.throttle(`options:${this.otp.hashIp(requestContext(request).ip)}`, 120, 60);
+    return this.auth.loginOptions();
+  }
+
   @Get('portal/:tenantCode')
   @Header('Cache-Control', NO_STORE)
   async portal(@Req() request: Request, @Param('tenantCode') tenantCode: string, @Query('invitation') invitation?: string) {

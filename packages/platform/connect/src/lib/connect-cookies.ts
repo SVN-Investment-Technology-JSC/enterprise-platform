@@ -48,6 +48,6 @@ export function wantsTokens(request: Request): boolean {
   return request.headers['x-connect-client'] === 'mobile';
 }
 
-export function requestContext(request: Request): { ip: string; userAgent: string } {
-  return { ip: request.ip ?? 'unknown', userAgent: String(request.headers['user-agent'] ?? '').slice(0, 300) };
+export function requestContext(request: Request): { ip: string; userAgent: string; app: boolean } {
+  return { ip: request.ip ?? 'unknown', userAgent: String(request.headers['user-agent'] ?? '').slice(0, 300), app: wantsTokens(request) };
 }

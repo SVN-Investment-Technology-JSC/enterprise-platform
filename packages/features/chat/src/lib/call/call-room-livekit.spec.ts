@@ -12,8 +12,9 @@ const mockRoom = {
   /** Thứ tự các việc khi vào phòng (để kiểm micro mở song song với nối phòng). */
   order: [] as string[],
   connect: jest.fn(),
-  publishTrack: jest.fn(),
+  setMicrophoneEnabled: jest.fn(),
   createLocalAudioTrack: jest.fn(),
+  setScreenShareEnabled: jest.fn(),
   canPlaybackAudio: true,
   startAudio: jest.fn(),
 };
@@ -26,7 +27,12 @@ jest.mock('livekit-client', () => ({
   createLocalAudioTrack: (...args: unknown[]) => mockRoom.createLocalAudioTrack(...args),
   Room: class {
     remoteParticipants = mockRoom.remoteParticipants;
-    localParticipant = { streamBytes: mockRoom.streamBytes, audioTrackPublications: mockRoom.localAudio, publishTrack: mockRoom.publishTrack };
+    localParticipant = {
+      streamBytes: mockRoom.streamBytes,
+      audioTrackPublications: mockRoom.localAudio,
+      setMicrophoneEnabled: mockRoom.setMicrophoneEnabled,
+      setScreenShareEnabled: mockRoom.setScreenShareEnabled,
+    };
     on(event: string, listener: (...args: unknown[]) => void) {
       mockRoom.listeners.set(event, listener);
       return this;
@@ -43,7 +49,8 @@ jest.mock('livekit-client', () => ({
     startAudio() {
       return mockRoom.startAudio();
     }
-    switchActiveDevice() {
+    switchActiveDevice(kind: string) {
+      mockRoom.order.push(kind);
       return Promise.resolve();
     }
   },
@@ -225,80 +232,66 @@ describe('LiveKitCallRoom: vào phòng nhanh và nghe được tiếng', () => {
     mockRoom.order = [];
     mockRoom.canPlaybackAudio = true;
     mockRoom.connect.mockReset();
-    mockRoom.publishTrack.mockReset().mockResolvedValue({});
+    mockRoom.setMicrophoneEnabled.mockReset().mockImplementation(async () => {
+      mockRoom.order.push('mic');
+      return {};
+    });
     mockRoom.createLocalAudioTrack.mockReset();
     mockRoom.startAudio.mockReset();
   });
 
-  it('mở micro SONG SONG với nối phòng (không chờ nối xong mới xin micro), rồi phát micro đã mở', async () => {
-    const track = { stop: jest.fn() };
-    let finishConnect: () => void = () => undefined;
-    mockRoom.connect.mockImplementation(() => {
+  it('chống vọng: micro mở SAU khi đã vào phòng và đã chọn loa, bằng đường chuẩn setMicrophoneEnabled (không mở micro riêng trước khi nối)', async () => {
+    mockRoom.connect.mockImplementation(async () => {
       mockRoom.order.push('connect');
-      return new Promise<void>((resolve) => {
-        finishConnect = resolve;
-      });
-    });
-    mockRoom.createLocalAudioTrack.mockImplementation(async () => {
-      mockRoom.order.push('mic');
-      return track;
     });
     const { room } = setup();
-    const joined = room.connect('wss://lk', 'tok', { micOn: true, cameraOn: false, micId: 'mic-2' });
-    await Promise.resolve();
-    // Micro đã được xin trong lúc phòng còn đang nối.
-    expect(mockRoom.order).toEqual(['mic', 'connect']);
-    expect(mockRoom.createLocalAudioTrack).toHaveBeenCalledWith(expect.objectContaining({ deviceId: 'mic-2', echoCancellation: true, noiseSuppression: true, autoGainControl: true }));
-    expect(mockRoom.publishTrack).not.toHaveBeenCalled();
-    finishConnect();
-    await joined;
+    await room.connect('wss://lk', 'tok', { micOn: true, cameraOn: false, micId: 'mic-2', speakerId: 'spk-1' });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(mockRoom.publishTrack).toHaveBeenCalledWith(track, { source: 'microphone' });
+    expect(mockRoom.order).toEqual(['connect', 'audiooutput', 'mic']);
+    expect(mockRoom.setMicrophoneEnabled).toHaveBeenCalledWith(true, { deviceId: 'mic-2' });
+    expect(mockRoom.createLocalAudioTrack).not.toHaveBeenCalled();
   });
 
-  it('vào phòng KHÔNG chờ micro (hộp xin quyền đang mở): connect xong trước, micro phát sau', async () => {
-    const track = { stop: jest.fn() };
-    let grant: (value: unknown) => void = () => undefined;
+  it('vào phòng KHÔNG chờ micro (hộp xin quyền đang mở): connect xong trước, micro bật sau', async () => {
+    let grant: () => void = () => undefined;
     mockRoom.connect.mockResolvedValue(undefined);
-    mockRoom.createLocalAudioTrack.mockImplementation(() => new Promise((resolve) => (grant = resolve)));
-    const { room } = setup();
-    await room.connect('wss://lk', 'tok', { micOn: true, cameraOn: false });
-    expect(mockRoom.publishTrack).not.toHaveBeenCalled();
-    grant(track);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(mockRoom.publishTrack).toHaveBeenCalledWith(track, { source: 'microphone' });
-  });
-
-  it('micro đã nhớ không còn: dùng micro mặc định', async () => {
-    const track = { stop: jest.fn() };
-    mockRoom.connect.mockResolvedValue(undefined);
-    mockRoom.createLocalAudioTrack.mockRejectedValueOnce(Object.assign(new Error('gone'), { name: 'OverconstrainedError' })).mockResolvedValueOnce(track);
+    mockRoom.setMicrophoneEnabled.mockImplementation(() => new Promise<void>((resolve) => (grant = resolve)));
     const { room, handlers } = setup();
-    await room.connect('wss://lk', 'tok', { micOn: true, cameraOn: false, micId: 'old-mic' });
+    await room.connect('wss://lk', 'tok', { micOn: true, cameraOn: false });
+    expect(mockRoom.setMicrophoneEnabled).toHaveBeenCalledWith(true, undefined);
+    grant();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(mockRoom.createLocalAudioTrack).toHaveBeenLastCalledWith(expect.not.objectContaining({ deviceId: expect.anything() }));
-    expect(mockRoom.publishTrack).toHaveBeenCalledWith(track, { source: 'microphone' });
     expect(handlers.onDeviceError).not.toHaveBeenCalled();
   });
 
-  it('nối phòng hỏng thì tắt micro vừa mở (không để đèn micro sáng)', async () => {
-    const track = { stop: jest.fn() };
-    mockRoom.createLocalAudioTrack.mockResolvedValue(track);
+  it('micro đã nhớ không còn: dùng micro mặc định', async () => {
+    mockRoom.connect.mockResolvedValue(undefined);
+    mockRoom.setMicrophoneEnabled.mockRejectedValueOnce(Object.assign(new Error('gone'), { name: 'OverconstrainedError' })).mockResolvedValueOnce({});
+    const { room, handlers } = setup();
+    await room.connect('wss://lk', 'tok', { micOn: true, cameraOn: false, micId: 'old-mic' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mockRoom.setMicrophoneEnabled).toHaveBeenNthCalledWith(1, true, { deviceId: 'old-mic' });
+    expect(mockRoom.setMicrophoneEnabled).toHaveBeenLastCalledWith(true, undefined);
+    expect(handlers.onDeviceError).not.toHaveBeenCalled();
+  });
+
+  it('nối phòng hỏng thì không mở micro (không để đèn micro sáng)', async () => {
     mockRoom.connect.mockRejectedValue(new Error('ws fail'));
     const { room } = setup();
     await expect(room.connect('wss://lk', 'tok', { micOn: true, cameraOn: false })).rejects.toThrow('ws fail');
     await Promise.resolve();
-    expect(track.stop).toHaveBeenCalled();
+    expect(mockRoom.setMicrophoneEnabled).not.toHaveBeenCalled();
   });
 
-  it('micro hỏng vẫn vào phòng, báo lỗi thiết bị', async () => {
+  it('micro hỏng vẫn vào phòng, báo lỗi thiết bị một lần', async () => {
     mockRoom.connect.mockResolvedValue(undefined);
-    mockRoom.createLocalAudioTrack.mockRejectedValue(new Error('NotAllowedError'));
+    mockRoom.setMicrophoneEnabled.mockRejectedValue(Object.assign(new Error('denied'), { name: 'NotAllowedError' }));
     const { room, handlers } = setup();
-    await room.connect('wss://lk', 'tok', { micOn: true, cameraOn: false });
+    await room.connect('wss://lk', 'tok', { micOn: true, cameraOn: false, micId: 'mic-2' });
     await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(handlers.onDeviceError).toHaveBeenCalledTimes(1);
     expect(handlers.onDeviceError).toHaveBeenCalledWith(expect.any(Error), 'audioinput');
-    expect(mockRoom.publishTrack).not.toHaveBeenCalled();
+    expect(mockRoom.setMicrophoneEnabled).toHaveBeenCalledTimes(1);
   });
 
   it('trình duyệt chặn phát tiếng: báo ngay khi vào phòng và khi trạng thái đổi; startAudio (trong cú bấm) mở lại', async () => {
@@ -317,5 +310,16 @@ describe('LiveKitCallRoom: vào phòng nhanh và nghe được tiếng', () => {
     mockRoom.canPlaybackAudio = false;
     mockRoom.listeners.get('AudioPlaybackStatusChanged')?.();
     expect(onAudioBlocked).toHaveBeenLastCalledWith(true);
+  });
+});
+
+describe('chia sẻ màn hình không làm vọng tiếng', () => {
+  it('không lấy âm thanh hệ thống và không cho chọn chính tab đang gọi (cả hai đều chứa tiếng cuộc gọi); tắt thì không gửi tuỳ chọn', async () => {
+    const { room } = setup();
+    mockRoom.setScreenShareEnabled.mockResolvedValue({});
+    await expect(room.setScreenShare(true)).resolves.toBe(true);
+    expect(mockRoom.setScreenShareEnabled).toHaveBeenLastCalledWith(true, expect.objectContaining({ audio: true, systemAudio: 'exclude', selfBrowserSurface: 'exclude' }));
+    await room.setScreenShare(false);
+    expect(mockRoom.setScreenShareEnabled).toHaveBeenLastCalledWith(false, undefined);
   });
 });

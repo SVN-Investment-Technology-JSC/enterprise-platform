@@ -106,7 +106,7 @@ describe('SVN Connect: nhầm principal ở toàn bộ route của api', () => {
   }, 600_000);
 
   it('thẻ nhân viên (JWT RS256) và thẻ danh tính KHÔNG dùng được ở API dữ liệu của khách; thẻ tenant không dùng ở cổng danh tính', async () => {
-    const routes = collectRoutes(app).filter((r) => r.path.startsWith('/api/connect/v1/') && !/\/(portal|guest\/start|auth\/(otp|refresh|logout)|pairing\/(start|claim)|identity\/(refresh|tenants|join|sessions|logout|phone|delete))/.test(r.path));
+    const routes = collectRoutes(app).filter((r) => r.path.startsWith('/api/connect/v1/') && !/\/(portal|guest\/start|auth\/(otp|refresh|logout|options)|pairing\/(start|claim)|identity\/(refresh|tenants|join|sessions|logout|phone|delete))/.test(r.path));
     expect(routes.length).toBeGreaterThan(20);
     const failures: string[] = [];
     for (const route of routes) {
