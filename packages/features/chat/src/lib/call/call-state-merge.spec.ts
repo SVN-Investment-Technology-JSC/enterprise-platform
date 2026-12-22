@@ -41,6 +41,12 @@ describe('callStateAdvances: chỉ áp trạng thái máy chủ khi MỚI hơn',
     expect(callStateAdvances(answered, { ...answered, participants: [...answered.participants, { userId: THIRD, status: 'invited' }] })).toBe(true);
   });
 
+  it('máy chủ vừa có mốc "hai bên có tiếng" (connectedAt) → mới hơn (lỡ gói call.state thì nhịp tim vẫn đưa về)', () => {
+    const connected = { ...answered, mediaTracked: true, connectedAt: '2026-12-18T00:55:30.000Z' };
+    expect(callStateAdvances({ ...answered, mediaTracked: true }, connected)).toBe(true);
+    expect(callStateAdvances(connected, connected)).toBe(false);
+  });
+
   it('giống hệt / cũ hơn / thiếu người / khác cuộc / đã kết thúc → không áp', () => {
     expect(callStateAdvances(answered, answered)).toBe(false);
     expect(callStateAdvances(answered, call())).toBe(false);

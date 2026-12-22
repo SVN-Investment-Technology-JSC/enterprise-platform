@@ -250,6 +250,21 @@ describe('Nhặt chuông (GET calls/ringing): ghi rõ vì sao không thấy', ()
     expect(s.logged('call.ringing')).toEqual([expect.objectContaining({ callId, userId: U.binh, found: true, leftMs: 9_000 })]);
   });
 
+  it('app hỏi dồn mỗi 3 giây lúc đổ chuông: lần nào cũng trả kết quả mới nhưng nhật ký chỉ ghi một dòng mỗi 30 giây', async () => {
+    const s = setup();
+    const callId = await start(s);
+    for (let i = 0; i < 8; i += 1) {
+      const found = await s.calls.ringing(principal(U.binh));
+      expect(found.items[0]?.call.callId).toBe(callId);
+      expect(found.items[0]?.ringTimeoutMs).toBe(45_000 - i * 3_000);
+      await s.advance(3_000);
+    }
+    expect(s.logged('call.ringing')).toHaveLength(1);
+    await s.advance(6_000);
+    await s.calls.ringing(principal(U.binh));
+    expect(s.logged('call.ringing')).toHaveLength(2);
+  });
+
   it('không có dấu bận / đã nhận / cuộc đã hết: rỗng kèm lý do', async () => {
     const s = setup();
     expect((await s.calls.ringing(principal(U.chi))).items).toEqual([]);

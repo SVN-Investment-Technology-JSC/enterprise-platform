@@ -1,0 +1,3 @@
+# Gói đóng tạm và kết quả của từng lần chạy (báo cáo nền đã chốt nằm ở baseline/).
+.build/
+out/

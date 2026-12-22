@@ -22,11 +22,14 @@ function statusOf(call: CallState, userId: string): CallParticipantStatus | unde
   return call.participants.find((p) => p.userId === userId)?.status;
 }
 
-/** `server` (cùng cuộc) có thông tin mới hơn `local` không: kết thúc, có người bắt máy, hay có người tiến lên mà không ai lùi lại. */
+/**
+ * `server` (cùng cuộc) có thông tin mới hơn `local` không: kết thúc, có người bắt máy, hai bên vừa có tiếng (`connectedAt`), hay có người tiến lên mà không ai
+ * lùi lại.
+ */
 export function callStateAdvances(local: CallState, server: CallState): boolean {
   if (local.callId !== server.callId || local.status === 'ended') return false;
   if (server.status === 'ended') return true;
-  let forward = !local.answeredAt && Boolean(server.answeredAt);
+  let forward = (!local.answeredAt && Boolean(server.answeredAt)) || (!local.connectedAt && Boolean(server.connectedAt));
   for (const p of server.participants) {
     const before = rank(statusOf(local, p.userId));
     const after = rank(p.status);

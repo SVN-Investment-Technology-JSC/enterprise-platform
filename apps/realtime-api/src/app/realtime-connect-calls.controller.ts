@@ -13,6 +13,7 @@ import {
 } from '@enterprise-platform/contracts-realtime';
 import {
   Body,
+  ConflictException,
   Controller,
   ForbiddenException,
   Get,
@@ -29,7 +30,9 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { CONNECT_CUSTOMER_TOKEN_TTL_SECONDS, RealtimeCalls, type CallEmitter, type ConnectCustomerCaller } from './realtime-calls';
+import { CALL_CLIENT_EVENTS_MAX_BYTES } from './realtime-call-telemetry';
 import { RealtimeConnect } from './realtime-connect';
+import { readJsonBody } from './realtime-http-body';
 import { callTokenTtlSeconds, createCallToken, liveKitConfig } from './realtime-livekit';
 import { readCookie } from './realtime-runtime';
 import { RealtimeGateway, RealtimeOriginPolicy } from './realtime.gateway';
@@ -54,8 +57,9 @@ export class RealtimeConnectCallsController {
   constructor(
     private readonly calls: RealtimeCalls,
     @Optional() @Inject(RealtimeConnect) private readonly connect?: RealtimeConnect | null,
-    @Optional() private readonly gateway?: RealtimeGateway | null,
-    @Optional() private readonly origins?: RealtimeOriginPolicy | null,
+    // @Inject bắt buộc: không có nó TypeScript ghi kiểu `X | null` thành Object và Nest tiêm undefined (REST của khách không báo ai).
+    @Optional() @Inject(RealtimeGateway) private readonly gateway?: RealtimeGateway | null,
+    @Optional() @Inject(RealtimeOriginPolicy) private readonly origins?: RealtimeOriginPolicy | null,
   ) {}
 
   @Get('config')
@@ -111,6 +115,8 @@ export class RealtimeConnectCallsController {
     } catch {
       return failure('unavailable', 'Chưa xử lý được cuộc gọi, vui lòng thử lại.');
     }
+    // Khách đã nhận ở máy khác: 409, KHÔNG cấp thẻ.
+    if (!ack.ok && ack.error === 'answered_elsewhere') throw new ConflictException({ statusCode: 409, ok: false, error: ack.error, code: ack.error, message: ack.message });
     if (!ack.ok) return ack;
     try {
       return { ok: true, call: ack.call, token: await this.issueToken(customer, ack.call, 'accept') };
@@ -147,6 +153,16 @@ export class RealtimeConnectCallsController {
     }
   }
 
+  /** Mốc đo đạc của máy khách (như `POST /api/realtime/v1/calls/:id/events`): chỉ cuộc gọi của chính khách; luôn 204. */
+  @Post(':callId/events')
+  @HttpCode(204)
+  @Header('Cache-Control', 'no-store')
+  async events(@Req() request: Request, @Param('callId') callId: string, @Body() body: unknown): Promise<void> {
+    const customer = await this.customer(request, true);
+    const payload = await readJsonBody(request, body, CALL_CLIENT_EVENTS_MAX_BYTES);
+    await this.calls.customerClientEvents(customer, callId, payload, this.emitter());
+  }
+
   @Post(':callId/token')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
@@ -155,6 +171,7 @@ export class RealtimeConnectCallsController {
     if (!liveKitConfig(process.env)) throw new ServiceUnavailableException('Tính năng gọi chưa được cấu hình.');
     const allowed = await this.calls.customerAuthorizeToken(customer, callId);
     if (!allowed.ok) {
+      if (allowed.error === 'answered_elsewhere') throw new ConflictException({ statusCode: 409, ok: false, error: allowed.error, code: allowed.error, message: allowed.message });
       if (allowed.error === 'forbidden') throw new ForbiddenException(allowed.message);
       if (allowed.error === 'not_found' || allowed.error === 'ended' || allowed.error === 'invalid') throw new NotFoundException(allowed.message);
       throw new ServiceUnavailableException(allowed.message);
@@ -177,7 +194,7 @@ export class RealtimeConnectCallsController {
     if (origin && this.origins && !this.origins.allows(origin)) throw new ForbiddenException('Nguồn yêu cầu không được phép.');
     if (write && !bearer && !origin) throw new ForbiddenException('Nguồn yêu cầu không được phép.');
     if ((await connect.directory.sessionAlive(claims)) === 'dead') throw unauthorized();
-    return { tenantId: claims.tenantId, customerId: claims.accountId };
+    return { tenantId: claims.tenantId, customerId: claims.accountId, ...(claims.sessionId ? { sessionId: claims.sessionId } : {}) };
   }
 
   private emitter(): CallEmitter {

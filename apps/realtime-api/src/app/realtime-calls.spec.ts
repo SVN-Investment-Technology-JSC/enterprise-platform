@@ -121,7 +121,8 @@ describe('RealtimeCalls: bắt đầu cuộc gọi', () => {
     expect(ack.call.media).toBe('video');
     expect(ack.call.initiatorId).toBe(U.an);
     expect(ack.call.participants).toEqual([
-      { userId: U.an, status: 'joined', joinedAt: expect.any(String) },
+      // Thiết bị bấm gọi (băm phiên) giữ người gọi trong cuộc: thiết bị khác của người gọi không xin được thẻ.
+      { userId: U.an, status: 'joined', joinedAt: expect.any(String), device: expect.any(String) },
       { userId: U.binh, status: 'invited', invitedAt: expect.any(String) },
     ]);
     expect(ack.call.hostId).toBe(U.an);

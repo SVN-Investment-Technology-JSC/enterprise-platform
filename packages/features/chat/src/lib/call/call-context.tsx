@@ -12,6 +12,7 @@ import { CallController, type CallSnapshot } from './call-controller';
 import { browserRecordingDeps } from './call-recorder';
 import { createLiveKitCallRoom, prewarmLiveKit } from './call-room';
 import { useRingingPickup } from './call-ringing';
+import { createCallTelemetry } from './call-telemetry';
 import {
   ALIVE_INTERVAL_MS,
   claimRing,
@@ -179,22 +180,32 @@ export function CallProvider({
   names.current = byId;
   const nameOf = useCallback((userId: string) => names.current.get(userId.toLowerCase())?.fullName ?? 'Người dùng', []);
 
-  const controller = useMemo(
-    () =>
-      new CallController({
-        me,
-        api: callApi,
-        meetingApi: meetingApiOverride ?? meetingApi,
-        createRoom: createLiveKitCallRoom,
-        // Khách vào họp không bao giờ đổ chuông; trang khác làm nóng LiveKit lúc đổ chuông để bấm Nhận là vào ngay.
-        ...(guest ? {} : { prewarm: prewarmLiveKit }),
-        nameOf,
-        inAssistant: isChatHostQuiet() || Boolean(getDesktopHost()),
-        // Trang phân hệ (launcher) không chạy cuộc gọi nên không cần ghi âm.
-        ...(mode !== 'launcher' && !guest ? { recording: browserRecordingDeps() } : {}),
-      }),
-    [me, mode, nameOf, meetingApiOverride, guest],
-  );
+  const controller = useMemo(() => {
+    const inAssistant = isChatHostQuiet() || Boolean(getDesktopHost());
+    const send = callApi.sendEvents;
+    return new CallController({
+      me,
+      api: callApi,
+      meetingApi: meetingApiOverride ?? meetingApi,
+      createRoom: createLiveKitCallRoom,
+      // Khách vào họp không bao giờ đổ chuông; trang khác làm nóng LiveKit lúc đổ chuông để bấm Nhận là vào ngay.
+      ...(guest ? {} : { prewarm: prewarmLiveKit }),
+      nameOf,
+      inAssistant,
+      // Trang phân hệ (launcher) không chạy cuộc gọi nên không cần ghi âm.
+      ...(mode !== 'launcher' && !guest ? { recording: browserRecordingDeps() } : {}),
+      // Đo đạc cuộc gọi (máy chủ ghi `call.client`): trang chạy trong Trợ lý máy tính báo `desktop`, trình duyệt báo `web`.
+      ...(send
+        ? {
+            telemetry: createCallTelemetry({
+              send,
+              platform: inAssistant ? 'desktop' : 'web',
+              ...(process.env.NEXT_PUBLIC_BUILD_ID ? { appVersion: `web-${process.env.NEXT_PUBLIC_BUILD_ID}` } : {}),
+            }),
+          }
+        : {}),
+    });
+  }, [me, mode, nameOf, meetingApiOverride, guest]);
   useEffect(() => () => controller.dispose(), [controller]);
 
   // Danh bạ tải xong/thêm người thì tên trong cuộc gọi cập nhật theo (theo số người, không theo từng lần dựng lại danh bạ: tránh vòng lặp).

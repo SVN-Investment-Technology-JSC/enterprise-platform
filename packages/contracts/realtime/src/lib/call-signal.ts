@@ -16,8 +16,13 @@ export type CallParticipantStatus = (typeof CALL_PARTICIPANT_STATUSES)[number];
 /** Trạng thái của cả cuộc gọi: đang đổ chuông (chưa ai nhận), đang diễn ra, đã kết thúc. */
 export type CallStatus = 'ringing' | 'active' | 'ended';
 
-/** Lý do cuộc gọi kết thúc, cho giao diện chọn câu chữ ("Cuộc gọi nhỡ", "Người gọi đã huỷ"...). */
-export type CallEndReason = 'hangup' | 'cancelled' | 'declined' | 'timeout' | 'busy' | 'host_ended';
+/**
+ * Lý do cuộc gọi kết thúc, cho giao diện chọn câu chữ ("Cuộc gọi nhỡ", "Người gọi đã huỷ"...).
+ * `join_timeout` ("Không kết nối được"): đã có người nhận máy nhưng hai bên CHƯA BAO GIỜ cùng có tiếng trong phòng LiveKit (không nghe được nhau): người nhận
+ * quá hạn vào phòng (máy chủ hỏi LiveKit), hoặc một bên cúp/bỏ cuộc khi còn "Đang kết nối…" mà máy chủ biết chắc chuyện trong phòng
+ * ({@link CallState.mediaTracked}). Thời lượng của cuộc như vậy là 0. Bản app cũ chưa biết thì coi như lý do lạ (chữ chung).
+ */
+export type CallEndReason = 'hangup' | 'cancelled' | 'declined' | 'timeout' | 'busy' | 'host_ended' | 'join_timeout';
 
 /**
  * `pair`: cuộc 1-1 hoặc nhóm vừa bắt đầu, hết người nghe là kết thúc. `room`: đã có người được mời thêm giữa chừng, thành phòng họp:
@@ -34,6 +39,19 @@ export interface CallParticipant {
   readonly joinedAt?: string;
   /** Lúc rời cuộc (hết cuộc cũng tính). Vắng ở bản ghi cũ hoặc khi người đó chưa rời. */
   readonly leftAt?: string;
+  /**
+   * Người này ĐANG ở trong phòng LiveKit với đường tiếng đã thông (theo webhook `participant_joined`/`participant_left` của LiveKit, hoặc máy chủ hỏi thẳng
+   * LiveKit). Vắng = máy chủ chưa biết (chưa cấu hình webhook, hoặc người này chưa từng vào phòng). Chỉ là thông tin: không đổi quyền gì.
+   */
+  readonly inRoom?: boolean;
+  /** Lần ĐẦU người này vào được phòng LiveKit (ISO, giờ máy chủ). */
+  readonly roomJoinedAt?: string;
+  /**
+   * Thiết bị đang giữ người này trong cuộc (mã băm của phiên đăng nhập, không lộ phiên): người gọi = thiết bị bấm gọi; người nhận = thiết bị bấm Nhận
+   * ĐẦU TIÊN. Thiết bị khác của cùng người không nhận được (`answered_elsewhere`), không xin được thẻ vào phòng, và `end` của nó không làm rớt cuộc gọi.
+   * Danh tính LiveKit vẫn là `userId` nên hai thiết bị cùng vào phòng sẽ đá nhau: máy chủ chặn từ gốc. Vắng ở bản ghi cũ / cuộc họp bằng link.
+   */
+  readonly device?: string;
 }
 
 /** Cuộc họp bằng link mà phòng này thuộc về (`GET/POST platform/v1/meetings`, docs/meeting-link-api.md). */
@@ -92,10 +110,30 @@ export interface CallState {
   /** Số người tối đa trong cuộc (đang tham gia + đang được mời). */
   readonly maxParticipants: number;
   readonly startedAt: string;
-  /** Lúc có người nhận đầu tiên. */
+  /** Lúc có người nhận đầu tiên (bấm Nhận, chưa chắc đã có tiếng: xem {@link connectedAt}). */
   readonly answeredAt?: string;
+  /**
+   * Lần ĐẦU có hai người cùng ở trong phòng LiveKit (hai bên đã nghe được nhau): mốc tính thời lượng cuộc gọi. Vắng = chưa nối được, hoặc máy chủ không theo
+   * dõi được phòng (xem {@link mediaTracked}). Không bao giờ bị xoá khi đã có.
+   */
+  readonly connectedAt?: string;
+  /**
+   * `true` khi máy chủ nhận được sự kiện phòng LiveKit của cuộc này (webhook đang chạy). Khi đó "đã có `answeredAt` mà chưa có `connectedAt`" nghĩa là bên kia
+   * ĐÃ NGHE MÁY, ĐANG KẾT NỐI (chưa có tiếng). Vắng: máy chủ cũ / chưa cấu hình webhook, client tự suy như trước.
+   */
+  readonly mediaTracked?: boolean;
   readonly endedAt?: string;
   readonly endReason?: CallEndReason;
+}
+
+/**
+ * Mốc bắt đầu tính thời lượng đàm thoại (ISO) theo những gì máy chủ biết: `connectedAt` (hai bên đã có tiếng) nếu có; máy chủ theo dõi được phòng mà chưa có
+ * `connectedAt` thì CHƯA tính (đang kết nối / không kết nối được); máy chủ không theo dõi được phòng thì như trước (`answeredAt`). Cuộc `join_timeout` luôn 0.
+ */
+export function callTalkStartedAt(call: Pick<CallState, 'answeredAt' | 'connectedAt' | 'mediaTracked' | 'endReason'>): string | undefined {
+  if (call.endReason === 'join_timeout') return undefined;
+  if (call.connectedAt) return call.connectedAt;
+  return call.mediaTracked ? undefined : call.answeredAt;
 }
 
 /** Sự kiện máy chủ → client (tên sự kiện socket, đồng thời là `event` của bao thư). */
@@ -184,6 +222,11 @@ export const CALL_ERROR_CODES = [
   'feature_disabled',
   /** Khách vào họp khi phòng chưa có người trong công ty: chờ rồi thử lại (giao diện tự thử lại). */
   'not_started',
+  /**
+   * Cùng người đã nhận cuộc gọi này trên THIẾT BỊ KHÁC (lần nhận đầu thắng): thiết bị này thôi đổ chuông, KHÔNG vào phòng, KHÔNG gửi `end` (sẽ không có
+   * tác dụng). REST `accept`/`token` trả HTTP 409 kèm mã này; socket `call.accept` trả `{ ok: false, error: 'answered_elsewhere' }`.
+   */
+  'answered_elsewhere',
 ] as const;
 export type CallErrorCode = (typeof CALL_ERROR_CODES)[number];
 
@@ -240,8 +283,8 @@ export type CallStartResponse =
   | { readonly ok: true; readonly call: CallState; readonly token: CallTokenResponse }
   | CallRestFailure;
 
-/** Thao tác REST trên một cuộc gọi. */
-export type CallRestAction = 'accept' | 'decline' | 'end' | 'heartbeat' | 'token' | 'recording';
+/** Thao tác REST trên một cuộc gọi. `events`: mốc đo đạc phía máy khách (`CallClientEventsRequest` trong `call-telemetry.ts`). */
+export type CallRestAction = 'accept' | 'decline' | 'end' | 'heartbeat' | 'token' | 'recording' | 'events';
 
 /** Đường REST của một thao tác trên một cuộc gọi. */
 export function callRestPath(callId: string, action: CallRestAction): string {
