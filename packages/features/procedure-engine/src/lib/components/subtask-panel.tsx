@@ -11,7 +11,7 @@ import type {
   ProcedureSubtaskInput,
   RequestProcedureMaterialsRequest,
 } from '@enterprise-platform/contracts-procedure-engine';
-import { SearchableSelect } from '@enterprise-platform/shared-ui';
+import { FileDropZone, SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { Download, Eye, FileText, PanelRightOpen, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useFilePreview } from '../file-preview/file-preview-dialog';
@@ -498,8 +498,19 @@ export function SubtaskPanel({
             const blocker = sequential ? blockerOf(subtask) : undefined;
             const canFinish = (canManage || isMine) && pending && !blocker;
 
+            // Kéo một tệp thả vào đầu việc = bấm "Đính kèm" rồi chọn tệp đó (ô một tệp: thả nhiều thì lấy tệp đầu và báo).
             return (
-              <li key={subtask.id} className={`${styles.subtaskItem} ${styles[`sub_${subtask.status}`]}`}>
+              <FileDropZone
+                as="li"
+                key={subtask.id}
+                className={`${styles.subtaskItem} ${styles[`sub_${subtask.status}`]}`}
+                disabled={!canFinish || busy === `upload:${subtask.id}`}
+                multiple={false}
+                onFiles={([file]) => {
+                  if (file) onUpload(subtask.id, file);
+                }}
+                onNotice={(message) => toast.warning(message)}
+              >
                 <div className={styles.subtaskHead}>
                   {sequential ? (
                     <span className={styles.subtaskOrder}>#{subtask.order}</span>
@@ -618,6 +629,7 @@ export function SubtaskPanel({
                     <button
                       type="button"
                       className={styles.subtaskAttachBtn}
+                      title="Chọn tệp, hoặc kéo thả tệp vào đầu việc này"
                       disabled={busy === `upload:${subtask.id}`}
                       onClick={() => fileInputs.current.get(subtask.id)?.click()}
                     >
@@ -644,7 +656,7 @@ export function SubtaskPanel({
                   </div>
                 ) : null}
 
-              </li>
+              </FileDropZone>
             );
           })}
         </ul>

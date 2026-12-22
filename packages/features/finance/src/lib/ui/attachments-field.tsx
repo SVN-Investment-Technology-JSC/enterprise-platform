@@ -1,6 +1,7 @@
 'use client';
 
-import { useRef, type ChangeEvent, type DragEvent, type ReactNode } from 'react';
+import { useRef, type ChangeEvent, type ReactNode } from 'react';
+import { FileDropZone } from '@enterprise-platform/shared-ui';
 import { Paperclip, Trash2, Upload } from 'lucide-react';
 import type { FinanceVoucherAttachment } from '@enterprise-platform/contracts-finance';
 import { ATTACHMENT_ACCEPT, MAX_ATTACHMENTS, attachmentProblem, formatBytes, openFinanceAttachment } from '../attachment-upload';
@@ -45,12 +46,10 @@ export function AttachmentsField({
   }
 
   return (
-    <div
-      onDragOver={(event: DragEvent) => event.preventDefault()}
-      onDrop={(event: DragEvent) => {
-        event.preventDefault();
-        if (!disabled) accept(event.dataTransfer.files);
-      }}
+    // Kéo tệp thả vào ô = chọn tệp từ máy (cùng kiểm định dạng, dung lượng, số tệp); đang kéo qua thì ô sáng lên.
+    <FileDropZone
+      disabled={disabled}
+      onFiles={accept}
       className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4"
     >
       <div className="flex flex-wrap items-center gap-3">
@@ -117,6 +116,6 @@ export function AttachmentsField({
           ))}
         </ul>
       ) : null}
-    </div>
+    </FileDropZone>
   );
 }

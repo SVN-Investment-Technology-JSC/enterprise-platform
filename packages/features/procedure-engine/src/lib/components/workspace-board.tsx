@@ -37,8 +37,10 @@ import {
 } from '@enterprise-platform/contracts-procedure-engine';
 import { AssistantSummary } from '@enterprise-platform/feature-module-shell';
 import {
+  FileDropZone,
   MinimalPopupForm,
   SearchableSelect,
+  fileDropGuardProps,
   formatDateTime as formatSharedDateTime,
   retainProcedureRoom,
 } from '@enterprise-platform/shared-ui';
@@ -2004,7 +2006,8 @@ export function WorkspaceBoard({
 
   // Chế độ nhúng (drawer hồ sơ ngoài Dashboard / Workspace): chỉ khung chi tiết của MỘT hồ sơ, không thanh lọc, danh sách.
   return (
-    <section className={`${styles.workspace} ${styles.embedded}`}>
+    // Tệp thả trượt ra ngoài vùng nhận trong khung hồ sơ không làm trình duyệt mở tệp (mất dữ liệu đang nhập).
+    <section className={`${styles.workspace} ${styles.embedded}`} {...fileDropGuardProps}>
       {overlaysTop}
 
       <div className={styles.split}>
@@ -2436,12 +2439,14 @@ function ActionPanel({
   const saveDraft = onSaveAttributes
     ? () => void onSaveAttributes(attributeDraft).then(() => setAttributeDraft({}))
     : undefined;
-  // Thêm tệp vào hàng chờ (tải lên khi bấm thao tác), dùng cho cả hai cách trình bày.
-  const queueFiles = (event: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(event.target.files ?? []);
+  // Thêm tệp vào hàng chờ (tải lên khi bấm thao tác), dùng cho cả hai cách trình bày, cả chọn tệp lẫn kéo thả.
+  const addToQueue = (files: readonly File[]) => {
     if (files.length > 0) {
       onAttachQueue([...attachQueue, ...files]);
     }
+  };
+  const queueFiles = (event: ChangeEvent<HTMLInputElement>) => {
+    addToQueue(Array.from(event.target.files ?? []));
     event.target.value = '';
   };
   const queuedChips =
@@ -2511,6 +2516,13 @@ function ActionPanel({
   // Giao diện mới, pha khởi tạo (S): không có ô ý kiến (người duyệt đọc các ô đã nhập; thao tác vẫn gửi ý kiến rỗng như
   // khi để trống ô). Nút "Đính kèm tệp" chuyển sang đầu trái hàng nút thao tác, cùng hàng chờ và cách tải lên như cũ.
   const hideComment = concise && stage === 'S';
+  // Khung đang có chỗ đính kèm (nút "Đính kèm tệp" / khung chọn tệp, xem các nhánh hiển thị bên dưới): chỉ lúc đó cả khung
+  // mới nhận tệp kéo thả; hồ sơ đã kết thúc, chỉ xem (vai I, không giữ vai) thì không nhận.
+  const attachAvailable =
+    !isProcedureHistoryOpen(instance) &&
+    instance.status === 'running' &&
+    !(isRoleI || !canAct) &&
+    (!hideComment || effectiveActions.length > 0);
   const attachControl = concise ? (
     <>
       <input ref={fileInputRef} type="file" multiple hidden onChange={queueFiles} />
@@ -2589,10 +2601,18 @@ function ActionPanel({
     </div>
   ) : null;
 
+  // Cả khung xử lý là vùng thả: kéo tệp từ máy thả vào bất kỳ đâu trong biểu mẫu = chọn tệp bằng nút đính kèm (vào hàng chờ,
+  // tải lên khi bấm thao tác). Vùng lồng bên trong (đầu việc WBS) nhận trước.
   return (
-    <div
+    <FileDropZone
       className={concise ? `${styles.actionPanel} ${caseStyles.taskPanel}` : styles.actionPanel}
       {...(concise ? { role: 'region', 'aria-label': 'Việc cần làm' } : {})}
+      disabled={!attachAvailable}
+      onFiles={(files) => {
+        addToQueue(files);
+        // Giao diện nhúng: mở khung đính kèm để thấy tệp vừa thả.
+        if (!concise) setAttachOpen(true);
+      }}
     >
       {taskHead}
       {concise && running ? leading : null}
@@ -2723,6 +2743,7 @@ function ActionPanel({
                     >
                       Chọn tệp từ máy tính
                     </button>
+                    <span className={styles.attachToggleHint}>hoặc kéo thả tệp vào đây</span>
                   </div>
                 </div>
               ) : null}
@@ -2993,7 +3014,7 @@ function ActionPanel({
           ) : null}
         </>
       )}
-    </div>
+    </FileDropZone>
   );
 }
 

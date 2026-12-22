@@ -1,0 +1,31 @@
+/* Vùng nhận tệp đang có tệp kéo qua: chỉ lúc này mới đặt mốc định vị cho lớp phủ, để không đổi cách định vị của nội dung bình thường. */
+.dropping {
+  position: relative;
+}
+
+/* Lớp phủ "Thả tệp vào đây": sáng, viền nét đứt màu nhấn của tenant; không bắt chuột để lượt thả vẫn tới vùng. */
+.dropHint {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  border: 2px dashed var(--ept-accent-strong, #d9ab00);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ept-primary-50, #fffbea) 88%, transparent);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.dropLabel {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--ept-surface, #ffffff);
+  box-shadow: 0 1px 4px rgb(15 23 42 / 12%);
+  color: var(--ept-neutral-800, #1e293b);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
