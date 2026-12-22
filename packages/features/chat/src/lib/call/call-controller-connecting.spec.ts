@@ -86,7 +86,7 @@ class Room implements CallRoom {
   participants(): CallParticipantView[] {
     return [
       { identity: ME, name: 'Tôi', isLocal: true, speaking: false, micOn: true, cameraOn: false, screenOn: false, audioPublished: true, audioReceived: false },
-      ...this.peers.map((peer) => ({ identity: peer.identity, name: peer.identity, isLocal: false, speaking: false, micOn: peer.audioPublished, cameraOn: false, screenOn: false, ...peer })),
+      ...this.peers.map((peer) => ({ ...peer, name: peer.identity, isLocal: false, speaking: false, micOn: peer.audioPublished, cameraOn: false, screenOn: false })),
     ];
   }
   activeSpeakers() {

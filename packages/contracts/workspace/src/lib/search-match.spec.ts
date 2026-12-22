@@ -1,4 +1,4 @@
-import { compileSearch, searchMatches, searchScore } from './search-match';
+import { compileSearch, searchMatches, searchScore } from './search-match.js';
 
 const q = (text: string) => compileSearch(text)!;
 

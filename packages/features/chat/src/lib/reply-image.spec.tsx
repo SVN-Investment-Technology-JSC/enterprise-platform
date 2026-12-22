@@ -180,7 +180,7 @@ describe('trả lời một ảnh cụ thể trong album', () => {
 
 describe('khung "Đang trả lời" trên ô soạn', () => {
   function composer(over: Partial<Parameters<typeof Composer>[0]> = {}) {
-    const onSubmit = jest.fn(async () => undefined);
+    const onSubmit = jest.fn<Promise<undefined>, [unknown]>(async () => undefined);
     render(
       <Composer
         conversationId="c1"

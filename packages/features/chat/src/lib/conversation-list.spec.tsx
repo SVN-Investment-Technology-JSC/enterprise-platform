@@ -257,7 +257,7 @@ describe('ConversationList: nháp chưa gửi', () => {
 });
 
 describe('ConversationList: hội thoại khách (nguồn ngoài) chen vào danh sách', () => {
-  const external = (onOpen = jest.fn()) => ({
+  const external = (onOpen: (id: string) => void = jest.fn()) => ({
     items: [
       { id: 'k1', title: 'Chị Mai', preview: 'Chào em', lastMessageAt: '2026-12-05T01:00:00Z', createdAt: '2026-12-01T01:00:00Z', unreadCount: 2, tag: 'Khách', tagTitle: 'Khách hàng ngoài công ty' },
       { id: 'k2', title: 'Anh Tuấn', preview: 'Chưa mở link', lastMessageAt: null, createdAt: '2026-12-01T01:00:00Z', unreadCount: 0, tag: 'Khách' },
@@ -292,7 +292,7 @@ describe('ConversationList: hội thoại khách (nguồn ngoài) chen vào danh
 });
 
 describe('ConversationList: tab con "Nội bộ | Khách hàng" (có nguồn khách)', () => {
-  const external = (onOpen = jest.fn()) => ({
+  const external = (onOpen: (id: string) => void = jest.fn()) => ({
     items: [
       { id: 'k1', title: 'Chị Mai', preview: 'Chào em', lastMessageAt: '2026-12-05T01:00:00Z', createdAt: '2026-12-01T01:00:00Z', unreadCount: 2, tag: 'Khách' },
       { id: 'k2', title: 'Anh Tuấn', preview: 'Chưa mở link', lastMessageAt: null, createdAt: '2026-12-01T01:00:00Z', unreadCount: 0, tag: 'Khách' },
