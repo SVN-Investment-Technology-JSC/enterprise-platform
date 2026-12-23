@@ -57,7 +57,7 @@ integration('SVN Connect: gọi khách ↔ nhân viên (PostgreSQL tạm)', () =
   }
 
   const outbox = async (t: TestTenant, type: string) =>
-    (await t.pool.query<{ payload: { payload: Record<string, unknown> } }>(`SELECT payload FROM integration_schema.outbox_events WHERE event_type = $1 ORDER BY occurred_at, id`, [type])).rows.map((r) => r.payload.payload);
+    (await t.pool.query<{ payload: { payload: Record<string, unknown> } }>(`SELECT payload FROM integration_schema.outbox_events WHERE event_type = $1 ORDER BY occurred_at, id`, [type])).rows.map((r: { payload: { payload: Record<string, unknown> } }) => r.payload.payload);
 
   describe('nhân viên gọi khách: quyền và phạm vi', () => {
     it('người phụ trách gọi được; nhân viên ngoài phạm vi 404; không quyền hộp thư bị từ chối; khách chưa vào thì chưa gọi được', async () => {

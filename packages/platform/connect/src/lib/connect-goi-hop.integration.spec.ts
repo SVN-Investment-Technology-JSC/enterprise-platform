@@ -66,7 +66,7 @@ integration('SVN Connect: gọi nhóm và họp online với khách (PostgreSQL 
   }
 
   const outbox = async (t: TestTenant, type: string) =>
-    (await t.pool.query<{ payload: { payload: Record<string, unknown> } }>(`SELECT payload FROM integration_schema.outbox_events WHERE event_type = $1 ORDER BY occurred_at, id`, [type])).rows.map((r) => r.payload.payload);
+    (await t.pool.query<{ payload: { payload: Record<string, unknown> } }>(`SELECT payload FROM integration_schema.outbox_events WHERE event_type = $1 ORDER BY occurred_at, id`, [type])).rows.map((r: { payload: { payload: Record<string, unknown> } }) => r.payload.payload);
 
   describe('cài đặt công ty và thiết bị mặc định của khách', () => {
     it('mặc định theo migration; chỉ người quản lý hộp thư ghi được, số bị kẹp, có nhật ký', async () => {
