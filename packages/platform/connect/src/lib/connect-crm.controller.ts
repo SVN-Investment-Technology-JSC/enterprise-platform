@@ -61,6 +61,13 @@ export class ConnectCrmCustomerController {
     return this.crm.customerOrderChat(await this.writer(request), orderId);
   }
 
+  /** Tab Thanh toán: [Xác nhận] / [Yêu cầu chỉnh sửa] một đợt (cần `documents.approve`); cùng đường với nút trên thẻ chat. */
+  @Post('orders/:orderId/payment-terms/:termId/ack')
+  @HttpCode(200)
+  async ackTerm(@Req() request: Request, @Param('orderId') orderId: string, @Param('termId') termId: string, @Body() body: ConnectErpCardActionBody) {
+    return this.crm.ackPaymentTerm(await this.writer(request), orderId, termId, body);
+  }
+
   @Get('chat/erp-refs')
   @Header('Cache-Control', NO_STORE)
   async refs(@Req() request: Request, @Query() query: { q?: string; conversationId?: string }) {
@@ -115,6 +122,13 @@ export class ConnectCrmStaffController {
     const principal = await this.access.authorizedPrincipal(request);
     this.access.requireCsrf(request);
     return principal;
+  }
+
+  /** Nút nào của phần CRM hiện cho người xem: CRM bật chưa, gắn khách, gửi khuyến mãi, cài đặt. */
+  @Get('crm/capabilities')
+  @Header('Cache-Control', NO_STORE)
+  async capabilities(@Req() request: Request) {
+    return this.crm.capabilities(await this.reader(request));
   }
 
   /* ----------------------------- Gắn khách ↔ CRM ----------------------------- */

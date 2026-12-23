@@ -25,6 +25,7 @@ import { staffApi, type ConnectBackend } from './connect-api';
 import styles from './connect.module.css';
 import { connectDisplayName, connectRealName } from './display-name';
 import { GroupPanel } from './group-panel';
+import { ErpProfileSection } from './erp-profile';
 import { StaffGroupLinks } from './staff-group-manage';
 import { SharedSections } from './shared-sections';
 import { GroupDialog, PersonPicker, ReentryDialog, ResendDialog, SHARE_LABELS } from './staff-contact';
@@ -86,7 +87,7 @@ export function customerLinkActions(conversation: Pick<StaffConversation, 'kind'
  * nhóm (thành viên, thiết lập, ghi chú, bình chọn, khách trong nhóm), Ảnh/Video, Tệp, Liên kết và nút Chặn khách ở cuối.
  * Nút nào không được phép thì ẩn; quyền thật kiểm ở API.
  */
-export function StaffInfo({ conversation, caps, meId, meName, labels, backend, onChanged, onOpen, onClose, onLeft, onCleared, className }: {
+export function StaffInfo({ conversation, caps, meId, meName, labels, backend, onChanged, onOpen, onClose, onLeft, onCleared, className, onOpenCrmBoard }: {
   readonly conversation: StaffConversation;
   readonly caps: ConnectStaffCapabilities;
   readonly meId: string;
@@ -102,6 +103,8 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
   readonly onCleared?: () => void;
   /** Lớp thêm cho cột (vd. ngăn trượt đè lên khung chat khách trong danh sách Tin nhắn). */
   readonly className?: string;
+  /** Mở bảng điều khiển đa đơn (màn 28) của khách hàng CRM; vắng thì mở trang `/customers?crm=`. */
+  readonly onOpenCrmBoard?: (crmCustomerId: string) => void;
 }) {
   const customer = conversation.customer;
   const [access, setAccess] = useState<Access>();
@@ -197,6 +200,9 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
       </ChatInfoHero>
 
       {error ? <p className={ui.err} role="alert" style={{ margin: '8px 14px 0' }}>{error}</p> : null}
+
+      {/* Hồ sơ ERP (mẫu màn 7): khách hàng CRM đã gắn, phụ trách, công nợ, đơn mở, ticket; gắn khách / quyền cổng của khách. Ẩn khi công ty chưa bật CRM. */}
+      {direct && customer ? <ErpProfileSection customerId={customer.id} conversationId={conversation.id} onOpenBoard={onOpenCrmBoard} onChanged={onChanged} /> : null}
 
       {direct && customer ? (
         <ChatInfoSection title="Thông tin khách">

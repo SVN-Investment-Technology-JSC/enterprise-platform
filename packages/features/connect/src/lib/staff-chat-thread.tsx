@@ -1,7 +1,7 @@
 'use client';
 
 import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatMessageView, type ChatPerson, type ChatReaction, type ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
-import { CONNECT_TYPING_EVENT, type ConnectMessagePage, type ConnectMessageView } from '@enterprise-platform/contracts-connect';
+import { CONNECT_TYPING_EVENT, isErpCardMessage, type ConnectMessagePage, type ConnectMessageView } from '@enterprise-platform/contracts-connect';
 import {
   ChatSystemLine,
   Composer,
@@ -26,6 +26,9 @@ import { readTypingSignal, useConnectRealtime } from './connect-realtime';
 import { connectSystemText } from './display-name';
 import { ConnectCallCard } from './call/connect-call-card';
 import { StaffForwardDialog } from './staff-forward';
+import { erpCardApi } from './crm-api';
+import { ConnectErpCard, ErpCardRow } from './erp-card';
+import { ErpRefButton, ErpRefZone } from './erp-ref-picker';
 import { Avatar } from './ui-parts';
 import { retainViewing } from './viewing';
 
@@ -56,6 +59,8 @@ interface Props {
    */
   readonly header?: ReactNode | ((tools: StaffThreadTools) => ReactNode);
   readonly onChanged?: () => void;
+  /** Mở đường dẫn của thẻ ERP phía nhân viên (`/customers?crm=…&order=…`: bảng điều khiển của khách); vắng thì chuyển trang. */
+  readonly onOpenErpPath?: (path: string) => void;
 }
 
 /**
@@ -63,7 +68,7 @@ interface Props {
  * ghim (thanh tin ghim), tìm tin, chuyển tiếp (chỉ sang hội thoại khách khác), nhắc tên @, "đang nhập", nháp theo từng hội thoại, kéo thả tệp vào cả khung,
  * nhãn dán/emoji như chat nội bộ. Nhóm đã giải tán: chỉ xem lại, không gửi/thao tác tin. Cổng KHÁCH vẫn dùng `ConnectThread`.
  */
-export function StaffChatThread({ backend, conversationId, meId, title, onBack, headerExtra, header, onChanged }: Props) {
+export function StaffChatThread({ backend, conversationId, meId, title, onBack, headerExtra, header, onChanged, onOpenErpPath }: Props) {
   const [data, setData] = useState<ConnectMessagePage>();
   const [older, setOlder] = useState<ConnectMessageView[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -376,6 +381,22 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
               </div>
             );
           }
+          // Thẻ nghiệp vụ ERP: cùng khuôn với phía khách; nút dành cho khách thì nhân viên không thấy.
+          if (isErpCardMessage(m) && !m.isDeleted) {
+            return (
+              <ErpCardRow key={m.id} messageId={m.id} mine={m.senderId === meId}>
+                <ConnectErpCard
+                  card={m.erpCard}
+                  side="staff"
+                  onAction={async (actionId, note) => {
+                    await erpCardApi('staff').action(conversationId, m.id, actionId, note);
+                    await load();
+                  }}
+                  onOpen={onOpenErpPath ?? ((path) => window.location.assign(path))}
+                />
+              </ErpCardRow>
+            );
+          }
           const mine = m.senderId === meId;
           const prev = messages[index - 1];
           const next = messages[index + 1];
@@ -445,6 +466,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
       ) : null}
       {error ? <div className={styles.err} role="alert">{error}</div> : null}
       {canPost ? (
+        <ErpRefZone kind="staff" conversationId={conversationId} onSent={() => void load().then(() => changedRef.current?.())}>
         <Composer
           ref={composer}
           conversationId={conversationId}
@@ -493,9 +515,11 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
               setReplyAttachment(context.replyAttachmentId ?? null);
             }
           }}
-          placeholder="Nhập tin nhắn"
+          extraTools={<ErpRefButton />}
+          placeholder="Trả lời… (# để gắn chứng từ)"
           ariaLabel="Nhập tin nhắn"
         />
+        </ErpRefZone>
       ) : data ? (
         <div className={styles.staffLocked} role="status">
           <Lock size={15} aria-hidden="true" />

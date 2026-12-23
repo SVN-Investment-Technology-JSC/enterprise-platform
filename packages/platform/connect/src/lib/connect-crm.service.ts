@@ -431,6 +431,13 @@ export class ConnectCrmService {
     return next;
   }
 
+  /** Nút nào của phần CRM hiện cho người xem (giao diện; quyền thật kiểm ở từng route). */
+  async capabilities(p: StaffPrincipal): Promise<{ crmAvailable: boolean; canLink: boolean; canSendPromotions: boolean; canConfigure: boolean }> {
+    const caps = await this.staff.capabilities(p);
+    const crmAvailable = caps.enabled && (await this.crm.enabled(p.tenantId));
+    return { crmAvailable, canLink: crmAvailable && this.canLink(p), canSendPromotions: crmAvailable && staffHasAccess(p) && staffCan(p, CONNECT_CRM_PERMISSIONS.promotionSend), canConfigure: caps.canConfigure };
+  }
+
   /* ===================================================== Khách: Đơn hàng ===================================================== */
 
   private async customerLink(principal: CustomerPrincipal): Promise<crmStore.AccountCrmRow> {
@@ -534,6 +541,32 @@ export class ConnectCrmService {
     const conversationId = await this.createOrderGroup(principal.tenantId, { title: `${order.code} · ${order.title}`, staffIds: [main.assigned_user_id], ownerStaffId: main.assigned_user_id, customerIds: [principal.accountId], orderId: id, actor });
     await this.postOrderCard(principal.tenantId, conversationId, actor, data, crmCustomerId);
     return { conversationId };
+  }
+
+  /**
+   * Tab "Thanh toán" của đơn: khách [Xác nhận] / [Yêu cầu chỉnh sửa] một đợt thanh toán ngay ở đơn (không cần mở chat). Dùng CHUNG đường bấm nút thẻ: lấy thẻ
+   * "hoá đơn" chưa chốt của đợt trong các hội thoại của khách, chưa có thì gửi thẻ vào kênh chính (người gửi: hệ thống) rồi chốt; nhân viên được báo như bấm ở chat.
+   */
+  async ackPaymentTerm(principal: CustomerPrincipal, orderId: string, termId: string, body: ConnectErpCardActionBody | undefined): Promise<{ message: ConnectMessageView }> {
+    const { account, crmCustomerId } = await this.requireOrders(principal);
+    if (!hasPortalPermission(account.portalPermissions, 'documents.approve')) throw new ForbiddenException('Bạn chưa được cấp quyền phê duyệt chứng từ. Vui lòng liên hệ doanh nghiệp.');
+    const id = requireUuid(orderId, 'Mã đơn');
+    const term = requireUuid(termId, 'Đợt thanh toán');
+    const detail = await this.crm.internal<CrmPortalOrderDetail>(principal.tenantId, `customers/${crmCustomerId}/orders/${id}`);
+    if (!detail.payment.terms.some((t) => t.id === term)) throw new NotFoundException('Không tìm thấy đợt thanh toán của đơn này.');
+    const db = await this.databases.pool(principal.tenantId);
+    const mine = new Set((await store.customerConversations(db, principal.accountId)).map((c) => c.id));
+    let card = (await crmStore.cardsOfRecord(db, 'crm.payment_term', term)).find((row) => mine.has(row.conversation_id) && !row.erp_card.resolved);
+    if (!card) {
+      const main = (await crmStore.mainConversations(db, [principal.accountId]))[0];
+      if (!main) throw new NotFoundException('Không tìm thấy kênh chat với doanh nghiệp.');
+      const conversation = await store.conversationById(db, main.id);
+      if (!conversation) throw new NotFoundException('Không tìm thấy kênh chat với doanh nghiệp.');
+      const data = await this.crm.internal<CrmPortalCardData>(principal.tenantId, `customers/${crmCustomerId}/cards/crm.payment_term/${term}`);
+      const row = await this.insertCard(principal.tenantId, conversation, { type: 'customer', id: principal.accountId, name: principal.displayName }, data, crmCustomerId, null);
+      card = { id: row.id, conversation_id: main.id, erp_card: {} as crmStore.StoredErpCard };
+    }
+    return this.cardAction(principal.tenantId, { type: 'customer', id: principal.accountId, name: principal.displayName }, card.conversation_id, card.id, body);
   }
 
   async promotionPrefs(principal: CustomerPrincipal): Promise<ConnectPromotionPrefs> {
