@@ -214,10 +214,7 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
           extra={
             <>
               <WorkTicketSection bare conversationId={conversation.id} onOpenConversation={onOpen} />
-              <div style={{ display: 'grid', gap: 4 }}>
-                <span className={ui.muted} style={{ fontSize: 12, fontWeight: 600 }}>📞 Lịch sử gọi</span>
-                <ConnectCallHistory customerId={customer.id} compact />
-              </div>
+              <CallHistoryBlock customerId={customer.id} />
             </>
           }
         />
@@ -460,5 +457,18 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
         />
       ) : null}
     </ChatInfoPanel>
+  );
+}
+
+/** "📞 Lịch sử gọi" trong khối "Hồ sơ ERP" (W6, mẫu màn 13): thu gọn mặc định, mở ra mới tải (như mục riêng của W6 trước khi gộp). */
+function CallHistoryBlock({ customerId }: { customerId: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div style={{ display: 'grid', gap: 4 }}>
+      <button type="button" className={ui.link} style={{ justifySelf: 'start' }} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        📞 Lịch sử gọi {open ? '▾' : '▸'}
+      </button>
+      {open ? <ConnectCallHistory customerId={customerId} compact /> : null}
+    </div>
   );
 }

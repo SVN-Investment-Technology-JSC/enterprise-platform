@@ -73,7 +73,7 @@ describe('Vỏ cổng khách: Công việc theo doanh nghiệp của tài khoả
     expect(screen.getByRole('tab', { name: /Công việc/ }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('tab', { name: /Cá nhân/ })).toBeTruthy();
     expect(screen.getByPlaceholderText('🔍 Tìm kiếm hội thoại, đơn hàng...')).toBeTruthy();
-    fireEvent.change(screen.getByRole('textbox', { name: 'Tìm cuộc trò chuyện' }), { target: { value: 'savina' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Tìm kiếm hội thoại, đơn hàng' }), { target: { value: 'savina' } });
     expect(screen.queryByText('Hệ thống điện mặt trời mái nhà…')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'SAVINA, 1 tin chưa đọc' }));
     await waitFor(() => expect(accountApi.companyToken).toHaveBeenCalledWith('savina'));
