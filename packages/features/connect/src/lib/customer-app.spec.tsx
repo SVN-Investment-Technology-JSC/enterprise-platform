@@ -19,6 +19,10 @@ jest.mock('./account-settings-api', () => ({
   accountApi: { me: jest.fn(() => Promise.resolve(null)), companyToken: jest.fn(), logout: jest.fn(() => Promise.resolve()), updateProfile: jest.fn(() => Promise.resolve({})) },
   companySettingsApi: { privacy: jest.fn(() => Promise.reject(new Error('x'))), updateName: jest.fn(), clearAll: jest.fn(), storage: jest.fn(), exportUrl: (id: string) => `/x/${id}.pdf` },
 }));
+// Phần W0: đăng nhập chung ERP chuyển phiên TÀI KHOẢN bằng `accountAuthApi.handoff` rồi đổi thẻ doanh nghiệp `companyToken`.
+jest.mock('./account-auth-api', () => ({
+  accountAuthApi: { handoff: jest.fn(), companyToken: jest.fn() },
+}));
 jest.mock('./connect-api', () => ({
   ConnectApiError: class extends Error {},
   createBackend: jest.fn(),
@@ -36,6 +40,8 @@ const { customerApi, createBackend } = require('./connect-api') as {
   customerApi: { portal: jest.Mock; startGuest: jest.Mock; me: jest.Mock; passwordStatus: jest.Mock; updateConversation: jest.Mock; readAll: jest.Mock; deleteConversation: jest.Mock; handoff: jest.Mock };
   createBackend: jest.Mock;
 };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { accountAuthApi } = require('./account-auth-api') as { accountAuthApi: { handoff: jest.Mock; companyToken: jest.Mock } };
 
 const info = (over: Record<string, unknown> = {}) => ({
   tenantCode: 'cty-a', tenantName: 'Công ty A', logoUrl: null, channels: { zalo: false }, captchaSiteKey: null,
@@ -337,19 +343,21 @@ describe('Cổng khách: đăng nhập chung với ERP', () => {
 
   it('/dang-nhap#<mã>: xoá mã khỏi thanh địa chỉ, đổi lấy phiên rồi vào đúng doanh nghiệp (thay trang, không để lại lịch sử)', async () => {
     window.history.replaceState(null, '', '/dang-nhap#ma-mot-lan');
-    customerApi.handoff.mockResolvedValue({ profile: { tenantCode: 'cty-a', tenantName: 'Công ty A' } });
+    accountAuthApi.handoff.mockResolvedValue({ companies: [{ tenantCode: 'cty-a', tenantName: 'Công ty A', status: 'active' }] });
+    accountAuthApi.companyToken.mockResolvedValue({ profile: { tenantCode: 'cty-a', tenantName: 'Công ty A' } });
     const replace = jest.fn();
     render(<CustomerPortalApp view="handoff" navigate={jest.fn()} replace={replace} />);
     expect(window.location.hash).toBe('');
-    await waitFor(() => expect(customerApi.handoff).toHaveBeenCalledWith({ code: 'ma-mot-lan' }));
+    await waitFor(() => expect(accountAuthApi.handoff).toHaveBeenCalledWith('ma-mot-lan'));
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/cty-a'));
-    expect(customerApi.handoff).toHaveBeenCalledTimes(1);
+    expect(accountAuthApi.handoff).toHaveBeenCalledTimes(1);
+    expect(accountAuthApi.companyToken).toHaveBeenCalledWith('cty-a');
   });
 
   it('/dang-nhap mã hết hạn: báo rõ, có nút đăng nhập lại và về trang chủ', async () => {
     window.history.replaceState(null, '', '/dang-nhap#cu');
     const { ConnectApiError } = require('./connect-api') as { ConnectApiError: new (m: string) => Error };
-    customerApi.handoff.mockRejectedValue(Object.assign(new ConnectApiError('Mã không hợp lệ.'), { status: 401 }));
+    accountAuthApi.handoff.mockRejectedValue(Object.assign(new ConnectApiError('Mã không hợp lệ.'), { status: 401 }));
     const navigate = jest.fn();
     render(<CustomerPortalApp view="handoff" navigate={navigate} erpLoginUrl="https://erp.svndts.com/login" />);
     expect(await screen.findByRole('alert')).toBeTruthy();
