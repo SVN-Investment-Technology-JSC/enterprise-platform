@@ -50,7 +50,6 @@ import type { OtpRequestContext } from './connect-otp.service.js';
 import { clientIp } from './connect-otp.service.js';
 import type { ConnectPlatformStore, TenantRef } from './connect-platform-store.js';
 import {
-  canSeePost,
   clampInt,
   diaryBodyOf,
   diaryCommentOf,
@@ -788,7 +787,7 @@ export class ConnectPersonal {
     }));
   }
 
-  /** Điều kiện SQL "người `$1` xem được bài p" (cùng luật với `canSeePost`). */
+  /** Điều kiện SQL "người `$1` xem được bài p" (cùng luật với `canSeePost` của connect-personal-logic, có kiểm thử đơn vị). */
   private static readonly VISIBLE = `p.deleted_at IS NULL AND (p.author_id = $1 OR (p.visibility = 'community'
       AND EXISTS (SELECT 1 FROM connect_schema.personal_friends f WHERE f.account_id = $1 AND f.friend_id = p.author_id)
       AND NOT EXISTS (SELECT 1 FROM connect_schema.personal_blocks b WHERE (b.account_id = $1 AND b.blocked_id = p.author_id) OR (b.account_id = p.author_id AND b.blocked_id = $1))))`;

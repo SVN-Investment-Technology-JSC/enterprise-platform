@@ -466,11 +466,14 @@ export async function revokeInvitation(db: Db, id: string, createdBy: string | n
   return (result.rowCount ?? 0) === 1;
 }
 
+/** Loại lời mời trong DTO của doanh nghiệp: `friend` (lời mời kết bạn) chỉ có ở DB vùng Cá nhân (phần W7), không bao giờ tới các DTO này; phòng xa thì coi như `tenant`. */
+export const companyInvitationKind = (kind: InvitationRow['kind']): Exclude<InvitationRow['kind'], 'friend'> => (kind === 'friend' ? 'tenant' : kind);
+
 export function invitationDto(row: InvitationRow): StaffInvitation {
   const now = Date.now();
   const state: StaffInvitation['state'] = row.revoked_at ? 'revoked' : new Date(row.expires_at).getTime() <= now ? 'expired' : row.max_uses !== null && row.used_count >= row.max_uses ? 'used_up' : 'active';
   return {
-    id: row.id, kind: row.kind, label: row.label, codeHint: row.code_hint, assignedUserId: row.assigned_user_id, groupConversationId: row.group_conversation_id,
+    id: row.id, kind: companyInvitationKind(row.kind), label: row.label, codeHint: row.code_hint, assignedUserId: row.assigned_user_id, groupConversationId: row.group_conversation_id,
     expiresAt: iso(row.expires_at) as string, maxUses: row.max_uses, usedCount: row.used_count, revokedAt: iso(row.revoked_at), createdAt: iso(row.created_at) as string, inviteeName: row.invitee_name, inviteePhone: row.invitee_phone, shared: row.shared, state,
     createdByType: row.created_by_type === 'customer' ? 'customer' : 'staff',
   };

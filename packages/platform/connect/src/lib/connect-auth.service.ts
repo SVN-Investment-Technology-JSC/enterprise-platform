@@ -144,7 +144,7 @@ export class ConnectAuthService {
         const extras = await store.invitationExtras(db, row.id);
         const shortCode = short ?? currentInviteShortCodeIssuer()?.recover(codeHash, extras.shortCodeHash) ?? null;
         invitation = {
-          kind: row.kind, label: row.label, inviteeName: row.invitee_name, inviterName, ...(row.account_id ? { prepared: true } : {}),
+          kind: store.companyInvitationKind(row.kind), label: row.label, inviteeName: row.invitee_name, inviterName, ...(row.account_id ? { prepared: true } : {}),
           expiresAt: store.iso(row.expires_at) as string, maxUses: row.max_uses, shortCode, crmCustomerLabel: await store.crmCustomerLabel(db, extras.crmCustomerId),
           ...(byCustomer ? { inviterKind: 'customer' as const } : {}), ...(requireApproval ? { requireApproval: true } : {}),
         };
@@ -190,7 +190,7 @@ export class ConnectAuthService {
         tenantSession = await this.issueTenantSession(identity, tenant, joined.accountId, sessionId, context, joined.joinedConversationId, 'otp');
       } else if (otp.invitation_hash) {
         const invitation = await store.usableInvitation(await this.databases.pool(tenant.id), otp.invitation_hash);
-        if (invitation) pending = { tenantCode: tenant.slug, tenantName: tenant.name, kind: invitation.kind, label: invitation.label };
+        if (invitation) pending = { tenantCode: tenant.slug, tenantName: tenant.name, kind: store.companyInvitationKind(invitation.kind), label: invitation.label };
       } else if (member) {
         tenantSession = await this.issueTenantSession(identity, tenant, member.customer_account_id, sessionId, context, null, 'otp');
       }
