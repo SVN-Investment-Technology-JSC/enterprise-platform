@@ -147,8 +147,8 @@ export class ConnectGroups {
   async dissolve(tenantId: string, viewer: Viewer, id: unknown): Promise<void> {
     const access = await this.chat.access(tenantId, viewer, id);
     if (access.conversation.kind !== 'group') throw new ConflictException('Chỉ giải tán được nhóm.');
-    if (access.conversation.dissolved_at) return;
     if (access.role !== 'owner') throw new ForbiddenException('Chỉ trưởng nhóm mới giải tán được nhóm.');
+    if (access.conversation.dissolved_at) return;
     await this.databases.transaction(tenantId, async (tx) => {
       const updated = await tx.query(`UPDATE connect_schema.conversations SET dissolved_at = now(), updated_at = now() WHERE id = $1 AND kind = 'group' AND dissolved_at IS NULL`, [access.conversation.id]);
       if (!updated.rowCount) return;

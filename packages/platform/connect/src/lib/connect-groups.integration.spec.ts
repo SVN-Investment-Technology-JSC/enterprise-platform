@@ -335,7 +335,7 @@ integration('SVN Connect: nhóm nâng cao (PostgreSQL tạm)', () => {
     const { owner, member, c1, c2, group, sv } = await setup();
     const o = await sv(owner);
     const inGroup = await o.chat.staffTypingAudience(o.tenantId, o.viewer, group.id);
-    expect(inGroup.customers.sort()).toEqual([c1.id, c2.id].sort());
+    expect([...inGroup.customers].sort()).toEqual([c1.id, c2.id].sort());
     expect(inGroup.staffUserIds).toEqual([member.userId]);
     expect(inGroup).toMatchObject({ name: 'Trưởng nhóm', visibleToCustomers: true });
     const direct = (await h.customers.list(c1.principal)).items.find((i) => i.kind === 'direct')?.id as string;
