@@ -48,6 +48,7 @@ import { writeAccessGranted, writeAssigned, writeChanged, writeNotice } from './
 import { cleanFileName, DEFAULT_CONNECT_FILE_MB, isImageType, staffFileTypeAllowed, storageSafeName, type ConnectStorage, type FileScanner } from './connect-files.js';
 import { ConnectChat, type Viewer } from './connect-chat.service.js';
 import { settingsRow, type ScopeActor, type ScopeContext } from './connect-scope.js';
+import { afterMembersAdded } from './connect-invite-trace.js';
 import { requireUuid } from './connect-messaging.js';
 import * as store from './connect-store.js';
 import { randomToken, sha256 } from './connect-store.js';
@@ -861,6 +862,8 @@ export class ConnectStaffService {
       const groupId = await store.createGroup(db, { title, createdBy: p.userId });
       for (const sid of staffIds) await store.addParticipant(db, groupId, 'staff', sid, sid === p.userId ? 'owner' : 'member');
       for (const cid of customerIds) await store.addParticipant(db, groupId, 'customer', cid);
+      // Lưu vết "được thêm bởi <nhân viên>" cho cây người mời (phần W3).
+      await afterMembersAdded(db, { id: groupId, group_settings: {} }, [...staffIds.map((sid) => ({ type: 'staff' as const, id: sid })), ...customerIds.map((cid) => ({ type: 'customer' as const, id: cid }))], { kind: 'staff', id: p.userId }, { applyHideHistory: false });
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'group.create', targetType: 'conversation', targetId: groupId, detail: { staff: staffIds.length, customers: customerIds.length } });
       await writeChanged(db, p.tenantId, { conversationId: groupId, change: 'members', actorType: 'staff', actorId: p.userId, customerRecipientIds: customerIds });
       if (customerIds.length > 0) await writeNotice(db, p.tenantId, { conversationId: groupId, kind: 'added', actorName: p.displayName, groupTitle: title, text: `${p.displayName} đã thêm bạn vào nhóm "${title}"`, customerRecipientIds: customerIds });
@@ -909,6 +912,8 @@ export class ConnectStaffService {
       for (const sid of addStaff) await store.addParticipant(db, conversation.id, 'staff', sid);
       const newlyAdded: string[] = [];
       for (const cid of addCustomers) if (await store.addParticipant(db, conversation.id, 'customer', cid)) newlyAdded.push(cid);
+      // Vết người thêm + "ẩn lịch sử cũ với người mới" nếu nhóm bật (phần W3).
+      await afterMembersAdded(db, conversation, [...addStaff.map((sid) => ({ type: 'staff' as const, id: sid })), ...newlyAdded.map((cid) => ({ type: 'customer' as const, id: cid }))], { kind: 'staff', id: p.userId });
       if (newlyAdded.length > 0) await writeNotice(db, p.tenantId, { conversationId: conversation.id, kind: 'added', actorName: p.displayName, groupTitle: conversation.title, text: `${p.displayName} đã thêm bạn vào nhóm "${conversation.title ?? 'trao đổi'}"`, customerRecipientIds: newlyAdded });
       for (const member of remove) await store.removeParticipant(db, conversation.id, member.type, member.id);
       const customers = (await store.activeParticipants(db, conversation.id)).filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);

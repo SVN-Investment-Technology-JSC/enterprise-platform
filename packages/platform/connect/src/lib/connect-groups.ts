@@ -19,6 +19,7 @@ import { CONNECT_GROUP_DISSOLVED_SYSTEM_EVENT } from '@enterprise-platform/contr
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { ConnectDatabases } from './connect-deps.js';
 import { writeChanged, writeNotice } from './connect-events.js';
+import { recordMemberTrace, traceFromJoinRequest } from './connect-invite-trace.js';
 import type { ConnectStorage } from './connect-files.js';
 import type { ConnectChat, Viewer } from './connect-chat.service.js';
 import { requireUuid } from './connect-messaging.js';
@@ -191,13 +192,16 @@ export class ConnectGroups {
     if (!admin) throw new ForbiddenException('Chỉ trưởng nhóm hoặc phó nhóm được duyệt.');
     const target = requireUuid(customerId, 'Mã khách');
     await this.databases.transaction(tenantId, async (tx) => {
-      const removed = await tx.query(`DELETE FROM connect_schema.group_join_requests WHERE conversation_id = $1 AND customer_id = $2`, [access.conversation.id, target]);
+      const removed = await tx.query<{ row: Record<string, unknown> }>(`DELETE FROM connect_schema.group_join_requests r WHERE r.conversation_id = $1 AND r.customer_id = $2 RETURNING to_jsonb(r) AS row`, [access.conversation.id, target]);
       if (!removed.rowCount) throw new NotFoundException('Không có yêu cầu này.');
       if (approve) {
         const account = await store.accountById(tx, target);
         if (!account || account.status !== 'active') throw new ConflictException('Khách không còn hoạt động.');
         await store.addParticipant(tx, access.conversation.id, 'customer', target);
         await store.hideHistoryBeforeNow(tx, access.conversation.id, target);
+        // Chép vết người mời của yêu cầu sang thành viên (cây người mời, phần W3).
+        const trace = traceFromJoinRequest(removed.rows[0]?.row);
+        if (trace) await recordMemberTrace(tx, access.conversation.id, { type: 'customer', id: target }, trace);
         await writeNotice(tx, tenantId, { conversationId: access.conversation.id, kind: 'added', actorName: viewer.name, groupTitle: access.conversation.title, text: `Bạn đã được duyệt vào nhóm "${access.conversation.title ?? 'trao đổi'}"`, customerRecipientIds: [target] });
       }
       await store.audit(tx, { actorType: viewer.type, actorId: viewer.id, action: approve ? 'group.join-approve' : 'group.join-reject', targetType: 'conversation', targetId: access.conversation.id, detail: { customer: target } });

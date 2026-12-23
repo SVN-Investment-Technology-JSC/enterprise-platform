@@ -315,7 +315,8 @@ export async function removeDevice(db: Db, accountId: string, kind: string, toke
 
 export interface InvitationRow {
   readonly id: string;
-  readonly kind: 'tenant' | 'group';
+  /** `colleague`: khách mời người cùng công ty (migration core 0075). */
+  readonly kind: 'tenant' | 'group' | 'colleague';
   readonly label: string;
   readonly code_hint: string;
   readonly assigned_user_id: string | null;
@@ -331,24 +332,49 @@ export interface InvitationRow {
   readonly account_id: string | null;
   readonly first_session_id: string | null;
   readonly created_by: string | null;
+  /** Người tạo: nhân viên (`created_by` = mã người dùng) hay khách (`created_by` = mã tài khoản khách). DB chưa chạy 0075: luôn 'staff'. */
+  readonly created_by_type: 'staff' | 'customer';
+  /** "Duyệt trước khi vào" của chính lời mời (0075); DB cũ: false. */
+  readonly requires_approval: boolean;
 }
 
 /** Người phụ trách mặc định của khách vào bằng lời mời: link chung/QR chung → Hộp thư chung (không ai); link cá nhân/nhóm → người phụ trách chỉ định, không có thì người tạo link. */
-export function invitationOwner(invitation: Pick<InvitationRow, 'shared' | 'assigned_user_id' | 'created_by'>): string | null {
-  return invitation.shared ? null : (invitation.assigned_user_id ?? invitation.created_by);
+export function invitationOwner(invitation: Pick<InvitationRow, 'shared' | 'assigned_user_id' | 'created_by'> & { readonly created_by_type?: string }): string | null {
+  if (invitation.shared) return null;
+  // Lời mời do KHÁCH tạo (mời đồng nghiệp, link nhóm của khách): `created_by` là mã khách, không phải nhân viên; người phụ trách lấy sẵn lúc tạo (`assigned_user_id`).
+  if (invitation.created_by_type === 'customer') return invitation.assigned_user_id ?? null;
+  return invitation.assigned_user_id ?? invitation.created_by;
 }
 
-const INVITATION_COLUMNS = `id, account_id, first_session_id, created_by, kind, label, code_hint, assigned_user_id, group_conversation_id, expires_at, max_uses, used_count, revoked_at, created_at, invitee_name, invitee_phone, shared`;
+// Cột của 0075 đọc qua `to_jsonb` (cả ở RETURNING) để api mới chạy được trên DB chưa chạy migration.
+const INVITATION_COLUMNS = `id, account_id, first_session_id, created_by, kind, label, code_hint, assigned_user_id, group_conversation_id, expires_at, max_uses, used_count, revoked_at, created_at, invitee_name, invitee_phone, shared,
+  coalesce(to_jsonb(customer_invitations)->>'created_by_type', 'staff') AS created_by_type, coalesce((to_jsonb(customer_invitations)->>'requires_approval')::boolean, false) AS requires_approval`;
+
+/** Cột thêm của lời mời (migration 0071/0075): chỉ truyền khi DB đã có cột (bên gọi kiểm `hasColumn`). */
+export interface InvitationExtraColumns {
+  readonly createdByType?: 'staff' | 'customer';
+  readonly requiresApproval?: boolean;
+  readonly portalPermissions?: readonly string[] | null;
+  readonly crmCustomerId?: string | null;
+}
 
 export async function insertInvitation(
   db: Db,
-  input: { tenantId: string; kind: 'tenant' | 'group'; codeHash: string; codeHint: string; label: string; assignedUserId: string | null; groupConversationId: string | null; expiresAt: Date; maxUses: number | null; createdBy: string; inviteeName?: string | null; inviteePhone?: string | null; shared?: boolean; accountId?: string | null },
+  input: { tenantId: string; kind: 'tenant' | 'group' | 'colleague'; codeHash: string; codeHint: string; label: string; assignedUserId: string | null; groupConversationId: string | null; expiresAt: Date; maxUses: number | null; createdBy: string; inviteeName?: string | null; inviteePhone?: string | null; shared?: boolean; accountId?: string | null; extra?: InvitationExtraColumns },
 ): Promise<InvitationRow> {
+  const extra = input.extra ?? {};
+  const extraColumns: Array<[string, unknown, string]> = [];
+  if (extra.createdByType !== undefined) extraColumns.push(['created_by_type', extra.createdByType, '']);
+  if (extra.requiresApproval !== undefined) extraColumns.push(['requires_approval', extra.requiresApproval, '']);
+  if (extra.portalPermissions !== undefined) extraColumns.push(['portal_permissions', extra.portalPermissions, '::text[]']);
+  if (extra.crmCustomerId !== undefined) extraColumns.push(['crm_customer_id', extra.crmCustomerId, '::uuid']);
+  const names = extraColumns.map(([name]) => `, ${name}`).join('');
+  const params = extraColumns.map(([, , cast], index) => `, $${15 + index}${cast}`).join('');
   const result = await db.query<InvitationRow>(
     `INSERT INTO connect_schema.customer_invitations
-       (tenant_id, kind, code_hash, code_hint, label, assigned_user_id, group_conversation_id, expires_at, max_uses, created_by, invitee_name, invitee_phone, shared, account_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING ${INVITATION_COLUMNS}`,
-    [input.tenantId, input.kind, input.codeHash, input.codeHint, input.label, input.assignedUserId, input.groupConversationId, input.expiresAt, input.maxUses, input.createdBy, input.inviteeName ?? null, input.inviteePhone ?? null, input.shared ?? false, input.accountId ?? null],
+       (tenant_id, kind, code_hash, code_hint, label, assigned_user_id, group_conversation_id, expires_at, max_uses, created_by, invitee_name, invitee_phone, shared, account_id${names})
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14${params}) RETURNING ${INVITATION_COLUMNS}`,
+    [input.tenantId, input.kind, input.codeHash, input.codeHint, input.label, input.assignedUserId, input.groupConversationId, input.expiresAt, input.maxUses, input.createdBy, input.inviteeName ?? null, input.inviteePhone ?? null, input.shared ?? false, input.accountId ?? null, ...extraColumns.map(([, value]) => value)],
   );
   return result.rows[0];
 }
@@ -417,6 +443,7 @@ export function invitationDto(row: InvitationRow): StaffInvitation {
   return {
     id: row.id, kind: row.kind, label: row.label, codeHint: row.code_hint, assignedUserId: row.assigned_user_id, groupConversationId: row.group_conversation_id,
     expiresAt: iso(row.expires_at) as string, maxUses: row.max_uses, usedCount: row.used_count, revokedAt: iso(row.revoked_at), createdAt: iso(row.created_at) as string, inviteeName: row.invitee_name, inviteePhone: row.invitee_phone, shared: row.shared, state,
+    createdByType: row.created_by_type === 'customer' ? 'customer' : 'staff',
   };
 }
 

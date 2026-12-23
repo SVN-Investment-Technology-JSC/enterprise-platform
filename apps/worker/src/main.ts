@@ -130,6 +130,7 @@ import {
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
 import { mailScheduledReady, mailWatchReady, sweepMail, sweepScheduled, type WatcherPool } from '@enterprise-platform/platform-mail/watcher';
 import { chatReminderReady, sweepChatReminders } from '@enterprise-platform/platform-chat/reminders';
+import { connectGroupEventsReady, sweepConnectGroupEventReminders } from '@enterprise-platform/platform-connect/events-sweep';
 import { AppReleaseJob, AppReleaseSecrets, PgAppReleaseStore } from '@enterprise-platform/platform-chat/app-release';
 import type { Pool } from 'pg';
 import { createIntervalGate } from './job-interval';
@@ -1145,6 +1146,25 @@ async function processWorkspaceChatReminderJobs(database: TenantDatabaseReferenc
   if (result.reminders) console.info(`[workspace] Tenant ${tenantId}: phát ${result.reminders} nhắc hẹn trao đổi.`);
 }
 
+const CONNECT_EVENT_REMINDER_INTERVAL_MS = 60_000;
+const connectEventReminderLastRun = new Map<string, number>();
+
+/**
+ * Nhắc SỰ KIỆN NHÓM của SVN Connect (core, mọi tenant; phần W3): mỗi phút quét các mốc nhắc đã đến giờ, ghi `connect.notice` (khách: hàng đợi
+ * `connect.push.v1` đẩy app/web) và `connect.staff.notice` (nhân viên: chuông). Chống gửi trùng nằm trong `sweepConnectGroupEventReminders`
+ * (khoá dòng + `group_event_reminders_sent` cùng giao dịch). Tenant chưa chạy migration core 0075 thì bỏ qua.
+ */
+async function processConnectEventReminderJobs(database: TenantDatabaseReference) {
+  const tenantId = database.tenantId;
+  const now = Date.now();
+  if (now - (connectEventReminderLastRun.get(tenantId) ?? 0) < CONNECT_EVENT_REMINDER_INTERVAL_MS) return;
+  connectEventReminderLastRun.set(tenantId, now);
+  const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+  if (!(await connectGroupEventsReady(pool))) return;
+  const result = await sweepConnectGroupEventReminders(pool, tenantId, new Date(now));
+  if (result.reminders) console.info(`[connect] Tenant ${tenantId}: phát ${result.reminders} nhắc sự kiện nhóm.`);
+}
+
 /** Một lần withActiveTenant (khóa SHARED) cho mỗi tenant mỗi tick: outbox rồi HRM, Finance, Social, CRM và Inventory jobs, tuần tự. */
 async function processTenantTick(
   database: TenantDatabaseReference,
@@ -1154,7 +1174,7 @@ async function processTenantTick(
     database.tenantId,
     async () => {
       const errors: unknown[] = [];
-      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processMaintenanceJobs, processCalendarJobs, processMailJobs, processMailScheduledJobs, processChatReminderJobs, processWorkspaceChatReminderJobs]) {
+      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processMaintenanceJobs, processCalendarJobs, processMailJobs, processMailScheduledJobs, processChatReminderJobs, processWorkspaceChatReminderJobs, processConnectEventReminderJobs]) {
         try {
           await step(database);
         } catch (error) {
