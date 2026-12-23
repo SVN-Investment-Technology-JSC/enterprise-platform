@@ -1,4 +1,5 @@
 import type { ChatConversationView, ChatMessagePage, ChatMessageView, UpdateChatConversationRequest } from '@enterprise-platform/contracts-chat';
+import type { SetConnectCrmLinkBody } from './connect-crm.js';
 import type { ConnectErpCard } from './connect-erp-card.js';
 
 /**
@@ -210,6 +211,8 @@ export interface ConnectPortalInfo {
     readonly prepared?: boolean;
     /** Tên nhân viên mời (người phụ trách của lời mời cá nhân); link chung/QR công ty thì null. Trang mời hiện "<tên> mời bạn trò chuyện". */
     readonly inviterName?: string | null;
+    /** Lời mời gắn sẵn khách hàng CRM: "KH0123 – Cty Minh Phát" (mẫu màn 1; chụp lúc tạo lời mời, migration core 0076). */
+    readonly crmCustomerLabel?: string | null;
   } | null;
 }
 
@@ -611,6 +614,8 @@ export interface CreateInvitationBody {
   readonly assignedUserId?: string;
   readonly expiresInHours?: number;
   readonly maxUses?: number | null;
+  /** Gắn sẵn khách hàng/người liên hệ CRM (mẫu màn 1): người vào bằng lời mời được gắn vào khách CRM này với các quyền cổng đã chọn (cần `connect.crm.link`). */
+  readonly crm?: SetConnectCrmLinkBody;
 }
 
 /** Mã mời GỐC chỉ trả đúng một lần, ngay lúc tạo. */
@@ -627,6 +632,8 @@ export interface CreateInvitationResponse {
 export interface QuickInviteBody {
   readonly phone?: string;
   readonly displayName?: string;
+  /** "Mời khách" gắn với khách hàng CRM (mẫu màn 1, 7): lưu trên lời mời và tài khoản khách; cần `connect.crm.link`. */
+  readonly crm?: SetConnectCrmLinkBody;
 }
 
 /** Zalo tự gửi lời mời tới SĐT của khách: `sent` đã gửi, `off` chưa bật (OA chưa cấu hình mẫu lời mời, hoặc không có SĐT), `failed` gửi lỗi (vẫn còn link để gửi cách khác). */

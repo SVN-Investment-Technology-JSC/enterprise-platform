@@ -196,6 +196,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0070-connect-ten-goi-nho-mat-khau', path: 'tenant/core/0070-connect-ten-goi-nho-mat-khau.sql' },
   // SVN Connect theo mẫu khách hàng: gắn tài khoản khách với khách hàng/người liên hệ CRM, quyền trong cổng khách (chỉ thêm cột).
   { version: '0071-connect-khach-crm-quyen', path: 'tenant/core/0071-connect-khach-crm-quyen.sql' },
+  // SVN Connect ↔ CRM (W4): nhãn CRM của lời mời, tắt khuyến mãi, nút đã bấm trên thẻ ERP, đợt thông báo khuyến mãi (chỉ thêm cột/bảng).
+  { version: '0076-connect-crm-don-hang-khuyen-mai', path: 'tenant/core/0076-connect-crm-don-hang-khuyen-mai.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -264,6 +266,7 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0042-object-approvals', path: 'tenant/crm/0042-object-approvals.sql' },
     { version: '0043-testinghub-sync', path: 'tenant/crm/0043-testinghub-sync.sql' },
     { version: '0044-testinghub-inbound', path: 'tenant/crm/0044-testinghub-inbound.sql' },
+    { version: '0045-connect-order-notices', path: 'tenant/crm/0045-connect-order-notices.sql' },
   ],
   finance: [
     { version: '0001-finance', path: 'tenant/finance/0001-finance.sql' },
