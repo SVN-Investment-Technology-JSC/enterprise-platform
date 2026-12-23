@@ -466,7 +466,7 @@ function CallHistoryBlock({ customerId }: { customerId: string }) {
   return (
     <div style={{ display: 'grid', gap: 4 }}>
       <button type="button" className={ui.link} style={{ justifySelf: 'start' }} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        📞 Lịch sử gọi {open ? '▾' : '▸'}
+        <span aria-hidden="true">📞</span> Lịch sử gọi {open ? "▾" : "▸"}
       </button>
       {open ? <ConnectCallHistory customerId={customerId} compact /> : null}
     </div>
