@@ -192,10 +192,12 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0068-connect-ip-goc', path: 'tenant/core/0068-connect-ip-goc.sql' },
   // Trả lời đúng một ảnh/tệp của tin (chat nội bộ và SVN Connect): cột `reply_to_attachment_id` có thể rỗng.
   { version: '0069-chat-tra-loi-anh', path: 'tenant/core/0069-chat-tra-loi-anh.sql' },
-  // SVN Connect: tên gợi nhớ 1-1, nguồn phiên khách, mật khẩu đăng nhập của khách (chỉ thêm cột có thể rỗng và bảng mới).
+  // SVN Connect: tên gợi nhớ 1-1, nguồn phiên khách (chỉ thêm cột có thể rỗng).
   { version: '0070-connect-ten-goi-nho-mat-khau', path: 'tenant/core/0070-connect-ten-goi-nho-mat-khau.sql' },
   // SVN Connect theo mẫu khách hàng: gắn tài khoản khách với khách hàng/người liên hệ CRM, quyền trong cổng khách (chỉ thêm cột).
   { version: '0071-connect-khach-crm-quyen', path: 'tenant/core/0071-connect-khach-crm-quyen.sql' },
+  // SVN Connect: tài khoản khách dùng chung ở phía doanh nghiệp: bản sao quyền riêng tư, lưu vết người mời, mã mời gõ tay (chỉ thêm cột và chỉ mục).
+  { version: '0072-connect-tai-khoan-chung', path: 'tenant/core/0072-connect-tai-khoan-chung.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
