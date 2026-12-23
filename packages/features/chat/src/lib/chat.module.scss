@@ -367,7 +367,7 @@ $danger: var(--ept-danger-500, #dc2626);
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: var(--ept-neutral-600, #475569);
+  color: var(--ep-icon-button-color, var(--ept-neutral-600, #475569));
   cursor: pointer;
 
   &:hover {
@@ -982,12 +982,17 @@ $danger: var(--ept-danger-500, #dc2626);
 }
 
 .threadHeader {
+  /* Biến `--ep-thread-head-*`: nơi nhúng (cổng khách SVN Connect, thanh tiêu đề xanh như mẫu) đổi màu đầu khung chat; vắng thì như cũ. */
+  --ep-icon-button-color: var(--ep-thread-head-icon, var(--ept-neutral-600, #475569));
+
   display: flex;
   flex-shrink: 0;
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--ept-neutral-100, #f1f3f6);
+  background: var(--ep-thread-head-bg, transparent);
+  color: var(--ep-thread-head-text, inherit);
 }
 
 .threadIdentity {
@@ -1034,7 +1039,7 @@ $danger: var(--ept-danger-500, #dc2626);
   }
 
   span {
-    color: $muted;
+    color: var(--ep-thread-head-muted, #{$muted});
     font-size: calc(var(--fs-caption, 12px) + 0.5px);
   }
 }
@@ -1918,9 +1923,10 @@ $danger: var(--ept-danger-500, #dc2626);
   flex: 1;
   align-items: flex-end;
   padding: 4px 6px 4px 12px;
-  border: 1px solid #d6dbe2;
-  border-radius: 14px;
-  background: $surface;
+  /* Biến `--ep-composer-*`: cổng khách SVN Connect dùng ô nhập dạng viên xám như mẫu; vắng thì như cũ. */
+  border: 1px solid var(--ep-composer-border, #d6dbe2);
+  border-radius: var(--ep-composer-radius, 14px);
+  background: var(--ep-composer-bg, #{$surface});
 
   &:focus-within {
     border-color: $accent-strong;

@@ -29,6 +29,15 @@ export function cxThemeStyle(): CSSProperties {
     '--ep-bubble-mine-link': t.bubbleMineText,
     '--ep-bubble-mine-mention': t.bubbleMineText,
     '--ep-bubble-other-bg': t.bubbleOther,
+    // Đầu khung chat xanh chữ trắng như mẫu màn 4 ("‹ ABC Logistics  📞 ⋮").
+    '--ep-thread-head-bg': t.primary,
+    '--ep-thread-head-text': t.primaryText,
+    '--ep-thread-head-muted': 'rgb(255 255 255 / 85%)',
+    '--ep-thread-head-icon': t.primaryText,
+    // Ô soạn tin dạng viên xám (mẫu: "Nhắn tin, gõ # để gắn đơn…").
+    '--ep-composer-bg': t.inputBg,
+    '--ep-composer-border': t.inputBg,
+    '--ep-composer-radius': '16px',
     // Biến của ui.module.css (trang mời, hộp thoại, thông tin hội thoại của Connect).
     '--brand': t.primary,
     '--brand-deep': t.navy,

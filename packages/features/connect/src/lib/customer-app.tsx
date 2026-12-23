@@ -651,7 +651,7 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
   const topBar = (
     <CxTopBar
       title={t('shell.messages')}
-      subtitle={inCompany ? tenantName : multi ? `${companies.length} ${t('shell.companies').toLowerCase()}` : undefined}
+      subtitle={space === 'personal' ? undefined : inCompany ? tenantName : multi ? `${companies.length} ${t('shell.companies').toLowerCase()}` : undefined}
       onBack={inCompany && multi ? () => navigate('/') : undefined}
       backLabel={t('shell.backToCompanies')}
       actions={plusMenu}
