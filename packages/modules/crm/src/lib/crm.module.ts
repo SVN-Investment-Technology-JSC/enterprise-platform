@@ -234,6 +234,10 @@ import { PipelineConfigService } from './application/pipeline-config.service.js'
 import { CRM_PIPELINE_ADMIN_STORE, type PipelineAdminStore } from './application/pipeline-admin-store.port.js';
 import { PostgresPipelineAdminStore } from './infrastructure/postgres-pipeline-admin.store.js';
 import { LinkableController } from './presentation/linkable.controller.js';
+import { ConnectPortalService } from './application/connect-portal.service.js';
+import { CRM_CONNECT_PORTAL_STORE, type ConnectPortalStore } from './application/connect-portal-store.port.js';
+import { PostgresConnectPortalStore } from './infrastructure/postgres-connect-portal.store.js';
+import { ConnectPanelController, InternalConnectPortalController } from './presentation/connect-portal.controller.js';
 import { PipelinesController } from './presentation/pipelines.controller.js';
 
 /** Store Postgres dựng từ `CrmDatabase`. */
@@ -283,6 +287,9 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
     PromotionsController,
     PipelinesController,
     LinkableController,
+    // SVN Connect (W4): đơn hàng của khách trong cổng khách, thẻ ERP trong chat, Hồ sơ ERP và bảng điều khiển của nhân viên.
+    InternalConnectPortalController,
+    ConnectPanelController,
   ],
   providers: [
     TenantDatabaseRegistry,
@@ -767,6 +774,39 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
       useFactory: (promotions: PromotionStore, opportunities: OpportunityStore, quotes: QuoteStore, scopes: CrmDataScopeService) =>
         new PromotionService(promotions, opportunities, quotes, scopes),
       inject: [CRM_PROMOTION_STORE, CRM_OPPORTUNITY_STORE, CRM_QUOTE_STORE, CrmDataScopeService],
+    },
+    // SVN Connect (W4): đọc dữ liệu cho khách (lọc theo khách hàng đã gắn) và cho nhân viên (theo phạm vi); thông báo trễ hạn cho khách (crm 0045).
+    store(CRM_CONNECT_PORTAL_STORE, (database) => new PostgresConnectPortalStore(database)),
+    {
+      provide: ConnectPortalService,
+      useFactory: (
+        customers: CustomerStore,
+        groups: CustomerGroupStore,
+        orders: SalesOrderStore,
+        contracts: ContractStore,
+        receivables: ReceivableStore,
+        documents: DocumentStore,
+        storage: DocumentStorage,
+        warranty: WarrantyStore,
+        promotions: PromotionStore,
+        people: PeopleDirectory,
+        portal: ConnectPortalStore,
+        scopes: CrmDataScopeService,
+      ) => new ConnectPortalService({ customers, groups, orders, contracts, receivables, documents, storage, warranty, promotions, people, portal, scopes }),
+      inject: [
+        CRM_CUSTOMER_STORE,
+        CRM_CUSTOMER_GROUP_STORE,
+        CRM_SALES_ORDER_STORE,
+        CRM_CONTRACT_STORE,
+        CRM_RECEIVABLE_STORE,
+        CRM_DOCUMENT_STORE,
+        CRM_DOCUMENT_STORAGE,
+        CRM_WARRANTY_STORE,
+        CRM_PROMOTION_STORE,
+        CRM_PEOPLE_DIRECTORY,
+        CRM_CONNECT_PORTAL_STORE,
+        CrmDataScopeService,
+      ],
     },
   ],
   exports: [CrmDatabase, CrmDataScopeService, TenantDatabaseRegistry, PostgresPoolRegistry, ReceivableAdjustmentService],
