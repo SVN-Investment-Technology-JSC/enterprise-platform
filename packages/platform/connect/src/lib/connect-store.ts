@@ -131,16 +131,96 @@ export interface SessionRow {
   readonly account_status: string;
 }
 
+/**
+ * Lối vào tạo phiên (cột `customer_sessions.source`, migration core 0070). Phiên vào bằng link/QR/ghép máy/OTP trong `CONNECT_PASSWORD_FRESH_SESSION_MINUTES` phút đầu
+ * được đặt lại mật khẩu không cần mật khẩu cũ; phiên đăng nhập bằng mật khẩu, đổi doanh nghiệp bằng danh tính, hay phiên cũ (NULL) thì không.
+ */
+export type SessionSource = 'guest' | 'link' | 'reentry' | 'pairing' | 'otp' | 'identity' | 'password';
+export const FRESH_SESSION_SOURCES: ReadonlySet<string> = new Set<SessionSource>(['guest', 'link', 'reentry', 'pairing', 'otp']);
+
 export async function insertSession(
   db: Db,
-  input: { accountId: string; tenantId: string; refreshHash: string; userAgent: string; ipHash: string | null; ip?: string | null; platform: string; ttlDays: number; identitySessionId?: string | null },
+  input: {
+    accountId: string; tenantId: string; refreshHash: string; userAgent: string; ipHash: string | null; ip?: string | null; platform: string; ttlDays: number; identitySessionId?: string | null;
+    /** Chỉ truyền khi DB đã có cột `source` (migration core 0070), xem `hasColumn`. */
+    source?: SessionSource;
+  },
 ): Promise<string> {
+  const withSource = input.source !== undefined;
   const result = await db.query<{ id: string }>(
-    `INSERT INTO connect_schema.customer_sessions (account_id, tenant_id, refresh_hash, user_agent, ip_hash, platform, expires_at, identity_session_id, ip, last_ip)
-     VALUES ($1, $2, $3, $4, $5, $6, ${sessionExpirySql('$6::varchar', '$7')}, $8, $9, $9) RETURNING id`,
-    [input.accountId, input.tenantId, input.refreshHash, input.userAgent.slice(0, 300), input.ipHash, input.platform, String(input.ttlDays), input.identitySessionId ?? null, input.ip ?? null],
+    `INSERT INTO connect_schema.customer_sessions (account_id, tenant_id, refresh_hash, user_agent, ip_hash, platform, expires_at, identity_session_id, ip, last_ip${withSource ? ', source' : ''})
+     VALUES ($1, $2, $3, $4, $5, $6, ${sessionExpirySql('$6::varchar', '$7')}, $8, $9, $9${withSource ? ', $10' : ''}) RETURNING id`,
+    [input.accountId, input.tenantId, input.refreshHash, input.userAgent.slice(0, 300), input.ipHash, input.platform, String(input.ttlDays), input.identitySessionId ?? null, input.ip ?? null, ...(withSource ? [input.source] : [])],
   );
   return result.rows[0].id;
+}
+
+/** Bảng/cột đã có chưa (đọc danh mục nên không làm hỏng giao dịch đang chạy): để api mới chạy được trên DB chưa chạy migration mới. */
+export async function hasColumn(db: Db, table: string, column: string): Promise<boolean> {
+  const result = await db.query<{ ready: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'connect_schema' AND table_name = $1 AND column_name = $2) AS ready`,
+    [table, column],
+  );
+  return Boolean(result.rows[0]?.ready);
+}
+
+/** Lỗi PostgreSQL "bảng chưa có" (42P01) / "cột chưa có" (42703): DB tenant chưa chạy migration mới. */
+export const isMissingRelation = (error: unknown): boolean => typeof error === 'object' && error !== null && (error as { code?: string }).code === '42P01';
+export const isMissingColumn = (error: unknown): boolean => typeof error === 'object' && error !== null && (error as { code?: string }).code === '42703';
+
+/** Phiên được tạo từ đâu và còn "mới" không (≤ `freshMinutes` phút kể từ lúc tạo). Đọc `source` qua `to_jsonb` để DB chưa có cột vẫn chạy (coi như không mới). */
+export async function sessionOrigin(db: Db, sessionId: string, accountId: string, freshMinutes: number): Promise<{ source: string | null; recent: boolean } | null> {
+  const result = await db.query<{ source: string | null; recent: boolean }>(
+    `SELECT to_jsonb(s)->>'source' AS source, (s.created_at > now() - ($3 || ' minutes')::interval) AS recent
+       FROM connect_schema.customer_sessions s WHERE s.id = $1 AND s.account_id = $2 AND s.revoked_at IS NULL`,
+    [sessionId, accountId, String(freshMinutes)],
+  );
+  return result.rows[0] ?? null;
+}
+
+/** Thu hồi mọi phiên KHÁC của tài khoản (đổi mật khẩu): giữ phiên đang dùng, tắt thiết bị nhận đẩy của các phiên bị thu hồi. */
+export async function revokeOtherSessions(db: Db, accountId: string, keepSessionId: string): Promise<number> {
+  const revoked = await db.query<{ id: string }>(
+    `UPDATE connect_schema.customer_sessions SET revoked_at = now() WHERE account_id = $1 AND id <> $2 AND revoked_at IS NULL RETURNING id`,
+    [accountId, keepSessionId],
+  );
+  const ids = revoked.rows.map((row) => row.id);
+  if (ids.length > 0) await db.query(`UPDATE connect_schema.customer_devices SET disabled_at = now() WHERE session_id = ANY($1::uuid[]) AND disabled_at IS NULL`, [ids]);
+  return ids.length;
+}
+
+/** Mật khẩu đăng nhập của khách (migration core 0070). */
+export interface CredentialRow {
+  readonly account_id: string;
+  readonly login_phone: string;
+  readonly password_hash: string;
+  readonly password_set_at: Date;
+  readonly failed_count: number;
+  readonly locked_until: Date | null;
+}
+
+/** Mật khẩu của một tài khoản; DB chưa có bảng thì null (chưa đặt). */
+export async function credentialOf(db: Db, accountId: string): Promise<CredentialRow | null> {
+  try {
+    const result = await db.query<CredentialRow>(`SELECT account_id, login_phone, password_hash, password_set_at, failed_count, locked_until FROM connect_schema.customer_credentials WHERE account_id = $1`, [accountId]);
+    return result.rows[0] ?? null;
+  } catch (error) {
+    if (isMissingRelation(error)) return null;
+    throw error;
+  }
+}
+
+/** Những khách (trong danh sách) đã đặt mật khẩu đăng nhập; DB chưa có bảng thì rỗng. */
+export async function passwordAccounts(db: Db, accountIds: readonly string[]): Promise<Set<string>> {
+  const ids = [...new Set(accountIds.filter(Boolean))];
+  if (ids.length === 0) return new Set();
+  try {
+    const result = await db.query<{ account_id: string }>(`SELECT account_id FROM connect_schema.customer_credentials WHERE account_id = ANY($1::uuid[])`, [ids]);
+    return new Set(result.rows.map((row) => row.account_id));
+  } catch (error) {
+    if (isMissingRelation(error)) return new Set();
+    throw error;
+  }
 }
 
 /** Phiên còn sống của đúng tài khoản (dùng cho mọi request của khách). */
@@ -783,13 +863,14 @@ export async function linkStates(db: Db, accountIds: readonly string[]): Promise
   return map;
 }
 
-export function staffCustomerDto(row: { id: string; display_name: string; status: 'active' | 'blocked' | 'deleted' | 'left'; created_at: Date; last_seen_at: Date | null; phone: string | null; phone_verified: boolean | null; verification?: 'guest' | 'verified' | null; joined_at?: Date | null; reach?: { app: boolean; browser: boolean; zalo: boolean }; share_level?: ShareLevel | null; owner_user_id?: string | null; owner_name?: string | null; can_share?: boolean; link?: StaffCustomer['link'] }): StaffCustomer {
+export function staffCustomerDto(row: { id: string; display_name: string; status: 'active' | 'blocked' | 'deleted' | 'left'; created_at: Date; last_seen_at: Date | null; phone: string | null; phone_verified: boolean | null; verification?: 'guest' | 'verified' | null; joined_at?: Date | null; reach?: { app: boolean; browser: boolean; zalo: boolean }; share_level?: ShareLevel | null; owner_user_id?: string | null; owner_name?: string | null; can_share?: boolean; link?: StaffCustomer['link']; has_password?: boolean }): StaffCustomer {
   return {
     id: row.id, displayName: row.display_name, phone: row.phone ?? '', status: row.status, phoneVerified: Boolean(row.phone_verified), verification: row.verification === 'guest' ? 'guest' : 'verified',
     pending: row.joined_at === null,
     shareLevel: row.share_level ?? 'private', ownerUserId: row.owner_user_id ?? null, ownerName: row.owner_name ?? null, canShare: row.can_share ?? false, link: row.link ?? { state: 'none', device: null },
     reach: { app: row.reach?.app ?? false, browser: row.reach?.browser ?? false, zalo: row.reach?.zalo ?? false, joined: row.joined_at !== null, lastSeenAt: iso(row.last_seen_at) },
     createdAt: iso(row.created_at) as string, lastSeenAt: iso(row.last_seen_at),
+    ...(row.has_password === undefined ? {} : { hasPassword: row.has_password }),
   };
 }
 

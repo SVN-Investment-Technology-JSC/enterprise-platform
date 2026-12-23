@@ -23,16 +23,17 @@ import {
   type ChatPinnedMessageView,
   type ChatReaction,
   type SendChatMessageRequest,
-  type UpdateChatConversationRequest,
 } from '@enterprise-platform/contracts-chat';
 import {
+  CONNECT_ALIAS_MAX_LENGTH,
   cleanMessageText,
   type ConnectConversationView,
   type ConnectMessagePage,
   type ConnectMessageView,
   type ConnectPerson,
+  type UpdateConnectConversationRequest,
 } from '@enterprise-platform/contracts-connect';
-import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import type { Actor, ConnectDatabases } from './connect-deps.js';
 import { writeChanged } from './connect-events.js';
 import type { ConnectStorage } from './connect-files.js';
@@ -65,6 +66,31 @@ const MAX_BODY = 5000;
 const PAGE = 30;
 const MAX_PAGE = 100;
 const LIKE_ESCAPE = /[\\%_]/g;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+/** Nhóm đã giải tán: còn đọc lại lịch sử, mọi thao tác ghi (gửi, sửa, thu hồi, cảm xúc, ghim, thêm người, đổi thiết lập...) đều bị chặn với câu này. */
+export const DISSOLVED_MESSAGE = 'Nhóm đã giải tán: chỉ xem lại được lịch sử, không gửi tin hay thay đổi gì được nữa.';
+
+/** Tên gợi nhớ (như chat nội bộ): gọn khoảng trắng; null/rỗng là xoá; quá dài hay có ký tự điều khiển là 400. */
+export function cleanConnectAlias(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') throw new BadRequestException('Tên gợi nhớ không hợp lệ.');
+  const alias = value.replace(/\s+/g, ' ').trim();
+  if (!alias) return null;
+  if (CONTROL_CHARS.test(alias)) throw new BadRequestException('Tên gợi nhớ không hợp lệ.');
+  if (alias.length > CONNECT_ALIAS_MAX_LENGTH) throw new BadRequestException(`Tên gợi nhớ tối đa ${CONNECT_ALIAS_MAX_LENGTH} ký tự.`);
+  return alias;
+}
+
+/** Người nhận "đang gõ" khi NHÂN VIÊN gõ (realtime-api hỏi bằng cookie của chính nhân viên). */
+export interface StaffTypingAudience {
+  readonly customers: readonly string[];
+  readonly staffUserIds: readonly string[];
+  readonly name: string;
+  /** Khách đã được biết nhân viên này chưa (người phụ trách / đã nhắn trong hội thoại 1-1 / thành viên nhóm): chưa thì khách chỉ thấy "đang soạn tin", không thấy tên, mã. */
+  readonly visibleToCustomers: boolean;
+}
 
 export const asActor = (viewer: Viewer): Actor => ({ type: viewer.type, id: viewer.id, name: viewer.name });
 
@@ -102,7 +128,8 @@ export class ConnectChat {
     const id = requireUuid(conversationId, 'Mã hội thoại');
     const pool = db ?? (await this.databases.pool(tenantId));
     const conversation = await store.conversationById(pool, id);
-    if (!conversation || conversation.dissolved_at) throw new NotFoundException('Không tìm thấy hội thoại.');
+    // Nhóm đã giải tán vẫn vào được để đọc lịch sử; đường ghi chặn bằng `assertActive`.
+    if (!conversation) throw new NotFoundException('Không tìm thấy hội thoại.');
     const participants = await store.activeParticipants(pool, id);
     const mine = participants.find((m) => m.participant_type === viewer.type && m.participant_id === viewer.id);
     if (viewer.type === 'customer') {
@@ -131,8 +158,14 @@ export class ConnectChat {
     return { ...DEFAULT_CHAT_GROUP_SETTINGS, ...(conversation.group_settings as object) };
   }
 
+  /** Mọi thao tác GHI vào hội thoại: nhóm đã giải tán thì 403 (đọc lịch sử, tuỳ chọn riêng của mình, đánh dấu đã đọc, rời nhóm vẫn được). */
+  assertActive(access: Pick<Access, 'conversation'>): void {
+    if (access.conversation.dissolved_at) throw new ForbiddenException(DISSOLVED_MESSAGE);
+  }
+
   /** Được gửi tin: nhóm tắt `membersPost` thì chỉ trưởng/phó nhóm (và nhân viên quản lý nhóm) gửi. */
   private assertCanPost(access: Access): void {
+    this.assertActive(access);
     if (access.conversation.kind === 'group' && !this.settings(access.conversation).membersPost && !access.admin) throw new ForbiddenException('Nhóm đang tắt quyền gửi tin của thành viên.');
   }
 
@@ -153,7 +186,8 @@ export class ConnectChat {
   async conversationViews(tenantId: string, viewer: Viewer, ids: readonly string[]): Promise<ConnectConversationView[]> {
     if (ids.length === 0) return [];
     const db = await this.databases.pool(tenantId);
-    const rows = (await db.query<store.ConversationRow>(`SELECT ${store.CONVERSATION_COLUMNS_PUBLIC} FROM connect_schema.conversations c WHERE c.id = ANY($1::uuid[]) AND c.dissolved_at IS NULL`, [ids])).rows;
+    // Nhóm đã giải tán vẫn hiện (kèm `dissolvedAt`) để người trong nhóm đọc lại lịch sử; ai không muốn thấy thì xoá hội thoại phía mình hoặc rời nhóm.
+    const rows = (await db.query<store.ConversationRow>(`SELECT ${store.CONVERSATION_COLUMNS_PUBLIC} FROM connect_schema.conversations c WHERE c.id = ANY($1::uuid[])`, [ids])).rows;
     const byId = new Map(rows.map((row) => [row.id, row]));
     const prefs = new Map((await db.query<PrefRow>(`SELECT * FROM connect_schema.conversation_prefs WHERE participant_type = $1 AND participant_id = $2 AND conversation_id = ANY($3::uuid[])`, [viewer.type, viewer.id, ids])).rows.map((r) => [r.conversation_id, r]));
     const unread = new Map(
@@ -227,6 +261,9 @@ export class ConnectChat {
         canManage: row.kind === 'group' ? isChatGroupAdmin(mineRole) || Boolean(viewer.groupAdmin && viewer.type === 'staff') : false,
         groupSettings: { ...DEFAULT_CHAT_GROUP_SETTINGS, ...(row.group_settings as object) },
         people: people.map((p) => ({ id: p.participant_id, type: p.participant_type, displayName: p.participant_type === 'staff' ? (names.get(p.participant_id) ?? 'Nhân viên') : (p.display_name ?? 'Khách') })),
+        // Tên gợi nhớ của CHÍNH người xem (mỗi người một dòng `conversation_prefs`), chỉ hội thoại 1-1.
+        alias: row.kind === 'direct' ? (pref?.alias ?? null) : null,
+        dissolvedAt: store.iso(row.dissolved_at),
         ...(viewer.type === 'staff' ? { hiddenAt: store.iso(pref?.hidden_at) } : {}),
       } as ConnectConversationView);
     }
@@ -492,6 +529,7 @@ export class ConnectChat {
     if (!text) throw new BadRequestException('Nội dung tin trống.');
     const id = await this.databases.transaction(tenantId, async (db) => {
       const row = await this.ownMessage(tenantId, viewer, messageId, db);
+      this.assertActive(row.access);
       if (row.kind === 'call') throw new ConflictException('Không sửa được thẻ cuộc gọi.');
       if (row.deleted_at || row.sender_type !== viewer.type || row.sender_id !== viewer.id) throw new ForbiddenException('Chỉ sửa được tin của chính mình.');
       if (Date.now() - new Date(row.created_at).getTime() > CHAT_EDIT_WINDOW_MINUTES * 60_000) throw new ConflictException(`Chỉ sửa được tin trong ${CHAT_EDIT_WINDOW_MINUTES} phút sau khi gửi.`);
@@ -508,6 +546,7 @@ export class ConnectChat {
   async recall(tenantId: string, viewer: Viewer, messageId: string): Promise<void> {
     const keys = await this.databases.transaction(tenantId, async (db) => {
       const row = await this.ownMessage(tenantId, viewer, messageId, db);
+      this.assertActive(row.access);
       if (row.kind === 'call') throw new ConflictException('Không thu hồi được thẻ cuộc gọi.');
       if (row.sender_type !== viewer.type || row.sender_id !== viewer.id) throw new ForbiddenException('Chỉ thu hồi được tin của chính mình.');
       if (row.deleted_at) return [];
@@ -525,6 +564,7 @@ export class ConnectChat {
     if (viewer.type === 'customer') await this.limiter?.check('react', tenantId, viewer.id);
     const id = await this.databases.transaction(tenantId, async (db) => {
       const row = await this.ownMessage(tenantId, viewer, messageId, db);
+      this.assertActive(row.access);
       if (row.deleted_at) throw new ConflictException('Tin đã được thu hồi.');
       if (row.kind === 'call') throw new ConflictException('Không thả cảm xúc cho thẻ cuộc gọi.');
       if (reaction === null) await db.query(`DELETE FROM connect_schema.message_reactions WHERE message_id = $1 AND participant_type = $2 AND participant_id = $3`, [row.id, viewer.type, viewer.id]);
@@ -552,6 +592,7 @@ export class ConnectChat {
     const conversationId = await this.databases.transaction(tenantId, async (db) => {
       const row = await this.ownMessage(tenantId, viewer, messageId, db);
       const { access } = row;
+      this.assertActive(access);
       if (access.conversation.kind === 'group' && !this.settings(access.conversation).membersPin && !access.admin) throw new ForbiddenException('Nhóm đang tắt quyền ghim của thành viên.');
       if (!on) await db.query(`DELETE FROM connect_schema.pinned_messages WHERE conversation_id = $1 AND message_id = $2`, [row.conversation_id, row.id]);
       else {
@@ -619,8 +660,15 @@ export class ConnectChat {
 
   /* ------------------------------------ Tuỳ chọn, đọc ------------------------------------ */
 
-  async updatePrefs(tenantId: string, viewer: Viewer, conversationId: string, request: UpdateChatConversationRequest): Promise<ConnectConversationView> {
+  async updatePrefs(tenantId: string, viewer: Viewer, conversationId: string, request: UpdateConnectConversationRequest): Promise<ConnectConversationView> {
     const access = await this.access(tenantId, viewer, conversationId);
+    const setsAlias = typeof request === 'object' && request !== null && 'alias' in request;
+    // Kiểm hết đầu vào TRƯỚC khi ghi: tên gợi nhớ chỉ cho hội thoại 1-1.
+    let alias: string | null = null;
+    if (setsAlias) {
+      if (access.conversation.kind !== 'direct') throw new BadRequestException('Chỉ đặt tên gợi nhớ cho hội thoại 1-1.');
+      alias = cleanConnectAlias(request.alias);
+    }
     const db = await this.databases.pool(tenantId);
     await db.query(`INSERT INTO connect_schema.conversation_prefs (conversation_id, participant_type, participant_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [access.conversation.id, viewer.type, viewer.id]);
     const sets: string[] = ['updated_at = now()'];
@@ -642,7 +690,47 @@ export class ConnectChat {
     if (typeof request?.markedUnread === 'boolean') sets.push(`marked_unread = ${param(request.markedUnread)}`);
     if (typeof request?.hidden === 'boolean') sets.push(`hidden_at = ${request.hidden ? 'now()' : 'NULL'}`);
     await db.query(`UPDATE connect_schema.conversation_prefs SET ${sets.join(', ')} WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3`, values);
+    if (setsAlias) {
+      try {
+        await db.query(`UPDATE connect_schema.conversation_prefs SET alias = $4, updated_at = now() WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3`, [access.conversation.id, viewer.type, viewer.id, alias]);
+      } catch (error) {
+        // DB doanh nghiệp chưa chạy migration core 0070 (chưa có cột `alias`).
+        if (store.isMissingColumn(error)) throw new ServiceUnavailableException('Tính năng này chưa sẵn sàng cho doanh nghiệp của bạn, vui lòng thử lại sau khi hệ thống được cập nhật.');
+        throw error;
+      }
+    }
+    // Báo các thiết bị KHÁC của chính người này làm mới (như `prefs.changed` của chat nội bộ): tín hiệu chỉ mang id hội thoại, không mang tên gợi nhớ hay tuỳ chọn.
+    if (sets.length > 1 || setsAlias) {
+      await writeChanged(db, tenantId, { conversationId: access.conversation.id, change: 'conversation', actorType: viewer.type, actorId: viewer.id, customerRecipientIds: viewer.type === 'customer' ? [viewer.id] : [] }).catch(() => undefined);
+    }
     return (await this.conversationViews(tenantId, { ...viewer }, [access.conversation.id]))[0] ?? (await this.forceView(tenantId, viewer, access.conversation.id));
+  }
+
+  /**
+   * Ai nhận "đang gõ" khi NHÂN VIÊN gõ trong một hội thoại (realtime-api hỏi bằng cookie của nhân viên; quyền như mọi đường đọc, ngoài phạm vi 404).
+   * Khách trong hội thoại + nhân viên khác cùng hội thoại (thành viên, người phụ trách), không gồm chính người gõ. Nhóm đã giải tán: không ai.
+   */
+  async staffTypingAudience(tenantId: string, viewer: Viewer, conversationId: unknown): Promise<StaffTypingAudience> {
+    if (viewer.type !== 'staff') throw new NotFoundException('Không tìm thấy hội thoại.');
+    const access = await this.access(tenantId, viewer, conversationId);
+    if (access.conversation.dissolved_at) throw new NotFoundException('Không tìm thấy hội thoại.');
+    const db = await this.databases.pool(tenantId);
+    const conversation = access.conversation;
+    const participants = await store.activeParticipants(db, conversation.id);
+    const me = viewer.id;
+    const staff = participants.filter((m) => m.participant_type === 'staff').map((m) => m.participant_id);
+    if (conversation.kind === 'direct') staff.push(...[conversation.assigned_user_id, conversation.peer_staff_id].filter((id): id is string => Boolean(id)));
+    const owner = conversation.kind === 'direct' ? (conversation.peer_staff_id ?? conversation.assigned_user_id ?? null) : null;
+    // Khách chỉ được biết nhân viên đã hiện với họ (như `people` của khách): thành viên nhóm, người phụ trách hội thoại 1-1, hoặc nhân viên đã nhắn trong đó.
+    const visibleToCustomers = conversation.kind === 'group'
+      ? access.member
+      : owner === me || (await this.staffPosters(db, [conversation.id])).has(`${conversation.id}:${me}`);
+    return {
+      customers: participants.filter((m) => m.participant_type === 'customer').map((m) => m.participant_id),
+      staffUserIds: [...new Set(staff)].filter((id) => id !== me),
+      name: viewer.name,
+      visibleToCustomers,
+    };
   }
 
   /** Cuộc vừa bị ẩn không còn trong danh sách nhưng vẫn phải trả được trạng thái mới cho người gọi. */
@@ -652,7 +740,7 @@ export class ConnectChat {
     const [view] = await this.conversationViews(tenantId, viewer, [id]);
     if (view) return view;
     const access = await this.access(tenantId, viewer, id);
-    return { id, kind: access.conversation.kind, title: access.conversation.title ?? '', peerUserId: null, memberIds: [], memberCount: 0, myRole: null, muted: false, unreadCount: 0, unreadMentionCount: 0, lastMessage: null, lastMessageAt: null, createdAt: store.iso(access.conversation.created_at) as string, avatarVersion: null, people: [] };
+    return { id, kind: access.conversation.kind, title: access.conversation.title ?? '', peerUserId: null, memberIds: [], memberCount: 0, myRole: null, muted: false, unreadCount: 0, unreadMentionCount: 0, lastMessage: null, lastMessageAt: null, createdAt: store.iso(access.conversation.created_at) as string, avatarVersion: null, people: [], alias: null, dissolvedAt: store.iso(access.conversation.dissolved_at) };
   }
 
   /** Xoá lịch sử phía mình (`delete`: kèm ẩn khỏi danh sách). Người khác vẫn thấy đủ. */
@@ -712,6 +800,8 @@ export class ConnectChat {
 
 interface PrefRow {
   readonly conversation_id: string;
+  /** Cột của migration core 0070 (`SELECT *` nên DB chưa có cột thì vắng). */
+  readonly alias?: string | null;
   readonly muted: boolean;
   readonly muted_until: Date | null;
   readonly pinned_at: Date | null;

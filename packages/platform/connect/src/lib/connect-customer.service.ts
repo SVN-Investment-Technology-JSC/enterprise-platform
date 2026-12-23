@@ -12,7 +12,6 @@ import { isAllowedPushEndpoint } from '@enterprise-platform/contracts-chat';
 import { resolveVapid } from '@enterprise-platform/platform-chat/push-config';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, NotFoundException } from '@nestjs/common';
 import type { ConnectDatabases, ConnectLimits, CustomerPrincipal } from './connect-deps.js';
-import { writeChanged } from './connect-events.js';
 import { cleanFileName, customerFileTypeAllowed, isSensitiveCustomerFile, DEFAULT_CONNECT_FILE_MB, isImageType, storageSafeName, type ConnectStorage, type FileScanner } from './connect-files.js';
 import { ActionLimiter } from './connect-action-limiter.js';
 import { requireUuid } from './connect-messaging.js';
@@ -55,21 +54,16 @@ export class ConnectCustomerService {
     return this.chat.list(p.tenantId, customerViewer(p), await this.conversationIds(p));
   }
 
-  /** Khách được RỜI nhóm (không rời được hội thoại riêng với doanh nghiệp). Không tự tạo nhóm hay thêm người. */
+  /** Khách được RỜI nhóm (không rời được hội thoại riêng với doanh nghiệp; khách là trưởng nhóm thì nhường quyền trước). Không tự tạo nhóm hay thêm người. */
   async leave(p: CustomerPrincipal, conversationId: string): Promise<void> {
-    const access = await this.chat.access(p.tenantId, customerViewer(p), conversationId);
-    if (access.conversation.kind !== 'group') throw new ConflictException('Không thể rời hội thoại riêng với doanh nghiệp.');
-    await this.databases.transaction(p.tenantId, async (db) => {
-      await store.removeParticipant(db, access.conversation.id, 'customer', p.accountId);
-      await store.audit(db, { actorType: 'customer', actorId: p.accountId, action: 'group.leave', targetType: 'conversation', targetId: access.conversation.id });
-      await writeChanged(db, p.tenantId, { conversationId: access.conversation.id, change: 'members', actorType: 'customer', actorId: p.accountId, customerRecipientIds: [p.accountId] });
-    });
+    await this.chat.groups.leave(p.tenantId, customerViewer(p), conversationId);
   }
 
   /* ------------------------------------ Tệp ------------------------------------ */
 
   async initiateAttachment(p: CustomerPrincipal, input: { conversationId?: unknown; fileName?: unknown; contentType?: unknown; sizeBytes?: unknown }): Promise<InitiateAttachmentResponse> {
     const access = await this.chat.access(p.tenantId, customerViewer(p), input?.conversationId);
+    this.chat.assertActive(access);
     const fileName = cleanFileName(input?.fileName);
     if (!fileName) throw new BadRequestException('Tên tệp không hợp lệ.');
     const contentType = typeof input?.contentType === 'string' ? input.contentType.toLowerCase().split(';')[0].trim() : '';

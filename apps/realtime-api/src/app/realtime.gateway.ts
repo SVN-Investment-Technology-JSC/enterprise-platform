@@ -44,7 +44,7 @@ import { REALTIME_AUTH_CLIENT } from './realtime-tokens';
 import { readCookie } from './realtime-runtime';
 import { RealtimeMetrics } from './realtime-health';
 import { verifiedSocketGuest, verifiedSocketPrincipal } from './realtime-recovery-security';
-import { RealtimeConnect, connectCustomerRoom, typingEnvelope, CONNECT_CUSTOMER_REVALIDATE_MS } from './realtime-connect';
+import { RealtimeConnect, connectCustomerRoom, staffTypingEnvelope, typingEnvelope, CONNECT_CUSTOMER_REVALIDATE_MS } from './realtime-connect';
 import { guestAsPrincipal, MEETING_GUEST_TTL_MS, MeetingGuestTokens, type MeetingGuest } from './realtime-meeting-guests';
 
 export const REALTIME_SOCKET_PATH = '/realtime/socket.io';
@@ -312,12 +312,19 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     this.server.local.to(client.id).emit('session.ready', { sessionId: `customer:${claims.sessionId}`, tenantId: claims.tenantId, userId: claims.accountId, customer: true });
   }
 
-  /** "Đang nhập" của KHÁCH trong một hội thoại: chỉ tới thành viên của chính hội thoại (api kiểm), không tới ai khác. */
+  /**
+   * "Đang nhập" trong một hội thoại SVN Connect, cả hai chiều: socket KHÁCH (thẻ cx1) hoặc socket NHÂN VIÊN (phiên ERP). Chỉ tới người của chính hội thoại (api kiểm quyền:
+   * khách bằng đường nội bộ, nhân viên bằng cookie của chính nhân viên), không tới ai khác, không phát vào phòng công ty.
+   */
   @SubscribeMessage('connect.typing')
   async handleConnectTyping(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<void> {
     const claims = client.data?.customer as import('@enterprise-platform/platform-connect/tokens').CustomerAccessClaims | undefined;
     const connect = this.connect;
-    if (!claims || !connect || !this.customerSockets.has(client.id) || !connect.allowTyping(client.id)) return;
+    if (!claims) {
+      await this.handleStaffConnectTyping(client, body);
+      return;
+    }
+    if (!connect || !this.customerSockets.has(client.id) || !connect.allowTyping(client.id)) return;
     const conversationId = (body as { conversationId?: unknown } | null)?.conversationId;
     if (typeof conversationId !== 'string' || conversationId.length > 64) return;
     try {
@@ -327,6 +334,29 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       for (const accountId of recipients.customers) await this.emitRoomEvent(connectCustomerRoom(claims.tenantId, accountId), envelope);
       // "Đang nhập" của khách chỉ tới ĐÚNG những nhân viên API đã trả (người phụ trách, được giao, thành viên): không phát vào phòng công ty nên nhân viên ngoài phạm vi không biết khách/hội thoại nào đang nhập.
       for (const staffUserId of recipients.staffUserIds.slice(0, 50)) await this.emitRoomEvent(userRoom(claims.tenantId, staffUserId), envelope);
+    } catch {
+      // Tín hiệu tạm: best-effort.
+    }
+  }
+
+  /**
+   * NHÂN VIÊN gõ trong hội thoại khách: người gõ lấy từ phiên của socket; api (bằng cookie `ep_access` của chính họ) quyết hội thoại có trong phạm vi không và ai nhận.
+   * Khách nhận ở phòng riêng của mình; khách chưa được biết nhân viên này (chưa nhắn, không phải người phụ trách) thì tín hiệu không mang mã/tên. Nhân viên khác cùng hội thoại
+   * nhận ở phòng cá nhân của họ. Tín hiệu tạm: mọi lỗi đều nuốt.
+   */
+  private async handleStaffConnectTyping(client: Socket, body: unknown): Promise<void> {
+    const principal = client.data?.principal as TenantUserPrincipal | undefined;
+    const connect = this.connect;
+    if (!principal || !connect?.directory.staffTypingRecipients || !this.authenticatedSockets.has(client.id)) return;
+    const conversationId = (body as { conversationId?: unknown } | null)?.conversationId;
+    if (typeof conversationId !== 'string' || !/^[0-9a-f-]{36}$/i.test(conversationId) || !connect.allowTyping(client.id)) return;
+    try {
+      const recipients = await connect.directory.staffTypingRecipients(principal.tenantId, principal.userId, headerText(client.handshake.headers.cookie), conversationId.toLowerCase());
+      if (!recipients) return;
+      const toCustomers = staffTypingEnvelope(principal.tenantId, conversationId.toLowerCase(), recipients.visibleToCustomers ? principal.userId : null, recipients.name);
+      for (const accountId of recipients.customers.slice(0, 1_000)) await this.emitRoomEvent(connectCustomerRoom(principal.tenantId, accountId), toCustomers);
+      const toStaff = staffTypingEnvelope(principal.tenantId, conversationId.toLowerCase(), principal.userId, recipients.name);
+      for (const staffUserId of recipients.staffUserIds.filter((id) => id !== principal.userId).slice(0, 50)) await this.emitRoomEvent(userRoom(principal.tenantId, staffUserId), toStaff);
     } catch {
       // Tín hiệu tạm: best-effort.
     }
@@ -758,6 +788,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     this.socialRooms?.forget(client.id);
     this.typing?.forget(client.id);
     this.coreChatTyping?.forget(client.id);
+    // Nhân viên cũng gõ được trong hội thoại khách: quên nhịp gõ của mọi socket, không chỉ socket khách.
+    this.connect?.forget(client.id);
     this.lookingAt.delete(client.id);
     void this.calls?.forgetSocket(client.id, this.callEmitter()).catch(() => undefined);
     // Trợ lý (nơi đang đổ chuông thay web) mất kết nối: nếu không nối lại ngay thì web phải đổ chuông.

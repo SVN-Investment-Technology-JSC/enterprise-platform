@@ -15,6 +15,7 @@ import {
   type SaveChatNoteRequest,
   type UpdateChatGroupSettingsRequest,
 } from '@enterprise-platform/contracts-chat';
+import { CONNECT_GROUP_DISSOLVED_SYSTEM_EVENT } from '@enterprise-platform/contracts-connect';
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { ConnectDatabases } from './connect-deps.js';
 import { writeChanged, writeNotice } from './connect-events.js';
@@ -55,6 +56,8 @@ export class ConnectGroups {
     const access = await this.chat.access(tenantId, viewer, id);
     if (edit && viewer.type === 'customer') await this.chat.limiter?.check('group-edit', tenantId, viewer.id);
     if (access.conversation.kind !== 'group') throw new ConflictException('Chỉ áp dụng cho nhóm.');
+    // Nhóm đã giải tán: đọc (thông tin, ghi chú, bình chọn, ảnh) vẫn được, mọi thao tác ghi bị chặn.
+    if (edit) this.chat.assertActive(access);
     const db = await this.databases.pool(tenantId);
     const settings: ChatGroupSettings = { ...DEFAULT_CHAT_GROUP_SETTINGS, ...(access.conversation.group_settings as object) };
     const owner = access.role === 'owner' || Boolean(viewer.groupAdmin);
@@ -133,6 +136,52 @@ export class ConnectGroups {
       await tx.query(`UPDATE connect_schema.participants SET role = 'owner' WHERE conversation_id = $1 AND participant_id = $2 AND left_at IS NULL`, [access.conversation.id, target]);
       await store.audit(tx, { actorType: viewer.type, actorId: viewer.id, action: 'group.transfer-owner', targetType: 'conversation', targetId: access.conversation.id, detail: { to: target } });
       await this.changed(tx, tenantId, access.conversation.id, viewer, 'members');
+    });
+  }
+
+  /**
+   * Trưởng nhóm GIẢI TÁN nhóm (như chat nội bộ: chỉ trưởng nhóm, kể cả khi trưởng nhóm là khách; nhân viên quản lý nhóm muốn giải tán thì nhận quyền trưởng nhóm trước).
+   * Khác chat nội bộ ở chỗ thành viên KHÔNG bị cho rời: nhóm còn trong danh sách kèm `dissolvedAt`, ai cũng đọc lại được lịch sử, nhưng không ai gửi tin hay đổi gì được nữa.
+   * Ghi tin hệ thống "<tên> đã giải tán nhóm", thu hồi link mời vào nhóm, bỏ các yêu cầu chờ duyệt, báo mọi thành viên làm mới. Gọi lại khi đã giải tán: không làm gì.
+   */
+  async dissolve(tenantId: string, viewer: Viewer, id: unknown): Promise<void> {
+    const access = await this.chat.access(tenantId, viewer, id);
+    if (access.conversation.kind !== 'group') throw new ConflictException('Chỉ giải tán được nhóm.');
+    if (access.conversation.dissolved_at) return;
+    if (access.role !== 'owner') throw new ForbiddenException('Chỉ trưởng nhóm mới giải tán được nhóm.');
+    await this.databases.transaction(tenantId, async (tx) => {
+      const updated = await tx.query(`UPDATE connect_schema.conversations SET dissolved_at = now(), updated_at = now() WHERE id = $1 AND kind = 'group' AND dissolved_at IS NULL`, [access.conversation.id]);
+      if (!updated.rowCount) return;
+      await tx.query(`UPDATE connect_schema.customer_invitations SET revoked_at = now() WHERE group_conversation_id = $1 AND revoked_at IS NULL`, [access.conversation.id]);
+      await tx.query(`DELETE FROM connect_schema.group_join_requests WHERE conversation_id = $1`, [access.conversation.id]);
+      const body = `${viewer.name} đã giải tán nhóm`.slice(0, 200);
+      const { row } = await store.insertMessage(tx, {
+        conversationId: access.conversation.id, senderType: viewer.type, senderId: viewer.id, senderName: viewer.name, body, clientMsgId: null, kind: 'system',
+        systemEvent: { type: CONNECT_GROUP_DISSOLVED_SYSTEM_EVENT },
+      });
+      await store.touchConversationLast(tx, access.conversation.id, body, row.created_at);
+      await store.audit(tx, { actorType: viewer.type, actorId: viewer.id, action: 'group.dissolve', targetType: 'conversation', targetId: access.conversation.id });
+      await this.changed(tx, tenantId, access.conversation.id, viewer, 'conversation');
+    });
+  }
+
+  /**
+   * Rời nhóm (khách và nhân viên là thành viên). Trưởng nhóm phải nhường quyền trước (409), để nhóm luôn có người quản lý; nhóm đã giải tán thì ai cũng rời được (bỏ nhóm
+   * khỏi danh sách của mình). Không rời được hội thoại 1-1.
+   */
+  async leave(tenantId: string, viewer: Viewer, id: unknown): Promise<void> {
+    const access = await this.chat.access(tenantId, viewer, id);
+    if (access.conversation.kind !== 'group') throw new ConflictException(viewer.type === 'customer' ? 'Không thể rời hội thoại riêng với doanh nghiệp.' : 'Chỉ rời được nhóm.');
+    if (!access.member) throw new ConflictException('Bạn không phải thành viên của nhóm này.');
+    if (access.role === 'owner' && !access.conversation.dissolved_at) {
+      throw new ConflictException('Bạn đang là trưởng nhóm: hãy nhường quyền trưởng nhóm cho thành viên khác trước khi rời nhóm (hoặc giải tán nhóm).');
+    }
+    await this.databases.transaction(tenantId, async (tx) => {
+      if (!(await store.removeParticipant(tx, access.conversation.id, viewer.type, viewer.id))) return;
+      await store.audit(tx, { actorType: viewer.type, actorId: viewer.id, action: 'group.leave', targetType: 'conversation', targetId: access.conversation.id });
+      // Người còn lại làm mới danh sách thành viên; người rời (nếu là khách) làm mới danh sách hội thoại của mình.
+      const customers = (await store.activeParticipants(tx, access.conversation.id)).filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);
+      await writeChanged(tx, tenantId, { conversationId: access.conversation.id, change: 'members', actorType: viewer.type, actorId: viewer.id, customerRecipientIds: [...new Set([...customers, ...(viewer.type === 'customer' ? [viewer.id] : [])])] });
     });
   }
 

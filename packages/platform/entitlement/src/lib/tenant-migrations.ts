@@ -192,6 +192,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0068-connect-ip-goc', path: 'tenant/core/0068-connect-ip-goc.sql' },
   // Trả lời đúng một ảnh/tệp của tin (chat nội bộ và SVN Connect): cột `reply_to_attachment_id` có thể rỗng.
   { version: '0069-chat-tra-loi-anh', path: 'tenant/core/0069-chat-tra-loi-anh.sql' },
+  // SVN Connect: tên gợi nhớ 1-1, nguồn phiên khách, mật khẩu đăng nhập của khách (chỉ thêm cột có thể rỗng và bảng mới).
+  { version: '0070-connect-ten-goi-nho-mat-khau', path: 'tenant/core/0070-connect-ten-goi-nho-mat-khau.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

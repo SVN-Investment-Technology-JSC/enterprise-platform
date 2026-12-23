@@ -102,6 +102,24 @@ export const CONNECT_CUSTOMER_SIGNAL_EVENT = 'connect.customer.changed';
 export const CONNECT_STAFF_SIGNAL_EVENT = 'connect.staff.changed';
 export const CONNECT_TYPING_EVENT = 'connect.typing';
 
+/**
+ * `data` của bao thư `connect.typing` (socket). Gửi lên: `socket.emit('connect.typing', { conversationId })` (khách hoặc nhân viên, tối đa một lần mỗi 2 giây; máy chủ
+ * lấy người gõ từ phiên của socket, không từ nội dung). Nhận về: chỉ người trong đúng hội thoại đó (api kiểm), không nhận lại tín hiệu của chính mình. Không có tín hiệu
+ * "ngừng gõ": giao diện tự tắt sau vài giây (hoặc khi có tin mới của người đó).
+ */
+export interface ConnectTypingSignal {
+  readonly conversationId: string;
+  /** Ai đang gõ. Thiếu (máy chủ cũ) = khách. */
+  readonly actorType?: 'customer' | 'staff';
+  /** Id người gõ (cùng không gian với `senderId` của tin). Null khi nhân viên gõ mà khách chưa được biết nhân viên đó (chưa nhắn trong hội thoại 1-1, không phải người phụ trách): khách chỉ hiện "đang soạn tin". */
+  readonly actorId?: string | null;
+  /** Giữ cho bản cũ: id khách khi khách gõ; null khi nhân viên gõ. */
+  readonly customerId: string | null;
+  /** Tên người gõ (rỗng khi không được lộ hoặc khi khách gõ ở bản cũ: tra tên qua `people`). */
+  readonly name: string;
+  readonly typing: true;
+}
+
 export type ConnectChange = 'message' | 'read' | 'members' | 'conversation' | 'assignment';
 
 export interface ConnectSignal {
@@ -397,6 +415,8 @@ export interface StaffCustomer {
   readonly link: { readonly state: 'unused' | 'used' | 'none'; readonly device: string | null };
   readonly createdAt: string;
   readonly lastSeenAt: string | null;
+  /** Khách đã đặt mật khẩu đăng nhập (số điện thoại + mật khẩu) ở doanh nghiệp này chưa. Vắng = máy chủ cũ / khách ngoài phạm vi. */
+  readonly hasPassword?: boolean;
 }
 
 /** Một lượt giao trao đổi đang hiệu lực (nhân viên hoặc cả đơn vị được cấp quyền vào khách). */
@@ -735,6 +755,12 @@ export interface ConnectAdminOverview {
 }
 
 /* ------------------------- Ngang bằng chat nội bộ (đợt 23/12) ------------------------- */
+
+/**
+ * `systemEvent.type` của tin hệ thống khi trưởng nhóm giải tán nhóm (tin `kind: 'system'`, người gửi là trưởng nhóm, `body` = "<tên> đã giải tán nhóm").
+ * Không nằm trong `ChatSystemEvent` của chat nội bộ: giao diện gặp loại này thì hiện `body` (hoặc câu riêng).
+ */
+export const CONNECT_GROUP_DISSOLVED_SYSTEM_EVENT = 'group.dissolved';
 
 /** Độ dài tối đa tên gợi nhớ (bằng chat nội bộ `CHAT_ALIAS_MAX_LENGTH`). */
 export const CONNECT_ALIAS_MAX_LENGTH = 60;

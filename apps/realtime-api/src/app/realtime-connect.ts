@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CustomerTokens, customerTokenFrom, type CustomerAccessClaims } from '@enterprise-platform/platform-connect/tokens';
-import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_STAFF_SIGNAL_EVENT, CONNECT_TYPING_EVENT, type ConnectSignal } from '@enterprise-platform/contracts-connect';
+import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_STAFF_SIGNAL_EVENT, CONNECT_TYPING_EVENT, type ConnectSignal, type ConnectTypingSignal } from '@enterprise-platform/contracts-connect';
 import { REALTIME_TENANT_BROADCAST_USER_ID, type RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import type { ConnectCallDirectory, ConnectCallTarget } from './realtime-call-ports';
 import { readCookie } from './realtime-runtime';
@@ -43,10 +43,17 @@ export interface ConnectTypingRecipients {
   readonly staffUserIds: readonly string[];
 }
 
+/** Người nhận "đang gõ" của NHÂN VIÊN (api trả, đã kiểm quyền bằng cookie của chính nhân viên): kèm tên và việc khách có được biết nhân viên này chưa. */
+export interface ConnectStaffTypingRecipients extends ConnectTypingRecipients {
+  readonly name: string;
+  readonly visibleToCustomers: boolean;
+}
+
 /** Hỏi `api` (đường nội bộ, `x-service-token`): phiên khách còn sống không, ai nhận "đang nhập" của khách, và ai gọi được ai (cuộc gọi khách ↔ nhân viên). */
 export class HttpConnectDirectory implements ConnectCallDirectory {
   private readonly baseUrl: string;
   private readonly typingCache = new Map<string, { readonly at: number; readonly value: ConnectTypingRecipients | null }>();
+  private readonly staffTypingCache = new Map<string, { readonly at: number; readonly value: ConnectStaffTypingRecipients | null }>();
 
   constructor(
     baseUrl: string,
@@ -92,6 +99,35 @@ export class HttpConnectDirectory implements ConnectCallDirectory {
     return parseConnectCallTarget(response.status, response.ok ? await response.json().catch(() => null) : null);
   }
 
+  /**
+   * Nhân viên gõ trong hội thoại khách: api kiểm bằng COOKIE `ep_access` của chính nhân viên (như `staffTarget`), ngoài phạm vi/không tồn tại/nhóm đã giải tán thì null.
+   * Nhớ tạm 30 giây theo (tenant, nhân viên, hội thoại) để gõ liên tục không thành mỗi lần một lời gọi.
+   */
+  async staffTypingRecipients(tenantId: string, userId: string, cookieHeader: string | undefined, conversationId: string): Promise<ConnectStaffTypingRecipients | null> {
+    const key = `staff:${tenantId}:${userId}:${conversationId}`;
+    const cached = this.staffTypingCache.get(key);
+    if (cached && this.now() - cached.at < TYPING_CACHE_MS) return cached.value;
+    const access = readCookie(cookieHeader, 'ep_access');
+    if (!access) return null;
+    let value: ConnectStaffTypingRecipients | null = null;
+    try {
+      const response = await this.fetcher(`${this.baseUrl}/api/platform/v1/connect/chat/conversations/${encodeURIComponent(conversationId)}/typing-recipients`, {
+        headers: { cookie: `ep_access=${access}`, accept: 'application/json' },
+        signal: AbortSignal.timeout(3_000),
+      });
+      if (response.ok) {
+        const body = (await response.json()) as { customers?: unknown; staffUserIds?: unknown; name?: unknown; visibleToCustomers?: unknown };
+        const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x)) : []);
+        value = { customers: strings(body.customers), staffUserIds: strings(body.staffUserIds), name: typeof body.name === 'string' ? body.name.slice(0, 80) : '', visibleToCustomers: body.visibleToCustomers === true };
+      }
+    } catch {
+      value = null;
+    }
+    if (this.staffTypingCache.size > 5_000) this.staffTypingCache.clear();
+    this.staffTypingCache.set(key, { at: this.now(), value });
+    return value;
+  }
+
   async typingRecipients(claims: CustomerAccessClaims, conversationId: string): Promise<ConnectTypingRecipients | null> {
     const key = `${claims.tenantId}:${claims.accountId}:${conversationId}`;
     const cached = this.typingCache.get(key);
@@ -118,7 +154,7 @@ export class RealtimeConnect {
 
   constructor(
     readonly tokens: CustomerTokens,
-    readonly directory: Pick<HttpConnectDirectory, 'sessionAlive' | 'typingRecipients'>,
+    readonly directory: Pick<HttpConnectDirectory, 'sessionAlive' | 'typingRecipients'> & Partial<Pick<HttpConnectDirectory, 'staffTypingRecipients'>>,
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -195,6 +231,17 @@ export function connectDeliveries(event: { id: string; type: string; tenantId: s
   };
 }
 
+/** "Đang gõ" của KHÁCH (`data`: `ConnectTypingSignal`, `actorType: 'customer'`). */
 export function typingEnvelope(tenantId: string, customerId: string, conversationId: string, name: string): RealtimeEventEnvelope {
-  return { id: randomUUID(), event: CONNECT_TYPING_EVENT as RealtimeEventEnvelope['event'], version: 1, tenantId, userId: customerId, sequence: 1, occurredAt: new Date().toISOString(), data: { conversationId, customerId, name, typing: true } };
+  const data: ConnectTypingSignal = { conversationId, actorType: 'customer', actorId: customerId, customerId, name, typing: true };
+  return { id: randomUUID(), event: CONNECT_TYPING_EVENT as RealtimeEventEnvelope['event'], version: 1, tenantId, userId: customerId, sequence: 1, occurredAt: new Date().toISOString(), data };
+}
+
+/**
+ * "Đang gõ" của NHÂN VIÊN (`actorType: 'staff'`). `staffId` null = gửi cho khách chưa được biết nhân viên này: không mang mã hay tên (khách chỉ hiện "đang soạn tin"),
+ * `userId` của bao thư khi đó là `*` (bao thư bắt buộc có `userId`).
+ */
+export function staffTypingEnvelope(tenantId: string, conversationId: string, staffId: string | null, name: string): RealtimeEventEnvelope {
+  const data: ConnectTypingSignal = { conversationId, actorType: 'staff', actorId: staffId, customerId: null, name: staffId ? name : '', typing: true };
+  return { id: randomUUID(), event: CONNECT_TYPING_EVENT as RealtimeEventEnvelope['event'], version: 1, tenantId, userId: staffId ?? REALTIME_TENANT_BROADCAST_USER_ID, sequence: 1, occurredAt: new Date().toISOString(), data };
 }

@@ -4,6 +4,9 @@ import { sessionExpirySql } from './connect-store.js';
 
 type Queryable = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 
+/** DB nền tảng chưa chạy migration mới (bảng chưa có, 42P01). */
+const missingTable = (error: unknown): boolean => typeof error === 'object' && error !== null && (error as { code?: string }).code === '42P01';
+
 export interface OaRow {
   readonly app_id: string;
   readonly oa_id: string;
@@ -62,13 +65,18 @@ export class ConnectPlatformStore {
   constructor(private readonly pool: Pool) {}
 
   /** Dọn dữ liệu hết hạn ở DB nền tảng: ghép thiết bị, yêu cầu OTP, nhật ký OTP, phiên danh tính (giữ thời gian đủ để điều tra). Trả số dòng đã xoá. */
-  async purgeExpired(): Promise<{ pairings: number; otpRequests: number; otpLog: number; sessions: number }> {
+  async purgeExpired(): Promise<{ pairings: number; otpRequests: number; otpLog: number; sessions: number; handoffs: number }> {
     const run = async (sql: string) => (await this.pool.query(sql)).rowCount ?? 0;
     return {
       pairings: await run(`DELETE FROM connect_platform_schema.device_pairings WHERE expires_at < now() - interval '7 days'`),
       otpRequests: await run(`DELETE FROM connect_platform_schema.connect_otp_requests WHERE expires_at < now() - interval '30 days'`),
       otpLog: await run(`DELETE FROM connect_platform_schema.otp_log WHERE created_at < now() - interval '180 days'`),
       sessions: await run(`DELETE FROM connect_platform_schema.connect_identity_sessions WHERE expires_at < now() - interval '30 days' OR revoked_at < now() - interval '30 days'`),
+      // Mã chuyển đăng nhập (migration platform 0035) sống 60 giây: giữ một ngày để điều tra rồi xoá. DB chưa có bảng thì bỏ qua.
+      handoffs: await run(`DELETE FROM connect_platform_schema.customer_login_handoffs WHERE expires_at < now() - interval '1 day'`).catch((error: unknown) => {
+        if (missingTable(error)) return 0;
+        throw error;
+      }),
     };
   }
 
@@ -366,6 +374,59 @@ export class ConnectPlatformStore {
 
   async audit(identityId: string | null, action: string, detail: Record<string, unknown> = {}, ip?: string | null): Promise<void> {
     await this.pool.query(`INSERT INTO connect_platform_schema.identity_audit (identity_id, action, detail, ip) VALUES ($1, $2, $3::jsonb, $4)`, [identityId, action, JSON.stringify(detail), ip ?? null]);
+  }
+
+  /* ------------------- Đăng nhập bằng số + mật khẩu (migration platform 0035): chỉ mục số → doanh nghiệp, mã chuyển một lần ------------------- */
+
+  /** Các (doanh nghiệp, tài khoản khách) có mật khẩu đăng nhập gắn với số đã băm này. DB chưa có bảng thì rỗng. */
+  async loginIndex(phoneHash: string): Promise<Array<{ tenant_id: string; account_id: string }>> {
+    try {
+      const result = await this.pool.query<{ tenant_id: string; account_id: string }>(
+        `SELECT tenant_id::text AS tenant_id, account_id::text AS account_id FROM connect_platform_schema.customer_login_index WHERE phone_hash = $1 ORDER BY created_at LIMIT 50`,
+        [phoneHash],
+      );
+      return result.rows;
+    } catch (error) {
+      if (missingTable(error)) return [];
+      throw error;
+    }
+  }
+
+  async addLoginIndex(phoneHash: string, tenantId: string, accountId: string): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO connect_platform_schema.customer_login_index (phone_hash, tenant_id, account_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+      [phoneHash, tenantId, accountId],
+    );
+  }
+
+  async removeLoginIndex(phoneHash: string, tenantId: string, accountId: string): Promise<void> {
+    try {
+      await this.pool.query(`DELETE FROM connect_platform_schema.customer_login_index WHERE phone_hash = $1 AND tenant_id = $2 AND account_id = $3`, [phoneHash, tenantId, accountId]);
+    } catch (error) {
+      if (!missingTable(error)) throw error;
+    }
+  }
+
+  /** Mã chuyển đăng nhập DÙNG MỘT LẦN (chỉ lưu sha256 của mã). */
+  async createLoginHandoff(input: { codeHash: string; tenantId: string; accountId: string; ttlSeconds: number }): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO connect_platform_schema.customer_login_handoffs (code_hash, tenant_id, account_id, expires_at) VALUES ($1, $2, $3, now() + ($4 || ' seconds')::interval)`,
+      [input.codeHash, input.tenantId, input.accountId, String(input.ttlSeconds)],
+    );
+  }
+
+  /** Dùng mã chuyển: chỉ MỘT lời gọi thắng (đánh dấu đã dùng nguyên tử), mã hết hạn hay đã dùng thì null. */
+  async consumeLoginHandoff(codeHash: string): Promise<{ tenant_id: string; account_id: string } | null> {
+    try {
+      const result = await this.pool.query<{ tenant_id: string; account_id: string }>(
+        `UPDATE connect_platform_schema.customer_login_handoffs SET used_at = now() WHERE code_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING tenant_id::text AS tenant_id, account_id::text AS account_id`,
+        [codeHash],
+      );
+      return result.rows[0] ?? null;
+    } catch (error) {
+      if (missingTable(error)) return null;
+      throw error;
+    }
   }
 
   /* --------------------------------------- OTP (mức danh tính) --------------------------------------- */

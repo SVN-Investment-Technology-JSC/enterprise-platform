@@ -1,21 +1,28 @@
 import {
   CUSTOMER_REFRESH_COOKIE,
   IDENTITY_REFRESH_COOKIE,
+  type CustomerHandoffBody,
+  type CustomerPasswordLoginBody,
+  type CustomerPasswordLoginResponse,
+  type CustomerPasswordStatus,
   type CustomerSessionResponse,
   type IdentitySessionResponse,
   type JoinTenantBody,
   type RegisterDeviceBody,
   type RequestOtpBody,
+  type SetCustomerPasswordBody,
   type StartGuestBody,
+  type UpdateConnectConversationRequest,
   type VerifyOtpBody,
 } from '@enterprise-platform/contracts-connect';
-import type { CreateChatPollRequest, ReactChatMessageRequest, SaveChatNoteRequest, SendChatMessageRequest, UpdateChatGroupSettingsRequest, UpdateChatConversationRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
+import type { CreateChatPollRequest, ReactChatMessageRequest, SaveChatNoteRequest, SendChatMessageRequest, UpdateChatGroupSettingsRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
 import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { ConnectAuthService, type IssuedIdentity, type IssuedSession } from './connect-auth.service.js';
 import { clearIdentityCookies, clearTenantCookies, requestContext, wantsTokens, writeIdentityCookies, writeTenantCookies } from './connect-cookies.js';
 import { customerViewer, ConnectCustomerService } from './connect-customer.service.js';
 import { ConnectOtpService } from './connect-otp.service.js';
+import { ConnectPasswordService } from './connect-password.service.js';
 
 const NO_STORE = 'no-store';
 
@@ -31,6 +38,7 @@ export class ConnectCustomerController {
     @Inject(ConnectAuthService) private readonly auth: ConnectAuthService,
     @Inject(ConnectOtpService) private readonly otp: ConnectOtpService,
     @Inject(ConnectCustomerService) private readonly customers: ConnectCustomerService,
+    @Inject(ConnectPasswordService) private readonly passwords: ConnectPasswordService,
   ) {}
 
   /* ------------------------------ Công khai ------------------------------ */
@@ -82,6 +90,31 @@ export class ConnectCustomerController {
     const fromCookie = request.cookies?.[CUSTOMER_REFRESH_COOKIE] as string | undefined;
     if (fromCookie && !body?.refreshToken) this.auth.requireCsrf(request);
     return this.respondTenant(request, response, await this.auth.refresh(body?.refreshToken ?? fromCookie, requestContext(request)));
+  }
+
+  /**
+   * Đăng nhập bằng số điện thoại + mật khẩu (trang đăng nhập ERP, cổng khách, app). Sai gì cũng 401 chung. Một doanh nghiệp khớp: `ok` (web: cookie như các lối vào khác;
+   * `platform` android/ios hoặc `x-connect-client: mobile`: thẻ trong `session`; `handoff`: KHÔNG cookie, trả `handoffUrl` của cổng khách). Nhiều doanh nghiệp: `choose`.
+   */
+  @Post('auth/password')
+  @HttpCode(200)
+  @Header('Cache-Control', NO_STORE)
+  async passwordLogin(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: CustomerPasswordLoginBody): Promise<CustomerPasswordLoginResponse> {
+    const result = await this.passwords.login(body, requestContext(request));
+    if (result.status === 'choose') return { status: 'choose', tenants: result.tenants };
+    if (result.status === 'handoff') return { status: 'ok', tenantCode: result.tenantCode, handoffUrl: result.handoffUrl };
+    const app = result.platform !== 'web' || wantsTokens(request);
+    // App giữ thẻ trong bộ nhớ an toàn của máy (Bearer), không cần cookie; web nhận cookie host-only của cổng khách như mọi lối vào.
+    if (!app) writeTenantCookies(response, result.issued);
+    return { status: 'ok', tenantCode: result.tenantCode, session: app ? { ...result.issued.response, accessToken: result.issued.accessToken, refreshToken: result.issued.refreshToken } : result.issued.response };
+  }
+
+  /** Cổng khách đổi mã chuyển (một lần, ~60 giây, ở phần `#` của `handoffUrl`) lấy phiên: đặt cookie trên tên miền cổng khách. */
+  @Post('auth/handoff')
+  @HttpCode(200)
+  @Header('Cache-Control', NO_STORE)
+  async handoff(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: CustomerHandoffBody): Promise<CustomerSessionResponse> {
+    return this.respondTenant(request, response, await this.passwords.exchangeHandoff(body?.code, requestContext(request)));
   }
 
   @Post('auth/logout')
@@ -267,6 +300,21 @@ export class ConnectCustomerController {
     return this.customers.updateName(principal, body?.displayName);
   }
 
+  /** Mật khẩu đăng nhập của tài khoản khách ở doanh nghiệp này (không trả mật khẩu, chỉ trạng thái và số đăng nhập của chính khách). */
+  @Get('me/password')
+  @Header('Cache-Control', NO_STORE)
+  async passwordStatus(@Req() request: Request): Promise<CustomerPasswordStatus> {
+    return this.passwords.status(await this.auth.principal(request));
+  }
+
+  @Put('me/password')
+  @Header('Cache-Control', NO_STORE)
+  async setPassword(@Req() request: Request, @Body() body: SetCustomerPasswordBody): Promise<CustomerPasswordStatus> {
+    const principal = await this.auth.principal(request);
+    this.auth.requireCsrf(request);
+    return this.passwords.set(principal, body, requestContext(request));
+  }
+
   @Get('sessions')
   @Header('Cache-Control', NO_STORE)
   async sessions(@Req() request: Request) {
@@ -358,7 +406,7 @@ export class ConnectCustomerController {
   }
 
   @Patch('chat/conversations/:id')
-  async updateConversation(@Req() request: Request, @Param('id') id: string, @Body() body: UpdateChatConversationRequest) {
+  async updateConversation(@Req() request: Request, @Param('id') id: string, @Body() body: UpdateConnectConversationRequest) {
     const { principal, viewer } = await this.writer(request);
     return this.customers.chat.updatePrefs(principal.tenantId, viewer, id, body);
   }
@@ -410,6 +458,14 @@ export class ConnectCustomerController {
   async leave(@Req() request: Request, @Param('id') id: string): Promise<void> {
     const { principal } = await this.writer(request);
     await this.customers.leave(principal, id);
+  }
+
+  /** Khách là trưởng nhóm giải tán nhóm (204); như phía nhân viên. */
+  @Post('chat/conversations/:id/dissolve')
+  @HttpCode(204)
+  async dissolve(@Req() request: Request, @Param('id') id: string): Promise<void> {
+    const { principal, viewer } = await this.writer(request);
+    await this.customers.chat.groups.dissolve(principal.tenantId, viewer, id);
   }
 
   @Patch('chat/messages/:id')

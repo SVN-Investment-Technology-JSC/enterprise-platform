@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { TenantUsageService } from '@enterprise-platform/platform-identity';
+import { hashPassword, TenantUsageService, verifyPassword } from '@enterprise-platform/platform-identity';
 import { TENANT_CORE_MIGRATIONS } from '@enterprise-platform/platform-entitlement/migrations';
 import { HttpException } from '@nestjs/common';
 import { Pool, type PoolClient } from 'pg';
@@ -13,6 +13,7 @@ import type { ConnectDatabases, ConnectLimits } from '../lib/connect-deps.js';
 import { NoopFileScanner, type ConnectStorage } from '../lib/connect-files.js';
 import { ConnectMessaging } from '../lib/connect-messaging.js';
 import { ConnectOtpService } from '../lib/connect-otp.service.js';
+import { ConnectPasswordService } from '../lib/connect-password.service.js';
 import { ConnectPlatformStore } from '../lib/connect-platform-store.js';
 import { MemoryRateStore } from '../lib/connect-rate-limiter.js';
 import { ConnectSecrets } from '../lib/connect-secrets.js';
@@ -110,6 +111,8 @@ export interface Harness {
   readonly platform: ConnectPlatformStore;
   readonly otp: ConnectOtpService;
   readonly auth: ConnectAuthService;
+  /** Đăng nhập bằng số + mật khẩu; cổng khách giả `https://connect.svndts.com` cho mã chuyển. */
+  readonly passwords: ConnectPasswordService;
   readonly customers: ConnectCustomerService;
   readonly staff: ConnectStaffService;
   readonly storage: FakeStorage;
@@ -172,6 +175,8 @@ export async function buildHarness(): Promise<Harness> {
   const platformPool = await open('p', async (p) => {
     await p.query(await readFile(resolve(root, 'platform/0001-platform.sql'), 'utf8'));
     await p.query(await readFile(resolve(root, 'platform/0031-svn-connect.sql'), 'utf8'));
+    await p.query(await readFile(resolve(root, 'platform/0034-connect-ip-goc.sql'), 'utf8'));
+    await p.query(await readFile(resolve(root, 'platform/0035-connect-dang-nhap-mat-khau.sql'), 'utf8'));
   });
   const a = await tenantDb('cty-a', 'Công ty A');
   const b = await tenantDb('cty-b', 'Công ty B');
@@ -189,6 +194,7 @@ export async function buildHarness(): Promise<Harness> {
   const platform = new ConnectPlatformStore(platformPool);
   const otp = new ConnectOtpService(databases, platform, limits, rates, secrets, { fake }, { zaloReady: async () => false }, noCaptcha);
   const auth = new ConnectAuthService(databases, platform, limits, otp, tokens, identityTokens, null);
+  const passwords = new ConnectPasswordService(databases, platform, otp, auth, noCaptcha, { hash: hashPassword, verify: verifyPassword }, 'https://connect.svndts.com');
   const storage = new FakeStorage();
   const messaging = new ConnectMessaging(databases);
   const scanner = new NoopFileScanner();
@@ -197,7 +203,7 @@ export async function buildHarness(): Promise<Harness> {
   const staff = new ConnectStaffService(databases, limits, chat, storage, scanner, 'https://connect.svndts.com');
 
   return {
-    admin, platformPool, tenants: { a, b }, databases, limits, rates, secrets, tokens, identityTokens, chat, fake, platform, otp, auth, customers, staff, storage, migrationRoot: root,
+    admin, platformPool, tenants: { a, b }, databases, limits, rates, secrets, tokens, identityTokens, chat, fake, platform, otp, auth, passwords, customers, staff, storage, migrationRoot: root,
     async close() {
       await Promise.all([a.pool.end(), b.pool.end(), platformPool.end()]);
       for (const name of created) await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
