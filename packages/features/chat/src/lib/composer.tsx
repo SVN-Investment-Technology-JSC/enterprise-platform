@@ -621,7 +621,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       textarea.current?.focus();
       textarea.current?.setSelectionRange(caret, caret);
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- markDirty chỉ ghi ref
   }, []);
   useImperativeHandle(ref, () => ({ focus: () => textarea.current?.focus(), addFiles: upload, addDocument: dropDocument, replaceText }), [upload, dropDocument, replaceText]);
 

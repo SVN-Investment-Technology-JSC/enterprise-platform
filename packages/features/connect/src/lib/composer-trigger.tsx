@@ -79,7 +79,8 @@ export function ComposerTriggerZone({ side, composer, triggers = [], children }:
   }, [triggers, registered]);
   const chars = useMemo(() => all.map((t) => t.char), [all]);
   const [active, setActive] = useState<ComposerTriggerQuery | null>(null);
-  const dismissed = useRef<string | null>(null);
+  /** Bảng vừa bị đóng bằng Esc/bấm ngoài: giữ đóng khi người dùng gõ TIẾP cùng chữ đó; xoá bớt về ký tự khác hay gõ lại ký tự gợi mở thì mở lại. */
+  const dismissed = useRef<ComposerTriggerQuery | null>(null);
   const keys = useRef<((key: string) => boolean) | null>(null);
   const zone = useRef<HTMLDivElement>(null);
 
@@ -87,8 +88,11 @@ export function ComposerTriggerZone({ side, composer, triggers = [], children }:
     (target: EventTarget | null) => {
       if (!(target instanceof HTMLTextAreaElement)) return;
       const found = findComposerTrigger(target.value, target.selectionStart ?? target.value.length, chars);
-      const key = found ? `${found.start}:${found.char}` : null;
-      if (found && dismissed.current === key) return setActive(null);
+      const was = dismissed.current;
+      if (found && was && was.start === found.start && was.char === found.char && found.query.length > 0 && found.query.startsWith(was.query)) {
+        setActive(null);
+        return;
+      }
       dismissed.current = null;
       setActive(found);
     },
@@ -96,7 +100,7 @@ export function ComposerTriggerZone({ side, composer, triggers = [], children }:
   );
   const close = useCallback(() => {
     setActive((current) => {
-      if (current) dismissed.current = `${current.start}:${current.char}`;
+      if (current) dismissed.current = current;
       return null;
     });
     keys.current = null;

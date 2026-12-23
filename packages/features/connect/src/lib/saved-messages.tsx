@@ -77,7 +77,7 @@ export function SavedMessagesList({ kind, meId, conversationId, conversationTitl
       {items && items.length === 0 ? (
         <div className={ui.empty}>
           <span>Chưa có tin nhắn đã lưu.</span>
-          <span style={{ fontSize: 12.5 }}>Nhấn giữ (hoặc bấm chuột phải) một tin rồi chọn ⭐ Lưu tin nhắn.</span>
+          <span style={{ fontSize: 12.5 }}>Nhấn giữ (hoặc bấm chuột phải) một tin rồi chọn <span role="img" aria-label="ngôi sao">⭐</span> Lưu tin nhắn.</span>
         </div>
       ) : null}
       <div className={mx.list}>

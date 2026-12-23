@@ -92,7 +92,8 @@ describe('ConnectThread (cổng khách) dựng bằng bong bóng / ô soạn c�
     expect(screen.getByRole('link', { name: /Mở bản đồ/ }).getAttribute('href')).toContain('10.5');
     await waitFor(() => expect(document.querySelector('audio')?.getAttribute('src')).toBe('https://files.test/a1'));
     expect(screen.getByRole('button', { name: 'Mở bao-gia.pdf' })).toBeTruthy();
-    expect(screen.getByText('Đã xem')).toBeTruthy();
+    // Tin của mình: giờ + trạng thái ngay trong bong bóng như mẫu màn 12 ("10:42 ✔✔ Đã xem").
+    expect(screen.getByText(/^\d{2}:\d{2} ✔✔ Đã xem$/)).toBeTruthy();
     // Ngày phân cách và ô soạn của chat nội bộ (emoji/nhãn dán, đính kèm, ghi âm).
     expect(screen.getAllByText(dayLabel('2026-12-16T09:00:00Z')).length).toBeGreaterThan(0);
     expect(screen.getByRole('textbox', { name: 'Nhập tin nhắn' })).toBeTruthy();

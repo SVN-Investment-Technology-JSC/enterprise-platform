@@ -389,3 +389,36 @@ describe('Composer: nhãn dán, gõ tắt emoji', () => {
     expect(input.value.codePointAt(0)).toBe(0x2764);
   });
 });
+
+describe('ComposerHandle.replaceText (chèn mẫu "/" và gắn "#" của SVN Connect)', () => {
+  it('thay đúng đoạn đã gõ, kẹp vị trí ngoài khoảng, rồi gửi được nội dung mới', async () => {
+    const { createRef } = await import('react');
+    const ref = createRef<import('./composer').ComposerHandle>();
+    const onSubmit = jest.fn(async () => undefined);
+    render(
+      <Composer
+        ref={ref}
+        conversationId="c-replace"
+        me={ME}
+        people={people}
+        nameOf={() => '?'}
+        replyTo={null}
+        editing={null}
+        onCancelContext={jest.fn()}
+        onSubmit={onSubmit}
+        onSaveEdit={jest.fn()}
+        onTyping={jest.fn()}
+      />,
+    );
+    const input = screen.getByLabelText('Nội dung tin nhắn') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'Dạ /ch', selectionStart: 6 } });
+    act(() => ref.current?.replaceText(3, 6, 'Chào anh Nam'));
+    expect(input.value).toBe('Dạ Chào anh Nam');
+    act(() => ref.current?.replaceText(-5, 99, 'Thay hết'));
+    expect(input.value).toBe('Thay hết');
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ body: 'Thay hết' }));
+  });
+});

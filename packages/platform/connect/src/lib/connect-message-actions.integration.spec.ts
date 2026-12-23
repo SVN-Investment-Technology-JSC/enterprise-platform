@@ -75,6 +75,11 @@ integration('SVN Connect: thao tác tin nhắn và mẫu trả lời nhanh (Post
     expect(first.items).toHaveLength(1);
     expect(first.items[0].message.id).toBe(m3.id);
     expect(first.items[0].conversation).toMatchObject({ id: conv, kind: 'direct' });
+    // DTO của khách: không có trường nội bộ (phụ trách, nhãn, ghi chú, trạng thái hộp thư...).
+    expect(Object.keys(first.items[0]).sort()).toEqual(['conversation', 'message', 'savedAt']);
+    expect(Object.keys(first.items[0].conversation).sort()).toEqual(['id', 'kind', 'title']);
+    expect(first.items[0].message).not.toHaveProperty('assignedUserId');
+    expect(first.items[0].message).not.toHaveProperty('labels');
     expect(first.hasMore).toBe(true);
     const second = await actions.savedPage(A().id, viewer, { limit: '1', before: first.nextBefore ?? undefined });
     expect(second.items.map((i) => i.message.id)).toEqual([m2.id]);
