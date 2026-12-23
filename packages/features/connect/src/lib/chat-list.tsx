@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps 
 import { useConnectCallHandler } from './call-slot';
 import { createBackend, createGroupApi, staffApi } from './connect-api';
 import styles from './connect.module.css';
-import { connectDisplayName, connectRealName } from './display-name';
+import { connectDisplayName, connectRealName, connectSystemPreview } from './display-name';
 import { QuickInviteDialog } from './quick-invite';
 import { GroupDialog, ResendDialog } from './staff-contact';
 import { StaffChatThread } from './staff-chat-thread';
@@ -29,6 +29,8 @@ export const CUSTOMER_TAG_TITLE = 'Khách hàng ngoài công ty (SVN Connect)';
 /** Dòng phụ của hội thoại khách trong danh sách chat: tin cuối ("Bạn: ..."), chưa có tin thì trạng thái lời mời. */
 export function customerPreview(c: Pick<StaffConversation, 'lastMessage' | 'customer'>, meId: string): string {
   const last = c.lastMessage;
+  // Tin hệ thống (giải tán nhóm, vào/rời nhóm...): câu máy chủ viết sẵn, không kèm "Bạn: ".
+  if (last?.kind === 'system') return connectSystemPreview(last, 'Thông báo của nhóm');
   if (last) {
     const text = last.isDeleted ? 'Tin đã thu hồi' : last.excerpt || (last.attachmentCount ? 'Tệp đính kèm' : '');
     return `${last.senderId === meId ? 'Bạn: ' : ''}${text}`;

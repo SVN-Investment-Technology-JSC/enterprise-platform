@@ -1,6 +1,6 @@
 'use client';
 
-import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_STAFF_SIGNAL_EVENT, CONNECT_TYPING_EVENT } from '@enterprise-platform/contracts-connect';
+import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_STAFF_SIGNAL_EVENT, CONNECT_TYPING_EVENT, type ConnectTypingSignal } from '@enterprise-platform/contracts-connect';
 import { subscribeRealtime } from '@enterprise-platform/shared-ui';
 import { useEffect, useRef } from 'react';
 import { io, type Socket } from 'socket.io-client';
@@ -78,23 +78,43 @@ export function sendCustomerTyping(conversationId: string): void {
 /** Trạng thái "đang nhập" giữ chừng này sau tín hiệu cuối (máy gửi nhắc lại mỗi ~3 giây khi còn gõ). */
 export const CUSTOMER_TYPING_TTL_MS = 5_000;
 
-/** Lấy mã người đang nhập từ bao thư `connect.typing` (`{ data: { conversationId, customerId } }`); sai dạng hoặc khác hội thoại thì null. */
-export function typingSender(payload: unknown, conversationId: string): string | null {
-  const data = (payload as { data?: { conversationId?: unknown; customerId?: unknown } } | null)?.data;
-  if (!data || data.conversationId !== conversationId || typeof data.customerId !== 'string' || !data.customerId) return null;
-  return data.customerId;
+/** Người đang nhập, đọc từ `data` (`ConnectTypingSignal`) của bao thư `connect.typing`. */
+export interface TypingActor {
+  /** Khoá trong danh sách người đang nhập: `customer:<mã>`, `staff:<mã>`, hoặc `staff:?` khi nhân viên gõ mà khách chưa được biết là ai. */
+  readonly key: string;
+  readonly actorType: 'customer' | 'staff';
+  /** Mã người gõ (cùng không gian với `senderId` của tin, chữ thường); null khi máy chủ không lộ nhân viên này cho khách. */
+  readonly actorId: string | null;
+  /** Tên máy chủ gửi kèm; rỗng thì nơi hiện tự tra trong `people` (khách gõ) hoặc chỉ hiện "Đang soạn tin…". */
+  readonly name: string;
 }
 
-/** Nghe "đang nhập" của người khác trong hội thoại đang mở (chỉ phía khách: socket chung của khách). */
-export function useCustomerTyping(kind: 'customer' | 'staff', conversationId: string, onTyping: (senderId: string) => void): void {
+/**
+ * Đọc bao thư `connect.typing` (`{ data: ConnectTypingSignal }`, cả hai chiều): sai dạng hoặc khác hội thoại thì null. Thiếu `actorType` (máy chủ cũ) là khách gõ,
+ * mã lấy ở `customerId`.
+ */
+export function readTypingSignal(payload: unknown, conversationId: string): TypingActor | null {
+  const data = (payload as { data?: { [K in keyof ConnectTypingSignal]?: unknown } } | null)?.data;
+  if (!data || typeof data.conversationId !== 'string' || data.conversationId.toLowerCase() !== conversationId.toLowerCase()) return null;
+  const actorType: TypingActor['actorType'] = data.actorType === 'staff' ? 'staff' : 'customer';
+  const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+  const rawId = text(data.actorId) || (actorType === 'customer' ? text(data.customerId) : '');
+  // Khách gõ luôn có mã; chỉ nhân viên mới có thể ẩn danh (khách chưa được biết nhân viên đó).
+  if (!rawId && actorType === 'customer') return null;
+  const actorId = rawId ? rawId.toLowerCase() : null;
+  return { key: `${actorType}:${actorId ?? '?'}`, actorType, actorId, name: text(data.name) };
+}
+
+/** Nghe "đang nhập" của người khác trong hội thoại đang mở (chỉ phía khách: socket chung của khách): khách khác trong nhóm và nhân viên. */
+export function useCustomerTyping(kind: 'customer' | 'staff', conversationId: string, onTyping: (actor: TypingActor) => void): void {
   const callback = useRef(onTyping);
   callback.current = onTyping;
   useEffect(() => {
     if (kind !== 'customer') return undefined;
     const socket = acquireCustomerSocket();
     const handler = (payload: unknown) => {
-      const sender = typingSender(payload, conversationId);
-      if (sender) callback.current(sender);
+      const actor = readTypingSignal(payload, conversationId);
+      if (actor) callback.current(actor);
     };
     socket?.on(CONNECT_TYPING_EVENT, handler);
     return () => {

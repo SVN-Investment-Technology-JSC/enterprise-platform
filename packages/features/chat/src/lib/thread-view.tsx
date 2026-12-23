@@ -816,7 +816,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
               const event = item.message.systemEvent;
               return (
                 <div key={item.key} className={styles.systemMessage}>
-                  {event ? systemText(event, nameOf(item.message.senderId), nameOf, conversation.kind) : null}
+                  {(event ? systemText(event, nameOf(item.message.senderId), nameOf, conversation.kind) : '') || item.message.body}
                 </div>
               );
             }

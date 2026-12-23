@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import { customerConversationMenu, shownTitle } from './customer-conversation-actions';
-import { typingSender } from './connect-realtime';
+import { readTypingSignal } from './connect-realtime';
 
 jest.mock('./connect-api', () => ({ customerApi: {} }));
 jest.mock('socket.io-client', () => ({ io: jest.fn() }));
@@ -42,10 +42,14 @@ describe('Menu cuộc trò chuyện của khách', () => {
     expect(shownTitle({ kind: 'group', alias: 'x' }, 'Nhóm A')).toBe('Nhóm A');
   });
 
-  it('"đang nhập": chỉ nhận đúng hội thoại và đúng dạng bao thư', () => {
-    expect(typingSender({ data: { conversationId: 'c1', customerId: 'k2', typing: true } }, 'c1')).toBe('k2');
-    expect(typingSender({ data: { conversationId: 'c2', customerId: 'k2' } }, 'c1')).toBeNull();
-    expect(typingSender({ data: { conversationId: 'c1' } }, 'c1')).toBeNull();
-    expect(typingSender(null, 'c1')).toBeNull();
+  it('"đang nhập": đọc `ConnectTypingSignal` (khách, nhân viên có/không lộ mã), chỉ đúng hội thoại', () => {
+    expect(readTypingSignal({ data: { conversationId: 'c1', actorType: 'customer', actorId: 'K2', customerId: 'K2', name: '', typing: true } }, 'c1')).toEqual({ key: 'customer:k2', actorType: 'customer', actorId: 'k2', name: '' });
+    expect(readTypingSignal({ data: { conversationId: 'c1', actorType: 'staff', actorId: 's1', customerId: null, name: 'Chị Hoa', typing: true } }, 'C1')).toEqual({ key: 'staff:s1', actorType: 'staff', actorId: 's1', name: 'Chị Hoa' });
+    expect(readTypingSignal({ data: { conversationId: 'c1', actorType: 'staff', actorId: null, customerId: null, name: '', typing: true } }, 'c1')).toEqual({ key: 'staff:?', actorType: 'staff', actorId: null, name: '' });
+    // Máy chủ cũ (không có actorType/actorId): khách gõ, mã ở customerId.
+    expect(readTypingSignal({ data: { conversationId: 'c1', customerId: 'k2', typing: true } }, 'c1')?.key).toBe('customer:k2');
+    expect(readTypingSignal({ data: { conversationId: 'c2', customerId: 'k2' } }, 'c1')).toBeNull();
+    expect(readTypingSignal({ data: { conversationId: 'c1' } }, 'c1')).toBeNull();
+    expect(readTypingSignal(null, 'c1')).toBeNull();
   });
 });

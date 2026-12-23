@@ -105,6 +105,8 @@ const NOTIFICATION_EVENTS = [
   'call.state',
   // SVN Connect: hội thoại khách có thay đổi (chỉ báo "tải lại"; danh sách chat có khách tự gọi API đã lọc phạm vi).
   'connect.staff.changed',
+  // SVN Connect: "đang nhập" trong hội thoại khách (khách hoặc đồng nghiệp), khung chat khách của nhân viên nghe qua `realtime-bus`.
+  'connect.typing',
 ] as const;
 
 /**

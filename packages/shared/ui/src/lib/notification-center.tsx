@@ -314,7 +314,9 @@ export function NotificationProvider({ children, client: suppliedClient, toasts 
               event.event === 'call.incoming' ||
               event.event === 'call.state' ||
               // SVN Connect: "hội thoại khách có thay đổi" (chỉ để tải lại danh sách chat có khách, không thuộc chuỗi thông báo).
-              event.event === 'connect.staff.changed'
+              event.event === 'connect.staff.changed' ||
+              // SVN Connect: "đang nhập" của khách/đồng nghiệp (tín hiệu tạm, `sequence` luôn 1: không được vào chuỗi thông báo).
+              event.event === 'connect.typing'
             ) {
               publishRealtimeEvent(event);
               return;

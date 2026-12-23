@@ -3,6 +3,7 @@
 import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatMessageView, type ChatPerson, type ChatReaction, type ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
 import { CONNECT_TYPING_EVENT, type ConnectMessagePage, type ConnectMessageView } from '@enterprise-platform/contracts-connect';
 import {
+  ChatSystemLine,
   Composer,
   deliveryStatus,
   flashMessage,
@@ -21,7 +22,8 @@ import { staffApi, type ConnectBackend } from './connect-api';
 import { Attachment } from './attachment';
 import styles from './connect.module.css';
 import { SharedPanel } from './shared-panel';
-import { useConnectRealtime } from './connect-realtime';
+import { readTypingSignal, useConnectRealtime } from './connect-realtime';
+import { connectSystemText } from './display-name';
 import { ConnectCallCard } from './call/connect-call-card';
 import { StaffForwardDialog } from './staff-forward';
 import { Avatar } from './ui-parts';
@@ -56,18 +58,6 @@ interface Props {
   readonly onChanged?: () => void;
 }
 
-interface TypingSignal {
-  readonly conversationId?: unknown;
-  readonly customerId?: unknown;
-  readonly staffUserId?: unknown;
-  readonly participantId?: unknown;
-  readonly userId?: unknown;
-  readonly name?: unknown;
-  readonly typing?: unknown;
-}
-
-const text = (value: unknown): string => (typeof value === 'string' ? value : '');
-
 /**
  * Khung hội thoại khách cho NHÂN VIÊN, dựng bằng bộ phận của chat nội bộ (feature-chat) qua bộ chuyển `ConnectBackend`: bong bóng, trả lời, cảm xúc, sửa/thu hồi,
  * ghim (thanh tin ghim), tìm tin, chuyển tiếp (chỉ sang hội thoại khách khác), nhắc tên @, "đang nhập", nháp theo từng hội thoại, kéo thả tệp vào cả khung,
@@ -85,7 +75,8 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   const [infoOpen, setInfoOpen] = useState(false);
   const [searching, setSearching] = useState(false);
   const [forwarding, setForwarding] = useState<ConnectMessageView | null>(null);
-  const [typers, setTypers] = useState<ReadonlyMap<string, { until: number; name: string }>>(new Map());
+  /** Người khác đang nhập: mã người gõ (cùng không gian với `senderId`) → hạn hiện và người gõ. */
+  const [typers, setTypers] = useState<ReadonlyMap<string, { until: number; name: string; type: 'customer' | 'staff' }>>(new Map());
   const bottom = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLElement>(null);
   const composer = useRef<ComposerHandle>(null);
@@ -124,9 +115,10 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
       // Người vừa gửi tin thì thôi "đang nhập".
       if (last) {
         setTypers((current) => {
-          if (!current.has(last.senderId)) return current;
+          const sender = last.senderId.toLowerCase();
+          if (!current.has(sender)) return current;
           const next = new Map(current);
-          next.delete(last.senderId);
+          next.delete(sender);
           return next;
         });
       }
@@ -199,20 +191,15 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   // Tên thật (kể cả của mình) để tô "@Họ Tên" trong tin như chat nội bộ.
   const mentionNameOf = useCallback((id: string) => byId.get(id)?.fullName ?? 'Người dùng', [byId]);
 
-  // "Đang nhập" của khách và đồng nghiệp trong hội thoại này (tín hiệu tạm qua socket chung của trang).
+  // "Đang nhập" của khách và đồng nghiệp trong hội thoại này (tín hiệu tạm qua socket chung của trang): `data` là `ConnectTypingSignal`, người gõ là
+  // `actorType` + `actorId`. Nhân viên luôn nhận mã người gõ; tín hiệu của chính mình (máy chủ vốn không gửi lại) thì bỏ.
   useEffect(() => {
     const off = subscribeRealtime((event) => {
       if (event.event !== CONNECT_TYPING_EVENT) return;
-      const signal = (event.data ?? {}) as TypingSignal;
-      if (text(signal.conversationId) !== conversationId) return;
-      const who = text(signal.customerId) || text(signal.staffUserId) || text(signal.participantId) || text(signal.userId) || text(event.userId);
-      if (!who || who.toLowerCase() === meId.toLowerCase()) return;
-      setTypers((current) => {
-        const next = new Map(current);
-        if (signal.typing === false) next.delete(who);
-        else next.set(who, { until: Date.now() + TYPING_TTL_MS, name: text(signal.name) });
-        return next;
-      });
+      const actor = readTypingSignal(event, conversationId);
+      if (!actor?.actorId || (actor.actorType === 'staff' && actor.actorId === meId.toLowerCase())) return;
+      const who = actor.actorId;
+      setTypers((current) => new Map(current).set(who, { until: Date.now() + TYPING_TTL_MS, name: actor.name, type: actor.actorType }));
     });
     return () => {
       off();
@@ -340,7 +327,12 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   );
   const toggleSearch = useCallback(() => setSearching((value) => !value), []);
 
-  const typingNames = [...typers.entries()].map(([id, value]) => value.name || nameOf(id));
+  // Tên người đang nhập: tên máy chủ gửi kèm (nhân viên), không có thì tra đúng người (loại + mã) trong hội thoại.
+  const typingNames = [...typers.entries()].map(([id, value]) => {
+    if (value.name) return value.name;
+    const person = (data?.people ?? []).find((p) => p.type === value.type && p.id.toLowerCase() === id);
+    return person?.displayName ?? (value.type === 'customer' ? 'Khách' : nameOf(id));
+  });
   const headNode = typeof header === 'function' ? header({ searching, toggleSearch }) : header;
 
   return (
@@ -374,7 +366,8 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
         {!data && !error ? <div className={styles.empty}>Đang tải…</div> : null}
         {data && messages.length === 0 ? <div className={styles.empty}>Chưa có tin nhắn</div> : null}
         {messages.map((m, index) => {
-          if (m.kind === 'system') return null;
+          // Tin hệ thống (vào/rời nhóm, đổi tên, giải tán nhóm...): một dòng giữa khung như chat nội bộ.
+          if (m.kind === 'system') return <ChatSystemLine key={m.id}>{connectSystemText(m, nameOf)}</ChatSystemLine>;
           // Thẻ cuộc gọi với khách (nhỡ / thời lượng / gọi lại): không có thao tác tin (sửa, thu hồi, cảm xúc, ghim).
           if (m.kind === 'call') {
             return (
@@ -386,15 +379,15 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
           const mine = m.senderId === meId;
           const prev = messages[index - 1];
           const next = messages[index + 1];
-          const lastMine = mine && !messages.slice(index + 1).some((x) => x.senderId === meId);
+          const lastMine = mine && !messages.slice(index + 1).some((x) => x.senderId === meId && x.kind !== 'system');
           return (
             <MessageBubble
               key={m.id}
               message={m}
               me={meId}
               mine={mine}
-              first={!prev || prev.senderId !== m.senderId}
-              last={!next || next.senderId !== m.senderId}
+              first={!prev || prev.kind === 'system' || prev.senderId !== m.senderId}
+              last={!next || next.kind === 'system' || next.senderId !== m.senderId}
               showSender={!mine && (isGroup || backend.kind === 'staff')}
               nameOf={(id) => (id === m.senderId && m.senderName ? m.senderName : nameOf(id))}
               mentionNameOf={mentionNameOf}

@@ -25,6 +25,7 @@ import { PeerAvatar, useGroupAvatar } from './customer-avatars';
 import cx from './customer-chat.module.css';
 import { shownTitle, useCustomerConversationActions } from './customer-conversation-actions';
 import { NotifyPrefs, NotifyPrompt, refreshBrowserSubscription, unsubscribeBrowserNotifications } from './customer-notify';
+import { connectSystemPreview } from './display-name';
 import { PasswordCard, PasswordPrompt } from './customer-password';
 import { TurnstileWidget } from './turnstile';
 import styles from './connect.module.css';
@@ -339,7 +340,7 @@ export function previewText(conversation: ConnectConversationView, meId: string)
   const last = conversation.lastMessage;
   if (!last) return 'Chưa có tin nhắn';
   if (last.kind === 'call') return last.excerpt || 'Cuộc gọi';
-  if (last.kind === 'system') return last.excerpt || 'Thông báo của nhóm';
+  if (last.kind === 'system') return connectSystemPreview(last, 'Thông báo của nhóm');
   const body = last.isDeleted ? 'Tin nhắn đã được thu hồi' : last.excerpt || (last.hasImage ? '[Hình ảnh]' : last.attachmentCount > 0 ? '[Tệp đính kèm]' : '');
   if (last.senderId === meId) return `Bạn: ${body}`;
   const name = conversation.people.find((p) => p.id === last.senderId)?.displayName;

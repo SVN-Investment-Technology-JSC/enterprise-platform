@@ -13,7 +13,7 @@ import { useDesktopActiveConversation } from './desktop-active';
 import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
 import { startCustomerCall } from './customer-call';
-import { connectDisplayName, connectRealName } from './display-name';
+import { connectDisplayName, connectRealName, connectSystemPreview } from './display-name';
 import { StaffChatThread } from './staff-chat-thread';
 import { QuickInviteDialog } from './quick-invite';
 import { GroupDialog, SettingsDialog } from './staff-contact';
@@ -253,7 +253,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
             {items.map((c) => {
               const s = inboxState(c);
               const last = c.lastMessage;
-              const preview = last ? `${last.senderId === meId ? 'Bạn: ' : ''}${last.isDeleted ? 'Tin đã thu hồi' : last.excerpt || (last.attachmentCount ? 'Tệp đính kèm' : '')}` : c.customer?.pending ? 'Chưa mở link' : '';
+              const preview = last?.kind === 'system' ? connectSystemPreview(last, 'Thông báo của nhóm') : last ? `${last.senderId === meId ? 'Bạn: ' : ''}${last.isDeleted ? 'Tin đã thu hồi' : last.excerpt || (last.attachmentCount ? 'Tệp đính kèm' : '')}` : c.customer?.pending ? 'Chưa mở link' : '';
               return (
                 <button key={c.id} type="button" className={`${ui.row} ${c.id === active ? ui.rowSel : ''} ${c.unreadCount > 0 ? ui.unread : ''}`} aria-current={c.id === active ? 'true' : undefined} onClick={() => open(c.id)}>
                   <Avatar seed={c.customer?.id ?? c.id} name={connectRealName(c) ?? connectDisplayName(c)} />

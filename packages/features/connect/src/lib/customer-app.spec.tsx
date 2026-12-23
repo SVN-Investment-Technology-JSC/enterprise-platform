@@ -136,6 +136,7 @@ describe('Cổng khách: danh sách hội thoại như chat nội bộ', () => {
     expect(previewText(conversation({ lastMessage: last('s1', '', { hasImage: true, attachmentCount: 1 }) }) as never, 'me')).toBe('Hồ Thọ: [Hình ảnh]');
     expect(previewText(conversation({ lastMessage: last('s1', 'x', { isDeleted: true }) }) as never, 'me')).toBe('Hồ Thọ: Tin nhắn đã được thu hồi');
     expect(previewText(conversation({}) as never, 'me')).toBe('Chưa có tin nhắn');
+    expect(previewText(conversation({ lastMessage: last('me', '', { kind: 'system', systemEvent: { type: 'group.dissolved' } }) }) as never, 'me')).toBe('Nhóm đã giải tán');
   });
 
   it('thứ tự: hội thoại đã ghim lên đầu, rồi theo tin mới nhất', () => {

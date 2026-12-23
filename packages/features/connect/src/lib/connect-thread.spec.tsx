@@ -3,18 +3,27 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { ConnectBackend } from './connect-api';
 import { ConnectThread, currentAgent, dayLabel, mentionablePeople, typingText } from './connect-thread';
 
-const mockRealtime: { signal: () => void; typing: (sender: string) => void } = { signal: () => undefined, typing: () => undefined };
+/** `typing('cus-2')`: khách cus-2 gõ; `typing({ actorType: 'staff', ... })`: `data` của bao thư `connect.typing` (`ConnectTypingSignal`) như máy chủ gửi. */
+const mockRealtime: { signal: () => void; typing: (signal: string | Record<string, unknown>) => void } = { signal: () => undefined, typing: () => undefined };
 const mockSendTyping = jest.fn();
-jest.mock('./connect-realtime', () => ({
-  CUSTOMER_TYPING_TTL_MS: 5_000,
-  useConnectRealtime: (_kind: string, onSignal: () => void) => {
-    mockRealtime.signal = onSignal;
-  },
-  useCustomerTyping: (_kind: string, _id: string, onTyping: (sender: string) => void) => {
-    mockRealtime.typing = onTyping;
-  },
-  sendCustomerTyping: (id: string) => mockSendTyping(id),
-}));
+jest.mock('./connect-realtime', () => {
+  const actual = jest.requireActual('./connect-realtime') as typeof import('./connect-realtime');
+  return {
+    CUSTOMER_TYPING_TTL_MS: 5_000,
+    useConnectRealtime: (_kind: string, onSignal: () => void) => {
+      mockRealtime.signal = onSignal;
+    },
+    // Đi qua bộ đọc thật (`readTypingSignal`) để kiểm đúng dạng máy chủ gửi.
+    useCustomerTyping: (_kind: string, id: string, onTyping: (actor: unknown) => void) => {
+      mockRealtime.typing = (signal) => {
+        const data = typeof signal === 'string' ? { conversationId: id, actorType: 'customer', actorId: signal, customerId: signal, name: '', typing: true } : { conversationId: id, ...signal };
+        const actor = actual.readTypingSignal({ data }, id);
+        if (actor) onTyping(actor);
+      };
+    },
+    sendCustomerTyping: (id: string) => mockSendTyping(id),
+  };
+});
 jest.mock('./customer-notify', () => ({ closeConversationNotifications: () => Promise.resolve() }));
 const mockCustomerApi = {
   viewing: jest.fn(() => Promise.resolve()),
@@ -223,6 +232,33 @@ describe('ConnectThread (cổng khách) dựng bằng bong bóng / ô soạn c�
     }
   });
 
+  it('"đang nhập" của NHÂN VIÊN: có tên thì "<tên> đang nhập…", khách chưa được biết nhân viên đó (không mã, không tên) thì "Đang soạn tin…"', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick', 'setImmediate'] });
+    try {
+      render(<ConnectThread backend={backend()} conversation={conversation()} meId="cus-1" tenantName="Công ty A" />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      act(() => mockRealtime.typing({ actorType: 'staff', actorId: null, customerId: null, name: '', typing: true }));
+      expect(screen.getByText('Đang soạn tin…')).toBeTruthy();
+      act(() => mockRealtime.typing({ actorType: 'staff', actorId: 'S9', customerId: null, name: 'Chị Hoa', typing: true }));
+      expect(screen.getByText('Chị Hoa và 1 người khác đang nhập…')).toBeTruthy();
+      act(() => jest.advanceTimersByTime(5_100));
+      expect(screen.queryByText(/đang nhập|Đang soạn/)).toBeNull();
+      // Tín hiệu của hội thoại khác thì bỏ.
+      act(() => mockRealtime.typing({ conversationId: 'khac', actorType: 'staff', actorId: 'S9', customerId: null, name: 'Chị Hoa', typing: true }));
+      expect(screen.queryByText(/đang nhập/)).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('tin hệ thống giải tán nhóm (`group.dissolved`) hiện "<tên> đã giải tán nhóm", không phải dòng trống', async () => {
+    const b = backend([msg({ id: 'm1', body: 'Xin chào' }), msg({ id: 'm2', kind: 'system', senderName: 'Anh Nam', senderId: 'cus-9', senderType: 'customer', body: 'Anh Nam đã giải tán nhóm', systemEvent: { type: 'group.dissolved' } })]);
+    render(<ConnectThread backend={b} conversation={conversation({ kind: 'group', title: 'Nhóm A', memberCount: 3, dissolvedAt: '2026-12-22T00:00:00Z' })} meId="cus-1" tenantName="Công ty A" />);
+    expect(await screen.findByText('Anh Nam đã giải tán nhóm')).toBeTruthy();
+  });
+
   it('người nhắc được và chữ "đang nhập" như chat nội bộ', () => {
     const list = mentionablePeople(
       [{ id: 'S1', type: 'staff', displayName: 'An' }, { id: 'me', type: 'customer', displayName: 'Tôi' }, { id: 'c2', type: 'customer', displayName: 'Lan' }, { id: 'c3', type: 'customer', displayName: 'Đã rời' }] as never,
@@ -236,6 +272,9 @@ describe('ConnectThread (cổng khách) dựng bằng bong bóng / ô soạn c�
     ]);
     expect(typingText(['Lan'])).toBe('Lan đang nhập…');
     expect(typingText(['Lan', 'An', 'Bình', 'Chi'])).toBe('Lan, An và 2 người khác đang nhập…');
+    expect(typingText(['Lan', 'An'])).toBe('Lan, An đang nhập…');
+    expect(typingText([], 1)).toBe('Đang soạn tin…');
+    expect(typingText([])).toBe('');
   });
 
   it('nháp theo từng cuộc: gõ dở, đóng khung rồi mở lại thì chữ còn nguyên', async () => {

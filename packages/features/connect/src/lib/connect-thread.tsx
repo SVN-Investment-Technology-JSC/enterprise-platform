@@ -37,11 +37,12 @@ import { ConnectCallCard } from './call/connect-call-card';
 import type { ConnectCallMode } from './call-slot';
 import type { ConnectBackend } from './connect-api';
 import { customerApi } from './connect-api';
-import { CUSTOMER_TYPING_TTL_MS, sendCustomerTyping, useConnectRealtime, useCustomerTyping } from './connect-realtime';
+import { CUSTOMER_TYPING_TTL_MS, sendCustomerTyping, useConnectRealtime, useCustomerTyping, type TypingActor } from './connect-realtime';
 import { PeerAvatar, useGroupAvatar, useStaffAvatar } from './customer-avatars';
 import cx from './customer-chat.module.css';
 import { isDissolved, shownTitle, useMutePicker } from './customer-conversation-actions';
 import { CustomerInfoPanel } from './customer-info';
+import { connectSystemText } from './display-name';
 import { closeConversationNotifications } from './customer-notify';
 import { brandInitials, Dialog } from './ui-parts';
 import ui from './ui.module.css';
@@ -79,11 +80,15 @@ export function mentionablePeople(people: readonly ConnectPerson[], memberIds: r
   return out;
 }
 
-/** "Anh Nam đang nhập…", "Anh Nam, Chị Lan và 2 người khác đang nhập…" (như chat nội bộ). */
-export function typingText(names: readonly string[]): string {
-  if (names.length === 0) return '';
-  if (names.length === 1) return `${names[0]} đang nhập…`;
-  return `${names.slice(0, 2).join(', ')}${names.length > 2 ? ` và ${names.length - 2} người khác` : ''} đang nhập…`;
+/**
+ * "Anh Nam đang nhập…", "Anh Nam, Chị Lan và 2 người khác đang nhập…" (như chat nội bộ). `unnamed`: người đang nhập không có tên (nhân viên khách chưa được biết):
+ * chỉ có họ thì "Đang soạn tin…", có cả người có tên thì tính vào "người khác".
+ */
+export function typingText(names: readonly string[], unnamed = 0): string {
+  if (names.length === 0) return unnamed > 0 ? 'Đang soạn tin…' : '';
+  const shown = names.slice(0, 2);
+  const others = names.length - shown.length + unnamed;
+  return `${shown.join(', ')}${others > 0 ? ` và ${others} người khác` : ''} đang nhập…`;
 }
 
 /** Nhân viên đang chat với khách: người gửi tin nhân viên gần nhất (khách chỉ thấy nhân viên đã nhắn). */
@@ -119,25 +124,6 @@ export function dayLabel(iso: string, now = new Date()): string {
   if (diff === 1) return 'Hôm qua';
   const weekday = at.getDay() === 0 ? 'Chủ nhật' : `Thứ ${at.getDay() + 1}`;
   return `${weekday}, ${at.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })}`;
-}
-
-function systemText(message: ConnectMessageView, nameOf: (id: string) => string): string {
-  const event = message.systemEvent;
-  if (!event) return '';
-  switch (event.type) {
-    case 'group.created':
-      return `Nhóm “${event.title}” đã được tạo`;
-    case 'members.added':
-      return `${event.userIds.map(nameOf).join(', ')} đã vào nhóm`;
-    case 'member.removed':
-      return `${nameOf(event.userId)} đã được mời ra khỏi nhóm`;
-    case 'member.left':
-      return `${message.senderName || nameOf(message.senderId)} đã rời nhóm`;
-    case 'title.changed':
-      return `Tên nhóm đổi thành “${event.title}”`;
-    default:
-      return '';
-  }
 }
 
 /** Nhân viên đang chat: người gửi tin nhân viên gần nhất, không có thì nhân viên đầu tiên trong hội thoại. */
@@ -281,8 +267,8 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   const [forwarding, setForwarding] = useState<ConnectMessageView | null>(null);
   const [viewer, setViewer] = useState<{ attachment: ChatAttachmentView; url: string; messageId: string } | null>(null);
   const [unseenBelow, setUnseenBelow] = useState(false);
-  /** Người khác đang nhập (mã → lúc nhận tín hiệu cuối). */
-  const [typers, setTypers] = useState<ReadonlyMap<string, number>>(() => new Map());
+  /** Người khác đang nhập (`TypingActor.key` → người gõ và lúc nhận tín hiệu cuối). */
+  const [typers, setTypers] = useState<ReadonlyMap<string, { readonly actor: TypingActor; readonly at: number }>>(() => new Map());
   const narrow = useNarrowWindow();
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerHandle>(null);
@@ -325,16 +311,17 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   }, [load]);
   useConnectRealtime(backend.kind, () => void load(), REFRESH_FALLBACK_MS);
   // "Đang nhập" của người khác trong hội thoại (khách khác trong nhóm); tự tắt sau vài giây không có tín hiệu.
-  useCustomerTyping(backend.kind, conversationId, (sender) => {
-    if (sender.toLowerCase() === meId.toLowerCase()) return;
-    setTypers((current) => new Map(current).set(sender, Date.now()));
+  // Tín hiệu `ConnectTypingSignal`: khách khác (`actorType: 'customer'`) hoặc nhân viên (`'staff'`, có thể không mã/tên khi khách chưa được biết nhân viên đó).
+  useCustomerTyping(backend.kind, conversationId, (actor) => {
+    if (actor.actorType === 'customer' && actor.actorId === meId.toLowerCase()) return;
+    setTypers((current) => new Map(current).set(actor.key, { actor, at: Date.now() }));
   });
   useEffect(() => {
     if (typers.size === 0) return undefined;
-    const due = Math.min(...typers.values()) + CUSTOMER_TYPING_TTL_MS - Date.now();
+    const due = Math.min(...[...typers.values()].map((t) => t.at)) + CUSTOMER_TYPING_TTL_MS - Date.now();
     const timer = setTimeout(() => {
       const now = Date.now();
-      setTypers((current) => new Map([...current].filter(([, at]) => now - at < CUSTOMER_TYPING_TTL_MS)));
+      setTypers((current) => new Map([...current].filter(([, t]) => now - t.at < CUSTOMER_TYPING_TTL_MS)));
     }, Math.max(50, due));
     return () => clearTimeout(timer);
   }, [typers]);
@@ -361,10 +348,12 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   // Tin của người đang nhập vừa tới: bỏ dòng "đang nhập" của người đó ngay.
   useEffect(() => {
     if (!lastSender) return;
+    const sender = lastSender.toLowerCase();
     setTypers((current) => {
-      if (!current.has(lastSender)) return current;
+      const keys = [...current].filter(([, t]) => t.actor.actorId === sender).map(([key]) => key);
+      if (keys.length === 0) return current;
       const next = new Map(current);
-      next.delete(lastSender);
+      for (const key of keys) next.delete(key);
       return next;
     });
   }, [lastId, lastSender]);
@@ -432,7 +421,15 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     () => (isGroup ? mentionablePeople(data?.people ?? conversation.people, data?.members?.map((m) => m.userId), meId, tenantName) : NO_MENTIONS),
     [isGroup, data, conversation.people, meId, tenantName],
   );
-  const typingNames = [...typers.keys()].map((id) => people.get(id)?.displayName ?? conversation.people.find((p) => p.id === id)?.displayName ?? senderNames.get(id) ?? 'Người dùng');
+  // Tên người đang nhập: tên máy chủ gửi kèm, không có thì tra theo mã trong hội thoại; không có cả hai (nhân viên khách chưa được biết) thì chỉ "Đang soạn tin…".
+  const typingLabels = [...typers.values()].map(({ actor }) => {
+    if (actor.name) return actor.name;
+    if (!actor.actorId) return '';
+    const known = (id: string) => id.toLowerCase() === actor.actorId;
+    return [...people.values()].find((p) => known(p.id))?.displayName ?? conversation.people.find((p) => known(p.id))?.displayName ?? [...senderNames].find(([id]) => known(id))?.[1] ?? '';
+  });
+  const typingNames = typingLabels.filter(Boolean);
+  const typingUnnamed = typingLabels.length - typingNames.length;
   // 1-1 có từ hai nhân viên trả lời thì hiện tên người gửi để khách biết ai đang nhắn.
   const showSenders = isGroup || new Set(messages.filter((m) => m.senderId !== meId && m.kind !== 'system').map((m) => m.senderId)).size > 1;
   // 1-1: tên gợi nhớ khách tự đặt (chỉ khách thấy) đứng trước; dòng phụ khi đó nói rõ đang chat với ai.
@@ -576,7 +573,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     const next = messages[index + 1];
     if (!prev || !sameDay(prev.createdAt, m.createdAt)) rows.push(<ChatDateDivider key={`d-${m.id}`}>{dayLabel(m.createdAt)}</ChatDateDivider>);
     if (m.kind === 'system') {
-      rows.push(<ChatSystemLine key={m.id}>{systemText(m, nameOf)}</ChatSystemLine>);
+      rows.push(<ChatSystemLine key={m.id}>{connectSystemText(m, nameOf)}</ChatSystemLine>);
       return;
     }
     if (m.kind === 'call') {
@@ -729,8 +726,8 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
             <span className={cx.recording} role="status">
               <span className={cx.recordDot} aria-hidden="true" /> Đang ghi âm {Math.floor(voice.seconds / 60)}:{String(voice.seconds % 60).padStart(2, '0')}. Bấm nút vuông để gửi.
             </span>
-          ) : typingNames.length > 0 ? (
-            <span>{typingText(typingNames)}</span>
+          ) : typingLabels.length > 0 ? (
+            <span>{typingText(typingNames, typingUnnamed)}</span>
           ) : null}
         </ChatThreadStatus>
         {canPost ? (

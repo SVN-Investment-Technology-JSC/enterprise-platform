@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { ConnectBackend } from './connect-api';
 import { StaffChatThread } from './staff-chat-thread';
 
-jest.mock('./connect-realtime', () => ({ useConnectRealtime: () => undefined }));
+jest.mock('./connect-realtime', () => ({ readTypingSignal: (jest.requireActual('./connect-realtime') as typeof import('./connect-realtime')).readTypingSignal, useConnectRealtime: () => undefined }));
 let mockRealtime: ((event: { event: string; userId?: string; data: unknown }) => void) | undefined;
 const mockSendRealtime = jest.fn();
 jest.mock('@enterprise-platform/shared-ui', () => ({
@@ -19,6 +19,7 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
 jest.mock('./connect-api', () => ({ staffApi: { editMessage: jest.fn(), forward: jest.fn(), chatList: jest.fn() } }));
 // Bong bóng và ô soạn thật là của chat nội bộ (đã có kiểm thử riêng); ở đây kiểm BỘ CHUYỂN: dữ liệu Connect đi vào đúng props và thao tác đi ra đúng backend.
 jest.mock('@enterprise-platform/feature-chat', () => ({
+  ChatSystemLine: (props: { children: unknown }) => <div data-testid="system-line">{props.children as never}</div>,
   deliveryStatus: () => ({ kind: 'sent' }),
   flashMessage: () => true,
   useThreadDrop: () => ({ over: false, handlers: {} }),
@@ -287,10 +288,29 @@ describe('StaffChatThread: ngang bằng chat nội bộ (tìm tin, ghim, chuyể
     fireEvent.click(screen.getByText('type'));
     expect(mockSendRealtime).toHaveBeenCalledTimes(1);
     expect(mockSendRealtime).toHaveBeenCalledWith('connect.typing', { conversationId: 'c1' });
-    act(() => mockRealtime?.({ event: 'connect.typing', userId: 'cus-1', data: { conversationId: 'other', customerId: 'cus-1', typing: true } }));
+    act(() => mockRealtime?.({ event: 'connect.typing', userId: 'cus-1', data: { conversationId: 'other', actorType: 'customer', actorId: 'cus-1', customerId: 'cus-1', name: '', typing: true } }));
     expect(screen.queryByText(/đang nhập/)).toBeNull();
-    act(() => mockRealtime?.({ event: 'connect.typing', userId: 'cus-1', data: { conversationId: 'c1', customerId: 'cus-1', name: '', typing: true } }));
+    // `ConnectTypingSignal` của khách: tên rỗng, tra theo (loại, mã) trong hội thoại.
+    act(() => mockRealtime?.({ event: 'connect.typing', userId: 'cus-1', data: { conversationId: 'c1', actorType: 'customer', actorId: 'cus-1', customerId: 'cus-1', name: '', typing: true } }));
     expect(screen.getByText('Anh Nam đang nhập…')).toBeTruthy();
+  });
+
+  it('đang nhập của ĐỒNG NGHIỆP: đọc actorType/actorId (customerId null), hiện tên máy chủ gửi; tín hiệu của chính mình thì bỏ', async () => {
+    render(<StaffChatThread backend={backend()} conversationId="c1" meId={ME} title="Anh Nam" />);
+    await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(2));
+    act(() => mockRealtime?.({ event: 'connect.typing', userId: ME, data: { conversationId: 'c1', actorType: 'staff', actorId: ME, customerId: null, name: 'Nhân viên An', typing: true } }));
+    expect(screen.queryByText(/đang nhập/)).toBeNull();
+    act(() => mockRealtime?.({ event: 'connect.typing', userId: 'staff-2', data: { conversationId: 'c1', actorType: 'staff', actorId: 'staff-2', customerId: null, name: 'Chị Hoa', typing: true } }));
+    expect(screen.getByText('Chị Hoa đang nhập…')).toBeTruthy();
+  });
+
+  it('tin hệ thống giải tán nhóm (`group.dissolved`) hiện thành dòng giữa khung, không phải dòng trống', async () => {
+    const dissolvedLine = { ...msg('m3', ME, 'staff', 'Nhân viên An đã giải tán nhóm', 3), kind: 'system', systemEvent: { type: 'group.dissolved' } };
+    const b = backend({ kind: 'group', memberCount: 3, myRole: 'owner', dissolvedAt: '2026-12-22T00:00:00Z' });
+    const page = await b.page('c1');
+    b.page.mockResolvedValue({ ...page, messages: [...page.messages, dissolvedLine] } as never);
+    render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Nhóm" />);
+    expect((await screen.findByTestId('system-line')).textContent).toBe('Nhân viên An đã giải tán nhóm');
   });
 
   it('nhóm đã giải tán: không có ô soạn (báo rõ), bong bóng chỉ xem, không ghim', async () => {

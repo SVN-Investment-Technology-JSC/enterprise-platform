@@ -62,6 +62,9 @@ describe('Connect trong danh sách chat nội bộ', () => {
     const last = { id: 'm', senderId: ME, kind: 'text', excerpt: 'Dạ em gửi báo giá', attachmentCount: 0, hasImage: false, isDeleted: false, systemEvent: null, createdAt: '' };
     expect(customerPreview(conv({ lastMessage: last }) as never, ME)).toBe('Bạn: Dạ em gửi báo giá');
     expect(customerPreview(conv({ lastMessage: { ...last, senderId: 'cus-1', excerpt: '', attachmentCount: 2 } }) as never, ME)).toBe('Tệp đính kèm');
+    // Tin hệ thống giải tán nhóm của chính mình: câu máy chủ viết sẵn, không "Bạn: "; thiếu câu thì câu riêng.
+    expect(customerPreview(conv({ lastMessage: { ...last, kind: 'system', excerpt: 'Nhân viên An đã giải tán nhóm', systemEvent: { type: 'group.dissolved' } } }) as never, ME)).toBe('Nhân viên An đã giải tán nhóm');
+    expect(customerPreview(conv({ lastMessage: { ...last, kind: 'system', excerpt: '', systemEvent: { type: 'group.dissolved' } } }) as never, ME)).toBe('Nhóm đã giải tán');
     expect(toChatListItem(conv({ unreadCount: 2 }) as never, ME)).toMatchObject({ id: 'k1', title: 'Chị Mai', tag: 'Khách', unreadCount: 2, lastMessageAt: null, createdAt: '2026-12-20T01:00:00.000Z' });
   });
 

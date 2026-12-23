@@ -19,9 +19,6 @@ export {
   type ChatListSource,
   type ChatListViewer,
 } from './lib/chat-list-source';
-export { AliasDialog } from './lib/alias-dialog';
-export { DeleteConversationDialog } from './lib/conversation-dialogs';
-export { isMutedNow } from './lib/conversation-prefs';
 export { useThreadDrop } from './lib/thread-drop';
 export { MessageBubble, type BubbleProps } from './lib/message-bubble';
 export { Composer, type ComposerHandle, type ComposerProps, type ComposerSubmit } from './lib/composer';
@@ -74,7 +71,7 @@ export { PinnedBar, type PinnedItem } from './lib/pinned-bar';
 export { ThreadSearch, type SearchHit, type SearchPage } from './lib/thread-search';
 export { flashMessage } from './lib/jump-to-message';
 export type { GalleryImage, ImageGallery } from './lib/image-gallery';
-// Menu, tắt thông báo có hạn, tên gợi nhớ, hộp xác nhận và nháp của chat nội bộ cho nơi dựng chat cùng kiểu (cổng khách SVN Connect).
+// Menu, tắt thông báo có hạn, tên gợi nhớ, hộp xác nhận và nháp của chat nội bộ cho nơi dựng chat cùng kiểu (SVN Connect: cổng khách và khung khách bên nhân viên).
 export { conversationMenuItems, isMutedNow, muteNote, muteUntil, showsUnread, MUTE_CHOICES, type MenuItemSpec, type MuteChoice, type MuteChoiceId } from './lib/conversation-prefs';
 export { ConversationMenu } from './lib/conversation-menu';
 export { AliasDialog } from './lib/alias-dialog';
