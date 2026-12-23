@@ -56,11 +56,30 @@ export interface CustomerPortalValue {
   /** Chuyển tab của cổng. */
   openTab(tab: 'chat' | 'orders' | 'contacts' | 'settings'): void;
   navigate(path: string): void;
+  /** Đơn đang mở ở tab "Đơn hàng" (W4; từ thẻ chat `/<mã-dn>/don-hang/<id>`, ô tìm, đường dẫn); null = danh sách đơn. */
+  readonly orderId: string | null;
+  /** Mở tab "Đơn hàng" tại một đơn (null: về danh sách đơn, giữ tab). */
+  openOrder(orderId: string | null): void;
+}
+
+/** Sự kiện `window` mở một đơn ở tab "Đơn hàng" của doanh nghiệp đang mở (dùng từ chỗ không nằm trong vỏ cổng, vd. mục "Đơn hàng" của ô tìm). */
+export const CUSTOMER_OPEN_ORDER_EVENT = 'connect:open-order';
+
+export function openCustomerOrder(orderId: string): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(CUSTOMER_OPEN_ORDER_EVENT, { detail: { orderId } }));
+}
+
+/** Đường dẫn thẻ đơn hàng của cổng khách `/<mã-dn>/don-hang/<id>` → mã đơn (khác doanh nghiệp / không phải đường dẫn đơn → null). */
+export function customerOrderIdFromPath(path: string, tenantCode: string | null): string | null {
+  const match = /^\/([^/?#]+)\/don-hang\/([^/?#]+)\/?(?:[?#].*)?$/.exec(path);
+  if (!match || !tenantCode || decodeURIComponent(match[1]).toLowerCase() !== tenantCode.toLowerCase()) return null;
+  return decodeURIComponent(match[2]);
 }
 
 const fallback: CustomerPortalValue = {
   tenantCode: null, tenantName: '', me: null, account: null, companies: [], conversations: [], query: '', lang: 'vi',
   openConversation: () => undefined, reload: () => undefined, switchCompany: async () => undefined, refreshAccount: async () => undefined, openTab: () => undefined, navigate: () => undefined,
+  orderId: null, openOrder: () => undefined,
 };
 
 export const CustomerPortalContext = createContext<CustomerPortalValue>(fallback);

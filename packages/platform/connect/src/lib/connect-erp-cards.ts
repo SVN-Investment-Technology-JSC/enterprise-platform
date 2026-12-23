@@ -271,8 +271,13 @@ export interface ErpCardActionContext {
 }
 
 export interface ErpCardActionResult {
-  /** Câu tin hệ thống ghi vào hội thoại (vd. "Anh Hùng đã xác nhận …"). Vắng thì dùng câu chung. */
-  readonly systemText?: string;
+  /** Câu tin hệ thống ghi vào hội thoại (vd. "Anh Hùng đã xác nhận …"). Vắng thì dùng câu chung; null = không ghi dòng hệ thống (phân hệ tự báo theo sự kiện). */
+  readonly systemText?: string | null;
+  /**
+   * Thẻ mới do bộ xử lý dựng lại (vd. thẻ "Báo cáo xử lý" của sự cố sau nghiệm thu, W5). Vắng = giữ thẻ cũ, chỉ chốt (`resolved`) và đổi `status`.
+   * Ngữ cảnh nội bộ `_ctx` của thẻ cũ luôn được giữ.
+   */
+  readonly card?: ConnectErpCard;
   /** Nhân viên cần báo thêm (ngoài người phụ trách hội thoại). */
   readonly notifyStaffIds?: readonly string[];
   /** Thay dòng/trạng thái của thẻ sau khi chốt (vd. trạng thái "Khách đã xác nhận"). */

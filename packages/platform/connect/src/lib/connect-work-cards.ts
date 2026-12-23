@@ -6,6 +6,7 @@ import {
 } from '@enterprise-platform/contracts-connect';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { ActionLimiter } from './connect-action-limiter.js';
+import type { Viewer } from './connect-chat.service.js';
 import type { ConnectDatabases } from './connect-deps.js';
 import type { ConnectModuleClient } from './connect-work-modules.js';
 import { workLinkByRecord, workLinksReady } from './connect-work-store.js';
@@ -124,6 +125,10 @@ export interface ConnectPaymentTermCardPort {
     readonly paymentTermId: string;
     readonly replyToMessageId: string | null;
     readonly actor: { readonly id: string; readonly name: string };
+    /** Người xem của khung chat (phạm vi khách của nhân viên) để bộ gửi kiểm lại quyền vào hội thoại; vắng = nhân viên không quyền đặc biệt. */
+    readonly viewer?: Viewer;
+    /** Phiên của CHÍNH nhân viên để đọc đợt thanh toán ở Bán hàng (Bearer + CSRF), như mọi thao tác "Biến thành…". */
+    readonly forward?: { readonly token: string; readonly csrf: string | null };
   }): Promise<{ readonly messageId: string }>;
 }
 

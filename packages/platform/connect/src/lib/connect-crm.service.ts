@@ -731,21 +731,26 @@ export class ConnectCrmService {
     if (!(await crmStore.hasRelation(db, 'connect_schema.erp_card_actions'))) throw new ServiceUnavailableException('Cơ sở dữ liệu của công ty chưa được cập nhật cho thẻ ERP.');
     const result = (await handler({ tenantId, viewer, conversationId: access.conversation.id, messageId: id, card, action, note: note || null, portalPermissions: permissions, crmCustomerId })) ?? {};
     const at = new Date().toISOString();
-    const resolvedCard: crmStore.StoredErpCard = {
-      ...(stored as crmStore.StoredErpCard),
-      actions: [],
-      status: result.status ?? card.status,
-      resolved: { actionId: action.id, label: action.label, byName: viewer.name, at, note: note || null },
-    };
-    const text = (result.systemText ?? `${viewer.name} đã bấm “${action.label}” trên ${card.code}`).slice(0, 500);
+    const resolved = { actionId: action.id, label: action.label, byName: viewer.name, at, note: note || null };
+    // Bộ xử lý dựng lại thẻ (W5: "Báo cáo xử lý" sau nghiệm thu) thì lấy thẻ mới, giữ ngữ cảnh nội bộ của thẻ cũ.
+    const resolvedCard: crmStore.StoredErpCard = result.card
+      ? { ...result.card, actions: [], status: result.status ?? result.card.status, resolved: result.card.resolved ?? resolved, ...(stored?._ctx ? { _ctx: stored._ctx } : {}) }
+      : { ...(stored as crmStore.StoredErpCard), actions: [], status: result.status ?? card.status, resolved };
+    const text = result.systemText === null ? null : (result.systemText ?? `${viewer.name} đã bấm “${action.label}” trên ${card.code}`).slice(0, 500);
     await this.databases.transaction(tenantId, async (tx) => {
       const inserted = await crmStore.insertCardAction(tx, { messageId: id, conversationId: access.conversation.id, source: card.source, recordId: card.recordId, actionId: action.id, note: note || null, actorType: viewer.type, actorId: viewer.id, actorName: viewer.name, crmCustomerId });
       if (!inserted) throw new ConflictException('Thẻ đã được xử lý.');
       await crmStore.updateCard(tx, id, resolvedCard);
-      const system = await store.insertMessage(tx, { conversationId: access.conversation.id, senderType: 'system', senderId: null, senderName: 'Hệ thống', body: text, clientMsgId: null, kind: 'system' });
-      await store.touchConversationLast(tx, access.conversation.id, text, system.row.created_at);
       await store.audit(tx, { actorType: viewer.type, actorId: viewer.id, action: 'erp-card.action', targetType: 'message', targetId: id, detail: { source: card.source, recordId: card.recordId, actionId: action.id } });
-      await this.emitSent(tx, tenantId, access.conversation, { ...asActor(viewer) }, system.row.id, text, result.notifyStaffIds ?? []);
+      if (text) {
+        const system = await store.insertMessage(tx, { conversationId: access.conversation.id, senderType: 'system', senderId: null, senderName: 'Hệ thống', body: text, clientMsgId: null, kind: 'system' });
+        await store.touchConversationLast(tx, access.conversation.id, text, system.row.created_at);
+        await this.emitSent(tx, tenantId, access.conversation, { ...asActor(viewer) }, system.row.id, text, result.notifyStaffIds ?? []);
+      } else {
+        // Không có dòng hệ thống (phân hệ tự báo sau): vẫn báo các bên tải lại thẻ.
+        const customers = (await store.activeParticipants(tx, access.conversation.id)).filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);
+        await writeChanged(tx, tenantId, { conversationId: access.conversation.id, change: 'conversation', actorType: viewer.type, actorId: viewer.id, customerRecipientIds: customers });
+      }
     });
     const fresh = await store.messageById(db, access.conversation.id, id);
     if (!fresh) throw new NotFoundException('Không tìm thấy thẻ.');

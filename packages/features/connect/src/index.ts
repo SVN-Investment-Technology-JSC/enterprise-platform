@@ -2,7 +2,10 @@ export * from './lib/connect-api';
 export * from './lib/connect-thread';
 export { CustomerPortalApp, deviceKind, openAppHref, type PortalView } from './lib/customer-app';
 // Vỏ cổng khách theo mẫu (phần W1): chỗ cắm cho các phần khác, ngôn ngữ, cài đặt, máy khách account/*.
-export { useCustomerPortal, type CustomerNewMenuItem, type CustomerPortalSlots, type CustomerPortalValue } from './lib/customer-portal-context';
+export { CUSTOMER_OPEN_ORDER_EVENT, customerOrderIdFromPath, openCustomerOrder, useCustomerPortal, type CustomerNewMenuItem, type CustomerPortalSlots, type CustomerPortalValue } from './lib/customer-portal-context';
+// Chỗ cắm của thao tác tin nhắn (W2): bảng chọn theo ký tự gợi mở ở ô soạn, mục thêm ở ô tìm của khách.
+export { registerConnectComposerTrigger, type ComposerTrigger } from './lib/composer-trigger';
+export { registerConnectSearchSection, type ConnectSearchItem, type ConnectSearchSection } from './lib/message-search';
 export { cxT, useCxT, CxLangProvider, type CxKey, type CxLang } from './lib/customer-i18n';
 export { accountApi, companySettingsApi, AccountApiError } from './lib/account-settings-api';
 export { readCustomerCallPrefs, saveCustomerCallPrefs, CUSTOMER_CALL_PREFS_EVENT } from './lib/customer-call-prefs';

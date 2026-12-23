@@ -1,7 +1,7 @@
 'use client';
 
 import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatMessageView, type ChatPerson, type ChatReaction, type ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
-import { CONNECT_RECALLED_TEXT, CONNECT_TYPING_EVENT, connectMeetingCardOf, isErpCardMessage, type ConnectMessagePage, type ConnectMessageView } from '@enterprise-platform/contracts-connect';
+import { CONNECT_AUTO_DELETED_TEXT, CONNECT_RECALLED_TEXT, CONNECT_TYPING_EVENT, connectMeetingCardOf, isErpCardMessage, type ConnectMessagePage, type ConnectMessageView } from '@enterprise-platform/contracts-connect';
 import {
   ChatSystemLine,
   Composer,
@@ -41,6 +41,9 @@ import { useThreadWork } from './work/work-thread';
 
 /** Tin đã thu hồi (mẫu màn 12): cùng một câu cho tin của mình và của người khác. */
 const RECALLED = { mine: CONNECT_RECALLED_TEXT, theirs: CONNECT_RECALLED_TEXT } as const;
+/** Tin quá hạn tự xoá của khách (W1, chỉ nhân viên còn thấy dòng này): vẽ như tin thu hồi (chữ nghiêng, không thao tác) với câu "Tin đã tự xoá". */
+const AUTO_DELETED = { mine: CONNECT_AUTO_DELETED_TEXT, theirs: CONNECT_AUTO_DELETED_TEXT } as const;
+const asShown = (m: ConnectMessageView): ConnectMessageView => (m.autoDeleted ? { ...m, isDeleted: true } : m);
 
 const REFRESH_FALLBACK_MS = 20_000;
 /** Nhảy tới tin cũ chưa tải: tải lùi tối đa chừng này trang rồi mới bỏ cuộc. */
@@ -355,6 +358,8 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   );
   const toggleSearch = useCallback(() => setSearching((value) => !value), []);
   const toggleSaved = useCallback(() => setSavedOpen((value) => !value), []);
+  // "⚡ Biến thành…" (W5): mục menu của tin, tô viền gợi ý, chip bản ghi đã tạo, hộp thoại tạo.
+  const work = useThreadWork({ conversationId, refreshKey: data?.messages.length ?? 0, onOpenConversation });
   // Menu nhấn giữ theo mẫu màn 12 (chuột phải / nút "…" / nhấn giữ): lưu, ghim, chuyển tiếp, chưa đọc, xoá với tôi, thu hồi có hạn.
   const menu = useConnectMessageMenu({
     kind: backend.kind,
@@ -384,10 +389,12 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
     },
     onMarkedUnread: () => changedRef.current?.(),
     onError: (text) => setError(text),
+    // "⚡ Biến thành…" (W5) nằm trong menu nhấn giữ của W2 (menu riêng của bong bóng không còn mở khi có `onOpenMenu`).
+    extraItems: (message) => work.menuItems(message),
   });
   const longPress = useLongPress((id, anchor) => {
     const target = messages.find((m) => m.id === id);
-    if (target) menu.open(target, anchor);
+    if (target) menu.open(asShown(target), anchor);
   });
   // Mở từ "Tin nhắn đã lưu" / kết quả tìm: tải xong thì cuộn tới tin (tải lùi nếu cần).
   const focused = useRef('');
@@ -408,8 +415,6 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
     () => [quickReplyTrigger({ customerName: conversation?.kind === 'direct' ? (conversation?.alias || conversation?.title || null) : null, staffName: myName }, () => setManaging(true))],
     [conversation?.kind, conversation?.alias, conversation?.title, myName],
   );
-  // "⚡ Biến thành…" (W5): mục menu của tin, tô viền gợi ý, chip bản ghi đã tạo, hộp thoại tạo.
-  const work = useThreadWork({ conversationId, refreshKey: data?.messages.length ?? 0, onOpenConversation });
 
   // Tên người đang nhập: tên máy chủ gửi kèm (nhân viên), không có thì tra đúng người (loại + mã) trong hội thoại.
   const typingNames = [...typers.entries()].map(([id, value]) => {
@@ -485,11 +490,10 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
           const mine = m.senderId === meId;
           const prev = messages[index - 1];
           const next = messages[index + 1];
-          const lastMine = mine && !messages.slice(index + 1).some((x) => x.senderId === meId && x.kind !== 'system');
           return work.decorate(m, mine, (
             <MessageBubble
               key={m.id}
-              message={m}
+              message={asShown(m)}
               me={meId}
               mine={mine}
               first={!prev || prev.kind === 'system' || prev.senderId !== m.senderId}
@@ -498,7 +502,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
               nameOf={(id) => (id === m.senderId && m.senderName ? m.senderName : nameOf(id))}
               mentionNameOf={mentionNameOf}
               receipt={mine ? connectBubbleReceipt(m, data?.members ?? [], meId, nameOf) : undefined}
-              recalledText={RECALLED}
+              recalledText={m.autoDeleted ? AUTO_DELETED : RECALLED}
               canRemove={false}
               onOpenMenu={(message, anchor) => menu.open(message as ConnectMessageView, anchor)}
               pinned={pinned.has(m.id)}

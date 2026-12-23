@@ -1,7 +1,7 @@
 'use client';
 
 import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatPerson, type ChatReaction, type ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
-import { CONNECT_RECALLED_TEXT, connectMeetingCardOf, isErpCardMessage, type ConnectConversationView, type ConnectMessagePage, type ConnectMessageView, type ConnectPerson, type ConnectPortalPermission, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
+import { CONNECT_AUTO_DELETED_TEXT, CONNECT_RECALLED_TEXT, connectMeetingCardOf, isErpCardMessage, type ConnectConversationView, type ConnectMeetingConfig, type ConnectMessagePage, type ConnectMessageView, type ConnectPerson, type ConnectPortalPermission, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
 import {
   ChatDateDivider,
   ChatFileChips,
@@ -33,6 +33,7 @@ import { Bell, BellOff, Check, Lock, MessageCircle, Mic, PanelRight, Phone, Pres
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Attachment, downloadConnectFile } from './attachment';
 import { ConnectCallCard } from './call/connect-call-card';
+import { customerMeetingsApi } from './meetings/connect-meetings-api';
 import { ConnectMeetingCard } from './meetings/meeting-card';
 import type { ConnectCallMode } from './call-slot';
 import type { ConnectBackend } from './connect-api';
@@ -69,6 +70,9 @@ const INFO_DRAWER_WINDOW_PX = 1060;
 const noop = () => undefined;
 /** Tin đã thu hồi (mẫu màn 12): cùng một câu cho tin của mình và của người khác. */
 const RECALLED = { mine: CONNECT_RECALLED_TEXT, theirs: CONNECT_RECALLED_TEXT } as const;
+/** Tin quá hạn tự xoá của khách (W1, chỉ nhân viên còn thấy dòng này): vẽ như tin thu hồi (chữ nghiêng, không thao tác) với câu "Tin đã tự xoá". */
+const AUTO_DELETED = { mine: CONNECT_AUTO_DELETED_TEXT, theirs: CONNECT_AUTO_DELETED_TEXT } as const;
+const asShown = (m: ConnectMessageView): ConnectMessageView => (m.autoDeleted ? { ...m, isDeleted: true } : m);
 /** 1-1 không có nhắc tên (@): ô soạn không gợi ý ai. */
 const NO_MENTIONS: readonly ChatPerson[] = [];
 
@@ -273,6 +277,16 @@ function useNarrowWindow(): boolean {
  */
 export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onMeetings, onOpenMeeting, onChanged, onLeft, focusMessageId, onOpenSaved, onOpenErpPath, portalPermissions }: Props) {
   const conversationId = conversation.id;
+  const [meetingConfig, setMeetingConfig] = useState<ConnectMeetingConfig | null>(null);
+  const wantsMeetingConfig = backend.kind === 'customer' && Boolean(onCall || onMeetings);
+  useEffect(() => {
+    if (!wantsMeetingConfig) return undefined;
+    let alive = true;
+    void customerMeetingsApi.config().then((value) => alive && setMeetingConfig(value)).catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [wantsMeetingConfig]);
   const [data, setData] = useState<ConnectMessagePage>();
   const [older, setOlder] = useState<ConnectMessageView[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -622,7 +636,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   });
   const longPress = useLongPress((id, anchor) => {
     const target = messages.find((m) => m.id === id);
-    if (target) menu.open(target, anchor);
+    if (target) menu.open(asShown(target), anchor);
   });
   // Mở từ "Tin nhắn đã lưu" / kết quả tìm: tải xong trang đầu thì cuộn tới tin (tải lùi nếu cần).
   const focused = useRef('');
@@ -681,7 +695,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     rows.push(
       <MessageBubble
         key={m.id}
-        message={m}
+        message={asShown(m)}
         me={meId}
         mine={mine}
         first={!joins(prev, m)}
@@ -689,7 +703,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
         showSender={!mine && showSenders}
         nameOf={nameOf}
         receipt={mine ? connectBubbleReceipt(m, data?.members ?? [], meId, nameOf) : undefined}
-        recalledText={RECALLED}
+        recalledText={m.autoDeleted ? AUTO_DELETED : RECALLED}
         canRemove={false}
         onOpenMenu={(message, anchor) => menu.open(message as ConnectMessageView, anchor)}
         pinned={pinned.has(m.id)}
@@ -736,9 +750,12 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     );
   });
 
+  // Gọi nhóm / họp online theo cài đặt "Cuộc gọi & họp online" của công ty (W6, `GET meetings/config`): công ty tắt thì ẩn nút (máy chủ vẫn chặn).
+  const groupCallsOff = backend.kind === 'customer' && conversation.kind === 'group' && meetingConfig?.groupCallsEnabled !== true;
+  const meetingsOff = backend.kind === 'customer' && meetingConfig?.enabled !== true;
   const headerActions = (
     <>
-      {onCall && !dissolved ? (
+      {onCall && !dissolved && !groupCallsOff ? (
         <>
           <ChatIconButton label="Gọi thoại" onClick={() => onCall('voice', title)}>
             <Phone aria-hidden="true" />
@@ -748,7 +765,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
           </ChatIconButton>
         </>
       ) : null}
-      {onMeetings && !dissolved ? (
+      {onMeetings && !dissolved && !meetingsOff ? (
         <ChatIconButton label="Họp online" title="Họp online" onClick={onMeetings}>
           <Presentation aria-hidden="true" />
         </ChatIconButton>

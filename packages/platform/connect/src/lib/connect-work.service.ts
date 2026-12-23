@@ -596,7 +596,10 @@ export class ConnectWork {
     if (this.paymentTermCards) {
       // Thẻ hoá đơn (nút Xác nhận / Yêu cầu chỉnh sửa) do W4 dựng và gửi.
       const sent = await this.paymentTermCards
-        .send({ tenantId: p.tenantId, conversationId: ctx.conversation.id, contractId, paymentTermId: termId, replyToMessageId: ctx.message?.id ?? null, actor: { id: p.userId, name: p.displayName } })
+        .send({
+          tenantId: p.tenantId, conversationId: ctx.conversation.id, contractId, paymentTermId: termId, replyToMessageId: ctx.message?.id ?? null, actor: { id: p.userId, name: p.displayName },
+          viewer: this.staff.viewerOf(p), forward: { token: viewer.accessToken, csrf: viewer.csrfToken ?? null },
+        })
         .catch((error: unknown) => {
           warnings.push(`Chưa gửi được thẻ hoá đơn: ${error instanceof Error ? error.message : 'lỗi'}`);
           return null;

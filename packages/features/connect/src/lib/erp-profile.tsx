@@ -13,7 +13,7 @@ import {
   type SetConnectCrmLinkBody,
 } from '@enterprise-platform/contracts-connect';
 import { ChatInfoSection } from '@enterprise-platform/feature-chat';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { erpCardApi, staffCrmApi, type ConnectCrmCapabilities } from './crm-api';
 import styles from './crm-staff.module.css';
 import { Dialog, Hint } from './ui-parts';
@@ -141,12 +141,14 @@ export function CrmLinkDialog({ customerId, view, onClose, onSaved }: { readonly
  * Khối "Hồ sơ ERP" ở cột thông tin khách (mẫu màn 7): KH0123 – Cty Minh Phát · Phụ trách · Công nợ · Đơn mở · Ticket/bảo hành, nút Bảng đơn hàng /
  * Gửi công nợ, đổi liên kết và quyền của khách. Khách chưa gắn: nút "Gắn khách hàng CRM" (người có quyền) kèm gợi ý theo SĐT.
  */
-export function ErpProfileSection({ customerId, conversationId, onOpenBoard, onChanged }: {
+export function ErpProfileSection({ customerId, conversationId, onOpenBoard, onChanged, extra }: {
   readonly customerId: string;
   readonly conversationId: string;
   /** Mở bảng điều khiển đa đơn (màn 28) của khách hàng CRM. */
   readonly onOpenBoard?: (crmCustomerId: string) => void;
   readonly onChanged?: () => void;
+  /** Phần khác gắn vào CÙNG khối "Hồ sơ ERP" (W5: bản ghi từ chat + "Tạo ticket từ chat"; W6: lịch sử gọi). Công ty chưa bật CRM thì khối chỉ còn phần này. */
+  readonly extra?: ReactNode;
 }) {
   const [caps, setCaps] = useState<ConnectCrmCapabilities>();
   const [view, setView] = useState<ConnectCrmLinkView>();
@@ -170,7 +172,7 @@ export function ErpProfileSection({ customerId, conversationId, onOpenBoard, onC
     load();
   }, [load]);
 
-  if (!caps?.crmAvailable || !view) return null;
+  if (!caps?.crmAvailable || !view) return extra ? <ChatInfoSection title="Hồ sơ ERP">{extra}</ChatInfoSection> : null;
   const link = view.link;
   const sendStatement = async () => {
     if (!link) return;
@@ -231,6 +233,7 @@ export function ErpProfileSection({ customerId, conversationId, onOpenBoard, onC
       {sent ? <p className={`${ui.small} ${ui.okText}`} role="status">{sent}</p> : null}
       {error ? <p className={ui.err} role="alert">{error}</p> : null}
       {linking ? <CrmLinkDialog customerId={customerId} view={view} onClose={() => setLinking(false)} onSaved={(next) => { setView(next); load(); onChanged?.(); }} /> : null}
+      {extra}
     </ChatInfoSection>
   );
 }

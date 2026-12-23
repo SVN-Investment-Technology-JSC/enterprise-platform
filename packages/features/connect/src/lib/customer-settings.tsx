@@ -16,6 +16,7 @@ import {
   type ConnectAutoDelete,
   type ConnectCallDevicePrefs,
   type ConnectConversationView,
+  type ConnectCustomerCallPrefs,
   type ConnectHistoryRetention,
   type ConnectStorageSummary,
 } from '@enterprise-platform/contracts-connect';
@@ -27,6 +28,8 @@ import { AvatarCropDialog, avatarFileProblem } from './customer-avatar-crop';
 import { readCustomerCallPrefs, saveCustomerCallPrefs } from './customer-call-prefs';
 import { CX_LANG_NAMES, useCxT, type CxKey, type CxLang } from './customer-i18n';
 import { NotifyPrefs } from './customer-notify';
+import { PromotionNotifyToggle } from './customer-orders';
+import { customerMeetingsApi } from './meetings/connect-meetings-api';
 import { PasswordCard } from './customer-password';
 import { CxAvatar, CxTopBar } from './customer-shell';
 import s from './customer-shell.module.css';
@@ -63,6 +66,8 @@ export interface CustomerSettingsProps {
   readonly claimAccountPanel?: ReactNode;
   /** "⭐ Tin nhắn đã lưu" của doanh nghiệp đang mở (W2); vắng = không hiện dòng. */
   onOpenSaved?(): void;
+  /** "📹 Cuộc họp online" của doanh nghiệp đang mở (W6, `/<mã-dn>/hop`); vắng = không hiện dòng. */
+  onOpenMeetings?(): void;
 }
 
 const formatSize = (bytes: number): string => {
@@ -159,11 +164,17 @@ export function CustomerSettings(props: CustomerSettingsProps) {
     case 'privacy':
       return <PrivacyPage {...props} onBack={back} />;
     case 'calls':
-      return <CallsPage onBack={back} />;
+      return <CallsPage onBack={back} hasTenant={Boolean(props.tenantCode)} onOpenMeetings={props.onOpenMeetings} />;
     case 'notifications':
       return (
         <Page title={t('notify.title')} onBack={back}>
-          {props.tenantCode ? <NotifyPrefs zaloAvailable={false} /> : <p className={s.notice}>{t('shell.pickCompany')}</p>}
+          {props.tenantCode ? (
+            <>
+              <NotifyPrefs zaloAvailable={false} />
+              {/* Thông báo chương trình khuyến mãi của doanh nghiệp (W4): tự ẩn khi doanh nghiệp chưa gắn CRM. */}
+              <PromotionNotifyToggle />
+            </>
+          ) : <p className={s.notice}>{t('shell.pickCompany')}</p>}
         </Page>
       );
     case 'storage':
@@ -211,7 +222,7 @@ export function CustomerSettings(props: CustomerSettingsProps) {
       <Row icon="👤" label={t('settings.profile')} onOpen={() => setPage('profile')} />
       <Row icon="🔒" label={t('settings.security')} onOpen={() => setPage('security')} />
       <Row icon="💬" label={t('settings.privacy')} onOpen={() => setPage('privacy')} />
-      {props.onOpenSaved ? <Row icon="⭐" label={t('settings.saved')} onOpen={props.onOpenSaved} /> : null}
+      {props.onOpenSaved ? <Row icon="⭐" label={t('settings.savedMessages')} onOpen={props.onOpenSaved} /> : null}
       <Row icon="📞" label={t('settings.calls')} onOpen={() => setPage('calls')} />
       <Row icon="🔔" label={t('settings.notifications')} onOpen={() => setPage('notifications')} />
       <Row icon="💾" label={t('settings.storage')} onOpen={() => setPage('storage')} />
@@ -618,16 +629,53 @@ function PrivacyPage(props: CustomerSettingsProps & { onBack: () => void }) {
 
 /* -------------------------------- Cuộc gọi, dung lượng, thoả thuận, phương thức, xoá -------------------------------- */
 
-function CallsPage({ onBack }: { onBack: () => void }) {
+/**
+ * "📞 Cuộc gọi & họp online": micro/camera khi vào lưu ở MÁY (localStorage, W1) và — khi đang mở một doanh nghiệp — cả ở máy chủ (`GET|PUT me/call-prefs`, W6)
+ * để màn cuộc gọi/phòng họp và app dùng chung; "Nhận cuộc gọi đến", loa ngoài, lọc tiếng ồn là của máy chủ; tiếng chuông là của máy.
+ */
+function CallsPage({ onBack, hasTenant, onOpenMeetings }: { onBack: () => void; hasTenant: boolean; onOpenMeetings?: () => void }) {
   const { t } = useCxT();
   const [prefs, setPrefs] = useState<ConnectCallDevicePrefs>(() => readCustomerCallPrefs());
+  const [server, setServer] = useState<ConnectCustomerCallPrefs | null>(null);
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    if (!hasTenant) return undefined;
+    let alive = true;
+    void customerMeetingsApi.prefs().then((value) => {
+      if (!alive) return;
+      setServer(value);
+      setPrefs(saveCustomerCallPrefs({ micOnJoin: value.micOn, cameraOnJoin: value.cameraOn }));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [hasTenant]);
   const set = (patch: Partial<ConnectCallDevicePrefs>) => setPrefs(saveCustomerCallPrefs(patch));
+  const saveServer = (patch: Partial<ConnectCustomerCallPrefs>) => {
+    if (!server) return;
+    const before = server;
+    setServer({ ...server, ...patch });
+    setError(undefined);
+    void customerMeetingsApi.savePrefs(patch).then(setServer).catch((cause: unknown) => {
+      setServer(before);
+      setError(errorText(cause));
+    });
+  };
   return (
     <Page title={t('calls.title')} onBack={onBack}>
-      <Row icon="🎤" label={t('calls.mic')}><Switch label={t('calls.mic')} checked={prefs.micOnJoin} onChange={(v) => set({ micOnJoin: v })} /></Row>
-      <Row icon="📹" label={t('calls.camera')}><Switch label={t('calls.camera')} checked={prefs.cameraOnJoin} onChange={(v) => set({ cameraOnJoin: v })} /></Row>
+      {onOpenMeetings ? <Row icon="📹" label={t('calls.meetings')} onOpen={onOpenMeetings} /> : null}
+      <Row icon="🎤" label={t('calls.mic')}><Switch label={t('calls.mic')} checked={prefs.micOnJoin} onChange={(v) => { set({ micOnJoin: v }); saveServer({ micOn: v }); }} /></Row>
+      <Row icon="📹" label={t('calls.camera')}><Switch label={t('calls.camera')} checked={prefs.cameraOnJoin} onChange={(v) => { set({ cameraOnJoin: v }); saveServer({ cameraOn: v }); }} /></Row>
       <Row icon="🔔" label={t('calls.ringtone')}><Switch label={t('calls.ringtone')} checked={prefs.ringtone} onChange={(v) => set({ ringtone: v })} /></Row>
-      <p className={s.mut} style={{ whiteSpace: 'normal' }}>{t('calls.note')}</p>
+      {server ? (
+        <>
+          <Row icon="📲" label={t('calls.receive')} hint={t('calls.receiveHint')}><Switch label={t('calls.receive')} checked={server.ringEnabled} onChange={(v) => saveServer({ ringEnabled: v })} /></Row>
+          <Row icon="🔊" label={t('calls.speaker')}><Switch label={t('calls.speaker')} checked={server.speakerOn} onChange={(v) => saveServer({ speakerOn: v })} /></Row>
+          <Row icon="🎧" label={t('calls.noise')}><Switch label={t('calls.noise')} checked={server.noiseSuppression} onChange={(v) => saveServer({ noiseSuppression: v })} /></Row>
+        </>
+      ) : null}
+      <Status error={error} />
+      <p className={s.mut} style={{ whiteSpace: 'normal' }}>{server ? t('calls.noteServer') : t('calls.note')}</p>
     </Page>
   );
 }

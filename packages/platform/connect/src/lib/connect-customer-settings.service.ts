@@ -12,6 +12,7 @@ import type { ConnectCustomerService } from './connect-customer.service.js';
 import { customerViewer } from './connect-customer.service.js';
 import type { ConnectDatabases, CustomerPrincipal } from './connect-deps.js';
 import { buildConversationExport, exportFileName, renderConversationPdf, type ExportMessageRow } from './connect-export.js';
+import { notHiddenSql } from './connect-message-actions.store.js';
 import { liveMessageSql } from './connect-privacy.js';
 import type { RateStore } from './connect-rate-limiter.js';
 import * as store from './connect-store.js';
@@ -111,7 +112,7 @@ export class ConnectCustomerSettingsService {
     const rows = (await db.query<ExportMessageRow>(
       `SELECT m.id, m.sender_type, m.sender_id, m.sender_name, m.body, m.kind, m.created_at, m.deleted_at FROM connect_schema.messages m
         LEFT JOIN connect_schema.conversation_prefs p ON p.conversation_id = m.conversation_id AND p.participant_type = 'customer' AND p.participant_id = $2
-        WHERE m.conversation_id = $1 AND m.seq > coalesce(p.cleared_seq, 0) AND ${liveMessageSql('m', columns)} AND ($3::timestamptz IS NULL OR m.created_at >= $3)
+        WHERE m.conversation_id = $1 AND m.seq > coalesce(p.cleared_seq, 0) AND ${liveMessageSql('m', columns)} AND ($3::timestamptz IS NULL OR m.created_at >= $3)${notHiddenSql(await this.chat.actionsSchema.ready(p.tenantId, db), 'm', "'customer'", '$2')}
         ORDER BY m.seq DESC LIMIT $4`,
       [access.conversation.id, p.accountId, cutoff, max + 1],
     )).rows;

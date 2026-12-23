@@ -45,6 +45,7 @@ import { ConnectWorkController } from './connect-work.controller.js';
 import { CONNECT_PAYMENT_TERM_CARDS, type ConnectPaymentTermCardPort } from './connect-work-cards.js';
 import { ConnectModuleClient } from './connect-work-modules.js';
 import { ConnectWork, type WorkFileStorage } from './connect-work.service.js';
+import { paymentTermCardPort, registerWorkCardActions } from './connect-work-crm-bridge.js';
 
 const logger = new Logger('SvnConnect');
 
@@ -215,12 +216,17 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
     {
       // Sổ đăng ký nút thẻ ERP: CRM đăng ký nút của đợt thanh toán; phần bảo trì (W5) đăng ký thêm cho `maintenance.incident` bằng cùng token.
       provide: CONNECT_ERP_CARD_ACTIONS,
-      useFactory: (): ErpCardActionRegistry => {
+      inject: ['CONNECT_DATABASES', ConnectModuleClient, ConnectChat],
+      useFactory: (databases: ConnectDatabases, modules: ConnectModuleClient, chat: ConnectChat): ErpCardActionRegistry => {
         const registry = new ErpCardActionRegistry();
         registerPaymentTermActions(registry);
+        // "📎 Báo cáo xử lý" của sự cố (W5): khách bấm Nghiệm thu / Chưa đạt.
+        registerWorkCardActions(registry, { databases, modules, limiter: chat.limiter });
         return registry;
       },
     },
+    // "🧾 Invoice" của "Biến thành…" (W5) gửi thẻ đợt thanh toán bằng bộ gửi thẻ của W4.
+    { provide: CONNECT_PAYMENT_TERM_CARDS, inject: [ConnectCrmService], useFactory: (crm: ConnectCrmService): ConnectPaymentTermCardPort => paymentTermCardPort(crm) },
     // Lưu trữ nhóm của đơn khi đơn đóng: W3 thay bằng bản thật (`archiveGroupsForOrder`).
     { provide: CONNECT_ORDER_GROUP_ARCHIVER, useValue: noopOrderGroupArchiver },
     {

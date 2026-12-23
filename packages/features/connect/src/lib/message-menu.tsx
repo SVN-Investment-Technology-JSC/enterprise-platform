@@ -96,6 +96,18 @@ export interface ConnectMessageMenuItems {
   /** Tin của mình còn trong thời hạn thu hồi (hoặc có quyền thu hồi quá hạn). */
   readonly recallable: boolean;
   readonly recallWindowMinutes: number;
+  /** Mục thêm của phần khác (vd. "⚡ Biến thành…" của W5), hiện sau "Sửa tin", trước hai mục xoá. */
+  readonly extra?: readonly ConnectMessageMenuExtraItem[];
+}
+
+/** Mục thêm vào menu nhấn giữ (cùng dạng mục menu chuột phải của chat nội bộ: `id`, `label`, `onSelect`). */
+export interface ConnectMessageMenuExtraItem {
+  readonly id: string;
+  readonly label: string;
+  readonly icon?: ReactNode;
+  readonly danger?: boolean;
+  readonly disabled?: boolean | string;
+  readonly onSelect?: () => unknown;
 }
 
 export interface ConnectMessageMenuHandlers {
@@ -200,6 +212,21 @@ export function ConnectMessageMenu({ anchor, items, handlers }: { anchor: Messag
         {row('✔', 'Đánh dấu chưa đọc', handlers.onMarkUnread, { testId: 'unread' })}
         {message.body && !message.isDeleted && !message.sticker ? row('⧉', 'Sao chép', handlers.onCopy, { testId: 'copy' }) : null}
         {items.editable ? row('✎', 'Sửa tin', handlers.onEdit, { testId: 'edit' }) : null}
+        {(items.extra ?? []).map((extra) => (
+          <button
+            key={extra.id}
+            type="button"
+            role="menuitem"
+            className={`${mx.item} ${extra.danger ? mx.danger : ''}`}
+            disabled={Boolean(extra.disabled)}
+            title={typeof extra.disabled === 'string' ? extra.disabled : undefined}
+            onClick={choose(() => void extra.onSelect?.())}
+            data-action={extra.id}
+          >
+            {extra.icon ? <span className={mx.itemIcon} aria-hidden="true">{extra.icon}</span> : null}
+            <span>{extra.label}</span>
+          </button>
+        ))}
         {row('🗑', 'Xoá với tôi', handlers.onHide, { danger: true, testId: 'hide' })}
         {items.mine && !message.isDeleted && message.kind !== 'call'
           ? row('🗑', 'Thu hồi với mọi người', handlers.onRecall, { danger: true, disabled: !items.recallable, note: items.recallable ? undefined : 'Quá hạn', testId: 'recall' })
@@ -266,6 +293,8 @@ export interface MessageMenuConfig {
   readonly onNotice?: (text: string) => void;
   /** Thay API (kiểm thử). */
   readonly api?: MessageActionsApi;
+  /** Mục thêm theo từng tin (vd. "⚡ Biến thành…" của W5 ở khung chat nhân viên). */
+  readonly extraItems?: (message: ConnectMessageView) => readonly ConnectMessageMenuExtraItem[];
 }
 
 /**
@@ -327,6 +356,7 @@ export function useConnectMessageMenu(config: MessageMenuConfig) {
       editable: !c.readOnly && mine && !message.isDeleted && !message.sticker && message.kind === 'text' && Date.now() - Date.parse(message.createdAt) <= editWindow * 60_000,
       recallable: !c.readOnly && (recall.late || withinRecallWindow(message.createdAt, recall.windowMinutes)),
       recallWindowMinutes: recall.windowMinutes,
+      extra: c.readOnly ? [] : (c.extraItems?.(message) ?? []),
     };
     element = (
       <ConnectMessageMenu

@@ -204,7 +204,24 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
       {error ? <p className={ui.err} role="alert" style={{ margin: '8px 14px 0' }}>{error}</p> : null}
 
       {/* Hồ sơ ERP (mẫu màn 7): khách hàng CRM đã gắn, phụ trách, công nợ, đơn mở, ticket; gắn khách / quyền cổng của khách. Ẩn khi công ty chưa bật CRM. */}
-      {direct && customer ? <ErpProfileSection customerId={customer.id} conversationId={conversation.id} onOpenBoard={onOpenCrmBoard} onChanged={onChanged} /> : null}
+      {/* Cùng khối: bản ghi tạo từ chat + "Tạo ticket từ chat" (W5) và lịch sử gọi của khách (W6, mẫu màn 13 "lưu vào hồ sơ khách hàng ERP"). */}
+      {direct && customer ? (
+        <ErpProfileSection
+          customerId={customer.id}
+          conversationId={conversation.id}
+          onOpenBoard={onOpenCrmBoard}
+          onChanged={onChanged}
+          extra={
+            <>
+              <WorkTicketSection bare conversationId={conversation.id} onOpenConversation={onOpen} />
+              <div style={{ display: 'grid', gap: 4 }}>
+                <span className={ui.muted} style={{ fontSize: 12, fontWeight: 600 }}>📞 Lịch sử gọi</span>
+                <ConnectCallHistory customerId={customer.id} compact />
+              </div>
+            </>
+          }
+        />
+      ) : null}
 
       {direct && customer ? (
         <ChatInfoSection title="Thông tin khách">
@@ -274,12 +291,13 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
         </ChatInfoSection>
       ) : null}
 
-      {/* Hồ sơ ERP: bản ghi tạo từ chat này + nút "Tạo ticket từ chat" (W5, mẫu màn 7); tự ẩn khi không có quyền. */}
-      <WorkTicketSection conversationId={conversation.id} onOpenConversation={onOpen} />
-      {/* Lịch sử gọi của khách (mẫu màn 13 "lưu vào hồ sơ khách hàng ERP"); phần W4 gắn cùng component vào khối "Hồ sơ ERP". */}
-      <ChatInfoSection title="Lịch sử gọi" defaultOpen={false}>
-        <ConnectCallHistory {...(!group && conversation.customer ? { customerId: conversation.customer.id } : { conversationId: conversation.id })} compact />
-      </ChatInfoSection>
+      {/* Hội thoại nhóm (không có khối "Hồ sơ ERP" của một khách): bản ghi tạo từ chat (W5) và lịch sử gọi của nhóm (W6) ở mục riêng. */}
+      {!(direct && customer) ? <WorkTicketSection conversationId={conversation.id} onOpenConversation={onOpen} /> : null}
+      {!(direct && customer) ? (
+        <ChatInfoSection title="Lịch sử gọi" defaultOpen={false}>
+          <ConnectCallHistory {...(!group && conversation.customer ? { customerId: conversation.customer.id } : { conversationId: conversation.id })} compact />
+        </ChatInfoSection>
+      ) : null}
 
       {caps.canManage ? (
         <ChatInfoSection title="Ghi chú nội bộ">

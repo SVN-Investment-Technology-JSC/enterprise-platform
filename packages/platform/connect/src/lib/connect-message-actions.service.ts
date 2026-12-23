@@ -23,6 +23,7 @@ import { isTenantAdmin } from '@enterprise-platform/contracts-identity';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import type { ConnectDatabases } from './connect-deps.js';
 import { writeChanged } from './connect-events.js';
+import { liveMessageSql } from './connect-privacy.js';
 import type { ConnectChat, Viewer } from './connect-chat.service.js';
 import { isUuid, requireUuid } from './connect-messaging.js';
 import type { RateStore } from './connect-rate-limiter.js';
@@ -166,6 +167,11 @@ export class ConnectMessageActions {
       const hidden = await db.query(`SELECT 1 FROM connect_schema.message_hides WHERE message_id = $1 AND participant_type = $2 AND participant_id = $3`, [id, viewer.type, viewer.id]);
       if ((hidden.rowCount ?? 0) > 0) throw new NotFoundException('Không tìm thấy tin nhắn.');
     }
+    // Quyền riêng tư của khách (W1): khách không còn thấy tin quá hạn tự xoá và tin cũ hơn mốc "Lưu lịch sử chat" của mình.
+    if (viewer.type === 'customer') {
+      const cutoff = await this.chat.privacy.cutoffFor(tenantId, db, viewer);
+      if ((cutoff && row.created_at.getTime() < cutoff.getTime()) || (await this.chat.privacy.expired(tenantId, db, id))) throw new NotFoundException('Không tìm thấy tin nhắn.');
+    }
     return { ...row, cleared };
   }
 
@@ -206,6 +212,7 @@ export class ConnectMessageActions {
       }
       if (row.deleted_at) throw new ConflictException('Tin đã được thu hồi.');
       if ((row.kind as string) !== 'text' && (row.kind as string) !== 'erp_card') throw new ConflictException('Không lưu được tin này.');
+      if (await this.chat.privacy.expired(tenantId, db, row.id)) throw new ConflictException('Tin đã tự xoá.');
       const existing = (await db.query<{ saved_at: Date }>(`SELECT saved_at FROM connect_schema.saved_messages WHERE participant_type = $1 AND participant_id = $2 AND message_id = $3`, [viewer.type, viewer.id, row.id])).rows[0];
       if (existing) return { messageId: row.id, saved: true, savedAt: store.iso(existing.saved_at) };
       const { savedMessagesMax } = await readMessageSettings(db);
@@ -238,6 +245,9 @@ export class ConnectMessageActions {
     }
     const limit = Math.min(Math.max(Number(query.limit) || SAVED_PAGE, 1), SAVED_PAGE_MAX);
     const before = typeof query.before === 'string' && isUuid(query.before) ? query.before.toLowerCase() : null;
+    // Khách (W1): bỏ tin quá hạn tự xoá và tin cũ hơn mốc "Lưu lịch sử chat"; nhân viên vẫn thấy dòng "Tin đã tự xoá".
+    const columns = await this.chat.privacy.columns(tenantId, db);
+    const cutoff = await this.chat.privacy.cutoffFor(tenantId, db, viewer);
     const rows = (await db.query<MessageRowWithSaved>(
       `SELECT ${store.MESSAGE_COLUMNS_PREFIXED('m')}, s.saved_at
          FROM connect_schema.saved_messages s JOIN connect_schema.messages m ON m.id = s.message_id
@@ -246,9 +256,10 @@ export class ConnectMessageActions {
           AND ($3::uuid IS NULL OR m.conversation_id = $3::uuid)
           AND ($4::uuid IS NULL OR (s.saved_at, s.message_id) < (SELECT s2.saved_at, s2.message_id FROM connect_schema.saved_messages s2 WHERE s2.participant_type = $1 AND s2.participant_id = $2 AND s2.message_id = $4::uuid))
           ${notHiddenSql(true, 'm', '$1', '$2')}
+          AND ${viewer.type === 'customer' ? liveMessageSql('m', columns) : 'true'} AND ($6::timestamptz IS NULL OR m.created_at >= $6)
           ${viewer.type === 'customer' ? `AND EXISTS (SELECT 1 FROM connect_schema.participants cp WHERE cp.conversation_id = m.conversation_id AND cp.participant_type = 'customer' AND cp.participant_id = $2 AND cp.left_at IS NULL)` : ''}
         ORDER BY s.saved_at DESC, s.message_id DESC LIMIT $5`,
-      [viewer.type, viewer.id, conversationId, before, limit + 1],
+      [viewer.type, viewer.id, conversationId, before, limit + 1, cutoff],
     )).rows;
     const hasMore = rows.length > limit;
     const page = rows.slice(0, limit);
@@ -333,13 +344,17 @@ export class ConnectMessageActions {
       beforeSeq = Number((await db.query<{ seq: string }>(`SELECT seq::text FROM connect_schema.messages WHERE id = $1 AND conversation_id = ANY($2::uuid[])`, [query.before, conversationIds])).rows[0]?.seq ?? 0) || null;
     }
     const ready = await this.chat.actionsSchema.ready(tenantId, db);
+    // Quyền riêng tư (W1): tin quá hạn tự xoá không tìm ra ở cả hai phía; khách bỏ tin cũ hơn mốc "Lưu lịch sử chat" của mình.
+    const columns = await this.chat.privacy.columns(tenantId, db);
+    const cutoff = await this.chat.privacy.cutoffFor(tenantId, db, viewer);
     const rows = (await db.query<store.MessageRow>(
       `SELECT ${store.MESSAGE_COLUMNS_PREFIXED('m')} FROM connect_schema.messages m
          LEFT JOIN connect_schema.conversation_prefs p ON p.conversation_id = m.conversation_id AND p.participant_type = $1 AND p.participant_id = $2
         WHERE m.conversation_id = ANY($3::uuid[]) AND m.deleted_at IS NULL AND m.kind = 'text' AND m.seq > coalesce(p.cleared_seq, 0)
           AND ${foldSql('m.body')} LIKE $4 AND ($5::bigint IS NULL OR m.seq < $5)${notHiddenSql(ready, 'm', '$1', '$2')}
+          AND ${liveMessageSql('m', columns)} AND ($7::timestamptz IS NULL OR m.created_at >= $7)
         ORDER BY m.seq DESC LIMIT $6`,
-      [viewer.type, viewer.id, conversationIds, pattern, beforeSeq, limit + 1],
+      [viewer.type, viewer.id, conversationIds, pattern, beforeSeq, limit + 1, cutoff],
     )).rows;
     const hasMore = rows.length > limit;
     const page = rows.slice(0, limit);

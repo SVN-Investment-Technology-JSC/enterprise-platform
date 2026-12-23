@@ -1,7 +1,7 @@
 'use client';
 
-import type { ConnectErpCard as ErpCardData, ConnectErpCardAction, ConnectPortalPermission } from '@enterprise-platform/contracts-connect';
-import { useState, type ReactNode } from 'react';
+import { slaRemainingText, type ConnectErpCard as ErpCardData, type ConnectErpCardAction, type ConnectPortalPermission } from '@enterprise-platform/contracts-connect';
+import { useEffect, useState, type ReactNode } from 'react';
 import styles from './erp-card.module.css';
 
 /** Nguồn hiện thông tin đầu tiên ngay trên dòng tên như mẫu ("🧾 INV-2210 · 45.600.000đ", "📊 Công nợ T11 · 128.400.000đ"). */
@@ -38,6 +38,19 @@ function barClass(tone: string | undefined): string {
   return styles.barFill;
 }
 
+/** Thẻ có hạn (`dueAt`, vd. SLA của phiếu sự cố W5): tự đếm lại "SLA còn 3h12" mỗi phút giữa hai lần máy chủ làm mới thẻ. */
+function useMinuteNow(enabled: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, [enabled]);
+  return now;
+}
+
+const SLA_PART = /(SLA còn|Quá hạn SLA) [^·]+/;
+
 function stageMark(state: 'done' | 'current' | 'todo'): string {
   return state === 'done' ? '●' : state === 'current' ? '◉' : '○';
 }
@@ -58,8 +71,11 @@ export function ConnectErpCard({ card, side, portalPermissions, wide = false, on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const accent = card.accent === 'warning' ? styles.warning : card.accent === 'success' ? styles.success : card.accent === 'pink' ? styles.pink : '';
-  const inline = INLINE_FIRST.has(card.source) && card.lines.length > 0;
-  const lines = inline ? card.lines.slice(1) : card.lines;
+  const now = useMinuteNow(Boolean(card.dueAt) && !card.resolved);
+  const sla = card.dueAt && !card.resolved ? slaRemainingText(card.dueAt, new Date(now)) : null;
+  const liveLines = sla ? card.lines.map((line) => line.replace(SLA_PART, sla)) : card.lines;
+  const inline = INLINE_FIRST.has(card.source) && liveLines.length > 0;
+  const lines = inline ? liveLines.slice(1) : liveLines;
   const showTitle = WITH_TITLE.has(card.source) && card.title && card.title !== card.code;
   const actions = card.resolved ? [] : card.actions.filter((action) => action.audience === 'both' || action.audience === side);
   const path = side === 'customer' ? card.links.customerPath : card.links.staffPath;
@@ -85,7 +101,7 @@ export function ConnectErpCard({ card, side, portalPermissions, wide = false, on
       <div>
         <span className={styles.head}>{card.icon} {card.code}</span>
         {showTitle ? <span className={styles.headSub}> · {card.title}</span> : null}
-        {inline ? <span className={styles.headSub}> · {card.lines[0]}</span> : null}
+        {inline ? <span className={styles.headSub}> · {liveLines[0]}</span> : null}
       </div>
       {card.imageUrl && /^https:\/\//i.test(card.imageUrl) ? <img className={styles.image} src={card.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : null}
       {lines.map((line, index) => (

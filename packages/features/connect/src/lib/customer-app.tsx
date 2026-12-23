@@ -25,7 +25,7 @@ import { CustomerContacts, knownStaff } from './customer-contacts';
 import { shownTitle, useCustomerConversationActions } from './customer-conversation-actions';
 import { cxT, CxLangProvider, rememberLang, storedLang, type CxKey, type CxLang } from './customer-i18n';
 import { NotifyPrompt, refreshBrowserSubscription, unsubscribeBrowserNotifications } from './customer-notify';
-import { CustomerPortalContext, type CustomerPortalSlots, type CustomerPortalValue } from './customer-portal-context';
+import { CUSTOMER_OPEN_ORDER_EVENT, CustomerPortalContext, customerOrderIdFromPath, type CustomerPortalSlots, type CustomerPortalValue } from './customer-portal-context';
 import { connectSystemPreview } from './display-name';
 import { PasswordPrompt } from './customer-password';
 import { CustomerSettings, type SettingsPage } from './customer-settings';
@@ -49,6 +49,8 @@ interface Props {
   readonly pairingCode?: string;
   /** Hội thoại mở sẵn (từ đường dẫn của thông báo đẩy `/<mã-dn>/chat/<id>`). */
   readonly conversationId?: string;
+  /** Đơn mở sẵn ở tab "Đơn hàng" (đường dẫn thẻ chat `/<mã-dn>/don-hang/<id>`, W4). */
+  readonly orderId?: string;
   /** Điều hướng của app chứa (Next router): giữ gói tính năng không phụ thuộc Next. */
   readonly navigate: (path: string) => void;
   /** Điều hướng THAY trang hiện tại (không để lại trang `/dang-nhap` trong lịch sử); vắng thì dùng `navigate`. */
@@ -107,7 +109,7 @@ export function openAppHref(device: 'android' | 'ios' | 'desktop', href: string,
   return null;
 }
 
-export function CustomerPortalApp({ view, tenantCode, invitationCode, conversationId, navigate, replace, erpLoginUrl, onCall, slots }: Props) {
+export function CustomerPortalApp({ view, tenantCode, invitationCode, conversationId, orderId, navigate, replace, erpLoginUrl, onCall, slots }: Props) {
   // PWA: service worker của cổng (vỏ ngoại tuyến + nhận thông báo đẩy); lỗi đăng ký thì bỏ qua, cổng vẫn chạy bình thường.
   useEffect(() => {
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/connect-sw.js').catch(() => undefined);
@@ -117,7 +119,7 @@ export function CustomerPortalApp({ view, tenantCode, invitationCode, conversati
   if (view === 'handoff') return <Handoff navigate={navigate} replace={replace ?? navigate} erpLoginUrl={erpLoginUrl} />;
   if (view === 'invite' && tenantCode && invitationCode) return <Invite tenantCode={tenantCode} invitationCode={invitationCode} navigate={navigate} />;
   if (view === 'pair') return <Pair navigate={navigate} />;
-  if (tenantCode) return <PortalShell tenantCode={tenantCode} initialConversationId={conversationId} navigate={navigate} replace={replace ?? navigate} erpLoginUrl={erpLoginUrl} onCall={onCall} slots={slots} />;
+  if (tenantCode) return <PortalShell tenantCode={tenantCode} initialConversationId={conversationId} initialOrderId={orderId} navigate={navigate} replace={replace ?? navigate} erpLoginUrl={erpLoginUrl} onCall={onCall} slots={slots} />;
   return <HomeGate navigate={navigate} replace={replace ?? navigate} erpLoginUrl={erpLoginUrl} onCall={onCall} slots={slots} />;
 }
 
@@ -424,6 +426,7 @@ function HomeGate(props: Omit<ShellProps, 'tenantCode' | 'initialAccount'>) {
 interface ShellProps {
   readonly tenantCode: string | null;
   readonly initialConversationId?: string;
+  readonly initialOrderId?: string;
   readonly initialAccount?: ConnectAccountMeResponse | null;
   readonly navigate: (path: string) => void;
   readonly replace: (path: string) => void;
@@ -437,7 +440,7 @@ interface ShellProps {
  * Công việc: tài khoản từ hai doanh nghiệp trở lên thì danh sách doanh nghiệp, bấm vào là danh sách kênh của doanh nghiệp đó (đổi phiên `account/companies/:mã/token`);
  * một doanh nghiệp thì vào thẳng danh sách kênh. Khách chỉ có phiên doanh nghiệp (vãng lai, chưa tài khoản) vẫn dùng đủ chat và các cài đặt của doanh nghiệp.
  */
-function PortalShell({ tenantCode, initialConversationId, initialAccount, navigate, replace, erpLoginUrl, onCall, slots }: ShellProps) {
+function PortalShell({ tenantCode, initialConversationId, initialOrderId, initialAccount, navigate, replace, erpLoginUrl, onCall, slots }: ShellProps) {
   const backend = useMemo(() => createBackend('customer'), []);
   const registered = useConnectCallHandler('customer');
   const call = onCall ?? registered;
@@ -452,7 +455,9 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
   const [listError, setListError] = useState<string>();
   const [active, setActive] = useState<string>();
   const [query, setQuery] = useState('');
-  const [tab, setTab] = useState<ConnectCustomerTab>('chat');
+  const [tab, setTab] = useState<ConnectCustomerTab>(initialOrderId ? 'orders' : 'chat');
+  /** Đơn đang mở ở tab "Đơn hàng" (W4). */
+  const [orderId, setOrderId] = useState<string | null>(initialOrderId ?? null);
   const [space, setSpace] = useState<ConnectCustomerSpace>('work');
   const [plusOpen, setPlusOpen] = useState(false);
   const [staffPicker, setStaffPicker] = useState(false);
@@ -622,6 +627,28 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
     setSavedView(null);
     setActive(id);
   }, []);
+  const openOrder = useCallback((id: string | null) => {
+    setOrderId(id);
+    if (id) {
+      setSavedView(null);
+      setTab('orders');
+    }
+  }, []);
+  // Mục "Đơn hàng" của ô tìm (đăng ký ở app chứa) mở đơn bằng sự kiện `window`.
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const id = (event as CustomEvent<{ orderId?: string }>).detail?.orderId;
+      if (typeof id === 'string' && id) openOrder(id);
+    };
+    window.addEventListener(CUSTOMER_OPEN_ORDER_EVENT, onOpen);
+    return () => window.removeEventListener(CUSTOMER_OPEN_ORDER_EVENT, onOpen);
+  }, [openOrder]);
+  /** Đường dẫn trên thẻ ERP: thẻ đơn của doanh nghiệp đang mở mở ngay ở tab "Đơn hàng"; đường dẫn khác thì chuyển trang. */
+  const openErpPath = (path: string) => {
+    const id = customerOrderIdFromPath(path, session === 'in' ? tenantCode : null);
+    if (id) openOrder(id);
+    else navigate(path);
+  };
   /** "Tin nhắn đã lưu": từ Cài đặt hoặc từ cột thông tin của một hội thoại. */
   const openSaved = (fromConversation?: string) => setSavedView({ from: fromConversation });
   /** Mở đúng tin (từ tin đã lưu / kết quả tìm mọi hội thoại): mở hội thoại rồi cuộn tới tin. */
@@ -632,7 +659,7 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
   };
   const portal: CustomerPortalValue = {
     tenantCode: session === 'in' ? tenantCode : null, tenantName, me: me ?? null, account: account ?? null, companies, conversations: sorted, query, lang,
-    openConversation, reload, switchCompany: (code) => switchCompany(code), refreshAccount, openTab: setTab, navigate,
+    openConversation, reload, switchCompany: (code) => switchCompany(code), refreshAccount, openTab: setTab, navigate, orderId, openOrder,
   };
 
   if (session === 'loading' || (!tenantCode && account === undefined)) return <Shell><div className={ui.landing}><div className={ui.brand}><span className={ui.muted}>{t('shell.loading')}</span></div></div></Shell>;
@@ -690,14 +717,14 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
     const from = savedView.from ? sorted.find((c) => c.id === savedView.from) : undefined;
     content = (
       <div className={cxs.page}>
-        <CxTopBar title={t('settings.saved')} subtitle={tenantName} onBack={() => setSavedView(null)} />
+        <CxTopBar title={t('settings.savedMessages')} subtitle={tenantName} onBack={() => setSavedView(null)} />
         <div className={cxs.list}>
           <SavedMessagesList kind="customer" meId={(me as { id: string }).id} conversationId={savedView.from} conversationTitle={from ? shownTitle(from, channelName(from, tenantName)) : undefined} onOpen={openMessage} />
         </div>
       </div>
     );
   } else if (tab === 'orders') {
-    content = slots?.ordersTab ?? (
+    content = (inCompany ? slots?.ordersTab : undefined) ?? (
       <div className={cxs.page}>
         <CxTopBar title={t('tab.orders')} subtitle={inCompany ? tenantName : undefined} />
         <CxEmpty icon="📦">{inCompany ? t('shell.ordersEmpty') : t('shell.pickCompany')}</CxEmpty>
@@ -746,6 +773,7 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
         pairingApproval={<ApproveBox />}
         claimAccountPanel={slots?.claimAccountPanel}
         onOpenSaved={inCompany ? () => openSaved() : undefined}
+        onOpenMeetings={inCompany ? () => navigate(`/${encodeURIComponent(tenantCode as string)}/hop`) : undefined}
       />
     );
   } else if (space === 'personal') {
@@ -842,6 +870,7 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
               }}
               focusMessageId={focus?.conversationId === current.id ? focus.messageId : undefined}
               onOpenSaved={() => openSaved(current.id)}
+              onOpenErpPath={openErpPath}
             />
           ) : (
             <ChatThreadFrame label={t('shell.pickConversation')}>
