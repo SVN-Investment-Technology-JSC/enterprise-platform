@@ -54,7 +54,7 @@ export class ConnectCallHistory {
     // Hội thoại có cuộc gọi của khách này; giữ lại cái người xem mở được (mỗi hội thoại kiểm một lần).
     const conversations = (
       await db.query<{ conversation_id: string }>(`SELECT DISTINCT conversation_id::text AS conversation_id FROM connect_schema.call_logs WHERE $1::uuid = ANY(customer_ids) LIMIT 200`, [id])
-    ).rows.map((r) => r.conversation_id);
+    ).rows.map((r: { conversation_id: string }) => r.conversation_id);
     const allowed: string[] = [];
     for (const conversationId of conversations) {
       const ok = await this.chat.access(p.tenantId, viewer, conversationId, db).then(() => true, () => false);

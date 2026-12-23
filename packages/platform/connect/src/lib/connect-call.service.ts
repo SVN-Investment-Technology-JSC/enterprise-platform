@@ -138,16 +138,16 @@ export class ConnectCallService {
                 WHERE customer_id = $1 AND grantee_type = 'user' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) ORDER BY created_at`,
               [conversation.customer_id],
             )
-          ).rows.map((r) => r.grantee_id)
+          ).rows.map((r: { grantee_id: string }) => r.grantee_id)
         : [];
       candidates = [conversation.assigned_user_id, ...members, ...shared];
     } else {
-      candidates = (await db.query<{ id: string }>(ACTIVE_USERS_WITH_PERMISSION, [CONNECT_PERMISSIONS.inboxShared])).rows.map((r) => r.id);
+      candidates = (await db.query<{ id: string }>(ACTIVE_USERS_WITH_PERMISSION, [CONNECT_PERMISSIONS.inboxShared])).rows.map((r: { id: string }) => r.id);
     }
     const unique = [...new Set(candidates.map((id) => id.toLowerCase()))];
     if (unique.length === 0) return [];
     const active = new Set(
-      (await db.query<{ id: string }>(`SELECT id::text AS id FROM core_schema.users WHERE id = ANY($1::uuid[]) AND status = 'active' AND is_active = true`, [unique])).rows.map((r) =>
+      (await db.query<{ id: string }>(`SELECT id::text AS id FROM core_schema.users WHERE id = ANY($1::uuid[]) AND status = 'active' AND is_active = true`, [unique])).rows.map((r: { id: string }) =>
         r.id.toLowerCase(),
       ),
     );
@@ -236,9 +236,9 @@ export class ConnectCallService {
                 ORDER BY full_name NULLS LAST LIMIT 20`,
               [p.userId, memberIds, term.replace(/[%_\\]/g, (c) => `\\${c}`)],
             )
-          ).rows.map((r) => ({ id: r.id.toLowerCase(), name: r.name }))
+          ).rows.map((r: { id: string; name: string }) => ({ id: r.id.toLowerCase(), name: r.name }))
         : [];
-    const staff = [...members.map((m) => candidate('staff', m, true)), ...others.map((m) => candidate('staff', m, false))];
+    const staff = [...members.map((m) => candidate('staff', m, true)), ...others.map((m: { id: string; name: string }) => candidate('staff', m, false))];
     return { enabled: true, maxParticipants: settings.groupCallMax, staff, customers: customers.map((c) => candidate('customer', c, true)) };
   }
 
@@ -278,7 +278,7 @@ export class ConnectCallService {
         [conversationId],
       )
     ).rows;
-    return rows.map((r) => ({ id: r.id.toLowerCase(), name: r.display_name }));
+    return rows.map((r: { id: string; display_name: string }) => ({ id: r.id.toLowerCase(), name: r.display_name }));
   }
 
   /** Nhân viên thành viên (chưa rời) của hội thoại. */
@@ -296,7 +296,7 @@ export class ConnectCallService {
         [unique],
       )
     ).rows;
-    const byId = new Map(rows.map((r) => [r.id.toLowerCase(), r.name]));
+    const byId = new Map<string, string>(rows.map((r: { id: string; name: string }) => [r.id.toLowerCase(), r.name]));
     return unique.filter((id) => byId.has(id)).map((id) => ({ id, name: byId.get(id)! }));
   }
 
@@ -307,7 +307,7 @@ export class ConnectCallService {
         `SELECT DISTINCT sender_id::text AS sender_id FROM connect_schema.messages WHERE conversation_id = $1 AND sender_type = 'staff' AND sender_id IS NOT NULL LIMIT 200`,
         [conversation.id],
       )
-    ).rows.map((r) => r.sender_id.toLowerCase());
+    ).rows.map((r: { sender_id: string }) => r.sender_id.toLowerCase());
     const members = await this.activeStaffMembers(db, conversation.id);
     return new Set([...(conversation.peer_staff_id ? [conversation.peer_staff_id.toLowerCase()] : []), ...(conversation.assigned_user_id ? [conversation.assigned_user_id.toLowerCase()] : []), ...members, ...senders]);
   }

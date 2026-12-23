@@ -34,7 +34,7 @@ export const CUSTOMER_MEETINGS_PER_HOUR = 10;
 const START_SLACK_MS = 5 * 60_000;
 const NOT_FOUND = 'Không tìm thấy cuộc họp.';
 
-interface MeetingRow {
+type MeetingRow = {
   readonly id: string;
   readonly room_meeting_id: string;
   readonly conversation_id: string;
@@ -52,7 +52,7 @@ interface MeetingRow {
   readonly conversation_title: string | null;
   readonly kind: 'direct' | 'group';
   readonly assigned_user_id: string | null;
-}
+};
 
 const SELECT = `SELECT m.id, m.room_meeting_id, m.conversation_id, m.crm_order_id, m.title, m.description, m.scheduled_at, m.end_at, m.created_by_type, m.created_by_id,
         m.created_by_name, m.cancelled_at, m.last_session, cm.code, c.title AS conversation_title, c.kind, c.assigned_user_id
@@ -165,7 +165,7 @@ export class ConnectMeetings {
       )
     ).rows;
     const side = await this.customerSide(c);
-    return { items: await Promise.all(rows.map((row) => this.view(db, row, side))) };
+    return { items: await Promise.all(rows.map((row: MeetingRow) => this.view(db, row, side))) };
   }
 
   async customerGet(c: CustomerPrincipal, id: string): Promise<ConnectMeetingView> {
@@ -213,7 +213,7 @@ export class ConnectMeetings {
       await db.query<MeetingRow>(`${SELECT} WHERE m.conversation_id = $1 AND ${VISIBLE} ORDER BY (m.cancelled_at IS NOT NULL OR m.end_at < now()), m.scheduled_at LIMIT 50`, [access.conversation.id])
     ).rows;
     const side: Side = { kind: 'staff', p, tenantCode: p.tenantSlug ?? '' };
-    return { items: await Promise.all(rows.map((row) => this.view(db, row, side))) };
+    return { items: await Promise.all(rows.map((row: MeetingRow) => this.view(db, row, side))) };
   }
 
   async staffGet(p: StaffPrincipal & { tenantSlug?: string }, id: string): Promise<ConnectMeetingView> {
@@ -509,7 +509,7 @@ export class ConnectMeetings {
   private async activeUserIds(db: store.Db, ids: readonly string[]): Promise<string[]> {
     const unique = [...new Set(ids.map((id) => id.toLowerCase()))];
     if (unique.length === 0) return [];
-    return (await db.query<{ id: string }>(`SELECT id::text AS id FROM core_schema.users WHERE id = ANY($1::uuid[]) AND status = 'active' AND is_active = true`, [unique])).rows.map((r) => r.id.toLowerCase());
+    return (await db.query<{ id: string }>(`SELECT id::text AS id FROM core_schema.users WHERE id = ANY($1::uuid[]) AND status = 'active' AND is_active = true`, [unique])).rows.map((r: { id: string }) => r.id.toLowerCase());
   }
 
   private async featureOn(tenantId: string): Promise<boolean> {
