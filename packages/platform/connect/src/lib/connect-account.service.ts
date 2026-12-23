@@ -306,8 +306,13 @@ export class ConnectAccountService {
     const password = this.validNewPassword(body?.password);
     const displayName = cleanDisplayName(body?.displayName) || invitation.invitee_name || '';
     if (!displayName) throw new BadRequestException('Vui lòng nhập tên của bạn.');
-    // Khách mới (không gắn khách nhân viên tạo sẵn) chiếm một chỗ trong hạn mức: kiểm TRƯỚC khi tạo tài khoản để không để lại tài khoản không vào được đâu.
+    // Kiểm TRƯỚC khi tạo tài khoản để không để lại tài khoản không vào được đâu: khách mới chiếm một chỗ trong hạn mức; link gắn khách nhân viên tạo sẵn thì khách đó
+    // chưa thuộc tài khoản nào khác.
     if (!invitation.account_id) await this.auth.assertCustomerSlot(tenant.id);
+    else {
+      const bound = (await (await this.databases.pool(tenant.id)).query<{ identity_id: string | null }>(`SELECT identity_id FROM connect_schema.customer_accounts WHERE id = $1`, [invitation.account_id])).rows[0];
+      if (bound?.identity_id) throw accountError(HttpStatus.CONFLICT, CONNECT_ACCOUNT_ERRORS.accountAlreadyLinked, 'Lời mời này đã được dùng cho một tài khoản khác. Đăng nhập bằng tài khoản đó.');
+    }
     const row = await this.createAccount(phone, password, displayName, termsVersion);
     await this.platform.audit(row.id, 'account.register', { tenantId: tenant.id, via: body?.via ?? 'link' }, clientIp(context.ip));
     const opened = await this.open(row, context, platformName, 'register');
