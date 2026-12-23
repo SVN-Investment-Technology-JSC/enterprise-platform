@@ -830,6 +830,18 @@ $danger: var(--ept-danger-500, #dc2626);
   }
 }
 
+/* Dòng của bộ khung chat-kit (cổng khách): máy cảm ứng mở menu bằng NHẤN GIỮ nên nút "…" không hiện đè lên giờ của tin. */
+.itemMoreKit {
+  @media (hover: none) {
+    opacity: 0;
+    pointer-events: none;
+
+    &:focus-visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
+}
 
 /* Menu chuột phải của cuộc trò chuyện (portal ra body). */
 .menu {

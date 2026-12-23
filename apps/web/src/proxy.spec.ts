@@ -98,6 +98,8 @@ describe('SVN Connect: tách host cổng khách và host ERP', () => {
     expect(at('/connect-portal/cty-a', PORTAL).status).toBe(404);
     // Link chung, service worker, trang ngoại tuyến và App Links/Universal Links của cổng khách.
     expect(new URL(at('/cty-a/chung/ma', PORTAL).headers.get('x-middleware-rewrite') as string).pathname).toBe('/connect-portal/cty-a/chung/ma');
+    // Trang nhận phiên từ ô đăng nhập chung của ERP (`/dang-nhap#<mã>`; phần `#` không tới máy chủ).
+    expect(new URL(at('/dang-nhap', PORTAL).headers.get('x-middleware-rewrite') as string).pathname).toBe('/connect-portal/dang-nhap');
     for (const file of ['/connect-sw.js', '/connect-offline.html', '/stickers/noto/1f600.json']) expect(at(file, PORTAL).headers.get('x-middleware-next')).toBe('1');
     expect(new URL(at('/.well-known/assetlinks.json', PORTAL).headers.get('x-middleware-rewrite') as string).pathname).toBe('/connect-portal/.well-known/assetlinks.json');
     // App Links / Universal Links: viết lại (không chuyển hướng) vào route của cổng khách.

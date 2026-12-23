@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { resolveLoginTheme } from '@enterprise-platform/contracts-identity';
-import { LoginForm, loginDestination, safeNextPath } from './login-form';
+import { browserNavigation, CUSTOMER_FORGOT_HINT, CUSTOMER_LOGIN_URL, LoginForm, loginDestination, safeHandoffUrl, safeNextPath } from './login-form';
 
 const replace = jest.fn();
 const refresh = jest.fn();
@@ -53,7 +53,7 @@ describe('LoginForm', () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), {
+    fireEvent.change(screen.getByLabelText('Tên đăng nhập, email hoặc số điện thoại'), {
       target: { value: 'admin@savina.com' },
     });
     fireEvent.change(screen.getByLabelText('Mật khẩu'), {
@@ -86,7 +86,7 @@ describe('LoginForm', () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), {
+    fireEvent.change(screen.getByLabelText('Tên đăng nhập, email hoặc số điện thoại'), {
       target: { value: 'wrong@savina.com' },
     });
     fireEvent.change(screen.getByLabelText('Mật khẩu'), {
@@ -106,7 +106,7 @@ describe('LoginForm', () => {
       text: jest.fn().mockResolvedValue('<html><body>Bad Gateway</body></html>'),
     });
     render(<LoginForm portal="tenant" eyebrow="Đăng nhập" title="Đăng nhập" description="Đăng nhập" />);
-    fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), { target: { value: 'admin@savina.com' } });
+    fireEvent.change(screen.getByLabelText('Tên đăng nhập, email hoặc số điện thoại'), { target: { value: 'admin@savina.com' } });
     fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'password' } });
     fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
 
@@ -125,7 +125,7 @@ describe('LoginForm', () => {
       text: jest.fn().mockResolvedValue('<html><body>captive portal</body></html>'),
     });
     render(<LoginForm portal="tenant" eyebrow="Đăng nhập" title="Đăng nhập" description="Đăng nhập" />);
-    fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), { target: { value: 'admin@savina.com' } });
+    fireEvent.change(screen.getByLabelText('Tên đăng nhập, email hoặc số điện thoại'), { target: { value: 'admin@savina.com' } });
     fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'password' } });
     fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
 
@@ -153,7 +153,7 @@ describe('LoginForm', () => {
     global.fetch = fetchMock;
     render(<LoginForm portal="tenant" captcha={{ provider: 'turnstile', siteKey: 'site-key', action: 'login' }} />);
 
-    fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), { target: { value: 'admin@savina.com' } });
+    fireEvent.change(screen.getByLabelText('Tên đăng nhập, email hoặc số điện thoại'), { target: { value: 'admin@savina.com' } });
     fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'wrong-pass' } });
     fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
     await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Email hoặc mật khẩu không đúng.'));
@@ -196,7 +196,7 @@ describe('LoginForm', () => {
     window.history.pushState({}, '', '/login?next=%2Faccount%2Fdesktop-assistant%3Fcode%3DABCD-2345');
     try {
       render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" />);
-      fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), { target: { value: 'a@savina.com' } });
+      fireEvent.change(screen.getByLabelText('Tên đăng nhập, email hoặc số điện thoại'), { target: { value: 'a@savina.com' } });
       fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'valid-password' } });
       fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
       await waitFor(() => expect(replace).toHaveBeenCalledWith('/account/desktop-assistant?code=ABCD-2345'));
@@ -226,7 +226,7 @@ describe('LoginForm', () => {
     it('trang đăng nhập doanh nghiệp (assistantInvite) hiện thẻ mời trên Windows, nằm cùng cột với form', async () => {
       render(<LoginForm portal="tenant" eyebrow="Đăng nhập doanh nghiệp" title="Không gian làm việc" assistantInvite />);
       const card = await screen.findByRole('complementary', { name: 'Lời mời cài trợ lý' }, { timeout: 3000 });
-      expect(card.closest('section')?.contains(screen.getByLabelText('Tên đăng nhập hoặc email'))).toBe(true);
+      expect(card.closest('section')?.contains(screen.getByLabelText('Tên đăng nhập, email hoặc số điện thoại'))).toBe(true);
       expect(screen.getByRole('button', { name: 'Cài trợ lý' })).toBeTruthy();
     });
 
@@ -368,7 +368,7 @@ describe('LoginForm', () => {
 
     it('trợ năng: mỗi ô nhập có nhãn, con mắt có aria-label và trạng thái, "Quên mật khẩu?" mở lời hướng dẫn', () => {
       render(<LoginForm portal="tenant" />);
-      expect((screen.getByLabelText('Tên đăng nhập hoặc email') as HTMLInputElement).autocomplete).toBe('username');
+      expect((screen.getByLabelText('Tên đăng nhập, email hoặc số điện thoại') as HTMLInputElement).autocomplete).toBe('username');
       expect((screen.getByLabelText('Mật khẩu') as HTMLInputElement).autocomplete).toBe('current-password');
       expect(screen.getByRole('button', { name: 'Hiện mật khẩu' }).getAttribute('aria-pressed')).toBe('false');
       expect(screen.getByRole('checkbox', { name: 'Ghi nhớ đăng nhập' })).toBeTruthy();
@@ -380,7 +380,7 @@ describe('LoginForm', () => {
     it('Enter trong ô mật khẩu gửi biểu mẫu (nút gửi là submit của form)', async () => {
       global.fetch = jest.fn().mockResolvedValue({ ok: true, text: jest.fn().mockResolvedValue(JSON.stringify({ redirectTo: '/dashboard' })) });
       render(<LoginForm portal="tenant" />);
-      fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), { target: { value: 'a@savina.com' } });
+      fireEvent.change(screen.getByLabelText('Tên đăng nhập, email hoặc số điện thoại'), { target: { value: 'a@savina.com' } });
       fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'valid-password' } });
       const form = screen.getByLabelText('Mật khẩu').closest('form') as HTMLFormElement;
       expect((screen.getByRole('button', { name: 'Đăng nhập' }) as HTMLButtonElement).type).toBe('submit');
@@ -400,3 +400,106 @@ describe('LoginForm', () => {
   });
 });
 
+
+describe('LoginForm: khách hàng đăng nhập ở CÙNG ô với nhân viên (số điện thoại + mật khẩu)', () => {
+  const HANDOFF = 'https://connect.svndts.com/dang-nhap#ma-mot-lan';
+  const reply = (status: number, body: unknown) => ({ ok: status >= 200 && status < 300, status, text: jest.fn().mockResolvedValue(JSON.stringify(body)) });
+  const fill = (identifier: string, password = 'matkhau-1') => {
+    fireEvent.change(screen.getByLabelText('Tên đăng nhập, email hoặc số điện thoại'), { target: { value: identifier } });
+    fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: password } });
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+  };
+  const calls = (fetchMock: jest.Mock) => fetchMock.mock.calls.map(([url, init]) => ({ url: String(url), body: JSON.parse(String((init as RequestInit).body)) }));
+  let assign: jest.SpyInstance;
+
+  beforeEach(() => {
+    replace.mockReset();
+    refresh.mockReset();
+    assign = jest.spyOn(browserNavigation, 'assign').mockImplementation(() => undefined);
+  });
+  afterEach(() => assign.mockRestore());
+
+  it('gõ số điện thoại: gọi đăng nhập của khách (handoff) và chuyển sang cổng khách; không gọi đăng nhập nhân viên', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(reply(200, { status: 'ok', tenantCode: 'cty-a', handoffUrl: HANDOFF }));
+    global.fetch = fetchMock;
+    render(<LoginForm portal="tenant" />);
+    expect((screen.getByLabelText('Tên đăng nhập, email hoặc số điện thoại') as HTMLInputElement).placeholder).toBe('Email, tên đăng nhập hoặc số điện thoại (khách hàng)');
+    fill(' 0901 234 567 ');
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(HANDOFF));
+    expect(calls(fetchMock)).toEqual([{ url: CUSTOMER_LOGIN_URL, body: { phone: '0901 234 567', password: 'matkhau-1', handoff: true } }]);
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('số dùng ở nhiều doanh nghiệp: chọn ngay dưới ô rồi gửi lại kèm mã doanh nghiệp (mã Turnstile mới mỗi lần gửi)', async () => {
+    mockTokenSeq = 0;
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce(reply(200, { status: 'choose', tenants: [{ tenantCode: 'cty-a', tenantName: 'Công ty A' }, { tenantCode: 'cty-b', tenantName: 'Công ty B' }] }))
+      .mockResolvedValueOnce(reply(200, { status: 'ok', tenantCode: 'cty-b', handoffUrl: HANDOFF }));
+    global.fetch = fetchMock;
+    render(<LoginForm portal="tenant" captcha={{ provider: 'turnstile', siteKey: 'site-key', action: 'login' }} />);
+    fill('+84901234567');
+    const picker = await screen.findByRole('group', { name: 'Chọn doanh nghiệp' });
+    expect(picker.textContent).toContain('Công ty A');
+    fireEvent.click(screen.getByRole('button', { name: 'Công ty B' }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(HANDOFF));
+    const [first, second] = calls(fetchMock);
+    expect(first).toEqual({ url: CUSTOMER_LOGIN_URL, body: { phone: '+84901234567', password: 'matkhau-1', handoff: true, captchaToken: 'token-1' } });
+    expect(second.url).toBe(CUSTOMER_LOGIN_URL);
+    expect(second.body).toMatchObject({ tenantCode: 'cty-b', handoff: true });
+    expect(second.body.captchaToken).not.toBe('token-1');
+  });
+
+  it('sai mật khẩu: thử thêm như tài khoản nhân viên, vẫn sai thì báo lỗi của khách ở ô lỗi và dòng "Quên mật khẩu?" cho khách', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce(reply(401, { message: 'Số điện thoại hoặc mật khẩu không đúng.' }))
+      .mockResolvedValueOnce(reply(401, { message: 'Email hoặc mật khẩu không chính xác.' }));
+    global.fetch = fetchMock;
+    render(<LoginForm portal="tenant" />);
+    fill('0901234567', 'sai-mat-khau');
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Số điện thoại hoặc mật khẩu không đúng.'));
+    expect(screen.getByText(CUSTOMER_FORGOT_HINT)).toBeTruthy();
+    expect(calls(fetchMock).map((call) => call.url)).toEqual([CUSTOMER_LOGIN_URL, '/api/auth/v1/login']);
+    expect(calls(fetchMock)[1].body).toMatchObject({ email: '0901234567', password: 'sai-mat-khau', portal: 'tenant' });
+    expect(assign).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Quên mật khẩu?' }));
+    expect(screen.getByRole('status').textContent).toContain('link vào lại');
+  });
+
+  it('tên đăng nhập nhân viên toàn chữ số vẫn đăng nhập như cũ (đường khách 401 thì thử nhân viên)', async () => {
+    const fetchMock = jest.fn().mockResolvedValueOnce(reply(401, { message: 'Số điện thoại hoặc mật khẩu không đúng.' })).mockResolvedValueOnce(reply(200, { redirectTo: '/dashboard' }));
+    global.fetch = fetchMock;
+    render(<LoginForm portal="tenant" />);
+    fill('123456789');
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('khách bị giới hạn/khoá (429): báo đúng câu của máy chủ, không thử đăng nhập nhân viên', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(reply(429, { message: 'Bạn thử quá nhiều lần, vui lòng đợi ít phút.' }));
+    global.fetch = fetchMock;
+    render(<LoginForm portal="tenant" />);
+    fill('0901234567');
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Bạn thử quá nhiều lần'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('email và trang quản trị nền tảng: đường đăng nhập nhân viên như cũ', async () => {
+    const fetchMock = jest.fn().mockResolvedValue(reply(200, { redirectTo: '/platform' }));
+    global.fetch = fetchMock;
+    render(<LoginForm portal="platform" />);
+    fireEvent.change(screen.getByLabelText('Tên đăng nhập hoặc email'), { target: { value: '0901234567' } });
+    fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/platform'));
+    expect(calls(fetchMock).map((call) => call.url)).toEqual(['/api/auth/v1/login']);
+  });
+
+  it('chỉ chuyển tới link http(s) hợp lệ', () => {
+    expect(safeHandoffUrl(HANDOFF)).toBe(HANDOFF);
+    expect(safeHandoffUrl('javascript:alert(1)')).toBeNull();
+    expect(safeHandoffUrl('/dang-nhap#x')).toBeNull();
+    expect(safeHandoffUrl(undefined)).toBeNull();
+  });
+});

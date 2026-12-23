@@ -1,22 +1,38 @@
 'use client';
 
-import type { ConnectConversationView, ConnectPortalInfo, CustomerSessionResponse } from '@enterprise-platform/contracts-connect';
-import { ChatIconButton, ChatConversationItem, ChatListNotice, ChatPageBody, ChatPageFrame, ChatSearchBox, ChatSidebar, ChatThreadEmpty, ChatThreadFrame } from '@enterprise-platform/feature-chat';
-import { ArrowLeft, Bell, Building2, Download, Lock, LogOut, MessageCircle, MonitorSmartphone, MoreVertical, ShieldCheck, Smartphone } from 'lucide-react';
+import type { ConnectConversationView, ConnectPortalInfo, CustomerSessionResponse, UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
+import {
+  ChatIconButton,
+  ChatConversationItem,
+  ChatListNotice,
+  ChatPageBody,
+  ChatPageFrame,
+  ChatSearchBox,
+  ChatSidebar,
+  ChatThreadEmpty,
+  ChatThreadFrame,
+  DeleteConversationDialog,
+  draftPreviewText,
+  isMutedNow,
+  useDraftTexts,
+} from '@enterprise-platform/feature-chat';
+import { ArrowLeft, Bell, Building2, CheckCheck, Download, KeyRound, Lock, LogIn, LogOut, MessageCircle, MonitorSmartphone, MoreVertical, ShieldCheck, Smartphone } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useConnectCallHandler, type ConnectCallHandler } from './call-slot';
 import { ConnectApiError, createBackend, customerApi } from './connect-api';
 import { ConnectThread } from './connect-thread';
 import { PeerAvatar, useGroupAvatar } from './customer-avatars';
 import cx from './customer-chat.module.css';
+import { shownTitle, useCustomerConversationActions } from './customer-conversation-actions';
 import { NotifyPrefs, NotifyPrompt, refreshBrowserSubscription, unsubscribeBrowserNotifications } from './customer-notify';
+import { PasswordCard, PasswordPrompt } from './customer-password';
 import { TurnstileWidget } from './turnstile';
 import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
 import { Avatar, brandInitials, shortTime, useQr } from './ui-parts';
 import ui from './ui.module.css';
 
-export type PortalView = 'home' | 'invite' | 'chat' | 'pair' | 'approve';
+export type PortalView = 'home' | 'invite' | 'chat' | 'pair' | 'approve' | 'handoff';
 
 interface Props {
   readonly view: PortalView;
@@ -28,6 +44,13 @@ interface Props {
   readonly conversationId?: string;
   /** Điều hướng của app chứa (Next router): giữ gói tính năng không phụ thuộc Next. */
   readonly navigate: (path: string) => void;
+  /** Điều hướng THAY trang hiện tại (không để lại trang `/dang-nhap` trong lịch sử); vắng thì dùng `navigate`. */
+  readonly replace?: (path: string) => void;
+  /**
+   * Trang đăng nhập CHUNG của SVN ERP (khác host cổng khách, máy chủ đọc từ cấu hình): khách đã đặt mật khẩu đăng nhập bằng số điện thoại ở đó như nhân viên,
+   * xong thì tự về đúng doanh nghiệp ở cổng khách. Vắng thì ẩn nút "Đăng nhập".
+   */
+  readonly erpLoginUrl?: string;
   /** Nút gọi trong đầu khung chat của khách (phần gọi thật làm ở nơi khác); thiếu thì dùng hàm đã đăng ký, không có thì ẩn nút. */
   readonly onCall?: ConnectCallHandler;
 }
@@ -75,24 +98,90 @@ export function openAppHref(device: 'android' | 'ios' | 'desktop', href: string,
   return null;
 }
 
-export function CustomerPortalApp({ view, tenantCode, invitationCode, conversationId, navigate, onCall }: Props) {
+export function CustomerPortalApp({ view, tenantCode, invitationCode, conversationId, navigate, replace, erpLoginUrl, onCall }: Props) {
   // PWA: service worker của cổng (vỏ ngoại tuyến + nhận thông báo đẩy); lỗi đăng ký thì bỏ qua, cổng vẫn chạy bình thường.
   useEffect(() => {
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/connect-sw.js').catch(() => undefined);
   }, []);
   if (view === 'approve') return <Shell><div className={ui.panel}><ApproveBox /></div></Shell>;
-  if (view === 'home') return <Home navigate={navigate} />;
+  if (view === 'home') return <Home navigate={navigate} erpLoginUrl={erpLoginUrl} />;
+  if (view === 'handoff') return <Handoff navigate={navigate} replace={replace ?? navigate} erpLoginUrl={erpLoginUrl} />;
   if (view === 'invite' && tenantCode && invitationCode) return <Invite tenantCode={tenantCode} invitationCode={invitationCode} navigate={navigate} />;
   if (view === 'pair') return <Pair navigate={navigate} />;
-  if (tenantCode) return <Chat tenantCode={tenantCode} initialConversationId={conversationId} navigate={navigate} onCall={onCall} />;
-  return <Home navigate={navigate} />;
+  if (tenantCode) return <Chat tenantCode={tenantCode} initialConversationId={conversationId} navigate={navigate} erpLoginUrl={erpLoginUrl} onCall={onCall} />;
+  return <Home navigate={navigate} erpLoginUrl={erpLoginUrl} />;
 }
 
 function Shell({ children }: { children: ReactNode }) {
   return <main className={`${ui.root} ${ui.portal} ${styles.portal}`}>{children}</main>;
 }
 
-function Home({ navigate }: { navigate: (path: string) => void }) {
+/** Nút "Đăng nhập" dẫn tới ô đăng nhập chung của SVN ERP (số điện thoại + mật khẩu đã đặt); xong thì tự về đúng doanh nghiệp ở cổng khách. */
+function ErpLogin({ href, primary }: { href?: string; primary?: boolean }) {
+  if (!href) return null;
+  return (
+    <div className={ui.stack} style={{ gap: 6 }}>
+      <a className={`${ui.btn} ${primary ? ui.primary : ''} ${ui.lg}`} href={href}><LogIn size={17} aria-hidden="true" /> Đăng nhập</a>
+      <span className={`${ui.small} ${ui.muted}`}>Đã đặt mật khẩu? Đăng nhập bằng số điện thoại và mật khẩu ở trang đăng nhập SVN ERP.</span>
+    </div>
+  );
+}
+
+/** `/dang-nhap#<mã>`: trang đăng nhập ERP chuyển khách sang cổng khách bằng mã dùng một lần (~60 giây) ở phần `#` (không gửi lên máy chủ web, không nằm trong lịch sử). */
+export function handoffCode(hash: string): string {
+  const raw = hash.replace(/^#/, '').trim();
+  if (!raw) return '';
+  const named = raw.includes('=') ? new URLSearchParams(raw).get('code') : null;
+  try {
+    return decodeURIComponent(named ?? raw).trim();
+  } catch {
+    return '';
+  }
+}
+
+function Handoff({ navigate, replace, erpLoginUrl }: { navigate: (path: string) => void; replace: (path: string) => void; erpLoginUrl?: string }) {
+  const [error, setError] = useState<string>();
+  const started = useRef(false);
+  useEffect(() => {
+    // Chỉ đổi mã một lần (React chạy hiệu ứng hai lần ở chế độ phát triển; mã chỉ dùng được một lần).
+    if (started.current) return;
+    started.current = true;
+    const code = handoffCode(window.location.hash);
+    // Xoá mã khỏi thanh địa chỉ ngay (không để trong lịch sử, không lộ khi chụp màn hình hay chia sẻ link).
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
+    if (!code) {
+      setError('Liên kết đăng nhập không hợp lệ hoặc đã được dùng.');
+      return;
+    }
+    customerApi
+      .handoff({ code })
+      .then((session) => {
+        remember(session.profile.tenantCode, session.profile.tenantName);
+        replace(`/${session.profile.tenantCode}`);
+      })
+      .catch((cause: unknown) => setError(cause instanceof ConnectApiError && cause.status < 500 ? 'Liên kết đăng nhập đã hết hạn hoặc đã được dùng. Vui lòng đăng nhập lại.' : cause instanceof Error ? cause.message : 'Không đăng nhập được.'));
+  }, [replace]);
+  return (
+    <Shell>
+      <div className={ui.landing}>
+        <div className={ui.brand}>
+          <span className={ui.logo}>SV</span>
+          <h1>{error ? 'Chưa vào được' : 'Đang đăng nhập…'}</h1>
+          {error ? <p className={ui.err} role="alert">{error}</p> : <span className={ui.brandSub}>Đang mở doanh nghiệp của bạn</span>}
+        </div>
+        {error ? (
+          <>
+            <div className={ui.grow} />
+            <ErpLogin href={erpLoginUrl} primary />
+            <button type="button" className={`${ui.btn} ${ui.lg}`} onClick={() => navigate('/')}>Về trang chủ</button>
+          </>
+        ) : null}
+      </div>
+    </Shell>
+  );
+}
+
+function Home({ navigate, erpLoginUrl }: { navigate: (path: string) => void; erpLoginUrl?: string }) {
   const [code, setCode] = useState('');
   const known = useMemo(() => (typeof window === 'undefined' ? [] : recalled()), []);
   return (
@@ -118,6 +207,7 @@ function Home({ navigate }: { navigate: (path: string) => void }) {
           <button type="submit" className={`${ui.btn} ${ui.primary}`} disabled={!code.trim()}>Vào</button>
         </form>
         <div className={ui.grow} />
+        <ErpLogin href={erpLoginUrl} primary />
         <button type="button" className={ui.link} onClick={() => navigate('/ghep')}><MonitorSmartphone size={15} /> Đăng nhập bằng mã từ máy khác</button>
       </div>
     </Shell>
@@ -275,7 +365,23 @@ function ListPicture({ conversation, tenantName }: { conversation: ConnectConver
   return <PeerAvatar seed={group ? conversation.id : tenantName || conversation.id} name={name} src={group ? src : null} size={40} text={group ? undefined : brandInitials(name)} />;
 }
 
-function Chat({ tenantCode, initialConversationId, navigate, onCall }: { tenantCode: string; initialConversationId?: string; navigate: (path: string) => void; onCall?: ConnectCallHandler }) {
+/** Áp một thay đổi tuỳ chọn lên dòng ngay (trước khi máy chủ trả lời); `hidden` do nơi gọi bỏ dòng khỏi danh sách. */
+export function patchConversation(conversation: ConnectConversationView, patch: UpdateConnectConversationRequest, now: Date = new Date()): ConnectConversationView {
+  const next: { -readonly [K in keyof ConnectConversationView]: ConnectConversationView[K] } = { ...conversation };
+  if (patch.pinned !== undefined) next.pinnedAt = patch.pinned ? now.toISOString() : null;
+  if (patch.muted !== undefined) {
+    next.muted = patch.muted;
+    next.mutedUntil = patch.muted ? (patch.mutedUntil ?? null) : null;
+  }
+  if (patch.markedUnread !== undefined) next.markedUnread = patch.markedUnread;
+  if (patch.alias !== undefined) next.alias = patch.alias ? patch.alias : null;
+  return next;
+}
+
+/** Cuộc tính vào "Đánh dấu đã đọc tất cả": còn tin chưa đọc hoặc khách tự đánh dấu chưa đọc (kể cả cuộc đã tắt thông báo). */
+export const unreadConversationCount = (list: readonly ConnectConversationView[]): number => list.filter((c) => c.unreadCount > 0 || c.markedUnread).length;
+
+function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall }: { tenantCode: string; initialConversationId?: string; navigate: (path: string) => void; erpLoginUrl?: string; onCall?: ConnectCallHandler }) {
   const backend = useMemo(() => createBackend('customer'), []);
   const registered = useConnectCallHandler('customer');
   const call = onCall ?? registered;
@@ -289,7 +395,16 @@ function Chat({ tenantCode, initialConversationId, navigate, onCall }: { tenantC
   const [screen, setScreen] = useState<'chat' | 'settings'>('chat');
   const [menu, setMenu] = useState(false);
   const [devices, setDevices] = useState<Awaited<ReturnType<typeof customerApi.sessions>>>([]);
+  /** Báo kết quả thao tác trên danh sách (lỗi hoặc "Đã đánh dấu đã đọc…"). */
+  const [notice, setNotice] = useState<{ text: string; alert: boolean }>();
+  const [confirmingReadAll, setConfirmingReadAll] = useState(false);
+  /** Khách chưa/đã đặt mật khẩu đăng nhập (undefined: chưa biết, không nhắc). */
+  const [hasPassword, setHasPassword] = useState<boolean>();
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  /** Tăng khi lịch sử cuộc đang mở vừa bị xoá: dựng lại khung chat để tải lại từ đầu. */
+  const [threadEpoch, setThreadEpoch] = useState(0);
   const menuRef = useRef<HTMLDivElement>(null);
+  const drafts = useDraftTexts(me?.id ?? '', 'chat');
 
   const loadList = useCallback(async () => {
     try {
@@ -333,6 +448,11 @@ function Chat({ tenantCode, initialConversationId, navigate, onCall }: { tenantC
   useEffect(() => {
     if (session === 'in') void refreshBrowserSubscription().catch(() => undefined);
   }, [session]);
+  // Chưa đặt mật khẩu: nhắc một lần ở đầu danh sách (máy chủ cũ chưa có API thì im lặng, không nhắc).
+  useEffect(() => {
+    if (session !== 'in') return;
+    void customerApi.passwordStatus().then((status) => setHasPassword(status.hasPassword)).catch(() => undefined);
+  }, [session]);
   // Menu đóng khi bấm ra ngoài hoặc Esc.
   useEffect(() => {
     if (!menu) return undefined;
@@ -350,7 +470,39 @@ function Chat({ tenantCode, initialConversationId, navigate, onCall }: { tenantC
       document.removeEventListener('keydown', onKey);
     };
   }, [menu]);
+  // Thông báo thành công tự ẩn; lỗi giữ tới khi khách đóng.
+  useEffect(() => {
+    if (!notice || notice.alert) return undefined;
+    const timer = setTimeout(() => setNotice(undefined), 4_000);
+    return () => clearTimeout(timer);
+  }, [notice]);
   const sorted = useMemo(() => sortConversations(list ?? []), [list]);
+  const tenantName = name || tenantCode;
+
+  const actions = useCustomerConversationActions({
+    realNameOf: (conversation) => conversation.title ?? tenantName,
+    markRead: (conversationId) => backend.markRead(conversationId),
+    onPatched: (conversationId, patch) => {
+      setList((current) => current?.map((c) => (c.id === conversationId ? patchConversation(c, patch) : c)));
+      // Đánh dấu chưa đọc cuộc đang mở: đóng khung để dấu chưa đọc còn đó (mở lại là đọc).
+      if (patch.markedUnread) setActive((current) => (current === conversationId ? undefined : current));
+    },
+    onRemoved: (conversationId) => {
+      setList((current) => current?.filter((c) => c.id !== conversationId));
+      setActive((current) => (current === conversationId ? undefined : current));
+    },
+    onChanged: (conversationId, action) => {
+      if (action === 'clear' && conversationId === active) setThreadEpoch((value) => value + 1);
+      reload();
+    },
+    onError: (text) => setNotice({ text, alert: true }),
+  });
+  const unreadCount = unreadConversationCount(list ?? []);
+  const readAll = async () => {
+    const { count } = await customerApi.readAll();
+    setNotice({ text: count > 0 ? `Đã đánh dấu đã đọc ${count} cuộc trò chuyện.` : 'Không còn cuộc trò chuyện chưa đọc.', alert: false });
+    reload();
+  };
 
   if (session === 'loading') return <Shell><div className={ui.landing}><div className={ui.brand}><span className={ui.muted}>Đang tải…</span></div></div></Shell>;
   if (session === 'out' || !me) {
@@ -359,13 +511,19 @@ function Chat({ tenantCode, initialConversationId, navigate, onCall }: { tenantC
         <div className={ui.landing}>
           <div className={ui.brand}><span className={ui.logo}>SV</span><h1>Bạn chưa vào doanh nghiệp này</h1><span className={ui.brandSub}>Mở lại link hoặc quét lại QR của doanh nghiệp</span></div>
           <div className={ui.grow} />
+          <ErpLogin href={erpLoginUrl} primary />
           <button type="button" className={`${ui.btn} ${ui.lg}`} onClick={() => navigate('/ghep')}><MonitorSmartphone size={17} /> Ghép thiết bị bằng mã</button>
         </div>
       </Shell>
     );
   }
   const current = sorted.find((c) => c.id === active);
-  const tenantName = name || tenantCode;
+  const openSettings = (password: boolean) => {
+    setMenu(false);
+    setPasswordOpen(password);
+    setScreen('settings');
+    void customerApi.sessions().then(setDevices).catch(() => undefined);
+  };
 
   if (screen === 'settings') {
     return (
@@ -377,6 +535,7 @@ function Chat({ tenantCode, initialConversationId, navigate, onCall }: { tenantC
           </div>
           <div className={ui.panel}>
             <div className={styles.vars} style={{ display: 'grid', gap: 12 }}>
+              <PasswordCard startOpen={passwordOpen} onSaved={(status) => setHasPassword(status.hasPassword)} />
               <NotifyPrefs zaloAvailable={false} />
               <ApproveBox />
               {devices.map((d) => (
@@ -393,8 +552,10 @@ function Chat({ tenantCode, initialConversationId, navigate, onCall }: { tenantC
     );
   }
 
+  const realName = (c: ConnectConversationView) => c.title ?? tenantName;
   const needle = fold(query.trim());
-  const shown = needle ? sorted.filter((c) => fold(`${c.title ?? tenantName} ${c.people.map((p) => p.displayName).join(' ')}`).includes(needle)) : sorted;
+  // Tìm theo cả tên gợi nhớ lẫn tên thật và tên người trong cuộc.
+  const shown = needle ? sorted.filter((c) => fold(`${c.alias ?? ''} ${realName(c)} ${c.people.map((p) => p.displayName).join(' ')}`).includes(needle)) : sorted;
   const head = (
     <div className={cx.sideHead}>
       <PeerAvatar seed={tenantCode} name={tenantName} text={brandInitials(tenantName)} size={36} />
@@ -407,7 +568,22 @@ function Chat({ tenantCode, initialConversationId, navigate, onCall }: { tenantC
       </ChatIconButton>
       {menu ? (
         <div className={cx.menu} role="menu" aria-label="Tuỳ chọn" ref={menuRef}>
-          <button type="button" role="menuitem" className={cx.menuItem} onClick={() => { setMenu(false); setScreen('settings'); void customerApi.sessions().then(setDevices).catch(() => undefined); }}><Bell aria-hidden="true" /> Thông báo, thiết bị</button>
+          <button
+            type="button"
+            role="menuitem"
+            className={cx.menuItem}
+            disabled={unreadCount === 0}
+            onClick={() => {
+              setMenu(false);
+              // Nhiều cuộc thì hỏi lại cho chắc; chỉ một cuộc thì làm luôn (như chat nội bộ).
+              if (unreadCount > 1) setConfirmingReadAll(true);
+              else void readAll().catch((cause: unknown) => setNotice({ text: cause instanceof Error ? cause.message : 'Không đánh dấu đã đọc tất cả được.', alert: true }));
+            }}
+          >
+            <CheckCheck aria-hidden="true" /> Đánh dấu đã đọc tất cả
+          </button>
+          <button type="button" role="menuitem" className={cx.menuItem} onClick={() => openSettings(false)}><Bell aria-hidden="true" /> Thông báo, thiết bị</button>
+          <button type="button" role="menuitem" className={cx.menuItem} onClick={() => openSettings(true)}><KeyRound aria-hidden="true" /> Mật khẩu đăng nhập</button>
           <button type="button" role="menuitem" className={cx.menuItem} onClick={() => { setMenu(false); navigate('/'); }}><Building2 aria-hidden="true" /> Doanh nghiệp khác</button>
           <button type="button" role="menuitem" className={cx.menuItem} onClick={() => void unsubscribeBrowserNotifications().catch(() => undefined).then(() => customerApi.logout()).then(() => navigate('/'))}><LogOut aria-hidden="true" /> Đăng xuất</button>
         </div>
@@ -425,10 +601,17 @@ function Chat({ tenantCode, initialConversationId, navigate, onCall }: { tenantC
               <>
                 {head}
                 <div className={cx.prompt}><NotifyPrompt tenantName={tenantName} tenantCode={tenantCode} /></div>
+                <div className={cx.prompt}><PasswordPrompt tenantCode={tenantCode} accountId={me.id} hasPassword={hasPassword} onSetNow={() => openSettings(true)} /></div>
               </>
             }
             tools={<ChatSearchBox value={query} onChange={setQuery} placeholder="Tìm cuộc trò chuyện..." label="Tìm cuộc trò chuyện" />}
           >
+            {notice ? (
+              <ChatListNotice alert={notice.alert}>
+                {notice.text}{' '}
+                <button type="button" className={ui.link} onClick={() => setNotice(undefined)}>Đóng</button>
+              </ChatListNotice>
+            ) : null}
             {!list && !listError ? <ChatListNotice>Đang tải…</ChatListNotice> : null}
             {listError && !list ? (
               <ChatListNotice alert>
@@ -438,24 +621,33 @@ function Chat({ tenantCode, initialConversationId, navigate, onCall }: { tenantC
             ) : null}
             {list && list.length === 0 ? <ChatListNotice>Chưa có cuộc trò chuyện. Mở link hoặc quét QR của doanh nghiệp để bắt đầu.</ChatListNotice> : null}
             {list && list.length > 0 && shown.length === 0 ? <ChatListNotice>Không thấy cuộc trò chuyện nào khớp “{query.trim()}”.</ChatListNotice> : null}
-            {shown.map((c) => (
-              <ChatConversationItem
-                key={c.id}
-                avatar={<ListPicture conversation={c} tenantName={tenantName} />}
-                title={c.title ?? tenantName}
-                time={shortTime(c.lastMessageAt ?? c.createdAt)}
-                preview={previewText(c, me.id)}
-                unread={c.id === active ? 0 : c.unreadCount}
-                active={c.id === active}
-                muted={c.muted}
-                pinned={Boolean(c.pinnedAt)}
-                onOpen={() => setActive(c.id)}
-              />
-            ))}
+            {shown.map((c) => {
+              const title = shownTitle(c, realName(c));
+              const open = c.id === active;
+              const draft = open ? undefined : drafts.get(c.id);
+              return (
+                <ChatConversationItem
+                  key={c.id}
+                  avatar={<ListPicture conversation={c} tenantName={tenantName} />}
+                  title={title}
+                  titleHint={title !== realName(c) ? `${title} (${realName(c)})` : undefined}
+                  time={shortTime(c.lastMessageAt ?? c.createdAt)}
+                  preview={previewText(c, me.id)}
+                  draft={draft === undefined ? undefined : draftPreviewText(draft)}
+                  unread={open ? 0 : c.unreadCount}
+                  markedUnread={!open && Boolean(c.markedUnread)}
+                  active={open}
+                  muted={isMutedNow(c)}
+                  pinned={Boolean(c.pinnedAt)}
+                  onOpen={() => setActive(c.id)}
+                  menu={() => actions.menuFor(c)}
+                />
+              );
+            })}
           </ChatSidebar>
           {current ? (
             <ConnectThread
-              key={current.id}
+              key={`${current.id}:${threadEpoch}`}
               backend={backend}
               conversation={current}
               meId={me.id}
@@ -478,6 +670,20 @@ function Chat({ tenantCode, initialConversationId, navigate, onCall }: { tenantC
           )}
         </ChatPageBody>
       </ChatPageFrame>
+      {actions.dialogs}
+      {confirmingReadAll ? (
+        <DeleteConversationDialog
+          title="Đánh dấu đã đọc tất cả?"
+          name={`${unreadCount} cuộc trò chuyện`}
+          description="Mọi cuộc trò chuyện chưa đọc, kể cả cuộc đã tắt thông báo và cuộc bạn đánh dấu chưa đọc, sẽ chuyển sang đã đọc."
+          confirmLabel="Đánh dấu đã đọc"
+          busyLabel="Đang đánh dấu…"
+          errorFallback="Không đánh dấu đã đọc tất cả được."
+          danger={false}
+          onConfirm={readAll}
+          onClose={() => setConfirmingReadAll(false)}
+        />
+      ) : null}
     </main>
   );
 }
