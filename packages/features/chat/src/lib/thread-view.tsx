@@ -141,7 +141,10 @@ interface PendingMessage {
   readonly clientId: string;
   readonly view: ChatMessageView;
   readonly request: ComposerSubmit;
-  readonly state: 'sending' | 'failed';
+  /** `sent`: máy chủ đã nhận nhưng còn giữ ở hàng chờ cho tới khi mọi tin gửi TRƯỚC nó cũng xong, để không bị nhảy lên trên tin gửi trước. */
+  readonly state: 'sending' | 'failed' | 'sent';
+  /** Tin thật từ máy chủ khi `state === 'sent'`. */
+  readonly message?: ChatMessageView;
 }
 
 function newClientId(): string {
@@ -406,7 +409,25 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     };
   }, [markSeen]);
 
-  const allMessages = useMemo(() => [...messages, ...pending.map((item) => item.view)], [messages, pending]);
+  // Tin đang/đã gửi của chính mình xếp theo ĐÚNG THỨ TỰ bấm gửi: giữ ở cuối dải theo thứ tự hàng chờ. Tin đã được máy chủ xác nhận nhưng còn
+  // đứng sau một tin gửi trước chưa xong thì vẫn nằm trong hàng chờ (state 'sent'), nên không nhảy lên trên tin gửi trước (lỗi "alo" tụt xuống dưới).
+  const allMessages = useMemo(() => {
+    const heldIds = new Set(pending.flatMap((item) => (item.state === 'sent' && item.message ? [item.message.id] : [])));
+    const base = heldIds.size ? messages.filter((message) => !heldIds.has(message.id)) : messages;
+    return [...base, ...pending.map((item) => (item.state === 'sent' && item.message ? item.message : item.view))];
+  }, [messages, pending]);
+
+  // Khi đoạn đầu hàng chờ đã được máy chủ nhận hết (không còn tin đang gửi chen trước), chuyển chúng vào dải tin chính theo đúng thứ tự.
+  useEffect(() => {
+    const stop = pending.findIndex((item) => item.state !== 'sent');
+    const ready = stop === -1 ? pending.length : stop;
+    if (ready === 0) return;
+    const run = pending.slice(0, ready);
+    const flush = run.flatMap((item) => (item.message ? [item.message] : []));
+    const flushed = new Set(run.map((item) => item.clientId));
+    if (flush.length > 0) setMessages((current) => mergeMessages(current, flush));
+    setPending((current) => current.filter((item) => !flushed.has(item.clientId)));
+  }, [pending]);
   const items = useMemo(() => threadItems(allMessages), [allMessages]);
   // Tin đang được trả lời: nháp khôi phục chỉ giữ mã + chữ của tin; tin đã có trong dải tin thì dùng bản đầy đủ (có ảnh cho khung trả lời).
   const replyMessage = useMemo(() => (replyTo ? (messages.find((message) => message.id === replyTo.id) ?? replyTo) : null), [messages, replyTo]);
@@ -540,8 +561,11 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
           attachmentIds: request.attachments.map((attachment) => attachment.id),
           clientId,
         });
-        setMessages((current) => mergeMessages(current, [result.message]));
-        setPending((current) => current.filter((item) => item.clientId !== clientId));
+        // Giữ tin ở hàng chờ (đánh dấu 'sent') thay vì bỏ ngay: hiệu ứng ở trên sẽ chuyển vào dải tin khi mọi tin gửi trước nó cũng xong,
+        // nhờ vậy tin gửi sau được xác nhận trước không bị hiện lên trên tin gửi trước còn đang gửi.
+        setPending((current) =>
+          current.map((item) => (item.clientId === clientId ? { ...item, state: 'sent' as const, message: result.message } : item)),
+        );
         setSharedVersion((value) => value + 1);
         if (result.droppedMentions.length > 0) {
           setError(`${result.droppedMentions.map(nameOf).join(', ')} không ở trong cuộc trò chuyện nên không được nhắc tên.`);
