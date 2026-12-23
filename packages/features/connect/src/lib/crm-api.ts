@@ -41,22 +41,25 @@ async function read<T>(response: Response): Promise<T> {
   const payload = (await response.json().catch(() => ({}))) as { message?: string | string[] };
   if (!response.ok) {
     const message = Array.isArray(payload.message) ? payload.message[0] : payload.message;
-    throw new ConnectApiError(message ?? 'Có lỗi xảy ra. Vui lòng thử lại.', response.status);
+    throw new (ConnectApiError ?? Error)(message ?? 'Có lỗi xảy ra. Vui lòng thử lại.', response.status);
   }
   return payload as T;
 }
 
-const customerJson = <T,>(path: string, method = 'GET', body?: unknown) =>
-  fetch(`${CUSTOMER_API_ROOT}${path}`, {
-    method,
-    credentials: 'same-origin',
-    cache: 'no-store',
-    headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), [CUSTOMER_CSRF_HEADER]: csrfCookie() },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  }).then((r) => read<T>(r));
+// Hàm async: lỗi lúc dựng request (môi trường thiếu fetch...) cũng thành promise bị từ chối, giao diện bắt được như lỗi mạng.
+const customerJson = async <T,>(path: string, method = 'GET', body?: unknown): Promise<T> =>
+  read<T>(
+    await fetch(`${CUSTOMER_API_ROOT}${path}`, {
+      method,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), [CUSTOMER_CSRF_HEADER]: csrfCookie() },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }),
+  );
 
-const staffJson = <T,>(path: string, method = 'GET', body?: unknown) =>
-  authFetch(`${STAFF_API_ROOT}${path}`, { method, cache: 'no-store', ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) }).then((r) => read<T>(r));
+const staffJson = async <T,>(path: string, method = 'GET', body?: unknown): Promise<T> =>
+  read<T>(await authFetch(`${STAFF_API_ROOT}${path}`, { method, cache: 'no-store', ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) }));
 
 /** Thẻ ERP trong chat: cùng đường dẫn hai phía (khách `/api/connect/v1/chat/...`, nhân viên `/api/platform/v1/connect/chat/...`). */
 export function erpCardApi(kind: 'customer' | 'staff') {

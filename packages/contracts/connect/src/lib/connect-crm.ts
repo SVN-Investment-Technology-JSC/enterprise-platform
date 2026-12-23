@@ -272,9 +272,11 @@ export function formatVndShort(amount: number): string {
 export function formatDayMonth(value: string | null | undefined): string {
   if (!value) return '';
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return `${value.slice(8, 10)}/${value.slice(5, 7)}`;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
+  const time = Date.parse(value);
+  if (Number.isNaN(time)) return '';
+  // Giờ Việt Nam (UTC+7), không phụ thuộc bộ ngôn ngữ của máy chạy (Node thiếu ICU đầy đủ in "10-12").
+  const vn = new Date(time + 7 * 3_600_000).toISOString();
+  return `${vn.slice(8, 10)}/${vn.slice(5, 7)}`;
 }
 
 /** dd/mm/yyyy từ yyyy-mm-dd. */

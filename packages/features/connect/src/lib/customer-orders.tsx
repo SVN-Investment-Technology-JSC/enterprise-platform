@@ -327,7 +327,7 @@ export function CustomerOrdersTab({ onOpenConversation, initialOrderId = null, o
           <div className={styles.body}>
             {error ? <div className={styles.error} role="alert">{error}</div> : null}
             {!data && !error ? <div className={styles.empty}>Đang tải…</div> : null}
-            {data && data.state !== 'ok' ? <div className={styles.empty}>{STATE_TEXT[data.state]}</div> : null}
+            {data ? <div className={styles.empty}>{STATE_TEXT[data.state as keyof typeof STATE_TEXT] ?? ''}</div> : null}
           </div>
         </>
       )}
