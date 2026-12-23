@@ -186,7 +186,8 @@ export async function recordConnectCallMessage(pool: ConnectCallPool, tenantId: 
     const meta = connectCallMetaOf(call);
     const body = connectCallFallbackBody(call);
     const senderType = call.callerType;
-    const senderName = call.callerType === 'customer' ? call.customerName : (call.staffName ?? 'Nhân viên');
+    // Cuộc nhóm: tên người bấm gọi lấy theo `names` (khách gọi nhóm: `customerName` là tên nhóm).
+    const senderName = call.names?.[call.initiatorId.toLowerCase()] ?? (call.callerType === 'customer' ? call.customerName : (call.staffName ?? 'Nhân viên'));
     const inserted = await db.query<{ id: string; seq: string; created_at: Date }>(
       `INSERT INTO connect_schema.messages (conversation_id, sender_type, sender_id, sender_name, body, kind, call_meta)
        VALUES ($1, $2, $3, $4, $5, 'call', $6::jsonb)

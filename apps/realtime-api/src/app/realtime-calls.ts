@@ -810,7 +810,8 @@ export class RealtimeCalls {
     const connect: CallConnectRef = {
       conversationId,
       customerId: group ? (caller.kind === 'customer' ? self : (customerIds[0] ?? target.customerId)) : target.customerId,
-      customerName: target.customerName || 'Khách',
+      // Cuộc nhóm: nhân viên được đổ chuông thấy tên NHÓM (tên từng khách nằm ở `names`).
+      customerName: (group ? target.conversationTitle || target.customerName : target.customerName) || 'Khách',
       staffName: caller.kind === 'staff' ? callerName : null,
       callerType: caller.kind,
       tenantCode: target.tenantCode,

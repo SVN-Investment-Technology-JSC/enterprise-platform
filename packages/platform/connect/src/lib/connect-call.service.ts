@@ -1,6 +1,6 @@
 import { CONNECT_FEATURE_KEY, CONNECT_PERMISSIONS, type ConnectCallCandidate, type ConnectCallCandidates } from '@enterprise-platform/contracts-connect';
 import { HttpException, NotFoundException } from '@nestjs/common';
-import { readCallSettings } from './connect-call-settings.js';
+import { goiHopTablesReady, readCallSettings } from './connect-call-settings.js';
 import type { ConnectDatabases, ConnectLimits } from './connect-deps.js';
 import type { ConnectChat } from './connect-chat.service.js';
 import { requireUuid } from './connect-messaging.js';
@@ -94,6 +94,8 @@ export class ConnectCallService {
     const db = await this.databases.pool(p.tenantId);
     const customer = await this.activeCustomer(db, conversation.id, conversation.customer_id);
     if (!customer) return { ok: false, reason: 'not_supported', message: 'Khách chưa tham gia hoặc đã rời kênh chat, chưa gọi được.' };
+    // Khách tắt "Nhận cuộc gọi đến" ở Cài đặt của mình (W6): không đổ chuông, mời nhắn tin.
+    if ((await this.ringOff(db, [customer.id])).has(customer.id)) return { ok: false, reason: 'not_supported', message: 'Khách đã tắt nhận cuộc gọi, hãy nhắn tin cho khách.' };
     const tenant = await this.tenant(p.tenantId);
     return { ok: true, customerId: customer.id, customerName: customer.name, tenantCode: p.tenantSlug || tenant.slug, businessName: tenant.name, staffIds: [] };
   }
@@ -163,8 +165,12 @@ export class ConnectCallService {
     const db = await this.databases.pool(tenantId);
     const settings = await readCallSettings(db);
     if (!settings.groupCallsEnabled) return { ok: false, reason: 'not_supported', message: 'Công ty chưa bật gọi nhóm với khách.' };
-    const customers = await this.activeCustomersOf(db, conversation.id);
-    if (customers.length === 0) return { ok: false, reason: 'not_supported', message: 'Nhóm chưa có khách nào tham gia.' };
+    const members = await this.activeCustomersOf(db, conversation.id);
+    if (members.length === 0) return { ok: false, reason: 'not_supported', message: 'Nhóm chưa có khách nào tham gia.' };
+    // Khách tắt "Nhận cuộc gọi đến" không bị đổ chuông (người gọi vẫn là chính khách đó nếu khách tự gọi).
+    const off = await this.ringOff(db, members.map((c) => c.id));
+    const customers = members.filter((c) => !off.has(c.id) || c.id === callerId.toLowerCase());
+    if (customers.length === 0) return { ok: false, reason: 'not_supported', message: 'Các khách trong nhóm đã tắt nhận cuộc gọi.' };
     const staffIds = (await this.activeStaffMembers(db, conversation.id)).filter((id) => id !== callerId.toLowerCase());
     const names = await store.staffNames(db, staffIds);
     const tenant = await this.tenant(tenantId);
@@ -265,6 +271,15 @@ export class ConnectCallService {
     const conversation = await store.conversationById(db, id);
     if (!conversation || conversation.dissolved_at || !(await store.isParticipant(db, id, 'customer', customerId))) throw new NotFoundException('Không tìm thấy hội thoại.');
     return conversation;
+  }
+
+  /** Khách đã tắt "Nhận cuộc gọi đến" (thiết bị mặc định của khách, bảng 0078; chưa có bảng = không ai tắt). */
+  private async ringOff(db: store.Db, customerIds: readonly string[]): Promise<Set<string>> {
+    if (customerIds.length === 0 || !(await goiHopTablesReady(db))) return new Set();
+    const rows = (
+      await db.query<{ customer_id: string }>(`SELECT customer_id::text AS customer_id FROM connect_schema.customer_call_prefs WHERE customer_id = ANY($1::uuid[]) AND ring_enabled = false`, [customerIds])
+    ).rows;
+    return new Set(rows.map((r: { customer_id: string }) => r.customer_id.toLowerCase()));
   }
 
   /** Khách đang hoạt động (đã vào, không bị chặn/rời) của hội thoại, theo thứ tự vào. */
