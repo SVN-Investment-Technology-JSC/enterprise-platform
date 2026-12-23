@@ -317,6 +317,14 @@ export interface ContractListQuery {
   readonly limit?: number;
 }
 
+/**
+ * Tiền thuế của một dòng, làm tròn đến đồng. Máy chủ (giá trị mặc định của hợp đồng) và màn hình dùng chung để tổng
+ * khớp nhau; tính bằng số nguyên lớn vì thuế suất có hai chữ số thập phân.
+ */
+export function contractLineVat(lineAmount: number, vatRate: number): number {
+  return Number((BigInt(Math.round(lineAmount)) * BigInt(Math.round(vatRate * 100)) + BigInt(5000)) / BigInt(10_000));
+}
+
 export interface SaveContractLineRequest {
   readonly materialId: string;
   /** Không bắt buộc. */
@@ -326,6 +334,11 @@ export interface SaveContractLineRequest {
   readonly unitPrice: number;
   /** Mặc định 10%. */
   readonly vatRate?: number | null;
+  /**
+   * Chiết khấu đã trừ trong `unitPrice` (từ 0 đến dưới 100), chỉ để hiển thị: giá khung luôn là giá sau chiết khấu.
+   * Không gửi thì giữ giá trị đang có của dòng.
+   */
+  readonly discountPercent?: number | null;
   readonly note?: string | null;
   /** Bỏ qua: hợp đồng không giữ hàng nên dòng không có kho (giữ trường để client cũ gửi kèm không lỗi). */
   readonly warehouseCode?: string | null;

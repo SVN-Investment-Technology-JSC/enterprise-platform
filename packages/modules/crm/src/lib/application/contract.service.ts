@@ -476,6 +476,7 @@ export class ContractService {
     const ids = [...new Set(requests.map((line) => (isUuid(line?.materialId) ? line.materialId.toLowerCase() : '')).filter(Boolean))];
     const known = ids.length ? await this.catalog.materials(tenantId, ids) : new Map();
     const seen = new Set<string>();
+    const discounts = new Map(previous.map((line) => [`${line.materialId}|${line.unit.toLowerCase()}`, line.discountPercent]));
     return requests.map((line, index): ContractLineRecord => {
       const fail = (message: string) => new CrmValidationError('INVALID_LINE', `Dòng ${index + 1}: ${message}`, { line: index + 1 });
       if (!isUuid(line?.materialId)) throw fail('vui lòng chọn mặt hàng.');
@@ -485,6 +486,7 @@ export class ContractService {
       let quantity: number | null;
       let unitPrice: number;
       let vatRate: number;
+      let discount: number | undefined;
       try {
         unit = line.unit ? requiredText(line.unit, 50, 'đơn vị tính') : (material.unit ?? '');
         if (!unit) throw new CrmValidationError('UNIT_REQUIRED', 'Vui lòng nhập đơn vị tính.');
@@ -495,6 +497,10 @@ export class ContractService {
         if (quantity !== null && quantity <= 0) throw new CrmValidationError('INVALID_QUANTITY', 'Số lượng phải lớn hơn 0.');
         unitPrice = boundedNumber(line.unitPrice, 0, AMOUNT_MAX, 'giá khung', 2);
         vatRate = line.vatRate === undefined || line.vatRate === null ? DEFAULT_VAT_RATE : boundedNumber(line.vatRate, 0, 100, 'thuế suất', 2);
+        if (line.discountPercent !== undefined && line.discountPercent !== null) {
+          discount = boundedNumber(line.discountPercent, 0, 100, 'chiết khấu', 4);
+          if (discount === 100) throw new CrmValidationError('INVALID_DISCOUNT', 'Chiết khấu phải nhỏ hơn 100%.');
+        }
       } catch (error) {
         if (error instanceof CrmValidationError) throw fail(error.message.charAt(0).toLowerCase() + error.message.slice(1));
         throw error;
@@ -515,7 +521,8 @@ export class ContractService {
         quantity,
         unitPrice,
         vatRate,
-        discountPercent: 0,
+        // Client cũ không gửi chiết khấu: giữ giá trị đang có của dòng.
+        discountPercent: discount ?? discounts.get(key) ?? 0,
         lineAmount: contractLineAmount(quantity, unitPrice),
         note: optionalText(line.note, 1000, 'ghi chú dòng'),
         warehouseCode: null,

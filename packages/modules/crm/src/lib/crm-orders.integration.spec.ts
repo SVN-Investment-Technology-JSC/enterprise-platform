@@ -591,6 +591,20 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
     expect(same.title).toBe('Hợp đồng đã sửa');
   });
 
+  it('BE-22: chiết khấu của dòng hợp đồng chỉ để hiển thị, đơn bán lấy đúng giá khung và không giảm lần hai', async () => {
+    const draft = await contracts.create(nv, {
+      type: 'SALE',
+      customerId,
+      title: 'Hợp đồng có chiết khấu',
+      validFrom: today,
+      lines: [{ materialId: CAP, quantity: 10, unitPrice: 90_000, discountPercent: 10 }],
+    });
+    expect(draft).toMatchObject({ value: 990_000, lines: [{ unitPrice: 90_000, discountPercent: 10, lineAmount: 900_000 }] });
+    await contracts.confirm(nv, draft.id, { revision: draft.revision });
+    const order = await orders.create(nv, { contractId: draft.id, priceListId, lines: [{ materialId: CAP, quantity: 1 }] });
+    expect(order.lines[0]).toMatchObject({ listPrice: 90_000, unitPrice: 90_000, discountPercent: 0 });
+  });
+
   it('TC-CON-01..05: hợp đồng, đợt thanh toán; xác nhận không giữ hàng, đơn từ hợp đồng tự giữ; hợp đồng cũ huỷ thì nhả phần giữ', async () => {
     inventory.available.set('KHO-H|QA-KHO-CAP', 5);
     const draft = await contracts.create(nv, {
