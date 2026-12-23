@@ -48,6 +48,9 @@
     },
     {
       "path": "../../contracts/chat/tsconfig.lib.json"
+    },
+    {
+      "path": "../../contracts/integration/tsconfig.lib.json"
     }
   ]
 }
