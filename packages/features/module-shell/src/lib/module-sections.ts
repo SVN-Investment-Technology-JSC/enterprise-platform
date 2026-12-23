@@ -145,7 +145,7 @@ export const MODULE_SECTIONS: Readonly<Record<string, readonly ModuleSection[]>>
     { label: 'Khách của tôi', hint: 'Khách hàng', path: '/', anyOf: ['connect.inbox.view'] },
     { label: 'Khách chờ nhận', hint: 'Khách hàng · QR công ty, link chung', path: '/?view=waiting', anyOf: ['connect.inbox.shared', 'connect.inbox.manage', 'connect.customer.view_all'] },
     { label: 'Mời khách', hint: 'Nhập SĐT → link/QR 1 lần, gửi qua Zalo; khách vào hiện trong Chat', path: '/?view=invite', anyOf: ['connect.invite.manage'] },
-    { label: 'Cài đặt Khách hàng', hint: 'QR công ty, tin chào tự động', path: '/?view=settings', anyOf: ['tenant.manage'] },
+    { label: 'Cài đặt Khách hàng', hint: 'QR công ty, tin chào tự động, khách mời đồng nghiệp, khách tạo nhóm, sự kiện nhóm', path: '/?view=settings', anyOf: ['tenant.manage'] },
   ],
   shared: [
     hash('library', 'Tài liệu công ty', 'Tài liệu'),
