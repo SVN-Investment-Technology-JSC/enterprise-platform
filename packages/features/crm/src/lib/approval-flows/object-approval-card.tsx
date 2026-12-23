@@ -2,9 +2,11 @@
 
 import { OBJECT_APPROVAL_STATUS_LABELS, type ApprovalObjectKind, type ObjectApprovalInfo } from '@enterprise-platform/contracts-crm';
 import { Undo2 } from 'lucide-react';
+import { useCrm } from '../crm-context';
 import styles from '../sales.module.scss';
 import { Callout } from '../ui';
 import { ObjectApprovalFlowProgress } from './approval-flow-progress';
+import { ApprovalWaitingText, useObjectApprovalWaiting, waitingNames } from './approval-waiting';
 
 /** Xác nhận bị chặn: đang chờ duyệt, hoặc có luồng Hoạt động mà chưa duyệt xong. */
 export function approvalBlocksConfirm(approval: ObjectApprovalInfo | null | undefined): boolean {
@@ -35,6 +37,9 @@ export function ObjectApprovalCard({
   onSubmit: () => void;
   onWithdraw: () => void;
 }) {
+  const { people } = useCrm();
+  const waiting = useObjectApprovalWaiting(kind, id, approval);
+  const names = waitingNames(waiting, people);
   if (!approval) return null;
   const noun = kind === 'CONTRACT' ? 'hợp đồng' : 'đơn';
   const flow = approval.flowName ? `“${approval.flowName}”` : 'duyệt';
@@ -67,6 +72,11 @@ export function ObjectApprovalCard({
           </>
         }
       >
+        {waiting && names ? (
+          <p style={{ margin: 0 }}>
+            Đang chờ: <ApprovalWaitingText waiting={waiting} names={names} />.
+          </p>
+        ) : null}
         {approval.status === 'REJECTED'
           ? `Sửa ${noun} rồi trình duyệt lại.`
           : approval.status === 'PENDING'

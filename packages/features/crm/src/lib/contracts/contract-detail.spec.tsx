@@ -17,6 +17,7 @@ jest.mock('../crm-api', () => ({
   submitObjectApproval: jest.fn(),
   withdrawObjectApproval: jest.fn(),
   loadObjectApprovalProgress: jest.fn().mockResolvedValue(null),
+  loadObjectApprovalWaiting: jest.fn().mockResolvedValue(null),
   listCustomers: jest.fn(),
   listQuotes: jest.fn(),
   errorMessage: (cause: { message?: string }, fallback: string) => cause?.message || fallback,

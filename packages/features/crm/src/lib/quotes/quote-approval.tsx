@@ -4,9 +4,10 @@
  * Phần duyệt của màn báo giá: thanh các bước và khối duyệt (báo giá, PAKD) dưới đầu trang, cảnh báo cần duyệt trước khi
  * gửi, lịch sử duyệt và nhật ký dạng dòng thời gian, hộp ghi lý do khi khách từ chối.
  */
-import { QUOTE_STATUS_LABELS, type CrmTaskApprovalTarget, type QuoteDetail } from '@enterprise-platform/contracts-crm';
+import { QUOTE_STATUS_LABELS, type ApprovalWaiting, type CrmTaskApprovalTarget, type QuoteDetail } from '@enterprise-platform/contracts-crm';
 import { formatDateTime, toast } from '@enterprise-platform/shared-ui';
 import { useState, type ReactNode } from 'react';
+import { ApprovalWaitingText, waitingNames } from '../approval-flows/approval-waiting';
 import { CrmDialog, Field } from '../components/crm-ui';
 import { businessPlanAction } from '../crm-api';
 import { useCrm } from '../crm-context';
@@ -20,9 +21,9 @@ import { approvalFlowEntries, historyFlowEntry, procedureStatusText, quoteProgre
 import local from './quote-workspace.module.scss';
 
 /** Tiến độ phiên bản đang xem: Lập báo giá → Duyệt → Gửi khách → Khách phản hồi. */
-export function QuoteProgress({ detail }: { detail: QuoteDetail }) {
+export function QuoteProgress({ detail, waiting }: { detail: QuoteDetail; waiting?: ApprovalWaiting | null }) {
   const { people } = useCrm();
-  const steps = quoteProgressSteps(detail.version, (userId) => personName(people, userId), detail.approvalCheck);
+  const steps = quoteProgressSteps(detail.version, (userId) => personName(people, userId), detail.approvalCheck, waitingNames(waiting, people)?.short);
   return (
     <div className={local.progress}>
       <Steps steps={steps} aria-label={`Tiến độ phiên bản ${detail.version.versionNo}`} />
@@ -94,12 +95,15 @@ export type QuoteDecision = 'approve' | 'reject';
  */
 export function QuoteApprovalPanels({
   detail,
+  waiting,
   canDecideQuote,
   onDecideQuote,
   onReload,
   onOpenBusinessPlan,
 }: {
   detail: QuoteDetail;
+  /** Người đang phải duyệt báo giá; rỗng thì hiện câu chung. */
+  waiting?: ApprovalWaiting | null;
   /** Người xem được duyệt trực tiếp báo giá này (theo `quoteActions`). */
   canDecideQuote: boolean;
   onDecideQuote: (decision: QuoteDecision, comment: string) => Promise<void>;
@@ -112,6 +116,7 @@ export function QuoteApprovalPanels({
   const version = detail.version;
   const isCurrent = version.versionNo === detail.currentVersion;
   const awaiting = detail.awaitingMyApproval ?? null;
+  const names = waitingNames(waiting, people);
   const panels: ReactNode[] = [];
 
   // Báo giá.
@@ -140,7 +145,9 @@ export function QuoteApprovalPanels({
             ? `Bạn, trên Quy trình${mine?.procedureInstanceCode ? ` (hồ sơ ${mine.procedureInstanceCode})` : ''}`
             : creating
               ? 'Hồ sơ Quy trình đang được tạo; vui lòng tải lại sau ít phút.'
-              : procedureStatusText(detail.procedure) ?? 'Người có quyền duyệt báo giá'
+              : waiting && names
+                ? <ApprovalWaitingText waiting={waiting} names={names} />
+                : procedureStatusText(detail.procedure) ?? 'Người có quyền duyệt báo giá'
         }
         reasons={
           pending
@@ -244,10 +251,10 @@ export function QuoteApprovalPanels({
 }
 
 /** Lịch sử duyệt (mới nhất ở trên) và nhật ký mọi thao tác của báo giá. */
-export function QuoteHistory({ detail }: { detail: QuoteDetail }) {
+export function QuoteHistory({ detail, waiting }: { detail: QuoteDetail; waiting?: ApprovalWaiting | null }) {
   const { people } = useCrm();
   const nameOf = (userId: string | null | undefined) => personName(people, userId);
-  const approvals = approvalFlowEntries(detail, nameOf, formatDateTime);
+  const approvals = approvalFlowEntries(detail, nameOf, formatDateTime, waitingNames(waiting, people)?.short);
   const log = [...detail.history].reverse().map((entry) => historyFlowEntry(entry, nameOf, formatDateTime));
   return (
     <div className={local.historyGrid}>

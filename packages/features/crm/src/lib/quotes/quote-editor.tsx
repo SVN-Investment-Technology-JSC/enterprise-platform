@@ -92,6 +92,7 @@ import {
 } from './quote-seller.model';
 import { useSalesOrganization, useSalesOrganizations } from './use-sales-organizations';
 import { QuoteApprovalFlowProgress } from '../approval-flows/approval-flow-progress';
+import { useQuoteApprovalWaiting } from '../approval-flows/approval-waiting';
 import {
   ApprovalCheckCallout,
   BUSINESS_PLAN_SECTION_ID,
@@ -206,6 +207,7 @@ export function QuoteEditor({
   const [sellerFieldErrors, setSellerFieldErrors] = useState<Partial<Record<SellerField, string>>>({});
   const { organizations } = useSalesOrganizations();
   const [customer, setCustomer] = useState<CustomerDetail | null>(null);
+  const waiting = useQuoteApprovalWaiting(detail);
   const lookups = useQuoteFormLookups();
   // Ô của cột thêm nhanh lưu ngay khi rời ô: xếp hàng để hai lần lưu liên tiếp luôn dùng `revision` mới nhất.
   const detailRef = useRef<QuoteDetail | undefined>(undefined);
@@ -697,10 +699,11 @@ export function QuoteEditor({
         }
         actions={headerActions}
       />
-      <QuoteProgress detail={detail} />
+      <QuoteProgress detail={detail} waiting={waiting} />
       <QuoteApprovalFlowProgress detail={detail} />
       <QuoteApprovalPanels
         detail={detail}
+        waiting={waiting}
         canDecideQuote={actions.includes('approve')}
         onDecideQuote={decideQuote}
         onReload={() => void load(viewing)}
@@ -885,7 +888,7 @@ export function QuoteEditor({
             </section>
           </div>
         ) : null}
-        {section === 'history' ? <QuoteHistory detail={detail} /> : null}
+        {section === 'history' ? <QuoteHistory detail={detail} waiting={waiting} /> : null}
       </div>
     </Card>
   );

@@ -9,9 +9,12 @@ jest.mock('../sales.module.scss', () => ({ __esModule: true, default: new Proxy(
 jest.mock('./approval-flows.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
 jest.mock('@enterprise-platform/shared-ui', () => ({ toast: { success: jest.fn(), error: jest.fn() } }));
 const mockProgress = jest.fn();
+const mockWaiting = jest.fn();
 jest.mock('../crm-api', () => ({
   loadObjectApprovalProgress: (...args: unknown[]) => mockProgress(...args),
   loadQuoteApprovalProgress: jest.fn(),
+  loadObjectApprovalWaiting: (...args: unknown[]) => mockWaiting(...args),
+  listPeople: jest.fn().mockResolvedValue([]),
 }));
 
 const info = (patch: Partial<ObjectApprovalInfo> = {}): ObjectApprovalInfo => ({
@@ -37,6 +40,7 @@ const progress: ApprovalProgress = {
 beforeEach(() => {
   jest.clearAllMocks();
   mockProgress.mockResolvedValue(progress);
+  mockWaiting.mockResolvedValue(null);
 });
 
 describe('approvalBlocksConfirm', () => {
@@ -88,5 +92,24 @@ describe('ObjectApprovalCard', () => {
   it('không có thông tin duyệt (chưa có luồng, chưa từng trình): không hiện gì', () => {
     const { container } = render(<ObjectApprovalCard {...props} approval={null} />);
     expect(container.innerHTML).toBe('');
+  });
+
+  it('đang chờ duyệt: hiện tên người và bước; không chờ thì không hỏi máy chủ; lỗi thì giữ câu chung', async () => {
+    mockWaiting.mockResolvedValue({ source: 'PROCEDURE', stepName: 'Giám đốc duyệt', approvers: [{ userId: null, label: 'Lê Chi' }] });
+    const { rerender } = render(<ObjectApprovalCard {...props} approval={info({ status: 'PENDING', instanceId: 'i1' })} />);
+    expect(await screen.findByText('Lê Chi')).toBeTruthy();
+    expect(screen.getByText(/bước Giám đốc duyệt/)).toBeTruthy();
+    expect(mockWaiting).toHaveBeenCalledWith('CONTRACT', 'k1');
+
+    mockWaiting.mockClear();
+    rerender(<ObjectApprovalCard {...props} approval={info({ status: 'APPROVED', instanceId: 'i1' })} />);
+    expect(mockWaiting).not.toHaveBeenCalled();
+    expect(screen.queryByText('Lê Chi')).toBeNull();
+
+    mockWaiting.mockRejectedValue(new Error('503'));
+    rerender(<ObjectApprovalCard {...props} approval={info({ status: 'PENDING', instanceId: 'i1' })} />);
+    await waitFor(() => expect(mockWaiting).toHaveBeenCalled());
+    expect(screen.queryByText(/bước Giám đốc duyệt/)).toBeNull();
+    expect(screen.getByText(/hợp đồng đang được duyệt theo quy trình/)).toBeTruthy();
   });
 });

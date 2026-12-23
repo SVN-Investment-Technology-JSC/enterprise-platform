@@ -73,6 +73,7 @@ import type {
   ApprovalFlowStatus,
   ApprovalFlowSummary,
   ApprovalProgress,
+  ApprovalWaiting,
   SaveApprovalFlowRequest,
   ApprovalBinding,
   ApprovalKind,
@@ -486,6 +487,15 @@ export const loadQuoteApprovalProgress = (quoteId: string, versionNo?: number) =
   request<{ progress: ApprovalProgress | null }>(`/quotes/${encodeURIComponent(quoteId)}/approval-progress${toQuery({ versionNo })}`, {
     cache: 'no-store',
   }).then((result) => result.progress ?? null);
+/** Đang chờ ai duyệt; rỗng khi không chờ duyệt hoặc máy chủ không xác định được người. */
+export const loadQuoteApprovalWaiting = (quoteId: string, versionNo?: number) =>
+  request<{ waiting: ApprovalWaiting | null }>(`/quotes/${encodeURIComponent(quoteId)}/approval-waiting${toQuery({ versionNo })}`, {
+    cache: 'no-store',
+  }).then((result) => result.waiting ?? null);
+export const loadObjectApprovalWaiting = (kind: 'CONTRACT' | 'ORDER', id: string) =>
+  request<{ waiting: ApprovalWaiting | null }>(`/${kind === 'CONTRACT' ? 'contracts' : 'orders'}/${encodeURIComponent(id)}/approval-waiting`, {
+    cache: 'no-store',
+  }).then((result) => result.waiting ?? null);
 /** Trình duyệt, thu hồi và tiến trình duyệt của hợp đồng bán, đơn bán (Quy trình duyệt của Kinh doanh). */
 export const submitObjectApproval = (kind: 'CONTRACT' | 'ORDER', id: string) =>
   send<ContractDetail | SalesOrderDetail>('POST', `/${kind === 'CONTRACT' ? 'contracts' : 'orders'}/${encodeURIComponent(id)}/submit-approval`);
