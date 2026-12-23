@@ -204,5 +204,152 @@ integration('SVN Connect: nhóm nâng cao (PostgreSQL tạm)', () => {
     const o = await h.staff.chatFor(owner);
     await rejects(o.chat.groups.info(o.tenantId, o.viewer, direct?.id), 409);
   });
+
+  /* ----------------------------- Đợt 23/12: giải tán, rời nhóm, đọc hết, tên gợi nhớ, đang gõ ----------------------------- */
+
+  it('giải tán: chỉ trưởng nhóm; lịch sử còn đọc (kèm dissolvedAt, tin hệ thống); gửi/sửa/thu hồi/cảm xúc/ghim/thêm người/thiết lập/tải tệp/link mời đều 403; báo mọi thành viên', async () => {
+    const { owner, member, c1, c2, group, sv } = await setup();
+    const o = await sv(owner);
+    const m = await sv(member);
+    const sent = await h.customers.chat.send(A().id, c1.viewer, group.id, { body: 'trước khi giải tán' });
+    const mine = await o.chat.send(o.tenantId, o.viewer, group.id, { body: 'của trưởng nhóm' });
+    const invite = await h.staff.createInvitation(owner, { kind: 'group', groupConversationId: group.id }, A().slug);
+    // Phó nhóm, thành viên, khách, nhân viên quản lý nhóm không phải trưởng nhóm: 403.
+    await o.chat.groups.setRole(o.tenantId, o.viewer, group.id, c2.id, 'deputy');
+    await rejects(h.customers.chat.groups.dissolve(A().id, c2.viewer, group.id), 403);
+    await rejects(m.chat.groups.dissolve(m.tenantId, m.viewer, group.id), 403);
+    const manager = await h.staff.chatFor(A().staff.manager);
+    await rejects(manager.chat.groups.dissolve(manager.tenantId, manager.viewer, group.id), 403);
+    await A().pool.query('DELETE FROM integration_schema.outbox_events');
+    await o.chat.groups.dissolve(o.tenantId, o.viewer, group.id);
+    await o.chat.groups.dissolve(o.tenantId, o.viewer, group.id);
+    // Đọc lại được: danh sách của khách có nhóm kèm dissolvedAt, trang tin có tin hệ thống cuối cùng.
+    const listed = (await h.customers.list(c1.principal)).items.find((c) => c.id === group.id);
+    expect(listed?.dissolvedAt).toEqual(expect.any(String));
+    const page = await h.customers.chat.page(A().id, c1.viewer, group.id, {});
+    expect(page.conversation.dissolvedAt).toEqual(expect.any(String));
+    expect(page.messages.at(-1)).toMatchObject({ kind: 'system', senderId: owner.userId, systemEvent: { type: 'group.dissolved' }, body: 'Trưởng nhóm đã giải tán nhóm' });
+    expect(page.messages.map((x) => x.id)).toContain(sent.message.id);
+    expect((await o.chat.groups.info(o.tenantId, o.viewer, group.id)).members).toHaveLength(4);
+    expect((await h.staff.conversation(owner, group.id)).dissolvedAt).toEqual(expect.any(String));
+    // Ghi: 403 với câu tiếng Việt.
+    const dissolved = /giải tán/;
+    for (const attempt of [
+      h.customers.chat.send(A().id, c1.viewer, group.id, { body: 'còn gửi được?' }),
+      o.chat.send(o.tenantId, o.viewer, group.id, { body: 'còn gửi được?' }),
+      o.chat.edit(o.tenantId, o.viewer, mine.message.id, 'sửa', []),
+      o.chat.recall(o.tenantId, o.viewer, mine.message.id),
+      h.customers.chat.react(A().id, c1.viewer, mine.message.id, 'like'),
+      o.chat.pin(o.tenantId, o.viewer, sent.message.id, true),
+      o.chat.groups.updateSettings(o.tenantId, o.viewer, group.id, { membersPost: false }),
+      o.chat.groups.rename(o.tenantId, o.viewer, group.id, 'Tên mới'),
+      o.chat.groups.createPoll(o.tenantId, o.viewer, group.id, { question: 'Hỏi?', options: ['a', 'b'] }),
+      h.staff.updateGroup(owner, group.id, { addStaffUserIds: [A().staff.agent.userId] }),
+      h.staff.initiateAttachment(owner, group.id, { fileName: 'a.pdf', contentType: 'application/pdf', sizeBytes: 10 }),
+      h.customers.initiateAttachment(c1.principal, { conversationId: group.id, fileName: 'a.png', contentType: 'image/png', sizeBytes: 10 }),
+      h.staff.createInvitation(owner, { kind: 'group', groupConversationId: group.id }, A().slug),
+    ]) {
+      const error = await attempt.then(() => null, (e: { getStatus?: () => number; message?: string }) => e);
+      expect(error?.getStatus?.()).toBe(403);
+      expect(error?.message).toMatch(dissolved);
+    }
+    // Tuỳ chọn riêng và đánh dấu đã đọc vẫn được; link mời cũ đã thu hồi.
+    await h.customers.chat.updatePrefs(A().id, c1.viewer, group.id, { pinned: true });
+    await h.customers.chat.markRead(A().id, c1.viewer, group.id);
+    await rejects(h.auth.startGuest({ tenantCode: A().slug, invitationCode: invite.code, displayName: 'Muộn' }, CTX(freshIp())), 404);
+    // Mọi khách của nhóm được báo làm mới; có nhật ký.
+    const changed = (await A().pool.query<{ payload: { payload: { change: string; customerRecipientIds: string[] } } }>(`SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'connect.conversation.changed'`)).rows.map((r) => r.payload.payload);
+    expect(changed.some((p) => p.change === 'conversation' && [c1.id, c2.id].every((id) => p.customerRecipientIds.includes(id)))).toBe(true);
+    expect((await A().pool.query(`SELECT count(*)::int AS n FROM connect_schema.audit_logs WHERE action = 'group.dissolve' AND target_id = $1`, [group.id])).rows[0].n).toBe(1);
+    // Khách là trưởng nhóm cũng giải tán được (đường của khách).
+    const second = await setup();
+    const so = await sv(second.owner);
+    await so.chat.groups.transferOwner(so.tenantId, so.viewer, second.group.id, second.c1.id);
+    await h.customers.chat.groups.dissolve(A().id, second.c1.viewer, second.group.id);
+    expect((await h.customers.chat.conversationViews(A().id, second.c2.viewer, [second.group.id]))[0].dissolvedAt).toEqual(expect.any(String));
+  });
+
+  it('nhân viên rời nhóm: thành viên rời được (mất quyền đọc), trưởng nhóm 409 tới khi nhường quyền; không rời hội thoại 1-1; nhóm đã giải tán thì ai cũng rời được', async () => {
+    const { owner, member, c1, group, sv } = await setup();
+    const o = await sv(owner);
+    const m = await sv(member);
+    const leaveError = await o.chat.groups.leave(o.tenantId, o.viewer, group.id).then(() => null, (e: { getStatus?: () => number; message?: string }) => e);
+    expect(leaveError?.getStatus?.()).toBe(409);
+    expect(leaveError?.message).toMatch(/nhường quyền trưởng nhóm/);
+    await m.chat.groups.leave(m.tenantId, m.viewer, group.id);
+    await rejects(m.chat.page(m.tenantId, m.viewer, group.id, {}), 404);
+    expect((await o.chat.groups.info(o.tenantId, o.viewer, group.id)).members.map((x) => x.userId)).not.toContain(member.userId);
+    await rejects(m.chat.groups.leave(m.tenantId, m.viewer, group.id), 404);
+    // Khách là trưởng nhóm cũng phải nhường quyền trước.
+    await o.chat.groups.transferOwner(o.tenantId, o.viewer, group.id, c1.id);
+    await rejects(h.customers.leave(c1.principal, group.id), 409);
+    await o.chat.groups.leave(o.tenantId, o.viewer, group.id).catch(() => undefined);
+    const direct = (await h.customers.list(c1.principal)).items.find((i) => i.kind === 'direct');
+    await rejects(o.chat.groups.leave(o.tenantId, o.viewer, direct?.id), 409);
+    // Nhóm đã giải tán: trưởng nhóm (khách) rời được.
+    await h.customers.chat.groups.dissolve(A().id, c1.viewer, group.id);
+    await h.customers.leave(c1.principal, group.id);
+    expect((await h.customers.list(c1.principal)).items.map((i) => i.id)).not.toContain(group.id);
+  });
+
+  it('nhân viên "đọc hết": hội thoại khách trong danh sách chat của mình + nhóm mình là thành viên; không chạm mốc đọc của người khác', async () => {
+    const { owner, member, c1, c2, group, sv } = await setup();
+    const o = await sv(owner);
+    const direct = (await h.customers.list(c1.principal)).items.find((i) => i.kind === 'direct');
+    await h.customers.chat.send(A().id, c1.viewer, direct?.id as string, { body: 'chào người phụ trách' });
+    await h.customers.chat.send(A().id, c2.viewer, group.id, { body: 'chào cả nhóm' });
+    expect((await o.chat.conversationViews(o.tenantId, o.viewer, [direct?.id as string, group.id])).every((v) => v.unreadCount > 0)).toBe(true);
+    expect((await h.staff.readAll(owner)).count).toBe(2);
+    expect((await o.chat.conversationViews(o.tenantId, o.viewer, [direct?.id as string, group.id])).every((v) => v.unreadCount === 0)).toBe(true);
+    const m = await sv(member);
+    expect((await m.chat.conversationViews(m.tenantId, m.viewer, [group.id]))[0].unreadCount).toBe(1);
+    expect((await h.staff.readAll(owner)).count).toBe(0);
+  });
+
+  it('tên gợi nhớ 1-1: mỗi người xem một tên riêng (nhân viên đặt cho khách, khách đặt cho hội thoại), trả trong danh sách/trang tin; xoá bằng rỗng; nhóm và >60 ký tự 400', async () => {
+    const { owner, c1, group, sv } = await setup();
+    const o = await sv(owner);
+    const direct = (await h.customers.list(c1.principal)).items.find((i) => i.kind === 'direct');
+    const id = direct?.id as string;
+    expect(direct?.alias).toBeNull();
+    await A().pool.query('DELETE FROM integration_schema.outbox_events');
+    expect((await o.chat.updatePrefs(o.tenantId, o.viewer, id, { alias: '  Anh   Ba  Kho  ' })).alias).toBe('Anh Ba Kho');
+    expect((await h.customers.chat.updatePrefs(A().id, c1.viewer, id, { alias: 'Công ty bán sắt' })).alias).toBe('Công ty bán sắt');
+    expect((await h.staff.conversation(owner, id)).alias).toBe('Anh Ba Kho');
+    expect((await h.customers.chat.page(A().id, c1.viewer, id, {})).conversation.alias).toBe('Công ty bán sắt');
+    expect((await h.customers.list(c1.principal)).items.find((i) => i.id === id)?.alias).toBe('Công ty bán sắt');
+    // Nhân viên khác không thấy tên gợi nhớ của người phụ trách.
+    const agent = await h.staff.chatFor(A().staff.agent);
+    expect((await agent.chat.conversationViews(agent.tenantId, agent.viewer, [id]))[0].alias).toBeNull();
+    await rejects(o.chat.updatePrefs(o.tenantId, o.viewer, group.id, { alias: 'Nhóm' }), 400);
+    await rejects(o.chat.updatePrefs(o.tenantId, o.viewer, id, { alias: 'x'.repeat(61) }), 400);
+    expect((await o.chat.updatePrefs(o.tenantId, o.viewer, id, { alias: '' })).alias).toBeNull();
+    expect((await o.chat.updatePrefs(o.tenantId, o.viewer, id, { alias: 'Lại' })).alias).toBe('Lại');
+    expect((await o.chat.updatePrefs(o.tenantId, o.viewer, id, { alias: null })).alias).toBeNull();
+    // Báo các thiết bị khác của chính người đặt làm mới (khách: phòng riêng của khách đó).
+    const changes = (await A().pool.query<{ payload: { payload: { actorId: string; customerRecipientIds: string[] } } }>(`SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'connect.conversation.changed'`)).rows.map((r) => r.payload.payload);
+    expect(changes.some((p) => p.actorId === c1.id && p.customerRecipientIds.length === 1 && p.customerRecipientIds[0] === c1.id)).toBe(true);
+  });
+
+  it('"đang gõ" của nhân viên: khách + nhân viên khác cùng hội thoại (trừ mình); khách chưa thấy nhân viên đó thì visibleToCustomers=false; ngoài phạm vi 404; nhóm đã giải tán 404', async () => {
+    const { owner, member, c1, c2, group, sv } = await setup();
+    const o = await sv(owner);
+    const inGroup = await o.chat.staffTypingAudience(o.tenantId, o.viewer, group.id);
+    expect([...inGroup.customers].sort()).toEqual([c1.id, c2.id].sort());
+    expect(inGroup.staffUserIds).toEqual([member.userId]);
+    expect(inGroup).toMatchObject({ name: 'Trưởng nhóm', visibleToCustomers: true });
+    const direct = (await h.customers.list(c1.principal)).items.find((i) => i.kind === 'direct')?.id as string;
+    expect(await o.chat.staffTypingAudience(o.tenantId, o.viewer, direct)).toMatchObject({ customers: [c1.id], visibleToCustomers: true });
+    // Đồng nghiệp xem tất cả nhưng chưa nhắn trong hội thoại 1-1: khách không được biết là ai.
+    const agent = await h.staff.chatFor(A().staff.agent);
+    expect(await agent.chat.staffTypingAudience(agent.tenantId, agent.viewer, direct)).toMatchObject({ customers: [c1.id], staffUserIds: [owner.userId], visibleToCustomers: false });
+    await agent.chat.send(agent.tenantId, agent.viewer, direct, { body: 'tôi hỗ trợ thêm' });
+    expect((await agent.chat.staffTypingAudience(agent.tenantId, agent.viewer, direct)).visibleToCustomers).toBe(true);
+    const outsider = await h.staff.chatFor(await A().newStaff('Ngoài phạm vi', [], ['connect.inbox.view']));
+    await rejects(outsider.chat.staffTypingAudience(outsider.tenantId, outsider.viewer, direct), 404);
+    await o.chat.groups.dissolve(o.tenantId, o.viewer, group.id);
+    await rejects(o.chat.staffTypingAudience(o.tenantId, o.viewer, group.id), 404);
+    expect(await h.customers.typingRecipients(A().id, c1.id, group.id)).toBeNull();
+  });
 });
 void ({} as TestTenant);

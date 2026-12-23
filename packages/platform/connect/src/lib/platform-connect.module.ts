@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createPostgresPool } from '@enterprise-platform/adapter-database';
 import { S3ObjectStorage, tenantStorageOptions } from '@enterprise-platform/adapter-storage';
-import { PlatformIdentityModule, PlatformIdentityService, TenantCoreAccess, TenantLimitGate, TurnstileService } from '@enterprise-platform/platform-identity';
+import { hashPassword, PlatformIdentityModule, PlatformIdentityService, TenantCoreAccess, TenantLimitGate, TurnstileService, verifyPassword } from '@enterprise-platform/platform-identity';
 import { Inject, Logger, Module, type OnModuleDestroy } from '@nestjs/common';
 import { ConnectAdminController } from './connect-admin.controller.js';
 import { ConnectAuthService } from './connect-auth.service.js';
@@ -17,6 +17,7 @@ import { ConnectCallController } from './connect-call.controller.js';
 import { ConnectCallService } from './connect-call.service.js';
 import { ConnectMessaging } from './connect-messaging.js';
 import { ConnectOtpService, type CaptchaGate, type ChannelAvailability } from './connect-otp.service.js';
+import { ConnectPasswordService } from './connect-password.service.js';
 import { ConnectPlatformStore } from './connect-platform-store.js';
 import { rateStoreFromEnv, type RateStore } from './connect-rate-limiter.js';
 import { ConnectSecrets, hashingSecrets } from './connect-secrets.js';
@@ -118,6 +119,13 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
       inject: ['CONNECT_DATABASES', ConnectPlatformStore, 'CONNECT_LIMITS', ConnectOtpService, CustomerTokens, IdentityTokens, 'CONNECT_CAPTCHA'],
       useFactory: (databases: ConnectDatabases, platform: ConnectPlatformStore, limits: ConnectLimits, otp: ConnectOtpService, tokens: CustomerTokens, identityTokens: IdentityTokens, captcha: CaptchaGate) =>
         new ConnectAuthService(databases, platform, limits, otp, tokens, identityTokens, captcha.siteKey),
+    },
+    {
+      // Khách đăng nhập bằng số điện thoại + mật khẩu (mật khẩu theo từng doanh nghiệp; băm scrypt như mật khẩu nhân viên).
+      provide: ConnectPasswordService,
+      inject: ['CONNECT_DATABASES', ConnectPlatformStore, ConnectOtpService, ConnectAuthService, 'CONNECT_CAPTCHA'],
+      useFactory: (databases: ConnectDatabases, platform: ConnectPlatformStore, otp: ConnectOtpService, auth: ConnectAuthService, captcha: CaptchaGate) =>
+        new ConnectPasswordService(databases, platform, otp, auth, captcha, { hash: hashPassword, verify: verifyPassword }, portalOriginFromEnv()),
     },
     {
       provide: ConnectMaintenance,

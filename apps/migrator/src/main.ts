@@ -55,6 +55,7 @@ async function main() {
     await migrate(platform, 'platform-core', '0032-mobile-app-version', 'platform/0032-mobile-app-version.sql', platformApplied);
     await migrate(platform, 'platform-core', '0033-google-drive-app', 'platform/0033-google-drive-app.sql', platformApplied);
     await migrate(platform, 'platform-core', '0034-connect-ip-goc', 'platform/0034-connect-ip-goc.sql', platformApplied);
+    await migrate(platform, 'platform-core', '0035-connect-dang-nhap-mat-khau', 'platform/0035-connect-dang-nhap-mat-khau.sql', platformApplied);
     await migrateTenantCoreSchemas(platform);
     await processProvisioningJobs(platform);
     await upgradeActiveEntitlements(platform);
