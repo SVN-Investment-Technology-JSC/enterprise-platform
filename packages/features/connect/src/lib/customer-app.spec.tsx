@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { CustomerPortalApp, deviceKind, openAppHref, previewText, sortConversations } from './customer-app';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { CustomerPortalApp, deviceKind, handoffCode, openAppHref, patchConversation, previewText, sortConversations, unreadConversationCount } from './customer-app';
 
 jest.mock('./customer-notify', () => ({ NotifyPrefs: () => null, NotifyPrompt: () => null, refreshBrowserSubscription: () => Promise.resolve(), unsubscribeBrowserNotifications: () => Promise.resolve() }));
 jest.mock('./connect-realtime', () => ({ useConnectRealtime: () => undefined }));
@@ -18,10 +18,19 @@ jest.mock('./connect-api', () => ({
   ConnectApiError: class extends Error {},
   createBackend: jest.fn(),
   createGroupApi: () => ({ avatarUrl: () => Promise.reject(new Error('404')) }),
-  customerApi: { portal: jest.fn(), startGuest: jest.fn(), me: jest.fn(), refresh: jest.fn(), staffAvatar: jest.fn() },
+  customerApi: {
+    portal: jest.fn(), startGuest: jest.fn(), me: jest.fn(), refresh: jest.fn(), staffAvatar: jest.fn(),
+    passwordStatus: jest.fn(() => Promise.resolve({ hasPassword: true, loginPhone: '+84901234567', suggestedPhone: null, canResetWithoutCurrent: false })),
+    setPassword: jest.fn(), sessions: jest.fn(() => Promise.resolve([])), notifications: jest.fn(() => Promise.reject(new Error('x'))),
+    updateConversation: jest.fn(() => Promise.resolve({})), readAll: jest.fn(() => Promise.resolve({ count: 2 })), deleteConversation: jest.fn(() => Promise.resolve()),
+    clearHistory: jest.fn(() => Promise.resolve()), leave: jest.fn(() => Promise.resolve()), dissolve: jest.fn(() => Promise.resolve()), handoff: jest.fn(),
+  },
 }));
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { customerApi, createBackend } = require('./connect-api') as { customerApi: { portal: jest.Mock; startGuest: jest.Mock; me: jest.Mock }; createBackend: jest.Mock };
+const { customerApi, createBackend } = require('./connect-api') as {
+  customerApi: { portal: jest.Mock; startGuest: jest.Mock; me: jest.Mock; passwordStatus: jest.Mock; updateConversation: jest.Mock; readAll: jest.Mock; deleteConversation: jest.Mock; handoff: jest.Mock };
+  createBackend: jest.Mock;
+};
 
 const info = (over: Record<string, unknown> = {}) => ({
   tenantCode: 'cty-a', tenantName: 'Công ty A', logoUrl: null, channels: { zalo: false }, captchaSiteKey: null,
@@ -116,7 +125,10 @@ const conversation = (over: Record<string, unknown>) => ({
 const last = (senderId: string, excerpt: string, extra: Record<string, unknown> = {}) => ({ id: 'x', senderId, kind: 'text', excerpt, attachmentCount: 0, hasImage: false, isDeleted: false, systemEvent: null, createdAt: '2026-12-20T09:00:00Z', ...extra });
 
 describe('Cổng khách: danh sách hội thoại như chat nội bộ', () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+  });
 
   it('xem trước tin: "Bạn: …" cho tin của mình, "<Tên>: …" cho người khác, ảnh/tệp/thu hồi có chữ rõ', () => {
     expect(previewText(conversation({ lastMessage: last('me', 'Cảm ơn em') }) as never, 'me')).toBe('Bạn: Cảm ơn em');
@@ -154,7 +166,7 @@ describe('Cổng khách: danh sách hội thoại như chat nội bộ', () => {
     expect(await screen.findByText('Chọn một cuộc trò chuyện')).toBeTruthy();
     fireEvent.change(screen.getByRole('textbox', { name: 'Tìm cuộc trò chuyện' }), { target: { value: 'phuc thinh' } });
     expect(screen.queryByText('Hồ Thọ: Em gửi báo giá')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Nhóm Phúc Thịnh/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Nhóm Phúc Thịnh/ }));
     expect(await screen.findByText('Đang mở g1')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Quay lại danh sách' }));
     await waitFor(() => expect(screen.queryByText('Đang mở g1')).toBeNull());
@@ -169,5 +181,186 @@ describe('Cổng khách: danh sách hội thoại như chat nội bộ', () => {
     expect(await screen.findByText(/Mất kết nối\./)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Thử lại' }));
     expect(await screen.findByText('Đang mở only')).toBeTruthy();
+  });
+});
+
+/** Máy chủ giả có trạng thái: tuỳ chọn khách đổi được trả lại ở lần tải danh sách sau (như máy chủ thật). */
+const enter = (items: unknown[]) => {
+  customerApi.me.mockResolvedValue({ id: 'me', displayName: 'Anh Nam' });
+  customerApi.portal.mockResolvedValue(info({ tenantName: 'Công ty A' }));
+  const server = { items: items as Array<{ id: string }> };
+  const markRead = jest.fn(async (id: string) => {
+    server.items = server.items.map((c) => (c.id === id ? { ...c, unreadCount: 0, markedUnread: false } : c));
+  });
+  customerApi.updateConversation.mockImplementation(async (id: string, patch: { hidden?: boolean }) => {
+    server.items = server.items.filter((c) => !(c.id === id && patch.hidden)).map((c) => (c.id === id ? patchConversation(c as never, patch) : c));
+    return {};
+  });
+  customerApi.deleteConversation.mockImplementation(async (id: string) => {
+    server.items = server.items.filter((c) => c.id !== id);
+  });
+  createBackend.mockReturnValue({ conversations: jest.fn(async () => ({ items: server.items, unreadTotal: 0 })), markRead });
+  return { markRead, server };
+};
+const twoChats = () => [
+  conversation({ id: 'c1', lastMessage: last('s1', 'Em gửi báo giá'), unreadCount: 2 }),
+  conversation({ id: 'g1', kind: 'group', title: 'Nhóm Phúc Thịnh', memberCount: 4, myRole: 'owner', lastMessage: last('me', 'Đã nhận'), lastMessageAt: '2026-12-19T09:00:00Z', markedUnread: true }),
+];
+const menuLabels = () => screen.getAllByRole('menuitem').map((item) => item.textContent?.trim());
+
+describe('Cổng khách: menu của từng cuộc như chat nội bộ', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+  });
+
+  it('nút "…": đúng mục và thứ tự của chat nội bộ (1-1 có tên gợi nhớ; nhóm của trưởng nhóm có Rời nhóm, Giải tán nhóm); Ghim áp ngay', async () => {
+    enter(twoChats());
+    render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Tuỳ chọn cuộc trò chuyện Công ty A' }));
+    expect(menuLabels()).toEqual(['Ghim hội thoại', 'Đánh dấu đã đọc', 'Đổi tên gợi nhớ', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá lịch sử trò chuyện', 'Xoá hội thoại']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ghim hội thoại' }));
+    await waitFor(() => expect(customerApi.updateConversation).toHaveBeenCalledWith('c1', { pinned: true }));
+    expect(screen.getAllByLabelText('Đã ghim').length).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Tuỳ chọn cuộc trò chuyện Nhóm Phúc Thịnh' }));
+    expect(menuLabels()).toEqual(['Ghim hội thoại', 'Đánh dấu đã đọc', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá lịch sử trò chuyện', 'Xoá hội thoại', 'Rời nhóm', 'Giải tán nhóm']);
+  });
+
+  it('chuột phải: Tắt thông báo có hạn (menu con 1 giờ / 4 giờ / 8:00 sáng mai / đến khi mở lại)', async () => {
+    enter(twoChats());
+    render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
+    await screen.findByText('Hồ Thọ: Em gửi báo giá');
+    fireEvent.contextMenu(screen.getAllByRole('listitem')[0], { clientX: 30, clientY: 40 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tắt thông báo' }));
+    expect(await screen.findByRole('menuitem', { name: 'Trong 4 giờ' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Trong 1 giờ' }));
+    await waitFor(() => expect(customerApi.updateConversation).toHaveBeenCalledWith('c1', { muted: true, mutedUntil: expect.any(String) }));
+    const until = (customerApi.updateConversation.mock.calls[0] as unknown as [string, { mutedUntil: string }])[1].mutedUntil;
+    expect(Math.abs(Date.parse(until) - Date.now() - 3_600_000)).toBeLessThan(60_000);
+    expect(screen.getAllByLabelText('Đã tắt thông báo').length).toBe(1);
+  });
+
+  it('Đổi tên gợi nhớ: hộp của chat nội bộ, tên mới hiện trên dòng; tìm theo tên gợi nhớ', async () => {
+    enter(twoChats());
+    render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Tuỳ chọn cuộc trò chuyện Công ty A' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Đổi tên gợi nhớ' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Đổi tên gợi nhớ' });
+    fireEvent.change(within(dialog).getByLabelText('Tên gợi nhớ'), { target: { value: 'Chị An bán hàng' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu' }));
+    await waitFor(() => expect(customerApi.updateConversation).toHaveBeenCalledWith('c1', { alias: 'Chị An bán hàng' }));
+    expect(await screen.findByRole('button', { name: /^Chị An bán hàng/ })).toBeTruthy();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Tìm cuộc trò chuyện' }), { target: { value: 'chi an ban' } });
+    expect(screen.queryByText('Đã nhận')).toBeNull();
+    expect(screen.getByRole('button', { name: /^Chị An bán hàng/ })).toBeTruthy();
+  });
+
+  it('Ẩn trò chuyện bỏ dòng ngay; Xoá hội thoại hỏi lại rồi xoá', async () => {
+    enter(twoChats());
+    render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Tuỳ chọn cuộc trò chuyện Nhóm Phúc Thịnh' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ẩn trò chuyện' }));
+    await waitFor(() => expect(customerApi.updateConversation).toHaveBeenCalledWith('g1', { hidden: true }));
+    expect(screen.queryByRole('button', { name: /^Nhóm Phúc Thịnh/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Tuỳ chọn cuộc trò chuyện Công ty A' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Xoá hội thoại' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Xoá hội thoại?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xoá hội thoại' }));
+    await waitFor(() => expect(customerApi.deleteConversation).toHaveBeenCalledWith('c1'));
+    await waitFor(() => expect(screen.queryByText('Hồ Thọ: Em gửi báo giá')).toBeNull());
+  });
+
+  it('Đánh dấu chưa đọc / đã đọc; "Đánh dấu đã đọc tất cả" ở menu đầu danh sách hỏi lại khi nhiều cuộc', async () => {
+    const { markRead } = enter(twoChats());
+    render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
+    expect(await screen.findByRole('img', { name: 'Đã đánh dấu chưa đọc' })).toBeTruthy();
+    // Hai cuộc chưa đọc (một có tin, một tự đánh dấu): hỏi lại trước khi đánh dấu tất cả.
+    fireEvent.click(screen.getByRole('button', { name: 'Tuỳ chọn' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Đánh dấu đã đọc tất cả' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Đánh dấu đã đọc tất cả?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Đánh dấu đã đọc' }));
+    await waitFor(() => expect(customerApi.readAll).toHaveBeenCalled());
+    expect(await screen.findByText(/Đã đánh dấu đã đọc 2 cuộc trò chuyện\./)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tuỳ chọn cuộc trò chuyện Nhóm Phúc Thịnh' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Đánh dấu đã đọc' }));
+    await waitFor(() => expect(markRead).toHaveBeenCalledWith('g1'));
+    await waitFor(() => expect(screen.queryByRole('img', { name: 'Đã đánh dấu chưa đọc' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Tuỳ chọn cuộc trò chuyện Nhóm Phúc Thịnh' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Đánh dấu chưa đọc' }));
+    await waitFor(() => expect(customerApi.updateConversation).toHaveBeenCalledWith('g1', { markedUnread: true }));
+    expect(await screen.findByRole('img', { name: 'Đã đánh dấu chưa đọc' })).toBeTruthy();
+  });
+
+  it('chưa đặt mật khẩu: nhắc một lần ở đầu danh sách; "Để sau" nhớ theo doanh nghiệp + tài khoản; "Đặt ngay" mở biểu mẫu trong Thông báo, thiết bị', async () => {
+    customerApi.passwordStatus.mockResolvedValue({ hasPassword: false, loginPhone: null, suggestedPhone: '0901234567', canResetWithoutCurrent: true });
+    enter(twoChats());
+    const first = render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
+    expect(await screen.findByText('Đặt mật khẩu để lần sau đăng nhập bằng số điện thoại')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Để sau' }));
+    expect(screen.queryByText('Đặt mật khẩu để lần sau đăng nhập bằng số điện thoại')).toBeNull();
+    expect(localStorage.getItem('connect.password-prompt-dismissed.cty-a.me')).toBe('1');
+    first.unmount();
+
+    localStorage.clear();
+    render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Đặt ngay' }));
+    expect(await screen.findByText('Thông báo, thiết bị')).toBeTruthy();
+    expect(((await screen.findByLabelText('Số điện thoại đăng nhập')) as HTMLInputElement).value).toBe('0901234567');
+    expect(screen.getByLabelText('Mật khẩu mới')).toBeTruthy();
+    expect(screen.queryByLabelText('Mật khẩu hiện tại')).toBeNull();
+  });
+});
+
+describe('Cổng khách: đăng nhập chung với ERP', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('trang chủ có nút "Đăng nhập" dẫn tới trang đăng nhập chung của ERP', () => {
+    render(<CustomerPortalApp view="home" navigate={jest.fn()} erpLoginUrl="https://erp.svndts.com/login" />);
+    expect(screen.getByRole('link', { name: 'Đăng nhập' }).getAttribute('href')).toBe('https://erp.svndts.com/login');
+    render(<CustomerPortalApp view="home" navigate={jest.fn()} />);
+    expect(screen.getAllByRole('link', { name: 'Đăng nhập' })).toHaveLength(1);
+  });
+
+  it('mã chuyển phiên nằm ở phần # (dạng "#mã" hoặc "#code=mã")', () => {
+    expect(handoffCode('#abc123')).toBe('abc123');
+    expect(handoffCode('#code=xyz%2B1')).toBe('xyz+1');
+    expect(handoffCode('')).toBe('');
+    expect(handoffCode('#')).toBe('');
+  });
+
+  it('/dang-nhap#<mã>: xoá mã khỏi thanh địa chỉ, đổi lấy phiên rồi vào đúng doanh nghiệp (thay trang, không để lại lịch sử)', async () => {
+    window.history.replaceState(null, '', '/dang-nhap#ma-mot-lan');
+    customerApi.handoff.mockResolvedValue({ profile: { tenantCode: 'cty-a', tenantName: 'Công ty A' } });
+    const replace = jest.fn();
+    render(<CustomerPortalApp view="handoff" navigate={jest.fn()} replace={replace} />);
+    expect(window.location.hash).toBe('');
+    await waitFor(() => expect(customerApi.handoff).toHaveBeenCalledWith({ code: 'ma-mot-lan' }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/cty-a'));
+    expect(customerApi.handoff).toHaveBeenCalledTimes(1);
+  });
+
+  it('/dang-nhap mã hết hạn: báo rõ, có nút đăng nhập lại và về trang chủ', async () => {
+    window.history.replaceState(null, '', '/dang-nhap#cu');
+    const { ConnectApiError } = require('./connect-api') as { ConnectApiError: new (m: string) => Error };
+    customerApi.handoff.mockRejectedValue(Object.assign(new ConnectApiError('Mã không hợp lệ.'), { status: 401 }));
+    const navigate = jest.fn();
+    render(<CustomerPortalApp view="handoff" navigate={navigate} erpLoginUrl="https://erp.svndts.com/login" />);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Đăng nhập' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Về trang chủ' }));
+    expect(navigate).toHaveBeenCalledWith('/');
+    window.history.replaceState(null, '', '/dang-nhap');
+    render(<CustomerPortalApp view="handoff" navigate={jest.fn()} />);
+    expect((await screen.findAllByRole('alert')).some((el) => el.textContent?.includes('không hợp lệ'))).toBe(true);
+  });
+
+  it('áp tuỳ chọn tức thì và đếm cuộc chưa đọc', () => {
+    const base = conversation({ id: 'c1' }) as never;
+    const at = new Date('2026-12-23T08:00:00Z');
+    expect(patchConversation(base, { pinned: true }, at).pinnedAt).toBe(at.toISOString());
+    expect(patchConversation(base, { muted: true, mutedUntil: '2026-12-23T09:00:00Z' }, at)).toMatchObject({ muted: true, mutedUntil: '2026-12-23T09:00:00Z' });
+    expect(patchConversation(base, { alias: '' }, at).alias).toBeNull();
+    expect(unreadConversationCount([conversation({ unreadCount: 1 }), conversation({ markedUnread: true }), conversation({})] as never)).toBe(2);
   });
 });

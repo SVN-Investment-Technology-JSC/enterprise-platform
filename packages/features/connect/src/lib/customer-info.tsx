@@ -1,6 +1,6 @@
 'use client';
 
-import type { ConnectConversationView } from '@enterprise-platform/contracts-connect';
+import type { ConnectConversationView, UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
 import {
   ChatInfoChip,
   ChatInfoChips,
@@ -13,37 +13,19 @@ import {
   ChatInfoPanel,
   ChatInfoSection,
 } from '@enterprise-platform/feature-chat';
-import { Bell, BellOff, Eraser, LogOut, Pin, PinOff, Search } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { Ban, Bell, BellOff, Eraser, LogOut, PencilLine, Pin, PinOff, Search, Trash2 } from 'lucide-react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { ConnectBackend } from './connect-api';
-import { customerApi } from './connect-api';
 import styles from './connect.module.css';
 import cx from './customer-chat.module.css';
+import { isDissolved, useCustomerConversationActions, useMutePicker } from './customer-conversation-actions';
 import { GroupPanel } from './group-panel';
 import { SharedSections } from './shared-sections';
-import { Dialog } from './ui-parts';
-import ui from './ui.module.css';
-
-type Confirm = 'clear' | 'leave';
-
-const CONFIRM_TEXT: Record<Confirm, { title: string; body: string; ok: string; busy: string }> = {
-  clear: {
-    title: 'Xoá lịch sử trò chuyện?',
-    body: 'Tin nhắn cũ chỉ bị xoá ở phía bạn. Doanh nghiệp vẫn giữ lịch sử và bạn vẫn nhận tin mới.',
-    ok: 'Xoá lịch sử',
-    busy: 'Đang xoá…',
-  },
-  leave: {
-    title: 'Rời nhóm?',
-    body: 'Bạn sẽ không nhận tin của nhóm này nữa. Muốn vào lại thì cần được mời lại.',
-    ok: 'Rời nhóm',
-    busy: 'Đang rời…',
-  },
-};
 
 /**
  * Cột "Thông tin hội thoại" của KHÁCH, dựng bằng bộ khối `ChatInfo*` của chat nội bộ: ảnh + tên (nhân viên đang chat hoặc nhóm), nút nhanh
- * (tìm, tắt thông báo, ghim), nhóm (thành viên, vai trò, ghi chú, bình chọn), Ảnh/Video, Tệp, Liên kết, xoá lịch sử, rời nhóm.
+ * (tìm, tắt thông báo có hạn, ghim, đổi tên gợi nhớ ở 1-1), nhóm (thành viên, vai trò, ghi chú, bình chọn), Ảnh/Video, Tệp, Liên kết, xoá lịch sử,
+ * xoá hội thoại, rời nhóm, giải tán nhóm (trưởng nhóm). Hộp xác nhận và hộp đổi tên gợi nhớ là của chat nội bộ.
  * KHÔNG có thông tin nội bộ của doanh nghiệp (người phụ trách, ghi chú nội bộ, nhãn, chia sẻ) và không có số điện thoại của khách khác.
  */
 export function CustomerInfoPanel({
@@ -56,7 +38,7 @@ export function CustomerInfoPanel({
   picture,
   onClose,
   onSearch,
-  onToggleMute,
+  onPrefs,
   onChanged,
   onLeft,
 }: {
@@ -69,32 +51,25 @@ export function CustomerInfoPanel({
   readonly picture: ReactNode;
   readonly onClose: () => void;
   readonly onSearch: () => void;
-  readonly onToggleMute: () => void;
+  /** Đổi tuỳ chọn riêng của khách (tắt thông báo có hạn, ghim...). */
+  readonly onPrefs: (patch: UpdateConnectConversationRequest) => void;
   readonly onChanged: () => void;
+  /** Khách rời nhóm hoặc xoá hội thoại: nơi dùng đóng hội thoại này. */
   readonly onLeft?: () => void;
 }) {
-  const [confirm, setConfirm] = useState<Confirm | null>(null);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [pinError, setPinError] = useState<string>();
   const group = conversation.kind === 'group';
+  const dissolved = isDissolved(conversation);
   const pinned = Boolean(conversation.pinnedAt);
-
-  const act = async (kind: Confirm) => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      if (kind === 'clear') await customerApi.clearHistory(conversation.id);
-      else await customerApi.leave(conversation.id);
-      setConfirm(null);
-      onChanged();
-      if (kind === 'leave') onLeft?.();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Thao tác không thành công.');
-    } finally {
-      setBusy(false);
-    }
-  };
+  const mute = useMutePicker(conversation, onPrefs);
+  const muteChip = useRef<HTMLSpanElement>(null);
+  const actions = useCustomerConversationActions({
+    realNameOf: (c) => c.title ?? tenantName,
+    markRead: (id) => backend.markRead(id),
+    onChanged: () => onChanged(),
+    onRemoved: () => onLeft?.(),
+    onError: setError,
+  });
 
   return (
     <>
@@ -104,28 +79,34 @@ export function CustomerInfoPanel({
             <ChatInfoChip icon={<Search aria-hidden="true" />} onClick={onSearch}>
               Tìm tin
             </ChatInfoChip>
-            <ChatInfoChip icon={conversation.muted ? <Bell aria-hidden="true" /> : <BellOff aria-hidden="true" />} onClick={onToggleMute}>
-              {conversation.muted ? 'Bật thông báo' : 'Tắt thông báo'}
-            </ChatInfoChip>
+            <span ref={muteChip} style={{ display: 'contents' }}>
+              <ChatInfoChip
+                icon={mute.muted ? <Bell aria-hidden="true" /> : <BellOff aria-hidden="true" />}
+                title={mute.muted ? `Đang tắt thông báo ${mute.note}` : 'Tắt thông báo trong 1 giờ, 4 giờ, đến 8:00 sáng mai hoặc đến khi mở lại'}
+                onClick={() => mute.toggle(muteChip.current?.firstElementChild as HTMLElement | null)}
+              >
+                {mute.muted ? 'Bật thông báo' : 'Tắt thông báo'}
+              </ChatInfoChip>
+            </span>
             <ChatInfoChip
               icon={pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
               title={pinned ? 'Bỏ ghim khỏi đầu danh sách' : 'Ghim lên đầu danh sách'}
-              onClick={() => {
-                setPinError(undefined);
-                void customerApi
-                  .updateConversation(conversation.id, { pinned: !pinned })
-                  .then(onChanged)
-                  .catch((cause: unknown) => setPinError(cause instanceof Error ? cause.message : 'Không ghim được.'));
-              }}
+              onClick={() => onPrefs({ pinned: !pinned })}
             >
               {pinned ? 'Bỏ ghim' : 'Ghim'}
             </ChatInfoChip>
+            {!group ? (
+              <ChatInfoChip icon={<PencilLine aria-hidden="true" />} title="Đặt tên riêng chỉ mình bạn thấy" onClick={() => actions.rename(conversation)}>
+                Đổi tên gợi nhớ
+              </ChatInfoChip>
+            ) : null}
           </ChatInfoChips>
-          {pinError ? <ChatInfoNotice alert>{pinError}</ChatInfoNotice> : null}
+          {error ? <ChatInfoNotice alert>{error}</ChatInfoNotice> : null}
         </ChatInfoHero>
 
         {group ? (
           <ChatInfoSection title="Nhóm">
+            {dissolved ? <ChatInfoNotice>Nhóm đã giải tán: chỉ còn xem lại tin nhắn cũ.</ChatInfoNotice> : null}
             <div className={`${styles.vars} ${cx.groupBox}`} style={{ background: 'transparent' }}>
               <GroupPanel kind="customer" conversationId={conversation.id} meId={meId} people={conversation.people} backend={backend} onChanged={onChanged} />
             </div>
@@ -134,7 +115,8 @@ export function CustomerInfoPanel({
           <ChatInfoSection title="Thông tin">
             <ChatInfoFields>
               <ChatInfoField label="Doanh nghiệp">{tenantName}</ChatInfoField>
-              <ChatInfoField label="Thông báo">{conversation.muted ? 'Đang tắt' : 'Đang bật'}</ChatInfoField>
+              {conversation.alias ? <ChatInfoField label="Tên thật">{conversation.title ?? tenantName}</ChatInfoField> : null}
+              <ChatInfoField label="Thông báo">{mute.muted ? `Đang tắt ${mute.note}` : 'Đang bật'}</ChatInfoField>
             </ChatInfoFields>
           </ChatInfoSection>
         )}
@@ -142,37 +124,27 @@ export function CustomerInfoPanel({
         <SharedSections backend={backend} conversationId={conversation.id} />
 
         <ChatInfoDangerZone>
-          <ChatInfoDangerButton icon={<Eraser aria-hidden="true" />} onClick={() => setConfirm('clear')}>
+          <ChatInfoDangerButton icon={<Eraser aria-hidden="true" />} onClick={() => actions.confirm('clear', conversation)}>
             Xoá lịch sử trò chuyện
           </ChatInfoDangerButton>
-          {group ? (
-            <ChatInfoDangerButton icon={<LogOut aria-hidden="true" />} onClick={() => setConfirm('leave')}>
+          <ChatInfoDangerButton icon={<Trash2 aria-hidden="true" />} onClick={() => actions.confirm('delete', conversation)}>
+            Xoá hội thoại
+          </ChatInfoDangerButton>
+          {group && !dissolved ? (
+            <ChatInfoDangerButton icon={<LogOut aria-hidden="true" />} onClick={() => actions.confirm('leave', conversation)}>
               Rời nhóm
+            </ChatInfoDangerButton>
+          ) : null}
+          {group && !dissolved && conversation.myRole === 'owner' ? (
+            <ChatInfoDangerButton icon={<Ban aria-hidden="true" />} onClick={() => actions.confirm('dissolve', conversation)}>
+              Giải tán nhóm
             </ChatInfoDangerButton>
           ) : null}
         </ChatInfoDangerZone>
       </ChatInfoPanel>
 
-      {confirm ? (
-        <Dialog label={CONFIRM_TEXT[confirm].title} onClose={() => (busy ? undefined : setConfirm(null))}>
-          <div className={cx.dialogBody}>
-            <p style={{ margin: 0 }}>{CONFIRM_TEXT[confirm].body}</p>
-            {error ? (
-              <p role="alert" style={{ margin: 0, color: 'var(--danger)' }}>
-                {error}
-              </p>
-            ) : null}
-            <div className={cx.actions}>
-              <button type="button" className={ui.btn} disabled={busy} onClick={() => setConfirm(null)}>
-                Huỷ
-              </button>
-              <button type="button" className={`${ui.btn} ${ui.primary}`} style={{ background: 'var(--danger)', borderColor: 'var(--danger)' }} disabled={busy} onClick={() => void act(confirm)}>
-                {busy ? CONFIRM_TEXT[confirm].busy : CONFIRM_TEXT[confirm].ok}
-              </button>
-            </div>
-          </div>
-        </Dialog>
-      ) : null}
+      {mute.menu}
+      {actions.dialogs}
     </>
   );
 }

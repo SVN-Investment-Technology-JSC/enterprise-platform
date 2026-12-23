@@ -1,10 +1,15 @@
 'use client';
 
 import type { ChatAttachmentView } from '@enterprise-platform/contracts-chat';
-import { ArrowDown, ArrowLeft, BellOff, Pin } from 'lucide-react';
-import { forwardRef, useEffect, useState, type CSSProperties, type ReactNode, type UIEventHandler } from 'react';
+import { useFileDrop } from '@enterprise-platform/shared-ui';
+import { addContextMenuSection, isContextMenuRootActive } from '@enterprise-platform/shared-ui/context-menu';
+import { ArrowDown, ArrowLeft, BellOff, MoreHorizontal, Pin } from 'lucide-react';
+import { forwardRef, useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode, type TouchEvent, type UIEventHandler } from 'react';
 import { fileIcon, ImageReplyButton, useFittedImage } from './attachments';
 import { formatBytes } from './chat-model';
+import { ConversationMenu } from './conversation-menu';
+import type { MenuItemSpec } from './conversation-prefs';
+import { COMPOSER_DROP_ATTR } from './thread-drop';
 import { ListResizer, useListWidth } from './list-resizer';
 import styles from './chat.module.scss';
 import groupStyles from './group-info.module.scss';
@@ -62,46 +67,133 @@ export function ChatListNotice({ children, alert }: { readonly children: ReactNo
   );
 }
 
-/** Một dòng cuộc trò chuyện: ảnh, tên, giờ, xem trước tin, ghim, tắt thông báo, số chưa đọc (như danh sách chat nội bộ). */
+/** Nhấn giữ chừng này (ms) trên màn cảm ứng thì mở menu của dòng (như chuột phải). */
+export const CHAT_ITEM_LONG_PRESS_MS = 550;
+/** Ngón tay xê dịch quá chừng này (px) là đang cuộn danh sách: huỷ nhấn giữ. */
+const LONG_PRESS_SLOP_PX = 10;
+
+/**
+ * Một dòng cuộc trò chuyện: ảnh, tên, giờ, xem trước tin, ghim, tắt thông báo, số chưa đọc (như danh sách chat nội bộ).
+ * `menu` (tuỳ chọn): có thì dòng có menu như chat nội bộ — chuột phải, nút "…" (hiện khi rê chuột/tab tới, máy cảm ứng luôn hiện),
+ * nhấn giữ trên màn cảm ứng, phím Menu / Shift+F10. Vắng `menu` thì dòng như cũ.
+ */
 export function ChatConversationItem({
   avatar,
   title,
+  titleHint,
   time,
   preview,
   unread = 0,
+  markedUnread,
+  draft,
   active,
   muted,
   pinned,
   onOpen,
+  menu,
 }: {
   readonly avatar: ReactNode;
   readonly title: string;
+  /** Chữ khi rê chuột lên tên (ví dụ "tên gợi nhớ (tên thật)"); vắng thì là `title`. */
+  readonly titleHint?: string;
   readonly time?: string;
   readonly preview?: ReactNode;
   readonly unread?: number;
+  /** Người dùng tự "Đánh dấu chưa đọc": đậm tên + chấm xanh khi không có số chưa đọc. */
+  readonly markedUnread?: boolean;
+  /** Nháp chưa gửi: nhãn đỏ "Chưa gửi" thay giờ, dòng dưới là nội dung nháp. */
+  readonly draft?: string;
   readonly active?: boolean;
   readonly muted?: boolean;
   readonly pinned?: boolean;
   readonly onOpen: () => void;
+  /** Mục menu của dòng, dựng lúc mở (mục của chat nội bộ: `conversationMenuItems`). */
+  readonly menu?: () => readonly MenuItemSpec[];
 }) {
+  const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+  /** Vừa mở menu bằng nhấn giữ: bỏ cú "bấm" sinh ra khi nhấc tay (không mở cuộc trò chuyện). */
+  const swallowClick = useRef(false);
+  const close = useCallback(() => setPoint(null), []);
+  const cancelPress = useCallback(() => {
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = null;
+  }, []);
+  useEffect(() => cancelPress, [cancelPress]);
+  const unreadMark = unread > 0 || Boolean(markedUnread);
+  const hasDraft = draft !== undefined;
+
+  const rowMenu = menu
+    ? {
+        onContextMenu: (event: MouseEvent<HTMLDivElement>) => {
+          if (isContextMenuRootActive()) {
+            addContextMenuSection(event, () => ({ id: 'conversation', title, items: [...menu()] }));
+            return;
+          }
+          event.preventDefault();
+          // Phím Menu / Shift+F10 sinh sự kiện không có toạ độ chuột: mở ngay dưới dòng.
+          if (event.clientX === 0 && event.clientY === 0) {
+            const rect = root.current?.getBoundingClientRect();
+            setPoint({ x: (rect?.left ?? 0) + 24, y: (rect?.top ?? 0) + (rect?.height ?? 0) });
+          } else setPoint({ x: event.clientX, y: event.clientY });
+        },
+        onTouchStart: (event: TouchEvent<HTMLDivElement>) => {
+          // Lần chạm mới: bỏ dấu "nuốt cú bấm" còn sót (Android mở menu bằng `contextmenu` và không sinh cú bấm sau đó).
+          swallowClick.current = false;
+          const touch = event.touches[0];
+          if (!touch || event.touches.length > 1) return cancelPress();
+          cancelPress();
+          const at = { x: touch.clientX, y: touch.clientY };
+          press.current = {
+            ...at,
+            timer: setTimeout(() => {
+              press.current = null;
+              swallowClick.current = true;
+              setPoint(at);
+            }, CHAT_ITEM_LONG_PRESS_MS),
+          };
+        },
+        onTouchMove: (event: TouchEvent<HTMLDivElement>) => {
+          const touch = event.touches[0];
+          const start = press.current;
+          if (start && touch && Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > LONG_PRESS_SLOP_PX) cancelPress();
+        },
+        onTouchEnd: (event: TouchEvent<HTMLDivElement>) => {
+          cancelPress();
+          // Menu vừa mở bằng nhấn giữ: chặn sự kiện chuột giả lập sau khi nhấc tay (nếu không, cú "mousedown" đó đóng ngay menu).
+          if (swallowClick.current && event.cancelable) event.preventDefault();
+        },
+        onTouchCancel: cancelPress,
+      }
+    : null;
+
   return (
-    <div role="listitem" className={styles.itemRow}>
+    <div ref={root} role="listitem" className={styles.itemRow} data-menu-open={point ? 'true' : undefined} {...(rowMenu ?? {})}>
       <button
         type="button"
         aria-current={active ? 'true' : undefined}
-        className={[styles.item, active ? styles.itemActive : '', unread > 0 ? styles.itemUnread : ''].filter(Boolean).join(' ')}
-        onClick={onOpen}
+        className={[styles.item, active ? styles.itemActive : '', unreadMark ? styles.itemUnread : ''].filter(Boolean).join(' ')}
+        // Nhấn giữ không bật khung "sao chép/chia sẻ" của iOS đè lên menu của dòng.
+        style={menu ? { WebkitTouchCallout: 'none' } : undefined}
+        onClick={() => {
+          if (swallowClick.current) {
+            swallowClick.current = false;
+            return;
+          }
+          onOpen();
+        }}
       >
         {avatar}
         <span className={styles.itemText}>
           <span className={styles.itemTop}>
-            <span className={styles.itemName} title={title}>
+            <span className={styles.itemName} title={titleHint ?? title}>
               {title}
             </span>
-            {time ? <span className={styles.itemTime}>{time}</span> : null}
+            {hasDraft ? <span className={styles.itemDraft}>Chưa gửi</span> : time ? <span className={styles.itemTime}>{time}</span> : null}
           </span>
           <span className={styles.itemTop}>
-            <span className={styles.itemSub}>{preview}</span>
+            <span className={styles.itemSub}>{hasDraft ? draft : preview}</span>
             <span className={styles.itemBadges}>
               {pinned ? <Pin className={styles.pinIcon} aria-label="Đã ghim" /> : null}
               {muted ? <BellOff className={styles.mutedIcon} aria-label="Đã tắt thông báo" /> : null}
@@ -109,11 +201,31 @@ export function ChatConversationItem({
                 <span className={muted ? `${styles.unreadBadge} ${styles.unreadBadgeMuted}` : styles.unreadBadge} aria-label={`${unread} tin chưa đọc`}>
                   {unread > 99 ? '99+' : unread}
                 </span>
+              ) : markedUnread ? (
+                <span className={styles.unreadDot} role="img" aria-label="Đã đánh dấu chưa đọc" />
               ) : null}
             </span>
           </span>
         </span>
       </button>
+      {menu ? (
+        <button
+          type="button"
+          className={`${styles.itemMore} ${styles.itemMoreKit}`}
+          aria-label={`Tuỳ chọn cuộc trò chuyện ${title}`}
+          title="Tuỳ chọn"
+          aria-haspopup="menu"
+          aria-expanded={point ? true : undefined}
+          onClick={(event) => {
+            event.stopPropagation();
+            const rect = event.currentTarget.getBoundingClientRect();
+            setPoint(point ? null : { x: rect.right - 8, y: rect.bottom + 4 });
+          }}
+        >
+          <MoreHorizontal aria-hidden="true" />
+        </button>
+      ) : null}
+      {point && menu ? <ConversationMenu x={point.x} y={point.y} label={`Tuỳ chọn ${title}`} items={menu()} onClose={close} /> : null}
     </div>
   );
 }
@@ -169,10 +281,43 @@ export function ChatInfoScrim({ onClose }: { readonly onClose: () => void }) {
   return <div className={styles.infoScrim} aria-hidden="true" onClick={onClose} />;
 }
 
-/** Khung một cuộc trò chuyện (đầu khung, dải tin, ô soạn). */
-export function ChatThreadFrame({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+/**
+ * Khung một cuộc trò chuyện (đầu khung, dải tin, ô soạn). `onDropFiles` (tuỳ chọn): kéo tệp từ máy thả vào ĐÂU trong khung cũng được (như chat nội bộ),
+ * thường là đưa vào ô soạn (`ComposerHandle.addFiles`); ô soạn vẫn tự nhận lượt thả trên chính nó nên lượt đó không bị đính kèm hai lần.
+ */
+export function ChatThreadFrame({
+  label,
+  children,
+  onDropFiles,
+  dropDisabled,
+}: {
+  readonly label: string;
+  readonly children: ReactNode;
+  readonly onDropFiles?: (files: File[]) => void;
+  /** Tạm không nhận thả (không được gửi tin, đang sửa tin...). */
+  readonly dropDisabled?: boolean;
+}) {
+  const { dragging, dropProps } = useFileDrop({ disabled: !onDropFiles || dropDisabled, onFiles: (files) => onDropFiles?.(files) });
+  const outsideComposer =
+    (handler: (event: DragEvent<HTMLElement>) => void) =>
+    (event: DragEvent<HTMLElement>) => {
+      if (event.target instanceof Element && event.target.closest(`[${COMPOSER_DROP_ATTR}]`)) return;
+      handler(event);
+    };
   return (
-    <section className={styles.thread} aria-label={label}>
+    <section
+      className={styles.thread}
+      aria-label={label}
+      {...(onDropFiles
+        ? {
+            onDragEnter: outsideComposer(dropProps.onDragEnter),
+            onDragOver: outsideComposer(dropProps.onDragOver),
+            onDragLeave: outsideComposer(dropProps.onDragLeave),
+            onDrop: outsideComposer(dropProps.onDrop),
+          }
+        : {})}
+    >
+      {dragging ? <div className={styles.threadDropHint}>Thả để đính kèm vào tin nhắn</div> : null}
       {children}
     </section>
   );

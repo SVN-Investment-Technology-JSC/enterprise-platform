@@ -1,13 +1,19 @@
 /** @jest-environment jsdom */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ConnectBackend } from './connect-api';
-import { ConnectThread, currentAgent, dayLabel } from './connect-thread';
+import { ConnectThread, currentAgent, dayLabel, mentionablePeople, typingText } from './connect-thread';
 
-const mockRealtime: { signal: () => void } = { signal: () => undefined };
+const mockRealtime: { signal: () => void; typing: (sender: string) => void } = { signal: () => undefined, typing: () => undefined };
+const mockSendTyping = jest.fn();
 jest.mock('./connect-realtime', () => ({
+  CUSTOMER_TYPING_TTL_MS: 5_000,
   useConnectRealtime: (_kind: string, onSignal: () => void) => {
     mockRealtime.signal = onSignal;
   },
+  useCustomerTyping: (_kind: string, _id: string, onTyping: (sender: string) => void) => {
+    mockRealtime.typing = onTyping;
+  },
+  sendCustomerTyping: (id: string) => mockSendTyping(id),
 }));
 jest.mock('./customer-notify', () => ({ closeConversationNotifications: () => Promise.resolve() }));
 const mockCustomerApi = {
@@ -17,6 +23,9 @@ const mockCustomerApi = {
   clearHistory: jest.fn(() => Promise.resolve()),
   leave: jest.fn(() => Promise.resolve()),
   forward: jest.fn(() => Promise.resolve({})),
+  deleteConversation: jest.fn(() => Promise.resolve()),
+  dissolve: jest.fn(() => Promise.resolve()),
+  editMessage: jest.fn(() => Promise.resolve({})),
 };
 jest.mock('./connect-api', () => ({
   ...jest.requireActual('./connect-api'),
@@ -61,7 +70,11 @@ function backend(messages = [
 const view = (b: ConnectBackend, extra: Record<string, unknown> = {}) => render(<ConnectThread backend={b} conversation={conversation()} meId="cus-1" tenantName="Công ty A" {...extra} />);
 
 describe('ConnectThread (cổng khách) dựng bằng bong bóng / ô soạn của chat nội bộ', () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    // Ô soạn lưu nháp theo cuộc trong localStorage: mỗi ca bắt đầu sạch.
+    localStorage.clear();
+  });
 
   it('tin dùng MessageBubble: nhãn dán, thẻ vị trí, ghi âm có trình phát, tệp là thẻ tệp; tin cuối của mình có "Đã xem"', async () => {
     const b = backend();
@@ -107,8 +120,145 @@ describe('ConnectThread (cổng khách) dựng bằng bong bóng / ô soạn c�
     await waitFor(() => expect(b.shared).toHaveBeenCalledWith('c1', 'link', undefined));
     expect(await screen.findByText('https://example.com/x')).toBeTruthy();
     for (const hidden of [/Phụ trách/, /Ghi chú nội bộ/, /Nhãn/, /Chia sẻ/]) expect(panel.textContent).not.toMatch(hidden);
+    // Tắt thông báo có hạn như chat nội bộ: chọn thời hạn trong menu.
     fireEvent.click(screen.getByRole('button', { name: 'Tắt thông báo' }));
-    await waitFor(() => expect(mockCustomerApi.updateConversation).toHaveBeenCalledWith('c1', { muted: true }));
+    expect(screen.getByRole('menuitem', { name: 'Trong 1 giờ' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Cho đến 8:00 sáng mai' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Cho đến khi mở lại' }));
+    await waitFor(() => expect(mockCustomerApi.updateConversation).toHaveBeenCalledWith('c1', { muted: true, mutedUntil: null }));
+    // 1-1: có "Đổi tên gợi nhớ", "Xoá hội thoại"; không có "Rời nhóm"/"Giải tán nhóm".
+    expect(screen.getByRole('button', { name: 'Đổi tên gợi nhớ' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Xoá hội thoại' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Rời nhóm' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Giải tán nhóm' })).toBeNull();
+  });
+
+  it('đang tắt thông báo có hạn: nút ở đầu khung ghi hạn, bấm là bật lại', async () => {
+    const b = backend();
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    render(<ConnectThread backend={b} conversation={conversation({ muted: true, mutedUntil: until })} meId="cus-1" tenantName="Công ty A" />);
+    const button = await screen.findByRole('button', { name: 'Bật thông báo cuộc này' });
+    expect(button.getAttribute('title')).toMatch(/^Đang tắt thông báo đến \d{2}:\d{2}/);
+    fireEvent.click(button);
+    await waitFor(() => expect(mockCustomerApi.updateConversation).toHaveBeenCalledWith('c1', { muted: false }));
+  });
+
+  it('tên gợi nhớ (1-1) hiện ở đầu khung, dòng phụ nói rõ đang chat với ai; xoá hội thoại hỏi lại rồi gọi API và đóng khung', async () => {
+    const b = backend();
+    const onLeft = jest.fn();
+    render(<ConnectThread backend={b} conversation={conversation({ alias: 'Chị An bán hàng' })} meId="cus-1" tenantName="Công ty A" onLeft={onLeft} />);
+    expect(await screen.findByRole('button', { name: 'Xem thông tin hội thoại Chị An bán hàng' })).toBeTruthy();
+    expect(screen.getAllByText('Nhân viên An · Công ty A').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Thông tin hội thoại' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xoá hội thoại' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Xoá hội thoại?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xoá hội thoại' }));
+    await waitFor(() => expect(mockCustomerApi.deleteConversation).toHaveBeenCalledWith('c1'));
+    await waitFor(() => expect(onLeft).toHaveBeenCalled());
+  });
+
+  it('nhóm đã giải tán: chỉ xem lịch sử, ô soạn thay bằng thông báo, không còn Rời nhóm/Giải tán', async () => {
+    const b = backend();
+    render(<ConnectThread backend={b} conversation={conversation({ kind: 'group', title: 'Nhóm A', memberCount: 3, myRole: 'owner', dissolvedAt: '2026-12-22T09:00:00Z' })} meId="cus-1" tenantName="Công ty A" />);
+    expect(await screen.findByText('Nhóm đã giải tán. Bạn vẫn xem được tin nhắn cũ nhưng không gửi tin được nữa.')).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'Nhập tin nhắn' })).toBeNull();
+    expect(screen.getAllByText('Nhóm đã giải tán').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Thông tin hội thoại' }));
+    await screen.findByRole('complementary', { name: 'Thông tin hội thoại' });
+    expect(screen.queryByRole('button', { name: 'Rời nhóm' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Giải tán nhóm' })).toBeNull();
+  });
+
+  it('trưởng nhóm giải tán nhóm: hỏi lại rồi gọi API giải tán', async () => {
+    const b = backend();
+    render(<ConnectThread backend={b} conversation={conversation({ kind: 'group', title: 'Nhóm A', memberCount: 3, myRole: 'owner' })} meId="cus-1" tenantName="Công ty A" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Thông tin hội thoại' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Giải tán nhóm' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Giải tán nhóm?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Giải tán nhóm' }));
+    await waitFor(() => expect(mockCustomerApi.dissolve).toHaveBeenCalledWith('c1'));
+  });
+
+  it('nhóm: gõ "@" gợi ý THÀNH VIÊN (không có mình, không có người đã rời), gửi kèm người được nhắc; gõ chữ thì báo "đang nhập"', async () => {
+    const groupPeople = [...people, { id: 'cus-2', type: 'customer', displayName: 'Chị Lan' }, { id: 'cus-gone', type: 'customer', displayName: 'Người đã rời' }];
+    const b = backend();
+    const page = await b.page('c1');
+    b.page.mockResolvedValue({ ...page, people: groupPeople, members: [{ userId: 'staff-1', role: 'member', lastReadAt: null, lastDeliveredAt: null }, { userId: 'cus-1', role: 'member', lastReadAt: null, lastDeliveredAt: null }, { userId: 'cus-2', role: 'member', lastReadAt: null, lastDeliveredAt: null }] } as never);
+    render(<ConnectThread backend={b} conversation={conversation({ kind: 'group', title: 'Nhóm A', memberCount: 3, people: groupPeople })} meId="cus-1" tenantName="Công ty A" />);
+    const input = (await screen.findByRole('textbox', { name: 'Nhập tin nhắn' })) as HTMLTextAreaElement;
+    await screen.findByRole('img', { name: 'Nhãn dán' });
+    fireEvent.change(input, { target: { value: 'Chào @', selectionStart: 6 } });
+    const names = screen.getAllByRole('option').map((option) => option.textContent ?? '');
+    expect(names.some((n) => n.includes('Nhân viên An'))).toBe(true);
+    expect(names.some((n) => n.includes('Chị Lan'))).toBe(true);
+    expect(names.some((n) => n.includes('Anh Nam') || n.includes('Người đã rời'))).toBe(false);
+    expect(mockSendTyping).toHaveBeenCalledWith('c1');
+    fireEvent.change(input, { target: { value: 'Chào @Lan', selectionStart: 9 } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input.value).toBe('Chào @Chị Lan ');
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    await waitFor(() => expect(b.send).toHaveBeenCalledWith('c1', expect.objectContaining({ body: 'Chào @Chị Lan', mentions: ['cus-2'] })));
+  });
+
+  it('"đang nhập" của khách khác trong nhóm hiện trên ô soạn và tự tắt', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick', 'setImmediate'] });
+    try {
+      const groupPeople = [...people, { id: 'cus-2', type: 'customer', displayName: 'Chị Lan' }];
+      const b = backend();
+      render(<ConnectThread backend={b} conversation={conversation({ kind: 'group', title: 'Nhóm A', memberCount: 3, people: groupPeople })} meId="cus-1" tenantName="Công ty A" />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      act(() => mockRealtime.typing('cus-2'));
+      expect(screen.getByText('Chị Lan đang nhập…')).toBeTruthy();
+      // Tín hiệu của chính mình (máy khác của mình) không hiện.
+      act(() => mockRealtime.typing('cus-1'));
+      expect(screen.queryByText(/Anh Nam đang nhập/)).toBeNull();
+      act(() => jest.advanceTimersByTime(5_100));
+      expect(screen.queryByText('Chị Lan đang nhập…')).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('người nhắc được và chữ "đang nhập" như chat nội bộ', () => {
+    const list = mentionablePeople(
+      [{ id: 'S1', type: 'staff', displayName: 'An' }, { id: 'me', type: 'customer', displayName: 'Tôi' }, { id: 'c2', type: 'customer', displayName: 'Lan' }, { id: 'c3', type: 'customer', displayName: 'Đã rời' }] as never,
+      ['s1', 'me', 'c2'],
+      'me',
+      'Công ty A',
+    );
+    expect(list).toEqual([
+      { id: 'S1', fullName: 'An', email: 'Công ty A', avatarVersion: null },
+      { id: 'c2', fullName: 'Lan', email: 'Khách hàng', avatarVersion: null },
+    ]);
+    expect(typingText(['Lan'])).toBe('Lan đang nhập…');
+    expect(typingText(['Lan', 'An', 'Bình', 'Chi'])).toBe('Lan, An và 2 người khác đang nhập…');
+  });
+
+  it('nháp theo từng cuộc: gõ dở, đóng khung rồi mở lại thì chữ còn nguyên', async () => {
+    const b = backend();
+    const first = view(b);
+    const box = (await screen.findByRole('textbox', { name: 'Nhập tin nhắn' })) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'Em gửi sau nhé' } });
+    fireEvent.blur(box);
+    first.unmount();
+    view(b);
+    await waitFor(() => expect((screen.getByRole('textbox', { name: 'Nhập tin nhắn' }) as HTMLTextAreaElement).value).toBe('Em gửi sau nhé'));
+  });
+
+  it('kéo tệp thả vào bất kỳ đâu trong khung: đưa vào ô soạn (tải lên qua backend khách)', async () => {
+    const b = backend();
+    view(b);
+    await screen.findByRole('img', { name: 'Nhãn dán' });
+    const file = new File(['x'], 'bao-gia.pdf', { type: 'application/pdf' });
+    const frame = screen.getByRole('region', { name: 'Hội thoại Nhân viên An' });
+    fireEvent.dragEnter(frame, { dataTransfer: { types: ['Files'], files: [file], dropEffect: 'none' } });
+    expect(screen.getByText('Thả để đính kèm vào tin nhắn')).toBeTruthy();
+    fireEvent.drop(frame, { dataTransfer: { types: ['Files'], files: [file], dropEffect: 'none' } });
+    await waitFor(() => expect(b.upload).toHaveBeenCalledWith('c1', file));
   });
 
   it('nhóm chỉ trưởng/phó được gửi: thay ô soạn bằng thông báo khoá', async () => {

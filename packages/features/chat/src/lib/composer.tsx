@@ -157,6 +157,11 @@ export interface ComposerProps {
   readonly onRestoreContext?: (context: { replyTo: ChatMessageView | null; editing: ChatMessageView | null; replyAttachmentId?: string }) => void;
   /** Nút thêm của nơi dùng đặt cạnh các nút đính kèm (ví dụ "Ghi âm" ở cổng khách SVN Connect). Vắng thì hàng nút như cũ. */
   readonly extraTools?: ReactNode;
+  /**
+   * Ảnh của một người trong gợi ý nhắc tên (@). Vắng thì dùng ảnh danh bạ chat nội bộ (`UserAvatar`); nơi không có danh bạ nội bộ (cổng khách
+   * SVN Connect) truyền ảnh của mình để không gọi API danh bạ của nhân viên.
+   */
+  readonly renderMentionAvatar?: (person: ChatPerson) => ReactNode;
 }
 
 let keySeed = 0;
@@ -934,7 +939,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 </>
               ) : (
                 <>
-                  <UserAvatar userId={person.id} name={person.fullName} size={26} />
+                  {props.renderMentionAvatar ? props.renderMentionAvatar(person) : <UserAvatar userId={person.id} name={person.fullName} size={26} />}
                   <span>
                     {person.fullName}
                     <br />

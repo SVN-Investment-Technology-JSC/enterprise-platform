@@ -10,6 +10,12 @@ import {
   type ConnectScopeSettings,
   type CreateCustomerBody,
   type CreateCustomerResponse,
+  type CustomerHandoffBody,
+  type CustomerPasswordLoginBody,
+  type CustomerPasswordLoginResponse,
+  type CustomerPasswordStatus,
+  type SetCustomerPasswordBody,
+  type UpdateConnectConversationRequest,
   type CustomerShare,
   type ReentryLinkResponse,
   type ResendLinkResponse,
@@ -144,8 +150,8 @@ export const customerApi = {
   pairingDecide: (code: string, approve: boolean) => postJson<void>(`/pairing/${encodeURIComponent(code)}/${approve ? 'approve' : 'deny'}`),
   sessions: () => customerFetch(`${CUSTOMER_API_ROOT}/sessions`, { method: 'GET' }).then((r) => read<Array<{ id: string; platform: string; userAgent: string; lastUsedAt: string; current: boolean }>>(r)),
   revokeSession: (id: string) => customerFetch(`${CUSTOMER_API_ROOT}/sessions/${id}`, { method: 'DELETE' }).then((r) => read<void>(r)),
-  /** Tuỳ chọn riêng của khách với một hội thoại: tắt/bật thông báo, ghim lên đầu danh sách, đánh dấu chưa đọc. */
-  updateConversation: (conversationId: string, body: { muted?: boolean; mutedUntil?: string | null; pinned?: boolean; markedUnread?: boolean }) =>
+  /** Tuỳ chọn riêng của khách với một hội thoại: tắt thông báo (có hạn), ghim, đánh dấu chưa đọc, ẩn, tên gợi nhớ (1-1). */
+  updateConversation: (conversationId: string, body: UpdateConnectConversationRequest) =>
     customerFetch(`${CUSTOMER_API_ROOT}/chat/conversations/${conversationId}`, { method: 'PATCH', body: JSON.stringify(body) }).then((r) => read<ConnectConversationView>(r)),
   /** Xoá lịch sử trò chuyện ở phía khách (người khác vẫn còn). */
   clearHistory: (conversationId: string) => postJson<void>(`/chat/conversations/${conversationId}/clear`),
@@ -153,6 +159,22 @@ export const customerApi = {
   leave: (conversationId: string) => postJson<void>(`/chat/conversations/${conversationId}/leave`),
   /** Chuyển tiếp một tin sang các hội thoại Connect KHÁC của chính khách (máy chủ kiểm khách là thành viên từng hội thoại). */
   forward: (messageId: string, conversationIds: readonly string[]) => postJson<unknown>(`/chat/messages/${messageId}/forward`, { conversationIds }),
+  /** Sửa tin kèm danh sách nhắc tên mới (nhóm); máy chủ chỉ giữ người còn trong hội thoại. */
+  editMessage: (messageId: string, body: string, mentions: readonly string[]) =>
+    customerFetch(`${CUSTOMER_API_ROOT}/chat/messages/${messageId}`, { method: 'PATCH', body: JSON.stringify({ body, mentions }) }).then((r) => read<ConnectMessageView>(r)),
+  /** "Đánh dấu đã đọc tất cả": số hội thoại vừa chuyển sang đã đọc. */
+  readAll: () => postJson<{ count: number }>('/chat/conversations/read-all'),
+  /** Xoá hội thoại ở phía khách (xoá lịch sử phía mình rồi ẩn khỏi danh sách; người khác vẫn còn, tin mới thì hiện lại). */
+  deleteConversation: (conversationId: string) => postJson<void>(`/chat/conversations/${conversationId}/delete`),
+  /** Trưởng nhóm giải tán nhóm: còn xem lịch sử, không ai gửi tin được nữa. */
+  dissolve: (conversationId: string) => postJson<void>(`/chat/conversations/${conversationId}/dissolve`),
+  /** Mật khẩu đăng nhập bằng số điện thoại của tài khoản khách ở doanh nghiệp này. */
+  passwordStatus: () => customerFetch(`${CUSTOMER_API_ROOT}/me/password`, { method: 'GET' }).then((r) => read<CustomerPasswordStatus>(r)),
+  setPassword: (body: SetCustomerPasswordBody) => customerFetch(`${CUSTOMER_API_ROOT}/me/password`, { method: 'PUT', body: JSON.stringify(body) }).then((r) => read<CustomerPasswordStatus>(r)),
+  /** Đăng nhập bằng số điện thoại + mật khẩu (sai: 401 thông báo chung). */
+  passwordLogin: (body: CustomerPasswordLoginBody) => postJson<CustomerPasswordLoginResponse>('/auth/password', body),
+  /** Trang `/dang-nhap` của cổng khách: đổi mã một lần (từ trang đăng nhập ERP) lấy phiên (cookie). */
+  handoff: (body: CustomerHandoffBody) => postJson<CustomerSessionResponse>('/auth/handoff', body),
 };
 
 /* ------------------------------ Nhân viên: hộp thư khách ------------------------------ */
