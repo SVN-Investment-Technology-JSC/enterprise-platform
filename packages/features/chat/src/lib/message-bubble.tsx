@@ -105,6 +105,17 @@ export interface BubbleProps {
   readonly renderAvatar?: (senderId: string) => ReactNode;
   /** Ảnh nhỏ của người đã xem ở dòng "Đã xem" do nơi dùng tự dựng (cổng khách không có danh bạ nhân viên); vắng: ảnh đại diện nhân viên như cũ. */
   readonly renderReaderAvatar?: (userId: string) => ReactNode;
+  /**
+   * Nơi dùng tự vẽ menu thao tác của tin (SVN Connect: menu nhấn giữ theo mẫu). Có thì chuột phải, phím Menu và nút "…" gọi hàm này với toạ độ mở menu
+   * thay cho menu có sẵn (kể cả khi có menu chuột phải chung của ứng dụng). Vắng là như cũ.
+   */
+  readonly onOpenMenu?: (message: ChatMessageView, anchor: { readonly x: number; readonly y: number; readonly attachmentId?: string }) => void;
+  /** Chữ thay cho tin đã thu hồi (mẫu Connect: "Tin nhắn đã bị thu hồi"); vắng là chữ của chat nội bộ. */
+  readonly recalledText?: { readonly mine: string; readonly theirs: string };
+  /** `false`: ẩn nút thu hồi nhanh (thùng rác) và mục thu hồi của menu có sẵn (ví dụ quá thời hạn thu hồi). Vắng là như cũ. */
+  readonly canRemove?: boolean;
+  /** Dòng giờ + trạng thái ngay trong bong bóng ("10:42 ✔✔ Đã xem", mẫu Connect); vắng thì không có. So theo nội dung. */
+  readonly receipt?: { readonly text: string; readonly title?: string; readonly state?: 'sent' | 'delivered' | 'seen' };
 }
 
 /**
@@ -277,6 +288,7 @@ function BubbleImpl(props: BubbleProps) {
   // Menu chuột phải (và nút "…") luôn có cho tin đã gửi: thao tác nào chưa có hàm xử lý thì không hiện mục đó.
   const hasMenu = true;
   const removeLabel = deleteMode === 'delete' ? 'Xoá tin nhắn' : 'Thu hồi';
+  const removable = mine && props.canRemove !== false;
   const replyPerAttachment = props.replyPerAttachment ?? !props.renderAttachments;
 
   /**
@@ -326,12 +338,21 @@ function BubbleImpl(props: BubbleProps) {
       items.push({ id: 'task', label: 'Tạo việc', onSelect: () => props.onCreateTask?.(message) });
     if (editable) items.push({ id: 'edit', label: 'Sửa tin', onSelect: () => props.onEdit(message) });
     items.push(...(props.extraMenuItems?.(message) ?? []));
-    if (mine) items.push({ id: 'remove', label: removeLabel, danger: true, separatorBefore: true, onSelect: () => setConfirming(true) });
+    if (removable) items.push({ id: 'remove', label: removeLabel, danger: true, separatorBefore: true, onSelect: () => setConfirming(true) });
     return props.readOnly ? items.filter((item) => READ_ONLY_MENU_ITEMS.has(item.id)) : items;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- các hàm xử lý do nơi dùng truyền vào, đổi theo mỗi lần vẽ
-  }, [message, props.pinned, props.readOnly, props.onCopy, props.onForward, props.onPin, props.onCreateTask, props.onDownloadAttachment, props.extraMenuItems, myReaction, editable, mine, removeLabel, replyPerAttachment]);
+  }, [message, props.pinned, props.readOnly, props.onCopy, props.onForward, props.onPin, props.onCreateTask, props.onDownloadAttachment, props.extraMenuItems, myReaction, editable, removable, removeLabel, replyPerAttachment]);
   const openMenu = (event: MouseEvent<HTMLElement>) => {
     if (!hasMenu || recalled || pending) return;
+    // Nơi dùng tự vẽ menu (Connect): mở đúng chỗ, không qua menu chung; chữ đang bôi đen thì để trình duyệt hiện menu sao chép.
+    if (props.onOpenMenu) {
+      if (event.type === 'contextmenu' && window.getSelection()?.toString()) return;
+      event.preventDefault();
+      const keyboard = event.type === 'contextmenu' && event.clientX === 0 && event.clientY === 0;
+      const rect = event.type === 'contextmenu' && !keyboard ? null : event.currentTarget.getBoundingClientRect();
+      props.onOpenMenu(message, rect ? { x: rect.left + (keyboard ? 24 : 0), y: rect.bottom + 4 } : { x: event.clientX, y: event.clientY, attachmentId: attachmentIdAt(event.target) });
+      return;
+    }
     // Có menu chung của ứng dụng: góp mục của tin vào đó; chữ đang bôi đen thì menu chung tự có "Sao chép" đứng đầu.
     if (event.type === 'contextmenu' && isContextMenuRootActive()) {
       addContextMenuSection(event, () => ({ id: 'message', title: 'Tin nhắn', items: menuItemsFor(attachmentIdAt(event.target)) }));
@@ -410,7 +431,7 @@ function BubbleImpl(props: BubbleProps) {
           }}
         >
           {recalled ? (
-            mine ? 'Bạn đã thu hồi một tin nhắn' : 'Tin nhắn đã được thu hồi'
+            mine ? (props.recalledText?.mine ?? 'Bạn đã thu hồi một tin nhắn') : (props.recalledText?.theirs ?? 'Tin nhắn đã được thu hồi')
           ) : (
             <>
               {message.replyTo ? <ReplyQuote reply={message.replyTo} nameOf={nameOf} onJump={props.onJump} thumbUrl={props.replyThumbUrl} /> : null}
@@ -436,6 +457,11 @@ function BubbleImpl(props: BubbleProps) {
                   {...(!pending && props.onForward ? { onForward: () => props.onForward?.(message) } : {})}
                 />
               )}
+              {props.receipt ? (
+                <span className={styles.receipt} title={props.receipt.title} data-receipt={props.receipt.state}>
+                  {props.receipt.text}
+                </span>
+              ) : null}
             </>
           )}
         </div>
@@ -487,7 +513,7 @@ function BubbleImpl(props: BubbleProps) {
                   <Pencil aria-hidden="true" />
                 </button>
               ) : null}
-              {mine ? (
+              {removable ? (
                 <Popconfirm
                   title={deleteMode === 'delete' ? 'Xoá tin nhắn này?' : 'Thu hồi tin nhắn?'}
                   description={
@@ -573,7 +599,7 @@ const READ_ONLY_MENU_ITEMS = new Set(['copy', 'forward', 'download', 'download-a
 /** Props là hàm xử lý/vẽ thêm: so theo "có hay không" (xem {@link bubblePropsEqual}). */
 const HANDLER_PROPS = new Set<keyof BubbleProps>([
   'onReply', 'onEdit', 'onRecall', 'onReact', 'onRetry', 'onJump', 'onSetGroupAvatar', 'onCopy', 'onForward', 'onPin', 'onCreateTask',
-  'onDownloadAttachment', 'onOpenDirect', 'extraMenuItems', 'renderAttachments', 'renderReaderAvatar', 'replyThumbUrl',
+  'onDownloadAttachment', 'onOpenDirect', 'extraMenuItems', 'renderAttachments', 'renderReaderAvatar', 'replyThumbUrl', 'onOpenMenu',
 ]);
 
 /**
@@ -591,7 +617,7 @@ export function bubblePropsEqual(prev: BubbleProps, next: BubbleProps): boolean 
       if ((a === undefined) !== (b === undefined)) return false;
       continue;
     }
-    if (key === 'status') {
+    if (key === 'status' || key === 'receipt' || key === 'recalledText') {
       if (JSON.stringify(a) !== JSON.stringify(b)) return false;
       continue;
     }

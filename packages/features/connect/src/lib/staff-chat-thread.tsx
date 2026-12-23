@@ -1,11 +1,10 @@
 'use client';
 
 import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatMessageView, type ChatPerson, type ChatReaction, type ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
-import { CONNECT_TYPING_EVENT, type ConnectMessagePage, type ConnectMessageView } from '@enterprise-platform/contracts-connect';
+import { CONNECT_RECALLED_TEXT, CONNECT_TYPING_EVENT, type ConnectMessagePage, type ConnectMessageView } from '@enterprise-platform/contracts-connect';
 import {
   ChatSystemLine,
   Composer,
-  deliveryStatus,
   flashMessage,
   MessageBubble,
   PinnedBar,
@@ -16,7 +15,7 @@ import {
   type SearchPage,
 } from '@enterprise-platform/feature-chat';
 import { sendRealtime, subscribeRealtime } from '@enterprise-platform/shared-ui';
-import { ArrowLeft, Lock } from 'lucide-react';
+import { ArrowLeft, Lock, Star } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { staffApi, type ConnectBackend } from './connect-api';
 import { Attachment } from './attachment';
@@ -26,8 +25,17 @@ import { readTypingSignal, useConnectRealtime } from './connect-realtime';
 import { connectSystemText } from './display-name';
 import { ConnectCallCard } from './call/connect-call-card';
 import { StaffForwardDialog } from './staff-forward';
-import { Avatar } from './ui-parts';
+import { Avatar, Dialog } from './ui-parts';
 import { retainViewing } from './viewing';
+import { ComposerTriggerZone } from './composer-trigger';
+import mx from './message-actions.module.css';
+import { useConnectMessageMenu, useLongPress } from './message-menu';
+import { connectBubbleReceipt } from './message-receipt';
+import { QuickRepliesManager, quickReplyTrigger } from './quick-replies';
+import { SavedMessagesList } from './saved-messages';
+
+/** Tin đã thu hồi (mẫu màn 12): cùng một câu cho tin của mình và của người khác. */
+const RECALLED = { mine: CONNECT_RECALLED_TEXT, theirs: CONNECT_RECALLED_TEXT } as const;
 
 const REFRESH_FALLBACK_MS = 20_000;
 /** Nhảy tới tin cũ chưa tải: tải lùi tối đa chừng này trang rồi mới bỏ cuộc. */
@@ -41,6 +49,9 @@ const TYPING_SEND_GAP_MS = 3_000;
 export interface StaffThreadTools {
   readonly searching: boolean;
   readonly toggleSearch: () => void;
+  /** Mở/đóng "Tin nhắn đã lưu" (nút ⭐ ở đầu khung). Vắng ở bản cũ. */
+  readonly savedOpen?: boolean;
+  readonly toggleSaved?: () => void;
 }
 
 interface Props {
@@ -56,6 +67,12 @@ interface Props {
    */
   readonly header?: ReactNode | ((tools: StaffThreadTools) => ReactNode);
   readonly onChanged?: () => void;
+  /** Tên của chính nhân viên (biến {ten_nhan_vien} của mẫu trả lời nhanh). */
+  readonly meName?: string;
+  /** Mở hội thoại tại một tin (từ "Tin nhắn đã lưu" / kết quả tìm): tải xong thì cuộn tới tin đó. */
+  readonly focusMessageId?: string;
+  /** Mở một tin ở hội thoại KHÁC (tin đã lưu của cuộc khác); vắng thì mở màn Khách hàng đúng hội thoại và tin. */
+  readonly onOpenMessage?: (conversationId: string, messageId: string) => void;
 }
 
 /**
@@ -63,7 +80,7 @@ interface Props {
  * ghim (thanh tin ghim), tìm tin, chuyển tiếp (chỉ sang hội thoại khách khác), nhắc tên @, "đang nhập", nháp theo từng hội thoại, kéo thả tệp vào cả khung,
  * nhãn dán/emoji như chat nội bộ. Nhóm đã giải tán: chỉ xem lại, không gửi/thao tác tin. Cổng KHÁCH vẫn dùng `ConnectThread`.
  */
-export function StaffChatThread({ backend, conversationId, meId, title, onBack, headerExtra, header, onChanged }: Props) {
+export function StaffChatThread({ backend, conversationId, meId, title, onBack, headerExtra, header, onChanged, meName, focusMessageId, onOpenMessage }: Props) {
   const [data, setData] = useState<ConnectMessagePage>();
   const [older, setOlder] = useState<ConnectMessageView[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -75,6 +92,8 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   const [infoOpen, setInfoOpen] = useState(false);
   const [searching, setSearching] = useState(false);
   const [forwarding, setForwarding] = useState<ConnectMessageView | null>(null);
+  const [savedOpen, setSavedOpen] = useState(false);
+  const [managing, setManaging] = useState(false);
   /** Người khác đang nhập: mã người gõ (cùng không gian với `senderId`) → hạn hiện và người gõ. */
   const [typers, setTypers] = useState<ReadonlyMap<string, { until: number; name: string; type: 'customer' | 'staff' }>>(new Map());
   const bottom = useRef<HTMLDivElement>(null);
@@ -326,6 +345,60 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
     [backend, conversationId],
   );
   const toggleSearch = useCallback(() => setSearching((value) => !value), []);
+  const toggleSaved = useCallback(() => setSavedOpen((value) => !value), []);
+  // Menu nhấn giữ theo mẫu màn 12 (chuột phải / nút "…" / nhấn giữ): lưu, ghim, chuyển tiếp, chưa đọc, xoá với tôi, thu hồi có hạn.
+  const menu = useConnectMessageMenu({
+    kind: backend.kind,
+    meId,
+    readOnly: dissolved,
+    canPost,
+    canPin,
+    canForward: true,
+    pinnedIds: pinned,
+    editWindowMinutes: CHAT_EDIT_WINDOW_MINUTES,
+    onReply: (message, attachmentId) => startReply(message, attachmentId),
+    onEdit: (message) => {
+      setReplyTo(null);
+      setReplyAttachment(null);
+      setEditing(message);
+    },
+    onForward: (message) => setForwarding(message),
+    onPin: (message, pin) => void guard(() => backend.pin(message.id, pin)),
+    onReact: (message, reaction) => void guard(() => backend.react(message.id, reaction)),
+    onRecall: async (message) => {
+      await backend.recall(message.id);
+      await load();
+    },
+    onChanged: () => {
+      void load();
+      changedRef.current?.();
+    },
+    onMarkedUnread: () => changedRef.current?.(),
+    onError: (text) => setError(text),
+  });
+  const longPress = useLongPress((id, anchor) => {
+    const target = messages.find((m) => m.id === id);
+    if (target) menu.open(target, anchor);
+  });
+  // Mở từ "Tin nhắn đã lưu" / kết quả tìm: tải xong thì cuộn tới tin (tải lùi nếu cần).
+  const focused = useRef('');
+  useEffect(() => {
+    if (!focusMessageId || !data || focused.current === `${conversationId}:${focusMessageId}`) return;
+    focused.current = `${conversationId}:${focusMessageId}`;
+    requestAnimationFrame(() => jumpOrReport(focusMessageId));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chỉ chạy khi có dữ liệu / đổi tin cần mở
+  }, [conversationId, data, focusMessageId]);
+  const openSavedMessage = (targetConversation: string, messageId: string) => {
+    setSavedOpen(false);
+    if (targetConversation === conversationId) jumpOrReport(messageId);
+    else if (onOpenMessage) onOpenMessage(targetConversation, messageId);
+    else if (typeof window !== 'undefined') window.location.assign(`/customers?conversation=${encodeURIComponent(targetConversation)}&message=${encodeURIComponent(messageId)}`);
+  };
+  const myName = meName ?? (data?.people ?? []).find((p) => p.id === meId)?.displayName ?? null;
+  const replyTriggers = useMemo(
+    () => [quickReplyTrigger({ customerName: conversation?.kind === 'direct' ? (conversation?.alias || conversation?.title || null) : null, staffName: myName }, () => setManaging(true))],
+    [conversation?.kind, conversation?.alias, conversation?.title, myName],
+  );
 
   // Tên người đang nhập: tên máy chủ gửi kèm (nhân viên), không có thì tra đúng người (loại + mã) trong hội thoại.
   const typingNames = [...typers.entries()].map(([id, value]) => {
@@ -333,7 +406,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
     const person = (data?.people ?? []).find((p) => p.type === value.type && p.id.toLowerCase() === id);
     return person?.displayName ?? (value.type === 'customer' ? 'Khách' : nameOf(id));
   });
-  const headNode = typeof header === 'function' ? header({ searching, toggleSearch }) : header;
+  const headNode = typeof header === 'function' ? header({ searching, toggleSearch, savedOpen, toggleSaved }) : header;
 
   return (
     <section
@@ -349,6 +422,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
           {onBack ? <button type="button" className={`${styles.iconBtn} ${styles.back}`} onClick={onBack} aria-label="Quay lại danh sách"><ArrowLeft size={18} /></button> : null}
           <div className={styles.headTitle}>{title}</div>
           <button type="button" className={styles.btn} aria-label="Tìm tin nhắn" aria-pressed={searching} onClick={toggleSearch}>Tìm</button>
+          <button type="button" className={styles.btn} aria-label="Tin nhắn đã lưu" aria-pressed={savedOpen} onClick={toggleSaved}><Star size={14} aria-hidden="true" /> Đã lưu</button>
           <button type="button" className={styles.btn} aria-expanded={infoOpen} onClick={() => setInfoOpen((v) => !v)}>Tệp</button>
           {headerExtra}
         </header>
@@ -365,6 +439,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
         {hasMore ? <button type="button" className={styles.btn} onClick={() => void loadOlder()}>Tải tin cũ hơn</button> : null}
         {!data && !error ? <div className={styles.empty}>Đang tải…</div> : null}
         {data && messages.length === 0 ? <div className={styles.empty}>Chưa có tin nhắn</div> : null}
+        <div className={mx.pressZone} {...longPress}>
         {messages.map((m, index) => {
           // Tin hệ thống (vào/rời nhóm, đổi tên, giải tán nhóm...): một dòng giữa khung như chat nội bộ.
           if (m.kind === 'system') return <ChatSystemLine key={m.id}>{connectSystemText(m, nameOf)}</ChatSystemLine>;
@@ -379,7 +454,6 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
           const mine = m.senderId === meId;
           const prev = messages[index - 1];
           const next = messages[index + 1];
-          const lastMine = mine && !messages.slice(index + 1).some((x) => x.senderId === meId && x.kind !== 'system');
           return (
             <MessageBubble
               key={m.id}
@@ -391,7 +465,10 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
               showSender={!mine && (isGroup || backend.kind === 'staff')}
               nameOf={(id) => (id === m.senderId && m.senderName ? m.senderName : nameOf(id))}
               mentionNameOf={mentionNameOf}
-              status={lastMine ? deliveryStatus(m, data?.members ?? [], meId) : undefined}
+              receipt={mine ? connectBubbleReceipt(m, data?.members ?? [], meId, nameOf) : undefined}
+              recalledText={RECALLED}
+              canRemove={false}
+              onOpenMenu={(message, anchor) => menu.open(message as ConnectMessageView, anchor)}
               pinned={pinned.has(m.id)}
               readOnly={dissolved}
               onReply={(message, attachmentId) => startReply(message, attachmentId)}
@@ -436,6 +513,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
             />
           );
         })}
+        </div>
         <div ref={bottom} />
       </div>
       {typingNames.length > 0 ? (
@@ -445,6 +523,8 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
       ) : null}
       {error ? <div className={styles.err} role="alert">{error}</div> : null}
       {canPost ? (
+        // "/" mở mẫu trả lời nhanh (mẫu màn 7); "#" gắn chứng từ là chỗ cắm của phần đơn hàng (`registerConnectComposerTrigger('staff', …)`).
+        <ComposerTriggerZone side="staff" composer={composer} triggers={replyTriggers}>
         <Composer
           ref={composer}
           conversationId={conversationId}
@@ -493,15 +573,25 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
               setReplyAttachment(context.replyAttachmentId ?? null);
             }
           }}
-          placeholder="Nhập tin nhắn"
+          placeholder="Trả lời… (gõ / để chèn mẫu, # để gắn chứng từ)"
           ariaLabel="Nhập tin nhắn"
         />
+        </ComposerTriggerZone>
       ) : data ? (
         <div className={styles.staffLocked} role="status">
           <Lock size={15} aria-hidden="true" />
           {dissolved ? 'Nhóm đã giải tán: chỉ xem lại được lịch sử, không gửi tin được nữa.' : 'Chỉ trưởng nhóm và phó nhóm được gửi tin.'}
         </div>
       ) : null}
+      {menu.element}
+      {savedOpen ? (
+        <Dialog label="Tin nhắn đã lưu" onClose={() => setSavedOpen(false)} wide>
+          <div style={{ padding: '0 16px 16px' }}>
+            <SavedMessagesList kind="staff" meId={meId} conversationId={conversationId} conversationTitle={title} onOpen={openSavedMessage} />
+          </div>
+        </Dialog>
+      ) : null}
+      {managing ? <QuickRepliesManager onClose={() => setManaging(false)} /> : null}
       {forwarding ? (
         <StaffForwardDialog
           conversationId={conversationId}

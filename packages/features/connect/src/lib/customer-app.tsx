@@ -16,7 +16,7 @@ import {
   isMutedNow,
   useDraftTexts,
 } from '@enterprise-platform/feature-chat';
-import { ArrowLeft, Bell, Building2, CheckCheck, Download, KeyRound, Lock, LogIn, LogOut, MessageCircle, MonitorSmartphone, MoreVertical, ShieldCheck, Smartphone } from 'lucide-react';
+import { ArrowLeft, Bell, Building2, CheckCheck, Download, KeyRound, Lock, LogIn, LogOut, MessageCircle, MonitorSmartphone, MoreVertical, ShieldCheck, Smartphone, Star } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useConnectCallHandler, type ConnectCallHandler } from './call-slot';
 import { ConnectApiError, createBackend, customerApi } from './connect-api';
@@ -32,6 +32,8 @@ import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
 import { Avatar, brandInitials, shortTime, useQr } from './ui-parts';
 import ui from './ui.module.css';
+import { ConnectMessageSearchResults } from './message-search';
+import { SavedMessagesList } from './saved-messages';
 
 export type PortalView = 'home' | 'invite' | 'chat' | 'pair' | 'approve' | 'handoff';
 
@@ -393,7 +395,10 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
   const [listError, setListError] = useState<string>();
   const [active, setActive] = useState<string>();
   const [query, setQuery] = useState('');
-  const [screen, setScreen] = useState<'chat' | 'settings'>('chat');
+  const [screen, setScreen] = useState<'chat' | 'settings' | 'saved'>('chat');
+  /** Màn "Tin nhắn đã lưu" mở từ trong một hội thoại (lọc sẵn "Cuộc này"); và tin cần cuộn tới khi mở hội thoại từ tin đã lưu / kết quả tìm. */
+  const [savedFrom, setSavedFrom] = useState<string>();
+  const [focus, setFocus] = useState<{ conversationId: string; messageId: string }>();
   const [menu, setMenu] = useState(false);
   const [devices, setDevices] = useState<Awaited<ReturnType<typeof customerApi.sessions>>>([]);
   /** Báo kết quả thao tác trên danh sách (lỗi hoặc "Đã đánh dấu đã đọc…"). */
@@ -526,6 +531,35 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
     void customerApi.sessions().then(setDevices).catch(() => undefined);
   };
 
+  const openSaved = (fromConversation?: string) => {
+    setMenu(false);
+    setSavedFrom(fromConversation);
+    setScreen('saved');
+  };
+  const openMessage = (conversationId: string, messageId: string) => {
+    setFocus({ conversationId, messageId });
+    setActive(conversationId);
+    setQuery('');
+    setScreen('chat');
+  };
+
+  if (screen === 'saved') {
+    const from = savedFrom ? sorted.find((c) => c.id === savedFrom) : undefined;
+    return (
+      <Shell>
+        <div className={ui.portalChat}>
+          <div className={ui.topbar}>
+            <button type="button" className={ui.icon} aria-label="Quay lại" onClick={() => setScreen('chat')}><ArrowLeft size={18} /></button>
+            <div className={ui.who}><b>Tin nhắn đã lưu</b><span>{tenantName}</span></div>
+          </div>
+          <div className={ui.panel}>
+            <SavedMessagesList kind="customer" meId={me.id} conversationId={savedFrom} conversationTitle={from ? shownTitle(from, from.title ?? tenantName) : undefined} onOpen={openMessage} />
+          </div>
+        </div>
+      </Shell>
+    );
+  }
+
   if (screen === 'settings') {
     return (
       <Shell>
@@ -536,6 +570,7 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
           </div>
           <div className={ui.panel}>
             <div className={styles.vars} style={{ display: 'grid', gap: 12 }}>
+              <button type="button" className={`${ui.btn} ${ui.block}`} style={{ justifyContent: 'flex-start' }} onClick={() => openSaved()}><Star size={16} /> Tin nhắn đã lưu</button>
               <PasswordCard startOpen={passwordOpen} onSaved={(status) => setHasPassword(status.hasPassword)} />
               <NotifyPrefs zaloAvailable={false} />
               <ApproveBox />
@@ -583,6 +618,7 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
           >
             <CheckCheck aria-hidden="true" /> Đánh dấu đã đọc tất cả
           </button>
+          <button type="button" role="menuitem" className={cx.menuItem} onClick={() => openSaved()}><Star aria-hidden="true" /> Tin nhắn đã lưu</button>
           <button type="button" role="menuitem" className={cx.menuItem} onClick={() => openSettings(false)}><Bell aria-hidden="true" /> Thông báo, thiết bị</button>
           <button type="button" role="menuitem" className={cx.menuItem} onClick={() => openSettings(true)}><KeyRound aria-hidden="true" /> Mật khẩu đăng nhập</button>
           <button type="button" role="menuitem" className={cx.menuItem} onClick={() => { setMenu(false); navigate('/'); }}><Building2 aria-hidden="true" /> Doanh nghiệp khác</button>
@@ -605,7 +641,7 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
                 <div className={cx.prompt}><PasswordPrompt tenantCode={tenantCode} accountId={me.id} hasPassword={hasPassword} onSetNow={() => openSettings(true)} /></div>
               </>
             }
-            tools={<ChatSearchBox value={query} onChange={setQuery} placeholder="Tìm cuộc trò chuyện..." label="Tìm cuộc trò chuyện" />}
+            tools={<ChatSearchBox value={query} onChange={setQuery} placeholder="Tìm kiếm hội thoại, đơn hàng..." label="Tìm kiếm hội thoại, đơn hàng" />}
           >
             {notice ? (
               <ChatListNotice alert={notice.alert}>
@@ -621,7 +657,7 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
               </ChatListNotice>
             ) : null}
             {list && list.length === 0 ? <ChatListNotice>Chưa có cuộc trò chuyện. Mở link hoặc quét QR của doanh nghiệp để bắt đầu.</ChatListNotice> : null}
-            {list && list.length > 0 && shown.length === 0 ? <ChatListNotice>Không thấy cuộc trò chuyện nào khớp “{query.trim()}”.</ChatListNotice> : null}
+            {list && list.length > 0 && shown.length === 0 && query.trim().length < 2 ? <ChatListNotice>Không thấy cuộc trò chuyện nào khớp “{query.trim()}”.</ChatListNotice> : null}
             {shown.map((c) => {
               const title = shownTitle(c, realName(c));
               const open = c.id === active;
@@ -645,6 +681,8 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
                 />
               );
             })}
+            {/* Ô tìm (mẫu màn 3): ngoài tên hội thoại còn tìm nội dung tin trên mọi hội thoại (và mục đăng ký thêm, vd. đơn hàng). */}
+            <ConnectMessageSearchResults query={query} meId={me.id} onOpen={openMessage} />
           </ChatSidebar>
           {current ? (
             <ConnectThread
@@ -661,6 +699,8 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
                 setActive(undefined);
                 reload();
               }}
+              focusMessageId={focus?.conversationId === current.id ? focus.messageId : undefined}
+              onOpenSaved={() => openSaved(current.id)}
             />
           ) : (
             <ChatThreadFrame label="Chưa chọn cuộc trò chuyện">

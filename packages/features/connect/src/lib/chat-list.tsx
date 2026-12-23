@@ -6,7 +6,7 @@ import './call/staff-calls';
 import { isMutedNow, type ChatListActions, type ChatListItem, type ChatListSource } from '@enterprise-platform/feature-chat';
 import type { ConnectLabel, ConnectStaffCapabilities, StaffConversation } from '@enterprise-platform/contracts-connect';
 import { subscribeRealtime, toast } from '@enterprise-platform/shared-ui';
-import { ArrowLeft, Bell, BellOff, Info, Link2, Phone, Plus, Search, UserRoundPlus, Video } from 'lucide-react';
+import { ArrowLeft, Bell, BellOff, Info, Link2, Phone, Plus, Search, Star, UserRoundPlus, Video } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { useConnectCallHandler } from './call-slot';
 import { createBackend, createGroupApi, staffApi } from './connect-api';
@@ -244,7 +244,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
         }
       });
   };
-  const header = (tools: { searching: boolean; toggleSearch: () => void }) => (
+  const header = (tools: { searching: boolean; toggleSearch: () => void; savedOpen?: boolean; toggleSaved?: () => void }) => (
     <div className={ui.topbar}>
       <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Quay lại danh sách" title="Quay lại" onClick={onBack}><ArrowLeft size={18} /></button>
       <Avatar seed={customer?.id ?? id} name={realName ?? title} size={34} />
@@ -261,6 +261,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
       ) : null}
       {canResend ? <button type="button" className={`${ui.icon} ${ui.hideTiny}`} aria-label="Link mời" title="Gửi lại link mời (link cũ hết hiệu lực)" onClick={() => setResend(true)}><Link2 size={18} /></button> : null}
       <button type="button" className={`${ui.icon} ${tools.searching ? '' : ui.iconMuted}`} aria-label="Tìm tin nhắn" title="Tìm tin nhắn trong cuộc trò chuyện" aria-pressed={tools.searching} onClick={tools.toggleSearch}><Search size={18} /></button>
+      {tools.toggleSaved ? <button type="button" className={`${ui.icon} ${tools.savedOpen ? '' : ui.iconMuted} ${ui.hideTiny}`} aria-label="Tin nhắn đã lưu" title="Tin nhắn đã lưu" aria-pressed={tools.savedOpen} onClick={tools.toggleSaved}><Star size={18} /></button> : null}
       {detail ? (
         <button type="button" className={`${ui.icon} ${ui.iconMuted} ${ui.hideTiny}`} aria-label={muted ? 'Bật thông báo cuộc này' : 'Tắt thông báo cuộc này'} title={muted ? 'Bật thông báo cuộc này' : 'Tắt thông báo cuộc này'} onClick={toggleMute}>
           {muted ? <BellOff size={18} /> : <Bell size={18} />}
@@ -283,7 +284,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
         </>
       ) : (
         <div className={styles.vars} style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateRows: 'minmax(0, 1fr)', background: 'var(--bg)' }}>
-          <StaffChatThread key={`${id}:${threadVersion}`} backend={backend} conversationId={id} meId={meId} title={title} header={header} onChanged={changed} />
+          <StaffChatThread key={`${id}:${threadVersion}`} backend={backend} conversationId={id} meId={meId} meName={meName} title={title} header={header} onChanged={changed} onOpenMessage={onOpen ? (other) => openOther(other) : undefined} />
         </div>
       )}
       {info && detail && caps ? (
