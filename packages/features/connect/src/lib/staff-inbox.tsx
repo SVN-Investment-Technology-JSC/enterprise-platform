@@ -5,7 +5,7 @@
 import './call/staff-calls';
 
 import { inboxState, type ConnectInboxCounts, type ConnectLabel, type ConnectStaffCapabilities, type InboxTab, type StaffConversation, type StaffCustomer } from '@enterprise-platform/contracts-connect';
-import { ArrowLeft, Check, Info, Megaphone, MessageSquareText, MoreHorizontal, Phone, Plus, RotateCcw, Search, Settings, Star, Users, Video } from 'lucide-react';
+import { ArrowLeft, Check, Info, Link2, Megaphone, MessageSquareText, MoreHorizontal, Phone, Plus, RotateCcw, Search, Settings, Star, Users, Video } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useConnectCallHandler, type ConnectCallHandler } from './call-slot';
 import { createBackend, staffApi } from './connect-api';
@@ -25,6 +25,8 @@ import { Avatar, Dialog, shortTime } from './ui-parts';
 import ui from './ui.module.css';
 import { QuickRepliesManager } from './quick-replies';
 import { SavedMessagesList } from './saved-messages';
+import { WorkHub } from './work/work-hub';
+import { useWorkCapabilities } from './work/work-state';
 
 const TABS: ReadonlyArray<{ key: InboxTab; label: string }> = [
   { key: 'mine', label: 'Của tôi' },
@@ -44,8 +46,8 @@ interface Props {
   readonly meName?: string;
   readonly initialConversationId?: string;
   /** Điểm vào từ tìm nhanh/menu: tab (`mine|waiting|all|done`), hộp "Mời khách" hoặc Cài đặt (chỉ mở khi có quyền). `customers` (cũ) = tab Tất cả. */
-  readonly initialView?: 'chats' | 'customers' | 'invite' | 'settings' | 'saved' | 'quick-replies' | 'promotions' | InboxTab;
-  /** Mở hội thoại `initialConversationId` tại tin này (liên kết từ "Tin nhắn đã lưu" ở khung chat khác). */
+  readonly initialView?: 'chats' | 'customers' | 'invite' | 'settings' | 'saved' | 'quick-replies' | 'promotions' | 'links' | InboxTab;
+  /** Mở hội thoại `initialConversationId` và cuộn tới đúng tin này ("Tin nhắn đã lưu" ở khung chat khác, Hub "Liên kết từ chat", thông báo). */
   readonly initialMessageId?: string;
   /** Mở sẵn bảng điều khiển đa đơn của một khách hàng CRM (`/customers?crm=<id>&order=<id>`, từ thẻ ERP hoặc trang khách hàng của CRM). */
   readonly initialCrmCustomerId?: string;
@@ -98,6 +100,9 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
   const entryHandled = useRef(false);
   const [more, setMore] = useState(false);
   const moreRef = useRef<HTMLSpanElement>(null);
+  // Hub "Liên kết từ chat" (W5) thay cột danh sách khi bật; bấm dòng mở đúng tin gốc.
+  const work = useWorkCapabilities();
+  const [pane, setPane] = useState<'chats' | 'links'>(initialView === 'links' ? 'links' : 'chats');
   // Menu "Thêm" đóng khi bấm ra ngoài.
   useEffect(() => {
     if (!more) return undefined;
@@ -249,6 +254,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
               <input aria-label="Tìm khách theo tên hoặc số điện thoại" placeholder="Tìm tên, SĐT" value={search} onChange={(e) => setSearch(e.target.value)} />
             </label>
             {caps.canInvite ? <button type="button" className={`${ui.btn} ${ui.sm} ${ui.primary}`} onClick={() => setDialog('invite')}><Plus size={15} /> Mời khách</button> : null}
+            {work ? <button type="button" className={`${ui.icon} ${pane === 'links' ? '' : ui.iconMuted}`} aria-label="Liên kết từ chat" title="Liên kết từ chat: công việc, dự án, hợp đồng, hoá đơn, sự cố, hỗ trợ tạo từ tin nhắn" aria-pressed={pane === 'links'} onClick={() => setPane(pane === 'links' ? 'chats' : 'links')}><Link2 size={18} /></button> : null}
             {caps.canChat || caps.canManageGroups || caps.canConfigure || crmCaps?.canSendPromotions ? (
               <span style={{ position: 'relative' }} ref={moreRef}>
                 <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Thêm" title="Thêm" aria-expanded={more} onClick={() => setMore((v) => !v)}><MoreHorizontal size={18} /></button>
@@ -264,6 +270,10 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
               </span>
             ) : null}
           </div>
+          {pane === 'links' && work ? (
+            <WorkHub onOpen={(link) => { setFocus(link.messageId ? { conversationId: link.conversationId, messageId: link.messageId } : undefined); setTab('all'); open(link.conversationId); }} />
+          ) : (
+          <>
           <div className={ui.chips} role="tablist" aria-label="Lọc khách">
             {tabs.map((t) => (
               <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={ui.chip} onClick={() => setTab(t.key)}>
@@ -311,6 +321,8 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
               </>
             ) : null}
           </div>
+          </>
+          )}
         </aside>
 
         <main className={ui.chat} aria-label="Khung chat">
@@ -326,6 +338,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
                 header={header}
                 onChanged={reload}
                 onOpenErpPath={openErpPath}
+                onOpenConversation={open}
                 focusMessageId={focus?.conversationId === active ? focus.messageId : undefined}
                 onOpenMessage={(conversationId, messageId) => {
                   setFocus({ conversationId, messageId });

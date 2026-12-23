@@ -72,6 +72,13 @@ export interface ConnectErpCard {
   readonly accent?: 'default' | 'warning' | 'success' | 'pink';
   /** Ảnh minh hoạ (thẻ thông báo khuyến mãi): URL https do nhân viên nhập; vắng = không ảnh. */
   readonly imageUrl?: string | null;
+  /**
+   * Một bản ghi có thể có nhiều thẻ khác vai (W5: thẻ phiếu sự cố `ticket` và thẻ "Báo cáo xử lý" `report` cùng `recordId`). Làm mới thẻ theo
+   * (source, recordId, variant). Vắng = thẻ chính.
+   */
+  readonly variant?: string;
+  /** Hạn (ISO) để giao diện tự đếm ngược ("SLA còn 3h12") giữa hai lần thẻ được làm mới; vắng = không có hạn. */
+  readonly dueAt?: string | null;
   readonly updatedAt: string;
 }
 

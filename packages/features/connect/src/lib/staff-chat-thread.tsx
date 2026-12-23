@@ -36,6 +36,7 @@ import { useConnectMessageMenu, useLongPress } from './message-menu';
 import { connectBubbleReceipt } from './message-receipt';
 import { QuickRepliesManager, quickReplyTrigger } from './quick-replies';
 import { SavedMessagesList } from './saved-messages';
+import { useThreadWork } from './work/work-thread';
 
 /** Tin đã thu hồi (mẫu màn 12): cùng một câu cho tin của mình và của người khác. */
 const RECALLED = { mine: CONNECT_RECALLED_TEXT, theirs: CONNECT_RECALLED_TEXT } as const;
@@ -72,12 +73,14 @@ interface Props {
   readonly onChanged?: () => void;
   /** Tên của chính nhân viên (biến {ten_nhan_vien} của mẫu trả lời nhanh). */
   readonly meName?: string;
-  /** Mở hội thoại tại một tin (từ "Tin nhắn đã lưu" / kết quả tìm): tải xong thì cuộn tới tin đó. */
-  readonly focusMessageId?: string;
+  /** Mở hội thoại tại một tin (từ "Tin nhắn đã lưu" / kết quả tìm / Hub "Liên kết từ chat"): tải xong thì cuộn tới tin đó. */
+  readonly focusMessageId?: string | null;
   /** Mở một tin ở hội thoại KHÁC (tin đã lưu của cuộc khác); vắng thì mở màn Khách hàng đúng hội thoại và tin. */
   readonly onOpenMessage?: (conversationId: string, messageId: string) => void;
   /** Mở đường dẫn của thẻ ERP phía nhân viên (`/customers?crm=…&order=…`: bảng điều khiển của khách); vắng thì chuyển trang. */
   readonly onOpenErpPath?: (path: string) => void;
+  /** Mở một hội thoại khác (chat phiếu vừa tạo từ "⚡ Biến thành…"); vắng thì chip phiếu mở bản ghi trong ERP. */
+  readonly onOpenConversation?: (conversationId: string) => void;
 }
 
 /**
@@ -85,7 +88,7 @@ interface Props {
  * ghim (thanh tin ghim), tìm tin, chuyển tiếp (chỉ sang hội thoại khách khác), nhắc tên @, "đang nhập", nháp theo từng hội thoại, kéo thả tệp vào cả khung,
  * nhãn dán/emoji như chat nội bộ. Nhóm đã giải tán: chỉ xem lại, không gửi/thao tác tin. Cổng KHÁCH vẫn dùng `ConnectThread`.
  */
-export function StaffChatThread({ backend, conversationId, meId, title, onBack, headerExtra, header, onChanged, meName, focusMessageId, onOpenMessage, onOpenErpPath }: Props) {
+export function StaffChatThread({ backend, conversationId, meId, title, onBack, headerExtra, header, onChanged, meName, focusMessageId, onOpenMessage, onOpenErpPath, onOpenConversation }: Props) {
   const [data, setData] = useState<ConnectMessagePage>();
   const [older, setOlder] = useState<ConnectMessageView[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -404,6 +407,8 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
     () => [quickReplyTrigger({ customerName: conversation?.kind === 'direct' ? (conversation?.alias || conversation?.title || null) : null, staffName: myName }, () => setManaging(true))],
     [conversation?.kind, conversation?.alias, conversation?.title, myName],
   );
+  // "⚡ Biến thành…" (W5): mục menu của tin, tô viền gợi ý, chip bản ghi đã tạo, hộp thoại tạo.
+  const work = useThreadWork({ conversationId, refreshKey: data?.messages.length ?? 0, onOpenConversation });
 
   // Tên người đang nhập: tên máy chủ gửi kèm (nhân viên), không có thì tra đúng người (loại + mã) trong hội thoại.
   const typingNames = [...typers.entries()].map(([id, value]) => {
@@ -475,7 +480,8 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
           const mine = m.senderId === meId;
           const prev = messages[index - 1];
           const next = messages[index + 1];
-          return (
+          const lastMine = mine && !messages.slice(index + 1).some((x) => x.senderId === meId && x.kind !== 'system');
+          return work.decorate(m, mine, (
             <MessageBubble
               key={m.id}
               message={m}
@@ -511,6 +517,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
                 window.open(url, '_blank', 'noopener,noreferrer');
               }}
               editWindowMinutes={CHAT_EDIT_WINDOW_MINUTES}
+              extraMenuItems={work.menuItems}
               renderAvatar={(id) => (customerIds.has(id) ? <Avatar seed={id} name={nameOf(id)} size={30} /> : undefined)}
               renderAttachments={(message, pending) => {
                 const album = message.attachments.filter((a) => a.isImage).length > 1;
@@ -532,7 +539,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
                 );
               }}
             />
-          );
+          ));
         })}
         </div>
         <div ref={bottom} />
@@ -616,6 +623,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
         </Dialog>
       ) : null}
       {managing ? <QuickRepliesManager onClose={() => setManaging(false)} /> : null}
+      {work.dialog}
       {forwarding ? (
         <StaffForwardDialog
           conversationId={conversationId}

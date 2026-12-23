@@ -22,3 +22,7 @@ export { CrmCustomerPicker, CrmLinkDialog, ErpProfileSection, PortalPermissionCh
 export { CrmCustomerDashboard, CrmDashboardDialog } from './lib/crm-dashboard';
 export { PromotionComposerDialog } from './lib/promotions';
 export { customerCrmApi, erpCardApi, staffCrmApi, type ConnectCrmCapabilities } from './lib/crm-api';
+// "⚡ Biến thành…" + Hub "Liên kết từ chat" (W5): khung chat nhân viên và /customers tự gắn; xuất để nơi khác (trợ lý, khung chat nổi) dùng lại.
+export { WorkDialog } from './lib/work/work-dialog';
+export { WorkHub } from './lib/work/work-hub';
+export { WorkTicketSection } from './lib/work/work-ticket';

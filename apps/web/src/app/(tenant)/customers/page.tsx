@@ -28,8 +28,8 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
     );
   }
   const { conversation, view, message, crm, order } = await searchParams;
-  // `saved`: "Tin nhắn đã lưu"; `quick-replies`: "Mẫu trả lời nhanh" (tìm nhanh). `?message=<id>` kèm `conversation`: mở hội thoại tại tin đó.
-  const views = ['customers', 'invite', 'settings', 'promotions', 'mine', 'waiting', 'all', 'done', 'saved', 'quick-replies'] as const;
+  // `saved`: "Tin nhắn đã lưu"; `quick-replies`: "Mẫu trả lời nhanh" (tìm nhanh); `links` = Hub "Liên kết từ chat". `?message=<id>` kèm `conversation`: mở hội thoại tại tin đó.
+  const views = ['customers', 'invite', 'settings', 'promotions', 'mine', 'waiting', 'all', 'done', 'saved', 'quick-replies', 'links'] as const;
   const initialView = views.find((key) => key === view);
   // `?crm=<khách hàng CRM>&order=<đơn>`: mở bảng điều khiển đa đơn (mẫu màn 28) — từ thẻ ERP trong chat hoặc trang khách hàng của CRM.
   const uuid = (value: string | undefined) => (value && /^[0-9a-f-]{36}$/i.test(value) ? value : undefined);

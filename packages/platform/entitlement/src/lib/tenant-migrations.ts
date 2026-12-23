@@ -202,6 +202,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0074-connect-luu-an-tin-mau-tra-loi', path: 'tenant/core/0074-connect-luu-an-tin-mau-tra-loi.sql' },
   // SVN Connect ↔ CRM (W4): nhãn CRM của lời mời, tắt khuyến mãi, nút đã bấm trên thẻ ERP, đợt thông báo khuyến mãi (chỉ thêm cột/bảng).
   { version: '0076-connect-crm-don-hang-khuyen-mai', path: 'tenant/core/0076-connect-crm-don-hang-khuyen-mai.sql' },
+  // SVN Connect theo mẫu (W5): liên kết tin ↔ bản ghi ERP (Biến thành…, Hub Liên kết từ chat), cài đặt work_settings (chỉ thêm bảng/cột).
+  { version: '0077-connect-lien-ket-nghiep-vu', path: 'tenant/core/0077-connect-lien-ket-nghiep-vu.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -974,6 +976,11 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     {
       version: '0012-occurrence-procedure-tracking',
       path: 'tenant/maintenance/0012-occurrence-procedure-tracking.sql',
+    },
+    // Sự cố từ chat khách (SVN Connect): mức Khẩn cấp, gắn khách CRM + chat, SLA, check-in, nghiệm thu (chỉ thêm cột, nới ràng buộc).
+    {
+      version: '0013-incident-connect-sla',
+      path: 'tenant/maintenance/0013-incident-connect-sla.sql',
     },
   ],
   workspace: [

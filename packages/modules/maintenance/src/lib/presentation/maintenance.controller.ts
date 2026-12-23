@@ -1,5 +1,7 @@
 import type {
   AssignMaintenanceOccurrenceRequest,
+  CheckInMaintenanceOccurrenceRequest,
+  MaintenanceAcceptanceRequest,
   CompleteMaintenanceOccurrenceRequest,
   CreateMaintenanceIncidentRequest,
   CreateMaintenanceScheduleRequest,
@@ -91,6 +93,32 @@ export class MaintenanceController {
         limit: limit ? Number(limit) : undefined,
       }),
     );
+  }
+
+  /**
+   * Dữ liệu form sự cố từ chat khách (SVN Connect gọi bằng phiên của nhân viên): thiết bị, số phiếu chưa đóng của từng người, SLA mặc định.
+   * Khai báo TRƯỚC `occurrences/:id` để không bị route đó nuốt.
+   */
+  @Get('occurrences/incident-options')
+  incidentOptions(@Req() request: MaintenanceRequest) {
+    return this.execute(() => this.maintenance.incidentOptions(this.actor(request)));
+  }
+
+  /** Người được giao (hoặc quản lý Bảo trì) báo đã tới hiện trường. Đường dẫn chứa `/occurrences` nên cần quyền xử lý phiếu. */
+  @Post('occurrences/:id/check-in')
+  @HttpCode(200)
+  checkIn(@Req() request: MaintenanceRequest, @Param('id') id: string, @Body() input: CheckInMaintenanceOccurrenceRequest) {
+    return this.execute(() => this.maintenance.checkInOccurrence(this.actor(request), id, input ?? {}));
+  }
+
+  /**
+   * Khách nghiệm thu qua thẻ "Báo cáo xử lý" trong chat (chỉ dịch vụ gọi dịch vụ: `x-service-token` + `x-tenant-id`; SVN Connect đã kiểm khách
+   * thuộc chat phiếu). `rejected` mở lại phiếu.
+   */
+  @Post('internal/occurrences/:id/acceptance')
+  @HttpCode(200)
+  acceptance(@Req() request: MaintenanceRequest, @Param('id') id: string, @Body() input: MaintenanceAcceptanceRequest) {
+    return this.execute(() => this.maintenance.recordAcceptance(this.actor(request), id, input ?? ({} as MaintenanceAcceptanceRequest)));
   }
 
   @Post('occurrences/incidents')

@@ -9,6 +9,7 @@ import { staffApi } from './connect-api';
 import { Avatar, copyText, Dialog, Hint, localPhone, useQr } from './ui-parts';
 import { MessageSettingsSection } from './message-settings';
 import ui from './ui.module.css';
+import { WorkSettingsSection } from './work/work-settings';
 
 export { Hint } from './ui-parts';
 
@@ -396,6 +397,7 @@ export function SettingsDialog({ caps, onClose }: { caps: ConnectStaffCapabiliti
           </div>
           <div className={ui.divider} />
           <MessageSettingsSection />
+          <WorkSettingsSection />
         </>
       ) : null}
       {error ? <p className={ui.err} role="alert">{error}</p> : null}

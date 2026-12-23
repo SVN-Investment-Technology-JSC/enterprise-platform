@@ -171,8 +171,11 @@ services:
       INVENTORY_INTERNAL_API_URL: http://inventory-api:3336/api/inventory
       PROCEDURE_INTERNAL_API_URL: http://procedure-api:3334/api/procedure
       MAINTENANCE_INTERNAL_API_URL: http://maintenance-api:3335/api/maintenance
-      # SVN Connect ↔ CRM (W4): đơn hàng của khách, thẻ ERP trong chat, Hồ sơ ERP gọi route của Bán hàng.
+      # SVN Connect gọi API công khai của phân hệ: ↔ CRM (W4: đơn hàng của khách, thẻ ERP, Hồ sơ ERP) và "Biến thành…" (W5: tạo công việc/dự án,
+      # hợp đồng/bảo hành, sự cố ở phân hệ gốc BẰNG PHIÊN của nhân viên).
       CRM_API_URL: http://crm-api:3344/api/crm
+      WORKSPACE_API_URL: http://workspace-api:3337/api/workspace
+      MAINTENANCE_API_URL: http://maintenance-api:3335/api/maintenance
       AUTH_COOKIE_SECURE: 'true'
       AUTH_PRIVATE_KEY: ${AUTH_PRIVATE_KEY:?}
       AUTH_PUBLIC_KEY: ${AUTH_PUBLIC_KEY:?}

@@ -932,6 +932,7 @@ export const TENANT_PERMISSION_ACTIONS = [
   { key: 'connect.message.recall_late', group: 'Khách hàng · SVN Connect', label: 'Thu hồi tin mình đã gửi khách kể cả khi quá thời hạn thu hồi của công ty (mặc định 15 phút)' },
   { key: 'connect.crm.link', group: 'Khách hàng · SVN Connect', label: 'Gắn khách với khách hàng CRM: chọn khách hàng, người liên hệ; cấp cho khách quyền xem đơn hàng / hoá đơn, phê duyệt chứng từ trong cổng khách' },
   { key: 'connect.promotion.send', group: 'Khách hàng · SVN Connect', label: 'Gửi thông báo chương trình khuyến mãi tới khách đã gắn CRM (tất cả, theo nhóm khách hàng hoặc chọn từng khách)' },
+  { key: 'connect.work.create', group: 'Khách hàng · SVN Connect', label: 'Biến tin nhắn khách thành nghiệp vụ (công việc, dự án, hợp đồng, hoá đơn, sự cố, hỗ trợ) và xem Liên kết từ chat; còn cần quyền tạo ở phân hệ tương ứng' },
 ] as const;
 export type TenantAction = (typeof TENANT_PERMISSION_ACTIONS)[number]['key'];
 export interface TenantPermission {
