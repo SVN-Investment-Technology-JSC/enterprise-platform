@@ -399,6 +399,12 @@ export function channelTag(conversation: ConnectConversationView): 'main' | 'min
   return null;
 }
 
+/** Tín hiệu realtime của doanh nghiệp đang mở (socket khách chỉ có khi đã có phiên doanh nghiệp; đang ở danh sách doanh nghiệp thì không mở socket). */
+function CompanyRealtime({ onSignal }: { onSignal: () => void }) {
+  useConnectRealtime('customer', onSignal, 30_000);
+  return null;
+}
+
 /** Trang trước khi có phiên: chưa có tài khoản thì trang chủ cũ (mã doanh nghiệp, đăng nhập); có tài khoản thì vỏ cổng với danh sách doanh nghiệp. */
 function HomeGate(props: Omit<ShellProps, 'tenantCode' | 'initialAccount'>) {
   const [account, setAccount] = useState<ConnectAccountMeResponse | null | undefined>(undefined);
@@ -532,7 +538,6 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
       live = false;
     };
   }, [tenantCode, loadList]);
-  useConnectRealtime('customer', reload, 30_000);
   // Đã cho phép thông báo từ trước: làm mới đăng ký của trình duyệt (khoá đổi, phiên mới) mà không hỏi lại.
   useEffect(() => {
     if (session === 'in') void refreshBrowserSubscription().catch(() => undefined);
@@ -822,6 +827,7 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
   return (
     <CxLangProvider lang={lang}>
       <CustomerPortalContext.Provider value={portal}>
+        {session === 'in' ? <CompanyRealtime onSignal={reload} /> : null}
         <CustomerShellFrame tab={tab} onTab={(next) => { setTab(next); if (next !== 'settings') setSettingsPage(undefined); }} threadOpen={tab === 'chat' && space === 'work' && Boolean(current)} unread={unreadTotal}>
           {content}
         </CustomerShellFrame>
