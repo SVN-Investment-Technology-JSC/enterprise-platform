@@ -19,8 +19,8 @@ export function zaloStatusText(result: Pick<QuickInviteResponse, 'zalo' | 'outco
 /** Dòng phụ dưới tiêu đề: thời hạn và tác dụng của link vừa cấp. */
 export function quickInviteSubtitle(outcome: QuickInviteResponse['outcome']): string {
   if (outcome === 'reentry') return 'Khách đã vào: vào lại đúng tài khoản cũ · dùng 1 lần · 7 ngày';
-  if (outcome === 'relinked') return 'Link mới, link cũ hết hiệu lực · 48 giờ';
-  return 'Dùng 1 lần · 48 giờ';
+  if (outcome === 'relinked') return 'Link mới, link cũ hết hiệu lực · mở được nhiều máy · 48 giờ';
+  return 'Mở được trên nhiều máy · 48 giờ';
 }
 
 /**

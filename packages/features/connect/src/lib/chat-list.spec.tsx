@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { ConnectChatListLoader, ConnectChatListThread, ConnectInviteButton, customerPreview, resetCapsForTest, toChatListItem } from './chat-list';
+import { CONNECT_CHAT_LIST_ACTIONS, CONNECT_CHAT_LIST_SOURCE, ConnectChatListLoader, ConnectChatListThread, ConnectInviteButton, customerPreview, resetCapsForTest, toChatListItem } from './chat-list';
 import { resetViewingForTest, retainViewing } from './viewing';
 
 let mockRealtime: ((event: { event: string }) => void) | undefined;
@@ -17,13 +17,22 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
 }));
 jest.mock('@enterprise-platform/feature-chat/connect-call', () => ({ startConnectCall: jest.fn() }));
 jest.mock('qrcode', () => ({ __esModule: true, default: { toDataURL: () => Promise.resolve('data:image/png;base64,AA') } }));
-jest.mock('./staff-chat-thread', () => ({ StaffChatThread: (props: { header?: ReactNode; conversationId: string }) => <div data-testid="thread" data-id={props.conversationId}>{props.header}</div> }));
+jest.mock('./staff-chat-thread', () => ({
+  StaffChatThread: (props: { header?: ReactNode | ((tools: { searching: boolean; toggleSearch: () => void }) => ReactNode); conversationId: string }) => (
+    <div data-testid="thread" data-id={props.conversationId}>{typeof props.header === 'function' ? props.header({ searching: false, toggleSearch: () => undefined }) : props.header}</div>
+  ),
+}));
 jest.mock('./group-panel', () => ({ GroupPanel: () => null }));
 jest.mock('./shared-sections', () => ({ SharedSections: () => null }));
 jest.mock('./connect-api', () => ({
   createBackend: () => ({ kind: 'staff' }),
-  staffApi: { capabilities: jest.fn(), chatList: jest.fn(), quickInvite: jest.fn(), conversation: jest.fn(), resendLink: jest.fn(), labels: jest.fn(), access: jest.fn(), notes: jest.fn(), people: jest.fn(), inviteColleagues: jest.fn(), createGroup: jest.fn(), customers: jest.fn() },
+  createGroupApi: () => ({ rename: mockRename }),
+  staffApi: {
+    capabilities: jest.fn(), chatList: jest.fn(), quickInvite: jest.fn(), conversation: jest.fn(), resendLink: jest.fn(), labels: jest.fn(), access: jest.fn(), notes: jest.fn(), people: jest.fn(), inviteColleagues: jest.fn(), createGroup: jest.fn(), customers: jest.fn(),
+    updateConversation: jest.fn(), markRead: jest.fn(), readAll: jest.fn(), clearHistory: jest.fn(), deleteConversation: jest.fn(), leave: jest.fn(), dissolve: jest.fn(), updateGroupMembers: jest.fn(),
+  },
 }));
+const mockRename = jest.fn();
 const { staffApi } = require('./connect-api') as { staffApi: Record<string, jest.Mock> };
 
 const ME = 'staff-me';
@@ -197,5 +206,91 @@ describe('Connect trong danh sách chat nội bộ', () => {
     await waitFor(() => expect(staffApi.createGroup).toHaveBeenCalledWith({ title: 'Nhóm Chị Mai', customerIds: ['cus-1'], staffUserIds: [] }));
     expect(onOpen).toHaveBeenCalledWith('g1');
     expect(onChanged).toHaveBeenCalled();
+  });
+});
+
+describe('Connect trong danh sách chat: ngang bằng hội thoại nội bộ', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    resetCapsForTest();
+    staffApi.capabilities.mockResolvedValue(caps());
+  });
+
+  it('dòng khách mang đủ trường cho menu và dấu như nội bộ: tên gợi nhớ (tên thật để tìm), tắt có hạn, đánh dấu chưa đọc, nhắc tên, thêm vào nhóm', () => {
+    expect(
+      toChatListItem(conv({ alias: 'Mai kế toán', muted: true, mutedUntil: '2026-12-24T01:00:00.000Z', markedUnread: true, unreadMentionCount: 2, customer: customer({ pending: false }) }) as never, ME, true),
+    ).toMatchObject({ title: 'Mai kế toán', alias: 'Mai kế toán', realTitle: 'Chị Mai', kind: 'direct', muted: true, mutedUntil: '2026-12-24T01:00:00.000Z', markedUnread: true, mentionCount: 2, canAddToGroup: true, dissolved: false });
+    expect(toChatListItem(conv() as never, ME)).toMatchObject({ title: 'Chị Mai', alias: null, realTitle: null, canAddToGroup: false });
+    expect(toChatListItem(conv({ kind: 'group', title: 'Nhóm Solar', alias: 'bỏ qua', myRole: 'owner', dissolvedAt: '2026-12-22T00:00:00Z', customer: null }) as never, ME, true)).toMatchObject({
+      title: 'Nhóm Solar', kind: 'group', alias: null, realTitle: null, myRole: 'owner', dissolved: true, canAddToGroup: false,
+    });
+  });
+
+  it('nguồn có thao tác; mỗi thao tác đi đúng API nhân viên', async () => {
+    expect(CONNECT_CHAT_LIST_SOURCE.actions).toBe(CONNECT_CHAT_LIST_ACTIONS);
+    staffApi.updateConversation.mockResolvedValue({});
+    staffApi.markRead.mockResolvedValue({ lastReadSeq: 3 });
+    staffApi.readAll.mockResolvedValue({ count: 4 });
+    staffApi.clearHistory.mockResolvedValue(undefined);
+    staffApi.deleteConversation.mockResolvedValue(undefined);
+    staffApi.leave.mockResolvedValue(undefined);
+    staffApi.dissolve.mockResolvedValue(undefined);
+    mockRename.mockResolvedValue(undefined);
+    const actions = CONNECT_CHAT_LIST_ACTIONS;
+    await actions.setPrefs('k1', { muted: true, mutedUntil: '2026-12-24T01:00:00.000Z' });
+    expect(staffApi.updateConversation).toHaveBeenCalledWith('k1', { muted: true, mutedUntil: '2026-12-24T01:00:00.000Z' });
+    await actions.setPrefs('k1', { alias: 'Mai kế toán' });
+    expect(staffApi.updateConversation).toHaveBeenLastCalledWith('k1', { alias: 'Mai kế toán' });
+    await actions.markRead('k1');
+    expect(staffApi.markRead).toHaveBeenCalledWith('k1');
+    expect(await actions.readAll?.()).toBe(4);
+    await actions.clearHistory?.('k1');
+    expect(staffApi.clearHistory).toHaveBeenCalledWith('k1');
+    await actions.remove?.('k1');
+    expect(staffApi.deleteConversation).toHaveBeenCalledWith('k1');
+    await actions.leave?.('g1');
+    expect(staffApi.leave).toHaveBeenCalledWith('g1');
+    await actions.dissolve?.('g1');
+    expect(staffApi.dissolve).toHaveBeenCalledWith('g1');
+    await actions.renameGroup?.('g1', 'Nhóm mới');
+    expect(mockRename).toHaveBeenCalledWith('g1', 'Nhóm mới');
+  });
+
+  it('Thêm vào nhóm: chỉ nhóm khách mình ở mà chưa có khách này (bỏ nhóm đã giải tán); chọn nhóm thì thêm khách qua API nhóm', async () => {
+    const AddToGroup = CONNECT_CHAT_LIST_ACTIONS.AddToGroup as NonNullable<typeof CONNECT_CHAT_LIST_ACTIONS.AddToGroup>;
+    staffApi.conversation.mockResolvedValue(conv({ customer: customer({ pending: false }) }));
+    staffApi.chatList.mockResolvedValue({
+      items: [
+        conv(),
+        conv({ id: 'g1', kind: 'group', title: 'Nhóm Solar', memberCount: 3, customer: null, people: [] }),
+        conv({ id: 'g2', kind: 'group', title: 'Nhóm đã có Mai', customer: null, people: [{ id: 'cus-1', type: 'customer', displayName: 'Chị Mai' }] }),
+        conv({ id: 'g3', kind: 'group', title: 'Nhóm cũ', customer: null, people: [], dissolvedAt: '2026-12-01T00:00:00Z' }),
+      ],
+      unreadTotal: 0,
+    });
+    staffApi.updateGroupMembers.mockResolvedValue(conv({ id: 'g1', kind: 'group' }));
+    const onChanged = jest.fn();
+    const onClose = jest.fn();
+    render(<AddToGroup item={toChatListItem(conv() as never, ME, true)} me={{ userId: ME, name: 'Tôi' }} onOpen={jest.fn()} onChanged={onChanged} onClose={onClose} />);
+    const dialog = await screen.findByRole('dialog', { name: 'Thêm vào nhóm' });
+    await within(dialog).findByText('Nhóm Solar');
+    expect(within(dialog).queryByText('Nhóm đã có Mai')).toBeNull();
+    expect(within(dialog).queryByText('Nhóm cũ')).toBeNull();
+    fireEvent.click(within(dialog).getByText('Nhóm Solar'));
+    await waitFor(() => expect(staffApi.updateGroupMembers).toHaveBeenCalledWith('g1', { addCustomerIds: ['cus-1'] }));
+    expect(onChanged).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('đầu khung: tên gợi nhớ (tooltip kèm tên thật), nút Tìm tin nhắn và nút tắt/bật thông báo', async () => {
+    staffApi.conversation.mockResolvedValue(conv({ alias: 'Mai kế toán', customer: customer({ pending: false }) }));
+    staffApi.updateConversation.mockResolvedValue({});
+    render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
+    const thread = await screen.findByTestId('thread');
+    const name = await within(thread).findByText('Mai kế toán');
+    expect(name.getAttribute('title')).toBe('Mai kế toán (Chị Mai)');
+    expect(within(thread).getByRole('button', { name: 'Tìm tin nhắn' })).toBeTruthy();
+    fireEvent.click(within(thread).getByRole('button', { name: 'Tắt thông báo cuộc này' }));
+    await waitFor(() => expect(staffApi.updateConversation).toHaveBeenCalledWith('k1', { muted: true }));
   });
 });

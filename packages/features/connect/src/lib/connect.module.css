@@ -89,3 +89,11 @@
   .shell3:not(.hasActive) .thread { display: none; }
   .back { display: inline-flex; }
 }
+
+/* Khung chat khách của NHÂN VIÊN (StaffChatThread): cột dọc như khung chat nội bộ (đầu, tìm tin, tin ghim, dải tin, đang nhập, ô soạn); kéo tệp vào đâu trong khung cũng đính kèm. */
+.thread.staffThread { display: flex; flex-direction: column; position: relative; min-width: 0; }
+.staffThread > * { flex: none; }
+.staffThread > .staffMessages { flex: 1 1 auto; min-height: 0; }
+.staffDropHint { position: absolute; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--c-brand); border-radius: 10px; background: color-mix(in srgb, var(--c-bg) 88%, transparent); color: var(--c-text); font-size: 14px; font-weight: 600; pointer-events: none; }
+.staffTyping { padding: 2px 16px 4px; font-size: 12px; color: var(--c-muted); }
+.staffLocked { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 12px 14px; border-top: 1px solid var(--c-line); color: var(--c-muted); font-size: 13px; text-align: center; }

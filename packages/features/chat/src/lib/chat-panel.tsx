@@ -368,6 +368,10 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
                     activeId: activeExternal,
                     onOpen: openExternal,
                     toolbar: listSource.Toolbar ? <listSource.Toolbar onOpen={openExternal} onChanged={reloadExternal} me={viewer} /> : undefined,
+                    actions: listSource.actions,
+                    update: external.update,
+                    onChanged: reloadExternal,
+                    viewer,
                   }
                 : undefined
             }

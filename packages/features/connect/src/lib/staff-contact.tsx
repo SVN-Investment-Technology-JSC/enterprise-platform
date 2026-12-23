@@ -164,7 +164,7 @@ export function ResendDialog({ customer, caps, meName, onClose }: { customer: St
   }, [customer.id]);
   const link = path && caps.portalOrigin ? `${caps.portalOrigin}${path}` : undefined;
   return (
-    <Dialog label="Gửi lại link" onClose={onClose} head={<div style={{ flex: 1, minWidth: 0 }}><h2 style={{ margin: 0, fontSize: 17 }}>Link mới cho {customer.displayName}</h2><span className={ui.dialogSub}>Link cũ hết hiệu lực · 48 giờ</span></div>}>
+    <Dialog label="Gửi lại link" onClose={onClose} head={<div style={{ flex: 1, minWidth: 0 }}><h2 style={{ margin: 0, fontSize: 17 }}>Link mới cho {customer.displayName}</h2><span className={ui.dialogSub}>Link mới, link cũ hết hiệu lực · mở được nhiều máy · 48 giờ</span></div>}>
       {error ? <p className={ui.err} role="alert">{error}</p> : null}
       {link ? <LinkActions link={link} phone={customer.phone} message={inviteMessage({ customerName: customer.displayName, staffName: meName, tenantName: caps.tenantName, appName: caps.app.name, link })} /> : !error ? <p className={ui.muted}>Đang tạo link…</p> : null}
     </Dialog>

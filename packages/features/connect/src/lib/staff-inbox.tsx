@@ -13,6 +13,7 @@ import { useDesktopActiveConversation } from './desktop-active';
 import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
 import { startCustomerCall } from './customer-call';
+import { connectDisplayName, connectRealName } from './display-name';
 import { StaffChatThread } from './staff-chat-thread';
 import { QuickInviteDialog } from './quick-invite';
 import { GroupDialog, SettingsDialog } from './staff-contact';
@@ -76,6 +77,8 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
   const [wide, setWide] = useState(true);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // Tăng khi xoá lịch sử ở cột thông tin: dựng lại khung chat.
+  const [threadVersion, setThreadVersion] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
   const entryHandled = useRef(false);
   const [more, setMore] = useState(false);
@@ -182,13 +185,15 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
   const knownCustomers = new Set(items.map((c) => c.customer?.id).filter(Boolean));
   const extra = others.filter((c) => !knownCustomers.has(c.id) && c.status === 'active');
 
-  const header = detail ? (
+  const detailName = detail ? connectDisplayName(detail) : 'Khách';
+  const detailRealName = detail ? connectRealName(detail) : null;
+  const header = (tools: { searching: boolean; toggleSearch: () => void }) => detail ? (
     <div className={ui.topbar}>
       <button type="button" className={`${ui.icon} ${ui.back}`} aria-label="Quay lại danh sách" onClick={() => setActive(undefined)}><ArrowLeft size={18} /></button>
-      <Avatar seed={detail.customer?.id ?? detail.id} name={detail.title ?? 'Khách'} size={34} />
+      <Avatar seed={detail.customer?.id ?? detail.id} name={detailRealName ?? detailName} size={34} />
       <div className={ui.who}>
-        <b>{detail.title ?? 'Khách'}</b>
-        <span>{detail.kind === 'group' ? `${detail.memberCount} thành viên` : detail.assignedName ? `Phụ trách: ${detail.assignedName}` : 'Chưa ai nhận'}</span>
+        <b title={detailRealName ? `${detailName} (${detailRealName})` : detailName}>{detailName}</b>
+        <span>{detail.kind === 'group' ? (detail.dissolvedAt ? 'Đã giải tán' : `${detail.memberCount} thành viên`) : detail.assignedName ? `Phụ trách: ${detail.assignedName}` : 'Chưa ai nhận'}</span>
       </div>
       {state && direct ? <span className={`${ui.pill} ${STATE_CLASS[state]} ${ui.hideNarrow}`}>{STATE_LABEL[state]}</span> : null}
       {state === 'waiting' && canTake ? <button type="button" className={`${ui.btn} ${ui.sm} ${ui.primary}`} disabled={busy} onClick={() => void run(staffApi.assign(detail.id, meId))}>Nhận</button> : null}
@@ -196,12 +201,13 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
       {state === 'done' && canResolve ? <button type="button" className={`${ui.btn} ${ui.sm}`} disabled={busy} title="Mở lại" aria-label="Mở lại" onClick={() => void run(staffApi.setStatus(detail.id, 'open'))}><RotateCcw size={15} /></button> : null}
       {call && direct ? (
         <>
-          <button type="button" className={ui.icon} aria-label="Gọi thoại" title="Gọi thoại" onClick={() => void call({ side: 'staff', conversationId: detail.id, mode: 'voice', peerName: detail.title ?? 'Khách' })}><Phone size={18} /></button>
-          <button type="button" className={`${ui.icon} ${ui.hideNarrow}`} aria-label="Gọi video" title="Gọi video" onClick={() => void call({ side: 'staff', conversationId: detail.id, mode: 'video', peerName: detail.title ?? 'Khách' })}><Video size={18} /></button>
+          <button type="button" className={ui.icon} aria-label="Gọi thoại" title="Gọi thoại" onClick={() => void call({ side: 'staff', conversationId: detail.id, mode: 'voice', peerName: detailName })}><Phone size={18} /></button>
+          <button type="button" className={`${ui.icon} ${ui.hideNarrow}`} aria-label="Gọi video" title="Gọi video" onClick={() => void call({ side: 'staff', conversationId: detail.id, mode: 'video', peerName: detailName })}><Video size={18} /></button>
         </>
       ) : !call && caps.canCall && direct ? (
         <button type="button" className={ui.icon} aria-label="Gọi khách" title="Gọi (link họp)" onClick={() => void startCustomerCall(backend, detail.id, detail.title ?? 'khách').catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không gọi được.'))}><Phone size={18} /></button>
       ) : null}
+      <button type="button" className={`${ui.icon} ${tools.searching ? '' : ui.iconMuted}`} aria-label="Tìm tin nhắn" title="Tìm tin nhắn trong cuộc trò chuyện" aria-pressed={tools.searching} onClick={tools.toggleSearch}><Search size={18} /></button>
       <button type="button" className={`${ui.icon} ${infoOpen ? '' : ui.iconMuted}`} aria-label="Thông tin khách" title="Thông tin khách" aria-expanded={infoOpen} onClick={() => setInfoPref(infoOpen ? 'closed' : 'open')}><Info size={18} /></button>
     </div>
   ) : null;
@@ -250,9 +256,9 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
               const preview = last ? `${last.senderId === meId ? 'Bạn: ' : ''}${last.isDeleted ? 'Tin đã thu hồi' : last.excerpt || (last.attachmentCount ? 'Tệp đính kèm' : '')}` : c.customer?.pending ? 'Chưa mở link' : '';
               return (
                 <button key={c.id} type="button" className={`${ui.row} ${c.id === active ? ui.rowSel : ''} ${c.unreadCount > 0 ? ui.unread : ''}`} aria-current={c.id === active ? 'true' : undefined} onClick={() => open(c.id)}>
-                  <Avatar seed={c.customer?.id ?? c.id} name={c.title ?? 'Khách'} />
+                  <Avatar seed={c.customer?.id ?? c.id} name={connectRealName(c) ?? connectDisplayName(c)} />
                   <span className={ui.rowText}>
-                    <span className={ui.r1}><b>{c.title ?? 'Khách'}</b><span className={ui.time}>{shortTime(c.lastMessageAt ?? c.createdAt)}</span></span>
+                    <span className={ui.r1}><b title={connectRealName(c) ? `${connectDisplayName(c)} (${connectRealName(c)})` : undefined}>{connectDisplayName(c)}</b><span className={ui.time}>{shortTime(c.lastMessageAt ?? c.createdAt)}</span></span>
                     <span className={ui.r2}>
                       <span>{preview}</span>
                       {tab === 'all' && c.kind === 'direct' && s !== 'active' ? <span className={`${ui.pill} ${STATE_CLASS[s]}`}>{STATE_LABEL[s]}</span> : null}
@@ -280,7 +286,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
         <main className={ui.chat} aria-label="Khung chat">
           {active && detail ? (
             <div className={styles.vars} style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateRows: 'minmax(0, 1fr)', background: 'var(--bg)' }}>
-              <StaffChatThread key={active} backend={backend} conversationId={active} meId={meId} title={detail.title ?? 'Khách'} header={header} onChanged={reload} />
+              <StaffChatThread key={`${active}:${threadVersion}`} backend={backend} conversationId={active} meId={meId} title={detailName} header={header} onChanged={reload} />
             </div>
           ) : (
             <div className={ui.empty} style={{ margin: 'auto' }}>{active ? 'Đang tải…' : 'Chọn một khách để trò chuyện'}</div>
@@ -290,7 +296,19 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
         {active && detail ? (
           <>
             <button type="button" className={ui.scrim} aria-label="Đóng thông tin" tabIndex={-1} onClick={() => setInfoPref('closed')} />
-            <StaffInfo conversation={detail} caps={caps} meId={meId} meName={meName} labels={labels} backend={backend} onChanged={() => void run(Promise.resolve())} onOpen={open} onClose={wide ? undefined : () => setInfoPref('closed')} />
+            <StaffInfo
+              conversation={detail}
+              caps={caps}
+              meId={meId}
+              meName={meName}
+              labels={labels}
+              backend={backend}
+              onChanged={() => void run(Promise.resolve())}
+              onOpen={open}
+              onClose={wide ? undefined : () => setInfoPref('closed')}
+              onLeft={() => { setActive(undefined); reload(); }}
+              onCleared={() => setThreadVersion((value) => value + 1)}
+            />
           </>
         ) : null}
       </div>

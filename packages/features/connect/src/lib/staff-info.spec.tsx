@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { customerLinkActions, StaffInfo } from './staff-info';
+import { customerLinkActions, REENTRY_HINT, SHARE_CHAT_HINT, StaffInfo } from './staff-info';
 
 jest.mock('qrcode', () => ({ __esModule: true, default: { toDataURL: () => Promise.resolve('data:image/png;base64,AA') } }));
 jest.mock('@enterprise-platform/shared-ui', () => ({ SearchableSelect: () => null, toast: { success: jest.fn(), error: jest.fn() } }));
@@ -9,6 +9,7 @@ jest.mock('./shared-sections', () => ({ SharedSections: () => null }));
 jest.mock('./connect-api', () => ({
   staffApi: {
     access: jest.fn(), notes: jest.fn(), people: jest.fn(), inviteColleagues: jest.fn(), assign: jest.fn(), createGroup: jest.fn(), customers: jest.fn(), resendLink: jest.fn(), reentryLink: jest.fn(),
+    updateConversation: jest.fn(), clearHistory: jest.fn(), leave: jest.fn(), dissolve: jest.fn(), invitations: jest.fn(), createInvitation: jest.fn(), revokeInvitation: jest.fn(),
   },
 }));
 const { staffApi } = require('./connect-api') as { staffApi: Record<string, jest.Mock> };
@@ -32,8 +33,10 @@ const PEOPLE = [{ id: 'u-an', fullName: 'Nguyễn An', email: 'an@x.vn' }, { id:
 function show(over: { conversation?: Record<string, unknown>; caps?: Record<string, unknown> } = {}) {
   const onChanged = jest.fn();
   const onOpen = jest.fn();
-  render(<StaffInfo conversation={conv(over.conversation) as never} caps={caps(over.caps) as never} meId={ME} labels={[]} backend={{ kind: 'staff' } as never} onChanged={onChanged} onOpen={onOpen} />);
-  return { onChanged, onOpen, actions: () => screen.getByRole('group', { name: 'Thao tác với khách' }) };
+  const onLeft = jest.fn();
+  const onCleared = jest.fn();
+  render(<StaffInfo conversation={conv(over.conversation) as never} caps={caps(over.caps) as never} meId={ME} labels={[]} backend={{ kind: 'staff' } as never} onChanged={onChanged} onOpen={onOpen} onLeft={onLeft} onCleared={onCleared} />);
+  return { onChanged, onOpen, onLeft, onCleared, actions: () => screen.getByRole('group', { name: 'Thao tác với khách' }) };
 }
 
 describe('Cột thông tin khách: nút nhanh Giao trao đổi / Chuyển phụ trách / Tạo nhóm', () => {
@@ -140,5 +143,90 @@ describe('Cột thông tin khách: nút nhanh Giao trao đổi / Chuyển phụ 
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Thêm nhân viên' })).toBeNull());
     expect(screen.getByRole('dialog', { name: 'Tạo nhóm khách' })).toBeTruthy();
+  });
+});
+
+describe('Cột thông tin khách: ngang bằng chat nội bộ và chữ mới', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    staffApi.access.mockResolvedValue(access());
+    staffApi.notes.mockResolvedValue([]);
+    staffApi.invitations.mockResolvedValue([]);
+  });
+
+  it('chữ gợi ý mới: Giao trao đổi (khách thấy tên người phụ trách), Cấp lại link vào (cả khi quên mật khẩu)', async () => {
+    const { actions } = show();
+    await waitFor(() => expect(staffApi.access).toHaveBeenCalled());
+    expect(within(actions()).getByRole('button', { name: 'Giao trao đổi' }).getAttribute('title')).toBe(SHARE_CHAT_HINT);
+    expect(SHARE_CHAT_HINT).toBe('Thêm đồng nghiệp cùng xem và trả lời khách này. Khách thấy tên người phụ trách; đồng nghiệp được giao chỉ hiện tên khi đã nhắn.');
+    expect(within(actions()).getByRole('button', { name: 'Cấp lại link vào' }).getAttribute('title')).toBe(REENTRY_HINT);
+    expect(REENTRY_HINT).toMatch(/quên mật khẩu/);
+    expect(REENTRY_HINT).toMatch(/đặt được mật khẩu mới/);
+  });
+
+  it('dòng "Đăng nhập": hiện khi máy chủ báo khách đã/chưa đặt mật khẩu; không báo thì ẩn', async () => {
+    const view = render(<StaffInfo conversation={conv({ customer: customer({ hasPassword: true }) }) as never} caps={caps() as never} meId={ME} labels={[]} backend={{ kind: 'staff' } as never} onChanged={jest.fn()} onOpen={jest.fn()} />);
+    expect(await screen.findByText('Đã đặt mật khẩu')).toBeTruthy();
+    view.unmount();
+    const again = render(<StaffInfo conversation={conv({ customer: customer({ hasPassword: false }) }) as never} caps={caps() as never} meId={ME} labels={[]} backend={{ kind: 'staff' } as never} onChanged={jest.fn()} onOpen={jest.fn()} />);
+    expect(await screen.findByText('Chưa đặt mật khẩu')).toBeTruthy();
+    again.unmount();
+    show();
+    await waitFor(() => expect(staffApi.access).toHaveBeenCalled());
+    expect(screen.queryByText(/đặt mật khẩu$/)).toBeNull();
+  });
+
+  it('tên gợi nhớ: tiêu đề là tên gợi nhớ, dòng phụ có tên thật; "Đổi tên gợi nhớ" lưu qua API rồi tải lại', async () => {
+    staffApi.updateConversation.mockResolvedValue({});
+    const { onChanged } = show({ conversation: { alias: 'Mai kế toán' } });
+    expect(screen.getByText('Mai kế toán')).toBeTruthy();
+    expect(screen.getByText(/^Chị Mai · Khách hàng/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Đổi tên gợi nhớ' }));
+    const input = (await screen.findByLabelText('Tên gợi nhớ')) as HTMLInputElement;
+    expect(input.value).toBe('Mai kế toán');
+    fireEvent.change(input, { target: { value: 'Mai bên Solar' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu' }));
+    await waitFor(() => expect(staffApi.updateConversation).toHaveBeenCalledWith('k1', { alias: 'Mai bên Solar' }));
+    expect(onChanged).toHaveBeenCalled();
+  });
+
+  it('Xoá lịch sử trò chuyện: hỏi xác nhận rồi gọi API, khung chat tải lại', async () => {
+    staffApi.clearHistory.mockResolvedValue(undefined);
+    const { onCleared, onChanged } = show();
+    fireEvent.click(screen.getByRole('button', { name: 'Xoá lịch sử trò chuyện' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(staffApi.clearHistory).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xoá lịch sử' }));
+    await waitFor(() => expect(staffApi.clearHistory).toHaveBeenCalledWith('k1'));
+    expect(onCleared).toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalled();
+  });
+
+  it('nhóm: thành viên có Rời nhóm (xong thì đóng hội thoại), trưởng nhóm có thêm Giải tán nhóm và mục Link tham gia nhóm', async () => {
+    staffApi.leave.mockResolvedValue(undefined);
+    staffApi.dissolve.mockResolvedValue(undefined);
+    const groupConv = { kind: 'group', title: 'Nhóm Solar', customer: null, myRole: 'owner', memberCount: 3 };
+    const { onLeft, onChanged } = show({ conversation: groupConv });
+    expect(screen.getByRole('complementary', { name: 'Thông tin nhóm' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /Tạo link tham gia/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Giải tán nhóm' }));
+    let dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Giải tán nhóm' }));
+    await waitFor(() => expect(staffApi.dissolve).toHaveBeenCalledWith('k1'));
+    expect(onChanged).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Rời nhóm' }));
+    dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/nhường quyền trưởng nhóm/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Rời nhóm' }));
+    await waitFor(() => expect(staffApi.leave).toHaveBeenCalledWith('k1'));
+    expect(onLeft).toHaveBeenCalled();
+  });
+
+  it('nhóm đã giải tán: không Rời/Giải tán, không link tham gia; thành viên thường không có Giải tán', async () => {
+    show({ conversation: { kind: 'group', title: 'Nhóm cũ', customer: null, myRole: 'owner', dissolvedAt: '2026-12-22T00:00:00Z' } });
+    expect(screen.getByText('Nhóm khách · Đã giải tán')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Rời nhóm' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Giải tán nhóm' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Tạo link tham gia/ })).toBeNull();
   });
 });

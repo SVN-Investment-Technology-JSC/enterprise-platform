@@ -1,5 +1,5 @@
 /** @jest-environment jsdom */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { GroupPanel } from './group-panel';
 
 jest.mock('./staff-contact', () => ({ Hint: () => null }));
@@ -25,6 +25,11 @@ function mockFetch(group: Record<string, unknown>) {
     if (url.endsWith('/group-notes') && method === 'GET') return json([{ id: 'n1', title: 'Quy định', body: '', pinned: true, createdBy: ME, createdAt: '', updatedBy: ME, updatedAt: '' }]);
     if (url.endsWith('/polls') && method === 'GET') return json([{ id: 'p1', question: 'Họp mấy giờ?', multiple: false, allowAddOptions: false, anonymous: false, endsAt: null, closed: false, createdBy: ME, createdAt: '', voterCount: 0, options: [{ id: 'o1', label: '8h', voteCount: 0, voterIds: [], voted: false }] }]);
     if (url.endsWith('/group-avatar') && method === 'GET') return json({ message: 'Nhóm chưa có ảnh.' }, 404);
+    if (url.includes('/connect/customers') && method === 'GET') return json([
+      { id: OTHER, displayName: 'Khách Hai', status: 'active' },
+      { id: 'cus-3', displayName: 'Khách Ba', status: 'active' },
+      { id: 'cus-4', displayName: 'Khách Bị Chặn', status: 'blocked' },
+    ]);
     return json({});
   }) as unknown as typeof fetch;
   return calls;
@@ -62,5 +67,43 @@ describe('GroupPanel (nhóm nâng cao, dùng chung cho khách và nhân viên)',
     // Vẫn bình chọn được.
     fireEvent.click(screen.getByText('8h · 0'));
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.url.endsWith('/polls/p1/votes') && c.body === JSON.stringify({ optionIds: ['o1'] }))).toBe(true));
+  });
+});
+
+describe('GroupPanel: nhân viên quản lý thành viên nhóm khách (manageMembers)', () => {
+  it('không bật thì không có nút thêm/mời ra', async () => {
+    mockFetch(info());
+    render(<GroupPanel kind="staff" conversationId="g1" meId={ME} people={people} backend={backend} />);
+    expect(await screen.findByText('Khách Hai')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Thêm khách/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /ra khỏi nhóm/ })).toBeNull();
+  });
+
+  it('thêm khách: chỉ khách đang hoạt động chưa ở trong nhóm; xác nhận thì PATCH nhóm với addCustomerIds', async () => {
+    const calls = mockFetch(info());
+    const onChanged = jest.fn();
+    render(<GroupPanel kind="staff" conversationId="g1" meId={ME} people={people} backend={backend} manageMembers onChanged={onChanged} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Thêm khách/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Thêm khách vào nhóm' });
+    await within(dialog).findByText('Khách Ba');
+    expect(within(dialog).queryByText('Khách Hai')).toBeNull();
+    expect(within(dialog).queryByText('Khách Bị Chặn')).toBeNull();
+    fireEvent.click(within(dialog).getByText('Khách Ba'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Thêm (1)' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.url.endsWith('/connect/groups/g1') && c.body === JSON.stringify({ addCustomerIds: ['cus-3'] }))).toBe(true));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(onChanged).toHaveBeenCalled();
+  });
+
+  it('mời ra khỏi nhóm: hỏi xác nhận rồi PATCH nhóm với removeMembers; không mời được chính mình và trưởng nhóm', async () => {
+    const calls = mockFetch(info());
+    render(<GroupPanel kind="staff" conversationId="g1" meId={ME} people={people} backend={backend} manageMembers />);
+    await screen.findByText('Khách Hai');
+    expect(screen.getAllByRole('button', { name: /ra khỏi nhóm/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Mời Khách Hai ra khỏi nhóm' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mời ra' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.url.endsWith('/connect/groups/g1') && c.body === JSON.stringify({ removeMembers: [{ type: 'customer', id: OTHER }] }))).toBe(true));
   });
 });

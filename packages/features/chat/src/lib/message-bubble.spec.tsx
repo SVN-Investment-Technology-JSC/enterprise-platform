@@ -396,3 +396,17 @@ describe('menu chuột phải: Tải xuống tệp đính kèm', () => {
     error.mockRestore();
   });
 });
+
+describe('bong bóng chỉ xem (readOnly, ví dụ nhóm khách đã giải tán)', () => {
+  it('không có nút thả tim/trả lời/thu hồi; menu chỉ còn sao chép, chuyển tiếp; bấm đúp không thả tim', () => {
+    const view = message({ senderId: ME });
+    const { onReact } = setup(view, { readOnly: true, onCopy: jest.fn(), onForward: jest.fn(), onPin: jest.fn() });
+    expect(screen.queryByLabelText('Thả tim')).toBeNull();
+    expect(screen.queryByLabelText('Trả lời')).toBeNull();
+    expect(screen.queryByLabelText('Thu hồi')).toBeNull();
+    fireEvent.doubleClick(screen.getByText('Chào cả nhà'));
+    expect(onReact).not.toHaveBeenCalled();
+    fireEvent.contextMenu(screen.getByText('Chào cả nhà'), { clientX: 10, clientY: 10 });
+    expect(screen.getAllByRole('menuitem').map((node) => node.textContent)).toEqual(['Sao chép nội dung', 'Chuyển tiếp']);
+  });
+});

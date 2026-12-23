@@ -133,4 +133,20 @@ describe('conversationMenuItems', () => {
     const del = conversationMenuItems(input()).at(-1)!;
     expect(del).toMatchObject({ id: 'delete', danger: true, separatorBefore: true });
   });
+  it('nơi dùng truyền thêm Xoá lịch sử / Rời nhóm / Giải tán nhóm (hội thoại khách): gom vào nhóm nguy hiểm cuối menu, một đường kẻ trước mục đầu', () => {
+    const onClearHistory = jest.fn();
+    const onLeave = jest.fn();
+    const onDissolve = jest.fn();
+    const items = conversationMenuItems(input({ canAddToGroup: false, onClearHistory, onLeave, onDissolve }));
+    expect(items.map((item) => item.label)).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá lịch sử trò chuyện', 'Rời nhóm', 'Giải tán nhóm', 'Xoá hội thoại']);
+    const danger = items.slice(4);
+    expect(danger.every((item) => item.danger)).toBe(true);
+    expect(danger.map((item) => Boolean(item.separatorBefore))).toEqual([true, false, false, false]);
+    danger[0].onSelect?.();
+    danger[1].onSelect?.();
+    danger[2].onSelect?.();
+    expect(onClearHistory).toHaveBeenCalled();
+    expect(onLeave).toHaveBeenCalled();
+    expect(onDissolve).toHaveBeenCalled();
+  });
 });

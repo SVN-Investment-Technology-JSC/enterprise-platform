@@ -1,7 +1,10 @@
 'use client';
 
-import type { ConnectLabel, ConnectStaffCapabilities, CustomerShare, InternalNote, ShareLevel, StaffConversation } from '@enterprise-platform/contracts-connect';
+import type { ConnectLabel, ConnectStaffCapabilities, CustomerShare, InternalNote, ShareLevel, StaffConversation, StaffCustomer } from '@enterprise-platform/contracts-connect';
 import {
+  AliasDialog,
+  ChatInfoChip,
+  ChatInfoChips,
   ChatInfoDangerButton,
   ChatInfoDangerZone,
   ChatInfoField,
@@ -13,13 +16,16 @@ import {
   ChatInfoQuickRow,
   ChatInfoRow,
   ChatInfoSection,
+  DeleteConversationDialog,
 } from '@enterprise-platform/feature-chat';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { ArrowRightLeft, Ban, Copy, Eye, KeyRound, Link2, MessageSquarePlus, Plus, UserPlus, UsersRound, X } from 'lucide-react';
+import { ArrowRightLeft, Ban, Copy, Eye, KeyRound, Link2, LogOut, MessageSquarePlus, Pencil, Plus, Trash2, UserPlus, UsersRound, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { staffApi, type ConnectBackend } from './connect-api';
 import styles from './connect.module.css';
+import { connectDisplayName, connectRealName } from './display-name';
 import { GroupPanel } from './group-panel';
+import { StaffGroupLinks } from './staff-group-manage';
 import { SharedSections } from './shared-sections';
 import { GroupDialog, PersonPicker, ReentryDialog, ResendDialog, SHARE_LABELS } from './staff-contact';
 import { Avatar, copyText, Hint, maskPhone } from './ui-parts';
@@ -48,6 +54,20 @@ function reachText(conversation: StaffConversation): string {
 
 const smallIcon = { width: 26, height: 26 } as const;
 
+/** Khách đã tự đặt mật khẩu đăng nhập (SĐT + mật khẩu) chưa; máy chủ cũ không gửi trường này thì không biết (undefined, ẩn dòng). */
+function customerHasPassword(customer: StaffCustomer): boolean | undefined {
+  const value = (customer as StaffCustomer & { readonly hasPassword?: boolean }).hasPassword;
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+/** Câu trên nút "Giao trao đổi" (tooltip). */
+export const SHARE_CHAT_HINT = 'Thêm đồng nghiệp cùng xem và trả lời khách này. Khách thấy tên người phụ trách; đồng nghiệp được giao chỉ hiện tên khi đã nhắn.';
+/** Câu trên nút "Cấp lại link vào" (tooltip). */
+export const REENTRY_HINT =
+  'Khách mất phiên, đổi máy, mất link cũ hoặc quên mật khẩu: link/QR dùng 1 lần trong 7 ngày, vào lại đúng tài khoản và lịch sử cũ, vào xong đặt được mật khẩu mới. Cấp link mới thì link cũ chưa dùng hết hiệu lực.';
+
+type Confirm = 'clear' | 'leave' | 'dissolve';
+
 /**
  * Nút link cho khách (dùng chung cho cột thông tin và đầu khung chat khách trong danh sách Tin nhắn, để hai nơi cùng luật):
  *  - "Gửi lại link": khách mời CHƯA mở link (khách tạm, đang hoạt động), người có quyền mời khách và được quản lý khách này;
@@ -66,7 +86,7 @@ export function customerLinkActions(conversation: Pick<StaffConversation, 'kind'
  * nhóm (thành viên, thiết lập, ghi chú, bình chọn, khách trong nhóm), Ảnh/Video, Tệp, Liên kết và nút Chặn khách ở cuối.
  * Nút nào không được phép thì ẩn; quyền thật kiểm ở API.
  */
-export function StaffInfo({ conversation, caps, meId, meName, labels, backend, onChanged, onOpen, onClose, className }: {
+export function StaffInfo({ conversation, caps, meId, meName, labels, backend, onChanged, onOpen, onClose, onLeft, onCleared, className }: {
   readonly conversation: StaffConversation;
   readonly caps: ConnectStaffCapabilities;
   readonly meId: string;
@@ -76,6 +96,10 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
   readonly onChanged: () => void;
   readonly onOpen: (conversationId: string) => void;
   readonly onClose?: () => void;
+  /** Đã rời nhóm: nơi dùng đóng hội thoại này (vắng thì chỉ tải lại). */
+  readonly onLeft?: () => void;
+  /** Đã xoá lịch sử phía mình: nơi dùng tải lại khung chat (dải tin trống). */
+  readonly onCleared?: () => void;
   /** Lớp thêm cho cột (vd. ngăn trượt đè lên khung chat khách trong danh sách Tin nhắn). */
   readonly className?: string;
 }) {
@@ -88,8 +112,12 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
   const [grouping, setGrouping] = useState(false);
   const [resend, setResend] = useState(false);
   const [reentry, setReentry] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [confirm, setConfirm] = useState<Confirm>();
   const [error, setError] = useState<string>();
   const direct = conversation.kind === 'direct' && customer !== null;
+  const group = conversation.kind === 'group';
+  const dissolved = Boolean(conversation.dissolvedAt);
 
   const customerId = direct ? (customer?.id ?? null) : null;
   const loadAccess = useCallback(() => {
@@ -107,7 +135,8 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
 
   const act = (work: Promise<unknown>) => work.then(() => { setError(undefined); loadAccess(); onChanged(); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Thao tác không thành công.'));
   const canShare = access?.canShare ?? customer?.canShare ?? false;
-  const title = conversation.title ?? 'Khách';
+  const title = connectDisplayName(conversation);
+  const realName = connectRealName(conversation);
   const links = customerLinkActions(conversation, caps, canShare);
   const canResend = links.resend;
   const canReentry = links.reentry;
@@ -117,14 +146,29 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
   const canAssign = direct && (canShare || (!conversation.assignedUserId && caps.canManageSharedInbox));
   const canGroup = direct && Boolean(customer && customer.status === 'active' && caps.canManageGroups);
   const quick = canInviteColleague || canAssign || canGroup || canResend || canReentry;
+  // Nhóm: rời nhóm khi còn là thành viên; trưởng nhóm có thêm "Giải tán nhóm"; link tham gia cho người tạo được lời mời (trưởng/phó hoặc quản lý nhóm khách).
+  const member = conversation.myRole !== null && conversation.myRole !== undefined;
+  const canLinks = group && !dissolved && caps.canInvite && (caps.canManageGroups || conversation.myRole === 'owner' || conversation.myRole === 'deputy');
+  const hasPassword = direct && customer ? customerHasPassword(customer) : undefined;
 
   return (
-    <ChatInfoPanel title="Thông tin khách" className={className ? `${ui.info} ${className}` : ui.info} onClose={onClose}>
-      <ChatInfoHero avatar={<Avatar seed={customer?.id ?? conversation.id} name={title} size={64} />} title={title} subtitle={direct ? reachText(conversation) : `Nhóm khách · ${conversation.memberCount} thành viên`}>
+    <ChatInfoPanel title={group ? 'Thông tin nhóm' : 'Thông tin khách'} className={className ? `${ui.info} ${className}` : ui.info} onClose={onClose}>
+      <ChatInfoHero
+        avatar={<Avatar seed={customer?.id ?? conversation.id} name={realName ?? title} size={64} />}
+        title={<span title={realName ? `${title} (${realName})` : title}>{title}</span>}
+        subtitle={direct ? (realName ? `${realName} · ${reachText(conversation)}` : reachText(conversation)) : dissolved ? 'Nhóm khách · Đã giải tán' : `Nhóm khách · ${conversation.memberCount} thành viên`}
+      >
+        {direct ? (
+          <ChatInfoChips>
+            <ChatInfoChip icon={<Pencil size={14} aria-hidden="true" />} title="Đặt tên riêng cho khách này, chỉ mình bạn thấy" onClick={() => setRenaming(true)}>
+              Đổi tên gợi nhớ
+            </ChatInfoChip>
+          </ChatInfoChips>
+        ) : null}
         {quick ? (
           <ChatInfoQuickRow label="Thao tác với khách">
             {canInviteColleague ? (
-              <ChatInfoQuick icon={<UserPlus />} title="Thêm đồng nghiệp cùng xem và trả lời khách này. Khách không biết ai phụ trách; chỉ thấy tên người đã nhắn." onClick={() => setPicker('colleague')}>
+              <ChatInfoQuick icon={<UserPlus />} title={SHARE_CHAT_HINT} onClick={() => setPicker('colleague')}>
                 Giao trao đổi
               </ChatInfoQuick>
             ) : null}
@@ -144,7 +188,7 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
               </ChatInfoQuick>
             ) : null}
             {canReentry ? (
-              <ChatInfoQuick icon={<KeyRound />} title="Khách mất phiên, đổi máy hoặc mất link cũ: link/QR dùng 1 lần trong 7 ngày, vào lại đúng tài khoản và lịch sử cũ. Cấp link mới thì link cũ chưa dùng hết hiệu lực." onClick={() => setReentry(true)}>
+              <ChatInfoQuick icon={<KeyRound />} title={REENTRY_HINT} onClick={() => setReentry(true)}>
                 Cấp lại link vào
               </ChatInfoQuick>
             ) : null}
@@ -170,11 +214,16 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
                 </>
               ) : <span className={ui.muted}>Chưa có</span>}
             </ChatInfoField>
+            {hasPassword !== undefined ? (
+              <ChatInfoField label={<>Đăng nhập <Hint text="Khách tự đặt mật khẩu để đăng nhập bằng số điện thoại + mật khẩu. Quên mật khẩu: bấm Cấp lại link vào, khách vào bằng link rồi đặt mật khẩu mới." /></>}>
+                <span>{hasPassword ? 'Đã đặt mật khẩu' : 'Chưa đặt mật khẩu'}</span>
+              </ChatInfoField>
+            ) : null}
             <ChatInfoField label="Phụ trách">
               <span>{conversation.assignedName ?? 'Chưa ai nhận'}</span>
               {canAssign ? <button type="button" className={ui.link} onClick={() => setPicker('owner')}>Đổi</button> : null}
             </ChatInfoField>
-            <ChatInfoField label={<>Cùng xem <Hint text="Đồng nghiệp cùng xem và trả lời khách này. Khách chỉ thấy người đã nhắn." /></>}>
+            <ChatInfoField label={<>Cùng xem <Hint text="Đồng nghiệp cùng xem và trả lời khách này. Khách chỉ thấy tên đồng nghiệp khi người đó đã nhắn." /></>}>
               {access && (access.colleagues.length > 0 || access.shares.length > 0) ? (
                 <>
                   {access.colleagues.filter((c) => c.userId !== conversation.assignedUserId).map((c) => (
@@ -226,13 +275,18 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
         </ChatInfoSection>
       ) : null}
 
-      {conversation.kind === 'group' ? (
+      {group ? (
         <>
           <ChatInfoSection title="Nhóm">
             <div className={styles.vars} style={{ display: 'grid', gap: 10 }}>
-              <GroupPanel kind="staff" conversationId={conversation.id} meId={meId} people={conversation.people} backend={backend} onChanged={onChanged} />
+              <GroupPanel kind="staff" conversationId={conversation.id} meId={meId} people={conversation.people} backend={backend} onChanged={onChanged} manageMembers={caps.canManageGroups && !dissolved} />
             </div>
           </ChatInfoSection>
+          {canLinks ? (
+            <ChatInfoSection title="Link tham gia nhóm">
+              <StaffGroupLinks conversationId={conversation.id} caps={caps} />
+            </ChatInfoSection>
+          ) : null}
           <ChatInfoSection title="Khách trong nhóm">
             <ChatInfoList>
               {conversation.people.filter((p) => p.type === 'customer').map((p) => (
@@ -252,19 +306,32 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
 
       <SharedSections backend={backend} conversationId={conversation.id} />
 
-      {direct && customer && caps.canManage ? (
-        <ChatInfoDangerZone>
+      <ChatInfoDangerZone>
+        <ChatInfoDangerButton icon={<Trash2 size={16} aria-hidden="true" />} onClick={() => setConfirm('clear')}>
+          Xoá lịch sử trò chuyện
+        </ChatInfoDangerButton>
+        {group && member && !dissolved ? (
+          <ChatInfoDangerButton icon={<LogOut size={16} aria-hidden="true" />} onClick={() => setConfirm('leave')}>
+            Rời nhóm
+          </ChatInfoDangerButton>
+        ) : null}
+        {group && conversation.myRole === 'owner' && !dissolved ? (
+          <ChatInfoDangerButton icon={<Trash2 size={16} aria-hidden="true" />} onClick={() => setConfirm('dissolve')}>
+            Giải tán nhóm
+          </ChatInfoDangerButton>
+        ) : null}
+        {direct && customer && caps.canManage ? (
           <ChatInfoDangerButton icon={<Ban size={16} aria-hidden="true" />} onClick={() => void act(staffApi.setCustomerStatus(customer.id, customer.status === 'blocked' ? 'active' : 'blocked'))}>
             {customer.status === 'blocked' ? 'Bỏ chặn khách' : 'Chặn khách'}
           </ChatInfoDangerButton>
-        </ChatInfoDangerZone>
-      ) : null}
+        ) : null}
+      </ChatInfoDangerZone>
 
       {picker === 'owner' ? (
         <PersonPicker
           meId=""
           title={conversation.assignedUserId ? 'Chuyển phụ trách' : 'Giao phụ trách'}
-          description="Người phụ trách nhận tin và thông báo của khách này. Khách không biết ai phụ trách."
+          description="Người phụ trách nhận tin và thông báo của khách này. Khách thấy tên người phụ trách."
           exclude={conversation.assignedUserId ? [conversation.assignedUserId] : []}
           onConfirm={(ids) => staffApi.assign(conversation.id, ids[0]).then(() => { setError(undefined); loadAccess(); onChanged(); notifyDone('Đã chuyển người phụ trách'); })}
           onClose={() => setPicker(undefined)}
@@ -294,6 +361,71 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
       ) : null}
       {resend && customer ? <ResendDialog customer={customer} caps={caps} meName={meName} onClose={() => setResend(false)} /> : null}
       {reentry && customer ? <ReentryDialog customer={customer} caps={caps} meName={meName} onClose={() => setReentry(false)} /> : null}
+      {renaming ? (
+        <AliasDialog
+          realName={realName ?? conversation.title ?? 'Khách'}
+          initial={conversation.alias ?? ''}
+          description="Chỉ mình bạn thấy tên này, trong danh sách trò chuyện và đầu khung chat. Tên thật của khách không thay đổi."
+          onSave={async (alias) => {
+            await staffApi.updateConversation(conversation.id, { alias });
+            onChanged();
+          }}
+          onClose={() => setRenaming(false)}
+        />
+      ) : null}
+      {confirm === 'clear' ? (
+        <DeleteConversationDialog
+          title="Xoá lịch sử trò chuyện?"
+          name={title}
+          description="Chỉ xoá ở phía bạn: toàn bộ tin nhắn cũ sẽ biến mất khỏi máy của bạn, người khác trong cuộc trò chuyện vẫn thấy đầy đủ. Không thể khôi phục."
+          confirmLabel="Xoá lịch sử"
+          errorFallback="Không xoá được lịch sử trò chuyện."
+          onConfirm={async () => {
+            await staffApi.clearHistory(conversation.id);
+            onCleared?.();
+            onChanged();
+            notifyDone('Đã xoá lịch sử trò chuyện');
+          }}
+          onClose={() => setConfirm(undefined)}
+        />
+      ) : null}
+      {confirm === 'leave' ? (
+        <DeleteConversationDialog
+          title="Rời nhóm?"
+          name={title}
+          description={
+            conversation.myRole === 'owner'
+              ? 'Bạn là trưởng nhóm: hãy nhường quyền trưởng nhóm cho thành viên khác (mục Nhóm ở trên) trước khi rời nhóm.'
+              : 'Bạn sẽ không còn nhận tin của nhóm này. Người trong nhóm có thể thêm bạn lại.'
+          }
+          confirmLabel="Rời nhóm"
+          busyLabel="Đang rời…"
+          errorFallback="Không rời nhóm được."
+          onConfirm={async () => {
+            await staffApi.leave(conversation.id);
+            notifyDone('Đã rời nhóm');
+            if (onLeft) onLeft();
+            else onChanged();
+          }}
+          onClose={() => setConfirm(undefined)}
+        />
+      ) : null}
+      {confirm === 'dissolve' ? (
+        <DeleteConversationDialog
+          title="Giải tán nhóm?"
+          name={title}
+          description="Không ai gửi tin vào nhóm được nữa; mọi thành viên vẫn xem lại được lịch sử. Hành động này không hoàn tác được."
+          confirmLabel="Giải tán nhóm"
+          busyLabel="Đang giải tán…"
+          errorFallback="Không giải tán được nhóm."
+          onConfirm={async () => {
+            await staffApi.dissolve(conversation.id);
+            onChanged();
+            notifyDone('Đã giải tán nhóm');
+          }}
+          onClose={() => setConfirm(undefined)}
+        />
+      ) : null}
     </ChatInfoPanel>
   );
 }

@@ -44,6 +44,7 @@ describe('"Cấp lại link vào" cho khách đã vào (mất phiên, đổi má
 
   it('hộp Mời khách: SĐT của khách đã vào trả link vào lại, dòng phụ nói rõ', () => {
     expect(quickInviteSubtitle('reentry')).toBe('Khách đã vào: vào lại đúng tài khoản cũ · dùng 1 lần · 7 ngày');
-    expect(quickInviteSubtitle('relinked')).toMatch(/48 giờ/);
+    expect(quickInviteSubtitle('relinked')).toBe('Link mới, link cũ hết hiệu lực · mở được nhiều máy · 48 giờ');
+    expect(quickInviteSubtitle('created')).toBe('Mở được trên nhiều máy · 48 giờ');
   });
 });
