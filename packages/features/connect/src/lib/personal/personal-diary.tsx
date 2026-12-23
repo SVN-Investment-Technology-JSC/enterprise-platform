@@ -125,7 +125,7 @@ export function PersonalDiary({ maxImages, onBack }: { readonly maxImages: numbe
     personalApi
       .diary({ scope, ...(before ? { before } : {}) })
       .then((page) => {
-        setItems((old) => (before ? [...old, ...page.items] : page.items));
+        setItems((old) => (before ? [...old, ...page.items] : [...page.items]));
         setNext(page.nextBefore);
       })
       .catch((cause: unknown) => setError(personalErrorText(cause, 'Không tải được nhật ký.')));
