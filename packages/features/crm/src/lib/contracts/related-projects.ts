@@ -1,0 +1,106 @@
+import { authFetch } from '@enterprise-platform/shared-ui';
+import { useCallback, useEffect, useState } from 'react';
+
+/**
+ * Dự án, công việc đang gắn hợp đồng. Gọi thẳng API Không gian làm việc bằng phiên của người dùng (`authFetch`) để phân
+ * hệ đó tự kiểm quyền; Kinh doanh không lưu gì. Kiểu dưới đây chỉ là phần nhỏ của `RelatedObjectPlacement`,
+ * `ProjectSummary`, `WorkItem` (`@enterprise-platform/contracts-workspace`) mà tab "Liên quan" dùng.
+ */
+const WORKSPACE_API_ROOT = '/api/workspace/v1';
+const CONTRACT_KIND = 'crm.contract';
+
+export interface RelatedPlacementLite {
+  readonly id: string;
+  readonly entityType: 'project' | 'work_item';
+  readonly entityId: string;
+  readonly entityLabel?: string;
+  readonly projectId: string;
+  readonly projectCode: string;
+  readonly projectName: string;
+  readonly canRemove: boolean;
+  readonly createdByName?: string;
+  readonly createdAt: string;
+}
+
+export interface ProjectOptionLite {
+  readonly id: string;
+  readonly code: string;
+  readonly name: string;
+}
+
+export interface WorkItemOptionLite {
+  readonly id: string;
+  readonly code: string;
+  readonly title: string;
+}
+
+export interface WorkspaceApiError {
+  readonly statusCode?: number;
+  readonly message: string;
+}
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await authFetch(`${WORKSPACE_API_ROOT}${path}`, { cache: 'no-store', ...init, headers: { 'content-type': 'application/json' } });
+  } catch {
+    throw { message: 'Không kết nối được Không gian làm việc. Vui lòng thử lại.' } satisfies WorkspaceApiError;
+  }
+  if (response.status === 401) {
+    window.location.assign('/');
+    throw { statusCode: 401, message: 'Phiên đăng nhập đã hết.' } satisfies WorkspaceApiError;
+  }
+  if (response.status === 204) return undefined as T;
+  const body = (await response.json().catch(() => ({}))) as { message?: unknown };
+  if (!response.ok) {
+    throw {
+      statusCode: response.status,
+      message: typeof body.message === 'string' && body.message ? body.message : 'Không gian làm việc đang gặp sự cố. Vui lòng thử lại.',
+    } satisfies WorkspaceApiError;
+  }
+  return body as T;
+}
+
+const id = encodeURIComponent;
+
+export const listContractPlacements = (contractId: string) =>
+  call<{ items: readonly RelatedPlacementLite[] }>(`/related-objects/by-object?kind=${CONTRACT_KIND}&objectId=${id(contractId)}`).then((result) => result.items);
+export const searchProjects = (search: string) =>
+  call<{ items: readonly ProjectOptionLite[] }>(`/projects?pageSize=20${search ? `&search=${id(search)}` : ''}`).then((result) => result.items);
+export const listProjectWorkItems = (projectId: string) =>
+  call<{ items: readonly WorkItemOptionLite[] }>(`/projects/${id(projectId)}/work-items`).then((result) => result.items);
+/** Gắn vào công việc khi có `workItemId`, không thì gắn vào dự án. */
+export const linkContract = (contractId: string, target: { readonly projectId: string; readonly workItemId?: string }) =>
+  call<unknown>(target.workItemId ? `/work-items/${id(target.workItemId)}/related-objects` : `/projects/${id(target.projectId)}/related-objects`, {
+    method: 'POST',
+    body: JSON.stringify({ kind: CONTRACT_KIND, objectId: contractId }),
+  });
+export const unlinkContract = (placementId: string) => call<void>(`/related-objects/${id(placementId)}`, { method: 'DELETE' });
+
+/** Cùng dạng đường dẫn với link trong thông báo của Không gian làm việc. */
+export const placementHref = (item: Pick<RelatedPlacementLite, 'entityType' | 'entityId' | 'projectId'>) =>
+  `/modules/workspace?project=${id(item.projectId)}#projects/${item.entityType === 'work_item' ? `work-item/${id(item.entityId)}` : `project/${id(item.projectId)}`}`;
+
+export type ContractPlacements =
+  /** Đang tải lần đầu, hoặc người xem không dùng được Không gian làm việc: ẩn tab. */
+  | { readonly state: 'hidden' }
+  | { readonly state: 'error'; readonly message: string }
+  | { readonly state: 'ready'; readonly items: readonly RelatedPlacementLite[] };
+
+export function useContractPlacements(contractId: string): { readonly placements: ContractPlacements; readonly reload: () => Promise<void> } {
+  const [loaded, setLoaded] = useState<{ readonly contractId: string; readonly placements: ContractPlacements }>();
+  const reload = useCallback(
+    () =>
+      listContractPlacements(contractId)
+        .then((items): ContractPlacements => ({ state: 'ready', items }))
+        .catch((cause: WorkspaceApiError): ContractPlacements =>
+          cause.statusCode === 403 || cause.statusCode === 401 ? { state: 'hidden' } : { state: 'error', message: cause.message },
+        )
+        .then((placements) => setLoaded({ contractId, placements })),
+    [contractId],
+  );
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+  return { placements: loaded?.contractId === contractId ? loaded.placements : { state: 'hidden' }, reload };
+}

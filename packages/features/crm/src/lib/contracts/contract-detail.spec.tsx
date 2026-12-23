@@ -30,6 +30,8 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
   toast: { success: jest.fn(), error: jest.fn() },
 }));
 
+jest.mock('./related-projects', () => ({ useContractPlacements: () => ({ placements: { state: 'hidden' }, reload: jest.fn() }) }));
+
 // Hộp chọn vật tư thay bằng nút trả về sẵn một mặt hàng; ghi lại giá trị điền sẵn.
 const mockPicker = jest.fn();
 jest.mock('../components/material-picker', () => ({

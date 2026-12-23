@@ -73,6 +73,8 @@ import { contractSteps, daysUntil } from '../orders/fulfillment-steps';
 import { HistoryCard, MaterialCell, ReasonDialog, StepsCard, TotalRow, Totals } from '../orders/fulfillment-ui';
 import local from '../orders/fulfillment.module.scss';
 import { ContractFormDialog } from './contracts-page';
+import { useContractPlacements } from './related-projects';
+import { RelatedProjectsPanel } from './related-projects-panel';
 import { ContractLineDialog } from './contract-line-dialog';
 import { PAYMENT_BY_ISSUE_TEXT, contractLineTotals, contractLineVatOf, contractValidityText, contractValueSummary, paymentTermsText, sourceQuoteLabel } from './contract.model';
 
@@ -134,12 +136,13 @@ const MODE_OPTIONS = [
   { value: 'amount', label: 'Số tiền' },
 ];
 
-type ContractTab = 'lines' | 'terms' | 'orders' | 'documents';
+type ContractTab = 'lines' | 'terms' | 'orders' | 'related' | 'documents';
 
 const TAB_LABELS: Readonly<Record<ContractTab, string>> = {
   lines: 'Mặt hàng & giá khung',
   terms: 'Đợt thanh toán',
   orders: 'Đơn bán',
+  related: 'Liên quan',
   documents: 'Tài liệu',
 };
 
@@ -170,6 +173,7 @@ export function ContractDetail({
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<ContractTab>('lines');
+  const { placements, reload: reloadPlacements } = useContractPlacements(contractId);
   const [editing, setEditing] = useState(false);
   const [picking, setPicking] = useState(false);
   /** Dòng mất vật tư đang chọn vật tư thay thế. */
@@ -728,6 +732,7 @@ export function ContractDetail({
                 { id: 'lines', label: TAB_LABELS.lines, count: current.lines.length },
                 { id: 'terms', label: TAB_LABELS.terms, count: terms.length },
                 { id: 'orders', label: TAB_LABELS.orders, count: current.orders.length },
+                { id: 'related', label: TAB_LABELS.related, count: placements.state === 'ready' ? placements.items.length : undefined, hidden: placements.state === 'hidden' },
                 // Tài liệu chưa mở theo phạm vi xem theo nhánh: hợp đồng chỉ xem thì ẩn.
                 { id: 'documents', label: TAB_LABELS.documents, count: fileCount, hidden: current.readOnly === true },
               ]}
@@ -851,6 +856,8 @@ export function ContractDetail({
                     empty={{ title: 'Chưa có đơn nào từ hợp đồng này' }}
                   />
                 </Card>
+              ) : tab === 'related' ? (
+                <RelatedProjectsPanel contractId={current.id} placements={placements} onReload={reloadPlacements} />
               ) : current.readOnly ? null : (
                 <DocumentsPanel entityType="contract" entityId={current.id} onCountChange={setFileCount} />
               )}
