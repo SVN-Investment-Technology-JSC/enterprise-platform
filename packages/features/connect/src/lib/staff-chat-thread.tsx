@@ -24,6 +24,7 @@ import styles from './connect.module.css';
 import { SharedPanel } from './shared-panel';
 import { readTypingSignal, useConnectRealtime } from './connect-realtime';
 import { connectSystemText } from './display-name';
+import { GroupEventCard, groupEventIdOf } from './group-events';
 import { ConnectCallCard } from './call/connect-call-card';
 import { StaffForwardDialog } from './staff-forward';
 import { Avatar } from './ui-parts';
@@ -367,7 +368,11 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
         {data && messages.length === 0 ? <div className={styles.empty}>Chưa có tin nhắn</div> : null}
         {messages.map((m, index) => {
           // Tin hệ thống (vào/rời nhóm, đổi tên, giải tán nhóm...): một dòng giữa khung như chat nội bộ.
-          if (m.kind === 'system') return <ChatSystemLine key={m.id}>{connectSystemText(m, nameOf)}</ChatSystemLine>;
+          if (m.kind === 'system') {
+            // Thẻ sự kiện nhóm (phần W3): RSVP ngay trong chat.
+            const eventId = groupEventIdOf(m);
+            return eventId ? <GroupEventCard key={m.id} side={backend.kind} conversationId={conversationId} eventId={eventId} fallback={m.body} /> : <ChatSystemLine key={m.id}>{connectSystemText(m, nameOf)}</ChatSystemLine>;
+          }
           // Thẻ cuộc gọi với khách (nhỡ / thời lượng / gọi lại): không có thao tác tin (sửa, thu hồi, cảm xúc, ghim).
           if (m.kind === 'call') {
             return (

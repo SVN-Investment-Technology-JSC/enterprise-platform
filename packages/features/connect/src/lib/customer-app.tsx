@@ -21,6 +21,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useConnectCallHandler, type ConnectCallHandler } from './call-slot';
 import { ConnectApiError, createBackend, customerApi } from './connect-api';
 import { ConnectThread } from './connect-thread';
+import { ColleaguePendingNotice } from './colleagues-section';
+import { useCustomerPlusMenu } from './customer-plus-menu';
+import { GroupInvitePreview } from './group-invite-preview';
 import { PeerAvatar, useGroupAvatar } from './customer-avatars';
 import cx from './customer-chat.module.css';
 import { shownTitle, useCustomerConversationActions } from './customer-conversation-actions';
@@ -275,8 +278,10 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
   const start = () => {
     setBusy(true);
     setError(undefined);
+    // Link trong QR có `?v=qr` (phần W3: lưu vết "Qua QR"), mở link thường là "Qua link".
+    const v = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('v');
     customerApi
-      .startGuest({ tenantCode, invitationCode, displayName: name.trim(), ...(captcha ? { captchaToken: captcha } : {}) })
+      .startGuest({ tenantCode, invitationCode, displayName: name.trim(), ...(captcha ? { captchaToken: captcha } : {}), via: v === 'qr' ? 'qr' : v === 'code' ? 'code' : 'link' })
       .then(() => {
         remember(tenantCode, info.tenantName);
         navigate(`/${tenantCode}`);
@@ -295,10 +300,14 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
           <>
             <div className={ui.grow} />
             <form className={ui.form} onSubmit={(e) => { e.preventDefault(); if (!busy && name.trim()) start(); }}>
+              {info.invitation.kind === 'group' ? (
+                /* Màn 21 (phần W3): nhóm, số thành viên, người mời; "Xin tham gia" dùng đúng đường vào ở dưới. */
+                <GroupInvitePreview tenantCode={tenantCode} invitationCode={invitationCode} busy={busy} onJoin={() => { if (name.trim()) start(); else setError('Vui lòng nhập tên của bạn.'); }} onDecline={() => navigate('/')} />
+              ) : null}
               {prepared ? <p className={ui.cardMsg}>Chào <b>{name}</b>, bạn có tin nhắn đang chờ.</p> : <label className={ui.field}><span className={ui.label}>Tên của bạn</span><input className={ui.input} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="name" autoFocus /></label>}
               {info.captchaSiteKey ? <TurnstileWidget siteKey={info.captchaSiteKey} onToken={setCaptcha} /> : null}
               {error ? <p className={ui.err} role="alert">{error}</p> : null}
-              <button type="submit" className={`${ui.btn} ${ui.primary} ${ui.lg}`} disabled={busy || !name.trim() || (Boolean(info.captchaSiteKey) && !captcha)}>Bắt đầu chat</button>
+              {info.invitation.kind === 'group' ? null : <button type="submit" className={`${ui.btn} ${ui.primary} ${ui.lg}`} disabled={busy || !name.trim() || (Boolean(info.captchaSiteKey) && !captcha)}>Bắt đầu chat</button>}
               <button type="button" className={ui.link} onClick={() => setBrowser(false)}>Quay lại</button>
             </form>
           </>
@@ -406,6 +415,9 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
   const [threadEpoch, setThreadEpoch] = useState(0);
   const menuRef = useRef<HTMLDivElement>(null);
   const drafts = useDraftTexts(me?.id ?? '', 'chat');
+  // "Tạo nhóm" (màn 6) và "Mời đồng nghiệp" (màn 5) của phần W3; phần W1 dùng cùng hook cho menu ＋.
+  const loadListRef = useRef<(() => Promise<void>) | null>(null);
+  const plus = useCustomerPlusMenu({ meName: me?.displayName ?? 'Bạn', onGroupCreated: (created) => { setActive(created.id); void loadListRef.current?.(); } });
 
   const loadList = useCallback(async () => {
     try {
@@ -420,6 +432,7 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
     }
   }, [backend, initialConversationId]);
   const reload = useCallback(() => void loadList(), [loadList]);
+  loadListRef.current = loadList;
 
   useEffect(() => {
     customerApi
@@ -583,6 +596,9 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
           >
             <CheckCheck aria-hidden="true" /> Đánh dấu đã đọc tất cả
           </button>
+          {plus.items.map((item) => (
+            <button key={item.key} type="button" role="menuitem" className={cx.menuItem} onClick={() => { setMenu(false); item.onSelect(); }}>{item.icon} {item.label}</button>
+          ))}
           <button type="button" role="menuitem" className={cx.menuItem} onClick={() => openSettings(false)}><Bell aria-hidden="true" /> Thông báo, thiết bị</button>
           <button type="button" role="menuitem" className={cx.menuItem} onClick={() => openSettings(true)}><KeyRound aria-hidden="true" /> Mật khẩu đăng nhập</button>
           <button type="button" role="menuitem" className={cx.menuItem} onClick={() => { setMenu(false); navigate('/'); }}><Building2 aria-hidden="true" /> Doanh nghiệp khác</button>
@@ -613,6 +629,7 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
                 <button type="button" className={ui.link} onClick={() => setNotice(undefined)}>Đóng</button>
               </ChatListNotice>
             ) : null}
+            <ColleaguePendingNotice onApproved={reload} />
             {!list && !listError ? <ChatListNotice>Đang tải…</ChatListNotice> : null}
             {listError && !list ? (
               <ChatListNotice alert>
@@ -672,6 +689,7 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
         </ChatPageBody>
       </ChatPageFrame>
       {actions.dialogs}
+      {plus.dialogs}
       {confirmingReadAll ? (
         <DeleteConversationDialog
           title="Đánh dấu đã đọc tất cả?"

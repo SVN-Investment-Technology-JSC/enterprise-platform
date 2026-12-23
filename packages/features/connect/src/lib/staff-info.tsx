@@ -25,6 +25,7 @@ import { staffApi, type ConnectBackend } from './connect-api';
 import styles from './connect.module.css';
 import { connectDisplayName, connectRealName } from './display-name';
 import { GroupPanel } from './group-panel';
+import { GroupW3Sections, StaffInviteTrace } from './group-w3-sections';
 import { StaffGroupLinks } from './staff-group-manage';
 import { SharedSections } from './shared-sections';
 import { GroupDialog, PersonPicker, ReentryDialog, ResendDialog, SHARE_LABELS } from './staff-contact';
@@ -266,6 +267,11 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
         </ChatInfoSection>
       ) : null}
 
+      {direct && customer ? (
+        /* Phần W3: ai mời khách này, khách đã mời ai, đồng nghiệp của khách chờ duyệt (tự ẩn khi không có gì). */
+        <StaffInviteTrace customerId={customer.id} onChanged={onChanged} />
+      ) : null}
+
       {caps.canManage ? (
         <ChatInfoSection title="Ghi chú nội bộ">
           <span className={ui.muted} style={{ fontSize: 12 }}>Chỉ nhân viên thấy, khách không bao giờ thấy.</span>
@@ -281,6 +287,9 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
             <div className={styles.vars} style={{ display: 'grid', gap: 10 }}>
               <GroupPanel kind="staff" conversationId={conversation.id} meId={meId} people={conversation.people} backend={backend} onChanged={onChanged} manageMembers={caps.canManageGroups && !dissolved} />
             </div>
+          </ChatInfoSection>
+          <ChatInfoSection title="Mời, thành viên, sự kiện">
+            <GroupW3Sections side="staff" conversation={conversation} meId={meId} meName={conversation.people.find((p) => p.id === meId)?.displayName ?? 'Bạn'} portalOrigin={caps.portalOrigin} onChanged={onChanged} />
           </ChatInfoSection>
           {canLinks ? (
             <ChatInfoSection title="Link tham gia nhóm">

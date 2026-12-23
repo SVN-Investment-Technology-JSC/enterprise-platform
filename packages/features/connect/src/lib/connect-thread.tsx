@@ -30,7 +30,7 @@ import {
   type ImageGallery,
   type SearchPage,
 } from '@enterprise-platform/feature-chat';
-import { Bell, BellOff, Check, Lock, MessageCircle, Mic, PanelRight, Phone, Search, Square, Video } from 'lucide-react';
+import { Bell, BellOff, CalendarDays, Check, Lock, MessageCircle, Mic, PanelRight, Phone, Search, Square, Video } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Attachment, downloadConnectFile } from './attachment';
 import { ConnectCallCard } from './call/connect-call-card';
@@ -45,6 +45,7 @@ import { CustomerInfoPanel } from './customer-info';
 import { connectSystemText } from './display-name';
 import { closeConversationNotifications } from './customer-notify';
 import { brandInitials, Dialog } from './ui-parts';
+import { GroupCalendarSheet, GroupEventCard, groupEventIdOf } from './group-events';
 import ui from './ui.module.css';
 
 const REFRESH_FALLBACK_MS = 20_000;
@@ -265,6 +266,8 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   const [searching, setSearching] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [forwarding, setForwarding] = useState<ConnectMessageView | null>(null);
+  /** 📅 Lịch nhóm (phần W3). */
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [viewer, setViewer] = useState<{ attachment: ChatAttachmentView; url: string; messageId: string } | null>(null);
   const [unseenBelow, setUnseenBelow] = useState(false);
   /** Người khác đang nhập (`TypingActor.key` → người gõ và lúc nhận tín hiệu cuối). */
@@ -573,7 +576,9 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     const next = messages[index + 1];
     if (!prev || !sameDay(prev.createdAt, m.createdAt)) rows.push(<ChatDateDivider key={`d-${m.id}`}>{dayLabel(m.createdAt)}</ChatDateDivider>);
     if (m.kind === 'system') {
-      rows.push(<ChatSystemLine key={m.id}>{connectSystemText(m, nameOf)}</ChatSystemLine>);
+      // Thẻ sự kiện nhóm (phần W3): tin hệ thống `group.event` vẽ thành thẻ có RSVP.
+      const eventId = groupEventIdOf(m);
+      rows.push(eventId ? <GroupEventCard key={m.id} side={backend.kind} conversationId={conversationId} eventId={eventId} fallback={m.body} /> : <ChatSystemLine key={m.id}>{connectSystemText(m, nameOf)}</ChatSystemLine>);
       return;
     }
     if (m.kind === 'call') {
@@ -653,6 +658,11 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
             <Video aria-hidden="true" />
           </ChatIconButton>
         </>
+      ) : null}
+      {isGroup ? (
+        <ChatIconButton label="Lịch nhóm" title="📅 Lịch nhóm và sự kiện" onClick={() => setCalendarOpen(true)}>
+          <CalendarDays aria-hidden="true" />
+        </ChatIconButton>
       ) : null}
       <ChatIconButton label="Tìm tin nhắn" title="Tìm tin nhắn trong cuộc trò chuyện" className={cx.hideNarrow} active={searching} pressed={searching} onClick={() => setSearching((value) => !value)}>
         <Search aria-hidden="true" />
@@ -841,6 +851,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
       ) : null}
 
       {mute.menu}
+      {calendarOpen ? <GroupCalendarSheet side={backend.kind} conversationId={conversationId} groupTitle={title} canCreate={!dissolved && (manager || conversation.groupSettings?.membersPin !== false)} onClose={() => setCalendarOpen(false)} /> : null}
       {viewer ? <ImageLightbox url={viewer.url} attachment={viewer.attachment} download={download} gallery={gallery} onReply={(attachment) => {
         // "Trả lời" trong màn xem ảnh: trả lời đúng ảnh đang xem.
         const target = messages.find((m) => m.id === viewer.messageId);

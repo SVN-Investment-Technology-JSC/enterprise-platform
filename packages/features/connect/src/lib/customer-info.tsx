@@ -20,6 +20,7 @@ import styles from './connect.module.css';
 import cx from './customer-chat.module.css';
 import { isDissolved, useCustomerConversationActions, useMutePicker } from './customer-conversation-actions';
 import { GroupPanel } from './group-panel';
+import { GroupW3Sections } from './group-w3-sections';
 import { SharedSections } from './shared-sections';
 
 /**
@@ -110,6 +111,7 @@ export function CustomerInfoPanel({
             <div className={`${styles.vars} ${cx.groupBox}`} style={{ background: 'transparent' }}>
               <GroupPanel kind="customer" conversationId={conversation.id} meId={meId} people={conversation.people} backend={backend} onChanged={onChanged} />
             </div>
+            <GroupW3Sections side="customer" conversation={conversation} meId={meId} meName={conversation.people.find((p) => p.id === meId)?.displayName ?? 'Bạn'} onChanged={onChanged} />
           </ChatInfoSection>
         ) : (
           <ChatInfoSection title="Thông tin">
