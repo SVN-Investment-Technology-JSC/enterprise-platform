@@ -258,7 +258,8 @@ export class ConnectCustomerController {
   @Header('Cache-Control', NO_STORE)
   async me(@Req() request: Request) {
     const principal = await this.auth.principal(request);
-    return { id: principal.accountId, displayName: principal.displayName };
+    // `hasAccount`: đã gắn tài khoản chung (số + mật khẩu) chưa; chưa thì cổng khách mời "Tạo tài khoản để lần sau đăng nhập bằng số điện thoại".
+    return { id: principal.accountId, displayName: principal.displayName, hasAccount: await this.auth.hasAccount(principal) };
   }
 
   @Patch('me')

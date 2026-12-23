@@ -6,6 +6,7 @@ import { toast } from '@enterprise-platform/shared-ui';
 import { Copy, Link2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { staffApi } from './connect-api';
+import { ShortCodeLine } from './staff-contact';
 import { Avatar, copyText, Dialog, Hint } from './ui-parts';
 import ui from './ui.module.css';
 
@@ -111,7 +112,7 @@ const shortDate = (iso: string) => new Date(iso).toLocaleString('vi-VN', { day: 
 export function StaffGroupLinks({ conversationId, caps }: { readonly conversationId: string; readonly caps: Pick<ConnectStaffCapabilities, 'portalOrigin'> }) {
   const [links, setLinks] = useState<StaffInvitation[]>();
   const [hours, setHours] = useState(168);
-  const [created, setCreated] = useState<{ id: string; url: string }>();
+  const [created, setCreated] = useState<{ id: string; url: string; shortCode: string | null }>();
   const [busy, setBusy] = useState(false);
   const [revoking, setRevoking] = useState<StaffInvitation>();
   const [error, setError] = useState<string>();
@@ -134,7 +135,7 @@ export function StaffGroupLinks({ conversationId, caps }: { readonly conversatio
     try {
       const result = await staffApi.createInvitation({ kind: 'group', groupConversationId: conversationId, expiresInHours: hours, maxUses: null, label: 'Link tham gia nhóm' });
       const url = caps.portalOrigin ? `${caps.portalOrigin}${result.path}` : result.path;
-      setCreated({ id: result.invitation.id, url });
+      setCreated({ id: result.invitation.id, url, shortCode: result.shortCode ?? null });
       load();
       const ok = await copyText(url);
       notify(ok ? 'Đã tạo và sao chép link tham gia nhóm.' : 'Đã tạo link tham gia nhóm.');
@@ -157,6 +158,7 @@ export function StaffGroupLinks({ conversationId, caps }: { readonly conversatio
           </button>
         </div>
       ) : null}
+      {created?.shortCode ? <ShortCodeLine code={created.shortCode} /> : null}
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
         <select className={ui.input} style={{ width: 'auto', flex: '0 0 auto', padding: '6px 8px' }} aria-label="Thời hạn link" value={hours} onChange={(e) => setHours(Number(e.target.value))}>
           {LINK_DURATIONS.map((d) => <option key={d.hours} value={d.hours}>{d.label}</option>)}

@@ -10,6 +10,7 @@ describe('Tìm nhanh Super admin: SVN Connect', () => {
     expect(filterQuickSearch(entries, 'han muc').map((e) => e.label)).toEqual(['Hạn mức Khách hàng (Connect) theo công ty']);
     expect(filterQuickSearch(entries, 'bat tinh nang').map((e) => e.label)).toEqual(['Bật Khách hàng (Connect) cho công ty']);
     expect(filterQuickSearch(entries, 'otp').map((e) => e.label)).toContain('Kênh xác minh và thông số OTP');
+    expect(filterQuickSearch(entries, 'thoa thuan').map((e) => e.label)).toEqual(['Thoả thuận ứng dụng của khách']);
   });
 
   it('mọi điểm vào dẫn tới trang Super admin có thật', () => {

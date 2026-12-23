@@ -772,6 +772,12 @@ export class ConnectAuthService {
     }
   }
 
+  /** Tài khoản khách của phiên doanh nghiệp đã gắn tài khoản chung (`identity_id`) chưa. */
+  async hasAccount(principal: CustomerPrincipal): Promise<boolean> {
+    const row = (await (await this.databases.pool(principal.tenantId)).query<{ linked: boolean }>(`SELECT identity_id IS NOT NULL AS linked FROM connect_schema.customer_accounts WHERE id = $1`, [principal.accountId])).rows[0];
+    return Boolean(row?.linked);
+  }
+
   /** Khách theo TENANT từ thẻ (Bearer `cx1.` hoặc cookie `ep_connect`). Thẻ danh tính, thẻ nhân viên hay thẻ lạ đều bị từ chối. */
   async principal(request: Request): Promise<CustomerPrincipal> {
     const cookie = request.cookies?.[CUSTOMER_ACCESS_COOKIE] as string | undefined;

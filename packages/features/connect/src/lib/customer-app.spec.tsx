@@ -20,21 +20,50 @@ jest.mock('./connect-api', () => ({
   createGroupApi: () => ({ avatarUrl: () => Promise.reject(new Error('404')) }),
   customerApi: {
     portal: jest.fn(), startGuest: jest.fn(), me: jest.fn(), refresh: jest.fn(), staffAvatar: jest.fn(),
-    passwordStatus: jest.fn(() => Promise.resolve({ hasPassword: true, loginPhone: '+84901234567', suggestedPhone: null, canResetWithoutCurrent: false })),
-    setPassword: jest.fn(), sessions: jest.fn(() => Promise.resolve([])), notifications: jest.fn(() => Promise.reject(new Error('x'))),
+    sessions: jest.fn(() => Promise.resolve([])), notifications: jest.fn(() => Promise.reject(new Error('x'))),
     updateConversation: jest.fn(() => Promise.resolve({})), readAll: jest.fn(() => Promise.resolve({ count: 2 })), deleteConversation: jest.fn(() => Promise.resolve()),
-    clearHistory: jest.fn(() => Promise.resolve()), leave: jest.fn(() => Promise.resolve()), dissolve: jest.fn(() => Promise.resolve()), handoff: jest.fn(),
+    clearHistory: jest.fn(() => Promise.resolve()), leave: jest.fn(() => Promise.resolve()), dissolve: jest.fn(() => Promise.resolve()),
   },
 }));
+jest.mock('./account-auth-api', () => {
+  class ConnectAccountApiError extends Error {
+    status: number;
+    code: string | null;
+    constructor(message: string, httpStatus: number, errorCode: string | null) {
+      super(message);
+      this.status = httpStatus;
+      this.code = errorCode;
+    }
+  }
+  return {
+    ConnectAccountApiError,
+    companyHomePath: (code: string, joined?: string | null) => (joined ? `/${code}?c=${joined}` : `/${code}`),
+    accountAuthApi: {
+      current: jest.fn(() => Promise.resolve(null)), handoff: jest.fn(), companyToken: jest.fn(() => Promise.reject(new Error('chưa nối'))), register: jest.fn(), login: jest.fn(), link: jest.fn(),
+      claim: jest.fn(), logout: jest.fn(() => Promise.resolve()), resolveInviteCode: jest.fn(),
+      currentTerms: jest.fn(() => Promise.resolve({ version: 'v-2026-12-23', title: 'Thoả thuận ứng dụng SVN Connect', body: '1. Điều khoản', acceptedVersion: null, acceptedAt: null })),
+    },
+  };
+});
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { customerApi, createBackend } = require('./connect-api') as {
-  customerApi: { portal: jest.Mock; startGuest: jest.Mock; me: jest.Mock; passwordStatus: jest.Mock; updateConversation: jest.Mock; readAll: jest.Mock; deleteConversation: jest.Mock; handoff: jest.Mock };
+  customerApi: { portal: jest.Mock; startGuest: jest.Mock; me: jest.Mock; updateConversation: jest.Mock; readAll: jest.Mock; deleteConversation: jest.Mock };
   createBackend: jest.Mock;
 };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { accountAuthApi, ConnectAccountApiError } = require('./account-auth-api') as {
+  accountAuthApi: Record<'current' | 'handoff' | 'companyToken' | 'register' | 'login' | 'link' | 'claim' | 'logout' | 'resolveInviteCode' | 'currentTerms', jest.Mock>;
+  ConnectAccountApiError: new (message: string, status: number, code: string | null) => Error;
+};
+/** `clearAllMocks` giữ cách trả lời đã đặt: mỗi bài bắt đầu ở trạng thái "chưa đăng nhập tài khoản". */
+beforeEach(() => {
+  accountAuthApi.current.mockResolvedValue(null);
+  accountAuthApi.companyToken.mockRejectedValue(new Error('chưa nối'));
+});
 
 const info = (over: Record<string, unknown> = {}) => ({
   tenantCode: 'cty-a', tenantName: 'Công ty A', logoUrl: null, channels: { zalo: false }, captchaSiteKey: null,
-  invitation: { kind: 'tenant', label: 'Anh Nam', inviteeName: 'Anh Nam', prepared: true, inviterName: 'Hồ Thọ' },
+  invitation: { kind: 'tenant', label: 'Anh Nam', inviteeName: 'Anh Nam', prepared: true, inviterName: 'Hồ Thọ', expiresAt: new Date(Date.now() + 7 * 86_400_000 - 60_000).toISOString(), maxUses: 1, shortCode: 'ABC-7K2Q', crmCustomerLabel: 'KH0123 – Cty Minh Phát' },
   app: { name: 'SVN ERP', iosUrl: 'https://apps.apple.com/vn/app/svn-erp/id1', androidUrl: 'https://play.google.com/store/apps/details?id=x', androidPackage: 'com.savina.enterprise.platform' },
   ...over,
 });
@@ -45,22 +74,80 @@ describe('Trang đích của khách (link/QR)', () => {
     delete (window as unknown as { turnstile?: unknown }).turnstile;
   });
 
-  it('máy tính: "Trò chuyện với <nhân viên>" + tên doanh nghiệp, QR để quét bằng điện thoại, "Chat trên trình duyệt" mở ô Bắt đầu chat (không Turnstile thì không gửi token)', async () => {
+  it('màn 1 (mẫu): "Công ty X mời bạn tham gia kênh làm việc", QR, hạn thật của lời mời, "Mở ứng dụng / Tải app", "Nhập mã mời: <mã>", khách hàng CRM gắn sẵn', async () => {
     customerApi.portal.mockResolvedValue(info());
-    customerApi.startGuest.mockResolvedValue({});
-    const navigate = jest.fn();
-    render(<CustomerPortalApp view="invite" tenantCode="cty-a" invitationCode="code" navigate={navigate} />);
-    expect(await screen.findByRole('heading', { name: 'Trò chuyện với Hồ Thọ' })).toBeTruthy();
-    expect(screen.getAllByText('Công ty A').length).toBeGreaterThan(0);
+    render(<CustomerPortalApp view="invite" tenantCode="cty-a" invitationCode="code" navigate={jest.fn()} />);
+    expect(await screen.findByText(/mời bạn tham gia kênh làm việc/)).toBeTruthy();
+    expect(screen.getByText('Công ty A').tagName).toBe('B');
+    expect(await screen.findByRole('img', { name: 'QR lời mời' })).toBeTruthy();
+    expect(screen.getByText('Quét QR hoặc mở link mời (hết hạn sau 7 ngày, dùng 1 lần)')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Mở ứng dụng / Tải app' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Nhập mã mời: ABC-7K2Q' })).toBeTruthy();
+    expect(screen.getByText('Mã mời gắn sẵn với khách hàng trong ERP (KH0123 – Cty Minh Phát)')).toBeTruthy();
+    // Máy tính: bấm "Mở ứng dụng / Tải app" hiện hai cửa hàng.
+    fireEvent.click(screen.getByRole('button', { name: 'Mở ứng dụng / Tải app' }));
     expect(screen.getByText('App Store')).toBeTruthy();
     expect(screen.getByText('CH Play')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Bắt đầu chat' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Chat trên trình duyệt' }));
-    const start = await screen.findByRole('button', { name: 'Bắt đầu chat' });
-    expect(screen.queryByTestId('turnstile')).toBeNull();
-    fireEvent.click(start);
-    await waitFor(() => expect(customerApi.startGuest).toHaveBeenCalledWith({ tenantCode: 'cty-a', invitationCode: 'code', displayName: 'Anh Nam' }));
+  });
+
+  it('màn 2 (mẫu, không OTP): "Chào mừng <tên>", số + mật khẩu + nhập lại + đồng ý thoả thuận → tạo tài khoản và vào đúng hội thoại', async () => {
+    customerApi.portal.mockResolvedValue(info({ invitation: { ...info().invitation, inviteeName: null } }));
+    accountAuthApi.register.mockResolvedValue({ session: { joinedConversationId: 'conv-1' } });
+    const navigate = jest.fn();
+    render(<CustomerPortalApp view="invite" tenantCode="cty-a" invitationCode="code" navigate={navigate} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Tiếp tục trên trình duyệt' }));
+    expect(await screen.findByText('Chào mừng Cty Minh Phát')).toBeTruthy();
+    expect(screen.getByText('Xác minh để vào kênh:')).toBeTruthy();
+    for (const tick of ['✔ Tên & công ty tự điền từ lời mời', '✔ Hỗ trợ Face ID / vân tay lần sau', '✔ Khách chỉ thấy kênh của mình (phân quyền ERP)']) expect(screen.getByText(tick)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Tên của bạn'), { target: { value: 'Anh Minh' } });
+    fireEvent.change(screen.getByLabelText('Số điện thoại'), { target: { value: '0901 234 567' } });
+    fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'mat-khau-1' } });
+    fireEvent.change(screen.getByLabelText('Nhập lại mật khẩu'), { target: { value: 'mat-khau-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản và vào kênh' }));
+    expect(await screen.findByText('Bạn cần đồng ý Thoả thuận ứng dụng.')).toBeTruthy();
+    await waitFor(() => expect(accountAuthApi.currentTerms).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản và vào kênh' }));
+    await waitFor(() =>
+      expect(accountAuthApi.register).toHaveBeenCalledWith({ tenantCode: 'cty-a', invitationCode: 'code', displayName: 'Anh Minh', phone: '0901 234 567', password: 'mat-khau-1', acceptTermsVersion: 'v-2026-12-23', via: 'link' }),
+    );
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/cty-a?c=conv-1'));
+  });
+
+  it('số đã có tài khoản (409 phone_taken): "Đăng nhập để liên kết" → đăng nhập rồi nối doanh nghiệp của lời mời', async () => {
+    customerApi.portal.mockResolvedValue(info());
+    accountAuthApi.register.mockRejectedValue(new ConnectAccountApiError('Số đã có tài khoản.', 409, 'phone_taken'));
+    accountAuthApi.login.mockResolvedValue({ account: {} });
+    accountAuthApi.link.mockResolvedValue({ companies: [], session: { joinedConversationId: null } });
+    const navigate = jest.fn();
+    render(<CustomerPortalApp view="invite" tenantCode="cty-a" invitationCode="ABC-7K2Q" navigate={navigate} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Tiếp tục trên trình duyệt' }));
+    expect(await screen.findByText('Chào mừng Anh Nam')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Số điện thoại'), { target: { value: '0901234567' } });
+    fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'mat-khau-1' } });
+    fireEvent.change(screen.getByLabelText('Nhập lại mật khẩu'), { target: { value: 'mat-khau-1' } });
+    await waitFor(() => expect(accountAuthApi.currentTerms).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản và vào kênh' }));
+    expect(await screen.findByText(/Số này đã có tài khoản\./)).toBeTruthy();
+    fireEvent.click(within(screen.getByText(/Số này đã có tài khoản\./)).getByRole('button', { name: 'Đăng nhập để liên kết' }));
+    fireEvent.change(await screen.findByLabelText('Số điện thoại'), { target: { value: '0901234567' } });
+    fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'mat-khau-cu-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
+    await waitFor(() => expect(accountAuthApi.link).toHaveBeenCalledWith({ tenantCode: 'cty-a', invitationCode: 'ABC-7K2Q', via: 'code' }));
+    expect(accountAuthApi.login).toHaveBeenCalledWith({ phone: '0901234567', password: 'mat-khau-cu-1', platform: 'web' });
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/cty-a'));
+  });
+
+  it('đã đăng nhập tài khoản trên máy: màn 2 chỉ còn "Vào kênh" (nối doanh nghiệp của lời mời)', async () => {
+    customerApi.portal.mockResolvedValue(info());
+    accountAuthApi.current.mockResolvedValue({ account: { phone: '+84901234567', displayName: 'Anh Nam' }, companies: [] });
+    accountAuthApi.link.mockResolvedValue({ companies: [], session: { joinedConversationId: 'c9' } });
+    const navigate = jest.fn();
+    render(<CustomerPortalApp view="invite" tenantCode="cty-a" invitationCode="code" navigate={navigate} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Tiếp tục trên trình duyệt' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Vào kênh' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/cty-a?c=c9'));
   });
 
   it('điện thoại: nút chính "Tải app" đúng cửa hàng theo máy, "Đã có app? Mở app" mở đúng lời mời (Android intent có gói, iOS link https), chat tạm là đường phụ', () => {
@@ -73,19 +160,16 @@ describe('Trang đích của khách (link/QR)', () => {
     expect(openAppHref('desktop', 'https://connect.svndts.com/cty-a/moi/abc', app)).toBeNull();
   });
 
-  it('điện thoại Android: hiện Tải app (CH Play), Mở app, Chat tạm trên trình duyệt', async () => {
+  it('điện thoại Android: "Mở ứng dụng / Tải app" mở đúng lời mời trong app (intent có gói, chưa cài thì CH Play)', async () => {
     const ua = jest.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile');
     customerApi.portal.mockResolvedValue(info());
     render(<CustomerPortalApp view="invite" tenantCode="cty-a" invitationCode="code" navigate={jest.fn()} />);
-    const download = await screen.findByRole('link', { name: /Tải app SVN ERP/ });
-    expect(download.getAttribute('href')).toBe('https://play.google.com/store/apps/details?id=x');
-    expect(screen.getByRole('link', { name: /Đã có app\? Mở app/ }).getAttribute('href')).toMatch(/^intent:\/\/.+package=com\.savina\.enterprise\.platform;/);
-    fireEvent.click(screen.getByRole('button', { name: 'Chat tạm trên trình duyệt' }));
-    expect(await screen.findByRole('button', { name: 'Bắt đầu chat' })).toBeTruthy();
+    const open = await screen.findByRole('link', { name: 'Mở ứng dụng / Tải app' });
+    expect(open.getAttribute('href')).toMatch(/^intent:\/\/.+package=com\.savina\.enterprise\.platform;S\.browser_fallback_url=/);
     ua.mockRestore();
   });
 
-  it('có khoá Turnstile: nút khoá tới khi có token, rồi gửi token cho máy chủ; token hết hạn thì khoá lại', async () => {
+  it('vào nhanh không cần tài khoản, có khoá Turnstile: nút khoá tới khi có token, rồi gửi token cho máy chủ; token hết hạn thì khoá lại', async () => {
     let callbacks: { callback: (t: string) => void; 'expired-callback': () => void } | undefined;
     (window as unknown as { turnstile: unknown }).turnstile = {
       render: (_el: HTMLElement, options: { callback: (t: string) => void; 'expired-callback': () => void }) => {
@@ -97,7 +181,9 @@ describe('Trang đích của khách (link/QR)', () => {
     customerApi.portal.mockResolvedValue(info({ captchaSiteKey: '0xSITE' }));
     customerApi.startGuest.mockResolvedValue({});
     render(<CustomerPortalApp view="invite" tenantCode="cty-a" invitationCode="code" navigate={jest.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Chat trên trình duyệt' }));
+    // Vào nhanh không cần tài khoản (khách vãng lai như cũ).
+    fireEvent.click(await screen.findByRole('button', { name: 'Tiếp tục trên trình duyệt' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Vào nhanh không cần tài khoản' }));
     const start = (await screen.findByRole('button', { name: 'Bắt đầu chat' })) as HTMLButtonElement;
     await waitFor(() => expect(callbacks).toBeDefined());
     expect(start.disabled).toBe(true);
@@ -293,34 +379,73 @@ describe('Cổng khách: menu của từng cuộc như chat nội bộ', () => {
     expect(await screen.findByRole('img', { name: 'Đã đánh dấu chưa đọc' })).toBeTruthy();
   });
 
-  it('chưa đặt mật khẩu: nhắc một lần ở đầu danh sách; "Để sau" nhớ theo doanh nghiệp + tài khoản; "Đặt ngay" mở biểu mẫu trong Thông báo, thiết bị', async () => {
-    customerApi.passwordStatus.mockResolvedValue({ hasPassword: false, loginPhone: null, suggestedPhone: '0901234567', canResetWithoutCurrent: true });
+  it('vào bằng link, chưa có tài khoản: nhắc "Tạo tài khoản để lần sau đăng nhập bằng số điện thoại"; "Để sau" nhớ theo doanh nghiệp + tài khoản; tạo xong thì ẩn', async () => {
     enter(twoChats());
+    customerApi.me.mockResolvedValue({ id: 'me', displayName: 'Anh Nam', hasAccount: false });
     const first = render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
-    expect(await screen.findByText('Đặt mật khẩu để lần sau đăng nhập bằng số điện thoại')).toBeTruthy();
+    expect(await screen.findByText('Tạo tài khoản để lần sau đăng nhập bằng số điện thoại')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Để sau' }));
-    expect(screen.queryByText('Đặt mật khẩu để lần sau đăng nhập bằng số điện thoại')).toBeNull();
-    expect(localStorage.getItem('connect.password-prompt-dismissed.cty-a.me')).toBe('1');
+    expect(screen.queryByText('Tạo tài khoản để lần sau đăng nhập bằng số điện thoại')).toBeNull();
+    expect(localStorage.getItem('connect.claim-later:cty-a:me')).toBe('1');
     first.unmount();
 
     localStorage.clear();
+    accountAuthApi.claim.mockResolvedValue({});
     render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Đặt ngay' }));
-    expect(await screen.findByText('Thông báo, thiết bị')).toBeTruthy();
-    expect(((await screen.findByLabelText('Số điện thoại đăng nhập')) as HTMLInputElement).value).toBe('0901234567');
-    expect(screen.getByLabelText('Mật khẩu mới')).toBeTruthy();
-    expect(screen.queryByLabelText('Mật khẩu hiện tại')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Tạo tài khoản' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Tạo tài khoản' });
+    fireEvent.change(within(dialog).getByLabelText('Số điện thoại'), { target: { value: '0901234567' } });
+    fireEvent.change(within(dialog).getByLabelText('Mật khẩu'), { target: { value: 'mat-khau-1' } });
+    fireEvent.change(within(dialog).getByLabelText('Nhập lại mật khẩu'), { target: { value: 'mat-khau-1' } });
+    await waitFor(() => expect(accountAuthApi.currentTerms).toHaveBeenCalled());
+    fireEvent.click(within(dialog).getByRole('checkbox'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tạo tài khoản' }));
+    await waitFor(() => expect(accountAuthApi.claim).toHaveBeenCalledWith({ phone: '0901234567', password: 'mat-khau-1', displayName: 'Anh Nam', acceptTermsVersion: 'v-2026-12-23' }));
+    expect(await screen.findByText(/Đã tạo tài khoản\./)).toBeTruthy();
+    expect(screen.queryByText('Tạo tài khoản để lần sau đăng nhập bằng số điện thoại')).toBeNull();
+  });
+
+  it('không có phiên của doanh nghiệp nhưng đã đăng nhập tài khoản đã nối: tự đổi thẻ rồi vào (không hỏi lại)', async () => {
+    enter(twoChats());
+    customerApi.me.mockRejectedValueOnce(new Error('không có phiên')).mockResolvedValue({ id: 'me', displayName: 'Anh Nam', hasAccount: true });
+    accountAuthApi.companyToken.mockResolvedValueOnce({ profile: { tenantCode: 'cty-a', tenantName: 'Công ty A' } });
+    render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
+    expect(await screen.findByText('Hồ Thọ: Em gửi báo giá')).toBeTruthy();
+    expect(accountAuthApi.companyToken).toHaveBeenCalledWith('cty-a');
   });
 });
 
 describe('Cổng khách: đăng nhập chung với ERP', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('trang chủ có nút "Đăng nhập" dẫn tới trang đăng nhập chung của ERP', () => {
-    render(<CustomerPortalApp view="home" navigate={jest.fn()} erpLoginUrl="https://erp.svndts.com/login" />);
-    expect(screen.getByRole('link', { name: 'Đăng nhập' }).getAttribute('href')).toBe('https://erp.svndts.com/login');
-    render(<CustomerPortalApp view="home" navigate={jest.fn()} />);
-    expect(screen.getAllByRole('link', { name: 'Đăng nhập' })).toHaveLength(1);
+  it('trang chủ (chưa đăng nhập): nút "Đăng nhập" dẫn tới trang đăng nhập chung của ERP (không có ô đăng nhập riêng), ô "Nhập mã mời" mở đúng lời mời', async () => {
+    accountAuthApi.resolveInviteCode.mockResolvedValue({ tenantCode: 'cty-a', kind: 'tenant', path: '/cty-a/moi/ABC-7K2Q' });
+    const navigate = jest.fn();
+    render(<CustomerPortalApp view="home" navigate={navigate} erpLoginUrl="https://erp.svndts.com/login" />);
+    expect((await screen.findByRole('link', { name: 'Đăng nhập' })).getAttribute('href')).toBe('https://erp.svndts.com/login');
+    expect(screen.queryByLabelText('Mật khẩu')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Mã mời'), { target: { value: 'abc 7k2q' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mở lời mời' }));
+    await waitFor(() => expect(accountAuthApi.resolveInviteCode).toHaveBeenCalledWith('ABC-7K2Q'));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/cty-a/moi/ABC-7K2Q'));
+  });
+
+  it('trang chủ (đã đăng nhập): vùng "Công việc" liệt kê doanh nghiệp, số chưa đọc; bấm là đổi thẻ và vào', async () => {
+    accountAuthApi.current.mockResolvedValue({
+      account: { displayName: 'Anh Nam' },
+      companies: [
+        { tenantCode: 'poso', tenantName: 'POSO', logoUrl: null, unread: 2, lastMessagePreview: 'Hệ thống điện mặt trời mái nhà…', lastMessageAt: '2026-12-23T01:00:00Z', status: 'active', portalPermissions: ['chat'], myCompanyName: null, inviteTrace: null },
+        { tenantCode: 'savina', tenantName: 'SAVINA', logoUrl: null, unread: 0, lastMessagePreview: 'Thí nghiệm…', lastMessageAt: null, status: 'active', portalPermissions: ['chat'], myCompanyName: null, inviteTrace: null },
+      ],
+    });
+    accountAuthApi.companyToken.mockResolvedValue({ profile: { tenantCode: 'poso', tenantName: 'POSO' } });
+    const navigate = jest.fn();
+    render(<CustomerPortalApp view="home" navigate={navigate} />);
+    expect(await screen.findByText('Công việc')).toBeTruthy();
+    expect(screen.getByText('Hệ thống điện mặt trời mái nhà…')).toBeTruthy();
+    expect(screen.getByText('2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /POSO/ }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/poso'));
   });
 
   it('mã chuyển phiên nằm ở phần # (dạng "#mã" hoặc "#code=mã")', () => {
@@ -332,19 +457,26 @@ describe('Cổng khách: đăng nhập chung với ERP', () => {
 
   it('/dang-nhap#<mã>: xoá mã khỏi thanh địa chỉ, đổi lấy phiên rồi vào đúng doanh nghiệp (thay trang, không để lại lịch sử)', async () => {
     window.history.replaceState(null, '', '/dang-nhap#ma-mot-lan');
-    customerApi.handoff.mockResolvedValue({ profile: { tenantCode: 'cty-a', tenantName: 'Công ty A' } });
+    accountAuthApi.handoff.mockResolvedValue({ companies: [{ tenantCode: 'cty-a', status: 'active' }] });
+    accountAuthApi.companyToken.mockResolvedValue({ profile: { tenantCode: 'cty-a', tenantName: 'Công ty A' } });
     const replace = jest.fn();
     render(<CustomerPortalApp view="handoff" navigate={jest.fn()} replace={replace} />);
     expect(window.location.hash).toBe('');
-    await waitFor(() => expect(customerApi.handoff).toHaveBeenCalledWith({ code: 'ma-mot-lan' }));
+    await waitFor(() => expect(accountAuthApi.handoff).toHaveBeenCalledWith('ma-mot-lan'));
     await waitFor(() => expect(replace).toHaveBeenCalledWith('/cty-a'));
-    expect(customerApi.handoff).toHaveBeenCalledTimes(1);
+    expect(accountAuthApi.handoff).toHaveBeenCalledTimes(1);
+    // Nhiều doanh nghiệp: về trang chủ (vùng Công việc).
+    window.history.replaceState(null, '', '/dang-nhap#ma-khac');
+    accountAuthApi.handoff.mockResolvedValue({ companies: [{ tenantCode: 'a', status: 'active' }, { tenantCode: 'b', status: 'active' }] });
+    const again = jest.fn();
+    render(<CustomerPortalApp view="handoff" navigate={jest.fn()} replace={again} />);
+    await waitFor(() => expect(again).toHaveBeenCalledWith('/'));
   });
 
   it('/dang-nhap mã hết hạn: báo rõ, có nút đăng nhập lại và về trang chủ', async () => {
     window.history.replaceState(null, '', '/dang-nhap#cu');
     const { ConnectApiError } = require('./connect-api') as { ConnectApiError: new (m: string) => Error };
-    customerApi.handoff.mockRejectedValue(Object.assign(new ConnectApiError('Mã không hợp lệ.'), { status: 401 }));
+    accountAuthApi.handoff.mockRejectedValue(Object.assign(new ConnectApiError('Mã không hợp lệ.'), { status: 401 }));
     const navigate = jest.fn();
     render(<CustomerPortalApp view="handoff" navigate={navigate} erpLoginUrl="https://erp.svndts.com/login" />);
     expect(await screen.findByRole('alert')).toBeTruthy();

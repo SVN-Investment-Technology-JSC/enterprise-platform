@@ -420,7 +420,7 @@ describe('LoginForm: khách hàng đăng nhập ở CÙNG ô với nhân viên (
   afterEach(() => assign.mockRestore());
 
   it('gõ số điện thoại: gọi đăng nhập của khách (handoff) và chuyển sang cổng khách; không gọi đăng nhập nhân viên', async () => {
-    const fetchMock = jest.fn().mockResolvedValue(reply(200, { status: 'ok', tenantCode: 'cty-a', handoffUrl: HANDOFF }));
+    const fetchMock = jest.fn().mockResolvedValue(reply(200, { handoffUrl: HANDOFF }));
     global.fetch = fetchMock;
     render(<LoginForm portal="tenant" />);
     expect((screen.getByLabelText('Tên đăng nhập, email hoặc số điện thoại') as HTMLInputElement).placeholder).toBe('Email, tên đăng nhập hoặc số điện thoại (khách hàng)');
@@ -430,24 +430,17 @@ describe('LoginForm: khách hàng đăng nhập ở CÙNG ô với nhân viên (
     expect(replace).not.toHaveBeenCalled();
   });
 
-  it('số dùng ở nhiều doanh nghiệp: chọn ngay dưới ô rồi gửi lại kèm mã doanh nghiệp (mã Turnstile mới mỗi lần gửi)', async () => {
+  it('một tài khoản cho mọi doanh nghiệp: không hỏi chọn doanh nghiệp ở trang ERP; gửi kèm mã Turnstile, phản hồi không có link hợp lệ thì báo lỗi', async () => {
     mockTokenSeq = 0;
-    const fetchMock = jest
-      .fn()
-      .mockResolvedValueOnce(reply(200, { status: 'choose', tenants: [{ tenantCode: 'cty-a', tenantName: 'Công ty A' }, { tenantCode: 'cty-b', tenantName: 'Công ty B' }] }))
-      .mockResolvedValueOnce(reply(200, { status: 'ok', tenantCode: 'cty-b', handoffUrl: HANDOFF }));
+    const fetchMock = jest.fn().mockResolvedValueOnce(reply(200, { handoffUrl: 'javascript:alert(1)' })).mockResolvedValueOnce(reply(200, { handoffUrl: HANDOFF }));
     global.fetch = fetchMock;
     render(<LoginForm portal="tenant" captcha={{ provider: 'turnstile', siteKey: 'site-key', action: 'login' }} />);
     fill('+84901234567');
-    const picker = await screen.findByRole('group', { name: 'Chọn doanh nghiệp' });
-    expect(picker.textContent).toContain('Công ty A');
-    fireEvent.click(screen.getByRole('button', { name: 'Công ty B' }));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Phản hồi đăng nhập không hợp lệ'));
+    expect(screen.queryByRole('group', { name: 'Chọn doanh nghiệp' })).toBeNull();
+    expect(calls(fetchMock)[0]).toEqual({ url: CUSTOMER_LOGIN_URL, body: { phone: '+84901234567', password: 'matkhau-1', handoff: true, captchaToken: 'token-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));
     await waitFor(() => expect(assign).toHaveBeenCalledWith(HANDOFF));
-    const [first, second] = calls(fetchMock);
-    expect(first).toEqual({ url: CUSTOMER_LOGIN_URL, body: { phone: '+84901234567', password: 'matkhau-1', handoff: true, captchaToken: 'token-1' } });
-    expect(second.url).toBe(CUSTOMER_LOGIN_URL);
-    expect(second.body).toMatchObject({ tenantCode: 'cty-b', handoff: true });
-    expect(second.body.captchaToken).not.toBe('token-1');
   });
 
   it('sai mật khẩu: thử thêm như tài khoản nhân viên, vẫn sai thì báo lỗi của khách ở ô lỗi và dòng "Quên mật khẩu?" cho khách', async () => {
