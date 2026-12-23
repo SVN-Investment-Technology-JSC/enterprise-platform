@@ -5,6 +5,7 @@ import { FriendsSection } from './friends-section';
 import { PersonalSpace } from './personal-space';
 import { PersonalInviteLanding } from './personal-invite';
 import { customerFetch, setCustomerChatBearer } from '../connect-api';
+import { forgetPersonalSession } from './personal-api';
 
 jest.mock('../ui-parts', () => {
   const actual = jest.requireActual('../ui-parts');
@@ -90,9 +91,8 @@ describe('W7 · vùng Cá nhân (mẫu màn 19)', () => {
 
   it('chưa đăng nhập tài khoản: lời nhắc đăng nhập', async () => {
     globalThis.fetch = jest.fn(async () => ({ ok: false, status: 401, json: async () => ({ message: 'Phiên đã hết hạn.' }) })) as unknown as typeof fetch;
-    jest.resetModules();
-    const { PersonalSpace: Fresh } = await import('./personal-space');
-    render(<Fresh />);
+    forgetPersonalSession();
+    render(<PersonalSpace />);
     expect(await screen.findByText(/Đăng nhập tài khoản để dùng vùng Cá nhân/)).toBeTruthy();
   });
 });
@@ -122,17 +122,17 @@ describe('W7 · Danh bạ › Bạn bè', () => {
 describe('W7 · lời mời nhóm cá nhân (mẫu màn 21)', () => {
   it('đã đăng nhập: "Được mời bởi …", "Xin tham gia" → chờ duyệt', async () => {
     const calls = mockFetch((url) => {
-      if (url.includes('/personal/invite-preview')) return { kind: 'group', title: 'Lớp 12A – K2005', memberCount: 32, inviterName: 'Nguyễn Hùng', inviterRoleLabel: 'Quản trị viên nhóm', code: 'L12A-5Q9X', requireApproval: true };
+      if (url.includes('/personal/invite-preview')) return { kind: 'group', title: 'Lớp 12A – K2005', memberCount: 32, inviterName: 'Nguyễn Hùng', inviterRoleLabel: 'Quản trị viên nhóm', code: 'ABC-7K2Q', requireApproval: true };
       if (url.endsWith('/account/me')) return { account: { displayName: 'Vũ Mai' }, companies: [], privacy: {}, terms: {}, canResetPasswordWithoutCurrent: false, personalEnabled: false };
       if (url.endsWith('/personal/invites/accept')) return { kind: 'group', conversationId: null, pending: true };
       return undefined;
     });
-    render(<PersonalInviteLanding invitationCode="L12A-5Q9X" navigate={() => undefined} />);
+    render(<PersonalInviteLanding invitationCode="ABC-7K2Q" navigate={() => undefined} />);
     expect(await screen.findByText('Được mời bởi Nguyễn Hùng')).toBeTruthy();
     expect(screen.getByText('32 thành viên')).toBeTruthy();
-    expect(screen.getByText('Quản trị viên nhóm · mã L12A-5Q9X')).toBeTruthy();
+    expect(screen.getByText('Quản trị viên nhóm · mã ABC-7K2Q')).toBeTruthy();
     fireEvent.click(await screen.findByText('Xin tham gia'));
     expect(await screen.findByText(/Quản trị viên nhóm sẽ duyệt/)).toBeTruthy();
-    expect(calls.find((c) => c.url.endsWith('/personal/invites/accept'))?.body).toEqual({ code: 'L12A-5Q9X', via: 'code' });
+    expect(calls.find((c) => c.url.endsWith('/personal/invites/accept'))?.body).toEqual({ code: 'ABC-7K2Q', via: 'code' });
   });
 });
