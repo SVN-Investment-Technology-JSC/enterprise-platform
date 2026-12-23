@@ -164,16 +164,16 @@ describe('Cột thông tin khách: ngang bằng chat nội bộ và chữ mới'
     expect(REENTRY_HINT).toMatch(/đặt được mật khẩu mới/);
   });
 
-  it('dòng "Đăng nhập": hiện khi máy chủ báo khách đã/chưa đặt mật khẩu; không báo thì ẩn', async () => {
+  it('dòng "Đăng nhập": hiện khi máy chủ báo khách đã/chưa có tài khoản đăng nhập; không báo thì ẩn', async () => {
     const view = render(<StaffInfo conversation={conv({ customer: customer({ hasPassword: true }) }) as never} caps={caps() as never} meId={ME} labels={[]} backend={{ kind: 'staff' } as never} onChanged={jest.fn()} onOpen={jest.fn()} />);
-    expect(await screen.findByText('Đã đặt mật khẩu')).toBeTruthy();
+    expect(await screen.findByText('Có tài khoản đăng nhập')).toBeTruthy();
     view.unmount();
     const again = render(<StaffInfo conversation={conv({ customer: customer({ hasPassword: false }) }) as never} caps={caps() as never} meId={ME} labels={[]} backend={{ kind: 'staff' } as never} onChanged={jest.fn()} onOpen={jest.fn()} />);
-    expect(await screen.findByText('Chưa đặt mật khẩu')).toBeTruthy();
+    expect(await screen.findByText('Chưa có tài khoản đăng nhập')).toBeTruthy();
     again.unmount();
     show();
     await waitFor(() => expect(staffApi.access).toHaveBeenCalled());
-    expect(screen.queryByText(/đặt mật khẩu$/)).toBeNull();
+    expect(screen.queryByText(/tài khoản đăng nhập$/)).toBeNull();
   });
 
   it('tên gợi nhớ: tiêu đề là tên gợi nhớ, dòng phụ có tên thật; "Đổi tên gợi nhớ" lưu qua API rồi tải lại', async () => {

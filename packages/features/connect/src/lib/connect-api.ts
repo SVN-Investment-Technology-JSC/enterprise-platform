@@ -10,11 +10,6 @@ import {
   type ConnectScopeSettings,
   type CreateCustomerBody,
   type CreateCustomerResponse,
-  type CustomerHandoffBody,
-  type CustomerPasswordLoginBody,
-  type CustomerPasswordLoginResponse,
-  type CustomerPasswordStatus,
-  type SetCustomerPasswordBody,
   type UpdateConnectConversationRequest,
   type CustomerShare,
   type ReentryLinkResponse,
@@ -52,9 +47,23 @@ function csrfCookie(): string {
   return match ? decodeURIComponent(match.slice(CUSTOMER_CSRF_COOKIE.length + 1)) : '';
 }
 
+/**
+ * Thẻ thay cho cookie ở LÕI CHAT (`/api/connect/v1/chat/*`) khi đang mở vùng "Cá nhân" (phần W7): vùng cá nhân có thẻ riêng (Bearer, giữ trong bộ nhớ) để không đè
+ * phiên doanh nghiệp đang lưu ở cookie. Chỉ `PersonalSpace` đặt khi đang hiện và gỡ khi đóng; các route khác (tài khoản, doanh nghiệp) luôn đi bằng cookie.
+ */
+let customerChatBearer: (() => string | null) | null = null;
+export function setCustomerChatBearer(source: (() => string | null) | null): void {
+  customerChatBearer = source;
+}
+
 /** Gọi API của KHÁCH: cookie phiên (cùng host cổng khách) + mã chống giả mạo `x-connect-csrf`. Không dùng authFetch của nhân viên (khác cookie, khác CSRF). */
-const customerFetch: Fetcher = (url, init) =>
-  fetch(url, { credentials: 'same-origin', cache: 'no-store', ...init, headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), [CUSTOMER_CSRF_HEADER]: csrfCookie(), ...(init.headers as Record<string, string> | undefined) } });
+export const customerFetch: Fetcher = (url, init) => {
+  const bearer = customerChatBearer && url.startsWith(`${CUSTOMER_API_ROOT}/chat/`) ? customerChatBearer() : null;
+  return fetch(url, {
+    credentials: 'same-origin', cache: 'no-store', ...init,
+    headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), [CUSTOMER_CSRF_HEADER]: csrfCookie(), ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...(init.headers as Record<string, string> | undefined) },
+  });
+};
 
 const staffFetch: Fetcher = (url, init) => authFetch(url, { cache: 'no-store', ...init, headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.headers as Record<string, string> | undefined) } });
 
@@ -139,7 +148,8 @@ export const customerApi = {
     customerFetch(`${CUSTOMER_API_ROOT}/portal/${encodeURIComponent(tenantCode)}${invitation ? `?invitation=${encodeURIComponent(invitation)}` : ''}`, { method: 'GET' }).then((r) =>
       read<ConnectPortalInfo & { captchaSiteKey: string | null }>(r),
     ),
-  startGuest: (body: { tenantCode: string; invitationCode: string; displayName?: string; captchaToken?: string }) => postJson<CustomerSessionResponse>('/guest/start', body),
+  /** `via`: lối vào để lưu vết người mời (QR mở link có `?v=qr`). */
+  startGuest: (body: { tenantCode: string; invitationCode: string; displayName?: string; captchaToken?: string; via?: 'link' | 'qr' | 'code' }) => postJson<CustomerSessionResponse>('/guest/start', body),
   notifications: () => customerFetch(`${CUSTOMER_API_ROOT}/me/notifications`, { method: 'GET' }).then((r) => read<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }>(r)),
   setNotifications: (body: Partial<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }>) => customerFetch(`${CUSTOMER_API_ROOT}/me/notifications`, { method: 'PUT', body: JSON.stringify(body) }).then((r) => read<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }>(r)),
   removeDevice: (body: { kind: 'webpush' | 'fcm'; token: string }) => postJson<void>('/devices/remove', body),
@@ -147,7 +157,8 @@ export const customerApi = {
   viewing: (conversationId: string) => postJson<void>(`/chat/conversations/${conversationId}/viewing`),
   pushConfig: () => customerFetch(`${CUSTOMER_API_ROOT}/push/config`, { method: 'GET' }).then((r) => read<{ vapidPublicKey: string }>(r)),
   registerDevice: (body: { kind: 'webpush'; token: string; keys: { p256dh: string; auth: string }; platform: 'web' }) => postJson<void>('/devices', body),
-  me: () => customerFetch(`${CUSTOMER_API_ROOT}/me`, { method: 'GET' }).then((r) => read<{ id: string; displayName: string }>(r)),
+  /** `hasAccount`: tài khoản khách ở doanh nghiệp này đã gắn tài khoản chung (số + mật khẩu) chưa; vắng = máy chủ cũ. */
+  me: () => customerFetch(`${CUSTOMER_API_ROOT}/me`, { method: 'GET' }).then((r) => read<{ id: string; displayName: string; hasAccount?: boolean }>(r)),
   /** Ảnh nhân viên đang chat (chỉ người đã nhắn trong hội thoại); 404 = không có ảnh. */
   staffAvatar: (conversationId: string, staffId: string) => customerFetch(`${CUSTOMER_API_ROOT}/chat/conversations/${conversationId}/people/${staffId}/avatar`, { method: 'GET' }).then((r) => read<{ url: string; version: number }>(r)),
   refresh: () => postJson<CustomerSessionResponse>('/auth/refresh'),
@@ -178,13 +189,6 @@ export const customerApi = {
   deleteConversation: (conversationId: string) => postJson<void>(`/chat/conversations/${conversationId}/delete`),
   /** Trưởng nhóm giải tán nhóm: còn xem lịch sử, không ai gửi tin được nữa. */
   dissolve: (conversationId: string) => postJson<void>(`/chat/conversations/${conversationId}/dissolve`),
-  /** Mật khẩu đăng nhập bằng số điện thoại của tài khoản khách ở doanh nghiệp này. */
-  passwordStatus: () => customerFetch(`${CUSTOMER_API_ROOT}/me/password`, { method: 'GET' }).then((r) => read<CustomerPasswordStatus>(r)),
-  setPassword: (body: SetCustomerPasswordBody) => customerFetch(`${CUSTOMER_API_ROOT}/me/password`, { method: 'PUT', body: JSON.stringify(body) }).then((r) => read<CustomerPasswordStatus>(r)),
-  /** Đăng nhập bằng số điện thoại + mật khẩu (sai: 401 thông báo chung). */
-  passwordLogin: (body: CustomerPasswordLoginBody) => postJson<CustomerPasswordLoginResponse>('/auth/password', body),
-  /** Trang `/dang-nhap` của cổng khách: đổi mã một lần (từ trang đăng nhập ERP) lấy phiên (cookie). */
-  handoff: (body: CustomerHandoffBody) => postJson<CustomerSessionResponse>('/auth/handoff', body),
 };
 
 /* ------------------------------ Nhân viên: hộp thư khách ------------------------------ */

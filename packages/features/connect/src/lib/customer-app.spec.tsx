@@ -300,23 +300,21 @@ describe('Cổng khách: menu của từng cuộc như chat nội bộ', () => {
     expect(await screen.findByRole('img', { name: 'Đã đánh dấu chưa đọc' })).toBeTruthy();
   });
 
-  it('chưa đặt mật khẩu: nhắc một lần ở đầu danh sách; "Để sau" nhớ theo doanh nghiệp + tài khoản; "Đặt ngay" mở biểu mẫu ở Cài đặt › Bảo mật', async () => {
-    customerApi.passwordStatus.mockResolvedValue({ hasPassword: false, loginPhone: null, suggestedPhone: '0901234567', canResetWithoutCurrent: true });
+  it('khách chưa có tài khoản chung: nhắc "Tạo tài khoản" ở đầu danh sách; "Để sau" nhớ theo doanh nghiệp + tài khoản; "Tạo tài khoản" mở Cài đặt › Tạo tài khoản', async () => {
+    // Phần W0: khách chỉ có phiên doanh nghiệp (account/me = null) được mời tạo tài khoản dùng chung; hộp "Tạo tài khoản" (ClaimDialog) cắm qua khe `claimAccountPanel`.
     enter(twoChats());
     const first = render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
-    expect(await screen.findByText('Đặt mật khẩu để lần sau đăng nhập bằng số điện thoại')).toBeTruthy();
+    expect(await screen.findByText('Tạo tài khoản để lần sau đăng nhập bằng số điện thoại')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Để sau' }));
-    expect(screen.queryByText('Đặt mật khẩu để lần sau đăng nhập bằng số điện thoại')).toBeNull();
-    expect(localStorage.getItem('connect.password-prompt-dismissed.cty-a.me')).toBe('1');
+    expect(screen.queryByText('Tạo tài khoản để lần sau đăng nhập bằng số điện thoại')).toBeNull();
+    expect(localStorage.getItem('connect.claim-later:cty-a:me')).toBe('1');
     first.unmount();
 
     localStorage.clear();
     render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Đặt ngay' }));
-    expect(await screen.findByText('Bảo mật')).toBeTruthy();
-    expect(((await screen.findByLabelText('Số điện thoại đăng nhập')) as HTMLInputElement).value).toBe('0901234567');
-    expect(screen.getByLabelText('Mật khẩu mới')).toBeTruthy();
-    expect(screen.queryByLabelText('Mật khẩu hiện tại')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Tạo tài khoản' }));
+    // Không truyền khe `claimAccountPanel` ở kiểm thử này: trang Cài đặt › Tạo tài khoản hiện lời giải thích mặc định.
+    expect(await screen.findByText('Đăng nhập bằng số điện thoại + mật khẩu, dùng chung mọi doanh nghiệp')).toBeTruthy();
   });
 });
 

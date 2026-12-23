@@ -30,7 +30,6 @@ import { CX_LANG_NAMES, useCxT, type CxKey, type CxLang } from './customer-i18n'
 import { NotifyPrefs } from './customer-notify';
 import { PromotionNotifyToggle } from './customer-orders';
 import { customerMeetingsApi } from './meetings/connect-meetings-api';
-import { PasswordCard } from './customer-password';
 import { CxAvatar, CxTopBar } from './customer-shell';
 import s from './customer-shell.module.css';
 
@@ -401,7 +400,7 @@ function SecurityPage(props: CustomerSettingsProps & { onBack: () => void; onDev
   }, [account, props.tenantCode]);
   return (
     <Page title={t('security.title')} onBack={props.onBack}>
-      {account ? <AccountPasswordForm needsCurrent={account.account.hasPassword && !account.canResetPasswordWithoutCurrent} /> : props.tenantCode ? <PasswordCard startOpen /> : null}
+      {account ? <AccountPasswordForm needsCurrent={account.account.hasPassword && !account.canResetPasswordWithoutCurrent} /> : null}
       <Row icon="🔐" label={t('security.otp')} hint={t('security.otpUnavailable')}>
         <Switch label={t('security.otp')} checked={false} disabled onChange={() => undefined} />
       </Row>

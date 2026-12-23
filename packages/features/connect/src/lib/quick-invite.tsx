@@ -104,7 +104,7 @@ export function QuickInviteDialog({ caps, meName, onClose, onOpenConversation, o
         ) : null}
         {made.crmLabel ? <p className={ui.small} style={{ margin: 0, textAlign: 'center' }}>Mã mời gắn sẵn với khách hàng trong ERP ({made.crmLabel})</p> : null}
         {link ? (
-          <LinkActions link={link} phone={made.phone} message={inviteMessage({ customerName: made.name && !/^\+?\d[\d\s]*$/.test(made.name) ? made.name : null, staffName: meName, tenantName: caps.tenantName, appName: caps.app.name, link })} />
+          <LinkActions link={link} shortCode={made.result.shortCode} phone={made.phone} message={inviteMessage({ customerName: made.name && !/^\+?\d[\d\s]*$/.test(made.name) ? made.name : null, staffName: meName, tenantName: caps.tenantName, appName: caps.app.name, link })} />
         ) : (
           <p className={ui.err} role="alert">Chưa cấu hình địa chỉ cổng khách (CONNECT_PORTAL_ORIGIN).</p>
         )}

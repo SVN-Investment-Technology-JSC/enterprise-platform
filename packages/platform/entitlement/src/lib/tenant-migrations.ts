@@ -192,20 +192,26 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0068-connect-ip-goc', path: 'tenant/core/0068-connect-ip-goc.sql' },
   // Trả lời đúng một ảnh/tệp của tin (chat nội bộ và SVN Connect): cột `reply_to_attachment_id` có thể rỗng.
   { version: '0069-chat-tra-loi-anh', path: 'tenant/core/0069-chat-tra-loi-anh.sql' },
-  // SVN Connect: tên gợi nhớ 1-1, nguồn phiên khách, mật khẩu đăng nhập của khách (chỉ thêm cột có thể rỗng và bảng mới).
+  // SVN Connect: tên gợi nhớ 1-1, nguồn phiên khách (chỉ thêm cột có thể rỗng).
   { version: '0070-connect-ten-goi-nho-mat-khau', path: 'tenant/core/0070-connect-ten-goi-nho-mat-khau.sql' },
   // SVN Connect theo mẫu khách hàng: gắn tài khoản khách với khách hàng/người liên hệ CRM, quyền trong cổng khách (chỉ thêm cột).
   { version: '0071-connect-khach-crm-quyen', path: 'tenant/core/0071-connect-khach-crm-quyen.sql' },
+  // SVN Connect: tài khoản khách dùng chung ở phía doanh nghiệp: bản sao quyền riêng tư, lưu vết người mời, mã mời gõ tay (chỉ thêm cột và chỉ mục).
+  { version: '0072-connect-tai-khoan-chung', path: 'tenant/core/0072-connect-tai-khoan-chung.sql' },
   // SVN Connect theo mẫu khách hàng: tin tự xoá của khách (`messages.expires_at`), công ty cho phép tự xoá / xuất PDF (chỉ thêm cột).
   { version: '0073-connect-rieng-tu-tu-xoa', path: 'tenant/core/0073-connect-rieng-tu-tu-xoa.sql' },
   // SVN Connect: lưu tin, xoá với tôi, mẫu trả lời nhanh, thời hạn thu hồi theo công ty (chỉ thêm bảng mới và cột có mặc định).
   { version: '0074-connect-luu-an-tin-mau-tra-loi', path: 'tenant/core/0074-connect-luu-an-tin-mau-tra-loi.sql' },
+  // SVN Connect theo mẫu (phần W3): khách mời đồng nghiệp, nhóm do khách tạo, lưu vết người mời, sự kiện nhóm (chỉ thêm cột có thể rỗng và bảng mới).
+  { version: '0075-connect-moi-dong-nghiep-nhom-su-kien', path: 'tenant/core/0075-connect-moi-dong-nghiep-nhom-su-kien.sql' },
   // SVN Connect ↔ CRM (W4): nhãn CRM của lời mời, tắt khuyến mãi, nút đã bấm trên thẻ ERP, đợt thông báo khuyến mãi (chỉ thêm cột/bảng).
   { version: '0076-connect-crm-don-hang-khuyen-mai', path: 'tenant/core/0076-connect-crm-don-hang-khuyen-mai.sql' },
   // SVN Connect theo mẫu (W5): liên kết tin ↔ bản ghi ERP (Biến thành…, Hub Liên kết từ chat), cài đặt work_settings (chỉ thêm bảng/cột).
   { version: '0077-connect-lien-ket-nghiep-vu', path: 'tenant/core/0077-connect-lien-ket-nghiep-vu.sql' },
   // SVN Connect theo mẫu (W6): cài đặt gọi nhóm/họp online, thiết bị mặc định của khách, lịch sử gọi, cuộc họp online gắn hội thoại (chỉ bảng mới).
   { version: '0078-connect-goi-nhom-hop-online', path: 'tenant/core/0078-connect-goi-nhom-hop-online.sql' },
+  // SVN Connect theo mẫu (phần W7): vùng Cá nhân — bạn bè, chat 1-1 bạn bè, nhật ký, tệp chuyển tạm (bảng mới, chỉ có dữ liệu ở DB vùng cá nhân).
+  { version: '0079-connect-vung-ca-nhan', path: 'tenant/core/0079-connect-vung-ca-nhan.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

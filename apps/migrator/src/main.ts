@@ -56,6 +56,8 @@ async function main() {
     await migrate(platform, 'platform-core', '0033-google-drive-app', 'platform/0033-google-drive-app.sql', platformApplied);
     await migrate(platform, 'platform-core', '0034-connect-ip-goc', 'platform/0034-connect-ip-goc.sql', platformApplied);
     await migrate(platform, 'platform-core', '0035-connect-dang-nhap-mat-khau', 'platform/0035-connect-dang-nhap-mat-khau.sql', platformApplied);
+    await migrate(platform, 'platform-core', '0036-connect-tai-khoan-chung', 'platform/0036-connect-tai-khoan-chung.sql', platformApplied);
+    await migrate(platform, 'platform-core', '0037-connect-vung-ca-nhan', 'platform/0037-connect-vung-ca-nhan.sql', platformApplied);
     await migrateTenantCoreSchemas(platform);
     await processProvisioningJobs(platform);
     await upgradeActiveEntitlements(platform);

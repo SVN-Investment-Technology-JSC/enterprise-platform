@@ -3,7 +3,7 @@
 import { useEffect, useRef } from 'react';
 
 interface TurnstileApi {
-  render(element: HTMLElement, options: { sitekey: string; callback: (token: string) => void; 'expired-callback'?: () => void; 'error-callback'?: () => void; theme?: 'auto' }): string;
+  render(element: HTMLElement, options: { sitekey: string; action?: string; callback: (token: string) => void; 'expired-callback'?: () => void; 'error-callback'?: () => void; theme?: 'auto' }): string;
   remove(widgetId: string): void;
 }
 declare global {
@@ -36,7 +36,7 @@ function loadScript(): Promise<void> {
  * Ô kiểm tra Cloudflare Turnstile cho nút "Bắt đầu": chỉ hiện khi Super admin đã cấu hình khoá site (`captchaSiteKey`). Token mới (hoặc `null` khi hết hạn/lỗi)
  * báo qua `onToken`; máy chủ kiểm lại token, không tin gì từ trình duyệt.
  */
-export function TurnstileWidget({ siteKey, onToken }: { siteKey: string; onToken: (token: string | null) => void }) {
+export function TurnstileWidget({ siteKey, onToken, action }: { siteKey: string; onToken: (token: string | null) => void; /** Tên thao tác máy chủ đối chiếu (đăng nhập/đăng ký tài khoản: `login`; vào nhanh: `connect-guest`). */ action?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const callback = useRef(onToken);
   callback.current = onToken;
@@ -46,13 +46,13 @@ export function TurnstileWidget({ siteKey, onToken }: { siteKey: string; onToken
     loadScript()
       .then(() => {
         if (!live || !host.current || !window.turnstile) return;
-        widget = window.turnstile.render(host.current, { sitekey: siteKey, theme: 'auto', callback: (token) => callback.current(token), 'expired-callback': () => callback.current(null), 'error-callback': () => callback.current(null) });
+        widget = window.turnstile.render(host.current, { sitekey: siteKey, theme: 'auto', ...(action ? { action } : {}), callback: (token) => callback.current(token), 'expired-callback': () => callback.current(null), 'error-callback': () => callback.current(null) });
       })
       .catch(() => callback.current(null));
     return () => {
       live = false;
       if (widget) window.turnstile?.remove(widget);
     };
-  }, [siteKey]);
+  }, [siteKey, action]);
   return <div ref={host} data-testid="turnstile" style={{ justifySelf: 'center' }} />;
 }

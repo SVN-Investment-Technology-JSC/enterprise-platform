@@ -5,7 +5,6 @@ import { readCustomerCallPrefs } from './customer-call-prefs';
 import { CustomerSettings, displayPhone, isDeleteConfirmation, type CustomerSettingsProps } from './customer-settings';
 
 jest.mock('./customer-notify', () => ({ NotifyPrefs: () => <p>Tuỳ chọn thông báo</p> }));
-jest.mock('./customer-password', () => ({ PasswordCard: () => <p>Mật khẩu theo doanh nghiệp</p> }));
 jest.mock('./connect-api', () => ({ customerApi: { sessions: jest.fn(() => Promise.resolve([{ id: 's1', platform: 'web', userAgent: 'Chrome', lastUsedAt: '2026-12-20T00:00:00Z', current: true }])), revokeSession: jest.fn() } }));
 jest.mock('./account-settings-api', () => ({
   accountApi: {

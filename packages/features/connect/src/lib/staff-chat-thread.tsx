@@ -23,6 +23,7 @@ import styles from './connect.module.css';
 import { SharedPanel } from './shared-panel';
 import { readTypingSignal, useConnectRealtime } from './connect-realtime';
 import { connectSystemText } from './display-name';
+import { GroupEventCard, groupEventIdOf } from './group-events';
 import { ConnectCallCard } from './call/connect-call-card';
 import { ConnectMeetingCard } from './meetings/meeting-card';
 import { StaffForwardDialog } from './staff-forward';
@@ -459,9 +460,11 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
         {messages.map((m, index) => {
           // Tin hệ thống (vào/rời nhóm, đổi tên, giải tán nhóm...): một dòng giữa khung như chat nội bộ.
           if (m.kind === 'system') {
-            // Thẻ cuộc họp online với khách (mời / nhắc giờ / huỷ / biên bản): "Tham gia" mở phòng họp nội bộ `/meet/<mã>`.
+            // Thẻ cuộc họp online với khách (W6: mời / nhắc giờ / huỷ / biên bản); thẻ sự kiện nhóm (W3: RSVP ngay trong chat).
             if (connectMeetingCardOf(m.systemEvent)) return <ConnectMeetingCard key={m.id} message={m} side="staff" />;
-            return <ChatSystemLine key={m.id}>{connectSystemText(m, nameOf)}</ChatSystemLine>;
+            const eventId = groupEventIdOf(m);
+            return eventId ? <GroupEventCard key={m.id} side={backend.kind} conversationId={conversationId} eventId={eventId} fallback={m.body} /> : <ChatSystemLine key={m.id}>{connectSystemText(m, nameOf)}</ChatSystemLine>;
+
           }
           // Thẻ cuộc gọi với khách (nhỡ / thời lượng / gọi lại): không có thao tác tin (sửa, thu hồi, cảm xúc, ghim).
           if (m.kind === 'call') {

@@ -145,7 +145,7 @@ export const MODULE_SECTIONS: Readonly<Record<string, readonly ModuleSection[]>>
     { label: 'Khách của tôi', hint: 'Khách hàng', path: '/', anyOf: ['connect.inbox.view'] },
     { label: 'Khách chờ nhận', hint: 'Khách hàng · QR công ty, link chung', path: '/?view=waiting', anyOf: ['connect.inbox.shared', 'connect.inbox.manage', 'connect.customer.view_all'] },
     { label: 'Mời khách', hint: 'Nhập SĐT → link/QR 1 lần, gửi qua Zalo; khách vào hiện trong Chat', path: '/?view=invite', anyOf: ['connect.invite.manage'] },
-    { label: 'Cài đặt Khách hàng', hint: 'QR công ty, tin chào tự động, thời hạn thu hồi tin, dự án nhận việc, từ khoá gợi ý', path: '/?view=settings', anyOf: ['tenant.manage'] },
+    { label: 'Cài đặt Khách hàng', hint: 'QR công ty, tin chào tự động, thời hạn thu hồi tin, dự án nhận việc, từ khoá gợi ý, khách mời đồng nghiệp, khách tạo nhóm, sự kiện nhóm', path: '/?view=settings', anyOf: ['tenant.manage'] },
     { label: 'Mẫu trả lời nhanh', hint: 'Khách hàng · gõ / trong khung chat để chèn mẫu', path: '/?view=quick-replies', anyOf: ['connect.inbox.view', 'connect.invite.manage'] },
     { label: 'Tin nhắn đã lưu', hint: 'Khách hàng · tin đã lưu khi nhấn giữ tin nhắn', path: '/?view=saved', anyOf: ['connect.inbox.view', 'connect.invite.manage'] },
     // Connect ↔ CRM (W4): thông báo chương trình khuyến mãi tới khách đã gắn CRM (thẻ 🎁 ở kênh chính + thông báo đẩy).

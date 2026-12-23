@@ -13,13 +13,17 @@ import type { ConnectDatabases, ConnectLimits } from '../lib/connect-deps.js';
 import { NoopFileScanner, type ConnectStorage } from '../lib/connect-files.js';
 import { ConnectMessaging } from '../lib/connect-messaging.js';
 import { ConnectOtpService } from '../lib/connect-otp.service.js';
-import { ConnectPasswordService } from '../lib/connect-password.service.js';
+import { ConnectAccountService } from '../lib/connect-account.service.js';
+import { ConnectAccountStore } from '../lib/connect-account-store.js';
+import { PlatformInviteShortCodes, setInviteShortCodeIssuer } from '../lib/connect-invite-codes.js';
 import { ConnectPlatformStore } from '../lib/connect-platform-store.js';
 import { MemoryRateStore } from '../lib/connect-rate-limiter.js';
 import { ConnectSecrets } from '../lib/connect-secrets.js';
 import { ConnectStaffService, type StaffPrincipal } from '../lib/connect-staff.service.js';
 import { CustomerTokens, IdentityTokens } from '../lib/customer-tokens.js';
 import { FakeOtpProvider } from '../lib/otp-providers.js';
+import { ConnectPersonal } from '../lib/connect-personal.service.js';
+import { PersonalAwareLimits, PersonalDeniedLimits, PersonalSpaceRegistry, PERSONAL_SYSTEM_KIND, setPersonalSpaceRegistry } from '../lib/connect-personal-space.js';
 
 export const ADMIN_URL = process.env['CONNECT_TEST_ADMIN_URL'];
 export const SECRET = 'connect-test-secret-key-0123456789abcdef';
@@ -84,6 +88,10 @@ export class FakeStorage implements ConnectStorage {
     this.deleted.push(...keys);
     return { failed: [] };
   }
+  /** Ảnh đại diện tài khoản khách (tải thẳng từ máy chủ). */
+  async putObject(input: { key: string; contentType: string; body: Uint8Array }) {
+    this.objects.set(input.key, { sizeBytes: input.body.length, contentType: input.contentType });
+  }
 }
 
 export interface TestTenant {
@@ -111,12 +119,17 @@ export interface Harness {
   readonly platform: ConnectPlatformStore;
   readonly otp: ConnectOtpService;
   readonly auth: ConnectAuthService;
-  /** Đăng nhập bằng số + mật khẩu; cổng khách giả `https://connect.svndts.com` cho mã chuyển. */
-  readonly passwords: ConnectPasswordService;
+  /** Tài khoản khách dùng chung (số + mật khẩu); cổng khách giả `https://connect.svndts.com` cho mã chuyển. */
+  readonly accounts: ConnectAccountService;
+  readonly accountStore: ConnectAccountStore;
+  /** Mã mời gõ tay (đã đăng ký làm nơi cấp mã cho `store.insertInvitation`). */
+  readonly shortCodes: PlatformInviteShortCodes;
   readonly customers: ConnectCustomerService;
   readonly staff: ConnectStaffService;
   readonly storage: FakeStorage;
   readonly migrationRoot: string;
+  /** Vùng Cá nhân (phần W7): chỉ có khi `buildHarness({ personal: true })` — DB thứ ba là tenant hệ thống `ca-nhan` (có cả nhân viên giả để kiểm cách ly). */
+  readonly personal: { readonly tenant: TestTenant; readonly service: ConnectPersonal; readonly registry: PersonalSpaceRegistry } | null;
   close(): Promise<void>;
 }
 
@@ -127,7 +140,7 @@ void DEFAULT_ACTION_LIMITS;
 const noCaptcha = { siteKey: null, check: async () => undefined };
 
 /** Dựng 2 tenant (2 DB tạm) + DB nền tảng tạm với migration thật, và các dịch vụ Connect thật. Chỉ chạy với PostgreSQL cục bộ dùng một lần. */
-export async function buildHarness(): Promise<Harness> {
+export async function buildHarness(options: { readonly personal?: boolean } = {}): Promise<Harness> {
   const url = new URL(ADMIN_URL as string);
   if (!['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Only local disposable PostgreSQL is allowed');
   const admin = new Pool({ connectionString: url.toString(), max: 2 });
@@ -177,14 +190,26 @@ export async function buildHarness(): Promise<Harness> {
     await p.query(await readFile(resolve(root, 'platform/0031-svn-connect.sql'), 'utf8'));
     await p.query(await readFile(resolve(root, 'platform/0034-connect-ip-goc.sql'), 'utf8'));
     await p.query(await readFile(resolve(root, 'platform/0035-connect-dang-nhap-mat-khau.sql'), 'utf8'));
+    await p.query(await readFile(resolve(root, 'platform/0036-connect-tai-khoan-chung.sql'), 'utf8'));
+    await p.query(await readFile(resolve(root, 'platform/0037-connect-vung-ca-nhan.sql'), 'utf8'));
   });
   const a = await tenantDb('cty-a', 'Công ty A');
   const b = await tenantDb('cty-b', 'Công ty B');
   for (const t of [a, b]) await platformPool.query(`INSERT INTO tenancy_schema.tenants (id, slug, name, status) VALUES ($1, $2, $3, 'active')`, [t.id, t.slug, t.name]);
+  // Vùng Cá nhân: tenant hệ thống như script dựng (`scripts/connect-personal-space-provision.mjs`), không gói, không bật feature.connect ở hạn mức.
+  const personalTenant = options.personal ? await tenantDb('ca-nhan', 'Cá nhân') : null;
+  if (personalTenant) {
+    await platformPool.query(`INSERT INTO tenancy_schema.tenants (id, slug, name, status, system_kind) VALUES ($1, $2, $3, 'active', $4)`, [personalTenant.id, personalTenant.slug, personalTenant.name, PERSONAL_SYSTEM_KIND]);
+    await platformPool.query(`UPDATE connect_platform_schema.personal_space SET tenant_id = $1 WHERE id = 1`, [personalTenant.id]);
+  }
+  const registry = new PersonalSpaceRegistry(platformPool, 0);
+  setPersonalSpaceRegistry(registry);
 
-  const databases = new TestDatabases(new Map([[a.id, a.pool], [b.id, b.pool]]));
+  const databases = new TestDatabases(new Map([[a.id, a.pool], [b.id, b.pool], ...(personalTenant ? [[personalTenant.id, personalTenant.pool] as [string, Pool]] : [])]));
   const usage = new TenantUsageService(databases as never);
   const limits = new FakeLimits(usage);
+  const customerLimits = new PersonalAwareLimits(limits, () => registry);
+  const staffLimits = new PersonalDeniedLimits(limits, () => registry);
   for (const t of [a, b]) limits.features.set(`${t.id}:feature.connect`, true);
   const rates = new MemoryRateStore();
   const secrets = ConnectSecrets.fromSecret(SECRET);
@@ -192,20 +217,39 @@ export async function buildHarness(): Promise<Harness> {
   const identityTokens = new IdentityTokens('customer-session-secret-for-tests-0123456789');
   const fake = new FakeOtpProvider();
   const platform = new ConnectPlatformStore(platformPool);
-  const otp = new ConnectOtpService(databases, platform, limits, rates, secrets, { fake }, { zaloReady: async () => false }, noCaptcha);
-  const auth = new ConnectAuthService(databases, platform, limits, otp, tokens, identityTokens, null);
-  const passwords = new ConnectPasswordService(databases, platform, otp, auth, noCaptcha, { hash: hashPassword, verify: verifyPassword }, 'https://connect.svndts.com');
+  const otp = new ConnectOtpService(databases, platform, customerLimits, rates, secrets, { fake }, { zaloReady: async () => false }, noCaptcha);
+  const auth = new ConnectAuthService(databases, platform, customerLimits, otp, tokens, identityTokens, null);
   const storage = new FakeStorage();
+  const accountStore = new ConnectAccountStore(platformPool);
+  const shortCodes = new PlatformInviteShortCodes(platformPool, secrets);
+  setInviteShortCodeIssuer(shortCodes);
+  const accounts = new ConnectAccountService(databases, platform, accountStore, otp, auth, identityTokens, noCaptcha, { hash: hashPassword, verify: verifyPassword }, shortCodes, storage, 'https://connect.svndts.com');
   const messaging = new ConnectMessaging(databases);
   const scanner = new NoopFileScanner();
-  const chat = new ConnectChat(databases, messaging, storage, async (tenantId) => (tenantId === a.id ? a.name : b.name), new ActionLimiter(rates, ACTION_LIMITS));
-  const customers = new ConnectCustomerService(databases, limits, chat, storage, scanner, fileRulesFrom(platform), chat.limiter);
-  const staff = new ConnectStaffService(databases, limits, chat, storage, scanner, 'https://connect.svndts.com');
+  const chat = new ConnectChat(databases, messaging, storage, async (tenantId) => (tenantId === a.id ? a.name : tenantId === b.id ? b.name : 'Cá nhân'), new ActionLimiter(rates, ACTION_LIMITS));
+  const customers = new ConnectCustomerService(databases, customerLimits, chat, storage, scanner, fileRulesFrom(platform), chat.limiter);
+  const staff = new ConnectStaffService(databases, staffLimits, chat, storage, scanner, 'https://connect.svndts.com');
+
+  let personal: Harness['personal'] = null;
+  if (personalTenant) {
+    const service = new ConnectPersonal(databases, platformPool, platform, accountStore, registry, auth, chat, storage, tokens, rates);
+    accounts.setPersonalHooks({
+      isPersonalCode: (code) => code === personalTenant.slug,
+      assertInvitation: (code) => service.assertInvitation(code),
+      acceptForAccount: (row, sessionId, body, context) => service.acceptForAccount(row, sessionId, body, context),
+      revokeForAccountSessions: (identityId, sessionIds) => service.revokeForAccountSessions(identityId, sessionIds),
+      purgeAccount: (identityId) => service.purgeAccount(identityId),
+    });
+    customers.setRelayObserver(service);
+    personal = { tenant: personalTenant, service, registry };
+  }
 
   return {
-    admin, platformPool, tenants: { a, b }, databases, limits, rates, secrets, tokens, identityTokens, chat, fake, platform, otp, auth, passwords, customers, staff, storage, migrationRoot: root,
+    admin, platformPool, tenants: { a, b }, databases, limits, rates, secrets, tokens, identityTokens, chat, fake, platform, otp, auth, accounts, accountStore, shortCodes, customers, staff, storage, migrationRoot: root, personal,
     async close() {
-      await Promise.all([a.pool.end(), b.pool.end(), platformPool.end()]);
+      setInviteShortCodeIssuer(null);
+      setPersonalSpaceRegistry(null);
+      await Promise.all([a.pool.end(), b.pool.end(), platformPool.end(), ...(personalTenant ? [personalTenant.pool.end()] : [])]);
       for (const name of created) await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
       await admin.end();
     },

@@ -1,5 +1,7 @@
 import type {
+  ConnectAccountTermsAdmin,
   ConnectAdminOverview,
+  SaveConnectAccountTermsBody,
   OtpSettings,
   SaveZaloOaBody,
   SendTestOtpBody,
@@ -30,6 +32,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { ConnectAccountService } from './connect-account.service.js';
 import { ConnectPlatformStore } from './connect-platform-store.js';
 import { ZaloOaService } from './zalo-oa.service.js';
 import type { OtpChannel } from '@enterprise-platform/contracts-connect';
@@ -44,7 +47,8 @@ const INT = (value: unknown, label: string, min: number, max: number): number =>
 const NULLABLE_INT = (value: unknown, label: string, min: number, max: number): number | null => (value === null || value === undefined || value === '' ? null : INT(value, label, min, max));
 
 /**
- * Cấu hình SVN Connect ở cổng quản trị nền tảng (CHỈ web): Zalo OA chung, công tắc kênh OTP, thông số OTP, ghi đè theo tenant. Chỉ super admin; ghi cần CSRF.
+ * Cấu hình SVN Connect ở cổng quản trị nền tảng (CHỈ web): Zalo OA chung, công tắc kênh OTP, thông số OTP, ghi đè theo tenant, thoả thuận ứng dụng của khách.
+ * Chỉ super admin; ghi cần CSRF.
  * API KHÔNG BAO GIỜ trả app secret, refresh token hay access token: chỉ trả trạng thái.
  */
 @Controller('platform/v1/connect-admin')
@@ -55,7 +59,24 @@ export class ConnectAdminController {
     @Inject(PlatformIdentityService) private readonly identity: PlatformIdentityService,
     @Inject(ConnectPlatformStore) private readonly platform: ConnectPlatformStore,
     @Inject(ZaloOaService) private readonly zalo: ZaloOaService,
+    @Inject(ConnectAccountService) private readonly accounts: ConnectAccountService,
   ) {}
+
+  /** "Thoả thuận ứng dụng" của khách (tài khoản dùng chung): khách đăng ký/nhận tài khoản phải đồng ý đúng phiên bản hiện hành. */
+  @Get('terms')
+  @Header('Cache-Control', 'no-store')
+  async terms(@Req() request: Request): Promise<ConnectAccountTermsAdmin> {
+    await this.platformAdmin(request);
+    return this.accounts.adminTerms();
+  }
+
+  /** Sửa nội dung thì phiên bản tự tăng (theo ngày). */
+  @Put('terms')
+  async saveTerms(@Req() request: Request, @Body() body: SaveConnectAccountTermsBody): Promise<ConnectAccountTermsAdmin> {
+    const admin = await this.platformAdmin(request);
+    this.requireCsrf(request);
+    return this.accounts.saveAdminTerms(body, admin.userId);
+  }
 
   @Get()
   @Header('Cache-Control', 'no-store')

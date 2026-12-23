@@ -1,6 +1,6 @@
 'use client';
 
-import type { ConnectAccountMeResponse, ConnectConversationView, ConnectCustomerSpace, ConnectCustomerTab, ConnectPortalInfo, CustomerSessionResponse, UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
+import { isPersonalSpaceCode, type ConnectAccountMeResponse, type ConnectConversationView, type ConnectCustomerSpace, type ConnectCustomerTab, type ConnectPortalInfo, type CustomerSessionResponse, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
 import {
   ChatConversationItem,
   ChatListNotice,
@@ -27,7 +27,7 @@ import { cxT, CxLangProvider, rememberLang, storedLang, type CxKey, type CxLang 
 import { NotifyPrompt, refreshBrowserSubscription, unsubscribeBrowserNotifications } from './customer-notify';
 import { CUSTOMER_OPEN_ORDER_EVENT, CustomerPortalContext, customerOrderIdFromPath, type CustomerPortalSlots, type CustomerPortalValue } from './customer-portal-context';
 import { connectSystemPreview } from './display-name';
-import { PasswordPrompt } from './customer-password';
+import { ClaimPrompt } from './customer-account';
 import { CustomerSettings, type SettingsPage } from './customer-settings';
 import { CompanyList, CustomerShellFrame, CxAvatar, CxChatTools, CxEmpty, CxMenu, CxMenuItem, CxTopBar, cxThemeStyle } from './customer-shell';
 import cxs from './customer-shell.module.css';
@@ -38,6 +38,9 @@ import { Avatar, brandInitials, Dialog, shortTime, useQr } from './ui-parts';
 import ui from './ui.module.css';
 import { ConnectMessageSearchResults } from './message-search';
 import { SavedMessagesList } from './saved-messages';
+// Vùng Cá nhân (phần W7): trang mời và khung chat riêng cho các đường dẫn `/ca-nhan…` (đích thông báo đẩy, deep link).
+import { PersonalInviteLanding } from './personal/personal-invite';
+import { PersonalPortalPage } from './personal/personal-space';
 
 export type PortalView = 'home' | 'invite' | 'chat' | 'pair' | 'approve' | 'handoff';
 
@@ -117,6 +120,11 @@ export function CustomerPortalApp({ view, tenantCode, invitationCode, conversati
   if (view === 'approve') return <Shell><div className={ui.panel}><ApproveBox /></div></Shell>;
   if (view === 'home') return <HomeGate navigate={navigate} replace={replace ?? navigate} erpLoginUrl={erpLoginUrl} onCall={onCall} slots={slots} />;
   if (view === 'handoff') return <Handoff navigate={navigate} replace={replace ?? navigate} erpLoginUrl={erpLoginUrl} />;
+  // Vùng Cá nhân (phần W7, mã `ca-nhan`): không phải doanh nghiệp — trang mời và khung chat riêng (đích thông báo đẩy `/ca-nhan/chat/<id>`, `/ca-nhan/moi|nhom/<mã>`).
+  if (tenantCode && isPersonalSpaceCode(tenantCode)) {
+    if (view === 'invite' && invitationCode) return <PersonalInviteLanding invitationCode={invitationCode} navigate={navigate} />;
+    return <PersonalPortalPage conversationId={conversationId} navigate={navigate} />;
+  }
   if (view === 'invite' && tenantCode && invitationCode) return <Invite tenantCode={tenantCode} invitationCode={invitationCode} navigate={navigate} />;
   if (view === 'pair') return <Pair navigate={navigate} />;
   if (tenantCode) return <PortalShell tenantCode={tenantCode} initialConversationId={conversationId} initialOrderId={orderId} navigate={navigate} replace={replace ?? navigate} erpLoginUrl={erpLoginUrl} onCall={onCall} slots={slots} />;
@@ -469,8 +477,6 @@ function PortalShell({ tenantCode, initialConversationId, initialOrderId, initia
   const [focus, setFocus] = useState<{ conversationId: string; messageId: string }>();
   /** Báo kết quả thao tác trên danh sách (lỗi hoặc thông tin). */
   const [notice, setNotice] = useState<{ text: string; alert: boolean }>();
-  /** Khách chưa/đã đặt mật khẩu đăng nhập (undefined: chưa biết, không nhắc). */
-  const [hasPassword, setHasPassword] = useState<boolean>();
   /** Tăng khi lịch sử cuộc đang mở vừa bị xoá: dựng lại khung chat để tải lại từ đầu. */
   const [threadEpoch, setThreadEpoch] = useState(0);
   const drafts = useDraftTexts(me?.id ?? '', 'chat');
@@ -553,11 +559,6 @@ function PortalShell({ tenantCode, initialConversationId, initialOrderId, initia
   useEffect(() => {
     if (session === 'in') void refreshBrowserSubscription().catch(() => undefined);
   }, [session]);
-  // Chưa đặt mật khẩu (khách chưa có tài khoản): nhắc một lần ở đầu danh sách (máy chủ cũ chưa có API thì im lặng, không nhắc).
-  useEffect(() => {
-    if (session !== 'in' || account !== null) return;
-    void customerApi.passwordStatus().then((status) => setHasPassword(status.hasPassword)).catch(() => undefined);
-  }, [session, account]);
   // Thông báo thành công tự ẩn; lỗi giữ tới khi khách đóng.
   useEffect(() => {
     if (!notice || notice.alert) return undefined;
@@ -808,7 +809,7 @@ function PortalShell({ tenantCode, initialConversationId, initialOrderId, initia
                 {topBar}
                 {tools}
                 <div className={cx.prompt}><NotifyPrompt tenantName={tenantName} tenantCode={tenantCode as string} /></div>
-                {account === null ? <div className={cx.prompt}><PasswordPrompt tenantCode={tenantCode as string} accountId={meId} hasPassword={hasPassword} onSetNow={() => { setSettingsPage('security'); setTab('settings'); }} /></div> : null}
+                {account === null ? <div className={cx.prompt}><ClaimPrompt tenantCode={tenantCode as string} accountId={meId} hasAccount={false} onOpen={() => { setSettingsPage('claim'); setTab('settings'); }} /></div> : null}
               </>
             }
           >

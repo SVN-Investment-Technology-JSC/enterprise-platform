@@ -190,8 +190,9 @@ describe('tên gợi nhớ (alias) và nguồn phiên "mới"', () => {
     for (const bad of ['x'.repeat(61), 'a\u0000b', 42, { alias: 'x' }]) expect(() => cleanConnectAlias(bad)).toThrow();
   });
 
-  it('chỉ phiên vào bằng link/QR/link cấp lại/ghép máy/OTP mới được đặt lại mật khẩu không cần mật khẩu cũ (không phải phiên mật khẩu hay đổi doanh nghiệp)', () => {
-    for (const source of ['guest', 'link', 'reentry', 'pairing', 'otp']) expect(FRESH_SESSION_SOURCES.has(source)).toBe(true);
-    for (const source of ['password', 'identity', '', 'null']) expect(FRESH_SESSION_SOURCES.has(source)).toBe(false);
+  it('chỉ phiên vào bằng link do doanh nghiệp cấp (link cá nhân/gửi lại, link vào lại) là "phiên doanh nghiệp mới" cho luật đặt lại mật khẩu tài khoản', () => {
+    for (const source of ['link', 'reentry']) expect(FRESH_SESSION_SOURCES.has(source)).toBe(true);
+    // QR công ty/link chung (vãng lai), ghép máy, OTP, đổi bằng tài khoản thì không: không phải doanh nghiệp cấp cho đúng người.
+    for (const source of ['guest', 'pairing', 'otp', 'password', 'identity', 'account', '', 'null']) expect(FRESH_SESSION_SOURCES.has(source)).toBe(false);
   });
 });

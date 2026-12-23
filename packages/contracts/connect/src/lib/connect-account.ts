@@ -19,7 +19,8 @@ export interface ConnectInviteTrace {
   readonly invitedByKind: 'staff' | 'customer' | 'company_link' | null;
   readonly invitedById: string | null;
   readonly invitedByName: string | null;
-  readonly via: 'link' | 'qr' | 'code' | 'staff_added' | null;
+  /** `added`: được một thành viên (khách) thêm thẳng vào nhóm (phần W3). */
+  readonly via: 'link' | 'qr' | 'code' | 'staff_added' | 'added' | null;
   readonly invitedAt: string | null;
 }
 
@@ -158,7 +159,13 @@ export interface ConnectAccountClaimBody {
   readonly phone: string;
   readonly password: string;
   readonly displayName?: string;
+  /** Bắt buộc khi tạo tài khoản mới; bỏ qua khi `existing`. */
   readonly acceptTermsVersion: string;
+  /**
+   * `true`: số này ĐÃ có tài khoản (sau 409 `phone_taken`, "Đăng nhập để liên kết"): máy chủ kiểm mật khẩu của tài khoản đó (giới hạn như đăng nhập) rồi nối doanh nghiệp
+   * hiện tại vào tài khoản đó. Tài khoản đã có tài khoản khác ở doanh nghiệp này: 409 `company_already_linked`.
+   */
+  readonly existing?: boolean;
 }
 
 /** POST `account/link` — đang đăng nhập tài khoản, mở lời mời của doanh nghiệp/nhóm khác → nối vào (lưu vết người mời). */

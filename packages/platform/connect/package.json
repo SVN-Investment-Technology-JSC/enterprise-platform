@@ -30,6 +30,11 @@
       "types": "./src/worker.ts",
       "import": "./src/worker.ts",
       "default": "./src/worker.ts"
+    },
+    "./events-sweep": {
+      "types": "./src/events-sweep.ts",
+      "import": "./src/events-sweep.ts",
+      "default": "./src/events-sweep.ts"
     }
   },
   "nx": {

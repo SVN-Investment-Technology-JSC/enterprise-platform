@@ -27,6 +27,7 @@ import { connectDisplayName, connectRealName } from './display-name';
 import { GroupPanel } from './group-panel';
 import { ErpProfileSection } from './erp-profile';
 import { ConnectCallHistory } from './call/connect-call-history';
+import { GroupW3Sections, StaffInviteTrace } from './group-w3-sections';
 import { StaffGroupLinks } from './staff-group-manage';
 import { SharedSections } from './shared-sections';
 import { GroupDialog, PersonPicker, ReentryDialog, ResendDialog, SHARE_LABELS } from './staff-contact';
@@ -57,7 +58,7 @@ function reachText(conversation: StaffConversation): string {
 
 const smallIcon = { width: 26, height: 26 } as const;
 
-/** Khách đã tự đặt mật khẩu đăng nhập (SĐT + mật khẩu) chưa; máy chủ cũ không gửi trường này thì không biết (undefined, ẩn dòng). */
+/** Khách đã có TÀI KHOẢN đăng nhập dùng chung (SĐT + mật khẩu) chưa; máy chủ cũ không gửi trường này thì không biết (undefined, ẩn dòng). */
 function customerHasPassword(customer: StaffCustomer): boolean | undefined {
   const value = (customer as StaffCustomer & { readonly hasPassword?: boolean }).hasPassword;
   return typeof value === 'boolean' ? value : undefined;
@@ -67,7 +68,7 @@ function customerHasPassword(customer: StaffCustomer): boolean | undefined {
 export const SHARE_CHAT_HINT = 'Thêm đồng nghiệp cùng xem và trả lời khách này. Khách thấy tên người phụ trách; đồng nghiệp được giao chỉ hiện tên khi đã nhắn.';
 /** Câu trên nút "Cấp lại link vào" (tooltip). */
 export const REENTRY_HINT =
-  'Khách mất phiên, đổi máy, mất link cũ hoặc quên mật khẩu: link/QR dùng 1 lần trong 7 ngày, vào lại đúng tài khoản và lịch sử cũ, vào xong đặt được mật khẩu mới. Cấp link mới thì link cũ chưa dùng hết hiệu lực.';
+  'Khách mất phiên, đổi máy, mất link cũ hoặc quên mật khẩu: link/QR dùng 1 lần trong 7 ngày, vào lại đúng tài khoản và lịch sử cũ; trong 30 phút sau khi vào đặt được mật khẩu mới (khi tài khoản chỉ làm việc với công ty mình). Cấp link mới thì link cũ chưa dùng hết hiệu lực.';
 
 type Confirm = 'clear' | 'leave' | 'dissolve';
 
@@ -237,8 +238,8 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
               ) : <span className={ui.muted}>Chưa có</span>}
             </ChatInfoField>
             {hasPassword !== undefined ? (
-              <ChatInfoField label={<>Đăng nhập <Hint text="Khách tự đặt mật khẩu để đăng nhập bằng số điện thoại + mật khẩu. Quên mật khẩu: bấm Cấp lại link vào, khách vào bằng link rồi đặt mật khẩu mới." /></>}>
-                <span>{hasPassword ? 'Đã đặt mật khẩu' : 'Chưa đặt mật khẩu'}</span>
+              <ChatInfoField label={<>Đăng nhập <Hint text="Khách có tài khoản (số điện thoại + mật khẩu) dùng chung mọi doanh nghiệp. Quên mật khẩu: bấm Cấp lại link vào, khách mở link trong 30 phút rồi đặt mật khẩu mới (chỉ khi tài khoản chỉ làm việc với công ty mình)." /></>}>
+                <span>{hasPassword ? 'Có tài khoản đăng nhập' : 'Chưa có tài khoản đăng nhập'}</span>
               </ChatInfoField>
             ) : null}
             <ChatInfoField label="Phụ trách">
@@ -295,6 +296,10 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
           <ConnectCallHistory {...(!group && conversation.customer ? { customerId: conversation.customer.id } : { conversationId: conversation.id })} compact />
         </ChatInfoSection>
       ) : null}
+      {direct && customer ? (
+        /* Phần W3: ai mời khách này, khách đã mời ai, đồng nghiệp của khách chờ duyệt (tự ẩn khi không có gì). */
+        <StaffInviteTrace customerId={customer.id} onChanged={onChanged} />
+      ) : null}
 
       {caps.canManage ? (
         <ChatInfoSection title="Ghi chú nội bộ">
@@ -311,6 +316,9 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
             <div className={styles.vars} style={{ display: 'grid', gap: 10 }}>
               <GroupPanel kind="staff" conversationId={conversation.id} meId={meId} people={conversation.people} backend={backend} onChanged={onChanged} manageMembers={caps.canManageGroups && !dissolved} />
             </div>
+          </ChatInfoSection>
+          <ChatInfoSection title="Mời, thành viên, sự kiện">
+            <GroupW3Sections side="staff" conversation={conversation} meId={meId} meName={conversation.people.find((p) => p.id === meId)?.displayName ?? 'Bạn'} portalOrigin={caps.portalOrigin} onChanged={onChanged} />
           </ChatInfoSection>
           {canLinks ? (
             <ChatInfoSection title="Link tham gia nhóm">

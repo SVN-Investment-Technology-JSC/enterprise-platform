@@ -2974,6 +2974,8 @@ export class PlatformIdentityService implements OnModuleDestroy {
          LEFT JOIN subscription_schema.tenant_entitlements e ON e.tenant_id = t.id
          LEFT JOIN module_registry_schema.modules mo ON mo.id = e.module_id
         WHERE ($1::uuid IS NULL OR t.id = $1::uuid)
+          -- Tenant hệ thống (vùng Cá nhân của SVN Connect, platform 0037) không phải công ty: ẩn khỏi Super admin (không gói, không hạn mức, không quản trị viên).
+          AND coalesce(to_jsonb(t)->>'system_kind', '') = ''
         GROUP BY t.id, admin.core_user_id, admin.email, admin.display_name,
                  d.id, d.database_name, d.host, d.port, d.secret_ref, d.ssl, d.status
         ORDER BY t.name`,

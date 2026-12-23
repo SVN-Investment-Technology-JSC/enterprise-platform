@@ -1,16 +1,11 @@
 import {
   CUSTOMER_REFRESH_COOKIE,
   IDENTITY_REFRESH_COOKIE,
-  type CustomerHandoffBody,
-  type CustomerPasswordLoginBody,
-  type CustomerPasswordLoginResponse,
-  type CustomerPasswordStatus,
   type CustomerSessionResponse,
   type IdentitySessionResponse,
   type JoinTenantBody,
   type RegisterDeviceBody,
   type RequestOtpBody,
-  type SetCustomerPasswordBody,
   type StartGuestBody,
   type UpdateConnectConversationRequest,
   type VerifyOtpBody,
@@ -22,13 +17,12 @@ import { ConnectAuthService, type IssuedIdentity, type IssuedSession } from './c
 import { clearIdentityCookies, clearTenantCookies, requestContext, wantsTokens, writeIdentityCookies, writeTenantCookies } from './connect-cookies.js';
 import { customerViewer, ConnectCustomerService } from './connect-customer.service.js';
 import { ConnectOtpService } from './connect-otp.service.js';
-import { ConnectPasswordService } from './connect-password.service.js';
 
 const NO_STORE = 'no-store';
 
 /**
  * API của KHÁCH (`/api/connect/v1`). Hai loại thẻ, KHÔNG thay thế nhau:
- *  - thẻ DANH TÍNH (cookie `ep_connect_id` / Bearer `cid1.`): chỉ các route `identity/*` (liệt kê doanh nghiệp, đổi lấy thẻ theo tenant, đổi số, xoá danh tính);
+ *  - thẻ DANH TÍNH = TÀI KHOẢN CHUNG (cookie `ep_connect_id` / Bearer `cid1.`): các route `identity/*` (OTP cũ) và `account/*` (`connect-account.controller.ts`);
  *  - thẻ THEO TENANT (cookie `ep_connect` / Bearer `cx1.`): mọi route dữ liệu chat (`chat/*`...). Tenant luôn lấy từ thẻ; không có tham số `tenant_id` ở route nào.
  * Route ghi dùng cookie phải kèm `x-connect-csrf`. Route chat mirror chat nội bộ (`/api/platform/v1/chat`) cùng hậu tố để giao diện và mobile tái dùng.
  */
@@ -38,7 +32,6 @@ export class ConnectCustomerController {
     @Inject(ConnectAuthService) private readonly auth: ConnectAuthService,
     @Inject(ConnectOtpService) private readonly otp: ConnectOtpService,
     @Inject(ConnectCustomerService) private readonly customers: ConnectCustomerService,
-    @Inject(ConnectPasswordService) private readonly passwords: ConnectPasswordService,
   ) {}
 
   /* ------------------------------ Công khai ------------------------------ */
@@ -56,7 +49,7 @@ export class ConnectCustomerController {
   async portal(@Req() request: Request, @Param('tenantCode') tenantCode: string, @Query('invitation') invitation?: string) {
     // Điểm công khai dò mã doanh nghiệp/lời mời: giới hạn theo IP.
     await this.otp.throttle(`portal:${this.otp.hashIp(requestContext(request).ip)}`, 120, 60);
-    return { ...(await this.auth.portal(tenantCode, invitation)), captchaSiteKey: this.auth.captchaSiteKey };
+    return { ...(await this.auth.portal(tenantCode, invitation, requestContext(request))), captchaSiteKey: this.auth.captchaSiteKey };
   }
 
   /** "Bắt đầu" không OTP bằng link/QR: luồng MẶC ĐỊNH của mọi khách (có hay không có Zalo). */
@@ -90,31 +83,6 @@ export class ConnectCustomerController {
     const fromCookie = request.cookies?.[CUSTOMER_REFRESH_COOKIE] as string | undefined;
     if (fromCookie && !body?.refreshToken) this.auth.requireCsrf(request);
     return this.respondTenant(request, response, await this.auth.refresh(body?.refreshToken ?? fromCookie, requestContext(request)));
-  }
-
-  /**
-   * Đăng nhập bằng số điện thoại + mật khẩu (trang đăng nhập ERP, cổng khách, app). Sai gì cũng 401 chung. Một doanh nghiệp khớp: `ok` (web: cookie như các lối vào khác;
-   * `platform` android/ios hoặc `x-connect-client: mobile`: thẻ trong `session`; `handoff`: KHÔNG cookie, trả `handoffUrl` của cổng khách). Nhiều doanh nghiệp: `choose`.
-   */
-  @Post('auth/password')
-  @HttpCode(200)
-  @Header('Cache-Control', NO_STORE)
-  async passwordLogin(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: CustomerPasswordLoginBody): Promise<CustomerPasswordLoginResponse> {
-    const result = await this.passwords.login(body, requestContext(request));
-    if (result.status === 'choose') return { status: 'choose', tenants: result.tenants };
-    if (result.status === 'handoff') return { status: 'ok', tenantCode: result.tenantCode, handoffUrl: result.handoffUrl };
-    const app = result.platform !== 'web' || wantsTokens(request);
-    // App giữ thẻ trong bộ nhớ an toàn của máy (Bearer), không cần cookie; web nhận cookie host-only của cổng khách như mọi lối vào.
-    if (!app) writeTenantCookies(response, result.issued);
-    return { status: 'ok', tenantCode: result.tenantCode, session: app ? { ...result.issued.response, accessToken: result.issued.accessToken, refreshToken: result.issued.refreshToken } : result.issued.response };
-  }
-
-  /** Cổng khách đổi mã chuyển (một lần, ~60 giây, ở phần `#` của `handoffUrl`) lấy phiên: đặt cookie trên tên miền cổng khách. */
-  @Post('auth/handoff')
-  @HttpCode(200)
-  @Header('Cache-Control', NO_STORE)
-  async handoff(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: CustomerHandoffBody): Promise<CustomerSessionResponse> {
-    return this.respondTenant(request, response, await this.passwords.exchangeHandoff(body?.code, requestContext(request)));
   }
 
   @Post('auth/logout')
@@ -290,7 +258,8 @@ export class ConnectCustomerController {
   @Header('Cache-Control', NO_STORE)
   async me(@Req() request: Request) {
     const principal = await this.auth.principal(request);
-    return { id: principal.accountId, displayName: principal.displayName };
+    // `hasAccount`: đã gắn tài khoản chung (số + mật khẩu) chưa; chưa thì cổng khách mời "Tạo tài khoản để lần sau đăng nhập bằng số điện thoại".
+    return { id: principal.accountId, displayName: principal.displayName, hasAccount: await this.auth.hasAccount(principal) };
   }
 
   @Patch('me')
@@ -298,21 +267,6 @@ export class ConnectCustomerController {
     const principal = await this.auth.principal(request);
     this.auth.requireCsrf(request);
     return this.customers.updateName(principal, body?.displayName);
-  }
-
-  /** Mật khẩu đăng nhập của tài khoản khách ở doanh nghiệp này (không trả mật khẩu, chỉ trạng thái và số đăng nhập của chính khách). */
-  @Get('me/password')
-  @Header('Cache-Control', NO_STORE)
-  async passwordStatus(@Req() request: Request): Promise<CustomerPasswordStatus> {
-    return this.passwords.status(await this.auth.principal(request));
-  }
-
-  @Put('me/password')
-  @Header('Cache-Control', NO_STORE)
-  async setPassword(@Req() request: Request, @Body() body: SetCustomerPasswordBody): Promise<CustomerPasswordStatus> {
-    const principal = await this.auth.principal(request);
-    this.auth.requireCsrf(request);
-    return this.passwords.set(principal, body, requestContext(request));
   }
 
   @Get('sessions')

@@ -823,9 +823,10 @@ export class ConnectCrmService {
         }
       });
     }
-    if (source === 'crm.order' && data.source === 'crm.order' && data.order.closed && updated > 0) {
-      // Đơn Hoàn tất / Huỷ: lưu trữ các nhóm gắn đơn (phần nhóm W3 cài `archiveGroupsForOrder`).
-      await this.archiver.archiveGroupsForOrder(tenantId, recordId).catch(() => undefined);
+    if (source === 'crm.order' && data.source === 'crm.order' && updated > 0) {
+      // Đơn Hoàn tất / Huỷ: lưu trữ các nhóm gắn đơn; đơn mở lại: bỏ lưu trữ (phần nhóm W3 cài `archiveGroupsForOrder`/`restoreGroupsForOrder`).
+      if (data.order.closed) await this.archiver.archiveGroupsForOrder(tenantId, recordId).catch(() => undefined);
+      else await this.archiver.restoreGroupsForOrder(tenantId, recordId).catch(() => undefined);
     }
     return updated;
   }
