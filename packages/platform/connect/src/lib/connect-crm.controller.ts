@@ -136,7 +136,7 @@ export class ConnectCrmStaffController {
   @Get('customers/:id/crm-link')
   @Header('Cache-Control', NO_STORE)
   async link(@Req() request: Request, @Param('id') id: string) {
-    return this.crm.linkView(await this.reader(request), id);
+    return this.crm.linkView(await this.reader(request), id, staffForwardFrom(request));
   }
 
   @Put('customers/:id/crm-link')
@@ -152,7 +152,7 @@ export class ConnectCrmStaffController {
 
   @Put('customers/:id/portal-permissions')
   async setPermissions(@Req() request: Request, @Param('id') id: string, @Body() body: { permissions?: unknown }) {
-    return this.crm.setPermissions(await this.writer(request), id, body?.permissions);
+    return this.crm.setPermissions(await this.writer(request), id, body?.permissions, staffForwardFrom(request));
   }
 
   /* ----------------------------- CRM (theo phạm vi của nhân viên) ----------------------------- */

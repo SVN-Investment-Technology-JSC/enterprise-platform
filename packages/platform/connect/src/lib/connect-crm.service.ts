@@ -160,20 +160,26 @@ export class ConnectCrmService {
     return account;
   }
 
-  private async suggestionsFor(tenantId: string, accountId: string): Promise<ConnectCrmSuggestion[]> {
+  /** Gợi ý theo SĐT của khách, CHỈ khách hàng CRM nằm trong phạm vi CRM của chính nhân viên (kiểm lại bằng thẻ chuyển tiếp). */
+  private async suggestionsFor(tenantId: string, accountId: string, forward: StaffForward | null): Promise<ConnectCrmSuggestion[]> {
+    if (!forward) return [];
     const db = await this.databases.pool(tenantId);
     const phone = await store.accountPhone(db, accountId).catch(() => '');
     if (!phone) return [];
-    const result = await this.crm.internal<{ items: CrmPortalPhoneMatch[] }>(tenantId, 'customers/by-phone', { phone }).catch(() => ({ items: [] }));
-    return result.items.map((m) => ({ crmCustomerId: m.customerId, crmCustomerCode: m.customerCode, crmCustomerName: m.customerName, crmContactId: m.contactId, crmContactName: m.contactName, matchedBy: m.matchedBy }));
+    const result = await this.crm.internal<{ items: CrmPortalPhoneMatch[] }>(tenantId, 'customers/by-phone', { phone }).catch(() => ({ items: [] as CrmPortalPhoneMatch[] }));
+    const visible = new Set(
+      (await Promise.all([...new Set(result.items.map((m) => m.customerId))].map((id) => this.crm.staff<CrmPortalCustomer>(forward, `customers/${id}`).then((c) => c.id).catch(() => null)))).filter((id): id is string => Boolean(id)),
+    );
+    return result.items.filter((m) => visible.has(m.customerId)).map((m) => ({ crmCustomerId: m.customerId, crmCustomerCode: m.customerCode, crmCustomerName: m.customerName, crmContactId: m.contactId, crmContactName: m.contactName, matchedBy: m.matchedBy }));
   }
 
-  async linkView(p: StaffPrincipal, customerId: string): Promise<ConnectCrmLinkView> {
+  /** Liên kết của khách (nhân viên xem): mã/tên khách hàng CRM đọc bằng thẻ của CHÍNH nhân viên; ngoài phạm vi CRM thì chỉ biết là đã gắn (không lộ tên). */
+  async linkView(p: StaffPrincipal, customerId: string, forward: StaffForward | null = null): Promise<ConnectCrmLinkView> {
     const account = await this.visibleCustomer(p, customerId);
     const crmAvailable = await this.crm.enabled(p.tenantId);
     let link: ConnectCrmLinkView['link'] = null;
     if (account.crmCustomerId && crmAvailable) {
-      const customer = await this.crm.internal<CrmPortalCustomer>(p.tenantId, `customers/${account.crmCustomerId}`).catch(() => null);
+      const customer = forward ? await this.crm.staff<CrmPortalCustomer>(forward, `customers/${account.crmCustomerId}`).catch(() => null) : null;
       const contact = customer?.contacts.find((c) => c.id === account.crmContactId) ?? null;
       link = { crmCustomerId: account.crmCustomerId, crmCustomerCode: customer?.code ?? null, crmCustomerName: customer?.name ?? null, crmContactId: account.crmContactId, crmContactName: contact?.fullName ?? null };
     } else if (account.crmCustomerId) {
@@ -182,7 +188,7 @@ export class ConnectCrmService {
     return {
       link,
       portalPermissions: account.portalPermissions,
-      suggestions: !account.crmCustomerId && crmAvailable && this.canLink(p) ? await this.suggestionsFor(p.tenantId, account.id) : [],
+      suggestions: !account.crmCustomerId && crmAvailable && this.canLink(p) ? await this.suggestionsFor(p.tenantId, account.id, forward) : [],
       canEdit: this.canLink(p),
       crmAvailable,
     };
@@ -215,7 +221,7 @@ export class ConnectCrmService {
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'customer.crm-link', targetType: 'customer', targetId: account.id, detail: { crmCustomerId: link.crmCustomerId, crmContactId: link.crmContactId, permissions: link.permissions, previous: account.crmCustomerId } });
       await this.signalCustomer(db, p.tenantId, account.id, p.userId);
     });
-    return this.linkView(p, customerId);
+    return this.linkView(p, customerId, forward);
   }
 
   async clearLink(p: StaffPrincipal, customerId: string): Promise<void> {
@@ -229,7 +235,7 @@ export class ConnectCrmService {
     });
   }
 
-  async setPermissions(p: StaffPrincipal, customerId: string, permissions: unknown): Promise<ConnectCrmLinkView> {
+  async setPermissions(p: StaffPrincipal, customerId: string, permissions: unknown, forward: StaffForward | null = null): Promise<ConnectCrmLinkView> {
     const account = await this.visibleCustomer(p, customerId);
     if (!this.canLink(p)) throw new ForbiddenException('Bạn chưa được cấp quyền đổi quyền của khách.');
     const next = normalizePortalPermissions(permissions);
@@ -240,7 +246,7 @@ export class ConnectCrmService {
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'customer.portal-permissions', targetType: 'customer', targetId: account.id, detail: { from: account.portalPermissions, to: next } });
       await this.signalCustomer(db, p.tenantId, account.id, p.userId);
     });
-    return this.linkView(p, customerId);
+    return this.linkView(p, customerId, forward);
   }
 
   /** "Mời khách" có chọn khách hàng CRM: ghi liên kết lên tài khoản khách vừa tạo/cấp link và lên các lời mời còn hiệu lực của tài khoản. */

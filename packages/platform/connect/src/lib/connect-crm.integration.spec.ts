@@ -78,6 +78,8 @@ integration('SVN Connect ↔ CRM: gắn khách, đơn hàng, thẻ ERP, khuyến
   const archived: string[] = [];
   const A = () => h.tenants.a;
   const forward = { token: 'nhan-vien', csrf: 'csrf' };
+  let phoneSeq = 0;
+  let ipSeq = 0;
 
   beforeAll(async () => {
     h = await buildHarness();
@@ -93,9 +95,10 @@ integration('SVN Connect ↔ CRM: gắn khách, đơn hàng, thẻ ERP, khuyến
   });
 
   async function linkedCustomer(tenant: TestTenant, linker: StaffPrincipal, permissions: string[] = ['chat', 'orders.view']): Promise<{ principal: CustomerPrincipal; conversationId: string }> {
-    const created = await h.staff.createCustomer(linker, { displayName: 'Anh Hùng', phone: `09${String(Date.now()).slice(-8)}` }, tenant.slug);
+    phoneSeq += 1;
+    const created = await h.staff.createCustomer(linker, { displayName: 'Anh Hùng', phone: `09${String(41000000 + phoneSeq).padStart(8, '0')}` }, tenant.slug);
     await service.setLink(linker, forward, created.customer.id, { crmCustomerId: CRM_CUSTOMER, portalPermissions: permissions as never });
-    const issued = await h.auth.startGuest({ tenantCode: tenant.slug, invitationCode: created.code }, CTX(`198.51.104.${Math.floor(Math.random() * 200) + 1}`));
+    const issued = await h.auth.startGuest({ tenantCode: tenant.slug, invitationCode: created.code }, CTX(`198.51.104.${(++ipSeq % 200) + 1}`));
     const claims = h.tokens.verify(issued.accessToken);
     return { principal: { kind: 'customer', tenantId: tenant.id, accountId: claims?.accountId as string, sessionId: claims?.sessionId as string, displayName: 'Anh Hùng' }, conversationId: created.conversationId };
   }
