@@ -1,4 +1,4 @@
-import type { ChatConversationView, ChatMessagePage, ChatMessageView } from '@enterprise-platform/contracts-chat';
+import type { ChatConversationView, ChatMessagePage, ChatMessageView, UpdateChatConversationRequest } from '@enterprise-platform/contracts-chat';
 
 /**
  * SVN Connect: hợp đồng giữa web/mobile và API của kênh chat với khách hàng (docs/svn-connect.md).
@@ -321,6 +321,10 @@ export interface ConnectPerson {
  */
 export interface ConnectConversationView extends ChatConversationView {
   readonly people: readonly ConnectPerson[];
+  /** 1-1: tên gợi nhớ CHỈ người xem đặt và thấy (nhân viên đặt cho khách, khách đặt cho cuộc trò chuyện); giao diện hiện `alias ?? title`. */
+  readonly alias?: string | null;
+  /** Nhóm đã giải tán (ISO): còn xem lịch sử, không ai gửi tin được nữa; null/vắng là còn hoạt động. */
+  readonly dissolvedAt?: string | null;
 }
 
 export interface ConnectMessageView extends ChatMessageView {
@@ -728,4 +732,85 @@ export interface ConnectAdminOverview {
   readonly activeChannel: OtpChannel;
   readonly otpSentToday: number;
   readonly otpSentMonth: number;
+}
+
+/* ------------------------- Ngang bằng chat nội bộ (đợt 23/12) ------------------------- */
+
+/** Độ dài tối đa tên gợi nhớ (bằng chat nội bộ `CHAT_ALIAS_MAX_LENGTH`). */
+export const CONNECT_ALIAS_MAX_LENGTH = 60;
+
+/**
+ * PATCH `chat/conversations/:id` (nhân viên `/api/platform/v1/connect/…` và khách `/api/connect/v1/…`): như chat nội bộ
+ * (tắt thông báo có hạn, ghim, đánh dấu chưa đọc, ẩn) cộng tên gợi nhớ riêng của người xem.
+ */
+export interface UpdateConnectConversationRequest extends UpdateChatConversationRequest {
+  /** Chỉ hội thoại 1-1: tên gợi nhớ chỉ người đặt thấy (≤ `CONNECT_ALIAS_MAX_LENGTH`); null hoặc chuỗi rỗng là xoá. */
+  readonly alias?: string | null;
+}
+
+/* ------------------------- Đăng nhập khách bằng số điện thoại + mật khẩu ------------------------- */
+
+export const CONNECT_PASSWORD_MIN_LENGTH = 8;
+export const CONNECT_PASSWORD_MAX_LENGTH = 128;
+/** Phiên vào bằng link/QR/ghép máy trong khoảng này được đặt lại mật khẩu mà không cần mật khẩu cũ (cách lấy lại khi quên: nhờ nhân viên "Cấp lại link vào"). */
+export const CONNECT_PASSWORD_FRESH_SESSION_MINUTES = 30;
+
+/**
+ * Mật khẩu là của TỪNG tài khoản khách trong TỪNG doanh nghiệp (không phải danh tính dùng chung nền tảng): nhân viên doanh nghiệp A cấp lại link vào
+ * chỉ đặt lại được mật khẩu ở A, không chạm tới doanh nghiệp khác. Đăng nhập bằng số + mật khẩu tìm qua chỉ mục băm số điện thoại ở nền tảng.
+ */
+/** GET `/api/connect/v1/me/password` */
+export interface CustomerPasswordStatus {
+  readonly hasPassword: boolean;
+  /** Số dùng để đăng nhập (dạng chuẩn +84…); null khi chưa đặt. */
+  readonly loginPhone: string | null;
+  /** Số đang gắn với tài khoản (nhân viên nhập hoặc khách khai), điền sẵn khi đặt lần đầu; null nếu chưa có. */
+  readonly suggestedPhone: string | null;
+  /** Phiên vừa vào bằng link/QR/ghép máy (≤ `CONNECT_PASSWORD_FRESH_SESSION_MINUTES` phút): đặt mật khẩu mới không cần mật khẩu cũ. */
+  readonly canResetWithoutCurrent: boolean;
+}
+
+/** PUT `/api/connect/v1/me/password` → `CustomerPasswordStatus` */
+export interface SetCustomerPasswordBody {
+  /** Bắt buộc khi chưa có số đăng nhập; gửi số khác để đổi số đăng nhập (không trùng tài khoản khác có mật khẩu trong cùng doanh nghiệp). */
+  readonly phone?: string;
+  readonly newPassword: string;
+  /** Bắt buộc khi đã có mật khẩu và `canResetWithoutCurrent` là false. */
+  readonly currentPassword?: string;
+}
+
+/** POST `/api/connect/v1/auth/password`: trang đăng nhập ERP, cổng khách và app đều gọi. Sai số hoặc mật khẩu: 401 thông báo chung. */
+export interface CustomerPasswordLoginBody {
+  readonly phone: string;
+  readonly password: string;
+  /** Khi lần trước trả `status: 'choose'`: gửi lại kèm mã doanh nghiệp khách đã chọn. */
+  readonly tenantCode?: string;
+  /** 'android' | 'ios': token trả trong `session` (app); vắng hoặc 'web': đặt cookie như các lối vào khác. */
+  readonly platform?: 'web' | 'android' | 'ios';
+  /** Trang đăng nhập ERP (khác tên miền cổng khách): KHÔNG đặt cookie; trả `handoffUrl` (mã dùng một lần ~60 giây ở phần `#`) để cổng khách tự vào. */
+  readonly handoff?: boolean;
+  readonly captchaToken?: string;
+}
+
+export interface CustomerPasswordTenantChoice {
+  readonly tenantCode: string;
+  readonly tenantName: string;
+}
+
+export type CustomerPasswordLoginResponse =
+  | { readonly status: 'ok'; readonly tenantCode: string; readonly session?: CustomerSessionResponse; readonly handoffUrl?: string }
+  | { readonly status: 'choose'; readonly tenants: readonly CustomerPasswordTenantChoice[] };
+
+/** POST `/api/connect/v1/auth/handoff` (cổng khách): đổi mã một lần lấy phiên (đặt cookie) → `CustomerSessionResponse` kèm `tenantCode` trong `profile`. */
+export interface CustomerHandoffBody {
+  readonly code: string;
+}
+
+/** Dạng nhận ra "số điện thoại" ở ô "Tên đăng nhập" chung (không có '@', 9–15 chữ số, cho phép +, dấu cách, chấm, gạch). */
+export function looksLikeCustomerPhone(input: string): boolean {
+  const value = input.trim();
+  if (!value || value.includes('@')) return false;
+  if (!/^\+?[\d\s.\-()]+$/.test(value)) return false;
+  const digits = value.replace(/\D/g, '');
+  return digits.length >= 9 && digits.length <= 15;
 }
