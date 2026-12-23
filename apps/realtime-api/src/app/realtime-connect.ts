@@ -35,7 +35,8 @@ export function parseConnectCallTarget(status: number, body: unknown): ConnectCa
   const customerId = text('customerId');
   if (!/^[0-9a-f-]{36}$/i.test(customerId)) return { ok: false, reason: 'unavailable' };
   const staffIds = Array.isArray(value['staffIds']) ? value['staffIds'].filter((id): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)).slice(0, 50) : [];
-  const base = { ok: true as const, customerId: customerId.toLowerCase(), customerName: text('customerName').slice(0, 80), tenantCode: text('tenantCode'), businessName: text('businessName').slice(0, 120), staffIds: staffIds.slice(0, value['group'] === true ? 50 : 20) };
+  const personal = value['personal'] === true ? { personal: true as const } : {};
+  const base = { ok: true as const, customerId: customerId.toLowerCase(), customerName: text('customerName').slice(0, 80), tenantCode: text('tenantCode'), businessName: text('businessName').slice(0, 120), staffIds: staffIds.slice(0, value['group'] === true ? 50 : 20), ...personal };
   if (value['group'] !== true) return base;
   // Hội thoại NHÓM: mọi khách đang hoạt động (kèm tên) + trần số người theo cài đặt công ty.
   const max = Number(value['maxParticipants']);

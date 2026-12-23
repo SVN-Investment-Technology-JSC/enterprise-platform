@@ -17,10 +17,13 @@ const missing = (error: unknown): boolean => {
 };
 
 /** Thông số đã lưu (jsonb, có thể thiếu khoá / sai kiểu) → đủ khoá, trong khoảng cho phép. */
+/** Các khoá bật/tắt (boolean) của vùng cá nhân; phần còn lại là số có khoảng trong {@link CONNECT_PERSONAL_SETTING_RANGES}. */
+const PERSONAL_BOOLEAN_KEYS = ['enabled', 'callsEnabled'] as const;
+
 export function personalSettingsOf(stored: unknown): ConnectPersonalSpaceSettings {
   const value = stored && typeof stored === 'object' && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {};
   const out: Record<string, unknown> = { ...CONNECT_DEFAULT_PERSONAL_SPACE_SETTINGS };
-  if (typeof value['enabled'] === 'boolean') out['enabled'] = value['enabled'];
+  for (const key of PERSONAL_BOOLEAN_KEYS) if (typeof value[key] === 'boolean') out[key] = value[key];
   for (const [key, [min, max]] of Object.entries(CONNECT_PERSONAL_SETTING_RANGES)) {
     const n = Number(value[key]);
     if (value[key] !== undefined && value[key] !== null && Number.isInteger(n) && n >= min && n <= max) out[key] = n;
@@ -32,9 +35,10 @@ export function personalSettingsOf(stored: unknown): ConnectPersonalSpaceSetting
 export function patchPersonalSettings(current: ConnectPersonalSpaceSettings, patch: unknown): { settings: ConnectPersonalSpaceSettings; problem: string | null } {
   const value = patch && typeof patch === 'object' && !Array.isArray(patch) ? (patch as Record<string, unknown>) : {};
   const next: Record<string, unknown> = { ...current };
-  if (value['enabled'] !== undefined) {
-    if (typeof value['enabled'] !== 'boolean') return { settings: current, problem: 'enabled phải là true/false.' };
-    next['enabled'] = value['enabled'];
+  for (const key of PERSONAL_BOOLEAN_KEYS) {
+    if (value[key] === undefined) continue;
+    if (typeof value[key] !== 'boolean') return { settings: current, problem: `${key} phải là true/false.` };
+    next[key] = value[key];
   }
   for (const [key, [min, max]] of Object.entries(CONNECT_PERSONAL_SETTING_RANGES)) {
     if (value[key] === undefined) continue;

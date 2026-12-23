@@ -231,6 +231,7 @@ export class ConnectPersonal {
     const accountId = await this.ensureAccount(row, tenant.id, true);
     const picked = {
       relayTtlDays: settings.relayTtlDays, relayFileMaxMb: settings.relayFileMaxMb, diaryMaxImages: settings.diaryMaxImages, diaryImageMaxMb: settings.diaryImageMaxMb, groupMaxMembers: settings.groupMaxMembers,
+      callsEnabled: settings.callsEnabled, callMax: settings.callMax,
     };
     const db = await this.databases.pool(tenant.id);
     if (!app) {

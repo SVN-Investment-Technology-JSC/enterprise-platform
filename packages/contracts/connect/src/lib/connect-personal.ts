@@ -34,6 +34,13 @@ export interface ConnectPersonalSpaceSettings {
   /** Link mời bạn bè / mời vào nhóm: hạn mặc định (giờ) và số lượt mặc định. */
   readonly inviteDefaultHours: number;
   readonly inviteDefaultUses: number;
+  /**
+   * Gọi cá nhân/nhóm (khách ↔ khách trong vùng cá nhân, phần "fix gọi cá nhân"): tắt thì mọi hội thoại cá nhân không có nút gọi và máy chủ từ chối gọi
+   * (vẫn giữ nguyên dữ liệu). Mặc định bật.
+   */
+  readonly callsEnabled: boolean;
+  /** Số người tối đa một cuộc gọi cá nhân (2–50; còn bị trần cứng của hệ thống `CALL_MAX_PARTICIPANTS`). Chat 1-1 bạn bè chỉ đổ chuông một người. */
+  readonly callMax: number;
 }
 
 export const CONNECT_DEFAULT_PERSONAL_SPACE_SETTINGS: ConnectPersonalSpaceSettings = {
@@ -46,10 +53,12 @@ export const CONNECT_DEFAULT_PERSONAL_SPACE_SETTINGS: ConnectPersonalSpaceSettin
   groupMaxMembers: 200,
   inviteDefaultHours: 24 * 7,
   inviteDefaultUses: 50,
+  callsEnabled: true,
+  callMax: 8,
 };
 
 /** Giới hạn cứng của từng khoá cấu hình (Super admin không đặt ra ngoài khoảng này). */
-export const CONNECT_PERSONAL_SETTING_RANGES: Readonly<Record<Exclude<keyof ConnectPersonalSpaceSettings, 'enabled'>, readonly [number, number]>> = {
+export const CONNECT_PERSONAL_SETTING_RANGES: Readonly<Record<Exclude<keyof ConnectPersonalSpaceSettings, 'enabled' | 'callsEnabled'>, readonly [number, number]>> = {
   relayTtlDays: [1, 90],
   relayFileMaxMb: [1, 500],
   diaryMaxImages: [0, 20],
@@ -58,6 +67,7 @@ export const CONNECT_PERSONAL_SETTING_RANGES: Readonly<Record<Exclude<keyof Conn
   groupMaxMembers: [3, 2000],
   inviteDefaultHours: [1, 24 * 365],
   inviteDefaultUses: [1, 1000],
+  callMax: [2, 50],
 };
 
 /** GET `connect-admin/personal-space` */
@@ -80,7 +90,7 @@ export interface ConnectPersonalSpaceAdmin {
 export interface ConnectPersonalSessionResponse extends CustomerSessionResponse {
   readonly accessToken: string;
   readonly refreshToken?: string;
-  readonly settings: Pick<ConnectPersonalSpaceSettings, 'relayTtlDays' | 'relayFileMaxMb' | 'diaryMaxImages' | 'diaryImageMaxMb' | 'groupMaxMembers'>;
+  readonly settings: Pick<ConnectPersonalSpaceSettings, 'relayTtlDays' | 'relayFileMaxMb' | 'diaryMaxImages' | 'diaryImageMaxMb' | 'groupMaxMembers' | 'callsEnabled' | 'callMax'>;
 }
 
 /* ------------------------------------------------------------------ Trang chính "Cá nhân" (màn 19) ------------------------------------------------------------------ */

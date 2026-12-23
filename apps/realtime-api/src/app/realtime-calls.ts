@@ -768,8 +768,11 @@ export class RealtimeCalls {
     if (!this.connectEnabled || !this.connectDirectory) return fail('not_supported', 'Tính năng gọi chưa được bật.');
     const tenantId = caller.kind === 'staff' ? caller.principal.tenantId : caller.customer.tenantId;
     const callerId = caller.kind === 'staff' ? caller.principal.userId : caller.customer.customerId;
-    const denied = await this.featureDenied(tenantId, 'feature.video_call');
-    if (denied) return denied;
+    // NHÂN VIÊN gọi: luôn là doanh nghiệp → cổng `feature.video_call` của gói ngay. KHÁCH gọi: hoãn tới khi biết hội thoại, vì VÙNG CÁ NHÂN không có gói (bỏ cổng).
+    if (caller.kind === 'staff') {
+      const denied = await this.featureDenied(tenantId, 'feature.video_call');
+      if (denied) return denied;
+    }
     const body = objectOf(raw);
     const conversationId = parseUuid(body['conversationId']);
     const media: CallMedia | undefined = body['media'] === 'audio' || body['media'] === 'video' ? body['media'] : undefined;
@@ -790,6 +793,11 @@ export class RealtimeCalls {
       const [error, message] = CONNECT_TARGET_FAILURES[target.reason] ?? CONNECT_TARGET_FAILURES.unavailable;
       this.lifecycle('call.invite', { tenantId, userId: callerId, connect: true, outcome: 'denied', reason: target.reason });
       return fail(error, target.message || message);
+    }
+    // Khách gọi doanh nghiệp: cổng `feature.video_call` của gói. Vùng cá nhân (`target.personal`) không có gói → bỏ qua (api đã quyết theo cài đặt vùng cá nhân).
+    if (caller.kind === 'customer' && target.personal !== true) {
+      const denied = await this.featureDenied(tenantId, 'feature.video_call');
+      if (denied) return denied;
     }
     if (caller.kind === 'customer' && target.customerId.toLowerCase() !== callerId.toLowerCase()) return fail('not_found', 'Không tìm thấy hội thoại.');
     const group = target.group === true;
