@@ -16,6 +16,7 @@ import {
 import { Download, Lock, LogIn, MessageCircle, MonitorSmartphone, ShieldCheck, Smartphone } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { accountApi } from './account-settings-api';
+import { accountAuthApi } from './account-auth-api';
 import { useConnectCallHandler, type ConnectCallHandler } from './call-slot';
 import { ConnectApiError, createBackend, customerApi } from './connect-api';
 import { ConnectThread } from './connect-thread';
@@ -173,11 +174,15 @@ function Handoff({ navigate, replace, erpLoginUrl }: { navigate: (path: string) 
       setError('Liên kết đăng nhập không hợp lệ hoặc đã được dùng.');
       return;
     }
-    customerApi
-      .handoff({ code })
-      .then((session) => {
-        remember(session.profile.tenantCode, session.profile.tenantName);
-        replace(`/${session.profile.tenantCode}`);
+    // Mã một lần → phiên TÀI KHOẢN dùng chung (W0). Chỉ một doanh nghiệp đang hoạt động: đổi thẻ vào thẳng; nhiều/không có: về trang chủ (vùng "Công việc").
+    accountAuthApi
+      .handoff(code)
+      .then(async (session) => {
+        const active = session.companies.filter((company) => company.status === 'active');
+        if (active.length !== 1) return replace('/');
+        const company = await accountAuthApi.companyToken(active[0].tenantCode);
+        remember(company.profile.tenantCode, company.profile.tenantName);
+        replace(`/${company.profile.tenantCode}`);
       })
       .catch((cause: unknown) => setError(cause instanceof ConnectApiError && cause.status < 500 ? 'Liên kết đăng nhập đã hết hạn hoặc đã được dùng. Vui lòng đăng nhập lại.' : cause instanceof Error ? cause.message : 'Không đăng nhập được.'));
   }, [replace]);
