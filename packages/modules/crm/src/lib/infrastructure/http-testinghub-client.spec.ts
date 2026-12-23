@@ -130,6 +130,7 @@ describe('parseVolumeDetail', () => {
           parent_id: 2,
           node_type: 'device',
           node_name: 'MBA T1',
+          device_type: 'Máy biến áp',
           effective_voltage_kv: 110,
           indicators: [
             { price_code: 'MBA-01', testing_category_name: 'Đo cách điện', quantity: null, effective_quantity: 2, unit_price: 900000 },
@@ -151,6 +152,7 @@ describe('parseVolumeDetail', () => {
           plantName: 'TBA Hoà Khánh',
           voltageKv: 110,
           deviceName: 'MBA T1',
+          deviceType: 'Máy biến áp',
           indicators: [
             { priceCode: 'MBA-01', categoryName: 'Đo cách điện', quantity: 2, unitPrice: 900000 },
             { priceCode: null, categoryName: 'Hạng mục riêng', quantity: 1, unitPrice: null },

@@ -176,6 +176,7 @@ export function parseVolumeDetail(data: Record<string, unknown>): TestinghubVolu
         plantName: plantOf(node),
         voltageKv: numberOrNull(node['effective_voltage_kv'] ?? node['voltage_kv']),
         deviceName: text(node['node_name']) ?? '',
+        deviceType: text(node['device_type']),
         indicators: indicators.map((indicator) => ({
           priceCode: text(indicator['price_code']),
           categoryName: text(indicator['testing_category_name']) ?? '',

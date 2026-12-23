@@ -35,6 +35,9 @@ Chỉ báo giá khách chấp nhận **sau lúc bật** mới gửi: lần chạ
    (không qua bảng giá, chính sách, duyệt):
    - mỗi chỉ tiêu một dòng: mặt hàng Kho cùng mã với mã giá, số lượng, đơn giá của phiếu, VAT 0, ba ô Thiết bị theo cây
      phiếu; chiết khấu của phiếu thành chiết khấu tổng đơn;
+   - mã giá chưa có trong danh mục Kho: tự tạo dịch vụ cùng mã, tên là hạng mục thí nghiệm kèm loại thiết bị, đơn vị
+     "Cái", mô tả ghi "Từ Testinghub, phiếu khối lượng #id", người tạo "Testinghub" (`POST v1/internal/services` của
+     Kho). Mã đã có thì dùng bản đang có, không sửa tên hay đơn vị;
    - khách: khách CRM trùng tên (bỏ dấu, hoa thường, khoảng trắng); không có thì tạo khách mới;
    - người phụ trách: người lập phiếu, khớp nhân viên ERP theo email; không khớp thì `TESTINGHUB_DEFAULT_OWNER_ID`.
 3. Trạng thái báo giá theo phiếu: nháp → Nháp, đã chốt → Khách chấp nhận, đã huỷ hoặc xoá → Khách từ chối. Phiếu sửa khi
@@ -45,8 +48,8 @@ Chỉ báo giá khách chấp nhận **sau lúc bật** mới gửi: lần chạ
 5. Báo giá này có nhãn **Từ Testinghub #id** và bị chặn sửa, gửi duyệt, chuyển trạng thái, xoá ở ERP (409
    `QUOTE_MANAGED_BY_TESTINGHUB`); vẫn lập hợp đồng, đơn từ báo giá đã chấp nhận được.
 
-Phiếu chưa ghi được (mã giá chưa có trong danh mục Kho, chỉ tiêu chưa có đơn giá, không tìm được người phụ trách, phiếu
-đổi sau khi báo giá đã chuyển hợp đồng...)
+Phiếu chưa ghi được (chỉ tiêu chưa có mã giá hoặc đơn giá, không tìm được người phụ trách, mã đang dùng cho thiết bị
+trong Kho, phiếu đổi sau khi báo giá đã chuyển hợp đồng...)
 hiện ở khung **Phiếu Testinghub chưa sang báo giá** trên trang Báo giá kèm lý do. Job thử lại sau một giờ, hoặc ngay khi
 phiếu đổi bên Testinghub.
 

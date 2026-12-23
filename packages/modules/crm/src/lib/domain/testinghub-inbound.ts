@@ -19,7 +19,17 @@ export interface TestinghubVolumeDevice {
   readonly plantName: string;
   readonly voltageKv: number | null;
   readonly deviceName: string;
+  /** Loại thiết bị ("Máy biến áp"), dùng đặt tên dịch vụ tạo mới ở Kho. */
+  readonly deviceType?: string | null;
   readonly indicators: readonly TestinghubVolumeIndicator[];
+}
+
+/** Dịch vụ tạo mới ở Kho cho một mã giá chưa có. */
+export interface InboundService {
+  readonly code: string;
+  readonly name: string;
+  readonly unit: string;
+  readonly description: string;
 }
 
 export interface TestinghubVolumeDetail {
@@ -96,4 +106,29 @@ export function inboundPriceCodes(detail: TestinghubVolumeDetail): string[] {
   const codes = new Set<string>();
   for (const device of detail.devices) for (const indicator of device.indicators) if (indicator.priceCode?.trim()) codes.add(indicator.priceCode.trim().toUpperCase());
   return [...codes];
+}
+
+/** Phiếu không gửi đơn vị tính; số lượng là số thiết bị nên lấy đơn vị chung, sửa lại được ở Kho. */
+const INBOUND_SERVICE_UNIT = 'Cái';
+
+/**
+ * Dịch vụ cần tạo ở Kho cho các mã `codes` (in hoa) của phiếu: tên là hạng mục thí nghiệm kèm loại thiết bị, bỏ dấu (*)
+ * cuối tên hạng mục.
+ */
+export function inboundServices(detail: TestinghubVolumeDetail, codes: readonly string[]): InboundService[] {
+  const names = new Map<string, string>();
+  for (const device of detail.devices) {
+    for (const indicator of device.indicators) {
+      const code = indicator.priceCode?.trim().toUpperCase();
+      if (!code || names.has(code)) continue;
+      const category = indicator.categoryName.replace(/\s*\(\*\)\s*$/, '').trim();
+      names.set(code, [category, device.deviceType?.trim()].filter(Boolean).join(' - ') || code);
+    }
+  }
+  return codes.map((code) => ({
+    code,
+    name: (names.get(code) ?? code).slice(0, 255),
+    unit: INBOUND_SERVICE_UNIT,
+    description: `Từ Testinghub, phiếu khối lượng #${detail.id}`,
+  }));
 }

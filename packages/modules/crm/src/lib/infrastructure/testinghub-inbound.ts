@@ -11,9 +11,12 @@ import {
   inboundIndicatorProblems,
   inboundPriceCodes,
   inboundQuoteStatus,
+  inboundServices,
   normalizePartyName,
+  type InboundService,
   type TestinghubVolumeDetail,
 } from '../domain/testinghub-inbound.js';
+import { CrmError } from '../domain/crm.error.js';
 import { applyQuoteAdjustments } from '../domain/quote-totals.js';
 import { quoteTotals } from '../domain/quote-version.js';
 import { writeAuditLog, type CrmSqlClient } from './audit-log.js';
@@ -34,6 +37,8 @@ export interface TestinghubInboundDeps {
   readonly customers: Pick<CustomerStore, 'createCustomer'>;
   /** Mặt hàng Kho theo mã (khoá mã in hoa). */
   readonly materialsByCode: (tenantId: string, codes: readonly string[]) => Promise<ReadonlyMap<string, CatalogMaterial>>;
+  /** Thêm dịch vụ vào danh mục Kho; mã đã có thì giữ nguyên. */
+  readonly createServices: (tenantId: string, services: readonly InboundService[]) => Promise<void>;
   /** Email (chữ thường) → userId người đang làm. */
   readonly userIdsByEmail: (tenantId: string) => Promise<ReadonlyMap<string, string>>;
   /** Người phụ trách khi email người lập phiếu không khớp ai (`TESTINGHUB_DEFAULT_OWNER_ID`). */
@@ -209,6 +214,8 @@ export class TestinghubInbound {
     }
 
     if (!linked || linked.external_hash !== hash) {
+      // Chưa có người phụ trách thì chưa thành báo giá được: dừng trước khi tạo dịch vụ ở Kho.
+      if (!linked) await this.ownerOf(tenantId, detail);
       const materials = await this.materialsOf(tenantId, detail);
       const target = linked ?? (await this.createLinked(tenantId, pool, detail, materials));
       // Phiếu mở lại rồi sửa giữa hai lượt: về Nháp trước, ghi nội dung, rồi mới áp trạng thái của phiếu.
@@ -233,15 +240,27 @@ export class TestinghubInbound {
     return { quoteId, changed: false };
   }
 
-  /** Mặt hàng Kho của mọi mã giá trong phiếu; phiếu chưa đủ hoặc Kho thiếu mã thì báo lý do. */
+  /** Mặt hàng Kho của mọi mã giá trong phiếu, mã chưa có thì tạo dịch vụ ở Kho; phiếu chưa đủ thì báo lý do. */
   private async materialsOf(tenantId: string, detail: TestinghubVolumeDetail): Promise<ReadonlyMap<string, CatalogMaterial>> {
     if (!detail.devices.some((device) => device.indicators.length)) throw new InboundProblem('Phiếu chưa có chỉ tiêu nào.');
     const problems = inboundIndicatorProblems(detail);
     if (problems.length) throw new InboundProblem(`Phiếu chưa đủ: ${problems.slice(0, 5).join('; ')}${problems.length > 5 ? '…' : ''}.`);
     const codes = inboundPriceCodes(detail);
+    const known = await this.deps.materialsByCode(tenantId, codes);
+    const missing = codes.filter((code) => !known.has(code));
+    if (!missing.length) return known;
+    try {
+      await this.deps.createServices(tenantId, inboundServices(detail, missing));
+    } catch (error) {
+      if (error instanceof CrmError && error.code === 'INVENTORY_REJECTED') {
+        throw new InboundProblem(`Kho ERP không tạo được dịch vụ ${missing.join(', ')}: ${error.message}`);
+      }
+      throw error;
+    }
     const materials = await this.deps.materialsByCode(tenantId, codes);
-    const missing = codes.filter((code) => !materials.has(code));
-    if (missing.length) throw new InboundProblem(`Mã dịch vụ chưa có trong danh mục Kho ERP: ${missing.join(', ')}.`);
+    const blocked = codes.filter((code) => !materials.has(code));
+    // Kho đã có mã này nhưng là thiết bị, tài sản: không bán được nên không trả về.
+    if (blocked.length) throw new InboundProblem(`Mã đang dùng cho thiết bị, tài sản trong Kho ERP: ${blocked.join(', ')}.`);
     return materials;
   }
 
