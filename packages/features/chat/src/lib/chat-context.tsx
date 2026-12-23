@@ -119,12 +119,28 @@ export interface ChatExternalState {
   readonly close: () => void;
   /** Xin nguồn tải lại ngay (sau khi mời khách, đọc tin...). */
   readonly reload: () => void;
+  /**
+   * Sửa tạm một mục trên màn hình trước khi nguồn tải lại (ghim, tắt thông báo, đánh dấu đọc có hiệu lực ngay như chat nội bộ); `null` là bỏ mục khỏi danh
+   * sách (ẩn, xoá, rời nhóm). Lần tải kế tiếp của nguồn thay bằng dữ liệu thật.
+   */
+  readonly update: (id: string, patch: Partial<ChatListItem> | null) => void;
   readonly viewer: ChatListViewer;
 }
 
-/** Số chưa đọc của các mục ngoài cho chấm đỏ: mục đã tắt thông báo không tính (như cuộc chat nội bộ đã tắt). */
-export function externalUnread(items: readonly Pick<ChatListItem, 'unreadCount' | 'muted'>[]): number {
-  return items.reduce((sum, item) => sum + (item.muted ? 0 : Math.max(0, item.unreadCount)), 0);
+/** Mục ngoài còn đang tắt thông báo: như cuộc nội bộ, tắt có hạn (`mutedUntil`) hết hạn là tự bật lại. */
+function externalMuted(item: Pick<ChatListItem, 'muted' | 'mutedUntil'>): boolean {
+  return isMutedNow({ muted: Boolean(item.muted), mutedUntil: item.mutedUntil ?? null });
+}
+
+/**
+ * Số chưa đọc của các mục ngoài cho chấm đỏ, cùng luật với cuộc chat nội bộ (`unreadWeight`): mục đang tắt thông báo chỉ tính tin nhắc tên mình; không có tin chưa
+ * đọc mà đã "Đánh dấu chưa đọc" thì tính 1.
+ */
+export function externalUnread(items: readonly Pick<ChatListItem, 'unreadCount' | 'muted' | 'mutedUntil' | 'markedUnread' | 'mentionCount'>[]): number {
+  return items.reduce(
+    (sum, item) => sum + unreadWeight({ unread: Math.max(0, item.unreadCount), markedUnread: item.markedUnread, muted: externalMuted(item), mentions: item.mentionCount }),
+    0,
+  );
 }
 
 /**
@@ -133,7 +149,7 @@ export function externalUnread(items: readonly Pick<ChatListItem, 'unreadCount' 
  */
 export function freshExternalItems(previous: ReadonlyMap<string, number> | null, items: readonly ChatListItem[]): ChatListItem[] {
   if (!previous) return [];
-  return items.filter((item) => !item.muted && item.unreadCount > (previous.get(item.id) ?? 0));
+  return items.filter((item) => !externalMuted(item) && item.unreadCount > (previous.get(item.id) ?? 0));
 }
 
 /** Tin chữ chưa đọc lúc mở một cuộc nhóm, cũ trước; số tài khoản, giấy tờ đã che. */
@@ -317,6 +333,10 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
 
   const viewer = useMemo<ChatListViewer>(() => ({ userId: me.userId, name: me.fullName }), [me.fullName, me.userId]);
   const reloadExternal = useCallback(() => setExternalVersion((value) => value + 1), []);
+  const updateExternal = useCallback((id: string, patch: Partial<ChatListItem> | null) => {
+    setExternalItems((items) => (patch === null ? items.filter((item) => item.id !== id) : items.map((item) => (item.id === id ? { ...item, ...patch } : item))));
+    if (patch === null) setActiveExternalId((current) => (current === id ? null : current));
+  }, []);
   const openExternalItem = useCallback((id: string) => {
     setActiveId(null);
     setActiveExternalId(id);
@@ -754,9 +774,10 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
       open: openExternalItem,
       close: closeExternal,
       reload: reloadExternal,
+      update: updateExternal,
       viewer,
     }),
-    [activeExternalId, closeExternal, externalItems, listSource, openExternalItem, reloadExternal, viewer],
+    [activeExternalId, closeExternal, externalItems, listSource, openExternalItem, reloadExternal, updateExternal, viewer],
   );
 
   const value = useMemo<ChatContextValue>(

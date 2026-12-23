@@ -10,7 +10,19 @@ export { CallWindowApp } from './lib/call/call-window-app';
 export { MeetingApp } from './lib/call/meeting-app';
 export { registerChatExtraTab, type ChatExtraTab } from './lib/chat-extra-tab';
 export { useChatExtraTab } from './lib/chat-extra-tab.client';
-export { registerChatListSource, mergeChatRows, type ChatListItem, type ChatListSource, type ChatListViewer } from './lib/chat-list-source';
+export {
+  registerChatListSource,
+  mergeChatRows,
+  type ChatListActions,
+  type ChatListItem,
+  type ChatListPrefsPatch,
+  type ChatListSource,
+  type ChatListViewer,
+} from './lib/chat-list-source';
+export { AliasDialog } from './lib/alias-dialog';
+export { DeleteConversationDialog } from './lib/conversation-dialogs';
+export { isMutedNow } from './lib/conversation-prefs';
+export { useThreadDrop } from './lib/thread-drop';
 export { MessageBubble, type BubbleProps } from './lib/message-bubble';
 export { Composer, type ComposerHandle, type ComposerProps, type ComposerSubmit } from './lib/composer';
 export { deliveryStatus, type DeliveryStatus } from './lib/chat-model';

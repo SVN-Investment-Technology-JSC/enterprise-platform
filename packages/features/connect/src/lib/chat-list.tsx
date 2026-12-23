@@ -3,19 +3,20 @@
 // Gọi khách thật (call-slot phía nhân viên): đăng ký khi nạp component phía trình duyệt (xem ghi chú ở staff-inbox.tsx).
 import './call/staff-calls';
 
-import type { ChatListItem, ChatListSource } from '@enterprise-platform/feature-chat';
+import { isMutedNow, type ChatListActions, type ChatListItem, type ChatListSource } from '@enterprise-platform/feature-chat';
 import type { ConnectLabel, ConnectStaffCapabilities, StaffConversation } from '@enterprise-platform/contracts-connect';
-import { subscribeRealtime } from '@enterprise-platform/shared-ui';
-import { ArrowLeft, Info, Link2, Phone, UserRoundPlus, Video } from 'lucide-react';
+import { subscribeRealtime, toast } from '@enterprise-platform/shared-ui';
+import { ArrowLeft, Bell, BellOff, Info, Link2, Phone, Plus, Search, UserRoundPlus, Video } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { useConnectCallHandler } from './call-slot';
-import { createBackend, staffApi } from './connect-api';
+import { createBackend, createGroupApi, staffApi } from './connect-api';
 import styles from './connect.module.css';
+import { connectDisplayName, connectRealName } from './display-name';
 import { QuickInviteDialog } from './quick-invite';
-import { ResendDialog } from './staff-contact';
+import { GroupDialog, ResendDialog } from './staff-contact';
 import { StaffChatThread } from './staff-chat-thread';
 import { customerLinkActions, StaffInfo } from './staff-info';
-import { Avatar } from './ui-parts';
+import { Avatar, Dialog } from './ui-parts';
 import ui from './ui.module.css';
 import { isViewing } from './viewing';
 
@@ -36,10 +37,15 @@ export function customerPreview(c: Pick<StaffConversation, 'lastMessage' | 'cust
   return 'Khách đã vào, nhắn trước nhé';
 }
 
-export function toChatListItem(c: StaffConversation, meId: string): ChatListItem {
+/**
+ * Một hội thoại khách thành dòng của danh sách chat: tên hiện là tên gợi nhớ (nếu mình đặt) rồi mới tới tên khách; đủ trường để dòng và menu giống hội thoại
+ * nội bộ (ghim, tắt thông báo có hạn, đánh dấu chưa đọc, nhắc tên, vai trò trong nhóm, nhóm đã giải tán). `canManageGroups`: được thêm khách 1-1 vào nhóm.
+ */
+export function toChatListItem(c: StaffConversation, meId: string, canManageGroups = false): ChatListItem {
+  const group = c.kind === 'group';
   return {
     id: c.id,
-    title: c.title ?? CUSTOMER_TAG,
+    title: connectDisplayName(c, CUSTOMER_TAG),
     preview: customerPreview(c, meId),
     lastMessageAt: c.lastMessageAt,
     createdAt: c.createdAt,
@@ -48,6 +54,15 @@ export function toChatListItem(c: StaffConversation, meId: string): ChatListItem
     muted: c.muted,
     tag: CUSTOMER_TAG,
     tagTitle: CUSTOMER_TAG_TITLE,
+    kind: group ? 'group' : 'direct',
+    alias: group ? null : (c.alias ?? null),
+    realTitle: connectRealName(c, CUSTOMER_TAG),
+    mutedUntil: c.mutedUntil ?? null,
+    markedUnread: Boolean(c.markedUnread),
+    mentionCount: c.unreadMentionCount ?? 0,
+    myRole: c.myRole,
+    dissolved: Boolean(c.dissolvedAt),
+    canAddToGroup: !group && canManageGroups && c.customer?.status === 'active',
   };
 }
 
@@ -76,8 +91,9 @@ export function ConnectChatListLoader({ onItems, version, meId }: { readonly onI
     const mine = ++seq.current;
     try {
       const result = await staffApi.chatList();
+      const caps = await loadCaps().catch(() => undefined);
       // Hội thoại đang mở trước mắt (khung đang hiện ở đâu đó trên trang) sắp được đánh dấu đã đọc: không bật số đỏ / không báo tin mới cho nó.
-      if (mine === seq.current) onItems(result.items.map((c) => toChatListItem(isViewing(c.id) ? { ...c, unreadCount: 0 } : c, meId)));
+      if (mine === seq.current) onItems(result.items.map((c) => toChatListItem(isViewing(c.id) ? { ...c, unreadCount: 0, unreadMentionCount: 0 } : c, meId, Boolean(caps?.canManageGroups))));
     } catch {
       /* giữ danh sách cũ */
     }
@@ -155,6 +171,8 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
   const [resend, setResend] = useState(false);
   const [info, setInfo] = useState(false);
   const [labels, setLabels] = useState<ConnectLabel[]>([]);
+  // Tăng khi xoá lịch sử ở cột thông tin: dựng lại khung chat (dải tin trống, tải lại từ đầu).
+  const [threadVersion, setThreadVersion] = useState(0);
   const refresh = useCallback(() => {
     staffApi.conversation(id).then((value) => { setDetail(value); setError(undefined); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được hội thoại.'));
   }, [id]);
@@ -192,17 +210,44 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
     else if (typeof window !== 'undefined') window.location.assign(`/customers?conversation=${encodeURIComponent(other)}`);
   }, [id, onOpen]);
 
-  const title = detail ? (detail.title ?? CUSTOMER_TAG) : '…';
+  const title = detail ? connectDisplayName(detail, CUSTOMER_TAG) : '…';
+  const realName = detail ? connectRealName(detail, CUSTOMER_TAG) : null;
   const customer = detail?.customer ?? null;
   const group = detail?.kind === 'group';
-  const sub = !detail ? '' : group ? `Nhóm khách · ${detail.memberCount} thành viên` : customer?.pending ? 'Chưa mở link mời' : customer?.status === 'blocked' ? 'Đã chặn' : customer?.verification === 'guest' ? 'Chưa xác minh SĐT' : 'Khách hàng';
+  const sub = !detail
+    ? ''
+    : group
+      ? detail.dissolvedAt
+        ? 'Nhóm khách · Đã giải tán'
+        : `Nhóm khách · ${detail.memberCount} thành viên`
+      : customer?.pending
+        ? 'Chưa mở link mời'
+        : customer?.status === 'blocked'
+          ? 'Đã chặn'
+          : customer?.verification === 'guest'
+            ? 'Chưa xác minh SĐT'
+            : 'Khách hàng';
   const canResend = Boolean(detail && caps && caps.portalOrigin && customerLinkActions(detail, caps, customer?.canShare ?? false).resend);
-  const header = (
+  const muted = detail ? isMutedNow({ muted: detail.muted, mutedUntil: detail.mutedUntil ?? null }) : false;
+  const toggleMute = () => {
+    if (!detail) return;
+    void staffApi
+      .updateConversation(id, { muted: !muted })
+      .then(() => changed())
+      .catch((cause: unknown) => {
+        try {
+          toast.error(cause instanceof Error && cause.message ? cause.message : 'Không đổi được cài đặt thông báo.');
+        } catch {
+          /* không có Toaster */
+        }
+      });
+  };
+  const header = (tools: { searching: boolean; toggleSearch: () => void }) => (
     <div className={ui.topbar}>
       <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Quay lại danh sách" title="Quay lại" onClick={onBack}><ArrowLeft size={18} /></button>
-      <Avatar seed={customer?.id ?? id} name={title} size={34} />
+      <Avatar seed={customer?.id ?? id} name={realName ?? title} size={34} />
       <div className={ui.who}>
-        <b>{title}</b>
+        <b title={realName ? `${title} (${realName})` : title}>{title}</b>
         <span>{sub}</span>
       </div>
       <span className={`${ui.pill} ${ui.pActive} ${ui.hideTiny}`} title={CUSTOMER_TAG_TITLE}>{group ? 'Nhóm khách' : CUSTOMER_TAG}</span>
@@ -213,6 +258,12 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
         </>
       ) : null}
       {canResend ? <button type="button" className={`${ui.icon} ${ui.hideTiny}`} aria-label="Link mời" title="Gửi lại link mời (link cũ hết hiệu lực)" onClick={() => setResend(true)}><Link2 size={18} /></button> : null}
+      <button type="button" className={`${ui.icon} ${tools.searching ? '' : ui.iconMuted}`} aria-label="Tìm tin nhắn" title="Tìm tin nhắn trong cuộc trò chuyện" aria-pressed={tools.searching} onClick={tools.toggleSearch}><Search size={18} /></button>
+      {detail ? (
+        <button type="button" className={`${ui.icon} ${ui.iconMuted} ${ui.hideTiny}`} aria-label={muted ? 'Bật thông báo cuộc này' : 'Tắt thông báo cuộc này'} title={muted ? 'Bật thông báo cuộc này' : 'Tắt thông báo cuộc này'} onClick={toggleMute}>
+          {muted ? <BellOff size={18} /> : <Bell size={18} />}
+        </button>
+      ) : null}
       {detail && caps ? (
         <button type="button" className={`${ui.icon} ${info ? '' : ui.iconMuted}`} aria-label="Thông tin khách" title="Thông tin khách" aria-expanded={info} onClick={() => setInfo((value) => !value)}><Info size={18} /></button>
       ) : null}
@@ -230,7 +281,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
         </>
       ) : (
         <div className={styles.vars} style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateRows: 'minmax(0, 1fr)', background: 'var(--bg)' }}>
-          <StaffChatThread key={id} backend={backend} conversationId={id} meId={meId} title={title} header={header} onChanged={changed} />
+          <StaffChatThread key={`${id}:${threadVersion}`} backend={backend} conversationId={id} meId={meId} title={title} header={header} onChanged={changed} />
         </div>
       )}
       {info && detail && caps ? (
@@ -247,6 +298,8 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
             onChanged={changed}
             onOpen={(other) => { setInfo(false); openOther(other); }}
             onClose={() => setInfo(false)}
+            onLeft={() => { setInfo(false); onChanged(); onBack(); }}
+            onCleared={() => setThreadVersion((value) => value + 1)}
           />
         </>
       ) : null}
@@ -254,6 +307,115 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
     </section>
   );
 }
+
+/**
+ * "Thêm vào nhóm" (menu của một khách 1-1 trong danh sách chat): thêm khách vào một nhóm khách mình đang ở (chưa có khách này), hoặc tạo nhóm mới với khách.
+ * Bấm ra ngoài hoặc Esc là đóng.
+ */
+function ConnectAddToGroup({ item, me, onOpen, onChanged, onClose }: ComponentProps<NonNullable<ChatListActions['AddToGroup']>>) {
+  const [customer, setCustomer] = useState<{ id: string; displayName: string }>();
+  const [groups, setGroups] = useState<StaffConversation[]>();
+  const [creating, setCreating] = useState(false);
+  const [busy, setBusy] = useState<string>();
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    Promise.all([staffApi.conversation(item.id), staffApi.chatList()])
+      .then(([detail, list]) => {
+        if (!live) return;
+        const target = detail.customer;
+        if (!target) {
+          setError('Không tìm thấy khách của hội thoại này.');
+          return;
+        }
+        setCustomer({ id: target.id, displayName: target.displayName || connectDisplayName(detail) });
+        setGroups(list.items.filter((c) => c.kind === 'group' && !c.dissolvedAt && !c.people.some((p) => p.id === target.id)));
+      })
+      .catch((cause: unknown) => live && setError(cause instanceof Error ? cause.message : 'Không tải được danh sách nhóm.'));
+    return () => {
+      live = false;
+    };
+  }, [item.id]);
+  const name = item.title;
+  const pick = async (group: StaffConversation) => {
+    if (!customer || busy) return;
+    setBusy(group.id);
+    setError(undefined);
+    try {
+      await staffApi.updateGroupMembers(group.id, { addCustomerIds: [customer.id] });
+      try {
+        toast.success(`Đã thêm ${name} vào nhóm ${group.title ?? ''}`.trim());
+      } catch {
+        /* không có Toaster */
+      }
+      onChanged();
+      onClose();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Không thêm được vào nhóm.');
+      setBusy(undefined);
+    }
+  };
+  if (creating && customer) {
+    return (
+      <GroupDialog
+        meId={me.userId}
+        customers={[customer]}
+        defaultTitle={`Nhóm ${customer.displayName}`.slice(0, 120)}
+        onClose={onClose}
+        onCreated={(groupId) => {
+          onChanged();
+          onOpen(groupId);
+        }}
+      />
+    );
+  }
+  return (
+    <Dialog label="Thêm vào nhóm" onClose={onClose}>
+      <span className={ui.dialogSub} style={{ marginTop: -6 }}>Chọn nhóm khách để thêm {name}.</span>
+      <button type="button" className={ui.pickRow} style={{ border: 0, background: 'none', textAlign: 'left' }} disabled={!customer} onClick={() => setCreating(true)}>
+        <span className={ui.av} style={{ width: 34, height: 34, background: 'var(--bg)', color: 'var(--ink)' }} aria-hidden="true"><Plus size={16} /></span>
+        <b style={{ fontWeight: 600 }}>Tạo nhóm mới với {name}</b>
+      </button>
+      <div className={ui.pick} role="list" aria-label="Nhóm">
+        {!groups && !error ? <div className={ui.empty}>Đang tải…</div> : null}
+        {groups?.map((g) => (
+          <button key={g.id} type="button" role="listitem" className={ui.pickRow} style={{ border: 0, background: 'none', textAlign: 'left' }} disabled={busy !== undefined} onClick={() => void pick(g)}>
+            <Avatar seed={g.id} name={g.title ?? 'Nhóm'} size={34} />
+            <span style={{ display: 'grid', flex: 1 }}>
+              <b style={{ fontWeight: 600 }}>{g.title ?? 'Nhóm'}</b>
+              <span className={`${ui.small} ${ui.muted}`}>{busy === g.id ? 'Đang thêm…' : `${g.memberCount} thành viên`}</span>
+            </span>
+          </button>
+        ))}
+        {groups && groups.length === 0 ? <div className={ui.empty}>Không có nhóm khách nào để thêm (khách đã ở trong tất cả các nhóm của bạn).</div> : null}
+      </div>
+      {error ? <p className={ui.err} role="alert">{error}</p> : null}
+    </Dialog>
+  );
+}
+
+/**
+ * Thao tác của nguồn khách trên một dòng của danh sách chat (menu như hội thoại nội bộ). Quyền thật kiểm ở API: thao tác không được phép trả lỗi và khung chat
+ * báo lên.
+ */
+export const CONNECT_CHAT_LIST_ACTIONS: ChatListActions = {
+  setPrefs: async (id, patch) => {
+    await staffApi.updateConversation(id, patch);
+  },
+  markRead: async (id) => {
+    await staffApi.markRead(id);
+  },
+  readAll: async () => {
+    const result = await staffApi.readAll();
+    return typeof result?.count === 'number' ? result.count : 0;
+  },
+  clearHistory: (id) => staffApi.clearHistory(id),
+  remove: (id) => staffApi.deleteConversation(id),
+  renameGroup: (id, title) => createGroupApi('staff').rename(id, title),
+  leave: (id) => staffApi.leave(id),
+  dissolve: (id) => staffApi.dissolve(id),
+  AddToGroup: ConnectAddToGroup,
+};
 
 function SourceLoader({ onItems, version, me }: ComponentProps<ChatListSource['Loader']>) {
   return <ConnectChatListLoader onItems={onItems} version={version} meId={me.userId} />;
@@ -268,4 +430,4 @@ function SourceThread({ id, me, onBack, onChanged, onOpen }: ComponentProps<Chat
 }
 
 /** Nguồn "khách của tôi" cho danh sách chat nội bộ (feature-chat `registerChatListSource`); một đối tượng cố định cho cả trang. */
-export const CONNECT_CHAT_LIST_SOURCE: ChatListSource = { key: 'connect', Loader: SourceLoader, Toolbar: SourceToolbar, Thread: SourceThread };
+export const CONNECT_CHAT_LIST_SOURCE: ChatListSource = { key: 'connect', Loader: SourceLoader, Toolbar: SourceToolbar, Thread: SourceThread, actions: CONNECT_CHAT_LIST_ACTIONS };

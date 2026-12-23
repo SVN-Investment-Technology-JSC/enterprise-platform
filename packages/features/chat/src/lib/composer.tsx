@@ -321,8 +321,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setPicked(new Map());
     setError(null);
     setMention(null);
-    // Chỉ chat nội bộ giữ tệp chờ gửi qua lần đổi khung (tệp dở của chat tự dọn sau 1 ngày); trao đổi công việc đã đưa tệp lên kho tài liệu của dự án nên vẫn dọn khi rời khung, để không sinh tài liệu mồ côi.
-    const keepFiles = draftKind === 'chat';
+    // Chỉ chat nội bộ và chat với khách giữ tệp chờ gửi qua lần đổi khung (tệp dở của chat tự dọn sau 1 ngày); trao đổi công việc đã đưa tệp lên kho tài liệu của dự án nên vẫn dọn khi rời khung, để không sinh tài liệu mồ côi.
+    const keepFiles = draftKind === 'chat' || draftKind === 'connect';
     setFiles(keepFiles ? [...takeStashedFiles(stashKey)] : []);
     let restore: ReturnType<typeof setTimeout> | undefined;
     let restored = '';

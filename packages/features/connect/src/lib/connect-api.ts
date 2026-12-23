@@ -204,6 +204,28 @@ export const staffApi = {
   /** Họp bằng link cho khách (API họp của ERP): `guestUrl` là link khách vào bằng trình duyệt không cần tài khoản. */
   createMeeting: (title: string) => staffFetch('/api/platform/v1/meetings', { method: 'POST', body: JSON.stringify({ title, allowGuests: true }) }).then((r) => read<{ code: string; path: string; guestUrl?: string; url: string }>(r)),
   people: () => staffFetch('/api/platform/v1/people', { method: 'GET' }).then((r) => read<{ people: Array<{ id: string; fullName: string; email: string }> }>(r)),
+  /* Ngang bằng chat nội bộ (23/12): tuỳ chọn riêng, xoá lịch sử/hội thoại, rời/giải tán nhóm, chuyển tiếp, sửa tin kèm nhắc tên, bớt thành viên nhóm. */
+  /** Tuỳ chọn riêng của mình (ghim, tắt thông báo có hạn, đánh dấu chưa đọc, ẩn, tên gợi nhớ 1-1). */
+  updateConversation: (id: string, body: import('@enterprise-platform/contracts-connect').UpdateConnectConversationRequest) =>
+    staffJson<import('@enterprise-platform/contracts-connect').ConnectConversationView>(`/chat/conversations/${id}`, 'PATCH', body),
+  markRead: (id: string) => staffJson<{ lastReadSeq: number }>(`/chat/conversations/${id}/read`, 'POST'),
+  /** "Đánh dấu đã đọc tất cả" hội thoại khách của mình. */
+  readAll: () => staffJson<{ count: number }>('/chat/conversations/read-all', 'POST'),
+  /** Xoá lịch sử phía mình (người khác vẫn thấy đủ). */
+  clearHistory: (id: string) => staffJson<void>(`/chat/conversations/${id}/clear`, 'POST'),
+  /** Xoá hội thoại phía mình: xoá lịch sử và ẩn khỏi danh sách. */
+  deleteConversation: (id: string) => staffJson<void>(`/chat/conversations/${id}/delete`, 'POST'),
+  /** Rời nhóm (trưởng nhóm phải nhường quyền trước: 409). */
+  leave: (id: string) => staffJson<void>(`/chat/conversations/${id}/leave`, 'POST'),
+  /** Giải tán nhóm (chỉ trưởng nhóm): còn xem lịch sử, không ai gửi tin được nữa. */
+  dissolve: (id: string) => staffJson<void>(`/chat/conversations/${id}/dissolve`, 'POST'),
+  /** Chuyển tiếp một tin sang các hội thoại Connect KHÁC mình là thành viên (không bao giờ sang chat nội bộ). */
+  forward: (messageId: string, conversationIds: readonly string[]) => staffJson<unknown>(`/chat/messages/${messageId}/forward`, 'POST', { conversationIds }),
+  /** Sửa tin kèm danh sách người được nhắc tên. */
+  editMessage: (messageId: string, body: string, mentions: readonly string[]) => staffJson<ConnectMessageView>(`/chat/messages/${messageId}`, 'PATCH', { body, mentions }),
+  /** Thêm/bớt thành viên nhóm (khách và đồng nghiệp); cần quyền quản lý nhóm khách. */
+  updateGroupMembers: (id: string, body: { addCustomerIds?: string[]; addStaffUserIds?: string[]; removeMembers?: Array<{ type: 'staff' | 'customer'; id: string }> }) =>
+    staffJson<StaffConversation>(`/groups/${id}`, 'PATCH', body),
 };
 
 /* --------------------- Nhóm nâng cao (cùng đường dẫn cho khách và nhân viên) --------------------- */

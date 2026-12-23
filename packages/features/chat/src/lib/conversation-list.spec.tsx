@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { toast } from '@enterprise-platform/shared-ui';
 import { chatApi } from './chat-api';
 import { chatDraftStoreFor, resetChatDraftStores } from './chat-draft-react';
+import type { ChatListActions, ChatListItem } from './chat-list-source';
 import { ConversationList } from './conversation-list';
 import { useState } from 'react';
 
@@ -370,5 +371,260 @@ describe('ConversationList: tab con "Nội bộ | Khách hàng" (có nguồn kh�
     fireEvent.keyDown(screen.getByRole('tab', { name: /Nội bộ/ }), { key: 'ArrowRight' });
     expect(screen.getByRole('tab', { name: /Khách hàng/ }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByText('Chị Mai')).toBeTruthy();
+  });
+});
+
+describe('ConversationList: hội thoại khách có thao tác của nguồn (menu như hội thoại nội bộ)', () => {
+  const customer = (over: Partial<ChatListItem> = {}): ChatListItem => ({
+    id: 'k1',
+    title: 'Chị Mai',
+    preview: 'Chào em',
+    lastMessageAt: '2026-12-05T01:00:00Z',
+    createdAt: '2026-12-01T01:00:00Z',
+    unreadCount: 0,
+    tag: 'Khách',
+    kind: 'direct',
+    ...over,
+  });
+  const groupItem = (over: Partial<ChatListItem> = {}): ChatListItem =>
+    customer({ id: 'g1', title: 'Nhóm Solar', kind: 'group', myRole: 'owner', lastMessageAt: '2026-12-04T01:00:00Z', ...over });
+  const makeActions = (): jest.Mocked<Required<Omit<ChatListActions, 'AddToGroup'>>> & Pick<ChatListActions, 'AddToGroup'> => ({
+    setPrefs: jest.fn().mockResolvedValue(undefined),
+    markRead: jest.fn().mockResolvedValue(undefined),
+    readAll: jest.fn().mockResolvedValue(2),
+    clearHistory: jest.fn().mockResolvedValue(undefined),
+    remove: jest.fn().mockResolvedValue(undefined),
+    renameGroup: jest.fn().mockResolvedValue(undefined),
+    leave: jest.fn().mockResolvedValue(undefined),
+    dissolve: jest.fn().mockResolvedValue(undefined),
+    AddToGroup: ({ item, onClose }) => (
+      <div role="dialog" aria-label="Thêm vào nhóm (nguồn)">
+        {item.title}
+        <button type="button" onClick={onClose}>Đóng hộp</button>
+      </div>
+    ),
+  });
+
+  function Harness({ items, actions, update = jest.fn(), onChanged = jest.fn() }: { items: ChatListItem[]; actions?: ChatListActions; update?: jest.Mock; onChanged?: jest.Mock }) {
+    const [active, setActive] = useState<'internal' | 'customers'>('customers');
+    return (
+      <ConversationList
+        people={people}
+        nameOf={nameOf}
+        onCreateGroup={jest.fn()}
+        external={{ items, activeId: null, onOpen: jest.fn(), actions, update, onChanged, viewer: { userId: ME, name: 'Tôi' } }}
+        segments={{ active, onChange: setActive, unread: { internal: 0, customers: 0 } }}
+      />
+    );
+  }
+
+  it('không có thao tác: menu chỉ "Mở trò chuyện" như cũ', () => {
+    render(<Harness items={[customer()]} />);
+    openMenu('Chị Mai');
+    expect(labels()).toEqual(['Mở trò chuyện']);
+  });
+
+  it('khách 1-1: đủ mục như chat 1-1 nội bộ, cùng thứ tự, thêm "Xoá lịch sử trò chuyện"; nhóm (trưởng nhóm): Đổi tên nhóm, Rời nhóm, Giải tán nhóm', () => {
+    render(<Harness items={[customer({ canAddToGroup: true }), groupItem()]} actions={makeActions()} />);
+    openMenu('Chị Mai');
+    expect(labels()).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Đổi tên gợi nhớ', 'Thêm vào nhóm', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá lịch sử trò chuyện', 'Xoá hội thoại']);
+    fireEvent.mouseDown(document.body);
+    openMenu('Nhóm Solar');
+    expect(labels()).toEqual(['Ghim hội thoại', 'Đánh dấu chưa đọc', 'Đổi tên nhóm', 'Tắt thông báo', 'Ẩn trò chuyện', 'Xoá lịch sử trò chuyện', 'Rời nhóm', 'Giải tán nhóm', 'Xoá hội thoại']);
+  });
+
+  it('nhóm: thành viên thường không có Giải tán; nhóm đã giải tán không đổi tên/rời/giải tán', () => {
+    render(<Harness items={[groupItem({ myRole: 'member' }), groupItem({ id: 'g2', title: 'Nhóm cũ', dissolved: true })]} actions={makeActions()} />);
+    openMenu('Nhóm Solar');
+    expect(labels()).toContain('Rời nhóm');
+    expect(labels()).not.toContain('Giải tán nhóm');
+    fireEvent.mouseDown(document.body);
+    openMenu('Nhóm cũ');
+    expect(labels()).not.toContain('Đổi tên nhóm');
+    expect(labels()).not.toContain('Rời nhóm');
+    expect(labels()).not.toContain('Giải tán nhóm');
+  });
+
+  it('ghim, tắt thông báo có hạn, bật lại, đánh dấu chưa đọc/đã đọc, ẩn: đổi tại chỗ ngay rồi gọi nguồn và xin tải lại', async () => {
+    const actions = makeActions();
+    const update = jest.fn();
+    const onChanged = jest.fn();
+    const { rerender } = render(<Harness items={[customer()]} actions={actions} update={update} onChanged={onChanged} />);
+    openMenu('Chị Mai');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ghim hội thoại' }));
+    expect(update).toHaveBeenCalledWith('k1', { pinnedAt: expect.any(String) });
+    expect(actions.setPrefs).toHaveBeenCalledWith('k1', { pinned: true });
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
+    openMenu('Chị Mai');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tắt thông báo' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Trong 1 giờ' }));
+    expect(actions.setPrefs).toHaveBeenCalledWith('k1', { muted: true, mutedUntil: expect.any(String) });
+    openMenu('Chị Mai');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Đánh dấu chưa đọc' }));
+    expect(actions.setPrefs).toHaveBeenCalledWith('k1', { markedUnread: true });
+    rerender(<Harness items={[customer({ unreadCount: 3, muted: true, mutedUntil: null })]} actions={actions} update={update} onChanged={onChanged} />);
+    openMenu('Chị Mai');
+    expect(screen.getByRole('menuitem', { name: /Bật thông báo/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Đánh dấu đã đọc' }));
+    expect(actions.markRead).toHaveBeenCalledWith('k1');
+    expect(update).toHaveBeenCalledWith('k1', { markedUnread: false, unreadCount: 0, mentionCount: 0 });
+    openMenu('Chị Mai');
+    fireEvent.click(screen.getByRole('menuitem', { name: /Bật thông báo/ }));
+    expect(actions.setPrefs).toHaveBeenCalledWith('k1', { muted: false });
+    openMenu('Chị Mai');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ẩn trò chuyện' }));
+    expect(update).toHaveBeenCalledWith('k1', null);
+    expect(actions.setPrefs).toHaveBeenCalledWith('k1', { hidden: true });
+  });
+
+  it('lỗi của nguồn: báo lỗi tiếng Việt và vẫn tải lại', async () => {
+    const actions = makeActions();
+    actions.setPrefs.mockRejectedValueOnce(new Error('Không có quyền'));
+    const onChanged = jest.fn();
+    render(<Harness items={[customer()]} actions={actions} onChanged={onChanged} />);
+    openMenu('Chị Mai');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ghim hội thoại' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Không có quyền'));
+    expect(onChanged).toHaveBeenCalled();
+  });
+
+  it('Đổi tên gợi nhớ (≤ 60 ký tự): lưu qua nguồn, tên hiện đổi ngay, tên thật vẫn còn để tìm', async () => {
+    const actions = makeActions();
+    const update = jest.fn();
+    render(<Harness items={[customer()]} actions={actions} update={update} />);
+    openMenu('Chị Mai');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Đổi tên gợi nhớ' }));
+    const input = screen.getByLabelText('Tên gợi nhớ') as HTMLInputElement;
+    expect(input.maxLength).toBe(60);
+    fireEvent.change(input, { target: { value: 'Mai kế toán' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Lưu' }));
+    });
+    expect(actions.setPrefs).toHaveBeenCalledWith('k1', { alias: 'Mai kế toán' });
+    expect(update).toHaveBeenCalledWith('k1', { title: 'Mai kế toán', alias: 'Mai kế toán', realTitle: 'Chị Mai' });
+  });
+
+  it('tên gợi nhớ: dòng hiện tên gợi nhớ, tooltip kèm tên thật; ô tìm khớp cả tên thật', () => {
+    render(<Harness items={[customer({ title: 'Mai kế toán', alias: 'Mai kế toán', realTitle: 'Chị Mai' }), customer({ id: 'k2', title: 'Anh Tuấn' })]} actions={makeActions()} />);
+    expect(screen.getByText('Mai kế toán').getAttribute('title')).toBe('Mai kế toán (Chị Mai)');
+    fireEvent.change(screen.getByLabelText('Tìm khách hàng'), { target: { value: 'chi mai' } });
+    expect(screen.getByText('Mai kế toán')).toBeTruthy();
+    expect(screen.queryByText('Anh Tuấn')).toBeNull();
+  });
+
+  it('Rời nhóm và Xoá hội thoại cần xác nhận; xong thì bỏ khỏi danh sách', async () => {
+    const actions = makeActions();
+    const update = jest.fn();
+    render(<Harness items={[customer(), groupItem({ myRole: 'member' })]} actions={actions} update={update} />);
+    openMenu('Nhóm Solar');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rời nhóm' }));
+    expect(actions.leave).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Rời nhóm' }));
+    });
+    expect(actions.leave).toHaveBeenCalledWith('g1');
+    expect(update).toHaveBeenCalledWith('g1', null);
+    openMenu('Chị Mai');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Xoá hội thoại' }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xoá hội thoại' }));
+    });
+    expect(actions.remove).toHaveBeenCalledWith('k1');
+    expect(update).toHaveBeenCalledWith('k1', null);
+  });
+
+  it('Rời nhóm bị máy chủ từ chối (trưởng nhóm chưa nhường quyền): lỗi hiện trong hộp, hộp không đóng', async () => {
+    const actions = makeActions();
+    actions.leave.mockRejectedValueOnce(new Error('Trưởng nhóm cần nhường quyền trưởng nhóm trước khi rời.'));
+    render(<Harness items={[groupItem()]} actions={actions} />);
+    openMenu('Nhóm Solar');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Rời nhóm' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(/nhường quyền trưởng nhóm/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Rời nhóm' }));
+    });
+    expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toMatch(/nhường quyền/);
+  });
+
+  it('Xoá lịch sử và Giải tán nhóm qua hộp xác nhận', async () => {
+    const actions = makeActions();
+    const update = jest.fn();
+    render(<Harness items={[groupItem()]} actions={actions} update={update} />);
+    openMenu('Nhóm Solar');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Xoá lịch sử trò chuyện' }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Xoá lịch sử' }));
+    });
+    expect(actions.clearHistory).toHaveBeenCalledWith('g1');
+    openMenu('Nhóm Solar');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Giải tán nhóm' }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Giải tán nhóm' }));
+    });
+    expect(actions.dissolve).toHaveBeenCalledWith('g1');
+    expect(update).toHaveBeenCalledWith('g1', { dissolved: true });
+  });
+
+  it('Thêm vào nhóm mở hộp của nguồn', () => {
+    render(<Harness items={[customer({ canAddToGroup: true })]} actions={makeActions()} />);
+    openMenu('Chị Mai');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Thêm vào nhóm' }));
+    expect(screen.getByRole('dialog', { name: 'Thêm vào nhóm (nguồn)' })).toBeTruthy();
+    fireEvent.click(screen.getByText('Đóng hộp'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('dấu trên dòng như nội bộ: chấm "đánh dấu chưa đọc", @ nhắc tên, chuông gạch chỉ khi còn hạn tắt', () => {
+    render(
+      <Harness
+        items={[
+          customer({ markedUnread: true, muted: true, mutedUntil: '2000-01-01T00:00:00Z' }),
+          customer({ id: 'k2', title: 'Anh Tuấn', unreadCount: 1, mentionCount: 1, muted: true, mutedUntil: '2999-01-01T00:00:00Z' }),
+        ]}
+        actions={makeActions()}
+      />,
+    );
+    const mai = screen.getByText('Chị Mai').closest('button') as HTMLElement;
+    expect(within(mai).getByLabelText('Đã đánh dấu chưa đọc')).toBeTruthy();
+    expect(within(mai).queryByLabelText('Đã tắt thông báo')).toBeNull();
+    const tuan = screen.getByText('Anh Tuấn').closest('button') as HTMLElement;
+    expect(within(tuan).getByLabelText('Có người nhắc đến bạn')).toBeTruthy();
+    expect(within(tuan).getByLabelText('Đã tắt thông báo')).toBeTruthy();
+  });
+
+  it('nháp chưa gửi của hội thoại khách (loại "connect") hiện "Chưa gửi" như nội bộ', () => {
+    chatDraftStoreFor(ME).write('connect', 'k1', { text: 'Dạ em gửi', mentions: [], message: null });
+    render(<Harness items={[customer()]} actions={makeActions()} />);
+    const row = screen.getByText('Chị Mai').closest('button') as HTMLElement;
+    expect(within(row).getByText('Chưa gửi')).toBeTruthy();
+    expect(within(row).getByText('Dạ em gửi')).toBeTruthy();
+  });
+
+  it('tab Khách hàng có "Đánh dấu đã đọc tất cả": một cuộc thì làm luôn, nhiều cuộc thì hỏi lại', async () => {
+    const actions = makeActions();
+    actions.readAll.mockResolvedValue(1);
+    const { unmount } = render(<Harness items={[customer({ unreadCount: 2 }), customer({ id: 'k2', title: 'Anh Tuấn' })]} actions={actions} />);
+    const button = screen.getByRole('button', { name: 'Đánh dấu đã đọc tất cả' });
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(actions.readAll).toHaveBeenCalledTimes(1);
+    expect(toast.success).toHaveBeenCalledWith('Đã đánh dấu đã đọc 1 cuộc trò chuyện.');
+    unmount();
+    actions.readAll.mockResolvedValue(2);
+    render(<Harness items={[customer({ unreadCount: 2 }), customer({ id: 'k2', title: 'Anh Tuấn', markedUnread: true })]} actions={actions} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Đánh dấu đã đọc tất cả' }));
+    expect(actions.readAll).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Đánh dấu đã đọc' }));
+    });
+    expect(actions.readAll).toHaveBeenCalledTimes(2);
+  });
+
+  it('không còn gì chưa đọc thì nút tắt', () => {
+    render(<Harness items={[customer()]} actions={makeActions()} />);
+    expect((screen.getByRole('button', { name: 'Đánh dấu đã đọc tất cả' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
