@@ -1654,6 +1654,13 @@ export interface ProcedureInstanceStepOverview {
   readonly events: readonly ProcedureInstanceStepOverviewEvent[];
 }
 
+/** Một chủ thể đang được chờ ở bước hiện tại của hồ sơ. */
+export interface ProcedureCurrentAssignee {
+  readonly subjectType: ProcedureSubjectType;
+  readonly subjectId: string;
+  readonly label?: string;
+}
+
 /** Một dòng đối soát: trạng thái và bước hiện tại của hồ sơ. */
 export interface ProcedureInstanceStatusEntry {
   readonly instanceId: string;
@@ -1662,6 +1669,11 @@ export interface ProcedureInstanceStatusEntry {
   readonly currentStepId?: string;
   readonly currentStepName?: string;
   readonly currentAssigneeName?: string;
+  /**
+   * Chủ thể đang được chờ ở bước hiện tại. `currentAssigneeName` chỉ là nhãn đã cấu hình (có thể là tên chức danh, đơn
+   * vị); nguồn dùng trường này để đổi ra người thật. Vắng khi không có ai đang chờ.
+   */
+  readonly currentAssignees?: readonly ProcedureCurrentAssignee[];
   readonly completedAt?: string;
   /** Người thực hiện hành động gần nhất (nhật ký mới nhất). */
   readonly lastActorId?: string;
