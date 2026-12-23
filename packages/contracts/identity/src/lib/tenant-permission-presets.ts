@@ -573,7 +573,7 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
     id: 'connect-manager',
     label: 'Khách hàng (Connect): quản lý, nhận khách chờ, mời khách',
     moduleName: 'Khách hàng · SVN Connect',
-    actionKeys: ['connect.inbox.manage', 'connect.invite.manage', 'connect.group.manage', 'connect.inbox.shared', 'connect.quick_reply.manage'],
+    actionKeys: ['connect.inbox.manage', 'connect.invite.manage', 'connect.group.manage', 'connect.inbox.shared'],
   },
 ];
 
