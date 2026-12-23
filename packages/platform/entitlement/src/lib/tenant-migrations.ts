@@ -196,6 +196,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0070-connect-ten-goi-nho-mat-khau', path: 'tenant/core/0070-connect-ten-goi-nho-mat-khau.sql' },
   // SVN Connect theo mẫu khách hàng: gắn tài khoản khách với khách hàng/người liên hệ CRM, quyền trong cổng khách (chỉ thêm cột).
   { version: '0071-connect-khach-crm-quyen', path: 'tenant/core/0071-connect-khach-crm-quyen.sql' },
+  // SVN Connect theo mẫu (W6): cài đặt gọi nhóm/họp online, thiết bị mặc định của khách, lịch sử gọi, cuộc họp online gắn hội thoại (chỉ bảng mới).
+  { version: '0078-connect-goi-nhom-hop-online', path: 'tenant/core/0078-connect-goi-nhom-hop-online.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
