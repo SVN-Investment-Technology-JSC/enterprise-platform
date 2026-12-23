@@ -103,8 +103,8 @@ export function useThreadWork({ conversationId, refreshKey, onOpenConversation, 
           {bubble}
           {info ? (
             <div className={css.suggestRow} data-mine={mine ? 'true' : undefined}>
-              <button type="button" className={css.suggestChip} title="Gợi ý theo từ khoá trong tin" onClick={() => setOpen({ messageId: message.id, suggested })}>
-                ⚡ Biến thành {info.icon} {info.chip}?
+              <button type="button" className={css.suggestChip} title="Gợi ý theo từ khoá trong tin" aria-label={`Biến thành ${info.label}?`} onClick={() => setOpen({ messageId: message.id, suggested })}>
+                <span aria-hidden="true">⚡</span> Biến thành <span aria-hidden="true">{info.icon}</span> {info.chip}?
               </button>
             </div>
           ) : null}

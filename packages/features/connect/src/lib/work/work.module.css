@@ -38,9 +38,9 @@
 .people { display: grid; max-height: 220px; overflow: auto; border: 1px solid var(--line, #e5e7eb); border-radius: 10px; }
 .person { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border: 0; border-bottom: 1px solid var(--line, #eee); background: none; text-align: left; cursor: pointer; color: inherit; font-size: 13px; }
 .person:last-child { border-bottom: 0; }
-.person[aria-pressed='true'] { background: var(--brand-soft, #e8f0ff); }
+.person[aria-pressed='true'], .person[aria-selected='true'] { background: var(--brand-soft, #e8f0ff); }
 .check { width: 16px; height: 16px; border: 2px solid #0b5ed7; border-radius: 4px; flex: none; }
-.person[aria-pressed='true'] .check { background: #0b5ed7; }
+.person[aria-pressed='true'] .check, .person[aria-selected='true'] .check { background: #0b5ed7; }
 .free { color: #166534; font-size: 12px; }
 .busy { color: var(--muted, #6b7280); font-size: 12px; }
 .urgentBtn { background: #0b5ed7; color: #fff; border: 0; border-radius: 8px; padding: 11px; font-weight: 700; font-size: 14px; cursor: pointer; width: 100%; }

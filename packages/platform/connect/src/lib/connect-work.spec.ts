@@ -25,7 +25,10 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 
 describe('Gọi phân hệ gốc bằng phiên của nhân viên', () => {
   it('chuyển Bearer + tenant; lệnh ghi có cặp CSRF (app không có thì tự sinh, header = cookie)', async () => {
-    const fetcher = jest.fn(async (_url: string, _init: RequestInit) => json(201, { id: 'x' }));
+    const fetcher = jest.fn(async (...args: [string, RequestInit]) => {
+      void args;
+      return json(201, { id: 'x' });
+    });
     const client = new ConnectModuleClient({ workspace: 'http://ws/api/workspace', crm: 'http://crm/api/crm', maintenance: 'http://mt/api/maintenance' }, fetcher, 'svc');
     await client.call({ tenantId: TENANT, accessToken: 'tok' }, 'workspace', '/v1/work-items', { method: 'POST', body: { a: 1 } });
     const [url, init] = fetcher.mock.calls[0];
@@ -172,10 +175,15 @@ function fakePool(link: WorkLinkRow | null) {
   return { pool: { query, connect: async () => ({ query, release: jest.fn() }) }, log };
 }
 
-const change = (over: Record<string, unknown> = {}) => parseIncidentChange({
+const change = (over: Record<string, unknown> = {}) => must(parseIncidentChange({
   change: 'assigned', occurrenceId: OCC, code: 'INC-2026-0381', title: 'lỗi E42', assetCode: 'Máy ép #3', priority: 'Emergency', status: 'in_progress', assigneeId: ME, assigneeName: 'KS. Dũng',
   slaResolveDueAt: '2026-12-23T12:00:00.000Z', checkedInAt: null, completedAt: null, completionNote: null, acceptance: null, connectConversationId: CHAT, ...over,
-});
+}));
+
+function must<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error('thiếu giá trị');
+  return value;
+}
 
 describe('Worker: trạng thái ở Bảo trì đổi → bot báo vào chat, thẻ được làm mới', () => {
   it('đọc sự kiện phòng thủ: sai dạng / thiếu uuid → null', () => {
@@ -188,7 +196,7 @@ describe('Worker: trạng thái ở Bảo trì đổi → bot báo vào chat, th
 
   it('giao người: làm mới thẻ phiếu, người mới vào chat phiếu, dòng "SAVINA đã điều …", tín hiệu tới hai phía; một giao dịch', async () => {
     const { pool, log } = fakePool(linkRow());
-    await expect(applyMaintenanceIncidentChange(pool, TENANT, change()!, 'SAVINA')).resolves.toBe('applied');
+    await expect(applyMaintenanceIncidentChange(pool, TENANT, change(), 'SAVINA')).resolves.toBe('applied');
     const sqls = log.map((e) => e.sql);
     expect(sqls[0]).toContain('to_regclass');
     expect(sqls).toContain('BEGIN');
@@ -204,7 +212,7 @@ describe('Worker: trạng thái ở Bảo trì đổi → bot báo vào chat, th
 
   it('hoàn thành: gửi thẻ "Báo cáo xử lý" có nút cho khách và ghi vào liên kết', async () => {
     const { pool, log } = fakePool(linkRow());
-    await applyMaintenanceIncidentChange(pool, TENANT, change({ change: 'completed', status: 'completed', completionNote: 'thay cảm biến áp suất' })!, 'SAVINA');
+    await applyMaintenanceIncidentChange(pool, TENANT, change({ change: 'completed', status: 'completed', completionNote: 'thay cảm biến áp suất' }), 'SAVINA');
     const report = log.find((e) => e.sql.includes("'erp_card'") && e.sql.includes('INSERT INTO connect_schema.messages'));
     expect(JSON.parse(String(report?.params[5]))).toMatchObject({ variant: 'report', title: 'Báo cáo xử lý – thay cảm biến áp suất' });
     expect(log.some((e) => e.sql.includes('report_message_id = COALESCE'))).toBe(true);
@@ -212,7 +220,7 @@ describe('Worker: trạng thái ở Bảo trì đổi → bot báo vào chat, th
 
   it('phiếu không tạo từ chat (không có liên kết): bỏ qua, không ghi gì', async () => {
     const { pool, log } = fakePool(null);
-    await expect(applyMaintenanceIncidentChange(pool, TENANT, change()!, 'SAVINA')).resolves.toBe('skipped');
+    await expect(applyMaintenanceIncidentChange(pool, TENANT, change(), 'SAVINA')).resolves.toBe('skipped');
     expect(log.some((e) => e.sql.includes('INSERT'))).toBe(false);
   });
 });

@@ -295,7 +295,7 @@ function WorkForm({ api, kind, conversationId, messageId, tenantName, onBack, on
                 <div className={css.people} role="listbox" aria-label="Người xử lý">
                   {handlers.length === 0 ? <span className={ui.muted} style={{ padding: 8, fontSize: 12.5 }}>Không có người trong danh sách (vẫn tạo được phiếu, giao sau).</span> : null}
                   {handlers.map((a) => (
-                    <button key={a.userId} type="button" role="option" aria-selected={handler === a.userId} aria-pressed={handler === a.userId} className={css.person} onClick={() => setHandler(handler === a.userId ? null : a.userId)}>
+                    <button key={a.userId} type="button" role="option" aria-selected={handler === a.userId} className={css.person} onClick={() => setHandler(handler === a.userId ? null : a.userId)}>
                       <span className={css.check} aria-hidden="true" />
                       <span style={{ flex: 1 }}>{a.name}</span>
                       {a.free ? <span className={css.free}>đang rảnh</span> : <span className={css.busy}>{a.open} phiếu đang mở</span>}

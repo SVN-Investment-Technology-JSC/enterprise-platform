@@ -101,7 +101,8 @@ integration('SVN Connect: Biến tin nhắn thành nghiệp vụ (PostgreSQL t�
     expect((await work.links(other, { tenantId: h.tenants.b.id, accessToken: 't' }, {})).items).toEqual([]);
 
     // Bảo trì báo hoàn thành → thẻ "Báo cáo xử lý" có nút; khách nghiệm thu qua bộ xử lý nút (route nội bộ của Bảo trì).
-    const completed = parseIncidentChange({ change: 'completed', occurrenceId, code: 'INC-2026-0381', title: 'lỗi E42', assetCode: 'Máy ép #3 – Line B', priority: 'Emergency', status: 'completed', assigneeId: engineer.userId, assigneeName: 'KS. Dũng', completionNote: 'thay cảm biến áp suất', connectConversationId: ticket })!;
+    const completed = parseIncidentChange({ change: 'completed', occurrenceId, code: 'INC-2026-0381', title: 'lỗi E42', assetCode: 'Máy ép #3 – Line B', priority: 'Emergency', status: 'completed', assigneeId: engineer.userId, assigneeName: 'KS. Dũng', completionNote: 'thay cảm biến áp suất', connectConversationId: ticket });
+    if (!completed) throw new Error('sự kiện không đọc được');
     expect(await applyMaintenanceIncidentChange(A().pool, A().id, completed, A().name)).toBe('applied');
     const report = (await A().pool.query<{ id: string; erp_card: Record<string, unknown> }>(`SELECT id, erp_card FROM connect_schema.messages WHERE conversation_id = $1 AND kind = 'erp_card' AND erp_card ->> 'variant' = 'report'`, [ticket])).rows[0];
     expect(report.erp_card).toMatchObject({ title: 'Báo cáo xử lý – thay cảm biến áp suất' });

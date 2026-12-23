@@ -139,13 +139,13 @@ describe('Gợi ý trong khung chat', () => {
     await waitFor(() => expect(result.current.caps).not.toBeNull());
     expect(result.current.menuItems(message() as never).map((i) => i.label)).toEqual(['⚡ Biến thành…']);
     expect(result.current.menuItems(message({ isDeleted: true }) as never)).toEqual([]);
-    render(<>{result.current.decorate(message(), false, <div>bong bóng</div>)}</>);
-    expect(screen.getByRole('button', { name: /Biến thành 🛠 Maint\.\?/ })).toBeTruthy();
+    render(<div>{result.current.decorate(message(), false, <div>bong bóng</div>)}</div>);
+    expect(screen.getByRole('button', { name: 'Biến thành Maintenance – sự cố / bảo trì?' })).toBeTruthy();
     await waitFor(() => expect(result.current.links).toHaveLength(1));
-    render(<>{result.current.decorate(message({ id: 'other', body: 'ok' }), false, <div>tin khác</div>)}</>);
+    render(<div>{result.current.decorate(message({ id: 'other', body: 'ok' }), false, <div>tin khác</div>)}</div>);
     expect(screen.getByRole('button', { name: /MT-0381/ })).toBeTruthy();
     act(() => result.current.menuItems(message() as never)[0]?.onSelect?.());
-    render(<>{result.current.dialog}</>);
+    render(<div>{result.current.dialog}</div>);
     expect(screen.getAllByRole('menuitem').length).toBeGreaterThan(0);
   });
 });
