@@ -15,8 +15,8 @@ module.exports = {
   transform: {
     '^.+\\.[tj]s$': ['@swc/jest', swcJestConfig],
   },
-  // jose (nạp qua platform-identity) chỉ có bản ESM.
-  transformIgnorePatterns: ['node_modules/(?!\\.pnpm|jose)'],
+  // jose (nạp qua platform-identity) chỉ có bản ESM; pdfkit (xuất PDF cuộc trò chuyện) kéo theo fontkit và vài gói chỉ có bản ESM.
+  transformIgnorePatterns: ['node_modules/(?!\\.pnpm|jose|fontkit|restructure|unicode-properties|unicode-trie|dfa|tiny-inflate|linebreak|fflate|brotli|png-js|@noble|@swc/helpers)'],
   moduleFileExtensions: ['ts', 'js', 'html'],
   coverageDirectory: 'test-output/jest/coverage',
 };

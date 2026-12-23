@@ -598,16 +598,22 @@ export async function insertMessage(
     stickerId?: string | null; location?: { lat: number; lng: number; accuracy: number | null; label: string | null } | null;
     /** Ảnh/tệp cụ thể của tin `replyToId` được trả lời (migration core 0069); chỉ truyền khi DB đã có cột. */
     replyToAttachmentId?: string | null;
+    /** Hạn tự xoá (khách bật "Tự xoá tin nhắn sau…", migration core 0073); chỉ truyền khi DB đã có cột. */
+    expiresAt?: Date | null;
   },
 ): Promise<{ row: MessageRow; duplicate: boolean }> {
   const replyFile = input.replyToAttachmentId ?? null;
+  const expiresAt = input.expiresAt ?? null;
+  const extraColumns = [...(replyFile ? ['reply_to_attachment_id'] : []), ...(expiresAt ? ['expires_at'] : [])];
+  const extraValues = [...(replyFile ? [replyFile] : []), ...(expiresAt ? [expiresAt] : [])];
+  const extraCasts = [...(replyFile ? ['::uuid'] : []), ...(expiresAt ? ['::timestamptz'] : [])];
   const inserted = await db.query<MessageRow>(
-    `INSERT INTO connect_schema.messages (conversation_id, sender_type, sender_id, sender_name, body, client_msg_id, kind, reply_to_id, mentions, system_event, sticker_id, location_meta${replyFile ? ', reply_to_attachment_id' : ''})
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid[], $10::jsonb, $11, $12::jsonb${replyFile ? ', $13::uuid' : ''}) ON CONFLICT DO NOTHING
+    `INSERT INTO connect_schema.messages (conversation_id, sender_type, sender_id, sender_name, body, client_msg_id, kind, reply_to_id, mentions, system_event, sticker_id, location_meta${extraColumns.map((c) => `, ${c}`).join('')})
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid[], $10::jsonb, $11, $12::jsonb${extraCasts.map((cast, i) => `, $${13 + i}${cast}`).join('')}) ON CONFLICT DO NOTHING
      RETURNING ${MESSAGE_COLUMNS}`,
     [
       input.conversationId, input.senderType, input.senderId, input.senderName, input.body, input.clientMsgId, input.kind ?? 'text', input.replyToId ?? null, input.mentions ?? [], input.systemEvent ? JSON.stringify(input.systemEvent) : null, input.stickerId ?? null, input.location ? JSON.stringify(input.location) : null,
-      ...(replyFile ? [replyFile] : []),
+      ...extraValues,
     ],
   );
   if (inserted.rows[0]) return { row: inserted.rows[0], duplicate: false };
@@ -627,11 +633,22 @@ export async function touchConversationLast(db: Db, id: string, preview: string,
   );
 }
 
-export async function messagesPage(db: Db, conversationId: string, options: { beforeSeq?: number; limit: number; afterSeq?: number }): Promise<MessageRow[]> {
+export async function messagesPage(
+  db: Db,
+  conversationId: string,
+  options: {
+    beforeSeq?: number; limit: number; afterSeq?: number;
+    /** "Lưu lịch sử chat" của khách: bỏ tin tạo trước mốc này. */
+    sinceAt?: Date | null;
+    /** Bỏ tin đã quá hạn tự xoá (chỉ truyền khi DB đã có cột `expires_at`, migration core 0073). */
+    liveOnly?: boolean;
+  },
+): Promise<MessageRow[]> {
   const result = await db.query<MessageRow>(
     `SELECT ${MESSAGE_COLUMNS} FROM connect_schema.messages
-      WHERE conversation_id = $1 AND ($2::bigint IS NULL OR seq < $2) AND seq > $4 ORDER BY seq DESC LIMIT $3`,
-    [conversationId, options.beforeSeq ?? null, options.limit, options.afterSeq ?? 0],
+      WHERE conversation_id = $1 AND ($2::bigint IS NULL OR seq < $2) AND seq > $4 AND ($5::timestamptz IS NULL OR created_at >= $5)${options.liveOnly ? ' AND (expires_at IS NULL OR expires_at > now())' : ''}
+      ORDER BY seq DESC LIMIT $3`,
+    [conversationId, options.beforeSeq ?? null, options.limit, options.afterSeq ?? 0, options.sinceAt ?? null],
   );
   return result.rows.reverse();
 }
