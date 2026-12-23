@@ -130,6 +130,7 @@ describe('Thẻ cuộc họp trong khung chat', () => {
     expect(screen.getByText('Chốt giao hàng 30/12.')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Xem bản ghi' }).getAttribute('href')).toBe('https://drive.example.com/x');
     expect(screen.queryByRole('button', { name: 'Tham gia' })).toBeNull();
+    // eslint-disable-next-line no-script-url -- kiểm thẻ không bao giờ mở link không phải https.
     rerender(<ConnectMeetingCard message={card({ ...meta, session: { ...session, recordingUrl: 'javascript:alert(1)' } })} side="customer" now={NOW} />);
     expect(screen.queryByRole('link', { name: 'Xem bản ghi' })).toBeNull();
   });

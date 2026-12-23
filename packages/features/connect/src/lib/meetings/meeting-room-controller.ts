@@ -124,7 +124,8 @@ export class MeetingRoomController {
     this.retryStop?.();
     this.set({ phase: 'joining', error: null, notice: null });
     const result = await this.deps.api.join(meetingId);
-    if (this.disposed || this.meetingId !== meetingId || this.value.phase !== 'joining') return;
+    // Đọc lại trạng thái sau khi chờ mạng (người dùng có thể đã rời/thôi chờ trong lúc đó).
+    if (this.disposed || this.meetingId !== meetingId || this.getSnapshot().phase !== 'joining') return;
     if (!result.ok) {
       if (result.error === 'not_started') {
         this.set({ phase: 'waiting', notice: 'Đang chờ nhân viên vào phòng…' });

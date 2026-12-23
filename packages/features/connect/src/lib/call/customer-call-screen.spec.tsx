@@ -31,7 +31,6 @@ jest.mock('@enterprise-platform/feature-chat/call-room', () => ({
 }));
 
 // Nạp sau khi đã giả lập (jest.mock được kéo lên đầu tệp).
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { CustomerCallProvider } = require('./customer-call') as typeof import('./customer-call');
 
 const ME = 'cccccccc-0000-4000-8000-00000000000a';
@@ -54,7 +53,7 @@ const call = (over: Partial<CallState> = {}): CallState => ({
   ...over,
 });
 
-function api(): jest.Mocked<CustomerCallApi> {
+function api(): CustomerCallApi {
   return {
     config: jest.fn(async () => ({ enabled: true, maxParticipants: 2 })),
     start: jest.fn(),

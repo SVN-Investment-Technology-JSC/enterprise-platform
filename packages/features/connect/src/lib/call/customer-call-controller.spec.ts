@@ -9,9 +9,10 @@ const CONV = '11111111-1111-4111-8111-111111111111';
 const OTHER = 'cccccccc-0000-4000-8000-00000000000b';
 const TOKEN: CallTokenResponse = { url: 'wss://lk', token: 't', roomName: 'r', identity: ME, isHost: false };
 
+const BASE_CONNECT: NonNullable<CallState['connect']> = { conversationId: CONV, customerId: ME, customerName: 'Khách', staffName: 'Lan', callerType: 'staff', tenantCode: 'savina', businessName: 'SAVINA' };
 const call = (over: Partial<CallState> = {}): CallState => ({
   callId: 'call-1',
-  connect: { conversationId: CONV, customerId: ME, customerName: 'Khách', staffName: 'Lan', callerType: 'staff', tenantCode: 'savina', businessName: 'SAVINA' },
+  connect: BASE_CONNECT,
   media: 'audio',
   initiatorId: STAFF,
   hostId: STAFF,
@@ -50,7 +51,7 @@ function setup() {
   };
   const api: jest.Mocked<CustomerCallApi> = {
     config: jest.fn(async () => ({ enabled: true, maxParticipants: 2 })),
-    start: jest.fn(async (_conversationId: string, _media: CallMedia): Promise<CallStartResponse> => ({ ok: true as const, call: call({ initiatorId: ME, hostId: ME, connect: { ...call().connect!, callerType: 'customer', staffName: null }, participants: [{ userId: ME, status: 'joined' }] }), token: TOKEN })),
+    start: jest.fn(async (_conversationId: string, _media: CallMedia): Promise<CallStartResponse> => ({ ok: true as const, call: call({ initiatorId: ME, hostId: ME, connect: { ...BASE_CONNECT, callerType: 'customer', staffName: null }, participants: [{ userId: ME, status: 'joined' }] }), token: TOKEN })),
     accept: jest.fn(async (_callId: string): Promise<CallAcceptResponse> => ({ ok: true as const, call: call({ status: 'active', answeredAt: '2026-12-18T01:00:05.000Z', participants: [{ userId: STAFF, status: 'joined' }, { userId: ME, status: 'joined' }] }), token: TOKEN })),
     decline: jest.fn(async (_callId: string): Promise<CallDeclineResponse> => ({ ok: true as const })),
     end: jest.fn(async (_callId: string): Promise<CallDeclineResponse> => ({ ok: true as const })),
@@ -60,7 +61,7 @@ function setup() {
     endOnUnload: jest.fn((_callId: string) => undefined),
     add: jest.fn(async (_callId: string, _people: { userIds?: readonly string[]; customerIds?: readonly string[] }): Promise<CallAck> => ({
       ok: true,
-      call: call({ status: 'active', mode: 'room', connect: { ...call().connect!, group: true }, participants: [{ userId: STAFF, status: 'joined' }, { userId: ME, status: 'joined' }, { userId: OTHER, status: 'invited' }] }),
+      call: call({ status: 'active', mode: 'room', connect: { ...BASE_CONNECT, group: true }, participants: [{ userId: STAFF, status: 'joined' }, { userId: ME, status: 'joined' }, { userId: OTHER, status: 'invited' }] }),
     })),
   };
   const controller = new CustomerCallController({
@@ -229,7 +230,7 @@ describe('Cuộc gọi của khách (cổng SVN Connect)', () => {
     await expect(s.controller.addPeople({ customerIds: [OTHER] })).resolves.toBe(true);
     expect(s.api.add).toHaveBeenCalledWith('call-1', { customerIds: [OTHER] });
     expect(s.controller.getSnapshot().call?.connect?.group).toBe(true);
-    s.api.add!.mockResolvedValueOnce({ ok: false, error: 'forbidden', message: 'Công ty chưa cho khách thêm người vào cuộc gọi.' });
+    (s.api.add as jest.Mock).mockResolvedValueOnce({ ok: false, error: 'forbidden', message: 'Công ty chưa cho khách thêm người vào cuộc gọi.' });
     await expect(s.controller.addPeople({ userIds: [STAFF] })).resolves.toBe(false);
     expect(s.controller.getSnapshot().error).toBe('Công ty chưa cho khách thêm người vào cuộc gọi.');
     await expect(s.controller.addPeople({})).resolves.toBe(false);
@@ -267,7 +268,7 @@ describe('Cuộc gọi của khách (cổng SVN Connect)', () => {
 
   it('cuộc nhóm có nhiều khách: đổ chuông theo đúng mình, không nhầm với khách chính của cuộc', () => {
     const s = setup();
-    const ring = { call: call({ connect: { ...call().connect!, customerId: OTHER, customerIds: [OTHER, ME], group: true }, participants: [{ userId: STAFF, status: 'joined' }, { userId: OTHER, status: 'joined' }, { userId: ME, status: 'invited' }] }), ringTimeoutMs: 45_000, ringOn: 'all' as const };
+    const ring = { call: call({ connect: { ...BASE_CONNECT, customerId: OTHER, customerIds: [OTHER, ME], group: true }, participants: [{ userId: STAFF, status: 'joined' }, { userId: OTHER, status: 'joined' }, { userId: ME, status: 'invited' }] }), ringTimeoutMs: 45_000, ringOn: 'all' as const };
     s.controller.onIncoming(ring);
     expect(s.controller.getSnapshot().phase).toBe('incoming');
   });
@@ -284,8 +285,8 @@ describe('Chữ trên màn cuộc gọi (mẫu màn 13)', () => {
 
   it('tiêu đề "<người bên kia> – <doanh nghiệp>", cuộc nhóm "Cuộc gọi nhóm – <doanh nghiệp>"', () => {
     expect(callPeerTitle(call(), ME)).toBe('Lan – SAVINA');
-    expect(callPeerTitle(call({ connect: { ...call().connect!, staffName: null } }), ME)).toBe('SAVINA');
-    expect(callPeerTitle(call({ connect: { ...call().connect!, group: true } }), ME)).toBe('Cuộc gọi nhóm – SAVINA');
+    expect(callPeerTitle(call({ connect: { ...BASE_CONNECT, staffName: null } }), ME)).toBe('SAVINA');
+    expect(callPeerTitle(call({ connect: { ...BASE_CONNECT, group: true } }), ME)).toBe('Cuộc gọi nhóm – SAVINA');
     expect(callInitials('Lan Nguyễn')).toBe('LN');
     expect(callInitials('Lan')).toBe('L');
   });
