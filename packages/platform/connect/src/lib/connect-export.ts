@@ -44,11 +44,11 @@ export interface ExportMessageRow {
   readonly deleted_at: Date | null;
 }
 
-const PICTOGRAPH = /\p{Extended_Pictographic}️?/gu;
+const PICTOGRAPH = /\p{Extended_Pictographic}\uFE0F?/gu;
 
 /** Font nhúng là bản cắt gọn (Latin + tiếng Việt): bỏ biểu tượng cảm xúc để PDF không hiện ô trống; tin chỉ có biểu tượng thì ghi rõ. */
 export function exportText(text: string): string {
-  const cleaned = text.replace(PICTOGRAPH, '').replace(/[‍⃣]/g, '').replace(/[ \t]+/g, ' ').trim();
+  const cleaned = text.replace(PICTOGRAPH, '').replace(/\u200D|\u20E3|\uFE0F/g, '').replace(/[ \t]+/g, ' ').trim();
   return cleaned || (text.trim() ? '(biểu tượng cảm xúc)' : '');
 }
 
@@ -89,7 +89,7 @@ const stampOf = (iso: string) => new Intl.DateTimeFormat('vi-VN', { timeZone: ZO
 
 /** Tên tệp tải về: "tro-chuyen-<tên>-<ngày>.pdf" không dấu (Content-Disposition kèm bản UTF-8). */
 export function exportFileName(title: string, at: Date = new Date()): string {
-  const slug = title.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'cuoc-tro-chuyen';
+  const slug = title.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'cuoc-tro-chuyen';
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at).replace(/-/g, '');
   return `tro-chuyen-${slug}-${day}.pdf`;
 }
