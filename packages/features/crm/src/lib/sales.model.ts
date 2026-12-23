@@ -273,6 +273,7 @@ export const QUOTE_ACTION_LABELS: Readonly<Record<string, string>> = {
   send: 'Gửi khách',
   accept: 'Khách chấp nhận',
   decline: 'Khách từ chối',
+  reopen: 'Hoàn tác phản hồi của khách',
   expire: 'Hết hạn',
   convert: 'Chuyển thành hợp đồng, đơn',
   'link-contract': 'Gắn vào hợp đồng',

@@ -579,6 +579,26 @@ describe('QuoteEditor 2 cột (P3C4-02 đến P3C4-05)', () => {
     expect(screen.queryByRole('button', { name: 'Xoá báo giá' })).toBeNull();
   });
 
+  it('UI-02/03: hoàn tác phản hồi của khách: bắt buộc lý do, quá hạn thì cảnh báo; đã chuyển hợp đồng thì không có nút', async () => {
+    const accepted = (extra: Partial<QuoteDetail> = {}) =>
+      fixtureDetail(fixtureVersion({ status: 'ACCEPTED', revision: 7, validUntil: '2020-01-01' }), { status: 'ACCEPTED', ...extra });
+    mockApi.quoteAction.mockResolvedValue(fixtureDetail(fixtureVersion({ status: 'SENT', revision: 8 }), { status: 'SENT' }));
+    const { unmount } = renderEditor(accepted());
+    fireEvent.click(await screen.findByRole('button', { name: 'Hoàn tác phản hồi của khách' }));
+    const dialog = screen.getByRole('dialog', { name: /Hoàn tác phản hồi của khách/ });
+    expect(dialog.textContent).toContain('đã quá hạn hiệu lực');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hoàn tác' }));
+    expect(dialog.textContent).toContain('Vui lòng ghi lý do.');
+    expect(mockApi.quoteAction).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Bấm nhầm' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hoàn tác' }));
+    await waitFor(() => expect(mockApi.quoteAction).toHaveBeenCalledWith('q1', 1, 'reopen', { revision: 7, reason: 'Bấm nhầm' }));
+    unmount();
+    renderEditor(accepted({ convertedAt: '2026-12-01T00:00:00Z' }));
+    await screen.findByText('Thông tin chung');
+    expect(screen.queryByRole('button', { name: 'Hoàn tác phản hồi của khách' })).toBeNull();
+  });
+
   it('TC-QW-01: trái có Thông tin chung, Dòng hàng, các tab thông tin thêm; phải có Xem trước và 4 nút', async () => {
     renderEditor(fixtureDetail());
     await screen.findByText('Thông tin chung');

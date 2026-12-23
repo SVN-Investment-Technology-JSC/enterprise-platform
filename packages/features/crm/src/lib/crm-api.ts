@@ -427,8 +427,8 @@ export const updateQuoteLine = (id: string, versionNo: number, lineId: string, b
 export const deleteQuote = (id: string) => send<void>('DELETE', `/quotes/${encodeURIComponent(id)}`);
 export const removeQuoteLine = (id: string, versionNo: number, lineId: string, revision: number) =>
   send<QuoteDetail>('DELETE', `${quotePath(id, versionNo)}/lines/${encodeURIComponent(lineId)}${toQuery({ revision })}`);
-/** `recalculate`, `revise`, `submit`, `approve`, `reject`, `send`, `accept`, `decline`. */
-export type QuoteAction = 'recalculate' | 'revise' | 'submit' | 'approve' | 'reject' | 'send' | 'accept' | 'decline';
+/** `recalculate`, `revise`, `submit`, `approve`, `reject`, `send`, `accept`, `decline`, `reopen`. */
+export type QuoteAction = 'recalculate' | 'revise' | 'submit' | 'approve' | 'reject' | 'send' | 'accept' | 'decline' | 'reopen';
 export const quoteAction = (id: string, versionNo: number, action: QuoteAction, body: QuoteDecisionRequest) =>
   send<QuoteDetail>('POST', `${quotePath(id, versionNo)}/${action}`, body);
 export const compareQuote = (id: string, from: number, to: number) =>

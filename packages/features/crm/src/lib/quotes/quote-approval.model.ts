@@ -93,6 +93,7 @@ const ACTION_TONE: Readonly<Record<string, FlowTone>> = {
   reject: 'rejected',
   accept: 'done',
   decline: 'rejected',
+  reopen: 'warning',
   send: 'done',
   create: 'done',
   revise: 'done',

@@ -4,7 +4,7 @@
  * Phần duyệt của màn báo giá: thanh các bước và khối duyệt (báo giá, PAKD) dưới đầu trang, cảnh báo cần duyệt trước khi
  * gửi, lịch sử duyệt và nhật ký dạng dòng thời gian, hộp ghi lý do khi khách từ chối.
  */
-import type { CrmTaskApprovalTarget, QuoteDetail } from '@enterprise-platform/contracts-crm';
+import { QUOTE_STATUS_LABELS, type CrmTaskApprovalTarget, type QuoteDetail } from '@enterprise-platform/contracts-crm';
 import { formatDateTime, toast } from '@enterprise-platform/shared-ui';
 import { useState, type ReactNode } from 'react';
 import { CrmDialog, Field } from '../components/crm-ui';
@@ -263,18 +263,23 @@ export function QuoteHistory({ detail }: { detail: QuoteDetail }) {
   );
 }
 
-/**
- * Hộp ghi lý do khi khách từ chối báo giá (bắt buộc lý do); lỗi gửi giữ hộp mở để sửa. Duyệt, từ chối duyệt không dùng
- * hộp này mà dùng khối duyệt dưới đầu trang.
- */
-export function DeclineDialog({
+/** Hộp ghi lý do bắt buộc cho một thao tác trên báo giá; lỗi gửi giữ hộp mở để sửa. */
+function QuoteReasonDialog({
   detail,
+  title,
+  submitLabel,
+  danger,
+  children,
   onClose,
   onConfirm,
 }: {
   detail: QuoteDetail;
+  title: string;
+  submitLabel: string;
+  danger?: boolean;
+  children?: ReactNode;
   onClose: () => void;
-  onConfirm: (reason: string | undefined) => Promise<void>;
+  onConfirm: (reason: string) => Promise<void>;
 }) {
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
@@ -291,19 +296,43 @@ export function DeclineDialog({
   return (
     <CrmDialog
       open
-      danger
-      title="Khách từ chối báo giá"
+      danger={danger}
+      title={title}
       subtitle={`Phiên bản ${detail.version.versionNo} · ${detail.customerName} · ${formatMoney(detail.version.totals.totalAmount)}`}
-      submitLabel="Ghi nhận khách từ chối"
+      submitLabel={submitLabel}
       submitting={saving}
       dirty={Boolean(reason.trim())}
       error={error}
       onClose={onClose}
       onSubmit={() => void save()}
     >
+      {children}
       <Field label="Lý do" required wide>
         <textarea className={styles.textarea} rows={4} maxLength={2000} value={reason} onChange={(event) => setReason(event.target.value)} />
       </Field>
     </CrmDialog>
+  );
+}
+
+type QuoteReasonProps = { detail: QuoteDetail; onClose: () => void; onConfirm: (reason: string) => Promise<void> };
+
+/** Khách từ chối báo giá. Duyệt, từ chối duyệt không dùng hộp này mà dùng khối duyệt dưới đầu trang. */
+export function DeclineDialog(props: QuoteReasonProps) {
+  return <QuoteReasonDialog {...props} danger title="Khách từ chối báo giá" submitLabel="Ghi nhận khách từ chối" />;
+}
+
+/** Hoàn tác "Khách chấp nhận" hoặc "Khách từ chối" bấm nhầm: đưa báo giá về Gửi khách. */
+export function ReopenDialog({ expired, ...props }: QuoteReasonProps & { /** Hạn hiệu lực đã qua. */ expired: boolean }) {
+  return (
+    <QuoteReasonDialog {...props} title="Hoàn tác phản hồi của khách" submitLabel="Hoàn tác">
+      <p>
+        Báo giá trở lại trạng thái &quot;{QUOTE_STATUS_LABELS.SENT}&quot;; ngày gửi và bản đã gửi khách giữ nguyên.
+      </p>
+      {expired ? (
+        <Callout tone="warning" title="Báo giá đã quá hạn hiệu lực">
+          Sau khi hoàn tác, hệ thống sẽ tự chuyển báo giá sang Hết hạn và không ghi nhận khách chấp nhận lại được.
+        </Callout>
+      ) : null}
+    </QuoteReasonDialog>
   );
 }
