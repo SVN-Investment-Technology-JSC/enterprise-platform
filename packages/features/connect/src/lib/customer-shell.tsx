@@ -146,8 +146,8 @@ export function CxChatTools({ query, onQuery, space, onSpace }: { query: string;
     <div className={s.tools}>
       <input className={s.search} type="text" inputMode="search" enterKeyHint="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={`🔍 ${t('shell.search')}`} aria-label={t('shell.searchLabel')} autoComplete="off" />
       <div className={s.segments} role="tablist" aria-label={t('shell.spaces')}>
-        <button type="button" role="tab" className={s.segment} aria-selected={space === 'work'} onClick={() => onSpace('work')}>💼 {t('shell.work')}</button>
-        <button type="button" role="tab" className={s.segment} aria-selected={space === 'personal'} onClick={() => onSpace('personal')}>👨‍👩‍👧 {t('shell.personal')}</button>
+        <button type="button" role="tab" className={s.segment} aria-selected={space === 'work'} onClick={() => onSpace('work')}><span aria-hidden="true">💼</span> {t('shell.work')}</button>
+        <button type="button" role="tab" className={s.segment} aria-selected={space === 'personal'} onClick={() => onSpace('personal')}><span aria-hidden="true">👨‍👩‍👧</span> {t('shell.personal')}</button>
       </div>
     </div>
   );

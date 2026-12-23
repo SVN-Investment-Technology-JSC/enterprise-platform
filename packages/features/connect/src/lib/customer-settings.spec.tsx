@@ -15,7 +15,6 @@ jest.mock('./account-settings-api', () => ({
   },
   companySettingsApi: { privacy: jest.fn(), updatePrivacy: jest.fn(), updateName: jest.fn(), clearAll: jest.fn(() => Promise.resolve({ count: 3 })), storage: jest.fn(), exportUrl: (id: string) => `/api/connect/v1/chat/conversations/${id}/export.pdf` },
 }));
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { accountApi, companySettingsApi } = require('./account-settings-api') as Record<'accountApi' | 'companySettingsApi', Record<string, jest.Mock>>;
 
 const DEFAULT_PRIVACY = { readReceipts: true, typingIndicator: true, historyRetention: 'forever', autoDelete: 'off', autoSaveMedia: false, discoverableByPhone: true, friendRequests: 'everyone', diaryDefaultVisibility: 'private', showOnlineStatus: true };

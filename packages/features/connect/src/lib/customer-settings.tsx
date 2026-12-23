@@ -335,7 +335,7 @@ function ProfilePage(props: CustomerSettingsProps & { onBack: () => void }) {
           <CxAvatar seed={account?.id ?? props.me?.id ?? name} name={name} src={avatar} size={90} />
         </div>
         <button type="button" className={`${s.btn} ${s.btnOutline}`} style={{ padding: '6px 14px' }} disabled={!account || busy} aria-expanded={photoMenu} onClick={() => setPhotoMenu((v) => !v)}>
-          📷 {t('profile.changePhoto')}
+          <span aria-hidden="true">📷</span> {t('profile.changePhoto')}
         </button>
         {photoMenu ? (
           <div className={s.photoMenu}>

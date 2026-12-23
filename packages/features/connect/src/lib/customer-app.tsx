@@ -539,7 +539,7 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
   }, [session]);
   // Chưa đặt mật khẩu (khách chưa có tài khoản): nhắc một lần ở đầu danh sách (máy chủ cũ chưa có API thì im lặng, không nhắc).
   useEffect(() => {
-    if (session !== 'in' || account) return;
+    if (session !== 'in' || account !== null) return;
     void customerApi.passwordStatus().then((status) => setHasPassword(status.hasPassword)).catch(() => undefined);
   }, [session, account]);
   // Thông báo thành công tự ẩn; lỗi giữ tới khi khách đóng.
@@ -749,7 +749,7 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
                 {topBar}
                 {tools}
                 <div className={cx.prompt}><NotifyPrompt tenantName={tenantName} tenantCode={tenantCode as string} /></div>
-                {!account ? <div className={cx.prompt}><PasswordPrompt tenantCode={tenantCode as string} accountId={meId} hasPassword={hasPassword} onSetNow={() => { setSettingsPage('security'); setTab('settings'); }} /></div> : null}
+                {account === null ? <div className={cx.prompt}><PasswordPrompt tenantCode={tenantCode as string} accountId={meId} hasPassword={hasPassword} onSetNow={() => { setSettingsPage('security'); setTab('settings'); }} /></div> : null}
               </>
             }
           >

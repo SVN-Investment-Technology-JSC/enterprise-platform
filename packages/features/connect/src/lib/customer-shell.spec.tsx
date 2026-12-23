@@ -30,9 +30,7 @@ jest.mock('./account-settings-api', () => ({
   accountApi: { me: jest.fn(), companyToken: jest.fn(() => Promise.resolve({})), logout: jest.fn(() => Promise.resolve()), updateProfile: jest.fn(() => Promise.resolve({})), sessions: jest.fn(() => Promise.resolve([])), privacy: jest.fn(() => Promise.reject(new Error('x'))) },
   companySettingsApi: { privacy: jest.fn(() => Promise.reject(new Error('x'))), updateName: jest.fn(), clearAll: jest.fn(), storage: jest.fn(), exportUrl: (id: string) => `/x/${id}.pdf` },
 }));
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { customerApi, createBackend } = require('./connect-api') as { customerApi: { portal: jest.Mock; me: jest.Mock }; createBackend: jest.Mock };
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { accountApi } = require('./account-settings-api') as { accountApi: { me: jest.Mock; companyToken: jest.Mock; updateProfile: jest.Mock } };
 
 const company = (code: string, name: string, over: Record<string, unknown> = {}) => ({
