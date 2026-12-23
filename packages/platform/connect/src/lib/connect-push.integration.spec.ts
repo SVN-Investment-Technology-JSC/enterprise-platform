@@ -187,6 +187,33 @@ integration('SVN Connect: chuỗi thông báo cho KHÁCH (PostgreSQL tạm + FCM
     expect((await run('đã tắt tiếng')).outcome).toMatchObject({ webpush: 0, fcm: 0 });
   });
 
+  it('tắt thông báo CÓ HẠN: còn hạn thì không đẩy, quá hạn thì đẩy lại; được @nhắc tên thì vẫn đẩy dù đang tắt (như phía nhân viên)', async () => {
+    const owner = await staff('Sale Hạn');
+    const c1 = await joined(owner, 'Khách Hạn 1');
+    const c2 = await joined(owner, 'Khách Hạn 2');
+    const group = await h.staff.createGroup(owner, { title: 'Nhóm hạn', customerIds: [c1.id, c2.id], staffUserIds: [] });
+    const run = async (body: string, extra: Record<string, unknown> = {}) => {
+      await send(owner, group.id, body, extra);
+      const s = senders();
+      await s.dispatcher().handle(A().pool, tenantRef(), await lastEvent());
+      return s.fcm.flatMap((x) => x.tokens).sort();
+    };
+    await h.customers.chat.updatePrefs(A().id, c1.viewer, group.id, { muted: true, mutedUntil: new Date(Date.now() + 3_600_000).toISOString() });
+    expect(await run('đang tắt có hạn')).toEqual([c2.tokens.app]);
+    // @nhắc tên khách đang tắt: vẫn đẩy, lời có "đã nhắc bạn".
+    await send(owner, group.id, 'Anh @Khách Hạn 1 xem giúp', { mentions: [c1.id] });
+    const mention = senders();
+    await mention.dispatcher().handle(A().pool, tenantRef(), await lastEvent());
+    expect(mention.fcm.flatMap((x) => x.tokens).sort()).toEqual([c1.tokens.app, c2.tokens.app].sort());
+    expect(String(mention.web.find((w) => w.endpoint === c1.tokens.web)?.payload.body)).toContain('đã nhắc bạn');
+    // Hạn đã qua (máy chưa kịp bật lại cờ): coi như đã bật thông báo.
+    await A().pool.query(`UPDATE connect_schema.conversation_prefs SET muted_until = now() - interval '1 minute' WHERE conversation_id = $1 AND participant_id = $2`, [group.id, c1.id]);
+    expect(await run('hết hạn tắt')).toEqual([c1.tokens.app, c2.tokens.app].sort());
+    // Tắt vô thời hạn: không đẩy.
+    await h.customers.chat.updatePrefs(A().id, c1.viewer, group.id, { muted: true });
+    expect(await run('tắt hẳn')).toEqual([c2.tokens.app]);
+  });
+
   it('nhóm: mọi khách trừ người gửi, bỏ khách tắt tiếng và khách đã rời; @nhắc tên đổi lời; tin của khách báo khách khác', async () => {
     const owner = await staff('Sale Năm');
     const c1 = await joined(owner, 'Khách Nhóm 1');
