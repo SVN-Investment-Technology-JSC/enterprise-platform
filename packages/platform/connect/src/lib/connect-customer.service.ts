@@ -127,6 +127,8 @@ export class ConnectCustomerService {
     const db = await this.databases.pool(p.tenantId);
     const attachment = await store.attachmentById(db, id);
     if (!attachment || !attachment.completed || !attachment.message_id || !(await store.isParticipant(db, attachment.conversation_id, 'customer', p.accountId))) throw new NotFoundException('Không tìm thấy tệp.');
+    // Tệp của tin đã tự xoá: không ai tải được nữa (tệp vẫn giữ trong kho cho kiểm toán).
+    if (await this.chat.privacy.expired(p.tenantId, db, attachment.message_id)) throw new NotFoundException('Không tìm thấy tệp.');
     const url = await this.storage.createDownloadUrl(attachment.storage_key, DOWNLOAD_TTL_SECONDS, {
       ...(download || !attachment.is_image ? { attachment: true } : { inline: true }), contentType: attachment.content_type, fileName: attachment.file_name,
     });
@@ -214,6 +216,8 @@ export class ConnectCustomerService {
     const db = await this.databases.pool(tenantId);
     const conversation = await store.conversationById(db, id);
     if (!conversation || conversation.dissolved_at || !(await store.isParticipant(db, id, 'customer', customerId))) return null;
+    // Khách tắt "Hiện trạng thái 'đang nhập'": không ai nhận tín hiệu (realtime-api bỏ `connect.typing` khi danh sách rỗng).
+    if (!(await this.chat.privacy.one(tenantId, db, customerId)).typingIndicator) return { customers: [], staffUserIds: [] };
     const participants = await store.activeParticipants(db, id);
     const staff = participants.filter((m) => m.participant_type === 'staff').map((m) => m.participant_id);
     if (conversation.assigned_user_id) staff.push(conversation.assigned_user_id);

@@ -346,6 +346,8 @@ export interface ConnectConversationView extends ChatConversationView {
   readonly dissolvedAt?: string | null;
   /** Hội thoại/nhóm gắn với một đơn hàng CRM (mẫu màn 6 "Gắn với đơn", màn 28 "chat riêng của đơn"); cột `conversations.crm_order_id` (0071). */
   readonly linkedOrder?: { readonly id: string; readonly code: string | null } | null;
+  /** "Kênh chính" (mẫu màn 3): hội thoại 1-1 chính của khách với doanh nghiệp (không phải 1-1 riêng với một nhân viên, không phải nhóm). */
+  readonly isMainChannel?: boolean;
 }
 
 export interface ConnectMessageView extends ChatMessageView {
@@ -354,6 +356,10 @@ export interface ConnectMessageView extends ChatMessageView {
   readonly seq: number;
   /** Tin `kind: 'erp_card'`: thẻ nghiệp vụ ERP (xem `connect-erp-card.ts`). */
   readonly erpCard?: ConnectErpCard | null;
+  /** Tin khách gửi khi bật "Tự xoá tin nhắn sau…": hạn (ISO); null/vắng = không tự xoá (`connect-settings.ts`). */
+  readonly expiresAt?: string | null;
+  /** Tin đã quá hạn tự xoá: nội dung, tệp, cảm xúc đã bỏ, `body` là "Tin đã tự xoá" (chỉ nhân viên còn thấy dòng này; khách không nhận tin này). */
+  readonly autoDeleted?: boolean;
 }
 
 export interface ConnectMessagePage extends Omit<ChatMessagePage, 'conversation' | 'messages'> {
@@ -468,6 +474,10 @@ export interface ConnectScopeSettings {
   /** Tin chào tự động: gửi MỘT lần khi khách vào lần đầu (tên người gửi là người phụ trách; khách vào bằng QR công ty thì là tên công ty). Migration core 0066. */
   readonly welcomeEnabled: boolean;
   readonly welcomeMessage: string;
+  /** Cho khách dùng "Tự xoá tin nhắn sau…" (mẫu màn 11). Migration core 0073; vắng = cho phép. */
+  readonly customerAutoDeleteAllowed?: boolean;
+  /** Cho khách "Xuất cuộc trò chuyện (PDF)". Migration core 0073; vắng = cho phép. */
+  readonly customerExportAllowed?: boolean;
 }
 
 /** Tab của màn "Khách hàng" (nhân viên). Trạng thái hiển thị: Chờ nhận = chưa ai phụ trách; Đang xử lý = có người phụ trách; Đã xong = `resolved`. */

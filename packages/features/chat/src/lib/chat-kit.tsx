@@ -81,6 +81,7 @@ export function ChatConversationItem({
   avatar,
   title,
   titleHint,
+  titleTag,
   time,
   preview,
   unread = 0,
@@ -96,6 +97,8 @@ export function ChatConversationItem({
   readonly title: string;
   /** Chữ khi rê chuột lên tên (ví dụ "tên gợi nhớ (tên thật)"); vắng thì là `title`. */
   readonly titleHint?: string;
+  /** Nhãn nhỏ ngay sau tên (cổng khách: "Kênh chính", "Nhóm của tôi"). */
+  readonly titleTag?: ReactNode;
   readonly time?: string;
   readonly preview?: ReactNode;
   readonly unread?: number;
@@ -187,9 +190,11 @@ export function ChatConversationItem({
         {avatar}
         <span className={styles.itemText}>
           <span className={styles.itemTop}>
-            <span className={styles.itemName} title={titleHint ?? title}>
+            {/* Có nhãn: tên co theo chữ, nhãn đứng ngay sau tên (giờ vẫn sát phải). */}
+            <span className={styles.itemName} title={titleHint ?? title} style={titleTag ? { flex: '0 1 auto' } : undefined}>
               {title}
             </span>
+            {titleTag ? <span style={{ flexShrink: 0, marginRight: 'auto' }}>{titleTag}</span> : null}
             {hasDraft ? <span className={styles.itemDraft}>Chưa gửi</span> : time ? <span className={styles.itemTime}>{time}</span> : null}
           </span>
           <span className={styles.itemTop}>

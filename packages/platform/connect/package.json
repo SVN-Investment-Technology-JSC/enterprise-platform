@@ -75,6 +75,7 @@
     "@enterprise-platform/platform-identity": "workspace:*",
     "@nestjs/common": "^11.2.1",
     "firebase-admin": "^14.5.1",
+    "pdfkit": "^0.21.0",
     "pg": "^8.23.0",
     "redis": "^6.3.0",
     "web-push": "^3.6.7"
@@ -82,6 +83,7 @@
   "devDependencies": {
     "@enterprise-platform/platform-entitlement": "workspace:*",
     "@types/express": "^5.0.6",
+    "@types/pdfkit": "^0.17.7",
     "@types/pg": "^8.21.0",
     "@types/web-push": "^3.6.4"
   }

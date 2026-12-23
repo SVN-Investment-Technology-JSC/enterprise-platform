@@ -26,6 +26,8 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import {
   CONNECT_ALIAS_MAX_LENGTH,
+  CONNECT_AUTO_DELETED_TEXT,
+  autoDeleteExpiry,
   cleanMessageText,
   type ConnectConversationView,
   type ConnectMessagePage,
@@ -42,6 +44,7 @@ import * as store from './connect-store.js';
 import { ActionLimiter } from './connect-action-limiter.js';
 import { ConnectGroups } from './connect-groups.js';
 import { ConnectScope, type ScopeActor } from './connect-scope.js';
+import { ConnectPrivacy, liveMessageSql } from './connect-privacy.js';
 
 /** Người đang thao tác: nhân viên (đã kiểm quyền xem hộp thư ở tầng gọi) hoặc khách (đã xác thực thẻ khách). */
 export interface Viewer {
@@ -104,6 +107,8 @@ export class ConnectChat {
   readonly scope: ConnectScope;
   /** Quản lý nhóm nâng cao (trưởng/phó, thiết lập, duyệt vào nhóm, ghi chú, bình chọn, ảnh nhóm). */
   readonly groups: ConnectGroups;
+  /** Quyền riêng tư của khách (đã xem, đang nhập, lưu lịch sử, tự xoá) và tin tự xoá: `connect-privacy.ts`. */
+  readonly privacy: ConnectPrivacy;
 
   constructor(
     private readonly databases: ConnectDatabases,
@@ -115,6 +120,7 @@ export class ConnectChat {
   ) {
     this.scope = new ConnectScope(databases);
     this.groups = new ConnectGroups(databases, this, storage);
+    this.privacy = new ConnectPrivacy(databases);
   }
 
   /** Tên doanh nghiệp (cho lời mời soạn sẵn ở giao diện nhân viên). */
@@ -189,6 +195,10 @@ export class ConnectChat {
     // Nhóm đã giải tán vẫn hiện (kèm `dissolvedAt`) để người trong nhóm đọc lại lịch sử; ai không muốn thấy thì xoá hội thoại phía mình hoặc rời nhóm.
     const rows = (await db.query<store.ConversationRow>(`SELECT ${store.CONVERSATION_COLUMNS_PUBLIC} FROM connect_schema.conversations c WHERE c.id = ANY($1::uuid[])`, [ids])).rows;
     const byId = new Map(rows.map((row) => [row.id, row]));
+    // Quyền riêng tư: tin quá hạn tự xoá không tính chưa đọc (hai phía), khách không thấy tin cũ hơn mốc "Lưu lịch sử chat" của mình.
+    const columns = await this.privacy.columns(tenantId, db);
+    const cutoff = await this.privacy.cutoffFor(tenantId, db, viewer);
+    const live = liveMessageSql('m', columns);
     const prefs = new Map((await db.query<PrefRow>(`SELECT * FROM connect_schema.conversation_prefs WHERE participant_type = $1 AND participant_id = $2 AND conversation_id = ANY($3::uuid[])`, [viewer.type, viewer.id, ids])).rows.map((r) => [r.conversation_id, r]));
     const unread = new Map(
       (
@@ -200,21 +210,23 @@ export class ConnectChat {
             WHERE m.conversation_id = ANY($3::uuid[]) AND m.deleted_at IS NULL AND m.kind = 'text' AND NOT (m.sender_type = $1 AND m.sender_id = $2)
               AND ($1 = 'customer' OR c.kind = 'group' OR m.sender_type = 'customer')
               AND m.seq > greatest(coalesce(r.last_read_seq, 0), coalesce(p.cleared_seq, 0))
+              AND ${live} AND ($5::timestamptz IS NULL OR m.created_at >= $5)
             GROUP BY m.conversation_id`,
-          [viewer.type, viewer.id, ids, CHAT_MENTION_ALL_ID],
+          [viewer.type, viewer.id, ids, CHAT_MENTION_ALL_ID, cutoff],
         )
       ).rows.map((r) => [r.conversation_id, r]),
     );
     const last = new Map(
       (
-        await db.query<store.MessageRow & { attachment_count: number; has_image: boolean }>(
-          `SELECT DISTINCT ON (m.conversation_id) ${store.MESSAGE_COLUMNS_PREFIXED('m')},
+        await db.query<store.MessageRow & { attachment_count: number; has_image: boolean; expires_at: Date | null }>(
+          `SELECT DISTINCT ON (m.conversation_id) ${store.MESSAGE_COLUMNS_PREFIXED('m')}, ${columns.expires ? 'm.expires_at' : 'NULL::timestamptz AS expires_at'},
                   (SELECT count(*)::int FROM connect_schema.attachments a WHERE a.message_id = m.id AND a.completed) AS attachment_count,
                   EXISTS (SELECT 1 FROM connect_schema.attachments a WHERE a.message_id = m.id AND a.completed AND a.is_image) AS has_image
              FROM connect_schema.messages m LEFT JOIN connect_schema.conversation_prefs p ON p.conversation_id = m.conversation_id AND p.participant_type = $1 AND p.participant_id = $2
             WHERE m.conversation_id = ANY($3::uuid[]) AND m.seq > coalesce(p.cleared_seq, 0)
+              AND ${viewer.type === 'customer' ? live : 'true'} AND ($4::timestamptz IS NULL OR m.created_at >= $4)
             ORDER BY m.conversation_id, m.seq DESC`,
-          [viewer.type, viewer.id, ids],
+          [viewer.type, viewer.id, ids, cutoff],
         )
       ).rows.map((r) => [r.conversation_id, r]),
     );
@@ -264,6 +276,7 @@ export class ConnectChat {
         // Tên gợi nhớ của CHÍNH người xem (mỗi người một dòng `conversation_prefs`), chỉ hội thoại 1-1.
         alias: row.kind === 'direct' ? (pref?.alias ?? null) : null,
         dissolvedAt: store.iso(row.dissolved_at),
+        isMainChannel: row.kind === 'direct' && !row.peer_staff_id,
         ...(viewer.type === 'staff' ? { hiddenAt: store.iso(pref?.hidden_at) } : {}),
       } as ConnectConversationView);
     }
@@ -304,11 +317,13 @@ export class ConnectChat {
     return new Set(result.rows.map((row) => `${row.conversation_id}:${row.sender_id}`));
   }
 
-  private preview(viewer: Viewer, row: store.MessageRow & { attachment_count?: number; has_image?: boolean }): ChatMessagePreview {
+  private preview(viewer: Viewer, row: store.MessageRow & { attachment_count?: number; has_image?: boolean; expires_at?: Date | null }): ChatMessagePreview {
     const deleted = row.deleted_at !== null;
+    // Tin quá hạn tự xoá (chỉ nhân viên còn thấy dòng): xem trước là "Tin đã tự xoá", không lộ nội dung hay tệp.
+    const gone = !deleted && Boolean(row.expires_at) && new Date(row.expires_at as Date).getTime() <= Date.now();
     return {
-      id: row.id, senderId: row.sender_id ?? CHAT_MENTION_ALL_ID, kind: row.kind, excerpt: deleted ? '' : row.body.replace(/\s+/g, ' ').slice(0, 120),
-      attachmentCount: deleted ? 0 : (row.attachment_count ?? 0), hasImage: deleted ? false : Boolean(row.has_image), isDeleted: deleted,
+      id: row.id, senderId: row.sender_id ?? CHAT_MENTION_ALL_ID, kind: row.kind, excerpt: deleted ? '' : gone ? CONNECT_AUTO_DELETED_TEXT : row.body.replace(/\s+/g, ' ').slice(0, 120),
+      attachmentCount: deleted || gone ? 0 : (row.attachment_count ?? 0), hasImage: deleted || gone ? false : Boolean(row.has_image), isDeleted: deleted,
       systemEvent: (row.system_event as ChatMessagePreview['systemEvent']) ?? null, createdAt: store.iso(row.created_at) as string,
       mentionsMe: row.mentions.includes(viewer.id) || row.mentions.includes(CHAT_MENTION_ALL_ID),
     };
@@ -328,8 +343,14 @@ export class ConnectChat {
     // Tệp của các tin và của tin gốc được trả lời (một lượt): trích dẫn có ảnh thu nhỏ đúng ảnh được trả lời ("Ảnh 3/6").
     const attachments = await store.attachmentsOfMessages(db, [...new Set([...ids, ...[...replies.values()].filter((r) => r.deleted_at === null).map((r) => r.id)])]);
     const pickedFiles = replyIds.length === 0 ? new Map<string, string>() : await store.replyAttachmentIds(db, rows.filter((r) => r.reply_to_id).map((r) => r.id));
+    // Tin tự xoá: hạn của các tin (và tin gốc được trả lời); quá hạn thì thành "Tin đã tự xoá" (nội dung, tệp, cảm xúc bỏ hết), trích dẫn coi như đã thu hồi.
+    const expiries = await this.privacy.expiries(tenantId, db, [...ids, ...replyIds]);
+    const now = Date.now();
+    const gone = (id: string) => (expiries.get(id)?.getTime() ?? Number.POSITIVE_INFINITY) <= now;
     void viewer;
     return rows.map((row) => {
+      const expiresAt = expiries.get(row.id);
+      if (expiresAt && gone(row.id) && row.deleted_at === null) return this.autoDeletedView(row, expiresAt);
       const deleted = row.deleted_at !== null;
       const reply = row.reply_to_id ? replies.get(row.reply_to_id) : undefined;
       const byReaction = new Map<ChatReaction, string[]>();
@@ -338,7 +359,7 @@ export class ConnectChat {
         id: row.id, conversationId: row.conversation_id, senderId: row.sender_id ?? CHAT_MENTION_ALL_ID, kind: row.kind, body: deleted ? '' : row.body, mentions: deleted ? [] : row.mentions,
         replyTo: reply
           ? buildChatReplyPreview(
-              { id: reply.id, senderId: reply.sender_id ?? CHAT_MENTION_ALL_ID, body: reply.body, isDeleted: reply.deleted_at !== null, attachments: attachments.get(reply.id) ?? [] },
+              { id: reply.id, senderId: reply.sender_id ?? CHAT_MENTION_ALL_ID, body: reply.body, isDeleted: reply.deleted_at !== null || gone(reply.id), attachments: gone(reply.id) ? [] : (attachments.get(reply.id) ?? []) },
               pickedFiles.get(row.id),
               (text) => text.replace(/\s+/g, ' ').slice(0, 120),
             )
@@ -350,8 +371,18 @@ export class ConnectChat {
         ...(row.kind === 'call' && row.call_meta ? { call: row.call_meta as unknown as NonNullable<ConnectMessageView['call']> } : {}),
         systemEvent: (row.system_event as ConnectMessageView['systemEvent']) ?? null, clientId: null, isEdited: row.edited_at !== null, isDeleted: deleted,
         createdAt: store.iso(row.created_at) as string, updatedAt: store.iso(row.updated_at) as string, senderType: row.sender_type, senderName: row.sender_name, seq: Number(row.seq),
+        ...(expiresAt && !deleted ? { expiresAt: expiresAt.toISOString() } : {}),
       };
     });
+  }
+
+  /** DTO của tin đã quá hạn tự xoá: giữ người gửi, thời điểm, thứ tự; bỏ nội dung, tệp, cảm xúc, trích dẫn, nhắc tên (dòng vẫn giữ trong CSDL cho kiểm toán). */
+  private autoDeletedView(row: store.MessageRow, expiresAt: Date): ConnectMessageView {
+    return {
+      id: row.id, conversationId: row.conversation_id, senderId: row.sender_id ?? CHAT_MENTION_ALL_ID, kind: 'text', body: CONNECT_AUTO_DELETED_TEXT, mentions: [], replyTo: null, attachments: [], reactions: [],
+      systemEvent: null, clientId: null, isEdited: false, isDeleted: false, createdAt: store.iso(row.created_at) as string, updatedAt: store.iso(row.updated_at) as string,
+      senderType: row.sender_type, senderName: row.sender_name, seq: Number(row.seq), expiresAt: expiresAt.toISOString(), autoDeleted: true,
+    };
   }
 
   /* ----------------------------- Thông tin hội thoại: ảnh/video, tệp, liên kết ----------------------------- */
@@ -364,10 +395,14 @@ export class ConnectChat {
     const db = await this.databases.pool(tenantId);
     const cleared = Number((await db.query<{ cleared_seq: string }>(`SELECT cleared_seq::text FROM connect_schema.conversation_prefs WHERE conversation_id = $1 AND participant_type = $2 AND participant_id = $3`, [access.conversation.id, viewer.type, viewer.id])).rows[0]?.cleared_seq ?? 0);
     const before = typeof query.before === 'string' ? query.before : null;
+    // Bỏ tin quá hạn tự xoá (hai phía) và tin ngoài mốc "Lưu lịch sử chat" của khách đang xem.
+    const columns = await this.privacy.columns(tenantId, db);
+    const cutoff = await this.privacy.cutoffFor(tenantId, db, viewer);
     if (kind === 'link') {
       const rows = (await db.query<{ id: string; sender_id: string | null; body: string; created_at: Date }>(
-        `SELECT id, sender_id, body, created_at FROM connect_schema.messages WHERE conversation_id = $1 AND deleted_at IS NULL AND seq > $2 AND body ~* 'https?://' ORDER BY seq DESC LIMIT 400`,
-        [access.conversation.id, cleared],
+        `SELECT m.id, m.sender_id, m.body, m.created_at FROM connect_schema.messages m WHERE m.conversation_id = $1 AND m.deleted_at IS NULL AND m.seq > $2 AND m.body ~* 'https?://'
+            AND ${liveMessageSql('m', columns)} AND ($3::timestamptz IS NULL OR m.created_at >= $3) ORDER BY m.seq DESC LIMIT 400`,
+        [access.conversation.id, cleared, cutoff],
       )).rows;
       const all: ChatSharedItem[] = [];
       for (const row of rows) {
@@ -382,9 +417,10 @@ export class ConnectChat {
       `SELECT a.id, a.message_id, m.seq::text AS seq, m.sender_id, m.created_at, a.file_name, a.content_type, a.size_bytes::text, a.is_image
          FROM connect_schema.attachments a JOIN connect_schema.messages m ON m.id = a.message_id
         WHERE a.conversation_id = $1 AND a.completed AND m.deleted_at IS NULL AND m.seq > $2 AND ${kind === 'media' ? mediaSql : `NOT ${mediaSql}`}
+          AND ${liveMessageSql('m', columns)} AND ($5::timestamptz IS NULL OR m.created_at >= $5)
           AND ($3::uuid IS NULL OR (m.seq, a.id) < (SELECT m2.seq, a2.id FROM connect_schema.attachments a2 JOIN connect_schema.messages m2 ON m2.id = a2.message_id WHERE a2.id = $3::uuid))
         ORDER BY m.seq DESC, a.id DESC LIMIT $4`,
-      [access.conversation.id, cleared, before && isUuid(before) ? before : null, limit + 1],
+      [access.conversation.id, cleared, before && isUuid(before) ? before : null, limit + 1, cutoff],
     )).rows;
     const page = rows.slice(0, limit);
     return {
@@ -425,7 +461,12 @@ export class ConnectChat {
       if (found) beforeSeq = Number(found.seq);
     }
     const limit = Math.min(Math.max(Number(query.limit) || PAGE, 1), MAX_PAGE);
-    const rows = await store.messagesPage(db, access.conversation.id, { limit: limit + 1, ...(beforeSeq ? { beforeSeq } : {}), afterSeq: Number(pref?.cleared_seq ?? 0) });
+    // Khách: bỏ tin ngoài mốc "Lưu lịch sử chat" và tin quá hạn tự xoá (nhân viên vẫn thấy dòng "Tin đã tự xoá").
+    const columns = await this.privacy.columns(tenantId, db);
+    const cutoff = await this.privacy.cutoffFor(tenantId, db, viewer);
+    const rows = await store.messagesPage(db, access.conversation.id, {
+      limit: limit + 1, ...(beforeSeq ? { beforeSeq } : {}), afterSeq: Number(pref?.cleared_seq ?? 0), sinceAt: cutoff, liveOnly: viewer.type === 'customer' && columns.expires,
+    });
     const hasMore = rows.length > limit;
     const window = hasMore ? rows.slice(1) : rows;
     const messages = await this.messageViews(tenantId, viewer, window);
@@ -434,9 +475,12 @@ export class ConnectChat {
     const participants = await store.activeParticipants(db, access.conversation.id);
     const people = await this.peopleOf(db, posters ? participants.filter((m) => m.participant_type !== 'staff' || posters.has(`${access.conversation.id}:${m.participant_id}`)) : participants, window.map((m) => ({ type: m.sender_type === 'customer' ? ('customer' as const) : ('staff' as const), id: m.sender_id ?? '', name: m.sender_name })));
     const reads = (await db.query<{ participant_id: string; participant_type: string; last_read_seq: string; updated_at: Date; delivered_at: Date | null }>(`SELECT participant_id, participant_type, last_read_seq::text, updated_at, delivered_at FROM connect_schema.reads WHERE conversation_id = $1`, [access.conversation.id])).rows;
+    // Khách tắt "Hiện 'Đã xem'": người khác không thấy vị trí đã đọc của khách đó (vẫn thấy "Đã nhận").
+    const privacy = await this.privacy.of(tenantId, db, participants.filter((m) => m.participant_type === 'customer' && m.participant_id !== viewer.id).map((m) => m.participant_id));
     const members: ChatMemberView[] = participants.filter((m) => !(m.participant_type === viewer.type && m.participant_id === viewer.id) && !(posters && m.participant_type === 'staff' && !posters.has(`${access.conversation.id}:${m.participant_id}`))).map((m) => {
       const read = reads.find((r) => r.participant_id === m.participant_id && r.participant_type === m.participant_type);
-      return { userId: m.participant_id, role: m.role, lastReadAt: read && Number(read.last_read_seq) > 0 ? store.iso(read.updated_at) : null, lastDeliveredAt: store.iso(read?.delivered_at ?? read?.updated_at) };
+      const hidesReads = m.participant_type === 'customer' && privacy.get(m.participant_id)?.readReceipts === false;
+      return { userId: m.participant_id, role: m.role, lastReadAt: !hidesReads && read && Number(read.last_read_seq) > 0 ? store.iso(read.updated_at) : null, lastDeliveredAt: store.iso(read?.delivered_at ?? read?.updated_at) };
     });
     const pins = beforeSeq ? undefined : await this.pins(tenantId, viewer, access.conversation.id);
     return { conversation, messages, hasMore, members, people, ...(pins ? { pins } : {}) };
@@ -444,10 +488,12 @@ export class ConnectChat {
 
   async pins(tenantId: string, viewer: Viewer, conversationId: string): Promise<ChatPinnedMessageView[]> {
     const db = await this.databases.pool(tenantId);
+    const columns = await this.privacy.columns(tenantId, db);
+    const cutoff = await this.privacy.cutoffFor(tenantId, db, viewer);
     const rows = (await db.query<store.MessageRow & { pinned_by: string; pinned_at: Date }>(
       `SELECT ${store.MESSAGE_COLUMNS_PREFIXED('m')}, p.pinned_by, p.pinned_at FROM connect_schema.pinned_messages p JOIN connect_schema.messages m ON m.id = p.message_id
-        WHERE p.conversation_id = $1 AND m.deleted_at IS NULL ORDER BY p.pinned_at DESC`,
-      [conversationId],
+        WHERE p.conversation_id = $1 AND m.deleted_at IS NULL AND ${liveMessageSql('m', columns)} AND ($2::timestamptz IS NULL OR m.created_at >= $2) ORDER BY p.pinned_at DESC`,
+      [conversationId, cutoff],
     )).rows;
     const views = await this.messageViews(tenantId, viewer, rows);
     return rows.map((row, i) => ({ message: views[i], pinnedBy: row.pinned_by, pinnedAt: store.iso(row.pinned_at) as string }));
@@ -506,7 +552,8 @@ export class ConnectChat {
         replyToAttachmentId = pickedFile;
       }
     }
-    const sent = await this.messaging.send(tenantId, asActor(viewer), access.conversation.id, { body, attachmentIds: request?.attachmentIds, clientMsgId: request?.clientId, replyToId, replyToAttachmentId, mentions: accepted, stickerId, location });
+    const expiresAt = await this.autoDeleteFor(tenantId, db, viewer);
+    const sent = await this.messaging.send(tenantId, asActor(viewer), access.conversation.id, { body, attachmentIds: request?.attachmentIds, clientMsgId: request?.clientId, replyToId, replyToAttachmentId, mentions: accepted, stickerId, location, ...(expiresAt ? { expiresAt } : {}) });
     const [view] = await this.messageViews(tenantId, viewer, [sent.row]);
     return { message: { ...view, clientId: typeof request?.clientId === 'string' ? request.clientId : null }, droppedMentions: dropped };
   }
@@ -516,7 +563,18 @@ export class ConnectChat {
     const row = (await db.query<store.MessageRow>(`SELECT ${store.MESSAGE_COLUMNS} FROM connect_schema.messages WHERE id = $1`, [id])).rows[0];
     if (!row) throw new NotFoundException('Không tìm thấy tin nhắn.');
     const access = await this.access(tenantId, viewer, row.conversation_id, db);
+    // Tin đã tự xoá: không sửa, thu hồi, thả cảm xúc, ghim hay chuyển tiếp được nữa (khách không thấy tin; nhân viên chỉ thấy dòng giữ chỗ).
+    if (await this.privacy.expired(tenantId, db, row.id)) throw (viewer.type === 'customer' ? new NotFoundException('Không tìm thấy tin nhắn.') : new ConflictException('Tin đã tự xoá.'));
     return { ...row, access };
+  }
+
+  /** Hạn tự xoá cho tin KHÁCH sắp gửi: theo "Tự xoá tin nhắn sau…" của khách, khi công ty cho phép và DB đã có cột (migration core 0073). */
+  private async autoDeleteFor(tenantId: string, db: store.Db, viewer: Viewer): Promise<Date | null> {
+    if (viewer.type !== 'customer') return null;
+    if (!(await this.privacy.columns(tenantId, db)).expires) return null;
+    const privacy = await this.privacy.one(tenantId, db, viewer.id);
+    if (privacy.autoDelete === 'off' || !(await this.privacy.tenantSwitches(tenantId, db)).autoDeleteAllowed) return null;
+    return autoDeleteExpiry(privacy.autoDelete);
   }
 
   private async signal(db: store.Db, tenantId: string, viewer: Viewer, conversationId: string): Promise<void> {
@@ -614,12 +672,16 @@ export class ConnectChat {
     const db = await this.databases.pool(tenantId);
     let beforeSeq: number | null = null;
     if (typeof query.before === 'string' && isUuid(query.before)) beforeSeq = Number((await store.messageById(db, access.conversation.id, query.before))?.seq ?? 0) || null;
+    // Không tìm ra nội dung tin đã tự xoá (hai phía) và tin ngoài mốc lưu lịch sử của khách đang tìm.
+    const columns = await this.privacy.columns(tenantId, db);
+    const cutoff = await this.privacy.cutoffFor(tenantId, db, viewer);
     const rows = (await db.query<store.MessageRow>(
       `SELECT ${store.MESSAGE_COLUMNS_PREFIXED('m')} FROM connect_schema.messages m
         LEFT JOIN connect_schema.conversation_prefs p ON p.conversation_id = m.conversation_id AND p.participant_type = $2 AND p.participant_id = $3
         WHERE m.conversation_id = $1 AND m.deleted_at IS NULL AND m.kind = 'text' AND m.body ILIKE $4 AND m.seq > coalesce(p.cleared_seq, 0) AND ($5::bigint IS NULL OR m.seq < $5)
+          AND ${liveMessageSql('m', columns)} AND ($7::timestamptz IS NULL OR m.created_at >= $7)
         ORDER BY m.seq DESC LIMIT $6`,
-      [access.conversation.id, viewer.type, viewer.id, `%${q.replace(LIKE_ESCAPE, (c) => `\\${c}`)}%`, beforeSeq, CHAT_SEARCH_PAGE_SIZE + 1],
+      [access.conversation.id, viewer.type, viewer.id, `%${q.replace(LIKE_ESCAPE, (c) => `\\${c}`)}%`, beforeSeq, CHAT_SEARCH_PAGE_SIZE + 1, cutoff],
     )).rows;
     const hasMore = rows.length > CHAT_SEARCH_PAGE_SIZE;
     return { messages: await this.messageViews(tenantId, viewer, rows.slice(0, CHAT_SEARCH_PAGE_SIZE)), hasMore };

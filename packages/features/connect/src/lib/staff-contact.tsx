@@ -389,6 +389,9 @@ export function SettingsDialog({ caps, onClose }: { caps: ConnectStaffCapabiliti
             <label className={ui.switchRow}><input type="checkbox" checked={value.allowGroupDm} onChange={(e) => void save({ allowGroupDm: e.target.checked })} /> Nhắn riêng từ nhóm chung <Hint text="Thành viên một nhóm có khách được nhắn riêng với khách đó." /></label>
             <label className={ui.switchRow}><input type="checkbox" checked={value.notifyOwnerOnDm} onChange={(e) => void save({ notifyOwnerOnDm: e.target.checked })} /> Báo người phụ trách khi có người nhắn riêng</label>
             <label className={ui.switchRow}><input type="checkbox" checked={value.customerPushPreview} onChange={(e) => void save({ customerPushPreview: e.target.checked })} /> Thông báo cho khách hiện nội dung tin <Hint text="Tắt: khách chỉ thấy có tin mới. Khách tự tắt được riêng." /></label>
+            {/* Quyền riêng tư của khách (cổng khách › Tin nhắn & quyền riêng tư): công ty quyết khách được tự xoá tin / xuất PDF không. */}
+            <label className={ui.switchRow}><input type="checkbox" checked={value.customerAutoDeleteAllowed ?? true} onChange={(e) => void save({ customerAutoDeleteAllowed: e.target.checked })} /> Cho khách tự xoá tin nhắn <Hint text="Khách chọn tự xoá tin mình gửi sau 24 giờ / 7 ngày / 30 ngày. Hết hạn thì nhân viên chỉ thấy “Tin đã tự xoá”; dữ liệu vẫn lưu cho kiểm toán." /></label>
+            <label className={ui.switchRow}><input type="checkbox" checked={value.customerExportAllowed ?? true} onChange={(e) => void save({ customerExportAllowed: e.target.checked })} /> Cho khách xuất cuộc trò chuyện (PDF) <Hint text="Khách tải bản PDF những gì họ đang thấy trong một cuộc trò chuyện (không có ghi chú nội bộ)." /></label>
           </div>
         </>
       ) : null}

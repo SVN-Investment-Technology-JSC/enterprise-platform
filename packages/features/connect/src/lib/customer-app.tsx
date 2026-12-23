@@ -1,36 +1,40 @@
 'use client';
 
-import type { ConnectConversationView, ConnectPortalInfo, CustomerSessionResponse, UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
+import type { ConnectAccountMeResponse, ConnectConversationView, ConnectCustomerSpace, ConnectCustomerTab, ConnectPortalInfo, CustomerSessionResponse, UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
 import {
-  ChatIconButton,
   ChatConversationItem,
   ChatListNotice,
   ChatPageBody,
   ChatPageFrame,
-  ChatSearchBox,
   ChatSidebar,
   ChatThreadEmpty,
   ChatThreadFrame,
-  DeleteConversationDialog,
   draftPreviewText,
   isMutedNow,
   useDraftTexts,
 } from '@enterprise-platform/feature-chat';
-import { ArrowLeft, Bell, Building2, CheckCheck, Download, KeyRound, Lock, LogIn, LogOut, MessageCircle, MonitorSmartphone, MoreVertical, ShieldCheck, Smartphone } from 'lucide-react';
+import { Download, Lock, LogIn, MessageCircle, MonitorSmartphone, ShieldCheck, Smartphone } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { accountApi } from './account-settings-api';
 import { useConnectCallHandler, type ConnectCallHandler } from './call-slot';
 import { ConnectApiError, createBackend, customerApi } from './connect-api';
 import { ConnectThread } from './connect-thread';
-import { PeerAvatar, useGroupAvatar } from './customer-avatars';
+import { useGroupAvatar } from './customer-avatars';
 import cx from './customer-chat.module.css';
+import { CustomerContacts, knownStaff } from './customer-contacts';
 import { shownTitle, useCustomerConversationActions } from './customer-conversation-actions';
-import { NotifyPrefs, NotifyPrompt, refreshBrowserSubscription, unsubscribeBrowserNotifications } from './customer-notify';
+import { cxT, CxLangProvider, rememberLang, storedLang, type CxKey, type CxLang } from './customer-i18n';
+import { NotifyPrompt, refreshBrowserSubscription, unsubscribeBrowserNotifications } from './customer-notify';
+import { CustomerPortalContext, type CustomerPortalSlots, type CustomerPortalValue } from './customer-portal-context';
 import { connectSystemPreview } from './display-name';
-import { PasswordCard, PasswordPrompt } from './customer-password';
+import { PasswordPrompt } from './customer-password';
+import { CustomerSettings, type SettingsPage } from './customer-settings';
+import { CompanyList, CustomerShellFrame, CxAvatar, CxChatTools, CxEmpty, CxMenu, CxMenuItem, CxTopBar, cxThemeStyle } from './customer-shell';
+import cxs from './customer-shell.module.css';
 import { TurnstileWidget } from './turnstile';
 import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
-import { Avatar, brandInitials, shortTime, useQr } from './ui-parts';
+import { Avatar, brandInitials, Dialog, shortTime, useQr } from './ui-parts';
 import ui from './ui.module.css';
 
 export type PortalView = 'home' | 'invite' | 'chat' | 'pair' | 'approve' | 'handoff';
@@ -54,6 +58,8 @@ interface Props {
   readonly erpLoginUrl?: string;
   /** Nút gọi trong đầu khung chat của khách (phần gọi thật làm ở nơi khác); thiếu thì dùng hàm đã đăng ký, không có thì ẩn nút. */
   readonly onCall?: ConnectCallHandler;
+  /** Nội dung các phần khác cắm vào vỏ cổng (Đơn hàng, Cá nhân, Đồng nghiệp, Bạn bè, mục menu ＋, Tạo tài khoản): `customer-portal-context.tsx`. */
+  readonly slots?: CustomerPortalSlots;
 }
 
 const WALLET_KEY = 'connect.tenants';
@@ -99,22 +105,23 @@ export function openAppHref(device: 'android' | 'ios' | 'desktop', href: string,
   return null;
 }
 
-export function CustomerPortalApp({ view, tenantCode, invitationCode, conversationId, navigate, replace, erpLoginUrl, onCall }: Props) {
+export function CustomerPortalApp({ view, tenantCode, invitationCode, conversationId, navigate, replace, erpLoginUrl, onCall, slots }: Props) {
   // PWA: service worker của cổng (vỏ ngoại tuyến + nhận thông báo đẩy); lỗi đăng ký thì bỏ qua, cổng vẫn chạy bình thường.
   useEffect(() => {
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/connect-sw.js').catch(() => undefined);
   }, []);
   if (view === 'approve') return <Shell><div className={ui.panel}><ApproveBox /></div></Shell>;
-  if (view === 'home') return <Home navigate={navigate} erpLoginUrl={erpLoginUrl} />;
+  if (view === 'home') return <HomeGate navigate={navigate} replace={replace ?? navigate} erpLoginUrl={erpLoginUrl} onCall={onCall} slots={slots} />;
   if (view === 'handoff') return <Handoff navigate={navigate} replace={replace ?? navigate} erpLoginUrl={erpLoginUrl} />;
   if (view === 'invite' && tenantCode && invitationCode) return <Invite tenantCode={tenantCode} invitationCode={invitationCode} navigate={navigate} />;
   if (view === 'pair') return <Pair navigate={navigate} />;
-  if (tenantCode) return <Chat tenantCode={tenantCode} initialConversationId={conversationId} navigate={navigate} erpLoginUrl={erpLoginUrl} onCall={onCall} />;
-  return <Home navigate={navigate} erpLoginUrl={erpLoginUrl} />;
+  if (tenantCode) return <PortalShell tenantCode={tenantCode} initialConversationId={conversationId} navigate={navigate} replace={replace ?? navigate} erpLoginUrl={erpLoginUrl} onCall={onCall} slots={slots} />;
+  return <HomeGate navigate={navigate} replace={replace ?? navigate} erpLoginUrl={erpLoginUrl} onCall={onCall} slots={slots} />;
 }
 
+/** Trang đích/đăng nhập/ghép máy của cổng: cùng bảng màu xanh của mẫu, luôn nền sáng như mẫu. */
 function Shell({ children }: { children: ReactNode }) {
-  return <main className={`${ui.root} ${ui.portal} ${styles.portal}`}>{children}</main>;
+  return <main className={`${ui.root} ${ui.portal} ${styles.portal}`} style={cxThemeStyle()}>{children}</main>;
 }
 
 /** Nút "Đăng nhập" dẫn tới ô đăng nhập chung của SVN ERP (số điện thoại + mật khẩu đã đặt); xong thì tự về đúng doanh nghiệp ở cổng khách. */
@@ -358,12 +365,12 @@ export function sortConversations(list: readonly ConnectConversationView[]): Con
   });
 }
 
-/** Ảnh của một hội thoại trong danh sách: nhóm dùng ảnh nhóm, 1-1 là logo chữ của doanh nghiệp. */
+/** Ảnh của một hội thoại trong danh sách (kiểu mẫu): nhóm dùng ảnh nhóm, còn lại chữ viết tắt trên nền xanh / xanh lá / cam. */
 function ListPicture({ conversation, tenantName }: { conversation: ConnectConversationView; tenantName: string }) {
   const group = conversation.kind === 'group';
   const src = useGroupAvatar(conversation.id, group && conversation.avatarVersion !== null, conversation.avatarVersion);
-  const name = conversation.title ?? tenantName;
-  return <PeerAvatar seed={group ? conversation.id : tenantName || conversation.id} name={name} src={group ? src : null} size={40} text={group ? undefined : brandInitials(name)} />;
+  const name = conversation.isMainChannel ? tenantName : (conversation.title ?? tenantName);
+  return <CxAvatar seed={group ? conversation.id : name || conversation.id} name={name} src={group ? src : null} size={40} brand={!group} />;
 }
 
 /** Áp một thay đổi tuỳ chọn lên dòng ngay (trước khi máy chủ trả lời); `hidden` do nơi gọi bỏ dòng khỏi danh sách. */
@@ -382,30 +389,98 @@ export function patchConversation(conversation: ConnectConversationView, patch: 
 /** Cuộc tính vào "Đánh dấu đã đọc tất cả": còn tin chưa đọc hoặc khách tự đánh dấu chưa đọc (kể cả cuộc đã tắt thông báo). */
 export const unreadConversationCount = (list: readonly ConnectConversationView[]): number => list.filter((c) => c.unreadCount > 0 || c.markedUnread).length;
 
-function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall }: { tenantCode: string; initialConversationId?: string; navigate: (path: string) => void; erpLoginUrl?: string; onCall?: ConnectCallHandler }) {
+/** Tên hiện của một hội thoại ở cổng khách: "Kênh chính" mang tên doanh nghiệp (mẫu màn 3), 1-1 riêng mang tên nhân viên, nhóm mang tên nhóm. */
+export const channelName = (conversation: ConnectConversationView, tenantName: string): string => (conversation.isMainChannel ? tenantName : (conversation.title ?? tenantName));
+
+/** Nhãn sau tên ở danh sách kênh (mẫu màn 3): "Kênh chính" cho hội thoại chính với doanh nghiệp, "Nhóm của tôi" cho nhóm khách làm trưởng nhóm. */
+export function channelTag(conversation: ConnectConversationView): 'main' | 'mine' | null {
+  if (conversation.kind === 'direct' && conversation.isMainChannel) return 'main';
+  if (conversation.kind === 'group' && conversation.myRole === 'owner') return 'mine';
+  return null;
+}
+
+/** Tín hiệu realtime của doanh nghiệp đang mở (socket khách chỉ có khi đã có phiên doanh nghiệp; đang ở danh sách doanh nghiệp thì không mở socket). */
+function CompanyRealtime({ onSignal }: { onSignal: () => void }) {
+  useConnectRealtime('customer', onSignal, 30_000);
+  return null;
+}
+
+/** Trang trước khi có phiên: chưa có tài khoản thì trang chủ cũ (mã doanh nghiệp, đăng nhập); có tài khoản thì vỏ cổng với danh sách doanh nghiệp. */
+function HomeGate(props: Omit<ShellProps, 'tenantCode' | 'initialAccount'>) {
+  const [account, setAccount] = useState<ConnectAccountMeResponse | null | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    void accountApi.me().then((value) => live && setAccount(value));
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (account) return <PortalShell {...props} tenantCode={null} initialAccount={account} />;
+  return <Home navigate={props.navigate} erpLoginUrl={props.erpLoginUrl} />;
+}
+
+interface ShellProps {
+  readonly tenantCode: string | null;
+  readonly initialConversationId?: string;
+  readonly initialAccount?: ConnectAccountMeResponse | null;
+  readonly navigate: (path: string) => void;
+  readonly replace: (path: string) => void;
+  readonly erpLoginUrl?: string;
+  readonly onCall?: ConnectCallHandler;
+  readonly slots?: CustomerPortalSlots;
+}
+
+/**
+ * Vỏ cổng khách theo mẫu (màn 3, 4, 8–11, 19 + sơ đồ): thanh tab Chat / Đơn hàng / Danh bạ / Cài đặt; tab Chat có ô tìm và Công việc | Cá nhân.
+ * Công việc: tài khoản từ hai doanh nghiệp trở lên thì danh sách doanh nghiệp, bấm vào là danh sách kênh của doanh nghiệp đó (đổi phiên `account/companies/:mã/token`);
+ * một doanh nghiệp thì vào thẳng danh sách kênh. Khách chỉ có phiên doanh nghiệp (vãng lai, chưa tài khoản) vẫn dùng đủ chat và các cài đặt của doanh nghiệp.
+ */
+function PortalShell({ tenantCode, initialConversationId, initialAccount, navigate, replace, erpLoginUrl, onCall, slots }: ShellProps) {
   const backend = useMemo(() => createBackend('customer'), []);
   const registered = useConnectCallHandler('customer');
   const call = onCall ?? registered;
-  const [session, setSession] = useState<'loading' | 'out' | 'in'>('loading');
+  const accountLoad = useRef<Promise<ConnectAccountMeResponse | null> | null>(null);
+  if (!accountLoad.current) accountLoad.current = initialAccount !== undefined ? Promise.resolve(initialAccount) : accountApi.me();
+  const [account, setAccount] = useState<ConnectAccountMeResponse | null | undefined>(initialAccount);
+  const [lang, setLang] = useState<CxLang>(() => initialAccount?.account.language ?? (typeof window === 'undefined' ? 'vi' : storedLang()));
+  const [session, setSession] = useState<'loading' | 'out' | 'in' | 'none'>(tenantCode ? 'loading' : 'none');
   const [me, setMe] = useState<{ id: string; displayName: string }>();
   const [name, setName] = useState('');
   const [list, setList] = useState<readonly ConnectConversationView[]>();
   const [listError, setListError] = useState<string>();
   const [active, setActive] = useState<string>();
   const [query, setQuery] = useState('');
-  const [screen, setScreen] = useState<'chat' | 'settings'>('chat');
-  const [menu, setMenu] = useState(false);
-  const [devices, setDevices] = useState<Awaited<ReturnType<typeof customerApi.sessions>>>([]);
-  /** Báo kết quả thao tác trên danh sách (lỗi hoặc "Đã đánh dấu đã đọc…"). */
+  const [tab, setTab] = useState<ConnectCustomerTab>('chat');
+  const [space, setSpace] = useState<ConnectCustomerSpace>('work');
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [staffPicker, setStaffPicker] = useState(false);
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>();
+  const [switching, setSwitching] = useState<string | null>(null);
+  /** Báo kết quả thao tác trên danh sách (lỗi hoặc thông tin). */
   const [notice, setNotice] = useState<{ text: string; alert: boolean }>();
-  const [confirmingReadAll, setConfirmingReadAll] = useState(false);
   /** Khách chưa/đã đặt mật khẩu đăng nhập (undefined: chưa biết, không nhắc). */
   const [hasPassword, setHasPassword] = useState<boolean>();
-  const [passwordOpen, setPasswordOpen] = useState(false);
   /** Tăng khi lịch sử cuộc đang mở vừa bị xoá: dựng lại khung chat để tải lại từ đầu. */
   const [threadEpoch, setThreadEpoch] = useState(0);
-  const menuRef = useRef<HTMLDivElement>(null);
   const drafts = useDraftTexts(me?.id ?? '', 'chat');
+  const t = useCallback((key: CxKey, vars?: Readonly<Record<string, string | number>>) => cxT(lang, key, vars), [lang]);
+
+  useEffect(() => {
+    let live = true;
+    void accountLoad.current?.then((value) => {
+      if (!live) return;
+      setAccount(value);
+      if (value?.account.language) setLang(value.account.language);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  const refreshAccount = useCallback(async () => {
+    const value = await accountApi.me();
+    accountLoad.current = Promise.resolve(value);
+    setAccount(value);
+  }, []);
 
   const loadList = useCallback(async () => {
     try {
@@ -422,66 +497,92 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
   const reload = useCallback(() => void loadList(), [loadList]);
 
   useEffect(() => {
-    customerApi
-      .me()
-      .catch(async (cause: unknown) => {
+    if (!tenantCode) return undefined;
+    let live = true;
+    const enter = async () => {
+      try {
+        return await customerApi.me();
+      } catch (cause) {
         // Thẻ ngắn hạn hết hạn: thử làm mới bằng refresh token (cookie) trước khi coi là chưa đăng nhập.
         if (cause instanceof ConnectApiError && cause.status === 401) {
-          await customerApi.refresh();
+          try {
+            await customerApi.refresh();
+            return await customerApi.me();
+          } catch {
+            /* thử tiếp bằng tài khoản */
+          }
+        }
+        // Có tài khoản và doanh nghiệp này thuộc tài khoản: đổi phiên tài khoản lấy phiên doanh nghiệp rồi vào.
+        const value = await accountLoad.current;
+        if (value?.companies.some((c) => c.tenantCode === tenantCode && c.status === 'active')) {
+          await accountApi.companyToken(tenantCode);
           return customerApi.me();
         }
         throw cause;
-      })
+      }
+    };
+    enter()
       .then(async (value) => {
+        if (!live) return;
         setMe(value);
         setSession('in');
         await loadList();
         const portal = await customerApi.portal(tenantCode).catch(() => undefined);
-        if (portal) {
+        if (portal && live) {
           remember(portal.tenantCode, portal.tenantName);
           setName(portal.tenantName);
         }
       })
-      .catch(() => setSession('out'));
+      .catch(() => live && setSession('out'));
+    return () => {
+      live = false;
+    };
   }, [tenantCode, loadList]);
-  useConnectRealtime('customer', reload, 30_000);
   // Đã cho phép thông báo từ trước: làm mới đăng ký của trình duyệt (khoá đổi, phiên mới) mà không hỏi lại.
   useEffect(() => {
     if (session === 'in') void refreshBrowserSubscription().catch(() => undefined);
   }, [session]);
-  // Chưa đặt mật khẩu: nhắc một lần ở đầu danh sách (máy chủ cũ chưa có API thì im lặng, không nhắc).
+  // Chưa đặt mật khẩu (khách chưa có tài khoản): nhắc một lần ở đầu danh sách (máy chủ cũ chưa có API thì im lặng, không nhắc).
   useEffect(() => {
-    if (session !== 'in') return;
+    if (session !== 'in' || account !== null) return;
     void customerApi.passwordStatus().then((status) => setHasPassword(status.hasPassword)).catch(() => undefined);
-  }, [session]);
-  // Menu đóng khi bấm ra ngoài hoặc Esc.
-  useEffect(() => {
-    if (!menu) return undefined;
-    const close = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (!menuRef.current?.contains(target) && !target?.closest?.('[data-menu-toggle]')) setMenu(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenu(false);
-    };
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', close);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [menu]);
+  }, [session, account]);
   // Thông báo thành công tự ẩn; lỗi giữ tới khi khách đóng.
   useEffect(() => {
     if (!notice || notice.alert) return undefined;
     const timer = setTimeout(() => setNotice(undefined), 4_000);
     return () => clearTimeout(timer);
   }, [notice]);
-  const sorted = useMemo(() => sortConversations(list ?? []), [list]);
-  const tenantName = name || tenantCode;
 
+  const companies = useMemo(() => (account?.companies ?? []).filter((c) => c.status !== 'left'), [account]);
+  const switchCompany = useCallback(
+    async (code: string, how: 'push' | 'replace' = 'push') => {
+      setSwitching(code);
+      try {
+        await accountApi.companyToken(code);
+        const company = companies.find((c) => c.tenantCode === code);
+        if (company) remember(code, company.tenantName);
+        (how === 'replace' ? replace : navigate)(`/${code}`);
+      } catch (cause) {
+        setNotice({ text: cause instanceof Error ? cause.message : 'Không mở được doanh nghiệp này.', alert: true });
+      } finally {
+        setSwitching(null);
+      }
+    },
+    [companies, navigate, replace],
+  );
+  // Tài khoản chỉ có MỘT doanh nghiệp: vào thẳng danh sách kênh của doanh nghiệp đó.
+  const autoOpened = useRef(false);
+  useEffect(() => {
+    if (tenantCode || autoOpened.current || companies.length !== 1 || companies[0].status !== 'active') return;
+    autoOpened.current = true;
+    void switchCompany(companies[0].tenantCode, 'replace');
+  }, [tenantCode, companies, switchCompany]);
+
+  const sorted = useMemo(() => sortConversations(list ?? []), [list]);
+  const tenantName = name || companies.find((c) => c.tenantCode === tenantCode)?.tenantName || tenantCode || '';
   const actions = useCustomerConversationActions({
-    realNameOf: (conversation) => conversation.title ?? tenantName,
+    realNameOf: (conversation) => channelName(conversation, tenantName),
     markRead: (conversationId) => backend.markRead(conversationId),
     onPatched: (conversationId, patch) => {
       setList((current) => current?.map((c) => (c.id === conversationId ? patchConversation(c, patch) : c)));
@@ -498,142 +599,190 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
     },
     onError: (text) => setNotice({ text, alert: true }),
   });
-  const unreadCount = unreadConversationCount(list ?? []);
-  const readAll = async () => {
-    const { count } = await customerApi.readAll();
-    setNotice({ text: count > 0 ? `Đã đánh dấu đã đọc ${count} cuộc trò chuyện.` : 'Không còn cuộc trò chuyện chưa đọc.', alert: false });
-    reload();
+  const changeLang = (next: CxLang) => {
+    setLang(next);
+    rememberLang(next);
+    if (account) void accountApi.updateProfile({ language: next }).then(() => refreshAccount()).catch(() => undefined);
+  };
+  const logout = async () => {
+    await unsubscribeBrowserNotifications().catch(() => undefined);
+    if (session === 'in') await customerApi.logout().catch(() => undefined);
+    if (account) await accountApi.logout().catch(() => undefined);
+    navigate('/');
+  };
+  const openConversation = useCallback((id: string) => {
+    setTab('chat');
+    setSpace('work');
+    setActive(id);
+  }, []);
+  const portal: CustomerPortalValue = {
+    tenantCode: session === 'in' ? tenantCode : null, tenantName, me: me ?? null, account: account ?? null, companies, conversations: sorted, query, lang,
+    openConversation, reload, switchCompany: (code) => switchCompany(code), refreshAccount, openTab: setTab, navigate,
   };
 
-  if (session === 'loading') return <Shell><div className={ui.landing}><div className={ui.brand}><span className={ui.muted}>Đang tải…</span></div></div></Shell>;
-  if (session === 'out' || !me) {
+  if (session === 'loading' || (!tenantCode && account === undefined)) return <Shell><div className={ui.landing}><div className={ui.brand}><span className={ui.muted}>{t('shell.loading')}</span></div></div></Shell>;
+  if (session === 'out' && !account) {
     return (
       <Shell>
         <div className={ui.landing}>
-          <div className={ui.brand}><span className={ui.logo}>SV</span><h1>Bạn chưa vào doanh nghiệp này</h1><span className={ui.brandSub}>Mở lại link hoặc quét lại QR của doanh nghiệp</span></div>
+          <div className={ui.brand}><span className={ui.logo}>SV</span><h1>{t('shell.notJoined')}</h1><span className={ui.brandSub}>{t('shell.notJoinedHint')}</span></div>
           <div className={ui.grow} />
           <ErpLogin href={erpLoginUrl} primary />
-          <button type="button" className={`${ui.btn} ${ui.lg}`} onClick={() => navigate('/ghep')}><MonitorSmartphone size={17} /> Ghép thiết bị bằng mã</button>
-        </div>
-      </Shell>
-    );
-  }
-  const current = sorted.find((c) => c.id === active);
-  const openSettings = (password: boolean) => {
-    setMenu(false);
-    setPasswordOpen(password);
-    setScreen('settings');
-    void customerApi.sessions().then(setDevices).catch(() => undefined);
-  };
-
-  if (screen === 'settings') {
-    return (
-      <Shell>
-        <div className={ui.portalChat}>
-          <div className={ui.topbar}>
-            <button type="button" className={ui.icon} aria-label="Quay lại" onClick={() => setScreen('chat')}><ArrowLeft size={18} /></button>
-            <div className={ui.who}><b>Thông báo, thiết bị</b><span>{tenantName}</span></div>
-          </div>
-          <div className={ui.panel}>
-            <div className={styles.vars} style={{ display: 'grid', gap: 12 }}>
-              <PasswordCard startOpen={passwordOpen} onSaved={(status) => setHasPassword(status.hasPassword)} />
-              <NotifyPrefs zaloAvailable={false} />
-              <ApproveBox />
-              {devices.map((d) => (
-                <div key={d.id} className={styles.card}>
-                  <strong>{d.platform}{d.current ? ' (máy này)' : ''}</strong>
-                  <span className={styles.muted}>{d.userAgent.slice(0, 80)}</span>
-                  {!d.current ? <button type="button" className={styles.btn} onClick={() => void customerApi.revokeSession(d.id).then(() => customerApi.sessions().then(setDevices))}>Đăng xuất thiết bị này</button> : null}
-                </div>
-              ))}
-            </div>
-          </div>
+          <button type="button" className={`${ui.btn} ${ui.lg}`} onClick={() => navigate('/ghep')}><MonitorSmartphone size={17} /> {t('shell.pairDevice')}</button>
         </div>
       </Shell>
     );
   }
 
-  const realName = (c: ConnectConversationView) => c.title ?? tenantName;
+  const inCompany = session === 'in' && Boolean(me);
+  const current = inCompany ? sorted.find((c) => c.id === active) : undefined;
+  const multi = companies.length >= 2;
   const needle = fold(query.trim());
-  // Tìm theo cả tên gợi nhớ lẫn tên thật và tên người trong cuộc.
-  const shown = needle ? sorted.filter((c) => fold(`${c.alias ?? ''} ${realName(c)} ${c.people.map((p) => p.displayName).join(' ')}`).includes(needle)) : sorted;
-  const head = (
-    <div className={cx.sideHead}>
-      <PeerAvatar seed={tenantCode} name={tenantName} text={brandInitials(tenantName)} size={36} />
-      <div className={cx.sideTitle}>
-        <b>Tin nhắn</b>
-        <span>{tenantName}</span>
-      </div>
-      <ChatIconButton label="Tuỳ chọn" expanded={menu} data-menu-toggle="" onClick={() => setMenu((value) => !value)}>
-        <MoreVertical aria-hidden="true" />
-      </ChatIconButton>
-      {menu ? (
-        <div className={cx.menu} role="menu" aria-label="Tuỳ chọn" ref={menuRef}>
-          <button
-            type="button"
-            role="menuitem"
-            className={cx.menuItem}
-            disabled={unreadCount === 0}
-            onClick={() => {
-              setMenu(false);
-              // Nhiều cuộc thì hỏi lại cho chắc; chỉ một cuộc thì làm luôn (như chat nội bộ).
-              if (unreadCount > 1) setConfirmingReadAll(true);
-              else void readAll().catch((cause: unknown) => setNotice({ text: cause instanceof Error ? cause.message : 'Không đánh dấu đã đọc tất cả được.', alert: true }));
-            }}
-          >
-            <CheckCheck aria-hidden="true" /> Đánh dấu đã đọc tất cả
-          </button>
-          <button type="button" role="menuitem" className={cx.menuItem} onClick={() => openSettings(false)}><Bell aria-hidden="true" /> Thông báo, thiết bị</button>
-          <button type="button" role="menuitem" className={cx.menuItem} onClick={() => openSettings(true)}><KeyRound aria-hidden="true" /> Mật khẩu đăng nhập</button>
-          <button type="button" role="menuitem" className={cx.menuItem} onClick={() => { setMenu(false); navigate('/'); }}><Building2 aria-hidden="true" /> Doanh nghiệp khác</button>
-          <button type="button" role="menuitem" className={cx.menuItem} onClick={() => void unsubscribeBrowserNotifications().catch(() => undefined).then(() => customerApi.logout()).then(() => navigate('/'))}><LogOut aria-hidden="true" /> Đăng xuất</button>
-        </div>
-      ) : null}
-    </div>
+  // Tìm theo cả tên gợi nhớ lẫn tên thật, tên người trong cuộc và đơn hàng gắn với cuộc.
+  const shown = needle ? sorted.filter((c) => fold(`${c.alias ?? ''} ${channelName(c, tenantName)} ${c.title ?? ''} ${c.people.map((p) => p.displayName).join(' ')} ${c.linkedOrder?.code ?? ''}`).includes(needle)) : sorted;
+  const unreadTotal = inCompany ? sorted.filter((c) => !isMutedNow(c)).reduce((n, c) => n + c.unreadCount, 0) : companies.reduce((n, c) => n + c.unread, 0);
+  const extraItems = (slots?.extraNewMenuItems ?? []).filter((item) => item.needsCompany === false || inCompany);
+  const plusMenu = (
+    <>
+      <button type="button" className={`${cxs.topButton} ${cxs.plus}`} aria-label={t('shell.new')} aria-haspopup="menu" aria-expanded={plusOpen} data-cx-menu-toggle="" onClick={() => setPlusOpen((v) => !v)}>＋</button>
+      <CxMenu label={t('shell.new')} open={plusOpen} onClose={() => setPlusOpen(false)}>
+        <CxMenuItem icon="💬" disabled={!inCompany} onSelect={() => { setPlusOpen(false); setStaffPicker(true); }}>{t('shell.messageStaff')}</CxMenuItem>
+        {extraItems.map((item) => (
+          <CxMenuItem key={item.key} icon={item.icon} onSelect={() => { setPlusOpen(false); item.onSelect(portal); }}>{item.label}</CxMenuItem>
+        ))}
+      </CxMenu>
+    </>
   );
+  const topBar = (
+    <CxTopBar
+      title={t('shell.messages')}
+      subtitle={space === 'personal' ? undefined : inCompany ? tenantName : multi ? `${companies.length} ${t('shell.companies').toLowerCase()}` : undefined}
+      onBack={inCompany && multi ? () => navigate('/') : undefined}
+      backLabel={t('shell.backToCompanies')}
+      actions={plusMenu}
+    />
+  );
+  const tools = <CxChatTools query={query} onQuery={setQuery} space={space} onSpace={setSpace} />;
+  const listNotice = notice ? (
+    <p className={cxs.notice} role={notice.alert ? 'alert' : 'status'}>
+      {notice.text}{' '}
+      <button type="button" className={ui.link} onClick={() => setNotice(undefined)}>{t('shell.close')}</button>
+    </p>
+  ) : null;
 
-  return (
-    <main className={`${ui.root} ${cx.app}`}>
-      <ChatPageFrame label={`Trò chuyện với ${tenantName}`}>
+  let content: ReactNode;
+  if (tab === 'orders') {
+    content = slots?.ordersTab ?? (
+      <div className={cxs.page}>
+        <CxTopBar title={t('tab.orders')} subtitle={inCompany ? tenantName : undefined} />
+        <CxEmpty icon="📦">{inCompany ? t('shell.ordersEmpty') : t('shell.pickCompany')}</CxEmpty>
+      </div>
+    );
+  } else if (tab === 'contacts') {
+    content = (
+      <CustomerContacts
+        tenantCode={inCompany ? tenantCode : null}
+        tenantName={tenantName}
+        conversations={sorted}
+        companies={companies}
+        query={query}
+        onQuery={setQuery}
+        onOpenConversation={openConversation}
+        onOpenCompany={(code) => void switchCompany(code)}
+        colleaguesSection={slots?.colleaguesSection}
+        friendsSection={slots?.friendsSection}
+      />
+    );
+  } else if (tab === 'settings') {
+    content = (
+      <CustomerSettings
+        tenantCode={inCompany ? tenantCode : null}
+        tenantName={tenantName}
+        me={me ?? null}
+        account={account ?? null}
+        conversations={sorted}
+        lang={lang}
+        onLang={changeLang}
+        onAccountChanged={refreshAccount}
+        onNameChanged={(displayName) => setMe((value) => (value ? { ...value, displayName } : value))}
+        onReadAll={async () => {
+          const { count } = await customerApi.readAll();
+          reload();
+          return count;
+        }}
+        onCleared={() => {
+          setActive(undefined);
+          reload();
+        }}
+        onLogout={logout}
+        onDeleted={() => navigate('/')}
+        onOtherCompany={account ? undefined : () => navigate('/')}
+        initialPage={settingsPage}
+        pairingApproval={<ApproveBox />}
+        claimAccountPanel={slots?.claimAccountPanel}
+      />
+    );
+  } else if (space === 'personal') {
+    content = (
+      <div className={cxs.page}>
+        {topBar}
+        {tools}
+        <div className={cxs.page}>{slots?.personalSpace ?? <CxEmpty icon="👨‍👩‍👧" title={t('shell.personal')}>{t('shell.personalEmpty')}</CxEmpty>}</div>
+      </div>
+    );
+  } else if (!inCompany) {
+    content = (
+      <div className={cxs.page}>
+        {topBar}
+        {tools}
+        {listNotice}
+        {session === 'out' ? <p className={cxs.notice} role="alert">{t('shell.notJoined')}</p> : null}
+        <div className={cxs.list}>
+          <CompanyList companies={companies} query={query} onOpen={(code) => void switchCompany(code)} busyCode={switching} />
+        </div>
+      </div>
+    );
+  } else {
+    const meId = (me as { id: string }).id;
+    content = (
+      <ChatPageFrame label={`Trò chuyện với ${tenantName}`} className={cxs.frame}>
         <ChatPageBody threadOpen={Boolean(current)}>
           <ChatSidebar
             label="Cuộc trò chuyện"
             head={
               <>
-                {head}
-                <div className={cx.prompt}><NotifyPrompt tenantName={tenantName} tenantCode={tenantCode} /></div>
-                <div className={cx.prompt}><PasswordPrompt tenantCode={tenantCode} accountId={me.id} hasPassword={hasPassword} onSetNow={() => openSettings(true)} /></div>
+                {topBar}
+                {tools}
+                <div className={cx.prompt}><NotifyPrompt tenantName={tenantName} tenantCode={tenantCode as string} /></div>
+                {account === null ? <div className={cx.prompt}><PasswordPrompt tenantCode={tenantCode as string} accountId={meId} hasPassword={hasPassword} onSetNow={() => { setSettingsPage('security'); setTab('settings'); }} /></div> : null}
               </>
             }
-            tools={<ChatSearchBox value={query} onChange={setQuery} placeholder="Tìm cuộc trò chuyện..." label="Tìm cuộc trò chuyện" />}
           >
-            {notice ? (
-              <ChatListNotice alert={notice.alert}>
-                {notice.text}{' '}
-                <button type="button" className={ui.link} onClick={() => setNotice(undefined)}>Đóng</button>
-              </ChatListNotice>
-            ) : null}
-            {!list && !listError ? <ChatListNotice>Đang tải…</ChatListNotice> : null}
+            {listNotice}
+            {!list && !listError ? <ChatListNotice>{t('shell.loading')}</ChatListNotice> : null}
             {listError && !list ? (
               <ChatListNotice alert>
                 {listError}{' '}
-                <button type="button" className={ui.link} onClick={reload}>Thử lại</button>
+                <button type="button" className={ui.link} onClick={reload}>{t('shell.retry')}</button>
               </ChatListNotice>
             ) : null}
-            {list && list.length === 0 ? <ChatListNotice>Chưa có cuộc trò chuyện. Mở link hoặc quét QR của doanh nghiệp để bắt đầu.</ChatListNotice> : null}
-            {list && list.length > 0 && shown.length === 0 ? <ChatListNotice>Không thấy cuộc trò chuyện nào khớp “{query.trim()}”.</ChatListNotice> : null}
+            {list && list.length === 0 ? <ChatListNotice>{t('shell.noConversations')}</ChatListNotice> : null}
+            {list && list.length > 0 && shown.length === 0 ? <ChatListNotice>{t('shell.noMatch', { q: query.trim() })}</ChatListNotice> : null}
             {shown.map((c) => {
-              const title = shownTitle(c, realName(c));
+              const real = channelName(c, tenantName);
+              const title = shownTitle(c, real);
               const open = c.id === active;
               const draft = open ? undefined : drafts.get(c.id);
+              const tag = channelTag(c);
               return (
                 <ChatConversationItem
                   key={c.id}
                   avatar={<ListPicture conversation={c} tenantName={tenantName} />}
                   title={title}
-                  titleHint={title !== realName(c) ? `${title} (${realName(c)})` : undefined}
+                  titleHint={title !== real ? `${title} (${real})` : undefined}
+                  titleTag={tag ? <span className={`${cxs.tag} ${tag === 'mine' ? cxs.tagBlue : ''}`}>{tag === 'main' ? t('shell.mainChannel') : t('shell.myGroup')}</span> : undefined}
                   time={shortTime(c.lastMessageAt ?? c.createdAt)}
-                  preview={previewText(c, me.id)}
+                  preview={previewText(c, meId)}
                   draft={draft === undefined ? undefined : draftPreviewText(draft)}
                   unread={open ? 0 : c.unreadCount}
                   markedUnread={!open && Boolean(c.markedUnread)}
@@ -651,11 +800,11 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
               key={`${current.id}:${threadEpoch}`}
               backend={backend}
               conversation={current}
-              meId={me.id}
+              meId={meId}
               tenantName={tenantName}
               forwardTargets={sorted}
               onBack={() => setActive(undefined)}
-              onCall={call ? (mode, peerName) => void call({ side: 'customer', conversationId: current.id, mode, peerName, tenantCode }) : undefined}
+              onCall={call ? (mode, peerName) => void call({ side: 'customer', conversationId: current.id, mode, peerName, tenantCode: tenantCode as string }) : undefined}
               onChanged={reload}
               onLeft={() => {
                 setActive(undefined);
@@ -663,29 +812,41 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
               }}
             />
           ) : (
-            <ChatThreadFrame label="Chưa chọn cuộc trò chuyện">
-              <ChatThreadEmpty icon={<MessageCircle aria-hidden="true" />} title={list && list.length === 0 ? 'Chưa có cuộc trò chuyện' : 'Chọn một cuộc trò chuyện'}>
-                {list && list.length === 0 ? `Khi ${tenantName} nhắn cho bạn, cuộc trò chuyện sẽ hiện ở đây.` : 'Chọn một cuộc trò chuyện ở cột bên trái để xem tin nhắn.'}
+            <ChatThreadFrame label={t('shell.pickConversation')}>
+              <ChatThreadEmpty icon={<MessageCircle aria-hidden="true" />} title={list && list.length === 0 ? t('shell.emptyTitle') : t('shell.pickConversation')}>
+                {list && list.length === 0 ? t('shell.emptyHint', { name: tenantName }) : t('shell.pickConversationHint')}
               </ChatThreadEmpty>
             </ChatThreadFrame>
           )}
         </ChatPageBody>
       </ChatPageFrame>
-      {actions.dialogs}
-      {confirmingReadAll ? (
-        <DeleteConversationDialog
-          title="Đánh dấu đã đọc tất cả?"
-          name={`${unreadCount} cuộc trò chuyện`}
-          description="Mọi cuộc trò chuyện chưa đọc, kể cả cuộc đã tắt thông báo và cuộc bạn đánh dấu chưa đọc, sẽ chuyển sang đã đọc."
-          confirmLabel="Đánh dấu đã đọc"
-          busyLabel="Đang đánh dấu…"
-          errorFallback="Không đánh dấu đã đọc tất cả được."
-          danger={false}
-          onConfirm={readAll}
-          onClose={() => setConfirmingReadAll(false)}
-        />
-      ) : null}
-    </main>
+    );
+  }
+
+  const staff = staffPicker ? knownStaff(sorted) : [];
+  return (
+    <CxLangProvider lang={lang}>
+      <CustomerPortalContext.Provider value={portal}>
+        {session === 'in' ? <CompanyRealtime onSignal={reload} /> : null}
+        <CustomerShellFrame tab={tab} onTab={(next) => { setTab(next); if (next !== 'settings') setSettingsPage(undefined); }} threadOpen={tab === 'chat' && space === 'work' && Boolean(current)} unread={unreadTotal}>
+          {content}
+        </CustomerShellFrame>
+        {actions.dialogs}
+        {staffPicker ? (
+          <Dialog label={t('shell.pickStaff')} onClose={() => setStaffPicker(false)}>
+            <div style={cxThemeStyle()}>
+              {staff.length === 0 ? <p className={cxs.notice}>{t('shell.noStaff')}</p> : null}
+              {staff.map((person) => (
+                <button key={person.id} type="button" className={cxs.row} onClick={() => { setStaffPicker(false); openConversation(person.conversationId); }}>
+                  <CxAvatar seed={person.id} name={person.name} size={36} />
+                  <span className={cxs.rowText}><b>{person.name}</b><span className={cxs.mut}>{tenantName}</span></span>
+                </button>
+              ))}
+            </div>
+          </Dialog>
+        ) : null}
+      </CustomerPortalContext.Provider>
+    </CxLangProvider>
   );
 }
 

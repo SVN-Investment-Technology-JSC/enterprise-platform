@@ -9,6 +9,8 @@ import { ActionLimiter } from './connect-action-limiter.js';
 import { ConnectChat } from './connect-chat.service.js';
 import { ConnectMaintenance } from './connect-maintenance.js';
 import { ConnectCustomerController } from './connect-customer.controller.js';
+import { ConnectCustomerSettingsController } from './connect-customer-settings.controller.js';
+import { ConnectCustomerSettingsService } from './connect-customer-settings.service.js';
 import { ConnectCustomerService, fileRulesFrom } from './connect-customer.service.js';
 import type { ConnectDatabases, ConnectLimits } from './connect-deps.js';
 import { NoopFileScanner, type ConnectStorage, type FileScanner } from './connect-files.js';
@@ -46,7 +48,7 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
  */
 @Module({
   imports: [PlatformIdentityModule],
-  controllers: [ConnectCustomerController, ConnectStaffController, ConnectAdminController, ConnectInternalController, ConnectCallController],
+  controllers: [ConnectCustomerController, ConnectCustomerSettingsController, ConnectStaffController, ConnectAdminController, ConnectInternalController, ConnectCallController],
   providers: [
     { provide: ConnectPlatformStore, useFactory: () => new ConnectPlatformStore(platformPool(3)) },
     {
@@ -151,6 +153,12 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
       provide: ConnectCustomerService,
       inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, 'CONNECT_STORAGE', 'CONNECT_SCANNER', ConnectPlatformStore],
       useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, storage: ConnectStorage, scanner: FileScanner, platform: ConnectPlatformStore) => new ConnectCustomerService(databases, limits, chat, storage, scanner, fileRulesFrom(platform), chat.limiter),
+    },
+    {
+      // Cài đặt của khách ở phía doanh nghiệp: quyền riêng tư (khách vãng lai), xoá toàn bộ, xuất PDF, dung lượng (phần W1).
+      provide: ConnectCustomerSettingsService,
+      inject: ['CONNECT_DATABASES', ConnectChat, ConnectCustomerService, 'CONNECT_RATES'],
+      useFactory: (databases: ConnectDatabases, chat: ConnectChat, customers: ConnectCustomerService, rates: RateStore) => new ConnectCustomerSettingsService(databases, chat, customers, rates),
     },
     {
       provide: ConnectStaffService,

@@ -1079,6 +1079,8 @@ export class ConnectStaffService {
     const attachment = await store.attachmentById(db, id);
     if (!attachment || !attachment.completed || !attachment.message_id) throw new NotFoundException('Không tìm thấy tệp.');
     await this.conversationFor(p, attachment.conversation_id);
+    // Tệp của tin khách đã tự xoá: nhân viên chỉ thấy dòng "Tin đã tự xoá", không tải được tệp (tệp vẫn giữ trong kho cho kiểm toán).
+    if (await this.chat.privacy.expired(p.tenantId, db, attachment.message_id)) throw new NotFoundException('Không tìm thấy tệp.');
     const scan = await db.query<{ scan_status: string }>(`SELECT scan_status FROM connect_schema.attachments WHERE id = $1`, [id]);
     if (scan.rows[0]?.scan_status === 'infected') throw new ForbiddenException('Tệp bị chặn vì không an toàn.');
     const url = await this.storage.createDownloadUrl(attachment.storage_key, DOWNLOAD_TTL_SECONDS, {
@@ -1126,6 +1128,8 @@ export class ConnectStaffService {
       zaloNoticeDailyMax: body?.zaloNoticeDailyMax === undefined ? current.zaloNoticeDailyMax : Math.min(Math.max(Math.floor(Number(body.zaloNoticeDailyMax)), 0), 100_000),
       welcomeEnabled: typeof body?.welcomeEnabled === 'boolean' ? body.welcomeEnabled : current.welcomeEnabled,
       welcomeMessage: typeof body?.welcomeMessage === 'string' ? cleanMessageText(body.welcomeMessage, 1000) : current.welcomeMessage,
+      customerAutoDeleteAllowed: typeof body?.customerAutoDeleteAllowed === 'boolean' ? body.customerAutoDeleteAllowed : (current.customerAutoDeleteAllowed ?? true),
+      customerExportAllowed: typeof body?.customerExportAllowed === 'boolean' ? body.customerExportAllowed : (current.customerExportAllowed ?? true),
     };
     if (!Number.isFinite(next.zaloNoticeDailyMax)) throw new BadRequestException('Số tin Zalo mỗi ngày không hợp lệ.');
     const welcomeChanged = next.welcomeEnabled !== current.welcomeEnabled || next.welcomeMessage !== current.welcomeMessage;
@@ -1139,6 +1143,11 @@ export class ConnectStaffService {
       if (welcomeChanged) {
         if (!('welcome_enabled' in ((await settingsRow(db)) ?? {}))) throw new ConflictException('Máy chủ chưa cập nhật CSDL cho tin chào (migration 0066). Vui lòng thử lại sau.');
         await db.query(`UPDATE connect_schema.settings SET welcome_enabled = $1, welcome_message = $2 WHERE id = 1`, [next.welcomeEnabled, next.welcomeMessage]);
+      }
+      // Cho khách tự xoá tin / xuất PDF (migration core 0073): DB chưa có cột thì báo rõ, không lặng lẽ bỏ qua.
+      if (next.customerAutoDeleteAllowed !== current.customerAutoDeleteAllowed || next.customerExportAllowed !== current.customerExportAllowed) {
+        if (!('customer_auto_delete_allowed' in ((await settingsRow(db)) ?? {}))) throw new ConflictException('Máy chủ chưa cập nhật CSDL cho tuỳ chọn riêng tư của khách (migration 0073). Vui lòng thử lại sau.');
+        await db.query(`UPDATE connect_schema.settings SET customer_auto_delete_allowed = $1, customer_export_allowed = $2 WHERE id = 1`, [next.customerAutoDeleteAllowed, next.customerExportAllowed]);
       }
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'settings.update', targetType: 'settings', detail: { ...next } });
     });
