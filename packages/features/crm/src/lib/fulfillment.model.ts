@@ -60,6 +60,7 @@ export const DELIVERY_STATUS_TONE: Readonly<Record<DeliveryStatus, Tone>> = {
 /** Nhãn thao tác trên hợp đồng, đơn (nhật ký, dòng thời gian). */
 export const FULFILLMENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   create: 'Lập',
+  update: 'Sửa',
   confirm: 'Xác nhận',
   cancel: 'Huỷ',
   complete: 'Hoàn thành',
@@ -92,11 +93,12 @@ export const FULFILLMENT_ACTION_LABELS: Readonly<Record<string, string>> = {
 
 export type ContractUiAction = 'edit' | 'confirm' | 'cancel' | 'complete' | 'liquidate';
 
-export function contractActions(detail: Pick<ContractDetail, 'status'>, capabilities: CrmCapabilities): ContractUiAction[] {
+/** Đang chờ duyệt thì không có `edit` (máy chủ cũng chặn); thu hồi lần trình duyệt rồi mới sửa được. */
+export function contractActions(detail: Pick<ContractDetail, 'status' | 'approval'>, capabilities: CrmCapabilities): ContractUiAction[] {
   if (!(capabilities.isTenantAdmin || capabilities.canWriteContract)) return [];
   const next = CONTRACT_STATUS_TRANSITIONS[detail.status];
   const actions: ContractUiAction[] = [];
-  if (detail.status === 'DRAFT') actions.push('edit');
+  if (detail.status === 'DRAFT' && detail.approval?.status !== 'PENDING') actions.push('edit');
   if (next.includes('ACTIVE')) actions.push('confirm');
   if (next.includes('COMPLETED')) actions.push('complete');
   if (next.includes('LIQUIDATED')) actions.push('liquidate');

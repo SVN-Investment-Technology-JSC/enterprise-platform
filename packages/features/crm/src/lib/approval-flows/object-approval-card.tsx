@@ -67,7 +67,11 @@ export function ObjectApprovalCard({
           </>
         }
       >
-        {approval.status === 'REJECTED' ? `Sửa ${noun} rồi trình duyệt lại.` : approval.status === 'PENDING' && approval.instanceCode ? `Hồ sơ ${approval.instanceCode}.` : undefined}
+        {approval.status === 'REJECTED'
+          ? `Sửa ${noun} rồi trình duyệt lại.`
+          : approval.status === 'PENDING'
+            ? [approval.instanceCode ? `Hồ sơ ${approval.instanceCode}.` : '', canWrite ? `Thu hồi lần trình duyệt để sửa ${noun}.` : ''].filter(Boolean).join(' ') || undefined
+            : undefined}
       </Callout>
       <ObjectApprovalFlowProgress kind={kind} id={id} instanceId={approval.instanceId} status={approval.status} />
     </div>
