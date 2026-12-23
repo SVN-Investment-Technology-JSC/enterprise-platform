@@ -19,12 +19,11 @@ describe('trang pháp lý công khai', () => {
     expect(screen.getAllByRole('link', { name: 'Chính sách riêng tư' }).length).toBeGreaterThan(0);
   });
 
-  it('có email liên hệ khi đặt biến môi trường, không có thì không hiện dòng email', () => {
+  it('email liên hệ: mặc định lienhe@svndts.com (để Google có địa chỉ công khai), đặt biến môi trường thì dùng giá trị đó', () => {
     const old = process.env['NEXT_PUBLIC_LEGAL_CONTACT_EMAIL'];
     delete process.env['NEXT_PUBLIC_LEGAL_CONTACT_EMAIL'];
     const { unmount } = render(<PrivacyPage />);
-    expect(screen.queryByText(/mailto/)).toBeNull();
-    expect(document.querySelector('a[href^="mailto:"]')).toBeNull();
+    expect(document.querySelector('a[href="mailto:lienhe@svndts.com"]')).not.toBeNull();
     unmount();
     process.env['NEXT_PUBLIC_LEGAL_CONTACT_EMAIL'] = 'privacy@example.test';
     render(<PrivacyPage />);

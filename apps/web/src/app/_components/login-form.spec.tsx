@@ -388,6 +388,12 @@ describe('LoginForm', () => {
       await waitFor(() => expect(replace).toHaveBeenCalledWith('/dashboard'));
     });
 
+    it.each(['tenant', 'platform'] as const)('có liên kết tới trang công khai Chính sách riêng tư (/privacy) và Điều khoản sử dụng (/terms) — %s', (portal) => {
+      render(<LoginForm portal={portal} />);
+      expect(screen.getByRole('link', { name: 'Chính sách riêng tư' }).getAttribute('href')).toBe('/privacy');
+      expect(screen.getByRole('link', { name: 'Điều khoản sử dụng' }).getAttribute('href')).toBe('/terms');
+    });
+
     it('bản xem trước: không thao tác được, không gửi đăng nhập, không phục hồi phiên', () => {
       global.fetch = jest.fn();
       const { container } = render(<LoginForm portal="tenant" assistantInvite previewHeight={720} />);

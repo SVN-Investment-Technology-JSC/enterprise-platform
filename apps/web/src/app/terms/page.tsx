@@ -70,13 +70,8 @@ export default function TermsPage() {
       <h2>10. Luật áp dụng và liên hệ</h2>
       <p>
         Điều khoản này tuân theo pháp luật Việt Nam. Tranh chấp được giải quyết thương lượng; nếu không được, thuộc thẩm quyền Toà án có thẩm quyền tại Việt Nam.
-        Công ty Cổ phần Đầu tư Công nghệ SVN (SVN Investment Technology JSC).
-        {email ? (
-          <>
-            {' '}
-            Email: <a href={`mailto:${email}`}>{email}</a>.
-          </>
-        ) : null}
+        Công ty Cổ phần Đầu tư Công nghệ SVN (SVN Investment Technology JSC). Email:{' '}
+        <a href={`mailto:${email}`}>{email}</a>.
       </p>
     </LegalPage>
   );
