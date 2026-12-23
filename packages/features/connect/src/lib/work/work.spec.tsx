@@ -103,7 +103,7 @@ describe('"⚡ Biến thành…" (mẫu màn 15)', () => {
     fireEvent.change(screen.getByLabelText('Thiết bị'), { target: { value: 'Máy ép #3 – Line B (khách)' } });
     fireEvent.click(screen.getByRole('button', { name: '🚨 Tạo phiếu & điều người ngay' }));
     await waitFor(() => expect(api.create).toHaveBeenCalled());
-    expect(api.create.mock.calls[0][0]).toMatchObject({
+    expect((api.create as jest.Mock).mock.calls[0][0]).toMatchObject({
       kind: 'maintenance', conversationId: CONV, messageId: MSG, attachFiles: true,
       maintenance: { assetCode: null, assetLabel: 'Máy ép #3 – Line B (khách)', priority: 'Emergency', assigneeId: 'u-dung', slaResponseMinutes: 30, slaResolveMinutes: 240 },
     });
@@ -117,7 +117,7 @@ describe('"⚡ Biến thành…" (mẫu màn 15)', () => {
     fireEvent.change(await screen.findByLabelText('Thiết bị'), { target: { value: 'MAC-0103' } });
     fireEvent.click(screen.getByRole('button', { name: '🚨 Tạo phiếu & điều người ngay' }));
     expect((await screen.findByRole('alert')).textContent).toContain('Bạn không có quyền xử lý phiếu bảo trì.');
-    expect(api.create.mock.calls[0][0].maintenance).toMatchObject({ assetCode: 'MAC-0103', assetLabel: null });
+    expect((api.create as jest.Mock).mock.calls[0][0].maintenance).toMatchObject({ assetCode: 'MAC-0103', assetLabel: null });
   });
 });
 

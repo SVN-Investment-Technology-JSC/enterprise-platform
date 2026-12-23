@@ -196,7 +196,7 @@ describe('Worker: trạng thái ở Bảo trì đổi → bot báo vào chat, th
 
   it('giao người: làm mới thẻ phiếu, người mới vào chat phiếu, dòng "SAVINA đã điều …", tín hiệu tới hai phía; một giao dịch', async () => {
     const { pool, log } = fakePool(linkRow());
-    await expect(applyMaintenanceIncidentChange(pool, TENANT, change(), 'SAVINA')).resolves.toBe('applied');
+    await expect(applyMaintenanceIncidentChange(pool as never, TENANT, change(), 'SAVINA')).resolves.toBe('applied');
     const sqls = log.map((e) => e.sql);
     expect(sqls[0]).toContain('to_regclass');
     expect(sqls).toContain('BEGIN');
@@ -212,7 +212,7 @@ describe('Worker: trạng thái ở Bảo trì đổi → bot báo vào chat, th
 
   it('hoàn thành: gửi thẻ "Báo cáo xử lý" có nút cho khách và ghi vào liên kết', async () => {
     const { pool, log } = fakePool(linkRow());
-    await applyMaintenanceIncidentChange(pool, TENANT, change({ change: 'completed', status: 'completed', completionNote: 'thay cảm biến áp suất' }), 'SAVINA');
+    await applyMaintenanceIncidentChange(pool as never, TENANT, change({ change: 'completed', status: 'completed', completionNote: 'thay cảm biến áp suất' }), 'SAVINA');
     const report = log.find((e) => e.sql.includes("'erp_card'") && e.sql.includes('INSERT INTO connect_schema.messages'));
     expect(JSON.parse(String(report?.params[5]))).toMatchObject({ variant: 'report', title: 'Báo cáo xử lý – thay cảm biến áp suất' });
     expect(log.some((e) => e.sql.includes('report_message_id = COALESCE'))).toBe(true);
@@ -220,7 +220,7 @@ describe('Worker: trạng thái ở Bảo trì đổi → bot báo vào chat, th
 
   it('phiếu không tạo từ chat (không có liên kết): bỏ qua, không ghi gì', async () => {
     const { pool, log } = fakePool(null);
-    await expect(applyMaintenanceIncidentChange(pool, TENANT, change(), 'SAVINA')).resolves.toBe('skipped');
+    await expect(applyMaintenanceIncidentChange(pool as never, TENANT, change(), 'SAVINA')).resolves.toBe('skipped');
     expect(log.some((e) => e.sql.includes('INSERT'))).toBe(false);
   });
 });
