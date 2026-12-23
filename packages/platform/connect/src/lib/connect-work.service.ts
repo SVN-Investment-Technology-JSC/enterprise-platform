@@ -279,7 +279,7 @@ export class ConnectWork {
         ORDER BY full_name NULLS LAST LIMIT 20`,
       search ? [`%${search.replace(/[\\%_]/g, (m) => `\\${m}`)}%`] : [],
     );
-    return { items: result.rows.map((row) => ({ userId: row.id, name: row.full_name?.trim() || row.email || 'Nhân viên' })) };
+    return { items: result.rows.map((row: { id: string; full_name: string | null; email: string | null }) => ({ userId: row.id, name: row.full_name?.trim() || row.email || 'Nhân viên' })) };
   }
 
   /* -------------------------------------------------------------- Hội thoại, tin gốc -------------------------------------------------------------- */
@@ -301,8 +301,9 @@ export class ConnectWork {
         [conversation.id],
       )).rows[0] ?? null;
     }
-    const fileRows = message
-      ? (await db.query<{ id: string; file_name: string; content_type: string; size_bytes: string; storage_key: string; is_image: boolean }>(
+    type FileRow = { id: string; file_name: string; content_type: string; size_bytes: string; storage_key: string; is_image: boolean };
+    const fileRows: FileRow[] = message
+      ? (await db.query<FileRow>(
           `SELECT id, file_name, content_type, size_bytes::text, storage_key, is_image FROM connect_schema.attachments WHERE message_id = $1 AND completed ORDER BY created_at`,
           [message.id],
         )).rows
@@ -711,7 +712,7 @@ export class ConnectWork {
         });
         if (!slot?.uploadUrl) throw new Error('Bảo trì không cấp chỗ tải lên');
         const bytes = await this.readFile(file.storageKey, file.contentType);
-        const put = await this.fetcher(slot.uploadUrl, { method: 'PUT', headers: { 'content-type': file.contentType }, body: bytes as unknown as BodyInit, signal: AbortSignal.timeout(60_000) });
+        const put = await this.fetcher(slot.uploadUrl, { method: 'PUT', headers: { 'content-type': file.contentType }, body: bytes as unknown as RequestInit['body'], signal: AbortSignal.timeout(60_000) });
         if (!put.ok) throw new Error(`kho trả ${put.status}`);
       } catch (error) {
         warnings.push(`Chưa chép được tệp “${file.fileName}”: ${error instanceof Error ? error.message : 'lỗi'}`);
@@ -732,7 +733,8 @@ export class ConnectWork {
   private async createSupport(p: Principal, viewer: ModuleViewer, ctx: SourceContext, title: string, description: string, body: CreateConnectWorkBody, crm: string | null, warnings: string[]): Promise<ConnectWorkCreated> {
     if (!crm) throw new BadRequestException('Khách chưa gắn với khách hàng ở Kinh doanh: chưa mở được yêu cầu hỗ trợ (bảo hành).');
     const raw = Array.isArray(body.support?.lines) ? body.support.lines : [];
-    const lines = raw.slice(0, 50).flatMap((line) => {
+    type Line = { serial: string } | { orderLineId: string; quantity: number };
+    const lines = raw.slice(0, 50).flatMap((line): Line[] => {
       const serial = cleanText(line?.serial, 120);
       if (serial) return [{ serial }];
       const orderLineId = typeof line?.orderLineId === 'string' && isUuid(line.orderLineId) ? line.orderLineId : null;
@@ -821,8 +823,10 @@ export class ConnectWork {
       where.push(`(coalesce(l.record_code, '') ILIKE ${like} OR l.title ILIKE ${like} OR coalesce(ca.display_name, '') ILIKE ${like} OR coalesce(l.owner_name, '') ILIKE ${like})`);
     }
     const counts = emptyWorkCounts();
-    for (const row of (await db.query<{ kind: string; n: number }>(`SELECT l.kind, count(*)::int AS n ${join} WHERE ${where.join(' AND ')} GROUP BY l.kind`, values)).rows) {
-      if (isConnectWorkKind(row.kind)) counts[row.kind] = row.n;
+    const grouped: Array<{ kind: string; n: number }> = (await db.query<{ kind: string; n: number }>(`SELECT l.kind, count(*)::int AS n ${join} WHERE ${where.join(' AND ')} GROUP BY l.kind`, values)).rows;
+    for (const row of grouped) {
+      const kind: unknown = row.kind;
+      if (isConnectWorkKind(kind)) counts[kind] = Number(row.n) || 0;
     }
     const pageValues = [...values];
     const pageWhere = [...where];
@@ -867,7 +871,7 @@ export class ConnectWork {
         WHERE (l.conversation_id = $1 OR l.ticket_conversation_id = $1) AND l.kind = ANY($2::text[]) ORDER BY l.created_at DESC LIMIT 200`,
       [access.conversation.id, readable],
     )).rows;
-    return { items: rows.map((row) => workLinkView(row)) };
+    return { items: rows.map((row: WorkLinkRow) => workLinkView(row)) };
   }
 
   /** Một liên kết (mở lại đoạn chat gốc từ bản ghi): kiểm như khung chat, ngoài phạm vi 404. */
