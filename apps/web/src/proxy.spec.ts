@@ -68,6 +68,12 @@ describe('proxy route guard', () => {
   it('cho qua khi có cookie phiên', () => {
     expect(run('/platform/brand-studio', 'ep_access=token').headers.get('location')).toBeNull();
   });
+
+  it.each(['/privacy', '/terms'])('trang pháp lý công khai %s: vào thẳng, KHÔNG cần đăng nhập (không chuyển về /login)', (path) => {
+    const response = run(path);
+    expect(response.headers.get('location')).toBeNull();
+    expect(response.headers.get('x-middleware-next')).toBe('1');
+  });
 });
 
 describe('SVN Connect: tách host cổng khách và host ERP', () => {
@@ -128,6 +134,12 @@ describe('SVN Connect: tách host cổng khách và host ERP', () => {
     expect(at('/dashboard', 'erp.svndts.com').headers.get('location')).toBe('https://erp.svndts.com/login');
     expect(at('/', 'erp.svndts.com').headers.get('x-middleware-next')).toBe('1');
     expect(at('/api/platform/v1/chat/conversations', 'erp.svndts.com').headers.get('x-middleware-next')).toBe('1');
+    // Trang pháp lý công khai trên host ERP: vào thẳng (không bị viết lại vào cổng khách, không cần đăng nhập) — URL để Google Publish ứng dụng OAuth.
+    for (const legal of ['/privacy', '/terms']) {
+      const response = at(legal, 'erp.svndts.com');
+      expect(response.headers.get('x-middleware-next')).toBe('1');
+      expect(response.headers.get('location')).toBeNull();
+    }
   });
 
   it('không đặt CONNECT_PORTAL_HOST thì cổng khách tắt hoàn toàn (không host nào được viết lại)', () => {

@@ -306,6 +306,44 @@ integration('SVN Connect: nhóm nâng cao (PostgreSQL tạm)', () => {
     expect((await h.staff.readAll(owner)).count).toBe(0);
   });
 
+  it('danh sách chat (luật 23/12): NHÓM khách mình là THÀNH VIÊN hiện trong danh sách chat (nhãn nhóm, không lộ khách); quyền quản lý nhóm KHÔNG làm lộ nhóm mình không tham gia; chưa đọc đúng', async () => {
+    const { owner, member, c1, c2, group } = await setup();
+    const groupItem = async (p: StaffPrincipal) => (await h.staff.chatList(p)).find((c) => c.id === group.id);
+
+    // Trưởng nhóm và thành viên (đều là thành viên nhân viên của nhóm) đều thấy nhóm trong danh sách chat; DTO là nhóm, KHÔNG kèm khách (không lộ khách của hội thoại nhóm).
+    expect(await groupItem(owner)).toMatchObject({ id: group.id, kind: 'group', title: 'Nhóm dự án', customer: null });
+    expect(await groupItem(member)).toMatchObject({ id: group.id, kind: 'group', customer: null });
+    // Thành viên không phụ trách khách 1-1 nào: danh sách chat chỉ có nhóm, không rò hội thoại 1-1 của c1/c2.
+    const memberList = await h.staff.chatList(member);
+    expect(memberList.map((c) => c.id)).toContain(group.id);
+    expect(memberList.filter((c) => c.kind === 'direct')).toHaveLength(0);
+
+    // Người có quyền QUẢN LÝ NHÓM + XEM TẤT CẢ nhưng KHÔNG phải thành viên: KHÔNG thấy nhóm trong DANH SÁCH CHAT (membership-based, không rò)...
+    const outsider = await staff('Quản lý nhóm ngoài');
+    expect((await h.staff.chatList(outsider)).map((c) => c.id)).not.toContain(group.id);
+    // ...nhưng ở MÀN KHÁCH HÀNG vẫn thấy nhờ quyền quản lý nhóm (đối chứng: chỉ danh sách chat mới lọc theo thành viên).
+    expect((await h.staff.conversations(outsider, {})).map((c) => c.id)).toContain(group.id);
+
+    // Chưa đọc: khách nhắn trong nhóm → thành viên thấy số chưa đọc ở danh sách chat; đánh dấu đọc thì về 0 (chỉ đổi mốc của chính mình).
+    await h.customers.chat.send(A().id, c2.viewer, group.id, { body: 'cả nhóm ơi' });
+    expect((await groupItem(member))?.unreadCount).toBe(1);
+    expect((await groupItem(owner))?.unreadCount).toBe(1);
+    const m = await h.staff.chatFor(member);
+    await m.chat.markRead(m.tenantId, m.viewer, group.id);
+    expect((await groupItem(member))?.unreadCount).toBe(0);
+    expect((await groupItem(owner))?.unreadCount).toBe(1);
+    void c1;
+  });
+
+  it('danh sách chat: NHÓM đã giải tán vẫn hiện để đọc lại lịch sử (kèm dissolvedAt)', async () => {
+    const { owner, member, group } = await setup();
+    const o = await h.staff.chatFor(owner);
+    await o.chat.groups.dissolve(o.tenantId, o.viewer, group.id);
+    const item = (await h.staff.chatList(member)).find((c) => c.id === group.id);
+    expect(item).toMatchObject({ id: group.id, kind: 'group' });
+    expect(item?.dissolvedAt).toEqual(expect.any(String));
+  });
+
   it('tên gợi nhớ 1-1: mỗi người xem một tên riêng (nhân viên đặt cho khách, khách đặt cho hội thoại), trả trong danh sách/trang tin; xoá bằng rỗng; nhóm và >60 ký tự 400', async () => {
     const { owner, c1, group, sv } = await setup();
     const o = await sv(owner);

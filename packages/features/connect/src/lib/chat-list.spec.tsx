@@ -68,6 +68,16 @@ describe('Connect trong danh sách chat nội bộ', () => {
     expect(toChatListItem(conv({ unreadCount: 2 }) as never, ME)).toMatchObject({ id: 'k1', title: 'Chị Mai', tag: 'Khách', unreadCount: 2, lastMessageAt: null, createdAt: '2026-12-20T01:00:00.000Z' });
   });
 
+  it('dòng NHÓM khách (luật 23/12): kind "group", vẫn nhãn "Khách", không dùng "tên gợi nhớ"; dòng phụ nhóm chưa có tin để trống, có tin hệ thống thì hiện câu máy chủ', () => {
+    const groupConv = conv({ id: 'g1', kind: 'group', title: 'Nhóm dự án POSO', customer: null, peerUserId: null, memberCount: 4, myRole: 'member', alias: 'bỏ qua', unreadCount: 3 });
+    expect(toChatListItem(groupConv as never, ME)).toMatchObject({ id: 'g1', title: 'Nhóm dự án POSO', kind: 'group', tag: 'Khách', alias: null, myRole: 'member', unreadCount: 3 });
+    // Nhóm chưa có tin → dòng phụ để trống (không dùng câu của hội thoại 1-1).
+    expect(customerPreview(groupConv as never, ME)).toBe('');
+    // Nhóm có tin cuối hệ thống → câu máy chủ viết sẵn.
+    const sys = { id: 'm', senderId: 'x', kind: 'system', excerpt: 'Hồ Thọ đã vào nhóm', attachmentCount: 0, hasImage: false, isDeleted: false, systemEvent: { type: 'members.added' }, createdAt: '' };
+    expect(customerPreview(conv({ kind: 'group', customer: null, lastMessage: sys }) as never, ME)).toBe('Hồ Thọ đã vào nhóm');
+  });
+
   it('Loader: tải khi dựng và khi `version` đổi; tín hiệu connect.staff.changed thì tải lại (gom nhịp)', async () => {
     jest.useFakeTimers();
     try {

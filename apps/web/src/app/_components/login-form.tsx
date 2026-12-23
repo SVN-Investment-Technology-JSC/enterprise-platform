@@ -396,6 +396,13 @@ export function LoginForm({ portal, eyebrow, title, assistantInvite = false, the
           {isPlatform ? null : <MobileAppLinks />}
 
           {isPlatform ? null : <p className={styles['footer']}>{theme.texts.footer}</p>}
+
+          {/* Trang công khai (không cần đăng nhập) — cũng là URL Google yêu cầu để Publish ứng dụng OAuth Google Drive. */}
+          <p className={styles['legal']}>
+            <a href="/privacy">Chính sách riêng tư</a>
+            <span aria-hidden="true">·</span>
+            <a href="/terms">Điều khoản sử dụng</a>
+          </p>
         </div>
 
         {assistantInvite && !preview ? <DesktopAssistantLoginInvite /> : null}
