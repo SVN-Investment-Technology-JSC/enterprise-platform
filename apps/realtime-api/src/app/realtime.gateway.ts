@@ -9,6 +9,7 @@ import {
   CALL_MEETING_JOIN_CLIENT_EVENT,
   CALL_MODERATE_CLIENT_EVENT,
   CONNECT_CALL_INVITE_CLIENT_EVENT,
+  CONNECT_MEETING_JOIN_CLIENT_EVENT,
   type CallAck,
   type RealtimeEventEnvelope,
 } from '@enterprise-platform/contracts-realtime';
@@ -590,8 +591,19 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     return this.callAction(client, (calls, principal) => calls.end(principal, body, this.callEmitter()));
   }
 
+  /** Khách SVN Connect vào phòng họp của cuộc họp gắn hội thoại (`{ meetingId }`); thẻ LiveKit xin ở `POST /api/connect/v1/calls/:callId/token`. */
+  @SubscribeMessage(CONNECT_MEETING_JOIN_CLIENT_EVENT)
+  async handleConnectMeetingJoin(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    const customer = this.customerOf(client);
+    if (!customer) return { ok: false, error: 'forbidden', message: 'Chỉ khách hàng vào họp bằng đường này.' };
+    return this.customerCallAction((calls) => calls.joinMeetingAsCustomer(customer, client.id, body, this.callEmitter()));
+  }
+
   @SubscribeMessage(CALL_ADD_CLIENT_EVENT)
   async handleCallAdd(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
+    // Khách SVN Connect "👥 Thêm người" (chỉ người của chính hội thoại; api kiểm).
+    const customer = this.customerOf(client);
+    if (customer) return this.customerCallAction((calls) => calls.customerAdd(customer, body, this.callEmitter()));
     return this.callAction(client, (calls, principal) =>
       calls.add(principal, headerText(client.handshake.headers.cookie), body, this.callEmitter()),
     );

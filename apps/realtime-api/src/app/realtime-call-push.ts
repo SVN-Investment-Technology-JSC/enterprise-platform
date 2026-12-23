@@ -7,7 +7,9 @@ import {
   CONNECT_CALL_ENDED_EVENT,
   CONNECT_CALL_PUSH_CANCELLED_EVENT,
   CONNECT_CALL_PUSH_INCOMING_EVENT,
+  CONNECT_MEETING_ROOM_ENDED_EVENT,
   type CallEndedPayload,
+  type ConnectMeetingRoomEndedPayload,
   type ConnectCallEndedPayload,
   type ConnectCallPushCancelledPayload,
   type ConnectCallPushIncomingPayload,
@@ -83,6 +85,8 @@ export class RabbitCallPush implements CallPushPort, CallEndedPort {
         if (this.pushEnabled) this.enqueue(tenantId, CONNECT_CALL_PUSH_CANCELLED_EVENT, payload.callId, payload);
       },
       ended: (tenantId: string, payload: ConnectCallEndedPayload) => this.enqueue(tenantId, CONNECT_CALL_ENDED_EVENT, payload.callId, payload),
+      // Phòng họp bằng link đóng: worker ghi biên bản nếu cuộc họp gắn hội thoại Connect (cùng hàng đợi `connect.call.ended.v1`).
+      meetingEnded: (tenantId: string, payload: ConnectMeetingRoomEndedPayload) => this.enqueue(tenantId, CONNECT_MEETING_ROOM_ENDED_EVENT, payload.callId, payload),
     };
   }
 
