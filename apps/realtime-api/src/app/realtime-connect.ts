@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { CustomerTokens, customerTokenFrom, type CustomerAccessClaims } from '@enterprise-platform/platform-connect/tokens';
 import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_STAFF_SIGNAL_EVENT, CONNECT_TYPING_EVENT, type ConnectSignal, type ConnectTypingSignal } from '@enterprise-platform/contracts-connect';
 import { REALTIME_TENANT_BROADCAST_USER_ID, type RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
-import type { ConnectCallDirectory, ConnectCallTarget } from './realtime-call-ports';
+import type { ConnectCallAddCheck, ConnectCallDirectory, ConnectCallTarget, ConnectMeetingAccess } from './realtime-call-ports';
 import { readCookie } from './realtime-runtime';
 
 /**
@@ -34,8 +34,70 @@ export function parseConnectCallTarget(status: number, body: unknown): ConnectCa
   const text = (key: string) => (typeof value[key] === 'string' ? (value[key] as string) : '');
   const customerId = text('customerId');
   if (!/^[0-9a-f-]{36}$/i.test(customerId)) return { ok: false, reason: 'unavailable' };
-  const staffIds = Array.isArray(value['staffIds']) ? value['staffIds'].filter((id): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)).slice(0, 20) : [];
-  return { ok: true, customerId: customerId.toLowerCase(), customerName: text('customerName').slice(0, 80), tenantCode: text('tenantCode'), businessName: text('businessName').slice(0, 120), staffIds };
+  const staffIds = Array.isArray(value['staffIds']) ? value['staffIds'].filter((id): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)).slice(0, 50) : [];
+  const base = { ok: true as const, customerId: customerId.toLowerCase(), customerName: text('customerName').slice(0, 80), tenantCode: text('tenantCode'), businessName: text('businessName').slice(0, 120), staffIds: staffIds.slice(0, value['group'] === true ? 50 : 20) };
+  if (value['group'] !== true) return base;
+  // Hội thoại NHÓM: mọi khách đang hoạt động (kèm tên) + trần số người theo cài đặt công ty.
+  const max = Number(value['maxParticipants']);
+  const staffNames = typeof value['staffNames'] === 'object' && value['staffNames'] !== null ? (value['staffNames'] as Record<string, unknown>) : {};
+  return {
+    ...base,
+    group: true,
+    customers: people(value['customers']).slice(0, 50),
+    maxParticipants: Number.isInteger(max) && max >= 2 && max <= 50 ? max : 8,
+    conversationTitle: typeof value['conversationTitle'] === 'string' ? value['conversationTitle'].slice(0, 120) : null,
+    staffNames: Object.fromEntries(
+      Object.entries(staffNames)
+        .filter(([id, name]) => /^[0-9a-f-]{36}$/i.test(id) && typeof name === 'string')
+        .map(([id, name]) => [id.toLowerCase(), (name as string).slice(0, 80)]),
+    ),
+  };
+}
+
+/** Danh sách `{ id, name }` (người trong hội thoại) từ api; mục sai dạng bị bỏ. */
+function people(raw: unknown): { id: string; name: string }[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => (typeof item === 'object' && item !== null ? (item as Record<string, unknown>) : {}))
+    .filter((item) => typeof item['id'] === 'string' && /^[0-9a-f-]{36}$/i.test(item['id'] as string))
+    .map((item) => ({ id: (item['id'] as string).toLowerCase(), name: typeof item['name'] === 'string' ? (item['name'] as string).slice(0, 80) : '' }));
+}
+
+const ADD_REASONS = new Set(['not_found', 'not_supported', 'forbidden', 'unavailable']);
+
+/** Đọc phản hồi "mời thêm được ai" của api (nhân viên và khách cùng dạng). */
+export function parseConnectCallAddCheck(status: number, body: unknown): ConnectCallAddCheck {
+  if (status === 404) return { ok: false, reason: 'not_found' };
+  if (status === 401 || status === 403) return { ok: false, reason: 'forbidden' };
+  if (status < 200 || status >= 300) return { ok: false, reason: 'unavailable' };
+  const value = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
+  if (value['ok'] === false) {
+    const reason = typeof value['reason'] === 'string' && ADD_REASONS.has(value['reason']) ? (value['reason'] as Exclude<ConnectCallAddCheck, { ok: true }>['reason']) : 'unavailable';
+    return { ok: false, reason, ...(typeof value['message'] === 'string' ? { message: value['message'].slice(0, 200) } : {}) };
+  }
+  if (value['ok'] !== true) return { ok: false, reason: 'unavailable' };
+  const max = Number(value['maxParticipants']);
+  return { ok: true, staff: people(value['staff']).slice(0, 50), customers: people(value['customers']).slice(0, 50), maxParticipants: Number.isInteger(max) && max >= 2 && max <= 50 ? max : 8 };
+}
+
+/** Đọc phản hồi "khách vào được phòng họp này không" của api. */
+export function parseConnectMeetingAccess(status: number, body: unknown): ConnectMeetingAccess {
+  if (status === 404 || status === 401 || status === 403) return { ok: false, reason: 'not_found' };
+  if (status < 200 || status >= 300) return { ok: false, reason: 'unavailable' };
+  const value = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
+  const meeting = (typeof value['meeting'] === 'object' && value['meeting'] !== null ? value['meeting'] : {}) as Record<string, unknown>;
+  const uuid = (v: unknown) => (typeof v === 'string' && /^[0-9a-f-]{36}$/i.test(v) ? v.toLowerCase() : null);
+  const id = uuid(meeting['id']);
+  const createdBy = uuid(meeting['createdBy']);
+  const conversationId = uuid(value['conversationId']);
+  const code = typeof meeting['code'] === 'string' ? meeting['code'] : '';
+  if (value['ok'] !== true || !id || !createdBy || !conversationId || !/^[0-9a-z]{12}$/.test(code)) return { ok: false, reason: value['ok'] === false ? 'not_found' : 'unavailable' };
+  return {
+    ok: true,
+    meeting: { id, code, title: typeof meeting['title'] === 'string' ? meeting['title'].slice(0, 120) : 'Cuộc họp', createdBy },
+    customerName: typeof value['customerName'] === 'string' ? value['customerName'].slice(0, 80) : 'Khách hàng',
+    conversationId,
+  };
 }
 
 export interface ConnectTypingRecipients {
@@ -97,6 +159,37 @@ export class HttpConnectDirectory implements ConnectCallDirectory {
       signal: AbortSignal.timeout(4_000),
     });
     return parseConnectCallTarget(response.status, response.ok ? await response.json().catch(() => null) : null);
+  }
+
+  /** Nhân viên mời thêm người vào cuộc gọi Connect: api kiểm bằng COOKIE của chính nhân viên (phạm vi hội thoại, cài đặt gọi nhóm). */
+  async staffAddCheck(cookieHeader: string | undefined, conversationId: string, userIds: readonly string[], customerIds: readonly string[]): Promise<ConnectCallAddCheck> {
+    const access = readCookie(cookieHeader, 'ep_access');
+    if (!access) return { ok: false, reason: 'forbidden' };
+    const query = new URLSearchParams({ userIds: userIds.join(','), customerIds: customerIds.join(',') });
+    const response = await this.fetcher(`${this.baseUrl}/api/platform/v1/connect/chat/conversations/${encodeURIComponent(conversationId)}/call-add-check?${query.toString()}`, {
+      headers: { cookie: `ep_access=${access}`, accept: 'application/json' },
+      signal: AbortSignal.timeout(4_000),
+    });
+    return parseConnectCallAddCheck(response.status, response.ok ? await response.json().catch(() => null) : null);
+  }
+
+  /** Khách mời thêm người (đường nội bộ, mã dịch vụ): chỉ người của chính hội thoại. */
+  async customerAddCheck(tenantId: string, customerId: string, conversationId: string, userIds: readonly string[], customerIds: readonly string[]): Promise<ConnectCallAddCheck> {
+    const query = new URLSearchParams({ customerId, userIds: userIds.join(','), customerIds: customerIds.join(',') });
+    const response = await this.fetcher(this.url(`calls/add-check/${tenantId}/${encodeURIComponent(conversationId)}?${query.toString()}`), {
+      headers: { 'x-service-token': this.serviceToken },
+      signal: AbortSignal.timeout(4_000),
+    });
+    return parseConnectCallAddCheck(response.status, response.ok ? await response.json().catch(() => null) : null);
+  }
+
+  /** Khách vào phòng họp Connect (đường nội bộ): khách thuộc hội thoại của cuộc họp, cuộc họp chưa huỷ. */
+  async customerMeeting(tenantId: string, customerId: string, meetingId: string): Promise<ConnectMeetingAccess> {
+    const response = await this.fetcher(this.url(`meetings/${tenantId}/${encodeURIComponent(meetingId)}/access?customerId=${encodeURIComponent(customerId)}`), {
+      headers: { 'x-service-token': this.serviceToken },
+      signal: AbortSignal.timeout(4_000),
+    });
+    return parseConnectMeetingAccess(response.status, response.ok ? await response.json().catch(() => null) : null);
   }
 
   /**

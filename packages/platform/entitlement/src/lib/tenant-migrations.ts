@@ -204,6 +204,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0076-connect-crm-don-hang-khuyen-mai', path: 'tenant/core/0076-connect-crm-don-hang-khuyen-mai.sql' },
   // SVN Connect theo mẫu (W5): liên kết tin ↔ bản ghi ERP (Biến thành…, Hub Liên kết từ chat), cài đặt work_settings (chỉ thêm bảng/cột).
   { version: '0077-connect-lien-ket-nghiep-vu', path: 'tenant/core/0077-connect-lien-ket-nghiep-vu.sql' },
+  // SVN Connect theo mẫu (W6): cài đặt gọi nhóm/họp online, thiết bị mặc định của khách, lịch sử gọi, cuộc họp online gắn hội thoại (chỉ bảng mới).
+  { version: '0078-connect-goi-nhom-hop-online', path: 'tenant/core/0078-connect-goi-nhom-hop-online.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

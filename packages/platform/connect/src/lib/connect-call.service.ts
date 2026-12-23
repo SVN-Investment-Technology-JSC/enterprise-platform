@@ -1,5 +1,6 @@
-import { CONNECT_FEATURE_KEY, CONNECT_PERMISSIONS } from '@enterprise-platform/contracts-connect';
+import { CONNECT_FEATURE_KEY, CONNECT_PERMISSIONS, type ConnectCallCandidate, type ConnectCallCandidates } from '@enterprise-platform/contracts-connect';
 import { HttpException, NotFoundException } from '@nestjs/common';
+import { goiHopTablesReady, readCallSettings } from './connect-call-settings.js';
 import type { ConnectDatabases, ConnectLimits } from './connect-deps.js';
 import type { ConnectChat } from './connect-chat.service.js';
 import { requireUuid } from './connect-messaging.js';
@@ -11,8 +12,36 @@ export const CONNECT_CALL_MAX_RING = 20;
 
 /** Kết quả "ai gọi được ai" gửi cho realtime-api (KHÔNG BAO GIỜ tới khách). Cùng hình dạng với `ConnectCallTarget` của realtime-api. */
 export type ConnectCallTargetResponse =
-  | { readonly ok: true; readonly customerId: string; readonly customerName: string; readonly tenantCode: string; readonly businessName: string; readonly staffIds: readonly string[] }
+  | {
+      readonly ok: true;
+      readonly customerId: string;
+      readonly customerName: string;
+      readonly tenantCode: string;
+      readonly businessName: string;
+      readonly staffIds: readonly string[];
+      /** Hội thoại NHÓM (gọi cả nhóm): mọi khách đang hoạt động, nhân viên thành viên (trừ người gọi), trần số người theo cài đặt công ty. */
+      readonly group?: true;
+      readonly customers?: readonly { readonly id: string; readonly name: string }[];
+      readonly maxParticipants?: number;
+      readonly conversationTitle?: string | null;
+      readonly staffNames?: Readonly<Record<string, string>>;
+    }
   | { readonly ok: false; readonly reason: 'not_supported' | 'forbidden' | 'feature_disabled' | 'unavailable'; readonly message: string };
+
+/** "Mời thêm được ai" (realtime-api hỏi khi bấm "👥 Thêm người"). Cùng hình dạng với `ConnectCallAddCheck` của realtime-api. */
+export type ConnectCallAddCheckResponse =
+  | { readonly ok: true; readonly staff: readonly { id: string; name: string }[]; readonly customers: readonly { id: string; name: string }[]; readonly maxParticipants: number }
+  | { readonly ok: false; readonly reason: 'not_supported' | 'forbidden'; readonly message: string };
+
+/** Tối đa chừng này người trong một lần kiểm/mời (realtime-api cũng chặn 20). */
+const MAX_ADD_CHECK = 20;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Danh sách id (chuỗi "a,b,c" ở query hoặc mảng), chỉ UUID, chữ thường, bỏ trùng, tối đa {@link MAX_ADD_CHECK}. */
+export function parseIdList(raw: unknown): string[] {
+  const parts = Array.isArray(raw) ? raw : typeof raw === 'string' ? raw.split(',') : [];
+  return [...new Set(parts.map((v) => (typeof v === 'string' ? v.trim().toLowerCase() : '')).filter((v) => UUID_RE.test(v)))].slice(0, MAX_ADD_CHECK);
+}
 
 export interface ConnectCallTenants {
   tenantById(id: string): Promise<{ readonly slug: string; readonly name: string } | null>;
@@ -60,10 +89,13 @@ export class ConnectCallService {
     // Hội thoại ngoài phạm vi / không tồn tại: 404 (cùng câu với mọi đường đọc).
     const access = await this.chat.access(p.tenantId, viewerContext.viewer, conversationId);
     const conversation = access.conversation;
+    if (conversation.kind === 'group') return this.groupTarget(p.tenantId, conversation, p.userId, p.tenantSlug);
     if (conversation.kind !== 'direct' || !conversation.customer_id) return { ok: false, reason: 'not_supported', message: 'Chỉ gọi được trong hội thoại riêng với khách.' };
     const db = await this.databases.pool(p.tenantId);
     const customer = await this.activeCustomer(db, conversation.id, conversation.customer_id);
     if (!customer) return { ok: false, reason: 'not_supported', message: 'Khách chưa tham gia hoặc đã rời kênh chat, chưa gọi được.' };
+    // Khách tắt "Nhận cuộc gọi đến" ở Cài đặt của mình (W6): không đổ chuông, mời nhắn tin.
+    if ((await this.ringOff(db, [customer.id])).has(customer.id)) return { ok: false, reason: 'not_supported', message: 'Khách đã tắt nhận cuộc gọi, hãy nhắn tin cho khách.' };
     const tenant = await this.tenant(p.tenantId);
     return { ok: true, customerId: customer.id, customerName: customer.name, tenantCode: p.tenantSlug || tenant.slug, businessName: tenant.name, staffIds: [] };
   }
@@ -79,6 +111,10 @@ export class ConnectCallService {
     const db = await this.databases.pool(tenantId);
     const conversation = await store.conversationById(db, id);
     if (!conversation || conversation.dissolved_at || !(await store.isParticipant(db, id, 'customer', customerId))) throw new NotFoundException('Không tìm thấy hội thoại.');
+    if (conversation.kind === 'group') {
+      if (!(await this.activeCustomer(db, id, customerId))) throw new NotFoundException('Không tìm thấy hội thoại.');
+      return this.groupTarget(tenantId, conversation, customerId);
+    }
     if (conversation.kind !== 'direct' || conversation.customer_id !== customerId) return { ok: false, reason: 'not_supported', message: 'Chỉ gọi được trong hội thoại riêng với doanh nghiệp.' };
     const customer = await this.activeCustomer(db, id, customerId);
     if (!customer) throw new NotFoundException('Không tìm thấy hội thoại.');
@@ -104,20 +140,191 @@ export class ConnectCallService {
                 WHERE customer_id = $1 AND grantee_type = 'user' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) ORDER BY created_at`,
               [conversation.customer_id],
             )
-          ).rows.map((r) => r.grantee_id)
+          ).rows.map((r: { grantee_id: string }) => r.grantee_id)
         : [];
       candidates = [conversation.assigned_user_id, ...members, ...shared];
     } else {
-      candidates = (await db.query<{ id: string }>(ACTIVE_USERS_WITH_PERMISSION, [CONNECT_PERMISSIONS.inboxShared])).rows.map((r) => r.id);
+      candidates = (await db.query<{ id: string }>(ACTIVE_USERS_WITH_PERMISSION, [CONNECT_PERMISSIONS.inboxShared])).rows.map((r: { id: string }) => r.id);
     }
     const unique = [...new Set(candidates.map((id) => id.toLowerCase()))];
     if (unique.length === 0) return [];
     const active = new Set(
-      (await db.query<{ id: string }>(`SELECT id::text AS id FROM core_schema.users WHERE id = ANY($1::uuid[]) AND status = 'active' AND is_active = true`, [unique])).rows.map((r) =>
+      (await db.query<{ id: string }>(`SELECT id::text AS id FROM core_schema.users WHERE id = ANY($1::uuid[]) AND status = 'active' AND is_active = true`, [unique])).rows.map((r: { id: string }) =>
         r.id.toLowerCase(),
       ),
     );
     return unique.filter((id) => active.has(id)).slice(0, CONNECT_CALL_MAX_RING);
+  }
+
+  /**
+   * Gọi cả NHÓM (đợt 23/12): mọi khách đang hoạt động của nhóm + nhân viên thành viên đang hoạt động (trừ người gọi), trong trần `groupCallMax` của công ty. Nhóm đã giải
+   * tán hoặc công ty tắt gọi nhóm: `not_supported`. Nhóm chưa có khách nào: `not_supported` (gọi nội bộ dùng chat nội bộ).
+   */
+  private async groupTarget(tenantId: string, conversation: store.ConversationRow, callerId: string, tenantSlug?: string): Promise<ConnectCallTargetResponse> {
+    if (conversation.dissolved_at) return { ok: false, reason: 'not_supported', message: 'Nhóm đã giải tán, không gọi được.' };
+    const db = await this.databases.pool(tenantId);
+    const settings = await readCallSettings(db);
+    if (!settings.groupCallsEnabled) return { ok: false, reason: 'not_supported', message: 'Công ty chưa bật gọi nhóm với khách.' };
+    const members = await this.activeCustomersOf(db, conversation.id);
+    if (members.length === 0) return { ok: false, reason: 'not_supported', message: 'Nhóm chưa có khách nào tham gia.' };
+    // Khách tắt "Nhận cuộc gọi đến" không bị đổ chuông (người gọi vẫn là chính khách đó nếu khách tự gọi).
+    const off = await this.ringOff(db, members.map((c) => c.id));
+    const customers = members.filter((c) => !off.has(c.id) || c.id === callerId.toLowerCase());
+    if (customers.length === 0) return { ok: false, reason: 'not_supported', message: 'Các khách trong nhóm đã tắt nhận cuộc gọi.' };
+    const staffIds = (await this.activeStaffMembers(db, conversation.id)).filter((id) => id !== callerId.toLowerCase());
+    const names = await store.staffNames(db, staffIds);
+    const tenant = await this.tenant(tenantId);
+    const caller = customers.find((c) => c.id === callerId.toLowerCase());
+    return {
+      ok: true,
+      customerId: caller?.id ?? customers[0]!.id,
+      customerName: caller?.name ?? customers[0]!.name,
+      tenantCode: tenantSlug || tenant.slug,
+      businessName: tenant.name,
+      staffIds: staffIds.slice(0, settings.groupCallMax),
+      group: true,
+      customers: customers.slice(0, settings.groupCallMax),
+      maxParticipants: settings.groupCallMax,
+      conversationTitle: conversation.title,
+      staffNames: Object.fromEntries(staffIds.map((id) => [id, names.get(id) ?? 'Nhân viên'])),
+    };
+  }
+
+  /**
+   * NHÂN VIÊN đang trong cuộc gọi mời thêm người (`GET platform/v1/connect/chat/conversations/:id/call-add-check`, cookie của chính họ): hội thoại trong phạm vi (404),
+   * công ty bật gọi nhóm. Khách hợp lệ = khách đang hoạt động của hội thoại; nhân viên hợp lệ = người dùng đang hoạt động của công ty.
+   */
+  async staffAddCheck(p: StaffPrincipal, conversationId: string, userIds: readonly string[], customerIds: readonly string[]): Promise<ConnectCallAddCheckResponse> {
+    const { viewer } = await this.staff.chatFor(p);
+    const access = await this.chat.access(p.tenantId, viewer, conversationId);
+    const db = await this.databases.pool(p.tenantId);
+    const settings = await readCallSettings(db);
+    if (!settings.groupCallsEnabled) return { ok: false, reason: 'not_supported', message: 'Công ty chưa bật gọi nhóm với khách.' };
+    const customers = (await this.activeCustomersOf(db, access.conversation.id)).filter((c) => customerIds.includes(c.id));
+    const staff = await this.activeUsers(db, userIds.filter((id) => id !== p.userId.toLowerCase()));
+    return { ok: true, staff, customers, maxParticipants: settings.groupCallMax };
+  }
+
+  /**
+   * KHÁCH đang trong cuộc gọi mời thêm người (đường nội bộ). Khách phải là thành viên đang hoạt động (404); công ty bật gọi nhóm VÀ cho khách thêm người. Chỉ người của
+   * CHÍNH hội thoại: khách khác đang hoạt động, nhân viên khách đã thấy (phụ trách, thành viên, người đã nhắn trong hội thoại).
+   */
+  async customerAddCheck(tenantId: string, customerId: string, conversationId: string, userIds: readonly string[], customerIds: readonly string[]): Promise<ConnectCallAddCheckResponse> {
+    const db = await this.databases.pool(tenantId);
+    const conversation = await this.customerConversation(db, customerId, conversationId);
+    const settings = await readCallSettings(db);
+    if (!settings.groupCallsEnabled) return { ok: false, reason: 'not_supported', message: 'Doanh nghiệp chưa bật gọi nhóm.' };
+    if (!settings.customerAddPeople) return { ok: false, reason: 'forbidden', message: 'Doanh nghiệp chưa cho khách thêm người vào cuộc gọi.' };
+    const customers = (await this.activeCustomersOf(db, conversation.id)).filter((c) => c.id !== customerId && customerIds.includes(c.id));
+    const visible = await this.staffVisibleToCustomer(db, conversation);
+    const staff = await this.activeUsers(db, userIds.filter((id) => visible.has(id)));
+    return { ok: true, staff, customers, maxParticipants: settings.groupCallMax };
+  }
+
+  /** Danh sách "👥 Thêm người" của NHÂN VIÊN: khách của hội thoại, thành viên nhân viên, và (khi gõ từ 2 ký tự) nhân viên đang hoạt động của công ty. */
+  async staffCandidates(p: StaffPrincipal, conversationId: string, q?: string): Promise<ConnectCallCandidates> {
+    const { viewer } = await this.staff.chatFor(p);
+    const access = await this.chat.access(p.tenantId, viewer, conversationId);
+    const db = await this.databases.pool(p.tenantId);
+    const settings = await readCallSettings(db);
+    if (!settings.groupCallsEnabled) return { enabled: false, maxParticipants: 2, staff: [], customers: [] };
+    const customers = await this.activeCustomersOf(db, access.conversation.id);
+    const memberIds = (await this.activeStaffMembers(db, access.conversation.id)).filter((id) => id !== p.userId.toLowerCase());
+    const members = await this.activeUsers(db, memberIds);
+    const term = typeof q === 'string' ? q.trim().slice(0, 60) : '';
+    const others =
+      term.length >= 2
+        ? (
+            await db.query<{ id: string; name: string }>(
+              `SELECT id::text AS id, coalesce(nullif(btrim(full_name), ''), email, 'Nhân viên') AS name FROM core_schema.users
+                WHERE status = 'active' AND is_active = true AND id <> $1 AND NOT (id = ANY($2::uuid[]))
+                  AND (full_name ILIKE '%' || $3 || '%' OR email ILIKE '%' || $3 || '%')
+                ORDER BY full_name NULLS LAST LIMIT 20`,
+              [p.userId, memberIds, term.replace(/[%_\\]/g, (c) => `\\${c}`)],
+            )
+          ).rows.map((r: { id: string; name: string }) => ({ id: r.id.toLowerCase(), name: r.name }))
+        : [];
+    const staff = [...members.map((m) => candidate('staff', m, true)), ...others.map((m: { id: string; name: string }) => candidate('staff', m, false))];
+    return { enabled: true, maxParticipants: settings.groupCallMax, staff, customers: customers.map((c) => candidate('customer', c, true)) };
+  }
+
+  /** Danh sách "👥 Thêm người" của KHÁCH: khách khác của hội thoại và nhân viên khách đã thấy. Không lộ nhân viên nào khác. */
+  async customerCandidates(tenantId: string, customerId: string, conversationId: string): Promise<ConnectCallCandidates> {
+    const db = await this.databases.pool(tenantId);
+    const conversation = await this.customerConversation(db, customerId, conversationId);
+    const settings = await readCallSettings(db);
+    if (!settings.groupCallsEnabled || !settings.customerAddPeople) return { enabled: false, maxParticipants: 2, staff: [], customers: [] };
+    const customers = (await this.activeCustomersOf(db, conversation.id)).filter((c) => c.id !== customerId);
+    const staff = await this.activeUsers(db, [...(await this.staffVisibleToCustomer(db, conversation))]);
+    return {
+      enabled: true,
+      maxParticipants: settings.groupCallMax,
+      // Bản của khách: không có chức danh/đơn vị của nhân viên.
+      staff: staff.map((s) => ({ ...candidate('staff', s, true), subtitle: null })),
+      customers: customers.map((c) => ({ ...candidate('customer', c, true), subtitle: null })),
+    };
+  }
+
+  /** Hội thoại của khách (đang là thành viên, chưa giải tán); không thì 404 chung. */
+  private async customerConversation(db: store.Db, customerId: string, conversationId: string): Promise<store.ConversationRow> {
+    const id = requireUuid(conversationId, 'Mã hội thoại');
+    const conversation = await store.conversationById(db, id);
+    if (!conversation || conversation.dissolved_at || !(await store.isParticipant(db, id, 'customer', customerId))) throw new NotFoundException('Không tìm thấy hội thoại.');
+    return conversation;
+  }
+
+  /** Khách đã tắt "Nhận cuộc gọi đến" (thiết bị mặc định của khách, bảng 0078; chưa có bảng = không ai tắt). */
+  private async ringOff(db: store.Db, customerIds: readonly string[]): Promise<Set<string>> {
+    if (customerIds.length === 0 || !(await goiHopTablesReady(db))) return new Set();
+    const rows = (
+      await db.query<{ customer_id: string }>(`SELECT customer_id::text AS customer_id FROM connect_schema.customer_call_prefs WHERE customer_id = ANY($1::uuid[]) AND ring_enabled = false`, [customerIds])
+    ).rows;
+    return new Set(rows.map((r: { customer_id: string }) => r.customer_id.toLowerCase()));
+  }
+
+  /** Khách đang hoạt động (đã vào, không bị chặn/rời) của hội thoại, theo thứ tự vào. */
+  private async activeCustomersOf(db: store.Db, conversationId: string): Promise<{ id: string; name: string }[]> {
+    const rows = (
+      await db.query<{ id: string; display_name: string }>(
+        `SELECT ca.id::text AS id, ca.display_name FROM connect_schema.participants p
+           JOIN connect_schema.customer_accounts ca ON ca.id = p.participant_id
+          WHERE p.conversation_id = $1 AND p.participant_type = 'customer' AND p.left_at IS NULL AND ca.status = 'active' AND ca.joined_at IS NOT NULL
+          ORDER BY p.joined_at LIMIT 100`,
+        [conversationId],
+      )
+    ).rows;
+    return rows.map((r: { id: string; display_name: string }) => ({ id: r.id.toLowerCase(), name: r.display_name }));
+  }
+
+  /** Nhân viên thành viên (chưa rời) của hội thoại. */
+  private async activeStaffMembers(db: store.Db, conversationId: string): Promise<string[]> {
+    return (await store.activeParticipants(db, conversationId)).filter((m) => m.participant_type === 'staff').map((m) => m.participant_id.toLowerCase());
+  }
+
+  /** Người dùng đang hoạt động trong danh sách (kèm tên). */
+  private async activeUsers(db: store.Db, ids: readonly string[]): Promise<{ id: string; name: string }[]> {
+    const unique = [...new Set(ids.map((id) => id.toLowerCase()))];
+    if (unique.length === 0) return [];
+    const rows = (
+      await db.query<{ id: string; name: string }>(
+        `SELECT id::text AS id, coalesce(nullif(btrim(full_name), ''), email, 'Nhân viên') AS name FROM core_schema.users WHERE id = ANY($1::uuid[]) AND status = 'active' AND is_active = true`,
+        [unique],
+      )
+    ).rows;
+    const byId = new Map<string, string>(rows.map((r: { id: string; name: string }) => [r.id.toLowerCase(), r.name]));
+    return unique.filter((id) => byId.has(id)).map((id) => ({ id, name: byId.get(id)! }));
+  }
+
+  /** Nhân viên khách đã thấy trong hội thoại: người phụ trách / chủ hội thoại riêng, thành viên nhân viên, người đã nhắn. */
+  private async staffVisibleToCustomer(db: store.Db, conversation: store.ConversationRow): Promise<Set<string>> {
+    const senders = (
+      await db.query<{ sender_id: string }>(
+        `SELECT DISTINCT sender_id::text AS sender_id FROM connect_schema.messages WHERE conversation_id = $1 AND sender_type = 'staff' AND sender_id IS NOT NULL LIMIT 200`,
+        [conversation.id],
+      )
+    ).rows.map((r: { sender_id: string }) => r.sender_id.toLowerCase());
+    const members = await this.activeStaffMembers(db, conversation.id);
+    return new Set([...(conversation.peer_staff_id ? [conversation.peer_staff_id.toLowerCase()] : []), ...(conversation.assigned_user_id ? [conversation.assigned_user_id.toLowerCase()] : []), ...members, ...senders]);
   }
 
   /** Khách đã vào kênh (không "chờ tham gia"), đang hoạt động và còn là thành viên hội thoại. */
@@ -137,4 +344,8 @@ export class ConnectCallService {
     const tenant = await this.tenants.tenantById(tenantId).catch(() => null);
     return { slug: tenant?.slug ?? '', name: tenant?.name ?? 'Doanh nghiệp' };
   }
+}
+
+function candidate(type: 'staff' | 'customer', person: { id: string; name: string }, member: boolean): ConnectCallCandidate {
+  return { type, id: person.id, name: person.name, subtitle: null, member };
 }

@@ -26,6 +26,7 @@ import styles from './connect.module.css';
 import { connectDisplayName, connectRealName } from './display-name';
 import { GroupPanel } from './group-panel';
 import { ErpProfileSection } from './erp-profile';
+import { ConnectCallHistory } from './call/connect-call-history';
 import { StaffGroupLinks } from './staff-group-manage';
 import { SharedSections } from './shared-sections';
 import { GroupDialog, PersonPicker, ReentryDialog, ResendDialog, SHARE_LABELS } from './staff-contact';
@@ -275,6 +276,10 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
 
       {/* Hồ sơ ERP: bản ghi tạo từ chat này + nút "Tạo ticket từ chat" (W5, mẫu màn 7); tự ẩn khi không có quyền. */}
       <WorkTicketSection conversationId={conversation.id} onOpenConversation={onOpen} />
+      {/* Lịch sử gọi của khách (mẫu màn 13 "lưu vào hồ sơ khách hàng ERP"); phần W4 gắn cùng component vào khối "Hồ sơ ERP". */}
+      <ChatInfoSection title="Lịch sử gọi" defaultOpen={false}>
+        <ConnectCallHistory {...(!group && conversation.customer ? { customerId: conversation.customer.id } : { conversationId: conversation.id })} compact />
+      </ChatInfoSection>
 
       {caps.canManage ? (
         <ChatInfoSection title="Ghi chú nội bộ">

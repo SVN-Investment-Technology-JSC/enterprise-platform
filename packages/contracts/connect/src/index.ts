@@ -8,3 +8,4 @@ export * from './lib/connect-settings.js';
 export * from './lib/connect-message-actions.js';
 export * from './lib/connect-crm.js';
 export * from './lib/connect-work.js';
+export * from './lib/connect-goi-hop.js';

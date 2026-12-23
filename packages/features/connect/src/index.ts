@@ -26,3 +26,12 @@ export { customerCrmApi, erpCardApi, staffCrmApi, type ConnectCrmCapabilities } 
 export { WorkDialog } from './lib/work/work-dialog';
 export { WorkHub } from './lib/work/work-hub';
 export { WorkTicketSection } from './lib/work/work-ticket';
+// Gọi nhóm, lịch sử gọi, họp online với khách (đợt mẫu 23/12, phần W6; mẫu màn 13, 14).
+export { ConnectCallHistory, callLogSummaryText, callLogText } from './lib/call/connect-call-history';
+export { CustomerCallScreen } from './lib/call/customer-call';
+export { CustomerMeetingsPage, MeetingForm, MeetingListCard } from './lib/meetings/customer-meetings-page';
+export { CustomerMeetingRoom } from './lib/meetings/customer-meeting-room';
+export { ConnectMeetingCard } from './lib/meetings/meeting-card';
+export { StaffMeetingDialog } from './lib/meetings/staff-meeting-dialog';
+export { StaffCallSettingsSection } from './lib/meetings/staff-call-settings';
+export { customerMeetingsApi, staffMeetingsApi, customerMeetingPath, type CustomerMeetingsApi, type StaffMeetingsApi } from './lib/meetings/connect-meetings-api';

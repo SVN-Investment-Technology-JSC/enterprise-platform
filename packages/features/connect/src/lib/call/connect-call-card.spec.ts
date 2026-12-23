@@ -44,4 +44,17 @@ describe('Chữ thẻ cuộc gọi Connect theo phía người xem', () => {
     expect(connectCallCardText({ ...staffCall, endReason: 'busy' }, 'staff').title).toBe('Khách đang bận');
     expect(connectCallCardText({ ...staffCall, endReason: 'cancelled' }, 'staff').title).toBe('Bạn đã hủy');
   });
+
+  it('cuộc gọi nhóm: "Cuộc gọi nhóm · n người" khi có người nghe, "Cuộc gọi nhóm nhỡ" khi không ai nghe', () => {
+    const group = { ...base, mode: 'room' as const, group: true, callerType: 'staff' as const, joinedCount: 4, answeredAt: '2026-12-18T01:00:03.000Z', durationSeconds: 312, endReason: 'hangup' as const };
+    expect(connectCallCardText(group, 'customer')).toMatchObject({ title: 'Cuộc gọi nhóm · 4 người', detail: 'Cuộc gọi thoại · 5 phút 12 giây', tone: 'normal' });
+    expect(connectCallCardText(group, 'staff').title).toBe('Cuộc gọi nhóm · 4 người');
+    const missed = { ...group, answeredAt: null, durationSeconds: 0, endReason: 'timeout' as const };
+    expect(connectCallCardText(missed, 'customer')).toMatchObject({ title: 'Cuộc gọi nhóm nhỡ', tone: 'missed' });
+    expect(connectCallCardText(missed, 'staff')).toMatchObject({ title: 'Không ai trả lời', detail: 'Cuộc gọi nhóm thoại' });
+  });
+
+  it('thẻ 1-1 cũ (không có group/mode room) giữ nguyên chữ', () => {
+    expect(connectCallCardText({ ...base, joinedCount: 2 }, 'staff').title).toBe('Cuộc gọi nhỡ');
+  });
 });

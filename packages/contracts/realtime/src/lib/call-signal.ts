@@ -81,6 +81,20 @@ export interface CallConnectRef {
   /** Mã doanh nghiệp (app khách chọn đúng thẻ trong "ví") và tên doanh nghiệp (khách hiển thị). */
   readonly tenantCode: string;
   readonly businessName: string;
+  /**
+   * Cuộc gọi NHÓM (đợt 23/12, mẫu màn 13 "👥 Thêm người"): gọi trong hội thoại nhóm Connect, hoặc cuộc 1-1 đã được thêm người. Vắng/false = 1-1 như cũ
+   * (`mode: 'pair'`, tối đa hai người). Bản app cũ không biết thì vẫn chạy (chỉ thấy người bên kia đầu tiên).
+   */
+  readonly group?: boolean;
+  /** Loại hội thoại Connect của cuộc gọi; vắng = `direct` (bản ghi cũ). */
+  readonly conversationKind?: 'direct' | 'group';
+  /** MỌI tài khoản khách trong cuộc (gồm `customerId`); vắng = chỉ `customerId`. Khách chỉ thao tác được cuộc có mình trong danh sách này. */
+  readonly customerIds?: readonly string[];
+  /**
+   * Tên hiển thị của người trong cuộc (khách và nhân viên) để vẽ lưới người tham gia và màn đổ chuông. Bản gửi cho KHÁCH chỉ giữ tên của người khách được thấy
+   * (khách khác trong cuộc, nhân viên đã gọi/đã vào); không bao giờ có tên nhân viên chỉ đang được đổ chuông.
+   */
+  readonly names?: Readonly<Record<string, string>>;
 }
 
 /** Ảnh chụp trạng thái cuộc gọi (sự kiện `call.state`, và phần thân của `call.incoming`). Máy chủ là nguồn sự thật. */
@@ -99,6 +113,11 @@ export interface CallState {
    * Khách không làm chủ phòng, không mời ai, không ghi âm; phòng chỉ mở khi có người trong công ty, và đóng khi người trong công ty cuối cùng rời.
    */
   readonly guests?: Readonly<Record<string, string>>;
+  /**
+   * KHÁCH HÀNG SVN Connect đang/đã ở trong phòng họp này (vào bằng thẻ khách `cx1` qua cuộc họp gắn hội thoại, mẫu màn 14). Mỗi id cũng nằm trong `guests` (kèm tên).
+   * Khác khách vào bằng link: tín hiệu tới họ đi phòng riêng của khách Connect; thẻ LiveKit chỉ vào đúng phòng này.
+   */
+  readonly connectGuests?: readonly string[];
   readonly media: CallMedia;
   /** Người bấm gọi. */
   readonly initiatorId: string;
@@ -191,10 +210,16 @@ export interface CallEndMessage {
   readonly all?: boolean;
 }
 
-/** Chủ phòng mời thêm người (cùng công ty) vào cuộc gọi đang diễn ra. */
+/**
+ * Chủ phòng mời thêm người (cùng công ty) vào cuộc gọi đang diễn ra. Cuộc gọi SVN Connect (`call.connect`): người ĐANG trong cuộc (nhân viên, hoặc khách khi công ty
+ * cho phép) mời thêm nhân viên (`userIds`) và/hoặc khách của hội thoại (`customerIds`); cuộc trở thành cuộc nhóm (`connect.group`). Khách dùng socket `call.add`
+ * hoặc REST `POST /api/connect/v1/calls/:callId/add`.
+ */
 export interface CallAddMessage {
   readonly callId: string;
   readonly userIds: readonly string[];
+  /** Chỉ cuộc gọi Connect: tài khoản khách (thành viên hội thoại) mời thêm. */
+  readonly customerIds?: readonly string[];
 }
 
 export const CALL_MODERATE_ACTIONS = ['mute', 'kick', 'make-host'] as const;
@@ -283,8 +308,11 @@ export type CallStartResponse =
   | { readonly ok: true; readonly call: CallState; readonly token: CallTokenResponse }
   | CallRestFailure;
 
-/** Thao tác REST trên một cuộc gọi. `events`: mốc đo đạc phía máy khách (`CallClientEventsRequest` trong `call-telemetry.ts`). */
-export type CallRestAction = 'accept' | 'decline' | 'end' | 'heartbeat' | 'token' | 'recording' | 'events';
+/**
+ * Thao tác REST trên một cuộc gọi. `events`: mốc đo đạc phía máy khách (`CallClientEventsRequest` trong `call-telemetry.ts`). `add`: chỉ cuộc gọi của KHÁCH
+ * (`/api/connect/v1/calls/:id/add`, thân {@link CallAddMessage} không cần `callId`).
+ */
+export type CallRestAction = 'accept' | 'decline' | 'end' | 'heartbeat' | 'token' | 'recording' | 'events' | 'add';
 
 /** Đường REST của một thao tác trên một cuộc gọi. */
 export function callRestPath(callId: string, action: CallRestAction): string {

@@ -35,6 +35,7 @@ import {
   type CallState,
   type ConnectCallEndedParticipant,
   type ConnectCallEndedPayload,
+  type ConnectMeetingRoomParticipant,
   type RealtimeEventEnvelope,
   type RealtimeServerEvent,
 } from '@enterprise-platform/contracts-realtime';
@@ -44,9 +45,11 @@ import type {
   CallMediaAdmin,
   CallPushPort,
   CallRingDevices,
+  ConnectCallAddCheck,
   ConnectCallDirectory,
   ConnectCallEventsPort,
   ConnectCallTarget,
+  ConnectMeetingAccess,
   MeetingDirectoryClient,
 } from './realtime-call-ports';
 import type { MeetingGuest, MeetingGuestDirectory, MeetingGuestLookup } from './realtime-meeting-guests';
@@ -143,6 +146,10 @@ export const CONNECT_CUSTOMER_CALLS_PER_MINUTE = 3;
 export const CONNECT_CUSTOMER_CALLS_PER_HOUR = 20;
 /** Thẻ LiveKit của khách sống tối đa chừng này (giây): chỉ dùng để VÀO phòng; rớt hẳn thì xin lại. */
 export const CONNECT_CUSTOMER_TOKEN_TTL_SECONDS = 600;
+/** Trần số người cuộc gọi nhóm với khách khi api chưa gửi cài đặt của công ty (`connect_schema.call_settings.group_call_max`). */
+export const CONNECT_GROUP_CALL_DEFAULT_MAX = 8;
+/** Tối đa chừng này người mời thêm mỗi lần bấm "Thêm người" ở cuộc gọi với khách. */
+const CONNECT_ADD_PER_REQUEST = 20;
 const CONNECT_NOT_FOUND = 'Cuộc gọi không còn.';
 
 /** Phiên "giả" của khách để dùng lại máy trạng thái (chỉ `tenantId`/`userId` được đọc). Không có quyền gì. */
@@ -161,31 +168,72 @@ export function connectCustomerPrincipal(customer: ConnectCustomerCaller): Tenan
   };
 }
 
-/** Người này là KHÁCH của cuộc gọi Connect. */
-function isConnectCustomer(call: Pick<CallState, 'connect'>, userId: string): boolean {
-  return Boolean(call.connect && call.connect.customerId.toLowerCase() === userId.toLowerCase());
+/** Mọi tài khoản khách của một cuộc gọi Connect (khách chính + khách của cuộc nhóm), chữ thường. */
+export function connectCustomerIdsOf(connect: Pick<CallConnectRef, 'customerId' | 'customerIds'>): string[] {
+  return [...new Set([connect.customerId, ...(connect.customerIds ?? [])].map((id) => id.toLowerCase()))];
 }
 
 /**
- * Bản cuộc gọi Connect gửi cho KHÁCH: chỉ có khách và nhân viên đã gọi / đã nhận máy (không lộ danh sách nhân viên đang được đổ chuông, đã từ chối,
- * đang bận). Không có các khối của họp/khách họp.
+ * Người này là KHÁCH SVN Connect của cuộc gọi: khách của cuộc gọi Connect (1-1 hoặc nhóm), hoặc khách hàng Connect đã vào phòng họp (`connectGuests`). Tín hiệu tới
+ * họ đi phòng riêng của khách; họ chỉ thao tác được cuộc có chính mình ở đây.
+ */
+function isConnectCustomer(call: Pick<CallState, 'connect' | 'connectGuests'>, userId: string): boolean {
+  const id = userId.toLowerCase();
+  if (call.connectGuests?.some((guest) => guest.toLowerCase() === id)) return true;
+  if (!call.connect) return false;
+  return call.connect.customerId.toLowerCase() === id || Boolean(call.connect.customerIds?.some((customer) => customer.toLowerCase() === id));
+}
+
+/**
+ * Bản cuộc gọi Connect gửi cho KHÁCH: chỉ có các khách của cuộc và nhân viên đã gọi / đã nhận máy (không lộ danh sách nhân viên đang được đổ chuông, đã từ chối,
+ * đang bận); `names` chỉ giữ tên của người khách được thấy. Không có các khối của họp/khách họp. Phòng họp có khách Connect: xem {@link connectMeetingCustomerView}.
  */
 export function connectCustomerView(call: CallState): CallState {
+  if (call.meeting && call.connectGuests?.length) return connectMeetingCustomerView(call);
   if (!call.connect) return call;
   const customerId = call.connect.customerId;
+  const customers = new Set(connectCustomerIdsOf(call.connect));
   const visible = (p: CallParticipant) =>
-    p.userId === customerId || p.userId === call.initiatorId || p.status === 'joined' || (p.status === 'left' && Boolean(p.joinedAt));
+    customers.has(p.userId.toLowerCase()) || p.userId === call.initiatorId || p.status === 'joined' || (p.status === 'left' && Boolean(p.joinedAt));
   const participants = call.participants.filter(visible);
+  const shown = new Set(participants.map((p) => p.userId.toLowerCase()));
+  const names = call.connect.names
+    ? Object.fromEntries(Object.entries(call.connect.names).filter(([id]) => shown.has(id.toLowerCase())))
+    : undefined;
   const view: CallState = {
     ...call,
+    connect: { ...call.connect, ...(names ? { names } : {}) },
     hostId: participants.some((p) => p.userId === call.hostId) ? call.hostId : customerId,
     participants,
   };
-  const { kicked, guests, meeting, ...rest } = view;
+  const { kicked, guests, meeting, connectGuests, ...rest } = view;
   void kicked;
   void guests;
   void meeting;
+  void connectGuests;
   return rest;
+}
+
+/**
+ * Bản PHÒNG HỌP gửi cho khách hàng Connect đang ở trong phòng (mẫu màn 14): người đang trong phòng (và chính các khách Connect), tên khách (`guests`); KHÔNG có mã
+ * link họp (mã là bí mật của nhân viên), không có danh sách bị mời ra.
+ */
+export function connectMeetingCustomerView(call: CallState): CallState {
+  const customers = new Set((call.connectGuests ?? []).map((id) => id.toLowerCase()));
+  const participants = call.participants.filter((p) => p.status === 'joined' || p.status === 'invited' || customers.has(p.userId.toLowerCase()));
+  const { kicked, ...rest } = call;
+  void kicked;
+  return { ...rest, ...(call.meeting ? { meeting: { ...call.meeting, code: '' } } : {}), participants };
+}
+
+/** Tên hiển thị của khách trong cuộc (thẻ LiveKit, lưới người tham gia). */
+export function connectCustomerName(call: CallState, customerId: string): string {
+  const id = customerId.toLowerCase();
+  const guest = call.guests ? Object.entries(call.guests).find(([key]) => key.toLowerCase() === id)?.[1] : undefined;
+  if (guest) return guest;
+  const named = call.connect?.names ? Object.entries(call.connect.names).find(([key]) => key.toLowerCase() === id)?.[1] : undefined;
+  if (named) return named;
+  return call.connect && call.connect.customerId.toLowerCase() === id ? call.connect.customerName || 'Khách' : 'Khách';
 }
 
 const CONNECT_TARGET_FAILURES: Record<Exclude<ConnectCallTarget, { ok: true }>['reason'], [CallErrorCode, string]> = {
@@ -344,7 +392,8 @@ function settle(call: CallState, at: string): CallState {
   const invited = countOf(current, 'invited');
   if (joined.length === 0) return finish(current, 'hangup', at);
   if (invited === 0 && joined.length < 2) {
-    if (current.status === 'active') return current.mode === 'pair' ? finish(current, 'hangup', at) : current;
+    // Cuộc gọi với khách (kể cả đã thêm người) không bao giờ thành phòng một người: còn một người là kết thúc.
+    if (current.status === 'active') return current.mode === 'pair' || current.connect ? finish(current, 'hangup', at) : current;
     // Chưa ai nhận: nói rõ vì sao (từ chối / không bắt máy / đang bận).
     const reason: CallEndReason =
       countOf(current, 'declined') > 0 ? 'declined' : countOf(current, 'missed') > 0 ? 'timeout' : 'busy';
@@ -743,19 +792,42 @@ export class RealtimeCalls {
       return fail(error, target.message || message);
     }
     if (caller.kind === 'customer' && target.customerId.toLowerCase() !== callerId.toLowerCase()) return fail('not_found', 'Không tìm thấy hội thoại.');
-    const invitees =
-      caller.kind === 'staff'
+    const group = target.group === true;
+    const self = callerId.toLowerCase();
+    // Cuộc NHÓM (hội thoại nhóm): đổ chuông mọi khách đang hoạt động và nhân viên thành viên của nhóm (trừ người gọi), trong trần số người của công ty.
+    const groupMax = group ? Math.max(2, Math.min(await this.ceiling(tenantId), target.maxParticipants ?? CONNECT_GROUP_CALL_DEFAULT_MAX)) : 2;
+    const groupCustomers = group ? (target.customers ?? []).map((c) => ({ id: c.id.toLowerCase(), name: c.name })) : [];
+    const invitees = group
+      ? [...new Set([...groupCustomers.map((c) => c.id), ...target.staffIds.map((id) => id.toLowerCase())])].filter((id) => id !== self).slice(0, groupMax - 1)
+      : caller.kind === 'staff'
         ? [target.customerId]
-        : [...new Set(target.staffIds.map((id) => id.toLowerCase()))].filter((id) => id !== callerId.toLowerCase()).slice(0, 20);
-    if (invitees.length === 0) return fail('unavailable', 'Chưa có nhân viên nhận cuộc gọi lúc này, bạn hãy nhắn tin.');
+        : [...new Set(target.staffIds.map((id) => id.toLowerCase()))].filter((id) => id !== self).slice(0, 20);
+    if (invitees.length === 0) {
+      return fail('unavailable', group ? 'Nhóm chưa có ai khác để gọi.' : 'Chưa có nhân viên nhận cuộc gọi lúc này, bạn hãy nhắn tin.');
+    }
+    const callerName = caller.kind === 'staff' ? caller.principal.displayName || caller.principal.email || 'Nhân viên' : target.customerName || 'Khách';
+    const customerIds = group ? [...new Set([...(caller.kind === 'customer' ? [self] : []), ...groupCustomers.map((c) => c.id)])] : [target.customerId];
     const connect: CallConnectRef = {
       conversationId,
-      customerId: target.customerId,
-      customerName: target.customerName || 'Khách',
-      staffName: caller.kind === 'staff' ? caller.principal.displayName || caller.principal.email || 'Nhân viên' : null,
+      customerId: group ? (caller.kind === 'customer' ? self : (customerIds[0] ?? target.customerId)) : target.customerId,
+      // Cuộc nhóm: nhân viên được đổ chuông thấy tên NHÓM (tên từng khách nằm ở `names`).
+      customerName: (group ? target.conversationTitle || target.customerName : target.customerName) || 'Khách',
+      staffName: caller.kind === 'staff' ? callerName : null,
       callerType: caller.kind,
       tenantCode: target.tenantCode,
       businessName: target.businessName,
+      ...(group
+        ? {
+            group: true,
+            conversationKind: 'group' as const,
+            customerIds,
+            names: {
+              ...Object.fromEntries(groupCustomers.map((c) => [c.id, c.name])),
+              ...(target.staffNames ?? {}),
+              [self]: callerName,
+            },
+          }
+        : {}),
     };
 
     const callId = randomUUID();
@@ -770,7 +842,7 @@ export class RealtimeCalls {
       participants.push(other === null ? { userId, status: 'invited', invitedAt: startedAt } : { userId, status: 'busy' });
       if (other === null) ringing.push(userId);
     }
-    const base = { callId, connect, media, initiatorId: callerId, hostId: callerId, mode: 'pair' as const, maxParticipants: 2, startedAt };
+    const base = { callId, connect, media, initiatorId: callerId, hostId: callerId, mode: 'pair' as const, maxParticipants: groupMax, startedAt };
     if (ringing.length === 0) {
       await this.store.releaseUser(tenantId, callerId, callId);
       const busyCall: CallState = {
@@ -783,7 +855,7 @@ export class RealtimeCalls {
       this.logEnded(tenantId, busyCall);
       this.lifecycle('call.invite', { tenantId, callId, userId: callerId, media, connect: caller.kind, outcome: 'busy', busy: invitees.length });
       await this.broadcastState(tenantId, busyCall, emit, [callerId]);
-      return fail('busy', caller.kind === 'staff' ? 'Khách đang trong một cuộc gọi khác.' : 'Nhân viên đang bận, bạn hãy thử lại sau hoặc nhắn tin.');
+      return fail('busy', group ? 'Mọi người trong nhóm đều đang bận.' : caller.kind === 'staff' ? 'Khách đang trong một cuộc gọi khác.' : 'Nhân viên đang bận, bạn hãy thử lại sau hoặc nhắn tin.');
     }
     const call: CallState = { ...base, status: 'ringing', participants };
     await this.store.create(tenantId, call, CALL_RECORD_TTL_MS);
@@ -864,6 +936,170 @@ export class RealtimeCalls {
         .filter((item) => isConnectCustomer(item.call, customer.customerId))
         .map((item) => ({ call: connectCustomerView(item.call), ringTimeoutMs: item.ringTimeoutMs, ringOn: 'all' as const })),
     };
+  }
+
+  /** KHÁCH đang trong cuộc gọi Connect mời thêm người của hội thoại (socket `call.add` của khách / REST `POST /api/connect/v1/calls/:id/add`). */
+  async customerAdd(customer: ConnectCustomerCaller, raw: unknown, emit: CallEmitter): Promise<CallAck> {
+    const call = await this.customerCall(customer, raw);
+    if ('ok' in call) return call;
+    if (call.meeting) return fail('not_supported', 'Khách không mời thêm người vào phòng họp.');
+    return RealtimeCalls.customerAck(await this.connectAdd({ kind: 'customer', customer }, call, raw, emit));
+  }
+
+  /**
+   * "👥 Thêm người" (mẫu màn 13) trong cuộc gọi SVN Connect: người ĐANG trong cuộc (nhân viên; khách khi công ty bật `customerAddPeople`) mời thêm nhân viên
+   * (`userIds`) và/hoặc khách của hội thoại (`customerIds`). api quyết ai hợp lệ (người gọi là nhân viên: cookie của chính họ + phạm vi hội thoại; khách: chỉ người
+   * của chính hội thoại) và trần số người theo cài đặt công ty. Cuộc thành cuộc nhóm (`connect.group`, `mode: 'room'`); người được mời đổ chuông như cuộc gọi đến
+   * (khách: socket + đẩy tới mọi thiết bị; nhân viên: socket + đẩy cuộc gọi nội bộ). Người đang bận ở cuộc khác thì bỏ qua.
+   */
+  private async connectAdd(actor: ConnectCaller, current: CallState, raw: unknown, emit: CallEmitter): Promise<CallAck> {
+    const connect = current.connect;
+    if (!connect || !this.connectDirectory) return fail('not_supported', 'Cuộc gọi này không mời thêm được.');
+    const tenantId = actor.kind === 'staff' ? actor.principal.tenantId : actor.customer.tenantId;
+    const actorId = (actor.kind === 'staff' ? actor.principal.userId : actor.customer.customerId).toLowerCase();
+    const body = objectOf(raw);
+    const ids = (key: string) => (Array.isArray(body[key]) ? (body[key] as unknown[]).map(parseUuid) : []);
+    const rawUsers = ids('userIds');
+    const rawCustomers = ids('customerIds');
+    if (rawUsers.some((id) => id === undefined) || rawCustomers.some((id) => id === undefined)) return fail('invalid', 'Danh sách người mời không hợp lệ.');
+    const userIds = [...new Set((rawUsers as string[]).map((id) => id.toLowerCase()))].filter((id) => id !== actorId);
+    const customerIds = [...new Set((rawCustomers as string[]).map((id) => id.toLowerCase()))].filter((id) => id !== actorId);
+    if (userIds.length + customerIds.length === 0 || userIds.length + customerIds.length > CONNECT_ADD_PER_REQUEST) return fail('invalid', 'Danh sách người mời không hợp lệ.');
+    if (current.status === 'ended') return fail('ended', 'Cuộc gọi đã kết thúc.');
+    if (current.participants.find((p) => p.userId.toLowerCase() === actorId)?.status !== 'joined') {
+      return fail('forbidden', 'Bạn cần đang ở trong cuộc gọi mới mời thêm được người.');
+    }
+    if (!this.allowInvite(actorId)) return fail('rate_limited', 'Bạn mời quá nhiều lần, vui lòng thử lại sau ít phút.');
+    const checker =
+      actor.kind === 'staff'
+        ? this.connectDirectory.staffAddCheck?.bind(this.connectDirectory, actor.cookieHeader, connect.conversationId, userIds, customerIds)
+        : this.connectDirectory.customerAddCheck?.bind(this.connectDirectory, tenantId, actorId, connect.conversationId, userIds, customerIds);
+    if (!checker) return fail('not_supported', 'Chưa mời thêm người được trên hệ thống này.');
+    let check: ConnectCallAddCheck;
+    try {
+      check = await checker();
+    } catch {
+      check = { ok: false, reason: 'unavailable' };
+    }
+    if (!check.ok) {
+      const messages: Record<string, [CallErrorCode, string]> = {
+        not_found: ['not_found', 'Không tìm thấy hội thoại.'],
+        not_supported: ['not_supported', 'Công ty chưa bật gọi nhóm với khách.'],
+        forbidden: ['forbidden', 'Bạn không mời được những người này.'],
+        unavailable: ['unavailable', 'Chưa kiểm tra được danh sách, vui lòng thử lại.'],
+      };
+      const [error, message] = messages[check.reason] ?? messages['unavailable']!;
+      this.lifecycle('call.add', { tenantId, callId: current.callId, userId: actorId, connect: actor.kind, ok: false, reason: check.reason });
+      return fail(error, check.message || message);
+    }
+    const valid = [...check.staff, ...check.customers].map((p) => ({ ...p, id: p.id.toLowerCase() }));
+    if (valid.length === 0) return fail('forbidden', 'Không mời được những người này.');
+    const holdMs = this.ringTimeoutMs + 15_000;
+    const at = new Date(this.now()).toISOString();
+    const claimed: string[] = [];
+    for (const person of valid) {
+      const status = statusOf(current, person.id);
+      if (status === 'joined' || status === 'invited') continue;
+      if ((await this.store.claimUser(tenantId, person.id, current.callId, holdMs)) === null) claimed.push(person.id);
+    }
+    if (claimed.length === 0) return fail('busy', 'Những người này đang bận hoặc đã ở trong cuộc gọi.');
+    const cap = Math.max(current.maxParticipants, Math.min(await this.ceiling(tenantId), check.maxParticipants));
+    const addedCustomers = check.customers.map((c) => c.id.toLowerCase()).filter((id) => claimed.includes(id));
+    const actorName =
+      actor.kind === 'staff' ? actor.principal.displayName || actor.principal.email || 'Nhân viên' : connectCustomerName(current, actorId);
+    const outcome = await this.store.mutate(tenantId, current.callId, (call) => {
+      if (!call || call.status === 'ended' || !call.connect) return { result: fail('ended', 'Cuộc gọi đã kết thúc.') };
+      const active = call.participants.filter((p) => p.status === 'joined' || p.status === 'invited').length;
+      const fresh = claimed.filter((id) => statusOf(call, id) !== 'joined' && statusOf(call, id) !== 'invited');
+      if (active + fresh.length > cap) return { result: fail('too_many', `Cuộc gọi tối đa ${cap} người.`) };
+      const kept = call.participants.filter((p) => !fresh.includes(p.userId));
+      const next: CallState = {
+        ...call,
+        mode: 'room',
+        maxParticipants: cap,
+        connect: {
+          ...call.connect,
+          group: true,
+          customerIds: [...new Set([...connectCustomerIdsOf(call.connect), ...addedCustomers])],
+          names: { ...(call.connect.names ?? {}), ...Object.fromEntries(valid.map((p) => [p.id, p.name])), [actorId]: actorName },
+        },
+        participants: [...kept, ...fresh.map((userId): CallParticipant => ({ userId, status: 'invited', invitedAt: at }))],
+      };
+      return { next, result: { ok: true, call: next } as CallAck };
+    });
+    if (!outcome.ok) {
+      await Promise.allSettled(claimed.map((userId) => this.store.releaseUser(tenantId, userId, current.callId)));
+      return outcome;
+    }
+    this.lifecycle('call.add', { tenantId, callId: current.callId, userId: actorId, connect: actor.kind, ok: true, invited: claimed });
+    this.scheduleRing(tenantId, current.callId, emit);
+    await this.ring(tenantId, outcome.call, claimed, emit, actorId);
+    return outcome;
+  }
+
+  /**
+   * KHÁCH HÀNG Connect vào phòng họp của một cuộc họp gắn hội thoại (mẫu màn 14; socket khách `connect.meeting.join` hoặc REST `POST /api/connect/v1/calls/meetings/:id/join`).
+   * api xác nhận khách thuộc hội thoại của cuộc họp và cuộc họp chưa huỷ (mỗi lần vào đều hỏi lại). Như khách vào bằng link: KHÔNG mở phòng (phòng chưa có nhân viên
+   * thì `not_started`, giao diện chờ rồi thử lại), không làm chủ phòng, không mời ai; phòng đóng khi nhân viên cuối cùng rời. Tên khách vào `guests`, id vào
+   * `connectGuests` (tín hiệu đi phòng riêng của khách, thẻ LiveKit chỉ vào đúng phòng này). `socketId = null` (REST): phải gửi nhịp tim.
+   */
+  async joinMeetingAsCustomer(customer: ConnectCustomerCaller, socketId: string | null, raw: unknown, emit: CallEmitter): Promise<CallAck> {
+    if (!this.connectEnabled || !this.connectDirectory?.customerMeeting) return fail('not_supported', 'Họp online với khách chưa được bật.');
+    const meetingId = parseUuid(objectOf(raw)['meetingId']);
+    if (!meetingId) return fail('invalid', 'Yêu cầu không hợp lệ.');
+    const { tenantId } = customer;
+    const userId = customer.customerId.toLowerCase();
+    if (!this.allowJoin(userId)) return fail('rate_limited', 'Bạn vào họp quá nhanh, vui lòng thử lại sau ít phút.');
+    const denied = await this.featureDenied(tenantId, 'feature.meeting_link');
+    if (denied) return denied;
+    let access: ConnectMeetingAccess;
+    try {
+      access = await this.connectDirectory.customerMeeting(tenantId, userId, meetingId);
+    } catch {
+      access = { ok: false, reason: 'unavailable' };
+    }
+    if (!access.ok) {
+      return access.reason === 'unavailable' ? fail('unavailable', 'Chưa kiểm tra được cuộc họp, vui lòng thử lại.') : fail('not_found', access.message || MEETING_JOIN_NOT_FOUND_MESSAGE);
+    }
+    const roomMeetingId = access.meeting.id;
+    const notStarted = fail('not_started', 'Cuộc họp chưa bắt đầu. Bạn sẽ được vào ngay khi nhân viên mở phòng.');
+    const callId = await this.store.meetingRoom(tenantId, roomMeetingId);
+    if (!callId) return notStarted;
+    if ((await this.store.claimUser(tenantId, userId, callId, CALL_HEARTBEAT_TTL_MS)) !== null) {
+      // Đã ở trong chính phòng này (tab khác / vào lại): idempotent.
+      const existing = await this.store.get(tenantId, callId);
+      if (existing && existing.status !== 'ended' && statusOf(existing, userId) === 'joined') return { ok: true, call: connectMeetingCustomerView(existing) };
+      return fail('busy', 'Bạn đang trong một cuộc gọi khác.');
+    }
+    const at = new Date(this.now()).toISOString();
+    const name = access.customerName.trim().slice(0, 60) || 'Khách hàng';
+    const outcome = await this.store.mutate<CallAck>(tenantId, callId, (call) => {
+      if (!call || call.status === 'ended' || !call.meeting || call.meeting.id !== roomMeetingId) return { result: notStarted };
+      if (call.kicked?.includes(userId)) return { result: fail('forbidden', 'Bạn đã được mời ra khỏi cuộc họp này.') };
+      const staffHere = call.participants.some((p) => p.status === 'joined' && !isGuest(call, p.userId));
+      if (!staffHere) return { result: notStarted };
+      if (statusOf(call, userId) === 'joined') return { result: { ok: true, call } as CallAck };
+      const active = call.participants.filter((p) => p.status === 'joined' || p.status === 'invited').length;
+      if (active >= call.maxParticipants) return { result: fail('too_many', `Cuộc họp đã đủ ${call.maxParticipants} người.`) };
+      const next: CallState = {
+        ...call,
+        guests: { ...(call.guests ?? {}), [userId]: name },
+        connectGuests: [...new Set([...(call.connectGuests ?? []), userId])],
+        participants: [...call.participants.filter((p) => p.userId !== userId), { userId, status: 'joined', joinedAt: at }],
+      };
+      return { next, result: { ok: true, call: next } as CallAck };
+    });
+    if (!outcome.ok) {
+      await this.store.releaseUser(tenantId, userId, callId);
+      return outcome;
+    }
+    const entry: Tracked = { tenantId, callId, userId };
+    await this.store.markSeen(tenantId, callId, userId, CALL_HEARTBEAT_TTL_MS).catch(() => undefined);
+    if (socketId) this.track(socketId, entry);
+    else this.watch(entry, CALL_HEARTBEAT_TTL_MS, emit, 'heartbeat_lost');
+    this.lifecycle('meeting.join', { tenantId, callId, userId, connect: 'customer', via: socketId ? 'socket' : 'rest' });
+    await this.broadcastState(tenantId, outcome.call, emit);
+    return { ok: true, call: connectMeetingCustomerView(outcome.call) };
   }
 
   /** Khách gọi tối đa {@link CONNECT_CUSTOMER_CALLS_PER_MINUTE} lần/phút và {@link CONNECT_CUSTOMER_CALLS_PER_HOUR} lần/giờ. */
@@ -1035,8 +1271,12 @@ export class RealtimeCalls {
             ? withStatus(call, userId, 'joined', undefined, bind)
             : call
           : { ...withStatus(call, userId, 'joined', at, bind), status: 'active', answeredAt: call.answeredAt ?? at };
-      if (status === 'invited' && next.connect && next.connect.callerType === 'customer' && !isConnectCustomer(next, userId)) {
-        // Khách gọi doanh nghiệp: nhân viên nhận trước được cuộc gọi, những người còn đang đổ chuông tắt chuông (không tính "cuộc gọi nhỡ" của họ).
+      if (status === 'invited' && next.connect && !isConnectCustomer(next, userId) && (next.connect.group || next.mode === 'room')) {
+        // Cuộc NHÓM với khách: nhân viên vào cuộc thì có tên trong lưới người tham gia (khách chỉ thấy tên người đã vào); không ai bị tắt chuông thay.
+        const name = principal.displayName || principal.email || 'Nhân viên';
+        next = { ...next, connect: { ...next.connect, staffName: next.connect.staffName ?? name, names: { ...(next.connect.names ?? {}), [userId.toLowerCase()]: name } } };
+      } else if (status === 'invited' && next.connect && next.connect.callerType === 'customer' && !isConnectCustomer(next, userId)) {
+        // Khách gọi doanh nghiệp (1-1): nhân viên nhận trước được cuộc gọi, những người còn đang đổ chuông tắt chuông (không tính "cuộc gọi nhỡ" của họ).
         const customerId = next.connect.customerId;
         next = {
           ...next,
@@ -1058,7 +1298,7 @@ export class RealtimeCalls {
       return outcome;
     }
     await this.store.markSeen(tenantId, callId, userId, CALL_HEARTBEAT_TTL_MS).catch(() => undefined);
-    if (seen.before?.connect) {
+    if (seen.before?.connect && !seen.before.connect.group && seen.before.mode === 'pair') {
       // Nhân viên không được nhận (đồng nghiệp đã nhận) không còn bị giữ bận.
       const dropped = seen.before.participants.filter((p) => p.status === 'invited' && p.userId !== userId && statusOf(outcome.call, p.userId) === 'missed');
       await Promise.allSettled(dropped.map((p) => this.store.releaseUser(tenantId, p.userId, callId)));
@@ -1139,10 +1379,17 @@ export class RealtimeCalls {
     return this.leave(principal.tenantId, principal.userId, callId, emit, via === 'rest' ? 'hangup_rest' : 'hangup');
   }
 
-  /** Chủ phòng mời thêm người (cùng công ty) vào cuộc gọi đang diễn ra; cuộc gọi trở thành phòng họp. */
+  /**
+   * Chủ phòng mời thêm người (cùng công ty) vào cuộc gọi đang diễn ra; cuộc gọi trở thành phòng họp. Cuộc gọi SVN Connect: xem {@link connectAdd} (mọi nhân viên
+   * đang trong cuộc mời được nhân viên và khách của hội thoại).
+   */
   async add(principal: TenantUserPrincipal, cookieHeader: string | undefined, raw: unknown, emit: CallEmitter): Promise<CallAck> {
     const body = objectOf(raw);
     const callId = this.callIdOf(raw);
+    if (callId) {
+      const existing = await this.store.get(principal.tenantId, callId);
+      if (existing?.connect) return this.connectAdd({ kind: 'staff', principal, cookieHeader }, existing, raw, emit);
+    }
     const ids = Array.isArray(body['userIds']) ? body['userIds'].map(parseUuid) : [];
     if (!callId || ids.length === 0 || ids.length > MAX_ADD_PER_REQUEST || ids.some((id) => id === undefined)) {
       return fail('invalid', 'Danh sách người mời không hợp lệ.');
@@ -1935,8 +2182,12 @@ export class RealtimeCalls {
       this.logConnectEnded(tenantId, call, call.connect);
       return;
     }
-    // Cuộc họp bằng link không gắn hội thoại: không có thẻ cuộc gọi, không có thông báo cuộc gọi nhỡ.
-    if (!this.endedPort || call.meeting || !call.conversationId) return;
+    // Cuộc họp bằng link không gắn hội thoại chat nội bộ: không có thẻ cuộc gọi, không có thông báo cuộc gọi nhỡ (cuộc họp gắn hội thoại Connect: biên bản họp).
+    if (call.meeting) {
+      this.logMeetingRoomEnded(tenantId, call);
+      return;
+    }
+    if (!this.endedPort || !call.conversationId) return;
     try {
       const endedAt = call.endedAt ?? new Date(this.now()).toISOString();
       const payload: CallEndedPayload = {
@@ -1964,6 +2215,36 @@ export class RealtimeCalls {
   }
 
   /**
+   * Phòng họp bằng link vừa đóng: báo worker (nó chỉ làm gì khi cuộc họp gắn một hội thoại Connect: thẻ "Biên bản họp" + hoạt động CRM). Chỉ người đã vào phòng; tên chỉ
+   * có với khách (nhân viên: worker tra danh bạ). Không đợi, không ném.
+   */
+  private logMeetingRoomEnded(tenantId: string, call: CallState): void {
+    const port = this.connectEvents;
+    if (!port?.meetingEnded || !call.meeting) return;
+    try {
+      const customers = new Set((call.connectGuests ?? []).map((id) => id.toLowerCase()));
+      const participants: ConnectMeetingRoomParticipant[] = call.participants
+        .filter((p) => Boolean(p.joinedAt))
+        .map((p): ConnectMeetingRoomParticipant => {
+          const type = customers.has(p.userId.toLowerCase()) ? 'customer' : isGuest(call, p.userId) ? 'guest' : 'staff';
+          const name = type === 'staff' ? undefined : call.guests?.[p.userId];
+          return { type, id: p.userId, ...(name ? { name } : {}), ...(p.joinedAt ? { joinedAt: p.joinedAt } : {}), ...(p.leftAt ? { leftAt: p.leftAt } : {}) };
+        })
+        .slice(0, 200);
+      port.meetingEnded(tenantId, {
+        meetingId: call.meeting.id,
+        callId: call.callId,
+        title: call.meeting.title,
+        startedAt: call.startedAt,
+        endedAt: call.endedAt ?? new Date(this.now()).toISOString(),
+        participants,
+      });
+    } catch {
+      // Báo hỏng không được làm hỏng cuộc họp.
+    }
+  }
+
+  /**
    * Cuộc gọi Connect kết thúc: báo worker ghi thẻ vào hội thoại Connect. Chỉ khách và nhân viên đã gọi/đã nghe nằm trong thẻ (danh sách nhân viên được đổ chuông
    * không bao giờ tới khách); nhân viên nhỡ cuộc khách gọi (không ai nghe) nằm riêng ở `missedStaffIds` để được báo.
    */
@@ -1972,14 +2253,28 @@ export class RealtimeCalls {
     try {
       const endedAt = call.endedAt ?? new Date(this.now()).toISOString();
       const customerId = connect.customerId;
-      const staff = call.participants.filter((p) => p.userId !== customerId);
+      const customers = new Set(connectCustomerIdsOf(connect));
+      const isCustomer = (id: string) => customers.has(id.toLowerCase());
+      const staff = call.participants.filter((p) => !isCustomer(p.userId));
       const talked = staff.find((p) => Boolean(p.joinedAt));
+      const group = connect.group === true || call.mode === 'room';
       const staffId = connect.callerType === 'staff' ? call.initiatorId : (talked?.userId ?? null);
+      // 1-1: chỉ khách và nhân viên đã gọi/đã nghe. Nhóm: mọi khách của cuộc (cùng nhóm nên thấy nhau) + nhân viên đã gọi/đã vào; không có người chỉ được đổ chuông.
+      const inCard = (p: CallParticipant) =>
+        group ? isCustomer(p.userId) || p.userId === call.initiatorId || Boolean(p.joinedAt) : p.userId === customerId || p.userId === staffId;
       const participants: ConnectCallEndedParticipant[] = call.participants
-        .filter((p) => p.userId === customerId || p.userId === staffId)
-        .map((p) => ({ type: p.userId === customerId ? 'customer' : 'staff', id: p.userId, status: p.status }));
-      const missedStaffIds =
-        connect.callerType === 'customer' && !call.answeredAt ? staff.filter((p) => p.status === 'missed' || p.status === 'busy').map((p) => p.userId) : [];
+        .filter(inCard)
+        .map((p) => ({ type: isCustomer(p.userId) ? 'customer' : 'staff', id: p.userId, status: p.status }));
+      const missedStaffIds = group
+        ? staff.filter((p) => !p.joinedAt && p.userId !== call.initiatorId && (p.status === 'missed' || p.status === 'busy')).map((p) => p.userId)
+        : connect.callerType === 'customer' && !call.answeredAt
+          ? staff.filter((p) => p.status === 'missed' || p.status === 'busy').map((p) => p.userId)
+          : [];
+      const missedCustomerIds = group
+        ? call.participants.filter((p) => isCustomer(p.userId) && p.userId !== call.initiatorId && !p.joinedAt && (p.status === 'missed' || p.status === 'busy')).map((p) => p.userId)
+        : [];
+      const shown = new Set(participants.map((p) => p.id.toLowerCase()));
+      const names = connect.names ? Object.fromEntries(Object.entries(connect.names).filter(([id]) => shown.has(id.toLowerCase()))) : undefined;
       const payload: ConnectCallEndedPayload = {
         callId: call.callId,
         conversationId: connect.conversationId,
@@ -1997,6 +2292,7 @@ export class RealtimeCalls {
         endReason: call.endReason ?? 'hangup',
         participants,
         missedStaffIds,
+        ...(group ? { mode: call.mode, group: true, customerIds: [...customers], missedCustomerIds, ...(names ? { names } : {}) } : {}),
       };
       this.connectEvents.ended(tenantId, payload);
     } catch {
@@ -2052,20 +2348,29 @@ export class RealtimeCalls {
     const recipients = userIds.filter((id) => id.toLowerCase() !== fromUserId.toLowerCase());
     if (recipients.length === 0) return;
     const expiresAt = new Date(this.now() + this.ringTimeoutMs).toISOString();
+    const group = connect.group === true || call.mode === 'room';
+    // Tên người mời: cuộc nhóm có thể là một khách khác trong nhóm, hoặc nhân viên vừa "Thêm người".
+    const from = connect.names?.[fromUserId.toLowerCase()] ?? connect.names?.[fromUserId];
+    const fromName = from || (isConnectCustomer(call, fromUserId) ? connectCustomerName(call, fromUserId) : connect.staffName) || 'Nhân viên';
     try {
-      if (recipients.some((id) => isConnectCustomer(call, id)) && this.connectEvents) {
-        this.lifecycle('call.push', { tenantId, callId: call.callId, kind: 'incoming', connect: 'customer', recipients: 1 });
-        this.connectEvents.incoming(tenantId, {
-          callId: call.callId,
-          conversationId: connect.conversationId,
-          customerId: connect.customerId,
-          tenantCode: connect.tenantCode,
-          businessName: connect.businessName,
-          media: call.media,
-          fromName: connect.staffName ?? 'Nhân viên',
-          ringTimeoutMs: this.ringTimeoutMs,
-          expiresAt,
-        });
+      const customers = recipients.filter((id) => isConnectCustomer(call, id));
+      if (customers.length > 0 && this.connectEvents) {
+        this.lifecycle('call.push', { tenantId, callId: call.callId, kind: 'incoming', connect: 'customer', recipients: customers.length });
+        // Mỗi khách một gói (worker tra thiết bị của đúng khách đó).
+        for (const customerId of customers) {
+          this.connectEvents.incoming(tenantId, {
+            callId: call.callId,
+            conversationId: connect.conversationId,
+            customerId,
+            tenantCode: connect.tenantCode,
+            businessName: connect.businessName,
+            media: call.media,
+            fromName,
+            ringTimeoutMs: this.ringTimeoutMs,
+            expiresAt,
+            ...(group ? { group: true } : {}),
+          });
+        }
       }
       const staff = recipients.filter((id) => !isConnectCustomer(call, id));
       if (staff.length > 0 && this.push) {
@@ -2075,11 +2380,12 @@ export class RealtimeCalls {
           conversationId: connect.conversationId,
           media: call.media,
           fromUserId,
-          participantCount: 2,
+          participantCount: group ? call.participants.filter((p) => p.status === 'joined' || p.status === 'invited').length : 2,
           ringTimeoutMs: this.ringTimeoutMs,
           expiresAt,
           recipientUserIds: staff,
-          connect: { customerName: connect.customerName },
+          // Worker hiện tên này (không tra danh bạ nhân viên): khách gọi = tên khách; cuộc nhóm = người mời.
+          connect: { customerName: group ? fromName : connect.customerName },
         });
       }
     } catch {
@@ -2111,15 +2417,18 @@ export class RealtimeCalls {
       for (const group of groups.values()) {
         this.lifecycle('call.push', { tenantId, callId: after.callId, kind: 'cancelled', reason: group.reason, self: group.self, recipients: group.ids.length });
         const connect = after.connect;
-        const customerHere = connect ? group.ids.some((id) => isConnectCustomer(after, id)) : false;
-        if (connect && customerHere && this.connectEvents) {
-          this.connectEvents.cancelled(tenantId, {
-            callId: after.callId,
-            customerId: connect.customerId,
-            tenantCode: connect.tenantCode,
-            reason: group.reason,
-            ...(group.self ? { handledBy: 'self' as const } : {}),
-          });
+        const customersHere = connect ? group.ids.filter((id) => isConnectCustomer(after, id)) : [];
+        if (connect && this.connectEvents) {
+          // Mỗi khách đang đổ chuông một gói huỷ (cuộc nhóm có nhiều khách).
+          for (const customerId of customersHere) {
+            this.connectEvents.cancelled(tenantId, {
+              callId: after.callId,
+              customerId,
+              tenantCode: connect.tenantCode,
+              reason: group.reason,
+              ...(group.self ? { handledBy: 'self' as const } : {}),
+            });
+          }
         }
         const staffIds = connect ? group.ids.filter((id) => !isConnectCustomer(after, id)) : group.ids;
         if (staffIds.length === 0 || !this.push) continue;

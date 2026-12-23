@@ -1,0 +1,114 @@
+/* Họp online (mẫu màn 14) và thẻ cuộc họp trong chat. Màu đúng mẫu phía khách: xanh #0b5ed7, thẻ #eef2ff viền #c7d2fe, chữ phụ #6b7280, ô video #1e293b,
+   ô màn hình chia sẻ #334155, nút dừng đỏ #ef4444. Tự chứa màu để dùng được cả ở cổng khách lẫn trong ERP. */
+.page, .form, .card, .chatCard, .history {
+  --m-primary: #0b5ed7;
+  --m-text: #1f2937;
+  --m-muted: #6b7280;
+  --m-surface: #ffffff;
+  --m-card: #eef2ff;
+  --m-card-border: #c7d2fe;
+  --m-border: #eeeeee;
+  --m-input: #d1d5db;
+}
+.page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: var(--m-surface);
+  color: var(--m-text);
+  font-size: 13px;
+}
+.top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px; background: var(--m-primary); color: #ffffff; font-weight: 600; font-size: 15px; }
+.topBtn { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.topBtn:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; border-radius: 4px; }
+.body { flex: 1; display: grid; align-content: start; gap: 8px; width: 100%; max-width: 760px; margin: 0 auto; padding: 12px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 10px; border: 1px solid var(--m-primary); border-radius: 8px; background: var(--m-primary); color: #ffffff; font: inherit; font-size: 13px; cursor: pointer; }
+.btnOutline { background: #ffffff; color: var(--m-primary); }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.btn svg { width: 16px; height: 16px; }
+.section { margin: 8px 0 0; font-size: 13px; font-weight: 700; }
+.empty { color: var(--m-muted); font-size: 12px; }
+.card { display: grid; gap: 2px; max-width: 100%; padding: 8px; border: 1px solid var(--m-card-border); border-radius: 10px; background: var(--m-card); color: var(--m-text); }
+.cardTitle { font-weight: 700; overflow-wrap: anywhere; }
+.muted { color: var(--m-muted); font-size: 12px; }
+.links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 2px; }
+.link { padding: 0; border: 0; background: none; color: var(--m-primary); font: inherit; font-weight: 700; cursor: pointer; }
+.link:disabled { opacity: 0.5; cursor: default; }
+.linkDanger { color: #dc2626; }
+.tag { display: inline-block; margin-left: 4px; padding: 1px 5px; border-radius: 4px; background: #dbeafe; color: #1e40af; font-size: 10px; font-weight: 600; vertical-align: middle; }
+.tagLive { background: #dcfce7; color: #166534; }
+.tagOff { background: #f1f5f9; color: #6b7280; }
+.note { color: var(--m-muted); font-size: 12px; }
+.error { color: #dc2626; font-size: 12px; }
+.form { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--m-border); border-radius: 10px; background: #ffffff; }
+.field { display: grid; gap: 4px; font-size: 12px; color: var(--m-muted); }
+.input { width: 100%; padding: 9px; border: 1px solid var(--m-input); border-radius: 8px; background: #ffffff; color: var(--m-text); font: inherit; font-size: 13px; box-sizing: border-box; }
+.row { display: flex; gap: 8px; }
+.row > * { flex: 1; }
+.seg { display: flex; gap: 0; border: 1px solid var(--m-primary); border-radius: 8px; overflow: hidden; }
+.segBtn { flex: 1; padding: 8px; border: 0; background: #ffffff; color: var(--m-primary); font: inherit; cursor: pointer; }
+.segOn { background: var(--m-primary); color: #ffffff; }
+
+/* Trong phòng họp. */
+.room { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; min-height: 100dvh; background: var(--m-surface); }
+.stage { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 12px; width: 100%; max-width: 1200px; margin: 0 auto; box-sizing: border-box; }
+.stageWithChat { grid-template-columns: minmax(0, 1fr) 300px; }
+@media (max-width: 760px) { .stageWithChat { grid-template-columns: minmax(0, 1fr); } }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; align-content: start; }
+@media (min-width: 1000px) { .grid[data-count='5'], .grid[data-count='6'], .grid[data-count='7'], .grid[data-count='8'], .grid[data-count='9'] { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.tile { position: relative; display: grid; place-items: center; min-height: 70px; aspect-ratio: 16 / 10; padding: 6px; overflow: hidden; border: 2px solid transparent; border-radius: 8px; background: #1e293b; color: #ffffff; font-size: 11px; }
+.tileShare { background: #334155; grid-column: 1 / -1; aspect-ratio: 16 / 9; }
+.tileSpeaking { border-color: #22c55e; }
+.tileVideo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tileShare .tileVideo { object-fit: contain; background: #000; }
+.tileLabel { position: absolute; top: 6px; left: 6px; right: 6px; display: inline-flex; align-items: center; gap: 4px; text-align: left; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); }
+.tileAvatar { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: #93c5fd; color: #1e3a8a; font-weight: 700; font-size: 14px; }
+.hand { position: absolute; right: 6px; top: 4px; font-size: 16px; }
+.controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; padding: 8px 12px; font-size: 18px; }
+.ctl { position: relative; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: #f1f5f9; color: #1f2937; cursor: pointer; }
+.ctl svg { width: 20px; height: 20px; }
+.ctlOn { background: var(--m-primary); color: #ffffff; }
+.ctlOff { background: #fee2e2; color: #b91c1c; }
+.ctlStop { background: #ef4444; color: #ffffff; }
+.ctl:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
+.badge { position: absolute; top: -2px; right: -2px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #ef4444; color: #ffffff; font-size: 10px; line-height: 16px; }
+.roomNote { margin: 0 auto 12px; padding: 0 12px; max-width: 760px; color: var(--m-muted); font-size: 12px; text-align: center; }
+.chat { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 260px; max-height: 70dvh; border: 1px solid var(--m-border); border-radius: 10px; background: #ffffff; }
+.chatHead { padding: 8px 10px; border-bottom: 1px solid var(--m-border); font-weight: 700; }
+.chatList { overflow: auto; padding: 8px 10px; display: grid; align-content: start; gap: 6px; }
+.chatItem { display: grid; gap: 1px; }
+.chatItem b { font-size: 12px; }
+.chatForm { display: flex; gap: 6px; padding: 8px; border-top: 1px solid var(--m-border); }
+.waiting { display: grid; place-items: center; gap: 10px; padding: 40px 16px; text-align: center; }
+.spinner { width: 28px; height: 28px; border: 3px solid #c7d2fe; border-top-color: var(--m-primary); border-radius: 50%; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+.banner { justify-self: center; display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 999px; padding: 8px 14px; background: #f59e0b; color: #111827; font: inherit; font-weight: 600; cursor: pointer; }
+
+/* Thẻ cuộc họp trong khung chat (hai phía). */
+.chatCard { display: grid; gap: 3px; width: min(340px, 85%); margin: 6px auto; padding: 8px 10px; border: 1px solid #c7d2fe; border-radius: 10px; background: #eef2ff; color: #1f2937; font-size: 13px; text-align: left; }
+.chatCardHead { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #1e40af; font-weight: 600; }
+.chatCardHead svg { width: 14px; height: 14px; }
+.chatCardCancelled { background: #f8fafc; border-color: #e2e8f0; color: #6b7280; }
+.minutes { white-space: pre-wrap; overflow-wrap: anywhere; padding: 4px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.7); }
+
+/* Lịch sử gọi (nhân viên, khối "Hồ sơ ERP"). */
+.history { display: grid; gap: 6px; font-size: 13px; }
+.historySummary { color: var(--m-muted, #6b7280); font-size: 12px; }
+.historyItem { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid rgba(127, 127, 127, 0.18); }
+.historyIcon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #dbeafe; color: #1e40af; }
+.historyIcon svg { width: 15px; height: 15px; }
+.historyIconMissed { background: #fee2e2; color: #dc2626; }
+.historyMain { display: grid; min-width: 0; }
+.historyMain b { font-weight: 600; }
+.historyMissed { color: #dc2626; }
+.historySub { color: #6b7280; font-size: 12px; overflow-wrap: anywhere; }
+.historyTime { color: #6b7280; font-size: 12px; white-space: nowrap; text-align: right; }
+.historyMore { justify-self: start; padding: 0; border: 0; background: none; color: #0b5ed7; font: inherit; font-weight: 600; cursor: pointer; }
+@media (prefers-color-scheme: dark) {
+  .historyIcon { background: rgba(59, 130, 246, 0.2); color: #93c5fd; }
+  .historyIconMissed { background: rgba(239, 68, 68, 0.2); color: #f87171; }
+  .historyMissed { color: #f87171; }
+  .historySub, .historyTime { color: #94a3b8; }
+  .historyMore { color: #60a5fa; }
+}

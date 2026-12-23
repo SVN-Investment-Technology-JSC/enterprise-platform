@@ -833,6 +833,8 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
               forwardTargets={sorted}
               onBack={() => setActive(undefined)}
               onCall={call ? (mode, peerName) => void call({ side: 'customer', conversationId: current.id, mode, peerName, tenantCode: tenantCode as string }) : undefined}
+              onMeetings={() => navigate(`/${encodeURIComponent(tenantCode as string)}/hop?hoi-thoai=${encodeURIComponent(current.id)}`)}
+              onOpenMeeting={(meetingId) => navigate(`/${encodeURIComponent(tenantCode as string)}/hop/${encodeURIComponent(meetingId)}`)}
               onChanged={reload}
               onLeft={() => {
                 setActive(undefined);

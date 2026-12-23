@@ -5,7 +5,7 @@
 import './call/staff-calls';
 
 import { inboxState, type ConnectInboxCounts, type ConnectLabel, type ConnectStaffCapabilities, type InboxTab, type StaffConversation, type StaffCustomer } from '@enterprise-platform/contracts-connect';
-import { ArrowLeft, Check, Info, Link2, Megaphone, MessageSquareText, MoreHorizontal, Phone, Plus, RotateCcw, Search, Settings, Star, Users, Video } from 'lucide-react';
+import { ArrowLeft, Check, Info, Link2, Megaphone, MessageSquareText, MoreHorizontal, Phone, Plus, Presentation, RotateCcw, Search, Settings, Star, Users, Video } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useConnectCallHandler, type ConnectCallHandler } from './call-slot';
 import { createBackend, staffApi } from './connect-api';
@@ -20,6 +20,7 @@ import { GroupDialog, SettingsDialog } from './staff-contact';
 import { StaffInfo } from './staff-info';
 import { CrmDashboardDialog } from './crm-dashboard';
 import { staffCrmApi, type ConnectCrmCapabilities } from './crm-api';
+import { StaffMeetingDialog } from './meetings/staff-meeting-dialog';
 import { PromotionComposerDialog } from './promotions';
 import { Avatar, Dialog, shortTime } from './ui-parts';
 import ui from './ui.module.css';
@@ -90,6 +91,8 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
   // Phần CRM (W4): bảng điều khiển đa đơn của khách hàng CRM đang mở, quyền gửi khuyến mãi.
   const [crmBoard, setCrmBoard] = useState<{ customerId: string; orderId: string | null } | null>(initialCrmCustomerId ? { customerId: initialCrmCustomerId, orderId: initialCrmOrderId ?? null } : null);
   const [crmCaps, setCrmCaps] = useState<ConnectCrmCapabilities>();
+  /** Hộp "Họp online với khách" (mẫu màn 14) của hội thoại đang mở. */
+  const [meeting, setMeeting] = useState(false);
   const [infoPref, setInfoPref] = useState<'open' | 'closed'>();
   const [wide, setWide] = useState(true);
   const [error, setError] = useState<string>();
@@ -230,14 +233,15 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
       {state === 'waiting' && canTake ? <button type="button" className={`${ui.btn} ${ui.sm} ${ui.primary}`} disabled={busy} onClick={() => void run(staffApi.assign(detail.id, meId))}>Nhận</button> : null}
       {state === 'active' && canResolve ? <button type="button" className={`${ui.btn} ${ui.sm}`} disabled={busy} onClick={() => void run(staffApi.setStatus(detail.id, 'resolved'))}><Check size={15} /> Xong</button> : null}
       {state === 'done' && canResolve ? <button type="button" className={`${ui.btn} ${ui.sm}`} disabled={busy} title="Mở lại" aria-label="Mở lại" onClick={() => void run(staffApi.setStatus(detail.id, 'open'))}><RotateCcw size={15} /></button> : null}
-      {call && direct ? (
+      {call && (direct || (detail.kind === 'group' && !detail.dissolvedAt)) ? (
         <>
-          <button type="button" className={ui.icon} aria-label="Gọi thoại" title="Gọi thoại" onClick={() => void call({ side: 'staff', conversationId: detail.id, mode: 'voice', peerName: detailName })}><Phone size={18} /></button>
+          <button type="button" className={ui.icon} aria-label="Gọi thoại" title={direct ? 'Gọi thoại' : 'Gọi nhóm'} onClick={() => void call({ side: 'staff', conversationId: detail.id, mode: 'voice', peerName: detailName })}><Phone size={18} /></button>
           <button type="button" className={`${ui.icon} ${ui.hideNarrow}`} aria-label="Gọi video" title="Gọi video" onClick={() => void call({ side: 'staff', conversationId: detail.id, mode: 'video', peerName: detailName })}><Video size={18} /></button>
         </>
       ) : !call && caps.canCall && direct ? (
         <button type="button" className={ui.icon} aria-label="Gọi khách" title="Gọi (link họp)" onClick={() => void startCustomerCall(backend, detail.id, detail.title ?? 'khách').catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không gọi được.'))}><Phone size={18} /></button>
       ) : null}
+      {!detail.dissolvedAt && (direct || detail.kind === 'group') ? <button type="button" className={`${ui.icon} ${ui.iconMuted} ${ui.hideNarrow}`} aria-label="Họp online" title="Họp online với khách (họp ngay, lên lịch họp)" onClick={() => setMeeting(true)}><Presentation size={18} /></button> : null}
       <button type="button" className={`${ui.icon} ${tools.searching ? '' : ui.iconMuted}`} aria-label="Tìm tin nhắn" title="Tìm tin nhắn trong cuộc trò chuyện" aria-pressed={tools.searching} onClick={tools.toggleSearch}><Search size={18} /></button>
       {tools.toggleSaved ? <button type="button" className={`${ui.icon} ${tools.savedOpen ? '' : ui.iconMuted} ${ui.hideNarrow}`} aria-label="Tin nhắn đã lưu" title="Tin nhắn đã lưu" aria-pressed={tools.savedOpen} onClick={tools.toggleSaved}><Star size={18} /></button> : null}
       <button type="button" className={`${ui.icon} ${infoOpen ? '' : ui.iconMuted}`} aria-label="Thông tin khách" title="Thông tin khách" aria-expanded={infoOpen} onClick={() => setInfoPref(infoOpen ? 'closed' : 'open')}><Info size={18} /></button>
@@ -392,6 +396,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
       {dialog === 'promotions' && crmCaps?.canSendPromotions ? <PromotionComposerDialog onClose={() => setDialog(undefined)} /> : null}
       {crmBoard ? <CrmDashboardDialog crmCustomerId={crmBoard.customerId} initialOrderId={crmBoard.orderId} onClose={() => setCrmBoard(null)} onOpenConversation={(id) => { setTab('all'); open(id); }} /> : null}
       {dialog === 'group' ? <GroupDialog meId={meId} onClose={() => setDialog(undefined)} onCreated={(id) => { setTab('all'); open(id); reload(); }} /> : null}
+      {meeting && detail ? <StaffMeetingDialog conversationId={detail.id} customerName={detailName} meId={meId} onClose={() => setMeeting(false)} /> : null}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatPerson, type ChatReaction, type ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
-import { CONNECT_RECALLED_TEXT, isErpCardMessage, type ConnectConversationView, type ConnectMessagePage, type ConnectMessageView, type ConnectPerson, type ConnectPortalPermission, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
+import { CONNECT_RECALLED_TEXT, connectMeetingCardOf, isErpCardMessage, type ConnectConversationView, type ConnectMessagePage, type ConnectMessageView, type ConnectPerson, type ConnectPortalPermission, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
 import {
   ChatDateDivider,
   ChatFileChips,
@@ -29,10 +29,11 @@ import {
   type ImageGallery,
   type SearchPage,
 } from '@enterprise-platform/feature-chat';
-import { Bell, BellOff, Check, Lock, MessageCircle, Mic, PanelRight, Phone, Search, Square, Video } from 'lucide-react';
+import { Bell, BellOff, Check, Lock, MessageCircle, Mic, PanelRight, Phone, Presentation, Search, Square, Video } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Attachment, downloadConnectFile } from './attachment';
 import { ConnectCallCard } from './call/connect-call-card';
+import { ConnectMeetingCard } from './meetings/meeting-card';
 import type { ConnectCallMode } from './call-slot';
 import type { ConnectBackend } from './connect-api';
 import { customerApi } from './connect-api';
@@ -114,8 +115,12 @@ interface Props {
   /** Hội thoại khác của khách (để chuyển tiếp tin); vắng hoặc rỗng thì không có "Chuyển tiếp". */
   readonly forwardTargets?: readonly ConnectConversationView[];
   readonly onBack?: () => void;
-  /** Gọi thoại/video với doanh nghiệp (chỉ cuộc 1-1); vắng thì ẩn nút gọi. */
+  /** Gọi thoại/video với doanh nghiệp (1-1 hoặc gọi nhóm trong nhóm); vắng thì ẩn nút gọi. */
   readonly onCall?: (mode: ConnectCallMode, peerName: string) => void;
+  /** Nút "Họp online" ở đầu khung (mở trang Họp online của hội thoại, mẫu màn 14); vắng thì ẩn. */
+  readonly onMeetings?: () => void;
+  /** Bấm "Tham gia" trên thẻ cuộc họp; vắng thì chuyển trang tới `/<mã-dn>/hop/<id>`. */
+  readonly onOpenMeeting?: (meetingId: string) => void;
   /** Danh sách cần tải lại (đã đọc, đổi tuỳ chọn, gửi tin...). */
   readonly onChanged?: () => void;
   /** Khách rời nhóm hoặc xoá hội thoại: nơi dùng đóng hội thoại này. */
@@ -266,7 +271,7 @@ function useNarrowWindow(): boolean {
  * dán/kéo thả ảnh, ô soạn tự giãn), thanh tin ghim, ô tìm, màn xem ảnh, cột "Thông tin hội thoại" (ChatInfo*). Dữ liệu đi qua `ConnectBackend`
  * của khách nên không gọi API chat nội bộ. Nội dung tin luôn hiện bằng text (React tự escape).
  */
-export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onChanged, onLeft, focusMessageId, onOpenSaved, onOpenErpPath, portalPermissions }: Props) {
+export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onMeetings, onOpenMeeting, onChanged, onLeft, focusMessageId, onOpenSaved, onOpenErpPath, portalPermissions }: Props) {
   const conversationId = conversation.id;
   const [data, setData] = useState<ConnectMessagePage>();
   const [older, setOlder] = useState<ConnectMessageView[]>([]);
@@ -633,7 +638,14 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     const next = messages[index + 1];
     if (!prev || !sameDay(prev.createdAt, m.createdAt)) rows.push(<ChatDateDivider key={`d-${m.id}`}>{dayLabel(m.createdAt)}</ChatDateDivider>);
     if (m.kind === 'system') {
-      rows.push(<ChatSystemLine key={m.id}>{connectSystemText(m, nameOf)}</ChatSystemLine>);
+      // Thẻ cuộc họp online (mời / nhắc giờ / huỷ / biên bản); tin hệ thống khác là một dòng giữa khung.
+      rows.push(
+        connectMeetingCardOf(m.systemEvent) ? (
+          <ConnectMeetingCard key={m.id} message={m} side="customer" {...(onOpenMeeting ? { onOpenRoom: onOpenMeeting } : {})} />
+        ) : (
+          <ChatSystemLine key={m.id}>{connectSystemText(m, nameOf)}</ChatSystemLine>
+        ),
+      );
       return;
     }
     if (m.kind === 'call') {
@@ -726,7 +738,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
 
   const headerActions = (
     <>
-      {onCall && !isGroup ? (
+      {onCall && !dissolved ? (
         <>
           <ChatIconButton label="Gọi thoại" onClick={() => onCall('voice', title)}>
             <Phone aria-hidden="true" />
@@ -735,6 +747,11 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
             <Video aria-hidden="true" />
           </ChatIconButton>
         </>
+      ) : null}
+      {onMeetings && !dissolved ? (
+        <ChatIconButton label="Họp online" title="Họp online" onClick={onMeetings}>
+          <Presentation aria-hidden="true" />
+        </ChatIconButton>
       ) : null}
       <ChatIconButton label="Tìm tin nhắn" title="Tìm tin nhắn trong cuộc trò chuyện" className={cx.hideNarrow} active={searching} pressed={searching} onClick={() => setSearching((value) => !value)}>
         <Search aria-hidden="true" />

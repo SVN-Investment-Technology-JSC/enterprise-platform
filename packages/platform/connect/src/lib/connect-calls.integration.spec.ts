@@ -57,7 +57,7 @@ integration('SVN Connect: gọi khách ↔ nhân viên (PostgreSQL tạm)', () =
   }
 
   const outbox = async (t: TestTenant, type: string) =>
-    (await t.pool.query<{ payload: { payload: Record<string, unknown> } }>(`SELECT payload FROM integration_schema.outbox_events WHERE event_type = $1 ORDER BY occurred_at, id`, [type])).rows.map((r) => r.payload.payload);
+    (await t.pool.query<{ payload: { payload: Record<string, unknown> } }>(`SELECT payload FROM integration_schema.outbox_events WHERE event_type = $1 ORDER BY occurred_at, id`, [type])).rows.map((r: { payload: { payload: Record<string, unknown> } }) => r.payload.payload);
 
   describe('nhân viên gọi khách: quyền và phạm vi', () => {
     it('người phụ trách gọi được; nhân viên ngoài phạm vi 404; không quyền hộp thư bị từ chối; khách chưa vào thì chưa gọi được', async () => {
@@ -76,13 +76,17 @@ integration('SVN Connect: gọi khách ↔ nhân viên (PostgreSQL tạm)', () =
       const pendingConversation = (await A().pool.query<{ id: string }>(`SELECT id FROM connect_schema.conversations WHERE customer_id = $1`, [pending.customer.id])).rows[0].id;
       expect(await calls.staffTarget(owner, pendingConversation)).toMatchObject({ ok: false, reason: 'not_supported' });
 
+      // Hội thoại nhóm (đợt 23/12, W6): gọi cả nhóm khi công ty bật gọi nhóm (mặc định bật).
       const group = await h.staff.createGroup(A().staff.manager, { title: 'Nhóm', customerIds: [customerId], staffUserIds: [] });
+      expect(await calls.staffTarget(A().staff.manager, group.id)).toMatchObject({ ok: true, group: true, customers: [{ id: customerId, name: 'Anh Tú' }] });
+      await A().pool.query(`UPDATE connect_schema.call_settings SET group_calls_enabled = false`);
       expect(await calls.staffTarget(A().staff.manager, group.id)).toMatchObject({ ok: false, reason: 'not_supported' });
+      await A().pool.query(`UPDATE connect_schema.call_settings SET group_calls_enabled = true`);
     });
   });
 
   describe('khách gọi doanh nghiệp: ai đổ chuông', () => {
-    it('có người phụ trách: phụ trách + đồng nghiệp được mời; khách khác / công ty khác: 404; nhóm: chưa gọi được', async () => {
+    it('có người phụ trách: phụ trách + đồng nghiệp được mời; khách khác / công ty khác: 404; nhóm: gọi cả nhóm', async () => {
       const owner = await sales(A(), 'Sale Phụ Trách');
       const colleague = await A().newStaff('Đồng nghiệp', [], ['connect.inbox.view']);
       const { conversationId, customerId } = await customerOf(A(), owner, 'Chị Mai');
@@ -100,8 +104,9 @@ integration('SVN Connect: gọi khách ↔ nhân viên (PostgreSQL tạm)', () =
       const again = await calls.customerTarget(A().id, customerId, conversationId);
       expect(again.ok && again.staffIds).toEqual([owner.userId]);
 
+      // Nhóm (W6): khách gọi cả nhóm; chính khách là `customerId` của cuộc.
       const group = await h.staff.createGroup(A().staff.manager, { title: 'Nhóm KH', customerIds: [customerId], staffUserIds: [] });
-      expect(await calls.customerTarget(A().id, customerId, group.id)).toMatchObject({ ok: false, reason: 'not_supported' });
+      expect(await calls.customerTarget(A().id, customerId, group.id)).toMatchObject({ ok: true, group: true, customerId });
 
       h.limits.features.set(`${A().id}:feature.connect`, false);
       expect(await calls.customerTarget(A().id, customerId, conversationId)).toMatchObject({ ok: false, reason: 'feature_disabled' });

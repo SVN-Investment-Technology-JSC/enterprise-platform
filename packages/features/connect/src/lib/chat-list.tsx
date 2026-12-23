@@ -6,7 +6,7 @@ import './call/staff-calls';
 import { isMutedNow, type ChatListActions, type ChatListItem, type ChatListSource } from '@enterprise-platform/feature-chat';
 import type { ConnectLabel, ConnectStaffCapabilities, StaffConversation } from '@enterprise-platform/contracts-connect';
 import { subscribeRealtime, toast } from '@enterprise-platform/shared-ui';
-import { ArrowLeft, Bell, BellOff, Info, Link2, Phone, Plus, Search, Star, UserRoundPlus, Video } from 'lucide-react';
+import { ArrowLeft, Bell, BellOff, Info, Link2, Phone, Plus, Presentation, Search, Star, UserRoundPlus, Video } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { useConnectCallHandler } from './call-slot';
 import { createBackend, createGroupApi, staffApi } from './connect-api';
@@ -16,6 +16,7 @@ import { QuickInviteDialog } from './quick-invite';
 import { GroupDialog, ResendDialog } from './staff-contact';
 import { StaffChatThread } from './staff-chat-thread';
 import { customerLinkActions, StaffInfo } from './staff-info';
+import { StaffMeetingDialog } from './meetings/staff-meeting-dialog';
 import { Avatar, Dialog } from './ui-parts';
 import ui from './ui.module.css';
 import { isViewing } from './viewing';
@@ -172,6 +173,8 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
   const [caps, setCaps] = useState<ConnectStaffCapabilities>();
   const [resend, setResend] = useState(false);
   const [info, setInfo] = useState(false);
+  /** Hộp "Họp online với khách" (mẫu màn 14). */
+  const [meeting, setMeeting] = useState(false);
   const [labels, setLabels] = useState<ConnectLabel[]>([]);
   // Tăng khi xoá lịch sử ở cột thông tin: dựng lại khung chat (dải tin trống, tải lại từ đầu).
   const [threadVersion, setThreadVersion] = useState(0);
@@ -253,12 +256,13 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
         <span>{sub}</span>
       </div>
       <span className={`${ui.pill} ${ui.pActive} ${ui.hideTiny}`} title={CUSTOMER_TAG_TITLE}>{group ? 'Nhóm khách' : CUSTOMER_TAG}</span>
-      {call && detail && customer && !customer.pending && !group ? (
+      {call && detail && ((customer && !customer.pending && !group) || (group && !detail.dissolvedAt)) ? (
         <>
-          <button type="button" className={ui.icon} aria-label="Gọi thoại" title="Gọi thoại" onClick={() => void call({ side: 'staff', conversationId: id, mode: 'voice', peerName: title })}><Phone size={18} /></button>
+          <button type="button" className={ui.icon} aria-label="Gọi thoại" title={group ? 'Gọi nhóm' : 'Gọi thoại'} onClick={() => void call({ side: 'staff', conversationId: id, mode: 'voice', peerName: title })}><Phone size={18} /></button>
           <button type="button" className={`${ui.icon} ${ui.hideTiny}`} aria-label="Gọi video" title="Gọi video" onClick={() => void call({ side: 'staff', conversationId: id, mode: 'video', peerName: title })}><Video size={18} /></button>
         </>
       ) : null}
+      {detail && !detail.dissolvedAt && (group || (customer && !customer.pending)) ? <button type="button" className={`${ui.icon} ${ui.iconMuted} ${ui.hideTiny}`} aria-label="Họp online" title="Họp online với khách (họp ngay, lên lịch họp)" onClick={() => setMeeting(true)}><Presentation size={18} /></button> : null}
       {canResend ? <button type="button" className={`${ui.icon} ${ui.hideTiny}`} aria-label="Link mời" title="Gửi lại link mời (link cũ hết hiệu lực)" onClick={() => setResend(true)}><Link2 size={18} /></button> : null}
       <button type="button" className={`${ui.icon} ${tools.searching ? '' : ui.iconMuted}`} aria-label="Tìm tin nhắn" title="Tìm tin nhắn trong cuộc trò chuyện" aria-pressed={tools.searching} onClick={tools.toggleSearch}><Search size={18} /></button>
       {tools.toggleSaved ? <button type="button" className={`${ui.icon} ${tools.savedOpen ? '' : ui.iconMuted} ${ui.hideTiny}`} aria-label="Tin nhắn đã lưu" title="Tin nhắn đã lưu" aria-pressed={tools.savedOpen} onClick={tools.toggleSaved}><Star size={18} /></button> : null}
@@ -287,6 +291,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
           <StaffChatThread key={`${id}:${threadVersion}`} backend={backend} conversationId={id} meId={meId} meName={meName} title={title} header={header} onChanged={changed} onOpenMessage={onOpen ? (other) => openOther(other) : undefined} />
         </div>
       )}
+      {meeting && detail ? <StaffMeetingDialog conversationId={id} customerName={title} meId={meId} onClose={() => setMeeting(false)} /> : null}
       {info && detail && caps ? (
         <>
           <button type="button" className={ui.slideScrim} aria-label="Đóng thông tin" tabIndex={-1} onClick={() => setInfo(false)} />

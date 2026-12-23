@@ -396,6 +396,9 @@ export class CallController {
     return (userId) => {
       const connect = this.snapshotValue?.call?.connect ?? this.snapshotValue?.incoming?.call.connect;
       if (connect && userId === connect.customerId && userId !== this.deps.me) return connect.customerName || 'Khách hàng';
+      // Cuộc gọi nhóm với khách: tên khách khác (và nhân viên đã vào) máy chủ gửi kèm.
+      const known = connect && userId !== this.deps.me ? connect.names?.[userId] : undefined;
+      if (known && connect?.customerIds?.includes(userId)) return known;
       const guests = this.snapshotValue?.call?.guests;
       const name = guests && Object.prototype.hasOwnProperty.call(guests, userId) ? guests[userId] : undefined;
       if (!name) return resolve(userId);
@@ -1060,10 +1063,11 @@ export class CallController {
     if (!ack.ok) this.fail(ack.message);
   }
 
-  async addPeople(userIds: readonly string[]): Promise<boolean> {
+  /** Mời thêm người; `customerIds` chỉ cho cuộc gọi SVN Connect (khách của hội thoại). */
+  async addPeople(userIds: readonly string[], customerIds: readonly string[] = []): Promise<boolean> {
     const call = this.snapshotValue.call;
     if (!call) return false;
-    const ack = await this.deps.api.add(call.callId, userIds);
+    const ack = customerIds.length > 0 ? await this.deps.api.add(call.callId, userIds, customerIds) : await this.deps.api.add(call.callId, userIds);
     if (!ack.ok) {
       this.fail(ack.message);
       return false;
