@@ -761,6 +761,9 @@ export class ConnectCrmService {
         const card = row.erp_card;
         if (!card || !isCrmSource(card.source) || !(REFRESH_SOURCES as readonly string[]).includes(card.source) || card._ctx?.closed || card.resolved) continue;
         if (Date.now() - Date.parse(card.updatedAt) < maxAge) continue;
+        // Thẻ không đổi thì `updatedAt` giữ nguyên: nhớ lần hỏi CRM gần nhất để mỗi bản ghi chỉ hỏi lại sau `cardRefreshSeconds`, dù nhiều người mở hội thoại.
+        const key = `${tenantId}:${card.source}:${card.recordId}`;
+        if (Date.now() - (this.refreshing.get(key) ?? 0) < maxAge) continue;
         void this.refreshRecord(tenantId, card.source, card.recordId, card._ctx?.crmCustomerId ?? null).catch(() => undefined);
       }
     })().catch(() => undefined);

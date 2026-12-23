@@ -10,12 +10,14 @@
  *   GET  `orders/:orderId`                     → `ConnectOrderDetail`
  *   GET  `orders/:orderId/documents/:docId/url`→ `{ url, fileName }` (chứng từ hướng ra khách)
  *   POST `orders/:orderId/chat`                → `{ conversationId }` ("Hỏi nhà máy" / 💬: mở hoặc tạo nhóm chat của đơn)
+ *   POST `orders/:orderId/payment-terms/:termId/ack` `{ actionId: 'confirm' | 'request_change', note? }` → `{ message }` (tab Thanh toán; cần `documents.approve`)
  *   GET  `chat/erp-refs?q=&conversationId=`   → `ConnectErpRefSuggestion[]` (gõ `#`; khách: chỉ đơn/hợp đồng của mình)
  *   POST `chat/conversations/:id/erp-cards`    → `{ message }` (gửi thẻ đơn/hợp đồng của mình)
  *   POST `chat/conversations/:id/messages/:messageId/card-action` `{ actionId, note? }` → `{ message }`
  *   GET|PUT `me/promotions` `{ enabled }`      → `ConnectPromotionPrefs` (tắt nhận thông báo khuyến mãi)
  *
  * Route NHÂN VIÊN (`/api/platform/v1/connect`):
+ *   GET  `crm/capabilities`                    → `{ crmAvailable, canLink, canSendPromotions, canConfigure }`
  *   GET  `customers/:id/crm-link`              → `ConnectCrmLinkView` (liên kết hiện tại + gợi ý theo SĐT + quyền cổng)
  *   PUT  `customers/:id/crm-link` `SetConnectCrmLinkBody` → `ConnectCrmLinkView`   (quyền `connect.crm.link`)
  *   DELETE `customers/:id/crm-link`            → 204
