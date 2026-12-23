@@ -50,7 +50,6 @@ const { customerApi, createBackend } = require('./connect-api') as {
   customerApi: { portal: jest.Mock; startGuest: jest.Mock; me: jest.Mock; updateConversation: jest.Mock; readAll: jest.Mock; deleteConversation: jest.Mock };
   createBackend: jest.Mock;
 };
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { accountAuthApi, ConnectAccountApiError } = require('./account-auth-api') as {
   accountAuthApi: Record<'current' | 'handoff' | 'companyToken' | 'register' | 'login' | 'link' | 'claim' | 'logout' | 'resolveInviteCode' | 'currentTerms', jest.Mock>;
   ConnectAccountApiError: new (message: string, status: number, code: string | null) => Error;

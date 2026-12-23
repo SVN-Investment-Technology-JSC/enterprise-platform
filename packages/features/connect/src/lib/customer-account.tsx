@@ -317,7 +317,8 @@ function VerifyStep({ info, invitation, account, tenantCode, invitationCode, ste
     });
   };
 
-  const captchaBox = captchaNeeded ? <TurnstileWidget siteKey={info.captchaSiteKey as string} onToken={setCaptcha} /> : null;
+  // Máy chủ đối chiếu tên thao tác của mã: đăng ký/đăng nhập tài khoản `login`, vào nhanh `connect-guest`.
+  const captchaBox = captchaNeeded ? <TurnstileWidget key={step} siteKey={info.captchaSiteKey as string} action={step === 'guest' ? 'connect-guest' : 'login'} onToken={setCaptcha} /> : null;
   const blocked = busy || (captchaNeeded && !captcha);
   const ticks = (
     <ul className={s.ticks}>
