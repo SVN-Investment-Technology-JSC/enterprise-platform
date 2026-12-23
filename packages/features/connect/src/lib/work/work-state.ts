@@ -5,19 +5,21 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { workApi, type WorkApi } from './work-api';
 
 /** Quyền "Biến thành…" đọc một lần mỗi phút cho cả trang (khung chat, cột thông tin, Hub dùng chung). Không có quyền/lỗi → null (ẩn hết). */
-let cached: { at: number; value: Promise<ConnectWorkCapabilities | null> } | null = null;
+let caches = new WeakMap<WorkApi, { at: number; value: Promise<ConnectWorkCapabilities | null> }>();
 const TTL_MS = 60_000;
 
 export function loadWorkCapabilities(api: WorkApi = workApi, force = false): Promise<ConnectWorkCapabilities | null> {
+  const cached = caches.get(api);
   if (!force && cached && Date.now() - cached.at < TTL_MS) return cached.value;
-  const value = api.capabilities().then((caps) => (caps.enabled ? caps : null)).catch(() => null);
-  cached = { at: Date.now(), value };
+  // Bọc trong Promise: lỗi đồng bộ (thiếu fetch, môi trường thử) cũng chỉ thành "không có quyền".
+  const value = Promise.resolve().then(() => api.capabilities()).then((caps) => (caps?.enabled ? caps : null)).catch(() => null);
+  caches.set(api, { at: Date.now(), value });
   return value;
 }
 
 /** Chỉ để kiểm thử. */
 export function resetWorkCapabilities(): void {
-  cached = null;
+  caches = new WeakMap();
 }
 
 export function useWorkCapabilities(api: WorkApi = workApi): ConnectWorkCapabilities | null {

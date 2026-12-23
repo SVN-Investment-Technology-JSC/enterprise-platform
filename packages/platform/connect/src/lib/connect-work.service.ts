@@ -85,8 +85,17 @@ const WARRANTY_CAUSES: ReadonlyArray<{ value: string; label: string }> = [
 
 const MONEY = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 });
 const money = (value: unknown): string => `${MONEY.format(Number(value) || 0)}đ`;
-const vnTime = (at: Date | string): string => new Date(at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-const vnDate = (at: Date | string): string => new Date(at).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric' });
+/** Giờ Việt Nam (UTC+7, không đổi giờ mùa hè), định dạng cố định để máy chủ nào cũng ra như nhau. */
+const vnParts = (at: Date | string) => {
+  const d = new Date(new Date(at).getTime() + 7 * 3600_000);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return { date: `${two(d.getUTCDate())}/${two(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`, time: `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}` };
+};
+const vnTime = (at: Date | string): string => {
+  const p = vnParts(at);
+  return `${p.time} ${p.date}`;
+};
+const vnDate = (at: Date | string): string => vnParts(at).date;
 /** Hôm nay theo giờ Việt Nam, `YYYY-MM-DD`. */
 export function vietnamToday(now: Date = new Date()): string {
   return new Date(now.getTime() + 7 * 3600_000).toISOString().slice(0, 10);

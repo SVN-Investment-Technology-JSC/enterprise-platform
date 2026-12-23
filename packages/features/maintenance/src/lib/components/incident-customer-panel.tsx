@@ -1,6 +1,7 @@
 'use client';
 
 import type { MaintenanceOccurrence } from '@enterprise-platform/contracts-maintenance';
+import { formatDateTime } from '@enterprise-platform/shared-ui';
 import { MapPin, MessageCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { checkInMaintenanceOccurrence } from '../maintenance-api';
@@ -17,7 +18,7 @@ export function slaText(dueAt: string | undefined, now: Date = new Date(), done 
   return diff >= 0 ? `SLA còn ${span}` : `Quá hạn SLA ${span}`;
 }
 
-const time = (iso: string) => new Date(iso).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const time = (iso: string) => formatDateTime(iso, '—');
 
 /**
  * Phần "Khách hàng & SLA" của chi tiết phiếu sự cố (sự cố tạo từ chat SVN Connect hoặc có SLA): hạn phản hồi / xử lý, check-in hiện trường
