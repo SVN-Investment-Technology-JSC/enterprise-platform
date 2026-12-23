@@ -33,6 +33,9 @@ import { FILLED_REACTIONS, QUICK_REACTION, REACTION_ICONS } from './reaction-ico
 import { StickerMessage } from './stickers/sticker-message';
 import { UserAvatar } from './user-avatar';
 
+/** Biểu tượng tim đầy của nút thả tim nhanh (đặt tên PascalCase để dùng như thành phần JSX). */
+const QuickReactionIcon = REACTION_ICONS[QUICK_REACTION];
+
 export interface BubbleProps {
   readonly message: ChatMessageView;
   readonly me: string;
@@ -471,7 +474,7 @@ function BubbleImpl(props: BubbleProps) {
                 title={myReaction === QUICK_REACTION ? 'Bỏ thả tim' : 'Thả tim'}
                 onClick={quickReact}
               >
-                {myReaction === QUICK_REACTION ? <REACTION_ICONS.love aria-hidden="true" /> : <Heart aria-hidden="true" />}
+                {myReaction === QUICK_REACTION ? <QuickReactionIcon aria-hidden="true" /> : <Heart aria-hidden="true" />}
               </button>
               <button type="button" className={styles.iconButton} aria-label="Thả cảm xúc" title="Thả cảm xúc khác" onClick={() => setPicking((value) => !value)}>
                 <SmilePlus aria-hidden="true" />
