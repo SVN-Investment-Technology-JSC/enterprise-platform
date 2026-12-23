@@ -230,7 +230,9 @@ function fakePool(events: Array<Record<string, unknown>>, options: { sent?: numb
       if (/FROM connect_schema\.participants p/.test(text)) return { rows: options.members ?? [], rowCount: 0 };
       return { rows: [], rowCount: 1 };
     },
-    release() {},
+    release() {
+      /* không có kết nối thật để trả */
+    },
   };
   return { pool: { connect: async () => client, query: client.query } as never, queries };
 }

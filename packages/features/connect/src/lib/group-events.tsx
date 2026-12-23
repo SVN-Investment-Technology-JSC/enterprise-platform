@@ -41,8 +41,8 @@ export function GroupEventCardView({ event, onRsvp, onContribute, busy }: { read
         {pink ? <> · {dayOf(nextDay(event))}</> : null}
         {cancelled ? <span className={w3.mut}> (đã huỷ)</span> : null}
       </span>
-      {!pink ? <span>📅 <b>{dayOf(nextDay(event))}</b>{event.timeLabel ? <> · 🕗 {event.timeLabel}</> : null}</span> : null}
-      {event.place ? <span>📍 {event.place}</span> : null}
+      {!pink ? <span><span aria-hidden="true">📅</span> <b>{dayOf(nextDay(event))}</b>{event.timeLabel ? <> · <span aria-hidden="true">🕗</span> {event.timeLabel}</> : null}</span> : null}
+      {event.place ? <span><span aria-hidden="true">📍</span> {event.place}</span> : null}
       <span className={w3.mut}>
         {pink
           ? [event.repeatYearly ? 'Lặp hàng năm' : null, event.reminderLabel ? `nhắc ${event.reminderLabel}` : null].filter(Boolean).join(' · ')
@@ -66,7 +66,7 @@ export function GroupEventCardView({ event, onRsvp, onContribute, busy }: { read
       ) : null}
       {event.contributionEnabled && !cancelled ? (
         <span className={w3.inline}>
-          🎁 Gom quà: {event.contribution.count}/{event.contribution.total} đã góp
+          <span aria-hidden="true">🎁</span> Gom quà: {event.contribution.count}/{event.contribution.total} đã góp
           {onContribute ? <button type="button" className={w3.textBtn} disabled={busy} aria-pressed={event.contribution.mine} onClick={() => onContribute(!event.contribution.mine)}>{event.contribution.mine ? '[Bỏ đánh dấu]' : '[Tôi đã góp]'}</button> : null}
         </span>
       ) : null}
@@ -174,7 +174,7 @@ export function GroupEventForm({ side, conversationId, initial, onSaved, onClose
       </div>
       <W3Check checked={contribution} onChange={setContribution}>Gom quỹ / chia tiền</W3Check>
       {contribution ? <span className={w3.mut}>Mỗi người tự đánh dấu “đã góp”; ứng dụng không giữ hay chuyển tiền.</span> : null}
-      <p className={w3.mut}>Sự kiện hiện ở lịch nhóm (📅) của từng thành viên; nhắc được gửi tới mọi thành viên (trừ người trả lời “Không”).</p>
+      <p className={w3.mut}>Sự kiện hiện ở lịch nhóm (<span aria-hidden="true">📅</span>) của từng thành viên; nhắc được gửi tới mọi thành viên (trừ người trả lời “Không”).</p>
       {error ? <p className={w3.err} role="alert">{error}</p> : null}
     </W3Sheet>
   );

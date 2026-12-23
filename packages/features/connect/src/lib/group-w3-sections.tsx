@@ -50,9 +50,9 @@ export function GroupW3Sections({ side, conversation, meId, meName, portalOrigin
       {meta?.linkedOrder ? <span className={w3.mut}>Gắn với: <b>Đơn {meta.linkedOrder.code ?? ''}</b></span> : null}
       {meta?.archivedAt ? <span className={w3.notice} role="status">Nhóm đã được lưu trữ ({dayMonth(meta.archivedAt)}) vì đơn hàng đã đóng: chỉ còn xem lại tin nhắn.</span> : null}
       <div className={w3.list}>
-        <button type="button" className={w3.row} style={rowStyle} onClick={() => setOpen('tree')}>👥 <span className={w3.rowMain}>Thành viên &amp; cây người mời</span>›</button>
-        {meta?.canInvite ? <button type="button" className={w3.row} style={rowStyle} onClick={() => setOpen('invite')}>🔗 <span className={w3.rowMain}>Mời vào nhóm (QR / link)</span>›</button> : null}
-        <button type="button" className={w3.row} style={rowStyle} onClick={() => setOpen('calendar')}>📅 <span className={w3.rowMain}>Lịch nhóm &amp; sự kiện</span>›</button>
+        <button type="button" className={w3.row} style={rowStyle} onClick={() => setOpen('tree')}><span aria-hidden="true">👥</span> <span className={w3.rowMain}>Thành viên &amp; cây người mời</span>›</button>
+        {meta?.canInvite ? <button type="button" className={w3.row} style={rowStyle} onClick={() => setOpen('invite')}><span aria-hidden="true">🔗</span> <span className={w3.rowMain}>Mời vào nhóm (QR / link)</span>›</button> : null}
+        <button type="button" className={w3.row} style={rowStyle} onClick={() => setOpen('calendar')}><span aria-hidden="true">📅</span> <span className={w3.rowMain}>Lịch nhóm &amp; sự kiện</span>›</button>
       </div>
       {meta?.canManage && !dissolved ? (
         <div className={w3.options}>

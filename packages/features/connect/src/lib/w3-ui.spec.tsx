@@ -40,8 +40,8 @@ describe('W3 · màn 5 "Mời đồng nghiệp"', () => {
     render(<InviteColleaguesSheet onClose={() => undefined} />);
     expect(await screen.findByText('Minh Phát')).toBeTruthy();
     await waitFor(() => expect(screen.getByAltText('QR mời đồng nghiệp')).toBeTruthy());
-    expect(screen.getByText('🔗 Sao chép link')).toBeTruthy();
-    expect(screen.getByText('📤 Chia sẻ Zalo / Email')).toBeTruthy();
+    expect(screen.getByText('Sao chép link')).toBeTruthy();
+    expect(screen.getByText('Chia sẻ Zalo / Email')).toBeTruthy();
     expect(screen.getByText(/\/abc\/moi\/CODE/)).toBeTruthy();
     expect((screen.getByAltText('QR mời đồng nghiệp') as HTMLImageElement).src).toContain(encodeURIComponent('v=qr'));
     expect(screen.getByText('Mã mời:').textContent).toContain('9XQ-2LMA');
@@ -160,7 +160,7 @@ describe('W3 · màn 22–23 sự kiện', () => {
     const { rerender } = render(<GroupEventCardView event={event} onRsvp={onRsvp} />);
     expect(screen.getByText('🤝 Gặp mặt lớp 12A')).toBeTruthy();
     expect(screen.getByText('24/02')).toBeTruthy();
-    expect(screen.getByText('📍 Nhà hàng Hương Sen, Q.1')).toBeTruthy();
+    expect(screen.getByText('Nhà hàng Hương Sen, Q.1')).toBeTruthy();
     expect(screen.getByText('Tạo bởi Hùng · ⏰ Nhắc trước 1 ngày')).toBeTruthy();
     expect(screen.getByText('👍 Tham gia 18')).toBeTruthy();
     fireEvent.click(screen.getByText('[Có thể]'));
@@ -168,7 +168,7 @@ describe('W3 · màn 22–23 sự kiện', () => {
     const onContribute = jest.fn();
     rerender(<GroupEventCardView event={{ ...event, type: 'birthday', icon: '🎂', title: 'Sinh nhật Lan', date: '2027-03-15', nextAt: '2027-03-15T02:00:00.000Z', repeatYearly: true, reminderLabel: 'trước 3 ngày', rsvpEnabled: false, contributionEnabled: true, contribution: { count: 12, total: 32, mine: false } }} onContribute={onContribute} />);
     expect(screen.getByText('Lặp hàng năm · nhắc trước 3 ngày')).toBeTruthy();
-    expect(screen.getByText(/🎁 Gom quà: 12\/32 đã góp/)).toBeTruthy();
+    expect(screen.getByText(/Gom quà: 12\/32 đã góp/)).toBeTruthy();
     fireEvent.click(screen.getByText('[Tôi đã góp]'));
     expect(onContribute).toHaveBeenCalledWith(true);
     expect(screen.queryByText('[Tham gia]')).toBeNull();
