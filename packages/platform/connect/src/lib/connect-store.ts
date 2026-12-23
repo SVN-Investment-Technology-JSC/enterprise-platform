@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { CONNECT_ACCOUNT_RESET_SESSION_SOURCES } from '@enterprise-platform/contracts-connect';
 import type {
   ConnectLabel,
   ConversationKind,
@@ -11,6 +12,7 @@ import type {
   StaffInvitation,
 } from '@enterprise-platform/contracts-connect';
 import type { Pool, PoolClient } from 'pg';
+import { currentInviteShortCodeIssuer } from './connect-invite-codes.js';
 
 /** Truy vấn trên DB TENANT (connect_schema). Mọi hàm nhận pool hoặc client trong giao dịch; không có chỗ nào nhận tenant_id từ client. */
 export type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
@@ -132,11 +134,13 @@ export interface SessionRow {
 }
 
 /**
- * Lối vào tạo phiên (cột `customer_sessions.source`, migration core 0070). Phiên vào bằng link/QR/ghép máy/OTP trong `CONNECT_PASSWORD_FRESH_SESSION_MINUTES` phút đầu
- * được đặt lại mật khẩu không cần mật khẩu cũ; phiên đăng nhập bằng mật khẩu, đổi doanh nghiệp bằng danh tính, hay phiên cũ (NULL) thì không.
+ * Lối vào tạo phiên (cột `customer_sessions.source`, migration core 0070): vào nhanh (`guest`), link cá nhân/gửi lại (`link`), "Cấp lại link vào" (`reentry`),
+ * ghép máy, OTP, đổi bằng danh tính cũ (`identity`), đổi bằng tài khoản chung (`account`). Phiên `link`/`reentry` trong 30 phút đầu là "phiên doanh nghiệp mới"
+ * (`CONNECT_ACCOUNT_RESET_SESSION_SOURCES`): khách quên mật khẩu, nhân viên cấp link vào lại, được đặt lại mật khẩu tài khoản theo `canResetAccountPasswordWithoutCurrent`.
  */
-export type SessionSource = 'guest' | 'link' | 'reentry' | 'pairing' | 'otp' | 'identity' | 'password';
-export const FRESH_SESSION_SOURCES: ReadonlySet<string> = new Set<SessionSource>(['guest', 'link', 'reentry', 'pairing', 'otp']);
+export type SessionSource = 'guest' | 'link' | 'reentry' | 'pairing' | 'otp' | 'identity' | 'account';
+/** Lối vào do DOANH NGHIỆP cấp (link nhân viên gửi): tính là "phiên doanh nghiệp mới" cho luật đặt lại mật khẩu. */
+export const FRESH_SESSION_SOURCES: ReadonlySet<string> = new Set<string>(CONNECT_ACCOUNT_RESET_SESSION_SOURCES);
 
 export async function insertSession(
   db: Db,
@@ -189,38 +193,15 @@ export async function revokeOtherSessions(db: Db, accountId: string, keepSession
   return ids.length;
 }
 
-/** Mật khẩu đăng nhập của khách (migration core 0070). */
-export interface CredentialRow {
-  readonly account_id: string;
-  readonly login_phone: string;
-  readonly password_hash: string;
-  readonly password_set_at: Date;
-  readonly failed_count: number;
-  readonly locked_until: Date | null;
-}
-
-/** Mật khẩu của một tài khoản; DB chưa có bảng thì null (chưa đặt). */
-export async function credentialOf(db: Db, accountId: string): Promise<CredentialRow | null> {
-  try {
-    const result = await db.query<CredentialRow>(`SELECT account_id, login_phone, password_hash, password_set_at, failed_count, locked_until FROM connect_schema.customer_credentials WHERE account_id = $1`, [accountId]);
-    return result.rows[0] ?? null;
-  } catch (error) {
-    if (isMissingRelation(error)) return null;
-    throw error;
-  }
-}
-
-/** Những khách (trong danh sách) đã đặt mật khẩu đăng nhập; DB chưa có bảng thì rỗng. */
+/**
+ * Những khách (trong danh sách) đã có TÀI KHOẢN CHUNG (số điện thoại + mật khẩu, hoặc danh tính OTP cũ): `identity_id` đã gắn. Nhân viên thấy "Có tài khoản đăng nhập"
+ * (`StaffCustomer.hasPassword`). Mật khẩu ở DB nền tảng, không bao giờ đọc chéo từ đây.
+ */
 export async function passwordAccounts(db: Db, accountIds: readonly string[]): Promise<Set<string>> {
   const ids = [...new Set(accountIds.filter(Boolean))];
   if (ids.length === 0) return new Set();
-  try {
-    const result = await db.query<{ account_id: string }>(`SELECT account_id FROM connect_schema.customer_credentials WHERE account_id = ANY($1::uuid[])`, [ids]);
-    return new Set(result.rows.map((row) => row.account_id));
-  } catch (error) {
-    if (isMissingRelation(error)) return new Set();
-    throw error;
-  }
+  const result = await db.query<{ id: string }>(`SELECT id FROM connect_schema.customer_accounts WHERE id = ANY($1::uuid[]) AND identity_id IS NOT NULL`, [ids]);
+  return new Set(result.rows.map((row) => row.id));
 }
 
 /** Phiên còn sống của đúng tài khoản (dùng cho mọi request của khách). */
@@ -343,14 +324,39 @@ const INVITATION_COLUMNS = `id, account_id, first_session_id, created_by, kind, 
 export async function insertInvitation(
   db: Db,
   input: { tenantId: string; kind: 'tenant' | 'group'; codeHash: string; codeHint: string; label: string; assignedUserId: string | null; groupConversationId: string | null; expiresAt: Date; maxUses: number | null; createdBy: string; inviteeName?: string | null; inviteePhone?: string | null; shared?: boolean; accountId?: string | null },
-): Promise<InvitationRow> {
+): Promise<InvitationRow & { readonly short_code: string | null }> {
   const result = await db.query<InvitationRow>(
     `INSERT INTO connect_schema.customer_invitations
        (tenant_id, kind, code_hash, code_hint, label, assigned_user_id, group_conversation_id, expires_at, max_uses, created_by, invitee_name, invitee_phone, shared, account_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING ${INVITATION_COLUMNS}`,
     [input.tenantId, input.kind, input.codeHash, input.codeHint, input.label, input.assignedUserId, input.groupConversationId, input.expiresAt, input.maxUses, input.createdBy, input.inviteeName ?? null, input.inviteePhone ?? null, input.shared ?? false, input.accountId ?? null],
   );
-  return result.rows[0];
+  const row = result.rows[0];
+  return { ...row, short_code: await attachShortCode(db, row, input) };
+}
+
+/**
+ * Mã mời gõ tay cho lời mời vừa tạo (`connect-invite-codes.ts`): chỉ mục ở DB nền tảng trước, băm ở DB doanh nghiệp sau. Chưa đăng ký nơi cấp, DB chưa chạy 0072/0036,
+ * hay (cực hiếm) băm đã có ở doanh nghiệp này thì không có mã ngắn (null), lời mời vẫn dùng bằng link như cũ. Mã rõ chỉ trả cho bên tạo, không lưu.
+ */
+async function attachShortCode(db: Db, row: InvitationRow, input: { tenantId: string; kind: 'tenant' | 'group'; codeHash: string; expiresAt: Date; shared?: boolean }): Promise<string | null> {
+  const issuer = currentInviteShortCodeIssuer();
+  if (!issuer || !(await hasColumn(db, 'customer_invitations', 'short_code_hash'))) return null;
+  const code = await issuer.issue({ tenantId: input.tenantId, invitationId: row.id, codeHash: input.codeHash, kind: input.kind, shared: input.shared ?? false, expiresAt: new Date(input.expiresAt) });
+  if (!code) return null;
+  const hash = sha256(code);
+  // Kiểm trước để không đụng chỉ mục duy nhất (lỗi duy nhất sẽ làm hỏng cả giao dịch đang tạo lời mời).
+  if (((await db.query(`SELECT 1 FROM connect_schema.customer_invitations WHERE short_code_hash = $1`, [hash])).rowCount ?? 0) > 0) return null;
+  await db.query(`UPDATE connect_schema.customer_invitations SET short_code_hash = $2 WHERE id = $1`, [row.id, hash]);
+  return code;
+}
+
+/** Mã ngắn (dạng chuẩn) của một lời mời đã có, dựng lại từ băm mã dài (màn QR công ty, trang mời mở bằng link dài); null khi lời mời không có mã ngắn. */
+export async function invitationShortCode(db: Db, invitationId: string, codeHash: string): Promise<string | null> {
+  const issuer = currentInviteShortCodeIssuer();
+  if (!issuer) return null;
+  const result = await db.query<{ short: string | null }>(`SELECT to_jsonb(i)->>'short_code_hash' AS short FROM connect_schema.customer_invitations i WHERE id = $1`, [invitationId]);
+  return issuer.recover(codeHash, result.rows[0]?.short ?? null);
 }
 
 /**
@@ -362,15 +368,17 @@ export function isReentryInvitation(row: Pick<InvitationRow, 'account_id' | 'max
   return Boolean(row.account_id) && row.max_uses === 1;
 }
 
-/** Mời dùng được ngay bây giờ (chưa tiêu thụ lượt). */
+/**
+ * Mời dùng được ngay bây giờ (chưa tiêu thụ lượt). `codeHash` là sha256 của mã khách mở: mã dài, hoặc mã gõ tay dạng chuẩn (`ABC-7K2Q`, cột `short_code_hash`
+ * của 0072; chỉ tra khi không khớp mã dài và DB đã có cột). Chỗ nhận mã từ khách phải giới hạn tốc độ riêng cho mã ngắn (`connect-invite-codes.ts`).
+ */
 export async function usableInvitation(db: Db, codeHash: string): Promise<InvitationRow | null> {
-  const result = await db.query<InvitationRow>(
-    `SELECT ${INVITATION_COLUMNS}
-       FROM connect_schema.customer_invitations
-      WHERE code_hash = $1 AND revoked_at IS NULL AND expires_at > now() AND (max_uses IS NULL OR used_count < max_uses)`,
-    [codeHash],
-  );
-  return result.rows[0] ?? null;
+  const usable = `revoked_at IS NULL AND expires_at > now() AND (max_uses IS NULL OR used_count < max_uses)`;
+  const result = await db.query<InvitationRow>(`SELECT ${INVITATION_COLUMNS} FROM connect_schema.customer_invitations WHERE code_hash = $1 AND ${usable}`, [codeHash]);
+  if (result.rows[0]) return result.rows[0];
+  if (!(await hasColumn(db, 'customer_invitations', 'short_code_hash'))) return null;
+  const short = await db.query<InvitationRow>(`SELECT ${INVITATION_COLUMNS} FROM connect_schema.customer_invitations WHERE short_code_hash = $1 AND ${usable}`, [codeHash]);
+  return short.rows[0] ?? null;
 }
 
 export async function invitationById(db: Db, id: string): Promise<InvitationRow | null> {
@@ -394,6 +402,27 @@ export async function redeemInvitation(db: Db, invitationId: string, accountId: 
   if ((updated.rowCount ?? 0) !== 1) return 'unusable';
   await db.query(`INSERT INTO connect_schema.invitation_redemptions (invitation_id, account_id, ip) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [invitationId, accountId, ip ?? null]);
   return 'redeemed';
+}
+
+/** "KH0123 – Cty Minh Phát" từ khách hàng CRM gắn với lời mời/tài khoản (mẫu màn 1); DB doanh nghiệp chưa bật CRM thì null. Gọi bằng pool (lỗi không làm hỏng giao dịch). */
+export async function crmCustomerLabel(db: Db, crmCustomerId: string | null | undefined): Promise<string | null> {
+  if (!crmCustomerId) return null;
+  try {
+    const row = (await db.query<{ code: string | null; name: string | null }>(`SELECT code, name FROM crm_schema.customers WHERE id = $1::uuid`, [crmCustomerId])).rows[0];
+    if (!row?.name) return null;
+    return row.code ? `${row.code} – ${row.name}` : row.name;
+  } catch {
+    return null;
+  }
+}
+
+/** Phần thêm của trang mời (đọc qua `to_jsonb` để DB chưa chạy 0071/0072 vẫn chạy): khách hàng CRM gắn sẵn, băm mã ngắn. */
+export async function invitationExtras(db: Db, invitationId: string): Promise<{ crmCustomerId: string | null; shortCodeHash: string | null }> {
+  const row = (await db.query<{ crm: string | null; short: string | null }>(
+    `SELECT to_jsonb(i)->>'crm_customer_id' AS crm, to_jsonb(i)->>'short_code_hash' AS short FROM connect_schema.customer_invitations i WHERE id = $1`,
+    [invitationId],
+  )).rows[0];
+  return { crmCustomerId: row?.crm ?? null, shortCodeHash: row?.short ?? null };
 }
 
 /** `createdBy` khác null: chỉ lời mời do người đó tạo (nhân viên không xem tất cả thì không thấy tên khách trong lời mời của người khác). */

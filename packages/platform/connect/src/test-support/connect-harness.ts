@@ -13,7 +13,9 @@ import type { ConnectDatabases, ConnectLimits } from '../lib/connect-deps.js';
 import { NoopFileScanner, type ConnectStorage } from '../lib/connect-files.js';
 import { ConnectMessaging } from '../lib/connect-messaging.js';
 import { ConnectOtpService } from '../lib/connect-otp.service.js';
-import { ConnectPasswordService } from '../lib/connect-password.service.js';
+import { ConnectAccountService } from '../lib/connect-account.service.js';
+import { ConnectAccountStore } from '../lib/connect-account-store.js';
+import { PlatformInviteShortCodes, setInviteShortCodeIssuer } from '../lib/connect-invite-codes.js';
 import { ConnectPlatformStore } from '../lib/connect-platform-store.js';
 import { MemoryRateStore } from '../lib/connect-rate-limiter.js';
 import { ConnectSecrets } from '../lib/connect-secrets.js';
@@ -84,6 +86,10 @@ export class FakeStorage implements ConnectStorage {
     this.deleted.push(...keys);
     return { failed: [] };
   }
+  /** Ảnh đại diện tài khoản khách (tải thẳng từ máy chủ). */
+  async putObject(input: { key: string; contentType: string; body: Uint8Array }) {
+    this.objects.set(input.key, { sizeBytes: input.body.length, contentType: input.contentType });
+  }
 }
 
 export interface TestTenant {
@@ -111,8 +117,11 @@ export interface Harness {
   readonly platform: ConnectPlatformStore;
   readonly otp: ConnectOtpService;
   readonly auth: ConnectAuthService;
-  /** Đăng nhập bằng số + mật khẩu; cổng khách giả `https://connect.svndts.com` cho mã chuyển. */
-  readonly passwords: ConnectPasswordService;
+  /** Tài khoản khách dùng chung (số + mật khẩu); cổng khách giả `https://connect.svndts.com` cho mã chuyển. */
+  readonly accounts: ConnectAccountService;
+  readonly accountStore: ConnectAccountStore;
+  /** Mã mời gõ tay (đã đăng ký làm nơi cấp mã cho `store.insertInvitation`). */
+  readonly shortCodes: PlatformInviteShortCodes;
   readonly customers: ConnectCustomerService;
   readonly staff: ConnectStaffService;
   readonly storage: FakeStorage;
@@ -177,6 +186,7 @@ export async function buildHarness(): Promise<Harness> {
     await p.query(await readFile(resolve(root, 'platform/0031-svn-connect.sql'), 'utf8'));
     await p.query(await readFile(resolve(root, 'platform/0034-connect-ip-goc.sql'), 'utf8'));
     await p.query(await readFile(resolve(root, 'platform/0035-connect-dang-nhap-mat-khau.sql'), 'utf8'));
+    await p.query(await readFile(resolve(root, 'platform/0036-connect-tai-khoan-chung.sql'), 'utf8'));
   });
   const a = await tenantDb('cty-a', 'Công ty A');
   const b = await tenantDb('cty-b', 'Công ty B');
@@ -194,8 +204,11 @@ export async function buildHarness(): Promise<Harness> {
   const platform = new ConnectPlatformStore(platformPool);
   const otp = new ConnectOtpService(databases, platform, limits, rates, secrets, { fake }, { zaloReady: async () => false }, noCaptcha);
   const auth = new ConnectAuthService(databases, platform, limits, otp, tokens, identityTokens, null);
-  const passwords = new ConnectPasswordService(databases, platform, otp, auth, noCaptcha, { hash: hashPassword, verify: verifyPassword }, 'https://connect.svndts.com');
   const storage = new FakeStorage();
+  const accountStore = new ConnectAccountStore(platformPool);
+  const shortCodes = new PlatformInviteShortCodes(platformPool, secrets);
+  setInviteShortCodeIssuer(shortCodes);
+  const accounts = new ConnectAccountService(databases, platform, accountStore, otp, auth, identityTokens, noCaptcha, { hash: hashPassword, verify: verifyPassword }, shortCodes, storage, 'https://connect.svndts.com');
   const messaging = new ConnectMessaging(databases);
   const scanner = new NoopFileScanner();
   const chat = new ConnectChat(databases, messaging, storage, async (tenantId) => (tenantId === a.id ? a.name : b.name), new ActionLimiter(rates, ACTION_LIMITS));
@@ -203,8 +216,9 @@ export async function buildHarness(): Promise<Harness> {
   const staff = new ConnectStaffService(databases, limits, chat, storage, scanner, 'https://connect.svndts.com');
 
   return {
-    admin, platformPool, tenants: { a, b }, databases, limits, rates, secrets, tokens, identityTokens, chat, fake, platform, otp, auth, passwords, customers, staff, storage, migrationRoot: root,
+    admin, platformPool, tenants: { a, b }, databases, limits, rates, secrets, tokens, identityTokens, chat, fake, platform, otp, auth, accounts, accountStore, shortCodes, customers, staff, storage, migrationRoot: root,
     async close() {
+      setInviteShortCodeIssuer(null);
       await Promise.all([a.pool.end(), b.pool.end(), platformPool.end()]);
       for (const name of created) await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
       await admin.end();

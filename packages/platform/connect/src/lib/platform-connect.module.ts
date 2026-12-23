@@ -3,6 +3,9 @@ import { createPostgresPool } from '@enterprise-platform/adapter-database';
 import { S3ObjectStorage, tenantStorageOptions } from '@enterprise-platform/adapter-storage';
 import { hashPassword, PlatformIdentityModule, PlatformIdentityService, TenantCoreAccess, TenantLimitGate, TurnstileService, verifyPassword } from '@enterprise-platform/platform-identity';
 import { Inject, Logger, Module, type OnModuleDestroy } from '@nestjs/common';
+import { ConnectAccountController } from './connect-account.controller.js';
+import { ConnectAccountService, type AccountAvatarStorage } from './connect-account.service.js';
+import { ConnectAccountStore } from './connect-account-store.js';
 import { ConnectAdminController } from './connect-admin.controller.js';
 import { ConnectAuthService } from './connect-auth.service.js';
 import { ActionLimiter } from './connect-action-limiter.js';
@@ -11,13 +14,14 @@ import { ConnectMaintenance } from './connect-maintenance.js';
 import { ConnectCustomerController } from './connect-customer.controller.js';
 import { ConnectCustomerService, fileRulesFrom } from './connect-customer.service.js';
 import type { ConnectDatabases, ConnectLimits } from './connect-deps.js';
+import type { Pool } from 'pg';
 import { NoopFileScanner, type ConnectStorage, type FileScanner } from './connect-files.js';
 import { ConnectInternalController } from './connect-internal.controller.js';
 import { ConnectCallController } from './connect-call.controller.js';
 import { ConnectCallService } from './connect-call.service.js';
 import { ConnectMessaging } from './connect-messaging.js';
 import { ConnectOtpService, type CaptchaGate, type ChannelAvailability } from './connect-otp.service.js';
-import { ConnectPasswordService } from './connect-password.service.js';
+import { PlatformInviteShortCodes, setInviteShortCodeIssuer } from './connect-invite-codes.js';
 import { ConnectPlatformStore } from './connect-platform-store.js';
 import { rateStoreFromEnv, type RateStore } from './connect-rate-limiter.js';
 import { ConnectSecrets, hashingSecrets } from './connect-secrets.js';
@@ -46,9 +50,12 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
  */
 @Module({
   imports: [PlatformIdentityModule],
-  controllers: [ConnectCustomerController, ConnectStaffController, ConnectAdminController, ConnectInternalController, ConnectCallController],
+  controllers: [ConnectCustomerController, ConnectAccountController, ConnectStaffController, ConnectAdminController, ConnectInternalController, ConnectCallController],
   providers: [
-    { provide: ConnectPlatformStore, useFactory: () => new ConnectPlatformStore(platformPool(3)) },
+    // Một pool DB nền tảng dùng chung cho cấu hình/OTP/danh tính, tài khoản khách và mã mời gõ tay.
+    { provide: 'CONNECT_PLATFORM_POOL', useFactory: (): Pool => platformPool(4) },
+    { provide: ConnectPlatformStore, inject: ['CONNECT_PLATFORM_POOL'], useFactory: (pool: Pool) => new ConnectPlatformStore(pool) },
+    { provide: ConnectAccountStore, inject: ['CONNECT_PLATFORM_POOL'], useFactory: (pool: Pool) => new ConnectAccountStore(pool) },
     {
       provide: 'CONNECT_DATABASES',
       inject: [TenantCoreAccess],
@@ -121,11 +128,21 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
         new ConnectAuthService(databases, platform, limits, otp, tokens, identityTokens, captcha.siteKey),
     },
     {
-      // Khách đăng nhập bằng số điện thoại + mật khẩu (mật khẩu theo từng doanh nghiệp; băm scrypt như mật khẩu nhân viên).
-      provide: ConnectPasswordService,
-      inject: ['CONNECT_DATABASES', ConnectPlatformStore, ConnectOtpService, ConnectAuthService, 'CONNECT_CAPTCHA'],
-      useFactory: (databases: ConnectDatabases, platform: ConnectPlatformStore, otp: ConnectOtpService, auth: ConnectAuthService, captcha: CaptchaGate) =>
-        new ConnectPasswordService(databases, platform, otp, auth, captcha, { hash: hashPassword, verify: verifyPassword }, portalOriginFromEnv()),
+      // Mã mời gõ tay (ABC-7K2Q) cho MỌI lời mời tạo qua `store.insertInvitation`: chỉ mục ở DB nền tảng, mã dẫn xuất bằng khoá băm của Connect.
+      provide: PlatformInviteShortCodes,
+      inject: ['CONNECT_PLATFORM_POOL', 'CONNECT_HASH_SECRETS'],
+      useFactory: (pool: Pool, secrets: ConnectSecrets) => {
+        const codes = new PlatformInviteShortCodes(pool, secrets);
+        setInviteShortCodeIssuer(codes);
+        return codes;
+      },
+    },
+    {
+      // Tài khoản khách dùng chung (số điện thoại + mật khẩu, không OTP): băm scrypt như mật khẩu nhân viên; ảnh đại diện ở kho tệp của Connect.
+      provide: ConnectAccountService,
+      inject: ['CONNECT_DATABASES', ConnectPlatformStore, ConnectAccountStore, ConnectOtpService, ConnectAuthService, IdentityTokens, 'CONNECT_CAPTCHA', PlatformInviteShortCodes, 'CONNECT_STORAGE'],
+      useFactory: (databases: ConnectDatabases, platform: ConnectPlatformStore, accounts: ConnectAccountStore, otp: ConnectOtpService, auth: ConnectAuthService, identityTokens: IdentityTokens, captcha: CaptchaGate, codes: PlatformInviteShortCodes, storage: ConnectStorage) =>
+        new ConnectAccountService(databases, platform, accounts, otp, auth, identityTokens, captcha, { hash: hashPassword, verify: verifyPassword }, codes, storage as unknown as AccountAvatarStorage, portalOriginFromEnv()),
     },
     {
       provide: ConnectMaintenance,

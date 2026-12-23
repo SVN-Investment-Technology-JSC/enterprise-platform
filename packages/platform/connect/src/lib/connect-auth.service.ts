@@ -33,6 +33,7 @@ import { clientIp, genericOtpFailure, maskIp } from './connect-otp.service.js';
 import type { ConnectPlatformStore, IdentityRow, TenantRef } from './connect-platform-store.js';
 import * as store from './connect-store.js';
 import { randomToken, sha256 } from './connect-store.js';
+import { asInviteShortCode, currentInviteShortCodeIssuer, limitShortCodeUse } from './connect-invite-codes.js';
 import { CustomerTokens, IdentityTokens, customerTokenFrom, identityTokenFrom } from './customer-tokens.js';
 
 const TENANT_REFRESH_PREFIX = 'rt1';
@@ -115,17 +116,27 @@ export class ConnectAuthService {
     return { channels: { zalo: await this.otp.verificationAvailable() }, captchaSiteKey: this.captchaSiteKey };
   }
 
-  async portal(tenantCode: unknown, invitationCode?: unknown): Promise<ConnectPortalInfo> {
+  async portal(tenantCode: unknown, invitationCode?: unknown, context?: OtpRequestContext): Promise<ConnectPortalInfo> {
     const tenant = await this.otp.tenantOrThrow(tenantCode);
     let invitation: ConnectPortalInfo['invitation'] = null;
     if (typeof invitationCode === 'string' && invitationCode.trim()) {
+      // Mã gõ tay (ABC-7K2Q) dùng được như mã dài nhưng không gian nhỏ: giới hạn tra riêng theo IP và theo doanh nghiệp.
+      if (context) await limitShortCodeUse(this.otp, invitationCode, context.ip, tenant.id);
+      const short = asInviteShortCode(invitationCode);
+      const codeHash = sha256(short ?? invitationCode.trim());
       const db = await this.databases.pool(tenant.id);
-      const row = await store.usableInvitation(db, sha256(invitationCode.trim()));
+      const row = await store.usableInvitation(db, codeHash);
       if (row) {
         // "<Nhân viên> mời bạn trò chuyện": tên người phụ trách của lời mời cá nhân/nhóm (link chung, QR công ty: không có).
         const owner = store.invitationOwner(row);
         const inviterName = owner ? ((await store.staffNames(db, [owner])).get(owner) ?? null) : null;
-        invitation = { kind: row.kind, label: row.label, inviteeName: row.invitee_name, inviterName, ...(row.account_id ? { prepared: true } : {}) };
+        // Mẫu màn 1: hạn/lượt thật của lời mời, mã gõ tay (dựng lại từ mã dài, không lưu rõ), khách hàng CRM gắn sẵn ("KH0123 – Cty Minh Phát").
+        const extras = await store.invitationExtras(db, row.id);
+        const shortCode = short ?? currentInviteShortCodeIssuer()?.recover(codeHash, extras.shortCodeHash) ?? null;
+        invitation = {
+          kind: row.kind, label: row.label, inviteeName: row.invitee_name, inviterName, ...(row.account_id ? { prepared: true } : {}),
+          expiresAt: store.iso(row.expires_at) as string, maxUses: row.max_uses, shortCode, crmCustomerLabel: await store.crmCustomerLabel(db, extras.crmCustomerId),
+        };
       }
     }
     return { app: appLinksFromEnv(), tenantCode: tenant.slug, tenantName: tenant.name, logoUrl: null, channels: { zalo: await this.otp.verificationAvailable() }, invitation };
@@ -190,7 +201,7 @@ export class ConnectAuthService {
   }
 
   /** Số khách tối đa theo hạn mức của tenant (báo sau khi người dùng đã chứng minh sở hữu số). */
-  private async assertCustomerSlot(tenantId: string): Promise<void> {
+  async assertCustomerSlot(tenantId: string): Promise<void> {
     try {
       await this.limits.assertWithin(tenantId, CONNECT_LIMIT_CUSTOMERS, 1);
     } catch (error) {
@@ -292,7 +303,7 @@ export class ConnectAuthService {
   }
 
   /** Vào nhóm bằng lời mời: nhóm bật duyệt thì chỉ tạo yêu cầu chờ trưởng/phó nhóm duyệt (trả null), ngược lại vào ngay. */
-  private async joinGroup(db: store.Db, tenantId: string, group: store.ConversationRow, accountId: string): Promise<string | null> {
+  async joinGroup(db: store.Db, tenantId: string, group: store.ConversationRow, accountId: string): Promise<string | null> {
     if (await store.isParticipant(db, group.id, 'customer', accountId)) return group.id;
     const approval = (group.group_settings as { joinApproval?: boolean }).joinApproval === true;
     if (approval) {
@@ -362,7 +373,8 @@ export class ConnectAuthService {
     const tenant = await this.otp.tenantOrThrow(body?.tenantCode);
     const row = await this.platform.identityById(identity.identityId);
     if (!row || row.status !== 'active') throw new UnauthorizedException('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
-    const hash = sha256(String(body?.invitationCode ?? '').trim());
+    await limitShortCodeUse(this.otp, body?.invitationCode, context.ip, tenant.id);
+    const hash = sha256(asInviteShortCode(body?.invitationCode) ?? String(body?.invitationCode ?? '').trim());
     if (!(await store.usableInvitation(await this.databases.pool(tenant.id), hash)) && !(await this.platform.membership(row.id, tenant.id))) throw new NotFoundException('Lời mời không còn hiệu lực.');
     const joined = await this.joinTenant(row, tenant, hash, cleanDisplayName(body?.displayName) || row.display_name, clientIp(context.ip));
     await this.platform.audit(row.id, 'identity.join', { tenantId: tenant.id }, clientIp(context.ip));
@@ -461,7 +473,8 @@ export class ConnectAuthService {
     const settings = await this.otp.settingsFor(tenant.id);
     const override = await this.platform.tenantOverrides(tenant.id);
     await this.otp.guestThrottle(body?.captchaToken, context, settings.guestStartPerIpHour);
-    const hash = sha256(String(body?.invitationCode ?? '').trim());
+    await limitShortCodeUse(this.otp, body?.invitationCode, context.ip, tenant.id);
+    const hash = sha256(asInviteShortCode(body?.invitationCode) ?? String(body?.invitationCode ?? '').trim());
     const pool = await this.databases.pool(tenant.id);
     const first = await store.usableInvitation(pool, hash);
     if (!first) throw new NotFoundException('Lời mời không còn hiệu lực.');

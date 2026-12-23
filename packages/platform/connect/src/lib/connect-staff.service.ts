@@ -638,7 +638,7 @@ export class ConnectStaffService {
         await writeNotice(db, p.tenantId, { conversationId: group.id, kind: 'added', actorName: p.displayName, groupTitle: group.title, text: `${p.displayName} đã thêm bạn vào nhóm "${group.title ?? 'trao đổi'}"`, customerRecipientIds: [account.id] });
       }
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'customer.precreate', targetType: 'customer', targetId: account.id, detail: { invitationId: invitation.id, groups: groupIds.length } });
-      return { accountId: account.id, conversationId: direct.id };
+      return { accountId: account.id, conversationId: direct.id, shortCode: invitation.short_code };
     });
     let messageSent = true;
     if (firstMessage) {
@@ -649,7 +649,7 @@ export class ConnectStaffService {
       }
     }
     const [customer] = await this.customerRows(p, await this.databases.pool(p.tenantId), null, [created.accountId], true);
-    return { customer, conversationId: created.conversationId, code, path: `/${tenantCode}/moi/${code}`, messageSent };
+    return { customer, conversationId: created.conversationId, code, path: `/${tenantCode}/moi/${code}`, shortCode: created.shortCode, messageSent };
   }
 
   /**
@@ -680,7 +680,7 @@ export class ConnectStaffService {
     }
     const zalo = phone ? await this.autoZalo(p, created.customer.id, phone, created.customer.displayName, created.path, !name) : 'off';
     await this.databases.transaction(p.tenantId, (tx) => store.audit(tx, { actorType: 'staff', actorId: p.userId, action: 'customer.quick-invite', targetType: 'customer', targetId: created.customer.id, detail: { outcome: 'created', zalo } }));
-    return { outcome: 'created', conversationId: created.conversationId, conversation: await this.conversation(p, created.conversationId), path: created.path, zalo };
+    return { outcome: 'created', conversationId: created.conversationId, conversation: await this.conversation(p, created.conversationId), path: created.path, shortCode: created.shortCode ?? null, zalo };
   }
 
   /** SĐT đã là khách: mở lại / cấp link mới (xem `quickInvite`). */
@@ -706,18 +706,23 @@ export class ConnectStaffService {
     // Chưa vào lần nào (khách vãng lai chờ tham gia): cấp link mới. Đã vào: mở trò chuyện là nhắn được, kèm "link vào lại" dùng một lần (khách mất phiên/đổi máy
     // vẫn vào lại ĐÚNG tài khoản cũ); link này KHÔNG tự gửi Zalo (nhân viên chỉ gõ số để mở trò chuyện thì khách không bị nhắn), nhân viên tự đưa QR/link khi cần.
     let path: string | null = null;
+    let shortCode: string | null = null;
     let zalo: QuickInviteZalo = 'off';
     let outcome: QuickInviteResponse['outcome'];
     if (account.verification === 'guest' && !account.joined_at) {
-      path = (await this.resendLink(p, customerId, tenantCode)).path;
+      const link = await this.resendLink(p, customerId, tenantCode);
+      path = link.path;
+      shortCode = link.shortCode ?? null;
       zalo = await this.autoZalo(p, customerId, phone, account.display_name, path, false);
       outcome = 'relinked';
     } else {
-      path = (await this.reentryLink(p, customerId, tenantCode)).path;
+      const link = await this.reentryLink(p, customerId, tenantCode);
+      path = link.path;
+      shortCode = link.shortCode ?? null;
       outcome = 'reentry';
     }
     await this.databases.transaction(p.tenantId, (tx) => store.audit(tx, { actorType: 'staff', actorId: p.userId, action: 'customer.quick-invite', targetType: 'customer', targetId: customerId, detail: { outcome, zalo } }));
-    return { outcome, conversationId, conversation: await this.conversation(p, conversationId), path, zalo };
+    return { outcome, conversationId, conversation: await this.conversation(p, conversationId), path, shortCode, zalo };
   }
 
   /**
@@ -774,7 +779,7 @@ export class ConnectStaffService {
     await this.require(p, CONNECT_PERMISSIONS.inviteManage);
     const id = requireUuid(customerId, 'Mã khách');
     const code = randomToken(24);
-    await this.databases.transaction(p.tenantId, async (db) => {
+    const shortCode = await this.databases.transaction(p.tenantId, async (db) => {
       const account = await store.accountById(db, id);
       if (!account || account.status === 'deleted') throw new NotFoundException('Không tìm thấy khách.');
       if (account.status !== 'active') throw new ConflictException('Khách đã bị chặn hoặc đã rời.');
@@ -792,8 +797,9 @@ export class ConnectStaffService {
         expiresAt: new Date(Date.now() + PERSONAL_LINK_HOURS * 3_600_000), maxUses: null, createdBy: p.userId, inviteeName: anonymous ? null : account.display_name, inviteePhone: phone || null, shared: false, accountId: id,
       });
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'customer.resend-link', targetType: 'customer', targetId: id, detail: { invitationId: invitation.id } });
+      return invitation.short_code;
     });
-    return { code, path: `/${tenantCode}/moi/${code}` };
+    return { code, path: `/${tenantCode}/moi/${code}`, shortCode };
   }
 
   /**
@@ -820,7 +826,7 @@ export class ConnectStaffService {
         expiresAt, maxUses: 1, createdBy: p.userId, inviteeName: row.display_name, inviteePhone: (await store.accountPhone(db, id)) || null, shared: false, accountId: id,
       });
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'customer.reentry-link', targetType: 'customer', targetId: id, detail: { invitationId: invitation.id } });
-      return row;
+      return { ...row, shortCode: invitation.short_code };
     });
     const path = `/${tenantCode}/moi/${code}`;
     let zalo: QuickInviteZalo = 'off';
@@ -828,7 +834,7 @@ export class ConnectStaffService {
       const phone = await store.accountPhone(await this.databases.pool(p.tenantId), id);
       if (phone) zalo = await this.autoZalo(p, id, phone, account.display_name, path, false);
     }
-    return { code, path, expiresAt: expiresAt.toISOString(), zalo };
+    return { code, path, expiresAt: expiresAt.toISOString(), zalo, shortCode: account.shortCode };
   }
 
   async setCustomerStatus(p: StaffPrincipal, customerId: string, status: unknown): Promise<void> {
@@ -970,7 +976,7 @@ export class ConnectStaffService {
       return inserted;
     });
     const path = kind === 'group' ? `/${tenantCode}/nhom/${code}` : shared ? `/${tenantCode}/chung/${code}` : `/${tenantCode}/moi/${code}`;
-    return { invitation: store.invitationDto(row), code, path };
+    return { invitation: store.invitationDto(row), code, path, shortCode: row.short_code };
   }
 
   async revokeInvitation(p: StaffPrincipal, id: string): Promise<void> {
@@ -998,7 +1004,10 @@ export class ConnectStaffService {
           `SELECT created_at FROM connect_schema.customer_invitations WHERE id = $1 AND revoked_at IS NULL AND expires_at > now() AND shared`,
           [row.company_link_invitation_id],
         );
-        if (current.rows[0]) return { path: `/${tenantCode}/chung/${row.company_link_code}`, createdAt: store.iso(current.rows[0].created_at) as string };
+        if (current.rows[0]) {
+          const shortCode = await store.invitationShortCode(db, row.company_link_invitation_id, sha256(row.company_link_code));
+          return { path: `/${tenantCode}/chung/${row.company_link_code}`, createdAt: store.iso(current.rows[0].created_at) as string, shortCode };
+        }
       }
       if (row.company_link_invitation_id) await db.query(`UPDATE connect_schema.customer_invitations SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, [row.company_link_invitation_id]);
       const code = randomToken(24);
@@ -1008,7 +1017,7 @@ export class ConnectStaffService {
       });
       await db.query(`UPDATE connect_schema.settings SET company_link_code = $1, company_link_invitation_id = $2, updated_by = $3, updated_at = now() WHERE id = 1`, [code, inserted.id, p.userId]);
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: rotate ? 'company-link.rotate' : 'company-link.create', targetType: 'invitation', targetId: inserted.id });
-      return { path: `/${tenantCode}/chung/${code}`, createdAt: store.iso(inserted.created_at) as string };
+      return { path: `/${tenantCode}/chung/${code}`, createdAt: store.iso(inserted.created_at) as string, shortCode: inserted.short_code };
     });
   }
 
