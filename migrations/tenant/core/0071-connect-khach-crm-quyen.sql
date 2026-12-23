@@ -20,3 +20,25 @@ ALTER TABLE connect_schema.customer_invitations ADD COLUMN IF NOT EXISTS crm_con
 ALTER TABLE connect_schema.customer_invitations ADD COLUMN IF NOT EXISTS portal_permissions text[];
 COMMENT ON COLUMN connect_schema.customer_invitations.crm_customer_id IS 'Khách hàng CRM gắn sẵn cho người vào bằng lời mời này; null = không gắn';
 COMMENT ON COLUMN connect_schema.customer_invitations.portal_permissions IS 'Quyền cấp cho người vào bằng lời mời này; null = mặc định {chat}';
+
+-- Hội thoại/nhóm gắn với một đơn hàng CRM (mẫu màn 6 "Gắn với đơn", màn 28 "chat riêng của đơn").
+ALTER TABLE connect_schema.conversations ADD COLUMN IF NOT EXISTS crm_order_id uuid;
+COMMENT ON COLUMN connect_schema.conversations.crm_order_id IS 'Đơn hàng CRM (crm_schema.sales_orders.id) mà hội thoại/nhóm gắn với; null = không gắn';
+CREATE INDEX IF NOT EXISTS conversations_crm_order_idx ON connect_schema.conversations(crm_order_id) WHERE crm_order_id IS NOT NULL;
+
+-- Thẻ nghiệp vụ ERP trong chat (hợp đồng connect-erp-card.ts): tin `kind = 'erp_card'`, nội dung `erp_card` (ConnectErpCard).
+ALTER TABLE connect_schema.messages ADD COLUMN IF NOT EXISTS erp_card jsonb;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+     WHERE conname = 'messages_kind_check' AND conrelid = 'connect_schema.messages'::regclass
+       AND pg_get_constraintdef(oid) LIKE '%erp_card%'
+  ) THEN
+    ALTER TABLE connect_schema.messages DROP CONSTRAINT IF EXISTS messages_kind_check;
+    ALTER TABLE connect_schema.messages ADD CONSTRAINT messages_kind_check CHECK (kind IN ('text', 'system', 'call', 'erp_card'));
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS messages_erp_card_record_idx
+  ON connect_schema.messages ((erp_card ->> 'source'), (erp_card ->> 'recordId'))
+  WHERE kind = 'erp_card';

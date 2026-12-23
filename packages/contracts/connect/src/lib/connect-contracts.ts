@@ -1,4 +1,5 @@
 import type { ChatConversationView, ChatMessagePage, ChatMessageView, UpdateChatConversationRequest } from '@enterprise-platform/contracts-chat';
+import type { ConnectErpCard } from './connect-erp-card.js';
 
 /**
  * SVN Connect: hợp đồng giữa web/mobile và API của kênh chat với khách hàng (docs/svn-connect.md).
@@ -343,12 +344,16 @@ export interface ConnectConversationView extends ChatConversationView {
   readonly alias?: string | null;
   /** Nhóm đã giải tán (ISO): còn xem lịch sử, không ai gửi tin được nữa; null/vắng là còn hoạt động. */
   readonly dissolvedAt?: string | null;
+  /** Hội thoại/nhóm gắn với một đơn hàng CRM (mẫu màn 6 "Gắn với đơn", màn 28 "chat riêng của đơn"); cột `conversations.crm_order_id` (0071). */
+  readonly linkedOrder?: { readonly id: string; readonly code: string | null } | null;
 }
 
 export interface ConnectMessageView extends ChatMessageView {
   readonly senderType: 'staff' | 'customer' | 'system';
   readonly senderName: string;
   readonly seq: number;
+  /** Tin `kind: 'erp_card'`: thẻ nghiệp vụ ERP (xem `connect-erp-card.ts`). */
+  readonly erpCard?: ConnectErpCard | null;
 }
 
 export interface ConnectMessagePage extends Omit<ChatMessagePage, 'conversation' | 'messages'> {
