@@ -21,6 +21,8 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'connect.inbox.shared',
   'connect.inbox.manage',
   'connect.inbox.view',
+  'connect.quick_reply.manage',
+  'connect.message.recall_late',
   // Nhân sự & Công (47 action nâng cao / chi tiết -> giữ ~30 action cơ bản)
   'hrm.employee.link-account',
   'hrm.employee.deactivate',

@@ -83,6 +83,11 @@ export interface ComposerHandle {
   addFiles(files: readonly File[]): void;
   /** Đính kèm một tài liệu Workspace được kéo thả vào khung cuộc trò chuyện. */
   addDocument(document: DraggedDocument): void;
+  /**
+   * Thay đoạn chữ `[start, end)` của ô soạn bằng `value` rồi đặt con trỏ ngay sau (chèn mẫu trả lời nhanh khi gõ "/", gắn chứng từ khi gõ "#" của SVN Connect).
+   * Vị trí theo chữ hiện có trong ô (đọc từ `textarea`); ngoài khoảng thì kẹp lại. Có lưu nháp như khi gõ.
+   */
+  replaceText(start: number, end: number, value: string): void;
 }
 
 export interface ComposerProps {
@@ -601,7 +606,23 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const drop = useDocumentDrop({ disabled: attachBlocked, onFiles: (dropped) => upload(filesOf(dropped)), onDocument: dropDocument });
 
-  useImperativeHandle(ref, () => ({ focus: () => textarea.current?.focus(), addFiles: upload, addDocument: dropDocument }), [upload, dropDocument]);
+  // Chỉ dùng ref và hàm đặt trạng thái nên giữ một tham chiếu ổn định (markDirty chỉ ghi ref).
+  const replaceText = useCallback((start: number, end: number, value: string) => {
+    const current = textRef.current;
+    const from = Math.min(Math.max(0, start), current.length);
+    const to = Math.min(Math.max(from, end), current.length);
+    const next = current.slice(0, from) + value + current.slice(to);
+    setText(next);
+    markDirty();
+    setMention(null);
+    setShortcode(null);
+    const caret = from + value.length;
+    requestAnimationFrame(() => {
+      textarea.current?.focus();
+      textarea.current?.setSelectionRange(caret, caret);
+    });
+  }, []);
+  useImperativeHandle(ref, () => ({ focus: () => textarea.current?.focus(), addFiles: upload, addDocument: dropDocument, replaceText }), [upload, dropDocument, replaceText]);
 
   const announceTyping = (value: string) => {
     const now = Date.now();

@@ -360,6 +360,8 @@ export interface ConnectMessageView extends ChatMessageView {
   readonly expiresAt?: string | null;
   /** Tin đã quá hạn tự xoá: nội dung, tệp, cảm xúc đã bỏ, `body` là "Tin đã tự xoá" (chỉ nhân viên còn thấy dòng này; khách không nhận tin này). */
   readonly autoDeleted?: boolean;
+  /** Người xem đã lưu tin này ("⭐ Lưu tin nhắn", xem `connect-message-actions.ts`); vắng = chưa lưu / máy chủ cũ. */
+  readonly saved?: boolean;
 }
 
 export interface ConnectMessagePage extends Omit<ChatMessagePage, 'conversation' | 'messages'> {

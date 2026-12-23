@@ -921,12 +921,15 @@ export const TENANT_PERMISSION_ACTIONS = [
   { key: 'mail.settings', group: 'Mail', label: 'Cấu hình máy chủ Mail của công ty (đã gồm dùng Mail; không đọc được thư người khác)' },
   // SVN Connect (kênh chat với khách hàng, đối tác): ứng dụng lõi, tenant phải được super admin bật tính năng `feature.connect`.
   { key: 'connect.inbox.view', group: 'Khách hàng · SVN Connect', label: 'Dùng Khách hàng: chat với khách mình phụ trách hoặc được giao, nhóm khách mình tham gia, bấm Xong khi xử lý xong' },
-  { key: 'connect.inbox.manage', group: 'Khách hàng · SVN Connect', label: 'Quản lý cuộc trò chuyện với khách: đổi người phụ trách, đổi trạng thái mọi cuộc, gắn nhãn, ghi chú nội bộ, chặn khách (đã gồm dùng Khách hàng)' },
+  { key: 'connect.inbox.manage', group: 'Khách hàng · SVN Connect', label: 'Quản lý cuộc trò chuyện với khách: đổi người phụ trách, đổi trạng thái mọi cuộc, gắn nhãn, ghi chú nội bộ, chặn khách, mẫu trả lời nhanh dùng chung (đã gồm dùng Khách hàng)' },
   { key: 'connect.inbox.shared', group: 'Khách hàng · SVN Connect', label: 'Chờ nhận: thấy và bấm Nhận khách chưa có người phụ trách (vào bằng QR công ty/link chung) (đã gồm dùng Khách hàng)' },
   { key: 'connect.invite.manage', group: 'Khách hàng · SVN Connect', label: 'Mời khách: nhập SĐT ở khung Chat để gửi link / QR mời một lần, rồi chat với khách mình mời ngay trong Chat; gửi lại link, link vào nhóm' },
   { key: 'connect.group.manage', group: 'Khách hàng · SVN Connect', label: 'Quản lý nhóm khách: tạo nhóm, thêm bớt nhân viên và khách (đã gồm dùng Khách hàng)' },
   { key: 'connect.customer.message', group: 'Khách hàng · SVN Connect', label: 'Nhắn riêng với khách ngoài phạm vi của mình khi tìm thấy ở ô tìm; người phụ trách được báo (đã gồm dùng Khách hàng)' },
   { key: 'connect.customer.view_all', group: 'Khách hàng · SVN Connect', label: 'Xem TẤT CẢ khách: kể cả khách riêng tư của người khác (chỉ cấp cho quản trị cấp cao; đã gồm dùng Khách hàng)' },
+  // Thao tác tin nhắn (mẫu màn 7, 12): mẫu trả lời nhanh dùng chung ("/" trong khung chat), thu hồi quá thời hạn của công ty. Không kéo theo quyền xem khách.
+  { key: 'connect.quick_reply.manage', group: 'Khách hàng · SVN Connect', label: 'Quản lý mẫu trả lời nhanh dùng chung của công ty (gõ / trong khung chat với khách); mẫu riêng thì ai chat với khách cũng tự tạo được' },
+  { key: 'connect.message.recall_late', group: 'Khách hàng · SVN Connect', label: 'Thu hồi tin mình đã gửi khách kể cả khi quá thời hạn thu hồi của công ty (mặc định 15 phút)' },
 ] as const;
 export type TenantAction = (typeof TENANT_PERMISSION_ACTIONS)[number]['key'];
 export interface TenantPermission {
@@ -1185,7 +1188,8 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'report.manage': ['report.access', 'report.create', 'report.share', 'report.export'],
   'mail.settings': ['mail.use'],
   // SVN Connect: quản lý hội thoại, quản lý nhóm đều cần xem được hộp thư khách; mời khách đứng riêng.
-  'connect.inbox.manage': ['connect.inbox.view'],
+  // Quản lý hội thoại với khách gồm quản lý mẫu trả lời nhanh dùng chung (mẫu chung là việc của người quản lý hộp thư).
+  'connect.inbox.manage': ['connect.inbox.view', 'connect.quick_reply.manage'],
   'connect.group.manage': ['connect.inbox.view'],
   'connect.customer.view_all': ['connect.inbox.view'],
   'connect.customer.message': ['connect.inbox.view'],

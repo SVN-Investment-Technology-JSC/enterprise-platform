@@ -61,6 +61,8 @@ export interface CustomerSettingsProps {
   readonly pairingApproval?: ReactNode;
   /** "Tạo tài khoản" (phần W0). */
   readonly claimAccountPanel?: ReactNode;
+  /** "⭐ Tin nhắn đã lưu" của doanh nghiệp đang mở (W2); vắng = không hiện dòng. */
+  onOpenSaved?(): void;
 }
 
 const formatSize = (bytes: number): string => {
@@ -209,6 +211,7 @@ export function CustomerSettings(props: CustomerSettingsProps) {
       <Row icon="👤" label={t('settings.profile')} onOpen={() => setPage('profile')} />
       <Row icon="🔒" label={t('settings.security')} onOpen={() => setPage('security')} />
       <Row icon="💬" label={t('settings.privacy')} onOpen={() => setPage('privacy')} />
+      {props.onOpenSaved ? <Row icon="⭐" label={t('settings.saved')} onOpen={props.onOpenSaved} /> : null}
       <Row icon="📞" label={t('settings.calls')} onOpen={() => setPage('calls')} />
       <Row icon="🔔" label={t('settings.notifications')} onOpen={() => setPage('notifications')} />
       <Row icon="💾" label={t('settings.storage')} onOpen={() => setPage('storage')} />

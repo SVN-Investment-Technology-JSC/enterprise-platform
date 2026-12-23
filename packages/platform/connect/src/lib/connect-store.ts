@@ -633,6 +633,7 @@ export async function touchConversationLast(db: Db, id: string, preview: string,
   );
 }
 
+/** `hiddenFor`: bỏ tin người này đã "Xoá với tôi" (chỉ truyền khi DB đã có bảng `message_hides`, migration core 0074). */
 export async function messagesPage(
   db: Db,
   conversationId: string,
@@ -642,13 +643,17 @@ export async function messagesPage(
     sinceAt?: Date | null;
     /** Bỏ tin đã quá hạn tự xoá (chỉ truyền khi DB đã có cột `expires_at`, migration core 0073). */
     liveOnly?: boolean;
+    hiddenFor?: { type: string; id: string };
   },
 ): Promise<MessageRow[]> {
+  const hidden = options.hiddenFor
+    ? ` AND NOT EXISTS (SELECT 1 FROM connect_schema.message_hides mh WHERE mh.message_id = pm.id AND mh.participant_type = $6 AND mh.participant_id = $7)`
+    : '';
   const result = await db.query<MessageRow>(
-    `SELECT ${MESSAGE_COLUMNS} FROM connect_schema.messages
-      WHERE conversation_id = $1 AND ($2::bigint IS NULL OR seq < $2) AND seq > $4 AND ($5::timestamptz IS NULL OR created_at >= $5)${options.liveOnly ? ' AND (expires_at IS NULL OR expires_at > now())' : ''}
+    `SELECT ${MESSAGE_COLUMNS} FROM connect_schema.messages pm
+      WHERE conversation_id = $1 AND ($2::bigint IS NULL OR seq < $2) AND seq > $4 AND ($5::timestamptz IS NULL OR created_at >= $5)${options.liveOnly ? ' AND (expires_at IS NULL OR expires_at > now())' : ''}${hidden}
       ORDER BY seq DESC LIMIT $3`,
-    [conversationId, options.beforeSeq ?? null, options.limit, options.afterSeq ?? 0, options.sinceAt ?? null],
+    [conversationId, options.beforeSeq ?? null, options.limit, options.afterSeq ?? 0, options.sinceAt ?? null, ...(options.hiddenFor ? [options.hiddenFor.type, options.hiddenFor.id] : [])],
   );
   return result.rows.reverse();
 }

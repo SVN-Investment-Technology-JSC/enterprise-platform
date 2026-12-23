@@ -9,7 +9,7 @@ import styles from './customers-page.module.css';
  * kiểm ở API; trang chỉ chặn người không có quyền. Hội thoại mở sẵn qua `?conversation=<id>` (từ thông báo); `?view=` mở tab (mine|waiting|all|done), "Mời khách"
  * (invite) hoặc Cài đặt (settings). Trợ lý máy tính nhúng trang này ở khu "Khách hàng" (`/customers?desktop=1&tabs=1`): màn phủ kín khu (xem CSS).
  */
-export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ conversation?: string; view?: string }> }) {
+export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ conversation?: string; view?: string; message?: string }> }) {
   const api = process.env.API_BASE_URL ?? 'http://localhost:3333';
   const cookieHeader = (await cookies()).toString();
   const me = await fetch(`${api}/api/auth/v1/me`, { headers: { cookie: cookieHeader }, cache: 'no-store' });
@@ -27,12 +27,14 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
       </p>
     );
   }
-  const { conversation, view } = await searchParams;
-  const views = ['customers', 'invite', 'settings', 'mine', 'waiting', 'all', 'done'] as const;
+  const { conversation, view, message } = await searchParams;
+  // `saved`: "Tin nhắn đã lưu"; `quick-replies`: "Mẫu trả lời nhanh" (tìm nhanh). `?message=<id>` kèm `conversation`: mở hội thoại tại tin đó.
+  const views = ['customers', 'invite', 'settings', 'mine', 'waiting', 'all', 'done', 'saved', 'quick-replies'] as const;
   const initialView = views.find((key) => key === view);
+  const uuid = (value: string | undefined) => (value && /^[0-9a-f-]{36}$/i.test(value) ? value : undefined);
   return (
     <div className={styles.frame}>
-      <CustomerInbox reportDesktopActive initialView={initialView} meId={principal.userId} meName={principal.displayName} initialConversationId={conversation && /^[0-9a-f-]{36}$/i.test(conversation) ? conversation : undefined} />
+      <CustomerInbox reportDesktopActive initialView={initialView} meId={principal.userId} meName={principal.displayName} initialConversationId={uuid(conversation)} initialMessageId={uuid(message)} />
     </div>
   );
 }

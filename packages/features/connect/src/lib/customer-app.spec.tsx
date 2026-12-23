@@ -170,7 +170,7 @@ describe('Cổng khách: danh sách hội thoại như chat nội bộ', () => {
     expect(screen.getByLabelText('2 tin chưa đọc')).toBeTruthy();
     expect(screen.getByLabelText('Đã tắt thông báo')).toBeTruthy();
     expect(await screen.findByText('Chọn một cuộc trò chuyện')).toBeTruthy();
-    fireEvent.change(screen.getByRole('textbox', { name: 'Tìm cuộc trò chuyện' }), { target: { value: 'phuc thinh' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Tìm kiếm hội thoại, đơn hàng' }), { target: { value: 'phuc thinh' } });
     expect(screen.queryByText('Hồ Thọ: Em gửi báo giá')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /^Nhóm Phúc Thịnh/ }));
     expect(await screen.findByText('Đang mở g1')).toBeTruthy();
@@ -256,7 +256,7 @@ describe('Cổng khách: menu của từng cuộc như chat nội bộ', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu' }));
     await waitFor(() => expect(customerApi.updateConversation).toHaveBeenCalledWith('c1', { alias: 'Chị An bán hàng' }));
     expect(await screen.findByRole('button', { name: /^Chị An bán hàng/ })).toBeTruthy();
-    fireEvent.change(screen.getByRole('textbox', { name: 'Tìm cuộc trò chuyện' }), { target: { value: 'chi an ban' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Tìm kiếm hội thoại, đơn hàng' }), { target: { value: 'chi an ban' } });
     expect(screen.queryByText('Đã nhận')).toBeNull();
     expect(screen.getByRole('button', { name: /^Chị An bán hàng/ })).toBeTruthy();
   });

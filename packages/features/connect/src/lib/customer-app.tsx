@@ -36,6 +36,8 @@ import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
 import { Avatar, brandInitials, Dialog, shortTime, useQr } from './ui-parts';
 import ui from './ui.module.css';
+import { ConnectMessageSearchResults } from './message-search';
+import { SavedMessagesList } from './saved-messages';
 
 export type PortalView = 'home' | 'invite' | 'chat' | 'pair' | 'approve' | 'handoff';
 
@@ -456,6 +458,10 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
   const [staffPicker, setStaffPicker] = useState(false);
   const [settingsPage, setSettingsPage] = useState<SettingsPage>();
   const [switching, setSwitching] = useState<string | null>(null);
+  /** Màn "Tin nhắn đã lưu" (null: đóng; `from`: mở từ trong một hội thoại, lọc sẵn "Cuộc này"). */
+  const [savedView, setSavedView] = useState<{ from?: string } | null>(null);
+  /** Tin cần cuộn tới khi mở hội thoại từ tin đã lưu / kết quả tìm. */
+  const [focus, setFocus] = useState<{ conversationId: string; messageId: string }>();
   /** Báo kết quả thao tác trên danh sách (lỗi hoặc thông tin). */
   const [notice, setNotice] = useState<{ text: string; alert: boolean }>();
   /** Khách chưa/đã đặt mật khẩu đăng nhập (undefined: chưa biết, không nhắc). */
@@ -613,8 +619,17 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
   const openConversation = useCallback((id: string) => {
     setTab('chat');
     setSpace('work');
+    setSavedView(null);
     setActive(id);
   }, []);
+  /** "Tin nhắn đã lưu": từ Cài đặt hoặc từ cột thông tin của một hội thoại. */
+  const openSaved = (fromConversation?: string) => setSavedView({ from: fromConversation });
+  /** Mở đúng tin (từ tin đã lưu / kết quả tìm mọi hội thoại): mở hội thoại rồi cuộn tới tin. */
+  const openMessage = (conversationId: string, messageId: string) => {
+    setFocus({ conversationId, messageId });
+    setQuery('');
+    openConversation(conversationId);
+  };
   const portal: CustomerPortalValue = {
     tenantCode: session === 'in' ? tenantCode : null, tenantName, me: me ?? null, account: account ?? null, companies, conversations: sorted, query, lang,
     openConversation, reload, switchCompany: (code) => switchCompany(code), refreshAccount, openTab: setTab, navigate,
@@ -671,7 +686,17 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
   ) : null;
 
   let content: ReactNode;
-  if (tab === 'orders') {
+  if (savedView && inCompany) {
+    const from = savedView.from ? sorted.find((c) => c.id === savedView.from) : undefined;
+    content = (
+      <div className={cxs.page}>
+        <CxTopBar title={t('settings.saved')} subtitle={tenantName} onBack={() => setSavedView(null)} />
+        <div className={cxs.list}>
+          <SavedMessagesList kind="customer" meId={(me as { id: string }).id} conversationId={savedView.from} conversationTitle={from ? shownTitle(from, channelName(from, tenantName)) : undefined} onOpen={openMessage} />
+        </div>
+      </div>
+    );
+  } else if (tab === 'orders') {
     content = slots?.ordersTab ?? (
       <div className={cxs.page}>
         <CxTopBar title={t('tab.orders')} subtitle={inCompany ? tenantName : undefined} />
@@ -720,6 +745,7 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
         initialPage={settingsPage}
         pairingApproval={<ApproveBox />}
         claimAccountPanel={slots?.claimAccountPanel}
+        onOpenSaved={inCompany ? () => openSaved() : undefined}
       />
     );
   } else if (space === 'personal') {
@@ -767,7 +793,7 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
               </ChatListNotice>
             ) : null}
             {list && list.length === 0 ? <ChatListNotice>{t('shell.noConversations')}</ChatListNotice> : null}
-            {list && list.length > 0 && shown.length === 0 ? <ChatListNotice>{t('shell.noMatch', { q: query.trim() })}</ChatListNotice> : null}
+            {list && list.length > 0 && shown.length === 0 && query.trim().length < 2 ? <ChatListNotice>{t('shell.noMatch', { q: query.trim() })}</ChatListNotice> : null}
             {shown.map((c) => {
               const real = channelName(c, tenantName);
               const title = shownTitle(c, real);
@@ -794,6 +820,8 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
                 />
               );
             })}
+            {/* Ô tìm (mẫu màn 3): ngoài tên hội thoại còn tìm nội dung tin trên mọi hội thoại (và mục đăng ký thêm, vd. đơn hàng). */}
+            <ConnectMessageSearchResults query={query} meId={meId} onOpen={openMessage} />
           </ChatSidebar>
           {current ? (
             <ConnectThread
@@ -810,6 +838,8 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
                 setActive(undefined);
                 reload();
               }}
+              focusMessageId={focus?.conversationId === current.id ? focus.messageId : undefined}
+              onOpenSaved={() => openSaved(current.id)}
             />
           ) : (
             <ChatThreadFrame label={t('shell.pickConversation')}>
@@ -828,7 +858,7 @@ function PortalShell({ tenantCode, initialConversationId, initialAccount, naviga
     <CxLangProvider lang={lang}>
       <CustomerPortalContext.Provider value={portal}>
         {session === 'in' ? <CompanyRealtime onSignal={reload} /> : null}
-        <CustomerShellFrame tab={tab} onTab={(next) => { setTab(next); if (next !== 'settings') setSettingsPage(undefined); }} threadOpen={tab === 'chat' && space === 'work' && Boolean(current)} unread={unreadTotal}>
+        <CustomerShellFrame tab={tab} onTab={(next) => { setTab(next); setSavedView(null); if (next !== 'settings') setSettingsPage(undefined); }} threadOpen={!savedView && tab === 'chat' && space === 'work' && Boolean(current)} unread={unreadTotal}>
           {content}
         </CustomerShellFrame>
         {actions.dialogs}

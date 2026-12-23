@@ -13,7 +13,7 @@ import {
   ChatInfoPanel,
   ChatInfoSection,
 } from '@enterprise-platform/feature-chat';
-import { Ban, Bell, BellOff, Eraser, LogOut, PencilLine, Pin, PinOff, Search, Trash2 } from 'lucide-react';
+import { Ban, Bell, BellOff, Eraser, LogOut, PencilLine, Pin, PinOff, Search, Star, Trash2 } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import type { ConnectBackend } from './connect-api';
 import styles from './connect.module.css';
@@ -41,6 +41,7 @@ export function CustomerInfoPanel({
   onPrefs,
   onChanged,
   onLeft,
+  onOpenSaved,
 }: {
   readonly backend: ConnectBackend;
   readonly conversation: ConnectConversationView;
@@ -56,6 +57,8 @@ export function CustomerInfoPanel({
   readonly onChanged: () => void;
   /** Khách rời nhóm hoặc xoá hội thoại: nơi dùng đóng hội thoại này. */
   readonly onLeft?: () => void;
+  /** Mở màn "Tin nhắn đã lưu"; vắng thì không có nút. */
+  readonly onOpenSaved?: () => void;
 }) {
   const [error, setError] = useState<string>();
   const group = conversation.kind === 'group';
@@ -98,6 +101,11 @@ export function CustomerInfoPanel({
             {!group ? (
               <ChatInfoChip icon={<PencilLine aria-hidden="true" />} title="Đặt tên riêng chỉ mình bạn thấy" onClick={() => actions.rename(conversation)}>
                 Đổi tên gợi nhớ
+              </ChatInfoChip>
+            ) : null}
+            {onOpenSaved ? (
+              <ChatInfoChip icon={<Star aria-hidden="true" />} title="Xem lại các tin bạn đã lưu" onClick={onOpenSaved}>
+                Tin đã lưu
               </ChatInfoChip>
             ) : null}
           </ChatInfoChips>

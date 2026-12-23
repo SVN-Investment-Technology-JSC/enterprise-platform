@@ -120,6 +120,16 @@ export function createBackend(kind: 'customer' | 'staff', fetcher?: Fetcher): Co
   };
 }
 
+/**
+ * Gọi một route Connect của MỘT phía (khách: cookie + `x-connect-csrf`; nhân viên: `authFetch`) và đọc JSON/lỗi như mọi hàm ở đây. `path` tính từ gốc của phía đó
+ * (`/api/connect/v1` hoặc `/api/platform/v1/connect`), ví dụ `/chat/saved-messages`. Dùng cho các phần thêm sau (thao tác tin nhắn...) để không phải sửa `ConnectBackend`.
+ */
+export function connectJson<T>(kind: 'customer' | 'staff', path: string, method = 'GET', body?: unknown): Promise<T> {
+  const root = kind === 'customer' ? CUSTOMER_API_ROOT : STAFF_API_ROOT;
+  const call = kind === 'customer' ? customerFetch : staffFetch;
+  return call(`${root}${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }).then((r) => read<T>(r));
+}
+
 /* ------------------------------- Khách: đăng nhập, phiên ------------------------------- */
 
 const postJson = <T,>(path: string, body?: unknown) => customerFetch(`${CUSTOMER_API_ROOT}${path}`, { method: 'POST', ...(body === undefined ? {} : { body: JSON.stringify(body) }) }).then((r) => read<T>(r));

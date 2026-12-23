@@ -22,16 +22,19 @@ describe('Mục con của phân hệ cho ô tìm nhanh', () => {
     }
   });
 
-  it('Khách hàng (Connect): bốn điểm vào có quyền đúng, mở /customers kèm ?view=, tìm không dấu ra đúng mục', () => {
+  it('Khách hàng (Connect): sáu điểm vào có quyền đúng, mở /customers kèm ?view=, tìm không dấu ra đúng mục', () => {
     const sections = moduleSectionsOf('connect');
-    expect(sections.map((s) => s.label)).toEqual(['Khách của tôi', 'Khách chờ nhận', 'Mời khách', 'Cài đặt Khách hàng']);
-    expect(sections.map((s) => moduleSectionUrl('/customers', s))).toEqual(['/customers', '/customers/?view=waiting', '/customers/?view=invite', '/customers/?view=settings']);
+    expect(sections.map((s) => s.label)).toEqual(['Khách của tôi', 'Khách chờ nhận', 'Mời khách', 'Cài đặt Khách hàng', 'Mẫu trả lời nhanh', 'Tin nhắn đã lưu']);
+    expect(sections.map((s) => moduleSectionUrl('/customers', s))).toEqual([
+      '/customers', '/customers/?view=waiting', '/customers/?view=invite', '/customers/?view=settings', '/customers/?view=quick-replies', '/customers/?view=saved',
+    ]);
     // Quyền: người chỉ xem khách của mình không thấy Chờ nhận/Mời khách/Cài đặt; quản trị tenant thấy hết.
     const visible = (held: string[], admin = false) => sections.filter((s) => moduleSectionAllowed(s, held, admin)).map((s) => s.label);
-    expect(visible(['connect.inbox.view'])).toEqual(['Khách của tôi']);
-    expect(visible(['connect.inbox.view', 'connect.inbox.shared'])).toEqual(['Khách của tôi', 'Khách chờ nhận']);
-    expect(visible(['connect.inbox.view', 'connect.invite.manage'])).toEqual(['Khách của tôi', 'Mời khách']);
-    expect(visible([], true)).toHaveLength(4);
+    expect(visible(['connect.inbox.view'])).toEqual(['Khách của tôi', 'Mẫu trả lời nhanh', 'Tin nhắn đã lưu']);
+    expect(visible(['connect.inbox.view', 'connect.inbox.shared'])).toEqual(['Khách của tôi', 'Khách chờ nhận', 'Mẫu trả lời nhanh', 'Tin nhắn đã lưu']);
+    expect(visible(['connect.inbox.view', 'connect.invite.manage'])).toEqual(['Khách của tôi', 'Mời khách', 'Mẫu trả lời nhanh', 'Tin nhắn đã lưu']);
+    expect(visible(['connect.invite.manage'])).toEqual(['Mời khách', 'Mẫu trả lời nhanh', 'Tin nhắn đã lưu']);
+    expect(visible([], true)).toHaveLength(6);
     expect(visible([])).toEqual([]);
   });
 

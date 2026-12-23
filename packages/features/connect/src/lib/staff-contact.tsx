@@ -7,6 +7,7 @@ import QRCode from 'qrcode';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { staffApi } from './connect-api';
 import { Avatar, copyText, Dialog, Hint, localPhone, useQr } from './ui-parts';
+import { MessageSettingsSection } from './message-settings';
 import ui from './ui.module.css';
 
 export { Hint } from './ui-parts';
@@ -393,6 +394,8 @@ export function SettingsDialog({ caps, onClose }: { caps: ConnectStaffCapabiliti
             <label className={ui.switchRow}><input type="checkbox" checked={value.customerAutoDeleteAllowed ?? true} onChange={(e) => void save({ customerAutoDeleteAllowed: e.target.checked })} /> Cho khách tự xoá tin nhắn <Hint text="Khách chọn tự xoá tin mình gửi sau 24 giờ / 7 ngày / 30 ngày. Hết hạn thì nhân viên chỉ thấy “Tin đã tự xoá”; dữ liệu vẫn lưu cho kiểm toán." /></label>
             <label className={ui.switchRow}><input type="checkbox" checked={value.customerExportAllowed ?? true} onChange={(e) => void save({ customerExportAllowed: e.target.checked })} /> Cho khách xuất cuộc trò chuyện (PDF) <Hint text="Khách tải bản PDF những gì họ đang thấy trong một cuộc trò chuyện (không có ghi chú nội bộ)." /></label>
           </div>
+          <div className={ui.divider} />
+          <MessageSettingsSection />
         </>
       ) : null}
       {error ? <p className={ui.err} role="alert">{error}</p> : null}

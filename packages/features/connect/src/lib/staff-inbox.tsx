@@ -5,7 +5,7 @@
 import './call/staff-calls';
 
 import { inboxState, type ConnectInboxCounts, type ConnectLabel, type ConnectStaffCapabilities, type InboxTab, type StaffConversation, type StaffCustomer } from '@enterprise-platform/contracts-connect';
-import { ArrowLeft, Check, Info, MoreHorizontal, Phone, Plus, RotateCcw, Search, Settings, Users, Video } from 'lucide-react';
+import { ArrowLeft, Check, Info, MessageSquareText, MoreHorizontal, Phone, Plus, RotateCcw, Search, Settings, Star, Users, Video } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useConnectCallHandler, type ConnectCallHandler } from './call-slot';
 import { createBackend, staffApi } from './connect-api';
@@ -18,8 +18,10 @@ import { StaffChatThread } from './staff-chat-thread';
 import { QuickInviteDialog } from './quick-invite';
 import { GroupDialog, SettingsDialog } from './staff-contact';
 import { StaffInfo } from './staff-info';
-import { Avatar, shortTime } from './ui-parts';
+import { Avatar, Dialog, shortTime } from './ui-parts';
 import ui from './ui.module.css';
+import { QuickRepliesManager } from './quick-replies';
+import { SavedMessagesList } from './saved-messages';
 
 const TABS: ReadonlyArray<{ key: InboxTab; label: string }> = [
   { key: 'mine', label: 'Của tôi' },
@@ -39,7 +41,9 @@ interface Props {
   readonly meName?: string;
   readonly initialConversationId?: string;
   /** Điểm vào từ tìm nhanh/menu: tab (`mine|waiting|all|done`), hộp "Mời khách" hoặc Cài đặt (chỉ mở khi có quyền). `customers` (cũ) = tab Tất cả. */
-  readonly initialView?: 'chats' | 'customers' | 'invite' | 'settings' | InboxTab;
+  readonly initialView?: 'chats' | 'customers' | 'invite' | 'settings' | 'saved' | 'quick-replies' | InboxTab;
+  /** Mở hội thoại `initialConversationId` tại tin này (liên kết từ "Tin nhắn đã lưu" ở khung chat khác). */
+  readonly initialMessageId?: string;
   /** Nút gọi trong đầu khung chat (phần gọi thật làm ở nơi khác). Thiếu thì dùng hàm đã đăng ký (`registerConnectCallHandler`), rồi tới "Gọi" bằng link họp. */
   readonly onCall?: ConnectCallHandler;
   /** Trang `/customers` riêng (không phải tab trong khung chat): trong trợ lý máy tính thì báo app hội thoại đang mở (`useDesktopActiveConversation`). */
@@ -58,7 +62,7 @@ function useStable<T extends (...args: never[]) => unknown>(fn: T): T {
  * (tên, phụ trách, trạng thái, Nhận / Xong, gọi, thông tin) · thông tin khách. Khung hẹp: cột thông tin thành ngăn trượt; rất hẹp: một cột có nút quay lại.
  * Mọi nút ẩn/hiện theo `capabilities`; quyền thật kiểm ở API.
  */
-export function CustomerInbox({ meId, meName, initialConversationId, initialView, onCall, reportDesktopActive = false }: Props) {
+export function CustomerInbox({ meId, meName, initialConversationId, initialView, initialMessageId, onCall, reportDesktopActive = false }: Props) {
   const backend = useMemo(() => createBackend('staff'), []);
   const registered = useConnectCallHandler('staff');
   const [caps, setCaps] = useState<ConnectStaffCapabilities>();
@@ -72,7 +76,9 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
   useDesktopActiveConversation(reportDesktopActive, active);
   const [detail, setDetail] = useState<StaffConversation>();
   const [labels, setLabels] = useState<ConnectLabel[]>([]);
-  const [dialog, setDialog] = useState<'invite' | 'settings' | 'group'>();
+  const [dialog, setDialog] = useState<'invite' | 'settings' | 'group' | 'saved' | 'quick-replies'>();
+  /** Tin cần cuộn tới khi mở hội thoại (từ "Tin nhắn đã lưu"). */
+  const [focus, setFocus] = useState<{ conversationId: string; messageId: string } | undefined>(initialConversationId && initialMessageId ? { conversationId: initialConversationId, messageId: initialMessageId } : undefined);
   const [infoPref, setInfoPref] = useState<'open' | 'closed'>();
   const [wide, setWide] = useState(true);
   const [error, setError] = useState<string>();
@@ -142,6 +148,8 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
     entryHandled.current = true;
     if (initialView === 'invite' && caps.canInvite) setDialog('invite');
     if (initialView === 'settings' && caps.canConfigure) setDialog('settings');
+    if (initialView === 'saved' && caps.canChat) setDialog('saved');
+    if (initialView === 'quick-replies' && caps.canChat) setDialog('quick-replies');
   }, [caps, initialView]);
   // Chi tiết hội thoại đang mở: lấy lại khi đổi hội thoại hoặc danh sách vừa tải lại (trạng thái/phụ trách có thể đã đổi).
   useEffect(() => {
@@ -187,7 +195,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
 
   const detailName = detail ? connectDisplayName(detail) : 'Khách';
   const detailRealName = detail ? connectRealName(detail) : null;
-  const header = (tools: { searching: boolean; toggleSearch: () => void }) => detail ? (
+  const header = (tools: { searching: boolean; toggleSearch: () => void; savedOpen?: boolean; toggleSaved?: () => void }) => detail ? (
     <div className={ui.topbar}>
       <button type="button" className={`${ui.icon} ${ui.back}`} aria-label="Quay lại danh sách" onClick={() => setActive(undefined)}><ArrowLeft size={18} /></button>
       <Avatar seed={detail.customer?.id ?? detail.id} name={detailRealName ?? detailName} size={34} />
@@ -208,6 +216,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
         <button type="button" className={ui.icon} aria-label="Gọi khách" title="Gọi (link họp)" onClick={() => void startCustomerCall(backend, detail.id, detail.title ?? 'khách').catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không gọi được.'))}><Phone size={18} /></button>
       ) : null}
       <button type="button" className={`${ui.icon} ${tools.searching ? '' : ui.iconMuted}`} aria-label="Tìm tin nhắn" title="Tìm tin nhắn trong cuộc trò chuyện" aria-pressed={tools.searching} onClick={tools.toggleSearch}><Search size={18} /></button>
+      {tools.toggleSaved ? <button type="button" className={`${ui.icon} ${tools.savedOpen ? '' : ui.iconMuted} ${ui.hideNarrow}`} aria-label="Tin nhắn đã lưu" title="Tin nhắn đã lưu" aria-pressed={tools.savedOpen} onClick={tools.toggleSaved}><Star size={18} /></button> : null}
       <button type="button" className={`${ui.icon} ${infoOpen ? '' : ui.iconMuted}`} aria-label="Thông tin khách" title="Thông tin khách" aria-expanded={infoOpen} onClick={() => setInfoPref(infoOpen ? 'closed' : 'open')}><Info size={18} /></button>
     </div>
   ) : null;
@@ -222,12 +231,14 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
               <input aria-label="Tìm khách theo tên hoặc số điện thoại" placeholder="Tìm tên, SĐT" value={search} onChange={(e) => setSearch(e.target.value)} />
             </label>
             {caps.canInvite ? <button type="button" className={`${ui.btn} ${ui.sm} ${ui.primary}`} onClick={() => setDialog('invite')}><Plus size={15} /> Mời khách</button> : null}
-            {caps.canManageGroups || caps.canConfigure ? (
+            {caps.canChat || caps.canManageGroups || caps.canConfigure ? (
               <span style={{ position: 'relative' }} ref={moreRef}>
                 <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Thêm" title="Thêm" aria-expanded={more} onClick={() => setMore((v) => !v)}><MoreHorizontal size={18} /></button>
                 {more ? (
                   <div className={ui.menu} role="menu" aria-label="Thêm" style={{ top: 38, right: 0 }}>
                     {caps.canManageGroups ? <button type="button" role="menuitem" className={ui.menuItem} onClick={() => { setMore(false); setDialog('group'); }}><Users size={16} /> Tạo nhóm khách</button> : null}
+                    {caps.canChat ? <button type="button" role="menuitem" className={ui.menuItem} onClick={() => { setMore(false); setDialog('saved'); }}><Star size={16} /> Tin nhắn đã lưu</button> : null}
+                    {caps.canChat ? <button type="button" role="menuitem" className={ui.menuItem} onClick={() => { setMore(false); setDialog('quick-replies'); }}><MessageSquareText size={16} /> Mẫu trả lời nhanh</button> : null}
                     {caps.canConfigure ? <button type="button" role="menuitem" className={ui.menuItem} onClick={() => { setMore(false); setDialog('settings'); }}><Settings size={16} /> Cài đặt Khách hàng</button> : null}
                   </div>
                 ) : null}
@@ -286,7 +297,21 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
         <main className={ui.chat} aria-label="Khung chat">
           {active && detail ? (
             <div className={styles.vars} style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateRows: 'minmax(0, 1fr)', background: 'var(--bg)' }}>
-              <StaffChatThread key={`${active}:${threadVersion}`} backend={backend} conversationId={active} meId={meId} title={detailName} header={header} onChanged={reload} />
+              <StaffChatThread
+                key={`${active}:${threadVersion}`}
+                backend={backend}
+                conversationId={active}
+                meId={meId}
+                meName={meName}
+                title={detailName}
+                header={header}
+                onChanged={reload}
+                focusMessageId={focus?.conversationId === active ? focus.messageId : undefined}
+                onOpenMessage={(conversationId, messageId) => {
+                  setFocus({ conversationId, messageId });
+                  open(conversationId);
+                }}
+              />
             </div>
           ) : (
             <div className={ui.empty} style={{ margin: 'auto' }}>{active ? 'Đang tải…' : 'Chọn một khách để trò chuyện'}</div>
@@ -314,6 +339,22 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
       </div>
       {dialog === 'invite' ? <QuickInviteDialog caps={caps} meName={meName} onClose={() => setDialog(undefined)} onInvited={reload} onOpenConversation={(id) => { setTab('mine'); open(id); reload(); }} /> : null}
       {dialog === 'settings' ? <SettingsDialog caps={caps} onClose={() => setDialog(undefined)} /> : null}
+      {dialog === 'saved' ? (
+        <Dialog label="Tin nhắn đã lưu" onClose={() => setDialog(undefined)} wide>
+          <div style={{ padding: '0 16px 16px' }}>
+            <SavedMessagesList
+              kind="staff"
+              meId={meId}
+              onOpen={(conversationId, messageId) => {
+                setDialog(undefined);
+                setFocus({ conversationId, messageId });
+                open(conversationId);
+              }}
+            />
+          </div>
+        </Dialog>
+      ) : null}
+      {dialog === 'quick-replies' ? <QuickRepliesManager onClose={() => setDialog(undefined)} /> : null}
       {dialog === 'group' ? <GroupDialog meId={meId} onClose={() => setDialog(undefined)} onCreated={(id) => { setTab('all'); open(id); reload(); }} /> : null}
     </div>
   );

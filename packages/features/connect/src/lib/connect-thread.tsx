@@ -1,7 +1,7 @@
 'use client';
 
 import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatPerson, type ChatReaction, type ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
-import type { ConnectConversationView, ConnectMessagePage, ConnectMessageView, ConnectPerson, UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
+import { CONNECT_RECALLED_TEXT, type ConnectConversationView, type ConnectMessagePage, type ConnectMessageView, type ConnectPerson, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
 import {
   ChatDateDivider,
   ChatFileChips,
@@ -19,7 +19,6 @@ import {
   ChatThreadNotice,
   ChatThreadStatus,
   Composer,
-  deliveryStatus,
   flashMessage,
   ImageLightbox,
   MessageBubble,
@@ -46,6 +45,10 @@ import { connectSystemText } from './display-name';
 import { closeConversationNotifications } from './customer-notify';
 import { brandInitials, Dialog } from './ui-parts';
 import ui from './ui.module.css';
+import { ComposerTriggerZone } from './composer-trigger';
+import mx from './message-actions.module.css';
+import { useConnectMessageMenu, useLongPress } from './message-menu';
+import { connectBubbleReceipt } from './message-receipt';
 
 const REFRESH_FALLBACK_MS = 20_000;
 /** Nhịp báo "đang xem hội thoại" (máy chủ coi là đang xem trong 30 giây). */
@@ -60,6 +63,8 @@ const MAX_JUMP_PAGES = 10;
 /** Cột thông tin thành ngăn kéo phủ lên khi cửa sổ hẹp hơn mức này. */
 const INFO_DRAWER_WINDOW_PX = 1060;
 const noop = () => undefined;
+/** Tin đã thu hồi (mẫu màn 12): cùng một câu cho tin của mình và của người khác. */
+const RECALLED = { mine: CONNECT_RECALLED_TEXT, theirs: CONNECT_RECALLED_TEXT } as const;
 /** 1-1 không có nhắc tên (@): ô soạn không gợi ý ai. */
 const NO_MENTIONS: readonly ChatPerson[] = [];
 
@@ -112,6 +117,10 @@ interface Props {
   readonly onChanged?: () => void;
   /** Khách rời nhóm hoặc xoá hội thoại: nơi dùng đóng hội thoại này. */
   readonly onLeft?: () => void;
+  /** Mở hội thoại tại một tin (từ "Tin nhắn đã lưu" / kết quả tìm): tải xong thì cuộn tới và làm nổi tin đó. */
+  readonly focusMessageId?: string;
+  /** Mở màn "Tin nhắn đã lưu" (mục trong cột thông tin hội thoại); vắng thì không có mục. */
+  readonly onOpenSaved?: () => void;
 }
 
 const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString();
@@ -250,7 +259,7 @@ function useNarrowWindow(): boolean {
  * dán/kéo thả ảnh, ô soạn tự giãn), thanh tin ghim, ô tìm, màn xem ảnh, cột "Thông tin hội thoại" (ChatInfo*). Dữ liệu đi qua `ConnectBackend`
  * của khách nên không gọi API chat nội bộ. Nội dung tin luôn hiện bằng text (React tự escape).
  */
-export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onChanged, onLeft }: Props) {
+export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onChanged, onLeft, focusMessageId, onOpenSaved }: Props) {
   const conversationId = conversation.id;
   const [data, setData] = useState<ConnectMessagePage>();
   const [older, setOlder] = useState<ConnectMessageView[]>([]);
@@ -564,8 +573,52 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   const mute = useMutePicker(conversation, setPrefs);
   const muteButton = useRef<HTMLSpanElement>(null);
 
-  const lastMineId = [...messages].reverse().find((m) => m.senderId === meId && m.kind !== 'system' && m.kind !== 'call')?.id;
   const otherTargets = (forwardTargets ?? []).filter((c) => c.id !== conversationId);
+  // Menu nhấn giữ theo mẫu màn 12 (chuột phải / nút "…" / nhấn giữ): lưu, ghim, chuyển tiếp, chưa đọc, xoá với tôi, thu hồi có hạn.
+  const menu = useConnectMessageMenu({
+    kind: backend.kind,
+    meId,
+    readOnly: dissolved,
+    canPost,
+    canPin,
+    canForward: otherTargets.length > 0,
+    pinnedIds: pinned,
+    editWindowMinutes: CHAT_EDIT_WINDOW_MINUTES,
+    onReply: (message, attachmentId) => startReply(message, attachmentId),
+    onEdit: (message) => {
+      setReplyTo(null);
+      setReplyAttachment(null);
+      setEditing(message);
+    },
+    onForward: (message) => setForwarding(message),
+    onPin: (message, pin) => void run(() => backend.pin(message.id, pin)),
+    onReact: (message, reaction) => void run(() => backend.react(message.id, reaction)),
+    onRecall: async (message) => {
+      await backend.recall(message.id);
+      await load();
+    },
+    onChanged: () => {
+      void load();
+      onChanged?.();
+    },
+    onMarkedUnread: () => {
+      // Như "Đánh dấu chưa đọc" ở danh sách: đóng khung để dấu chưa đọc còn đó (mở lại là đọc).
+      onChanged?.();
+      onBack?.();
+    },
+    onError: (text) => setError(text),
+  });
+  const longPress = useLongPress((id, anchor) => {
+    const target = messages.find((m) => m.id === id);
+    if (target) menu.open(target, anchor);
+  });
+  // Mở từ "Tin nhắn đã lưu" / kết quả tìm: tải xong trang đầu thì cuộn tới tin (tải lùi nếu cần).
+  const focused = useRef('');
+  useEffect(() => {
+    if (!focusMessageId || !data || focused.current === `${conversationId}:${focusMessageId}`) return;
+    focused.current = `${conversationId}:${focusMessageId}`;
+    requestAnimationFrame(() => void jumpTo(focusMessageId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.')));
+  }, [conversationId, data, focusMessageId, jumpTo]);
 
   const rows: ReactNode[] = [];
   messages.forEach((m, index) => {
@@ -597,7 +650,10 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
         last={!next || !joins(m, next)}
         showSender={!mine && showSenders}
         nameOf={nameOf}
-        status={m.id === lastMineId ? deliveryStatus(m, data?.members ?? [], meId) : undefined}
+        receipt={mine ? connectBubbleReceipt(m, data?.members ?? [], meId, nameOf) : undefined}
+        recalledText={RECALLED}
+        canRemove={false}
+        onOpenMenu={(message, anchor) => menu.open(message as ConnectMessageView, anchor)}
         pinned={pinned.has(m.id)}
         onReply={(message, attachmentId) => startReply(message as ConnectMessageView, attachmentId)}
         onEdit={(message) => {
@@ -709,7 +765,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
               Gửi lời chào để bắt đầu trò chuyện với {tenantName || 'doanh nghiệp'}.
             </ChatThreadEmpty>
           ) : null}
-          {rows}
+          <div className={mx.pressZone} {...longPress}>{rows}</div>
         </ChatMessageList>
         {unseenBelow ? (
           <ChatJumpLatest
@@ -731,6 +787,8 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
           ) : null}
         </ChatThreadStatus>
         {canPost ? (
+          // Vỏ bắt ký tự gợi mở của ô soạn: phía khách chưa có bảng nào (chỗ cắm "#" gắn đơn của phần đơn hàng, `registerConnectComposerTrigger('customer', …)`).
+          <ComposerTriggerZone side="customer" composer={composer}>
           <Composer
             ref={composer}
             conversationId={conversationId}
@@ -804,9 +862,10 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
                 {voice.recording ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
               </ChatIconButton>
             }
-            placeholder="Nhập tin nhắn"
+            placeholder="Nhắn tin, gõ # để gắn đơn…"
             ariaLabel="Nhập tin nhắn"
           />
+          </ComposerTriggerZone>
         ) : (
           <ChatPostLocked icon={<Lock aria-hidden="true" />}>
             {dissolved ? 'Nhóm đã giải tán. Bạn vẫn xem được tin nhắn cũ nhưng không gửi tin được nữa.' : 'Chỉ trưởng nhóm và phó nhóm được gửi tin.'}
@@ -836,11 +895,13 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
               onChanged?.();
             }}
             onLeft={onLeft}
+            onOpenSaved={onOpenSaved}
           />
         </>
       ) : null}
 
       {mute.menu}
+      {menu.element}
       {viewer ? <ImageLightbox url={viewer.url} attachment={viewer.attachment} download={download} gallery={gallery} onReply={(attachment) => {
         // "Trả lời" trong màn xem ảnh: trả lời đúng ảnh đang xem.
         const target = messages.find((m) => m.id === viewer.messageId);
