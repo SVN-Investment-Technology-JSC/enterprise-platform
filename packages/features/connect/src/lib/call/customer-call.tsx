@@ -51,7 +51,7 @@ export function CustomerCallProvider({ me, children, api = customerCallApi, toke
     const check = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       void api.config().then((config) => {
-        if (!active) return;
+        if (!active || !config) return;
         controller.liveKitUrl = config.liveKitUrl;
         if (config.enabled) setEnabled(true);
       });
@@ -120,7 +120,7 @@ export function CustomerCallProvider({ me, children, api = customerCallApi, toke
       window.removeEventListener('pagehide', onLeave);
       socket?.disconnect();
     };
-  }, [controller, enabled]);
+  }, [controller, enabled, token]);
   useEffect(() => () => controller.dispose(), [controller]);
   // Đang gọi mà đóng tab: trình duyệt hỏi lại (lỡ tay).
   useEffect(() => {

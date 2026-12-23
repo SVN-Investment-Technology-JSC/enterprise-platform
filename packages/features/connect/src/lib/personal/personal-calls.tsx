@@ -59,11 +59,14 @@ async function post<T extends { ok: boolean }>(path: string, body?: unknown): Pr
  */
 export const personalCallApi: CustomerCallApi = {
   async config() {
+    const off: CallConfig = { enabled: false, maxParticipants: 2 };
     try {
       const response = await callFetch(`${CONNECT_CALL_REST_ROOT}/config`, 'GET');
-      return response.ok ? ((await response.json()) as CallConfig) : { enabled: false, maxParticipants: 2 };
+      if (!response.ok) return off;
+      const body = (await response.json().catch(() => null)) as CallConfig | null;
+      return body && typeof body === 'object' ? body : off;
     } catch {
-      return { enabled: false, maxParticipants: 2 };
+      return off;
     }
   },
   start: (conversationId: string, media: CallMedia) => post<CallStartResponse>(CONNECT_CALL_REST_ROOT, { conversationId, media }),
