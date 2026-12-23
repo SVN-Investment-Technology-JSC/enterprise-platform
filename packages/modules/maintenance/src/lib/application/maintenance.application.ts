@@ -18,7 +18,14 @@ import type {
   UpdateMaintenanceScheduleRequest,
 } from '@enterprise-platform/contracts-maintenance';
 import {
+  DEFAULT_MAINTENANCE_INCIDENT_SLA,
+  incidentSlaDue,
+  MAINTENANCE_PRIORITIES,
+  MAINTENANCE_SCHEDULE_PRIORITIES,
   MAINTENANCE_SETTINGS_KEYS,
+  normalizeIncidentSlaPolicy,
+  type MaintenanceIncidentOptions,
+  type MaintenanceIncidentSlaPolicy,
   type MaintenanceMyDashboardCards,
   type MaintenanceSettingsEntry,
   type MaintenanceSettingsKey,
@@ -53,13 +60,28 @@ function procedureNotUsableMessage(entry?: { status: string; code?: string }): s
     : `${name} chưa được công bố hoặc không còn trong danh mục. Hãy chọn một quy trình đang công bố.`;
 }
 
-const PRIORITIES: ReadonlySet<string> = new Set(['High', 'Normal', 'Low']);
+const SCHEDULE_PRIORITIES: ReadonlySet<string> = new Set(MAINTENANCE_SCHEDULE_PRIORITIES);
+const INCIDENT_PRIORITIES: ReadonlySet<string> = new Set(MAINTENANCE_PRIORITIES);
 
-/** Giá trị ngoài danh sách sẽ làm hỏng ràng buộc CHECK ở DB và trả 500; chặn sớm bằng 400. */
-function requirePriority(priority: string | undefined): void {
-  if (priority !== undefined && !PRIORITIES.has(priority)) {
-    throw new MaintenanceError('validation', 'Mức ưu tiên phải là High, Normal hoặc Low.');
+/**
+ * Giá trị ngoài danh sách sẽ làm hỏng ràng buộc CHECK ở DB và trả 500; chặn sớm bằng 400. Lịch định kỳ: High/Normal/Low; sự cố có thêm
+ * Emergency (Khẩn cấp, migration 0013).
+ */
+function requirePriority(priority: string | undefined, kind: 'schedule' | 'incident' = 'schedule'): void {
+  const allowed = kind === 'incident' ? INCIDENT_PRIORITIES : SCHEDULE_PRIORITIES;
+  if (priority !== undefined && !allowed.has(priority)) {
+    throw new MaintenanceError(
+      'validation',
+      kind === 'incident' ? 'Mức ưu tiên phải là Emergency, High, Normal hoặc Low.' : 'Mức ưu tiên phải là High, Normal hoặc Low.',
+    );
   }
+}
+
+/** Ghi chú ngắn (check-in, nghiệm thu): cắt khoảng trắng, rỗng thành null, quá dài cắt bớt. */
+function shortText(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') return null;
+  const text = value.replace(/\s+/g, ' ').trim();
+  return text ? text.slice(0, max) : null;
 }
 
 export class MaintenanceApplication {
@@ -621,14 +643,23 @@ export class MaintenanceApplication {
     if (!assetCode || !input.title?.trim()) {
       throw new MaintenanceError('validation', 'Mã thiết bị và tiêu đề sự cố là bắt buộc.');
     }
-    requirePriority(input.priority);
+    requirePriority(input.priority, 'incident');
     const occurredAt = resolveIncidentOccurredAt(input.occurredAt, now);
     await this.requirePublishedProcedure(actor.tenantId, input.procedureDefinitionId);
+
+    // Sự cố từ chat khách (SVN Connect): khách hàng CRM + chat phiếu + tin gốc phải là uuid.
+    const fromCustomer = input.crmCustomerId !== undefined || input.connect !== undefined;
+    if (input.crmCustomerId !== undefined && !isUuid(input.crmCustomerId)) throw new MaintenanceError('validation', 'Khách hàng không hợp lệ.');
+    if (input.connect !== undefined && (!isUuid(input.connect?.conversationId) || (input.connect.messageId !== undefined && !isUuid(input.connect.messageId)))) {
+      throw new MaintenanceError('validation', 'Mã hội thoại hoặc tin nhắn không hợp lệ.');
+    }
+    // Thiết bị của KHÁCH (gõ tự do ở form chat) không có trong Kho của mình: chỉ nhận khi sự cố gắn khách.
+    const unlisted = input.unlistedAsset === true && fromCustomer;
 
     // Mã thiết bị phải có thật (AC-INC-02). Kho hỏng thì bỏ qua kiểm thay vì chặn
     // ghi nhận sự cố — cùng cách xuống thang mà getMatrix đang dùng. Sự cố lúc 2
     // giờ sáng không nên bị chặn chỉ vì một service khác đang chập chờn.
-    if (this.assets) {
+    if (this.assets && !unlisted) {
       try {
         const known = await this.assets.listAssets(actor.tenantId);
         if (known.length > 0 && !known.some((asset) => asset.code === assetCode)) {
@@ -642,13 +673,79 @@ export class MaintenanceApplication {
     // Kiểm hình thức phương tiện trước khi lưu phiếu để lỗi nhập liệu không để lại phiếu dở dang.
     const { transport, ...incidentInput } = input;
     const parsedTransport = transport ? parseTransport(transport) : undefined;
-    const created = await this.store.createIncident(actor.tenantId, actor, { ...incidentInput, assetCode, occurredAt });
+    // SLA tính từ lúc ghi nhận theo mức đã chọn (cấu hình `incident.sla`); form nhập tay thì thắng cấu hình.
+    const sla = incidentSlaDue(now, input.priority ?? 'High', await this.incidentSlaPolicy(actor.tenantId), {
+      ...(input.slaResponseMinutes !== undefined ? { responseMinutes: input.slaResponseMinutes } : {}),
+      ...(input.slaResolveMinutes !== undefined ? { resolveMinutes: input.slaResolveMinutes } : {}),
+    });
+    const created = await this.store.createIncident(actor.tenantId, actor, {
+      ...incidentInput,
+      assetCode: assetCode.slice(0, 80),
+      occurredAt,
+      ...(sla ? { slaResponseDueAt: sla.responseDueAt, slaResolveDueAt: sla.resolveDueAt } : {}),
+    });
     await this.fleet?.apply(
       actor,
       { id: created.id, label: `${created.code ?? ''} ${created.title ?? ''}`.trim() },
       parsedTransport,
     );
     return created;
+  }
+
+  /** Cấu hình SLA sự cố của tenant; đọc lỗi (DB chưa có bảng cài đặt...) thì dùng mặc định chứ không chặn ghi nhận sự cố. */
+  private async incidentSlaPolicy(tenantId: string): Promise<MaintenanceIncidentSlaPolicy> {
+    try {
+      const entry = (await this.store.listSettings(tenantId)).find((item) => item.key === 'incident.sla');
+      return entry ? normalizeIncidentSlaPolicy(entry.value) : DEFAULT_MAINTENANCE_INCIDENT_SLA;
+    } catch {
+      return DEFAULT_MAINTENANCE_INCIDENT_SLA;
+    }
+  }
+
+  /**
+   * Dữ liệu form sự cố từ chat (SVN Connect gọi bằng phiên của nhân viên): thiết bị trong Kho, số phiếu chưa đóng của từng người (gợi ý
+   * "đang rảnh"), SLA mặc định. Kho hỏng thì danh sách thiết bị rỗng và `assetDirectoryAvailable: false` (form cho gõ tự do).
+   */
+  async incidentOptions(actor: MaintenanceActor): Promise<MaintenanceIncidentOptions> {
+    let assets: { code: string; name: string }[] = [];
+    let assetDirectoryAvailable = Boolean(this.assets);
+    if (this.assets) {
+      try {
+        assets = (await this.assets.listAssets(actor.tenantId)).map((asset) => ({ code: asset.code, name: asset.name }));
+      } catch {
+        assetDirectoryAvailable = false;
+      }
+    }
+    return {
+      assets,
+      assetDirectoryAvailable,
+      openByAssignee: await this.store.openOccurrencesByAssignee(actor.tenantId),
+      sla: await this.incidentSlaPolicy(actor.tenantId),
+    };
+  }
+
+  /** Người xử lý báo đã tới hiện trường: chính người được giao, hoặc người quản lý Bảo trì. */
+  async checkInOccurrence(actor: MaintenanceActor, id: string, input: { readonly note?: unknown }) {
+    this.requireOccurrenceHandler(actor);
+    const occurrence = await this.getOccurrence(actor, id);
+    if (occurrence.status === 'completed') throw new MaintenanceError('conflict', 'Phiếu đã hoàn thành.');
+    if (!actor.canManage && occurrence.assigneeId?.toLowerCase() !== actor.userId.toLowerCase()) {
+      throw new MaintenanceError('forbidden', 'Chỉ người được giao phiếu mới check-in được.');
+    }
+    return this.store.checkInOccurrence(actor.tenantId, actor, id, shortText(input?.note, 200));
+  }
+
+  /**
+   * Khách nghiệm thu (chỉ dịch vụ gọi dịch vụ: SVN Connect chuyển nút bấm trên thẻ "Báo cáo xử lý", đã kiểm khách thuộc chat phiếu).
+   * "Chưa đạt" bắt buộc ghi chú và mở lại phiếu.
+   */
+  async recordAcceptance(actor: MaintenanceActor, id: string, input: { readonly decision?: unknown; readonly note?: unknown; readonly byName?: unknown }) {
+    const decision = input?.decision;
+    if (decision !== 'accepted' && decision !== 'rejected') throw new MaintenanceError('validation', 'Kết quả nghiệm thu không hợp lệ.');
+    const note = shortText(input?.note, 1000);
+    if (decision === 'rejected' && !note) throw new MaintenanceError('validation', 'Vui lòng ghi rõ điểm chưa đạt.');
+    if (!isUuid(id)) throw new MaintenanceError('not_found', 'Không tìm thấy phiếu bảo trì.');
+    return this.store.recordAcceptance(actor.tenantId, actor, id, { decision, note, byName: shortText(input?.byName, 180) });
   }
 
   /** Quy trình gắn vào lịch hoặc sự cố phải có trong danh mục và đang công bố. */

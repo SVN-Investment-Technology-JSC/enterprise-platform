@@ -927,6 +927,7 @@ export const TENANT_PERMISSION_ACTIONS = [
   { key: 'connect.group.manage', group: 'Khách hàng · SVN Connect', label: 'Quản lý nhóm khách: tạo nhóm, thêm bớt nhân viên và khách (đã gồm dùng Khách hàng)' },
   { key: 'connect.customer.message', group: 'Khách hàng · SVN Connect', label: 'Nhắn riêng với khách ngoài phạm vi của mình khi tìm thấy ở ô tìm; người phụ trách được báo (đã gồm dùng Khách hàng)' },
   { key: 'connect.customer.view_all', group: 'Khách hàng · SVN Connect', label: 'Xem TẤT CẢ khách: kể cả khách riêng tư của người khác (chỉ cấp cho quản trị cấp cao; đã gồm dùng Khách hàng)' },
+  { key: 'connect.work.create', group: 'Khách hàng · SVN Connect', label: 'Biến tin nhắn khách thành nghiệp vụ (công việc, dự án, hợp đồng, hoá đơn, sự cố, hỗ trợ) và xem Liên kết từ chat; còn cần quyền tạo ở phân hệ tương ứng' },
 ] as const;
 export type TenantAction = (typeof TENANT_PERMISSION_ACTIONS)[number]['key'];
 export interface TenantPermission {

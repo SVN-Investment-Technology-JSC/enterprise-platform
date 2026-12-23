@@ -23,7 +23,119 @@ export const MAINTENANCE_FREQUENCIES = [
  */
 export type MaintenanceFrequency = string;
 export type MaintenanceScheduleStatus = 'draft' | 'active' | 'paused';
-export type MaintenancePriority = 'High' | 'Normal' | 'Low';
+/**
+ * Mức ưu tiên. `Emergency` ("Khẩn cấp", migration bảo trì 0013) chỉ dành cho SỰ CỐ (phiếu đột xuất, thường từ chat khách hàng);
+ * lịch định kỳ chỉ dùng ba mức còn lại (`MAINTENANCE_SCHEDULE_PRIORITIES`).
+ */
+export type MaintenancePriority = 'Emergency' | 'High' | 'Normal' | 'Low';
+
+/** Mọi mức, gấp nhất trước (thứ tự hiển thị chip "Mức độ" và sắp xếp). */
+export const MAINTENANCE_PRIORITIES: readonly MaintenancePriority[] = ['Emergency', 'High', 'Normal', 'Low'];
+/** Mức của lịch định kỳ: không có Khẩn cấp. */
+export const MAINTENANCE_SCHEDULE_PRIORITIES: readonly MaintenancePriority[] = ['High', 'Normal', 'Low'];
+
+export const MAINTENANCE_PRIORITY_LABEL: Readonly<Record<MaintenancePriority, string>> = {
+  Emergency: 'Khẩn cấp',
+  High: 'Cao',
+  Normal: 'Thường',
+  Low: 'Thấp',
+};
+
+/** Thứ tự gấp: nhỏ là gấp hơn (Khẩn cấp 0 … Thấp 3). Giá trị lạ xếp như Thường. */
+export const MAINTENANCE_PRIORITY_RANK: Readonly<Record<MaintenancePriority, number>> = { Emergency: 0, High: 1, Normal: 2, Low: 3 };
+
+export function isMaintenancePriority(value: unknown): value is MaintenancePriority {
+  return typeof value === 'string' && (MAINTENANCE_PRIORITIES as readonly string[]).includes(value);
+}
+
+/** So sánh để sắp xếp: gấp trước. */
+export function compareMaintenancePriority(left: string, right: string): number {
+  const rank = (value: string) => MAINTENANCE_PRIORITY_RANK[value as MaintenancePriority] ?? MAINTENANCE_PRIORITY_RANK.Normal;
+  return rank(left) - rank(right);
+}
+
+// ---------------------------------------------------------------- SLA sự cố
+
+/** Thời hạn của một mức: phản hồi (có người nhận / tới hiện trường) và xử lý xong, tính bằng phút từ lúc ghi nhận. */
+export interface MaintenanceSlaTarget {
+  readonly responseMinutes: number;
+  readonly resolveMinutes: number;
+}
+
+/** Cấu hình SLA sự cố theo mức (khoá cài đặt `incident.sla`, quản trị Bảo trì chỉnh ở Cài đặt). */
+export interface MaintenanceIncidentSlaPolicy {
+  readonly enabled: boolean;
+  readonly byPriority: Readonly<Record<MaintenancePriority, MaintenanceSlaTarget>>;
+}
+
+/** Mặc định (mẫu "SLA phản hồi 30 phút · Hạn xử lý 4 giờ" cho Khẩn cấp). */
+export const DEFAULT_MAINTENANCE_INCIDENT_SLA: MaintenanceIncidentSlaPolicy = {
+  enabled: true,
+  byPriority: {
+    Emergency: { responseMinutes: 30, resolveMinutes: 4 * 60 },
+    High: { responseMinutes: 60, resolveMinutes: 8 * 60 },
+    Normal: { responseMinutes: 4 * 60, resolveMinutes: 24 * 60 },
+    Low: { responseMinutes: 8 * 60, resolveMinutes: 72 * 60 },
+  },
+};
+
+/** Trần một thời hạn SLA (phút): 90 ngày. */
+export const MAINTENANCE_SLA_MAX_MINUTES = 90 * 24 * 60;
+
+/** Chuẩn hoá cấu hình SLA đọc từ DB / gửi lên: mức thiếu hoặc sai lấy mặc định; xử lý không ngắn hơn phản hồi. */
+export function normalizeIncidentSlaPolicy(value: unknown): MaintenanceIncidentSlaPolicy {
+  const raw = (typeof value === 'object' && value !== null ? value : {}) as { enabled?: unknown; byPriority?: unknown };
+  const by = (typeof raw.byPriority === 'object' && raw.byPriority !== null ? raw.byPriority : {}) as Record<string, unknown>;
+  const minutes = (input: unknown, fallback: number): number => {
+    const n = Math.round(Number(input));
+    return Number.isFinite(n) && n >= 1 && n <= MAINTENANCE_SLA_MAX_MINUTES ? n : fallback;
+  };
+  const byPriority = {} as Record<MaintenancePriority, MaintenanceSlaTarget>;
+  for (const priority of MAINTENANCE_PRIORITIES) {
+    const fallback = DEFAULT_MAINTENANCE_INCIDENT_SLA.byPriority[priority];
+    const entry = (typeof by[priority] === 'object' && by[priority] !== null ? by[priority] : {}) as Partial<MaintenanceSlaTarget>;
+    const responseMinutes = minutes(entry.responseMinutes, fallback.responseMinutes);
+    byPriority[priority] = { responseMinutes, resolveMinutes: Math.max(responseMinutes, minutes(entry.resolveMinutes, fallback.resolveMinutes)) };
+  }
+  return { enabled: raw.enabled !== false, byPriority };
+}
+
+/** Hạn phản hồi và hạn xử lý của một sự cố ghi nhận lúc `from` (ISO). `override` (nhập ở form) thắng cấu hình. */
+export function incidentSlaDue(
+  from: Date,
+  priority: MaintenancePriority,
+  policy: MaintenanceIncidentSlaPolicy,
+  override?: Partial<MaintenanceSlaTarget>,
+): { readonly responseDueAt: string; readonly resolveDueAt: string } | null {
+  const base = policy.byPriority[priority] ?? DEFAULT_MAINTENANCE_INCIDENT_SLA.byPriority[priority];
+  const pick = (value: unknown, fallback: number) => {
+    const n = Math.round(Number(value));
+    return Number.isFinite(n) && n >= 1 && n <= MAINTENANCE_SLA_MAX_MINUTES ? n : fallback;
+  };
+  const hasOverride = override?.responseMinutes !== undefined || override?.resolveMinutes !== undefined;
+  if (!policy.enabled && !hasOverride) return null;
+  const response = pick(override?.responseMinutes, base.responseMinutes);
+  const resolve = Math.max(response, pick(override?.resolveMinutes, base.resolveMinutes));
+  return {
+    responseDueAt: new Date(from.getTime() + response * 60_000).toISOString(),
+    resolveDueAt: new Date(from.getTime() + resolve * 60_000).toISOString(),
+  };
+}
+
+/** "30 phút", "4 giờ", "1 giờ 30 phút", "3 ngày". */
+export function formatSlaMinutes(total: number): string {
+  const m = Math.max(0, Math.round(total));
+  if (m < 60) return `${m} phút`;
+  if (m % (24 * 60) === 0) return `${m / (24 * 60)} ngày`;
+  const hours = Math.floor(m / 60);
+  const rest = m % 60;
+  return rest ? `${hours} giờ ${rest} phút` : `${hours} giờ`;
+}
+
+/** Dòng như mẫu: "30 phút · Hạn xử lý 4 giờ". */
+export function formatSlaTarget(target: MaintenanceSlaTarget): string {
+  return `${formatSlaMinutes(target.responseMinutes)} · Hạn xử lý ${formatSlaMinutes(target.resolveMinutes)}`;
+}
 
 export interface MaintenanceSchedule {
   readonly id: string;
@@ -121,6 +233,52 @@ export interface MaintenanceOccurrence {
   readonly procedure?: OccurrenceProcedureSummary;
   /** Cách phiếu được đóng: `procedure` do hồ sơ Quy trình hoàn thành, `manual` đóng tay (phiếu không gắn quy trình), `override` quản trị đóng tay có lý do. */
   readonly completionMode?: 'procedure' | 'manual' | 'override';
+  /** Khách hàng CRM của sự cố (sự cố tạo từ chat khách, migration bảo trì 0013). */
+  readonly crmCustomerId?: string;
+  /** Sự cố tạo từ SVN Connect: chat phiếu (nhóm) và tin gốc của khách. */
+  readonly connect?: { readonly conversationId: string; readonly messageId?: string };
+  /** Hạn SLA (ISO): phản hồi và xử lý xong. */
+  readonly slaResponseDueAt?: string;
+  readonly slaResolveDueAt?: string;
+  /** Người xử lý báo đã tới hiện trường ("check-in"). */
+  readonly checkedInAt?: string;
+  readonly checkInNote?: string;
+  /** Khách nghiệm thu sau khi hoàn thành: đạt / chưa đạt (chưa đạt thì phiếu mở lại). */
+  readonly acceptance?: MaintenanceIncidentAcceptance;
+}
+
+export interface MaintenanceIncidentAcceptance {
+  readonly decision: 'accepted' | 'rejected';
+  readonly note?: string;
+  readonly byName?: string;
+  readonly at: string;
+}
+
+/** `POST occurrences/:id/check-in`: người xử lý báo đã tới hiện trường (chỉ người được giao hoặc quản trị Bảo trì). */
+export interface CheckInMaintenanceOccurrenceRequest {
+  /** Nơi check-in ("Line B"), tuỳ chọn, tối đa 200 ký tự. */
+  readonly note?: string;
+}
+
+/**
+ * `POST internal/occurrences/:id/acceptance` (dịch vụ gọi dịch vụ, `x-service-token`): khách nghiệm thu qua thẻ trong chat Connect.
+ * `rejected` (Chưa đạt) mở lại phiếu đã hoàn thành, bắt buộc `note`. Chỉ phiếu sự cố đã hoàn thành.
+ */
+export interface MaintenanceAcceptanceRequest {
+  readonly decision: 'accepted' | 'rejected';
+  readonly note?: string;
+  /** Tên khách bấm nút (ghi lịch sử). */
+  readonly byName?: string;
+}
+
+/** `GET occurrences/incident-options`: dữ liệu cho form sự cố từ chat (thiết bị, tải việc của người xử lý, SLA mặc định). */
+export interface MaintenanceIncidentOptions {
+  readonly assets: readonly { readonly code: string; readonly name: string }[];
+  /** Sai khi chưa đọc được Kho: form vẫn cho gõ tên thiết bị tự do. */
+  readonly assetDirectoryAvailable: boolean;
+  /** Số phiếu CHƯA đóng của từng người (người không có phiếu mở nào là "đang rảnh"). */
+  readonly openByAssignee: readonly { readonly userId: string; readonly open: number }[];
+  readonly sla: MaintenanceIncidentSlaPolicy;
 }
 
 /** Tóm tắt hồ sơ Quy trình của phiếu, đủ để hiện trên danh sách mà không gọi sang Quy trình. */
@@ -228,6 +386,10 @@ export const OCCURRENCE_EVENT_TYPES = [
   'attachment_added',
   'attachment_removed',
   'note',
+  // Sự cố từ chat khách (0013): người xử lý tới hiện trường; khách nghiệm thu đạt / chưa đạt.
+  'checked_in',
+  'accepted',
+  'acceptance_rejected',
 ] as const;
 export type OccurrenceEventType = (typeof OCCURRENCE_EVENT_TYPES)[number];
 
@@ -294,6 +456,18 @@ export interface CreateMaintenanceIncidentRequest {
   readonly occurredAt?: string;
   /** Phương tiện đi hiện trường; xe công ty được giữ chỗ trên Lịch xe của HRM. */
   readonly transport?: MaintenanceTransportInput;
+  /** Khách hàng CRM (sự cố từ chat khách). */
+  readonly crmCustomerId?: string;
+  /** Sự cố tạo từ SVN Connect: chat phiếu và tin gốc (để mở lại đúng đoạn chat). */
+  readonly connect?: { readonly conversationId: string; readonly messageId?: string };
+  /**
+   * Thiết bị của KHÁCH không có trong Kho của mình (gõ tự do ở form chat): bỏ qua kiểm mã thiết bị trong Kho.
+   * Chỉ nhận khi có `crmCustomerId` hoặc `connect`.
+   */
+  readonly unlistedAsset?: boolean;
+  /** Ghi đè SLA của mức đã chọn cho riêng phiếu này (phút); bỏ trống theo cấu hình `incident.sla`. */
+  readonly slaResponseMinutes?: number;
+  readonly slaResolveMinutes?: number;
 }
 
 // ---- Phương tiện di chuyển của phiếu sự cố (xe công ty đặt trên Lịch xe của HRM) ----
@@ -593,6 +767,8 @@ export interface ProcedureInstanceStartedEventPayload {
 export const MAINTENANCE_SETTINGS_KEYS = [
   'dashboard.cards',
   'catalog.frequency',
+  /** SLA sự cố theo mức ưu tiên (`MaintenanceIncidentSlaPolicy`). */
+  'incident.sla',
 ] as const;
 
 export type MaintenanceSettingsKey = (typeof MAINTENANCE_SETTINGS_KEYS)[number];
@@ -625,6 +801,7 @@ export interface MaintenanceFrequencyCatalog {
 export interface MaintenanceSettings {
   readonly 'dashboard.cards': MaintenanceDashboardCardSelection;
   readonly 'catalog.frequency': MaintenanceFrequencyCatalog;
+  readonly 'incident.sla': MaintenanceIncidentSlaPolicy;
 }
 
 export interface MaintenanceSettingsEntry<TValue> {
