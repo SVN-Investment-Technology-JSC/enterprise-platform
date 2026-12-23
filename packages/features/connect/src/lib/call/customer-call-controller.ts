@@ -7,7 +7,7 @@ import {
   type CallState,
   type CallTokenResponse,
 } from '@enterprise-platform/contracts-realtime';
-import type { CallConnection, CallParticipantView, CallRoom, CallRoomHandlers, CallRoomLeaveReason } from '@enterprise-platform/feature-chat/call-room';
+import type { CallConnection, CallParticipantView, CallQuality, CallRoom, CallRoomHandlers, CallRoomLeaveReason } from '@enterprise-platform/feature-chat/call-room';
 import type { CustomerCallApi } from './customer-call-api';
 
 /**
@@ -31,7 +31,10 @@ export interface CustomerCallSnapshot {
   /** Trình duyệt chặn phát tiếng: cần một cú bấm ("Bấm để nghe"). */
   readonly audioBlocked: boolean;
   readonly connection: CallConnection | 'idle';
+  /** Người "bên kia" để vẽ màn 1-1: người đang nói, không thì người khác đầu tiên trong phòng. */
   readonly remote: CallParticipantView | null;
+  /** Mọi người khác đang ở trong phòng LiveKit (cuộc nhóm: lưới người tham gia). */
+  readonly remotes: readonly CallParticipantView[];
   readonly local: CallParticipantView | null;
   /** Lúc bắt đầu nói chuyện (để đếm giờ). */
   readonly answeredAt: number | null;
@@ -61,6 +64,7 @@ const IDLE: CustomerCallSnapshot = {
   audioBlocked: false,
   connection: 'idle',
   remote: null,
+  remotes: [],
   local: null,
   answeredAt: null,
   endedText: null,
@@ -69,6 +73,64 @@ const IDLE: CustomerCallSnapshot = {
 
 /** Màn kết thúc hiện chừng này rồi tự đóng. */
 export const ENDED_SCREEN_MS = 2_500;
+
+/** Thiết bị mặc định khi vào cuộc gọi (Cài đặt của khách: `ConnectCustomerCallPrefs`). */
+export interface CustomerCallDefaults {
+  readonly micOn: boolean;
+  readonly speakerOn: boolean;
+}
+
+const QUALITY_RANK: Readonly<Record<CallQuality, number>> = { unknown: -1, excellent: 0, good: 1, poor: 2, lost: 3 };
+
+/** Tên loại mạng theo `navigator.connection.type` (Network Information API; trình duyệt không cho biết thì "Mạng"). */
+export function networkLabel(type: string | undefined | null): string {
+  if (type === 'wifi') return 'Wi-Fi';
+  if (type === 'cellular') return '4G/5G';
+  if (type === 'ethernet') return 'Mạng dây';
+  return 'Mạng';
+}
+
+/**
+ * Dòng "Cuộc gọi mã hoá · Wi-Fi tốt" của màn cuộc gọi (mẫu màn 13): chất lượng THẬT do LiveKit đo (lấy người tệ nhất trong mình + người khác), loại mạng theo trình duyệt.
+ * Chưa đo được thì chỉ có loại mạng. Cuộc gọi qua LiveKit luôn mã hoá đường truyền (DTLS-SRTP).
+ */
+export function callQualityText(views: readonly (CallParticipantView | null | undefined)[], networkType?: string | null): string {
+  let worst: CallQuality = 'unknown';
+  for (const view of views) {
+    const quality = view?.quality ?? 'unknown';
+    if (QUALITY_RANK[quality] > QUALITY_RANK[worst]) worst = quality;
+  }
+  const net = networkLabel(networkType);
+  const word = worst === 'lost' ? 'mất kết nối' : worst === 'poor' ? 'yếu' : worst === 'unknown' ? '' : 'tốt';
+  return `Cuộc gọi mã hoá · ${word ? `${net} ${word}` : net}`;
+}
+
+/** Chữ viết tắt trên ảnh đại diện tròn: chữ đầu của từ đầu và từ cuối ("Lan Nguyễn" → "LN"). */
+export function callInitials(name: string): string {
+  const words = name.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return '?';
+  const first = words[0]!.charAt(0);
+  const last = words.length > 1 ? words[words.length - 1]!.charAt(0) : '';
+  return `${first}${last}`.toUpperCase();
+}
+
+/** Tên của một người trong cuộc (tên máy chủ gửi kèm `connect.names`, rồi tên LiveKit). */
+export function callPersonName(call: CallState | null | undefined, id: string, fallback = ''): string {
+  return call?.connect?.names?.[id] ?? call?.connect?.names?.[id.toLowerCase()] ?? fallback;
+}
+
+/**
+ * Dòng tiêu đề màn cuộc gọi phía khách: "<người bên kia> – <doanh nghiệp>" như mẫu ("Chị Lan – ABC Logistics"); cuộc nhóm: "Cuộc gọi nhóm – <doanh nghiệp>".
+ */
+export function callPeerTitle(call: CallState | null | undefined, me: string | undefined): string {
+  const connect = call?.connect;
+  const business = connect?.businessName?.trim() ?? '';
+  if (connect?.group) return business ? `Cuộc gọi nhóm – ${business}` : 'Cuộc gọi nhóm';
+  const peerId = call?.participants.find((p) => p.userId !== me && (p.status === 'joined' || p.userId === call.initiatorId))?.userId;
+  const peer = connect?.staffName?.trim() || (peerId ? callPersonName(call, peerId) : '') || '';
+  if (peer && business && peer !== business) return `${peer} – ${business}`;
+  return peer || business || 'Doanh nghiệp';
+}
 
 export function formatCallClock(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
@@ -107,6 +169,9 @@ export class CustomerCallController {
   private disposed = false;
   /** Địa chỉ LiveKit (từ `calls/config`) để làm nóng kết nối khi đang đổ chuông. */
   liveKitUrl: string | undefined;
+  /** Mã khách đang xem (khi không truyền `deps.me`): lấy từ `session.ready` của socket khách hoặc `GET me`. Cần cho cuộc nhóm (nhiều khách). */
+  private meId: string | undefined;
+  private defaults: CustomerCallDefaults = { micOn: true, speakerOn: true };
   private readonly now: () => number;
   private readonly setTimer: (fn: () => void, ms: number) => () => void;
 
@@ -120,9 +185,29 @@ export class CustomerCallController {
       });
   }
 
-  /** Khách đang xem: theo cấu hình, không thì theo cuộc gọi. */
+  /** Khách đang xem: theo cấu hình / phiên, không thì theo cuộc gọi (bản 1-1: `connect.customerId` luôn là khách đang xem). */
   private meOf(call: CallState): string | undefined {
-    return this.deps.me ?? call.connect?.customerId;
+    return this.deps.me ?? this.meId ?? call.connect?.customerId;
+  }
+
+  /** Mã khách của phiên (socket `session.ready` / `GET me`). */
+  setMe(id: string | null | undefined): void {
+    if (id) this.meId = id.toLowerCase();
+  }
+
+  /** Thiết bị mặc định (Cài đặt "📞 Cuộc gọi & họp online"): áp cho cuộc gọi kế tiếp. */
+  setDefaults(defaults: CustomerCallDefaults): void {
+    this.defaults = defaults;
+  }
+
+  /** Người đang xem (để giao diện tô "Bạn"). */
+  get me(): string | undefined {
+    const call = this.snapshotValue.call;
+    return call ? this.meOf(call) : (this.deps.me ?? this.meId);
+  }
+
+  private fresh(): CustomerCallSnapshot {
+    return { ...IDLE, micOn: this.defaults.micOn, speakerOn: this.defaults.speakerOn };
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -143,7 +228,7 @@ export class CustomerCallController {
   async start(conversationId: string, media: CallMedia): Promise<void> {
     if (this.snapshotValue.phase !== 'idle' && this.snapshotValue.phase !== 'ended') return this.set({ error: 'Bạn đang trong một cuộc gọi.' });
     this.clearEnded();
-    this.set({ ...IDLE, phase: 'outgoing', media, cameraOn: media === 'video' });
+    this.set({ ...this.fresh(), phase: 'outgoing', media, cameraOn: media === 'video' });
     const result = await this.deps.api.start(conversationId, media);
     if (!result.ok) return this.showEnded(result.message || 'Chưa gọi được.', true);
     if ((this.snapshotValue as CustomerCallSnapshot).phase !== 'outgoing') {
@@ -168,7 +253,7 @@ export class CustomerCallController {
     if (s.phase !== 'idle' && s.phase !== 'ended') return;
     if (incoming.ringTimeoutMs < 1_000) return;
     this.clearEnded();
-    this.set({ ...IDLE, phase: 'incoming', call, media: call.media, cameraOn: false, ringUntil: this.now() + incoming.ringTimeoutMs });
+    this.set({ ...this.fresh(), phase: 'incoming', call, media: call.media, cameraOn: false, ringUntil: this.now() + incoming.ringTimeoutMs });
     // Đang đổ chuông: nạp sẵn thư viện và mở sẵn kết nối tới LiveKit (KHÔNG bật micro/camera) để bấm Nghe là vào ngay.
     this.deps.prewarm?.(this.liveKitUrl);
     this.ringStop?.();
@@ -220,6 +305,30 @@ export class CustomerCallController {
     const wasOutgoing = phase === 'outgoing' && !this.snapshotValue.answeredAt;
     this.finish(this.snapshotValue.call ?? call, wasOutgoing ? 'Đã hủy' : undefined);
     await this.deps.api.end(call.callId);
+  }
+
+  /**
+   * "👥 Thêm người": mời thêm nhân viên / khách của hội thoại vào cuộc đang gọi (cuộc thành cuộc nhóm). Trả `true` khi máy chủ nhận; lỗi thì hiện câu của máy chủ.
+   */
+  async addPeople(people: { readonly userIds?: readonly string[]; readonly customerIds?: readonly string[] }): Promise<boolean> {
+    const call = this.snapshotValue.call;
+    const phase = this.snapshotValue.phase;
+    if (!call || !this.deps.api.add || (phase !== 'active' && phase !== 'outgoing' && phase !== 'connecting')) return false;
+    if ((people.userIds?.length ?? 0) + (people.customerIds?.length ?? 0) === 0) return false;
+    const ack = await this.deps.api.add(call.callId, people);
+    if (!ack.ok) {
+      this.set({ error: ack.message || 'Chưa mời thêm được.' });
+      return false;
+    }
+    this.set({ error: null });
+    this.applyState(ack.call);
+    return true;
+  }
+
+  /** Có mời thêm người được không (cuộc đang diễn ra, API có `add`). */
+  get canAdd(): boolean {
+    const phase = this.snapshotValue.phase;
+    return Boolean(this.deps.api.add) && Boolean(this.snapshotValue.call) && (phase === 'active' || phase === 'outgoing' || phase === 'connecting');
   }
 
   /* ------------------------------------------------------------------ trạng thái từ máy chủ */
@@ -362,10 +471,11 @@ export class CustomerCallController {
 
   private refreshPeople(): void {
     const people = this.room?.participants() ?? [];
-    const remote = people.find((p) => !p.isLocal) ?? null;
+    const remotes = people.filter((p) => !p.isLocal);
+    const remote = remotes.find((p) => p.speaking) ?? remotes[0] ?? null;
     // Người bên kia đã vào phòng mà chưa nhận được `call.state` (socket chập chờn): coi như đã nghe máy.
     const answered = remote !== null && this.snapshotValue.phase === 'outgoing';
-    this.set({ local: people.find((p) => p.isLocal) ?? null, remote, ...(answered ? { phase: 'active' as const, answeredAt: this.now() } : {}) });
+    this.set({ local: people.find((p) => p.isLocal) ?? null, remote, remotes, ...(answered ? { phase: 'active' as const, answeredAt: this.now() } : {}) });
   }
 
   private startHeartbeat(callId: string): void {
@@ -393,7 +503,7 @@ export class CustomerCallController {
     this.leaveRoom();
     this.heartbeatStop?.();
     this.ringStop?.();
-    this.set({ phase: 'ended', endedText: text, ringUntil: null, remote: null, local: null, connection: 'idle', ...(asError ? { error: null } : {}) });
+    this.set({ phase: 'ended', endedText: text, ringUntil: null, remote: null, remotes: [], local: null, connection: 'idle', ...(asError ? { error: null } : {}) });
     this.clearEnded();
     this.endedStop = this.setTimer(() => {
       if (this.snapshotValue.phase === 'ended') this.reset();
@@ -405,7 +515,7 @@ export class CustomerCallController {
     this.heartbeatStop?.();
     this.ringStop?.();
     this.clearEnded();
-    this.set({ ...IDLE });
+    this.set({ ...this.fresh() });
   }
 
   private clearEnded(): void {

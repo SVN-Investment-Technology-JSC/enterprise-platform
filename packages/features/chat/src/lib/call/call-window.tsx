@@ -1,6 +1,6 @@
 'use client';
 
-import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
+import { authFetch, SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import {
   Circle,
   Crown,
@@ -210,7 +210,7 @@ function PeoplePanel({ snapshot, controller, onAdd }: { snapshot: CallSnapshot; 
           );
         })}
       </div>
-      {snapshot.isHost || snapshot.meeting ? (
+      {canInvite(snapshot) ? (
         <div className={styles.chatForm}>
           <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} style={{ width: '100%' }} onClick={onAdd}>
             <UserPlus aria-hidden="true" /> Mời thêm người
@@ -221,6 +221,37 @@ function PeoplePanel({ snapshot, controller, onAdd }: { snapshot: CallSnapshot; 
   );
 }
 
+/** Người mời thêm được của cuộc gọi với KHÁCH (SVN Connect), máy chủ trả theo hội thoại (`call-candidates`). Khai báo tại chỗ: feature-chat không phụ thuộc contracts-connect. */
+interface ConnectAddCandidates {
+  readonly enabled: boolean;
+  readonly customers: readonly { readonly id: string; readonly name: string; readonly subtitle: string | null }[];
+}
+
+/** "Mời thêm người": chủ phòng / cuộc họp như cũ; cuộc gọi với khách thì mọi nhân viên đang trong cuộc (máy chủ kiểm công ty có bật gọi nhóm không). */
+function canInvite(snapshot: CallSnapshot): boolean {
+  const call = snapshot.call;
+  if (snapshot.isHost || snapshot.meeting) return true;
+  return Boolean(call?.connect && call.participants.some((p) => p.userId === snapshot.me && p.status === 'joined'));
+}
+
+function useConnectCustomers(conversationId: string | undefined): ConnectAddCandidates | null {
+  const [value, setValue] = useState<ConnectAddCandidates | null>(null);
+  useEffect(() => {
+    if (!conversationId) return undefined;
+    let alive = true;
+    void authFetch(`/api/platform/v1/connect/chat/conversations/${encodeURIComponent(conversationId)}/call-candidates`, { cache: 'no-store' })
+      .then(async (response) => (response.ok ? ((await response.json()) as Partial<ConnectAddCandidates>) : null))
+      .then((body) => {
+        if (alive && body) setValue({ enabled: body.enabled === true, customers: Array.isArray(body.customers) ? body.customers : [] });
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [conversationId]);
+  return value;
+}
+
 function AddPeopleDialog({ snapshot, controller, onClose }: { snapshot: CallSnapshot; controller: CallController; onClose: () => void }) {
   const { people } = usePeople();
   const [selected, setSelected] = useState<string[]>([]);
@@ -229,10 +260,14 @@ function AddPeopleDialog({ snapshot, controller, onClose }: { snapshot: CallSnap
     () => new Set((snapshot.call?.participants ?? []).filter((p) => p.status === 'joined' || p.status === 'invited').map((p) => p.userId.toLowerCase())),
     [snapshot.call],
   );
-  const room = Math.max(0, snapshot.maxParticipants - locked.size);
+  const connect = snapshot.call?.connect;
+  const candidates = useConnectCustomers(connect?.conversationId);
+  const [customers, setCustomers] = useState<string[]>([]);
+  // Cuộc gọi với khách 1-1 ghi trần 2 người; mời thêm thì máy chủ nâng trần theo cài đặt công ty, nên ở đây dùng trần chung của tính năng gọi.
+  const room = Math.max(0, snapshot.maxParticipants - locked.size - customers.length);
   const submit = async () => {
     setBusy(true);
-    const ok = await controller.addPeople(selected);
+    const ok = await controller.addPeople(selected, customers);
     setBusy(false);
     if (ok) onClose();
   };
@@ -241,14 +276,37 @@ function AddPeopleDialog({ snapshot, controller, onClose }: { snapshot: CallSnap
       <div className={styles.pickerBody}>
         <h2>Mời thêm người vào cuộc gọi</h2>
         <div className={styles.pickerMain}>
+          {candidates && candidates.customers.length > 0 ? (
+            <fieldset className={styles.connectPick}>
+              <legend>Khách trong hội thoại</legend>
+              {candidates.customers.map((customer) => {
+                const inCall = locked.has(customer.id.toLowerCase());
+                const on = customers.includes(customer.id);
+                return (
+                  <label key={customer.id} className={styles.connectPickRow}>
+                    <input
+                      type="checkbox"
+                      checked={inCall || on}
+                      disabled={inCall || (!on && room <= selected.length)}
+                      onChange={(event) => setCustomers((list) => (event.target.checked ? [...list, customer.id] : list.filter((id) => id !== customer.id)))}
+                    />
+                    <span>
+                      {customer.name}
+                      {inCall ? <small> · Đã trong cuộc gọi</small> : customer.subtitle ? <small> · {customer.subtitle}</small> : null}
+                    </span>
+                  </label>
+                );
+              })}
+            </fieldset>
+          ) : null}
           <MemberPicker people={people} me={snapshot.me} locked={locked} lockedLabel="Đã trong cuộc gọi" selected={selected} onChange={setSelected} maxSelected={room} />
         </div>
         <div className={styles.rowEnd}>
           <button type="button" className={styles.btn} onClick={onClose}>
             Huỷ
           </button>
-          <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={selected.length === 0 || busy} onClick={() => void submit()}>
-            Mời {selected.length > 0 ? `(${selected.length})` : ''}
+          <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={selected.length + customers.length === 0 || busy} onClick={() => void submit()}>
+            Mời {selected.length + customers.length > 0 ? `(${selected.length + customers.length})` : ''}
           </button>
         </div>
       </div>
@@ -477,7 +535,7 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
           <MessageSquare aria-hidden="true" />
           {snapshot.unreadChat > 0 ? <span className={styles.ctlDot} aria-label={`${snapshot.unreadChat} tin chưa đọc`} /> : null}
         </button>
-        {snapshot.isHost || meeting ? (
+        {canInvite(snapshot) ? (
           <button type="button" className={styles.ctl} aria-label="Mời thêm người" title={meeting ? 'Mời thêm người vào cuộc họp' : 'Mời thêm người vào cuộc gọi'} onClick={() => setAdding(true)}>
             <UserPlus aria-hidden="true" />
           </button>
