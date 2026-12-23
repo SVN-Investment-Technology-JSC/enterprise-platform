@@ -70,8 +70,27 @@ export function W3Sheet({ side, title, onClose, action, children, label }: { sid
   );
 }
 
-/** "02/12" theo giờ máy. */
-export const dayMonth = (iso: string | null | undefined): string => (iso ? new Date(iso).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' }) : '');
+/** "02/12" theo giờ máy (tự định dạng: ICU của từng trình duyệt cho vi-VN khác nhau, có máy ra "02-12"). */
+export const dayMonth = (iso: string | null | undefined): string => {
+  if (!iso) return '';
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? '' : `${String(at.getDate()).padStart(2, '0')}/${String(at.getMonth() + 1).padStart(2, '0')}`;
+};
 
 /** Lỗi thành chữ cho người dùng. */
 export const errorText = (cause: unknown, fallback: string): string => (cause instanceof Error && cause.message ? cause.message : fallback);
+
+/**
+ * Làm mới định kỳ (chỉ khi trang đang hiện) cho các mục nhỏ trong cột thông tin (thiết lập nhóm, lưu vết người mời): cột đã tải lại theo tín hiệu realtime của màn cha,
+ * nên ở đây không mở thêm đăng ký socket cho từng mục (phía nhân viên còn tránh mở nhầm socket của khách).
+ */
+export function useW3Refresh(onTick: () => void, everyMs: number): void {
+  const callback = useRef(onTick);
+  callback.current = onTick;
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') callback.current();
+    }, everyMs);
+    return () => clearInterval(timer);
+  }, [everyMs]);
+}

@@ -2,7 +2,7 @@
 
 import { CONNECT_INVITE_VIA_LABELS, type ConnectConversationView, type ConnectGroupMeta, type ConnectInviteGroupSettings, type ConnectMemberReportView, type StaffCustomerInviteTrace } from '@enterprise-platform/contracts-connect';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useConnectRealtime } from './connect-realtime';
+import { useW3Refresh } from './w3-parts';
 import { GroupCalendarSheet } from './group-events';
 import { GroupInviteLinkSheet } from './group-invite-link';
 import { GroupMemberTreeSheet } from './group-member-tree';
@@ -32,7 +32,7 @@ export function GroupW3Sections({ side, conversation, meId, meName, portalOrigin
     api.meta(conversation.id).then((value) => { setMeta(value); setError(undefined); }).catch((cause: unknown) => setError(errorText(cause, 'Không tải được thông tin nhóm.')));
   }, [api, conversation.id]);
   useEffect(() => load(), [load]);
-  useConnectRealtime(side, load, 120_000);
+  useW3Refresh(load, 120_000);
   useEffect(() => {
     if (side !== 'staff' || !meta?.canManage) return;
     staffW3Api.memberReports(conversation.id).then(setReports).catch(() => setReports([]));
@@ -93,7 +93,7 @@ export function StaffInviteTrace({ customerId, onChanged }: { readonly customerI
     staffW3Api.inviteTrace(customerId).then(setTrace).catch(() => setTrace(undefined));
   }, [customerId]);
   useEffect(() => load(), [load]);
-  useConnectRealtime('staff', load, 120_000);
+  useW3Refresh(load, 120_000);
   if (!trace || (!trace.invitedBy && trace.invited.length === 0 && trace.pendingRequests.length === 0)) return null;
   const decide = (id: string, approve: boolean, name: string) =>
     void staffW3Api.decideColleague(id, approve).then(() => { setMessage({ text: approve ? `Đã duyệt ${name}.` : `Đã từ chối ${name}.`, error: false }); load(); onChanged?.(); }).catch((cause: unknown) => setMessage({ text: errorText(cause, 'Không xử lý được.'), error: true }));

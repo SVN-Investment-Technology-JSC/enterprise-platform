@@ -59,7 +59,7 @@ describe('Trang đích của khách (link/QR)', () => {
     const start = await screen.findByRole('button', { name: 'Bắt đầu chat' });
     expect(screen.queryByTestId('turnstile')).toBeNull();
     fireEvent.click(start);
-    await waitFor(() => expect(customerApi.startGuest).toHaveBeenCalledWith({ tenantCode: 'cty-a', invitationCode: 'code', displayName: 'Anh Nam' }));
+    await waitFor(() => expect(customerApi.startGuest).toHaveBeenCalledWith({ tenantCode: 'cty-a', invitationCode: 'code', displayName: 'Anh Nam', via: 'link' }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('/cty-a'));
   });
 

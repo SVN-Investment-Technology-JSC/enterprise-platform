@@ -63,7 +63,8 @@ async function read<T>(response: Response): Promise<T> {
 function caller(side: ConnectSide) {
   const root = side === 'customer' ? CUSTOMER_API_ROOT : STAFF_API_ROOT;
   const call = side === 'customer' ? customerFetch : staffFetch;
-  return <T,>(path: string, method = 'GET', body?: unknown) => call(`${root}${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }).then((r) => read<T>(r));
+  // `async`: lỗi đồng bộ (không có `fetch`/`authFetch`) cũng thành promise bị từ chối, để phần gọi `.catch` được (thành phần tự ẩn thay vì làm vỡ trang).
+  return async <T,>(path: string, method = 'GET', body?: unknown): Promise<T> => read<T>(await call(`${root}${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
 }
 
 const customer = caller('customer');
