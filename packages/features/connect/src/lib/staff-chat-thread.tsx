@@ -1,7 +1,7 @@
 'use client';
 
 import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatMessageView, type ChatPerson, type ChatReaction, type ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
-import { CONNECT_TYPING_EVENT, type ConnectMessagePage, type ConnectMessageView } from '@enterprise-platform/contracts-connect';
+import { CONNECT_TYPING_EVENT, connectMeetingCardOf, type ConnectMessagePage, type ConnectMessageView } from '@enterprise-platform/contracts-connect';
 import {
   ChatSystemLine,
   Composer,
@@ -25,6 +25,7 @@ import { SharedPanel } from './shared-panel';
 import { readTypingSignal, useConnectRealtime } from './connect-realtime';
 import { connectSystemText } from './display-name';
 import { ConnectCallCard } from './call/connect-call-card';
+import { ConnectMeetingCard } from './meetings/meeting-card';
 import { StaffForwardDialog } from './staff-forward';
 import { Avatar } from './ui-parts';
 import { retainViewing } from './viewing';
@@ -367,7 +368,11 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
         {data && messages.length === 0 ? <div className={styles.empty}>Chưa có tin nhắn</div> : null}
         {messages.map((m, index) => {
           // Tin hệ thống (vào/rời nhóm, đổi tên, giải tán nhóm...): một dòng giữa khung như chat nội bộ.
-          if (m.kind === 'system') return <ChatSystemLine key={m.id}>{connectSystemText(m, nameOf)}</ChatSystemLine>;
+          if (m.kind === 'system') {
+            // Thẻ cuộc họp online với khách (mời / nhắc giờ / huỷ / biên bản): "Tham gia" mở phòng họp nội bộ `/meet/<mã>`.
+            if (connectMeetingCardOf(m.systemEvent)) return <ConnectMeetingCard key={m.id} message={m} side="staff" />;
+            return <ChatSystemLine key={m.id}>{connectSystemText(m, nameOf)}</ChatSystemLine>;
+          }
           // Thẻ cuộc gọi với khách (nhỡ / thời lượng / gọi lại): không có thao tác tin (sửa, thu hồi, cảm xúc, ghim).
           if (m.kind === 'call') {
             return (

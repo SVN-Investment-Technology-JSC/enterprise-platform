@@ -656,6 +656,8 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
               forwardTargets={sorted}
               onBack={() => setActive(undefined)}
               onCall={call ? (mode, peerName) => void call({ side: 'customer', conversationId: current.id, mode, peerName, tenantCode }) : undefined}
+              onMeetings={() => navigate(`/${encodeURIComponent(tenantCode)}/hop?hoi-thoai=${encodeURIComponent(current.id)}`)}
+              onOpenMeeting={(meetingId) => navigate(`/${encodeURIComponent(tenantCode)}/hop/${encodeURIComponent(meetingId)}`)}
               onChanged={reload}
               onLeft={() => {
                 setActive(undefined);
