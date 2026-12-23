@@ -1103,6 +1103,8 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0051-workspace-audit-log', path: 'tenant/workspace/0051-workspace-audit-log.sql' },
     // Hồ sơ quy trình nhiều dự án: công việc ở dự án phụ mang khoá dòng phân bổ.
     { version: '0052-external-ref-allocation-key', path: 'tenant/workspace/0052-external-ref-allocation-key.sql' },
+    // Tra ngược dự án, công việc đang gắn một hồ sơ của module khác (tab "Liên quan" của hợp đồng bán).
+    { version: '0053-related-objects-by-object', path: 'tenant/workspace/0053-related-objects-by-object.sql' },
   ],
   // Hệ dùng chung: phần đầu là Tài liệu công ty (kho tách khỏi tài liệu dự án).
   shared: [

@@ -87,6 +87,20 @@ export class PostgresRelatedObjectStore implements RelatedObjectStore {
     });
   }
 
+  listByObject(tenantId: string, kind: string, objectId: string): Promise<readonly StoredRelatedObject[]> {
+    return guard(async () => {
+      const pool = await this.poolFor(tenantId);
+      const result = await pool.query<Row>(
+        `SELECT ${COLUMNS} ${FROM}
+           JOIN workspace_schema.projects p ON p.id = r.project_id AND p.deleted_at IS NULL
+          WHERE r.kind = $1 AND r.object_id = $2 AND ${LIVE}
+          ORDER BY r.created_at, r.id`,
+        [kind, objectId],
+      );
+      return result.rows.map(map);
+    });
+  }
+
   findById(tenantId: string, id: string): Promise<StoredRelatedObject | undefined> {
     return guard(async () => {
       const pool = await this.poolFor(tenantId);
