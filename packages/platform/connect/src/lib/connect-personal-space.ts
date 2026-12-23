@@ -131,7 +131,7 @@ export async function isPersonalTenant(tenantId: string | null | undefined): Pro
  * và đăng xuất thẻ. Mọi route khác (mời đồng nghiệp, nhóm công ty, đơn hàng/hoá đơn CRM, gọi doanh nghiệp, nâng cấp OTP...) là của DOANH NGHIỆP: thẻ cá nhân bị từ chối.
  * `path` là đường dẫn sau `/connect/v1/` (không có chuỗi truy vấn).
  */
-const PERSONAL_ALLOWED = [/^chat\//, /^personal(\/|$)/, /^me(\/notifications)?$/, /^sessions(\/[^/]+)?$/, /^devices(\/remove)?$/, /^push\/config$/, /^auth\/(refresh|logout)$/];
+const PERSONAL_ALLOWED = [/^chat\//, /^personal(\/|$)/, /^me(\/notifications)?$/, /^me\/call-prefs$/, /^sessions(\/[^/]+)?$/, /^devices(\/remove)?$/, /^push\/config$/, /^auth\/(refresh|logout)$/];
 /** Trong lõi chat: các hậu tố thuộc nghiệp vụ doanh nghiệp (thẻ ERP, đơn hàng, gọi doanh nghiệp) — vùng cá nhân không có. */
 const PERSONAL_CHAT_DENIED = [/\/erp-card/, /\/call-target$/, /\/linked-order/, /\/orders?(\/|$)/];
 

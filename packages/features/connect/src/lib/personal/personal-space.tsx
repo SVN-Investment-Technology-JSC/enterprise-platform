@@ -12,14 +12,16 @@ import {
 } from '@enterprise-platform/contracts-connect';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createBackend } from '../connect-api';
+import { useCustomerCall } from '../call/customer-call';
 import { ConnectThread } from '../connect-thread';
 import { GroupEventCardView } from '../group-events';
 import { GroupInviteLinkSheet } from '../group-invite-link';
 import { groupW3Api } from '../w3-api';
 import { AddFriendSheet, FriendsSection } from './friends-section';
 import { personalApi } from './personal-api';
+import { ConnectPersonalCalls, usePersonalRealtime } from './personal-calls';
 import { PersonalDiary } from './personal-diary';
-import { PersonalAvatar, PersonalGate, PersonalTop, personalErrorText, shortDate, usePersonalPoll, usePersonalSession } from './personal-parts';
+import { PersonalAvatar, PersonalGate, PersonalTop, personalErrorText, shortDate, usePersonalSession } from './personal-parts';
 import p from './personal.module.css';
 
 type View =
@@ -135,38 +137,43 @@ function PersonalCalendar({ onBack, onOpenGroup }: { readonly onBack: () => void
 }
 
 /** Khung chat của vùng cá nhân: dùng lại nguyên `ConnectThread` (thẻ cá nhân cho `chat/*`); chat bạn bè hiện tên bạn. */
-function PersonalThread({ conversationId, title, meId, onBack, onChanged, relayDays }: {
+function PersonalThread({ conversationId, title, meId, onBack, onChanged, relayDays, callsEnabled }: {
   readonly conversationId: string;
   readonly title: string | null;
   readonly meId: string;
   readonly onBack: () => void;
   readonly onChanged: () => void;
   readonly relayDays: number;
+  /** Super admin đang bật gọi cá nhân (lấy từ phiên cá nhân). */
+  readonly callsEnabled: boolean;
 }) {
   const backend = useMemo(() => createBackend('customer'), []);
+  const call = useCustomerCall();
   const [conversation, setConversation] = useState<ConnectConversationView>();
   const [error, setError] = useState<string>();
   const [epoch, setEpoch] = useState(0);
   useEffect(() => {
     personalApi.conversation(conversationId).then(setConversation).catch((cause: unknown) => setError(personalErrorText(cause, 'Không mở được cuộc trò chuyện.')));
   }, [conversationId]);
-  // Chưa có socket riêng cho vùng cá nhân trên web: tải lại khung chat khi có tin mới (theo dõi tin cuối).
+  // Realtime vùng cá nhân (socket thẻ cá nhân): có tin mới thì tải lại khung chat (theo dõi tin cuối); vẫn có tải lại dự phòng thưa trong hook.
   const [last, setLast] = useState<string | null>(null);
-  usePersonalPoll(() => {
+  usePersonalRealtime(() => {
     void personalApi.conversation(conversationId).then((value) => {
       if (value.lastMessageAt !== last) {
         setLast(value.lastMessageAt);
         if (last !== null) setEpoch((n) => n + 1);
       }
     }).catch(() => undefined);
-  }, 8_000);
+  });
   if (error) return <div className={p.root}><PersonalTop title="Cá nhân" onBack={onBack} /><div className={p.body}><p className={p.err} role="alert">{error}</p></div></div>;
   if (!conversation) return <div className={p.root}><PersonalTop title="Cá nhân" onBack={onBack} /><div className={p.body}><p className={p.mut}>Đang mở…</p></div></div>;
   const shown = title ? { ...conversation, title } : conversation;
+  // Nút gọi chỉ hiện khi vùng cá nhân bật gọi; gọi thẳng qua bộ điều khiển cuộc gọi cá nhân (màn hình gọi xanh dùng chung).
+  const onCall = call?.enabled && callsEnabled ? (mode: 'voice' | 'video') => void call.controller.start(conversationId, mode === 'video' ? 'video' : 'audio') : undefined;
   return (
     <div className={`${p.root} ${p.thread}`}>
       <div className={p.note}>{connectPersonalRelayNote(relayDays)} Tải về để giữ trên máy của bạn.</div>
-      <ConnectThread key={`${conversationId}:${epoch}`} backend={backend} conversation={shown} meId={meId} tenantName={CONNECT_PERSONAL_SPACE_NAME} onBack={onBack} onChanged={onChanged} onLeft={onBack} />
+      <ConnectThread key={`${conversationId}:${epoch}`} backend={backend} conversation={shown} meId={meId} tenantName={CONNECT_PERSONAL_SPACE_NAME} personalCalls onCall={onCall} onBack={onBack} onChanged={onChanged} onLeft={onBack} />
     </div>
   );
 }
@@ -191,7 +198,7 @@ export function PersonalSpace({ query = '', initialConversationId, onOpenConvers
   useEffect(() => {
     if (state.kind === 'ready') reload();
   }, [state.kind, reload]);
-  usePersonalPoll(() => state.kind === 'ready' && view.kind === 'list' && reload(), 10_000);
+  usePersonalRealtime(() => void (state.kind === 'ready' && view.kind === 'list' && reload()));
   const settings = state.kind === 'ready' ? state.session.settings : null;
   const meId = state.kind === 'ready' ? state.session.profile.id : '';
   const meName = state.kind === 'ready' ? state.session.profile.displayName : 'Bạn';
@@ -203,7 +210,7 @@ export function PersonalSpace({ query = '', initialConversationId, onOpenConvers
   const body = () => {
     if (view.kind === 'thread') {
       const item = home?.chats.find((c) => c.conversationId === view.conversationId);
-      return <PersonalThread conversationId={view.conversationId} title={item?.kind === 'friend' ? item.title : null} meId={meId} relayDays={settings?.relayTtlDays ?? 7} onBack={() => { setView({ kind: 'list' }); reload(); }} onChanged={reload} />;
+      return <PersonalThread conversationId={view.conversationId} title={item?.kind === 'friend' ? item.title : null} meId={meId} relayDays={settings?.relayTtlDays ?? 7} callsEnabled={settings?.callsEnabled !== false} onBack={() => { setView({ kind: 'list' }); reload(); }} onChanged={reload} />;
     }
     if (view.kind === 'new') {
       return <NewPersonalGroup maxMembers={settings?.groupMaxMembers ?? 200} onClose={() => setView({ kind: 'list' })} onCreated={(group) => { reload(); setView({ kind: 'invite', conversationId: group.id, title: group.title ?? 'Nhóm' }); }} />;
@@ -242,9 +249,12 @@ export function PersonalSpace({ query = '', initialConversationId, onOpenConvers
   };
 
   return (
-    <section className={p.root} aria-label="Không gian cá nhân">
-      <PersonalGate state={state}>{body()}</PersonalGate>
-    </section>
+    // Cuộc gọi cá nhân (khách ↔ khách): màn gọi xanh dùng chung + chuông qua socket thẻ cá nhân, chỉ trong khu Cá nhân (không đè nút gọi của khu doanh nghiệp).
+    <ConnectPersonalCalls {...(meId ? { me: meId } : {})}>
+      <section className={p.root} aria-label="Không gian cá nhân">
+        <PersonalGate state={state}>{body()}</PersonalGate>
+      </section>
+    </ConnectPersonalCalls>
   );
 }
 

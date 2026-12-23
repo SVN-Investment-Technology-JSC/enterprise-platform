@@ -29,7 +29,18 @@ export function useCustomerCall(): CustomerCallContextValue | null {
  * Cuộc gọi của KHÁCH trên cổng SVN Connect: bọc khu chat của khách. Nghe `call.incoming` / `call.state` qua socket riêng (phòng của chính khách), nhặt chuông đã lỡ khi
  * mở trang / trang hiện lại / socket nối lại (gồm cả khi bấm thông báo đẩy `?call=`), báo rời khi đóng trang. Màn cuộc gọi toàn màn hình: {@link CustomerCallScreen}.
  */
-export function CustomerCallProvider({ me, children, api = customerCallApi }: { readonly me?: string; readonly children?: ReactNode; readonly api?: CustomerCallApi }) {
+/**
+ * `token`: VÙNG CÁ NHÂN (phần "fix gọi cá nhân") mở socket khách bằng thẻ `cx1` cá nhân (`auth.token`) thay vì cookie `ep_connect` của doanh nghiệp — để nhận chuông
+ * ở phòng riêng của khách trong tenant cá nhân. `registerSlot=false`: KHÔNG đăng ký nút gọi toàn cục (`call-slot`) để không đè nút gọi của khu doanh nghiệp đang mở
+ * cùng trang; khung chat cá nhân gọi thẳng qua `useCustomerCall().controller.start`.
+ */
+export function CustomerCallProvider({ me, children, api = customerCallApi, token, registerSlot = true }: {
+  readonly me?: string;
+  readonly children?: ReactNode;
+  readonly api?: CustomerCallApi;
+  readonly token?: () => string | null | undefined;
+  readonly registerSlot?: boolean;
+}) {
   const controller = useMemo(() => new CustomerCallController({ ...(me ? { me } : {}), api, createRoom: createLiveKitCallRoom, prewarm: prewarmLiveKit }), [me, api]);
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const [enabled, setEnabled] = useState(false);
@@ -65,9 +76,9 @@ export function CustomerCallProvider({ me, children, api = customerCallApi }: { 
   }, [api, controller, enabled]);
   // Nút gọi ở đầu khung chat của khách (chỗ cắm `call-slot`): gọi vào đúng hội thoại.
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled || !registerSlot) return undefined;
     return registerConnectCallHandler('customer', (request) => controller.start(request.conversationId, request.mode === 'video' ? 'video' : 'audio'));
-  }, [controller, enabled]);
+  }, [controller, enabled, registerSlot]);
   useEffect(() => {
     if (!enabled) return;
     let socket: Socket | undefined;
@@ -76,7 +87,10 @@ export function CustomerCallProvider({ me, children, api = customerCallApi }: { 
       return envelope && typeof envelope === 'object' && 'data' in envelope ? (envelope.data as T) : null;
     };
     try {
-      socket = io('/', { path: '/realtime/socket.io', transports: ['websocket'], withCredentials: true });
+      // Vùng cá nhân: xác thực socket bằng thẻ cá nhân (`auth.token`), không gửi cookie doanh nghiệp; hàm `auth` lấy thẻ mới mỗi lần nối lại. Doanh nghiệp: cookie `ep_connect` như cũ.
+      socket = token
+        ? io('/', { path: '/realtime/socket.io', transports: ['websocket'], withCredentials: false, auth: (cb: (data: { token: string }) => void) => cb({ token: token() ?? '' }) })
+        : io('/', { path: '/realtime/socket.io', transports: ['websocket'], withCredentials: true });
       socket.on(CALL_INCOMING_EVENT, (raw: unknown) => {
         const incoming = data<CallIncoming>(raw);
         if (incoming?.call) controller.onIncoming(incoming);
