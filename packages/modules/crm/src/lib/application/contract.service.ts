@@ -19,6 +19,7 @@ import {
   type SavePaymentTermsRequest,
 } from '@enterprise-platform/contracts-crm';
 import { assertContractTransition, contractDefaultValue, contractLineAmount } from '../domain/contract.js';
+import { contractHeaderChanges, contractLineChanges, paymentTermChanges } from '../domain/contract-changes.js';
 import { CrmConflictError, CrmError, CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import {
   isUuid,
@@ -257,16 +258,17 @@ export class ContractService {
     if (current.status !== 'DRAFT') {
       throw new CrmConflictError('CONTRACT_NOT_EDITABLE', 'Chỉ sửa được hợp đồng ở trạng thái Nháp.');
     }
-    // Đang chờ duyệt thì chặn sửa; đã duyệt rồi mà sửa thì lần duyệt hết hiệu lực (phải trình lại).
-    await this.approvals?.onEdit(actor.tenantId, 'CONTRACT', id);
     const quoteId = optionalId(request?.quoteId, 'báo giá');
     if (quoteId && quoteId !== current.quoteId?.toLowerCase()) {
       throw new CrmValidationError('QUOTE_LINK_CREATE_ONLY', 'Chỉ gắn được báo giá khi lập hợp đồng mới.');
     }
     const scope = await this.scopes.resolve(actor);
     const customerId = optionalId(request?.customerId, 'khách hàng') ?? current.customerId;
-    if (customerId !== current.customerId && !(await this.customers.getCustomer(actor.tenantId, scope, customerId))) {
-      throw new CrmNotFoundError('Không tìm thấy khách hàng.');
+    let customerName = current.customerName;
+    if (customerId !== current.customerId) {
+      const customer = await this.customers.getCustomer(actor.tenantId, scope, customerId);
+      if (!customer) throw new CrmNotFoundError('Không tìm thấy khách hàng.');
+      customerName = customer.name;
     }
     const type = request?.type === undefined ? current.type : contractType(request.type);
     if (request?.lines !== undefined && current.quoteId) {
@@ -318,6 +320,11 @@ export class ContractService {
             false,
           )
         : undefined;
+    const changes = [
+      ...contractHeaderChanges(current, { ...record, customerName }),
+      ...(request?.lines === undefined ? [] : contractLineChanges(current.lines, lines)),
+    ];
+    await this.invalidateApproval(actor, id);
     await this.contracts.updateContract(
       actor.tenantId,
       id,
@@ -326,6 +333,7 @@ export class ContractService {
       request?.lines === undefined ? undefined : lines,
       terms,
       actor.userId,
+      changes,
     );
     return this.get(actor, id);
   }
@@ -337,10 +345,18 @@ export class ContractService {
     if (current.status !== 'DRAFT') {
       throw new CrmConflictError('CONTRACT_NOT_EDITABLE', 'Chỉ sửa đợt thanh toán của hợp đồng ở trạng thái Nháp.');
     }
-    await this.approvals?.onEdit(actor.tenantId, 'CONTRACT', id);
     const terms = normalizePaymentTerms(request?.terms, current.value);
-    await this.contracts.savePaymentTerms(actor.tenantId, id, revision, terms, actor.userId);
+    await this.invalidateApproval(actor, id);
+    await this.contracts.savePaymentTerms(actor.tenantId, id, revision, terms, actor.userId, paymentTermChanges(current.paymentTerms, terms));
     return this.get(actor, id);
+  }
+
+  /**
+   * Đang chờ duyệt thì chặn sửa; đã duyệt rồi mà sửa thì lần duyệt hết hiệu lực (phải trình lại). Gọi sau khi dữ liệu
+   * đã hợp lệ, ngay trước khi ghi: nhập sai không được làm mất lần duyệt.
+   */
+  private async invalidateApproval(actor: CrmActor, id: string): Promise<void> {
+    await this.approvals?.onEdit(actor.tenantId, 'CONTRACT', id);
   }
 
   /** Nháp → Hiệu lực (T4-04): kiểm thời hạn, đợt thanh toán rồi ghi. Không giữ hàng ở Kho (việc của đơn bán). */

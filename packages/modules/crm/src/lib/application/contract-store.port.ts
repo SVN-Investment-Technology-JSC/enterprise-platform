@@ -5,6 +5,7 @@ import type {
   ContractStatus,
   ContractSummary,
   ContractType,
+  CrmFieldChange,
   CrmPage,
 } from '@enterprise-platform/contracts-crm';
 import type { KeysetCursor } from '../domain/pagination.js';
@@ -79,7 +80,7 @@ export interface ContractStore {
   quoteContractPreview(tenantId: string, quoteId: string): Promise<ContractQuotePreview>;
   /**
    * Sửa hợp đồng Nháp. `lines` rỗng (`undefined`) giữ dòng đang có; `terms`
-   * có khi giá trị đổi (số tiền đợt phần trăm tính lại).
+   * có khi giá trị đổi (số tiền đợt phần trăm tính lại). `changes` ghi vào nhật ký `update`; rỗng thì không ghi.
    */
   updateContract(
     tenantId: string,
@@ -89,9 +90,17 @@ export interface ContractStore {
     lines: readonly ContractLineRecord[] | undefined,
     terms: readonly PaymentTermDraft[] | undefined,
     actorId: string,
+    changes: readonly CrmFieldChange[],
   ): Promise<void>;
   /** Thay toàn bộ đợt thanh toán của hợp đồng Nháp. */
-  savePaymentTerms(tenantId: string, id: string, revision: number, terms: readonly PaymentTermDraft[], actorId: string): Promise<void>;
+  savePaymentTerms(
+    tenantId: string,
+    id: string,
+    revision: number,
+    terms: readonly PaymentTermDraft[],
+    actorId: string,
+    changes: readonly CrmFieldChange[],
+  ): Promise<void>;
   /** Nháp → Hiệu lực, ghi phần giữ hàng (rỗng khi không có dòng cần giữ). */
   confirm(tenantId: string, id: string, revision: number, reservation: ReservedStock | null, actorId: string, signedDate?: string | null): Promise<void>;
   /** Huỷ, hoàn thành, thanh lý. Huỷ thì xếp lệnh nhả phần đang giữ (cả phần đơn đang dùng). */

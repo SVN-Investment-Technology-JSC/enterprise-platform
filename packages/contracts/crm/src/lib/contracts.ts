@@ -195,6 +195,37 @@ export interface ContractReservation {
   readonly expiresAt: string | null;
 }
 
+/** Trường có thể đổi khi sửa hợp đồng Nháp, ghi trong nhật ký sửa. `line*` là của một dòng mặt hàng. */
+export type ContractChangeField =
+  | 'type'
+  | 'customer'
+  | 'title'
+  | 'signedDate'
+  | 'validFrom'
+  | 'validTo'
+  | 'value'
+  | 'warrantyMonths'
+  | 'warehouseCode'
+  | 'owner'
+  | 'note'
+  | 'paymentTerms'
+  | 'lineAdded'
+  | 'lineRemoved'
+  | 'lineQuantity'
+  | 'lineUnitPrice'
+  | 'lineVatRate'
+  | 'lineDiscountPercent'
+  | 'lineNote';
+
+/** Một trường đổi giá trị trong một lần sửa; `owner` ghi id người dùng, `customer` ghi tên khách. */
+export interface CrmFieldChange {
+  readonly field: ContractChangeField;
+  /** Dòng mặt hàng bị đổi ("Cáp đồng (Cái)"); chỉ có với các trường `line*`. */
+  readonly subject?: string;
+  readonly from: string | number | null;
+  readonly to: string | number | null;
+}
+
 /** Một dòng nhật ký chuyển trạng thái (hợp đồng, đơn bán). */
 export interface CrmHistoryEntry {
   readonly id: string;
@@ -206,6 +237,8 @@ export interface CrmHistoryEntry {
   readonly reason: string | null;
   /** Tên người thao tác ghi kèm nhật ký khi người đó ở phân hệ khác (kế toán ghi sổ, trả lại phiếu thu); có thể vắng. */
   readonly actorName?: string | null;
+  /** Các trường đã đổi, chỉ có với thao tác `update` của hợp đồng. */
+  readonly changes?: readonly CrmFieldChange[];
 }
 
 export interface ContractSummary {
