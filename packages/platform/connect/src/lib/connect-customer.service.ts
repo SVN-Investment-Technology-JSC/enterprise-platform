@@ -44,6 +44,13 @@ export class ConnectCustomerService {
     private readonly limiter: ActionLimiter | null = null,
   ) {}
 
+  private relay: { beforeDownload(tenantId: string, accountId: string, attachment: Pick<store.AttachmentRow, 'id' | 'uploaded_by'>): Promise<void> } | null = null;
+
+  /** Module gắn vùng Cá nhân: theo dõi lượt tải của tệp chuyển tạm (không đưa vào hàm dựng để kiểm thử cũ không phải đổi). */
+  setRelayObserver(relay: ConnectCustomerService['relay']): void {
+    this.relay = relay;
+  }
+
   /** Hội thoại khách là thành viên (mọi loại), cho danh sách. */
   async conversationIds(p: CustomerPrincipal): Promise<string[]> {
     const db = await this.databases.pool(p.tenantId);
@@ -127,6 +134,8 @@ export class ConnectCustomerService {
     const db = await this.databases.pool(p.tenantId);
     const attachment = await store.attachmentById(db, id);
     if (!attachment || !attachment.completed || !attachment.message_id || !(await store.isParticipant(db, attachment.conversation_id, 'customer', p.accountId))) throw new NotFoundException('Không tìm thấy tệp.');
+    // Vùng Cá nhân (phần W7): tệp "chỉ lưu điện thoại" đã xoá khỏi kho → 410; người nhận tải → ghi "đã tải" (đủ người thì xoá tệp).
+    if (this.relay) await this.relay.beforeDownload(p.tenantId, p.accountId, attachment);
     const url = await this.storage.createDownloadUrl(attachment.storage_key, DOWNLOAD_TTL_SECONDS, {
       ...(download || !attachment.is_image ? { attachment: true } : { inline: true }), contentType: attachment.content_type, fileName: attachment.file_name,
     });

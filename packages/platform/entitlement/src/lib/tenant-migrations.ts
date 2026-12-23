@@ -200,6 +200,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0072-connect-tai-khoan-chung', path: 'tenant/core/0072-connect-tai-khoan-chung.sql' },
   // SVN Connect theo mẫu (phần W3): khách mời đồng nghiệp, nhóm do khách tạo, lưu vết người mời, sự kiện nhóm (chỉ thêm cột có thể rỗng và bảng mới).
   { version: '0075-connect-moi-dong-nghiep-nhom-su-kien', path: 'tenant/core/0075-connect-moi-dong-nghiep-nhom-su-kien.sql' },
+  // SVN Connect theo mẫu (phần W7): vùng Cá nhân — bạn bè, chat 1-1 bạn bè, nhật ký, tệp chuyển tạm (bảng mới, chỉ có dữ liệu ở DB vùng cá nhân).
+  { version: '0079-connect-vung-ca-nhan', path: 'tenant/core/0079-connect-vung-ca-nhan.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

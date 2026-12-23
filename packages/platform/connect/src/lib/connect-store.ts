@@ -296,8 +296,8 @@ export async function removeDevice(db: Db, accountId: string, kind: string, toke
 
 export interface InvitationRow {
   readonly id: string;
-  /** `colleague`: khách mời người cùng công ty (migration core 0075). */
-  readonly kind: 'tenant' | 'group' | 'colleague';
+  /** `colleague`: khách mời người cùng công ty (migration core 0075). `friend`: lời mời kết bạn của vùng Cá nhân (phần W7; nhóm cá nhân dùng `group`). */
+  readonly kind: 'tenant' | 'group' | 'colleague' | 'friend';
   readonly label: string;
   readonly code_hint: string;
   readonly assigned_user_id: string | null;
@@ -341,7 +341,7 @@ export interface InvitationExtraColumns {
 
 export async function insertInvitation(
   db: Db,
-  input: { tenantId: string; kind: 'tenant' | 'group' | 'colleague'; codeHash: string; codeHint: string; label: string; assignedUserId: string | null; groupConversationId: string | null; expiresAt: Date; maxUses: number | null; createdBy: string; inviteeName?: string | null; inviteePhone?: string | null; shared?: boolean; accountId?: string | null; extra?: InvitationExtraColumns },
+  input: { tenantId: string; kind: 'tenant' | 'group' | 'colleague' | 'friend'; codeHash: string; codeHint: string; label: string; assignedUserId: string | null; groupConversationId: string | null; expiresAt: Date; maxUses: number | null; createdBy: string; inviteeName?: string | null; inviteePhone?: string | null; shared?: boolean; accountId?: string | null; extra?: InvitationExtraColumns },
 ): Promise<InvitationRow & { readonly short_code: string | null }> {
   const extra = input.extra ?? {};
   const extraColumns: Array<[string, unknown, string]> = [];

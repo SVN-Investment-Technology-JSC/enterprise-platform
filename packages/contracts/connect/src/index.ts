@@ -6,3 +6,4 @@ export * from './lib/connect-account.js';
 export * from './lib/connect-account-auth.js';
 export * from './lib/connect-erp-card.js';
 export * from './lib/connect-invite-groups.js';
+export * from './lib/connect-personal.js';

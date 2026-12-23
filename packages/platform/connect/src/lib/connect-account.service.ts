@@ -143,8 +143,21 @@ export function nextTermsVersion(current: string, now: Date = new Date()): strin
  *  - Đặt lại mật khẩu không cần mật khẩu cũ chỉ theo `canResetAccountPasswordWithoutCurrent` (phiên doanh nghiệp vừa cấp bằng link ≤ 30 phút, ≤ 1 doanh nghiệp, chưa bật Cá nhân).
  *  - Đổi mật khẩu/đổi số thu hồi các phiên khác. Đăng nhập: 401 chung, giới hạn theo IP và số, khoá 15 phút sau 10 lần sai.
  */
+/**
+ * Điểm nối của VÙNG CÁ NHÂN (phần W7, `ConnectPersonal`): lời mời bạn bè / nhóm cá nhân dùng cùng ô đăng ký/đăng nhập của W0 với mã doanh nghiệp là vùng cá nhân;
+ * đăng xuất/đổi mật khẩu thu hồi cả phiên cá nhân; xoá tài khoản xoá dữ liệu cá nhân.
+ */
+export interface PersonalAccountHooks {
+  isPersonalCode(code: unknown): boolean;
+  assertInvitation(code: unknown): Promise<void>;
+  acceptForAccount(row: AccountRow, accountSessionId: string, body: { invitationCode?: unknown; via?: unknown }, context: OtpRequestContext): Promise<IssuedSession>;
+  revokeForAccountSessions(identityId: string, accountSessionIds: readonly string[]): Promise<void>;
+  purgeAccount(identityId: string): Promise<void>;
+}
+
 export class ConnectAccountService {
   private dummy: Promise<string> | null = null;
+  private personal: PersonalAccountHooks | null = null;
 
   constructor(
     private readonly databases: ConnectDatabases,
@@ -160,6 +173,11 @@ export class ConnectAccountService {
     /** Địa chỉ cổng khách (CONNECT_PORTAL_ORIGIN): đích của mã chuyển đăng nhập từ trang ERP. */
     private readonly portalOrigin: string | null,
   ) {}
+
+  /** Module gắn vùng Cá nhân (không đưa vào hàm dựng để kiểm thử cũ không phải đổi). */
+  setPersonalHooks(hooks: PersonalAccountHooks | null): void {
+    this.personal = hooks;
+  }
 
   /* =============================== Đăng nhập, đăng ký, nhận tài khoản =============================== */
 
@@ -298,6 +316,7 @@ export class ConnectAccountService {
     await this.otp.throttle(`acct:register:ip:${this.otp.hashIp(context.ip)}`, 10, WINDOW_SECONDS);
     const platformName = this.platformOf(body?.platform);
     await this.captchaFor(body?.captchaToken, context, platformName);
+    if (this.personal?.isPersonalCode(body?.tenantCode)) return this.registerPersonal(body, context, platformName);
     const tenant = await this.otp.tenantOrThrow(body?.tenantCode);
     const { hash, invitation } = await this.usableInvitationOf(tenant, body?.invitationCode, context);
     const override = await this.platform.tenantOverrides(tenant.id);
@@ -320,6 +339,23 @@ export class ConnectAccountService {
     const joined = await this.joinCompany(row, tenant, hash, displayName, body?.via ?? 'link', context);
     const tenantSession = await this.companySession(row, tenant, joined.accountId, opened.sessionId, context, joined.joinedConversationId);
     return this.build(row, opened, tenantSession);
+  }
+
+  /** Đăng ký từ lời mời của VÙNG CÁ NHÂN (kết bạn / nhóm cá nhân): tài khoản mới + phiên cá nhân (không nối doanh nghiệp nào). Lời mời kiểm TRƯỚC khi tạo tài khoản. */
+  private async registerPersonal(body: ConnectAccountRegisterBody, context: OtpRequestContext, platformName: 'web' | 'android' | 'ios'): Promise<IssuedAccount> {
+    const personal = this.personal as PersonalAccountHooks;
+    await this.limitShortCode(body?.invitationCode, context, null);
+    await personal.assertInvitation(body?.invitationCode);
+    const termsVersion = await this.assertTerms(body?.acceptTermsVersion);
+    const phone = this.validPhone(body?.phone);
+    const password = this.validNewPassword(body?.password);
+    const displayName = cleanDisplayName(body?.displayName);
+    if (!displayName) throw new BadRequestException('Vui lòng nhập tên của bạn.');
+    const row = await this.createAccount(phone, password, displayName, termsVersion);
+    await this.platform.audit(row.id, 'account.register', { personal: true, via: body?.via ?? 'link' }, clientIp(context.ip));
+    const opened = await this.open(row, context, platformName, 'register');
+    const session = await personal.acceptForAccount(row, opened.sessionId, { invitationCode: body?.invitationCode, via: body?.via }, context);
+    return this.build(row, opened, session);
   }
 
   /**
@@ -386,6 +422,13 @@ export class ConnectAccountService {
     await this.requireReady();
     await this.otp.throttle(`acct:link:${identity.identityId}`, 30, WINDOW_SECONDS);
     const row = await this.activeAccount(identity);
+    if (this.personal?.isPersonalCode(body?.tenantCode)) {
+      // Lời mời của vùng Cá nhân: kết bạn / vào nhóm cá nhân, phiên trả về là phiên cá nhân (không nối doanh nghiệp).
+      await this.limitShortCode(body?.invitationCode, context, null);
+      const session = await this.personal.acceptForAccount(row, identity.sessionId, { invitationCode: body?.invitationCode, via: body?.via }, context);
+      await this.platform.audit(row.id, 'account.link', { personal: true, via: body?.via ?? 'link' }, clientIp(context.ip));
+      return { companies: await this.companyViews(row), session };
+    }
     const tenant = await this.otp.tenantOrThrow(body?.tenantCode);
     const { hash } = await this.usableInvitationOf(tenant, body?.invitationCode, context);
     const joined = await this.joinCompany(row, tenant, hash, row.display_name, body?.via ?? 'link', context);
@@ -603,6 +646,7 @@ export class ConnectAccountService {
   private async revokeTree(identityId: string, sessionIds: readonly string[]): Promise<void> {
     if (sessionIds.length === 0) return;
     for (const id of sessionIds) await this.platform.revokeIdentitySession(id);
+    await this.personal?.revokeForAccountSessions(identityId, sessionIds).catch(() => undefined);
     for (const link of await this.accounts.companies(identityId)) {
       await this.databases
         .transaction(link.tenant_id, async (db) => {
@@ -651,6 +695,7 @@ export class ConnectAccountService {
 
   async logout(identity: IdentityPrincipal): Promise<void> {
     await this.auth.logoutIdentity(identity);
+    await this.personal?.revokeForAccountSessions(identity.identityId, [identity.sessionId]).catch(() => undefined);
   }
 
   /* ======================================= Hồ sơ, cài đặt ======================================= */
@@ -874,6 +919,8 @@ export class ConnectAccountService {
         })
         .catch(() => undefined);
     }
+    // Dữ liệu vùng Cá nhân (bài nhật ký, bạn bè, thành viên nhóm, tệp chuyển tạm): xoá ngay; lỗi thì lượt quét định kỳ của vùng cá nhân làm lại theo `deleted_at`.
+    await this.personal?.purgeAccount(row.id).catch(() => undefined);
     const { avatarKey } = await this.accounts.markDeleted(row.id);
     await this.platform.revokeAllIdentitySessions(row.id);
     if (avatarKey && this.avatars) await this.avatars.deleteObjects([avatarKey]).catch(() => undefined);

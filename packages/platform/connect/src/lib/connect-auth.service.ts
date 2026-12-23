@@ -3,6 +3,7 @@ import {
   appLinksFromEnv,
   CONNECT_FEATURE_KEY,
   CONNECT_LIMIT_CUSTOMERS,
+  CONNECT_PERSONAL_ERRORS,
   CONNECT_PERMISSIONS,
   CUSTOMER_ACCESS_COOKIE,
   CUSTOMER_CSRF_COOKIE,
@@ -37,6 +38,7 @@ import * as store from './connect-store.js';
 import { randomToken, sha256 } from './connect-store.js';
 import { asInviteShortCode, currentInviteShortCodeIssuer, limitShortCodeUse } from './connect-invite-codes.js';
 import { CustomerTokens, IdentityTokens, customerTokenFrom, identityTokenFrom } from './customer-tokens.js';
+import { connectRoutePath, isPersonalTenant, personalRouteAllowed } from './connect-personal-space.js';
 
 const TENANT_REFRESH_PREFIX = 'rt1';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -808,6 +810,10 @@ export class ConnectAuthService {
     const claims = this.tokens.verify(customerTokenFrom(request.headers.authorization, cookie));
     if (!claims) throw new UnauthorizedException('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
     await this.assertFeatureOn(claims.tenantId);
+    // Thẻ của VÙNG CÁ NHÂN (phần W7) chỉ dùng được ở lõi chat và route `personal/*`: mọi route của doanh nghiệp (đồng nghiệp, đơn hàng, CRM...) từ chối.
+    if (!personalRouteAllowed(connectRoutePath(request.originalUrl ?? request.url)) && (await isPersonalTenant(claims.tenantId))) {
+      throw new HttpException({ statusCode: 403, code: CONNECT_PERSONAL_ERRORS.wrongSpace, message: 'Thẻ của vùng Cá nhân không dùng được cho doanh nghiệp.' }, 403);
+    }
     const db = await this.databases.pool(claims.tenantId);
     const session = await store.liveSession(db, claims.sessionId, claims.accountId);
     if (!session || session.tenant_id !== claims.tenantId) throw new UnauthorizedException('Phiên đã hết hạn. Vui lòng đăng nhập lại.');

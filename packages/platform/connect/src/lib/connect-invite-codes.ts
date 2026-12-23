@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { CONNECT_INVITE_SHORT_CODE_ALPHABET, inviteShortCodePath, normalizeInviteShortCode, type ResolveInviteShortCodeResponse } from '@enterprise-platform/contracts-connect';
+import { CONNECT_INVITE_SHORT_CODE_ALPHABET, inviteShortCodePath, isPersonalSpaceCode, normalizeInviteShortCode, type ResolveInviteShortCodeResponse } from '@enterprise-platform/contracts-connect';
 import type { Pool, PoolClient } from 'pg';
 import type { ConnectSecrets } from './connect-secrets.js';
 
@@ -152,6 +152,8 @@ export async function limitShortCodeUse(
 
 /** Phản hồi `invite-code/resolve` từ dòng chỉ mục (đường dẫn dùng chính mã ngắn: cổng khách và app mở như link mời thường). */
 export function resolvedShortCode(tenantCode: string, row: ShortCodeRow, code: string): ResolveInviteShortCodeResponse {
-  const kind: ResolveInviteShortCodeResponse['kind'] = (['tenant', 'group', 'colleague', 'personal_group', 'friend'] as const).find((k) => k === row.kind) ?? 'tenant';
+  const found: ResolveInviteShortCodeResponse['kind'] = (['tenant', 'group', 'colleague', 'personal_group', 'friend'] as const).find((k) => k === row.kind) ?? 'tenant';
+  // Vùng Cá nhân (phần W7) lưu nhóm cá nhân như nhóm thường ('group') trong DB của nó; app nhận ra bằng `kind` này hoặc `tenantCode` = 'ca-nhan'.
+  const kind: ResolveInviteShortCodeResponse['kind'] = isPersonalSpaceCode(tenantCode) && found === 'group' ? 'personal_group' : found;
   return { tenantCode, kind, path: inviteShortCodePath(tenantCode, row.path_kind, code) };
 }

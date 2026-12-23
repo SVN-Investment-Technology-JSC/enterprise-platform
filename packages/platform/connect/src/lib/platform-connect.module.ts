@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { createPostgresPool } from '@enterprise-platform/adapter-database';
 import { S3ObjectStorage, tenantStorageOptions } from '@enterprise-platform/adapter-storage';
 import { hashPassword, PlatformIdentityModule, PlatformIdentityService, TenantCoreAccess, TenantLimitGate, TurnstileService, verifyPassword } from '@enterprise-platform/platform-identity';
+import { isPersonalSpaceCode } from '@enterprise-platform/contracts-connect';
 import { Inject, Logger, Module, type OnModuleDestroy } from '@nestjs/common';
 import { ConnectAccountController } from './connect-account.controller.js';
 import { ConnectAccountService, type AccountAvatarStorage } from './connect-account.service.js';
@@ -24,6 +25,9 @@ import { ConnectCallController } from './connect-call.controller.js';
 import { ConnectCallService } from './connect-call.service.js';
 import { ConnectMessaging } from './connect-messaging.js';
 import { ConnectOtpService, type CaptchaGate, type ChannelAvailability } from './connect-otp.service.js';
+import { ConnectPersonalAdminController, ConnectPersonalController } from './connect-personal.controller.js';
+import { ConnectPersonal } from './connect-personal.service.js';
+import { PersonalAwareLimits, PersonalDeniedLimits, PersonalSpaceRegistry, setPersonalSpaceRegistry } from './connect-personal-space.js';
 import { PlatformInviteShortCodes, setInviteShortCodeIssuer } from './connect-invite-codes.js';
 import { ConnectPlatformStore } from './connect-platform-store.js';
 import { rateStoreFromEnv, type RateStore } from './connect-rate-limiter.js';
@@ -53,7 +57,7 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
  */
 @Module({
   imports: [PlatformIdentityModule],
-  controllers: [ConnectCustomerController, ConnectAccountController, ConnectStaffController, ConnectAdminController, ConnectInternalController, ConnectCallController, ConnectInviteGroupsCustomerController, ConnectInviteGroupsStaffController],
+  controllers: [ConnectCustomerController, ConnectAccountController, ConnectStaffController, ConnectAdminController, ConnectInternalController, ConnectCallController, ConnectInviteGroupsCustomerController, ConnectInviteGroupsStaffController, ConnectPersonalController, ConnectPersonalAdminController],
   providers: [
     // Một pool DB nền tảng dùng chung cho cấu hình/OTP/danh tính, tài khoản khách và mã mời gõ tay.
     { provide: 'CONNECT_PLATFORM_POOL', useFactory: (): Pool => platformPool(4) },
@@ -65,9 +69,26 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
       useFactory: (access: TenantCoreAccess): ConnectDatabases => access,
     },
     {
+      // Vùng Cá nhân (phần W7): tenant hệ thống ẩn chứa dữ liệu cá nhân của khách; đăng ký sớm để mọi dịch vụ biết tenant nào là vùng cá nhân.
+      provide: PersonalSpaceRegistry,
+      inject: ['CONNECT_PLATFORM_POOL'],
+      useFactory: (pool: Pool) => {
+        const registry = new PersonalSpaceRegistry(pool);
+        setPersonalSpaceRegistry(registry);
+        return registry;
+      },
+    },
+    {
+      // Phía KHÁCH: vùng cá nhân không có gói/hạn mức doanh nghiệp, "bật Connect" = công tắc của vùng cá nhân.
       provide: 'CONNECT_LIMITS',
-      inject: [TenantLimitGate],
-      useFactory: (gate: TenantLimitGate): ConnectLimits => gate,
+      inject: [TenantLimitGate, PersonalSpaceRegistry],
+      useFactory: (gate: TenantLimitGate, registry: PersonalSpaceRegistry): ConnectLimits => new PersonalAwareLimits(gate, () => registry),
+    },
+    {
+      // Phía NHÂN VIÊN: vùng cá nhân luôn "chưa bật Khách hàng" (không nhân viên nào đọc được dữ liệu cá nhân).
+      provide: 'CONNECT_STAFF_LIMITS',
+      inject: [TenantLimitGate, PersonalSpaceRegistry],
+      useFactory: (gate: TenantLimitGate, registry: PersonalSpaceRegistry): ConnectLimits => new PersonalDeniedLimits(gate, () => registry),
     },
     { provide: 'CONNECT_RATES', useFactory: (): RateStore => rateStoreFromEnv(process.env, (message) => logger.warn(message)) },
     {
@@ -174,7 +195,7 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
     },
     {
       provide: ConnectStaffService,
-      inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, 'CONNECT_STORAGE', 'CONNECT_SCANNER', ZaloOaService],
+      inject: ['CONNECT_DATABASES', 'CONNECT_STAFF_LIMITS', ConnectChat, 'CONNECT_STORAGE', 'CONNECT_SCANNER', ZaloOaService],
       useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, storage: ConnectStorage, scanner: FileScanner, zalo: ZaloOaService) =>
         new ConnectStaffService(databases, limits, chat, storage, scanner, portalOriginFromEnv(), zalo),
     },
@@ -192,6 +213,26 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
         new ConnectGroupEvents(databases, chat, (tenantId) => groups.settings(tenantId), (action, tenantId, viewer) => groups.limit(action, tenantId, viewer)),
     },
     {
+      // Vùng "Cá nhân" (phần W7, docs/svn-connect-mau/w7-ca-nhan.md): bạn bè, nhóm cá nhân, nhật ký, tệp "chỉ lưu điện thoại"; gắn vào đăng ký/đăng nhập (W0) và tải tệp.
+      provide: ConnectPersonal,
+      inject: ['CONNECT_DATABASES', 'CONNECT_PLATFORM_POOL', ConnectPlatformStore, ConnectAccountStore, PersonalSpaceRegistry, ConnectAuthService, ConnectChat, 'CONNECT_STORAGE', CustomerTokens, 'CONNECT_RATES', ConnectAccountService, ConnectCustomerService],
+      useFactory: (
+        databases: ConnectDatabases, pool: Pool, platform: ConnectPlatformStore, accountStore: ConnectAccountStore, registry: PersonalSpaceRegistry, auth: ConnectAuthService, chat: ConnectChat,
+        storage: ConnectStorage, tokens: CustomerTokens, rates: RateStore, accounts: ConnectAccountService, customers: ConnectCustomerService,
+      ) => {
+        const personal = new ConnectPersonal(databases, pool, platform, accountStore, registry, auth, chat, storage, tokens, rates);
+        accounts.setPersonalHooks({
+          isPersonalCode: (code) => isPersonalSpaceCode(typeof code === 'string' ? code : null),
+          assertInvitation: (code) => personal.assertInvitation(code),
+          acceptForAccount: (row, sessionId, body, context) => personal.acceptForAccount(row, sessionId, body, context),
+          revokeForAccountSessions: (identityId, sessionIds) => personal.revokeForAccountSessions(identityId, sessionIds),
+          purgeAccount: (identityId) => personal.purgeAccount(identityId),
+        });
+        customers.setRelayObserver(personal);
+        return personal;
+      },
+    },
+    {
       // Gọi thoại/video giữa khách và nhân viên: realtime-api hỏi ai gọi được ai (ERP-local/connect-goi-hop-dong.md).
       provide: ConnectCallService,
       inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, ConnectStaffService, ConnectPlatformStore],
@@ -206,14 +247,18 @@ export class PlatformConnectModule implements OnModuleDestroy {
     @Inject(ZaloOaService) private readonly zalo: ZaloOaService,
     @Inject(PlatformIdentityService) _identity: PlatformIdentityService,
     @Inject(ConnectMaintenance) private readonly maintenance: ConnectMaintenance,
+    @Inject(ConnectPersonal) private readonly personal: ConnectPersonal,
   ) {
     void _identity;
     this.maintenance.start();
+    this.personal.start();
   }
 
   async onModuleDestroy(): Promise<void> {
     this.zalo.stop();
     this.maintenance.stop();
+    this.personal.stop();
+    setPersonalSpaceRegistry(null);
     await this.rates.close?.();
   }
 }

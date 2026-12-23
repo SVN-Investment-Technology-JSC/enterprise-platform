@@ -18,6 +18,7 @@ import type { ConnectSecrets } from './connect-secrets.js';
 import * as store from './connect-store.js';
 import { sha256 } from './connect-store.js';
 import type { OtpProvider } from './otp-providers.js';
+import { isPersonalTenant } from './connect-personal-space.js';
 
 /** Điểm cắm captcha (Turnstile). Chưa cấu hình thì `siteKey = null` và `check` không làm gì. */
 /**
@@ -178,7 +179,8 @@ export class ConnectOtpService {
   async tenantOrThrow(code: unknown): Promise<TenantRef> {
     const slug = normalizeTenantCode(code);
     const tenant = slug ? await this.platform.tenantBySlug(slug) : null;
-    if (!tenant) throw new NotFoundException('Không tìm thấy doanh nghiệp. Vui lòng kiểm tra mã doanh nghiệp.');
+    // Vùng Cá nhân (tenant hệ thống, phần W7) KHÔNG phải doanh nghiệp: mọi luồng của doanh nghiệp (trang mời, vào nhanh, đăng ký/nối tài khoản, đổi thẻ...) không thấy nó.
+    if (!tenant || (await isPersonalTenant(tenant.id))) throw new NotFoundException('Không tìm thấy doanh nghiệp. Vui lòng kiểm tra mã doanh nghiệp.');
     try {
       await this.limits.assertFeature(tenant.id, 'feature.connect');
     } catch {
