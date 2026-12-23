@@ -256,6 +256,8 @@ export interface QuoteStore {
   submit(tenantId: string, quoteId: string, base: QuoteVersionRef, submission: QuoteSubmission, actorId: string): Promise<string | null>;
   /** Duyệt, từ chối, gửi khách, khách chấp nhận, khách từ chối. */
   transition(tenantId: string, quoteId: string, base: QuoteVersionRef, transition: QuoteTransition, actorId: string): Promise<void>;
+  /** Hoàn tác phản hồi của khách, đưa về Đã gửi khách; kiểm điều kiện sau khi khoá báo giá. */
+  reopen(tenantId: string, quoteId: string, base: QuoteVersionRef, reason: string, actorId: string): Promise<void>;
   /** Chuyển Hết hạn các báo giá Đã duyệt, Đã gửi khách quá `today`; tối đa `limit` báo giá. Trả số đã chuyển. */
   expireDue(tenantId: string, today: string, limit: number): Promise<number>;
   /** Quy trình hỏi trước khi thu hồi phiên duyệt (`instanceId`, hoặc id liên kết). */

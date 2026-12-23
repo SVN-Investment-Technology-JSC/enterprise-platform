@@ -55,6 +55,12 @@ export const QUOTE_STATUS_TRANSITIONS: Readonly<Record<QuoteStatus, readonly Quo
   SUPERSEDED: [],
 };
 
+/**
+ * Hoàn tác phản hồi của khách khi bấm nhầm. Tách khỏi `QUOTE_STATUS_TRANSITIONS` vì bảng đó còn quyết định trạng thái
+ * cuối và nút "Gửi khách"; máy chủ kiểm thêm điều kiện (chưa chuyển hợp đồng, chưa sang Testinghub, cơ hội còn mở).
+ */
+export const QUOTE_REOPENABLE_STATUSES: readonly QuoteStatus[] = ['ACCEPTED', 'DECLINED'];
+
 /** Phiên bản ở các trạng thái này sửa được bằng cách sinh phiên bản mới. */
 export const QUOTE_REVISABLE_STATUSES: readonly QuoteStatus[] = ['APPROVED', 'SENT', 'REJECTED'];
 

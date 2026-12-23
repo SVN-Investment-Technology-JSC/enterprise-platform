@@ -268,6 +268,17 @@ integration('Bán hàng: lập hợp đồng gắn báo giá khách chấp nhậ
     expect(await count(`SELECT count(*) AS n FROM crm_schema.contracts WHERE quote_id = $1`, [quote.id])).toBe(1);
   });
 
+  it('BE-04: lập hợp đồng và hoàn tác chấp nhận cùng lúc: đúng một đường thành công', async () => {
+    const quote = await accept((await orderQuote()).id);
+    const results = await Promise.allSettled([
+      contracts.create(nv1, request(quote.id)),
+      quotes.reopen(nv1, quote.id, quote.currentVersion, { revision: quote.version.revision, reason: 'Bấm nhầm' }),
+    ]);
+    expect(results.filter((item) => item.status === 'fulfilled')).toHaveLength(1);
+    const linked = await count(`SELECT count(*) AS n FROM crm_schema.contracts WHERE quote_id = $1`, [quote.id]);
+    expect((await quotes.get(nv1, quote.id)).status).toBe(linked ? 'ACCEPTED' : 'SENT');
+  });
+
   it('khác khách, chưa chấp nhận, ngoài phạm vi: bị từ chối, báo giá giữ nguyên', async () => {
     const quote = await accept((await orderQuote()).id);
     await expect(contracts.create(nv1, request(quote.id, { customerId: otherCustomerId }))).rejects.toMatchObject({

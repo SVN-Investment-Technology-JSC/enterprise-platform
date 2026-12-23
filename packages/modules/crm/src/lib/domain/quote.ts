@@ -1,4 +1,5 @@
 import {
+  QUOTE_REOPENABLE_STATUSES,
   QUOTE_REVISABLE_STATUSES,
   QUOTE_STATUS_LABELS,
   QUOTE_STATUS_TRANSITIONS,
@@ -99,6 +100,43 @@ export function assertCustomerTransition(
 ): void {
   assertQuoteTransition(from, to);
   if (isPastValidity(validUntil, today)) throw new CrmConflictError('QUOTE_EXPIRED', 'Báo giá đã hết hạn.');
+}
+
+/** Những gì ngoài phiên bản quyết định có hoàn tác được phản hồi của khách không (đọc khi đã khoá báo giá). */
+export interface QuoteReopenState {
+  readonly status: QuoteStatus;
+  readonly converted: boolean;
+  readonly external: boolean;
+  readonly sent: boolean;
+  /** Loại giai đoạn của cơ hội gắn báo giá; rỗng khi báo giá không gắn cơ hội. */
+  readonly opportunitySemantic: 'OPEN' | 'WON' | 'LOST' | null;
+  /** Cơ hội còn báo giá khác khách đã chấp nhận. */
+  readonly otherAccepted: boolean;
+}
+
+/** Hoàn tác "Khách chấp nhận", "Khách từ chối" về Đã gửi khách: chỉ khi chưa kéo theo việc gì bên ngoài báo giá. */
+export function assertQuoteReopenable(state: QuoteReopenState): void {
+  if (!QUOTE_REOPENABLE_STATUSES.includes(state.status)) {
+    throw new CrmConflictError(
+      'INVALID_QUOTE_TRANSITION',
+      `Báo giá đang ở trạng thái "${QUOTE_STATUS_LABELS[state.status]}", không có phản hồi của khách để hoàn tác.`,
+    );
+  }
+  if (state.converted) {
+    throw new CrmConflictError('QUOTE_CONVERTED', 'Báo giá đã chuyển hoặc gắn vào hợp đồng nên không hoàn tác được.');
+  }
+  if (state.external) {
+    throw new CrmConflictError('QUOTE_REOPEN_EXTERNAL', 'Báo giá đã có phiếu bên Testinghub nên không hoàn tác được ở đây.');
+  }
+  if (state.status === 'ACCEPTED' && state.opportunitySemantic === 'WON' && !state.otherAccepted) {
+    throw new CrmConflictError(
+      'QUOTE_REOPEN_OPPORTUNITY_WON',
+      'Cơ hội đã đóng ở giai đoạn Thắng nhờ báo giá này nên không hoàn tác được.',
+    );
+  }
+  if (state.status === 'DECLINED' && (!state.sent || state.opportunitySemantic === 'LOST')) {
+    throw new CrmConflictError('QUOTE_REOPEN_OPPORTUNITY_LOST', 'Báo giá được đóng theo cơ hội đã Thua nên không hoàn tác được.');
+  }
 }
 
 export type QuoteEditPlan = 'IN_PLACE' | 'NEW_VERSION';

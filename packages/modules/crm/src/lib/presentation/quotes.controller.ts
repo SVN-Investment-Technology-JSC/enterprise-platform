@@ -234,6 +234,8 @@ export class QuotesController {
           return this.quotes.accept(actor, id, versionNo, input);
         case 'decline':
           return this.quotes.decline(actor, id, versionNo, input);
+        case 'reopen':
+          return this.quotes.reopen(actor, id, versionNo, input);
         default:
           return Promise.reject(new CrmNotFoundError());
       }
