@@ -27,6 +27,10 @@ import { CustomerTokens, IdentityTokens } from './customer-tokens.js';
 import { fakeOtpEnabled, FakeOtpProvider, ZaloZnsOtpProvider } from './otp-providers.js';
 import { ZaloOaClient } from './zalo-oa-client.js';
 import { ZaloOaService } from './zalo-oa.service.js';
+import { ConnectWorkController } from './connect-work.controller.js';
+import { CONNECT_PAYMENT_TERM_CARDS, type ConnectPaymentTermCardPort } from './connect-work-cards.js';
+import { ConnectModuleClient } from './connect-work-modules.js';
+import { ConnectWork, type WorkFileStorage } from './connect-work.service.js';
 
 const logger = new Logger('SvnConnect');
 
@@ -46,7 +50,7 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
  */
 @Module({
   imports: [PlatformIdentityModule],
-  controllers: [ConnectCustomerController, ConnectStaffController, ConnectAdminController, ConnectInternalController, ConnectCallController],
+  controllers: [ConnectCustomerController, ConnectStaffController, ConnectAdminController, ConnectInternalController, ConnectCallController, ConnectWorkController],
   providers: [
     { provide: ConnectPlatformStore, useFactory: () => new ConnectPlatformStore(platformPool(3)) },
     {
@@ -157,6 +161,16 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
       inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, 'CONNECT_STORAGE', 'CONNECT_SCANNER', ZaloOaService],
       useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, storage: ConnectStorage, scanner: FileScanner, zalo: ZaloOaService) =>
         new ConnectStaffService(databases, limits, chat, storage, scanner, portalOriginFromEnv(), zalo),
+    },
+    // "⚡ Biến thành…" + Hub "Liên kết từ chat" (W5): gọi phân hệ gốc bằng phiên của nhân viên; bộ gửi thẻ hoá đơn của W4 cắm qua CONNECT_PAYMENT_TERM_CARDS.
+    { provide: ConnectModuleClient, useFactory: () => new ConnectModuleClient() },
+    {
+      provide: ConnectWork,
+      inject: ['CONNECT_DATABASES', ConnectChat, ConnectStaffService, ConnectModuleClient, 'CONNECT_STORAGE', PlatformIdentityService, { token: CONNECT_PAYMENT_TERM_CARDS, optional: true }],
+      useFactory: (databases: ConnectDatabases, chat: ConnectChat, staff: ConnectStaffService, modules: ConnectModuleClient, storage: ConnectStorage, identity: PlatformIdentityService, paymentTermCards?: ConnectPaymentTermCardPort) =>
+        new ConnectWork(databases, chat, staff, modules, storage as WorkFileStorage, async (tenantId) =>
+          ((await identity.tenantModules(tenantId)) as Array<{ key?: string; status?: string }>).filter((m) => m.status === 'active' && typeof m.key === 'string').map((m) => m.key as string),
+        paymentTermCards ?? null),
     },
     {
       // Gọi thoại/video giữa khách và nhân viên: realtime-api hỏi ai gọi được ai (ERP-local/connect-goi-hop-dong.md).

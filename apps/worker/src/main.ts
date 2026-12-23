@@ -127,6 +127,7 @@ import {
   parseConnectCallEnded,
   recordConnectCallMessage,
 } from '@enterprise-platform/platform-connect/push';
+import { applyMaintenanceIncidentChange, CONNECT_WORK_MAINTENANCE_EVENT, parseIncidentChange } from '@enterprise-platform/platform-connect/worker';
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
 import { mailScheduledReady, mailWatchReady, sweepMail, sweepScheduled, type WatcherPool } from '@enterprise-platform/platform-mail/watcher';
 import { chatReminderReady, sweepChatReminders } from '@enterprise-platform/platform-chat/reminders';
@@ -260,6 +261,14 @@ const connectCallPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ??
   queue: CONNECT_CALL_PUSH_QUEUE,
   bindings: [CONNECT_CALL_PUSH_INCOMING_EVENT, CONNECT_CALL_PUSH_CANCELLED_EVENT],
   prefetch: Number(process.env.WORKER_CALL_PUSH_PREFETCH ?? 8),
+});
+// SVN Connect "Biến thành…" (W5): phiếu sự cố tạo từ chat đổi ở Bảo trì (`maintenance.incident.changed`) → làm mới thẻ phiếu, dòng "bot báo vào chat",
+// thẻ "Báo cáo xử lý". Hàng đợi riêng; chống trùng bằng IdempotentInbox; lỗi DB ném ra để thử lại (thẻ là dữ liệu bền).
+const CONNECT_WORK_QUEUE = 'connect.work.v1';
+const connectWorkConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
+  queue: CONNECT_WORK_QUEUE,
+  bindings: [CONNECT_WORK_MAINTENANCE_EVENT],
+  prefetch: Number(process.env.WORKER_CONNECT_WORK_PREFETCH ?? 2),
 });
 const CONNECT_CALL_ENDED_QUEUE = 'connect.call.ended.v1';
 const connectCallEndedConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
@@ -638,6 +647,34 @@ void connectCallEndedConsumer
   .catch((error) =>
     console.error(
       'Connect call ended consumer requires restart:',
+      error instanceof Error ? error.message : 'Connection failed',
+    ),
+  );
+void connectWorkConsumer
+  .start(async (event) => {
+    const change = parseIncidentChange(event.payload);
+    if (!change) return;
+    const database = await activeTenantDatabase(event.tenantId);
+    if (!database) return;
+    const tenant = (await platformPool.query<{ name: string }>(`SELECT name FROM tenancy_schema.tenants WHERE id = $1`, [event.tenantId])).rows[0];
+    const outcome = await withActiveTenant(
+      platformPool,
+      event.tenantId,
+      async () => {
+        const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+        await new IdempotentInbox(pool, CONNECT_WORK_QUEUE).process(event, async () => {
+          const result = await applyMaintenanceIncidentChange(pool, event.tenantId, change, tenant?.name ?? 'Doanh nghiệp');
+          console.info(`connect.work event=${event.type} change=${change.change} tenant=${event.tenantId} result=${result}`);
+        });
+      },
+      { mode: 'shared' },
+    );
+    if (!outcome.executed && outcome.reason === 'busy')
+      throw new TransientConsumerError(`Tenant ${event.tenantId} đang bận (khóa exclusive)`);
+  })
+  .catch((error) =>
+    console.error(
+      'Connect work consumer requires restart:',
       error instanceof Error ? error.message : 'Connection failed',
     ),
   );
@@ -1400,6 +1437,7 @@ async function shutdown() {
     connectPushConsumer.close(),
     connectCallPushConsumer.close(),
     connectCallEndedConsumer.close(),
+    connectWorkConsumer.close(),
     fcmPushConsumer.close(),
     procedureConsumer.close(),
     tenantPools.closeAll(),

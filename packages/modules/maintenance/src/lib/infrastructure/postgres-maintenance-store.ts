@@ -856,7 +856,7 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
         WHERE assignee_id IS NOT NULL AND status <> 'completed'
         GROUP BY assignee_id`,
     );
-    return result.rows.map((row) => ({ userId: String(row.user_id), open: Number(row.open ?? 0) }));
+    return result.rows.map((row: Row) => ({ userId: String(row.user_id), open: Number(row.open ?? 0) }));
   }
 
   /**

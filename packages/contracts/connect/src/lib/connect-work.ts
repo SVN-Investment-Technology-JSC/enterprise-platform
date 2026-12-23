@@ -460,8 +460,8 @@ export function ticketTitle(ticket: Pick<ConnectMaintenanceTicket, 'title' | 'as
   return asset && !ticket.title.toLowerCase().includes(asset.toLowerCase()) ? `${asset} – ${ticket.title}` : ticket.title;
 }
 
-/** Đường mở phiếu trong ERP (nhân viên). */
-export const maintenanceOccurrenceStaffPath = (occurrenceId: string): string => `/modules/maintenance#occurrences/${encodeURIComponent(occurrenceId)}`;
+/** Trang Lịch sử của Bảo trì mở thẳng chi tiết phiếu bằng `#history/<id>` (cùng đường với `occurrenceLaunchUrl` của Bảo trì). */
+export const maintenanceOccurrenceStaffPath = (occurrenceId: string): string => `/modules/maintenance#history/${encodeURIComponent(occurrenceId)}`;
 
 /**
  * Thẻ phiếu sự cố (mẫu màn 17): "🛠 Maintenance · MT-2026-0381", "Máy ép #3 – lỗi E42 · Khẩn cấp", 4 giai đoạn, "Phụ trách: KS. Dũng · SLA còn 3h12",
@@ -549,7 +549,7 @@ export const CONNECT_WORK_STATUS_LABELS: Readonly<Record<ConnectWorkKind, Readon
   task: { todo: 'Chưa làm', in_progress: 'Đang làm', blocked: 'Vướng mắc', review: 'Chờ duyệt', done: 'Hoàn thành', cancelled: 'Đã huỷ' },
   project: { planning: 'Lập kế hoạch', active: 'Đang thực hiện', on_hold: 'Tạm dừng', completed: 'Hoàn thành', cancelled: 'Đã huỷ' },
   contract: { DRAFT: 'Nháp', ACTIVE: 'Hiệu lực', COMPLETED: 'Hoàn thành', EXPIRED: 'Hết hạn', LIQUIDATED: 'Đã thanh lý', CANCELLED: 'Đã huỷ' },
-  invoice: { PENDING: 'Chưa đến hạn', DUE: 'Khách chờ xác nhận', INVOICED: 'Đã ghi nợ', PAID: 'Đã thu', CANCELLED: 'Đã huỷ' },
+  invoice: { PENDING: 'Chưa đến hạn', DUE: 'Đến hạn', INVOICED: 'Đã ghi nợ', PAID: 'Đã thu', CANCELLED: 'Đã huỷ' },
   maintenance: { planned: 'Đã lên lịch', dispatch_pending: 'Chờ tạo phiếu', generated: 'Đã tạo phiếu', in_progress: 'Đang xử lý', blocked: 'Bị chặn', failed: 'Lỗi tạo phiếu', completed: 'Hoàn thành' },
   support: { RECEIVED: 'Tiếp nhận', AWAITING_GOODS: 'Chờ nhận hàng', INSPECTING: 'Đang kiểm định', RESOLVING: 'Đang xử lý', RESOLVED: 'Đã xử lý', REJECTED: 'Từ chối', CLOSED: 'Đã đóng' },
 };

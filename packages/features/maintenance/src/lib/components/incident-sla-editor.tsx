@@ -51,7 +51,7 @@ export function IncidentSlaEditor({ entry, disabled, onSaved }: {
   return (
     <div className="flex flex-col gap-3" data-testid="incident-sla-editor">
       <label className="flex items-center gap-2 text-sm text-slate-700">
-        <Checkbox checked={draft.enabled} disabled={disabled || busy} onCheckedChange={(value) => setDraft((current) => ({ ...current, enabled: value === true }))} aria-label="Tính SLA cho sự cố" />
+        <Checkbox checked={draft.enabled} disabled={disabled || busy} onCheckedChange={(value: boolean) => setDraft((current) => ({ ...current, enabled: value === true }))} aria-label="Tính SLA cho sự cố" />
         Tính hạn SLA cho sự cố mới (phản hồi và xử lý xong)
       </label>
       <table className="w-full max-w-xl border-collapse text-sm">
