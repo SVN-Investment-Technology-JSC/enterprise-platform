@@ -18,6 +18,14 @@ const ALL_KINDS = 'STOCK,SERVICE';
 /** Số id tối đa một lần hỏi, để URL không quá dài. */
 const IDS_PER_REQUEST = 100;
 
+/** Dịch vụ thêm vào danh mục Kho (hình dạng `EnsureServicesRequest` của contracts-inventory; chép, không đổi). */
+export interface CatalogServiceInput {
+  readonly code: string;
+  readonly name: string;
+  readonly unit: string;
+  readonly description?: string;
+}
+
 interface WireStock {
   warehouseId?: unknown;
   warehouseCode?: unknown;
@@ -188,6 +196,22 @@ export class HttpInventoryCatalogReader implements CatalogReader, CatalogSyncRea
       .filter((row): row is CrmWarehouseOption => row !== null);
   }
 
+  /**
+   * Thêm dịch vụ vào danh mục Kho (`POST /v1/internal/services`); mã đã có thì Kho giữ nguyên. Kho từ chối dữ liệu (400)
+   * thì ném `CrmError` kèm lý do của Kho.
+   */
+  async ensureServices(tenantId: string, request: { readonly services: readonly CatalogServiceInput[]; readonly createdBy: string }): Promise<void> {
+    const response = await this.request(tenantId, '/v1/internal/services', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(request),
+    });
+    if (response.ok) return;
+    if (response.status !== 400) throw inventoryUnavailable();
+    const body = (await response.json().catch(() => null)) as { message?: unknown } | null;
+    throw new CrmError('INVENTORY_REJECTED', text(body?.message) ?? 'Kho không nhận dịch vụ mới.', 400);
+  }
+
   private async fetch(tenantId: string, params: Record<string, string>): Promise<CatalogMaterial[]> {
     const body = await this.get<{ materials?: unknown }>(tenantId, '/v1/internal/materials', params);
     if (!Array.isArray(body?.materials)) throw inventoryUnavailable();
@@ -195,22 +219,26 @@ export class HttpInventoryCatalogReader implements CatalogReader, CatalogSyncRea
   }
 
   private async get<T>(tenantId: string, path: string, params: Record<string, string>): Promise<T> {
-    const token = this.token();
-    if (!token) throw inventoryUnavailable();
     const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value !== ''));
-    let response: Response;
-    try {
-      response = await fetch(`${this.baseUrl.replace(/\/$/, '')}${path}?${query}`, {
-        headers: { 'x-tenant-id': tenantId, 'x-service-token': token },
-        redirect: 'error',
-        signal: AbortSignal.timeout(8000),
-      });
-    } catch {
-      throw inventoryUnavailable();
-    }
+    const response = await this.request(tenantId, `${path}?${query}`);
     if (!response.ok) throw inventoryUnavailable();
     try {
       return (await response.json()) as T;
+    } catch {
+      throw inventoryUnavailable();
+    }
+  }
+
+  private async request(tenantId: string, pathAndQuery: string, init: RequestInit = {}): Promise<Response> {
+    const token = this.token();
+    if (!token) throw inventoryUnavailable();
+    try {
+      return await fetch(`${this.baseUrl.replace(/\/$/, '')}${pathAndQuery}`, {
+        ...init,
+        headers: { ...init.headers, 'x-tenant-id': tenantId, 'x-service-token': token },
+        redirect: 'error',
+        signal: AbortSignal.timeout(8000),
+      });
     } catch {
       throw inventoryUnavailable();
     }

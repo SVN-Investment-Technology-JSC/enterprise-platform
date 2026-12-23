@@ -24,6 +24,8 @@ function fakeStore() {
   const material = {
     catalog: jest.fn().mockResolvedValue([]),
     catalogFingerprint: jest.fn().mockResolvedValue(FINGERPRINT),
+    findAnyByCode: jest.fn().mockResolvedValue(null),
+    create: jest.fn(async (_tenant: string, input: unknown) => input),
     findByCode: jest.fn().mockResolvedValue({ code: 'M1', name: 'Vật tư', unit: 'Cái', isActive: true }),
   };
   return { material };
@@ -167,6 +169,19 @@ describe('Định tuyến internal/materials/fingerprint', () => {
     const byCode = await fetch(`${base}/internal/materials/M1`);
     expect(byCode.status).toBe(200);
     expect(await byCode.json()).toEqual({ code: 'M1', name: 'Vật tư', unit: 'Cái', isActive: true });
+  });
+
+  it('POST internal/services tạo dịch vụ, trả 200 { created }; dữ liệu sai trả 400 kèm lý do', async () => {
+    const post = (body: unknown) =>
+      fetch(`${base}/internal/services`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const created = await post({ services: [{ code: 'test-01', name: 'Đo điện trở cách điện', unit: 'Cái' }], createdBy: 'Testinghub' });
+    expect(created.status).toBe(200);
+    expect(await created.json()).toEqual({ created: ['TEST-01'] });
+    expect(store.material.create).toHaveBeenCalledWith('t1', expect.objectContaining({ code: 'TEST-01', kind: 'SERVICE' }), 'Testinghub', undefined);
+
+    const rejected = await post({ services: [], createdBy: 'Testinghub' });
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toMatchObject({ code: 'VALIDATION', message: 'Mỗi lần gửi từ 1 đến 200 dịch vụ.' });
   });
 
   it('A9.5: kind không hợp lệ qua HTTP trả 400', async () => {

@@ -2517,6 +2517,25 @@ export interface InternalMaterialCatalogQuery {
   readonly cursor?: string;
 }
 
+/** Dịch vụ hệ khác đưa sang Kho: `POST v1/internal/services`. Mã đã có trong Kho thì giữ nguyên bản đang có. */
+export interface InternalServiceInput {
+  readonly code: string;
+  readonly name: string;
+  readonly unit: string;
+  readonly description?: string;
+}
+
+export interface EnsureServicesRequest {
+  readonly services: readonly InternalServiceInput[];
+  /** Tên hệ gửi, ghi vào ô Người tạo. */
+  readonly createdBy: string;
+}
+
+export interface EnsureServicesResult {
+  /** Các mã vừa được tạo, không gồm mã đã có. */
+  readonly created: readonly string[];
+}
+
 export interface InternalMaterialWarehouseStock {
   readonly warehouseId: string;
   readonly warehouseCode: string;

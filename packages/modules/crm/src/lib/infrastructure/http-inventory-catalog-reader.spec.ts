@@ -166,4 +166,32 @@ describe('HttpInventoryCatalogReader (TC-QUO-01)', () => {
     expect(params.get('codes')).toBe('bo do,22222');
     expect(params.get('kind')).toBe('STOCK,SERVICE');
   });
+
+  describe('ensureServices: thêm dịch vụ vào danh mục Kho', () => {
+    const request = { services: [{ code: 'TEST-01', name: 'Đo điện trở cách điện - Máy biến áp', unit: 'Cái' }], createdBy: 'Testinghub' };
+    const reply = (status: number, body: unknown) => {
+      const fetchMock = jest.fn().mockResolvedValue(new Response(JSON.stringify(body), { status }));
+      global.fetch = fetchMock as unknown as typeof fetch;
+      return fetchMock;
+    };
+
+    it('POST kèm token dịch vụ và tenant', async () => {
+      const fetchMock = reply(200, { created: ['TEST-01'] });
+      await new HttpInventoryCatalogReader('http://inv/api/inventory/', () => 'token').ensureServices('t1', request);
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe('http://inv/api/inventory/v1/internal/services');
+      expect(init.method).toBe('POST');
+      expect(init.headers).toEqual({ 'content-type': 'application/json', 'x-tenant-id': 't1', 'x-service-token': 'token' });
+      expect(JSON.parse(String(init.body))).toEqual(request);
+    });
+
+    it('Kho từ chối dữ liệu thì giữ lý do của Kho; lỗi khác là không kết nối được Kho', async () => {
+      const reader = new HttpInventoryCatalogReader('http://inv', () => 'token');
+      reply(400, { code: 'VALIDATION', message: 'Mã tối đa 100 ký tự.' });
+      await expect(reader.ensureServices('t1', request)).rejects.toMatchObject({ code: 'INVENTORY_REJECTED', message: 'Mã tối đa 100 ký tự.' });
+      reply(404, { message: 'Cannot POST' });
+      await expect(reader.ensureServices('t1', request)).rejects.toMatchObject({ code: 'INVENTORY_UNAVAILABLE' });
+      await expect(new HttpInventoryCatalogReader('http://inv', () => undefined).ensureServices('t1', request)).rejects.toMatchObject({ code: 'INVENTORY_UNAVAILABLE' });
+    });
+  });
 });

@@ -1,5 +1,5 @@
-import { Controller, Get, HttpException, Query, Req } from '@nestjs/common';
-import type { MaterialKind } from '@enterprise-platform/contracts-inventory';
+import { Body, Controller, Get, HttpCode, HttpException, Post, Query, Req } from '@nestjs/common';
+import type { EnsureServicesRequest, MaterialKind } from '@enterprise-platform/contracts-inventory';
 import { InventoryApplication, type InventoryActor } from '../application/inventory.application.js';
 import { InventoryError } from '../domain/inventory.error.js';
 
@@ -73,6 +73,13 @@ export class InternalCatalogController {
         cursor,
       }),
     );
+  }
+
+  /** Dịch vụ hệ khác đưa sang: `POST v1/internal/services` `{ services, createdBy }` trả `{ created }`; mã đã có thì bỏ qua. */
+  @Post('internal/services')
+  @HttpCode(200)
+  ensureServices(@Req() request: InventoryRequest, @Body() body: EnsureServicesRequest) {
+    return this.execute(() => this.app.ensureServices(this.actor(request), body));
   }
 
   /** Phân loại đang dùng trên mặt hàng: `GET v1/internal/material-trade-categories?kind=` trả `{ categories }`. */

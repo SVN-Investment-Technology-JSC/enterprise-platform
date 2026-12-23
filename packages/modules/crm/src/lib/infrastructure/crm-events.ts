@@ -398,6 +398,7 @@ function testinghubSyncOf(
     quotes,
     customers: new PostgresCustomerStore(database),
     materialsByCode: (tenantId, codes) => catalog.materialsByCode(tenantId, codes),
+    createServices: (tenantId, services) => catalog.ensureServices(tenantId, { services, createdBy: 'Testinghub' }),
     userIdsByEmail: (tenantId) => directory.userIdsByEmail(tenantId),
     defaultOwnerId: process.env['TESTINGHUB_DEFAULT_OWNER_ID']?.trim().toLowerCase() || null,
   });

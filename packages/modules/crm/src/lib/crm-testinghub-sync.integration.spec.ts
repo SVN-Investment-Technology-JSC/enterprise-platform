@@ -25,6 +25,7 @@ import { PostgresPricingStore } from './infrastructure/postgres-pricing.store.js
 import { PostgresQuoteSettingsStore } from './infrastructure/postgres-quote-settings.store.js';
 import { PostgresQuoteStore } from './infrastructure/postgres-quote.store.js';
 import { PostgresApprovalLinks } from './infrastructure/quote-procedure-links.js';
+import { CrmError } from './domain/crm.error.js';
 import { TestinghubSync } from './infrastructure/testinghub-sync.js';
 import { TestinghubInbound } from './infrastructure/testinghub-inbound.js';
 
@@ -336,6 +337,10 @@ integration('Kinh doanh: đồng bộ báo giá với Testinghub (PostgreSQL)', 
     let nextId = 500;
     /** Số lần ghi nội dung sẽ lỗi (worker chết giữa chừng sau khi đã tạo báo giá). */
     let failWrites = 0;
+    /** Kho giả: `rejectServices` là lý do Kho từ chối, `assetCodes` là mã đang dùng cho thiết bị. */
+    let rejectServices: string | null = null;
+    const assetCodes = new Set<string>();
+    const servicesAsked: string[][] = [];
     class FlakyQuoteStore extends PostgresQuoteStore {
       override saveVersion(...args: Parameters<PostgresQuoteStore['saveVersion']>): Promise<number> {
         if (failWrites > 0) {
@@ -406,6 +411,14 @@ integration('Kinh doanh: đồng bộ báo giá với Testinghub (PostgreSQL)', 
           customers: new PostgresCustomerStore(handle.database),
           materialsByCode: async (_tenant, codes) =>
             new Map(catalog.known.filter((material) => codes.includes(material.code.toUpperCase())).map((material) => [material.code.toUpperCase(), material])),
+          createServices: async (_tenant, services) => {
+            servicesAsked.push(services.map((service) => service.code));
+            if (rejectServices) throw new CrmError('INVENTORY_REJECTED', rejectServices, 400);
+            for (const service of services) {
+              if (assetCodes.has(service.code)) continue;
+              catalog.known.push({ id: randomUUID(), code: service.code, name: service.name, unit: service.unit, category: null, kind: 'SERVICE', avgCost: null, totalAvailable: null });
+            }
+          },
           userIdsByEmail: async () => new Map([['nv1@savina.vn', NV1]]),
           get defaultOwnerId() {
             return defaultOwner;
@@ -489,24 +502,53 @@ integration('Kinh doanh: đồng bộ báo giá với Testinghub (PostgreSQL)', 
       expect(second.versions.map((version) => version.status)).toEqual(['DRAFT', 'SUPERSEDED']);
     });
 
-    it('mã giá chưa có ở Kho: báo lỗi nêu mã, không tạo báo giá; Kho thêm mã thì lượt sau ghi được', async () => {
-      publish(detail('505', { devices: [{ plantName: 'NM', voltageKv: null, deviceName: 'MC', indicators: [{ priceCode: 'MOI-01', categoryName: 'Mới', quantity: 1, unitPrice: 100_000 }] }] }));
+    const withCode = (priceCode: string): Partial<TestinghubVolumeDetail> => ({
+      devices: [{ plantName: 'NM', voltageKv: null, deviceName: 'MC', deviceType: 'Máy cắt', indicators: [{ priceCode, categoryName: 'Đo mới', quantity: 1, unitPrice: 100_000 }] }],
+    });
+
+    it('mã giá chưa có ở Kho: tạo dịch vụ cùng mã rồi thành báo giá ngay trong lượt đó; lượt sau không tạo lại', async () => {
+      publish(detail('505', withCode('moi-01')));
+      expect(await inboundSync.run(tenantId)).toMatchObject({ received: 1, receiveFailed: 0 });
+      expect(await inboundRow('505')).toMatchObject({ status: 'DONE', error: null });
+      expect((await quoteOf('505')).version.lines).toEqual([
+        expect.objectContaining({ materialCode: 'MOI-01', materialName: 'Đo mới - Máy cắt', unit: 'Cái', unitPrice: 100_000 }),
+      ]);
+      expect(servicesAsked).toEqual([['MOI-01']]);
+
+      publish(detail('515', withCode('MOI-01')));
+      expect(await inboundSync.run(tenantId)).toMatchObject({ received: 1 });
+      expect(servicesAsked).toHaveLength(1);
+    });
+
+    it('Kho không tạo được dịch vụ hoặc mã đang dùng cho thiết bị: báo lý do, không tạo báo giá; hết vướng thì ghi được', async () => {
+      rejectServices = 'Tên tối đa 255 ký tự.';
+      publish(detail('516', withCode('MOI-02')));
       expect(await inboundSync.run(tenantId)).toMatchObject({ received: 0, receiveFailed: 1 });
-      expect(await inboundRow('505')).toMatchObject({ status: 'ERROR', quote_id: null, error: 'Mã dịch vụ chưa có trong danh mục Kho ERP: MOI-01.' });
+      const rejected = 'Kho ERP không tạo được dịch vụ MOI-02: Tên tối đa 255 ký tự.';
+      expect(await inboundRow('516')).toMatchObject({ status: 'ERROR', quote_id: null, error: rejected });
       expect(await quotes.testinghubInbound(nv1)).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({
-            externalId: '505',
-            status: 'ERROR',
-            title: 'KL-505 · CÔNG TY  điện lực a · Thí nghiệm TBA 110 kV Hoà Khánh',
-            error: 'Mã dịch vụ chưa có trong danh mục Kho ERP: MOI-01.',
-          }),
+          expect.objectContaining({ externalId: '516', status: 'ERROR', title: 'KL-516 · CÔNG TY  điện lực a · Thí nghiệm TBA 110 kV Hoà Khánh', error: rejected }),
         ]),
       );
-      catalog.known.push({ id: randomUUID(), code: 'MOI-01', name: 'Dịch vụ mới', unit: 'Lần', category: null, kind: 'SERVICE', avgCost: null, totalAvailable: null });
-      await handle.pool.query(`UPDATE crm_schema.external_inbound SET next_attempt_at = now() WHERE external_id = '505'`);
+
+      rejectServices = null;
+      assetCodes.add('MOI-02');
+      await retryNow('516');
+      expect(await inboundSync.run(tenantId)).toMatchObject({ receiveFailed: 1 });
+      expect(await inboundRow('516')).toMatchObject({ error: 'Mã đang dùng cho thiết bị, tài sản trong Kho ERP: MOI-02.' });
+
+      assetCodes.clear();
+      await retryNow('516');
       expect(await inboundSync.run(tenantId)).toMatchObject({ received: 1 });
-      expect(await inboundRow('505')).toMatchObject({ status: 'DONE', error: null });
+    });
+
+    it('chưa có người phụ trách: dừng trước, không tạo dịch vụ ở Kho', async () => {
+      const asked = servicesAsked.length;
+      publish(detail('517', { ...withCode('MOI-03'), createdByEmail: 'la@ngoai.vn', createdByName: 'Người Lạ' }));
+      expect(await inboundSync.run(tenantId)).toMatchObject({ received: 0, receiveFailed: 1 });
+      expect((await inboundRow('517')).error).toContain('Không tìm được người phụ trách');
+      expect(servicesAsked).toHaveLength(asked);
     });
 
     it('khách chưa có: tạo khách mới; người lập không khớp email: dùng người mặc định, không có thì báo lỗi', async () => {

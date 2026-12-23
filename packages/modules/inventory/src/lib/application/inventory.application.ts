@@ -25,6 +25,8 @@ import type {
   AssetBomLine,
   CreateAssetRequest,
   CreateMaterialRequest,
+  EnsureServicesRequest,
+  EnsureServicesResult,
   ImportFailure,
   ImportMaterialRow,
   ImportMaterialsRequest,
@@ -1691,6 +1693,37 @@ export class InventoryApplication {
   }
 
   /**
+   * Dịch vụ hệ khác đưa sang (route `internal/`, đã xác thực bằng token dịch vụ nên không xét quyền người dùng). Mã đã
+   * có, kể cả đã ngừng dùng, thì giữ nguyên; gọi lặp hoặc hai bên gọi cùng lúc không tạo trùng.
+   */
+  async ensureServices(actor: InventoryActor, request: EnsureServicesRequest): Promise<EnsureServicesResult> {
+    const services = request?.services;
+    const createdBy = typeof request?.createdBy === 'string' ? request.createdBy.trim() : '';
+    if (!Array.isArray(services) || services.length === 0 || services.length > MAX_ENSURE_SERVICES) {
+      throw new InventoryError('VALIDATION', `Mỗi lần gửi từ 1 đến ${MAX_ENSURE_SERVICES} dịch vụ.`);
+    }
+    if (!createdBy || createdBy.length > 255) throw new InventoryError('VALIDATION', 'Thiếu tên hệ gửi hoặc tên quá dài.');
+    const created: string[] = [];
+    for (const service of services) {
+      const code = typeof service?.code === 'string' ? service.code.trim().toUpperCase() : '';
+      if (!code) throw new InventoryError('VALIDATION', 'Dịch vụ thiếu mã.');
+      if (await this.store.material.findAnyByCode(actor.tenantId, code)) continue;
+      try {
+        await this.createMaterialRecord(
+          { ...actor, canManage: true },
+          { code, name: service.name, unit: service.unit, description: service.description, category: 'CONSUMABLE', kind: 'SERVICE' },
+          createdBy,
+        );
+        created.push(code);
+      } catch (error) {
+        // Lượt khác vừa tạo cùng mã giữa lúc kiểm và lúc ghi: coi như đã có.
+        if (!(await this.store.material.findAnyByCode(actor.tenantId, code))) throw error;
+      }
+    }
+    return { created };
+  }
+
+  /**
    * Nhập hàng hóa, dịch vụ từ hệ cũ theo lô. Mỗi dòng đi qua đúng các kiểm tra của tạo thường; dòng lỗi được báo
    * theo số dòng trong tệp và không chặn các dòng còn lại. Người tạo và ngày tạo lấy từ tệp (người tạo trống là
    * không ghi, để xử lý sau), không lấy người đang nhập.
@@ -2429,6 +2462,9 @@ function duplicateMaterialCodeMessage(code: string): string {
 }
 
 /** Độ dài tối đa của các cột chữ trong `materials`; vượt thì DB báo lỗi chung, nên kiểm trước để báo đúng chỗ. */
+/** Số dịch vụ tối đa một lần hệ khác đưa sang. */
+const MAX_ENSURE_SERVICES = 200;
+
 const MATERIAL_TEXT_LIMITS: readonly { key: string; label: string; max: number }[] = [
   { key: 'code', label: 'Mã', max: 100 },
   { key: 'name', label: 'Tên', max: 255 },
