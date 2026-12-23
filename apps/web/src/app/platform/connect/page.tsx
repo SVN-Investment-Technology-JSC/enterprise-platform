@@ -1,4 +1,5 @@
 import { ConnectSettings } from './connect-settings';
+import { ConnectPersonalSpace } from './connect-personal-space';
 import { ConnectTerms } from './connect-terms';
 
 export default function PlatformConnectPage() {
@@ -7,6 +8,7 @@ export default function PlatformConnectPage() {
       <h1 className="text-2xl font-bold tracking-tight text-slate-900">SVN Connect: Zalo OA và xác minh</h1>
       <ConnectSettings />
       <ConnectTerms />
+      <ConnectPersonalSpace />
     </div>
   );
 }

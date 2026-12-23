@@ -47,9 +47,23 @@ function csrfCookie(): string {
   return match ? decodeURIComponent(match.slice(CUSTOMER_CSRF_COOKIE.length + 1)) : '';
 }
 
+/**
+ * Thẻ thay cho cookie ở LÕI CHAT (`/api/connect/v1/chat/*`) khi đang mở vùng "Cá nhân" (phần W7): vùng cá nhân có thẻ riêng (Bearer, giữ trong bộ nhớ) để không đè
+ * phiên doanh nghiệp đang lưu ở cookie. Chỉ `PersonalSpace` đặt khi đang hiện và gỡ khi đóng; các route khác (tài khoản, doanh nghiệp) luôn đi bằng cookie.
+ */
+let customerChatBearer: (() => string | null) | null = null;
+export function setCustomerChatBearer(source: (() => string | null) | null): void {
+  customerChatBearer = source;
+}
+
 /** Gọi API của KHÁCH: cookie phiên (cùng host cổng khách) + mã chống giả mạo `x-connect-csrf`. Không dùng authFetch của nhân viên (khác cookie, khác CSRF). */
-export const customerFetch: Fetcher = (url, init) =>
-  fetch(url, { credentials: 'same-origin', cache: 'no-store', ...init, headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), [CUSTOMER_CSRF_HEADER]: csrfCookie(), ...(init.headers as Record<string, string> | undefined) } });
+export const customerFetch: Fetcher = (url, init) => {
+  const bearer = customerChatBearer && url.startsWith(`${CUSTOMER_API_ROOT}/chat/`) ? customerChatBearer() : null;
+  return fetch(url, {
+    credentials: 'same-origin', cache: 'no-store', ...init,
+    headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), [CUSTOMER_CSRF_HEADER]: csrfCookie(), ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...(init.headers as Record<string, string> | undefined) },
+  });
+};
 
 const staffFetch: Fetcher = (url, init) => authFetch(url, { cache: 'no-store', ...init, headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.headers as Record<string, string> | undefined) } });
 

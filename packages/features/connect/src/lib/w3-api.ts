@@ -1,6 +1,4 @@
 import {
-  CUSTOMER_CSRF_COOKIE,
-  CUSTOMER_CSRF_HEADER,
   type ColleagueInviteOptions,
   type ColleagueInviteView,
   type ColleagueRequestView,
@@ -31,7 +29,8 @@ import {
   type UpdateConnectGroupMetaBody,
 } from '@enterprise-platform/contracts-connect';
 import { authFetch } from '@enterprise-platform/shared-ui';
-import { ConnectApiError, CUSTOMER_API_ROOT, STAFF_API_ROOT } from './connect-api';
+// Cùng `customerFetch` với lõi chat: vùng Cá nhân (W7) đặt thẻ riêng cho `chat/*` (nhóm cá nhân dùng lại link mời, cây người mời, sự kiện).
+import { ConnectApiError, CUSTOMER_API_ROOT, customerFetch, STAFF_API_ROOT } from './connect-api';
 
 /**
  * Gọi API phần W3 (mời đồng nghiệp, nhóm do khách tạo, cây người mời, sự kiện nhóm). Khách: cookie cổng khách + `x-connect-csrf`; nhân viên: `authFetch` của ERP.
@@ -40,14 +39,6 @@ import { ConnectApiError, CUSTOMER_API_ROOT, STAFF_API_ROOT } from './connect-ap
 export type ConnectSide = 'customer' | 'staff';
 type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
 
-function csrfCookie(): string {
-  if (typeof document === 'undefined') return '';
-  const match = document.cookie.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${CUSTOMER_CSRF_COOKIE}=`));
-  return match ? decodeURIComponent(match.slice(CUSTOMER_CSRF_COOKIE.length + 1)) : '';
-}
-
-const customerFetch: Fetcher = (url, init) =>
-  fetch(url, { credentials: 'same-origin', cache: 'no-store', ...init, headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), [CUSTOMER_CSRF_HEADER]: csrfCookie(), ...(init.headers as Record<string, string> | undefined) } });
 const staffFetch: Fetcher = (url, init) => authFetch(url, { cache: 'no-store', ...init, headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.headers as Record<string, string> | undefined) } });
 
 async function read<T>(response: Response): Promise<T> {

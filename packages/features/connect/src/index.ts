@@ -19,3 +19,9 @@ export { GroupCalendarSheet, GroupEventCard, GroupEventCardView, GroupEventForm,
 export { ColleaguePendingNotice, ColleaguesSection } from './lib/colleagues-section';
 export { CustomerPlusMenuItems, useCustomerPlusMenu, type CustomerPlusMenuItem } from './lib/customer-plus-menu';
 export { GroupW3Sections, InviteGroupSettingsBox, StaffInviteTrace } from './lib/group-w3-sections';
+// Phần W7 (theo mẫu): vùng "Cá nhân" — khe `personalSpace` (PersonalSpace) và `friendsSection` (FriendsSection) của cổng khách (W1), trang mời / trang riêng `/ca-nhan`.
+export { PersonalSpace, PersonalPortalPage } from './lib/personal/personal-space';
+export { AddFriendSheet, FriendsSection } from './lib/personal/friends-section';
+export { PersonalDiary } from './lib/personal/personal-diary';
+export { PersonalInviteLanding } from './lib/personal/personal-invite';
+export { forgetPersonalSession, onPersonalSession, personalAdminApi, personalApi, personalSession } from './lib/personal/personal-api';

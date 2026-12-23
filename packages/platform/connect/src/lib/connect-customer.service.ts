@@ -44,7 +44,11 @@ export class ConnectCustomerService {
     private readonly limiter: ActionLimiter | null = null,
   ) {}
 
-  private relay: { beforeDownload(tenantId: string, accountId: string, attachment: Pick<store.AttachmentRow, 'id' | 'uploaded_by'>): Promise<void> } | null = null;
+  private relay: {
+    beforeDownload(tenantId: string, accountId: string, attachment: Pick<store.AttachmentRow, 'id' | 'uploaded_by'>): Promise<void>;
+    /** Trần dung lượng mỗi tệp của vùng Cá nhân (MB, Super admin chỉnh); null = không phải vùng cá nhân. */
+    maxFileMb(tenantId: string): Promise<number | null>;
+  } | null = null;
 
   /** Module gắn vùng Cá nhân: theo dõi lượt tải của tệp chuyển tạm (không đưa vào hàm dựng để kiểm thử cũ không phải đổi). */
   setRelayObserver(relay: ConnectCustomerService['relay']): void {
@@ -85,6 +89,8 @@ export class ConnectCustomerService {
     // Khách vãng lai còn bị giới hạn theo cấu hình Super admin (guestFileMaxMb).
     const maxMb = verification === 'guest' && rules.guestFileMaxMb ? Math.min(configuredMb, rules.guestFileMaxMb) : configuredMb;
     if (sizeBytes > maxMb * 1024 * 1024) throw new BadRequestException(`Mỗi tệp tối đa ${maxMb} MB.`);
+    const personalMb = this.relay ? await this.relay.maxFileMb(p.tenantId) : null;
+    if (personalMb !== null && sizeBytes > personalMb * 1024 * 1024) throw new BadRequestException(`Mỗi tệp tối đa ${personalMb} MB.`);
     const sizeMb = Math.max(1, Math.ceil(sizeBytes / 1_048_576));
     await this.limits.assertWithin(p.tenantId, CONNECT_LIMIT_FILE_MB, sizeMb).catch(rethrowLimit);
     await this.limits.assertWithin(p.tenantId, CONNECT_LIMIT_STORAGE_MB, sizeMb).catch(rethrowLimit);

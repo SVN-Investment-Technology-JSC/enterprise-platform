@@ -438,8 +438,9 @@ export class ConnectPersonal {
         `INSERT INTO connect_schema.conversations (kind, title, created_by_type, created_by, group_settings) VALUES ('group', NULL, 'customer', $1, $2::jsonb) RETURNING id::text AS id`,
         [me.id, JSON.stringify(PERSONAL_DIRECT_GROUP_SETTINGS)],
       )).rows[0].id;
-      await store.addParticipant(db, conversationId, 'customer', me.id, 'owner');
-      await store.addParticipant(db, conversationId, 'customer', other, 'owner');
+      // Cả hai là thành viên thường (không ai là trưởng nhóm): không ai tạo link mời, đổi tên, thêm người hay giải tán được chat 1-1.
+      await store.addParticipant(db, conversationId, 'customer', me.id);
+      await store.addParticipant(db, conversationId, 'customer', other);
       await db.query(`INSERT INTO connect_schema.personal_direct_chats (low_id, high_id, conversation_id) VALUES ($1, $2, $3)`, [low, high, conversationId]);
     }
     const { row } = await store.insertMessage(db, { conversationId, senderType: 'customer', senderId: me.id, senderName: me.name, body: `${me.name} và bạn đã là bạn bè`.slice(0, 200), clientMsgId: null, kind: 'system', systemEvent: { type: 'personal.friends' } });
@@ -1007,6 +1008,11 @@ export class ConnectPersonal {
     }
     if (attachment.uploaded_by.toLowerCase() === accountId.toLowerCase()) return;
     await db.query(`INSERT INTO connect_schema.attachment_downloads (attachment_id, account_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [attachment.id, accountId]);
+  }
+
+  async maxFileMb(tenantId: string): Promise<number | null> {
+    if (!(await this.registry.isPersonal(tenantId))) return null;
+    return (await this.registry.info()).settings.relayFileMaxMb;
   }
 
   /**

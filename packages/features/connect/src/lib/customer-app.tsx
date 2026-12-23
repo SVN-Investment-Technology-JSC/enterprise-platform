@@ -1,6 +1,6 @@
 'use client';
 
-import type { ConnectConversationView, CustomerSessionResponse, UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
+import { isPersonalSpaceCode, type ConnectConversationView, type CustomerSessionResponse, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
 import {
   ChatIconButton,
   ChatConversationItem,
@@ -30,6 +30,8 @@ import { shownTitle, useCustomerConversationActions } from './customer-conversat
 import { NotifyPrefs, NotifyPrompt, refreshBrowserSubscription, unsubscribeBrowserNotifications } from './customer-notify';
 import { connectSystemPreview } from './display-name';
 import { ClaimDialog, ClaimPrompt, InviteLanding, PortalHome } from './customer-account';
+import { PersonalInviteLanding } from './personal/personal-invite';
+import { PersonalPortalPage } from './personal/personal-space';
 import { rememberTenant as remember } from './portal-local';
 import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
@@ -72,6 +74,11 @@ export function CustomerPortalApp({ view, tenantCode, invitationCode, conversati
   if (view === 'approve') return <Shell><div className={ui.panel}><ApproveBox /></div></Shell>;
   if (view === 'home') return <PortalHome navigate={navigate} erpLoginUrl={erpLoginUrl} />;
   if (view === 'handoff') return <Handoff navigate={navigate} replace={replace ?? navigate} erpLoginUrl={erpLoginUrl} />;
+  // Vùng Cá nhân (phần W7, mã `ca-nhan`): không phải doanh nghiệp — trang mời và khung chat riêng.
+  if (tenantCode && isPersonalSpaceCode(tenantCode)) {
+    if (view === 'invite' && invitationCode) return <PersonalInviteLanding invitationCode={invitationCode} navigate={navigate} />;
+    return <PersonalPortalPage conversationId={conversationId} navigate={navigate} />;
+  }
   if (view === 'invite' && tenantCode && invitationCode) return <InviteLanding tenantCode={tenantCode} invitationCode={invitationCode} navigate={navigate} />;
   if (view === 'pair') return <Pair navigate={navigate} />;
   if (tenantCode) return <Chat tenantCode={tenantCode} initialConversationId={conversationId} navigate={navigate} erpLoginUrl={erpLoginUrl} onCall={onCall} />;
