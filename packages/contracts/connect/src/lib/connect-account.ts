@@ -19,7 +19,8 @@ export interface ConnectInviteTrace {
   readonly invitedByKind: 'staff' | 'customer' | 'company_link' | null;
   readonly invitedById: string | null;
   readonly invitedByName: string | null;
-  readonly via: 'link' | 'qr' | 'code' | 'staff_added' | null;
+  /** `added`: được một thành viên (khách) thêm thẳng vào nhóm (phần W3). */
+  readonly via: 'link' | 'qr' | 'code' | 'staff_added' | 'added' | null;
   readonly invitedAt: string | null;
 }
 

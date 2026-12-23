@@ -72,7 +72,8 @@ export const CONNECT_CUSTOMER_REGISTERED_EVENT = 'connect.customer.registered';
 export const CONNECT_NOTICE_EVENT = 'connect.notice';
 export interface ConnectNoticePayload {
   readonly conversationId: string;
-  readonly kind: 'added' | 'poll';
+  /** `event`: nhắc/tạo sự kiện nhóm; `invite`: được duyệt vào doanh nghiệp (phần W3). */
+  readonly kind: 'added' | 'poll' | 'event' | 'invite';
   readonly actorName: string;
   readonly groupTitle: string | null;
   readonly text: string;
@@ -203,13 +204,18 @@ export interface ConnectPortalInfo {
   readonly channels: { readonly zalo: boolean };
   /** `inviteeName`: tên điền sẵn của lời mời cá nhân. */
   readonly invitation: {
-    readonly kind: 'tenant' | 'group';
+    /** `colleague`: khách mời người cùng công ty (phần W3, màn 5). */
+    readonly kind: 'tenant' | 'group' | 'colleague';
     readonly label: string;
     readonly inviteeName?: string | null;
     /** Khách đã được nhân viên tạo trước: có tin viết sẵn đang chờ. */
     readonly prepared?: boolean;
     /** Tên nhân viên mời (người phụ trách của lời mời cá nhân); link chung/QR công ty thì null. Trang mời hiện "<tên> mời bạn trò chuyện". */
     readonly inviterName?: string | null;
+    /** Ai tạo lời mời: nhân viên (mặc định) hay khách (mời đồng nghiệp / link nhóm do khách tạo). */
+    readonly inviterKind?: 'staff' | 'customer';
+    /** Vào xong phải chờ duyệt (lời mời đồng nghiệp bật "Duyệt trước khi vào", hoặc link nhóm cần duyệt). */
+    readonly requireApproval?: boolean;
   } | null;
 }
 
@@ -253,7 +259,7 @@ export interface IdentityProfile {
 export interface PendingInvitation {
   readonly tenantCode: string;
   readonly tenantName: string;
-  readonly kind: 'tenant' | 'group';
+  readonly kind: 'tenant' | 'group' | 'colleague';
   readonly label: string;
 }
 
@@ -274,6 +280,8 @@ export interface JoinTenantBody {
   readonly tenantCode: string;
   readonly invitationCode: string;
   readonly displayName?: string;
+  /** Lối vào để lưu vết người mời: quét QR (`?v=qr`), mở link, gõ mã. Thiếu = link. */
+  readonly via?: 'link' | 'qr' | 'code';
 }
 
 export interface RequestIdentityOtpBody {
@@ -287,6 +295,8 @@ export interface StartGuestBody {
   readonly displayName?: string;
   readonly captchaToken?: string;
   readonly platform?: 'web' | 'android' | 'ios';
+  /** Lối vào để lưu vết người mời: quét QR (`?v=qr`), mở link, gõ mã. Thiếu = link. */
+  readonly via?: 'link' | 'qr' | 'code';
 }
 
 export interface CustomerProfile {
@@ -583,7 +593,8 @@ export interface AssignmentHistory {
 
 export interface StaffInvitation {
   readonly id: string;
-  readonly kind: 'tenant' | 'group';
+  /** `colleague`: khách mời người cùng công ty (phần W3). */
+  readonly kind: 'tenant' | 'group' | 'colleague';
   readonly label: string;
   readonly codeHint: string;
   readonly assignedUserId: string | null;
@@ -598,6 +609,8 @@ export interface StaffInvitation {
   readonly inviteePhone: string | null;
   readonly shared: boolean;
   readonly state: 'active' | 'expired' | 'revoked' | 'used_up';
+  /** Người tạo là nhân viên (mặc định) hay khách (phần W3). Vắng = máy chủ cũ (nhân viên). */
+  readonly createdByType?: 'staff' | 'customer';
 }
 
 export interface CreateInvitationBody {
