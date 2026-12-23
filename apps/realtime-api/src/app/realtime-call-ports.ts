@@ -94,6 +94,11 @@ export type ConnectCallTarget =
       readonly conversationTitle?: string | null;
       /** Tên nhân viên trong `staffIds` (cuộc nhóm: để lưới người tham gia có tên). */
       readonly staffNames?: Readonly<Record<string, string>>;
+      /**
+       * Cuộc gọi trong VÙNG CÁ NHÂN (khách ↔ khách, không có doanh nghiệp): hai/nhiều khách của cùng tenant cá nhân. api đã quyết theo cài đặt vùng cá nhân
+       * (không theo gói doanh nghiệp), nên realtime-api BỎ QUA cổng `feature.video_call` của gói. `staffIds` luôn rỗng; luôn đi đường `group` để đổ chuông khách.
+       */
+      readonly personal?: boolean;
     }
   | { readonly ok: false; readonly reason: 'not_found' | 'not_supported' | 'forbidden' | 'feature_disabled' | 'unavailable'; readonly message?: string };
 

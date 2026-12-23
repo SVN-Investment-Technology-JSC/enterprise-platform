@@ -1,9 +1,10 @@
-import { CONNECT_FEATURE_KEY, CONNECT_PERMISSIONS, type ConnectCallCandidate, type ConnectCallCandidates } from '@enterprise-platform/contracts-connect';
+import { CONNECT_FEATURE_KEY, CONNECT_PERMISSIONS, CONNECT_PERSONAL_SPACE_NAME, type ConnectCallCandidate, type ConnectCallCandidates } from '@enterprise-platform/contracts-connect';
 import { HttpException, NotFoundException } from '@nestjs/common';
 import { goiHopTablesReady, readCallSettings } from './connect-call-settings.js';
 import type { ConnectDatabases, ConnectLimits } from './connect-deps.js';
 import type { ConnectChat } from './connect-chat.service.js';
 import { requireUuid } from './connect-messaging.js';
+import { isPersonalDirect } from './connect-personal-logic.js';
 import type { ConnectStaffService, StaffPrincipal } from './connect-staff.service.js';
 import * as store from './connect-store.js';
 
@@ -25,6 +26,11 @@ export type ConnectCallTargetResponse =
       readonly maxParticipants?: number;
       readonly conversationTitle?: string | null;
       readonly staffNames?: Readonly<Record<string, string>>;
+      /**
+       * Cuộc gọi trong VÙNG CÁ NHÂN (khách ↔ khách, không doanh nghiệp): realtime-api bỏ qua cổng `feature.video_call` của gói (vùng cá nhân không có gói).
+       * Luôn đi đường `group` để đổ chuông khách; `staffIds` rỗng.
+       */
+      readonly personal?: true;
     }
   | { readonly ok: false; readonly reason: 'not_supported' | 'forbidden' | 'feature_disabled' | 'unavailable'; readonly message: string };
 
@@ -45,6 +51,15 @@ export function parseIdList(raw: unknown): string[] {
 
 export interface ConnectCallTenants {
   tenantById(id: string): Promise<{ readonly slug: string; readonly name: string } | null>;
+}
+
+/**
+ * Nơi biết tenant nào là VÙNG CÁ NHÂN và cấu hình gọi của nó (phần "fix gọi cá nhân"). `PersonalSpaceRegistry` thoả giao diện này; vắng (bản cũ / kiểm thử không có
+ * vùng cá nhân) thì không tenant nào là vùng cá nhân và mọi hội thoại đi đường doanh nghiệp như trước.
+ */
+export interface ConnectCallPersonalSpace {
+  isPersonal(tenantId: string | null | undefined): Promise<boolean>;
+  info(): Promise<{ readonly settings: { readonly enabled: boolean; readonly callsEnabled: boolean; readonly callMax: number } }>;
 }
 
 const ACTIVE_USERS_WITH_PERMISSION = `SELECT DISTINCT users.id::text AS id
@@ -75,7 +90,14 @@ export class ConnectCallService {
     private readonly chat: ConnectChat,
     private readonly staff: Pick<ConnectStaffService, 'chatFor'>,
     private readonly tenants: ConnectCallTenants,
+    /** Vùng cá nhân (gọi khách ↔ khách); vắng = không có vùng cá nhân. */
+    private readonly personalSpace?: ConnectCallPersonalSpace | null,
   ) {}
+
+  /** Tenant này có phải vùng cá nhân không (không có nơi tra = không). */
+  private async isPersonalTenant(tenantId: string): Promise<boolean> {
+    return this.personalSpace ? this.personalSpace.isPersonal(tenantId).catch(() => false) : false;
+  }
 
   /** Nhân viên gọi khách (`GET platform/v1/connect/chat/conversations/:id/call-target`, cookie của chính nhân viên). */
   async staffTarget(p: StaffPrincipal & { tenantSlug?: string }, conversationId: string): Promise<ConnectCallTargetResponse> {
@@ -103,6 +125,8 @@ export class ConnectCallService {
   /** Khách gọi doanh nghiệp (đường nội bộ `GET platform/internal/v1/connect/calls/target/...`). 404 khi khách không thuộc hội thoại. */
   async customerTarget(tenantId: string, customerId: string, conversationId: string): Promise<ConnectCallTargetResponse> {
     const id = requireUuid(conversationId, 'Mã hội thoại');
+    // Vùng cá nhân (khách ↔ khách): đi đường riêng, không theo gói/cài đặt gọi của doanh nghiệp.
+    if (await this.isPersonalTenant(tenantId)) return this.personalTarget(tenantId, customerId.toLowerCase(), id);
     try {
       await this.limits.assertFeature(tenantId, CONNECT_FEATURE_KEY);
     } catch {
@@ -190,6 +214,56 @@ export class ConnectCallService {
     };
   }
 
+  /* ------------------------------------------------- VÙNG CÁ NHÂN: gọi khách ↔ khách (phần "fix gọi cá nhân") ------------------------------------------------- */
+
+  /**
+   * "Ai gọi được ai" cho một cuộc gọi trong VÙNG CÁ NHÂN (khách ↔ khách, không có nhân viên). Mọi hội thoại cá nhân là `kind = 'group'` (chat bạn bè 1-1 là nhóm 2
+   * người `personalDirect`): LUÔN đi đường `group` của máy trạng thái cuộc gọi để đổ chuông KHÁCH (realtime-api chỉ đổ chuông khách qua `customers`/`customerIds`).
+   * Người gọi phải là thành viên đang hoạt động (404). Trần số người theo cài đặt vùng cá nhân (`callMax`), không theo gói doanh nghiệp. Tôn trọng "Nhận cuộc gọi đến"
+   * của từng tài khoản (`customer_call_prefs` trong DB cá nhân = theo tài khoản cá nhân). Không bao giờ lộ gì của doanh nghiệp (vùng cá nhân không có doanh nghiệp nào).
+   */
+  private async personalTarget(tenantId: string, customerId: string, conversationId: string): Promise<ConnectCallTargetResponse> {
+    const space = this.personalSpace ? await this.personalSpace.info().catch(() => null) : null;
+    if (!space || !space.settings.enabled || !space.settings.callsEnabled) return { ok: false, reason: 'feature_disabled', message: 'Vùng cá nhân chưa bật tính năng gọi.' };
+    const db = await this.databases.pool(tenantId);
+    const conversation = await store.conversationById(db, conversationId);
+    if (!conversation || conversation.dissolved_at || !(await store.isParticipant(db, conversationId, 'customer', customerId))) throw new NotFoundException('Không tìm thấy hội thoại.');
+    if (!(await this.activeCustomer(db, conversationId, customerId))) throw new NotFoundException('Không tìm thấy hội thoại.');
+    const members = await this.activeCustomersOf(db, conversationId);
+    const off = await this.ringOff(db, members.map((c) => c.id));
+    const tenant = await this.tenant(tenantId);
+    return buildPersonalCallTarget({
+      members,
+      ringOff: off,
+      callerId: customerId,
+      tenantCode: tenant.slug || 'ca-nhan',
+      isDirect: isPersonalDirect(conversation.group_settings),
+      conversationTitle: conversation.title,
+      callMax: space.settings.callMax,
+    });
+  }
+
+  /** "👥 Thêm người" của KHÁCH trong vùng cá nhân: chỉ bạn bè/thành viên KHÁC của chính hội thoại (không có nhân viên nào). Trần theo cài đặt vùng cá nhân. */
+  private async personalAddCheck(tenantId: string, customerId: string, conversationId: string, customerIds: readonly string[]): Promise<ConnectCallAddCheckResponse> {
+    const space = this.personalSpace ? await this.personalSpace.info().catch(() => null) : null;
+    if (!space || !space.settings.enabled || !space.settings.callsEnabled) return { ok: false, reason: 'not_supported', message: 'Vùng cá nhân chưa bật tính năng gọi.' };
+    const db = await this.databases.pool(tenantId);
+    const conversation = await this.customerConversation(db, customerId, conversationId);
+    const wanted = new Set(customerIds.map((id) => id.toLowerCase()));
+    const customers = (await this.activeCustomersOf(db, conversation.id)).filter((c) => c.id !== customerId && wanted.has(c.id));
+    return { ok: true, staff: [], customers, maxParticipants: space.settings.callMax };
+  }
+
+  /** Danh sách "👥 Thêm người" của KHÁCH trong vùng cá nhân: thành viên KHÁC của hội thoại (không có nhân viên). */
+  private async personalCandidates(tenantId: string, customerId: string, conversationId: string): Promise<ConnectCallCandidates> {
+    const space = this.personalSpace ? await this.personalSpace.info().catch(() => null) : null;
+    if (!space || !space.settings.enabled || !space.settings.callsEnabled) return { enabled: false, maxParticipants: 2, staff: [], customers: [] };
+    const db = await this.databases.pool(tenantId);
+    const conversation = await this.customerConversation(db, customerId, conversationId);
+    const customers = (await this.activeCustomersOf(db, conversation.id)).filter((c) => c.id !== customerId);
+    return { enabled: true, maxParticipants: space.settings.callMax, staff: [], customers: customers.map((c) => ({ ...candidate('customer', c, true), subtitle: null })) };
+  }
+
   /**
    * NHÂN VIÊN đang trong cuộc gọi mời thêm người (`GET platform/v1/connect/chat/conversations/:id/call-add-check`, cookie của chính họ): hội thoại trong phạm vi (404),
    * công ty bật gọi nhóm. Khách hợp lệ = khách đang hoạt động của hội thoại; nhân viên hợp lệ = người dùng đang hoạt động của công ty.
@@ -210,6 +284,7 @@ export class ConnectCallService {
    * CHÍNH hội thoại: khách khác đang hoạt động, nhân viên khách đã thấy (phụ trách, thành viên, người đã nhắn trong hội thoại).
    */
   async customerAddCheck(tenantId: string, customerId: string, conversationId: string, userIds: readonly string[], customerIds: readonly string[]): Promise<ConnectCallAddCheckResponse> {
+    if (await this.isPersonalTenant(tenantId)) return this.personalAddCheck(tenantId, customerId.toLowerCase(), conversationId, customerIds);
     const db = await this.databases.pool(tenantId);
     const conversation = await this.customerConversation(db, customerId, conversationId);
     const settings = await readCallSettings(db);
@@ -250,6 +325,7 @@ export class ConnectCallService {
 
   /** Danh sách "👥 Thêm người" của KHÁCH: khách khác của hội thoại và nhân viên khách đã thấy. Không lộ nhân viên nào khác. */
   async customerCandidates(tenantId: string, customerId: string, conversationId: string): Promise<ConnectCallCandidates> {
+    if (await this.isPersonalTenant(tenantId)) return this.personalCandidates(tenantId, customerId.toLowerCase(), conversationId);
     const db = await this.databases.pool(tenantId);
     const conversation = await this.customerConversation(db, customerId, conversationId);
     const settings = await readCallSettings(db);
@@ -348,4 +424,42 @@ export class ConnectCallService {
 
 function candidate(type: 'staff' | 'customer', person: { id: string; name: string }, member: boolean): ConnectCallCandidate {
   return { type, id: person.id, name: person.name, subtitle: null, member };
+}
+
+/**
+ * Dựng "ai gọi được ai" cho một cuộc gọi VÙNG CÁ NHÂN (thuần logic, kiểm thử được không cần DB). Luôn trả dạng `group` (để realtime-api đổ chuông KHÁCH): khách đổ
+ * chuông = mọi thành viên đang hoạt động trừ người đã tắt "Nhận cuộc gọi đến"; người gọi luôn giữ (dù họ tự tắt chuông). Trần số người theo `callMax` của vùng cá nhân.
+ * `staffIds` luôn rỗng (vùng cá nhân không có nhân viên). `isDirect`: chat 1-1 bạn bè (vẫn dạng group 2 người để đổ chuông bạn kia).
+ */
+export function buildPersonalCallTarget(params: {
+  readonly members: readonly { readonly id: string; readonly name: string }[];
+  readonly ringOff: ReadonlySet<string>;
+  readonly callerId: string;
+  readonly tenantCode: string;
+  readonly isDirect: boolean;
+  readonly conversationTitle: string | null;
+  readonly callMax: number;
+}): ConnectCallTargetResponse {
+  const callerId = params.callerId.toLowerCase();
+  const members = params.members.map((c) => ({ id: c.id.toLowerCase(), name: c.name }));
+  const caller = members.find((c) => c.id === callerId);
+  if (!caller) return { ok: false, reason: 'not_supported', message: 'Bạn không ở trong cuộc trò chuyện này.' };
+  // Người gọi luôn giữ (kể cả khi tự tắt chuông); người khác đã tắt "Nhận cuộc gọi đến" thì không đổ chuông.
+  const customers = members.filter((c) => c.id === callerId || !params.ringOff.has(c.id));
+  const cap = Math.max(2, Math.min(50, Math.round(params.callMax) || 8));
+  const title = params.isDirect ? null : params.conversationTitle;
+  return {
+    ok: true,
+    personal: true,
+    group: true,
+    customerId: callerId,
+    customerName: caller.name,
+    tenantCode: params.tenantCode,
+    businessName: title || CONNECT_PERSONAL_SPACE_NAME,
+    staffIds: [],
+    customers: customers.slice(0, cap),
+    maxParticipants: cap,
+    conversationTitle: title,
+    staffNames: {},
+  };
 }

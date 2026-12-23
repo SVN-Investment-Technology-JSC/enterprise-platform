@@ -29,6 +29,7 @@ const FIELDS: ReadonlyArray<{ key: NumberKey; label: string; hint: string }> = [
   { key: 'diaryImageMaxMb', label: 'Dung lượng mỗi ảnh nhật ký (MB)', hint: '' },
   { key: 'friendLimit', label: 'Số bạn bè tối đa mỗi người', hint: '' },
   { key: 'groupMaxMembers', label: 'Thành viên tối đa mỗi nhóm cá nhân', hint: '' },
+  { key: 'callMax', label: 'Số người tối đa một cuộc gọi cá nhân', hint: 'Gọi khách ↔ khách trong nhóm cá nhân (chat bạn bè chỉ 2 người).' },
   { key: 'inviteDefaultHours', label: 'Hạn mặc định của link mời (giờ)', hint: 'Link kết bạn và link vào nhóm cá nhân.' },
   { key: 'inviteDefaultUses', label: 'Số lượt mặc định của link mời', hint: '' },
 ];
@@ -85,6 +86,9 @@ export function ConnectPersonalSpace() {
       <form className="grid gap-3 sm:grid-cols-2" onSubmit={(event) => void save(event)}>
         <label className="flex items-center gap-2 text-sm sm:col-span-2">
           <input type="checkbox" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} /> Mở vùng Cá nhân cho khách
+        </label>
+        <label className="flex items-center gap-2 text-sm sm:col-span-2">
+          <input type="checkbox" checked={draft.callsEnabled} onChange={(e) => setDraft({ ...draft, callsEnabled: e.target.checked })} /> Cho gọi thoại/video trong vùng Cá nhân (khách ↔ khách)
         </label>
         {FIELDS.map((field) => {
           const [min, max] = CONNECT_PERSONAL_SETTING_RANGES[field.key];

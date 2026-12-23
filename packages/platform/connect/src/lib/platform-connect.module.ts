@@ -283,9 +283,9 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
     {
       // Gọi thoại/video giữa khách và nhân viên: realtime-api hỏi ai gọi được ai (ERP-local/connect-goi-hop-dong.md).
       provide: ConnectCallService,
-      inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, ConnectStaffService, ConnectPlatformStore],
-      useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, staff: ConnectStaffService, platform: ConnectPlatformStore) =>
-        new ConnectCallService(databases, limits, chat, staff, platform),
+      inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, ConnectStaffService, ConnectPlatformStore, PersonalSpaceRegistry],
+      useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, staff: ConnectStaffService, platform: ConnectPlatformStore, personalSpace: PersonalSpaceRegistry) =>
+        new ConnectCallService(databases, limits, chat, staff, platform, personalSpace),
     },
     /* ---- Connect ↔ CRM (W4): đơn hàng của khách, thẻ ERP, Hồ sơ ERP, bảng điều khiển, khuyến mãi ---- */
     { provide: 'CONNECT_CRM', useFactory: (): ConnectCrmPort => new HttpConnectCrm() },

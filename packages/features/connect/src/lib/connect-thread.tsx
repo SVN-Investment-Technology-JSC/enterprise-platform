@@ -138,6 +138,11 @@ interface Props {
   readonly onOpenErpPath?: (path: string) => void;
   /** Quyền cổng của khách (nút "Xác nhận" trên thẻ cần `documents.approve`); vắng thì máy chủ tự kiểm. */
   readonly portalPermissions?: readonly ConnectPortalPermission[];
+  /**
+   * Khung chat của VÙNG CÁ NHÂN (khách ↔ khách): nút gọi bật theo cài đặt vùng cá nhân (không theo `meetings/config` của doanh nghiệp — route đó không dùng được với
+   * thẻ cá nhân), và không có "Họp online". Hiện nút gọi cho cả nhóm cá nhân.
+   */
+  readonly personalCalls?: boolean;
 }
 
 const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString();
@@ -276,10 +281,11 @@ function useNarrowWindow(): boolean {
  * dán/kéo thả ảnh, ô soạn tự giãn), thanh tin ghim, ô tìm, màn xem ảnh, cột "Thông tin hội thoại" (ChatInfo*). Dữ liệu đi qua `ConnectBackend`
  * của khách nên không gọi API chat nội bộ. Nội dung tin luôn hiện bằng text (React tự escape).
  */
-export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onMeetings, onOpenMeeting, onChanged, onLeft, focusMessageId, onOpenSaved, onOpenErpPath, portalPermissions }: Props) {
+export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onMeetings, onOpenMeeting, onChanged, onLeft, focusMessageId, onOpenSaved, onOpenErpPath, portalPermissions, personalCalls }: Props) {
   const conversationId = conversation.id;
   const [meetingConfig, setMeetingConfig] = useState<ConnectMeetingConfig | null>(null);
-  const wantsMeetingConfig = backend.kind === 'customer' && Boolean(onCall || onMeetings);
+  // Vùng cá nhân không có `meetings/config` của doanh nghiệp (thẻ cá nhân không vào được route đó); nút gọi bật theo khe `onCall` do khu Cá nhân truyền vào.
+  const wantsMeetingConfig = backend.kind === 'customer' && !personalCalls && Boolean(onCall || onMeetings);
   useEffect(() => {
     if (!wantsMeetingConfig) return undefined;
     let alive = true;
@@ -757,7 +763,8 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   });
 
   // Gọi nhóm / họp online theo cài đặt "Cuộc gọi & họp online" của công ty (W6, `GET meetings/config`): công ty tắt thì ẩn nút (máy chủ vẫn chặn).
-  const groupCallsOff = backend.kind === 'customer' && conversation.kind === 'group' && meetingConfig?.groupCallsEnabled !== true;
+  // Vùng cá nhân (`personalCalls`): không theo cài đặt công ty — hiện nút gọi cho cả nhóm.
+  const groupCallsOff = !personalCalls && backend.kind === 'customer' && conversation.kind === 'group' && meetingConfig?.groupCallsEnabled !== true;
   const meetingsOff = backend.kind === 'customer' && meetingConfig?.enabled !== true;
   const headerActions = (
     <>
