@@ -2,8 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ADMIN_URL, buildHarness, CTX, type Harness } from '../test-support/connect-harness.js';
 import type { CustomerPrincipal } from './connect-deps.js';
 import { customerViewer } from './connect-customer.service.js';
-import { staffMessageContext } from './connect-message-actions.controller.js';
-import { ConnectMessageActions } from './connect-message-actions.service.js';
+import { ConnectMessageActions, staffMessageContext } from './connect-message-actions.service.js';
 
 const integration = ADMIN_URL ? describe : describe.skip;
 

@@ -1,4 +1,5 @@
 import {
+  CONNECT_MESSAGE_PERMISSIONS,
   CONNECT_SEARCH_MIN_LENGTH,
   QUICK_REPLY_BODY_MAX,
   QUICK_REPLY_TITLE_MAX,
@@ -18,12 +19,14 @@ import {
   type SaveQuickReplyBody,
   type StaffMessageSettingsView,
 } from '@enterprise-platform/contracts-connect';
+import { isTenantAdmin } from '@enterprise-platform/contracts-identity';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import type { ConnectDatabases } from './connect-deps.js';
 import { writeChanged } from './connect-events.js';
-import { ConnectChat, type Viewer } from './connect-chat.service.js';
+import type { ConnectChat, Viewer } from './connect-chat.service.js';
 import { isUuid, requireUuid } from './connect-messaging.js';
 import type { RateStore } from './connect-rate-limiter.js';
+import { staffCan, type StaffPrincipal } from './connect-staff.service.js';
 import * as store from './connect-store.js';
 import {
   countQuickReplies,
@@ -101,6 +104,17 @@ export interface StaffMessageContext {
   readonly canManageShared: boolean;
   /** `connect.message.recall_late` (hoặc quản trị). */
   readonly canRecallLate: boolean;
+}
+
+/** Ngữ cảnh nhân viên: quyền tính từ vai trò/quyền đã giải ở máy chủ (quản trị công ty có đủ). */
+export function staffMessageContext(p: StaffPrincipal, viewer: Viewer): StaffMessageContext {
+  return {
+    tenantId: p.tenantId,
+    viewer,
+    canConfigure: isTenantAdmin(p.roles) || p.permissions.includes('tenant.manage'),
+    canManageShared: staffCan(p, CONNECT_MESSAGE_PERMISSIONS.quickReplyManage),
+    canRecallLate: staffCan(p, CONNECT_MESSAGE_PERMISSIONS.recallLate),
+  };
 }
 
 interface MessageRowWithSaved extends store.MessageRow {

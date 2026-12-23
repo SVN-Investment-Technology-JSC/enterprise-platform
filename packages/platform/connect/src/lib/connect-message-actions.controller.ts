@@ -1,12 +1,11 @@
-import { CONNECT_MESSAGE_PERMISSIONS, type ConnectMessageSettings, type SaveQuickReplyBody } from '@enterprise-platform/contracts-connect';
-import { isTenantAdmin } from '@enterprise-platform/contracts-identity';
+import type { ConnectMessageSettings, SaveQuickReplyBody } from '@enterprise-platform/contracts-connect';
 import { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { ConnectAuthService } from './connect-auth.service.js';
 import { ConnectCustomerService, customerViewer } from './connect-customer.service.js';
-import { ConnectMessageActions, type StaffMessageContext } from './connect-message-actions.service.js';
-import { ConnectStaffService, staffCan, type StaffPrincipal } from './connect-staff.service.js';
+import { ConnectMessageActions, staffMessageContext, type StaffMessageContext } from './connect-message-actions.service.js';
+import { ConnectStaffService, type StaffPrincipal } from './connect-staff.service.js';
 
 const NO_STORE = 'no-store';
 
@@ -80,17 +79,6 @@ export class ConnectCustomerMessageController {
     const { principal } = await this.viewer(request);
     return this.actions.customerSettings(principal.tenantId);
   }
-}
-
-/** Ngữ cảnh nhân viên: quyền tính từ vai trò/quyền đã giải ở máy chủ. */
-export function staffMessageContext(p: StaffPrincipal, viewer: StaffMessageContext['viewer']): StaffMessageContext {
-  return {
-    tenantId: p.tenantId,
-    viewer,
-    canConfigure: isTenantAdmin(p.roles) || p.permissions.includes('tenant.manage'),
-    canManageShared: staffCan(p, CONNECT_MESSAGE_PERMISSIONS.quickReplyManage),
-    canRecallLate: staffCan(p, CONNECT_MESSAGE_PERMISSIONS.recallLate),
-  };
 }
 
 /**
