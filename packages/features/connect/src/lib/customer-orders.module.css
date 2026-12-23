@@ -1,0 +1,399 @@
+/*
+ * Tab "Đơn hàng" của KHÁCH (mẫu màn 25–27): đúng bố cục và màu xanh của mẫu (`CONNECT_CUSTOMER_THEME`): thanh trên xanh #0b5ed7 chữ trắng, 4 ô số liệu,
+ * thẻ đơn viền #e5e7eb bo 10px chữ 12px, thanh tiến độ 6px, nhãn giai đoạn màu theo trạng thái, hộp trễ hạn đỏ nhạt, 4 tab chi tiết gạch chân xanh.
+ */
+.screen {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  background: var(--cx-surface, #ffffff);
+  color: var(--cx-text, #1f2937);
+  font-family: 'Segoe UI', Arial, sans-serif;
+  font-size: 13px;
+}
+
+.top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px;
+  background: var(--cx-primary, #0b5ed7);
+  color: var(--cx-primary-text, #ffffff);
+  font-weight: 600;
+}
+
+.topTitle {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topButton {
+  flex: none;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 12px 12px;
+  overflow: auto;
+}
+
+.search {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 9px;
+  border: 1px solid var(--cx-input-border, #d1d5db);
+  border-radius: 8px;
+  font: inherit;
+}
+
+.kpis {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 8px;
+  font-size: 11px;
+  text-align: center;
+}
+
+.kpi {
+  flex: 1;
+  padding: 6px;
+  border: 0;
+  border-radius: 8px;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.kpi b {
+  display: block;
+  font-size: 16px;
+}
+
+.kpi[aria-pressed='true'] {
+  outline: 2px solid var(--cx-primary, #0b5ed7);
+}
+
+.kpiTotal {
+  background: #eff6ff;
+}
+
+.kpiActive {
+  background: #dbeafe;
+}
+
+.kpiLate {
+  background: #fee2e2;
+}
+
+.kpiAction {
+  background: #fef3c7;
+}
+
+.order {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-bottom: 7px;
+  padding: 8px;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  background: var(--cx-surface, #ffffff);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.order:hover {
+  border-color: var(--cx-card-border, #c7d2fe);
+}
+
+.orderFoot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tag {
+  display: inline-block;
+  margin: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+}
+
+.tag_success {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.tag_info {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.tag_danger {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.tag_warning {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.tag_neutral {
+  background: #f3f4f6;
+  color: #374151;
+}
+
+.bar {
+  height: 6px;
+  margin: 5px 0;
+  border-radius: 3px;
+  background: #e5e7eb;
+  overflow: hidden;
+}
+
+.fill {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--cx-primary, #0b5ed7);
+}
+
+.fill_success {
+  background: #22c55e;
+}
+
+.fill_danger {
+  background: #ef4444;
+}
+
+.fill_warning {
+  background: #f59e0b;
+}
+
+.fill_neutral {
+  background: #9ca3af;
+}
+
+.mut {
+  color: var(--cx-muted, #6b7280);
+  font-size: 12px;
+}
+
+.badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: var(--cx-badge, #ef4444);
+  color: #ffffff;
+  font-size: 11px;
+}
+
+.empty {
+  padding: 24px 12px;
+  color: var(--cx-muted, #6b7280);
+  text-align: center;
+}
+
+.delay {
+  margin-bottom: 6px;
+  padding: 6px;
+  border-radius: 8px;
+  background: #fee2e2;
+}
+
+.owner {
+  margin-bottom: 6px;
+}
+
+.tabs {
+  display: flex;
+  margin-bottom: 6px;
+  border-bottom: 2px solid #eeeeee;
+}
+
+.tab {
+  flex: 1;
+  padding: 5px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.tab[aria-selected='true'] {
+  border-bottom-color: var(--cx-primary, #0b5ed7);
+  color: var(--cx-primary, #0b5ed7);
+  font-weight: 700;
+}
+
+.step {
+  margin-top: 4px;
+}
+
+.stepNote {
+  display: block;
+  margin-left: 20px;
+}
+
+.stepCancelled {
+  color: var(--cx-muted, #6b7280);
+  text-decoration: line-through;
+}
+
+.card {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 8px 0 6px;
+  padding: 8px;
+  border: 1px solid var(--cx-card-border, #c7d2fe);
+  border-radius: 10px;
+  background: var(--cx-card-bg, #eef2ff);
+}
+
+.cardSigned {
+  border-color: #86c5a0;
+  background: #f0fdf4;
+}
+
+.cardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.textAction {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--cx-primary, #0b5ed7);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.textAction:disabled {
+  color: var(--cx-muted, #6b7280);
+  cursor: default;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 4px;
+  border-bottom: 1px solid #eeeeee;
+}
+
+.rowButton {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid #eeeeee;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.right {
+  margin-left: auto;
+}
+
+.section {
+  display: block;
+  margin-top: 12px;
+  font-weight: 700;
+}
+
+.noteBox {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.noteInput {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 52px;
+  padding: 7px 9px;
+  border: 1px solid var(--cx-input-border, #d1d5db);
+  border-radius: 8px;
+  font: inherit;
+}
+
+.btn {
+  padding: 8px 12px;
+  border: 1px solid var(--cx-primary, #0b5ed7);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--cx-primary, #0b5ed7);
+  font: inherit;
+  cursor: pointer;
+}
+
+.btnPrimary {
+  background: var(--cx-primary, #0b5ed7);
+  color: #ffffff;
+}
+
+.error {
+  margin: 6px 0;
+  color: var(--cx-danger, #dc2626);
+}
+
+.picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cx-muted, #6b7280);
+  font-size: 12px;
+}
+
+.pickerSelect {
+  min-width: 0;
+  flex: 1;
+  padding: 4px 6px;
+  border: 0;
+  background: none;
+  color: var(--cx-text, #1f2937);
+  font: inherit;
+  font-weight: 700;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 4px;
+  border-bottom: 1px solid #eeeeee;
+  cursor: pointer;
+}

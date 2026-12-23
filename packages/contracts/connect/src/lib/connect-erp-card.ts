@@ -70,6 +70,8 @@ export interface ConnectErpCard {
   } | null;
   /** Màu nền thẻ: mặc định xanh nhạt; 'warning' cho sự cố/bảo trì như mẫu màn 17; 'success' cho hợp đồng đã ký (màn 27). */
   readonly accent?: 'default' | 'warning' | 'success' | 'pink';
+  /** Ảnh minh hoạ (thẻ thông báo khuyến mãi): URL https do nhân viên nhập; vắng = không ảnh. */
+  readonly imageUrl?: string | null;
   readonly updatedAt: string;
 }
 
@@ -93,4 +95,32 @@ export interface SendConnectErpCardBody {
   readonly source: ConnectErpCardSource;
   readonly recordId: string;
   readonly replyToMessageId?: string;
+}
+
+/**
+ * Tin thẻ ERP: `kind` trên dây là `'erp_card'` (kiểu `ChatMessageView.kind` của chat nội bộ chưa có giá trị này nên DTO giữ kiểu chung; giao diện và mobile
+ * nhận ra thẻ bằng hàm này, không so `kind` trực tiếp).
+ */
+export function isErpCardMessage(message: { readonly kind: string; readonly erpCard?: ConnectErpCard | null }): message is { readonly kind: string; readonly erpCard: ConnectErpCard } {
+  return (message.kind === 'erp_card' || Boolean(message.erpCard)) && Boolean(message.erpCard);
+}
+
+/** Nhãn loại thẻ ở dòng xem trước danh sách hội thoại: "[Đơn hàng] DH2600042". */
+export const CONNECT_ERP_CARD_SOURCE_LABELS: Readonly<Record<ConnectErpCardSource, string>> = {
+  'crm.order': 'Đơn hàng',
+  'crm.payment_term': 'Hoá đơn',
+  'crm.contract': 'Hợp đồng',
+  'crm.warranty': 'Bảo hành',
+  'crm.receivable_statement': 'Công nợ',
+  'crm.promotion': 'Khuyến mãi',
+  'maintenance.incident': 'Sự cố',
+  'workspace.task': 'Công việc',
+  'workspace.project': 'Dự án',
+};
+
+/** Chữ dự phòng (`messages.body`) và xem trước của thẻ: "[Đơn hàng] DH2600042 · Linh kiện thay thế". */
+export function erpCardPreviewText(card: Pick<ConnectErpCard, 'source' | 'code' | 'title'>): string {
+  const label = CONNECT_ERP_CARD_SOURCE_LABELS[card.source] ?? 'ERP';
+  const title = card.title && card.title !== card.code ? ` · ${card.title}` : '';
+  return `[${label}] ${card.code}${title}`.slice(0, 200);
 }

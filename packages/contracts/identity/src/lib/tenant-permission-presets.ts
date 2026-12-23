@@ -23,6 +23,8 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'connect.inbox.view',
   'connect.quick_reply.manage',
   'connect.message.recall_late',
+  'connect.crm.link',
+  'connect.promotion.send',
   // Nhân sự & Công (47 action nâng cao / chi tiết -> giữ ~30 action cơ bản)
   'hrm.employee.link-account',
   'hrm.employee.deactivate',
@@ -571,9 +573,9 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
   },
   {
     id: 'connect-manager',
-    label: 'Khách hàng (Connect): quản lý, nhận khách chờ, mời khách',
+    label: 'Khách hàng (Connect): quản lý, nhận khách chờ, mời khách, gắn CRM',
     moduleName: 'Khách hàng · SVN Connect',
-    actionKeys: ['connect.inbox.manage', 'connect.invite.manage', 'connect.group.manage', 'connect.inbox.shared'],
+    actionKeys: ['connect.inbox.manage', 'connect.invite.manage', 'connect.group.manage', 'connect.inbox.shared', 'connect.crm.link'],
   },
 ];
 

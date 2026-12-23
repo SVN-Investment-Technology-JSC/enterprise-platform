@@ -31,6 +31,12 @@ import { CustomerTokens, IdentityTokens } from './customer-tokens.js';
 import { fakeOtpEnabled, FakeOtpProvider, ZaloZnsOtpProvider } from './otp-providers.js';
 import { ZaloOaClient } from './zalo-oa-client.js';
 import { ZaloOaService } from './zalo-oa.service.js';
+import { HttpConnectCrm, type ConnectCrmPort } from './connect-crm-client.js';
+import { ConnectCrmCustomerController, ConnectCrmStaffController } from './connect-crm.controller.js';
+import { ConnectCrmService } from './connect-crm.service.js';
+import { CONNECT_ERP_CARD_ACTIONS, ErpCardActionRegistry, registerPaymentTermActions } from './connect-erp-cards.js';
+import { CONNECT_ORDER_GROUP_ARCHIVER, noopOrderGroupArchiver, type ConnectOrderGroupArchiver } from './connect-order-groups.js';
+import { ConnectPromotions } from './connect-promotions.js';
 
 const logger = new Logger('SvnConnect');
 
@@ -50,7 +56,10 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
  */
 @Module({
   imports: [PlatformIdentityModule],
-  controllers: [ConnectCustomerController, ConnectCustomerSettingsController, ConnectStaffController, ConnectAdminController, ConnectInternalController, ConnectCallController, ConnectCustomerMessageController, ConnectStaffMessageController],
+  controllers: [
+    ConnectCustomerController, ConnectCustomerSettingsController, ConnectStaffController, ConnectAdminController, ConnectInternalController, ConnectCallController,
+    ConnectCustomerMessageController, ConnectStaffMessageController, ConnectCrmCustomerController, ConnectCrmStaffController,
+  ],
   providers: [
     { provide: ConnectPlatformStore, useFactory: () => new ConnectPlatformStore(platformPool(3)) },
     {
@@ -180,6 +189,35 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
       inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, ConnectStaffService, ConnectPlatformStore],
       useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, staff: ConnectStaffService, platform: ConnectPlatformStore) =>
         new ConnectCallService(databases, limits, chat, staff, platform),
+    },
+    /* ---- Connect ↔ CRM (W4): đơn hàng của khách, thẻ ERP, Hồ sơ ERP, bảng điều khiển, khuyến mãi ---- */
+    { provide: 'CONNECT_CRM', useFactory: (): ConnectCrmPort => new HttpConnectCrm() },
+    {
+      // Sổ đăng ký nút thẻ ERP: CRM đăng ký nút của đợt thanh toán; phần bảo trì (W5) đăng ký thêm cho `maintenance.incident` bằng cùng token.
+      provide: CONNECT_ERP_CARD_ACTIONS,
+      useFactory: (): ErpCardActionRegistry => {
+        const registry = new ErpCardActionRegistry();
+        registerPaymentTermActions(registry);
+        return registry;
+      },
+    },
+    // Lưu trữ nhóm của đơn khi đơn đóng: W3 thay bằng bản thật (`archiveGroupsForOrder`).
+    { provide: CONNECT_ORDER_GROUP_ARCHIVER, useValue: noopOrderGroupArchiver },
+    {
+      provide: ConnectCrmService,
+      inject: ['CONNECT_DATABASES', ConnectChat, ConnectStaffService, 'CONNECT_CRM', 'CONNECT_RATES', CONNECT_ERP_CARD_ACTIONS, CONNECT_ORDER_GROUP_ARCHIVER, ConnectPlatformStore],
+      useFactory: (databases: ConnectDatabases, chat: ConnectChat, staff: ConnectStaffService, crm: ConnectCrmPort, rates: RateStore, actions: ErpCardActionRegistry, archiver: ConnectOrderGroupArchiver, platform: ConnectPlatformStore) => {
+        const service = new ConnectCrmService(databases, chat, staff, crm, rates, actions, archiver, (tenantId) => platform.tenantById(tenantId), () => platform.activeTenantIds());
+        // Thẻ cũ được làm mới ở nền khi có người mở hội thoại; nhịp quét làm mới thẻ đang mở (bot báo vào chat khi trạng thái ERP đổi).
+        chat.cardObserver = (tenantId, rows) => service.observe(tenantId, rows);
+        if (process.env['NODE_ENV'] !== 'test') service.startSweep();
+        return service;
+      },
+    },
+    {
+      provide: ConnectPromotions,
+      inject: ['CONNECT_DATABASES', ConnectStaffService, 'CONNECT_CRM'],
+      useFactory: (databases: ConnectDatabases, staff: ConnectStaffService, crm: ConnectCrmPort) => new ConnectPromotions(databases, staff, crm),
     },
   ],
 })

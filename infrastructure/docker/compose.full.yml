@@ -171,6 +171,8 @@ services:
       INVENTORY_INTERNAL_API_URL: http://inventory-api:3336/api/inventory
       PROCEDURE_INTERNAL_API_URL: http://procedure-api:3334/api/procedure
       MAINTENANCE_INTERNAL_API_URL: http://maintenance-api:3335/api/maintenance
+      # SVN Connect ↔ CRM (W4): đơn hàng của khách, thẻ ERP trong chat, Hồ sơ ERP gọi route của Bán hàng.
+      CRM_API_URL: http://crm-api:3344/api/crm
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
       # Bỏ trống hai biến này thì mỗi lần khởi động lại api là một cặp khoá RS256
       # mới, và các module API trả 401 cho tới khi được restart theo.

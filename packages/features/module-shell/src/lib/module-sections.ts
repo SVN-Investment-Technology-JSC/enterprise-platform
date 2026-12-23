@@ -148,6 +148,8 @@ export const MODULE_SECTIONS: Readonly<Record<string, readonly ModuleSection[]>>
     { label: 'Cài đặt Khách hàng', hint: 'QR công ty, tin chào tự động, thời hạn thu hồi tin', path: '/?view=settings', anyOf: ['tenant.manage'] },
     { label: 'Mẫu trả lời nhanh', hint: 'Khách hàng · gõ / trong khung chat để chèn mẫu', path: '/?view=quick-replies', anyOf: ['connect.inbox.view', 'connect.invite.manage'] },
     { label: 'Tin nhắn đã lưu', hint: 'Khách hàng · tin đã lưu khi nhấn giữ tin nhắn', path: '/?view=saved', anyOf: ['connect.inbox.view', 'connect.invite.manage'] },
+    // Connect ↔ CRM (W4): thông báo chương trình khuyến mãi tới khách đã gắn CRM (thẻ 🎁 ở kênh chính + thông báo đẩy).
+    { label: 'Thông báo khuyến mãi', hint: 'Khách hàng · gửi chương trình khuyến mãi cho khách đã gắn CRM', path: '/?view=promotions', anyOf: ['connect.promotion.send'] },
   ],
   shared: [
     hash('library', 'Tài liệu công ty', 'Tài liệu'),

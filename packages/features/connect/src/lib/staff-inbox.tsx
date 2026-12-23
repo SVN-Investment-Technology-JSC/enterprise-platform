@@ -5,7 +5,7 @@
 import './call/staff-calls';
 
 import { inboxState, type ConnectInboxCounts, type ConnectLabel, type ConnectStaffCapabilities, type InboxTab, type StaffConversation, type StaffCustomer } from '@enterprise-platform/contracts-connect';
-import { ArrowLeft, Check, Info, MessageSquareText, MoreHorizontal, Phone, Plus, RotateCcw, Search, Settings, Star, Users, Video } from 'lucide-react';
+import { ArrowLeft, Check, Info, Megaphone, MessageSquareText, MoreHorizontal, Phone, Plus, RotateCcw, Search, Settings, Star, Users, Video } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useConnectCallHandler, type ConnectCallHandler } from './call-slot';
 import { createBackend, staffApi } from './connect-api';
@@ -18,6 +18,9 @@ import { StaffChatThread } from './staff-chat-thread';
 import { QuickInviteDialog } from './quick-invite';
 import { GroupDialog, SettingsDialog } from './staff-contact';
 import { StaffInfo } from './staff-info';
+import { CrmDashboardDialog } from './crm-dashboard';
+import { staffCrmApi, type ConnectCrmCapabilities } from './crm-api';
+import { PromotionComposerDialog } from './promotions';
 import { Avatar, Dialog, shortTime } from './ui-parts';
 import ui from './ui.module.css';
 import { QuickRepliesManager } from './quick-replies';
@@ -41,9 +44,12 @@ interface Props {
   readonly meName?: string;
   readonly initialConversationId?: string;
   /** Điểm vào từ tìm nhanh/menu: tab (`mine|waiting|all|done`), hộp "Mời khách" hoặc Cài đặt (chỉ mở khi có quyền). `customers` (cũ) = tab Tất cả. */
-  readonly initialView?: 'chats' | 'customers' | 'invite' | 'settings' | 'saved' | 'quick-replies' | InboxTab;
+  readonly initialView?: 'chats' | 'customers' | 'invite' | 'settings' | 'saved' | 'quick-replies' | 'promotions' | InboxTab;
   /** Mở hội thoại `initialConversationId` tại tin này (liên kết từ "Tin nhắn đã lưu" ở khung chat khác). */
   readonly initialMessageId?: string;
+  /** Mở sẵn bảng điều khiển đa đơn của một khách hàng CRM (`/customers?crm=<id>&order=<id>`, từ thẻ ERP hoặc trang khách hàng của CRM). */
+  readonly initialCrmCustomerId?: string;
+  readonly initialCrmOrderId?: string;
   /** Nút gọi trong đầu khung chat (phần gọi thật làm ở nơi khác). Thiếu thì dùng hàm đã đăng ký (`registerConnectCallHandler`), rồi tới "Gọi" bằng link họp. */
   readonly onCall?: ConnectCallHandler;
   /** Trang `/customers` riêng (không phải tab trong khung chat): trong trợ lý máy tính thì báo app hội thoại đang mở (`useDesktopActiveConversation`). */
@@ -62,7 +68,7 @@ function useStable<T extends (...args: never[]) => unknown>(fn: T): T {
  * (tên, phụ trách, trạng thái, Nhận / Xong, gọi, thông tin) · thông tin khách. Khung hẹp: cột thông tin thành ngăn trượt; rất hẹp: một cột có nút quay lại.
  * Mọi nút ẩn/hiện theo `capabilities`; quyền thật kiểm ở API.
  */
-export function CustomerInbox({ meId, meName, initialConversationId, initialView, initialMessageId, onCall, reportDesktopActive = false }: Props) {
+export function CustomerInbox({ meId, meName, initialConversationId, initialView, initialMessageId, onCall, reportDesktopActive = false, initialCrmCustomerId, initialCrmOrderId }: Props) {
   const backend = useMemo(() => createBackend('staff'), []);
   const registered = useConnectCallHandler('staff');
   const [caps, setCaps] = useState<ConnectStaffCapabilities>();
@@ -76,9 +82,12 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
   useDesktopActiveConversation(reportDesktopActive, active);
   const [detail, setDetail] = useState<StaffConversation>();
   const [labels, setLabels] = useState<ConnectLabel[]>([]);
-  const [dialog, setDialog] = useState<'invite' | 'settings' | 'group' | 'saved' | 'quick-replies'>();
+  const [dialog, setDialog] = useState<'invite' | 'settings' | 'group' | 'saved' | 'quick-replies' | 'promotions'>();
   /** Tin cần cuộn tới khi mở hội thoại (từ "Tin nhắn đã lưu"). */
   const [focus, setFocus] = useState<{ conversationId: string; messageId: string } | undefined>(initialConversationId && initialMessageId ? { conversationId: initialConversationId, messageId: initialMessageId } : undefined);
+  // Phần CRM (W4): bảng điều khiển đa đơn của khách hàng CRM đang mở, quyền gửi khuyến mãi.
+  const [crmBoard, setCrmBoard] = useState<{ customerId: string; orderId: string | null } | null>(initialCrmCustomerId ? { customerId: initialCrmCustomerId, orderId: initialCrmOrderId ?? null } : null);
+  const [crmCaps, setCrmCaps] = useState<ConnectCrmCapabilities>();
   const [infoPref, setInfoPref] = useState<'open' | 'closed'>();
   const [wide, setWide] = useState(true);
   const [error, setError] = useState<string>();
@@ -125,6 +134,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
   useEffect(() => {
     staffApi.capabilities().then(setCaps).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tải được quyền.'));
     staffApi.labels().then(setLabels).catch(() => undefined);
+    staffCrmApi.capabilities().then(setCrmCaps).catch(() => undefined);
   }, []);
   useEffect(() => {
     if (!caps?.canView && !caps?.canChat) return undefined;
@@ -150,6 +160,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
     if (initialView === 'settings' && caps.canConfigure) setDialog('settings');
     if (initialView === 'saved' && caps.canChat) setDialog('saved');
     if (initialView === 'quick-replies' && caps.canChat) setDialog('quick-replies');
+    if (initialView === 'promotions') setDialog('promotions');
   }, [caps, initialView]);
   // Chi tiết hội thoại đang mở: lấy lại khi đổi hội thoại hoặc danh sách vừa tải lại (trạng thái/phụ trách có thể đã đổi).
   useEffect(() => {
@@ -164,6 +175,13 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
     setInfoPref(undefined);
   }, []);
   const call = onCall ?? registered;
+  // Thẻ ERP phía nhân viên mở `/customers?crm=<khách CRM>&order=<đơn>`: ngay trên trang này thì mở bảng điều khiển, khác thì chuyển trang.
+  const openErpPath = (path: string) => {
+    const url = new URL(path, window.location.origin);
+    const crm = url.pathname === '/customers' ? url.searchParams.get('crm') : null;
+    if (crm) setCrmBoard({ customerId: crm, orderId: url.searchParams.get('order') });
+    else window.location.assign(path);
+  };
 
   if (!caps) return <div className={ui.root}><div className={ui.empty}>{error ? <span className={ui.err} role="alert">{error}</span> : 'Đang tải…'}</div></div>;
   if (!caps.enabled) return <div className={ui.root}><div className={ui.empty}>Công ty chưa bật Khách hàng (SVN Connect).</div></div>;
@@ -231,7 +249,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
               <input aria-label="Tìm khách theo tên hoặc số điện thoại" placeholder="Tìm tên, SĐT" value={search} onChange={(e) => setSearch(e.target.value)} />
             </label>
             {caps.canInvite ? <button type="button" className={`${ui.btn} ${ui.sm} ${ui.primary}`} onClick={() => setDialog('invite')}><Plus size={15} /> Mời khách</button> : null}
-            {caps.canChat || caps.canManageGroups || caps.canConfigure ? (
+            {caps.canChat || caps.canManageGroups || caps.canConfigure || crmCaps?.canSendPromotions ? (
               <span style={{ position: 'relative' }} ref={moreRef}>
                 <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Thêm" title="Thêm" aria-expanded={more} onClick={() => setMore((v) => !v)}><MoreHorizontal size={18} /></button>
                 {more ? (
@@ -240,6 +258,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
                     {caps.canChat ? <button type="button" role="menuitem" className={ui.menuItem} onClick={() => { setMore(false); setDialog('saved'); }}><Star size={16} /> Tin nhắn đã lưu</button> : null}
                     {caps.canChat ? <button type="button" role="menuitem" className={ui.menuItem} onClick={() => { setMore(false); setDialog('quick-replies'); }}><MessageSquareText size={16} /> Mẫu trả lời nhanh</button> : null}
                     {caps.canConfigure ? <button type="button" role="menuitem" className={ui.menuItem} onClick={() => { setMore(false); setDialog('settings'); }}><Settings size={16} /> Cài đặt Khách hàng</button> : null}
+                    {crmCaps?.canSendPromotions ? <button type="button" role="menuitem" className={ui.menuItem} onClick={() => { setMore(false); setDialog('promotions'); }}><Megaphone size={16} /> Thông báo khuyến mãi</button> : null}
                   </div>
                 ) : null}
               </span>
@@ -306,6 +325,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
                 title={detailName}
                 header={header}
                 onChanged={reload}
+                onOpenErpPath={openErpPath}
                 focusMessageId={focus?.conversationId === active ? focus.messageId : undefined}
                 onOpenMessage={(conversationId, messageId) => {
                   setFocus({ conversationId, messageId });
@@ -333,6 +353,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
               onClose={wide ? undefined : () => setInfoPref('closed')}
               onLeft={() => { setActive(undefined); reload(); }}
               onCleared={() => setThreadVersion((value) => value + 1)}
+              onOpenCrmBoard={(crmCustomerId) => setCrmBoard({ customerId: crmCustomerId, orderId: null })}
             />
           </>
         ) : null}
@@ -355,6 +376,8 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
         </Dialog>
       ) : null}
       {dialog === 'quick-replies' ? <QuickRepliesManager onClose={() => setDialog(undefined)} /> : null}
+      {dialog === 'promotions' && crmCaps?.canSendPromotions ? <PromotionComposerDialog onClose={() => setDialog(undefined)} /> : null}
+      {crmBoard ? <CrmDashboardDialog crmCustomerId={crmBoard.customerId} initialOrderId={crmBoard.orderId} onClose={() => setCrmBoard(null)} onOpenConversation={(id) => { setTab('all'); open(id); }} /> : null}
       {dialog === 'group' ? <GroupDialog meId={meId} onClose={() => setDialog(undefined)} onCreated={(id) => { setTab('all'); open(id); reload(); }} /> : null}
     </div>
   );

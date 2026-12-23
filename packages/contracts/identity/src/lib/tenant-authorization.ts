@@ -930,6 +930,8 @@ export const TENANT_PERMISSION_ACTIONS = [
   // Thao tác tin nhắn (mẫu màn 7, 12): mẫu trả lời nhanh dùng chung ("/" trong khung chat), thu hồi quá thời hạn của công ty. Không kéo theo quyền xem khách.
   { key: 'connect.quick_reply.manage', group: 'Khách hàng · SVN Connect', label: 'Quản lý mẫu trả lời nhanh dùng chung của công ty (gõ / trong khung chat với khách); mẫu riêng thì ai chat với khách cũng tự tạo được' },
   { key: 'connect.message.recall_late', group: 'Khách hàng · SVN Connect', label: 'Thu hồi tin mình đã gửi khách kể cả khi quá thời hạn thu hồi của công ty (mặc định 15 phút)' },
+  { key: 'connect.crm.link', group: 'Khách hàng · SVN Connect', label: 'Gắn khách với khách hàng CRM: chọn khách hàng, người liên hệ; cấp cho khách quyền xem đơn hàng / hoá đơn, phê duyệt chứng từ trong cổng khách' },
+  { key: 'connect.promotion.send', group: 'Khách hàng · SVN Connect', label: 'Gửi thông báo chương trình khuyến mãi tới khách đã gắn CRM (tất cả, theo nhóm khách hàng hoặc chọn từng khách)' },
 ] as const;
 export type TenantAction = (typeof TENANT_PERMISSION_ACTIONS)[number]['key'];
 export interface TenantPermission {

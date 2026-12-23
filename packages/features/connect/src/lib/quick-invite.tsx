@@ -1,10 +1,12 @@
 'use client';
 
-import { localPhoneLabel, normalizePhone, type ConnectStaffCapabilities, type QuickInviteResponse } from '@enterprise-platform/contracts-connect';
+import { CONNECT_LINKED_DEFAULT_PERMISSIONS, localPhoneLabel, normalizePhone, type ConnectCrmCustomerOption, type ConnectPortalPermission, type ConnectStaffCapabilities, type QuickInviteResponse } from '@enterprise-platform/contracts-connect';
 import { toast } from '@enterprise-platform/shared-ui';
 import { MessageSquare } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { staffApi } from './connect-api';
+import { staffCrmApi } from './crm-api';
+import { CrmCustomerPicker, PortalPermissionChecks } from './erp-profile';
 import { inviteMessage, LinkActions } from './staff-contact';
 import { Dialog, Hint } from './ui-parts';
 import ui from './ui.module.css';
@@ -40,7 +42,15 @@ export function QuickInviteDialog({ caps, meName, onClose, onOpenConversation, o
   const [name, setName] = useState('');
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [made, setMade] = useState<{ result: QuickInviteResponse; phone: string | null; name: string }>();
+  const [made, setMade] = useState<{ result: QuickInviteResponse; phone: string | null; name: string; crmLabel: string | null }>();
+  // Gắn sẵn khách hàng CRM (mẫu màn 1 "Mã mời gắn sẵn với khách hàng trong ERP"): chỉ người có quyền gắn khách với CRM.
+  const [canLink, setCanLink] = useState(false);
+  const [crm, setCrm] = useState<{ customer: ConnectCrmCustomerOption | null; contactId: string | null }>({ customer: null, contactId: null });
+  const [crmOpen, setCrmOpen] = useState(false);
+  const [permissions, setPermissions] = useState<ConnectPortalPermission[]>([...CONNECT_LINKED_DEFAULT_PERMISSIONS]);
+  useEffect(() => {
+    void staffCrmApi.capabilities().then((c) => setCanLink(c.canLink)).catch(() => setCanLink(false));
+  }, []);
   const typedPhone = phone.trim();
   const phoneOk = !typedPhone || normalizePhone(typedPhone) !== null;
   const canSubmit = !busy && phoneOk && Boolean(typedPhone || name.trim());
@@ -50,7 +60,8 @@ export function QuickInviteDialog({ caps, meName, onClose, onOpenConversation, o
     setBusy(true);
     setError(undefined);
     try {
-      const result = await staffApi.quickInvite({ ...(typedPhone ? { phone: typedPhone } : {}), ...(name.trim() ? { displayName: name.trim() } : {}) });
+      const link = crm.customer ? { crmCustomerId: crm.customer.id, crmContactId: crm.contactId, portalPermissions: permissions } : null;
+      const result = await staffApi.quickInvite({ ...(typedPhone ? { phone: typedPhone } : {}), ...(name.trim() ? { displayName: name.trim() } : {}), ...(link ? { crm: link } : {}) });
       onInvited?.();
       if (result.outcome === 'existing' || !result.path) {
         // Khách đã vào kênh chat: không cần link, mở luôn trò chuyện.
@@ -63,7 +74,7 @@ export function QuickInviteDialog({ caps, meName, onClose, onOpenConversation, o
         onOpenConversation(result.conversationId);
         return;
       }
-      setMade({ result, phone: typedPhone ? normalizePhone(typedPhone) : null, name: name.trim() || result.conversation.title || '' });
+      setMade({ result, phone: typedPhone ? normalizePhone(typedPhone) : null, name: name.trim() || result.conversation.title || '', crmLabel: crm.customer ? `${crm.customer.code} – ${crm.customer.name}` : null });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Không mời được.');
     } finally {
@@ -91,6 +102,7 @@ export function QuickInviteDialog({ caps, meName, onClose, onOpenConversation, o
             {status}
           </p>
         ) : null}
+        {made.crmLabel ? <p className={ui.small} style={{ margin: 0, textAlign: 'center' }}>Mã mời gắn sẵn với khách hàng trong ERP ({made.crmLabel})</p> : null}
         {link ? (
           <LinkActions link={link} phone={made.phone} message={inviteMessage({ customerName: made.name && !/^\+?\d[\d\s]*$/.test(made.name) ? made.name : null, staffName: meName, tenantName: caps.tenantName, appName: caps.app.name, link })} />
         ) : (
@@ -100,7 +112,7 @@ export function QuickInviteDialog({ caps, meName, onClose, onOpenConversation, o
           <button type="button" className={ui.link} onClick={() => { onClose(); onOpenConversation(made.result.conversationId); }}>
             <MessageSquare size={14} /> Mở trò chuyện
           </button>
-          <button type="button" className={ui.link} style={{ textAlign: 'right' }} onClick={() => { setMade(undefined); setPhone(''); setName(''); }}>
+          <button type="button" className={ui.link} style={{ textAlign: 'right' }} onClick={() => { setMade(undefined); setPhone(''); setName(''); setCrm({ customer: null, contactId: null }); setCrmOpen(false); }}>
             Mời thêm
           </button>
         </div>
@@ -128,6 +140,22 @@ export function QuickInviteDialog({ caps, meName, onClose, onOpenConversation, o
           <span className={ui.label}>Tên <Hint text="Không bắt buộc. Để trống thì khách tự nhập tên khi vào." /></span>
           <input className={ui.input} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Không bắt buộc" />
         </label>
+        {canLink ? (
+          crmOpen || crm.customer ? (
+            <div className={ui.stack}>
+              <span className={ui.label}>Khách hàng CRM <Hint text="Khách vào bằng link này được gắn với khách hàng CRM đã chọn và thấy đơn hàng, hợp đồng của công ty mình (theo quyền chọn dưới)." /></span>
+              <CrmCustomerPicker value={crm} onChange={setCrm} />
+              {crm.customer ? (
+                <>
+                  <span className={ui.label}>Quyền người được mời</span>
+                  <PortalPermissionChecks value={permissions} onChange={setPermissions} />
+                </>
+              ) : null}
+            </div>
+          ) : (
+            <button type="button" className={ui.link} style={{ alignSelf: 'flex-start' }} onClick={() => setCrmOpen(true)}>+ Gắn khách hàng CRM</button>
+          )
+        ) : null}
         {error ? <p className={ui.err} role="alert" style={{ margin: 0 }}>{error}</p> : null}
         <button type="submit" className={`${ui.btn} ${ui.primary}`} disabled={!canSubmit}>{busy ? 'Đang mời…' : 'Mời'}</button>
       </form>

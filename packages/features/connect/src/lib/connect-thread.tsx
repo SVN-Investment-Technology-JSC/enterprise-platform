@@ -1,7 +1,7 @@
 'use client';
 
 import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatPerson, type ChatReaction, type ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
-import { CONNECT_RECALLED_TEXT, type ConnectConversationView, type ConnectMessagePage, type ConnectMessageView, type ConnectPerson, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
+import { CONNECT_RECALLED_TEXT, isErpCardMessage, type ConnectConversationView, type ConnectMessagePage, type ConnectMessageView, type ConnectPerson, type ConnectPortalPermission, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
 import {
   ChatDateDivider,
   ChatFileChips,
@@ -41,6 +41,9 @@ import { PeerAvatar, useGroupAvatar, useStaffAvatar } from './customer-avatars';
 import cx from './customer-chat.module.css';
 import { isDissolved, shownTitle, useMutePicker } from './customer-conversation-actions';
 import { CustomerInfoPanel } from './customer-info';
+import { erpCardApi } from './crm-api';
+import { ConnectErpCard, ErpCardRow } from './erp-card';
+import { ErpRefButton, ErpRefZone } from './erp-ref-picker';
 import { connectSystemText } from './display-name';
 import { closeConversationNotifications } from './customer-notify';
 import { brandInitials, Dialog } from './ui-parts';
@@ -121,6 +124,10 @@ interface Props {
   readonly focusMessageId?: string;
   /** Mở màn "Tin nhắn đã lưu" (mục trong cột thông tin hội thoại); vắng thì không có mục. */
   readonly onOpenSaved?: () => void;
+  /** Mở đường dẫn của thẻ ERP ("Xem chi tiết · Theo dõi" → `/<mã-dn>/don-hang/<id>`); vắng thì chuyển trang. */
+  readonly onOpenErpPath?: (path: string) => void;
+  /** Quyền cổng của khách (nút "Xác nhận" trên thẻ cần `documents.approve`); vắng thì máy chủ tự kiểm. */
+  readonly portalPermissions?: readonly ConnectPortalPermission[];
 }
 
 const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString();
@@ -259,7 +266,7 @@ function useNarrowWindow(): boolean {
  * dán/kéo thả ảnh, ô soạn tự giãn), thanh tin ghim, ô tìm, màn xem ảnh, cột "Thông tin hội thoại" (ChatInfo*). Dữ liệu đi qua `ConnectBackend`
  * của khách nên không gọi API chat nội bộ. Nội dung tin luôn hiện bằng text (React tự escape).
  */
-export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onChanged, onLeft, focusMessageId, onOpenSaved }: Props) {
+export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onChanged, onLeft, focusMessageId, onOpenSaved, onOpenErpPath, portalPermissions }: Props) {
   const conversationId = conversation.id;
   const [data, setData] = useState<ConnectMessagePage>();
   const [older, setOlder] = useState<ConnectMessageView[]>([]);
@@ -637,9 +644,28 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
       );
       return;
     }
+    // Thẻ nghiệp vụ ERP (đơn hàng, hoá đơn, hợp đồng, công nợ, khuyến mãi...): khuôn thẻ chung, nút trên thẻ gọi `card-action`.
+    if (isErpCardMessage(m) && !m.isDeleted) {
+      rows.push(
+        <ErpCardRow key={m.id} messageId={m.id} mine={m.senderId === meId}>
+          <ConnectErpCard
+            card={m.erpCard}
+            side={backend.kind}
+            portalPermissions={portalPermissions}
+            onAction={async (actionId, note) => {
+              await erpCardApi(backend.kind).action(conversationId, m.id, actionId, note);
+              await load();
+              onChanged?.();
+            }}
+            onOpen={onOpenErpPath ?? ((path) => window.location.assign(path))}
+          />
+        </ErpCardRow>,
+      );
+      return;
+    }
     const mine = m.senderId === meId;
     const joins = (a: ConnectMessageView | undefined, b: ConnectMessageView) =>
-      Boolean(a) && a?.senderId === b.senderId && a.kind !== 'system' && a.kind !== 'call' && sameDay(a.createdAt, b.createdAt) && Math.abs(Date.parse(b.createdAt) - Date.parse(a.createdAt)) <= GROUP_GAP_MS;
+      Boolean(a) && a?.senderId === b.senderId && a.kind !== 'system' && a.kind !== 'call' && !isErpCardMessage(a) && sameDay(a.createdAt, b.createdAt) && Math.abs(Date.parse(b.createdAt) - Date.parse(a.createdAt)) <= GROUP_GAP_MS;
     rows.push(
       <MessageBubble
         key={m.id}
@@ -787,7 +813,16 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
           ) : null}
         </ChatThreadStatus>
         {canPost ? (
-          // Vỏ bắt ký tự gợi mở của ô soạn: phía khách chưa có bảng nào (chỗ cắm "#" gắn đơn của phần đơn hàng, `registerConnectComposerTrigger('customer', …)`).
+          // "#" gắn đơn (mẫu màn 4) là bảng của phần CRM (`ErpRefZone`); `ComposerTriggerZone` là chỗ cắm ký tự gợi mở khác (`registerConnectComposerTrigger('customer', …)`).
+          <ErpRefZone
+            kind={backend.kind}
+            conversationId={conversationId}
+            onSent={() => {
+              atBottom.current = true;
+              void load();
+              onChanged?.();
+            }}
+          >
           <ComposerTriggerZone side="customer" composer={composer}>
           <Composer
             ref={composer}
@@ -852,20 +887,24 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
             uploadFile={upload}
             imageAccept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime"
             extraTools={
-              <ChatIconButton
-                label={voice.recording ? 'Dừng và gửi ghi âm' : 'Ghi âm'}
-                active={voice.recording}
-                pressed={voice.recording}
-                disabled={Boolean(editing)}
-                onClick={() => void voice.toggle()}
-              >
-                {voice.recording ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
-              </ChatIconButton>
+              <>
+                <ErpRefButton />
+                <ChatIconButton
+                  label={voice.recording ? 'Dừng và gửi ghi âm' : 'Ghi âm'}
+                  active={voice.recording}
+                  pressed={voice.recording}
+                  disabled={Boolean(editing)}
+                  onClick={() => void voice.toggle()}
+                >
+                  {voice.recording ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
+                </ChatIconButton>
+              </>
             }
             placeholder="Nhắn tin, gõ # để gắn đơn…"
             ariaLabel="Nhập tin nhắn"
           />
           </ComposerTriggerZone>
+          </ErpRefZone>
         ) : (
           <ChatPostLocked icon={<Lock aria-hidden="true" />}>
             {dissolved ? 'Nhóm đã giải tán. Bạn vẫn xem được tin nhắn cũ nhưng không gửi tin được nữa.' : 'Chỉ trưởng nhóm và phó nhóm được gửi tin.'}

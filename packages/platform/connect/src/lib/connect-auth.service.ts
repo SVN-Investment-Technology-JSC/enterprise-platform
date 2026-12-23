@@ -31,6 +31,7 @@ import { sendWelcome } from './connect-welcome.js';
 import type { ConnectOtpService, OtpRequestContext, RequestOtpResult } from './connect-otp.service.js';
 import { clientIp, genericOtpFailure, maskIp } from './connect-otp.service.js';
 import type { ConnectPlatformStore, IdentityRow, TenantRef } from './connect-platform-store.js';
+import { invitationCrmLabel } from './connect-crm-store.js';
 import * as store from './connect-store.js';
 import { randomToken, sha256 } from './connect-store.js';
 import { CustomerTokens, IdentityTokens, customerTokenFrom, identityTokenFrom } from './customer-tokens.js';
@@ -125,7 +126,9 @@ export class ConnectAuthService {
         // "<Nhân viên> mời bạn trò chuyện": tên người phụ trách của lời mời cá nhân/nhóm (link chung, QR công ty: không có).
         const owner = store.invitationOwner(row);
         const inviterName = owner ? ((await store.staffNames(db, [owner])).get(owner) ?? null) : null;
-        invitation = { kind: row.kind, label: row.label, inviteeName: row.invitee_name, inviterName, ...(row.account_id ? { prepared: true } : {}) };
+        // Lời mời gắn sẵn khách hàng CRM (mẫu màn 1): nhãn chụp lúc tạo lời mời (0076), không gọi CRM ở trang công khai.
+        const crmCustomerLabel = await invitationCrmLabel(db, row.id).catch(() => null);
+        invitation = { kind: row.kind, label: row.label, inviteeName: row.invitee_name, inviterName, ...(row.account_id ? { prepared: true } : {}), ...(crmCustomerLabel ? { crmCustomerLabel } : {}) };
       }
     }
     return { app: appLinksFromEnv(), tenantCode: tenant.slug, tenantName: tenant.name, logoUrl: null, channels: { zalo: await this.otp.verificationAvailable() }, invitation };

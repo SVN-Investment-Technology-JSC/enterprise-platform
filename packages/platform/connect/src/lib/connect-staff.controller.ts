@@ -4,6 +4,8 @@ import type { ConnectScopeSettings, CreateCustomerBody, CreateInvitationBody, In
 import { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
+import { staffForwardFrom } from './connect-crm-client.js';
+import { ConnectCrmService } from './connect-crm.service.js';
 import { ConnectStaffService, type InboxQuery, type StaffPrincipal } from './connect-staff.service.js';
 
 const NO_STORE = 'no-store';
@@ -18,6 +20,7 @@ export class ConnectStaffController {
   constructor(
     @Inject(TenantCoreAccess) private readonly access: TenantCoreAccess,
     @Inject(ConnectStaffService) private readonly staff: ConnectStaffService,
+    @Inject(ConnectCrmService) private readonly crm: ConnectCrmService,
   ) {}
 
   private async reader(request: Request): Promise<StaffPrincipal & { tenantSlug: string }> {
@@ -452,7 +455,11 @@ export class ConnectStaffController {
   @Header('Cache-Control', NO_STORE)
   async quickInvite(@Req() request: Request, @Body() body: QuickInviteBody) {
     const principal = await this.writer(request);
-    return this.staff.quickInvite(principal, body, principal.tenantSlug);
+    // Mời gắn sẵn khách hàng CRM (mẫu màn 1): kiểm liên kết TRƯỚC khi tạo khách, ghi lên tài khoản + lời mời sau khi mời xong.
+    const crm = body?.crm ? await this.crm.validateLink(principal, staffForwardFrom(request), body.crm) : null;
+    const result = await this.staff.quickInvite(principal, body, principal.tenantSlug);
+    if (crm && result.conversation.customer) await this.crm.applyInviteLink(principal, result.conversation.customer.id, crm);
+    return result;
   }
 
   /** "Nhắn tin" / "Nhắn riêng": mở hoặc tạo hội thoại riêng với khách và trả hội thoại. */
@@ -548,7 +555,10 @@ export class ConnectStaffController {
   @Header('Cache-Control', NO_STORE)
   async createInvitation(@Req() request: Request, @Body() body: CreateInvitationBody) {
     const principal = await this.writer(request);
-    return this.staff.createInvitation(principal, body, principal.tenantSlug);
+    const crm = body?.crm ? await this.crm.validateLink(principal, staffForwardFrom(request), body.crm) : null;
+    const result = await this.staff.createInvitation(principal, body, principal.tenantSlug);
+    if (crm) await this.crm.applyInvitationLink(principal, result.invitation.id, crm);
+    return result;
   }
 
   @Delete('invitations/:id')
