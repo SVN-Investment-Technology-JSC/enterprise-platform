@@ -14,6 +14,11 @@ jest.mock('./connect-thread', () => ({
   ),
 }));
 jest.mock('qrcode', () => ({ __esModule: true, default: { toDataURL: () => Promise.resolve('data:image/png;base64,AA') } }));
+// Khách chỉ có phiên doanh nghiệp (chưa có tài khoản dùng chung): `account/me` trả null. Kiểm thử vỏ có tài khoản ở customer-shell.spec.
+jest.mock('./account-settings-api', () => ({
+  accountApi: { me: jest.fn(() => Promise.resolve(null)), companyToken: jest.fn(), logout: jest.fn(() => Promise.resolve()), updateProfile: jest.fn(() => Promise.resolve({})) },
+  companySettingsApi: { privacy: jest.fn(() => Promise.reject(new Error('x'))), updateName: jest.fn(), clearAll: jest.fn(), storage: jest.fn(), exportUrl: (id: string) => `/x/${id}.pdf` },
+}));
 jest.mock('./connect-api', () => ({
   ConnectApiError: class extends Error {},
   createBackend: jest.fn(),
@@ -271,19 +276,21 @@ describe('Cổng khách: menu của từng cuộc như chat nội bộ', () => {
     await waitFor(() => expect(screen.queryByText('Hồ Thọ: Em gửi báo giá')).toBeNull());
   });
 
-  it('Đánh dấu chưa đọc / đã đọc; "Đánh dấu đã đọc tất cả" ở menu đầu danh sách hỏi lại khi nhiều cuộc', async () => {
+  it('Đánh dấu chưa đọc / đã đọc; "Đánh dấu đã đọc tất cả" ở Cài đặt › Tin nhắn & quyền riêng tư (mẫu màn 11) hỏi lại khi nhiều cuộc', async () => {
     const { markRead } = enter(twoChats());
     render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
     expect(await screen.findByRole('img', { name: 'Đã đánh dấu chưa đọc' })).toBeTruthy();
     // Hai cuộc chưa đọc (một có tin, một tự đánh dấu): hỏi lại trước khi đánh dấu tất cả.
-    fireEvent.click(screen.getByRole('button', { name: 'Tuỳ chọn' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Đánh dấu đã đọc tất cả' }));
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: /Cài đặt/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Tin nhắn & quyền riêng tư/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Đánh dấu đã đọc tất cả/ }));
     const dialog = await screen.findByRole('dialog', { name: 'Đánh dấu đã đọc tất cả?' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Đánh dấu đã đọc' }));
     await waitFor(() => expect(customerApi.readAll).toHaveBeenCalled());
     expect(await screen.findByText(/Đã đánh dấu đã đọc 2 cuộc trò chuyện\./)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tuỳ chọn cuộc trò chuyện Nhóm Phúc Thịnh' }));
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: /Chat/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Tuỳ chọn cuộc trò chuyện Nhóm Phúc Thịnh' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Đánh dấu đã đọc' }));
     await waitFor(() => expect(markRead).toHaveBeenCalledWith('g1'));
     await waitFor(() => expect(screen.queryByRole('img', { name: 'Đã đánh dấu chưa đọc' })).toBeNull());
@@ -293,7 +300,7 @@ describe('Cổng khách: menu của từng cuộc như chat nội bộ', () => {
     expect(await screen.findByRole('img', { name: 'Đã đánh dấu chưa đọc' })).toBeTruthy();
   });
 
-  it('chưa đặt mật khẩu: nhắc một lần ở đầu danh sách; "Để sau" nhớ theo doanh nghiệp + tài khoản; "Đặt ngay" mở biểu mẫu trong Thông báo, thiết bị', async () => {
+  it('chưa đặt mật khẩu: nhắc một lần ở đầu danh sách; "Để sau" nhớ theo doanh nghiệp + tài khoản; "Đặt ngay" mở biểu mẫu ở Cài đặt › Bảo mật', async () => {
     customerApi.passwordStatus.mockResolvedValue({ hasPassword: false, loginPhone: null, suggestedPhone: '0901234567', canResetWithoutCurrent: true });
     enter(twoChats());
     const first = render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
@@ -306,7 +313,7 @@ describe('Cổng khách: menu của từng cuộc như chat nội bộ', () => {
     localStorage.clear();
     render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Đặt ngay' }));
-    expect(await screen.findByText('Thông báo, thiết bị')).toBeTruthy();
+    expect(await screen.findByText('Bảo mật')).toBeTruthy();
     expect(((await screen.findByLabelText('Số điện thoại đăng nhập')) as HTMLInputElement).value).toBe('0901234567');
     expect(screen.getByLabelText('Mật khẩu mới')).toBeTruthy();
     expect(screen.queryByLabelText('Mật khẩu hiện tại')).toBeNull();

@@ -13,7 +13,7 @@ export const metadata: Metadata = {
   referrer: 'no-referrer',
 };
 
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#2563eb' };
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#0b5ed7' };
 
 export default function ConnectPortalLayout({ children }: { children: ReactNode }) {
   return <>{children}</>;

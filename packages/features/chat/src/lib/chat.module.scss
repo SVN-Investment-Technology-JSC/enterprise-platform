@@ -1135,14 +1135,19 @@ $danger: var(--ept-danger-500, #dc2626);
   max-width: 100%;
   padding: 8px 12px;
   border-radius: 16px;
-  background: var(--ept-neutral-100, #f1f3f6);
+  /* Biến `--ep-bubble-*`: nơi nhúng (cổng khách SVN Connect) đổi màu bong bóng mà không đụng chat nội bộ; vắng thì như cũ. */
+  background: var(--ep-bubble-other-bg, var(--ept-neutral-100, #f1f3f6));
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
 .bubbleMine {
-  background: $accent;
-  color: #18181b;
+  background: var(--ep-bubble-mine-bg, #{$accent});
+  color: var(--ep-bubble-mine-text, #18181b);
+}
+
+.bubbleMine .messageLink {
+  color: var(--ep-bubble-mine-link, #{$link});
 }
 
 .bubbleRecalled {
@@ -1164,7 +1169,7 @@ $danger: var(--ept-danger-500, #dc2626);
 }
 
 .bubbleMine .mention {
-  color: var(--ept-info-800, #1e3a8a);
+  color: var(--ep-bubble-mine-mention, var(--ept-info-800, #1e3a8a));
 }
 
 .mentionAllIcon {

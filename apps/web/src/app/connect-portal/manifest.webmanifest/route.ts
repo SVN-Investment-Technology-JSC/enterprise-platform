@@ -10,7 +10,7 @@ export function GET(): Response {
       categories: ['business', 'productivity'],
       display: 'standalone',
       background_color: '#ffffff',
-      theme_color: '#2563eb',
+      theme_color: '#0b5ed7',
       lang: 'vi',
       icons: [
         { src: '/brand-icon-192.png', sizes: '192x192', type: 'image/png' },
