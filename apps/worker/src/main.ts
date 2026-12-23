@@ -120,7 +120,12 @@ import {
   CONNECT_CALL_ENDED_EVENT,
   CONNECT_CALL_PUSH_CANCELLED_EVENT,
   CONNECT_CALL_PUSH_INCOMING_EVENT,
+  CONNECT_MEETING_ROOM_ENDED_EVENT,
   ConnectCallPushDispatcher,
+  connectMeetingsReady,
+  parseConnectMeetingRoomEnded,
+  recordConnectMeetingSession,
+  sweepConnectMeetingReminders,
   ConnectPushDispatcher,
   ConnectStaffPushDispatcher,
   createZaloCustomerNotifier,
@@ -264,7 +269,8 @@ const connectCallPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ??
 const CONNECT_CALL_ENDED_QUEUE = 'connect.call.ended.v1';
 const connectCallEndedConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
   queue: CONNECT_CALL_ENDED_QUEUE,
-  bindings: [CONNECT_CALL_ENDED_EVENT],
+  // Cùng hàng đợi: phòng họp gắn hội thoại Connect đóng → biên bản họp (W6).
+  bindings: [CONNECT_CALL_ENDED_EVENT, CONNECT_MEETING_ROOM_ENDED_EVENT],
   prefetch: Number(process.env.WORKER_CALL_ENDED_PREFETCH ?? 8),
 });
 // Cuộc gọi đến khi app mobile tắt: realtime-api phát `core.call.push.*`, worker gửi FCM data-only. Hàng đợi riêng (không chờ sau thông báo khác),
@@ -618,8 +624,9 @@ void connectCallPushConsumer
   );
 void connectCallEndedConsumer
   .start(async (event) => {
-    const call = parseConnectCallEnded(event.payload);
-    if (!call) return;
+    const meetingRoom = event.type === CONNECT_MEETING_ROOM_ENDED_EVENT ? parseConnectMeetingRoomEnded(event.payload) : null;
+    const call = meetingRoom ? null : parseConnectCallEnded(event.payload);
+    if (!call && !meetingRoom) return;
     const database = await activeTenantDatabase(event.tenantId);
     if (!database) return;
     const outcome = await withActiveTenant(
@@ -628,7 +635,9 @@ void connectCallEndedConsumer
       async () => {
         const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
         // Idempotent theo callId (giao lại không tạo thẻ thứ hai); lỗi DB ném ra để hàng đợi thử lại (thẻ là dữ liệu bền).
-        await recordConnectCallMessage(pool, event.tenantId, call);
+        if (call) await recordConnectCallMessage(pool, event.tenantId, call);
+        // Phiên họp: idempotent theo (cuộc họp, callId); cuộc họp không gắn hội thoại Connect thì bỏ qua.
+        if (meetingRoom) await recordConnectMeetingSession(pool, event.tenantId, meetingRoom);
       },
       { mode: 'shared' },
     );
@@ -1126,6 +1135,23 @@ async function processChatReminderJobs(database: TenantDatabaseReference) {
   if (result.reminders) console.info(`[chat] Tenant ${tenantId}: phát ${result.reminders} nhắc hẹn chat.`);
 }
 
+const connectMeetingReminderLastRun = new Map<string, number>();
+
+/**
+ * Nhắc trước giờ họp online với khách (SVN Connect, W6): cùng nhịp 30 giây với nhắc hẹn chat. Chống gửi trùng nằm trong `sweepConnectMeetingReminders` (khoá dòng,
+ * `reminded_at` cùng giao dịch). Tenant chưa chạy migration core 0078 thì bỏ qua.
+ */
+async function processConnectMeetingJobs(database: TenantDatabaseReference) {
+  const tenantId = database.tenantId;
+  const now = Date.now();
+  if (now - (connectMeetingReminderLastRun.get(tenantId) ?? 0) < CHAT_REMINDER_INTERVAL_MS) return;
+  connectMeetingReminderLastRun.set(tenantId, now);
+  const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+  if (!(await connectMeetingsReady(pool))) return;
+  const result = await sweepConnectMeetingReminders(pool, tenantId, new Date(now));
+  if (result.reminders) console.info(`[connect] Tenant ${tenantId}: nhắc ${result.reminders} cuộc họp online với khách.`);
+}
+
 const workspaceChatReminderLastRun = new Map<string, number>();
 
 /**
@@ -1154,7 +1180,7 @@ async function processTenantTick(
     database.tenantId,
     async () => {
       const errors: unknown[] = [];
-      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processMaintenanceJobs, processCalendarJobs, processMailJobs, processMailScheduledJobs, processChatReminderJobs, processWorkspaceChatReminderJobs]) {
+      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processMaintenanceJobs, processCalendarJobs, processMailJobs, processMailScheduledJobs, processChatReminderJobs, processWorkspaceChatReminderJobs, processConnectMeetingJobs]) {
         try {
           await step(database);
         } catch (error) {

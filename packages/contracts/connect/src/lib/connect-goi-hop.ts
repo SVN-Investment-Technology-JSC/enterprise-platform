@@ -262,6 +262,10 @@ export interface ConnectMeetingConfig {
   readonly customerCanCreate: boolean;
   readonly maxScheduleDays: number;
   readonly defaultMinutes: number;
+  /** Công ty bật gọi nhóm (nút gọi ở hội thoại nhóm của khách chỉ hiện khi bật). */
+  readonly groupCallsEnabled?: boolean;
+  /** Khách được bấm "👥 Thêm người" trong cuộc gọi. */
+  readonly customerAddPeople?: boolean;
 }
 
 /**

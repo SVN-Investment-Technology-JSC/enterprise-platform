@@ -15,6 +15,10 @@ import { NoopFileScanner, type ConnectStorage, type FileScanner } from './connec
 import { ConnectInternalController } from './connect-internal.controller.js';
 import { ConnectCallController } from './connect-call.controller.js';
 import { ConnectCallService } from './connect-call.service.js';
+import { ConnectCallHistory } from './connect-call-history.js';
+import { ConnectGoiHopCustomerController, ConnectGoiHopInternalController, ConnectGoiHopStaffController } from './connect-goi-hop.controller.js';
+import { ConnectGoiHopService } from './connect-goi-hop.service.js';
+import { ConnectMeetings } from './connect-meetings.js';
 import { ConnectMessaging } from './connect-messaging.js';
 import { ConnectOtpService, type CaptchaGate, type ChannelAvailability } from './connect-otp.service.js';
 import { ConnectPasswordService } from './connect-password.service.js';
@@ -46,7 +50,17 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
  */
 @Module({
   imports: [PlatformIdentityModule],
-  controllers: [ConnectCustomerController, ConnectStaffController, ConnectAdminController, ConnectInternalController, ConnectCallController],
+  controllers: [
+    ConnectCustomerController,
+    ConnectStaffController,
+    ConnectAdminController,
+    ConnectInternalController,
+    ConnectCallController,
+    // Gọi nhóm, lịch sử gọi, họp online với khách (theo mẫu, W6).
+    ConnectGoiHopStaffController,
+    ConnectGoiHopCustomerController,
+    ConnectGoiHopInternalController,
+  ],
   providers: [
     { provide: ConnectPlatformStore, useFactory: () => new ConnectPlatformStore(platformPool(3)) },
     {
@@ -164,6 +178,25 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
       inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, ConnectStaffService, ConnectPlatformStore],
       useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, staff: ConnectStaffService, platform: ConnectPlatformStore) =>
         new ConnectCallService(databases, limits, chat, staff, platform),
+    },
+    {
+      // Lịch sử gọi trong hồ sơ khách (W6).
+      provide: ConnectCallHistory,
+      inject: ['CONNECT_DATABASES', ConnectChat, ConnectStaffService],
+      useFactory: (databases: ConnectDatabases, chat: ConnectChat, staff: ConnectStaffService) => new ConnectCallHistory(databases, chat, staff),
+    },
+    {
+      // Họp online với khách (mẫu màn 14, W6): phòng họp là cuộc họp bằng link của chat nội bộ.
+      provide: ConnectMeetings,
+      inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, ConnectStaffService, ConnectPlatformStore, 'CONNECT_RATES'],
+      useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, staff: ConnectStaffService, platform: ConnectPlatformStore, rates: RateStore) =>
+        new ConnectMeetings(databases, limits, chat, staff, platform, rates, portalOriginFromEnv()),
+    },
+    {
+      // Cài đặt "Cuộc gọi & họp online" của công ty và thiết bị mặc định của khách (W6).
+      provide: ConnectGoiHopService,
+      inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectStaffService],
+      useFactory: (databases: ConnectDatabases, limits: ConnectLimits, staff: ConnectStaffService) => new ConnectGoiHopService(databases, limits, staff),
     },
   ],
 })

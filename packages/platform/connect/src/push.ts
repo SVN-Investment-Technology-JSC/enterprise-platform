@@ -399,4 +399,7 @@ export function createZaloCustomerNotifier(platformPool: Pick<Pool, 'query'>, en
 // Gọi thoại/video giữa khách và nhân viên (worker): đổ chuông thiết bị khách và ghi thẻ cuộc gọi vào hội thoại Connect.
 export * from './lib/connect-call-push.js';
 export * from './lib/connect-call-message.js';
-export { CONNECT_CALL_ENDED_EVENT, CONNECT_CALL_PUSH_CANCELLED_EVENT, CONNECT_CALL_PUSH_INCOMING_EVENT } from '@enterprise-platform/contracts-realtime';
+// Gọi nhóm / họp online với khách (W6): lịch sử gọi, biên bản phiên họp, nhắc giờ họp (worker).
+export { CONNECT_CRM_ACTIVITY_EVENT, type ConnectCrmActivityPayload } from './lib/connect-call-log.js';
+export { parseConnectMeetingRoomEnded, recordConnectMeetingSession, sweepConnectMeetingReminders, connectMeetingsReady } from './lib/connect-meeting-worker.js';
+export { CONNECT_CALL_ENDED_EVENT, CONNECT_CALL_PUSH_CANCELLED_EVENT, CONNECT_CALL_PUSH_INCOMING_EVENT, CONNECT_MEETING_ROOM_ENDED_EVENT } from '@enterprise-platform/contracts-realtime';
