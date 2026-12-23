@@ -41,7 +41,7 @@ jest.mock('./presence', () => ({
   lastSeenLabel: () => 'Vừa truy cập',
 }));
 jest.mock('./user-avatar', () => ({ UserAvatar: () => <span /> }));
-jest.mock('./conversation-avatar', () => ({ ConversationAvatar: () => <span /> }));
+jest.mock('./conversation-avatar', () => ({ ConversationAvatar: ({ conversation }: { conversation?: { kind?: string } }) => <span data-testid="conv-avatar" data-kind={conversation?.kind} /> }));
 
 const person = (id: string, fullName: string): ChatPerson => ({ id, fullName, email: `${fullName}@x.vn`, avatarVersion: null }) as ChatPerson;
 const people = [person(ME, 'Tôi'), person(AN, 'Nguyễn An')];
@@ -289,6 +289,28 @@ describe('ConversationList: hội thoại khách (nguồn ngoài) chen vào danh
     fireEvent.change(screen.getByLabelText('Tìm người hoặc nhóm'), { target: { value: 'tuan' } });
     expect(screen.getByText('Anh Tuấn')).toBeTruthy();
     expect(screen.queryByText('Chị Mai')).toBeNull();
+  });
+
+  it('NHÓM khách (nguồn ngoài): dòng có dấu "Nhóm" + biểu tượng nhóm, số chưa đọc, bấm mở qua nguồn (như nhóm từ màn Khách hàng)', () => {
+    const onOpen = jest.fn();
+    const withGroup = {
+      items: [
+        { id: 'g1', title: 'Nhóm dự án POSO', preview: 'Hồ Thọ đã vào nhóm', lastMessageAt: '2026-12-06T01:00:00Z', createdAt: '2026-12-01T01:00:00Z', unreadCount: 5, tag: 'Khách', tagTitle: 'Khách hàng ngoài công ty', kind: 'group' as const },
+      ],
+      activeId: null,
+      onOpen,
+      toolbar: <button type="button" aria-label="Mời khách" />,
+    };
+    render(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} external={withGroup} />);
+    const row = screen.getByText('Nhóm dự án POSO').closest('[role="listitem"]') as HTMLElement;
+    // Dấu "Nhóm" (phân biệt với 1-1) và nhãn "Khách" cùng xuất hiện.
+    expect(within(row).getByText('Nhóm')).toBeTruthy();
+    expect(within(row).getByText('Khách')).toBeTruthy();
+    // Dùng ảnh hội thoại NHÓM (biểu tượng nhóm) chứ không phải ảnh người.
+    expect(within(row).getByTestId('conv-avatar').getAttribute('data-kind')).toBe('group');
+    expect(within(row).getByLabelText('5 tin chưa đọc')).toBeTruthy();
+    fireEvent.click(screen.getByText('Nhóm dự án POSO'));
+    expect(onOpen).toHaveBeenCalledWith('g1');
   });
 });
 

@@ -316,7 +316,11 @@ export class ConnectStaffService {
    * khách mình đã Nhận; chuyển cho người khác thì thôi hiện), hoặc khách mình ĐƯỢC THÊM QUYỀN xem: được chia sẻ đích danh / chia sẻ cho đơn vị mình (còn hạn),
    * được thêm làm thành viên hội thoại; cộng hội thoại 1-1 riêng của mình với khách. Khách chỉ thấy nhờ mức chia sẻ "Toàn công ty"/"Phòng ban" hay Hộp thư chung
    * thì KHÔNG vào danh sách chat (vẫn ở màn Khách hàng). Không lọc trạng thái (bấm "Xong" vẫn còn như chat thường);
-   * khách đã bị xoá thì bỏ; hội thoại tự ẩn thì hiện lại khi có tin mới. Mới nhất trước, tối đa {@link CONNECT_CHAT_LIST_LIMIT}. Nhóm khách vẫn ở màn Khách hàng.
+   * khách đã bị xoá thì bỏ; hội thoại tự ẩn thì hiện lại khi có tin mới. Mới nhất trước, tối đa {@link CONNECT_CHAT_LIST_LIMIT}.
+   *
+   * NHÓM KHÁCH (luật 23/12): nhóm khách MÌNH LÀ THÀNH VIÊN cũng hiện ở đây (nhãn "Khách" + biểu tượng nhóm), đúng theo tập nhóm mà "Đánh dấu đã đọc tất cả" của
+   * danh sách chat đã tính (xem {@link readAll}). Dựa theo THÀNH VIÊN (không phải quyền `connect.group.manage`): người quản lý nhóm vẫn thấy mọi nhóm ở MÀN KHÁCH HÀNG,
+   * còn danh sách chat chỉ là nhóm của chính mình — không rò nhóm mình không tham gia. Nhóm đã giải tán vẫn hiện để đọc lại lịch sử (kèm dấu "Đã giải tán").
    */
   async chatList(p: StaffPrincipal): Promise<StaffConversation[]> {
     await this.requireAccess(p);
@@ -327,12 +331,19 @@ export class ConnectStaffService {
               ca.display_name AS customer_name, ca.status AS customer_status, ca.created_at AS customer_created_at, ca.last_seen_at AS customer_last_seen,
               ip.subject AS phone, (ip.verified_at IS NOT NULL) AS phone_verified, ca.verification AS customer_verification, ca.joined_at AS customer_joined_at, ca.share_level AS customer_share_level, 0 AS unread
          FROM connect_schema.conversations c ${store.CUSTOMER_JOIN}
-        WHERE c.kind = 'direct' AND c.dissolved_at IS NULL AND ca.status IS DISTINCT FROM 'deleted'
-          AND (c.assigned_user_id = $1 OR c.peer_staff_id = $1
-               OR EXISTS (SELECT 1 FROM connect_schema.participants mp WHERE mp.conversation_id = c.id AND mp.participant_type = 'staff' AND mp.participant_id = $1 AND mp.left_at IS NULL)
-               OR (c.peer_staff_id IS NULL AND EXISTS (SELECT 1 FROM connect_schema.customer_shares s WHERE s.customer_id = c.customer_id AND s.revoked_at IS NULL
-                     AND (s.expires_at IS NULL OR s.expires_at > now())
-                     AND ((s.grantee_type = 'user' AND s.grantee_id = $1::uuid) OR (s.grantee_type = 'unit' AND s.grantee_id = ANY($2::uuid[]))))))
+        WHERE ca.status IS DISTINCT FROM 'deleted'
+          AND (
+               -- Hội thoại 1-1 với khách: mình phụ trách / 1-1 riêng / được thêm làm thành viên / được chia sẻ quyền (đích danh hoặc theo đơn vị).
+               (c.kind = 'direct' AND c.dissolved_at IS NULL
+                AND (c.assigned_user_id = $1 OR c.peer_staff_id = $1
+                     OR EXISTS (SELECT 1 FROM connect_schema.participants mp WHERE mp.conversation_id = c.id AND mp.participant_type = 'staff' AND mp.participant_id = $1 AND mp.left_at IS NULL)
+                     OR (c.peer_staff_id IS NULL AND EXISTS (SELECT 1 FROM connect_schema.customer_shares s WHERE s.customer_id = c.customer_id AND s.revoked_at IS NULL
+                           AND (s.expires_at IS NULL OR s.expires_at > now())
+                           AND ((s.grantee_type = 'user' AND s.grantee_id = $1::uuid) OR (s.grantee_type = 'unit' AND s.grantee_id = ANY($2::uuid[])))))))
+               -- Nhóm khách: chỉ nhóm mình đang là thành viên (kể cả nhóm đã giải tán, để đọc lại lịch sử).
+               OR (c.kind = 'group'
+                   AND EXISTS (SELECT 1 FROM connect_schema.participants gp WHERE gp.conversation_id = c.id AND gp.participant_type = 'staff' AND gp.participant_id = $1 AND gp.left_at IS NULL))
+              )
         ORDER BY coalesce(c.last_message_at, c.created_at) DESC LIMIT ${CONNECT_CHAT_LIST_LIMIT}`,
       [p.userId, unitChain],
     );

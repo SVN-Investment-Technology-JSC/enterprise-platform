@@ -369,18 +369,29 @@ export function ConversationList({
                 onOpen={() => external?.onOpen(item.id)}
                 buildMenu={() => buildExternalMenu(item)}
               >
-                <UserAvatar name={item.realTitle ?? item.title} avatarVersion={null} size={38} />
+                {/* Nhóm khách: biểu tượng nhóm (như hội thoại nhóm nội bộ); 1-1: ảnh người. */}
+                {item.kind === 'group' ? (
+                  <ConversationAvatar conversation={{ id: item.id, kind: 'group', peerUserId: null, avatarVersion: null }} size={38} />
+                ) : (
+                  <UserAvatar name={item.realTitle ?? item.title} avatarVersion={null} size={38} />
+                )}
                 <span className={styles.itemText}>
                   <span className={styles.itemTop}>
                     <span className={styles.itemName} title={fullTitle}>
                       {item.title}
                     </span>
-                    {/* Tab Khách hàng: mọi dòng đều là khách, bỏ nhãn cho gọn. */}
+                    {/* Tab Khách hàng: mọi dòng đều là khách, bỏ nhãn "Khách" cho gọn. */}
                     {customersOnly ? null : (
                       <span className={styles.itemTag} title={item.tagTitle}>
                         {item.tag}
                       </span>
                     )}
+                    {/* Nhóm khách: luôn có dấu "Nhóm" để phân biệt với hội thoại 1-1, kể cả ở tab Khách hàng. */}
+                    {item.kind === 'group' ? (
+                      <span className={styles.itemTag} title="Nhóm khách">
+                        Nhóm
+                      </span>
+                    ) : null}
                     {draftExternal !== undefined ? (
                       <span className={styles.itemDraft}>{DRAFT_LABEL}</span>
                     ) : (
