@@ -119,13 +119,13 @@ async function requestCrmCallActivity(
   call: ConnectCallEndedPayload,
   input: { outcome: ConnectCallLogOutcome; durationSeconds: number; customerIds: string[]; staffIds: string[]; assignedUserId: string | null; participants: { type: string; name: string; status: string }[] },
 ): Promise<void> {
-  const enabled = (await db.query<{ on: boolean }>(`SELECT crm_activity_enabled AS on FROM connect_schema.call_settings WHERE id = 1`).catch(() => ({ rows: [] as { on: boolean }[] }))).rows[0]?.on ?? true;
+  const enabled = (await db.query<{ enabled: boolean }>(`SELECT crm_activity_enabled AS enabled FROM connect_schema.call_settings WHERE id = 1`)).rows[0]?.enabled ?? true;
   if (!enabled) return;
   const crm = (
     await db.query<{ crm_customer_id: string }>(
       `SELECT DISTINCT crm_customer_id::text AS crm_customer_id FROM connect_schema.customer_accounts WHERE id = ANY($1::uuid[]) AND crm_customer_id IS NOT NULL`,
       [input.customerIds],
-    ).catch(() => ({ rows: [] as { crm_customer_id: string }[] }))
+    )
   ).rows.map((r) => r.crm_customer_id);
   if (crm.length === 0) return;
   const assignee = input.staffIds[0] ?? call.missedStaffIds[0] ?? input.assignedUserId;
