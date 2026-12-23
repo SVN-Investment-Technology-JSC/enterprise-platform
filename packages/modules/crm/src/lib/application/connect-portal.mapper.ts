@@ -238,6 +238,8 @@ export function toPortalOrderSummary(input: PortalOrderInput): CrmPortalOrderSum
     customerActions: customerActions(order, contract),
     summaryLine: summaryLine(order, stage, progress, delay, contract, pay, deliveredAt, nextDelivery),
     closed: CLOSED.has(order.status),
+    deliveredRatio: Math.round(deliveredRatio(order) * 1000) / 1000,
+    projectId: notice?.projectId ?? null,
     updatedAt: order.updatedAt,
   };
 }
@@ -402,7 +404,6 @@ export function toPortalOrderDetail(input: PortalOrderInput & { readonly documen
     payment: payment(input.order, input.contract),
     deliveries: portalDeliveries(input.order),
     lines: portalLines(input.order),
-    projectId: input.notice?.projectId ?? null,
   };
 }
 

@@ -41,6 +41,7 @@ import { ConnectMessaging, isUuid, requireUuid } from './connect-messaging.js';
 import * as store from './connect-store.js';
 import { ActionLimiter } from './connect-action-limiter.js';
 import { ConnectGroups } from './connect-groups.js';
+import { cardsOfMessages, publicCard, type StoredErpCard } from './connect-crm-store.js';
 import { ConnectScope, type ScopeActor } from './connect-scope.js';
 
 /** Người đang thao tác: nhân viên (đã kiểm quyền xem hộp thư ở tầng gọi) hoặc khách (đã xác thực thẻ khách). */
@@ -104,6 +105,8 @@ export class ConnectChat {
   readonly scope: ConnectScope;
   /** Quản lý nhóm nâng cao (trưởng/phó, thiết lập, duyệt vào nhóm, ghi chú, bình chọn, ảnh nhóm). */
   readonly groups: ConnectGroups;
+  /** Thẻ ERP vừa được dựng vào DTO (W4 làm mới thẻ cũ ở nền khi có người mở hội thoại); vắng = không làm mới. */
+  cardObserver: ((tenantId: string, rows: ReadonlyArray<{ id: string; erp_card: StoredErpCard }>) => void) | null = null;
 
   constructor(
     private readonly databases: ConnectDatabases,
@@ -197,7 +200,7 @@ export class ConnectChat {
              FROM connect_schema.messages m JOIN connect_schema.conversations c ON c.id = m.conversation_id
              LEFT JOIN connect_schema.reads r ON r.conversation_id = m.conversation_id AND r.participant_type = $1 AND r.participant_id = $2
              LEFT JOIN connect_schema.conversation_prefs p ON p.conversation_id = m.conversation_id AND p.participant_type = $1 AND p.participant_id = $2
-            WHERE m.conversation_id = ANY($3::uuid[]) AND m.deleted_at IS NULL AND m.kind = 'text' AND NOT (m.sender_type = $1 AND m.sender_id = $2)
+            WHERE m.conversation_id = ANY($3::uuid[]) AND m.deleted_at IS NULL AND m.kind IN ('text', 'erp_card') AND NOT (m.sender_type = $1 AND m.sender_id = $2)
               AND ($1 = 'customer' OR c.kind = 'group' OR m.sender_type = 'customer')
               AND m.seq > greatest(coalesce(r.last_read_seq, 0), coalesce(p.cleared_seq, 0))
             GROUP BY m.conversation_id`,
@@ -307,7 +310,8 @@ export class ConnectChat {
   private preview(viewer: Viewer, row: store.MessageRow & { attachment_count?: number; has_image?: boolean }): ChatMessagePreview {
     const deleted = row.deleted_at !== null;
     return {
-      id: row.id, senderId: row.sender_id ?? CHAT_MENTION_ALL_ID, kind: row.kind, excerpt: deleted ? '' : row.body.replace(/\s+/g, ' ').slice(0, 120),
+      // `erp_card` đi trên dây như kiểu tin riêng (kiểu chung của chat chưa có giá trị này; xem `isErpCardMessage`); xem trước là chữ dự phòng "[Đơn hàng] DH…".
+      id: row.id, senderId: row.sender_id ?? CHAT_MENTION_ALL_ID, kind: row.kind as ChatMessagePreview['kind'], excerpt: deleted ? '' : row.body.replace(/\s+/g, ' ').slice(0, 120),
       attachmentCount: deleted ? 0 : (row.attachment_count ?? 0), hasImage: deleted ? false : Boolean(row.has_image), isDeleted: deleted,
       systemEvent: (row.system_event as ChatMessagePreview['systemEvent']) ?? null, createdAt: store.iso(row.created_at) as string,
       mentionsMe: row.mentions.includes(viewer.id) || row.mentions.includes(CHAT_MENTION_ALL_ID),
@@ -328,6 +332,10 @@ export class ConnectChat {
     // Tệp của các tin và của tin gốc được trả lời (một lượt): trích dẫn có ảnh thu nhỏ đúng ảnh được trả lời ("Ảnh 3/6").
     const attachments = await store.attachmentsOfMessages(db, [...new Set([...ids, ...[...replies.values()].filter((r) => r.deleted_at === null).map((r) => r.id)])]);
     const pickedFiles = replyIds.length === 0 ? new Map<string, string>() : await store.replyAttachmentIds(db, rows.filter((r) => r.reply_to_id).map((r) => r.id));
+    // Thẻ nghiệp vụ ERP (0071): đọc riêng chỉ khi có tin thẻ; ngữ cảnh nội bộ của thẻ (`_ctx`) không bao giờ ra DTO.
+    const cardIds = rows.filter((r) => r.kind === 'erp_card').map((r) => r.id);
+    const cards = cardIds.length > 0 ? await cardsOfMessages(db, cardIds) : new Map<string, StoredErpCard>();
+    if (cards.size > 0 && this.cardObserver) this.cardObserver(tenantId, [...cards].map(([id, card]) => ({ id, erp_card: card })));
     void viewer;
     return rows.map((row) => {
       const deleted = row.deleted_at !== null;
@@ -335,7 +343,7 @@ export class ConnectChat {
       const byReaction = new Map<ChatReaction, string[]>();
       for (const r of reactions.filter((x) => x.message_id === row.id)) byReaction.set(r.reaction, [...(byReaction.get(r.reaction) ?? []), r.participant_id]);
       return {
-        id: row.id, conversationId: row.conversation_id, senderId: row.sender_id ?? CHAT_MENTION_ALL_ID, kind: row.kind, body: deleted ? '' : row.body, mentions: deleted ? [] : row.mentions,
+        id: row.id, conversationId: row.conversation_id, senderId: row.sender_id ?? CHAT_MENTION_ALL_ID, kind: row.kind as ConnectMessageView['kind'], body: deleted ? '' : row.body, mentions: deleted ? [] : row.mentions,
         replyTo: reply
           ? buildChatReplyPreview(
               { id: reply.id, senderId: reply.sender_id ?? CHAT_MENTION_ALL_ID, body: reply.body, isDeleted: reply.deleted_at !== null, attachments: attachments.get(reply.id) ?? [] },
@@ -348,6 +356,7 @@ export class ConnectChat {
         ...(row.sticker_id && !deleted ? { sticker: row.sticker_id } : {}),
         ...(row.location_meta && !deleted ? { location: { lat: row.location_meta.lat, lng: row.location_meta.lng, accuracy: row.location_meta.accuracy ?? null, label: row.location_meta.label ?? null, startedAt: store.iso(row.created_at) as string, updatedAt: store.iso(row.created_at) as string, liveUntil: null, endedAt: null, live: false, distanceMeters: 0 } } : {}),
         ...(row.kind === 'call' && row.call_meta ? { call: row.call_meta as unknown as NonNullable<ConnectMessageView['call']> } : {}),
+        ...(row.kind === 'erp_card' && cards.has(row.id) && !deleted ? { erpCard: publicCard(cards.get(row.id)) } : {}),
         systemEvent: (row.system_event as ConnectMessageView['systemEvent']) ?? null, clientId: null, isEdited: row.edited_at !== null, isDeleted: deleted,
         createdAt: store.iso(row.created_at) as string, updatedAt: store.iso(row.updated_at) as string, senderType: row.sender_type, senderName: row.sender_name, seq: Number(row.seq),
       };
@@ -531,6 +540,7 @@ export class ConnectChat {
       const row = await this.ownMessage(tenantId, viewer, messageId, db);
       this.assertActive(row.access);
       if (row.kind === 'call') throw new ConflictException('Không sửa được thẻ cuộc gọi.');
+      if (row.kind === 'erp_card') throw new ConflictException('Không sửa được thẻ ERP.');
       if (row.deleted_at || row.sender_type !== viewer.type || row.sender_id !== viewer.id) throw new ForbiddenException('Chỉ sửa được tin của chính mình.');
       if (Date.now() - new Date(row.created_at).getTime() > CHAT_EDIT_WINDOW_MINUTES * 60_000) throw new ConflictException(`Chỉ sửa được tin trong ${CHAT_EDIT_WINDOW_MINUTES} phút sau khi gửi.`);
       const members = new Set((await store.activeParticipants(db, row.conversation_id)).map((p) => p.participant_id));

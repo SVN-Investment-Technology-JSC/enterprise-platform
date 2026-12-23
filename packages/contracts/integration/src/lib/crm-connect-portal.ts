@@ -141,6 +141,14 @@ function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
 
+/** Tính lại % tiến độ và con số đầu dòng phụ khi biết tiến độ dự án Workspace gắn với đơn. */
+export function applyProjectProgress<T extends Pick<CrmPortalOrderSummary, 'stage' | 'deliveredRatio' | 'progressPercent' | 'summaryLine'>>(summary: T, projectPercent: number | null | undefined): T {
+  if (projectPercent === null || projectPercent === undefined) return summary;
+  const progressPercent = crmOrderProgress({ stage: summary.stage, deliveredRatio: summary.deliveredRatio, projectPercent });
+  const summaryLine = summary.summaryLine.replace(/^\d+%/, `${progressPercent}%`);
+  return { ...summary, progressPercent, summaryLine };
+}
+
 /** Số ngày trễ (>= 0) giữa ngày dự kiến `planned` (yyyy-mm-dd) và `today` (yyyy-mm-dd). */
 export function crmLateDays(planned: string | null | undefined, today: string): number {
   if (!planned) return 0;
@@ -250,6 +258,10 @@ export interface CrmPortalOrderSummary {
   readonly summaryLine: string;
   /** Đơn đã đóng (Hoàn tất / Huỷ). */
   readonly closed: boolean;
+  /** Tỉ lệ đã giao theo số lượng (0..1): Connect tính lại % khi có tiến độ dự án Workspace (`applyProjectProgress`). */
+  readonly deliveredRatio: number;
+  /** Dự án Workspace gắn với đơn (nhân viên gắn ở bảng điều khiển). Connect đọc tiến độ rồi XOÁ trường này trước khi trả cho khách. */
+  readonly projectId: string | null;
   readonly updatedAt: string;
 }
 
@@ -349,8 +361,6 @@ export interface CrmPortalOrderDetail extends CrmPortalOrderSummary {
   readonly payment: CrmPortalPayment;
   readonly deliveries: readonly CrmPortalDelivery[];
   readonly lines: readonly CrmPortalOrderLine[];
-  /** Dự án Workspace gắn với đơn (nhân viên gắn ở bảng điều khiển); chỉ id để Connect đọc tiến độ. */
-  readonly projectId: string | null;
 }
 
 export interface CrmPortalOrderPage {
@@ -442,7 +452,6 @@ export interface CrmConnectProfile {
 
 export interface CrmConnectDashboardOrder extends CrmPortalOrderSummary {
   readonly ownerUserId: string;
-  readonly projectId: string | null;
 }
 
 export interface CrmConnectDashboardAlert {

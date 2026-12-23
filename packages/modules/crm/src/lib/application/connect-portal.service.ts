@@ -341,7 +341,6 @@ export class ConnectPortalService {
     const orders: CrmConnectDashboardOrder[] = details.map((order, index) => ({
       ...toPortalOrderSummary({ order, contract: contracts[index], notice: notices.get(order.id) ?? null, ownerName: names.get(order.ownerUserId) ?? null, today }),
       ownerUserId: order.ownerUserId,
-      projectId: notices.get(order.id)?.projectId ?? null,
     }));
     const ledger = this.canSeeReceivable(actor) ? await this.deps.receivables.ledger(actor.tenantId, ALL, id, today) : undefined;
     const alerts: CrmConnectDashboardAlert[] = [];

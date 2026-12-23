@@ -70,6 +70,8 @@ export interface ConnectErpCard {
   } | null;
   /** Màu nền thẻ: mặc định xanh nhạt; 'warning' cho sự cố/bảo trì như mẫu màn 17; 'success' cho hợp đồng đã ký (màn 27). */
   readonly accent?: 'default' | 'warning' | 'success' | 'pink';
+  /** Ảnh minh hoạ (thẻ thông báo khuyến mãi): URL https do nhân viên nhập; vắng = không ảnh. */
+  readonly imageUrl?: string | null;
   readonly updatedAt: string;
 }
 

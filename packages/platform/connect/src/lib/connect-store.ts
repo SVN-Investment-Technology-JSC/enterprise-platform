@@ -393,7 +393,24 @@ export async function redeemInvitation(db: Db, invitationId: string, accountId: 
   );
   if ((updated.rowCount ?? 0) !== 1) return 'unusable';
   await db.query(`INSERT INTO connect_schema.invitation_redemptions (invitation_id, account_id, ip) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [invitationId, accountId, ip ?? null]);
+  await copyInvitationCrmLink(db, invitationId, accountId);
   return 'redeemed';
+}
+
+/**
+ * Lời mời gắn sẵn khách hàng CRM (mẫu màn 1, cột 0071): khách vào bằng lời mời thì chép liên kết + quyền cổng sang tài khoản, CHỈ khi tài khoản chưa gắn
+ * (không ghi đè liên kết nhân viên đã chỉnh). DB chưa có cột thì bỏ qua (đọc danh mục, không làm hỏng giao dịch).
+ */
+export async function copyInvitationCrmLink(db: Db, invitationId: string, accountId: string): Promise<void> {
+  if (!(await hasColumn(db, 'customer_invitations', 'crm_customer_id')) || !(await hasColumn(db, 'customer_accounts', 'crm_customer_id'))) return;
+  await db.query(
+    `UPDATE connect_schema.customer_accounts a
+        SET crm_customer_id = i.crm_customer_id, crm_contact_id = i.crm_contact_id,
+            portal_permissions = coalesce(i.portal_permissions, a.portal_permissions), updated_at = now()
+       FROM connect_schema.customer_invitations i
+      WHERE i.id = $1 AND a.id = $2 AND i.crm_customer_id IS NOT NULL AND a.crm_customer_id IS NULL`,
+    [invitationId, accountId],
+  );
 }
 
 /** `createdBy` khác null: chỉ lời mời do người đó tạo (nhân viên không xem tất cả thì không thấy tên khách trong lời mời của người khác). */
@@ -574,7 +591,8 @@ export interface MessageRow {
   readonly body: string;
   readonly created_at: Date;
   readonly deleted_at: Date | null;
-  readonly kind: 'text' | 'system' | 'call';
+  /** `erp_card`: thẻ nghiệp vụ ERP (0071); nội dung đọc riêng ở `connect-crm-store.cardsOfMessages`. */
+  readonly kind: 'text' | 'system' | 'call' | 'erp_card';
   readonly reply_to_id: string | null;
   readonly mentions: string[];
   readonly system_event: Record<string, unknown> | null;
