@@ -49,6 +49,21 @@ export interface ObjectApprovalInfo {
   readonly canSubmit: boolean;
 }
 
+/** Một người (hoặc chức danh, đơn vị khi không xác định được người) đang phải duyệt. */
+export interface ApprovalWaitingApprover {
+  /** Có thì màn hình lấy tên theo danh bạ; `label` là tên dự phòng. */
+  readonly userId: string | null;
+  readonly label: string | null;
+}
+
+/** Báo giá, hợp đồng, đơn bán đang chờ ai duyệt (`GET .../approval-waiting`). */
+export interface ApprovalWaiting {
+  /** `DIRECT`: duyệt trực tiếp trong CRM, `approvers` là cấp trên gần nhất của người trình (người khác có quyền vẫn duyệt được). */
+  readonly source: 'PROCEDURE' | 'DIRECT';
+  readonly stepName: string | null;
+  readonly approvers: readonly ApprovalWaitingApprover[];
+}
+
 export function isApprovalFlowKind(value: unknown): value is ApprovalFlowKind {
   return typeof value === 'string' && (APPROVAL_FLOW_KINDS as readonly string[]).includes(value);
 }

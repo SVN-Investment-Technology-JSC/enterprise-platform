@@ -343,6 +343,23 @@ export interface ProcedureClient {
   stepOverview?(tenantId: string, instanceId: string): Promise<ProcedureStepOverview | undefined>;
 }
 
+/** Chủ thể đang được chờ ở bước hiện tại: `user`, `position`, `organization_unit`... */
+export interface ProcedureStepAssignee {
+  readonly subjectType: string;
+  readonly subjectId: string;
+  readonly label: string | null;
+}
+
+export interface ProcedureCurrentStep {
+  readonly instanceId: string;
+  readonly status: string;
+  readonly currentStepName?: string | null;
+  /** Nhãn đã cấu hình, nối bằng dấu phẩy; có thể là tên chức danh. */
+  readonly currentAssigneeName?: string | null;
+  /** Vắng khi Quy trình là bản cũ chưa trả trường này. */
+  readonly currentAssignees?: readonly ProcedureStepAssignee[];
+}
+
 /**
  * Hồ sơ người dùng đang được Quy trình giao xử lý (`POST /v1/internal/instances/actionable`, tối đa 100 mã mỗi lần).
  * Quy trình là nơi duy nhất quyết định người duyệt từng bước.
@@ -356,7 +373,7 @@ export interface ProcedureActionableReader {
   instanceStatuses?(
     tenantId: string,
     ids: readonly string[],
-  ): Promise<readonly { readonly instanceId: string; readonly status: string; readonly currentStepName?: string | null; readonly currentAssigneeName?: string | null }[]>;
+  ): Promise<readonly ProcedureCurrentStep[]>;
 }
 
 /** Tạo phiên Quy trình cho liên kết vừa ghi (sau commit); lỗi được ghi vào liên kết để worker thử lại. */
