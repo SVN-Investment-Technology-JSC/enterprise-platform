@@ -28,6 +28,7 @@ import { ConnectCallCard } from './call/connect-call-card';
 import { StaffForwardDialog } from './staff-forward';
 import { Avatar } from './ui-parts';
 import { retainViewing } from './viewing';
+import { useThreadWork } from './work/work-thread';
 
 const REFRESH_FALLBACK_MS = 20_000;
 /** Nhảy tới tin cũ chưa tải: tải lùi tối đa chừng này trang rồi mới bỏ cuộc. */
@@ -56,6 +57,10 @@ interface Props {
    */
   readonly header?: ReactNode | ((tools: StaffThreadTools) => ReactNode);
   readonly onChanged?: () => void;
+  /** Mở một hội thoại khác (chat phiếu vừa tạo từ "⚡ Biến thành…"); vắng thì chip phiếu mở bản ghi trong ERP. */
+  readonly onOpenConversation?: (conversationId: string) => void;
+  /** Cuộn tới và làm nổi tin này khi mở (Hub "Liên kết từ chat" mở đúng đoạn chat gốc). */
+  readonly focusMessageId?: string | null;
 }
 
 /**
@@ -63,7 +68,7 @@ interface Props {
  * ghim (thanh tin ghim), tìm tin, chuyển tiếp (chỉ sang hội thoại khách khác), nhắc tên @, "đang nhập", nháp theo từng hội thoại, kéo thả tệp vào cả khung,
  * nhãn dán/emoji như chat nội bộ. Nhóm đã giải tán: chỉ xem lại, không gửi/thao tác tin. Cổng KHÁCH vẫn dùng `ConnectThread`.
  */
-export function StaffChatThread({ backend, conversationId, meId, title, onBack, headerExtra, header, onChanged }: Props) {
+export function StaffChatThread({ backend, conversationId, meId, title, onBack, headerExtra, header, onChanged, onOpenConversation, focusMessageId }: Props) {
   const [data, setData] = useState<ConnectMessagePage>();
   const [older, setOlder] = useState<ConnectMessageView[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -326,6 +331,15 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
     [backend, conversationId],
   );
   const toggleSearch = useCallback(() => setSearching((value) => !value), []);
+  // "⚡ Biến thành…" (W5): mục menu của tin, tô viền gợi ý, chip bản ghi đã tạo, hộp thoại tạo.
+  const work = useThreadWork({ conversationId, refreshKey: data?.messages.length ?? 0, onOpenConversation });
+  // Mở từ Hub "Liên kết từ chat": tới đúng tin gốc một lần sau khi tải trang tin đầu.
+  const focused = useRef<string | null>(null);
+  useEffect(() => {
+    if (!data || !focusMessageId || focused.current === `${conversationId}:${focusMessageId}`) return;
+    focused.current = `${conversationId}:${focusMessageId}`;
+    void jumpTo(focusMessageId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.'));
+  }, [data, focusMessageId, conversationId, jumpTo]);
 
   // Tên người đang nhập: tên máy chủ gửi kèm (nhân viên), không có thì tra đúng người (loại + mã) trong hội thoại.
   const typingNames = [...typers.entries()].map(([id, value]) => {
@@ -380,7 +394,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
           const prev = messages[index - 1];
           const next = messages[index + 1];
           const lastMine = mine && !messages.slice(index + 1).some((x) => x.senderId === meId && x.kind !== 'system');
-          return (
+          return work.decorate(m, mine, (
             <MessageBubble
               key={m.id}
               message={m}
@@ -413,6 +427,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
                 window.open(url, '_blank', 'noopener,noreferrer');
               }}
               editWindowMinutes={CHAT_EDIT_WINDOW_MINUTES}
+              extraMenuItems={work.menuItems}
               renderAvatar={(id) => (customerIds.has(id) ? <Avatar seed={id} name={nameOf(id)} size={30} /> : undefined)}
               renderAttachments={(message, pending) => {
                 const album = message.attachments.filter((a) => a.isImage).length > 1;
@@ -434,7 +449,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
                 );
               }}
             />
-          );
+          ));
         })}
         <div ref={bottom} />
       </div>
@@ -502,6 +517,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
           {dissolved ? 'Nhóm đã giải tán: chỉ xem lại được lịch sử, không gửi tin được nữa.' : 'Chỉ trưởng nhóm và phó nhóm được gửi tin.'}
         </div>
       ) : null}
+      {work.dialog}
       {forwarding ? (
         <StaffForwardDialog
           conversationId={conversationId}

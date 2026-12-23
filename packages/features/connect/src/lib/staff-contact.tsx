@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { staffApi } from './connect-api';
 import { Avatar, copyText, Dialog, Hint, localPhone, useQr } from './ui-parts';
 import ui from './ui.module.css';
+import { WorkSettingsSection } from './work/work-settings';
 
 export { Hint } from './ui-parts';
 
@@ -390,6 +391,8 @@ export function SettingsDialog({ caps, onClose }: { caps: ConnectStaffCapabiliti
             <label className={ui.switchRow}><input type="checkbox" checked={value.notifyOwnerOnDm} onChange={(e) => void save({ notifyOwnerOnDm: e.target.checked })} /> Báo người phụ trách khi có người nhắn riêng</label>
             <label className={ui.switchRow}><input type="checkbox" checked={value.customerPushPreview} onChange={(e) => void save({ customerPushPreview: e.target.checked })} /> Thông báo cho khách hiện nội dung tin <Hint text="Tắt: khách chỉ thấy có tin mới. Khách tự tắt được riêng." /></label>
           </div>
+          <div className={ui.divider} />
+          <WorkSettingsSection />
         </>
       ) : null}
       {error ? <p className={ui.err} role="alert">{error}</p> : null}

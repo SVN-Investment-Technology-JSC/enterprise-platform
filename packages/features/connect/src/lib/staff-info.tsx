@@ -30,6 +30,7 @@ import { SharedSections } from './shared-sections';
 import { GroupDialog, PersonPicker, ReentryDialog, ResendDialog, SHARE_LABELS } from './staff-contact';
 import { Avatar, copyText, Hint, maskPhone } from './ui-parts';
 import ui from './ui.module.css';
+import { WorkTicketSection } from './work/work-ticket';
 
 type Access = Awaited<ReturnType<typeof staffApi.access>>;
 
@@ -265,6 +266,9 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
           </ChatInfoFields>
         </ChatInfoSection>
       ) : null}
+
+      {/* Hồ sơ ERP: bản ghi tạo từ chat này + nút "Tạo ticket từ chat" (W5, mẫu màn 7); tự ẩn khi không có quyền. */}
+      <WorkTicketSection conversationId={conversation.id} onOpenConversation={onOpen} />
 
       {caps.canManage ? (
         <ChatInfoSection title="Ghi chú nội bộ">

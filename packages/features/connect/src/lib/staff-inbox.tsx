@@ -5,7 +5,7 @@
 import './call/staff-calls';
 
 import { inboxState, type ConnectInboxCounts, type ConnectLabel, type ConnectStaffCapabilities, type InboxTab, type StaffConversation, type StaffCustomer } from '@enterprise-platform/contracts-connect';
-import { ArrowLeft, Check, Info, MoreHorizontal, Phone, Plus, RotateCcw, Search, Settings, Users, Video } from 'lucide-react';
+import { ArrowLeft, Check, Info, Link2, MoreHorizontal, Phone, Plus, RotateCcw, Search, Settings, Users, Video } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useConnectCallHandler, type ConnectCallHandler } from './call-slot';
 import { createBackend, staffApi } from './connect-api';
@@ -20,6 +20,8 @@ import { GroupDialog, SettingsDialog } from './staff-contact';
 import { StaffInfo } from './staff-info';
 import { Avatar, shortTime } from './ui-parts';
 import ui from './ui.module.css';
+import { WorkHub } from './work/work-hub';
+import { useWorkCapabilities } from './work/work-state';
 
 const TABS: ReadonlyArray<{ key: InboxTab; label: string }> = [
   { key: 'mine', label: 'Của tôi' },
@@ -39,7 +41,9 @@ interface Props {
   readonly meName?: string;
   readonly initialConversationId?: string;
   /** Điểm vào từ tìm nhanh/menu: tab (`mine|waiting|all|done`), hộp "Mời khách" hoặc Cài đặt (chỉ mở khi có quyền). `customers` (cũ) = tab Tất cả. */
-  readonly initialView?: 'chats' | 'customers' | 'invite' | 'settings' | InboxTab;
+  readonly initialView?: 'chats' | 'customers' | 'invite' | 'settings' | 'links' | InboxTab;
+  /** Mở hội thoại `initialConversationId` và cuộn tới đúng tin này (bấm dòng ở Hub "Liên kết từ chat", thông báo). */
+  readonly initialMessageId?: string;
   /** Nút gọi trong đầu khung chat (phần gọi thật làm ở nơi khác). Thiếu thì dùng hàm đã đăng ký (`registerConnectCallHandler`), rồi tới "Gọi" bằng link họp. */
   readonly onCall?: ConnectCallHandler;
   /** Trang `/customers` riêng (không phải tab trong khung chat): trong trợ lý máy tính thì báo app hội thoại đang mở (`useDesktopActiveConversation`). */
@@ -58,7 +62,7 @@ function useStable<T extends (...args: never[]) => unknown>(fn: T): T {
  * (tên, phụ trách, trạng thái, Nhận / Xong, gọi, thông tin) · thông tin khách. Khung hẹp: cột thông tin thành ngăn trượt; rất hẹp: một cột có nút quay lại.
  * Mọi nút ẩn/hiện theo `capabilities`; quyền thật kiểm ở API.
  */
-export function CustomerInbox({ meId, meName, initialConversationId, initialView, onCall, reportDesktopActive = false }: Props) {
+export function CustomerInbox({ meId, meName, initialConversationId, initialMessageId, initialView, onCall, reportDesktopActive = false }: Props) {
   const backend = useMemo(() => createBackend('staff'), []);
   const registered = useConnectCallHandler('staff');
   const [caps, setCaps] = useState<ConnectStaffCapabilities>();
@@ -83,6 +87,10 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
   const entryHandled = useRef(false);
   const [more, setMore] = useState(false);
   const moreRef = useRef<HTMLSpanElement>(null);
+  // Hub "Liên kết từ chat" (W5) thay cột danh sách khi bật; bấm dòng mở đúng tin gốc.
+  const work = useWorkCapabilities();
+  const [pane, setPane] = useState<'chats' | 'links'>(initialView === 'links' ? 'links' : 'chats');
+  const [focus, setFocus] = useState<string | undefined>(initialMessageId);
   // Menu "Thêm" đóng khi bấm ra ngoài.
   useEffect(() => {
     if (!more) return undefined;
@@ -222,6 +230,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
               <input aria-label="Tìm khách theo tên hoặc số điện thoại" placeholder="Tìm tên, SĐT" value={search} onChange={(e) => setSearch(e.target.value)} />
             </label>
             {caps.canInvite ? <button type="button" className={`${ui.btn} ${ui.sm} ${ui.primary}`} onClick={() => setDialog('invite')}><Plus size={15} /> Mời khách</button> : null}
+            {work ? <button type="button" className={`${ui.icon} ${pane === 'links' ? '' : ui.iconMuted}`} aria-label="Liên kết từ chat" title="Liên kết từ chat: công việc, dự án, hợp đồng, hoá đơn, sự cố, hỗ trợ tạo từ tin nhắn" aria-pressed={pane === 'links'} onClick={() => setPane(pane === 'links' ? 'chats' : 'links')}><Link2 size={18} /></button> : null}
             {caps.canManageGroups || caps.canConfigure ? (
               <span style={{ position: 'relative' }} ref={moreRef}>
                 <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Thêm" title="Thêm" aria-expanded={more} onClick={() => setMore((v) => !v)}><MoreHorizontal size={18} /></button>
@@ -234,6 +243,10 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
               </span>
             ) : null}
           </div>
+          {pane === 'links' && work ? (
+            <WorkHub onOpen={(link) => { setFocus(link.messageId ?? undefined); setTab('all'); open(link.conversationId); }} />
+          ) : (
+          <>
           <div className={ui.chips} role="tablist" aria-label="Lọc khách">
             {tabs.map((t) => (
               <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={ui.chip} onClick={() => setTab(t.key)}>
@@ -281,12 +294,14 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
               </>
             ) : null}
           </div>
+          </>
+          )}
         </aside>
 
         <main className={ui.chat} aria-label="Khung chat">
           {active && detail ? (
             <div className={styles.vars} style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateRows: 'minmax(0, 1fr)', background: 'var(--bg)' }}>
-              <StaffChatThread key={`${active}:${threadVersion}`} backend={backend} conversationId={active} meId={meId} title={detailName} header={header} onChanged={reload} />
+              <StaffChatThread key={`${active}:${threadVersion}`} backend={backend} conversationId={active} meId={meId} title={detailName} header={header} onChanged={reload} onOpenConversation={open} focusMessageId={focus} />
             </div>
           ) : (
             <div className={ui.empty} style={{ margin: 'auto' }}>{active ? 'Đang tải…' : 'Chọn một khách để trò chuyện'}</div>
