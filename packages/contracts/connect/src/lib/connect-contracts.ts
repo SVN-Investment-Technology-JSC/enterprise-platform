@@ -354,6 +354,8 @@ export interface ConnectMessageView extends ChatMessageView {
   readonly seq: number;
   /** Tin `kind: 'erp_card'`: thẻ nghiệp vụ ERP (xem `connect-erp-card.ts`). */
   readonly erpCard?: ConnectErpCard | null;
+  /** Người xem đã lưu tin này ("⭐ Lưu tin nhắn", xem `connect-message-actions.ts`); vắng = chưa lưu / máy chủ cũ. */
+  readonly saved?: boolean;
 }
 
 export interface ConnectMessagePage extends Omit<ChatMessagePage, 'conversation' | 'messages'> {

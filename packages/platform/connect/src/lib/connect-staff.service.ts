@@ -6,6 +6,7 @@ import {
   CONNECT_LIMIT_CUSTOMERS,
   CONNECT_LIMIT_FILE_MB,
   CONNECT_LIMIT_STORAGE_MB,
+  CONNECT_MESSAGE_PERMISSIONS,
   CONNECT_PERMISSIONS,
   cleanDisplayName,
   cleanMessageText,
@@ -353,7 +354,7 @@ export class ConnectStaffService {
   }
 
   viewerOf(p: StaffPrincipal): Viewer {
-    return { type: 'staff', id: p.userId, name: p.displayName, groupAdmin: staffCan(p, CONNECT_PERMISSIONS.groupManage), scope: this.scopeActor(p) };
+    return { type: 'staff', id: p.userId, name: p.displayName, groupAdmin: staffCan(p, CONNECT_PERMISSIONS.groupManage), scope: this.scopeActor(p), recallLate: staffCan(p, CONNECT_MESSAGE_PERMISSIONS.recallLate) };
   }
 
   /** Cổng vào lõi chat cho nhân viên: tính năng bật + quyền xem hộp thư; hội thoại cụ thể do `chat.access` kiểm (nhóm: thành viên hoặc quản lý nhóm). */

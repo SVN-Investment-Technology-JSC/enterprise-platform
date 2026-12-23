@@ -196,6 +196,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0070-connect-ten-goi-nho-mat-khau', path: 'tenant/core/0070-connect-ten-goi-nho-mat-khau.sql' },
   // SVN Connect theo mẫu khách hàng: gắn tài khoản khách với khách hàng/người liên hệ CRM, quyền trong cổng khách (chỉ thêm cột).
   { version: '0071-connect-khach-crm-quyen', path: 'tenant/core/0071-connect-khach-crm-quyen.sql' },
+  // SVN Connect: lưu tin, xoá với tôi, mẫu trả lời nhanh, thời hạn thu hồi theo công ty (chỉ thêm bảng mới và cột có mặc định).
+  { version: '0074-connect-luu-an-tin-mau-tra-loi', path: 'tenant/core/0074-connect-luu-an-tin-mau-tra-loi.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

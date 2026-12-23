@@ -16,6 +16,8 @@ import { ConnectInternalController } from './connect-internal.controller.js';
 import { ConnectCallController } from './connect-call.controller.js';
 import { ConnectCallService } from './connect-call.service.js';
 import { ConnectMessaging } from './connect-messaging.js';
+import { ConnectCustomerMessageController, ConnectStaffMessageController } from './connect-message-actions.controller.js';
+import { ConnectMessageActions } from './connect-message-actions.service.js';
 import { ConnectOtpService, type CaptchaGate, type ChannelAvailability } from './connect-otp.service.js';
 import { ConnectPasswordService } from './connect-password.service.js';
 import { ConnectPlatformStore } from './connect-platform-store.js';
@@ -46,7 +48,7 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
  */
 @Module({
   imports: [PlatformIdentityModule],
-  controllers: [ConnectCustomerController, ConnectStaffController, ConnectAdminController, ConnectInternalController, ConnectCallController],
+  controllers: [ConnectCustomerController, ConnectStaffController, ConnectAdminController, ConnectInternalController, ConnectCallController, ConnectCustomerMessageController, ConnectStaffMessageController],
   providers: [
     { provide: ConnectPlatformStore, useFactory: () => new ConnectPlatformStore(platformPool(3)) },
     {
@@ -157,6 +159,12 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
       inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, 'CONNECT_STORAGE', 'CONNECT_SCANNER', ZaloOaService],
       useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, storage: ConnectStorage, scanner: FileScanner, zalo: ZaloOaService) =>
         new ConnectStaffService(databases, limits, chat, storage, scanner, portalOriginFromEnv(), zalo),
+    },
+    {
+      // Thao tác tin nhắn (mẫu màn 12): lưu tin, xoá với tôi, đánh dấu chưa đọc từ một tin, tìm trên mọi hội thoại, mẫu trả lời nhanh, thời hạn thu hồi.
+      provide: ConnectMessageActions,
+      inject: ['CONNECT_DATABASES', ConnectChat, 'CONNECT_RATES'],
+      useFactory: (databases: ConnectDatabases, chat: ConnectChat, rates: RateStore) => new ConnectMessageActions(databases, chat, rates),
     },
     {
       // Gọi thoại/video giữa khách và nhân viên: realtime-api hỏi ai gọi được ai (ERP-local/connect-goi-hop-dong.md).
