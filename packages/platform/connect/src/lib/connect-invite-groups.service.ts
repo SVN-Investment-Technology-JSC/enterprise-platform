@@ -79,6 +79,7 @@ const DEFAULT_COLLEAGUE_USES = 10;
 const MAX_REPORT_REASON = 500;
 
 const iso = (value: unknown): string | null => (value ? new Date(value as string).toISOString() : null);
+const inviterKind = (value: unknown): ConnectInviterRef['kind'] | null => (value === 'staff' || value === 'customer' || value === 'company_link' ? value : null);
 const invitationState = (row: { revoked_at: unknown; expires_at: unknown; max_uses: number | null; used_count: number }): 'active' | 'expired' | 'revoked' | 'used_up' =>
   row.revoked_at ? 'revoked' : new Date(row.expires_at as string).getTime() <= Date.now() ? 'expired' : row.max_uses !== null && row.used_count >= row.max_uses ? 'used_up' : 'active';
 
@@ -666,8 +667,8 @@ export class ConnectInviteGroups {
     )).rows;
     const staffNames = await store.staffNames(db, rows.filter((r) => r.participant_type === 'staff').map((r) => r.participant_id));
     return rows.map((r) => {
-      const kind = r.t.invited_by_type;
-      const invitedBy = kind === 'staff' || kind === 'customer' || kind === 'company_link' ? { kind, id: typeof r.t.invited_by_id === 'string' ? r.t.invited_by_id : null } : null;
+      const kind = inviterKind(r.t.invited_by_type);
+      const invitedBy = kind ? { kind, id: typeof r.t.invited_by_id === 'string' ? r.t.invited_by_id : null } : null;
       const via = r.t.invited_via;
       return {
         type: r.participant_type, id: r.participant_id, displayName: r.participant_type === 'staff' ? (staffNames.get(r.participant_id) ?? 'Nhân viên') : (r.display_name ?? 'Khách'),
@@ -680,7 +681,7 @@ export class ConnectInviteGroups {
   async memberTree(tenantId: string, viewer: Viewer, id: unknown): Promise<ConnectMemberTree> {
     const { access, db, raw } = await this.group(tenantId, viewer, id);
     const members = await this.traceMembers(db, access.conversation.id);
-    const founderKind = raw.created_by_type === 'customer' || raw.created_by_type === 'staff' ? raw.created_by_type : null;
+    const founderKind: 'staff' | 'customer' | null = raw.created_by_type === 'customer' ? 'customer' : raw.created_by_type === 'staff' ? 'staff' : null;
     const founder = founderKind && typeof raw.created_by === 'string' ? { type: founderKind, id: raw.created_by } : null;
     const pendingRows = access.admin
       ? (await db.query<{ customer_id: string; display_name: string; requested_at: Date; t: Record<string, unknown> }>(
@@ -690,10 +691,10 @@ export class ConnectInviteGroups {
         )).rows
       : [];
     const pending = pendingRows.map((r) => {
-      const kind = r.t.invited_by_type;
+      const kind = inviterKind(r.t.invited_by_type);
       return {
         customerId: r.customer_id, displayName: r.display_name, requestedAt: iso(r.requested_at) as string,
-        invitedBy: kind === 'staff' || kind === 'customer' || kind === 'company_link' ? { kind, id: typeof r.t.invited_by_id === 'string' ? r.t.invited_by_id : null } : null,
+        invitedBy: kind ? { kind, id: typeof r.t.invited_by_id === 'string' ? r.t.invited_by_id : null } : null,
         via: (r.t.invited_via === 'qr' || r.t.invited_via === 'code' || r.t.invited_via === 'link' ? r.t.invited_via : null) as ConnectInviteVia | null,
       };
     });

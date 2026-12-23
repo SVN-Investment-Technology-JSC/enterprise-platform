@@ -82,7 +82,7 @@ export async function sweepConnectGroupEventReminders(pool: ConnectEventSweepPoo
             AND NOT EXISTS (SELECT 1 FROM connect_schema.group_event_rsvps r WHERE r.event_id = $2 AND r.participant_type = p.participant_type AND r.participant_id = p.participant_id AND r.response = 'no')`,
         [row.conversation_id, row.id],
       )).rows;
-      const text = reminderText(row, row.next_at, offset);
+      const text = reminderText({ type: row.type, title: row.title, timeLabel: row.time_label, place: row.place }, row.next_at, offset);
       const customers = members.filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);
       const staff = members.filter((m) => m.participant_type === 'staff').map((m) => m.participant_id);
       if (customers.length > 0) await writeNotice(client, tenantId, { conversationId: row.conversation_id, kind: 'event', actorName: row.group_title ?? 'Nhóm', groupTitle: row.group_title, text, customerRecipientIds: customers });
