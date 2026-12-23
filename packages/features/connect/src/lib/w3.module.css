@@ -1,0 +1,85 @@
+/*
+ * Giao diện phần W3 (mẫu màn 5, 6, 20–24): mời đồng nghiệp, nhóm mới, link nhóm có truy vết, lời mời nhóm, cây người mời, sự kiện.
+ * Phía KHÁCH (`.cx`) dùng ĐÚNG bảng màu của mẫu (CONNECT_CUSTOMER_THEME: xanh #0b5ed7, thẻ #eef2ff/#c7d2fe, nhãn xanh lá/xanh dương...).
+ * Phía NHÂN VIÊN (`.sx`) giữ màu của giao diện ERP (biến `--c-*` của connect.module.css, có giá trị dự phòng).
+ */
+.cx {
+  --w3-primary: #0b5ed7; --w3-primary-ink: #ffffff; --w3-navy: #0f2a5c; --w3-surface: #ffffff; --w3-text: #1f2937; --w3-muted: #6b7280; --w3-line: #eeeeee;
+  --w3-input-line: #d1d5db; --w3-input-bg: #f1f5f9; --w3-card-bg: #eef2ff; --w3-card-line: #c7d2fe; --w3-badge: #ef4444; --w3-danger: #dc2626;
+  --w3-warn-bg: #fef3c7; --w3-warn-line: #f59e0b; --w3-warn-text: #92400e; --w3-green-bg: #dcfce7; --w3-green-text: #166534; --w3-blue-bg: #dbeafe; --w3-blue-text: #1e40af;
+  --w3-pink-bg: #fdf2f8; --w3-pink-line: #f9a8d4; --w3-av-blue: #93c5fd; --w3-av-blue-ink: #1e3a8a; --w3-av-green: #bbf7d0; --w3-av-green-ink: #14532d; --w3-av-orange: #fed7aa; --w3-av-orange-ink: #7c2d12;
+  font-family: 'Segoe UI', Arial, system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  .cx {
+    --w3-surface: #161e2a; --w3-text: #e7edf5; --w3-muted: #94a3b6; --w3-line: #29364a; --w3-input-line: #3a4a61; --w3-input-bg: #1d2735;
+    --w3-card-bg: #1b2b47; --w3-card-line: #2f4a7a; --w3-warn-bg: #382a12; --w3-green-bg: #133328; --w3-green-text: #86efac; --w3-blue-bg: #1b2b47; --w3-blue-text: #93c5fd; --w3-pink-bg: #3a1c2c; --w3-pink-line: #9d4a75;
+  }
+}
+.sx {
+  --w3-primary: var(--c-brand, #2563eb); --w3-primary-ink: #ffffff; --w3-navy: #0f2a5c; --w3-surface: var(--c-bg, #ffffff); --w3-text: var(--c-text, #0f172a); --w3-muted: var(--c-muted, #64748b);
+  --w3-line: var(--c-line, #e2e8f0); --w3-input-line: var(--c-line, #e2e8f0); --w3-input-bg: var(--c-soft, #f1f5f9); --w3-card-bg: var(--c-soft, #f1f5f9); --w3-card-line: var(--c-line, #e2e8f0);
+  --w3-badge: #ef4444; --w3-danger: var(--c-err, #b91c1c); --w3-warn-bg: #fef3c7; --w3-warn-line: #f59e0b; --w3-warn-text: #92400e; --w3-green-bg: #dcfce7; --w3-green-text: #166534;
+  --w3-blue-bg: #dbeafe; --w3-blue-text: #1e40af; --w3-pink-bg: #fdf2f8; --w3-pink-line: #f9a8d4; --w3-av-blue: #93c5fd; --w3-av-blue-ink: #1e3a8a; --w3-av-green: #bbf7d0; --w3-av-green-ink: #14532d;
+  --w3-av-orange: #fed7aa; --w3-av-orange-ink: #7c2d12;
+}
+:global(.dark) .sx { --w3-warn-bg: #382a12; --w3-warn-text: #fbbf24; --w3-green-bg: #133328; --w3-green-text: #86efac; --w3-blue-bg: #1b2b47; --w3-blue-text: #93c5fd; --w3-pink-bg: #3a1c2c; }
+
+.screen { display: flex; flex-direction: column; min-height: 0; color: var(--w3-text); background: var(--w3-surface); font-size: 13px; }
+.top { background: var(--w3-primary); color: var(--w3-primary-ink); padding: 14px; font-weight: 600; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.top button { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0 4px; }
+.top button:disabled { opacity: 0.55; cursor: not-allowed; }
+.body { padding: 12px; display: grid; gap: 8px; overflow-y: auto; min-height: 0; }
+.center { text-align: center; }
+.mut { color: var(--w3-muted); font-size: 12px; }
+.qr { width: 166px; height: 166px; margin: 6px auto; padding: 8px; background: #fff; outline: 2px solid #000; display: block; }
+.qrEmpty { width: 166px; height: 166px; margin: 6px auto; outline: 2px solid var(--w3-line); }
+.link { color: var(--w3-muted); font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+.btn { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; background: var(--w3-primary); color: var(--w3-primary-ink); border: 1px solid var(--w3-primary); border-radius: 8px; padding: 10px; font: inherit; font-size: 13px; cursor: pointer; text-align: center; }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.btnO { background: var(--w3-surface); color: var(--w3-primary); }
+.btnDanger { background: var(--w3-surface); color: var(--w3-danger); border-color: var(--w3-danger); }
+.btnSm { width: auto; padding: 4px 10px; font-size: 12px; display: inline-flex; }
+.textBtn { background: none; border: 0; padding: 0; color: var(--w3-primary); font: inherit; font-weight: 700; cursor: pointer; }
+.textBtn:disabled { opacity: 0.5; cursor: not-allowed; }
+.textDanger { color: var(--w3-danger); }
+.options { text-align: left; font-size: 12px; display: grid; gap: 6px; }
+.chkRow { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.chkRow input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.chk { display: inline-block; flex: none; width: 16px; height: 16px; border: 2px solid var(--w3-primary); border-radius: 4px; background: var(--w3-surface); }
+.chkRow input:checked + .chk { background: var(--w3-primary); }
+.chkRow input:focus-visible + .chk { outline: 2px solid var(--w3-primary); outline-offset: 2px; }
+.chkRow input:disabled + .chk { opacity: 0.5; }
+.select { font: inherit; font-weight: 700; border: 0; background: transparent; color: var(--w3-text); padding: 0 2px; cursor: pointer; }
+.input { width: 100%; padding: 9px; border: 1px solid var(--w3-input-line); border-radius: 8px; margin: 3px 0; font: inherit; background: var(--w3-surface); color: var(--w3-text); }
+.input:focus { outline: 2px solid var(--w3-primary); outline-offset: -1px; }
+.label { font-size: 12px; font-weight: 600; }
+.card { border: 1px solid var(--w3-card-line); background: var(--w3-card-bg); border-radius: 10px; padding: 8px; text-align: left; font-size: 12px; display: grid; gap: 2px; }
+.cardWarn { background: var(--w3-warn-bg); border-color: var(--w3-warn-line); }
+.cardPink { background: var(--w3-pink-bg); border-color: var(--w3-pink-line); }
+.row { display: flex; gap: 10px; align-items: center; padding: 9px 4px; border-bottom: 1px solid var(--w3-line); min-width: 0; }
+.row:last-child { border-bottom: 0; }
+.rowPending { background: var(--w3-warn-bg); }
+.rowMain { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.av { width: 36px; height: 36px; border-radius: 50%; background: var(--w3-av-blue); color: var(--w3-av-blue-ink); display: flex; align-items: center; justify-content: center; font-weight: 700; flex: none; font-size: 13px; }
+.avG { background: var(--w3-av-green); color: var(--w3-av-green-ink); }
+.avO { background: var(--w3-av-orange); color: var(--w3-av-orange-ink); }
+.avBig { width: 80px; height: 80px; font-size: 24px; margin: 10px auto; }
+.tag { font-size: 10px; background: var(--w3-green-bg); color: var(--w3-green-text); border-radius: 4px; padding: 1px 5px; margin-left: 4px; white-space: nowrap; }
+.tagE { background: var(--w3-blue-bg); color: var(--w3-blue-text); }
+.chips { display: flex; gap: 5px; flex-wrap: wrap; margin: 4px 0; }
+.chip { font-size: 12px; padding: 4px 8px; border-radius: 4px; border: 1px solid transparent; background: var(--w3-green-bg); color: var(--w3-green-text); cursor: pointer; font-family: inherit; }
+.chip[aria-pressed='true'] { background: var(--w3-blue-bg); color: var(--w3-blue-text); border-color: var(--w3-blue-text); }
+.section { font-weight: 700; margin-top: 4px; }
+.err { color: var(--w3-danger); font-size: 12px; margin: 0; }
+.ok { color: var(--w3-green-text); font-size: 12px; margin: 0; }
+.rsvp { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 2px; }
+.rsvpOn { text-decoration: underline; }
+.eventCard { max-width: min(100%, 26rem); margin: 6px auto; width: 100%; }
+.list { display: grid; }
+.menu { display: grid; gap: 2px; }
+.menuItem { display: flex; gap: 10px; align-items: center; padding: 9px 10px; border-radius: 8px; border: 0; background: none; text-align: left; cursor: pointer; font: inherit; color: inherit; }
+.menuItem:hover { background: var(--w3-input-bg); }
+.inline { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.grow { flex: 1; }
+.notice { background: var(--w3-warn-bg); border: 1px solid var(--w3-warn-line); color: var(--w3-warn-text); border-radius: 10px; padding: 10px 12px; font-size: 13px; display: grid; gap: 4px; }

@@ -19,6 +19,7 @@ import { accountAuthApi, companyHomePath, ConnectAccountApiError } from './accou
 import { ConnectApiError, customerApi } from './connect-api';
 import s from './customer-account.module.css';
 import { deviceKind, openAppHref, recalledTenants, rememberTenant } from './portal-local';
+import { GroupInvitePreview } from './group-invite-preview';
 import { TurnstileWidget } from './turnstile';
 import { brandInitials, copyText, Dialog, shortTime, useQr } from './ui-parts';
 
@@ -241,10 +242,13 @@ function VerifyStep({ info, invitation, account, tenantCode, invitationCode, ste
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [phoneTaken, setPhoneTaken] = useState(false);
+  const [groupReady, setGroupReady] = useState(false);
   const terms = useTerms(step === 'verify');
   const needName = !prefilled;
   const captchaNeeded = Boolean(info.captchaSiteKey);
-  const via = /^[23456789A-HJ-NP-Z]{3}-[23456789A-HJ-NP-Z]{4}$/.test(invitationCode) ? 'code' : 'link';
+  // Mã gõ tay → "Qua mã"; link trong QR có `?v=qr` (phần W3: lưu vết "Qua QR"); còn lại "Qua link".
+  const qrParam = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('v');
+  const via = /^[23456789A-HJ-NP-Z]{3}-[23456789A-HJ-NP-Z]{4}$/.test(invitationCode) ? 'code' : qrParam === 'qr' ? 'qr' : 'link';
   const title = `Chào mừng ${welcomeName(invitation) || 'bạn'}`;
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -309,7 +313,7 @@ function VerifyStep({ info, invitation, account, tenantCode, invitationCode, ste
     if (!name.trim()) return setError('Nhập tên của bạn.');
     void run(async () => {
       try {
-        const session = await customerApi.startGuest({ tenantCode, invitationCode, displayName: name.trim(), ...(captcha ? { captchaToken: captcha } : {}) });
+        const session = await customerApi.startGuest({ tenantCode, invitationCode, displayName: name.trim(), ...(captcha ? { captchaToken: captcha } : {}), via });
         onEntered(session?.joinedConversationId);
       } catch (cause) {
         setError(errorText(cause, 'Không bắt đầu được.'));
@@ -373,6 +377,11 @@ function VerifyStep({ info, invitation, account, tenantCode, invitationCode, ste
 
   return (
     <AccountScreen title={title} onBack={() => setStep('invite')}>
+      {invitation.kind === 'group' && !groupReady ? (
+        /* Màn 21 (phần W3): ảnh/tên nhóm, số thành viên, người mời; "Xin tham gia" mở tiếp phần xác minh bên dưới. */
+        <GroupInvitePreview tenantCode={tenantCode} invitationCode={invitationCode} onJoin={() => setGroupReady(true)} onDecline={() => setStep('invite')} />
+      ) : null}
+      {invitation.kind === 'group' && !groupReady ? null : <>
       <p>Xác minh để vào kênh:</p>
       <form onSubmit={register} noValidate>
         {needName ? <input className={s.input} aria-label="Tên của bạn" placeholder="Tên của bạn" maxLength={80} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} /> : null}
@@ -394,6 +403,7 @@ function VerifyStep({ info, invitation, account, tenantCode, invitationCode, ste
       {ticks}
       <div className={s.grow} />
       <button type="button" className={s.link} onClick={() => { setError(undefined); setStep('guest'); }}>Vào nhanh không cần tài khoản</button>
+      </>}
     </AccountScreen>
   );
 }

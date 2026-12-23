@@ -198,6 +198,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0071-connect-khach-crm-quyen', path: 'tenant/core/0071-connect-khach-crm-quyen.sql' },
   // SVN Connect: tài khoản khách dùng chung ở phía doanh nghiệp: bản sao quyền riêng tư, lưu vết người mời, mã mời gõ tay (chỉ thêm cột và chỉ mục).
   { version: '0072-connect-tai-khoan-chung', path: 'tenant/core/0072-connect-tai-khoan-chung.sql' },
+  // SVN Connect theo mẫu (phần W3): khách mời đồng nghiệp, nhóm do khách tạo, lưu vết người mời, sự kiện nhóm (chỉ thêm cột có thể rỗng và bảng mới).
+  { version: '0075-connect-moi-dong-nghiep-nhom-su-kien', path: 'tenant/core/0075-connect-moi-dong-nghiep-nhom-su-kien.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

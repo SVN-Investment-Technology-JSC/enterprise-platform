@@ -2280,6 +2280,24 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       data: { conversationId: id(payload, 'conversationId') },
     }),
   }),
+  // SVN Connect theo mẫu (phần W3): khách tạo nhóm có mình, đồng nghiệp của khách chờ duyệt, báo cáo spam trong nhóm, sự kiện nhóm mới / nhắc sự kiện.
+  // Bên phát (platform-connect) dựng sẵn tiêu đề, nội dung, người nhận (`recipientUserIds`, hoặc người giữ quyền `recipientPermissions` khi không có ai).
+  directPolicy({
+    eventType: 'connect.staff.notice',
+    module: 'chat',
+    category: 'customer-chat',
+    priority: 'actionable',
+    recipients: { kind: 'permissions-in-payload', field: 'recipientPermissions', userFields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: text(payload, 'title', 'Khách hàng'),
+      body: shortText(text(payload, 'body', ''), 300),
+      deepLink: text(payload, 'deepLink', '/customers'),
+      sourceType: 'connect_staff_notice',
+      sourceId: `${text(payload, 'kind', 'notice')}:${text(payload, 'sourceKey', '') || event.id}`,
+      data: { conversationId: id(payload, 'conversationId'), kind: text(payload, 'kind', '') },
+    }),
+  }),
   // Lịch biểu (core): mời, sửa, huỷ, phản hồi, nhắc giờ. Người nhận do bên phát tính sẵn trong `recipientUserIds`.
   // `sourceId` gắn id lịch với loại và dấu thời gian của sự kiện để mỗi lần mời/sửa/huỷ là một thông báo riêng,
   // không đè nhau trên UNIQUE (user, source_type, source_id, category); riêng nhắc giờ dùng giờ bắt đầu của buổi

@@ -51,7 +51,7 @@ export interface ConnectWebPushMessage {
 export function parseConnectNotice(raw: unknown): ConnectNoticePayload | null {
   const p = (typeof raw === 'object' && raw !== null ? raw : null) as Record<string, unknown> | null;
   if (!p || !text(p.conversationId) || !text(p.text)) return null;
-  return { conversationId: text(p.conversationId), kind: p.kind === 'poll' ? 'poll' : 'added', actorName: text(p.actorName) || 'Nhân viên', groupTitle: text(p.groupTitle) || null, text: text(p.text).slice(0, 200), customerRecipientIds: list(p.customerRecipientIds) };
+  return { conversationId: text(p.conversationId), kind: p.kind === 'poll' || p.kind === 'event' || p.kind === 'invite' ? p.kind : 'added', actorName: text(p.actorName) || 'Nhân viên', groupTitle: text(p.groupTitle) || null, text: text(p.text).slice(0, 200), customerRecipientIds: list(p.customerRecipientIds) };
 }
 
 /** Thẻ thay thế thông báo cùng hội thoại (tin mới thay tin cũ, đã đọc thì gỡ đúng thông báo đó); gồm mã doanh nghiệp để khách nhiều doanh nghiệp không lẫn. */

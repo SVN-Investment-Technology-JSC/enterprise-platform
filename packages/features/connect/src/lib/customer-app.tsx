@@ -22,6 +22,8 @@ import { useConnectCallHandler, type ConnectCallHandler } from './call-slot';
 import { accountAuthApi } from './account-auth-api';
 import { ConnectApiError, createBackend, customerApi } from './connect-api';
 import { ConnectThread } from './connect-thread';
+import { ColleaguePendingNotice } from './colleagues-section';
+import { useCustomerPlusMenu } from './customer-plus-menu';
 import { PeerAvatar, useGroupAvatar } from './customer-avatars';
 import cx from './customer-chat.module.css';
 import { shownTitle, useCustomerConversationActions } from './customer-conversation-actions';
@@ -222,6 +224,9 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
   const [threadEpoch, setThreadEpoch] = useState(0);
   const menuRef = useRef<HTMLDivElement>(null);
   const drafts = useDraftTexts(me?.id ?? '', 'chat');
+  // "Tạo nhóm" (màn 6) và "Mời đồng nghiệp" (màn 5) của phần W3; phần W1 dùng cùng hook cho menu ＋.
+  const loadListRef = useRef<(() => Promise<void>) | null>(null);
+  const plus = useCustomerPlusMenu({ meName: me?.displayName ?? 'Bạn', onGroupCreated: (created) => { setActive(created.id); void loadListRef.current?.(); } });
 
   const loadList = useCallback(async () => {
     try {
@@ -236,6 +241,7 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
     }
   }, [backend, initialConversationId]);
   const reload = useCallback(() => void loadList(), [loadList]);
+  loadListRef.current = loadList;
 
   useEffect(() => {
     customerApi
@@ -397,6 +403,9 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
           >
             <CheckCheck aria-hidden="true" /> Đánh dấu đã đọc tất cả
           </button>
+          {plus.items.map((item) => (
+            <button key={item.key} type="button" role="menuitem" className={cx.menuItem} onClick={() => { setMenu(false); item.onSelect(); }}>{item.icon} {item.label}</button>
+          ))}
           <button type="button" role="menuitem" className={cx.menuItem} onClick={openSettings}><Bell aria-hidden="true" /> Thông báo, thiết bị</button>
           {me.hasAccount === false ? <button type="button" role="menuitem" className={cx.menuItem} onClick={() => { setMenu(false); setClaimOpen(true); }}><UserPlus aria-hidden="true" /> Tạo tài khoản</button> : null}
           <button type="button" role="menuitem" className={cx.menuItem} onClick={() => { setMenu(false); navigate('/'); }}><Building2 aria-hidden="true" /> Doanh nghiệp khác</button>
@@ -427,6 +436,7 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
                 <button type="button" className={ui.link} onClick={() => setNotice(undefined)}>Đóng</button>
               </ChatListNotice>
             ) : null}
+            <ColleaguePendingNotice onApproved={reload} />
             {!list && !listError ? <ChatListNotice>Đang tải…</ChatListNotice> : null}
             {listError && !list ? (
               <ChatListNotice alert>
@@ -497,6 +507,7 @@ function Chat({ tenantCode, initialConversationId, navigate, erpLoginUrl, onCall
           }}
         />
       ) : null}
+      {plus.dialogs}
       {confirmingReadAll ? (
         <DeleteConversationDialog
           title="Đánh dấu đã đọc tất cả?"

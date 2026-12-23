@@ -45,7 +45,7 @@ export interface InviteShortCodeInput {
   readonly tenantId: string;
   readonly invitationId: string;
   readonly codeHash: string;
-  readonly kind: 'tenant' | 'group';
+  readonly kind: 'tenant' | 'group' | 'colleague' | 'personal_group' | 'friend';
   readonly shared: boolean;
   readonly expiresAt: Date;
 }

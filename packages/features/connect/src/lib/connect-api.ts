@@ -124,7 +124,8 @@ export const customerApi = {
     customerFetch(`${CUSTOMER_API_ROOT}/portal/${encodeURIComponent(tenantCode)}${invitation ? `?invitation=${encodeURIComponent(invitation)}` : ''}`, { method: 'GET' }).then((r) =>
       read<ConnectPortalInfo & { captchaSiteKey: string | null }>(r),
     ),
-  startGuest: (body: { tenantCode: string; invitationCode: string; displayName?: string; captchaToken?: string }) => postJson<CustomerSessionResponse>('/guest/start', body),
+  /** `via`: lối vào để lưu vết người mời (QR mở link có `?v=qr`). */
+  startGuest: (body: { tenantCode: string; invitationCode: string; displayName?: string; captchaToken?: string; via?: 'link' | 'qr' | 'code' }) => postJson<CustomerSessionResponse>('/guest/start', body),
   notifications: () => customerFetch(`${CUSTOMER_API_ROOT}/me/notifications`, { method: 'GET' }).then((r) => read<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }>(r)),
   setNotifications: (body: Partial<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }>) => customerFetch(`${CUSTOMER_API_ROOT}/me/notifications`, { method: 'PUT', body: JSON.stringify(body) }).then((r) => read<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }>(r)),
   removeDevice: (body: { kind: 'webpush' | 'fcm'; token: string }) => postJson<void>('/devices/remove', body),

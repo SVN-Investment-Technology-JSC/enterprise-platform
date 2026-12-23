@@ -17,6 +17,9 @@ import type { ConnectDatabases, ConnectLimits } from './connect-deps.js';
 import type { Pool } from 'pg';
 import { NoopFileScanner, type ConnectStorage, type FileScanner } from './connect-files.js';
 import { ConnectInternalController } from './connect-internal.controller.js';
+import { ConnectGroupEvents } from './connect-group-events.js';
+import { ConnectInviteGroupsCustomerController, ConnectInviteGroupsStaffController } from './connect-invite-groups.controller.js';
+import { ConnectInviteGroups } from './connect-invite-groups.service.js';
 import { ConnectCallController } from './connect-call.controller.js';
 import { ConnectCallService } from './connect-call.service.js';
 import { ConnectMessaging } from './connect-messaging.js';
@@ -50,7 +53,7 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
  */
 @Module({
   imports: [PlatformIdentityModule],
-  controllers: [ConnectCustomerController, ConnectAccountController, ConnectStaffController, ConnectAdminController, ConnectInternalController, ConnectCallController],
+  controllers: [ConnectCustomerController, ConnectAccountController, ConnectStaffController, ConnectAdminController, ConnectInternalController, ConnectCallController, ConnectInviteGroupsCustomerController, ConnectInviteGroupsStaffController],
   providers: [
     // Một pool DB nền tảng dùng chung cho cấu hình/OTP/danh tính, tài khoản khách và mã mời gõ tay.
     { provide: 'CONNECT_PLATFORM_POOL', useFactory: (): Pool => platformPool(4) },
@@ -174,6 +177,19 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
       inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectChat, 'CONNECT_STORAGE', 'CONNECT_SCANNER', ZaloOaService],
       useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, storage: ConnectStorage, scanner: FileScanner, zalo: ZaloOaService) =>
         new ConnectStaffService(databases, limits, chat, storage, scanner, portalOriginFromEnv(), zalo),
+    },
+    {
+      // Phần W3 (theo mẫu): khách mời đồng nghiệp, khách tạo nhóm, link nhóm có truy vết, cây người mời, báo cáo spam (docs/svn-connect-mau/w3-moi-nhom.md).
+      provide: ConnectInviteGroups,
+      inject: ['CONNECT_DATABASES', ConnectChat, 'CONNECT_RATES'],
+      useFactory: (databases: ConnectDatabases, chat: ConnectChat, rates: RateStore) => new ConnectInviteGroups(databases, chat, rates),
+    },
+    {
+      // Sự kiện trong nhóm (màn 22–23); nhắc giờ do worker quét (`@enterprise-platform/platform-connect/events-sweep`).
+      provide: ConnectGroupEvents,
+      inject: ['CONNECT_DATABASES', ConnectChat, ConnectInviteGroups],
+      useFactory: (databases: ConnectDatabases, chat: ConnectChat, groups: ConnectInviteGroups) =>
+        new ConnectGroupEvents(databases, chat, (tenantId) => groups.settings(tenantId), (action, tenantId, viewer) => groups.limit(action, tenantId, viewer)),
     },
     {
       // Gọi thoại/video giữa khách và nhân viên: realtime-api hỏi ai gọi được ai (ERP-local/connect-goi-hop-dong.md).

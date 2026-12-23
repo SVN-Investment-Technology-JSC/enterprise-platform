@@ -51,6 +51,7 @@ import { SESSION_DAYS } from './connect-auth.service.js';
 import type { ConnectDatabases, CustomerPrincipal } from './connect-deps.js';
 import { writeCustomerRegistered } from './connect-events.js';
 import { asInviteShortCode, limitShortCodeUse, resolvedShortCode, SHORT_CODE_LOOKUP_LIMITS, type PlatformInviteShortCodes } from './connect-invite-codes.js';
+import { applyColleagueInvitation } from './connect-invite-trace.js';
 import { clientIp, skipsCaptchaForApp, type CaptchaGate, type ConnectOtpService, type OtpRequestContext } from './connect-otp.service.js';
 import type { ConnectPlatformStore, TenantRef } from './connect-platform-store.js';
 import * as store from './connect-store.js';
@@ -396,6 +397,11 @@ export class ConnectAccountService {
   /** Vết người mời của lời mời: link chung/QR công ty → `company_link`; link cá nhân/nhóm → nhân viên phụ trách (tên lấy ở DB doanh nghiệp). */
   private async traceOf(db: store.Db, invitation: store.InvitationRow | null, via: ConnectInviteTrace['via']): Promise<ConnectInviteTrace> {
     if (!invitation) return { invitedByKind: null, invitedById: null, invitedByName: null, via, invitedAt: null };
+    // Lời mời do KHÁCH tạo (mời đồng nghiệp, link nhóm của khách — phần W3): người mời là chính khách đó.
+    if (!invitation.shared && invitation.created_by_type === 'customer' && invitation.created_by) {
+      const name = (await db.query<{ display_name: string }>(`SELECT display_name FROM connect_schema.customer_accounts WHERE id = $1`, [invitation.created_by])).rows[0]?.display_name ?? null;
+      return { invitedByKind: 'customer', invitedById: invitation.created_by, invitedByName: name, via, invitedAt: store.iso(invitation.created_at) };
+    }
     const owner = store.invitationOwner(invitation);
     if (invitation.shared || !owner) return { invitedByKind: 'company_link', invitedById: null, invitedByName: null, via, invitedAt: store.iso(invitation.created_at) };
     const name = (await store.staffNames(db, [owner])).get(owner) ?? null;
@@ -482,15 +488,18 @@ export class ConnectAccountService {
         created = true;
       }
       if (account.phone_e164) await this.setTenantPhone(db, tenant.id, accountId, account.phone_e164, verified);
-      const direct = await store.ensureDirectConversation(db, accountId, owner);
       const redeemed = await store.redeemInvitation(db, invitation.id, accountId, ip);
       if (redeemed === 'unusable' && (created || firstJoin)) throw new NotFoundException(INVITE_GONE);
-      let joinedConversationId: string | null = direct.id;
+      // Lời mời ĐỒNG NGHIỆP (phần W3): ghi vết `via`, cấp quyền/CRM thừa hưởng; bật "Duyệt trước khi vào" thì tài khoản mới CHỜ DUYỆT: chưa có 1-1, không báo, không tin chào.
+      const joinVia = via === 'qr' || via === 'code' ? via : 'link';
+      const colleague = await applyColleagueInvitation(db, tenant.id, invitation, accountId, { via: joinVia, newAccount: created });
+      const direct = colleague.pending ? null : await store.ensureDirectConversation(db, accountId, owner);
+      let joinedConversationId: string | null = direct?.id ?? null;
       if (invitation.kind === 'group' && invitation.group_conversation_id && redeemed !== 'unusable') {
         const group = await store.conversationById(db, invitation.group_conversation_id);
-        if (group?.kind === 'group' && !group.dissolved_at) joinedConversationId = await this.auth.joinGroup(db, tenant.id, group, accountId);
+        if (group?.kind === 'group' && !group.dissolved_at) joinedConversationId = await this.auth.joinGroup(db, tenant.id, group, accountId, invitation, joinVia);
       }
-      if (direct.created || firstJoin) {
+      if (direct && (direct.created || firstJoin)) {
         const assignee = direct.created ? owner : ((await store.conversationById(db, direct.id))?.assigned_user_id ?? null);
         await writeCustomerRegistered(db, tenant.id, {
           customerId: accountId, displayName: cleanDisplayName(displayName) || account.display_name, conversationId: direct.id, assigneeUserId: assignee, deepLink: `/connect/${direct.id}`,
@@ -499,10 +508,10 @@ export class ConnectAccountService {
       }
       await this.writeTenantExtras(db, accountId, privacy, trace);
       await store.audit(db, { actorType: 'customer', actorId: accountId, action: created ? 'customer.register' : firstJoin ? 'customer.claim' : 'customer.join', targetType: 'customer', targetId: accountId, detail: { invitationId: invitation.id, account: true, via }, ip });
-      return { accountId, joinedConversationId, created, directId: direct.id, welcome: direct.created || firstJoin, trace };
+      return { accountId, joinedConversationId, created, directId: direct?.id ?? null, welcome: Boolean(direct && (direct.created || firstJoin)), trace };
     });
     await this.accounts.linkCompany(account.id, tenant.id, result.accountId, result.trace);
-    if (result.welcome) await sendWelcome(this.databases, tenant, result.accountId, result.directId);
+    if (result.welcome && result.directId) await sendWelcome(this.databases, tenant, result.accountId, result.directId);
     return { accountId: result.accountId, joinedConversationId: result.joinedConversationId, created: result.created };
   }
 
