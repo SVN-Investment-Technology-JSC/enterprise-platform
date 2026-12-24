@@ -34,7 +34,7 @@ interface Setup {
 }
 
 function setup(config: Setup = {}) {
-  let clock = 1_800_000_000_000;
+  const clock = 1_800_000_000_000;
   const events: { room: 'user' | 'customer'; event: RealtimeEventEnvelope }[] = [];
   const staffPush: CallPushIncomingPayload[] = [];
   const customerPush: ConnectCallPushIncomingPayload[] = [];
