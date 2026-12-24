@@ -5,6 +5,7 @@ export interface ScreenAgentServerConfig {
   readonly max_steps: number;
   readonly confirm_mode: ScreenConfirmMode;
   readonly disable_named_tool_choice: boolean;
+  readonly jev_risk?: boolean;
   readonly model?: string;
 }
 
@@ -30,7 +31,7 @@ export interface ScreenConfirmRect {
 export interface ScreenConfirmRequest {
   readonly id: string;
   readonly runId: string;
-  readonly action: 'click' | 'select';
+  readonly action: 'click' | 'select' | 'input';
   readonly label: string;
   readonly risk: 'commit' | 'destructive';
   readonly rect: ScreenConfirmRect;
