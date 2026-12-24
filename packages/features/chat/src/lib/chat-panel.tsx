@@ -145,7 +145,7 @@ function SettingsPopover({ onClose, accountOnly = false }: { onClose: () => void
  * Khung chat: tiêu đề, thanh thông báo Windows, cột danh sách và cuộc đang mở.
  *
  * `variant="page"` là trang chat riêng (`/desktop/chat`, cửa sổ chat của trợ lý máy tính): chiếm trọn cửa sổ, không có tiêu đề nổi,
- * nút đóng/phóng to, phím Esc hay thanh xin quyền thông báo; hai tab mang tên "Chat nội bộ" / "Chat công việc". `tabs={false}` ẩn
+ * nút đóng/phóng to, phím Esc hay thanh xin quyền thông báo; hai tab mang tên "Tin nhắn" / "Chat công việc" (tab Tin nhắn có tab con Nội bộ | Khách hàng). `tabs={false}` ẩn
  * luôn thanh tab (app vẽ tab của nó và đổi tab qua cầu nối), chỉ còn nội dung của tab đang chọn.
  */
 export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs = true }: { hidden?: boolean; variant?: 'floating' | 'page'; tabs?: boolean }) {
@@ -240,7 +240,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
         }}
       >
         <MessageCircle size={15} aria-hidden="true" />
-        {page ? 'Chat nội bộ' : 'Tin nhắn'}
+        Tin nhắn
         {messagesUnread > 0 ? <span className={styles.tabBadge}>{messagesUnread > 99 ? '99+' : messagesUnread}</span> : null}
       </button>
       <button
@@ -288,7 +288,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
       hidden={page ? undefined : hidden}
       style={!page && panelSize ? ({ '--chat-w': `${panelSize.w}px`, '--chat-h': `${panelSize.h}px` } as CSSProperties) : undefined}
       role={page ? 'main' : 'dialog'}
-      aria-label={page ? (assistantTab ? 'Trợ lý AI' : tab === 'work' ? 'Chat công việc' : 'Chat nội bộ') : 'Cổng chat nội bộ'}
+      aria-label={page ? (assistantTab ? 'Trợ lý AI' : tab === 'work' ? 'Chat công việc' : 'Tin nhắn') : 'Cổng chat nội bộ'}
     >
       {page || expanded ? null : <PanelResizer onChange={setPanelSize} />}
       {page ? null : (
