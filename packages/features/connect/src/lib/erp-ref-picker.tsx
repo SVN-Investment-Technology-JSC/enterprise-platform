@@ -1,18 +1,19 @@
 'use client';
 
 import type { ConnectErpCardSource, ConnectErpRefSuggestion } from '@enterprise-platform/contracts-connect';
+import { BarChart3, FileText, Gift, Headphones, Package, Paperclip, Receipt, Wrench, type LucideIcon } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { erpCardApi } from './crm-api';
 import styles from './erp-card.module.css';
 
-const ICONS: Partial<Record<ConnectErpCardSource, string>> = {
-  'crm.order': '📦',
-  'crm.payment_term': '🧾',
-  'crm.contract': '📄',
-  'crm.warranty': '🎧',
-  'crm.receivable_statement': '📊',
-  'crm.promotion': '🎁',
-  'maintenance.incident': '🛠',
+const ICONS: Partial<Record<ConnectErpCardSource, LucideIcon>> = {
+  'crm.order': Package,
+  'crm.payment_term': Receipt,
+  'crm.contract': FileText,
+  'crm.warranty': Headphones,
+  'crm.receivable_statement': BarChart3,
+  'crm.promotion': Gift,
+  'maintenance.incident': Wrench,
 };
 
 /** `#tu-khoa` ngay trước con trỏ (đầu dòng hoặc sau khoảng trắng). */
@@ -179,15 +180,18 @@ export function ErpRefZone({ kind, conversationId, enabled = true, onSent, child
               />
             </div>
             <div role="listbox" aria-label="Gợi ý">
-              {items.map((item, index) => (
-                <button key={`${item.source}:${item.recordId}`} type="button" role="option" aria-selected={index === active} className={styles.pickerItem} disabled={busy} onMouseEnter={() => setActive(index)} onClick={() => void pick(item)}>
-                  <span className={styles.pickerIcon} aria-hidden="true">{ICONS[item.source] ?? '📎'}</span>
-                  <span className={styles.pickerText}>
-                    <b>{item.code}</b>
-                    <span className={styles.muted}>{item.title}{item.statusLabel ? ` · ${item.statusLabel}` : ''}</span>
-                  </span>
-                </button>
-              ))}
+              {items.map((item, index) => {
+                const Icon = ICONS[item.source] ?? Paperclip;
+                return (
+                  <button key={`${item.source}:${item.recordId}`} type="button" role="option" aria-selected={index === active} className={styles.pickerItem} disabled={busy} onMouseEnter={() => setActive(index)} onClick={() => void pick(item)}>
+                    <span className={styles.pickerIcon} aria-hidden="true"><Icon size={16} /></span>
+                    <span className={styles.pickerText}>
+                      <b>{item.code}</b>
+                      <span className={styles.muted}>{item.title}{item.statusLabel ? ` · ${item.statusLabel}` : ''}</span>
+                    </span>
+                  </button>
+                );
+              })}
               {!loading && items.length === 0 && !error ? <div className={styles.pickerEmpty}>Không có đơn hàng / chứng từ nào để gắn.</div> : null}
               {loading && items.length === 0 ? <div className={styles.pickerEmpty}>Đang tìm…</div> : null}
               {error ? <div className={styles.pickerEmpty} role="alert">{error}</div> : null}

@@ -1,6 +1,8 @@
 'use client';
 
 import { CONNECT_DIARY_VISIBILITY_LABELS, type ConnectDiaryComment, type ConnectDiaryPost, type ConnectDiaryVisibility } from '@enterprise-platform/contracts-connect';
+import { SearchableSelect } from '@enterprise-platform/shared-ui';
+import { Heart, Image as ImageIcon, Lock, MessageCircle, Notebook, Users } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { personalApi } from './personal-api';
 import { PersonalAvatar, PersonalTop, personalErrorText } from './personal-parts';
@@ -45,7 +47,7 @@ function PostView({ post, onChanged, onDeleted }: { readonly post: ConnectDiaryP
       <div className={p.postHead}>
         <PersonalAvatar name={post.author.displayName} url={post.author.avatarUrl} seed={post.author.id} />
         <span className={p.rowText}>
-          <span><b>{post.author.displayName}</b><span className={`${p.tag} ${post.visibility === 'private' ? '' : p.tagE}`}>{post.visibility === 'private' ? '🔒 ' : '👥 '}{CONNECT_DIARY_VISIBILITY_LABELS[post.visibility]}</span></span>
+          <span><b>{post.author.displayName}</b><span className={`${p.tag} ${post.visibility === 'private' ? '' : p.tagE}`}>{post.visibility === 'private' ? <Lock size={11} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> : <Users size={11} aria-hidden="true" style={{ verticalAlign: 'middle' }} />}{' '}{CONNECT_DIARY_VISIBILITY_LABELS[post.visibility]}</span></span>
           <span className={p.mut}>{when(post.createdAt)}</span>
         </span>
         {post.mine ? (
@@ -64,8 +66,8 @@ function PostView({ post, onChanged, onDeleted }: { readonly post: ConnectDiaryP
         </div>
       ) : null}
       <div className={p.actions}>
-        <button type="button" className={p.link} aria-pressed={post.likedByMe} onClick={() => run(personalApi.like(post.id, !post.likedByMe))}>{post.likedByMe ? '❤️' : '🤍'} Thích {post.likeCount > 0 ? post.likeCount : ''}</button>
-        <button type="button" className={p.link} aria-expanded={open} onClick={() => setOpen(!open)}>💬 Bình luận {post.commentCount > 0 ? post.commentCount : ''}</button>
+        <button type="button" className={p.link} aria-pressed={post.likedByMe} onClick={() => run(personalApi.like(post.id, !post.likedByMe))}>{post.likedByMe ? <Heart size={14} fill="currentColor" aria-hidden="true" style={{ verticalAlign: 'middle', color: '#dc2626' }} /> : <Heart size={14} aria-hidden="true" style={{ verticalAlign: 'middle' }} />} Thích {post.likeCount > 0 ? post.likeCount : ''}</button>
+        <button type="button" className={p.link} aria-expanded={open} onClick={() => setOpen(!open)}><MessageCircle size={14} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Bình luận {post.commentCount > 0 ? post.commentCount : ''}</button>
       </div>
       {open ? <Comments post={post} onCount={(n) => onChanged({ ...post, commentCount: n })} /> : null}
       {error ? <p className={p.err}>{error}</p> : null}
@@ -101,12 +103,22 @@ function Composer({ maxImages, onPosted }: { readonly maxImages: number; readonl
     <div className={p.card}>
       <textarea className={p.textarea} aria-label="Viết nhật ký" placeholder="Hôm nay của bạn thế nào?" maxLength={5000} value={text} onChange={(e) => setText(e.target.value)} />
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <select className={p.select} style={{ width: 'auto', margin: 0 }} aria-label="Ai xem được" value={visibility} onChange={(e) => setVisibility(e.target.value as ConnectDiaryVisibility | '')}>
-          <option value="">Theo cài đặt riêng tư</option>
-          <option value="private">🔒 Riêng tư (chỉ mình)</option>
-          <option value="community">👥 Cộng đồng (bạn bè)</option>
-        </select>
-        {maxImages > 0 ? <button type="button" className={p.link} onClick={() => picker.current?.click()}>🖼 Ảnh{files.length ? ` (${files.length})` : ''}</button> : null}
+        <SearchableSelect
+          style={{ display: 'inline-flex', width: 200, verticalAlign: 'middle' }}
+          height={30}
+          dropdownMinWidth={200}
+          searchInDropdown
+          hideDropdownSearch
+          clearable={false}
+          options={[
+            { value: '', label: 'Theo cài đặt riêng tư' },
+            { value: 'private', label: 'Riêng tư (chỉ mình)' },
+            { value: 'community', label: 'Cộng đồng (bạn bè)' },
+          ]}
+          value={visibility}
+          onChange={(v) => setVisibility(v as ConnectDiaryVisibility | '')}
+        />
+        {maxImages > 0 ? <button type="button" className={p.link} onClick={() => picker.current?.click()}><ImageIcon size={14} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Ảnh{files.length ? ` (${files.length})` : ''}</button> : null}
         <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(e) => setFiles(Array.from(e.target.files ?? []).slice(0, maxImages))} />
         <button type="button" className={`${p.btn} ${p.btnSm}`} style={{ marginLeft: 'auto' }} disabled={busy || (!text.trim() && files.length === 0)} onClick={() => void post()}>{busy ? 'Đang đăng…' : 'Đăng'}</button>
       </div>
@@ -136,8 +148,8 @@ export function PersonalDiary({ maxImages, onBack }: { readonly maxImages: numbe
       <PersonalTop title="Nhật ký cá nhân" onBack={onBack} />
       <div className={p.body}>
         <div className={p.seg} role="tablist">
-          <button type="button" role="tab" aria-selected={scope === 'feed'} className={scope === 'feed' ? p.segOn : ''} onClick={() => setScope('feed')}>👥 Cộng đồng</button>
-          <button type="button" role="tab" aria-selected={scope === 'mine'} className={scope === 'mine' ? p.segOn : ''} onClick={() => setScope('mine')}>📔 Của tôi</button>
+          <button type="button" role="tab" aria-selected={scope === 'feed'} className={scope === 'feed' ? p.segOn : ''} onClick={() => setScope('feed')}><Users size={14} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Cộng đồng</button>
+          <button type="button" role="tab" aria-selected={scope === 'mine'} className={scope === 'mine' ? p.segOn : ''} onClick={() => setScope('mine')}><Notebook size={14} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Của tôi</button>
         </div>
         <Composer maxImages={maxImages} onPosted={(post) => setItems((old) => [post, ...old])} />
         {error ? <p className={p.err} role="alert">{error}</p> : null}

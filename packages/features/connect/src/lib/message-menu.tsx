@@ -2,6 +2,7 @@
 
 import { CHAT_EDIT_WINDOW_MINUTES, CHAT_REACTIONS, CHAT_REACTION_LABELS, type ChatReaction } from '@enterprise-platform/contracts-chat';
 import { DEFAULT_CONNECT_MESSAGE_SETTINGS, recallWindowText, withinRecallWindow, type ConnectMessageView } from '@enterprise-platform/contracts-connect';
+import { Angry, Frown, Heart, Laugh, Pin, Sparkles, Star, ThumbsUp, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type TouchEvent } from 'react';
 import { messageActionsApi, type MessageActionsApi } from './message-actions-api';
 import mx from './message-actions.module.css';
@@ -15,8 +16,8 @@ export interface MessageMenuAnchor {
   readonly attachmentId?: string;
 }
 
-/** Cảm xúc dạng emoji trong menu (cùng 6 loại của chat nội bộ). */
-const REACTION_EMOJI: Readonly<Record<ChatReaction, string>> = { like: '👍', love: '❤️', haha: '😆', wow: '😮', sad: '😢', angry: '😡' };
+/** Biểu tượng cảm xúc trong menu (cùng 6 loại của chat nội bộ). */
+const REACTION_ICONS: Readonly<Record<ChatReaction, LucideIcon>> = { like: ThumbsUp, love: Heart, haha: Laugh, wow: Sparkles, sad: Frown, angry: Angry };
 
 const LONG_PRESS_MS = 450;
 const LONG_PRESS_SLOP_PX = 10;
@@ -177,7 +178,7 @@ export function ConnectMessageMenu({ anchor, items, handlers }: { anchor: Messag
     work();
   };
   const savable = text && !message.isDeleted;
-  const row = (icon: string, label: string, onSelect: () => void, options: { danger?: boolean; disabled?: boolean; note?: string; testId?: string } = {}): ReactNode => (
+  const row = (icon: ReactNode, label: string, onSelect: () => void, options: { danger?: boolean; disabled?: boolean; note?: string; testId?: string } = {}): ReactNode => (
     <button type="button" role="menuitem" className={`${mx.item} ${options.danger ? mx.danger : ''}`} disabled={options.disabled} onClick={choose(onSelect)} data-action={options.testId}>
       <span className={mx.itemIcon} aria-hidden="true">{icon}</span>
       <span>{label}</span>
@@ -190,24 +191,27 @@ export function ConnectMessageMenu({ anchor, items, handlers }: { anchor: Messag
       <div ref={box} className={mx.menu} role="menu" aria-label="Thao tác với tin nhắn" style={{ left: position.left, top: position.top }} onKeyDown={onKeyDown}>
         {items.canReact && !message.isDeleted && text ? (
           <div className={mx.reactions} role="group" aria-label="Thả cảm xúc">
-            {CHAT_REACTIONS.map((reaction) => (
-              <button
-                key={reaction}
-                type="button"
-                className={mx.reaction}
-                aria-label={CHAT_REACTION_LABELS[reaction]}
-                title={CHAT_REACTION_LABELS[reaction]}
-                aria-pressed={items.myReaction === reaction}
-                onClick={choose(() => handlers.onReact(items.myReaction === reaction ? null : reaction))}
-              >
-                <span aria-hidden="true">{REACTION_EMOJI[reaction]}</span>
-              </button>
-            ))}
+            {CHAT_REACTIONS.map((reaction) => {
+              const ReactionIcon = REACTION_ICONS[reaction];
+              return (
+                <button
+                  key={reaction}
+                  type="button"
+                  className={mx.reaction}
+                  aria-label={CHAT_REACTION_LABELS[reaction]}
+                  title={CHAT_REACTION_LABELS[reaction]}
+                  aria-pressed={items.myReaction === reaction}
+                  onClick={choose(() => handlers.onReact(items.myReaction === reaction ? null : reaction))}
+                >
+                  <ReactionIcon aria-hidden="true" />
+                </button>
+              );
+            })}
           </div>
         ) : null}
         {items.canReply && !message.isDeleted ? row('↩', 'Trả lời', handlers.onReply, { testId: 'reply' }) : null}
-        {savable ? row('⭐', message.saved ? 'Bỏ lưu tin nhắn' : 'Lưu tin nhắn', () => handlers.onSave(!message.saved), { testId: 'save' }) : null}
-        {items.canPin && text && !message.isDeleted ? row('📌', items.pinned ? 'Bỏ ghim' : 'Ghim', () => handlers.onPin(!items.pinned), { testId: 'pin' }) : null}
+        {savable ? row(<Star size={16} />, message.saved ? 'Bỏ lưu tin nhắn' : 'Lưu tin nhắn', () => handlers.onSave(!message.saved), { testId: 'save' }) : null}
+        {items.canPin && text && !message.isDeleted ? row(<Pin size={16} />, items.pinned ? 'Bỏ ghim' : 'Ghim', () => handlers.onPin(!items.pinned), { testId: 'pin' }) : null}
         {items.canForward && text && !message.isDeleted ? row('↪', 'Chuyển tiếp', handlers.onForward, { testId: 'forward' }) : null}
         {row('✔', 'Đánh dấu chưa đọc', handlers.onMarkUnread, { testId: 'unread' })}
         {message.body && !message.isDeleted && !message.sticker ? row('⧉', 'Sao chép', handlers.onCopy, { testId: 'copy' }) : null}

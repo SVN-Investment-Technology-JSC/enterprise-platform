@@ -48,11 +48,11 @@ describe('Cài đặt (mẫu màn 8)', () => {
     expect(screen.getByText('Cty Minh Phát · 0903 123 456')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Chỉnh sửa hồ sơ' })).toBeTruthy();
     const rows = screen.getAllByRole('button').map((b) => b.textContent?.replace('›', '').trim());
-    for (const label of ['👤Hồ sơ cá nhân (ảnh, tên)', '🔒Bảo mật & mật khẩu', '💬Tin nhắn & quyền riêng tư', '📞Cuộc gọi & họp online', '🔔Thông báo', '💾Dung lượng & lưu trữ', '🌐Ngôn ngữ: Tiếng Việt', '🔑Phương thức đăng nhập', '🗑Xoá tài khoản', 'Đăng xuất']) {
+    for (const label of ['Hồ sơ cá nhân (ảnh, tên)', 'Bảo mật & mật khẩu', 'Tin nhắn & quyền riêng tư', 'Cuộc gọi & họp online', 'Thông báo', 'Dung lượng & lưu trữ', 'Ngôn ngữ: Tiếng Việt', 'Phương thức đăng nhập', 'Xoá tài khoản', 'Đăng xuất']) {
       expect(rows).toContain(label);
     }
     // Có phiên bản thoả thuận mới chưa đồng ý: dòng có dấu nhắc.
-    expect(rows.some((r) => r?.startsWith('📜Thoả thuận ứng dụng'))).toBe(true);
+    expect(rows.some((r) => r?.startsWith('Thoả thuận ứng dụng'))).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Đăng xuất' }));
     await waitFor(() => expect(props.onLogout).toHaveBeenCalled());
   });

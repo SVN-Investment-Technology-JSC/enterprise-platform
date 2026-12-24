@@ -87,7 +87,7 @@ function useOrderSearch() {
         return cache.data.orders
           .filter((order) => fold(`${order.code} ${order.title} ${order.contract?.code ?? ''}`).includes(needle))
           .slice(0, 8)
-          .map((order) => ({ id: order.id, title: `📦 ${order.code}`, subtitle: order.title, meta: order.statusLabel, onOpen: () => openCustomerOrder(order.id) }));
+          .map((order) => ({ id: order.id, title: order.code, subtitle: order.title, meta: order.statusLabel, onOpen: () => openCustomerOrder(order.id) }));
       },
     });
   }, []);

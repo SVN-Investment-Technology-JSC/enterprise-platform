@@ -12,7 +12,7 @@ const FIELDS: ReadonlyArray<{ key: keyof ConnectMessageSettings; label: string; 
   { key: 'recallWindowMinutes', label: 'Thu hồi tin trong (phút)', hint: 'Khách và nhân viên chỉ thu hồi được tin trong khoảng này sau khi gửi; 0 = không giới hạn. Người có quyền "Thu hồi quá hạn" không bị giới hạn.' },
   { key: 'quickReplyPersonalMax', label: 'Mẫu trả lời riêng tối đa mỗi người', hint: 'Số mẫu trả lời nhanh riêng mỗi nhân viên được tạo.' },
   { key: 'quickReplySharedMax', label: 'Mẫu trả lời dùng chung tối đa', hint: 'Số mẫu dùng chung của cả công ty.' },
-  { key: 'savedMessagesMax', label: 'Tin đã lưu tối đa mỗi người', hint: 'Mỗi khách/nhân viên lưu được tối đa bấy nhiêu tin ("⭐ Lưu tin nhắn").' },
+  { key: 'savedMessagesMax', label: 'Tin đã lưu tối đa mỗi người', hint: 'Mỗi khách/nhân viên lưu được tối đa bấy nhiêu tin ("Lưu tin nhắn").' },
 ];
 
 /**

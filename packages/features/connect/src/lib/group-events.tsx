@@ -11,6 +11,8 @@ import {
   type ConnectRsvp,
   type SaveGroupEventBody,
 } from '@enterprise-platform/contracts-connect';
+import { SearchableSelect } from '@enterprise-platform/shared-ui';
+import { Cake, Calendar, Clock, Gift, Handshake, HelpCircle, MapPin, PartyPopper, Plane, Plus, ThumbsDown, ThumbsUp, Utensils, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useConnectRealtime } from './connect-realtime';
 import { groupW3Api, shortName, type ConnectSide } from './w3-api';
@@ -18,6 +20,27 @@ import { errorText, sideClass, W3Check, W3Sheet } from './w3-parts';
 import w3 from './w3.module.css';
 
 const RSVPS: readonly ConnectRsvp[] = ['yes', 'maybe', 'no'];
+
+/** Tên biểu tượng (kebab) của sự kiện/RSVP → icon Lucide; dùng chung cho thẻ sự kiện và vùng Cá nhân. */
+const EVENT_ICONS: Readonly<Record<string, LucideIcon>> = {
+  cake: Cake,
+  handshake: Handshake,
+  utensils: Utensils,
+  plane: Plane,
+  calendar: Calendar,
+  gift: Gift,
+  plus: Plus,
+  'party-popper': PartyPopper,
+  'thumbs-up': ThumbsUp,
+  'help-circle': HelpCircle,
+  'thumbs-down': ThumbsDown,
+};
+
+/** Vẽ icon sự kiện từ TÊN (kebab) do máy chủ / hằng số nhãn cung cấp; tên lạ (hoặc rỗng) thì không vẽ gì. */
+export function GroupEventIcon({ name, size = 14 }: { readonly name: string; readonly size?: number }) {
+  const Icon = EVENT_ICONS[name];
+  return Icon ? <Icon size={size} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> : null;
+}
 
 /** Tin hệ thống là thẻ sự kiện (`systemEvent = { type: 'group.event', eventId }`): trả mã sự kiện, không phải thì null. */
 export function groupEventIdOf(message: { readonly kind?: string; readonly systemEvent?: unknown }): string | null {
@@ -37,21 +60,21 @@ export function GroupEventCardView({ event, onRsvp, onContribute, busy }: { read
   return (
     <div className={`${w3.card} ${pink ? w3.cardPink : ''}`} style={{ maxWidth: '100%' }} aria-label={`Sự kiện ${event.title}`}>
       <span>
-        <b>{event.icon} {event.title}</b>
+        <b><GroupEventIcon name={event.icon} /> {event.title}</b>
         {pink ? <> · {dayOf(nextDay(event))}</> : null}
         {cancelled ? <span className={w3.mut}> (đã huỷ)</span> : null}
       </span>
-      {!pink ? <span><span aria-hidden="true">📅</span> <b>{dayOf(nextDay(event))}</b>{event.timeLabel ? <> · <span aria-hidden="true">🕗</span> {event.timeLabel}</> : null}</span> : null}
-      {event.place ? <span><span aria-hidden="true">📍</span> {event.place}</span> : null}
+      {!pink ? <span><Calendar size={14} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> <b>{dayOf(nextDay(event))}</b>{event.timeLabel ? <> · <Clock size={14} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> {event.timeLabel}</> : null}</span> : null}
+      {event.place ? <span><MapPin size={14} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> {event.place}</span> : null}
       <span className={w3.mut}>
         {pink
           ? [event.repeatYearly ? 'Lặp hàng năm' : null, event.reminderLabel ? `nhắc ${event.reminderLabel}` : null].filter(Boolean).join(' · ')
-          : [`Tạo bởi ${shortName(event.createdBy.name)}`, event.reminderLabel ? `⏰ Nhắc ${event.reminderLabel}` : null, !pink && event.repeatYearly ? 'Lặp hàng năm' : null].filter(Boolean).join(' · ')}
+          : [`Tạo bởi ${shortName(event.createdBy.name)}`, event.reminderLabel ? `Nhắc ${event.reminderLabel}` : null, !pink && event.repeatYearly ? 'Lặp hàng năm' : null].filter(Boolean).join(' · ')}
       </span>
       {event.rsvpEnabled && !cancelled ? (
         <>
           <span style={{ margin: '4px 0 0' }}>
-            <b>{CONNECT_RSVP_LABELS.yes.icon} {CONNECT_RSVP_LABELS.yes.label} {event.rsvp.yes}</b> · {CONNECT_RSVP_LABELS.maybe.icon} {CONNECT_RSVP_LABELS.maybe.label} {event.rsvp.maybe} · {CONNECT_RSVP_LABELS.no.icon} {CONNECT_RSVP_LABELS.no.label} {event.rsvp.no}
+            <b><GroupEventIcon name={CONNECT_RSVP_LABELS.yes.icon} /> {CONNECT_RSVP_LABELS.yes.label} {event.rsvp.yes}</b> · <GroupEventIcon name={CONNECT_RSVP_LABELS.maybe.icon} /> {CONNECT_RSVP_LABELS.maybe.label} {event.rsvp.maybe} · <GroupEventIcon name={CONNECT_RSVP_LABELS.no.icon} /> {CONNECT_RSVP_LABELS.no.label} {event.rsvp.no}
           </span>
           {onRsvp ? (
             <span className={w3.rsvp} role="group" aria-label="Trả lời tham gia">
@@ -66,7 +89,7 @@ export function GroupEventCardView({ event, onRsvp, onContribute, busy }: { read
       ) : null}
       {event.contributionEnabled && !cancelled ? (
         <span className={w3.inline}>
-          <span aria-hidden="true">🎁</span> Gom quà: {event.contribution.count}/{event.contribution.total} đã góp
+          <Gift size={14} aria-hidden="true" /> Gom quà: {event.contribution.count}/{event.contribution.total} đã góp
           {onContribute ? <button type="button" className={w3.textBtn} disabled={busy} aria-pressed={event.contribution.mine} onClick={() => onContribute(!event.contribution.mine)}>{event.contribution.mine ? '[Bỏ đánh dấu]' : '[Tôi đã góp]'}</button> : null}
         </span>
       ) : null}
@@ -154,7 +177,7 @@ export function GroupEventForm({ side, conversationId, initial, onSaved, onClose
       <div className={w3.chips} role="group" aria-label="Loại sự kiện">
         {CONNECT_GROUP_EVENT_TYPES.map((t) => (
           <button key={t} type="button" className={w3.chip} aria-pressed={type === t} onClick={() => { setType(t); if (!initial && t === 'birthday') setRepeatYearly(true); }}>
-            {CONNECT_GROUP_EVENT_TYPE_LABELS[t].icon} {CONNECT_GROUP_EVENT_TYPE_LABELS[t].label}
+            <GroupEventIcon name={CONNECT_GROUP_EVENT_TYPE_LABELS[t].icon} /> {CONNECT_GROUP_EVENT_TYPE_LABELS[t].label}
           </button>
         ))}
       </div>
@@ -168,13 +191,22 @@ export function GroupEventForm({ side, conversationId, initial, onSaved, onClose
       </div>
       <div className={w3.inline}>
         <W3Check checked={remind} onChange={setRemind}>Nhắc:</W3Check>
-        <select className={w3.select} aria-label="Nhắc trước" value={preset} disabled={!remind} onChange={(e) => setPreset(e.target.value)}>
-          {CONNECT_EVENT_REMINDER_PRESETS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
-        </select>
+        <SearchableSelect
+          style={{ display: 'inline-flex', width: 200, verticalAlign: 'middle' }}
+          height={30}
+          dropdownMinWidth={200}
+          searchInDropdown
+          hideDropdownSearch
+          clearable={false}
+          options={CONNECT_EVENT_REMINDER_PRESETS.map((p) => ({ value: p.key, label: p.label }))}
+          value={preset}
+          disabled={!remind}
+          onChange={(v) => setPreset(v)}
+        />
       </div>
       <W3Check checked={contribution} onChange={setContribution}>Gom quỹ / chia tiền</W3Check>
       {contribution ? <span className={w3.mut}>Mỗi người tự đánh dấu “đã góp”; ứng dụng không giữ hay chuyển tiền.</span> : null}
-      <p className={w3.mut}>Sự kiện hiện ở lịch nhóm (<span aria-hidden="true">📅</span>) của từng thành viên; nhắc được gửi tới mọi thành viên (trừ người trả lời “Không”).</p>
+      <p className={w3.mut}>Sự kiện hiện ở lịch nhóm (<Calendar size={13} aria-hidden="true" style={{ verticalAlign: 'middle' }} />) của từng thành viên; nhắc được gửi tới mọi thành viên (trừ người trả lời “Không”).</p>
       {error ? <p className={w3.err} role="alert">{error}</p> : null}
     </W3Sheet>
   );
@@ -193,7 +225,7 @@ export function GroupCalendarSheet({ side, conversationId, groupTitle, canCreate
   const replace = (next: ConnectGroupEventView) => setEvents((current) => current?.map((e) => (e.id === next.id ? next : e)));
   return (
     <>
-      <W3Sheet side={side} label={`Lịch nhóm ${groupTitle}`} title={`📅 ${groupTitle}`} onClose={onClose}>
+      <W3Sheet side={side} label={`Lịch nhóm ${groupTitle}`} title={<><Calendar size={16} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> {groupTitle}</>} onClose={onClose}>
         {!events && !error ? <p className={w3.mut}>Đang tải…</p> : null}
         {events && events.length === 0 ? <p className={w3.mut}>Chưa có sự kiện sắp tới.</p> : null}
         {(events ?? []).map((event) => (

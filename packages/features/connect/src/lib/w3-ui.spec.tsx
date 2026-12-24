@@ -151,22 +151,22 @@ describe('W3 · màn 24 "Thành viên & cây người mời"', () => {
 
 describe('W3 · màn 22–23 sự kiện', () => {
   const event: ConnectGroupEventView = {
-    id: 'e1', conversationId: 'g1', type: 'meetup', icon: '🤝', title: 'Gặp mặt lớp 12A', date: '2027-02-24', timeLabel: 'Buổi sáng (8:30)', startsAt: '2027-02-24T01:30:00.000Z', nextAt: '2027-02-24T01:30:00.000Z',
+    id: 'e1', conversationId: 'g1', type: 'meetup', icon: 'handshake', title: 'Gặp mặt lớp 12A', date: '2027-02-24', timeLabel: 'Buổi sáng (8:30)', startsAt: '2027-02-24T01:30:00.000Z', nextAt: '2027-02-24T01:30:00.000Z',
     place: 'Nhà hàng Hương Sen, Q.1', repeatYearly: false, rsvpEnabled: true, reminderMinutes: [1440], reminderLabel: 'trước 1 ngày', contributionEnabled: false, contributionNote: null,
     rsvp: { yes: 18, maybe: 5, no: 3, mine: null }, contribution: { count: 0, total: 32, mine: false }, createdBy: { kind: 'customer', id: 'hung', name: 'Nguyễn Hùng' }, createdAt: '', cancelledAt: null, canEdit: true,
   };
   it('thẻ trong chat như mẫu: ngày · giờ, địa điểm, Tạo bởi · Nhắc, số RSVP, [Tham gia] [Có thể] [Không]; sinh nhật: lặp hàng năm, gom quà', () => {
     const onRsvp = jest.fn();
     const { rerender } = render(<GroupEventCardView event={event} onRsvp={onRsvp} />);
-    expect(screen.getByText('🤝 Gặp mặt lớp 12A')).toBeTruthy();
+    expect(screen.getByText('Gặp mặt lớp 12A')).toBeTruthy();
     expect(screen.getByText('24/02')).toBeTruthy();
     expect(screen.getByText('Nhà hàng Hương Sen, Q.1')).toBeTruthy();
-    expect(screen.getByText('Tạo bởi Hùng · ⏰ Nhắc trước 1 ngày')).toBeTruthy();
-    expect(screen.getByText('👍 Tham gia 18')).toBeTruthy();
+    expect(screen.getByText('Tạo bởi Hùng · Nhắc trước 1 ngày')).toBeTruthy();
+    expect(screen.getByText('Tham gia 18')).toBeTruthy();
     fireEvent.click(screen.getByText('[Có thể]'));
     expect(onRsvp).toHaveBeenCalledWith('maybe');
     const onContribute = jest.fn();
-    rerender(<GroupEventCardView event={{ ...event, type: 'birthday', icon: '🎂', title: 'Sinh nhật Lan', date: '2027-03-15', nextAt: '2027-03-15T02:00:00.000Z', repeatYearly: true, reminderLabel: 'trước 3 ngày', rsvpEnabled: false, contributionEnabled: true, contribution: { count: 12, total: 32, mine: false } }} onContribute={onContribute} />);
+    rerender(<GroupEventCardView event={{ ...event, type: 'birthday', icon: 'cake', title: 'Sinh nhật Lan', date: '2027-03-15', nextAt: '2027-03-15T02:00:00.000Z', repeatYearly: true, reminderLabel: 'trước 3 ngày', rsvpEnabled: false, contributionEnabled: true, contribution: { count: 12, total: 32, mine: false } }} onContribute={onContribute} />);
     expect(screen.getByText('Lặp hàng năm · nhắc trước 3 ngày')).toBeTruthy();
     expect(screen.getByText(/Gom quà: 12\/32 đã góp/)).toBeTruthy();
     fireEvent.click(screen.getByText('[Tôi đã góp]'));
@@ -184,8 +184,8 @@ describe('W3 · màn 22–23 sự kiện', () => {
     const calls = mockFetch((url, method) => (method === 'POST' ? { ...event, id: 'e2' } : undefined));
     const onSaved = jest.fn();
     render(<GroupEventForm side="customer" conversationId="g1" onSaved={onSaved} onClose={() => undefined} />);
-    for (const label of ['🎂 Sinh nhật', '🤝 Gặp mặt', '🍽 Tiệc', '✈ Du lịch', '＋ Khác']) expect(screen.getByText(label)).toBeTruthy();
-    fireEvent.click(screen.getByText('🤝 Gặp mặt'));
+    for (const label of ['Sinh nhật', 'Gặp mặt', 'Tiệc', 'Du lịch', 'Khác']) expect(screen.getByText(label)).toBeTruthy();
+    fireEvent.click(screen.getByText('Gặp mặt'));
     fireEvent.change(screen.getByPlaceholderText('Gặp mặt lớp 12A'), { target: { value: 'Gặp mặt lớp 12A' } });
     fireEvent.change(screen.getByLabelText('Ngày'), { target: { value: '2027-02-24' } });
     fireEvent.change(screen.getByPlaceholderText('Buổi sáng – 08:30'), { target: { value: 'Buổi sáng – 08:30' } });

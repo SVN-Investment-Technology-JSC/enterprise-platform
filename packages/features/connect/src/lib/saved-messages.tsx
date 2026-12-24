@@ -1,6 +1,7 @@
 'use client';
 
 import type { ConnectMessageView, ConnectSavedMessage } from '@enterprise-platform/contracts-connect';
+import { Star } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { messageActionsApi, type MessageActionsApi } from './message-actions-api';
 import mx from './message-actions.module.css';
@@ -13,7 +14,7 @@ export function messageExcerpt(message: Pick<ConnectMessageView, 'body' | 'attac
   if ((message.kind as string) === 'erp_card' && message.erpCard) return `${message.erpCard.code ?? ''} ${message.erpCard.title ?? ''}`.trim() || 'Thẻ nghiệp vụ';
   if (message.sticker) return '[Nhãn dán]';
   if (message.body) return message.body;
-  if (message.attachments.length > 0) return message.attachments.length === 1 ? `📎 ${message.attachments[0].fileName}` : `📎 ${message.attachments.length} tệp đính kèm`;
+  if (message.attachments.length > 0) return message.attachments.length === 1 ? message.attachments[0].fileName : `${message.attachments.length} tệp đính kèm`;
   return '';
 }
 
@@ -77,7 +78,7 @@ export function SavedMessagesList({ kind, meId, conversationId, conversationTitl
       {items && items.length === 0 ? (
         <div className={ui.empty}>
           <span>Chưa có tin nhắn đã lưu.</span>
-          <span style={{ fontSize: 12.5 }}>Nhấn giữ (hoặc bấm chuột phải) một tin rồi chọn <span role="img" aria-label="ngôi sao">⭐</span> Lưu tin nhắn.</span>
+          <span style={{ fontSize: 12.5 }}>Nhấn giữ (hoặc bấm chuột phải) một tin rồi chọn <Star size={14} aria-label="ngôi sao" style={{ verticalAlign: 'middle' }} /> Lưu tin nhắn.</span>
         </div>
       ) : null}
       <div className={mx.list}>

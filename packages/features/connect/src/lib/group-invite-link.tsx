@@ -1,6 +1,8 @@
 'use client';
 
 import { CONNECT_INVITE_EXPIRY_OPTIONS, CONNECT_INVITE_USES_OPTIONS, type ConnectGroupMeta, type CreateGroupInviteLinkResponse, type GroupInviteLinkView } from '@enterprise-platform/contracts-connect';
+import { SearchableSelect } from '@enterprise-platform/shared-ui';
+import { Link2, Search, Share2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { copyText, useQr } from './ui-parts';
 import { groupW3Api, portalUrl, shareInvite, shortName, type ConnectSide } from './w3-api';
@@ -76,23 +78,39 @@ export function GroupInviteLinkSheet({ side, conversationId, groupTitle, portalO
           {qr ? <img className={w3.qr} src={qr} alt={`QR mời vào nhóm ${groupTitle}`} width={166} height={166} /> : <span className={w3.qrEmpty} aria-hidden="true" />}
           <div className={w3.link}>{url ? url.replace(/^https?:\/\//, '') : 'Đang tạo mã…'}</div>
           {created?.link.shortCode ? <div className={w3.mut}>Mã: <b>{created.link.shortCode}</b></div> : null}
-          <button type="button" className={w3.btn} disabled={!url || busy} onClick={() => void copyText(url).then((ok) => setMessage({ text: ok ? 'Đã sao chép link.' : 'Không sao chép được.', error: !ok }))}><span aria-hidden="true">🔗</span> Sao chép link</button>
-          <button type="button" className={`${w3.btn} ${w3.btnO}`} disabled={!url || busy} onClick={() => void shareInvite({ title: `Mời vào nhóm ${groupTitle}`, text: created?.shareText ?? '', url })}><span aria-hidden="true">📤</span> Chia sẻ Zalo / Messenger / SMS</button>
+          <button type="button" className={w3.btn} disabled={!url || busy} onClick={() => void copyText(url).then((ok) => setMessage({ text: ok ? 'Đã sao chép link.' : 'Không sao chép được.', error: !ok }))}><Link2 size={15} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Sao chép link</button>
+          <button type="button" className={`${w3.btn} ${w3.btnO}`} disabled={!url || busy} onClick={() => void shareInvite({ title: `Mời vào nhóm ${groupTitle}`, text: created?.shareText ?? '', url })}><Share2 size={15} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Chia sẻ Zalo / Messenger / SMS</button>
           <div className={w3.card}>
-            <b><span aria-hidden="true">🔎</span> Truy vết người mời</b>
+            <b><Search size={15} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Truy vết người mời</b>
             <span>Mã này do <b>{by}</b> tạo.</span>
             <span>Mọi người vào bằng mã này sẽ ghi nhận “Mời bởi {shortName(by)}”.</span>
           </div>
           <div className={w3.options} style={{ marginTop: 6 }}>
             <span>
               Hết hạn:{' '}
-              <select className={w3.select} aria-label="Hết hạn" value={hours} onChange={(e) => setHours(Number(e.target.value))}>
-                {CONNECT_INVITE_EXPIRY_OPTIONS.map((o) => <option key={o.hours} value={o.hours}>{o.label}</option>)}
-              </select>
+              <SearchableSelect
+                style={{ display: 'inline-flex', width: 140, verticalAlign: 'middle' }}
+                height={28}
+                dropdownMinWidth={140}
+                searchInDropdown
+                hideDropdownSearch
+                clearable={false}
+                options={CONNECT_INVITE_EXPIRY_OPTIONS.map((o) => ({ value: String(o.hours), label: o.label }))}
+                value={String(hours)}
+                onChange={(v) => setHours(Number(v))}
+              />
               {' · '}Số lượt:{' '}
-              <select className={w3.select} aria-label="Số lượt" value={uses} onChange={(e) => setUses(Number(e.target.value))}>
-                {CONNECT_INVITE_USES_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
-              </select>
+              <SearchableSelect
+                style={{ display: 'inline-flex', width: 90, verticalAlign: 'middle' }}
+                height={28}
+                dropdownMinWidth={90}
+                searchInDropdown
+                hideDropdownSearch
+                clearable={false}
+                options={CONNECT_INVITE_USES_OPTIONS.map((n) => ({ value: String(n), label: String(n) }))}
+                value={String(uses)}
+                onChange={(v) => setUses(Number(v))}
+              />
             </span>
             <W3Check checked={approval || !meta.canManage} disabled={!meta.canManage} onChange={setApproval}>Admin duyệt trước khi vào</W3Check>
             <W3Check checked>Thu hồi / tạo mã mới bất kỳ lúc nào</W3Check>

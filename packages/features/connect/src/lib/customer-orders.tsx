@@ -10,7 +10,9 @@ import {
   type ConnectPaymentTermAck,
 } from '@enterprise-platform/contracts-connect';
 import type { CrmPortalDocument, CrmPortalPaymentTerm, CrmPortalTimelineStep } from '@enterprise-platform/contracts-integration';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { SearchableSelect } from '@enterprise-platform/shared-ui';
+import { CheckCircle, Circle, CircleDot, ClipboardList, FileSpreadsheet, FileText, Gift, Image as ImageIcon, MessageCircle, Receipt, Search, XCircle } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { customerCrmApi } from './crm-api';
 import styles from './customer-orders.module.css';
 
@@ -36,7 +38,7 @@ function tagLabel(order: Pick<ConnectOrderSummary, 'stageLabel' | 'late' | 'late
 
 function contractLine(order: Pick<ConnectOrderSummary, 'contract'>): string | null {
   if (!order.contract) return null;
-  return `${order.contract.code} ${order.contract.signed ? '✔ Đã ký' : '⏳ Chờ ký'}`;
+  return `${order.contract.code} ${order.contract.signed ? 'Đã ký' : 'Chờ ký'}`;
 }
 
 function Bar({ percent, tone }: { readonly percent: number; readonly tone: string }) {
@@ -47,16 +49,17 @@ function Bar({ percent, tone }: { readonly percent: number; readonly tone: strin
   );
 }
 
-function docIcon(document: Pick<CrmPortalDocument, 'contentType' | 'fileName' | 'typeName'>): string {
+function docIcon(document: Pick<CrmPortalDocument, 'contentType' | 'fileName' | 'typeName'>): ReactNode {
   const type = `${document.contentType ?? ''} ${document.fileName ?? ''}`.toLowerCase();
-  if (/hoá đơn|hóa đơn|invoice/i.test(document.typeName ?? '')) return '🧾';
-  if (type.includes('pdf')) return '📄';
-  if (type.includes('image')) return '🖼';
-  if (/sheet|excel|xlsx?|csv/.test(type)) return '📊';
-  return '📋';
+  if (/hoá đơn|hóa đơn|invoice/i.test(document.typeName ?? '')) return <Receipt size={16} />;
+  if (type.includes('pdf')) return <FileText size={16} />;
+  if (type.includes('image')) return <ImageIcon size={16} />;
+  if (/sheet|excel|xlsx?|csv/.test(type)) return <FileSpreadsheet size={16} />;
+  return <ClipboardList size={16} />;
 }
 
-const stepIcon = (state: CrmPortalTimelineStep['state']) => (state === 'done' ? '✅' : state === 'current' ? '🔵' : state === 'cancelled' ? '✖' : '○');
+const stepIcon = (state: CrmPortalTimelineStep['state']): ReactNode =>
+  state === 'done' ? <CheckCircle size={14} style={{ verticalAlign: 'middle' }} /> : state === 'current' ? <CircleDot size={14} style={{ verticalAlign: 'middle' }} /> : state === 'cancelled' ? <XCircle size={14} style={{ verticalAlign: 'middle' }} /> : <Circle size={14} style={{ verticalAlign: 'middle' }} />;
 
 /** Danh sách đơn (mẫu màn 25): 4 ô Tổng đơn / Đang thực hiện / Trễ hạn / Cần bạn xử lý, mỗi đơn một thẻ có thanh tiến độ, hợp đồng, số tin chưa đọc. */
 function OrderList({ data, onOpen }: { readonly data: ConnectOrderListResponse; readonly onOpen: (order: ConnectOrderSummary) => void }) {
@@ -80,10 +83,10 @@ function OrderList({ data, onOpen }: { readonly data: ConnectOrderListResponse; 
     <>
       <div className={styles.top}>
         <span className={styles.topTitle}>Đơn hàng của tôi</span>
-        <button type="button" className={styles.topButton} aria-label="Tìm đơn" aria-pressed={searching} onClick={() => setSearching((v) => !v)}>🔍</button>
+        <button type="button" className={styles.topButton} aria-label="Tìm đơn" aria-pressed={searching} onClick={() => setSearching((v) => !v)}><Search size={18} /></button>
       </div>
       <div className={styles.body}>
-        {searching ? <input className={styles.search} autoFocus aria-label="Tìm đơn hàng" placeholder="🔍 Tìm mã đơn, nội dung, hợp đồng…" value={query} onChange={(event) => setQuery(event.target.value)} /> : null}
+        {searching ? <input className={styles.search} autoFocus aria-label="Tìm đơn hàng" placeholder="Tìm mã đơn, nội dung, hợp đồng…" value={query} onChange={(event) => setQuery(event.target.value)} /> : null}
         <div className={styles.kpis}>
           {kpi('all', styles.kpiTotal, data.kpis.total, 'Tổng đơn')}
           {kpi('active', styles.kpiActive, data.kpis.inProgress, 'Đang thực hiện')}
@@ -125,7 +128,7 @@ function Timeline({ order, onAsk }: { readonly order: ConnectOrderDetail; readon
         </div>
       ))}
       <div className={styles.card}>
-        💬 Có thắc mắc về tiến độ đơn này?
+        <MessageCircle size={16} style={{ verticalAlign: 'middle' }} /> Có thắc mắc về tiến độ đơn này?
         <br />
         <span className={styles.cardActions}>
           <button type="button" className={styles.textAction} onClick={onAsk}>[Hỏi nhà máy]</button>
@@ -174,7 +177,7 @@ function TermRow({ term, ack, canApprove, onAck }: { readonly term: CrmPortalPay
   return (
     <>
       <div className={styles.row}>
-        {term.paid ? '✅' : '○'} {name} · {formatVnd(term.amount)}
+        {term.paid ? <CheckCircle size={14} /> : <Circle size={14} />} {name} · {formatVnd(term.amount)}
         <span className={`${styles.right} ${styles.mut}`}>{term.dueDate ? formatDayMonth(term.dueDate) : term.conditionLabel.toLowerCase()}</span>
       </div>
       {ack ? <div className={styles.mut}>{ack.state === 'confirmed' ? '✔ Đã xác nhận' : '✎ Đã yêu cầu chỉnh sửa'} · {ack.byName} · {formatDayMonth(ack.at)}{ack.note ? ` · “${ack.note}”` : ''}</div> : null}
@@ -217,7 +220,7 @@ function Contract({ order, onOpenDocument, onAck }: { readonly order: ConnectOrd
   return (
     <>
       <div className={`${styles.card} ${contract.signed ? styles.cardSigned : ''}`}>
-        <b>📄 {contract.code}</b> {contract.signed ? `✔ Đã ký${contract.signedDate ? ` ${formatDayMonth(contract.signedDate)}` : ''}` : '⏳ Chờ ký'}
+        <b><FileText size={14} style={{ verticalAlign: 'middle' }} /> {contract.code}</b> {contract.signed ? `Đã ký${contract.signedDate ? ` ${formatDayMonth(contract.signedDate)}` : ''}` : 'Chờ ký'}
         <br />Giá trị: <b>{formatVnd(contract.value)}</b> (đã gồm VAT)
         <br />Hiệu lực: {formatDate(contract.validFrom)}{contract.validTo ? ` → ${formatDate(contract.validTo)}` : ''}
         <br />
@@ -257,7 +260,7 @@ function OrderDetail({ orderId, onBack, onOpenConversation }: { readonly orderId
       <div className={styles.top}>
         <button type="button" className={styles.topButton} aria-label="Quay lại danh sách đơn" onClick={onBack}>‹</button>
         <span className={styles.topTitle}>{order ? `${order.code} · ${tab === 'contract' ? 'Hợp đồng' : order.title}` : 'Đơn hàng'}</span>
-        {onOpenConversation ? <button type="button" className={styles.topButton} aria-label="Chat về đơn này" title="Chat về đơn này" onClick={ask}>💬</button> : null}
+        {onOpenConversation ? <button type="button" className={styles.topButton} aria-label="Chat về đơn này" title="Chat về đơn này" onClick={ask}><MessageCircle size={18} /></button> : null}
       </div>
       <div className={styles.body}>
         {error ? <div className={styles.error} role="alert">{error}</div> : null}
@@ -356,12 +359,15 @@ export function CustomerOrderPicker({ value, onChange, label = 'Gắn với (tu�
   return (
     <label className={styles.picker}>
       <span>{label}</span>
-      <select className={styles.pickerSelect} value={value ?? ''} onChange={(event) => onChange(event.target.value || null, byId.get(event.target.value) ?? null)} aria-label="Gắn với đơn hàng">
-        <option value="">Không gắn đơn</option>
-        {orders.map((order) => (
-          <option key={order.id} value={order.id}>Đơn {order.code} · {order.title}</option>
-        ))}
-      </select>
+      <SearchableSelect
+        style={{ flex: 1, minWidth: 0 }}
+        height={30}
+        searchInDropdown
+        clearable={false}
+        options={[{ value: '', label: 'Không gắn đơn' }, ...orders.map((order) => ({ value: order.id, label: `Đơn ${order.code} · ${order.title}` }))]}
+        value={value ?? ''}
+        onChange={(v) => onChange(v || null, byId.get(v) ?? null)}
+      />
     </label>
   );
 }
@@ -389,7 +395,7 @@ export function PromotionNotifyToggle() {
             });
           }}
         />
-        🎁 Nhận thông báo chương trình khuyến mãi
+        <Gift size={16} /> Nhận thông báo chương trình khuyến mãi
       </label>
       {error ? <div className={styles.error} role="alert">{error}</div> : null}
     </>

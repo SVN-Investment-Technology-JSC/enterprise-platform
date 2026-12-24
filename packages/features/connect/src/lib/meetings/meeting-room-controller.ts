@@ -12,7 +12,7 @@ import type { CustomerMeetingsApi } from './connect-meetings-api';
 export type MeetingRoomPhase = 'idle' | 'joining' | 'waiting' | 'in-room' | 'left';
 
 /** Chữ của tin "giơ tay" (cả phòng thấy trong khung trò chuyện; giao diện khách vẽ thêm ✋ trên ô của người đó). */
-export const RAISE_HAND_TEXT = '✋ Giơ tay phát biểu';
+export const RAISE_HAND_TEXT = 'Giơ tay phát biểu';
 /** Dấu ✋ trên ô người tham gia hiện chừng này sau lần giơ tay gần nhất. */
 export const RAISE_HAND_MS = 2 * 60_000;
 /** Phòng chưa mở (chưa có nhân viên): thử vào lại sau chừng này. */

@@ -1,6 +1,7 @@
 'use client';
 
 import { formatConnectMeetingTime, type ConnectMeetingConfig, type ConnectMeetingView, type CreateConnectMeetingBody } from '@enterprise-platform/contracts-connect';
+import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { CalendarDays, ChevronLeft, Plus, Video } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { copyToClipboard, customerMeetingPath, customerMeetingsApi, type CustomerMeetingsApi } from './connect-meetings-api';
@@ -172,13 +173,13 @@ export function MeetingForm({
       {conversations && !conversationId ? (
         <label className={styles.field}>
           Họp với
-          <select className={styles.input} value={conversation} onChange={(e) => setConversation(e.target.value)}>
-            {conversations.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.title ?? (c.kind === 'group' ? 'Nhóm' : 'Doanh nghiệp')}
-              </option>
-            ))}
-          </select>
+          <SearchableSelect
+            searchInDropdown
+            clearable={false}
+            options={conversations.map((c) => ({ value: c.id, label: c.title ?? (c.kind === 'group' ? 'Nhóm' : 'Doanh nghiệp') }))}
+            value={conversation}
+            onChange={(v) => setConversation(v)}
+          />
         </label>
       ) : null}
       <div className={styles.row}>
@@ -190,13 +191,14 @@ export function MeetingForm({
         ) : null}
         <label className={styles.field}>
           Thời lượng
-          <select className={styles.input} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
-            {MEETING_DURATIONS.map((m) => (
-              <option key={m} value={m}>
-                {m < 60 ? `${m} phút` : m % 60 === 0 ? `${m / 60} giờ` : `${Math.floor(m / 60)} giờ ${m % 60} phút`}
-              </option>
-            ))}
-          </select>
+          <SearchableSelect
+            searchInDropdown
+            hideDropdownSearch
+            clearable={false}
+            options={MEETING_DURATIONS.map((m) => ({ value: String(m), label: m < 60 ? `${m} phút` : m % 60 === 0 ? `${m / 60} giờ` : `${Math.floor(m / 60)} giờ ${m % 60} phút` }))}
+            value={String(minutes)}
+            onChange={(v) => setMinutes(Number(v))}
+          />
         </label>
       </div>
       <label className={styles.field}>
