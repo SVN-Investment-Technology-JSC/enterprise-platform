@@ -9,7 +9,7 @@ export function buildPromotionPreview(input: { title: string; content: string; i
     recordId: 'preview',
     code: input.crmPromotion?.code ?? 'Khuyến mãi',
     title: input.title,
-    icon: '',
+    icon: 'gift',
     lines: [input.content.replace(/\s+/g, ' ').slice(0, 280), ...(validity ? [validity] : []), ...(input.crmPromotion ? [`Chương trình: ${input.crmPromotion.name}`] : [])],
     status: null,
     actions: [],
