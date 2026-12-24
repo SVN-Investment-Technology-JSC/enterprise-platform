@@ -2009,6 +2009,9 @@ importers:
       '@enterprise-platform/feature-chat':
         specifier: workspace:*
         version: link:../chat
+      '@enterprise-platform/shared-brand-icon':
+        specifier: workspace:*
+        version: link:../../shared/brand-icon
       '@enterprise-platform/shared-ui':
         specifier: workspace:*
         version: link:../../shared/ui
