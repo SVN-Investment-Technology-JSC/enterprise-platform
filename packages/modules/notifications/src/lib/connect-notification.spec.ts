@@ -27,7 +27,7 @@ function directory(overrides: Partial<RecipientDirectory> = {}): RecipientDirect
 
 
 
-describe('thông báo SVN Connect (kênh khách hàng)', () => {
+describe('thông báo ERP Connect (kênh khách hàng)', () => {
   const holders = directory({ usersWithPermission: async (permission: string) => (permission === 'connect.inbox.shared' ? ['agent-1', 'agent-2'] : []) });
   const message = (payload: Record<string, unknown>) =>
     registry.resolve(

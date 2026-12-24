@@ -3,7 +3,7 @@ import type { ComponentType } from 'react';
 import { comparePinned } from './conversation-prefs';
 
 /**
- * NGUỒN HỘI THOẠI NGOÀI chen vào danh sách "Tin nhắn" của khung chat nội bộ, do MỘT nơi khác đăng ký (SVN Connect: hội thoại với khách CỦA MÌNH, nhãn "Khách").
+ * NGUỒN HỘI THOẠI NGOÀI chen vào danh sách "Tin nhắn" của khung chat nội bộ, do MỘT nơi khác đăng ký (ERP Connect: hội thoại với khách CỦA MÌNH, nhãn "Khách").
  * Khung chat không biết gì về nơi đăng ký (không phụ thuộc ngược): chưa ai đăng ký thì danh sách, thanh công cụ và khung đang mở y như trước.
  * Nguồn tự lo dữ liệu (tải, realtime, quyền); khung chat chỉ xếp chung theo thời gian, vẽ dòng có nhãn và nhường khung bên phải cho `Thread` khi mở một mục.
  */

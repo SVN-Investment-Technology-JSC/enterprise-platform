@@ -73,7 +73,7 @@ export class RabbitCallPush implements CallPushPort, CallEndedPort {
   }
 
   /**
-   * Cuộc gọi SVN Connect (khách ↔ nhân viên): chuông/huỷ chuông tới thiết bị của KHÁCH (`connect.call.push.*`, tôn trọng CALL_PUSH_ENABLED) và thẻ cuộc gọi
+   * Cuộc gọi ERP Connect (khách ↔ nhân viên): chuông/huỷ chuông tới thiết bị của KHÁCH (`connect.call.push.*`, tôn trọng CALL_PUSH_ENABLED) và thẻ cuộc gọi
    * (`connect.call.ended`, luôn bật). Cùng hàng chờ, cùng cách phát với cuộc gọi nội bộ.
    */
   get connect(): ConnectCallEventsPort {

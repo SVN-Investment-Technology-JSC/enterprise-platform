@@ -47,7 +47,7 @@ const INT = (value: unknown, label: string, min: number, max: number): number =>
 const NULLABLE_INT = (value: unknown, label: string, min: number, max: number): number | null => (value === null || value === undefined || value === '' ? null : INT(value, label, min, max));
 
 /**
- * Cấu hình SVN Connect ở cổng quản trị nền tảng (CHỈ web): Zalo OA chung, công tắc kênh OTP, thông số OTP, ghi đè theo tenant, thoả thuận ứng dụng của khách.
+ * Cấu hình ERP Connect ở cổng quản trị nền tảng (CHỈ web): Zalo OA chung, công tắc kênh OTP, thông số OTP, ghi đè theo tenant, thoả thuận ứng dụng của khách.
  * Chỉ super admin; ghi cần CSRF.
  * API KHÔNG BAO GIỜ trả app secret, refresh token hay access token: chỉ trả trạng thái.
  */

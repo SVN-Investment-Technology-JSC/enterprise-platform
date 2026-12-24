@@ -41,7 +41,7 @@ export const CONNECT_WORK_KIND_INFO: Readonly<Record<ConnectWorkKind, ConnectWor
   support: { kind: 'support', icon: 'headphones', label: 'Customer Support – yêu cầu hỗ trợ', chip: 'Support', formTitle: 'Yêu cầu hỗ trợ mới', source: 'crm.warranty' },
 };
 
-/** Quyền nhân viên MỚI (danh mục quyền, nhóm "Khách hàng · SVN Connect"): được dùng "Biến thành…" và Hub. Cấu hình trên web. */
+/** Quyền nhân viên MỚI (danh mục quyền, nhóm "Khách hàng · ERP Connect"): được dùng "Biến thành…" và Hub. Cấu hình trên web. */
 export const CONNECT_WORK_PERMISSION = 'connect.work.create';
 
 /** Phân hệ gốc và quyền ghi cần có để tạo từng loại (máy chủ Connect lọc trước; phân hệ gốc kiểm lại khi tạo). */

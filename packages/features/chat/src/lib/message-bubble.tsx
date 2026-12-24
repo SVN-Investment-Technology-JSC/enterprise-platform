@@ -101,12 +101,12 @@ export interface BubbleProps {
   readonly extraMenuItems?: (message: ChatMessageView) => MenuItemSpec[];
   /** Tin đang được ghim ở đầu cuộc. */
   readonly pinned?: boolean;
-  /** Ảnh người gửi do nơi dùng tự dựng (vd. khách của SVN Connect không có trong danh bạ nhân viên); trả `undefined` hoặc bỏ trống: ảnh đại diện nhân viên như cũ. */
+  /** Ảnh người gửi do nơi dùng tự dựng (vd. khách của ERP Connect không có trong danh bạ nhân viên); trả `undefined` hoặc bỏ trống: ảnh đại diện nhân viên như cũ. */
   readonly renderAvatar?: (senderId: string) => ReactNode;
   /** Ảnh nhỏ của người đã xem ở dòng "Đã xem" do nơi dùng tự dựng (cổng khách không có danh bạ nhân viên); vắng: ảnh đại diện nhân viên như cũ. */
   readonly renderReaderAvatar?: (userId: string) => ReactNode;
   /**
-   * Nơi dùng tự vẽ menu thao tác của tin (SVN Connect: menu nhấn giữ theo mẫu). Có thì chuột phải, phím Menu và nút "…" gọi hàm này với toạ độ mở menu
+   * Nơi dùng tự vẽ menu thao tác của tin (ERP Connect: menu nhấn giữ theo mẫu). Có thì chuột phải, phím Menu và nút "…" gọi hàm này với toạ độ mở menu
    * thay cho menu có sẵn (kể cả khi có menu chuột phải chung của ứng dụng). Vắng là như cũ.
    */
   readonly onOpenMenu?: (message: ChatMessageView, anchor: { readonly x: number; readonly y: number; readonly attachmentId?: string }) => void;

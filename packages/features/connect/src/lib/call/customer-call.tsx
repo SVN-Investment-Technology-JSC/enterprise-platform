@@ -26,7 +26,7 @@ export function useCustomerCall(): CustomerCallContextValue | null {
 }
 
 /**
- * Cuộc gọi của KHÁCH trên cổng SVN Connect: bọc khu chat của khách. Nghe `call.incoming` / `call.state` qua socket riêng (phòng của chính khách), nhặt chuông đã lỡ khi
+ * Cuộc gọi của KHÁCH trên cổng ERP Connect: bọc khu chat của khách. Nghe `call.incoming` / `call.state` qua socket riêng (phòng của chính khách), nhặt chuông đã lỡ khi
  * mở trang / trang hiện lại / socket nối lại (gồm cả khi bấm thông báo đẩy `?call=`), báo rời khi đóng trang. Màn cuộc gọi toàn màn hình: {@link CustomerCallScreen}.
  */
 /**

@@ -2,14 +2,14 @@ import { applyConnectActivity, CONNECT_CRM_ACTIVITY_EVENT, parseConnectActivityR
 import { CRM_INTEGRATION_BINDINGS } from './crm-events.js';
 import type { CrmDatabase } from './crm.database.js';
 
-/** Cuộc gọi / cuộc họp SVN Connect → hoạt động "Gọi điện"/"Gặp mặt" đã xong trên dòng thời gian khách hàng CRM (mẫu màn 13). */
+/** Cuộc gọi / cuộc họp ERP Connect → hoạt động "Gọi điện"/"Gặp mặt" đã xong trên dòng thời gian khách hàng CRM (mẫu màn 13). */
 
 const CUSTOMER = 'ffffffff-0000-4000-8000-0000000000c1';
 const STAFF = 'aaaaaaaa-0000-4000-8000-000000000001';
 const CALL = 'dddddddd-0000-4000-8000-000000000001';
-const valid = { kind: 'call', sourceId: CALL, crmCustomerIds: [CUSTOMER.toUpperCase(), CUSTOMER], assigneeUserId: STAFF, subject: 'Gọi thoại SVN Connect (gọi đi) · 05:12', description: 'Người trong cuộc: Lan, Chị Lan (khách)', occurredAt: '2026-12-24T03:05:12Z' };
+const valid = { kind: 'call', sourceId: CALL, crmCustomerIds: [CUSTOMER.toUpperCase(), CUSTOMER], assigneeUserId: STAFF, subject: 'Gọi thoại ERP Connect (gọi đi) · 05:12', description: 'Người trong cuộc: Lan, Chị Lan (khách)', occurredAt: '2026-12-24T03:05:12Z' };
 
-describe('CRM nhận hoạt động từ SVN Connect', () => {
+describe('CRM nhận hoạt động từ ERP Connect', () => {
   it('đăng ký đúng sự kiện ở hàng đợi CRM', () => {
     expect(CRM_INTEGRATION_BINDINGS).toContain(CONNECT_CRM_ACTIVITY_EVENT);
   });
@@ -34,7 +34,7 @@ describe('CRM nhận hoạt động từ SVN Connect', () => {
     expect(insert?.text).toContain('INSERT INTO crm_schema.activities');
     expect(insert?.text).toContain("'DONE'");
     expect(insert?.values[0]).toBe('CALL');
-    expect(String(insert?.values[2])).toContain(`[SVN Connect: ${CALL}]`);
+    expect(String(insert?.values[2])).toContain(`[ERP Connect: ${CALL}]`);
     expect(insert?.values[5]).toEqual([CUSTOMER]);
     expect(await applyConnectActivity(database, 'tenant', { kind: 'lạ' })).toBe(0);
   });

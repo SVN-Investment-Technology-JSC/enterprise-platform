@@ -224,8 +224,8 @@ export function CustomerDetail({
         }
         actions={
           <>
-            {/* SVN Connect (W4): bảng điều khiển đa đơn + chat với khách đã gắn (trang Khách hàng của ERP; quyền và phạm vi kiểm ở máy chủ). */}
-            <a className={styles.buttonGhost} href={`/customers?crm=${encodeURIComponent(customer.id)}`} title="Bảng điều khiển đơn hàng và chat với khách (SVN Connect)">
+            {/* ERP Connect (W4): bảng điều khiển đa đơn + chat với khách đã gắn (trang Khách hàng của ERP; quyền và phạm vi kiểm ở máy chủ). */}
+            <a className={styles.buttonGhost} href={`/customers?crm=${encodeURIComponent(customer.id)}`} title="Bảng điều khiển đơn hàng và chat với khách (ERP Connect)">
               <MessageSquare size={14} /> Đơn hàng &amp; chat
             </a>
             {canWrite ? (

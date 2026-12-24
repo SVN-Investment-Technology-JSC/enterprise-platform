@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 import styles from './customers-page.module.css';
 
 /**
- * Khách hàng (SVN Connect): ứng dụng lõi, màn "Khách hàng" của nhân viên (web và trợ lý máy tính dùng chung trang này). Quyền thật và tính năng bật theo công ty
+ * Khách hàng (ERP Connect): ứng dụng lõi, màn "Khách hàng" của nhân viên (web và trợ lý máy tính dùng chung trang này). Quyền thật và tính năng bật theo công ty
  * kiểm ở API; trang chỉ chặn người không có quyền. Hội thoại mở sẵn qua `?conversation=<id>` (từ thông báo); `?view=` mở tab (mine|waiting|all|done), "Mời khách"
  * (invite), Cài đặt (settings) hoặc Thông báo khuyến mãi (promotions); `?crm=<id>[&order=<id>]` mở bảng điều khiển đa đơn của khách hàng CRM. Trợ lý máy tính nhúng trang này ở khu "Khách hàng" (`/customers?desktop=1&tabs=1`): màn phủ kín khu (xem CSS).
  */

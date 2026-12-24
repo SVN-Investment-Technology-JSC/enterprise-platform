@@ -3,7 +3,7 @@ import type { SetConnectCrmLinkBody } from './connect-crm.js';
 import type { ConnectErpCard } from './connect-erp-card.js';
 
 /**
- * SVN Connect: hợp đồng giữa web/mobile và API của kênh chat với khách hàng (docs/svn-connect.md).
+ * ERP Connect: hợp đồng giữa web/mobile và API của kênh chat với khách hàng (docs/svn-connect.md).
  *
  * Hai thế giới tách bạch: NHÂN VIÊN dùng tài khoản ERP (`/api/platform/v1/connect/...`, quyền connect.*), KHÁCH dùng tài khoản khách
  * riêng (`/api/connect/v1/...`, cookie `ep_connect` hoặc Bearer). DTO của khách KHÔNG có trường nào của phần nội bộ (ghi chú, nhãn,
@@ -49,7 +49,7 @@ export const CONNECT_PERMISSIONS = {
 export const CONNECT_DATA_SCOPE_AREA = 'connect.customer';
 export const CONNECT_DATA_SCOPE = {
   module: 'connect',
-  label: 'Khách hàng (SVN Connect)',
+  label: 'Khách hàng (ERP Connect)',
   areas: [
     {
       key: CONNECT_DATA_SCOPE_AREA,

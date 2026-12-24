@@ -2222,7 +2222,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     },
     aggregation: { windowMinutes: 5, key: ({ payload }) => `mail:${text(payload, 'accountId', '')}` },
   }),
-  // SVN Connect (kênh chat với khách hàng, core): nhân viên được phân công hội thoại, được giao trao đổi, khách mới vào. Nhóm thông báo "Khách hàng" thuộc module chat.
+  // ERP Connect (kênh chat với khách hàng, core): nhân viên được phân công hội thoại, được giao trao đổi, khách mới vào. Nhóm thông báo "Khách hàng" thuộc module chat.
   // Tin khách nhắn và thẻ cuộc gọi nhỡ của khách (`connect.message.sent`) KHÔNG tạo chuông, như chat nội bộ: chúng hiện ở số chưa đọc của biểu tượng chat; thông báo
   // đẩy điện thoại (FCM), Web Push và toast trên web do hạ tầng chat phát (`ConnectStaffPushDispatcher` ở platform-connect, hàng đợi `core.chat.push.v1`).
   directPolicy({
@@ -2280,7 +2280,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       data: { conversationId: id(payload, 'conversationId') },
     }),
   }),
-  // SVN Connect theo mẫu (phần W3): khách tạo nhóm có mình, đồng nghiệp của khách chờ duyệt, báo cáo spam trong nhóm, sự kiện nhóm mới / nhắc sự kiện.
+  // ERP Connect theo mẫu (phần W3): khách tạo nhóm có mình, đồng nghiệp của khách chờ duyệt, báo cáo spam trong nhóm, sự kiện nhóm mới / nhắc sự kiện.
   // Bên phát (platform-connect) dựng sẵn tiêu đề, nội dung, người nhận (`recipientUserIds`, hoặc người giữ quyền `recipientPermissions` khi không có ai).
   directPolicy({
     eventType: 'connect.staff.notice',

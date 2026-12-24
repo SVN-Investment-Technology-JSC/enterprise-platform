@@ -556,7 +556,7 @@ describe('CallController: trong cuộc gọi', () => {
     expect(denied.controller.getSnapshot().error).toBe('Chỉ chủ phòng mới mời thêm người.');
   });
 
-  it('cuộc gọi với khách (SVN Connect): mời thêm khách của hội thoại đi kèm `customerIds`', async () => {
+  it('cuộc gọi với khách (ERP Connect): mời thêm khách của hội thoại đi kèm `customerIds`', async () => {
     const add = jest.fn().mockResolvedValue({ ok: true, call: state({ mode: 'room' }) });
     const { controller } = await inCall({ add });
     expect(await controller.addPeople([THIRD], ['cccccccc-0000-4000-8000-00000000000b'])).toBe(true);

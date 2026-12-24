@@ -1,5 +1,5 @@
 /**
- * Sự cố bảo trì GẮN VỚI CHAT KHÁCH (SVN Connect): Bảo trì phát `maintenance.incident.changed` cùng transaction với mỗi thay đổi của phiếu có
+ * Sự cố bảo trì GẮN VỚI CHAT KHÁCH (ERP Connect): Bảo trì phát `maintenance.incident.changed` cùng transaction với mỗi thay đổi của phiếu có
  * `connect_conversation_id` (giao người, check-in, hoàn thành, nghiệm thu, mở lại, đổi trạng thái theo Quy trình). Worker (hàng đợi
  * `connect.work.v1`) cập nhật thẻ phiếu trong chat, ghi một dòng hệ thống ("SAVINA đã điều KS. Dũng đến hiện trường") và gửi thẻ
  * "Báo cáo xử lý" khi hoàn thành. Payload là ẢNH CHỤP đủ để dựng lại thẻ, nên Connect không phải đọc schema của Bảo trì.

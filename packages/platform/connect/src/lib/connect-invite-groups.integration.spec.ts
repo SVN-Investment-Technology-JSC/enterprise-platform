@@ -19,7 +19,7 @@ async function rejects(promise: Promise<unknown>, status: number) {
 /** Ngày `YYYY-MM-DD` (giờ Việt Nam) cách hôm nay `days` ngày. */
 const vnDate = (days: number) => new Date(Date.now() + 7 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
 
-integration('SVN Connect W3: mời đồng nghiệp, nhóm do khách tạo, cây người mời, sự kiện (PostgreSQL tạm)', () => {
+integration('ERP Connect W3: mời đồng nghiệp, nhóm do khách tạo, cây người mời, sự kiện (PostgreSQL tạm)', () => {
   let h: Harness;
   let groups: ConnectInviteGroups;
   let events: ConnectGroupEvents;

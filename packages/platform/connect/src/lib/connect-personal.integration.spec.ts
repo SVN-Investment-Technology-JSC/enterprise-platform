@@ -20,7 +20,7 @@ const BANNED_KEYS = ['phone', 'phone_e164', 'phoneE164', 'assignedUserId', 'shar
 
 const fakeRequest = (token: string, path: string): Request => ({ headers: { authorization: `Bearer ${token}` }, cookies: {}, originalUrl: `/api/connect/v1/${path}`, url: `/api/connect/v1/${path}` }) as unknown as Request;
 
-integration('SVN Connect: vùng Cá nhân (PostgreSQL tạm, phần W7)', () => {
+integration('ERP Connect: vùng Cá nhân (PostgreSQL tạm, phần W7)', () => {
   let h: Harness;
   let ipSeq = 0;
   let phoneSeq = 0;

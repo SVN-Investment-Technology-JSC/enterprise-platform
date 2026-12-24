@@ -215,7 +215,7 @@ async function requestMeetingActivity(db: ConnectCallDb, tenantId: string, meeti
     sourceId: `${meeting.id}:${callId}`,
     crmCustomerIds: crm.slice(0, 20),
     assigneeUserId: owner,
-    subject: `Họp online SVN Connect: ${meeting.title} (${session.durationMinutes} phút)`.slice(0, 300),
+    subject: `Họp online ERP Connect: ${meeting.title} (${session.durationMinutes} phút)`.slice(0, 300),
     description: [
       `Thời gian: ${absoluteMeetingTime(session.startedAt, session.endedAt)}`,
       `Người tham gia: ${session.attendees.map((a) => a.name).join(', ')}`,

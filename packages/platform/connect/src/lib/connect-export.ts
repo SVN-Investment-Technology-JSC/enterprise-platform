@@ -110,7 +110,7 @@ export async function renderConversationPdf(model: ConversationExport): Promise<
     margins: { top: TOP, bottom: BOTTOM, left: SIDE, right: SIDE },
     bufferPages: true,
     font: regular as unknown as string,
-    info: { Title: `Cuộc trò chuyện: ${model.title}`, Author: model.customerName, Subject: model.tenantName, Creator: 'SVN Connect', Producer: 'Enterprise Platform', CreationDate: new Date(model.exportedAt) },
+    info: { Title: `Cuộc trò chuyện: ${model.title}`, Author: model.customerName, Subject: model.tenantName, Creator: 'ERP Connect', Producer: 'Enterprise Platform', CreationDate: new Date(model.exportedAt) },
   });
   doc.registerFont(REGULAR, regular);
   doc.registerFont(BOLD, Buffer.from(NOTO_SANS_BOLD_BASE64, 'base64'));
@@ -200,7 +200,7 @@ export async function renderConversationPdf(model: ConversationExport): Promise<
     doc.rect(0, 0, doc.page.width, 64).fill(theme.primary);
     doc.font(BOLD).fontSize(14).fillColor(theme.primaryText).text(model.title, SIDE, 16, { width: doc.page.width - SIDE * 2, lineBreak: false, ellipsis: true });
     doc.font(REGULAR).fontSize(9).fillColor('#dbeafe').text(model.tenantName, SIDE, 38, { width: doc.page.width - SIDE * 2, lineBreak: false, ellipsis: true });
-    doc.font(REGULAR).fontSize(8).fillColor(theme.muted).text(`SVN Connect · Trang ${index + 1}/${range.count}`, SIDE, doc.page.height - 30, { width: doc.page.width - SIDE * 2, align: 'center', lineBreak: false });
+    doc.font(REGULAR).fontSize(8).fillColor(theme.muted).text(`ERP Connect · Trang ${index + 1}/${range.count}`, SIDE, doc.page.height - 30, { width: doc.page.width - SIDE * 2, align: 'center', lineBreak: false });
     doc.page.margins.bottom = savedBottom;
   }
   doc.end();

@@ -70,7 +70,7 @@ class FakeCrm implements ConnectCrmPort {
   }
 }
 
-integration('SVN Connect ↔ CRM: gắn khách, đơn hàng, thẻ ERP, khuyến mãi (PostgreSQL tạm)', () => {
+integration('ERP Connect ↔ CRM: gắn khách, đơn hàng, thẻ ERP, khuyến mãi (PostgreSQL tạm)', () => {
   let h: Harness;
   let crm: FakeCrm;
   let service: ConnectCrmService;

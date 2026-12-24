@@ -215,7 +215,7 @@ export function draftsFromMissedCall(input: MissedCallInput, callerName: string)
     }));
 }
 
-/** Sự kiện tin của SVN Connect (khách ↔ nhân viên); realtime-api đã nhận nó cho tín hiệu Connect. */
+/** Sự kiện tin của ERP Connect (khách ↔ nhân viên); realtime-api đã nhận nó cho tín hiệu Connect. */
 export const CONNECT_MESSAGE_EVENT = CONNECT_MESSAGE_SENT_EVENT;
 
 /**

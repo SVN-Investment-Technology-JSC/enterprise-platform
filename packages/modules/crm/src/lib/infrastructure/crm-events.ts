@@ -86,7 +86,7 @@ export const CRM_INTEGRATION_BINDINGS: readonly string[] = [
   INVENTORY_STOCK_RETURNED,
   // Công nợ (T5-07): phiếu thu nguồn Bán hàng được ghi sổ, trả lại, đảo.
   ...CRM_RECEIVABLE_BINDINGS,
-  // SVN Connect: cuộc gọi / cuộc họp với khách → hoạt động trên dòng thời gian khách hàng.
+  // ERP Connect: cuộc gọi / cuộc họp với khách → hoạt động trên dòng thời gian khách hàng.
   CONNECT_CRM_ACTIVITY_EVENT,
 ];
 
@@ -187,7 +187,7 @@ export function createCrmIntegrationEvents(
     ready: (tenantId) => crmTablesReady(references, pools, tenantId),
     relevant: isCrmRelevantEvent,
     handle: async (tenantId, type, payload) => {
-      // SVN Connect: cuộc gọi / họp online với khách ghi thành hoạt động đã xong của khách hàng CRM.
+      // ERP Connect: cuộc gọi / họp online với khách ghi thành hoạt động đã xong của khách hàng CRM.
       if (type === CONNECT_CRM_ACTIVITY_EVENT) {
         await applyConnectActivity(database, tenantId, payload);
         return;

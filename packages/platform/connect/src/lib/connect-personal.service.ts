@@ -583,7 +583,7 @@ export class ConnectPersonal {
       await store.audit(db, { actorType: 'customer', actorId: p.accountId, action: 'personal.friend-link', targetType: 'invitation', targetId: inserted.id, detail: { hours, maxUses } });
       return {
         id: inserted.id, code, shortCode: inserted.short_code, path: personalFriendInvitePath(code), expiresAt: iso(inserted.expires_at) as string, maxUses: inserted.max_uses,
-        shareText: `${p.displayName} mời bạn kết bạn trên SVN Connect.`,
+        shareText: `${p.displayName} mời bạn kết bạn trên ERP Connect.`,
       };
     });
   }

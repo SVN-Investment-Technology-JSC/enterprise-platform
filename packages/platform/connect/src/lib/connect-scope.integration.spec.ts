@@ -15,7 +15,7 @@ async function rejects(promise: Promise<unknown>, status: number) {
   expect(error?.getStatus?.()).toBe(status);
 }
 
-integration('SVN Connect: phạm vi xem khách và chủ động liên hệ (PostgreSQL tạm)', () => {
+integration('ERP Connect: phạm vi xem khách và chủ động liên hệ (PostgreSQL tạm)', () => {
   let h: Harness;
   let ipSeq = 0;
   const freshIp = () => `198.51.101.${(++ipSeq % 250) + 1}`;

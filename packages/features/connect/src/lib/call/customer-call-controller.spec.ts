@@ -95,7 +95,7 @@ function setup() {
   return { controller, api, room, people, advance, handlers: () => handlers };
 }
 
-describe('Cuộc gọi của khách (cổng SVN Connect)', () => {
+describe('Cuộc gọi của khách (cổng ERP Connect)', () => {
   it('cuộc gọi đến: đổ chuông, Nghe một lượt REST rồi vào phòng; trạng thái từ máy chủ đưa về "đang nói chuyện"', async () => {
     const s = setup();
     s.controller.onIncoming({ call: call(), ringTimeoutMs: 45_000, ringOn: 'all' });

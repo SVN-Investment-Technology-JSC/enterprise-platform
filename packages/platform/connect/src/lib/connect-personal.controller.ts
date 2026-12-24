@@ -217,7 +217,7 @@ export class ConnectPersonalController {
   }
 }
 
-/** Super admin › SVN Connect › "Vùng Cá nhân" (chỉ web): hạn giữ tệp "chỉ lưu điện thoại", giới hạn bạn bè/nhóm/ảnh, bật/tắt. Ghi cần CSRF. */
+/** Super admin › ERP Connect › "Vùng Cá nhân" (chỉ web): hạn giữ tệp "chỉ lưu điện thoại", giới hạn bạn bè/nhóm/ảnh, bật/tắt. Ghi cần CSRF. */
 @Controller('platform/v1/connect-admin/personal-space')
 export class ConnectPersonalAdminController {
   constructor(

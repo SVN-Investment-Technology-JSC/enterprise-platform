@@ -1,4 +1,4 @@
-/* Màn cuộc gọi của KHÁCH (cổng SVN Connect) theo mẫu màn 13: nền xanh đậm #0f2a5c, chữ trắng, dòng phụ xanh nhạt #93c5fd, nút kết thúc đỏ #ef4444. Tự chứa màu
+/* Màn cuộc gọi của KHÁCH (cổng ERP Connect) theo mẫu màn 13: nền xanh đậm #0f2a5c, chữ trắng, dòng phụ xanh nhạt #93c5fd, nút kết thúc đỏ #ef4444. Tự chứa màu
    (không phụ thuộc giao diện chat), co giãn 1920 → 375. */
 .overlay {
   --k-bg: #0f2a5c;

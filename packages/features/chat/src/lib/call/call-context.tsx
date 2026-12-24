@@ -241,7 +241,7 @@ export function CallProvider({
 
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const launcher = useLauncher(mode === 'launcher', controller, snapshot);
-  // Gọi KHÁCH (SVN Connect) từ hộp thư khách: trang phân hệ mở cửa sổ cuộc gọi riêng, trợ lý gọi ngay trong khung. Cửa sổ cuộc gọi / khách họp thì không.
+  // Gọi KHÁCH (ERP Connect) từ hộp thư khách: trang phân hệ mở cửa sổ cuộc gọi riêng, trợ lý gọi ngay trong khung. Cửa sổ cuộc gọi / khách họp thì không.
   const requestWindow = launcher?.requestWindow;
   useEffect(() => {
     if (mode === 'window' || guest) return undefined;

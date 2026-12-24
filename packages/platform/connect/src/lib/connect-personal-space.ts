@@ -178,7 +178,7 @@ export class PersonalAwareLimits implements ConnectLimits {
 }
 
 /**
- * Hạn mức cho PHÍA NHÂN VIÊN: vùng cá nhân luôn "chưa bật" (không có Khách hàng/SVN Connect), nên mọi route nhân viên (`requireAccess`, `chatFor`, `capabilities`)
+ * Hạn mức cho PHÍA NHÂN VIÊN: vùng cá nhân luôn "chưa bật" (không có Khách hàng/ERP Connect), nên mọi route nhân viên (`requireAccess`, `chatFor`, `capabilities`)
  * từ chối tenant này dù ai đó có được thẻ nhân viên của nó. Lớp phòng thủ thứ hai sau "tenant hệ thống không có người dùng ERP".
  */
 export class PersonalDeniedLimits implements ConnectLimits {

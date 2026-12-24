@@ -1,5 +1,5 @@
 /**
- * THAO TÁC TIN NHẮN của SVN Connect (mẫu màn 12 "Nhấn giữ tin nhắn", màn 3 ô tìm, màn 4/7 ô soạn): lưu tin, đánh dấu chưa đọc từ một tin, xoá với tôi,
+ * THAO TÁC TIN NHẮN của ERP Connect (mẫu màn 12 "Nhấn giữ tin nhắn", màn 3 ô tìm, màn 4/7 ô soạn): lưu tin, đánh dấu chưa đọc từ một tin, xoá với tôi,
  * thu hồi có hạn, mẫu trả lời nhanh "/" của nhân viên, tìm tin trên mọi hội thoại. Hai phía dùng CÙNG đường dẫn (khách `/api/connect/v1/chat/...`,
  * nhân viên `/api/platform/v1/connect/chat/...`); bảng ở migration core 0074 (`saved_messages`, `message_hides`, `quick_replies`, cột cấu hình ở `settings`).
  *
@@ -19,7 +19,7 @@
 import type { ChatMemberView } from '@enterprise-platform/contracts-chat';
 import type { ConversationKind, ConnectMessageView } from './connect-contracts.js';
 
-/** Quyền nhân viên mới của phần này (khai ở TENANT_PERMISSION_ACTIONS, nhóm "Khách hàng · SVN Connect", cấu hình trên web). */
+/** Quyền nhân viên mới của phần này (khai ở TENANT_PERMISSION_ACTIONS, nhóm "Khách hàng · ERP Connect", cấu hình trên web). */
 export const CONNECT_MESSAGE_PERMISSIONS = {
   /** Quản lý mẫu trả lời nhanh DÙNG CHUNG của công ty (mẫu riêng thì ai chat với khách cũng tự tạo được). */
   quickReplyManage: 'connect.quick_reply.manage',

@@ -48,7 +48,7 @@ function unauthorized(): UnauthorizedException {
 }
 
 /**
- * Cuộc gọi của KHÁCH SVN Connect bằng REST (`/api/connect/v1/calls`, gateway chuyển tới realtime-api; hợp đồng `ERP-local/connect-goi-hop-dong.md`). Cùng logic
+ * Cuộc gọi của KHÁCH ERP Connect bằng REST (`/api/connect/v1/calls`, gateway chuyển tới realtime-api; hợp đồng `ERP-local/connect-goi-hop-dong.md`). Cùng logic
  * với socket khách (`connect.call.invite`, `call.accept`...). Xác thực: thẻ `cx1` (Bearer cho app, cookie `ep_connect` cho web) + phiên còn sống ở api. Web dùng cookie
  * thì BẮT BUỘC có `Origin` được phép (chặn trang lạ bấm hộ; `sendBeacon` vẫn gửi Origin). Khách chỉ chạm được cuộc gọi của CHÍNH mình.
  */

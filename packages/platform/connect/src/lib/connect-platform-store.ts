@@ -60,7 +60,7 @@ export const DEFAULT_OTP_SETTINGS: OtpSettings = {
   perIpHour: 20,
 };
 
-/** Truy cập DB NỀN TẢNG của SVN Connect (cấu hình OA, công tắc kênh, ghi đè theo tenant, nhật ký OTP) và tra tenant theo mã. */
+/** Truy cập DB NỀN TẢNG của ERP Connect (cấu hình OA, công tắc kênh, ghi đè theo tenant, nhật ký OTP) và tra tenant theo mã. */
 export class ConnectPlatformStore {
   constructor(private readonly pool: Pool) {}
 

@@ -351,7 +351,7 @@ export function systemText(event: ChatSystemEvent, actor: string, nameOf: NameOf
     case 'poll.created':
       return `${actor} đã tạo bình chọn "${event.question}"`;
     default:
-      // Loại sự kiện chat nội bộ chưa biết (máy chủ mới hơn, hoặc nguồn khác như SVN Connect `group.dissolved`): nơi gọi tự dùng chữ máy chủ viết sẵn.
+      // Loại sự kiện chat nội bộ chưa biết (máy chủ mới hơn, hoặc nguồn khác như ERP Connect `group.dissolved`): nơi gọi tự dùng chữ máy chủ viết sẵn.
       return '';
   }
 }

@@ -36,7 +36,7 @@ export function secureRealtimeRecovery(
   /** Phiên khách vào họp; vắng/null thì không nhận khách (như trước). */
   guests?: Pick<MeetingGuestTokens, 'fromCookie'> | null,
   /**
-   * Khách SVN Connect; vắng/null thì không nhận. Trình duyệt: cookie `ep_connect` hợp lệ (Origin vẫn phải đúng). App: không cookie, không Origin, thẻ nằm trong
+   * Khách ERP Connect; vắng/null thì không nhận. Trình duyệt: cookie `ep_connect` hợp lệ (Origin vẫn phải đúng). App: không cookie, không Origin, thẻ nằm trong
    * `auth.token` của gói CONNECT nên chưa đọc được ở lượt bắt tay: cho qua để gateway tự kiểm thẻ (không có thẻ khách hợp lệ là ngắt), không khôi phục phiên.
    */
   customers?: { fromCookie(cookieHeader: string | undefined): boolean } | null,

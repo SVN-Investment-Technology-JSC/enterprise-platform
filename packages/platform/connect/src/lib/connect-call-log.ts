@@ -57,12 +57,12 @@ export function callLogDuration(totalSeconds: number): string {
   return h > 0 ? `${h}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}` : `${two(Math.floor(s / 60))}:${two(s % 60)}`;
 }
 
-/** Tiêu đề hoạt động CRM của một cuộc gọi: "Gọi video SVN Connect · 05:12" / "Cuộc gọi thoại nhỡ từ khách (SVN Connect)". */
+/** Tiêu đề hoạt động CRM của một cuộc gọi: "Gọi video ERP Connect · 05:12" / "Cuộc gọi thoại nhỡ từ khách (ERP Connect)". */
 export function callActivitySubject(call: Pick<ConnectCallEndedPayload, 'media' | 'callerType' | 'group'>, outcome: ConnectCallLogOutcome, durationSeconds: number): string {
   const kind = `${call.group ? 'Gọi nhóm' : 'Gọi'} ${call.media === 'video' ? 'video' : 'thoại'}`;
-  if (outcome === 'answered') return `${kind} SVN Connect (${call.callerType === 'customer' ? 'khách gọi đến' : 'gọi đi'}) · ${callLogDuration(durationSeconds)}`;
-  if (outcome === 'failed') return `${kind} SVN Connect · không kết nối được`;
-  return call.callerType === 'customer' ? `${kind} SVN Connect · khách gọi nhỡ` : `${kind} SVN Connect · khách không nghe máy`;
+  if (outcome === 'answered') return `${kind} ERP Connect (${call.callerType === 'customer' ? 'khách gọi đến' : 'gọi đi'}) · ${callLogDuration(durationSeconds)}`;
+  if (outcome === 'failed') return `${kind} ERP Connect · không kết nối được`;
+  return call.callerType === 'customer' ? `${kind} ERP Connect · khách gọi nhỡ` : `${kind} ERP Connect · khách không nghe máy`;
 }
 
 /** Tên một người trong cuộc theo payload (khách: tên khách; nhân viên: tên nhân viên đã gọi/đã nghe). */

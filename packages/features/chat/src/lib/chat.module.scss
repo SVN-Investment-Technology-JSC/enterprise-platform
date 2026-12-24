@@ -982,7 +982,7 @@ $danger: var(--ept-danger-500, #dc2626);
 }
 
 .threadHeader {
-  /* Biến `--ep-thread-head-*`: nơi nhúng (cổng khách SVN Connect, thanh tiêu đề xanh như mẫu) đổi màu đầu khung chat; vắng thì như cũ. */
+  /* Biến `--ep-thread-head-*`: nơi nhúng (cổng khách ERP Connect, thanh tiêu đề xanh như mẫu) đổi màu đầu khung chat; vắng thì như cũ. */
   --ep-icon-button-color: var(--ep-thread-head-icon, var(--ept-neutral-600, #475569));
 
   display: flex;
@@ -1140,7 +1140,7 @@ $danger: var(--ept-danger-500, #dc2626);
   max-width: 100%;
   padding: 8px 12px;
   border-radius: 16px;
-  /* Biến `--ep-bubble-*`: nơi nhúng (cổng khách SVN Connect) đổi màu bong bóng mà không đụng chat nội bộ; vắng thì như cũ. */
+  /* Biến `--ep-bubble-*`: nơi nhúng (cổng khách ERP Connect) đổi màu bong bóng mà không đụng chat nội bộ; vắng thì như cũ. */
   background: var(--ep-bubble-other-bg, var(--ept-neutral-100, #f1f3f6));
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -1369,7 +1369,7 @@ $danger: var(--ept-danger-500, #dc2626);
   color: $danger;
 }
 
-/* Giờ + trạng thái ngay trong bong bóng ("10:42 ✔✔ Đã xem", mẫu SVN Connect; chỉ khi nơi dùng truyền `receipt`). */
+/* Giờ + trạng thái ngay trong bong bóng ("10:42 ✔✔ Đã xem", mẫu ERP Connect; chỉ khi nơi dùng truyền `receipt`). */
 .receipt {
   display: block;
   margin-top: 2px;
@@ -1935,7 +1935,7 @@ $danger: var(--ept-danger-500, #dc2626);
   flex: 1;
   align-items: flex-end;
   padding: 4px 6px 4px 12px;
-  /* Biến `--ep-composer-*`: cổng khách SVN Connect dùng ô nhập dạng viên xám như mẫu; vắng thì như cũ. */
+  /* Biến `--ep-composer-*`: cổng khách ERP Connect dùng ô nhập dạng viên xám như mẫu; vắng thì như cũ. */
   border: 1px solid var(--ep-composer-border, #d6dbe2);
   border-radius: var(--ep-composer-radius, 14px);
   background: var(--ep-composer-bg, #{$surface});
@@ -3514,7 +3514,7 @@ $danger: var(--ept-danger-500, #dc2626);
   padding: 0 14px 12px;
 }
 
-/* Bảng "nhãn: giá trị" trong cột thông tin (vd thông tin khách của SVN Connect, xem info-kit). */
+/* Bảng "nhãn: giá trị" trong cột thông tin (vd thông tin khách của ERP Connect, xem info-kit). */
 .infoFields {
   display: grid;
   grid-template-columns: 84px minmax(0, 1fr);
@@ -5761,7 +5761,7 @@ $meeting-line: var(--ept-neutral-300, #cbd5e1);
   }
 }
 
-/* Nhãn ngắn cạnh tên của hội thoại ngoài trong danh sách chat (SVN Connect: "Khách"). */
+/* Nhãn ngắn cạnh tên của hội thoại ngoài trong danh sách chat (ERP Connect: "Khách"). */
 .itemTag {
   flex-shrink: 0;
   padding: 0 6px;

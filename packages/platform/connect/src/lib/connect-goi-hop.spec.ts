@@ -157,8 +157,8 @@ describe('thẻ cuộc gọi nhóm và lịch sử gọi', () => {
     expect(callLogOutcome({ endReason: 'cancelled', callerType: 'customer' })).toBe('cancelled');
     expect(callLogOutcome({ endReason: 'cancelled', callerType: 'staff' })).toBe('missed');
     expect(callLogOutcome({ endReason: 'declined', callerType: 'staff' })).toBe('declined');
-    expect(callActivitySubject({ media: 'video', callerType: 'customer', group: false }, 'answered', 312)).toBe('Gọi video SVN Connect (khách gọi đến) · 05:12');
-    expect(callActivitySubject({ media: 'audio', callerType: 'customer' }, 'missed', 0)).toBe('Gọi thoại SVN Connect · khách gọi nhỡ');
+    expect(callActivitySubject({ media: 'video', callerType: 'customer', group: false }, 'answered', 312)).toBe('Gọi video ERP Connect (khách gọi đến) · 05:12');
+    expect(callActivitySubject({ media: 'audio', callerType: 'customer' }, 'missed', 0)).toBe('Gọi thoại ERP Connect · khách gọi nhỡ');
   });
 
   it('ghi lịch sử MỘT lần theo callId, kèm yêu cầu CRM khi khách gắn CRM; dòng lịch sử thành DTO có tên', async () => {

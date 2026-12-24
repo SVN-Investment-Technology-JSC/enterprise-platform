@@ -647,7 +647,7 @@ export class MaintenanceApplication {
     const occurredAt = resolveIncidentOccurredAt(input.occurredAt, now);
     await this.requirePublishedProcedure(actor.tenantId, input.procedureDefinitionId);
 
-    // Sự cố từ chat khách (SVN Connect): khách hàng CRM + chat phiếu + tin gốc phải là uuid.
+    // Sự cố từ chat khách (ERP Connect): khách hàng CRM + chat phiếu + tin gốc phải là uuid.
     const fromCustomer = input.crmCustomerId !== undefined || input.connect !== undefined;
     if (input.crmCustomerId !== undefined && !isUuid(input.crmCustomerId)) throw new MaintenanceError('validation', 'Khách hàng không hợp lệ.');
     if (input.connect !== undefined && (!isUuid(input.connect?.conversationId) || (input.connect.messageId !== undefined && !isUuid(input.connect.messageId)))) {
@@ -703,7 +703,7 @@ export class MaintenanceApplication {
   }
 
   /**
-   * Dữ liệu form sự cố từ chat (SVN Connect gọi bằng phiên của nhân viên): thiết bị trong Kho, số phiếu chưa đóng của từng người (gợi ý
+   * Dữ liệu form sự cố từ chat (ERP Connect gọi bằng phiên của nhân viên): thiết bị trong Kho, số phiếu chưa đóng của từng người (gợi ý
    * "đang rảnh"), SLA mặc định. Kho hỏng thì danh sách thiết bị rỗng và `assetDirectoryAvailable: false` (form cho gõ tự do).
    */
   async incidentOptions(actor: MaintenanceActor): Promise<MaintenanceIncidentOptions> {
@@ -736,7 +736,7 @@ export class MaintenanceApplication {
   }
 
   /**
-   * Khách nghiệm thu (chỉ dịch vụ gọi dịch vụ: SVN Connect chuyển nút bấm trên thẻ "Báo cáo xử lý", đã kiểm khách thuộc chat phiếu).
+   * Khách nghiệm thu (chỉ dịch vụ gọi dịch vụ: ERP Connect chuyển nút bấm trên thẻ "Báo cáo xử lý", đã kiểm khách thuộc chat phiếu).
    * "Chưa đạt" bắt buộc ghi chú và mở lại phiếu.
    */
   async recordAcceptance(actor: MaintenanceActor, id: string, input: { readonly decision?: unknown; readonly note?: unknown; readonly byName?: unknown }) {

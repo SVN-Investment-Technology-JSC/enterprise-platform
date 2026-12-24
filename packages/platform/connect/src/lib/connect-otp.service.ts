@@ -303,7 +303,7 @@ export class ConnectOtpService {
 
     if (provider) {
       try {
-        const sent = await provider.send({ requestId, tenantId: logTenant, tenantName: tenant?.name ?? 'SVN Connect', phoneE164: phone, code, ttlSeconds: settings.otpTtlSeconds });
+        const sent = await provider.send({ requestId, tenantId: logTenant, tenantName: tenant?.name ?? 'ERP Connect', phoneE164: phone, code, ttlSeconds: settings.otpTtlSeconds });
         await this.platform.setOtpDelivery(requestId, sent.messageId, 'pending');
         if (tenant) await (await this.databases.pool(tenant.id)).query(`INSERT INTO connect_schema.otp_ledger (channel) VALUES ($1)`, [channel]).catch(() => undefined);
         await this.platform.logOtp({ tenantId: logTenant, channel, outcome: 'sent', phoneHash, phoneTail: tail, ipHash, ip, errorCode: null, messageId: sent.messageId }).catch(() => undefined);

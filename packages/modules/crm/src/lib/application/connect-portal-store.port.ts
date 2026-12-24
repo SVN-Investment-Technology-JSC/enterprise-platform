@@ -1,7 +1,7 @@
 import type { CrmPortalPhoneMatch } from '@enterprise-platform/contracts-integration';
 import type { OrderNoticeRow } from './connect-portal.mapper.js';
 
-/** Port riêng của phần SVN Connect (W4): thông báo cho khách về đơn (crm 0045), tra khách theo số điện thoại, khách của một nhóm. */
+/** Port riêng của phần ERP Connect (W4): thông báo cho khách về đơn (crm 0045), tra khách theo số điện thoại, khách của một nhóm. */
 export const CRM_CONNECT_PORTAL_STORE = Symbol('CRM_CONNECT_PORTAL_STORE');
 
 export interface ConnectPortalStore {

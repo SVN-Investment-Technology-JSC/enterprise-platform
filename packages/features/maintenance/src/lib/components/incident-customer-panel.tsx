@@ -21,7 +21,7 @@ export function slaText(dueAt: string | undefined, now: Date = new Date(), done 
 const time = (iso: string) => formatDateTime(iso, '—');
 
 /**
- * Phần "Khách hàng & SLA" của chi tiết phiếu sự cố (sự cố tạo từ chat SVN Connect hoặc có SLA): hạn phản hồi / xử lý, check-in hiện trường
+ * Phần "Khách hàng & SLA" của chi tiết phiếu sự cố (sự cố tạo từ chat ERP Connect hoặc có SLA): hạn phản hồi / xử lý, check-in hiện trường
  * (người được giao bấm "Check-in"; máy chủ kiểm đúng người), kết quả nghiệm thu của khách, nút mở chat phiếu. Phiếu không có gì trong số đó thì ẩn.
  */
 export function IncidentCustomerPanel({ occurrence, canHandle, onChanged }: {

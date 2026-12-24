@@ -11,7 +11,7 @@ import type { CallConnection, CallParticipantView, CallQuality, CallRoom, CallRo
 import type { CustomerCallApi } from './customer-call-api';
 
 /**
- * Cuộc gọi của KHÁCH trên cổng SVN Connect (thuần TS, thử nghiệm được). Máy chủ là nguồn sự thật (`call.state`); đây chỉ là màn hình + phòng LiveKit:
+ * Cuộc gọi của KHÁCH trên cổng ERP Connect (thuần TS, thử nghiệm được). Máy chủ là nguồn sự thật (`call.state`); đây chỉ là màn hình + phòng LiveKit:
  * gọi đi (`POST calls` có thẻ luôn → vào phòng nghe chuông chờ), cuộc gọi đến (socket `call.incoming` hoặc nhặt lại bằng `GET calls/ringing`), Nghe một lượt REST,
  * nhịp tim 20 s, đóng trang thì báo rời bằng `sendBeacon`. Không có danh sách nhân viên: chỉ "người bên kia".
  */

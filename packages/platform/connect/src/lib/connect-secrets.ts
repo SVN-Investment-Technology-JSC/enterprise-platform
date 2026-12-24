@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from 'node:crypto';
 
 /**
- * Biến môi trường giữ khoá gốc của SVN Connect (mã hoá app secret, refresh/access token của Zalo OA ở DB nền tảng).
+ * Biến môi trường giữ khoá gốc của ERP Connect (mã hoá app secret, refresh/access token của Zalo OA ở DB nền tảng).
  * Riêng của dịch vụ này; không dùng chung với MAIL_SECRET_KEY hay khoá khác. KHÔNG đặt trong code hay repo: đặt ở Coolify (docs/svn-connect.md).
  */
 export const CONNECT_SECRET_ENV = 'CONNECT_SECRET_KEY';

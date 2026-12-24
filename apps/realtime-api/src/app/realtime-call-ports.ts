@@ -73,7 +73,7 @@ export interface MeetingDirectoryClient {
 }
 
 /**
- * Hội thoại SVN Connect mà người gọi được gọi trong đó (api quyết, realtime-api không chạm DB công ty). `staffIds`: nhân viên đổ chuông khi KHÁCH gọi
+ * Hội thoại ERP Connect mà người gọi được gọi trong đó (api quyết, realtime-api không chạm DB công ty). `staffIds`: nhân viên đổ chuông khi KHÁCH gọi
  * (đã áp quy tắc phụ trách / thành viên / được giao / Hộp thư chung, tối đa 20 người); rỗng khi nhân viên gọi. Không bao giờ gửi cho khách.
  */
 export type ConnectCallTarget =

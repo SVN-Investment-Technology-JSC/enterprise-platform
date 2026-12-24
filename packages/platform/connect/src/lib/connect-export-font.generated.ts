@@ -1,5 +1,5 @@
 /**
- * Noto Sans (Regular, Bold), bản cắt gọn (Latin + tiếng Việt + dấu câu thường dùng) để nhúng vào PDF "Xuất cuộc trò chuyện" của SVN Connect.
+ * Noto Sans (Regular, Bold), bản cắt gọn (Latin + tiếng Việt + dấu câu thường dùng) để nhúng vào PDF "Xuất cuộc trò chuyện" của ERP Connect.
  * Bản sao y của `packages/modules/workspace/.../report-export/noto-sans.generated.ts` (gói nền tảng không được phụ thuộc phân hệ); đổi font thì đổi cả hai.
  * Giấy phép: SIL Open Font License 1.1, (c) The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic).
  * Tệp sinh bằng pyftsubset từ NotoSans-Regular.ttf / NotoSans-Bold.ttf; không sửa tay.

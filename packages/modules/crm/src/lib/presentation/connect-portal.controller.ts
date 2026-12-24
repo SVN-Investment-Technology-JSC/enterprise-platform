@@ -27,7 +27,7 @@ function idsOf(value: unknown): string[] | undefined {
 }
 
 /**
- * Route NỘI BỘ cho SVN Connect (W4): Connect gọi thay mặt KHÁCH đã gắn với khách hàng CRM `:customerId` (Connect tự kiểm khách và quyền cổng).
+ * Route NỘI BỘ cho ERP Connect (W4): Connect gọi thay mặt KHÁCH đã gắn với khách hàng CRM `:customerId` (Connect tự kiểm khách và quyền cổng).
  * `/v1/internal/` nên `CrmAccessGuard` xác thực `x-service-token` + `x-tenant-id`, actor là hệ thống. Chỉ đọc; mọi kết quả lọc theo `:customerId` và là
  * DTO danh sách trắng (`crm-connect-portal.ts`): không giá vốn, không ghi chú nội bộ, chứng từ chỉ loại hướng ra khách.
  */
@@ -82,7 +82,7 @@ export class InternalConnectPortalController {
 }
 
 /**
- * Route NHÂN VIÊN cho SVN Connect (W4): Connect chuyển tiếp thẻ đăng nhập của chính nhân viên (Bearer), nên áp đúng quyền `crm.read`, phạm vi dữ liệu
+ * Route NHÂN VIÊN cho ERP Connect (W4): Connect chuyển tiếp thẻ đăng nhập của chính nhân viên (Bearer), nên áp đúng quyền `crm.read`, phạm vi dữ liệu
  * Bán hàng và quyền xem công nợ của người đó. Dùng cho "Hồ sơ ERP", bảng điều khiển đa đơn (màn 28), ô chọn khách CRM khi gắn, gõ `#` và gửi thẻ.
  */
 @Controller('v1/connect-panel')

@@ -17,7 +17,7 @@ import { useInView } from './use-in-view';
 
 /**
  * Bộ khung giao diện của cổng chat nội bộ cho nơi khác dựng một hệ chat cùng kiểu mà KHÔNG dùng dữ liệu chat nội bộ (ví dụ cổng
- * khách SVN Connect: khách không có phiên nhân viên nên không gọi được danh bạ, tệp, cuộc trò chuyện của chat nội bộ). Mọi khối chỉ
+ * khách ERP Connect: khách không có phiên nhân viên nên không gọi được danh bạ, tệp, cuộc trò chuyện của chat nội bộ). Mọi khối chỉ
  * vẽ bằng CSS của chat nội bộ, không gọi API nào; dữ liệu và thao tác do nơi dùng truyền vào. Chat nội bộ không dùng bộ này nên
  * không bị ảnh hưởng.
  */

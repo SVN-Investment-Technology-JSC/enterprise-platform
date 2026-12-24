@@ -71,7 +71,7 @@ export function incidentChangedPayload(
 }
 
 /**
- * Phiếu GẮN CHAT khách (có `connect_conversation_id`) vừa đổi: ghi `maintenance.incident.changed` vào outbox CÙNG transaction để SVN Connect cập nhật
+ * Phiếu GẮN CHAT khách (có `connect_conversation_id`) vừa đổi: ghi `maintenance.incident.changed` vào outbox CÙNG transaction để ERP Connect cập nhật
  * thẻ phiếu và báo vào chat. Phiếu không gắn chat, hoặc DB chưa chạy 0013: không làm gì. Trả `true` khi đã ghi.
  */
 export async function writeIncidentConnectSync(

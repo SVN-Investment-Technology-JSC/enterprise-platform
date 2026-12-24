@@ -3,7 +3,7 @@ import { CONNECT_SEARCH } from './connect-search';
 
 const entries: QuickSearchEntry[] = CONNECT_SEARCH.map((entry) => ({ id: entry.label, group: 'Dữ liệu & Tích hợp', label: entry.label, hint: entry.hint, keywords: entry.keywords, searchOnly: true, onSelect: () => undefined }));
 
-describe('Tìm nhanh Super admin: SVN Connect', () => {
+describe('Tìm nhanh Super admin: ERP Connect', () => {
   it('gõ không dấu ra đúng điểm vào; không gõ thì không hiện (searchOnly)', () => {
     expect(filterQuickSearch(entries, '')).toEqual([]);
     expect(filterQuickSearch(entries, 'zalo').map((e) => e.label)).toContain('Cấu hình Zalo OA');

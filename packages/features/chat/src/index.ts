@@ -71,7 +71,7 @@ export { PinnedBar, type PinnedItem } from './lib/pinned-bar';
 export { ThreadSearch, type SearchHit, type SearchPage } from './lib/thread-search';
 export { flashMessage } from './lib/jump-to-message';
 export type { GalleryImage, ImageGallery } from './lib/image-gallery';
-// Menu, tắt thông báo có hạn, tên gợi nhớ, hộp xác nhận và nháp của chat nội bộ cho nơi dựng chat cùng kiểu (SVN Connect: cổng khách và khung khách bên nhân viên).
+// Menu, tắt thông báo có hạn, tên gợi nhớ, hộp xác nhận và nháp của chat nội bộ cho nơi dựng chat cùng kiểu (ERP Connect: cổng khách và khung khách bên nhân viên).
 export { conversationMenuItems, isMutedNow, muteNote, muteUntil, showsUnread, MUTE_CHOICES, type MenuItemSpec, type MuteChoice, type MuteChoiceId } from './lib/conversation-prefs';
 export { ConversationMenu } from './lib/conversation-menu';
 export { AliasDialog } from './lib/alias-dialog';

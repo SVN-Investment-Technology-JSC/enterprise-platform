@@ -141,7 +141,7 @@ export const personalApi = {
   accept: (body: AcceptPersonalInviteBody) => customerFetch(`${CUSTOMER_API_ROOT}/personal/invites/accept`, { method: 'POST', body: JSON.stringify(body) }).then((r) => read<AcceptPersonalInviteResponse>(r)),
 };
 
-/** Super admin › SVN Connect › "Vùng Cá nhân". */
+/** Super admin › ERP Connect › "Vùng Cá nhân". */
 export const personalAdminApi = {
   get: () => authFetch('/api/platform/v1/connect-admin/personal-space', { cache: 'no-store' }).then((r) => read<ConnectPersonalSpaceAdmin>(r)),
   save: (patch: Partial<ConnectPersonalSpaceSettings>) =>

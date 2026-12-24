@@ -15,7 +15,7 @@ export const DRAFT_PREVIEW_MAX = 80;
 /** Nhãn đỏ ở danh sách hội thoại, thay cho giờ của tin cuối. */
 export const DRAFT_LABEL = 'Chưa gửi';
 
-/** `chat`: chat nội bộ; `work`: trao đổi công việc/dự án; `connect`: hội thoại với khách (SVN Connect) của nhân viên. */
+/** `chat`: chat nội bộ; `work`: trao đổi công việc/dự án; `connect`: hội thoại với khách (ERP Connect) của nhân viên. */
 export type DraftKind = 'chat' | 'work' | 'connect';
 
 /** Tin đang được trả lời / đang sửa, chỉ giữ phần đủ để dựng lại ngữ cảnh. */

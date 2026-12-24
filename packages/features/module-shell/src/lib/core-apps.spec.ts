@@ -21,7 +21,7 @@ describe('ứng dụng lõi', () => {
     expect(MODULE_SLOT_MAP.mail).toBe('module.mail');
   });
 
-  it('Khách hàng (SVN Connect) là ứng dụng lõi mở /customers, cần quyền connect.inbox.view, mã KH', () => {
+  it('Khách hàng (ERP Connect) là ứng dụng lõi mở /customers, cần quyền connect.inbox.view, mã KH', () => {
     expect(CORE_APPS[3]).toMatchObject({ key: 'connect', name: 'Khách hàng', launchUrl: '/customers', icon: 'KH', requiredAction: 'connect.inbox.view' });
     expect(isCoreApp('connect')).toBe(true);
     expect(MODULE_SLOT_MAP.connect).toBe('module.connect');

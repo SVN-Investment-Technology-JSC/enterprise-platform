@@ -65,7 +65,7 @@ export interface CallMeetingRef {
 }
 
 /**
- * Cuộc gọi giữa KHÁCH và NHÂN VIÊN trong một hội thoại SVN Connect (hợp đồng: `ERP-local/connect-goi-hop-dong.md`, docs/svn-connect.md).
+ * Cuộc gọi giữa KHÁCH và NHÂN VIÊN trong một hội thoại ERP Connect (hợp đồng: `ERP-local/connect-goi-hop-dong.md`, docs/svn-connect.md).
  * Có khối này thì `CallState.conversationId` (hội thoại chat nội bộ) VẮNG; luôn `mode: 'pair'`, tối đa hai người nói chuyện.
  */
 export interface CallConnectRef {
@@ -100,7 +100,7 @@ export interface CallConnectRef {
 /** Ảnh chụp trạng thái cuộc gọi (sự kiện `call.state`, và phần thân của `call.incoming`). Máy chủ là nguồn sự thật. */
 export interface CallState {
   readonly callId: string;
-  /** Có = cuộc gọi giữa khách và nhân viên của SVN Connect ({@link CallConnectRef}); khi đó không có `conversationId`. */
+  /** Có = cuộc gọi giữa khách và nhân viên của ERP Connect ({@link CallConnectRef}); khi đó không có `conversationId`. */
   readonly connect?: CallConnectRef;
   /** Hội thoại của cuộc gọi. VẮNG ở cuộc họp bằng link (có `meeting`): cuộc họp không gắn hội thoại, không sinh thẻ cuộc gọi, không có push "đang gọi". */
   readonly conversationId?: string;
@@ -114,7 +114,7 @@ export interface CallState {
    */
   readonly guests?: Readonly<Record<string, string>>;
   /**
-   * KHÁCH HÀNG SVN Connect đang/đã ở trong phòng họp này (vào bằng thẻ khách `cx1` qua cuộc họp gắn hội thoại, mẫu màn 14). Mỗi id cũng nằm trong `guests` (kèm tên).
+   * KHÁCH HÀNG ERP Connect đang/đã ở trong phòng họp này (vào bằng thẻ khách `cx1` qua cuộc họp gắn hội thoại, mẫu màn 14). Mỗi id cũng nằm trong `guests` (kèm tên).
    * Khác khách vào bằng link: tín hiệu tới họ đi phòng riêng của khách Connect; thẻ LiveKit chỉ vào đúng phòng này.
    */
   readonly connectGuests?: readonly string[];
@@ -211,7 +211,7 @@ export interface CallEndMessage {
 }
 
 /**
- * Chủ phòng mời thêm người (cùng công ty) vào cuộc gọi đang diễn ra. Cuộc gọi SVN Connect (`call.connect`): người ĐANG trong cuộc (nhân viên, hoặc khách khi công ty
+ * Chủ phòng mời thêm người (cùng công ty) vào cuộc gọi đang diễn ra. Cuộc gọi ERP Connect (`call.connect`): người ĐANG trong cuộc (nhân viên, hoặc khách khi công ty
  * cho phép) mời thêm nhân viên (`userIds`) và/hoặc khách của hội thoại (`customerIds`); cuộc trở thành cuộc nhóm (`connect.group`). Khách dùng socket `call.add`
  * hoặc REST `POST /api/connect/v1/calls/:callId/add`.
  */
@@ -288,7 +288,7 @@ export interface CallConfig {
 /** Gốc REST của cuộc gọi (qua gateway). */
 export const CALL_REST_ROOT = '/api/realtime/v1/calls';
 
-/** Gọi trong hội thoại SVN Connect (socket của khách HOẶC nhân viên): `{ conversationId, media }`, ack {@link CallAck}. */
+/** Gọi trong hội thoại ERP Connect (socket của khách HOẶC nhân viên): `{ conversationId, media }`, ack {@link CallAck}. */
 export const CONNECT_CALL_INVITE_CLIENT_EVENT = 'connect.call.invite';
 /** Gốc REST cuộc gọi của KHÁCH (realtime-api phục vụ qua gateway; thẻ `cx1`). */
 export const CONNECT_CALL_REST_ROOT = '/api/connect/v1/calls';

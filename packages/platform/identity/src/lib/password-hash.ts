@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 const derivePassword = promisify(scrypt);
 
 /**
- * Băm mật khẩu dùng chung của nền tảng (mật khẩu nhân viên, mật khẩu đăng nhập của khách SVN Connect): `scrypt$<muối>$<khoá 64 byte>` (base64url).
+ * Băm mật khẩu dùng chung của nền tảng (mật khẩu nhân viên, mật khẩu đăng nhập của khách ERP Connect): `scrypt$<muối>$<khoá 64 byte>` (base64url).
  * Đổi định dạng ở đây là đổi cho mọi nơi; `verifyPassword` đọc được mọi bản băm đã lưu.
  */
 export async function hashPassword(password: string): Promise<string> {

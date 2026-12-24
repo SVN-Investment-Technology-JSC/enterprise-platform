@@ -2,7 +2,7 @@
 export function GET(): Response {
   return Response.json(
     {
-      name: 'SVN Connect',
+      name: 'ERP Connect',
       short_name: 'Connect',
       id: '/',
       start_url: '/',

@@ -411,7 +411,7 @@ describe('bong bóng chỉ xem (readOnly, ví dụ nhóm khách đã giải tán
   });
 });
 
-describe('tuỳ chọn của nơi dùng tự vẽ menu (SVN Connect, mẫu màn 12)', () => {
+describe('tuỳ chọn của nơi dùng tự vẽ menu (ERP Connect, mẫu màn 12)', () => {
   it('onOpenMenu: chuột phải và nút "…" gọi hàm của nơi dùng thay cho menu có sẵn', () => {
     const onOpenMenu = jest.fn();
     const view = message({ senderId: ME });

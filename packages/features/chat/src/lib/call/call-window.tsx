@@ -221,7 +221,7 @@ function PeoplePanel({ snapshot, controller, onAdd }: { snapshot: CallSnapshot; 
   );
 }
 
-/** Người mời thêm được của cuộc gọi với KHÁCH (SVN Connect), máy chủ trả theo hội thoại (`call-candidates`). Khai báo tại chỗ: feature-chat không phụ thuộc contracts-connect. */
+/** Người mời thêm được của cuộc gọi với KHÁCH (ERP Connect), máy chủ trả theo hội thoại (`call-candidates`). Khai báo tại chỗ: feature-chat không phụ thuộc contracts-connect. */
 interface ConnectAddCandidates {
   readonly enabled: boolean;
   readonly customers: readonly { readonly id: string; readonly name: string; readonly subtitle: string | null }[];

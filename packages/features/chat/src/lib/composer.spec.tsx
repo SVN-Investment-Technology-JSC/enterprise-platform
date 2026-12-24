@@ -390,7 +390,7 @@ describe('Composer: nhãn dán, gõ tắt emoji', () => {
   });
 });
 
-describe('ComposerHandle.replaceText (chèn mẫu "/" và gắn "#" của SVN Connect)', () => {
+describe('ComposerHandle.replaceText (chèn mẫu "/" và gắn "#" của ERP Connect)', () => {
   it('thay đúng đoạn đã gõ, kẹp vị trí ngoài khoảng, rồi gửi được nội dung mới', async () => {
     const { createRef } = await import('react');
     const ref = createRef<import('./composer').ComposerHandle>();

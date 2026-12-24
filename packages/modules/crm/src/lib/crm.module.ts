@@ -287,7 +287,7 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
     PromotionsController,
     PipelinesController,
     LinkableController,
-    // SVN Connect (W4): đơn hàng của khách trong cổng khách, thẻ ERP trong chat, Hồ sơ ERP và bảng điều khiển của nhân viên.
+    // ERP Connect (W4): đơn hàng của khách trong cổng khách, thẻ ERP trong chat, Hồ sơ ERP và bảng điều khiển của nhân viên.
     InternalConnectPortalController,
     ConnectPanelController,
   ],
@@ -775,7 +775,7 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
         new PromotionService(promotions, opportunities, quotes, scopes),
       inject: [CRM_PROMOTION_STORE, CRM_OPPORTUNITY_STORE, CRM_QUOTE_STORE, CrmDataScopeService],
     },
-    // SVN Connect (W4): đọc dữ liệu cho khách (lọc theo khách hàng đã gắn) và cho nhân viên (theo phạm vi); thông báo trễ hạn cho khách (crm 0045).
+    // ERP Connect (W4): đọc dữ liệu cho khách (lọc theo khách hàng đã gắn) và cho nhân viên (theo phạm vi); thông báo trễ hạn cho khách (crm 0045).
     store(CRM_CONNECT_PORTAL_STORE, (database) => new PostgresConnectPortalStore(database)),
     {
       provide: ConnectPortalService,

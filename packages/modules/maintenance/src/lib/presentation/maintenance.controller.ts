@@ -96,7 +96,7 @@ export class MaintenanceController {
   }
 
   /**
-   * Dữ liệu form sự cố từ chat khách (SVN Connect gọi bằng phiên của nhân viên): thiết bị, số phiếu chưa đóng của từng người, SLA mặc định.
+   * Dữ liệu form sự cố từ chat khách (ERP Connect gọi bằng phiên của nhân viên): thiết bị, số phiếu chưa đóng của từng người, SLA mặc định.
    * Khai báo TRƯỚC `occurrences/:id` để không bị route đó nuốt.
    */
   @Get('occurrences/incident-options')
@@ -112,7 +112,7 @@ export class MaintenanceController {
   }
 
   /**
-   * Khách nghiệm thu qua thẻ "Báo cáo xử lý" trong chat (chỉ dịch vụ gọi dịch vụ: `x-service-token` + `x-tenant-id`; SVN Connect đã kiểm khách
+   * Khách nghiệm thu qua thẻ "Báo cáo xử lý" trong chat (chỉ dịch vụ gọi dịch vụ: `x-service-token` + `x-tenant-id`; ERP Connect đã kiểm khách
    * thuộc chat phiếu). `rejected` mở lại phiếu.
    */
   @Post('internal/occurrences/:id/acceptance')

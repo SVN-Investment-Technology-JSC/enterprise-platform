@@ -15,7 +15,7 @@ import { connectCustomerView, RealtimeCalls } from './realtime-calls';
 import { parseConnectCallAddCheck, parseConnectCallTarget, parseConnectMeetingAccess } from './realtime-connect';
 
 /**
- * Gọi NHÓM và HỌP ONLINE với khách (SVN Connect theo mẫu, phần W6): "👥 Thêm người" nâng cuộc 1-1 thành cuộc nhóm (nhân viên và khách của hội thoại), gọi cả nhóm trong
+ * Gọi NHÓM và HỌP ONLINE với khách (ERP Connect theo mẫu, phần W6): "👥 Thêm người" nâng cuộc 1-1 thành cuộc nhóm (nhân viên và khách của hội thoại), gọi cả nhóm trong
  * hội thoại nhóm, quyền mời do api quyết, khách chỉ thấy người được phép, thẻ cuộc gọi nhóm/cuộc gọi nhỡ, và khách vào phòng họp bằng thẻ khách (chỉ đúng phòng đó).
  */
 

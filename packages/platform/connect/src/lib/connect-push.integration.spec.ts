@@ -15,7 +15,7 @@ async function rejects(promise: Promise<unknown>, status: number) {
 
 const VAPID = { publicKey: 'pub', privateKey: 'priv', subject: 'mailto:a@b.test' };
 
-integration('SVN Connect: chuỗi thông báo cho KHÁCH (PostgreSQL tạm + FCM/WebPush/Zalo giả)', () => {
+integration('ERP Connect: chuỗi thông báo cho KHÁCH (PostgreSQL tạm + FCM/WebPush/Zalo giả)', () => {
   let h: Harness;
   let ipSeq = 0;
   let tokenSeq = 0;

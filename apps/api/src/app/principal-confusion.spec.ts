@@ -7,7 +7,7 @@ import cookieParser from 'cookie-parser';
 import { SignJWT, importPKCS8 } from 'jose';
 
 /**
- * NHẦM PRINCIPAL (SVN Connect): dựng ĐÚNG AppModule của `api`, DUYỆT TỰ ĐỘNG mọi route Express đã đăng ký, rồi gọi từng route bằng thẻ KHÁCH (Bearer và cookie
+ * NHẦM PRINCIPAL (ERP Connect): dựng ĐÚNG AppModule của `api`, DUYỆT TỰ ĐỘNG mọi route Express đã đăng ký, rồi gọi từng route bằng thẻ KHÁCH (Bearer và cookie
  * `ep_access`/`ep_connect`/`ep_connect_id`). Mọi route của nhân viên/nền tảng phải từ chối (401/403/404), không bao giờ 2xx và không bao giờ chạm tới DB (500 do kết nối
  * DB không có là dấu hiệu route đã đi qua cổng xác thực). Chiều ngược lại: thẻ nhân viên (JWT RS256 hợp lệ về chữ ký) không dùng được ở API khách.
  * Không cần DB: DB nền tảng trỏ tới cổng đóng nên mọi truy vấn lỗi kết nối.
@@ -36,7 +36,7 @@ function collectRoutes(app: NestExpressApplication): RouteInfo[] {
   return routes;
 }
 
-describe('SVN Connect: nhầm principal ở toàn bộ route của api', () => {
+describe('ERP Connect: nhầm principal ở toàn bộ route của api', () => {
   let app: NestExpressApplication;
   let base = '';
   const secret = 'principal-confusion-test-secret-0123456789abcdef';

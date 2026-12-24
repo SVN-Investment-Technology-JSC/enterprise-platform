@@ -91,7 +91,7 @@ describe('Vỏ cổng khách: Công việc theo doanh nghiệp của tài khoả
   it('không có tài khoản: giữ trang chủ cũ (mã doanh nghiệp, ghép máy)', async () => {
     accountApi.me.mockResolvedValue(null);
     render(<CustomerPortalApp view="home" navigate={jest.fn()} />);
-    expect(screen.getByRole('heading', { name: 'SVN Connect' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'ERP Connect' })).toBeTruthy();
     await waitFor(() => expect(accountApi.me).toHaveBeenCalled());
     expect(screen.queryByRole('navigation')).toBeNull();
   });

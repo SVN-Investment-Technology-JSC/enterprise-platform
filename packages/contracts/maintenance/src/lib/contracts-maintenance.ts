@@ -235,7 +235,7 @@ export interface MaintenanceOccurrence {
   readonly completionMode?: 'procedure' | 'manual' | 'override';
   /** Khách hàng CRM của sự cố (sự cố tạo từ chat khách, migration bảo trì 0013). */
   readonly crmCustomerId?: string;
-  /** Sự cố tạo từ SVN Connect: chat phiếu (nhóm) và tin gốc của khách. */
+  /** Sự cố tạo từ ERP Connect: chat phiếu (nhóm) và tin gốc của khách. */
   readonly connect?: { readonly conversationId: string; readonly messageId?: string };
   /** Hạn SLA (ISO): phản hồi và xử lý xong. */
   readonly slaResponseDueAt?: string;
@@ -458,7 +458,7 @@ export interface CreateMaintenanceIncidentRequest {
   readonly transport?: MaintenanceTransportInput;
   /** Khách hàng CRM (sự cố từ chat khách). */
   readonly crmCustomerId?: string;
-  /** Sự cố tạo từ SVN Connect: chat phiếu và tin gốc (để mở lại đúng đoạn chat). */
+  /** Sự cố tạo từ ERP Connect: chat phiếu và tin gốc (để mở lại đúng đoạn chat). */
   readonly connect?: { readonly conversationId: string; readonly messageId?: string };
   /**
    * Thiết bị của KHÁCH không có trong Kho của mình (gõ tự do ở form chat): bỏ qua kiểm mã thiết bị trong Kho.

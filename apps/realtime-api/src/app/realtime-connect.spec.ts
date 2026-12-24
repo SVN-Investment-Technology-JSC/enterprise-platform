@@ -26,7 +26,7 @@ function socket(headers: Record<string, string> = {}, auth: Record<string, unkno
   } as unknown as Socket & { join: jest.Mock; emit: jest.Mock; disconnect: jest.Mock };
 }
 
-describe('SVN Connect: socket khách', () => {
+describe('ERP Connect: socket khách', () => {
   const tokens = new CustomerTokens(SECRET);
   const token = tokens.issue({ tenantId: TENANT, accountId: ACCOUNT, sessionId: SESSION }).token;
 
@@ -127,7 +127,7 @@ describe('SVN Connect: socket khách', () => {
   });
 });
 
-describe('SVN Connect: "đang gõ" của nhân viên', () => {
+describe('ERP Connect: "đang gõ" của nhân viên', () => {
   const tokens = new CustomerTokens(SECRET);
   const CONV = '77777777-7777-4777-8777-777777777777';
   const STAFF_2 = '66666666-6666-4666-8666-666666666666';
@@ -201,7 +201,7 @@ describe('SVN Connect: "đang gõ" của nhân viên', () => {
   });
 });
 
-describe('SVN Connect: giao sự kiện outbox', () => {
+describe('ERP Connect: giao sự kiện outbox', () => {
   const event = (type: string, payload: Record<string, unknown>) => ({ id: 'evt-1', type, version: 1 as const, tenantId: TENANT, occurredAt: '2026-12-16T00:00:00.000Z', source: 'platform-connect', correlationId: 'c', payload });
 
   it('tin mới: khách nhận tín hiệu CHỈ mang id vào phòng riêng, nhân viên qua phòng tenant; không lộ nội dung, tên hay mã nhân viên', () => {

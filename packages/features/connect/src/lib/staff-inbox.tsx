@@ -192,7 +192,7 @@ export function CustomerInbox({ meId, meName, initialConversationId, initialView
   };
 
   if (!caps) return <div className={ui.root}><div className={ui.empty}>{error ? <span className={ui.err} role="alert">{error}</span> : 'Đang tải…'}</div></div>;
-  if (!caps.enabled) return <div className={ui.root}><div className={ui.empty}>Công ty chưa bật Khách hàng (SVN Connect).</div></div>;
+  if (!caps.enabled) return <div className={ui.root}><div className={ui.empty}>Công ty chưa bật Khách hàng (ERP Connect).</div></div>;
   if (!caps.canView && !caps.canChat) return <div className={ui.root}><div className={ui.empty}>Bạn chưa có quyền xem khách hàng.</div></div>;
   // Chỉ có quyền mời khách: chế độ thu gọn "khách của tôi" (không có Chờ nhận; API chỉ trả khách của mình). Đường vào chính của họ là khung Chat.
   const personal = !caps.canView;

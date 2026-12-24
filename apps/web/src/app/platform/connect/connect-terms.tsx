@@ -22,7 +22,7 @@ async function call<T>(init: RequestInit | undefined, fallback: string): Promise
 }
 
 /**
- * "Thoả thuận ứng dụng" của khách SVN Connect (tài khoản khách dùng chung): khách đăng ký hoặc tạo tài khoản phải đồng ý đúng phiên bản hiện hành. Sửa nội dung
+ * "Thoả thuận ứng dụng" của khách ERP Connect (tài khoản khách dùng chung): khách đăng ký hoặc tạo tài khoản phải đồng ý đúng phiên bản hiện hành. Sửa nội dung
  * thì phiên bản tự tăng (theo ngày); khách đã đồng ý bản cũ vẫn dùng bình thường, chỉ người đăng ký mới phải đồng ý bản mới. Chưa sửa lần nào: nội dung mặc định.
  */
 export function ConnectTerms() {

@@ -19,7 +19,7 @@ async function rejects(promise: Promise<unknown>, status: number) {
  * "⚡ Biến thành…" (W5) với PostgreSQL tạm và migration thật (0077): phân hệ gốc được giả bằng `ConnectModuleClient` giả (Bảo trì trả phiếu như thật).
  * Kiểm: chat phiếu (thành viên, thẻ phiếu, dòng hệ thống), liên kết, phạm vi Hub, đồng bộ theo sự kiện, nút nghiệm thu, không lộ dữ liệu nội bộ cho khách.
  */
-integration('SVN Connect: Biến tin nhắn thành nghiệp vụ (PostgreSQL tạm)', () => {
+integration('ERP Connect: Biến tin nhắn thành nghiệp vụ (PostgreSQL tạm)', () => {
   let h: Harness;
   let ipSeq = 0;
   const freshIp = () => `198.51.102.${(++ipSeq % 250) + 1}`;

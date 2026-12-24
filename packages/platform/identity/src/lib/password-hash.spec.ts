@@ -1,7 +1,7 @@
 import { randomBytes, scryptSync } from 'node:crypto';
 import { hashPassword, verifyPassword } from './password-hash.js';
 
-describe('băm mật khẩu dùng chung (nhân viên, khách SVN Connect)', () => {
+describe('băm mật khẩu dùng chung (nhân viên, khách ERP Connect)', () => {
   it('scrypt$<muối>$<khoá>: so đúng/sai, mỗi lần một muối', async () => {
     const a = await hashPassword('mat-khau-dung');
     const b = await hashPassword('mat-khau-dung');

@@ -123,7 +123,7 @@ interface MessageRowWithSaved extends store.MessageRow {
 }
 
 /**
- * Thao tác tin nhắn của SVN Connect (mẫu màn 12): lưu tin, đánh dấu chưa đọc từ một tin, xoá với tôi, tìm tin trên mọi hội thoại, cấu hình thời hạn thu hồi,
+ * Thao tác tin nhắn của ERP Connect (mẫu màn 12): lưu tin, đánh dấu chưa đọc từ một tin, xoá với tôi, tìm tin trên mọi hội thoại, cấu hình thời hạn thu hồi,
  * mẫu trả lời nhanh của nhân viên. Hai phía dùng chung lõi; quyền vào hội thoại luôn qua `ConnectChat.access` (khách chỉ hội thoại mình là thành viên,
  * nhân viên theo phạm vi xem khách) nên tin của hội thoại khác/tenant khác trả 404 như không tồn tại. Mọi việc chỉ đổi dữ liệu của CHÍNH người gọi.
  */

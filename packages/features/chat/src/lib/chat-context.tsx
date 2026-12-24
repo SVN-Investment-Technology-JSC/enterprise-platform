@@ -59,7 +59,7 @@ export interface ChatContextValue {
   readonly conversations: readonly ChatConversationView[];
   readonly unreadTotal: number;
   /**
-   * Số chưa đọc của tab "Tin nhắn" / "Chat nội bộ": chat nội bộ cộng hội thoại ngoài chen trong danh sách (khách của mình ở SVN Connect, trừ hội thoại đã tắt
+   * Số chưa đọc của tab "Tin nhắn" / "Chat nội bộ": chat nội bộ cộng hội thoại ngoài chen trong danh sách (khách của mình ở ERP Connect, trừ hội thoại đã tắt
    * thông báo); `unreadTotal = unreadMessages + unreadWork`.
    */
   readonly unreadMessages: number;
@@ -104,7 +104,7 @@ export interface ChatContextValue {
 }
 
 /**
- * Hội thoại NGOÀI (nguồn đăng ký qua `registerChatListSource`, ví dụ khách của mình ở SVN Connect). Provider tải suốt (không chỉ khi khung mở) để biểu tượng chat
+ * Hội thoại NGOÀI (nguồn đăng ký qua `registerChatListSource`, ví dụ khách của mình ở ERP Connect). Provider tải suốt (không chỉ khi khung mở) để biểu tượng chat
  * đếm cả tin khách chưa đọc và báo tin khách mới như tin chat nội bộ.
  */
 export interface ChatExternalState {
@@ -709,7 +709,7 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
     const onMessage = (event: MessageEvent) => {
       const data = event.data as { type?: unknown; conversationId?: unknown; workId?: unknown; external?: unknown; url?: unknown } | null;
       if (data?.type !== 'ep-chat:open') return;
-      // Hội thoại khách (SVN Connect): có trong danh sách chat của mình thì mở ngay trong khung chat, không thì sang trang của nó (`url`, ví dụ màn Khách hàng).
+      // Hội thoại khách (ERP Connect): có trong danh sách chat của mình thì mở ngay trong khung chat, không thì sang trang của nó (`url`, ví dụ màn Khách hàng).
       if (data.external === true && typeof data.conversationId === 'string' && data.conversationId) {
         const id = data.conversationId;
         if (state.current.externalItems.some((item) => item.id === id)) {

@@ -55,7 +55,7 @@ import {
 export type CallPhase = 'idle' | 'preview' | 'joining' | 'in-call' | 'ended';
 
 export type PreviewIntent =
-  /** `connect`: gọi KHÁCH trong hội thoại SVN Connect (socket `connect.call.invite`). */
+  /** `connect`: gọi KHÁCH trong hội thoại ERP Connect (socket `connect.call.invite`). */
   | { readonly kind: 'start'; readonly conversationId: string; readonly media: CallMedia; readonly title: string; readonly connect?: boolean }
   | { readonly kind: 'accept'; readonly call: CallState }
   /** Vào họp bằng link (`/meet/<mã>`): không đổ chuông, ai cùng công ty có link đều vào được. */
@@ -389,7 +389,7 @@ export class CallController {
   }
 
   /**
-   * Tên trong cuộc: KHÁCH (người ngoài vào bằng link khách, `call.guests`) lấy tên tự đặt kèm "(Khách)"; KHÁCH HÀNG của SVN Connect (`call.connect`) lấy tên
+   * Tên trong cuộc: KHÁCH (người ngoài vào bằng link khách, `call.guests`) lấy tên tự đặt kèm "(Khách)"; KHÁCH HÀNG của ERP Connect (`call.connect`) lấy tên
    * khách máy chủ gửi kèm (khách không có trong danh bạ nhân viên); còn lại theo danh bạ.
    */
   private withGuests(resolve: (userId: string) => string): (userId: string) => string {
@@ -1063,7 +1063,7 @@ export class CallController {
     if (!ack.ok) this.fail(ack.message);
   }
 
-  /** Mời thêm người; `customerIds` chỉ cho cuộc gọi SVN Connect (khách của hội thoại). */
+  /** Mời thêm người; `customerIds` chỉ cho cuộc gọi ERP Connect (khách của hội thoại). */
   async addPeople(userIds: readonly string[], customerIds: readonly string[] = []): Promise<boolean> {
     const call = this.snapshotValue.call;
     if (!call) return false;

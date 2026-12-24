@@ -80,7 +80,7 @@ function requireId(value: unknown, message = 'Không tìm thấy mục được 
 const matches = (q: string, ...values: (string | null | undefined)[]) => !q || values.some((value) => (value ?? '').toLocaleLowerCase('vi').includes(q));
 
 /**
- * Đọc dữ liệu Bán hàng cho SVN Connect (W4). Hai lối:
+ * Đọc dữ liệu Bán hàng cho ERP Connect (W4). Hai lối:
  *  - nội bộ (Connect thay mặt KHÁCH): phạm vi toàn tenant nhưng MỌI hàm nhận `customerId` và chỉ trả bản ghi của đúng khách đó (khác khách → 404);
  *  - nhân viên (thẻ của chính người đó): phạm vi dữ liệu Bán hàng của người gọi (`CrmDataScopeService`), công nợ cần `crm.receivable.read`.
  * Hàm chỉ đọc, trừ `saveNotice` (thông báo trễ hạn cho khách, cần quyền ghi đơn bán).

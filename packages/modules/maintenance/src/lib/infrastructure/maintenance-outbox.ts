@@ -5,7 +5,7 @@ import type { MaintenanceNotificationEvent } from './maintenance-notification-ev
 
 /**
  * Ghi sự kiện thông báo vào outbox; gọi trong CÙNG transaction với thay đổi dữ liệu để không có thao tác nào thiếu thông báo.
- * Phiếu gắn chat khách (SVN Connect, migration 0013) thì ghi thêm `maintenance.incident.changed` (giao người, hoàn thành, mở lại, lỗi tạo phiếu)
+ * Phiếu gắn chat khách (ERP Connect, migration 0013) thì ghi thêm `maintenance.incident.changed` (giao người, hoàn thành, mở lại, lỗi tạo phiếu)
  * để thẻ phiếu trong chat được cập nhật; `connectSync: false` khi bên gọi tự lo (lúc vừa tạo sự cố: Connect dựng thẻ đầu tiên).
  */
 export async function writeMaintenanceOutbox(

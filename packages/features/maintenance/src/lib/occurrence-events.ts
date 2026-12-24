@@ -33,7 +33,7 @@ export const EVENT_TYPE_INFO: Readonly<Record<OccurrenceEventType, EventTypeInfo
   attachment_added: { label: 'Thêm tệp', tone: 'slate' },
   attachment_removed: { label: 'Gỡ tệp', tone: 'slate' },
   note: { label: 'Ghi chú', tone: 'slate' },
-  // Sự cố từ chat khách hàng (SVN Connect).
+  // Sự cố từ chat khách hàng (ERP Connect).
   checked_in: { label: 'Check-in hiện trường', tone: 'blue' },
   accepted: { label: 'Khách nghiệm thu', tone: 'green' },
   acceptance_rejected: { label: 'Khách báo chưa đạt', tone: 'red' },

@@ -25,7 +25,7 @@ async function status(promise: Promise<unknown>): Promise<number | null> {
  * Gọi nhóm, lịch sử gọi, họp online với khách (W6), phần api + worker trên PostgreSQL tạm với migration thật (gồm core 0078): cài đặt công ty, "Thêm người" (phạm vi,
  * người của chính hội thoại), lịch sử gọi theo phạm vi, cuộc họp gắn hội thoại (thẻ mời, khách thấy/không thấy, vào phòng, huỷ), biên bản phiên họp, nhắc giờ họp.
  */
-integration('SVN Connect: gọi nhóm và họp online với khách (PostgreSQL tạm)', () => {
+integration('ERP Connect: gọi nhóm và họp online với khách (PostgreSQL tạm)', () => {
   let h: Harness;
   let calls: ConnectCallService;
   let meetings: ConnectMeetings;

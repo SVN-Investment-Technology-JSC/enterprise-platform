@@ -1,5 +1,5 @@
 /**
- * SVN Connect ↔ CRM (phần W4 của đợt "Connect theo mẫu khách hàng" 23/12): gắn tài khoản khách với khách hàng CRM, tab "Đơn hàng" của khách
+ * ERP Connect ↔ CRM (phần W4 của đợt "Connect theo mẫu khách hàng" 23/12): gắn tài khoản khách với khách hàng CRM, tab "Đơn hàng" của khách
  * (mẫu màn 25–27), thẻ nghiệp vụ ERP trong chat (màn 4, 7), "Hồ sơ ERP" và bảng điều khiển đa đơn của nhân viên (màn 7, 28), thông báo chương trình
  * khuyến mãi (sơ đồ "ERP cty → liên kết đến khách hàng → … → Thông báo chương trình khuyến mãi").
  *
@@ -44,7 +44,7 @@ import type {
 } from '@enterprise-platform/contracts-integration';
 import type { ConnectCrmLink, ConnectPortalPermission } from './connect-portal.js';
 
-/** Quyền mới của nhân viên (danh mục quyền, nhóm "Khách hàng · SVN Connect"; cấu hình trên web, không cấp bằng migration). */
+/** Quyền mới của nhân viên (danh mục quyền, nhóm "Khách hàng · ERP Connect"; cấu hình trên web, không cấp bằng migration). */
 export const CONNECT_CRM_PERMISSIONS = {
   /** Gắn tài khoản khách Connect với khách hàng/người liên hệ CRM và đổi quyền cổng của khách (xem đơn hàng, duyệt chứng từ). */
   link: 'connect.crm.link',

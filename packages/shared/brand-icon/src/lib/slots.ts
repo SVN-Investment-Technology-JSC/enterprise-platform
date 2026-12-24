@@ -373,9 +373,9 @@ export const ICON_SLOTS = [
   {
     id: 'module.connect',
     group: 'module',
-    label: 'Khách hàng (SVN Connect)',
+    label: 'Khách hàng (ERP Connect)',
     description:
-      'Biểu tượng nhận diện Khách hàng - SVN Connect (chức năng chung của hệ thống, không phải phân hệ): ô ứng dụng ở cuối lưới chuyển phân hệ, mục "Ứng dụng đang dùng" ở thanh bên Trang chủ và kết quả tìm nhanh. Chưa gán thì hiện hình hội thoại mặc định.',
+      'Biểu tượng nhận diện Khách hàng - ERP Connect (chức năng chung của hệ thống, không phải phân hệ): ô ứng dụng ở cuối lưới chuyển phân hệ, mục "Ứng dụng đang dùng" ở thanh bên Trang chủ và kết quả tìm nhanh. Chưa gán thì hiện hình hội thoại mặc định.',
     colorMode: 'brand',
     recommendedSize: 24,
   },

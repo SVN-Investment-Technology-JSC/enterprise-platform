@@ -19,7 +19,7 @@ export const isPersonalSpaceCode = (code: string | null | undefined): boolean =>
 
 /* ------------------------------------------------------------------ Cấu hình (Super admin) ------------------------------------------------------------------ */
 
-/** Cấu hình vùng cá nhân, chỉnh ở Super admin › SVN Connect › "Vùng Cá nhân" (`GET|PUT /api/platform/v1/connect-admin/personal-space`). */
+/** Cấu hình vùng cá nhân, chỉnh ở Super admin › ERP Connect › "Vùng Cá nhân" (`GET|PUT /api/platform/v1/connect-admin/personal-space`). */
 export interface ConnectPersonalSpaceSettings {
   /** Tắt: mọi route cá nhân trả 404 "Vùng cá nhân chưa mở" (dữ liệu giữ nguyên). */
   readonly enabled: boolean;

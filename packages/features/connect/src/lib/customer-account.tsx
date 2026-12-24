@@ -57,7 +57,7 @@ export function AccountScreen({ title, onBack, right, children, center }: { titl
   );
 }
 
-const PRODUCT = 'SVN Connect';
+const PRODUCT = 'ERP Connect';
 
 export function passwordFormProblem(input: { phone: string; password: string; confirm?: string; terms?: boolean; name?: string; needName?: boolean }): string | null {
   if (input.needName && !input.name?.trim()) return 'Nhập tên của bạn.';

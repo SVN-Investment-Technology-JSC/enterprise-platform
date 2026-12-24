@@ -1,11 +1,11 @@
 import type { CrmDatabase } from './crm.database.js';
 
 /**
- * Cuộc gọi / cuộc họp với khách qua SVN Connect → hoạt động trên DÒNG THỜI GIAN khách hàng CRM (mẫu màn 13: "Lịch sử gọi được lưu vào hồ sơ khách hàng ERP").
+ * Cuộc gọi / cuộc họp với khách qua ERP Connect → hoạt động trên DÒNG THỜI GIAN khách hàng CRM (mẫu màn 13: "Lịch sử gọi được lưu vào hồ sơ khách hàng ERP").
  * platform-connect (worker) ghi outbox `connect.crm.activity_requested` khi cuộc gọi kết thúc / phiên họp đóng, cho khách hàng CRM gắn với tài khoản khách
  * (`connect_schema.customer_accounts.crm_customer_id`); CRM ghi một hoạt động ĐÃ XONG ("Gọi điện" hoặc "Gặp mặt") giao cho nhân viên đã gọi/đã nghe/tổ chức họp.
  * Hằng số phải trùng `CONNECT_CRM_ACTIVITY_EVENT` ở `packages/platform/connect/src/lib/connect-call-log.ts` (CRM không phụ thuộc gói Connect).
- * Chống trùng: inbox theo id sự kiện (`IdempotentInbox` của worker) + dấu `[SVN Connect: <mã nguồn>]` trong mô tả.
+ * Chống trùng: inbox theo id sự kiện (`IdempotentInbox` của worker) + dấu `[ERP Connect: <mã nguồn>]` trong mô tả.
  */
 export const CONNECT_CRM_ACTIVITY_EVENT = 'connect.crm.activity_requested';
 
@@ -47,7 +47,7 @@ export function parseConnectActivityRequest(raw: unknown): ConnectActivityReques
 export async function applyConnectActivity(database: CrmDatabase, tenantId: string, payload: unknown): Promise<number> {
   const request = parseConnectActivityRequest(payload);
   if (!request) return 0;
-  const marker = `[SVN Connect: ${request.sourceId}]`;
+  const marker = `[ERP Connect: ${request.sourceId}]`;
   const description = `${request.description}\n${marker}`.trim().slice(0, 4000);
   return database.transaction(tenantId, async (client) => {
     const result = await client.query(

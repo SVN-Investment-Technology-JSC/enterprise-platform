@@ -190,7 +190,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private readonly assistantSockets = new Map<string, ReturnType<typeof setTimeout> | undefined>();
   /** Socket của KHÁCH vào họp: chỉ vào phòng cá nhân của mã khách, chỉ dùng 3 lệnh họp; hẹn giờ ngắt khi thẻ khách hết hạn. */
   private readonly guestSockets = new Map<string, ReturnType<typeof setTimeout>>();
-  /** Socket của KHÁCH SVN Connect: chỉ vào phòng riêng của khách, xác thực lại định kỳ, không bao giờ tính trực tuyến. */
+  /** Socket của KHÁCH ERP Connect: chỉ vào phòng riêng của khách, xác thực lại định kỳ, không bao giờ tính trực tuyến. */
   private readonly customerSockets = new Map<string, ReturnType<typeof setInterval>>();
 
   constructor(
@@ -221,7 +221,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     const origin = headerText(client.handshake.headers.origin);
     const cookieHeader = headerText(client.handshake.headers.cookie);
     const authToken = (client.handshake.auth as { token?: unknown } | undefined)?.token;
-    // App khách SVN Connect: không Origin, không cookie, thẻ `cx1` trong `auth.token` (không phải thông tin trình duyệt tự gửi kèm nên không cần kiểm Origin).
+    // App khách ERP Connect: không Origin, không cookie, thẻ `cx1` trong `auth.token` (không phải thông tin trình duyệt tự gửi kèm nên không cần kiểm Origin).
     if (!origin && !cookieHeader && this.connect) {
       const appClaims = this.connect.claimsFrom(undefined, authToken);
       if (appClaims) {
@@ -234,7 +234,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       client.disconnect(true);
       return;
     }
-    // Khách SVN Connect (thẻ `cx1`): đi đường riêng, không bao giờ qua xác thực của nhân viên.
+    // Khách ERP Connect (thẻ `cx1`): đi đường riêng, không bao giờ qua xác thực của nhân viên.
     const customerClaims = this.connect?.claimsFrom(readCookie(cookieHeader, 'ep_connect'), authToken);
     if (customerClaims && this.connect) {
       await this.handleCustomerConnection(client, customerClaims);
@@ -286,7 +286,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   /**
-   * KHÁCH của SVN Connect: xác thực thẻ + phiên còn sống (hỏi `api` nội bộ), rồi CHỈ vào phòng riêng của khách. Không vào phòng tenant/phiên, không presence, không nhận
+   * KHÁCH của ERP Connect: xác thực thẻ + phiên còn sống (hỏi `api` nội bộ), rồi CHỈ vào phòng riêng của khách. Không vào phòng tenant/phiên, không presence, không nhận
    * sự kiện chat nội bộ. Phiên bị thu hồi/khách bị chặn: tối đa một phút sau socket bị ngắt (xác thực lại định kỳ).
    */
   private async handleCustomerConnection(client: Socket, claims: import('@enterprise-platform/platform-connect/tokens').CustomerAccessClaims): Promise<void> {
@@ -314,7 +314,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   /**
-   * "Đang nhập" trong một hội thoại SVN Connect, cả hai chiều: socket KHÁCH (thẻ cx1) hoặc socket NHÂN VIÊN (phiên ERP). Chỉ tới người của chính hội thoại (api kiểm quyền:
+   * "Đang nhập" trong một hội thoại ERP Connect, cả hai chiều: socket KHÁCH (thẻ cx1) hoặc socket NHÂN VIÊN (phiên ERP). Chỉ tới người của chính hội thoại (api kiểm quyền:
    * khách bằng đường nội bộ, nhân viên bằng cookie của chính nhân viên), không tới ai khác, không phát vào phòng công ty.
    */
   @SubscribeMessage('connect.typing')
@@ -556,7 +556,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   /**
-   * Gọi trong hội thoại SVN Connect: socket của KHÁCH (khách gọi doanh nghiệp) hoặc của NHÂN VIÊN (nhân viên gọi khách). Người gọi lấy từ phiên của socket;
+   * Gọi trong hội thoại ERP Connect: socket của KHÁCH (khách gọi doanh nghiệp) hoặc của NHÂN VIÊN (nhân viên gọi khách). Người gọi lấy từ phiên của socket;
    * quyền vào hội thoại do api quyết (nhân viên bằng cookie của chính họ, khách bằng đường nội bộ).
    */
   @SubscribeMessage(CONNECT_CALL_INVITE_CLIENT_EVENT)
@@ -591,7 +591,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     return this.callAction(client, (calls, principal) => calls.end(principal, body, this.callEmitter()));
   }
 
-  /** Khách SVN Connect vào phòng họp của cuộc họp gắn hội thoại (`{ meetingId }`); thẻ LiveKit xin ở `POST /api/connect/v1/calls/:callId/token`. */
+  /** Khách ERP Connect vào phòng họp của cuộc họp gắn hội thoại (`{ meetingId }`); thẻ LiveKit xin ở `POST /api/connect/v1/calls/:callId/token`. */
   @SubscribeMessage(CONNECT_MEETING_JOIN_CLIENT_EVENT)
   async handleConnectMeetingJoin(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
     const customer = this.customerOf(client);
@@ -601,7 +601,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
 
   @SubscribeMessage(CALL_ADD_CLIENT_EVENT)
   async handleCallAdd(@ConnectedSocket() client: Socket, @MessageBody() body: unknown): Promise<CallAck> {
-    // Khách SVN Connect "👥 Thêm người" (chỉ người của chính hội thoại; api kiểm).
+    // Khách ERP Connect "👥 Thêm người" (chỉ người của chính hội thoại; api kiểm).
     const customer = this.customerOf(client);
     if (customer) return this.customerCallAction((calls) => calls.customerAdd(customer, body, this.callEmitter()));
     return this.callAction(client, (calls, principal) =>
@@ -624,7 +624,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     return this.callAction(client, (calls, principal) => calls.heartbeat(principal, body, client.id, this.callEmitter()));
   }
 
-  /** Khách SVN Connect của socket này (chỉ socket khách đã xác thực; không bao giờ là socket nhân viên). */
+  /** Khách ERP Connect của socket này (chỉ socket khách đã xác thực; không bao giờ là socket nhân viên). */
   private customerOf(client: Socket): ConnectCustomerCaller | undefined {
     if (!this.customerSockets.has(client.id) || this.authenticatedSockets.has(client.id)) return undefined;
     const claims = client.data?.customer as { tenantId?: string; accountId?: string; sessionId?: string } | undefined;
@@ -677,7 +677,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   callEmitter() {
     return {
       user: (event: RealtimeEventEnvelope) => this.emitUserEvent(event),
-      // Khách SVN Connect: chỉ phòng riêng của chính khách (`event.userId` là mã khách).
+      // Khách ERP Connect: chỉ phòng riêng của chính khách (`event.userId` là mã khách).
       customer: (event: RealtimeEventEnvelope) => this.emitRoomEvent(connectCustomerRoom(event.tenantId, event.userId), event),
     };
   }

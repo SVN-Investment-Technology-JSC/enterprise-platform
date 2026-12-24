@@ -22,7 +22,7 @@ import { SessionRecovery } from './session-recovery';
 const CAPTCHA_WAIT_MS = 5_000;
 
 /**
- * KHÁCH HÀNG (SVN Connect) đăng nhập ở CÙNG ô "Tên đăng nhập" + "Mật khẩu" như nhân viên: gõ số điện thoại thì đi đường của TÀI KHOẢN KHÁCH DÙNG CHUNG
+ * KHÁCH HÀNG (ERP Connect) đăng nhập ở CÙNG ô "Tên đăng nhập" + "Mật khẩu" như nhân viên: gõ số điện thoại thì đi đường của TÀI KHOẢN KHÁCH DÙNG CHUNG
  * (`POST /api/connect/v1/account/login` với `handoff: true`), xong thì chuyển sang cổng khách bằng `handoffUrl` (mã dùng một lần ở phần `#`); cổng khách mở
  * vùng "Công việc" (một tài khoản cho mọi doanh nghiệp, không phải chọn doanh nghiệp ở đây).
  */

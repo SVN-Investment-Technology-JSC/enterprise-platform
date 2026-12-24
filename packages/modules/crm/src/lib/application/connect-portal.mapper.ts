@@ -42,7 +42,7 @@ import type { PromotionCatalogRow } from '../domain/promotion.js';
 import { isPromotionEffective } from '../domain/promotion.js';
 
 /**
- * Ánh xạ THUẦN dữ liệu Bán hàng → DTO danh sách trắng cho SVN Connect (`crm-connect-portal.ts`). Mọi trường đi ra đều được chọn tường minh ở đây:
+ * Ánh xạ THUẦN dữ liệu Bán hàng → DTO danh sách trắng cho ERP Connect (`crm-connect-portal.ts`). Mọi trường đi ra đều được chọn tường minh ở đây:
  * không bao giờ trải (`...`) bản ghi gốc, nên giá vốn, chiết khấu nội bộ, ghi chú nội bộ, hạn mức, id người dùng ERP không thể lọt ra (có test).
  */
 

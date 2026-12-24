@@ -71,7 +71,7 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
 }
 
 /**
- * SVN Connect: kênh chat với khách hàng, đối tác (docs/svn-connect.md). Dữ liệu ở `connect_schema` trong DB tenant (migration core 0061-0064), cấu hình Zalo OA
+ * ERP Connect: kênh chat với khách hàng, đối tác (docs/svn-connect.md). Dữ liệu ở `connect_schema` trong DB tenant (migration core 0061-0064), cấu hình Zalo OA
  * chung ở DB nền tảng (`connect_platform_schema`, migration platform 0031). Khách là loại principal riêng, tách hẳn khỏi người dùng ERP.
  */
 @Module({

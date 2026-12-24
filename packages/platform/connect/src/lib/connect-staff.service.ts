@@ -148,7 +148,7 @@ export class ConnectStaffService {
     try {
       await this.limits.assertFeature(p.tenantId, CONNECT_FEATURE_KEY);
     } catch {
-      throw new ForbiddenException('Công ty chưa được bật tính năng Khách hàng (SVN Connect).');
+      throw new ForbiddenException('Công ty chưa được bật tính năng Khách hàng (ERP Connect).');
     }
     if (!staffCan(p, action)) throw new ForbiddenException('Bạn chưa được cấp quyền này.');
   }
@@ -161,7 +161,7 @@ export class ConnectStaffService {
     try {
       await this.limits.assertFeature(p.tenantId, CONNECT_FEATURE_KEY);
     } catch {
-      throw new ForbiddenException('Công ty chưa được bật tính năng Khách hàng (SVN Connect).');
+      throw new ForbiddenException('Công ty chưa được bật tính năng Khách hàng (ERP Connect).');
     }
     if (!staffHasAccess(p)) throw new ForbiddenException('Bạn chưa được cấp quyền này.');
   }

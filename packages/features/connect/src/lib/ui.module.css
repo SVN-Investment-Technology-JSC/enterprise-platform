@@ -1,5 +1,5 @@
 /*
- * Giao diện SVN Connect làm lại (thiết kế đã chốt: ERP-local/svn-connect-thiet-ke-lai.html). Dùng chung cho màn "Khách hàng" của nhân viên và cổng khách.
+ * Giao diện ERP Connect làm lại (thiết kế đã chốt: ERP-local/svn-connect-thiet-ke-lai.html). Dùng chung cho màn "Khách hàng" của nhân viên và cổng khách.
  * Bố cục co theo bề rộng của KHUNG chứa (container query), không theo màn hình: trang nằm trong khung ERP có thanh bên, và cùng thành phần còn nằm trong tab khung chat.
  */
 .root {

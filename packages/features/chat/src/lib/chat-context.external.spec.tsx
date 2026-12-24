@@ -62,7 +62,7 @@ function mount() {
   return ref;
 }
 
-describe('biểu tượng chat đếm cả tin khách chưa đọc (SVN Connect)', () => {
+describe('biểu tượng chat đếm cả tin khách chưa đọc (ERP Connect)', () => {
   beforeEach(() => {
     resetChatListSourceForTest();
     (notifyChat as jest.Mock).mockClear();

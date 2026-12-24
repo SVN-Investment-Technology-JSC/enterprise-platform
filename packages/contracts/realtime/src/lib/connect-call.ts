@@ -2,7 +2,7 @@ import type { CallPushCancelReason } from './call-push.js';
 import type { CallEndReason, CallMedia, CallMode, CallParticipantStatus, CallState } from './call-signal.js';
 
 /**
- * Cuộc gọi giữa KHÁCH và NHÂN VIÊN của SVN Connect: sự kiện tích hợp realtime-api → worker (RabbitMQ). realtime-api không chạm DB công ty nên việc
+ * Cuộc gọi giữa KHÁCH và NHÂN VIÊN của ERP Connect: sự kiện tích hợp realtime-api → worker (RabbitMQ). realtime-api không chạm DB công ty nên việc
  * tra thiết bị của khách, gửi đẩy và ghi thẻ cuộc gọi vào hội thoại Connect đều do worker làm (hợp đồng đầy đủ: `ERP-local/connect-goi-hop-dong.md`).
  */
 export const CONNECT_CALL_PUSH_INCOMING_EVENT = 'connect.call.push.incoming';

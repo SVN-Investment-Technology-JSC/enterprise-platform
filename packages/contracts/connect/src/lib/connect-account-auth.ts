@@ -117,7 +117,7 @@ export const CONNECT_TERMS_BODY_MAX = 50_000;
 /** Nội dung mặc định khi Super admin chưa nhập (sửa ở `/platform/connect`). */
 export const CONNECT_DEFAULT_ACCOUNT_TERMS: { readonly version: string; readonly title: string; readonly body: string } = {
   version: '2026-12-23',
-  title: 'Thoả thuận ứng dụng SVN Connect',
+  title: 'Thoả thuận ứng dụng ERP Connect',
   body: [
     '1. Tài khoản: bạn dùng số điện thoại và mật khẩu của mình để đăng nhập; không chia sẻ mật khẩu cho người khác.',
     '2. Doanh nghiệp: mỗi doanh nghiệp mời bạn chỉ thấy cuộc trò chuyện, đơn hàng và tài liệu của chính doanh nghiệp đó với bạn; doanh nghiệp này không thấy bạn làm việc với doanh nghiệp khác.',

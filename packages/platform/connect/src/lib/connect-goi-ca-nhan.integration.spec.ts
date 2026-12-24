@@ -18,7 +18,7 @@ async function status(promise: Promise<unknown>): Promise<number> {
  * nhân (bạn bè 1-1 và nhóm), tôn trọng "Nhận cuộc gọi đến" theo tài khoản cá nhân, CÁCH LY với doanh nghiệp (khách công ty không chạm được, tenant công ty không trả
  * dạng personal), và công tắc Super admin tắt gọi.
  */
-integration('SVN Connect: gọi vùng Cá nhân (PostgreSQL tạm)', () => {
+integration('ERP Connect: gọi vùng Cá nhân (PostgreSQL tạm)', () => {
   let h: Harness;
   let calls: ConnectCallService;
   let ipSeq = 0;

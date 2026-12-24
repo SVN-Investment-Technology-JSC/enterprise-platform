@@ -76,7 +76,7 @@ describe('proxy route guard', () => {
   });
 });
 
-describe('SVN Connect: tách host cổng khách và host ERP', () => {
+describe('ERP Connect: tách host cổng khách và host ERP', () => {
   const PORTAL = 'connect.svndts.com';
   const at = (path: string, host: string, headers: Record<string, string> = {}) => proxy(new NextRequest(`https://${host}${path}`, { headers: { host, ...headers } }));
   const original = process.env.CONNECT_PORTAL_HOST;

@@ -16,7 +16,7 @@ async function rejects(promise: Promise<unknown>, status: number) {
  * Quyền riêng tư của khách áp ở máy chủ (phần W1, mẫu màn 11): đã xem, đang nhập, lưu lịch sử, tự xoá tin, xoá toàn bộ, xuất PDF, dung lượng.
  * Cột `customer_accounts.privacy` thuộc migration 0072 (phần tài khoản): bài này tự thêm cột nếu DB thử chưa có (như sau khi deploy đủ các phần).
  */
-integration('SVN Connect: quyền riêng tư của khách (PostgreSQL tạm)', () => {
+integration('ERP Connect: quyền riêng tư của khách (PostgreSQL tạm)', () => {
   let h: Harness;
   let settings: ConnectCustomerSettingsService;
   let ipSeq = 0;

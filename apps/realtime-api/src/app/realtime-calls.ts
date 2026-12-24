@@ -112,13 +112,13 @@ export interface CallEmitter {
   /** Gửi vào phòng cá nhân của một người (mọi thiết bị của họ). */
   user(event: RealtimeEventEnvelope): Promise<void>;
   /**
-   * Gửi vào phòng riêng của KHÁCH SVN Connect (`connect:customer:<tenant>:<khách>`, `event.userId` = mã khách). Vắng thì không gửi được tới khách (khách
+   * Gửi vào phòng riêng của KHÁCH ERP Connect (`connect:customer:<tenant>:<khách>`, `event.userId` = mã khách). Vắng thì không gửi được tới khách (khách
    * vẫn nhặt được bằng `GET /api/connect/v1/calls/ringing` và nhịp tim). Khách không bao giờ ở phòng cá nhân của nhân viên.
    */
   customer?(event: RealtimeEventEnvelope): Promise<void>;
 }
 
-/** Khách SVN Connect đang thao tác cuộc gọi (đã xác thực thẻ `cx1` + phiên còn sống ở tầng gọi). */
+/** Khách ERP Connect đang thao tác cuộc gọi (đã xác thực thẻ `cx1` + phiên còn sống ở tầng gọi). */
 export interface ConnectCustomerCaller {
   readonly tenantId: string;
   readonly customerId: string;
@@ -174,7 +174,7 @@ export function connectCustomerIdsOf(connect: Pick<CallConnectRef, 'customerId' 
 }
 
 /**
- * Người này là KHÁCH SVN Connect của cuộc gọi: khách của cuộc gọi Connect (1-1 hoặc nhóm), hoặc khách hàng Connect đã vào phòng họp (`connectGuests`). Tín hiệu tới
+ * Người này là KHÁCH ERP Connect của cuộc gọi: khách của cuộc gọi Connect (1-1 hoặc nhóm), hoặc khách hàng Connect đã vào phòng họp (`connectGuests`). Tín hiệu tới
  * họ đi phòng riêng của khách; họ chỉ thao tác được cuộc có chính mình ở đây.
  */
 function isConnectCustomer(call: Pick<CallState, 'connect' | 'connectGuests'>, userId: string): boolean {
@@ -287,9 +287,9 @@ export interface RealtimeCallsOptions {
   readonly reconnectGraceMs?: number;
   /** Nhật ký vòng đời cuộc gọi; vắng thì in JSON một dòng qua Logger. */
   readonly log?: CallLifecycleLog;
-  /** SVN Connect: hỏi api ai được gọi ai trong hội thoại với khách. Vắng thì cuộc gọi với khách tắt (cuộc gọi nội bộ không ảnh hưởng). */
+  /** ERP Connect: hỏi api ai được gọi ai trong hội thoại với khách. Vắng thì cuộc gọi với khách tắt (cuộc gọi nội bộ không ảnh hưởng). */
   readonly connectDirectory?: ConnectCallDirectory;
-  /** SVN Connect: đẩy chuông tới thiết bị của khách và báo cuộc gọi kết thúc (worker ghi thẻ). Vắng thì chỉ đổ chuông qua socket, không có thẻ. */
+  /** ERP Connect: đẩy chuông tới thiết bị của khách và báo cuộc gọi kết thúc (worker ghi thẻ). Vắng thì chỉ đổ chuông qua socket, không có thẻ. */
   readonly connectEvents?: ConnectCallEventsPort;
   /**
    * Nhận máy mà sau chừng này hai bên chưa cùng có tiếng thì kiểm với LiveKit (có hay không có webhook), vắng thật thì kết thúc `join_timeout`. Mặc định
@@ -751,7 +751,7 @@ export class RealtimeCalls {
     return { ok: true, call };
   }
 
-  /* ------------------------------- SVN Connect: khách ↔ nhân viên ------------------------------- */
+  /* ------------------------------- ERP Connect: khách ↔ nhân viên ------------------------------- */
 
   /** Cuộc gọi với khách có bật không (tính năng gọi bật và đã cấu hình đường hỏi api). */
   get connectEnabled(): boolean {
@@ -759,7 +759,7 @@ export class RealtimeCalls {
   }
 
   /**
-   * Bắt đầu cuộc gọi 1-1 trong hội thoại SVN Connect. Nhân viên gọi khách: api kiểm quyền hộp thư + phạm vi xem khách bằng cookie của chính nhân viên; mọi
+   * Bắt đầu cuộc gọi 1-1 trong hội thoại ERP Connect. Nhân viên gọi khách: api kiểm quyền hộp thư + phạm vi xem khách bằng cookie của chính nhân viên; mọi
    * thiết bị của khách đổ chuông. Khách gọi: api chọn nhân viên đổ chuông (phụ trách / thành viên / được giao / Hộp thư chung), khách không thấy danh sách;
    * ai nhận trước thì được, những người còn lại tắt chuông. Dùng lại nguyên máy trạng thái (chuông, bận, nhịp tim, chờ nối lại, thẻ cuộc gọi).
    * `socketId = null` (REST): người gọi phải gửi nhịp tim, im lặng quá hạn thì rời.
@@ -955,7 +955,7 @@ export class RealtimeCalls {
   }
 
   /**
-   * "👥 Thêm người" (mẫu màn 13) trong cuộc gọi SVN Connect: người ĐANG trong cuộc (nhân viên; khách khi công ty bật `customerAddPeople`) mời thêm nhân viên
+   * "👥 Thêm người" (mẫu màn 13) trong cuộc gọi ERP Connect: người ĐANG trong cuộc (nhân viên; khách khi công ty bật `customerAddPeople`) mời thêm nhân viên
    * (`userIds`) và/hoặc khách của hội thoại (`customerIds`). api quyết ai hợp lệ (người gọi là nhân viên: cookie của chính họ + phạm vi hội thoại; khách: chỉ người
    * của chính hội thoại) và trần số người theo cài đặt công ty. Cuộc thành cuộc nhóm (`connect.group`, `mode: 'room'`); người được mời đổ chuông như cuộc gọi đến
    * (khách: socket + đẩy tới mọi thiết bị; nhân viên: socket + đẩy cuộc gọi nội bộ). Người đang bận ở cuộc khác thì bỏ qua.
@@ -1388,7 +1388,7 @@ export class RealtimeCalls {
   }
 
   /**
-   * Chủ phòng mời thêm người (cùng công ty) vào cuộc gọi đang diễn ra; cuộc gọi trở thành phòng họp. Cuộc gọi SVN Connect: xem {@link connectAdd} (mọi nhân viên
+   * Chủ phòng mời thêm người (cùng công ty) vào cuộc gọi đang diễn ra; cuộc gọi trở thành phòng họp. Cuộc gọi ERP Connect: xem {@link connectAdd} (mọi nhân viên
    * đang trong cuộc mời được nhân viên và khách của hội thoại).
    */
   async add(principal: TenantUserPrincipal, cookieHeader: string | undefined, raw: unknown, emit: CallEmitter): Promise<CallAck> {
@@ -1745,7 +1745,7 @@ export class RealtimeCalls {
     }
   }
 
-  /** Mốc đo đạc của KHÁCH SVN Connect: chỉ cuộc gọi của chính khách (cuộc khác: bỏ lặng lẽ, như "không còn"). */
+  /** Mốc đo đạc của KHÁCH ERP Connect: chỉ cuộc gọi của chính khách (cuộc khác: bỏ lặng lẽ, như "không còn"). */
   async customerClientEvents(customer: ConnectCustomerCaller, rawCallId: unknown, raw: unknown, emit?: CallEmitter): Promise<void> {
     if (!this.connectEnabled) return;
     const callId = parseUuid(rawCallId);
@@ -2499,7 +2499,7 @@ export class RealtimeCalls {
     );
   }
 
-  /** Khách SVN Connect nhận ở phòng riêng của khách; mọi người khác ở phòng cá nhân như trước. */
+  /** Khách ERP Connect nhận ở phòng riêng của khách; mọi người khác ở phòng cá nhân như trước. */
   private async deliver(emit: CallEmitter, event: RealtimeEventEnvelope, customer: boolean): Promise<void> {
     if (!customer) return emit.user(event);
     if (emit.customer) await emit.customer(event);

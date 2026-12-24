@@ -92,7 +92,7 @@ export function ConversationList({
   onCreateGroup: () => void;
   /** Có thì hiện nút bánh răng "Cài đặt chat" (trang chat riêng và trợ lý không có tiêu đề nổi chứa nút này). */
   onOpenSettings?: () => void;
-  /** Hội thoại ngoài chen vào danh sách (SVN Connect: khách của mình, nhãn "Khách") và nút của nguồn đó trên thanh công cụ. Vắng = danh sách như cũ. */
+  /** Hội thoại ngoài chen vào danh sách (ERP Connect: khách của mình, nhãn "Khách") và nút của nguồn đó trên thanh công cụ. Vắng = danh sách như cũ. */
   external?: {
     readonly items: readonly ChatListItem[];
     readonly activeId: string | null;

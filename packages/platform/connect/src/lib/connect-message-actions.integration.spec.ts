@@ -16,7 +16,7 @@ async function rejects(promise: Promise<unknown>, status: number) {
  * Thao tác tin nhắn theo mẫu màn 12 (lưu tin, xoá với tôi, đánh dấu chưa đọc từ một tin, thu hồi có hạn), tìm trên mọi hội thoại (màn 3) và mẫu trả lời nhanh
  * (màn 7), chạy với migration THẬT (gồm core 0074) trên PostgreSQL tạm. Mọi thao tác chỉ đổi dữ liệu của chính người gọi; khác hội thoại/khác tenant là 404.
  */
-integration('SVN Connect: thao tác tin nhắn và mẫu trả lời nhanh (PostgreSQL tạm)', () => {
+integration('ERP Connect: thao tác tin nhắn và mẫu trả lời nhanh (PostgreSQL tạm)', () => {
   let h: Harness;
   let actions: ConnectMessageActions;
   let ipSeq = 0;

@@ -288,7 +288,7 @@ export class ConnectInviteGroups {
     });
     return {
       invite: result.view, code, path: `/${tenantCode}/moi/${code}`,
-      shareText: `${result.name} mời bạn vào kênh làm việc${result.company ? ` của ${result.company}` : ''} với ${tenantName} trên SVN Connect.`,
+      shareText: `${result.name} mời bạn vào kênh làm việc${result.company ? ` của ${result.company}` : ''} với ${tenantName} trên ERP Connect.`,
     };
   }
 
@@ -655,7 +655,7 @@ export class ConnectInviteGroups {
       const row = (await db.query<{ row: InvitationJson }>(`SELECT to_jsonb(i) AS row FROM connect_schema.customer_invitations i WHERE i.id = $1`, [inserted.id])).rows[0].row;
       return (await this.linkViews(db, [row]))[0];
     });
-    return { link, code, path: `/${tenantCode}/nhom/${code}`, shareText: `${viewer.name} mời bạn vào nhóm “${access.conversation.title ?? 'trao đổi'}” của ${tenantName} trên SVN Connect.` };
+    return { link, code, path: `/${tenantCode}/nhom/${code}`, shareText: `${viewer.name} mời bạn vào nhóm “${access.conversation.title ?? 'trao đổi'}” của ${tenantName} trên ERP Connect.` };
   }
 
   async revokeInviteLink(tenantId: string, viewer: Viewer, id: unknown, linkId: unknown): Promise<void> {

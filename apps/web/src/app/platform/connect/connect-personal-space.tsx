@@ -35,7 +35,7 @@ const FIELDS: ReadonlyArray<{ key: NumberKey; label: string; hint: string }> = [
 ];
 
 /**
- * Super admin › SVN Connect › "Vùng Cá nhân của khách" (phần W7): bật/tắt, hạn giữ tệp "chỉ lưu điện thoại", giới hạn bạn bè / nhóm / ảnh nhật ký, hạn và lượt của link
+ * Super admin › ERP Connect › "Vùng Cá nhân của khách" (phần W7): bật/tắt, hạn giữ tệp "chỉ lưu điện thoại", giới hạn bạn bè / nhóm / ảnh nhật ký, hạn và lượt của link
  * mời. Dữ liệu cá nhân nằm ở tenant hệ thống riêng (không công ty nào, không nhân viên ERP nào xem được); trang này chỉ hiện số tài khoản đã bật, không lộ ai.
  */
 export function ConnectPersonalSpace() {

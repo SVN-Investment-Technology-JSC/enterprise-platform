@@ -6,7 +6,7 @@ import type { ConnectCallAddCheck, ConnectCallDirectory, ConnectCallTarget, Conn
 import { readCookie } from './realtime-runtime';
 
 /**
- * SVN Connect ở realtime-api: loại socket thứ ba "customer" (xem docs/svn-connect.md). Socket khách CHỈ vào phòng riêng của chính khách
+ * ERP Connect ở realtime-api: loại socket thứ ba "customer" (xem docs/svn-connect.md). Socket khách CHỈ vào phòng riêng của chính khách
  * (`connect:customer:<tenant>:<khách>`): KHÔNG vào phòng `tenant:<id>`, không có phòng phiên `session:<id>` của nhân viên, không tính presence, không nhận bất kỳ sự kiện
  * chat nội bộ nào. Sự kiện `connect.*` giao tới khách theo từng người nhận (phòng riêng) và tới nhân viên qua phòng tenant (chỉ mang id hội thoại; nhân viên gọi lại API
  * có kiểm quyền để lấy nội dung).

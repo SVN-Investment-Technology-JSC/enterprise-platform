@@ -25,7 +25,7 @@ import { isViewing } from './viewing';
 const FALLBACK_MS = 60_000;
 
 export const CUSTOMER_TAG = 'Khách';
-export const CUSTOMER_TAG_TITLE = 'Khách hàng ngoài công ty (SVN Connect)';
+export const CUSTOMER_TAG_TITLE = 'Khách hàng ngoài công ty (ERP Connect)';
 
 /** Dòng phụ của hội thoại khách trong danh sách chat: tin cuối ("Bạn: ..."), chưa có tin thì trạng thái lời mời (1-1) hoặc để trống (nhóm). */
 export function customerPreview(c: Pick<StaffConversation, 'lastMessage' | 'customer' | 'kind'>, meId: string): string {

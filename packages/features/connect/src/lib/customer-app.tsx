@@ -214,7 +214,7 @@ function Home({ navigate, erpLoginUrl }: { navigate: (path: string) => void; erp
       <div className={ui.landing}>
         <div className={ui.brand}>
           <span className={ui.logo}>SV</span>
-          <h1>SVN Connect</h1>
+          <h1>ERP Connect</h1>
           <span className={ui.brandSub}>Mở link hoặc quét QR của doanh nghiệp để bắt đầu</span>
         </div>
         {known.length > 0 ? (

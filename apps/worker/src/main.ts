@@ -256,11 +256,11 @@ const chatPush = new ChatPushDispatcher(webPushSender());
 // APNs VoIP (iPhone tắt hẳn app): khoá .p8 ở biến môi trường APNS_AUTH_KEY; chưa đặt thì chỉ dùng FCM như trước.
 const connectPush = new ConnectPushDispatcher(webPushSender(), firebaseAdminSender(), createZaloCustomerNotifier(platformPool));
 const fcmPush = new FcmPushDispatcher(firebaseAdminSender(), { voip: apnsVoipSenderFromEnv() });
-// Tin khách nhắn ở SVN Connect (không tạo chuông, như chat nội bộ): báo nhân viên bằng chính FCM + Web Push của chat nội bộ.
+// Tin khách nhắn ở ERP Connect (không tạo chuông, như chat nội bộ): báo nhân viên bằng chính FCM + Web Push của chat nội bộ.
 const connectStaffPush = new ConnectStaffPushDispatcher({ fcm: fcmPush, web: chatPush });
-/** Tin mới của SVN Connect: hàng đợi đẩy của chat nội bộ báo NHÂN VIÊN khi khách nhắn (hàng đợi `connect.push.v1` báo khách). */
+/** Tin mới của ERP Connect: hàng đợi đẩy của chat nội bộ báo NHÂN VIÊN khi khách nhắn (hàng đợi `connect.push.v1` báo khách). */
 const CONNECT_MESSAGE_SENT = 'connect.message.sent';
-// Gọi thoại/video giữa khách và nhân viên (SVN Connect): đổ chuông/tắt chuông thiết bị KHÁCH (Web Push, FCM, VoIP) và thẻ cuộc gọi trong hội thoại Connect.
+// Gọi thoại/video giữa khách và nhân viên (ERP Connect): đổ chuông/tắt chuông thiết bị KHÁCH (Web Push, FCM, VoIP) và thẻ cuộc gọi trong hội thoại Connect.
 const connectCallPush = new ConnectCallPushDispatcher(webPushSender(), firebaseAdminSender(), apnsVoipSenderFromEnv(), (db) => resolveVapid(db as never));
 const CONNECT_CALL_PUSH_QUEUE = 'connect.call.push.v1';
 const connectCallPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
@@ -268,7 +268,7 @@ const connectCallPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ??
   bindings: [CONNECT_CALL_PUSH_INCOMING_EVENT, CONNECT_CALL_PUSH_CANCELLED_EVENT],
   prefetch: Number(process.env.WORKER_CALL_PUSH_PREFETCH ?? 8),
 });
-// SVN Connect "Biến thành…" (W5): phiếu sự cố tạo từ chat đổi ở Bảo trì (`maintenance.incident.changed`) → làm mới thẻ phiếu, dòng "bot báo vào chat",
+// ERP Connect "Biến thành…" (W5): phiếu sự cố tạo từ chat đổi ở Bảo trì (`maintenance.incident.changed`) → làm mới thẻ phiếu, dòng "bot báo vào chat",
 // thẻ "Báo cáo xử lý". Hàng đợi riêng; chống trùng bằng IdempotentInbox; lỗi DB ném ra để thử lại (thẻ là dữ liệu bền).
 const CONNECT_WORK_QUEUE = 'connect.work.v1';
 const connectWorkConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
@@ -303,12 +303,12 @@ const chatPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp:
   queue: CHAT_PUSH_QUEUE,
   // Tin mới và tin bị thu hồi chung hàng đợi: thu hồi gửi thông báo thay thế cùng thẻ lên máy đã nhận tin gốc.
   // Chat công việc / trao đổi chung dự án (Workspace) dùng lại cùng đường đẩy: tin mới, nhắc tên và tin bị xoá.
-  // Tin khách nhắn ở SVN Connect (`connect.message.sent`) cũng đi đường này để báo nhân viên (khách được báo ở hàng đợi `connect.push.v1`).
+  // Tin khách nhắn ở ERP Connect (`connect.message.sent`) cũng đi đường này để báo nhân viên (khách được báo ở hàng đợi `connect.push.v1`).
   bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT, CORE_CHAT_CONVERSATION_READ_EVENT, ...WORKSPACE_PUSH_EVENTS, CONNECT_MESSAGE_SENT],
   // Mỗi sự kiện giữ 2 kết nối DB (inbox + handler): xử lý song song ít thôi để không làm kẹt pool (mặc định 8 là quá nhiều).
   prefetch: Number(process.env.WORKER_CHAT_PUSH_PREFETCH ?? 2),
 });
-// Thông báo tin mới cho KHÁCH của SVN Connect (Web Push + FCM; Zalo sau): hàng đợi riêng, không đụng đường đẩy của chat nội bộ.
+// Thông báo tin mới cho KHÁCH của ERP Connect (Web Push + FCM; Zalo sau): hàng đợi riêng, không đụng đường đẩy của chat nội bộ.
 const CONNECT_PUSH_QUEUE = 'connect.push.v1';
 const connectPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
   queue: CONNECT_PUSH_QUEUE,
@@ -1176,7 +1176,7 @@ async function processChatReminderJobs(database: TenantDatabaseReference) {
 const connectMeetingReminderLastRun = new Map<string, number>();
 
 /**
- * Nhắc trước giờ họp online với khách (SVN Connect, W6): cùng nhịp 30 giây với nhắc hẹn chat. Chống gửi trùng nằm trong `sweepConnectMeetingReminders` (khoá dòng,
+ * Nhắc trước giờ họp online với khách (ERP Connect, W6): cùng nhịp 30 giây với nhắc hẹn chat. Chống gửi trùng nằm trong `sweepConnectMeetingReminders` (khoá dòng,
  * `reminded_at` cùng giao dịch). Tenant chưa chạy migration core 0078 thì bỏ qua.
  */
 async function processConnectMeetingJobs(database: TenantDatabaseReference) {
@@ -1213,7 +1213,7 @@ const CONNECT_EVENT_REMINDER_INTERVAL_MS = 60_000;
 const connectEventReminderLastRun = new Map<string, number>();
 
 /**
- * Nhắc SỰ KIỆN NHÓM của SVN Connect (core, mọi tenant; phần W3): mỗi phút quét các mốc nhắc đã đến giờ, ghi `connect.notice` (khách: hàng đợi
+ * Nhắc SỰ KIỆN NHÓM của ERP Connect (core, mọi tenant; phần W3): mỗi phút quét các mốc nhắc đã đến giờ, ghi `connect.notice` (khách: hàng đợi
  * `connect.push.v1` đẩy app/web) và `connect.staff.notice` (nhân viên: chuông). Chống gửi trùng nằm trong `sweepConnectGroupEventReminders`
  * (khoá dòng + `group_event_reminders_sent` cùng giao dịch). Tenant chưa chạy migration core 0075 thì bỏ qua.
  */

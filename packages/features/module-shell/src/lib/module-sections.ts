@@ -140,7 +140,7 @@ export const MODULE_SECTIONS: Readonly<Record<string, readonly ModuleSection[]>>
     hash('raci', 'Ma trận RCSI', 'Thiết kế'),
     hash('settings', 'Cài đặt', 'Quản trị'),
   ],
-  // Khách hàng (SVN Connect), ứng dụng lõi mở /customers (một màn: Của tôi / Chờ nhận / Tất cả / Đã xong): `?view=` chọn tab hoặc mở hộp thoại (xem `CustomerInbox`).
+  // Khách hàng (ERP Connect), ứng dụng lõi mở /customers (một màn: Của tôi / Chờ nhận / Tất cả / Đã xong): `?view=` chọn tab hoặc mở hộp thoại (xem `CustomerInbox`).
   connect: [
     { label: 'Khách của tôi', hint: 'Khách hàng', path: '/', anyOf: ['connect.inbox.view'] },
     { label: 'Khách chờ nhận', hint: 'Khách hàng · QR công ty, link chung', path: '/?view=waiting', anyOf: ['connect.inbox.shared', 'connect.inbox.manage', 'connect.customer.view_all'] },

@@ -24,12 +24,12 @@ import { authFetch, requestRealtime } from '@enterprise-platform/shared-ui';
 /** Cổng nói chuyện với máy chủ cho cuộc gọi (tách ra để thử nghiệm dùng bản giả). */
 export interface CallApi {
   invite(conversationId: string, media: CallMedia): Promise<CallAck>;
-  /** Gọi KHÁCH trong hội thoại SVN Connect (socket `connect.call.invite`). Vắng ở bản giả cũ. */
+  /** Gọi KHÁCH trong hội thoại ERP Connect (socket `connect.call.invite`). Vắng ở bản giả cũ. */
   inviteConnect?(conversationId: string, media: CallMedia): Promise<CallAck>;
   accept(callId: string): Promise<CallAck>;
   decline(callId: string): Promise<CallAck>;
   end(callId: string, all?: boolean): Promise<CallAck>;
-  /** `customerIds`: chỉ cuộc gọi SVN Connect (mời khách của hội thoại vào cuộc đang gọi). */
+  /** `customerIds`: chỉ cuộc gọi ERP Connect (mời khách của hội thoại vào cuộc đang gọi). */
   add(callId: string, userIds: readonly string[], customerIds?: readonly string[]): Promise<CallAck>;
   moderate(callId: string, userId: string, action: CallModerateAction): Promise<CallAck>;
   heartbeat(callId: string): Promise<CallAck>;

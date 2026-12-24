@@ -22,7 +22,7 @@ async function status(promise: Promise<unknown>): Promise<number | null> {
  * Gọi thoại/video giữa khách và nhân viên, phần ở api + worker (PostgreSQL tạm, migration thật): ai gọi được ai (phạm vi, IDOR), ai đổ chuông khi khách gọi,
  * thẻ cuộc gọi trong hội thoại (một lần theo callId, báo nhỡ đúng người), thiết bị VoIP của khách và gửi chuông tới đúng thiết bị.
  */
-integration('SVN Connect: gọi khách ↔ nhân viên (PostgreSQL tạm)', () => {
+integration('ERP Connect: gọi khách ↔ nhân viên (PostgreSQL tạm)', () => {
   let h: Harness;
   let calls: ConnectCallService;
   let ipSeq = 0;

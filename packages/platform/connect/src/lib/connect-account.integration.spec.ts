@@ -17,7 +17,7 @@ async function rejects(promise: Promise<unknown>, status: number, code?: string)
 /** Khoá chỉ có ở DTO NHÂN VIÊN: không bao giờ được xuất hiện trong phản hồi tài khoản của khách. */
 const STAFF_ONLY_KEYS = ['assignedUserId', 'assigned_user_id', 'ownerUserId', 'ownerName', 'shareLevel', 'share_level', 'labels', 'notes', 'internalNote', 'canShare', 'reach', 'created_by_user_id', 'createdByUserId', 'password_hash', 'passwordHash', 'phone_hash', 'refreshHash'];
 
-integration('SVN Connect: tài khoản khách dùng chung (PostgreSQL tạm)', () => {
+integration('ERP Connect: tài khoản khách dùng chung (PostgreSQL tạm)', () => {
   let h: Harness;
   let ipSeq = 0;
   let phoneSeq = 0;

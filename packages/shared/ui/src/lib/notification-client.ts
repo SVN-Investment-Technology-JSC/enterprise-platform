@@ -103,9 +103,9 @@ const NOTIFICATION_EVENTS = [
   // Cuộc gọi thoại/video (tín hiệu mời/chuông; hình và tiếng đi qua LiveKit).
   'call.incoming',
   'call.state',
-  // SVN Connect: hội thoại khách có thay đổi (chỉ báo "tải lại"; danh sách chat có khách tự gọi API đã lọc phạm vi).
+  // ERP Connect: hội thoại khách có thay đổi (chỉ báo "tải lại"; danh sách chat có khách tự gọi API đã lọc phạm vi).
   'connect.staff.changed',
-  // SVN Connect: "đang nhập" trong hội thoại khách (khách hoặc đồng nghiệp), khung chat khách của nhân viên nghe qua `realtime-bus`.
+  // ERP Connect: "đang nhập" trong hội thoại khách (khách hoặc đồng nghiệp), khung chat khách của nhân viên nghe qua `realtime-bus`.
   'connect.typing',
 ] as const;
 

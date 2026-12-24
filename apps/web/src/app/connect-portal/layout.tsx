@@ -2,11 +2,11 @@ import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 
 /**
- * Cổng khách hàng SVN Connect. Chỉ được phục vụ trên host cổng khách (CONNECT_PORTAL_HOST), xem `proxy.ts`: trên host ERP đường dẫn này trả 404. Cookie phiên khách
+ * Cổng khách hàng ERP Connect. Chỉ được phục vụ trên host cổng khách (CONNECT_PORTAL_HOST), xem `proxy.ts`: trên host ERP đường dẫn này trả 404. Cookie phiên khách
  * chỉ thuộc host này nên tách hẳn khỏi cookie ERP.
  */
 export const metadata: Metadata = {
-  title: 'SVN Connect',
+  title: 'ERP Connect',
   description: 'Trao đổi trực tiếp với doanh nghiệp bạn làm việc cùng',
   manifest: '/manifest.webmanifest',
   robots: { index: false, follow: false },

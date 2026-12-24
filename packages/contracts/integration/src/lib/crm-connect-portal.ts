@@ -1,5 +1,5 @@
 /**
- * Bán hàng (crm) ↔ SVN Connect (đợt "Connect theo mẫu khách hàng" 23/12, phần W4): dữ liệu đơn hàng, hợp đồng, thanh toán, chứng từ, bảo hành,
+ * Bán hàng (crm) ↔ ERP Connect (đợt "Connect theo mẫu khách hàng" 23/12, phần W4): dữ liệu đơn hàng, hợp đồng, thanh toán, chứng từ, bảo hành,
  * công nợ, khuyến mãi mà Connect đọc từ Bán hàng để cho KHÁCH theo dõi đơn (màn 25–27 của mẫu), dựng thẻ nghiệp vụ trong chat và cho NHÂN VIÊN xem
  * "Hồ sơ ERP", bảng điều khiển đa đơn (màn 28).
  *

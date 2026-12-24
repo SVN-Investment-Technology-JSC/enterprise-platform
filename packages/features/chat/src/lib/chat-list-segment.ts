@@ -3,7 +3,7 @@
 import { useCallback, useState } from 'react';
 
 /**
- * Tab con của cột danh sách trong tab Tin nhắn khi có nguồn hội thoại ngoài (SVN Connect): "Nội bộ" (đồng nghiệp, nhóm, cuộc chung) và "Khách hàng"
+ * Tab con của cột danh sách trong tab Tin nhắn khi có nguồn hội thoại ngoài (ERP Connect): "Nội bộ" (đồng nghiệp, nhóm, cuộc chung) và "Khách hàng"
  * (hội thoại với khách của mình). Không có nguồn ngoài thì không có tab con, danh sách như cũ.
  */
 export type ChatListSegment = 'internal' | 'customers';

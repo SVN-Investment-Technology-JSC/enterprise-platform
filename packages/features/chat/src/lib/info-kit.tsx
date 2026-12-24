@@ -6,7 +6,7 @@ import styles from './chat.module.scss';
 import info from './group-info.module.scss';
 
 /**
- * Khối giao diện của cột "Thông tin hội thoại" (chat nội bộ) cho nơi khác dựng cột thông tin cùng kiểu, ví dụ Khách hàng (SVN Connect):
+ * Khối giao diện của cột "Thông tin hội thoại" (chat nội bộ) cho nơi khác dựng cột thông tin cùng kiểu, ví dụ Khách hàng (ERP Connect):
  * khung + đầu cột, phần đầu (ảnh, tên, dòng phụ, nút nhanh dạng chip), mục thu gọn, bảng trường (nhãn: giá trị), dòng có biểu tượng,
  * lưới ảnh/video và vùng nút nguy hiểm. Dùng chung CSS với `ConversationInfoPanel` để hai bên luôn giống nhau.
  */

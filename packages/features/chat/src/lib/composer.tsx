@@ -84,7 +84,7 @@ export interface ComposerHandle {
   /** Đính kèm một tài liệu Workspace được kéo thả vào khung cuộc trò chuyện. */
   addDocument(document: DraggedDocument): void;
   /**
-   * Thay đoạn chữ `[start, end)` của ô soạn bằng `value` rồi đặt con trỏ ngay sau (chèn mẫu trả lời nhanh khi gõ "/", gắn chứng từ khi gõ "#" của SVN Connect).
+   * Thay đoạn chữ `[start, end)` của ô soạn bằng `value` rồi đặt con trỏ ngay sau (chèn mẫu trả lời nhanh khi gõ "/", gắn chứng từ khi gõ "#" của ERP Connect).
    * Vị trí theo chữ hiện có trong ô (đọc từ `textarea`); ngoài khoảng thì kẹp lại. Có lưu nháp như khi gõ.
    */
   replaceText(start: number, end: number, value: string): void;
@@ -160,11 +160,11 @@ export interface ComposerProps {
    * `replyAttachmentId`: nháp trả lời riêng một ảnh của tin.
    */
   readonly onRestoreContext?: (context: { replyTo: ChatMessageView | null; editing: ChatMessageView | null; replyAttachmentId?: string }) => void;
-  /** Nút thêm của nơi dùng đặt cạnh các nút đính kèm (ví dụ "Ghi âm" ở cổng khách SVN Connect). Vắng thì hàng nút như cũ. */
+  /** Nút thêm của nơi dùng đặt cạnh các nút đính kèm (ví dụ "Ghi âm" ở cổng khách ERP Connect). Vắng thì hàng nút như cũ. */
   readonly extraTools?: ReactNode;
   /**
    * Ảnh của một người trong gợi ý nhắc tên (@). Vắng thì dùng ảnh danh bạ chat nội bộ (`UserAvatar`); nơi không có danh bạ nội bộ (cổng khách
-   * SVN Connect) truyền ảnh của mình để không gọi API danh bạ của nhân viên.
+   * ERP Connect) truyền ảnh của mình để không gọi API danh bạ của nhân viên.
    */
   readonly renderMentionAvatar?: (person: ChatPerson) => ReactNode;
 }
