@@ -14,13 +14,13 @@ jest.mock('./crm-api', () => ({
 const { customerCrmApi, staffCrmApi } = require('./crm-api') as { customerCrmApi: Record<string, jest.Mock>; staffCrmApi: Record<string, jest.Mock> };
 
 const orderCard: ErpCardData = {
-  source: 'crm.order', recordId: 'o1', code: 'DH2600042', title: 'Linh kiện thay thế (12 mục)', icon: '📦', lines: ['12 mặt hàng · 45.600.000đ'],
+  source: 'crm.order', recordId: 'o1', code: 'DH2600042', title: 'Linh kiện thay thế (12 mục)', icon: 'package', lines: ['12 mặt hàng · 45.600.000đ'],
   status: { label: 'Trạng thái: Đang giao', tone: 'info' }, progressPercent: 80, stages: [], actions: [], links: { customerPath: '/savina/don-hang/o1', staffPath: '/customers?crm=c1&order=o1' },
   resolved: null, accent: 'default', updatedAt: '2026-12-23T00:00:00.000Z',
 };
 
 const invoiceCard: ErpCardData = {
-  source: 'crm.payment_term', recordId: 't1', code: 'HD2600047 · Đợt 2', title: 'Thanh toán đợt 2', icon: '🧾', lines: ['45.600.000đ', 'Theo ngày · hạn 30/12'],
+  source: 'crm.payment_term', recordId: 't1', code: 'HD2600047 · Đợt 2', title: 'Thanh toán đợt 2', icon: 'receipt', lines: ['45.600.000đ', 'Theo ngày · hạn 30/12'],
   status: { label: 'Chờ xác nhận', tone: 'warning' },
   actions: [
     { id: 'confirm', label: 'Xác nhận', style: 'primary', audience: 'customer', requiresPermission: 'documents.approve' },
@@ -33,7 +33,7 @@ describe('ConnectErpCard (thẻ ERP dùng chung hai phía)', () => {
   it('thẻ đơn như mẫu: 📦 mã, dòng mặt hàng · tiền, "Trạng thái: …", "Xem chi tiết · Theo dõi" mở đường dẫn của phía đang xem', () => {
     const onOpen = jest.fn();
     render(<ConnectErpCard card={orderCard} side="customer" onOpen={onOpen} />);
-    expect(screen.getByText('📦 DH2600042')).toBeTruthy();
+    expect(screen.getByText('DH2600042')).toBeTruthy();
     expect(screen.getByText('12 mặt hàng · 45.600.000đ')).toBeTruthy();
     expect(screen.getByText('Trạng thái: Đang giao')).toBeTruthy();
     expect(screen.getByRole('progressbar', { name: 'Tiến độ' }).getAttribute('aria-valuenow')).toBe('80');
@@ -44,7 +44,7 @@ describe('ConnectErpCard (thẻ ERP dùng chung hai phía)', () => {
   it('"hoá đơn": "🧾 … · 45.600.000đ", [Xác nhận] [Yêu cầu chỉnh sửa]; thiếu quyền phê duyệt thì nút bị khoá; nhân viên không thấy nút của khách', async () => {
     const onAction = jest.fn().mockResolvedValue(undefined);
     const { rerender } = render(<ConnectErpCard card={invoiceCard} side="customer" portalPermissions={['chat', 'orders.view']} onAction={onAction} />);
-    expect(screen.getByText('🧾 HD2600047 · Đợt 2')).toBeTruthy();
+    expect(screen.getByText('HD2600047 · Đợt 2')).toBeTruthy();
     expect(screen.getByText('· 45.600.000đ', { exact: false })).toBeTruthy();
     expect((screen.getByRole('button', { name: '[Xác nhận]' }) as HTMLButtonElement).disabled).toBe(true);
     rerender(<ConnectErpCard card={invoiceCard} side="customer" portalPermissions={['chat', 'orders.view', 'documents.approve']} onAction={onAction} />);
@@ -145,10 +145,10 @@ describe('Bảng điều khiển đa đơn (mẫu màn 28)', () => {
     render(<CrmCustomerDashboard crmCustomerId="c1" onOpenConversation={onOpenConversation} />);
     expect(await screen.findByText('Cty Minh Phát (KH0123) · 1 đơn · Tổng giá trị 120 triệu')).toBeTruthy();
     for (const title of ['Mã đơn', 'Nội dung', 'Hợp đồng', 'Giá trị', 'Giai đoạn', 'Tiến độ', 'Hạn giao', 'Công nợ', 'Phụ trách']) expect(screen.getAllByText(title).length).toBeGreaterThan(0);
-    expect(screen.getByText('🚨 Cảnh báo (1)')).toBeTruthy();
-    expect(screen.getByText('📌 Việc cần làm hôm nay')).toBeTruthy();
-    expect(screen.getByText('🕘 Hoạt động gần đây')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Chat 💬' }));
+    expect(screen.getByText('Cảnh báo (1)')).toBeTruthy();
+    expect(screen.getByText('Việc cần làm hôm nay')).toBeTruthy();
+    expect(screen.getByText('Hoạt động gần đây')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Chat' }));
     expect(onOpenConversation).toHaveBeenCalledWith('main');
     fireEvent.click(screen.getByRole('button', { name: 'Kanban' }));
     expect(screen.getByLabelText('Đang thực hiện')).toBeTruthy();

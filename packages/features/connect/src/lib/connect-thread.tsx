@@ -784,7 +784,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
         </ChatIconButton>
       ) : null}
       {isGroup ? (
-        <ChatIconButton label="Lịch nhóm" title="📅 Lịch nhóm và sự kiện" onClick={() => setCalendarOpen(true)}>
+        <ChatIconButton label="Lịch nhóm" title="Lịch nhóm và sự kiện" onClick={() => setCalendarOpen(true)}>
           <CalendarDays aria-hidden="true" />
         </ChatIconButton>
       ) : null}

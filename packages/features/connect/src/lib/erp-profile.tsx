@@ -13,6 +13,8 @@ import {
   type SetConnectCrmLinkBody,
 } from '@enterprise-platform/contracts-connect';
 import { ChatInfoSection } from '@enterprise-platform/feature-chat';
+import { SearchableSelect } from '@enterprise-platform/shared-ui';
+import { BarChart3 } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { erpCardApi, staffCrmApi, type ConnectCrmCapabilities } from './crm-api';
 import styles from './crm-staff.module.css';
@@ -66,10 +68,14 @@ export function CrmCustomerPicker({ value, onChange }: { readonly value: { custo
         {contacts.length > 0 ? (
           <label className={ui.field}>
             <span className={ui.label}>Người liên hệ</span>
-            <select className={ui.input} value={value.contactId ?? ''} onChange={(event) => onChange({ customer: value.customer, contactId: event.target.value || null })}>
-              <option value="">Không chọn</option>
-              {contacts.map((contact) => <option key={contact.id} value={contact.id}>{contact.fullName}{contact.title ? ` – ${contact.title}` : ''}</option>)}
-            </select>
+            <SearchableSelect
+              options={[{ value: '', label: 'Không chọn' }, ...contacts.map((contact) => ({ value: contact.id, label: `${contact.fullName}${contact.title ? ` – ${contact.title}` : ''}` }))]}
+              value={value.contactId ?? ''}
+              clearable={false}
+              searchInDropdown
+              hideDropdownSearch
+              onChange={(v) => onChange({ customer: value.customer, contactId: v || null })}
+            />
           </label>
         ) : null}
       </div>
@@ -214,7 +220,7 @@ export function ErpProfileSection({ customerId, conversationId, onOpenBoard, onC
           ) : null}
           <div className={styles.buttons}>
             <button type="button" className={`${ui.btn} ${ui.sm} ${ui.primary}`} onClick={() => (onOpenBoard ? onOpenBoard(link.crmCustomerId) : window.location.assign(`/customers?crm=${encodeURIComponent(link.crmCustomerId)}`))}>Bảng đơn hàng</button>
-            {profile?.receivable ? <button type="button" className={`${ui.btn} ${ui.sm}`} title="Gửi thẻ đối chiếu công nợ tháng trước vào cuộc trò chuyện" onClick={() => void sendStatement()}>📊 Gửi công nợ</button> : null}
+            {profile?.receivable ? <button type="button" className={`${ui.btn} ${ui.sm}`} title="Gửi thẻ đối chiếu công nợ tháng trước vào cuộc trò chuyện" onClick={() => void sendStatement()}><BarChart3 size={14} aria-hidden="true" /> Gửi công nợ</button> : null}
             {view.canEdit ? <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={() => setEditingPermissions((v) => !v)}>{editingPermissions ? 'Xong' : 'Quyền khách'}</button> : null}
             {view.canEdit ? <button type="button" className={ui.link} onClick={() => setLinking(true)}>Đổi liên kết</button> : null}
           </div>

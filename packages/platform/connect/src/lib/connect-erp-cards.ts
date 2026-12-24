@@ -68,10 +68,10 @@ export function buildOrderCard(data: Extract<CrmPortalCardData, { source: 'crm.o
     recordId: order.id,
     code: order.code,
     title: order.title,
-    icon: '📦',
+    icon: 'package',
     lines: [
       `${data.itemCount} mặt hàng · ${formatVnd(order.totalAmount)}`,
-      ...(order.contract ? [`${order.contract.code} ${order.contract.signed ? '✔ Đã ký' : '⏳ Chờ ký'}`] : []),
+      ...(order.contract ? [`${order.contract.code} ${order.contract.signed ? 'Đã ký' : 'Chờ ký'}`] : []),
       ...(order.ownerName ? [`Phụ trách: ${order.ownerName}`] : []),
     ],
     status: { label: `Trạng thái: ${order.stageLabel}${late}`, tone: STATUS_TONE[order.tone] },
@@ -93,7 +93,7 @@ export function buildPaymentTermCard(data: Extract<CrmPortalCardData, { source: 
     recordId: term.id,
     code: `${term.contractCode} · Đợt ${term.seq}`,
     title: term.name,
-    icon: '🧾',
+    icon: 'receipt',
     lines: [
       formatVnd(term.amount),
       `${term.conditionLabel}${term.dueDate ? ` · hạn ${formatDayMonth(term.dueDate)}` : ''}`,
@@ -115,13 +115,13 @@ export function buildContractCard(data: Extract<CrmPortalCardData, { source: 'cr
     recordId: contract.id,
     code: contract.code,
     title: contract.title,
-    icon: '📄',
+    icon: 'file-text',
     lines: [
       `Giá trị: ${formatVnd(contract.value)} (đã gồm VAT)`,
       `Hiệu lực: ${formatDate(contract.validFrom)}${contract.validTo ? ` → ${formatDate(contract.validTo)}` : ''}`,
       ...contract.mainTerms.slice(0, 2),
     ],
-    status: contract.signed ? { label: `✔ Đã ký${contract.signedDate ? ` ${formatDayMonth(contract.signedDate)}` : ''}`, tone: 'success' } : { label: '⏳ Chờ ký', tone: 'warning' },
+    status: contract.signed ? { label: `Đã ký${contract.signedDate ? ` ${formatDayMonth(contract.signedDate)}` : ''}`, tone: 'success' } : { label: 'Chờ ký', tone: 'warning' },
     actions: [],
     links: { customerPath: null, staffPath: ctx.crmCustomerId ? `/customers?crm=${ctx.crmCustomerId}` : null },
     resolved: null,
@@ -145,7 +145,7 @@ export function buildWarrantyCard(data: Extract<CrmPortalCardData, { source: 'cr
     recordId: w.id,
     code: w.code,
     title: w.causeLabel,
-    icon: '🎧',
+    icon: 'headphones',
     lines: [...(w.orderCode ? [`Đơn ${w.orderCode}`] : []), `Tiếp nhận ${formatDayMonth(w.createdAt)}`],
     status: { label: w.statusLabel, tone: w.status === 'REJECTED' ? 'danger' : w.closed || w.status === 'RESOLVED' ? 'success' : 'info' },
     stages: w.status === 'REJECTED' ? [] : WARRANTY_STEPS.map((step, index) => ({ label: step.label, state: index < at || (index === at && (w.status === 'RESOLVED' || w.status === 'CLOSED')) ? 'done' : index === at ? 'current' : 'todo' })),
@@ -164,7 +164,7 @@ export function buildReceivableCard(data: Extract<CrmPortalCardData, { source: '
     recordId: `${ctx.crmCustomerId ?? ''}:${s.month}`,
     code: s.label,
     title: s.label,
-    icon: '📊',
+    icon: 'bar-chart-3',
     // Mẫu màn 7: "📊 Công nợ T11 · 128.400.000đ" / "Tạo từ ERP · 1 click".
     lines: [formatVnd(s.closing), `Đầu kỳ ${formatVnd(s.opening)} · Phát sinh ${formatVnd(s.debit)} · Đã thu ${formatVnd(s.credit)}`, 'Tạo từ ERP · 1 click'],
     status: null,
@@ -184,7 +184,7 @@ export function buildPromotionCard(input: { id: string; title: string; content: 
     recordId: input.id,
     code: input.crmPromotion?.code ?? 'Khuyến mãi',
     title: input.title,
-    icon: '🎁',
+    icon: 'gift',
     lines: [input.content.replace(/\s+/g, ' ').slice(0, 280), ...(validity ? [validity] : []), ...(input.crmPromotion ? [`Chương trình: ${input.crmPromotion.name}`] : [])],
     status: null,
     actions: [],
@@ -242,13 +242,13 @@ export function statusChangeText(card: ConnectErpCard): string | null {
   if (!label) return null;
   switch (card.source) {
     case 'crm.order':
-      return `🤖 Đơn ${card.code} chuyển sang: ${label}`;
+      return `Đơn ${card.code} chuyển sang: ${label}`;
     case 'crm.payment_term':
-      return `🤖 ${card.title} (${card.code}): ${label}`;
+      return `${card.title} (${card.code}): ${label}`;
     case 'crm.contract':
-      return `🤖 Hợp đồng ${card.code}: ${label.replace(/^[✔⏳]\s*/u, '')}`;
+      return `Hợp đồng ${card.code}: ${label.replace(/^[✔⏳]\s*/u, '')}`;
     case 'crm.warranty':
-      return `🤖 Phiếu ${card.code}: ${label}`;
+      return `Phiếu ${card.code}: ${label}`;
     default:
       return null;
   }
@@ -308,11 +308,11 @@ export class ErpCardActionRegistry {
 /** Nút "Xác nhận" / "Yêu cầu chỉnh sửa" của đợt thanh toán ("hoá đơn", màn 4): CHỈ ghi nhận trong Connect, không đổi trạng thái kế toán ở CRM. */
 export function registerPaymentTermActions(registry: ErpCardActionRegistry): void {
   registry.register('crm.payment_term', 'confirm', async ({ viewer, card }) => ({
-    systemText: `${viewer.name} đã xác nhận 🧾 ${card.title} (${card.code}) · ${card.lines[0] ?? ''}`.trim(),
+    systemText: `${viewer.name} đã xác nhận ${card.title} (${card.code}) · ${card.lines[0] ?? ''}`.trim(),
     status: { label: 'Khách đã xác nhận', tone: 'success' },
   }));
   registry.register('crm.payment_term', 'request_change', async ({ viewer, card, note }) => ({
-    systemText: `${viewer.name} yêu cầu chỉnh sửa 🧾 ${card.title} (${card.code})${note ? `: “${note}”` : ''}`,
+    systemText: `${viewer.name} yêu cầu chỉnh sửa ${card.title} (${card.code})${note ? `: “${note}”` : ''}`,
     status: { label: 'Khách yêu cầu chỉnh sửa', tone: 'warning' },
   }));
 }

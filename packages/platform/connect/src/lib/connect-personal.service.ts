@@ -326,7 +326,7 @@ export class ConnectPersonal {
           ORDER BY conversation_id, next_at`,
         [groupIds],
       )).rows) {
-        upcoming.set(r.conversation_id, { title: r.title, date: r.event_date, icon: r.type === 'birthday' ? '🎂' : '🎉' });
+        upcoming.set(r.conversation_id, { title: r.title, date: r.event_date, icon: r.type === 'birthday' ? 'cake' : 'party-popper' });
       }
     }
     const chats: ConnectPersonalChatItem[] = [];

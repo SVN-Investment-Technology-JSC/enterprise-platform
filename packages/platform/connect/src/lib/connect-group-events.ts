@@ -136,7 +136,7 @@ export function eventViews(
     const gifts = input.tallies.contributions.filter((c) => c.event_id === row.id && input.memberKeys.has(key(c.participant_type, c.participant_id)));
     const mine = rsvps.find((r) => key(r.participant_type, r.participant_id) === mineKey)?.response ?? null;
     return {
-      id: row.id, conversationId: row.conversation_id, type: row.type, icon: CONNECT_GROUP_EVENT_TYPE_LABELS[row.type]?.icon ?? '📅', title: row.title, date: row.event_date, timeLabel: row.time_label,
+      id: row.id, conversationId: row.conversation_id, type: row.type, icon: CONNECT_GROUP_EVENT_TYPE_LABELS[row.type]?.icon ?? 'calendar', title: row.title, date: row.event_date, timeLabel: row.time_label,
       startsAt: iso(row.starts_at) as string, nextAt: iso(row.next_at), place: row.place, repeatYearly: row.repeat_yearly, rsvpEnabled: row.rsvp_enabled,
       reminderMinutes: row.reminder_minutes ?? [], reminderLabel: eventReminderLabel(row.reminder_minutes ?? []), contributionEnabled: row.contribution_enabled, contributionNote: row.contribution_note,
       rsvp: { yes: rsvps.filter((r) => r.response === 'yes').length, maybe: rsvps.filter((r) => r.response === 'maybe').length, no: rsvps.filter((r) => r.response === 'no').length, mine },

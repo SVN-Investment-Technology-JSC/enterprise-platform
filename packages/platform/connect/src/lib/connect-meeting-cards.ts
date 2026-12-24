@@ -59,14 +59,14 @@ export function meetingSystemEvent(meta: ConnectMeetingCardMeta): ConnectMeeting
 export function meetingCardBody(meta: ConnectMeetingCardMeta): string {
   const when = absoluteMeetingTime(meta.scheduledAt, meta.endAt);
   const order = meta.order?.code ? ` · Đơn ${meta.order.code}` : '';
-  if (meta.card === 'reminder') return `⏰ Sắp đến giờ họp: ${meta.title} · ${when}${order}`.slice(0, 4000);
+  if (meta.card === 'reminder') return `Sắp đến giờ họp: ${meta.title} · ${when}${order}`.slice(0, 4000);
   if (meta.card === 'cancelled') return `Đã huỷ cuộc họp: ${meta.title} · ${when}`.slice(0, 4000);
   if (meta.card === 'summary' && meta.session) {
     const s = meta.session;
     const people = s.attendees.map((a) => a.name).join(', ');
-    return `📝 Biên bản họp: ${meta.title} · ${absoluteMeetingTime(s.startedAt, s.endedAt)} (${s.durationMinutes} phút) · ${s.attendees.length} người tham gia${people ? `: ${people}` : ''}${order}`.slice(0, 4000);
+    return `Biên bản họp: ${meta.title} · ${absoluteMeetingTime(s.startedAt, s.endedAt)} (${s.durationMinutes} phút) · ${s.attendees.length} người tham gia${people ? `: ${people}` : ''}${order}`.slice(0, 4000);
   }
-  return `📹 Mời họp online: ${meta.title} · ${when} · ${meta.participantCount} người tham gia${order}`.slice(0, 4000);
+  return `Mời họp online: ${meta.title} · ${when} · ${meta.participantCount} người tham gia${order}`.slice(0, 4000);
 }
 
 /** Mã đơn hàng CRM (đọc phòng thủ: tenant chưa bật CRM thì null). */

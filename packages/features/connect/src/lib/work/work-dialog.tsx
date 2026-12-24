@@ -12,7 +12,10 @@ import {
   type ConnectWorkPaymentTerm,
   type CreateConnectWorkBody,
 } from '@enterprise-platform/contracts-connect';
+import { SearchableSelect } from '@enterprise-platform/shared-ui';
+import { AlertTriangle } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { ConnectCardIcon } from '../erp-card';
 import { Dialog } from '../ui-parts';
 import ui from '../ui.module.css';
 import { workApi, type WorkApi } from './work-api';
@@ -62,7 +65,7 @@ export function WorkDialog({ conversationId, messageId, caps, only, suggested, i
       <Dialog label="Đã tạo" onClose={onClose}>
         <div className={css.done}>
           <div className={css.doneCard} data-kind={link.kind}>
-            <b>{link.icon} {link.code ? `${link.code} ` : ''}{link.title}</b>
+            <b><ConnectCardIcon name={link.icon} /> {link.code ? `${link.code} ` : ''}{link.title}</b>
             <span className={ui.muted}>{[link.statusLabel, link.ownerName].filter(Boolean).join(' · ')}</span>
           </div>
           {created.warnings.length ? <div className={css.warn}>{created.warnings.map((w) => <span key={w}>{w}</span>)}</div> : null}
@@ -80,14 +83,14 @@ export function WorkDialog({ conversationId, messageId, caps, only, suggested, i
 
   if (!kind) {
     return (
-      <Dialog label="⚡ Biến thành…" onClose={onClose}>
+      <Dialog label="Biến thành…" onClose={onClose}>
         <div className={css.chooser} role="menu" aria-label="Biến thành">
           {allowed.length === 0 ? <p className={ui.muted}>Bạn chưa được tạo loại nghiệp vụ nào từ chat.</p> : null}
           {CONNECT_WORK_KINDS.filter((k) => allowed.includes(k)).map((k) => {
             const info = CONNECT_WORK_KIND_INFO[k];
             return (
               <button key={k} type="button" role="menuitem" className={css.chooserRow} data-suggested={k === suggested ? 'true' : undefined} onClick={() => setKind(k)}>
-                <span className={css.chooserIcon} aria-hidden="true">{info.icon}</span>
+                <span className={css.chooserIcon} aria-hidden="true"><ConnectCardIcon name={info.icon} size={16} /></span>
                 {k === suggested ? <b>{info.label}</b> : info.label}
               </button>
             );
@@ -256,7 +259,7 @@ function WorkForm({ api, kind, conversationId, messageId, tenantName, onBack, on
   const head = (
     <h2 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       {onBack ? <button type="button" className={ui.link} onClick={onBack} aria-label="Chọn loại khác">‹</button> : null}
-      {info.icon} {info.formTitle}
+      <ConnectCardIcon name={info.icon} size={16} /> {info.formTitle}
     </h2>
   );
 
@@ -349,9 +352,14 @@ function WorkForm({ api, kind, conversationId, messageId, tenantName, onBack, on
                 <label className={ui.field} style={{ flex: 1 }}><span className={ui.label}>Hạn</span><input className={ui.input} type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} aria-label="Hạn" /></label>
                 <label className={ui.field} style={{ flex: 1 }}>
                   <span className={ui.label}>Ưu tiên</span>
-                  <select className={ui.input} value={taskPriority} onChange={(e) => setTaskPriority(e.target.value as typeof taskPriority)} aria-label="Ưu tiên">
-                    <option value="low">Thấp</option><option value="normal">Bình thường</option><option value="high">Cao</option><option value="urgent">Khẩn</option>
-                  </select>
+                  <SearchableSelect
+                    options={[{ value: 'low', label: 'Thấp' }, { value: 'normal', label: 'Bình thường' }, { value: 'high', label: 'Cao' }, { value: 'urgent', label: 'Khẩn' }]}
+                    value={taskPriority}
+                    clearable={false}
+                    searchInDropdown
+                    hideDropdownSearch
+                    onChange={(v) => setTaskPriority(v as typeof taskPriority)}
+                  />
                 </label>
               </div>
             </>
@@ -374,17 +382,26 @@ function WorkForm({ api, kind, conversationId, messageId, tenantName, onBack, on
             <>
               <label className={ui.field}>
                 <span className={ui.label}>Hợp đồng</span>
-                <select className={ui.input} value={contractId} onChange={(e) => { setContractId(e.target.value); setTermId(''); }} aria-label="Hợp đồng">
-                  <option value="">Chọn hợp đồng</option>
-                  {(draft.invoice?.contracts ?? []).map((c) => <option key={c.id} value={c.id}>{c.code} {c.title} · {c.statusLabel}</option>)}
-                </select>
+                <SearchableSelect
+                  options={[{ value: '', label: 'Chọn hợp đồng' }, ...(draft.invoice?.contracts ?? []).map((c) => ({ value: c.id, label: `${c.code} ${c.title} · ${c.statusLabel}` }))]}
+                  value={contractId}
+                  placeholder="Chọn hợp đồng"
+                  clearable={false}
+                  searchInDropdown
+                  onChange={(v) => { setContractId(v); setTermId(''); }}
+                />
               </label>
               <label className={ui.field}>
                 <span className={ui.label}>Đợt thanh toán</span>
-                <select className={ui.input} value={termId} onChange={(e) => setTermId(e.target.value)} disabled={!contractId} aria-label="Đợt thanh toán">
-                  <option value="">Chọn đợt</option>
-                  {terms.map((t) => <option key={t.id} value={t.id}>Đợt {t.seq}: {t.name} · {t.amount.toLocaleString('vi-VN')}đ · {t.statusLabel}</option>)}
-                </select>
+                <SearchableSelect
+                  options={[{ value: '', label: 'Chọn đợt' }, ...terms.map((t) => ({ value: t.id, label: `Đợt ${t.seq}: ${t.name} · ${t.amount.toLocaleString('vi-VN')}đ · ${t.statusLabel}` }))]}
+                  value={termId}
+                  placeholder="Chọn đợt"
+                  disabled={!contractId}
+                  clearable={false}
+                  searchInDropdown
+                  onChange={(v) => setTermId(v)}
+                />
               </label>
             </>
           ) : null}
@@ -408,9 +425,14 @@ function WorkForm({ api, kind, conversationId, messageId, tenantName, onBack, on
               </div>
               <label className={ui.field}>
                 <span className={ui.label}>Nguyên nhân</span>
-                <select className={ui.input} value={cause} onChange={(e) => setCause(e.target.value)} aria-label="Nguyên nhân">
-                  {(draft.support?.causes ?? []).map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-                </select>
+                <SearchableSelect
+                  options={(draft.support?.causes ?? []).map((c) => ({ value: c.value, label: c.label }))}
+                  value={cause}
+                  clearable={false}
+                  searchInDropdown
+                  hideDropdownSearch
+                  onChange={(v) => setCause(v)}
+                />
               </label>
               <PersonField label="Người xử lý" people={people} query={peopleQuery} value={assignee} onQuery={setPeopleQuery} onChange={setAssignee} />
             </>
@@ -419,7 +441,7 @@ function WorkForm({ api, kind, conversationId, messageId, tenantName, onBack, on
       ) : null}
       {error ? <p className={ui.err} role="alert">{error}</p> : null}
       {kind === 'maintenance' ? (
-        <button type="button" className={css.urgentBtn} disabled={!canSubmit} onClick={() => void submit()}>{busy ? 'Đang tạo…' : '🚨 Tạo phiếu & điều người ngay'}</button>
+        <button type="button" className={css.urgentBtn} disabled={!canSubmit} onClick={() => void submit()}>{busy ? 'Đang tạo…' : <><AlertTriangle size={14} aria-hidden="true" /> Tạo phiếu & điều người ngay</>}</button>
       ) : (
         <div className={ui.actions}>
           <button type="button" className={ui.btn} onClick={onClose}>Huỷ</button>
