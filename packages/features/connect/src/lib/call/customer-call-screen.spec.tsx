@@ -85,7 +85,7 @@ describe('Màn cuộc gọi của khách theo mẫu màn 13', () => {
     expect(screen.getByRole('button', { name: /Loa ngoài/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /^Video$/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Kết thúc cuộc gọi' })).toBeTruthy();
-    expect(screen.getByText('Lịch sử gọi được lưu vào hồ sơ khách hàng ERP')).toBeTruthy();
+    expect(screen.queryByText('Lịch sử gọi được lưu vào hồ sơ khách hàng ERP')).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: /Thêm người/ }));
     const sheet = await screen.findByRole('dialog', { name: 'Thêm người vào cuộc gọi' });
     fireEvent.click(screen.getByRole('button', { name: /Tuấn/ }));

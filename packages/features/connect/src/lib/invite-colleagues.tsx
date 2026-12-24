@@ -97,7 +97,7 @@ export function InviteColleaguesSheet({ onClose }: { readonly onClose: () => voi
           <div className={w3.link}>{url ? url.replace(/^https?:\/\//, '') : 'Đang tạo link…'}</div>
           {invite?.invite.shortCode ? <div className={w3.mut}>Mã mời: <b>{invite.invite.shortCode}</b></div> : null}
           <button type="button" className={w3.btn} disabled={!url || busy} onClick={() => void copyText(url).then((ok) => setMessage({ text: ok ? 'Đã sao chép link mời.' : 'Không sao chép được.', error: !ok }))}><Link2 size={15} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Sao chép link</button>
-          <button type="button" className={`${w3.btn} ${w3.btnO}`} disabled={!url || busy} onClick={() => void shareInvite({ title: `Mời vào kênh ${options.tenantName}`, text: invite?.shareText ?? '', url })}><Share2 size={15} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Chia sẻ Zalo / Email</button>
+          <button type="button" className={`${w3.btn} ${w3.btnO}`} disabled={!url || busy} onClick={() => void shareInvite({ title: `Mời vào kênh ${options.tenantName}`, text: invite?.shareText ?? '', url })}><Share2 size={15} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Chia sẻ</button>
           <div className={w3.options} style={{ marginTop: 8 }}>
             <span>Quyền người được mời:</span>
             {CONNECT_PORTAL_PERMISSIONS.map((permission) => {

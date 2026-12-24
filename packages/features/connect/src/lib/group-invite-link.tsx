@@ -79,7 +79,7 @@ export function GroupInviteLinkSheet({ side, conversationId, groupTitle, portalO
           <div className={w3.link}>{url ? url.replace(/^https?:\/\//, '') : 'Đang tạo mã…'}</div>
           {created?.link.shortCode ? <div className={w3.mut}>Mã: <b>{created.link.shortCode}</b></div> : null}
           <button type="button" className={w3.btn} disabled={!url || busy} onClick={() => void copyText(url).then((ok) => setMessage({ text: ok ? 'Đã sao chép link.' : 'Không sao chép được.', error: !ok }))}><Link2 size={15} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Sao chép link</button>
-          <button type="button" className={`${w3.btn} ${w3.btnO}`} disabled={!url || busy} onClick={() => void shareInvite({ title: `Mời vào nhóm ${groupTitle}`, text: created?.shareText ?? '', url })}><Share2 size={15} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Chia sẻ Zalo / Messenger / SMS</button>
+          <button type="button" className={`${w3.btn} ${w3.btnO}`} disabled={!url || busy} onClick={() => void shareInvite({ title: `Mời vào nhóm ${groupTitle}`, text: created?.shareText ?? '', url })}><Share2 size={15} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Chia sẻ</button>
           <div className={w3.card}>
             <b><Search size={15} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Truy vết người mời</b>
             <span>Mã này do <b>{by}</b> tạo.</span>
