@@ -14,7 +14,7 @@ import {
   type SendChatLocation,
 } from '@enterprise-platform/contracts-chat';
 import { useDocumentDrop, type DraggedDocument } from '@enterprise-platform/shared-ui';
-import { AtSign, File as FileIcon, ImagePlus, Paperclip, SendHorizontal, Smile, X } from 'lucide-react';
+import { AtSign, File as FileIcon, ImagePlus, Paperclip, Plus, SendHorizontal, Smile, X } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { chatFileContentType } from './chat-file-type';
 import { chatApi } from './chat-api';
@@ -163,6 +163,10 @@ export interface ComposerProps {
   /** Nút thêm của nơi dùng đặt cạnh các nút đính kèm (ví dụ "Ghi âm" ở cổng khách ERP Connect). Vắng thì hàng nút như cũ. */
   readonly extraTools?: ReactNode;
   /**
+   * Nút đặt NGAY TRƯỚC nút Gửi (luôn hiện, kể cả màn hẹp: không gom vào khay "+"), ví dụ "Ghi âm" của cổng khách. Vắng thì hàng nút như cũ.
+   */
+  readonly trailingTools?: ReactNode;
+  /**
    * Ảnh của một người trong gợi ý nhắc tên (@). Vắng thì dùng ảnh danh bạ chat nội bộ (`UserAvatar`); nơi không có danh bạ nội bộ (cổng khách
    * ERP Connect) truyền ảnh của mình để không gọi API danh bạ của nhân viên.
    */
@@ -242,6 +246,42 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [mention, setMention] = useState<MentionQuery | null>(null);
   const [active, setActive] = useState(0);
   const [emoji, setEmoji] = useState(false);
+  /**
+   * Khay công cụ ở màn hẹp (≤ 480px, CSS `.toolsToggle`/`.tools`): các nút ảnh, tệp, vị trí, chụp màn hình và `extraTools` gom vào MỘT nút "+" để ô nhập đủ rộng.
+   * Màn rộng: nút "+" ẩn, khay là `display: contents` nên hàng nút y như cũ. Đóng khi bấm ra ngoài, Esc, hoặc chọn một công cụ.
+   */
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsRef = useRef<HTMLDivElement>(null);
+  const toolsToggle = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!toolsOpen) return undefined;
+    const down = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node | null;
+      if (target && (toolsRef.current?.contains(target) || toolsToggle.current?.contains(target))) return;
+      setToolsOpen(false);
+    };
+    const key = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      setToolsOpen(false);
+      toolsToggle.current?.focus();
+    };
+    // Chọn một công cụ trong khay thì thu khay lại (nghe ở DOM để gồm cả nút của nơi dùng trong `extraTools`).
+    const tray = toolsRef.current;
+    const pick = (event: MouseEvent) => {
+      if ((event.target as HTMLElement | null)?.closest('button')) setToolsOpen(false);
+    };
+    document.addEventListener('mousedown', down);
+    document.addEventListener('touchstart', down);
+    window.addEventListener('keydown', key, true);
+    tray?.addEventListener('click', pick);
+    return () => {
+      tray?.removeEventListener('click', pick);
+      document.removeEventListener('mousedown', down);
+      document.removeEventListener('touchstart', down);
+      window.removeEventListener('keydown', key, true);
+    };
+  }, [toolsOpen]);
   const [shortcode, setShortcode] = useState<ShortcodeQuery | null>(null);
   const [shortcodeActive, setShortcodeActive] = useState(0);
   /** Chữ mà người dùng đã tắt gợi ý nhãn dán (Esc); gõ thêm thì gợi ý lại. */
@@ -1019,6 +1059,19 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
       <div className={styles.inputRow}>
         <button
+          ref={toolsToggle}
+          type="button"
+          className={toolsOpen ? `${styles.iconButton} ${styles.composerToolsToggle} ${styles.iconButtonActive}` : `${styles.iconButton} ${styles.composerToolsToggle}`}
+          aria-label={toolsOpen ? 'Đóng công cụ' : 'Thêm: ảnh, tệp, vị trí…'}
+          title="Công cụ"
+          aria-expanded={toolsOpen}
+          onClick={() => setToolsOpen((value) => !value)}
+        >
+          <Plus aria-hidden="true" />
+        </button>
+        {/* Chọn một công cụ thì đóng khay; hộp thoại của công cụ (vị trí, chụp màn hình) là lớp phủ cố định nên vẫn hiện khi khay đã thu lại. */}
+        <div ref={toolsRef} className={styles.composerTools} data-open={toolsOpen ? 'true' : undefined} role="group" aria-label="Công cụ soạn tin">
+        <button
           type="button"
           className={styles.iconButton}
           aria-label="Gửi ảnh"
@@ -1043,6 +1096,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         ) : null}
         <ScreenshotButton className={styles.iconButton} disabled={attachBlocked} title={attachDisabledReason ?? undefined} onPick={(file) => upload([file])} />
         {props.extraTools ?? null}
+        </div>
         <input
           ref={imageInput}
           type="file"
@@ -1118,6 +1172,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             <Smile aria-hidden="true" />
           </button>
         </div>
+        {props.trailingTools ?? null}
         <button type="button" className={styles.sendButton} aria-label={editing ? 'Lưu tin đã sửa' : 'Gửi'} disabled={!canSend} onClick={() => void submit()}>
           <SendHorizontal aria-hidden="true" />
         </button>

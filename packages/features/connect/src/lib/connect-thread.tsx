@@ -938,9 +938,9 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
             allowLiveLocation={false}
             uploadFile={upload}
             imageAccept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime"
-            extraTools={
-              <>
-                <ErpRefButton />
+            extraTools={<ErpRefButton />}
+            /* Ghi âm cạnh nút Gửi (như bản mẫu): ở màn hẹp các công cụ khác gom vào nút "+", ghi âm vẫn bấm/dừng được ngay. */
+            trailingTools={
                 <ChatIconButton
                   label={voice.recording ? 'Dừng và gửi ghi âm' : 'Ghi âm'}
                   active={voice.recording}
@@ -950,7 +950,6 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
                 >
                   {voice.recording ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
                 </ChatIconButton>
-              </>
             }
             placeholder="Nhắn tin, gõ # để gắn đơn…"
             ariaLabel="Nhập tin nhắn"

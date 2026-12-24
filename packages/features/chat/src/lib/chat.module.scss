@@ -1928,6 +1928,59 @@ $danger: var(--ept-danger-500, #dc2626);
   gap: 6px;
 }
 
+/* Nút "+" và khay công cụ của ô soạn: màn rộng giữ nguyên hàng nút (khay `display: contents`, nút "+" ẩn). */
+.composerToolsToggle {
+  display: none;
+}
+
+.composerTools {
+  display: contents;
+}
+
+/*
+ * Màn hẹp (điện thoại, ≤ 480px): ảnh, tệp, vị trí, chụp màn hình và nút thêm của nơi dùng gom vào khay mở từ nút "+" (khay nổi phía trên ô soạn), để ô nhập
+ * và nút Gửi đủ rộng. Khay đóng không ẩn hẳn (chỉ thu về 0) để hộp thoại cố định của công cụ đang mở (vị trí, chụp màn hình) vẫn hiện.
+ */
+@media (max-width: 480px) {
+  .composerToolsToggle {
+    display: inline-flex;
+    width: 36px;
+    height: 36px;
+  }
+
+  .composerTools {
+    position: absolute;
+    z-index: 30;
+    bottom: calc(100% - 4px);
+    left: 10px;
+    display: flex;
+    overflow: hidden;
+    width: 0;
+    height: 0;
+    gap: 4px;
+    align-items: center;
+  }
+
+  .composerTools[data-open='true'] {
+    overflow: visible;
+    width: auto;
+    height: auto;
+    max-width: calc(100% - 20px);
+    flex-wrap: wrap;
+    padding: 6px;
+    border: 1px solid var(--ept-neutral-200, #e2e8f0);
+    border-radius: 12px;
+    background: $surface;
+    box-shadow: 0 8px 24px rgb(15 23 42 / 16%);
+  }
+
+  .composerTools[data-open='true'] > button,
+  .composerTools[data-open='true'] > * > button {
+    width: 40px;
+    height: 40px;
+  }
+}
+
 .inputBox {
   position: relative;
   display: flex;
