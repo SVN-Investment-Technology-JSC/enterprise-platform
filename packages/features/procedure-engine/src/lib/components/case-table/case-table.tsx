@@ -1141,6 +1141,25 @@ function RowActions({
   const label = (action: InlineAction) => (pending === `${action.kind}:${instance.id}` ? 'Đang xử lý…' : action.label);
   const play = <Play size={12} aria-hidden="true" className={styles.actionPlay} />;
 
+  // Duyệt / Hoàn tất hỏi lại như trong chi tiết hồ sơ: bấm nhầm trên danh sách là ghi nhận ngay.
+  const confirmedAction = (action: InlineAction, key: string) => (
+    <Popconfirm
+      key={key}
+      title={action.kind === 'complete' ? 'Xác nhận hoàn tất bước này?' : 'Xác nhận phê duyệt bước này?'}
+      description={instance.title}
+      okText={action.kind === 'complete' ? 'Đồng ý hoàn tất' : 'Đồng ý phê duyệt'}
+      okType="primary"
+      placement="left"
+      disabled={disabled}
+      onConfirm={() => onRun(instance, action.kind)}
+    >
+      <button type="button" className={styles.actionItem} disabled={disabled}>
+        {play}
+        {label(action)}
+      </button>
+    </Popconfirm>
+  );
+
   const items: ReactNode[] = [];
   const returnAction = secondary.find((action) => action.kind === 'return');
   if (returnAction) {
@@ -1171,18 +1190,7 @@ function RowActions({
     );
   }
   if (primary) {
-    items.push(
-      <button
-        key="primary"
-        type="button"
-        className={styles.actionItem}
-        disabled={disabled}
-        onClick={() => void onRun(instance, primary.kind)}
-      >
-        {play}
-        {label(primary)}
-      </button>,
-    );
+    items.push(confirmedAction(primary, 'primary'));
   } else if (plan.openReason) {
     items.push(
       <a key="open" className={styles.actionItem} href={href} title={plan.openReason} onClick={openLink}>
@@ -1229,19 +1237,8 @@ function RowActions({
         </Popconfirm>,
       );
     } else if (action.kind === 'approve' || action.kind === 'complete') {
-      // Duyệt / Hoàn tất thứ hai (hiếm): làm ngay như thao tác chính.
-      items.push(
-        <button
-          key={action.kind}
-          type="button"
-          className={styles.actionItem}
-          disabled={disabled}
-          onClick={() => void onRun(instance, action.kind)}
-        >
-          {play}
-          {label(action)}
-        </button>,
-      );
+      // Duyệt / Hoàn tất thứ hai (hiếm): như thao tác chính.
+      items.push(confirmedAction(action, action.kind));
     }
   }
 

@@ -32,6 +32,7 @@ import {
 import { ORGANIZATION_DIRECTORY, REPORTING_LINE_READER } from './application/organization-scope.port.js';
 import { ApprovalFlowService } from './application/approval-flow.service.js';
 import { ApprovalProgressService } from './application/approval-progress.service.js';
+import { ApprovalWaitingService } from './application/approval-waiting.service.js';
 import { CRM_OBJECT_APPROVAL_STORE, type ObjectApprovalStore } from './application/object-approval.port.js';
 import { ObjectApprovalService } from './application/object-approval.service.js';
 import { PostgresObjectApprovalStore } from './infrastructure/postgres-object-approval.store.js';
@@ -108,6 +109,7 @@ import {
   CRM_QUOTE_SETTINGS_STORE,
   CRM_QUOTE_STORE,
   type ApprovalLinks,
+  type ProcedureActionableReader,
   type ProcedureClient,
   type QuoteSettingsStore,
   type QuoteStore,
@@ -510,6 +512,12 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
       useFactory: (quotes: QuoteService, procedures: ProcedureClient, flows: ApprovalFlowStore, contracts: ContractService, orders: SalesOrderService) =>
         new ApprovalProgressService(quotes, procedures, flows, { CONTRACT: contracts, ORDER: orders }),
       inject: [QuoteService, CRM_PROCEDURE_CLIENT, CRM_APPROVAL_FLOW_STORE, ContractService, SalesOrderService],
+    },
+    {
+      provide: ApprovalWaitingService,
+      useFactory: (quotes: QuoteService, contracts: ContractService, orders: SalesOrderService, procedures: ProcedureActionableReader, reportingLines: ReportingLineReader) =>
+        new ApprovalWaitingService(quotes, { CONTRACT: contracts, ORDER: orders }, procedures, reportingLines),
+      inject: [QuoteService, ContractService, SalesOrderService, CRM_PROCEDURE_CLIENT, REPORTING_LINE_READER],
     },
     {
       provide: QuoteService,

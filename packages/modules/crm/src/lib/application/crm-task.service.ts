@@ -51,11 +51,12 @@ function viaProcedure(record: PendingApprovalRecord): boolean {
 /**
  * Việc ngoài báo giá đi Quy trình: vượt hạn mức theo cách duyệt ghi trên yêu cầu (`CreditApprovalService.decide` chặn
  * mọi yêu cầu `PROCEDURE`, kể cả khi Quy trình chưa tạo phiên); điều chỉnh không đi Quy trình; phương án thầu theo liên
- * kết của vòng hiện tại (`tenderPlanViaProcedure`, như `TenderService`).
+ * kết của vòng hiện tại (`tenderPlanViaProcedure`, như `TenderService`); hợp đồng, đơn bán luôn duyệt theo luồng.
  */
 function otherViaProcedure(record: OtherPendingRecord): boolean {
   if (record.subject === 'ORDER_CREDIT') return record.mode === 'PROCEDURE';
   if (record.subject === 'TENDER_PLAN') return tenderPlanViaProcedure(record.link);
+  if (record.subject === 'CONTRACT' || record.subject === 'ORDER') return true;
   return false;
 }
 
@@ -73,6 +74,9 @@ function canDecideOtherDirect(actor: CrmActor, record: OtherPendingRecord): bool
       return canApproveAdjustment(actor, record.submittedBy);
     case 'TENDER_PLAN':
       return canDecideTenderPlanDirect(actor, record.submittedBy);
+    case 'CONTRACT':
+    case 'ORDER':
+      return false;
   }
 }
 
@@ -80,6 +84,8 @@ const OTHER_KINDS: Readonly<Record<OtherApprovalSubject, { readonly approval: Cr
   ORDER_CREDIT: { approval: 'ORDER_CREDIT_APPROVAL', pending: 'ORDER_CREDIT_PENDING', waitingOn: 'Quản lý kinh doanh' },
   ADJUSTMENT: { approval: 'ADJUSTMENT_APPROVAL', pending: 'ADJUSTMENT_PENDING', waitingOn: 'Quản lý bán hàng' },
   TENDER_PLAN: { approval: 'TENDER_PLAN_APPROVAL', pending: 'TENDER_PLAN_PENDING', waitingOn: 'Người có quyền duyệt phương án chào thầu' },
+  CONTRACT: { approval: 'CONTRACT_APPROVAL', pending: 'CONTRACT_PENDING', waitingOn: 'Người duyệt theo quy trình' },
+  ORDER: { approval: 'ORDER_APPROVAL', pending: 'ORDER_PENDING', waitingOn: 'Người duyệt theo quy trình' },
 };
 
 const otherKey = (record: OtherPendingRecord) => `${record.subject}:${record.subjectId}`;

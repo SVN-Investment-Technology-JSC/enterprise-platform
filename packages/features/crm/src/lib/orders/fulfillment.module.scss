@@ -176,6 +176,13 @@
   font-size: calc(var(--fs-caption, 12px) + 0.5px);
 }
 
+// Các trường đã đổi trong một lần sửa (nhật ký).
+.changeList {
+  margin: 0;
+  padding-left: 16px;
+  overflow-wrap: anywhere;
+}
+
 // Dòng tổng dưới bảng (tổng đợt thanh toán, tồn khả dụng).
 .tableNote {
   display: flex;

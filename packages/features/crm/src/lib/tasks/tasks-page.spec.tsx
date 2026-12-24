@@ -152,6 +152,8 @@ describe('Trang Việc cần xử lý: ba tab, duyệt ngay tại chỗ', () => 
       'Vượt hạn mức1',
       'Điều chỉnh công nợ1',
       'Phương án thầu1',
+      'Hợp đồng0',
+      'Đơn bán0',
       'Lần thu tiền0',
     ]);
     fireEvent.click(chips.getByRole('radio', { name: /Điều chỉnh công nợ/ }));

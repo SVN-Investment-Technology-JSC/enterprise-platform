@@ -10,6 +10,7 @@ import {
   type ContractStatus,
   type ContractSummary,
   type ContractType,
+  type CrmFieldChange,
   type CrmHistoryEntry,
   type CrmPage,
   type CrmReservationLostPayload,
@@ -274,9 +275,10 @@ export class PostgresContractStore implements ContractStore {
     lines: readonly ContractLineRecord[] | undefined,
     terms: readonly PaymentTermDraft[] | undefined,
     actorId: string,
+    changes: readonly CrmFieldChange[],
   ): Promise<void> {
     return this.database.transaction(tenantId, async (client) => {
-      await lockContract(client, id, revision, 'DRAFT');
+      const locked = await lockContract(client, id, revision, 'DRAFT');
       await client.query(
         `UPDATE crm_schema.contracts
             SET type = $2, customer_id = $3, title = $4, signed_date = $5, valid_from = $6, valid_to = $7, value = $8,
@@ -290,17 +292,26 @@ export class PostgresContractStore implements ContractStore {
         await insertLines(client, id, lines);
       }
       if (terms) await replaceTerms(client, id, terms);
+      await writeContractChanges(client, id, locked.code, changes, actorId);
     });
   }
 
-  savePaymentTerms(tenantId: string, id: string, revision: number, terms: readonly PaymentTermDraft[], actorId: string): Promise<void> {
+  savePaymentTerms(
+    tenantId: string,
+    id: string,
+    revision: number,
+    terms: readonly PaymentTermDraft[],
+    actorId: string,
+    changes: readonly CrmFieldChange[],
+  ): Promise<void> {
     return this.database.transaction(tenantId, async (client) => {
-      await lockContract(client, id, revision, 'DRAFT');
+      const locked = await lockContract(client, id, revision, 'DRAFT');
       await replaceTerms(client, id, terms);
       await client.query(
         `UPDATE crm_schema.contracts SET revision = revision + 1, updated_at = now(), updated_by = $2 WHERE id = $1`,
         [id, actorId],
       );
+      await writeContractChanges(client, id, locked.code, changes, actorId);
     });
   }
 
@@ -596,6 +607,12 @@ async function lockContract(
   return { code: row.code, status: row.status, reservationCode: row.reservation_code, reservationStatus: row.reservation_status };
 }
 
+/** Nhật ký sửa nội dung hợp đồng Nháp: trường nào, giá trị cũ, giá trị mới. Không đổi gì thì không ghi. */
+async function writeContractChanges(client: CrmSqlClient, id: string, code: string, changes: readonly CrmFieldChange[], actorId: string) {
+  if (!changes.length) return;
+  await writeAuditLog(client, { entityType: CONTRACT_AUDIT_ENTITY, entityId: id, action: 'update', actorId, metadata: { code, changes } });
+}
+
 function recordValues(record: ContractRecord): unknown[] {
   return [
     record.type,
@@ -663,8 +680,11 @@ export async function readHistory(client: CrmSqlClient, entityType: string, id: 
     actor_id: string | null;
     reason: string | null;
     actor_name: string | null;
+    changes: CrmFieldChange[] | null;
   }>(
-    `SELECT id, at, action, from_status, to_status, actor_id, reason, metadata->>'actorName' AS actor_name FROM crm_schema.audit_log
+    `SELECT id, at, action, from_status, to_status, actor_id, reason, metadata->>'actorName' AS actor_name,
+            CASE WHEN action = 'update' AND jsonb_typeof(metadata->'changes') = 'array' THEN metadata->'changes' END AS changes
+       FROM crm_schema.audit_log
       WHERE entity_type = $1 AND entity_id = $2
       ORDER BY at DESC, id DESC
       LIMIT 200`,
@@ -679,6 +699,7 @@ export async function readHistory(client: CrmSqlClient, entityType: string, id: 
     actorId: row.actor_id,
     reason: row.reason,
     ...(row.actor_name ? { actorName: row.actor_name } : {}),
+    ...(row.changes ? { changes: row.changes } : {}),
   }));
 }
 

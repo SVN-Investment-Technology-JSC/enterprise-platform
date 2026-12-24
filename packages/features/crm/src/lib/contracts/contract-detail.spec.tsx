@@ -17,6 +17,7 @@ jest.mock('../crm-api', () => ({
   submitObjectApproval: jest.fn(),
   withdrawObjectApproval: jest.fn(),
   loadObjectApprovalProgress: jest.fn().mockResolvedValue(null),
+  loadObjectApprovalWaiting: jest.fn().mockResolvedValue(null),
   listCustomers: jest.fn(),
   listQuotes: jest.fn(),
   errorMessage: (cause: { message?: string }, fallback: string) => cause?.message || fallback,
@@ -28,6 +29,8 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
   ...jest.requireActual('@enterprise-platform/shared-ui'),
   toast: { success: jest.fn(), error: jest.fn() },
 }));
+
+jest.mock('./related-projects', () => ({ useContractPlacements: () => ({ placements: { state: 'hidden' }, reload: jest.fn() }) }));
 
 // Hộp chọn vật tư thay bằng nút trả về sẵn một mặt hàng; ghi lại giá trị điền sẵn.
 const mockPicker = jest.fn();
@@ -195,13 +198,122 @@ describe('Chi tiết hợp đồng', () => {
     expect(screen.queryByText(/Tổng các đợt thanh toán/)).toBeNull();
   });
 
+  describe('sửa hợp đồng Nháp trước khi duyệt', () => {
+    const approval = (extra: Partial<NonNullable<ContractDetailData['approval']>>) =>
+      ({ required: true, status: 'NONE', flowName: 'Duyệt HĐ', reason: null, instanceId: 'i-1', instanceCode: 'HS1', submittedAt: null, decidedAt: null, canSubmit: false, ...extra }) as NonNullable<ContractDetailData['approval']>;
+    // Tổng dòng của `contract()`: 10.000.000 + thuế 8% = 10.800.000.
+    const matched = (extra: Partial<ContractDetailData> = {}) => contract({ value: 10_800_000, ...extra });
+    const openLine = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Sửa dòng' }));
+      return screen.findByRole('dialog', { name: /Sửa dòng 1/ });
+    };
+    beforeEach(() => mocked.updateContract.mockReset().mockResolvedValue(matched({ revision: 3 })));
+
+    it('sửa dòng: nhập giá trước chiết khấu và %, gửi giá sau chiết khấu; giá trị bằng tổng dòng thì không hỏi', async () => {
+      renderDetail(matched());
+      const dialog = await openLine();
+      fireEvent.change(within(dialog).getByLabelText('Chiết khấu'), { target: { value: '10' } });
+      expect(dialog.textContent).toContain('900.000');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu dòng' }));
+      await waitFor(() => expect(mocked.updateContract).toHaveBeenCalledTimes(1));
+      const [, body] = mocked.updateContract.mock.calls[0];
+      expect(body.lines).toEqual([expect.objectContaining({ materialId: 'm-1', quantity: 10, unitPrice: 900_000, discountPercent: 10, vatRate: 8 })]);
+      expect(body).not.toHaveProperty('value');
+    });
+
+    it('chiết khấu 100% bị chặn tại hộp thoại', async () => {
+      renderDetail(matched());
+      const dialog = await openLine();
+      fireEvent.change(within(dialog).getByLabelText('Chiết khấu'), { target: { value: '100' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu dòng' }));
+      expect(dialog.textContent).toContain('Chiết khấu phải từ 0 đến dưới 100%.');
+      expect(mocked.updateContract).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [/^Giữ/, 50_000_000],
+      [/^Cập nhật thành/, undefined],
+    ])('giá trị nhập tay khác tổng dòng: hỏi, chọn %s', async (choice, value) => {
+      renderDetail(contract({ value: 50_000_000 }));
+      const dialog = await openLine();
+      fireEvent.change(within(dialog).getByLabelText('Số lượng'), { target: { value: '5' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu dòng' }));
+      const ask = await screen.findByRole('dialog', { name: /Giá trị hợp đồng/ });
+      expect(ask.textContent).toContain('5.400.000');
+      expect(mocked.updateContract).not.toHaveBeenCalled();
+      fireEvent.click(within(ask).getByRole('button', { name: choice }));
+      await waitFor(() => expect(mocked.updateContract).toHaveBeenCalledTimes(1));
+      expect(mocked.updateContract.mock.calls[0][1].value).toBe(value);
+    });
+
+    it('đang chờ duyệt: ẩn mọi nút sửa, nhắc thu hồi', async () => {
+      renderDetail(matched({ approval: approval({ status: 'PENDING' }) }));
+      expect(await screen.findByText(/Thu hồi lần trình duyệt để sửa hợp đồng/)).toBeTruthy();
+      for (const name of ['Sửa thông tin', 'Sửa dòng', 'Bỏ dòng', /Thêm dòng/]) expect(screen.queryByRole('button', { name })).toBeNull();
+    });
+
+    it('đã duyệt: hỏi trước khi sửa, đồng ý một lần thì không hỏi lại', async () => {
+      renderDetail(matched({ approval: approval({ status: 'APPROVED', decidedAt: '2026-12-01T00:00:00Z' }) }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Sửa dòng' }));
+      const ask = await screen.findByRole('dialog', { name: /Sửa hợp đồng đã duyệt/ });
+      expect(ask.textContent).toContain('phải trình duyệt lại');
+      fireEvent.click(within(ask).getByRole('button', { name: 'Tiếp tục sửa' }));
+      const dialog = await screen.findByRole('dialog', { name: /Sửa dòng 1/ });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Huỷ' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Sửa dòng' }));
+      expect(await screen.findByRole('dialog', { name: /Sửa dòng 1/ })).toBeTruthy();
+    });
+
+    it('bảng dòng có chiết khấu, tiền thuế, tổng; ghi rõ khi giá trị hợp đồng khác tổng dòng', async () => {
+      renderDetail(contract({ value: 11_880_000, lines: [line({ discountPercent: 12.5 }), line({ id: 'l-2', lineNo: 2, quantity: null, lineAmount: null })] }));
+      const panel = await screen.findByRole('tabpanel', { name: 'Mặt hàng & giá khung' });
+      expect(panel.textContent).toContain('12,5%');
+      const totals = within(panel).getByRole('status', { name: 'Tổng các dòng mặt hàng' });
+      for (const text of ['10.000.000', '800.000', '10.800.000', '1 dòng chưa có số lượng', 'cao hơn tổng dòng', '1.080.000']) expect(totals.textContent).toContain(text);
+    });
+
+    it('xác nhận hợp đồng không có mặt hàng: cảnh báo nhưng vẫn cho xác nhận', async () => {
+      mocked.contractAction.mockResolvedValue(contract({ status: 'ACTIVE' }));
+      renderDetail(contract({ lines: [] }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận hợp đồng' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Xác nhận hợp đồng' });
+      expect(dialog.textContent).toContain('Hợp đồng chưa có mặt hàng');
+      expect((within(dialog).getByRole('button', { name: 'Xác nhận' }) as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it('lịch sử hiện từng trường đã đổi với giá trị cũ và mới', async () => {
+      renderDetail(
+        matched({
+          history: [
+            {
+              id: 'h1',
+              at: '2026-12-01T00:00:00Z',
+              action: 'update',
+              fromStatus: null,
+              toStatus: null,
+              actorId: null,
+              reason: null,
+              changes: [
+                { field: 'lineUnitPrice', subject: 'Cáp đồng (Cái)', from: 1_000_000, to: 900_000 },
+                { field: 'validTo', from: null, to: '2026-12-31' },
+              ],
+            },
+          ],
+        }),
+      );
+      const items = (await screen.findAllByRole('listitem')).map((item) => item.textContent?.replace(/\s/g, ' '));
+      expect(items).toContainEqual(expect.stringMatching(/^Giá khung · Cáp đồng \(Cái\): 1\.000\.000.* → 900\.000/));
+      expect(items).toContain('Hiệu lực đến: trống → 31/12/2026');
+    });
+  });
+
   describe('dòng dùng vật tư đã bị xoá khỏi Kho', () => {
     const gone = (extra: Partial<ContractLine> = {}) =>
       line({ id: 'l-2', lineNo: 2, materialId: 'm-gone', materialCode: 'DV-TT-0010', materialName: 'Dịch vụ cũ', materialMissing: true, ...extra });
 
     it('hợp đồng Nháp lập riêng: cảnh báo, nhãn đỏ và nút đổi chỉ ở dòng hỏng; đổi vật tư gửi cả hợp đồng với dòng mới', async () => {
       mocked.updateContract.mockResolvedValue(contract({ revision: 3 }));
-      renderDetail(contract({ lines: [line({}), gone({ quantity: 2, unitPrice: 500_000, vatRate: 10 })] }));
+      renderDetail(contract({ value: 11_900_000, lines: [line({}), gone({ quantity: 2, unitPrice: 500_000, vatRate: 10 })] }));
       const alert = await screen.findByRole('alert');
       expect(alert.textContent).toContain('Có 1 dòng dùng vật tư đã bị xoá khỏi Kho.');
       expect(alert.textContent).toContain('Chọn vật tư thay thế hoặc xoá dòng.');

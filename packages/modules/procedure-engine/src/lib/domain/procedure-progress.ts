@@ -1,5 +1,6 @@
 import { evaluateStepSla } from '@enterprise-platform/contracts-procedure-engine';
 import type {
+  ProcedureCurrentAssignee,
   ProcedureInstance,
   ProcedureInstanceProgress,
   ProcedureInstanceRow,
@@ -27,8 +28,8 @@ import {
  */
 export const STEP_CHANGED_SOURCE_TYPES: readonly string[] = ['hrm_request', 'maintenance_occurrence'];
 
-/** Nhãn người xử lý ở pha hiện tại của bước hiện tại. */
-export function currentAssigneeLabels(instance: ProcedureInstance): string[] {
+/** Phân công đang được chờ ở pha hiện tại của bước hiện tại. */
+function currentAssignments(instance: ProcedureInstance): ProcedureInstanceStep['assignments'] {
   const current = instance.steps.find((step) => step.id === instance.currentStepId);
   if (!current) return [];
   // Pha "tất cả phải duyệt": người đã duyệt xong phần mình không còn là người đang được chờ.
@@ -40,15 +41,30 @@ export function currentAssigneeLabels(instance: ProcedureInstance): string[] {
       if (approved.has(slot.id)) for (const id of slot.assignmentIds) approvedIds.add(id);
     }
   }
+  return current.assignments
+    .filter((assignment) => !current.currentRoleStage || assignment.role === current.currentRoleStage)
+    .filter((assignment) => !approvedIds.has(assignment.id));
+}
+
+/** Nhãn người xử lý ở pha hiện tại của bước hiện tại. */
+export function currentAssigneeLabels(instance: ProcedureInstance): string[] {
   return [
     ...new Set(
-      current.assignments
-        .filter((assignment) => !current.currentRoleStage || assignment.role === current.currentRoleStage)
-        .filter((assignment) => !approvedIds.has(assignment.id))
+      currentAssignments(instance)
         .map((assignment) => assignment.subjectLabel?.trim())
         .filter((label): label is string => !!label),
     ),
   ];
+}
+
+/** Chủ thể (người, chức danh, đơn vị...) đang được chờ, không trùng. */
+export function currentAssignees(instance: ProcedureInstance): ProcedureCurrentAssignee[] {
+  const found = new Map<string, ProcedureCurrentAssignee>();
+  for (const { subjectType, subjectId, subjectLabel } of currentAssignments(instance)) {
+    const key = `${subjectType}|${subjectId}`;
+    if (!found.has(key)) found.set(key, { subjectType, subjectId, label: subjectLabel?.trim() || undefined });
+  }
+  return [...found.values()];
 }
 
 /**
@@ -110,6 +126,7 @@ export function buildStepChangedPayload(
 export function buildInstanceStatusEntry(instance: ProcedureInstance): ProcedureInstanceStatusEntry {
   const current = instance.steps.find((step) => step.id === instance.currentStepId);
   const assignees = currentAssigneeLabels(instance);
+  const waiting = currentAssignees(instance);
   return {
     instanceId: instance.id,
     instanceCode: instance.code,
@@ -117,6 +134,7 @@ export function buildInstanceStatusEntry(instance: ProcedureInstance): Procedure
     currentStepId: current?.id,
     currentStepName: current?.name,
     currentAssigneeName: assignees.length ? assignees.join(', ') : undefined,
+    currentAssignees: waiting.length ? waiting : undefined,
     completedAt: instance.completedAt,
     lastActorId: instance.activity[0]?.actorId,
     sequence: instanceSequence(instance),

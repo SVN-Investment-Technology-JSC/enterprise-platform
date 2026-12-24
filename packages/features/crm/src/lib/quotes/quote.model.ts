@@ -1,4 +1,5 @@
 import {
+  QUOTE_REOPENABLE_STATUSES,
   QUOTE_REVISABLE_STATUSES,
   QUOTE_STATUS_TRANSITIONS,
   type CrmCapabilities,
@@ -24,7 +25,7 @@ export const QUOTE_STATUS_TONE: Readonly<Record<QuoteStatus, 'neutral' | 'info' 
   SUPERSEDED: 'neutral',
 };
 
-export type QuoteUiAction = 'edit' | 'revise' | 'submit' | 'approve' | 'reject' | 'send' | 'accept' | 'decline';
+export type QuoteUiAction = 'edit' | 'revise' | 'submit' | 'approve' | 'reject' | 'send' | 'accept' | 'decline' | 'reopen';
 
 /** Thao tác hiện được cho phiên bản đang xem. */
 /**
@@ -44,7 +45,7 @@ export function canDeleteQuote(
 }
 
 export function quoteActions(
-  detail: Pick<QuoteDetail, 'currentVersion' | 'procedure'> & { version: Pick<QuoteDetail['version'], 'versionNo' | 'status' | 'submittedBy'> },
+  detail: Pick<QuoteDetail, 'currentVersion' | 'procedure'> & Partial<Pick<QuoteDetail, 'convertedAt' | 'external'>> & { version: Pick<QuoteDetail['version'], 'versionNo' | 'status' | 'submittedBy'> },
   capabilities: CrmCapabilities,
   currentUserId?: string,
 ): QuoteUiAction[] {
@@ -62,6 +63,8 @@ export function quoteActions(
   if (approve && status === 'PENDING' && !viaProcedure && !self) actions.push('approve', 'reject');
   if (write && next.includes('SENT')) actions.push('send');
   if (write && next.includes('ACCEPTED')) actions.push('accept', 'decline');
+  // Đã chuyển hợp đồng hoặc đã có phiếu Testinghub thì máy chủ từ chối nên không hiện.
+  if (write && QUOTE_REOPENABLE_STATUSES.includes(status) && !detail.convertedAt && !detail.external?.externalId) actions.push('reopen');
   return actions;
 }
 

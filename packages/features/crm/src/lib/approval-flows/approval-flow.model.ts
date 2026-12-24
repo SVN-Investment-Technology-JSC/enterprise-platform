@@ -351,6 +351,12 @@ export function approvalProgressSteps(progress: ApprovalProgress): StepItem[] {
   return items;
 }
 
+/** Thay người của bước đang chờ bằng tên đã tra (chức danh đổi ra người giữ), để sơ đồ khớp khối duyệt. */
+export function withCurrentAssignee(progress: ApprovalProgress, assignee: string | undefined): ApprovalProgress {
+  if (!assignee || progress.status !== 'running') return progress;
+  return { ...progress, steps: progress.steps.map((step) => (step.state === 'current' ? { ...step, assignee } : step)) };
+}
+
 /** Câu ngắn "Đang chờ …" cho dòng chữ cạnh thanh tiến trình; rỗng khi không còn chờ ai. */
 export function approvalWaitingText(progress: ApprovalProgress): string {
   if (progress.status !== 'running') return '';

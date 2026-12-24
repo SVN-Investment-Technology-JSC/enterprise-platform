@@ -1,5 +1,15 @@
 import type { ContractDetail, PaymentTerm } from '@enterprise-platform/contracts-crm';
-import { PAYMENT_BY_ISSUE_TEXT, contractValidityText, contractValueSummary, paymentTermsText, sourceQuoteLabel } from './contract.model';
+import {
+  PAYMENT_BY_ISSUE_TEXT,
+  contractLineTotals,
+  contractValidityText,
+  contractValueSummary,
+  grossUnitPrice,
+  parseDiscountPercent,
+  paymentTermsText,
+  priceAfterDiscount,
+  sourceQuoteLabel,
+} from './contract.model';
 
 const term = (extra: Partial<PaymentTerm>): PaymentTerm => ({
   id: 't',
@@ -53,5 +63,27 @@ describe('contract.model', () => {
     expect(contractValidityText({ validFrom: '2026-11-01', validTo: '2026-12-31' })).toBe('01/11/2026 – 31/12/2026');
     expect(sourceQuoteLabel({ quoteName: ' Cáp đồng ', quoteCode: 'BG1' })).toBe('Cáp đồng');
     expect(sourceQuoteLabel({ quoteName: null, quoteCode: 'BG1' })).toBe('BG1');
+  });
+});
+
+describe('giá và chiết khấu của dòng', () => {
+  it('đổi xuôi, ngược giữa giá trước chiết khấu và giá khung', () => {
+    expect(priceAfterDiscount(100_000, 10)).toBe(90_000);
+    expect(grossUnitPrice(90_000, 10)).toBe(100_000);
+    expect(grossUnitPrice(90_000, 0)).toBe(90_000);
+    expect(priceAfterDiscount(100_001, 12.5)).toBe(87_500.88);
+  });
+
+  it('ô chiết khấu: trống là 0, ngoài khoảng thì undefined', () => {
+    expect(['', '0', '12.5', '100', '-1'].map(parseDiscountPercent)).toEqual([0, 0, 12.5, undefined, undefined]);
+  });
+
+  it('tổng dòng: bỏ dòng chưa có số lượng, thuế làm tròn từng dòng', () => {
+    expect(
+      contractLineTotals([
+        { quantity: 1.5, unitPrice: 333.33, vatRate: 8 },
+        { quantity: null, unitPrice: 1_000, vatRate: 10 },
+      ]),
+    ).toEqual({ goods: 500, vat: 40, total: 540, unpriced: 1 });
   });
 });

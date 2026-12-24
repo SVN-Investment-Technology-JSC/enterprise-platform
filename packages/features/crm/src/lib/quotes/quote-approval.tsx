@@ -4,9 +4,10 @@
  * Phần duyệt của màn báo giá: thanh các bước và khối duyệt (báo giá, PAKD) dưới đầu trang, cảnh báo cần duyệt trước khi
  * gửi, lịch sử duyệt và nhật ký dạng dòng thời gian, hộp ghi lý do khi khách từ chối.
  */
-import type { CrmTaskApprovalTarget, QuoteDetail } from '@enterprise-platform/contracts-crm';
+import { QUOTE_STATUS_LABELS, type ApprovalWaiting, type CrmTaskApprovalTarget, type QuoteDetail } from '@enterprise-platform/contracts-crm';
 import { formatDateTime, toast } from '@enterprise-platform/shared-ui';
 import { useState, type ReactNode } from 'react';
+import { ApprovalWaitingText, waitingNames } from '../approval-flows/approval-waiting';
 import { CrmDialog, Field } from '../components/crm-ui';
 import { businessPlanAction } from '../crm-api';
 import { useCrm } from '../crm-context';
@@ -20,9 +21,9 @@ import { approvalFlowEntries, historyFlowEntry, procedureStatusText, quoteProgre
 import local from './quote-workspace.module.scss';
 
 /** Tiến độ phiên bản đang xem: Lập báo giá → Duyệt → Gửi khách → Khách phản hồi. */
-export function QuoteProgress({ detail }: { detail: QuoteDetail }) {
+export function QuoteProgress({ detail, waiting }: { detail: QuoteDetail; waiting?: ApprovalWaiting | null }) {
   const { people } = useCrm();
-  const steps = quoteProgressSteps(detail.version, (userId) => personName(people, userId), detail.approvalCheck);
+  const steps = quoteProgressSteps(detail.version, (userId) => personName(people, userId), detail.approvalCheck, waitingNames(waiting, people)?.short);
   return (
     <div className={local.progress}>
       <Steps steps={steps} aria-label={`Tiến độ phiên bản ${detail.version.versionNo}`} />
@@ -94,12 +95,15 @@ export type QuoteDecision = 'approve' | 'reject';
  */
 export function QuoteApprovalPanels({
   detail,
+  waiting,
   canDecideQuote,
   onDecideQuote,
   onReload,
   onOpenBusinessPlan,
 }: {
   detail: QuoteDetail;
+  /** Người đang phải duyệt báo giá; rỗng thì hiện câu chung. */
+  waiting?: ApprovalWaiting | null;
   /** Người xem được duyệt trực tiếp báo giá này (theo `quoteActions`). */
   canDecideQuote: boolean;
   onDecideQuote: (decision: QuoteDecision, comment: string) => Promise<void>;
@@ -112,6 +116,7 @@ export function QuoteApprovalPanels({
   const version = detail.version;
   const isCurrent = version.versionNo === detail.currentVersion;
   const awaiting = detail.awaitingMyApproval ?? null;
+  const names = waitingNames(waiting, people);
   const panels: ReactNode[] = [];
 
   // Báo giá.
@@ -140,7 +145,9 @@ export function QuoteApprovalPanels({
             ? `Bạn, trên Quy trình${mine?.procedureInstanceCode ? ` (hồ sơ ${mine.procedureInstanceCode})` : ''}`
             : creating
               ? 'Hồ sơ Quy trình đang được tạo; vui lòng tải lại sau ít phút.'
-              : procedureStatusText(detail.procedure) ?? 'Người có quyền duyệt báo giá'
+              : waiting && names
+                ? <ApprovalWaitingText waiting={waiting} names={names} />
+                : procedureStatusText(detail.procedure) ?? 'Người có quyền duyệt báo giá'
         }
         reasons={
           pending
@@ -244,10 +251,10 @@ export function QuoteApprovalPanels({
 }
 
 /** Lịch sử duyệt (mới nhất ở trên) và nhật ký mọi thao tác của báo giá. */
-export function QuoteHistory({ detail }: { detail: QuoteDetail }) {
+export function QuoteHistory({ detail, waiting }: { detail: QuoteDetail; waiting?: ApprovalWaiting | null }) {
   const { people } = useCrm();
   const nameOf = (userId: string | null | undefined) => personName(people, userId);
-  const approvals = approvalFlowEntries(detail, nameOf, formatDateTime);
+  const approvals = approvalFlowEntries(detail, nameOf, formatDateTime, waitingNames(waiting, people)?.short);
   const log = [...detail.history].reverse().map((entry) => historyFlowEntry(entry, nameOf, formatDateTime));
   return (
     <div className={local.historyGrid}>
@@ -263,18 +270,23 @@ export function QuoteHistory({ detail }: { detail: QuoteDetail }) {
   );
 }
 
-/**
- * Hộp ghi lý do khi khách từ chối báo giá (bắt buộc lý do); lỗi gửi giữ hộp mở để sửa. Duyệt, từ chối duyệt không dùng
- * hộp này mà dùng khối duyệt dưới đầu trang.
- */
-export function DeclineDialog({
+/** Hộp ghi lý do bắt buộc cho một thao tác trên báo giá; lỗi gửi giữ hộp mở để sửa. */
+function QuoteReasonDialog({
   detail,
+  title,
+  submitLabel,
+  danger,
+  children,
   onClose,
   onConfirm,
 }: {
   detail: QuoteDetail;
+  title: string;
+  submitLabel: string;
+  danger?: boolean;
+  children?: ReactNode;
   onClose: () => void;
-  onConfirm: (reason: string | undefined) => Promise<void>;
+  onConfirm: (reason: string) => Promise<void>;
 }) {
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
@@ -291,19 +303,52 @@ export function DeclineDialog({
   return (
     <CrmDialog
       open
-      danger
-      title="Khách từ chối báo giá"
+      danger={danger}
+      title={title}
       subtitle={`Phiên bản ${detail.version.versionNo} · ${detail.customerName} · ${formatMoney(detail.version.totals.totalAmount)}`}
-      submitLabel="Ghi nhận khách từ chối"
+      submitLabel={submitLabel}
       submitting={saving}
       dirty={Boolean(reason.trim())}
       error={error}
       onClose={onClose}
       onSubmit={() => void save()}
     >
+      {children}
       <Field label="Lý do" required wide>
-        <textarea className={styles.textarea} rows={4} maxLength={2000} value={reason} onChange={(event) => setReason(event.target.value)} />
+        <textarea
+          className={styles.textarea}
+          rows={4}
+          maxLength={2000}
+          value={reason}
+          onChange={(event) => {
+            setReason(event.target.value);
+            setError(undefined);
+          }}
+        />
       </Field>
     </CrmDialog>
+  );
+}
+
+type QuoteReasonProps = { detail: QuoteDetail; onClose: () => void; onConfirm: (reason: string) => Promise<void> };
+
+/** Khách từ chối báo giá. Duyệt, từ chối duyệt không dùng hộp này mà dùng khối duyệt dưới đầu trang. */
+export function DeclineDialog(props: QuoteReasonProps) {
+  return <QuoteReasonDialog {...props} danger title="Khách từ chối báo giá" submitLabel="Ghi nhận khách từ chối" />;
+}
+
+/** Hoàn tác "Khách chấp nhận" hoặc "Khách từ chối" bấm nhầm: đưa báo giá về Gửi khách. */
+export function ReopenDialog({ expired, ...props }: QuoteReasonProps & { /** Hạn hiệu lực đã qua. */ expired: boolean }) {
+  return (
+    <QuoteReasonDialog {...props} title="Hoàn tác phản hồi của khách" submitLabel="Hoàn tác">
+      <p>
+        Báo giá trở lại trạng thái &quot;{QUOTE_STATUS_LABELS.SENT}&quot;; ngày gửi và bản đã gửi khách giữ nguyên.
+      </p>
+      {expired ? (
+        <Callout tone="warning" title="Báo giá đã quá hạn hiệu lực">
+          Sau khi hoàn tác, hệ thống sẽ tự chuyển báo giá sang Hết hạn và không ghi nhận khách chấp nhận lại được.
+        </Callout>
+      ) : null}
+    </QuoteReasonDialog>
   );
 }

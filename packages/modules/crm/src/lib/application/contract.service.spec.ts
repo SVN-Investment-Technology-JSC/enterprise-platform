@@ -287,6 +287,33 @@ describe('ContractService', () => {
     expect(record.value).toBe(220);
   });
 
+  describe('chiết khấu của dòng (BE-19, 20, 21)', () => {
+    const save = async (line: object, base = contract()) => {
+      const { store, service } = setup(base);
+      await service.update(actor(), ID, { revision: 3, lines: [{ materialId: CAP, quantity: 2, unitPrice: 90_000, ...line }] });
+      const [, , , record, lines] = store.updateContract.mock.calls[0];
+      return { record, line: (lines as ContractLineRecord[])[0] };
+    };
+
+    it('lưu chiết khấu để hiển thị; thành tiền và giá trị tính theo giá khung (sau chiết khấu)', async () => {
+      const { record, line } = await save({ discountPercent: 10 });
+      expect(line).toMatchObject({ unitPrice: 90_000, discountPercent: 10, lineAmount: 180_000 });
+      expect(record.value).toBe(198_000);
+    });
+
+    it('client cũ không gửi chiết khấu: giữ giá trị đang có của dòng; gửi 0 thì xoá', async () => {
+      const base = contract();
+      const discounted = contract({ lines: [{ ...base.lines[0], discountPercent: 10 }] });
+      expect((await save({}, discounted)).line.discountPercent).toBe(10);
+      expect((await save({ discountPercent: 0 }, discounted)).line.discountPercent).toBe(0);
+      expect((await save({})).line.discountPercent).toBe(0);
+    });
+
+    it.each([-1, 100, 'abc'])('chiết khấu %p bị từ chối', async (discountPercent) => {
+      await expect(save({ discountPercent })).rejects.toMatchObject({ statusCode: 400, code: 'INVALID_LINE' });
+    });
+  });
+
   describe('vật tư không còn trong Kho', () => {
     const withGone = () => {
       const base = contract();

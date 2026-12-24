@@ -37,11 +37,11 @@ export interface PendingApprovalRecord {
 }
 
 /** Loại việc chờ duyệt ngoài báo giá, PAKD. */
-export type OtherApprovalSubject = 'ORDER_CREDIT' | 'ADJUSTMENT' | 'TENDER_PLAN';
+export type OtherApprovalSubject = 'ORDER_CREDIT' | 'ADJUSTMENT' | 'TENDER_PLAN' | 'CONTRACT' | 'ORDER';
 
 /**
  * Việc chờ duyệt ngoài báo giá: yêu cầu duyệt vượt hạn mức đang chờ của đơn Chờ duyệt hạn mức, điều chỉnh công nợ
- * Nháp (chờ duyệt), phương án chào thầu đang chờ duyệt. Phạm vi dữ liệu như màn của từng loại: đơn theo người phụ
+ * Nháp (chờ duyệt), phương án chào thầu đang chờ duyệt, hợp đồng và đơn bán đang chờ duyệt theo luồng. Phạm vi dữ liệu như màn của từng loại: đơn theo người phụ
  * trách đơn, điều chỉnh theo người phụ trách khách, phương án thầu theo cơ hội.
  */
 export interface OtherPendingRecord {
@@ -50,7 +50,7 @@ export interface OtherPendingRecord {
   readonly subjectId: string;
   /** Mã đơn, mã điều chỉnh, mã gói thầu. */
   readonly code: string | null;
-  /** Tên gói thầu; rỗng với loại khác. */
+  /** Tên gói thầu, tên hợp đồng; rỗng với loại khác. */
   readonly title: string | null;
   readonly customerId: string;
   readonly customerName: string;

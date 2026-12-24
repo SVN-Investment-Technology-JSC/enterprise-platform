@@ -3,6 +3,7 @@
 import {
   CONTRACT_STATUS_LABELS,
   CONTRACT_TYPE_LABELS,
+  DEFAULT_VAT_RATE,
   MATERIAL_MISSING_LABEL,
   PAYMENT_TERM_CONDITION_LABELS,
   PAYMENT_TERM_STATUS_LABELS,
@@ -18,7 +19,7 @@ import {
 } from '@enterprise-platform/contracts-crm';
 import { SearchableSelect, VnNumberInput, toast } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
-import { Banknote, Building2, CalendarRange, CheckCircle2, FileCheck2, FileText, Info, Plus, Trash2, XCircle } from 'lucide-react';
+import { Banknote, Building2, CalendarRange, CheckCircle2, FileCheck2, FileText, Info, Pencil, Plus, Trash2, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { CrmDialog, Field, ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { todayLocalIso } from '../components/dates';
@@ -72,7 +73,10 @@ import { contractSteps, daysUntil } from '../orders/fulfillment-steps';
 import { HistoryCard, MaterialCell, ReasonDialog, StepsCard, TotalRow, Totals } from '../orders/fulfillment-ui';
 import local from '../orders/fulfillment.module.scss';
 import { ContractFormDialog } from './contracts-page';
-import { PAYMENT_BY_ISSUE_TEXT, contractValidityText, contractValueSummary, paymentTermsText, sourceQuoteLabel } from './contract.model';
+import { useContractPlacements } from './related-projects';
+import { RelatedProjectsPanel } from './related-projects-panel';
+import { ContractLineDialog } from './contract-line-dialog';
+import { PAYMENT_BY_ISSUE_TEXT, contractLineTotals, contractLineVatOf, contractValidityText, contractValueSummary, paymentTermsText, sourceQuoteLabel } from './contract.model';
 
 /** Dòng hợp đồng gửi lại khi thay dòng: mặt hàng, số lượng (nếu có), giá khung, VAT. Hợp đồng không có kho. */
 const contractLineRequest = (line: ContractLine) => ({
@@ -81,8 +85,18 @@ const contractLineRequest = (line: ContractLine) => ({
   unit: line.unit,
   unitPrice: line.unitPrice,
   vatRate: line.vatRate,
+  discountPercent: line.discountPercent,
   note: line.note,
 });
+
+type LineRequest = ReturnType<typeof contractLineRequest>;
+
+/** Đổi dòng làm giá trị hợp đồng nhập tay khác tổng dòng: chờ người dùng chọn giữ hay cập nhật. */
+interface ValueChoice {
+  readonly kept: number;
+  readonly computed: number;
+  readonly choose: (choice: 'keep' | 'update' | 'cancel') => void;
+}
 
 /** Số chuẩn của ô nhập số (`VnNumberInput`); rỗng hoặc sai trả `undefined`. */
 const inputNumber = (value: string): number | undefined => parseInputNumber(value);
@@ -122,12 +136,13 @@ const MODE_OPTIONS = [
   { value: 'amount', label: 'Số tiền' },
 ];
 
-type ContractTab = 'lines' | 'terms' | 'orders' | 'documents';
+type ContractTab = 'lines' | 'terms' | 'orders' | 'related' | 'documents';
 
 const TAB_LABELS: Readonly<Record<ContractTab, string>> = {
   lines: 'Mặt hàng & giá khung',
   terms: 'Đợt thanh toán',
   orders: 'Đơn bán',
+  related: 'Liên quan',
   documents: 'Tài liệu',
 };
 
@@ -158,10 +173,17 @@ export function ContractDetail({
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<ContractTab>('lines');
+  const { placements, reload: reloadPlacements } = useContractPlacements(contractId);
   const [editing, setEditing] = useState(false);
   const [picking, setPicking] = useState(false);
   /** Dòng mất vật tư đang chọn vật tư thay thế. */
   const [replacing, setReplacing] = useState<ContractLine>();
+  /** Dòng đang sửa số lượng, giá, chiết khấu. */
+  const [editingLine, setEditingLine] = useState<ContractLine>();
+  const [valueChoice, setValueChoice] = useState<ValueChoice>();
+  /** Việc sửa đang chờ người dùng đồng ý bỏ lần duyệt đã xong; đồng ý một lần thì không hỏi lại cho lần duyệt đó. */
+  const [voidApprovalFor, setVoidApprovalFor] = useState<{ readonly run: () => void }>();
+  const [acceptedVoid, setAcceptedVoid] = useState<string>();
   const [reasonFor, setReasonFor] = useState<Exclude<ContractAction, 'confirm'>>();
   /** Hộp xác nhận hợp đồng đang mở: giá trị là ngày ký đang chọn. */
   const [confirmDate, setConfirmDate] = useState<string>();
@@ -232,11 +254,32 @@ export function ContractDetail({
   const openQuote = () => current.quoteId && onOpenQuote(current.quoteId);
   const act = (action: ContractAction, reason?: string) =>
     run(() => contractAction(current.id, action, { revision: current.revision, reason }), ACTION_DONE[action]);
-  const replaceLines = (lines: readonly ContractLine[]) =>
-    updateContract(current.id, {
-      revision: current.revision,
-      lines: lines.map(contractLineRequest),
-    });
+
+  /** Hợp đồng đã duyệt mà chưa xác nhận: hỏi trước khi sửa vì lần duyệt sẽ hết hiệu lực. */
+  const approvalKey = current.approval?.status === 'APPROVED' ? `${current.approval.instanceId}|${current.approval.decidedAt}` : undefined;
+  function beforeEdit(run: () => void) {
+    if (!approvalKey || approvalKey === acceptedVoid) run();
+    else setVoidApprovalFor({ run });
+  }
+
+  /**
+   * Lưu lại toàn bộ dòng. Giá trị hợp đồng đang bằng tổng dòng thì để máy chủ tính lại; đang là số nhập tay thì hỏi giữ
+   * hay cập nhật. Trả `false` khi người dùng huỷ hoặc lưu lỗi.
+   */
+  async function saveLines(lines: readonly LineRequest[], success: string): Promise<boolean> {
+    const computed = contractLineTotals(lines).total;
+    let value: number | undefined;
+    if (current.value !== contractLineTotals(current.lines).total) {
+      value = current.value;
+      if (computed !== current.value) {
+        const choice = await new Promise<'keep' | 'update' | 'cancel'>((choose) => setValueChoice({ kept: current.value, computed, choose }));
+        setValueChoice(undefined);
+        if (choice === 'cancel') return false;
+        if (choice === 'update') value = undefined;
+      }
+    }
+    return run(() => updateContract(current.id, { revision: current.revision, lines, ...(value === undefined ? {} : { value }) }), success);
+  }
 
   const parsedTerms = new Map(
     terms.map((term) => {
@@ -253,6 +296,7 @@ export function ContractDetail({
   };
   const savedTerm = (key: string) => current.paymentTerms.find((term) => term.id === key);
   const summary = contractValueSummary(current);
+  const lineTotals = contractLineTotals(current.lines);
   const missingNotice = contractMaterialMissingNotice(current, linesEditable, capabilities.isTenantAdmin || capabilities.canWriteContract);
 
   function updateTerm(key: string, patch: Partial<TermDraft>) {
@@ -294,7 +338,7 @@ export function ContractDetail({
           kind={row.materialKind}
           missing={row.materialMissing === true}
           recreated={row.materialCodeInKho === true}
-          onReplace={linesEditable ? () => setReplacing(row) : undefined}
+          onReplace={linesEditable ? () => beforeEdit(() => setReplacing(row)) : undefined}
           replaceDisabled={busy}
         />
       ),
@@ -306,27 +350,41 @@ export function ContractDetail({
       ...NUMERIC_COLUMN,
       render: (_: unknown, row) => (row.quantity === null ? <TextCell value={null} /> : `${formatQuantity(row.quantity)} ${row.unit}`),
     },
+    { title: 'Chiết khấu', dataIndex: 'discountPercent', width: 110, ...NUMERIC_COLUMN, render: (value: number) => formatPercent(value) },
     { title: 'Giá khung', dataIndex: 'unitPrice', width: 150, ...NUMERIC_COLUMN, render: (value: number) => <MoneyCell value={value} /> },
     { title: 'VAT', dataIndex: 'vatRate', width: 80, ...NUMERIC_COLUMN, render: (value: number) => formatPercent(value) },
     { title: 'Thành tiền', dataIndex: 'lineAmount', width: 160, ...NUMERIC_COLUMN, render: (value: number | null) => <MoneyCell value={value} /> },
+    {
+      title: 'Tiền thuế',
+      key: 'vatAmount',
+      width: 140,
+      ...NUMERIC_COLUMN,
+      sortValue: (row) => contractLineVatOf(row),
+      render: (_: unknown, row) => <MoneyCell value={contractLineVatOf(row)} />,
+    },
     ...(linesEditable
       ? [
           actionsColumn<ContractLine>(
             (row) => (
-              <IconAction
-                label="Bỏ dòng"
-                icon={<Trash2 size={15} />}
-                danger
-                disabled={busy}
-                confirm={{
-                  title: 'Bỏ dòng này?',
-                  description: `${row.materialName} (${row.materialCode}) sẽ bị bỏ khỏi hợp đồng.`,
-                  okText: 'Bỏ dòng',
-                  onConfirm: () => run(() => replaceLines(current.lines.filter((line) => line.id !== row.id)), 'Đã bỏ dòng.').then(() => undefined),
-                }}
-              />
+              <>
+                <IconAction label="Sửa dòng" icon={<Pencil size={15} />} disabled={busy} onClick={() => beforeEdit(() => setEditingLine(row))} />
+                <IconAction
+                  label="Bỏ dòng"
+                  icon={<Trash2 size={15} />}
+                  danger
+                  disabled={busy}
+                  confirm={{
+                    title: 'Bỏ dòng này?',
+                    description: `${row.materialName} (${row.materialCode}) sẽ bị bỏ khỏi hợp đồng.`,
+                    okText: 'Bỏ dòng',
+                    // Không chờ lưu xong: hộp hỏi giá trị hợp đồng (nếu có) mở sau khi hộp này đóng.
+                    onConfirm: () =>
+                      beforeEdit(() => void saveLines(current.lines.filter((line) => line.id !== row.id).map(contractLineRequest), 'Đã bỏ dòng.')),
+                  }}
+                />
+              </>
             ),
-            64,
+            96,
           ),
         ]
       : []),
@@ -569,7 +627,7 @@ export function ContractDetail({
           actions.length ? (
             <>
               {editable ? (
-                <button type="button" className={styles.buttonGhost} disabled={busy} onClick={() => setEditing(true)}>
+                <button type="button" className={styles.buttonGhost} disabled={busy} onClick={() => beforeEdit(() => setEditing(true))}>
                   Sửa thông tin
                 </button>
               ) : null}
@@ -674,6 +732,7 @@ export function ContractDetail({
                 { id: 'lines', label: TAB_LABELS.lines, count: current.lines.length },
                 { id: 'terms', label: TAB_LABELS.terms, count: terms.length },
                 { id: 'orders', label: TAB_LABELS.orders, count: current.orders.length },
+                { id: 'related', label: TAB_LABELS.related, count: placements.state === 'ready' ? placements.items.length : undefined, hidden: placements.state === 'hidden' },
                 // Tài liệu chưa mở theo phạm vi xem theo nhánh: hợp đồng chỉ xem thì ẩn.
                 { id: 'documents', label: TAB_LABELS.documents, count: fileCount, hidden: current.readOnly === true },
               ]}
@@ -691,12 +750,12 @@ export function ContractDetail({
                           </button>
                         </>
                       ) : (
-                        'Giá khung trước VAT, áp cho đơn bán lập từ hợp đồng. Số lượng không bắt buộc.'
+                        'Giá khung trước VAT, sau chiết khấu, áp cho đơn bán lập từ hợp đồng. Số lượng không bắt buộc.'
                       )}
                     </span>
                     {linesEditable ? (
                       <div className={local.tableToolsEnd}>
-                        <button type="button" className={styles.buttonGhost} disabled={busy} onClick={() => setPicking(true)}>
+                        <button type="button" className={styles.buttonGhost} disabled={busy} onClick={() => beforeEdit(() => setPicking(true))}>
                           <Plus size={14} /> Thêm dòng
                         </button>
                       </div>
@@ -715,6 +774,20 @@ export function ContractDetail({
                       description: linesEditable ? 'Bấm "Thêm dòng" để chọn mặt hàng và giá khung.' : undefined,
                     }}
                   />
+                  {lineTotals.unpriced < current.lines.length ? (
+                    <div className={local.tableNote} role="status" aria-label="Tổng các dòng mặt hàng">
+                      <span>Tiền hàng: {formatMoney(lineTotals.goods)}</span>
+                      <span>Tiền thuế: {formatMoney(lineTotals.vat)}</span>
+                      <strong>Tổng cộng: {formatMoney(lineTotals.total)}</strong>
+                      {lineTotals.unpriced ? <span>{lineTotals.unpriced} dòng chưa có số lượng, chưa tính vào tổng.</span> : null}
+                      {lineTotals.total !== current.value ? (
+                        <span>
+                          Giá trị hợp đồng {current.value > lineTotals.total ? 'cao hơn' : 'thấp hơn'} tổng dòng {formatMoney(Math.abs(current.value - lineTotals.total))}
+                          {fromQuote ? ' (phí, giảm giá của báo giá hoặc giá trị nhập tay).' : ' (giá trị nhập tay).'}
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </Card>
               ) : tab === 'terms' ? (
                 <Card flush aria-label={TAB_LABELS.terms}>
@@ -749,7 +822,7 @@ export function ContractDetail({
                           <button type="button" className={styles.buttonGhost} disabled={busy} onClick={() => setTerms(current.paymentTerms.map(termDraft))}>
                             Bỏ thay đổi
                           </button>
-                          <button type="button" className={styles.buttonPrimary} disabled={busy} onClick={() => void saveTerms()}>
+                          <button type="button" className={styles.buttonPrimary} disabled={busy} onClick={() => beforeEdit(() => void saveTerms())}>
                             Lưu đợt thanh toán
                           </button>
                         </span>
@@ -762,7 +835,7 @@ export function ContractDetail({
                         <button type="button" className={styles.buttonGhost} disabled={busy} onClick={() => setTerms(current.paymentTerms.map(termDraft))}>
                           Bỏ thay đổi
                         </button>
-                        <button type="button" className={styles.buttonPrimary} disabled={busy} onClick={() => void saveTerms()}>
+                        <button type="button" className={styles.buttonPrimary} disabled={busy} onClick={() => beforeEdit(() => void saveTerms())}>
                           Lưu đợt thanh toán
                         </button>
                       </span>
@@ -783,6 +856,8 @@ export function ContractDetail({
                     empty={{ title: 'Chưa có đơn nào từ hợp đồng này' }}
                   />
                 </Card>
+              ) : tab === 'related' ? (
+                <RelatedProjectsPanel contractId={current.id} placements={placements} onReload={reloadPlacements} />
               ) : current.readOnly ? null : (
                 <DocumentsPanel entityType="contract" entityId={current.id} onCountChange={setFileCount} />
               )}
@@ -859,18 +934,23 @@ export function ContractDetail({
         <MaterialPickerDialog
           title="Thêm mặt hàng vào hợp đồng"
           withPrice
+          withDiscount
           quantityOptional
           onClose={() => setPicking(false)}
           onPick={async (picked) => {
-            const done = await run(
-              () =>
-                updateContract(current.id, {
-                  revision: current.revision,
-                  lines: [
-                    ...current.lines.map(contractLineRequest),
-                    { materialId: picked.material.id, quantity: picked.quantity, unitPrice: picked.unitPrice ?? 0, vatRate: picked.vatRate },
-                  ],
-                }),
+            const done = await saveLines(
+              [
+                ...current.lines.map(contractLineRequest),
+                {
+                  materialId: picked.material.id,
+                  quantity: picked.quantity,
+                  unit: picked.material.unit ?? '',
+                  unitPrice: picked.unitPrice ?? 0,
+                  vatRate: picked.vatRate ?? DEFAULT_VAT_RATE,
+                  discountPercent: picked.discountPercent ?? 0,
+                  note: null,
+                },
+              ],
               'Đã thêm dòng.',
             );
             if (done) setPicking(false);
@@ -883,38 +963,87 @@ export function ContractDetail({
           subtitle={`Chọn vật tư thay cho ${replacing.materialCode} (đã bị xoá khỏi Kho). Số lượng, giá khung và thuế suất của dòng cũ được điền sẵn; sửa hoặc xoá nếu không muốn giữ.`}
           submitLabel="Đổi vật tư"
           withPrice
+          withDiscount
           quantityOptional
           initial={{
             search: replacing.materialCodeInKho ? replacing.materialCode : undefined,
             quantity: replacing.quantity,
             price: replacing.unitPrice,
             vat: replacing.vatRate,
+            discount: replacing.discountPercent,
           }}
           onClose={() => setReplacing(undefined)}
           onPick={async (picked) => {
             const target = replacing;
-            const done = await run(
-              () =>
-                updateContract(current.id, {
-                  revision: current.revision,
-                  lines: current.lines.map((line) =>
-                    line.id !== target.id
-                      ? contractLineRequest(line)
-                      : {
-                          ...contractLineRequest(line),
-                          materialId: picked.material.id,
-                          quantity: picked.quantity,
-                          unit: picked.material.unit,
-                          unitPrice: picked.unitPrice ?? 0,
-                          vatRate: picked.vatRate,
-                        },
-                  ),
-                }),
+            const done = await saveLines(
+              current.lines.map((line) =>
+                line.id !== target.id
+                  ? contractLineRequest(line)
+                  : {
+                      ...contractLineRequest(line),
+                      materialId: picked.material.id,
+                      quantity: picked.quantity,
+                      unit: picked.material.unit ?? '',
+                      unitPrice: picked.unitPrice ?? 0,
+                      vatRate: picked.vatRate ?? DEFAULT_VAT_RATE,
+                      discountPercent: picked.discountPercent ?? 0,
+                    },
+              ),
               `Đã đổi vật tư dòng ${target.lineNo} sang ${picked.material.code}.`,
             );
             if (done) setReplacing(undefined);
           }}
         />
+      ) : null}
+      {editingLine ? (
+        <ContractLineDialog
+          line={editingLine}
+          submitting={busy}
+          onClose={() => setEditingLine(undefined)}
+          onSave={(next) =>
+            void saveLines(
+              current.lines.map((line) => contractLineRequest(line.id === editingLine.id ? { ...line, ...next } : line)),
+              `Đã sửa dòng ${editingLine.lineNo}.`,
+            ).then((done) => {
+              if (done) setEditingLine(undefined);
+            })
+          }
+        />
+      ) : null}
+      {valueChoice ? (
+        <CrmDialog
+          open
+          title="Giá trị hợp đồng"
+          submitLabel={`Cập nhật thành ${formatMoney(valueChoice.computed)}`}
+          footerStart={
+            <button type="button" className={styles.buttonGhost} onClick={() => valueChoice.choose('keep')}>
+              Giữ {formatMoney(valueChoice.kept)}
+            </button>
+          }
+          onClose={() => valueChoice.choose('cancel')}
+          onSubmit={() => valueChoice.choose('update')}
+        >
+          <p>
+            Giá trị hợp đồng đang là {formatMoney(valueChoice.kept)}, khác tổng các dòng. Sau thay đổi này, tổng các dòng gồm thuế là{' '}
+            {formatMoney(valueChoice.computed)}. Bạn muốn giữ hay cập nhật giá trị hợp đồng?
+          </p>
+        </CrmDialog>
+      ) : null}
+      {voidApprovalFor ? (
+        <CrmDialog
+          open
+          title="Sửa hợp đồng đã duyệt?"
+          subtitle={`${current.code} · ${current.title}`}
+          submitLabel="Tiếp tục sửa"
+          onClose={() => setVoidApprovalFor(undefined)}
+          onSubmit={() => {
+            setAcceptedVoid(approvalKey);
+            setVoidApprovalFor(undefined);
+            voidApprovalFor.run();
+          }}
+        >
+          <p>Khi lưu thay đổi, lần duyệt hiện tại hết hiệu lực và hợp đồng phải trình duyệt lại trước khi xác nhận.</p>
+        </CrmDialog>
       ) : null}
       {confirmDate !== undefined ? (
         <CrmDialog
@@ -934,6 +1063,11 @@ export function ContractDetail({
             })
           }
         >
+          {current.lines.length ? null : (
+            <Callout tone="warning" title="Hợp đồng chưa có mặt hàng">
+              Sau khi xác nhận sẽ không thêm được mặt hàng. Vẫn xác nhận được nếu đây là hợp đồng nguyên tắc.
+            </Callout>
+          )}
           <Field label="Ngày ký" help="Điền sẵn hôm nay; sửa nếu hợp đồng đã ký ngày khác">
             <DatePickerInput value={confirmDate || undefined} onChange={setConfirmDate} height={38} aria-label="Ngày ký" />
           </Field>
