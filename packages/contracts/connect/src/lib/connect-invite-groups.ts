@@ -397,11 +397,11 @@ export interface ConnectGroupInvitePreview {
 export const CONNECT_GROUP_EVENT_TYPES = ['birthday', 'meetup', 'party', 'travel', 'other'] as const;
 export type ConnectGroupEventType = (typeof CONNECT_GROUP_EVENT_TYPES)[number];
 export const CONNECT_GROUP_EVENT_TYPE_LABELS: Readonly<Record<ConnectGroupEventType, { readonly icon: string; readonly label: string }>> = {
-  birthday: { icon: '🎂', label: 'Sinh nhật' },
-  meetup: { icon: '🤝', label: 'Gặp mặt' },
-  party: { icon: '🍽', label: 'Tiệc' },
-  travel: { icon: '✈', label: 'Du lịch' },
-  other: { icon: '＋', label: 'Khác' },
+  birthday: { icon: 'cake', label: 'Sinh nhật' },
+  meetup: { icon: 'handshake', label: 'Gặp mặt' },
+  party: { icon: 'utensils', label: 'Tiệc' },
+  travel: { icon: 'plane', label: 'Du lịch' },
+  other: { icon: 'calendar', label: 'Khác' },
 };
 
 /** Lựa chọn nhắc (phút trước giờ sự kiện). */
@@ -417,9 +417,9 @@ export const CONNECT_EVENT_MAX_REMINDER_MINUTES = 30 * 24 * 60;
 
 export type ConnectRsvp = 'yes' | 'maybe' | 'no';
 export const CONNECT_RSVP_LABELS: Readonly<Record<ConnectRsvp, { readonly icon: string; readonly label: string }>> = {
-  yes: { icon: '👍', label: 'Tham gia' },
-  maybe: { icon: '🤔', label: 'Có thể' },
-  no: { icon: '👎', label: 'Không' },
+  yes: { icon: 'thumbs-up', label: 'Tham gia' },
+  maybe: { icon: 'help-circle', label: 'Có thể' },
+  no: { icon: 'thumbs-down', label: 'Không' },
 };
 
 /** POST/PATCH `chat/conversations/:id/events[/:eventId]`. `date` = `YYYY-MM-DD` (giờ Việt Nam); `timeLabel` tự do, vd. "Buổi sáng – 08:30". */

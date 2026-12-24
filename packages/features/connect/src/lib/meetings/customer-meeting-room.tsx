@@ -53,7 +53,7 @@ export function MeetingGrid({ snapshot, names, now }: { readonly snapshot: Meeti
           </span>
           {handRaised(snapshot, p.identity, now) ? (
             <span className={styles.hand} role="img" aria-label="Đang giơ tay">
-              ✋
+              <Hand size={16} aria-hidden="true" />
             </span>
           ) : null}
         </div>

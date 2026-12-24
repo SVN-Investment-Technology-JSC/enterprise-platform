@@ -10,11 +10,12 @@ import {
   type ConnectPersonalFriendsResponse,
   type ConnectPersonalHome,
 } from '@enterprise-platform/contracts-connect';
+import { Calendar, Notebook, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createBackend } from '../connect-api';
 import { useCustomerCall } from '../call/customer-call';
 import { ConnectThread } from '../connect-thread';
-import { GroupEventCardView } from '../group-events';
+import { GroupEventCardView, GroupEventIcon } from '../group-events';
 import { GroupInviteLinkSheet } from '../group-invite-link';
 import { groupW3Api } from '../w3-api';
 import { AddFriendSheet, FriendsSection } from './friends-section';
@@ -38,7 +39,9 @@ const fold = (value: string) => value.normalize('NFD').replace(/[̀-ͯ]/g, '').r
 
 /** Một dòng như mẫu màn 19: ảnh, tên đậm + "6 người", dòng xem trước (hoặc "🎉 Sự kiện: … 24/2"), số chưa đọc. */
 function ChatRow({ item, onOpen }: { readonly item: ConnectPersonalChatItem; readonly onOpen: () => void }) {
-  const preview = item.upcomingEvent ? `${item.upcomingEvent.icon} Sự kiện: ${item.upcomingEvent.title} ${shortDate(item.upcomingEvent.date)}` : (item.lastMessagePreview ?? 'Chưa có tin nhắn');
+  const preview = item.upcomingEvent ? (
+    <><GroupEventIcon name={item.upcomingEvent.icon} /> Sự kiện: {item.upcomingEvent.title} {shortDate(item.upcomingEvent.date)}</>
+  ) : (item.lastMessagePreview ?? 'Chưa có tin nhắn');
   return (
     <button type="button" className={p.row} onClick={onOpen}>
       <PersonalAvatar name={item.title} url={item.avatarUrl} seed={item.conversationId} />
@@ -117,10 +120,10 @@ function PersonalCalendar({ onBack, onOpenGroup }: { readonly onBack: () => void
   const api = useMemo(() => groupW3Api('customer'), []);
   return (
     <div className={p.root}>
-      <PersonalTop title="📅 Lịch cá nhân" onBack={onBack} />
+      <PersonalTop title={<><Calendar size={16} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Lịch cá nhân</>} onBack={onBack} />
       <div className={p.body}>
         {error ? <p className={p.err} role="alert">{error}</p> : null}
-        {items && items.length === 0 ? <p className={p.mut}>Chưa có sự kiện sắp tới. Tạo sự kiện trong nhóm bằng nút 📅 ở đầu khung chat nhóm.</p> : null}
+        {items && items.length === 0 ? <p className={p.mut}>Chưa có sự kiện sắp tới. Tạo sự kiện trong nhóm bằng nút <Calendar size={13} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> ở đầu khung chat nhóm.</p> : null}
         {items?.map(({ event, groupTitle }) => (
           <div key={event.id}>
             <button type="button" className={p.link} onClick={() => onOpenGroup(event.conversationId)}>{groupTitle}</button>
@@ -222,7 +225,7 @@ export function PersonalSpace({ query = '', initialConversationId, onOpenConvers
     if (view.kind === 'friends') {
       return (
         <div className={p.root}>
-          <PersonalTop title="👥 Bạn bè" onBack={() => { setView({ kind: 'list' }); reload(); }} />
+          <PersonalTop title={<><Users size={16} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Bạn bè</>} onBack={() => { setView({ kind: 'list' }); reload(); }} />
           <FriendsSection onOpenChat={(id) => setView({ kind: 'thread', conversationId: id })} />
         </div>
       );
@@ -232,9 +235,9 @@ export function PersonalSpace({ query = '', initialConversationId, onOpenConvers
     return (
       <div className={p.body}>
         <div className={p.chips} role="toolbar" aria-label="Cá nhân">
-          <button type="button" className={p.chip} onClick={() => setView({ kind: 'friends' })}>👥 Bạn bè{home ? ` (${home.friendCount})` : ''}{home && home.incomingRequests > 0 ? <span className={p.badge} style={{ marginLeft: 6 }}>{home.incomingRequests}</span> : null}</button>
-          <button type="button" className={p.chip} onClick={() => setView({ kind: 'calendar' })}>📅 Lịch</button>
-          <button type="button" className={p.chip} onClick={() => setView({ kind: 'diary' })}>📔 Nhật ký</button>
+          <button type="button" className={p.chip} onClick={() => setView({ kind: 'friends' })}><Users size={14} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Bạn bè{home ? ` (${home.friendCount})` : ''}{home && home.incomingRequests > 0 ? <span className={p.badge} style={{ marginLeft: 6 }}>{home.incomingRequests}</span> : null}</button>
+          <button type="button" className={p.chip} onClick={() => setView({ kind: 'calendar' })}><Calendar size={14} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Lịch</button>
+          <button type="button" className={p.chip} onClick={() => setView({ kind: 'diary' })}><Notebook size={14} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Nhật ký</button>
         </div>
         {error ? <p className={p.err} role="alert">{error}</p> : null}
         {!home && !error ? <p className={p.mut}>Đang tải…</p> : null}
@@ -262,7 +265,7 @@ export function PersonalSpace({ query = '', initialConversationId, onOpenConvers
 export function PersonalPortalPage({ conversationId, navigate }: { readonly conversationId?: string; readonly navigate: (path: string) => void }) {
   return (
     <main className={p.page}>
-      <PersonalTop title={`👨‍👩‍👧 ${CONNECT_PERSONAL_SPACE_NAME}`} onBack={() => navigate('/')} />
+      <PersonalTop title={<><Users size={16} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> {CONNECT_PERSONAL_SPACE_NAME}</>} onBack={() => navigate('/')} />
       <PersonalSpace initialConversationId={conversationId} />
     </main>
   );

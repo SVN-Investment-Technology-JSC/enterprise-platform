@@ -1,6 +1,7 @@
 'use client';
 
 import { CONNECT_CALL_SETTINGS_LIMITS, type ConnectCallSettings } from '@enterprise-platform/contracts-connect';
+import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { useEffect, useState } from 'react';
 import { Hint } from '../ui-parts';
 import ui from '../ui.module.css';
@@ -56,13 +57,14 @@ export function StaffCallSettingsSection({ api = staffMeetingsApi }: { readonly 
       </label>
       <label className={ui.field}>
         <span className={ui.label}>Nhắc trước giờ họp</span>
-        <select className={ui.input} value={value.meetingReminderMinutes} onChange={(e) => save({ meetingReminderMinutes: Number(e.target.value) })}>
-          {[...new Set([...REMINDERS, value.meetingReminderMinutes])].sort((a, b) => a - b).map((m) => (
-            <option key={m} value={m}>
-              {reminderLabel(m)}
-            </option>
-          ))}
-        </select>
+        <SearchableSelect
+          searchInDropdown
+          hideDropdownSearch
+          clearable={false}
+          options={[...new Set([...REMINDERS, value.meetingReminderMinutes])].sort((a, b) => a - b).map((m) => ({ value: String(m), label: reminderLabel(m) }))}
+          value={String(value.meetingReminderMinutes)}
+          onChange={(v) => save({ meetingReminderMinutes: Number(v) })}
+        />
       </label>
       <label className={ui.field}>
         <span className={ui.label}>Lên lịch xa nhất (ngày)</span>
@@ -70,13 +72,14 @@ export function StaffCallSettingsSection({ api = staffMeetingsApi }: { readonly 
       </label>
       <label className={ui.field}>
         <span className={ui.label}>Thời lượng họp mặc định</span>
-        <select className={ui.input} value={value.meetingDefaultMinutes} onChange={(e) => save({ meetingDefaultMinutes: Number(e.target.value) })}>
-          {[...new Set([15, 30, 45, 60, 90, 120, 180, value.meetingDefaultMinutes])].sort((a, b) => a - b).map((m) => (
-            <option key={m} value={m}>
-              {m} phút
-            </option>
-          ))}
-        </select>
+        <SearchableSelect
+          searchInDropdown
+          hideDropdownSearch
+          clearable={false}
+          options={[...new Set([15, 30, 45, 60, 90, 120, 180, value.meetingDefaultMinutes])].sort((a, b) => a - b).map((m) => ({ value: String(m), label: `${m} phút` }))}
+          value={String(value.meetingDefaultMinutes)}
+          onChange={(v) => save({ meetingDefaultMinutes: Number(v) })}
+        />
       </label>
       <label className={ui.switchRow}>
         <input type="checkbox" checked={value.meetingSummaryCard} onChange={(e) => save({ meetingSummaryCard: e.target.checked })} /> Gửi thẻ "Biên bản họp" vào cuộc trò chuyện sau mỗi phiên họp

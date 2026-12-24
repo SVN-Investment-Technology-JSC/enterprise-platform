@@ -21,6 +21,8 @@ import {
   type ConnectStorageSummary,
 } from '@enterprise-platform/contracts-connect';
 import { DeleteConversationDialog } from '@enterprise-platform/feature-chat';
+import { SearchableSelect } from '@enterprise-platform/shared-ui';
+import { Bell, Building2, Camera, Download, Fingerprint, Globe, HardDrive, Headphones, Image as ImageIcon, KeyRound, Lock, MessageCircle, Mic, Monitor, Paperclip, Phone, PhoneIncoming, QrCode, ScrollText, ShieldCheck, Smartphone, Star, Trash2, Upload, User, UserPlus, Video, Volume2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { accountApi, companySettingsApi } from './account-settings-api';
 import { customerApi } from './connect-api';
@@ -95,7 +97,7 @@ function Switch({ label, checked, disabled, onChange }: { label: string; checked
   );
 }
 
-function Row({ icon, label, hint, value, onOpen, danger, disabled, children }: { icon?: string; label: ReactNode; hint?: ReactNode; value?: ReactNode; onOpen?: () => void; danger?: boolean; disabled?: boolean; children?: ReactNode }) {
+function Row({ icon, label, hint, value, onOpen, danger, disabled, children }: { icon?: ReactNode; label: ReactNode; hint?: ReactNode; value?: ReactNode; onOpen?: () => void; danger?: boolean; disabled?: boolean; children?: ReactNode }) {
   const body = (
     <>
       {icon ? <span aria-hidden="true">{icon}</span> : null}
@@ -218,24 +220,24 @@ export function CustomerSettings(props: CustomerSettingsProps) {
           <button type="button" className={s.link} style={{ justifySelf: 'start' }} onClick={() => setPage('profile')}>{t('settings.editProfile')}</button>
         </div>
       </div>
-      <Row icon="👤" label={t('settings.profile')} onOpen={() => setPage('profile')} />
-      <Row icon="🔒" label={t('settings.security')} onOpen={() => setPage('security')} />
-      <Row icon="💬" label={t('settings.privacy')} onOpen={() => setPage('privacy')} />
-      {props.onOpenSaved ? <Row icon="⭐" label={t('settings.savedMessages')} onOpen={props.onOpenSaved} /> : null}
-      <Row icon="📞" label={t('settings.calls')} onOpen={() => setPage('calls')} />
-      <Row icon="🔔" label={t('settings.notifications')} onOpen={() => setPage('notifications')} />
-      <Row icon="💾" label={t('settings.storage')} onOpen={() => setPage('storage')} />
-      <Row icon="🌐" label={t('settings.language', { lang: CX_LANG_NAMES[props.lang] })} onOpen={() => setPage('language')} />
+      <Row icon={<User size={18} />} label={t('settings.profile')} onOpen={() => setPage('profile')} />
+      <Row icon={<Lock size={18} />} label={t('settings.security')} onOpen={() => setPage('security')} />
+      <Row icon={<MessageCircle size={18} />} label={t('settings.privacy')} onOpen={() => setPage('privacy')} />
+      {props.onOpenSaved ? <Row icon={<Star size={18} />} label={t('settings.savedMessages')} onOpen={props.onOpenSaved} /> : null}
+      <Row icon={<Phone size={18} />} label={t('settings.calls')} onOpen={() => setPage('calls')} />
+      <Row icon={<Bell size={18} />} label={t('settings.notifications')} onOpen={() => setPage('notifications')} />
+      <Row icon={<HardDrive size={18} />} label={t('settings.storage')} onOpen={() => setPage('storage')} />
+      <Row icon={<Globe size={18} />} label={t('settings.language', { lang: CX_LANG_NAMES[props.lang] })} onOpen={() => setPage('language')} />
       {account ? (
         <>
-          <Row icon="📜" label={t('settings.terms')} onOpen={() => setPage('terms')} value={account.terms.acceptedVersion !== account.terms.version ? <span className={s.badge}>!</span> : undefined} />
-          <Row icon="🔑" label={t('settings.loginMethods')} onOpen={() => setPage('methods')} />
-          <Row icon="🗑" label={t('settings.deleteAccount')} onOpen={() => setPage('delete')} danger />
+          <Row icon={<ScrollText size={18} />} label={t('settings.terms')} onOpen={() => setPage('terms')} value={account.terms.acceptedVersion !== account.terms.version ? <span className={s.badge}>!</span> : undefined} />
+          <Row icon={<KeyRound size={18} />} label={t('settings.loginMethods')} onOpen={() => setPage('methods')} />
+          <Row icon={<Trash2 size={18} />} label={t('settings.deleteAccount')} onOpen={() => setPage('delete')} danger />
         </>
       ) : (
         <>
-          <Row icon="🆕" label={t('settings.createAccount')} hint={t('settings.createAccountHint')} onOpen={() => setPage('claim')} />
-          {props.onOtherCompany ? <Row icon="🏢" label={t('settings.otherCompany')} onOpen={props.onOtherCompany} /> : null}
+          <Row icon={<UserPlus size={18} />} label={t('settings.createAccount')} hint={t('settings.createAccountHint')} onOpen={() => setPage('claim')} />
+          {props.onOtherCompany ? <Row icon={<Building2 size={18} />} label={t('settings.otherCompany')} onOpen={props.onOtherCompany} /> : null}
         </>
       )}
       <LogoutButton onLogout={props.onLogout} />
@@ -348,7 +350,7 @@ function ProfilePage(props: CustomerSettingsProps & { onBack: () => void }) {
           <CxAvatar seed={account?.id ?? props.me?.id ?? name} name={name} src={avatar} size={90} />
         </div>
         <button type="button" className={`${s.btn} ${s.btnOutline}`} style={{ padding: '6px 14px' }} disabled={!account || busy} aria-expanded={photoMenu} onClick={() => setPhotoMenu((v) => !v)}>
-          <span aria-hidden="true">📷</span> {t('profile.changePhoto')}
+          <Camera size={16} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> {t('profile.changePhoto')}
         </button>
         {photoMenu ? (
           <div className={s.photoMenu}>
@@ -401,12 +403,12 @@ function SecurityPage(props: CustomerSettingsProps & { onBack: () => void; onDev
   return (
     <Page title={t('security.title')} onBack={props.onBack}>
       {account ? <AccountPasswordForm needsCurrent={account.account.hasPassword && !account.canResetPasswordWithoutCurrent} /> : null}
-      <Row icon="🔐" label={t('security.otp')} hint={t('security.otpUnavailable')}>
+      <Row icon={<ShieldCheck size={18} />} label={t('security.otp')} hint={t('security.otpUnavailable')}>
         <Switch label={t('security.otp')} checked={false} disabled onChange={() => undefined} />
       </Row>
-      <Row icon="🧬" label={t('security.biometric')} value={<span className={s.mut}>{t('security.biometricWeb')}</span>} />
-      <Row icon="📱" label={t('security.devices', { n: devices ?? '…' })} onOpen={props.onDevices} />
-      {!account ? <Row icon="🆕" label={t('settings.createAccount')} hint={t('settings.createAccountHint')} onOpen={props.onClaim} /> : null}
+      <Row icon={<Fingerprint size={18} />} label={t('security.biometric')} value={<span className={s.mut}>{t('security.biometricWeb')}</span>} />
+      <Row icon={<Smartphone size={18} />} label={t('security.devices', { n: devices ?? '…' })} onOpen={props.onDevices} />
+      {!account ? <Row icon={<UserPlus size={18} />} label={t('settings.createAccount')} hint={t('settings.createAccountHint')} onOpen={props.onClaim} /> : null}
       <p className={s.mut} style={{ whiteSpace: 'normal' }}>{t('security.note')}</p>
     </Page>
   );
@@ -480,7 +482,7 @@ function DevicesList({ account, hasTenant }: { account: boolean; hasTenant: bool
   return (
     <div>
       {(rows ?? []).map((row) => (
-        <Row key={row.id} icon={row.platform === 'web' ? '💻' : '📱'} label={<>{row.deviceLabel ?? row.platform} {row.current ? <span className={s.mut}>{t('security.thisDevice')}</span> : null}</>} hint={row.userAgent.slice(0, 80)}>
+        <Row key={row.id} icon={row.platform === 'web' ? <Monitor size={18} /> : <Smartphone size={18} />} label={<>{row.deviceLabel ?? row.platform} {row.current ? <span className={s.mut}>{t('security.thisDevice')}</span> : null}</>} hint={row.userAgent.slice(0, 80)}>
           {!row.current ? <button type="button" className={s.link} onClick={() => void revoke(row.id)}>{t('security.revoke')}</button> : null}
         </Row>
       ))}
@@ -551,9 +553,18 @@ function PrivacyPage(props: CustomerSettingsProps & { onBack: () => void }) {
       <Row label={t('privacy.readAll')} onOpen={() => (unread > 1 ? setConfirmReadAll(true) : void readAll())} disabled={!props.tenantCode} />
       <b>{t('privacy.keep')}</b>
       <Row label={t('privacy.history')}>
-        <select className={s.select} aria-label={t('privacy.history')} value={privacy.historyRetention} disabled={locked} onChange={(e) => void update({ historyRetention: e.target.value as ConnectHistoryRetention })}>
-          {CONNECT_HISTORY_RETENTIONS.map((value) => <option key={value} value={value}>{CONNECT_HISTORY_RETENTION_LABELS[value]}</option>)}
-        </select>
+        <SearchableSelect
+          style={{ width: 180, marginLeft: 'auto' }}
+          height={32}
+          dropdownMinWidth={180}
+          searchInDropdown
+          hideDropdownSearch
+          clearable={false}
+          options={CONNECT_HISTORY_RETENTIONS.map((value) => ({ value, label: CONNECT_HISTORY_RETENTION_LABELS[value] }))}
+          value={privacy.historyRetention}
+          disabled={locked}
+          onChange={(v) => void update({ historyRetention: v as ConnectHistoryRetention })}
+        />
       </Row>
       <Row label={t('privacy.autoSave')} hint={t('privacy.autoSaveWeb')}><Switch label={t('privacy.autoSave')} checked={privacy.autoSaveMedia} disabled onChange={() => undefined} /></Row>
       <Row label={t('privacy.export')} onOpen={() => setExporting((v) => !v)} disabled={!props.tenantCode || !allowed.export} />
@@ -571,25 +582,50 @@ function PrivacyPage(props: CustomerSettingsProps & { onBack: () => void }) {
       ) : null}
       <b>{t('privacy.delete')}</b>
       <Row label={t('privacy.autoDelete')} hint={allowed.autoDelete ? undefined : t('privacy.autoDeleteOff')}>
-        <select className={s.select} aria-label={t('privacy.autoDelete')} value={privacy.autoDelete} disabled={locked || (!allowed.autoDelete && privacy.autoDelete === 'off')} onChange={(e) => void update({ autoDelete: e.target.value as ConnectAutoDelete })}>
-          {CONNECT_AUTO_DELETES.map((value) => <option key={value} value={value} disabled={value !== 'off' && !allowed.autoDelete}>{CONNECT_AUTO_DELETE_LABELS[value]}</option>)}
-        </select>
+        <SearchableSelect
+          style={{ width: 180, marginLeft: 'auto' }}
+          height={32}
+          dropdownMinWidth={180}
+          searchInDropdown
+          hideDropdownSearch
+          clearable={false}
+          options={CONNECT_AUTO_DELETES.map((value) => ({ value, label: CONNECT_AUTO_DELETE_LABELS[value], disabled: value !== 'off' && !allowed.autoDelete }))}
+          value={privacy.autoDelete}
+          disabled={locked || (!allowed.autoDelete && privacy.autoDelete === 'off')}
+          onChange={(v) => void update({ autoDelete: v as ConnectAutoDelete })}
+        />
       </Row>
       <Row label={t('privacy.clearAll')} onOpen={() => setConfirmClear(true)} danger disabled={!props.tenantCode} />
       <p className={s.mut} style={{ whiteSpace: 'normal' }}>{t('privacy.policy')}</p>
       <b>{t('privacy.other')}</b>
       <Row label={t('privacy.discoverable')}><Switch label={t('privacy.discoverable')} checked={privacy.discoverableByPhone} disabled={locked} onChange={(v) => void update({ discoverableByPhone: v })} /></Row>
       <Row label={t('privacy.friendRequests')}>
-        <select className={s.select} aria-label={t('privacy.friendRequests')} value={privacy.friendRequests} disabled={locked} onChange={(e) => void update({ friendRequests: e.target.value as ConnectAccountPrivacy['friendRequests'] })}>
-          <option value="everyone">{t('privacy.friendEveryone')}</option>
-          <option value="nobody">{t('privacy.friendNobody')}</option>
-        </select>
+        <SearchableSelect
+          style={{ width: 180, marginLeft: 'auto' }}
+          height={32}
+          dropdownMinWidth={180}
+          searchInDropdown
+          hideDropdownSearch
+          clearable={false}
+          options={[{ value: 'everyone', label: t('privacy.friendEveryone') }, { value: 'nobody', label: t('privacy.friendNobody') }]}
+          value={privacy.friendRequests}
+          disabled={locked}
+          onChange={(v) => void update({ friendRequests: v as ConnectAccountPrivacy['friendRequests'] })}
+        />
       </Row>
       <Row label={t('privacy.diary')}>
-        <select className={s.select} aria-label={t('privacy.diary')} value={privacy.diaryDefaultVisibility} disabled={locked} onChange={(e) => void update({ diaryDefaultVisibility: e.target.value as ConnectAccountPrivacy['diaryDefaultVisibility'] })}>
-          <option value="private">{t('privacy.diaryPrivate')}</option>
-          <option value="community">{t('privacy.diaryCommunity')}</option>
-        </select>
+        <SearchableSelect
+          style={{ width: 180, marginLeft: 'auto' }}
+          height={32}
+          dropdownMinWidth={180}
+          searchInDropdown
+          hideDropdownSearch
+          clearable={false}
+          options={[{ value: 'private', label: t('privacy.diaryPrivate') }, { value: 'community', label: t('privacy.diaryCommunity') }]}
+          value={privacy.diaryDefaultVisibility}
+          disabled={locked}
+          onChange={(v) => void update({ diaryDefaultVisibility: v as ConnectAccountPrivacy['diaryDefaultVisibility'] })}
+        />
       </Row>
       <Row label={t('privacy.online')}><Switch label={t('privacy.online')} checked={privacy.showOnlineStatus} disabled={locked} onChange={(v) => void update({ showOnlineStatus: v })} /></Row>
       <Status {...status} />
@@ -662,15 +698,15 @@ function CallsPage({ onBack, hasTenant, onOpenMeetings }: { onBack: () => void; 
   };
   return (
     <Page title={t('calls.title')} onBack={onBack}>
-      {onOpenMeetings ? <Row icon="📹" label={t('calls.meetings')} onOpen={onOpenMeetings} /> : null}
-      <Row icon="🎤" label={t('calls.mic')}><Switch label={t('calls.mic')} checked={prefs.micOnJoin} onChange={(v) => { set({ micOnJoin: v }); saveServer({ micOn: v }); }} /></Row>
-      <Row icon="📹" label={t('calls.camera')}><Switch label={t('calls.camera')} checked={prefs.cameraOnJoin} onChange={(v) => { set({ cameraOnJoin: v }); saveServer({ cameraOn: v }); }} /></Row>
-      <Row icon="🔔" label={t('calls.ringtone')}><Switch label={t('calls.ringtone')} checked={prefs.ringtone} onChange={(v) => set({ ringtone: v })} /></Row>
+      {onOpenMeetings ? <Row icon={<Video size={18} />} label={t('calls.meetings')} onOpen={onOpenMeetings} /> : null}
+      <Row icon={<Mic size={18} />} label={t('calls.mic')}><Switch label={t('calls.mic')} checked={prefs.micOnJoin} onChange={(v) => { set({ micOnJoin: v }); saveServer({ micOn: v }); }} /></Row>
+      <Row icon={<Video size={18} />} label={t('calls.camera')}><Switch label={t('calls.camera')} checked={prefs.cameraOnJoin} onChange={(v) => { set({ cameraOnJoin: v }); saveServer({ cameraOn: v }); }} /></Row>
+      <Row icon={<Bell size={18} />} label={t('calls.ringtone')}><Switch label={t('calls.ringtone')} checked={prefs.ringtone} onChange={(v) => set({ ringtone: v })} /></Row>
       {server ? (
         <>
-          <Row icon="📲" label={t('calls.receive')} hint={t('calls.receiveHint')}><Switch label={t('calls.receive')} checked={server.ringEnabled} onChange={(v) => saveServer({ ringEnabled: v })} /></Row>
-          <Row icon="🔊" label={t('calls.speaker')}><Switch label={t('calls.speaker')} checked={server.speakerOn} onChange={(v) => saveServer({ speakerOn: v })} /></Row>
-          <Row icon="🎧" label={t('calls.noise')}><Switch label={t('calls.noise')} checked={server.noiseSuppression} onChange={(v) => saveServer({ noiseSuppression: v })} /></Row>
+          <Row icon={<PhoneIncoming size={18} />} label={t('calls.receive')} hint={t('calls.receiveHint')}><Switch label={t('calls.receive')} checked={server.ringEnabled} onChange={(v) => saveServer({ ringEnabled: v })} /></Row>
+          <Row icon={<Volume2 size={18} />} label={t('calls.speaker')}><Switch label={t('calls.speaker')} checked={server.speakerOn} onChange={(v) => saveServer({ speakerOn: v })} /></Row>
+          <Row icon={<Headphones size={18} />} label={t('calls.noise')}><Switch label={t('calls.noise')} checked={server.noiseSuppression} onChange={(v) => saveServer({ noiseSuppression: v })} /></Row>
         </>
       ) : null}
       <Status error={error} />
@@ -694,11 +730,11 @@ function StoragePage({ hasTenant, tenantName, onBack }: { hasTenant: boolean; te
       {summary ? (
         <>
           <b>{tenantName}</b>
-          <Row icon="⬆" label={t('storage.sent')} value={t('storage.files', { n: summary.sentCount, size: formatSize(summary.sentBytes) })} />
-          <Row icon="⬇" label={t('storage.received')} value={t('storage.files', { n: summary.receivedCount, size: formatSize(summary.receivedBytes) })} />
+          <Row icon={<Upload size={18} />} label={t('storage.sent')} value={t('storage.files', { n: summary.sentCount, size: formatSize(summary.sentBytes) })} />
+          <Row icon={<Download size={18} />} label={t('storage.received')} value={t('storage.files', { n: summary.receivedCount, size: formatSize(summary.receivedBytes) })} />
           {summary.items.length === 0 ? <p className={s.notice}>{t('storage.empty')}</p> : null}
           {summary.items.map((item) => (
-            <Row key={item.attachmentId} icon={item.isImage ? '🖼' : '📎'} label={item.fileName} hint={`${item.direction === 'sent' ? t('storage.sent') : t('storage.received')} · ${item.conversationTitle} · ${new Date(item.createdAt).toLocaleDateString('vi-VN')}`} value={formatSize(item.sizeBytes)} />
+            <Row key={item.attachmentId} icon={item.isImage ? <ImageIcon size={18} /> : <Paperclip size={18} />} label={item.fileName} hint={`${item.direction === 'sent' ? t('storage.sent') : t('storage.received')} · ${item.conversationTitle} · ${new Date(item.createdAt).toLocaleDateString('vi-VN')}`} value={formatSize(item.sizeBytes)} />
           ))}
           {summary.truncated ? <p className={s.mut}>{t('storage.more')}</p> : null}
         </>
@@ -760,10 +796,10 @@ function MethodsPage({ onBack }: { onBack: () => void }) {
       <Status error={error} />
       {methods ? (
         <>
-          <Row icon="🔑" label={t('methods.password')} value={state(methods.password)} />
-          <Row icon="🔐" label={t('methods.otp')} hint={methods.otpAvailable ? undefined : t('security.otpUnavailable')} value={state(methods.otpAvailable)} />
-          <Row icon="📷" label={t('methods.qr')} value={state(methods.qrPairing)} />
-          <Row icon="🧬" label={t('methods.biometric')} value={state(methods.biometricDevices.length > 0)} />
+          <Row icon={<KeyRound size={18} />} label={t('methods.password')} value={state(methods.password)} />
+          <Row icon={<ShieldCheck size={18} />} label={t('methods.otp')} hint={methods.otpAvailable ? undefined : t('security.otpUnavailable')} value={state(methods.otpAvailable)} />
+          <Row icon={<QrCode size={18} />} label={t('methods.qr')} value={state(methods.qrPairing)} />
+          <Row icon={<Fingerprint size={18} />} label={t('methods.biometric')} value={state(methods.biometricDevices.length > 0)} />
           {methods.biometricDevices.map((device) => <Row key={device.sessionId} label={device.deviceLabel} hint={new Date(device.enabledAt).toLocaleDateString('vi-VN')} />)}
         </>
       ) : null}

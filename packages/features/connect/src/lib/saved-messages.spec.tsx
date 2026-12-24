@@ -36,7 +36,7 @@ describe('Tin nhắn đã lưu', () => {
     expect(screen.getByText('Đơn SO-1042 đã xuất kho')).toBeTruthy();
     expect(screen.getByText(/Chị Lan/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Xem thêm' }));
-    expect(await screen.findByText('📎 HoaDon_2210.pdf')).toBeTruthy();
+    expect(await screen.findByText('HoaDon_2210.pdf')).toBeTruthy();
     expect(saved).toHaveBeenLastCalledWith({ conversationId: undefined, before: 'm1' });
     // Tin của chính mình ghi "Bạn".
     expect(screen.getByText(/· Bạn ·/)).toBeTruthy();
@@ -60,7 +60,7 @@ describe('Tin nhắn đã lưu', () => {
     expect(messageExcerpt({ body: 'x', attachments: [], kind: 'text', isDeleted: true } as never)).toBe('Tin nhắn đã bị thu hồi');
     expect(messageExcerpt({ body: '', attachments: [], kind: 'erp_card', isDeleted: false, erpCard: { code: 'SO-1042', title: 'Đơn hàng' } } as never)).toBe('SO-1042 Đơn hàng');
     expect(messageExcerpt({ body: '[Nhãn dán]', attachments: [], kind: 'text', sticker: 'noto-1f600', isDeleted: false } as never)).toBe('[Nhãn dán]');
-    expect(messageExcerpt({ body: '', attachments: [{}, {}], kind: 'text', isDeleted: false } as never)).toBe('📎 2 tệp đính kèm');
+    expect(messageExcerpt({ body: '', attachments: [{}, {}], kind: 'text', isDeleted: false } as never)).toBe('2 tệp đính kèm');
   });
 });
 

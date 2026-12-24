@@ -13,7 +13,7 @@ import {
   isMutedNow,
   useDraftTexts,
 } from '@enterprise-platform/feature-chat';
-import { Download, Lock, LogIn, MessageCircle, MonitorSmartphone, ShieldCheck, Smartphone } from 'lucide-react';
+import { Download, Lock, LogIn, MessageCircle, MonitorSmartphone, Package, ShieldCheck, Smartphone, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { accountApi } from './account-settings-api';
 import { accountAuthApi } from './account-auth-api';
@@ -694,7 +694,7 @@ function PortalShell({ tenantCode, initialConversationId, initialOrderId, initia
     <>
       <button type="button" className={`${cxs.topButton} ${cxs.plus}`} aria-label={t('shell.new')} aria-haspopup="menu" aria-expanded={plusOpen} data-cx-menu-toggle="" onClick={() => setPlusOpen((v) => !v)}>＋</button>
       <CxMenu label={t('shell.new')} open={plusOpen} onClose={() => setPlusOpen(false)}>
-        <CxMenuItem icon="💬" disabled={!inCompany} onSelect={() => { setPlusOpen(false); setStaffPicker(true); }}>{t('shell.messageStaff')}</CxMenuItem>
+        <CxMenuItem icon={<MessageCircle size={16} />} disabled={!inCompany} onSelect={() => { setPlusOpen(false); setStaffPicker(true); }}>{t('shell.messageStaff')}</CxMenuItem>
         {extraItems.map((item) => (
           <CxMenuItem key={item.key} icon={item.icon} onSelect={() => { setPlusOpen(false); item.onSelect(portal); }}>{item.label}</CxMenuItem>
         ))}
@@ -733,7 +733,7 @@ function PortalShell({ tenantCode, initialConversationId, initialOrderId, initia
     content = (inCompany ? slots?.ordersTab : undefined) ?? (
       <div className={cxs.page}>
         <CxTopBar title={t('tab.orders')} subtitle={inCompany ? tenantName : undefined} />
-        <CxEmpty icon="📦">{inCompany ? t('shell.ordersEmpty') : t('shell.pickCompany')}</CxEmpty>
+        <CxEmpty icon={<Package size={34} />}>{inCompany ? t('shell.ordersEmpty') : t('shell.pickCompany')}</CxEmpty>
       </div>
     );
   } else if (tab === 'contacts') {
@@ -787,7 +787,7 @@ function PortalShell({ tenantCode, initialConversationId, initialOrderId, initia
       <div className={cxs.page}>
         {topBar}
         {tools}
-        <div className={cxs.page}>{slots?.personalSpace ?? <CxEmpty icon="👨‍👩‍👧" title={t('shell.personal')}>{t('shell.personalEmpty')}</CxEmpty>}</div>
+        <div className={cxs.page}>{slots?.personalSpace ?? <CxEmpty icon={<Users size={34} />} title={t('shell.personal')}>{t('shell.personalEmpty')}</CxEmpty>}</div>
       </div>
     );
   } else if (!inCompany) {

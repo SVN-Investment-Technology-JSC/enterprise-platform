@@ -72,7 +72,7 @@ describe('Vỏ cổng khách: Công việc theo doanh nghiệp của tài khoả
     expect(await screen.findByText('Hệ thống điện mặt trời mái nhà…')).toBeTruthy();
     expect(screen.getByRole('tab', { name: /Công việc/ }).getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('tab', { name: /Cá nhân/ })).toBeTruthy();
-    expect(screen.getByPlaceholderText('🔍 Tìm kiếm hội thoại, đơn hàng...')).toBeTruthy();
+    expect(screen.getByPlaceholderText('Tìm kiếm hội thoại, đơn hàng...')).toBeTruthy();
     fireEvent.change(screen.getByRole('textbox', { name: 'Tìm kiếm hội thoại, đơn hàng' }), { target: { value: 'savina' } });
     expect(screen.queryByText('Hệ thống điện mặt trời mái nhà…')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'SAVINA, 1 tin chưa đọc' }));
@@ -124,7 +124,7 @@ describe('Vỏ cổng khách: danh sách kênh (mẫu màn 3), menu ＋, tab', (
     expect(within(screen.getByRole('button', { name: /^Nhóm nội bộ Minh Phát/ })).getByText('Nhóm của tôi')).toBeTruthy();
     expect(within(screen.getByRole('button', { name: /^Kế toán – Công nợ/ })).queryByText('Kênh chính')).toBeNull();
     expect(screen.getByText('Tin nhắn')).toBeTruthy();
-    expect(nav().getAllByRole('button').map((b) => b.textContent?.replace(/\d+/g, '').trim())).toEqual(['💬Chat', '📦Đơn hàng', '👥Danh bạ', '⚙Cài đặt']);
+    expect(nav().getAllByRole('button').map((b) => b.textContent?.replace(/\d+/g, '').trim())).toEqual(['Chat', 'Đơn hàng', 'Danh bạ', 'Cài đặt']);
     expect(nav().getByRole('button', { name: /Chat/ }).getAttribute('aria-current')).toBe('page');
   });
 
@@ -141,7 +141,7 @@ describe('Vỏ cổng khách: danh sách kênh (mẫu màn 3), menu ＋, tab', (
     );
     await screen.findByText('Chị Lan: Đơn SO-1042 đã xuất kho');
     fireEvent.click(screen.getByRole('button', { name: 'Tạo mới' }));
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['💬Nhắn nhân viên…', 'Tạo nhóm', 'Mời đồng nghiệp']);
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Nhắn nhân viên…', 'Tạo nhóm', 'Mời đồng nghiệp']);
     fireEvent.click(screen.getByRole('menuitem', { name: /Tạo nhóm/ }));
     expect(created).toEqual(['group:abc']);
     fireEvent.click(screen.getByRole('button', { name: 'Tạo mới' }));

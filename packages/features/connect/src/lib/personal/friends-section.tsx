@@ -1,6 +1,7 @@
 'use client';
 
 import type { ConnectFriendInviteLink, ConnectPersonalFriendsResponse } from '@enterprise-platform/contracts-connect';
+import { Link2, Phone, QrCode, Search, Share2 } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { copyText, useQr } from '../ui-parts';
 import { portalUrl, shareInvite } from '../w3-api';
@@ -51,8 +52,8 @@ export function AddFriendSheet({ meName, onClose, onChanged }: { readonly meName
       <PersonalTop title="Thêm bạn bè" onBack={onClose} />
       <div className={p.body}>
         <div className={p.seg} role="tablist">
-          <button type="button" role="tab" aria-selected={tab === 'phone'} className={tab === 'phone' ? p.segOn : ''} onClick={() => setTab('phone')}>📞 Số điện thoại</button>
-          <button type="button" role="tab" aria-selected={tab === 'qr'} className={tab === 'qr' ? p.segOn : ''} onClick={() => setTab('qr')}>🔳 QR / link</button>
+          <button type="button" role="tab" aria-selected={tab === 'phone'} className={tab === 'phone' ? p.segOn : ''} onClick={() => setTab('phone')}><Phone size={14} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Số điện thoại</button>
+          <button type="button" role="tab" aria-selected={tab === 'qr'} className={tab === 'qr' ? p.segOn : ''} onClick={() => setTab('qr')}><QrCode size={14} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> QR / link</button>
         </div>
         {tab === 'phone' ? (
           <form onSubmit={send} noValidate>
@@ -67,10 +68,10 @@ export function AddFriendSheet({ meName, onClose, onChanged }: { readonly meName
           <div className={p.center}>
             {qr ? <img className={p.qr} src={qr} alt="QR kết bạn" width={150} height={150} /> : <span className={p.qr} aria-hidden="true" />}
             {link ? <div className={p.mut}>{link.shortCode ? `Mã: ${link.shortCode}` : url}</div> : null}
-            <button type="button" className={p.btn} disabled={!link} onClick={() => void copyText(url).then((ok) => setNotice({ text: ok ? 'Đã sao chép link.' : url, error: false }))}>🔗 Sao chép link</button>
-            <button type="button" className={`${p.btn} ${p.btnO}`} disabled={!link} onClick={() => link && void shareInvite({ title: 'Kết bạn trên SVN Connect', text: link.shareText, url })}>📤 Chia sẻ Zalo / Messenger / SMS</button>
+            <button type="button" className={p.btn} disabled={!link} onClick={() => void copyText(url).then((ok) => setNotice({ text: ok ? 'Đã sao chép link.' : url, error: false }))}><Link2 size={15} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Sao chép link</button>
+            <button type="button" className={`${p.btn} ${p.btnO}`} disabled={!link} onClick={() => link && void shareInvite({ title: 'Kết bạn trên SVN Connect', text: link.shareText, url })}><Share2 size={15} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Chia sẻ Zalo / Messenger / SMS</button>
             <div className={p.card} style={{ textAlign: 'left', fontSize: 12 }}>
-              <b>🔎 Truy vết người mời</b>
+              <b><Search size={15} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Truy vết người mời</b>
               <br />Mã này do <b>{meName}</b> tạo.
               <br />Người mở link sẽ thành bạn của bạn và ghi nhận “Mời bởi {meName.split(/\s+/).pop()}”.
             </div>

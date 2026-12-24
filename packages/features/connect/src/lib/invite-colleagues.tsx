@@ -9,6 +9,8 @@ import {
   type ConnectPortalPermission,
   type CreateColleagueInviteResponse,
 } from '@enterprise-platform/contracts-connect';
+import { SearchableSelect } from '@enterprise-platform/shared-ui';
+import { Link2, Share2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { copyText, useQr } from './ui-parts';
 import { customerW3Api, portalUrl, shareInvite, shortName } from './w3-api';
@@ -94,8 +96,8 @@ export function InviteColleaguesSheet({ onClose }: { readonly onClose: () => voi
           {qr ? <img className={w3.qr} src={qr} alt="QR mời đồng nghiệp" width={166} height={166} /> : <span className={w3.qrEmpty} aria-hidden="true" />}
           <div className={w3.link}>{url ? url.replace(/^https?:\/\//, '') : 'Đang tạo link…'}</div>
           {invite?.invite.shortCode ? <div className={w3.mut}>Mã mời: <b>{invite.invite.shortCode}</b></div> : null}
-          <button type="button" className={w3.btn} disabled={!url || busy} onClick={() => void copyText(url).then((ok) => setMessage({ text: ok ? 'Đã sao chép link mời.' : 'Không sao chép được.', error: !ok }))}><span aria-hidden="true">🔗</span> Sao chép link</button>
-          <button type="button" className={`${w3.btn} ${w3.btnO}`} disabled={!url || busy} onClick={() => void shareInvite({ title: `Mời vào kênh ${options.tenantName}`, text: invite?.shareText ?? '', url })}><span aria-hidden="true">📤</span> Chia sẻ Zalo / Email</button>
+          <button type="button" className={w3.btn} disabled={!url || busy} onClick={() => void copyText(url).then((ok) => setMessage({ text: ok ? 'Đã sao chép link mời.' : 'Không sao chép được.', error: !ok }))}><Link2 size={15} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Sao chép link</button>
+          <button type="button" className={`${w3.btn} ${w3.btnO}`} disabled={!url || busy} onClick={() => void shareInvite({ title: `Mời vào kênh ${options.tenantName}`, text: invite?.shareText ?? '', url })}><Share2 size={15} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> Chia sẻ Zalo / Email</button>
           <div className={w3.options} style={{ marginTop: 8 }}>
             <span>Quyền người được mời:</span>
             {CONNECT_PORTAL_PERMISSIONS.map((permission) => {
@@ -108,9 +110,17 @@ export function InviteColleaguesSheet({ onClose }: { readonly onClose: () => voi
             })}
             <span>
               Hết hạn:{' '}
-              <select className={w3.select} aria-label="Hết hạn" value={hours} onChange={(e) => { setHours(Number(e.target.value)); setDirty(true); }}>
-                {options.expiryOptions.map((o) => <option key={o.hours} value={o.hours}>{o.label}</option>)}
-              </select>
+              <SearchableSelect
+                style={{ display: 'inline-flex', width: 140, verticalAlign: 'middle' }}
+                height={28}
+                dropdownMinWidth={140}
+                searchInDropdown
+                hideDropdownSearch
+                clearable={false}
+                options={options.expiryOptions.map((o) => ({ value: String(o.hours), label: o.label }))}
+                value={String(hours)}
+                onChange={(v) => { setHours(Number(v)); setDirty(true); }}
+              />
               {' · '}Duyệt trước khi vào:{' '}
               {options.approvalRequired ? <b>Bật</b> : (
                 <button type="button" className={w3.textBtn} aria-pressed={approval} onClick={() => { setApproval((v) => !v); setDirty(true); }}>{approval ? 'Bật' : 'Tắt'}</button>

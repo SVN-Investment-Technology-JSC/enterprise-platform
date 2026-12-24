@@ -2,7 +2,7 @@
 
 import type { ConnectStaffCapabilities, StaffCustomer, StaffInvitation } from '@enterprise-platform/contracts-connect';
 import { DeleteConversationDialog } from '@enterprise-platform/feature-chat';
-import { toast } from '@enterprise-platform/shared-ui';
+import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { Copy, Link2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { staffApi } from './connect-api';
@@ -160,9 +160,17 @@ export function StaffGroupLinks({ conversationId, caps }: { readonly conversatio
       ) : null}
       {created?.shortCode ? <ShortCodeLine code={created.shortCode} /> : null}
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-        <select className={ui.input} style={{ width: 'auto', flex: '0 0 auto', padding: '6px 8px' }} aria-label="Thời hạn link" value={hours} onChange={(e) => setHours(Number(e.target.value))}>
-          {LINK_DURATIONS.map((d) => <option key={d.hours} value={d.hours}>{d.label}</option>)}
-        </select>
+        <SearchableSelect
+          style={{ flex: '0 0 auto', width: 160 }}
+          height={32}
+          dropdownMinWidth={160}
+          searchInDropdown
+          hideDropdownSearch
+          clearable={false}
+          options={LINK_DURATIONS.map((d) => ({ value: String(d.hours), label: d.label }))}
+          value={String(hours)}
+          onChange={(v) => setHours(Number(v))}
+        />
         <button type="button" className={`${ui.btn} ${ui.sm}`} disabled={busy} onClick={() => void create()}>
           <Link2 size={14} /> {busy ? 'Đang tạo…' : 'Tạo link tham gia'}
         </button>

@@ -1,6 +1,7 @@
 'use client';
 
 import type { ConnectAccountCompany, ConnectConversationView } from '@enterprise-platform/contracts-connect';
+import { MessageCircle, Users } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useCxT } from './customer-i18n';
 import { CompanyList, CxAvatar, CxEmpty, CxTopBar, foldText } from './customer-shell';
@@ -62,7 +63,7 @@ export function CustomerContacts({
     <div className={s.page}>
       <CxTopBar title={t('contacts.title')} subtitle={tenantCode ? tenantName : undefined} />
       <div className={s.tools}>
-        <input className={s.search} type="text" inputMode="search" enterKeyHint="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={`🔍 ${t('shell.search')}`} aria-label={t('contacts.title')} autoComplete="off" />
+        <input className={s.search} type="text" inputMode="search" enterKeyHint="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={t('shell.search')} aria-label={t('contacts.title')} autoComplete="off" />
       </div>
       <div className={s.list}>
         {tenantCode ? (
@@ -78,7 +79,7 @@ export function CustomerContacts({
                       <b>{person.name}</b>
                       <span className={s.mut}>{tenantName}</span>
                     </span>
-                    <span className={s.mut} aria-hidden="true">💬</span>
+                    <span className={s.mut} aria-hidden="true"><MessageCircle size={16} /></span>
                   </button>
                 </div>
               ))}
@@ -90,7 +91,7 @@ export function CustomerContacts({
             <CompanyList companies={companies} query={query} onOpen={onOpenCompany} />
           </>
         ) : (
-          <CxEmpty icon="👥">{t('shell.noCompanies')}</CxEmpty>
+          <CxEmpty icon={<Users size={34} />}>{t('shell.noCompanies')}</CxEmpty>
         )}
         {colleaguesSection ? (
           <section aria-label={t('contacts.colleagues')}>

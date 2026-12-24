@@ -1,6 +1,7 @@
 'use client';
 
 import { CONNECT_CUSTOMER_TABS, CONNECT_CUSTOMER_THEME, type ConnectAccountCompany, type ConnectCustomerSpace, type ConnectCustomerTab } from '@enterprise-platform/contracts-connect';
+import { Briefcase, MessageCircle, Package, Settings, Users, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useCxT, type CxKey } from './customer-i18n';
 import s from './customer-shell.module.css';
@@ -71,7 +72,7 @@ export function CxAvatar({ seed, name, src, size = 36, text, brand }: { seed: st
   );
 }
 
-const TAB_ICONS: Readonly<Record<ConnectCustomerTab, string>> = { chat: '💬', orders: '📦', contacts: '👥', settings: '⚙' };
+const TAB_ICONS: Readonly<Record<ConnectCustomerTab, LucideIcon>> = { chat: MessageCircle, orders: Package, contacts: Users, settings: Settings };
 const TAB_KEYS: Readonly<Record<ConnectCustomerTab, CxKey>> = { chat: 'tab.chat', orders: 'tab.orders', contacts: 'tab.contacts', settings: 'tab.settings' };
 
 /** Vỏ: thanh tab (điện thoại: dưới; máy tính: dọc bên trái) + nội dung của tab đang chọn. */
@@ -80,13 +81,16 @@ export function CustomerShellFrame({ tab, onTab, threadOpen, unread, children }:
   return (
     <main className={s.shell} style={cxThemeStyle()} data-thread-open={threadOpen ? 'true' : undefined} data-cx-shell="">
       <nav className={s.nav} aria-label={t('shell.nav')}>
-        {CONNECT_CUSTOMER_TABS.map((key) => (
-          <button key={key} type="button" className={s.navItem} aria-current={tab === key ? 'page' : undefined} onClick={() => onTab(key)}>
-            <span className={s.navIcon} aria-hidden="true">{TAB_ICONS[key]}</span>
-            {key === 'chat' && unread > 0 ? <span className={s.navBadge} aria-hidden="true">{unread > 99 ? '99+' : unread}</span> : null}
-            <span>{t(TAB_KEYS[key])}</span>
-          </button>
-        ))}
+        {CONNECT_CUSTOMER_TABS.map((key) => {
+          const TabIcon = TAB_ICONS[key];
+          return (
+            <button key={key} type="button" className={s.navItem} aria-current={tab === key ? 'page' : undefined} onClick={() => onTab(key)}>
+              <span className={s.navIcon} aria-hidden="true"><TabIcon size={20} /></span>
+              {key === 'chat' && unread > 0 ? <span className={s.navBadge} aria-hidden="true">{unread > 99 ? '99+' : unread}</span> : null}
+              <span>{t(TAB_KEYS[key])}</span>
+            </button>
+          );
+        })}
       </nav>
       <section className={s.content}>{children}</section>
     </main>
@@ -153,10 +157,10 @@ export function CxChatTools({ query, onQuery, space, onSpace }: { query: string;
   const { t } = useCxT();
   return (
     <div className={s.tools}>
-      <input className={s.search} type="text" inputMode="search" enterKeyHint="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={`🔍 ${t('shell.search')}`} aria-label={t('shell.searchLabel')} autoComplete="off" />
+      <input className={s.search} type="text" inputMode="search" enterKeyHint="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={t('shell.search')} aria-label={t('shell.searchLabel')} autoComplete="off" />
       <div className={s.segments} role="tablist" aria-label={t('shell.spaces')}>
-        <button type="button" role="tab" className={s.segment} aria-selected={space === 'work'} onClick={() => onSpace('work')}><span aria-hidden="true">💼</span> {t('shell.work')}</button>
-        <button type="button" role="tab" className={s.segment} aria-selected={space === 'personal'} onClick={() => onSpace('personal')}><span aria-hidden="true">👨‍👩‍👧</span> {t('shell.personal')}</button>
+        <button type="button" role="tab" className={s.segment} aria-selected={space === 'work'} onClick={() => onSpace('work')}><Briefcase size={14} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> {t('shell.work')}</button>
+        <button type="button" role="tab" className={s.segment} aria-selected={space === 'personal'} onClick={() => onSpace('personal')}><Users size={14} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> {t('shell.personal')}</button>
       </div>
     </div>
   );
@@ -191,7 +195,7 @@ export function CompanyList({ companies, query, onOpen, busyCode }: { companies:
 }
 
 /** Trang trống có biểu tượng (Đơn hàng chưa có, Cá nhân chưa có...). */
-export function CxEmpty({ icon, title, children }: { icon: string; title?: ReactNode; children?: ReactNode }) {
+export function CxEmpty({ icon, title, children }: { icon: ReactNode; title?: ReactNode; children?: ReactNode }) {
   return (
     <div className={s.empty}>
       <span className={s.emptyIcon} aria-hidden="true">{icon}</span>
