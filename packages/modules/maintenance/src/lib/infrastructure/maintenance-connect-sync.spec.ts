@@ -13,6 +13,9 @@ const row = (over: Record<string, unknown> = {}) => ({
   connect_conversation_id: CHAT, connect_message_id: null, crm_customer_id: null, ...over,
 });
 
+/** Kiểu tham số DB mà các hàm đồng bộ nhận (pg có nhiều overload cho `query`; mock đơn giản nên ép kiểu qua đây cho khớp cả hai). */
+type SyncDb = Parameters<typeof writeIncidentConnectSync>[0] & Parameters<typeof writeMaintenanceOutbox>[0];
+
 /** DB giả: trả cột đã có / chưa có, dòng phiếu gắn chat hay không, ghi lại outbox. */
 function fakeDb(options: { ready: boolean; linked: boolean }) {
   const log: Array<{ sql: string; params: unknown[] }> = [];
@@ -25,7 +28,7 @@ function fakeDb(options: { ready: boolean; linked: boolean }) {
     }),
   };
   const outbox = () => log.filter((e) => e.sql.includes('outbox_events')).map((e) => ({ type: e.params[2] ?? e.params[3], payload: JSON.parse(String(e.params[3] ?? e.params[5])) }));
-  return { db, log, outbox };
+  return { db: db as unknown as SyncDb, log, outbox };
 }
 
 describe('Đồng bộ phiếu gắn chat khách (maintenance.incident.changed)', () => {
