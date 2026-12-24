@@ -1,6 +1,6 @@
 'use client';
 
-import { chatConversationNoticeTag, chatExternalNoticeTag, userAvatarUrl, type ChatConversationView, type MyProfile } from '@enterprise-platform/contracts-chat';
+import { chatConversationNoticeTag, chatExternalNoticeTag, isChatCompanyWide, userAvatarUrl, type ChatConversationView, type MyProfile } from '@enterprise-platform/contracts-chat';
 import type { CoreChatSignal } from '@enterprise-platform/contracts-realtime';
 import { toast, useRealtimeEvent, useRealtimeStatus } from '@enterprise-platform/shared-ui';
 import {
@@ -789,8 +789,11 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
  * Cuộc chưa có tin nào (vừa mở từ danh bạ, chưa nhắn) xếp sau mọi cuộc đã có tin, theo ngày tạo; trạng thái trực tuyến không ảnh hưởng thứ tự.
  */
 export function compareConversations(a: ChatConversationView, b: ChatConversationView): number {
-  if (a.kind === 'company' && b.kind !== 'company') return -1;
-  if (b.kind === 'company' && a.kind !== 'company') return 1;
+  // Cuộc 'company' cũ hoặc nhóm chung toàn công ty (`companyWide`).
+  const companyA = isChatCompanyWide(a);
+  const companyB = isChatCompanyWide(b);
+  if (companyA && !companyB) return -1;
+  if (companyB && !companyA) return 1;
   const pinned = comparePinned(a, b);
   if (pinned !== 0) return pinned;
   if (a.lastMessageAt && b.lastMessageAt) return b.lastMessageAt.localeCompare(a.lastMessageAt);

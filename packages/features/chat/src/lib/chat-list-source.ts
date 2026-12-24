@@ -1,4 +1,4 @@
-import type { ChatConversationView } from '@enterprise-platform/contracts-chat';
+import { isChatCompanyWide, type ChatConversationView } from '@enterprise-platform/contracts-chat';
 import type { ComponentType } from 'react';
 import { comparePinned } from './conversation-prefs';
 
@@ -93,7 +93,7 @@ export function mergeChatRows(conversations: readonly ChatConversationView[], ex
   if (!byTime || external.length === 0) return rows;
   const key = (row: ChatListRow) =>
     row.type === 'chat'
-      ? { company: row.conversation.kind === 'company', pinnedAt: row.conversation.pinnedAt ?? null, at: row.conversation.lastMessageAt, createdAt: row.conversation.createdAt }
+      ? { company: isChatCompanyWide(row.conversation), pinnedAt: row.conversation.pinnedAt ?? null, at: row.conversation.lastMessageAt, createdAt: row.conversation.createdAt }
       : { company: false, pinnedAt: row.item.pinnedAt ?? null, at: row.item.lastMessageAt, createdAt: row.item.createdAt };
   return rows
     .map((row, index) => ({ row, index, k: key(row) }))

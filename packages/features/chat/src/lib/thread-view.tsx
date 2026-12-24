@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  CHAT_COMPANY_GROUP_LABEL,
   CHAT_COMPANY_TITLE,
   CHAT_STICKER_FALLBACK_BODY,
   type ChatAttachmentView,
@@ -612,7 +613,10 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
   // Đặt một ảnh đã gửi trong nhóm làm ảnh nhóm (từ hộp xem ảnh hoặc lưới Ảnh/Video của panel).
   const isGroup = conversation.kind === 'group';
   // Đặt ảnh từ một ảnh đã gửi: thành viên nhóm, hoặc người quản lý cuộc chung (quyền do máy chủ báo qua `canManage`).
-  const canSetAvatar = (isGroup && conversation.myRole !== null) || (conversation.kind === 'company' && conversation.canManage === true);
+  // Nhóm chung công ty (`companyWide`): như cuộc chung, chỉ khi máy chủ báo `canManage`.
+  const canSetAvatar =
+    (isGroup && conversation.myRole !== null && (!conversation.companyWide || conversation.canManage === true)) ||
+    (conversation.kind === 'company' && conversation.canManage === true);
   const setGroupAvatar = useCallback(
     async (attachment: ChatAttachmentView) => {
       try {
@@ -690,7 +694,7 @@ export function ThreadView({ conversation, onBack }: { conversation: ChatConvers
     conversation.kind === 'company'
       ? `Tin nhắn gửi đến toàn bộ ${conversation.memberCount} người trong công ty`
       : conversation.kind === 'group'
-        ? `${conversation.memberCount} thành viên · ${conversation.memberIds.filter((memberId) => presence.online.has(memberId.toLowerCase())).length} đang trực tuyến`
+        ? `${conversation.companyWide ? `${CHAT_COMPANY_GROUP_LABEL} · ` : ''}${conversation.memberCount} thành viên · ${conversation.memberIds.filter((memberId) => presence.online.has(memberId.toLowerCase())).length} đang trực tuyến`
         : peerOnline
           ? 'Đang trực tuyến'
           : lastSeenLabel(peer ? presence.lastSeen.get(peer.toLowerCase()) : undefined);

@@ -264,6 +264,16 @@ describe('Panel "Thông tin hội thoại"', () => {
     expect(props.onChanged).toHaveBeenCalledWith(updated);
   });
 
+  it('nhóm chung công ty: nhãn "Nhóm chung công ty", vẫn có mục thành viên; đổi tên/ảnh chỉ khi canManage', () => {
+    mockShared({});
+    const props = setup({ conversation: conversation({ companyWide: true, myRole: 'member', canManage: false }) });
+    expect(screen.getByText(/Nhóm chung công ty · 2 thành viên/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /2 thành viên/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Đổi tên' })).toBeNull();
+    props.rerender({ conversation: conversation({ companyWide: true, myRole: 'deputy', canManage: true }) });
+    expect(screen.getByRole('button', { name: 'Đổi tên' })).toBeTruthy();
+  });
+
   it('mục Thành viên nhóm mở hộp thành viên; rời nhóm có xác nhận', async () => {
     mockShared({});
     api.leave.mockResolvedValue(undefined);

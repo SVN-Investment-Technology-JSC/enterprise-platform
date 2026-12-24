@@ -129,7 +129,8 @@ export function GroupManageDialog({
       <DialogFrame labelId="chat-group-manage" title="Quản lý nhóm" onClose={onClose}>
         <div className={info.manageGroup}>
           <p className={info.manageTitle}>Cho phép các thành viên trong nhóm:</p>
-          {SETTING_ROWS.map((row) => (
+          {/* Nhóm chung công ty: tên/ảnh chỉ người có quyền quản lý cuộc chung hoặc trưởng nhóm đổi (máy chủ bỏ qua thiết lập này). */}
+          {SETTING_ROWS.filter((row) => !(conversation.companyWide && row.key === 'membersEditInfo')).map((row) => (
             <div key={row.key} className={info.manageRow}>
               <span>{row.label}</span>
               <Switch checked={settings[row.key]} label={row.label} disabled={busy} onChange={(value) => void setSetting(row.key, value)} />
