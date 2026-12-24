@@ -9,7 +9,7 @@ import {
   type ReportDocument,
   type ReportExportFormat,
 } from '@enterprise-platform/contracts-workspace';
-import { ArrowLeft, ChevronRight, FileSpreadsheet, FileText, ListChecks, Printer, RefreshCw, Table2 } from 'lucide-react';
+import { ArrowLeft, ChevronRight, FileSpreadsheet, FileText, FileType, ListChecks, Printer, RefreshCw, Table2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { emptyForm, formToParams, groupByAudience, missingRequired, saveBlob, type ReportFormState } from '../../report-center-model';
 import { hiddenFieldCount, readHiddenFields, writeHiddenFields } from '../../report-hidden-fields';
@@ -135,6 +135,9 @@ function ReportRunner({
               </button>
               <button type="button" className={`${styles.actionButton} ${styles.primary}`} disabled={disabled} onClick={() => void download('pdf')}>
                 <FileText size={14} /> Xuất PDF
+              </button>
+              <button type="button" className={`${styles.actionButton} ${styles.primary}`} disabled={disabled} onClick={() => void download('docx')}>
+                <FileType size={14} /> Xuất Word
               </button>
               <button type="button" className={styles.actionButton} disabled={disabled} onClick={() => void download('csv')}>
                 <Table2 size={14} /> CSV

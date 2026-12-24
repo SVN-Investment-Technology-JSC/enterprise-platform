@@ -1448,7 +1448,7 @@ export const loadReportCenterSettings = () => request<ReportCenterSettingsView>(
 export const saveReportCenterSettings = (body: SaveReportCenterSettingsRequest) =>
   request<ReportCenterSettingsView>('/report-center/settings', { method: 'PUT', body: JSON.stringify(body) });
 
-/** Tải tệp báo cáo (xlsx, pdf, csv) từ server: trả nội dung và tên tệp do server đặt (`Content-Disposition`). */
+/** Tải tệp báo cáo (xlsx, pdf, docx, csv) từ server: trả nội dung và tên tệp do server đặt (`Content-Disposition`). */
 export async function fetchReportCenterFile(
   key: string,
   params: ReportCenterParams,

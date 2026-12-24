@@ -20,9 +20,9 @@ const mocked = api as jest.Mocked<typeof api>;
 const catalog = (over: Partial<ReportCenterCatalog> = {}): ReportCenterCatalog => ({
   canSeeMoney: true,
   items: [
-    { key: 'my-tasks', name: 'Công việc của tôi', description: 'Việc được giao cho bạn.', audience: 'staff', params: ['period', 'projects'], required: [], hasMoney: false, formats: ['xlsx', 'pdf', 'csv'] },
-    { key: 'project-detail', name: 'Báo cáo chi tiết một dự án', description: 'Hồ sơ đầy đủ một dự án.', audience: 'manager', params: ['project'], required: ['project'], hasMoney: true, formats: ['xlsx', 'pdf', 'csv'] },
-    { key: 'portfolio', name: 'Tổng quan danh mục dự án', description: 'Danh mục.', audience: 'executive', params: [], required: [], hasMoney: true, formats: ['xlsx', 'pdf', 'csv'] },
+    { key: 'my-tasks', name: 'Công việc của tôi', description: 'Việc được giao cho bạn.', audience: 'staff', params: ['period', 'projects'], required: [], hasMoney: false, formats: ['xlsx', 'pdf', 'docx', 'csv'] },
+    { key: 'project-detail', name: 'Báo cáo chi tiết một dự án', description: 'Hồ sơ đầy đủ một dự án.', audience: 'manager', params: ['project'], required: ['project'], hasMoney: true, formats: ['xlsx', 'pdf', 'docx', 'csv'] },
+    { key: 'portfolio', name: 'Tổng quan danh mục dự án', description: 'Danh mục.', audience: 'executive', params: [], required: [], hasMoney: true, formats: ['xlsx', 'pdf', 'docx', 'csv'] },
   ],
   ...over,
 });
@@ -140,16 +140,16 @@ describe('Trung tâm báo cáo: chạy một báo cáo', () => {
     expect((await screen.findByRole('alert')).textContent).toBe('Bạn không có quyền xem báo cáo này.');
   });
 
-  it('xuất Excel, PDF, CSV: gọi đúng định dạng với đúng tham số và lưu tệp với tên do server đặt', async () => {
+  it('xuất Excel, PDF, Word, CSV: gọi đúng định dạng với đúng tham số và lưu tệp với tên do server đặt', async () => {
     mocked.fetchReportCenterFile.mockResolvedValue({ blob: new Blob(['x']), fileName: 'CongViecCuaToi_CaNhan_20261206.xlsx' });
     render(<ReportCenter />);
     await open('Công việc của tôi');
     await screen.findByRole('article', { name: 'Công việc của tôi' });
-    for (const [label, format] of [['Xuất Excel', 'xlsx'], ['Xuất PDF', 'pdf'], ['CSV', 'csv']] as const) {
+    for (const [label, format] of [['Xuất Excel', 'xlsx'], ['Xuất PDF', 'pdf'], ['Xuất Word', 'docx'], ['CSV', 'csv']] as const) {
       fireEvent.click(screen.getByRole('button', { name: new RegExp(label) }));
       await waitFor(() => expect(mocked.fetchReportCenterFile).toHaveBeenLastCalledWith('my-tasks', expect.any(Object), format));
     }
-    await waitFor(() => expect(saveBlob).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(saveBlob).toHaveBeenCalledTimes(4));
     expect(saveBlob).toHaveBeenCalledWith(expect.any(Blob), 'CongViecCuaToi_CaNhan_20261206.xlsx');
   });
 
