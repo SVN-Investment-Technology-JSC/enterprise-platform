@@ -236,4 +236,67 @@ integration('Ghi hồ sơ xuống PostgreSQL chỉ phần đã đổi', () => {
     const defs = (await pool.query('SELECT count(*)::int AS n FROM procedure_schema.definitions')).rows[0];
     expect(defs.n).toBe(definitionIds.length + 1);
   }, 120_000);
+
+  it('xoá bước đang được hồ sơ chạy và điểm quay về trỏ tới: không vỡ khoá ngoại, hồ sơ cũ chạy hết', async () => {
+    const base = definitionInput('SYNC-XOA-BUOC');
+    const draft = await application.createDefinition(admin, {
+      ...base,
+      steps: [
+        ...base.steps,
+        {
+          key: 'KS',
+          order: 4,
+          name: 'Kiểm soát',
+          assignments: [{ role: 'C', subjectType: 'user', subjectId: CHIEF }],
+        },
+      ],
+    });
+    const stepInputs = (definition: typeof draft, rollbackTo?: string) =>
+      definition.steps.map((step) => ({
+        key: step.key,
+        order: step.order,
+        name: step.name,
+        assignments: step.assignments.map((assignment) => ({
+          role: assignment.role,
+          subjectType: assignment.subjectType,
+          subjectId: assignment.subjectId,
+          ...(assignment.role === 'C' && rollbackTo ? { fixedRollbackStepId: rollbackTo } : {}),
+        })),
+      }));
+    const checkStepId = draft.steps.find((step) => step.key === 'KT')?.id as string;
+    await application.updateDefinition(admin, draft.id, { steps: stepInputs(draft, checkStepId) });
+    await application.publishDefinition(admin, draft.id);
+
+    const open = async () =>
+      application.startInstance(requester, {
+        workspaceLink: TEST_WORKSPACE_LINK,
+        definitionId: draft.id,
+        title: 'Chạy theo bản cũ',
+        idempotencyKey: randomUUID(),
+      });
+    const act = (actor: ProcedureActor, id: string, action: 'complete' | 'approve') =>
+      application.applyAction(actor, id, { action, idempotencyKey: randomUUID() });
+    const running = await open();
+    // Hồ sơ đang đứng đúng ở bước sắp bị xoá.
+    await act(requester, running.id, 'complete');
+
+    const revised = await application.reviseDefinition(admin, draft.id);
+    const updated = await application.updateDefinition(admin, draft.id, {
+      steps: stepInputs(revised, checkStepId).filter((step) => step.key !== 'KT'),
+    });
+    expect(updated.steps.flatMap((step) => step.assignments).some((item) => item.fixedRollbackStepId)).toBe(false);
+    expect((await application.publishDefinition(admin, draft.id)).versionNumber).toBe(2);
+    await expectProjectionMatches(await application.getInstance(requester, running.id));
+
+    await act(checker, running.id, 'complete');
+    await act(chief, running.id, 'approve');
+    await act(manager, running.id, 'approve');
+    const done = await act(chief, running.id, 'approve');
+    expect(done.status).toBe('completed');
+    await expectProjectionMatches(done);
+
+    const fresh = await open();
+    expect(fresh.steps.map((step) => step.key)).toEqual(['TAO', 'QL', 'KS']);
+    expect(fresh.definitionVersion).toBe(2);
+  }, 120_000);
 });
