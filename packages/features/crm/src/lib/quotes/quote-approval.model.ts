@@ -38,9 +38,10 @@ const CLOSED_EARLY: readonly QuoteStatus[] = ['EXPIRED', 'SUPERSEDED'];
 
 /**
  * Bốn bước của một phiên bản báo giá. Bước đã qua lấy theo mốc thời gian của phiên bản (đã gửi duyệt, đã duyệt, đã gửi
- * khách), nên phiên bản hết hiệu lực hay bị thay thế vẫn hiện đúng những bước đã đi qua.
+ * khách), nên phiên bản hết hiệu lực hay bị thay thế vẫn hiện đúng những bước đã đi qua. `waitingFor`: tên người đang
+ * phải duyệt, thiếu thì hiện câu chung.
  */
-export function quoteProgressSteps(version: StepVersion, nameOf: NameOf, approvalCheck?: QuoteDetail['approvalCheck']): StepItem[] {
+export function quoteProgressSteps(version: StepVersion, nameOf: NameOf, approvalCheck?: QuoteDetail['approvalCheck'], waitingFor?: string): StepItem[] {
   const { status } = version;
   const closedEarly = CLOSED_EARLY.includes(status);
 
@@ -50,7 +51,7 @@ export function quoteProgressSteps(version: StepVersion, nameOf: NameOf, approva
       : { id: 'draft', label: 'Lập báo giá', sub: byline(nameOf, version.submittedBy, version.submittedAt ?? version.createdAt), state: 'done' };
 
   let approval: StepItem;
-  if (status === 'PENDING') approval = { id: 'approval', label: 'Duyệt', sub: 'Đang chờ duyệt', state: 'current' };
+  if (status === 'PENDING') approval = { id: 'approval', label: 'Duyệt', sub: waitingFor ? `Chờ ${waitingFor}` : 'Đang chờ duyệt', state: 'current' };
   else if (version.rejectedAt || status === 'REJECTED')
     approval = { id: 'approval', label: 'Từ chối duyệt', sub: byline(nameOf, version.rejectedBy, version.rejectedAt), state: 'rejected' };
   else if (version.approvedAt)
@@ -93,6 +94,7 @@ const ACTION_TONE: Readonly<Record<string, FlowTone>> = {
   reject: 'rejected',
   accept: 'done',
   decline: 'rejected',
+  reopen: 'warning',
   send: 'done',
   create: 'done',
   revise: 'done',
@@ -125,6 +127,7 @@ export function approvalFlowEntries(
   detail: Pick<QuoteDetail, 'history' | 'procedure'> & { version: Pick<QuoteVersion, 'status' | 'versionNo'> },
   nameOf: NameOf,
   formatAt: (at: string) => string,
+  waitingFor?: string,
 ): FlowEntry[] {
   const entries = detail.history
     .filter((entry) => APPROVAL_ACTIONS.has(entry.action))
@@ -134,7 +137,7 @@ export function approvalFlowEntries(
   const link = detail.procedure;
   const waiting: FlowEntry = {
     id: 'waiting',
-    title: `Đang chờ duyệt · phiên bản ${detail.version.versionNo}`,
+    title: `${waitingFor ? `Đang chờ ${waitingFor} duyệt` : 'Đang chờ duyệt'} · phiên bản ${detail.version.versionNo}`,
     meta: link ? `Duyệt qua Quy trình${link.instanceCode ? ` (hồ sơ ${link.instanceCode})` : ''}` : 'Người có quyền duyệt báo giá duyệt trực tiếp',
     tone: 'warning',
   };

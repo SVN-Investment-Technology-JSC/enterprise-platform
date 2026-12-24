@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { CONNECT_ACCOUNT_RESET_SESSION_SOURCES } from '@enterprise-platform/contracts-connect';
 import type {
   ConnectLabel,
   ConversationKind,
@@ -11,6 +12,7 @@ import type {
   StaffInvitation,
 } from '@enterprise-platform/contracts-connect';
 import type { Pool, PoolClient } from 'pg';
+import { currentInviteShortCodeIssuer, type InviteShortCodeInput } from './connect-invite-codes.js';
 
 /** Truy vấn trên DB TENANT (connect_schema). Mọi hàm nhận pool hoặc client trong giao dịch; không có chỗ nào nhận tenant_id từ client. */
 export type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
@@ -129,24 +131,85 @@ export interface SessionRow {
   readonly revoked_at: Date | null;
   readonly display_name: string;
   readonly account_status: string;
+  /** Tài khoản chung (số + mật khẩu) đã gắn chưa; null = khách vào nhanh kiểu cũ, phải đặt mật khẩu (`account/claim`) trước khi chat. */
+  readonly identity_id: string | null;
 }
+
+/**
+ * Lối vào tạo phiên (cột `customer_sessions.source`, migration core 0070): vào nhanh (`guest`), link cá nhân/gửi lại (`link`), "Cấp lại link vào" (`reentry`),
+ * ghép máy, OTP, đổi bằng danh tính cũ (`identity`), đổi bằng tài khoản chung (`account`). Phiên `link`/`reentry` trong 30 phút đầu là "phiên doanh nghiệp mới"
+ * (`CONNECT_ACCOUNT_RESET_SESSION_SOURCES`): khách quên mật khẩu, nhân viên cấp link vào lại, được đặt lại mật khẩu tài khoản theo `canResetAccountPasswordWithoutCurrent`.
+ */
+export type SessionSource = 'guest' | 'link' | 'reentry' | 'pairing' | 'otp' | 'identity' | 'account';
+/** Lối vào do DOANH NGHIỆP cấp (link nhân viên gửi): tính là "phiên doanh nghiệp mới" cho luật đặt lại mật khẩu. */
+export const FRESH_SESSION_SOURCES: ReadonlySet<string> = new Set<string>(CONNECT_ACCOUNT_RESET_SESSION_SOURCES);
 
 export async function insertSession(
   db: Db,
-  input: { accountId: string; tenantId: string; refreshHash: string; userAgent: string; ipHash: string | null; ip?: string | null; platform: string; ttlDays: number; identitySessionId?: string | null },
+  input: {
+    accountId: string; tenantId: string; refreshHash: string; userAgent: string; ipHash: string | null; ip?: string | null; platform: string; ttlDays: number; identitySessionId?: string | null;
+    /** Chỉ truyền khi DB đã có cột `source` (migration core 0070), xem `hasColumn`. */
+    source?: SessionSource;
+  },
 ): Promise<string> {
+  const withSource = input.source !== undefined;
   const result = await db.query<{ id: string }>(
-    `INSERT INTO connect_schema.customer_sessions (account_id, tenant_id, refresh_hash, user_agent, ip_hash, platform, expires_at, identity_session_id, ip, last_ip)
-     VALUES ($1, $2, $3, $4, $5, $6, ${sessionExpirySql('$6::varchar', '$7')}, $8, $9, $9) RETURNING id`,
-    [input.accountId, input.tenantId, input.refreshHash, input.userAgent.slice(0, 300), input.ipHash, input.platform, String(input.ttlDays), input.identitySessionId ?? null, input.ip ?? null],
+    `INSERT INTO connect_schema.customer_sessions (account_id, tenant_id, refresh_hash, user_agent, ip_hash, platform, expires_at, identity_session_id, ip, last_ip${withSource ? ', source' : ''})
+     VALUES ($1, $2, $3, $4, $5, $6, ${sessionExpirySql('$6::varchar', '$7')}, $8, $9, $9${withSource ? ', $10' : ''}) RETURNING id`,
+    [input.accountId, input.tenantId, input.refreshHash, input.userAgent.slice(0, 300), input.ipHash, input.platform, String(input.ttlDays), input.identitySessionId ?? null, input.ip ?? null, ...(withSource ? [input.source] : [])],
   );
   return result.rows[0].id;
+}
+
+/** Bảng/cột đã có chưa (đọc danh mục nên không làm hỏng giao dịch đang chạy): để api mới chạy được trên DB chưa chạy migration mới. */
+export async function hasColumn(db: Db, table: string, column: string): Promise<boolean> {
+  const result = await db.query<{ ready: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'connect_schema' AND table_name = $1 AND column_name = $2) AS ready`,
+    [table, column],
+  );
+  return Boolean(result.rows[0]?.ready);
+}
+
+/** Lỗi PostgreSQL "bảng chưa có" (42P01) / "cột chưa có" (42703): DB tenant chưa chạy migration mới. */
+export const isMissingRelation = (error: unknown): boolean => typeof error === 'object' && error !== null && (error as { code?: string }).code === '42P01';
+export const isMissingColumn = (error: unknown): boolean => typeof error === 'object' && error !== null && (error as { code?: string }).code === '42703';
+
+/** Phiên được tạo từ đâu và còn "mới" không (≤ `freshMinutes` phút kể từ lúc tạo). Đọc `source` qua `to_jsonb` để DB chưa có cột vẫn chạy (coi như không mới). */
+export async function sessionOrigin(db: Db, sessionId: string, accountId: string, freshMinutes: number): Promise<{ source: string | null; recent: boolean } | null> {
+  const result = await db.query<{ source: string | null; recent: boolean }>(
+    `SELECT to_jsonb(s)->>'source' AS source, (s.created_at > now() - ($3 || ' minutes')::interval) AS recent
+       FROM connect_schema.customer_sessions s WHERE s.id = $1 AND s.account_id = $2 AND s.revoked_at IS NULL`,
+    [sessionId, accountId, String(freshMinutes)],
+  );
+  return result.rows[0] ?? null;
+}
+
+/** Thu hồi mọi phiên KHÁC của tài khoản (đổi mật khẩu): giữ phiên đang dùng, tắt thiết bị nhận đẩy của các phiên bị thu hồi. */
+export async function revokeOtherSessions(db: Db, accountId: string, keepSessionId: string): Promise<number> {
+  const revoked = await db.query<{ id: string }>(
+    `UPDATE connect_schema.customer_sessions SET revoked_at = now() WHERE account_id = $1 AND id <> $2 AND revoked_at IS NULL RETURNING id`,
+    [accountId, keepSessionId],
+  );
+  const ids = revoked.rows.map((row) => row.id);
+  if (ids.length > 0) await db.query(`UPDATE connect_schema.customer_devices SET disabled_at = now() WHERE session_id = ANY($1::uuid[]) AND disabled_at IS NULL`, [ids]);
+  return ids.length;
+}
+
+/**
+ * Những khách (trong danh sách) đã có TÀI KHOẢN CHUNG (số điện thoại + mật khẩu, hoặc danh tính OTP cũ): `identity_id` đã gắn. Nhân viên thấy "Có tài khoản đăng nhập"
+ * (`StaffCustomer.hasPassword`). Mật khẩu ở DB nền tảng, không bao giờ đọc chéo từ đây.
+ */
+export async function passwordAccounts(db: Db, accountIds: readonly string[]): Promise<Set<string>> {
+  const ids = [...new Set(accountIds.filter(Boolean))];
+  if (ids.length === 0) return new Set();
+  const result = await db.query<{ id: string }>(`SELECT id FROM connect_schema.customer_accounts WHERE id = ANY($1::uuid[]) AND identity_id IS NOT NULL`, [ids]);
+  return new Set(result.rows.map((row) => row.id));
 }
 
 /** Phiên còn sống của đúng tài khoản (dùng cho mọi request của khách). */
 export async function liveSession(db: Db, sessionId: string, accountId: string): Promise<SessionRow | null> {
   const result = await db.query<SessionRow>(
-    `SELECT s.id, s.account_id, s.tenant_id, s.expires_at, s.revoked_at, a.display_name, a.status AS account_status
+    `SELECT s.id, s.account_id, s.tenant_id, s.expires_at, s.revoked_at, a.display_name, a.status AS account_status, a.identity_id
        FROM connect_schema.customer_sessions s JOIN connect_schema.customer_accounts a ON a.id = s.account_id
       WHERE s.id = $1 AND s.account_id = $2 AND s.revoked_at IS NULL AND s.expires_at > now() AND a.status = 'active'`,
     [sessionId, accountId],
@@ -235,7 +298,8 @@ export async function removeDevice(db: Db, accountId: string, kind: string, toke
 
 export interface InvitationRow {
   readonly id: string;
-  readonly kind: 'tenant' | 'group';
+  /** `colleague`: khách mời người cùng công ty (migration core 0075). `friend`: lời mời kết bạn của vùng Cá nhân (phần W7; nhóm cá nhân dùng `group`). */
+  readonly kind: 'tenant' | 'group' | 'colleague' | 'friend';
   readonly label: string;
   readonly code_hint: string;
   readonly assigned_user_id: string | null;
@@ -251,26 +315,76 @@ export interface InvitationRow {
   readonly account_id: string | null;
   readonly first_session_id: string | null;
   readonly created_by: string | null;
+  /** Người tạo: nhân viên (`created_by` = mã người dùng) hay khách (`created_by` = mã tài khoản khách). DB chưa chạy 0075: luôn 'staff'. */
+  readonly created_by_type: 'staff' | 'customer';
+  /** "Duyệt trước khi vào" của chính lời mời (0075); DB cũ: false. */
+  readonly requires_approval: boolean;
 }
 
 /** Người phụ trách mặc định của khách vào bằng lời mời: link chung/QR chung → Hộp thư chung (không ai); link cá nhân/nhóm → người phụ trách chỉ định, không có thì người tạo link. */
-export function invitationOwner(invitation: Pick<InvitationRow, 'shared' | 'assigned_user_id' | 'created_by'>): string | null {
-  return invitation.shared ? null : (invitation.assigned_user_id ?? invitation.created_by);
+export function invitationOwner(invitation: Pick<InvitationRow, 'shared' | 'assigned_user_id' | 'created_by'> & { readonly created_by_type?: string }): string | null {
+  if (invitation.shared) return null;
+  // Lời mời do KHÁCH tạo (mời đồng nghiệp, link nhóm của khách): `created_by` là mã khách, không phải nhân viên; người phụ trách lấy sẵn lúc tạo (`assigned_user_id`).
+  if (invitation.created_by_type === 'customer') return invitation.assigned_user_id ?? null;
+  return invitation.assigned_user_id ?? invitation.created_by;
 }
 
-const INVITATION_COLUMNS = `id, account_id, first_session_id, created_by, kind, label, code_hint, assigned_user_id, group_conversation_id, expires_at, max_uses, used_count, revoked_at, created_at, invitee_name, invitee_phone, shared`;
+// Cột của 0075 đọc qua `to_jsonb` (cả ở RETURNING) để api mới chạy được trên DB chưa chạy migration.
+const INVITATION_COLUMNS = `id, account_id, first_session_id, created_by, kind, label, code_hint, assigned_user_id, group_conversation_id, expires_at, max_uses, used_count, revoked_at, created_at, invitee_name, invitee_phone, shared,
+  coalesce(to_jsonb(customer_invitations)->>'created_by_type', 'staff') AS created_by_type, coalesce((to_jsonb(customer_invitations)->>'requires_approval')::boolean, false) AS requires_approval`;
+
+/** Cột thêm của lời mời (migration 0071/0075): chỉ truyền khi DB đã có cột (bên gọi kiểm `hasColumn`). */
+export interface InvitationExtraColumns {
+  readonly createdByType?: 'staff' | 'customer';
+  readonly requiresApproval?: boolean;
+  readonly portalPermissions?: readonly string[] | null;
+  readonly crmCustomerId?: string | null;
+}
 
 export async function insertInvitation(
   db: Db,
-  input: { tenantId: string; kind: 'tenant' | 'group'; codeHash: string; codeHint: string; label: string; assignedUserId: string | null; groupConversationId: string | null; expiresAt: Date; maxUses: number | null; createdBy: string; inviteeName?: string | null; inviteePhone?: string | null; shared?: boolean; accountId?: string | null },
-): Promise<InvitationRow> {
+  input: { tenantId: string; kind: 'tenant' | 'group' | 'colleague' | 'friend'; codeHash: string; codeHint: string; label: string; assignedUserId: string | null; groupConversationId: string | null; expiresAt: Date; maxUses: number | null; createdBy: string; inviteeName?: string | null; inviteePhone?: string | null; shared?: boolean; accountId?: string | null; extra?: InvitationExtraColumns },
+): Promise<InvitationRow & { readonly short_code: string | null }> {
+  const extra = input.extra ?? {};
+  const extraColumns: Array<[string, unknown, string]> = [];
+  if (extra.createdByType !== undefined) extraColumns.push(['created_by_type', extra.createdByType, '']);
+  if (extra.requiresApproval !== undefined) extraColumns.push(['requires_approval', extra.requiresApproval, '']);
+  if (extra.portalPermissions !== undefined) extraColumns.push(['portal_permissions', extra.portalPermissions, '::text[]']);
+  if (extra.crmCustomerId !== undefined) extraColumns.push(['crm_customer_id', extra.crmCustomerId, '::uuid']);
+  const names = extraColumns.map(([name]) => `, ${name}`).join('');
+  const params = extraColumns.map(([, , cast], index) => `, $${15 + index}${cast}`).join('');
   const result = await db.query<InvitationRow>(
     `INSERT INTO connect_schema.customer_invitations
-       (tenant_id, kind, code_hash, code_hint, label, assigned_user_id, group_conversation_id, expires_at, max_uses, created_by, invitee_name, invitee_phone, shared, account_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING ${INVITATION_COLUMNS}`,
-    [input.tenantId, input.kind, input.codeHash, input.codeHint, input.label, input.assignedUserId, input.groupConversationId, input.expiresAt, input.maxUses, input.createdBy, input.inviteeName ?? null, input.inviteePhone ?? null, input.shared ?? false, input.accountId ?? null],
+       (tenant_id, kind, code_hash, code_hint, label, assigned_user_id, group_conversation_id, expires_at, max_uses, created_by, invitee_name, invitee_phone, shared, account_id${names})
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14${params}) RETURNING ${INVITATION_COLUMNS}`,
+    [input.tenantId, input.kind, input.codeHash, input.codeHint, input.label, input.assignedUserId, input.groupConversationId, input.expiresAt, input.maxUses, input.createdBy, input.inviteeName ?? null, input.inviteePhone ?? null, input.shared ?? false, input.accountId ?? null, ...extraColumns.map(([, value]) => value)],
   );
-  return result.rows[0];
+  const row = result.rows[0];
+  return { ...row, short_code: await attachShortCode(db, row, input) };
+}
+
+/**
+ * Mã mời gõ tay cho lời mời vừa tạo (`connect-invite-codes.ts`): chỉ mục ở DB nền tảng trước, băm ở DB doanh nghiệp sau. Chưa đăng ký nơi cấp, DB chưa chạy 0072/0036,
+ * hay (cực hiếm) băm đã có ở doanh nghiệp này thì không có mã ngắn (null), lời mời vẫn dùng bằng link như cũ. Mã rõ chỉ trả cho bên tạo, không lưu.
+ */
+async function attachShortCode(db: Db, row: InvitationRow, input: { tenantId: string; kind: InviteShortCodeInput['kind']; codeHash: string; expiresAt: Date; shared?: boolean }): Promise<string | null> {
+  const issuer = currentInviteShortCodeIssuer();
+  if (!issuer || !(await hasColumn(db, 'customer_invitations', 'short_code_hash'))) return null;
+  const code = await issuer.issue({ tenantId: input.tenantId, invitationId: row.id, codeHash: input.codeHash, kind: input.kind, shared: input.shared ?? false, expiresAt: new Date(input.expiresAt) });
+  if (!code) return null;
+  const hash = sha256(code);
+  // Kiểm trước để không đụng chỉ mục duy nhất (lỗi duy nhất sẽ làm hỏng cả giao dịch đang tạo lời mời).
+  if (((await db.query(`SELECT 1 FROM connect_schema.customer_invitations WHERE short_code_hash = $1`, [hash])).rowCount ?? 0) > 0) return null;
+  await db.query(`UPDATE connect_schema.customer_invitations SET short_code_hash = $2 WHERE id = $1`, [row.id, hash]);
+  return code;
+}
+
+/** Mã ngắn (dạng chuẩn) của một lời mời đã có, dựng lại từ băm mã dài (màn QR công ty, trang mời mở bằng link dài); null khi lời mời không có mã ngắn. */
+export async function invitationShortCode(db: Db, invitationId: string, codeHash: string): Promise<string | null> {
+  const issuer = currentInviteShortCodeIssuer();
+  if (!issuer) return null;
+  const result = await db.query<{ short: string | null }>(`SELECT to_jsonb(i)->>'short_code_hash' AS short FROM connect_schema.customer_invitations i WHERE id = $1`, [invitationId]);
+  return issuer.recover(codeHash, result.rows[0]?.short ?? null);
 }
 
 /**
@@ -278,19 +392,32 @@ export async function insertInvitation(
  * khoản khác (nhân viên tạo khách, gửi lại link) luôn để `max_uses` trống, nên không cần cột mới để phân biệt. Chỉ loại này đưa được cả khách đã xác minh số vào lại tài khoản.
  */
 export const REENTRY_LINK_DAYS = 7;
+/**
+ * Số điện thoại GẮN SẴN của một lời mời cá nhân (nhân viên nhập khi tạo link; hoặc số của khách nhân viên đã tạo trước mà link gắn vào). Link chung/QR/nhóm: null.
+ * Bước "Xác nhận số điện thoại" của khách dùng đúng số này (không cho đổi sang số khác).
+ */
+export async function invitationPhone(db: Db, invitation: Pick<InvitationRow, 'invitee_phone' | 'account_id' | 'shared'>): Promise<string | null> {
+  if (invitation.shared) return null;
+  if (invitation.invitee_phone) return invitation.invitee_phone;
+  if (!invitation.account_id) return null;
+  return (await accountPhone(db, invitation.account_id)) || null;
+}
+
 export function isReentryInvitation(row: Pick<InvitationRow, 'account_id' | 'max_uses'>): boolean {
   return Boolean(row.account_id) && row.max_uses === 1;
 }
 
-/** Mời dùng được ngay bây giờ (chưa tiêu thụ lượt). */
+/**
+ * Mời dùng được ngay bây giờ (chưa tiêu thụ lượt). `codeHash` là sha256 của mã khách mở: mã dài, hoặc mã gõ tay dạng chuẩn (`ABC-7K2Q`, cột `short_code_hash`
+ * của 0072; chỉ tra khi không khớp mã dài và DB đã có cột). Chỗ nhận mã từ khách phải giới hạn tốc độ riêng cho mã ngắn (`connect-invite-codes.ts`).
+ */
 export async function usableInvitation(db: Db, codeHash: string): Promise<InvitationRow | null> {
-  const result = await db.query<InvitationRow>(
-    `SELECT ${INVITATION_COLUMNS}
-       FROM connect_schema.customer_invitations
-      WHERE code_hash = $1 AND revoked_at IS NULL AND expires_at > now() AND (max_uses IS NULL OR used_count < max_uses)`,
-    [codeHash],
-  );
-  return result.rows[0] ?? null;
+  const usable = `revoked_at IS NULL AND expires_at > now() AND (max_uses IS NULL OR used_count < max_uses)`;
+  const result = await db.query<InvitationRow>(`SELECT ${INVITATION_COLUMNS} FROM connect_schema.customer_invitations WHERE code_hash = $1 AND ${usable}`, [codeHash]);
+  if (result.rows[0]) return result.rows[0];
+  if (!(await hasColumn(db, 'customer_invitations', 'short_code_hash'))) return null;
+  const short = await db.query<InvitationRow>(`SELECT ${INVITATION_COLUMNS} FROM connect_schema.customer_invitations WHERE short_code_hash = $1 AND ${usable}`, [codeHash]);
+  return short.rows[0] ?? null;
 }
 
 export async function invitationById(db: Db, id: string): Promise<InvitationRow | null> {
@@ -313,7 +440,45 @@ export async function redeemInvitation(db: Db, invitationId: string, accountId: 
   );
   if ((updated.rowCount ?? 0) !== 1) return 'unusable';
   await db.query(`INSERT INTO connect_schema.invitation_redemptions (invitation_id, account_id, ip) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [invitationId, accountId, ip ?? null]);
+  await copyInvitationCrmLink(db, invitationId, accountId);
   return 'redeemed';
+}
+
+/**
+ * Lời mời gắn sẵn khách hàng CRM (mẫu màn 1, cột 0071): khách vào bằng lời mời thì chép liên kết + quyền cổng sang tài khoản, CHỈ khi tài khoản chưa gắn
+ * (không ghi đè liên kết nhân viên đã chỉnh). DB chưa có cột thì bỏ qua (đọc danh mục, không làm hỏng giao dịch).
+ */
+export async function copyInvitationCrmLink(db: Db, invitationId: string, accountId: string): Promise<void> {
+  if (!(await hasColumn(db, 'customer_invitations', 'crm_customer_id')) || !(await hasColumn(db, 'customer_accounts', 'crm_customer_id'))) return;
+  await db.query(
+    `UPDATE connect_schema.customer_accounts a
+        SET crm_customer_id = i.crm_customer_id, crm_contact_id = i.crm_contact_id,
+            portal_permissions = coalesce(i.portal_permissions, a.portal_permissions), updated_at = now()
+       FROM connect_schema.customer_invitations i
+      WHERE i.id = $1 AND a.id = $2 AND i.crm_customer_id IS NOT NULL AND a.crm_customer_id IS NULL`,
+    [invitationId, accountId],
+  );
+}
+
+/** "KH0123 – Cty Minh Phát" từ khách hàng CRM gắn với lời mời/tài khoản (mẫu màn 1); DB doanh nghiệp chưa bật CRM thì null. Gọi bằng pool (lỗi không làm hỏng giao dịch). */
+export async function crmCustomerLabel(db: Db, crmCustomerId: string | null | undefined): Promise<string | null> {
+  if (!crmCustomerId) return null;
+  try {
+    const row = (await db.query<{ code: string | null; name: string | null }>(`SELECT code, name FROM crm_schema.customers WHERE id = $1::uuid`, [crmCustomerId])).rows[0];
+    if (!row?.name) return null;
+    return row.code ? `${row.code} – ${row.name}` : row.name;
+  } catch {
+    return null;
+  }
+}
+
+/** Phần thêm của trang mời (đọc qua `to_jsonb` để DB chưa chạy 0071/0072 vẫn chạy): khách hàng CRM gắn sẵn, băm mã ngắn. */
+export async function invitationExtras(db: Db, invitationId: string): Promise<{ crmCustomerId: string | null; shortCodeHash: string | null }> {
+  const row = (await db.query<{ crm: string | null; short: string | null }>(
+    `SELECT to_jsonb(i)->>'crm_customer_id' AS crm, to_jsonb(i)->>'short_code_hash' AS short FROM connect_schema.customer_invitations i WHERE id = $1`,
+    [invitationId],
+  )).rows[0];
+  return { crmCustomerId: row?.crm ?? null, shortCodeHash: row?.short ?? null };
 }
 
 /** `createdBy` khác null: chỉ lời mời do người đó tạo (nhân viên không xem tất cả thì không thấy tên khách trong lời mời của người khác). */
@@ -331,12 +496,16 @@ export async function revokeInvitation(db: Db, id: string, createdBy: string | n
   return (result.rowCount ?? 0) === 1;
 }
 
+/** Loại lời mời trong DTO của doanh nghiệp: `friend` (lời mời kết bạn) chỉ có ở DB vùng Cá nhân (phần W7), không bao giờ tới các DTO này; phòng xa thì coi như `tenant`. */
+export const companyInvitationKind = (kind: InvitationRow['kind']): Exclude<InvitationRow['kind'], 'friend'> => (kind === 'friend' ? 'tenant' : kind);
+
 export function invitationDto(row: InvitationRow): StaffInvitation {
   const now = Date.now();
   const state: StaffInvitation['state'] = row.revoked_at ? 'revoked' : new Date(row.expires_at).getTime() <= now ? 'expired' : row.max_uses !== null && row.used_count >= row.max_uses ? 'used_up' : 'active';
   return {
-    id: row.id, kind: row.kind, label: row.label, codeHint: row.code_hint, assignedUserId: row.assigned_user_id, groupConversationId: row.group_conversation_id,
+    id: row.id, kind: companyInvitationKind(row.kind), label: row.label, codeHint: row.code_hint, assignedUserId: row.assigned_user_id, groupConversationId: row.group_conversation_id,
     expiresAt: iso(row.expires_at) as string, maxUses: row.max_uses, usedCount: row.used_count, revokedAt: iso(row.revoked_at), createdAt: iso(row.created_at) as string, inviteeName: row.invitee_name, inviteePhone: row.invitee_phone, shared: row.shared, state,
+    createdByType: row.created_by_type === 'customer' ? 'customer' : 'staff',
   };
 }
 
@@ -494,7 +663,8 @@ export interface MessageRow {
   readonly body: string;
   readonly created_at: Date;
   readonly deleted_at: Date | null;
-  readonly kind: 'text' | 'system' | 'call';
+  /** `erp_card`: thẻ nghiệp vụ ERP (0071); nội dung đọc riêng ở `connect-crm-store.cardsOfMessages`. */
+  readonly kind: 'text' | 'system' | 'call' | 'erp_card';
   readonly reply_to_id: string | null;
   readonly mentions: string[];
   readonly system_event: Record<string, unknown> | null;
@@ -518,16 +688,22 @@ export async function insertMessage(
     stickerId?: string | null; location?: { lat: number; lng: number; accuracy: number | null; label: string | null } | null;
     /** Ảnh/tệp cụ thể của tin `replyToId` được trả lời (migration core 0069); chỉ truyền khi DB đã có cột. */
     replyToAttachmentId?: string | null;
+    /** Hạn tự xoá (khách bật "Tự xoá tin nhắn sau…", migration core 0073); chỉ truyền khi DB đã có cột. */
+    expiresAt?: Date | null;
   },
 ): Promise<{ row: MessageRow; duplicate: boolean }> {
   const replyFile = input.replyToAttachmentId ?? null;
+  const expiresAt = input.expiresAt ?? null;
+  const extraColumns = [...(replyFile ? ['reply_to_attachment_id'] : []), ...(expiresAt ? ['expires_at'] : [])];
+  const extraValues = [...(replyFile ? [replyFile] : []), ...(expiresAt ? [expiresAt] : [])];
+  const extraCasts = [...(replyFile ? ['::uuid'] : []), ...(expiresAt ? ['::timestamptz'] : [])];
   const inserted = await db.query<MessageRow>(
-    `INSERT INTO connect_schema.messages (conversation_id, sender_type, sender_id, sender_name, body, client_msg_id, kind, reply_to_id, mentions, system_event, sticker_id, location_meta${replyFile ? ', reply_to_attachment_id' : ''})
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid[], $10::jsonb, $11, $12::jsonb${replyFile ? ', $13::uuid' : ''}) ON CONFLICT DO NOTHING
+    `INSERT INTO connect_schema.messages (conversation_id, sender_type, sender_id, sender_name, body, client_msg_id, kind, reply_to_id, mentions, system_event, sticker_id, location_meta${extraColumns.map((c) => `, ${c}`).join('')})
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid[], $10::jsonb, $11, $12::jsonb${extraCasts.map((cast, i) => `, $${13 + i}${cast}`).join('')}) ON CONFLICT DO NOTHING
      RETURNING ${MESSAGE_COLUMNS}`,
     [
       input.conversationId, input.senderType, input.senderId, input.senderName, input.body, input.clientMsgId, input.kind ?? 'text', input.replyToId ?? null, input.mentions ?? [], input.systemEvent ? JSON.stringify(input.systemEvent) : null, input.stickerId ?? null, input.location ? JSON.stringify(input.location) : null,
-      ...(replyFile ? [replyFile] : []),
+      ...extraValues,
     ],
   );
   if (inserted.rows[0]) return { row: inserted.rows[0], duplicate: false };
@@ -547,11 +723,27 @@ export async function touchConversationLast(db: Db, id: string, preview: string,
   );
 }
 
-export async function messagesPage(db: Db, conversationId: string, options: { beforeSeq?: number; limit: number; afterSeq?: number }): Promise<MessageRow[]> {
+/** `hiddenFor`: bỏ tin người này đã "Xoá với tôi" (chỉ truyền khi DB đã có bảng `message_hides`, migration core 0074). */
+export async function messagesPage(
+  db: Db,
+  conversationId: string,
+  options: {
+    beforeSeq?: number; limit: number; afterSeq?: number;
+    /** "Lưu lịch sử chat" của khách: bỏ tin tạo trước mốc này. */
+    sinceAt?: Date | null;
+    /** Bỏ tin đã quá hạn tự xoá (chỉ truyền khi DB đã có cột `expires_at`, migration core 0073). */
+    liveOnly?: boolean;
+    hiddenFor?: { type: string; id: string };
+  },
+): Promise<MessageRow[]> {
+  const hidden = options.hiddenFor
+    ? ` AND NOT EXISTS (SELECT 1 FROM connect_schema.message_hides mh WHERE mh.message_id = pm.id AND mh.participant_type = $6 AND mh.participant_id = $7)`
+    : '';
   const result = await db.query<MessageRow>(
-    `SELECT ${MESSAGE_COLUMNS} FROM connect_schema.messages
-      WHERE conversation_id = $1 AND ($2::bigint IS NULL OR seq < $2) AND seq > $4 ORDER BY seq DESC LIMIT $3`,
-    [conversationId, options.beforeSeq ?? null, options.limit, options.afterSeq ?? 0],
+    `SELECT ${MESSAGE_COLUMNS} FROM connect_schema.messages pm
+      WHERE conversation_id = $1 AND ($2::bigint IS NULL OR seq < $2) AND seq > $4 AND ($5::timestamptz IS NULL OR created_at >= $5)${options.liveOnly ? ' AND (expires_at IS NULL OR expires_at > now())' : ''}${hidden}
+      ORDER BY seq DESC LIMIT $3`,
+    [conversationId, options.beforeSeq ?? null, options.limit, options.afterSeq ?? 0, options.sinceAt ?? null, ...(options.hiddenFor ? [options.hiddenFor.type, options.hiddenFor.id] : [])],
   );
   return result.rows.reverse();
 }
@@ -783,13 +975,14 @@ export async function linkStates(db: Db, accountIds: readonly string[]): Promise
   return map;
 }
 
-export function staffCustomerDto(row: { id: string; display_name: string; status: 'active' | 'blocked' | 'deleted' | 'left'; created_at: Date; last_seen_at: Date | null; phone: string | null; phone_verified: boolean | null; verification?: 'guest' | 'verified' | null; joined_at?: Date | null; reach?: { app: boolean; browser: boolean; zalo: boolean }; share_level?: ShareLevel | null; owner_user_id?: string | null; owner_name?: string | null; can_share?: boolean; link?: StaffCustomer['link'] }): StaffCustomer {
+export function staffCustomerDto(row: { id: string; display_name: string; status: 'active' | 'blocked' | 'deleted' | 'left'; created_at: Date; last_seen_at: Date | null; phone: string | null; phone_verified: boolean | null; verification?: 'guest' | 'verified' | null; joined_at?: Date | null; reach?: { app: boolean; browser: boolean; zalo: boolean }; share_level?: ShareLevel | null; owner_user_id?: string | null; owner_name?: string | null; can_share?: boolean; link?: StaffCustomer['link']; has_password?: boolean }): StaffCustomer {
   return {
     id: row.id, displayName: row.display_name, phone: row.phone ?? '', status: row.status, phoneVerified: Boolean(row.phone_verified), verification: row.verification === 'guest' ? 'guest' : 'verified',
     pending: row.joined_at === null,
     shareLevel: row.share_level ?? 'private', ownerUserId: row.owner_user_id ?? null, ownerName: row.owner_name ?? null, canShare: row.can_share ?? false, link: row.link ?? { state: 'none', device: null },
     reach: { app: row.reach?.app ?? false, browser: row.reach?.browser ?? false, zalo: row.reach?.zalo ?? false, joined: row.joined_at !== null, lastSeenAt: iso(row.last_seen_at) },
     createdAt: iso(row.created_at) as string, lastSeenAt: iso(row.last_seen_at),
+    ...(row.has_password === undefined ? {} : { hasPassword: row.has_password }),
   };
 }
 

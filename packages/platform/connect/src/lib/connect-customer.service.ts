@@ -12,7 +12,6 @@ import { isAllowedPushEndpoint } from '@enterprise-platform/contracts-chat';
 import { resolveVapid } from '@enterprise-platform/platform-chat/push-config';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, NotFoundException } from '@nestjs/common';
 import type { ConnectDatabases, ConnectLimits, CustomerPrincipal } from './connect-deps.js';
-import { writeChanged } from './connect-events.js';
 import { cleanFileName, customerFileTypeAllowed, isSensitiveCustomerFile, DEFAULT_CONNECT_FILE_MB, isImageType, storageSafeName, type ConnectStorage, type FileScanner } from './connect-files.js';
 import { ActionLimiter } from './connect-action-limiter.js';
 import { requireUuid } from './connect-messaging.js';
@@ -45,6 +44,17 @@ export class ConnectCustomerService {
     private readonly limiter: ActionLimiter | null = null,
   ) {}
 
+  private relay: {
+    beforeDownload(tenantId: string, accountId: string, attachment: Pick<store.AttachmentRow, 'id' | 'uploaded_by'>): Promise<void>;
+    /** Trần dung lượng mỗi tệp của vùng Cá nhân (MB, Super admin chỉnh); null = không phải vùng cá nhân. */
+    maxFileMb(tenantId: string): Promise<number | null>;
+  } | null = null;
+
+  /** Module gắn vùng Cá nhân: theo dõi lượt tải của tệp chuyển tạm (không đưa vào hàm dựng để kiểm thử cũ không phải đổi). */
+  setRelayObserver(relay: ConnectCustomerService['relay']): void {
+    this.relay = relay;
+  }
+
   /** Hội thoại khách là thành viên (mọi loại), cho danh sách. */
   async conversationIds(p: CustomerPrincipal): Promise<string[]> {
     const db = await this.databases.pool(p.tenantId);
@@ -55,21 +65,16 @@ export class ConnectCustomerService {
     return this.chat.list(p.tenantId, customerViewer(p), await this.conversationIds(p));
   }
 
-  /** Khách được RỜI nhóm (không rời được hội thoại riêng với doanh nghiệp). Không tự tạo nhóm hay thêm người. */
+  /** Khách được RỜI nhóm (không rời được hội thoại riêng với doanh nghiệp; khách là trưởng nhóm thì nhường quyền trước). Không tự tạo nhóm hay thêm người. */
   async leave(p: CustomerPrincipal, conversationId: string): Promise<void> {
-    const access = await this.chat.access(p.tenantId, customerViewer(p), conversationId);
-    if (access.conversation.kind !== 'group') throw new ConflictException('Không thể rời hội thoại riêng với doanh nghiệp.');
-    await this.databases.transaction(p.tenantId, async (db) => {
-      await store.removeParticipant(db, access.conversation.id, 'customer', p.accountId);
-      await store.audit(db, { actorType: 'customer', actorId: p.accountId, action: 'group.leave', targetType: 'conversation', targetId: access.conversation.id });
-      await writeChanged(db, p.tenantId, { conversationId: access.conversation.id, change: 'members', actorType: 'customer', actorId: p.accountId, customerRecipientIds: [p.accountId] });
-    });
+    await this.chat.groups.leave(p.tenantId, customerViewer(p), conversationId);
   }
 
   /* ------------------------------------ Tệp ------------------------------------ */
 
   async initiateAttachment(p: CustomerPrincipal, input: { conversationId?: unknown; fileName?: unknown; contentType?: unknown; sizeBytes?: unknown }): Promise<InitiateAttachmentResponse> {
     const access = await this.chat.access(p.tenantId, customerViewer(p), input?.conversationId);
+    this.chat.assertActive(access);
     const fileName = cleanFileName(input?.fileName);
     if (!fileName) throw new BadRequestException('Tên tệp không hợp lệ.');
     const contentType = typeof input?.contentType === 'string' ? input.contentType.toLowerCase().split(';')[0].trim() : '';
@@ -84,6 +89,8 @@ export class ConnectCustomerService {
     // Khách vãng lai còn bị giới hạn theo cấu hình Super admin (guestFileMaxMb).
     const maxMb = verification === 'guest' && rules.guestFileMaxMb ? Math.min(configuredMb, rules.guestFileMaxMb) : configuredMb;
     if (sizeBytes > maxMb * 1024 * 1024) throw new BadRequestException(`Mỗi tệp tối đa ${maxMb} MB.`);
+    const personalMb = this.relay ? await this.relay.maxFileMb(p.tenantId) : null;
+    if (personalMb !== null && sizeBytes > personalMb * 1024 * 1024) throw new BadRequestException(`Mỗi tệp tối đa ${personalMb} MB.`);
     const sizeMb = Math.max(1, Math.ceil(sizeBytes / 1_048_576));
     await this.limits.assertWithin(p.tenantId, CONNECT_LIMIT_FILE_MB, sizeMb).catch(rethrowLimit);
     await this.limits.assertWithin(p.tenantId, CONNECT_LIMIT_STORAGE_MB, sizeMb).catch(rethrowLimit);
@@ -133,6 +140,10 @@ export class ConnectCustomerService {
     const db = await this.databases.pool(p.tenantId);
     const attachment = await store.attachmentById(db, id);
     if (!attachment || !attachment.completed || !attachment.message_id || !(await store.isParticipant(db, attachment.conversation_id, 'customer', p.accountId))) throw new NotFoundException('Không tìm thấy tệp.');
+    // Tệp của tin đã tự xoá: không ai tải được nữa (tệp vẫn giữ trong kho cho kiểm toán).
+    if (await this.chat.privacy.expired(p.tenantId, db, attachment.message_id)) throw new NotFoundException('Không tìm thấy tệp.');
+    // Vùng Cá nhân (phần W7): tệp "chỉ lưu điện thoại" đã xoá khỏi kho → 410; người nhận tải → ghi "đã tải" (đủ người thì xoá tệp).
+    if (this.relay) await this.relay.beforeDownload(p.tenantId, p.accountId, attachment);
     const url = await this.storage.createDownloadUrl(attachment.storage_key, DOWNLOAD_TTL_SECONDS, {
       ...(download || !attachment.is_image ? { attachment: true } : { inline: true }), contentType: attachment.content_type, fileName: attachment.file_name,
     });
@@ -220,6 +231,8 @@ export class ConnectCustomerService {
     const db = await this.databases.pool(tenantId);
     const conversation = await store.conversationById(db, id);
     if (!conversation || conversation.dissolved_at || !(await store.isParticipant(db, id, 'customer', customerId))) return null;
+    // Khách tắt "Hiện trạng thái 'đang nhập'": không ai nhận tín hiệu (realtime-api bỏ `connect.typing` khi danh sách rỗng).
+    if (!(await this.chat.privacy.one(tenantId, db, customerId)).typingIndicator) return { customers: [], staffUserIds: [] };
     const participants = await store.activeParticipants(db, id);
     const staff = participants.filter((m) => m.participant_type === 'staff').map((m) => m.participant_id);
     if (conversation.assigned_user_id) staff.push(conversation.assigned_user_id);

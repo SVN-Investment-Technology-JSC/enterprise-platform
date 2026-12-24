@@ -3,7 +3,7 @@ import type { ComponentType } from 'react';
 import { comparePinned } from './conversation-prefs';
 
 /**
- * NGUỒN HỘI THOẠI NGOÀI chen vào danh sách "Tin nhắn" của khung chat nội bộ, do MỘT nơi khác đăng ký (SVN Connect: hội thoại với khách CỦA MÌNH, nhãn "Khách").
+ * NGUỒN HỘI THOẠI NGOÀI chen vào danh sách "Tin nhắn" của khung chat nội bộ, do MỘT nơi khác đăng ký (ERP Connect: hội thoại với khách CỦA MÌNH, nhãn "Khách").
  * Khung chat không biết gì về nơi đăng ký (không phụ thuộc ngược): chưa ai đăng ký thì danh sách, thanh công cụ và khung đang mở y như trước.
  * Nguồn tự lo dữ liệu (tải, realtime, quyền); khung chat chỉ xếp chung theo thời gian, vẽ dòng có nhãn và nhường khung bên phải cho `Thread` khi mở một mục.
  */
@@ -21,6 +21,66 @@ export interface ChatListItem {
   readonly tag: string;
   /** Giải thích nhãn (tooltip). */
   readonly tagTitle?: string;
+  /*
+   * Các trường dưới đây đều tuỳ chọn: nguồn cũ không điền thì dòng và menu y như trước. Nguồn có `actions` điền thêm để dòng và menu giống hội thoại nội bộ.
+   */
+  /** 'direct' (1-1, mặc định) hoặc 'group' (nhóm): quyết định các mục menu (Đổi tên gợi nhớ / Đổi tên nhóm, Rời nhóm...). */
+  readonly kind?: 'direct' | 'group';
+  /** Tên gợi nhớ mình đặt (chỉ mình thấy). Có thì `title` đã là tên gợi nhớ và `realTitle` là tên thật. */
+  readonly alias?: string | null;
+  /** Tên thật khi `title` đang là tên gợi nhớ: tooltip "tên gợi nhớ (tên thật)", ô tìm khớp cả hai. */
+  readonly realTitle?: string | null;
+  /** Tắt thông báo tạm thời đến lúc này (ISO); hết hạn là tự bật lại (như `ChatConversationView.mutedUntil`). */
+  readonly mutedUntil?: string | null;
+  /** Đã "Đánh dấu chưa đọc" (chấm xanh khi không có tin chưa đọc). */
+  readonly markedUnread?: boolean;
+  /** Số tin chưa đọc có nhắc tên mình (huy hiệu @; vẫn tính khi đã tắt thông báo). */
+  readonly mentionCount?: number;
+  /** Vai trò của mình trong nhóm: chỉ trưởng nhóm có "Giải tán nhóm". */
+  readonly myRole?: 'owner' | 'deputy' | 'member' | null;
+  /** Nhóm đã giải tán: còn xem lịch sử, không đổi tên/rời/giải tán nữa. */
+  readonly dissolved?: boolean;
+  /** 1-1: được thêm người này vào nhóm (menu "Thêm vào nhóm", cần `actions.AddToGroup`). */
+  readonly canAddToGroup?: boolean;
+}
+
+/** Tuỳ chọn riêng của người xem với một mục ngoài: như `UpdateChatConversationRequest` của chat nội bộ, cộng tên gợi nhớ (null là xoá). */
+export interface ChatListPrefsPatch {
+  readonly pinned?: boolean;
+  readonly muted?: boolean;
+  readonly mutedUntil?: string | null;
+  readonly markedUnread?: boolean;
+  readonly hidden?: boolean;
+  readonly alias?: string | null;
+}
+
+/**
+ * Thao tác của nguồn ngoài trên một mục, để menu ⋯/chuột phải của dòng có ĐÚNG các mục, nhãn, thứ tự và hộp xác nhận như hội thoại nội bộ (ghim, tắt thông báo
+ * có hạn, đánh dấu chưa đọc, tên gợi nhớ, ẩn, xoá lịch sử, xoá hội thoại, rời/giải tán nhóm) và nút "Đánh dấu đã đọc tất cả" của tab Khách hàng. Hàm nào vắng
+ * thì mục đó không hiện. Lỗi: ném `Error` có câu tiếng Việt, khung chat báo lên.
+ */
+export interface ChatListActions {
+  readonly setPrefs: (id: string, patch: ChatListPrefsPatch) => Promise<void>;
+  /** "Đánh dấu đã đọc" (đọc hết tin, bỏ dấu chưa đọc). */
+  readonly markRead: (id: string) => Promise<void>;
+  /** "Đánh dấu đã đọc tất cả" các mục của nguồn; trả số hội thoại đã đánh dấu. */
+  readonly readAll?: () => Promise<number>;
+  /** Xoá lịch sử phía mình (người khác vẫn thấy đủ), vẫn ở lại hội thoại. */
+  readonly clearHistory?: (id: string) => Promise<void>;
+  /** Xoá hội thoại phía mình (xoá lịch sử và ẩn khỏi danh sách). */
+  readonly remove?: (id: string) => Promise<void>;
+  readonly renameGroup?: (id: string, title: string) => Promise<void>;
+  readonly leave?: (id: string) => Promise<void>;
+  /** Giải tán nhóm (chỉ trưởng nhóm). */
+  readonly dissolve?: (id: string) => Promise<void>;
+  /** Hộp "Thêm vào nhóm" của nguồn cho mục 1-1 có `canAddToGroup`. */
+  readonly AddToGroup?: ComponentType<{
+    readonly item: ChatListItem;
+    readonly me: ChatListViewer;
+    readonly onOpen: (id: string) => void;
+    readonly onChanged: () => void;
+    readonly onClose: () => void;
+  }>;
 }
 
 /** Người đang dùng khung chat (mã + tên hiển thị) cho nguồn ngoài. */
@@ -44,6 +104,8 @@ export interface ChatListSource {
    * kể cả khi hội thoại đó không có trong danh sách.
    */
   readonly Thread: ComponentType<{ readonly id: string; readonly me: ChatListViewer; readonly onBack: () => void; readonly onChanged: () => void; readonly onOpen?: (id: string) => void }>;
+  /** Thao tác trên từng mục (menu như hội thoại nội bộ). Vắng: menu của dòng chỉ có "Mở trò chuyện" như trước. */
+  readonly actions?: ChatListActions;
 }
 
 let current: ChatListSource | null = null;

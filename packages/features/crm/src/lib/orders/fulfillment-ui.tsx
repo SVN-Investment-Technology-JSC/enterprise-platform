@@ -9,6 +9,7 @@ import { personName } from '../sales.model';
 import styles from '../sales.module.scss';
 import { Card, EmptyState, FlowList, PrimaryCell, Steps, formatDisplayDate, type StepItem } from '../ui';
 import { historyFlow } from './fulfillment-steps';
+import { contractChangeText } from '../contracts/contract.model';
 import local from './fulfillment.module.scss';
 
 /** Số từ giá trị chuẩn của `VnNumberInput` (`1250000.5`); rỗng hoặc sai trả `undefined`. */
@@ -108,7 +109,22 @@ export function HistoryCard({
     personName: (userId) => personName(people, userId),
     formatAt: (at) => formatDisplayDate(at, true),
   });
-  const shown = expanded ? flow : flow.slice(0, 6);
+  // Lần sửa có danh sách trường đã đổi: hiện từng trường với giá trị cũ, mới.
+  const changes = new Map(entries.flatMap((entry) => (entry.changes?.length ? [[entry.id, entry.changes] as const] : [])));
+  const shown = (expanded ? flow : flow.slice(0, 6)).map((item) => {
+    const changed = changes.get(item.id);
+    if (!changed) return item;
+    return {
+      ...item,
+      note: (
+        <ul className={local.changeList}>
+          {changed.map((change, index) => (
+            <li key={`${change.field}-${index}`}>{contractChangeText(change, (userId) => personName(people, userId))}</li>
+          ))}
+        </ul>
+      ),
+    };
+  });
   return (
     <Card
       title={title}

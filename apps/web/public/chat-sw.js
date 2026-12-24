@@ -46,7 +46,7 @@ self.addEventListener('push', (event) => {
         tag: typeof message.tag === 'string' ? message.tag : undefined,
         // Một thông báo cho mỗi cuộc (thẻ theo cuộc): tin mới thay thông báo cũ nhưng vẫn rung/kêu để người dùng biết có tin mới.
         renotify: typeof message.tag === 'string',
-        // `external`: hội thoại khách (SVN Connect) chen trong danh sách chat, không phải cuộc của chat nội bộ.
+        // `external`: hội thoại khách (ERP Connect) chen trong danh sách chat, không phải cuộc của chat nội bộ.
         data: { url: message.url, conversationId: message.conversationId, workId: message.workId, external: message.external === true },
       });
     })(),

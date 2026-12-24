@@ -1,0 +1,914 @@
+/*
+ * Vỏ cổng KHÁCH "ERP Connect" theo giao diện ERP (24/12, bản xem trước erp-connect-khung-chat.html): màu là biến `--ept-*` của DOANH NGHIỆP đang mở (gốc vỏ đặt mặc định
+ * ERP chồng giao diện công ty, `customer-theme.tsx`), các biến `--cx-*` dẫn xuất từ đó. Thanh tiêu đề trắng, chữ Be Vietnam Pro, icon Lucide như ERP.
+ * Điện thoại (≤ 720px): thanh tab dưới Chat / Đơn hàng / Danh bạ / Cài đặt. Máy tính: thanh dọc trắng bên trái, tab đang chọn có "viên" màu nhấn.
+ */
+.shell {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ept-bg);
+  color: var(--ept-text);
+  color-scheme: light;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.shell *,
+.shell *::before,
+.shell *::after {
+  box-sizing: border-box;
+}
+
+.content {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--ept-surface);
+}
+
+/* ------------------------------ Thanh tab / thanh dọc ------------------------------ */
+.nav {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 0;
+  border-right: 1px solid var(--cx-line);
+  background: var(--ept-surface);
+  color: var(--ept-text-sub);
+}
+
+.navLogo {
+  display: grid;
+  margin-bottom: 10px;
+  place-items: center;
+}
+
+.navItem {
+  position: relative;
+  display: grid;
+  width: 60px;
+  gap: 3px;
+  justify-items: center;
+  padding: 7px 0 6px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ept-text-sub);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.navIcon {
+  display: grid;
+  width: 44px;
+  height: 28px;
+  place-items: center;
+  border-radius: 14px;
+  transition: background-color 0.15s ease;
+}
+
+.navItem:hover .navIcon {
+  background: var(--ept-neutral-100);
+}
+
+.navItem[aria-current='page'] {
+  color: var(--ept-text);
+  font-weight: 700;
+}
+
+.navItem[aria-current='page'] .navIcon {
+  background: var(--ept-accent);
+  color: var(--ept-primary-contrast);
+}
+
+.navItem:focus-visible {
+  outline: 2px solid var(--ept-info-500);
+  outline-offset: -2px;
+}
+
+.navLabel {
+  white-space: nowrap;
+}
+
+.navBadge {
+  position: absolute;
+  top: 2px;
+  right: 6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--ept-danger-500);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+@media (max-width: 720px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+
+  .nav {
+    order: 2;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0;
+    padding: 6px 4px max(10px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--cx-line);
+    border-right: 0;
+  }
+
+  .navLogo {
+    display: none;
+  }
+
+  .navItem {
+    width: auto;
+  }
+
+  /* Đang mở một cuộc trò chuyện trên điện thoại: khung chat chiếm trọn màn, ẩn thanh tab. */
+  .shell[data-thread-open='true'] .nav {
+    display: none;
+  }
+}
+
+/* ------------------------------ Thanh tiêu đề (trắng như ERP) ------------------------------ */
+.top {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: max(10px, env(safe-area-inset-top)) 10px 10px 14px;
+  border-bottom: 1px solid var(--cx-line);
+  background: var(--ept-surface);
+  color: var(--ept-text);
+}
+
+.topTitle {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.25;
+}
+
+.topTitle b {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topTitle span {
+  overflow: hidden;
+  color: var(--ept-text-muted);
+  font-size: 12px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topButton {
+  display: inline-grid;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ept-neutral-600);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.topButton:hover,
+.topButton:focus-visible {
+  outline: none;
+  background: var(--ept-neutral-100);
+}
+
+.topButton:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.back {
+  margin-left: -6px;
+  color: var(--ept-text);
+}
+
+.plus {
+  line-height: 1;
+}
+
+.menu {
+  position: absolute;
+  z-index: 50;
+  top: calc(100% - 4px);
+  right: 10px;
+  display: grid;
+  min-width: 220px;
+  padding: 4px;
+  border: 1px solid var(--cx-line);
+  border-radius: 12px;
+  background: var(--ept-surface);
+  box-shadow: 0 12px 28px rgb(15 23 42 / 16%);
+  color: var(--ept-text);
+  font-weight: 400;
+}
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menuItem svg {
+  color: var(--ept-neutral-600);
+}
+
+.menuItem:hover,
+.menuItem:focus-visible {
+  outline: none;
+  background: var(--ept-neutral-100);
+}
+
+.menuItem:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* ------------------------------ Tìm, Công việc | Cá nhân ------------------------------ */
+.tools {
+  display: grid;
+  flex-shrink: 0;
+  gap: 8px;
+  padding: 10px 12px 6px;
+  background: var(--ept-surface);
+}
+
+.searchBox {
+  display: flex;
+  height: 36px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--ept-neutral-200);
+  border-radius: 8px;
+  background: var(--ept-surface);
+  color: var(--ept-neutral-500);
+  cursor: text;
+}
+
+.searchBox:focus-within {
+  border-color: var(--ept-info-500);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-info-500) 14%, transparent);
+}
+
+.search {
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ept-text);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.search::placeholder {
+  color: var(--ept-neutral-500);
+}
+
+.segments {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--ept-neutral-100);
+}
+
+.segment {
+  display: inline-flex;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ept-text-sub);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.segment[aria-selected='true'] {
+  background: var(--ept-surface);
+  color: var(--ept-text);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 12%);
+}
+
+.segment:focus-visible {
+  outline: 2px solid var(--ept-info-500);
+  outline-offset: 1px;
+}
+
+/* ------------------------------ Danh sách (doanh nghiệp, kênh, danh bạ) ------------------------------ */
+.list {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 6px 8px;
+  background: var(--ept-surface);
+}
+
+.sectionLabel {
+  padding: 10px 8px 4px;
+  color: var(--ept-neutral-500);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.items {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+}
+
+.row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row:hover,
+.row:focus-visible {
+  outline: none;
+  background: var(--ept-neutral-100);
+}
+
+.row[aria-current='true'],
+.row[aria-pressed='true'] {
+  background: var(--ept-accent);
+  color: var(--ept-primary-contrast);
+}
+
+.row:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.rowText {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+
+.rowTop {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.rowText b {
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowTime {
+  flex: none;
+  margin-left: auto;
+  color: var(--ept-neutral-500);
+  font-size: 11.5px;
+}
+
+.mut {
+  overflow: hidden;
+  color: var(--ept-neutral-500);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge {
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--ept-danger-500);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+}
+
+.tag {
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--ept-info-50);
+  color: var(--ept-info-700);
+  font-size: 10.5px;
+  font-weight: 700;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+
+.tagBlue {
+  background: var(--ept-primary-100);
+  color: var(--ept-primary-900);
+}
+
+.av {
+  display: inline-grid;
+  flex: none;
+  overflow: hidden;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--cx-avatar-blue-bg);
+  color: var(--cx-avatar-blue-text);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.av img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.avGreen {
+  background: var(--cx-avatar-green-bg);
+  color: var(--cx-avatar-green-text);
+}
+
+.avOrange {
+  background: var(--cx-avatar-orange-bg);
+  color: var(--cx-avatar-orange-text);
+}
+
+.avGroup {
+  background: var(--ept-info-50);
+  color: var(--ept-info-600);
+}
+
+/* Ô logo doanh nghiệp: vuông bo góc, tông nhạt của màu công ty (như ô viết tắt phân hệ ở ERP). */
+.avBrand {
+  border-radius: 25%;
+  background: var(--ept-primary-100);
+  color: var(--ept-primary-900);
+}
+
+.notice {
+  margin: 0;
+  padding: 24px 12px;
+  color: var(--ept-neutral-500);
+  font-size: 13px;
+  text-align: center;
+}
+
+.notice[role='alert'] {
+  color: var(--ept-danger-600);
+}
+
+.sectionHead {
+  margin: 14px 4px 4px;
+  color: var(--ept-neutral-500);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Danh sách doanh nghiệp: máy tính hai cột (danh sách 340px | khung trống), điện thoại một cột. */
+.split {
+  display: grid;
+  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+
+.splitList {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  border-right: 1px solid var(--cx-line);
+}
+
+.splitEmpty {
+  display: flex;
+  min-width: 0;
+  background: var(--ept-surface);
+}
+
+@media (max-width: 720px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .splitList {
+    border-right: 0;
+  }
+
+  .splitEmpty {
+    display: none;
+  }
+}
+
+/* Khung hai cột của chat (danh sách | cuộc đang mở) nằm trong vỏ: cao theo vỏ, không theo cửa sổ. */
+.shell .frame {
+  height: 100%;
+}
+
+.empty {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  margin: auto;
+  padding: 32px 20px;
+  max-width: 420px;
+  color: var(--ept-neutral-500);
+  text-align: center;
+}
+
+.emptyTitle {
+  color: var(--ept-text);
+}
+
+.emptyIcon {
+  display: grid;
+  width: 64px;
+  height: 64px;
+  place-items: center;
+  border-radius: 18px;
+  background: var(--ept-primary-50);
+  color: var(--ept-primary-700);
+}
+
+/* ------------------------------ Nút, thẻ, ô nhập kiểu mẫu ------------------------------ */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  margin: 8px 0;
+  padding: 0 14px;
+  border: 1px solid var(--cx-primary);
+  border-radius: 8px;
+  background: var(--cx-primary);
+  color: var(--cx-primary-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.btn:not(:disabled):hover {
+  border-color: var(--cx-primary-strong);
+  background: var(--cx-primary-strong);
+}
+
+.btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.btnOutline,
+.btnOutline:not(:disabled):hover {
+  border-color: var(--cx-line);
+  background: var(--cx-surface);
+  color: var(--cx-text);
+}
+
+.btnOutline:not(:disabled):hover {
+  background: var(--ept-neutral-50);
+}
+
+.btnDanger,
+.btnDanger:not(:disabled):hover {
+  border-color: var(--cx-danger);
+  background: var(--cx-surface);
+  color: var(--cx-danger);
+}
+
+.btnBlock {
+  width: 100%;
+}
+
+.input {
+  width: 100%;
+  margin: 5px 0;
+  padding: 9px;
+  border: 1px solid var(--cx-input-border);
+  border-radius: 8px;
+  background: var(--cx-surface);
+  color: var(--cx-text);
+  font: inherit;
+}
+
+.input:focus {
+  border-color: var(--ept-info-500);
+  outline: none;
+}
+
+.input:disabled {
+  background: var(--cx-input-bg);
+  color: var(--cx-muted);
+}
+
+.card {
+  margin: 6px 0;
+  padding: 8px;
+  border: 1px solid var(--cx-card-border);
+  border-radius: 10px;
+  background: var(--cx-card-bg);
+}
+
+.err {
+  margin: 4px 0;
+  color: var(--cx-danger);
+  font-size: 13px;
+}
+
+.ok {
+  margin: 4px 0;
+  color: var(--cx-success);
+  font-size: 13px;
+}
+
+/* ------------------------------ Cài đặt ------------------------------ */
+.page {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pageBody {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  font-size: 13px;
+}
+
+.pageInner {
+  max-width: 560px;
+  margin: 0 auto;
+}
+
+.settingRow {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--cx-border);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+}
+
+button.settingRow {
+  cursor: pointer;
+}
+
+button.settingRow:hover,
+button.settingRow:focus-visible {
+  outline: none;
+  background: var(--cx-input-bg);
+}
+
+button.settingRow:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.settingLabel {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+
+.chevron {
+  margin-left: auto;
+  color: var(--cx-muted);
+}
+
+.settingValue {
+  margin-left: auto;
+  font-weight: 700;
+}
+
+.dangerRow {
+  color: var(--cx-danger);
+}
+
+.profileHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 4px 12px;
+  border-bottom: 1px solid var(--cx-border);
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--cx-link);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+/* "Bật" / "Tắt" như mẫu màn 10, 11: viên tròn xanh lá / xám, bấm để đổi. */
+.switch {
+  flex: none;
+  margin-left: auto;
+  padding: 2px 9px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--ept-neutral-300);
+  color: #ffffff;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.switch[aria-checked='true'] {
+  background: var(--cx-success);
+}
+
+.switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.select {
+  margin-left: auto;
+  padding: 4px 6px;
+  border: 1px solid var(--cx-input-border);
+  border-radius: 6px;
+  background: var(--cx-surface);
+  color: var(--cx-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.meter {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--ept-neutral-200);
+}
+
+.meterFill {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--cx-success);
+  transition: width 120ms ease-out;
+}
+
+.center {
+  text-align: center;
+}
+
+.bigAvatar {
+  margin: 10px auto;
+}
+
+.field {
+  display: block;
+  margin-top: 8px;
+  text-align: left;
+}
+
+.photoMenu {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 6px 0;
+}
+
+/* Hộp cắt ảnh tròn: kéo để dời, thanh trượt để phóng to. */
+.cropScrim {
+  position: fixed;
+  z-index: 80;
+  inset: 0;
+  display: grid;
+  padding: 16px;
+  place-items: center;
+  background: rgb(15 23 42 / 55%);
+}
+
+.cropBox {
+  display: grid;
+  gap: 10px;
+  width: min(360px, 100%);
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--cx-surface);
+  color: var(--cx-text);
+}
+
+.cropStage {
+  position: relative;
+  width: 280px;
+  height: 280px;
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #111827;
+  touch-action: none;
+  cursor: grab;
+}
+
+.cropStage img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  transform-origin: 0 0;
+  user-select: none;
+  pointer-events: none;
+}
+
+.cropMask {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  background: radial-gradient(circle at center, transparent 0 129px, rgb(0 0 0 / 55%) 130px);
+  pointer-events: none;
+}
+
+.cropActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

@@ -5,6 +5,8 @@ import { ConnectSecrets } from './connect-secrets.js';
 import { CustomerTokens, IdentityTokens, customerTokenFrom, identityTokenFrom } from './customer-tokens.js';
 import { APP_OTP_NO_CAPTCHA_PER_IP_HOUR, APP_OTP_NO_CAPTCHA_PER_PHONE_HOUR, chooseChannel, clientIp, skipsCaptchaForApp } from './connect-otp.service.js';
 import { DEFAULT_OTP_SETTINGS } from './connect-platform-store.js';
+import { cleanConnectAlias } from './connect-chat.service.js';
+import { FRESH_SESSION_SOURCES } from './connect-store.js';
 
 const SECRET = 'a-test-secret-that-is-long-enough-0123456789';
 
@@ -174,5 +176,23 @@ describe('clientIp: IP gốc lưu theo yêu cầu pháp lý', () => {
     expect(clientIp('')).toBeNull();
     expect(clientIp(undefined)).toBeNull();
     expect(clientIp('x'.repeat(100))).toHaveLength(64);
+  });
+});
+
+describe('tên gợi nhớ (alias) và nguồn phiên "mới"', () => {
+  it('gọn khoảng trắng; null/rỗng là xoá; quá 60 ký tự, ký tự điều khiển hay không phải chuỗi là 400', () => {
+    expect(cleanConnectAlias('  Anh   Ba\tKho ')).toBe('Anh Ba Kho');
+    expect(cleanConnectAlias('')).toBeNull();
+    expect(cleanConnectAlias('   ')).toBeNull();
+    expect(cleanConnectAlias(null)).toBeNull();
+    expect(cleanConnectAlias(undefined)).toBeNull();
+    expect(cleanConnectAlias('x'.repeat(60))).toHaveLength(60);
+    for (const bad of ['x'.repeat(61), 'a\u0000b', 42, { alias: 'x' }]) expect(() => cleanConnectAlias(bad)).toThrow();
+  });
+
+  it('chỉ phiên vào bằng link do doanh nghiệp cấp (link cá nhân/gửi lại, link vào lại) là "phiên doanh nghiệp mới" cho luật đặt lại mật khẩu tài khoản', () => {
+    for (const source of ['link', 'reentry']) expect(FRESH_SESSION_SOURCES.has(source)).toBe(true);
+    // QR công ty/link chung (vãng lai), ghép máy, OTP, đổi bằng tài khoản thì không: không phải doanh nghiệp cấp cho đúng người.
+    for (const source of ['guest', 'pairing', 'otp', 'password', 'identity', 'account', '', 'null']) expect(FRESH_SESSION_SOURCES.has(source)).toBe(false);
   });
 });

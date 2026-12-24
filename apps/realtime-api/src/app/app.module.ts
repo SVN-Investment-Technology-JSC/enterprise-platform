@@ -60,7 +60,7 @@ function callEvents(env: NodeJS.ProcessEnv): { push: RabbitCallPush; ended: Rabb
   return { push: events, ended: events, connectEvents: events.connect };
 }
 
-/** SVN Connect: hỏi api ai gọi được ai trong hội thoại với khách. Cần khoá phiên khách và mã dịch vụ (như socket khách); thiếu thì cuộc gọi với khách tắt. */
+/** ERP Connect: hỏi api ai gọi được ai trong hội thoại với khách. Cần khoá phiên khách và mã dịch vụ (như socket khách); thiếu thì cuộc gọi với khách tắt. */
 function connectCallDirectory(env: NodeJS.ProcessEnv): { connectDirectory?: HttpConnectDirectory } {
   const service = env.INTERNAL_SERVICE_TOKEN?.trim();
   if (!service || !CustomerTokens.fromEnv(env)) return {};
@@ -78,7 +78,7 @@ function allowedOrigins(): readonly string[] {
   return ['http://localhost:4200', 'http://localhost:3000'];
 }
 
-/** Cổng khách SVN Connect (CONNECT_PORTAL_ORIGIN) cũng được nối socket, cộng vào danh sách cho phép. */
+/** Cổng khách ERP Connect (CONNECT_PORTAL_ORIGIN) cũng được nối socket, cộng vào danh sách cho phép. */
 function withConnectPortal(origins: readonly string[]): readonly string[] {
   const portal = process.env.CONNECT_PORTAL_ORIGIN?.trim();
   return portal ? [...origins, portal] : origins;
@@ -150,7 +150,7 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
       },
     },
     {
-      // Socket của KHÁCH SVN Connect (thẻ cx1, khoá riêng). Không có khoá hoặc INTERNAL_SERVICE_TOKEN thì null: tắt.
+      // Socket của KHÁCH ERP Connect (thẻ cx1, khoá riêng). Không có khoá hoặc INTERNAL_SERVICE_TOKEN thì null: tắt.
       provide: RealtimeConnect,
       useFactory: () => {
         const tokens = CustomerTokens.fromEnv(process.env);
@@ -219,7 +219,7 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
             // Một bộ phát RabbitMQ cho `core.call.push.*` (điện thoại đổ chuông cả khi app tắt; tắt bằng CALL_PUSH_ENABLED=false) và `core.call.ended`
             // (worker tạo thẻ cuộc gọi trong hội thoại + báo cuộc gọi nhỡ; luôn bật). Bất đồng bộ, lỗi không ảnh hưởng cuộc gọi.
             ...callEvents(process.env),
-            // Gọi giữa khách và nhân viên (SVN Connect): api quyết ai gọi được ai; đẩy chuông/thẻ cuộc gọi qua cùng bộ phát RabbitMQ.
+            // Gọi giữa khách và nhân viên (ERP Connect): api quyết ai gọi được ai; đẩy chuông/thẻ cuộc gọi qua cùng bộ phát RabbitMQ.
             ...connectCallDirectory(process.env),
             // Nhận máy mà quá hạn này hai bên chưa có tiếng (theo webhook LiveKit + hỏi thẳng LiveKit) thì kết thúc "Không kết nối được"; 0 = tắt.
             joinTimeoutMs: callJoinTimeoutMs(process.env),

@@ -52,6 +52,7 @@ import { TestinghubSync } from './testinghub-sync.js';
 import { TestinghubInbound } from './testinghub-inbound.js';
 import { HttpInventoryCatalogReader } from './http-inventory-catalog-reader.js';
 import { PostgresCustomerStore } from './postgres-customer.store.js';
+import { applyConnectActivity, CONNECT_CRM_ACTIVITY_EVENT } from './crm-connect-activities.js';
 import type { PeopleDirectory } from '../application/sales-store.port.js';
 import { PostgresReceivableStore } from './postgres-receivable.store.js';
 import { CRM_ORDER_CREDIT_SOURCE_TYPE } from '../application/receivable-store.port.js';
@@ -85,6 +86,8 @@ export const CRM_INTEGRATION_BINDINGS: readonly string[] = [
   INVENTORY_STOCK_RETURNED,
   // Công nợ (T5-07): phiếu thu nguồn Bán hàng được ghi sổ, trả lại, đảo.
   ...CRM_RECEIVABLE_BINDINGS,
+  // ERP Connect: cuộc gọi / cuộc họp với khách → hoạt động trên dòng thời gian khách hàng.
+  CONNECT_CRM_ACTIVITY_EVENT,
 ];
 
 /**
@@ -184,6 +187,11 @@ export function createCrmIntegrationEvents(
     ready: (tenantId) => crmTablesReady(references, pools, tenantId),
     relevant: isCrmRelevantEvent,
     handle: async (tenantId, type, payload) => {
+      // ERP Connect: cuộc gọi / họp online với khách ghi thành hoạt động đã xong của khách hàng CRM.
+      if (type === CONNECT_CRM_ACTIVITY_EVENT) {
+        await applyConnectActivity(database, tenantId, payload);
+        return;
+      }
       // Phiếu thu Tài chính, duyệt vượt hạn mức trên Quy trình (GĐ5).
       if (await handleReceivableEvent(database, creditApprovals, tenantId, type, payload)) return;
       if (type === PROCEDURE_INSTANCE_COMPLETED) {

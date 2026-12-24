@@ -26,7 +26,7 @@ export interface ScopeContext extends ScopeActor {
   readonly branchUserIds: readonly string[];
 }
 
-export const DEFAULT_SCOPE_SETTINGS: ConnectScopeSettings = { defaultShareLevel: 'private', ownersMayChangeShare: true, allowGroupDm: true, notifyOwnerOnDm: true, customerPushPreview: true, zaloNoticeDailyMax: 200, welcomeEnabled: false, welcomeMessage: '' };
+export const DEFAULT_SCOPE_SETTINGS: ConnectScopeSettings = { defaultShareLevel: 'private', ownersMayChangeShare: true, allowGroupDm: true, notifyOwnerOnDm: true, customerPushPreview: true, zaloNoticeDailyMax: 200, welcomeEnabled: false, welcomeMessage: '', customerAutoDeleteAllowed: true, customerExportAllowed: true };
 
 /** Dòng cấu hình đọc bằng `to_jsonb`: DB chưa chạy migration 0066 (thiếu cột tin chào, QR công ty) vẫn đọc được, cột thiếu coi như mặc định. */
 export interface SettingsJson {
@@ -38,6 +38,8 @@ export interface SettingsJson {
   readonly zalo_notice_daily_max?: number;
   readonly welcome_enabled?: boolean;
   readonly welcome_message?: string;
+  readonly customer_auto_delete_allowed?: boolean;
+  readonly customer_export_allowed?: boolean;
   readonly company_link_code?: string | null;
   readonly company_link_invitation_id?: string | null;
 }
@@ -72,6 +74,7 @@ export class ConnectScope {
       ownersMayChangeShare: row.owners_may_change_share ?? d.ownersMayChangeShare, allowGroupDm: row.allow_group_dm ?? d.allowGroupDm, notifyOwnerOnDm: row.notify_owner_on_dm ?? d.notifyOwnerOnDm,
       customerPushPreview: row.customer_push_preview ?? d.customerPushPreview, zaloNoticeDailyMax: row.zalo_notice_daily_max ?? d.zaloNoticeDailyMax,
       welcomeEnabled: row.welcome_enabled ?? false, welcomeMessage: row.welcome_message ?? '',
+      customerAutoDeleteAllowed: row.customer_auto_delete_allowed ?? true, customerExportAllowed: row.customer_export_allowed ?? true,
     };
   }
 

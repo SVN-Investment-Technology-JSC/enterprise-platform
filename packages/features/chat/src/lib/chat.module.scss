@@ -367,7 +367,7 @@ $danger: var(--ept-danger-500, #dc2626);
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: var(--ept-neutral-600, #475569);
+  color: var(--ep-icon-button-color, var(--ept-neutral-600, #475569));
   cursor: pointer;
 
   &:hover {
@@ -830,6 +830,18 @@ $danger: var(--ept-danger-500, #dc2626);
   }
 }
 
+/* Dòng của bộ khung chat-kit (cổng khách): máy cảm ứng mở menu bằng NHẤN GIỮ nên nút "…" không hiện đè lên giờ của tin. */
+.itemMoreKit {
+  @media (hover: none) {
+    opacity: 0;
+    pointer-events: none;
+
+    &:focus-visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
+}
 
 /* Menu chuột phải của cuộc trò chuyện (portal ra body). */
 .menu {
@@ -970,12 +982,17 @@ $danger: var(--ept-danger-500, #dc2626);
 }
 
 .threadHeader {
+  /* Biến `--ep-thread-head-*`: nơi nhúng (cổng khách ERP Connect, thanh tiêu đề xanh như mẫu) đổi màu đầu khung chat; vắng thì như cũ. */
+  --ep-icon-button-color: var(--ep-thread-head-icon, var(--ept-neutral-600, #475569));
+
   display: flex;
   flex-shrink: 0;
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
   border-bottom: 1px solid var(--ept-neutral-100, #f1f3f6);
+  background: var(--ep-thread-head-bg, transparent);
+  color: var(--ep-thread-head-text, inherit);
 }
 
 .threadIdentity {
@@ -1022,7 +1039,7 @@ $danger: var(--ept-danger-500, #dc2626);
   }
 
   span {
-    color: $muted;
+    color: var(--ep-thread-head-muted, #{$muted});
     font-size: calc(var(--fs-caption, 12px) + 0.5px);
   }
 }
@@ -1123,14 +1140,19 @@ $danger: var(--ept-danger-500, #dc2626);
   max-width: 100%;
   padding: 8px 12px;
   border-radius: 16px;
-  background: var(--ept-neutral-100, #f1f3f6);
+  /* Biến `--ep-bubble-*`: nơi nhúng (cổng khách ERP Connect) đổi màu bong bóng mà không đụng chat nội bộ; vắng thì như cũ. */
+  background: var(--ep-bubble-other-bg, var(--ept-neutral-100, #f1f3f6));
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 
 .bubbleMine {
-  background: $accent;
-  color: #18181b;
+  background: var(--ep-bubble-mine-bg, #{$accent});
+  color: var(--ep-bubble-mine-text, #18181b);
+}
+
+.bubbleMine .messageLink {
+  color: var(--ep-bubble-mine-link, #{$link});
 }
 
 .bubbleRecalled {
@@ -1152,7 +1174,7 @@ $danger: var(--ept-danger-500, #dc2626);
 }
 
 .bubbleMine .mention {
-  color: var(--ept-info-800, #1e3a8a);
+  color: var(--ep-bubble-mine-mention, var(--ept-info-800, #1e3a8a));
 }
 
 .mentionAllIcon {
@@ -1345,6 +1367,18 @@ $danger: var(--ept-danger-500, #dc2626);
 
 .statusFailed {
   color: $danger;
+}
+
+/* Giờ + trạng thái ngay trong bong bóng ("10:42 ✔✔ Đã xem", mẫu ERP Connect; chỉ khi nơi dùng truyền `receipt`). */
+.receipt {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  font-style: normal;
+  line-height: 1.3;
+  text-align: right;
+  white-space: nowrap;
+  opacity: 0.85;
 }
 
 .readers {
@@ -1894,6 +1928,59 @@ $danger: var(--ept-danger-500, #dc2626);
   gap: 6px;
 }
 
+/* Nút "+" và khay công cụ của ô soạn: màn rộng giữ nguyên hàng nút (khay `display: contents`, nút "+" ẩn). */
+.composerToolsToggle {
+  display: none;
+}
+
+.composerTools {
+  display: contents;
+}
+
+/*
+ * Màn hẹp (điện thoại, ≤ 480px): ảnh, tệp, vị trí, chụp màn hình và nút thêm của nơi dùng gom vào khay mở từ nút "+" (khay nổi phía trên ô soạn), để ô nhập
+ * và nút Gửi đủ rộng. Khay đóng không ẩn hẳn (chỉ thu về 0) để hộp thoại cố định của công cụ đang mở (vị trí, chụp màn hình) vẫn hiện.
+ */
+@media (max-width: 480px) {
+  .composerToolsToggle {
+    display: inline-flex;
+    width: 36px;
+    height: 36px;
+  }
+
+  .composerTools {
+    position: absolute;
+    z-index: 30;
+    bottom: calc(100% - 4px);
+    left: 10px;
+    display: flex;
+    overflow: hidden;
+    width: 0;
+    height: 0;
+    gap: 4px;
+    align-items: center;
+  }
+
+  .composerTools[data-open='true'] {
+    overflow: visible;
+    width: auto;
+    height: auto;
+    max-width: calc(100% - 20px);
+    flex-wrap: wrap;
+    padding: 6px;
+    border: 1px solid var(--ept-neutral-200, #e2e8f0);
+    border-radius: 12px;
+    background: $surface;
+    box-shadow: 0 8px 24px rgb(15 23 42 / 16%);
+  }
+
+  .composerTools[data-open='true'] > button,
+  .composerTools[data-open='true'] > * > button {
+    width: 40px;
+    height: 40px;
+  }
+}
+
 .inputBox {
   position: relative;
   display: flex;
@@ -1901,9 +1988,10 @@ $danger: var(--ept-danger-500, #dc2626);
   flex: 1;
   align-items: flex-end;
   padding: 4px 6px 4px 12px;
-  border: 1px solid #d6dbe2;
-  border-radius: 14px;
-  background: $surface;
+  /* Biến `--ep-composer-*`: cổng khách ERP Connect dùng ô nhập dạng viên xám như mẫu; vắng thì như cũ. */
+  border: 1px solid var(--ep-composer-border, #d6dbe2);
+  border-radius: var(--ep-composer-radius, 14px);
+  background: var(--ep-composer-bg, #{$surface});
 
   &:focus-within {
     border-color: $accent-strong;
@@ -3479,7 +3567,7 @@ $danger: var(--ept-danger-500, #dc2626);
   padding: 0 14px 12px;
 }
 
-/* Bảng "nhãn: giá trị" trong cột thông tin (vd thông tin khách của SVN Connect, xem info-kit). */
+/* Bảng "nhãn: giá trị" trong cột thông tin (vd thông tin khách của ERP Connect, xem info-kit). */
 .infoFields {
   display: grid;
   grid-template-columns: 84px minmax(0, 1fr);
@@ -5726,7 +5814,7 @@ $meeting-line: var(--ept-neutral-300, #cbd5e1);
   }
 }
 
-/* Nhãn ngắn cạnh tên của hội thoại ngoài trong danh sách chat (SVN Connect: "Khách"). */
+/* Nhãn ngắn cạnh tên của hội thoại ngoài trong danh sách chat (ERP Connect: "Khách"). */
 .itemTag {
   flex-shrink: 0;
   padding: 0 6px;

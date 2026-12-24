@@ -24,12 +24,13 @@ import { authFetch, requestRealtime } from '@enterprise-platform/shared-ui';
 /** Cổng nói chuyện với máy chủ cho cuộc gọi (tách ra để thử nghiệm dùng bản giả). */
 export interface CallApi {
   invite(conversationId: string, media: CallMedia): Promise<CallAck>;
-  /** Gọi KHÁCH trong hội thoại SVN Connect (socket `connect.call.invite`). Vắng ở bản giả cũ. */
+  /** Gọi KHÁCH trong hội thoại ERP Connect (socket `connect.call.invite`). Vắng ở bản giả cũ. */
   inviteConnect?(conversationId: string, media: CallMedia): Promise<CallAck>;
   accept(callId: string): Promise<CallAck>;
   decline(callId: string): Promise<CallAck>;
   end(callId: string, all?: boolean): Promise<CallAck>;
-  add(callId: string, userIds: readonly string[]): Promise<CallAck>;
+  /** `customerIds`: chỉ cuộc gọi ERP Connect (mời khách của hội thoại vào cuộc đang gọi). */
+  add(callId: string, userIds: readonly string[], customerIds?: readonly string[]): Promise<CallAck>;
   moderate(callId: string, userId: string, action: CallModerateAction): Promise<CallAck>;
   heartbeat(callId: string): Promise<CallAck>;
   token(callId: string): Promise<CallTokenResponse>;
@@ -208,7 +209,7 @@ export const callApi: CallApi = {
   accept: (callId) => send(CALL_ACCEPT_CLIENT_EVENT, { callId }),
   decline,
   end: (callId, all) => send(CALL_END_CLIENT_EVENT, { callId, ...(all ? { all: true } : {}) }),
-  add: (callId, userIds) => send(CALL_ADD_CLIENT_EVENT, { callId, userIds }),
+  add: (callId, userIds, customerIds) => send(CALL_ADD_CLIENT_EVENT, { callId, userIds, ...(customerIds && customerIds.length ? { customerIds } : {}) }),
   moderate: (callId, userId, action) => send(CALL_MODERATE_CLIENT_EVENT, { callId, userId, action }),
   heartbeat,
   acceptWithToken,

@@ -559,6 +559,52 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
     expect((await orders.list(nv, { late: 'true' })).items.map((item) => item.id)).not.toContain(order.id);
   });
 
+  it('BE-15/16/17: sửa hợp đồng Nháp ghi lịch sử giá trị cũ, mới; không đổi gì hoặc sai số lần sửa thì không ghi', async () => {
+    const draft = await contracts.create(nv, {
+      type: 'SALE',
+      customerId,
+      title: 'Hợp đồng sửa',
+      validFrom: today,
+      lines: [
+        { materialId: CAP, quantity: 10, unitPrice: 900_000 },
+        { materialId: BT, quantity: 1, unitPrice: 500_000 },
+      ],
+    });
+    const edited = await contracts.update(nv, draft.id, {
+      revision: draft.revision,
+      title: 'Hợp đồng đã sửa',
+      value: draft.value,
+      lines: [{ materialId: CAP, quantity: 10, unitPrice: 800_000 }],
+    });
+    expect(edited.history[0]).toMatchObject({ action: 'update', fromStatus: null, toStatus: null, actorId: NV });
+    expect(edited.history[0].changes).toEqual([
+      { field: 'title', from: 'Hợp đồng sửa', to: 'Hợp đồng đã sửa' },
+      expect.objectContaining({ field: 'lineRemoved', from: 1, to: null }),
+      expect.objectContaining({ field: 'lineUnitPrice', from: 900_000, to: 800_000 }),
+    ]);
+    const terms = await contracts.savePaymentTerms(nv, draft.id, { revision: edited.revision, terms: [{ name: 'Ký', percent: 100, condition: 'SIGN' }] });
+    expect(terms.history[0].changes).toEqual([{ field: 'paymentTerms', from: null, to: 'Ký: 100%, Khi ký hợp đồng' }]);
+
+    const same = await contracts.update(nv, draft.id, { revision: terms.revision, title: 'Hợp đồng đã sửa' });
+    await expect(contracts.update(nv, draft.id, { revision: terms.revision, title: 'Người sau' })).rejects.toMatchObject({ statusCode: 409 });
+    expect((await contracts.get(nv, draft.id)).history).toHaveLength(terms.history.length);
+    expect(same.title).toBe('Hợp đồng đã sửa');
+  });
+
+  it('BE-22: chiết khấu của dòng hợp đồng chỉ để hiển thị, đơn bán lấy đúng giá khung và không giảm lần hai', async () => {
+    const draft = await contracts.create(nv, {
+      type: 'SALE',
+      customerId,
+      title: 'Hợp đồng có chiết khấu',
+      validFrom: today,
+      lines: [{ materialId: CAP, quantity: 10, unitPrice: 90_000, discountPercent: 10 }],
+    });
+    expect(draft).toMatchObject({ value: 990_000, lines: [{ unitPrice: 90_000, discountPercent: 10, lineAmount: 900_000 }] });
+    await contracts.confirm(nv, draft.id, { revision: draft.revision });
+    const order = await orders.create(nv, { contractId: draft.id, priceListId, lines: [{ materialId: CAP, quantity: 1 }] });
+    expect(order.lines[0]).toMatchObject({ listPrice: 90_000, unitPrice: 90_000, discountPercent: 0 });
+  });
+
   it('TC-CON-01..05: hợp đồng, đợt thanh toán; xác nhận không giữ hàng, đơn từ hợp đồng tự giữ; hợp đồng cũ huỷ thì nhả phần giữ', async () => {
     inventory.available.set('KHO-H|QA-KHO-CAP', 5);
     const draft = await contracts.create(nv, {
@@ -615,7 +661,7 @@ integration('Bán hàng GĐ4: hợp đồng, đơn bán, giao hàng (PostgreSQL)
         ['create', 'DRAFT'],
       ]),
     );
-    expect(active.history).toHaveLength(3);
+    expect(active.history).toHaveLength(4);
     expect(active.paymentTerms.map((term) => term.status)).toEqual(['DUE', 'PENDING', 'PENDING']);
 
     // Huỷ hợp đồng chưa giao (không có phần giữ).

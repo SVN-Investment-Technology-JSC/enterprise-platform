@@ -331,6 +331,7 @@ function SalesView({
         <TasksPage
           onOpenQuote={openQuote}
           onOpenOrder={openOrder}
+          onOpenContract={openContract}
           onOpenReceivables={(customerId) => navigate('receivables', customerId)}
           onOpenReceipt={(customerId, receiptId) => navigate('receivables', receiptRouteSub(customerId, receiptId))}
           onOpenOpportunity={openOpportunity}

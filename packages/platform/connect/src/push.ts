@@ -51,7 +51,7 @@ export interface ConnectWebPushMessage {
 export function parseConnectNotice(raw: unknown): ConnectNoticePayload | null {
   const p = (typeof raw === 'object' && raw !== null ? raw : null) as Record<string, unknown> | null;
   if (!p || !text(p.conversationId) || !text(p.text)) return null;
-  return { conversationId: text(p.conversationId), kind: p.kind === 'poll' ? 'poll' : 'added', actorName: text(p.actorName) || 'Nhân viên', groupTitle: text(p.groupTitle) || null, text: text(p.text).slice(0, 200), customerRecipientIds: list(p.customerRecipientIds) };
+  return { conversationId: text(p.conversationId), kind: p.kind === 'poll' || p.kind === 'event' || p.kind === 'invite' ? p.kind : 'added', actorName: text(p.actorName) || 'Nhân viên', groupTitle: text(p.groupTitle) || null, text: text(p.text).slice(0, 200), customerRecipientIds: list(p.customerRecipientIds) };
 }
 
 /** Thẻ thay thế thông báo cùng hội thoại (tin mới thay tin cũ, đã đọc thì gỡ đúng thông báo đó); gồm mã doanh nghiệp để khách nhiều doanh nghiệp không lẫn. */
@@ -109,6 +109,8 @@ interface AccountRow {
   readonly phone_verified: boolean;
   readonly viewing: boolean;
   readonly unread: number;
+  /** Khách đang tắt thông báo hội thoại này (vô thời hạn hoặc chưa tới giờ bật lại). */
+  readonly muted: boolean;
 }
 
 const statusOf = (error: unknown): number | undefined => {
@@ -150,8 +152,10 @@ export class ConnectPushDispatcher {
       if (!alive.rows[0]?.n) return none;
     }
     const settings = (await db.query<{ customer_push_preview: boolean; zalo_notice_daily_max: number }>(`SELECT customer_push_preview, zalo_notice_daily_max FROM connect_schema.settings WHERE id = 1`)).rows[0] ?? { customer_push_preview: true, zalo_notice_daily_max: 200 };
+    // Tắt thông báo có hạn (`muted_until`) hết hạn thì coi như bật lại; được @nhắc tên thì vẫn báo dù đang tắt (như phía nhân viên).
     const accounts = await db.query<AccountRow>(
       `SELECT a.id, a.notify_prefs, ip.subject AS phone, (ip.verified_at IS NOT NULL) AS phone_verified,
+              (coalesce(cp.muted, false) AND (cp.muted_until IS NULL OR cp.muted_until > now())) AS muted,
               (a.viewing_conversation_id = $2::uuid AND a.viewing_at > now() - ($3 || ' seconds')::interval) AS viewing,
               (SELECT count(*)::int FROM connect_schema.messages m
                 LEFT JOIN connect_schema.reads r ON r.conversation_id = m.conversation_id AND r.participant_type = 'customer' AND r.participant_id = a.id
@@ -159,12 +163,13 @@ export class ConnectPushDispatcher {
          FROM connect_schema.customer_accounts a
          LEFT JOIN connect_schema.customer_identities ip ON ip.account_id = a.id AND ip.provider = 'phone'
          LEFT JOIN connect_schema.conversation_prefs cp ON cp.conversation_id = $2::uuid AND cp.participant_type = 'customer' AND cp.participant_id = a.id
-        WHERE a.id = ANY($1::uuid[]) AND a.status = 'active' AND a.joined_at IS NOT NULL AND coalesce(cp.muted, false) = false`,
+        WHERE a.id = ANY($1::uuid[]) AND a.status = 'active' AND a.joined_at IS NOT NULL`,
       [recipients, conversationId, String(VIEWING_WINDOW_SECONDS)],
     );
     // Chỉ khách thật sự là thành viên hội thoại (phòng dữ liệu lệch): không báo cho người đã rời nhóm.
     const members = new Set((await db.query<{ participant_id: string }>(`SELECT participant_id FROM connect_schema.participants WHERE conversation_id = $1::uuid AND participant_type = 'customer' AND left_at IS NULL`, [conversationId])).rows.map((r) => r.participant_id));
-    const targets = accounts.rows.filter((a) => members.has(a.id));
+    const mentionedIds = new Set((message?.mentionedIds ?? []).map((id) => id.toLowerCase()));
+    const targets = accounts.rows.filter((a) => members.has(a.id) && (!a.muted || mentionedIds.has(a.id.toLowerCase())));
     if (targets.length === 0) return none;
     const done = await db.query<{ account_id: string; channel: 'fcm' | 'webpush' | 'zalo' }>(`SELECT account_id, channel FROM connect_schema.push_deliveries WHERE event_id = $1::uuid`, [event.id]);
     const delivered = new Set(done.rows.map((r) => `${r.account_id}:${r.channel}`));
@@ -394,4 +399,7 @@ export function createZaloCustomerNotifier(platformPool: Pick<Pool, 'query'>, en
 // Gọi thoại/video giữa khách và nhân viên (worker): đổ chuông thiết bị khách và ghi thẻ cuộc gọi vào hội thoại Connect.
 export * from './lib/connect-call-push.js';
 export * from './lib/connect-call-message.js';
-export { CONNECT_CALL_ENDED_EVENT, CONNECT_CALL_PUSH_CANCELLED_EVENT, CONNECT_CALL_PUSH_INCOMING_EVENT } from '@enterprise-platform/contracts-realtime';
+// Gọi nhóm / họp online với khách (W6): lịch sử gọi, biên bản phiên họp, nhắc giờ họp (worker).
+export { CONNECT_CRM_ACTIVITY_EVENT, type ConnectCrmActivityPayload } from './lib/connect-call-log.js';
+export { parseConnectMeetingRoomEnded, recordConnectMeetingSession, sweepConnectMeetingReminders, connectMeetingsReady } from './lib/connect-meeting-worker.js';
+export { CONNECT_CALL_ENDED_EVENT, CONNECT_CALL_PUSH_CANCELLED_EVENT, CONNECT_CALL_PUSH_INCOMING_EVENT, CONNECT_MEETING_ROOM_ENDED_EVENT } from '@enterprise-platform/contracts-realtime';

@@ -34,7 +34,7 @@ async function canChat(): Promise<boolean> {
 }
 
 /**
- * Gắn SVN Connect vào khung chat nội bộ khi tenant bật Connect và người dùng có quyền mời khách hoặc dùng Khách hàng: khách CỦA MÌNH có tab con "Khách hàng"
+ * Gắn ERP Connect vào khung chat nội bộ khi tenant bật Connect và người dùng có quyền mời khách hoặc dùng Khách hàng: khách CỦA MÌNH có tab con "Khách hàng"
  * riêng trong tab Tin nhắn (cạnh "Nội bộ", dùng chung ô tìm) kèm nút "Mời khách". Không còn tab lớn "Khách hàng" trên thanh tab của khung chat: trùng với tab con,
  * còn hộp thư đầy đủ (Chờ nhận, Tất cả...) đã có ở màn Khách hàng (`/customers`, khu Khách hàng của trợ lý). Không quyền hay Connect tắt thì không đăng ký gì và
  * chat nội bộ y như cũ. Mọi lỗi đều im lặng.

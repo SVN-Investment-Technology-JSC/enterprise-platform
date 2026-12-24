@@ -120,16 +120,23 @@ import {
   CONNECT_CALL_ENDED_EVENT,
   CONNECT_CALL_PUSH_CANCELLED_EVENT,
   CONNECT_CALL_PUSH_INCOMING_EVENT,
+  CONNECT_MEETING_ROOM_ENDED_EVENT,
   ConnectCallPushDispatcher,
+  connectMeetingsReady,
+  parseConnectMeetingRoomEnded,
+  recordConnectMeetingSession,
+  sweepConnectMeetingReminders,
   ConnectPushDispatcher,
   ConnectStaffPushDispatcher,
   createZaloCustomerNotifier,
   parseConnectCallEnded,
   recordConnectCallMessage,
 } from '@enterprise-platform/platform-connect/push';
+import { applyMaintenanceIncidentChange, CONNECT_WORK_MAINTENANCE_EVENT, parseIncidentChange } from '@enterprise-platform/platform-connect/worker';
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
 import { mailScheduledReady, mailWatchReady, sweepMail, sweepScheduled, type WatcherPool } from '@enterprise-platform/platform-mail/watcher';
 import { chatReminderReady, sweepChatReminders } from '@enterprise-platform/platform-chat/reminders';
+import { connectGroupEventsReady, sweepConnectGroupEventReminders } from '@enterprise-platform/platform-connect/events-sweep';
 import { AppReleaseJob, AppReleaseSecrets, PgAppReleaseStore } from '@enterprise-platform/platform-chat/app-release';
 import type { Pool } from 'pg';
 import { createIntervalGate } from './job-interval';
@@ -249,11 +256,11 @@ const chatPush = new ChatPushDispatcher(webPushSender());
 // APNs VoIP (iPhone tắt hẳn app): khoá .p8 ở biến môi trường APNS_AUTH_KEY; chưa đặt thì chỉ dùng FCM như trước.
 const connectPush = new ConnectPushDispatcher(webPushSender(), firebaseAdminSender(), createZaloCustomerNotifier(platformPool));
 const fcmPush = new FcmPushDispatcher(firebaseAdminSender(), { voip: apnsVoipSenderFromEnv() });
-// Tin khách nhắn ở SVN Connect (không tạo chuông, như chat nội bộ): báo nhân viên bằng chính FCM + Web Push của chat nội bộ.
+// Tin khách nhắn ở ERP Connect (không tạo chuông, như chat nội bộ): báo nhân viên bằng chính FCM + Web Push của chat nội bộ.
 const connectStaffPush = new ConnectStaffPushDispatcher({ fcm: fcmPush, web: chatPush });
-/** Tin mới của SVN Connect: hàng đợi đẩy của chat nội bộ báo NHÂN VIÊN khi khách nhắn (hàng đợi `connect.push.v1` báo khách). */
+/** Tin mới của ERP Connect: hàng đợi đẩy của chat nội bộ báo NHÂN VIÊN khi khách nhắn (hàng đợi `connect.push.v1` báo khách). */
 const CONNECT_MESSAGE_SENT = 'connect.message.sent';
-// Gọi thoại/video giữa khách và nhân viên (SVN Connect): đổ chuông/tắt chuông thiết bị KHÁCH (Web Push, FCM, VoIP) và thẻ cuộc gọi trong hội thoại Connect.
+// Gọi thoại/video giữa khách và nhân viên (ERP Connect): đổ chuông/tắt chuông thiết bị KHÁCH (Web Push, FCM, VoIP) và thẻ cuộc gọi trong hội thoại Connect.
 const connectCallPush = new ConnectCallPushDispatcher(webPushSender(), firebaseAdminSender(), apnsVoipSenderFromEnv(), (db) => resolveVapid(db as never));
 const CONNECT_CALL_PUSH_QUEUE = 'connect.call.push.v1';
 const connectCallPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
@@ -261,10 +268,19 @@ const connectCallPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ??
   bindings: [CONNECT_CALL_PUSH_INCOMING_EVENT, CONNECT_CALL_PUSH_CANCELLED_EVENT],
   prefetch: Number(process.env.WORKER_CALL_PUSH_PREFETCH ?? 8),
 });
+// ERP Connect "Biến thành…" (W5): phiếu sự cố tạo từ chat đổi ở Bảo trì (`maintenance.incident.changed`) → làm mới thẻ phiếu, dòng "bot báo vào chat",
+// thẻ "Báo cáo xử lý". Hàng đợi riêng; chống trùng bằng IdempotentInbox; lỗi DB ném ra để thử lại (thẻ là dữ liệu bền).
+const CONNECT_WORK_QUEUE = 'connect.work.v1';
+const connectWorkConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
+  queue: CONNECT_WORK_QUEUE,
+  bindings: [CONNECT_WORK_MAINTENANCE_EVENT],
+  prefetch: Number(process.env.WORKER_CONNECT_WORK_PREFETCH ?? 2),
+});
 const CONNECT_CALL_ENDED_QUEUE = 'connect.call.ended.v1';
 const connectCallEndedConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
   queue: CONNECT_CALL_ENDED_QUEUE,
-  bindings: [CONNECT_CALL_ENDED_EVENT],
+  // Cùng hàng đợi: phòng họp gắn hội thoại Connect đóng → biên bản họp (W6).
+  bindings: [CONNECT_CALL_ENDED_EVENT, CONNECT_MEETING_ROOM_ENDED_EVENT],
   prefetch: Number(process.env.WORKER_CALL_ENDED_PREFETCH ?? 8),
 });
 // Cuộc gọi đến khi app mobile tắt: realtime-api phát `core.call.push.*`, worker gửi FCM data-only. Hàng đợi riêng (không chờ sau thông báo khác),
@@ -287,12 +303,12 @@ const chatPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp:
   queue: CHAT_PUSH_QUEUE,
   // Tin mới và tin bị thu hồi chung hàng đợi: thu hồi gửi thông báo thay thế cùng thẻ lên máy đã nhận tin gốc.
   // Chat công việc / trao đổi chung dự án (Workspace) dùng lại cùng đường đẩy: tin mới, nhắc tên và tin bị xoá.
-  // Tin khách nhắn ở SVN Connect (`connect.message.sent`) cũng đi đường này để báo nhân viên (khách được báo ở hàng đợi `connect.push.v1`).
+  // Tin khách nhắn ở ERP Connect (`connect.message.sent`) cũng đi đường này để báo nhân viên (khách được báo ở hàng đợi `connect.push.v1`).
   bindings: [CORE_CHAT_MESSAGE_EVENT, CORE_CHAT_MESSAGE_RECALLED_EVENT, CORE_CHAT_CONVERSATION_READ_EVENT, ...WORKSPACE_PUSH_EVENTS, CONNECT_MESSAGE_SENT],
   // Mỗi sự kiện giữ 2 kết nối DB (inbox + handler): xử lý song song ít thôi để không làm kẹt pool (mặc định 8 là quá nhiều).
   prefetch: Number(process.env.WORKER_CHAT_PUSH_PREFETCH ?? 2),
 });
-// Thông báo tin mới cho KHÁCH của SVN Connect (Web Push + FCM; Zalo sau): hàng đợi riêng, không đụng đường đẩy của chat nội bộ.
+// Thông báo tin mới cho KHÁCH của ERP Connect (Web Push + FCM; Zalo sau): hàng đợi riêng, không đụng đường đẩy của chat nội bộ.
 const CONNECT_PUSH_QUEUE = 'connect.push.v1';
 const connectPushConsumer = new RabbitMqConsumer(process.env.RABBITMQ_URL ?? 'amqp://platform:platform@localhost:5672', {
   queue: CONNECT_PUSH_QUEUE,
@@ -618,8 +634,9 @@ void connectCallPushConsumer
   );
 void connectCallEndedConsumer
   .start(async (event) => {
-    const call = parseConnectCallEnded(event.payload);
-    if (!call) return;
+    const meetingRoom = event.type === CONNECT_MEETING_ROOM_ENDED_EVENT ? parseConnectMeetingRoomEnded(event.payload) : null;
+    const call = meetingRoom ? null : parseConnectCallEnded(event.payload);
+    if (!call && !meetingRoom) return;
     const database = await activeTenantDatabase(event.tenantId);
     if (!database) return;
     const outcome = await withActiveTenant(
@@ -628,7 +645,9 @@ void connectCallEndedConsumer
       async () => {
         const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
         // Idempotent theo callId (giao lại không tạo thẻ thứ hai); lỗi DB ném ra để hàng đợi thử lại (thẻ là dữ liệu bền).
-        await recordConnectCallMessage(pool, event.tenantId, call);
+        if (call) await recordConnectCallMessage(pool, event.tenantId, call);
+        // Phiên họp: idempotent theo (cuộc họp, callId); cuộc họp không gắn hội thoại Connect thì bỏ qua.
+        if (meetingRoom) await recordConnectMeetingSession(pool, event.tenantId, meetingRoom);
       },
       { mode: 'shared' },
     );
@@ -638,6 +657,34 @@ void connectCallEndedConsumer
   .catch((error) =>
     console.error(
       'Connect call ended consumer requires restart:',
+      error instanceof Error ? error.message : 'Connection failed',
+    ),
+  );
+void connectWorkConsumer
+  .start(async (event) => {
+    const change = parseIncidentChange(event.payload);
+    if (!change) return;
+    const database = await activeTenantDatabase(event.tenantId);
+    if (!database) return;
+    const tenant = (await platformPool.query<{ name: string }>(`SELECT name FROM tenancy_schema.tenants WHERE id = $1`, [event.tenantId])).rows[0];
+    const outcome = await withActiveTenant(
+      platformPool,
+      event.tenantId,
+      async () => {
+        const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+        await new IdempotentInbox(pool, CONNECT_WORK_QUEUE).process(event, async () => {
+          const result = await applyMaintenanceIncidentChange(pool, event.tenantId, change, tenant?.name ?? 'Doanh nghiệp');
+          console.info(`connect.work event=${event.type} change=${change.change} tenant=${event.tenantId} result=${result}`);
+        });
+      },
+      { mode: 'shared' },
+    );
+    if (!outcome.executed && outcome.reason === 'busy')
+      throw new TransientConsumerError(`Tenant ${event.tenantId} đang bận (khóa exclusive)`);
+  })
+  .catch((error) =>
+    console.error(
+      'Connect work consumer requires restart:',
       error instanceof Error ? error.message : 'Connection failed',
     ),
   );
@@ -1126,6 +1173,23 @@ async function processChatReminderJobs(database: TenantDatabaseReference) {
   if (result.reminders) console.info(`[chat] Tenant ${tenantId}: phát ${result.reminders} nhắc hẹn chat.`);
 }
 
+const connectMeetingReminderLastRun = new Map<string, number>();
+
+/**
+ * Nhắc trước giờ họp online với khách (ERP Connect, W6): cùng nhịp 30 giây với nhắc hẹn chat. Chống gửi trùng nằm trong `sweepConnectMeetingReminders` (khoá dòng,
+ * `reminded_at` cùng giao dịch). Tenant chưa chạy migration core 0078 thì bỏ qua.
+ */
+async function processConnectMeetingJobs(database: TenantDatabaseReference) {
+  const tenantId = database.tenantId;
+  const now = Date.now();
+  if (now - (connectMeetingReminderLastRun.get(tenantId) ?? 0) < CHAT_REMINDER_INTERVAL_MS) return;
+  connectMeetingReminderLastRun.set(tenantId, now);
+  const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+  if (!(await connectMeetingsReady(pool))) return;
+  const result = await sweepConnectMeetingReminders(pool, tenantId, new Date(now));
+  if (result.reminders) console.info(`[connect] Tenant ${tenantId}: nhắc ${result.reminders} cuộc họp online với khách.`);
+}
+
 const workspaceChatReminderLastRun = new Map<string, number>();
 
 /**
@@ -1145,6 +1209,25 @@ async function processWorkspaceChatReminderJobs(database: TenantDatabaseReferenc
   if (result.reminders) console.info(`[workspace] Tenant ${tenantId}: phát ${result.reminders} nhắc hẹn trao đổi.`);
 }
 
+const CONNECT_EVENT_REMINDER_INTERVAL_MS = 60_000;
+const connectEventReminderLastRun = new Map<string, number>();
+
+/**
+ * Nhắc SỰ KIỆN NHÓM của ERP Connect (core, mọi tenant; phần W3): mỗi phút quét các mốc nhắc đã đến giờ, ghi `connect.notice` (khách: hàng đợi
+ * `connect.push.v1` đẩy app/web) và `connect.staff.notice` (nhân viên: chuông). Chống gửi trùng nằm trong `sweepConnectGroupEventReminders`
+ * (khoá dòng + `group_event_reminders_sent` cùng giao dịch). Tenant chưa chạy migration core 0075 thì bỏ qua.
+ */
+async function processConnectEventReminderJobs(database: TenantDatabaseReference) {
+  const tenantId = database.tenantId;
+  const now = Date.now();
+  if (now - (connectEventReminderLastRun.get(tenantId) ?? 0) < CONNECT_EVENT_REMINDER_INTERVAL_MS) return;
+  connectEventReminderLastRun.set(tenantId, now);
+  const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+  if (!(await connectGroupEventsReady(pool))) return;
+  const result = await sweepConnectGroupEventReminders(pool, tenantId, new Date(now));
+  if (result.reminders) console.info(`[connect] Tenant ${tenantId}: phát ${result.reminders} nhắc sự kiện nhóm.`);
+}
+
 /** Một lần withActiveTenant (khóa SHARED) cho mỗi tenant mỗi tick: outbox rồi HRM, Finance, Social, CRM và Inventory jobs, tuần tự. */
 async function processTenantTick(
   database: TenantDatabaseReference,
@@ -1154,7 +1237,7 @@ async function processTenantTick(
     database.tenantId,
     async () => {
       const errors: unknown[] = [];
-      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processMaintenanceJobs, processCalendarJobs, processMailJobs, processMailScheduledJobs, processChatReminderJobs, processWorkspaceChatReminderJobs]) {
+      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processMaintenanceJobs, processCalendarJobs, processMailJobs, processMailScheduledJobs, processChatReminderJobs, processWorkspaceChatReminderJobs, processConnectMeetingJobs, processConnectEventReminderJobs]) {
         try {
           await step(database);
         } catch (error) {
@@ -1400,6 +1483,7 @@ async function shutdown() {
     connectPushConsumer.close(),
     connectCallPushConsumer.close(),
     connectCallEndedConsumer.close(),
+    connectWorkConsumer.close(),
     fcmPushConsumer.close(),
     procedureConsumer.close(),
     tenantPools.closeAll(),

@@ -10,7 +10,16 @@ export { CallWindowApp } from './lib/call/call-window-app';
 export { MeetingApp } from './lib/call/meeting-app';
 export { registerChatExtraTab, type ChatExtraTab } from './lib/chat-extra-tab';
 export { useChatExtraTab } from './lib/chat-extra-tab.client';
-export { registerChatListSource, mergeChatRows, type ChatListItem, type ChatListSource, type ChatListViewer } from './lib/chat-list-source';
+export {
+  registerChatListSource,
+  mergeChatRows,
+  type ChatListActions,
+  type ChatListItem,
+  type ChatListPrefsPatch,
+  type ChatListSource,
+  type ChatListViewer,
+} from './lib/chat-list-source';
+export { useThreadDrop } from './lib/thread-drop';
 export { MessageBubble, type BubbleProps } from './lib/message-bubble';
 export { Composer, type ComposerHandle, type ComposerProps, type ComposerSubmit } from './lib/composer';
 export { deliveryStatus, type DeliveryStatus } from './lib/chat-model';
@@ -62,3 +71,10 @@ export { PinnedBar, type PinnedItem } from './lib/pinned-bar';
 export { ThreadSearch, type SearchHit, type SearchPage } from './lib/thread-search';
 export { flashMessage } from './lib/jump-to-message';
 export type { GalleryImage, ImageGallery } from './lib/image-gallery';
+// Menu, tắt thông báo có hạn, tên gợi nhớ, hộp xác nhận và nháp của chat nội bộ cho nơi dựng chat cùng kiểu (ERP Connect: cổng khách và khung khách bên nhân viên).
+export { conversationMenuItems, isMutedNow, muteNote, muteUntil, showsUnread, MUTE_CHOICES, type MenuItemSpec, type MuteChoice, type MuteChoiceId } from './lib/conversation-prefs';
+export { ConversationMenu } from './lib/conversation-menu';
+export { AliasDialog } from './lib/alias-dialog';
+export { DeleteConversationDialog } from './lib/conversation-dialogs';
+export { useDraftTexts } from './lib/chat-draft-react';
+export { draftPreviewText, type DraftKind } from './lib/chat-draft';

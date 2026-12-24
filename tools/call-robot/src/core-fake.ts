@@ -1,5 +1,5 @@
 /**
- * "core API" GIẢ cho robot: chỉ những đường realtime-api hỏi khi gọi (xác thực phiên, ai trong hội thoại, danh bạ, cuộc họp, SVN Connect).
+ * "core API" GIẢ cho robot: chỉ những đường realtime-api hỏi khi gọi (xác thực phiên, ai trong hội thoại, danh bạ, cuộc họp, ERP Connect).
  * realtime-api dùng ĐÚNG các máy khách HTTP thật của nó (HttpRealtimeAuthClient, HttpCoreChatTypingClient, HttpCallDirectoryClient, ...)
  * trỏ vào đây, nên đường HTTP, thời gian chờ và cách đọc kết quả đều là mã thật; chỉ dữ liệu là giả (người dùng thử, không dữ liệu thật).
  */
@@ -153,7 +153,7 @@ export class FakeCore {
         if (!this.sessionOf(request)) return json(401, { message: 'unauthorized' });
         return json(200, { people: [...this.users.values()].map((u) => ({ id: u.id, fullName: u.name })) });
       }
-      // SVN Connect (đường nội bộ bằng mã dịch vụ + đường của nhân viên bằng cookie).
+      // ERP Connect (đường nội bộ bằng mã dịch vụ + đường của nhân viên bằng cookie).
       const internal = /^\/api\/platform\/internal\/v1\/connect\/(.+)$/.exec(path);
       if (internal) {
         if (request.headers['x-service-token'] !== this.serviceToken) return json(401, { message: 'service token' });

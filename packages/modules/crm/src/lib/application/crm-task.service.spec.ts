@@ -413,6 +413,30 @@ describe('CrmTaskService: vượt hạn mức, điều chỉnh công nợ, phư�
     expect(admin.waiting.find((task) => task.subjectId === viaProcedure.subjectId)?.waitingOn).toBe('Trưởng nhóm duyệt · Trần Văn B');
   });
 
+  it('hợp đồng, đơn bán duyệt theo luồng: người được Quy trình giao thấy ở Chờ tôi duyệt; người trình theo dõi', async () => {
+    const contract = other({ subject: 'CONTRACT', title: 'Hợp đồng cáp', code: 'HD1', mode: null, link: running('k-1') });
+    const order = other({ subject: 'ORDER', orderId: 'o-1', mode: null, submittedBy: ME, link: running('o-9') });
+    const creating = other({ subject: 'CONTRACT', mode: null, submittedBy: ME });
+    const store = new FakeStore([], [], [contract, order, creating]);
+    const list = await new CrmTaskService(store, scopes, new StepProcedures(new Set(['k-1']))).myTasks(actor());
+    expect(list.awaitingMe).toEqual([
+      expect.objectContaining({
+        kind: 'CONTRACT_APPROVAL',
+        subjectId: contract.subjectId,
+        subjectTitle: 'Hợp đồng cáp',
+        approval: { subject: 'CONTRACT', mode: 'PROCEDURE', procedureInstanceId: 'k-1', procedureInstanceCode: 'HS-k-1' },
+      }),
+    ]);
+    expect(list.waiting.map((task) => [task.kind, task.waitingOn])).toEqual([
+      ['CONTRACT_PENDING', 'Đang gửi sang Quy trình'],
+      ['ORDER_PENDING', 'Trưởng nhóm duyệt · Trần Văn B'],
+    ]);
+    // Có mọi quyền duyệt trong Bán hàng cũng không duyệt trực tiếp được.
+    const approver = await new CrmTaskService(store, scopes, new FakeProcedures()).myTasks(actor({ canApproveQuote: true, canManage: true }));
+    expect(approver.awaitingMe).toEqual([]);
+    expect(approver.waiting).toHaveLength(3);
+  });
+
   it('gộp với báo giá: mới nhất trước, Quy trình hỏi một lần cho mọi loại', async () => {
     const quote = pending({ link: running('q-1') });
     const plan = tender({ link: running('t-9') });

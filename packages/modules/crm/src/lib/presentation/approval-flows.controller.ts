@@ -3,11 +3,13 @@ import type {
   ApprovalFlowOptions,
   ApprovalFlowSummary,
   ApprovalProgress,
+  ApprovalWaiting,
   SaveApprovalFlowRequest,
 } from '@enterprise-platform/contracts-crm';
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Put, Query, Req } from '@nestjs/common';
 import { ApprovalFlowService } from '../application/approval-flow.service.js';
 import { ApprovalProgressService } from '../application/approval-progress.service.js';
+import { ApprovalWaitingService } from '../application/approval-waiting.service.js';
 import { crmActor, runCrm, type CrmRequest } from './crm-http.js';
 
 type Payload<T> = T | undefined;
@@ -23,6 +25,7 @@ export class ApprovalFlowsController {
   constructor(
     @Inject(ApprovalFlowService) private readonly flows: ApprovalFlowService,
     @Inject(ApprovalProgressService) private readonly progress: ApprovalProgressService,
+    @Inject(ApprovalWaitingService) private readonly waiting: ApprovalWaitingService,
   ) {}
 
   @Get('approval-flows')
@@ -88,5 +91,21 @@ export class ApprovalFlowsController {
   @Get('quotes/:id/approval-progress')
   quoteProgress(@Req() request: CrmRequest, @Param('id') id: string, @Query('versionNo') versionNo?: string): Promise<{ progress: ApprovalProgress | null }> {
     return runCrm(async () => ({ progress: await this.progress.forQuote(crmActor(request), id, versionNo) }));
+  }
+
+  /** Đang chờ ai duyệt; rỗng khi không chờ duyệt hoặc không xác định được. Xem được đối tượng là xem được. */
+  @Get('contracts/:id/approval-waiting')
+  contractWaiting(@Req() request: CrmRequest, @Param('id') id: string): Promise<{ waiting: ApprovalWaiting | null }> {
+    return runCrm(async () => ({ waiting: await this.waiting.forObject(crmActor(request), 'CONTRACT', id) }));
+  }
+
+  @Get('orders/:id/approval-waiting')
+  orderWaiting(@Req() request: CrmRequest, @Param('id') id: string): Promise<{ waiting: ApprovalWaiting | null }> {
+    return runCrm(async () => ({ waiting: await this.waiting.forObject(crmActor(request), 'ORDER', id) }));
+  }
+
+  @Get('quotes/:id/approval-waiting')
+  quoteWaiting(@Req() request: CrmRequest, @Param('id') id: string, @Query('versionNo') versionNo?: string): Promise<{ waiting: ApprovalWaiting | null }> {
+    return runCrm(async () => ({ waiting: await this.waiting.forQuote(crmActor(request), id, versionNo) }));
   }
 }

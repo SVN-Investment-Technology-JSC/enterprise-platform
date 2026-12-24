@@ -122,7 +122,7 @@ describe('kênh giữa các tab', () => {
   });
 });
 
-describe('cửa sổ cuộc gọi: gọi KHÁCH (SVN Connect)', () => {
+describe('cửa sổ cuộc gọi: gọi KHÁCH (ERP Connect)', () => {
   it('tham số connect=1 đi và về; thiếu thì là cuộc gọi nội bộ', () => {
     const id = '11111111-1111-4111-8111-111111111111';
     const url = callWindowUrl({ kind: 'start', conversationId: id, media: 'video', title: 'Chị Mai', connect: true });

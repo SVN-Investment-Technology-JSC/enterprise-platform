@@ -10,7 +10,7 @@ import {
   type UpdateQuoteVersionRequest,
 } from '@enterprise-platform/contracts-crm';
 import { Popconfirm, SearchableSelect, formatDateTime, toast } from '@enterprise-platform/shared-ui';
-import { ArrowLeft, Building2, CalendarClock, Eye, FolderKanban, GitCompare, RotateCw, Trash2, Wallet } from 'lucide-react';
+import { ArrowLeft, Building2, CalendarClock, Eye, FolderKanban, GitCompare, RotateCw, Trash2, Undo2, Wallet } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CrmDialog, ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { useDebounced } from '../components/use-debounced';
@@ -92,10 +92,12 @@ import {
 } from './quote-seller.model';
 import { useSalesOrganization, useSalesOrganizations } from './use-sales-organizations';
 import { QuoteApprovalFlowProgress } from '../approval-flows/approval-flow-progress';
+import { useQuoteApprovalWaiting, waitingNames } from '../approval-flows/approval-waiting';
 import {
   ApprovalCheckCallout,
   BUSINESS_PLAN_SECTION_ID,
   DeclineDialog,
+  ReopenDialog,
   QuoteApprovalPanels,
   QuoteHistory,
   QuoteProgress,
@@ -120,6 +122,7 @@ const ACTION_DONE: Readonly<Record<QuoteAction, string>> = {
   send: 'Đã đánh dấu gửi khách.',
   accept: 'Đã ghi nhận khách chấp nhận.',
   decline: 'Đã ghi nhận khách từ chối.',
+  reopen: 'Đã hoàn tác, báo giá trở lại Gửi khách.',
 };
 
 /** Màn lập mới vừa tạo báo giá bằng nút thêm dòng: mở chọn mặt hàng ngay khi màn báo giá tải xong (plan 9.5 bước 3). */
@@ -184,6 +187,7 @@ export function QuoteEditor({
   const [editingLine, setEditingLine] = useState<QuoteLine>();
   const [viewingLine, setViewingLine] = useState<QuoteLine>();
   const [declining, setDeclining] = useState(false);
+  const [reopening, setReopening] = useState(false);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [comparing, setComparing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -203,6 +207,7 @@ export function QuoteEditor({
   const [sellerFieldErrors, setSellerFieldErrors] = useState<Partial<Record<SellerField, string>>>({});
   const { organizations } = useSalesOrganizations();
   const [customer, setCustomer] = useState<CustomerDetail | null>(null);
+  const waiting = useQuoteApprovalWaiting(detail);
   const lookups = useQuoteFormLookups();
   // Ô của cột thêm nhanh lưu ngay khi rời ô: xếp hàng để hai lần lưu liên tiếp luôn dùng `revision` mới nhất.
   const detailRef = useRef<QuoteDetail | undefined>(undefined);
@@ -571,6 +576,9 @@ export function QuoteEditor({
     ...(detail.versions.length > 1
       ? [{ key: 'compare', label: comparing ? 'Ẩn so sánh phiên bản' : 'So sánh phiên bản', icon: <GitCompare size={15} />, onClick: () => setComparing((value) => !value) }]
       : []),
+    ...(actions.includes('reopen')
+      ? [{ key: 'reopen', label: 'Hoàn tác phản hồi của khách', icon: <Undo2 size={15} />, disabled: busy, onClick: () => setReopening(true) }]
+      : []),
     ...(canDeleteQuote(detail, capabilities, currentUserId)
       ? [{ key: 'delete', label: 'Xoá báo giá', icon: <Trash2 size={15} />, danger: true, divider: detail.versions.length > 1, disabled: busy, onClick: () => setDeleting(true) }]
       : []),
@@ -598,12 +606,22 @@ export function QuoteEditor({
         </button>
       ) : null}
       {actions.includes('accept') ? (
-        <button type="button" className={styles.buttonPrimary} disabled={busy} onClick={() => void act('accept')}>
-          Khách chấp nhận
-        </button>
+        <Popconfirm
+          placement="bottom-end"
+          title="Ghi nhận khách chấp nhận?"
+          description="Báo giá được chốt theo phiên bản này và chuyển được thành hợp đồng, đơn."
+          okText="Ghi nhận"
+          cancelText="Huỷ"
+          onConfirm={() => act('accept').then(() => undefined)}
+        >
+          <button type="button" className={styles.buttonPrimary} disabled={busy}>
+            Khách chấp nhận
+          </button>
+        </Popconfirm>
       ) : null}
       {canConvert && !detail.convertedAt ? (
         <Popconfirm
+          placement="bottom-end"
           title="Chuyển thành hợp đồng và đơn?"
           description="Tạo hợp đồng mua bán, đơn bán (Nháp) cùng dòng, giá của phiên bản khách chấp nhận và một đợt giao mặc định. Mỗi báo giá chỉ chuyển một lần."
           okText="Chuyển"
@@ -683,10 +701,11 @@ export function QuoteEditor({
         }
         actions={headerActions}
       />
-      <QuoteProgress detail={detail} />
-      <QuoteApprovalFlowProgress detail={detail} />
+      <QuoteProgress detail={detail} waiting={waiting} />
+      <QuoteApprovalFlowProgress detail={detail} assignee={waitingNames(waiting, people)?.short} />
       <QuoteApprovalPanels
         detail={detail}
+        waiting={waiting}
         canDecideQuote={actions.includes('approve')}
         onDecideQuote={decideQuote}
         onReload={() => void load(viewing)}
@@ -871,7 +890,7 @@ export function QuoteEditor({
             </section>
           </div>
         ) : null}
-        {section === 'history' ? <QuoteHistory detail={detail} /> : null}
+        {section === 'history' ? <QuoteHistory detail={detail} waiting={waiting} /> : null}
       </div>
     </Card>
   );
@@ -1084,6 +1103,17 @@ export function QuoteEditor({
         />
       ) : null}
       {viewingLine ? <LineDetailsDialog line={viewingLine} costHidden={Boolean(version.costHidden)} onClose={() => setViewingLine(undefined)} /> : null}
+      {reopening ? (
+        <ReopenDialog
+          detail={detail}
+          expired={Boolean(version.validUntil && version.validUntil < todayInVietnam())}
+          onClose={() => setReopening(false)}
+          onConfirm={async (reason) => {
+            const done = await act('reopen', reason);
+            if (done) setReopening(false);
+          }}
+        />
+      ) : null}
       {declining ? (
         <DeclineDialog
           detail={detail}

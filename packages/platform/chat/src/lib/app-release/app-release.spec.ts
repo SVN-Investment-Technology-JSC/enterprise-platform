@@ -243,7 +243,7 @@ describe('AppReleaseJob (worker): gửi thông báo bản mới', () => {
     expect(calls[0]!.tokens).toHaveLength(4);
   });
 
-  it('có thiết bị khách SVN Connect: gửi thêm cho khách đúng nền tảng', async () => {
+  it('có thiết bị khách ERP Connect: gửi thêm cho khách đúng nền tảng', async () => {
     const store = new MemoryAppReleaseStore();
     await pendingAndroidRun(store);
     const guests: FakeDevice[] = [

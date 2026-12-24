@@ -1,7 +1,7 @@
 'use client';
 
 import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatPerson, type ChatReaction, type ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
-import type { ConnectConversationView, ConnectMessagePage, ConnectMessageView, ConnectPerson } from '@enterprise-platform/contracts-connect';
+import { CONNECT_AUTO_DELETED_TEXT, CONNECT_RECALLED_TEXT, connectMeetingCardOf, isErpCardMessage, type ConnectConversationView, type ConnectMeetingConfig, type ConnectMessagePage, type ConnectMessageView, type ConnectPerson, type ConnectPortalPermission, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
 import {
   ChatDateDivider,
   ChatFileChips,
@@ -19,30 +19,42 @@ import {
   ChatThreadNotice,
   ChatThreadStatus,
   Composer,
-  deliveryStatus,
   flashMessage,
   ImageLightbox,
   MessageBubble,
   PinnedBar,
   ThreadSearch,
+  type ComposerHandle,
   type ComposerSubmit,
   type ImageGallery,
   type SearchPage,
 } from '@enterprise-platform/feature-chat';
-import { Bell, BellOff, Check, Lock, MessageCircle, Mic, PanelRight, Phone, Search, Square, Video } from 'lucide-react';
+import { Bell, BellOff, CalendarDays, Check, Lock, MessageCircle, Mic, PanelRight, Phone, Presentation, Search, Square, Video } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Attachment, downloadConnectFile } from './attachment';
 import { ConnectCallCard } from './call/connect-call-card';
+import { customerMeetingsApi } from './meetings/connect-meetings-api';
+import { ConnectMeetingCard } from './meetings/meeting-card';
 import type { ConnectCallMode } from './call-slot';
 import type { ConnectBackend } from './connect-api';
 import { customerApi } from './connect-api';
-import { useConnectRealtime } from './connect-realtime';
+import { CUSTOMER_TYPING_TTL_MS, sendCustomerTyping, useConnectRealtime, useCustomerTyping, type TypingActor } from './connect-realtime';
 import { PeerAvatar, useGroupAvatar, useStaffAvatar } from './customer-avatars';
 import cx from './customer-chat.module.css';
+import { isDissolved, shownTitle, useMutePicker } from './customer-conversation-actions';
 import { CustomerInfoPanel } from './customer-info';
+import { erpCardApi } from './crm-api';
+import { ConnectErpCard, ErpCardRow } from './erp-card';
+import { ErpRefButton, ErpRefZone } from './erp-ref-picker';
+import { connectSystemText } from './display-name';
 import { closeConversationNotifications } from './customer-notify';
 import { brandInitials, Dialog } from './ui-parts';
+import { GroupCalendarSheet, GroupEventCard, groupEventIdOf } from './group-events';
 import ui from './ui.module.css';
+import { ComposerTriggerZone } from './composer-trigger';
+import mx from './message-actions.module.css';
+import { useConnectMessageMenu, useLongPress } from './message-menu';
+import { connectBubbleReceipt } from './message-receipt';
 
 const REFRESH_FALLBACK_MS = 20_000;
 /** Nhịp báo "đang xem hội thoại" (máy chủ coi là đang xem trong 30 giây). */
@@ -57,8 +69,41 @@ const MAX_JUMP_PAGES = 10;
 /** Cột thông tin thành ngăn kéo phủ lên khi cửa sổ hẹp hơn mức này. */
 const INFO_DRAWER_WINDOW_PX = 1060;
 const noop = () => undefined;
-/** Connect chưa có nhắc tên (@): ô soạn không gợi ý ai. */
+/** Tin đã thu hồi (mẫu màn 12): cùng một câu cho tin của mình và của người khác. */
+const RECALLED = { mine: CONNECT_RECALLED_TEXT, theirs: CONNECT_RECALLED_TEXT } as const;
+/** Tin quá hạn tự xoá của khách (W1, chỉ nhân viên còn thấy dòng này): vẽ như tin thu hồi (chữ nghiêng, không thao tác) với câu "Tin đã tự xoá". */
+const AUTO_DELETED = { mine: CONNECT_AUTO_DELETED_TEXT, theirs: CONNECT_AUTO_DELETED_TEXT } as const;
+const asShown = (m: ConnectMessageView): ConnectMessageView => (m.autoDeleted ? { ...m, isDeleted: true } : m);
+/** 1-1 không có nhắc tên (@): ô soạn không gợi ý ai. */
 const NO_MENTIONS: readonly ChatPerson[] = [];
+
+/**
+ * Người nhắc được (@) trong NHÓM: chỉ thành viên đang ở trong nhóm (theo `members` của trang tin; chưa có thì mọi người trong hội thoại), trừ chính mình.
+ * Dòng phụ trong gợi ý: nhân viên là tên doanh nghiệp, khách là "Khách hàng" (không lộ số điện thoại hay email).
+ */
+export function mentionablePeople(people: readonly ConnectPerson[], memberIds: readonly string[] | undefined, meId: string, tenantName: string): ChatPerson[] {
+  const members = memberIds && memberIds.length > 0 ? new Set(memberIds.map((id) => id.toLowerCase())) : null;
+  const seen = new Set<string>();
+  const out: ChatPerson[] = [];
+  for (const person of people) {
+    const key = person.id.toLowerCase();
+    if (key === meId.toLowerCase() || seen.has(key) || (members && !members.has(key))) continue;
+    seen.add(key);
+    out.push({ id: person.id, fullName: person.displayName, email: person.type === 'staff' ? tenantName : 'Khách hàng', avatarVersion: null });
+  }
+  return out;
+}
+
+/**
+ * "Anh Nam đang nhập…", "Anh Nam, Chị Lan và 2 người khác đang nhập…" (như chat nội bộ). `unnamed`: người đang nhập không có tên (nhân viên khách chưa được biết):
+ * chỉ có họ thì "Đang soạn tin…", có cả người có tên thì tính vào "người khác".
+ */
+export function typingText(names: readonly string[], unnamed = 0): string {
+  if (names.length === 0) return unnamed > 0 ? 'Đang soạn tin…' : '';
+  const shown = names.slice(0, 2);
+  const others = names.length - shown.length + unnamed;
+  return `${shown.join(', ')}${others > 0 ? ` và ${others} người khác` : ''} đang nhập…`;
+}
 
 /** Nhân viên đang chat với khách: người gửi tin nhân viên gần nhất (khách chỉ thấy nhân viên đã nhắn). */
 export interface ThreadAgent {
@@ -75,12 +120,29 @@ interface Props {
   /** Hội thoại khác của khách (để chuyển tiếp tin); vắng hoặc rỗng thì không có "Chuyển tiếp". */
   readonly forwardTargets?: readonly ConnectConversationView[];
   readonly onBack?: () => void;
-  /** Gọi thoại/video với doanh nghiệp (chỉ cuộc 1-1); vắng thì ẩn nút gọi. */
+  /** Gọi thoại/video với doanh nghiệp (1-1 hoặc gọi nhóm trong nhóm); vắng thì ẩn nút gọi. */
   readonly onCall?: (mode: ConnectCallMode, peerName: string) => void;
+  /** Nút "Họp online" ở đầu khung (mở trang Họp online của hội thoại, mẫu màn 14); vắng thì ẩn. */
+  readonly onMeetings?: () => void;
+  /** Bấm "Tham gia" trên thẻ cuộc họp; vắng thì chuyển trang tới `/<mã-dn>/hop/<id>`. */
+  readonly onOpenMeeting?: (meetingId: string) => void;
   /** Danh sách cần tải lại (đã đọc, đổi tuỳ chọn, gửi tin...). */
   readonly onChanged?: () => void;
-  /** Khách rời nhóm: nơi dùng đóng hội thoại này. */
+  /** Khách rời nhóm hoặc xoá hội thoại: nơi dùng đóng hội thoại này. */
   readonly onLeft?: () => void;
+  /** Mở hội thoại tại một tin (từ "Tin nhắn đã lưu" / kết quả tìm): tải xong thì cuộn tới và làm nổi tin đó. */
+  readonly focusMessageId?: string;
+  /** Mở màn "Tin nhắn đã lưu" (mục trong cột thông tin hội thoại); vắng thì không có mục. */
+  readonly onOpenSaved?: () => void;
+  /** Mở đường dẫn của thẻ ERP ("Xem chi tiết · Theo dõi" → `/<mã-dn>/don-hang/<id>`); vắng thì chuyển trang. */
+  readonly onOpenErpPath?: (path: string) => void;
+  /** Quyền cổng của khách (nút "Xác nhận" trên thẻ cần `documents.approve`); vắng thì máy chủ tự kiểm. */
+  readonly portalPermissions?: readonly ConnectPortalPermission[];
+  /**
+   * Khung chat của VÙNG CÁ NHÂN (khách ↔ khách): nút gọi bật theo cài đặt vùng cá nhân (không theo `meetings/config` của doanh nghiệp — route đó không dùng được với
+   * thẻ cá nhân), và không có "Họp online". Hiện nút gọi cho cả nhóm cá nhân.
+   */
+  readonly personalCalls?: boolean;
 }
 
 const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString();
@@ -93,25 +155,6 @@ export function dayLabel(iso: string, now = new Date()): string {
   if (diff === 1) return 'Hôm qua';
   const weekday = at.getDay() === 0 ? 'Chủ nhật' : `Thứ ${at.getDay() + 1}`;
   return `${weekday}, ${at.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })}`;
-}
-
-function systemText(message: ConnectMessageView, nameOf: (id: string) => string): string {
-  const event = message.systemEvent;
-  if (!event) return '';
-  switch (event.type) {
-    case 'group.created':
-      return `Nhóm “${event.title}” đã được tạo`;
-    case 'members.added':
-      return `${event.userIds.map(nameOf).join(', ')} đã vào nhóm`;
-    case 'member.removed':
-      return `${nameOf(event.userId)} đã được mời ra khỏi nhóm`;
-    case 'member.left':
-      return `${message.senderName || nameOf(message.senderId)} đã rời nhóm`;
-    case 'title.changed':
-      return `Tên nhóm đổi thành “${event.title}”`;
-    default:
-      return '';
-  }
 }
 
 /** Nhân viên đang chat: người gửi tin nhân viên gần nhất, không có thì nhân viên đầu tiên trong hội thoại. */
@@ -187,7 +230,7 @@ function ForwardDialog({ targets, tenantName, onClose, onSend }: { targets: read
         <div className={cx.pickList} role="group" aria-label="Chọn cuộc trò chuyện">
           {targets.map((target) => {
             const on = picked.includes(target.id);
-            const name = target.title ?? tenantName;
+            const name = shownTitle(target, target.title ?? tenantName);
             return (
               <button key={target.id} type="button" className={cx.pick} aria-pressed={on} onClick={() => setPicked((current) => (on ? current.filter((id) => id !== target.id) : [...current, target.id]))}>
                 <PeerAvatar seed={target.id} name={name} size={32} text={target.kind === 'group' ? undefined : brandInitials(name)} />
@@ -238,8 +281,19 @@ function useNarrowWindow(): boolean {
  * dán/kéo thả ảnh, ô soạn tự giãn), thanh tin ghim, ô tìm, màn xem ảnh, cột "Thông tin hội thoại" (ChatInfo*). Dữ liệu đi qua `ConnectBackend`
  * của khách nên không gọi API chat nội bộ. Nội dung tin luôn hiện bằng text (React tự escape).
  */
-export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onChanged, onLeft }: Props) {
+export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onMeetings, onOpenMeeting, onChanged, onLeft, focusMessageId, onOpenSaved, onOpenErpPath, portalPermissions, personalCalls }: Props) {
   const conversationId = conversation.id;
+  const [meetingConfig, setMeetingConfig] = useState<ConnectMeetingConfig | null>(null);
+  // Vùng cá nhân không có `meetings/config` của doanh nghiệp (thẻ cá nhân không vào được route đó); nút gọi bật theo khe `onCall` do khu Cá nhân truyền vào.
+  const wantsMeetingConfig = backend.kind === 'customer' && !personalCalls && Boolean(onCall || onMeetings);
+  useEffect(() => {
+    if (!wantsMeetingConfig) return undefined;
+    let alive = true;
+    void customerMeetingsApi.config().then((value) => alive && setMeetingConfig(value)).catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [wantsMeetingConfig]);
   const [data, setData] = useState<ConnectMessagePage>();
   const [older, setOlder] = useState<ConnectMessageView[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -253,10 +307,15 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   const [searching, setSearching] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [forwarding, setForwarding] = useState<ConnectMessageView | null>(null);
+  /** 📅 Lịch nhóm (phần W3). */
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [viewer, setViewer] = useState<{ attachment: ChatAttachmentView; url: string; messageId: string } | null>(null);
   const [unseenBelow, setUnseenBelow] = useState(false);
+  /** Người khác đang nhập (`TypingActor.key` → người gõ và lúc nhận tín hiệu cuối). */
+  const [typers, setTypers] = useState<ReadonlyMap<string, { readonly actor: TypingActor; readonly at: number }>>(() => new Map());
   const narrow = useNarrowWindow();
   const scroller = useRef<HTMLDivElement>(null);
+  const composer = useRef<ComposerHandle>(null);
   const atBottom = useRef(true);
   const prepend = useRef<{ height: number; top: number } | null>(null);
   const lastSeenId = useRef('');
@@ -295,6 +354,21 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     void load();
   }, [load]);
   useConnectRealtime(backend.kind, () => void load(), REFRESH_FALLBACK_MS);
+  // "Đang nhập" của người khác trong hội thoại (khách khác trong nhóm); tự tắt sau vài giây không có tín hiệu.
+  // Tín hiệu `ConnectTypingSignal`: khách khác (`actorType: 'customer'`) hoặc nhân viên (`'staff'`, có thể không mã/tên khi khách chưa được biết nhân viên đó).
+  useCustomerTyping(backend.kind, conversationId, (actor) => {
+    if (actor.actorType === 'customer' && actor.actorId === meId.toLowerCase()) return;
+    setTypers((current) => new Map(current).set(actor.key, { actor, at: Date.now() }));
+  });
+  useEffect(() => {
+    if (typers.size === 0) return undefined;
+    const due = Math.min(...[...typers.values()].map((t) => t.at)) + CUSTOMER_TYPING_TTL_MS - Date.now();
+    const timer = setTimeout(() => {
+      const now = Date.now();
+      setTypers((current) => new Map([...current].filter(([, t]) => now - t.at < CUSTOMER_TYPING_TTL_MS)));
+    }, Math.max(50, due));
+    return () => clearTimeout(timer);
+  }, [typers]);
   // Khách đang MỞ hội thoại này: nhịp "đang xem" (máy chủ không đẩy thông báo cho hội thoại đang mở) và đóng thông báo cũ của hội thoại trên máy.
   useEffect(() => {
     if (backend.kind !== 'customer') return undefined;
@@ -314,6 +388,19 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
 
   const messages = useMemo(() => [...older, ...(data?.messages ?? [])], [older, data]);
   const lastId = messages[messages.length - 1]?.id ?? '';
+  const lastSender = messages[messages.length - 1]?.senderId ?? '';
+  // Tin của người đang nhập vừa tới: bỏ dòng "đang nhập" của người đó ngay.
+  useEffect(() => {
+    if (!lastSender) return;
+    const sender = lastSender.toLowerCase();
+    setTypers((current) => {
+      const keys = [...current].filter(([, t]) => t.actor.actorId === sender).map(([key]) => key);
+      if (keys.length === 0) return current;
+      const next = new Map(current);
+      for (const key of keys) next.delete(key);
+      return next;
+    });
+  }, [lastId, lastSender]);
 
   // Tin mới ở cuối: đang ở cuối (hoặc tin của chính mình) thì cuộn xuống; đang đọc tin cũ thì hiện nút "Tin mới".
   useLayoutEffect(() => {
@@ -368,15 +455,41 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   const isStaff = useCallback((id: string) => people.get(id)?.type === 'staff' || messages.some((m) => m.senderId === id && m.senderType === 'staff'), [people, messages]);
   const agent = useMemo(() => currentAgent(messages, data?.people ?? conversation.people), [messages, data, conversation.people]);
   const isGroup = conversation.kind === 'group';
+  const dissolved = isDissolved(conversation);
   const pins = data?.pins ?? [];
   const pinned = useMemo(() => new Set(pins.map((p) => p.message.id)), [pins]);
   const manager = conversation.myRole === 'owner' || conversation.myRole === 'deputy';
-  const canPost = !isGroup || manager || conversation.groupSettings?.membersPost !== false;
-  const canPin = !isGroup || manager || conversation.groupSettings?.membersPin !== false;
+  const canPost = !dissolved && (!isGroup || manager || conversation.groupSettings?.membersPost !== false);
+  const canPin = !dissolved && (!isGroup || manager || conversation.groupSettings?.membersPin !== false);
+  const mentionable = useMemo(
+    () => (isGroup ? mentionablePeople(data?.people ?? conversation.people, data?.members?.map((m) => m.userId), meId, tenantName) : NO_MENTIONS),
+    [isGroup, data, conversation.people, meId, tenantName],
+  );
+  // Tên người đang nhập: tên máy chủ gửi kèm, không có thì tra theo mã trong hội thoại; không có cả hai (nhân viên khách chưa được biết) thì chỉ "Đang soạn tin…".
+  const typingLabels = [...typers.values()].map(({ actor }) => {
+    if (actor.name) return actor.name;
+    if (!actor.actorId) return '';
+    const known = (id: string) => id.toLowerCase() === actor.actorId;
+    return [...people.values()].find((p) => known(p.id))?.displayName ?? conversation.people.find((p) => known(p.id))?.displayName ?? [...senderNames].find(([id]) => known(id))?.[1] ?? '';
+  });
+  const typingNames = typingLabels.filter(Boolean);
+  const typingUnnamed = typingLabels.length - typingNames.length;
   // 1-1 có từ hai nhân viên trả lời thì hiện tên người gửi để khách biết ai đang nhắn.
   const showSenders = isGroup || new Set(messages.filter((m) => m.senderId !== meId && m.kind !== 'system').map((m) => m.senderId)).size > 1;
-  const title = isGroup ? (conversation.title ?? 'Nhóm') : (agent?.name ?? conversation.title ?? tenantName);
-  const subtitle = isGroup ? `${conversation.memberCount} thành viên` : agent && agent.name !== tenantName ? tenantName : 'Trò chuyện với doanh nghiệp';
+  // 1-1: tên gợi nhớ khách tự đặt (chỉ khách thấy) đứng trước; dòng phụ khi đó nói rõ đang chat với ai.
+  const realTitle = isGroup ? (conversation.title ?? 'Nhóm') : (agent?.name ?? conversation.title ?? tenantName);
+  const title = isGroup ? realTitle : shownTitle(conversation, realTitle);
+  const subtitle = isGroup
+    ? dissolved
+      ? 'Nhóm đã giải tán'
+      : `${conversation.memberCount} thành viên`
+    : title !== realTitle
+      ? realTitle === tenantName
+        ? tenantName
+        : `${realTitle} · ${tenantName}`
+      : agent && agent.name !== tenantName
+        ? tenantName
+        : 'Trò chuyện với doanh nghiệp';
 
   const run = useCallback(
     async (work: () => Promise<unknown>, reload = true) => {
@@ -460,6 +573,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   const submit = async (value: ComposerSubmit) => {
     await backend.send(conversationId, {
       body: value.body,
+      ...(isGroup && value.mentions.length > 0 ? { mentions: value.mentions } : {}),
       attachmentIds: value.attachments.map((a) => a.id),
       replyToId: value.replyTo?.id ?? null,
       ...(value.replyTo && value.replyAttachmentId ? { replyToAttachmentId: value.replyAttachmentId } : {}),
@@ -482,14 +596,64 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     },
     [backend, conversationId],
   );
-  const toggleMute = () =>
-    void run(async () => {
-      await customerApi.updateConversation(conversationId, { muted: !conversation.muted });
-      onChanged?.();
-    }, false);
+  const setPrefs = useCallback(
+    (patch: UpdateConnectConversationRequest) =>
+      void run(async () => {
+        await customerApi.updateConversation(conversationId, patch);
+        onChanged?.();
+      }, false),
+    [conversationId, onChanged, run],
+  );
+  // Tắt thông báo có hạn (1 giờ / 4 giờ / 8:00 sáng mai / đến khi mở lại) như chat nội bộ; đang tắt thì bấm là bật lại.
+  const mute = useMutePicker(conversation, setPrefs);
+  const muteButton = useRef<HTMLSpanElement>(null);
 
-  const lastMineId = [...messages].reverse().find((m) => m.senderId === meId && m.kind !== 'system' && m.kind !== 'call')?.id;
   const otherTargets = (forwardTargets ?? []).filter((c) => c.id !== conversationId);
+  // Menu nhấn giữ theo mẫu màn 12 (chuột phải / nút "…" / nhấn giữ): lưu, ghim, chuyển tiếp, chưa đọc, xoá với tôi, thu hồi có hạn.
+  const menu = useConnectMessageMenu({
+    kind: backend.kind,
+    meId,
+    readOnly: dissolved,
+    canPost,
+    canPin,
+    canForward: otherTargets.length > 0,
+    pinnedIds: pinned,
+    editWindowMinutes: CHAT_EDIT_WINDOW_MINUTES,
+    onReply: (message, attachmentId) => startReply(message, attachmentId),
+    onEdit: (message) => {
+      setReplyTo(null);
+      setReplyAttachment(null);
+      setEditing(message);
+    },
+    onForward: (message) => setForwarding(message),
+    onPin: (message, pin) => void run(() => backend.pin(message.id, pin)),
+    onReact: (message, reaction) => void run(() => backend.react(message.id, reaction)),
+    onRecall: async (message) => {
+      await backend.recall(message.id);
+      await load();
+    },
+    onChanged: () => {
+      void load();
+      onChanged?.();
+    },
+    onMarkedUnread: () => {
+      // Như "Đánh dấu chưa đọc" ở danh sách: đóng khung để dấu chưa đọc còn đó (mở lại là đọc).
+      onChanged?.();
+      onBack?.();
+    },
+    onError: (text) => setError(text),
+  });
+  const longPress = useLongPress((id, anchor) => {
+    const target = messages.find((m) => m.id === id);
+    if (target) menu.open(asShown(target), anchor);
+  });
+  // Mở từ "Tin nhắn đã lưu" / kết quả tìm: tải xong trang đầu thì cuộn tới tin (tải lùi nếu cần).
+  const focused = useRef('');
+  useEffect(() => {
+    if (!focusMessageId || !data || focused.current === `${conversationId}:${focusMessageId}`) return;
+    focused.current = `${conversationId}:${focusMessageId}`;
+    requestAnimationFrame(() => void jumpTo(focusMessageId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.')));
+  }, [conversationId, data, focusMessageId, jumpTo]);
 
   const rows: ReactNode[] = [];
   messages.forEach((m, index) => {
@@ -497,7 +661,17 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     const next = messages[index + 1];
     if (!prev || !sameDay(prev.createdAt, m.createdAt)) rows.push(<ChatDateDivider key={`d-${m.id}`}>{dayLabel(m.createdAt)}</ChatDateDivider>);
     if (m.kind === 'system') {
-      rows.push(<ChatSystemLine key={m.id}>{systemText(m, nameOf)}</ChatSystemLine>);
+      // Thẻ cuộc họp online (W6: mời / nhắc giờ / huỷ / biên bản) và thẻ sự kiện nhóm (W3: `group.event`, có RSVP); tin hệ thống khác là một dòng giữa khung.
+      const eventId = groupEventIdOf(m);
+      rows.push(
+        connectMeetingCardOf(m.systemEvent) ? (
+          <ConnectMeetingCard key={m.id} message={m} side="customer" {...(onOpenMeeting ? { onOpenRoom: onOpenMeeting } : {})} />
+        ) : eventId ? (
+          <GroupEventCard key={m.id} side={backend.kind} conversationId={conversationId} eventId={eventId} fallback={m.body} />
+        ) : (
+          <ChatSystemLine key={m.id}>{connectSystemText(m, nameOf)}</ChatSystemLine>
+        ),
+      );
       return;
     }
     if (m.kind === 'call') {
@@ -508,20 +682,42 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
       );
       return;
     }
+    // Thẻ nghiệp vụ ERP (đơn hàng, hoá đơn, hợp đồng, công nợ, khuyến mãi...): khuôn thẻ chung, nút trên thẻ gọi `card-action`.
+    if (isErpCardMessage(m) && !m.isDeleted) {
+      rows.push(
+        <ErpCardRow key={m.id} messageId={m.id} mine={m.senderId === meId}>
+          <ConnectErpCard
+            card={m.erpCard}
+            side={backend.kind}
+            portalPermissions={portalPermissions}
+            onAction={async (actionId, note) => {
+              await erpCardApi(backend.kind).action(conversationId, m.id, actionId, note);
+              await load();
+              onChanged?.();
+            }}
+            onOpen={onOpenErpPath ?? ((path) => window.location.assign(path))}
+          />
+        </ErpCardRow>,
+      );
+      return;
+    }
     const mine = m.senderId === meId;
     const joins = (a: ConnectMessageView | undefined, b: ConnectMessageView) =>
-      Boolean(a) && a?.senderId === b.senderId && a.kind !== 'system' && a.kind !== 'call' && sameDay(a.createdAt, b.createdAt) && Math.abs(Date.parse(b.createdAt) - Date.parse(a.createdAt)) <= GROUP_GAP_MS;
+      Boolean(a) && a?.senderId === b.senderId && a.kind !== 'system' && a.kind !== 'call' && !isErpCardMessage(a) && sameDay(a.createdAt, b.createdAt) && Math.abs(Date.parse(b.createdAt) - Date.parse(a.createdAt)) <= GROUP_GAP_MS;
     rows.push(
       <MessageBubble
         key={m.id}
-        message={m}
+        message={asShown(m)}
         me={meId}
         mine={mine}
         first={!joins(prev, m)}
         last={!next || !joins(m, next)}
         showSender={!mine && showSenders}
         nameOf={nameOf}
-        status={m.id === lastMineId ? deliveryStatus(m, data?.members ?? [], meId) : undefined}
+        receipt={mine ? connectBubbleReceipt(m, data?.members ?? [], meId, nameOf) : undefined}
+        recalledText={m.autoDeleted ? AUTO_DELETED : RECALLED}
+        canRemove={false}
+        onOpenMenu={(message, anchor) => menu.open(message as ConnectMessageView, anchor)}
         pinned={pinned.has(m.id)}
         onReply={(message, attachmentId) => startReply(message as ConnectMessageView, attachmentId)}
         onEdit={(message) => {
@@ -566,9 +762,13 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     );
   });
 
+  // Gọi nhóm / họp online theo cài đặt "Cuộc gọi & họp online" của công ty (W6, `GET meetings/config`): công ty tắt thì ẩn nút (máy chủ vẫn chặn).
+  // Vùng cá nhân (`personalCalls`): không theo cài đặt công ty — hiện nút gọi cho cả nhóm.
+  const groupCallsOff = !personalCalls && backend.kind === 'customer' && conversation.kind === 'group' && meetingConfig?.groupCallsEnabled !== true;
+  const meetingsOff = backend.kind === 'customer' && meetingConfig?.enabled !== true;
   const headerActions = (
     <>
-      {onCall && !isGroup ? (
+      {onCall && !dissolved && !groupCallsOff ? (
         <>
           <ChatIconButton label="Gọi thoại" onClick={() => onCall('voice', title)}>
             <Phone aria-hidden="true" />
@@ -578,12 +778,31 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
           </ChatIconButton>
         </>
       ) : null}
+      {onMeetings && !dissolved && !meetingsOff ? (
+        <ChatIconButton label="Họp online" title="Họp online" onClick={onMeetings}>
+          <Presentation aria-hidden="true" />
+        </ChatIconButton>
+      ) : null}
+      {isGroup ? (
+        <ChatIconButton label="Lịch nhóm" title="Lịch nhóm và sự kiện" onClick={() => setCalendarOpen(true)}>
+          <CalendarDays aria-hidden="true" />
+        </ChatIconButton>
+      ) : null}
       <ChatIconButton label="Tìm tin nhắn" title="Tìm tin nhắn trong cuộc trò chuyện" className={cx.hideNarrow} active={searching} pressed={searching} onClick={() => setSearching((value) => !value)}>
         <Search aria-hidden="true" />
       </ChatIconButton>
-      <ChatIconButton label={conversation.muted ? 'Bật thông báo cuộc này' : 'Tắt thông báo cuộc này'} className={cx.hideNarrow} onClick={toggleMute}>
-        {conversation.muted ? <BellOff aria-hidden="true" /> : <Bell aria-hidden="true" />}
-      </ChatIconButton>
+      {/* Vỏ không chiếm chỗ (display: contents) chỉ để lấy vị trí nút mà mở menu thời hạn ngay dưới nút. */}
+      <span ref={muteButton} style={{ display: 'contents' }}>
+        <ChatIconButton
+          label={mute.muted ? 'Bật thông báo cuộc này' : 'Tắt thông báo cuộc này'}
+          title={mute.muted ? `Đang tắt thông báo ${mute.note}. Bấm để bật lại.` : 'Tắt thông báo cuộc này'}
+          className={cx.hideNarrow}
+          expanded={mute.muted ? undefined : mute.open}
+          onClick={() => mute.toggle(muteButton.current?.firstElementChild as HTMLElement | null)}
+        >
+          {mute.muted ? <BellOff aria-hidden="true" /> : <Bell aria-hidden="true" />}
+        </ChatIconButton>
+      </span>
       <ChatIconButton label="Thông tin hội thoại" title={infoOpen ? 'Ẩn thông tin hội thoại' : 'Hiện thông tin hội thoại'} active={infoOpen} pressed={infoOpen} onClick={() => setInfoOpen((value) => !value)}>
         <PanelRight aria-hidden="true" />
       </ChatIconButton>
@@ -593,7 +812,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
 
   return (
     <ChatThreadArea narrow={infoOpen && narrow}>
-      <ChatThreadFrame label={`Hội thoại ${title}`}>
+      <ChatThreadFrame label={`Hội thoại ${title}`} onDropFiles={(files) => composer.current?.addFiles(files)} dropDisabled={!canPost || Boolean(editing)}>
         <ChatThreadHeader avatar={picture} title={title} subtitle={subtitle} infoOpen={infoOpen} onToggleInfo={() => setInfoOpen((value) => !value)} onBack={onBack} actions={headerActions} />
         {searching ? <ThreadSearch search={search} nameOf={nameOf} onJump={jumpTo} onClose={() => setSearching(false)} /> : null}
         <PinnedBar
@@ -624,7 +843,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
               Gửi lời chào để bắt đầu trò chuyện với {tenantName || 'doanh nghiệp'}.
             </ChatThreadEmpty>
           ) : null}
-          {rows}
+          <div className={mx.pressZone} {...longPress}>{rows}</div>
         </ChatMessageList>
         {unseenBelow ? (
           <ChatJumpLatest
@@ -641,15 +860,41 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
             <span className={cx.recording} role="status">
               <span className={cx.recordDot} aria-hidden="true" /> Đang ghi âm {Math.floor(voice.seconds / 60)}:{String(voice.seconds % 60).padStart(2, '0')}. Bấm nút vuông để gửi.
             </span>
+          ) : typingLabels.length > 0 ? (
+            <span>{typingText(typingNames, typingUnnamed)}</span>
           ) : null}
         </ChatThreadStatus>
         {canPost ? (
+          // "#" gắn đơn (mẫu màn 4) là bảng của phần CRM (`ErpRefZone`); `ComposerTriggerZone` là chỗ cắm ký tự gợi mở khác (`registerConnectComposerTrigger('customer', …)`).
+          <ErpRefZone
+            kind={backend.kind}
+            conversationId={conversationId}
+            onSent={() => {
+              atBottom.current = true;
+              void load();
+              onChanged?.();
+            }}
+          >
+          <ComposerTriggerZone side="customer" composer={composer}>
           <Composer
+            ref={composer}
             conversationId={conversationId}
             me={meId}
-            people={NO_MENTIONS}
+            people={mentionable}
             nameOf={nameOf}
             allowMentionAll={false}
+            renderMentionAvatar={(person) => <SenderAvatar conversationId={conversationId} id={person.id} name={person.fullName} staff={isStaff(person.id)} size={26} />}
+            draftKind="chat"
+            onRestoreContext={(context) => {
+              if (context.editing) {
+                setReplyTo(null);
+                setReplyAttachment(null);
+                setEditing(context.editing as ConnectMessageView);
+              } else {
+                setReplyTo(context.replyTo as ConnectMessageView | null);
+                setReplyAttachment(context.replyAttachmentId ?? null);
+              }
+            }}
             replyTo={replyTo}
             replyAttachmentId={replyAttachment}
             replyThumbUrl={thumbUrl}
@@ -660,12 +905,16 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
               setEditing(null);
             }}
             onSubmit={submit}
-            onSaveEdit={async (message, body) => {
-              await backend.edit(message.id, body);
+            onSaveEdit={async (message, body, mentions) => {
+              // Nhóm: gửi kèm danh sách nhắc tên mới (bỏ nhắc ai thì máy chủ bỏ theo); 1-1 không có nhắc tên.
+              if (isGroup && backend.kind === 'customer') await customerApi.editMessage(message.id, body, mentions);
+              else await backend.edit(message.id, body);
               setEditing(null);
               await load();
             }}
-            onTyping={noop}
+            onTyping={(typing) => {
+              if (typing && backend.kind === 'customer') sendCustomerTyping(conversationId);
+            }}
             onSendSticker={async (stickerId, reply, attachmentId) => {
               await backend.send(conversationId, {
                 body: '',
@@ -689,22 +938,28 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
             allowLiveLocation={false}
             uploadFile={upload}
             imageAccept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime"
-            extraTools={
-              <ChatIconButton
-                label={voice.recording ? 'Dừng và gửi ghi âm' : 'Ghi âm'}
-                active={voice.recording}
-                pressed={voice.recording}
-                disabled={Boolean(editing)}
-                onClick={() => void voice.toggle()}
-              >
-                {voice.recording ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
-              </ChatIconButton>
+            extraTools={<ErpRefButton />}
+            /* Ghi âm cạnh nút Gửi (như bản mẫu): ở màn hẹp các công cụ khác gom vào nút "+", ghi âm vẫn bấm/dừng được ngay. */
+            trailingTools={
+                <ChatIconButton
+                  label={voice.recording ? 'Dừng và gửi ghi âm' : 'Ghi âm'}
+                  active={voice.recording}
+                  pressed={voice.recording}
+                  disabled={Boolean(editing)}
+                  onClick={() => void voice.toggle()}
+                >
+                  {voice.recording ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
+                </ChatIconButton>
             }
-            placeholder="Nhập tin nhắn"
+            placeholder="Nhắn tin, gõ # để gắn đơn…"
             ariaLabel="Nhập tin nhắn"
           />
+          </ComposerTriggerZone>
+          </ErpRefZone>
         ) : (
-          <ChatPostLocked icon={<Lock aria-hidden="true" />}>Chỉ trưởng nhóm và phó nhóm được gửi tin.</ChatPostLocked>
+          <ChatPostLocked icon={<Lock aria-hidden="true" />}>
+            {dissolved ? 'Nhóm đã giải tán. Bạn vẫn xem được tin nhắn cũ nhưng không gửi tin được nữa.' : 'Chỉ trưởng nhóm và phó nhóm được gửi tin.'}
+          </ChatPostLocked>
         )}
       </ChatThreadFrame>
 
@@ -724,16 +979,20 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
               setSearching(true);
               if (narrow) setInfoOpen(false);
             }}
-            onToggleMute={toggleMute}
+            onPrefs={setPrefs}
             onChanged={() => {
               void load();
               onChanged?.();
             }}
             onLeft={onLeft}
+            onOpenSaved={onOpenSaved}
           />
         </>
       ) : null}
 
+      {mute.menu}
+      {menu.element}
+      {calendarOpen ? <GroupCalendarSheet side={backend.kind} conversationId={conversationId} groupTitle={title} canCreate={!dissolved && (manager || conversation.groupSettings?.membersPin !== false)} onClose={() => setCalendarOpen(false)} /> : null}
       {viewer ? <ImageLightbox url={viewer.url} attachment={viewer.attachment} download={download} gallery={gallery} onReply={(attachment) => {
         // "Trả lời" trong màn xem ảnh: trả lời đúng ảnh đang xem.
         const target = messages.find((m) => m.id === viewer.messageId);

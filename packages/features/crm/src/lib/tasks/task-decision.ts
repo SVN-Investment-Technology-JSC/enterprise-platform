@@ -50,6 +50,10 @@ export async function decideTask(task: CrmTask, decision: TaskDecision, comment:
         await tenderPlanAction(opportunityId, decision, { version, reason });
         return;
       }
+      case 'CONTRACT':
+      case 'ORDER':
+        // Duyệt theo luồng nằm ở Quy trình: danh sách chỉ hiện nút "Duyệt trên Quy trình".
+        throw new Error('Việc này duyệt trên Quy trình. Tải lại trang rồi thử lại.');
       case 'RECEIPT':
         // Lần thu bị trả lại không duyệt ở đây: người thu mở lần thu để sửa và gửi lại, hoặc huỷ.
         throw new Error('Mở lần thu để sửa và gửi lại, hoặc huỷ lần thu.');

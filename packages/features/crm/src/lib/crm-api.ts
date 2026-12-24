@@ -73,6 +73,7 @@ import type {
   ApprovalFlowStatus,
   ApprovalFlowSummary,
   ApprovalProgress,
+  ApprovalWaiting,
   SaveApprovalFlowRequest,
   ApprovalBinding,
   ApprovalKind,
@@ -427,8 +428,8 @@ export const updateQuoteLine = (id: string, versionNo: number, lineId: string, b
 export const deleteQuote = (id: string) => send<void>('DELETE', `/quotes/${encodeURIComponent(id)}`);
 export const removeQuoteLine = (id: string, versionNo: number, lineId: string, revision: number) =>
   send<QuoteDetail>('DELETE', `${quotePath(id, versionNo)}/lines/${encodeURIComponent(lineId)}${toQuery({ revision })}`);
-/** `recalculate`, `revise`, `submit`, `approve`, `reject`, `send`, `accept`, `decline`. */
-export type QuoteAction = 'recalculate' | 'revise' | 'submit' | 'approve' | 'reject' | 'send' | 'accept' | 'decline';
+/** `recalculate`, `revise`, `submit`, `approve`, `reject`, `send`, `accept`, `decline`, `reopen`. */
+export type QuoteAction = 'recalculate' | 'revise' | 'submit' | 'approve' | 'reject' | 'send' | 'accept' | 'decline' | 'reopen';
 export const quoteAction = (id: string, versionNo: number, action: QuoteAction, body: QuoteDecisionRequest) =>
   send<QuoteDetail>('POST', `${quotePath(id, versionNo)}/${action}`, body);
 export const compareQuote = (id: string, from: number, to: number) =>
@@ -486,6 +487,15 @@ export const loadQuoteApprovalProgress = (quoteId: string, versionNo?: number) =
   request<{ progress: ApprovalProgress | null }>(`/quotes/${encodeURIComponent(quoteId)}/approval-progress${toQuery({ versionNo })}`, {
     cache: 'no-store',
   }).then((result) => result.progress ?? null);
+/** Đang chờ ai duyệt; rỗng khi không chờ duyệt hoặc máy chủ không xác định được người. */
+export const loadQuoteApprovalWaiting = (quoteId: string, versionNo?: number) =>
+  request<{ waiting: ApprovalWaiting | null }>(`/quotes/${encodeURIComponent(quoteId)}/approval-waiting${toQuery({ versionNo })}`, {
+    cache: 'no-store',
+  }).then((result) => result.waiting ?? null);
+export const loadObjectApprovalWaiting = (kind: 'CONTRACT' | 'ORDER', id: string) =>
+  request<{ waiting: ApprovalWaiting | null }>(`/${kind === 'CONTRACT' ? 'contracts' : 'orders'}/${encodeURIComponent(id)}/approval-waiting`, {
+    cache: 'no-store',
+  }).then((result) => result.waiting ?? null);
 /** Trình duyệt, thu hồi và tiến trình duyệt của hợp đồng bán, đơn bán (Quy trình duyệt của Kinh doanh). */
 export const submitObjectApproval = (kind: 'CONTRACT' | 'ORDER', id: string) =>
   send<ContractDetail | SalesOrderDetail>('POST', `/${kind === 'CONTRACT' ? 'contracts' : 'orders'}/${encodeURIComponent(id)}/submit-approval`);

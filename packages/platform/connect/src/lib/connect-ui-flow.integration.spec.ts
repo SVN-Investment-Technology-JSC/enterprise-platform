@@ -15,7 +15,7 @@ async function rejects(promise: Promise<unknown>, status: number) {
  * Luồng của màn "Khách hàng" làm lại (docs/svn-connect.md mục 4.3.13): tab Của tôi / Chờ nhận / Tất cả / Đã xong, nút Nhận / Xong, QR công ty cố định,
  * tin chào tự động, tên người mời ở trang mời, ảnh nhân viên cho khách.
  */
-integration('SVN Connect: luồng màn Khách hàng làm lại (PostgreSQL tạm)', () => {
+integration('ERP Connect: luồng màn Khách hàng làm lại (PostgreSQL tạm)', () => {
   let h: Harness;
   let ipSeq = 0;
   const freshIp = () => `198.51.102.${(++ipSeq % 250) + 1}`;

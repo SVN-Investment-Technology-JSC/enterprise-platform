@@ -2,7 +2,7 @@
 export function GET(): Response {
   return Response.json(
     {
-      name: 'SVN Connect',
+      name: 'ERP Connect',
       short_name: 'Connect',
       id: '/',
       start_url: '/',
@@ -10,7 +10,7 @@ export function GET(): Response {
       categories: ['business', 'productivity'],
       display: 'standalone',
       background_color: '#ffffff',
-      theme_color: '#2563eb',
+      theme_color: '#ffffff',
       lang: 'vi',
       icons: [
         { src: '/brand-icon-192.png', sizes: '192x192', type: 'image/png' },

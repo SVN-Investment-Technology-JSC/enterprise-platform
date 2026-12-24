@@ -7,9 +7,10 @@ import {
   type RegisterDeviceBody,
   type RequestOtpBody,
   type StartGuestBody,
+  type UpdateConnectConversationRequest,
   type VerifyOtpBody,
 } from '@enterprise-platform/contracts-connect';
-import type { CreateChatPollRequest, ReactChatMessageRequest, SaveChatNoteRequest, SendChatMessageRequest, UpdateChatGroupSettingsRequest, UpdateChatConversationRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
+import type { CreateChatPollRequest, ReactChatMessageRequest, SaveChatNoteRequest, SendChatMessageRequest, UpdateChatGroupSettingsRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
 import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { ConnectAuthService, type IssuedIdentity, type IssuedSession } from './connect-auth.service.js';
@@ -21,7 +22,7 @@ const NO_STORE = 'no-store';
 
 /**
  * API của KHÁCH (`/api/connect/v1`). Hai loại thẻ, KHÔNG thay thế nhau:
- *  - thẻ DANH TÍNH (cookie `ep_connect_id` / Bearer `cid1.`): chỉ các route `identity/*` (liệt kê doanh nghiệp, đổi lấy thẻ theo tenant, đổi số, xoá danh tính);
+ *  - thẻ DANH TÍNH = TÀI KHOẢN CHUNG (cookie `ep_connect_id` / Bearer `cid1.`): các route `identity/*` (OTP cũ) và `account/*` (`connect-account.controller.ts`);
  *  - thẻ THEO TENANT (cookie `ep_connect` / Bearer `cx1.`): mọi route dữ liệu chat (`chat/*`...). Tenant luôn lấy từ thẻ; không có tham số `tenant_id` ở route nào.
  * Route ghi dùng cookie phải kèm `x-connect-csrf`. Route chat mirror chat nội bộ (`/api/platform/v1/chat`) cùng hậu tố để giao diện và mobile tái dùng.
  */
@@ -48,10 +49,13 @@ export class ConnectCustomerController {
   async portal(@Req() request: Request, @Param('tenantCode') tenantCode: string, @Query('invitation') invitation?: string) {
     // Điểm công khai dò mã doanh nghiệp/lời mời: giới hạn theo IP.
     await this.otp.throttle(`portal:${this.otp.hashIp(requestContext(request).ip)}`, 120, 60);
-    return { ...(await this.auth.portal(tenantCode, invitation)), captchaSiteKey: this.auth.captchaSiteKey };
+    return { ...(await this.auth.portal(tenantCode, invitation, requestContext(request))), captchaSiteKey: this.auth.captchaSiteKey };
   }
 
-  /** "Bắt đầu" không OTP bằng link/QR: luồng MẶC ĐỊNH của mọi khách (có hay không có Zalo). */
+  /**
+   * ĐÃ BỎ (24/12): "Bắt đầu" không mật khẩu bằng link/QR. Luôn trả 403 `account_required` (app/trang cũ) — khách phải xác nhận số + đặt/nhập mật khẩu
+   * (`account/invite/*`, `account/register`). Giữ route để app cũ nhận lỗi rõ ràng thay vì 404.
+   */
   @Post('guest/start')
   @HttpCode(200)
   @Header('Cache-Control', NO_STORE)
@@ -257,7 +261,10 @@ export class ConnectCustomerController {
   @Header('Cache-Control', NO_STORE)
   async me(@Req() request: Request) {
     const principal = await this.auth.principal(request);
-    return { id: principal.accountId, displayName: principal.displayName };
+    // `hasAccount`: đã gắn tài khoản chung chưa (chưa: màn "Đặt mật khẩu để tiếp tục" bằng `account/claim`); `hasPassword`: tài khoản đó đã có mật khẩu chưa
+    // (chưa: đặt mật khẩu bằng `PUT account/password`). Thiếu một trong hai thì máy chủ chặn chat (403 `account_required` / `password_required`).
+    const state = await this.auth.accountState(principal);
+    return { id: principal.accountId, displayName: principal.displayName, hasAccount: state.hasAccount, hasPassword: state.hasPassword };
   }
 
   @Patch('me')
@@ -358,7 +365,7 @@ export class ConnectCustomerController {
   }
 
   @Patch('chat/conversations/:id')
-  async updateConversation(@Req() request: Request, @Param('id') id: string, @Body() body: UpdateChatConversationRequest) {
+  async updateConversation(@Req() request: Request, @Param('id') id: string, @Body() body: UpdateConnectConversationRequest) {
     const { principal, viewer } = await this.writer(request);
     return this.customers.chat.updatePrefs(principal.tenantId, viewer, id, body);
   }
@@ -410,6 +417,14 @@ export class ConnectCustomerController {
   async leave(@Req() request: Request, @Param('id') id: string): Promise<void> {
     const { principal } = await this.writer(request);
     await this.customers.leave(principal, id);
+  }
+
+  /** Khách là trưởng nhóm giải tán nhóm (204); như phía nhân viên. */
+  @Post('chat/conversations/:id/dissolve')
+  @HttpCode(204)
+  async dissolve(@Req() request: Request, @Param('id') id: string): Promise<void> {
+    const { principal, viewer } = await this.writer(request);
+    await this.customers.chat.groups.dissolve(principal.tenantId, viewer, id);
   }
 
   @Patch('chat/messages/:id')

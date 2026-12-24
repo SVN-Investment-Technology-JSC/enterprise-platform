@@ -21,7 +21,7 @@ describe('safeDesktopNext (đường dẫn đích của phiên web trợ lý)', 
     `/calendar?fleetRequest=${ID}&desktop=1`,
     `/reports?r=${ID}&desktop=1`,
     '/reports?desktop=1',
-    // Khách hàng (SVN Connect): khu của trợ lý và thông báo "khách nhắn" mở đúng hội thoại.
+    // Khách hàng (ERP Connect): khu của trợ lý và thông báo "khách nhắn" mở đúng hội thoại.
     '/customers?desktop=1&tabs=1',
     `/customers?conversation=${ID}&desktop=1`,
     `/modules/crm?desktop=1#quotes/${ID}`,

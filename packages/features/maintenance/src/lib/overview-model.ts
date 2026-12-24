@@ -67,7 +67,7 @@ export function urgencyOf(occurrence: MaintenanceOccurrence, now: Date = new Dat
   return days <= 7 ? 'week' : 'later';
 }
 
-const PRIORITY_RANK = { High: 0, Normal: 1, Low: 2 } as const;
+const PRIORITY_RANK = { Emergency: 0, High: 1, Normal: 2, Low: 3 } as const;
 
 export interface WorkGroup {
   readonly key: UrgencyKey;

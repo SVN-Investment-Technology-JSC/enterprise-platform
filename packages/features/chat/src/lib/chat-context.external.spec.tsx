@@ -62,7 +62,7 @@ function mount() {
   return ref;
 }
 
-describe('biểu tượng chat đếm cả tin khách chưa đọc (SVN Connect)', () => {
+describe('biểu tượng chat đếm cả tin khách chưa đọc (ERP Connect)', () => {
   beforeEach(() => {
     resetChatListSourceForTest();
     (notifyChat as jest.Mock).mockClear();
@@ -70,10 +70,14 @@ describe('biểu tượng chat đếm cả tin khách chưa đọc (SVN Connect)
 
   it('hàm đếm: bỏ mục đã tắt thông báo; mục mới chưa đọc chỉ tính khi số chưa đọc tăng so với lần trước (lần đầu chỉ ghi mốc)', () => {
     expect(externalUnread([item('a', { unreadCount: 3 }), item('b', { unreadCount: 2, muted: true }), item('c', { unreadCount: -1 })])).toBe(3);
+    // Cùng luật với cuộc nội bộ: đánh dấu chưa đọc tính 1; tắt có hạn đã hết hạn là tính lại; đang tắt thì chỉ tính tin nhắc tên.
+    expect(externalUnread([item('a', { unreadCount: 0, markedUnread: true }), item('b', { unreadCount: 2, muted: true, mutedUntil: '2000-01-01T00:00:00Z' })])).toBe(3);
+    expect(externalUnread([item('a', { unreadCount: 4, muted: true, mentionCount: 1 })])).toBe(1);
     expect(freshExternalItems(null, [item('a', { unreadCount: 3 })])).toEqual([]);
     const seen = new Map([['a', 1]]);
     expect(freshExternalItems(seen, [item('a', { unreadCount: 2 }), item('b', { unreadCount: 1 }), item('c', { unreadCount: 4, muted: true })]).map((i) => i.id)).toEqual(['a', 'b']);
     expect(freshExternalItems(seen, [item('a', { unreadCount: 1 })])).toEqual([]);
+    expect(freshExternalItems(seen, [item('d', { unreadCount: 2, muted: true, mutedUntil: '2000-01-01T00:00:00Z' })]).map((i) => i.id)).toEqual(['d']);
   });
 
   it('provider tải nguồn khách SUỐT (khung chat đóng vẫn tải); chấm đỏ = nội bộ + khách chưa đọc (trừ đã tắt); tin khách mới báo toast/thông báo, lần tải đầu không báo', async () => {

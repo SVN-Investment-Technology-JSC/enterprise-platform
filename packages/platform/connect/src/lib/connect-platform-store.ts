@@ -4,6 +4,9 @@ import { sessionExpirySql } from './connect-store.js';
 
 type Queryable = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 
+/** DB nền tảng chưa chạy migration mới (bảng chưa có, 42P01). */
+const missingTable = (error: unknown): boolean => typeof error === 'object' && error !== null && (error as { code?: string }).code === '42P01';
+
 export interface OaRow {
   readonly app_id: string;
   readonly oa_id: string;
@@ -57,18 +60,27 @@ export const DEFAULT_OTP_SETTINGS: OtpSettings = {
   perIpHour: 20,
 };
 
-/** Truy cập DB NỀN TẢNG của SVN Connect (cấu hình OA, công tắc kênh, ghi đè theo tenant, nhật ký OTP) và tra tenant theo mã. */
+/** Truy cập DB NỀN TẢNG của ERP Connect (cấu hình OA, công tắc kênh, ghi đè theo tenant, nhật ký OTP) và tra tenant theo mã. */
 export class ConnectPlatformStore {
   constructor(private readonly pool: Pool) {}
 
   /** Dọn dữ liệu hết hạn ở DB nền tảng: ghép thiết bị, yêu cầu OTP, nhật ký OTP, phiên danh tính (giữ thời gian đủ để điều tra). Trả số dòng đã xoá. */
-  async purgeExpired(): Promise<{ pairings: number; otpRequests: number; otpLog: number; sessions: number }> {
+  async purgeExpired(): Promise<{ pairings: number; otpRequests: number; otpLog: number; sessions: number; handoffs: number; shortCodes: number }> {
     const run = async (sql: string) => (await this.pool.query(sql)).rowCount ?? 0;
+    // Bảng của migration platform 0035/0036: DB chưa có bảng thì bỏ qua.
+    const optional = (sql: string) =>
+      run(sql).catch((error: unknown) => {
+        if (missingTable(error)) return 0;
+        throw error;
+      });
     return {
       pairings: await run(`DELETE FROM connect_platform_schema.device_pairings WHERE expires_at < now() - interval '7 days'`),
       otpRequests: await run(`DELETE FROM connect_platform_schema.connect_otp_requests WHERE expires_at < now() - interval '30 days'`),
       otpLog: await run(`DELETE FROM connect_platform_schema.otp_log WHERE created_at < now() - interval '180 days'`),
       sessions: await run(`DELETE FROM connect_platform_schema.connect_identity_sessions WHERE expires_at < now() - interval '30 days' OR revoked_at < now() - interval '30 days'`),
+      // Mã chuyển đăng nhập sống 60 giây: giữ một ngày để điều tra rồi xoá. Mã mời gõ tay hết hạn quá 7 ngày.
+      handoffs: await optional(`DELETE FROM connect_platform_schema.account_login_handoffs WHERE expires_at < now() - interval '1 day'`),
+      shortCodes: await optional(`DELETE FROM connect_platform_schema.invite_short_codes WHERE expires_at < now() - interval '7 days'`),
     };
   }
 
@@ -253,6 +265,12 @@ export class ConnectPlatformStore {
       [input.phone, input.phoneHash, input.displayName],
     );
     return result.rows[0];
+  }
+
+  /** Tài khoản (danh tính) đã có mật khẩu chưa; null khi không có / không còn hoạt động. Khách phải có mật khẩu mới chat được. */
+  async identityHasPassword(identityId: string): Promise<boolean | null> {
+    const row = (await this.pool.query<{ has: boolean }>(`SELECT password_hash IS NOT NULL AS has FROM connect_platform_schema.connect_identities WHERE id = $1 AND status = 'active'`, [identityId])).rows[0];
+    return row ? row.has : null;
   }
 
   async markVerified(identityId: string): Promise<void> {

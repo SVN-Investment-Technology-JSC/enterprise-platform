@@ -132,3 +132,15 @@ describe('procedureStatusText, formatDay', () => {
     expect(formatDay(null)).toBe('');
   });
 });
+
+describe('tên người đang chờ duyệt', () => {
+  const pending = version({ status: 'PENDING', submittedBy: 'u1', submittedAt: '2026-11-02' });
+
+  it('bước Duyệt và mục đang chờ trong lịch sử hiện tên; thiếu tên thì câu chung', () => {
+    expect(quoteProgressSteps(pending, nameOf, undefined, 'Trần Thị Bình')[1].sub).toBe('Chờ Trần Thị Bình');
+    expect(quoteProgressSteps(pending, nameOf)[1].sub).toBe('Đang chờ duyệt');
+    const detail = { history: [], procedure: null, version: { status: 'PENDING' as const, versionNo: 2 } };
+    expect(approvalFlowEntries(detail, nameOf, at, 'Trần Thị Bình')[0].title).toBe('Đang chờ Trần Thị Bình duyệt · phiên bản 2');
+    expect(approvalFlowEntries(detail, nameOf, at)[0].title).toBe('Đang chờ duyệt · phiên bản 2');
+  });
+});

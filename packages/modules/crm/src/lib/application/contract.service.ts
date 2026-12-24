@@ -19,6 +19,7 @@ import {
   type SavePaymentTermsRequest,
 } from '@enterprise-platform/contracts-crm';
 import { assertContractTransition, contractDefaultValue, contractLineAmount } from '../domain/contract.js';
+import { contractHeaderChanges, contractLineChanges, paymentTermChanges } from '../domain/contract-changes.js';
 import { CrmConflictError, CrmError, CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import {
   isUuid,
@@ -257,16 +258,17 @@ export class ContractService {
     if (current.status !== 'DRAFT') {
       throw new CrmConflictError('CONTRACT_NOT_EDITABLE', 'Chỉ sửa được hợp đồng ở trạng thái Nháp.');
     }
-    // Đang chờ duyệt thì chặn sửa; đã duyệt rồi mà sửa thì lần duyệt hết hiệu lực (phải trình lại).
-    await this.approvals?.onEdit(actor.tenantId, 'CONTRACT', id);
     const quoteId = optionalId(request?.quoteId, 'báo giá');
     if (quoteId && quoteId !== current.quoteId?.toLowerCase()) {
       throw new CrmValidationError('QUOTE_LINK_CREATE_ONLY', 'Chỉ gắn được báo giá khi lập hợp đồng mới.');
     }
     const scope = await this.scopes.resolve(actor);
     const customerId = optionalId(request?.customerId, 'khách hàng') ?? current.customerId;
-    if (customerId !== current.customerId && !(await this.customers.getCustomer(actor.tenantId, scope, customerId))) {
-      throw new CrmNotFoundError('Không tìm thấy khách hàng.');
+    let customerName = current.customerName;
+    if (customerId !== current.customerId) {
+      const customer = await this.customers.getCustomer(actor.tenantId, scope, customerId);
+      if (!customer) throw new CrmNotFoundError('Không tìm thấy khách hàng.');
+      customerName = customer.name;
     }
     const type = request?.type === undefined ? current.type : contractType(request.type);
     if (request?.lines !== undefined && current.quoteId) {
@@ -318,6 +320,11 @@ export class ContractService {
             false,
           )
         : undefined;
+    const changes = [
+      ...contractHeaderChanges(current, { ...record, customerName }),
+      ...(request?.lines === undefined ? [] : contractLineChanges(current.lines, lines)),
+    ];
+    await this.invalidateApproval(actor, id);
     await this.contracts.updateContract(
       actor.tenantId,
       id,
@@ -326,6 +333,7 @@ export class ContractService {
       request?.lines === undefined ? undefined : lines,
       terms,
       actor.userId,
+      changes,
     );
     return this.get(actor, id);
   }
@@ -337,10 +345,18 @@ export class ContractService {
     if (current.status !== 'DRAFT') {
       throw new CrmConflictError('CONTRACT_NOT_EDITABLE', 'Chỉ sửa đợt thanh toán của hợp đồng ở trạng thái Nháp.');
     }
-    await this.approvals?.onEdit(actor.tenantId, 'CONTRACT', id);
     const terms = normalizePaymentTerms(request?.terms, current.value);
-    await this.contracts.savePaymentTerms(actor.tenantId, id, revision, terms, actor.userId);
+    await this.invalidateApproval(actor, id);
+    await this.contracts.savePaymentTerms(actor.tenantId, id, revision, terms, actor.userId, paymentTermChanges(current.paymentTerms, terms));
     return this.get(actor, id);
+  }
+
+  /**
+   * Đang chờ duyệt thì chặn sửa; đã duyệt rồi mà sửa thì lần duyệt hết hiệu lực (phải trình lại). Gọi sau khi dữ liệu
+   * đã hợp lệ, ngay trước khi ghi: nhập sai không được làm mất lần duyệt.
+   */
+  private async invalidateApproval(actor: CrmActor, id: string): Promise<void> {
+    await this.approvals?.onEdit(actor.tenantId, 'CONTRACT', id);
   }
 
   /** Nháp → Hiệu lực (T4-04): kiểm thời hạn, đợt thanh toán rồi ghi. Không giữ hàng ở Kho (việc của đơn bán). */
@@ -460,6 +476,7 @@ export class ContractService {
     const ids = [...new Set(requests.map((line) => (isUuid(line?.materialId) ? line.materialId.toLowerCase() : '')).filter(Boolean))];
     const known = ids.length ? await this.catalog.materials(tenantId, ids) : new Map();
     const seen = new Set<string>();
+    const discounts = new Map(previous.map((line) => [`${line.materialId}|${line.unit.toLowerCase()}`, line.discountPercent]));
     return requests.map((line, index): ContractLineRecord => {
       const fail = (message: string) => new CrmValidationError('INVALID_LINE', `Dòng ${index + 1}: ${message}`, { line: index + 1 });
       if (!isUuid(line?.materialId)) throw fail('vui lòng chọn mặt hàng.');
@@ -469,6 +486,7 @@ export class ContractService {
       let quantity: number | null;
       let unitPrice: number;
       let vatRate: number;
+      let discount: number | undefined;
       try {
         unit = line.unit ? requiredText(line.unit, 50, 'đơn vị tính') : (material.unit ?? '');
         if (!unit) throw new CrmValidationError('UNIT_REQUIRED', 'Vui lòng nhập đơn vị tính.');
@@ -479,6 +497,10 @@ export class ContractService {
         if (quantity !== null && quantity <= 0) throw new CrmValidationError('INVALID_QUANTITY', 'Số lượng phải lớn hơn 0.');
         unitPrice = boundedNumber(line.unitPrice, 0, AMOUNT_MAX, 'giá khung', 2);
         vatRate = line.vatRate === undefined || line.vatRate === null ? DEFAULT_VAT_RATE : boundedNumber(line.vatRate, 0, 100, 'thuế suất', 2);
+        if (line.discountPercent !== undefined && line.discountPercent !== null) {
+          discount = boundedNumber(line.discountPercent, 0, 100, 'chiết khấu', 4);
+          if (discount === 100) throw new CrmValidationError('INVALID_DISCOUNT', 'Chiết khấu phải nhỏ hơn 100%.');
+        }
       } catch (error) {
         if (error instanceof CrmValidationError) throw fail(error.message.charAt(0).toLowerCase() + error.message.slice(1));
         throw error;
@@ -499,7 +521,8 @@ export class ContractService {
         quantity,
         unitPrice,
         vatRate,
-        discountPercent: 0,
+        // Client cũ không gửi chiết khấu: giữ giá trị đang có của dòng.
+        discountPercent: discount ?? discounts.get(key) ?? 0,
         lineAmount: contractLineAmount(quantity, unitPrice),
         note: optionalText(line.note, 1000, 'ghi chú dòng'),
         warehouseCode: null,

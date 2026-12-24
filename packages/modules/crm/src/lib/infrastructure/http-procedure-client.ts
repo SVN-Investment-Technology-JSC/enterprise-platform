@@ -4,6 +4,7 @@ import type {
   ForwardedSession,
   ProcedureActionableReader,
   ProcedureClient,
+  ProcedureStepAssignee,
   StartProcedureInstance,
 } from '../application/quote-store.port.js';
 import { CrmConflictError, CrmError, CrmForbiddenError } from '../domain/crm.error.js';
@@ -25,6 +26,15 @@ export interface ProcedureInstanceState {
   /** Bước đang xử lý và người xử lý (hồ sơ đang chạy). */
   readonly currentStepName?: string | null;
   readonly currentAssigneeName?: string | null;
+  readonly currentAssignees?: readonly ProcedureStepAssignee[];
+}
+
+function stepAssignees(raw: readonly unknown[]): ProcedureStepAssignee[] {
+  return raw.flatMap((item) => {
+    const { subjectType, subjectId, label } = (item ?? {}) as Record<string, unknown>;
+    if (typeof subjectType !== 'string' || typeof subjectId !== 'string') return [];
+    return [{ subjectType, subjectId, label: typeof label === 'string' ? label : null }];
+  });
 }
 
 export const procedureUnavailable = (message = 'Quy trình đang không khả dụng. Vui lòng thử lại sau.') =>
@@ -111,6 +121,7 @@ export class HttpProcedureClient implements ProcedureClient, ProcedureActionable
           lastActorId?: unknown;
           currentStepName?: unknown;
           currentAssigneeName?: unknown;
+          currentAssignees?: unknown;
         }) => ({
           instanceId: typeof entry?.instanceId === 'string' ? entry.instanceId : '',
           instanceCode: typeof entry?.instanceCode === 'string' ? entry.instanceCode : null,
@@ -118,6 +129,7 @@ export class HttpProcedureClient implements ProcedureClient, ProcedureActionable
           lastActorId: typeof entry?.lastActorId === 'string' ? entry.lastActorId : null,
           currentStepName: typeof entry?.currentStepName === 'string' ? entry.currentStepName : null,
           currentAssigneeName: typeof entry?.currentAssigneeName === 'string' ? entry.currentAssigneeName : null,
+          ...(Array.isArray(entry?.currentAssignees) ? { currentAssignees: stepAssignees(entry.currentAssignees) } : {}),
         }),
       )
       .filter((entry) => entry.instanceId && entry.status);

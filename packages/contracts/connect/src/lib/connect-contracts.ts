@@ -1,7 +1,9 @@
-import type { ChatConversationView, ChatMessagePage, ChatMessageView } from '@enterprise-platform/contracts-chat';
+import type { ChatConversationView, ChatMessagePage, ChatMessageView, UpdateChatConversationRequest } from '@enterprise-platform/contracts-chat';
+import type { SetConnectCrmLinkBody } from './connect-crm.js';
+import type { ConnectErpCard } from './connect-erp-card.js';
 
 /**
- * SVN Connect: hợp đồng giữa web/mobile và API của kênh chat với khách hàng (docs/svn-connect.md).
+ * ERP Connect: hợp đồng giữa web/mobile và API của kênh chat với khách hàng (docs/svn-connect.md).
  *
  * Hai thế giới tách bạch: NHÂN VIÊN dùng tài khoản ERP (`/api/platform/v1/connect/...`, quyền connect.*), KHÁCH dùng tài khoản khách
  * riêng (`/api/connect/v1/...`, cookie `ep_connect` hoặc Bearer). DTO của khách KHÔNG có trường nào của phần nội bộ (ghi chú, nhãn,
@@ -47,7 +49,7 @@ export const CONNECT_PERMISSIONS = {
 export const CONNECT_DATA_SCOPE_AREA = 'connect.customer';
 export const CONNECT_DATA_SCOPE = {
   module: 'connect',
-  label: 'Khách hàng (SVN Connect)',
+  label: 'Khách hàng (ERP Connect)',
   areas: [
     {
       key: CONNECT_DATA_SCOPE_AREA,
@@ -71,7 +73,8 @@ export const CONNECT_CUSTOMER_REGISTERED_EVENT = 'connect.customer.registered';
 export const CONNECT_NOTICE_EVENT = 'connect.notice';
 export interface ConnectNoticePayload {
   readonly conversationId: string;
-  readonly kind: 'added' | 'poll';
+  /** `event`: nhắc/tạo sự kiện nhóm; `invite`: được duyệt vào doanh nghiệp (phần W3). */
+  readonly kind: 'added' | 'poll' | 'event' | 'invite';
   readonly actorName: string;
   readonly groupTitle: string | null;
   readonly text: string;
@@ -101,6 +104,24 @@ export const CONNECT_EVENT_TYPES = [
 export const CONNECT_CUSTOMER_SIGNAL_EVENT = 'connect.customer.changed';
 export const CONNECT_STAFF_SIGNAL_EVENT = 'connect.staff.changed';
 export const CONNECT_TYPING_EVENT = 'connect.typing';
+
+/**
+ * `data` của bao thư `connect.typing` (socket). Gửi lên: `socket.emit('connect.typing', { conversationId })` (khách hoặc nhân viên, tối đa một lần mỗi 2 giây; máy chủ
+ * lấy người gõ từ phiên của socket, không từ nội dung). Nhận về: chỉ người trong đúng hội thoại đó (api kiểm), không nhận lại tín hiệu của chính mình. Không có tín hiệu
+ * "ngừng gõ": giao diện tự tắt sau vài giây (hoặc khi có tin mới của người đó).
+ */
+export interface ConnectTypingSignal {
+  readonly conversationId: string;
+  /** Ai đang gõ. Thiếu (máy chủ cũ) = khách. */
+  readonly actorType?: 'customer' | 'staff';
+  /** Id người gõ (cùng không gian với `senderId` của tin). Null khi nhân viên gõ mà khách chưa được biết nhân viên đó (chưa nhắn trong hội thoại 1-1, không phải người phụ trách): khách chỉ hiện "đang soạn tin". */
+  readonly actorId?: string | null;
+  /** Giữ cho bản cũ: id khách khi khách gõ; null khi nhân viên gõ. */
+  readonly customerId: string | null;
+  /** Tên người gõ (rỗng khi không được lộ hoặc khi khách gõ ở bản cũ: tra tên qua `people`). */
+  readonly name: string;
+  readonly typing: true;
+}
 
 export type ConnectChange = 'message' | 'read' | 'members' | 'conversation' | 'assignment';
 
@@ -175,28 +196,57 @@ export interface ConnectLoginOptionsInfo {
   readonly captchaSiteKey: string | null;
 }
 
+/**
+ * Giao diện của doanh nghiệp cho phía khách: CHÍNH cấu hình "Giao diện" của công ty trong ERP (bảng `core_schema.ui_theme`, cùng nguồn màn nhân viên), đã dựng sẵn
+ * như `uiThemeCss()` của contracts-identity: chỉ các biến công ty đã đổi (`--ept-accent`, `--ept-primary-50…950`, `--ept-primary-contrast`, `--ept-info-*`, `--ept-bg`,
+ * `--ept-text-sub`, `--ept-neutral-*`, `--font-sans`…), tệp font cần nạp và cờ `data-ep-*`. Biến vắng = giữ mặc định ERP (accent vàng #ffc90a, info #2563eb…).
+ * Công ty chưa đổi gì (hoặc đọc lỗi) → `{ vars: {}, fonts: [], flags: [] }`. Web áp lên gốc vỏ cổng khách; app đọc `vars['--ept-…']`.
+ */
+export interface ConnectPortalTheme {
+  readonly vars: Readonly<Record<string, string>>;
+  readonly fonts: readonly string[];
+  readonly flags: readonly string[];
+}
+
 export interface ConnectPortalInfo {
   readonly app: ConnectAppLinks;
   readonly tenantCode: string;
   readonly tenantName: string;
   readonly logoUrl: string | null;
+  /** Giao diện của doanh nghiệp (xem `ConnectPortalTheme`); máy chủ cũ chưa có trường này thì client dùng mặc định ERP. */
+  readonly theme?: ConnectPortalTheme;
   /** Kênh nhận mã đang bật; giao diện chỉ hiện ô email khi `email` bật và Zalo chưa bật. */
   readonly channels: { readonly zalo: boolean };
   /** `inviteeName`: tên điền sẵn của lời mời cá nhân. */
   readonly invitation: {
-    readonly kind: 'tenant' | 'group';
+    /** `colleague`: khách mời người cùng công ty (phần W3, màn 5). */
+    readonly kind: 'tenant' | 'group' | 'colleague';
     readonly label: string;
     readonly inviteeName?: string | null;
     /** Khách đã được nhân viên tạo trước: có tin viết sẵn đang chờ. */
     readonly prepared?: boolean;
     /** Tên nhân viên mời (người phụ trách của lời mời cá nhân); link chung/QR công ty thì null. Trang mời hiện "<tên> mời bạn trò chuyện". */
     readonly inviterName?: string | null;
+    /** Hạn của lời mời (ISO) và số lượt tối đa (null = không giới hạn): trang mời hiện "hết hạn sau N ngày, dùng 1 lần" (mẫu màn 1). */
+    readonly expiresAt?: string;
+    readonly maxUses?: number | null;
+    /** Mã mời gõ tay của lời mời này (mẫu màn 1 "Nhập mã mời: ABC-7K2Q"); null khi lời mời không có mã ngắn. */
+    readonly shortCode?: string | null;
+    /** Khách hàng CRM gắn sẵn với lời mời, dạng "KH0123 – Cty Minh Phát" (mẫu màn 1); null/vắng khi lời mời không gắn CRM. */
+    readonly crmCustomerLabel?: string | null;
+    /** Ai tạo lời mời: nhân viên (mặc định) hay khách (mời đồng nghiệp / link nhóm do khách tạo). */
+    readonly inviterKind?: 'staff' | 'customer';
+    /** Vào xong phải chờ duyệt (lời mời đồng nghiệp bật "Duyệt trước khi vào", hoặc link nhóm cần duyệt). */
+    readonly requireApproval?: boolean;
+    /** Lời mời cá nhân gắn sẵn số điện thoại (dạng che): bước "Xác nhận số điện thoại" điền sẵn, khách không đổi được. */
+    readonly phoneMasked?: string | null;
   } | null;
 }
 
 /** Xin mã OTP đăng nhập. `tenantCode` (và `invitationCode`) chỉ cần khi đăng ký lần đầu qua lời mời hoặc khi muốn tính mã vào hạn mức của một doanh nghiệp. */
 export interface RequestOtpBody {
-  readonly phone: string;
+  /** Bỏ trống khi lời mời (`invitationCode`) gắn sẵn số: mã gửi tới đúng số của lời mời. */
+  readonly phone?: string;
   readonly tenantCode?: string;
   readonly invitationCode?: string;
   readonly captchaToken?: string;
@@ -234,7 +284,7 @@ export interface IdentityProfile {
 export interface PendingInvitation {
   readonly tenantCode: string;
   readonly tenantName: string;
-  readonly kind: 'tenant' | 'group';
+  readonly kind: 'tenant' | 'group' | 'colleague';
   readonly label: string;
 }
 
@@ -255,19 +305,26 @@ export interface JoinTenantBody {
   readonly tenantCode: string;
   readonly invitationCode: string;
   readonly displayName?: string;
+  /** Lối vào để lưu vết người mời: quét QR (`?v=qr`), mở link, gõ mã. Thiếu = link. */
+  readonly via?: 'link' | 'qr' | 'code';
 }
 
 export interface RequestIdentityOtpBody {
   readonly phone?: string;
 }
 
-/** Vào nhanh không OTP: tên điền sẵn từ lời mời (cá nhân) hoặc tự gõ. Tạo tài khoản `guest` (chưa xác minh) ở đúng doanh nghiệp của lời mời. */
+/**
+ * ĐÃ BỎ (24/12): `guest/start` luôn trả 403 `account_required` — khách vào bằng link phải xác nhận số + đặt/nhập mật khẩu (`account/invite/*`, `account/register`).
+ * Giữ kiểu để app cũ biên dịch được.
+ */
 export interface StartGuestBody {
   readonly tenantCode: string;
   readonly invitationCode: string;
   readonly displayName?: string;
   readonly captchaToken?: string;
   readonly platform?: 'web' | 'android' | 'ios';
+  /** Lối vào để lưu vết người mời: quét QR (`?v=qr`), mở link, gõ mã. Thiếu = link. */
+  readonly via?: 'link' | 'qr' | 'code';
 }
 
 export interface CustomerProfile {
@@ -321,12 +378,28 @@ export interface ConnectPerson {
  */
 export interface ConnectConversationView extends ChatConversationView {
   readonly people: readonly ConnectPerson[];
+  /** 1-1: tên gợi nhớ CHỈ người xem đặt và thấy (nhân viên đặt cho khách, khách đặt cho cuộc trò chuyện); giao diện hiện `alias ?? title`. */
+  readonly alias?: string | null;
+  /** Nhóm đã giải tán (ISO): còn xem lịch sử, không ai gửi tin được nữa; null/vắng là còn hoạt động. */
+  readonly dissolvedAt?: string | null;
+  /** Hội thoại/nhóm gắn với một đơn hàng CRM (mẫu màn 6 "Gắn với đơn", màn 28 "chat riêng của đơn"); cột `conversations.crm_order_id` (0071). */
+  readonly linkedOrder?: { readonly id: string; readonly code: string | null } | null;
+  /** "Kênh chính" (mẫu màn 3): hội thoại 1-1 chính của khách với doanh nghiệp (không phải 1-1 riêng với một nhân viên, không phải nhóm). */
+  readonly isMainChannel?: boolean;
 }
 
 export interface ConnectMessageView extends ChatMessageView {
   readonly senderType: 'staff' | 'customer' | 'system';
   readonly senderName: string;
   readonly seq: number;
+  /** Tin `kind: 'erp_card'`: thẻ nghiệp vụ ERP (xem `connect-erp-card.ts`). */
+  readonly erpCard?: ConnectErpCard | null;
+  /** Tin khách gửi khi bật "Tự xoá tin nhắn sau…": hạn (ISO); null/vắng = không tự xoá (`connect-settings.ts`). */
+  readonly expiresAt?: string | null;
+  /** Tin đã quá hạn tự xoá: nội dung, tệp, cảm xúc đã bỏ, `body` là "Tin đã tự xoá" (chỉ nhân viên còn thấy dòng này; khách không nhận tin này). */
+  readonly autoDeleted?: boolean;
+  /** Người xem đã lưu tin này ("⭐ Lưu tin nhắn", xem `connect-message-actions.ts`); vắng = chưa lưu / máy chủ cũ. */
+  readonly saved?: boolean;
 }
 
 export interface ConnectMessagePage extends Omit<ChatMessagePage, 'conversation' | 'messages'> {
@@ -393,6 +466,8 @@ export interface StaffCustomer {
   readonly link: { readonly state: 'unused' | 'used' | 'none'; readonly device: string | null };
   readonly createdAt: string;
   readonly lastSeenAt: string | null;
+  /** Khách đã đặt mật khẩu đăng nhập (số điện thoại + mật khẩu) ở doanh nghiệp này chưa. Vắng = máy chủ cũ / khách ngoài phạm vi. */
+  readonly hasPassword?: boolean;
 }
 
 /** Một lượt giao trao đổi đang hiệu lực (nhân viên hoặc cả đơn vị được cấp quyền vào khách). */
@@ -439,6 +514,10 @@ export interface ConnectScopeSettings {
   /** Tin chào tự động: gửi MỘT lần khi khách vào lần đầu (tên người gửi là người phụ trách; khách vào bằng QR công ty thì là tên công ty). Migration core 0066. */
   readonly welcomeEnabled: boolean;
   readonly welcomeMessage: string;
+  /** Cho khách dùng "Tự xoá tin nhắn sau…" (mẫu màn 11). Migration core 0073; vắng = cho phép. */
+  readonly customerAutoDeleteAllowed?: boolean;
+  /** Cho khách "Xuất cuộc trò chuyện (PDF)". Migration core 0073; vắng = cho phép. */
+  readonly customerExportAllowed?: boolean;
 }
 
 /** Tab của màn "Khách hàng" (nhân viên). Trạng thái hiển thị: Chờ nhận = chưa ai phụ trách; Đang xử lý = có người phụ trách; Đã xong = `resolved`. */
@@ -464,6 +543,8 @@ export interface ConnectCompanyLink {
   /** Đường dẫn `/<mã-dn>/chung/<mã>` (ghép với `portalOrigin`). */
   readonly path: string;
   readonly createdAt: string;
+  /** Mã mời gõ tay (vd. `ABC-7K2Q`, `connect-account.ts`) mở cùng lời mời này; null khi máy chủ chưa cấp được (chưa chạy migration 0072/platform 0036). */
+  readonly shortCode?: string | null;
 }
 
 /** Kênh còn dùng được để báo tin mới cho khách (thiết bị đã đăng ký và khách chưa tắt kênh đó). */
@@ -501,11 +582,15 @@ export interface CreateCustomerResponse {
   /** Link cá nhân (mã gốc chỉ trả một lần). */
   readonly code: string;
   readonly path: string;
+  /** Mã mời gõ tay (vd. `ABC-7K2Q`, `connect-account.ts`) mở cùng lời mời này; null khi máy chủ chưa cấp được (chưa chạy migration 0072/platform 0036). */
+  readonly shortCode?: string | null;
 }
 
 export interface ResendLinkResponse {
   readonly code: string;
   readonly path: string;
+  /** Mã mời gõ tay (vd. `ABC-7K2Q`, `connect-account.ts`) mở cùng lời mời này; null khi máy chủ chưa cấp được (chưa chạy migration 0072/platform 0036). */
+  readonly shortCode?: string | null;
 }
 
 /**
@@ -519,6 +604,8 @@ export interface ReentryLinkResponse {
   readonly expiresAt: string;
   /** Đã gửi qua Zalo OA hay chưa (chỉ khi yêu cầu `sendZalo`). */
   readonly zalo: QuickInviteZalo;
+  /** Mã mời gõ tay (vd. `ABC-7K2Q`, `connect-account.ts`) mở cùng lời mời này; null khi máy chủ chưa cấp được (chưa chạy migration 0072/platform 0036). */
+  readonly shortCode?: string | null;
 }
 
 export interface ConnectLabel {
@@ -554,7 +641,8 @@ export interface AssignmentHistory {
 
 export interface StaffInvitation {
   readonly id: string;
-  readonly kind: 'tenant' | 'group';
+  /** `colleague`: khách mời người cùng công ty (phần W3). */
+  readonly kind: 'tenant' | 'group' | 'colleague';
   readonly label: string;
   readonly codeHint: string;
   readonly assignedUserId: string | null;
@@ -569,6 +657,8 @@ export interface StaffInvitation {
   readonly inviteePhone: string | null;
   readonly shared: boolean;
   readonly state: 'active' | 'expired' | 'revoked' | 'used_up';
+  /** Người tạo là nhân viên (mặc định) hay khách (phần W3). Vắng = máy chủ cũ (nhân viên). */
+  readonly createdByType?: 'staff' | 'customer';
 }
 
 export interface CreateInvitationBody {
@@ -582,6 +672,8 @@ export interface CreateInvitationBody {
   readonly assignedUserId?: string;
   readonly expiresInHours?: number;
   readonly maxUses?: number | null;
+  /** Gắn sẵn khách hàng/người liên hệ CRM (mẫu màn 1): người vào bằng lời mời được gắn vào khách CRM này với các quyền cổng đã chọn (cần `connect.crm.link`). */
+  readonly crm?: SetConnectCrmLinkBody;
 }
 
 /** Mã mời GỐC chỉ trả đúng một lần, ngay lúc tạo. */
@@ -589,6 +681,8 @@ export interface CreateInvitationResponse {
   readonly invitation: StaffInvitation;
   readonly code: string;
   readonly path: string;
+  /** Mã mời gõ tay (vd. `ABC-7K2Q`, `connect-account.ts`) mở cùng lời mời này; null khi máy chủ chưa cấp được (chưa chạy migration 0072/platform 0036). */
+  readonly shortCode?: string | null;
 }
 
 /**
@@ -598,6 +692,8 @@ export interface CreateInvitationResponse {
 export interface QuickInviteBody {
   readonly phone?: string;
   readonly displayName?: string;
+  /** "Mời khách" gắn với khách hàng CRM (mẫu màn 1, 7): lưu trên lời mời và tài khoản khách; cần `connect.crm.link`. */
+  readonly crm?: SetConnectCrmLinkBody;
 }
 
 /** Zalo tự gửi lời mời tới SĐT của khách: `sent` đã gửi, `off` chưa bật (OA chưa cấu hình mẫu lời mời, hoặc không có SĐT), `failed` gửi lỗi (vẫn còn link để gửi cách khác). */
@@ -614,6 +710,8 @@ export interface QuickInviteResponse {
   /** Đường dẫn link cá nhân `/<mã-dn>/moi/<mã>` (ghép với `portalOrigin`), kể cả link vào lại (`reentry`); null khi `existing`. Mã gốc chỉ trả đúng một lần ở đây. */
   readonly path: string | null;
   readonly zalo: QuickInviteZalo;
+  /** Mã mời gõ tay (vd. `ABC-7K2Q`, `connect-account.ts`) mở cùng lời mời này; null khi máy chủ chưa cấp được (chưa chạy migration 0072/platform 0036). */
+  readonly shortCode?: string | null;
 }
 
 /** Số hội thoại khách tối đa hiện trong danh sách chat nội bộ của một nhân viên (mới nhất trước). */
@@ -728,4 +826,103 @@ export interface ConnectAdminOverview {
   readonly activeChannel: OtpChannel;
   readonly otpSentToday: number;
   readonly otpSentMonth: number;
+}
+
+/* ------------------------- Ngang bằng chat nội bộ (đợt 23/12) ------------------------- */
+
+/**
+ * `systemEvent.type` của tin hệ thống khi trưởng nhóm giải tán nhóm (tin `kind: 'system'`, người gửi là trưởng nhóm, `body` = "<tên> đã giải tán nhóm").
+ * Không nằm trong `ChatSystemEvent` của chat nội bộ: giao diện gặp loại này thì hiện `body` (hoặc câu riêng).
+ */
+export const CONNECT_GROUP_DISSOLVED_SYSTEM_EVENT = 'group.dissolved';
+
+/** Độ dài tối đa tên gợi nhớ (bằng chat nội bộ `CHAT_ALIAS_MAX_LENGTH`). */
+export const CONNECT_ALIAS_MAX_LENGTH = 60;
+
+/**
+ * PATCH `chat/conversations/:id` (nhân viên `/api/platform/v1/connect/…` và khách `/api/connect/v1/…`): như chat nội bộ
+ * (tắt thông báo có hạn, ghim, đánh dấu chưa đọc, ẩn) cộng tên gợi nhớ riêng của người xem.
+ */
+export interface UpdateConnectConversationRequest extends UpdateChatConversationRequest {
+  /** Chỉ hội thoại 1-1: tên gợi nhớ chỉ người đặt thấy (≤ `CONNECT_ALIAS_MAX_LENGTH`); null hoặc chuỗi rỗng là xoá. */
+  readonly alias?: string | null;
+}
+
+/* ------------------------- Đăng nhập khách bằng số điện thoại + mật khẩu ------------------------- */
+
+/*
+ * Các kiểu `CustomerPassword*`/`SetCustomerPasswordBody`/`CustomerHandoffBody` dưới đây là của bản nháp "mật khẩu theo từng doanh nghiệp" (sáng 23/12, CHƯA deploy).
+ * Máy chủ KHÔNG còn route `auth/password`, `auth/handoff`, `me/password`: dùng tài khoản chung `account/*` (`connect-account.ts`, `connect-account-auth.ts`).
+ * Giữ kiểu để nhánh khác đang dựa vào vẫn biên dịch; không dùng cho mã mới.
+ */
+
+export const CONNECT_PASSWORD_MIN_LENGTH = 8;
+export const CONNECT_PASSWORD_MAX_LENGTH = 128;
+/** Phiên DOANH NGHIỆP vào bằng link/link vào lại do doanh nghiệp cấp trong khoảng này (phút) được đặt lại mật khẩu tài khoản không cần mật khẩu cũ (`canResetAccountPasswordWithoutCurrent`). */
+export const CONNECT_PASSWORD_FRESH_SESSION_MINUTES = 30;
+
+/**
+ * Mật khẩu là của TỪNG tài khoản khách trong TỪNG doanh nghiệp (không phải danh tính dùng chung nền tảng): nhân viên doanh nghiệp A cấp lại link vào
+ * chỉ đặt lại được mật khẩu ở A, không chạm tới doanh nghiệp khác. Đăng nhập bằng số + mật khẩu tìm qua chỉ mục băm số điện thoại ở nền tảng.
+ */
+/** GET `/api/connect/v1/me/password` */
+/** @deprecated Bản nháp mật khẩu theo doanh nghiệp; dùng `account/*` (connect-account.ts). */
+export interface CustomerPasswordStatus {
+  readonly hasPassword: boolean;
+  /** Số dùng để đăng nhập (dạng chuẩn +84…); null khi chưa đặt. */
+  readonly loginPhone: string | null;
+  /** Số đang gắn với tài khoản (nhân viên nhập hoặc khách khai), điền sẵn khi đặt lần đầu; null nếu chưa có. */
+  readonly suggestedPhone: string | null;
+  /** Phiên vừa vào bằng link/QR/ghép máy (≤ `CONNECT_PASSWORD_FRESH_SESSION_MINUTES` phút): đặt mật khẩu mới không cần mật khẩu cũ. */
+  readonly canResetWithoutCurrent: boolean;
+}
+
+/** PUT `/api/connect/v1/me/password` → `CustomerPasswordStatus` */
+/** @deprecated Bản nháp mật khẩu theo doanh nghiệp; dùng `account/*` (connect-account.ts). */
+export interface SetCustomerPasswordBody {
+  /** Bắt buộc khi chưa có số đăng nhập; gửi số khác để đổi số đăng nhập (không trùng tài khoản khác có mật khẩu trong cùng doanh nghiệp). */
+  readonly phone?: string;
+  readonly newPassword: string;
+  /** Bắt buộc khi đã có mật khẩu và `canResetWithoutCurrent` là false. */
+  readonly currentPassword?: string;
+}
+
+/** POST `/api/connect/v1/auth/password`: trang đăng nhập ERP, cổng khách và app đều gọi. Sai số hoặc mật khẩu: 401 thông báo chung. */
+/** @deprecated Bản nháp mật khẩu theo doanh nghiệp; dùng `account/*` (connect-account.ts). */
+export interface CustomerPasswordLoginBody {
+  readonly phone: string;
+  readonly password: string;
+  /** Khi lần trước trả `status: 'choose'`: gửi lại kèm mã doanh nghiệp khách đã chọn. */
+  readonly tenantCode?: string;
+  /** 'android' | 'ios': token trả trong `session` (app); vắng hoặc 'web': đặt cookie như các lối vào khác. */
+  readonly platform?: 'web' | 'android' | 'ios';
+  /** Trang đăng nhập ERP (khác tên miền cổng khách): KHÔNG đặt cookie; trả `handoffUrl` (mã dùng một lần ~60 giây ở phần `#`) để cổng khách tự vào. */
+  readonly handoff?: boolean;
+  readonly captchaToken?: string;
+}
+
+/** @deprecated Bản nháp mật khẩu theo doanh nghiệp; dùng `account/*` (connect-account.ts). */
+export interface CustomerPasswordTenantChoice {
+  readonly tenantCode: string;
+  readonly tenantName: string;
+}
+
+/** @deprecated Bản nháp mật khẩu theo doanh nghiệp; dùng `account/*` (connect-account.ts). */
+export type CustomerPasswordLoginResponse =
+  | { readonly status: 'ok'; readonly tenantCode: string; readonly session?: CustomerSessionResponse; readonly handoffUrl?: string }
+  | { readonly status: 'choose'; readonly tenants: readonly CustomerPasswordTenantChoice[] };
+
+/** POST `/api/connect/v1/auth/handoff` (cổng khách): đổi mã một lần lấy phiên (đặt cookie) → `CustomerSessionResponse` kèm `tenantCode` trong `profile`. */
+/** @deprecated Bản nháp mật khẩu theo doanh nghiệp; dùng `account/*` (connect-account.ts). */
+export interface CustomerHandoffBody {
+  readonly code: string;
+}
+
+/** Dạng nhận ra "số điện thoại" ở ô "Tên đăng nhập" chung (không có '@', 9–15 chữ số, cho phép +, dấu cách, chấm, gạch). */
+export function looksLikeCustomerPhone(input: string): boolean {
+  const value = input.trim();
+  if (!value || value.includes('@')) return false;
+  if (!/^\+?[\d\s.\-()]+$/.test(value)) return false;
+  const digits = value.replace(/\D/g, '');
+  return digits.length >= 9 && digits.length <= 15;
 }

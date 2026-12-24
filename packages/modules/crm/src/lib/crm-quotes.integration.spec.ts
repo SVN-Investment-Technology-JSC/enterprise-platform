@@ -567,6 +567,68 @@ integration('Bán hàng GĐ3b: báo giá, phiên bản, duyệt qua Quy trình (
     expect(asked).toHaveLength(1);
   });
 
+  describe('hoàn tác phản hồi của khách', () => {
+    /** Báo giá đã gửi khách, gắn cơ hội nếu có. */
+    async function sentQuote(opportunityId?: string) {
+      const created = await quotes.create(nv1, { customerId, priceListId, ...(opportunityId ? { opportunityId } : {}) });
+      let detail = await quotes.addLine(nv1, created.id, 1, { revision: created.version.revision, materialId: CAP, quantity: 1 });
+      detail = await quotes.submit(nv1, created.id, 1, { revision: detail.version.revision });
+      return quotes.send(nv1, created.id, 1, { revision: detail.version.revision });
+    }
+    const versionRow = async (id: string) =>
+      (await handle.pool.query(`SELECT sent_at, responded_at, layout_snapshot, seller_logo_snapshot, decision_reason FROM crm_schema.quote_versions WHERE quote_id = $1`, [id])).rows[0];
+
+    it('BE-01/02/11: chấp nhận nhầm về Gửi khách, giữ ngày gửi và bản chụp; thiếu lý do thì 400', async () => {
+      const sent = await sentQuote();
+      const before = await versionRow(sent.id);
+      const accepted = await quotes.accept(nv1, sent.id, 1, { revision: sent.version.revision });
+      await expect(quotes.reopen(nv1, sent.id, 1, { revision: accepted.version.revision, reason: ' ' })).rejects.toMatchObject({ statusCode: 400 });
+      await expect(quotes.send(nv1, sent.id, 1, { revision: accepted.version.revision })).rejects.toMatchObject({ statusCode: 409 });
+
+      const reopened = await quotes.reopen(nv1, sent.id, 1, { revision: accepted.version.revision, reason: 'Bấm nhầm' });
+      expect(reopened).toMatchObject({ status: 'SENT', acceptedVersion: null, version: { status: 'SENT', respondedAt: null } });
+      expect(reopened.history[0]).toMatchObject({ action: 'reopen', fromStatus: 'ACCEPTED', toStatus: 'SENT', reason: 'Bấm nhầm', actorId: NV1 });
+      expect(await versionRow(sent.id)).toEqual(before);
+      // Chấp nhận lại được như thường.
+      await expect(quotes.accept(nv1, sent.id, 1, { revision: reopened.version.revision })).resolves.toMatchObject({ status: 'ACCEPTED', acceptedVersion: 1 });
+    });
+
+    it('BE-08: khách từ chối nhầm cũng hoàn tác được, xoá lý do từ chối', async () => {
+      const sent = await sentQuote();
+      const declined = await quotes.decline(nv1, sent.id, 1, { revision: sent.version.revision, reason: 'Giá cao' });
+      const reopened = await quotes.reopen(nv1, sent.id, 1, { revision: declined.version.revision, reason: 'Bấm nhầm' });
+      expect(reopened.version).toMatchObject({ status: 'SENT', decisionReason: null, respondedAt: null });
+    });
+
+    it('BE-03/05/10: đã chuyển hợp đồng, đã sang Testinghub, không có quyền thì chặn', async () => {
+      const sent = await sentQuote();
+      const accepted = await quotes.accept(nv1, sent.id, 1, { revision: sent.version.revision });
+      const request = { revision: accepted.version.revision, reason: 'Bấm nhầm' };
+      await expect(quotes.reopen(actor(NV1, { canWriteQuote: false }), sent.id, 1, request)).rejects.toMatchObject({ statusCode: 403 });
+      await handle.pool.query(`UPDATE crm_schema.quotes SET converted_at = now() WHERE id = $1`, [sent.id]);
+      await expect(quotes.reopen(nv1, sent.id, 1, request)).rejects.toMatchObject({ code: 'QUOTE_CONVERTED' });
+      await handle.pool.query(`UPDATE crm_schema.quotes SET converted_at = NULL, external_system = 'testinghub', external_id = 'X1', external_origin = 'ERP' WHERE id = $1`, [sent.id]);
+      await expect(quotes.reopen(nv1, sent.id, 1, request)).rejects.toMatchObject({ code: 'QUOTE_REOPEN_EXTERNAL' });
+      expect((await quotes.get(nv1, sent.id)).status).toBe('ACCEPTED');
+    });
+
+    it('BE-06/09: cơ hội đã Thắng hoặc đã Thua thì chặn', async () => {
+      const won = await opportunities.create(nv1, { customerId, name: 'Cơ hội thắng' });
+      for (const stage of ['CONTACTED', 'DISCOVERY', 'QUOTING', 'NEGOTIATION'] as const) await opportunities.changeStage(nv1, won.id, { stage });
+      const sent = await sentQuote(won.id);
+      const accepted = await quotes.accept(nv1, sent.id, 1, { revision: sent.version.revision });
+      await opportunities.changeStage(nv1, won.id, { stage: 'WON' });
+      await expect(quotes.reopen(nv1, sent.id, 1, { revision: accepted.version.revision, reason: 'Nhầm' })).rejects.toMatchObject({ code: 'QUOTE_REOPEN_OPPORTUNITY_WON' });
+
+      const lost = await opportunities.create(nv1, { customerId, name: 'Cơ hội thua' });
+      const open = await sentQuote(lost.id);
+      await opportunities.changeStage(nv1, lost.id, { stage: 'LOST', reason: 'Khách chọn đối thủ' });
+      const closed = await quotes.get(nv1, open.id);
+      expect(closed.status).toBe('DECLINED');
+      await expect(quotes.reopen(nv1, open.id, 1, { revision: closed.version.revision, reason: 'Nhầm' })).rejects.toMatchObject({ code: 'QUOTE_REOPEN_OPPORTUNITY_LOST' });
+    });
+  });
+
   it('TC-SM-04, TC-OPP-05 (T3-21): cơ hội chuyển Thua: mọi báo giá chưa kết thúc sang Khách từ chối, phiên Quy trình đóng', async () => {
     await settings.saveBinding(admin, 'QUOTE', { mode: 'PROCEDURE', procedureDefinitionId: procedure.definition.id });
     const opportunity = await opportunities.create(nv1, { customerId, name: 'Dự án thua' });

@@ -33,14 +33,16 @@ export const DEFAULT_FREQUENCY_OPTIONS: readonly MaintenanceFrequencyOption[] = 
   { code: 'year', label: 'Năm', intervalUnit: 'year', intervalCount: 1, sortOrder: 5, isActive: true },
 ];
 
+/** Nhãn mức ưu tiên (có Khẩn cấp của sự cố; ô chọn mức của LỊCH chỉ dùng `MAINTENANCE_SCHEDULE_PRIORITIES`). */
 export const PRIORITY_LABEL: Readonly<Record<MaintenancePriority, string>> = {
+  Emergency: 'Khẩn cấp',
   High: 'Cao',
   Normal: 'Thường',
   Low: 'Thấp',
 };
 
-/** Thứ tự để sắp xếp: Cao lên trước khi sắp giảm dần. */
-export const PRIORITY_RANK: Readonly<Record<MaintenancePriority, number>> = { Low: 1, Normal: 2, High: 3 };
+/** Thứ tự để sắp xếp: gấp lên trước khi sắp giảm dần. */
+export const PRIORITY_RANK: Readonly<Record<MaintenancePriority, number>> = { Low: 1, Normal: 2, High: 3, Emergency: 4 };
 
 // ---------------------------------------------------------------------------------------------------------------- Ngày
 

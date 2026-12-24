@@ -188,6 +188,8 @@ describe('Cách duyệt khi một bước có nhiều người duyệt', () => {
       ]);
       const entry = buildInstanceStatusEntry(instance);
       expect(entry.currentAssigneeName).toBe('Trần B');
+      // Người đã duyệt phần mình không còn trong danh sách đang chờ.
+      expect(entry.currentAssignees).toEqual([{ subjectType: 'user', subjectId: second.userId, label: 'Trần B' }]);
       expect(entry.approvalSummary).toMatchObject({ approvedCount: 1, requiredCount: 2 });
       expect(buildInstanceProgress(instance).steps.find((step) => step.name === 'Phê duyệt')).toMatchObject({
         approvalMode: 'all',

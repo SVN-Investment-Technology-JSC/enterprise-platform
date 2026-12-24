@@ -556,6 +556,13 @@ describe('CallController: trong cuộc gọi', () => {
     expect(denied.controller.getSnapshot().error).toBe('Chỉ chủ phòng mới mời thêm người.');
   });
 
+  it('cuộc gọi với khách (ERP Connect): mời thêm khách của hội thoại đi kèm `customerIds`', async () => {
+    const add = jest.fn().mockResolvedValue({ ok: true, call: state({ mode: 'room' }) });
+    const { controller } = await inCall({ add });
+    expect(await controller.addPeople([THIRD], ['cccccccc-0000-4000-8000-00000000000b'])).toBe(true);
+    expect(add).toHaveBeenCalledWith('call-1', [THIRD], ['cccccccc-0000-4000-8000-00000000000b']);
+  });
+
   it('bị chủ phòng mời ra: dọn phòng và báo; chủ phòng đổi thì cờ chủ phòng đổi theo', async () => {
     const { controller, rooms } = await inCall();
     controller.onState(state({ status: 'active', hostId: PEER, participants: [{ userId: ME, status: 'joined' }, { userId: PEER, status: 'joined' }] }));

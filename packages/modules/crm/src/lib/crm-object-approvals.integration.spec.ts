@@ -257,6 +257,7 @@ integration('Bán hàng: duyệt hợp đồng, đơn bán theo Quy trình duy�
     await expect(contracts.submitApproval(nv, draft.id)).rejects.toMatchObject({ code: 'APPROVAL_PENDING' });
     await expect(contracts.confirm(nv, draft.id, { revision: draft.revision })).rejects.toMatchObject({ code: 'APPROVAL_PENDING' });
     await expect(contracts.update(nv, draft.id, { revision: draft.revision, title: 'Sửa' })).rejects.toMatchObject({ code: 'APPROVAL_PENDING' });
+    await expect(contracts.savePaymentTerms(nv, draft.id, { revision: draft.revision, terms: [] })).rejects.toMatchObject({ code: 'APPROVAL_PENDING' });
 
     const payload = { sourceType: 'crm_contract_approval', sourceId: link.id, instanceId: link.instance_id, status: 'completed', actorId: APPROVER };
     await expect(applyObjectApprovalResult(handle.database, tenantId, payload)).resolves.toBe('applied');
@@ -285,6 +286,10 @@ integration('Bán hàng: duyệt hợp đồng, đơn bán theo Quy trình duy�
     const approved = await contracts.get(nv, draft.id);
     expect(approved.approval?.status).toBe('APPROVED');
     // Sửa sau khi duyệt: lần duyệt hết hiệu lực.
+    // BE-12: nhập sai thì báo lỗi, lần duyệt còn nguyên.
+    await expect(contracts.update(nv, draft.id, { revision: approved.revision, validTo: addDays(today, -1) })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(contracts.savePaymentTerms(nv, draft.id, { revision: approved.revision, terms: [{ name: 'Đợt 1', percent: 30, condition: 'SIGN' }] })).rejects.toMatchObject({ statusCode: 400 });
+    expect((await contracts.get(nv, draft.id)).approval).toEqual(approved.approval);
     const reedited = await contracts.update(nv, draft.id, { revision: approved.revision, title: 'Sửa sau duyệt' });
     expect(reedited.approval).toMatchObject({ status: 'NONE', canSubmit: true });
     await expect(contracts.confirm(nv, draft.id, { revision: reedited.revision })).rejects.toMatchObject({ code: 'APPROVAL_REQUIRED' });

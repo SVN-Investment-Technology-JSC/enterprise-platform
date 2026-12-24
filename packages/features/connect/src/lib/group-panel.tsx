@@ -2,11 +2,15 @@
 
 import type { ChatGroupSettings, ChatNoteView, ChatPollView } from '@enterprise-platform/contracts-chat';
 import type { ConnectPerson } from '@enterprise-platform/contracts-connect';
-import { Crown, ImagePlus, Pencil, Pin, Plus, Trash2, UserCheck, UserX, Vote } from 'lucide-react';
+import { DeleteConversationDialog } from '@enterprise-platform/feature-chat';
+import { Crown, ImagePlus, Pencil, Pin, Plus, Trash2, UserCheck, UserPlus, UserX, Vote } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createGroupApi, type ConnectBackend, type GroupInfo } from './connect-api';
+import { createGroupApi, staffApi, type ConnectBackend, type GroupInfo } from './connect-api';
 import styles from './connect.module.css';
-import { Hint } from './staff-contact';
+import { Hint, PersonPicker } from './staff-contact';
+import { AddCustomersDialog } from './staff-group-manage';
+
+type GroupMember = GroupInfo['members'][number];
 
 const ROLE_LABEL = { owner: 'Trưởng nhóm', deputy: 'Phó nhóm', member: '' } as const;
 const SETTING_LABELS: ReadonlyArray<{ key: keyof ChatGroupSettings; label: string; hint: string }> = [
@@ -18,9 +22,9 @@ const SETTING_LABELS: ReadonlyArray<{ key: keyof ChatGroupSettings; label: strin
 
 /**
  * Quản lý nhóm nâng cao cho CẢ khách và nhân viên (cùng đường dẫn API): thành viên và vai trò, thiết lập, duyệt vào nhóm, ghi chú, bình chọn, đổi tên/ảnh.
- * Nút nào không được phép thì ẩn (không hiện rồi báo lỗi).
+ * Nút nào không được phép thì ẩn (không hiện rồi báo lỗi). `manageMembers` (chỉ nhân viên có quyền quản lý nhóm khách): thêm khách, thêm đồng nghiệp, mời ra khỏi nhóm.
  */
-export function GroupPanel({ kind, conversationId, meId, people, backend, onChanged }: { kind: 'customer' | 'staff'; conversationId: string; meId: string; people: readonly ConnectPerson[]; backend: ConnectBackend; onChanged?: () => void }) {
+export function GroupPanel({ kind, conversationId, meId, people, backend, onChanged, manageMembers = false }: { kind: 'customer' | 'staff'; conversationId: string; meId: string; people: readonly ConnectPerson[]; backend: ConnectBackend; onChanged?: () => void; manageMembers?: boolean }) {
   const api = useMemo(() => createGroupApi(kind), [kind]);
   const [info, setInfo] = useState<GroupInfo>();
   const [notes, setNotes] = useState<ChatNoteView[]>([]);
@@ -32,7 +36,10 @@ export function GroupPanel({ kind, conversationId, meId, people, backend, onChan
   const [pollOptions, setPollOptions] = useState('');
   const [avatar, setAvatar] = useState<string>();
   const fileInput = useRef<HTMLInputElement>(null);
+  const [adding, setAdding] = useState<'customer' | 'staff'>();
+  const [removing, setRemoving] = useState<GroupMember>();
   const names = useMemo(() => new Map(people.map((p) => [p.id, p.displayName])), [people]);
+  const canMembers = manageMembers && kind === 'staff';
 
   const load = useCallback(async () => {
     try {
@@ -74,15 +81,28 @@ export function GroupPanel({ kind, conversationId, meId, people, backend, onChan
         ) : null}
       </div>
 
-      <strong>Thành viên ({info.members.length})</strong>
+      <div className={styles.reactions} style={{ alignItems: 'center' }}>
+        <strong style={{ flex: 1 }}>Thành viên ({info.members.length})</strong>
+        {canMembers ? (
+          <>
+            <button type="button" className={styles.chip} onClick={() => setAdding('customer')}><UserPlus size={12} /> Thêm khách</button>
+            <button type="button" className={styles.chip} onClick={() => setAdding('staff')}><UserPlus size={12} /> Thêm đồng nghiệp</button>
+          </>
+        ) : null}
+      </div>
       {info.members.map((m) => (
-        <div key={m.userId} className={styles.bar}>
-          <span style={{ flex: 1 }}>{m.userId === meId ? 'Bạn' : (names.get(m.userId) ?? 'Thành viên')} {m.role !== 'member' ? <span className={styles.tag}><Crown size={11} /> {ROLE_LABEL[m.role]}</span> : null}</span>
+        <div key={m.userId} className={styles.bar} style={{ flexWrap: 'wrap' }}>
+          <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+            {m.userId === meId ? 'Bạn' : (names.get(m.userId) ?? 'Thành viên')} {m.type === 'customer' ? <span className={styles.tag}>Khách</span> : null} {m.role !== 'member' ? <span className={styles.tag}><Crown size={11} /> {ROLE_LABEL[m.role]}</span> : null}
+          </span>
           {info.isOwner && m.role !== 'owner' ? (
             <>
               <button type="button" className={styles.chip} onClick={() => void act(api.setRole(conversationId, m.userId, m.role === 'deputy' ? 'member' : 'deputy'))}>{m.role === 'deputy' ? 'Gỡ phó' : 'Làm phó'}</button>
               <button type="button" className={styles.chip} onClick={() => void act(api.transferOwner(conversationId, m.userId))}>Nhường trưởng</button>
             </>
+          ) : null}
+          {canMembers && m.userId !== meId && m.role !== 'owner' ? (
+            <button type="button" className={styles.chip} aria-label={`Mời ${names.get(m.userId) ?? 'thành viên'} ra khỏi nhóm`} onClick={() => setRemoving(m)}>Mời ra</button>
           ) : null}
         </div>
       ))}
@@ -146,6 +166,41 @@ export function GroupPanel({ kind, conversationId, meId, people, backend, onChan
           <button type="button" className={styles.btn} disabled={!pollQuestion.trim() || pollOptions.split(';').filter((x) => x.trim()).length < 2}
             onClick={() => void act(api.createPoll(conversationId, { question: pollQuestion.trim(), options: pollOptions.split(';').map((x) => x.trim()).filter(Boolean) }).then(() => { setPollQuestion(''); setPollOptions(''); }))}>Tạo bình chọn</button>
         </div>
+      ) : null}
+      {adding === 'customer' ? (
+        <AddCustomersDialog
+          exclude={info.members.filter((m) => m.type === 'customer').map((m) => m.userId)}
+          onConfirm={(ids) => staffApi.updateGroupMembers(conversationId, { addCustomerIds: ids }).then(() => load()).then(() => onChanged?.())}
+          onClose={() => setAdding(undefined)}
+        />
+      ) : null}
+      {adding === 'staff' ? (
+        <PersonPicker
+          meId={meId}
+          title="Thêm đồng nghiệp vào nhóm"
+          description="Đồng nghiệp được thêm xem được lịch sử nhóm và nhắn với khách trong nhóm."
+          multi
+          confirmLabel="Thêm"
+          exclude={info.members.filter((m) => m.type === 'staff').map((m) => m.userId)}
+          onConfirm={(ids) => staffApi.updateGroupMembers(conversationId, { addStaffUserIds: ids }).then(() => load()).then(() => onChanged?.())}
+          onClose={() => setAdding(undefined)}
+        />
+      ) : null}
+      {removing ? (
+        <DeleteConversationDialog
+          title="Mời ra khỏi nhóm?"
+          name={names.get(removing.userId) ?? 'Thành viên'}
+          description={removing.type === 'customer' ? 'Khách không còn xem và nhắn trong nhóm này nữa. Có thể thêm lại sau.' : 'Đồng nghiệp không còn xem và nhắn trong nhóm này nữa. Có thể thêm lại sau.'}
+          confirmLabel="Mời ra"
+          busyLabel="Đang mời ra…"
+          errorFallback="Không mời ra khỏi nhóm được."
+          onConfirm={async () => {
+            await staffApi.updateGroupMembers(conversationId, { removeMembers: [{ type: removing.type, id: removing.userId }] });
+            await load();
+            onChanged?.();
+          }}
+          onClose={() => setRemoving(undefined)}
+        />
       ) : null}
     </div>
   );

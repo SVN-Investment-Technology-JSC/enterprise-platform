@@ -100,6 +100,23 @@ integration('Workspace: đối tượng liên quan (PostgreSQL)', () => {
     expect(all[0]).toMatchObject({ kindLabel: 'Hợp đồng bán', moduleLabel: 'Bán hàng', createdByName: 'Người A' });
   });
 
+  it('BE-29/31: tra ngược theo hồ sơ dùng index mới; dự án đã xoá mềm bị bỏ qua', async () => {
+    const deletedProject = randomUUID();
+    await pool.query(
+      `INSERT INTO workspace_schema.projects (id, code, name, owner_user_id, created_by, deleted_at) VALUES ($1, 'DA-RO-02', 'Đã xoá', $2, $2, now())`,
+      [deletedProject, userId],
+    );
+    await store.upsert('t', { ...base, projectId: deletedProject, entityType: 'project', entityId: deletedProject, objectId: 'c-1' });
+    expect((await store.listByObject('t', 'crm.contract', 'c-1')).map((row) => row.projectId)).toEqual([projectId]);
+    expect(await store.listByObject('t', 'crm.contract', 'c-2')).toEqual([
+      expect.objectContaining({ entityType: 'work_item', entityLabel: 'CV-01 — Lắp đặt' }),
+    ]);
+    expect(await store.listByObject('t', 'crm.quote', 'c-1')).toEqual([]);
+    const index = await pool.query(`SELECT 1 FROM pg_indexes WHERE indexname = 'idx_related_objects_object'`);
+    expect(index.rows).toHaveLength(1);
+    await pool.query(`DELETE FROM workspace_schema.projects WHERE id = $1`, [deletedProject]);
+  });
+
   it('làm mới nhãn theo lô', async () => {
     const [row] = await store.listByEntity('t', 'project', projectId);
     await store.refreshSnapshots('t', [

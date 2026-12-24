@@ -37,6 +37,7 @@ import { ConfirmDialog } from '../ui/confirm-dialog';
 import { FormDialog, FormField } from '../ui/form-dialog';
 import { cn } from '../utils';
 import { Pill, type PillTone } from './pill';
+import { IncidentCustomerPanel } from './incident-customer-panel';
 import {
   CompletionBlockedNotice,
   DemoSimulationPanel,
@@ -69,7 +70,7 @@ export function StatusPill({ status }: { status: MaintenanceOccurrenceStatus }) 
   return <Pill tone={STATUS_TONE[status]}>{OCCURRENCE_STATUS_LABEL[status]}</Pill>;
 }
 
-const PRIORITY_TONE: Readonly<Record<MaintenancePriority, PillTone>> = { High: 'red', Normal: 'blue', Low: 'slate' };
+const PRIORITY_TONE: Readonly<Record<MaintenancePriority, PillTone>> = { Emergency: 'red', High: 'amber', Normal: 'blue', Low: 'slate' };
 
 export function PriorityPill({ priority }: { priority: MaintenancePriority }) {
   return <Pill tone={PRIORITY_TONE[priority] ?? 'slate'}>{OCCURRENCE_PRIORITY_LABEL[priority] ?? priority}</Pill>;
@@ -434,6 +435,8 @@ export function OccurrenceDetail(props: {
         </div>
         <p className="m-0 text-sm leading-relaxed text-slate-700">{describeNextStep(occurrence)}</p>
       </div>
+
+      <IncidentCustomerPanel occurrence={occurrence} canHandle={canManage} />
 
       {canResubmitOccurrence(occurrence) ? (
         <RejectionNotice occurrence={occurrence} progress={progress.data} canResubmit={canResubmit} onResubmit={() => setResubmitting(true)} />

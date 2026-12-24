@@ -1,3 +1,5 @@
+'use client';
+
 import { useEffect, useMemo, useState } from 'react';
 import type { DraftKind } from './chat-draft';
 import { ChatDraftStore, type DraftStorage } from './chat-draft-store';

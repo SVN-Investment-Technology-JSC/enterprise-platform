@@ -19,7 +19,7 @@ async function rejects(promise: Promise<unknown>, status: number, message?: RegE
   if (message) expect(error?.message).toMatch(message);
 }
 
-integration('SVN Connect (PostgreSQL tạm)', () => {
+integration('ERP Connect (PostgreSQL tạm)', () => {
   let h: Harness;
   let phoneSeq = 0;
   let ipSeq = 0;

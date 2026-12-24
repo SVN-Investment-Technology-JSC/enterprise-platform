@@ -74,6 +74,8 @@ export interface RelatedObjectStore {
     entityType: 'project' | 'work_item',
     entityId: string,
   ): Promise<readonly StoredRelatedObject[]>;
+  /** Mọi liên kết tới một hồ sơ, cũ trước; bỏ dự án đã xoá. */
+  listByObject(tenantId: string, kind: string, objectId: string): Promise<readonly StoredRelatedObject[]>;
   findById(tenantId: string, id: string): Promise<StoredRelatedObject | undefined>;
   /** Gắn lại đúng hồ sơ đã gắn thì cập nhật nhãn, không sinh dòng thứ hai. */
   upsert(tenantId: string, input: NewRelatedObject): Promise<StoredRelatedObject>;

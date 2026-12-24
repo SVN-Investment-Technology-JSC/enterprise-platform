@@ -33,6 +33,9 @@ import { FILLED_REACTIONS, QUICK_REACTION, REACTION_ICONS } from './reaction-ico
 import { StickerMessage } from './stickers/sticker-message';
 import { UserAvatar } from './user-avatar';
 
+/** Biểu tượng tim đầy của nút thả tim nhanh (đặt tên PascalCase để dùng như thành phần JSX). */
+const QuickReactionIcon = REACTION_ICONS[QUICK_REACTION];
+
 export interface BubbleProps {
   readonly message: ChatMessageView;
   readonly me: string;
@@ -48,6 +51,11 @@ export interface BubbleProps {
   readonly mentionNameOf?: NameOf;
   /** Trạng thái gửi (chỉ cho tin cuối của mình). */
   readonly status?: DeliveryStatus;
+  /**
+   * Chỉ xem (ví dụ nhóm khách đã giải tán): không thả cảm xúc, trả lời, sửa, thu hồi, ghim; menu chỉ còn sao chép, chuyển tiếp, tải xuống.
+   * Vắng là như cũ.
+   */
+  readonly readOnly?: boolean;
   /** Trả lời tin; `attachmentId` là ảnh/tệp cụ thể được chọn (một ảnh trong album), vắng là cả tin. */
   readonly onReply: (message: ChatMessageView, attachmentId?: string) => void;
   readonly onEdit: (message: ChatMessageView) => void;
@@ -93,10 +101,21 @@ export interface BubbleProps {
   readonly extraMenuItems?: (message: ChatMessageView) => MenuItemSpec[];
   /** Tin đang được ghim ở đầu cuộc. */
   readonly pinned?: boolean;
-  /** Ảnh người gửi do nơi dùng tự dựng (vd. khách của SVN Connect không có trong danh bạ nhân viên); trả `undefined` hoặc bỏ trống: ảnh đại diện nhân viên như cũ. */
+  /** Ảnh người gửi do nơi dùng tự dựng (vd. khách của ERP Connect không có trong danh bạ nhân viên); trả `undefined` hoặc bỏ trống: ảnh đại diện nhân viên như cũ. */
   readonly renderAvatar?: (senderId: string) => ReactNode;
   /** Ảnh nhỏ của người đã xem ở dòng "Đã xem" do nơi dùng tự dựng (cổng khách không có danh bạ nhân viên); vắng: ảnh đại diện nhân viên như cũ. */
   readonly renderReaderAvatar?: (userId: string) => ReactNode;
+  /**
+   * Nơi dùng tự vẽ menu thao tác của tin (ERP Connect: menu nhấn giữ theo mẫu). Có thì chuột phải, phím Menu và nút "…" gọi hàm này với toạ độ mở menu
+   * thay cho menu có sẵn (kể cả khi có menu chuột phải chung của ứng dụng). Vắng là như cũ.
+   */
+  readonly onOpenMenu?: (message: ChatMessageView, anchor: { readonly x: number; readonly y: number; readonly attachmentId?: string }) => void;
+  /** Chữ thay cho tin đã thu hồi (mẫu Connect: "Tin nhắn đã bị thu hồi"); vắng là chữ của chat nội bộ. */
+  readonly recalledText?: { readonly mine: string; readonly theirs: string };
+  /** `false`: ẩn nút thu hồi nhanh (thùng rác) và mục thu hồi của menu có sẵn (ví dụ quá thời hạn thu hồi). Vắng là như cũ. */
+  readonly canRemove?: boolean;
+  /** Dòng giờ + trạng thái ngay trong bong bóng ("10:42 ✔✔ Đã xem", mẫu Connect); vắng thì không có. So theo nội dung. */
+  readonly receipt?: { readonly text: string; readonly title?: string; readonly state?: 'sent' | 'delivered' | 'seen' };
 }
 
 /**
@@ -261,7 +280,7 @@ function BubbleImpl(props: BubbleProps) {
   const sticker = recalled ? undefined : message.sticker;
   const editable = mine && !recalled && !sticker && canEdit(message, props.editWindowMinutes ?? CHAT_EDIT_WINDOW_MINUTES);
   const pending = status?.kind === 'sending' || status?.kind === 'failed';
-  const canReact = !recalled && !pending;
+  const canReact = !recalled && !pending && !props.readOnly;
   // Thả nhanh (nút tim, bấm đúp): đang thả đúng cảm xúc đó thì bỏ, không thì đổi sang nó.
   const quickReact = () => props.onReact(message, myReaction === QUICK_REACTION ? null : QUICK_REACTION);
   const iconClass = (reaction: ChatReaction) =>
@@ -269,6 +288,7 @@ function BubbleImpl(props: BubbleProps) {
   // Menu chuột phải (và nút "…") luôn có cho tin đã gửi: thao tác nào chưa có hàm xử lý thì không hiện mục đó.
   const hasMenu = true;
   const removeLabel = deleteMode === 'delete' ? 'Xoá tin nhắn' : 'Thu hồi';
+  const removable = mine && props.canRemove !== false;
   const replyPerAttachment = props.replyPerAttachment ?? !props.renderAttachments;
 
   /**
@@ -318,12 +338,21 @@ function BubbleImpl(props: BubbleProps) {
       items.push({ id: 'task', label: 'Tạo việc', onSelect: () => props.onCreateTask?.(message) });
     if (editable) items.push({ id: 'edit', label: 'Sửa tin', onSelect: () => props.onEdit(message) });
     items.push(...(props.extraMenuItems?.(message) ?? []));
-    if (mine) items.push({ id: 'remove', label: removeLabel, danger: true, separatorBefore: true, onSelect: () => setConfirming(true) });
-    return items;
+    if (removable) items.push({ id: 'remove', label: removeLabel, danger: true, separatorBefore: true, onSelect: () => setConfirming(true) });
+    return props.readOnly ? items.filter((item) => READ_ONLY_MENU_ITEMS.has(item.id)) : items;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- các hàm xử lý do nơi dùng truyền vào, đổi theo mỗi lần vẽ
-  }, [message, props.pinned, props.onCopy, props.onForward, props.onPin, props.onCreateTask, props.onDownloadAttachment, props.extraMenuItems, myReaction, editable, mine, removeLabel, replyPerAttachment]);
+  }, [message, props.pinned, props.readOnly, props.onCopy, props.onForward, props.onPin, props.onCreateTask, props.onDownloadAttachment, props.extraMenuItems, myReaction, editable, removable, removeLabel, replyPerAttachment]);
   const openMenu = (event: MouseEvent<HTMLElement>) => {
     if (!hasMenu || recalled || pending) return;
+    // Nơi dùng tự vẽ menu (Connect): mở đúng chỗ, không qua menu chung; chữ đang bôi đen thì để trình duyệt hiện menu sao chép.
+    if (props.onOpenMenu) {
+      if (event.type === 'contextmenu' && window.getSelection()?.toString()) return;
+      event.preventDefault();
+      const keyboard = event.type === 'contextmenu' && event.clientX === 0 && event.clientY === 0;
+      const rect = event.type === 'contextmenu' && !keyboard ? null : event.currentTarget.getBoundingClientRect();
+      props.onOpenMenu(message, rect ? { x: rect.left + (keyboard ? 24 : 0), y: rect.bottom + 4 } : { x: event.clientX, y: event.clientY, attachmentId: attachmentIdAt(event.target) });
+      return;
+    }
     // Có menu chung của ứng dụng: góp mục của tin vào đó; chữ đang bôi đen thì menu chung tự có "Sao chép" đứng đầu.
     if (event.type === 'contextmenu' && isContextMenuRootActive()) {
       addContextMenuSection(event, () => ({ id: 'message', title: 'Tin nhắn', items: menuItemsFor(attachmentIdAt(event.target)) }));
@@ -402,7 +431,7 @@ function BubbleImpl(props: BubbleProps) {
           }}
         >
           {recalled ? (
-            mine ? 'Bạn đã thu hồi một tin nhắn' : 'Tin nhắn đã được thu hồi'
+            mine ? (props.recalledText?.mine ?? 'Bạn đã thu hồi một tin nhắn') : (props.recalledText?.theirs ?? 'Tin nhắn đã được thu hồi')
           ) : (
             <>
               {message.replyTo ? <ReplyQuote reply={message.replyTo} nameOf={nameOf} onJump={props.onJump} thumbUrl={props.replyThumbUrl} /> : null}
@@ -424,10 +453,15 @@ function BubbleImpl(props: BubbleProps) {
                   attachments={message.attachments}
                   {...(pending ? {} : { source: { conversationId: message.conversationId, messageId: message.id, senderId: message.senderId, createdAt: message.createdAt, nameOf } })}
                   onSetGroupAvatar={pending ? undefined : props.onSetGroupAvatar}
-                  {...(pending ? {} : { onReply: (attachment?: ChatAttachmentView) => props.onReply(message, attachment?.id) })}
+                  {...(pending || props.readOnly ? {} : { onReply: (attachment?: ChatAttachmentView) => props.onReply(message, attachment?.id) })}
                   {...(!pending && props.onForward ? { onForward: () => props.onForward?.(message) } : {})}
                 />
               )}
+              {props.receipt ? (
+                <span className={styles.receipt} title={props.receipt.title} data-receipt={props.receipt.state}>
+                  {props.receipt.text}
+                </span>
+              ) : null}
             </>
           )}
         </div>
@@ -442,6 +476,7 @@ function BubbleImpl(props: BubbleProps) {
                   type="button"
                   className={minePicked ? `${styles.reactionChip} ${styles.reactionChipMine}` : styles.reactionChip}
                   title={`${CHAT_REACTION_LABELS[group.reaction]}: ${group.userIds.map(nameOf).join(', ')}`}
+                  disabled={props.readOnly}
                   onClick={() => props.onReact(message, minePicked ? null : group.reaction)}
                 >
                   <Icon aria-hidden="true" className={iconClass(group.reaction)} />
@@ -456,49 +491,53 @@ function BubbleImpl(props: BubbleProps) {
 
       {!recalled && !pending ? (
         <div className={`${styles.tools} ${mine ? styles.toolsMine : styles.toolsTheirs}`}>
-          <button
-            type="button"
-            className={myReaction === QUICK_REACTION ? `${styles.iconButton} ${styles.quickReactOn}` : styles.iconButton}
-            aria-label={myReaction === QUICK_REACTION ? 'Bỏ thả tim' : 'Thả tim'}
-            title={myReaction === QUICK_REACTION ? 'Bỏ thả tim' : 'Thả tim'}
-            onClick={quickReact}
-          >
-            {myReaction === QUICK_REACTION ? <REACTION_ICONS.love aria-hidden="true" /> : <Heart aria-hidden="true" />}
-          </button>
-          <button type="button" className={styles.iconButton} aria-label="Thả cảm xúc" title="Thả cảm xúc khác" onClick={() => setPicking((value) => !value)}>
-            <SmilePlus aria-hidden="true" />
-          </button>
-          <button type="button" className={styles.iconButton} aria-label="Trả lời" title="Trả lời" onClick={() => props.onReply(message)}>
-            <CornerUpLeft aria-hidden="true" />
-          </button>
-          {editable ? (
-            <button type="button" className={styles.iconButton} aria-label="Sửa tin" title="Sửa tin" onClick={() => props.onEdit(message)}>
-              <Pencil aria-hidden="true" />
-            </button>
-          ) : null}
-          {mine ? (
-            <Popconfirm
-              title={deleteMode === 'delete' ? 'Xoá tin nhắn này?' : 'Thu hồi tin nhắn?'}
-              description={
-                deleteMode === 'delete'
-                  ? 'Tin sẽ biến mất với mọi người.'
-                  : 'Mọi người trong cuộc trò chuyện sẽ không còn thấy nội dung và tệp của tin này.'
-              }
-              okText={deleteMode === 'delete' ? 'Xoá' : 'Thu hồi'}
-              okType="danger"
-              placement="top"
-              onConfirm={() => props.onRecall(message)}
-            >
+          {props.readOnly ? null : (
+            <>
               <button
                 type="button"
-                className={styles.iconButton}
-                aria-label={deleteMode === 'delete' ? 'Xoá tin' : 'Thu hồi'}
-                title={deleteMode === 'delete' ? 'Xoá tin' : 'Thu hồi'}
+                className={myReaction === QUICK_REACTION ? `${styles.iconButton} ${styles.quickReactOn}` : styles.iconButton}
+                aria-label={myReaction === QUICK_REACTION ? 'Bỏ thả tim' : 'Thả tim'}
+                title={myReaction === QUICK_REACTION ? 'Bỏ thả tim' : 'Thả tim'}
+                onClick={quickReact}
               >
-                <Trash2 aria-hidden="true" />
+                {myReaction === QUICK_REACTION ? <QuickReactionIcon aria-hidden="true" /> : <Heart aria-hidden="true" />}
               </button>
-            </Popconfirm>
-          ) : null}
+              <button type="button" className={styles.iconButton} aria-label="Thả cảm xúc" title="Thả cảm xúc khác" onClick={() => setPicking((value) => !value)}>
+                <SmilePlus aria-hidden="true" />
+              </button>
+              <button type="button" className={styles.iconButton} aria-label="Trả lời" title="Trả lời" onClick={() => props.onReply(message)}>
+                <CornerUpLeft aria-hidden="true" />
+              </button>
+              {editable ? (
+                <button type="button" className={styles.iconButton} aria-label="Sửa tin" title="Sửa tin" onClick={() => props.onEdit(message)}>
+                  <Pencil aria-hidden="true" />
+                </button>
+              ) : null}
+              {removable ? (
+                <Popconfirm
+                  title={deleteMode === 'delete' ? 'Xoá tin nhắn này?' : 'Thu hồi tin nhắn?'}
+                  description={
+                    deleteMode === 'delete'
+                      ? 'Tin sẽ biến mất với mọi người.'
+                      : 'Mọi người trong cuộc trò chuyện sẽ không còn thấy nội dung và tệp của tin này.'
+                  }
+                  okText={deleteMode === 'delete' ? 'Xoá' : 'Thu hồi'}
+                  okType="danger"
+                  placement="top"
+                  onConfirm={() => props.onRecall(message)}
+                >
+                  <button
+                    type="button"
+                    className={styles.iconButton}
+                    aria-label={deleteMode === 'delete' ? 'Xoá tin' : 'Thu hồi'}
+                    title={deleteMode === 'delete' ? 'Xoá tin' : 'Thu hồi'}
+                  >
+                    <Trash2 aria-hidden="true" />
+                  </button>
+                </Popconfirm>
+              ) : null}
+            </>
+          )}
           {hasMenu ? (
             <button type="button" className={styles.iconButton} aria-label="Thêm" title="Thêm" aria-haspopup="menu" onClick={openMenu}>
               <MoreHorizontal aria-hidden="true" />
@@ -554,10 +593,13 @@ function BubbleImpl(props: BubbleProps) {
   );
 }
 
+/** Mục menu còn lại khi bong bóng chỉ xem (`readOnly`). */
+const READ_ONLY_MENU_ITEMS = new Set(['copy', 'forward', 'download', 'download-all']);
+
 /** Props là hàm xử lý/vẽ thêm: so theo "có hay không" (xem {@link bubblePropsEqual}). */
 const HANDLER_PROPS = new Set<keyof BubbleProps>([
   'onReply', 'onEdit', 'onRecall', 'onReact', 'onRetry', 'onJump', 'onSetGroupAvatar', 'onCopy', 'onForward', 'onPin', 'onCreateTask',
-  'onDownloadAttachment', 'onOpenDirect', 'extraMenuItems', 'renderAttachments', 'renderReaderAvatar', 'replyThumbUrl',
+  'onDownloadAttachment', 'onOpenDirect', 'extraMenuItems', 'renderAttachments', 'renderReaderAvatar', 'replyThumbUrl', 'onOpenMenu',
 ]);
 
 /**
@@ -575,7 +617,7 @@ export function bubblePropsEqual(prev: BubbleProps, next: BubbleProps): boolean 
       if ((a === undefined) !== (b === undefined)) return false;
       continue;
     }
-    if (key === 'status') {
+    if (key === 'status' || key === 'receipt' || key === 'recalledText') {
       if (JSON.stringify(a) !== JSON.stringify(b)) return false;
       continue;
     }

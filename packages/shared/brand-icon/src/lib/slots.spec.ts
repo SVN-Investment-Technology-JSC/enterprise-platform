@@ -19,7 +19,7 @@ describe('vị trí icon thương hiệu', () => {
       ['calendar', 'module.calendar', 'Lịch biểu'],
       ['report', 'module.report', 'Báo cáo'],
       ['mail', 'module.mail', 'Mail'],
-      ['connect', 'module.connect', 'Khách hàng (SVN Connect)'],
+      ['connect', 'module.connect', 'Khách hàng (ERP Connect)'],
     ] as const) {
       expect(moduleSlotId(key)).toBe(slot);
       expect(getIconSlotMeta(slot)).toMatchObject({ group: 'module', label, colorMode: 'brand' });

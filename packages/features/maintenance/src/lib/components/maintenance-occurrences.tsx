@@ -68,7 +68,7 @@ const STATUS_OPTIONS = [
 ];
 const PRIORITY_OPTIONS = [
   { value: '', label: 'Mọi mức ưu tiên' },
-  ...(['High', 'Normal', 'Low'] as const).map((value) => ({ value, label: OCCURRENCE_PRIORITY_LABEL[value] })),
+  ...(['Emergency', 'High', 'Normal', 'Low'] as const).map((value) => ({ value, label: OCCURRENCE_PRIORITY_LABEL[value] })),
 ];
 
 /** Giá trị sắp xếp của từng cột (sắp trên TOÀN BỘ danh sách đã lọc, rồi mới chia trang). */
