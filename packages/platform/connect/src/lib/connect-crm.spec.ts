@@ -155,7 +155,7 @@ function fakeDb(account: Partial<{ crm_customer_id: string | null; portal_permis
 function service(db: ReturnType<typeof fakeDb>, crm: Partial<ConnectCrmPort>) {
   const port: ConnectCrmPort = { enabled: async () => true, internal: async () => { throw new Error('internal'); }, staff: async () => { throw new Error('staff'); }, ...crm };
   const chat = { conversationViews: async () => [], scope: {}, access: async () => { throw new Error('access'); } };
-  return new ConnectCrmService({ pool: async () => db, transaction: async (_t: string, work: (c: unknown) => Promise<unknown>) => work(db) } as never, chat as never, { requireAccess: async () => undefined } as never, port, null, new ErpCardActionRegistry(), { archiveGroupsForOrder: async () => undefined }, async () => ({ slug: 'savina', name: 'SAVINA' }));
+  return new ConnectCrmService({ pool: async () => db, transaction: async (_t: string, work: (c: unknown) => Promise<unknown>) => work(db) } as never, chat as never, { requireAccess: async () => undefined } as never, port, null, new ErpCardActionRegistry(), { archiveGroupsForOrder: async () => undefined, restoreGroupsForOrder: async () => undefined }, async () => ({ slug: 'savina', name: 'SAVINA' }));
 }
 
 const principal = { kind: 'customer' as const, tenantId: 't', accountId: ACCOUNT, sessionId: 's', displayName: 'Anh Hùng' };

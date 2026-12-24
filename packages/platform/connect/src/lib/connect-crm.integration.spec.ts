@@ -89,7 +89,7 @@ integration('SVN Connect ↔ CRM: gắn khách, đơn hàng, thẻ ERP, khuyến
     crm = new FakeCrm();
     const registry = new ErpCardActionRegistry();
     registerPaymentTermActions(registry);
-    service = new ConnectCrmService(h.databases, h.chat, h.staff, crm, h.rates, registry, { archiveGroupsForOrder: async (_t, id) => void archived.push(id) }, async (id) => (id === A().id ? { slug: A().slug, name: A().name } : null));
+    service = new ConnectCrmService(h.databases, h.chat, h.staff, crm, h.rates, registry, { archiveGroupsForOrder: async (_t, id) => void archived.push(id), restoreGroupsForOrder: async () => undefined }, async (id) => (id === A().id ? { slug: A().slug, name: A().name } : null));
     h.chat.cardObserver = null;
     promotions = new ConnectPromotions(h.databases, h.staff, crm);
   });
