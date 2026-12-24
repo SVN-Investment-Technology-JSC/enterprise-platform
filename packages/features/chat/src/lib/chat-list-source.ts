@@ -148,7 +148,8 @@ export type ChatListRow = { readonly type: 'chat'; readonly conversation: ChatCo
 
 /**
  * Xếp chung hội thoại nội bộ và mục ngoài theo đúng luật của danh sách chat (`compareConversations`): cuộc chung toàn công ty đầu tiên, rồi cuộc đã ghim,
- * rồi tin mới nhất; cuộc chưa có tin xếp sau theo lúc tạo. `byTime` = false (đang tìm): giữ thứ tự xếp hạng của hội thoại nội bộ, mục ngoài khớp tên nối sau.
+ * rồi tin mới nhất; cuộc nội bộ chưa có tin xếp sau theo lúc tạo. Mục ngoài (hội thoại khách) chưa có tin — vd khách chưa mở link mời —
+ * lấy lúc tạo (lúc mời) làm mốc và xếp chung theo mới nhất, không dồn xuống cuối. `byTime` = false (đang tìm): giữ thứ tự xếp hạng của hội thoại nội bộ, mục ngoài khớp tên nối sau.
  */
 export function mergeChatRows(conversations: readonly ChatConversationView[], external: readonly ChatListItem[], byTime = true): ChatListRow[] {
   const rows: ChatListRow[] = [...conversations.map((conversation) => ({ type: 'chat' as const, conversation })), ...external.map((item) => ({ type: 'external' as const, item }))];
@@ -156,7 +157,7 @@ export function mergeChatRows(conversations: readonly ChatConversationView[], ex
   const key = (row: ChatListRow) =>
     row.type === 'chat'
       ? { company: isChatCompanyWide(row.conversation), pinnedAt: row.conversation.pinnedAt ?? null, at: row.conversation.lastMessageAt, createdAt: row.conversation.createdAt }
-      : { company: false, pinnedAt: row.item.pinnedAt ?? null, at: row.item.lastMessageAt, createdAt: row.item.createdAt };
+      : { company: false, pinnedAt: row.item.pinnedAt ?? null, at: row.item.lastMessageAt ?? row.item.createdAt, createdAt: row.item.createdAt };
   return rows
     .map((row, index) => ({ row, index, k: key(row) }))
     .sort((x, y) => {
