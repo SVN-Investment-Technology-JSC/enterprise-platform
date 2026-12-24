@@ -75,7 +75,7 @@ export class UsageOverviewService {
 
   private async build(periodKey: string, at: Date, past: boolean): Promise<UsageOverview> {
     const tenants = await this.pool.query<{ id: string; slug: string; name: string; status: string }>(
-      `SELECT id, slug, name, status FROM tenancy_schema.tenants WHERE status = 'active' ORDER BY name, slug`,
+      `SELECT id, slug, name, status FROM tenancy_schema.tenants t WHERE status = 'active' AND coalesce(to_jsonb(t)->>'system_kind', '') = '' ORDER BY name, slug`,
     );
     const results: UsageOverviewTenant[] = new Array(tenants.rows.length);
     let next = 0;

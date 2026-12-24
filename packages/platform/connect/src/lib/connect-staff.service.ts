@@ -6,6 +6,7 @@ import {
   CONNECT_LIMIT_CUSTOMERS,
   CONNECT_LIMIT_FILE_MB,
   CONNECT_LIMIT_STORAGE_MB,
+  CONNECT_MESSAGE_PERMISSIONS,
   CONNECT_PERMISSIONS,
   cleanDisplayName,
   cleanMessageText,
@@ -48,6 +49,7 @@ import { writeAccessGranted, writeAssigned, writeChanged, writeNotice } from './
 import { cleanFileName, DEFAULT_CONNECT_FILE_MB, isImageType, staffFileTypeAllowed, storageSafeName, type ConnectStorage, type FileScanner } from './connect-files.js';
 import { ConnectChat, type Viewer } from './connect-chat.service.js';
 import { settingsRow, type ScopeActor, type ScopeContext } from './connect-scope.js';
+import { afterMembersAdded } from './connect-invite-trace.js';
 import { requireUuid } from './connect-messaging.js';
 import * as store from './connect-store.js';
 import { randomToken, sha256 } from './connect-store.js';
@@ -146,7 +148,7 @@ export class ConnectStaffService {
     try {
       await this.limits.assertFeature(p.tenantId, CONNECT_FEATURE_KEY);
     } catch {
-      throw new ForbiddenException('Công ty chưa được bật tính năng Khách hàng (SVN Connect).');
+      throw new ForbiddenException('Công ty chưa được bật tính năng Khách hàng (ERP Connect).');
     }
     if (!staffCan(p, action)) throw new ForbiddenException('Bạn chưa được cấp quyền này.');
   }
@@ -159,7 +161,7 @@ export class ConnectStaffService {
     try {
       await this.limits.assertFeature(p.tenantId, CONNECT_FEATURE_KEY);
     } catch {
-      throw new ForbiddenException('Công ty chưa được bật tính năng Khách hàng (SVN Connect).');
+      throw new ForbiddenException('Công ty chưa được bật tính năng Khách hàng (ERP Connect).');
     }
     if (!staffHasAccess(p)) throw new ForbiddenException('Bạn chưa được cấp quyền này.');
   }
@@ -249,7 +251,8 @@ export class ConnectStaffService {
     // Tab: Của tôi = mình phụ trách, mình được mời vào, hội thoại riêng của mình, nhóm mình tham gia (chưa xong); Chờ nhận = hội thoại chính chưa ai phụ trách (chưa xong);
     // Đã xong = `resolved`; Tất cả = không lọc thêm.
     const memberSql = `EXISTS (SELECT 1 FROM connect_schema.participants mp WHERE mp.conversation_id = c.id AND mp.participant_type = 'staff' AND mp.participant_id = $1 AND mp.left_at IS NULL)`;
-    if (query.tab === 'mine') where.push(`c.status <> 'resolved' AND (c.assigned_user_id = $1 OR c.peer_staff_id = $1 OR ${memberSql})`);
+    // Nhóm đã giải tán rời khỏi "Của tôi" (vẫn ở "Tất cả" để đọc lại lịch sử).
+    if (query.tab === 'mine') where.push(`c.status <> 'resolved' AND c.dissolved_at IS NULL AND (c.assigned_user_id = $1 OR c.peer_staff_id = $1 OR ${memberSql})`);
     else if (query.tab === 'waiting') where.push(`c.status <> 'resolved' AND c.kind = 'direct' AND c.peer_staff_id IS NULL AND c.assigned_user_id IS NULL`);
     else if (query.tab === 'done') where.push(`c.status = 'resolved'`);
     return where;
@@ -313,7 +316,11 @@ export class ConnectStaffService {
    * khách mình đã Nhận; chuyển cho người khác thì thôi hiện), hoặc khách mình ĐƯỢC THÊM QUYỀN xem: được chia sẻ đích danh / chia sẻ cho đơn vị mình (còn hạn),
    * được thêm làm thành viên hội thoại; cộng hội thoại 1-1 riêng của mình với khách. Khách chỉ thấy nhờ mức chia sẻ "Toàn công ty"/"Phòng ban" hay Hộp thư chung
    * thì KHÔNG vào danh sách chat (vẫn ở màn Khách hàng). Không lọc trạng thái (bấm "Xong" vẫn còn như chat thường);
-   * khách đã bị xoá thì bỏ; hội thoại tự ẩn thì hiện lại khi có tin mới. Mới nhất trước, tối đa {@link CONNECT_CHAT_LIST_LIMIT}. Nhóm khách vẫn ở màn Khách hàng.
+   * khách đã bị xoá thì bỏ; hội thoại tự ẩn thì hiện lại khi có tin mới. Mới nhất trước, tối đa {@link CONNECT_CHAT_LIST_LIMIT}.
+   *
+   * NHÓM KHÁCH (luật 23/12): nhóm khách MÌNH LÀ THÀNH VIÊN cũng hiện ở đây (nhãn "Khách" + biểu tượng nhóm), đúng theo tập nhóm mà "Đánh dấu đã đọc tất cả" của
+   * danh sách chat đã tính (xem {@link readAll}). Dựa theo THÀNH VIÊN (không phải quyền `connect.group.manage`): người quản lý nhóm vẫn thấy mọi nhóm ở MÀN KHÁCH HÀNG,
+   * còn danh sách chat chỉ là nhóm của chính mình — không rò nhóm mình không tham gia. Nhóm đã giải tán vẫn hiện để đọc lại lịch sử (kèm dấu "Đã giải tán").
    */
   async chatList(p: StaffPrincipal): Promise<StaffConversation[]> {
     await this.requireAccess(p);
@@ -324,20 +331,42 @@ export class ConnectStaffService {
               ca.display_name AS customer_name, ca.status AS customer_status, ca.created_at AS customer_created_at, ca.last_seen_at AS customer_last_seen,
               ip.subject AS phone, (ip.verified_at IS NOT NULL) AS phone_verified, ca.verification AS customer_verification, ca.joined_at AS customer_joined_at, ca.share_level AS customer_share_level, 0 AS unread
          FROM connect_schema.conversations c ${store.CUSTOMER_JOIN}
-        WHERE c.kind = 'direct' AND c.dissolved_at IS NULL AND ca.status IS DISTINCT FROM 'deleted'
-          AND (c.assigned_user_id = $1 OR c.peer_staff_id = $1
-               OR EXISTS (SELECT 1 FROM connect_schema.participants mp WHERE mp.conversation_id = c.id AND mp.participant_type = 'staff' AND mp.participant_id = $1 AND mp.left_at IS NULL)
-               OR (c.peer_staff_id IS NULL AND EXISTS (SELECT 1 FROM connect_schema.customer_shares s WHERE s.customer_id = c.customer_id AND s.revoked_at IS NULL
-                     AND (s.expires_at IS NULL OR s.expires_at > now())
-                     AND ((s.grantee_type = 'user' AND s.grantee_id = $1::uuid) OR (s.grantee_type = 'unit' AND s.grantee_id = ANY($2::uuid[]))))))
+        WHERE ca.status IS DISTINCT FROM 'deleted'
+          AND (
+               -- Hội thoại 1-1 với khách: mình phụ trách / 1-1 riêng / được thêm làm thành viên / được chia sẻ quyền (đích danh hoặc theo đơn vị).
+               (c.kind = 'direct' AND c.dissolved_at IS NULL
+                AND (c.assigned_user_id = $1 OR c.peer_staff_id = $1
+                     OR EXISTS (SELECT 1 FROM connect_schema.participants mp WHERE mp.conversation_id = c.id AND mp.participant_type = 'staff' AND mp.participant_id = $1 AND mp.left_at IS NULL)
+                     OR (c.peer_staff_id IS NULL AND EXISTS (SELECT 1 FROM connect_schema.customer_shares s WHERE s.customer_id = c.customer_id AND s.revoked_at IS NULL
+                           AND (s.expires_at IS NULL OR s.expires_at > now())
+                           AND ((s.grantee_type = 'user' AND s.grantee_id = $1::uuid) OR (s.grantee_type = 'unit' AND s.grantee_id = ANY($2::uuid[])))))))
+               -- Nhóm khách: chỉ nhóm mình đang là thành viên (kể cả nhóm đã giải tán, để đọc lại lịch sử).
+               OR (c.kind = 'group'
+                   AND EXISTS (SELECT 1 FROM connect_schema.participants gp WHERE gp.conversation_id = c.id AND gp.participant_type = 'staff' AND gp.participant_id = $1 AND gp.left_at IS NULL))
+              )
         ORDER BY coalesce(c.last_message_at, c.created_at) DESC LIMIT ${CONNECT_CHAT_LIST_LIMIT}`,
       [p.userId, unitChain],
     );
     return this.toConversations(p, db, result.rows);
   }
 
+  /**
+   * "Đánh dấu đã đọc tất cả" của nhân viên: các hội thoại khách hiện trong DANH SÁCH CHAT của chính người đó (`chatList`: khách mình phụ trách / được giao / là thành viên,
+   * hội thoại 1-1 riêng) cộng các nhóm khách mình là thành viên. Chỉ đổi mốc đã đọc của chính người gọi.
+   */
+  async readAll(p: StaffPrincipal): Promise<{ count: number }> {
+    const ids = (await this.chatList(p)).map((c) => c.id);
+    const db = await this.databases.pool(p.tenantId);
+    const groups = await db.query<{ id: string }>(
+      `SELECT c.id FROM connect_schema.conversations c JOIN connect_schema.participants gp ON gp.conversation_id = c.id AND gp.participant_type = 'staff' AND gp.participant_id = $1 AND gp.left_at IS NULL
+        WHERE c.kind = 'group' ORDER BY coalesce(c.last_message_at, c.created_at) DESC LIMIT ${CONNECT_CHAT_LIST_LIMIT}`,
+      [p.userId],
+    );
+    return this.chat.readAll(p.tenantId, this.viewerOf(p), [...new Set([...ids, ...groups.rows.map((row) => row.id)])]);
+  }
+
   viewerOf(p: StaffPrincipal): Viewer {
-    return { type: 'staff', id: p.userId, name: p.displayName, groupAdmin: staffCan(p, CONNECT_PERMISSIONS.groupManage), scope: this.scopeActor(p) };
+    return { type: 'staff', id: p.userId, name: p.displayName, groupAdmin: staffCan(p, CONNECT_PERMISSIONS.groupManage), scope: this.scopeActor(p), recallLate: staffCan(p, CONNECT_MESSAGE_PERMISSIONS.recallLate) };
   }
 
   /** Cổng vào lõi chat cho nhân viên: tính năng bật + quyền xem hộp thư; hội thoại cụ thể do `chat.access` kiểm (nhóm: thành viên hoặc quản lý nhóm). */
@@ -351,12 +380,13 @@ export class ConnectStaffService {
     const labels = await store.labelsOf(db, rows.map((row) => row.id));
     const names = await store.staffNames(db, rows.map((row) => row.assigned_user_id).filter((id): id is string => Boolean(id)));
     const reach = await store.reachOf(db, rows.map((row) => row.customer_id).filter((id): id is string => Boolean(id)));
+    const passwords = await store.passwordAccounts(db, rows.map((row) => row.customer_id ?? ''));
     const out: StaffConversation[] = [];
     for (const row of rows) {
       const view = base.get(row.id);
       if (!view) continue;
       const customer: StaffCustomer | null = row.customer_id
-        ? store.staffCustomerDto({ id: row.customer_id, display_name: row.customer_name ?? 'Khách', status: (row.customer_status as StaffCustomer['status']) ?? 'active', created_at: row.customer_created_at ?? row.created_at, last_seen_at: row.customer_last_seen ?? null, phone: row.phone, phone_verified: row.phone_verified, verification: row.customer_verification as 'guest' | 'verified' | null, joined_at: row.customer_joined_at, reach: reach.get(row.customer_id), share_level: row.peer_staff_id ? 'private' : row.customer_share_level, owner_user_id: row.assigned_user_id, owner_name: row.assigned_user_id ? (names.get(row.assigned_user_id) ?? null) : null, can_share: row.peer_staff_id ? false : this.canShareCustomer(p, row.assigned_user_id) })
+        ? store.staffCustomerDto({ id: row.customer_id, display_name: row.customer_name ?? 'Khách', status: (row.customer_status as StaffCustomer['status']) ?? 'active', created_at: row.customer_created_at ?? row.created_at, last_seen_at: row.customer_last_seen ?? null, phone: row.phone, phone_verified: row.phone_verified, verification: row.customer_verification as 'guest' | 'verified' | null, joined_at: row.customer_joined_at, reach: reach.get(row.customer_id), share_level: row.peer_staff_id ? 'private' : row.customer_share_level, owner_user_id: row.assigned_user_id, owner_name: row.assigned_user_id ? (names.get(row.assigned_user_id) ?? null) : null, can_share: row.peer_staff_id ? false : this.canShareCustomer(p, row.assigned_user_id), has_password: passwords.has(row.customer_id) })
         : null;
       out.push({ ...view, status: row.status, customer, assignedUserId: row.assigned_user_id, assignedName: row.assigned_user_id ? (names.get(row.assigned_user_id) ?? null) : null, labels: labels.get(row.id) ?? [] });
     }
@@ -503,6 +533,7 @@ export class ConnectStaffService {
     const rows = result.rows as Array<Parameters<typeof store.staffCustomerDto>[0] & { owner_user_id: string | null }>;
     const reach = await store.reachOf(db, rows.map((row) => row.id));
     const links = await store.linkStates(db, rows.map((row) => row.id));
+    const passwords = await store.passwordAccounts(db, rows.map((row) => row.id));
     const names = await store.staffNames(db, rows.map((row) => row.owner_user_id).filter((id): id is string => Boolean(id)));
     // Tìm rộng (quyền nhắn riêng): khách NGOÀI phạm vi chỉ trả đủ để nhắn (id, tên hiển thị); không lộ người phụ trách, mức chia sẻ, số điện thoại hay khả năng liên lạc.
     const inScope = wide ? await this.chat.scope.visibleCustomerIds(db, await this.scopeCtx(p), rows.map((row) => row.id)) : null;
@@ -510,7 +541,7 @@ export class ConnectStaffService {
       if (inScope && !inScope.has(row.id)) {
         return store.staffCustomerDto({ id: row.id, display_name: row.display_name, status: row.status, created_at: row.created_at, last_seen_at: null, phone: null, phone_verified: false, verification: row.verification, joined_at: row.joined_at, share_level: 'private', owner_user_id: null, owner_name: null, can_share: false });
       }
-      return store.staffCustomerDto({ ...row, reach: reach.get(row.id), link: links.get(row.id), owner_name: row.owner_user_id ? (names.get(row.owner_user_id) ?? null) : null, can_share: this.canShareCustomer(p, row.owner_user_id) });
+      return store.staffCustomerDto({ ...row, reach: reach.get(row.id), link: links.get(row.id), owner_name: row.owner_user_id ? (names.get(row.owner_user_id) ?? null) : null, can_share: this.canShareCustomer(p, row.owner_user_id), has_password: passwords.has(row.id) });
     });
   }
 
@@ -620,7 +651,7 @@ export class ConnectStaffService {
         await writeNotice(db, p.tenantId, { conversationId: group.id, kind: 'added', actorName: p.displayName, groupTitle: group.title, text: `${p.displayName} đã thêm bạn vào nhóm "${group.title ?? 'trao đổi'}"`, customerRecipientIds: [account.id] });
       }
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'customer.precreate', targetType: 'customer', targetId: account.id, detail: { invitationId: invitation.id, groups: groupIds.length } });
-      return { accountId: account.id, conversationId: direct.id };
+      return { accountId: account.id, conversationId: direct.id, shortCode: invitation.short_code };
     });
     let messageSent = true;
     if (firstMessage) {
@@ -631,7 +662,7 @@ export class ConnectStaffService {
       }
     }
     const [customer] = await this.customerRows(p, await this.databases.pool(p.tenantId), null, [created.accountId], true);
-    return { customer, conversationId: created.conversationId, code, path: `/${tenantCode}/moi/${code}`, messageSent };
+    return { customer, conversationId: created.conversationId, code, path: `/${tenantCode}/moi/${code}`, shortCode: created.shortCode, messageSent };
   }
 
   /**
@@ -662,7 +693,7 @@ export class ConnectStaffService {
     }
     const zalo = phone ? await this.autoZalo(p, created.customer.id, phone, created.customer.displayName, created.path, !name) : 'off';
     await this.databases.transaction(p.tenantId, (tx) => store.audit(tx, { actorType: 'staff', actorId: p.userId, action: 'customer.quick-invite', targetType: 'customer', targetId: created.customer.id, detail: { outcome: 'created', zalo } }));
-    return { outcome: 'created', conversationId: created.conversationId, conversation: await this.conversation(p, created.conversationId), path: created.path, zalo };
+    return { outcome: 'created', conversationId: created.conversationId, conversation: await this.conversation(p, created.conversationId), path: created.path, shortCode: created.shortCode ?? null, zalo };
   }
 
   /** SĐT đã là khách: mở lại / cấp link mới (xem `quickInvite`). */
@@ -688,18 +719,23 @@ export class ConnectStaffService {
     // Chưa vào lần nào (khách vãng lai chờ tham gia): cấp link mới. Đã vào: mở trò chuyện là nhắn được, kèm "link vào lại" dùng một lần (khách mất phiên/đổi máy
     // vẫn vào lại ĐÚNG tài khoản cũ); link này KHÔNG tự gửi Zalo (nhân viên chỉ gõ số để mở trò chuyện thì khách không bị nhắn), nhân viên tự đưa QR/link khi cần.
     let path: string | null = null;
+    let shortCode: string | null = null;
     let zalo: QuickInviteZalo = 'off';
     let outcome: QuickInviteResponse['outcome'];
     if (account.verification === 'guest' && !account.joined_at) {
-      path = (await this.resendLink(p, customerId, tenantCode)).path;
+      const link = await this.resendLink(p, customerId, tenantCode);
+      path = link.path;
+      shortCode = link.shortCode ?? null;
       zalo = await this.autoZalo(p, customerId, phone, account.display_name, path, false);
       outcome = 'relinked';
     } else {
-      path = (await this.reentryLink(p, customerId, tenantCode)).path;
+      const link = await this.reentryLink(p, customerId, tenantCode);
+      path = link.path;
+      shortCode = link.shortCode ?? null;
       outcome = 'reentry';
     }
     await this.databases.transaction(p.tenantId, (tx) => store.audit(tx, { actorType: 'staff', actorId: p.userId, action: 'customer.quick-invite', targetType: 'customer', targetId: customerId, detail: { outcome, zalo } }));
-    return { outcome, conversationId, conversation: await this.conversation(p, conversationId), path, zalo };
+    return { outcome, conversationId, conversation: await this.conversation(p, conversationId), path, shortCode, zalo };
   }
 
   /**
@@ -756,7 +792,7 @@ export class ConnectStaffService {
     await this.require(p, CONNECT_PERMISSIONS.inviteManage);
     const id = requireUuid(customerId, 'Mã khách');
     const code = randomToken(24);
-    await this.databases.transaction(p.tenantId, async (db) => {
+    const shortCode = await this.databases.transaction(p.tenantId, async (db) => {
       const account = await store.accountById(db, id);
       if (!account || account.status === 'deleted') throw new NotFoundException('Không tìm thấy khách.');
       if (account.status !== 'active') throw new ConflictException('Khách đã bị chặn hoặc đã rời.');
@@ -774,8 +810,9 @@ export class ConnectStaffService {
         expiresAt: new Date(Date.now() + PERSONAL_LINK_HOURS * 3_600_000), maxUses: null, createdBy: p.userId, inviteeName: anonymous ? null : account.display_name, inviteePhone: phone || null, shared: false, accountId: id,
       });
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'customer.resend-link', targetType: 'customer', targetId: id, detail: { invitationId: invitation.id } });
+      return invitation.short_code;
     });
-    return { code, path: `/${tenantCode}/moi/${code}` };
+    return { code, path: `/${tenantCode}/moi/${code}`, shortCode };
   }
 
   /**
@@ -802,7 +839,7 @@ export class ConnectStaffService {
         expiresAt, maxUses: 1, createdBy: p.userId, inviteeName: row.display_name, inviteePhone: (await store.accountPhone(db, id)) || null, shared: false, accountId: id,
       });
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'customer.reentry-link', targetType: 'customer', targetId: id, detail: { invitationId: invitation.id } });
-      return row;
+      return { ...row, shortCode: invitation.short_code };
     });
     const path = `/${tenantCode}/moi/${code}`;
     let zalo: QuickInviteZalo = 'off';
@@ -810,7 +847,7 @@ export class ConnectStaffService {
       const phone = await store.accountPhone(await this.databases.pool(p.tenantId), id);
       if (phone) zalo = await this.autoZalo(p, id, phone, account.display_name, path, false);
     }
-    return { code, path, expiresAt: expiresAt.toISOString(), zalo };
+    return { code, path, expiresAt: expiresAt.toISOString(), zalo, shortCode: account.shortCode };
   }
 
   async setCustomerStatus(p: StaffPrincipal, customerId: string, status: unknown): Promise<void> {
@@ -843,6 +880,8 @@ export class ConnectStaffService {
       const groupId = await store.createGroup(db, { title, createdBy: p.userId });
       for (const sid of staffIds) await store.addParticipant(db, groupId, 'staff', sid, sid === p.userId ? 'owner' : 'member');
       for (const cid of customerIds) await store.addParticipant(db, groupId, 'customer', cid);
+      // Lưu vết "được thêm bởi <nhân viên>" cho cây người mời (phần W3).
+      await afterMembersAdded(db, { id: groupId, group_settings: {} }, [...staffIds.map((sid) => ({ type: 'staff' as const, id: sid })), ...customerIds.map((cid) => ({ type: 'customer' as const, id: cid }))], { kind: 'staff', id: p.userId }, { applyHideHistory: false });
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'group.create', targetType: 'conversation', targetId: groupId, detail: { staff: staffIds.length, customers: customerIds.length } });
       await writeChanged(db, p.tenantId, { conversationId: groupId, change: 'members', actorType: 'staff', actorId: p.userId, customerRecipientIds: customerIds });
       if (customerIds.length > 0) await writeNotice(db, p.tenantId, { conversationId: groupId, kind: 'added', actorName: p.displayName, groupTitle: title, text: `${p.displayName} đã thêm bạn vào nhóm "${title}"`, customerRecipientIds: customerIds });
@@ -868,6 +907,7 @@ export class ConnectStaffService {
     await this.require(p, CONNECT_PERMISSIONS.groupManage);
     const conversation = await this.conversationFor(p, id, 'write');
     if (conversation.kind !== 'group') throw new ConflictException('Chỉ sửa được nhóm.');
+    this.chat.assertActive({ conversation });
     const addStaff = Array.isArray(body?.addStaffUserIds) ? body.addStaffUserIds.map((x) => requireUuid(x, 'Mã nhân viên')) : [];
     const addCustomers = Array.isArray(body?.addCustomerIds) ? body.addCustomerIds.map((x) => requireUuid(x, 'Mã khách')) : [];
     const remove = Array.isArray(body?.removeMembers)
@@ -890,6 +930,8 @@ export class ConnectStaffService {
       for (const sid of addStaff) await store.addParticipant(db, conversation.id, 'staff', sid);
       const newlyAdded: string[] = [];
       for (const cid of addCustomers) if (await store.addParticipant(db, conversation.id, 'customer', cid)) newlyAdded.push(cid);
+      // Vết người thêm + "ẩn lịch sử cũ với người mới" nếu nhóm bật (phần W3).
+      await afterMembersAdded(db, conversation, [...addStaff.map((sid) => ({ type: 'staff' as const, id: sid })), ...newlyAdded.map((cid) => ({ type: 'customer' as const, id: cid }))], { kind: 'staff', id: p.userId });
       if (newlyAdded.length > 0) await writeNotice(db, p.tenantId, { conversationId: conversation.id, kind: 'added', actorName: p.displayName, groupTitle: conversation.title, text: `${p.displayName} đã thêm bạn vào nhóm "${conversation.title ?? 'trao đổi'}"`, customerRecipientIds: newlyAdded });
       for (const member of remove) await store.removeParticipant(db, conversation.id, member.type, member.id);
       const customers = (await store.activeParticipants(db, conversation.id)).filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);
@@ -931,6 +973,7 @@ export class ConnectStaffService {
         groupId = requireUuid(body?.groupConversationId, 'Mã nhóm');
         const group = await store.conversationById(db, groupId);
         if (!group || group.kind !== 'group') throw new NotFoundException('Không tìm thấy nhóm.');
+        this.chat.assertActive({ conversation: group });
         // Link nhóm mời người ngoài vào: chỉ trưởng/phó nhóm hoặc người quản lý nhóm tạo được (thành viên thường thì không).
         const role: string | null = (await store.activeParticipants(db, groupId)).find((m) => m.participant_type === 'staff' && m.participant_id === p.userId)?.role ?? null;
         if (!staffCan(p, CONNECT_PERMISSIONS.groupManage) && role !== 'owner' && role !== 'deputy') throw new NotFoundException('Không tìm thấy nhóm.');
@@ -950,7 +993,7 @@ export class ConnectStaffService {
       return inserted;
     });
     const path = kind === 'group' ? `/${tenantCode}/nhom/${code}` : shared ? `/${tenantCode}/chung/${code}` : `/${tenantCode}/moi/${code}`;
-    return { invitation: store.invitationDto(row), code, path };
+    return { invitation: store.invitationDto(row), code, path, shortCode: row.short_code };
   }
 
   async revokeInvitation(p: StaffPrincipal, id: string): Promise<void> {
@@ -978,7 +1021,10 @@ export class ConnectStaffService {
           `SELECT created_at FROM connect_schema.customer_invitations WHERE id = $1 AND revoked_at IS NULL AND expires_at > now() AND shared`,
           [row.company_link_invitation_id],
         );
-        if (current.rows[0]) return { path: `/${tenantCode}/chung/${row.company_link_code}`, createdAt: store.iso(current.rows[0].created_at) as string };
+        if (current.rows[0]) {
+          const shortCode = await store.invitationShortCode(db, row.company_link_invitation_id, sha256(row.company_link_code));
+          return { path: `/${tenantCode}/chung/${row.company_link_code}`, createdAt: store.iso(current.rows[0].created_at) as string, shortCode };
+        }
       }
       if (row.company_link_invitation_id) await db.query(`UPDATE connect_schema.customer_invitations SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, [row.company_link_invitation_id]);
       const code = randomToken(24);
@@ -988,7 +1034,7 @@ export class ConnectStaffService {
       });
       await db.query(`UPDATE connect_schema.settings SET company_link_code = $1, company_link_invitation_id = $2, updated_by = $3, updated_at = now() WHERE id = 1`, [code, inserted.id, p.userId]);
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: rotate ? 'company-link.rotate' : 'company-link.create', targetType: 'invitation', targetId: inserted.id });
-      return { path: `/${tenantCode}/chung/${code}`, createdAt: store.iso(inserted.created_at) as string };
+      return { path: `/${tenantCode}/chung/${code}`, createdAt: store.iso(inserted.created_at) as string, shortCode: inserted.short_code };
     });
   }
 
@@ -996,6 +1042,7 @@ export class ConnectStaffService {
 
   async initiateAttachment(p: StaffPrincipal, id: string, input: { fileName?: unknown; contentType?: unknown; sizeBytes?: unknown }): Promise<InitiateAttachmentResponse> {
     const conversation = await this.conversationFor(p, id, 'write');
+    this.chat.assertActive({ conversation });
     const fileName = cleanFileName(input?.fileName);
     if (!fileName) throw new BadRequestException('Tên tệp không hợp lệ.');
     const contentType = typeof input?.contentType === 'string' ? input.contentType.toLowerCase().split(';')[0].trim() : '';
@@ -1058,6 +1105,8 @@ export class ConnectStaffService {
     const attachment = await store.attachmentById(db, id);
     if (!attachment || !attachment.completed || !attachment.message_id) throw new NotFoundException('Không tìm thấy tệp.');
     await this.conversationFor(p, attachment.conversation_id);
+    // Tệp của tin khách đã tự xoá: nhân viên chỉ thấy dòng "Tin đã tự xoá", không tải được tệp (tệp vẫn giữ trong kho cho kiểm toán).
+    if (await this.chat.privacy.expired(p.tenantId, db, attachment.message_id)) throw new NotFoundException('Không tìm thấy tệp.');
     const scan = await db.query<{ scan_status: string }>(`SELECT scan_status FROM connect_schema.attachments WHERE id = $1`, [id]);
     if (scan.rows[0]?.scan_status === 'infected') throw new ForbiddenException('Tệp bị chặn vì không an toàn.');
     const url = await this.storage.createDownloadUrl(attachment.storage_key, DOWNLOAD_TTL_SECONDS, {
@@ -1105,6 +1154,8 @@ export class ConnectStaffService {
       zaloNoticeDailyMax: body?.zaloNoticeDailyMax === undefined ? current.zaloNoticeDailyMax : Math.min(Math.max(Math.floor(Number(body.zaloNoticeDailyMax)), 0), 100_000),
       welcomeEnabled: typeof body?.welcomeEnabled === 'boolean' ? body.welcomeEnabled : current.welcomeEnabled,
       welcomeMessage: typeof body?.welcomeMessage === 'string' ? cleanMessageText(body.welcomeMessage, 1000) : current.welcomeMessage,
+      customerAutoDeleteAllowed: typeof body?.customerAutoDeleteAllowed === 'boolean' ? body.customerAutoDeleteAllowed : (current.customerAutoDeleteAllowed ?? true),
+      customerExportAllowed: typeof body?.customerExportAllowed === 'boolean' ? body.customerExportAllowed : (current.customerExportAllowed ?? true),
     };
     if (!Number.isFinite(next.zaloNoticeDailyMax)) throw new BadRequestException('Số tin Zalo mỗi ngày không hợp lệ.');
     const welcomeChanged = next.welcomeEnabled !== current.welcomeEnabled || next.welcomeMessage !== current.welcomeMessage;
@@ -1118,6 +1169,11 @@ export class ConnectStaffService {
       if (welcomeChanged) {
         if (!('welcome_enabled' in ((await settingsRow(db)) ?? {}))) throw new ConflictException('Máy chủ chưa cập nhật CSDL cho tin chào (migration 0066). Vui lòng thử lại sau.');
         await db.query(`UPDATE connect_schema.settings SET welcome_enabled = $1, welcome_message = $2 WHERE id = 1`, [next.welcomeEnabled, next.welcomeMessage]);
+      }
+      // Cho khách tự xoá tin / xuất PDF (migration core 0073): DB chưa có cột thì báo rõ, không lặng lẽ bỏ qua.
+      if (next.customerAutoDeleteAllowed !== current.customerAutoDeleteAllowed || next.customerExportAllowed !== current.customerExportAllowed) {
+        if (!('customer_auto_delete_allowed' in ((await settingsRow(db)) ?? {}))) throw new ConflictException('Máy chủ chưa cập nhật CSDL cho tuỳ chọn riêng tư của khách (migration 0073). Vui lòng thử lại sau.');
+        await db.query(`UPDATE connect_schema.settings SET customer_auto_delete_allowed = $1, customer_export_allowed = $2 WHERE id = 1`, [next.customerAutoDeleteAllowed, next.customerExportAllowed]);
       }
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'settings.update', targetType: 'settings', detail: { ...next } });
     });
@@ -1273,6 +1329,8 @@ export class ConnectStaffService {
     const names = await store.staffNames(db, [...colleagues, conversation?.assigned_user_id ?? '', ...audit.rows.map((r) => r.actor_id ?? '')]);
     return {
       shareLevel: level,
+      /** Khách đã đặt mật khẩu đăng nhập (số + mật khẩu) ở doanh nghiệp này: "Cấp lại link vào" là cách khách đặt lại khi quên. */
+      hasPassword: (await store.passwordAccounts(db, [id])).has(id),
       ownerUserId: conversation?.assigned_user_id ?? null,
       ownerName: conversation?.assigned_user_id ? (names.get(conversation.assigned_user_id) ?? null) : null,
       canShare: this.canShareCustomer(p, conversation?.assigned_user_id ?? null),

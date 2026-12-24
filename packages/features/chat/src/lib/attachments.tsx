@@ -440,7 +440,7 @@ export function ImageLightbox({
   url: string;
   attachment: ChatAttachmentView;
   onClose: () => void;
-  /** Tải ảnh về khi ảnh không thuộc chat nội bộ (vd khách hàng SVN Connect); mặc định tải qua API tệp chat nội bộ. */
+  /** Tải ảnh về khi ảnh không thuộc chat nội bộ (vd khách hàng ERP Connect); mặc định tải qua API tệp chat nội bộ. */
   download?: (attachment: ChatAttachmentView) => Promise<void>;
   onSetGroupAvatar?: SetGroupAvatar;
   /** Trả lời ĐÚNG ảnh đang xem (ảnh của tin đã mở màn xem) ngay trong màn xem ảnh (như Zalo); bấm xong đóng màn xem. */

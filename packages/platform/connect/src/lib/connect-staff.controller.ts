@@ -1,9 +1,11 @@
-import type { ReactChatMessageRequest, SendChatMessageRequest, UpdateChatConversationRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
+import type { ReactChatMessageRequest, SendChatMessageRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
 import type { CreateChatPollRequest, SaveChatNoteRequest, UpdateChatGroupSettingsRequest } from '@enterprise-platform/contracts-chat';
-import type { ConnectScopeSettings, CreateCustomerBody, CreateInvitationBody, InviteColleaguesBody, QuickInviteBody, ShareCustomerBody } from '@enterprise-platform/contracts-connect';
+import type { ConnectScopeSettings, CreateCustomerBody, CreateInvitationBody, InviteColleaguesBody, QuickInviteBody, ShareCustomerBody, UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
 import { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
+import { staffForwardFrom } from './connect-crm-client.js';
+import { ConnectCrmService } from './connect-crm.service.js';
 import { ConnectStaffService, type InboxQuery, type StaffPrincipal } from './connect-staff.service.js';
 
 const NO_STORE = 'no-store';
@@ -18,6 +20,7 @@ export class ConnectStaffController {
   constructor(
     @Inject(TenantCoreAccess) private readonly access: TenantCoreAccess,
     @Inject(ConnectStaffService) private readonly staff: ConnectStaffService,
+    @Inject(ConnectCrmService) private readonly crm: ConnectCrmService,
   ) {}
 
   private async reader(request: Request): Promise<StaffPrincipal & { tenantSlug: string }> {
@@ -49,6 +52,13 @@ export class ConnectStaffController {
   async conversations(@Req() request: Request, @Query() query: InboxQuery) {
     const items = await this.staff.conversations(await this.reader(request), query);
     return { items, unreadTotal: items.filter((c) => !c.muted).reduce((n, c) => n + c.unreadCount, 0) };
+  }
+
+  /** "Đánh dấu đã đọc tất cả" (mirror khách và chat nội bộ): hội thoại khách trong danh sách chat của chính người gọi + nhóm khách mình là thành viên. `{ count }`. */
+  @Post('chat/conversations/read-all')
+  @HttpCode(200)
+  async readAll(@Req() request: Request) {
+    return this.staff.readAll(await this.writer(request));
   }
 
   /** Hội thoại khách hiện trong danh sách chat NỘI BỘ của nhân viên (web, mobile): khách mình mời/phụ trách, hội thoại mình là thành viên. */
@@ -153,7 +163,7 @@ export class ConnectStaffController {
   }
 
   @Patch('chat/conversations/:id')
-  async updateConversation(@Req() request: Request, @Param('id') id: string, @Body() body: UpdateChatConversationRequest) {
+  async updateConversation(@Req() request: Request, @Param('id') id: string, @Body() body: UpdateConnectConversationRequest) {
     const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
     return chat.updatePrefs(tenantId, viewer, id, body);
   }
@@ -170,6 +180,33 @@ export class ConnectStaffController {
   async deleteConversation(@Req() request: Request, @Param('id') id: string): Promise<void> {
     const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
     await chat.clear(tenantId, viewer, id, true);
+  }
+
+  /** Rời nhóm khách mình là thành viên (204). Trưởng nhóm phải nhường quyền trước: 409. */
+  @Post('chat/conversations/:id/leave')
+  @HttpCode(204)
+  async leave(@Req() request: Request, @Param('id') id: string): Promise<void> {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    await chat.groups.leave(tenantId, viewer, id);
+  }
+
+  /** Trưởng nhóm giải tán nhóm (204): lịch sử còn đọc được, không ai gửi tin được nữa. */
+  @Post('chat/conversations/:id/dissolve')
+  @HttpCode(204)
+  async dissolve(@Req() request: Request, @Param('id') id: string): Promise<void> {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    await chat.groups.dissolve(tenantId, viewer, id);
+  }
+
+  /**
+   * Ai nhận "đang gõ" khi nhân viên gõ (realtime-api gọi bằng cookie `ep_access` của chính nhân viên, như `call-target`): quyền và phạm vi như mọi đường đọc, ngoài phạm vi 404.
+   * Không phải API cho giao diện.
+   */
+  @Get('chat/conversations/:id/typing-recipients')
+  @Header('Cache-Control', NO_STORE)
+  async typingRecipients(@Req() request: Request, @Param('id') id: string) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.reader(request));
+    return chat.staffTypingAudience(tenantId, viewer, id);
   }
 
   @Patch('chat/messages/:id')
@@ -418,7 +455,11 @@ export class ConnectStaffController {
   @Header('Cache-Control', NO_STORE)
   async quickInvite(@Req() request: Request, @Body() body: QuickInviteBody) {
     const principal = await this.writer(request);
-    return this.staff.quickInvite(principal, body, principal.tenantSlug);
+    // Mời gắn sẵn khách hàng CRM (mẫu màn 1): kiểm liên kết TRƯỚC khi tạo khách, ghi lên tài khoản + lời mời sau khi mời xong.
+    const crm = body?.crm ? await this.crm.validateLink(principal, staffForwardFrom(request), body.crm) : null;
+    const result = await this.staff.quickInvite(principal, body, principal.tenantSlug);
+    if (crm && result.conversation.customer) await this.crm.applyInviteLink(principal, result.conversation.customer.id, crm);
+    return result;
   }
 
   /** "Nhắn tin" / "Nhắn riêng": mở hoặc tạo hội thoại riêng với khách và trả hội thoại. */
@@ -514,7 +555,10 @@ export class ConnectStaffController {
   @Header('Cache-Control', NO_STORE)
   async createInvitation(@Req() request: Request, @Body() body: CreateInvitationBody) {
     const principal = await this.writer(request);
-    return this.staff.createInvitation(principal, body, principal.tenantSlug);
+    const crm = body?.crm ? await this.crm.validateLink(principal, staffForwardFrom(request), body.crm) : null;
+    const result = await this.staff.createInvitation(principal, body, principal.tenantSlug);
+    if (crm) await this.crm.applyInvitationLink(principal, result.invitation.id, crm);
+    return result;
   }
 
   @Delete('invitations/:id')

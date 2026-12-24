@@ -158,7 +158,7 @@ export function matchesStatusFilter(row: MaintenanceMatrixRow, draft: Draft, fil
   }
 }
 
-const PRIORITY_RANK: Readonly<Record<MaintenancePriority, number>> = { Low: 1, Normal: 2, High: 3 };
+const PRIORITY_RANK: Readonly<Record<MaintenancePriority, number>> = { Low: 1, Normal: 2, High: 3, Emergency: 4 };
 
 /** Thứ hạng để sắp xếp mức ưu tiên: thấp, thường, cao. */
 export function priorityRank(priority: MaintenancePriority): number {

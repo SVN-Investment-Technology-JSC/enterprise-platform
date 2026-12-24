@@ -28,6 +28,7 @@ import { Button } from './ui/button';
 import { IncidentForm } from './components/incident-form';
 import { describeIncidentOutcome, incidentAssets } from './incident-outcome';
 import { FrequencyCatalogEditor } from './components/frequency-catalog-editor';
+import { IncidentSlaEditor } from './components/incident-sla-editor';
 import { MaintenanceHistory } from './components/maintenance-history';
 import { MaintenanceOccurrences, type OccurrencePreset } from './components/maintenance-occurrences';
 import { MaintenanceSchedulesTable } from './components/maintenance-schedules';
@@ -791,6 +792,19 @@ export function MaintenanceScreen() {
                         Đang tải danh mục tần suất… Nếu chờ lâu không thấy, hãy tải lại trang.
                       </p>
                     ),
+                },
+                {
+                  id: 'incident-sla',
+                  label: 'SLA sự cố',
+                  description:
+                    'Hạn phản hồi và hạn xử lý của sự cố theo mức ưu tiên (sự cố từ chat khách hàng hiện "SLA còn …" trên thẻ phiếu). Áp cho sự cố ghi nhận sau khi lưu.',
+                  render: () => (
+                    <IncidentSlaEditor
+                      entry={settings?.['incident.sla']}
+                      disabled={!canManage}
+                      onSaved={(saved) => settings && setSettings({ ...settings, 'incident.sla': saved })}
+                    />
+                  ),
                 },
               ]}
               activeSectionId={settingsSection}

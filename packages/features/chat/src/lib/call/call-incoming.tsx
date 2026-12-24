@@ -101,7 +101,7 @@ export function IncomingCallDialog({
   useRingtone(true);
   const { call } = incoming;
   const caller = nameOf(call.initiatorId);
-  // Khách SVN Connect gọi: nhiều nhân viên cùng đổ chuông nhưng đây là cuộc 1-1 với khách.
+  // Khách ERP Connect gọi: nhiều nhân viên cùng đổ chuông nhưng đây là cuộc 1-1 với khách.
   const others = call.connect ? 0 : call.participants.length - 2;
   const kind = call.media === 'video' ? 'video' : 'thoại';
   return (

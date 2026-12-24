@@ -43,7 +43,7 @@ export interface FeatureDefinition {
   readonly enforced: boolean;
   /**
    * Giá trị khi gói, ghi đè tenant và mặc định hệ thống đều chưa nói gì. Bỏ trống = bật (như mọi tính năng cũ). `false` cho tính
-   * năng phải được bật tường minh cho từng tenant hoặc gói (SVN Connect: chi phí OTP, mở cổng ra Internet; Google Drive cá nhân:
+   * năng phải được bật tường minh cho từng tenant hoặc gói (ERP Connect: chi phí OTP, mở cổng ra Internet; Google Drive cá nhân:
    * tích hợp bên ngoài); gói "không giới hạn mặc định" cũng không tự bật.
    */
   readonly defaultEnabled?: boolean;
@@ -151,7 +151,7 @@ export const LIMIT_RESOURCES: readonly LimitResourceDefinition[] = [
   },
   {
     key: 'connect_customers_total',
-    label: 'Số khách trong SVN Connect',
+    label: 'Số khách trong ERP Connect',
     description: 'Tài khoản khách (chưa xoá) của kênh chat với khách hàng. Đăng ký khách mới bị chặn khi hết suất.',
     unit: 'khách',
     kind: 'count',
@@ -162,7 +162,7 @@ export const LIMIT_RESOURCES: readonly LimitResourceDefinition[] = [
   },
   {
     key: 'connect_otp_day',
-    label: 'Mã OTP gửi mỗi ngày (SVN Connect)',
+    label: 'Mã OTP gửi mỗi ngày (ERP Connect)',
     description: 'Số mã OTP gửi cho khách của công ty trong ngày (giờ Việt Nam). SVN trả phí tin Zalo nên cần giới hạn theo công ty.',
     unit: 'mã / ngày',
     kind: 'flow',
@@ -173,7 +173,7 @@ export const LIMIT_RESOURCES: readonly LimitResourceDefinition[] = [
   },
   {
     key: 'connect_otp_month',
-    label: 'Mã OTP gửi mỗi tháng (SVN Connect)',
+    label: 'Mã OTP gửi mỗi tháng (ERP Connect)',
     description: 'Số mã OTP gửi cho khách của công ty trong tháng dương lịch (giờ Việt Nam).',
     unit: 'mã / tháng',
     kind: 'flow',
@@ -184,7 +184,7 @@ export const LIMIT_RESOURCES: readonly LimitResourceDefinition[] = [
   },
   {
     key: 'connect_file_max_mb',
-    label: 'Dung lượng tối đa mỗi tệp khách gửi (SVN Connect)',
+    label: 'Dung lượng tối đa mỗi tệp khách gửi (ERP Connect)',
     description: 'Trần dung lượng của MỘT tệp trong hội thoại với khách (MB). Không giới hạn thì dùng trần của hệ thống.',
     unit: 'MB / tệp',
     kind: 'size',
@@ -195,7 +195,7 @@ export const LIMIT_RESOURCES: readonly LimitResourceDefinition[] = [
   },
   {
     key: 'connect_storage_mb',
-    label: 'Dung lượng tệp của kênh khách (SVN Connect)',
+    label: 'Dung lượng tệp của kênh khách (ERP Connect)',
     description: 'Tổng dung lượng tệp trong các hội thoại với khách (MB), cộng chung vào dung lượng của công ty.',
     unit: 'MB',
     kind: 'size',
@@ -244,7 +244,7 @@ export const LIMIT_FEATURES: readonly FeatureDefinition[] = [
   },
   {
     key: 'feature.connect',
-    label: 'SVN Connect (chat với khách hàng)',
+    label: 'ERP Connect (chat với khách hàng)',
     description: 'Cổng khách hàng, mời khách bằng link/QR, hộp thư khách và nhóm chat với khách. Mặc định TẮT, bật cho từng công ty.',
     group: 'communication',
     moduleKey: null,

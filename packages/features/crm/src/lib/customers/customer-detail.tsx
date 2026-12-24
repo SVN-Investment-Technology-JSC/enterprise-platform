@@ -7,7 +7,7 @@ import {
   type OpportunitySummary,
 } from '@enterprise-platform/contracts-crm';
 import { toast } from '@enterprise-platform/shared-ui';
-import { Building2, Mail, MapPin, Pencil, Phone, Plus, Receipt, Star, Target, Trash2, UserRound, Users } from 'lucide-react';
+import { Building2, Mail, MapPin, MessageSquare, Pencil, Phone, Plus, Receipt, Star, Target, Trash2, UserRound, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityPanel } from '../activities/activity-panel';
 import { CustomerMailPanel } from './customer-mail-panel';
@@ -223,16 +223,22 @@ export function CustomerDetail({
           </>
         }
         actions={
-          canWrite ? (
-            <>
-              <button type="button" className={styles.buttonGhost} onClick={() => setEditing(true)}>
-                <Pencil size={14} /> Sửa thông tin
-              </button>
-              <button type="button" className={styles.buttonPrimary} onClick={() => setCreatingOpportunity(true)}>
-                <Plus size={15} /> Thêm dự án bán hàng
-              </button>
-            </>
-          ) : null
+          <>
+            {/* ERP Connect (W4): bảng điều khiển đa đơn + chat với khách đã gắn (trang Khách hàng của ERP; quyền và phạm vi kiểm ở máy chủ). */}
+            <a className={styles.buttonGhost} href={`/customers?crm=${encodeURIComponent(customer.id)}`} title="Bảng điều khiển đơn hàng và chat với khách (ERP Connect)">
+              <MessageSquare size={14} /> Đơn hàng &amp; chat
+            </a>
+            {canWrite ? (
+              <>
+                <button type="button" className={styles.buttonGhost} onClick={() => setEditing(true)}>
+                  <Pencil size={14} /> Sửa thông tin
+                </button>
+                <button type="button" className={styles.buttonPrimary} onClick={() => setCreatingOpportunity(true)}>
+                  <Plus size={15} /> Thêm dự án bán hàng
+                </button>
+              </>
+            ) : null}
+          </>
         }
       />
       <DetailLayout main={main} aside={<CustomerAside customer={customer} onShowContacts={() => setTab('contacts')} />} />

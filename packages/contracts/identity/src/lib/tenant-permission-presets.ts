@@ -13,7 +13,7 @@ export type TenantActionTier = 'basic' | 'advanced';
  * trung vào ~100 hành động cốt lõi hàng ngày.
  */
 export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAction>([
-  // SVN Connect: cấp qua gói chọn nhanh "Khách hàng (Connect)"; giữ ở nhóm nâng cao để không vượt trần số action cơ bản.
+  // ERP Connect: cấp qua gói chọn nhanh "Khách hàng (Connect)"; giữ ở nhóm nâng cao để không vượt trần số action cơ bản.
   'connect.invite.manage',
   'connect.group.manage',
   'connect.customer.view_all',
@@ -21,6 +21,11 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'connect.inbox.shared',
   'connect.inbox.manage',
   'connect.inbox.view',
+  'connect.quick_reply.manage',
+  'connect.message.recall_late',
+  'connect.crm.link',
+  'connect.promotion.send',
+  'connect.work.create',
   // Nhân sự & Công (47 action nâng cao / chi tiết -> giữ ~30 action cơ bản)
   'hrm.employee.link-account',
   'hrm.employee.deactivate',
@@ -560,18 +565,18 @@ export const TENANT_MODULE_PRESETS: readonly TenantModulePreset[] = [
     moduleName: 'Mail',
     actionKeys: ['mail.settings'],
   },
-  // SVN Connect: nhân viên chăm sóc khách xem và trả lời; quản lý hộp thư khách phân công, gắn nhãn; mời khách đứng riêng.
+  // ERP Connect: nhân viên chăm sóc khách xem và trả lời; quản lý hộp thư khách phân công, gắn nhãn; mời khách đứng riêng.
   {
     id: 'connect-agent',
     label: 'Khách hàng (Connect): nhân viên trả lời',
-    moduleName: 'Khách hàng · SVN Connect',
-    actionKeys: ['connect.inbox.view'],
+    moduleName: 'Khách hàng · ERP Connect',
+    actionKeys: ['connect.inbox.view', 'connect.work.create'],
   },
   {
     id: 'connect-manager',
-    label: 'Khách hàng (Connect): quản lý, nhận khách chờ, mời khách',
-    moduleName: 'Khách hàng · SVN Connect',
-    actionKeys: ['connect.inbox.manage', 'connect.invite.manage', 'connect.group.manage', 'connect.inbox.shared'],
+    label: 'Khách hàng (Connect): quản lý, nhận khách chờ, mời khách, gắn CRM',
+    moduleName: 'Khách hàng · ERP Connect',
+    actionKeys: ['connect.inbox.manage', 'connect.invite.manage', 'connect.group.manage', 'connect.inbox.shared', 'connect.crm.link', 'connect.work.create'],
   },
 ];
 

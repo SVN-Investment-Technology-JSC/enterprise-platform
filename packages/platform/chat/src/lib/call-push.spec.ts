@@ -189,7 +189,7 @@ describe('FcmPushDispatcher: cuộc gọi đến', () => {
     expect('notification' in built).toBe(false);
   });
 
-  it('cuộc KHÁCH gọi (SVN Connect): tên khách có sẵn trong gói (không tra danh bạ), mở hộp thư khách, kind=connect', async () => {
+  it('cuộc KHÁCH gọi (ERP Connect): tên khách có sẵn trong gói (không tra danh bạ), mở hộp thư khách, kind=connect', async () => {
     const { db } = makeDb({ kind: 'group', title: 'Không được dùng' });
     const sender = okSender();
     const outcome = await dispatcher(sender).handleCallIncoming(db as never, incoming({ connect: { customerName: 'Chị Mai' }, recipientUserIds: [BINH] }));

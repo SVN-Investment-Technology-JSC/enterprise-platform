@@ -343,7 +343,7 @@ describe('NotificationProvider', () => {
     offStatus();
   });
 
-  it.each(['core.chat.changed', 'core.chat.typing', 'core.presence.changed'] as const)(
+  it.each(['core.chat.changed', 'core.chat.typing', 'core.presence.changed', 'connect.staff.changed', 'connect.typing'] as const)(
     'routes the core chat signal %s to the bus without touching the notification sequence',
     async (event) => {
       const fixture = fakeClient();

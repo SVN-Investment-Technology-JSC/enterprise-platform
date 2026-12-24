@@ -171,6 +171,11 @@ services:
       INVENTORY_INTERNAL_API_URL: http://inventory-api:3336/api/inventory
       PROCEDURE_INTERNAL_API_URL: http://procedure-api:3334/api/procedure
       MAINTENANCE_INTERNAL_API_URL: http://maintenance-api:3335/api/maintenance
+      # SVN Connect gọi API công khai của phân hệ: ↔ CRM (W4: đơn hàng của khách, thẻ ERP, Hồ sơ ERP) và "Biến thành…" (W5: tạo công việc/dự án,
+      # hợp đồng/bảo hành, sự cố ở phân hệ gốc BẰNG PHIÊN của nhân viên).
+      CRM_API_URL: http://crm-api:3344/api/crm
+      WORKSPACE_API_URL: http://workspace-api:3337/api/workspace
+      MAINTENANCE_API_URL: http://maintenance-api:3335/api/maintenance
       AUTH_COOKIE_SECURE: 'true'
       AUTH_PRIVATE_KEY: ${AUTH_PRIVATE_KEY:?}
       AUTH_PUBLIC_KEY: ${AUTH_PUBLIC_KEY:?}
@@ -670,6 +675,8 @@ services:
       ANDROID_APP_SHA256_FINGERPRINTS: ${ANDROID_APP_SHA256_FINGERPRINTS:-}
       # SVN Connect: host cổng khách (vd. connect.svndts.com). Không đặt thì cổng khách tắt hoàn toàn. Trên host này chỉ phục vụ giao diện khách, mọi trang ERP trả 404.
       CONNECT_PORTAL_HOST: ${CONNECT_PORTAL_HOST:-}
+      # Nút "Đăng nhập" của cổng khách dẫn tới trang đăng nhập chung của ERP ở origin này (trống = https://erp.svndts.com).
+      CONNECT_ERP_ORIGIN: ${CONNECT_ERP_ORIGIN:-}
       # Vân tay SHA-256 app Android cho `connect.svndts.com/.well-known/assetlinks.json` (link mời mở thẳng app); nhiều giá trị cách dấu phẩy; trống thì [].
       CONNECT_ANDROID_SHA256: ${CONNECT_ANDROID_SHA256:-}
       # Trang mời trên iPhone hiện thanh "Mở trong app" của Safari theo mã app App Store (trống = app SVN ERP chính thức).

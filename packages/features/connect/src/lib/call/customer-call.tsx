@@ -2,11 +2,12 @@
 
 import { CALL_INCOMING_EVENT, CALL_STATE_EVENT, type CallIncoming, type CallState, type RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import { createLiveKitCallRoom, prewarmLiveKit, type AttachableTrack } from '@enterprise-platform/feature-chat/call-room';
-import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2, VolumeX, Wifi } from 'lucide-react';
-import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import type { ConnectCallCandidate, ConnectCallCandidates } from '@enterprise-platform/contracts-connect';
+import { Check, Mic, MicOff, Phone, PhoneOff, UserPlus, Users, Video, VideoOff, Volume2, VolumeX, Wifi, X } from 'lucide-react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { customerCallApi, type CustomerCallApi } from './customer-call-api';
-import { CustomerCallController, formatCallClock, type CustomerCallSnapshot } from './customer-call-controller';
+import { callInitials, callPeerTitle, callPersonName, callQualityText, CustomerCallController, formatCallClock, type CustomerCallSnapshot } from './customer-call-controller';
 import styles from './customer-call.module.css';
 import { registerConnectCallHandler } from '../call-slot';
 
@@ -14,6 +15,8 @@ interface CustomerCallContextValue {
   readonly controller: CustomerCallController;
   readonly snapshot: CustomerCallSnapshot;
   readonly enabled: boolean;
+  /** Cổng REST của khách (để màn cuộc gọi hỏi người mời thêm được). */
+  readonly api: CustomerCallApi;
 }
 
 const CustomerCallContext = createContext<CustomerCallContextValue | null>(null);
@@ -23,10 +26,21 @@ export function useCustomerCall(): CustomerCallContextValue | null {
 }
 
 /**
- * Cuộc gọi của KHÁCH trên cổng SVN Connect: bọc khu chat của khách. Nghe `call.incoming` / `call.state` qua socket riêng (phòng của chính khách), nhặt chuông đã lỡ khi
+ * Cuộc gọi của KHÁCH trên cổng ERP Connect: bọc khu chat của khách. Nghe `call.incoming` / `call.state` qua socket riêng (phòng của chính khách), nhặt chuông đã lỡ khi
  * mở trang / trang hiện lại / socket nối lại (gồm cả khi bấm thông báo đẩy `?call=`), báo rời khi đóng trang. Màn cuộc gọi toàn màn hình: {@link CustomerCallScreen}.
  */
-export function CustomerCallProvider({ me, children, api = customerCallApi }: { readonly me?: string; readonly children?: ReactNode; readonly api?: CustomerCallApi }) {
+/**
+ * `token`: VÙNG CÁ NHÂN (phần "fix gọi cá nhân") mở socket khách bằng thẻ `cx1` cá nhân (`auth.token`) thay vì cookie `ep_connect` của doanh nghiệp — để nhận chuông
+ * ở phòng riêng của khách trong tenant cá nhân. `registerSlot=false`: KHÔNG đăng ký nút gọi toàn cục (`call-slot`) để không đè nút gọi của khu doanh nghiệp đang mở
+ * cùng trang; khung chat cá nhân gọi thẳng qua `useCustomerCall().controller.start`.
+ */
+export function CustomerCallProvider({ me, children, api = customerCallApi, token, registerSlot = true }: {
+  readonly me?: string;
+  readonly children?: ReactNode;
+  readonly api?: CustomerCallApi;
+  readonly token?: () => string | null | undefined;
+  readonly registerSlot?: boolean;
+}) {
   const controller = useMemo(() => new CustomerCallController({ ...(me ? { me } : {}), api, createRoom: createLiveKitCallRoom, prewarm: prewarmLiveKit }), [me, api]);
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const [enabled, setEnabled] = useState(false);
@@ -37,7 +51,7 @@ export function CustomerCallProvider({ me, children, api = customerCallApi }: { 
     const check = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       void api.config().then((config) => {
-        if (!active) return;
+        if (!active || !config) return;
         controller.liveKitUrl = config.liveKitUrl;
         if (config.enabled) setEnabled(true);
       });
@@ -49,11 +63,22 @@ export function CustomerCallProvider({ me, children, api = customerCallApi }: { 
       clearInterval(timer);
     };
   }, [api, controller, enabled]);
+  // Thiết bị mặc định của khách (Cài đặt "📞 Cuộc gọi & họp online"): micro, loa ngoài khi vào cuộc gọi.
+  useEffect(() => {
+    if (!enabled || !api.prefs) return;
+    let active = true;
+    void api.prefs().then((prefs) => {
+      if (active) controller.setDefaults({ micOn: prefs.micOn, speakerOn: prefs.speakerOn });
+    });
+    return () => {
+      active = false;
+    };
+  }, [api, controller, enabled]);
   // Nút gọi ở đầu khung chat của khách (chỗ cắm `call-slot`): gọi vào đúng hội thoại.
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled || !registerSlot) return undefined;
     return registerConnectCallHandler('customer', (request) => controller.start(request.conversationId, request.mode === 'video' ? 'video' : 'audio'));
-  }, [controller, enabled]);
+  }, [controller, enabled, registerSlot]);
   useEffect(() => {
     if (!enabled) return;
     let socket: Socket | undefined;
@@ -62,7 +87,10 @@ export function CustomerCallProvider({ me, children, api = customerCallApi }: { 
       return envelope && typeof envelope === 'object' && 'data' in envelope ? (envelope.data as T) : null;
     };
     try {
-      socket = io('/', { path: '/realtime/socket.io', transports: ['websocket'], withCredentials: true });
+      // Vùng cá nhân: xác thực socket bằng thẻ cá nhân (`auth.token`), không gửi cookie doanh nghiệp; hàm `auth` lấy thẻ mới mỗi lần nối lại. Doanh nghiệp: cookie `ep_connect` như cũ.
+      socket = token
+        ? io('/', { path: '/realtime/socket.io', transports: ['websocket'], withCredentials: false, auth: (cb: (data: { token: string }) => void) => cb({ token: token() ?? '' }) })
+        : io('/', { path: '/realtime/socket.io', transports: ['websocket'], withCredentials: true });
       socket.on(CALL_INCOMING_EVENT, (raw: unknown) => {
         const incoming = data<CallIncoming>(raw);
         if (incoming?.call) controller.onIncoming(incoming);
@@ -70,6 +98,11 @@ export function CustomerCallProvider({ me, children, api = customerCallApi }: { 
       socket.on(CALL_STATE_EVENT, (raw: unknown) => {
         const call = data<CallState>(raw);
         if (call?.callId) controller.applyState(call);
+      });
+      // Mã khách của phiên (cần cho cuộc gọi nhóm có nhiều khách): socket khách báo ngay khi vào phòng riêng.
+      socket.on('session.ready', (raw: unknown) => {
+        const info = raw as { userId?: unknown; customer?: unknown } | null;
+        if (info && info.customer === true && typeof info.userId === 'string') controller.setMe(info.userId);
       });
       socket.on('connect', () => void controller.pickup());
     } catch {
@@ -87,7 +120,7 @@ export function CustomerCallProvider({ me, children, api = customerCallApi }: { 
       window.removeEventListener('pagehide', onLeave);
       socket?.disconnect();
     };
-  }, [controller, enabled]);
+  }, [controller, enabled, token]);
   useEffect(() => () => controller.dispose(), [controller]);
   // Đang gọi mà đóng tab: trình duyệt hỏi lại (lỡ tay).
   useEffect(() => {
@@ -99,7 +132,7 @@ export function CustomerCallProvider({ me, children, api = customerCallApi }: { 
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [snapshot.phase]);
-  const value = useMemo(() => ({ controller, snapshot, enabled }), [controller, snapshot, enabled]);
+  const value = useMemo(() => ({ controller, snapshot, enabled, api }), [controller, snapshot, enabled, api]);
   return (
     <CustomerCallContext.Provider value={value}>
       {children}
@@ -196,7 +229,114 @@ function useClock(from: number | null): string {
   return from ? formatCallClock((now - from) / 1000) : '';
 }
 
-/** Màn cuộc gọi toàn màn hình (đến / đang gọi / trong cuộc / kết thúc). */
+/** Loại mạng của máy (Network Information API: `wifi`, `cellular`...); trình duyệt không cho biết thì `undefined`. Theo dõi khi đổi mạng. */
+export function useNetworkType(): string | undefined {
+  const read = () => {
+    if (typeof navigator === 'undefined') return undefined;
+    const connection = (navigator as unknown as { connection?: { type?: string } }).connection;
+    return typeof connection?.type === 'string' ? connection.type : undefined;
+  };
+  const [type, setType] = useState<string | undefined>(read);
+  useEffect(() => {
+    const connection = (navigator as unknown as { connection?: EventTarget & { type?: string } }).connection;
+    if (!connection?.addEventListener) return undefined;
+    const sync = () => setType(read());
+    connection.addEventListener('change', sync);
+    return () => connection.removeEventListener('change', sync);
+  }, []);
+  return type;
+}
+
+/**
+ * "👥 Thêm người": chọn khách khác của hội thoại và nhân viên khách đã thấy (máy chủ lọc), mời vào cuộc đang gọi. Ẩn khi công ty không cho khách thêm người.
+ */
+function AddPeopleSheet({
+  candidates,
+  busyIds,
+  onInvite,
+  onClose,
+}: {
+  readonly candidates: ConnectCallCandidates;
+  readonly busyIds: ReadonlySet<string>;
+  readonly onInvite: (picked: readonly ConnectCallCandidate[]) => Promise<boolean>;
+  readonly onClose: () => void;
+}) {
+  const [picked, setPicked] = useState<readonly string[]>([]);
+  const [sending, setSending] = useState(false);
+  const all = [...candidates.customers, ...candidates.staff];
+  const room = Math.max(0, candidates.maxParticipants - busyIds.size);
+  const toggle = (id: string) => setPicked((list) => (list.includes(id) ? list.filter((x) => x !== id) : list.length >= room ? list : [...list, id]));
+  const submit = async () => {
+    setSending(true);
+    const ok = await onInvite(all.filter((c) => picked.includes(c.id)));
+    setSending(false);
+    if (ok) onClose();
+  };
+  const section = (title: string, list: readonly ConnectCallCandidate[]) =>
+    list.length === 0 ? null : (
+      <div className={styles.sheetGroup}>
+        <span className={styles.sheetTitle}>{title}</span>
+        {list.map((c) => {
+          const inCall = busyIds.has(c.id.toLowerCase());
+          const on = picked.includes(c.id);
+          return (
+            <button key={`${c.type}:${c.id}`} type="button" className={`${styles.sheetRow} ${on ? styles.sheetRowOn : ''}`} disabled={inCall || sending} aria-pressed={on} onClick={() => toggle(c.id)}>
+              <span className={styles.sheetAvatar} aria-hidden="true">{callInitials(c.name)}</span>
+              <span className={styles.sheetName}>
+                {c.name}
+                {inCall ? <small>Đang trong cuộc gọi</small> : c.subtitle ? <small>{c.subtitle}</small> : null}
+              </span>
+              {on ? <Check size={18} aria-hidden="true" /> : null}
+            </button>
+          );
+        })}
+      </div>
+    );
+  return (
+    <div className={styles.sheet} role="dialog" aria-modal="true" aria-label="Thêm người vào cuộc gọi">
+      <div className={styles.sheetHead}>
+        <b>Thêm người</b>
+        <button type="button" className={styles.sheetClose} aria-label="Đóng" onClick={onClose}>
+          <X size={18} aria-hidden="true" />
+        </button>
+      </div>
+      {all.length === 0 ? <p className={styles.sheetEmpty}>Không còn ai trong cuộc trò chuyện để mời.</p> : null}
+      {section('Khách trong cuộc trò chuyện', candidates.customers)}
+      {section('Nhân viên', candidates.staff)}
+      <button type="button" className={styles.sheetSubmit} disabled={picked.length === 0 || sending} onClick={() => void submit()}>
+        {sending ? 'Đang mời…' : `Mời${picked.length ? ` (${picked.length})` : ''}`}
+      </button>
+    </div>
+  );
+}
+
+/** Lưới người tham gia của cuộc gọi nhóm (từ 3 người): tên, đang nói (viền sáng), hình nếu bật camera. */
+function ParticipantGrid({ snapshot }: { readonly snapshot: CustomerCallSnapshot }) {
+  const people = [...(snapshot.local ? [snapshot.local] : []), ...snapshot.remotes];
+  return (
+    <div className={styles.grid} data-count={Math.min(people.length, 9)}>
+      {people.map((p) => {
+        const name = p.isLocal ? 'Bạn' : callPersonName(snapshot.call, p.identity, p.name || 'Người tham gia');
+        return (
+          <div key={p.identity} className={`${styles.tile} ${p.speaking ? styles.tileSpeaking : ''}`}>
+            {p.cameraOn && p.cameraTrack ? <VideoTrack track={p.cameraTrack} className={styles.tileVideo} muted={p.isLocal} /> : <span className={styles.tileAvatar} aria-hidden="true">{callInitials(name)}</span>}
+            <span className={styles.tileName}>
+              {name}
+              {p.speaking ? ' (đang nói)' : ''}
+              {!p.micOn ? <MicOff size={12} aria-label="Đã tắt micro" /> : null}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * Màn cuộc gọi toàn màn hình của KHÁCH theo mẫu màn 13: nền xanh đậm, ảnh đại diện tròn lớn, "<người bên kia> – <doanh nghiệp>", "Đang gọi… 00:24",
+ * "Cuộc gọi mã hoá · Wi-Fi tốt" (chất lượng thật từ LiveKit), hàng nút Tắt tiếng / Loa ngoài / Video / Thêm người, nút kết thúc đỏ, chân "Lịch sử gọi được lưu
+ * vào hồ sơ khách hàng ERP". Cuộc nhóm (từ 3 người) hiện lưới người tham gia thay cho ảnh đại diện.
+ */
 export function CustomerCallScreen() {
   const ctx = useCustomerCall();
   const snapshot = ctx?.snapshot;
@@ -204,54 +344,83 @@ export function CustomerCallScreen() {
   useTone(phase === 'incoming' ? 'ring' : phase === 'outgoing' ? 'back' : null);
   useSpeaker(snapshot?.speakerOn ?? true, phase, snapshot?.remote);
   const clock = useClock(phase === 'active' ? (snapshot?.answeredAt ?? null) : null);
-  if (!ctx || !snapshot || phase === 'idle') return null;
-  const { controller, snapshot: s } = { controller: ctx.controller, snapshot };
+  const network = useNetworkType();
+  const [adding, setAdding] = useState<ConnectCallCandidates | null>(null);
+  const [canAdd, setCanAdd] = useState(false);
+  const controller = ctx?.controller;
+  const conversationId = snapshot?.call?.connect?.conversationId;
+  const api = ctx?.api;
+  // Có ai để mời không (công ty cho khách "Thêm người"): hỏi một lần mỗi cuộc gọi.
+  useEffect(() => {
+    setCanAdd(false);
+    if (!conversationId || !api?.candidates || !api.add) return undefined;
+    let active = true;
+    void api.candidates(conversationId).then((list) => {
+      if (active) setCanAdd(list.enabled);
+    });
+    return () => {
+      active = false;
+    };
+  }, [api, conversationId]);
+  const openAdd = useCallback(() => {
+    if (!conversationId || !api?.candidates) return;
+    void api.candidates(conversationId).then((list) => setAdding(list));
+  }, [api, conversationId]);
+  if (!ctx || !snapshot || !controller || phase === 'idle') return null;
+  const s = snapshot;
   const connect = s.call?.connect;
-  const business = connect?.businessName ?? '';
-  const peer = connect?.staffName || business || 'Doanh nghiệp';
+  const title = callPeerTitle(s.call, controller.me);
   const video = s.media === 'video';
   const status =
     phase === 'incoming'
-      ? `Cuộc gọi ${video ? 'video' : 'thoại'} đến`
+      ? connect?.group
+        ? `Mời bạn vào cuộc gọi nhóm ${video ? 'video' : 'thoại'}`
+        : `Cuộc gọi ${video ? 'video' : 'thoại'} đến`
       : phase === 'outgoing'
-        ? s.call ? 'Đang đổ chuông...' : 'Đang gọi...'
+        ? 'Đang gọi…'
         : phase === 'connecting'
-          ? 'Đang kết nối...'
+          ? 'Đang kết nối…'
           : phase === 'active'
-            ? s.connection === 'reconnecting' ? 'Đang kết nối lại...' : clock
+            ? s.connection === 'reconnecting' ? 'Đang kết nối lại…' : `Đang gọi… ${clock}`
             : (s.endedText ?? 'Đã kết thúc');
-  const remoteVideo = s.remote?.cameraTrack;
+  const quality = callQualityText([s.local, ...s.remotes], network);
+  const remoteVideo = s.remotes.length <= 1 ? s.remote?.cameraTrack : undefined;
   const localVideo = s.cameraOn ? s.local?.cameraTrack : undefined;
-  const initial = (peer.trim()[0] ?? '?').toUpperCase();
+  const group = s.remotes.length >= 2;
+  const avatarName = connect?.group ? (connect.businessName || 'Nhóm') : title.split(' – ')[0] ?? title;
+  const inCall = new Set((s.call?.participants ?? []).filter((p) => p.status === 'joined' || p.status === 'invited').map((p) => p.userId.toLowerCase()));
+  const weak = s.remote?.quality === 'poor' || s.remote?.quality === 'lost' || s.local?.quality === 'poor' || s.local?.quality === 'lost';
   return (
-    <div className={styles.overlay} role="dialog" aria-modal="true" aria-label={`Cuộc gọi với ${peer}`}>
-      <div className={styles.top}>
-        {connect?.staffName && business ? <span className={styles.business}>{business}</span> : null}
-        <span className={styles.name}>{peer}</span>
-        <span className={styles.status} aria-live="polite">{status}</span>
-      </div>
+    <div className={styles.overlay} role="dialog" aria-modal="true" aria-label={`Cuộc gọi với ${title}`}>
       <div className={styles.stage}>
         {s.audioBlocked ? (
           <button type="button" className={styles.banner} onClick={() => void controller.unblockAudio()}>
             <Volume2 size={16} aria-hidden="true" /> Bấm để nghe
           </button>
         ) : null}
-        {s.remote?.quality === 'poor' || s.remote?.quality === 'lost' ? (
-          <span className={styles.weak}>
-            <Wifi size={14} aria-hidden="true" /> Mạng yếu
-          </span>
-        ) : null}
-        {phase === 'active' && remoteVideo ? (
+        {phase === 'active' && group ? (
+          <ParticipantGrid snapshot={s} />
+        ) : phase === 'active' && remoteVideo ? (
           <VideoTrack track={remoteVideo} className={styles.remoteVideo} />
         ) : (
           <span className={`${styles.avatar} ${phase === 'incoming' || phase === 'outgoing' ? styles.pulse : ''}`} aria-hidden="true">
-            {initial}
+            {connect?.group ? <Users size={40} /> : callInitials(avatarName)}
           </span>
         )}
-        {localVideo && phase !== 'ended' ? <VideoTrack track={localVideo} className={styles.localVideo} muted /> : null}
+        {localVideo && phase !== 'ended' && !group ? <VideoTrack track={localVideo} className={styles.localVideo} muted /> : null}
+      </div>
+      <div className={styles.top}>
+        <h3 className={styles.name}>{title}</h3>
+        <p className={styles.status} aria-live="polite">{status}</p>
+        {phase !== 'incoming' && phase !== 'ended' ? (
+          <p className={`${styles.quality} ${weak ? styles.qualityWeak : ''}`}>
+            {weak ? <Wifi size={13} aria-hidden="true" /> : null}
+            {quality}
+          </p>
+        ) : null}
       </div>
       {phase === 'incoming' ? (
-        <div className={styles.controls}>
+        <div className={styles.answerRow}>
           <button type="button" className={styles.control} onClick={() => void controller.decline()}>
             <span className={`${styles.circle} ${styles.circleDanger}`}>
               <PhoneOff aria-hidden="true" />
@@ -264,33 +433,51 @@ export function CustomerCallScreen() {
           </button>
         </div>
       ) : phase === 'ended' ? (
-        <div className={styles.controls} />
+        <div className={styles.answerRow} />
       ) : (
-        <div className={styles.controls}>
-          <button type="button" className={styles.control} aria-pressed={!s.micOn} onClick={() => void controller.toggleMic()}>
-            <span className={`${styles.circle} ${s.micOn ? '' : styles.circleOff}`}>{s.micOn ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}</span>
-            {s.micOn ? 'Tắt mic' : 'Bật mic'}
+        <>
+          <div className={styles.controls}>
+            <button type="button" className={styles.control} aria-pressed={!s.micOn} onClick={() => void controller.toggleMic()}>
+              <span className={`${styles.icon} ${s.micOn ? '' : styles.iconOff}`}>{s.micOn ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}</span>
+              {s.micOn ? 'Tắt tiếng' : 'Bật tiếng'}
+            </button>
+            <button type="button" className={styles.control} aria-pressed={s.speakerOn} onClick={() => controller.toggleSpeaker()}>
+              <span className={`${styles.icon} ${s.speakerOn ? '' : styles.iconOff}`}>{s.speakerOn ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}</span>
+              Loa ngoài
+            </button>
+            <button type="button" className={styles.control} aria-pressed={s.cameraOn} disabled={phase === 'connecting'} onClick={() => void controller.toggleCamera()}>
+              <span className={`${styles.icon} ${s.cameraOn ? styles.iconOn : ''}`}>{s.cameraOn ? <Video aria-hidden="true" /> : <VideoOff aria-hidden="true" />}</span>
+              Video
+            </button>
+            {canAdd && controller.canAdd ? (
+              <button type="button" className={styles.control} onClick={openAdd}>
+                <span className={styles.icon}>
+                  <UserPlus aria-hidden="true" />
+                </span>
+                Thêm người
+              </button>
+            ) : null}
+          </div>
+          <button type="button" className={styles.end} aria-label="Kết thúc cuộc gọi" title="Kết thúc" onClick={() => void controller.hangup()}>
+            <Phone aria-hidden="true" />
           </button>
-          <button type="button" className={styles.control} aria-pressed={!s.speakerOn} onClick={() => controller.toggleSpeaker()}>
-            <span className={`${styles.circle} ${s.speakerOn ? '' : styles.circleOff}`}>{s.speakerOn ? <Volume2 aria-hidden="true" /> : <VolumeX aria-hidden="true" />}</span>
-            Loa
-          </button>
-          <button type="button" className={styles.control} aria-pressed={s.cameraOn} disabled={phase === 'connecting'} onClick={() => void controller.toggleCamera()}>
-            <span className={`${styles.circle} ${s.cameraOn ? styles.circleOff : ''}`}>{s.cameraOn ? <Video aria-hidden="true" /> : <VideoOff aria-hidden="true" />}</span>
-            Camera
-          </button>
-          <button type="button" className={styles.control} onClick={() => void controller.hangup()}>
-            <span className={`${styles.circle} ${styles.circleDanger}`}>
-              <PhoneOff aria-hidden="true" />
-            </span>
-            Kết thúc
-          </button>
-        </div>
+        </>
       )}
       {s.error ? (
         <p className={styles.error} role="alert">
           {s.error}
         </p>
+      ) : null}
+      <p className={styles.footer}>Lịch sử gọi được lưu vào hồ sơ khách hàng ERP</p>
+      {adding ? (
+        <AddPeopleSheet
+          candidates={adding}
+          busyIds={inCall}
+          onClose={() => setAdding(null)}
+          onInvite={(picked) =>
+            controller.addPeople({ userIds: picked.filter((c) => c.type === 'staff').map((c) => c.id), customerIds: picked.filter((c) => c.type === 'customer').map((c) => c.id) })
+          }
+        />
       ) : null}
     </div>
   );

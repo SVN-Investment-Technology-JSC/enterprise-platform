@@ -19,7 +19,7 @@ async function rejects(promise: Promise<unknown>, status: number, message?: RegE
  * "Mời khách nhanh" ở khung chat (nhân viên chỉ cần quyền `connect.invite.manage`): SĐT → khách "chờ tham gia" do người mời phụ trách → khách mở link / xác minh số
  * → vào ĐÚNG hội thoại đó → hiện trong danh sách chat của người mời. Phạm vi của người chỉ có quyền mời: chỉ khách của mình.
  */
-integration('SVN Connect: mời khách nhanh từ khung chat (PostgreSQL tạm)', () => {
+integration('ERP Connect: mời khách nhanh từ khung chat (PostgreSQL tạm)', () => {
   let h: Harness;
   let ipSeq = 0;
   let phoneSeq = 0;

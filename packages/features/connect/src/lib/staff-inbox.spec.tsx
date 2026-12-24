@@ -11,7 +11,11 @@ jest.mock('./group-panel', () => ({ GroupPanel: () => null }));
 jest.mock('./shared-panel', () => ({ SharedPanel: () => null }));
 jest.mock('./shared-sections', () => ({ SharedSections: () => null }));
 // Khung chat thật đã có kiểm thử riêng; ở đây chỉ cần đầu khung (header) do màn Khách hàng dựng.
-jest.mock('./staff-chat-thread', () => ({ StaffChatThread: (props: { header?: ReactNode; conversationId: string }) => <div data-testid="thread" data-id={props.conversationId}>{props.header}</div> }));
+jest.mock('./staff-chat-thread', () => ({
+  StaffChatThread: (props: { header?: ReactNode | ((tools: { searching: boolean; toggleSearch: () => void }) => ReactNode); conversationId: string }) => (
+    <div data-testid="thread" data-id={props.conversationId}>{typeof props.header === 'function' ? props.header({ searching: false, toggleSearch: () => undefined }) : props.header}</div>
+  ),
+}));
 jest.mock('./connect-api', () => ({
   createBackend: () => ({ kind: 'staff' }),
   staffApi: {
@@ -92,7 +96,7 @@ describe('Màn Khách hàng của nhân viên (CustomerInbox)', () => {
     fireEvent.click(create);
     await waitFor(() => expect(staffApi.quickInvite).toHaveBeenCalledWith({ phone: '0903 123 218' }));
     const result = await screen.findByRole('dialog', { name: 'Mời 0903 123 218' });
-    expect(within(result).getByText('Dùng 1 lần · 48 giờ')).toBeTruthy();
+    expect(within(result).getByText('Mở được trên nhiều máy · 48 giờ')).toBeTruthy();
     expect(within(result).getByRole('button', { name: /Gửi qua Zalo/ })).toBeTruthy();
     expect((within(result).getByLabelText('Link') as HTMLInputElement).value).toBe('connect.svndts.com/savina/moi/abc');
   });

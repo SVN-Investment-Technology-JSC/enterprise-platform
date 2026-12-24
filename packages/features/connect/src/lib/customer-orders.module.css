@@ -1,0 +1,441 @@
+/*
+ * Tab "Đơn hàng" của KHÁCH (mẫu màn 25–27), giao diện ERP của doanh nghiệp đang mở (24/12): thanh tiêu đề trắng, 4 ô số liệu nền nhạt theo trạng thái, thẻ đơn viền
+ * mảnh nền trắng bo 12px, thanh tiến độ màu nhấn, nhãn giai đoạn theo trạng thái, 4 tab chi tiết gạch chân màu nhấn. Màu `--cx-*` / `--ept-*` của gốc vỏ khách.
+ */
+.screen {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  background: var(--cx-surface, #ffffff);
+  color: var(--cx-text, #18181b);
+  font-size: 13px;
+}
+
+.top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 56px;
+  padding: 10px 12px 10px 14px;
+  border-bottom: 1px solid var(--cx-line, #e2e8f0);
+  background: var(--cx-surface, #ffffff);
+  color: var(--cx-text, #18181b);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.topTitle {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topButton {
+  flex: none;
+  display: inline-grid;
+  min-width: 32px;
+  height: 32px;
+  place-items: center;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ept-neutral-600, #475569);
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.topButton:hover {
+  background: var(--ept-neutral-100, #f1f5f9);
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 12px 12px;
+  overflow: auto;
+}
+
+.search {
+  box-sizing: border-box;
+  width: 100%;
+  height: 36px;
+  margin: 0 0 8px;
+  padding: 0 10px;
+  border: 1px solid var(--cx-input-border, #e2e8f0);
+  border-radius: 8px;
+  background: var(--cx-surface, #ffffff);
+  color: var(--cx-text, #18181b);
+  font: inherit;
+}
+
+.search:focus {
+  border-color: var(--ept-info-500, #2563eb);
+  outline: none;
+}
+
+.kpis {
+  display: flex;
+  gap: 5px;
+  margin-bottom: 8px;
+  font-size: 11px;
+  text-align: center;
+}
+
+.kpi {
+  flex: 1;
+  padding: 8px 6px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.kpi b {
+  display: block;
+  font-size: 16px;
+}
+
+.kpi[aria-pressed='true'] {
+  border-color: var(--cx-primary-strong, #e0b109);
+  box-shadow: 0 0 0 1px var(--cx-primary-strong, #e0b109);
+}
+
+.kpiTotal {
+  background: var(--ept-neutral-100, #f1f5f9);
+}
+
+.kpiActive {
+  background: var(--ept-info-50, #eef3fd);
+  color: var(--ept-info-800, #153784);
+}
+
+.kpiLate {
+  background: var(--ept-danger-50, #fceeee);
+  color: var(--ept-danger-700, #9e1b1b);
+}
+
+.kpiAction {
+  background: var(--ept-warning-50, #fef7eb);
+  color: var(--ept-warning-800, #895806);
+}
+
+.order {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--cx-line, #e2e8f0);
+  border-radius: 12px;
+  background: var(--cx-surface, #ffffff);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.order:hover {
+  border-color: var(--ept-neutral-300, #cbd5e1);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 6%);
+}
+
+.orderFoot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tag {
+  display: inline-block;
+  margin: 0;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tag_success {
+  background: var(--ept-success-50, #ecf8f1);
+  color: var(--ept-success-800, #0c5b29);
+}
+
+.tag_info {
+  background: var(--ept-info-50, #eef3fd);
+  color: var(--ept-info-700, #1b47a9);
+}
+
+.tag_danger {
+  background: var(--ept-danger-50, #fceeee);
+  color: var(--ept-danger-700, #9e1b1b);
+}
+
+.tag_warning {
+  background: var(--ept-warning-50, #fef7eb);
+  color: var(--ept-warning-800, #895806);
+}
+
+.tag_neutral {
+  background: var(--ept-neutral-100, #f1f5f9);
+  color: var(--ept-neutral-700, #334155);
+}
+
+.bar {
+  height: 6px;
+  margin: 5px 0;
+  border-radius: 3px;
+  background: var(--ept-neutral-200, #e2e8f0);
+  overflow: hidden;
+}
+
+.fill {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--cx-primary-strong, #e0b109);
+}
+
+.fill_success {
+  background: #22c55e;
+}
+
+.fill_danger {
+  background: #ef4444;
+}
+
+.fill_warning {
+  background: #f59e0b;
+}
+
+.fill_neutral {
+  background: #9ca3af;
+}
+
+.mut {
+  color: var(--cx-muted, #64748b);
+  font-size: 12px;
+}
+
+.badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: var(--cx-badge, #ef4444);
+  color: #ffffff;
+  font-size: 11px;
+}
+
+.empty {
+  padding: 24px 12px;
+  color: var(--cx-muted, #64748b);
+  text-align: center;
+}
+
+.delay {
+  margin-bottom: 6px;
+  padding: 6px;
+  border-radius: 8px;
+  background: #fee2e2;
+}
+
+.owner {
+  margin-bottom: 6px;
+}
+
+.tabs {
+  display: flex;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--cx-line, #e2e8f0);
+}
+
+.tab {
+  flex: 1;
+  padding: 5px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.tab[aria-selected='true'] {
+  border-bottom-color: var(--cx-primary-strong, #e0b109);
+  color: var(--cx-text, #18181b);
+  font-weight: 700;
+}
+
+.step {
+  margin-top: 4px;
+}
+
+.stepNote {
+  display: block;
+  margin-left: 20px;
+}
+
+.stepCancelled {
+  color: var(--cx-muted, #64748b);
+  text-decoration: line-through;
+}
+
+.card {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 8px 0 6px;
+  padding: 8px;
+  border: 1px solid var(--cx-card-border, #e2e8f0);
+  border-radius: 10px;
+  background: var(--cx-card-bg, #ffffff);
+}
+
+.cardSigned {
+  border-color: #86c5a0;
+  background: #f0fdf4;
+}
+
+.cardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.textAction {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--cx-link, #1b47a9);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.textAction:disabled {
+  color: var(--cx-muted, #64748b);
+  cursor: default;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 4px;
+  border-bottom: 1px solid var(--cx-border, #f1f5f9);
+}
+
+.rowButton {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--cx-border, #f1f5f9);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.right {
+  margin-left: auto;
+}
+
+.section {
+  display: block;
+  margin-top: 12px;
+  font-weight: 700;
+}
+
+.noteBox {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.noteInput {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 52px;
+  padding: 7px 9px;
+  border: 1px solid var(--cx-input-border, #e2e8f0);
+  border-radius: 8px;
+  font: inherit;
+}
+
+.btn {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 1px solid var(--cx-line, #e2e8f0);
+  border-radius: 8px;
+  background: var(--cx-surface, #ffffff);
+  color: var(--cx-text, #18181b);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn:not(:disabled):hover {
+  background: var(--ept-neutral-50, #f8fafc);
+}
+
+.btnPrimary,
+.btnPrimary:not(:disabled):hover {
+  border-color: var(--cx-primary, #ffc90a);
+  background: var(--cx-primary, #ffc90a);
+  color: var(--cx-primary-text, #18181b);
+}
+
+.btnPrimary:not(:disabled):hover {
+  background: var(--cx-primary-strong, #e0b109);
+}
+
+.error {
+  margin: 6px 0;
+  color: var(--cx-danger, #dc2626);
+}
+
+.picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cx-muted, #64748b);
+  font-size: 12px;
+}
+
+.pickerSelect {
+  min-width: 0;
+  flex: 1;
+  padding: 4px 6px;
+  border: 0;
+  background: none;
+  color: var(--cx-text, #18181b);
+  font: inherit;
+  font-weight: 700;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 4px;
+  border-bottom: 1px solid var(--cx-border, #f1f5f9);
+  cursor: pointer;
+}

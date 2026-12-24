@@ -49,7 +49,7 @@ import { projectAdminUserIds } from './workspace-admins.js';
 
 /** `sourceType` của thông báo chuông sinh từ tin chat Workspace (xem `notification-catalog`). */
 const WORKSPACE_CHAT_BELL_SOURCE = 'workspace_chat_message';
-/** Nhóm chuông "Khách hàng" của SVN Connect (xem `notification-catalog`): khách mới vào, phân công, giao trao đổi. */
+/** Nhóm chuông "Khách hàng" của ERP Connect (xem `notification-catalog`): khách mới vào, phân công, giao trao đổi. */
 const CUSTOMER_CHAT_BELL_CATEGORY = 'customer-chat';
 
 const FCM_APP_NAME = 'enterprise-platform-fcm';
@@ -388,7 +388,7 @@ export class FcmPushDispatcher {
       const devices = await fcmTokensOf(db, payload.recipientUserIds);
       if (devices.length === 0) return none;
       // Cuộc gọi THỬ (nút "Thử cuộc gọi đến" của app): không có người gọi/nhóm thật để tra.
-      // Cuộc khách gọi (SVN Connect): người gọi là khách (không có trong danh bạ nhân viên), tên đã có sẵn trong gói.
+      // Cuộc khách gọi (ERP Connect): người gọi là khách (không có trong danh bạ nhân viên), tên đã có sẵn trong gói.
       const [fromName, groupName] = payload.test
         ? [CALL_PUSH_TEST_CALLER_NAME, '']
         : payload.connect
@@ -712,7 +712,7 @@ export class FcmPushDispatcher {
 
   /**
    * Gửi MỘT gói thông báo đã dựng sẵn tới mọi điện thoại của các người dùng `userIds` (người dùng ngừng hoạt động tự bị loại khi lấy token). Dành cho nơi
-   * khác của hạ tầng chat có danh sách người nhận riêng (tin khách nhắn ở SVN Connect): dùng chung đăng ký thiết bị, cách gửi và dọn token hỏng. Không ném lỗi.
+   * khác của hạ tầng chat có danh sách người nhận riêng (tin khách nhắn ở ERP Connect): dùng chung đăng ký thiết bị, cách gửi và dọn token hỏng. Không ném lỗi.
    */
   async sendToUsers(db: ChatDb, userIds: readonly string[], message: FcmMessagePayload): Promise<DispatchOutcome> {
     const none: DispatchOutcome = { sent: 0, removed: 0, failed: 0 };

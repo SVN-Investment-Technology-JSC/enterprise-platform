@@ -97,15 +97,8 @@ export default function PrivacyPage() {
 
       <h2>10. Liên hệ</h2>
       <p>
-        Công ty Cổ phần Đầu tư Công nghệ SVN (SVN Investment Technology JSC).
-        {email ? (
-          <>
-            {' '}
-            Email: <a href={`mailto:${email}`}>{email}</a>.
-          </>
-        ) : (
-          ' Vui lòng liên hệ quản trị viên của Doanh nghiệp bạn đang làm việc để được chuyển yêu cầu đến chúng tôi.'
-        )}
+        Công ty Cổ phần Đầu tư Công nghệ SVN (SVN Investment Technology JSC). Email:{' '}
+        <a href={`mailto:${email}`}>{email}</a>. Bạn cũng có thể liên hệ quản trị viên của Doanh nghiệp mình để được chuyển yêu cầu đến chúng tôi.
       </p>
     </LegalPage>
   );

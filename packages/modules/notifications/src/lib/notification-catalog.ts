@@ -2222,7 +2222,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     },
     aggregation: { windowMinutes: 5, key: ({ payload }) => `mail:${text(payload, 'accountId', '')}` },
   }),
-  // SVN Connect (kênh chat với khách hàng, core): nhân viên được phân công hội thoại, được giao trao đổi, khách mới vào. Nhóm thông báo "Khách hàng" thuộc module chat.
+  // ERP Connect (kênh chat với khách hàng, core): nhân viên được phân công hội thoại, được giao trao đổi, khách mới vào. Nhóm thông báo "Khách hàng" thuộc module chat.
   // Tin khách nhắn và thẻ cuộc gọi nhỡ của khách (`connect.message.sent`) KHÔNG tạo chuông, như chat nội bộ: chúng hiện ở số chưa đọc của biểu tượng chat; thông báo
   // đẩy điện thoại (FCM), Web Push và toast trên web do hạ tầng chat phát (`ConnectStaffPushDispatcher` ở platform-connect, hàng đợi `core.chat.push.v1`).
   directPolicy({
@@ -2278,6 +2278,24 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       sourceType: 'connect_customer',
       sourceId: id(payload, 'conversationId'),
       data: { conversationId: id(payload, 'conversationId') },
+    }),
+  }),
+  // ERP Connect theo mẫu (phần W3): khách tạo nhóm có mình, đồng nghiệp của khách chờ duyệt, báo cáo spam trong nhóm, sự kiện nhóm mới / nhắc sự kiện.
+  // Bên phát (platform-connect) dựng sẵn tiêu đề, nội dung, người nhận (`recipientUserIds`, hoặc người giữ quyền `recipientPermissions` khi không có ai).
+  directPolicy({
+    eventType: 'connect.staff.notice',
+    module: 'chat',
+    category: 'customer-chat',
+    priority: 'actionable',
+    recipients: { kind: 'permissions-in-payload', field: 'recipientPermissions', userFields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: text(payload, 'title', 'Khách hàng'),
+      body: shortText(text(payload, 'body', ''), 300),
+      deepLink: text(payload, 'deepLink', '/customers'),
+      sourceType: 'connect_staff_notice',
+      sourceId: `${text(payload, 'kind', 'notice')}:${text(payload, 'sourceKey', '') || event.id}`,
+      data: { conversationId: id(payload, 'conversationId'), kind: text(payload, 'kind', '') },
     }),
   }),
   // Lịch biểu (core): mời, sửa, huỷ, phản hồi, nhắc giờ. Người nhận do bên phát tính sẵn trong `recipientUserIds`.

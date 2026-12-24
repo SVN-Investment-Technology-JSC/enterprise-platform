@@ -249,7 +249,7 @@ function DesktopChatSync({
   }, [onApplied, openTarget, pending]);
 
   const desktopTab = toDesktopTab(tab);
-  // Hội thoại khách (nguồn ngoài, SVN Connect) đang mở cũng là "đoạn đang mở": app không báo trùng tin của đúng khách đang xem, tải lại cửa sổ vẫn về đúng khách
+  // Hội thoại khách (nguồn ngoài, ERP Connect) đang mở cũng là "đoạn đang mở": app không báo trùng tin của đúng khách đang xem, tải lại cửa sổ vẫn về đúng khách
   // (mã mở qua `?conversation=` được ChatProvider tự chuyển sang mục ngoài).
   const conversation = desktopTab === 'internal' ? (activeId ?? external.activeId ?? undefined) : undefined;
   const work = desktopTab === 'work' ? (activeWorkId ?? undefined) : undefined;

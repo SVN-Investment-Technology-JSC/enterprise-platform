@@ -55,7 +55,7 @@ import {
 export type CallPhase = 'idle' | 'preview' | 'joining' | 'in-call' | 'ended';
 
 export type PreviewIntent =
-  /** `connect`: gọi KHÁCH trong hội thoại SVN Connect (socket `connect.call.invite`). */
+  /** `connect`: gọi KHÁCH trong hội thoại ERP Connect (socket `connect.call.invite`). */
   | { readonly kind: 'start'; readonly conversationId: string; readonly media: CallMedia; readonly title: string; readonly connect?: boolean }
   | { readonly kind: 'accept'; readonly call: CallState }
   /** Vào họp bằng link (`/meet/<mã>`): không đổ chuông, ai cùng công ty có link đều vào được. */
@@ -389,13 +389,16 @@ export class CallController {
   }
 
   /**
-   * Tên trong cuộc: KHÁCH (người ngoài vào bằng link khách, `call.guests`) lấy tên tự đặt kèm "(Khách)"; KHÁCH HÀNG của SVN Connect (`call.connect`) lấy tên
+   * Tên trong cuộc: KHÁCH (người ngoài vào bằng link khách, `call.guests`) lấy tên tự đặt kèm "(Khách)"; KHÁCH HÀNG của ERP Connect (`call.connect`) lấy tên
    * khách máy chủ gửi kèm (khách không có trong danh bạ nhân viên); còn lại theo danh bạ.
    */
   private withGuests(resolve: (userId: string) => string): (userId: string) => string {
     return (userId) => {
       const connect = this.snapshotValue?.call?.connect ?? this.snapshotValue?.incoming?.call.connect;
       if (connect && userId === connect.customerId && userId !== this.deps.me) return connect.customerName || 'Khách hàng';
+      // Cuộc gọi nhóm với khách: tên khách khác (và nhân viên đã vào) máy chủ gửi kèm.
+      const known = connect && userId !== this.deps.me ? connect.names?.[userId] : undefined;
+      if (known && connect?.customerIds?.includes(userId)) return known;
       const guests = this.snapshotValue?.call?.guests;
       const name = guests && Object.prototype.hasOwnProperty.call(guests, userId) ? guests[userId] : undefined;
       if (!name) return resolve(userId);
@@ -1060,10 +1063,11 @@ export class CallController {
     if (!ack.ok) this.fail(ack.message);
   }
 
-  async addPeople(userIds: readonly string[]): Promise<boolean> {
+  /** Mời thêm người; `customerIds` chỉ cho cuộc gọi ERP Connect (khách của hội thoại). */
+  async addPeople(userIds: readonly string[], customerIds: readonly string[] = []): Promise<boolean> {
     const call = this.snapshotValue.call;
     if (!call) return false;
-    const ack = await this.deps.api.add(call.callId, userIds);
+    const ack = customerIds.length > 0 ? await this.deps.api.add(call.callId, userIds, customerIds) : await this.deps.api.add(call.callId, userIds);
     if (!ack.ok) {
       this.fail(ack.message);
       return false;

@@ -1,5 +1,7 @@
 import {
+  DEFAULT_MAINTENANCE_INCIDENT_SLA,
   MAINTENANCE_SETTINGS_KEYS,
+  normalizeIncidentSlaPolicy,
   type MaintenanceFrequencyCatalog,
   type MaintenanceFrequencyOption,
   type MaintenanceSettings,
@@ -33,6 +35,8 @@ export const MAINTENANCE_SETTINGS_DEFAULTS: MaintenanceSettings = {
   // Rỗng nghĩa là "dùng thẻ defaultEnabled của catalog", xem resolveDashboardCards.
   'dashboard.cards': { cardIds: [] },
   'catalog.frequency': DEFAULT_FREQUENCY_CATALOG,
+  // SLA sự cố theo mức ưu tiên (Khẩn cấp: phản hồi 30 phút, xử lý 4 giờ...).
+  'incident.sla': DEFAULT_MAINTENANCE_INCIDENT_SLA,
 };
 
 export function isMaintenanceSettingsKey(value: string): value is MaintenanceSettingsKey {
@@ -111,6 +115,7 @@ const NORMALIZERS: {
     ),
   }),
   'catalog.frequency': normalizeFrequencyCatalog,
+  'incident.sla': normalizeIncidentSlaPolicy,
 };
 
 export function normalizeMaintenanceSetting<K extends MaintenanceSettingsKey>(

@@ -49,7 +49,8 @@ const PRIORITY_CHOICES: readonly {
   readonly hint: string;
   readonly selected: string;
 }[] = [
-  { value: 'High', label: 'Cao', hint: 'Cần xử lý ngay', selected: 'border-red-500 bg-red-50 text-red-800 ring-1 ring-red-500' },
+  { value: 'Emergency', label: 'Khẩn cấp', hint: 'Dừng máy, cần người ngay', selected: 'border-red-600 bg-red-100 text-red-900 ring-1 ring-red-600' },
+  { value: 'High', label: 'Cao', hint: 'Cần xử lý ngay', selected: 'border-amber-500 bg-amber-50 text-amber-900 ring-1 ring-amber-500' },
   { value: 'Normal', label: 'Thường', hint: 'Xử lý theo kế hoạch', selected: 'border-blue-600 bg-blue-50 text-blue-800 ring-1 ring-blue-600' },
   { value: 'Low', label: 'Thấp', hint: 'Xử lý khi thuận tiện', selected: 'border-slate-500 bg-slate-100 text-slate-800 ring-1 ring-slate-500' },
 ];
@@ -98,7 +99,7 @@ function PriorityChoice({
   };
 
   return (
-    <div role="radiogroup" aria-label="Mức ưu tiên" className="grid grid-cols-3 gap-2">
+    <div role="radiogroup" aria-label="Mức ưu tiên" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       {PRIORITY_CHOICES.map((choice, index) => {
         const checked = choice.value === value;
         return (

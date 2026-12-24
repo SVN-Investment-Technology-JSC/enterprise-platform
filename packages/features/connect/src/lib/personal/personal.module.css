@@ -1,0 +1,380 @@
+/* Vùng "Cá nhân" (phần W7, bố cục mẫu màn 19–24): không thuộc doanh nghiệp nào nên dùng giao diện ERP MẶC ĐỊNH (24/12): biến `--ept-*` của gốc vỏ khách (vỏ ép
+   mặc định khi đang ở vùng Cá nhân; trang riêng `/ca-nhan` tự đặt gốc mặc định), có giá trị dự phòng đúng mặc định ERP. Luôn sáng như ERP. */
+.root {
+  --p-primary: var(--ept-accent, #ffc90a);
+  --p-primary-strong: var(--ept-accent-strong, #e0b109);
+  --p-primary-ink: var(--ept-primary-contrast, #18181b);
+  --p-link: var(--ept-link, #1b47a9);
+  --p-navy: var(--ept-text, #18181b);
+  --p-text: var(--ept-text, #18181b);
+  --p-muted: var(--ept-neutral-500, #64748b);
+  --p-line: var(--ept-neutral-100, #f1f5f9);
+  --p-line-strong: var(--ept-neutral-200, #e2e8f0);
+  --p-input: var(--ept-neutral-100, #f1f5f9);
+  --p-input-line: var(--ept-neutral-200, #e2e8f0);
+  --p-card: var(--ept-surface, #ffffff);
+  --p-card-line: var(--ept-neutral-200, #e2e8f0);
+  --p-badge: var(--ept-danger-500, #dc2626);
+  --p-warn-bg: var(--ept-warning-50, #fef7eb);
+  --p-tag-green-bg: var(--ept-success-50, #ecf8f1);
+  --p-tag-green: var(--ept-success-700, #107535);
+  --p-tag-blue-bg: var(--ept-info-50, #eef3fd);
+  --p-tag-blue: var(--ept-info-700, #1b47a9);
+  --p-pink-bg: #fdf2f8;
+  --p-pink-line: #f9a8d4;
+  --p-surface: var(--ept-surface, #ffffff);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  color: var(--p-text);
+  background: var(--p-surface);
+  font-size: 13px;
+}
+.top {
+  background: var(--p-surface);
+  color: var(--p-text);
+  border-bottom: 1px solid var(--p-line-strong);
+  min-height: 56px;
+  padding: 10px 14px;
+  font-size: 15px;
+  font-weight: 700;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.top > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.top button {
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 8px;
+}
+.body {
+  flex: 1;
+  overflow: auto;
+  padding: 12px;
+  min-height: 0;
+}
+.center {
+  text-align: center;
+}
+.row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px;
+  border: 0;
+  border-radius: 10px;
+  width: 100%;
+  background: none;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.row:hover {
+  background: var(--p-input);
+}
+
+.btn:not(:disabled):hover {
+  background: var(--p-primary-strong);
+  border-color: var(--p-primary-strong);
+}
+
+.btnO:not(:disabled):hover {
+  background: var(--p-input);
+  border-color: var(--p-input-line);
+}
+.rowText {
+  flex: 1;
+  min-width: 0;
+}
+.rowText > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.av {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--ept-info-100, #dce6fc);
+  color: var(--ept-info-800, #153784);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  flex: none;
+  overflow: hidden;
+  font-size: 12px;
+}
+.av img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.avG {
+  background: var(--ept-success-100, #daf0e2);
+  color: var(--ept-success-800, #0c5b29);
+}
+.avO {
+  background: var(--ept-warning-100, #fdefd8);
+  color: var(--ept-warning-800, #895806);
+}
+.avBig {
+  width: 80px;
+  height: 80px;
+  font-size: 24px;
+  margin: 14px auto;
+}
+.badge {
+  background: var(--p-badge);
+  color: #fff;
+  border-radius: 10px;
+  min-width: 20px;
+  height: 20px;
+  line-height: 20px;
+  text-align: center;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  margin-left: auto;
+  flex: none;
+}
+.tag {
+  font-size: 10.5px;
+  background: var(--p-tag-green-bg);
+  color: var(--p-tag-green);
+  border-radius: 6px;
+  padding: 1px 6px;
+  margin-left: 4px;
+  font-weight: 700;
+}
+.tagE {
+  background: var(--p-tag-blue-bg);
+  color: var(--p-tag-blue);
+}
+.mut {
+  color: var(--p-muted);
+  font-size: 12px;
+}
+.btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 38px;
+  background: var(--p-primary);
+  color: var(--p-primary-ink);
+  border: 1px solid var(--p-primary);
+  border-radius: 8px;
+  padding: 0 14px;
+  text-align: center;
+  margin: 8px 0;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.btnO {
+  background: var(--p-surface);
+  color: var(--p-text);
+  border-color: var(--p-input-line);
+}
+.btnSm {
+  display: inline-flex;
+  width: auto;
+  min-height: 30px;
+  padding: 0 10px;
+  margin: 0 4px 0 0;
+  font-size: 12px;
+}
+.card {
+  border: 1px solid var(--p-card-line);
+  background: var(--p-card);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin: 6px 0;
+}
+.pink {
+  background: var(--p-pink-bg);
+  border-color: var(--p-pink-line);
+}
+.warn {
+  background: var(--p-warn-bg);
+}
+.chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 0 0 8px;
+}
+.chip {
+  border: 1px solid var(--p-input-line);
+  background: var(--p-surface);
+  color: var(--p-text);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.chipOn {
+  background: var(--p-primary);
+  color: var(--p-primary-ink);
+  border-color: var(--p-primary);
+  font-weight: 600;
+}
+.input,
+.textarea,
+.select {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--p-input-line);
+  background: var(--p-surface);
+  color: var(--p-text);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin: 4px 0 8px;
+  font: inherit;
+}
+.textarea {
+  min-height: 80px;
+  resize: vertical;
+}
+.label {
+  display: block;
+  font-size: 12px;
+  color: var(--p-muted);
+}
+.qr {
+  width: 150px;
+  height: 150px;
+  margin: 14px auto;
+  display: block;
+  border: 8px solid #fff;
+  outline: 1px solid var(--p-input-line);
+  border-radius: 8px;
+}
+.err {
+  color: var(--ept-danger-600, #c22121);
+  font-size: 12px;
+}
+.ok {
+  color: var(--p-tag-green);
+  font-size: 12px;
+}
+.thread {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.note {
+  font-size: 11px;
+  color: var(--p-muted);
+  padding: 6px 12px;
+  background: var(--p-input);
+  border-bottom: 1px solid var(--p-line);
+}
+.post {
+  border-bottom: 1px solid var(--p-line);
+  padding: 10px 0;
+}
+.postHead {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.postBody {
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 4px 0;
+}
+.images {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin: 6px 0;
+}
+.images img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.actions {
+  display: flex;
+  gap: 12px;
+  font-size: 12px;
+}
+.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--p-link);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.seg {
+  display: flex;
+  background: var(--p-input);
+  border-radius: 10px;
+  padding: 3px;
+  margin-bottom: 8px;
+  text-align: center;
+}
+.seg button {
+  flex: 1;
+  padding: 6px;
+  border: 0;
+  background: none;
+  color: var(--ept-text-sub, #4b5563);
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.seg .segOn {
+  background: var(--p-surface);
+  color: var(--p-text);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 12%);
+}
+.section {
+  font-weight: 700;
+  margin: 12px 0 4px;
+}
+.check {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 6px 0;
+  font-size: 12px;
+}
+.page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  max-width: 560px;
+  margin: 0 auto;
+  background: var(--p-surface);
+  color-scheme: light;
+  font-family: var(--font-sans, 'Be Vietnam Pro'), ui-sans-serif, system-ui, sans-serif;
+}

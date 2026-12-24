@@ -3,6 +3,8 @@ import {
   appLinksFromEnv,
   CONNECT_FEATURE_KEY,
   CONNECT_LIMIT_CUSTOMERS,
+  CONNECT_PERSONAL_ERRORS,
+  CONNECT_ACCOUNT_ERRORS,
   CONNECT_PERMISSIONS,
   CUSTOMER_ACCESS_COOKIE,
   CUSTOMER_CSRF_COOKIE,
@@ -10,10 +12,13 @@ import {
   IDENTITY_ACCESS_COOKIE,
   cleanDisplayName,
   maskPhone,
+  normalizeInviteVia,
   normalizePhone,
+  unlinkedSessionRouteAllowed,
   type StartGuestBody,
   type ConnectLoginOptionsInfo,
   type ConnectPortalInfo,
+  type ConnectPortalTheme,
   type CustomerProfile,
   type CustomerSessionResponse,
   type IdentityProfile,
@@ -28,16 +33,21 @@ import type { Request } from 'express';
 import type { ConnectDatabases, ConnectLimits, CustomerPrincipal } from './connect-deps.js';
 import { writeChanged, writeCustomerRegistered } from './connect-events.js';
 import { sendWelcome } from './connect-welcome.js';
+import { applyColleagueInvitation, inviterOfInvitation, recordJoinRequestTrace, recordMemberTrace, recordRedemptionVia } from './connect-invite-trace.js';
 import type { ConnectOtpService, OtpRequestContext, RequestOtpResult } from './connect-otp.service.js';
 import { clientIp, genericOtpFailure, maskIp } from './connect-otp.service.js';
 import type { ConnectPlatformStore, IdentityRow, TenantRef } from './connect-platform-store.js';
 import * as store from './connect-store.js';
 import { randomToken, sha256 } from './connect-store.js';
+import { asInviteShortCode, currentInviteShortCodeIssuer, limitShortCodeUse } from './connect-invite-codes.js';
 import { CustomerTokens, IdentityTokens, customerTokenFrom, identityTokenFrom } from './customer-tokens.js';
+import { connectRoutePath, isPersonalTenant, personalRouteAllowed } from './connect-personal-space.js';
+import { EMPTY_PORTAL_THEME, PortalThemeCache } from './connect-theme.js';
 
 const TENANT_REFRESH_PREFIX = 'rt1';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FEATURE_TTL_MS = 30_000;
+const PASSWORD_CACHE_MS = 5 * 60_000;
 export const PAIRING_TTL_SECONDS = 120;
 const PAIRING_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const IDENTITY_REFRESH_PREFIX = 'idr1';
@@ -81,6 +91,8 @@ export interface IdentityPrincipal {
  */
 export class ConnectAuthService {
   private readonly featureCache = new Map<string, { readonly enabled: boolean; readonly at: number }>();
+  /** Tenant đã có cột `customer_sessions.source` (migration core 0070) chưa: có thì nhớ mãi, chưa thì hỏi lại sau mỗi phút. */
+  private readonly sourceColumn = new Map<string, { readonly ready: boolean; readonly at: number }>();
   /** Số ngày phiên khách vãng lai đang áp dụng (đọc từ cấu hình Super admin mỗi lần cấp). */
 
   constructor(
@@ -91,10 +103,69 @@ export class ConnectAuthService {
     private readonly tokens: CustomerTokens,
     private readonly identityTokens: IdentityTokens,
     private readonly siteKey: string | null,
+    /**
+     * CHỈ cho bộ kiểm thử tích hợp cũ (dựng khách bằng `startGuest`): bật lại lối vào nhanh không mật khẩu và cho phiên chưa gắn tài khoản gọi mọi route.
+     * Mô-đun thật KHÔNG truyền (mặc định tắt): khách vào bằng link phải có tài khoản số + mật khẩu.
+     */
+    private readonly options: { readonly legacyGuestEntry?: boolean } = {},
   ) {}
+
+  /** Lỗi 403 `password_required`: tài khoản đã gắn nhưng chưa có mật khẩu — giao diện chuyển sang bước đặt mật khẩu. */
+  static passwordRequired(): HttpException {
+    return new HttpException({ statusCode: 403, code: CONNECT_ACCOUNT_ERRORS.passwordRequired, message: 'Vui lòng đặt mật khẩu cho tài khoản ERP Connect để tiếp tục trò chuyện.' }, 403);
+  }
+
+  /** Giao diện công ty cho phía khách (trang mời, cổng, danh sách doanh nghiệp), nhớ 60 giây theo doanh nghiệp. */
+  private readonly themes = new PortalThemeCache();
+
+  /** Giao diện của doanh nghiệp (cấu hình "Giao diện" trong ERP) cho phía khách; lỗi → giao diện rỗng (mặc định ERP). */
+  tenantTheme(tenantId: string): Promise<ConnectPortalTheme> {
+    return this.themes.get(tenantId, () => this.databases.pool(tenantId));
+  }
+
+  /** Tài khoản đã có mật khẩu (nhớ theo tiến trình; chỉ nhớ kết quả "có" vì mật khẩu không bị gỡ khi tài khoản còn hoạt động). */
+  private readonly passwordKnown = new Map<string, number>();
+
+  /** Ghi nhận tài khoản vừa có mật khẩu (đặt mật khẩu / tạo tài khoản) để không phải hỏi lại DB. */
+  notePassword(identityId: string): void {
+    this.passwordKnown.set(identityId, Date.now() + PASSWORD_CACHE_MS);
+  }
+
+  /**
+   * Tài khoản của phiên đã có mật khẩu chưa (bắt buộc trước khi chat). DB nền tảng chưa có cột mật khẩu (chưa chạy migration tài khoản) thì coi như có: không khoá cả cổng
+   * khách vì thiếu migration.
+   */
+  async identityHasPassword(identityId: string): Promise<boolean> {
+    const known = this.passwordKnown.get(identityId);
+    if (known && known > Date.now()) return true;
+    try {
+      const has = (await this.platform.identityHasPassword(identityId)) === true;
+      if (has) this.notePassword(identityId);
+      return has;
+    } catch (error) {
+      if ((error as { code?: string }).code === '42703') return true;
+      throw error;
+    }
+  }
+
+  /** Lỗi 403 `account_required`: phiên chưa gắn tài khoản (hoặc lối vào nhanh đã bỏ) — giao diện chuyển sang bước đặt mật khẩu. */
+  static accountRequired(message = 'Vui lòng xác nhận số điện thoại và đặt mật khẩu để tiếp tục trò chuyện.'): HttpException {
+    return new HttpException({ statusCode: 403, code: CONNECT_ACCOUNT_ERRORS.accountRequired, message }, 403);
+  }
 
   get captchaSiteKey(): string | null {
     return this.siteKey;
+  }
+
+  /** Lối vào của phiên sắp tạo, chỉ khi DB tenant đã có cột `source` (chưa có thì không ghi, phiên coi như không "mới"). */
+  private async sessionSource(tenantId: string, db: store.Db, source: store.SessionSource): Promise<store.SessionSource | undefined> {
+    const known = this.sourceColumn.get(tenantId);
+    let ready = known?.ready ?? false;
+    if (!known || (!known.ready && Date.now() - known.at > 60_000)) {
+      ready = await store.hasColumn(db, 'customer_sessions', 'source');
+      this.sourceColumn.set(tenantId, { ready, at: Date.now() });
+    }
+    return ready ? source : undefined;
   }
 
   /** Tuỳ chọn đăng nhập CHUNG (không cần mã doanh nghiệp): app hỏi trước khi khách quét link để biết có hiện "Đăng nhập bằng số điện thoại" không. */
@@ -102,20 +173,41 @@ export class ConnectAuthService {
     return { channels: { zalo: await this.otp.verificationAvailable() }, captchaSiteKey: this.captchaSiteKey };
   }
 
-  async portal(tenantCode: unknown, invitationCode?: unknown): Promise<ConnectPortalInfo> {
+  async portal(tenantCode: unknown, invitationCode?: unknown, context?: OtpRequestContext): Promise<ConnectPortalInfo> {
     const tenant = await this.otp.tenantOrThrow(tenantCode);
     let invitation: ConnectPortalInfo['invitation'] = null;
     if (typeof invitationCode === 'string' && invitationCode.trim()) {
+      // Mã gõ tay (ABC-7K2Q) dùng được như mã dài nhưng không gian nhỏ: giới hạn tra riêng theo IP và theo doanh nghiệp.
+      if (context) await limitShortCodeUse(this.otp, invitationCode, context.ip, tenant.id);
+      const short = asInviteShortCode(invitationCode);
+      const codeHash = sha256(short ?? invitationCode.trim());
       const db = await this.databases.pool(tenant.id);
-      const row = await store.usableInvitation(db, sha256(invitationCode.trim()));
+      const row = await store.usableInvitation(db, codeHash);
       if (row) {
         // "<Nhân viên> mời bạn trò chuyện": tên người phụ trách của lời mời cá nhân/nhóm (link chung, QR công ty: không có).
+        // Lời mời do KHÁCH tạo (mời đồng nghiệp, link nhóm của khách): tên chính khách đó (phần W3).
+        const byCustomer = row.created_by_type === 'customer' && row.created_by;
         const owner = store.invitationOwner(row);
-        const inviterName = owner ? ((await store.staffNames(db, [owner])).get(owner) ?? null) : null;
-        invitation = { kind: row.kind, label: row.label, inviteeName: row.invitee_name, inviterName, ...(row.account_id ? { prepared: true } : {}) };
+        const inviterName = byCustomer
+          ? ((await db.query<{ display_name: string }>(`SELECT display_name FROM connect_schema.customer_accounts WHERE id = $1`, [row.created_by])).rows[0]?.display_name ?? null)
+          : owner ? ((await store.staffNames(db, [owner])).get(owner) ?? null) : null;
+        const group = row.kind === 'group' && row.group_conversation_id ? await store.conversationById(db, row.group_conversation_id) : null;
+        const requireApproval = row.requires_approval || (group?.group_settings as { joinApproval?: boolean } | undefined)?.joinApproval === true;
+        // Mẫu màn 1: hạn/lượt thật của lời mời, mã gõ tay (dựng lại từ mã dài, không lưu rõ), khách hàng CRM gắn sẵn ("KH0123 – Cty Minh Phát").
+        const extras = await store.invitationExtras(db, row.id);
+        const shortCode = short ?? currentInviteShortCodeIssuer()?.recover(codeHash, extras.shortCodeHash) ?? null;
+        // Lời mời cá nhân gắn sẵn số (nhân viên nhập khi tạo link): chỉ trả dạng che; bước xác nhận số dùng số này, không cho đổi.
+        const fixedPhone = await store.invitationPhone(db, row);
+        invitation = {
+          kind: store.companyInvitationKind(row.kind), label: row.label, inviteeName: row.invitee_name, inviterName, ...(row.account_id ? { prepared: true } : {}),
+          expiresAt: store.iso(row.expires_at) as string, maxUses: row.max_uses, shortCode, crmCustomerLabel: await store.crmCustomerLabel(db, extras.crmCustomerId),
+          ...(byCustomer ? { inviterKind: 'customer' as const } : {}), ...(requireApproval ? { requireApproval: true } : {}),
+          ...(fixedPhone ? { phoneMasked: maskPhone(fixedPhone) } : {}),
+        };
       }
     }
-    return { app: appLinksFromEnv(), tenantCode: tenant.slug, tenantName: tenant.name, logoUrl: null, channels: { zalo: await this.otp.verificationAvailable() }, invitation };
+    const theme = await this.tenantTheme(tenant.id).catch(() => EMPTY_PORTAL_THEME);
+    return { app: appLinksFromEnv(), tenantCode: tenant.slug, tenantName: tenant.name, logoUrl: null, theme, channels: { zalo: await this.otp.verificationAvailable() }, invitation };
   }
 
   /* ----------------------------- Đăng nhập (danh tính) ----------------------------- */
@@ -152,12 +244,12 @@ export class ConnectAuthService {
       const member = await this.platform.membership(identity.id, tenant.id);
       if (otp.invitation_hash && (isNew || member)) {
         const joined = await this.joinTenant(identity, tenant, otp.invitation_hash, displayName || identity.display_name, clientIp(context.ip));
-        tenantSession = await this.issueTenantSession(identity, tenant, joined.accountId, sessionId, context, joined.joinedConversationId);
+        tenantSession = await this.issueTenantSession(identity, tenant, joined.accountId, sessionId, context, joined.joinedConversationId, 'otp');
       } else if (otp.invitation_hash) {
         const invitation = await store.usableInvitation(await this.databases.pool(tenant.id), otp.invitation_hash);
-        if (invitation) pending = { tenantCode: tenant.slug, tenantName: tenant.name, kind: invitation.kind, label: invitation.label };
+        if (invitation) pending = { tenantCode: tenant.slug, tenantName: tenant.name, kind: store.companyInvitationKind(invitation.kind), label: invitation.label };
       } else if (member) {
-        tenantSession = await this.issueTenantSession(identity, tenant, member.customer_account_id, sessionId, context, null);
+        tenantSession = await this.issueTenantSession(identity, tenant, member.customer_account_id, sessionId, context, null, 'otp');
       }
     }
     return this.identityResponse(identity, sessionId, refreshToken, pending, tenantSession);
@@ -177,7 +269,7 @@ export class ConnectAuthService {
   }
 
   /** Số khách tối đa theo hạn mức của tenant (báo sau khi người dùng đã chứng minh sở hữu số). */
-  private async assertCustomerSlot(tenantId: string): Promise<void> {
+  async assertCustomerSlot(tenantId: string): Promise<void> {
     try {
       await this.limits.assertWithin(tenantId, CONNECT_LIMIT_CUSTOMERS, 1);
     } catch (error) {
@@ -190,7 +282,7 @@ export class ConnectAuthService {
    * Vào một doanh nghiệp: tạo (hoặc lấy lại) tài khoản khách RIÊNG ở tenant đó, liên kết với danh tính, xử lý lời mời. KHÔNG sao chép gì từ doanh nghiệp khác.
    * Khách bị doanh nghiệp này chặn thì không vào lại được (chỉ ảnh hưởng doanh nghiệp này).
    */
-  async joinTenant(identity: IdentityRow, tenant: TenantRef, invitationHash: string | null, displayName: string, ip: string | null = null): Promise<{ accountId: string; joinedConversationId: string | null; created: boolean }> {
+  async joinTenant(identity: IdentityRow, tenant: TenantRef, invitationHash: string | null, displayName: string, ip: string | null = null, via: 'link' | 'qr' | 'code' = 'link'): Promise<{ accountId: string; joinedConversationId: string | null; created: boolean }> {
     const result = await this.databases.transaction(tenant.id, async (db) => {
       let account = await store.accountByIdentityId(db, identity.id);
       const invitation = invitationHash ? await store.usableInvitation(db, invitationHash) : null;
@@ -213,19 +305,24 @@ export class ConnectAuthService {
           await store.upsertIdentity(db, { accountId: account.id, tenantId: tenant.id, provider: 'phone', subject: identity.phone_e164, verified: identity.phone_verified_at !== null });
         }
       }
-      const direct = await store.ensureDirectConversation(db, account.id, invitation ? store.invitationOwner(invitation) : null);
-      let joinedConversationId: string | null = direct.id;
+      // Lời mời ĐỒNG NGHIỆP bật "Duyệt trước khi vào" (phần W3): tài khoản mới chờ duyệt, CHƯA có hội thoại 1-1 (người mời / nhân viên duyệt rồi mới tạo).
+      const colleague = invitation ? await applyColleagueInvitation(db, tenant.id, invitation, account.id, { via, newAccount: created }) : { pending: false };
+      const direct = colleague.pending ? null : await store.ensureDirectConversation(db, account.id, invitation ? store.invitationOwner(invitation) : null);
+      let joinedConversationId: string | null = direct?.id ?? null;
       if (invitation) {
         const redeemed = await store.redeemInvitation(db, invitation.id, account.id, ip);
         if (redeemed === 'unusable' && created) throw genericOtpFailure();
+        if (redeemed !== 'unusable') await recordRedemptionVia(db, invitation.id, account.id, via);
         if (invitation.kind === 'group' && invitation.group_conversation_id && redeemed !== 'unusable') {
           const group = await store.conversationById(db, invitation.group_conversation_id);
           if (group?.kind === 'group' && !group.dissolved_at) {
-            joinedConversationId = await this.joinGroup(db, tenant.id, group, account.id);
+            joinedConversationId = await this.joinGroup(db, tenant.id, group, account.id, invitation, via);
           }
         }
       }
-      if (direct.created) {
+      if (!direct) {
+        /* chờ duyệt: không báo "khách mới", không tin chào */
+      } else if (direct.created) {
         await writeCustomerRegistered(db, tenant.id, {
           customerId: account.id, displayName: account.display_name, conversationId: direct.id, assigneeUserId: invitation ? store.invitationOwner(invitation) : null,
           deepLink: `/connect/${direct.id}`, recipientPermissions: invitation && store.invitationOwner(invitation) ? [] : [CONNECT_PERMISSIONS.inboxShared],
@@ -238,10 +335,10 @@ export class ConnectAuthService {
         });
       }
       await store.audit(db, { actorType: 'customer', actorId: account.id, action: created ? 'customer.register' : claimedFirstJoin ? 'customer.claim' : 'customer.join', targetType: 'customer', targetId: account.id, detail: { invitationId: invitation?.id ?? null }, ip });
-      return { accountId: account.id, joinedConversationId, created, directId: direct.id, directCreated: direct.created || claimedFirstJoin };
+      return { accountId: account.id, joinedConversationId, created, directId: direct?.id ?? null, directCreated: Boolean(direct?.created) || claimedFirstJoin };
     });
     await this.platform.link(identity.id, tenant.id, result.accountId);
-    if (result.created || result.directCreated) await sendWelcome(this.databases, tenant, result.accountId, result.directId);
+    if ((result.created || result.directCreated) && result.directId) await sendWelcome(this.databases, tenant, result.accountId, result.directId);
     return { accountId: result.accountId, joinedConversationId: result.joinedConversationId, created: result.created };
   }
 
@@ -279,31 +376,35 @@ export class ConnectAuthService {
   }
 
   /** Vào nhóm bằng lời mời: nhóm bật duyệt thì chỉ tạo yêu cầu chờ trưởng/phó nhóm duyệt (trả null), ngược lại vào ngay. */
-  private async joinGroup(db: store.Db, tenantId: string, group: store.ConversationRow, accountId: string): Promise<string | null> {
+  async joinGroup(db: store.Db, tenantId: string, group: store.ConversationRow, accountId: string, invitation?: store.InvitationRow, via: 'link' | 'qr' | 'code' = 'link'): Promise<string | null> {
     if (await store.isParticipant(db, group.id, 'customer', accountId)) return group.id;
-    const approval = (group.group_settings as { joinApproval?: boolean }).joinApproval === true;
+    // Duyệt khi nhóm bật duyệt HOẶC chính link bật "Admin duyệt trước khi vào" (phần W3).
+    const approval = (group.group_settings as { joinApproval?: boolean }).joinApproval === true || invitation?.requires_approval === true;
     if (approval) {
       await db.query(`INSERT INTO connect_schema.group_join_requests (conversation_id, customer_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [group.id, accountId]);
+      if (invitation) await recordJoinRequestTrace(db, group.id, accountId, invitation, via);
       await writeChanged(db, tenantId, { conversationId: group.id, change: 'members', actorType: 'customer', actorId: accountId, customerRecipientIds: [] });
       return null;
     }
     await store.addParticipant(db, group.id, 'customer', accountId);
     // Vào bằng link: chỉ thấy tin từ lúc tham gia (không đọc lại lịch sử nhóm).
     await store.hideHistoryBeforeNow(db, group.id, accountId);
+    // Lưu vết "Mời bởi <người tạo link> · Qua QR/link" cho cây người mời (phần W3).
+    if (invitation) await recordMemberTrace(db, group.id, { type: 'customer', id: accountId }, { ...inviterOfInvitation(invitation), via, invitationId: invitation.id });
     await writeChanged(db, tenantId, { conversationId: group.id, change: 'members', actorType: 'customer', actorId: accountId, customerRecipientIds: [] });
     return group.id;
   }
 
   /* --------------------------- Thẻ theo tenant (đổi doanh nghiệp) --------------------------- */
 
-  private async issueTenantSession(identity: IdentityRow, tenant: TenantRef, accountId: string, identitySessionId: string, context: OtpRequestContext, joinedConversationId: string | null): Promise<IssuedSession> {
+  private async issueTenantSession(identity: IdentityRow, tenant: TenantRef, accountId: string, identitySessionId: string, context: OtpRequestContext, joinedConversationId: string | null, source: store.SessionSource): Promise<IssuedSession> {
     const refreshToken = `${TENANT_REFRESH_PREFIX}.${tenant.id}.${randomToken(32)}`;
     // Thẻ theo tenant cùng nền tảng với phiên danh tính: phiên của ứng dụng không hết hạn theo thời gian.
     const platform = await this.platform.identitySessionPlatform(identitySessionId);
     const { sessionId, displayName } = await this.databases.transaction(tenant.id, async (db) => {
       const account = await db.query<{ display_name: string; status: string }>(`SELECT display_name, status FROM connect_schema.customer_accounts WHERE id = $1 AND identity_id = $2`, [accountId, identity.id]);
       if (account.rows[0]?.status !== 'active') throw new ForbiddenException('Không thể vào doanh nghiệp này.');
-      const id = await store.insertSession(db, { accountId, tenantId: tenant.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), ip: clientIp(context.ip), platform, ttlDays: SESSION_DAYS, identitySessionId });
+      const id = await store.insertSession(db, { accountId, tenantId: tenant.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), ip: clientIp(context.ip), platform, ttlDays: SESSION_DAYS, identitySessionId, source: await this.sessionSource(tenant.id, db, source) });
       await store.audit(db, { actorType: 'customer', actorId: accountId, action: 'customer.session', targetType: 'session', targetId: id, ip: clientIp(context.ip) });
       return { sessionId: id, displayName: account.rows[0].display_name };
     });
@@ -341,7 +442,7 @@ export class ConnectAuthService {
     const row = await this.platform.identityById(identity.identityId);
     const member = await this.platform.membership(identity.identityId, tenant.id);
     if (!row || row.status !== 'active' || !member) throw new NotFoundException('Bạn chưa là khách của doanh nghiệp này.');
-    return this.issueTenantSession(row, tenant, member.customer_account_id, identity.sessionId, context, null);
+    return this.issueTenantSession(row, tenant, member.customer_account_id, identity.sessionId, context, null, 'identity');
   }
 
   /** Xác nhận tham gia một doanh nghiệp mới bằng lời mời ("Tham gia <tên doanh nghiệp>?"). */
@@ -349,11 +450,12 @@ export class ConnectAuthService {
     const tenant = await this.otp.tenantOrThrow(body?.tenantCode);
     const row = await this.platform.identityById(identity.identityId);
     if (!row || row.status !== 'active') throw new UnauthorizedException('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
-    const hash = sha256(String(body?.invitationCode ?? '').trim());
+    await limitShortCodeUse(this.otp, body?.invitationCode, context.ip, tenant.id);
+    const hash = sha256(asInviteShortCode(body?.invitationCode) ?? String(body?.invitationCode ?? '').trim());
     if (!(await store.usableInvitation(await this.databases.pool(tenant.id), hash)) && !(await this.platform.membership(row.id, tenant.id))) throw new NotFoundException('Lời mời không còn hiệu lực.');
-    const joined = await this.joinTenant(row, tenant, hash, cleanDisplayName(body?.displayName) || row.display_name, clientIp(context.ip));
+    const joined = await this.joinTenant(row, tenant, hash, cleanDisplayName(body?.displayName) || row.display_name, clientIp(context.ip), normalizeInviteVia(body?.via));
     await this.platform.audit(row.id, 'identity.join', { tenantId: tenant.id }, clientIp(context.ip));
-    const session = await this.issueTenantSession(row, tenant, joined.accountId, identity.sessionId, context, joined.joinedConversationId);
+    const session = await this.issueTenantSession(row, tenant, joined.accountId, identity.sessionId, context, joined.joinedConversationId, 'identity');
     return { tenants: await this.tenants(row.id), session };
   }
 
@@ -409,19 +511,28 @@ export class ConnectAuthService {
     if (!claimed || !claimed.tenant_id || !claimed.account_id) return { status: 'expired' };
     const tenant = await this.platform.tenantById(claimed.tenant_id);
     if (!tenant) return { status: 'expired' };
-    return { status: 'approved', session: await this.issueForAccount(tenant, claimed.account_id, context, null, claimed.device_name) };
+    return { status: 'approved', session: await this.issueForAccount(tenant, claimed.account_id, context, null, { platform: 'web', source: 'pairing', action: 'device.pair-claimed', detail: { device: claimed.device_name } }) };
   }
 
-  /** Cấp thẻ theo tenant cho một tài khoản đã được duyệt (ghép thiết bị). Khách vãng lai nhớ phiên theo cấu hình riêng. */
-  private async issueForAccount(tenant: TenantRef, accountId: string, context: OtpRequestContext, identitySessionId: string | null, deviceName: string): Promise<IssuedSession> {
+  /**
+   * Cấp thẻ theo tenant cho MỘT tài khoản khách đã được xác nhận bằng cách khác (ghép thiết bị đã được duyệt, số + mật khẩu đúng). Khách vãng lai nhớ phiên theo cấu hình
+   * riêng; phiên ứng dụng (`android`/`ios`) không hết hạn theo thời gian. Ghi nhật ký `action` của lối vào.
+   */
+  async issueForAccount(
+    tenant: TenantRef,
+    accountId: string,
+    context: OtpRequestContext,
+    identitySessionId: string | null,
+    options: { readonly platform: 'web' | 'android' | 'ios'; readonly source: store.SessionSource; readonly action: string; readonly detail?: Record<string, unknown> },
+  ): Promise<IssuedSession> {
     const settings = await this.otp.settingsFor(tenant.id);
     const refreshToken = `${TENANT_REFRESH_PREFIX}.${tenant.id}.${randomToken(32)}`;
     const issued = await this.databases.transaction(tenant.id, async (db) => {
       const account = await db.query<{ display_name: string; status: string; verification: 'guest' | 'verified' }>(`SELECT display_name, status, verification FROM connect_schema.customer_accounts WHERE id = $1`, [accountId]);
       if (account.rows[0]?.status !== 'active') throw new ForbiddenException('Không thể vào doanh nghiệp này.');
       const days = account.rows[0].verification === 'guest' ? settings.guestSessionDays : SESSION_DAYS;
-      const sessionId = await store.insertSession(db, { accountId, tenantId: tenant.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), ip: clientIp(context.ip), platform: 'web', ttlDays: days, identitySessionId });
-      await store.audit(db, { actorType: 'customer', actorId: accountId, action: 'device.pair-claimed', targetType: 'session', targetId: sessionId, detail: { device: deviceName }, ip: clientIp(context.ip) });
+      const sessionId = await store.insertSession(db, { accountId, tenantId: tenant.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), ip: clientIp(context.ip), platform: options.platform, ttlDays: days, identitySessionId, source: await this.sessionSource(tenant.id, db, options.source) });
+      await store.audit(db, { actorType: 'customer', actorId: accountId, action: options.action, targetType: 'session', targetId: sessionId, detail: options.detail ?? {}, ip: clientIp(context.ip) });
       const phone = await store.accountPhone(db, accountId);
       return { sessionId, displayName: account.rows[0].display_name, verification: account.rows[0].verification, days, contact: phone ? maskPhone(phone) : '' };
     });
@@ -435,17 +546,21 @@ export class ConnectAuthService {
    * Không có danh tính nền tảng, không gom nhiều doanh nghiệp. Link cá nhân dùng một lần; link chung có giới hạn tốc độ và captcha.
    */
   async startGuest(body: StartGuestBody, context: OtpRequestContext): Promise<IssuedSession> {
+    // Đã bỏ lối vào chat không mật khẩu (24/12): app/trang cũ gọi vào đây nhận 403 `account_required` và phải đi luồng xác nhận số + mật khẩu.
+    if (!this.options.legacyGuestEntry) throw ConnectAuthService.accountRequired('ERP Connect cần tài khoản: mở lại link, xác nhận số điện thoại và đặt mật khẩu để vào chat. Nếu đang dùng ứng dụng, vui lòng cập nhật bản mới.');
     const tenant = await this.otp.tenantOrThrow(body?.tenantCode);
     const settings = await this.otp.settingsFor(tenant.id);
     const override = await this.platform.tenantOverrides(tenant.id);
     await this.otp.guestThrottle(body?.captchaToken, context, settings.guestStartPerIpHour);
-    const hash = sha256(String(body?.invitationCode ?? '').trim());
+    await limitShortCodeUse(this.otp, body?.invitationCode, context.ip, tenant.id);
+    const hash = sha256(asInviteShortCode(body?.invitationCode) ?? String(body?.invitationCode ?? '').trim());
     const pool = await this.databases.pool(tenant.id);
     const first = await store.usableInvitation(pool, hash);
     if (!first) throw new NotFoundException('Lời mời không còn hiệu lực.');
     // Tắt "vào nhanh" chặn link chung/QR chung; link gắn với khách nhân viên đã tạo trước vẫn dùng được.
     if (!override.guestEnabled && !first.account_id) throw new NotFoundException('Doanh nghiệp không nhận khách vào nhanh. Vui lòng xin link mời cá nhân từ doanh nghiệp.');
     const refreshToken = `${TENANT_REFRESH_PREFIX}.${tenant.id}.${randomToken(32)}`;
+    const via = normalizeInviteVia(body?.via);
     // Link gắn với khách nhân viên đã tạo trước: không tạo tài khoản mới, không tính thêm vào hạn mức (đã tính lúc tạo).
     const result = await this.databases.transaction(tenant.id, async (db) => {
       const invitation = await store.usableInvitation(db, hash);
@@ -459,6 +574,8 @@ export class ConnectAuthService {
       let accountId: string;
       let name: string;
       let firstJoin = false;
+      /** Vào bằng lời mời đồng nghiệp cần duyệt (phần W3): chưa có hội thoại 1-1, không tin chào. */
+      let pendingApproval = false;
       let verification: 'guest' | 'verified' = 'guest';
       const reentry = store.isReentryInvitation(invitation);
       if (invitation.account_id) {
@@ -495,26 +612,30 @@ export class ConnectAuthService {
         if (invitation.invitee_phone) await store.upsertIdentity(db, { accountId, tenantId: tenant.id, provider: 'phone', subject: invitation.invitee_phone, verified: false }).catch(() => undefined);
         const redeemed = await store.redeemInvitation(db, invitation.id, accountId, clientIp(context.ip));
         if (redeemed === 'unusable') throw new NotFoundException('Lời mời không còn hiệu lực.');
-        const created = await store.ensureDirectConversation(db, accountId, owner);
-        await writeCustomerRegistered(db, tenant.id, {
-          customerId: accountId, displayName: name, conversationId: created.id, assigneeUserId: owner, deepLink: `/connect/${created.id}`,
-          recipientPermissions: owner ? [] : [CONNECT_PERMISSIONS.inboxShared],
-        });
+        pendingApproval = (await applyColleagueInvitation(db, tenant.id, invitation, accountId, { via, newAccount: true })).pending;
+        if (!pendingApproval) {
+          const created = await store.ensureDirectConversation(db, accountId, owner);
+          await writeCustomerRegistered(db, tenant.id, {
+            customerId: accountId, displayName: name, conversationId: created.id, assigneeUserId: owner, deepLink: `/connect/${created.id}`,
+            recipientPermissions: owner ? [] : [CONNECT_PERMISSIONS.inboxShared],
+          });
+        }
       }
-      const direct = await store.ensureDirectConversation(db, accountId, owner);
-      let conversationId: string | null = direct.id;
+      const direct = pendingApproval ? null : await store.ensureDirectConversation(db, accountId, owner);
+      let conversationId: string | null = direct?.id ?? null;
       if (invitation.kind === 'group' && invitation.group_conversation_id) {
         const group = await store.conversationById(db, invitation.group_conversation_id);
-        if (group?.kind === 'group' && !group.dissolved_at) conversationId = await this.joinGroup(db, tenant.id, group, accountId);
+        if (group?.kind === 'group' && !group.dissolved_at) conversationId = await this.joinGroup(db, tenant.id, group, accountId, invitation, via);
       }
       await store.audit(db, { actorType: 'customer', actorId: accountId, action: reentry ? 'customer.reentry' : 'customer.guest-start', targetType: 'customer', targetId: accountId, detail: { invitationId: invitation.id, shared: invitation.shared, bound: Boolean(invitation.account_id) }, ip: clientIp(context.ip) });
       const days = verification === 'guest' ? settings.guestSessionDays : SESSION_DAYS;
-      const sessionId = await store.insertSession(db, { accountId, tenantId: tenant.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), ip: clientIp(context.ip), platform: body?.platform === 'android' || body?.platform === 'ios' ? body.platform : 'web', ttlDays: days });
+      const source: store.SessionSource = reentry ? 'reentry' : invitation.account_id ? 'link' : 'guest';
+      const sessionId = await store.insertSession(db, { accountId, tenantId: tenant.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), ip: clientIp(context.ip), platform: body?.platform === 'android' || body?.platform === 'ios' ? body.platform : 'web', ttlDays: days, source: await this.sessionSource(tenant.id, db, source) });
       if (invitation.account_id && !invitation.first_session_id) await db.query(`UPDATE connect_schema.customer_invitations SET first_session_id = $2 WHERE id = $1 AND first_session_id IS NULL`, [invitation.id, sessionId]);
       const contact = verification === 'verified' ? await store.accountPhone(db, accountId) : null;
-      return { accountId, sessionId, name, conversationId, directId: direct.id, firstJoin, verification, days, contact: contact ? maskPhone(contact) : '' };
+      return { accountId, sessionId, name, conversationId, directId: direct?.id ?? null, firstJoin, verification, days, contact: contact ? maskPhone(contact) : '' };
     });
-    if (result.firstJoin) await sendWelcome(this.databases, tenant, result.accountId, result.directId);
+    if (result.firstJoin && result.directId) await sendWelcome(this.databases, tenant, result.accountId, result.directId);
     return this.issueTenant(tenant, result.accountId, result.name, result.contact, result.sessionId, refreshToken, result.conversationId, result.verification, result.days);
   }
 
@@ -559,7 +680,7 @@ export class ConnectAuthService {
     const sessionId = await this.platform.insertIdentitySession({ identityId: identity.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), ip: clientIp(context.ip), platform: body?.platform === 'android' || body?.platform === 'ios' ? body.platform : 'web', ttlDays: SESSION_DAYS });
     await this.platform.audit(identity.id, 'identity.upgrade', { tenantId: tenant.id }, clientIp(context.ip));
     const row = (await this.platform.identityById(identity.id)) as IdentityRow;
-    const tenantSession = await this.issueTenantSession(row, tenant, principal.accountId, sessionId, context, null);
+    const tenantSession = await this.issueTenantSession(row, tenant, principal.accountId, sessionId, context, null, 'otp');
     // Phiên vãng lai cũ không còn cần (thẻ mới đã gắn danh tính).
     await this.databases.transaction(tenant.id, async (db) => store.revokeSession(db, principal.sessionId, principal.accountId));
     return this.identityResponse(row, sessionId, refreshToken, null, tenantSession);
@@ -730,10 +851,25 @@ export class ConnectAuthService {
   async sessionAlive(tenantId: string, accountId: string, sessionId: string): Promise<boolean> {
     try {
       await this.assertFeatureOn(tenantId);
-      return (await store.liveSession(await this.databases.pool(tenantId), sessionId, accountId)) !== null;
+      const session = await store.liveSession(await this.databases.pool(tenantId), sessionId, accountId);
+      // Phiên chưa gắn tài khoản không nhận realtime (cũng không gọi được API chat): phải đặt mật khẩu trước.
+      if (!session) return false;
+      if (this.options.legacyGuestEntry === true) return true;
+      return session.identity_id !== null && (await this.identityHasPassword(session.identity_id));
     } catch {
       return false;
     }
+  }
+
+  /** Tài khoản khách của phiên doanh nghiệp đã gắn tài khoản chung (`identity_id`) chưa, và tài khoản đó đã có mật khẩu chưa (chưa gắn: false). */
+  async accountState(principal: CustomerPrincipal): Promise<{ hasAccount: boolean; hasPassword: boolean }> {
+    const row = (await (await this.databases.pool(principal.tenantId)).query<{ identity_id: string | null }>(`SELECT identity_id FROM connect_schema.customer_accounts WHERE id = $1`, [principal.accountId])).rows[0];
+    if (!row?.identity_id) return { hasAccount: false, hasPassword: false };
+    return { hasAccount: true, hasPassword: await this.identityHasPassword(row.identity_id) };
+  }
+
+  async hasAccount(principal: CustomerPrincipal): Promise<boolean> {
+    return (await this.accountState(principal)).hasAccount;
   }
 
   /** Khách theo TENANT từ thẻ (Bearer `cx1.` hoặc cookie `ep_connect`). Thẻ danh tính, thẻ nhân viên hay thẻ lạ đều bị từ chối. */
@@ -742,9 +878,19 @@ export class ConnectAuthService {
     const claims = this.tokens.verify(customerTokenFrom(request.headers.authorization, cookie));
     if (!claims) throw new UnauthorizedException('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
     await this.assertFeatureOn(claims.tenantId);
+    // Thẻ của VÙNG CÁ NHÂN (phần W7) chỉ dùng được ở lõi chat và route `personal/*`: mọi route của doanh nghiệp (đồng nghiệp, đơn hàng, CRM...) từ chối.
+    if (!personalRouteAllowed(connectRoutePath(request.originalUrl ?? request.url)) && (await isPersonalTenant(claims.tenantId))) {
+      throw new HttpException({ statusCode: 403, code: CONNECT_PERSONAL_ERRORS.wrongSpace, message: 'Thẻ của vùng Cá nhân không dùng được cho doanh nghiệp.' }, 403);
+    }
     const db = await this.databases.pool(claims.tenantId);
     const session = await store.liveSession(db, claims.sessionId, claims.accountId);
     if (!session || session.tenant_id !== claims.tenantId) throw new UnauthorizedException('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
+    // Khách vào nhanh kiểu cũ (chưa có tài khoản số + mật khẩu): chỉ còn vài route để đặt mật khẩu; chat và mọi dữ liệu khác bị chặn ở máy chủ cho tới khi nhận tài khoản.
+    // Tài khoản đã gắn nhưng chưa có mật khẩu (vd. danh tính tạo qua OTP cũ): cũng chặn như trên cho tới khi đặt mật khẩu.
+    if (!this.options.legacyGuestEntry && !unlinkedSessionRouteAllowed(connectRoutePath(request.originalUrl ?? request.url))) {
+      if (session.identity_id === null) throw ConnectAuthService.accountRequired();
+      if (!(await this.identityHasPassword(session.identity_id))) throw ConnectAuthService.passwordRequired();
+    }
     void store.touchAccount(db, claims.accountId).catch(() => undefined);
     return { kind: 'customer', tenantId: claims.tenantId, accountId: claims.accountId, sessionId: claims.sessionId, displayName: session.display_name };
   }

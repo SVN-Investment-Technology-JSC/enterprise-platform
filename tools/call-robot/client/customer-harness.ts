@@ -1,5 +1,5 @@
 /**
- * "Thiết bị" của KHÁCH SVN Connect: chạy ĐÚNG mã gọi của cổng khách (`CustomerCallController` + `customerCallApi` + phòng LiveKit thật), nối
+ * "Thiết bị" của KHÁCH ERP Connect: chạy ĐÚNG mã gọi của cổng khách (`CustomerCallController` + `customerCallApi` + phòng LiveKit thật), nối
  * socket như `customer-call.tsx` (cookie `ep_connect`, chỉ nghe `call.incoming` / `call.state` của phòng riêng khách, nhặt chuông khi nối/mở trang).
  */
 import { CALL_INCOMING_EVENT, CALL_STATE_EVENT, type CallIncoming, type CallMedia, type CallState, type RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';

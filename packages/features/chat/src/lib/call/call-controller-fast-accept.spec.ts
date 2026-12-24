@@ -237,7 +237,7 @@ describe('Có người gọi lúc mình đang bận', () => {
   });
 });
 
-describe('Cuộc gọi với KHÁCH (SVN Connect) trên lớp cuộc gọi của nhân viên', () => {
+describe('Cuộc gọi với KHÁCH (ERP Connect) trên lớp cuộc gọi của nhân viên', () => {
   const CUSTOMER = 'customer-1';
   const connectRef = { conversationId: 'connect-conv', customerId: CUSTOMER, customerName: 'Chị Mai', staffName: null, callerType: 'customer' as const, tenantCode: 'savina', businessName: 'SAVINA' };
 

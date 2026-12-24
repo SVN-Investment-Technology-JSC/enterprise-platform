@@ -3,7 +3,7 @@
 //   Tệp .ts đi qua TypeScript của repo (như bản build thật) để có `design:paramtypes` (Nest cần để tiêm phụ thuộc, esbuild không sinh được).
 // - phía trình duyệt (`client/harness.ts` -> `.build/harness.js`): mã gọi THẬT của web (CallController, callApi, phòng LiveKit,
 //   BrowserNotificationClient) với lớp vỏ tối thiểu thay cho React; `client/customer-harness.ts` -> `.build/customer-harness.js`: mã gọi thật
-//   của cổng khách SVN Connect (CustomerCallController, customerCallApi).
+//   của cổng khách ERP Connect (CustomerCallController, customerCallApi).
 // Gói `@enterprise-platform/*` lấy từ mã nguồn của CHÍNH worktree này (không qua node_modules, vốn trỏ sang ERP-int); thư viện ngoài
 // lấy từ node_modules sẵn có (theo đúng gói đang dùng nó trong ERP-int).
 import { createRequire } from 'node:module';

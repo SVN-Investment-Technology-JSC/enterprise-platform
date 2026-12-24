@@ -1,8 +1,8 @@
 .root { container-type: inline-size; }
 /* Biến màu dùng chung; `.vars` dùng khi bọc thành phần cũ (nhóm, tệp, thông báo) bên trong giao diện mới mà KHÔNG tạo container (container co bề rộng nội dung về 0). */
-.root, .vars { --c-bg: #ffffff; --c-soft: #f1f5f9; --c-line: #e2e8f0; --c-text: #0f172a; --c-muted: #64748b; --c-brand: #2563eb; --c-brand-text: #ffffff; --c-mine: #dbeafe; --c-warn: #b45309; --c-err: #b91c1c; color: var(--c-text); background: var(--c-bg); font-size: 14px; line-height: 1.45; }
-/* Tối: cổng khách theo máy (`.portal` ở trang khách), trong ERP theo lớp `.dark` của ERP. */
-@media (prefers-color-scheme: dark) { .portal .root, .portal .vars, .root.portal { --c-bg: #0b1220; --c-soft: #111a2e; --c-line: #1e293b; --c-text: #e2e8f0; --c-muted: #94a3b8; --c-brand: #3b82f6; --c-mine: #1e3a8a; --c-warn: #fbbf24; --c-err: #f87171; } }
+/* Móc `--ui-c-*`: gốc giao diện phía khách (customer-theme.module.css) đặt theo màu công ty; phía nhân viên không đặt nên giữ màu cũ. */
+.root, .vars { --c-bg: var(--ui-paper, #ffffff); --c-soft: var(--ui-c-soft, #f1f5f9); --c-line: var(--ui-line, #e2e8f0); --c-text: var(--ui-ink, #0f172a); --c-muted: var(--ui-muted, #64748b); --c-brand: var(--ui-c-brand, #2563eb); --c-brand-text: var(--ui-c-brand-text, #ffffff); --c-mine: #dbeafe; --c-warn: #b45309; --c-err: var(--ui-danger, #b91c1c); color: var(--c-text); background: var(--c-bg); font-size: 14px; line-height: 1.45; }
+/* Tối: trong ERP theo lớp `.dark` của ERP. Cổng khách luôn sáng như ERP (theo giao diện của doanh nghiệp, 24/12). */
 :global(.dark) .root, :global(.dark) .vars { --c-bg: #0b1220; --c-soft: #111a2e; --c-line: #1e293b; --c-text: #e2e8f0; --c-muted: #94a3b8; --c-brand: #3b82f6; --c-mine: #1e3a8a; --c-warn: #fbbf24; --c-err: #f87171; }
 .shell { display: grid; grid-template-columns: minmax(0, 20rem) minmax(0, 1fr); height: 100%; min-height: 0; }
 .shellThread { grid-template-columns: minmax(0, 1fr); }
@@ -89,3 +89,11 @@
   .shell3:not(.hasActive) .thread { display: none; }
   .back { display: inline-flex; }
 }
+
+/* Khung chat khách của NHÂN VIÊN (StaffChatThread): cột dọc như khung chat nội bộ (đầu, tìm tin, tin ghim, dải tin, đang nhập, ô soạn); kéo tệp vào đâu trong khung cũng đính kèm. */
+.thread.staffThread { display: flex; flex-direction: column; position: relative; min-width: 0; }
+.staffThread > * { flex: none; }
+.staffThread > .staffMessages { flex: 1 1 auto; min-height: 0; }
+.staffDropHint { position: absolute; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--c-brand); border-radius: 10px; background: color-mix(in srgb, var(--c-bg) 88%, transparent); color: var(--c-text); font-size: 14px; font-weight: 600; pointer-events: none; }
+.staffTyping { padding: 2px 16px 4px; font-size: 12px; color: var(--c-muted); }
+.staffLocked { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 12px 14px; border-top: 1px solid var(--c-line); color: var(--c-muted); font-size: 13px; text-align: center; }

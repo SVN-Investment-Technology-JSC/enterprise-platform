@@ -1,4 +1,5 @@
 import {
+  CONNECT_ACCOUNT_ERRORS,
   CUSTOMER_CSRF_COOKIE,
   CUSTOMER_CSRF_HEADER,
   type ConnectConversationView,
@@ -10,6 +11,7 @@ import {
   type ConnectScopeSettings,
   type CreateCustomerBody,
   type CreateCustomerResponse,
+  type UpdateConnectConversationRequest,
   type CustomerShare,
   type ReentryLinkResponse,
   type ResendLinkResponse,
@@ -35,6 +37,16 @@ export class ConnectApiError extends Error {
   }
 }
 
+/** Máy chủ từ chối vì phiên doanh nghiệp chưa gắn tài khoản (khách vào nhanh kiểu cũ): giao diện chuyển sang màn đặt mật khẩu. */
+export function isAccountRequired(cause: unknown): boolean {
+  return cause instanceof ConnectApiError && cause.status === 403 && (cause as { code?: unknown }).code === CONNECT_ACCOUNT_ERRORS.accountRequired;
+}
+
+/** Máy chủ từ chối vì tài khoản chưa có mật khẩu (vd. tạo qua OTP cũ): giao diện chuyển sang màn đặt mật khẩu. */
+export function isPasswordRequired(cause: unknown): boolean {
+  return cause instanceof ConnectApiError && cause.status === 403 && (cause as { code?: unknown }).code === CONNECT_ACCOUNT_ERRORS.passwordRequired;
+}
+
 export const CUSTOMER_API_ROOT = '/api/connect/v1';
 export const STAFF_API_ROOT = '/api/platform/v1/connect';
 
@@ -46,18 +58,33 @@ function csrfCookie(): string {
   return match ? decodeURIComponent(match.slice(CUSTOMER_CSRF_COOKIE.length + 1)) : '';
 }
 
+/**
+ * Thẻ thay cho cookie ở LÕI CHAT (`/api/connect/v1/chat/*`) khi đang mở vùng "Cá nhân" (phần W7): vùng cá nhân có thẻ riêng (Bearer, giữ trong bộ nhớ) để không đè
+ * phiên doanh nghiệp đang lưu ở cookie. Chỉ `PersonalSpace` đặt khi đang hiện và gỡ khi đóng; các route khác (tài khoản, doanh nghiệp) luôn đi bằng cookie.
+ */
+let customerChatBearer: (() => string | null) | null = null;
+export function setCustomerChatBearer(source: (() => string | null) | null): void {
+  customerChatBearer = source;
+}
+
 /** Gọi API của KHÁCH: cookie phiên (cùng host cổng khách) + mã chống giả mạo `x-connect-csrf`. Không dùng authFetch của nhân viên (khác cookie, khác CSRF). */
-const customerFetch: Fetcher = (url, init) =>
-  fetch(url, { credentials: 'same-origin', cache: 'no-store', ...init, headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), [CUSTOMER_CSRF_HEADER]: csrfCookie(), ...(init.headers as Record<string, string> | undefined) } });
+export const customerFetch: Fetcher = (url, init) => {
+  const bearer = customerChatBearer && url.startsWith(`${CUSTOMER_API_ROOT}/chat/`) ? customerChatBearer() : null;
+  return fetch(url, {
+    credentials: 'same-origin', cache: 'no-store', ...init,
+    headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), [CUSTOMER_CSRF_HEADER]: csrfCookie(), ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...(init.headers as Record<string, string> | undefined) },
+  });
+};
 
 const staffFetch: Fetcher = (url, init) => authFetch(url, { cache: 'no-store', ...init, headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.headers as Record<string, string> | undefined) } });
 
 async function read<T>(response: Response): Promise<T> {
   if (response.status === 204) return undefined as T;
-  const payload = (await response.json().catch(() => ({}))) as { message?: string | string[] };
+  const payload = (await response.json().catch(() => ({}))) as { message?: string | string[]; code?: unknown };
   if (!response.ok) {
     const message = Array.isArray(payload.message) ? payload.message[0] : payload.message;
-    throw new ConnectApiError(message ?? 'Có lỗi xảy ra. Vui lòng thử lại.', response.status);
+    // `code` máy đọc được (vd. `account_required`: phiên chưa có tài khoản, phải đặt mật khẩu trước khi chat).
+    throw Object.assign(new ConnectApiError(message ?? 'Có lỗi xảy ra. Vui lòng thử lại.', response.status), typeof payload.code === 'string' ? { code: payload.code } : {});
   }
   return payload as T;
 }
@@ -114,6 +141,16 @@ export function createBackend(kind: 'customer' | 'staff', fetcher?: Fetcher): Co
   };
 }
 
+/**
+ * Gọi một route Connect của MỘT phía (khách: cookie + `x-connect-csrf`; nhân viên: `authFetch`) và đọc JSON/lỗi như mọi hàm ở đây. `path` tính từ gốc của phía đó
+ * (`/api/connect/v1` hoặc `/api/platform/v1/connect`), ví dụ `/chat/saved-messages`. Dùng cho các phần thêm sau (thao tác tin nhắn...) để không phải sửa `ConnectBackend`.
+ */
+export function connectJson<T>(kind: 'customer' | 'staff', path: string, method = 'GET', body?: unknown): Promise<T> {
+  const root = kind === 'customer' ? CUSTOMER_API_ROOT : STAFF_API_ROOT;
+  const call = kind === 'customer' ? customerFetch : staffFetch;
+  return call(`${root}${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }).then((r) => read<T>(r));
+}
+
 /* ------------------------------- Khách: đăng nhập, phiên ------------------------------- */
 
 const postJson = <T,>(path: string, body?: unknown) => customerFetch(`${CUSTOMER_API_ROOT}${path}`, { method: 'POST', ...(body === undefined ? {} : { body: JSON.stringify(body) }) }).then((r) => read<T>(r));
@@ -123,7 +160,6 @@ export const customerApi = {
     customerFetch(`${CUSTOMER_API_ROOT}/portal/${encodeURIComponent(tenantCode)}${invitation ? `?invitation=${encodeURIComponent(invitation)}` : ''}`, { method: 'GET' }).then((r) =>
       read<ConnectPortalInfo & { captchaSiteKey: string | null }>(r),
     ),
-  startGuest: (body: { tenantCode: string; invitationCode: string; displayName?: string; captchaToken?: string }) => postJson<CustomerSessionResponse>('/guest/start', body),
   notifications: () => customerFetch(`${CUSTOMER_API_ROOT}/me/notifications`, { method: 'GET' }).then((r) => read<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }>(r)),
   setNotifications: (body: Partial<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }>) => customerFetch(`${CUSTOMER_API_ROOT}/me/notifications`, { method: 'PUT', body: JSON.stringify(body) }).then((r) => read<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }>(r)),
   removeDevice: (body: { kind: 'webpush' | 'fcm'; token: string }) => postJson<void>('/devices/remove', body),
@@ -131,7 +167,8 @@ export const customerApi = {
   viewing: (conversationId: string) => postJson<void>(`/chat/conversations/${conversationId}/viewing`),
   pushConfig: () => customerFetch(`${CUSTOMER_API_ROOT}/push/config`, { method: 'GET' }).then((r) => read<{ vapidPublicKey: string }>(r)),
   registerDevice: (body: { kind: 'webpush'; token: string; keys: { p256dh: string; auth: string }; platform: 'web' }) => postJson<void>('/devices', body),
-  me: () => customerFetch(`${CUSTOMER_API_ROOT}/me`, { method: 'GET' }).then((r) => read<{ id: string; displayName: string }>(r)),
+  /** `hasAccount`: đã gắn tài khoản chung chưa; `hasPassword`: tài khoản đó đã có mật khẩu chưa (thiếu thì phải đặt trước khi chat); vắng = máy chủ cũ. */
+  me: () => customerFetch(`${CUSTOMER_API_ROOT}/me`, { method: 'GET' }).then((r) => read<{ id: string; displayName: string; hasAccount?: boolean; hasPassword?: boolean }>(r)),
   /** Ảnh nhân viên đang chat (chỉ người đã nhắn trong hội thoại); 404 = không có ảnh. */
   staffAvatar: (conversationId: string, staffId: string) => customerFetch(`${CUSTOMER_API_ROOT}/chat/conversations/${conversationId}/people/${staffId}/avatar`, { method: 'GET' }).then((r) => read<{ url: string; version: number }>(r)),
   refresh: () => postJson<CustomerSessionResponse>('/auth/refresh'),
@@ -144,8 +181,8 @@ export const customerApi = {
   pairingDecide: (code: string, approve: boolean) => postJson<void>(`/pairing/${encodeURIComponent(code)}/${approve ? 'approve' : 'deny'}`),
   sessions: () => customerFetch(`${CUSTOMER_API_ROOT}/sessions`, { method: 'GET' }).then((r) => read<Array<{ id: string; platform: string; userAgent: string; lastUsedAt: string; current: boolean }>>(r)),
   revokeSession: (id: string) => customerFetch(`${CUSTOMER_API_ROOT}/sessions/${id}`, { method: 'DELETE' }).then((r) => read<void>(r)),
-  /** Tuỳ chọn riêng của khách với một hội thoại: tắt/bật thông báo, ghim lên đầu danh sách, đánh dấu chưa đọc. */
-  updateConversation: (conversationId: string, body: { muted?: boolean; mutedUntil?: string | null; pinned?: boolean; markedUnread?: boolean }) =>
+  /** Tuỳ chọn riêng của khách với một hội thoại: tắt thông báo (có hạn), ghim, đánh dấu chưa đọc, ẩn, tên gợi nhớ (1-1). */
+  updateConversation: (conversationId: string, body: UpdateConnectConversationRequest) =>
     customerFetch(`${CUSTOMER_API_ROOT}/chat/conversations/${conversationId}`, { method: 'PATCH', body: JSON.stringify(body) }).then((r) => read<ConnectConversationView>(r)),
   /** Xoá lịch sử trò chuyện ở phía khách (người khác vẫn còn). */
   clearHistory: (conversationId: string) => postJson<void>(`/chat/conversations/${conversationId}/clear`),
@@ -153,6 +190,15 @@ export const customerApi = {
   leave: (conversationId: string) => postJson<void>(`/chat/conversations/${conversationId}/leave`),
   /** Chuyển tiếp một tin sang các hội thoại Connect KHÁC của chính khách (máy chủ kiểm khách là thành viên từng hội thoại). */
   forward: (messageId: string, conversationIds: readonly string[]) => postJson<unknown>(`/chat/messages/${messageId}/forward`, { conversationIds }),
+  /** Sửa tin kèm danh sách nhắc tên mới (nhóm); máy chủ chỉ giữ người còn trong hội thoại. */
+  editMessage: (messageId: string, body: string, mentions: readonly string[]) =>
+    customerFetch(`${CUSTOMER_API_ROOT}/chat/messages/${messageId}`, { method: 'PATCH', body: JSON.stringify({ body, mentions }) }).then((r) => read<ConnectMessageView>(r)),
+  /** "Đánh dấu đã đọc tất cả": số hội thoại vừa chuyển sang đã đọc. */
+  readAll: () => postJson<{ count: number }>('/chat/conversations/read-all'),
+  /** Xoá hội thoại ở phía khách (xoá lịch sử phía mình rồi ẩn khỏi danh sách; người khác vẫn còn, tin mới thì hiện lại). */
+  deleteConversation: (conversationId: string) => postJson<void>(`/chat/conversations/${conversationId}/delete`),
+  /** Trưởng nhóm giải tán nhóm: còn xem lịch sử, không ai gửi tin được nữa. */
+  dissolve: (conversationId: string) => postJson<void>(`/chat/conversations/${conversationId}/dissolve`),
 };
 
 /* ------------------------------ Nhân viên: hộp thư khách ------------------------------ */
@@ -204,6 +250,28 @@ export const staffApi = {
   /** Họp bằng link cho khách (API họp của ERP): `guestUrl` là link khách vào bằng trình duyệt không cần tài khoản. */
   createMeeting: (title: string) => staffFetch('/api/platform/v1/meetings', { method: 'POST', body: JSON.stringify({ title, allowGuests: true }) }).then((r) => read<{ code: string; path: string; guestUrl?: string; url: string }>(r)),
   people: () => staffFetch('/api/platform/v1/people', { method: 'GET' }).then((r) => read<{ people: Array<{ id: string; fullName: string; email: string }> }>(r)),
+  /* Ngang bằng chat nội bộ (23/12): tuỳ chọn riêng, xoá lịch sử/hội thoại, rời/giải tán nhóm, chuyển tiếp, sửa tin kèm nhắc tên, bớt thành viên nhóm. */
+  /** Tuỳ chọn riêng của mình (ghim, tắt thông báo có hạn, đánh dấu chưa đọc, ẩn, tên gợi nhớ 1-1). */
+  updateConversation: (id: string, body: import('@enterprise-platform/contracts-connect').UpdateConnectConversationRequest) =>
+    staffJson<import('@enterprise-platform/contracts-connect').ConnectConversationView>(`/chat/conversations/${id}`, 'PATCH', body),
+  markRead: (id: string) => staffJson<{ lastReadSeq: number }>(`/chat/conversations/${id}/read`, 'POST'),
+  /** "Đánh dấu đã đọc tất cả" hội thoại khách của mình. */
+  readAll: () => staffJson<{ count: number }>('/chat/conversations/read-all', 'POST'),
+  /** Xoá lịch sử phía mình (người khác vẫn thấy đủ). */
+  clearHistory: (id: string) => staffJson<void>(`/chat/conversations/${id}/clear`, 'POST'),
+  /** Xoá hội thoại phía mình: xoá lịch sử và ẩn khỏi danh sách. */
+  deleteConversation: (id: string) => staffJson<void>(`/chat/conversations/${id}/delete`, 'POST'),
+  /** Rời nhóm (trưởng nhóm phải nhường quyền trước: 409). */
+  leave: (id: string) => staffJson<void>(`/chat/conversations/${id}/leave`, 'POST'),
+  /** Giải tán nhóm (chỉ trưởng nhóm): còn xem lịch sử, không ai gửi tin được nữa. */
+  dissolve: (id: string) => staffJson<void>(`/chat/conversations/${id}/dissolve`, 'POST'),
+  /** Chuyển tiếp một tin sang các hội thoại Connect KHÁC mình là thành viên (không bao giờ sang chat nội bộ). */
+  forward: (messageId: string, conversationIds: readonly string[]) => staffJson<unknown>(`/chat/messages/${messageId}/forward`, 'POST', { conversationIds }),
+  /** Sửa tin kèm danh sách người được nhắc tên. */
+  editMessage: (messageId: string, body: string, mentions: readonly string[]) => staffJson<ConnectMessageView>(`/chat/messages/${messageId}`, 'PATCH', { body, mentions }),
+  /** Thêm/bớt thành viên nhóm (khách và đồng nghiệp); cần quyền quản lý nhóm khách. */
+  updateGroupMembers: (id: string, body: { addCustomerIds?: string[]; addStaffUserIds?: string[]; removeMembers?: Array<{ type: 'staff' | 'customer'; id: string }> }) =>
+    staffJson<StaffConversation>(`/groups/${id}`, 'PATCH', body),
 };
 
 /* --------------------- Nhóm nâng cao (cùng đường dẫn cho khách và nhân viên) --------------------- */

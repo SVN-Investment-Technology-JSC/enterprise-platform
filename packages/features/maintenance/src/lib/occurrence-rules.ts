@@ -1,6 +1,8 @@
 import {
   MAINTENANCE_ATTACHMENT_MAX_BYTES,
   MAINTENANCE_ATTACHMENT_TYPES,
+  MAINTENANCE_PRIORITY_LABEL,
+  MAINTENANCE_PRIORITY_RANK,
   type MaintenanceOccurrence,
   type MaintenanceOccurrenceKind,
   type OccurrenceChecklistItem,
@@ -119,14 +121,11 @@ export const OCCURRENCE_STATUS_ORDER: readonly MaintenanceOccurrenceStatus[] = [
   'completed',
 ];
 
-export const OCCURRENCE_PRIORITY_LABEL: Readonly<Record<MaintenancePriority, string>> = {
-  High: 'Cao',
-  Normal: 'Thường',
-  Low: 'Thấp',
-};
+/** Nhãn mức ưu tiên (gồm Khẩn cấp của sự cố, migration 0013); một nguồn ở contracts. */
+export const OCCURRENCE_PRIORITY_LABEL: Readonly<Record<MaintenancePriority, string>> = MAINTENANCE_PRIORITY_LABEL;
 
-/** Thứ tự để sắp xếp theo ưu tiên: cao nhất trước khi sắp tăng dần. */
-export const OCCURRENCE_PRIORITY_RANK: Readonly<Record<MaintenancePriority, number>> = { High: 0, Normal: 1, Low: 2 };
+/** Thứ tự để sắp xếp theo ưu tiên: gấp nhất trước khi sắp tăng dần (Khẩn cấp 0, Cao 1, Thường 2, Thấp 3). */
+export const OCCURRENCE_PRIORITY_RANK: Readonly<Record<MaintenancePriority, number>> = MAINTENANCE_PRIORITY_RANK;
 
 // ---------------------------------------------------------------- Việc người dùng làm được trên một phiếu
 

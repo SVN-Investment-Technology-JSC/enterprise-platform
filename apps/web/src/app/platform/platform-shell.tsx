@@ -71,7 +71,7 @@ const PAGES: readonly PlatformPage[] = [
   { id: 'login-theme', label: 'Giao diện đăng nhập', href: '/platform/login-theme', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: LogIn },
   { id: 'data-import', label: 'Nhập dữ liệu', href: '/platform/data-import', group: 'Dữ liệu & Tích hợp', icon: FileUp },
   { id: 'mail', label: 'Thư điện tử', href: '/platform/mail', group: 'Dữ liệu & Tích hợp', icon: Mail },
-  { id: 'connect', label: 'SVN Connect', href: '/platform/connect', group: 'Dữ liệu & Tích hợp', icon: MessagesSquare },
+  { id: 'connect', label: 'ERP Connect', href: '/platform/connect', group: 'Dữ liệu & Tích hợp', icon: MessagesSquare },
   { id: 'google-drive', label: 'Google Drive', href: '/platform/google-drive', group: 'Dữ liệu & Tích hợp', icon: GoogleDriveIcon },
   { id: 'billing', label: 'Phí dịch vụ', href: '/platform/billing', group: 'Phí & báo cáo', icon: ReceiptText },
   { id: 'reports', label: 'Sử dụng & cảnh báo', href: '/platform/reports', group: 'Phí & báo cáo', icon: BarChart3 },
@@ -166,7 +166,7 @@ export function PlatformShell({
       hint: page.href,
       onSelect: () => router.push(page.href as never),
     }));
-    // Điểm vào sâu của SVN Connect (tìm không dấu): cấu hình Zalo OA, kênh xác minh, hạn mức và bật tính năng theo công ty.
+    // Điểm vào sâu của ERP Connect (tìm không dấu): cấu hình Zalo OA, kênh xác minh, hạn mức và bật tính năng theo công ty.
     const connect = CONNECT_SEARCH.map((entry) => ({ id: `connect:${entry.label}`, group: 'Dữ liệu & Tích hợp', label: entry.label, hint: entry.hint, keywords: entry.keywords, searchOnly: true, onSelect: () => router.push(entry.href as never) }));
     return [...pages, ...connect];
   }, [router]);

@@ -56,7 +56,7 @@ export interface CallTokenInput {
   readonly identity: string;
   readonly name: string;
   readonly ttlSeconds: number;
-  /** Người ngoài công ty (khách SVN Connect): không tự đổi tên/metadata trong phòng. */
+  /** Người ngoài công ty (khách ERP Connect): không tự đổi tên/metadata trong phòng. */
   readonly external?: boolean;
 }
 

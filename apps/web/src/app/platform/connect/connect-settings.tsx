@@ -66,7 +66,7 @@ const NUMBER_FIELDS: ReadonlyArray<{ key: keyof OtpSettings; label: string; min:
 ];
 
 /**
- * Trang Super admin "SVN Connect": cấu hình Zalo OA CHUNG của hệ thống (App ID, OA ID, mẫu OTP, App Secret và refresh token ở dạng GHI-CHỈ: không bao giờ hiện lại),
+ * Trang Super admin "ERP Connect": cấu hình Zalo OA CHUNG của hệ thống (App ID, OA ID, mẫu OTP, App Secret và refresh token ở dạng GHI-CHỈ: không bao giờ hiện lại),
  * trạng thái token, làm mới thủ công, gửi thử, công tắc kênh Zalo và các thông số OTP/khách vãng lai. Hạn mức OTP, số khách, dung lượng và bật tính năng Connect
  * theo từng công ty đặt ở trang Hạn mức của công ty (danh mục hạn mức chung).
  */
@@ -83,12 +83,12 @@ export function ConnectSettings() {
   const load = useCallback(async () => {
     setLoadError(undefined);
     try {
-      const value = await call<ConnectAdminOverview>(ROOT, undefined, 'Không tải được cấu hình SVN Connect.');
+      const value = await call<ConnectAdminOverview>(ROOT, undefined, 'Không tải được cấu hình ERP Connect.');
       setOverview(value);
       setForm(toForm(value.zalo));
       setSettings(value.settings);
     } catch (cause) {
-      setLoadError(cause instanceof Error ? cause.message : 'Không tải được cấu hình SVN Connect.');
+      setLoadError(cause instanceof Error ? cause.message : 'Không tải được cấu hình ERP Connect.');
     }
   }, []);
 
@@ -126,7 +126,7 @@ export function ConnectSettings() {
   };
 
   if (loadError) return <ErrorNote message={loadError} />;
-  if (!overview || !form || !settings) return <Spinner label="Đang tải cấu hình SVN Connect..." />;
+  if (!overview || !form || !settings) return <Spinner label="Đang tải cấu hình ERP Connect..." />;
   const zalo = overview.zalo;
   const set = (patch: Partial<OaForm>) => setForm({ ...form, ...patch });
 

@@ -7,7 +7,11 @@ import QRCode from 'qrcode';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { staffApi } from './connect-api';
 import { Avatar, copyText, Dialog, Hint, localPhone, useQr } from './ui-parts';
+import { MessageSettingsSection } from './message-settings';
+import { StaffCallSettingsSection } from './meetings/staff-call-settings';
 import ui from './ui.module.css';
+import { WorkSettingsSection } from './work/work-settings';
+import { InviteGroupSettingsBox } from './group-w3-sections';
 
 export { Hint } from './ui-parts';
 
@@ -137,13 +141,25 @@ export async function shareToZalo(message: string, link: string, phone?: string 
   return copied ? 'copied' : 'failed';
 }
 
-/** QR + "Gửi qua Zalo" + "Sao chép link": dùng cho Mời khách và Gửi lại link. */
-export function LinkActions({ link, message, phone }: { link: string; message: string; phone?: string | null }) {
+/** "Mã mời: ABC-7K2Q" (khách gõ ở ô "Nhập mã mời" của app/cổng khách) + nút sao chép; không có mã thì không hiện. */
+export function ShortCodeLine({ code }: { code?: string | null }) {
+  if (!code) return null;
+  return (
+    <span className={ui.dialogSub} style={{ display: 'flex', gap: 6, alignItems: 'center', justifyContent: 'center' }}>
+      Mã mời: <b style={{ letterSpacing: 1, color: 'var(--ink)' }}>{code}</b>
+      <button type="button" className={ui.link} onClick={() => void copyText(code).then((ok) => notify(ok ? 'Đã sao chép mã mời' : 'Không sao chép được', ok ? 'success' : 'error'))}>Sao chép mã</button>
+    </span>
+  );
+}
+
+/** QR + "Gửi qua Zalo" + "Sao chép link" (+ mã mời gõ tay): dùng cho Mời khách và Gửi lại link. */
+export function LinkActions({ link, message, phone, shortCode }: { link: string; message: string; phone?: string | null; shortCode?: string | null }) {
   const qr = useQr(link);
   return (
     <div className={`${ui.stack} ${ui.center}`}>
       {qr ? <img className={ui.qr} src={qr} alt="Mã QR lời mời" width={196} height={196} /> : <span className={ui.qr} aria-hidden="true" />}
       <span className={ui.dialogSub}>Đưa khách quét bằng camera hoặc Zalo</span>
+      <ShortCodeLine code={shortCode} />
       <button type="button" className={`${ui.btn} ${ui.primary} ${ui.block}`} onClick={() => void shareToZalo(message, link, phone).then((r) => { if (r === 'copied') notify(phone ? 'Đã chép lời mời. Dán vào khung chat Zalo vừa mở.' : 'Đã chép lời mời. Dán vào Zalo để gửi.'); if (r === 'failed') notify('Không sao chép được. Hãy chép link bên dưới.', 'error'); })}>
         <Send size={16} /> Gửi qua Zalo
       </button>
@@ -158,15 +174,16 @@ export function LinkActions({ link, message, phone }: { link: string; message: s
 /** "Gửi lại link": cấp link mới cho khách (thu hồi link cũ) rồi hiện QR + gửi. */
 export function ResendDialog({ customer, caps, meName, onClose }: { customer: StaffCustomer; caps: ConnectStaffCapabilities; meName?: string; onClose: () => void }) {
   const [path, setPath] = useState<string>();
+  const [shortCode, setShortCode] = useState<string | null>(null);
   const [error, setError] = useState<string>();
   useEffect(() => {
-    staffApi.resendLink(customer.id).then((r) => setPath(r.path)).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tạo được link mới.'));
+    staffApi.resendLink(customer.id).then((r) => { setPath(r.path); setShortCode(r.shortCode ?? null); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tạo được link mới.'));
   }, [customer.id]);
   const link = path && caps.portalOrigin ? `${caps.portalOrigin}${path}` : undefined;
   return (
-    <Dialog label="Gửi lại link" onClose={onClose} head={<div style={{ flex: 1, minWidth: 0 }}><h2 style={{ margin: 0, fontSize: 17 }}>Link mới cho {customer.displayName}</h2><span className={ui.dialogSub}>Link cũ hết hiệu lực · 48 giờ</span></div>}>
+    <Dialog label="Gửi lại link" onClose={onClose} head={<div style={{ flex: 1, minWidth: 0 }}><h2 style={{ margin: 0, fontSize: 17 }}>Link mới cho {customer.displayName}</h2><span className={ui.dialogSub}>Link mới, link cũ hết hiệu lực · mở được nhiều máy · 48 giờ</span></div>}>
       {error ? <p className={ui.err} role="alert">{error}</p> : null}
-      {link ? <LinkActions link={link} phone={customer.phone} message={inviteMessage({ customerName: customer.displayName, staffName: meName, tenantName: caps.tenantName, appName: caps.app.name, link })} /> : !error ? <p className={ui.muted}>Đang tạo link…</p> : null}
+      {link ? <LinkActions link={link} shortCode={shortCode} phone={customer.phone} message={inviteMessage({ customerName: customer.displayName, staffName: meName, tenantName: caps.tenantName, appName: caps.app.name, link })} /> : !error ? <p className={ui.muted}>Đang tạo link…</p> : null}
     </Dialog>
   );
 }
@@ -177,10 +194,11 @@ export function ResendDialog({ customer, caps, meName, onClose }: { customer: St
  */
 export function ReentryDialog({ customer, caps, meName, onClose }: { customer: StaffCustomer; caps: ConnectStaffCapabilities; meName?: string; onClose: () => void }) {
   const [path, setPath] = useState<string>();
+  const [shortCode, setShortCode] = useState<string | null>(null);
   const [error, setError] = useState<string>();
   const [sending, setSending] = useState(false);
   useEffect(() => {
-    staffApi.reentryLink(customer.id).then((r) => setPath(r.path)).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tạo được link vào lại.'));
+    staffApi.reentryLink(customer.id).then((r) => { setPath(r.path); setShortCode(r.shortCode ?? null); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tạo được link vào lại.'));
   }, [customer.id]);
   const link = path && caps.portalOrigin ? `${caps.portalOrigin}${path}` : undefined;
   const sendOa = () => {
@@ -190,6 +208,7 @@ export function ReentryDialog({ customer, caps, meName, onClose }: { customer: S
       .reentryLink(customer.id, true)
       .then((r) => {
         setPath(r.path);
+        setShortCode(r.shortCode ?? null);
         notify(r.zalo === 'sent' ? 'Đã gửi link vào lại qua Zalo.' : 'Zalo chưa gửi được. Hãy gửi link bằng cách khác.', r.zalo === 'sent' ? 'success' : 'error');
       })
       .catch((cause: unknown) => notify(cause instanceof Error ? cause.message : 'Không gửi được.', 'error'))
@@ -198,7 +217,7 @@ export function ReentryDialog({ customer, caps, meName, onClose }: { customer: S
   return (
     <Dialog label="Cấp lại link vào" onClose={onClose} head={<div style={{ flex: 1, minWidth: 0 }}><h2 style={{ margin: 0, fontSize: 17 }}>Link vào lại cho {customer.displayName}</h2><span className={ui.dialogSub}>Dùng 1 lần · 7 ngày · vào lại đúng tài khoản cũ</span></div>}>
       {error ? <p className={ui.err} role="alert">{error}</p> : null}
-      {link ? <LinkActions link={link} phone={customer.phone} message={inviteMessage({ customerName: customer.displayName, staffName: meName, tenantName: caps.tenantName, appName: caps.app.name, link })} /> : !error ? <p className={ui.muted}>Đang tạo link…</p> : null}
+      {link ? <LinkActions link={link} shortCode={shortCode} phone={customer.phone} message={inviteMessage({ customerName: customer.displayName, staffName: meName, tenantName: caps.tenantName, appName: caps.app.name, link })} /> : !error ? <p className={ui.muted}>Đang tạo link…</p> : null}
       {link && caps.canSendZalo && customer.phone ? (
         <button type="button" className={`${ui.btn} ${ui.sm}`} disabled={sending} onClick={sendOa} style={{ justifySelf: 'center' }}>
           <Send size={14} /> {sending ? 'Đang gửi…' : 'Gửi bằng Zalo OA tới số của khách'}
@@ -328,6 +347,7 @@ function CompanyQr({ caps }: { caps: ConnectStaffCapabilities }) {
       {link ? (
         <div className={`${ui.stack} ${ui.center}`}>
           {qr ? <img className={ui.qr} src={qr} alt="QR công ty" width={196} height={196} /> : <span className={ui.qr} aria-hidden="true" />}
+          <ShortCodeLine code={value?.shortCode} />
           <div className={ui.actions} style={{ width: '100%' }}>
             <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={() => void printableQr(link, caps.tenantName).then((png) => { const a = document.createElement('a'); a.href = png; a.download = 'qr-cong-ty.png'; a.click(); })}><Download size={14} /> Tải QR</button>
             <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={() => void copyText(link).then((ok) => notify(ok ? 'Đã sao chép link' : 'Không sao chép được', ok ? 'success' : 'error'))}><Copy size={14} /> Link</button>
@@ -389,6 +409,16 @@ export function SettingsDialog({ caps, onClose }: { caps: ConnectStaffCapabiliti
             <label className={ui.switchRow}><input type="checkbox" checked={value.allowGroupDm} onChange={(e) => void save({ allowGroupDm: e.target.checked })} /> Nhắn riêng từ nhóm chung <Hint text="Thành viên một nhóm có khách được nhắn riêng với khách đó." /></label>
             <label className={ui.switchRow}><input type="checkbox" checked={value.notifyOwnerOnDm} onChange={(e) => void save({ notifyOwnerOnDm: e.target.checked })} /> Báo người phụ trách khi có người nhắn riêng</label>
             <label className={ui.switchRow}><input type="checkbox" checked={value.customerPushPreview} onChange={(e) => void save({ customerPushPreview: e.target.checked })} /> Thông báo cho khách hiện nội dung tin <Hint text="Tắt: khách chỉ thấy có tin mới. Khách tự tắt được riêng." /></label>
+            {/* Quyền riêng tư của khách (cổng khách › Tin nhắn & quyền riêng tư): công ty quyết khách được tự xoá tin / xuất PDF không. */}
+            <label className={ui.switchRow}><input type="checkbox" checked={value.customerAutoDeleteAllowed ?? true} onChange={(e) => void save({ customerAutoDeleteAllowed: e.target.checked })} /> Cho khách tự xoá tin nhắn <Hint text="Khách chọn tự xoá tin mình gửi sau 24 giờ / 7 ngày / 30 ngày. Hết hạn thì nhân viên chỉ thấy “Tin đã tự xoá”; dữ liệu vẫn lưu cho kiểm toán." /></label>
+            <label className={ui.switchRow}><input type="checkbox" checked={value.customerExportAllowed ?? true} onChange={(e) => void save({ customerExportAllowed: e.target.checked })} /> Cho khách xuất cuộc trò chuyện (PDF) <Hint text="Khách tải bản PDF những gì họ đang thấy trong một cuộc trò chuyện (không có ghi chú nội bộ)." /></label>
+          </div>
+          <div className={ui.divider} />
+          <MessageSettingsSection />
+          <WorkSettingsSection />
+          <StaffCallSettingsSection />
+          <div className={ui.box}>
+            <InviteGroupSettingsBox />
           </div>
         </>
       ) : null}

@@ -5,7 +5,7 @@ import { AtSign, BellOff, CheckCheck, Pin, Settings, UsersRound } from 'lucide-r
 import { toast } from '@enterprise-platform/shared-ui';
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { ChatListSegment } from './chat-list-segment';
-import { mergeChatRows, type ChatListItem } from './chat-list-source';
+import { mergeChatRows, type ChatListActions, type ChatListItem, type ChatListViewer } from './chat-list-source';
 import { chatApi } from './chat-api';
 import { useChat } from './chat-context';
 import { fold, matchesPerson, previewText, shortTime, type NameOf } from './chat-model';
@@ -92,12 +92,19 @@ export function ConversationList({
   onCreateGroup: () => void;
   /** Có thì hiện nút bánh răng "Cài đặt chat" (trang chat riêng và trợ lý không có tiêu đề nổi chứa nút này). */
   onOpenSettings?: () => void;
-  /** Hội thoại ngoài chen vào danh sách (SVN Connect: khách của mình, nhãn "Khách") và nút của nguồn đó trên thanh công cụ. Vắng = danh sách như cũ. */
+  /** Hội thoại ngoài chen vào danh sách (ERP Connect: khách của mình, nhãn "Khách") và nút của nguồn đó trên thanh công cụ. Vắng = danh sách như cũ. */
   external?: {
     readonly items: readonly ChatListItem[];
     readonly activeId: string | null;
     readonly onOpen: (id: string) => void;
     readonly toolbar?: ReactNode;
+    /** Thao tác của nguồn: có thì menu của dòng giống hội thoại nội bộ và tab Khách hàng có "Đánh dấu đã đọc tất cả"; vắng thì menu chỉ "Mở trò chuyện". */
+    readonly actions?: ChatListActions;
+    /** Sửa tạm một mục trước khi nguồn tải lại (`null` = bỏ khỏi danh sách). */
+    readonly update?: (id: string, patch: Partial<ChatListItem> | null) => void;
+    /** Xin nguồn tải lại sau một thao tác. */
+    readonly onChanged?: () => void;
+    readonly viewer?: ChatListViewer;
   };
   /** Tab con Nội bộ / Khách hàng (chỉ có nghĩa khi có `external`): tab đang chọn, đổi tab, số chưa đọc của từng tab. */
   segments?: {
@@ -117,6 +124,10 @@ export function ConversationList({
   const [newGroupWith, setNewGroupWith] = useState<readonly ChatPerson[] | null>(null);
   const [renaming, setRenaming] = useState<{ userId: string; realName: string } | null>(null);
   const [renamingGroup, setRenamingGroup] = useState<ChatConversationView | null>(null);
+  // Hội thoại ngoài (khách): nháp chưa gửi, hộp thoại của menu, xác nhận "Đánh dấu đã đọc tất cả".
+  const externalDrafts = useDraftTexts(me.userId, 'connect');
+  const [externalDialog, setExternalDialog] = useState<{ readonly type: ExternalDialogType; readonly item: ChatListItem } | null>(null);
+  const [confirmingExternalReadAll, setConfirmingExternalReadAll] = useState(false);
   const { byId: aliases } = useContactAliases();
   const myId = me.userId.toLowerCase();
 
@@ -146,7 +157,9 @@ export function ConversationList({
   const externalNeedle = fold(query.trim());
   const rows = mergeChatRows(
     customersOnly ? [] : visibleConversations,
-    segment === 'internal' ? [] : (external?.items ?? []).filter((item) => !externalNeedle || fold(item.title).includes(externalNeedle)),
+    segment === 'internal'
+      ? []
+      : (external?.items ?? []).filter((item) => !externalNeedle || fold(item.title).includes(externalNeedle) || fold(item.realTitle ?? '').includes(externalNeedle)),
     !externalNeedle,
   );
 
@@ -177,6 +190,66 @@ export function ConversationList({
   const readAll = async () => {
     const count = await markAllRead();
     if (count > 0) toast.success(`Đã đánh dấu đã đọc ${count} cuộc trò chuyện.`);
+  };
+
+  // Hội thoại ngoài: thao tác của nguồn (menu như hội thoại nội bộ). Đổi tại chỗ trước (như chat nội bộ) rồi nguồn tải lại; lỗi thì báo và tải lại.
+  const externalActions = external?.actions;
+  const externalUnreadItems = useMemo(
+    () => (external?.items ?? []).filter((item) => item.unreadCount > 0 || (item.mentionCount ?? 0) > 0 || item.markedUnread),
+    [external?.items],
+  );
+  const changeExternal = (id: string, patch: Partial<ChatListItem> | null, work: () => Promise<unknown>, fallback: string) => {
+    external?.update?.(id, patch);
+    void work().then(
+      () => external?.onChanged?.(),
+      (cause: unknown) => {
+        toast.error(cause instanceof Error && cause.message ? cause.message : fallback);
+        external?.onChanged?.();
+      },
+    );
+  };
+  const readAllExternal = async () => {
+    if (!externalActions?.readAll) return;
+    const count = await externalActions.readAll();
+    for (const item of externalUnreadItems) external?.update?.(item.id, { unreadCount: 0, mentionCount: 0, markedUnread: false });
+    external?.onChanged?.();
+    if (count > 0) toast.success(`Đã đánh dấu đã đọc ${count} cuộc trò chuyện.`);
+  };
+  const buildExternalMenu = (item: ChatListItem) => {
+    if (!externalActions) return [{ id: 'open', label: 'Mở trò chuyện', onSelect: () => external?.onOpen(item.id) }];
+    const actions = externalActions;
+    const group = item.kind === 'group';
+    const muteState = { muted: Boolean(item.muted), mutedUntil: item.mutedUntil ?? null };
+    const notifyFailed = 'Không đổi được cài đặt thông báo.';
+    return conversationMenuItems({
+      pinned: Boolean(item.pinnedAt),
+      unread: showsUnread({ unread: item.unreadCount, markedUnread: item.markedUnread }),
+      muted: isMutedNow(muteState),
+      muteNote: muteNote(muteState),
+      canAddToGroup: !group && Boolean(item.canAddToGroup && actions.AddToGroup),
+      onRename: group ? undefined : () => setExternalDialog({ type: 'alias', item }),
+      onRenameGroup: group && actions.renameGroup && !item.dissolved ? () => setExternalDialog({ type: 'rename-group', item }) : undefined,
+      canDelete: Boolean(actions.remove),
+      onPin: (pinned) =>
+        changeExternal(item.id, { pinnedAt: pinned ? new Date().toISOString() : null }, () => actions.setPrefs(item.id, { pinned }), pinned ? 'Không ghim được hội thoại.' : 'Không bỏ ghim được hội thoại.'),
+      onMarkUnread: (unread) =>
+        unread
+          ? changeExternal(item.id, { markedUnread: true }, () => actions.setPrefs(item.id, { markedUnread: true }), 'Không đánh dấu chưa đọc được.')
+          : changeExternal(item.id, { markedUnread: false, unreadCount: 0, mentionCount: 0 }, () => actions.markRead(item.id), 'Không đánh dấu đã đọc được.'),
+      onAddToGroup: () => setExternalDialog({ type: 'add-to-group', item }),
+      onMute: (mutedUntil) => changeExternal(item.id, { muted: true, mutedUntil }, () => actions.setPrefs(item.id, { muted: true, mutedUntil }), notifyFailed),
+      onUnmute: () => changeExternal(item.id, { muted: false, mutedUntil: null }, () => actions.setPrefs(item.id, { muted: false }), notifyFailed),
+      onHide: () => changeExternal(item.id, null, () => actions.setPrefs(item.id, { hidden: true }), 'Không ẩn được trò chuyện.'),
+      onDelete: () => setExternalDialog({ type: 'delete', item }),
+      onClearHistory: actions.clearHistory ? () => setExternalDialog({ type: 'clear', item }) : undefined,
+      onLeave: group && !item.dissolved && actions.leave ? () => setExternalDialog({ type: 'leave', item }) : undefined,
+      onDissolve: group && !item.dissolved && item.myRole === 'owner' && actions.dissolve ? () => setExternalDialog({ type: 'dissolve', item }) : undefined,
+    });
+  };
+  // Xong một thao tác qua hộp thoại: sửa tạm mục rồi xin nguồn tải lại.
+  const settleExternal = (id: string, patch: Partial<ChatListItem> | null) => {
+    external?.update?.(id, patch);
+    external?.onChanged?.();
   };
 
   const buildMenu = (conversation: ChatConversationView) =>
@@ -226,7 +299,26 @@ export function ConversationList({
           placeholder={customersOnly ? 'Tìm khách hàng...' : 'Tìm người hoặc nhóm...'}
           label={customersOnly ? 'Tìm khách hàng' : 'Tìm người hoặc nhóm'}
         />
-        {customersOnly ? null : (
+        {customersOnly ? (
+          externalActions?.readAll ? (
+            <button
+              type="button"
+              className={styles.iconButton}
+              aria-label="Đánh dấu đã đọc tất cả"
+              title="Đánh dấu đã đọc tất cả"
+              disabled={externalUnreadItems.length === 0}
+              // Như tab Nội bộ: nhiều cuộc thì hỏi lại cho chắc; chỉ một cuộc thì làm luôn.
+              onClick={() =>
+                externalUnreadItems.length > 1
+                  ? setConfirmingExternalReadAll(true)
+                  : void readAllExternal().catch((cause: unknown) => toast.error(cause instanceof Error && cause.message ? cause.message : 'Không đánh dấu đã đọc tất cả được.'))
+              }
+              style={{ width: 36, height: 36 }}
+            >
+              <CheckCheck aria-hidden="true" />
+            </button>
+          ) : null
+        ) : (
           <>
             <button
               type="button"
@@ -263,7 +355,11 @@ export function ConversationList({
           if (row.type === 'external') {
             const item = row.item;
             const activeExternal = item.id === external?.activeId;
-            const unreadExternal = item.unreadCount > 0;
+            const unreadExternal = showsUnread({ unread: item.unreadCount, markedUnread: item.markedUnread });
+            const mutedExternal = isMutedNow({ muted: Boolean(item.muted), mutedUntil: item.mutedUntil ?? null });
+            // Nháp chưa gửi (không tính hội thoại đang mở): nhãn đỏ thay giờ, dòng dưới là nội dung nháp (như hội thoại nội bộ).
+            const draftExternal = activeExternal ? undefined : externalDrafts.get(item.id);
+            const fullTitle = item.alias && item.realTitle ? `${item.title} (${item.realTitle})` : item.title;
             return (
               <ConversationRow
                 key={`external:${item.id}`}
@@ -271,31 +367,53 @@ export function ConversationList({
                 active={activeExternal}
                 className={[styles.item, activeExternal ? styles.itemActive : '', unreadExternal ? styles.itemUnread : ''].filter(Boolean).join(' ')}
                 onOpen={() => external?.onOpen(item.id)}
-                buildMenu={() => [{ id: 'open', label: 'Mở trò chuyện', onSelect: () => external?.onOpen(item.id) }]}
+                buildMenu={() => buildExternalMenu(item)}
               >
-                <UserAvatar name={item.title} avatarVersion={null} size={38} />
+                {/* Nhóm khách: biểu tượng nhóm (như hội thoại nhóm nội bộ); 1-1: ảnh người. */}
+                {item.kind === 'group' ? (
+                  <ConversationAvatar conversation={{ id: item.id, kind: 'group', peerUserId: null, avatarVersion: null }} size={38} />
+                ) : (
+                  <UserAvatar name={item.realTitle ?? item.title} avatarVersion={null} size={38} />
+                )}
                 <span className={styles.itemText}>
                   <span className={styles.itemTop}>
-                    <span className={styles.itemName} title={item.title}>
+                    <span className={styles.itemName} title={fullTitle}>
                       {item.title}
                     </span>
-                    {/* Tab Khách hàng: mọi dòng đều là khách, bỏ nhãn cho gọn. */}
+                    {/* Tab Khách hàng: mọi dòng đều là khách, bỏ nhãn "Khách" cho gọn. */}
                     {customersOnly ? null : (
                       <span className={styles.itemTag} title={item.tagTitle}>
                         {item.tag}
                       </span>
                     )}
-                    <span className={styles.itemTime}>{shortTime(item.lastMessageAt ?? item.createdAt)}</span>
+                    {/* Nhóm khách: luôn có dấu "Nhóm" để phân biệt với hội thoại 1-1, kể cả ở tab Khách hàng. */}
+                    {item.kind === 'group' ? (
+                      <span className={styles.itemTag} title="Nhóm khách">
+                        Nhóm
+                      </span>
+                    ) : null}
+                    {draftExternal !== undefined ? (
+                      <span className={styles.itemDraft}>{DRAFT_LABEL}</span>
+                    ) : (
+                      <span className={styles.itemTime}>{shortTime(item.lastMessageAt ?? item.createdAt)}</span>
+                    )}
                   </span>
                   <span className={styles.itemTop}>
-                    <span className={styles.itemSub}>{item.preview}</span>
+                    <span className={styles.itemSub}>{draftExternal !== undefined ? draftPreviewText(draftExternal) : item.preview}</span>
                     <span className={styles.itemBadges}>
                       {item.pinnedAt ? <Pin className={styles.pinIcon} aria-label="Đã ghim" /> : null}
-                      {item.muted ? <BellOff className={styles.mutedIcon} aria-label="Đã tắt thông báo" /> : null}
-                      {unreadExternal ? (
-                        <span className={item.muted ? `${styles.unreadBadge} ${styles.unreadBadgeMuted}` : styles.unreadBadge} aria-label={`${item.unreadCount} tin chưa đọc`}>
+                      {mutedExternal ? <BellOff className={styles.mutedIcon} aria-label="Đã tắt thông báo" /> : null}
+                      {(item.mentionCount ?? 0) > 0 ? (
+                        <span className={styles.mentionBadge} aria-label="Có người nhắc đến bạn">
+                          <AtSign aria-hidden="true" />
+                        </span>
+                      ) : null}
+                      {item.unreadCount > 0 ? (
+                        <span className={mutedExternal ? `${styles.unreadBadge} ${styles.unreadBadgeMuted}` : styles.unreadBadge} aria-label={`${item.unreadCount} tin chưa đọc`}>
                           {badge(item.unreadCount)}
                         </span>
+                      ) : item.markedUnread ? (
+                        <span className={styles.unreadDot} role="img" aria-label="Đã đánh dấu chưa đọc" />
                       ) : null}
                     </span>
                   </span>
@@ -478,6 +596,30 @@ export function ConversationList({
           onClose={() => setAddingToGroup(null)}
         />
       ) : null}
+      {confirmingExternalReadAll ? (
+        <DeleteConversationDialog
+          title="Đánh dấu đã đọc tất cả?"
+          name={`${externalUnreadItems.length} cuộc trò chuyện`}
+          description="Mọi cuộc trò chuyện với khách chưa đọc, kể cả cuộc đã tắt thông báo và cuộc bạn đánh dấu chưa đọc, sẽ chuyển sang đã đọc. Khách sẽ thấy tin đã được xem."
+          confirmLabel="Đánh dấu đã đọc"
+          busyLabel="Đang đánh dấu…"
+          errorFallback="Không đánh dấu đã đọc tất cả được."
+          danger={false}
+          onConfirm={readAllExternal}
+          onClose={() => setConfirmingExternalReadAll(false)}
+        />
+      ) : null}
+      {externalDialog && externalActions ? (
+        <ExternalDialogs
+          dialog={externalDialog}
+          actions={externalActions}
+          viewer={external?.viewer ?? { userId: me.userId, name: '' }}
+          onOpen={(id) => external?.onOpen(id)}
+          onSettled={settleExternal}
+          onChanged={() => external?.onChanged?.()}
+          onClose={() => setExternalDialog(null)}
+        />
+      ) : null}
       {newGroupWith ? (
         <CreateGroupDialog
           floating
@@ -494,4 +636,144 @@ export function ConversationList({
       ) : null}
     </aside>
   );
+}
+
+type ExternalDialogType = 'alias' | 'rename-group' | 'add-to-group' | 'clear' | 'leave' | 'dissolve' | 'delete';
+
+/**
+ * Hộp thoại của menu một hội thoại ngoài (khách), cùng hộp và cùng câu với hội thoại nội bộ: đổi tên gợi nhớ / tên nhóm, xác nhận xoá lịch sử, xoá hội thoại,
+ * rời và giải tán nhóm, "Thêm vào nhóm" của nguồn. Lỗi của máy chủ hiện ngay trong hộp.
+ */
+function ExternalDialogs({
+  dialog,
+  actions,
+  viewer,
+  onOpen,
+  onSettled,
+  onChanged,
+  onClose,
+}: {
+  readonly dialog: { readonly type: ExternalDialogType; readonly item: ChatListItem };
+  readonly actions: ChatListActions;
+  readonly viewer: ChatListViewer;
+  readonly onOpen: (id: string) => void;
+  /** Xong: sửa tạm mục (`null` = bỏ khỏi danh sách) rồi nguồn tải lại. */
+  readonly onSettled: (id: string, patch: Partial<ChatListItem> | null) => void;
+  readonly onChanged: () => void;
+  readonly onClose: () => void;
+}) {
+  const { type, item } = dialog;
+  const realName = item.realTitle ?? item.title;
+  if (type === 'alias') {
+    return (
+      <AliasDialog
+        realName={realName}
+        initial={item.alias ?? ''}
+        description="Chỉ mình bạn thấy tên này, trong danh sách trò chuyện và đầu khung chat. Tên thật của khách không thay đổi."
+        onSave={async (alias) => {
+          await actions.setPrefs(item.id, { alias });
+          onSettled(item.id, alias ? { title: alias, alias, realTitle: realName } : { title: realName, alias: null, realTitle: null });
+        }}
+        onClose={onClose}
+      />
+    );
+  }
+  if (type === 'rename-group' && actions.renameGroup) {
+    const rename = actions.renameGroup;
+    return (
+      <AliasDialog
+        realName={item.title}
+        initial={item.title}
+        title="Đổi tên nhóm"
+        description="Mọi thành viên trong nhóm đều thấy tên mới."
+        fieldLabel="Tên nhóm"
+        clearLabel={null}
+        showRealName={false}
+        maxLength={CHAT_MAX_TITLE_LENGTH}
+        onSave={async (name) => {
+          const title = name?.trim();
+          if (!title) throw new Error('Tên nhóm không được để trống.');
+          await rename(item.id, title);
+          onSettled(item.id, { title });
+        }}
+        onClose={onClose}
+      />
+    );
+  }
+  if (type === 'add-to-group' && actions.AddToGroup) {
+    const AddToGroup = actions.AddToGroup;
+    return <AddToGroup item={item} me={viewer} onOpen={onOpen} onChanged={onChanged} onClose={onClose} />;
+  }
+  if (type === 'clear' && actions.clearHistory) {
+    const clear = actions.clearHistory;
+    return (
+      <DeleteConversationDialog
+        title="Xoá lịch sử trò chuyện?"
+        name={item.title}
+        description="Chỉ xoá ở phía bạn: toàn bộ tin nhắn cũ sẽ biến mất khỏi máy của bạn, người khác trong cuộc trò chuyện vẫn thấy đầy đủ. Không thể khôi phục."
+        confirmLabel="Xoá lịch sử"
+        errorFallback="Không xoá được lịch sử trò chuyện."
+        onConfirm={async () => {
+          await clear(item.id);
+          onSettled(item.id, { preview: '', unreadCount: 0, mentionCount: 0, markedUnread: false });
+        }}
+        onClose={onClose}
+      />
+    );
+  }
+  if (type === 'leave' && actions.leave) {
+    const leave = actions.leave;
+    return (
+      <DeleteConversationDialog
+        title="Rời nhóm?"
+        name={item.title}
+        description={
+          item.myRole === 'owner'
+            ? 'Bạn là trưởng nhóm: hãy nhường quyền trưởng nhóm cho thành viên khác (trong Thông tin nhóm) trước khi rời nhóm.'
+            : 'Bạn sẽ không còn nhận tin của nhóm này. Người trong nhóm có thể thêm bạn lại.'
+        }
+        confirmLabel="Rời nhóm"
+        busyLabel="Đang rời…"
+        errorFallback="Không rời nhóm được."
+        onConfirm={async () => {
+          await leave(item.id);
+          onSettled(item.id, null);
+        }}
+        onClose={onClose}
+      />
+    );
+  }
+  if (type === 'dissolve' && actions.dissolve) {
+    const dissolve = actions.dissolve;
+    return (
+      <DeleteConversationDialog
+        title="Giải tán nhóm?"
+        name={item.title}
+        description="Không ai gửi tin vào nhóm được nữa; mọi thành viên vẫn xem lại được lịch sử. Hành động này không hoàn tác được."
+        confirmLabel="Giải tán nhóm"
+        busyLabel="Đang giải tán…"
+        errorFallback="Không giải tán được nhóm."
+        onConfirm={async () => {
+          await dissolve(item.id);
+          onSettled(item.id, { dissolved: true });
+        }}
+        onClose={onClose}
+      />
+    );
+  }
+  if (type === 'delete' && actions.remove) {
+    const remove = actions.remove;
+    return (
+      <DeleteConversationDialog
+        name={item.title}
+        description="Toàn bộ tin nhắn của cuộc trò chuyện này sẽ bị xoá khỏi tài khoản của bạn và cuộc trò chuyện biến khỏi danh sách. Những người khác vẫn thấy đủ tin nhắn. Hành động này không hoàn tác được."
+        onConfirm={async () => {
+          await remove(item.id);
+          onSettled(item.id, null);
+        }}
+        onClose={onClose}
+      />
+    );
+  }
+  return null;
 }
