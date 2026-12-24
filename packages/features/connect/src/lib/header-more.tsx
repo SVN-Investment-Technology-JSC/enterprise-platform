@@ -4,10 +4,11 @@ import { ConversationMenu, type MenuItemSpec } from '@enterprise-platform/featur
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 
 /**
- * Thanh đầu khung chat khách co theo bề rộng KHUNG (không theo màn hình): khung từ mức này trở xuống (khung chat nổi, cửa sổ trợ lý hẹp, điện thoại) chỉ giữ
- * ảnh + tên + nút chính + "⋯", các nút phụ vào menu "⋯" để tên khách / công ty không bị cắt. Khung rộng hơn giữ nguyên các nút như cũ.
+ * Thanh đầu khung chat khách co theo bề rộng KHUNG (không theo màn hình): khung từ mức này trở xuống (điện thoại, khung chat nổi hẹp, trợ lý 800px có khung chat
+ * ~500px) chỉ giữ ảnh + tên + nút chính + "⋯", các nút phụ vào menu "⋯" để tên khách / công ty không bị cắt. Khung rộng hơn (vd. khung nổi của web 1280, ~584px)
+ * giữ nguyên đủ nút như cũ.
  */
-export const TIGHT_HEADER_PX = 460;
+export const TIGHT_HEADER_PX = 560;
 
 const useIsoLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 

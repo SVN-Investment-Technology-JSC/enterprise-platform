@@ -28,22 +28,25 @@ describe('Cài đặt Khách hàng › "Hạn link mời"', () => {
     staffApi.companyLink.mockResolvedValue({ path: '/savina/chung/abc', shortCode: null, createdAt: '' });
   });
 
-  it('mặc định "Không hết hạn" (máy chủ cũ không trả trường này cũng vậy); chọn 7 ngày thì lưu 168 giờ; không còn dấu (?) giải thích', async () => {
+  it('mặc định "Không hết hạn" (máy chủ cũ không trả trường này cũng vậy); chọn 7 ngày thì lưu inviteExpiryHours 168, chọn lại "Không hết hạn" thì lưu null; không còn dấu (?)', async () => {
     staffApi.settings.mockResolvedValue(settings);
     staffApi.saveSettings.mockImplementation((patch: object) => Promise.resolve({ ...settings, ...patch }));
     render(<SettingsDialog caps={caps} onClose={jest.fn()} />);
     const label = await screen.findByText('Hạn link mời');
     const select = within(label.closest('label') as HTMLElement).getByRole('combobox') as HTMLSelectElement;
     expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Không hết hạn', '48 giờ', '7 ngày', '30 ngày']);
-    expect(select.value).toBe('0');
+    expect(select.value).toBe('none');
     fireEvent.change(select, { target: { value: '168' } });
-    await waitFor(() => expect(staffApi.saveSettings).toHaveBeenCalledWith({ inviteLinkHours: 168 }));
+    await waitFor(() => expect(staffApi.saveSettings).toHaveBeenCalledWith({ inviteExpiryHours: 168 }));
     await waitFor(() => expect(select.value).toBe('168'));
+    fireEvent.change(select, { target: { value: 'none' } });
+    await waitFor(() => expect(staffApi.saveSettings).toHaveBeenLastCalledWith({ inviteExpiryHours: null }));
+    await waitFor(() => expect(select.value).toBe('none'));
     expect(document.querySelector('[role="img"][title]')).toBeNull();
   });
 
   it('công ty đã đặt 48 giờ thì ô hiện 48 giờ', async () => {
-    staffApi.settings.mockResolvedValue({ ...settings, inviteLinkHours: 48 });
+    staffApi.settings.mockResolvedValue({ ...settings, inviteExpiryHours: 48 });
     render(<SettingsDialog caps={caps} onClose={jest.fn()} />);
     const label = await screen.findByText('Hạn link mời');
     expect((within(label.closest('label') as HTMLElement).getByRole('combobox') as HTMLSelectElement).value).toBe('48');

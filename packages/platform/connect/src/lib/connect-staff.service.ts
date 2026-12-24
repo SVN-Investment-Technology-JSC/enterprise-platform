@@ -3,7 +3,7 @@ import {
   appLinksFromEnv,
   CONNECT_CHAT_LIST_LIMIT,
   CONNECT_FEATURE_KEY,
-  CONNECT_INVITE_LINK_HOURS_OPTIONS,
+  CONNECT_INVITE_EXPIRY_HOURS_OPTIONS,
   CONNECT_LIMIT_CUSTOMERS,
   CONNECT_LIMIT_FILE_MB,
   CONNECT_LIMIT_STORAGE_MB,
@@ -134,6 +134,7 @@ export class ConnectStaffService {
       canMessageAnyCustomer: enabled && staffCan(p, CONNECT_PERMISSIONS.customerMessage),
       canManageSharedInbox: enabled && staffCan(p, CONNECT_PERMISSIONS.inboxShared),
       canConfigure: enabled && this.canConfigure(p),
+      canRotateCompanyLink: enabled && this.canConfigure(p),
       canSendZalo: enabled && staffCan(p, CONNECT_PERMISSIONS.inviteManage) && Boolean(this.zalo) && (await this.zalo?.noticeReady('invite').catch(() => false)) === true,
       canCall: enabled && staffHasAccess(p) && (await this.meetingEnabled(p.tenantId)),
       portalOrigin: this.portalOrigin,
@@ -604,7 +605,7 @@ export class ConnectStaffService {
   private async personalLinkExpiry(db: Pick<store.Db, 'query'>, requested?: unknown): Promise<Date> {
     const hours = requested === undefined || requested === null ? NaN : Math.floor(Number(requested));
     if (Number.isFinite(hours) && hours > 0) return store.inviteLinkExpiresAt(Math.min(hours, INVITE_MAX_HOURS));
-    return store.inviteLinkExpiresAt((await this.chat.scope.settings(db as store.Db)).inviteLinkHours);
+    return store.inviteLinkExpiresAt((await this.chat.scope.settings(db as store.Db)).inviteExpiryHours);
   }
 
   private async assertCustomerSlot(tenantId: string): Promise<void> {
@@ -1176,10 +1177,11 @@ export class ConnectStaffService {
       welcomeMessage: typeof body?.welcomeMessage === 'string' ? cleanMessageText(body.welcomeMessage, 1000) : current.welcomeMessage,
       customerAutoDeleteAllowed: typeof body?.customerAutoDeleteAllowed === 'boolean' ? body.customerAutoDeleteAllowed : (current.customerAutoDeleteAllowed ?? true),
       customerExportAllowed: typeof body?.customerExportAllowed === 'boolean' ? body.customerExportAllowed : (current.customerExportAllowed ?? true),
-      inviteLinkHours: body?.inviteLinkHours === undefined ? (current.inviteLinkHours ?? 0) : Number(body.inviteLinkHours),
+      // null (hoặc 0) = không hết hạn; còn lại chỉ 48 | 168 | 720 giờ.
+      inviteExpiryHours: body?.inviteExpiryHours === undefined ? (current.inviteExpiryHours ?? null) : body.inviteExpiryHours === null || Number(body.inviteExpiryHours) === 0 ? null : Number(body.inviteExpiryHours),
     };
     if (!Number.isFinite(next.zaloNoticeDailyMax)) throw new BadRequestException('Số tin Zalo mỗi ngày không hợp lệ.');
-    if (!CONNECT_INVITE_LINK_HOURS_OPTIONS.includes(next.inviteLinkHours ?? 0)) throw new BadRequestException('Hạn link mời không hợp lệ.');
+    if (next.inviteExpiryHours !== null && next.inviteExpiryHours !== undefined && !CONNECT_INVITE_EXPIRY_HOURS_OPTIONS.includes(next.inviteExpiryHours)) throw new BadRequestException('Hạn link mời không hợp lệ.');
     const welcomeChanged = next.welcomeEnabled !== current.welcomeEnabled || next.welcomeMessage !== current.welcomeMessage;
     await this.databases.transaction(p.tenantId, async (db) => {
       await db.query(
@@ -1198,9 +1200,9 @@ export class ConnectStaffService {
         await db.query(`UPDATE connect_schema.settings SET customer_auto_delete_allowed = $1, customer_export_allowed = $2 WHERE id = 1`, [next.customerAutoDeleteAllowed, next.customerExportAllowed]);
       }
       // "Hạn link mời" (migration core 0083): chỉ áp cho link cấp SAU khi đổi; link đã gửi giữ hạn cũ.
-      if ((next.inviteLinkHours ?? 0) !== (current.inviteLinkHours ?? 0)) {
+      if ((next.inviteExpiryHours ?? null) !== (current.inviteExpiryHours ?? null)) {
         if (!('invite_link_hours' in ((await settingsRow(db)) ?? {}))) throw new ConflictException('Máy chủ chưa cập nhật CSDL cho hạn link mời (migration 0083). Vui lòng thử lại sau.');
-        await db.query(`UPDATE connect_schema.settings SET invite_link_hours = $1 WHERE id = 1`, [next.inviteLinkHours]);
+        await db.query(`UPDATE connect_schema.settings SET invite_link_hours = $1 WHERE id = 1`, [next.inviteExpiryHours ?? 0]);
       }
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'settings.update', targetType: 'settings', detail: { ...next } });
     });

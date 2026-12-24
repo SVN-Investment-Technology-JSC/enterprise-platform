@@ -407,8 +407,13 @@ describe('ConnectThread: đầu khung hẹp gom nút phụ vào "⋯" (đo theo 
     expect(await screen.findByRole('search', { name: 'Tìm tin nhắn' })).toBeTruthy();
   });
 
-  it('900px: các nút như cũ, không có "⋯"', async () => {
-    frameWidth(900);
+  it('500px (trợ lý 800px) vẫn gom; 584px trở lên các nút như cũ, không có "⋯"', async () => {
+    frameWidth(500);
+    const first = view(backend(), { onCall: jest.fn() });
+    expect(await screen.findByRole('button', { name: 'Thêm thao tác hội thoại' })).toBeTruthy();
+    first.unmount();
+    spy?.mockRestore();
+    frameWidth(584);
     view(backend(), { onCall: jest.fn() });
     expect(await screen.findByRole('button', { name: 'Gọi video' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Thông tin hội thoại' })).toBeTruthy();

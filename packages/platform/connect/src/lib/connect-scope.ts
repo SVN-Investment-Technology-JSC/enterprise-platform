@@ -26,12 +26,12 @@ export interface ScopeContext extends ScopeActor {
   readonly branchUserIds: readonly string[];
 }
 
-export const DEFAULT_SCOPE_SETTINGS: ConnectScopeSettings = { defaultShareLevel: 'private', ownersMayChangeShare: true, allowGroupDm: true, notifyOwnerOnDm: true, customerPushPreview: true, zaloNoticeDailyMax: 200, welcomeEnabled: false, welcomeMessage: '', customerAutoDeleteAllowed: true, customerExportAllowed: true, inviteLinkHours: 0 };
+export const DEFAULT_SCOPE_SETTINGS: ConnectScopeSettings = { defaultShareLevel: 'private', ownersMayChangeShare: true, allowGroupDm: true, notifyOwnerOnDm: true, customerPushPreview: true, zaloNoticeDailyMax: 200, welcomeEnabled: false, welcomeMessage: '', customerAutoDeleteAllowed: true, customerExportAllowed: true, inviteExpiryHours: null };
 
-/** "Hạn link mời" đọc từ DB: số giờ nguyên 0–8760 (cùng ràng buộc cột của 0083); khác thì coi như 0 = không hết hạn. */
-export function validInviteLinkHours(value: unknown): number {
+/** "Hạn link mời" đọc từ DB (cột `invite_link_hours`, 0 = không hết hạn): số giờ nguyên 1–8760 (cùng ràng buộc cột của 0083); 0 hoặc giá trị lạ là `null` = không hết hạn. */
+export function inviteExpiryHoursOf(value: unknown): number | null {
   const hours = Number(value);
-  return Number.isInteger(hours) && hours >= 0 && hours <= 8760 ? hours : 0;
+  return Number.isInteger(hours) && hours > 0 && hours <= 8760 ? hours : null;
 }
 
 /** Dòng cấu hình đọc bằng `to_jsonb`: DB chưa chạy migration 0066 (thiếu cột tin chào, QR công ty) vẫn đọc được, cột thiếu coi như mặc định. */
@@ -83,7 +83,7 @@ export class ConnectScope {
       customerPushPreview: row.customer_push_preview ?? d.customerPushPreview, zaloNoticeDailyMax: row.zalo_notice_daily_max ?? d.zaloNoticeDailyMax,
       welcomeEnabled: row.welcome_enabled ?? false, welcomeMessage: row.welcome_message ?? '',
       customerAutoDeleteAllowed: row.customer_auto_delete_allowed ?? true, customerExportAllowed: row.customer_export_allowed ?? true,
-      inviteLinkHours: validInviteLinkHours(row.invite_link_hours),
+      inviteExpiryHours: inviteExpiryHoursOf(row.invite_link_hours),
     };
   }
 

@@ -1,7 +1,7 @@
 -- 0083: ERP Connect — link mời cá nhân và link vào lại mặc định KHÔNG hết hạn (khỏi phải gửi lại link cho khách), kèm cài đặt
 -- "Hạn link mời" theo công ty. Số 0083 vì 0081 và 0082 đã có nhánh khác giữ chỗ.
 -- * `settings.invite_link_hours`: số giờ của link cấp từ nay (Mời khách, Gửi lại link, Cấp lại link vào); 0 = không hết hạn (mặc định).
---   Giao diện chỉ cho chọn 0 / 48 / 168 / 720; cột chặn 0–8760 (1 năm).
+--   API/giao diện gọi là `inviteExpiryHours` (null = không hết hạn ↔ 0 ở cột), chỉ cho chọn 48 / 168 / 720; cột chặn 0–8760 (1 năm).
 -- * Mở lại lời mời cá nhân ĐANG CHỜ (kể cả đã quá hạn) bằng hạn "không hết hạn" (now() + 100 năm, như QR công ty), CHỈ khi đủ cả:
 --   lời mời của doanh nghiệp (kind = 'tenant'), không phải link chung (shared = false), gắn với một tài khoản khách (account_id),
 --   chưa thu hồi (revoked_at IS NULL), chưa dùng lần nào (used_count = 0, first_session_id IS NULL, không có dòng invitation_redemptions),

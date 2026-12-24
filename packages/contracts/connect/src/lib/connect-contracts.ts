@@ -519,14 +519,14 @@ export interface ConnectScopeSettings {
   /** Cho khách "Xuất cuộc trò chuyện (PDF)". Migration core 0073; vắng = cho phép. */
   readonly customerExportAllowed?: boolean;
   /**
-   * "Hạn link mời": hạn (giờ) của link cá nhân gửi khách (Mời khách, Gửi lại link) và link vào lại; 0 = không hết hạn (mặc định, khỏi phải gửi lại link cho khách).
-   * Chỉ nhận các giá trị trong `CONNECT_INVITE_LINK_HOURS_OPTIONS`. Migration core 0083; vắng = 0.
+   * "Hạn link mời": hạn (giờ) của link cá nhân gửi khách (Mời khách, Gửi lại link) và link vào lại; `null` = không hết hạn (mặc định, khỏi phải gửi lại link cho khách).
+   * Chỉ nhận `null` hoặc một giá trị trong `CONNECT_INVITE_EXPIRY_HOURS_OPTIONS` (48 | 168 | 720). Migration core 0083; vắng = null. Cùng tên với ứng dụng di động.
    */
-  readonly inviteLinkHours?: number;
+  readonly inviteExpiryHours?: number | null;
 }
 
-/** Các mức "Hạn link mời" của công ty (giờ): không hết hạn, 48 giờ, 7 ngày, 30 ngày. */
-export const CONNECT_INVITE_LINK_HOURS_OPTIONS: readonly number[] = [0, 48, 168, 720];
+/** Các mức "Hạn link mời" có hạn của công ty (giờ): 48 giờ, 7 ngày, 30 ngày; ngoài ra là `null` = không hết hạn. */
+export const CONNECT_INVITE_EXPIRY_HOURS_OPTIONS: readonly number[] = [48, 168, 720];
 
 /** Link coi là "không hết hạn" khi hạn xa hơn mốc này (máy chủ đặt 100 năm vì cột `expires_at` bắt buộc có giá trị). */
 export const CONNECT_LINK_NO_EXPIRY_AFTER_MS = 10 * 365 * 24 * 3_600_000;
@@ -761,6 +761,8 @@ export interface ConnectStaffCapabilities {
   readonly canManageSharedInbox: boolean;
   /** Được đổi cấu hình Connect của công ty (quản trị). */
   readonly canConfigure: boolean;
+  /** Được "Đổi mã" QR công ty (thu hồi QR đã in): quản trị. Vắng (máy chủ cũ) thì dựa vào `canConfigure`. Xem QR công ty thì ai mời được khách cũng xem được. */
+  readonly canRotateCompanyLink?: boolean;
   /** Gửi link mời qua Zalo (OA đã cấu hình và có mẫu lời mời). */
   readonly canSendZalo: boolean;
   /** Gọi/họp với khách bằng link họp khách (cần tính năng họp bằng link của công ty). */

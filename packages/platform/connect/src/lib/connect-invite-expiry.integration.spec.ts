@@ -63,7 +63,7 @@ integration('ERP Connect: hạn link mời (PostgreSQL tạm)', () => {
 
   it('mặc định KHÔNG hết hạn: Mời khách, Gửi lại link, Cấp lại link vào (vẫn dùng MỘT lần); cột cài đặt mặc định 0; expiresInHours vẫn bị chặn trần 90 ngày', async () => {
     expect((await A().pool.query<{ invite_link_hours: number }>(`SELECT invite_link_hours FROM connect_schema.settings WHERE id = 1`)).rows[0].invite_link_hours).toBe(0);
-    expect((await h.staff.scopeSettings(await admin())).inviteLinkHours).toBe(0);
+    expect((await h.staff.scopeSettings(await admin())).inviteExpiryHours).toBeNull();
     const sale = await inviter('Sale Không Hạn');
     const invited = await h.staff.quickInvite(sale, { phone: freshPhone() }, A().slug);
     expect(invited.outcome).toBe('created');
@@ -96,10 +96,13 @@ integration('ERP Connect: hạn link mời (PostgreSQL tạm)', () => {
   it('cài đặt "Hạn link mời" 48 giờ / 7 ngày: áp cho link cấp sau đó (cả link vào lại); giá trị lạ 400; không phải quản trị 403; về "Không hết hạn" thì như mặc định', async () => {
     const boss = await admin();
     const sale = await inviter('Sale Có Hạn');
-    await rejects(h.staff.updateScopeSettings(sale, { inviteLinkHours: 48 }), 403);
-    await rejects(h.staff.updateScopeSettings(boss, { inviteLinkHours: 24 }), 400);
-    expect((await h.staff.updateScopeSettings(boss, { inviteLinkHours: 48 })).inviteLinkHours).toBe(48);
-    expect((await h.staff.scopeSettings(boss)).inviteLinkHours).toBe(48);
+    await rejects(h.staff.updateScopeSettings(sale, { inviteExpiryHours: 48 }), 403);
+    await rejects(h.staff.updateScopeSettings(boss, { inviteExpiryHours: 24 }), 400);
+    expect((await h.staff.updateScopeSettings(boss, { inviteExpiryHours: 48 })).inviteExpiryHours).toBe(48);
+    expect((await h.staff.scopeSettings(boss)).inviteExpiryHours).toBe(48);
+    // Quản trị được "Đổi mã" QR công ty; người chỉ có quyền mời thì không (mobile/web hiện nút theo trường này).
+    expect((await h.staff.capabilities(boss)).canRotateCompanyLink).toBe(true);
+    expect((await h.staff.capabilities(sale)).canRotateCompanyLink).toBe(false);
 
     const invited = await h.staff.quickInvite(sale, { phone: freshPhone() }, A().slug);
     expect(connectLinkNeverExpires(invited.expiresAt)).toBe(false);
@@ -107,14 +110,15 @@ integration('ERP Connect: hạn link mời (PostgreSQL tạm)', () => {
     expect(left(invited.expiresAt)).toBeLessThanOrEqual(48 * HOUR);
     const accountId = await guestStart(A(), codeOf(invited.path));
 
-    expect((await h.staff.updateScopeSettings(boss, { inviteLinkHours: 168 })).inviteLinkHours).toBe(168);
+    expect((await h.staff.updateScopeSettings(boss, { inviteExpiryHours: 168 })).inviteExpiryHours).toBe(168);
     const reentry = await h.staff.reentryLink(sale, accountId, A().slug);
     expect(left(reentry.expiresAt)).toBeGreaterThan(167.9 * HOUR);
     expect(left(reentry.expiresAt)).toBeLessThanOrEqual(168 * HOUR);
     // Link đã cấp giữ hạn cũ khi đổi cài đặt.
     expect((await invitationOf(invited.path)).expires_at.getTime() - Date.now()).toBeLessThanOrEqual(48 * HOUR);
 
-    expect((await h.staff.updateScopeSettings(boss, { inviteLinkHours: 0 })).inviteLinkHours).toBe(0);
+    expect((await h.staff.updateScopeSettings(boss, { inviteExpiryHours: null })).inviteExpiryHours).toBeNull();
+    expect((await A().pool.query<{ invite_link_hours: number }>(`SELECT invite_link_hours FROM connect_schema.settings WHERE id = 1`)).rows[0].invite_link_hours).toBe(0);
     const again = await h.staff.quickInvite(sale, { phone: freshPhone() }, A().slug);
     expect(connectLinkNeverExpires(again.expiresAt)).toBe(true);
   });

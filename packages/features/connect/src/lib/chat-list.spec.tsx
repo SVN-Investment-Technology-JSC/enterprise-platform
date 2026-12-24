@@ -356,8 +356,18 @@ describe('Đầu khung chat khách co theo bề rộng KHUNG', () => {
     expect(screen.queryByRole('menu', { name: 'Thêm thao tác hội thoại' })).toBeNull();
   });
 
-  it('khung rộng (800px): giữ nguyên các nút như cũ, không có "⋯", Xong nằm trên thanh đầu', async () => {
-    spy = frameWidth(800);
+  it('khung 500px (trợ lý 800px) cũng gom vào "⋯" để không mất tên', async () => {
+    spy = frameWidth(500);
+    staffApi.conversation.mockResolvedValue(conv({ status: 'open', customer: customer({ pending: false }) }));
+    render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
+    const thread = await screen.findByTestId('thread');
+    expect(await within(thread).findByRole('button', { name: 'Thêm thao tác hội thoại' })).toBeTruthy();
+    expect(within(thread).queryByRole('button', { name: 'Gọi video' })).toBeNull();
+    expect(thread.querySelector('[data-status-row]')).not.toBeNull();
+  });
+
+  it('khung 584px (khung nổi web 1280) trở lên: giữ nguyên các nút như cũ, không có "⋯", Xong nằm trên thanh đầu', async () => {
+    spy = frameWidth(584);
     staffApi.conversation.mockResolvedValue(conv({ status: 'open', customer: customer({ pending: false }) }));
     render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
     const thread = await screen.findByTestId('thread');

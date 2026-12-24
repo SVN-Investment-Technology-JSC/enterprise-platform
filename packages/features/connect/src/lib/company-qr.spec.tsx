@@ -60,9 +60,9 @@ describe('Hộp "Mời khách" › mục "QR công ty"', () => {
     }
   });
 
-  it('quản trị: "Đổi mã" hỏi lại một dòng rồi mới đổi; Huỷ thì giữ nguyên', async () => {
+  it('quản trị (canRotateCompanyLink): "Đổi mã" hỏi lại một dòng rồi mới đổi; Huỷ thì giữ nguyên', async () => {
     staffApi.rotateCompanyLink.mockResolvedValue({ path: '/savina/c/new', shortCode: 'SVN-9P2M', createdAt: '2026-12-24T00:00:00.000Z' });
-    open(caps({ canConfigure: true }));
+    open(caps({ canConfigure: true, canRotateCompanyLink: true }));
     fireEvent.click(await screen.findByRole('button', { name: /Đổi mã/ }));
     expect(screen.getByText('QR đã in sẽ không dùng được nữa')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Huỷ' }));
@@ -71,6 +71,17 @@ describe('Hộp "Mời khách" › mục "QR công ty"', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Đổi mã' }));
     expect(await screen.findByDisplayValue('connect.svndts.com/savina/c/new')).toBeTruthy();
     expect(staffApi.rotateCompanyLink).toHaveBeenCalledTimes(1);
+  });
+
+  it('"Đổi mã" theo canRotateCompanyLink; máy chủ cũ không có trường này thì dựa vào canConfigure', async () => {
+    open(caps({ canConfigure: true, canRotateCompanyLink: false }));
+    expect(await screen.findByDisplayValue('connect.svndts.com/savina/c/abc')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Đổi mã/ })).toBeNull();
+  });
+
+  it('máy chủ cũ (không trả canRotateCompanyLink): quản trị vẫn thấy "Đổi mã"', async () => {
+    open(caps({ canConfigure: true }));
+    expect(await screen.findByRole('button', { name: /Đổi mã/ })).toBeTruthy();
   });
 
   it('máy chủ từ chối (chưa được cấp quyền mời) thì báo ngay trong hộp', async () => {

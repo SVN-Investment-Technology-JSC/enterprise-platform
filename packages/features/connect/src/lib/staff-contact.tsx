@@ -1,6 +1,6 @@
 'use client';
 
-import { CONNECT_INVITE_LINK_HOURS_OPTIONS, connectLinkNeverExpires, type ConnectCompanyLink, type ConnectScopeSettings, type ConnectStaffCapabilities, type ShareLevel, type StaffCustomer } from '@enterprise-platform/contracts-connect';
+import { CONNECT_INVITE_EXPIRY_HOURS_OPTIONS, connectLinkNeverExpires, type ConnectCompanyLink, type ConnectScopeSettings, type ConnectStaffCapabilities, type ShareLevel, type StaffCustomer } from '@enterprise-platform/contracts-connect';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { Copy, Download, Globe, Lock, RefreshCw, Send, UserPlus, Users, X } from 'lucide-react';
 import QRCode from 'qrcode';
@@ -352,9 +352,9 @@ async function printableQr(link: string, tenantName: string): Promise<string> {
 
 /**
  * QR / link CÔNG TY cố định (không hết hạn): ai mời được khách cũng xem, sao chép link, tải ảnh QR để in (kèm tên công ty); "Đổi mã" (thu hồi QR đã in) chỉ quản trị
- * (`caps.canConfigure`, máy chủ kiểm lại). Dùng ở hộp "Mời khách" (mục QR công ty) và Cài đặt Khách hàng.
+ * (`caps.canRotateCompanyLink`, máy chủ cũ thì `canConfigure`; máy chủ kiểm lại). Dùng ở hộp "Mời khách" (mục QR công ty) và Cài đặt Khách hàng.
  */
-export function CompanyQrPanel({ caps }: { caps: Pick<ConnectStaffCapabilities, 'portalOrigin' | 'tenantName' | 'canConfigure'> }) {
+export function CompanyQrPanel({ caps }: { caps: Pick<ConnectStaffCapabilities, 'portalOrigin' | 'tenantName' | 'canConfigure' | 'canRotateCompanyLink'> }) {
   const [value, setValue] = useState<ConnectCompanyLink>();
   const [error, setError] = useState<string>();
   const [confirm, setConfirm] = useState(false);
@@ -378,7 +378,7 @@ export function CompanyQrPanel({ caps }: { caps: Pick<ConnectStaffCapabilities, 
           <ConnectIcon slot="connect.action.qr-download" icon={Download} /> Tải mã QR
         </button>
       </div>
-      {caps.canConfigure && !confirm ? <button type="button" className={ui.link} onClick={() => setConfirm(true)}><RefreshCw size={14} aria-hidden="true" /> Đổi mã</button> : null}
+      {(caps.canRotateCompanyLink ?? caps.canConfigure) && !confirm ? <button type="button" className={ui.link} onClick={() => setConfirm(true)}><RefreshCw size={14} aria-hidden="true" /> Đổi mã</button> : null}
       {confirm ? (
         <div className={ui.actions} role="group" aria-label="Đổi mã QR công ty" style={{ width: '100%', alignItems: 'center' }}>
           <span className={ui.small}>QR đã in sẽ không dùng được nữa</span>
@@ -390,8 +390,9 @@ export function CompanyQrPanel({ caps }: { caps: Pick<ConnectStaffCapabilities, 
   );
 }
 
-/** Nhãn các mức "Hạn link mời" (`CONNECT_INVITE_LINK_HOURS_OPTIONS`). */
-const INVITE_LINK_HOURS_LABELS: Readonly<Record<number, string>> = { 0: 'Không hết hạn', 48: '48 giờ', 168: '7 ngày', 720: '30 ngày' };
+/** Lựa chọn "Hạn link mời": `none` = không hết hạn (`inviteExpiryHours: null`), còn lại là số giờ (`CONNECT_INVITE_EXPIRY_HOURS_OPTIONS`). */
+const INVITE_EXPIRY_LABELS: Readonly<Record<number, string>> = { 48: '48 giờ', 168: '7 ngày', 720: '30 ngày' };
+const INVITE_EXPIRY_OPTIONS = [{ value: 'none', label: 'Không hết hạn' }, ...CONNECT_INVITE_EXPIRY_HOURS_OPTIONS.map((hours) => ({ value: String(hours), label: INVITE_EXPIRY_LABELS[hours] ?? `${hours} giờ` }))];
 
 /** Mục QR công ty trong Cài đặt Khách hàng. */
 function CompanyQr({ caps }: { caps: ConnectStaffCapabilities }) {
@@ -443,13 +444,13 @@ export function SettingsDialog({ caps, onClose }: { caps: ConnectStaffCapabiliti
             <label className={ui.field}>
               <span className={ui.label}>Hạn link mời</span>
               <SearchableSelect
-                name="inviteLinkHours"
-                options={CONNECT_INVITE_LINK_HOURS_OPTIONS.map((hours) => ({ value: String(hours), label: INVITE_LINK_HOURS_LABELS[hours] ?? `${hours} giờ` }))}
-                value={String(value.inviteLinkHours ?? 0)}
+                name="inviteExpiryHours"
+                options={INVITE_EXPIRY_OPTIONS}
+                value={value.inviteExpiryHours ? String(value.inviteExpiryHours) : 'none'}
                 clearable={false}
                 searchInDropdown
                 hideDropdownSearch
-                onChange={(hours) => { if (hours) void save({ inviteLinkHours: Number(hours) }); }}
+                onChange={(choice) => { if (choice) void save({ inviteExpiryHours: choice === 'none' ? null : Number(choice) }); }}
               />
             </label>
             <label className={ui.switchRow}><input type="checkbox" checked={value.ownersMayChangeShare} onChange={(e) => void save({ ownersMayChangeShare: e.target.checked })} /> Người phụ trách tự đổi mức chia sẻ</label>
