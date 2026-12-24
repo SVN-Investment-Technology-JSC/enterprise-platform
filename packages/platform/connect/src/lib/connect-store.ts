@@ -387,11 +387,13 @@ export async function invitationShortCode(db: Db, invitationId: string, codeHash
   return issuer.recover(codeHash, result.rows[0]?.short ?? null);
 }
 
-/**
- * Link "Cấp lại link vào" cho khách ĐÃ có tài khoản (mất phiên/mất link cũ): lời mời gắn tài khoản (`account_id`) và dùng đúng MỘT lần (`max_uses = 1`). Các lời mời gắn tài
- * khoản khác (nhân viên tạo khách, gửi lại link) luôn để `max_uses` trống, nên không cần cột mới để phân biệt. Chỉ loại này đưa được cả khách đã xác minh số vào lại tài khoản.
- */
-export const REENTRY_LINK_DAYS = 7;
+/** "Không hết hạn": cột `expires_at` bắt buộc có giá trị nên đặt mốc rất xa (như QR công ty, phiên app). */
+export const NO_EXPIRY_MS = 100 * 365 * 24 * 3_600_000;
+/** Hạn của link mời cá nhân / link vào lại theo "Hạn link mời" của công ty (giờ; 0 hoặc trống = không hết hạn). */
+export function inviteLinkExpiresAt(hours: number | null | undefined, now = Date.now()): Date {
+  return new Date(now + (hours && hours > 0 ? hours * 3_600_000 : NO_EXPIRY_MS));
+}
+
 /**
  * Số điện thoại GẮN SẴN của một lời mời cá nhân (nhân viên nhập khi tạo link; hoặc số của khách nhân viên đã tạo trước mà link gắn vào). Link chung/QR/nhóm: null.
  * Bước "Xác nhận số điện thoại" của khách dùng đúng số này (không cho đổi sang số khác).
@@ -403,6 +405,10 @@ export async function invitationPhone(db: Db, invitation: Pick<InvitationRow, 'i
   return (await accountPhone(db, invitation.account_id)) || null;
 }
 
+/**
+ * Link "Cấp lại link vào" cho khách ĐÃ có tài khoản (mất phiên/mất link cũ): lời mời gắn tài khoản (`account_id`) và dùng đúng MỘT lần (`max_uses = 1`). Các lời mời gắn tài
+ * khoản khác (nhân viên tạo khách, gửi lại link) luôn để `max_uses` trống, nên không cần cột mới để phân biệt. Chỉ loại này đưa được cả khách đã xác minh số vào lại tài khoản.
+ */
 export function isReentryInvitation(row: Pick<InvitationRow, 'account_id' | 'max_uses'>): boolean {
   return Boolean(row.account_id) && row.max_uses === 1;
 }

@@ -3,6 +3,7 @@ import {
   appLinksFromEnv,
   CONNECT_CHAT_LIST_LIMIT,
   CONNECT_FEATURE_KEY,
+  CONNECT_INVITE_LINK_HOURS_OPTIONS,
   CONNECT_LIMIT_CUSTOMERS,
   CONNECT_LIMIT_FILE_MB,
   CONNECT_LIMIT_STORAGE_MB,
@@ -57,8 +58,6 @@ import { randomToken, sha256 } from './connect-store.js';
 const DOWNLOAD_TTL_SECONDS = 120;
 const STATUSES: readonly ConversationStatus[] = ['open', 'pending', 'resolved'];
 const INVITE_MAX_HOURS = 24 * 90;
-/** Hạn mặc định của link cá nhân gắn tài khoản (giờ); đổi bằng CONNECT_PERSONAL_LINK_HOURS hoặc `expiresInHours` khi tạo. */
-const PERSONAL_LINK_HOURS = Math.min(Math.max(Number(process.env['CONNECT_PERSONAL_LINK_HOURS']) || 48, 1), 24 * 90);
 const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Thoát ký tự đặc biệt của LIKE. */
@@ -598,6 +597,16 @@ export class ConnectStaffService {
     return (result.rowCount ?? 0) > 0;
   }
 
+  /**
+   * Hạn của link cá nhân / link vào lại: `requested` (giờ, `expiresInHours` của bên gọi) hợp lệ thì được ưu tiên, chặn trần 90 ngày; không truyền / không hợp lệ thì theo
+   * "Hạn link mời" của công ty (mặc định không hết hạn).
+   */
+  private async personalLinkExpiry(db: Pick<store.Db, 'query'>, requested?: unknown): Promise<Date> {
+    const hours = requested === undefined || requested === null ? NaN : Math.floor(Number(requested));
+    if (Number.isFinite(hours) && hours > 0) return store.inviteLinkExpiresAt(Math.min(hours, INVITE_MAX_HOURS));
+    return store.inviteLinkExpiresAt((await this.chat.scope.settings(db as store.Db)).inviteLinkHours);
+  }
+
   private async assertCustomerSlot(tenantId: string): Promise<void> {
     try {
       await this.limits.assertWithin(tenantId, CONNECT_LIMIT_CUSTOMERS, 1);
@@ -618,7 +627,7 @@ export class ConnectStaffService {
     const phoneRaw = body?.phone;
     const phone = phoneRaw ? normalizePhone(phoneRaw) : null;
     if (phoneRaw && !phone) throw new BadRequestException('Số điện thoại của khách không hợp lệ.');
-    const hours = Math.min(Math.max(Number(body?.expiresInHours ?? PERSONAL_LINK_HOURS) || PERSONAL_LINK_HOURS, 1), INVITE_MAX_HOURS);
+    const expiresAt = await this.personalLinkExpiry(await this.databases.pool(p.tenantId), body?.expiresInHours);
     const assignee = body?.assignedUserId ? requireUuid(body.assignedUserId, 'Mã nhân viên') : p.userId;
     const groupIds = [...new Set(Array.isArray(body?.groupIds) ? body.groupIds.map((x) => requireUuid(x, 'Mã nhóm')) : [])];
     const firstMessage = typeof body?.firstMessage === 'string' ? cleanMessageText(body.firstMessage, 4000) : '';
@@ -642,7 +651,7 @@ export class ConnectStaffService {
       const invitation = await store.insertInvitation(db, {
         tenantId: p.tenantId, kind: 'tenant', codeHash: sha256(code), codeHint: code.slice(-4), label: name, assignedUserId: assignee, groupConversationId: null,
         // Mời chỉ bằng SĐT (không biết tên): lời mời không điền sẵn tên, khách tự nhập tên lúc vào (tên tạm của khách là số điện thoại).
-        expiresAt: new Date(Date.now() + hours * 3_600_000), maxUses: null, createdBy: p.userId, inviteeName: options.anonymous ? null : name, inviteePhone: phone, shared: false, accountId: account.id,
+        expiresAt, maxUses: null, createdBy: p.userId, inviteeName: options.anonymous ? null : name, inviteePhone: phone, shared: false, accountId: account.id,
       });
       await db.query(`UPDATE connect_schema.customer_accounts SET created_via_invitation_id = $2 WHERE id = $1`, [account.id, invitation.id]);
       for (const group of groups) {
@@ -662,7 +671,7 @@ export class ConnectStaffService {
       }
     }
     const [customer] = await this.customerRows(p, await this.databases.pool(p.tenantId), null, [created.accountId], true);
-    return { customer, conversationId: created.conversationId, code, path: `/${tenantCode}/moi/${code}`, shortCode: created.shortCode, messageSent };
+    return { customer, conversationId: created.conversationId, code, path: `/${tenantCode}/moi/${code}`, shortCode: created.shortCode, expiresAt: expiresAt.toISOString(), messageSent };
   }
 
   /**
@@ -693,7 +702,7 @@ export class ConnectStaffService {
     }
     const zalo = phone ? await this.autoZalo(p, created.customer.id, phone, created.customer.displayName, created.path, !name) : 'off';
     await this.databases.transaction(p.tenantId, (tx) => store.audit(tx, { actorType: 'staff', actorId: p.userId, action: 'customer.quick-invite', targetType: 'customer', targetId: created.customer.id, detail: { outcome: 'created', zalo } }));
-    return { outcome: 'created', conversationId: created.conversationId, conversation: await this.conversation(p, created.conversationId), path: created.path, shortCode: created.shortCode ?? null, zalo };
+    return { outcome: 'created', conversationId: created.conversationId, conversation: await this.conversation(p, created.conversationId), path: created.path, shortCode: created.shortCode ?? null, expiresAt: created.expiresAt ?? null, zalo };
   }
 
   /** SĐT đã là khách: mở lại / cấp link mới (xem `quickInvite`). */
@@ -720,22 +729,25 @@ export class ConnectStaffService {
     // vẫn vào lại ĐÚNG tài khoản cũ); link này KHÔNG tự gửi Zalo (nhân viên chỉ gõ số để mở trò chuyện thì khách không bị nhắn), nhân viên tự đưa QR/link khi cần.
     let path: string | null = null;
     let shortCode: string | null = null;
+    let expiresAt: string | null = null;
     let zalo: QuickInviteZalo = 'off';
     let outcome: QuickInviteResponse['outcome'];
     if (account.verification === 'guest' && !account.joined_at) {
       const link = await this.resendLink(p, customerId, tenantCode);
       path = link.path;
       shortCode = link.shortCode ?? null;
+      expiresAt = link.expiresAt ?? null;
       zalo = await this.autoZalo(p, customerId, phone, account.display_name, path, false);
       outcome = 'relinked';
     } else {
       const link = await this.reentryLink(p, customerId, tenantCode);
       path = link.path;
       shortCode = link.shortCode ?? null;
+      expiresAt = link.expiresAt;
       outcome = 'reentry';
     }
     await this.databases.transaction(p.tenantId, (tx) => store.audit(tx, { actorType: 'staff', actorId: p.userId, action: 'customer.quick-invite', targetType: 'customer', targetId: customerId, detail: { outcome, zalo } }));
-    return { outcome, conversationId, conversation: await this.conversation(p, conversationId), path, shortCode, zalo };
+    return { outcome, conversationId, conversation: await this.conversation(p, conversationId), path, shortCode, expiresAt, zalo };
   }
 
   /**
@@ -792,6 +804,7 @@ export class ConnectStaffService {
     await this.require(p, CONNECT_PERMISSIONS.inviteManage);
     const id = requireUuid(customerId, 'Mã khách');
     const code = randomToken(24);
+    const expiresAt = await this.personalLinkExpiry(await this.databases.pool(p.tenantId));
     const shortCode = await this.databases.transaction(p.tenantId, async (db) => {
       const account = await store.accountById(db, id);
       if (!account || account.status === 'deleted') throw new NotFoundException('Không tìm thấy khách.');
@@ -807,16 +820,16 @@ export class ConnectStaffService {
       await store.revokeAccountInvitations(db, id);
       const invitation = await store.insertInvitation(db, {
         tenantId: p.tenantId, kind: 'tenant', codeHash: sha256(code), codeHint: code.slice(-4), label: account.display_name, assignedUserId: conversation?.assigned_user_id ?? null, groupConversationId: null,
-        expiresAt: new Date(Date.now() + PERSONAL_LINK_HOURS * 3_600_000), maxUses: null, createdBy: p.userId, inviteeName: anonymous ? null : account.display_name, inviteePhone: phone || null, shared: false, accountId: id,
+        expiresAt, maxUses: null, createdBy: p.userId, inviteeName: anonymous ? null : account.display_name, inviteePhone: phone || null, shared: false, accountId: id,
       });
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'customer.resend-link', targetType: 'customer', targetId: id, detail: { invitationId: invitation.id } });
       return invitation.short_code;
     });
-    return { code, path: `/${tenantCode}/moi/${code}`, shortCode };
+    return { code, path: `/${tenantCode}/moi/${code}`, shortCode, expiresAt: expiresAt.toISOString() };
   }
 
   /**
-   * "Cấp lại link vào": khách ĐÃ vào (mất phiên, đổi máy, mất link cũ) nhận link/QR dùng MỘT lần, hết hạn sau 7 ngày, đưa thiết bị vào lại ĐÚNG tài khoản cũ (không tạo
+   * "Cấp lại link vào": khách ĐÃ vào (mất phiên, đổi máy, mất link cũ) nhận link/QR dùng MỘT lần, hạn theo "Hạn link mời" (mặc định không hết hạn), đưa thiết bị vào lại ĐÚNG tài khoản cũ (không tạo
    * tài khoản trùng), kể cả khách đã xác minh số. Cấp link mới thì link cũ chưa dùng hết hiệu lực. Ai được: người dùng Khách hàng thấy khách này theo đúng phạm vi của chat
    * (phụ trách, được giao, thành viên, người quản lý hộp thư...). Ghi nhật ký. `sendZalo`: gửi luôn qua Zalo OA (ZNS mẫu lời mời) khi đã cấu hình và khách có số.
    */
@@ -824,7 +837,7 @@ export class ConnectStaffService {
     await this.requireAccess(p);
     const id = requireUuid(customerId, 'Mã khách');
     const code = randomToken(24);
-    const expiresAt = new Date(Date.now() + store.REENTRY_LINK_DAYS * 24 * 3_600_000);
+    const expiresAt = await this.personalLinkExpiry(await this.databases.pool(p.tenantId));
     const account = await this.databases.transaction(p.tenantId, async (db) => {
       const row = await store.accountById(db, id);
       if (!row || row.status === 'deleted') throw new NotFoundException('Không tìm thấy khách.');
@@ -965,7 +978,12 @@ export class ConnectStaffService {
     const inviteePhoneRaw = shared ? null : (body?.inviteePhone ?? null);
     const inviteePhone = inviteePhoneRaw ? normalizePhone(inviteePhoneRaw) : null;
     if (inviteePhoneRaw && !inviteePhone) throw new BadRequestException('Số điện thoại của khách không hợp lệ.');
-    const personalMax = kind === 'tenant' && !shared && (inviteeName || inviteePhone) ? 1 : maxUses;
+    const personal = kind === 'tenant' && !shared && Boolean(inviteeName || inviteePhone);
+    const personalMax = personal ? 1 : maxUses;
+    // Lời mời cá nhân không truyền hạn: theo "Hạn link mời" của công ty (mặc định không hết hạn); link chung / nhóm giữ mặc định 72 giờ.
+    const expiresAt = personal && (body?.expiresInHours === undefined || body?.expiresInHours === null)
+      ? await this.personalLinkExpiry(await this.databases.pool(p.tenantId))
+      : new Date(Date.now() + hours * 3_600_000);
     const code = randomToken(24);
     const row = await this.databases.transaction(p.tenantId, async (db) => {
       let groupId: string | null = null;
@@ -987,7 +1005,7 @@ export class ConnectStaffService {
       }
       const inserted = await store.insertInvitation(db, {
         tenantId: p.tenantId, kind, codeHash: sha256(code), codeHint: code.slice(-4), label: cleanDisplayName(body?.label, 120), assignedUserId: assignee, groupConversationId: groupId,
-        expiresAt: new Date(Date.now() + hours * 3_600_000), maxUses: personalMax, createdBy: p.userId, inviteeName, inviteePhone, shared,
+        expiresAt, maxUses: personalMax, createdBy: p.userId, inviteeName, inviteePhone, shared,
       });
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'invitation.create', targetType: 'invitation', targetId: inserted.id, detail: { kind, hours, maxUses } });
       return inserted;
@@ -1032,7 +1050,7 @@ export class ConnectStaffService {
       const code = randomToken(24);
       const inserted = await store.insertInvitation(db, {
         tenantId: p.tenantId, kind: 'tenant', codeHash: sha256(code), codeHint: code.slice(-4), label: 'QR công ty', assignedUserId: null, groupConversationId: null,
-        expiresAt: new Date(Date.now() + 100 * 365 * 24 * 3_600_000), maxUses: null, createdBy: p.userId, inviteeName: null, inviteePhone: null, shared: true,
+        expiresAt: new Date(Date.now() + store.NO_EXPIRY_MS), maxUses: null, createdBy: p.userId, inviteeName: null, inviteePhone: null, shared: true,
       });
       await db.query(`UPDATE connect_schema.settings SET company_link_code = $1, company_link_invitation_id = $2, updated_by = $3, updated_at = now() WHERE id = 1`, [code, inserted.id, p.userId]);
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: rotate ? 'company-link.rotate' : 'company-link.create', targetType: 'invitation', targetId: inserted.id });
@@ -1158,8 +1176,10 @@ export class ConnectStaffService {
       welcomeMessage: typeof body?.welcomeMessage === 'string' ? cleanMessageText(body.welcomeMessage, 1000) : current.welcomeMessage,
       customerAutoDeleteAllowed: typeof body?.customerAutoDeleteAllowed === 'boolean' ? body.customerAutoDeleteAllowed : (current.customerAutoDeleteAllowed ?? true),
       customerExportAllowed: typeof body?.customerExportAllowed === 'boolean' ? body.customerExportAllowed : (current.customerExportAllowed ?? true),
+      inviteLinkHours: body?.inviteLinkHours === undefined ? (current.inviteLinkHours ?? 0) : Number(body.inviteLinkHours),
     };
     if (!Number.isFinite(next.zaloNoticeDailyMax)) throw new BadRequestException('Số tin Zalo mỗi ngày không hợp lệ.');
+    if (!CONNECT_INVITE_LINK_HOURS_OPTIONS.includes(next.inviteLinkHours ?? 0)) throw new BadRequestException('Hạn link mời không hợp lệ.');
     const welcomeChanged = next.welcomeEnabled !== current.welcomeEnabled || next.welcomeMessage !== current.welcomeMessage;
     await this.databases.transaction(p.tenantId, async (db) => {
       await db.query(
@@ -1176,6 +1196,11 @@ export class ConnectStaffService {
       if (next.customerAutoDeleteAllowed !== current.customerAutoDeleteAllowed || next.customerExportAllowed !== current.customerExportAllowed) {
         if (!('customer_auto_delete_allowed' in ((await settingsRow(db)) ?? {}))) throw new ConflictException('Máy chủ chưa cập nhật CSDL cho tuỳ chọn riêng tư của khách (migration 0073). Vui lòng thử lại sau.');
         await db.query(`UPDATE connect_schema.settings SET customer_auto_delete_allowed = $1, customer_export_allowed = $2 WHERE id = 1`, [next.customerAutoDeleteAllowed, next.customerExportAllowed]);
+      }
+      // "Hạn link mời" (migration core 0083): chỉ áp cho link cấp SAU khi đổi; link đã gửi giữ hạn cũ.
+      if ((next.inviteLinkHours ?? 0) !== (current.inviteLinkHours ?? 0)) {
+        if (!('invite_link_hours' in ((await settingsRow(db)) ?? {}))) throw new ConflictException('Máy chủ chưa cập nhật CSDL cho hạn link mời (migration 0083). Vui lòng thử lại sau.');
+        await db.query(`UPDATE connect_schema.settings SET invite_link_hours = $1 WHERE id = 1`, [next.inviteLinkHours]);
       }
       await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'settings.update', targetType: 'settings', detail: { ...next } });
     });

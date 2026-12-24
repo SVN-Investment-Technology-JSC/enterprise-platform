@@ -214,6 +214,9 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0079-connect-vung-ca-nhan', path: 'tenant/core/0079-connect-vung-ca-nhan.sql' },
   // Cuộc chung toàn công ty thành nhóm thường có quản lý thành viên (cột `company_wide`); số 0080 vì 0070–0079 đã dành cho ERP Connect.
   { version: '0080-chat-nhom-chung-thanh-vien', path: 'tenant/core/0080-chat-nhom-chung-thanh-vien.sql' },
+  // ERP Connect: link mời cá nhân / link vào lại mặc định không hết hạn + cài đặt "Hạn link mời"; mở lại lời mời gắn tài khoản chưa dùng, chưa thu hồi (kể cả đã quá hạn).
+  // Số 0083 vì 0081 và 0082 đã có nhánh khác giữ chỗ.
+  { version: '0083-connect-link-moi-khong-het-han', path: 'tenant/core/0083-connect-link-moi-khong-het-han.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

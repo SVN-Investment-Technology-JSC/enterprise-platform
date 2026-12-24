@@ -189,7 +189,7 @@ integration('ERP Connect: mời khách nhanh từ khung chat (PostgreSQL tạm)'
     expect(await listIds(desk)).toContain(taken.conversationId);
   });
 
-  it('cấp lại link vào: khách đã vào mất phiên/đổi máy → link 1 lần (7 ngày) vào lại ĐÚNG tài khoản và hội thoại cũ, không tạo trùng; link mới thay link cũ; ngoài phạm vi 404; bị chặn 409', async () => {
+  it('cấp lại link vào: khách đã vào mất phiên/đổi máy → link 1 lần vào lại ĐÚNG tài khoản và hội thoại cũ, không tạo trùng; link mới thay link cũ; ngoài phạm vi 404; bị chặn 409', async () => {
     const sale = await inviter('Sale Vào Lại');
     const phone = freshPhone();
     const res = await h.staff.quickInvite(sale, { phone, displayName: 'Chú Bảy' }, A().slug);

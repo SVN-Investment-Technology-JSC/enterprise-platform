@@ -108,10 +108,9 @@ integration('ERP Connect: phạm vi xem khách và chủ động liên hệ (Pos
       const created = await h.staff.createCustomer(owner, { displayName: 'Anh Hùng' }, A().slug);
       const resent = await h.staff.resendLink(owner, created.customer.id, A().slug);
       await rejects(h.auth.startGuest({ tenantCode: 'cty-a', invitationCode: created.code }, CTX(freshIp())), 404);
-      // Hạn mặc định của link cá nhân là 48 giờ.
+      // Mặc định link cá nhân KHÔNG hết hạn ("Hạn link mời" = Không hết hạn, migration 0083): hạn đặt rất xa (100 năm).
       const expires = Number((await A().pool.query(`SELECT extract(epoch FROM (expires_at - now())) / 3600 AS h FROM connect_schema.customer_invitations WHERE account_id = $1 AND revoked_at IS NULL`, [created.customer.id])).rows[0].h as string);
-      expect(expires).toBeGreaterThan(47);
-      expect(expires).toBeLessThanOrEqual(48);
+      expect(expires).toBeGreaterThan(50 * 365 * 24);
       const entered = await enter(A(), resent.code);
       expect(entered.principal.accountId).toBe(created.customer.id);
       // Người ngoài phạm vi không gửi lại link của khách riêng tư được.

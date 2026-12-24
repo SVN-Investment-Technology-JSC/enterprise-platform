@@ -26,7 +26,13 @@ export interface ScopeContext extends ScopeActor {
   readonly branchUserIds: readonly string[];
 }
 
-export const DEFAULT_SCOPE_SETTINGS: ConnectScopeSettings = { defaultShareLevel: 'private', ownersMayChangeShare: true, allowGroupDm: true, notifyOwnerOnDm: true, customerPushPreview: true, zaloNoticeDailyMax: 200, welcomeEnabled: false, welcomeMessage: '', customerAutoDeleteAllowed: true, customerExportAllowed: true };
+export const DEFAULT_SCOPE_SETTINGS: ConnectScopeSettings = { defaultShareLevel: 'private', ownersMayChangeShare: true, allowGroupDm: true, notifyOwnerOnDm: true, customerPushPreview: true, zaloNoticeDailyMax: 200, welcomeEnabled: false, welcomeMessage: '', customerAutoDeleteAllowed: true, customerExportAllowed: true, inviteLinkHours: 0 };
+
+/** "Hạn link mời" đọc từ DB: số giờ nguyên 0–8760 (cùng ràng buộc cột của 0083); khác thì coi như 0 = không hết hạn. */
+export function validInviteLinkHours(value: unknown): number {
+  const hours = Number(value);
+  return Number.isInteger(hours) && hours >= 0 && hours <= 8760 ? hours : 0;
+}
 
 /** Dòng cấu hình đọc bằng `to_jsonb`: DB chưa chạy migration 0066 (thiếu cột tin chào, QR công ty) vẫn đọc được, cột thiếu coi như mặc định. */
 export interface SettingsJson {
@@ -40,6 +46,8 @@ export interface SettingsJson {
   readonly welcome_message?: string;
   readonly customer_auto_delete_allowed?: boolean;
   readonly customer_export_allowed?: boolean;
+  /** "Hạn link mời" (giờ, 0 = không hết hạn), migration core 0083. */
+  readonly invite_link_hours?: number;
   readonly company_link_code?: string | null;
   readonly company_link_invitation_id?: string | null;
 }
@@ -75,6 +83,7 @@ export class ConnectScope {
       customerPushPreview: row.customer_push_preview ?? d.customerPushPreview, zaloNoticeDailyMax: row.zalo_notice_daily_max ?? d.zaloNoticeDailyMax,
       welcomeEnabled: row.welcome_enabled ?? false, welcomeMessage: row.welcome_message ?? '',
       customerAutoDeleteAllowed: row.customer_auto_delete_allowed ?? true, customerExportAllowed: row.customer_export_allowed ?? true,
+      inviteLinkHours: validInviteLinkHours(row.invite_link_hours),
     };
   }
 

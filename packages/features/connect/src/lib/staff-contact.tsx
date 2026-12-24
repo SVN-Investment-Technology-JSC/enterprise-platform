@@ -1,6 +1,6 @@
 'use client';
 
-import type { ConnectCompanyLink, ConnectScopeSettings, ConnectStaffCapabilities, ShareLevel, StaffCustomer } from '@enterprise-platform/contracts-connect';
+import { CONNECT_INVITE_LINK_HOURS_OPTIONS, connectLinkNeverExpires, type ConnectCompanyLink, type ConnectScopeSettings, type ConnectStaffCapabilities, type ShareLevel, type StaffCustomer } from '@enterprise-platform/contracts-connect';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { Copy, Download, Globe, Lock, RefreshCw, Send, UserPlus, Users, X } from 'lucide-react';
 import QRCode from 'qrcode';
@@ -173,40 +173,51 @@ export function LinkActions({ link, shortCode, fileName }: { link: string; short
 export function ResendDialog({ customer, caps, onClose }: { customer: StaffCustomer; caps: ConnectStaffCapabilities; meName?: string; onClose: () => void }) {
   const [path, setPath] = useState<string>();
   const [shortCode, setShortCode] = useState<string | null>(null);
+  const [expiresAt, setExpiresAt] = useState<string>();
   const [error, setError] = useState<string>();
   useEffect(() => {
-    staffApi.resendLink(customer.id).then((r) => { setPath(r.path); setShortCode(r.shortCode ?? null); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tạo được link mới.'));
+    staffApi.resendLink(customer.id).then((r) => { setPath(r.path); setShortCode(r.shortCode ?? null); setExpiresAt(r.expiresAt); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tạo được link mới.'));
   }, [customer.id]);
   const link = path && caps.portalOrigin ? `${caps.portalOrigin}${path}` : undefined;
   return (
-    <Dialog label="Gửi lại link" onClose={onClose} head={<LinkDialogHead title={`Link mới cho ${customer.displayName}`} subtitle="Hết hạn sau 48 giờ" />}>
+    <Dialog label="Gửi lại link" onClose={onClose} head={<LinkDialogHead title={`Link mới cho ${customer.displayName}`} subtitle={linkExpirySubtitle(expiresAt)} />}>
       {error ? <p className={ui.err} role="alert">{error}</p> : null}
       {link ? <LinkActions link={link} shortCode={shortCode} fileName={qrFileName(customer.displayName, shortCode)} /> : !error ? <p className={ui.muted}>Đang tạo link…</p> : null}
     </Dialog>
   );
 }
 
-/** Đầu hộp link: tiêu đề (hẹp thì xuống dòng theo từ, không đẩy rộng hộp) + hạn dùng. */
-export function LinkDialogHead({ title, subtitle }: { title: string; subtitle: string }) {
+/**
+ * Dòng phụ dưới tiêu đề hộp link: "Hết hạn sau 48 giờ / 7 ngày / 30 ngày" khi link có hạn; không hết hạn (mặc định của "Hạn link mời") thì không có dòng phụ.
+ */
+export function linkExpirySubtitle(expiresAt: string | null | undefined, now = Date.now()): string | null {
+  if (connectLinkNeverExpires(expiresAt, now)) return null;
+  const hours = Math.max(1, Math.round((new Date(expiresAt as string).getTime() - now) / 3_600_000));
+  return hours <= 48 ? `Hết hạn sau ${hours} giờ` : `Hết hạn sau ${Math.round(hours / 24)} ngày`;
+}
+
+/** Đầu hộp link: tiêu đề (hẹp thì xuống dòng theo từ, không đẩy rộng hộp) + hạn dùng (link không hết hạn thì không có dòng này). */
+export function LinkDialogHead({ title, subtitle }: { title: string; subtitle?: string | null }) {
   return (
     <div style={{ flex: 1, minWidth: 0 }}>
       <h2 style={{ margin: 0, fontSize: 17, overflowWrap: 'anywhere' }}>{title}</h2>
-      <span className={ui.dialogSub}>{subtitle}</span>
+      {subtitle ? <span className={ui.dialogSub}>{subtitle}</span> : null}
     </div>
   );
 }
 
 /**
- * "Cấp lại link vào": khách ĐÃ vào nhưng mất phiên/đổi máy/mất link cũ/quên mật khẩu. Link dùng MỘT lần, 7 ngày, vào lại đúng tài khoản cũ (giữ lịch sử); cấp link mới thì
+ * "Cấp lại link vào": khách ĐÃ vào nhưng mất phiên/đổi máy/mất link cũ/quên mật khẩu. Link dùng MỘT lần (hạn theo "Hạn link mời"), vào lại đúng tài khoản cũ (giữ lịch sử); cấp link mới thì
  * link cũ chưa dùng hết hiệu lực. Công ty bật gửi tự động (OA) thì có nút gửi thẳng tới số của khách.
  */
 export function ReentryDialog({ customer, caps, onClose }: { customer: StaffCustomer; caps: ConnectStaffCapabilities; meName?: string; onClose: () => void }) {
   const [path, setPath] = useState<string>();
   const [shortCode, setShortCode] = useState<string | null>(null);
+  const [expiresAt, setExpiresAt] = useState<string>();
   const [error, setError] = useState<string>();
   const [sending, setSending] = useState(false);
   useEffect(() => {
-    staffApi.reentryLink(customer.id).then((r) => { setPath(r.path); setShortCode(r.shortCode ?? null); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tạo được link vào lại.'));
+    staffApi.reentryLink(customer.id).then((r) => { setPath(r.path); setShortCode(r.shortCode ?? null); setExpiresAt(r.expiresAt); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tạo được link vào lại.'));
   }, [customer.id]);
   const link = path && caps.portalOrigin ? `${caps.portalOrigin}${path}` : undefined;
   const sendToPhone = () => {
@@ -217,13 +228,14 @@ export function ReentryDialog({ customer, caps, onClose }: { customer: StaffCust
       .then((r) => {
         setPath(r.path);
         setShortCode(r.shortCode ?? null);
+        setExpiresAt(r.expiresAt);
         notify(r.zalo === 'sent' ? 'Đã gửi link tới số của khách' : 'Chưa gửi được, hãy sao chép link', r.zalo === 'sent' ? 'success' : 'error');
       })
       .catch((cause: unknown) => notify(cause instanceof Error ? cause.message : 'Không gửi được.', 'error'))
       .finally(() => setSending(false));
   };
   return (
-    <Dialog label="Cấp lại link vào" onClose={onClose} head={<LinkDialogHead title={`Link vào lại cho ${customer.displayName}`} subtitle="Hết hạn sau 7 ngày" />}>
+    <Dialog label="Cấp lại link vào" onClose={onClose} head={<LinkDialogHead title={`Link vào lại cho ${customer.displayName}`} subtitle={linkExpirySubtitle(expiresAt)} />}>
       {error ? <p className={ui.err} role="alert">{error}</p> : null}
       {link ? <LinkActions link={link} shortCode={shortCode} fileName={qrFileName(customer.displayName, shortCode)} /> : !error ? <p className={ui.muted}>Đang tạo link…</p> : null}
       {link && caps.canSendZalo && customer.phone ? (
@@ -378,6 +390,9 @@ export function CompanyQrPanel({ caps }: { caps: Pick<ConnectStaffCapabilities, 
   );
 }
 
+/** Nhãn các mức "Hạn link mời" (`CONNECT_INVITE_LINK_HOURS_OPTIONS`). */
+const INVITE_LINK_HOURS_LABELS: Readonly<Record<number, string>> = { 0: 'Không hết hạn', 48: '48 giờ', 168: '7 ngày', 720: '30 ngày' };
+
 /** Mục QR công ty trong Cài đặt Khách hàng. */
 function CompanyQr({ caps }: { caps: ConnectStaffCapabilities }) {
   return (
@@ -423,6 +438,18 @@ export function SettingsDialog({ caps, onClose }: { caps: ConnectStaffCapabiliti
                 searchInDropdown
                 hideDropdownSearch
                 onChange={(level) => { if (level) void save({ defaultShareLevel: level as ShareLevel }); }}
+              />
+            </label>
+            <label className={ui.field}>
+              <span className={ui.label}>Hạn link mời</span>
+              <SearchableSelect
+                name="inviteLinkHours"
+                options={CONNECT_INVITE_LINK_HOURS_OPTIONS.map((hours) => ({ value: String(hours), label: INVITE_LINK_HOURS_LABELS[hours] ?? `${hours} giờ` }))}
+                value={String(value.inviteLinkHours ?? 0)}
+                clearable={false}
+                searchInDropdown
+                hideDropdownSearch
+                onChange={(hours) => { if (hours) void save({ inviteLinkHours: Number(hours) }); }}
               />
             </label>
             <label className={ui.switchRow}><input type="checkbox" checked={value.ownersMayChangeShare} onChange={(e) => void save({ ownersMayChangeShare: e.target.checked })} /> Người phụ trách tự đổi mức chia sẻ</label>

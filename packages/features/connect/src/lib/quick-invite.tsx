@@ -9,7 +9,7 @@ import { staffCrmApi } from './crm-api';
 import { CrmCustomerPicker, PortalPermissionChecks } from './erp-profile';
 import { ConnectIcon } from './connect-icon';
 import styles from './connect.module.css';
-import { CompanyQrPanel, LinkActions, LinkDialogHead, qrFileName } from './staff-contact';
+import { CompanyQrPanel, LinkActions, LinkDialogHead, linkExpirySubtitle, qrFileName } from './staff-contact';
 import { Dialog } from './ui-parts';
 import ui from './ui.module.css';
 
@@ -18,11 +18,6 @@ export function inviteSendStatus(result: Pick<QuickInviteResponse, 'zalo' | 'out
   if (result.zalo === 'sent') return phone ? `Đã gửi lời mời tới ${localPhoneLabel(phone)}` : 'Đã gửi lời mời';
   if (result.zalo === 'failed') return 'Chưa tự gửi được, hãy sao chép link';
   return null;
-}
-
-/** Dòng phụ dưới tiêu đề: chỉ hạn dùng của link vừa cấp. */
-export function quickInviteSubtitle(outcome: QuickInviteResponse['outcome']): string {
-  return outcome === 'reentry' ? 'Hết hạn sau 7 ngày' : 'Hết hạn sau 48 giờ';
 }
 
 /**
@@ -91,7 +86,7 @@ export function QuickInviteDialog({ caps, onClose, onOpenConversation, onInvited
       <Dialog
         label={`Mời ${title}`}
         onClose={onClose}
-        head={<LinkDialogHead title={made.result.outcome === 'reentry' ? `Link vào lại cho ${title}` : `Mời ${title}`} subtitle={quickInviteSubtitle(made.result.outcome)} />}
+        head={<LinkDialogHead title={made.result.outcome === 'reentry' ? `Link vào lại cho ${title}` : `Mời ${title}`} subtitle={linkExpirySubtitle(made.result.expiresAt)} />}
       >
         {status ? (
           <p className={made.result.zalo === 'sent' ? `${ui.small} ${ui.okText}` : ui.err} role="status" style={{ margin: 0, textAlign: 'center' }}>
