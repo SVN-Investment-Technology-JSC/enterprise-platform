@@ -758,12 +758,13 @@ export const TENANT_PERMISSION_ACTIONS = [
     group: 'Hệ thống · Lịch biểu · Điều xe',
     label: 'Quản lý xe và tài xế: khai báo xe, tài xế dùng cho lịch điều xe (không gồm cấu hình Lịch biểu khác)',
   },
-  // Chat nội bộ là chức năng chung của core. Cuộc chung toàn công ty (mọi người đều là thành viên) không có "chủ nhóm", nên đổi ảnh
-  // đại diện và tên của nó là quyền riêng, cấp cho quản trị. Nhóm thường vẫn theo luật của nhóm (thành viên đổi được).
+  // Chat nội bộ là chức năng chung của core. Nhóm chung toàn công ty (migration core 0080: nhóm có danh sách thành viên, nhân viên mới
+  // không tự vào) do quyền này quản lý: đổi tên/ảnh, và nếu đang là thành viên thì được như phó nhóm (thêm người không cần duyệt, mời ra,
+  // duyệt yêu cầu vào nhóm). Không giải tán, không nhường trưởng nhóm. Nhóm thường vẫn theo luật của nhóm.
   {
     key: 'core.chat.company.manage',
     group: 'Hệ thống · Chat nội bộ',
-    label: 'Quản lý cuộc trò chuyện chung toàn công ty: đổi ảnh đại diện và tên',
+    label: 'Quản lý nhóm chung toàn công ty: đổi tên, ảnh đại diện và quản lý thành viên (như phó nhóm)',
   },
   // Ghi âm là ghi lại giọng nói của đồng nghiệp nên cần cấp riêng. Migration core 0040 cấp sẵn cho mọi vai trò và người dùng
   // đang dùng được chat hôm nay để không ai mất khả năng; quản trị tự gỡ khỏi vai trò không nên ghi.

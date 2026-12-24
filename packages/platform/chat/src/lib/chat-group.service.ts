@@ -27,7 +27,7 @@ import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identit
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { writeChatSignal } from './chat-events.js';
 import * as group from './chat-group.store.js';
-import { mayPin, mayRemove } from './chat-group-policy.js';
+import { effectiveMembership, mayPin, mayRemove } from './chat-group-policy.js';
 import * as store from './chat.store.js';
 import type { ChatDatabases } from './chat.service.js';
 import type { ChatDb, ConversationRecord, MembershipRecord } from './chat.store.js';
@@ -481,11 +481,14 @@ export class ChatGroupService {
 
   /* ---------------------------------- Chung ---------------------------------- */
 
-  /** Người gọi phải là thành viên đang ở trong NHÓM. */
+  /**
+   * Người gọi phải là thành viên đang ở trong NHÓM. Vai trò trả về là vai trò hiệu lực: ở nhóm chung toàn công ty, người có quyền quản
+   * lý cuộc chung là thành viên thường được coi như phó nhóm (`effectiveMembership`).
+   */
   private async access(db: ChatDb, principal: TenantUserPrincipal, conversationId: string, lock = false): Promise<GroupAccess> {
     const conversation = await store.findConversation(db, conversationId, lock);
     if (!conversation) throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
-    const member = await store.membershipOf(db, conversationId, principal.userId);
+    const member = effectiveMembership(principal, conversation, await store.membershipOf(db, conversationId, principal.userId));
     if (!member || member.leftAt) throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
     if (conversation.kind !== 'group') throw new BadRequestException('Chỉ nhóm trò chuyện mới có mục này.');
     return { conversation, member };
