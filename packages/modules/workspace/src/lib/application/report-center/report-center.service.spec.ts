@@ -1,4 +1,4 @@
-import type { ReportDocument } from '@enterprise-platform/contracts-workspace';
+import { reportSections, type ReportDocument } from '@enterprise-platform/contracts-workspace';
 import { ReportForbiddenError, WorkspaceValidationError } from '../../domain/workspace.error.js';
 import type { WorkspaceActor } from '../workspace.application.js';
 import type { WorkspaceStore } from '../workspace-store.port.js';
@@ -281,6 +281,22 @@ describe('xuất tệp', () => {
       't1',
       expect.objectContaining({ action: 'report.export', entityType: 'report', entityId: 'project-detail' }),
     );
+  });
+
+  it('hide: tệp chỉ còn nội dung đã chọn, xem trên màn hình vẫn đủ; bỏ hết thì báo lỗi, không dựng tệp', async () => {
+    const { service, renderers } = setup({ level: 'managed', scopeProjectIds: ['p-1'], managedIds: ['p-1'] });
+    const full = await service.run(actor(), 'project-detail', { projectId: 'p-1', hide: 'facts-thong-tin-chung' }, 'token');
+    const sections = reportSections(full.blocks);
+    expect(sections.map((section) => section.label)).toContain('Thông tin chung');
+    await service.export(actor(), 'project-detail', { projectId: 'p-1', hide: 'facts-thong-tin-chung,table-chi-tiet-giai-doan.status' }, 'xlsx', 'token');
+    const sent = renderers.xlsx.mock.calls[0][0];
+    expect(sent.blocks).toHaveLength(full.blocks.length - 1);
+    const phases = sent.blocks.find((block) => block.title === 'Chi tiết giai đoạn');
+    expect(phases?.type === 'table' && phases.columns.map((column) => column.key)).toEqual(['name', 'percent', 'total', 'done', 'overdue', 'start', 'end']);
+    await expect(
+      service.export(actor(), 'project-detail', { projectId: 'p-1', hide: sections.map((section) => section.id).join(',') }, 'pdf', 'token'),
+    ).rejects.toMatchObject({ message: 'Hãy chọn ít nhất một nội dung để xuất.' });
+    expect(renderers.pdf).not.toHaveBeenCalled();
   });
 
   it('tên tệp an toàn: bỏ dấu và ký tự lạ', () => {

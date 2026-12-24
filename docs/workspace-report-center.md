@@ -62,6 +62,7 @@ Tham số (query string, chuỗi; danh sách cách nhau dấu phẩy; mọi tham
 | `groups` | Phân loại dự án (tên; `__none__` là chưa phân loại) |
 | `customerIds` | Khách hàng (id khách hàng của Workspace) |
 | `granularity` | `month` (mặc định), `quarter`, `year` (doanh thu và thu tiền) |
+| `hide` | Chỉ khi **xuất**: mã các phần, trường bị bỏ khỏi tệp (xem "Chọn nội dung") |
 
 Lỗi: JSON `{ statusCode, code, message }` với `message` tiếng Việt hiện thẳng cho người dùng (400 tham số sai, 403 không được xem, 504 quá 25 giây).
 
@@ -76,6 +77,12 @@ Có hai cách, dùng cùng API:
 - **Excel** (`exceljs`): sheet "Tổng quan" có tên công ty, tên báo cáo, kỳ, phạm vi, người xuất, ngày giờ xuất, thẻ chỉ số, thông tin chung, biểu đồ dạng bảng kèm thanh dữ liệu, các bảng ngắn; mỗi bảng dài (trên 14 dòng hoặc trên 8 cột) có sheet riêng, mục lục có liên kết. Đầu bảng có màu, viền, chữ trái số phải, tiền `#,##0`, phần trăm, ngày `dd/mm/yyyy`, ô trạng thái tô xanh/vàng/đỏ, đóng băng hàng tiêu đề, bộ lọc tự động, dòng tổng bằng công thức `SUBTOTAL(109)` (chỉ khi đúng là tổng các dòng, số khác giữ tĩnh), in A4 vừa chiều ngang, lặp tiêu đề mỗi trang, chân trang số trang. Số là số thật, văn bản bắt đầu bằng `=` vẫn là chữ.
 - **PDF A4** (`pdfkit`, thuần JavaScript, KHÔNG cần trình duyệt không giao diện): đầu trang có biểu tượng chữ cái đầu và tên công ty, dải tiêu đề, thẻ chỉ số, thông tin chung, bảng sọc dòng với đầu bảng lặp khi sang trang và dòng tổng, biểu đồ vector (cột, cột chồng, ngang, tròn, đường), Gantt tóm tắt có vạch hôm nay, chân trang người xuất, giờ xuất, số trang. Font **Noto Sans** (SIL OFL 1.1) đã cắt gọn (Latin và tiếng Việt, 2 x 56 KB) nhúng sẵn trong `noto-sans.generated.ts` nên chữ có dấu không bao giờ vỡ.
 - **CSV**: chỉ các bảng, UTF-8 có BOM, ngăn cách `;` (Excel tiếng Việt), tiền là số thô, ngày `dd/MM/yyyy`, chặn công thức.
+
+### Chọn nội dung
+
+Nút **Chọn nội dung** ở mỗi báo cáo cho bỏ bớt từng phần (chỉ số, thông tin chung, biểu đồ, Gantt, từng bảng) hoặc từng trường (thẻ chỉ số, dòng thông tin, cột bảng). Lựa chọn áp dụng cho bản xem trước, bản in, Excel, PDF và CSV, nhớ theo từng báo cáo trong trình duyệt.
+
+Mã phần và trường do `reportSections` (`packages/contracts/workspace/src/lib/report-fields.ts`) sinh từ loại khối, tiêu đề và khoá cột, dùng chung cho web và server. Đổi tiêu đề khối thì lựa chọn cũ của phần đó mất hiệu lực và phần đó hiện lại. Việc bỏ trường chỉ để gọn tệp, không thay cho phân quyền: phần không được xem đã bị server loại từ trước. API xem luôn trả đủ nội dung được phép; `hide` bỏ hết nội dung thì server trả 400.
 
 ## Dữ liệu từ module khác
 

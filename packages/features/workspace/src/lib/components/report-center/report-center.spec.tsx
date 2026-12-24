@@ -153,6 +153,46 @@ describe('Trung tâm báo cáo: chạy một báo cáo', () => {
     expect(saveBlob).toHaveBeenCalledWith(expect.any(Blob), 'CongViecCuaToi_CaNhan_20261206.xlsx');
   });
 
+  it('chọn nội dung: xem trước và tệp cùng bỏ phần, trường đã bỏ; nhớ cho lần mở sau', async () => {
+    mocked.fetchReportCenterFile.mockResolvedValue({ blob: new Blob(['x']), fileName: 'a.xlsx' });
+    const first = render(<ReportCenter />);
+    await open('Công việc của tôi');
+    await screen.findByRole('article', { name: 'Công việc của tôi' });
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn nội dung' }));
+    const dialog = screen.getByRole('dialog', { name: 'Chọn nội dung báo cáo' });
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Thông tin chung' }));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Hạn' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Áp dụng' }));
+    expect(screen.queryByText('DA-2026-001')).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: /Hạn/ })).toBeNull();
+    expect(screen.getByRole('columnheader', { name: /Mã việc/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Xuất Excel/ }));
+    await waitFor(() =>
+      expect(mocked.fetchReportCenterFile).toHaveBeenCalledWith('my-tasks', expect.objectContaining({ hide: 'facts-thong-tin-chung,table-danh-sach-cong-viec.end' }), 'xlsx'),
+    );
+    first.unmount();
+    render(<ReportCenter />);
+    await open('Công việc của tôi');
+    expect(await screen.findByRole('button', { name: 'Chọn nội dung (đã bỏ 2)' })).toBeTruthy();
+    expect(screen.queryByText('DA-2026-001')).toBeNull();
+  });
+
+  it('chọn nội dung: bỏ hết thì không áp dụng được; bật lại một trường của phần đã tắt thì chỉ trường đó hiện', async () => {
+    render(<ReportCenter />);
+    await open('Công việc của tôi');
+    await screen.findByRole('article', { name: 'Công việc của tôi' });
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn nội dung' }));
+    const dialog = screen.getByRole('dialog', { name: 'Chọn nội dung báo cáo' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Bỏ chọn tất cả' }));
+    expect((within(dialog).getByRole('button', { name: 'Áp dụng' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Quá hạn' }));
+    expect((within(dialog).getByRole('checkbox', { name: 'Tổng quan' }) as HTMLInputElement).indeterminate).toBe(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Áp dụng' }));
+    expect(screen.getByText('1 việc vướng mắc')).toBeTruthy();
+    expect(screen.queryByText('21,1 tỷ đ')).toBeNull();
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
   it('xuất lỗi: hiện lỗi, không lưu tệp', async () => {
     mocked.fetchReportCenterFile.mockRejectedValue({ message: 'Không xuất được tệp.' });
     render(<ReportCenter />);

@@ -2,16 +2,20 @@
 
 import {
   REPORT_AUDIENCE_LABELS,
+  reportSections,
+  visibleReportBlocks,
   type ReportCenterCatalog,
   type ReportCenterCatalogItem,
   type ReportDocument,
   type ReportExportFormat,
 } from '@enterprise-platform/contracts-workspace';
-import { ArrowLeft, ChevronRight, FileSpreadsheet, FileText, Printer, RefreshCw, Table2 } from 'lucide-react';
+import { ArrowLeft, ChevronRight, FileSpreadsheet, FileText, ListChecks, Printer, RefreshCw, Table2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { emptyForm, formToParams, groupByAudience, missingRequired, saveBlob, type ReportFormState } from '../../report-center-model';
+import { hiddenFieldCount, readHiddenFields, writeHiddenFields } from '../../report-hidden-fields';
 import * as api from '../../workspace-api';
 import { ReportDocumentView } from './report-document-view';
+import { ReportFieldPicker } from './report-field-picker';
 import { ReportParamsForm } from './report-params';
 import styles from './report-center.module.scss';
 
@@ -34,10 +38,16 @@ function ReportRunner({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState<ReportExportFormat | 'print'>();
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => readHiddenFields(item.key));
+  const [picking, setPicking] = useState(false);
   const sequence = useRef(0);
 
   const params = useMemo(() => formToParams(form), [form]);
   const blocked = missingRequired(item, form);
+  const sections = useMemo(() => (doc ? reportSections(doc.blocks) : []), [doc]);
+  const omitted = useMemo(() => hiddenFieldCount(sections, hidden), [sections, hidden]);
+  const nothingLeft = doc !== undefined && doc.blocks.length > 0 && visibleReportBlocks(doc.blocks, hidden).length === 0;
+  const exportParams = useMemo(() => (hidden.size > 0 ? { ...params, hide: [...hidden].join(',') } : params), [params, hidden]);
 
   const reload = useCallback(async () => {
     const run = ++sequence.current;
@@ -73,7 +83,7 @@ function ReportRunner({
     setBusy(format);
     setError(undefined);
     try {
-      const file = await api.fetchReportCenterFile(item.key, params, format);
+      const file = await api.fetchReportCenterFile(item.key, exportParams, format);
       saveBlob(file.blob, file.fileName);
     } catch (cause) {
       setError(messageOf(cause, 'Không xuất được tệp.'));
@@ -88,7 +98,7 @@ function ReportRunner({
     setError(undefined);
     const popup = window.open('', '_blank');
     try {
-      const file = await api.fetchReportCenterFile(item.key, params, 'pdf');
+      const file = await api.fetchReportCenterFile(item.key, exportParams, 'pdf');
       const url = URL.createObjectURL(file.blob);
       if (popup) popup.location.href = url;
       else saveBlob(file.blob, file.fileName);
@@ -101,7 +111,7 @@ function ReportRunner({
     }
   };
 
-  const disabled = blocked !== undefined || loading || busy !== undefined;
+  const disabled = blocked !== undefined || loading || busy !== undefined || nothingLeft;
   return (
     <div className={styles.root}>
       <button type="button" className={styles.back} onClick={onBack}>
@@ -114,6 +124,9 @@ function ReportRunner({
         <div className={styles.actions}>
           <button type="button" className={styles.actionButton} aria-label="Tải lại" disabled={blocked !== undefined} onClick={() => void reload()}>
             <RefreshCw size={14} /> Tải lại
+          </button>
+          <button type="button" className={styles.actionButton} disabled={blocked !== undefined || !doc} onClick={() => setPicking(true)}>
+            <ListChecks size={14} /> Chọn nội dung{omitted > 0 ? ` (đã bỏ ${omitted})` : ''}
           </button>
           {canExport ? (
             <>
@@ -143,8 +156,21 @@ function ReportRunner({
       {loading && !doc ? <p className={styles.loading}>Đang dựng báo cáo…</p> : null}
       {doc ? (
         <div aria-busy={loading}>
-          <ReportDocumentView doc={doc} />
+          <ReportDocumentView doc={doc} hidden={hidden} />
         </div>
+      ) : null}
+      {nothingLeft ? <p className={styles.hint}>Mọi nội dung đang bị bỏ. Bấm Chọn nội dung để chọn lại.</p> : null}
+      {picking ? (
+        <ReportFieldPicker
+          sections={sections}
+          hidden={hidden}
+          onClose={() => setPicking(false)}
+          onApply={(next) => {
+            setHidden(next);
+            writeHiddenFields(item.key, next);
+            setPicking(false);
+          }}
+        />
       ) : null}
     </div>
   );

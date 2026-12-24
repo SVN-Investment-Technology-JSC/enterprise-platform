@@ -37,6 +37,7 @@ function paramsOf(query: Record<string, unknown>): ReportCenterParams {
     ...pick('groups'),
     ...pick('customerIds'),
     ...pick('granularity'),
+    ...pick('hide'),
   };
 }
 

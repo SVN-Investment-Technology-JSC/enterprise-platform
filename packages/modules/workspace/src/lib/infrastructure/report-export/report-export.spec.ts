@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
-import type { ReportDocument } from '@enterprise-platform/contracts-workspace';
+import { omitReportFields, reportSections, type ReportDocument } from '@enterprise-platform/contracts-workspace';
 import ExcelJS from 'exceljs';
 import { REPORT_BUILDERS } from '../../application/report-center/report-center.service.js';
 import { fixtureContext } from '../../application/report-center/report-center.fixtures.js';
@@ -267,5 +267,35 @@ describe('CSV', () => {
   it('báo cáo không có bảng nào: vẫn một tệp hợp lệ có tên báo cáo', () => {
     const doc: ReportDocument = { ...portfolio(), blocks: [{ type: 'text', text: 'x' }] };
     expect(renderReportCsv(doc).toString('utf8')).toContain('Không có dữ liệu.');
+  });
+});
+
+describe('xuất nội dung đã chọn', () => {
+  /** Mỗi phần chỉ giữ trường đầu tiên hoặc cuối cùng: trường hợp hẹp nhất của mọi bộ dựng tệp. */
+  const narrowed = (doc: ReportDocument, position: number) =>
+    omitReportFields(doc, new Set(reportSections(doc.blocks).flatMap((section) => section.fields.filter((field) => field !== section.fields.at(position)).map((field) => field.id))));
+
+  it.each([0, -1])('mọi báo cáo dựng được Excel, PDF, CSV khi mỗi phần chỉ còn một trường (vị trí %i)', async (position) => {
+    const docs = Object.keys(REPORT_BUILDERS).map((key) =>
+      REPORT_BUILDERS[key as keyof typeof REPORT_BUILDERS](
+        fixtureContext(key as keyof typeof REPORT_BUILDERS, key === 'project-detail' ? { projectIds: ['p-1'], params: { projectId: 'p-1' } } : {}),
+      ),
+    );
+    expect(docs).toHaveLength(12);
+    for (const doc of docs) {
+      const picked = narrowed(doc, position);
+      expect((await load(picked)).worksheets.length).toBeGreaterThan(0);
+      expect((await renderReportPdf(picked)).subarray(0, 5).toString()).toBe('%PDF-');
+      expect(renderReportCsv(picked).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('phần và cột bị bỏ không còn trong Excel, phần còn lại vẫn đủ', async () => {
+    const workbook = await load(omitReportFields(detail(), new Set(['facts-thong-tin-chung', 'table-chi-tiet-giai-doan.overdue'])));
+    const cells: string[] = [];
+    workbook.eachSheet((sheet) => sheet.eachRow((row) => row.eachCell((cell) => cells.push(String(cell.text)))));
+    expect(cells).not.toContain('Thông tin chung');
+    expect(cells).toContain('Chi tiết giai đoạn');
+    expect(cells).toContain('Chỉ số chính');
   });
 });

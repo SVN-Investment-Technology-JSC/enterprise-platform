@@ -88,6 +88,8 @@ export interface ReportCenterParams {
   readonly groups?: string;
   readonly customerIds?: string;
   readonly granularity?: string;
+  /** Chỉ bản xuất: mã các phần, trường bị bỏ khỏi tệp (`report-fields.ts`). Xem trên màn hình luôn trả đủ để còn chọn. */
+  readonly hide?: string;
 }
 
 export const REPORT_EXPORT_FORMATS = ['xlsx', 'pdf', 'csv'] as const;

@@ -1,4 +1,6 @@
 import {
+  omitReportFields,
+  parseHiddenFields,
   REPORT_CENTER_VIEWERS,
   REPORT_EXPORT_FORMATS,
   REPORT_GRANULARITIES,
@@ -182,7 +184,8 @@ export class ReportCenterService {
     }
     const format = REPORT_EXPORT_FORMATS.find((candidate) => candidate === rawFormat);
     if (!format) throw new WorkspaceValidationError('Định dạng xuất phải là xlsx, pdf hoặc csv.');
-    const document = await this.run(actor, rawKey, params, accessToken);
+    const document = omitReportFields(await this.run(actor, rawKey, params, accessToken), parseHiddenFields(params.hide));
+    if (document.blocks.length === 0) throw new WorkspaceValidationError('Hãy chọn ít nhất một nội dung để xuất.');
     const body = await this.renderers[format](document);
     await recordWorkspaceAudit(this.store, actor.tenantId, {
       actorUserId: actor.userId,
