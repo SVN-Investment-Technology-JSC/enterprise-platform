@@ -5,14 +5,13 @@ import { useEffect, useState } from 'react';
 import { staffMessageApi } from './message-actions-api';
 import mx from './message-actions.module.css';
 import { QuickRepliesManager } from './quick-replies';
-import { Hint } from './ui-parts';
 import ui from './ui.module.css';
 
-const FIELDS: ReadonlyArray<{ key: keyof ConnectMessageSettings; label: string; hint: string }> = [
-  { key: 'recallWindowMinutes', label: 'Thu hồi tin trong (phút)', hint: 'Khách và nhân viên chỉ thu hồi được tin trong khoảng này sau khi gửi; 0 = không giới hạn. Người có quyền "Thu hồi quá hạn" không bị giới hạn.' },
-  { key: 'quickReplyPersonalMax', label: 'Mẫu trả lời riêng tối đa mỗi người', hint: 'Số mẫu trả lời nhanh riêng mỗi nhân viên được tạo.' },
-  { key: 'quickReplySharedMax', label: 'Mẫu trả lời dùng chung tối đa', hint: 'Số mẫu dùng chung của cả công ty.' },
-  { key: 'savedMessagesMax', label: 'Tin đã lưu tối đa mỗi người', hint: 'Mỗi khách/nhân viên lưu được tối đa bấy nhiêu tin ("Lưu tin nhắn").' },
+const FIELDS: ReadonlyArray<{ key: keyof ConnectMessageSettings; label: string }> = [
+  { key: 'recallWindowMinutes', label: 'Thu hồi tin trong (phút)' },
+  { key: 'quickReplyPersonalMax', label: 'Mẫu trả lời riêng tối đa mỗi người' },
+  { key: 'quickReplySharedMax', label: 'Mẫu trả lời dùng chung tối đa' },
+  { key: 'savedMessagesMax', label: 'Tin đã lưu tối đa mỗi người' },
 ];
 
 /**
@@ -54,7 +53,7 @@ export function MessageSettingsSection() {
         <>
           {FIELDS.map((field) => (
             <label key={field.key} className={mx.numberRow}>
-              <span style={{ display: 'flex', gap: 4, alignItems: 'center' }}>{field.label} <Hint text={field.hint} /></span>
+              <span style={{ display: 'flex', gap: 4, alignItems: 'center' }}>{field.label}</span>
               <input
                 className={ui.input}
                 type="number"

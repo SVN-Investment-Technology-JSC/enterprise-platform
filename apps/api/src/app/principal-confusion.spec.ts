@@ -14,7 +14,7 @@ import { SignJWT, importPKCS8 } from 'jose';
  */
 const PUBLIC_PREFIXES = ['/api/connect/v1/'];
 /** Route công khai CÓ CHỦ ĐÍCH của nhân viên (đăng nhập, quên mật khẩu, JWKS, kiểm sống...): không yêu cầu thẻ nên thẻ khách không cần bị từ chối. */
-const STAFF_PUBLIC = [/\/health/, /\/auth\/(login|refresh|logout|forgot|reset|password)/, /\/jwks/, /\/\.well-known\//, /\/login-theme/, /\/turnstile/, /\/internal\//, /^\/api$/, /\/auth\/.*(mobile|device|desktop)/, /\/desktop\//, /\/brand\/(icons|public)/, /\/limits\/support/, /\/identity\/(login|refresh)/, /\/platform\/v1\/(app|meetings\/guest|public\/mobile-app-version)/, /\/auth\/v1\/login-options/, /\/brand\/slots\/manifest/];
+const STAFF_PUBLIC = [/\/health/, /\/auth\/(login|refresh|logout|forgot|reset|password)/, /\/jwks/, /\/\.well-known\//, /\/login-theme/, /\/turnstile/, /\/internal\//, /^\/api$/, /\/auth\/.*(mobile|device|desktop)/, /\/desktop\//, /\/brand\/(icons|public)/, /\/limits\/support/, /\/identity\/(login|refresh)/, /\/platform\/v1\/(app|meetings\/guest|public\/mobile-app-version)/, /\/auth\/v1\/login-options/, /\/brand\/slots\/manifest/, /^\/api\/auth\/v1\/password\/forgot(\/(verify|resend))?$/];
 
 interface RouteInfo {
   readonly method: string;
@@ -81,6 +81,11 @@ describe('ERP Connect: nhầm principal ở toàn bộ route của api', () => {
 
   it('duyệt được danh sách route đầy đủ (gồm cả route nhân viên và route Connect)', () => {
     const routes = collectRoutes(app);
+    // Quên mật khẩu là route công khai có chủ đích; email cá nhân và cấu hình thư Super admin thì vẫn phải bị kiểm như mọi route nhân viên/nền tảng.
+    for (const path of ['/api/auth/v1/password/forgot', '/api/auth/v1/password/forgot/verify', '/api/auth/v1/password/forgot/resend'])
+      expect(routes.some((r) => r.method === 'POST' && r.path === path)).toBe(true);
+    expect(routes.some((r) => r.path === '/api/platform/v1/me/recovery-email')).toBe(true);
+    expect(routes.some((r) => r.path === '/api/platform/v1/platform-settings/mail')).toBe(true);
     expect(routes.length).toBeGreaterThan(150);
     expect(routes.some((r) => r.path.startsWith('/api/platform/v1/chat'))).toBe(true);
     expect(routes.some((r) => r.path.startsWith('/api/platform/v1/connect/'))).toBe(true);

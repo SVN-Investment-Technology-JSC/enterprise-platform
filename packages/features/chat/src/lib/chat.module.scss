@@ -546,7 +546,8 @@ $danger: var(--ept-danger-500, #dc2626);
   flex: 1;
   align-items: center;
   gap: 6px;
-  min-width: 0;
+  /* Ô tìm của hàng công cụ luôn đọc được chữ gợi ý; nút thừa đã gom vào menu ⋯ khi cột hẹp (conversation-list NARROW_SIDEBAR). */
+  min-width: 132px;
   height: 36px;
   padding: 0 10px;
   border: 1px solid #d6dbe2;
@@ -1039,8 +1040,12 @@ $danger: var(--ept-danger-500, #dc2626);
   }
 
   span {
+    overflow: hidden;
     color: var(--ep-thread-head-muted, #{$muted});
     font-size: calc(var(--fs-caption, 12px) + 0.5px);
+    /* Khung hẹp (trang chat/trợ lý khi cột danh sách đang hiện): dòng phụ một dòng, dài thì "…", không vỡ từng chữ. */
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 

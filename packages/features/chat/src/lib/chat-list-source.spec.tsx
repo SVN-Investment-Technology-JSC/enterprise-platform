@@ -29,11 +29,11 @@ jest.mock('./thread-view', () => ({ ThreadView: ({ conversation }: { conversatio
 jest.mock('./conversation-list', () => {
   const { mergeChatRows: merge } = jest.requireActual('./chat-list-source') as typeof import('./chat-list-source');
   return {
-    ConversationList: ({ external }: { external?: { items: ChatListItem[]; onOpen: (id: string) => void; toolbar?: unknown; activeId: string | null } }) => {
+    ConversationList: ({ external }: { external?: { items: ChatListItem[]; onOpen: (id: string) => void; toolbar?: unknown; renderToolbar?: (items: readonly unknown[]) => unknown; activeId: string | null } }) => {
       const rows = merge(mockChat.value['conversations'] as ChatConversationView[], external?.items ?? []);
       return (
         <aside data-testid="conversation-list" data-active-external={external?.activeId ?? ''}>
-          {(external?.toolbar as never) ?? null}
+          {((external?.renderToolbar ? external.renderToolbar([]) : external?.toolbar) as never) ?? null}
           {rows.map((row) =>
             row.type === 'external' ? (
               <button key={row.item.id} type="button" onClick={() => external?.onOpen(row.item.id)}>

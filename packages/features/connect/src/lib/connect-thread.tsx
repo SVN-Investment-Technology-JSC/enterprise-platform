@@ -27,10 +27,12 @@ import {
   type ComposerHandle,
   type ComposerSubmit,
   type ImageGallery,
+  type MenuItemSpec,
   type SearchPage,
 } from '@enterprise-platform/feature-chat';
-import { Bell, BellOff, CalendarDays, Check, Lock, MessageCircle, Mic, PanelRight, Phone, Presentation, Search, Square, Video } from 'lucide-react';
+import { Bell, BellOff, CalendarDays, Check, Lock, MessageCircle, Mic, MoreHorizontal, PanelRight, Phone, Presentation, Search, Square, Video } from 'lucide-react';
 import { ConnectIcon } from './connect-icon';
+import { HEADER_MORE_LABEL, useHeaderMenu, useTightFrame } from './header-more';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Attachment, downloadConnectFile } from './attachment';
 import { ConnectCallCard } from './call/connect-call-card';
@@ -608,6 +610,9 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   // Tắt thông báo có hạn (1 giờ / 4 giờ / 8:00 sáng mai / đến khi mở lại) như chat nội bộ; đang tắt thì bấm là bật lại.
   const mute = useMutePicker(conversation, setPrefs);
   const muteButton = useRef<HTMLSpanElement>(null);
+  const moreButton = useRef<HTMLSpanElement>(null);
+  const headerMore = useHeaderMenu();
+  const [headerRef, tightHeader] = useTightFrame<HTMLElement>();
 
   const otherTargets = (forwardTargets ?? []).filter((c) => c.id !== conversationId);
   // Menu nhấn giữ theo mẫu màn 12 (chuột phải / nút "…" / nhấn giữ): lưu, ghim, chuyển tiếp, chưa đọc, xoá với tôi, thu hồi có hạn.
@@ -767,20 +772,47 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   // Vùng cá nhân (`personalCalls`): không theo cài đặt công ty — hiện nút gọi cho cả nhóm.
   const groupCallsOff = !personalCalls && backend.kind === 'customer' && conversation.kind === 'group' && meetingConfig?.groupCallsEnabled !== true;
   const meetingsOff = backend.kind === 'customer' && meetingConfig?.enabled !== true;
-  const headerActions = (
+  const showCalls = Boolean(onCall && !dissolved && !groupCallsOff);
+  const showMeetings = Boolean(onMeetings && !dissolved && !meetingsOff);
+  // Khung hẹp (≤ TIGHT_HEADER_PX, đo theo bề rộng thanh đầu): chỉ giữ Gọi thoại + "⋯"; video, họp, lịch, tìm, tắt thông báo, thông tin vào menu để tên không bị cắt.
+  const tightItems = (): MenuItemSpec[] => {
+    const items: MenuItemSpec[] = [];
+    if (showCalls) items.push({ id: 'video', label: 'Gọi video', icon: <ConnectIcon slot="connect.portal.video" icon={Video} size={16} />, onSelect: () => onCall?.('video', title) });
+    if (showMeetings) items.push({ id: 'meeting', label: 'Họp online', icon: <Presentation size={16} />, onSelect: () => onMeetings?.() });
+    if (isGroup) items.push({ id: 'calendar', label: 'Lịch nhóm', icon: <CalendarDays size={16} />, onSelect: () => setCalendarOpen(true) });
+    items.push({ id: 'search', label: searching ? 'Đóng tìm tin nhắn' : 'Tìm tin nhắn', icon: <Search size={16} />, onSelect: () => setSearching((value) => !value) });
+    items.push(mute.item);
+    items.push({ id: 'info', label: infoOpen ? 'Ẩn thông tin hội thoại' : 'Thông tin hội thoại', icon: <PanelRight size={16} />, separatorBefore: true, onSelect: () => setInfoOpen((value) => !value) });
+    return items;
+  };
+  const headerActions = tightHeader ? (
     <>
-      {onCall && !dissolved && !groupCallsOff ? (
+      {showCalls ? (
+        <ChatIconButton label="Gọi thoại" onClick={() => onCall?.('voice', title)}>
+          <ConnectIcon slot="connect.portal.call" icon={Phone} size={18} />
+        </ChatIconButton>
+      ) : null}
+      <span ref={moreButton} style={{ display: 'contents' }}>
+        <ChatIconButton label={HEADER_MORE_LABEL} title="Thêm" expanded={headerMore.open} onClick={() => headerMore.toggle(moreButton.current?.firstElementChild, tightItems())}>
+          <MoreHorizontal aria-hidden="true" />
+        </ChatIconButton>
+      </span>
+      {headerMore.menu}
+    </>
+  ) : (
+    <>
+      {showCalls ? (
         <>
-          <ChatIconButton label="Gọi thoại" onClick={() => onCall('voice', title)}>
+          <ChatIconButton label="Gọi thoại" onClick={() => onCall?.('voice', title)}>
             <ConnectIcon slot="connect.portal.call" icon={Phone} size={18} />
           </ChatIconButton>
-          <ChatIconButton label="Gọi video" onClick={() => onCall('video', title)}>
+          <ChatIconButton label="Gọi video" onClick={() => onCall?.('video', title)}>
             <ConnectIcon slot="connect.portal.video" icon={Video} size={18} />
           </ChatIconButton>
         </>
       ) : null}
-      {onMeetings && !dissolved && !meetingsOff ? (
-        <ChatIconButton label="Họp online" title="Họp online" onClick={onMeetings}>
+      {showMeetings ? (
+        <ChatIconButton label="Họp online" title="Họp online" onClick={() => onMeetings?.()}>
           <Presentation aria-hidden="true" />
         </ChatIconButton>
       ) : null}
@@ -814,7 +846,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   return (
     <ChatThreadArea narrow={infoOpen && narrow}>
       <ChatThreadFrame label={`Hội thoại ${title}`} onDropFiles={(files) => composer.current?.addFiles(files)} dropDisabled={!canPost || Boolean(editing)}>
-        <ChatThreadHeader avatar={picture} title={title} subtitle={subtitle} infoOpen={infoOpen} onToggleInfo={() => setInfoOpen((value) => !value)} onBack={onBack} actions={headerActions} />
+        <ChatThreadHeader headerRef={headerRef} avatar={picture} title={title} subtitle={subtitle} infoOpen={infoOpen} onToggleInfo={() => setInfoOpen((value) => !value)} onBack={onBack} actions={headerActions} />
         {searching ? <ThreadSearch search={search} nameOf={nameOf} onJump={jumpTo} onClose={() => setSearching(false)} /> : null}
         <PinnedBar
           pins={pins.map((pin) => ({ id: pin.message.id, senderId: pin.message.senderId, body: pin.message.body, hasAttachments: pin.message.attachments.length > 0, pinnedBy: pin.pinnedBy }))}

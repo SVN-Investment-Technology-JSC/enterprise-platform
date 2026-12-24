@@ -1,9 +1,9 @@
 'use client';
 
 import { CHAT_COMPANY_GROUP_LABEL, CHAT_COMPANY_TITLE, CHAT_MAX_TITLE_LENGTH, isChatCompanyWide, type ChatConversationView, type ChatPerson } from '@enterprise-platform/contracts-chat';
-import { AtSign, BellOff, CheckCheck, Pin, Settings, UsersRound } from 'lucide-react';
+import { AtSign, BellOff, CheckCheck, MoreHorizontal, Pin, UsersRound } from 'lucide-react';
 import { toast } from '@enterprise-platform/shared-ui';
-import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { ChatListSegment } from './chat-list-segment';
 import { mergeChatRows, type ChatListActions, type ChatListItem, type ChatListViewer } from './chat-list-source';
 import { chatApi } from './chat-api';
@@ -15,6 +15,8 @@ import { AddToGroupDialog, DeleteConversationDialog } from './conversation-dialo
 import { conversationMenuItems, isMutedNow, muteNote, showsUnread } from './conversation-prefs';
 import { DRAFT_LABEL, draftPreviewText } from './chat-draft';
 import { useDraftTexts } from './chat-draft-react';
+import { ConversationMenu } from './conversation-menu';
+import type { MenuItemSpec } from './conversation-prefs';
 import { ConversationRow } from './conversation-row';
 import { ChatSearchBox } from './chat-search-box';
 import { rankByName } from './name-rank';
@@ -72,6 +74,9 @@ function SegmentBar({ active, onChange, unread }: { readonly active: ChatListSeg
   );
 }
 
+/** Cột danh sách hẹp hơn mức này (px) thì gom bớt nút của hàng công cụ vào menu ⋯ (ô tìm còn ≥ ~140px). */
+export const NARROW_SIDEBAR = 340;
+
 /**
  * Cột trái: tìm người hoặc nhóm, nút tạo nhóm, danh sách cuộc trò chuyện (cuộc chung đứng đầu, rồi theo tin mới
  * nhất) và những người chưa từng nhắn (kèm trạng thái trực tuyến) để bắt đầu chat 1-1.
@@ -98,6 +103,11 @@ export function ConversationList({
     readonly activeId: string | null;
     readonly onOpen: (id: string) => void;
     readonly toolbar?: ReactNode;
+    /**
+     * Nút của nguồn dựng theo các mục chung của khung chat (Đánh dấu đã đọc tất cả, Cài đặt chat): nguồn gộp chúng vào MỘT menu "⋯" của nó, khỏi hai nút ⋯
+     * cạnh nhau. Có thì dùng thay `toolbar`.
+     */
+    readonly renderToolbar?: (menuItems: readonly MenuItemSpec[]) => ReactNode;
     /** Bộ lọc gọn của nguồn, hiện dưới ô tìm ở tab Khách hàng (vd. Của tôi | Chờ nhận | Tất cả | Đã xong). */
     readonly filter?: ReactNode;
     /** Thao tác của nguồn: có thì menu của dòng giống hội thoại nội bộ và tab Khách hàng có "Đánh dấu đã đọc tất cả"; vắng thì menu chỉ "Mở trò chuyện". */
@@ -132,6 +142,18 @@ export function ConversationList({
   const [confirmingExternalReadAll, setConfirmingExternalReadAll] = useState(false);
   const { byId: aliases } = useContactAliases();
   const myId = me.userId.toLowerCase();
+  // Bề rộng CỘT danh sách (không theo cửa sổ: cột hẹp lại khi mở một hội thoại ở trang chat/trợ lý): cột hẹp thì "Đánh dấu đã đọc tất cả" vào menu ⋯ để ô tìm
+  // luôn đủ rộng đọc được chữ gợi ý.
+  const sidebarRef = useRef<HTMLElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const node = sidebarRef.current;
+    if (!node || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver((entries) => setNarrow((entries[0]?.contentRect.width ?? 400) < NARROW_SIDEBAR));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const [toolsMenu, setToolsMenu] = useState<{ x: number; y: number } | null>(null);
 
   // Chat 1-1 hiện tên gợi nhớ của mình nếu có; nhóm và cuộc chung luôn là tên nhóm.
   const titleOf = (conversation: ChatConversationView) =>
@@ -279,6 +301,26 @@ export function ConversationList({
       onDelete: () => setDeleting(conversation),
     });
 
+  // Đánh dấu đã đọc tất cả của tab đang xem (Khách hàng: của nguồn; Nội bộ: chat nội bộ). Nhiều cuộc thì hỏi lại cho chắc; một cuộc thì làm luôn.
+  const readAllAction: { readonly disabled: boolean; readonly run: () => void } | null = customersOnly
+    ? externalActions?.readAll
+      ? {
+          disabled: externalUnreadItems.length === 0,
+          run: () =>
+            externalUnreadItems.length > 1
+              ? setConfirmingExternalReadAll(true)
+              : void readAllExternal().catch((cause: unknown) => toast.error(cause instanceof Error && cause.message ? cause.message : 'Không đánh dấu đã đọc tất cả được.')),
+        }
+      : null
+    : { disabled: unreadConversations === 0, run: () => (unreadConversations > 1 ? setConfirmingReadAll(true) : void readAll()) };
+  // Mục chung của menu ⋯: Đánh dấu đã đọc tất cả (khi cột hẹp) và Cài đặt chat (trang chat riêng). Tab Khách hàng gộp vào ⋯ của nguồn nếu nguồn nhận.
+  const commonMenuItems: MenuItemSpec[] = [];
+  if (readAllAction && narrow) commonMenuItems.push({ id: 'read-all', label: 'Đánh dấu đã đọc tất cả', disabled: readAllAction.disabled, onSelect: readAllAction.run });
+  if (onOpenSettings) commonMenuItems.push({ id: 'settings', label: 'Cài đặt chat', onSelect: onOpenSettings });
+  const sourceTakesMenu = segment !== 'internal' && Boolean(external?.renderToolbar);
+  const sourceMenuItems = sourceTakesMenu ? commonMenuItems : [];
+  const ownMenuItems = sourceTakesMenu ? [] : commonMenuItems;
+
   const peerOf = (conversation: ChatConversationView) =>
     people.find((person) => person.id.toLowerCase() === conversation.peerUserId?.toLowerCase());
 
@@ -293,7 +335,7 @@ export function ConversationList({
   };
 
   return (
-    <aside className={styles.sidebar} aria-label="Cuộc trò chuyện">
+    <aside ref={sidebarRef} className={styles.sidebar} aria-label="Cuộc trò chuyện">
       {segment && segments ? <SegmentBar active={segment} onChange={segments.onChange} unread={segments.unread} /> : null}
       <div className={styles.sidebarTools}>
         <ChatSearchBox
@@ -302,54 +344,34 @@ export function ConversationList({
           placeholder={customersOnly ? 'Tìm khách hàng...' : 'Tìm người hoặc nhóm...'}
           label={customersOnly ? 'Tìm khách hàng' : 'Tìm người hoặc nhóm'}
         />
-        {customersOnly ? (
-          externalActions?.readAll ? (
-            <button
-              type="button"
-              className={styles.iconButton}
-              aria-label="Đánh dấu đã đọc tất cả"
-              title="Đánh dấu đã đọc tất cả"
-              disabled={externalUnreadItems.length === 0}
-              // Như tab Nội bộ: nhiều cuộc thì hỏi lại cho chắc; chỉ một cuộc thì làm luôn.
-              onClick={() =>
-                externalUnreadItems.length > 1
-                  ? setConfirmingExternalReadAll(true)
-                  : void readAllExternal().catch((cause: unknown) => toast.error(cause instanceof Error && cause.message ? cause.message : 'Không đánh dấu đã đọc tất cả được.'))
-              }
-              style={{ width: 36, height: 36 }}
-            >
-              <CheckCheck aria-hidden="true" />
-            </button>
-          ) : null
-        ) : (
-          <>
-            <button
-              type="button"
-              className={styles.iconButton}
-              aria-label="Đánh dấu đã đọc tất cả"
-              title="Đánh dấu đã đọc tất cả"
-              disabled={unreadConversations === 0}
-              // Nhiều cuộc thì hỏi lại cho chắc; chỉ một cuộc thì làm luôn.
-              onClick={() => (unreadConversations > 1 ? setConfirmingReadAll(true) : void readAll())}
-              style={{ width: 36, height: 36 }}
-            >
-              <CheckCheck aria-hidden="true" />
-            </button>
-            <MeetingButton className={styles.iconButton} style={{ width: 36, height: 36 }} />
-          </>
-        )}
-        {/* Nút của nguồn ngoài (Mời khách) chỉ ở tab Khách hàng; không có tab con thì như cũ. */}
-        {segment === 'internal' ? null : (external?.toolbar ?? null)}
+        {readAllAction && !narrow ? (
+          <button type="button" className={styles.iconButton} aria-label="Đánh dấu đã đọc tất cả" title="Đánh dấu đã đọc tất cả" disabled={readAllAction.disabled} onClick={readAllAction.run} style={{ width: 36, height: 36 }}>
+            <CheckCheck aria-hidden="true" />
+          </button>
+        ) : null}
+        {customersOnly ? null : <MeetingButton className={styles.iconButton} style={{ width: 36, height: 36 }} />}
         {customersOnly ? null : (
           <button type="button" className={styles.iconButton} aria-label="Tạo nhóm chat" title="Tạo nhóm chat" onClick={onCreateGroup} style={{ width: 36, height: 36 }}>
             <UsersRound aria-hidden="true" />
           </button>
         )}
-        {onOpenSettings ? (
-          <button type="button" className={styles.iconButton} aria-label="Cài đặt chat" title="Cài đặt chat" onClick={onOpenSettings} style={{ width: 36, height: 36 }}>
-            <Settings aria-hidden="true" />
+        {/* Nút của nguồn ngoài (Mời khách, ⋯) chỉ ở tab Khách hàng: nhận luôn các mục chung để chỉ có MỘT nút ⋯. */}
+        {segment === 'internal' ? null : external?.renderToolbar ? external.renderToolbar(sourceMenuItems) : (external?.toolbar ?? null)}
+        {ownMenuItems.length > 0 ? (
+          <button
+            type="button"
+            className={styles.iconButton}
+            aria-label="Thêm thao tác"
+            title="Thêm"
+            aria-haspopup="menu"
+            aria-expanded={Boolean(toolsMenu)}
+            onClick={(event) => { const box = event.currentTarget.getBoundingClientRect(); setToolsMenu({ x: box.right - 4, y: box.bottom + 2 }); }}
+            style={{ width: 36, height: 36 }}
+          >
+            <MoreHorizontal aria-hidden="true" />
           </button>
         ) : null}
+        {toolsMenu ? <ConversationMenu x={toolsMenu.x} y={toolsMenu.y} label="Thêm thao tác" items={ownMenuItems} onClose={() => setToolsMenu(null)} /> : null}
       </div>
       {customersOnly && external?.filter ? external.filter : null}
       <div className={styles.list} role="list">

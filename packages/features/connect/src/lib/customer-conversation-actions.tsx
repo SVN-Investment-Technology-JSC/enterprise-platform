@@ -13,6 +13,7 @@ import {
   showsUnread,
   type MenuItemSpec,
 } from '@enterprise-platform/feature-chat';
+import { Bell, BellOff } from 'lucide-react';
 import { useCallback, useState, type ReactNode } from 'react';
 import { customerApi } from './connect-api';
 
@@ -224,6 +225,8 @@ export function useMutePicker(conversation: ConnectConversationView, onPrefs: (p
   readonly open: boolean;
   readonly toggle: (anchor: HTMLElement | null) => void;
   readonly menu: ReactNode;
+  /** Cùng thao tác dạng một mục của menu "⋯" ở đầu khung chat hẹp: đang tắt thì bật lại; chưa tắt thì menu con chọn thời hạn. */
+  readonly item: MenuItemSpec;
 } {
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
   const muted = isMutedNow(conversation);
@@ -248,5 +251,8 @@ export function useMutePicker(conversation: ConnectConversationView, onPrefs: (p
       onClose={() => setPoint(null)}
     />
   ) : null;
-  return { muted, note: muted ? muteNote(conversation) : '', open: point !== null, toggle, menu };
+  const item: MenuItemSpec = muted
+    ? { id: 'mute', label: 'Bật thông báo cuộc này', icon: <BellOff size={16} />, note: muteNote(conversation), onSelect: () => onPrefs({ muted: false }) }
+    : { id: 'mute', label: 'Tắt thông báo cuộc này', icon: <Bell size={16} />, children: MUTE_CHOICES.map((choice) => ({ id: `mute-${choice.id}`, label: choice.label, onSelect: () => onPrefs({ muted: true, mutedUntil: muteUntil(choice.id) }) })) };
+  return { muted, note: muted ? muteNote(conversation) : '', open: point !== null, toggle, menu, item };
 }

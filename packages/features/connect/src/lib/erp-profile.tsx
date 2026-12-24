@@ -18,7 +18,7 @@ import { BarChart3 } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { erpCardApi, staffCrmApi, type ConnectCrmCapabilities } from './crm-api';
 import styles from './crm-staff.module.css';
-import { Dialog, Hint } from './ui-parts';
+import { Dialog } from './ui-parts';
 import ui from './ui.module.css';
 
 /** Ô chọn quyền của khách trong cổng (mẫu màn 5 "Quyền người được mời"): luôn có "Chỉ xem & chat"; "Phê duyệt chứng từ" kéo theo "Xem đơn hàng / hóa đơn". */
@@ -134,7 +134,7 @@ export function CrmLinkDialog({ customerId, view, onClose, onSaved }: { readonly
           </div>
         ) : null}
         <CrmCustomerPicker value={pick} onChange={setPick} />
-        <span className={ui.label}>Quyền người được mời <Hint text="Khách chỉ thấy đơn hàng, hợp đồng, chứng từ hướng ra khách của ĐÚNG khách hàng CRM này; không thấy giá vốn, ghi chú nội bộ." /></span>
+        <span className={ui.label}>Quyền người được mời</span>
         <PortalPermissionChecks value={permissions} onChange={setPermissions} />
         {error ? <p className={ui.err} role="alert">{error}</p> : null}
         <button type="button" className={`${ui.btn} ${ui.primary}`} disabled={busy || !pick.customer} onClick={() => void save()}>{busy ? 'Đang lưu…' : 'Gắn khách'}</button>

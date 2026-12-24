@@ -221,9 +221,8 @@ function Contract({ order, onOpenDocument, onAck }: { readonly order: ConnectOrd
         <br />Hiệu lực: {formatDate(contract.validFrom)}{contract.validTo ? ` → ${formatDate(contract.validTo)}` : ''}
         <br />
         <span className={styles.cardActions}>
-          <button type="button" className={styles.textAction} disabled={!contract.documentId} onClick={() => contract.documentId && onOpenDocument(contract.documentId)}>[Xem PDF]</button>
-          <button type="button" className={styles.textAction} disabled={!contract.documentId} onClick={() => contract.documentId && onOpenDocument(contract.documentId)}>[Tải về]</button>
-          <span className={styles.textAction}>[Phụ lục ({contract.appendixCount})]</span>
+          {contract.documentId ? <button type="button" className={styles.btn} onClick={() => contract.documentId && onOpenDocument(contract.documentId)}>Xem hợp đồng</button> : null}
+          {contract.appendixCount > 0 ? <span className={styles.mut}>Phụ lục: {contract.appendixCount}</span> : null}
         </span>
       </div>
       <b>Điều khoản chính</b>

@@ -353,6 +353,7 @@ export function ChatThreadHeader({
   onToggleInfo,
   onBack,
   actions,
+  headerRef,
 }: {
   readonly avatar: ReactNode;
   readonly title: string;
@@ -363,6 +364,8 @@ export function ChatThreadHeader({
   readonly onToggleInfo?: () => void;
   readonly onBack?: () => void;
   readonly actions?: ReactNode;
+  /** Gắn vào thẻ `<header>` để nơi dùng đo bề rộng khung (vd. gom nút phụ vào "⋯" khi hẹp). */
+  readonly headerRef?: (element: HTMLElement | null) => void;
 }) {
   const identity = (
     <>
@@ -378,7 +381,7 @@ export function ChatThreadHeader({
     </>
   );
   return (
-    <header className={styles.threadHeader}>
+    <header className={styles.threadHeader} ref={headerRef}>
       {onBack ? (
         <button type="button" className={`${styles.iconButton} ${styles.backButton}`} aria-label="Quay lại danh sách" onClick={onBack}>
           <ArrowLeft aria-hidden="true" />

@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { CONNECT_CHAT_LIST_ACTIONS, CONNECT_CHAT_LIST_SOURCE, ConnectChatListLoader, ConnectChatListThread, ConnectInviteButton, customerPreview, resetCapsForTest, toChatListItem } from './chat-list';
+import { registerConnectCallHandler } from './call-slot';
 import { resetViewingForTest, retainViewing } from './viewing';
 
 let mockRealtime: ((event: { event: string }) => void) | undefined;
@@ -29,7 +30,7 @@ jest.mock('./connect-api', () => ({
   createGroupApi: () => ({ rename: mockRename }),
   staffApi: {
     capabilities: jest.fn(), chatList: jest.fn(), quickInvite: jest.fn(), conversation: jest.fn(), resendLink: jest.fn(), labels: jest.fn(), access: jest.fn(), notes: jest.fn(), people: jest.fn(), inviteColleagues: jest.fn(), createGroup: jest.fn(), customers: jest.fn(),
-    updateConversation: jest.fn(), markRead: jest.fn(), readAll: jest.fn(), clearHistory: jest.fn(), deleteConversation: jest.fn(), leave: jest.fn(), dissolve: jest.fn(), updateGroupMembers: jest.fn(),
+    updateConversation: jest.fn(), setStatus: jest.fn(), assign: jest.fn(), markRead: jest.fn(), readAll: jest.fn(), clearHistory: jest.fn(), deleteConversation: jest.fn(), leave: jest.fn(), dissolve: jest.fn(), updateGroupMembers: jest.fn(),
   },
 }));
 const mockRename = jest.fn();
@@ -306,5 +307,74 @@ describe('Connect trong danh sách chat: ngang bằng hội thoại nội bộ',
     expect(within(thread).getByRole('button', { name: 'Tìm tin nhắn' })).toBeTruthy();
     fireEvent.click(within(thread).getByRole('button', { name: 'Tắt thông báo cuộc này' }));
     await waitFor(() => expect(staffApi.updateConversation).toHaveBeenCalledWith('k1', { muted: true }));
+  });
+});
+
+/** Giả bề rộng khung (jsdom không có ResizeObserver / bố cục): mọi phần tử đo ra `width`. */
+function frameWidth(width: number) {
+  (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+    observe = jest.fn();
+    disconnect = jest.fn();
+  };
+  return jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width, height: 40, top: 0, left: 0, right: width, bottom: 40, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
+}
+
+describe('Đầu khung chat khách co theo bề rộng KHUNG', () => {
+  let spy: jest.SpyInstance | undefined;
+  let unregister: (() => void) | undefined;
+  beforeEach(() => {
+    jest.clearAllMocks();
+    resetCapsForTest();
+    staffApi.capabilities.mockResolvedValue(caps({ canManage: true }));
+    staffApi.updateConversation.mockResolvedValue({});
+    staffApi.setStatus.mockResolvedValue({});
+    unregister = registerConnectCallHandler('staff', jest.fn());
+  });
+  afterEach(() => {
+    spy?.mockRestore();
+    unregister?.();
+    delete (globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver;
+  });
+
+  it('khung hẹp (360px): chỉ tên + Gọi thoại + "⋯"; Xong xuống hàng trạng thái; nút phụ nằm trong "⋯" với cùng nhãn', async () => {
+    spy = frameWidth(360);
+    staffApi.conversation.mockResolvedValue(conv({ status: 'open', customer: customer({ pending: false }) }));
+    render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
+    const thread = await screen.findByTestId('thread');
+    const more = await within(thread).findByRole('button', { name: 'Thêm thao tác hội thoại' });
+    expect(within(thread).getByRole('button', { name: 'Gọi thoại' })).toBeTruthy();
+    for (const moved of ['Gọi video', 'Tìm tin nhắn', 'Tắt thông báo cuộc này', 'Thông tin khách', 'Họp online']) expect(within(thread).queryByRole('button', { name: moved })).toBeNull();
+    const row = thread.querySelector('[data-status-row]') as HTMLElement;
+    expect(row.textContent).toMatch(/Đang xử lý/);
+    fireEvent.click(within(row).getByRole('button', { name: 'Xong' }));
+    await waitFor(() => expect(staffApi.setStatus).toHaveBeenCalledWith('k1', 'resolved'));
+    fireEvent.click(more);
+    const menu = await screen.findByRole('menu', { name: 'Thêm thao tác hội thoại' });
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Gọi video', 'Họp online', 'Tìm tin nhắn', 'Tắt thông báo cuộc này', 'Thông tin khách']);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Tắt thông báo cuộc này' }));
+    await waitFor(() => expect(staffApi.updateConversation).toHaveBeenCalledWith('k1', { muted: true }));
+    expect(screen.queryByRole('menu', { name: 'Thêm thao tác hội thoại' })).toBeNull();
+  });
+
+  it('khung 500px (trợ lý 800px) cũng gom vào "⋯" để không mất tên', async () => {
+    spy = frameWidth(500);
+    staffApi.conversation.mockResolvedValue(conv({ status: 'open', customer: customer({ pending: false }) }));
+    render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
+    const thread = await screen.findByTestId('thread');
+    expect(await within(thread).findByRole('button', { name: 'Thêm thao tác hội thoại' })).toBeTruthy();
+    expect(within(thread).queryByRole('button', { name: 'Gọi video' })).toBeNull();
+    expect(thread.querySelector('[data-status-row]')).not.toBeNull();
+  });
+
+  it('khung 584px (khung nổi web 1280) trở lên: giữ nguyên các nút như cũ, không có "⋯", Xong nằm trên thanh đầu', async () => {
+    spy = frameWidth(584);
+    staffApi.conversation.mockResolvedValue(conv({ status: 'open', customer: customer({ pending: false }) }));
+    render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
+    const thread = await screen.findByTestId('thread');
+    expect(await within(thread).findByRole('button', { name: 'Gọi video' })).toBeTruthy();
+    for (const kept of ['Gọi thoại', 'Họp online', 'Tìm tin nhắn', 'Tắt thông báo cuộc này', 'Xong']) expect(within(thread).getByRole('button', { name: kept })).toBeTruthy();
+    expect(await within(thread).findByRole('button', { name: 'Thông tin khách' })).toBeTruthy();
+    expect(within(thread).queryByRole('button', { name: 'Thêm thao tác hội thoại' })).toBeNull();
+    expect(thread.querySelector('[data-status-row]')).toBeNull();
   });
 });

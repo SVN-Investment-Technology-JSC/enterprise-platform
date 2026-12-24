@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  CONNECT_PERSONAL_PRIVACY_NOTE,
   CONNECT_PERSONAL_SPACE_NAME,
   connectPersonalRelayNote,
   type ConnectConversationView,
@@ -246,7 +245,6 @@ export function PersonalSpace({ query = '', initialConversationId, onOpenConvers
         {home && home.chats.length > 0 && shown.length === 0 ? <p className={p.mut}>Không thấy nhóm nào khớp “{query.trim()}”.</p> : null}
         <button type="button" className={p.btn} style={{ marginTop: 14 }} onClick={() => setView({ kind: 'new' })}>＋ Tạo nhóm / Mời bạn bè</button>
         <button type="button" className={`${p.btn} ${p.btnO}`} onClick={() => setView({ kind: 'add-friend' })}>＋ Thêm bạn bè</button>
-        <p className={p.mut}>{CONNECT_PERSONAL_PRIVACY_NOTE}</p>
       </div>
     );
   };

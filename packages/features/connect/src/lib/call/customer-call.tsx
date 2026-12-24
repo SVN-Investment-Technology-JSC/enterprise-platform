@@ -468,7 +468,6 @@ export function CustomerCallScreen() {
           {s.error}
         </p>
       ) : null}
-      <p className={styles.footer}>Lịch sử gọi được lưu vào hồ sơ khách hàng ERP</p>
       {adding ? (
         <AddPeopleSheet
           candidates={adding}

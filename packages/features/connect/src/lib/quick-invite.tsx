@@ -2,12 +2,14 @@
 
 import { CONNECT_LINKED_DEFAULT_PERMISSIONS, localPhoneLabel, normalizePhone, type ConnectCrmCustomerOption, type ConnectPortalPermission, type ConnectStaffCapabilities, type QuickInviteResponse } from '@enterprise-platform/contracts-connect';
 import { toast } from '@enterprise-platform/shared-ui';
-import { MessageSquare } from 'lucide-react';
+import { MessageSquare, QrCode } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { staffApi } from './connect-api';
 import { staffCrmApi } from './crm-api';
 import { CrmCustomerPicker, PortalPermissionChecks } from './erp-profile';
-import { LinkActions, LinkDialogHead, qrFileName } from './staff-contact';
+import { ConnectIcon } from './connect-icon';
+import styles from './connect.module.css';
+import { CompanyQrPanel, LinkActions, LinkDialogHead, linkExpirySubtitle, qrFileName } from './staff-contact';
 import { Dialog } from './ui-parts';
 import ui from './ui.module.css';
 
@@ -16,11 +18,6 @@ export function inviteSendStatus(result: Pick<QuickInviteResponse, 'zalo' | 'out
   if (result.zalo === 'sent') return phone ? `Đã gửi lời mời tới ${localPhoneLabel(phone)}` : 'Đã gửi lời mời';
   if (result.zalo === 'failed') return 'Chưa tự gửi được, hãy sao chép link';
   return null;
-}
-
-/** Dòng phụ dưới tiêu đề: chỉ hạn dùng của link vừa cấp. */
-export function quickInviteSubtitle(outcome: QuickInviteResponse['outcome']): string {
-  return outcome === 'reentry' ? 'Hết hạn sau 7 ngày' : 'Hết hạn sau 48 giờ';
 }
 
 /**
@@ -36,6 +33,7 @@ export function QuickInviteDialog({ caps, onClose, onOpenConversation, onInvited
   /** Đã tạo/cập nhật khách: danh sách nên tải lại. */
   readonly onInvited?: () => void;
 }) {
+  const [mode, setMode] = useState<'one' | 'company'>('one');
   const [phone, setPhone] = useState('');
   const [name, setName] = useState('');
   const [error, setError] = useState<string>();
@@ -88,7 +86,7 @@ export function QuickInviteDialog({ caps, onClose, onOpenConversation, onInvited
       <Dialog
         label={`Mời ${title}`}
         onClose={onClose}
-        head={<LinkDialogHead title={made.result.outcome === 'reentry' ? `Link vào lại cho ${title}` : `Mời ${title}`} subtitle={quickInviteSubtitle(made.result.outcome)} />}
+        head={<LinkDialogHead title={made.result.outcome === 'reentry' ? `Link vào lại cho ${title}` : `Mời ${title}`} subtitle={linkExpirySubtitle(made.result.expiresAt)} />}
       >
         {status ? (
           <p className={made.result.zalo === 'sent' ? `${ui.small} ${ui.okText}` : ui.err} role="status" style={{ margin: 0, textAlign: 'center' }}>
@@ -118,6 +116,13 @@ export function QuickInviteDialog({ caps, onClose, onOpenConversation, onInvited
       label="Mời khách"
       onClose={onClose}
     >
+      <div className={styles.filterBar} role="tablist" aria-label="Cách mời" style={{ margin: '0 0 4px' }}>
+        <button type="button" role="tab" aria-selected={mode === 'one'} className={styles.filterTab} onClick={() => setMode('one')}>Mời một khách</button>
+        <button type="button" role="tab" aria-selected={mode === 'company'} className={styles.filterTab} onClick={() => setMode('company')}>
+          <ConnectIcon slot="connect.action.company-qr" icon={QrCode} size={15} /> QR công ty
+        </button>
+      </div>
+      {mode === 'company' ? <CompanyQrPanel caps={caps} /> : (
       <form className={ui.stack} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <label className={ui.field}>
           <span className={ui.label}>Số điện thoại</span>
@@ -147,6 +152,7 @@ export function QuickInviteDialog({ caps, onClose, onOpenConversation, onInvited
         {error ? <p className={ui.err} role="alert" style={{ margin: 0 }}>{error}</p> : null}
         <button type="submit" className={`${ui.btn} ${ui.primary}`} disabled={!canSubmit}>{busy ? 'Đang mời…' : 'Mời'}</button>
       </form>
+      )}
     </Dialog>
   );
 }

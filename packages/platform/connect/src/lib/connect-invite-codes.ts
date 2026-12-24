@@ -120,11 +120,15 @@ export class PlatformInviteShortCodes implements InviteShortCodeIssuer {
     return null;
   }
 
-  /** Mã (dạng chuẩn) → doanh nghiệp + lời mời, chưa hết hạn ở chỉ mục. Đối chiếu thật (thu hồi, hết lượt) do bên gọi làm ở DB doanh nghiệp. */
+  /**
+   * Mã (dạng chuẩn) → doanh nghiệp + lời mời, chưa hết hạn ở chỉ mục. Đối chiếu thật (hết hạn, thu hồi, hết lượt) do bên gọi làm ở DB doanh nghiệp.
+   * Link cá nhân (`moi`) bỏ qua hạn ở chỉ mục: hạn thật nằm ở DB doanh nghiệp, nơi migration core 0083 mở lại lời mời chưa dùng (không hết hạn) mà chỉ mục không biết.
+   */
   async lookup(code: string): Promise<ShortCodeRow | null> {
     try {
       const result = await this.pool.query<ShortCodeRow>(
-        `SELECT tenant_id::text AS tenant_id, invitation_id::text AS invitation_id, kind, path_kind FROM connect_platform_schema.invite_short_codes WHERE code_hash = $1 AND expires_at > now()`,
+        `SELECT tenant_id::text AS tenant_id, invitation_id::text AS invitation_id, kind, path_kind FROM connect_platform_schema.invite_short_codes
+          WHERE code_hash = $1 AND (expires_at > now() OR (kind = 'tenant' AND path_kind = 'moi'))`,
         [inviteShortCodeHash(code)],
       );
       return result.rows[0] ?? null;

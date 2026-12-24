@@ -1,6 +1,6 @@
 import { isChatCompanyWide, type ChatConversationView } from '@enterprise-platform/contracts-chat';
 import type { ComponentType } from 'react';
-import { comparePinned } from './conversation-prefs';
+import { comparePinned, type MenuItemSpec } from './conversation-prefs';
 
 /**
  * NGUỒN HỘI THOẠI NGOÀI chen vào danh sách "Tin nhắn" của khung chat nội bộ, do MỘT nơi khác đăng ký (ERP Connect: hội thoại với khách CỦA MÌNH, nhãn "Khách").
@@ -109,7 +109,13 @@ export interface ChatListSource {
   /** Bộ lọc gọn đầu tab Khách hàng (vd. Của tôi | Chờ nhận | Tất cả | Đã xong); nguồn tự giữ lựa chọn và báo danh sách qua `Loader.onView`. */
   readonly Filter?: ComponentType<{ readonly me: ChatListViewer; readonly onChanged: () => void }>;
   /** Nút ở thanh công cụ của danh sách (ví dụ "Mời khách"). `onOpen` mở một mục; `onChanged` xin tải lại danh sách. */
-  readonly Toolbar?: ComponentType<{ readonly onOpen: (id: string) => void; readonly onChanged: () => void; readonly me: ChatListViewer }>;
+  readonly Toolbar?: ComponentType<{
+    readonly onOpen: (id: string) => void;
+    readonly onChanged: () => void;
+    readonly me: ChatListViewer;
+    /** Mục chung của khung chat (Đánh dấu đã đọc tất cả khi cột hẹp, Cài đặt chat) để nguồn gộp vào menu ⋯ của nó (một nút ⋯ duy nhất). */
+    readonly menuItems?: readonly MenuItemSpec[];
+  }>;
   /**
    * Khung hội thoại bên phải khi mở một mục. `onOpen` (tuỳ chọn) chuyển khung sang một hội thoại khác của cùng nguồn (ví dụ nhóm vừa tạo từ cột thông tin khách),
    * kể cả khi hội thoại đó không có trong danh sách.

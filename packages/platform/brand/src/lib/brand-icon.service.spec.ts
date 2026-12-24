@@ -1405,6 +1405,48 @@ describe('BrandIconService – quản lý & phát hành vị trí icon (slots)',
     expect(authed.cacheControl).toBe('private, no-cache');
   });
 
+  it('vị trí của ứng dụng di động gán được icon và có trong manifest mobile đọc (mono và brand)', async () => {
+    const { service } = setup();
+    await service.create(ADMIN, { document: sampleDocument() });
+    await service.publish(ADMIN, 'icon-a');
+
+    const definitions = await service.listSlotDefinitions();
+    expect(definitions.find((slot) => slot.id === 'mobile.hrm.punch')).toMatchObject({
+      group: 'mobile',
+      label: 'Chấm công GPS (mobile)',
+      platforms: ['mobile'],
+    });
+    const groups = await service.listSlotGroups();
+    expect(groups.groups.find((group) => group.key === 'mobile')).toMatchObject({ isBuiltIn: true });
+    expect(groups.groups.find((group) => group.key === 'mobile')?.slotCount ?? 0).toBeGreaterThan(30);
+
+    await service.assignSlot(ADMIN, 'mobile.hrm.punch', { iconId: 'icon-a' });
+    await service.assignSlot(ADMIN, 'mobile.notification.identity', { iconId: 'icon-a' });
+    // Vị trí web dùng chung với mobile: một lần gán, cả web và mobile cùng đọc.
+    await service.assignSlot(ADMIN, 'sidebar.hrm.leave', { iconId: 'icon-a' });
+    // Vị trí bổ sung khi rà app mobile (chat, ERP Connect, quên mật khẩu, mobile riêng) cũng gán được và có trong manifest.
+    await service.assignSlot(ADMIN, 'chat.composer.file', { iconId: 'icon-a' });
+    await service.assignSlot(ADMIN, 'connect.action.company-qr', { iconId: 'icon-a' });
+    await service.assignSlot(ADMIN, 'auth.forgot-password', { iconId: 'icon-a' });
+    await service.assignSlot(ADMIN, 'mobile.call.audio-bluetooth', { iconId: 'icon-a' });
+
+    const res = await service.slotManifest(viewerOf('anonymous'));
+    if (res.notModified) throw new Error('expected manifest');
+    expect(Object.keys(res.manifest.slots).sort()).toEqual([
+      'auth.forgot-password',
+      'chat.composer.file',
+      'connect.action.company-qr',
+      'mobile.call.audio-bluetooth',
+      'mobile.hrm.punch',
+      'mobile.notification.identity',
+      'sidebar.hrm.leave',
+    ]);
+    expect(res.manifest.slots['chat.composer.file']).toMatchObject({ colorMode: 'mono' });
+    expect(res.manifest.slots['mobile.hrm.punch']).toMatchObject({ iconId: 'icon-a', colorMode: 'mono' });
+    expect(res.manifest.slots['mobile.notification.identity']).toMatchObject({ colorMode: 'brand' });
+    expect(JSON.stringify(res.manifest.slots['mobile.hrm.punch'].model)).toContain('currentColor');
+  });
+
   it('readSlotSvg trả SVG theo đúng colorMode của slot và hỗ trợ 304', async () => {
     const { service } = setup();
     await service.create(ADMIN, { document: sampleDocument() });
@@ -1546,10 +1588,10 @@ describe('BrandIconService – quản lý & phát hành vị trí icon (slots)',
 describe('BrandIconService – nhóm vị trí (slot groups)', () => {
   const codeOf = (error: BrandError) => [error.status, error.code];
 
-  it('liệt kê 9 nhóm có sẵn đúng thứ tự cùng slotCount của vị trí có sẵn', async () => {
+  it('liệt kê 17 nhóm có sẵn đúng thứ tự cùng slotCount của vị trí có sẵn', async () => {
     const { service } = setup();
     const { groups } = await service.listSlotGroups();
-    expect(groups.slice(0, 9).map((g) => g.key)).toEqual([
+    expect(groups.slice(0, 17).map((g) => g.key)).toEqual([
       'brand',
       'module',
       'nav',
@@ -1558,9 +1600,20 @@ describe('BrandIconService – nhóm vị trí (slot groups)', () => {
       'dashboard',
       'sidebar',
       'connect',
+      'notification',
+      'account',
+      'chat',
+      'call',
+      'calendar',
+      'admin',
+      'common',
+      'mobile',
       'custom',
     ]);
     expect(groups.find((g) => g.key === 'connect')!.slotCount).toBeGreaterThan(0);
+    for (const key of ['notification', 'account', 'chat', 'call', 'calendar', 'admin', 'common']) {
+      expect(groups.find((g) => g.key === key)!.slotCount).toBeGreaterThan(0);
+    }
     expect(groups.every((g) => g.isBuiltIn)).toBe(true);
     expect(groups.find((g) => g.key === 'brand')!.slotCount).toBeGreaterThan(0);
   });
@@ -1582,8 +1635,8 @@ describe('BrandIconService – nhóm vị trí (slot groups)', () => {
       metadata: { group: 'trung-tam-tro-giup', label: 'Trung tâm trợ giúp' },
     });
     const { groups } = await service.listSlotGroups();
-    expect(groups).toHaveLength(10);
-    expect(groups[9]).toMatchObject({
+    expect(groups).toHaveLength(18);
+    expect(groups[17]).toMatchObject({
       key: 'trung-tam-tro-giup',
       isBuiltIn: false,
     });
@@ -1707,7 +1760,7 @@ describe('BrandIconService – nhóm vị trí (slot groups)', () => {
       action: 'platform.brand-slot-group.deleted',
       metadata: { group: 'tro-giup' },
     });
-    expect((await service.listSlotGroups()).groups).toHaveLength(9);
+    expect((await service.listSlotGroups()).groups).toHaveLength(17);
   });
 
   it('tạo và sửa vị trí với nhóm không tồn tại là 400 BRAND_SLOT_GROUP_NOT_FOUND', async () => {
