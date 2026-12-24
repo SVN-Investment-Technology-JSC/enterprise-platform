@@ -990,7 +990,8 @@ export function ConversationInfoPanel({
                 </button>
               </Popconfirm>
             ) : null}
-            {isGroup && conversation.myRole === 'owner' ? (
+            {/* Nhóm chung công ty không giải tán được (máy chủ cũng chặn). */}
+            {isGroup && conversation.myRole === 'owner' && !conversation.companyWide ? (
               <button type="button" className={styles.infoDangerButton} onClick={() => setDialog('dissolve')}>
                 <Trash2 aria-hidden="true" /> Giải tán nhóm
               </button>

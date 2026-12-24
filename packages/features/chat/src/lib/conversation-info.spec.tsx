@@ -274,6 +274,14 @@ describe('Panel "Thông tin hội thoại"', () => {
     expect(screen.getByRole('button', { name: 'Đổi tên' })).toBeTruthy();
   });
 
+  it('nhóm chung công ty: trưởng nhóm không có nút "Giải tán nhóm"; nhóm thường thì có', () => {
+    mockShared({});
+    const props = setup({ conversation: conversation({ companyWide: true, myRole: 'owner', canManage: true }) });
+    expect(screen.queryByRole('button', { name: /Giải tán nhóm/ })).toBeNull();
+    props.rerender({ conversation: conversation({ myRole: 'owner' }) });
+    expect(screen.getByRole('button', { name: /Giải tán nhóm/ })).toBeTruthy();
+  });
+
   it('mục Thành viên nhóm mở hộp thành viên; rời nhóm có xác nhận', async () => {
     mockShared({});
     api.leave.mockResolvedValue(undefined);

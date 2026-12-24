@@ -141,11 +141,12 @@ export class ChatGroupService {
     return this.info(principal, id);
   }
 
-  /** Trưởng nhóm giải tán nhóm: mọi người rời nhóm, nhóm biến khỏi danh sách. */
+  /** Trưởng nhóm giải tán nhóm: mọi người rời nhóm, nhóm biến khỏi danh sách. Nhóm chung toàn công ty không giải tán được (kể cả trưởng nhóm, quản trị). */
   async dissolve(principal: TenantUserPrincipal, conversationId: string): Promise<void> {
     const id = uuid(conversationId, 'Mã cuộc trò chuyện');
     await this.databases.transaction(principal.tenantId, async (db) => {
-      const { member } = await this.access(db, principal, id, true);
+      const { conversation, member } = await this.access(db, principal, id, true);
+      if (conversation.companyWide) throw new ForbiddenException('Không giải tán được nhóm chung toàn công ty.');
       if (member.role !== 'owner') throw new ForbiddenException('Chỉ trưởng nhóm mới giải tán được nhóm.');
       const before = await store.activeMembers(db, id);
       await group.dissolve(db, id);

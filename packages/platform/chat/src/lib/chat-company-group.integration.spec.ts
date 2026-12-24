@@ -231,6 +231,10 @@ integration('Nhóm chung toàn công ty (migration 0080, PostgreSQL)', () => {
     await chat.groups.approveRequest(hoaManager, companyId, ids.phuc);
     expect((await chat.conversation(dung, companyId)).memberIds).toContain(ids.phuc);
     await rejects(chat.groups.dissolve(hoaManager, companyId), 403);
+    // Trưởng nhóm, kể cả quản trị tenant, cũng không giải tán được nhóm chung.
+    await rejects(chat.groups.dissolve(an, companyId), 403);
+    await rejects(chat.groups.dissolve(principal(ids.binh, 'Binh'), companyId), 403);
+    expect((await chat.conversation(dung, companyId)).memberIds).toContain(ids.dung);
     await rejects(chat.groups.transferOwner(hoaManager, companyId, ids.dung), 403);
     await rejects(chat.groups.setRole(hoaManager, companyId, ids.dung, 'deputy'), 403);
     // Vai trò trong DB không đổi.

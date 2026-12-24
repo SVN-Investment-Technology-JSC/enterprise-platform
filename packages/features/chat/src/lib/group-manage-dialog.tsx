@@ -210,9 +210,12 @@ export function GroupManageDialog({
             <button type="button" className={info.manageButton} disabled={candidates.length === 0} onClick={() => setView('transfer')}>
               <Crown aria-hidden="true" /> Chuyển quyền trưởng nhóm
             </button>
-            <button type="button" className={`${info.manageButton} ${info.manageDanger}`} onClick={() => setConfirm('dissolve')}>
-              <Trash2 aria-hidden="true" /> Giải tán nhóm
-            </button>
+            {/* Nhóm chung công ty không giải tán được (máy chủ cũng chặn). */}
+            {conversation.companyWide ? null : (
+              <button type="button" className={`${info.manageButton} ${info.manageDanger}`} onClick={() => setConfirm('dissolve')}>
+                <Trash2 aria-hidden="true" /> Giải tán nhóm
+              </button>
+            )}
           </div>
         ) : null}
         {error ? (
