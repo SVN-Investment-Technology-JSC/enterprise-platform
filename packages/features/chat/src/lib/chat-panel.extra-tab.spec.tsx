@@ -92,27 +92,27 @@ describe('tab bổ sung của khung chat (Khách hàng): chat nội bộ KHÔNG 
   it('chưa ai đăng ký tab: thanh tab, danh sách và khung đúng như trước, không có tab Khách hàng', () => {
     render(<ChatPanel variant="page" />);
     const tabs = screen.getAllByRole('tab').map((t) => t.textContent);
-    expect(tabs).toEqual(['Chat nội bộ', 'Chat công việc']);
+    expect(tabs).toEqual(['Tin nhắn', 'Chat công việc']);
     expect(screen.getByTestId('conversation-list')).toBeTruthy();
     expect(screen.queryByText('Khách hàng')).toBeNull();
     expect(document.querySelector('[data-chat-extra-tab]')).toBeNull();
   });
 
-  it('đăng ký tab: có thêm đúng MỘT tab ở cuối, các tab cũ giữ nguyên; chọn thì hiện nội dung, chọn lại Chat nội bộ thì về như cũ', () => {
+  it('đăng ký tab: có thêm đúng MỘT tab ở cuối, các tab cũ giữ nguyên; chọn thì hiện nội dung, chọn lại Tin nhắn thì về như cũ', () => {
     render(<ChatPanel variant="page" />);
     act(() => {
       registerChatExtraTab({ key: 'customers', label: 'Khách hàng', unread: 3, render: ({ meId }) => <div data-testid="extra" data-me={meId} /> });
     });
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Chat nội bộ', 'Chat công việc', 'Khách hàng3']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Tin nhắn', 'Chat công việc', 'Khách hàng3']);
     // Chưa bấm thì khung chat nội bộ vẫn hiện, tab nội bộ vẫn đang chọn.
     expect(screen.getByTestId('conversation-list')).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'Chat nội bộ' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: 'Tin nhắn' }).getAttribute('aria-selected')).toBe('true');
     fireEvent.click(screen.getByRole('tab', { name: /Khách hàng/ }));
     expect(screen.getByTestId('extra').getAttribute('data-me')).toBe('aaaaaaaa-0000-4000-8000-000000000001');
     expect(screen.queryByTestId('conversation-list')).toBeNull();
     expect(screen.getByRole('tab', { name: /Khách hàng/ }).getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByRole('tab', { name: 'Chat nội bộ' }).getAttribute('aria-selected')).toBe('false');
-    fireEvent.click(screen.getByRole('tab', { name: 'Chat nội bộ' }));
+    expect(screen.getByRole('tab', { name: 'Tin nhắn' }).getAttribute('aria-selected')).toBe('false');
+    fireEvent.click(screen.getByRole('tab', { name: 'Tin nhắn' }));
     expect(screen.queryByTestId('extra')).toBeNull();
     expect(screen.getByTestId('conversation-list')).toBeTruthy();
     expect((mockChat.value.setTab as jest.Mock)).toHaveBeenCalledWith('messages');
@@ -129,6 +129,6 @@ describe('tab bổ sung của khung chat (Khách hàng): chat nội bộ KHÔNG 
     expect((mockChat.value.setTab as jest.Mock)).toHaveBeenCalledWith('work');
     expect(screen.queryByTestId('extra')).toBeNull();
     act(() => off());
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Chat nội bộ', 'Chat công việc']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Tin nhắn', 'Chat công việc']);
   });
 });

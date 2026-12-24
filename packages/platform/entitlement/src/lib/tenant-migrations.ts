@@ -212,6 +212,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0078-connect-goi-nhom-hop-online', path: 'tenant/core/0078-connect-goi-nhom-hop-online.sql' },
   // ERP Connect theo mẫu (phần W7): vùng Cá nhân — bạn bè, chat 1-1 bạn bè, nhật ký, tệp chuyển tạm (bảng mới, chỉ có dữ liệu ở DB vùng cá nhân).
   { version: '0079-connect-vung-ca-nhan', path: 'tenant/core/0079-connect-vung-ca-nhan.sql' },
+  // Cuộc chung toàn công ty thành nhóm thường có quản lý thành viên (cột `company_wide`); số 0080 vì 0070–0079 đã dành cho ERP Connect.
+  { version: '0080-chat-nhom-chung-thanh-vien', path: 'tenant/core/0080-chat-nhom-chung-thanh-vien.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

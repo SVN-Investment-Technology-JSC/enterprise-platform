@@ -58,6 +58,12 @@ async function insertOutbox(
 }
 
 /**
+ * Mã cuộc dùng làm mốc cho tín hiệu `prefs.changed` không thuộc cuộc nào (cài đặt chat, tên gợi nhớ): chỉ đi tới các thiết bị khác của
+ * chính người đổi, client chỉ tải lại danh sách/cài đặt. Trước đây dùng cuộc chung toàn công ty (tự tạo), nay cuộc đó không còn tự tạo.
+ */
+export const CHAT_SELF_SIGNAL_CONVERSATION_ID = '00000000-0000-0000-0000-000000000000';
+
+/**
  * Tín hiệu "cuộc trò chuyện có thay đổi", ghi vào outbox cùng giao dịch với thay đổi. Chỉ mang định danh: người nhận
  * gọi lại API để lấy dữ liệu. Không có ai nhận (nhóm chỉ còn người làm) thì không ghi gì.
  */

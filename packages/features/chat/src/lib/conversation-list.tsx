@@ -1,6 +1,6 @@
 'use client';
 
-import { CHAT_COMPANY_TITLE, CHAT_MAX_TITLE_LENGTH, type ChatConversationView, type ChatPerson } from '@enterprise-platform/contracts-chat';
+import { CHAT_COMPANY_GROUP_LABEL, CHAT_COMPANY_TITLE, CHAT_MAX_TITLE_LENGTH, isChatCompanyWide, type ChatConversationView, type ChatPerson } from '@enterprise-platform/contracts-chat';
 import { AtSign, BellOff, CheckCheck, Pin, Settings, UsersRound } from 'lucide-react';
 import { toast } from '@enterprise-platform/shared-ui';
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
@@ -255,7 +255,8 @@ export function ConversationList({
   const buildMenu = (conversation: ChatConversationView) =>
     conversationMenuItems({
       pinned: Boolean(conversation.pinnedAt),
-      canPin: conversation.kind !== 'company',
+      // Cuộc chung (cũ hoặc nhóm chung công ty) luôn đứng đầu danh sách nên không cần ghim.
+      canPin: !isChatCompanyWide(conversation),
       unread: showsUnread({ unread: conversation.unreadCount, markedUnread: conversation.markedUnread }),
       muted: isMutedNow(conversation),
       muteNote: muteNote(conversation),
@@ -264,7 +265,7 @@ export function ConversationList({
         conversation.kind === 'direct' && conversation.peerUserId
           ? () => setRenaming({ userId: conversation.peerUserId as string, realName: nameOf(conversation.peerUserId as string) })
           : undefined,
-      onRenameGroup: conversation.kind === 'group' ? () => setRenamingGroup(conversation) : undefined,
+      onRenameGroup: conversation.kind === 'group' && (!conversation.companyWide || conversation.canManage === true) ? () => setRenamingGroup(conversation) : undefined,
       canDelete: conversation.kind !== 'company',
       onPin: (pinned) => void setConversationPrefs(conversation.id, { pinned }),
       onMarkUnread: (unread) =>
@@ -467,7 +468,11 @@ export function ConversationList({
                 </span>
                 <span className={styles.itemTop}>
                   <span className={styles.itemSub}>
-                    {draft === undefined && conversation.kind === 'company' && !conversation.lastMessage ? 'Gửi cho toàn bộ nhân viên' : sub}
+                    {draft === undefined && isChatCompanyWide(conversation) && !conversation.lastMessage
+                      ? conversation.companyWide
+                        ? CHAT_COMPANY_GROUP_LABEL
+                        : 'Gửi cho toàn bộ nhân viên'
+                      : sub}
                   </span>
                   <span className={styles.itemBadges}>
                     {conversation.pinnedAt ? <Pin className={styles.pinIcon} aria-label="Đã ghim" /> : null}

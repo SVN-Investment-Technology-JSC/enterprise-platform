@@ -116,6 +116,8 @@ integration('Thẻ cuộc gọi trong hội thoại (PostgreSQL)', () => {
     admin = new Pool({ connectionString: url.toString(), max: 1 });
     pool = await createDatabase(`call_msg_${suffix}`, false);
     oldPool = await createDatabase(`call_msg_old_${suffix}`, true);
+    // Cuộc 'company' cũ (tenant chưa chạy migration 0080): máy chủ không còn tự tạo cuộc chung nên dựng sẵn để thử các nhánh cũ.
+    await pool.query(`INSERT INTO chat_schema.conversations (kind, created_by) VALUES ('company', $1)`, [ids.an]);
     chat = new ChatService(new TestDatabases(pool) as unknown as ChatDatabases, {} as ChatStorage, () => new Date());
     directId = (await chat.openDirect(who.an, ids.binh)).id;
     groupId = (await chat.createGroup(who.an, { title: 'Ban dự án', memberIds: [ids.binh, ids.chi, ids.dung] })).id;
