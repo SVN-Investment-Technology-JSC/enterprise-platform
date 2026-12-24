@@ -66,6 +66,7 @@ function setup(options: Options = {}) {
   const renderers = {
     xlsx: jest.fn(async (doc: ReportDocument) => Buffer.from(`xlsx:${doc.key}`)),
     pdf: jest.fn(async (doc: ReportDocument) => Buffer.from(`pdf:${doc.key}`)),
+    docx: jest.fn(async (doc: ReportDocument) => Buffer.from(`docx:${doc.key}`)),
     csv: jest.fn((doc: ReportDocument) => Buffer.from(`csv:${doc.key}`)),
   };
   const service = new ReportCenterService(store, data, reports, directory as never, labels as never, renderers, extras, () => new Date('2026-12-06T08:30:00.000Z'));
@@ -262,7 +263,7 @@ describe('xuất tệp', () => {
 
   it('định dạng lạ bị từ chối; xuất cũng đi qua kiểm quyền', async () => {
     const { service, renderers } = setup({ level: 'self' });
-    await expect(service.export(actor(), 'my-tasks', {}, 'docx')).rejects.toBeInstanceOf(WorkspaceValidationError);
+    await expect(service.export(actor(), 'my-tasks', {}, 'doc')).rejects.toBeInstanceOf(WorkspaceValidationError);
     await expect(service.export(actor(), 'portfolio', {}, 'pdf')).rejects.toBeInstanceOf(ReportForbiddenError);
     expect(renderers.pdf).not.toHaveBeenCalled();
   });
@@ -294,10 +295,11 @@ describe('xuất tệp', () => {
     const count = (doc: ReportDocument) => doc.blocks.flatMap((block) => (block.type === 'table' && block.title === 'Danh sách công việc' ? [block.rows.length] : []));
     const params = { projectId: 'p-1', hide: 'facts-thong-tin-chung' };
     expect(count(await service.run(actor(), 'project-detail', params, 'token'))).toEqual([40]);
-    for (const format of ['xlsx', 'csv', 'pdf'] as const) await service.export(actor(), 'project-detail', params, format, 'token');
+    for (const format of ['xlsx', 'csv', 'docx', 'pdf'] as const) await service.export(actor(), 'project-detail', params, format, 'token');
     expect(count(renderers.xlsx.mock.calls[0][0])).toEqual([60]);
     expect(count(renderers.csv.mock.calls[0][0])).toEqual([60]);
     expect(count(renderers.pdf.mock.calls[0][0])).toEqual([40]);
+    expect(count(renderers.docx.mock.calls[0][0])).toEqual([40]);
     expect(record).toHaveBeenLastCalledWith('t1', expect.objectContaining({ summary: { format: 'pdf', params } }));
   });
 

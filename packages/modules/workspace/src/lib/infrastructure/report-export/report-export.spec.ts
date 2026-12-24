@@ -2,14 +2,13 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inflateSync } from 'node:zlib';
+import { inflateRawSync, inflateSync } from 'node:zlib';
 import { omitReportFields, reportSections, type ReportDocument } from '@enterprise-platform/contracts-workspace';
 import ExcelJS from 'exceljs';
 import { REPORT_BUILDERS } from '../../application/report-center/report-center.service.js';
 import { fixtureContext } from '../../application/report-center/report-center.fixtures.js';
-import { formatDecimal, formatInteger, formatMoneyCompact, formatValue, sheetName, fileSafe, fitPaperTable, minWidthOf, paperFontSize, type TableBlock } from './report-format.js';
-import { renderReportCsv, renderReportPdf, renderReportXlsx } from './index.js';
-import { kpisPerRow } from './report-pdf.js';
+import { formatDecimal, formatInteger, formatMoneyCompact, formatValue, sheetName, fileSafe, fitPaperTable, kpisPerRow, minWidthOf, paperFontSize, type TableBlock } from './report-format.js';
+import { renderReportCsv, renderReportDocx, renderReportPdf, renderReportXlsx } from './index.js';
 
 const detail = (): ReportDocument => REPORT_BUILDERS['project-detail'](fixtureContext('project-detail', { projectIds: ['p-1'], params: { projectId: 'p-1' } }));
 const portfolio = (): ReportDocument => REPORT_BUILDERS.portfolio(fixtureContext('portfolio'));
@@ -350,5 +349,79 @@ describe('bảng Danh sách công việc', () => {
   it('bản giấy: bảng không khai cột phụ thì giữ nguyên dù chật', () => {
     const wide = { ...listOf(long()), columns: listOf(long()).columns.map((column) => ({ ...column, paperOptional: undefined })) };
     expect(fitPaperTable(wide, 200)).toBe(wide);
+  });
+});
+
+/** Đọc một tệp trong gói .docx (zip) theo thư mục trung tâm. */
+function docxPart(buffer: Buffer, wanted: RegExp): string {
+  const end = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  let offset = buffer.readUInt32LE(end + 16);
+  let found = '';
+  for (let index = 0; index < buffer.readUInt16LE(end + 10); index++) {
+    const nameLength = buffer.readUInt16LE(offset + 28);
+    const local = buffer.readUInt32LE(offset + 42);
+    if (wanted.test(buffer.toString('utf8', offset + 46, offset + 46 + nameLength))) {
+      const start = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
+      const raw = buffer.subarray(start, start + buffer.readUInt32LE(offset + 20));
+      found += (buffer.readUInt16LE(offset + 10) === 8 ? inflateRawSync(raw) : raw).toString('utf8');
+    }
+    offset += 46 + nameLength + buffer.readUInt16LE(offset + 30) + buffer.readUInt16LE(offset + 32);
+  }
+  return found;
+}
+const wordTexts = (xml: string) => [...xml.matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)].map((match) => match[1]);
+
+describe('Word (.docx)', () => {
+  it('cả 12 báo cáo: có tên báo cáo và mọi tiêu đề phần, chữ có dấu nguyên vẹn, bảng lặp hàng tiêu đề', async () => {
+    for (const key of Object.keys(REPORT_BUILDERS) as (keyof typeof REPORT_BUILDERS)[]) {
+      const doc = REPORT_BUILDERS[key](fixtureContext(key, key === 'project-detail' ? { projectIds: ['p-1'], params: { projectId: 'p-1' } } : {}));
+      const xml = docxPart(await renderReportDocx(doc), /^word\/document\.xml$/);
+      const texts = wordTexts(xml);
+      for (const title of [doc.title, ...doc.blocks.flatMap((block) => (block.title ? [block.title] : []))]) {
+        expect(texts).toContain(title.replace(/&/g, '&amp;'));
+      }
+      expect(xml).toContain('<w:tblHeader/>');
+      expect(xml.includes('w:orient="landscape"')).toBe(doc.orientation === 'landscape');
+    }
+  });
+
+  it('chân trang có người xuất và số trang', async () => {
+    const footer = docxPart(await renderReportDocx(detail()), /^word\/footer\d+\.xml$/);
+    expect(wordTexts(footer).join('')).toContain(`Xuất bởi ${detail().header.generatedBy}`);
+    expect(footer).toContain('NUMPAGES');
+  });
+
+  it('phần, cột đã bỏ không còn trong tệp', async () => {
+    const doc = detail();
+    const blocks = doc.blocks.filter((block) => block.title === 'Thông tin chung' || block.title === 'Danh sách công việc');
+    const texts = wordTexts(docxPart(await renderReportDocx(omitReportFields({ ...doc, blocks }, new Set(['facts-thong-tin-chung', 'table-danh-sach-cong-viec.who']))), /^word\/document\.xml$/));
+    expect(texts).not.toContain('Thông tin chung');
+    expect(texts).toContain('Danh sách công việc');
+    expect(texts).not.toContain('Người phụ trách');
+  });
+
+  it('bảng 15 cột lược cùng cột với PDF và có ghi chú', async () => {
+    const doc = detail();
+    const block = doc.blocks.find((entry) => entry.type === 'table' && entry.title === 'Danh sách công việc') as TableBlock;
+    const texts = wordTexts(docxPart(await renderReportDocx({ ...doc, blocks: [block] }), /^word\/document\.xml$/));
+    const fitted = fitPaperTable(block, 595.28 - 34 * 2);
+    expect(fitted.columns.length).toBeLessThan(15);
+    const header = texts.indexOf('Mã');
+    expect(texts.slice(header, header + fitted.columns.length)).toEqual(fitted.columns.map((column) => column.label));
+    expect(texts[header + fitted.columns.length]).toBe(block.rows[0]['code']);
+    expect(texts).toContain(fitted.note);
+  });
+
+  it('ký tự đặc biệt, ký tự điều khiển, bảng trống: tệp vẫn hợp lệ', async () => {
+    const doc: ReportDocument = {
+      ...detail(),
+      blocks: [
+        { type: 'text', title: 'Ghi chú', text: 'A <b> & "c"\u0001\ndòng hai' },
+        { type: 'table', title: 'Trống', columns: [{ key: 'a', label: 'A' }, { key: 'b', label: 'B' }], rows: [], emptyText: 'Chưa có gì.' },
+      ],
+    };
+    const xml = docxPart(await renderReportDocx(doc), /^word\/document\.xml$/);
+    expect(xml).not.toContain('\u0001');
+    expect(wordTexts(xml)).toEqual(expect.arrayContaining(['A &lt;b&gt; &amp; &quot;c&quot;', 'dòng hai', 'Chưa có gì.']));
   });
 });

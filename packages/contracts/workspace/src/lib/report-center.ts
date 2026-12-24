@@ -3,14 +3,14 @@
  *
  * Khác "báo cáo riêng theo tenant" (`custom-reports.ts`, mỗi công ty một bộ): đây là **thư viện báo cáo dựng sẵn dùng chung
  * cho mọi tenant**, nhóm theo đối tượng người xem (nhân viên, quản lý dự án / trưởng phòng, lãnh đạo). Mỗi báo cáo có form
- * tham số, trả về MỘT tài liệu dạng khối (`ReportDocument`) mà giao diện web, bản xuất Excel / PDF / CSV và ứng dụng di động
+ * tham số, trả về MỘT tài liệu dạng khối (`ReportDocument`) mà giao diện web, bản xuất Excel / PDF / Word / CSV và ứng dụng di động
  * cùng dựng từ một nguồn, nên số liệu trên màn hình và trong tệp luôn khớp.
  *
  * API (đều qua guard Workspace; phạm vi dữ liệu luôn do server kẹp theo vai trò, không tin tham số từ máy khách):
  *
  *     GET  /v1/report-center/catalog                       → ReportCenterCatalog   (chỉ báo cáo người gọi được dùng)
  *     GET  /v1/report-center/reports/:key?<tham số>        → ReportDocument        (xem)
- *     GET  /v1/report-center/reports/:key/export?format=xlsx|pdf|csv&<tham số>
+ *     GET  /v1/report-center/reports/:key/export?format=xlsx|pdf|docx|csv&<tham số>
  *                                                          → tệp nhị phân (Content-Disposition: attachment)
  *     GET  /v1/report-center/settings                      → ReportCenterSettingsView
  *     PUT  /v1/report-center/settings                      ← SaveReportCenterSettingsRequest → ReportCenterSettingsView
@@ -92,7 +92,7 @@ export interface ReportCenterParams {
   readonly hide?: string;
 }
 
-export const REPORT_EXPORT_FORMATS = ['xlsx', 'pdf', 'csv'] as const;
+export const REPORT_EXPORT_FORMATS = ['xlsx', 'pdf', 'docx', 'csv'] as const;
 export type ReportExportFormat = (typeof REPORT_EXPORT_FORMATS)[number];
 
 /** Một báo cáo trong thư viện. */

@@ -73,7 +73,7 @@ export class ReportCenterController {
     return this.execute(() => this.center.run(this.actor(request), key, paramsOf(query), accessTokenOf(request)));
   }
 
-  /** Xuất tệp (`format=xlsx|pdf|csv`), cùng tham số với xem; trả nhị phân kèm `Content-Disposition: attachment`. */
+  /** Xuất tệp (`format=xlsx|pdf|docx|csv`), cùng tham số với xem; trả nhị phân kèm `Content-Disposition: attachment`. */
   @Get('reports/:key/export')
   @Header('Cache-Control', 'no-store')
   async export(@Req() request: WorkspaceRequest, @Param('key') key: string, @Query() query: Record<string, unknown>) {

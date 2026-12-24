@@ -321,6 +321,7 @@ import { WorkspaceChatRemindersController } from './presentation/workspace-chat-
         new ReportCenterService(store, data, reports, directory, labels, {
           xlsx: async (doc) => (await import('./infrastructure/report-export/index.js')).renderReportXlsx(doc),
           pdf: async (doc) => (await import('./infrastructure/report-export/index.js')).renderReportPdf(doc),
+          docx: async (doc) => (await import('./infrastructure/report-export/index.js')).renderReportDocx(doc),
           csv: async (doc) => (await import('./infrastructure/report-export/index.js')).renderReportCsv(doc),
         }, extras),
       inject: [WORKSPACE_STORE, REPORT_CENTER_STORE, ReportService, DirectoryService, WorkspaceLabelService, PROJECT_EXTRAS_READER],

@@ -187,7 +187,7 @@ export class ReportCenterService {
       throw new ReportForbiddenError('Bạn không có quyền xuất tệp báo cáo.');
     }
     const format = REPORT_EXPORT_FORMATS.find((candidate) => candidate === rawFormat);
-    if (!format) throw new WorkspaceValidationError('Định dạng xuất phải là xlsx, pdf hoặc csv.');
+    if (!format) throw new WorkspaceValidationError('Định dạng xuất phải là xlsx, pdf, docx hoặc csv.');
     const document = omitReportFields(await this.compose(actor, rawKey, params, accessToken, DATA_FORMATS.has(format)), parseHiddenFields(params.hide));
     if (document.blocks.length === 0) throw new WorkspaceValidationError('Hãy chọn ít nhất một nội dung để xuất.');
     const body = await this.renderers[format](document);
@@ -487,6 +487,7 @@ const DATA_FORMATS: ReadonlySet<ReportExportFormat> = new Set(['xlsx', 'csv']);
 const CONTENT_TYPES: Readonly<Record<ReportExportFormat, string>> = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   csv: 'text/csv; charset=utf-8',
 };
 

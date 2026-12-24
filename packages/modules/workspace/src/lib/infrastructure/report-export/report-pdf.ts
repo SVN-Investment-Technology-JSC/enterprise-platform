@@ -3,7 +3,6 @@ import type {
   ReportColumn,
   ReportDocument,
   ReportGanttRow,
-  ReportKpi,
   ReportTone,
 } from '@enterprise-platform/contracts-workspace';
 import PDFDocument from 'pdfkit';
@@ -22,8 +21,9 @@ import {
   formatMoneyCompact,
   formatValue,
   rawCell,
-  widthOf,
-  minWidthOf,
+  columnWidths,
+  kpiValueText,
+  kpisPerRow,
   paperFontSize,
   fitPaperTable,
 } from './report-format.js';
@@ -206,19 +206,6 @@ function drawNotices(layout: Layout): void {
   if (report.notices.length > 0) layout.y += 3;
 }
 
-function kpiValueText(item: ReportKpi): string {
-  if (typeof item.value === 'number') {
-    return item.format === 'money' ? `${formatMoneyCompact(item.value)}${Math.abs(item.value) >= 1e6 ? ' đ' : ' đ'}` : formatValue(item.value, item.format ?? 'number');
-  }
-  return item.value ?? '';
-}
-
-/** Số thẻ mỗi hàng sao cho các hàng đều nhau (6 thẻ: 3 + 3, không phải 5 + 1). */
-export function kpisPerRow(count: number, max: number): number {
-  if (count <= max) return Math.max(1, count);
-  return Math.ceil(count / Math.ceil(count / max));
-}
-
 function drawKpis(layout: Layout, block: Extract<ReportBlock, { type: 'kpis' }>): void {
   const { doc } = layout;
   heading(layout, block.title);
@@ -283,22 +270,7 @@ interface ColumnLayout {
 }
 
 function layoutColumns(columns: readonly ReportColumn[], left: number, width: number, size: number): ColumnLayout[] {
-  const weights = columns.map((column) => Math.max(6, Math.min(60, widthOf(column))));
-  const sum = weights.reduce((a, b) => a + b, 0);
-  const minimums = columns.map((column) => minWidthOf(column, size));
-  let widths = weights.map((weight) => (weight / sum) * width);
-  // Cột nào hẹp hơn mức tối thiểu thì nâng lên; phần thiếu trừ vào các cột còn dư rộng (theo tỷ lệ phần dư).
-  for (let round = 0; round < 6; round++) {
-    const deficit = widths.reduce((acc, w, i) => acc + Math.max(0, (minimums[i] ?? 0) - w), 0);
-    if (deficit < 0.01) break;
-    const slack = widths.reduce((acc, w, i) => acc + Math.max(0, w - (minimums[i] ?? 0)), 0);
-    if (slack <= 0) break;
-    const ratio = Math.min(1, deficit / slack);
-    widths = widths.map((w, i) => {
-      const min = minimums[i] ?? 0;
-      return w < min ? min : w - (w - min) * ratio;
-    });
-  }
+  const widths = columnWidths(columns, width, size);
   let x = left;
   return columns.map((column, index) => {
     const w = widths[index] ?? 40;
