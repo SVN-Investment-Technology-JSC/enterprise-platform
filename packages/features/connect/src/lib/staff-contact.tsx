@@ -6,7 +6,7 @@ import { Copy, Download, Globe, Lock, RefreshCw, Send, UserPlus, Users, X } from
 import QRCode from 'qrcode';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { staffApi } from './connect-api';
-import { Avatar, copyText, Dialog, Hint, localPhone, useQr } from './ui-parts';
+import { Avatar, copyText, Dialog, Hint, useQr } from './ui-parts';
 import { MessageSettingsSection } from './message-settings';
 import { StaffCallSettingsSection } from './meetings/staff-call-settings';
 import ui from './ui.module.css';
@@ -115,30 +115,26 @@ export function PersonPicker({ meId, title, multi = false, confirmLabel = 'Xác 
   );
 }
 
-/** Câu mời soạn sẵn (dán vào Zalo/tin nhắn). */
-export function inviteMessage(input: { customerName?: string | null; staffName?: string | null; tenantName: string; appName: string; link: string }): string {
-  const hello = input.customerName ? `Chào ${input.customerName}, ` : 'Chào anh/chị, ';
-  const who = input.staffName ? `${input.staffName} bên ${input.tenantName || 'chúng tôi'}` : input.tenantName || 'chúng tôi';
-  return `${hello}${who} mời anh/chị trò chuyện qua app ${input.appName}. Bấm link để mở (chưa có app thì tải miễn phí): ${input.link}`;
+/** Tên tệp ảnh QR tải về: "qr-anh-tho-khach-demo-abc-7k2q.png" (tên khách + mã mời, bỏ dấu). */
+export function qrFileName(...parts: ReadonlyArray<string | null | undefined>): string {
+  const slug = parts
+    .filter((p): p is string => Boolean(p && p.trim()))
+    .map((p) => fold(p).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
+    .filter(Boolean)
+    .join('-')
+    .slice(0, 60)
+    .replace(/-+$/, '');
+  return `qr-${slug || 'moi'}.png`;
 }
 
-/**
- * Gửi lời mời qua Zalo: điện thoại có bảng chia sẻ thì mở bảng chia sẻ (chọn Zalo); không có thì sao chép câu mời và mở Zalo tới đúng số khách (nếu biết số).
- */
-export async function shareToZalo(message: string, link: string, phone?: string | null): Promise<'shared' | 'copied' | 'failed'> {
-  const nav = typeof navigator === 'undefined' ? undefined : (navigator as Navigator & { share?: (data: ShareData) => Promise<void>; canShare?: (data: ShareData) => boolean });
-  const mobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  if (mobile && nav?.share) {
-    try {
-      await nav.share({ title: 'Lời mời trò chuyện', text: message, url: link });
-      return 'shared';
-    } catch (cause) {
-      if ((cause as { name?: string })?.name === 'AbortError') return 'shared';
-    }
-  }
-  const copied = await copyText(message);
-  if (phone && typeof window !== 'undefined') window.open(`https://zalo.me/${localPhone(phone)}`, '_blank', 'noopener,noreferrer');
-  return copied ? 'copied' : 'failed';
+/** Tải ảnh QR (PNG dữ liệu đang vẽ) về máy. */
+export function downloadQr(dataUrl: string, fileName: string): void {
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 }
 
 /** "Mã mời: ABC-7K2Q" (khách gõ ở ô "Nhập mã mời" của app/cổng khách) + nút sao chép; không có mã thì không hiện. */
@@ -152,27 +148,28 @@ export function ShortCodeLine({ code }: { code?: string | null }) {
   );
 }
 
-/** QR + "Gửi qua Zalo" + "Sao chép link" (+ mã mời gõ tay): dùng cho Mời khách và Gửi lại link. */
-export function LinkActions({ link, message, phone, shortCode }: { link: string; message: string; phone?: string | null; shortCode?: string | null }) {
+/** QR + mã mời + ô link + [Sao chép link] [Tải mã QR]: dùng cho Mời khách, Gửi lại link và Cấp lại link vào. */
+export function LinkActions({ link, shortCode, fileName }: { link: string; shortCode?: string | null; fileName: string }) {
   const qr = useQr(link);
   return (
     <div className={`${ui.stack} ${ui.center}`}>
-      {qr ? <img className={ui.qr} src={qr} alt="Mã QR lời mời" width={196} height={196} /> : <span className={ui.qr} aria-hidden="true" />}
-      <span className={ui.dialogSub}>Đưa khách quét bằng camera hoặc Zalo</span>
+      {qr ? <img className={ui.qr} src={qr} alt="Mã QR" width={196} height={196} /> : <span className={ui.qr} aria-hidden="true" />}
       <ShortCodeLine code={shortCode} />
-      <button type="button" className={`${ui.btn} ${ui.primary} ${ui.block}`} onClick={() => void shareToZalo(message, link, phone).then((r) => { if (r === 'copied') notify(phone ? 'Đã chép lời mời. Dán vào khung chat Zalo vừa mở.' : 'Đã chép lời mời. Dán vào Zalo để gửi.'); if (r === 'failed') notify('Không sao chép được. Hãy chép link bên dưới.', 'error'); })}>
-        <Send size={16} /> Gửi qua Zalo
-      </button>
-      <button type="button" className={`${ui.btn} ${ui.block}`} onClick={() => void copyText(link).then((ok) => notify(ok ? 'Đã sao chép link' : 'Không sao chép được', ok ? 'success' : 'error'))}>
-        <Copy size={16} /> Sao chép link
-      </button>
       <input className={ui.input} readOnly value={link.replace(/^https?:\/\//, '')} aria-label="Link" onFocus={(e) => e.currentTarget.select()} style={{ fontSize: 12, textAlign: 'center' }} />
+      <div className={ui.actions} style={{ width: '100%' }}>
+        <button type="button" className={`${ui.btn} ${ui.primary}`} onClick={() => void copyText(link).then((ok) => notify(ok ? 'Đã sao chép link' : 'Không sao chép được', ok ? 'success' : 'error'))}>
+          <Copy size={16} /> Sao chép link
+        </button>
+        <button type="button" className={ui.btn} disabled={!qr} onClick={() => { if (qr) downloadQr(qr, fileName); }}>
+          <Download size={16} /> Tải mã QR
+        </button>
+      </div>
     </div>
   );
 }
 
-/** "Gửi lại link": cấp link mới cho khách (thu hồi link cũ) rồi hiện QR + gửi. */
-export function ResendDialog({ customer, caps, meName, onClose }: { customer: StaffCustomer; caps: ConnectStaffCapabilities; meName?: string; onClose: () => void }) {
+/** "Gửi lại link": cấp link mới cho khách (thu hồi link cũ) rồi hiện QR + link. */
+export function ResendDialog({ customer, caps, onClose }: { customer: StaffCustomer; caps: ConnectStaffCapabilities; meName?: string; onClose: () => void }) {
   const [path, setPath] = useState<string>();
   const [shortCode, setShortCode] = useState<string | null>(null);
   const [error, setError] = useState<string>();
@@ -181,18 +178,28 @@ export function ResendDialog({ customer, caps, meName, onClose }: { customer: St
   }, [customer.id]);
   const link = path && caps.portalOrigin ? `${caps.portalOrigin}${path}` : undefined;
   return (
-    <Dialog label="Gửi lại link" onClose={onClose} head={<div style={{ flex: 1, minWidth: 0 }}><h2 style={{ margin: 0, fontSize: 17 }}>Link mới cho {customer.displayName}</h2><span className={ui.dialogSub}>Link mới, link cũ hết hiệu lực · mở được nhiều máy · 48 giờ</span></div>}>
+    <Dialog label="Gửi lại link" onClose={onClose} head={<LinkDialogHead title={`Link mới cho ${customer.displayName}`} subtitle="Hết hạn sau 48 giờ" />}>
       {error ? <p className={ui.err} role="alert">{error}</p> : null}
-      {link ? <LinkActions link={link} shortCode={shortCode} phone={customer.phone} message={inviteMessage({ customerName: customer.displayName, staffName: meName, tenantName: caps.tenantName, appName: caps.app.name, link })} /> : !error ? <p className={ui.muted}>Đang tạo link…</p> : null}
+      {link ? <LinkActions link={link} shortCode={shortCode} fileName={qrFileName(customer.displayName, shortCode)} /> : !error ? <p className={ui.muted}>Đang tạo link…</p> : null}
     </Dialog>
   );
 }
 
+/** Đầu hộp link: tiêu đề (hẹp thì xuống dòng theo từ, không đẩy rộng hộp) + hạn dùng. */
+export function LinkDialogHead({ title, subtitle }: { title: string; subtitle: string }) {
+  return (
+    <div style={{ flex: 1, minWidth: 0 }}>
+      <h2 style={{ margin: 0, fontSize: 17, overflowWrap: 'anywhere' }}>{title}</h2>
+      <span className={ui.dialogSub}>{subtitle}</span>
+    </div>
+  );
+}
+
 /**
- * "Cấp lại link vào": khách ĐÃ vào nhưng mất phiên/đổi máy/mất link cũ. Link dùng MỘT lần, 7 ngày, vào lại đúng tài khoản cũ (giữ lịch sử); cấp link mới thì link cũ chưa dùng
- * hết hiệu lực. Zalo OA đã cấu hình thì có nút gửi thẳng tới số của khách.
+ * "Cấp lại link vào": khách ĐÃ vào nhưng mất phiên/đổi máy/mất link cũ/quên mật khẩu. Link dùng MỘT lần, 7 ngày, vào lại đúng tài khoản cũ (giữ lịch sử); cấp link mới thì
+ * link cũ chưa dùng hết hiệu lực. Công ty bật gửi tự động (OA) thì có nút gửi thẳng tới số của khách.
  */
-export function ReentryDialog({ customer, caps, meName, onClose }: { customer: StaffCustomer; caps: ConnectStaffCapabilities; meName?: string; onClose: () => void }) {
+export function ReentryDialog({ customer, caps, onClose }: { customer: StaffCustomer; caps: ConnectStaffCapabilities; meName?: string; onClose: () => void }) {
   const [path, setPath] = useState<string>();
   const [shortCode, setShortCode] = useState<string | null>(null);
   const [error, setError] = useState<string>();
@@ -201,26 +208,26 @@ export function ReentryDialog({ customer, caps, meName, onClose }: { customer: S
     staffApi.reentryLink(customer.id).then((r) => { setPath(r.path); setShortCode(r.shortCode ?? null); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tạo được link vào lại.'));
   }, [customer.id]);
   const link = path && caps.portalOrigin ? `${caps.portalOrigin}${path}` : undefined;
-  const sendOa = () => {
+  const sendToPhone = () => {
     setSending(true);
-    // Gửi qua Zalo OA cấp một link MỚI (link đang hiện hết hiệu lực) rồi gửi đúng link đó tới số của khách.
+    // Gửi tự động cấp một link MỚI (link đang hiện hết hiệu lực) rồi gửi đúng link đó tới số của khách.
     staffApi
       .reentryLink(customer.id, true)
       .then((r) => {
         setPath(r.path);
         setShortCode(r.shortCode ?? null);
-        notify(r.zalo === 'sent' ? 'Đã gửi link vào lại qua Zalo.' : 'Zalo chưa gửi được. Hãy gửi link bằng cách khác.', r.zalo === 'sent' ? 'success' : 'error');
+        notify(r.zalo === 'sent' ? 'Đã gửi link tới số của khách' : 'Chưa gửi được, hãy sao chép link', r.zalo === 'sent' ? 'success' : 'error');
       })
       .catch((cause: unknown) => notify(cause instanceof Error ? cause.message : 'Không gửi được.', 'error'))
       .finally(() => setSending(false));
   };
   return (
-    <Dialog label="Cấp lại link vào" onClose={onClose} head={<div style={{ flex: 1, minWidth: 0 }}><h2 style={{ margin: 0, fontSize: 17 }}>Link vào lại cho {customer.displayName}</h2><span className={ui.dialogSub}>Dùng 1 lần · 7 ngày · vào lại đúng tài khoản cũ</span></div>}>
+    <Dialog label="Cấp lại link vào" onClose={onClose} head={<LinkDialogHead title={`Link vào lại cho ${customer.displayName}`} subtitle="Hết hạn sau 7 ngày" />}>
       {error ? <p className={ui.err} role="alert">{error}</p> : null}
-      {link ? <LinkActions link={link} shortCode={shortCode} phone={customer.phone} message={inviteMessage({ customerName: customer.displayName, staffName: meName, tenantName: caps.tenantName, appName: caps.app.name, link })} /> : !error ? <p className={ui.muted}>Đang tạo link…</p> : null}
+      {link ? <LinkActions link={link} shortCode={shortCode} fileName={qrFileName(customer.displayName, shortCode)} /> : !error ? <p className={ui.muted}>Đang tạo link…</p> : null}
       {link && caps.canSendZalo && customer.phone ? (
-        <button type="button" className={`${ui.btn} ${ui.sm}`} disabled={sending} onClick={sendOa} style={{ justifySelf: 'center' }}>
-          <Send size={14} /> {sending ? 'Đang gửi…' : 'Gửi bằng Zalo OA tới số của khách'}
+        <button type="button" className={`${ui.btn} ${ui.sm}`} disabled={sending} onClick={sendToPhone} style={{ justifySelf: 'center' }}>
+          <Send size={14} /> {sending ? 'Đang gửi…' : 'Gửi tới số của khách'}
         </button>
       ) : null}
     </Dialog>

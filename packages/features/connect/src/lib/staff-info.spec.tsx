@@ -6,6 +6,11 @@ jest.mock('qrcode', () => ({ __esModule: true, default: { toDataURL: () => Promi
 jest.mock('@enterprise-platform/shared-ui', () => ({ SearchableSelect: () => null, toast: { success: jest.fn(), error: jest.fn() } }));
 jest.mock('./group-panel', () => ({ GroupPanel: () => null }));
 jest.mock('./shared-sections', () => ({ SharedSections: () => null }));
+jest.mock('./w3-api', () => {
+  const actual = jest.requireActual('./w3-api');
+  return { ...actual, staffW3Api: { ...actual.staffW3Api, inviteTrace: jest.fn(() => Promise.resolve({ invitedBy: null, via: null, invitedAt: null, invited: [], pendingRequests: [] })), decideColleague: jest.fn() } };
+});
+const { staffW3Api } = require('./w3-api') as { staffW3Api: Record<string, jest.Mock> };
 jest.mock('./connect-api', () => ({
   staffApi: {
     access: jest.fn(), notes: jest.fn(), people: jest.fn(), inviteColleagues: jest.fn(), assign: jest.fn(), createGroup: jest.fn(), customers: jest.fn(), resendLink: jest.fn(), reentryLink: jest.fn(),
@@ -56,11 +61,11 @@ describe('Cột thông tin khách: nút nhanh Giao trao đổi / Chuyển phụ 
     expect(customerLinkActions(conv({ kind: 'group', customer: null }) as never, { canInvite: true }, true)).toEqual({ resend: false, reentry: false });
   });
 
-  it('người phụ trách: hàng nút tròn có Giao trao đổi, Chuyển phụ trách, Cấp lại link vào; Tạo nhóm chỉ khi có quyền quản lý nhóm', async () => {
+  it('người phụ trách: hàng nút tròn có Giao trao đổi, Chuyển phụ trách, Cấp lại link; Tạo nhóm chỉ khi có quyền quản lý nhóm', async () => {
     show();
     await waitFor(() => expect(staffApi.access).toHaveBeenCalledWith('cus-1'));
     const names = () => within(screen.getByRole('group', { name: 'Thao tác với khách' })).getAllByRole('button').map((b) => b.textContent);
-    expect(names()).toEqual(['Giao trao đổi', 'Chuyển phụ trách', 'Cấp lại link vào']);
+    expect(names()).toEqual(['Giao trao đổi', 'Chuyển phụ trách', 'Cấp lại link']);
   });
 
   it('có quyền quản lý nhóm: thêm nút Tạo nhóm (khác biểu tượng Mời khách)', async () => {
@@ -154,26 +159,47 @@ describe('Cột thông tin khách: ngang bằng chat nội bộ và chữ mới'
     staffApi.invitations.mockResolvedValue([]);
   });
 
-  it('chữ gợi ý mới: Giao trao đổi (khách thấy tên người phụ trách), Cấp lại link vào (cả khi quên mật khẩu)', async () => {
+  it('chữ gợi ý (rê chuột) ngắn gọn: Giao trao đổi, Cấp lại link (cả khi quên mật khẩu)', async () => {
     const { actions } = show();
     await waitFor(() => expect(staffApi.access).toHaveBeenCalled());
     expect(within(actions()).getByRole('button', { name: 'Giao trao đổi' }).getAttribute('title')).toBe(SHARE_CHAT_HINT);
-    expect(SHARE_CHAT_HINT).toBe('Thêm đồng nghiệp cùng xem và trả lời khách này. Khách thấy tên người phụ trách; đồng nghiệp được giao chỉ hiện tên khi đã nhắn.');
-    expect(within(actions()).getByRole('button', { name: 'Cấp lại link vào' }).getAttribute('title')).toBe(REENTRY_HINT);
+    expect(within(actions()).getByRole('button', { name: 'Cấp lại link' }).getAttribute('title')).toBe(REENTRY_HINT);
     expect(REENTRY_HINT).toMatch(/quên mật khẩu/);
-    expect(REENTRY_HINT).toMatch(/đặt được mật khẩu mới/);
+    expect(SHARE_CHAT_HINT.length).toBeLessThan(48);
+    expect(REENTRY_HINT.length).toBeLessThan(48);
+  });
+
+  it('không còn mô tả thừa: không icon (?), không câu "chỉ nhân viên thấy"; ghi chú nội bộ chỉ có ô nhập với chữ gợi ý ngắn', async () => {
+    staffApi.access.mockResolvedValue(access({ colleagues: [{ userId: 'u-an', name: 'Nguyễn An' }] }));
+    show({ caps: { canManage: true } });
+    await screen.findByText('Nguyễn An');
+    expect(document.querySelectorAll('[role="img"]')).toHaveLength(0);
+    expect(screen.queryByText(/khách không bao giờ thấy/)).toBeNull();
+    expect((screen.getByRole('textbox', { name: 'Ghi chú nội bộ' }) as HTMLTextAreaElement).placeholder).toBe('Ghi chú nội bộ, khách không thấy');
+  });
+
+  it('"Người mời" là một dòng trong mục Thông tin khách (cùng lề với các dòng khác); "Lịch sử gọi" là mục thu gọn riêng', async () => {
+    staffW3Api.inviteTrace.mockResolvedValueOnce({ invitedBy: { kind: 'staff', id: ME, name: 'Hồ Thọ' }, via: 'link', invitedAt: '2026-12-24T03:00:00.000Z', invited: [], pendingRequests: [] });
+    show();
+    const value = await screen.findByText('Hồ Thọ · Qua link · 24/12');
+    const fields = value.closest('dl') as HTMLElement;
+    expect(within(fields).getByText('Người mời')).toBeTruthy();
+    expect(within(fields).getByText('Điện thoại')).toBeTruthy();
+    const calls = screen.getByRole('button', { name: 'Lịch sử gọi' });
+    expect(calls.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText(/Lịch sử gọi [▸▾]/)).toBeNull();
   });
 
   it('dòng "Đăng nhập": hiện khi máy chủ báo khách đã/chưa có tài khoản đăng nhập; không báo thì ẩn', async () => {
     const view = render(<StaffInfo conversation={conv({ customer: customer({ hasPassword: true }) }) as never} caps={caps() as never} meId={ME} labels={[]} backend={{ kind: 'staff' } as never} onChanged={jest.fn()} onOpen={jest.fn()} />);
-    expect(await screen.findByText('Có tài khoản đăng nhập')).toBeTruthy();
+    expect(await screen.findByText('Có tài khoản')).toBeTruthy();
     view.unmount();
     const again = render(<StaffInfo conversation={conv({ customer: customer({ hasPassword: false }) }) as never} caps={caps() as never} meId={ME} labels={[]} backend={{ kind: 'staff' } as never} onChanged={jest.fn()} onOpen={jest.fn()} />);
-    expect(await screen.findByText('Chưa có tài khoản đăng nhập')).toBeTruthy();
+    expect(await screen.findByText('Chưa có tài khoản')).toBeTruthy();
     again.unmount();
     show();
     await waitFor(() => expect(staffApi.access).toHaveBeenCalled());
-    expect(screen.queryByText(/tài khoản đăng nhập$/)).toBeNull();
+    expect(screen.queryByText(/^(Có|Chưa có) tài khoản$/)).toBeNull();
   });
 
   it('tên gợi nhớ: tiêu đề là tên gợi nhớ, dòng phụ có tên thật; "Đổi tên gợi nhớ" lưu qua API rồi tải lại', async () => {
@@ -216,7 +242,7 @@ describe('Cột thông tin khách: ngang bằng chat nội bộ và chữ mới'
     expect(onChanged).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Rời nhóm' }));
     dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(/nhường quyền trưởng nhóm/)).toBeTruthy();
+    expect(within(dialog).getByText(/nhường quyền trưởng nhóm/i)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Rời nhóm' }));
     await waitFor(() => expect(staffApi.leave).toHaveBeenCalledWith('k1'));
     expect(onLeft).toHaveBeenCalled();

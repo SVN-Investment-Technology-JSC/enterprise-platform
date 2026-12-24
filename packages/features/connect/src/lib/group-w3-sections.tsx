@@ -49,7 +49,7 @@ export function GroupW3Sections({ side, conversation, meId, meName, portalOrigin
   return (
     <div className={sideClass(side)} style={{ display: 'grid', gap: 6 }} aria-label="Mời, thành viên và sự kiện của nhóm">
       {meta?.linkedOrder ? <span className={w3.mut}>Gắn với: <b>Đơn {meta.linkedOrder.code ?? ''}</b></span> : null}
-      {meta?.archivedAt ? <span className={w3.notice} role="status">Nhóm đã được lưu trữ ({dayMonth(meta.archivedAt)}) vì đơn hàng đã đóng: chỉ còn xem lại tin nhắn.</span> : null}
+      {meta?.archivedAt ? <span className={w3.notice} role="status">Đã lưu trữ ({dayMonth(meta.archivedAt)})</span> : null}
       <div className={w3.list}>
         <button type="button" className={w3.row} style={rowStyle} onClick={() => setOpen('tree')}><Users size={16} aria-hidden="true" /> <span className={w3.rowMain}>Thành viên &amp; cây người mời</span>›</button>
         {meta?.canInvite ? <button type="button" className={w3.row} style={rowStyle} onClick={() => setOpen('invite')}><Link2 size={16} aria-hidden="true" /> <span className={w3.rowMain}>Mời vào nhóm (QR / link)</span>›</button> : null}
@@ -58,7 +58,7 @@ export function GroupW3Sections({ side, conversation, meId, meName, portalOrigin
       {meta?.canManage && !dissolved ? (
         <div className={w3.options}>
           <W3Check checked={meta.hideHistoryForNew} onChange={(v) => patch({ hideHistoryForNew: v })}>Ẩn lịch sử cũ với người mới</W3Check>
-          <W3Check checked={meta.membersInvite} onChange={(v) => patch({ membersInvite: v })}>Thành viên được tạo mã mời (luôn cần duyệt)</W3Check>
+          <W3Check checked={meta.membersInvite} onChange={(v) => patch({ membersInvite: v })}>Thành viên tạo mã mời</W3Check>
           {meta.linkedOrder ? <W3Check checked={meta.archiveOnOrderClose} onChange={(v) => patch({ archiveOnOrderClose: v })}>Lưu trữ khi đóng đơn</W3Check> : null}
         </div>
       ) : null}
@@ -83,35 +83,39 @@ export function GroupW3Sections({ side, conversation, meId, meName, portalOrigin
   );
 }
 
-/**
- * NHÂN VIÊN, cột thông tin hội thoại 1-1 với khách: "Mời bởi X · Qua QR · 02/12", những người khách này đã mời, và yêu cầu đồng nghiệp chờ duyệt với [Duyệt] [Từ chối]
- * ("Staff see who invited whom"). Ẩn khi không có gì để hiện.
- */
-export function StaffInviteTrace({ customerId, onChanged }: { readonly customerId: string; readonly onChanged?: () => void }) {
+/** Lưu vết người mời của một khách (nhân viên): ai mời, qua đâu, khách đã mời ai, đồng nghiệp của khách chờ duyệt. Làm mới định kỳ. */
+export function useStaffInviteTrace(customerId: string | null): { readonly trace?: StaffCustomerInviteTrace; readonly reload: () => void } {
   const [trace, setTrace] = useState<StaffCustomerInviteTrace>();
-  const [message, setMessage] = useState<{ text: string; error: boolean }>();
   const load = useCallback(() => {
+    if (!customerId) return setTrace(undefined);
     staffW3Api.inviteTrace(customerId).then(setTrace).catch(() => setTrace(undefined));
   }, [customerId]);
   useEffect(() => load(), [load]);
   useW3Refresh(load, 120_000);
-  if (!trace || (!trace.invitedBy && trace.invited.length === 0 && trace.pendingRequests.length === 0)) return null;
+  return { trace, reload: load };
+}
+
+/** "Hồ Thọ · Qua link · 24/12" (dòng "Người mời" trong mục Thông tin khách). */
+export function inviteTraceLine(trace: Pick<StaffCustomerInviteTrace, 'invitedBy' | 'via' | 'invitedAt'>): string | null {
+  if (!trace.invitedBy) return null;
+  return [trace.invitedBy.name, trace.via ? CONNECT_INVITE_VIA_LABELS[trace.via] : null, dayMonth(trace.invitedAt)].filter(Boolean).join(' · ');
+}
+
+/**
+ * Đồng nghiệp của khách chờ duyệt (nhân viên, cột thông tin hội thoại 1-1): mỗi dòng [Duyệt] [Từ chối] ("Staff see who invited whom"). Không có thì không vẽ.
+ */
+export function StaffInvitePending({ trace, onDecided }: { readonly trace?: StaffCustomerInviteTrace; readonly onDecided?: () => void }) {
+  const [message, setMessage] = useState<{ text: string; error: boolean }>();
+  if (!trace || (trace.pendingRequests.length === 0 && !message)) return null;
   const decide = (id: string, approve: boolean, name: string) =>
-    void staffW3Api.decideColleague(id, approve).then(() => { setMessage({ text: approve ? `Đã duyệt ${name}.` : `Đã từ chối ${name}.`, error: false }); load(); onChanged?.(); }).catch((cause: unknown) => setMessage({ text: errorText(cause, 'Không xử lý được.'), error: true }));
+    void staffW3Api.decideColleague(id, approve).then(() => { setMessage({ text: approve ? `Đã duyệt ${name}.` : `Đã từ chối ${name}.`, error: false }); onDecided?.(); }).catch((cause: unknown) => setMessage({ text: errorText(cause, 'Không xử lý được.'), error: true }));
   return (
-    <div className={sideClass('staff')} style={{ display: 'grid', gap: 4 }} aria-label="Lưu vết người mời">
-      {trace.invitedBy ? (
-        <span>
-          Mời bởi <b>{trace.invitedBy.name}</b>
-          <span className={w3.mut}> · {[trace.via ? CONNECT_INVITE_VIA_LABELS[trace.via] : null, dayMonth(trace.invitedAt)].filter(Boolean).join(' · ')}</span>
-        </span>
-      ) : null}
-      {trace.invited.length > 0 ? <span className={w3.mut}>Đã mời: {trace.invited.map((i) => `${i.displayName}${i.pending ? ' (chờ duyệt)' : ''}`).join(', ')}</span> : null}
+    <div className={sideClass('staff')} style={{ display: 'grid', gap: 4 }} aria-label="Chờ duyệt">
       {trace.pendingRequests.map((r) => (
         <div key={r.id} className={`${w3.row} ${w3.rowPending}`}>
           <div className={w3.rowMain}>
             Chờ duyệt: <b>{r.displayName}</b><br />
-            <span className={w3.mut}>Mời bởi {shortName(r.invitedBy.name)} · {CONNECT_INVITE_VIA_LABELS[r.via]} · {dayMonth(r.createdAt)}</span>
+            <span className={w3.mut}>{shortName(r.invitedBy.name)} · {CONNECT_INVITE_VIA_LABELS[r.via]} · {dayMonth(r.createdAt)}</span>
           </div>
           <button type="button" className={w3.textBtn} onClick={() => decide(r.id, true, r.displayName)}>Duyệt</button>
           <button type="button" className={`${w3.textBtn} ${w3.textDanger}`} onClick={() => decide(r.id, false, r.displayName)}>Từ chối</button>

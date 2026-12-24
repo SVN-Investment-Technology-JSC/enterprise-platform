@@ -7,7 +7,7 @@ import { Copy, Link2, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { staffApi } from './connect-api';
 import { ShortCodeLine } from './staff-contact';
-import { Avatar, copyText, Dialog, Hint } from './ui-parts';
+import { Avatar, copyText, Dialog } from './ui-parts';
 import ui from './ui.module.css';
 
 function notify(message: string, kind: 'success' | 'error' = 'success'): void {
@@ -147,9 +147,6 @@ export function StaffGroupLinks({ conversationId, caps }: { readonly conversatio
   };
   return (
     <div style={{ display: 'grid', gap: 8 }} aria-label="Link tham gia nhóm">
-      <span className={`${ui.small} ${ui.muted}`} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-        Ai có link đều xin vào được; trưởng/phó nhóm duyệt ở mục Chờ duyệt. <Hint text="Mã đầy đủ chỉ hiện lúc vừa tạo. Cần gửi lại thì tạo link mới; thu hồi link cũ nếu không dùng nữa." />
-      </span>
       {created ? (
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <input className={ui.input} readOnly value={created.url.replace(/^https?:\/\//, '')} aria-label="Link tham gia nhóm vừa tạo" onFocus={(e) => e.currentTarget.select()} style={{ fontSize: 12 }} />
@@ -161,7 +158,7 @@ export function StaffGroupLinks({ conversationId, caps }: { readonly conversatio
       {created?.shortCode ? <ShortCodeLine code={created.shortCode} /> : null}
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
         <SearchableSelect
-          style={{ flex: '0 0 auto', width: 160 }}
+          style={{ flex: '0 0 auto', width: 112 }}
           height={32}
           dropdownMinWidth={160}
           searchInDropdown
@@ -187,14 +184,14 @@ export function StaffGroupLinks({ conversationId, caps }: { readonly conversatio
           ))}
         </div>
       ) : links ? (
-        <span className={`${ui.small} ${ui.muted}`}>Chưa có link nào còn hiệu lực.</span>
+        <span className={`${ui.small} ${ui.muted}`}>Chưa có link</span>
       ) : null}
       {error ? <p className={ui.err} role="alert" style={{ margin: 0 }}>{error}</p> : null}
       {revoking ? (
         <DeleteConversationDialog
           title="Thu hồi link tham gia nhóm?"
           name={`Link …${revoking.codeHint}`}
-          description="Người chưa vào sẽ không dùng link này được nữa. Người đã vào nhóm vẫn ở lại."
+          description="Người đã vào nhóm vẫn ở lại."
           confirmLabel="Thu hồi"
           busyLabel="Đang thu hồi…"
           errorFallback="Không thu hồi được link."

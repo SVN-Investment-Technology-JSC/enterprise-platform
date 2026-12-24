@@ -80,7 +80,7 @@ describe('Màn Khách hàng của nhân viên (CustomerInbox)', () => {
     expect(screen.getByText('0903 ••• 218')).toBeTruthy();
   });
 
-  it('Mời khách (cùng hộp với khung chat): SĐT → QR, Gửi qua Zalo, Sao chép link (dùng 1 lần, 48 giờ); SĐT sai thì khoá nút', async () => {
+  it('Mời khách (cùng hộp với khung chat): SĐT → QR, Sao chép link, Tải mã QR (48 giờ); SĐT sai thì khoá nút', async () => {
     staffApi.capabilities.mockResolvedValue(caps());
     staffApi.inbox.mockResolvedValue({ items: [], unreadTotal: 0 });
     staffApi.quickInvite.mockResolvedValue({ outcome: 'created', path: '/savina/moi/abc', conversationId: 'c9', conversation: conv('c9', { title: '0903 123 218' }), zalo: 'off' });
@@ -96,8 +96,9 @@ describe('Màn Khách hàng của nhân viên (CustomerInbox)', () => {
     fireEvent.click(create);
     await waitFor(() => expect(staffApi.quickInvite).toHaveBeenCalledWith({ phone: '0903 123 218' }));
     const result = await screen.findByRole('dialog', { name: 'Mời 0903 123 218' });
-    expect(within(result).getByText('Mở được trên nhiều máy · 48 giờ')).toBeTruthy();
-    expect(within(result).getByRole('button', { name: /Gửi qua Zalo/ })).toBeTruthy();
+    expect(within(result).getByText('Hết hạn sau 48 giờ')).toBeTruthy();
+    expect(within(result).getByRole('button', { name: /Tải mã QR/ })).toBeTruthy();
+    expect(within(result).queryByRole('button', { name: /Zalo/ })).toBeNull();
     expect((within(result).getByLabelText('Link') as HTMLInputElement).value).toBe('connect.svndts.com/savina/moi/abc');
   });
 

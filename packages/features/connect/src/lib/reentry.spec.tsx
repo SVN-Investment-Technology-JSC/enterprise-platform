@@ -1,12 +1,12 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ConnectStaffCapabilities, StaffCustomer } from '@enterprise-platform/contracts-connect';
-import { quickInviteSubtitle } from './quick-invite';
-import { ReentryDialog } from './staff-contact';
+import { inviteSendStatus, quickInviteSubtitle } from './quick-invite';
+import { qrFileName, ReentryDialog, ResendDialog } from './staff-contact';
 
 jest.mock('qrcode', () => ({ __esModule: true, default: { toDataURL: () => Promise.resolve('data:image/png;base64,AA') } }));
 jest.mock('@enterprise-platform/shared-ui', () => ({ SearchableSelect: () => null, toast: Object.assign(jest.fn(), { success: jest.fn(), error: jest.fn() }) }));
-jest.mock('./connect-api', () => ({ staffApi: { reentryLink: jest.fn() } }));
+jest.mock('./connect-api', () => ({ staffApi: { reentryLink: jest.fn(), resendLink: jest.fn() } }));
 const { staffApi } = require('./connect-api') as { staffApi: Record<string, jest.Mock> };
 
 const caps = (over: Partial<ConnectStaffCapabilities> = {}) =>
@@ -15,23 +15,61 @@ const caps = (over: Partial<ConnectStaffCapabilities> = {}) =>
     canSendZalo: false, canCall: false, portalOrigin: 'https://connect.svndts.com', app: { name: 'SVN ERP', iosUrl: null, androidUrl: null, androidPackage: null }, tenantName: 'SAVINA', ...over,
   }) as ConnectStaffCapabilities;
 const customer = { id: 'cus-1', displayName: 'Chú Bảy', phone: '+84903123218', status: 'active', verification: 'verified', pending: false } as StaffCustomer;
+const zaloText = () => document.body.textContent?.match(/zalo/i) ?? null;
 
 describe('"Cấp lại link vào" cho khách đã vào (mất phiên, đổi máy, mất link)', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('mở hộp là cấp link dùng 1 lần (7 ngày) và hiện QR + link; chưa cấu hình Zalo OA thì không có nút gửi OA', async () => {
-    staffApi.reentryLink.mockResolvedValue({ code: 'abc', path: '/savina/moi/abc', expiresAt: '2026-12-27T00:00:00.000Z', zalo: 'off' });
+  it('mở hộp là cấp link dùng 1 lần và hiện QR + link + [Sao chép link] [Tải mã QR]; phụ đề chỉ còn hạn dùng; không nhắc Zalo; chưa bật gửi tự động thì không có nút gửi', async () => {
+    staffApi.reentryLink.mockResolvedValue({ code: 'abc', path: '/savina/moi/abc', shortCode: 'ABC-7K2Q', expiresAt: '2026-12-27T00:00:00.000Z', zalo: 'off' });
     render(<ReentryDialog customer={customer} caps={caps()} onClose={jest.fn()} />);
-    expect(screen.getByText('Dùng 1 lần · 7 ngày · vào lại đúng tài khoản cũ')).toBeTruthy();
+    expect(screen.getByText('Hết hạn sau 7 ngày')).toBeTruthy();
     expect(await screen.findByDisplayValue('connect.svndts.com/savina/moi/abc')).toBeTruthy();
     expect(staffApi.reentryLink).toHaveBeenCalledWith('cus-1');
-    expect(screen.queryByRole('button', { name: /Zalo OA/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /Sao chép link/ })).toBeTruthy();
+    expect(screen.getByText('ABC-7K2Q')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sao chép mã' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Gửi tới số của khách/ })).toBeNull();
+    expect(screen.queryByText(/quét bằng camera/)).toBeNull();
+    expect(zaloText()).toBeNull();
   });
 
-  it('Zalo OA đã cấu hình: nút gửi thẳng tới số của khách cấp link mới và gửi đúng link đó', async () => {
+  it('nút "Tải mã QR": tải đúng ảnh QR đang vẽ, tên tệp có tên khách + mã mời', async () => {
+    staffApi.reentryLink.mockResolvedValue({ code: 'abc', path: '/savina/moi/abc', shortCode: 'ABC-7K2Q', expiresAt: '', zalo: 'off' });
+    const clicked: Array<{ href: string; download: string }> = [];
+    const spy = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push({ href: this.href, download: this.download });
+    });
+    try {
+      render(<ReentryDialog customer={customer} caps={caps()} onClose={jest.fn()} />);
+      const download = await screen.findByRole('button', { name: /Tải mã QR/ });
+      await waitFor(() => expect((download as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(download);
+      expect(clicked).toEqual([{ href: 'data:image/png;base64,AA', download: 'qr-chu-bay-abc-7k2q.png' }]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('qrFileName: bỏ dấu, chữ thường, nối bằng gạch; thiếu hết thì qr-moi.png', () => {
+    expect(qrFileName('ANH THỌ KHÁCH DEMO', 'ABC-7K2Q')).toBe('qr-anh-tho-khach-demo-abc-7k2q.png');
+    expect(qrFileName('Đặng Văn Đức', null)).toBe('qr-dang-van-duc.png');
+    expect(qrFileName(null, undefined)).toBe('qr-moi.png');
+  });
+
+  it('Gửi lại link (khách chưa mở link): cùng bố cục, phụ đề chỉ còn "Hết hạn sau 48 giờ", không nút Zalo', async () => {
+    staffApi.resendLink.mockResolvedValue({ path: '/savina/moi/xyz', shortCode: null });
+    render(<ResendDialog customer={customer} caps={caps()} onClose={jest.fn()} />);
+    expect(screen.getByText('Hết hạn sau 48 giờ')).toBeTruthy();
+    expect(await screen.findByDisplayValue('connect.svndts.com/savina/moi/xyz')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Tải mã QR/ })).toBeTruthy();
+    expect(zaloText()).toBeNull();
+  });
+
+  it('công ty bật gửi tự động: nút "Gửi tới số của khách" cấp link mới và gửi đúng link đó (chữ trung tính)', async () => {
     staffApi.reentryLink.mockResolvedValueOnce({ code: 'abc', path: '/savina/moi/abc', expiresAt: '', zalo: 'off' }).mockResolvedValueOnce({ code: 'def', path: '/savina/moi/def', expiresAt: '', zalo: 'sent' });
     render(<ReentryDialog customer={customer} caps={caps({ canSendZalo: true })} onClose={jest.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: /Zalo OA/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Gửi tới số của khách/ }));
     await waitFor(() => expect(staffApi.reentryLink).toHaveBeenLastCalledWith('cus-1', true));
     expect(await screen.findByDisplayValue('connect.svndts.com/savina/moi/def')).toBeTruthy();
   });
@@ -42,9 +80,12 @@ describe('"Cấp lại link vào" cho khách đã vào (mất phiên, đổi má
     expect((await screen.findByRole('alert')).textContent).toMatch(/bị chặn/);
   });
 
-  it('hộp Mời khách: SĐT của khách đã vào trả link vào lại, dòng phụ nói rõ', () => {
-    expect(quickInviteSubtitle('reentry')).toBe('Khách đã vào: vào lại đúng tài khoản cũ · dùng 1 lần · 7 ngày');
-    expect(quickInviteSubtitle('relinked')).toBe('Link mới, link cũ hết hiệu lực · mở được nhiều máy · 48 giờ');
-    expect(quickInviteSubtitle('created')).toBe('Mở được trên nhiều máy · 48 giờ');
+  it('hộp Mời khách: phụ đề chỉ còn hạn dùng; câu báo máy chủ đã tự gửi viết trung tính', () => {
+    expect(quickInviteSubtitle('reentry')).toBe('Hết hạn sau 7 ngày');
+    expect(quickInviteSubtitle('relinked')).toBe('Hết hạn sau 48 giờ');
+    expect(quickInviteSubtitle('created')).toBe('Hết hạn sau 48 giờ');
+    expect(inviteSendStatus({ zalo: 'sent', outcome: 'created' }, '+84903123218')).toBe('Đã gửi lời mời tới 0903 123 218');
+    expect(inviteSendStatus({ zalo: 'failed', outcome: 'created' }, null)).toBe('Chưa tự gửi được, hãy sao chép link');
+    expect(inviteSendStatus({ zalo: 'off', outcome: 'created' }, null)).toBeNull();
   });
 });

@@ -42,7 +42,7 @@ describe('Link tham gia nhóm khách (lưu ở máy chủ qua API lời mời)',
     staffApi.createInvitation.mockResolvedValue({ invitation: link({ id: 'inv-9', codeHint: 'new9' }), code: 'xxxxnew9', path: '/savina/nhom/xxxxnew9' });
     staffApi.revokeInvitation.mockResolvedValue(undefined);
     render(<StaffGroupLinks conversationId="g1" caps={{ portalOrigin: 'https://connect.svndts.com' }} />);
-    expect(await screen.findByText('Chưa có link nào còn hiệu lực.')).toBeTruthy();
+    expect(await screen.findByText('Chưa có link')).toBeTruthy();
     fireEvent.change(comboWith('30 ngày'), { target: { value: '720' } });
     fireEvent.click(screen.getByRole('button', { name: /Tạo link tham gia/ }));
     await waitFor(() => expect(staffApi.createInvitation).toHaveBeenCalledWith({ kind: 'group', groupConversationId: 'g1', expiresInHours: 720, maxUses: null, label: 'Link tham gia nhóm' }));
