@@ -2000,6 +2000,9 @@ importers:
       '@enterprise-platform/contracts-connect':
         specifier: workspace:*
         version: link:../../contracts/connect
+      '@enterprise-platform/contracts-integration':
+        specifier: workspace:*
+        version: link:../../contracts/integration
       '@enterprise-platform/contracts-realtime':
         specifier: workspace:*
         version: link:../../contracts/realtime
