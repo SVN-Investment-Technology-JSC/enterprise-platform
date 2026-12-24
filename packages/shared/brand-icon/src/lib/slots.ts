@@ -333,22 +333,6 @@ export const ICON_SLOTS = [
     recommendedSize: 18,
   },
   {
-    id: 'profile.recovery-email',
-    group: 'shell',
-    label: 'Email cá nhân',
-    description: 'Dòng "Email cá nhân" (email nhận mật khẩu mới khi quên mật khẩu) ở trang Tài khoản của tôi trên web và mobile.',
-    colorMode: 'mono',
-    recommendedSize: 16,
-  },
-  {
-    id: 'auth.forgot-password',
-    group: 'shell',
-    label: 'Quên mật khẩu',
-    description: 'Liên kết hoặc màn "Quên mật khẩu" ở trang đăng nhập (mobile; web chỉ dùng chữ).',
-    colorMode: 'mono',
-    recommendedSize: 18,
-  },
-  {
     id: 'module.assistant',
     group: 'module',
     label: 'Trợ lý AI (phân hệ)',

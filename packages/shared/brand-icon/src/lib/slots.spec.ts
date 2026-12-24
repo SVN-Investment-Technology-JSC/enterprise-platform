@@ -37,8 +37,8 @@ describe('vị trí icon thương hiệu', () => {
   });
 
   it('email cá nhân và quên mật khẩu có vị trí icon riêng (đơn sắc, cùng mã cho web và mobile)', () => {
-    expect(getIconSlotMeta('profile.recovery-email')).toMatchObject({ group: 'shell', label: 'Email cá nhân', colorMode: 'mono', recommendedSize: 16 });
-    expect(getIconSlotMeta('auth.forgot-password')).toMatchObject({ group: 'shell', label: 'Quên mật khẩu', colorMode: 'mono' });
+    expect(getIconSlotMeta('profile.recovery-email')).toMatchObject({ group: 'account', label: 'Hồ sơ · Email cá nhân', colorMode: 'mono', recommendedSize: 16 });
+    expect(getIconSlotMeta('auth.forgot-password')).toMatchObject({ group: 'account', label: 'Đăng nhập · Quên mật khẩu', colorMode: 'mono' });
   });
 });
 
