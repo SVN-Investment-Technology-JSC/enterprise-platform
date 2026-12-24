@@ -3,7 +3,9 @@ import {
   MailNotConfiguredError,
   SmtpMailer,
   describeMailError,
+  formatFromHeader,
   isEmailAddress,
+  parseFromHeader,
   smtpConfigFromEnv,
   type MailTransport,
   type SmtpConfig,
@@ -82,13 +84,15 @@ describe('isEmailAddress', () => {
 describe('SmtpMailer', () => {
   it('chưa cấu hình: trạng thái configured=false, gửi thì báo lỗi rõ ràng', async () => {
     const mailer = new SmtpMailer(null, () => fakeTransport());
-    expect(mailer.configured).toBe(false);
-    expect(mailer.status()).toEqual({ configured: false });
-    await expect(mailer.send({ to: 'a@b.vn', subject: 's', text: 't' })).rejects.toBeInstanceOf(MailNotConfiguredError);
+    await expect(mailer.isConfigured()).resolves.toBe(false);
+    await expect(mailer.status()).resolves.toEqual({ configured: false });
+    const error = await mailer.send({ to: 'a@b.vn', subject: 's', text: 't' }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(MailNotConfiguredError);
+    expect((error as Error).message).toBe('Hệ thống chưa cấu hình email.');
   });
 
-  it('trạng thái không lộ tài khoản hay mật khẩu', () => {
-    const status = new SmtpMailer(CONFIG, () => fakeTransport()).status();
+  it('trạng thái không lộ tài khoản hay mật khẩu', async () => {
+    const status = await new SmtpMailer(CONFIG, () => fakeTransport()).status();
     expect(status).toEqual({
       configured: true,
       host: 'smtp.example.com',
@@ -133,16 +137,53 @@ describe('SmtpMailer', () => {
     const mailer = new SmtpMailer(CONFIG, () => fakeTransport(failure));
     const error = await mailer.send({ to: 'a@b.vn', subject: 's', text: 't' }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(MailDeliveryError);
-    expect((error as MailDeliveryError).message).toMatch(/SMTP_USER và SMTP_PASS/);
+    expect((error as MailDeliveryError).message).toMatch(/tài khoản và mật khẩu SMTP/);
     expect((error as MailDeliveryError).message).toMatch(/535 5\.7\.8/);
     expect((error as MailDeliveryError).code).toBe('EAUTH');
   });
 
-  it('không kết nối được máy chủ thư: báo kiểm SMTP_HOST, SMTP_PORT', async () => {
+  it('không kết nối được máy chủ thư: báo kiểm máy chủ, cổng', async () => {
     const down = fakeTransport(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ESOCKET' }));
     await expect(new SmtpMailer(CONFIG, () => down).send({ to: 'a@b.vn', subject: 's', text: 't' })).rejects.toThrow(
-      /SMTP_HOST, SMTP_PORT/,
+      /máy chủ, cổng/,
     );
+  });
+
+  it('nguồn động: đọc lại trước mỗi lần gửi, đổi máy chủ/tài khoản thì mở kết nối mới và đóng kết nối cũ, chỉ đổi người gửi thì dùng lại', async () => {
+    let config: SmtpConfig | null = null;
+    const first = { ...fakeTransport(), close: jest.fn() };
+    const second = fakeTransport();
+    const factory = jest.fn<MailTransport, [SmtpConfig]>().mockReturnValueOnce(first).mockReturnValueOnce(second);
+    const mailer = new SmtpMailer(async () => config, factory);
+    await expect(mailer.send({ to: 'a@b.vn', subject: 's', text: 't' })).rejects.toBeInstanceOf(MailNotConfiguredError);
+    config = CONFIG;
+    await expect(mailer.isConfigured()).resolves.toBe(true);
+    await mailer.send({ to: 'a@b.vn', subject: 's', text: 't' });
+    config = { ...CONFIG, from: 'Khác <khac@example.com>' };
+    await mailer.send({ to: 'a@b.vn', subject: 's', text: 't' });
+    expect(factory).toHaveBeenCalledTimes(1);
+    expect(first.sendMail.mock.calls[1]?.[0]).toMatchObject({ from: 'Khác <khac@example.com>' });
+    config = { ...CONFIG, pass: 'mat-khau-moi' };
+    await mailer.send({ to: 'a@b.vn', subject: 's', text: 't' });
+    expect(factory).toHaveBeenCalledTimes(2);
+    expect(factory.mock.calls[1]?.[0]).toMatchObject({ pass: 'mat-khau-moi' });
+    expect(first.close).toHaveBeenCalledTimes(1);
+    expect(second.sendMail).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('tiêu đề người gửi', () => {
+  it('ghép tên + địa chỉ, bỏ ký tự chèn tiêu đề; tên rỗng thì chỉ địa chỉ', () => {
+    expect(formatFromHeader('no-reply@svn.vn', 'SVN ERP')).toBe('"SVN ERP" <no-reply@svn.vn>');
+    expect(formatFromHeader('no-reply@svn.vn', ' Tên "xấu"\r\nBcc: <x@y.vn> ')).toBe('"Tên xấu Bcc: x@y.vn" <no-reply@svn.vn>');
+    expect(formatFromHeader('no-reply@svn.vn', '')).toBe('no-reply@svn.vn');
+    expect(formatFromHeader('no-reply@svn.vn', null)).toBe('no-reply@svn.vn');
+  });
+
+  it('tách SMTP_FROM dạng "Tên <địa chỉ>" hoặc chỉ địa chỉ', () => {
+    expect(parseFromHeader('SVN ERP <no-reply@svn.vn>')).toEqual({ address: 'no-reply@svn.vn', name: 'SVN ERP' });
+    expect(parseFromHeader('"SVN ERP" <no-reply@svn.vn>')).toEqual({ address: 'no-reply@svn.vn', name: 'SVN ERP' });
+    expect(parseFromHeader(' no-reply@svn.vn ')).toEqual({ address: 'no-reply@svn.vn', name: null });
   });
 });
 

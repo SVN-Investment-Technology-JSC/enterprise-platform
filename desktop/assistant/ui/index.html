@@ -1959,7 +1959,12 @@
       var account = el('div', { class: 'group' }, [el('h2', { text: 'Tài khoản' })]);
       account.appendChild(el('div', { class: 'account' }, [
         el('span', { class: 'avatar', text: initials(state.accountName) }),
-        el('span', { class: 'who' }, [el('strong', { text: state.accountName || 'Đã liên kết tài khoản' }), el('span', { text: 'Máy này đang nhận thông báo của tài khoản' })])
+        el('span', { class: 'who' }, [el('strong', { text: state.accountName || 'Đã liên kết tài khoản' })])
+      ]));
+      // Email cá nhân (nhận mật khẩu mới khi quên mật khẩu): trang Tài khoản của tôi trên trình duyệt, cùng màn với web.
+      account.appendChild(el('button', { class: 'row-btn', id: 'recoveryEmailRow', onclick: function () { post({ cmd: 'openAccount' }); } }, [
+        el('span', { html: ICONS.mail, style: 'display:contents' }),
+        el('span', { text: 'Email cá nhân' })
       ]));
       account.appendChild(el('button', { class: 'danger', id: 'unlinkBtn', text: 'Gỡ liên kết máy này', onclick: function () {
         if (!isMock && !window.confirm('Gỡ liên kết máy này? Danh sách thông báo trên máy sẽ bị xoá và bạn không còn nhận thông báo ở đây.')) return;
