@@ -159,7 +159,7 @@ describe('nguồn hội thoại ngoài (khách) trong khung chat: chưa đăng k
     };
     const list = screen.getByTestId('conversation-list');
     expect(list.textContent).toBe('+companyChị Mai Kháchnoi-bo');
-    expect(screen.getByRole('tab', { name: /Chat nội bộ/ }).textContent).toBe('Chat nội bộ5');
+    expect(screen.getByRole('tab', { name: /Tin nhắn/ }).textContent).toBe('Tin nhắn5');
     fireEvent.click(screen.getByRole('button', { name: 'Mời khách' }));
     expect(reload).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: /Chị Mai/ }));

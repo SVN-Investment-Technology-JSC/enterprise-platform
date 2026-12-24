@@ -64,7 +64,7 @@ import {
   viewableContentType,
   type OfficePreviewConverter,
 } from '@enterprise-platform/adapter-storage';
-import { isTenantAdmin, tenantActionHeld, type TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
+import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import type { TenantCoreAccess } from '@enterprise-platform/platform-identity';
 import {
   BadRequestException,
@@ -75,11 +75,19 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { writeChatSignal, writeChatSignals, writeConversationReadEvent, writeMentionEvent, writeMessageEvent, writeMessageRecalledEvent } from './chat-events.js';
+import { CHAT_SELF_SIGNAL_CONVERSATION_ID, writeChatSignal, writeChatSignals, writeConversationReadEvent, writeMentionEvent, writeMessageEvent, writeMessageRecalledEvent } from './chat-events.js';
 import { detectChatImage } from './chat-image.js';
 import { CHAT_MAX_LINKS_PER_MESSAGE, extractLinks } from './chat-links.js';
 import { ChatGroupService } from './chat-group.service.js';
-import { mayEditInfo, mayPin, mayPost } from './chat-group-policy.js';
+import {
+  effectiveGroupRole,
+  effectiveMembership,
+  mayEditCompanyIdentity,
+  mayEditInfo,
+  mayManageCompany,
+  mayPin,
+  mayPost,
+} from './chat-group-policy.js';
 import * as groupStore from './chat-group.store.js';
 import * as store from './chat.store.js';
 import {
@@ -143,7 +151,10 @@ export type ChatDatabases = Pick<TenantCoreAccess, 'pool' | 'transaction'>;
 
 interface Access {
   readonly conversation: ConversationRecord;
+  /** Thành viên với vai trò HIỆU LỰC (nhóm chung: người có quyền quản lý cuộc chung được coi như phó nhóm, xem `effectiveMembership`). */
   readonly member: MembershipRecord | null;
+  /** Vai trò lưu trong DB (trước khi nâng), để kiểm việc chỉ trưởng nhóm thật mới làm được. */
+  readonly storedRole: MembershipRecord['role'] | null;
 }
 
 function uuid(value: unknown, field: string): string {
@@ -157,24 +168,25 @@ function uuidList(value: unknown, field: string): string[] {
   return [...new Set(value.map((item) => uuid(item, field)))];
 }
 
-/** Quyền quản lý cuộc chung toàn công ty (đổi ảnh đại diện, tên). Quản trị tenant có đủ mọi quyền, như các dịch vụ core khác. */
-export const CHAT_COMPANY_MANAGE_ACTION = 'core.chat.company.manage';
-
-function mayManageCompany(principal: TenantUserPrincipal): boolean {
-  return (
-    isTenantAdmin(principal.roles) ||
-    principal.permissions.includes('tenant.manage') ||
-    tenantActionHeld(principal.permissions, CHAT_COMPANY_MANAGE_ACTION)
-  );
-}
-
 function requireCompanyManage(principal: TenantUserPrincipal, what: string): void {
   if (!mayManageCompany(principal)) throw new ForbiddenException(`Bạn không có quyền ${what} của cuộc trò chuyện chung toàn công ty.`);
 }
 
-/** Cuộc chung: người xem biết có được đổi ảnh/tên không (giao diện không phải đoán quyền). Nhóm và 1-1 giữ nguyên. */
+/**
+ * Cuộc chung: người xem biết có được đổi ảnh/tên không (giao diện không phải đoán quyền). Nhóm chung (`companyWide`): thêm vai trò hiệu
+ * lực (người có quyền quản lý cuộc chung là thành viên thường thì `myRole` = 'deputy') và `canManage` (quyền đó hoặc trưởng nhóm).
+ * Nhóm thường và 1-1 giữ nguyên.
+ */
 function withManage(principal: TenantUserPrincipal, view: ChatConversationView): ChatConversationView {
-  return view.kind === 'company' ? { ...view, canManage: mayManageCompany(principal) } : view;
+  if (view.kind === 'company') return { ...view, canManage: mayManageCompany(principal) };
+  if (view.kind === 'group' && view.companyWide) {
+    return {
+      ...view,
+      myRole: view.myRole ? effectiveGroupRole(principal, { companyWide: true }, view.myRole) : view.myRole,
+      canManage: mayEditCompanyIdentity(principal, view.myRole),
+    };
+  }
+  return view;
 }
 
 function cleanTitle(value: unknown): string {
@@ -269,8 +281,6 @@ const MAP_LIMIT_PER_MINUTE = 120;
 export class ChatService {
   private readonly mapWindows = new Map<string, { start: number; count: number }>();
 
-  /** Id cuộc chung toàn công ty theo tenant (khỏi ghi DB ở mỗi lần tải danh sách). */
-  private readonly companyIds = new Map<string, string>();
   /** Tenant đã chạy migration 0022 chưa (kiểm bằng information_schema, xem `prefsReady`). */
   private readonly prefsColumns = new Map<string, { ready: boolean; checkedAt: number }>();
   /** Tenant đã chạy migration 0049 (cài đặt chat theo người) chưa; xem `settingsReady`. */
@@ -310,14 +320,12 @@ export class ChatService {
    * và báo cho người gửi ở các cuộc nhỏ.
    */
   async conversations(principal: TenantUserPrincipal): Promise<ChatConversationList> {
-    await this.ensureCompany(principal);
     await this.markDeliveredAndSignal(principal, null);
     const items = (await store.listConversations(await this.databases.pool(principal.tenantId), principal.userId)).map((view) => withManage(principal, view));
     return { items, unreadTotal: unreadTotal(items) };
   }
 
   async unread(principal: TenantUserPrincipal): Promise<ChatUnreadSummary> {
-    await this.ensureCompany(principal);
     const items = await store.listConversations(await this.databases.pool(principal.tenantId), principal.userId);
     return { unreadTotal: unreadTotal(items) };
   }
@@ -354,8 +362,13 @@ export class ChatService {
     });
   }
 
+  /**
+   * GET conversations/company, giữ cho client cũ: KHÔNG còn tự tạo cuộc chung. Trả nhóm chung toàn công ty (`companyWide`) mà người gọi
+   * đang là thành viên (tenant chưa chạy migration 0080: cuộc 'company' cũ); không có thì 404 như mọi cuộc người ngoài không thấy.
+   */
   async company(principal: TenantUserPrincipal): Promise<ChatConversationView> {
-    const record = await this.ensureCompany(principal);
+    const record = await store.findCompanyConversation(await this.databases.pool(principal.tenantId), principal.userId);
+    if (!record) throw new NotFoundException('Không tìm thấy cuộc trò chuyện chung toàn công ty.');
     return this.conversation(principal, record.id);
   }
 
@@ -412,7 +425,7 @@ export class ChatService {
           }
         } else {
           if (access.conversation.kind !== 'group') throw new BadRequestException('Chỉ đổi được tên nhóm.');
-          await this.requireEditInfo(db, access);
+          await this.requireEditInfo(db, principal, access);
           const title = cleanTitle(input.title);
           if (title !== access.conversation.title) {
             await store.setTitle(db, id, title);
@@ -558,7 +571,7 @@ export class ChatService {
     const removed = await this.databases.transaction(principal.tenantId, async (db) => {
       const access = await this.requireAccess(db, principal, id, true);
       this.requireAvatarTarget(principal, access.conversation.kind, 'đặt');
-      await this.requireEditInfo(db, access);
+      await this.requireEditInfo(db, principal, access);
       avatarCandidate(await store.findAttachment(db, target), id, principal);
       const previous = access.conversation.avatarAttachmentId;
       if (previous === target) return [];
@@ -593,7 +606,7 @@ export class ChatService {
     const removed = await this.databases.transaction(principal.tenantId, async (db) => {
       const access = await this.requireAccess(db, principal, id, true);
       this.requireAvatarTarget(principal, access.conversation.kind, 'gỡ');
-      await this.requireEditInfo(db, access);
+      await this.requireEditInfo(db, principal, access);
       const previous = access.conversation.avatarAttachmentId;
       if (!previous) return [];
       await store.setGroupAvatar(db, id, null);
@@ -826,9 +839,8 @@ export class ChatService {
     await this.databases.transaction(principal.tenantId, async (db) => {
       if (!(await this.settingsReady(db, principal.tenantId))) throw prefsUnavailable();
       await store.writeUserSettings(db, principal.userId, { hideReadReceipts });
-      // Đồng bộ các thiết bị khác của chính người này: dùng cuộc chung làm mốc vì cài đặt không thuộc cuộc nào (như tên gợi nhớ).
-      const company = await store.ensureCompanyConversation(db, principal.userId);
-      await this.signalSelf(db, principal, company.id);
+      // Đồng bộ các thiết bị khác của chính người này: cài đặt không thuộc cuộc nào (như tên gợi nhớ) nên dùng mã mốc cố định.
+      await this.signalSelf(db, principal, CHAT_SELF_SIGNAL_CONVERSATION_ID);
     });
     return { hideReadReceipts };
   }
@@ -1311,16 +1323,6 @@ export class ChatService {
     }
   }
 
-  private async ensureCompany(principal: TenantUserPrincipal): Promise<ConversationRecord> {
-    const pool = await this.databases.pool(principal.tenantId);
-    const cached = this.companyIds.get(principal.tenantId);
-    const known = cached ? await store.findConversation(pool, cached) : null;
-    if (known) return known;
-    const record = await store.ensureCompanyConversation(pool, principal.userId);
-    this.companyIds.set(principal.tenantId, record.id);
-    return record;
-  }
-
   /**
    * Quyền vào một cuộc trò chuyện: cuộc chung toàn công ty là của mọi người; 1-1 và nhóm phải đang là thành viên.
    * Người ngoài nhận "không tìm thấy" để không lộ cuộc trò chuyện có tồn tại.
@@ -1455,12 +1457,21 @@ export class ChatService {
     if (!conversation) throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
     const member = await store.membershipOf(db, conversationId, principal.userId);
     if (conversation.kind !== 'company' && (!member || member.leftAt)) throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
-    return { conversation, member };
+    return { conversation, member: effectiveMembership(principal, conversation, member), storedRole: member?.role ?? null };
   }
 
-  /** Nhóm: đổi tên/ảnh theo thiết lập nhóm (trưởng/phó nhóm luôn được). Cuộc chung đã kiểm bằng quyền quản lý. */
-  private async requireEditInfo(db: ChatDb, access: Access): Promise<void> {
+  /**
+   * Nhóm: đổi tên/ảnh theo thiết lập nhóm (trưởng/phó nhóm luôn được). Nhóm chung toàn công ty: chỉ người có quyền quản lý cuộc chung
+   * hoặc trưởng nhóm, bất kể thiết lập. Cuộc 'company' cũ đã kiểm bằng quyền quản lý.
+   */
+  private async requireEditInfo(db: ChatDb, principal: TenantUserPrincipal, access: Access): Promise<void> {
     if (access.conversation.kind !== 'group') return;
+    if (access.conversation.companyWide) {
+      if (!mayEditCompanyIdentity(principal, access.storedRole)) {
+        throw new ForbiddenException('Chỉ trưởng nhóm hoặc người có quyền quản lý cuộc trò chuyện chung mới đổi được tên và ảnh của nhóm chung công ty.');
+      }
+      return;
+    }
     if (!mayEditInfo(access.member?.role, await groupStore.readGroupSettings(db, access.conversation.id))) {
       throw new ForbiddenException('Trưởng nhóm chỉ cho phép trưởng nhóm và phó nhóm đổi tên và ảnh nhóm.');
     }

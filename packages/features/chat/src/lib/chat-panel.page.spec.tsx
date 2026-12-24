@@ -88,14 +88,14 @@ describe('ChatPanel dạng trang (/desktop/chat)', () => {
     setWidth(800);
   });
 
-  it('không có tiêu đề nổi, nút đóng hay thanh xin quyền thông báo; hai tab mang tên Chat nội bộ / Chat công việc kèm số chưa đọc', () => {
+  it('không có tiêu đề nổi, nút đóng hay thanh xin quyền thông báo; hai tab mang tên Tin nhắn / Chat công việc kèm số chưa đọc', () => {
     mockChat.value = chat({ unreadMessages: 4, unreadWork: 120 });
     render(<ChatPanel variant="page" />);
     expect(screen.queryByRole('button', { name: 'Đóng khung chat' })).toBeNull();
     expect(screen.queryByText(/Nhận thông báo Windows/)).toBeNull();
-    expect(screen.getByRole('main', { name: 'Chat nội bộ' })).toBeTruthy();
+    expect(screen.getByRole('main', { name: 'Tin nhắn' })).toBeTruthy();
     const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Chat nội bộ4', 'Chat công việc99+']);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Tin nhắn4', 'Chat công việc99+']);
     fireEvent.click(tabs[1] as HTMLElement);
     expect(mockChat.value['setTab']).toHaveBeenCalledWith('work');
   });
@@ -200,7 +200,7 @@ describe('ChatPanel dạng trang (/desktop/chat)', () => {
       expect(screen.queryByRole('tab', { name: /Trợ lý AI/ })).toBeNull();
     });
 
-    it('có phân hệ: tab cạnh Chat nội bộ/Công việc, bấm thì chọn tab assistant', () => {
+    it('có phân hệ: tab cạnh Tin nhắn/Công việc, bấm thì chọn tab assistant', () => {
       mockAssistantAvailable = true;
       const setTab = jest.fn();
       mockChat.value = chat({ setTab });

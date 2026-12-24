@@ -7,7 +7,7 @@ import {
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
 import { BadRequestException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import * as aliases from './chat-alias.store.js';
-import { writeChatSignal } from './chat-events.js';
+import { CHAT_SELF_SIGNAL_CONVERSATION_ID, writeChatSignal } from './chat-events.js';
 import * as store from './chat.store.js';
 import type { ChatDatabases } from './chat.service.js';
 
@@ -67,13 +67,12 @@ export class ChatAliasService {
         if (!target) throw new NotFoundException('Người này không còn hoạt động.');
         if (alias) await aliases.upsertAlias(db, principal.userId, targetId, alias);
         else await aliases.deleteAlias(db, principal.userId, targetId);
-        // Đồng bộ các thiết bị khác của chính người này: dùng cuộc chung làm mốc vì tên gợi nhớ không thuộc cuộc nào.
-        const company = await store.ensureCompanyConversation(db, principal.userId);
+        // Đồng bộ các thiết bị khác của chính người này: tên gợi nhớ không thuộc cuộc nào nên dùng mã mốc cố định.
         await writeChatSignal(
           db,
           {
             tenantId: principal.tenantId,
-            conversationId: company.id,
+            conversationId: CHAT_SELF_SIGNAL_CONVERSATION_ID,
             messageId: null,
             change: 'prefs.changed',
             actorUserId: principal.userId,
