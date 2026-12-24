@@ -7,6 +7,7 @@ import QRCode from 'qrcode';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { staffApi } from './connect-api';
 import { Avatar, copyText, Dialog, Hint, useQr } from './ui-parts';
+import { ConnectIcon } from './connect-icon';
 import { MessageSettingsSection } from './message-settings';
 import { StaffCallSettingsSection } from './meetings/staff-call-settings';
 import ui from './ui.module.css';
@@ -158,10 +159,10 @@ export function LinkActions({ link, shortCode, fileName }: { link: string; short
       <input className={ui.input} readOnly value={link.replace(/^https?:\/\//, '')} aria-label="Link" onFocus={(e) => e.currentTarget.select()} style={{ fontSize: 12, textAlign: 'center' }} />
       <div className={ui.actions} style={{ width: '100%' }}>
         <button type="button" className={`${ui.btn} ${ui.primary}`} onClick={() => void copyText(link).then((ok) => notify(ok ? 'Đã sao chép link' : 'Không sao chép được', ok ? 'success' : 'error'))}>
-          <Copy size={16} /> Sao chép link
+          <ConnectIcon slot="connect.action.copy-link" icon={Copy} /> Sao chép link
         </button>
         <button type="button" className={ui.btn} disabled={!qr} onClick={() => { if (qr) downloadQr(qr, fileName); }}>
-          <Download size={16} /> Tải mã QR
+          <ConnectIcon slot="connect.action.qr-download" icon={Download} /> Tải mã QR
         </button>
       </div>
     </div>

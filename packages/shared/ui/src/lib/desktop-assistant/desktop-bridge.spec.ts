@@ -102,6 +102,15 @@ describe('cầu nối trợ lý: tham số trang', () => {
     expect(parseChatLocation(search)).toEqual({ target: { tab: 'work', work: W }, embed: true, expired: false });
     expect(chatSearch({ tab: 'internal' }, false)).toBe('?tab=internal');
   });
+
+  it('tab con Khách hàng: ?segment=customers mở hội thoại KHÁCH (không đưa mã vào target nội bộ); khu=1 là khu của bản trợ lý cũ', () => {
+    expect(parseChatLocation(`?tab=internal&segment=customers&conversation=${C}&embed=1`)).toEqual({ target: { tab: 'internal' }, embed: true, expired: false, customers: { conversation: C } });
+    expect(parseChatLocation('?segment=customers&khu=1')).toEqual({ target: { tab: 'internal' }, embed: false, expired: false, customers: {}, pane: true });
+    expect(parseChatLocation('?segment=customers&conversation=x').customers).toEqual({});
+    const search = chatSearch({ tab: 'internal', conversation: C }, true, true);
+    expect(search).toBe(`?tab=internal&conversation=${C}&segment=customers&embed=1`);
+    expect(parseChatLocation(search).customers).toEqual({ conversation: C });
+  });
 });
 
 describe('cầu nối trợ lý: phân loại liên kết', () => {

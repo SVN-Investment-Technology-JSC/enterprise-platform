@@ -67,7 +67,7 @@ pub struct PanelWindow {
     mnt: Option<WebView>,
     rep: Option<WebView>,
     mail: Option<WebView>,
-    /// Khách hàng (SVN Connect, ứng dụng lõi `/customers`).
+    /// Khách hàng (ERP Connect, ứng dụng lõi `/customers`).
     cust: Option<WebView>,
     /// Bit i (thứ tự `docs, meet, cal, req, proj, procs, soc, corr, crm, fin, inv, mnt, rep, mail, cust`) = khu i đang ở mức bộ nhớ thấp (đang ẩn). Chỉ đổi mức khi trạng thái đổi, không gọi mỗi lần dàn lại.
     low_mask: std::cell::Cell<u32>,

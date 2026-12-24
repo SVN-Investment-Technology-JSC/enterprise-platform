@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 /**
  * Tab con của cột danh sách trong tab Tin nhắn khi có nguồn hội thoại ngoài (ERP Connect): "Nội bộ" (đồng nghiệp, nhóm, cuộc chung) và "Khách hàng"
@@ -26,12 +26,29 @@ function saveListSegment(segment: ChatListSegment): void {
   }
 }
 
+const SEGMENT_EVENT = 'ep-chat:list-segment';
+
+/** Chọn tab con từ nơi khác (liên kết `#chat/khach`, đường cũ `/customers`): lưu cho lần dựng sau và báo khung đang dựng đổi ngay. */
+export function requestListSegment(segment: ChatListSegment): void {
+  if (typeof window === 'undefined') return;
+  saveListSegment(segment);
+  window.dispatchEvent(new CustomEvent<ChatListSegment>(SEGMENT_EVENT, { detail: segment }));
+}
+
 /** Tab con đang chọn, nhớ giữa các lần mở trên máy này (đọc ngay lúc dựng để lần mở đầu không lỡ mở cuộc nội bộ khi đang nhớ tab Khách hàng). */
 export function useListSegment() {
   const [segment, setSegment] = useState<ChatListSegment>(readListSegment);
   const change = useCallback((next: ChatListSegment) => {
     setSegment(next);
     saveListSegment(next);
+  }, []);
+  useEffect(() => {
+    const onRequest = (event: Event) => {
+      const next = (event as CustomEvent<ChatListSegment>).detail;
+      if (next === 'internal' || next === 'customers') setSegment(next);
+    };
+    window.addEventListener(SEGMENT_EVENT, onRequest);
+    return () => window.removeEventListener(SEGMENT_EVENT, onRequest);
   }, []);
   return [segment, change] as const;
 }

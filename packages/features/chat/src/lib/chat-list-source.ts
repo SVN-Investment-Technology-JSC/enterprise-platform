@@ -96,7 +96,18 @@ export interface ChatListSource {
    * `onItems`. Số chưa đọc của các mục (trừ mục đã tắt thông báo) cộng vào chấm đỏ của biểu tượng chat; số chưa đọc của một mục tăng thì trang báo tin mới như chat
    * nội bộ. `version` tăng = tải lại ngay (sau khi mời khách, đọc tin...).
    */
-  readonly Loader: ComponentType<{ readonly onItems: (items: readonly ChatListItem[]) => void; readonly version: number; readonly me: ChatListViewer }>;
+  readonly Loader: ComponentType<{
+    readonly onItems: (items: readonly ChatListItem[]) => void;
+    readonly version: number;
+    readonly me: ChatListViewer;
+    /**
+     * Danh sách đang XEM theo bộ lọc của nguồn (`Filter`), khác `onItems` (mục của mình: chấm đỏ, báo tin mới). `null` = xem đúng các mục của `onItems`.
+     * Ví dụ ERP Connect: bộ lọc "Chờ nhận" / "Tất cả" / "Đã xong" hiện hội thoại không phải của mình nhưng không cộng vào chấm đỏ.
+     */
+    readonly onView?: (items: readonly ChatListItem[] | null) => void;
+  }>;
+  /** Bộ lọc gọn đầu tab Khách hàng (vd. Của tôi | Chờ nhận | Tất cả | Đã xong); nguồn tự giữ lựa chọn và báo danh sách qua `Loader.onView`. */
+  readonly Filter?: ComponentType<{ readonly me: ChatListViewer; readonly onChanged: () => void }>;
   /** Nút ở thanh công cụ của danh sách (ví dụ "Mời khách"). `onOpen` mở một mục; `onChanged` xin tải lại danh sách. */
   readonly Toolbar?: ComponentType<{ readonly onOpen: (id: string) => void; readonly onChanged: () => void; readonly me: ChatListViewer }>;
   /**

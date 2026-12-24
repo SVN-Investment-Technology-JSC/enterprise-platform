@@ -29,6 +29,7 @@ import { GroupW3Sections, inviteTraceLine, StaffInvitePending, useStaffInviteTra
 import { StaffGroupLinks } from './staff-group-manage';
 import { SharedSections } from './shared-sections';
 import { GroupDialog, PersonPicker, ReentryDialog, ResendDialog, SHARE_LABELS } from './staff-contact';
+import { ConnectIcon } from './connect-icon';
 import { Avatar, copyText, maskPhone } from './ui-parts';
 import ui from './ui.module.css';
 import { WorkTicketSection } from './work/work-ticket';
@@ -175,17 +176,17 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
         {quick ? (
           <ChatInfoQuickRow label="Thao tác với khách">
             {canInviteColleague ? (
-              <ChatInfoQuick icon={<UserPlus />} title={SHARE_CHAT_HINT} onClick={() => setPicker('colleague')}>
+              <ChatInfoQuick icon={<ConnectIcon slot="connect.action.handover" icon={UserPlus} />} title={SHARE_CHAT_HINT} onClick={() => setPicker('colleague')}>
                 Giao trao đổi
               </ChatInfoQuick>
             ) : null}
             {canAssign ? (
-              <ChatInfoQuick icon={<ArrowRightLeft />} onClick={() => setPicker('owner')}>
+              <ChatInfoQuick icon={<ConnectIcon slot="connect.action.transfer" icon={ArrowRightLeft} />} onClick={() => setPicker('owner')}>
                 {conversation.assignedUserId ? 'Chuyển phụ trách' : 'Giao phụ trách'}
               </ChatInfoQuick>
             ) : null}
             {canGroup ? (
-              <ChatInfoQuick icon={<UsersRound />} onClick={() => setGrouping(true)}>
+              <ChatInfoQuick icon={<ConnectIcon slot="connect.action.create-group" icon={UsersRound} />} onClick={() => setGrouping(true)}>
                 Tạo nhóm
               </ChatInfoQuick>
             ) : null}
@@ -195,7 +196,7 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
               </ChatInfoQuick>
             ) : null}
             {canReentry ? (
-              <ChatInfoQuick icon={<KeyRound />} title={REENTRY_HINT} onClick={() => setReentry(true)}>
+              <ChatInfoQuick icon={<ConnectIcon slot="connect.action.relink" icon={KeyRound} />} title={REENTRY_HINT} onClick={() => setReentry(true)}>
                 Cấp lại link
               </ChatInfoQuick>
             ) : null}

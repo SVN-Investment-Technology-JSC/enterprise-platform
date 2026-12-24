@@ -88,14 +88,14 @@ describe('ChatPanel dạng trang (/desktop/chat)', () => {
     setWidth(800);
   });
 
-  it('không có tiêu đề nổi, nút đóng hay thanh xin quyền thông báo; hai tab mang tên Tin nhắn / Chat công việc kèm số chưa đọc', () => {
+  it('không có tiêu đề nổi, nút đóng hay thanh xin quyền thông báo; hai tab mang tên Chat / Chat công việc kèm số chưa đọc', () => {
     mockChat.value = chat({ unreadMessages: 4, unreadWork: 120 });
     render(<ChatPanel variant="page" />);
     expect(screen.queryByRole('button', { name: 'Đóng khung chat' })).toBeNull();
     expect(screen.queryByText(/Nhận thông báo Windows/)).toBeNull();
-    expect(screen.getByRole('main', { name: 'Tin nhắn' })).toBeTruthy();
+    expect(screen.getByRole('main', { name: 'Chat' })).toBeTruthy();
     const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Tin nhắn4', 'Chat công việc99+']);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Chat4', 'Chat công việc99+']);
     fireEvent.click(tabs[1] as HTMLElement);
     expect(mockChat.value['setTab']).toHaveBeenCalledWith('work');
   });
@@ -125,9 +125,9 @@ describe('ChatPanel dạng trang (/desktop/chat)', () => {
   it('khung nổi trên web giữ nguyên: tiêu đề, nút đóng, nhãn tab cũ', () => {
     mockChat.value = chat({ unreadMessages: 1 });
     render(<ChatPanel hidden={false} />);
-    expect(screen.getByRole('dialog', { name: 'Cổng chat nội bộ' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Chat' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Đóng khung chat' })).toBeTruthy();
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Tin nhắn1', 'Dự án & Công việc']);
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Chat1', 'Dự án & Công việc']);
   });
 
   it('khung nổi cũng có thanh kéo giữa hai cột (đặt bề rộng qua biến CSS), bố cục hai cột chỉ khi màn hình đủ rộng', () => {

@@ -1256,7 +1256,7 @@ function moduleLabel(module: NotificationRecord['module']): string {
     social: 'Mạng nội bộ',
     crm: 'Kinh doanh',
     correspondence: 'Văn thư',
-    chat: 'Chat nội bộ',
+    chat: 'Chat',
     calendar: 'Lịch biểu',
     mail: 'Mail',
     app: 'Ứng dụng di động',

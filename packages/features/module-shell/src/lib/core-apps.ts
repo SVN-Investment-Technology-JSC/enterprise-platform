@@ -1,6 +1,8 @@
 /**
  * Ứng dụng lõi: chức năng chung của hệ thống có trang riêng nhưng không phải phân hệ (không có entitlement, không có
- * trong `module_registry`, không có trong ma trận phân quyền theo phân hệ). Hiện có Lịch biểu, Báo cáo và Mail.
+ * trong `module_registry`, không có trong ma trận phân quyền theo phân hệ). Hiện có Lịch biểu, Báo cáo và Mail. Khách hàng (ERP Connect) không còn là ứng dụng
+ * lõi có trang riêng: làm việc với khách ở khung Tin nhắn › tab Khách hàng (trang `/customers` cũ chỉ còn chuyển hướng); ô icon `module.connect` vẫn giữ
+ * trong danh mục ô icon để cấu hình đã lưu không lỗi.
  *
  * Danh sách này được nối vào CUỐI danh mục phân hệ ở mọi nơi hiện ứng dụng (lưới "Tìm phân hệ", "Ứng dụng đang dùng" của
  * thanh bên, tìm nhanh), nên người dùng luôn thấy các phân hệ trước rồi mới tới ứng dụng lõi. `launchUrl` là đường dẫn
@@ -47,15 +49,6 @@ export const CORE_APPS: readonly CoreApp[] = [
     icon: 'ML',
     entitlementStatus: 'active',
     requiredAction: 'mail.use',
-  },
-  {
-    key: 'connect',
-    name: 'Khách hàng',
-    description: 'Chat với khách hàng (ERP Connect): mời bằng link hoặc QR, nhận khách, trả lời, đánh dấu xong',
-    launchUrl: '/customers',
-    icon: 'KH',
-    entitlementStatus: 'active',
-    requiredAction: 'connect.inbox.view',
   },
 ];
 

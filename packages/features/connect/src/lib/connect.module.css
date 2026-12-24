@@ -117,3 +117,12 @@
 .settingRow input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--c-brand); }
 .iconBtn:disabled { opacity: 0.45; cursor: not-allowed; }
 .memberMoreGap { width: 28px; flex: none; }
+
+/* ------- Bộ lọc tab Khách hàng của khung Chat (Của tôi | Chờ nhận | Tất cả | Đã xong): một hàng, chia đều, gạch chân màu nhấn như tab con của chat ------- */
+.filterBar { display: flex; flex-shrink: 0; gap: 2px; margin: 6px 10px 2px; border-bottom: 1px solid var(--ept-neutral-200, #e5e7eb); }
+.filterTab { display: inline-flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: 4px; min-width: 0; height: 30px; margin-bottom: -1px; padding: 0 4px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ept-neutral-500, #64748b); font: inherit; font-size: var(--fs-small, 13px); font-weight: 600; cursor: pointer; }
+.filterTab:hover { color: var(--ept-neutral-800, #1f2937); }
+.filterTab[aria-selected='true'] { border-bottom-color: var(--ept-accent-strong, #d9ab00); color: var(--ept-neutral-900, #18181b); }
+.filterTab:focus-visible { outline: 2px solid var(--ept-accent-strong, #d9ab00); outline-offset: -2px; border-radius: 6px; }
+.filterLabel { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
+.filterCount { flex-shrink: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 9999px; background: var(--ept-danger-500, #dc2626); color: #ffffff; font-size: 10.5px; font-style: normal; font-weight: 700; line-height: 16px; text-align: center; }

@@ -161,7 +161,6 @@ describe('Connect trong danh sách chat nội bộ', () => {
     render(<ConnectChatListThread id="k1" meId={ME} onBack={onBack} onChanged={jest.fn()} />);
     const thread = await screen.findByTestId('thread');
     expect(await within(thread).findByText('Chị Mai')).toBeTruthy();
-    expect(within(thread).getByText('Khách')).toBeTruthy();
     expect(within(thread).getByText('Chưa mở link mời')).toBeTruthy();
     expect(within(thread).queryByRole('button', { name: 'Gọi thoại' })).toBeNull();
     fireEvent.click(await within(thread).findByRole('button', { name: 'Link mời' }));

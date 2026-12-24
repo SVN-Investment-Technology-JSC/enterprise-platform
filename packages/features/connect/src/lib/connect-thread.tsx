@@ -30,6 +30,7 @@ import {
   type SearchPage,
 } from '@enterprise-platform/feature-chat';
 import { Bell, BellOff, CalendarDays, Check, Lock, MessageCircle, Mic, PanelRight, Phone, Presentation, Search, Square, Video } from 'lucide-react';
+import { ConnectIcon } from './connect-icon';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Attachment, downloadConnectFile } from './attachment';
 import { ConnectCallCard } from './call/connect-call-card';
@@ -771,10 +772,10 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
       {onCall && !dissolved && !groupCallsOff ? (
         <>
           <ChatIconButton label="Gọi thoại" onClick={() => onCall('voice', title)}>
-            <Phone aria-hidden="true" />
+            <ConnectIcon slot="connect.portal.call" icon={Phone} size={18} />
           </ChatIconButton>
           <ChatIconButton label="Gọi video" onClick={() => onCall('video', title)}>
-            <Video aria-hidden="true" />
+            <ConnectIcon slot="connect.portal.video" icon={Video} size={18} />
           </ChatIconButton>
         </>
       ) : null}
@@ -951,7 +952,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
                   {voice.recording ? <Square aria-hidden="true" /> : <Mic aria-hidden="true" />}
                 </ChatIconButton>
             }
-            placeholder="Nhắn tin, gõ # để gắn đơn…"
+            placeholder="Nhắn tin…"
             ariaLabel="Nhập tin nhắn"
           />
           </ComposerTriggerZone>

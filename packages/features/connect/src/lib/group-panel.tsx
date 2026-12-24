@@ -9,6 +9,7 @@ import { createGroupApi, staffApi, type ConnectBackend, type GroupInfo } from '.
 import styles from './connect.module.css';
 import { PersonPicker } from './staff-contact';
 import { AddCustomersDialog } from './staff-group-manage';
+import { ConnectIcon } from './connect-icon';
 import { Avatar } from './ui-parts';
 
 type GroupMember = GroupInfo['members'][number];
@@ -168,7 +169,7 @@ export function GroupPanel({ kind, conversationId, meId, people, backend, onChan
                   aria-expanded={menu?.member.userId === m.userId}
                   onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ member: m, x: r.right - 4, y: r.bottom + 2 }); }}
                 >
-                  <MoreHorizontal size={16} aria-hidden="true" />
+                  <ConnectIcon slot="connect.member.menu" icon={MoreHorizontal} />
                 </button>
               ) : <span className={styles.memberMoreGap} aria-hidden="true" />}
             </li>
