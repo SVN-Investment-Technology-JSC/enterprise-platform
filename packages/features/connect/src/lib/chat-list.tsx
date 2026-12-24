@@ -215,13 +215,21 @@ export function ConnectInviteButton({ onOpen, onChanged, meName }: { readonly on
   );
 }
 
+const MORE_BUTTON_STYLE = { width: 36, height: 36, display: 'inline-grid', placeItems: 'center', flex: 'none', border: 0, borderRadius: 8, background: 'transparent', color: 'var(--ept-neutral-600, #475569)', cursor: 'pointer', padding: 0 } as const;
+
 type MoreDialog = 'group' | 'saved' | 'quick-replies' | 'links' | 'settings' | 'promotions';
 
 /**
  * Nút "⋯" cạnh "Mời khách" ở tab Khách hàng: các chức năng của trang Khách hàng cũ (Tạo nhóm khách, Tin nhắn đã lưu, Mẫu trả lời nhanh, Liên kết từ chat,
  * Cài đặt Khách hàng, Thông báo khuyến mãi). Mục nào không có quyền thì ẩn; không còn mục nào thì không có nút.
  */
-export function ConnectCustomerMoreButton({ meId, onOpen, onChanged }: { readonly meId: string; readonly onOpen: (id: string) => void; readonly onChanged: () => void }) {
+export function ConnectCustomerMoreButton({ meId, onOpen, onChanged, extraItems = [] }: {
+  readonly meId: string;
+  readonly onOpen: (id: string) => void;
+  readonly onChanged: () => void;
+  /** Mục chung của khung chat (Đánh dấu đã đọc tất cả khi cột hẹp, Cài đặt chat): đứng đầu menu, ngăn cách với mục của khách hàng. */
+  readonly extraItems?: readonly MenuItemSpec[];
+}) {
   const [caps, setCaps] = useState<ConnectStaffCapabilities>();
   const [crmCaps, setCrmCaps] = useState<ConnectCrmCapabilities>();
   const work = useWorkCapabilities();
@@ -235,13 +243,15 @@ export function ConnectCustomerMoreButton({ meId, onOpen, onChanged }: { readonl
       live = false;
     };
   }, []);
-  if (!caps?.enabled) return null;
-  const items: MenuItemSpec[] = [];
+  const items: MenuItemSpec[] = [...extraItems];
+  const own = items.length;
+  if (!caps?.enabled) return items.length > 0 ? <MoreMenuButton items={items} /> : null;
   if (caps.canManageGroups) items.push({ id: 'group', label: 'Tạo nhóm khách', onSelect: () => setDialog('group') });
   if (caps.canChat) items.push({ id: 'saved', label: 'Tin nhắn đã lưu', onSelect: () => setDialog('saved') }, { id: 'quick-replies', label: 'Mẫu trả lời nhanh', onSelect: () => setDialog('quick-replies') });
   if (work) items.push({ id: 'links', label: 'Liên kết từ chat', onSelect: () => setDialog('links') });
   if (caps.canConfigure) items.push({ id: 'settings', label: 'Cài đặt Khách hàng', separatorBefore: true, onSelect: () => setDialog('settings') });
   if (crmCaps?.canSendPromotions) items.push({ id: 'promotions', label: 'Thông báo khuyến mãi', onSelect: () => setDialog('promotions') });
+  if (items.length > own && own > 0) items[own] = { ...items[own], separatorBefore: true };
   if (items.length === 0) return null;
   const close = () => setDialog(undefined);
   const openAt = (id: string, messageId?: string | null) => {
@@ -258,7 +268,7 @@ export function ConnectCustomerMoreButton({ meId, onOpen, onChanged }: { readonl
         aria-haspopup="menu"
         aria-expanded={Boolean(menu)}
         onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right - 4, y: r.bottom + 2 }); }}
-        style={{ width: 36, height: 36, display: 'inline-grid', placeItems: 'center', flex: 'none', border: 0, borderRadius: 8, background: 'transparent', color: 'var(--ept-neutral-600, #475569)', cursor: 'pointer', padding: 0 }}
+        style={MORE_BUTTON_STYLE}
       >
         <MoreHorizontal size={18} aria-hidden="true" />
       </button>
@@ -606,11 +616,32 @@ function SourceLoader({ onItems, onView, version, me }: ComponentProps<ChatListS
   return <ConnectChatListLoader onItems={onItems} onView={onView} version={version} meId={me.userId} />;
 }
 
-function SourceToolbar({ onOpen, onChanged, me }: ComponentProps<NonNullable<ChatListSource['Toolbar']>>) {
+function SourceToolbar({ onOpen, onChanged, me, menuItems }: ComponentProps<NonNullable<ChatListSource['Toolbar']>>) {
   return (
     <>
       <ConnectInviteButton onOpen={onOpen} onChanged={onChanged} meName={me.name} />
-      <ConnectCustomerMoreButton meId={me.userId} onOpen={onOpen} onChanged={onChanged} />
+      <ConnectCustomerMoreButton meId={me.userId} onOpen={onOpen} onChanged={onChanged} extraItems={menuItems} />
+    </>
+  );
+}
+
+/** Nút "⋯" chỉ có mục chung của khung chat (khi chưa biết/không có quyền khách hàng). */
+function MoreMenuButton({ items }: { readonly items: readonly MenuItemSpec[] }) {
+  const [menu, setMenu] = useState<{ x: number; y: number }>();
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="Thêm chức năng khách hàng"
+        title="Thêm"
+        aria-haspopup="menu"
+        aria-expanded={Boolean(menu)}
+        onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right - 4, y: r.bottom + 2 }); }}
+        style={MORE_BUTTON_STYLE}
+      >
+        <MoreHorizontal size={18} aria-hidden="true" />
+      </button>
+      {menu ? <ConversationMenu x={menu.x} y={menu.y} label="Thêm chức năng khách hàng" items={items} onClose={() => setMenu(undefined)} /> : null}
     </>
   );
 }

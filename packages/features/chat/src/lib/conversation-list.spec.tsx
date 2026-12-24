@@ -650,3 +650,70 @@ describe('ConversationList: hội thoại khách có thao tác của nguồn (me
     expect((screen.getByRole('button', { name: 'Đánh dấu đã đọc tất cả' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
+
+describe('ConversationList: hàng công cụ co giãn theo bề rộng CỘT', () => {
+  const segments = (active: 'internal' | 'customers') => ({ active, onChange: jest.fn(), unread: { internal: 0, customers: 0 } });
+  const item = { id: 'k1', title: 'Chị Mai', preview: 'Chào em', lastMessageAt: '2026-12-05T01:00:00Z', createdAt: '2026-12-01T01:00:00Z', unreadCount: 2, tag: 'Khách' };
+  let width = 400;
+  let observed: (() => void) | undefined;
+  beforeEach(() => {
+    width = 400;
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
+      constructor(private readonly cb: (entries: { contentRect: { width: number } }[]) => void) {}
+      observe() {
+        observed = () => this.cb([{ contentRect: { width } }]);
+        observed();
+      }
+      disconnect() {
+        observed = undefined;
+      }
+    };
+  });
+  afterEach(() => {
+    delete (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+  });
+
+  it('trang chat: "Cài đặt chat" vào menu ⋯ (không còn nút bánh răng riêng); cột rộng thì "Đánh dấu đã đọc tất cả" là nút riêng', () => {
+    const onOpenSettings = jest.fn();
+    render(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} onOpenSettings={onOpenSettings} />);
+    expect(screen.queryByRole('button', { name: 'Cài đặt chat' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Đánh dấu đã đọc tất cả' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác' }));
+    expect(labels()).toEqual(['Cài đặt chat']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Cài đặt chat' }));
+    expect(onOpenSettings).toHaveBeenCalled();
+  });
+
+  it('cột hẹp (mở hội thoại): "Đánh dấu đã đọc tất cả" vào menu ⋯, ô tìm còn chỗ; rộng lại thì nút hiện lại', () => {
+    width = 280;
+    const view = render(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} />);
+    expect(screen.queryByRole('button', { name: 'Đánh dấu đã đọc tất cả' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác' }));
+    expect(labels()).toEqual(['Đánh dấu đã đọc tất cả']);
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+    width = 420;
+    act(() => observed?.());
+    view.rerender(<ConversationList people={people} nameOf={nameOf} onCreateGroup={jest.fn()} />);
+    expect(screen.getByRole('button', { name: 'Đánh dấu đã đọc tất cả' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Thêm thao tác' })).toBeNull();
+  });
+
+  it('tab Khách hàng: mục chung (đã đọc tất cả khi hẹp, Cài đặt chat) gộp vào ⋯ của NGUỒN, không có nút ⋯ thứ hai', () => {
+    width = 280;
+    const renderToolbar = jest.fn((items: readonly { label: string }[]) => <span data-testid="source-tools">{items.map((i) => i.label).join('|')}</span>);
+    const actions = { setPrefs: jest.fn(), markRead: jest.fn(), readAll: jest.fn(async () => 1) };
+    render(
+      <ConversationList
+        people={people}
+        nameOf={nameOf}
+        onCreateGroup={jest.fn()}
+        onOpenSettings={jest.fn()}
+        external={{ items: [item], activeId: null, onOpen: jest.fn(), renderToolbar, actions }}
+        segments={segments('customers')}
+      />,
+    );
+    expect(screen.getByTestId('source-tools').textContent).toBe('Đánh dấu đã đọc tất cả|Cài đặt chat');
+    expect(screen.queryByRole('button', { name: 'Thêm thao tác' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Tạo nhóm chat' })).toBeNull();
+  });
+});

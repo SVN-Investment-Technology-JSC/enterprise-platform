@@ -368,7 +368,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
                     activeId: activeExternal,
                     filter: listSource.Filter ? <listSource.Filter onChanged={reloadExternal} me={viewer} /> : undefined,
                     onOpen: openExternal,
-                    toolbar: listSource.Toolbar ? <listSource.Toolbar onOpen={openExternal} onChanged={reloadExternal} me={viewer} /> : undefined,
+                    renderToolbar: listSource.Toolbar ? (menuItems) => (listSource.Toolbar ? <listSource.Toolbar onOpen={openExternal} onChanged={reloadExternal} me={viewer} menuItems={menuItems} /> : null) : undefined,
                     actions: listSource.actions,
                     update: external.update,
                     onChanged: reloadExternal,
