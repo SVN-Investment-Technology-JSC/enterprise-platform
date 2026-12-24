@@ -1,4 +1,3 @@
-import PDFDocument from 'pdfkit';
 import { CONNECT_CUSTOMER_THEME } from '@enterprise-platform/contracts-connect';
 import { NOTO_SANS_BOLD_BASE64, NOTO_SANS_REGULAR_BASE64 } from './connect-export-font.generated.js';
 
@@ -102,6 +101,8 @@ const BOTTOM = 48;
 
 /** Vẽ bản xuất ra PDF A4 dọc: dải đầu xanh (tên doanh nghiệp, tên cuộc trò chuyện), mỗi ngày một vạch chia, tin của khách lệch phải màu xanh. */
 export async function renderConversationPdf(model: ConversationExport): Promise<Buffer> {
+  // Nạp pdfkit động (chỉ khi thật sự xuất PDF) để module này không kéo pdfkit/fontkit (ESM) vào đồ thị tĩnh của api/web — tránh lỗi gói bundle và transform jest.
+  const { default: PDFDocument } = await import('pdfkit');
   const theme = CONNECT_CUSTOMER_THEME;
   const regular = Buffer.from(NOTO_SANS_REGULAR_BASE64, 'base64');
   const doc = new PDFDocument({
