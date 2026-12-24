@@ -7,7 +7,7 @@ import { ConversationMenu, isMutedNow, type ChatListActions, type ChatListItem, 
 import { inboxState, type ConnectInboxCounts, type ConnectLabel, type ConnectStaffCapabilities, type StaffConversation } from '@enterprise-platform/contracts-connect';
 import { subscribeRealtime, toast } from '@enterprise-platform/shared-ui';
 import { ArrowLeft, Bell, BellOff, Check, Info, Link2, MoreHorizontal, Phone, Plus, Presentation, RotateCcw, Search, Star, UserRoundPlus, Video } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useConnectCallHandler } from './call-slot';
 import { createBackend, createGroupApi, staffApi } from './connect-api';
 import styles from './connect.module.css';
@@ -21,6 +21,7 @@ import { PromotionComposerDialog } from './promotions';
 import { QuickInviteDialog } from './quick-invite';
 import { QuickRepliesManager } from './quick-replies';
 import { SavedMessagesList } from './saved-messages';
+import { HEADER_MORE_LABEL, useHeaderMenu, useTightFrame } from './header-more';
 import { GroupDialog, ResendDialog, SettingsDialog } from './staff-contact';
 import { StaffChatThread } from './staff-chat-thread';
 import { customerLinkActions, StaffInfo } from './staff-info';
@@ -322,6 +323,9 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
   const [busy, setBusy] = useState(false);
   /** Bảng điều khiển đa đơn của khách hàng CRM (mở từ "Hồ sơ ERP" hoặc thẻ ERP trong chat). */
   const [crmBoard, setCrmBoard] = useState<{ customerId: string; orderId: string | null } | null>(null);
+  // Đo bề rộng thanh đầu: khung hẹp (≤ TIGHT_HEADER_PX) gom nút phụ vào "⋯".
+  const [headRef, tight] = useTightFrame<HTMLDivElement>();
+  const more = useHeaderMenu();
   const refresh = useCallback(() => {
     staffApi.conversation(id).then((value) => { setDetail(value); setError(undefined); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được hội thoại.'));
   }, [id]);
@@ -418,37 +422,82 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
         }
       });
   };
-  const header = (tools: { searching: boolean; toggleSearch: () => void; savedOpen?: boolean; toggleSaved?: () => void }) => (
-    <div className={ui.topbar}>
-      <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Quay lại danh sách" title="Quay lại" onClick={onBack}><ArrowLeft size={18} /></button>
-      <Avatar seed={customer?.id ?? id} name={realName ?? title} size={34} />
-      <div className={ui.who}>
-        <b title={realName ? `${title} (${realName})` : title}>{title}</b>
-        <span>{sub}</span>
-      </div>
-      {state === 'waiting' && canTake ? <button type="button" className={`${ui.btn} ${ui.sm} ${ui.primary}`} disabled={busy} onClick={() => run(staffApi.assign(id, meId))}>Nhận</button> : null}
-      {state === 'active' && canResolve ? <button type="button" className={`${ui.btn} ${ui.sm}`} disabled={busy} title="Đánh dấu xong" aria-label="Xong" onClick={() => run(staffApi.setStatus(id, 'resolved'))}><ConnectIcon slot="connect.action.done" icon={Check} size={15} /><span className={ui.hideTiny}>Xong</span></button> : null}
-      {state === 'done' && canResolve ? <button type="button" className={`${ui.icon} ${ui.iconMuted}`} disabled={busy} title="Mở lại" aria-label="Mở lại" onClick={() => run(staffApi.setStatus(id, 'open'))}><RotateCcw size={16} /></button> : null}
-      {call && detail && ((customer && !customer.pending && !group) || (group && !detail.dissolvedAt)) ? (
+  const canCall = Boolean(call && detail && ((customer && !customer.pending && !group) || (group && !detail.dissolvedAt)));
+  const canMeet = Boolean(detail && !detail.dissolvedAt && (group || (customer && !customer.pending)));
+  const startCall = (mode: 'voice' | 'video') => void call?.({ side: 'staff', conversationId: id, mode, peerName: title });
+  // Nút trạng thái (Nhận / Xong / Mở lại): khung rộng nằm trên thanh đầu như cũ; khung hẹp xuống một hàng trạng thái gọn ngay dưới để nhường chỗ cho tên.
+  const status: { readonly text: string; readonly button: (row: boolean) => ReactNode } | null = state === 'waiting' && canTake
+    ? { text: 'Chờ nhận', button: () => <button type="button" className={`${ui.btn} ${ui.sm} ${ui.primary}`} disabled={busy} onClick={() => run(staffApi.assign(id, meId))}>Nhận</button> }
+    : state === 'active' && canResolve
+      ? { text: 'Đang xử lý', button: (row) => <button type="button" className={`${ui.btn} ${ui.sm}`} disabled={busy} title="Đánh dấu xong" aria-label="Xong" onClick={() => run(staffApi.setStatus(id, 'resolved'))}><ConnectIcon slot="connect.action.done" icon={Check} size={15} /><span className={row ? undefined : ui.hideTiny}>Xong</span></button> }
+      : state === 'done' && canResolve
+        ? { text: 'Đã xong', button: (row) => row
+            ? <button type="button" className={`${ui.btn} ${ui.sm}`} disabled={busy} aria-label="Mở lại" onClick={() => run(staffApi.setStatus(id, 'open'))}><RotateCcw size={15} /> Mở lại</button>
+            : <button type="button" className={`${ui.icon} ${ui.iconMuted}`} disabled={busy} title="Mở lại" aria-label="Mở lại" onClick={() => run(staffApi.setStatus(id, 'open'))}><RotateCcw size={16} /></button> }
+        : null;
+  const header = (tools: { searching: boolean; toggleSearch: () => void; savedOpen?: boolean; toggleSaved?: () => void }) => {
+    if (tight) {
+      // Khung hẹp: chỉ ảnh + tên + Gọi thoại + "⋯"; các nút phụ vào menu (cùng nhãn với nút ở khung rộng).
+      const items: MenuItemSpec[] = [];
+      if (canCall) items.push({ id: 'video', label: 'Gọi video', icon: <Video size={16} />, onSelect: () => startCall('video') });
+      if (canMeet) items.push({ id: 'meeting', label: 'Họp online', icon: <Presentation size={16} />, onSelect: () => setMeeting(true) });
+      if (canResend) items.push({ id: 'resend', label: 'Link mời', icon: <Link2 size={16} />, onSelect: () => setResend(true) });
+      items.push({ id: 'search', label: tools.searching ? 'Đóng tìm tin nhắn' : 'Tìm tin nhắn', icon: <Search size={16} />, onSelect: tools.toggleSearch });
+      if (tools.toggleSaved) items.push({ id: 'saved', label: 'Tin nhắn đã lưu', icon: <Star size={16} />, onSelect: tools.toggleSaved });
+      if (detail) items.push({ id: 'mute', label: muted ? 'Bật thông báo cuộc này' : 'Tắt thông báo cuộc này', icon: muted ? <BellOff size={16} /> : <Bell size={16} />, onSelect: toggleMute });
+      if (detail && caps) items.push({ id: 'info', label: 'Thông tin khách', icon: <Info size={16} />, separatorBefore: true, onSelect: () => setInfo((value) => !value) });
+      return (
         <>
-          <button type="button" className={ui.icon} aria-label="Gọi thoại" title={group ? 'Gọi nhóm' : 'Gọi thoại'} onClick={() => void call({ side: 'staff', conversationId: id, mode: 'voice', peerName: title })}><Phone size={18} /></button>
-          <button type="button" className={`${ui.icon} ${ui.hideTiny}`} aria-label="Gọi video" title="Gọi video" onClick={() => void call({ side: 'staff', conversationId: id, mode: 'video', peerName: title })}><Video size={18} /></button>
+          <div className={ui.topbar} ref={headRef} data-tight="">
+            <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Quay lại danh sách" title="Quay lại" onClick={onBack}><ArrowLeft size={18} /></button>
+            <Avatar seed={customer?.id ?? id} name={realName ?? title} size={34} />
+            <div className={ui.who}>
+              <b title={realName ? `${title} (${realName})` : title}>{title}</b>
+              <span>{sub}</span>
+            </div>
+            {canCall ? <button type="button" className={ui.icon} aria-label="Gọi thoại" title={group ? 'Gọi nhóm' : 'Gọi thoại'} onClick={() => startCall('voice')}><Phone size={18} /></button> : null}
+            <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label={HEADER_MORE_LABEL} title="Thêm" aria-haspopup="menu" aria-expanded={more.open} onClick={(e) => more.toggle(e.currentTarget, items)}><MoreHorizontal size={18} /></button>
+            {more.menu}
+          </div>
+          {status ? (
+            <div className={ui.statusRow} data-status-row="">
+              <span>{status.text}</span>
+              {status.button(true)}
+            </div>
+          ) : null}
         </>
-      ) : null}
-      {detail && !detail.dissolvedAt && (group || (customer && !customer.pending)) ? <button type="button" className={`${ui.icon} ${ui.iconMuted} ${ui.hideNarrow}`} aria-label="Họp online" title="Họp online với khách (họp ngay, lên lịch họp)" onClick={() => setMeeting(true)}><Presentation size={18} /></button> : null}
-      {canResend ? <button type="button" className={`${ui.icon} ${ui.hideTiny}`} aria-label="Link mời" title="Gửi lại link mời (link cũ hết hiệu lực)" onClick={() => setResend(true)}><Link2 size={18} /></button> : null}
-      <button type="button" className={`${ui.icon} ${tools.searching ? '' : ui.iconMuted}`} aria-label="Tìm tin nhắn" title="Tìm tin nhắn trong cuộc trò chuyện" aria-pressed={tools.searching} onClick={tools.toggleSearch}><Search size={18} /></button>
-      {tools.toggleSaved ? <button type="button" className={`${ui.icon} ${tools.savedOpen ? '' : ui.iconMuted} ${ui.hideTiny}`} aria-label="Tin nhắn đã lưu" title="Tin nhắn đã lưu" aria-pressed={tools.savedOpen} onClick={tools.toggleSaved}><Star size={18} /></button> : null}
-      {detail ? (
-        <button type="button" className={`${ui.icon} ${ui.iconMuted} ${ui.hideTiny}`} aria-label={muted ? 'Bật thông báo cuộc này' : 'Tắt thông báo cuộc này'} title={muted ? 'Bật thông báo cuộc này' : 'Tắt thông báo cuộc này'} onClick={toggleMute}>
-          {muted ? <BellOff size={18} /> : <Bell size={18} />}
-        </button>
-      ) : null}
-      {detail && caps ? (
-        <button type="button" className={`${ui.icon} ${info ? '' : ui.iconMuted}`} aria-label="Thông tin khách" title="Thông tin khách" aria-expanded={info} onClick={() => setInfo((value) => !value)}><Info size={18} /></button>
-      ) : null}
-    </div>
-  );
+      );
+    }
+    return (
+      <div className={ui.topbar} ref={headRef}>
+        <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Quay lại danh sách" title="Quay lại" onClick={onBack}><ArrowLeft size={18} /></button>
+        <Avatar seed={customer?.id ?? id} name={realName ?? title} size={34} />
+        <div className={ui.who}>
+          <b title={realName ? `${title} (${realName})` : title}>{title}</b>
+          <span>{sub}</span>
+        </div>
+        {status?.button(false)}
+        {canCall ? (
+          <>
+            <button type="button" className={ui.icon} aria-label="Gọi thoại" title={group ? 'Gọi nhóm' : 'Gọi thoại'} onClick={() => startCall('voice')}><Phone size={18} /></button>
+            <button type="button" className={`${ui.icon} ${ui.hideTiny}`} aria-label="Gọi video" title="Gọi video" onClick={() => startCall('video')}><Video size={18} /></button>
+          </>
+        ) : null}
+        {canMeet ? <button type="button" className={`${ui.icon} ${ui.iconMuted} ${ui.hideNarrow}`} aria-label="Họp online" title="Họp online với khách (họp ngay, lên lịch họp)" onClick={() => setMeeting(true)}><Presentation size={18} /></button> : null}
+        {canResend ? <button type="button" className={`${ui.icon} ${ui.hideTiny}`} aria-label="Link mời" title="Gửi lại link mời (link cũ hết hiệu lực)" onClick={() => setResend(true)}><Link2 size={18} /></button> : null}
+        <button type="button" className={`${ui.icon} ${tools.searching ? '' : ui.iconMuted}`} aria-label="Tìm tin nhắn" title="Tìm tin nhắn trong cuộc trò chuyện" aria-pressed={tools.searching} onClick={tools.toggleSearch}><Search size={18} /></button>
+        {tools.toggleSaved ? <button type="button" className={`${ui.icon} ${tools.savedOpen ? '' : ui.iconMuted} ${ui.hideTiny}`} aria-label="Tin nhắn đã lưu" title="Tin nhắn đã lưu" aria-pressed={tools.savedOpen} onClick={tools.toggleSaved}><Star size={18} /></button> : null}
+        {detail ? (
+          <button type="button" className={`${ui.icon} ${ui.iconMuted} ${ui.hideTiny}`} aria-label={muted ? 'Bật thông báo cuộc này' : 'Tắt thông báo cuộc này'} title={muted ? 'Bật thông báo cuộc này' : 'Tắt thông báo cuộc này'} onClick={toggleMute}>
+            {muted ? <BellOff size={18} /> : <Bell size={18} />}
+          </button>
+        ) : null}
+        {detail && caps ? (
+          <button type="button" className={`${ui.icon} ${info ? '' : ui.iconMuted}`} aria-label="Thông tin khách" title="Thông tin khách" aria-expanded={info} onClick={() => setInfo((value) => !value)}><Info size={18} /></button>
+        ) : null}
+      </div>
+    );
+  };
 
   return (
     <section className={ui.root} aria-label={`Trò chuyện với ${title}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, height: '100%', position: 'relative' }} data-connect-chat-list-thread={id}>

@@ -372,3 +372,46 @@ describe('ConnectThread (cổng khách) dựng bằng bong bóng / ô soạn c�
     expect(dayLabel(new Date().toISOString())).toBe('Hôm nay');
   });
 });
+
+describe('ConnectThread: đầu khung hẹp gom nút phụ vào "⋯" (đo theo bề rộng thanh đầu)', () => {
+  let spy: jest.SpyInstance | undefined;
+  const frameWidth = (width: number) => {
+    (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+      observe = jest.fn();
+      disconnect = jest.fn();
+    };
+    spy = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width, height: 40, top: 0, left: 0, right: width, bottom: 40, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
+  };
+  beforeEach(() => jest.clearAllMocks());
+  afterEach(() => {
+    spy?.mockRestore();
+    delete (globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver;
+  });
+
+  it('360px: tên + Gọi thoại + "⋯"; Gọi video, tìm, tắt thông báo (menu con thời hạn), thông tin nằm trong "⋯"', async () => {
+    frameWidth(360);
+    const onCall = jest.fn();
+    view(backend(), { onCall });
+    const more = await screen.findByRole('button', { name: 'Thêm thao tác hội thoại' });
+    expect(screen.getByRole('button', { name: 'Gọi thoại' })).toBeTruthy();
+    for (const moved of ['Gọi video', 'Tìm tin nhắn', 'Tắt thông báo cuộc này', 'Thông tin hội thoại']) expect(screen.queryByRole('button', { name: moved })).toBeNull();
+    fireEvent.click(more);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Gọi video' }));
+    expect(onCall).toHaveBeenCalledWith('video', 'Nhân viên An');
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác hội thoại' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Tắt thông báo cuộc này/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Cho đến khi mở lại' }));
+    await waitFor(() => expect(mockCustomerApi.updateConversation).toHaveBeenCalledWith('c1', { muted: true, mutedUntil: null }));
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác hội thoại' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Tìm tin nhắn' }));
+    expect(await screen.findByRole('search', { name: 'Tìm tin nhắn' })).toBeTruthy();
+  });
+
+  it('900px: các nút như cũ, không có "⋯"', async () => {
+    frameWidth(900);
+    view(backend(), { onCall: jest.fn() });
+    expect(await screen.findByRole('button', { name: 'Gọi video' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Thông tin hội thoại' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Thêm thao tác hội thoại' })).toBeNull();
+  });
+});
