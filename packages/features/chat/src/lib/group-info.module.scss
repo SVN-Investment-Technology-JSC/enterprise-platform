@@ -14,10 +14,12 @@ $danger: var(--ept-danger-500, #dc2626);
 /* Hàng nút nhanh dưới tên: nút tròn + nhãn, tối đa 5 nút, tự xuống dòng khi hẹp. */
 .quickRow {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(58px, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
+  gap: 8px 4px;
+  align-items: start;
   width: 100%;
   margin-top: 10px;
+  padding-top: 2px;
 }
 
 .quick {
@@ -46,6 +48,18 @@ $danger: var(--ept-danger-500, #dc2626);
     outline-offset: 2px;
     border-radius: 8px;
   }
+}
+
+/* Nhãn dưới nút (ChatInfoQuick): tối đa 2 dòng, ngắt ở khoảng trắng, dài hơn thì "…" (không đẩy lệch hàng). */
+.quickLabel {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 .quickIcon {

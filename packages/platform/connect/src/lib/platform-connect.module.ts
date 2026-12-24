@@ -314,9 +314,11 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
     },
     {
       provide: ConnectCrmService,
-      inject: ['CONNECT_DATABASES', ConnectChat, ConnectStaffService, 'CONNECT_CRM', 'CONNECT_RATES', CONNECT_ERP_CARD_ACTIONS, CONNECT_ORDER_GROUP_ARCHIVER, ConnectPlatformStore],
-      useFactory: (databases: ConnectDatabases, chat: ConnectChat, staff: ConnectStaffService, crm: ConnectCrmPort, rates: RateStore, actions: ErpCardActionRegistry, archiver: ConnectOrderGroupArchiver, platform: ConnectPlatformStore) => {
+      inject: ['CONNECT_DATABASES', ConnectChat, ConnectStaffService, 'CONNECT_CRM', 'CONNECT_RATES', CONNECT_ERP_CARD_ACTIONS, CONNECT_ORDER_GROUP_ARCHIVER, ConnectPlatformStore, ConnectAuthService],
+      useFactory: (databases: ConnectDatabases, chat: ConnectChat, staff: ConnectStaffService, crm: ConnectCrmPort, rates: RateStore, actions: ErpCardActionRegistry, archiver: ConnectOrderGroupArchiver, platform: ConnectPlatformStore, auth: ConnectAuthService) => {
         const service = new ConnectCrmService(databases, chat, staff, crm, rates, actions, archiver, (tenantId) => platform.tenantById(tenantId), () => platform.activeTenantIds());
+        // Khách vào doanh nghiệp (đăng ký, đăng nhập bằng lời mời, liên kết, nhận tài khoản): tự gắn khách hàng CRM theo SĐT nếu khớp đúng một.
+        auth.setCrmAutoLink((tenantId, accountId, reason) => service.autoLinkByPhone(tenantId, accountId, reason));
         // Thẻ cũ được làm mới ở nền khi có người mở hội thoại; nhịp quét làm mới thẻ đang mở (bot báo vào chat khi trạng thái ERP đổi).
         chat.cardObserver = (tenantId, rows) => service.observe(tenantId, rows);
         if (process.env['NODE_ENV'] !== 'test') service.startSweep();

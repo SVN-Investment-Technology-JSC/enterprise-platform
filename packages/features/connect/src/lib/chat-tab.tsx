@@ -3,6 +3,8 @@
 import { registerChatListSource } from '@enterprise-platform/feature-chat';
 import { useEffect, useState } from 'react';
 import { CONNECT_CHAT_LIST_SOURCE, loadCaps } from './chat-list';
+import { CrmDashboardDialog } from './crm-dashboard';
+import { openCustomerChat, parseCrmBoardHash } from './customer-chat-link';
 
 const CACHE_KEY = 'connect.chat-tab.v2';
 const CACHE_MS = 10 * 60_000;
@@ -34,10 +36,31 @@ async function canChat(): Promise<boolean> {
 }
 
 /**
- * Gắn ERP Connect vào khung chat nội bộ khi tenant bật Connect và người dùng có quyền mời khách hoặc dùng Khách hàng: khách CỦA MÌNH có tab con "Khách hàng"
- * riêng trong tab Tin nhắn (cạnh "Nội bộ", dùng chung ô tìm) kèm nút "Mời khách". Không còn tab lớn "Khách hàng" trên thanh tab của khung chat: trùng với tab con,
- * còn hộp thư đầy đủ (Chờ nhận, Tất cả...) đã có ở màn Khách hàng (`/customers`, khu Khách hàng của trợ lý). Không quyền hay Connect tắt thì không đăng ký gì và
- * chat nội bộ y như cũ. Mọi lỗi đều im lặng.
+ * Bảng điều khiển đa đơn của khách hàng CRM mở bằng liên kết `#khach-crm/<id>[/<đơn>]` ở bất kỳ trang nào (đường cũ `/customers?crm=` chuyển về đây; nút "Bảng
+ * điều khiển" ở CRM). Đóng thì bỏ `#`.
+ */
+function CrmBoardHashHost() {
+  const [board, setBoard] = useState<{ customerId: string; orderId: string | null } | null>(null);
+  useEffect(() => {
+    const read = () => {
+      const next = parseCrmBoardHash(window.location.hash);
+      if (!next) return;
+      setBoard(next);
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+    };
+    read();
+    window.addEventListener('hashchange', read);
+    return () => window.removeEventListener('hashchange', read);
+  }, []);
+  if (!board) return null;
+  return <CrmDashboardDialog crmCustomerId={board.customerId} initialOrderId={board.orderId} onClose={() => setBoard(null)} onOpenConversation={(id) => openCustomerChat(id)} />;
+}
+
+/**
+ * Gắn ERP Connect vào khung chat nội bộ khi tenant bật Connect và người dùng có quyền mời khách hoặc dùng Khách hàng: tab con "Khách hàng" trong tab Tin nhắn (cạnh
+ * "Nội bộ", dùng chung ô tìm) với bộ lọc Của tôi | Chờ nhận | Tất cả | Đã xong, nút "Mời khách" và "⋯" (Tạo nhóm khách, Tin nhắn đã lưu, Mẫu trả lời nhanh, Liên kết
+ * từ chat, Cài đặt, Khuyến mãi). Đây là nơi duy nhất làm việc với khách (trang `/customers` cũ đã bỏ, chỉ còn chuyển hướng về đây). Không quyền hay Connect tắt thì
+ * không đăng ký gì và chat nội bộ y như cũ. Mọi lỗi đều im lặng.
  */
 export function ConnectChatTabRegistrar() {
   const [allowed, setAllowed] = useState(false);
@@ -52,5 +75,5 @@ export function ConnectChatTabRegistrar() {
     if (!allowed) return undefined;
     return registerChatListSource(CONNECT_CHAT_LIST_SOURCE);
   }, [allowed]);
-  return null;
+  return allowed ? <CrmBoardHashHost /> : null;
 }

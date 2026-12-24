@@ -70,7 +70,7 @@ pub enum Remote {
     Reports,
     /// Khu Thư của khung: ứng dụng lõi `/mail` nhúng (`chat::MAIL_PAGE`).
     Mail,
-    /// Khu Khách hàng của khung: ứng dụng lõi `/customers` (SVN Connect) nhúng (`chat::CUSTOMERS_PAGE`).
+    /// Khu Khách hàng của khung: ứng dụng lõi `/customers` (ERP Connect) nhúng (`chat::CUSTOMERS_PAGE`).
     Customers,
     /// Khu Tài chính của khung: cả phân hệ web nhúng `chat::FINANCE_PAGE`.
     Finance,

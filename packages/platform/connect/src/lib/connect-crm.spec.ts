@@ -1,7 +1,7 @@
 import type { ConnectErpCard } from '@enterprise-platform/contracts-connect';
 import type { CrmPortalCardData, CrmPortalOrderSummary } from '@enterprise-platform/contracts-integration';
 import { publicCard, mergeCrmSettings } from './connect-crm-store.js';
-import { ConnectCrmService } from './connect-crm.service.js';
+import { ConnectCrmService, pickAutoLink } from './connect-crm.service.js';
 import {
   actionAllowed,
   buildCrmCard,
@@ -215,3 +215,20 @@ describe('thẻ không mang trường nội bộ', () => {
     expect(Object.keys(card).sort()).toEqual(['accent', 'actions', 'code', 'icon', 'lines', 'links', 'progressPercent', 'recordId', 'resolved', 'source', 'stages', 'status', 'title', 'updatedAt']);
   });
 });
+
+describe('tự gắn CRM theo SĐT: chọn đích (pickAutoLink)', () => {
+  const C1 = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const C2 = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const P1 = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const P2 = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  const m = (customerId: string, contactId: string | null) => ({ customerId, customerCode: 'KH1', customerName: 'Cty', contactId, contactName: contactId ? 'Anh A' : null, matchedBy: contactId ? ('contact_phone' as const) : ('customer_phone' as const) });
+  it('đúng một khách hàng (kèm nhiều nhất một người liên hệ) thì gắn; còn lại không đoán', () => {
+    expect(pickAutoLink([])).toBeNull();
+    expect(pickAutoLink([m(C1, null)])).toMatchObject({ customerId: C1, contactId: null });
+    expect(pickAutoLink([m(C1, P1)])).toMatchObject({ customerId: C1, contactId: P1 });
+    expect(pickAutoLink([m(C1, null), m(C1, P1)])).toMatchObject({ customerId: C1, contactId: P1 });
+    expect(pickAutoLink([m(C1, P1), m(C2, null)])).toBeNull();
+    expect(pickAutoLink([m(C1, P1), m(C1, P2)])).toBeNull();
+  });
+});
+

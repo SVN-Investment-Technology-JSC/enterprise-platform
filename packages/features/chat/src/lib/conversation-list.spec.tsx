@@ -385,7 +385,7 @@ describe('ConversationList: tab con "Nội bộ | Khách hàng" (có nguồn kh�
     expect(screen.queryByText('Chị Mai')).toBeNull();
     expect(screen.queryByText('Nguyễn An')).toBeNull();
     fireEvent.change(box, { target: { value: 'không ai' } });
-    expect(screen.getByText('Không tìm thấy khách hàng phù hợp.')).toBeTruthy();
+    expect(screen.getByText('Không tìm thấy')).toBeTruthy();
   });
 
   it('mũi tên trái/phải đổi tab con', () => {

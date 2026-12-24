@@ -1546,10 +1546,10 @@ describe('BrandIconService – quản lý & phát hành vị trí icon (slots)',
 describe('BrandIconService – nhóm vị trí (slot groups)', () => {
   const codeOf = (error: BrandError) => [error.status, error.code];
 
-  it('liệt kê 8 nhóm có sẵn đúng thứ tự cùng slotCount của vị trí có sẵn', async () => {
+  it('liệt kê 9 nhóm có sẵn đúng thứ tự cùng slotCount của vị trí có sẵn', async () => {
     const { service } = setup();
     const { groups } = await service.listSlotGroups();
-    expect(groups.slice(0, 8).map((g) => g.key)).toEqual([
+    expect(groups.slice(0, 9).map((g) => g.key)).toEqual([
       'brand',
       'module',
       'nav',
@@ -1557,8 +1557,10 @@ describe('BrandIconService – nhóm vị trí (slot groups)', () => {
       'shell',
       'dashboard',
       'sidebar',
+      'connect',
       'custom',
     ]);
+    expect(groups.find((g) => g.key === 'connect')!.slotCount).toBeGreaterThan(0);
     expect(groups.every((g) => g.isBuiltIn)).toBe(true);
     expect(groups.find((g) => g.key === 'brand')!.slotCount).toBeGreaterThan(0);
   });
@@ -1580,8 +1582,8 @@ describe('BrandIconService – nhóm vị trí (slot groups)', () => {
       metadata: { group: 'trung-tam-tro-giup', label: 'Trung tâm trợ giúp' },
     });
     const { groups } = await service.listSlotGroups();
-    expect(groups).toHaveLength(9);
-    expect(groups[8]).toMatchObject({
+    expect(groups).toHaveLength(10);
+    expect(groups[9]).toMatchObject({
       key: 'trung-tam-tro-giup',
       isBuiltIn: false,
     });
@@ -1705,7 +1707,7 @@ describe('BrandIconService – nhóm vị trí (slot groups)', () => {
       action: 'platform.brand-slot-group.deleted',
       metadata: { group: 'tro-giup' },
     });
-    expect((await service.listSlotGroups()).groups).toHaveLength(8);
+    expect((await service.listSlotGroups()).groups).toHaveLength(9);
   });
 
   it('tạo và sửa vị trí với nhóm không tồn tại là 400 BRAND_SLOT_GROUP_NOT_FOUND', async () => {

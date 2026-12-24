@@ -497,7 +497,7 @@
   // Khu của trợ lý ↔ mục (category) trong ảnh chụp trạng thái.
   var TABS = [
     { id: 'notification', full: 'Thông báo', short: 'Thông báo', category: 'notification', icon: 'bell' },
-    { id: 'internal', full: 'Chat nội bộ', short: 'Nội bộ', category: 'chat', icon: 'chat' },
+    { id: 'internal', full: 'Chat', short: 'Chat', category: 'chat', icon: 'chat' },
     { id: 'work', full: 'Trao đổi công việc', short: 'Công việc', category: 'work_chat', icon: 'briefcase' },
     // Dự án, Quy trình, Lịch, Họp, Đơn từ, Tài liệu, Mạng nội bộ, Văn thư: khu hiện ngay bên phải thanh điều hướng (mặc định khi bấm); hiện theo quyền (`panel.projects` /
     // `procedures` / `calendar` / `meetings` / `requests` / `documents` / `correspondence` / `crm` / `finance` / `inventory` / `maintenance` / `reports` / `mail` / `customers` / `social`). Trợ lý AI LUÔN cuối thanh (app ép lại, giao diện không cho đưa lên). Kéo icon ra khỏi thanh điều hướng thì tách thành cửa sổ riêng (`detach`). Đây là THỨ TỰ MẶC ĐỊNH; người dùng đổi thứ tự / ẩn khu ở Cài đặt
@@ -2272,14 +2272,14 @@
       navOrder: ['notification', 'internal', 'work', 'projects', 'procedures', 'calendar', 'meetings', 'requests', 'documents', 'correspondence', 'crm', 'finance', 'inventory', 'maintenance', 'reports', 'mail', 'customers', 'social', 'assistant'], navHidden: [],
       categories: [
         { id: 'notification', label: 'Thông báo', unread: 0, alert: true, all: notices, items: notices.slice(), kinds: Object.keys(counts).map(function (k) { return counts[k]; }) },
-        { id: 'chat', label: 'Chat nội bộ', unread: 0, alert: true, items: [] },
+        { id: 'chat', label: 'Chat', unread: 0, alert: true, items: [] },
         { id: 'work_chat', label: 'Chat công việc', unread: 0, alert: false, items: [] }
       ]
     };
   }
 
   if (isMock && MODE === 'menu') {
-    renderMenu({ title: 'Chat nội bộ', items: [
+    renderMenu({ title: 'Chat', items: [
       { label: 'Mở chat nội bộ', icon: 'chat' },
       { label: 'Mở trên trình duyệt', icon: 'external', separator: true },
       { label: 'Luôn nằm trên các cửa sổ khác', icon: 'pin', checked: true, separator: true },
@@ -2300,7 +2300,7 @@
     if (params.get('settings') === '1') m.panel.settingsOpen = true;
     if (params.get('maximized') === '1' || params.get('large') === '1') m.panel.maximized = true;
     if (params.get('tab')) m.panel.tab = params.get('tab');
-    // Mô phỏng chia khung: ?split=1 (hai khung: Chat nội bộ | Kho), ?split=drag (đang kéo Dự án vào, trỏ mép phải khung Kho).
+    // Mô phỏng chia khung: ?split=1 (hai khung: Chat | Kho), ?split=drag (đang kéo Dự án vào, trỏ mép phải khung Kho).
     if (params.get('split')) {
       var w = Math.max(700, window.innerWidth - 80);
       m.panel.tab = 'inventory'; m.panel.chatShown = true;

@@ -1,4 +1,4 @@
-//! Menu chuột phải của trợ lý (mục 5l): bấm phải một mục ở thanh điều hướng trái (Thông báo / Chat nội bộ / Công việc / Trợ lý AI). Thuần, có
+//! Menu chuột phải của trợ lý (mục 5l): bấm phải một mục ở thanh điều hướng trái (Thông báo / Chat / Công việc / Trợ lý AI). Thuần, có
 //! test: menu có những mục gì theo trạng thái, cỡ và chỗ đặt cửa sổ menu.
 //!
 //! Menu vẽ bằng chính trang nội bộ (`ui/index.src.html`, chế độ `menu`) trong MỘT cửa sổ bật nhỏ riêng của app (không viền, không có ô trên
@@ -57,7 +57,7 @@ impl MenuItem {
 pub fn tab_title(tab: Tab) -> &'static str {
     match tab {
         Tab::Notification => "Thông báo",
-        Tab::Internal => "Chat nội bộ",
+        Tab::Internal => "Chat",
         Tab::Work => "Trao đổi công việc",
         Tab::Assistant => "Trợ lý AI",
         Tab::Documents => "Tài liệu",
@@ -99,7 +99,7 @@ pub fn browser_path(tab: Tab) -> &'static str {
         Tab::Maintenance => "/modules/maintenance",
         Tab::Reports => "/reports",
         Tab::Mail => "/mail",
-        Tab::Customers => "/customers",
+        Tab::Customers => "/dashboard#chat/khach",
     }
 }
 
@@ -213,7 +213,7 @@ mod tests {
         let items = nav_menu(Tab::Customers, NavContext::default());
         assert_eq!(actions(&items), vec![MenuAction::Open(Tab::Customers), MenuAction::OpenInBrowser(Tab::Customers)]);
         assert_eq!((items[0].label.as_str(), items[0].icon), ("Mở khách hàng", "headset"));
-        assert_eq!(browser_path(Tab::Customers), "/customers");
+        assert_eq!(browser_path(Tab::Customers), "/dashboard#chat/khach");
         assert_eq!(tab_title(Tab::Customers), "Khách hàng");
     }
 
@@ -221,7 +221,7 @@ mod tests {
     fn menu_muc_co_mo_khu_va_mo_tren_trinh_duyet() {
         let items = nav_menu(Tab::Internal, NavContext::default());
         assert_eq!(actions(&items), vec![MenuAction::Open(Tab::Internal), MenuAction::OpenInBrowser(Tab::Internal)]);
-        assert_eq!(items[0].label, "Mở chat nội bộ");
+        assert_eq!(items[0].label, "Mở chat");
         assert!(items[1].separator && !items[0].disabled && !items[1].disabled);
         // Không còn mục tách/gộp cửa sổ (tính năng đã bỏ).
         for tab in crate::panel::ALL_TABS {
@@ -243,8 +243,8 @@ mod tests {
     #[test]
     fn du_lieu_gui_trang_menu() {
         let items = nav_menu(Tab::Internal, NavContext::default());
-        let value = menu_json("Chat nội bộ", &items);
-        assert_eq!(value["title"], "Chat nội bộ");
+        let value = menu_json("Chat", &items);
+        assert_eq!(value["title"], "Chat");
         assert_eq!(value["items"].as_array().unwrap().len(), 2);
         assert_eq!(value["items"][1]["separator"], true);
         assert_eq!(value["items"][0]["checked"], Value::Null);

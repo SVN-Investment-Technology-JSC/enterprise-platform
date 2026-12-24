@@ -180,7 +180,7 @@ describe('Vỏ cổng khách: danh sách kênh (mẫu màn 3), menu ＋, tab', (
     accountApi.me.mockResolvedValue(null);
   });
 
-  it('kênh chính mang tên doanh nghiệp + nhãn "Kênh chính"; nhóm khách làm trưởng có "Nhóm của tôi"; thanh tiêu đề trắng mang tên doanh nghiệp + "ERP Connect", tab đủ 4 mục', async () => {
+  it('kênh chính mang tên doanh nghiệp + nhãn "Kênh chính"; nhóm khách làm trưởng có "Nhóm của tôi"; thanh tiêu đề trắng mang tên doanh nghiệp (không dòng phụ thừa), tab đủ 4 mục', async () => {
     enterCompany(channels());
     render(<CustomerPortalApp view="chat" tenantCode="abc" navigate={jest.fn()} />);
     expect(await screen.findByText('Chị Lan: Đơn SO-1042 đã xuất kho')).toBeTruthy();
@@ -188,7 +188,7 @@ describe('Vỏ cổng khách: danh sách kênh (mẫu màn 3), menu ＋, tab', (
     expect(within(main).getByText('Kênh chính')).toBeTruthy();
     expect(within(screen.getByRole('button', { name: /^Nhóm nội bộ Minh Phát/ })).getByText('Nhóm của tôi')).toBeTruthy();
     expect(within(screen.getByRole('button', { name: /^Kế toán – Công nợ/ })).queryByText('Kênh chính')).toBeNull();
-    expect(screen.getByText('ERP Connect')).toBeTruthy();
+    expect(screen.queryByText('ERP Connect')).toBeNull();
     expect(screen.getAllByText('ABC Logistics').length).toBeGreaterThanOrEqual(2);
     expect(nav().getAllByRole('button').map((b) => b.textContent?.replace(/\d+/g, '').trim())).toEqual(['Chat', 'Đơn hàng', 'Danh bạ', 'Cài đặt']);
     expect(nav().getByRole('button', { name: /Chat/ }).getAttribute('aria-current')).toBe('page');
@@ -236,7 +236,7 @@ describe('Vỏ cổng khách: danh sách kênh (mẫu màn 3), menu ＋, tab', (
     expect(nav().getByRole('button', { name: /Chat/ }).getAttribute('aria-current')).toBe('page');
     fireEvent.click(screen.getByRole('button', { name: 'Quay lại danh sách' }));
     fireEvent.click(screen.getByRole('tab', { name: /Cá nhân/ }));
-    expect(screen.getByText(/Không gian cá nhân/)).toBeTruthy();
+    expect(screen.getByText('Bạn bè, nhóm, sự kiện, nhật ký')).toBeTruthy();
     rerender(<CustomerPortalApp view="chat" tenantCode="abc" navigate={jest.fn()} slots={{ personalSpace: <p>Bạn bè, nhóm, nhật ký</p> }} />);
     expect(screen.getByText('Bạn bè, nhóm, nhật ký')).toBeTruthy();
   });

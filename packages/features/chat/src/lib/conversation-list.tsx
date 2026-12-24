@@ -98,6 +98,8 @@ export function ConversationList({
     readonly activeId: string | null;
     readonly onOpen: (id: string) => void;
     readonly toolbar?: ReactNode;
+    /** Bộ lọc gọn của nguồn, hiện dưới ô tìm ở tab Khách hàng (vd. Của tôi | Chờ nhận | Tất cả | Đã xong). */
+    readonly filter?: ReactNode;
     /** Thao tác của nguồn: có thì menu của dòng giống hội thoại nội bộ và tab Khách hàng có "Đánh dấu đã đọc tất cả"; vắng thì menu chỉ "Mở trò chuyện". */
     readonly actions?: ChatListActions;
     /** Sửa tạm một mục trước khi nguồn tải lại (`null` = bỏ khỏi danh sách). */
@@ -349,6 +351,7 @@ export function ConversationList({
           </button>
         ) : null}
       </div>
+      {customersOnly && external?.filter ? external.filter : null}
       <div className={styles.list} role="list">
         {!loaded && !customersOnly ? <p className={styles.emptyList}>Đang tải…</p> : null}
         {loaded && error && conversations.length === 0 && !customersOnly ? <p className={styles.emptyList}>{error}</p> : null}
@@ -528,7 +531,7 @@ export function ConversationList({
         })}
         {customersOnly ? (
           rows.length === 0 ? (
-            <p className={styles.emptyList}>{externalNeedle ? 'Không tìm thấy khách hàng phù hợp.' : 'Chưa có hội thoại nào với khách hàng.'}</p>
+            <p className={styles.emptyList}>{externalNeedle ? 'Không tìm thấy' : 'Chưa có khách'}</p>
           ) : null
         ) : loaded && rows.length === 0 && others.length === 0 ? (
           <p className={styles.emptyList}>Không tìm thấy người hoặc nhóm phù hợp.</p>

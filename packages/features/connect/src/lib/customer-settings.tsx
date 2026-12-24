@@ -22,7 +22,8 @@ import {
 } from '@enterprise-platform/contracts-connect';
 import { DeleteConversationDialog } from '@enterprise-platform/feature-chat';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
-import { Bell, Building2, Camera, Download, Fingerprint, Globe, HardDrive, Headphones, Image as ImageIcon, KeyRound, Lock, MessageCircle, Mic, Monitor, Paperclip, Phone, PhoneIncoming, QrCode, ScrollText, ShieldCheck, Smartphone, Star, Trash2, Upload, User, UserPlus, Video, Volume2 } from 'lucide-react';
+import { Bell, Building2, Camera, Download, FileText, Fingerprint, Globe, HardDrive, Headphones, Image as ImageIcon, KeyRound, Lock, Mic, Monitor, Paperclip, Phone, PhoneIncoming, QrCode, ShieldCheck, Smartphone, Star, Trash2, Upload, User, UserPlus, Video, Volume2 } from 'lucide-react';
+import { ConnectIcon } from './connect-icon';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { accountApi, companySettingsApi } from './account-settings-api';
 import { customerApi } from './connect-api';
@@ -220,24 +221,24 @@ export function CustomerSettings(props: CustomerSettingsProps) {
           <button type="button" className={s.link} style={{ justifySelf: 'start' }} onClick={() => setPage('profile')}>{t('settings.editProfile')}</button>
         </div>
       </div>
-      <Row icon={<User size={18} />} label={t('settings.profile')} onOpen={() => setPage('profile')} />
-      <Row icon={<Lock size={18} />} label={t('settings.security')} onOpen={() => setPage('security')} />
-      <Row icon={<MessageCircle size={18} />} label={t('settings.privacy')} onOpen={() => setPage('privacy')} />
+      <Row icon={<ConnectIcon slot="connect.portal.settings.profile" icon={User} size={18} />} label={t('settings.profile')} onOpen={() => setPage('profile')} />
+      <Row icon={<ConnectIcon slot="connect.portal.settings.security" icon={Lock} size={18} />} label={t('settings.security')} onOpen={() => setPage('security')} />
+      <Row icon={<ConnectIcon slot="connect.portal.settings.privacy" icon={ShieldCheck} size={18} />} label={t('settings.privacy')} onOpen={() => setPage('privacy')} />
       {props.onOpenSaved ? <Row icon={<Star size={18} />} label={t('settings.savedMessages')} onOpen={props.onOpenSaved} /> : null}
-      <Row icon={<Phone size={18} />} label={t('settings.calls')} onOpen={() => setPage('calls')} />
-      <Row icon={<Bell size={18} />} label={t('settings.notifications')} onOpen={() => setPage('notifications')} />
-      <Row icon={<HardDrive size={18} />} label={t('settings.storage')} onOpen={() => setPage('storage')} />
-      <Row icon={<Globe size={18} />} label={t('settings.language', { lang: CX_LANG_NAMES[props.lang] })} onOpen={() => setPage('language')} />
+      <Row icon={<ConnectIcon slot="connect.portal.settings.calls" icon={Phone} size={18} />} label={t('settings.calls')} onOpen={() => setPage('calls')} />
+      <Row icon={<ConnectIcon slot="connect.portal.settings.notify" icon={Bell} size={18} />} label={t('settings.notifications')} onOpen={() => setPage('notifications')} />
+      <Row icon={<ConnectIcon slot="connect.portal.settings.storage" icon={HardDrive} size={18} />} label={t('settings.storage')} onOpen={() => setPage('storage')} />
+      <Row icon={<ConnectIcon slot="connect.portal.settings.language" icon={Globe} size={18} />} label={t('settings.language', { lang: CX_LANG_NAMES[props.lang] })} onOpen={() => setPage('language')} />
       {account ? (
         <>
-          <Row icon={<ScrollText size={18} />} label={t('settings.terms')} onOpen={() => setPage('terms')} value={account.terms.acceptedVersion !== account.terms.version ? <span className={s.badge}>!</span> : undefined} />
-          <Row icon={<KeyRound size={18} />} label={t('settings.loginMethods')} onOpen={() => setPage('methods')} />
-          <Row icon={<Trash2 size={18} />} label={t('settings.deleteAccount')} onOpen={() => setPage('delete')} danger />
+          <Row icon={<ConnectIcon slot="connect.portal.settings.terms" icon={FileText} size={18} />} label={t('settings.terms')} onOpen={() => setPage('terms')} value={account.terms.acceptedVersion !== account.terms.version ? <span className={s.badge}>!</span> : undefined} />
+          <Row icon={<ConnectIcon slot="connect.portal.settings.methods" icon={KeyRound} size={18} />} label={t('settings.loginMethods')} onOpen={() => setPage('methods')} />
+          <Row icon={<ConnectIcon slot="connect.portal.settings.delete" icon={Trash2} size={18} />} label={t('settings.deleteAccount')} onOpen={() => setPage('delete')} danger />
         </>
       ) : (
         <>
-          <Row icon={<UserPlus size={18} />} label={t('settings.createAccount')} hint={t('settings.createAccountHint')} onOpen={() => setPage('claim')} />
-          {props.onOtherCompany ? <Row icon={<Building2 size={18} />} label={t('settings.otherCompany')} onOpen={props.onOtherCompany} /> : null}
+          <Row icon={<ConnectIcon slot="connect.portal.settings.claim" icon={UserPlus} size={18} />} label={t('settings.createAccount')} onOpen={() => setPage('claim')} />
+          {props.onOtherCompany ? <Row icon={<ConnectIcon slot="connect.portal.settings.companies" icon={Building2} size={18} />} label={t('settings.otherCompany')} onOpen={props.onOtherCompany} /> : null}
         </>
       )}
       <LogoutButton onLogout={props.onLogout} />
@@ -362,7 +363,6 @@ function ProfilePage(props: CustomerSettingsProps & { onBack: () => void }) {
         <input ref={camera} type="file" accept="image/jpeg,image/png" capture="user" hidden aria-label={t('profile.takePhoto')} onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
         <input ref={library} type="file" accept="image/jpeg,image/png" hidden aria-label={t('profile.pickPhoto')} onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
         <br />
-        <span className={s.mut} style={{ whiteSpace: 'normal' }}>{t('profile.photoHint')}</span>
       </div>
       {!account ? <p className={s.mut} style={{ whiteSpace: 'normal', marginTop: 10 }}>{t('settings.guestNote')}</p> : null}
       <label className={s.field}>
@@ -383,7 +383,6 @@ function ProfilePage(props: CustomerSettingsProps & { onBack: () => void }) {
           <input className={s.input} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
         </label>
       ) : null}
-      <span className={s.mut} style={{ whiteSpace: 'normal' }}>{t('profile.erpNote')}</span>
       <Status {...status} />
       {cropping ? <AvatarCropDialog file={cropping} onCancel={() => setCropping(undefined)} onDone={(blob) => void upload(blob)} /> : null}
     </Page>
@@ -408,8 +407,7 @@ function SecurityPage(props: CustomerSettingsProps & { onBack: () => void; onDev
       </Row>
       <Row icon={<Fingerprint size={18} />} label={t('security.biometric')} value={<span className={s.mut}>{t('security.biometricWeb')}</span>} />
       <Row icon={<Smartphone size={18} />} label={t('security.devices', { n: devices ?? '…' })} onOpen={props.onDevices} />
-      {!account ? <Row icon={<UserPlus size={18} />} label={t('settings.createAccount')} hint={t('settings.createAccountHint')} onOpen={props.onClaim} /> : null}
-      <p className={s.mut} style={{ whiteSpace: 'normal' }}>{t('security.note')}</p>
+      {!account ? <Row icon={<ConnectIcon slot="connect.portal.settings.claim" icon={UserPlus} size={18} />} label={t('settings.createAccount')} onOpen={props.onClaim} /> : null}
     </Page>
   );
 }
@@ -596,7 +594,6 @@ function PrivacyPage(props: CustomerSettingsProps & { onBack: () => void }) {
         />
       </Row>
       <Row label={t('privacy.clearAll')} onOpen={() => setConfirmClear(true)} danger disabled={!props.tenantCode} />
-      <p className={s.mut} style={{ whiteSpace: 'normal' }}>{t('privacy.policy')}</p>
       <b>{t('privacy.other')}</b>
       <Row label={t('privacy.discoverable')}><Switch label={t('privacy.discoverable')} checked={privacy.discoverableByPhone} disabled={locked} onChange={(v) => void update({ discoverableByPhone: v })} /></Row>
       <Row label={t('privacy.friendRequests')}>
@@ -704,13 +701,12 @@ function CallsPage({ onBack, hasTenant, onOpenMeetings }: { onBack: () => void; 
       <Row icon={<Bell size={18} />} label={t('calls.ringtone')}><Switch label={t('calls.ringtone')} checked={prefs.ringtone} onChange={(v) => set({ ringtone: v })} /></Row>
       {server ? (
         <>
-          <Row icon={<PhoneIncoming size={18} />} label={t('calls.receive')} hint={t('calls.receiveHint')}><Switch label={t('calls.receive')} checked={server.ringEnabled} onChange={(v) => saveServer({ ringEnabled: v })} /></Row>
+          <Row icon={<PhoneIncoming size={18} />} label={t('calls.receive')}><Switch label={t('calls.receive')} checked={server.ringEnabled} onChange={(v) => saveServer({ ringEnabled: v })} /></Row>
           <Row icon={<Volume2 size={18} />} label={t('calls.speaker')}><Switch label={t('calls.speaker')} checked={server.speakerOn} onChange={(v) => saveServer({ speakerOn: v })} /></Row>
           <Row icon={<Headphones size={18} />} label={t('calls.noise')}><Switch label={t('calls.noise')} checked={server.noiseSuppression} onChange={(v) => saveServer({ noiseSuppression: v })} /></Row>
         </>
       ) : null}
       <Status error={error} />
-      <p className={s.mut} style={{ whiteSpace: 'normal' }}>{server ? t('calls.noteServer') : t('calls.note')}</p>
     </Page>
   );
 }
@@ -739,7 +735,6 @@ function StoragePage({ hasTenant, tenantName, onBack }: { hasTenant: boolean; te
           {summary.truncated ? <p className={s.mut}>{t('storage.more')}</p> : null}
         </>
       ) : null}
-      <p className={s.mut} style={{ whiteSpace: 'normal' }}>{t('storage.webNote')}</p>
     </Page>
   );
 }

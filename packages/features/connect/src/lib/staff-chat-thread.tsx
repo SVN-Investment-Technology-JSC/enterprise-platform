@@ -615,7 +615,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
             }
           }}
           extraTools={<ErpRefButton />}
-          placeholder="Trả lời… (gõ / để chèn mẫu, # để gắn chứng từ)"
+          placeholder="Trả lời khách…"
           ariaLabel="Nhập tin nhắn"
         />
         </ComposerTriggerZone>

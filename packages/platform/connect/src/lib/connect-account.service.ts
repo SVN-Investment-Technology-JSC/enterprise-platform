@@ -553,6 +553,8 @@ export class ConnectAccountService {
       throw error;
     }
     await this.accounts.linkCompany(row.id, tenant.id, principal.accountId, trace);
+    // Nhận tài khoản: số điện thoại vừa ghi cho doanh nghiệp → tự gắn CRM nếu khớp đúng một.
+    await this.auth.crmAutoLink(tenant.id, principal.accountId, 'claim');
     await this.platform.audit(row.id, 'account.claim', { tenantId: tenant.id, existing: body?.existing === true }, clientIp(context.ip));
     const opened = await this.open(row, context, await this.identitySessionPlatformOfCompany(principal), source);
     // Phiên doanh nghiệp đang dùng thành phiên con của phiên tài khoản (đăng xuất tài khoản / đổi mật khẩu thu hồi luôn).
@@ -708,6 +710,8 @@ export class ConnectAccountService {
     });
     await this.accounts.linkCompany(account.id, tenant.id, result.accountId, result.trace);
     if (result.welcome && result.directId) await sendWelcome(this.databases, tenant, result.accountId, result.directId);
+    // Tự gắn khách hàng CRM theo SĐT (chưa gắn, khớp đúng một): đăng ký, đăng nhập bằng lời mời, liên kết đều qua đây.
+    await this.auth.crmAutoLink(tenant.id, result.accountId, `join:${via ?? 'link'}`);
     return { accountId: result.accountId, joinedConversationId: result.joinedConversationId, created: result.created };
   }
 

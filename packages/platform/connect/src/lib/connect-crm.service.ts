@@ -46,7 +46,7 @@ import {
   type CrmPortalRef,
   type SaveCrmOrderNoticeRequest,
 } from '@enterprise-platform/contracts-integration';
-import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { asActor, type ConnectChat, type Viewer } from './connect-chat.service.js';
 import { CrmUnavailableError, type ConnectCrmPort, type StaffForward } from './connect-crm-client.js';
 import * as crmStore from './connect-crm-store.js';
@@ -270,9 +270,49 @@ export class ConnectCrmService {
     });
   }
 
-  private async signalCustomer(db: store.Db, tenantId: string, accountId: string, staffId: string): Promise<void> {
+  /**
+   * TỰ GẮN khách với khách hàng CRM theo SĐT (việc của hệ thống, không cần quyền của người thao tác): gọi khi nhân viên tạo lời mời có SĐT và khi khách vào / áp lời
+   * mời ở doanh nghiệp (đăng ký, đăng nhập bằng lời mời, liên kết, nhận tài khoản). Chỉ gắn khi tài khoản CHƯA gắn và SĐT khớp ĐÚNG MỘT khách hàng CRM (với nhiều
+   * nhất một người liên hệ khớp), cùng nguồn khớp với gợi ý của "Gắn khách hàng CRM" (`customers/by-phone`, CRM tự chuẩn hoá 0/84/+84). Quyền cổng mặc định như
+   * gắn tay lần đầu. Khớp 0 hoặc nhiều, đã gắn, CRM tắt, CSDL chưa cập nhật → bỏ qua. Mọi lỗi chỉ ghi log, không làm hỏng luồng mời/đăng nhập.
+   */
+  async autoLinkByPhone(tenantId: string, accountId: string, reason: string): Promise<'linked' | 'skipped'> {
+    try {
+      if (!isUuid(accountId) || !(await this.crm.enabled(tenantId))) return 'skipped';
+      const db = await this.databases.pool(tenantId);
+      if (!(await crmStore.hasConnectColumn(db, 'customer_accounts', 'crm_customer_id'))) return 'skipped';
+      const account = await crmStore.accountCrm(db, accountId);
+      if (!account || account.status !== 'active' || account.crmCustomerId) return 'skipped';
+      const phone = await store.accountPhone(db, accountId);
+      if (!phone) return 'skipped';
+      const matches = (await this.crm.internal<{ items: CrmPortalPhoneMatch[] }>(tenantId, 'customers/by-phone', { phone })).items ?? [];
+      const pick = pickAutoLink(matches);
+      if (!pick) return 'skipped';
+      const permissions = normalizePortalPermissions(CONNECT_LINKED_DEFAULT_PERMISSIONS);
+      const linked = await this.databases.transaction(tenantId, async (tx) => {
+        const done = await crmStore.setAccountCrmIfUnlinked(tx, accountId, { crmCustomerId: pick.customerId, crmContactId: pick.contactId, permissions });
+        if (!done) return false;
+        await crmStore.setInvitationCrm(tx, { accountId }, { crmCustomerId: pick.customerId, crmContactId: pick.contactId, permissions, label: crmCustomerLabel({ code: pick.customerCode, name: pick.customerName }) });
+        await store.audit(tx, {
+          actorType: 'system', actorId: null, action: 'connect.crm.auto_linked', targetType: 'customer', targetId: accountId,
+          detail: { crmCustomerId: pick.customerId, crmContactId: pick.contactId, matchedBy: pick.matchedBy, matches: matches.length, permissions, reason },
+        });
+        // Cùng tín hiệu như gắn tay: cổng khách tải lại (tab Đơn hàng, thẻ ERP), cột "Hồ sơ ERP" của nhân viên tự hiện đã gắn.
+        await this.signalCustomer(tx, tenantId, accountId, null);
+        return true;
+      });
+      return linked ? 'linked' : 'skipped';
+    } catch (error) {
+      this.logger.warn(`Tự gắn CRM theo SĐT không thành (${reason}): ${error instanceof Error ? error.message : String(error)}`);
+      return 'skipped';
+    }
+  }
+
+  private readonly logger = new Logger('ConnectCrmAutoLink');
+
+  private async signalCustomer(db: store.Db, tenantId: string, accountId: string, staffId: string | null): Promise<void> {
     const main = (await crmStore.mainConversations(db, [accountId]))[0];
-    if (main) await writeChanged(db, tenantId, { conversationId: main.id, change: 'conversation', actorType: 'staff', actorId: staffId, customerRecipientIds: [accountId] });
+    if (main) await writeChanged(db, tenantId, { conversationId: main.id, change: 'conversation', actorType: staffId ? 'staff' : 'system', actorId: staffId, customerRecipientIds: [accountId] });
   }
 
   /* ===================================================== Nhân viên: CRM ===================================================== */
@@ -874,4 +914,18 @@ export class ConnectCrmService {
 /** Dùng trong test: thẻ của DTO tin không bao giờ mang ngữ cảnh nội bộ. */
 export function cardOf(view: Pick<ConnectMessageView, 'erpCard'>): ConnectErpCard | null {
   return view.erpCard ?? null;
+}
+
+/**
+ * Chọn đích tự gắn từ kết quả khớp SĐT của CRM: đúng MỘT khách hàng CRM, và nhiều nhất MỘT người liên hệ khớp (khớp cả số công ty lẫn số người liên hệ của cùng
+ * khách thì gắn kèm người liên hệ đó). Khớp 0, nhiều khách hàng, hay nhiều người liên hệ cùng số → `null` (không đoán).
+ */
+export function pickAutoLink(matches: readonly CrmPortalPhoneMatch[]): (CrmPortalPhoneMatch & { readonly contactId: string | null }) | null {
+  if (matches.length === 0) return null;
+  const customers = new Set(matches.map((m) => m.customerId));
+  if (customers.size !== 1) return null;
+  const contacts = [...new Set(matches.map((m) => m.contactId).filter((id): id is string => Boolean(id)))];
+  if (contacts.length > 1) return null;
+  const contactId = contacts[0] ?? null;
+  return matches.find((m) => m.contactId === contactId) ?? { ...matches[0], contactId };
 }

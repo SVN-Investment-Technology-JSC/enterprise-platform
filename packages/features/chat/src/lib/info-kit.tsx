@@ -58,8 +58,8 @@ export function ChatInfoChip({ icon, children, title, disabled, onClick }: { rea
 }
 
 /**
- * Hàng nút nhanh dạng TRÒN dưới tên (cùng kiểu `InfoQuickActions` của chat nội bộ: Tắt thông báo, Ghim, Tạo nhóm...): biểu tượng trong vòng tròn, chữ nhỏ bên dưới,
- * tự chia cột theo bề rộng cột thông tin (hẹp thì xuống dòng).
+ * Hàng nút nhanh dạng TRÒN dưới tên (cùng kiểu `InfoQuickActions` của chat nội bộ: Tắt thông báo, Ghim, Tạo nhóm...): biểu tượng trong vòng tròn, chữ nhỏ bên dưới
+ * (tối đa 2 dòng, dài hơn thì cắt "…"), các ô rộng đều nhau và tự chia cột theo bề rộng cột thông tin (hẹp thì xuống hàng).
  */
 export function ChatInfoQuickRow({ label = 'Thao tác nhanh', children }: { readonly label?: string; readonly children: ReactNode }) {
   return (
@@ -82,7 +82,7 @@ export function ChatInfoQuick({ icon, children, title, pressed, disabled, onClic
       <span className={info.quickIcon} aria-hidden="true">
         {icon}
       </span>
-      {children}
+      <span className={info.quickLabel}>{children}</span>
     </button>
   );
 }

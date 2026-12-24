@@ -96,7 +96,18 @@ export interface ChatListSource {
    * `onItems`. Số chưa đọc của các mục (trừ mục đã tắt thông báo) cộng vào chấm đỏ của biểu tượng chat; số chưa đọc của một mục tăng thì trang báo tin mới như chat
    * nội bộ. `version` tăng = tải lại ngay (sau khi mời khách, đọc tin...).
    */
-  readonly Loader: ComponentType<{ readonly onItems: (items: readonly ChatListItem[]) => void; readonly version: number; readonly me: ChatListViewer }>;
+  readonly Loader: ComponentType<{
+    readonly onItems: (items: readonly ChatListItem[]) => void;
+    readonly version: number;
+    readonly me: ChatListViewer;
+    /**
+     * Danh sách đang XEM theo bộ lọc của nguồn (`Filter`), khác `onItems` (mục của mình: chấm đỏ, báo tin mới). `null` = xem đúng các mục của `onItems`.
+     * Ví dụ ERP Connect: bộ lọc "Chờ nhận" / "Tất cả" / "Đã xong" hiện hội thoại không phải của mình nhưng không cộng vào chấm đỏ.
+     */
+    readonly onView?: (items: readonly ChatListItem[] | null) => void;
+  }>;
+  /** Bộ lọc gọn đầu tab Khách hàng (vd. Của tôi | Chờ nhận | Tất cả | Đã xong); nguồn tự giữ lựa chọn và báo danh sách qua `Loader.onView`. */
+  readonly Filter?: ComponentType<{ readonly me: ChatListViewer; readonly onChanged: () => void }>;
   /** Nút ở thanh công cụ của danh sách (ví dụ "Mời khách"). `onOpen` mở một mục; `onChanged` xin tải lại danh sách. */
   readonly Toolbar?: ComponentType<{ readonly onOpen: (id: string) => void; readonly onChanged: () => void; readonly me: ChatListViewer }>;
   /**
@@ -148,7 +159,8 @@ export type ChatListRow = { readonly type: 'chat'; readonly conversation: ChatCo
 
 /**
  * Xếp chung hội thoại nội bộ và mục ngoài theo đúng luật của danh sách chat (`compareConversations`): cuộc chung toàn công ty đầu tiên, rồi cuộc đã ghim,
- * rồi tin mới nhất; cuộc chưa có tin xếp sau theo lúc tạo. `byTime` = false (đang tìm): giữ thứ tự xếp hạng của hội thoại nội bộ, mục ngoài khớp tên nối sau.
+ * rồi tin mới nhất; cuộc nội bộ chưa có tin xếp sau theo lúc tạo. Mục ngoài (hội thoại khách) chưa có tin — vd khách chưa mở link mời —
+ * lấy lúc tạo (lúc mời) làm mốc và xếp chung theo mới nhất, không dồn xuống cuối. `byTime` = false (đang tìm): giữ thứ tự xếp hạng của hội thoại nội bộ, mục ngoài khớp tên nối sau.
  */
 export function mergeChatRows(conversations: readonly ChatConversationView[], external: readonly ChatListItem[], byTime = true): ChatListRow[] {
   const rows: ChatListRow[] = [...conversations.map((conversation) => ({ type: 'chat' as const, conversation })), ...external.map((item) => ({ type: 'external' as const, item }))];
@@ -156,7 +168,7 @@ export function mergeChatRows(conversations: readonly ChatConversationView[], ex
   const key = (row: ChatListRow) =>
     row.type === 'chat'
       ? { company: isChatCompanyWide(row.conversation), pinnedAt: row.conversation.pinnedAt ?? null, at: row.conversation.lastMessageAt, createdAt: row.conversation.createdAt }
-      : { company: false, pinnedAt: row.item.pinnedAt ?? null, at: row.item.lastMessageAt, createdAt: row.item.createdAt };
+      : { company: false, pinnedAt: row.item.pinnedAt ?? null, at: row.item.lastMessageAt ?? row.item.createdAt, createdAt: row.item.createdAt };
   return rows
     .map((row, index) => ({ row, index, k: key(row) }))
     .sort((x, y) => {

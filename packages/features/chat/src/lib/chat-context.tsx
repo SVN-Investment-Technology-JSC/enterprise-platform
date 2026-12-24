@@ -16,6 +16,7 @@ import {
 import { ChatApiError, chatApi } from './chat-api';
 import type { ChatListItem, ChatListSource, ChatListViewer } from './chat-list-source';
 import { useChatListSource } from './chat-list-source.client';
+import { requestListSegment } from './chat-list-segment';
 import { coalesceRefresh, planListRefresh, reconnectDelay, refreshDelay, shouldRefreshOnVisible } from './chat-refresh-plan';
 import { previewText } from './chat-model';
 import { ensureAliases, getAliasSnapshot, resolvePersonName } from './contact-aliases';
@@ -44,6 +45,8 @@ export function openChat(detail: OpenChatDetail = {}): void {
 }
 
 const HASH = /^#chat\/([0-9a-f-]{36})$/i;
+/** `#chat/khach` (tab con Khách hàng) hoặc `#chat/khach/<id hội thoại khách>`: mở khung chat ở tab Khách hàng, đúng hội thoại (cả khi không phải khách của mình). */
+const CUSTOMER_HASH = /^#chat\/khach(?:\/([0-9a-f-]{36}))?$/i;
 /** `#chat/work/<id công việc>`: mở khung chat ở tab Công việc đúng luồng đó. */
 const WORK_HASH = /^#chat\/work\/([0-9a-f-]{36})$/i;
 const REFRESH_DEBOUNCE_MS = 300;
@@ -110,6 +113,8 @@ export interface ChatContextValue {
 export interface ChatExternalState {
   readonly source: ChatListSource | null;
   readonly items: readonly ChatListItem[];
+  /** Mục đang XEM ở tab Khách hàng theo bộ lọc của nguồn (mặc định = `items`); chỉ `items` tính chấm đỏ. */
+  readonly listItems: readonly ChatListItem[];
   /** Tổng tin chưa đọc của các mục ngoài, trừ mục đã tắt thông báo. */
   readonly unread: number;
   /** Mục ngoài đang mở ở khung bên phải (null = không mở mục ngoài nào). */
@@ -231,6 +236,8 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
   // Hội thoại ngoài (khách của mình): nguồn do nơi khác đăng ký; tải suốt để chấm đỏ của biểu tượng chat có cả tin khách.
   const listSource = useChatListSource();
   const [externalItems, setExternalItems] = useState<readonly ChatListItem[]>([]);
+  /** Danh sách theo bộ lọc của nguồn (null = như `externalItems`). */
+  const [externalView, setExternalView] = useState<readonly ChatListItem[] | null>(null);
   const [externalVersion, setExternalVersion] = useState(0);
   const [activeExternalId, setActiveExternalId] = useState<string | null>(null);
   const externalSeen = useRef<Map<string, number> | null>(null);
@@ -246,8 +253,8 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
   const pendingNotices = useRef(new Set<string>());
   /** Lúc thiết bị này vừa tự đổi tuỳ chọn: tín hiệu `prefs.changed` dội lại ngay sau đó không cần tải lại. */
   const lastSelfPrefsAt = useRef(0);
-  const state = useRef({ open, activeId, byId, conversations, tab, activeWorkId, activeExternalId, externalItems });
-  state.current = { open, activeId, byId, conversations, tab, activeWorkId, activeExternalId, externalItems };
+  const state = useRef({ open, activeId, byId, conversations, tab, activeWorkId, activeExternalId, externalItems, listSource });
+  state.current = { open, activeId, byId, conversations, tab, activeWorkId, activeExternalId, externalItems, listSource };
 
   const setOpen = useCallback((next: boolean) => {
     setOpenState(next);
@@ -334,7 +341,9 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
   const viewer = useMemo<ChatListViewer>(() => ({ userId: me.userId, name: me.fullName }), [me.fullName, me.userId]);
   const reloadExternal = useCallback(() => setExternalVersion((value) => value + 1), []);
   const updateExternal = useCallback((id: string, patch: Partial<ChatListItem> | null) => {
-    setExternalItems((items) => (patch === null ? items.filter((item) => item.id !== id) : items.map((item) => (item.id === id ? { ...item, ...patch } : item))));
+    const apply = (items: readonly ChatListItem[]) => (patch === null ? items.filter((item) => item.id !== id) : items.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+    setExternalItems(apply);
+    setExternalView((items) => (items ? apply(items) : items));
     if (patch === null) setActiveExternalId((current) => (current === id ? null : current));
   }, []);
   const openExternalItem = useCallback((id: string) => {
@@ -345,6 +354,7 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
   useEffect(() => {
     if (listSource) return;
     setExternalItems([]);
+    setExternalView(null);
     setActiveExternalId(null);
     externalSeen.current = null;
   }, [listSource]);
@@ -391,13 +401,13 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
   // Mở một cuộc theo mã (liên kết `#chat/<id>`, sự kiện mở chat, bấm thông báo) mà mã đó là hội thoại ngoài: mở mục ngoài. Mở một cuộc nội bộ thì đóng mục ngoài.
   useEffect(() => {
     if (!activeId) return;
-    if (!conversations.some((item) => item.id === activeId) && externalItems.some((item) => item.id === activeId)) {
+    if (!conversations.some((item) => item.id === activeId) && (externalItems.some((item) => item.id === activeId) || externalView?.some((item) => item.id === activeId))) {
       setActiveExternalId(activeId);
       setActiveId(null);
       return;
     }
     setActiveExternalId(null);
-  }, [activeId, conversations, externalItems]);
+  }, [activeId, conversations, externalItems, externalView]);
 
   /** Cuộc cần làm mới riêng / cần tải cả danh sách trong nhịp gộp kế tiếp, và lúc bắt đầu lần tải cả danh sách gần nhất. */
   const pendingIds = useRef(new Set<string>());
@@ -661,6 +671,18 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
         window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
         return;
       }
+      const customer = CUSTOMER_HASH.exec(window.location.hash);
+      if (customer) {
+        setTabState('messages');
+        requestListSegment('customers');
+        if (customer[1]) {
+          setActiveId(null);
+          setActiveExternalId(customer[1].toLowerCase());
+        }
+        setOpen(true);
+        window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+        return;
+      }
       const match = HASH.exec(window.location.hash);
       if (!match) return;
       setTabState('messages');
@@ -712,7 +734,8 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
       // Hội thoại khách (ERP Connect): có trong danh sách chat của mình thì mở ngay trong khung chat, không thì sang trang của nó (`url`, ví dụ màn Khách hàng).
       if (data.external === true && typeof data.conversationId === 'string' && data.conversationId) {
         const id = data.conversationId;
-        if (state.current.externalItems.some((item) => item.id === id)) {
+        // Có nguồn khách thì mở ngay trong khung chat (kể cả hội thoại chưa có trong danh sách của mình: khung của nguồn tự tải theo mã).
+        if (state.current.listSource || state.current.externalItems.some((item) => item.id === id)) {
           setTabState('messages');
           setActiveId(null);
           setActiveExternalId(id);
@@ -769,6 +792,7 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
     () => ({
       source: listSource,
       items: listSource ? externalItems : [],
+      listItems: listSource ? (externalView ?? externalItems) : [],
       unread: listSource ? externalUnread(externalItems) : 0,
       activeId: listSource ? activeExternalId : null,
       open: openExternalItem,
@@ -777,7 +801,7 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
       update: updateExternal,
       viewer,
     }),
-    [activeExternalId, closeExternal, externalItems, listSource, openExternalItem, reloadExternal, updateExternal, viewer],
+    [activeExternalId, closeExternal, externalItems, externalView, listSource, openExternalItem, reloadExternal, updateExternal, viewer],
   );
 
   const value = useMemo<ChatContextValue>(
@@ -787,7 +811,7 @@ export function ChatProvider({ me, children, surface = 'floating', visible = tru
   return (
     <ChatContext.Provider value={value}>
       {/* Nguồn ngoài (khách của mình) tải suốt, kể cả khi khung chat đóng: số chưa đọc của biểu tượng chat và báo tin khách mới cần dữ liệu này. */}
-      {listSource ? <listSource.Loader onItems={onExternalItems} version={externalVersion} me={viewer} /> : null}
+      {listSource ? <listSource.Loader onItems={onExternalItems} onView={setExternalView} version={externalVersion} me={viewer} /> : null}
       {children}
       {joinToken ? (
         <JoinGroupDialog

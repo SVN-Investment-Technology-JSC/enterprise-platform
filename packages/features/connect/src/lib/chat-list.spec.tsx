@@ -112,7 +112,7 @@ describe('Connect trong danh sách chat nội bộ', () => {
     expect(screen.queryByRole('button', { name: 'Mời khách' })).toBeNull();
   });
 
-  it('Mời khách: SĐT → Mời → QR + Gửi qua Zalo; Zalo OA đã tự gửi thì báo ngay; "Mở trò chuyện" mở đúng hội thoại', async () => {
+  it('Mời khách: SĐT → Mời → QR + Sao chép link + Tải mã QR; máy chủ đã tự gửi thì báo ngay (không nhắc Zalo); "Mở trò chuyện" mở đúng hội thoại', async () => {
     staffApi.quickInvite.mockResolvedValue({ outcome: 'created', path: '/savina/moi/abc', conversationId: 'k1', conversation: conv({ title: '0903 123 218' }), zalo: 'sent' });
     const onOpen = jest.fn();
     const onChanged = jest.fn();
@@ -124,7 +124,9 @@ describe('Connect trong danh sách chat nội bộ', () => {
     await waitFor(() => expect(staffApi.quickInvite).toHaveBeenCalledWith({ phone: '0903123218' }));
     expect(onChanged).toHaveBeenCalled();
     const result = await screen.findByRole('dialog', { name: 'Mời 0903 123 218' });
-    expect(within(result).getByRole('status').textContent).toBe('Đã gửi lời mời qua Zalo tới 0903 123 218');
+    expect(within(result).getByRole('status').textContent).toBe('Đã gửi lời mời tới 0903 123 218');
+    expect(within(result).getByRole('button', { name: /Tải mã QR/ })).toBeTruthy();
+    expect(within(result).queryByText(/Zalo/)).toBeNull();
     expect((within(result).getByLabelText('Link') as HTMLInputElement).value).toBe('connect.svndts.com/savina/moi/abc');
     fireEvent.click(within(result).getByRole('button', { name: /Mở trò chuyện/ }));
     expect(onOpen).toHaveBeenCalledWith('k1');
@@ -159,7 +161,6 @@ describe('Connect trong danh sách chat nội bộ', () => {
     render(<ConnectChatListThread id="k1" meId={ME} onBack={onBack} onChanged={jest.fn()} />);
     const thread = await screen.findByTestId('thread');
     expect(await within(thread).findByText('Chị Mai')).toBeTruthy();
-    expect(within(thread).getByText('Khách')).toBeTruthy();
     expect(within(thread).getByText('Chưa mở link mời')).toBeTruthy();
     expect(within(thread).queryByRole('button', { name: 'Gọi thoại' })).toBeNull();
     fireEvent.click(await within(thread).findByRole('button', { name: 'Link mời' }));
@@ -200,7 +201,7 @@ describe('Connect trong danh sách chat nội bộ', () => {
     fireEvent.click(infoButton);
     const panel = await screen.findByRole('complementary', { name: 'Thông tin khách' });
     const row = within(panel).getByRole('group', { name: 'Thao tác với khách' });
-    expect(within(row).getAllByRole('button').map((b) => b.textContent)).toEqual(['Giao trao đổi', 'Chuyển phụ trách', 'Tạo nhóm', 'Cấp lại link vào']);
+    expect(within(row).getAllByRole('button').map((b) => b.textContent)).toEqual(['Giao trao đổi', 'Chuyển phụ trách', 'Tạo nhóm', 'Cấp lại link']);
     expect(infoButton.getAttribute('aria-expanded')).toBe('true');
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Thông tin khách' })).toBeNull());

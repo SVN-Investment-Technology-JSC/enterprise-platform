@@ -28,7 +28,7 @@ pub const MAX_NAS_LINK: usize = 1300;
 pub enum Category {
     /// Chuông thông báo: giao việc, quy trình, duyệt, lịch, điều xe...
     Notification,
-    /// Chat nội bộ (công ty, 1-1, nhóm).
+    /// Chat (nội bộ: công ty, 1-1, nhóm; và khách hàng ERP Connect).
     Chat,
     /// Chat trong công việc hoặc dự án, nhắc tên.
     WorkChat,
@@ -53,7 +53,7 @@ impl Category {
     pub fn label(self) -> &'static str {
         match self {
             Category::Notification => "Thông báo",
-            Category::Chat => "Chat nội bộ",
+            Category::Chat => "Chat",
             Category::WorkChat => "Chat công việc",
         }
     }
@@ -279,7 +279,7 @@ mod tests {
         assert_eq!(serde_json::to_string(&Category::WorkChat).unwrap(), "\"work_chat\"");
         assert_eq!(Category::parse("chat"), Some(Category::Chat));
         assert_eq!(Category::parse("Chat"), None);
-        assert_eq!(Category::Chat.label(), "Chat nội bộ");
+        assert_eq!(Category::Chat.label(), "Chat");
     }
 
     #[test]

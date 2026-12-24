@@ -89,6 +89,16 @@ export async function setAccountCrm(db: Db, accountId: string, link: { crmCustom
   );
 }
 
+/** Gắn CRM CHỈ khi tài khoản chưa gắn (tự gắn theo SĐT không đè liên kết có sẵn, kể cả khi hai yêu cầu chạy cùng lúc); trả `true` nếu đã ghi. */
+export async function setAccountCrmIfUnlinked(db: Db, accountId: string, link: { crmCustomerId: string; crmContactId: string | null; permissions: readonly ConnectPortalPermission[] }): Promise<boolean> {
+  const result = await db.query(
+    `UPDATE connect_schema.customer_accounts SET crm_customer_id = $2, crm_contact_id = $3, portal_permissions = $4::text[], updated_at = now()
+      WHERE id = $1 AND crm_customer_id IS NULL AND status = 'active'`,
+    [accountId, link.crmCustomerId, link.crmContactId, link.permissions],
+  );
+  return (result.rowCount ?? 0) === 1;
+}
+
 export async function setAccountPermissions(db: Db, accountId: string, permissions: readonly ConnectPortalPermission[]): Promise<void> {
   await db.query(`UPDATE connect_schema.customer_accounts SET portal_permissions = $2::text[], updated_at = now() WHERE id = $1`, [accountId, permissions]);
 }
