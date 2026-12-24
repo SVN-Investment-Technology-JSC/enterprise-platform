@@ -145,6 +145,7 @@ export async function buildHarness(options: { readonly personal?: boolean; reado
   const url = new URL(ADMIN_URL as string);
   if (!['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Only local disposable PostgreSQL is allowed');
   const admin = new Pool({ connectionString: url.toString(), max: 2 });
+  admin.on('error', () => undefined);
   const root = resolve(process.cwd(), '../../../migrations');
   const created: string[] = [];
   const open = async (label: string, optionsPool: (pool: Pool) => Promise<void>) => {
@@ -163,6 +164,9 @@ export async function buildHarness(options: { readonly personal?: boolean; reado
     const dbUrl = new URL(url.toString());
     dbUrl.pathname = `/${name}`;
     const pool = new Pool({ connectionString: dbUrl.toString(), max: 6 });
+    // Dọn harness xoá DB bằng `DROP DATABASE … WITH (FORCE)`: kết nối còn rảnh (vd. lời gọi Zalo OA chạy nền vừa xong) bị máy chủ cắt (57P01). Bỏ qua lỗi đó
+    // thay vì để 'error' không có người nghe làm hỏng cả bộ kiểm thử.
+    pool.on('error', () => undefined);
     await optionsPool(pool);
     return pool;
   };

@@ -965,6 +965,16 @@ export class ConnectAccountService {
     return this.profileOf((await this.accounts.byId(row.id)) as AccountRow);
   }
 
+  /** Phiên doanh nghiệp là con của một phiên tài khoản/danh tính (đăng nhập bằng tài khoản, OTP), không phải phiên vào bằng link. */
+  private async companySessionFromAccount(company: CustomerPrincipal | null): Promise<boolean> {
+    if (!company) return false;
+    const row = (await (await this.databases.pool(company.tenantId)).query<{ parent: string | null }>(
+      `SELECT identity_session_id AS parent FROM connect_schema.customer_sessions WHERE id = $1 AND account_id = $2 AND revoked_at IS NULL`,
+      [company.sessionId, company.accountId],
+    )).rows[0];
+    return Boolean(row?.parent);
+  }
+
   /** Phiên doanh nghiệp này có phải "phiên vừa cấp bằng link doanh nghiệp" (≤ 30 phút, nguồn link/link vào lại) không. */
   private async freshCompanySession(company: CustomerPrincipal | null): Promise<boolean> {
     if (!company) return false;
@@ -993,10 +1003,14 @@ export class ConnectAccountService {
     const newPassword = this.validNewPassword(body?.newPassword);
     const before = await this.passwordStatus(actor);
     const row = (await this.accounts.byId(actor.identityId)) as AccountRow;
-    const firstOnAccountSession = actor.accountSessionId !== null && !row.password_hash;
+    // Mật khẩu ĐẦU TIÊN (tài khoản OTP cũ chưa có mật khẩu: máy chủ chặn chat tới khi đặt) không cần mật khẩu cũ khi yêu cầu đến từ chính tài khoản: phiên tài khoản,
+    // hoặc phiên doanh nghiệp sinh từ phiên tài khoản/danh tính (KHÔNG phải phiên vào bằng link doanh nghiệp cấp — đường đó theo luật đặt lại ở trên).
+    const firstOnAccountSession = !row.password_hash && (actor.accountSessionId !== null || (await this.companySessionFromAccount(actor.company)));
     if (!before.canResetWithoutCurrent && !firstOnAccountSession) await this.confirmPassword(row, body?.currentPassword, context);
     await this.accounts.setPassword(row.id, await this.hasher.hash(newPassword));
-    const revoked = await this.accounts.revokeOtherSessions(row.id, actor.accountSessionId);
+    this.auth.notePassword(row.id);
+    // Mật khẩu đầu tiên của chính tài khoản: không đăng xuất máy nào (chưa có mật khẩu cũ để "đổi"; phiên đang dùng là con của phiên tài khoản sẽ bị thu hồi theo).
+    const revoked = firstOnAccountSession && !before.canResetWithoutCurrent ? [] : await this.accounts.revokeOtherSessions(row.id, actor.accountSessionId);
     await this.revokeTree(row.id, revoked);
     const withoutCurrent = before.canResetWithoutCurrent || firstOnAccountSession;
     await this.platform.audit(row.id, row.password_hash ? 'account.password-change' : 'account.password-set', { withoutCurrent, viaCompanySession: actor.company !== null, revokedSessions: revoked.length }, clientIp(context.ip));

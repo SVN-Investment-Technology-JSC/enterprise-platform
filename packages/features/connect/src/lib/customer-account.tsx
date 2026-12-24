@@ -16,6 +16,7 @@ import {
 import { ArrowLeft, Check, LogIn, LogOut, MonitorSmartphone } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { accountAuthApi, ConnectAccountApiError } from './account-auth-api';
+import { accountApi } from './account-settings-api';
 import { ConnectApiError } from './connect-api';
 import s from './customer-account.module.css';
 import { recalledTenants, rememberTenant } from './portal-local';
@@ -566,6 +567,43 @@ export function ClaimGate({ tenantName, displayName, onDone, onLogout }: { tenan
         onDone={onDone}
         intro={<p className={s.mut}>ERP Connect nay cần tài khoản: xác nhận số điện thoại và đặt mật khẩu. Cuộc trò chuyện cũ của bạn vẫn giữ nguyên; lần sau trình duyệt tự đăng nhập.</p>}
       />
+      <div className={s.grow} />
+      <button type="button" className={s.link} onClick={onLogout}>Đăng xuất</button>
+    </AccountScreen>
+  );
+}
+
+/**
+ * Tài khoản đã gắn nhưng CHƯA có mật khẩu (vd. tạo qua OTP cũ): máy chủ chặn chat (403 `password_required`), màn này bắt đặt mật khẩu (`PUT account/password`,
+ * lần đầu không cần mật khẩu cũ) trước khi chat tiếp. Hội thoại giữ nguyên.
+ */
+export function PasswordGate({ tenantName, onDone, onLogout }: { tenantName: string; onDone: () => void; onLogout: () => void }) {
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (password.length < CONNECT_PASSWORD_MIN_LENGTH || password.length > CONNECT_PASSWORD_MAX_LENGTH) return setError(`Mật khẩu cần từ ${CONNECT_PASSWORD_MIN_LENGTH} ký tự.`);
+    if (confirm !== password) return setError('Hai lần nhập mật khẩu chưa khớp.');
+    setBusy(true);
+    setError(undefined);
+    accountApi
+      .setPassword({ newPassword: password })
+      .then(() => onDone())
+      .catch((cause: unknown) => setError(errorText(cause, 'Không đặt được mật khẩu.')))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <AccountScreen title={PRODUCT}>
+      <p className={s.lead}>Đặt mật khẩu để tiếp tục trò chuyện{tenantName ? <> với <b>{tenantName}</b></> : null}</p>
+      <p className={s.mut}>Tài khoản ERP Connect của bạn chưa có mật khẩu. Đặt mật khẩu một lần; cuộc trò chuyện vẫn giữ nguyên, lần sau trình duyệt tự đăng nhập.</p>
+      <form onSubmit={submit} noValidate>
+        <input className={s.input} aria-label="Mật khẩu" placeholder={`Mật khẩu (từ ${CONNECT_PASSWORD_MIN_LENGTH} ký tự)`} type="password" autoComplete="new-password" maxLength={CONNECT_PASSWORD_MAX_LENGTH} value={password} onChange={(e) => setPassword(e.target.value)} />
+        <input className={s.input} aria-label="Nhập lại mật khẩu" placeholder="Nhập lại mật khẩu" type="password" autoComplete="new-password" maxLength={CONNECT_PASSWORD_MAX_LENGTH} value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+        {error ? <p className={s.err} role="alert">{error}</p> : null}
+        <button type="submit" className={s.btn} disabled={busy}>Đặt mật khẩu và tiếp tục</button>
+      </form>
       <div className={s.grow} />
       <button type="button" className={s.link} onClick={onLogout}>Đăng xuất</button>
     </AccountScreen>

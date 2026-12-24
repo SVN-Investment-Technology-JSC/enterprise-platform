@@ -24,6 +24,11 @@ export const CONNECT_ACCOUNT_ERRORS = {
    * tiếp; hoặc gọi `guest/start` (đã bỏ): mở lại link để xác nhận số điện thoại và đặt mật khẩu.
    */
   accountRequired: 'account_required',
+  /**
+   * 403: tài khoản đã gắn nhưng CHƯA có mật khẩu (vd. danh tính tạo qua OTP cũ) → đặt mật khẩu (`PUT account/password`, lần đầu không cần mật khẩu cũ khi phiên
+   * đến từ chính tài khoản đó) trước khi chat tiếp.
+   */
+  passwordRequired: 'password_required',
   /** 409: lời mời cá nhân gắn sẵn số điện thoại khác số khách nhập / số của tài khoản đang đăng nhập. */
   invitePhoneMismatch: 'invite_phone_mismatch',
   /** 400: nền tảng đang bật xác minh số bằng OTP (Zalo OA): phải kèm `otpRequestId` + `otpCode` của chính số này. */
@@ -33,10 +38,11 @@ export const CONNECT_ACCOUNT_ERRORS = {
 } as const;
 
 /**
- * Route của phiên doanh nghiệp CHƯA gắn tài khoản vẫn gọi được (đường sau `/api/connect/v1/`): xem mình, đăng xuất, nhận tài khoản (đặt mật khẩu), xác minh số cũ
- * bằng OTP, gỡ thiết bị nhận đẩy. Mọi route khác trả 403 `account_required` (chặn ở máy chủ, không chỉ ở giao diện).
+ * Route của phiên doanh nghiệp CHƯA đủ điều kiện chat (chưa gắn tài khoản, hoặc tài khoản chưa có mật khẩu) vẫn gọi được (đường sau `/api/connect/v1/`): xem mình,
+ * đăng xuất, nhận tài khoản / đặt mật khẩu, xác minh số cũ bằng OTP, gỡ thiết bị nhận đẩy. Mọi route khác trả 403 `account_required` / `password_required`
+ * (chặn ở máy chủ, không chỉ ở giao diện).
  */
-export const CONNECT_UNLINKED_SESSION_ROUTES: readonly RegExp[] = [/^me$/, /^auth\/logout$/, /^account\/claim$/, /^upgrade\/(request|verify)$/, /^devices\/remove$/];
+export const CONNECT_UNLINKED_SESSION_ROUTES: readonly RegExp[] = [/^me$/, /^auth\/logout$/, /^account\/claim$/, /^account\/password$/, /^upgrade\/(request|verify)$/, /^devices\/remove$/];
 
 export function unlinkedSessionRouteAllowed(path: string): boolean {
   const clean = path.replace(/^\/+/, '').split('?')[0].replace(/\/+$/, '');

@@ -42,6 +42,11 @@ export function isAccountRequired(cause: unknown): boolean {
   return cause instanceof ConnectApiError && cause.status === 403 && (cause as { code?: unknown }).code === CONNECT_ACCOUNT_ERRORS.accountRequired;
 }
 
+/** Máy chủ từ chối vì tài khoản chưa có mật khẩu (vd. tạo qua OTP cũ): giao diện chuyển sang màn đặt mật khẩu. */
+export function isPasswordRequired(cause: unknown): boolean {
+  return cause instanceof ConnectApiError && cause.status === 403 && (cause as { code?: unknown }).code === CONNECT_ACCOUNT_ERRORS.passwordRequired;
+}
+
 export const CUSTOMER_API_ROOT = '/api/connect/v1';
 export const STAFF_API_ROOT = '/api/platform/v1/connect';
 
@@ -162,8 +167,8 @@ export const customerApi = {
   viewing: (conversationId: string) => postJson<void>(`/chat/conversations/${conversationId}/viewing`),
   pushConfig: () => customerFetch(`${CUSTOMER_API_ROOT}/push/config`, { method: 'GET' }).then((r) => read<{ vapidPublicKey: string }>(r)),
   registerDevice: (body: { kind: 'webpush'; token: string; keys: { p256dh: string; auth: string }; platform: 'web' }) => postJson<void>('/devices', body),
-  /** `hasAccount`: tài khoản khách ở doanh nghiệp này đã gắn tài khoản chung (số + mật khẩu) chưa; vắng = máy chủ cũ. */
-  me: () => customerFetch(`${CUSTOMER_API_ROOT}/me`, { method: 'GET' }).then((r) => read<{ id: string; displayName: string; hasAccount?: boolean }>(r)),
+  /** `hasAccount`: đã gắn tài khoản chung chưa; `hasPassword`: tài khoản đó đã có mật khẩu chưa (thiếu thì phải đặt trước khi chat); vắng = máy chủ cũ. */
+  me: () => customerFetch(`${CUSTOMER_API_ROOT}/me`, { method: 'GET' }).then((r) => read<{ id: string; displayName: string; hasAccount?: boolean; hasPassword?: boolean }>(r)),
   /** Ảnh nhân viên đang chat (chỉ người đã nhắn trong hội thoại); 404 = không có ảnh. */
   staffAvatar: (conversationId: string, staffId: string) => customerFetch(`${CUSTOMER_API_ROOT}/chat/conversations/${conversationId}/people/${staffId}/avatar`, { method: 'GET' }).then((r) => read<{ url: string; version: number }>(r)),
   refresh: () => postJson<CustomerSessionResponse>('/auth/refresh'),

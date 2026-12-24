@@ -343,7 +343,7 @@ export async function applyColleagueInvitation(
   const crmCustomerId = extras?.crmCustomerId ?? inviter?.crmCustomerId ?? null;
   await db.query(
     `INSERT INTO connect_schema.colleague_requests (invitation_id, account_id, inviter_type, inviter_id, via, permissions, crm_customer_id, status, decided_at)
-     VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8, CASE WHEN $8 = 'approved' THEN now() END) ON CONFLICT (account_id) DO NOTHING`,
+     VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8::text, CASE WHEN $8::text = 'approved' THEN now() END) ON CONFLICT (account_id) DO NOTHING`,
     [invitation.id, accountId, inviterType, inviterId, options.via, permissions, crmCustomerId, pending ? 'pending' : 'approved'],
   );
   await store.audit(db, { actorType: 'customer', actorId: accountId, action: pending ? 'colleague.request' : 'colleague.join', targetType: 'invitation', targetId: invitation.id, detail: { inviterType, inviterId, via: options.via, permissions } });

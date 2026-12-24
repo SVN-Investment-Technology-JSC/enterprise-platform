@@ -16,7 +16,7 @@ jest.mock('./connect-thread', () => ({
 jest.mock('qrcode', () => ({ __esModule: true, default: { toDataURL: () => Promise.resolve('data:image/png;base64,AA') } }));
 // Khách chỉ có phiên doanh nghiệp (chưa có tài khoản dùng chung): `account/me` trả null. Kiểm thử vỏ có tài khoản ở customer-shell.spec.
 jest.mock('./account-settings-api', () => ({
-  accountApi: { me: jest.fn(() => Promise.resolve(null)), companyToken: jest.fn(), logout: jest.fn(() => Promise.resolve()), updateProfile: jest.fn(() => Promise.resolve({})) },
+  accountApi: { me: jest.fn(() => Promise.resolve(null)), companyToken: jest.fn(), logout: jest.fn(() => Promise.resolve()), updateProfile: jest.fn(() => Promise.resolve({})), setPassword: jest.fn(() => Promise.resolve()) },
   companySettingsApi: { privacy: jest.fn(() => Promise.reject(new Error('x'))), updateName: jest.fn(), clearAll: jest.fn(), storage: jest.fn(), exportUrl: (id: string) => `/x/${id}.pdf` },
 }));
 // Phần W0: đăng nhập chung ERP chuyển phiên TÀI KHOẢN bằng `accountAuthApi.handoff` rồi đổi thẻ doanh nghiệp `companyToken`.
@@ -44,6 +44,7 @@ jest.mock('./account-auth-api', () => {
 jest.mock('./connect-api', () => ({
   ConnectApiError: class extends Error {},
   isAccountRequired: (cause: { status?: number; code?: string }) => cause?.status === 403 && cause?.code === 'account_required',
+  isPasswordRequired: (cause: { status?: number; code?: string }) => cause?.status === 403 && cause?.code === 'password_required',
   createBackend: jest.fn(),
   createGroupApi: () => ({ avatarUrl: () => Promise.reject(new Error('404')) }),
   customerApi: {
@@ -396,6 +397,28 @@ describe('Cổng khách: menu của từng cuộc như chat nội bộ', () => {
     await waitFor(() => expect(accountAuthApi.claim).toHaveBeenCalledWith(expect.objectContaining({ phone: '0901234567', password: 'matkhau123', displayName: 'Anh Nam' })));
     await waitFor(() => expect(createBackend.mock.results.at(-1)?.value.conversations).toHaveBeenCalled());
     expect(screen.queryByText(/Đặt mật khẩu để tiếp tục trò chuyện/)).toBeNull();
+  });
+});
+
+describe('Cổng khách: tài khoản chưa có mật khẩu (OTP cũ)', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('máy chủ báo chưa có mật khẩu: KHÔNG tải chat, bắt đặt mật khẩu (PUT account/password, không cần mật khẩu cũ) rồi mới vào danh sách', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { accountApi } = require('./account-settings-api') as { accountApi: { setPassword: jest.Mock } };
+    enter(twoChats());
+    customerApi.me.mockResolvedValue({ id: 'me', displayName: 'Anh Nam', hasAccount: true, hasPassword: false });
+    render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
+    expect(await screen.findByText(/Đặt mật khẩu để tiếp tục trò chuyện/)).toBeTruthy();
+    expect(createBackend.mock.results.at(-1)?.value.conversations).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'matkhau123' } });
+    fireEvent.change(screen.getByLabelText('Nhập lại mật khẩu'), { target: { value: 'matkhau999' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Đặt mật khẩu và tiếp tục' }));
+    expect(await screen.findByText('Hai lần nhập mật khẩu chưa khớp.')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Nhập lại mật khẩu'), { target: { value: 'matkhau123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Đặt mật khẩu và tiếp tục' }));
+    await waitFor(() => expect(accountApi.setPassword).toHaveBeenCalledWith({ newPassword: 'matkhau123' }));
+    await waitFor(() => expect(createBackend.mock.results.at(-1)?.value.conversations).toHaveBeenCalled());
   });
 });
 

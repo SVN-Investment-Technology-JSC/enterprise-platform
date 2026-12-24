@@ -45,6 +45,7 @@ import { connectRoutePath, isPersonalTenant, personalRouteAllowed } from './conn
 const TENANT_REFRESH_PREFIX = 'rt1';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FEATURE_TTL_MS = 30_000;
+const PASSWORD_CACHE_MS = 5 * 60_000;
 export const PAIRING_TTL_SECONDS = 120;
 const PAIRING_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const IDENTITY_REFRESH_PREFIX = 'idr1';
@@ -106,6 +107,36 @@ export class ConnectAuthService {
      */
     private readonly options: { readonly legacyGuestEntry?: boolean } = {},
   ) {}
+
+  /** Lỗi 403 `password_required`: tài khoản đã gắn nhưng chưa có mật khẩu — giao diện chuyển sang bước đặt mật khẩu. */
+  static passwordRequired(): HttpException {
+    return new HttpException({ statusCode: 403, code: CONNECT_ACCOUNT_ERRORS.passwordRequired, message: 'Vui lòng đặt mật khẩu cho tài khoản ERP Connect để tiếp tục trò chuyện.' }, 403);
+  }
+
+  /** Tài khoản đã có mật khẩu (nhớ theo tiến trình; chỉ nhớ kết quả "có" vì mật khẩu không bị gỡ khi tài khoản còn hoạt động). */
+  private readonly passwordKnown = new Map<string, number>();
+
+  /** Ghi nhận tài khoản vừa có mật khẩu (đặt mật khẩu / tạo tài khoản) để không phải hỏi lại DB. */
+  notePassword(identityId: string): void {
+    this.passwordKnown.set(identityId, Date.now() + PASSWORD_CACHE_MS);
+  }
+
+  /**
+   * Tài khoản của phiên đã có mật khẩu chưa (bắt buộc trước khi chat). DB nền tảng chưa có cột mật khẩu (chưa chạy migration tài khoản) thì coi như có: không khoá cả cổng
+   * khách vì thiếu migration.
+   */
+  async identityHasPassword(identityId: string): Promise<boolean> {
+    const known = this.passwordKnown.get(identityId);
+    if (known && known > Date.now()) return true;
+    try {
+      const has = (await this.platform.identityHasPassword(identityId)) === true;
+      if (has) this.notePassword(identityId);
+      return has;
+    } catch (error) {
+      if ((error as { code?: string }).code === '42703') return true;
+      throw error;
+    }
+  }
 
   /** Lỗi 403 `account_required`: phiên chưa gắn tài khoản (hoặc lối vào nhanh đã bỏ) — giao diện chuyển sang bước đặt mật khẩu. */
   static accountRequired(message = 'Vui lòng xác nhận số điện thoại và đặt mật khẩu để tiếp tục trò chuyện.'): HttpException {
@@ -811,16 +842,23 @@ export class ConnectAuthService {
       await this.assertFeatureOn(tenantId);
       const session = await store.liveSession(await this.databases.pool(tenantId), sessionId, accountId);
       // Phiên chưa gắn tài khoản không nhận realtime (cũng không gọi được API chat): phải đặt mật khẩu trước.
-      return session !== null && (session.identity_id !== null || this.options.legacyGuestEntry === true);
+      if (!session) return false;
+      if (this.options.legacyGuestEntry === true) return true;
+      return session.identity_id !== null && (await this.identityHasPassword(session.identity_id));
     } catch {
       return false;
     }
   }
 
-  /** Tài khoản khách của phiên doanh nghiệp đã gắn tài khoản chung (`identity_id`) chưa. */
+  /** Tài khoản khách của phiên doanh nghiệp đã gắn tài khoản chung (`identity_id`) chưa, và tài khoản đó đã có mật khẩu chưa (chưa gắn: false). */
+  async accountState(principal: CustomerPrincipal): Promise<{ hasAccount: boolean; hasPassword: boolean }> {
+    const row = (await (await this.databases.pool(principal.tenantId)).query<{ identity_id: string | null }>(`SELECT identity_id FROM connect_schema.customer_accounts WHERE id = $1`, [principal.accountId])).rows[0];
+    if (!row?.identity_id) return { hasAccount: false, hasPassword: false };
+    return { hasAccount: true, hasPassword: await this.identityHasPassword(row.identity_id) };
+  }
+
   async hasAccount(principal: CustomerPrincipal): Promise<boolean> {
-    const row = (await (await this.databases.pool(principal.tenantId)).query<{ linked: boolean }>(`SELECT identity_id IS NOT NULL AS linked FROM connect_schema.customer_accounts WHERE id = $1`, [principal.accountId])).rows[0];
-    return Boolean(row?.linked);
+    return (await this.accountState(principal)).hasAccount;
   }
 
   /** Khách theo TENANT từ thẻ (Bearer `cx1.` hoặc cookie `ep_connect`). Thẻ danh tính, thẻ nhân viên hay thẻ lạ đều bị từ chối. */
@@ -837,7 +875,11 @@ export class ConnectAuthService {
     const session = await store.liveSession(db, claims.sessionId, claims.accountId);
     if (!session || session.tenant_id !== claims.tenantId) throw new UnauthorizedException('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
     // Khách vào nhanh kiểu cũ (chưa có tài khoản số + mật khẩu): chỉ còn vài route để đặt mật khẩu; chat và mọi dữ liệu khác bị chặn ở máy chủ cho tới khi nhận tài khoản.
-    if (session.identity_id === null && !this.options.legacyGuestEntry && !unlinkedSessionRouteAllowed(connectRoutePath(request.originalUrl ?? request.url))) throw ConnectAuthService.accountRequired();
+    // Tài khoản đã gắn nhưng chưa có mật khẩu (vd. danh tính tạo qua OTP cũ): cũng chặn như trên cho tới khi đặt mật khẩu.
+    if (!this.options.legacyGuestEntry && !unlinkedSessionRouteAllowed(connectRoutePath(request.originalUrl ?? request.url))) {
+      if (session.identity_id === null) throw ConnectAuthService.accountRequired();
+      if (!(await this.identityHasPassword(session.identity_id))) throw ConnectAuthService.passwordRequired();
+    }
     void store.touchAccount(db, claims.accountId).catch(() => undefined);
     return { kind: 'customer', tenantId: claims.tenantId, accountId: claims.accountId, sessionId: claims.sessionId, displayName: session.display_name };
   }

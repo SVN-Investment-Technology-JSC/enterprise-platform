@@ -267,6 +267,12 @@ export class ConnectPlatformStore {
     return result.rows[0];
   }
 
+  /** Tài khoản (danh tính) đã có mật khẩu chưa; null khi không có / không còn hoạt động. Khách phải có mật khẩu mới chat được. */
+  async identityHasPassword(identityId: string): Promise<boolean | null> {
+    const row = (await this.pool.query<{ has: boolean }>(`SELECT password_hash IS NOT NULL AS has FROM connect_platform_schema.connect_identities WHERE id = $1 AND status = 'active'`, [identityId])).rows[0];
+    return row ? row.has : null;
+  }
+
   async markVerified(identityId: string): Promise<void> {
     await this.pool.query(`UPDATE connect_platform_schema.connect_identities SET phone_verified_at = coalesce(phone_verified_at, now()), updated_at = now() WHERE id = $1`, [identityId]);
   }

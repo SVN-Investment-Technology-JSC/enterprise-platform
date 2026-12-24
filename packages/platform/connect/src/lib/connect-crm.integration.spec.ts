@@ -112,7 +112,7 @@ integration('ERP Connect ↔ CRM: gắn khách, đơn hàng, thẻ ERP, khuyến
     await rejects(service.setLink(linker, forward, created.customer.id, { crmCustomerId: OTHER_CRM_CUSTOMER }), 404);
     const view = await service.setLink(linker, forward, created.customer.id, { crmCustomerId: CRM_CUSTOMER, portalPermissions: ['documents.approve'] });
     expect(view).toMatchObject({ link: { crmCustomerId: CRM_CUSTOMER, crmCustomerCode: 'KH0123' }, portalPermissions: ['chat', 'orders.view', 'documents.approve'], canEdit: true });
-    const audit = await A().pool.query(`SELECT action FROM connect_schema.audit_log WHERE target_id = $1 AND action = 'customer.crm-link'`, [created.customer.id]);
+    const audit = await A().pool.query(`SELECT action FROM connect_schema.audit_logs WHERE target_id = $1 AND action = 'customer.crm-link'`, [created.customer.id]);
     expect(audit.rowCount).toBe(1);
   });
 
@@ -121,6 +121,9 @@ integration('ERP Connect ↔ CRM: gắn khách, đơn hàng, thẻ ERP, khuyến
     const link = await service.validateLink(linker, forward, { crmCustomerId: CRM_CUSTOMER });
     const invitation = await h.staff.createInvitation(linker, { kind: 'tenant', label: 'Minh Phát' }, A().slug);
     await service.applyInvitationLink(linker, invitation.invitation.id, link);
+    // Trang mời đọc tên khách hàng thẳng từ bảng CRM của tenant (`crm_schema.customers`); harness không cài module CRM nên dựng bảng tối thiểu.
+    await A().pool.query(`CREATE SCHEMA IF NOT EXISTS crm_schema; CREATE TABLE IF NOT EXISTS crm_schema.customers (id uuid PRIMARY KEY, code text, name text)`);
+    await A().pool.query(`INSERT INTO crm_schema.customers (id, code, name) VALUES ($1, 'KH0123', 'Cty Minh Phát') ON CONFLICT (id) DO NOTHING`, [CRM_CUSTOMER]);
     const portal = await h.auth.portal(A().slug, invitation.code);
     expect(portal.invitation?.crmCustomerLabel).toBe('KH0123 – Cty Minh Phát');
     const issued = await h.auth.startGuest({ tenantCode: A().slug, invitationCode: invitation.code, displayName: 'Chị Mai' }, CTX('198.51.104.250'));

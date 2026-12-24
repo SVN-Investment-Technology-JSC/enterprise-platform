@@ -261,8 +261,10 @@ export class ConnectCustomerController {
   @Header('Cache-Control', NO_STORE)
   async me(@Req() request: Request) {
     const principal = await this.auth.principal(request);
-    // `hasAccount`: đã gắn tài khoản chung (số + mật khẩu) chưa; chưa thì cổng khách mời "Tạo tài khoản để lần sau đăng nhập bằng số điện thoại".
-    return { id: principal.accountId, displayName: principal.displayName, hasAccount: await this.auth.hasAccount(principal) };
+    // `hasAccount`: đã gắn tài khoản chung chưa (chưa: màn "Đặt mật khẩu để tiếp tục" bằng `account/claim`); `hasPassword`: tài khoản đó đã có mật khẩu chưa
+    // (chưa: đặt mật khẩu bằng `PUT account/password`). Thiếu một trong hai thì máy chủ chặn chat (403 `account_required` / `password_required`).
+    const state = await this.auth.accountState(principal);
+    return { id: principal.accountId, displayName: principal.displayName, hasAccount: state.hasAccount, hasPassword: state.hasPassword };
   }
 
   @Patch('me')

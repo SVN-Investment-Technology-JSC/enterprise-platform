@@ -134,4 +134,24 @@ integration('ERP Connect: vào bằng link phải có số + mật khẩu (Postg
     // Cùng phiên, cùng khách (không tạo khách mới): giờ chat được.
     await expect(h.auth.principal(requestFor(legacy, 'chat/conversations'))).resolves.toMatchObject({ accountId: made.customer.id });
   });
+
+  it('tài khoản đã gắn nhưng CHƯA có mật khẩu (danh tính OTP cũ): chat bị chặn 403 password_required; đặt mật khẩu đầu tiên không cần mật khẩu cũ rồi chat được', async () => {
+    const t = h.tenants.a;
+    const phone = freshPhone();
+    const issued = await h.accounts.register({ tenantCode: t.slug, invitationCode: (await sharedLink(t)).code, displayName: 'Chị OTP', phone, password: 'mat-khau-tam-1', acceptTermsVersion: termsVersion }, CTX(freshIp()));
+    // Giả lập danh tính tạo qua OTP cũ: không có mật khẩu.
+    await h.platformPool.query(`UPDATE connect_platform_schema.connect_identities SET password_hash = NULL, password_set_at = NULL WHERE id = $1`, [issued.response.account.id]);
+    const claims = h.identityTokens.verify(issued.accessToken);
+    const identity = { kind: 'customer-identity' as const, identityId: claims?.identityId as string, sessionId: claims?.sessionId as string, displayName: 'Chị OTP' };
+    const company = await h.accounts.companyToken(identity, t.slug, CTX(freshIp()));
+    await rejects(h.auth.principal(requestFor(company, 'chat/conversations')), 403, CONNECT_ACCOUNT_ERRORS.passwordRequired);
+    expect(await h.auth.sessionAlive(t.id, h.tokens.verify(company.accessToken)?.accountId as string, h.tokens.verify(company.accessToken)?.sessionId as string)).toBe(false);
+    const principal = await h.auth.principal(requestFor(company, 'account/password'));
+    expect(await h.auth.accountState(principal)).toEqual({ hasAccount: true, hasPassword: false });
+    const actor = { identityId: identity.identityId, accountSessionId: null, company: principal };
+    expect(await h.accounts.passwordStatus(actor)).toMatchObject({ hasPassword: false });
+    await h.accounts.setPassword(actor, { newPassword: 'mat-khau-dau-tien' }, CTX(freshIp()));
+    await expect(h.auth.principal(requestFor(company, 'chat/conversations'))).resolves.toMatchObject({ tenantId: t.id });
+    expect('handoffUrl' in (await h.accounts.login({ phone, password: 'mat-khau-dau-tien' }, CTX(freshIp())))).toBe(false);
+  });
 });

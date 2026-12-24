@@ -18,7 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { accountApi } from './account-settings-api';
 import { accountAuthApi, companyHomePath } from './account-auth-api';
 import { useConnectCallHandler, type ConnectCallHandler } from './call-slot';
-import { ConnectApiError, createBackend, customerApi, isAccountRequired } from './connect-api';
+import { ConnectApiError, createBackend, customerApi, isAccountRequired, isPasswordRequired } from './connect-api';
 import { ConnectThread } from './connect-thread';
 import { useGroupAvatar } from './customer-avatars';
 import cx from './customer-chat.module.css';
@@ -28,7 +28,7 @@ import { cxT, CxLangProvider, rememberLang, storedLang, type CxKey, type CxLang 
 import { NotifyPrompt, refreshBrowserSubscription, unsubscribeBrowserNotifications } from './customer-notify';
 import { CUSTOMER_OPEN_ORDER_EVENT, CustomerPortalContext, customerOrderIdFromPath, type CustomerPortalSlots, type CustomerPortalValue } from './customer-portal-context';
 import { connectSystemPreview } from './display-name';
-import { ClaimGate, InviteAccountFlow, useInviteAutoLink } from './customer-account';
+import { ClaimGate, InviteAccountFlow, PasswordGate, useInviteAutoLink } from './customer-account';
 import { CustomerSettings, type SettingsPage } from './customer-settings';
 import { CompanyList, CustomerShellFrame, CxAvatar, CxChatTools, CxEmpty, CxMenu, CxMenuItem, CxTopBar, cxThemeStyle } from './customer-shell';
 import cxs from './customer-shell.module.css';
@@ -450,7 +450,7 @@ function PortalShell({ tenantCode, initialConversationId, initialOrderId, initia
   const [account, setAccount] = useState<ConnectAccountMeResponse | null | undefined>(initialAccount);
   const [lang, setLang] = useState<CxLang>(() => initialAccount?.account.language ?? (typeof window === 'undefined' ? 'vi' : storedLang()));
   /** `claim`: phiên doanh nghiệp chưa gắn tài khoản (khách vào nhanh kiểu cũ) — máy chủ chặn chat, phải đặt mật khẩu trước. */
-  const [session, setSession] = useState<'loading' | 'out' | 'in' | 'none' | 'claim'>(tenantCode ? 'loading' : 'none');
+  const [session, setSession] = useState<'loading' | 'out' | 'in' | 'none' | 'claim' | 'password'>(tenantCode ? 'loading' : 'none');
   const [me, setMe] = useState<{ id: string; displayName: string }>();
   const [name, setName] = useState('');
   const [list, setList] = useState<readonly ConnectConversationView[]>();
@@ -503,6 +503,7 @@ function PortalShell({ tenantCode, initialConversationId, initialOrderId, initia
       setActive((current) => current ?? result.items.find((item) => item.id === wanted)?.id ?? (result.items.length === 1 ? result.items[0]?.id : undefined));
     } catch (cause) {
       if (isAccountRequired(cause)) return setSession('claim');
+      if (isPasswordRequired(cause)) return setSession('password');
       setListError(cause instanceof Error ? cause.message : 'Không tải được danh sách trò chuyện.');
     }
   }, [backend, initialConversationId]);
@@ -540,6 +541,7 @@ function PortalShell({ tenantCode, initialConversationId, initialOrderId, initia
         const portal = customerApi.portal(tenantCode).catch(() => undefined);
         // Khách vào nhanh kiểu cũ (chưa có số + mật khẩu): đặt mật khẩu trước khi chat tiếp (máy chủ cũng chặn: 403 `account_required`).
         if (value.hasAccount === false) setSession('claim');
+        else if (value.hasPassword === false) setSession('password');
         else {
           setSession('in');
           await loadList();
@@ -669,6 +671,19 @@ function PortalShell({ tenantCode, initialConversationId, initialOrderId, initia
       <ClaimGate
         tenantName={name || tenantCode || ''}
         displayName={me?.displayName ?? ''}
+        onDone={() => {
+          void refreshAccount().catch(() => undefined);
+          setSession('in');
+          void loadList();
+        }}
+        onLogout={() => void customerApi.logout().catch(() => undefined).then(() => setSession('out'))}
+      />
+    );
+  }
+  if (session === 'password') {
+    return (
+      <PasswordGate
+        tenantName={name || tenantCode || ''}
         onDone={() => {
           void refreshAccount().catch(() => undefined);
           setSession('in');
