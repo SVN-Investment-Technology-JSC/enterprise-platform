@@ -283,6 +283,24 @@ describe('xuất tệp', () => {
     );
   });
 
+  it('Excel, CSV in đủ danh sách công việc; màn hình và PDF chỉ 40 việc đầu; nhật ký ghi cả nội dung đã bỏ', async () => {
+    const { service, renderers, data, store } = setup({ level: 'managed', scopeProjectIds: ['p-1'], managedIds: ['p-1'] });
+    const record = jest.fn(async () => undefined);
+    (store as unknown as { audit: { record: typeof record } }).audit = { record };
+    const { rows } = await data.workItems('t1', ['p-1']);
+    const task = rows.find((item) => item.itemType === 'task');
+    const many = Array.from({ length: 60 }, (_, index) => ({ ...task, id: `w-${index}`, code: `W${index}`, status: 'todo' }));
+    (data.workItems as jest.Mock).mockResolvedValue({ rows: many, truncated: false });
+    const count = (doc: ReportDocument) => doc.blocks.flatMap((block) => (block.type === 'table' && block.title === 'Danh sách công việc' ? [block.rows.length] : []));
+    const params = { projectId: 'p-1', hide: 'facts-thong-tin-chung' };
+    expect(count(await service.run(actor(), 'project-detail', params, 'token'))).toEqual([40]);
+    for (const format of ['xlsx', 'csv', 'pdf'] as const) await service.export(actor(), 'project-detail', params, format, 'token');
+    expect(count(renderers.xlsx.mock.calls[0][0])).toEqual([60]);
+    expect(count(renderers.csv.mock.calls[0][0])).toEqual([60]);
+    expect(count(renderers.pdf.mock.calls[0][0])).toEqual([40]);
+    expect(record).toHaveBeenLastCalledWith('t1', expect.objectContaining({ summary: { format: 'pdf', params } }));
+  });
+
   it('hide: tệp chỉ còn nội dung đã chọn, xem trên màn hình vẫn đủ; bỏ hết thì báo lỗi, không dựng tệp', async () => {
     const { service, renderers } = setup({ level: 'managed', scopeProjectIds: ['p-1'], managedIds: ['p-1'] });
     const full = await service.run(actor(), 'project-detail', { projectId: 'p-1', hide: 'facts-thong-tin-chung' }, 'token');

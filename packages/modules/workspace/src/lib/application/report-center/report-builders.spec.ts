@@ -1,5 +1,6 @@
 import type { ReportBlock, ReportCenterKey, ReportDocument } from '@enterprise-platform/contracts-workspace';
 import { fixtureContext, TODAY } from './report-center.fixtures.js';
+import type { RcWorkItem } from './report-center.port.js';
 import { REPORT_BUILDERS } from './report-center.service.js';
 
 type Table = Extract<ReportBlock, { type: 'table' }>;
@@ -274,5 +275,66 @@ describe('báo cáo lãnh đạo', () => {
     expect(tables(doc).map((entry) => entry.title)).toEqual(['Phân bổ theo nhân sự', 'Phân bổ theo dự án', 'Tổng hợp theo phòng ban']);
     const people = table(doc, 'Phân bổ theo nhân sự').rows;
     for (const row of people) expect(['good', 'warn', 'bad']).toContain((row['load'] as { tone: string }).tone);
+  });
+});
+
+describe('Báo cáo chi tiết một dự án: Danh sách công việc', () => {
+  const base = fixtureContext('project-detail', { projectIds: ['p-1'], params: { projectId: 'p-1' } });
+  const sample = base.data.items.find((item) => item.itemType === 'task') as RcWorkItem;
+  const make = (id: string, over: Partial<RcWorkItem> = {}): RcWorkItem => ({
+    ...sample, id, code: id, title: `Việc ${id}`, parentId: null, status: 'todo', plannedStart: '2026-12-01', plannedEnd: '2026-12-31', participantIds: [], ...over,
+  });
+  const list = (items: readonly RcWorkItem[], fullLists = false) => {
+    const doc = REPORT_BUILDERS['project-detail']({ ...base, notices: [], fullLists, data: { ...base.data, items } });
+    return { doc, block: table(doc, 'Danh sách công việc') };
+  };
+  const many = (count: number) => Array.from({ length: count }, (_, index) => make(`V${String(index).padStart(3, '0')}`));
+
+  it('màn hình và bản giấy hiện 40 việc đầu kèm tổng số; bản dữ liệu đủ dòng và khớp chỉ số Công việc', () => {
+    expect(list(many(40)).block).toMatchObject({ note: undefined });
+    const cut = list(many(41)).block;
+    expect(cut.rows).toHaveLength(40);
+    expect(cut.note).toBe('Chỉ hiện 40 việc đầu trong 41 việc. Xuất Excel hoặc CSV để có đủ.');
+    const full = list([...many(41), make('HUY', { status: 'cancelled' })], true);
+    expect(full.block.note).toBeUndefined();
+    expect(full.block.rows).toHaveLength(41);
+    expect(kpi(full.doc, 'Công việc').value).toBe(41);
+  });
+
+  it('xếp theo giai đoạn rồi ngày bắt đầu; việc cấp dưới vẫn thuộc giai đoạn; việc ngoài giai đoạn ở cuối', () => {
+    const rows = list([
+      make('LE', { plannedStart: '2026-01-01' }),
+      make('B1', { parentId: 'GDB' }),
+      make('GDB', { itemType: 'phase', plannedStart: '2026-12-10' }),
+      make('A1-CON', { parentId: 'A1', plannedStart: '2026-12-09' }),
+      make('A2', { parentId: 'GDA', plannedStart: '2026-12-08', itemType: 'milestone' }),
+      make('A1', { parentId: 'GDA', plannedStart: '2026-12-03' }),
+      make('GDA', { itemType: 'phase', plannedStart: '2026-12-02' }),
+    ]).block.rows;
+    expect(rows.map((row) => row['code'])).toEqual(['GDA', 'A1', 'A2', 'A1-CON', 'GDB', 'B1', 'LE']);
+    expect(rows.map((row) => row['phase'])).toEqual(['', 'GDA · Việc GDA', 'GDA · Việc GDA', 'GDA · Việc GDA', '', 'GDB · Việc GDB', '']);
+    expect(rows.slice(0, 3).map((row) => row['type'])).toEqual(['Giai đoạn', 'Công việc', 'Mốc']);
+  });
+
+  it('cha con bị vòng hoặc thiếu cha: không treo, không mất dòng', () => {
+    const rows = list([
+      make('X', { parentId: 'Y', itemType: 'phase' }),
+      make('Y', { parentId: 'X', itemType: 'phase' }),
+      make('T', { parentId: 'T' }),
+      make('M', { parentId: 'khong-co' }),
+    ]).block.rows;
+    expect(rows.map((row) => row['code']).sort()).toEqual(['M', 'T', 'X', 'Y']);
+  });
+
+  it('dự án trống có thông báo; giá trị từng ô đúng; không có cột chi phí', () => {
+    expect(list([]).block).toMatchObject({ rows: [], emptyText: 'Dự án chưa có công việc nào.' });
+    const { columns, rows } = list([
+      make('Q', { plannedEnd: '2026-12-01', assigneeUserId: 'u-ha', participantIds: ['u-ha', 'u-minh', 'da-xoa'], estimateHours: 8 }),
+      make('S', { status: 'done', plannedStart: '2026-12-02', plannedEnd: '2026-12-01', progressPercent: 60, actualStart: '2026-11-30', actualEnd: '2026-12-01' }),
+    ]).block;
+    expect(rows[0]).toMatchObject({ who: 'Phạm Thu Hà', co: 'Lê Quang Minh', late: 5, hours: 8 });
+    expect(rows[1]).toMatchObject({ percent: 100, late: null, actualStart: '2026-11-30', actualEnd: '2026-12-01' });
+    expect(columns).toHaveLength(15);
+    expect(columns.some((column) => column.format === 'money')).toBe(false);
   });
 });

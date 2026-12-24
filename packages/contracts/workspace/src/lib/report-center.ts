@@ -136,6 +136,8 @@ export interface ReportColumn {
   readonly wrap?: boolean;
   /** Vẽ thanh dữ liệu trong ô (cột phần trăm hay số cần so sánh trực quan). */
   readonly bar?: boolean;
+  /** Bản giấy (PDF, Word) được bỏ cột này khi bảng không vừa bề ngang trang; màn hình, Excel, CSV luôn có đủ. */
+  readonly paperOptional?: boolean;
 }
 
 /** Ô bảng: giá trị thô, hoặc giá trị kèm màu nghĩa (trạng thái xanh/vàng/đỏ). */

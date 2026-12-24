@@ -102,6 +102,79 @@ const dayRange = (rows: readonly ReportGanttRow[], project: RcProject): { start:
   return { start: starts[0] ?? project.startDate ?? '', end: ends[ends.length - 1] ?? project.endDate ?? '' };
 };
 
+const ITEM_TYPE_LABELS: Readonly<Record<RcWorkItem['itemType'], string>> = { phase: 'Giai đoạn', task: 'Công việc', milestone: 'Mốc' };
+
+/** Các giai đoạn phía trên một việc, từ gần tới xa. Dữ liệu cha con bị vòng thì dừng ở lần gặp lại đầu tiên. */
+function phasesAbove(item: RcWorkItem, byId: ReadonlyMap<string, RcWorkItem>): RcWorkItem[] {
+  const found: RcWorkItem[] = [];
+  const seen = new Set([item.id]);
+  for (let parent = byId.get(item.parentId ?? ''); parent && !seen.has(parent.id); parent = byId.get(parent.parentId ?? '')) {
+    seen.add(parent.id);
+    if (parent.itemType === 'phase') found.push(parent);
+  }
+  return found;
+}
+
+/**
+ * Mọi giai đoạn, việc, mốc ở mọi cấp, trừ việc đã huỷ: số dòng khớp chỉ số "Công việc". Xếp theo giai đoạn gốc, việc ngoài giai
+ * đoạn ở cuối. Cột `paperOptional` được lược trên PDF, Word khi không vừa trang.
+ */
+function workItemListBlock(ctx: ReportContext, items: readonly RcWorkItem[]): ReportBlock {
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const entries = items
+    .filter((item) => item.status !== 'cancelled')
+    .map((item) => {
+      const above = phasesAbove(item, byId);
+      return { item, phase: above[0], root: above[above.length - 1] ?? (item.itemType === 'phase' ? item : undefined) };
+    })
+    .sort((a, b) => {
+      if (a.root?.id !== b.root?.id) return a.root && b.root ? byStart(a.root, b.root) || a.root.id.localeCompare(b.root.id) : a.root ? -1 : 1;
+      if (a.item === a.root || b.item === b.root) return a.item === a.root ? -1 : 1;
+      return byStart(a.item, b.item);
+    });
+  const shown = ctx.fullLists ? entries : entries.slice(0, LIST_LIMIT);
+  return {
+    type: 'table',
+    title: 'Danh sách công việc',
+    note: shown.length < entries.length ? `Chỉ hiện ${LIST_LIMIT} việc đầu trong ${entries.length} việc. Xuất Excel hoặc CSV để có đủ.` : undefined,
+    columns: [
+      { key: 'code', label: 'Mã', width: 11 },
+      { key: 'title', label: 'Công việc', width: 40, wrap: true },
+      { key: 'type', label: 'Loại', width: 11, paperOptional: true },
+      { key: 'phase', label: 'Giai đoạn cha', width: 28, wrap: true, paperOptional: true },
+      { key: 'who', label: 'Người phụ trách', width: 20 },
+      { key: 'co', label: 'Người cùng làm', width: 26, wrap: true, paperOptional: true },
+      { key: 'status', label: 'Trạng thái', width: 14, align: 'center' },
+      { key: 'priority', label: 'Ưu tiên', width: 11, align: 'center', paperOptional: true },
+      { key: 'start', label: 'Bắt đầu kế hoạch', format: 'date', width: 12 },
+      { key: 'end', label: 'Kết thúc kế hoạch', format: 'date', width: 12 },
+      { key: 'actualStart', label: 'Bắt đầu thực tế', format: 'date', width: 12, paperOptional: true },
+      { key: 'actualEnd', label: 'Kết thúc thực tế', format: 'date', width: 12, paperOptional: true },
+      { key: 'percent', label: 'Tiến độ', format: 'percent', width: 18, bar: true },
+      { key: 'late', label: 'Trễ', format: 'days', width: 10 },
+      { key: 'hours', label: 'Giờ ước tính', format: 'hours', width: 12, paperOptional: true },
+    ],
+    rows: shown.map(({ item, phase }) => ({
+      code: item.code,
+      title: item.title,
+      type: ITEM_TYPE_LABELS[item.itemType],
+      phase: phase ? `${phase.code} · ${phase.title}` : '',
+      who: personName(ctx, item.assigneeUserId),
+      co: item.participantIds.filter((id) => id !== item.assigneeUserId).map((id) => personName(ctx, id)).filter(Boolean).join(', '),
+      status: { v: workItemStatusLabel(ctx, item.status), tone: itemTone(item, ctx.today) },
+      priority: { v: priorityLabel(ctx, item.priority), tone: priorityTone(item.priority) },
+      start: item.plannedStart,
+      end: item.plannedEnd,
+      actualStart: item.actualStart,
+      actualEnd: item.actualEnd,
+      percent: item.status === 'done' ? 100 : item.progressPercent,
+      late: daysLate(item, ctx.today) || null,
+      hours: item.estimateHours,
+    })),
+    emptyText: 'Dự án chưa có công việc nào.',
+  };
+}
+
 /* ------------------------------------------------------------------ 4. Báo cáo chi tiết một dự án */
 
 export function buildProjectDetail(ctx: ReportContext): ReportDocument {
@@ -230,6 +303,8 @@ export function buildProjectDetail(ctx: ReportContext): ReportDocument {
       rows: phaseRows,
     });
   }
+
+  blocks.push(workItemListBlock(ctx, items));
 
   /* Gantt tóm tắt */
   const gantt = ganttRowsOf(items, today);

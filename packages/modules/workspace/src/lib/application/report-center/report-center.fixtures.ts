@@ -267,6 +267,8 @@ export interface ContextOptions {
   readonly vouchers?: 'ok' | 'forbidden' | 'unavailable' | 'none';
   readonly issues?: 'ok' | 'forbidden' | 'none';
   readonly projectIds?: readonly string[];
+  /** Như khi xuất Excel, CSV: bảng dài in đủ dòng. */
+  readonly fullLists?: boolean;
 }
 
 /** Dựng ngữ cảnh báo cáo từ dữ liệu giả lập, như `ReportCenterService.build` làm từ CSDL. */
@@ -314,6 +316,7 @@ export function fixtureContext(key: ReportCenterKey, options: ContextOptions = {
     to: options.to ?? (key === 'revenue-collection' ? '2026-12-31' : '2026-11-30'),
     hasPeriod: options.hasPeriod ?? false,
     params: { projectIds: [], unitIds: [], statuses: [], taskStatuses: [], groups: [], customerIds: [], granularity: 'month', ...options.params },
+    fullLists: options.fullLists ?? false,
     level,
     userId,
     userName: ALL_PEOPLE.get(userId)?.name ?? 'Người xuất',
