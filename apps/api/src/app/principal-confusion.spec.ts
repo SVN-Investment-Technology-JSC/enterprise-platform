@@ -121,8 +121,8 @@ describe('ERP Connect: nhầm principal ở toàn bộ route của api', () => {
     expect(failures).toEqual([]);
 
     // Thẻ NHÂN VIÊN (JWT RS256) không bao giờ dùng được ở route tài khoản/khách CÓ XÁC THỰC: phải bị từ chối, không chạm DB (không 500/2xx).
-    // Trừ các route CÔNG KHAI của cổng khách (đăng nhập/đăng ký/chuyển tiếp/thoả thuận hiện hành/xem trước lời mời): không có cổng xác thực nên trả 500 với mọi thẻ.
-    const publicAccount = /\/(account\/(login|register|handoff|terms\/current)|personal\/invite-preview|invite-preview)/;
+    // Trừ các route CÔNG KHAI của cổng khách (đăng nhập/đăng ký/chuyển tiếp/thoả thuận hiện hành/xem trước lời mời, trang mời `account/invite/*`): không có cổng xác thực nên trả 500 với mọi thẻ.
+    const publicAccount = /\/(account\/(login|register|handoff|terms\/current|invite\/(phone|login|reset-password))|personal\/invite-preview|invite-preview)/;
     const staffFailures: string[] = [];
     const accountRoutes = collectRoutes(app).filter((r) => /\/api\/connect\/v1\/(account|personal)\//.test(r.path) && !publicAccount.test(r.path));
     expect(accountRoutes.length).toBeGreaterThan(8);

@@ -52,7 +52,10 @@ export class ConnectCustomerController {
     return { ...(await this.auth.portal(tenantCode, invitation, requestContext(request))), captchaSiteKey: this.auth.captchaSiteKey };
   }
 
-  /** "Bắt đầu" không OTP bằng link/QR: luồng MẶC ĐỊNH của mọi khách (có hay không có Zalo). */
+  /**
+   * ĐÃ BỎ (24/12): "Bắt đầu" không mật khẩu bằng link/QR. Luôn trả 403 `account_required` (app/trang cũ) — khách phải xác nhận số + đặt/nhập mật khẩu
+   * (`account/invite/*`, `account/register`). Giữ route để app cũ nhận lỗi rõ ràng thay vì 404.
+   */
   @Post('guest/start')
   @HttpCode(200)
   @Header('Cache-Control', NO_STORE)

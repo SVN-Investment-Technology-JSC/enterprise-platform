@@ -4,6 +4,7 @@ import {
   CONNECT_FEATURE_KEY,
   CONNECT_LIMIT_CUSTOMERS,
   CONNECT_PERSONAL_ERRORS,
+  CONNECT_ACCOUNT_ERRORS,
   CONNECT_PERMISSIONS,
   CUSTOMER_ACCESS_COOKIE,
   CUSTOMER_CSRF_COOKIE,
@@ -13,6 +14,7 @@ import {
   maskPhone,
   normalizeInviteVia,
   normalizePhone,
+  unlinkedSessionRouteAllowed,
   type StartGuestBody,
   type ConnectLoginOptionsInfo,
   type ConnectPortalInfo,
@@ -98,7 +100,17 @@ export class ConnectAuthService {
     private readonly tokens: CustomerTokens,
     private readonly identityTokens: IdentityTokens,
     private readonly siteKey: string | null,
+    /**
+     * CHỈ cho bộ kiểm thử tích hợp cũ (dựng khách bằng `startGuest`): bật lại lối vào nhanh không mật khẩu và cho phiên chưa gắn tài khoản gọi mọi route.
+     * Mô-đun thật KHÔNG truyền (mặc định tắt): khách vào bằng link phải có tài khoản số + mật khẩu.
+     */
+    private readonly options: { readonly legacyGuestEntry?: boolean } = {},
   ) {}
+
+  /** Lỗi 403 `account_required`: phiên chưa gắn tài khoản (hoặc lối vào nhanh đã bỏ) — giao diện chuyển sang bước đặt mật khẩu. */
+  static accountRequired(message = 'Vui lòng xác nhận số điện thoại và đặt mật khẩu để tiếp tục trò chuyện.'): HttpException {
+    return new HttpException({ statusCode: 403, code: CONNECT_ACCOUNT_ERRORS.accountRequired, message }, 403);
+  }
 
   get captchaSiteKey(): string | null {
     return this.siteKey;
@@ -143,10 +155,13 @@ export class ConnectAuthService {
         // Mẫu màn 1: hạn/lượt thật của lời mời, mã gõ tay (dựng lại từ mã dài, không lưu rõ), khách hàng CRM gắn sẵn ("KH0123 – Cty Minh Phát").
         const extras = await store.invitationExtras(db, row.id);
         const shortCode = short ?? currentInviteShortCodeIssuer()?.recover(codeHash, extras.shortCodeHash) ?? null;
+        // Lời mời cá nhân gắn sẵn số (nhân viên nhập khi tạo link): chỉ trả dạng che; bước xác nhận số dùng số này, không cho đổi.
+        const fixedPhone = await store.invitationPhone(db, row);
         invitation = {
           kind: store.companyInvitationKind(row.kind), label: row.label, inviteeName: row.invitee_name, inviterName, ...(row.account_id ? { prepared: true } : {}),
           expiresAt: store.iso(row.expires_at) as string, maxUses: row.max_uses, shortCode, crmCustomerLabel: await store.crmCustomerLabel(db, extras.crmCustomerId),
           ...(byCustomer ? { inviterKind: 'customer' as const } : {}), ...(requireApproval ? { requireApproval: true } : {}),
+          ...(fixedPhone ? { phoneMasked: maskPhone(fixedPhone) } : {}),
         };
       }
     }
@@ -489,6 +504,8 @@ export class ConnectAuthService {
    * Không có danh tính nền tảng, không gom nhiều doanh nghiệp. Link cá nhân dùng một lần; link chung có giới hạn tốc độ và captcha.
    */
   async startGuest(body: StartGuestBody, context: OtpRequestContext): Promise<IssuedSession> {
+    // Đã bỏ lối vào chat không mật khẩu (24/12): app/trang cũ gọi vào đây nhận 403 `account_required` và phải đi luồng xác nhận số + mật khẩu.
+    if (!this.options.legacyGuestEntry) throw ConnectAuthService.accountRequired('ERP Connect cần tài khoản: mở lại link, xác nhận số điện thoại và đặt mật khẩu để vào chat. Nếu đang dùng ứng dụng, vui lòng cập nhật bản mới.');
     const tenant = await this.otp.tenantOrThrow(body?.tenantCode);
     const settings = await this.otp.settingsFor(tenant.id);
     const override = await this.platform.tenantOverrides(tenant.id);
@@ -792,7 +809,9 @@ export class ConnectAuthService {
   async sessionAlive(tenantId: string, accountId: string, sessionId: string): Promise<boolean> {
     try {
       await this.assertFeatureOn(tenantId);
-      return (await store.liveSession(await this.databases.pool(tenantId), sessionId, accountId)) !== null;
+      const session = await store.liveSession(await this.databases.pool(tenantId), sessionId, accountId);
+      // Phiên chưa gắn tài khoản không nhận realtime (cũng không gọi được API chat): phải đặt mật khẩu trước.
+      return session !== null && (session.identity_id !== null || this.options.legacyGuestEntry === true);
     } catch {
       return false;
     }
@@ -817,6 +836,8 @@ export class ConnectAuthService {
     const db = await this.databases.pool(claims.tenantId);
     const session = await store.liveSession(db, claims.sessionId, claims.accountId);
     if (!session || session.tenant_id !== claims.tenantId) throw new UnauthorizedException('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
+    // Khách vào nhanh kiểu cũ (chưa có tài khoản số + mật khẩu): chỉ còn vài route để đặt mật khẩu; chat và mọi dữ liệu khác bị chặn ở máy chủ cho tới khi nhận tài khoản.
+    if (session.identity_id === null && !this.options.legacyGuestEntry && !unlinkedSessionRouteAllowed(connectRoutePath(request.originalUrl ?? request.url))) throw ConnectAuthService.accountRequired();
     void store.touchAccount(db, claims.accountId).catch(() => undefined);
     return { kind: 'customer', tenantId: claims.tenantId, accountId: claims.accountId, sessionId: claims.sessionId, displayName: session.display_name };
   }

@@ -5,23 +5,23 @@ import {
   CONNECT_CUSTOMER_THEME,
   CONNECT_PASSWORD_MAX_LENGTH,
   CONNECT_PASSWORD_MIN_LENGTH,
-  inviteExpiryText,
   looksLikeCustomerPhone,
   normalizeInviteShortCode,
   type ConnectAccountCompany,
   type ConnectAccountMeResponse,
   type ConnectAccountTerms,
+  type ConnectInvitePhoneResponse,
   type ConnectPortalInfo,
 } from '@enterprise-platform/contracts-connect';
-import { ArrowLeft, LogIn, LogOut, MonitorSmartphone } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
-import { accountAuthApi, companyHomePath, ConnectAccountApiError } from './account-auth-api';
-import { ConnectApiError, customerApi } from './connect-api';
+import { ArrowLeft, Check, LogIn, LogOut, MonitorSmartphone } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { accountAuthApi, ConnectAccountApiError } from './account-auth-api';
+import { ConnectApiError } from './connect-api';
 import s from './customer-account.module.css';
-import { deviceKind, openAppHref, recalledTenants, rememberTenant } from './portal-local';
+import { recalledTenants, rememberTenant } from './portal-local';
 import { GroupInvitePreview } from './group-invite-preview';
 import { TurnstileWidget } from './turnstile';
-import { brandInitials, copyText, Dialog, shortTime, useQr } from './ui-parts';
+import { brandInitials, Dialog, shortTime } from './ui-parts';
 
 /* ------------------------------------------------------------------ Khung chung (màu mẫu) ------------------------------------------------------------------ */
 
@@ -109,301 +109,274 @@ function TermsCheck({ checked, onChange, terms }: { checked: boolean; onChange: 
   );
 }
 
-/* ------------------------------------------------------------------ Màn 1 + 2: nhận lời mời, xác minh để vào kênh ------------------------------------------------------------------ */
+/* ------------------------------------------------------------------ Trang mời: xác nhận số → mật khẩu → vào chat ------------------------------------------------------------------ */
 
-type InviteStep = 'invite' | 'verify' | 'login' | 'guest';
+type InviteStep = 'phone' | 'login' | 'create' | 'reset';
 
-/** Tên chào ở màn 2: tên điền sẵn của lời mời, không có thì tên công ty của khách theo CRM ("KH0123 – Cty Minh Phát" → "Cty Minh Phát"). */
+/** Tên chào: tên điền sẵn của lời mời, không có thì tên công ty của khách theo CRM ("KH0123 – Cty Minh Phát" → "Cty Minh Phát"). */
 export function welcomeName(invitation: NonNullable<ConnectPortalInfo['invitation']>): string {
   if (invitation.inviteeName) return invitation.inviteeName;
   const crm = invitation.crmCustomerLabel ?? '';
   return crm.includes('–') ? crm.split('–').slice(1).join('–').trim() : crm;
 }
 
-/**
- * Trang mời (link cá nhân, QR công ty, link nhóm, mã gõ tay) theo mẫu màn 1 "Nhận QR mời & kích hoạt" và màn 2 "Đăng nhập / Xác thực" (không OTP: số + mật khẩu tạo tài khoản).
- * Đã đăng nhập tài khoản thì vào thẳng kênh (`account/link`). Số đã có tài khoản thì mời "Đăng nhập để liên kết". Vẫn còn đường vào nhanh không cần tài khoản.
- */
-export function InviteLanding({ tenantCode, invitationCode, navigate }: { tenantCode: string; invitationCode: string; navigate: (path: string) => void }) {
-  const [info, setInfo] = useState<ConnectPortalInfo & { captchaSiteKey: string | null }>();
-  const [account, setAccount] = useState<ConnectAccountMeResponse | null>();
-  const [loadError, setLoadError] = useState<string>();
-  const [step, setStep] = useState<InviteStep>('invite');
-  const [href, setHref] = useState('');
-  const [device, setDevice] = useState<'android' | 'ios' | 'desktop'>('desktop');
-  const [stores, setStores] = useState(false);
-  const [notice, setNotice] = useState<string>();
-  useEffect(() => {
-    setHref(window.location.href);
-    setDevice(deviceKind(navigator.userAgent));
-  }, []);
-  useEffect(() => {
-    customerApi
-      .portal(tenantCode, invitationCode)
-      .then(setInfo)
-      .catch((cause: unknown) => setLoadError(errorText(cause, 'Không mở được lời mời.')));
-    void accountAuthApi.current().then(setAccount).catch(() => setAccount(null));
-  }, [tenantCode, invitationCode]);
-  const qr = useQr(href || undefined, 360);
-
-  if (loadError && !info) return <AccountScreen title={PRODUCT} center><p className={s.err} role="alert">{loadError}</p></AccountScreen>;
-  if (!info) return <AccountScreen title={PRODUCT} center><p className={s.mut}>Đang mở lời mời…</p></AccountScreen>;
-  const invitation = info.invitation;
-  if (!invitation) {
-    return (
-      <AccountScreen title={PRODUCT} center>
-        <p className={s.lead}>Công ty <b>{info.tenantName}</b></p>
-        <p className={s.note} role="alert">Link đã hết hạn hoặc đã dùng. Nhờ doanh nghiệp gửi link mới.</p>
-        <button type="button" className={s.link} onClick={() => navigate('/')}>Về trang chủ</button>
-      </AccountScreen>
-    );
-  }
-  const entered = (code: string, name: string, joined?: string | null) => {
-    rememberTenant(code, name);
-    navigate(companyHomePath(code, joined));
-  };
-
-  if (step === 'verify' || step === 'login' || step === 'guest') {
-    return (
-      <VerifyStep
-        info={info}
-        invitation={invitation}
-        account={account ?? null}
-        tenantCode={tenantCode}
-        invitationCode={invitationCode}
-        step={step}
-        setStep={setStep}
-        onAccountGone={() => setAccount(null)}
-        onEntered={(joined) => entered(tenantCode, info.tenantName, joined)}
-      />
-    );
-  }
-
-  const { app } = info;
-  const store = device === 'android' ? app.androidUrl : device === 'ios' ? app.iosUrl : null;
-  const appTarget = (device === 'android' ? openAppHref(device, href, app) : null) ?? store;
-  const expiry = inviteExpiryText(invitation.expiresAt, invitation.maxUses);
-  const shortCode = invitation.shortCode ? normalizeInviteShortCode(invitation.shortCode) : null;
-  return (
-    <AccountScreen title={PRODUCT} center>
-      <p className={s.lead}>
-        Công ty <b>{info.tenantName}</b>{' '}
-        {invitation.kind === 'group' ? <>mời bạn tham gia nhóm <b>{invitation.label}</b></> : 'mời bạn tham gia kênh làm việc'}
-      </p>
-      {qr ? <img className={s.qr} src={qr} alt="QR lời mời" width={150} height={150} /> : <span className={s.qr} aria-hidden="true" />}
-      <p className={s.mut}>Quét QR hoặc mở link mời{expiry ? ` (${expiry})` : ''}</p>
-      {appTarget ? (
-        <a className={s.btn} href={appTarget} rel="noopener noreferrer">Mở ứng dụng / Tải app</a>
-      ) : (
-        <button type="button" className={s.btn} onClick={() => setStores((value) => !value)} aria-expanded={stores}>Mở ứng dụng / Tải app</button>
-      )}
-      {stores && !appTarget ? (
-        <p className={s.mut}>
-          {app.iosUrl ? <a className={s.link} href={app.iosUrl} rel="noopener noreferrer">App Store</a> : null}
-          {app.iosUrl && app.androidUrl ? ' · ' : null}
-          {app.androidUrl ? <a className={s.link} href={app.androidUrl} rel="noopener noreferrer">CH Play</a> : null}
-        </p>
-      ) : null}
-      {shortCode ? (
-        <button
-          type="button"
-          className={`${s.btn} ${s.outline}`}
-          onClick={() => void copyText(shortCode).then((ok) => setNotice(ok ? 'Đã sao chép mã mời. Trong ứng dụng, chọn "Nhập mã mời" rồi dán mã.' : `Mã mời: ${shortCode}`))}
-        >
-          Nhập mã mời: <span className={s.code}>{shortCode}</span>
-        </button>
-      ) : null}
-      {notice ? <p className={s.ok} role="status">{notice}</p> : null}
-      {invitation.crmCustomerLabel ? <p className={s.mut}>Mã mời gắn sẵn với khách hàng trong ERP ({invitation.crmCustomerLabel})</p> : null}
-      <div className={s.grow} />
-      <button type="button" className={s.link} onClick={() => setStep('verify')}>Tiếp tục trên trình duyệt</button>
-    </AccountScreen>
-  );
+/** Lối vào để lưu vết người mời: mã gõ tay → "Qua mã"; link trong QR có `?v=qr` → "Qua QR"; còn lại "Qua link". */
+export function inviteVia(invitationCode: string): 'link' | 'qr' | 'code' {
+  if (/^[23456789A-HJ-NP-Z]{3}-[23456789A-HJ-NP-Z]{4}$/.test(invitationCode)) return 'code';
+  const qr = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('v');
+  return qr === 'qr' ? 'qr' : 'link';
 }
 
-function VerifyStep({ info, invitation, account, tenantCode, invitationCode, step, setStep, onAccountGone, onEntered }: {
+/**
+ * Đã đăng nhập tài khoản trên trình duyệt này: áp lời mời ngay (`account/link`) rồi vào chat, không hỏi gì. Trả trạng thái: `checking` (đang xem có phiên không),
+ * `none` (chưa đăng nhập → hiện bước xác nhận số), `error` (có phiên nhưng không áp được lời mời: kèm lời nhắn, có thể đăng xuất để dùng số khác).
+ */
+export function useInviteAutoLink(tenantCode: string, invitationCode: string, onEntered: (joinedConversationId?: string | null) => void, enabled = true) {
+  const [state, setState] = useState<{ status: 'checking' | 'none' | 'error'; message?: string; phone?: string | null }>({ status: 'checking' });
+  const entered = useRef(onEntered);
+  entered.current = onEntered;
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let live = true;
+    void (async () => {
+      const account = await accountAuthApi.current().catch(() => null);
+      if (!live) return;
+      if (!account) return setState({ status: 'none' });
+      try {
+        const linked = await accountAuthApi.link({ tenantCode, invitationCode, via: inviteVia(invitationCode) });
+        if (live) entered.current(linked.session.joinedConversationId);
+      } catch (cause) {
+        if (!live) return;
+        if (cause instanceof ConnectApiError && cause.status === 401) return setState({ status: 'none' });
+        setState({ status: 'error', message: errorText(cause, 'Không vào được kênh của lời mời này.'), phone: account.account.phone });
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [tenantCode, invitationCode, enabled]);
+  const useOther = useCallback(() => {
+    void accountAuthApi.logout().catch(() => undefined).then(() => setState({ status: 'none' }));
+  }, []);
+  return { ...state, useOther };
+}
+
+/**
+ * Bước vào kênh của MỌI lời mời doanh nghiệp (link cá nhân, link chung/QR, link nhóm, mời đồng nghiệp, mã gõ tay) khi CHƯA đăng nhập:
+ *  1. Xác nhận số điện thoại (lời mời gắn sẵn số: điền sẵn dạng che, không đổi được) → máy chủ cho biết số đã có tài khoản chưa (`account/invite/phone`).
+ *  2a. Có tài khoản: nhập mật khẩu (`account/invite/login`, áp lời mời luôn); "Quên mật khẩu" theo luật hiện có (link doanh nghiệp cấp cho đúng tài khoản thì đặt lại ngay).
+ *  2b. Chưa có: đặt mật khẩu 2 lần + tên (điền sẵn) + đồng ý Thoả thuận (+ mã OTP nếu nền tảng bật) → `account/register`.
+ *  3. Xong mới vào chat. Phiên tài khoản nhớ trên trình duyệt (cookie), lần sau mở link là vào thẳng.
+ */
+export function InviteAccountFlow({ info, invitation, tenantCode, invitationCode, onEntered, onBack }: {
   info: ConnectPortalInfo & { captchaSiteKey: string | null };
   invitation: NonNullable<ConnectPortalInfo['invitation']>;
-  account: ConnectAccountMeResponse | null;
   tenantCode: string;
   invitationCode: string;
-  step: InviteStep;
-  setStep: (step: InviteStep) => void;
-  onAccountGone: () => void;
   onEntered: (joinedConversationId?: string | null) => void;
+  onBack?: () => void;
 }) {
   const prefilled = invitation.inviteeName ?? '';
+  const fixedPhone = invitation.phoneMasked ?? null;
+  const [step, setStep] = useState<InviteStep>('phone');
   const [name, setName] = useState(prefilled);
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [agree, setAgree] = useState(false);
   const [captcha, setCaptcha] = useState<string | null>(null);
+  const [checked, setChecked] = useState<ConnectInvitePhoneResponse>();
+  const [otp, setOtp] = useState<{ requestId?: string; code: string; sent?: string }>({ code: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [phoneTaken, setPhoneTaken] = useState(false);
+  const [forgot, setForgot] = useState(false);
   const [groupReady, setGroupReady] = useState(false);
-  const terms = useTerms(step === 'verify');
+  const terms = useTerms(step === 'create');
   const needName = !prefilled;
   const captchaNeeded = Boolean(info.captchaSiteKey);
-  // Mã gõ tay → "Qua mã"; link trong QR có `?v=qr` (phần W3: lưu vết "Qua QR"); còn lại "Qua link".
-  const qrParam = typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('v');
-  const via = /^[23456789A-HJ-NP-Z]{3}-[23456789A-HJ-NP-Z]{4}$/.test(invitationCode) ? 'code' : qrParam === 'qr' ? 'qr' : 'link';
+  const via = inviteVia(invitationCode);
   const title = `Chào mừng ${welcomeName(invitation) || 'bạn'}`;
-  const run = async (work: () => Promise<void>) => {
+  const phoneBody = fixedPhone ? {} : { phone: phone.trim() };
+  const run = async (work: () => Promise<void>, fallback: string) => {
     setBusy(true);
     setError(undefined);
     try {
       await work();
+    } catch (cause) {
+      setError(errorText(cause, fallback));
     } finally {
       setBusy(false);
     }
   };
+  const go = (next: InviteStep) => {
+    setError(undefined);
+    setPassword('');
+    setConfirm('');
+    setForgot(false);
+    setStep(next);
+  };
 
-  const linkWithAccount = () =>
-    run(async () => {
-      try {
-        const linked = await accountAuthApi.link({ tenantCode, invitationCode, via });
-        onEntered(linked.session.joinedConversationId);
-      } catch (cause) {
-        if (cause instanceof ConnectApiError && cause.status === 401) onAccountGone();
-        setError(errorText(cause, 'Không vào được kênh.'));
-      }
-    });
+  const confirmPhone = (event: FormEvent) => {
+    event.preventDefault();
+    if (!fixedPhone && !looksLikeCustomerPhone(phone)) return setError('Số điện thoại chưa đúng.');
+    void run(async () => {
+      const result = await accountAuthApi.invitePhone({ tenantCode, invitationCode, ...phoneBody });
+      setChecked(result);
+      go(result.hasAccount ? 'login' : 'create');
+    }, 'Không kiểm tra được số điện thoại.');
+  };
+
+  const login = (event: FormEvent) => {
+    event.preventDefault();
+    if (!password) return setError('Nhập mật khẩu.');
+    void run(async () => {
+      const issued = await accountAuthApi.inviteLogin({ tenantCode, invitationCode, ...phoneBody, password, via, platform: 'web', ...(captcha ? { captchaToken: captcha } : {}) });
+      onEntered(issued.session?.joinedConversationId);
+    }, 'Không đăng nhập được.');
+  };
+
+  const sendOtp = () =>
+    void run(async () => {
+      const sent = await accountAuthApi.requestOtp({ tenantCode, invitationCode, ...phoneBody, ...(captcha ? { captchaToken: captcha } : {}) });
+      setOtp({ requestId: sent.requestId, code: '', sent: `Đã gửi mã tới ${checked?.phoneMasked ?? 'số của bạn'} qua Zalo.` });
+    }, 'Không gửi được mã xác minh.');
 
   const register = (event: FormEvent) => {
     event.preventDefault();
-    const problem = passwordFormProblem({ phone, password, confirm, terms: agree, name, needName });
-    if (problem) return setError(problem);
+    if (needName && !name.trim()) return setError('Nhập tên của bạn.');
+    if (password.length < CONNECT_PASSWORD_MIN_LENGTH || password.length > CONNECT_PASSWORD_MAX_LENGTH) return setError(`Mật khẩu cần từ ${CONNECT_PASSWORD_MIN_LENGTH} ký tự.`);
+    if (confirm !== password) return setError('Hai lần nhập mật khẩu chưa khớp.');
+    if (!agree) return setError('Bạn cần đồng ý Thoả thuận ứng dụng.');
     if (!terms) return setError('Chưa tải được Thoả thuận ứng dụng. Vui lòng thử lại.');
+    if (checked?.otpRequired && (!otp.requestId || !otp.code.trim())) return setError('Nhập mã xác minh gửi tới số điện thoại của bạn.');
     void run(async () => {
       try {
-        const session = await accountAuthApi.register({
-          tenantCode, invitationCode, displayName: name.trim(), phone: phone.trim(), password, acceptTermsVersion: terms.version, via, ...(captcha ? { captchaToken: captcha } : {}),
+        const issued = await accountAuthApi.register({
+          tenantCode, invitationCode, displayName: name.trim(), ...phoneBody, password, acceptTermsVersion: terms.version, via,
+          ...(captcha ? { captchaToken: captcha } : {}), ...(otp.requestId ? { otpRequestId: otp.requestId, otpCode: otp.code.trim() } : {}),
         });
-        onEntered(session.session?.joinedConversationId);
+        onEntered(issued.session?.joinedConversationId);
       } catch (cause) {
         if (isCode(cause, CONNECT_ACCOUNT_ERRORS.phoneTaken)) {
-          setPhoneTaken(true);
-          setError(undefined);
+          go('login');
+          setError('Số này đã có tài khoản. Nhập mật khẩu để vào.');
           return;
         }
-        setError(isCode(cause, CONNECT_ACCOUNT_ERRORS.termsOutdated) ? 'Thoả thuận ứng dụng vừa được cập nhật. Tải lại trang rồi đồng ý bản mới.' : errorText(cause, 'Không tạo được tài khoản.'));
+        if (isCode(cause, CONNECT_ACCOUNT_ERRORS.termsOutdated)) throw new Error('Thoả thuận ứng dụng vừa được cập nhật. Tải lại trang rồi đồng ý bản mới.');
+        throw cause;
       }
-    });
+    }, 'Không tạo được tài khoản.');
   };
 
-  const loginAndLink = (event: FormEvent) => {
+  const reset = (event: FormEvent) => {
     event.preventDefault();
-    const problem = passwordFormProblem({ phone, password });
-    if (problem) return setError(problem);
+    if (password.length < CONNECT_PASSWORD_MIN_LENGTH || password.length > CONNECT_PASSWORD_MAX_LENGTH) return setError(`Mật khẩu cần từ ${CONNECT_PASSWORD_MIN_LENGTH} ký tự.`);
+    if (confirm !== password) return setError('Hai lần nhập mật khẩu chưa khớp.');
     void run(async () => {
-      try {
-        await accountAuthApi.login({ phone: phone.trim(), password, platform: 'web', ...(captcha ? { captchaToken: captcha } : {}) });
-        const linked = await accountAuthApi.link({ tenantCode, invitationCode, via });
-        onEntered(linked.session.joinedConversationId);
-      } catch (cause) {
-        setError(errorText(cause, 'Không đăng nhập được.'));
-      }
-    });
+      const issued = await accountAuthApi.inviteResetPassword({ tenantCode, invitationCode, newPassword: password, platform: 'web' });
+      onEntered(issued.session?.joinedConversationId);
+    }, 'Không đặt lại được mật khẩu.');
   };
 
-  const startGuest = (event: FormEvent) => {
-    event.preventDefault();
-    if (!name.trim()) return setError('Nhập tên của bạn.');
-    void run(async () => {
-      try {
-        const session = await customerApi.startGuest({ tenantCode, invitationCode, displayName: name.trim(), ...(captcha ? { captchaToken: captcha } : {}), via });
-        onEntered(session?.joinedConversationId);
-      } catch (cause) {
-        setError(errorText(cause, 'Không bắt đầu được.'));
-      }
-    });
-  };
-
-  // Máy chủ đối chiếu tên thao tác của mã: đăng ký/đăng nhập tài khoản `login`, vào nhanh `connect-guest`.
-  const captchaBox = captchaNeeded ? <TurnstileWidget key={step} siteKey={info.captchaSiteKey as string} action={step === 'guest' ? 'connect-guest' : 'login'} onToken={setCaptcha} /> : null;
-  const blocked = busy || (captchaNeeded && !captcha);
-  const ticks = (
-    <ul className={s.ticks}>
-      <li>✔ Tên &amp; công ty tự điền từ lời mời</li>
-      <li>✔ Hỗ trợ Face ID / vân tay lần sau</li>
-      <li>✔ Khách chỉ thấy kênh của mình (phân quyền ERP)</li>
-    </ul>
+  // Máy chủ đối chiếu tên thao tác của mã captcha: đăng nhập/đăng ký tài khoản `login`.
+  const captchaBox = captchaNeeded ? <TurnstileWidget key={step} siteKey={info.captchaSiteKey as string} action="login" onToken={setCaptcha} /> : null;
+  const blocked = busy || (captchaNeeded && !captcha && step !== 'phone' && step !== 'reset');
+  const phoneLine = (
+    <p className={s.lead}>
+      Số điện thoại: <b>{checked?.phoneMasked ?? fixedPhone ?? phone}</b>{' '}
+      {!fixedPhone ? <button type="button" className={s.link} onClick={() => go('phone')}>Đổi số</button> : null}
+    </p>
   );
-
-  // Đã đăng nhập tài khoản trên trình duyệt này: vào thẳng kênh của lời mời.
-  if (account && step === 'verify') {
-    return (
-      <AccountScreen title={title} onBack={() => setStep('invite')}>
-        <p>Bạn đang đăng nhập bằng số <b>{account.account.phone ?? account.account.displayName}</b>.</p>
-        {error ? <p className={s.err} role="alert">{error}</p> : null}
-        <button type="button" className={s.btn} disabled={busy} onClick={() => void linkWithAccount()}>Vào kênh</button>
-        <button type="button" className={s.link} onClick={() => void accountAuthApi.logout().catch(() => undefined).then(onAccountGone)}>Dùng tài khoản khác</button>
-        {ticks}
-      </AccountScreen>
-    );
-  }
+  const errorBox = error ? <p className={s.err} role="alert">{error}</p> : null;
+  const passwordPair = (
+    <>
+      <input className={s.input} aria-label="Mật khẩu" placeholder={`Mật khẩu (từ ${CONNECT_PASSWORD_MIN_LENGTH} ký tự)`} type="password" autoComplete="new-password" maxLength={CONNECT_PASSWORD_MAX_LENGTH} value={password} onChange={(e) => setPassword(e.target.value)} />
+      <input className={s.input} aria-label="Nhập lại mật khẩu" placeholder="Nhập lại mật khẩu" type="password" autoComplete="new-password" maxLength={CONNECT_PASSWORD_MAX_LENGTH} value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+    </>
+  );
 
   if (step === 'login') {
     return (
-      <AccountScreen title={title} onBack={() => setStep('verify')}>
-        <p>Đăng nhập để liên kết <b>{info.tenantName}</b> vào tài khoản của bạn:</p>
-        <form onSubmit={loginAndLink} noValidate>
-          <input className={s.input} aria-label="Số điện thoại" placeholder="Số điện thoại" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
-          <input className={s.input} aria-label="Mật khẩu" placeholder="Mật khẩu" type="password" autoComplete="current-password" maxLength={CONNECT_PASSWORD_MAX_LENGTH} value={password} onChange={(e) => setPassword(e.target.value)} />
+      <AccountScreen title={title} onBack={() => go('phone')}>
+        <p>Nhập mật khẩu ERP Connect để vào <b>{info.tenantName}</b>:</p>
+        {phoneLine}
+        <form onSubmit={login} noValidate>
+          <input className={s.input} aria-label="Mật khẩu" placeholder="Mật khẩu" type="password" autoComplete="current-password" maxLength={CONNECT_PASSWORD_MAX_LENGTH} value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
           {captchaBox}
-          {error ? <p className={s.err} role="alert">{error}</p> : null}
-          <button type="submit" className={s.btn} disabled={blocked}>Đăng nhập</button>
+          {errorBox}
+          <button type="submit" className={s.btn} disabled={blocked}>Đăng nhập và vào chat</button>
         </form>
-        <p className={s.mut}>Quên mật khẩu? Nhờ nhân viên phụ trách gửi “link vào lại”, mở link rồi đặt mật khẩu mới.</p>
+        <button type="button" className={s.link} onClick={() => (checked?.canReset ? go('reset') : setForgot((v) => !v))}>Quên mật khẩu?</button>
+        {forgot ? <p className={s.mut} role="note">Nhờ nhân viên phụ trách gửi “link vào lại”, mở link đó rồi đặt mật khẩu mới. Hoặc duyệt đăng nhập từ máy đang dùng ERP Connect (ghép bằng mã QR).</p> : null}
       </AccountScreen>
     );
   }
 
-  if (step === 'guest') {
+  if (step === 'reset') {
     return (
-      <AccountScreen title={title} onBack={() => setStep('verify')}>
-        <p>Vào nhanh không cần tài khoản (chỉ trên trình duyệt này):</p>
-        <form onSubmit={startGuest} noValidate>
-          <input className={s.input} aria-label="Tên của bạn" placeholder="Tên của bạn" maxLength={80} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
+      <AccountScreen title="Đặt lại mật khẩu" onBack={() => go('login')}>
+        <p>Link này do <b>{info.tenantName}</b> cấp cho tài khoản của bạn. Đặt mật khẩu mới để vào chat; các máy khác đang đăng nhập sẽ bị đăng xuất.</p>
+        {phoneLine}
+        <form onSubmit={reset} noValidate>
+          {passwordPair}
+          {errorBox}
+          <button type="submit" className={s.btn} disabled={busy}>Đặt mật khẩu và vào chat</button>
+        </form>
+      </AccountScreen>
+    );
+  }
+
+  if (step === 'create') {
+    return (
+      <AccountScreen title={title} onBack={() => go('phone')}>
+        <p>Đặt mật khẩu cho tài khoản ERP Connect. Lần sau mở link (hoặc đăng nhập bằng số điện thoại) là vào thẳng.</p>
+        {phoneLine}
+        <form onSubmit={register} noValidate>
+          {needName ? <input className={s.input} aria-label="Tên của bạn" placeholder="Tên của bạn" maxLength={80} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} /> : <p className={s.mut}>Tên: <b>{prefilled}</b></p>}
+          {passwordPair}
+          {checked?.otpRequired ? (
+            <div>
+              <input className={s.input} aria-label="Mã xác minh" placeholder="Mã xác minh" inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={otp.code} onChange={(e) => setOtp((o) => ({ ...o, code: e.target.value }))} />
+              <button type="button" className={s.link} onClick={sendOtp} disabled={busy}>{otp.requestId ? 'Gửi lại mã' : 'Gửi mã xác minh qua Zalo'}</button>
+              {otp.sent ? <p className={s.ok} role="status">{otp.sent}</p> : null}
+            </div>
+          ) : null}
+          <TermsCheck checked={agree} onChange={setAgree} terms={terms} />
           {captchaBox}
-          {error ? <p className={s.err} role="alert">{error}</p> : null}
-          <button type="submit" className={s.btn} disabled={blocked || !name.trim()}>Bắt đầu chat</button>
+          {errorBox}
+          <button type="submit" className={s.btn} disabled={blocked}>Tạo tài khoản và vào chat</button>
         </form>
       </AccountScreen>
     );
   }
 
   return (
-    <AccountScreen title={title} onBack={() => setStep('invite')}>
+    <AccountScreen title={title} onBack={onBack}>
       {invitation.kind === 'group' && !groupReady ? (
-        /* Màn 21 (phần W3): ảnh/tên nhóm, số thành viên, người mời; "Xin tham gia" mở tiếp phần xác minh bên dưới. */
-        <GroupInvitePreview tenantCode={tenantCode} invitationCode={invitationCode} onJoin={() => setGroupReady(true)} onDecline={() => setStep('invite')} />
-      ) : null}
-      {invitation.kind === 'group' && !groupReady ? null : <>
-      <p>Xác minh để vào kênh:</p>
-      <form onSubmit={register} noValidate>
-        {needName ? <input className={s.input} aria-label="Tên của bạn" placeholder="Tên của bạn" maxLength={80} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} /> : null}
-        <input className={s.input} aria-label="Số điện thoại" placeholder="Số điện thoại" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => { setPhone(e.target.value); setPhoneTaken(false); }} />
-        <input className={s.input} aria-label="Mật khẩu" placeholder={`Mật khẩu (từ ${CONNECT_PASSWORD_MIN_LENGTH} ký tự)`} type="password" autoComplete="new-password" maxLength={CONNECT_PASSWORD_MAX_LENGTH} value={password} onChange={(e) => setPassword(e.target.value)} />
-        <input className={s.input} aria-label="Nhập lại mật khẩu" placeholder="Nhập lại mật khẩu" type="password" autoComplete="new-password" maxLength={CONNECT_PASSWORD_MAX_LENGTH} value={confirm} onChange={(e) => setConfirm(e.target.value)} />
-        <TermsCheck checked={agree} onChange={setAgree} terms={terms} />
-        {captchaBox}
-        {error ? <p className={s.err} role="alert">{error}</p> : null}
-        {phoneTaken ? (
-          <div className={s.note} role="alert">
-            Số này đã có tài khoản.{' '}
-            <button type="button" className={s.link} onClick={() => { setError(undefined); setStep('login'); }}>Đăng nhập để liên kết</button>
-          </div>
-        ) : null}
-        <button type="submit" className={s.btn} disabled={blocked}>Tạo tài khoản và vào kênh</button>
-      </form>
-      <button type="button" className={s.link} onClick={() => { setError(undefined); setStep('login'); }}>Đã có tài khoản? Đăng nhập để liên kết</button>
-      {ticks}
-      <div className={s.grow} />
-      <button type="button" className={s.link} onClick={() => { setError(undefined); setStep('guest'); }}>Vào nhanh không cần tài khoản</button>
-      </>}
+        /* Màn 21 (phần W3): ảnh/tên nhóm, số thành viên, người mời; "Xin tham gia" mở bước xác nhận số. */
+        <GroupInvitePreview tenantCode={tenantCode} invitationCode={invitationCode} onJoin={() => setGroupReady(true)} onDecline={() => onBack?.()} />
+      ) : (
+        <>
+          <p>Xác nhận số điện thoại để vào kênh của <b>{info.tenantName}</b>:</p>
+          <form onSubmit={confirmPhone} noValidate>
+            {fixedPhone ? (
+              <>
+                <input className={s.input} aria-label="Số điện thoại" value={fixedPhone} readOnly />
+                <p className={s.mut}>Số doanh nghiệp đã ghi cho bạn. Không đúng số của bạn? Nhờ doanh nghiệp gửi link mới.</p>
+              </>
+            ) : (
+              <input className={s.input} aria-label="Số điện thoại" placeholder="Số điện thoại" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} autoFocus />
+            )}
+            {errorBox}
+            <button type="submit" className={s.btn} disabled={busy}>{fixedPhone ? 'Đúng số của tôi, tiếp tục' : 'Tiếp tục'}</button>
+          </form>
+          <ul className={s.ticks}>
+            <li><Check size={13} aria-hidden="true" /> Tên &amp; công ty tự điền từ lời mời</li>
+            <li><Check size={13} aria-hidden="true" /> Đặt mật khẩu một lần, lần sau tự đăng nhập</li>
+            <li><Check size={13} aria-hidden="true" /> Khách chỉ thấy kênh của mình (phân quyền ERP)</li>
+          </ul>
+        </>
+      )}
     </AccountScreen>
   );
 }
@@ -519,39 +492,8 @@ export function PortalHome({ navigate, erpLoginUrl }: { navigate: (path: string)
 
 /* ------------------------------------------------------------------ Tạo tài khoản khi đang ở phiên doanh nghiệp ------------------------------------------------------------------ */
 
-const claimDismissKey = (tenantCode: string, accountId: string) => `connect.claim-later:${tenantCode}:${accountId}`;
-
-/** Lời nhắc ở đầu danh sách (thay lời nhắc "đặt mật khẩu" cũ): khách vào bằng link, chưa có tài khoản. "Để sau" nhớ theo doanh nghiệp + tài khoản. */
-export function ClaimPrompt({ tenantCode, accountId, hasAccount, onOpen }: { tenantCode: string; accountId: string; hasAccount: boolean | undefined; onOpen: () => void }) {
-  const [dismissed, setDismissed] = useState(() => {
-    try {
-      return typeof window !== 'undefined' && window.localStorage.getItem(claimDismissKey(tenantCode, accountId)) === '1';
-    } catch {
-      return false;
-    }
-  });
-  if (hasAccount !== false || dismissed) return null;
-  const later = () => {
-    setDismissed(true);
-    try {
-      window.localStorage.setItem(claimDismissKey(tenantCode, accountId), '1');
-    } catch {
-      /* chặn lưu trữ: chỉ ẩn trong lần mở này */
-    }
-  };
-  return (
-    <div className={s.banner} style={accountThemeStyle()} role="note">
-      <span>Tạo tài khoản để lần sau đăng nhập bằng số điện thoại</span>
-      <span className={s.bannerActions}>
-        <button type="button" className={`${s.btn} ${s.small}`} onClick={onOpen}>Tạo tài khoản</button>
-        <button type="button" className={s.link} onClick={later}>Để sau</button>
-      </span>
-    </div>
-  );
-}
-
-/** Hộp "Tạo tài khoản" (account/claim): số + mật khẩu + đồng ý thoả thuận; số đã có tài khoản thì "Đăng nhập để liên kết" (claim `existing`). */
-export function ClaimDialog({ displayName, onClose, onDone }: { displayName: string; onClose: () => void; onDone: () => void }) {
+/** Biểu mẫu "Tạo tài khoản" (account/claim): số + mật khẩu (2 lần) + đồng ý thoả thuận; số đã có tài khoản thì "Đăng nhập để liên kết" (claim `existing`). */
+export function ClaimForm({ displayName, onDone, intro }: { displayName: string; onDone: () => void; intro?: ReactNode }) {
   const [mode, setMode] = useState<'create' | 'existing'>('create');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
@@ -583,23 +525,49 @@ export function ClaimDialog({ displayName, onClose, onDone }: { displayName: str
       .finally(() => setBusy(false));
   };
   return (
-    <Dialog label="Tạo tài khoản" onClose={onClose} head={<h2 style={{ margin: 0, fontSize: 17 }}>{mode === 'create' ? 'Tạo tài khoản' : 'Đăng nhập để liên kết'}</h2>}>
+    <form onSubmit={submit} noValidate>
+      {intro ?? <p className={s.mut}>{mode === 'create' ? 'Lần sau đăng nhập bằng số điện thoại và mật khẩu, trên mọi máy, không cần link.' : 'Doanh nghiệp này sẽ hiện trong tài khoản của bạn.'}</p>}
+      <input className={s.input} aria-label="Số điện thoại" placeholder="Số điện thoại" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+      <input className={s.input} aria-label="Mật khẩu" placeholder={mode === 'create' ? `Mật khẩu (từ ${CONNECT_PASSWORD_MIN_LENGTH} ký tự)` : 'Mật khẩu'} type="password" autoComplete={mode === 'create' ? 'new-password' : 'current-password'} maxLength={CONNECT_PASSWORD_MAX_LENGTH} value={password} onChange={(e) => setPassword(e.target.value)} />
+      {mode === 'create' ? (
+        <>
+          <input className={s.input} aria-label="Nhập lại mật khẩu" placeholder="Nhập lại mật khẩu" type="password" autoComplete="new-password" maxLength={CONNECT_PASSWORD_MAX_LENGTH} value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+          <TermsCheck checked={agree} onChange={setAgree} terms={terms} />
+        </>
+      ) : null}
+      {error ? <p className={s.err} role="alert">{error}</p> : null}
+      <button type="submit" className={s.btn} disabled={busy}>{mode === 'create' ? 'Tạo tài khoản' : 'Đăng nhập và liên kết'}</button>
+      {mode === 'existing' ? <button type="button" className={s.link} onClick={() => { setMode('create'); setError(undefined); }}>Dùng số khác</button> : null}
+    </form>
+  );
+}
+
+/** Hộp "Tạo tài khoản" (Cài đặt › Tạo tài khoản). */
+export function ClaimDialog({ displayName, onClose, onDone }: { displayName: string; onClose: () => void; onDone: () => void }) {
+  return (
+    <Dialog label="Tạo tài khoản" onClose={onClose} head={<h2 style={{ margin: 0, fontSize: 17 }}>Tạo tài khoản</h2>}>
       <div style={accountThemeStyle()}>
-        <form onSubmit={submit} noValidate>
-          <p className={s.mut}>{mode === 'create' ? 'Lần sau đăng nhập bằng số điện thoại và mật khẩu, trên mọi máy, không cần link.' : 'Doanh nghiệp này sẽ hiện trong tài khoản của bạn.'}</p>
-          <input className={s.input} aria-label="Số điện thoại" placeholder="Số điện thoại" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
-          <input className={s.input} aria-label="Mật khẩu" placeholder={mode === 'create' ? `Mật khẩu (từ ${CONNECT_PASSWORD_MIN_LENGTH} ký tự)` : 'Mật khẩu'} type="password" autoComplete={mode === 'create' ? 'new-password' : 'current-password'} maxLength={CONNECT_PASSWORD_MAX_LENGTH} value={password} onChange={(e) => setPassword(e.target.value)} />
-          {mode === 'create' ? (
-            <>
-              <input className={s.input} aria-label="Nhập lại mật khẩu" placeholder="Nhập lại mật khẩu" type="password" autoComplete="new-password" maxLength={CONNECT_PASSWORD_MAX_LENGTH} value={confirm} onChange={(e) => setConfirm(e.target.value)} />
-              <TermsCheck checked={agree} onChange={setAgree} terms={terms} />
-            </>
-          ) : null}
-          {error ? <p className={s.err} role="alert">{error}</p> : null}
-          <button type="submit" className={s.btn} disabled={busy}>{mode === 'create' ? 'Tạo tài khoản' : 'Đăng nhập và liên kết'}</button>
-          {mode === 'existing' ? <button type="button" className={s.link} onClick={() => { setMode('create'); setError(undefined); }}>Dùng số khác</button> : null}
-        </form>
+        <ClaimForm displayName={displayName} onDone={onDone} />
       </div>
     </Dialog>
+  );
+}
+
+/**
+ * Khách vào nhanh bằng link KIỂU CŨ (phiên doanh nghiệp chưa có tài khoản số + mật khẩu): máy chủ đã chặn chat (403 `account_required`), màn này bắt đặt mật khẩu
+ * trước khi chat tiếp. Nhận tài khoản giữ NGUYÊN khách và mọi hội thoại cũ ở doanh nghiệp này (chỉ gắn thêm số + mật khẩu).
+ */
+export function ClaimGate({ tenantName, displayName, onDone, onLogout }: { tenantName: string; displayName: string; onDone: () => void; onLogout: () => void }) {
+  return (
+    <AccountScreen title={PRODUCT}>
+      <p className={s.lead}>Đặt mật khẩu để tiếp tục trò chuyện{tenantName ? <> với <b>{tenantName}</b></> : null}</p>
+      <ClaimForm
+        displayName={displayName}
+        onDone={onDone}
+        intro={<p className={s.mut}>ERP Connect nay cần tài khoản: xác nhận số điện thoại và đặt mật khẩu. Cuộc trò chuyện cũ của bạn vẫn giữ nguyên; lần sau trình duyệt tự đăng nhập.</p>}
+      />
+      <div className={s.grow} />
+      <button type="button" className={s.link} onClick={onLogout}>Đăng xuất</button>
+    </AccountScreen>
   );
 }

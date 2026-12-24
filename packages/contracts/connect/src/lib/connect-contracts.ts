@@ -224,12 +224,15 @@ export interface ConnectPortalInfo {
     readonly inviterKind?: 'staff' | 'customer';
     /** Vào xong phải chờ duyệt (lời mời đồng nghiệp bật "Duyệt trước khi vào", hoặc link nhóm cần duyệt). */
     readonly requireApproval?: boolean;
+    /** Lời mời cá nhân gắn sẵn số điện thoại (dạng che): bước "Xác nhận số điện thoại" điền sẵn, khách không đổi được. */
+    readonly phoneMasked?: string | null;
   } | null;
 }
 
 /** Xin mã OTP đăng nhập. `tenantCode` (và `invitationCode`) chỉ cần khi đăng ký lần đầu qua lời mời hoặc khi muốn tính mã vào hạn mức của một doanh nghiệp. */
 export interface RequestOtpBody {
-  readonly phone: string;
+  /** Bỏ trống khi lời mời (`invitationCode`) gắn sẵn số: mã gửi tới đúng số của lời mời. */
+  readonly phone?: string;
   readonly tenantCode?: string;
   readonly invitationCode?: string;
   readonly captchaToken?: string;
@@ -296,7 +299,10 @@ export interface RequestIdentityOtpBody {
   readonly phone?: string;
 }
 
-/** Vào nhanh không OTP: tên điền sẵn từ lời mời (cá nhân) hoặc tự gõ. Tạo tài khoản `guest` (chưa xác minh) ở đúng doanh nghiệp của lời mời. */
+/**
+ * ĐÃ BỎ (24/12): `guest/start` luôn trả 403 `account_required` — khách vào bằng link phải xác nhận số + đặt/nhập mật khẩu (`account/invite/*`, `account/register`).
+ * Giữ kiểu để app cũ biên dịch được.
+ */
 export interface StartGuestBody {
   readonly tenantCode: string;
   readonly invitationCode: string;

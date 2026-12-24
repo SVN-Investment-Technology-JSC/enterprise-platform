@@ -8,7 +8,12 @@ import type {
   ConnectAccountRegisterBody,
   ConnectAccountSessionResponse,
   ConnectAccountTerms,
+  ConnectInviteLoginBody,
+  ConnectInvitePhoneBody,
+  ConnectInvitePhoneResponse,
+  ConnectInviteResetPasswordBody,
   CustomerSessionResponse,
+  RequestOtpResponse,
   ResolveInviteShortCodeResponse,
 } from '@enterprise-platform/contracts-connect';
 import { ConnectApiError, CUSTOMER_API_ROOT, customerFetch } from './connect-api';
@@ -50,6 +55,14 @@ export const accountAuthApi = {
   handoff: (code: string) => call<ConnectAccountSessionResponse>('/account/handoff', 'POST', { code }),
   /** Tạo tài khoản từ lời mời; vào luôn doanh nghiệp (cookie doanh nghiệp đã đặt). 409 `phone_taken` / `terms_outdated`. */
   register: (body: ConnectAccountRegisterBody) => call<ConnectAccountSessionResponse>('/account/register', 'POST', body),
+  /** Trang mời, bước "Xác nhận số điện thoại": số có tài khoản chưa, lời mời gắn sẵn số không, cần OTP không. */
+  invitePhone: (body: ConnectInvitePhoneBody) => call<ConnectInvitePhoneResponse>('/account/invite/phone', 'POST', body),
+  /** Trang mời, số đã có tài khoản: đăng nhập bằng mật khẩu và áp lời mời (cookie tài khoản + doanh nghiệp). */
+  inviteLogin: (body: ConnectInviteLoginBody) => call<ConnectAccountSessionResponse>('/account/invite/login', 'POST', body),
+  /** Trang mời, "Quên mật khẩu" bằng link doanh nghiệp cấp cho đúng tài khoản. 403 `reset_not_allowed`. */
+  inviteResetPassword: (body: ConnectInviteResetPasswordBody) => call<ConnectAccountSessionResponse>('/account/invite/reset-password', 'POST', body),
+  /** Xin mã OTP (Zalo) cho bước xác nhận số khi nền tảng bật OTP; lời mời gắn sẵn số thì bỏ `phone`. Phản hồi chung (chống dò). */
+  requestOtp: (body: { tenantCode: string; invitationCode: string; phone?: string; captchaToken?: string }) => call<RequestOtpResponse>('/auth/otp/request', 'POST', body),
   /** Đang ở phiên doanh nghiệp (vào bằng link): tạo tài khoản, hoặc `existing` để nối vào tài khoản đã có. */
   claim: (body: ConnectAccountClaimBody) => call<ConnectAccountSessionResponse>('/account/claim', 'POST', body),
   /** Đang đăng nhập tài khoản, mở lời mời của doanh nghiệp khác: nối vào và nhận phiên doanh nghiệp đó. */

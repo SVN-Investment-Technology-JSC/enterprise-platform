@@ -20,6 +20,10 @@ import {
   type ConnectAccountSessionResponse,
   type ConnectAccountSessionView,
   type ConnectAccountTerms,
+  type ConnectInviteLoginBody,
+  type ConnectInvitePhoneBody,
+  type ConnectInvitePhoneResponse,
+  type ConnectInviteResetPasswordBody,
   type CustomerSessionResponse,
   type DeleteConnectAccountBody,
   type ResolveInviteShortCodeBody,
@@ -75,6 +79,30 @@ export class ConnectAccountController {
   @Header('Cache-Control', NO_STORE)
   async register(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: ConnectAccountRegisterBody): Promise<ConnectAccountSessionResponse> {
     return this.respondAccount(request, response, await this.accounts.register(body, requestContext(request)), body?.platform);
+  }
+
+  /** Trang mời, bước "Xác nhận số điện thoại": số có tài khoản chưa, lời mời có gắn sẵn số không, có cần OTP không. */
+  @Post('account/invite/phone')
+  @HttpCode(200)
+  @Header('Cache-Control', NO_STORE)
+  async invitePhone(@Req() request: Request, @Body() body: ConnectInvitePhoneBody): Promise<ConnectInvitePhoneResponse> {
+    return this.accounts.invitePhone(body, requestContext(request));
+  }
+
+  /** Trang mời, số đã có tài khoản: đăng nhập bằng mật khẩu và áp lời mời trong một lần (`session` = phiên doanh nghiệp của lời mời). Sai gì cũng 401 chung. */
+  @Post('account/invite/login')
+  @HttpCode(200)
+  @Header('Cache-Control', NO_STORE)
+  async inviteLogin(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: ConnectInviteLoginBody): Promise<ConnectAccountSessionResponse> {
+    return this.respondAccount(request, response, await this.accounts.inviteLogin(body, requestContext(request)), body?.platform);
+  }
+
+  /** Trang mời, "Quên mật khẩu" bằng link doanh nghiệp cấp cho đúng tài khoản (luật `canResetAccountPasswordWithoutCurrent`). Không được: 403 `reset_not_allowed`. */
+  @Post('account/invite/reset-password')
+  @HttpCode(200)
+  @Header('Cache-Control', NO_STORE)
+  async inviteReset(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: ConnectInviteResetPasswordBody): Promise<ConnectAccountSessionResponse> {
+    return this.respondAccount(request, response, await this.accounts.inviteResetPassword(body, requestContext(request)), body?.platform);
   }
 
   /** Thẻ DOANH NGHIỆP: tạo tài khoản (hoặc `existing`: đăng nhập tài khoản đã có) và nối doanh nghiệp hiện tại vào. */

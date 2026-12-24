@@ -1,4 +1,5 @@
 import {
+  CONNECT_ACCOUNT_ERRORS,
   CUSTOMER_CSRF_COOKIE,
   CUSTOMER_CSRF_HEADER,
   type ConnectConversationView,
@@ -36,6 +37,11 @@ export class ConnectApiError extends Error {
   }
 }
 
+/** Máy chủ từ chối vì phiên doanh nghiệp chưa gắn tài khoản (khách vào nhanh kiểu cũ): giao diện chuyển sang màn đặt mật khẩu. */
+export function isAccountRequired(cause: unknown): boolean {
+  return cause instanceof ConnectApiError && cause.status === 403 && (cause as { code?: unknown }).code === CONNECT_ACCOUNT_ERRORS.accountRequired;
+}
+
 export const CUSTOMER_API_ROOT = '/api/connect/v1';
 export const STAFF_API_ROOT = '/api/platform/v1/connect';
 
@@ -69,10 +75,11 @@ const staffFetch: Fetcher = (url, init) => authFetch(url, { cache: 'no-store', .
 
 async function read<T>(response: Response): Promise<T> {
   if (response.status === 204) return undefined as T;
-  const payload = (await response.json().catch(() => ({}))) as { message?: string | string[] };
+  const payload = (await response.json().catch(() => ({}))) as { message?: string | string[]; code?: unknown };
   if (!response.ok) {
     const message = Array.isArray(payload.message) ? payload.message[0] : payload.message;
-    throw new ConnectApiError(message ?? 'Có lỗi xảy ra. Vui lòng thử lại.', response.status);
+    // `code` máy đọc được (vd. `account_required`: phiên chưa có tài khoản, phải đặt mật khẩu trước khi chat).
+    throw Object.assign(new ConnectApiError(message ?? 'Có lỗi xảy ra. Vui lòng thử lại.', response.status), typeof payload.code === 'string' ? { code: payload.code } : {});
   }
   return payload as T;
 }
@@ -148,8 +155,6 @@ export const customerApi = {
     customerFetch(`${CUSTOMER_API_ROOT}/portal/${encodeURIComponent(tenantCode)}${invitation ? `?invitation=${encodeURIComponent(invitation)}` : ''}`, { method: 'GET' }).then((r) =>
       read<ConnectPortalInfo & { captchaSiteKey: string | null }>(r),
     ),
-  /** `via`: lối vào để lưu vết người mời (QR mở link có `?v=qr`). */
-  startGuest: (body: { tenantCode: string; invitationCode: string; displayName?: string; captchaToken?: string; via?: 'link' | 'qr' | 'code' }) => postJson<CustomerSessionResponse>('/guest/start', body),
   notifications: () => customerFetch(`${CUSTOMER_API_ROOT}/me/notifications`, { method: 'GET' }).then((r) => read<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }>(r)),
   setNotifications: (body: Partial<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }>) => customerFetch(`${CUSTOMER_API_ROOT}/me/notifications`, { method: 'PUT', body: JSON.stringify(body) }).then((r) => read<{ browser: boolean; app: boolean; zalo: boolean; preview: boolean }>(r)),
   removeDevice: (body: { kind: 'webpush' | 'fcm'; token: string }) => postJson<void>('/devices/remove', body),

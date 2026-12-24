@@ -140,7 +140,8 @@ void DEFAULT_ACTION_LIMITS;
 const noCaptcha = { siteKey: null, check: async () => undefined };
 
 /** Dựng 2 tenant (2 DB tạm) + DB nền tảng tạm với migration thật, và các dịch vụ Connect thật. Chỉ chạy với PostgreSQL cục bộ dùng một lần. */
-export async function buildHarness(options: { readonly personal?: boolean } = {}): Promise<Harness> {
+/** `legacyGuestEntry: false`: dựng đúng như bản thật (không vào nhanh, phiên chưa gắn tài khoản bị chặn). Mặc định bật cho các bộ kiểm thử cũ dựng khách bằng `startGuest`. */
+export async function buildHarness(options: { readonly personal?: boolean; readonly legacyGuestEntry?: boolean } = {}): Promise<Harness> {
   const url = new URL(ADMIN_URL as string);
   if (!['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Only local disposable PostgreSQL is allowed');
   const admin = new Pool({ connectionString: url.toString(), max: 2 });
@@ -218,7 +219,8 @@ export async function buildHarness(options: { readonly personal?: boolean } = {}
   const fake = new FakeOtpProvider();
   const platform = new ConnectPlatformStore(platformPool);
   const otp = new ConnectOtpService(databases, platform, customerLimits, rates, secrets, { fake }, { zaloReady: async () => false }, noCaptcha);
-  const auth = new ConnectAuthService(databases, platform, customerLimits, otp, tokens, identityTokens, null);
+  const auth = new ConnectAuthService(databases, platform, customerLimits, otp, tokens, identityTokens, null, { legacyGuestEntry: options.legacyGuestEntry ?? true });
+  // Bộ kiểm thử cũ dựng khách bằng `startGuest` (lối vào đã bỏ ở bản thật): `legacyGuestEntry` chỉ bật trong harness; luồng mới kiểm ở connect-invite-account.integration.spec.ts.
   const storage = new FakeStorage();
   const accountStore = new ConnectAccountStore(platformPool);
   const shortCodes = new PlatformInviteShortCodes(platformPool, secrets);

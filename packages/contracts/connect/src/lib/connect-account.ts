@@ -142,8 +142,12 @@ export interface ConnectAccountRegisterBody {
   readonly tenantCode: string;
   readonly invitationCode: string;
   readonly displayName: string;
-  readonly phone: string;
+  /** Bỏ trống khi lời mời gắn sẵn số (máy chủ dùng số của lời mời); số khác số của lời mời: 409 `invite_phone_mismatch`. */
+  readonly phone?: string;
   readonly password: string;
+  /** OTP của chính số này khi nền tảng bật xác minh số (`otpRequired`); thiếu: 400 `otp_required`. */
+  readonly otpRequestId?: string;
+  readonly otpCode?: string;
   /** Phiên bản thoả thuận khách đã đồng ý (bắt buộc bằng phiên bản hiện hành). */
   readonly acceptTermsVersion: string;
   readonly via?: 'link' | 'qr' | 'code';

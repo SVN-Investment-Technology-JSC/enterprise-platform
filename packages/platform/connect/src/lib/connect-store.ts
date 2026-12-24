@@ -131,6 +131,8 @@ export interface SessionRow {
   readonly revoked_at: Date | null;
   readonly display_name: string;
   readonly account_status: string;
+  /** Tài khoản chung (số + mật khẩu) đã gắn chưa; null = khách vào nhanh kiểu cũ, phải đặt mật khẩu (`account/claim`) trước khi chat. */
+  readonly identity_id: string | null;
 }
 
 /**
@@ -207,7 +209,7 @@ export async function passwordAccounts(db: Db, accountIds: readonly string[]): P
 /** Phiên còn sống của đúng tài khoản (dùng cho mọi request của khách). */
 export async function liveSession(db: Db, sessionId: string, accountId: string): Promise<SessionRow | null> {
   const result = await db.query<SessionRow>(
-    `SELECT s.id, s.account_id, s.tenant_id, s.expires_at, s.revoked_at, a.display_name, a.status AS account_status
+    `SELECT s.id, s.account_id, s.tenant_id, s.expires_at, s.revoked_at, a.display_name, a.status AS account_status, a.identity_id
        FROM connect_schema.customer_sessions s JOIN connect_schema.customer_accounts a ON a.id = s.account_id
       WHERE s.id = $1 AND s.account_id = $2 AND s.revoked_at IS NULL AND s.expires_at > now() AND a.status = 'active'`,
     [sessionId, accountId],
@@ -390,6 +392,17 @@ export async function invitationShortCode(db: Db, invitationId: string, codeHash
  * khoản khác (nhân viên tạo khách, gửi lại link) luôn để `max_uses` trống, nên không cần cột mới để phân biệt. Chỉ loại này đưa được cả khách đã xác minh số vào lại tài khoản.
  */
 export const REENTRY_LINK_DAYS = 7;
+/**
+ * Số điện thoại GẮN SẴN của một lời mời cá nhân (nhân viên nhập khi tạo link; hoặc số của khách nhân viên đã tạo trước mà link gắn vào). Link chung/QR/nhóm: null.
+ * Bước "Xác nhận số điện thoại" của khách dùng đúng số này (không cho đổi sang số khác).
+ */
+export async function invitationPhone(db: Db, invitation: Pick<InvitationRow, 'invitee_phone' | 'account_id' | 'shared'>): Promise<string | null> {
+  if (invitation.shared) return null;
+  if (invitation.invitee_phone) return invitation.invitee_phone;
+  if (!invitation.account_id) return null;
+  return (await accountPhone(db, invitation.account_id)) || null;
+}
+
 export function isReentryInvitation(row: Pick<InvitationRow, 'account_id' | 'max_uses'>): boolean {
   return Boolean(row.account_id) && row.max_uses === 1;
 }

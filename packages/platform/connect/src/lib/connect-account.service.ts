@@ -33,6 +33,10 @@ import {
   type ConnectAccountSessionView,
   type ConnectAccountTerms,
   type ConnectAccountTermsAdmin,
+  type ConnectInviteLoginBody,
+  type ConnectInvitePhoneBody,
+  type ConnectInvitePhoneResponse,
+  type ConnectInviteResetPasswordBody,
   type ConnectInviteTrace,
   type DeleteConnectAccountBody,
   type IdentityTenantInfo,
@@ -52,7 +56,7 @@ import type { ConnectDatabases, CustomerPrincipal } from './connect-deps.js';
 import { writeCustomerRegistered } from './connect-events.js';
 import { asInviteShortCode, limitShortCodeUse, resolvedShortCode, SHORT_CODE_LOOKUP_LIMITS, type PlatformInviteShortCodes } from './connect-invite-codes.js';
 import { applyColleagueInvitation } from './connect-invite-trace.js';
-import { clientIp, skipsCaptchaForApp, type CaptchaGate, type ConnectOtpService, type OtpRequestContext } from './connect-otp.service.js';
+import { clientIp, genericOtpFailure, skipsCaptchaForApp, type CaptchaGate, type ConnectOtpService, type OtpRequestContext } from './connect-otp.service.js';
 import type { ConnectPlatformStore, TenantRef } from './connect-platform-store.js';
 import * as store from './connect-store.js';
 import { randomToken, sha256 } from './connect-store.js';
@@ -96,6 +100,8 @@ const HANDOFF_FAILURE = 'Liên kết đăng nhập đã hết hạn hoặc đã 
 const NOT_READY = 'Tài khoản khách chưa sẵn sàng (máy chủ chưa cập nhật CSDL). Vui lòng thử lại sau.';
 const INVITE_GONE = 'Lời mời không còn hiệu lực.';
 const SESSION_GONE = 'Phiên đã hết hạn. Vui lòng đăng nhập lại.';
+const PHONE_MISMATCH = 'Lời mời này dành cho một số điện thoại khác. Dùng đúng số doanh nghiệp đã ghi, hoặc nhờ doanh nghiệp gửi link mới.';
+const RESET_NOT_ALLOWED = 'Link này không đặt lại mật khẩu được. Đăng nhập bằng mật khẩu, duyệt từ máy đang đăng nhập (ghép QR), hoặc nhờ nhân viên phụ trách cấp "link vào lại".';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AVATAR_TYPES: ReadonlyArray<{ readonly type: string; readonly ext: string; readonly test: (b: Uint8Array) => boolean }> = [
   { type: 'image/jpeg', ext: 'jpg', test: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
@@ -322,8 +328,10 @@ export class ConnectAccountService {
     const override = await this.platform.tenantOverrides(tenant.id);
     if (!override.guestEnabled && !invitation.account_id) throw new NotFoundException('Doanh nghiệp không nhận khách vào bằng link chung. Vui lòng xin link mời cá nhân từ doanh nghiệp.');
     const termsVersion = await this.assertTerms(body?.acceptTermsVersion);
-    const phone = this.validPhone(body?.phone);
+    // Lời mời cá nhân gắn sẵn số: dùng đúng số đó (khách chỉ xác nhận); gõ số khác: 409 `invite_phone_mismatch`.
+    const phone = this.phoneFor(await store.invitationPhone(await this.databases.pool(tenant.id), invitation), body?.phone);
     const password = this.validNewPassword(body?.password);
+    const verifiedByOtp = await this.signupOtp(body, phone, context);
     const displayName = cleanDisplayName(body?.displayName) || invitation.invitee_name || '';
     if (!displayName) throw new BadRequestException('Vui lòng nhập tên của bạn.');
     // Kiểm TRƯỚC khi tạo tài khoản để không để lại tài khoản không vào được đâu: khách mới chiếm một chỗ trong hạn mức; link gắn khách nhân viên tạo sẵn thì khách đó
@@ -333,8 +341,8 @@ export class ConnectAccountService {
       const bound = (await (await this.databases.pool(tenant.id)).query<{ identity_id: string | null }>(`SELECT identity_id FROM connect_schema.customer_accounts WHERE id = $1`, [invitation.account_id])).rows[0];
       if (bound?.identity_id) throw accountError(HttpStatus.CONFLICT, CONNECT_ACCOUNT_ERRORS.accountAlreadyLinked, 'Lời mời này đã được dùng cho một tài khoản khác. Đăng nhập bằng tài khoản đó.');
     }
-    const row = await this.createAccount(phone, password, displayName, termsVersion);
-    await this.platform.audit(row.id, 'account.register', { tenantId: tenant.id, via: body?.via ?? 'link' }, clientIp(context.ip));
+    const row = await this.verifiedIf(await this.createAccount(phone, password, displayName, termsVersion), verifiedByOtp);
+    await this.platform.audit(row.id, 'account.register', { tenantId: tenant.id, via: body?.via ?? 'link', otp: verifiedByOtp }, clientIp(context.ip));
     const opened = await this.open(row, context, platformName, 'register');
     const joined = await this.joinCompany(row, tenant, hash, displayName, body?.via ?? 'link', context);
     const tenantSession = await this.companySession(row, tenant, joined.accountId, opened.sessionId, context, joined.joinedConversationId);
@@ -349,13 +357,152 @@ export class ConnectAccountService {
     const termsVersion = await this.assertTerms(body?.acceptTermsVersion);
     const phone = this.validPhone(body?.phone);
     const password = this.validNewPassword(body?.password);
+    const verifiedByOtp = await this.signupOtp(body, phone, context);
     const displayName = cleanDisplayName(body?.displayName);
     if (!displayName) throw new BadRequestException('Vui lòng nhập tên của bạn.');
-    const row = await this.createAccount(phone, password, displayName, termsVersion);
+    const row = await this.verifiedIf(await this.createAccount(phone, password, displayName, termsVersion), verifiedByOtp);
     await this.platform.audit(row.id, 'account.register', { personal: true, via: body?.via ?? 'link' }, clientIp(context.ip));
     const opened = await this.open(row, context, platformName, 'register');
     const session = await personal.acceptForAccount(row, opened.sessionId, { invitationCode: body?.invitationCode, via: body?.via }, context);
     return this.build(row, opened, session);
+  }
+
+  /* ------------------------------ Trang mời: xác nhận số → mật khẩu → vào chat ------------------------------ */
+
+  /** Số dùng cho lời mời: lời mời gắn sẵn số thì CHỈ số đó (khách gõ số khác: 409); còn lại số khách gõ. */
+  private phoneFor(fixed: string | null, given: unknown): string {
+    const typed = typeof given === 'string' && given.trim() ? normalizePhone(given) : null;
+    if (fixed) {
+      const bound = normalizePhone(fixed) ?? fixed;
+      if (typed && typed !== bound) throw accountError(HttpStatus.CONFLICT, CONNECT_ACCOUNT_ERRORS.invitePhoneMismatch, PHONE_MISMATCH);
+      return bound;
+    }
+    return this.validPhone(given);
+  }
+
+  /**
+   * Móc OTP khi tạo tài khoản từ lời mời: có `otpRequestId` thì đối chiếu mã (đúng số, mục đích `login`) và đánh dấu đã dùng → số "đã xác minh". Nền tảng bật OTP thật
+   * (Zalo OA) mà không kèm mã: 400 `otp_required`. Hiện OA tắt nên mặc định không cần mã.
+   */
+  private async signupOtp(body: { readonly otpRequestId?: unknown; readonly otpCode?: unknown } | undefined, phone: string, context: OtpRequestContext): Promise<boolean> {
+    if (typeof body?.otpRequestId === 'string' && body.otpRequestId) {
+      const otp = await this.otp.check(body.otpRequestId, body.otpCode, 'login', context);
+      if (normalizePhone(otp.phone) !== phone || !(await this.platform.markOtpVerified(otp.id))) throw genericOtpFailure();
+      return true;
+    }
+    if (await this.otp.signupOtpRequired()) throw accountError(HttpStatus.BAD_REQUEST, CONNECT_ACCOUNT_ERRORS.otpRequired, 'Vui lòng nhập mã xác minh gửi tới số điện thoại của bạn.');
+    return false;
+  }
+
+  private async verifiedIf(row: AccountRow, verified: boolean): Promise<AccountRow> {
+    if (!verified) return row;
+    await this.platform.markVerified(row.id);
+    return (await this.accounts.byId(row.id)) ?? row;
+  }
+
+  /** Tài khoản chung đang gắn với khách mà lời mời cá nhân trỏ tới (null: lời mời không gắn khách, hoặc khách đó chưa có tài khoản). */
+  private async boundIdentityOf(tenant: TenantRef, invitation: store.InvitationRow): Promise<string | null> {
+    if (!invitation.account_id) return null;
+    const row = (await (await this.databases.pool(tenant.id)).query<{ identity_id: string | null }>(
+      `SELECT identity_id FROM connect_schema.customer_accounts WHERE id = $1 AND status = 'active'`,
+      [invitation.account_id],
+    )).rows[0];
+    return row?.identity_id ?? null;
+  }
+
+  /** Link doanh nghiệp cấp cho ĐÚNG tài khoản này có đặt lại mật khẩu không cần mật khẩu cũ được không (luật `canResetAccountPasswordWithoutCurrent`, link = phiên mới). */
+  private async resetAllowed(tenant: TenantRef, invitation: store.InvitationRow, row: AccountRow | null): Promise<boolean> {
+    if (!row || row.status !== 'active' || (await this.boundIdentityOf(tenant, invitation)) !== row.id) return false;
+    return canResetAccountPasswordWithoutCurrent({ freshCompanySession: true, linkedCompanies: await this.accounts.companyCount(row.id), personalEnabled: row.personal_enabled_at !== null });
+  }
+
+  /**
+   * POST `account/invite/phone`: bước "Xác nhận số điện thoại" của trang mời. Lời mời phải còn hiệu lực; giới hạn theo IP và theo số (như đăng nhập) vì trả lời
+   * "số đã có tài khoản chưa" (cùng thông tin `account/register` vẫn lộ qua 409 `phone_taken`).
+   */
+  async invitePhone(body: ConnectInvitePhoneBody, context: OtpRequestContext): Promise<ConnectInvitePhoneResponse> {
+    await this.requireReady();
+    await this.otp.throttle(`acct:invite-phone:ip:${this.otp.hashIp(context.ip)}`, CONNECT_ACCOUNT_LOGIN_LIMITS.perIp, WINDOW_SECONDS);
+    let fixed: string | null = null;
+    let tenant: TenantRef | null = null;
+    let invitation: store.InvitationRow | null = null;
+    if (this.personal?.isPersonalCode(body?.tenantCode)) {
+      await this.limitShortCode(body?.invitationCode, context, null);
+      await this.personal.assertInvitation(body?.invitationCode);
+    } else {
+      tenant = await this.otp.tenantOrThrow(body?.tenantCode);
+      invitation = (await this.usableInvitationOf(tenant, body?.invitationCode, context)).invitation;
+      fixed = await store.invitationPhone(await this.databases.pool(tenant.id), invitation);
+    }
+    const phone = this.phoneFor(fixed, body?.phone);
+    await this.otp.throttle(`acct:invite-phone:phone:${this.otp.hashPhone(phone)}`, CONNECT_ACCOUNT_LOGIN_LIMITS.perPhone * 2, WINDOW_SECONDS);
+    const row = await this.accounts.byPhone(phone);
+    const hasAccount = row !== null;
+    return {
+      phoneMasked: maskPhone(phone),
+      fixed: fixed !== null,
+      hasAccount,
+      otpRequired: !hasAccount && (await this.otp.signupOtpRequired()),
+      canReset: tenant && invitation ? await this.resetAllowed(tenant, invitation, row) : false,
+    };
+  }
+
+  /**
+   * POST `account/invite/login`: số đã có tài khoản → đúng mật khẩu (giới hạn/khoá như `account/login`, sai gì cũng 401 chung) rồi áp lời mời ngay (vào doanh nghiệp/nhóm,
+   * lưu vết người mời). Trả phiên tài khoản + phiên doanh nghiệp của lời mời trong `session`.
+   */
+  async inviteLogin(body: ConnectInviteLoginBody, context: OtpRequestContext): Promise<IssuedAccount> {
+    await this.requireReady();
+    await this.otp.throttle(`acct:login:ip:${this.otp.hashIp(context.ip)}`, CONNECT_ACCOUNT_LOGIN_LIMITS.perIp, WINDOW_SECONDS);
+    const platformName = this.platformOf(body?.platform);
+    await this.captchaFor(body?.captchaToken, context, platformName);
+    if (this.personal?.isPersonalCode(body?.tenantCode)) {
+      const personal = this.personal;
+      await this.limitShortCode(body?.invitationCode, context, null);
+      await personal.assertInvitation(body?.invitationCode);
+      const row = await this.checkPassword(body?.phone, body?.password, context);
+      const opened = await this.open(row, context, platformName, 'password');
+      const session = await personal.acceptForAccount(row, opened.sessionId, { invitationCode: body?.invitationCode, via: body?.via }, context);
+      await this.platform.audit(row.id, 'account.login', { platform: platformName, invite: true, personal: true }, clientIp(context.ip));
+      return this.build(row, opened, session);
+    }
+    const tenant = await this.otp.tenantOrThrow(body?.tenantCode);
+    const { hash, invitation } = await this.usableInvitationOf(tenant, body?.invitationCode, context);
+    const phone = this.phoneFor(await store.invitationPhone(await this.databases.pool(tenant.id), invitation), body?.phone);
+    const row = await this.checkPassword(phone, body?.password, context);
+    const opened = await this.open(row, context, platformName, 'password');
+    await this.platform.audit(row.id, 'account.login', { platform: platformName, invite: true, tenantId: tenant.id }, clientIp(context.ip));
+    const joined = await this.joinCompany(row, tenant, hash, row.display_name, body?.via ?? 'link', context);
+    await this.platform.audit(row.id, 'account.link', { tenantId: tenant.id, via: body?.via ?? 'link' }, clientIp(context.ip));
+    const session = await this.companySession(row, tenant, joined.accountId, opened.sessionId, context, joined.joinedConversationId);
+    return this.build(row, opened, session);
+  }
+
+  /**
+   * POST `account/invite/reset-password`: "Quên mật khẩu" bằng link doanh nghiệp cấp cho đúng tài khoản (link cá nhân / "Cấp lại link vào") theo luật
+   * `canResetAccountPasswordWithoutCurrent` (≤ 1 doanh nghiệp, chưa bật Cá nhân). Đặt mật khẩu mới, đăng xuất MỌI máy khác, vào luôn doanh nghiệp (tiêu thụ lượt link).
+   */
+  async inviteResetPassword(body: ConnectInviteResetPasswordBody, context: OtpRequestContext): Promise<IssuedAccount> {
+    await this.requireReady();
+    await this.otp.throttle(`acct:invite-reset:ip:${this.otp.hashIp(context.ip)}`, 10, WINDOW_SECONDS);
+    const tenant = await this.otp.tenantOrThrow(body?.tenantCode);
+    const { hash, invitation } = await this.usableInvitationOf(tenant, body?.invitationCode, context);
+    const identityId = await this.boundIdentityOf(tenant, invitation);
+    const row = identityId ? await this.accounts.byId(identityId) : null;
+    if (!row || !(await this.resetAllowed(tenant, invitation, row))) throw accountError(HttpStatus.FORBIDDEN, CONNECT_ACCOUNT_ERRORS.resetNotAllowed, RESET_NOT_ALLOWED);
+    await this.otp.throttle(`acct:pw:${row.id}`, 10, WINDOW_SECONDS);
+    const newPassword = this.validNewPassword(body?.newPassword);
+    await this.accounts.setPassword(row.id, await this.hasher.hash(newPassword));
+    await this.accounts.clearFailures(row.id).catch(() => undefined);
+    const revoked = await this.accounts.revokeOtherSessions(row.id, null);
+    await this.revokeTree(row.id, revoked);
+    await this.platform.audit(row.id, row.password_hash ? 'account.password-change' : 'account.password-set', { withoutCurrent: true, viaInvite: true, revokedSessions: revoked.length }, clientIp(context.ip));
+    const platformName = this.platformOf(body?.platform);
+    const fresh = (await this.accounts.byId(row.id)) ?? row;
+    const opened = await this.open(fresh, context, platformName, 'reentry');
+    const joined = await this.joinCompany(fresh, tenant, hash, fresh.display_name, 'link', context);
+    const session = await this.companySession(fresh, tenant, joined.accountId, opened.sessionId, context, joined.joinedConversationId);
+    return this.build(fresh, opened, session);
   }
 
   /**
@@ -495,6 +642,11 @@ export class ConnectAccountService {
     const result = await this.databases.transaction(tenant.id, async (db) => {
       const invitation = await store.usableInvitation(db, invitationHash);
       if (!invitation) throw new NotFoundException(INVITE_GONE);
+      // Lời mời cá nhân gắn sẵn số: chỉ đúng tài khoản của số đó được nhận (kể cả khi đang đăng nhập tài khoản khác: `account/link`).
+      const fixedPhone = await store.invitationPhone(db, invitation);
+      if (fixedPhone && account.phone_e164 && (normalizePhone(fixedPhone) ?? fixedPhone) !== account.phone_e164) {
+        throw accountError(HttpStatus.CONFLICT, CONNECT_ACCOUNT_ERRORS.invitePhoneMismatch, PHONE_MISMATCH);
+      }
       const owner = store.invitationOwner(invitation);
       const trace = await this.traceOf(db, invitation, via ?? 'link');
       const existing = (await db.query<{ id: string; status: string }>(`SELECT id, status FROM connect_schema.customer_accounts WHERE identity_id = $1 FOR UPDATE`, [account.id])).rows[0];

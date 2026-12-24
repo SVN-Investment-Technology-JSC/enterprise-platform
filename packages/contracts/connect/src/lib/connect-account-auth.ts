@@ -19,7 +19,74 @@ export const CONNECT_ACCOUNT_ERRORS = {
   currentPasswordRequired: 'current_password_required',
   /** 403: doanh nghiệp đã chặn tài khoản khách này. */
   companyBlocked: 'company_blocked',
+  /**
+   * 403: phiên doanh nghiệp CHƯA gắn tài khoản (khách vào nhanh bằng link kiểu cũ, không mật khẩu) → phải xác nhận số + đặt mật khẩu (`account/claim`) trước khi chat
+   * tiếp; hoặc gọi `guest/start` (đã bỏ): mở lại link để xác nhận số điện thoại và đặt mật khẩu.
+   */
+  accountRequired: 'account_required',
+  /** 409: lời mời cá nhân gắn sẵn số điện thoại khác số khách nhập / số của tài khoản đang đăng nhập. */
+  invitePhoneMismatch: 'invite_phone_mismatch',
+  /** 400: nền tảng đang bật xác minh số bằng OTP (Zalo OA): phải kèm `otpRequestId` + `otpCode` của chính số này. */
+  otpRequired: 'otp_required',
+  /** 403: link này không đặt lại mật khẩu được (tài khoản dùng ở nhiều doanh nghiệp / có vùng Cá nhân, hoặc link không gắn tài khoản). */
+  resetNotAllowed: 'reset_not_allowed',
 } as const;
+
+/**
+ * Route của phiên doanh nghiệp CHƯA gắn tài khoản vẫn gọi được (đường sau `/api/connect/v1/`): xem mình, đăng xuất, nhận tài khoản (đặt mật khẩu), xác minh số cũ
+ * bằng OTP, gỡ thiết bị nhận đẩy. Mọi route khác trả 403 `account_required` (chặn ở máy chủ, không chỉ ở giao diện).
+ */
+export const CONNECT_UNLINKED_SESSION_ROUTES: readonly RegExp[] = [/^me$/, /^auth\/logout$/, /^account\/claim$/, /^upgrade\/(request|verify)$/, /^devices\/remove$/];
+
+export function unlinkedSessionRouteAllowed(path: string): boolean {
+  const clean = path.replace(/^\/+/, '').split('?')[0].replace(/\/+$/, '');
+  return CONNECT_UNLINKED_SESSION_ROUTES.some((pattern) => pattern.test(clean));
+}
+
+/**
+ * POST `account/invite/phone` (công khai, giới hạn theo IP và theo lời mời) — bước "Xác nhận số điện thoại" của trang mời: số có tài khoản chưa, lời mời có gắn sẵn số
+ * không, có phải nhập OTP không. Lời mời gắn sẵn số: bỏ `phone` (máy chủ dùng số của lời mời, chỉ trả dạng che); gửi số khác thì 409 `invite_phone_mismatch`.
+ */
+export interface ConnectInvitePhoneBody {
+  readonly tenantCode: string;
+  readonly invitationCode: string;
+  readonly phone?: string;
+}
+export interface ConnectInvitePhoneResponse {
+  /** Số sẽ dùng, dạng che ("09•• ••• 123"). */
+  readonly phoneMasked: string;
+  /** Lời mời cá nhân gắn sẵn số: khách chỉ xác nhận, không đổi được. */
+  readonly fixed: boolean;
+  /** Số đã có tài khoản → bước nhập mật khẩu; chưa có → bước đặt mật khẩu. */
+  readonly hasAccount: boolean;
+  /** Nền tảng bật OTP (Zalo OA): xin mã (`auth/otp/request`) và gửi `otpRequestId` + `otpCode` kèm bước tiếp. */
+  readonly otpRequired: boolean;
+  /** Link do doanh nghiệp cấp cho chính tài khoản này: "Quên mật khẩu" đặt lại ngay được (`account/invite/reset-password`). */
+  readonly canReset: boolean;
+}
+
+/** POST `account/invite/login` (công khai) — số đã có tài khoản: đăng nhập bằng mật khẩu VÀ áp lời mời trong một lần (trả `session` = phiên doanh nghiệp của lời mời). */
+export interface ConnectInviteLoginBody {
+  readonly tenantCode: string;
+  readonly invitationCode: string;
+  /** Bỏ trống khi lời mời gắn sẵn số. */
+  readonly phone?: string;
+  readonly password: string;
+  readonly via?: 'link' | 'qr' | 'code';
+  readonly platform?: 'web' | 'android' | 'ios';
+  readonly captchaToken?: string;
+}
+
+/**
+ * POST `account/invite/reset-password` (công khai) — "Quên mật khẩu" bằng link doanh nghiệp cấp cho đúng tài khoản (link cá nhân / "Cấp lại link vào"), theo luật
+ * `canResetAccountPasswordWithoutCurrent`: đặt mật khẩu mới, đăng xuất mọi máy khác, vào luôn doanh nghiệp. Không được: 403 `reset_not_allowed`.
+ */
+export interface ConnectInviteResetPasswordBody {
+  readonly tenantCode: string;
+  readonly invitationCode: string;
+  readonly newPassword: string;
+  readonly platform?: 'web' | 'android' | 'ios';
+}
 export type ConnectAccountErrorCode = (typeof CONNECT_ACCOUNT_ERRORS)[keyof typeof CONNECT_ACCOUNT_ERRORS];
 
 /** Giới hạn đăng nhập (mặc định; máy chủ đọc được từ cấu hình): cửa sổ 15 phút theo IP và theo số, khoá 15 phút sau 10 lần sai liên tiếp. Sai gì cũng 401 chung. */

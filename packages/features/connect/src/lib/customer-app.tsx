@@ -16,9 +16,9 @@ import {
 import { Download, Lock, LogIn, MessageCircle, MonitorSmartphone, Package, ShieldCheck, Smartphone, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { accountApi } from './account-settings-api';
-import { accountAuthApi } from './account-auth-api';
+import { accountAuthApi, companyHomePath } from './account-auth-api';
 import { useConnectCallHandler, type ConnectCallHandler } from './call-slot';
-import { ConnectApiError, createBackend, customerApi } from './connect-api';
+import { ConnectApiError, createBackend, customerApi, isAccountRequired } from './connect-api';
 import { ConnectThread } from './connect-thread';
 import { useGroupAvatar } from './customer-avatars';
 import cx from './customer-chat.module.css';
@@ -28,11 +28,10 @@ import { cxT, CxLangProvider, rememberLang, storedLang, type CxKey, type CxLang 
 import { NotifyPrompt, refreshBrowserSubscription, unsubscribeBrowserNotifications } from './customer-notify';
 import { CUSTOMER_OPEN_ORDER_EVENT, CustomerPortalContext, customerOrderIdFromPath, type CustomerPortalSlots, type CustomerPortalValue } from './customer-portal-context';
 import { connectSystemPreview } from './display-name';
-import { ClaimPrompt } from './customer-account';
+import { ClaimGate, InviteAccountFlow, useInviteAutoLink } from './customer-account';
 import { CustomerSettings, type SettingsPage } from './customer-settings';
 import { CompanyList, CustomerShellFrame, CxAvatar, CxChatTools, CxEmpty, CxMenu, CxMenuItem, CxTopBar, cxThemeStyle } from './customer-shell';
 import cxs from './customer-shell.module.css';
-import { TurnstileWidget } from './turnstile';
 import styles from './connect.module.css';
 import { useConnectRealtime } from './connect-realtime';
 import { Avatar, brandInitials, Dialog, shortTime, useQr } from './ui-parts';
@@ -240,15 +239,14 @@ function Home({ navigate, erpLoginUrl }: { navigate: (path: string) => void; erp
 }
 
 /**
- * Trang mời (link cá nhân, QR công ty, link nhóm). App là chính: điện thoại có nút "Tải app SVN ERP" (đúng cửa hàng theo máy), "Đã có app? Mở app" (mở đúng lời mời
- * trong app) và đường nhỏ "Chat tạm trên trình duyệt"; máy tính hiện QR để quét bằng điện thoại và nút chat trên trình duyệt.
+ * Trang mời (link cá nhân, QR công ty, link nhóm, mời đồng nghiệp, mã gõ tay). App là chính: điện thoại có nút "Tải app" (đúng cửa hàng theo máy), "Đã có app? Mở app"
+ * (mở đúng lời mời trong app) và "Tiếp tục trên trình duyệt"; máy tính hiện QR để quét bằng điện thoại và nút chat trên trình duyệt.
+ * Trình duyệt ĐÃ đăng nhập tài khoản: áp lời mời và vào thẳng chat, không hỏi gì. Chưa đăng nhập: xác nhận số → nhập/đặt mật khẩu (`InviteAccountFlow`) → vào chat.
+ * Không còn đường vào chat không mật khẩu.
  */
 function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; invitationCode: string; navigate: (path: string) => void }) {
   const [info, setInfo] = useState<Awaited<ReturnType<typeof customerApi.portal>>>();
-  const [name, setName] = useState('');
   const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const [captcha, setCaptcha] = useState<string | null>(null);
   const [browser, setBrowser] = useState(false);
   const [href, setHref] = useState('');
   const [device, setDevice] = useState<'android' | 'ios' | 'desktop'>('desktop');
@@ -259,16 +257,18 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
   useEffect(() => {
     customerApi
       .portal(tenantCode, invitationCode)
-      .then((value) => {
-        setInfo(value);
-        setName(value.invitation?.inviteeName ?? '');
-      })
+      .then(setInfo)
       .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được lời mời.'));
   }, [tenantCode, invitationCode]);
+  const entered = (joinedConversationId?: string | null) => {
+    remember(tenantCode, info?.tenantName ?? tenantCode);
+    navigate(companyHomePath(tenantCode, joinedConversationId));
+  };
+  const auto = useInviteAutoLink(tenantCode, invitationCode, entered, Boolean(info?.invitation));
   const qr = useQr(device === 'desktop' && href ? href : undefined, 420);
 
   if (error && !info) return <Shell><div className={ui.landing}><div className={ui.brand}><span className={ui.logo}>SV</span><p className={ui.err} role="alert">{error}</p></div></div></Shell>;
-  if (!info) return <Shell><div className={ui.landing}><div className={ui.brand}><span className={ui.muted}>Đang mở lời mời…</span></div></div></Shell>;
+  if (!info || (info.invitation && auto.status === 'checking')) return <Shell><div className={ui.landing}><div className={ui.brand}><span className={ui.muted}>Đang mở lời mời…</span></div></div></Shell>;
   const brand = (
     <div className={ui.brand}>
       <span className={ui.logo}>{info.logoUrl ? <img src={info.logoUrl} alt="" /> : brandInitials(info.tenantName)}</span>
@@ -291,42 +291,30 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
       </Shell>
     );
   }
-  // Lời mời nhân viên tạo sẵn CÓ tên: chào bằng tên; mời chỉ bằng SĐT (không có tên) thì khách tự nhập tên.
-  const prepared = Boolean(info.invitation.prepared && info.invitation.inviteeName);
+  if (auto.status === 'error') {
+    return (
+      <Shell>
+        <div className={ui.landing}>
+          {brand}
+          <p className={ui.cardMsg} role="alert">{auto.message}</p>
+          {auto.phone ? <p className={`${ui.small} ${ui.muted}`}>Đang đăng nhập bằng số {auto.phone}.</p> : null}
+          <button type="button" className={`${ui.btn} ${ui.lg}`} onClick={auto.useOther}>Dùng số khác</button>
+        </div>
+      </Shell>
+    );
+  }
+  if (browser) {
+    return <InviteAccountFlow info={info} invitation={info.invitation} tenantCode={tenantCode} invitationCode={invitationCode} onEntered={entered} onBack={() => setBrowser(false)} />;
+  }
   const { app } = info;
   const store = device === 'android' ? app.androidUrl : device === 'ios' ? app.iosUrl : null;
   const openApp = openAppHref(device, href, app);
-  const start = () => {
-    setBusy(true);
-    setError(undefined);
-    customerApi
-      .startGuest({ tenantCode, invitationCode, displayName: name.trim(), ...(captcha ? { captchaToken: captcha } : {}) })
-      .then(() => {
-        remember(tenantCode, info.tenantName);
-        navigate(`/${tenantCode}`);
-      })
-      .catch((cause: unknown) => {
-        setError(cause instanceof Error ? cause.message : 'Không bắt đầu được.');
-        setBusy(false);
-      });
-  };
 
   return (
     <Shell>
       <div className={ui.landing}>
         {brand}
-        {browser ? (
-          <>
-            <div className={ui.grow} />
-            <form className={ui.form} onSubmit={(e) => { e.preventDefault(); if (!busy && name.trim()) start(); }}>
-              {prepared ? <p className={ui.cardMsg}>Chào <b>{name}</b>, bạn có tin nhắn đang chờ.</p> : <label className={ui.field}><span className={ui.label}>Tên của bạn</span><input className={ui.input} value={name} onChange={(e) => setName(e.target.value)} maxLength={80} autoComplete="name" autoFocus /></label>}
-              {info.captchaSiteKey ? <TurnstileWidget siteKey={info.captchaSiteKey} onToken={setCaptcha} /> : null}
-              {error ? <p className={ui.err} role="alert">{error}</p> : null}
-              <button type="submit" className={`${ui.btn} ${ui.primary} ${ui.lg}`} disabled={busy || !name.trim() || (Boolean(info.captchaSiteKey) && !captcha)}>Bắt đầu chat</button>
-              <button type="button" className={ui.link} onClick={() => setBrowser(false)}>Quay lại</button>
-            </form>
-          </>
-        ) : device === 'desktop' ? (
+        {device === 'desktop' ? (
           <div className={ui.desk}>
             {qr ? <img className={ui.deskQr} src={qr} alt="QR mở lời mời trên điện thoại" width={210} height={210} /> : <span className={ui.deskQr} aria-hidden="true" />}
             <span className={ui.brandSub}>Quét bằng camera điện thoại để mở app {app.name}</span>
@@ -345,12 +333,12 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
             <div className={ui.stack}>
               {store ? <a className={`${ui.btn} ${ui.primary} ${ui.lg}`} href={store} rel="noopener noreferrer"><Download size={17} /> Tải app {app.name}</a> : null}
               {openApp ? <a className={`${ui.btn} ${ui.lg}`} href={openApp}><Smartphone size={17} /> Đã có app? Mở app</a> : null}
-              <button type="button" className={ui.link} onClick={() => setBrowser(true)}>Chat tạm trên trình duyệt</button>
+              <button type="button" className={ui.link} onClick={() => setBrowser(true)}>Tiếp tục trên trình duyệt</button>
             </div>
           </>
         )}
         <div className={ui.grow} />
-        <p className={ui.fine}><Lock size={12} /> Miễn phí · không cần email hay mật khẩu</p>
+        <p className={ui.fine}><Lock size={12} /> Miễn phí · đăng nhập bằng số điện thoại và mật khẩu</p>
       </div>
     </Shell>
   );
@@ -461,7 +449,8 @@ function PortalShell({ tenantCode, initialConversationId, initialOrderId, initia
   if (!accountLoad.current) accountLoad.current = initialAccount !== undefined ? Promise.resolve(initialAccount) : accountApi.me();
   const [account, setAccount] = useState<ConnectAccountMeResponse | null | undefined>(initialAccount);
   const [lang, setLang] = useState<CxLang>(() => initialAccount?.account.language ?? (typeof window === 'undefined' ? 'vi' : storedLang()));
-  const [session, setSession] = useState<'loading' | 'out' | 'in' | 'none'>(tenantCode ? 'loading' : 'none');
+  /** `claim`: phiên doanh nghiệp chưa gắn tài khoản (khách vào nhanh kiểu cũ) — máy chủ chặn chat, phải đặt mật khẩu trước. */
+  const [session, setSession] = useState<'loading' | 'out' | 'in' | 'none' | 'claim'>(tenantCode ? 'loading' : 'none');
   const [me, setMe] = useState<{ id: string; displayName: string }>();
   const [name, setName] = useState('');
   const [list, setList] = useState<readonly ConnectConversationView[]>();
@@ -513,6 +502,7 @@ function PortalShell({ tenantCode, initialConversationId, initialOrderId, initia
       // Mở sẵn: hội thoại từ thông báo đẩy / đường dẫn; chỉ có một hội thoại thì mở luôn (khách thường chỉ chat với một doanh nghiệp).
       setActive((current) => current ?? result.items.find((item) => item.id === wanted)?.id ?? (result.items.length === 1 ? result.items[0]?.id : undefined));
     } catch (cause) {
+      if (isAccountRequired(cause)) return setSession('claim');
       setListError(cause instanceof Error ? cause.message : 'Không tải được danh sách trò chuyện.');
     }
   }, [backend, initialConversationId]);
@@ -547,12 +537,17 @@ function PortalShell({ tenantCode, initialConversationId, initialOrderId, initia
       .then(async (value) => {
         if (!live) return;
         setMe(value);
-        setSession('in');
-        await loadList();
-        const portal = await customerApi.portal(tenantCode).catch(() => undefined);
-        if (portal && live) {
-          remember(portal.tenantCode, portal.tenantName);
-          setName(portal.tenantName);
+        const portal = customerApi.portal(tenantCode).catch(() => undefined);
+        // Khách vào nhanh kiểu cũ (chưa có số + mật khẩu): đặt mật khẩu trước khi chat tiếp (máy chủ cũng chặn: 403 `account_required`).
+        if (value.hasAccount === false) setSession('claim');
+        else {
+          setSession('in');
+          await loadList();
+        }
+        const shown = await portal;
+        if (shown && live) {
+          remember(shown.tenantCode, shown.tenantName);
+          setName(shown.tenantName);
         }
       })
       .catch(() => live && setSession('out'));
@@ -669,6 +664,20 @@ function PortalShell({ tenantCode, initialConversationId, initialOrderId, initia
   };
 
   if (session === 'loading' || (!tenantCode && account === undefined)) return <Shell><div className={ui.landing}><div className={ui.brand}><span className={ui.muted}>{t('shell.loading')}</span></div></div></Shell>;
+  if (session === 'claim') {
+    return (
+      <ClaimGate
+        tenantName={name || tenantCode || ''}
+        displayName={me?.displayName ?? ''}
+        onDone={() => {
+          void refreshAccount().catch(() => undefined);
+          setSession('in');
+          void loadList();
+        }}
+        onLogout={() => void customerApi.logout().catch(() => undefined).then(() => setSession('out'))}
+      />
+    );
+  }
   if (session === 'out' && !account) {
     return (
       <Shell>
@@ -814,7 +823,6 @@ function PortalShell({ tenantCode, initialConversationId, initialOrderId, initia
                 {topBar}
                 {tools}
                 <div className={cx.prompt}><NotifyPrompt tenantName={tenantName} tenantCode={tenantCode as string} /></div>
-                {account === null ? <div className={cx.prompt}><ClaimPrompt tenantCode={tenantCode as string} accountId={meId} hasAccount={false} onOpen={() => { setSettingsPage('claim'); setTab('settings'); }} /></div> : null}
               </>
             }
           >
