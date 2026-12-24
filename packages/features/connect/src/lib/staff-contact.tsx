@@ -6,7 +6,7 @@ import { Copy, Download, Globe, Lock, RefreshCw, Send, UserPlus, Users, X } from
 import QRCode from 'qrcode';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { staffApi } from './connect-api';
-import { Avatar, copyText, Dialog, Hint, useQr } from './ui-parts';
+import { Avatar, copyText, Dialog, useQr } from './ui-parts';
 import { ConnectIcon } from './connect-icon';
 import { MessageSettingsSection } from './message-settings';
 import { StaffCallSettingsSection } from './meetings/staff-call-settings';
@@ -334,12 +334,15 @@ async function printableQr(link: string, tenantName: string): Promise<string> {
   ctx.fillText(tenantName.slice(0, 36), 512, 1095, 960);
   ctx.fillStyle = '#5d6b7e';
   ctx.font = '36px system-ui, sans-serif';
-  ctx.fillText('Quét để trò chuyện qua app SVN ERP', 512, 1160, 960);
+  ctx.fillText('Quét để trò chuyện', 512, 1160, 960);
   return canvas.toDataURL('image/png');
 }
 
-/** QR CÔNG TY cố định (chỉ quản trị): xem, tải PNG để in, sao chép link, đổi mã. */
-function CompanyQr({ caps }: { caps: ConnectStaffCapabilities }) {
+/**
+ * QR / link CÔNG TY cố định (không hết hạn): ai mời được khách cũng xem, sao chép link, tải ảnh QR để in (kèm tên công ty); "Đổi mã" (thu hồi QR đã in) chỉ quản trị
+ * (`caps.canConfigure`, máy chủ kiểm lại). Dùng ở hộp "Mời khách" (mục QR công ty) và Cài đặt Khách hàng.
+ */
+export function CompanyQrPanel({ caps }: { caps: Pick<ConnectStaffCapabilities, 'portalOrigin' | 'tenantName' | 'canConfigure'> }) {
   const [value, setValue] = useState<ConnectCompanyLink>();
   const [error, setError] = useState<string>();
   const [confirm, setConfirm] = useState(false);
@@ -348,30 +351,39 @@ function CompanyQr({ caps }: { caps: ConnectStaffCapabilities }) {
   }, []);
   const link = value && caps.portalOrigin ? `${caps.portalOrigin}${value.path}` : undefined;
   const qr = useQr(link);
+  if (error) return <p className={ui.err} role="alert">{error}</p>;
+  if (!link) return <p className={ui.muted}>Đang tải…</p>;
+  return (
+    <div className={`${ui.stack} ${ui.center}`} aria-label="QR công ty">
+      {qr ? <img className={ui.qr} src={qr} alt="QR công ty" width={196} height={196} /> : <span className={ui.qr} aria-hidden="true" />}
+      <ShortCodeLine code={value?.shortCode} />
+      <input className={ui.input} readOnly value={link.replace(/^https?:\/\//, '')} aria-label="Link công ty" onFocus={(e) => e.currentTarget.select()} style={{ fontSize: 12, textAlign: 'center' }} />
+      <div className={ui.actions} style={{ width: '100%' }}>
+        <button type="button" className={`${ui.btn} ${ui.primary}`} onClick={() => void copyText(link).then((ok) => notify(ok ? 'Đã sao chép link' : 'Không sao chép được', ok ? 'success' : 'error'))}>
+          <ConnectIcon slot="connect.action.copy-link" icon={Copy} /> Sao chép link
+        </button>
+        <button type="button" className={ui.btn} onClick={() => void printableQr(link, caps.tenantName).then((png) => downloadQr(png, qrFileName('cong-ty', caps.tenantName)))}>
+          <ConnectIcon slot="connect.action.qr-download" icon={Download} /> Tải mã QR
+        </button>
+      </div>
+      {caps.canConfigure && !confirm ? <button type="button" className={ui.link} onClick={() => setConfirm(true)}><RefreshCw size={14} aria-hidden="true" /> Đổi mã</button> : null}
+      {confirm ? (
+        <div className={ui.actions} role="group" aria-label="Đổi mã QR công ty" style={{ width: '100%', alignItems: 'center' }}>
+          <span className={ui.small}>QR đã in sẽ không dùng được nữa</span>
+          <button type="button" className={`${ui.btn} ${ui.sm} ${ui.primary}`} style={{ flex: 'none' }} onClick={() => void staffApi.rotateCompanyLink().then((v) => { setValue(v); setConfirm(false); notify('Đã đổi mã QR công ty'); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không đổi được.'))}>Đổi mã</button>
+          <button type="button" className={`${ui.btn} ${ui.sm}`} style={{ flex: 'none' }} onClick={() => setConfirm(false)}>Huỷ</button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Mục QR công ty trong Cài đặt Khách hàng. */
+function CompanyQr({ caps }: { caps: ConnectStaffCapabilities }) {
   return (
     <div className={ui.box}>
-      <div className={ui.boxHead}><span style={{ display: 'flex', gap: 4, alignItems: 'center' }}>QR công ty <Hint text="In lên danh thiếp, hồ sơ năng lực, website, quầy. Ai quét cũng vào mục Chờ nhận; người bấm Nhận là người phụ trách." /></span></div>
-      {error ? <p className={ui.err} role="alert">{error}</p> : null}
-      {link ? (
-        <div className={`${ui.stack} ${ui.center}`}>
-          {qr ? <img className={ui.qr} src={qr} alt="QR công ty" width={196} height={196} /> : <span className={ui.qr} aria-hidden="true" />}
-          <ShortCodeLine code={value?.shortCode} />
-          <div className={ui.actions} style={{ width: '100%' }}>
-            <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={() => void printableQr(link, caps.tenantName).then((png) => { const a = document.createElement('a'); a.href = png; a.download = 'qr-cong-ty.png'; a.click(); })}><Download size={14} /> Tải QR</button>
-            <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={() => void copyText(link).then((ok) => notify(ok ? 'Đã sao chép link' : 'Không sao chép được', ok ? 'success' : 'error'))}><Copy size={14} /> Link</button>
-            <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={() => setConfirm(true)}><RefreshCw size={14} /> Đổi mã</button>
-          </div>
-          {confirm ? (
-            <div className={ui.note} role="alertdialog" aria-label="Đổi mã QR công ty" style={{ textAlign: 'left', width: '100%' }}>
-              <span>QR đã in sẽ không dùng được nữa. Đổi mã?</span>
-              <div className={ui.actions}>
-                <button type="button" className={`${ui.btn} ${ui.sm} ${ui.primary}`} onClick={() => void staffApi.rotateCompanyLink().then((v) => { setValue(v); setConfirm(false); notify('Đã đổi mã QR công ty'); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không đổi được.'))}>Đổi mã</button>
-                <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={() => setConfirm(false)}>Huỷ</button>
-              </div>
-            </div>
-          ) : null}
-        </div>
-      ) : !error ? <p className={ui.muted}>Đang tải…</p> : null}
+      <div className={ui.boxHead}><span>QR công ty</span></div>
+      <CompanyQrPanel caps={caps} />
     </div>
   );
 }
@@ -392,7 +404,7 @@ export function SettingsDialog({ caps, onClose }: { caps: ConnectStaffCapabiliti
       {value ? (
         <>
           <div className={ui.box}>
-            <label className={ui.switchRow}><input type="checkbox" checked={value.welcomeEnabled} onChange={(e) => void save({ welcomeEnabled: e.target.checked, ...(e.target.checked && !welcome.trim() ? { welcomeMessage: 'Chào anh/chị, cảm ơn anh/chị đã liên hệ. Em sẽ phản hồi ngay ạ.' } : {}) }).then(() => { if (e.target.checked && !welcome.trim()) setWelcome('Chào anh/chị, cảm ơn anh/chị đã liên hệ. Em sẽ phản hồi ngay ạ.'); })} /> <b>Tin chào tự động</b> <Hint text="Gửi một lần khi khách vào lần đầu, dưới tên người phụ trách (khách quét QR công ty thì dưới tên công ty)." /></label>
+            <label className={ui.switchRow}><input type="checkbox" checked={value.welcomeEnabled} onChange={(e) => void save({ welcomeEnabled: e.target.checked, ...(e.target.checked && !welcome.trim() ? { welcomeMessage: 'Chào anh/chị, cảm ơn anh/chị đã liên hệ. Em sẽ phản hồi ngay ạ.' } : {}) }).then(() => { if (e.target.checked && !welcome.trim()) setWelcome('Chào anh/chị, cảm ơn anh/chị đã liên hệ. Em sẽ phản hồi ngay ạ.'); })} /> <b>Tin chào tự động</b></label>
             {value.welcomeEnabled ? (
               <>
                 <textarea className={ui.input} rows={3} maxLength={1000} aria-label="Nội dung tin chào" value={welcome} onChange={(e) => setWelcome(e.target.value)} />
@@ -403,7 +415,7 @@ export function SettingsDialog({ caps, onClose }: { caps: ConnectStaffCapabiliti
           <div className={ui.divider} />
           <div className={ui.box}>
             <label className={ui.field}>
-              <span className={ui.label}>Khách mới <Hint text="Mức chia sẻ mặc định của khách mới. Người mời là người phụ trách." /></span>
+              <span className={ui.label}>Khách mới</span>
               <SearchableSelect
                 options={(Object.keys(SHARE_LABELS) as ShareLevel[]).map((level) => ({ value: level, label: SHARE_LABELS[level].label }))}
                 value={value.defaultShareLevel}
@@ -413,13 +425,13 @@ export function SettingsDialog({ caps, onClose }: { caps: ConnectStaffCapabiliti
                 onChange={(level) => { if (level) void save({ defaultShareLevel: level as ShareLevel }); }}
               />
             </label>
-            <label className={ui.switchRow}><input type="checkbox" checked={value.ownersMayChangeShare} onChange={(e) => void save({ ownersMayChangeShare: e.target.checked })} /> Người phụ trách tự đổi mức chia sẻ <Hint text="Tắt: chỉ người quản lý hộp thư khách đổi được." /></label>
-            <label className={ui.switchRow}><input type="checkbox" checked={value.allowGroupDm} onChange={(e) => void save({ allowGroupDm: e.target.checked })} /> Nhắn riêng từ nhóm chung <Hint text="Thành viên một nhóm có khách được nhắn riêng với khách đó." /></label>
+            <label className={ui.switchRow}><input type="checkbox" checked={value.ownersMayChangeShare} onChange={(e) => void save({ ownersMayChangeShare: e.target.checked })} /> Người phụ trách tự đổi mức chia sẻ</label>
+            <label className={ui.switchRow}><input type="checkbox" checked={value.allowGroupDm} onChange={(e) => void save({ allowGroupDm: e.target.checked })} /> Nhắn riêng từ nhóm chung</label>
             <label className={ui.switchRow}><input type="checkbox" checked={value.notifyOwnerOnDm} onChange={(e) => void save({ notifyOwnerOnDm: e.target.checked })} /> Báo người phụ trách khi có người nhắn riêng</label>
-            <label className={ui.switchRow}><input type="checkbox" checked={value.customerPushPreview} onChange={(e) => void save({ customerPushPreview: e.target.checked })} /> Thông báo cho khách hiện nội dung tin <Hint text="Tắt: khách chỉ thấy có tin mới. Khách tự tắt được riêng." /></label>
+            <label className={ui.switchRow}><input type="checkbox" checked={value.customerPushPreview} onChange={(e) => void save({ customerPushPreview: e.target.checked })} /> Thông báo cho khách hiện nội dung tin</label>
             {/* Quyền riêng tư của khách (cổng khách › Tin nhắn & quyền riêng tư): công ty quyết khách được tự xoá tin / xuất PDF không. */}
-            <label className={ui.switchRow}><input type="checkbox" checked={value.customerAutoDeleteAllowed ?? true} onChange={(e) => void save({ customerAutoDeleteAllowed: e.target.checked })} /> Cho khách tự xoá tin nhắn <Hint text="Khách chọn tự xoá tin mình gửi sau 24 giờ / 7 ngày / 30 ngày. Hết hạn thì nhân viên chỉ thấy “Tin đã tự xoá”; dữ liệu vẫn lưu cho kiểm toán." /></label>
-            <label className={ui.switchRow}><input type="checkbox" checked={value.customerExportAllowed ?? true} onChange={(e) => void save({ customerExportAllowed: e.target.checked })} /> Cho khách xuất cuộc trò chuyện (PDF) <Hint text="Khách tải bản PDF những gì họ đang thấy trong một cuộc trò chuyện (không có ghi chú nội bộ)." /></label>
+            <label className={ui.switchRow}><input type="checkbox" checked={value.customerAutoDeleteAllowed ?? true} onChange={(e) => void save({ customerAutoDeleteAllowed: e.target.checked })} /> Cho khách tự xoá tin nhắn</label>
+            <label className={ui.switchRow}><input type="checkbox" checked={value.customerExportAllowed ?? true} onChange={(e) => void save({ customerExportAllowed: e.target.checked })} /> Cho khách xuất cuộc trò chuyện (PDF)</label>
           </div>
           <div className={ui.divider} />
           <MessageSettingsSection />

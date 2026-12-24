@@ -18,7 +18,7 @@ import { connectJson } from './connect-api';
 import type { ComposerTrigger } from './composer-trigger';
 import { staffMessageApi } from './message-actions-api';
 import mx from './message-actions.module.css';
-import { Dialog, Hint } from './ui-parts';
+import { Dialog } from './ui-parts';
 import ui from './ui.module.css';
 
 /* ------------------------------------- Bộ nhớ danh sách mẫu ------------------------------------- */
@@ -212,7 +212,7 @@ function TemplateForm({ initial, canShare, onSaved, onCancel }: { initial?: Conn
         <input className={ui.input} value={title} maxLength={QUICK_REPLY_TITLE_MAX} onChange={(e) => setTitle(e.target.value)} placeholder="Ví dụ: Chào khách" aria-label="Tên mẫu" />
       </label>
       <label className={ui.field}>
-        <span className={ui.label}>Từ gõ tắt <Hint text="Gõ / rồi từ này trong khung chat để chèn nhanh. Không dấu, không khoảng trắng." /></span>
+        <span className={ui.label}>Từ gõ tắt</span>
         <input className={ui.input} value={shortcut} maxLength={QUICK_REPLY_SHORTCUT_MAX + 1} onChange={(e) => setShortcut(e.target.value)} placeholder="chao" aria-label="Từ gõ tắt" />
         {shortcut.trim() ? <span className={ui.muted} style={{ fontSize: 12 }}>Gõ <b>/{preview ?? ''}</b> để chèn</span> : null}
       </label>

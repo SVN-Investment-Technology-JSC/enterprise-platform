@@ -76,7 +76,7 @@ export class ConnectStaffController {
     return this.staff.inboxCounts(await this.reader(request));
   }
 
-  /** QR CÔNG TY cố định (chỉ quản trị): lần đầu tự tạo, sau đó luôn cùng một link. */
+  /** QR CÔNG TY cố định (người mời được khách hoặc quản trị): lần đầu tự tạo, sau đó luôn cùng một link. */
   @Get('company-link')
   @Header('Cache-Control', NO_STORE)
   async companyLink(@Req() request: Request) {
@@ -84,7 +84,7 @@ export class ConnectStaffController {
     return this.staff.companyLink(principal, principal.tenantSlug);
   }
 
-  /** "Đổi mã": thu hồi QR công ty cũ (QR đã in không dùng được nữa) và cấp mã mới. */
+  /** "Đổi mã" (chỉ quản trị): thu hồi QR công ty cũ (QR đã in không dùng được nữa) và cấp mã mới. */
   @Post('company-link/rotate')
   @HttpCode(200)
   @Header('Cache-Control', NO_STORE)

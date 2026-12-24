@@ -1190,6 +1190,14 @@ export const ICON_SLOTS = [
     recommendedSize: 18,
   },
   {
+    id: 'connect.action.company-qr',
+    group: 'connect',
+    label: 'QR công ty',
+    description: 'Mặc định: qr-code.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
     id: 'connect.action.copy-link',
     group: 'connect',
     label: 'Sao chép link',

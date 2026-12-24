@@ -1007,11 +1007,13 @@ export class ConnectStaffService {
 
   /**
    * QR CÔNG TY cố định (link chung in danh thiếp/website): lần đầu tự tạo, sau đó luôn trả CÙNG một link cho tới khi quản trị bấm "Đổi mã" (`rotate`).
-   * Link không hạn (100 năm), không giới hạn lượt; khách vào bằng link này nằm ở "Chờ nhận". Chỉ quản trị công ty.
+   * Link không hạn (100 năm), không giới hạn lượt; khách vào bằng link này nằm ở "Chờ nhận". XEM (lần đầu chưa có thì tạo): người mời được khách
+   * (`connect.invite.manage`) hoặc quản trị; "Đổi mã" (thu hồi QR đã in): chỉ quản trị công ty.
    */
   async companyLink(p: StaffPrincipal, tenantCode: string, rotate = false): Promise<ConnectCompanyLink> {
     await this.requireAccess(p);
-    if (!this.canConfigure(p)) throw new ForbiddenException('Chỉ quản trị công ty xem được QR công ty.');
+    if (rotate && !this.canConfigure(p)) throw new ForbiddenException('Chỉ quản trị công ty đổi được mã QR công ty.');
+    if (!rotate && !this.canConfigure(p) && !staffCan(p, CONNECT_PERMISSIONS.inviteManage)) throw new ForbiddenException('Bạn chưa được cấp quyền mời khách.');
     return this.databases.transaction(p.tenantId, async (db) => {
       await db.query(`SELECT pg_advisory_xact_lock(hashtext('connect-company-link'))`);
       const row = await settingsRow(db);

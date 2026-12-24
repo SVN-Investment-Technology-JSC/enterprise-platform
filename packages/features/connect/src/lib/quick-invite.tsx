@@ -2,12 +2,14 @@
 
 import { CONNECT_LINKED_DEFAULT_PERMISSIONS, localPhoneLabel, normalizePhone, type ConnectCrmCustomerOption, type ConnectPortalPermission, type ConnectStaffCapabilities, type QuickInviteResponse } from '@enterprise-platform/contracts-connect';
 import { toast } from '@enterprise-platform/shared-ui';
-import { MessageSquare } from 'lucide-react';
+import { MessageSquare, QrCode } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { staffApi } from './connect-api';
 import { staffCrmApi } from './crm-api';
 import { CrmCustomerPicker, PortalPermissionChecks } from './erp-profile';
-import { LinkActions, LinkDialogHead, qrFileName } from './staff-contact';
+import { ConnectIcon } from './connect-icon';
+import styles from './connect.module.css';
+import { CompanyQrPanel, LinkActions, LinkDialogHead, qrFileName } from './staff-contact';
 import { Dialog } from './ui-parts';
 import ui from './ui.module.css';
 
@@ -36,6 +38,7 @@ export function QuickInviteDialog({ caps, onClose, onOpenConversation, onInvited
   /** Đã tạo/cập nhật khách: danh sách nên tải lại. */
   readonly onInvited?: () => void;
 }) {
+  const [mode, setMode] = useState<'one' | 'company'>('one');
   const [phone, setPhone] = useState('');
   const [name, setName] = useState('');
   const [error, setError] = useState<string>();
@@ -118,6 +121,13 @@ export function QuickInviteDialog({ caps, onClose, onOpenConversation, onInvited
       label="Mời khách"
       onClose={onClose}
     >
+      <div className={styles.filterBar} role="tablist" aria-label="Cách mời" style={{ margin: '0 0 4px' }}>
+        <button type="button" role="tab" aria-selected={mode === 'one'} className={styles.filterTab} onClick={() => setMode('one')}>Mời một khách</button>
+        <button type="button" role="tab" aria-selected={mode === 'company'} className={styles.filterTab} onClick={() => setMode('company')}>
+          <ConnectIcon slot="connect.action.company-qr" icon={QrCode} size={15} /> QR công ty
+        </button>
+      </div>
+      {mode === 'company' ? <CompanyQrPanel caps={caps} /> : (
       <form className={ui.stack} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <label className={ui.field}>
           <span className={ui.label}>Số điện thoại</span>
@@ -147,6 +157,7 @@ export function QuickInviteDialog({ caps, onClose, onOpenConversation, onInvited
         {error ? <p className={ui.err} role="alert" style={{ margin: 0 }}>{error}</p> : null}
         <button type="submit" className={`${ui.btn} ${ui.primary}`} disabled={!canSubmit}>{busy ? 'Đang mời…' : 'Mời'}</button>
       </form>
+      )}
     </Dialog>
   );
 }

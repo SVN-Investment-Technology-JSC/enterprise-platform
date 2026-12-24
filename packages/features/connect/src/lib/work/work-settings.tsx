@@ -3,7 +3,6 @@
 import { CONNECT_WORK_KIND_INFO, CONNECT_WORK_KINDS, DEFAULT_CONNECT_WORK_KEYWORDS, type ConnectWorkKind, type ConnectWorkSettings } from '@enterprise-platform/contracts-connect';
 import { useEffect, useState } from 'react';
 import { ConnectCardIcon } from '../erp-card';
-import { Hint } from '../ui-parts';
 import ui from '../ui.module.css';
 import { workApi, type WorkApi } from './work-api';
 import { loadWorkCapabilities } from './work-state';
@@ -43,9 +42,9 @@ export function WorkSettingsSection({ api = workApi }: { readonly api?: WorkApi 
     }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không lưu được.'));
   return (
     <div className={ui.box} aria-label="Biến tin nhắn thành nghiệp vụ">
-      <b>Biến tin nhắn thành nghiệp vụ <Hint text="Nhân viên có quyền bấm Biến thành… trên tin của khách để tạo công việc, dự án, hợp đồng, hoá đơn, sự cố, yêu cầu hỗ trợ." /></b>
+      <b>Biến tin nhắn thành nghiệp vụ</b>
       <label className={ui.field}>
-        <span className={ui.label}>Dự án nhận việc từ khách <Hint text="Công việc tạo từ chat vào dự án này nếu người tạo không chọn dự án khác." /></span>
+        <span className={ui.label}>Dự án nhận việc từ khách</span>
         <input className={ui.input} list="connect-work-settings-projects" placeholder={value.taskProjectName ?? 'Chọn dự án đang thực hiện'} value={projectQuery} aria-label="Dự án nhận việc từ khách"
           onChange={(e) => {
             setProjectQuery(e.target.value);

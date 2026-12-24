@@ -3,7 +3,6 @@
 import { CONNECT_CALL_SETTINGS_LIMITS, type ConnectCallSettings } from '@enterprise-platform/contracts-connect';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
 import { useEffect, useState } from 'react';
-import { Hint } from '../ui-parts';
 import ui from '../ui.module.css';
 import { staffMeetingsApi, type StaffMeetingsApi } from './connect-meetings-api';
 
@@ -42,11 +41,9 @@ export function StaffCallSettingsSection({ api = staffMeetingsApi }: { readonly 
       <b>Cuộc gọi &amp; họp online</b>
       <label className={ui.switchRow}>
         <input type="checkbox" checked={value.groupCallsEnabled} onChange={(e) => save({ groupCallsEnabled: e.target.checked })} /> Gọi nhóm và thêm người vào cuộc gọi
-        <Hint text="Gọi trong nhóm khách; nhân viên đang gọi mời thêm đồng nghiệp hoặc khách của cuộc trò chuyện." />
       </label>
       <label className={ui.switchRow}>
         <input type="checkbox" checked={value.customerAddPeople} disabled={!value.groupCallsEnabled} onChange={(e) => save({ customerAddPeople: e.target.checked })} /> Khách được "Thêm người"
-        <Hint text="Khách chỉ mời được người của chính cuộc trò chuyện." />
       </label>
       <label className={ui.field}>
         <span className={ui.label}>Số người tối đa một cuộc gọi nhóm</span>
