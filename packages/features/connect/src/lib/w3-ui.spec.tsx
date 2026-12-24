@@ -7,11 +7,24 @@ import { GroupMemberTreeSheet, memberLine } from './group-member-tree';
 import { InviteColleaguesSheet } from './invite-colleagues';
 import { NewCustomerGroupSheet } from './new-customer-group';
 
+// SearchableSelect (shared-ui) không có role combobox/option gốc; thay bằng <select> thật để test đọc được lựa chọn.
+jest.mock('@enterprise-platform/shared-ui', () => ({
+  ...jest.requireActual('@enterprise-platform/shared-ui'),
+  SearchableSelect: ({ options, value, disabled, onChange }: { options: { value: string; label: string; disabled?: boolean }[]; value?: string; disabled?: boolean; onChange?: (v: string) => void }) => (
+    <select value={value} disabled={disabled} onChange={(e) => onChange?.(e.target.value)}>
+      {options.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
+    </select>
+  ),
+}));
 jest.mock('./ui-parts', () => {
   const actual = jest.requireActual('./ui-parts');
   return { ...actual, useQr: (value?: string) => (value ? `data:image/png;base64,${encodeURIComponent(value)}` : undefined), copyText: jest.fn(async () => true) };
 });
 jest.mock('./connect-realtime', () => ({ useConnectRealtime: () => undefined }));
+
+// SearchableSelect không mang nhãn gốc; tìm ô chọn theo một lựa chọn có trong nó.
+const comboWith = (optionText: string): HTMLSelectElement =>
+  screen.getAllByRole('combobox').find((c) => Array.from(c.querySelectorAll('option')).some((o) => o.textContent === optionText)) as HTMLSelectElement;
 
 type Route = (url: string, method: string, body: unknown) => unknown;
 function mockFetch(route: Route) {
@@ -48,7 +61,7 @@ describe('W3 · màn 5 "Mời đồng nghiệp"', () => {
     const approve = screen.getByText('Phê duyệt chứng từ').closest('label')?.querySelector('input') as HTMLInputElement;
     expect(approve.disabled).toBe(true);
     expect((screen.getByText('Chỉ xem & chat').closest('label')?.querySelector('input') as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByLabelText('Hết hạn') as HTMLSelectElement).value).toBe('24');
+    expect(comboWith('7 ngày').value).toBe('24');
     expect(screen.getByText('Bật')).toBeTruthy();
     expect(calls.find((c) => c.method === 'POST' && c.url.endsWith('/colleague-invites'))?.body).toEqual({ permissions: ['chat'], expiresInHours: 24, requireApproval: true });
     // Đổi quyền → "Tạo mã mới": thu hồi mã cũ, tạo mã mới với quyền đã chọn.
@@ -191,7 +204,7 @@ describe('W3 · màn 22–23 sự kiện', () => {
     fireEvent.change(screen.getByPlaceholderText('Buổi sáng – 08:30'), { target: { value: 'Buổi sáng – 08:30' } });
     fireEvent.change(screen.getByPlaceholderText('Nhà hàng Hương Sen, Q.1'), { target: { value: 'Nhà hàng Hương Sen, Q.1' } });
     fireEvent.click(screen.getByText('Gom quỹ / chia tiền'));
-    expect((screen.getByLabelText('Nhắc trước') as HTMLSelectElement).value).toBe('1d1h');
+    expect(comboWith('trước 1 ngày & 1 giờ').value).toBe('1d1h');
     fireEvent.click(screen.getByText('Đăng'));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
     expect(calls[0]).toMatchObject({ url: '/api/connect/v1/chat/conversations/g1/events', method: 'POST' });

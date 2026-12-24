@@ -153,7 +153,7 @@ const linkRow = (over: Partial<WorkLinkRow> = {}): WorkLinkRow => ({
 describe('Liên kết ở Hub', () => {
   it('quá hạn tính lúc đọc; xong thì không "!"', () => {
     const late = workLinkView(linkRow(), new Date('2026-12-23T13:00:00.000Z'));
-    expect(late).toMatchObject({ overdue: true, urgent: true, icon: '🛠', code: 'INC-2026-0381', ticketConversationId: CHAT, messageId: '77777777-7777-4777-8777-777777777777' });
+    expect(late).toMatchObject({ overdue: true, urgent: true, icon: 'wrench', code: 'INC-2026-0381', ticketConversationId: CHAT, messageId: '77777777-7777-4777-8777-777777777777' });
     const done = workLinkView(linkRow({ done: true }), new Date('2026-12-23T13:00:00.000Z'));
     expect(done).toMatchObject({ overdue: false, urgent: false, done: true });
   });

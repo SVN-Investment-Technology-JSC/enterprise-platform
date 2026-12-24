@@ -34,7 +34,7 @@ const home: ConnectPersonalHome = {
   me: { id: 'me', displayName: 'Nguyễn Hùng', avatarUrl: null },
   chats: [
     { conversationId: 'g1', kind: 'group', title: 'Gia đình Hùng', memberCount: 6, friendId: null, avatarUrl: null, lastMessagePreview: 'Mẹ: Chủ nhật về ăn cơm nhé', lastMessageAt: null, unread: 3, upcomingEvent: null, readOnly: false },
-    { conversationId: 'g2', kind: 'group', title: 'Lớp 12A – K2005', memberCount: 32, friendId: null, avatarUrl: null, lastMessagePreview: null, lastMessageAt: null, unread: 9, upcomingEvent: { title: 'Gặp mặt lớp', date: '2027-02-24', icon: '🎉' }, readOnly: false },
+    { conversationId: 'g2', kind: 'group', title: 'Lớp 12A – K2005', memberCount: 32, friendId: null, avatarUrl: null, lastMessagePreview: null, lastMessageAt: null, unread: 9, upcomingEvent: { title: 'Gặp mặt lớp', date: '2027-02-24', icon: 'handshake' }, readOnly: false },
     { conversationId: 'd1', kind: 'friend', title: 'Trần Lan', memberCount: 2, friendId: 'lan', avatarUrl: null, lastMessagePreview: 'Hẹn mai nhé', lastMessageAt: null, unread: 0, upcomingEvent: null, readOnly: false },
   ],
   unreadTotal: 12, incomingRequests: 1, friendCount: 4, relayTtlDays: 7,
@@ -53,7 +53,7 @@ describe('W7 · vùng Cá nhân (mẫu màn 19)', () => {
     expect(await screen.findByText('Gia đình Hùng')).toBeTruthy();
     expect(screen.getByText('6 người')).toBeTruthy();
     expect(screen.getByText('Mẹ: Chủ nhật về ăn cơm nhé')).toBeTruthy();
-    expect(screen.getByText('🎉 Sự kiện: Gặp mặt lớp 24/02')).toBeTruthy();
+    expect(screen.getByText('Sự kiện: Gặp mặt lớp 24/02')).toBeTruthy();
     expect(screen.getByText('9')).toBeTruthy();
     expect(screen.getByText('＋ Tạo nhóm / Mời bạn bè')).toBeTruthy();
     expect(screen.getByText(CONNECT_PERSONAL_PRIVACY_NOTE)).toBeTruthy();

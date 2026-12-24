@@ -39,12 +39,12 @@ const ticket = (over: Partial<ConnectMaintenanceTicket> = {}): ConnectMaintenanc
 describe('Biến thành…: nhãn đúng mẫu màn 15 và 18', () => {
   it('sáu loại theo đúng thứ tự, đúng chữ của menu và chip Hub', () => {
     expect(CONNECT_WORK_KINDS.map((k) => `${CONNECT_WORK_KIND_INFO[k].icon} ${CONNECT_WORK_KIND_INFO[k].label}`)).toEqual([
-      '✅ Task – giao việc',
-      '📁 Project – dự án',
-      '📄 Contract – hợp đồng',
-      '🧾 Invoice – hoá đơn',
-      '🛠 Maintenance – sự cố / bảo trì',
-      '🎧 Customer Support – yêu cầu hỗ trợ',
+      'check-circle Task – giao việc',
+      'folder Project – dự án',
+      'file-text Contract – hợp đồng',
+      'receipt Invoice – hoá đơn',
+      'wrench Maintenance – sự cố / bảo trì',
+      'headphones Customer Support – yêu cầu hỗ trợ',
     ]);
     expect(CONNECT_WORK_KINDS.map((k) => CONNECT_WORK_KIND_INFO[k].chip)).toEqual(['Task', 'Project', 'Contract', 'Invoice', 'Maint.', 'Support']);
   });
@@ -132,7 +132,7 @@ describe('Phiếu sự cố trong chat: giai đoạn, SLA, thẻ', () => {
 
   it('thẻ phiếu như mẫu: 🛠 mã, "thiết bị – sự cố", mức Khẩn cấp đỏ, "Phụ trách: … · SLA còn …", nền vàng, không nút', () => {
     const card = maintenanceTicketCard(ticket(), new Date('2026-12-23T08:48:00.000Z'));
-    expect(card).toMatchObject({ source: 'maintenance.incident', variant: 'ticket', code: 'MT-2026-0381', icon: '🛠', title: 'Máy ép #3 – lỗi E42', accent: 'warning', actions: [] });
+    expect(card).toMatchObject({ source: 'maintenance.incident', variant: 'ticket', code: 'MT-2026-0381', icon: 'wrench', title: 'Máy ép #3 – lỗi E42', accent: 'warning', actions: [] });
     expect(card.status).toEqual({ label: 'Khẩn cấp', tone: 'danger' });
     expect(card.lines).toEqual(['Phụ trách: KS. Dũng · SLA còn 3h12']);
     expect(card.dueAt).toBe('2026-12-23T12:00:00.000Z');
@@ -157,7 +157,7 @@ describe('Phiếu sự cố trong chat: giai đoạn, SLA, thẻ', () => {
 
   it('bot báo vào chat theo đúng câu của mẫu', () => {
     expect(maintenanceTicketLine('assigned', ticket(), 'SAVINA')).toBe('SAVINA đã điều KS. Dũng đến hiện trường.');
-    expect(maintenanceTicketLine('checked_in', { ...ticket(), checkInNote: 'Line B' }, 'SAVINA')).toBe('📍 KS. Dũng đã check-in tại Line B.');
+    expect(maintenanceTicketLine('checked_in', { ...ticket(), checkInNote: 'Line B' }, 'SAVINA')).toBe('KS. Dũng đã check-in tại Line B.');
     expect(maintenanceTicketLine('created', ticket({ assigneeName: null }), 'SAVINA')).toContain('đang điều người xử lý');
     expect(maintenanceTicketLine('status', ticket(), 'SAVINA')).toBeNull();
     expect(ticketTitle({ title: 'Máy ép #3 lỗi E42', assetCode: 'máy ép #3' })).toBe('Máy ép #3 lỗi E42');

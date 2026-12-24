@@ -91,7 +91,7 @@ describe('thẻ cuộc họp trong hội thoại (mẫu màn 14)', () => {
     expect(formatConnectMeetingTime(meeting.scheduled_at, meeting.end_at, NOW - 86_400_000)).toBe('Ngày mai 14:00–15:00');
     expect(absoluteMeetingTime(meeting.scheduled_at, meeting.end_at)).toBe('14:00–15:00 24/12/2026');
     const meta = meetingCardMeta('invited', meeting, { participantCount: 5 });
-    expect(meetingCardBody(meta)).toBe('📹 Mời họp online: Review tiến độ dự án kho · 14:00–15:00 24/12/2026 · 5 người tham gia');
+    expect(meetingCardBody(meta)).toBe('Mời họp online: Review tiến độ dự án kho · 14:00–15:00 24/12/2026 · 5 người tham gia');
   });
 
   it('thẻ là tin hệ thống `connect.meeting` đọc lại được; biên bản có người tham gia và đơn hàng', () => {
@@ -101,8 +101,8 @@ describe('thẻ cuộc họp trong hội thoại (mẫu màn 14)', () => {
     expect(event.type).toBe(CONNECT_MEETING_SYSTEM_EVENT);
     expect(connectMeetingCardOf(event)).toEqual(meta);
     expect(connectMeetingCardOf({ type: 'group.dissolved' })).toBeNull();
-    expect(meetingCardBody(meta)).toBe('📝 Biên bản họp: Review tiến độ dự án kho · 14:02–14:47 24/12/2026 (45 phút) · 2 người tham gia: Lan, Chị Lan · Đơn DH2600042');
-    expect(meetingCardBody(meetingCardMeta('reminder', meeting, { participantCount: 3 }))).toMatch(/^⏰ Sắp đến giờ họp: /);
+    expect(meetingCardBody(meta)).toBe('Biên bản họp: Review tiến độ dự án kho · 14:02–14:47 24/12/2026 (45 phút) · 2 người tham gia: Lan, Chị Lan · Đơn DH2600042');
+    expect(meetingCardBody(meetingCardMeta('reminder', meeting, { participantCount: 3 }))).toMatch(/^Sắp đến giờ họp: /);
     expect(meetingCardBody(meetingCardMeta('cancelled', meeting, { participantCount: 3 }))).toMatch(/^Đã huỷ cuộc họp: /);
   });
 

@@ -34,7 +34,7 @@ function summary(overrides: Partial<CrmPortalOrderSummary> = {}): CrmPortalOrder
 describe('bộ dựng thẻ ERP (mẫu màn 4, 7, 26, 27)', () => {
   it('thẻ đơn: 📦 mã, "12 mặt hàng · 45.600.000đ", trạng thái, tiến độ, đường dẫn hai phía', () => {
     const card = buildCrmCard({ source: 'crm.order', order: summary(), itemCount: 12 }, ctx);
-    expect(card).toMatchObject({ source: 'crm.order', icon: '📦', code: 'DH2600042', progressPercent: 80, status: { label: 'Trạng thái: Đang giao', tone: 'info' }, actions: [] });
+    expect(card).toMatchObject({ source: 'crm.order', icon: 'package', code: 'DH2600042', progressPercent: 80, status: { label: 'Trạng thái: Đang giao', tone: 'info' }, actions: [] });
     expect(card.lines[0]).toBe('12 mặt hàng · 45.600.000đ');
     expect(card.links).toEqual({ customerPath: '/savina/don-hang/11111111-1111-4111-8111-111111111111', staffPath: `/customers?crm=${CUSTOMER}&order=11111111-1111-4111-8111-111111111111` });
     expect(orderCardStages(summary()).map((s) => `${s.label}:${s.state}`)).toEqual(['Đặt hàng:done', 'Ký HĐ:done', 'Thực hiện:done', 'Giao hàng:current', 'Hoàn tất:todo']);
@@ -52,7 +52,7 @@ describe('bộ dựng thẻ ERP (mẫu màn 4, 7, 26, 27)', () => {
       term: { id: 't2', contractId: 'c1', contractCode: 'HD2600047', seq: 2, name: 'Thanh toán đợt 2', percent: 70, amount: 45_600_000, condition: 'DATE', conditionLabel: 'Theo ngày', dueDate: '2026-12-30', status: 'INVOICED', statusLabel: 'Đã ghi nợ', paid: false },
     };
     const card = buildCrmCard(data, ctx);
-    expect(card).toMatchObject({ icon: '🧾', code: 'HD2600047 · Đợt 2', status: { label: 'Chờ xác nhận', tone: 'warning' } });
+    expect(card).toMatchObject({ icon: 'receipt', code: 'HD2600047 · Đợt 2', status: { label: 'Chờ xác nhận', tone: 'warning' } });
     expect(card.lines[0]).toBe('45.600.000đ');
     expect(card.actions.map((a) => [a.id, a.label, a.requiresPermission])).toEqual([
       ['confirm', 'Xác nhận', 'documents.approve'],
@@ -65,17 +65,17 @@ describe('bộ dựng thẻ ERP (mẫu màn 4, 7, 26, 27)', () => {
 
   it('thẻ hợp đồng đã ký nền xanh lá (màn 27), thẻ công nợ "Tạo từ ERP · 1 click" (màn 7)', () => {
     const contract = buildCrmCard({ source: 'crm.contract', contract: { id: 'c1', code: 'HD2600050', status: 'ACTIVE', statusLabel: 'Đã ký', signed: true, signedDate: '2026-12-06', title: 'HĐ khuôn', typeLabel: 'Hợp đồng mua bán', validFrom: '2026-12-06', validTo: '2027-03-31', value: 120_000_000, warrantyMonths: 12, mainTerms: ['Bảo hành 12 tháng'], paymentTerms: [], documentId: null, appendixCount: 0 } }, ctx);
-    expect(contract).toMatchObject({ accent: 'success', status: { label: '✔ Đã ký 06/12', tone: 'success' } });
+    expect(contract).toMatchObject({ accent: 'success', status: { label: 'Đã ký 06/12', tone: 'success' } });
     expect(contract.lines).toContain('Giá trị: 120.000.000đ (đã gồm VAT)');
     expect(contract.lines).toContain('Hiệu lực: 06/12/2026 → 31/03/2027');
     const debt = buildCrmCard({ source: 'crm.receivable_statement', statement: { month: '2026-11', label: 'Công nợ T11', opening: 0, debit: 128_400_000, credit: 0, closing: 128_400_000, entryCount: 3 } }, ctx);
-    expect(debt).toMatchObject({ icon: '📊', code: 'Công nợ T11', recordId: `${CUSTOMER}:2026-11` });
+    expect(debt).toMatchObject({ icon: 'bar-chart-3', code: 'Công nợ T11', recordId: `${CUSTOMER}:2026-11` });
     expect(debt.lines).toEqual(['128.400.000đ', expect.stringContaining('Đầu kỳ'), 'Tạo từ ERP · 1 click']);
   });
 
   it('thẻ khuyến mãi: 🎁, nền hồng, ảnh, thời hạn', () => {
     const card = buildPromotionCard({ id: 'p1', title: 'Giảm 10% bảo trì', content: 'Ưu đãi cuối năm', imageUrl: 'https://cdn.example/a.png', validFrom: '2026-12-20', validTo: '2027-01-15', crmPromotion: null }, ctx.now);
-    expect(card).toMatchObject({ source: 'crm.promotion', icon: '🎁', accent: 'pink', imageUrl: 'https://cdn.example/a.png' });
+    expect(card).toMatchObject({ source: 'crm.promotion', icon: 'gift', accent: 'pink', imageUrl: 'https://cdn.example/a.png' });
     expect(card.lines).toContain('Áp dụng: 20/12/2026 → 15/01/2027');
   });
 });
@@ -98,7 +98,7 @@ describe('quyền bấm nút thẻ', () => {
     expect(registry.has('maintenance.incident', 'accept')).toBe(true);
     const card = buildCrmCard({ source: 'crm.payment_term', orderCode: null, term: { id: 't', contractId: 'c', contractCode: 'HD1', seq: 1, name: 'Cọc 30%', percent: 30, amount: 36_000_000, condition: 'SIGN', conditionLabel: 'Khi ký hợp đồng', dueDate: null, status: 'DUE', statusLabel: 'Đến hạn', paid: false } }, ctx);
     const result = await registry.get('crm.payment_term', 'request_change')?.({ tenantId: 't', viewer: { type: 'customer', id: ACCOUNT, name: 'Anh Hùng' }, conversationId: 'x', messageId: 'm', card, action: PAYMENT_TERM_ACTIONS[1], note: 'Sai MST', portalPermissions: ['documents.approve'], crmCustomerId: CUSTOMER });
-    expect(result).toMatchObject({ systemText: 'Anh Hùng yêu cầu chỉnh sửa 🧾 Cọc 30% (HD1 · Đợt 1): “Sai MST”', status: { tone: 'warning' } });
+    expect(result).toMatchObject({ systemText: 'Anh Hùng yêu cầu chỉnh sửa Cọc 30% (HD1 · Đợt 1): “Sai MST”', status: { tone: 'warning' } });
   });
 });
 
@@ -108,7 +108,7 @@ describe('làm mới thẻ', () => {
     const next = buildCrmCard({ source: 'crm.order', order: summary(), itemCount: 1 }, ctx);
     const merged = mergeRefreshedCard(base, next, { crmCustomerId: CUSTOMER, closed: false });
     expect(merged).toMatchObject({ changed: true, statusChanged: true });
-    expect(statusChangeText(merged.card)).toBe('🤖 Đơn DH2600042 chuyển sang: Đang giao');
+    expect(statusChangeText(merged.card)).toBe('Đơn DH2600042 chuyển sang: Đang giao');
     expect(mergeRefreshedCard(merged.card, next, { crmCustomerId: CUSTOMER, closed: false }).changed).toBe(false);
   });
   it('thẻ đã chốt giữ phần chốt và không hiện lại nút', () => {

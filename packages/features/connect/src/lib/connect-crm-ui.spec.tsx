@@ -89,7 +89,7 @@ describe('CustomerOrdersTab (mẫu màn 25–27)', () => {
     expect(await screen.findByText('Đơn hàng của tôi')).toBeTruthy();
     for (const label of ['Tổng đơn', 'Đang thực hiện', 'Trễ hạn', 'Cần bạn xử lý']) expect(screen.getByRole('button', { name: new RegExp(`^\\d+\\s*${label}$`) })).toBeTruthy();
     expect(screen.getByText('Đang thực hiện · TRỄ 2 ngày')).toBeTruthy();
-    expect(screen.getByText('HĐ-26/050 ✔ Đã ký')).toBeTruthy();
+    expect(screen.getByText('HĐ-26/050 Đã ký')).toBeTruthy();
     expect(screen.getByText('3 tin')).toBeTruthy();
   });
 

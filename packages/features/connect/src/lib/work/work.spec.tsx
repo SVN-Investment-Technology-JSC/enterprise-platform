@@ -33,7 +33,7 @@ const caps = (allowed: string[], over: Partial<ConnectWorkCapabilities> = {}): C
 });
 
 const link = (over: Partial<ConnectWorkLinkView> = {}): ConnectWorkLinkView => ({
-  id: 'l1', kind: 'maintenance', icon: '🛠', recordId: 'r1', code: 'MT-0381', title: 'Máy ép #3', statusLabel: 'Đang xử lý', statusTone: 'info', ownerName: 'Dũng', urgent: true, overdue: false, dueAt: null, done: false,
+  id: 'l1', kind: 'maintenance', icon: 'wrench', recordId: 'r1', code: 'MT-0381', title: 'Máy ép #3', statusLabel: 'Đang xử lý', statusTone: 'info', ownerName: 'Dũng', urgent: true, overdue: false, dueAt: null, done: false,
   conversationId: CONV, messageId: MSG, ticketConversationId: 't1', customerName: 'Minh Phát', staffPath: '/modules/maintenance#history/r1', createdByName: 'Lan', createdAt: '2026-12-23T02:00:00.000Z', updatedAt: '2026-12-23T02:00:00.000Z',
   ...over,
 });
@@ -81,7 +81,7 @@ describe('"⚡ Biến thành…" (mẫu màn 15)', () => {
     render(<WorkDialog api={fakeApi()} caps={caps(['task', 'maintenance', 'support'])} conversationId={CONV} messageId={MSG} suggested="maintenance" onClose={jest.fn()} />);
     const menu = screen.getByRole('menu', { name: 'Biến thành' });
     const rows = within(menu).getAllByRole('menuitem');
-    expect(rows.map((r) => r.textContent)).toEqual(['✅Task – giao việc', '🛠Maintenance – sự cố / bảo trì', '🎧Customer Support – yêu cầu hỗ trợ']);
+    expect(rows.map((r) => r.textContent)).toEqual(['Task – giao việc', 'Maintenance – sự cố / bảo trì', 'Customer Support – yêu cầu hỗ trợ']);
     expect(rows[1]?.getAttribute('data-suggested')).toBe('true');
     expect(within(rows[1]).getByText('Maintenance – sự cố / bảo trì').tagName).toBe('B');
     expect(screen.queryByText('📄')).toBeNull();
@@ -101,7 +101,7 @@ describe('"⚡ Biến thành…" (mẫu màn 15)', () => {
     expect(screen.getByText('1 giờ · Hạn xử lý 8 giờ')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '● Khẩn cấp' }));
     fireEvent.change(screen.getByLabelText('Thiết bị'), { target: { value: 'Máy ép #3 – Line B (khách)' } });
-    fireEvent.click(screen.getByRole('button', { name: '🚨 Tạo phiếu & điều người ngay' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo phiếu & điều người ngay' }));
     await waitFor(() => expect(api.create).toHaveBeenCalled());
     expect((api.create as jest.Mock).mock.calls[0][0]).toMatchObject({
       kind: 'maintenance', conversationId: CONV, messageId: MSG, attachFiles: true,
@@ -115,7 +115,7 @@ describe('"⚡ Biến thành…" (mẫu màn 15)', () => {
     const api = fakeApi({ create: jest.fn().mockRejectedValue(new Error('Bạn không có quyền xử lý phiếu bảo trì.')) });
     render(<WorkDialog api={api} caps={caps(['maintenance'])} conversationId={CONV} messageId={MSG} onClose={jest.fn()} />);
     fireEvent.change(await screen.findByLabelText('Thiết bị'), { target: { value: 'MAC-0103' } });
-    fireEvent.click(screen.getByRole('button', { name: '🚨 Tạo phiếu & điều người ngay' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo phiếu & điều người ngay' }));
     expect((await screen.findByRole('alert')).textContent).toContain('Bạn không có quyền xử lý phiếu bảo trì.');
     expect((api.create as jest.Mock).mock.calls[0][0].maintenance).toMatchObject({ assetCode: 'MAC-0103', assetLabel: null });
   });
@@ -137,7 +137,7 @@ describe('Gợi ý trong khung chat', () => {
     const api = fakeApi({ conversationLinks: jest.fn().mockResolvedValue({ items: [link({ messageId: 'other' })] }) });
     const { result } = renderHook(() => useThreadWork({ conversationId: CONV, refreshKey: 1, api }));
     await waitFor(() => expect(result.current.caps).not.toBeNull());
-    expect(result.current.menuItems(message() as never).map((i) => i.label)).toEqual(['⚡ Biến thành…']);
+    expect(result.current.menuItems(message() as never).map((i) => i.label)).toEqual(['Biến thành…']);
     expect(result.current.menuItems(message({ isDeleted: true }) as never)).toEqual([]);
     render(<div>{result.current.decorate(message(), false, <div>bong bóng</div>)}</div>);
     expect(screen.getByRole('button', { name: 'Biến thành Maintenance – sự cố / bảo trì?' })).toBeTruthy();
@@ -152,7 +152,7 @@ describe('Gợi ý trong khung chat', () => {
 
 describe('Hub "Liên kết từ chat" (mẫu màn 18)', () => {
   it('chip Tất cả + từng loại kèm số; dòng "mã tên", "trạng thái · người", "!" khi khẩn cấp; bấm dòng mở đúng tin', async () => {
-    const items = [link(), link({ id: 'l2', kind: 'task', icon: '✅', code: 'TASK-771', title: 'Gửi báo giá', statusLabel: 'Hạn mai', ownerName: 'Lan', urgent: false, createdAt: '2026-12-23T03:00:00.000Z' })];
+    const items = [link(), link({ id: 'l2', kind: 'task', icon: 'check-circle', code: 'TASK-771', title: 'Gửi báo giá', statusLabel: 'Hạn mai', ownerName: 'Lan', urgent: false, createdAt: '2026-12-23T03:00:00.000Z' })];
     const api = fakeApi({ links: jest.fn().mockResolvedValue({ items, counts: { task: 4, project: 2, contract: 1, invoice: 3, maintenance: 2, support: 5 }, total: 17, nextBefore: null }) });
     const onOpen = jest.fn();
     render(<WorkHub api={api} onOpen={onOpen} />);
@@ -179,7 +179,7 @@ describe('Cột thông tin: "Tạo ticket từ chat" (mẫu màn 7)', () => {
     const api = fakeApi({ capabilities: jest.fn().mockResolvedValue(caps(['task', 'maintenance', 'support'])), conversationLinks: jest.fn().mockResolvedValue({ items: [link()] }) });
     render(<WorkTicketSection api={api} conversationId={CONV} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Tạo ticket từ chat' }));
-    expect(screen.getAllByRole('menuitem').map((r) => r.textContent)).toEqual(['🛠Maintenance – sự cố / bảo trì', '🎧Customer Support – yêu cầu hỗ trợ']);
+    expect(screen.getAllByRole('menuitem').map((r) => r.textContent)).toEqual(['Maintenance – sự cố / bảo trì', 'Customer Support – yêu cầu hỗ trợ']);
     await waitFor(() => expect(screen.getByText(/Ticket: 1/)).toBeTruthy());
   });
 

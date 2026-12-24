@@ -145,8 +145,8 @@ describe('W3 · sự kiện: giờ, lặp hàng năm, nhắc', () => {
     expect(eventReminderLabel([4320])).toBe('trước 3 ngày');
     expect(eventReminderLabel([])).toBeNull();
     const at = eventStartsAt('2027-02-24', 'Buổi sáng (8:30)');
-    expect(eventCardText({ type: 'meetup', title: 'Gặp mặt lớp 12A', startsAt: at, timeLabel: 'Buổi sáng (8:30)' })).toBe('🤝 Gặp mặt lớp 12A · 24/02 · Buổi sáng (8:30)');
-    expect(reminderText({ type: 'birthday', title: 'Sinh nhật Lan', timeLabel: null, place: 'Q.1' }, at, 4320)).toBe('⏰ 🎂 Sinh nhật Lan · 24/02 · Q.1 (còn 3 ngày)');
+    expect(eventCardText({ type: 'meetup', title: 'Gặp mặt lớp 12A', startsAt: at, timeLabel: 'Buổi sáng (8:30)' })).toBe('Gặp mặt lớp 12A · 24/02 · Buổi sáng (8:30)');
+    expect(reminderText({ type: 'birthday', title: 'Sinh nhật Lan', timeLabel: null, place: 'Q.1' }, at, 4320)).toBe('Sinh nhật Lan · 24/02 · Q.1 (còn 3 ngày)');
   });
   it('chuẩn hoá dữ liệu tạo/sửa', () => {
     const now = new Date('2027-01-01T00:00:00Z');
@@ -181,7 +181,7 @@ describe('W3 · DTO sự kiện', () => {
     const [view] = eventViews([row], { viewer: { type: 'customer', id: 'lan' }, memberKeys, tallies, creatorName: () => 'Nguyễn Hùng', canManage: false });
     expect(view.rsvp).toEqual({ yes: 1, maybe: 1, no: 0, mine: 'yes' });
     expect(view.contribution).toEqual({ count: 1, total: 3, mine: true });
-    expect(view).toMatchObject({ icon: '🎂', reminderLabel: 'trước 3 ngày', canEdit: false, createdBy: { kind: 'customer', name: 'Nguyễn Hùng' } });
+    expect(view).toMatchObject({ icon: 'cake', reminderLabel: 'trước 3 ngày', canEdit: false, createdBy: { kind: 'customer', name: 'Nguyễn Hùng' } });
     expect(eventViews([row], { viewer: { type: 'customer', id: 'hung' }, memberKeys, tallies, creatorName: () => 'x', canManage: false })[0].canEdit).toBe(true);
   });
   it('kho sự kiện từ chối tên schema lạ (chống chèn SQL khi W7 truyền kho khác)', () => {

@@ -222,7 +222,7 @@ integration('SVN Connect W3: mời đồng nghiệp, nhóm do khách tạo, cây
     const group = await groups.createCustomerGroup(A().id, c1.viewer, { title: 'Hội bóng đá thứ 7', staffIds: [owner.userId] });
     const date = vnDate(10);
     const event = await events.create(A().id, c1.viewer, group.id, { type: 'meetup', title: 'Gặp mặt', date, timeLabel: 'Buổi sáng – 08:30', place: 'Sân 5', reminderMinutes: [1440], rsvpEnabled: true, contributionEnabled: true });
-    expect(event).toMatchObject({ icon: '🤝', reminderLabel: 'trước 1 ngày', canEdit: true, rsvp: { yes: 0, maybe: 0, no: 0, mine: null } });
+    expect(event).toMatchObject({ icon: 'handshake', reminderLabel: 'trước 1 ngày', canEdit: true, rsvp: { yes: 0, maybe: 0, no: 0, mine: null } });
     const page = await h.customers.chat.page(A().id, c1.viewer, group.id, {});
     expect(page.messages.find((m) => m.kind === 'system' && (m.systemEvent as { type?: string } | null)?.type === 'group.event')?.systemEvent).toMatchObject({ eventId: event.id });
 
@@ -238,7 +238,7 @@ integration('SVN Connect W3: mời đồng nghiệp, nhóm do khách tạo, cây
     const when = new Date(startsAt.getTime() - 1440 * 60_000 + 30_000);
     expect((await sweepConnectGroupEventReminders(A().pool, A().id, when)).reminders).toBe(1);
     expect((await sweepConnectGroupEventReminders(A().pool, A().id, when)).reminders).toBe(0);
-    const reminders = (await outbox('connect.notice')).filter((p) => p.conversationId === group.id && p.kind === 'event' && String(p.text).startsWith('⏰'));
+    const reminders = (await outbox('connect.notice')).filter((p) => p.conversationId === group.id && p.kind === 'event' && String(p.text).includes('(còn '));
     expect(reminders).toHaveLength(1);
     expect(reminders[0].customerRecipientIds).toEqual([c1.id]);
     expect((await outbox('connect.staff.notice')).some((p) => p.kind === 'event_reminder' && (p.recipientUserIds as string[]).includes(owner.userId))).toBe(true);

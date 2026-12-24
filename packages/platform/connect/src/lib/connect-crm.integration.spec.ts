@@ -147,7 +147,7 @@ integration('SVN Connect ↔ CRM: gắn khách, đơn hàng, thẻ ERP, khuyến
     const { principal, conversationId } = await linkedCustomer(A(), linker, ['chat', 'orders.view']);
     const viewer = customerViewer(principal);
     const sent = await service.sendCard(A().id, viewer, conversationId, { source: 'crm.order', recordId: ORDER }, null);
-    expect(sent.message).toMatchObject({ kind: 'erp_card', erpCard: { source: 'crm.order', code: 'DH2600042', icon: '📦' } });
+    expect(sent.message).toMatchObject({ kind: 'erp_card', erpCard: { source: 'crm.order', code: 'DH2600042', icon: 'package' } });
     expect(JSON.stringify(sent.message)).not.toContain('_ctx');
     await rejects(service.sendCard(A().id, viewer, conversationId, { source: 'crm.payment_term', recordId: TERM }, null), 400);
     const page = await h.chat.page(A().id, viewer, conversationId, {});

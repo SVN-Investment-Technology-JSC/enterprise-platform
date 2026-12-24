@@ -4,6 +4,15 @@ import { clampOffset, coverScale, avatarFileProblem } from './customer-avatar-cr
 import { readCustomerCallPrefs } from './customer-call-prefs';
 import { CustomerSettings, displayPhone, isDeleteConfirmation, type CustomerSettingsProps } from './customer-settings';
 
+// SearchableSelect (shared-ui) không có role combobox/option gốc; thay bằng <select> thật để test lọc theo lựa chọn.
+jest.mock('@enterprise-platform/shared-ui', () => ({
+  ...jest.requireActual('@enterprise-platform/shared-ui'),
+  SearchableSelect: ({ options, value, disabled, onChange }: { options: { value: string; label: string; disabled?: boolean }[]; value?: string; disabled?: boolean; onChange?: (v: string) => void }) => (
+    <select value={value} disabled={disabled} onChange={(e) => onChange?.(e.target.value)}>
+      {options.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
+    </select>
+  ),
+}));
 jest.mock('./customer-notify', () => ({ NotifyPrefs: () => <p>Tuỳ chọn thông báo</p> }));
 jest.mock('./connect-api', () => ({ customerApi: { sessions: jest.fn(() => Promise.resolve([{ id: 's1', platform: 'web', userAgent: 'Chrome', lastUsedAt: '2026-12-20T00:00:00Z', current: true }])), revokeSession: jest.fn() } }));
 jest.mock('./account-settings-api', () => ({
@@ -33,6 +42,10 @@ function renderSettings(over: Partial<CustomerSettingsProps> = {}) {
   render(<CustomerSettings {...props} />);
   return props;
 }
+
+// SearchableSelect không mang nhãn gốc nữa; tìm ô chọn theo một lựa chọn có trong nó.
+const comboWith = (optionText: string): HTMLSelectElement =>
+  screen.getAllByRole('combobox').find((c) => within(c).queryByRole('option', { name: optionText })) as HTMLSelectElement;
 
 describe('Cài đặt (mẫu màn 8)', () => {
   beforeEach(() => {
@@ -123,11 +136,11 @@ describe('Cài đặt (mẫu màn 8)', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Hiện “Đã xem”' }));
     await waitFor(() => expect(accountApi.updatePrivacy).toHaveBeenCalledWith({ readReceipts: false }));
     expect(screen.getByRole('switch', { name: 'Hiện “Đã xem”' }).getAttribute('aria-checked')).toBe('false');
-    const history = screen.getByRole('combobox', { name: 'Lưu lịch sử chat:' });
+    const history = comboWith('Mãi mãi');
     expect(within(history).getAllByRole('option').map((o) => o.textContent)).toEqual(['Mãi mãi', '1 năm', '6 tháng', '3 tháng', '1 tháng']);
     fireEvent.change(history, { target: { value: '6m' } });
     await waitFor(() => expect(accountApi.updatePrivacy).toHaveBeenCalledWith({ historyRetention: '6m' }));
-    expect(within(screen.getByRole('combobox', { name: 'Tự xoá tin nhắn sau:' })).getAllByRole('option').map((o) => o.textContent)).toEqual(['Không', '24 giờ', '7 ngày', '30 ngày']);
+    expect(within(comboWith('24 giờ')).getAllByRole('option').map((o) => o.textContent)).toEqual(['Không', '24 giờ', '7 ngày', '30 ngày']);
     expect((screen.getByRole('switch', { name: 'Lưu ảnh/file tự động' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText('Chứng từ ERP và nhật ký kiểm toán của công ty vẫn được lưu theo chính sách.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Xuất cuộc trò chuyện \(PDF\)/ }));
@@ -139,8 +152,8 @@ describe('Cài đặt (mẫu màn 8)', () => {
     await waitFor(() => expect(props.onCleared).toHaveBeenCalled());
     // Riêng tư khác (sơ đồ): tìm bằng số, lời mời kết bạn, nhật ký mặc định, trạng thái online.
     expect(screen.getByRole('switch', { name: 'Cho tìm tôi bằng số điện thoại' })).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: 'Lời mời kết bạn' })).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: 'Nhật ký mặc định' })).toBeTruthy();
+    expect(comboWith('Mọi người')).toBeTruthy();
+    expect(comboWith('Riêng tư')).toBeTruthy();
     expect(screen.getByRole('switch', { name: 'Hiện trạng thái online' })).toBeTruthy();
   });
 
@@ -151,7 +164,7 @@ describe('Cài đặt (mẫu màn 8)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Tin nhắn & quyền riêng tư/ }));
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Hiện trạng thái “đang nhập”' }).getAttribute('aria-checked')).toBe('false'));
     expect(screen.getByText('Doanh nghiệp chưa cho phép tự xoá tin nhắn.')).toBeTruthy();
-    expect((screen.getByRole('combobox', { name: 'Tự xoá tin nhắn sau:' }) as HTMLSelectElement).disabled).toBe(true);
+    expect(comboWith('24 giờ').disabled).toBe(true);
     expect((screen.getByRole('button', { name: /Xuất cuộc trò chuyện/ }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole('switch', { name: 'Hiện “Đã xem”' }));
     await waitFor(() => expect(companySettingsApi.updatePrivacy).toHaveBeenCalledWith({ readReceipts: false }));
