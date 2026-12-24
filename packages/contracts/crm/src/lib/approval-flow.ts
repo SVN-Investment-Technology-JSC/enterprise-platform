@@ -62,6 +62,8 @@ export interface ApprovalWaiting {
   readonly source: 'PROCEDURE' | 'DIRECT';
   readonly stepName: string | null;
   readonly approvers: readonly ApprovalWaitingApprover[];
+  /** Hợp đồng, đơn bán: Quy trình đang giao chính người xem duyệt (báo giá dùng `awaitingMyApproval`). */
+  readonly awaitingMe?: boolean;
 }
 
 export function isApprovalFlowKind(value: unknown): value is ApprovalFlowKind {

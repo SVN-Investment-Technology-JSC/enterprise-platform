@@ -19,7 +19,7 @@ export class ApprovalWaitingService {
   constructor(
     private readonly quotes: { get(actor: CrmActor, id: string, versionNo?: unknown): Promise<QuoteDetail> },
     private readonly objects: Record<ApprovalObjectKind, { view(actor: CrmActor, id: string): Promise<{ approval?: ObjectApprovalInfo | null }> }>,
-    private readonly procedures: Pick<ProcedureActionableReader, 'instanceStatuses'>,
+    private readonly procedures: Pick<ProcedureActionableReader, 'instanceStatuses' | 'actionableInstanceIds'>,
     private readonly reportingLines: ReportingLineReader,
   ) {}
 
@@ -33,7 +33,13 @@ export class ApprovalWaitingService {
   async forObject(actor: CrmActor, kind: ApprovalObjectKind, id: string): Promise<ApprovalWaiting | null> {
     const { approval } = await this.objects[kind].view(actor, id);
     if (approval?.status !== 'PENDING' || !approval.instanceId) return null;
-    return this.fromProcedure(actor.tenantId, approval.instanceId);
+    const { instanceId } = approval;
+    const [waiting, actionable] = await Promise.all([
+      this.fromProcedure(actor.tenantId, instanceId),
+      this.procedures.actionableInstanceIds(actor.tenantId, actor.userId, [instanceId]).catch((): string[] => []),
+    ]);
+    if (!actionable.includes(instanceId)) return waiting;
+    return { ...(waiting ?? { source: 'PROCEDURE', stepName: null, approvers: [] }), awaitingMe: true };
   }
 
   private async nearestSuperior(tenantId: string, submittedBy: string): Promise<ApprovalWaiting | null> {

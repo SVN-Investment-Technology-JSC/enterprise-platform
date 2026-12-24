@@ -639,6 +639,12 @@ $border: var(--ep-border, var(--ept-neutral-200, #e6e9ee));
   background: var(--ept-neutral-100, #eff6ff);
   color: var(--ept-info-800, #1e3a8a);
   font-size: var(--fs-small, 13px);
+
+  button:disabled {
+    color: var(--ep-text-sub, #475569);
+    text-decoration: none;
+    cursor: not-allowed;
+  }
 }
 
 .contextMenu {

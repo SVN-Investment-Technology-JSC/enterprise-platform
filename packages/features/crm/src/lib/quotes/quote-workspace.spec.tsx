@@ -592,6 +592,7 @@ describe('QuoteEditor 2 cột (P3C4-02 đến P3C4-05)', () => {
     expect(dialog.textContent).toContain('Vui lòng ghi lý do.');
     expect(mockApi.quoteAction).not.toHaveBeenCalled();
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Bấm nhầm' } });
+    expect(dialog.textContent).not.toContain('Vui lòng ghi lý do.');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Hoàn tác' }));
     await waitFor(() => expect(mockApi.quoteAction).toHaveBeenCalledWith('q1', 1, 'reopen', { revision: 7, reason: 'Bấm nhầm' }));
     unmount();
@@ -1248,7 +1249,11 @@ describe('Bảng giá trên báo giá (C4)', () => {
     await screen.findByText('Thông tin chung');
     fireEvent.click(button('Thêm dòng hàng'));
     const dialog = await screen.findByRole('dialog', { name: 'Thêm dòng báo giá' });
+    // Thanh "Đã chọn" có sẵn trước khi tick nên bảng không tụt xuống.
+    const clear = within(dialog).getByRole('button', { name: 'Bỏ chọn tất cả' }) as HTMLButtonElement;
+    expect(clear.disabled).toBe(true);
     fireEvent.click(await within(dialog).findByText('VT-04'));
+    expect(clear.disabled).toBe(false);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Thêm 1 dòng' }));
     await within(dialog).findByText('Dòng 1 (VT-04): Mặt hàng VT-04 chưa nhập giá ở Kho; vui lòng nhập đơn giá ghi đè.');
     expect(dialog.textContent).toContain('Đơn giá ghi đè');

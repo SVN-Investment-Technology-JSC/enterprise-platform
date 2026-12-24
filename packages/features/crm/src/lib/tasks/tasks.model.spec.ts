@@ -160,6 +160,17 @@ describe('việc ngoài báo giá (vượt hạn mức, điều chỉnh công n�
     expect(taskActionLabel(adjustment)).toBe('Mở');
   });
 
+  it('hợp đồng, đơn bán duyệt theo luồng: duyệt ở Quy trình, nút Mở mở đúng chứng từ', () => {
+    const approval = { subject: 'CONTRACT', mode: 'PROCEDURE', procedureInstanceId: 'i1', procedureInstanceCode: null } as const;
+    const contract = fixtureTask({ kind: 'CONTRACT_APPROVAL', quoteId: '', subjectId: 'k1', subjectTitle: 'Hợp đồng cáp', subjectCode: 'HD01', approval });
+    expect(taskTarget(contract).kind).toBe('procedure');
+    expect(recordTarget(contract)).toEqual({ kind: 'contract', contractId: 'k1' });
+    expect([taskHeading(contract), taskSubLine(contract)]).toEqual(['Hợp đồng cáp', 'Hợp đồng HD01']);
+    const order = fixtureTask({ kind: 'ORDER_PENDING', quoteId: '', subjectId: 'o1', orderId: 'o1', subjectCode: 'DB01', approval });
+    expect(taskTarget(order)).toEqual({ kind: 'order', orderId: 'o1' });
+    expect(taskHeading(order)).toBe('Đơn bán DB01');
+  });
+
   it('tên dễ đọc, dòng phụ có mã; tiêu đề khối duyệt', () => {
     expect(taskTitle(fixtureTask())).toBe('Báo giá bơm');
     expect(taskSubLine(fixtureTask())).toBe('Báo giá BG2600001 · v2');
@@ -180,6 +191,8 @@ describe('việc ngoài báo giá (vượt hạn mức, điều chỉnh công n�
       ['ORDER_CREDIT', 1],
       ['ADJUSTMENT', 1],
       ['TENDER_PLAN', 1],
+      ['CONTRACT', 0],
+      ['ORDER', 0],
       ['RECEIPT', 0],
     ]);
     expect(filterTasks(tasks, 'TENDER_PLAN')).toEqual([tender]);

@@ -88,6 +88,7 @@ export type TaskTarget =
   | { readonly kind: 'procedure'; readonly href: string }
   | { readonly kind: 'quote'; readonly sub: string }
   | { readonly kind: 'order'; readonly orderId: string }
+  | { readonly kind: 'contract'; readonly contractId: string }
   | { readonly kind: 'receivables'; readonly customerId: string }
   | { readonly kind: 'receipt'; readonly customerId: string; readonly receiptId: string }
   | { readonly kind: 'opportunity'; readonly opportunityId: string };
@@ -108,7 +109,8 @@ export function taskTarget(task: CrmTask, options: { returnTo?: string; fromTask
 export function recordTarget(task: CrmTask, fromTasks = true): TaskTarget {
   const subject = crmTaskSubject(task);
   const id = task.subjectId ?? task.quoteId;
-  if (subject === 'ORDER_CREDIT') return { kind: 'order', orderId: task.orderId ?? id };
+  if (subject === 'CONTRACT') return { kind: 'contract', contractId: id };
+  if (subject === 'ORDER_CREDIT' || subject === 'ORDER') return { kind: 'order', orderId: task.orderId ?? id };
   if (subject === 'ADJUSTMENT') return { kind: 'receivables', customerId: task.customerId ?? '' };
   if (subject === 'RECEIPT') return { kind: 'receipt', customerId: task.customerId ?? '', receiptId: id };
   if (subject === 'TENDER_PLAN') return { kind: 'opportunity', opportunityId: task.opportunityId ?? id };
@@ -167,6 +169,9 @@ export function taskSubLine(task: CrmTask): string {
       return [`Báo giá ${task.quoteCode || task.subjectCode || ''}`.trim(), `v${task.versionNo}`].join(' · ');
     case 'BUSINESS_PLAN':
       return `Phương án kinh doanh · báo giá ${task.quoteCode || task.subjectCode || ''} v${task.versionNo}`;
+    case 'CONTRACT':
+      return ['Hợp đồng', task.subjectCode].filter(Boolean).join(' ');
+    case 'ORDER':
     case 'ORDER_CREDIT':
       return ['Đơn bán', task.subjectCode ?? task.orderCode].filter(Boolean).join(' ');
     case 'ADJUSTMENT': {
@@ -188,6 +193,11 @@ export function taskHeading(task: CrmTask): string {
       return `Báo giá ${task.quoteName || task.quoteCode} (v${task.versionNo})`;
     case 'BUSINESS_PLAN':
       return `Phương án kinh doanh của báo giá ${task.quoteName || task.quoteCode} (v${task.versionNo})`;
+    case 'CONTRACT':
+      // Tên hợp đồng thường đã mở đầu bằng "Hợp đồng": không ghép lặp.
+      return /^hợp đồng/i.test(task.subjectTitle ?? '') ? (task.subjectTitle as string) : `Hợp đồng ${task.subjectTitle || task.subjectCode || ''}`.trim();
+    case 'ORDER':
+      return `Đơn bán ${task.subjectCode ?? ''}`.trim();
     case 'ORDER_CREDIT':
       return ['Đơn bán', task.subjectCode ?? task.orderCode, 'vượt hạn mức công nợ'].filter(Boolean).join(' ');
     case 'ADJUSTMENT':
@@ -202,6 +212,9 @@ export function taskHeading(task: CrmTask): string {
 /** Nhãn số tiền chính của việc. */
 export function taskAmountLabel(task: CrmTask): string {
   switch (crmTaskSubject(task)) {
+    case 'CONTRACT':
+      return 'Giá trị hợp đồng';
+    case 'ORDER':
     case 'ORDER_CREDIT':
       return 'Giá trị đơn';
     case 'ADJUSTMENT':

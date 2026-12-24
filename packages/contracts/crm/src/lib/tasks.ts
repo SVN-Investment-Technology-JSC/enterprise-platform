@@ -34,6 +34,14 @@ export const CRM_TASK_KINDS = [
   'TENDER_PLAN_APPROVAL',
   /** Phương án chào thầu đang chờ duyệt, người xem không duyệt được (người trình, người phụ trách cơ hội, quản trị). */
   'TENDER_PLAN_PENDING',
+  /** Hợp đồng chờ duyệt theo luồng, người xem được Quy trình giao duyệt. */
+  'CONTRACT_APPROVAL',
+  /** Hợp đồng chờ duyệt theo luồng, người xem không duyệt được (người trình, người phụ trách, quản trị). */
+  'CONTRACT_PENDING',
+  /** Đơn bán chờ duyệt theo luồng, người xem được Quy trình giao duyệt. */
+  'ORDER_APPROVAL',
+  /** Đơn bán chờ duyệt theo luồng, người xem không duyệt được (người trình, người phụ trách, quản trị). */
+  'ORDER_PENDING',
   /** Lần thu người xem ghi nhận bị Tài chính trả lại hoặc từ chối tạo phiếu: sửa và gửi lại, hoặc huỷ. */
   'RECEIPT_RETURNED',
 ] as const;
@@ -53,14 +61,18 @@ export const CRM_TASK_KIND_LABELS: Readonly<Record<CrmTaskKind, string>> = {
   ADJUSTMENT_PENDING: 'Điều chỉnh công nợ đang chờ duyệt',
   TENDER_PLAN_APPROVAL: 'Duyệt phương án chào thầu',
   TENDER_PLAN_PENDING: 'Phương án chào thầu đang chờ duyệt',
+  CONTRACT_APPROVAL: 'Duyệt hợp đồng',
+  CONTRACT_PENDING: 'Hợp đồng đang chờ duyệt',
+  ORDER_APPROVAL: 'Duyệt đơn bán',
+  ORDER_PENDING: 'Đơn bán đang chờ duyệt',
   RECEIPT_RETURNED: 'Lần thu bị trả lại cần sửa',
 };
 
 /**
  * Đối tượng của một việc: báo giá, PAKD trình riêng của báo giá, yêu cầu duyệt vượt hạn mức của đơn bán, điều chỉnh
- * công nợ, phương án chào thầu của cơ hội, lần thu tiền (bị Tài chính trả lại).
+ * công nợ, phương án chào thầu của cơ hội, hợp đồng và đơn bán duyệt theo luồng, lần thu tiền (bị Tài chính trả lại).
  */
-export const CRM_TASK_SUBJECTS = ['QUOTE', 'BUSINESS_PLAN', 'ORDER_CREDIT', 'ADJUSTMENT', 'TENDER_PLAN', 'RECEIPT'] as const;
+export const CRM_TASK_SUBJECTS = ['QUOTE', 'BUSINESS_PLAN', 'ORDER_CREDIT', 'ADJUSTMENT', 'TENDER_PLAN', 'CONTRACT', 'ORDER', 'RECEIPT'] as const;
 export type CrmTaskSubject = (typeof CRM_TASK_SUBJECTS)[number];
 
 export const CRM_TASK_SUBJECT_LABELS: Readonly<Record<CrmTaskSubject, string>> = {
@@ -69,6 +81,8 @@ export const CRM_TASK_SUBJECT_LABELS: Readonly<Record<CrmTaskSubject, string>> =
   ORDER_CREDIT: 'Vượt hạn mức',
   ADJUSTMENT: 'Điều chỉnh công nợ',
   TENDER_PLAN: 'Phương án thầu',
+  CONTRACT: 'Hợp đồng',
+  ORDER: 'Đơn bán',
   RECEIPT: 'Lần thu tiền',
 };
 
@@ -87,6 +101,10 @@ export const CRM_TASK_KIND_SUBJECT: Readonly<Record<CrmTaskKind, CrmTaskSubject>
   ADJUSTMENT_PENDING: 'ADJUSTMENT',
   TENDER_PLAN_APPROVAL: 'TENDER_PLAN',
   TENDER_PLAN_PENDING: 'TENDER_PLAN',
+  CONTRACT_APPROVAL: 'CONTRACT',
+  CONTRACT_PENDING: 'CONTRACT',
+  ORDER_APPROVAL: 'ORDER',
+  ORDER_PENDING: 'ORDER',
   RECEIPT_RETURNED: 'RECEIPT',
 };
 
@@ -137,7 +155,7 @@ export interface CrmTask {
   readonly subjectType?: CrmTaskSubject;
   /**
    * Id dùng để ra quyết định: báo giá (báo giá, PAKD), đơn bán (vượt hạn mức), điều chỉnh (điều chỉnh công nợ), cơ hội
-   * (phương án chào thầu), lần thu (lần thu bị trả lại; mở bằng `receiptDeepLink`).
+   * (phương án chào thầu), hợp đồng, đơn bán (duyệt theo luồng), lần thu (lần thu bị trả lại; mở bằng `receiptDeepLink`).
    */
   readonly subjectId?: string;
   /** Mã chứng từ: mã báo giá, mã đơn, mã điều chỉnh, mã gói thầu (có thể rỗng). */

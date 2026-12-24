@@ -92,7 +92,7 @@ import {
 } from './quote-seller.model';
 import { useSalesOrganization, useSalesOrganizations } from './use-sales-organizations';
 import { QuoteApprovalFlowProgress } from '../approval-flows/approval-flow-progress';
-import { useQuoteApprovalWaiting } from '../approval-flows/approval-waiting';
+import { useQuoteApprovalWaiting, waitingNames } from '../approval-flows/approval-waiting';
 import {
   ApprovalCheckCallout,
   BUSINESS_PLAN_SECTION_ID,
@@ -607,6 +607,7 @@ export function QuoteEditor({
       ) : null}
       {actions.includes('accept') ? (
         <Popconfirm
+          placement="bottom-end"
           title="Ghi nhận khách chấp nhận?"
           description="Báo giá được chốt theo phiên bản này và chuyển được thành hợp đồng, đơn."
           okText="Ghi nhận"
@@ -620,6 +621,7 @@ export function QuoteEditor({
       ) : null}
       {canConvert && !detail.convertedAt ? (
         <Popconfirm
+          placement="bottom-end"
           title="Chuyển thành hợp đồng và đơn?"
           description="Tạo hợp đồng mua bán, đơn bán (Nháp) cùng dòng, giá của phiên bản khách chấp nhận và một đợt giao mặc định. Mỗi báo giá chỉ chuyển một lần."
           okText="Chuyển"
@@ -700,7 +702,7 @@ export function QuoteEditor({
         actions={headerActions}
       />
       <QuoteProgress detail={detail} waiting={waiting} />
-      <QuoteApprovalFlowProgress detail={detail} />
+      <QuoteApprovalFlowProgress detail={detail} assignee={waitingNames(waiting, people)?.short} />
       <QuoteApprovalPanels
         detail={detail}
         waiting={waiting}

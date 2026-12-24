@@ -77,6 +77,24 @@ describe('ObjectApprovalCard', () => {
     expect(await screen.findByText('Đang chờ Trần Bình (Tổng giám đốc duyệt)')).toBeTruthy();
   });
 
+  it('sơ đồ hiện đúng tên người đã tra, không hiện chức danh của luồng', async () => {
+    mockProgress.mockResolvedValue({ ...progress, steps: [{ name: 'Quản lý duyệt', assignee: 'Quản lý kinh doanh', state: 'current' }] });
+    mockWaiting.mockResolvedValue({ source: 'PROCEDURE', stepName: 'Quản lý duyệt', approvers: [{ userId: null, label: 'Lê Chi' }] });
+    render(<ObjectApprovalCard {...props} approval={info({ status: 'PENDING', instanceId: 'i1' })} />);
+    expect(await screen.findByText('Đang chờ Lê Chi (Quản lý duyệt)')).toBeTruthy();
+    expect(screen.queryByText(/Quản lý kinh doanh/)).toBeNull();
+    // Không phải lượt người xem: không có lối duyệt.
+    expect(screen.queryByRole('link', { name: /Duyệt trên Quy trình/ })).toBeNull();
+  });
+
+  it('đến lượt người xem: báo "Chờ bạn duyệt", nút sang đúng hồ sơ Quy trình rồi quay về đối tượng', async () => {
+    mockWaiting.mockResolvedValue({ source: 'PROCEDURE', stepName: null, approvers: [], awaitingMe: true });
+    render(<ObjectApprovalCard {...props} canWrite={false} approval={info({ status: 'PENDING', instanceId: 'i1' })} />);
+    const link = await screen.findByRole('link', { name: /Duyệt trên Quy trình/ });
+    expect(link.getAttribute('href')).toBe(`/modules/procedure?returnTo=${encodeURIComponent('/modules/crm#contracts/k1')}#workspace/i1`);
+    expect(screen.getByText(/^Chờ bạn duyệt: hợp đồng/)).toBeTruthy();
+  });
+
   it('bị từ chối: hiện lý do, trình lại được; đã duyệt: không có nút; không có quyền ghi: không Thu hồi', () => {
     const { rerender } = render(<ObjectApprovalCard {...props} approval={info({ status: 'REJECTED', reason: 'Thiếu phụ lục' })} />);
     expect(screen.getByText('Bị từ chối: Thiếu phụ lục')).toBeTruthy();
@@ -97,7 +115,8 @@ describe('ObjectApprovalCard', () => {
   it('đang chờ duyệt: hiện tên người và bước; không chờ thì không hỏi máy chủ; lỗi thì giữ câu chung', async () => {
     mockWaiting.mockResolvedValue({ source: 'PROCEDURE', stepName: 'Giám đốc duyệt', approvers: [{ userId: null, label: 'Lê Chi' }] });
     const { rerender } = render(<ObjectApprovalCard {...props} approval={info({ status: 'PENDING', instanceId: 'i1' })} />);
-    expect(await screen.findByText('Lê Chi')).toBeTruthy();
+    // Khối duyệt và sơ đồ cùng một tên.
+    await waitFor(() => expect(screen.getAllByText('Lê Chi')).toHaveLength(2));
     expect(screen.getByText(/bước Giám đốc duyệt/)).toBeTruthy();
     expect(mockWaiting).toHaveBeenCalledWith('CONTRACT', 'k1');
 

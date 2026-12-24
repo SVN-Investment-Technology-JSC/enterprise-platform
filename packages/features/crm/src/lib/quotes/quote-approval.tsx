@@ -315,7 +315,16 @@ function QuoteReasonDialog({
     >
       {children}
       <Field label="Lý do" required wide>
-        <textarea className={styles.textarea} rows={4} maxLength={2000} value={reason} onChange={(event) => setReason(event.target.value)} />
+        <textarea
+          className={styles.textarea}
+          rows={4}
+          maxLength={2000}
+          value={reason}
+          onChange={(event) => {
+            setReason(event.target.value);
+            setError(undefined);
+          }}
+        />
       </Field>
     </CrmDialog>
   );

@@ -10,6 +10,7 @@ import type {
 } from '../application/crm-task-store.port.js';
 import type { CrmDataScope } from '../application/data-scope.js';
 import { CRM_ORDER_CREDIT_SOURCE_TYPE } from '../application/receivable-store.port.js';
+import { CRM_CONTRACT_APPROVAL_SOURCE_TYPE, CRM_ORDER_APPROVAL_SOURCE_TYPE } from './approval-flow-attributes.js';
 import type { CrmSqlClient } from './audit-log.js';
 import type { CrmDatabase } from './crm.database.js';
 import { CRM_BUSINESS_PLAN_SOURCE_TYPE } from './postgres-business-plan.store.js';
@@ -107,6 +108,24 @@ interface TenderRow extends LinkColumns {
   expected_value: string | null;
 }
 
+interface ObjectApprovalRow extends LinkColumns {
+  id: string;
+  code: string;
+  title: string | null;
+  customer_id: string;
+  customer_name: string;
+  owner_user_id: string;
+  submitted_by: string;
+  submitted_at: Date;
+  amount: string;
+}
+
+/** Hợp đồng, đơn bán duyệt theo luồng: bảng, cột tên và cột giá trị của từng loại. */
+const OBJECT_APPROVAL_SOURCES = {
+  CONTRACT: { table: 'contracts', title: 'o.title', amount: 'o.value', sourceType: CRM_CONTRACT_APPROVAL_SOURCE_TYPE },
+  ORDER: { table: 'sales_orders', title: 'NULL::text', amount: 'o.total_amount', sourceType: CRM_ORDER_APPROVAL_SOURCE_TYPE },
+} as const;
+
 const linkOf = (row: LinkColumns): TaskProcedureLink | null =>
   row.link_status ? { status: row.link_status, instanceId: row.instance_id, instanceCode: row.instance_code } : null;
 
@@ -181,12 +200,14 @@ export class PostgresCrmTaskStore implements CrmTaskStore {
 
   async otherPendingApprovals(tenantId: string, scope: CrmDataScope, options: { readonly limit: number }): Promise<OtherPendingRecord[]> {
     const pool = await this.database.pool(tenantId);
-    const [credit, adjustments, tenders] = await Promise.all([
+    const [credit, adjustments, tenders, contracts, orders] = await Promise.all([
       this.pendingCredit(pool, scope, options.limit),
       this.pendingAdjustments(pool, scope, options.limit),
       this.pendingTenderPlans(pool, scope, options.limit),
+      this.pendingObjectApprovals(pool, 'CONTRACT', scope, options.limit),
+      this.pendingObjectApprovals(pool, 'ORDER', scope, options.limit),
     ]);
-    return [...credit, ...adjustments, ...tenders];
+    return [...credit, ...adjustments, ...tenders, ...contracts, ...orders];
   }
 
   /** Yêu cầu duyệt vượt hạn mức đang chờ của đơn Chờ duyệt hạn mức; phạm vi theo người phụ trách đơn (như màn đơn bán). */
@@ -312,6 +333,49 @@ export class PostgresCrmTaskStore implements CrmTaskStore {
         link: linkOf(row),
         inviterName: row.inviter_name,
         submissionDeadline: toIso(row.submission_deadline),
+      }),
+    );
+  }
+
+  /** Hợp đồng, đơn bán Nháp có lần trình duyệt đang chờ; phạm vi theo người phụ trách (như màn hợp đồng, đơn bán). */
+  private async pendingObjectApprovals(pool: CrmSqlClient, kind: 'CONTRACT' | 'ORDER', scope: CrmDataScope, limit: number): Promise<OtherPendingRecord[]> {
+    const source = OBJECT_APPROVAL_SOURCES[kind];
+    const where = new SqlConditions([source.sourceType, kind]);
+    where.add(`a.object_type = $2`);
+    where.add(`a.status = 'PENDING'`);
+    where.add(`o.status = 'DRAFT'`);
+    where.scope(scope, 'o.owner_user_id');
+    const result = await pool.query<ObjectApprovalRow>(
+      `SELECT o.id, o.code, ${source.title} AS title, o.customer_id, c.name AS customer_name, o.owner_user_id, a.submitted_by,
+              a.submitted_at, ${source.amount} AS amount, l.status AS link_status, l.instance_id, l.instance_code
+         FROM crm_schema.object_approvals a
+         JOIN crm_schema.${source.table} o ON o.id = a.object_id
+         JOIN crm_schema.customers c ON c.id = o.customer_id
+         LEFT JOIN crm_schema.procedure_links l ON l.source_type = $1 AND l.source_id = a.id
+         ${where.where()}
+        ORDER BY a.submitted_at DESC, a.id DESC
+        LIMIT ${where.param(limit)}`,
+      where.params,
+    );
+    return result.rows.map(
+      (row): OtherPendingRecord => ({
+        subject: kind,
+        subjectId: row.id,
+        code: row.code,
+        title: row.title,
+        customerId: row.customer_id,
+        customerName: row.customer_name,
+        ownerUserId: row.owner_user_id,
+        submittedBy: row.submitted_by,
+        submittedAt: toIso(row.submitted_at),
+        amount: num(row.amount),
+        reasons: [],
+        revision: null,
+        orderId: kind === 'ORDER' ? row.id : null,
+        orderCode: kind === 'ORDER' ? row.code : null,
+        opportunityId: null,
+        mode: null,
+        link: linkOf(row),
       }),
     );
   }

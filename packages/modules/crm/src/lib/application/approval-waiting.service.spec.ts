@@ -22,6 +22,7 @@ function setup(
     approval?: Partial<ObjectApprovalInfo> | null;
     step?: Partial<ProcedureCurrentStep> | Error;
     organization?: Error;
+    actionable?: string[] | Error;
   } = {},
 ) {
   const { quote = {}, step = {} } = options;
@@ -34,6 +35,10 @@ function setup(
     { get: async () => detail },
     { CONTRACT: { view }, ORDER: { view } },
     {
+      actionableInstanceIds: async () => {
+        if (options.actionable instanceof Error) throw options.actionable;
+        return options.actionable ?? [];
+      },
       instanceStatuses: async () => {
         if (step instanceof Error) throw step;
         return [{ instanceId: 'i1', status: 'running', currentStepName: 'Trưởng phòng duyệt', ...step }];
@@ -50,6 +55,21 @@ function setup(
 const assignee = (subjectType: string, subjectId: string, label: string) => ({ subjectType, subjectId, label });
 
 describe('ApprovalWaitingService', () => {
+  it('hợp đồng: báo khi Quy trình giao chính người xem, kể cả không tra được tên; Quy trình lỗi thì coi như không', async () => {
+    const approval = { status: 'PENDING' as const, instanceId: 'i1' };
+    const step = { currentAssignees: [assignee('user', 'viewer', 'Người xem')] };
+    expect((await setup({ approval, step, actionable: ['i1'] }).forObject(actor, 'CONTRACT', 'c1'))?.awaitingMe).toBe(true);
+    expect(await setup({ approval, step: new Error('503'), actionable: ['i1'] }).forObject(actor, 'ORDER', 'o1')).toEqual({
+      source: 'PROCEDURE',
+      stepName: null,
+      approvers: [],
+      awaitingMe: true,
+    });
+    const failed = await setup({ approval, step, actionable: new Error('503') }).forObject(actor, 'CONTRACT', 'c1');
+    expect(failed?.approvers).toHaveLength(1);
+    expect(failed?.awaitingMe).toBeUndefined();
+  });
+
   it('BE-23: bước giao người trả đúng người và tên bước', async () => {
     const service = setup({ quote: { instanceId: 'i1' }, step: { currentAssignees: [assignee('user', 'u9', 'Nguyễn A'), assignee('user', 'u9', 'Nguyễn A')] } });
     expect(await service.forQuote(actor, 'q1')).toEqual({
@@ -91,7 +111,7 @@ describe('ApprovalWaitingService', () => {
     const hidden = new ApprovalWaitingService(
       { get: async () => Promise.reject(new CrmNotFoundError('Không tìm thấy báo giá.')) },
       {} as never,
-      {},
+      { actionableInstanceIds: async () => [] },
       { snapshot: async () => ORGANIZATION },
     );
     await expect(hidden.forQuote(actor, 'q1')).rejects.toMatchObject({ statusCode: 404 });

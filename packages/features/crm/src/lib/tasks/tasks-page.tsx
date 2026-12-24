@@ -57,6 +57,8 @@ export interface TaskOpeners {
   readonly onOpenProcedure?: (href: string) => void;
   /** Mở đơn bán (việc vượt hạn mức); mặc định sang `#orders/<id>`. */
   readonly onOpenOrder?: (orderId: string) => void;
+  /** Mở hợp đồng (việc duyệt hợp đồng); mặc định sang `#contracts/<id>`. */
+  readonly onOpenContract?: (contractId: string) => void;
   /** Mở sổ công nợ của khách (việc điều chỉnh công nợ); mặc định sang `#receivables/<id>`. */
   readonly onOpenReceivables?: (customerId: string) => void;
   /** Mở cơ hội (việc phương án chào thầu); mặc định sang `#opportunities/<id>`. */
@@ -74,6 +76,8 @@ function openTarget(target: TaskTarget, openers: TaskOpeners): void {
       return openers.onOpenQuote(target.sub);
     case 'order':
       return openers.onOpenOrder ? openers.onOpenOrder(target.orderId) : inCrm('orders', target.orderId);
+    case 'contract':
+      return openers.onOpenContract ? openers.onOpenContract(target.contractId) : inCrm('contracts', target.contractId);
     case 'receivables':
       return openers.onOpenReceivables ? openers.onOpenReceivables(target.customerId) : inCrm('receivables', target.customerId);
     case 'opportunity':
