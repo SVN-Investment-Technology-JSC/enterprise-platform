@@ -169,9 +169,11 @@ describe('CaseTable - bảng hồ sơ dùng chung', () => {
     expect(screen.getByText('Quy trình: Hồ sơ 3')).toBeTruthy();
   });
 
-  it('"Duyệt" ngay trên dòng chạy thao tác approve của trang rồi làm mới danh sách', async () => {
+  it('"Duyệt" ngay trên dòng hỏi lại rồi mới chạy thao tác approve của trang rồi làm mới danh sách', async () => {
     const { onChanged } = setup([instance('1')]);
     fireEvent.click(screen.getByRole('button', { name: 'Duyệt' }));
+    expect(mocked.applyProcedureAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Đồng ý phê duyệt' }));
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
     expect(mocked.applyProcedureAction).toHaveBeenCalledWith('1', 'approve', undefined);
   });
@@ -216,6 +218,8 @@ describe('CaseTable - bảng hồ sơ dùng chung', () => {
     mocked.applyProcedureAction.mockRejectedValueOnce(new Error('Hồ sơ đã được người khác xử lý.'));
     const { onError, onChanged } = setup([instance('1')]);
     fireEvent.click(screen.getByRole('button', { name: 'Duyệt' }));
+    expect(mocked.applyProcedureAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Đồng ý phê duyệt' }));
     await waitFor(() => expect(onError).toHaveBeenCalledWith('Hồ sơ đã được người khác xử lý.'));
     expect(onChanged).not.toHaveBeenCalled();
   });
@@ -511,6 +515,7 @@ describe('CaseTable — menu chuột phải của dòng hồ sơ', () => {
     expect(labels).toContain('Sao chép mã hồ sơ');
     expect(labels).toContain('Sao chép đường dẫn');
     fireEvent.click(within(menu).getByText('Duyệt'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý phê duyệt' }));
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
     expect(mocked.applyProcedureAction).toHaveBeenCalledWith('1', 'approve', undefined);
     act(() => closeContextMenu());

@@ -302,6 +302,8 @@ describe('Giao diện mới - bảng hồ sơ', () => {
     render(<WorkspaceBoard {...baseProps} onAction={onAction} instances={[makeInstance({ authorization: approving })]} />);
     const actions = screen.getByLabelText('Thao tác cho PR-1');
     fireEvent.click(within(actions).getByRole('button', { name: 'Duyệt' }));
+    expect(onAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Đồng ý phê duyệt' }));
     await waitFor(() => expect(onAction).toHaveBeenCalledWith('inst-1', 'approve', undefined));
     // Thao tác trên dòng không mở cửa sổ hồ sơ.
     expect(screen.queryByRole('dialog')).toBeNull();
