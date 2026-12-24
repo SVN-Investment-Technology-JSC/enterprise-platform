@@ -373,6 +373,18 @@ describe('SlotsPage', () => {
     fireEvent.change(searchInput, { target: { value: 'sidebar.hrm.leave' } });
     expect(screen.getByTestId('slot-platform-sidebar.hrm.leave').textContent).toBe('Web + Mobile');
 
+    // Vị trí bổ sung khi rà app mobile (chat, ERP Connect, quên mật khẩu): có trên cả hai, đúng nhóm có sẵn.
+    for (const [id, group] of [
+      ['chat.composer.file', 'Chat'],
+      ['connect.action.company-qr', 'ERP Connect'],
+      ['auth.forgot-password', 'Tài khoản & đăng nhập'],
+    ] as const) {
+      fireEvent.change(searchInput, { target: { value: id } });
+      const row = screen.getByTestId(`slot-row-${id}`);
+      expect(within(row).getByTestId(`slot-platform-${id}`).textContent).toBe('Web + Mobile');
+      expect(row.textContent).toContain(group);
+    }
+
     // Lọc "Có trên mobile" đếm đủ vị trí mobile riêng (mobile.*) cộng vị trí dùng chung.
     fireEvent.change(searchInput, { target: { value: '' } });
     expect(screen.getByTestId('pager-bar').textContent).toMatch(new RegExp(`/ ${mobileOnly.length + MOBILE_SHARED_SLOTS.length} vị trí`));

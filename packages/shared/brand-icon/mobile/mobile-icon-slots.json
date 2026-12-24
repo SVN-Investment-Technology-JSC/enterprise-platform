@@ -2,7 +2,1319 @@
   "version": 1,
   "slots": [
     {
+      "id": "appearance.home-hero",
+      "kind": "shared"
+    },
+    {
+      "id": "applications.plan-badge",
+      "kind": "shared"
+    },
+    {
+      "id": "applications.request-activation",
+      "kind": "shared"
+    },
+    {
+      "id": "auth.field.identifier",
+      "kind": "shared"
+    },
+    {
+      "id": "auth.field.password",
+      "kind": "shared"
+    },
+    {
+      "id": "auth.field.tenant",
+      "kind": "shared"
+    },
+    {
+      "id": "auth.forgot-password",
+      "kind": "shared"
+    },
+    {
+      "id": "auth.intro.correspondence",
+      "kind": "shared"
+    },
+    {
+      "id": "auth.intro.finance",
+      "kind": "shared"
+    },
+    {
+      "id": "auth.intro.hrm",
+      "kind": "shared"
+    },
+    {
+      "id": "auth.intro.inventory",
+      "kind": "shared"
+    },
+    {
+      "id": "auth.intro.project",
+      "kind": "shared"
+    },
+    {
+      "id": "auth.intro.report",
+      "kind": "shared"
+    },
+    {
+      "id": "auth.intro.sales",
+      "kind": "shared"
+    },
+    {
+      "id": "auth.intro.strength-1",
+      "kind": "shared"
+    },
+    {
+      "id": "auth.intro.strength-2",
+      "kind": "shared"
+    },
+    {
+      "id": "auth.intro.strength-3",
+      "kind": "shared"
+    },
+    {
+      "id": "auth.intro.work",
+      "kind": "shared"
+    },
+    {
       "id": "brand.logo",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.event.create",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.event.delete",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.event.edit",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.event.location",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.event.recurrence",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.event.room",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.event.time",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.event.type",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.event.visibility",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.filter.people",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.fleet.approve-selected",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.fleet.dispatch-add-period",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.fleet.dispatch-cancel",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.fleet.dispatch-create",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.fleet.dispatch-edit",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.fleet.request-approve",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.fleet.request-cancel",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.fleet.request-create",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.fleet.request-edit",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.fleet.request-notify",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.fleet.request-passengers",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.fleet.request-projects",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.fleet.requests",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.fleet.vehicle",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.form.date",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.form.help",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.form.time",
+      "kind": "shared"
+    },
+    {
+      "id": "calendar.room.book",
+      "kind": "shared"
+    },
+    {
+      "id": "call.control.add-people",
+      "kind": "shared"
+    },
+    {
+      "id": "call.control.camera",
+      "kind": "shared"
+    },
+    {
+      "id": "call.control.chat",
+      "kind": "shared"
+    },
+    {
+      "id": "call.control.end",
+      "kind": "shared"
+    },
+    {
+      "id": "call.control.layout",
+      "kind": "shared"
+    },
+    {
+      "id": "call.control.mic",
+      "kind": "shared"
+    },
+    {
+      "id": "call.control.minimize",
+      "kind": "shared"
+    },
+    {
+      "id": "call.control.people",
+      "kind": "shared"
+    },
+    {
+      "id": "call.control.raise-hand",
+      "kind": "shared"
+    },
+    {
+      "id": "call.control.share-link",
+      "kind": "shared"
+    },
+    {
+      "id": "call.control.speaker",
+      "kind": "shared"
+    },
+    {
+      "id": "call.control.switch-camera",
+      "kind": "shared"
+    },
+    {
+      "id": "call.ended.call-back",
+      "kind": "shared"
+    },
+    {
+      "id": "call.history.group",
+      "kind": "shared"
+    },
+    {
+      "id": "call.history.incoming",
+      "kind": "shared"
+    },
+    {
+      "id": "call.history.missed",
+      "kind": "shared"
+    },
+    {
+      "id": "call.history.outgoing",
+      "kind": "shared"
+    },
+    {
+      "id": "call.history.video",
+      "kind": "shared"
+    },
+    {
+      "id": "call.incoming.accept",
+      "kind": "shared"
+    },
+    {
+      "id": "call.incoming.decline",
+      "kind": "shared"
+    },
+    {
+      "id": "call.incoming.preview",
+      "kind": "shared"
+    },
+    {
+      "id": "call.media.video",
+      "kind": "shared"
+    },
+    {
+      "id": "call.media.voice",
+      "kind": "shared"
+    },
+    {
+      "id": "call.meeting.copy-link",
+      "kind": "shared"
+    },
+    {
+      "id": "call.meeting.details",
+      "kind": "shared"
+    },
+    {
+      "id": "call.meeting.entry",
+      "kind": "shared"
+    },
+    {
+      "id": "call.meeting.group-person",
+      "kind": "shared"
+    },
+    {
+      "id": "call.meeting.group-position",
+      "kind": "shared"
+    },
+    {
+      "id": "call.meeting.group-unit",
+      "kind": "shared"
+    },
+    {
+      "id": "call.meeting.guest-copy",
+      "kind": "shared"
+    },
+    {
+      "id": "call.meeting.guest-help",
+      "kind": "shared"
+    },
+    {
+      "id": "call.meeting.guest-invite",
+      "kind": "shared"
+    },
+    {
+      "id": "call.meeting.invite",
+      "kind": "shared"
+    },
+    {
+      "id": "call.meeting.join",
+      "kind": "shared"
+    },
+    {
+      "id": "call.meeting.menu",
+      "kind": "shared"
+    },
+    {
+      "id": "call.meeting.participants",
+      "kind": "shared"
+    },
+    {
+      "id": "call.meeting.remove-group",
+      "kind": "shared"
+    },
+    {
+      "id": "call.meeting.revoke",
+      "kind": "shared"
+    },
+    {
+      "id": "call.meeting.schedule",
+      "kind": "shared"
+    },
+    {
+      "id": "call.meeting.share-chat",
+      "kind": "shared"
+    },
+    {
+      "id": "call.mini.ongoing",
+      "kind": "shared"
+    },
+    {
+      "id": "call.people.menu",
+      "kind": "shared"
+    },
+    {
+      "id": "call.people.mic-status",
+      "kind": "shared"
+    },
+    {
+      "id": "call.people.pin",
+      "kind": "shared"
+    },
+    {
+      "id": "call.people.screen-share",
+      "kind": "shared"
+    },
+    {
+      "id": "call.people.send-invite",
+      "kind": "shared"
+    },
+    {
+      "id": "call.prejoin.join",
+      "kind": "shared"
+    },
+    {
+      "id": "call.start.video",
+      "kind": "shared"
+    },
+    {
+      "id": "call.start.voice",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.composer.emoji",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.composer.file",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.composer.image",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.composer.location",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.composer.more",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.composer.send",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.composer.voice",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.conversation.add-to-group",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.conversation.alias",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.conversation.clear-history",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.conversation.delete",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.conversation.hide",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.conversation.mark-read",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.conversation.mute",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.conversation.mute-1h",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.conversation.mute-4h",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.conversation.mute-forever",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.conversation.mute-until-morning",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.conversation.pin",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.add-member",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.change-avatar",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.create",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.dissolve",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.invite-copy",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.invite-link",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.invite-renew",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.leave",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.manage",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.member-menu",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.members",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.note-create",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.note-menu",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.note-pinned",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.notes",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.poll-add-option",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.poll-create",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.poll-menu",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.polls",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.remove-avatar",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.rename",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.group.transfer-owner",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.list.mark-all-read",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.list.search",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.list.settings",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.list.start-direct",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.location.directions",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.location.marker",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.location.open-map",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.location.stop",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.location.trail",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.media.files",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.media.links",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.media.open-link",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.media.photos",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.media.set-group-avatar",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.message.copy",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.message.delete",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.message.download",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.message.edit",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.message.forward",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.message.more",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.message.pin",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.message.remind",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.message.reply",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.message.view-file",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.message.voice-play",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.pin.pinned-message",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.pin.unpin",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.reminder.create",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.reminder.delete",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.reminder.edit",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.reminder.list",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.reminder.pick-time",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.thread.info",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.thread.jump-latest",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.thread.more",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.thread.search",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.work.avatar",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.work.open-detail",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.work.project",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.work.project-channel",
+      "kind": "shared"
+    },
+    {
+      "id": "chat.work.task-channel",
+      "kind": "shared"
+    },
+    {
+      "id": "comment.attach",
+      "kind": "shared"
+    },
+    {
+      "id": "comment.attachment",
+      "kind": "shared"
+    },
+    {
+      "id": "comment.edit",
+      "kind": "shared"
+    },
+    {
+      "id": "comment.send",
+      "kind": "shared"
+    },
+    {
+      "id": "comment.thread",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.action.call-link",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.action.company-qr",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.action.copy-code",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.action.copy-link",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.action.create-group",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.action.done",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.action.handover",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.action.info",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.action.invite",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.action.menu",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.action.message",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.action.qr-download",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.action.relink",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.action.resend-invite",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.action.rotate-qr",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.action.send-zalo",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.action.transfer",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.card.contract",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.card.incident",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.card.order",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.card.other",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.card.payment-term",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.card.project",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.card.promotion",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.card.receivable",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.card.task",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.card.warranty",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.conversation.alias",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.conversation.clear-history",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.conversation.delete",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.conversation.files",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.conversation.hide",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.conversation.links",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.conversation.media",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.conversation.mute",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.conversation.pin",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.add-member",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.avatar-remove",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.calendar",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.company",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.dissolve",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.event-birthday",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.event-meetup",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.event-other",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.event-party",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.event-travel",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.invite-link",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.invite-qr",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.invite-revoke",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.join-requests",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.leave",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.manage",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.member-tree",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.members",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.notes",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.polls",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.rsvp-maybe",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.rsvp-no",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.rsvp-yes",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.group.spam-report",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.inbox.all",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.inbox.done",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.inbox.group-badge",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.inbox.mine",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.inbox.tools",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.inbox.waiting",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.meeting.card-cancelled",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.meeting.card-invite",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.meeting.card-reminder",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.meeting.card-summary",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.meeting.invite-colleagues",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.meeting.now",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.meeting.open",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.meeting.schedule",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.member.deputy",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.member.dm",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.member.menu",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.member.remove",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.member.transfer-owner",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.call",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.entry.invite-code",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.entry.phone",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.new",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.notify-prompt",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.accept-request",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.add-friend",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.befriend",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.block",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.calendar",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.comment-send",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.create",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.create-group",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.decline-request",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.diary",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.diary-comment",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.diary-compose",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.diary-like",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.friend-qr",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.friends",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.join-group",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.share-link",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.unfriend",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.visibility-friends",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.personal.visibility-private",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.settings.calls",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.settings.claim",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.settings.companies",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.settings.delete",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.settings.language",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.settings.methods",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.settings.notify",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.settings.privacy",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.settings.profile",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.settings.security",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.settings.storage",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.settings.terms",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.space.personal",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.space.work",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.tab.chat",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.tab.contacts",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.tab.orders",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.tab.settings",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.portal.video",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.profile.block",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.profile.call-history",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.profile.crm-suggestion",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.profile.erp",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.profile.note-add",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.profile.notes",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.profile.phone-copy",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.profile.phone-show",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.profile.reach-app",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.profile.reach-browser",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.profile.reach-pending",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.profile.reach-zalo",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.profile.share-company",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.profile.share-private",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.profile.share-unit",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.tools.promotions",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.tools.quick-replies",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.tools.quick-reply-add",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.tools.quick-reply-delete",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.tools.quick-reply-edit",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.tools.saved-messages",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.tools.work-hub",
+      "kind": "shared"
+    },
+    {
+      "id": "connect.work.open-in-erp",
       "kind": "shared"
     },
     {
@@ -18,6 +1330,18 @@
       "kind": "shared"
     },
     {
+      "id": "file.preview.download",
+      "kind": "shared"
+    },
+    {
+      "id": "file.preview.zoom-in",
+      "kind": "shared"
+    },
+    {
+      "id": "file.preview.zoom-out",
+      "kind": "shared"
+    },
+    {
       "id": "header.assistant",
       "kind": "shared"
     },
@@ -26,7 +1350,103 @@
       "kind": "shared"
     },
     {
+      "id": "mobile.account.language",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.account.plan",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.account.security-policy",
+      "kind": "mobile"
+    },
+    {
       "id": "mobile.account.support",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.account.version",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.app-update.install",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.app-update.notice",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.applications.value",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.calendar.refresh",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.call.allow-media",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.call.audio-bluetooth",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.call.audio-earpiece",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.call.audio-off",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.call.audio-speaker",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.call.audio-wired",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.call.host-menu",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.call.push-guide",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.call.push-guide-show",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.call.push-guide-test",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.chat.composer.camera",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.chat.composer.contact-card",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.chat.composer.voice-cancel",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.chat.contact-card.call",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.chat.contact-card.copy",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.chat.contact-card.phone",
       "kind": "mobile"
     },
     {
@@ -38,11 +1458,35 @@
       "kind": "mobile"
     },
     {
+      "id": "mobile.chat.message.share",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.chat.share-out",
+      "kind": "mobile"
+    },
+    {
       "id": "mobile.chat.work",
       "kind": "mobile"
     },
     {
+      "id": "mobile.common.create-fab",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.connect.biometric",
+      "kind": "mobile"
+    },
+    {
       "id": "mobile.connect.customers",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.connect.entry.help",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.connect.entry.paste-link",
       "kind": "mobile"
     },
     {
@@ -51,6 +1495,14 @@
     },
     {
       "id": "mobile.connect.invite",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.connect.portal.more",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.connect.reminder.delete",
       "kind": "mobile"
     },
     {
@@ -82,6 +1534,26 @@
       "kind": "mobile"
     },
     {
+      "id": "mobile.file-preview.delete",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.file-preview.open-external",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.file-preview.play",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.file-preview.share",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.file-preview.view-mode",
+      "kind": "mobile"
+    },
+    {
       "id": "mobile.finance.overview",
       "kind": "mobile"
     },
@@ -91,6 +1563,10 @@
     },
     {
       "id": "mobile.home.attention",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.home.menu",
       "kind": "mobile"
     },
     {
@@ -115,6 +1591,14 @@
     },
     {
       "id": "mobile.hrm.punch",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.incoming-share.mail",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.incoming-share.send",
       "kind": "mobile"
     },
     {
@@ -162,7 +1646,23 @@
       "kind": "mobile"
     },
     {
+      "id": "mobile.module.power-quality",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.modules.view-grid",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.modules.view-list",
+      "kind": "mobile"
+    },
+    {
       "id": "mobile.notification.identity",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.personal.reset",
       "kind": "mobile"
     },
     {
@@ -183,6 +1683,22 @@
     },
     {
       "id": "mobile.social.wall",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.tablet.refresh",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.tablet.settings",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.users.org-profile",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.users.row-menu",
       "kind": "mobile"
     },
     {
@@ -278,7 +1794,35 @@
       "kind": "shared"
     },
     {
+      "id": "nav.reports",
+      "kind": "shared"
+    },
+    {
       "id": "nav.users",
+      "kind": "shared"
+    },
+    {
+      "id": "notification.app",
+      "kind": "shared"
+    },
+    {
+      "id": "notification.center.all-groups",
+      "kind": "shared"
+    },
+    {
+      "id": "notification.center.group-filter",
+      "kind": "shared"
+    },
+    {
+      "id": "notification.center.search",
+      "kind": "shared"
+    },
+    {
+      "id": "notification.center.settings",
+      "kind": "shared"
+    },
+    {
+      "id": "notification.crm",
       "kind": "shared"
     },
     {
@@ -307,6 +1851,78 @@
     },
     {
       "id": "notification.workspace",
+      "kind": "shared"
+    },
+    {
+      "id": "organization.assignment.create",
+      "kind": "shared"
+    },
+    {
+      "id": "organization.assignment.delete",
+      "kind": "shared"
+    },
+    {
+      "id": "organization.assignment.edit",
+      "kind": "shared"
+    },
+    {
+      "id": "organization.tab.assignments",
+      "kind": "shared"
+    },
+    {
+      "id": "organization.tab.trees",
+      "kind": "shared"
+    },
+    {
+      "id": "organization.tree.create",
+      "kind": "shared"
+    },
+    {
+      "id": "organization.tree.delete",
+      "kind": "shared"
+    },
+    {
+      "id": "organization.tree.edit",
+      "kind": "shared"
+    },
+    {
+      "id": "organization.tree.open",
+      "kind": "shared"
+    },
+    {
+      "id": "profile.account-type",
+      "kind": "shared"
+    },
+    {
+      "id": "profile.avatar-remove",
+      "kind": "shared"
+    },
+    {
+      "id": "profile.avatar-upload",
+      "kind": "shared"
+    },
+    {
+      "id": "profile.change-password",
+      "kind": "shared"
+    },
+    {
+      "id": "profile.full-name",
+      "kind": "shared"
+    },
+    {
+      "id": "profile.login-email",
+      "kind": "shared"
+    },
+    {
+      "id": "profile.recovery-email",
+      "kind": "shared"
+    },
+    {
+      "id": "profile.tenant",
+      "kind": "shared"
+    },
+    {
+      "id": "share.link",
       "kind": "shared"
     },
     {
@@ -495,6 +2111,26 @@
     },
     {
       "id": "sidebar.workspace.tasks",
+      "kind": "shared"
+    },
+    {
+      "id": "users.action.assign-role",
+      "kind": "shared"
+    },
+    {
+      "id": "users.action.delete",
+      "kind": "shared"
+    },
+    {
+      "id": "users.action.edit",
+      "kind": "shared"
+    },
+    {
+      "id": "users.action.toggle-active",
+      "kind": "shared"
+    },
+    {
+      "id": "users.create",
       "kind": "shared"
     }
   ]

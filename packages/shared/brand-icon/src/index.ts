@@ -18,3 +18,4 @@ export * from './lib/bundle';
 export * from './lib/api-types';
 export * from './lib/slots';
 export * from './lib/mobile-slots';
+export * from './lib/app-slots';

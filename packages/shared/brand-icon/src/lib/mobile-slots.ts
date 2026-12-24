@@ -1,3 +1,4 @@
+import { APP_SHARED_MOBILE_USAGE } from './app-slots';
 import type { IconSlotMeta } from './slots';
 
 /**
@@ -128,6 +129,72 @@ export const MOBILE_ICON_SLOTS = [
     recommendedSize: 36,
     platforms: ['mobile'],
   },
+
+  // ---- Bổ sung khi rà toàn bộ app mobile 24/12: chỗ còn vẽ icon cứng, web không có chức năng tương ứng ----
+  // Trò chuyện
+  tile('mobile.chat.message.share', 'Chat: Chia sẻ tệp (mobile)', 'Mục "Chia sẻ tệp" trong menu nhấn giữ tin có tệp (mở bảng Chia sẻ). Mặc định: share.', 18),
+  tile('mobile.chat.share-out', 'Chat: Chia sẻ ra ứng dụng khác (mobile)', 'Mục "Chia sẻ ra ứng dụng khác" trong bảng Chia sẻ tệp của tin. Nút "Chia sẻ" (ra ứng dụng khác) ở thanh dưới màn xem ảnh. Mặc định: layout-grid / share.', 18),
+  tile('mobile.chat.composer.voice-cancel', 'Chat: Huỷ ghi âm (mobile)', 'Nút thùng rác "bỏ" trên dải đang ghi âm ở ô soạn tin. Mặc định: trash-2.', 18),
+  tile('mobile.chat.composer.camera', 'Chat: Chụp ảnh gửi (mobile)', 'Ô "Chụp ảnh" trong bảng ⋯ của ô soạn tin. Mặc định: camera.', 18),
+  tile('mobile.chat.composer.contact-card', 'Chat: Gửi danh thiếp (mobile)', 'Ô "Danh thiếp" trong bảng ⋯ của ô soạn tin. Mặc định: contact.', 18),
+  tile('mobile.chat.contact-card.call', 'Chat: Danh thiếp · Gọi (mobile)', 'Nút "Gọi" trên thẻ danh thiếp trong bong bóng tin. Mặc định: phone.', 16),
+  tile('mobile.chat.contact-card.copy', 'Chat: Danh thiếp · Sao chép số (mobile)', 'Nút "Sao chép" số trên thẻ danh thiếp trong bong bóng tin. Mặc định: copy.', 16),
+  tile('mobile.chat.contact-card.phone', 'Chat: Danh thiếp · Chọn số điện thoại (mobile)', 'Dòng số điện thoại trong bảng "Chọn số" khi gửi danh thiếp. Mặc định: phone.', 18),
+  // Khách hàng (ERP Connect)
+  tile('mobile.connect.biometric', 'Khách hàng: Mở khoá Face ID / vân tay (mobile)', 'Nút "Mở khoá bằng Face ID / vân tay" ở màn mở khoá tài khoản khách đã lưu trên máy. Ô biểu tượng đầu hộp mời bật đăng nhập sinh trắc học sau khi khách đăng nhập. Mặc định: scan-face.', 20),
+  tile('mobile.connect.entry.paste-link', 'Khách hàng: Dán link mời (mobile)', 'Nút "Dán link" dưới khung camera của màn quét QR (vào kênh khách, duyệt thiết bị mới). Biểu tượng của dải "Dùng link đã sao chép? Dán link" ở màn Vào kênh của khách. Nút dán ở cuối ô nhập link mời trên màn Vào kênh của khách. Mặc định: clipboard-paste / link-2.', 22),
+  tile('mobile.connect.reminder.delete', 'Khách hàng: Huỷ nhắc hẹn (mobile)', 'Nút thùng rác trên từng nhắc hẹn trong hộp "Nhắc hẹn" của khung chat khách. Mặc định: trash-2.', 18),
+  tile('mobile.connect.entry.help', 'Khách hàng: Nút gợi ý (?) màn đăng nhập khách (mobile)', 'Nút ? trên thanh tiêu đề màn Đăng nhập bằng SĐT và Đăng nhập thiết bị mới của khách. Mặc định: circle-help.', 22),
+  tile('mobile.connect.portal.more', 'Khách hàng: Menu ⋮ danh sách tin của khách (mobile)', 'Nút ⋮ trên thanh Tin nhắn của cổng khách (mở "Tin nhắn đã lưu" của mọi doanh nghiệp). Mặc định: ellipsis-vertical.', 21),
+  // Gọi & họp
+  tile('mobile.call.host-menu', 'Gọi: Menu quyền chủ phòng (mobile)', 'Nút "Quyền chủ phòng" mở menu mời thêm / người tham gia / kết thúc cho tất cả. Mặc định: shield-check.', 18),
+  tile('mobile.call.allow-media', 'Gọi: Cho phép micro/camera (mobile)', 'Nút "Cho phép micro/camera" trên màn giải thích quyền trước khi gọi. Mặc định: check.', 18),
+  tile('mobile.call.audio-speaker', 'Gọi: Loa ngoài (mobile)', 'Mục "Loa ngoài" trong menu Âm thanh cuộc gọi; cũng là icon nút Loa khi đang bật loa ngoài. Mặc định: volume-2.', 18),
+  tile('mobile.call.audio-earpiece', 'Gọi: Loa trong (mobile)', 'Mục "Loa trong" (ống nghe) trong menu Âm thanh cuộc gọi. Mặc định: phone-call.', 18),
+  tile('mobile.call.audio-wired', 'Gọi: Tai nghe có dây (mobile)', 'Mục "Tai nghe có dây" trong menu Âm thanh cuộc gọi, icon nút Loa khi đang cắm. Mặc định: headphones.', 18),
+  tile('mobile.call.audio-bluetooth', 'Gọi: Tai nghe Bluetooth (mobile)', 'Mục "Tai nghe Bluetooth" trong menu Âm thanh cuộc gọi, icon nút Loa khi đang dùng. Mặc định: bluetooth.', 18),
+  tile('mobile.call.audio-off', 'Gọi: Tắt loa (mobile)', 'Mục "Tắt loa" trong menu Âm thanh cuộc gọi, icon nút Loa khi đang tắt loa. Mặc định: volume-x.', 18),
+  tile('mobile.call.push-guide', 'Gọi: Nhận cuộc gọi khi tắt app (mobile)', 'Thẻ mở rộng "Nhận cuộc gọi khi tắt app" trong Cấu hình nhận thông báo. Mặc định: phone-call.', 20),
+  tile('mobile.call.push-guide-show', 'Gọi: Xem hướng dẫn cho máy này (mobile)', 'Nút "Xem hướng dẫn cho máy này" trong thẻ Nhận cuộc gọi khi tắt app. Mặc định: book-open.', 16),
+  tile('mobile.call.push-guide-test', 'Gọi: Thử cuộc gọi đến (mobile)', 'Nút "Thử cuộc gọi đến" trong thẻ Nhận cuộc gọi khi tắt app. Mặc định: phone-incoming.', 16),
+  // Lịch
+  tile('mobile.calendar.refresh', 'Lịch: Tải lại (mobile)', 'Nút tải lại ở góc phải thanh tiêu đề màn Lịch biểu. Mặc định: refresh-cw.', 20),
+  // Phân hệ chỉ có trên mobile
+  tile('mobile.module.power-quality', 'Phân hệ: Chất lượng điện (mobile)', 'Lối tắt "Chất lượng điện (Analysis)" ở thanh bên máy tính bảng (key power-quality, web không có phân hệ này). Dòng phân hệ Chất lượng điện trong thẻ "Ứng dụng của tôi" ở Dashboard máy tính bảng. Mặc định: chart-column.', 20),
+  // Bố cục máy tính bảng
+  tile('mobile.tablet.settings', 'Máy tính bảng: Cài đặt Không gian làm việc (mobile)', 'Mục "Cài đặt" ở thanh bên máy tính bảng (trang Cài đặt Không gian làm việc, chưa có nội dung). Mặc định: settings.', 18),
+  tile('mobile.tablet.refresh', 'Máy tính bảng: Tải lại dữ liệu (mobile)', 'Nút "Tải lại dữ liệu" ở đầu trang (header) của bố cục máy tính bảng. Mặc định: refresh-cw.', 20),
+  // Trang chủ
+  tile('mobile.home.menu', 'Trang chủ: Nút mở ngăn menu (mobile)', 'Nút ☰ góc trái đầu tab Trang chủ, bấm mở ngăn menu trái. Nút ☰ cạnh tiêu đề "Menu Phân hệ" ở đầu tab Phân hệ, bấm mở ngăn menu trái. Mặc định: menu.', 20),
+  // Menu phân hệ
+  tile('mobile.modules.view-grid', 'Menu phân hệ: Xem dạng lưới (mobile)', 'Nút chọn "Ứng dụng" (xem dạng lưới ô) ở đầu tab Menu phân hệ. Mặc định: layout-grid.', 18),
+  tile('mobile.modules.view-list', 'Menu phân hệ: Xem dạng danh sách (mobile)', 'Nút chọn "Danh sách" (xem dạng dòng) ở đầu tab Menu phân hệ. Mặc định: layout-list.', 18),
+  // Tài khoản
+  tile('mobile.account.plan', 'Tài khoản: Gói dịch vụ (mobile)', 'Dòng "Gói dịch vụ" trong khối Thông tin doanh nghiệp của tab Tài khoản. Mặc định: badge-check.', 18),
+  tile('mobile.account.security-policy', 'Tài khoản: Chính sách bảo mật (mobile)', 'Dòng "Chính sách bảo mật" trong khối Thông tin doanh nghiệp của tab Tài khoản. Mặc định: shield.', 18),
+  tile('mobile.account.version', 'Tài khoản: Phiên bản ứng dụng (mobile)', 'Dòng "Phiên bản" (kèm Kiểm tra cập nhật) trong khối Ứng dụng của tab Tài khoản. Mặc định: info.', 18),
+  tile('mobile.account.language', 'Tài khoản: Ngôn ngữ ứng dụng (mobile)', 'Ô "Ngôn ngữ ứng dụng" ở tab Tài khoản và ở màn Tài khoản của tôi (widget LanguageSelectorTile). Mặc định: globe.', 22),
+  // Cập nhật ứng dụng
+  tile('mobile.app-update.notice', 'Cập nhật ứng dụng: Thông báo có bản mới (mobile)', 'Biểu tượng đầu dải thông báo "Có bản mới / Đã tải xong" nổi trên màn hình. Biểu tượng tròn đầu màn chặn "Cần cập nhật" (bắt buộc cập nhật mới dùng tiếp). Mặc định: smartphone.', 20),
+  tile('mobile.app-update.install', 'Cập nhật ứng dụng: Nút Cập nhật (mobile)', 'Nút "Cập nhật" ở màn chặn "Cần cập nhật". Mặc định: download.', 18),
+  // Ứng dụng phân hệ
+  tile('mobile.applications.value', 'Ứng dụng phân hệ: Giá trị mang lại (mobile)', 'Tiêu đề khối "Giá trị mang lại cho doanh nghiệp" trong bảng chi tiết một phân hệ ở màn Ứng dụng Doanh nghiệp. Mặc định: sparkles.', 16),
+  // Người dùng (máy tính bảng)
+  tile('mobile.users.row-menu', 'Người dùng: Menu thao tác dòng (mobile)', 'Nút ⋮ cuối mỗi dòng người dùng ở tab Người dùng của bố cục máy tính bảng. Mặc định: ellipsis-vertical.', 16),
+  tile('mobile.users.org-profile', 'Người dùng: Hồ sơ tổ chức (mobile)', 'Mục "Hồ sơ tổ chức" trong menu ⋮ của dòng người dùng (máy tính bảng). Biểu tượng đầu hộp "Hồ sơ tổ chức nhân sự" mở từ menu ⋮ của dòng người dùng. Mặc định: network.', 14),
+  // Cá nhân hoá
+  tile('mobile.personal.reset', 'Cá nhân hoá: Đặt lại mặc định (mobile)', 'Nút "Đặt lại" cuối màn Cá nhân hoá (cỡ chữ, font chữ). Mặc định: rotate-ccw.', 20),
+  // Dùng chung nhiều màn
+  tile('mobile.common.create-fab', 'Chung: Nút nổi Tạo mới (mobile)', 'Icon mặc định của nút nổi "Tạo mới/Thêm" góc dưới (AppCreateFab) ở ~17 màn: CRM, Đơn từ, Công văn, Tài chính, Quy trình, Người dùng, Vai trò… Mặc định: plus.', 18),
+  // Xem tệp
+  tile('mobile.file-preview.view-mode', 'Xem tệp: Đổi dạng bảng / chữ CSV (mobile)', 'Nút đổi "Xem dạng bảng / Xem dạng chữ" trên thanh đầu khi xem tệp CSV. Mặc định: align-left / table-2.', 18),
+  tile('mobile.file-preview.open-external', 'Xem tệp: Mở bằng trình xem hệ thống (mobile)', 'Nút "Mở bằng trình xem hệ thống" trên thanh đầu màn xem tệp. Nút "Mở lại trình xem" ở thẻ thông báo khi không xem trực tiếp được tệp. Mặc định: external-link.', 21),
+  tile('mobile.file-preview.delete', 'Xem tệp: Xoá tệp (mobile)', 'Nút "Xoá tệp" trên thanh đầu màn xem tệp (khi có quyền). Mặc định: trash-2.', 18),
+  tile('mobile.file-preview.share', 'Xem tệp: Chia sẻ tệp (mobile)', 'Nút "Chia sẻ" (bảng chia sẻ của điện thoại) ở thanh nút dưới màn xem tệp. Nút "Chia sẻ" ở thẻ thông báo khi không xem trực tiếp được tệp. Mặc định: share.', 17),
+  tile('mobile.file-preview.play', 'Xem tệp: Phát / tạm dừng video, âm thanh (mobile)', 'Nút phát / tạm dừng ở thanh điều khiển khi xem video hoặc nghe âm thanh trong app. Mặc định: play / pause.', 30),
+  // Nhận chia sẻ từ ứng dụng khác
+  tile('mobile.incoming-share.mail', 'Nhận chia sẻ: Soạn email (mobile)', 'Hình tròn lớn ở tab "Soạn Email" của màn nhận chia sẻ. Nút dưới cùng khi ở tab "Soạn Email" (mở màn soạn thư kèm tệp chia sẻ). Mặc định: mail.', 40),
+  tile('mobile.incoming-share.send', 'Nhận chia sẻ: Gửi (mobile)', 'Nút "Gửi" dưới cùng khi ở tab Chat nội bộ / Trao đổi công việc của màn nhận chia sẻ. Mặc định: send.', 18),
 ] as const;
 
 /**
@@ -217,6 +284,84 @@ export const MOBILE_SHARED_SLOTS: readonly { readonly id: string; readonly mobil
   { id: 'sidebar.social.groups', mobileUsage: 'Mục "Nhóm, thảo luận" ở ngăn menu Mạng nội bộ.' },
   { id: 'sidebar.social.saved', mobileUsage: 'Mục "Bài viết đã lưu" ở ngăn menu Mạng nội bộ.' },
   { id: 'sidebar.social.birthday', mobileUsage: 'Mục "Sinh nhật" ở ngăn menu Mạng nội bộ.' },
+
+  // ERP Connect (nhóm "ERP Connect" của web; mã dùng chung web, mobile, trợ lý)
+  { id: 'connect.inbox.mine', mobileUsage: 'Bộ lọc "Của tôi" ở tab Khách hàng của màn Chat (nhân viên).' },
+  { id: 'connect.inbox.waiting', mobileUsage: 'Bộ lọc "Chờ nhận" ở tab Khách hàng của màn Chat (nhân viên).' },
+  { id: 'connect.inbox.all', mobileUsage: 'Bộ lọc "Tất cả" ở tab Khách hàng của màn Chat (nhân viên).' },
+  { id: 'connect.inbox.done', mobileUsage: 'Bộ lọc "Đã xong" ở tab Khách hàng của màn Chat (nhân viên).' },
+  {
+    id: 'connect.action.invite',
+    mobileUsage: 'Nút "Mời khách" ở tab Khách hàng của màn Chat và nút nổi "Thêm khách" ở màn Danh bạ khách.',
+  },
+  { id: 'connect.action.done', mobileUsage: 'Nút "Xong" trên băng trạng thái trao đổi ở khung chat khách (nhân viên).' },
+  {
+    id: 'connect.action.handover',
+    mobileUsage: 'Mục "Giao trao đổi" trong thao tác nhân viên ở khung chat khách và nút + "Thêm người cùng xem" ở Thông tin khách.',
+  },
+  { id: 'connect.action.transfer', mobileUsage: 'Mục "Chuyển phụ trách" trong thao tác nhân viên ở khung chat khách.' },
+  {
+    id: 'connect.action.create-group',
+    mobileUsage: 'Mục "Tạo nhóm" trong thao tác nhân viên ở khung chat khách và nút "Nhóm mới" ở màn Danh bạ khách.',
+  },
+  { id: 'connect.action.relink', mobileUsage: 'Mục "Cấp lại link" trong thao tác nhân viên ở khung chat khách.' },
+  { id: 'connect.action.qr-download', mobileUsage: 'Nút "Tải mã QR" ở bảng Mời khách và màn Danh bạ khách.' },
+  { id: 'connect.action.company-qr', mobileUsage: 'Nút "QR công ty" (mã QR cố định của công ty) ở bảng Mời khách.' },
+  {
+    id: 'connect.action.copy-link',
+    mobileUsage:
+      'Nút "Sao chép link" ở bảng Mời khách, màn Danh bạ khách, link mời nhóm (Thông tin / Quản lý nhóm khách) và QR kết bạn (vùng Cá nhân).',
+  },
+  { id: 'connect.profile.erp', mobileUsage: 'Mục "Hồ sơ ERP" (khách hàng CRM) ở màn Thông tin khách của nhân viên.' },
+  { id: 'connect.profile.call-history', mobileUsage: 'Mục "Lịch sử gọi" ở phần Gọi / họp với khách của nhân viên.' },
+  { id: 'connect.group.company', mobileUsage: 'Ảnh nhóm chung công ty trong danh sách chat và thẻ nhóm trong khung chat.' },
+  { id: 'connect.member.menu', mobileUsage: 'Nút ⋯ thao tác từng thành viên ở màn Thông tin nhóm khách.' },
+  { id: 'connect.portal.tab.chat', mobileUsage: 'Tab "Chat" ở thanh dưới của cổng khách.' },
+  { id: 'connect.portal.tab.orders', mobileUsage: 'Tab "Đơn hàng" ở thanh dưới của cổng khách.' },
+  { id: 'connect.portal.tab.contacts', mobileUsage: 'Tab "Danh bạ" ở thanh dưới của cổng khách.' },
+  { id: 'connect.portal.tab.settings', mobileUsage: 'Tab "Cài đặt" ở thanh dưới của cổng khách.' },
+  { id: 'connect.portal.space.work', mobileUsage: 'Nút chuyển vùng "Công việc" ở đầu tab Chat của cổng khách.' },
+  { id: 'connect.portal.space.personal', mobileUsage: 'Nút chuyển vùng "Cá nhân" ở đầu tab Chat của cổng khách.' },
+  {
+    id: 'connect.portal.call',
+    mobileUsage: 'Nút gọi thoại ở đầu khung chat khách, cả phía khách và phía nhân viên (như web connect-thread).',
+  },
+  {
+    id: 'connect.portal.video',
+    mobileUsage: 'Nút gọi video ở đầu khung chat khách, cả phía khách và phía nhân viên (như web connect-thread).',
+  },
+  { id: 'connect.portal.settings.profile', mobileUsage: 'Dòng "Hồ sơ cá nhân" ở tab Cài đặt của cổng khách.' },
+  { id: 'connect.portal.settings.security', mobileUsage: 'Dòng "Bảo mật & mật khẩu" ở tab Cài đặt của cổng khách.' },
+  { id: 'connect.portal.settings.privacy', mobileUsage: 'Dòng "Tin nhắn & quyền riêng tư" ở tab Cài đặt của cổng khách.' },
+  { id: 'connect.portal.settings.calls', mobileUsage: 'Dòng "Cuộc gọi & họp" ở tab Cài đặt của cổng khách.' },
+  { id: 'connect.portal.settings.notify', mobileUsage: 'Dòng "Thông báo" ở tab Cài đặt của cổng khách.' },
+  { id: 'connect.portal.settings.storage', mobileUsage: 'Dòng "Dung lượng & lưu trữ" ở tab Cài đặt của cổng khách.' },
+  { id: 'connect.portal.settings.language', mobileUsage: 'Dòng "Ngôn ngữ" ở tab Cài đặt của cổng khách.' },
+  { id: 'connect.portal.settings.terms', mobileUsage: 'Dòng "Điều khoản" ở tab Cài đặt của cổng khách.' },
+  { id: 'connect.portal.settings.methods', mobileUsage: 'Dòng "Cách đăng nhập" ở tab Cài đặt của cổng khách.' },
+  { id: 'connect.portal.settings.delete', mobileUsage: 'Dòng "Xoá tài khoản" ở tab Cài đặt của cổng khách.' },
+  { id: 'connect.portal.settings.claim', mobileUsage: 'Dòng "Tạo tài khoản" ở tab Cài đặt của cổng khách.' },
+  { id: 'connect.portal.settings.companies', mobileUsage: 'Dòng "Doanh nghiệp khác" ở tab Cài đặt của cổng khách.' },
+  { id: 'connect.card.order', mobileUsage: 'Icon thẻ đơn hàng gửi trong khung chat khách.' },
+  { id: 'connect.card.contract', mobileUsage: 'Icon thẻ hợp đồng gửi trong khung chat khách.' },
+  { id: 'connect.card.payment-term', mobileUsage: 'Icon thẻ đợt thanh toán gửi trong khung chat khách.' },
+  { id: 'connect.card.warranty', mobileUsage: 'Icon thẻ bảo hành gửi trong khung chat khách.' },
+  { id: 'connect.card.promotion', mobileUsage: 'Icon thẻ khuyến mãi gửi trong khung chat khách.' },
+  { id: 'connect.card.receivable', mobileUsage: 'Icon thẻ công nợ gửi trong khung chat khách.' },
+  { id: 'connect.card.project', mobileUsage: 'Icon thẻ dự án gửi trong khung chat khách.' },
+  { id: 'connect.card.task', mobileUsage: 'Icon thẻ công việc gửi trong khung chat khách.' },
+  { id: 'connect.card.incident', mobileUsage: 'Icon thẻ sự cố gửi trong khung chat khách.' },
+
+  // Vị trí web khác mobile dùng lại (bổ sung khi rà 24/12)
+  { id: 'nav.reports', mobileUsage: 'Mục "Báo cáo" ở thanh bên của bố cục máy tính bảng (mở màn Phân tích).' },
+  { id: 'notification.crm', mobileUsage: 'Ô icon thông báo nhóm Kinh doanh (CRM) ở Trung tâm thông báo và bảng cấu hình thông báo.' },
+  {
+    id: 'notification.app',
+    mobileUsage: 'Ô icon thông báo nhóm Ứng dụng di động (cập nhật ứng dụng) ở Trung tâm thông báo và bảng cấu hình thông báo.',
+  },
+
+  // Chat, Gọi & họp, Lịch, Thông báo, Tài khoản, Quản trị, Thành phần chung, ERP Connect bổ sung (định nghĩa ở app-slots.ts)
+  ...APP_SHARED_MOBILE_USAGE,
 ];
 
 /** Ghi chú chỗ hiện trên mobile của một vị trí web dùng chung (undefined: không dùng trên mobile). */

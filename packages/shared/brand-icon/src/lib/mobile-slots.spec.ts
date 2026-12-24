@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { APP_SHARED_MOBILE_USAGE, APP_SHARED_SLOTS } from './app-slots';
 import {
   MOBILE_ICON_SLOTS,
   MOBILE_SHARED_SLOTS,
@@ -62,6 +63,39 @@ describe('vị trí icon của ứng dụng di động', () => {
     expect(slotPlatforms({ id: 'custom.help', isCustom: true })).toEqual(['web']);
     const webOnly = ICON_SLOTS.filter((slot) => slotPlatforms(slot).length === 1 && slotPlatforms(slot)[0] === 'web');
     expect(webOnly.length).toBeGreaterThan(0);
+  });
+
+  it('vị trí dùng chung bổ sung (app-slots) nằm trong danh mục có sẵn, đúng nhóm có sẵn, có icon mặc định và chỗ hiện trên mobile', () => {
+    const groups = new Set(BUILT_IN_SLOT_GROUPS.map((group) => group.key));
+    expect(APP_SHARED_SLOTS.length).toBe(APP_SHARED_MOBILE_USAGE.length);
+    for (const slot of APP_SHARED_SLOTS) {
+      expect(isBuiltInSlotId(slot.id)).toBe(true);
+      expect(slot.id.startsWith('mobile.')).toBe(false);
+      expect(groups.has(slot.group)).toBe(true);
+      expect(slot.group).not.toBe(MOBILE_SLOT_GROUP);
+      expect(slot.label.trim().length).toBeGreaterThan(3);
+      expect(slot.description).toMatch(/^Mặc định: \S/);
+      expect(slotPlatforms(slot)).toEqual(['web', 'mobile']);
+      expect((mobileUsageOf(slot.id) ?? '').length).toBeGreaterThan(10);
+    }
+    for (const group of ['account', 'chat', 'call', 'calendar', 'notification', 'admin', 'common', 'connect']) {
+      expect(groups.has(group)).toBe(true);
+    }
+  });
+
+  it('đủ vị trí đã chốt cho mobile: toàn bộ ERP Connect, QR công ty, email khôi phục, quên mật khẩu, thông báo Ứng dụng di động', () => {
+    const file = buildMobileIconSlotsFile();
+    const shared = new Set(file.slots.filter((slot) => slot.kind === 'shared').map((slot) => slot.id));
+    for (const id of ['connect.action.company-qr', 'profile.recovery-email', 'auth.forgot-password', 'notification.app', 'notification.crm']) {
+      expect(shared.has(id)).toBe(true);
+    }
+    // Mọi vị trí ERP Connect có sẵn (kể cả 12 dòng Cài đặt của cổng khách) đều có trên mobile.
+    const connect = ICON_SLOTS.filter((slot) => slot.group === 'connect').map((slot) => slot.id);
+    expect(connect.filter((id) => id.startsWith('connect.portal.settings.'))).toHaveLength(12);
+    expect(connect.filter((id) => !shared.has(id))).toEqual([]);
+    // Một mã chỉ một loại: không vừa riêng mobile vừa dùng chung.
+    const ids = file.slots.map((slot) => slot.id);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
   it('tiền tố mobile. dành riêng cho vị trí có sẵn', () => {

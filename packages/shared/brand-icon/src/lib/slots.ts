@@ -1,4 +1,5 @@
 import type { BrandSvgMode } from './api-types';
+import { APP_SHARED_SLOTS } from './app-slots';
 import { MOBILE_ICON_SLOTS, MOBILE_SLOT_GROUP, MOBILE_SLOT_PREFIX, mobileUsageOf } from './mobile-slots';
 
 /** Nhóm vị trí sử dụng icon trong toàn hệ thống. */
@@ -629,6 +630,15 @@ export const ICON_SLOTS = [
     recommendedSize: 36,
   },
   {
+    id: 'notification.app',
+    group: 'notification',
+    label: 'Thông báo: Ứng dụng di động',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Ứng dụng di động\' (cập nhật ứng dụng) trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
     id: 'sidebar.correspondence.archive',
     group: 'sidebar',
     label: 'Kho lưu trữ (menu Công văn)',
@@ -1196,6 +1206,14 @@ export const ICON_SLOTS = [
     recommendedSize: 18,
   },
   {
+    id: 'connect.action.company-qr',
+    group: 'connect',
+    label: 'QR công ty',
+    description: 'Mặc định: qr-code.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
     id: 'connect.action.copy-link',
     group: 'connect',
     label: 'Sao chép link',
@@ -1467,6 +1485,10 @@ export const ICON_SLOTS = [
     colorMode: 'mono',
     recommendedSize: 18,
   },
+  // Dùng chung web + mobile bổ sung khi rà app mobile: Tài khoản & đăng nhập, Chat, Gọi & họp, Lịch biểu, Thông báo, Quản trị,
+  // Thành phần chung, ERP Connect (danh sách ở app-slots.ts)
+  ...APP_SHARED_SLOTS,
+
   // Ứng dụng di động: vị trí chỉ có trên mobile (danh sách ở mobile-slots.ts)
   ...MOBILE_ICON_SLOTS,
 ] as const;
@@ -1483,6 +1505,13 @@ export const SLOT_GROUP_LABELS: Record<string, string> = {
   dashboard: 'Thẻ bảng điều khiển',
   sidebar: 'Menu phân hệ',
   connect: 'ERP Connect',
+  notification: 'Thông báo',
+  account: 'Tài khoản & đăng nhập',
+  chat: 'Chat',
+  call: 'Gọi & họp',
+  calendar: 'Lịch biểu',
+  admin: 'Quản trị người dùng & tổ chức',
+  common: 'Thành phần chung',
   [MOBILE_SLOT_GROUP]: 'Ứng dụng di động',
   custom: 'Tùy chỉnh',
 };
@@ -1497,6 +1526,13 @@ export const BUILT_IN_SLOT_GROUPS: readonly { readonly key: string; readonly lab
   { key: 'dashboard', label: SLOT_GROUP_LABELS.dashboard },
   { key: 'sidebar', label: SLOT_GROUP_LABELS.sidebar },
   { key: 'connect', label: SLOT_GROUP_LABELS.connect },
+  { key: 'notification', label: SLOT_GROUP_LABELS.notification },
+  { key: 'account', label: SLOT_GROUP_LABELS.account },
+  { key: 'chat', label: SLOT_GROUP_LABELS.chat },
+  { key: 'call', label: SLOT_GROUP_LABELS.call },
+  { key: 'calendar', label: SLOT_GROUP_LABELS.calendar },
+  { key: 'admin', label: SLOT_GROUP_LABELS.admin },
+  { key: 'common', label: SLOT_GROUP_LABELS.common },
   { key: MOBILE_SLOT_GROUP, label: SLOT_GROUP_LABELS[MOBILE_SLOT_GROUP] },
   { key: 'custom', label: SLOT_GROUP_LABELS.custom },
 ];
