@@ -132,11 +132,11 @@ function workItemListBlock(ctx: ReportContext, items: readonly RcWorkItem[]): Re
       if (a.item === a.root || b.item === b.root) return a.item === a.root ? -1 : 1;
       return byStart(a.item, b.item);
     });
-  const shown = ctx.fullLists ? entries : entries.slice(0, LIST_LIMIT);
+  const shown = entries.slice(0, ctx.itemListLimit);
   return {
     type: 'table',
     title: 'Danh sách công việc',
-    note: shown.length < entries.length ? `Chỉ hiện ${LIST_LIMIT} việc đầu trong ${entries.length} việc. Xuất Excel hoặc CSV để có đủ.` : undefined,
+    note: shown.length < entries.length ? `Chỉ hiện ${shown.length} việc đầu trong ${entries.length} việc. Xuất Excel hoặc CSV để có đủ.` : undefined,
     columns: [
       { key: 'code', label: 'Mã', width: 11 },
       { key: 'title', label: 'Công việc', width: 40, wrap: true },

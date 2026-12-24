@@ -166,12 +166,12 @@ export class ReportCenterService {
   /* ------------------------------------------------------------------ chạy và xuất */
 
   async run(actor: WorkspaceActor, rawKey: string, params: ReportCenterParams, accessToken?: string): Promise<ReportDocument> {
-    return this.compose(actor, rawKey, params, accessToken, false);
+    return this.compose(actor, rawKey, params, accessToken, ITEM_LIST_LIMITS.screen);
   }
 
-  private async compose(actor: WorkspaceActor, rawKey: string, params: ReportCenterParams, accessToken: string | undefined, fullLists: boolean): Promise<ReportDocument> {
+  private async compose(actor: WorkspaceActor, rawKey: string, params: ReportCenterParams, accessToken: string | undefined, itemListLimit: number): Promise<ReportDocument> {
     const key = await this.authorize(actor, rawKey);
-    const context = await this.withTimeout(this.build(actor, key, params, accessToken, fullLists));
+    const context = await this.withTimeout(this.build(actor, key, params, accessToken, itemListLimit));
     return REPORT_BUILDERS[key](context);
   }
 
@@ -188,7 +188,7 @@ export class ReportCenterService {
     }
     const format = REPORT_EXPORT_FORMATS.find((candidate) => candidate === rawFormat);
     if (!format) throw new WorkspaceValidationError('Định dạng xuất phải là xlsx, pdf, docx hoặc csv.');
-    const document = omitReportFields(await this.compose(actor, rawKey, params, accessToken, DATA_FORMATS.has(format)), parseHiddenFields(params.hide));
+    const document = omitReportFields(await this.compose(actor, rawKey, params, accessToken, ITEM_LIST_LIMITS[format]), parseHiddenFields(params.hide));
     if (document.blocks.length === 0) throw new WorkspaceValidationError('Hãy chọn ít nhất một nội dung để xuất.');
     const body = await this.renderers[format](document);
     await recordWorkspaceAudit(this.store, actor.tenantId, {
@@ -274,7 +274,7 @@ export class ReportCenterService {
     return { params, from: from ?? (to ? addDays(to, -30) : fallback.from), to: to ?? (from ? addDays(from, 30) : fallback.to), hasPeriod };
   }
 
-  private async build(actor: WorkspaceActor, key: ReportCenterKey, raw: ReportCenterParams, accessToken: string | undefined, fullLists: boolean): Promise<ReportContext> {
+  private async build(actor: WorkspaceActor, key: ReportCenterKey, raw: ReportCenterParams, accessToken: string | undefined, itemListLimit: number): Promise<ReportContext> {
     const item = catalogItem(key);
     const needs = NEEDS[key];
     const todayNow = this.now();
@@ -350,7 +350,7 @@ export class ReportCenterService {
       data: { ...data, projects },
       moneyVisible: (projectId) => visibleMoney.has(projectId),
       notices,
-      fullLists,
+      itemListLimit,
       filters,
     };
   }
@@ -481,8 +481,8 @@ function cleanViewers(value: unknown): ReportCenterViewers {
   return (REPORT_CENTER_VIEWERS as readonly unknown[]).includes(value) ? (value as ReportCenterViewers) : 'default';
 }
 
-/** Tệp để lọc, tính tiếp: in đủ dòng. Các định dạng còn lại là bản giấy. */
-const DATA_FORMATS: ReadonlySet<ReportExportFormat> = new Set(['xlsx', 'csv']);
+/** Danh sách công việc: màn hình gọn, bản giấy vài trang, tệp để lọc và tính tiếp thì đủ dòng. */
+const ITEM_LIST_LIMITS: Readonly<Record<ReportExportFormat | 'screen', number>> = { screen: 40, pdf: 100, docx: 100, xlsx: Infinity, csv: Infinity };
 
 const CONTENT_TYPES: Readonly<Record<ReportExportFormat, string>> = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

@@ -97,8 +97,8 @@ export interface ReportContext {
   readonly moneyVisible: (projectId: string) => boolean;
   /** Lưu ý hiện đầu báo cáo; builder và service cùng thêm vào. */
   readonly notices: string[];
-  /** Bảng dài in đủ dòng (Excel, CSV) hay chỉ phần đầu kèm ghi chú (màn hình, bản giấy). */
-  readonly fullLists: boolean;
+  /** Số dòng tối đa của bảng Danh sách công việc; vượt thì cắt và ghi tổng số. */
+  readonly itemListLimit: number;
   /** Mô tả điều kiện lọc đã áp (nhãn, giá trị) để in ở đầu tệp. */
   readonly filters: { label: string; value: string }[];
 }

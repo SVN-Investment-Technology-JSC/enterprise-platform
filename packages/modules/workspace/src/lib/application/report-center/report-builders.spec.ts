@@ -284,18 +284,20 @@ describe('Báo cáo chi tiết một dự án: Danh sách công việc', () => {
   const make = (id: string, over: Partial<RcWorkItem> = {}): RcWorkItem => ({
     ...sample, id, code: id, title: `Việc ${id}`, parentId: null, status: 'todo', plannedStart: '2026-12-01', plannedEnd: '2026-12-31', participantIds: [], ...over,
   });
-  const list = (items: readonly RcWorkItem[], fullLists = false) => {
-    const doc = REPORT_BUILDERS['project-detail']({ ...base, notices: [], fullLists, data: { ...base.data, items } });
+  const list = (items: readonly RcWorkItem[], itemListLimit = 40) => {
+    const doc = REPORT_BUILDERS['project-detail']({ ...base, notices: [], itemListLimit, data: { ...base.data, items } });
     return { doc, block: table(doc, 'Danh sách công việc') };
   };
   const many = (count: number) => Array.from({ length: count }, (_, index) => make(`V${String(index).padStart(3, '0')}`));
 
-  it('màn hình và bản giấy hiện 40 việc đầu kèm tổng số; bản dữ liệu đủ dòng và khớp chỉ số Công việc', () => {
+  it('vượt giới hạn dòng thì hiện phần đầu kèm tổng số; bản dữ liệu đủ dòng và khớp chỉ số Công việc', () => {
     expect(list(many(40)).block).toMatchObject({ note: undefined });
     const cut = list(many(41)).block;
     expect(cut.rows).toHaveLength(40);
     expect(cut.note).toBe('Chỉ hiện 40 việc đầu trong 41 việc. Xuất Excel hoặc CSV để có đủ.');
-    const full = list([...many(41), make('HUY', { status: 'cancelled' })], true);
+    expect(list(many(100), 100).block.note).toBeUndefined();
+    expect(list(many(101), 100).block.note).toBe('Chỉ hiện 100 việc đầu trong 101 việc. Xuất Excel hoặc CSV để có đủ.');
+    const full = list([...many(41), make('HUY', { status: 'cancelled' })], Infinity);
     expect(full.block.note).toBeUndefined();
     expect(full.block.rows).toHaveLength(41);
     expect(kpi(full.doc, 'Công việc').value).toBe(41);

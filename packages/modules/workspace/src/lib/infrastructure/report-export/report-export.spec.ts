@@ -301,13 +301,13 @@ describe('xuất nội dung đã chọn', () => {
 
 describe('bảng Danh sách công việc', () => {
   const PORTRAIT = 595.28 - 34 * 2;
-  const context = fixtureContext('project-detail', { projectIds: ['p-1'], params: { projectId: 'p-1' }, fullLists: true });
+  const context = fixtureContext('project-detail', { projectIds: ['p-1'], params: { projectId: 'p-1' }, itemListLimit: Infinity });
   const items = Array.from({ length: 60 }, (_, index) => ({
     ...(context.data.items.find((item) => item.itemType === 'task') as (typeof context.data.items)[number]),
     id: `w-${index}`, code: `W${String(index).padStart(2, '0')}`, title: index === 0 ? '=1+1' : `Kiểm định cầu trục số ${index}`,
     plannedStart: '2026-12-01', plannedEnd: '2026-12-20', estimateHours: 8,
   }));
-  const long = (fullLists = true) => REPORT_BUILDERS['project-detail']({ ...context, notices: [], fullLists, data: { ...context.data, items } });
+  const long = (itemListLimit = Infinity) => REPORT_BUILDERS['project-detail']({ ...context, notices: [], itemListLimit, data: { ...context.data, items } });
   const listOf = (doc: ReportDocument) => doc.blocks.find((block) => block.type === 'table' && block.title === 'Danh sách công việc') as TableBlock;
   const without = (...keys: string[]) => listOf(omitReportFields(long(), new Set(keys.map((key) => `table-danh-sach-cong-viec.${key}`))));
 
@@ -332,12 +332,12 @@ describe('bảng Danh sách công việc', () => {
   });
 
   it('bản giấy: lược cột phụ tới khi vừa trang và ghi tên cột bị lược', async () => {
-    const fitted = fitPaperTable(listOf(long(false)), PORTRAIT);
+    const fitted = fitPaperTable(listOf(long(40)), PORTRAIT);
     const labels = fitted.columns.map((column) => column.label);
     expect(labels).toEqual(expect.arrayContaining(['Mã', 'Công việc', 'Người phụ trách', 'Trạng thái', 'Bắt đầu kế hoạch', 'Kết thúc kế hoạch', 'Tiến độ', 'Trễ']));
     expect(fitted.columns.reduce((sum, column) => sum + minWidthOf(column, paperFontSize(labels.length)), 0)).toBeLessThanOrEqual(PORTRAIT);
     expect(fitted.note).toMatch(/^Chỉ hiện 40 việc đầu trong 60 việc\..* Không đủ chỗ in các cột: .*Giờ ước tính\. Xuất Excel để có đủ\.$/);
-    expect((await renderReportPdf(long(false))).subarray(0, 5).toString()).toBe('%PDF-');
+    expect((await renderReportPdf(long(40))).subarray(0, 5).toString()).toBe('%PDF-');
   });
 
   it('bản giấy: đã bỏ bớt cột nên vừa trang thì giữ mọi cột đã chọn', () => {

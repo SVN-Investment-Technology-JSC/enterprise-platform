@@ -25,7 +25,7 @@ Hợp đồng kiểu dữ liệu: `packages/contracts/workspace/src/lib/report-c
 
 Báo cáo chi tiết một dự án gồm: chỉ số chính, thông tin chung (khách hàng, hợp đồng, thời gian, người phụ trách), tiến độ theo giai đoạn, danh sách công việc, sơ đồ Gantt tóm tắt và mốc, việc theo trạng thái, thành viên và khối lượng, việc quá hạn và rủi ro, tài chính dự án (hợp đồng, đã thu, còn phải thu, ngân sách, chi phí thực tế, dự kiến, lãi gộp ước tính, thu chi gần đây), vật tư đã xuất kho cho dự án, hồ sơ quy trình liên quan và trạng thái, hồ sơ liên quan ở module khác, số tài liệu, hoạt động gần đây.
 
-Bảng **Danh sách công việc** có mọi giai đoạn, việc, mốc ở mọi cấp, trừ việc đã huỷ. Màn hình, PDF và Word hiện 40 việc đầu kèm tổng số; Excel và CSV đủ dòng. PDF và Word tự bỏ các cột có `paperOptional` khi bảng không vừa bề ngang trang và ghi tên cột bị bỏ dưới bảng.
+Bảng **Danh sách công việc** có mọi giai đoạn, việc, mốc ở mọi cấp, trừ việc đã huỷ. Màn hình hiện 40 việc đầu, PDF và Word 100 việc đầu, kèm tổng số; Excel và CSV đủ dòng. PDF và Word tự bỏ các cột có `paperOptional` khi bảng không vừa bề ngang trang và ghi tên cột bị bỏ dưới bảng.
 
 ## Ai xem được gì
 
