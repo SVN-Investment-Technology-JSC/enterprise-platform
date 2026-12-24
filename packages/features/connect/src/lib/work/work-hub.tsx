@@ -11,6 +11,7 @@ import {
 } from '@enterprise-platform/contracts-connect';
 import { Search } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { ConnectCardIcon } from '../erp-card';
 import ui from '../ui.module.css';
 import { workApi, type WorkApi } from './work-api';
 import { useWorkCapabilities, useWorkLinksVersion } from './work-state';
@@ -82,7 +83,7 @@ export function WorkHub({ onOpen, api = workApi }: { readonly onOpen: (link: Con
         {page && rows.length === 0 ? <div className={ui.empty}>{q ? 'Không tìm thấy' : 'Chưa có bản ghi nào tạo từ chat'}</div> : null}
         {rows.map((link) => (
           <button key={link.id} type="button" className={css.hubRow} onClick={() => onOpen(link)} title={link.customerName ? `Khách: ${link.customerName}` : undefined}>
-            <span className={css.hubIcon} aria-hidden="true">{link.icon}</span>
+            <span className={css.hubIcon} aria-hidden="true"><ConnectCardIcon name={link.icon} /></span>
             <span className={css.hubText}>
               <b>{link.code ? `${link.code} ` : ''}{link.title}</b>
               <span>{workLinkSubtitle(link) || (link.customerName ?? '')}</span>

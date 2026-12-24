@@ -3,6 +3,7 @@
 import { CONNECT_WORK_KIND_INFO, CONNECT_WORK_KINDS, type ConnectWorkKind, type ConnectWorkLinkView } from '@enterprise-platform/contracts-connect';
 import { ChatInfoSection } from '@enterprise-platform/feature-chat';
 import { useEffect, useState, type ReactNode } from 'react';
+import { ConnectCardIcon } from '../erp-card';
 import { workApi, type WorkApi } from './work-api';
 import { WorkDialog } from './work-dialog';
 import { useWorkCapabilities, useWorkLinksVersion } from './work-state';
@@ -43,7 +44,7 @@ export function WorkTicketSection({ conversationId, onOpenConversation, api = wo
     <>
       {counts.length ? (
         <div className={css.counts}>
-          {counts.map((c) => <span key={c.kind}>{CONNECT_WORK_KIND_INFO[c.kind].icon} {c.kind === 'maintenance' || c.kind === 'support' ? 'Ticket' : CONNECT_WORK_KIND_INFO[c.kind].chip}: {c.n}</span>)}
+          {counts.map((c) => <span key={c.kind}><ConnectCardIcon name={CONNECT_WORK_KIND_INFO[c.kind].icon} /> {c.kind === 'maintenance' || c.kind === 'support' ? 'Ticket' : CONNECT_WORK_KIND_INFO[c.kind].chip}: {c.n}</span>)}
         </div>
       ) : null}
       <WorkLinkChips
