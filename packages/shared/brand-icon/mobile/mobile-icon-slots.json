@@ -1,0 +1,501 @@
+{
+  "version": 1,
+  "slots": [
+    {
+      "id": "brand.logo",
+      "kind": "shared"
+    },
+    {
+      "id": "dashboard.approvals",
+      "kind": "shared"
+    },
+    {
+      "id": "dashboard.maintenance-incidents",
+      "kind": "shared"
+    },
+    {
+      "id": "dashboard.procedure-tasks",
+      "kind": "shared"
+    },
+    {
+      "id": "header.assistant",
+      "kind": "shared"
+    },
+    {
+      "id": "header.notifications",
+      "kind": "shared"
+    },
+    {
+      "id": "mobile.account.support",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.chat.customers",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.chat.internal",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.chat.work",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.connect.customers",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.connect.inbox",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.connect.invite",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.connect.settings",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.correspondence.overview",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.correspondence.reports",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.crm.customers",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.crm.overview",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.crm.reports",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.crm.settings",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.finance.overview",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.finance.reports",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.home.attention",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.home.metric-apps",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.home.metric-users",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.hrm.dashboard",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.hrm.employees",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.hrm.my-leave",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.hrm.punch",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.inventory.overview",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.inventory.reports",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.mail.archive",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.mail.drafts",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.mail.folder",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.mail.inbox",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.mail.junk",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.mail.sent",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.mail.trash",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.mail.unified",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.maintenance.overview",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.notification.identity",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.procedure.overview",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.social.directory",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.social.pending",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.social.scheduled",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.social.wall",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.workspace.customers",
+      "kind": "mobile"
+    },
+    {
+      "id": "mobile.workspace.reports",
+      "kind": "mobile"
+    },
+    {
+      "id": "module.assistant",
+      "kind": "shared"
+    },
+    {
+      "id": "module.calendar",
+      "kind": "shared"
+    },
+    {
+      "id": "module.chat",
+      "kind": "shared"
+    },
+    {
+      "id": "module.correspondence",
+      "kind": "shared"
+    },
+    {
+      "id": "module.crm",
+      "kind": "shared"
+    },
+    {
+      "id": "module.finance",
+      "kind": "shared"
+    },
+    {
+      "id": "module.hrm",
+      "kind": "shared"
+    },
+    {
+      "id": "module.inventory",
+      "kind": "shared"
+    },
+    {
+      "id": "module.mail",
+      "kind": "shared"
+    },
+    {
+      "id": "module.maintenance",
+      "kind": "shared"
+    },
+    {
+      "id": "module.procedure",
+      "kind": "shared"
+    },
+    {
+      "id": "module.report",
+      "kind": "shared"
+    },
+    {
+      "id": "module.shared",
+      "kind": "shared"
+    },
+    {
+      "id": "module.social",
+      "kind": "shared"
+    },
+    {
+      "id": "module.workspace",
+      "kind": "shared"
+    },
+    {
+      "id": "nav.account",
+      "kind": "shared"
+    },
+    {
+      "id": "nav.appearance",
+      "kind": "shared"
+    },
+    {
+      "id": "nav.applications",
+      "kind": "shared"
+    },
+    {
+      "id": "nav.authorization",
+      "kind": "shared"
+    },
+    {
+      "id": "nav.dashboard",
+      "kind": "shared"
+    },
+    {
+      "id": "nav.organization",
+      "kind": "shared"
+    },
+    {
+      "id": "nav.users",
+      "kind": "shared"
+    },
+    {
+      "id": "notification.finance",
+      "kind": "shared"
+    },
+    {
+      "id": "notification.hrm",
+      "kind": "shared"
+    },
+    {
+      "id": "notification.inventory",
+      "kind": "shared"
+    },
+    {
+      "id": "notification.maintenance",
+      "kind": "shared"
+    },
+    {
+      "id": "notification.procedure",
+      "kind": "shared"
+    },
+    {
+      "id": "notification.social",
+      "kind": "shared"
+    },
+    {
+      "id": "notification.workspace",
+      "kind": "shared"
+    },
+    {
+      "id": "shell.home",
+      "kind": "shared"
+    },
+    {
+      "id": "shell.logout",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.correspondence.archive",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.correspondence.incoming",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.correspondence.mine",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.correspondence.outgoing",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.correspondence.tracking",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.crm.activities",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.crm.contracts",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.crm.leads",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.crm.opportunities",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.crm.orders",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.crm.quotes",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.crm.receivables",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.crm.tasks",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.crm.warranty",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.finance.accounts",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.finance.payments",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.finance.receipts",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.finance.transfers",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.hrm.approvals",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.hrm.attendance-monitor",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.hrm.leave",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.hrm.my-work",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.hrm.payroll",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.hrm.profile",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.hrm.requests",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.hrm.timekeeping",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.inventory.assets-tree",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.inventory.custody",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.inventory.stock",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.maintenance.history",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.maintenance.matrix",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.maintenance.occurrences",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.maintenance.schedules",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.procedure.raci",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.procedure.workspace",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.shared.library",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.shared.nas",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.social.birthday",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.social.feed",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.social.groups",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.social.saved",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.workspace.documents",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.workspace.my-work",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.workspace.projects",
+      "kind": "shared"
+    },
+    {
+      "id": "sidebar.workspace.tasks",
+      "kind": "shared"
+    }
+  ]
+}
