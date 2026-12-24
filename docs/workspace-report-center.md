@@ -114,3 +114,17 @@ Module đó chưa bật, người xem không có quyền hoặc không trả l�
 
 - Logic: `report-metrics.spec.ts`, `report-builders.spec.ts`, `report-center.service.spec.ts`; xuất tệp: `report-export.spec.ts` (đọc lại workbook, kiểm PDF có font nhúng và bảng ánh xạ ký tự tiếng Việt, đọc chữ bằng `pdftotext` nếu máy có); SQL thật: `postgres-report-center.integration.spec.ts` (chạy khi có `WORKSPACE_TEST_ADMIN_URL`, PostgreSQL cục bộ dùng một lần).
 - Jest của `module-workspace` đổi `transformIgnorePatterns` để chuyển `fontkit` (chỉ có bản ESM, do `pdfkit` kéo theo) sang CommonJS; chạy thật trên Node 24 thì `pdfkit` nạp bình thường.
+
+## Xuất tệp Báo cáo chuẩn và báo cáo riêng
+
+Tab **Báo cáo chuẩn** và báo cáo riêng theo tenant (`docs/workspace-custom-reports.md`) dùng chung bộ dựng tệp, quyền `workspace.report.export` và nhật ký `report.export` với Trung tâm báo cáo (`exportReportFile`). `ReportFileService` đổi số liệu của chúng sang `ReportDocument`.
+
+| API | Việc |
+|---|---|
+| `GET /v1/report-files/standard/sections` | Các phần, trường để chọn; tham số như `GET /v1/reports` |
+| `GET /v1/report-files/standard/export` | Tệp báo cáo chuẩn; thêm `format` và `hide` |
+| `GET /v1/report-files/custom/:key/export` | Tệp báo cáo riêng; tham số như `GET /v1/custom-reports/:key`, thêm `format` và `hide` |
+
+- PDF, Word: mỗi bảng tối đa 100 dòng, ô chữ quá dài bị rút gọn, có ghi chú. Excel, CSV: đủ dòng, mỗi danh sách việc tối đa 5.000.
+- Báo cáo chuẩn: Chọn nội dung chỉ áp cho tệp. Báo cáo riêng: áp cho cả màn hình và tệp.
+- Nút Xuất Excel của báo cáo riêng dựng tệp ở trình duyệt để giữ đúng form mẫu của công ty, nên không qua kiểm quyền và nhật ký ở server; web chỉ ẩn nút khi thiếu quyền.

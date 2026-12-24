@@ -105,6 +105,7 @@ import type {
   ReportCenterSettingsView,
   ReportDocument,
   ReportExportFormat,
+  ReportSection,
   SaveReportCenterSettingsRequest,
   CustomReportListItem,
   CustomReportParams,
@@ -1185,6 +1186,16 @@ const reportQuery = (params: ReportParams) => {
   return query;
 };
 
+/** Các phần, trường của báo cáo chuẩn để chọn nội dung xuất. */
+export const loadStandardReportSections = async (params: ReportParams) =>
+  (await request<{ sections: readonly ReportSection[] }>(`/report-files/standard/sections?${reportQuery(params)}`, { cache: 'no-store' })).sections;
+
+/** Tệp báo cáo chuẩn, cùng kỳ và bộ lọc với màn hình; `hidden` là các phần, trường không đưa vào tệp. */
+export const fetchStandardReportFile = (params: ReportParams, hidden: ReadonlySet<string>, format: ReportExportFormat) => {
+  const query = reportQuery(params);
+  return fetchReportFile(`/report-files/standard/export?${withExportOptions(query, hidden, format)}`, format);
+};
+
 export const loadReports = (params: ReportParams = {}) => {
   const query = reportQuery(params);
   const suffix = query.toString() ? `?${query}` : '';
@@ -1403,7 +1414,7 @@ export const saveLabelSettings = (body: SaveWorkspaceLabelSettingsRequest) =>
 export const loadCustomReports = async () =>
   (await request<{ items: readonly CustomReportListItem[] }>('/custom-reports', { cache: 'no-store' })).items;
 
-export const loadCustomReport = (key: string, params: CustomReportParams = {}) => {
+const customReportQuery = (params: CustomReportParams) => {
   const query = new URLSearchParams();
   if (params.from) query.set('from', params.from);
   if (params.to) query.set('to', params.to);
@@ -1414,6 +1425,15 @@ export const loadCustomReport = (key: string, params: CustomReportParams = {}) =
   if (params.projectFrom) query.set('projectFrom', params.projectFrom);
   if (params.projectTo) query.set('projectTo', params.projectTo);
   if (params.userId) query.set('userId', params.userId);
+  return query;
+};
+
+/** Tệp PDF, Word của báo cáo riêng (Excel dựng ở trình duyệt theo form mẫu của công ty). */
+export const fetchCustomReportFile = (key: string, params: CustomReportParams, hidden: ReadonlySet<string>, format: ReportExportFormat) =>
+  fetchReportFile(`/report-files/custom/${encodeURIComponent(key)}/export?${withExportOptions(customReportQuery(params), hidden, format)}`, format);
+
+export const loadCustomReport = (key: string, params: CustomReportParams = {}) => {
+  const query = customReportQuery(params);
   const suffix = query.toString() ? `?${query}` : '';
   return request<CustomReportDocument>(`/custom-reports/${encodeURIComponent(key)}${suffix}`, { cache: 'no-store' });
 };
@@ -1449,14 +1469,17 @@ export const saveReportCenterSettings = (body: SaveReportCenterSettingsRequest) 
   request<ReportCenterSettingsView>('/report-center/settings', { method: 'PUT', body: JSON.stringify(body) });
 
 /** Tải tệp báo cáo (xlsx, pdf, docx, csv) từ server: trả nội dung và tên tệp do server đặt (`Content-Disposition`). */
-export async function fetchReportCenterFile(
-  key: string,
-  params: ReportCenterParams,
-  format: ReportExportFormat,
-): Promise<{ readonly blob: Blob; readonly fileName: string }> {
-  const response = await authFetch(`${API}/report-center/reports/${encodeURIComponent(key)}/export${reportCenterQuery(params, { format })}`, {
-    cache: 'no-store',
-  });
+export const fetchReportCenterFile = (key: string, params: ReportCenterParams, format: ReportExportFormat) =>
+  fetchReportFile(`/report-center/reports/${encodeURIComponent(key)}/export${reportCenterQuery(params, { format })}`, format);
+
+function withExportOptions(query: URLSearchParams, hidden: ReadonlySet<string>, format: ReportExportFormat): URLSearchParams {
+  if (hidden.size > 0) query.set('hide', [...hidden].join(','));
+  query.set('format', format);
+  return query;
+}
+
+async function fetchReportFile(path: string, format: ReportExportFormat): Promise<{ readonly blob: Blob; readonly fileName: string }> {
+  const response = await authFetch(`${API}${path}`, { cache: 'no-store' });
   if (response.status === 401) {
     if (redirectOnUnauthenticated) window.location.assign('/');
     throw new Error('unauthenticated');

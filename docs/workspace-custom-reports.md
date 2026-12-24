@@ -1,6 +1,6 @@
 # Báo cáo riêng theo tenant (Dự án & Công việc → Báo cáo)
 
-> Bộ báo cáo dựng sẵn dùng chung cho mọi tenant (12 báo cáo theo đối tượng, xuất Excel, PDF, CSV) nằm ở **Trung tâm báo cáo**: xem `docs/workspace-report-center.md`. Tài liệu này chỉ nói về báo cáo RIÊNG của từng công ty.
+> Bộ báo cáo dựng sẵn dùng chung cho mọi tenant (12 báo cáo theo đối tượng, xuất Excel, PDF, Word, CSV) nằm ở **Trung tâm báo cáo**: xem `docs/workspace-report-center.md`. Tài liệu này chỉ nói về báo cáo RIÊNG của từng công ty.
 
 Mỗi công ty có báo cáo dự án khác nhau. Thay vì cài cứng "nếu là công ty X", khung này tách ba việc, mỗi việc một người quyết:
 
@@ -75,6 +75,7 @@ Các ô lọc khác: dự án, phân loại dự án (`project_type`, cùng đư
 - **Phạm vi:** quản trị tenant, người giữ quyền **`workspace.report.all`** (xem mục dưới) hoặc `workspace.project.admin` thấy và xuất **toàn bộ dự án**; người quản lý/chủ nhiệm thấy dự án mình phụ trách; thành viên thường chỉ thấy tin của chính mình trong dự án mình tham gia. Dòng đầu của phần điều kiện (cũng nằm trong tệp Excel) ghi rõ "Phạm vi: …" để biết tệp là toàn bộ hay một phần. Báo cáo này **lấy cả dự án đã huỷ** (chọn trạng thái Hủy để xem), báo cáo chuẩn thì không.
 - **Giá trị hợp đồng theo quyền tài chính** (cùng luật danh sách dự án): quản trị tenant / quản trị dự án thấy mọi dự án; người khác chỉ thấy giá trị của dự án mình là chủ nhiệm hoặc quản lý, dự án khác để trống; tenant chặn `workspace.finance.read` thì không thấy. Không thấy giá trị dự án nào trong bảng thì **bỏ hẳn cột** (trên màn hình lẫn Excel). `workspace.report.all` không kéo theo quyền xem tiền.
 - **Tên người, phòng ban:** người tạo / nhân viên báo cáo lấy tên từ danh bạ (kể cả người đã nghỉ); "Phòng ban phụ trách" là đơn vị gắn với dự án (`org_unit_id`), để trống nếu dự án chưa gắn. Tên trạng thái theo cài đặt "Trạng thái và ưu tiên" của tenant.
-- **Chọn cột hiển thị:** nút **"Cột hiển thị (n/m)"** trên thanh công cụ mở danh sách tick từng cột (mọi báo cáo riêng đều có, không riêng Savina). Cột tắt biến mất khỏi bảng trên màn hình **và** khỏi tệp Excel (cùng một nguồn nên hai nơi luôn khớp); luôn giữ ít nhất một cột; "Hiện tất cả" để bật lại. Lựa chọn nhớ theo trình duyệt của từng người, riêng từng báo cáo (`localStorage`), không đổi dữ liệu trên server.
+- **Chọn nội dung:** nút **"Chọn nội dung"** trên thanh công cụ (mọi báo cáo riêng đều có) bật, tắt từng phần và từng cột, dùng chung hộp chọn với Trung tâm báo cáo. Phần đã bỏ biến mất khỏi màn hình **và** mọi tệp xuất. Lựa chọn nhớ theo trình duyệt của từng người, riêng từng báo cáo (`localStorage`); lựa chọn của nút "Cột hiển thị" trước đây được tự chuyển sang.
+- **PDF, Word:** server dựng qua `GET /v1/report-files/custom/:key/export` (`docs/workspace-report-center.md`), cần quyền `workspace.report.export`, có ghi nhật ký. Mỗi bảng tối đa 100 dòng, nội dung quá dài được rút gọn.
 - **Excel:** đúng một bảng như form mẫu (số liệu phụ trên màn hình không vào tệp). Giá trị hợp đồng là **số thật** định dạng `#,##0`; cột tên dự án, nội dung, phòng ban xuống dòng trong ô, nội dung giữ cả dấu xuống dòng của tin nhắn. Tối đa **5.000 dòng** mỗi lần; nhiều hơn thì cắt và báo thu hẹp bộ lọc.
 - **Chưa làm:** tin nhắn trả lời (reply) được tính như tin thường; không có cột "Dòng tiền".
