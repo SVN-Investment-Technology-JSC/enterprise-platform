@@ -197,3 +197,53 @@ export function fileSafe(text: string): string {
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join('');
 }
+
+/* ------------------------------------------------------------------ bảng trên bản giấy (PDF, Word) */
+
+/** Cỡ chữ (pt) của bảng theo số cột. */
+export const paperFontSize = (columns: number): number => (columns > 10 ? 7 : columns > 7 ? 7.5 : 8);
+
+/** Độ rộng tối thiểu (pt) của một cột để chữ ngày, số, tiền không bị bẻ giữa chừng. */
+export function minWidthOf(column: ReportColumn, size: number): number {
+  const k = size / 8;
+  switch (column.format) {
+    case 'date':
+      return 58 * k;
+    case 'datetime':
+      return 82 * k;
+    case 'money':
+      return 70 * k;
+    case 'days':
+    case 'hours':
+      return 46 * k;
+    case 'percent':
+      return (column.bar ? 84 : 40) * k;
+    case 'number':
+      return 34 * k;
+    default:
+      return column.align === 'center' ? 52 * k : 40 * k;
+  }
+}
+
+/** Bề ngang để cột còn đọc được: như `minWidthOf`, riêng cột chữ được rộng hơn để không bẻ từng âm tiết. */
+function readableWidthOf(column: ReportColumn, size: number): number {
+  const plain = (column.format ?? 'text') === 'text' && column.align !== 'center';
+  const text = !plain ? 0 : column.wrap ? 110 : widthOf(column) > 12 ? 60 : 0;
+  return Math.max(minWidthOf(column, size), (text * size) / 8);
+}
+
+/**
+ * Bảng vừa bề ngang trang giấy (`width`, pt): thiếu chỗ thì bỏ dần cột `paperOptional` từ phải sang và ghi tên các cột đó dưới bảng.
+ * Bảng không khai cột nào `paperOptional` thì giữ nguyên.
+ */
+export function fitPaperTable(block: TableBlock, width: number): TableBlock {
+  const columns = [...block.columns];
+  const dropped: string[] = [];
+  const tooWide = () => columns.reduce((sum, column) => sum + readableWidthOf(column, paperFontSize(columns.length)), 0) > width;
+  for (let index = columns.length - 1; index >= 0 && tooWide(); index--) {
+    if (columns[index]?.paperOptional && columns.length > 1) dropped.unshift(...columns.splice(index, 1).map((column) => column.label));
+  }
+  if (dropped.length === 0) return block;
+  const note = `Không đủ chỗ in các cột: ${dropped.join(', ')}. Xuất Excel để có đủ.`;
+  return { ...block, columns, note: block.note ? `${block.note} ${note}` : note };
+}

@@ -23,6 +23,9 @@ import {
   formatValue,
   rawCell,
   widthOf,
+  minWidthOf,
+  paperFontSize,
+  fitPaperTable,
 } from './report-format.js';
 
 /**
@@ -279,28 +282,6 @@ interface ColumnLayout {
   readonly width: number;
 }
 
-/** Độ rộng tối thiểu (pt) của một cột để chữ ngày, số, tiền không bị bẻ giữa chừng. */
-function minWidthOf(column: ReportColumn, size: number): number {
-  const k = size / 8;
-  switch (column.format) {
-    case 'date':
-      return 58 * k;
-    case 'datetime':
-      return 82 * k;
-    case 'money':
-      return 70 * k;
-    case 'days':
-    case 'hours':
-      return 46 * k;
-    case 'percent':
-      return (column.bar ? 84 : 40) * k;
-    case 'number':
-      return 34 * k;
-    default:
-      return column.align === 'center' ? 52 * k : 40 * k;
-  }
-}
-
 function layoutColumns(columns: readonly ReportColumn[], left: number, width: number, size: number): ColumnLayout[] {
   const weights = columns.map((column) => Math.max(6, Math.min(60, widthOf(column))));
   const sum = weights.reduce((a, b) => a + b, 0);
@@ -327,11 +308,12 @@ function layoutColumns(columns: readonly ReportColumn[], left: number, width: nu
   });
 }
 
-function drawTable(layout: Layout, block: Extract<ReportBlock, { type: 'table' }>): void {
+function drawTable(layout: Layout, source: Extract<ReportBlock, { type: 'table' }>): void {
   const { doc } = layout;
+  const block = fitPaperTable(source, layout.width);
   heading(layout, block.title, 110);
   const columns = block.columns;
-  const size = columns.length > 10 ? 7 : columns.length > 7 ? 7.5 : 8;
+  const size = paperFontSize(columns.length);
   const padX = 4;
   const padY = 3.5;
   const cols = layoutColumns(columns, layout.left, layout.width, size);

@@ -7,7 +7,7 @@ import { omitReportFields, reportSections, type ReportDocument } from '@enterpri
 import ExcelJS from 'exceljs';
 import { REPORT_BUILDERS } from '../../application/report-center/report-center.service.js';
 import { fixtureContext } from '../../application/report-center/report-center.fixtures.js';
-import { formatDecimal, formatInteger, formatMoneyCompact, formatValue, sheetName, fileSafe } from './report-format.js';
+import { formatDecimal, formatInteger, formatMoneyCompact, formatValue, sheetName, fileSafe, fitPaperTable, minWidthOf, paperFontSize, type TableBlock } from './report-format.js';
 import { renderReportCsv, renderReportPdf, renderReportXlsx } from './index.js';
 import { kpisPerRow } from './report-pdf.js';
 
@@ -297,5 +297,58 @@ describe('xuất nội dung đã chọn', () => {
     expect(cells).not.toContain('Thông tin chung');
     expect(cells).toContain('Chi tiết giai đoạn');
     expect(cells).toContain('Chỉ số chính');
+  });
+});
+
+describe('bảng Danh sách công việc', () => {
+  const PORTRAIT = 595.28 - 34 * 2;
+  const context = fixtureContext('project-detail', { projectIds: ['p-1'], params: { projectId: 'p-1' }, fullLists: true });
+  const items = Array.from({ length: 60 }, (_, index) => ({
+    ...(context.data.items.find((item) => item.itemType === 'task') as (typeof context.data.items)[number]),
+    id: `w-${index}`, code: `W${String(index).padStart(2, '0')}`, title: index === 0 ? '=1+1' : `Kiểm định cầu trục số ${index}`,
+    plannedStart: '2026-12-01', plannedEnd: '2026-12-20', estimateHours: 8,
+  }));
+  const long = (fullLists = true) => REPORT_BUILDERS['project-detail']({ ...context, notices: [], fullLists, data: { ...context.data, items } });
+  const listOf = (doc: ReportDocument) => doc.blocks.find((block) => block.type === 'table' && block.title === 'Danh sách công việc') as TableBlock;
+  const without = (...keys: string[]) => listOf(omitReportFields(long(), new Set(keys.map((key) => `table-danh-sach-cong-viec.${key}`))));
+
+  it('Excel: sheet riêng đủ dòng, có bộ lọc; ngày, số đúng kiểu; tên bắt đầu bằng = vẫn là chữ', async () => {
+    const sheet = (await load(long())).getWorksheet('Danh sách công việc');
+    if (!sheet) throw new Error('Thiếu sheet');
+    let header = 0;
+    sheet.eachRow((row, index) => { if (row.getCell(1).text === 'Mã') header = index; });
+    expect(sheet.autoFilter).toBeTruthy();
+    const row = sheet.getRow(header + 1);
+    expect(sheet.getRow(header + 60).getCell(1).text).toBe('W59');
+    expect(row.getCell(2).type).toBe(ExcelJS.ValueType.String);
+    expect(row.getCell(2).value).toBe('=1+1');
+    expect(row.getCell(9).value).toEqual(new Date('2026-12-01T00:00:00.000Z'));
+    expect(row.getCell(15).value).toBe(8);
+  });
+
+  it('CSV: đủ dòng, chặn công thức', () => {
+    const lines = renderReportCsv(long()).toString('utf8').split('\r\n');
+    expect(lines.filter((line) => /^W\d\d;/.test(line))).toHaveLength(60);
+    expect(lines.find((line) => line.startsWith('W00;'))).toContain(";'=1+1;");
+  });
+
+  it('bản giấy: lược cột phụ tới khi vừa trang và ghi tên cột bị lược', async () => {
+    const fitted = fitPaperTable(listOf(long(false)), PORTRAIT);
+    const labels = fitted.columns.map((column) => column.label);
+    expect(labels).toEqual(expect.arrayContaining(['Mã', 'Công việc', 'Người phụ trách', 'Trạng thái', 'Bắt đầu kế hoạch', 'Kết thúc kế hoạch', 'Tiến độ', 'Trễ']));
+    expect(fitted.columns.reduce((sum, column) => sum + minWidthOf(column, paperFontSize(labels.length)), 0)).toBeLessThanOrEqual(PORTRAIT);
+    expect(fitted.note).toMatch(/^Chỉ hiện 40 việc đầu trong 60 việc\..* Không đủ chỗ in các cột: .*Giờ ước tính\. Xuất Excel để có đủ\.$/);
+    expect((await renderReportPdf(long(false))).subarray(0, 5).toString()).toBe('%PDF-');
+  });
+
+  it('bản giấy: đã bỏ bớt cột nên vừa trang thì giữ mọi cột đã chọn', () => {
+    const picked = without('actualstart', 'actualend', 'phase', 'co', 'priority', 'late', 'type');
+    expect(picked.columns).toHaveLength(8);
+    expect(fitPaperTable(picked, PORTRAIT)).toBe(picked);
+  });
+
+  it('bản giấy: bảng không khai cột phụ thì giữ nguyên dù chật', () => {
+    const wide = { ...listOf(long()), columns: listOf(long()).columns.map((column) => ({ ...column, paperOptional: undefined })) };
+    expect(fitPaperTable(wide, 200)).toBe(wide);
   });
 });
