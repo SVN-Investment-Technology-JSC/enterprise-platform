@@ -1,10 +1,13 @@
 'use client';
 
-import { OBJECT_APPROVAL_STATUS_LABELS, type ApprovalObjectKind, type ObjectApprovalInfo } from '@enterprise-platform/contracts-crm';
-import { Undo2 } from 'lucide-react';
+import { OBJECT_APPROVAL_STATUS_LABELS, procedureInstanceHref, type ApprovalObjectKind, type ObjectApprovalInfo } from '@enterprise-platform/contracts-crm';
+import { ExternalLink, Undo2 } from 'lucide-react';
+import { useCrm } from '../crm-context';
 import styles from '../sales.module.scss';
+import { crmReturnPath, PROCEDURE_ACTION_LABEL } from '../tasks/tasks.model';
 import { Callout } from '../ui';
 import { ObjectApprovalFlowProgress } from './approval-flow-progress';
+import { ApprovalWaitingText, useObjectApprovalWaiting, waitingNames } from './approval-waiting';
 
 /** Xác nhận bị chặn: đang chờ duyệt, hoặc có luồng Hoạt động mà chưa duyệt xong. */
 export function approvalBlocksConfirm(approval: ObjectApprovalInfo | null | undefined): boolean {
@@ -35,12 +38,21 @@ export function ObjectApprovalCard({
   onSubmit: () => void;
   onWithdraw: () => void;
 }) {
+  const { people } = useCrm();
+  const waiting = useObjectApprovalWaiting(kind, id, approval);
+  const names = waitingNames(waiting, people);
   if (!approval) return null;
   const noun = kind === 'CONTRACT' ? 'hợp đồng' : 'đơn';
   const flow = approval.flowName ? `“${approval.flowName}”` : 'duyệt';
+  // Chính người xem được Quy trình giao duyệt: dẫn thẳng sang hồ sơ, duyệt xong Quy trình quay về đây.
+  const hash = typeof window === 'undefined' ? '' : window.location.hash;
+  const approveHref =
+    waiting?.awaitingMe && approval.instanceId
+      ? procedureInstanceHref(approval.instanceId, crmReturnPath(hash, `#${kind === 'CONTRACT' ? 'contracts' : 'orders'}/${id}`))
+      : undefined;
   const title =
     approval.status === 'PENDING'
-      ? `${OBJECT_APPROVAL_STATUS_LABELS.PENDING}: ${noun} đang được duyệt theo quy trình ${flow}`
+      ? `${approveHref ? 'Chờ bạn duyệt' : OBJECT_APPROVAL_STATUS_LABELS.PENDING}: ${noun} đang được duyệt theo quy trình ${flow}`
       : approval.status === 'APPROVED'
         ? `${OBJECT_APPROVAL_STATUS_LABELS.APPROVED} theo quy trình ${flow}`
         : approval.status === 'REJECTED'
@@ -59,6 +71,11 @@ export function ObjectApprovalCard({
                 Trình duyệt
               </button>
             ) : null}
+            {approveHref ? (
+              <a className={styles.buttonPrimary} href={approveHref}>
+                <ExternalLink size={14} aria-hidden /> {PROCEDURE_ACTION_LABEL}
+              </a>
+            ) : null}
             {approval.status === 'PENDING' && canWrite ? (
               <button type="button" className={styles.buttonGhost} disabled={busy} onClick={onWithdraw}>
                 <Undo2 size={14} /> Thu hồi
@@ -67,9 +84,18 @@ export function ObjectApprovalCard({
           </>
         }
       >
-        {approval.status === 'REJECTED' ? `Sửa ${noun} rồi trình duyệt lại.` : approval.status === 'PENDING' && approval.instanceCode ? `Hồ sơ ${approval.instanceCode}.` : undefined}
+        {waiting && names ? (
+          <p style={{ margin: 0 }}>
+            Đang chờ: <ApprovalWaitingText waiting={waiting} names={names} />.
+          </p>
+        ) : null}
+        {approval.status === 'REJECTED'
+          ? `Sửa ${noun} rồi trình duyệt lại.`
+          : approval.status === 'PENDING'
+            ? [approval.instanceCode ? `Hồ sơ ${approval.instanceCode}.` : '', canWrite ? `Thu hồi lần trình duyệt để sửa ${noun}.` : ''].filter(Boolean).join(' ') || undefined
+            : undefined}
       </Callout>
-      <ObjectApprovalFlowProgress kind={kind} id={id} instanceId={approval.instanceId} status={approval.status} />
+      <ObjectApprovalFlowProgress kind={kind} id={id} instanceId={approval.instanceId} status={approval.status} assignee={names?.short} />
     </div>
   );
 }

@@ -18,10 +18,13 @@ import {
   type RelatedObjectKind,
   type RelatedObjectKindList,
   type RelatedObjectList,
+  type RelatedObjectPlacementList,
   type RelatedObjectPreview,
   type RelatedObjectUnavailableReason,
 } from '@enterprise-platform/contracts-workspace';
 import {
+  ProjectForbiddenError,
+  ProjectNotFoundError,
   WorkItemNotFoundError,
   WorkspaceError,
   WorkspaceValidationError,
@@ -264,6 +267,45 @@ export class RelatedObjectService {
     const access = await this.projects.access(actor, item.projectId);
     const rows = await this.store.listByEntity(actor.tenantId, 'work_item', item.id);
     return this.present(actor, accessToken, access, rows);
+  }
+
+  /**
+   * Tra ngược: dự án, công việc đang gắn một hồ sơ. Dự án người gọi không vào được thì bỏ qua hẳn (không lộ tên hay số
+   * lượng). Không trả gì về hồ sơ gốc nên không cần hỏi module gốc.
+   */
+  async listByObject(actor: WorkspaceActor, kindRaw: unknown, objectIdRaw: unknown): Promise<RelatedObjectPlacementList> {
+    const rows = await this.store.listByObject(actor.tenantId, parseKind(kindRaw), parseObjectId(objectIdRaw));
+    const accesses = new Map<string, ProjectAccess>();
+    await Promise.all(
+      [...new Set(rows.map((row) => row.projectId))].map(async (projectId) => {
+        try {
+          accesses.set(projectId, await this.projects.access(actor, projectId));
+        } catch (error) {
+          if (!(error instanceof ProjectForbiddenError || error instanceof ProjectNotFoundError)) throw error;
+        }
+      }),
+    );
+    return {
+      items: rows.flatMap((row) => {
+        const access = accesses.get(row.projectId);
+        if (!access) return [];
+        return [
+          {
+            id: row.id,
+            entityType: row.entityType,
+            entityId: row.entityId,
+            entityLabel: row.entityLabel,
+            projectId: row.projectId,
+            projectCode: access.project.code,
+            projectName: access.project.name,
+            canRemove: canRemove(actor, access, row),
+            createdBy: row.createdBy,
+            createdByName: row.createdByName,
+            createdAt: row.createdAt,
+          },
+        ];
+      }),
+    };
   }
 
   async linkToProject(

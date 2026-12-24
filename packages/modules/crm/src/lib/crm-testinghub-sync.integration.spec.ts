@@ -296,6 +296,16 @@ integration('Kinh doanh: đồng bộ báo giá với Testinghub (PostgreSQL)', 
     expect(await sync.run(tenantId)).toMatchObject({ sent: 1 });
   });
 
+  it('BE-07: hoàn tác chấp nhận trước lượt gửi thì không gửi; chấp nhận lại thì gửi; đã gửi thì không hoàn tác được', async () => {
+    const accepted = await acceptedQuote();
+    const reopened = await quotes.reopen(nv1, accepted.id, 1, { revision: accepted.version.revision, reason: 'Bấm nhầm' });
+    expect(await sync.run(tenantId)).toMatchObject({ sent: 0 });
+    await quotes.accept(nv1, accepted.id, 1, { revision: reopened.version.revision });
+    expect(await sync.run(tenantId)).toMatchObject({ sent: 1 });
+    const sent = await quotes.get(nv1, accepted.id);
+    await expect(quotes.reopen(nv1, accepted.id, 1, { revision: sent.version.revision, reason: 'Bấm nhầm' })).rejects.toMatchObject({ statusCode: 409 });
+  });
+
   it('phiếu gửi từ ERP đổi trạng thái bên Testinghub: ghi lên báo giá và lịch sử một lần; con trỏ được lưu', async () => {
     const accepted = await acceptedQuote();
     await sync.run(tenantId);

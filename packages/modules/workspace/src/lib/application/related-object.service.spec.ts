@@ -1,4 +1,5 @@
 import type { LinkableObject } from '@enterprise-platform/contracts-integration';
+import { ProjectForbiddenError } from '../domain/workspace.error.js';
 import type { ProjectAccess, ProjectService } from './project.service.js';
 import {
   LinkableCreateRejectedError,
@@ -57,6 +58,9 @@ class MemoryStore implements RelatedObjectStore {
   }
   async listByEntity(_tenant: string, entityType: 'project' | 'work_item', entityId: string) {
     return this.rows.filter((row) => row.entityType === entityType && row.entityId === entityId);
+  }
+  async listByObject(_tenant: string, kind: string, objectId: string) {
+    return this.rows.filter((row) => row.kind === kind && row.objectId === objectId);
   }
   async findById(_tenant: string, id: string) {
     return this.rows.find((row) => row.id === id);
@@ -216,6 +220,52 @@ describe('RelatedObjectService', () => {
     expect(await errorCode(service.linkToWorkItem(actor, TOKEN, 'w-x', { kind: 'crm.contract', objectId: 'c-2' }))).toBe(
       'WORK_ITEM_NOT_FOUND',
     );
+  });
+
+  describe('tra ngược từ hồ sơ (BE-28, 30)', () => {
+    const placed = (id: string, projectId: string, createdBy: string, workItem = false): StoredRelatedObject => ({
+      id,
+      entityType: workItem ? 'work_item' : 'project',
+      entityId: workItem ? 'w-1' : projectId,
+      entityLabel: workItem ? 'CV-1 — Lắp đặt' : undefined,
+      projectId,
+      kind: 'crm.contract',
+      moduleKey: 'crm',
+      objectId: 'c-1',
+      label: 'HD-c-1',
+      launchUrl: '/modules/crm#contracts/c-1',
+      createdBy,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    });
+    const reverse = (access: (projectId: string) => ProjectAccess) => {
+      const store = new MemoryStore();
+      store.rows = [placed('r-1', 'p-1', 'u-1'), placed('r-2', 'p-1', 'u-2', true), placed('r-3', 'p-2', 'u-1')];
+      const projects = { access: async (_actor: unknown, id: string) => access(id) } as unknown as ProjectService;
+      return new RelatedObjectService(store, {} as WorkspaceStore, projects, { all: () => [], get: () => undefined });
+    };
+
+    it('chỉ trả dự án người xem vào được; chỉ gỡ được liên kết của mình', async () => {
+      const service = reverse((id) => {
+        if (id === 'p-2') throw new ProjectForbiddenError();
+        return accessAs('member');
+      });
+      const { items } = await service.listByObject(actor, 'crm.contract', 'c-1');
+      expect(items.map((item) => [item.id, item.projectCode, item.entityLabel, item.canRemove])).toEqual([
+        ['r-1', 'DA-01', undefined, true],
+        ['r-2', 'DA-01', 'CV-1 — Lắp đặt', false],
+      ]);
+      expect(JSON.stringify(items)).not.toContain('p-2');
+    });
+
+    it('lỗi khác lỗi quyền không bị nuốt; loại hoặc id sai thì báo', async () => {
+      const broken = reverse(() => {
+        throw new Error('mất kết nối');
+      });
+      await expect(broken.listByObject(actor, 'crm.contract', 'c-1')).rejects.toThrow('mất kết nối');
+      const service = reverse(() => accessAs('member'));
+      expect(await errorCode(service.listByObject(actor, 'crm', 'c-1'))).toBe('VALIDATION');
+      expect(await errorCode(service.listByObject(actor, 'crm.contract', ''))).toBe('VALIDATION');
+    });
   });
 
   describe('danh sách khi module có vấn đề', () => {

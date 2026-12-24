@@ -329,19 +329,23 @@ export function MaterialPicker({
     >
       <DeviceFields value={device} error={deviceError} onChange={setDevice} />
       <CatalogSearchBar catalog={catalog} />
-      {picked.size ? (
-        <div className={local.pickerBar}>
-          <span>
-            Đã chọn <strong>{picked.size}</strong> mặt hàng
-          </span>
-          <button type="button" className={styles.linkButton} onClick={() => setOnlyPicked((value) => !value)}>
-            {onlyPicked ? 'Hiện kết quả tìm' : 'Chỉ hiện đã chọn'}
-          </button>
-          <button type="button" className={styles.linkButton} onClick={() => update(new Map())}>
-            Bỏ chọn tất cả
-          </button>
-        </div>
-      ) : null}
+      {/* Luôn giữ chỗ: hiện thanh sau khi tick làm bảng tụt xuống, cú bấm kế tiếp trúng nhầm dòng. */}
+      <div className={local.pickerBar}>
+        <span>
+          Đã chọn <strong>{picked.size}</strong> mặt hàng
+        </span>
+        <button
+          type="button"
+          className={styles.linkButton}
+          disabled={!picked.size && !onlyPicked}
+          onClick={() => setOnlyPicked((value) => !value)}
+        >
+          {onlyPicked ? 'Hiện kết quả tìm' : 'Chỉ hiện đã chọn'}
+        </button>
+        <button type="button" className={styles.linkButton} disabled={!picked.size} onClick={() => update(new Map())}>
+          Bỏ chọn tất cả
+        </button>
+      </div>
       <DataTable<CrmCatalogMaterial>
         tableId="crm.quote.material-picker"
         aria-label="Mặt hàng trong danh mục"

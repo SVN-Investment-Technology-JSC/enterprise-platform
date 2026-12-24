@@ -468,4 +468,49 @@ integration('Bán hàng phase 3 C7: thông tin nguồn, PAKD qua Quy trình, vi�
     expect((await quotes.get(nv1, mineQuote.id)).awaitingMyApproval).toBeNull();
     expect((await quotes.get(tn, notMine.id)).awaitingMyApproval).toBeNull();
   });
+
+  it('hợp đồng, đơn bán đang chờ duyệt theo luồng vào Việc cần xử lý; ngoài phạm vi, đã duyệt thì không', async () => {
+    const [contractId, orderId, doneId] = [randomUUID(), randomUUID(), randomUUID()];
+    const [instance, orderInstance] = [randomUUID(), randomUUID()];
+    for (const [id, code] of [[contractId, 'HD-T1'], [doneId, 'HD-T2']]) {
+      await handle.pool.query(
+        `INSERT INTO crm_schema.contracts (id, code, type, customer_id, title, valid_from, value, owner_user_id)
+         VALUES ($1, $2, 'SALE', $3, 'Hợp đồng cáp', '2026-12-01', 5000000, $4)`,
+        [id, code, customerId, NV1],
+      );
+    }
+    await handle.pool.query(
+      `INSERT INTO crm_schema.sales_orders (id, code, source, customer_id, owner_user_id, order_date, total_amount)
+       VALUES ($1, 'DH-T1', 'DIRECT', $2, $3, '2026-12-01', 700000)`,
+      [orderId, customerId, NV1],
+    );
+    const approvals = [
+      ['CONTRACT', contractId, 'PENDING', 'crm_contract_approval', instance],
+      ['CONTRACT', doneId, 'APPROVED', 'crm_contract_approval', randomUUID()],
+      ['ORDER', orderId, 'PENDING', 'crm_order_approval', orderInstance],
+    ];
+    for (const [type, objectId, status, source, instanceId] of approvals) {
+      const approvalId = randomUUID();
+      await handle.pool.query(`INSERT INTO crm_schema.object_approvals (id, object_type, object_id, status, submitted_by) VALUES ($1, $2, $3, $4, $5)`, [approvalId, type, objectId, status, NV1]);
+      await handle.pool.query(
+        `INSERT INTO crm_schema.procedure_links (id, source_type, source_id, definition_id, title, initiated_by, start_idempotency_key, status, instance_id)
+         VALUES ($1, $2, $3, $4, 'Duyệt', $5, $6, 'RUNNING', $7)`,
+        [randomUUID(), source, approvalId, randomUUID(), NV1, `t:${approvalId}`, instanceId],
+      );
+    }
+    procedure.assignees.set(instance, new Set([TN]));
+    procedure.assignees.set(orderInstance, new Set([TN]));
+    const objects = (list: readonly { subjectType?: string; subjectId?: string; amount?: number | null }[]) =>
+      list.filter((task) => task.subjectType === 'CONTRACT' || task.subjectType === 'ORDER').map((task) => [task.subjectType, task.subjectId, task.amount]).sort();
+    const expected = [
+      ['CONTRACT', contractId, 5_000_000],
+      ['ORDER', orderId, 700_000],
+    ];
+    expect(objects((await tasks.myTasks(tn)).awaitingMe)).toEqual(expected);
+    const mine = await tasks.myTasks(nv1);
+    expect(objects(mine.awaitingMe)).toEqual([]);
+    expect(objects(mine.waiting)).toEqual(expected);
+    const outside = await tasks.myTasks(nv3);
+    expect([...objects(outside.awaitingMe), ...objects(outside.waiting)]).toEqual([]);
+  });
 });

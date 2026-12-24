@@ -58,6 +58,13 @@ describe('Thanh tiến trình duyệt trong chi tiết báo giá', () => {
     expect(within(steps).getByText('Kế toán kiểm tra').closest('li')?.getAttribute('aria-current')).toBe('step');
   });
 
+  it('có tên người đang chờ thì dùng thay nhãn của luồng, bước đã xong giữ nguyên', async () => {
+    mockLoad.mockResolvedValue(progress());
+    render(<QuoteApprovalFlowProgress detail={detail()} assignee="Lê Chi" />);
+    expect(await screen.findByText('Đang chờ Lê Chi (Kế toán kiểm tra)')).toBeTruthy();
+    expect(screen.getByText('Trần Bình')).toBeTruthy();
+  });
+
   it('hồ sơ bị từ chối: kết quả "Bị từ chối"', async () => {
     mockLoad.mockResolvedValue(progress({ status: 'rejected', steps: [{ name: 'Tổng giám đốc duyệt', assignee: 'Trần Bình', state: 'rejected' }] }));
     render(<QuoteApprovalFlowProgress detail={detail()} />);

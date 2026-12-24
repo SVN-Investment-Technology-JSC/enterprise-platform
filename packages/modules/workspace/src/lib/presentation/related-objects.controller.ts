@@ -111,6 +111,12 @@ export class RelatedObjectsController {
     );
   }
 
+  /** Tra ngược từ hồ sơ của module khác ra dự án, công việc đang gắn nó (tab "Liên quan" của hợp đồng bán). */
+  @Get('related-objects/by-object')
+  listByObject(@Req() request: WorkspaceRequest, @Query('kind') kind?: string, @Query('objectId') objectId?: string) {
+    return this.execute(() => this.related.listByObject(this.actor(request), kind, objectId));
+  }
+
   @Get('projects/:id/related-objects')
   listForProject(@Req() request: WorkspaceRequest, @Param('id') id: string) {
     return this.execute(() => this.related.listForProject(this.actor(request), accessTokenOf(request), id));

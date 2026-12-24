@@ -3181,6 +3181,7 @@ export interface ExternalReferenceList {
      GET    /v1/related-objects/kinds                 → RelatedObjectKindList
      GET    /v1/related-objects/search?kind=&q=&f.<tham số>=  → RelatedObjectCandidateList (`f.*`: lọc của ô tham chiếu)
      GET    /v1/related-objects/preview?kind=&id=     → RelatedObjectPreview (404 nếu không xem được)
+     GET    /v1/related-objects/by-object?kind=&objectId= → RelatedObjectPlacementList (dự án, công việc đang gắn hồ sơ)
      GET    /v1/projects/:id/related-objects          → RelatedObjectList (cả liên kết của dự án và của mọi công việc)
      GET    /v1/work-items/:id/related-objects        → RelatedObjectList
      POST   /v1/projects/:id/related-objects          ← CreateRelatedObjectRequest → RelatedObject
@@ -3260,6 +3261,28 @@ export interface RelatedObjectList {
   readonly canAdd: boolean;
   /** `true` khi có module không trả lời kịp nên một số dòng chỉ có nhãn đã lưu. */
   readonly degraded: boolean;
+}
+
+/** Một nơi đang gắn hồ sơ (tra ngược từ hồ sơ): dự án, hoặc công việc trong dự án. */
+export interface RelatedObjectPlacement {
+  /** Id của liên kết, dùng để gỡ. */
+  readonly id: string;
+  readonly entityType: 'project' | 'work_item';
+  readonly entityId: string;
+  /** Mã và tên công việc khi liên kết gắn ở công việc. */
+  readonly entityLabel?: string;
+  readonly projectId: string;
+  readonly projectCode: string;
+  readonly projectName: string;
+  readonly canRemove: boolean;
+  readonly createdBy: string;
+  readonly createdByName?: string;
+  readonly createdAt: string;
+}
+
+/** Chỉ gồm dự án người xem vào được; dự án khác bị bỏ qua, không báo số lượng. */
+export interface RelatedObjectPlacementList {
+  readonly items: readonly RelatedObjectPlacement[];
 }
 
 export interface CreateRelatedObjectRequest {

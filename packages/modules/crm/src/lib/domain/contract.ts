@@ -2,6 +2,7 @@ import {
   CONTRACT_STATUS_LABELS,
   CONTRACT_STATUS_TRANSITIONS,
   CONTRACT_STATUSES,
+  contractLineVat,
   type ContractStatus,
 } from '@enterprise-platform/contracts-crm';
 import { CrmConflictError } from './crm.error.js';
@@ -91,6 +92,6 @@ export function contractLineAmount(quantity: number | null, unitPrice: number): 
 export function contractDefaultValue(lines: readonly { lineAmount: number | null; vatRate: number }[]): number {
   return lines.reduce((sum, line) => {
     if (line.lineAmount === null) return sum;
-    return sum + line.lineAmount + roundVnd((line.lineAmount * line.vatRate) / 100);
+    return sum + line.lineAmount + contractLineVat(line.lineAmount, line.vatRate);
   }, 0);
 }

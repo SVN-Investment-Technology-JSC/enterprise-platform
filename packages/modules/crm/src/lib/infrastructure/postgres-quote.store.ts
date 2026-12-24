@@ -58,6 +58,7 @@ import { decodeStoredCustomFields, encodeStoredCustomFields, extraLabelCounts } 
 import { decodeStoredLineExtras, encodeStoredLineExtras } from '../domain/line-extras.js';
 import { formatQuoteCodePattern, parseQuoteCodePattern, QUOTE_CODE_SETTING_KEY } from '../domain/quote-code.js';
 import {
+  assertQuoteReopenable,
   canQuoteSystemTransition,
   formatQuoteCode,
   QUOTE_OPPORTUNITY_LOST_REASON,
@@ -628,6 +629,63 @@ export class PostgresQuoteStore implements QuoteStore {
           [CRM_QUOTE_SOURCE_TYPE, base.versionId],
         );
       }
+    });
+  }
+
+  reopen(tenantId: string, quoteId: string, base: QuoteVersionRef, reason: string, actorId: string): Promise<void> {
+    return this.database.transaction(tenantId, async (client) => {
+      const locked = await lockVersion(client, quoteId, base);
+      const state = (
+        await client.query<{
+          converted: boolean;
+          external: boolean;
+          sent: boolean;
+          semantic: 'OPEN' | 'WON' | 'LOST' | null;
+          other_accepted: boolean;
+        }>(
+          `SELECT q.converted_at IS NOT NULL AS converted, q.external_id IS NOT NULL AS external, v.sent_at IS NOT NULL AS sent,
+                  (SELECT s.semantic FROM crm_schema.opportunities o
+                     JOIN crm_schema.pipeline_stages s ON s.id = o.stage_id WHERE o.id = q.opportunity_id) AS semantic,
+                  EXISTS (SELECT 1 FROM crm_schema.quotes other
+                           WHERE other.opportunity_id = q.opportunity_id AND other.id <> q.id AND other.status = 'ACCEPTED') AS other_accepted
+             FROM crm_schema.quotes q
+             JOIN crm_schema.quote_versions v ON v.id = $2
+            WHERE q.id = $1`,
+          [quoteId, locked.versionId],
+        )
+      ).rows[0];
+      assertQuoteReopenable({
+        status: locked.status,
+        converted: state.converted,
+        external: state.external,
+        sent: state.sent,
+        opportunitySemantic: state.semantic,
+        otherAccepted: state.other_accepted,
+      });
+      // Không đi qua `applyDecision`: lần gửi khách cũ còn nguyên nên giữ ngày gửi, bản chụp bố cục và logo.
+      await client.query(
+        `UPDATE crm_schema.quote_versions
+            SET status = 'SENT', responded_at = NULL,
+                decision_reason = CASE WHEN status = 'DECLINED' THEN NULL ELSE decision_reason END,
+                revision = revision + 1, updated_at = now(), updated_by = $2
+          WHERE id = $1`,
+        [locked.versionId, actorId],
+      );
+      await client.query(
+        `UPDATE crm_schema.quotes SET status = 'SENT', accepted_version = NULL, updated_at = now(), updated_by = $2 WHERE id = $1`,
+        [quoteId, actorId],
+      );
+      await writeAuditLog(client, {
+        entityType: QUOTE_AUDIT_ENTITY,
+        entityId: quoteId,
+        fromStatus: locked.status,
+        toStatus: 'SENT',
+        action: 'reopen',
+        actorId,
+        reason,
+        metadata: { versionNo: locked.versionNo },
+      });
+      await writeStatusChanged(client, tenantId, { quoteId, versionNo: locked.versionNo, from: locked.status, to: 'SENT', actorId });
     });
   }
 

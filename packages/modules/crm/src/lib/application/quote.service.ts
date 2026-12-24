@@ -1039,6 +1039,27 @@ export class QuoteService {
     return this.customerStep(actor, id, versionNo, request, 'DECLINED', 'decline');
   }
 
+  /** Hoàn tác "Khách chấp nhận" hoặc "Khách từ chối" bấm nhầm; bắt buộc lý do. Điều kiện kiểm khi đã khoá báo giá. */
+  async reopen(actor: CrmActor, id: string, versionNo: unknown, request: QuoteDecisionRequest): Promise<QuoteDetail> {
+    requireQuoteWriter(actor);
+    const detail = await this.require(actor, id, versionNoOf(versionNo));
+    assertNotFromTestinghub(detail.external?.origin);
+    const version = detail.version;
+    if (version.versionNo !== detail.currentVersion) {
+      throw new CrmConflictError('QUOTE_VERSION_READ_ONLY', 'Phiên bản cũ chỉ đọc.');
+    }
+    const reason = optionalReason(request?.reason, 'lý do');
+    if (!reason) throw new CrmValidationError('REASON_REQUIRED', 'Phải ghi lý do hoàn tác.');
+    await this.quotes.reopen(
+      actor.tenantId,
+      id,
+      { versionId: version.id, versionNo: version.versionNo, status: version.status, revision: revisionOf(request?.revision) },
+      reason,
+      actor.userId,
+    );
+    return this.get(actor, id);
+  }
+
   /** Lý do cần duyệt nếu `actor` gửi phiên bản này (theo vai trò của chính actor). */
   private async evaluate(
     actor: CrmActor,

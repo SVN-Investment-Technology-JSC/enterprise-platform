@@ -15,6 +15,9 @@ describe('quoteActions', () => {
     expect(quoteActions(detail('DRAFT'), writer)).toEqual(['edit', 'submit']);
     expect(quoteActions(detail('APPROVED'), writer)).toEqual(['revise', 'send']);
     expect(quoteActions(detail('SENT'), writer)).toEqual(['revise', 'accept', 'decline']);
+    expect(quoteActions(detail('ACCEPTED'), writer)).toEqual(['reopen']);
+    expect(quoteActions(detail('DECLINED'), writer)).toEqual(['reopen']);
+    expect(quoteActions(detail('ACCEPTED', { convertedAt: '2026-12-01' }), writer)).toEqual([]);
     expect(quoteActions(detail('PENDING'), writer)).toEqual([]);
     expect(quoteActions(detail('PENDING'), lead, 'tn')).toEqual(['approve', 'reject']);
     expect(quoteActions(detail('EXPIRED'), lead)).toEqual([]);

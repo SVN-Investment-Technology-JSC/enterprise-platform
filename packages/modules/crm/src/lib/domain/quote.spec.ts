@@ -1,12 +1,14 @@
 import { QUOTE_STATUSES, type QuoteStatus } from '@enterprise-platform/contracts-crm';
 import {
   assertCustomerTransition,
+  assertQuoteReopenable,
   assertQuoteTransition,
   canQuoteSystemTransition,
   canQuoteTransition,
   formatQuoteCode,
   isQuoteClosed,
   planQuoteEdit,
+  type QuoteReopenState,
 } from './quote.js';
 
 /** Các cặp hợp lệ theo mục 5.2 kế hoạch. */
@@ -102,5 +104,37 @@ describe('chuyển do hệ thống', () => {
     for (const status of ['DRAFT', 'PENDING', 'ACCEPTED', 'DECLINED', 'EXPIRED', 'SUPERSEDED', 'REJECTED'] as const) {
       expect(canQuoteSystemTransition('PROCEDURE_REVERSED', status, 'REJECTED')).toBe(false);
     }
+  });
+});
+
+describe('hoàn tác phản hồi của khách', () => {
+  const state = (patch: Partial<QuoteReopenState> = {}): QuoteReopenState => ({
+    status: 'ACCEPTED',
+    converted: false,
+    external: false,
+    sent: true,
+    opportunitySemantic: 'OPEN',
+    otherAccepted: false,
+    ...patch,
+  });
+
+  it.each([
+    state(),
+    state({ opportunitySemantic: null }),
+    state({ opportunitySemantic: 'WON', otherAccepted: true }),
+    state({ status: 'DECLINED' }),
+  ])('cho hoàn tác: %o', (value) => {
+    expect(() => assertQuoteReopenable(value)).not.toThrow();
+  });
+
+  it.each([
+    ['INVALID_QUOTE_TRANSITION', state({ status: 'SENT' })],
+    ['QUOTE_CONVERTED', state({ converted: true })],
+    ['QUOTE_REOPEN_EXTERNAL', state({ external: true })],
+    ['QUOTE_REOPEN_OPPORTUNITY_WON', state({ opportunitySemantic: 'WON' })],
+    ['QUOTE_REOPEN_OPPORTUNITY_LOST', state({ status: 'DECLINED', opportunitySemantic: 'LOST' })],
+    ['QUOTE_REOPEN_OPPORTUNITY_LOST', state({ status: 'DECLINED', sent: false })],
+  ])('chặn %s', (code, value) => {
+    expect(() => assertQuoteReopenable(value)).toThrow(expect.objectContaining({ statusCode: 409, code }));
   });
 });
