@@ -118,10 +118,13 @@ function escapeFooter(text: string): string {
   return text.replace(/&/g, '&&');
 }
 
-function pageSetup(ws: ExcelJS.Worksheet, doc: ReportDocument, headerRow?: number) {
+/** Sheet chi tiết từ chừng này cột thì in khổ ngang, vì co 15 cột vào khổ dọc thì chữ quá nhỏ. */
+const LANDSCAPE_COLUMNS = 10;
+
+function pageSetup(ws: ExcelJS.Worksheet, doc: ReportDocument, headerRow?: number, columns = 0) {
   ws.pageSetup = {
     paperSize: 9,
-    orientation: doc.orientation,
+    orientation: columns >= LANDSCAPE_COLUMNS ? 'landscape' : doc.orientation,
     fitToPage: true,
     fitToWidth: 1,
     fitToHeight: 0,
@@ -636,7 +639,7 @@ export async function renderReportXlsx(doc: ReportDocument): Promise<Buffer> {
     const detailPlan: SheetPlan = { ws, row: 1, columns: table.columns.length };
     writeCompactBanner(detailPlan, doc, detailSheetTitle(table, index, detailTables.length));
     const { headerRow } = writeTable(detailPlan, table, { doc, autoFilter: true });
-    pageSetup(ws, doc, headerRow);
+    pageSetup(ws, doc, headerRow, table.columns.length);
   });
 
   const buffer = await workbook.xlsx.writeBuffer();

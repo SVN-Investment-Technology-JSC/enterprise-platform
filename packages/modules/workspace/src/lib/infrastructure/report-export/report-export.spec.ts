@@ -7,7 +7,7 @@ import { omitReportFields, reportSections, type ReportDocument } from '@enterpri
 import ExcelJS from 'exceljs';
 import { REPORT_BUILDERS } from '../../application/report-center/report-center.service.js';
 import { fixtureContext } from '../../application/report-center/report-center.fixtures.js';
-import { formatDecimal, formatInteger, formatMoneyCompact, formatValue, sheetName, fileSafe, fitPaperTable, kpisPerRow, minWidthOf, paperFontSize, type TableBlock } from './report-format.js';
+import { columnWidths, formatDecimal, formatInteger, formatMoneyCompact, formatValue, sheetName, fileSafe, fitPaperTable, kpisPerRow, minWidthOf, paperFontSize, type TableBlock } from './report-format.js';
 import { renderReportCsv, renderReportDocx, renderReportPdf, renderReportXlsx } from './index.js';
 
 const detail = (): ReportDocument => REPORT_BUILDERS['project-detail'](fixtureContext('project-detail', { projectIds: ['p-1'], params: { projectId: 'p-1' } }));
@@ -323,6 +323,23 @@ describe('bảng Danh sách công việc', () => {
     expect(row.getCell(2).value).toBe('=1+1');
     expect(row.getCell(9).value).toEqual(new Date('2026-12-01T00:00:00.000Z'));
     expect(row.getCell(15).value).toBe(8);
+  });
+
+  it('Excel: sheet nhiều cột in khổ ngang, sheet tổng quan và sheet đã bỏ bớt cột theo khổ của báo cáo', async () => {
+    const workbook = await load(long());
+    expect(workbook.getWorksheet('Danh sách công việc')?.pageSetup.orientation).toBe('landscape');
+    expect(workbook.getWorksheet('Tổng quan')?.pageSetup.orientation).toBe('portrait');
+    const keys = ['actualstart', 'actualend', 'phase', 'co', 'priority', 'late', 'type'].map((key) => `table-danh-sach-cong-viec.${key}`);
+    const fewer = await load(omitReportFields(long(), new Set(keys)));
+    expect(fewer.getWorksheet('Danh sách công việc')?.pageSetup.orientation).toBe('portrait');
+  });
+
+  it('bản giấy: cột khai paperMinWidth đủ rộng để không ngắt chữ', () => {
+    const { columns } = fitPaperTable(listOf(long()), PORTRAIT);
+    const size = paperFontSize(columns.length);
+    const type = columns.findIndex((column) => column.key === 'type');
+    expect(type).toBeGreaterThan(0);
+    expect(columnWidths(columns, PORTRAIT, size)[type]).toBeGreaterThanOrEqual((54 * size) / 8 - 0.01);
   });
 
   it('CSV: đủ dòng, chặn công thức', () => {

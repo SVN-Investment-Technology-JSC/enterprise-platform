@@ -208,6 +208,7 @@ export const paperFontSize = (columns: number): number => (columns > 10 ? 7 : co
 /** Độ rộng tối thiểu (pt) của một cột để chữ ngày, số, tiền không bị bẻ giữa chừng. */
 export function minWidthOf(column: ReportColumn, size: number): number {
   const k = size / 8;
+  if (column.paperMinWidth) return column.paperMinWidth * k;
   switch (column.format) {
     case 'date':
       return 58 * k;

@@ -138,6 +138,8 @@ export interface ReportColumn {
   readonly bar?: boolean;
   /** Bản giấy (PDF, Word) được bỏ cột này khi bảng không vừa bề ngang trang; màn hình, Excel, CSV luôn có đủ. */
   readonly paperOptional?: boolean;
+  /** Bề ngang tối thiểu (pt, ở cỡ chữ 8) trên bản giấy, cho cột có chữ không nên ngắt dòng; Excel vẫn theo `width`. */
+  readonly paperMinWidth?: number;
 }
 
 /** Ô bảng: giá trị thô, hoặc giá trị kèm màu nghĩa (trạng thái xanh/vàng/đỏ). */

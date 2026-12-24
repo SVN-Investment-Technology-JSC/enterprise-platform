@@ -140,7 +140,7 @@ function workItemListBlock(ctx: ReportContext, items: readonly RcWorkItem[]): Re
     columns: [
       { key: 'code', label: 'Mã', width: 11 },
       { key: 'title', label: 'Công việc', width: 40, wrap: true },
-      { key: 'type', label: 'Loại', width: 11, paperOptional: true },
+      { key: 'type', label: 'Loại', width: 11, paperOptional: true, paperMinWidth: 54 },
       { key: 'phase', label: 'Giai đoạn cha', width: 28, wrap: true, paperOptional: true },
       { key: 'who', label: 'Người phụ trách', width: 20 },
       { key: 'co', label: 'Người cùng làm', width: 26, wrap: true, paperOptional: true },
