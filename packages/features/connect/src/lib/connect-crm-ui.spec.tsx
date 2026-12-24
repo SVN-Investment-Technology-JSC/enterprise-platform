@@ -30,36 +30,39 @@ const invoiceCard: ErpCardData = {
 };
 
 describe('ConnectErpCard (thẻ ERP dùng chung hai phía)', () => {
-  it('thẻ đơn như mẫu: 📦 mã, dòng mặt hàng · tiền, "Trạng thái: …", "Xem chi tiết · Theo dõi" mở đường dẫn của phía đang xem', () => {
+  it('thẻ đơn kiểu thẻ ERP: ô icon + mã, nhãn trạng thái ở đầu thẻ (bỏ tiền tố "Trạng thái:"), dòng mặt hàng · tiền, nút "Xem chi tiết · Theo dõi" mở đường dẫn của phía đang xem', () => {
     const onOpen = jest.fn();
     render(<ConnectErpCard card={orderCard} side="customer" onOpen={onOpen} />);
     expect(screen.getByText('DH2600042')).toBeTruthy();
     expect(screen.getByText('12 mặt hàng · 45.600.000đ')).toBeTruthy();
-    expect(screen.getByText('Trạng thái: Đang giao')).toBeTruthy();
+    const chip = screen.getByText('Đang giao');
+    expect(chip.getAttribute('title')).toBe('Trạng thái: Đang giao');
     expect(screen.getByRole('progressbar', { name: 'Tiến độ' }).getAttribute('aria-valuenow')).toBe('80');
     fireEvent.click(screen.getByRole('button', { name: 'Xem chi tiết · Theo dõi' }));
     expect(onOpen).toHaveBeenCalledWith('/savina/don-hang/o1');
   });
 
-  it('"hoá đơn": "🧾 … · 45.600.000đ", [Xác nhận] [Yêu cầu chỉnh sửa]; thiếu quyền phê duyệt thì nút bị khoá; nhân viên không thấy nút của khách', async () => {
+  it('"hoá đơn": mã + dòng phụ "45.600.000đ", nút chính "Xác nhận" và nút phụ "Yêu cầu chỉnh sửa"; thiếu quyền phê duyệt thì nút bị khoá; nhân viên không thấy nút của khách', async () => {
     const onAction = jest.fn().mockResolvedValue(undefined);
     const { rerender } = render(<ConnectErpCard card={invoiceCard} side="customer" portalPermissions={['chat', 'orders.view']} onAction={onAction} />);
     expect(screen.getByText('HD2600047 · Đợt 2')).toBeTruthy();
-    expect(screen.getByText('· 45.600.000đ', { exact: false })).toBeTruthy();
-    expect((screen.getByRole('button', { name: '[Xác nhận]' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('45.600.000đ', { exact: false })).toBeTruthy();
+    const confirm = screen.getByRole('button', { name: 'Xác nhận' }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    expect(confirm.className).toContain('btnPrimary');
     rerender(<ConnectErpCard card={invoiceCard} side="customer" portalPermissions={['chat', 'orders.view', 'documents.approve']} onAction={onAction} />);
-    fireEvent.click(screen.getByRole('button', { name: '[Yêu cầu chỉnh sửa]' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yêu cầu chỉnh sửa' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Ghi chú: Yêu cầu chỉnh sửa' }), { target: { value: 'Sai MST' } });
     fireEvent.click(screen.getByRole('button', { name: 'Gửi' }));
     await waitFor(() => expect(onAction).toHaveBeenCalledWith('request_change', 'Sai MST'));
     rerender(<ConnectErpCard card={invoiceCard} side="staff" onAction={onAction} />);
-    expect(screen.queryByRole('button', { name: '[Xác nhận]' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Xác nhận' })).toBeNull();
   });
 
   it('thẻ đã chốt: hiện người chốt, không còn nút', () => {
     render(<ConnectErpCard card={{ ...invoiceCard, actions: [], resolved: { actionId: 'confirm', label: 'Xác nhận', byName: 'Anh Hùng', at: '2026-12-23T03:00:00.000Z' } }} side="customer" onAction={jest.fn()} />);
-    expect(screen.getByText(/✔ Xác nhận · Anh Hùng/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: '[Xác nhận]' })).toBeNull();
+    expect(screen.getByText(/Xác nhận · Anh Hùng/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Xác nhận' })).toBeNull();
   });
 
   it('gõ # trước con trỏ mới mở gợi ý', () => {

@@ -11,7 +11,7 @@ import {
 } from '@enterprise-platform/contracts-connect';
 import type { CrmPortalDocument, CrmPortalPaymentTerm, CrmPortalTimelineStep } from '@enterprise-platform/contracts-integration';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
-import { CheckCircle, Circle, CircleDot, ClipboardList, FileSpreadsheet, FileText, Gift, Image as ImageIcon, MessageCircle, Receipt, Search, XCircle } from 'lucide-react';
+import { CheckCircle, ChevronLeft, Circle, CircleDot, ClipboardList, FileSpreadsheet, FileText, Gift, Image as ImageIcon, MessageCircle, Receipt, Search, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { customerCrmApi } from './crm-api';
 import styles from './customer-orders.module.css';
@@ -258,7 +258,7 @@ function OrderDetail({ orderId, onBack, onOpenConversation }: { readonly orderId
   return (
     <>
       <div className={styles.top}>
-        <button type="button" className={styles.topButton} aria-label="Quay lại danh sách đơn" onClick={onBack}>‹</button>
+        <button type="button" className={styles.topButton} aria-label="Quay lại danh sách đơn" onClick={onBack}><ChevronLeft size={20} aria-hidden="true" /></button>
         <span className={styles.topTitle}>{order ? `${order.code} · ${tab === 'contract' ? 'Hợp đồng' : order.title}` : 'Đơn hàng'}</span>
         {onOpenConversation ? <button type="button" className={styles.topButton} aria-label="Chat về đơn này" title="Chat về đơn này" onClick={ask}><MessageCircle size={18} /></button> : null}
       </div>

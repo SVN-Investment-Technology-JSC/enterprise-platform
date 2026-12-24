@@ -1,7 +1,7 @@
 'use client';
 
 import { slaRemainingText, type ConnectErpCard as ErpCardData, type ConnectErpCardAction, type ConnectPortalPermission } from '@enterprise-platform/contracts-connect';
-import { BarChart3, CheckCircle, FileText, Folder, Gift, Headphones, Package, Paperclip, Receipt, Wrench, type LucideIcon } from 'lucide-react';
+import { BarChart3, Check, CheckCircle, FileText, Folder, Gift, Headphones, Package, Paperclip, Receipt, Wrench, type LucideIcon } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import styles from './erp-card.module.css';
 
@@ -44,11 +44,17 @@ export interface ConnectErpCardProps {
   readonly onOpen?: (path: string) => void;
 }
 
-function toneClass(tone: string | undefined): string {
-  if (tone === 'danger') return styles.danger;
-  if (tone === 'success') return styles.okText;
-  if (tone === 'warning') return styles.warnText;
-  return '';
+/** Chữ trên nhãn trạng thái ở đầu thẻ: bỏ tiền tố "Trạng thái:" của máy chủ (nhãn đã nói là trạng thái). */
+export function statusChip(label: string): string {
+  return label.replace(/^\s*Trạng thái\s*:\s*/i, '').trim();
+}
+
+function chipClass(tone: string | undefined): string {
+  if (tone === 'danger') return styles.chipDanger;
+  if (tone === 'success') return styles.chipOk;
+  if (tone === 'warning') return styles.chipWarn;
+  if (tone === 'info') return styles.chipInfo;
+  return styles.chipNeutral;
 }
 
 function barClass(tone: string | undefined): string {
@@ -72,17 +78,15 @@ function useMinuteNow(enabled: boolean): number {
 
 const SLA_PART = /(SLA còn|Quá hạn SLA) [^·]+/;
 
-function stageMark(state: 'done' | 'current' | 'todo'): string {
-  return state === 'done' ? '●' : state === 'current' ? '◉' : '○';
-}
-
 function resolvedTime(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
 /**
- * THẺ NGHIỆP VỤ ERP trong chat (dùng chung cho chat của khách, chat của nhân viên và các phần khác như bảo trì): đúng khuôn mẫu
+ * THẺ NGHIỆP VỤ ERP trong chat (dùng chung cho chat của khách, chat của nhân viên và các phần khác như bảo trì), kiểu thẻ ERP (24/12): viền mảnh nền trắng, đầu thẻ
+ * có ô icon tông nhạt màu nhấn + mã + dòng phụ + nhãn trạng thái, các bước dạng vạch, nút chính màu nhấn và nút phụ viền xám. Màu theo giao diện của PHÍA ĐANG XEM
+ * (khách: công ty đang mở; nhân viên: công ty của họ). Nội dung theo khuôn mẫu
  * "📦 SO-1042 / 12 mặt hàng · 45.600.000đ / Trạng thái: Đang giao / Xem chi tiết · Theo dõi" và "🧾 INV-2210 · 45.600.000đ / Chờ xác nhận /
  * [Xác nhận] [Yêu cầu chỉnh sửa]". Chữ luôn hiện bằng text (React tự escape); ảnh chỉ nhận https.
  */
@@ -117,25 +121,38 @@ export function ConnectErpCard({ card, side, portalPermissions, wide = false, on
     }
   };
 
+  const subtitle = showTitle ? card.title : inline ? liveLines[0] : null;
+  const chip = card.status ? statusChip(card.status.label) : null;
   return (
     <div className={`${styles.card} ${wide ? styles.wide : ''} ${accent}`} role="group" aria-label={card.code} data-erp-source={card.source}>
-      <div>
-        <span className={styles.head}><ConnectCardIcon name={card.icon} /> {card.code}</span>
-        {showTitle ? <span className={styles.headSub}> · {card.title}</span> : null}
-        {inline ? <span className={styles.headSub}> · {liveLines[0]}</span> : null}
+      <div className={styles.head}>
+        <span className={styles.tile} aria-hidden="true"><ConnectCardIcon name={card.icon} size={16} /></span>
+        <span className={styles.headText}>
+          <b className={styles.code}>{card.code}</b>
+          {subtitle ? <span className={styles.headSub}>{subtitle}</span> : null}
+        </span>
+        {chip ? <span className={`${styles.chip} ${chipClass(card.status?.tone)}`} title={card.status?.label}>{chip}</span> : null}
       </div>
       {card.imageUrl && /^https:\/\//i.test(card.imageUrl) ? <img className={styles.image} src={card.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : null}
-      {lines.map((line, index) => (
-        <span key={index} className={index === 0 && !inline ? styles.line : styles.muted}>{line}</span>
-      ))}
+      {lines.length > 0 ? (
+        <div className={styles.body}>
+          {lines.map((line, index) => (
+            <span key={index} className={index === 0 && !inline ? styles.line : styles.muted}>{line}</span>
+          ))}
+        </div>
+      ) : null}
       {card.stages && card.stages.length > 0 ? (
         <div className={styles.stages} aria-label="Các bước">
-          {card.stages.map((stage, index) => (
-            <span key={`${stage.label}-${index}`} className={stage.state === 'current' ? styles.stageCurrent : undefined}>
-              {index > 0 ? ' ─ ' : ''}
-              {stageMark(stage.state)} {stage.label}
-            </span>
-          ))}
+          <div className={styles.steps} style={{ gridTemplateColumns: `repeat(${card.stages.length}, minmax(0, 1fr))` }} aria-hidden="true">
+            {card.stages.map((stage, index) => (
+              <i key={`${stage.label}-${index}`} className={stage.state === 'done' ? styles.stepDone : stage.state === 'current' ? styles.stepCurrent : undefined} />
+            ))}
+          </div>
+          <div className={styles.stepLabels} style={{ gridTemplateColumns: `repeat(${card.stages.length}, minmax(0, 1fr))` }}>
+            {card.stages.map((stage, index) => (
+              <span key={`${stage.label}-${index}`} className={stage.state === 'current' ? styles.stageCurrent : undefined} data-state={stage.state}>{stage.label}</span>
+            ))}
+          </div>
         </div>
       ) : null}
       {typeof card.progressPercent === 'number' ? (
@@ -143,34 +160,38 @@ export function ConnectErpCard({ card, side, portalPermissions, wide = false, on
           <div className={barClass(card.status?.tone)} style={{ width: `${Math.min(100, Math.max(0, card.progressPercent))}%` }} />
         </div>
       ) : null}
-      {card.status ? <span className={`${styles.muted} ${toneClass(card.status.tone)}`}>{card.status.label}</span> : null}
       {card.resolved ? (
-        <span className={`${styles.muted} ${styles.okText}`}>
-          ✔ {card.resolved.label} · {card.resolved.byName}{card.resolved.at ? ` · ${resolvedTime(card.resolved.at)}` : ''}
-          {card.resolved.note ? ` · “${card.resolved.note}”` : ''}
+        <span className={styles.resolved}>
+          <CheckCircle size={14} aria-hidden="true" />
+          <span>
+            {card.resolved.label} · {card.resolved.byName}{card.resolved.at ? ` · ${resolvedTime(card.resolved.at)}` : ''}
+            {card.resolved.note ? ` · “${card.resolved.note}”` : ''}
+          </span>
         </span>
       ) : null}
-      {path && onOpen ? (
-        <div className={styles.links}>
-          <button type="button" className={styles.link} onClick={() => onOpen(path)}>
-            {card.source === 'crm.order' ? 'Xem chi tiết · Theo dõi' : 'Xem chi tiết'}
-          </button>
-        </div>
-      ) : null}
-      {actions.length > 0 && onAction && !noteFor ? (
+      {(path && onOpen) || (actions.length > 0 && onAction && !noteFor) ? (
         <div className={styles.actions}>
-          {actions.map((action) => (
-            <button
-              key={action.id}
-              type="button"
-              className={`${styles.action} ${action.style === 'danger' ? styles.actionDanger : ''}`}
-              disabled={busy || !canPress(action)}
-              title={canPress(action) ? undefined : 'Bạn chưa được cấp quyền phê duyệt chứng từ.'}
-              onClick={() => (action.needsNote ? setNoteFor(action) : void press(action))}
-            >
-              [{action.label}]
+          {actions.length > 0 && onAction && !noteFor
+            ? actions.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  className={`${styles.btn} ${action.style === 'primary' ? styles.btnPrimary : action.style === 'danger' ? styles.btnDanger : ''}`}
+                  disabled={busy || !canPress(action)}
+                  title={canPress(action) ? undefined : 'Bạn chưa được cấp quyền phê duyệt chứng từ.'}
+                  onClick={() => (action.needsNote ? setNoteFor(action) : void press(action))}
+                >
+                  {action.style === 'primary' ? <Check size={15} aria-hidden="true" /> : null}
+                  {action.label}
+                </button>
+              ))
+            : null}
+          {path && onOpen ? (
+            <button type="button" className={styles.btn} onClick={() => onOpen(path)}>
+              <FileText size={15} aria-hidden="true" />
+              {card.source === 'crm.order' ? 'Xem chi tiết · Theo dõi' : 'Xem chi tiết'}
             </button>
-          ))}
+          ) : null}
         </div>
       ) : null}
       {noteFor ? (

@@ -1,14 +1,18 @@
-/* Họp online (mẫu màn 14) và thẻ cuộc họp trong chat. Màu đúng mẫu phía khách: xanh #0b5ed7, thẻ #eef2ff viền #c7d2fe, chữ phụ #6b7280, ô video #1e293b,
-   ô màn hình chia sẻ #334155, nút dừng đỏ #ef4444. Tự chứa màu để dùng được cả ở cổng khách lẫn trong ERP. */
-.page, .form, .card, .chatCard, .history {
-  --m-primary: #0b5ed7;
-  --m-text: #1f2937;
-  --m-muted: #6b7280;
-  --m-surface: #ffffff;
-  --m-card: #eef2ff;
-  --m-card-border: #c7d2fe;
-  --m-border: #eeeeee;
-  --m-input: #d1d5db;
+/* Họp online (mẫu màn 14) và thẻ cuộc họp trong chat, giao diện ERP (24/12): màu `--cx-*` của gốc vỏ khách (theo doanh nghiệp đang mở), ở ERP thì `--ept-*` của
+   công ty nhân viên, dự phòng mặc định ERP. Nút chính màu nhấn chữ tối, liên kết màu thông tin, thẻ viền mảnh nền trắng; ô video #1e293b, màn chia sẻ #334155. */
+.page, .form, .card, .chatCard, .history, .room {
+  --m-primary: var(--cx-primary, var(--ept-accent, #ffc90a));
+  --m-primary-strong: var(--cx-primary-strong, var(--ept-accent-strong, #e0b109));
+  --m-primary-ink: var(--cx-primary-text, var(--ept-primary-contrast, #18181b));
+  --m-link: var(--cx-link, var(--ept-link, #1b47a9));
+  --m-text: var(--cx-text, var(--ept-text, #18181b));
+  --m-muted: var(--cx-muted, var(--ept-neutral-500, #64748b));
+  --m-surface: var(--cx-surface, var(--ept-surface, #ffffff));
+  --m-card: var(--cx-card-bg, var(--ept-surface, #ffffff));
+  --m-card-border: var(--cx-card-border, var(--ept-neutral-200, #e2e8f0));
+  --m-border: var(--cx-line, var(--ept-neutral-200, #e2e8f0));
+  --m-input: var(--cx-input-border, var(--ept-neutral-200, #e2e8f0));
+  --m-soft: var(--ept-neutral-100, #f1f5f9);
 }
 .page {
   display: flex;
@@ -18,36 +22,38 @@
   color: var(--m-text);
   font-size: 13px;
 }
-.top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px; background: var(--m-primary); color: #ffffff; font-weight: 600; font-size: 15px; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 56px; padding: 10px 14px; border-bottom: 1px solid var(--m-border); background: var(--m-surface); color: var(--m-text); font-weight: 700; font-size: 15px; }
 .topBtn { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
-.topBtn:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; border-radius: 4px; }
+.topBtn:focus-visible { outline: 2px solid var(--m-link); outline-offset: 2px; border-radius: 4px; }
 .body { flex: 1; display: grid; align-content: start; gap: 8px; width: 100%; max-width: 760px; margin: 0 auto; padding: 12px; }
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 10px; border: 1px solid var(--m-primary); border-radius: 8px; background: var(--m-primary); color: #ffffff; font: inherit; font-size: 13px; cursor: pointer; }
-.btnOutline { background: #ffffff; color: var(--m-primary); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 38px; padding: 0 14px; border: 1px solid var(--m-primary); border-radius: 8px; background: var(--m-primary); color: var(--m-primary-ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.btn:not(:disabled):hover { background: var(--m-primary-strong); border-color: var(--m-primary-strong); }
+.btnOutline, .btnOutline:not(:disabled):hover { background: var(--m-surface); color: var(--m-text); border-color: var(--m-border); }
+.btnOutline:not(:disabled):hover { background: var(--m-soft); }
 .btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .btn svg { width: 16px; height: 16px; }
 .section { margin: 8px 0 0; font-size: 13px; font-weight: 700; }
 .empty { color: var(--m-muted); font-size: 12px; }
-.card { display: grid; gap: 2px; max-width: 100%; padding: 8px; border: 1px solid var(--m-card-border); border-radius: 10px; background: var(--m-card); color: var(--m-text); }
+.card { display: grid; gap: 2px; max-width: 100%; padding: 10px 12px; border: 1px solid var(--m-card-border); border-radius: 12px; background: var(--m-card); color: var(--m-text); }
 .cardTitle { font-weight: 700; overflow-wrap: anywhere; }
 .muted { color: var(--m-muted); font-size: 12px; }
 .links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 2px; }
-.link { padding: 0; border: 0; background: none; color: var(--m-primary); font: inherit; font-weight: 700; cursor: pointer; }
+.link { padding: 0; border: 0; background: none; color: var(--m-link); font: inherit; font-weight: 600; cursor: pointer; }
 .link:disabled { opacity: 0.5; cursor: default; }
 .linkDanger { color: #dc2626; }
-.tag { display: inline-block; margin-left: 4px; padding: 1px 5px; border-radius: 4px; background: #dbeafe; color: #1e40af; font-size: 10px; font-weight: 600; vertical-align: middle; }
-.tagLive { background: #dcfce7; color: #166534; }
+.tag { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 6px; background: var(--ept-info-50, #eef3fd); color: var(--ept-info-700, #1b47a9); font-size: 10.5px; font-weight: 700; vertical-align: middle; }
+.tagLive { background: var(--ept-success-50, #ecf8f1); color: var(--ept-success-700, #107535); }
 .tagOff { background: #f1f5f9; color: #6b7280; }
 .note { color: var(--m-muted); font-size: 12px; }
 .error { color: #dc2626; font-size: 12px; }
-.form { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--m-border); border-radius: 10px; background: #ffffff; }
+.form { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--m-border); border-radius: 12px; background: var(--m-surface); }
 .field { display: grid; gap: 4px; font-size: 12px; color: var(--m-muted); }
-.input { width: 100%; padding: 9px; border: 1px solid var(--m-input); border-radius: 8px; background: #ffffff; color: var(--m-text); font: inherit; font-size: 13px; box-sizing: border-box; }
+.input { width: 100%; min-height: 38px; padding: 8px 10px; border: 1px solid var(--m-input); border-radius: 8px; background: var(--m-surface); color: var(--m-text); font: inherit; font-size: 13px; box-sizing: border-box; }
 .row { display: flex; gap: 8px; }
 .row > * { flex: 1; }
-.seg { display: flex; gap: 0; border: 1px solid var(--m-primary); border-radius: 8px; overflow: hidden; }
-.segBtn { flex: 1; padding: 8px; border: 0; background: #ffffff; color: var(--m-primary); font: inherit; cursor: pointer; }
-.segOn { background: var(--m-primary); color: #ffffff; }
+.seg { display: flex; gap: 0; padding: 3px; border-radius: 10px; background: var(--m-soft); }
+.segBtn { flex: 1; height: 30px; border: 0; border-radius: 8px; background: none; color: var(--ept-text-sub, #4b5563); font: inherit; font-weight: 600; cursor: pointer; }
+.segOn { background: var(--m-surface); color: var(--m-text); box-shadow: 0 1px 2px rgb(15 23 42 / 12%); }
 
 /* Trong phòng họp. */
 .room { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; min-height: 100dvh; background: var(--m-surface); }
@@ -67,7 +73,7 @@
 .controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; padding: 8px 12px; font-size: 18px; }
 .ctl { position: relative; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: #f1f5f9; color: #1f2937; cursor: pointer; }
 .ctl svg { width: 20px; height: 20px; }
-.ctlOn { background: var(--m-primary); color: #ffffff; }
+.ctlOn { background: var(--m-primary); color: var(--m-primary-ink); }
 .ctlOff { background: #fee2e2; color: #b91c1c; }
 .ctlStop { background: #ef4444; color: #ffffff; }
 .ctl:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
@@ -80,14 +86,14 @@
 .chatItem b { font-size: 12px; }
 .chatForm { display: flex; gap: 6px; padding: 8px; border-top: 1px solid var(--m-border); }
 .waiting { display: grid; place-items: center; gap: 10px; padding: 40px 16px; text-align: center; }
-.spinner { width: 28px; height: 28px; border: 3px solid #c7d2fe; border-top-color: var(--m-primary); border-radius: 50%; animation: spin 1s linear infinite; }
+.spinner { width: 28px; height: 28px; border: 3px solid var(--m-border); border-top-color: var(--m-primary); border-radius: 50%; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 .banner { justify-self: center; display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 999px; padding: 8px 14px; background: #f59e0b; color: #111827; font: inherit; font-weight: 600; cursor: pointer; }
 
 /* Thẻ cuộc họp trong khung chat (hai phía). */
-.chatCard { display: grid; gap: 3px; width: min(340px, 85%); margin: 6px auto; padding: 8px 10px; border: 1px solid #c7d2fe; border-radius: 10px; background: #eef2ff; color: #1f2937; font-size: 13px; text-align: left; }
-.chatCardHead { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #1e40af; font-weight: 600; }
+.chatCard { display: grid; gap: 3px; width: min(340px, 85%); margin: 6px auto; padding: 10px 12px; border: 1px solid var(--m-card-border); border-radius: 12px; background: var(--m-card); color: var(--m-text); font-size: 13px; text-align: left; box-shadow: 0 1px 2px rgb(15 23 42 / 5%); }
+.chatCardHead { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ept-info-700, #1b47a9); font-weight: 600; }
 .chatCardHead svg { width: 14px; height: 14px; }
 .chatCardCancelled { background: #f8fafc; border-color: #e2e8f0; color: #6b7280; }
 .minutes { white-space: pre-wrap; overflow-wrap: anywhere; padding: 4px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.7); }
@@ -104,7 +110,7 @@
 .historyMissed { color: #dc2626; }
 .historySub { color: #6b7280; font-size: 12px; overflow-wrap: anywhere; }
 .historyTime { color: #6b7280; font-size: 12px; white-space: nowrap; text-align: right; }
-.historyMore { justify-self: start; padding: 0; border: 0; background: none; color: #0b5ed7; font: inherit; font-weight: 600; cursor: pointer; }
+.historyMore { justify-self: start; padding: 0; border: 0; background: none; color: var(--m-link); font: inherit; font-weight: 600; cursor: pointer; }
 @media (prefers-color-scheme: dark) {
   .historyIcon { background: rgba(59, 130, 246, 0.2); color: #93c5fd; }
   .historyIconMissed { background: rgba(239, 68, 68, 0.2); color: #f87171; }

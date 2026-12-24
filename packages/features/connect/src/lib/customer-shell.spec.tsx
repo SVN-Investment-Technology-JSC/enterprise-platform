@@ -4,6 +4,7 @@ import { CustomerPortalApp, channelName, channelTag } from './customer-app';
 import { knownStaff } from './customer-contacts';
 import { cxT } from './customer-i18n';
 import { useCustomerPortal } from './customer-portal-context';
+import { forgetPortalThemes } from './customer-theme';
 
 jest.mock('./customer-notify', () => ({ NotifyPrefs: () => null, NotifyPrompt: () => null, refreshBrowserSubscription: () => Promise.resolve(), unsubscribeBrowserNotifications: () => Promise.resolve() }));
 jest.mock('./connect-realtime', () => ({ useConnectRealtime: () => undefined }));
@@ -108,6 +109,70 @@ describe('Vỏ cổng khách: Công việc theo doanh nghiệp của tài khoả
   });
 });
 
+/** Cấu hình "Giao diện" thật của SAVINA (24/12) đã dựng như `uiThemeCss` (rút gọn các biến cần kiểm). */
+const SAVINA_THEME = { vars: { '--ept-accent': '#8eceff', '--ept-accent-strong': '#7db5e0', '--ept-primary-100': '#edf7ff', '--ept-primary-900': '#395266', '--ept-primary-contrast': '#18181b', '--ept-info-500': '#004f8b', '--ept-bg': '#eef6fb', '--ept-neutral-100': '#f3f4f6' }, fonts: [], flags: ['accent', 'c-primary'] };
+const shellEl = () => document.querySelector('[data-cx-shell]') as HTMLElement;
+const cssVar = (el: HTMLElement, name: string) => el.style.getPropertyValue(name).trim();
+
+describe('Vỏ cổng khách: giao diện theo công ty (24/12)', () => {
+  beforeEach(() => {
+    forgetPortalThemes();
+    jest.clearAllMocks();
+    localStorage.clear();
+    accountApi.me.mockResolvedValue(null);
+  });
+
+  it('doanh nghiệp đã chỉnh giao diện trong ERP: vỏ khách dùng đúng biến của công ty (màu nhấn, nền), phần còn lại mặc định ERP', async () => {
+    enterCompany(channels());
+    customerApi.portal.mockResolvedValue({ tenantCode: 'abc', tenantName: 'ABC Logistics', theme: SAVINA_THEME });
+    render(<CustomerPortalApp view="chat" tenantCode="abc" navigate={jest.fn()} />);
+    expect(await screen.findByText('Chị Lan: Đơn SO-1042 đã xuất kho')).toBeTruthy();
+    await waitFor(() => expect(cssVar(shellEl(), '--ept-accent')).toBe('#8eceff'));
+    expect(cssVar(shellEl(), '--ept-bg')).toBe('#eef6fb');
+    expect(cssVar(shellEl(), '--ept-info-500')).toBe('#004f8b');
+    // Biến công ty không đổi thì giữ mặc định ERP.
+    expect(cssVar(shellEl(), '--ept-danger-500')).toBe('#dc2626');
+    expect(customerApi.portal).toHaveBeenCalledWith('abc');
+  });
+
+  it('công ty chưa đổi giao diện (hoặc máy chủ cũ không trả theme): mặc định ERP, màu nhấn vàng', async () => {
+    enterCompany(channels());
+    render(<CustomerPortalApp view="chat" tenantCode="abc" navigate={jest.fn()} />);
+    expect(await screen.findByText('Chị Lan: Đơn SO-1042 đã xuất kho')).toBeTruthy();
+    expect(cssVar(shellEl(), '--ept-accent')).toBe('#ffc90a');
+    expect(cssVar(shellEl(), '--ept-primary-contrast')).toBe('#18181b');
+  });
+
+  it('vùng Cá nhân dùng mặc định ERP dù doanh nghiệp đang mở có giao diện riêng; về Công việc thì lại màu công ty', async () => {
+    enterCompany(channels());
+    customerApi.portal.mockResolvedValue({ tenantCode: 'abc', tenantName: 'ABC Logistics', theme: SAVINA_THEME });
+    render(<CustomerPortalApp view="chat" tenantCode="abc" navigate={jest.fn()} slots={{ personalSpace: <p>Vùng cá nhân</p> }} />);
+    expect(await screen.findByText('Chị Lan: Đơn SO-1042 đã xuất kho')).toBeTruthy();
+    await waitFor(() => expect(cssVar(shellEl(), '--ept-accent')).toBe('#8eceff'));
+    fireEvent.click(screen.getByRole('tab', { name: /Cá nhân/ }));
+    expect(await screen.findByText('Vùng cá nhân')).toBeTruthy();
+    expect(cssVar(shellEl(), '--ept-accent')).toBe('#ffc90a');
+    expect(shellEl().getAttribute('data-cx-theme')).toBe('default');
+    fireEvent.click(screen.getByRole('tab', { name: /Công việc/ }));
+    expect(cssVar(shellEl(), '--ept-accent')).toBe('#8eceff');
+  });
+
+  it('danh sách doanh nghiệp (chưa mở công ty nào): vỏ mặc định ERP, ô logo mỗi dòng theo màu nhấn riêng của công ty đó', async () => {
+    accountApi.me.mockResolvedValue(account([company('savina', 'SAVINA', { accent: '#8eceff' }), company('poso', 'POSOTEC', { accent: null })]));
+    render(<CustomerPortalApp view="home" navigate={jest.fn()} />);
+    const savina = await screen.findByRole('button', { name: 'SAVINA, 1 tin chưa đọc' });
+    expect(cssVar(shellEl(), '--ept-accent')).toBe('#ffc90a');
+    const tile = savina.querySelector('[aria-hidden="true"]') as HTMLElement;
+    expect(tile.textContent).toBe('SA');
+    // Tông nhạt (bậc 100) và đậm (bậc 900) của #8eceff, như ramp của uiThemeCss.
+    expect(tile.style.background).toBe('rgb(237, 247, 255)');
+    expect(tile.style.color).toBe('rgb(57, 82, 102)');
+    const poso = screen.getByRole('button', { name: 'POSOTEC, 1 tin chưa đọc' }).querySelector('[aria-hidden="true"]') as HTMLElement;
+    expect(poso.style.background).toBe('');
+    expect(customerApi.portal).not.toHaveBeenCalled();
+  });
+});
+
 describe('Vỏ cổng khách: danh sách kênh (mẫu màn 3), menu ＋, tab', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -115,7 +180,7 @@ describe('Vỏ cổng khách: danh sách kênh (mẫu màn 3), menu ＋, tab', (
     accountApi.me.mockResolvedValue(null);
   });
 
-  it('kênh chính mang tên doanh nghiệp + nhãn "Kênh chính"; nhóm khách làm trưởng có "Nhóm của tôi"; tiêu đề "Tin nhắn", tab dưới đủ 4 mục', async () => {
+  it('kênh chính mang tên doanh nghiệp + nhãn "Kênh chính"; nhóm khách làm trưởng có "Nhóm của tôi"; thanh tiêu đề trắng mang tên doanh nghiệp + "ERP Connect", tab đủ 4 mục', async () => {
     enterCompany(channels());
     render(<CustomerPortalApp view="chat" tenantCode="abc" navigate={jest.fn()} />);
     expect(await screen.findByText('Chị Lan: Đơn SO-1042 đã xuất kho')).toBeTruthy();
@@ -123,7 +188,8 @@ describe('Vỏ cổng khách: danh sách kênh (mẫu màn 3), menu ＋, tab', (
     expect(within(main).getByText('Kênh chính')).toBeTruthy();
     expect(within(screen.getByRole('button', { name: /^Nhóm nội bộ Minh Phát/ })).getByText('Nhóm của tôi')).toBeTruthy();
     expect(within(screen.getByRole('button', { name: /^Kế toán – Công nợ/ })).queryByText('Kênh chính')).toBeNull();
-    expect(screen.getByText('Tin nhắn')).toBeTruthy();
+    expect(screen.getByText('ERP Connect')).toBeTruthy();
+    expect(screen.getAllByText('ABC Logistics').length).toBeGreaterThanOrEqual(2);
     expect(nav().getAllByRole('button').map((b) => b.textContent?.replace(/\d+/g, '').trim())).toEqual(['Chat', 'Đơn hàng', 'Danh bạ', 'Cài đặt']);
     expect(nav().getByRole('button', { name: /Chat/ }).getAttribute('aria-current')).toBe('page');
   });

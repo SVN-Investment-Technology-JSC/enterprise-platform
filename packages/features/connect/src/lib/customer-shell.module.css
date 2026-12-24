@@ -1,19 +1,19 @@
 /*
- * Vỏ cổng KHÁCH theo mẫu "ERP Connect" (28 màn, user chốt 23/12: y hệt bố cục, chữ và màu xanh). Màu lấy từ `CONNECT_CUSTOMER_THEME` (hợp đồng) qua biến `--cx-*`
- * đặt ở gốc vỏ; các khối dùng chung của chat nội bộ (danh sách, bong bóng, ô soạn) đổi màu qua biến `--ept-*` / `--ep-*` cùng gốc.
- * Điện thoại (≤ 720px): thanh tab dưới Chat / Đơn hàng / Danh bạ / Cài đặt. Máy tính: thanh dọc bên trái nền xanh đậm.
+ * Vỏ cổng KHÁCH "ERP Connect" theo giao diện ERP (24/12, bản xem trước erp-connect-khung-chat.html): màu là biến `--ept-*` của DOANH NGHIỆP đang mở (gốc vỏ đặt mặc định
+ * ERP chồng giao diện công ty, `customer-theme.tsx`), các biến `--cx-*` dẫn xuất từ đó. Thanh tiêu đề trắng, chữ Be Vietnam Pro, icon Lucide như ERP.
+ * Điện thoại (≤ 720px): thanh tab dưới Chat / Đơn hàng / Danh bạ / Cài đặt. Máy tính: thanh dọc trắng bên trái, tab đang chọn có "viên" màu nhấn.
  */
 .shell {
   display: grid;
-  grid-template-columns: 60px minmax(0, 1fr);
+  grid-template-columns: 72px minmax(0, 1fr);
   height: 100dvh;
   min-height: 0;
   overflow: hidden;
-  background: var(--cx-surface);
-  color: var(--cx-text);
+  background: var(--ept-bg);
+  color: var(--ept-text);
   color-scheme: light;
-  font-family: 'Segoe UI', system-ui, -apple-system, Roboto, Arial, sans-serif;
   font-size: 14px;
+  line-height: 1.45;
 }
 
 .shell *,
@@ -28,59 +28,90 @@
   min-height: 0;
   flex-direction: column;
   overflow: hidden;
+  background: var(--ept-surface);
 }
 
 /* ------------------------------ Thanh tab / thanh dọc ------------------------------ */
 .nav {
   display: flex;
   flex-direction: column;
-  align-items: stretch;
+  align-items: center;
   gap: 4px;
-  padding-top: 12px;
-  background: var(--cx-navy);
-  color: #ffffff;
+  padding: 12px 0;
+  border-right: 1px solid var(--cx-line);
+  background: var(--ept-surface);
+  color: var(--ept-text-sub);
+}
+
+.navLogo {
+  display: grid;
+  margin-bottom: 10px;
+  place-items: center;
 }
 
 .navItem {
+  position: relative;
   display: grid;
-  gap: 2px;
+  width: 60px;
+  gap: 3px;
   justify-items: center;
-  padding: 8px 0;
+  padding: 7px 0 6px;
   border: 0;
+  border-radius: 10px;
   background: none;
-  color: rgb(255 255 255 / 72%);
+  color: var(--ept-text-sub);
   font: inherit;
-  font-size: 10px;
+  font-size: 11px;
+  font-weight: 500;
   cursor: pointer;
 }
 
-.navItem .navIcon {
-  font-size: 20px;
-  line-height: 1.2;
+.navIcon {
+  display: grid;
+  width: 44px;
+  height: 28px;
+  place-items: center;
+  border-radius: 14px;
+  transition: background-color 0.15s ease;
+}
+
+.navItem:hover .navIcon {
+  background: var(--ept-neutral-100);
 }
 
 .navItem[aria-current='page'] {
-  background: rgb(255 255 255 / 12%);
-  color: #ffffff;
+  color: var(--ept-text);
   font-weight: 700;
 }
 
+.navItem[aria-current='page'] .navIcon {
+  background: var(--ept-accent);
+  color: var(--ept-primary-contrast);
+}
+
 .navItem:focus-visible {
-  outline: 2px solid #ffffff;
+  outline: 2px solid var(--ept-info-500);
   outline-offset: -2px;
+}
+
+.navLabel {
+  white-space: nowrap;
 }
 
 .navBadge {
   position: absolute;
-  margin: -4px 0 0 22px;
-  min-width: 16px;
-  padding: 0 4px;
-  border-radius: 8px;
-  background: var(--cx-badge);
+  top: 2px;
+  right: 6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--ept-danger-500);
   color: #ffffff;
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
-  line-height: 16px;
+  line-height: 18px;
+  text-align: center;
 }
 
 @media (max-width: 720px) {
@@ -91,86 +122,78 @@
 
   .nav {
     order: 2;
-    flex-direction: row;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
     gap: 0;
-    padding: 0 0 env(safe-area-inset-bottom);
-    border-top: 1px solid var(--cx-border);
-    background: var(--cx-surface);
-    color: var(--cx-muted);
+    padding: 6px 4px max(10px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--cx-line);
+    border-right: 0;
+  }
+
+  .navLogo {
+    display: none;
   }
 
   .navItem {
-    flex: 1;
-    padding: 8px 0 10px;
-    color: var(--cx-muted);
-    font-size: 11px;
+    width: auto;
   }
 
-  .navItem[aria-current='page'] {
-    background: none;
-    color: var(--cx-primary);
-  }
-
-  .navItem:focus-visible {
-    outline-color: var(--cx-primary);
-  }
-
-  /* Đang mở một cuộc trò chuyện trên điện thoại: khung chat chiếm trọn màn (như mẫu màn 4), ẩn thanh tab. */
+  /* Đang mở một cuộc trò chuyện trên điện thoại: khung chat chiếm trọn màn, ẩn thanh tab. */
   .shell[data-thread-open='true'] .nav {
     display: none;
   }
 }
 
-/* ------------------------------ Thanh tiêu đề xanh ------------------------------ */
+/* ------------------------------ Thanh tiêu đề (trắng như ERP) ------------------------------ */
 .top {
   position: relative;
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 8px;
-  min-height: 50px;
+  gap: 10px;
+  min-height: 56px;
   padding: max(10px, env(safe-area-inset-top)) 10px 10px 14px;
-  background: var(--cx-primary);
-  color: var(--cx-primary-text);
-  font-weight: 600;
+  border-bottom: 1px solid var(--cx-line);
+  background: var(--ept-surface);
+  color: var(--ept-text);
 }
 
 .topTitle {
-  display: flex;
+  display: grid;
   min-width: 0;
   flex: 1;
-  flex-direction: column;
   line-height: 1.25;
 }
 
 .topTitle b {
   overflow: hidden;
-  font-size: 16px;
+  font-size: 15px;
+  font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .topTitle span {
   overflow: hidden;
+  color: var(--ept-text-muted);
   font-size: 12px;
   font-weight: 400;
-  opacity: 0.85;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .topButton {
   display: inline-grid;
-  min-width: 34px;
-  height: 34px;
-  padding: 0 8px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
   place-items: center;
   border: 0;
   border-radius: 8px;
   background: none;
-  color: inherit;
+  color: var(--ept-neutral-600);
   font: inherit;
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -178,7 +201,7 @@
 .topButton:hover,
 .topButton:focus-visible {
   outline: none;
-  background: rgb(255 255 255 / 16%);
+  background: var(--ept-neutral-100);
 }
 
 .topButton:disabled {
@@ -186,8 +209,12 @@
   opacity: 0.6;
 }
 
+.back {
+  margin-left: -6px;
+  color: var(--ept-text);
+}
+
 .plus {
-  font-size: 22px;
   line-height: 1;
 }
 
@@ -199,11 +226,11 @@
   display: grid;
   min-width: 220px;
   padding: 4px;
-  border: 1px solid var(--cx-border);
+  border: 1px solid var(--cx-line);
   border-radius: 12px;
-  background: var(--cx-surface);
+  background: var(--ept-surface);
   box-shadow: 0 12px 28px rgb(15 23 42 / 16%);
-  color: var(--cx-text);
+  color: var(--ept-text);
   font-weight: 400;
 }
 
@@ -211,21 +238,30 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px;
+  padding: 9px 10px;
   border: 0;
   border-radius: 8px;
   background: none;
   color: inherit;
   font: inherit;
-  font-size: 14px;
+  font-size: 13.5px;
   text-align: left;
   cursor: pointer;
+}
+
+.menuItem svg {
+  color: var(--ept-neutral-600);
 }
 
 .menuItem:hover,
 .menuItem:focus-visible {
   outline: none;
-  background: var(--cx-input-bg);
+  background: var(--ept-neutral-100);
+}
+
+.menuItem:disabled {
+  cursor: default;
+  opacity: 0.5;
 }
 
 /* ------------------------------ Tìm, Công việc | Cá nhân ------------------------------ */
@@ -234,53 +270,76 @@
   flex-shrink: 0;
   gap: 8px;
   padding: 10px 12px 6px;
+  background: var(--ept-surface);
+}
+
+.searchBox {
+  display: flex;
+  height: 36px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--ept-neutral-200);
+  border-radius: 8px;
+  background: var(--ept-surface);
+  color: var(--ept-neutral-500);
+  cursor: text;
+}
+
+.searchBox:focus-within {
+  border-color: var(--ept-info-500);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ept-info-500) 14%, transparent);
 }
 
 .search {
   width: 100%;
-  padding: 9px 12px;
-  border: 1px solid var(--cx-input-border);
-  border-radius: 8px;
-  background: var(--cx-surface);
-  color: var(--cx-text);
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ept-text);
   font: inherit;
   font-size: 13px;
-}
-
-.search:focus {
-  border-color: var(--cx-primary);
   outline: none;
 }
 
+.search::placeholder {
+  color: var(--ept-neutral-500);
+}
+
 .segments {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   padding: 3px;
   border-radius: 10px;
-  background: var(--cx-input-bg);
-  text-align: center;
+  background: var(--ept-neutral-100);
 }
 
 .segment {
-  flex: 1;
-  padding: 6px;
+  display: inline-flex;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   border: 0;
   border-radius: 8px;
   background: none;
-  color: var(--cx-muted);
+  color: var(--ept-text-sub);
   font: inherit;
   font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
 }
 
 .segment[aria-selected='true'] {
-  background: var(--cx-surface);
-  color: var(--cx-primary);
-  font-weight: 700;
-  box-shadow: 0 1px 2px rgb(15 23 42 / 8%);
+  background: var(--ept-surface);
+  color: var(--ept-text);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 12%);
 }
 
 .segment:focus-visible {
-  outline: 2px solid var(--cx-primary);
+  outline: 2px solid var(--ept-info-500);
   outline-offset: 1px;
 }
 
@@ -289,7 +348,23 @@
   min-height: 0;
   flex: 1;
   overflow-y: auto;
-  padding: 0 8px;
+  padding: 0 6px 8px;
+  background: var(--ept-surface);
+}
+
+.sectionLabel {
+  padding: 10px 8px 4px;
+  color: var(--ept-neutral-500);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.items {
+  display: grid;
+  gap: 2px;
+  align-content: start;
 }
 
 .row {
@@ -297,9 +372,9 @@
   width: 100%;
   align-items: center;
   gap: 10px;
-  padding: 9px 4px;
+  padding: 8px;
   border: 0;
-  border-bottom: 1px solid var(--cx-border);
+  border-radius: 10px;
   background: none;
   color: inherit;
   font: inherit;
@@ -310,57 +385,87 @@
 .row:hover,
 .row:focus-visible {
   outline: none;
-  background: var(--cx-input-bg);
+  background: var(--ept-neutral-100);
+}
+
+.row[aria-current='true'],
+.row[aria-pressed='true'] {
+  background: var(--ept-accent);
+  color: var(--ept-primary-contrast);
+}
+
+.row:disabled {
+  cursor: progress;
+  opacity: 0.7;
 }
 
 .rowText {
   display: grid;
   min-width: 0;
   flex: 1;
-  gap: 2px;
+  gap: 1px;
+}
+
+.rowTop {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 6px;
 }
 
 .rowText b {
   overflow: hidden;
-  font-size: 14px;
+  font-size: 13.5px;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.rowTime {
+  flex: none;
+  margin-left: auto;
+  color: var(--ept-neutral-500);
+  font-size: 11.5px;
+}
+
 .mut {
   overflow: hidden;
-  color: var(--cx-muted);
-  font-size: 12px;
+  color: var(--ept-neutral-500);
+  font-size: 12.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .badge {
   flex: none;
+  min-width: 20px;
+  height: 20px;
   margin-left: auto;
-  padding: 1px 7px;
+  padding: 0 6px;
   border-radius: 10px;
-  background: var(--cx-badge);
+  background: var(--ept-danger-500);
   color: #ffffff;
   font-size: 11px;
   font-weight: 700;
+  line-height: 20px;
+  text-align: center;
 }
 
 .tag {
   margin-left: 4px;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--cx-tag-green-bg);
-  color: var(--cx-tag-green-text);
-  font-size: 10px;
-  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--ept-info-50);
+  color: var(--ept-info-700);
+  font-size: 10.5px;
+  font-weight: 700;
   vertical-align: 1px;
   white-space: nowrap;
 }
 
 .tagBlue {
-  background: var(--cx-tag-blue-bg);
-  color: var(--cx-tag-blue-text);
+  background: var(--ept-primary-100);
+  color: var(--ept-primary-900);
 }
 
 .av {
@@ -392,33 +497,78 @@
   color: var(--cx-avatar-orange-text);
 }
 
+.avGroup {
+  background: var(--ept-info-50);
+  color: var(--ept-info-600);
+}
+
+/* Ô logo doanh nghiệp: vuông bo góc, tông nhạt của màu công ty (như ô viết tắt phân hệ ở ERP). */
+.avBrand {
+  border-radius: 25%;
+  background: var(--ept-primary-100);
+  color: var(--ept-primary-900);
+}
+
 .notice {
   margin: 0;
   padding: 24px 12px;
-  color: var(--cx-muted);
+  color: var(--ept-neutral-500);
   font-size: 13px;
   text-align: center;
 }
 
 .notice[role='alert'] {
-  color: var(--cx-danger);
+  color: var(--ept-danger-600);
 }
 
 .sectionHead {
   margin: 14px 4px 4px;
-  color: var(--cx-text);
-  font-size: 13px;
+  color: var(--ept-neutral-500);
+  font-size: 11.5px;
   font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Danh sách doanh nghiệp: máy tính hai cột (danh sách 340px | khung trống), điện thoại một cột. */
+.split {
+  display: grid;
+  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+
+.splitList {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  border-right: 1px solid var(--cx-line);
+}
+
+.splitEmpty {
+  display: flex;
+  min-width: 0;
+  background: var(--ept-surface);
+}
+
+@media (max-width: 720px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .splitList {
+    border-right: 0;
+  }
+
+  .splitEmpty {
+    display: none;
+  }
 }
 
 /* Khung hai cột của chat (danh sách | cuộc đang mở) nằm trong vỏ: cao theo vỏ, không theo cửa sổ. */
 .shell .frame {
   height: 100%;
-}
-
-/* Dòng hội thoại (khối chung của chat nội bộ): kẻ dưới như mẫu. */
-.shell .frame [role='listitem'] {
-  border-bottom: 1px solid var(--cx-border);
 }
 
 .empty {
@@ -428,12 +578,22 @@
   margin: auto;
   padding: 32px 20px;
   max-width: 420px;
-  color: var(--cx-muted);
+  color: var(--ept-neutral-500);
   text-align: center;
 }
 
+.emptyTitle {
+  color: var(--ept-text);
+}
+
 .emptyIcon {
-  font-size: 34px;
+  display: grid;
+  width: 64px;
+  height: 64px;
+  place-items: center;
+  border-radius: 18px;
+  background: var(--ept-primary-50);
+  color: var(--ept-primary-700);
 }
 
 /* ------------------------------ Nút, thẻ, ô nhập kiểu mẫu ------------------------------ */
@@ -442,8 +602,9 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
+  min-height: 36px;
   margin: 8px 0;
-  padding: 10px;
+  padding: 0 14px;
   border: 1px solid var(--cx-primary);
   border-radius: 8px;
   background: var(--cx-primary);
@@ -456,17 +617,29 @@
   cursor: pointer;
 }
 
+.btn:not(:disabled):hover {
+  border-color: var(--cx-primary-strong);
+  background: var(--cx-primary-strong);
+}
+
 .btn:disabled {
   cursor: not-allowed;
   opacity: 0.55;
 }
 
-.btnOutline {
+.btnOutline,
+.btnOutline:not(:disabled):hover {
+  border-color: var(--cx-line);
   background: var(--cx-surface);
-  color: var(--cx-primary);
+  color: var(--cx-text);
 }
 
-.btnDanger {
+.btnOutline:not(:disabled):hover {
+  background: var(--ept-neutral-50);
+}
+
+.btnDanger,
+.btnDanger:not(:disabled):hover {
   border-color: var(--cx-danger);
   background: var(--cx-surface);
   color: var(--cx-danger);
@@ -488,7 +661,7 @@
 }
 
 .input:focus {
-  border-color: var(--cx-primary);
+  border-color: var(--ept-info-500);
   outline: none;
 }
 
@@ -513,7 +686,7 @@
 
 .ok {
   margin: 4px 0;
-  color: #15803d;
+  color: var(--cx-success);
   font-size: 13px;
 }
 
@@ -603,10 +776,11 @@ button.settingRow:disabled {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--cx-primary);
+  color: var(--cx-link);
   font: inherit;
   font-size: 13px;
-  text-decoration: underline;
+  font-weight: 600;
+  text-decoration: none;
   cursor: pointer;
 }
 
@@ -617,7 +791,7 @@ button.settingRow:disabled {
   padding: 2px 9px;
   border: 0;
   border-radius: 10px;
-  background: #9ca3af;
+  background: var(--ept-neutral-300);
   color: #ffffff;
   font: inherit;
   font-size: 11px;
@@ -650,7 +824,7 @@ button.settingRow:disabled {
   height: 6px;
   overflow: hidden;
   border-radius: 3px;
-  background: #e5e7eb;
+  background: var(--ept-neutral-200);
 }
 
 .meterFill {

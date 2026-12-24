@@ -196,11 +196,25 @@ export interface ConnectLoginOptionsInfo {
   readonly captchaSiteKey: string | null;
 }
 
+/**
+ * Giao diện của doanh nghiệp cho phía khách: CHÍNH cấu hình "Giao diện" của công ty trong ERP (bảng `core_schema.ui_theme`, cùng nguồn màn nhân viên), đã dựng sẵn
+ * như `uiThemeCss()` của contracts-identity: chỉ các biến công ty đã đổi (`--ept-accent`, `--ept-primary-50…950`, `--ept-primary-contrast`, `--ept-info-*`, `--ept-bg`,
+ * `--ept-text-sub`, `--ept-neutral-*`, `--font-sans`…), tệp font cần nạp và cờ `data-ep-*`. Biến vắng = giữ mặc định ERP (accent vàng #ffc90a, info #2563eb…).
+ * Công ty chưa đổi gì (hoặc đọc lỗi) → `{ vars: {}, fonts: [], flags: [] }`. Web áp lên gốc vỏ cổng khách; app đọc `vars['--ept-…']`.
+ */
+export interface ConnectPortalTheme {
+  readonly vars: Readonly<Record<string, string>>;
+  readonly fonts: readonly string[];
+  readonly flags: readonly string[];
+}
+
 export interface ConnectPortalInfo {
   readonly app: ConnectAppLinks;
   readonly tenantCode: string;
   readonly tenantName: string;
   readonly logoUrl: string | null;
+  /** Giao diện của doanh nghiệp (xem `ConnectPortalTheme`); máy chủ cũ chưa có trường này thì client dùng mặc định ERP. */
+  readonly theme?: ConnectPortalTheme;
   /** Kênh nhận mã đang bật; giao diện chỉ hiện ô email khi `email` bật và Zalo chưa bật. */
   readonly channels: { readonly zalo: boolean };
   /** `inviteeName`: tên điền sẵn của lời mời cá nhân. */

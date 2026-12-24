@@ -1,9 +1,9 @@
-/* Màn cuộc gọi của KHÁCH (cổng ERP Connect) theo mẫu màn 13: nền xanh đậm #0f2a5c, chữ trắng, dòng phụ xanh nhạt #93c5fd, nút kết thúc đỏ #ef4444. Tự chứa màu
+/* Màn cuộc gọi của KHÁCH (cổng ERP Connect, mẫu màn 13) theo giao diện ERP (24/12): nền tối trung tính, chữ trắng, ảnh đại diện tông nhạt màu nhấn của công ty, nút kết thúc đỏ. Tự chứa màu
    (không phụ thuộc giao diện chat), co giãn 1920 → 375. */
 .overlay {
-  --k-bg: #0f2a5c;
+  --k-bg: var(--ept-neutral-900, #0f172a);
   --k-text: #ffffff;
-  --k-muted: #93c5fd;
+  --k-muted: var(--ept-neutral-300, #cbd5e1);
   --k-btn: rgba(255, 255, 255, 0.14);
   --k-ok: #16a34a;
   --k-danger: #ef4444;
@@ -26,7 +26,7 @@
 .stage:has(video), .stage:has(.grid) { flex: 1 1 auto; margin-top: 8px; }
 .remoteVideo { width: 100%; height: 100%; max-height: 100%; object-fit: contain; background: #000; border-radius: 16px; }
 .localVideo { position: absolute; right: 10px; bottom: 10px; width: clamp(96px, 24%, 200px); aspect-ratio: 3 / 4; object-fit: cover; border-radius: 12px; border: 2px solid rgba(255, 255, 255, 0.4); background: #111; transform: scaleX(-1); }
-.avatar { width: 100px; height: 100px; border-radius: 50%; display: grid; place-items: center; background: #93c5fd; color: #1e3a8a; font-size: 30px; font-weight: 700; }
+.avatar { width: 100px; height: 100px; border-radius: 50%; display: grid; place-items: center; background: var(--ept-primary-100, #fff6d8); color: var(--ept-primary-900, #665004); font-size: 30px; font-weight: 700; }
 .pulse { animation: pulse 1.6s ease-out infinite; }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(147, 197, 253, 0.55); } 100% { box-shadow: 0 0 0 28px rgba(147, 197, 253, 0); } }
 @media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
@@ -46,7 +46,7 @@
 .circle svg { width: 26px; height: 26px; }
 .circleOk { background: var(--k-ok); }
 .circleDanger { background: var(--k-danger); }
-.control:focus-visible .icon, .control:focus-visible .circle, .end:focus-visible { outline: 3px solid #93c5fd; outline-offset: 3px; }
+.control:focus-visible .icon, .control:focus-visible .circle, .end:focus-visible { outline: 3px solid var(--ept-accent, #ffc90a); outline-offset: 3px; }
 .end { display: grid; place-items: center; width: 64px; height: 64px; margin: clamp(20px, 6vh, 60px) auto 0; border: 0; border-radius: 50%; background: var(--k-danger); color: #ffffff; cursor: pointer; }
 .end svg { width: 26px; height: 26px; transform: rotate(135deg); }
 .footer { margin: clamp(14px, 4vh, 30px) 0 0; color: var(--k-muted); font-size: 12px; }
@@ -59,7 +59,7 @@
 .tile { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; min-height: 70px; overflow: hidden; border: 2px solid transparent; border-radius: 8px; background: var(--k-tile); }
 .tileSpeaking { border-color: #22c55e; }
 .tileVideo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.tileAvatar { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: #93c5fd; color: #1e3a8a; font-weight: 700; }
+.tileAvatar { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; background: var(--ept-primary-100, #fff6d8); color: var(--ept-primary-900, #665004); font-weight: 700; }
 .tileName { position: absolute; top: 6px; left: 6px; right: 6px; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; text-align: left; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); overflow-wrap: anywhere; }
 
 /* "Thêm người": bảng chọn trượt từ dưới lên (điện thoại), hộp giữa màn (máy tính). */
@@ -71,13 +71,13 @@
 .sheetTitle { font-size: 12px; font-weight: 700; color: #6b7280; text-transform: uppercase; letter-spacing: 0.02em; padding: 4px 0; }
 .sheetRow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 4px; border: 0; border-bottom: 1px solid #eeeeee; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .sheetRow:disabled { opacity: 0.55; cursor: default; }
-.sheetRowOn { background: #eef2ff; }
-.sheetRow svg { color: #0b5ed7; flex: none; }
-.sheetAvatar { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: #93c5fd; color: #1e3a8a; font-weight: 700; font-size: 13px; }
+.sheetRowOn { background: var(--ept-primary-100, #fff6d8); }
+.sheetRow svg { color: var(--ept-neutral-600, #475569); flex: none; }
+.sheetAvatar { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--ept-info-100, #dce6fc); color: var(--ept-info-800, #153784); font-weight: 700; font-size: 13px; }
 .sheetName { flex: 1; display: grid; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .sheetName small { font-weight: 400; color: #6b7280; font-size: 12px; }
 .sheetEmpty { margin: 4px 0; color: #6b7280; font-size: 13px; }
-.sheetSubmit { padding: 10px; border: 0; border-radius: 8px; background: #0b5ed7; color: #ffffff; font: inherit; font-weight: 600; cursor: pointer; }
+.sheetSubmit { min-height: 38px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--ept-accent, #ffc90a); color: var(--ept-primary-contrast, #18181b); font: inherit; font-weight: 600; cursor: pointer; }
 .sheetSubmit:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Nút gọi ở đầu khung chat của khách. */

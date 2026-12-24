@@ -32,7 +32,7 @@ export function W3Check({ checked, onChange, disabled, children, label }: { chec
 const openSheets: symbol[] = [];
 
 /**
- * Màn dạng "điện thoại" của mẫu: thanh xanh trên cùng "‹ Tiêu đề" + nút bên phải, nội dung cuộn. Trên máy tính là hộp giữa màn hình, điện thoại là toàn màn.
+ * Màn dạng "điện thoại" của mẫu: thanh tiêu đề trắng kiểu ERP "‹ Tiêu đề" + nút bên phải, nội dung cuộn. Trên máy tính là hộp giữa màn hình, điện thoại là toàn màn.
  * Bấm ra ngoài hoặc Esc là đóng (Esc chỉ đóng màn trên cùng).
  */
 export function W3Sheet({ side, title, onClose, action, children, label }: { side: ConnectSide; title: ReactNode; onClose: () => void; action?: ReactNode; children: ReactNode; label: string }) {

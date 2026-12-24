@@ -61,6 +61,7 @@ import type { ConnectPlatformStore, TenantRef } from './connect-platform-store.j
 import * as store from './connect-store.js';
 import { randomToken, sha256 } from './connect-store.js';
 import { sendWelcome } from './connect-welcome.js';
+import { EMPTY_PORTAL_THEME, themeAccent } from './connect-theme.js';
 import type { IdentityTokens } from './customer-tokens.js';
 
 /** Băm/so mật khẩu (hiện thực thật: `hashPassword`/`verifyPassword` của platform-identity, cùng định dạng scrypt với mật khẩu nhân viên). */
@@ -1137,6 +1138,8 @@ export class ConnectAccountService {
     const status = account['status'] === 'active' ? 'active' : account['status'] === 'blocked' ? 'blocked' : 'left';
     if (status === 'left') return null;
     const crmId = typeof account['crm_customer_id'] === 'string' ? account['crm_customer_id'] : null;
+    // Màu nhấn của công ty cho ô logo (giao diện nhớ đệm 60 giây/doanh nghiệp ở ConnectAuthService; lỗi → null, client dùng mặc định ERP).
+    const accent = themeAccent(await this.auth.tenantTheme(link.tenant_id).catch(() => EMPTY_PORTAL_THEME));
     return {
       tenantCode: link.slug, tenantName: link.name, logoUrl: null,
       unread: status === 'active' ? await store.customerUnread(db, link.customer_account_id) : 0,
@@ -1148,6 +1151,7 @@ export class ConnectAccountService {
       inviteTrace: link.invited_by_kind || link.invited_via
         ? { invitedByKind: (link.invited_by_kind as ConnectInviteTrace['invitedByKind']) ?? null, invitedById: link.invited_by_id, invitedByName: link.invited_by_name, via: (link.invited_via as ConnectInviteTrace['via']) ?? null, invitedAt: store.iso(link.invited_at) }
         : null,
+      accent,
     };
   }
 

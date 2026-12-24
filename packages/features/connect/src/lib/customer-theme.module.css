@@ -1,0 +1,90 @@
+/*
+ * Gốc giao diện PHÍA KHÁCH (24/12): màu theo cấu hình "Giao diện" của doanh nghiệp đang mở trong ERP. Phần tử gốc có style inline gồm mặc định ERP
+ * (`CONNECT_ERP_DEFAULT_THEME_VARS`) chồng biến của công ty (`ConnectPortalInfo.theme.vars`); lớp này chỉ DẪN XUẤT các biến cũ của cổng khách và của khối chat
+ * dùng chung từ `--ept-*`, nên mọi màn khách cùng đổi theo công ty. Cổng khách luôn sáng như ERP (không theo chế độ tối của máy).
+ */
+.root {
+  /* Biến của vỏ khách (`--cx-*`, các module cũ dùng) */
+  --cx-primary: var(--ept-accent);
+  --cx-primary-strong: var(--ept-accent-strong);
+  --cx-primary-text: var(--ept-primary-contrast);
+  --cx-primary-soft: var(--ept-primary-100);
+  --cx-primary-ink: var(--ept-primary-900);
+  --cx-link: var(--ept-link);
+  --cx-navy: var(--ept-text);
+  --cx-page-bg: var(--ept-bg);
+  --cx-surface: var(--ept-surface);
+  --cx-text: var(--ept-text);
+  --cx-sub: var(--ept-text-sub);
+  --cx-muted: var(--ept-neutral-500);
+  --cx-border: var(--ept-neutral-100);
+  --cx-line: var(--ept-neutral-200);
+  --cx-input-border: var(--ept-neutral-200);
+  --cx-input-bg: var(--ept-neutral-100);
+  --cx-hover: var(--ept-neutral-100);
+  --cx-card-bg: var(--ept-surface);
+  --cx-card-border: var(--ept-neutral-200);
+  --cx-badge: var(--ept-danger-500);
+  --cx-success: var(--ept-success-600);
+  --cx-danger: var(--ept-danger-600);
+  --cx-warning-bg: var(--ept-warning-50);
+  --cx-warning-border: var(--ept-warning-300);
+  --cx-warning-text: var(--ept-warning-800);
+  --cx-tag-green-bg: var(--ept-success-50);
+  --cx-tag-green-text: var(--ept-success-700);
+  --cx-tag-blue-bg: var(--ept-info-50);
+  --cx-tag-blue-text: var(--ept-info-700);
+  --cx-tag-red-bg: var(--ept-danger-50);
+  --cx-tag-red-text: var(--ept-danger-700);
+  --cx-avatar-blue-bg: var(--ept-info-100);
+  --cx-avatar-blue-text: var(--ept-info-800);
+  --cx-avatar-green-bg: var(--ept-success-100);
+  --cx-avatar-green-text: var(--ept-success-800);
+  --cx-avatar-orange-bg: var(--ept-warning-100);
+  --cx-avatar-orange-text: var(--ept-warning-800);
+
+  /* Khối chat dùng chung (feature-chat): giống chat nội bộ ERP, chữ trên bong bóng của mình theo màu nhấn của công ty. */
+  --ep-text: var(--ept-text);
+  --ep-link: var(--ept-link);
+  --ep-accent: var(--ept-accent);
+  --ep-bubble-mine-bg: var(--ept-accent);
+  --ep-bubble-mine-text: var(--ept-primary-contrast);
+  --ep-bubble-mine-link: var(--ept-primary-contrast);
+  --ep-bubble-mine-mention: var(--ept-primary-contrast);
+  --ep-bubble-other-bg: var(--ept-neutral-100);
+
+  /* Móc của ui.module.css (trang mời, hộp thoại, thông tin hội thoại): nút chính màu nhấn, liên kết màu thông tin. */
+  --ui-bg: var(--ept-neutral-50);
+  --ui-paper: var(--ept-surface);
+  --ui-ink: var(--ept-text);
+  --ui-muted: var(--ept-neutral-500);
+  --ui-line: var(--ept-neutral-200);
+  --ui-brand: var(--ept-link);
+  --ui-brand-deep: var(--ept-info-800);
+  --ui-brand-soft: var(--ept-neutral-100);
+  --ui-brand-fill: var(--ept-accent);
+  --ui-brand-fill-ink: var(--ept-primary-contrast);
+  --ui-brand-fill-deep: var(--ept-accent-strong);
+  --ui-logo-bg: var(--ept-primary-100);
+  --ui-logo-ink: var(--ept-primary-900);
+  --ui-me: var(--ept-accent);
+  --ui-me-ink: var(--ept-primary-contrast);
+  --ui-them: var(--ept-neutral-100);
+  --ui-ok: var(--ept-success-700);
+  --ui-ok-soft: var(--ept-success-50);
+  --ui-warn: var(--ept-warning-800);
+  --ui-warn-soft: var(--ept-warning-50);
+  --ui-danger: var(--ept-danger-600);
+  --ui-danger-soft: var(--ept-danger-50);
+  --ui-c-soft: var(--ept-neutral-100);
+  --ui-c-brand: var(--ept-accent);
+  --ui-c-brand-text: var(--ept-primary-contrast);
+
+  color-scheme: light;
+  font-family: var(--font-sans, 'Be Vietnam Pro'), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+/* Gốc chỉ để truyền biến (không tạo hộp): bọc hộp thoại, trang đã có bố cục riêng. */
+.contents {
+  display: contents;
+}

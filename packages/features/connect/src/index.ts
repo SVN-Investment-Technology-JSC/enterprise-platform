@@ -9,7 +9,9 @@ export { registerConnectSearchSection, type ConnectSearchItem, type ConnectSearc
 export { cxT, useCxT, CxLangProvider, type CxKey, type CxLang } from './lib/customer-i18n';
 export { accountApi, companySettingsApi, AccountApiError } from './lib/account-settings-api';
 export { readCustomerCallPrefs, saveCustomerCallPrefs, CUSTOMER_CALL_PREFS_EVENT } from './lib/customer-call-prefs';
-export { cxThemeStyle, CxAvatar, CxTopBar, CxEmpty } from './lib/customer-shell';
+export { CxAvatar, CxTopBar, CxEmpty } from './lib/customer-shell';
+// Giao diện phía khách theo doanh nghiệp (24/12): mặc định ERP chồng `ConnectPortalInfo.theme` của công ty đang mở.
+export { CustomerCompanyTheme, CxThemeProvider, CxThemeScope, cxThemeStyle, cxThemeVars, usePortalTheme } from './lib/customer-theme';
 export { CustomerInbox } from './lib/staff-inbox';
 export { ConnectChatTabRegistrar } from './lib/chat-tab';
 export { registerConnectCallHandler, type ConnectCallHandler, type ConnectCallMode, type ConnectCallRequest } from './lib/call-slot';

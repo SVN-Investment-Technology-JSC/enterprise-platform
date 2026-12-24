@@ -1,93 +1,67 @@
 'use client';
 
-import { CONNECT_CUSTOMER_TABS, CONNECT_CUSTOMER_THEME, type ConnectAccountCompany, type ConnectCustomerSpace, type ConnectCustomerTab } from '@enterprise-platform/contracts-connect';
-import { Briefcase, MessageCircle, Package, Settings, Users, type LucideIcon } from 'lucide-react';
+import { CONNECT_CUSTOMER_TABS, type ConnectAccountCompany, type ConnectCustomerSpace, type ConnectCustomerTab } from '@enterprise-platform/contracts-connect';
+import { Briefcase, ChevronLeft, MessageCircle, Package, Search, Settings, Users, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCxThemeRoot } from './customer-theme';
 import { useCxT, type CxKey } from './customer-i18n';
 import s from './customer-shell.module.css';
-import { brandInitials, initials } from './ui-parts';
+import { brandInitials, initials, shortTime } from './ui-parts';
 
-const kebab = (key: string) => key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
-
-/**
- * Biến màu của vỏ khách: `--cx-*` sinh từ `CONNECT_CUSTOMER_THEME` (y hệt mẫu), cộng biến của khối chat dùng chung để danh sách, bong bóng, ô soạn cùng màu
- * xanh (bong bóng của mình xanh chữ trắng, người khác #f1f5f9, huy hiệu đỏ, dòng đang chọn xanh nhạt). Chat nội bộ của nhân viên không đổi.
- */
-export function cxThemeStyle(): CSSProperties {
-  const t = CONNECT_CUSTOMER_THEME;
-  const vars: Record<string, string> = {};
-  for (const [key, value] of Object.entries(t)) vars[`--cx-${kebab(key)}`] = value;
-  Object.assign(vars, {
-    '--ept-accent': t.primary,
-    '--ept-accent-strong': t.primary,
-    '--ep-accent': t.tagBlueBg,
-    '--ep-link': t.primary,
-    '--ept-info-500': t.primary,
-    '--ept-info-600': t.primary,
-    '--ept-danger-500': t.badge,
-    '--ep-bubble-mine-bg': t.bubbleMine,
-    '--ep-bubble-mine-text': t.bubbleMineText,
-    '--ep-bubble-mine-link': t.bubbleMineText,
-    '--ep-bubble-mine-mention': t.bubbleMineText,
-    '--ep-bubble-other-bg': t.bubbleOther,
-    // Đầu khung chat xanh chữ trắng như mẫu màn 4 ("‹ ABC Logistics  📞 ⋮").
-    '--ep-thread-head-bg': t.primary,
-    '--ep-thread-head-text': t.primaryText,
-    '--ep-thread-head-muted': 'rgb(255 255 255 / 85%)',
-    '--ep-thread-head-icon': t.primaryText,
-    // Ô soạn tin dạng viên xám (mẫu: "Nhắn tin, gõ # để gắn đơn…").
-    '--ep-composer-bg': t.inputBg,
-    '--ep-composer-border': t.inputBg,
-    '--ep-composer-radius': '16px',
-    // Biến của ui.module.css (trang mời, hộp thoại, thông tin hội thoại của Connect).
-    '--brand': t.primary,
-    '--brand-deep': t.navy,
-    '--brand-soft': t.tagBlueBg,
-    '--me': t.bubbleMine,
-    '--them': t.bubbleOther,
-    // Cổng khách luôn sáng như mẫu (không đổi theo chế độ tối của máy).
-    '--paper': t.surface,
-    '--bg': t.inputBg,
-    '--ink': t.text,
-    '--muted': t.muted,
-    '--line': '#e5e7eb',
-    colorScheme: 'light',
-  });
-  return vars as CSSProperties;
-}
+/** Biến màu của gốc phía khách: mặc định ERP chồng giao diện của công ty (xem `customer-theme.tsx`). Giữ tên cũ cho nơi khác đang nhập. */
+export { cxThemeStyle } from './customer-theme';
 
 const TINTS = ['', s.avGreen, s.avOrange] as const;
 
-/** Ảnh đại diện kiểu mẫu: tròn, chữ viết tắt trên nền xanh / xanh lá / cam (cố định theo người); có ảnh thì hiện ảnh. */
-export function CxAvatar({ seed, name, src, size = 36, text, brand }: { seed: string; name: string; src?: string | null; size?: number; text?: string; brand?: boolean }) {
+/**
+ * Ảnh đại diện kiểu ERP: tròn, chữ viết tắt trên nền nhạt (xanh / xanh lá / cam, cố định theo người); `brand` (doanh nghiệp) là ô vuông bo góc nền tông nhạt của màu
+ * công ty (`--ept-primary-100/900`, hoặc `accent` riêng của công ty đó ở danh sách doanh nghiệp). Có ảnh thì hiện ảnh.
+ */
+export function CxAvatar({ seed, name, src, size = 36, text, brand, accent, icon }: { seed: string; name: string; src?: string | null; size?: number; text?: string; brand?: boolean; accent?: string | null; /** Nhóm chưa có ảnh: biểu tượng trên nền xanh nhạt như chat nội bộ ERP. */ icon?: ReactNode }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [src]);
   let hash = 0;
   for (let i = 0; i < seed.length; i += 1) hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
   const label = text ?? (brand ? brandInitials(name) : initials(name));
+  const tile = brand ? brandTile(accent) : undefined;
   return (
-    <span className={`${s.av} ${TINTS[hash % TINTS.length]}`} style={{ width: size, height: size, fontSize: Math.max(10, Math.round(size * 0.36)) }} aria-hidden="true" title={name || undefined}>
-      {src && !failed ? <img src={src} alt="" onError={() => setFailed(true)} /> : label}
+    <span className={`${s.av} ${brand ? s.avBrand : icon && !(src && !failed) ? s.avGroup : TINTS[hash % TINTS.length]}`} style={{ width: size, height: size, fontSize: Math.max(10, Math.round(size * 0.34)), ...tile }} aria-hidden="true" title={name || undefined}>
+      {src && !failed ? <img src={src} alt="" onError={() => setFailed(true)} /> : (icon ?? label)}
     </span>
   );
+}
+
+const HEX = /^#[0-9a-f]{6}$/i;
+
+/** Nền/chữ của ô logo doanh nghiệp theo màu nhấn riêng của công ty đó (như `--ept-primary-100` / `--ept-primary-900` mà công ty sẽ có); vắng = theo gốc đang hiện. */
+export function brandTile(accent: string | null | undefined): CSSProperties | undefined {
+  if (!accent || !HEX.test(accent)) return undefined;
+  const rgb = [1, 3, 5].map((i) => Number.parseInt(accent.slice(i, i + 2), 16));
+  const mix = (target: number, amount: number) => `#${rgb.map((c) => Math.round(c + (target - c) * amount).toString(16).padStart(2, '0')).join('')}`;
+  return { background: mix(255, 0.84), color: mix(0, 0.6) };
 }
 
 const TAB_ICONS: Readonly<Record<ConnectCustomerTab, LucideIcon>> = { chat: MessageCircle, orders: Package, contacts: Users, settings: Settings };
 const TAB_KEYS: Readonly<Record<ConnectCustomerTab, CxKey>> = { chat: 'tab.chat', orders: 'tab.orders', contacts: 'tab.contacts', settings: 'tab.settings' };
 
-/** Vỏ: thanh tab (điện thoại: dưới; máy tính: dọc bên trái) + nội dung của tab đang chọn. */
-export function CustomerShellFrame({ tab, onTab, threadOpen, unread, children }: { tab: ConnectCustomerTab; onTab: (tab: ConnectCustomerTab) => void; threadOpen: boolean; unread: number; children: ReactNode }) {
+/**
+ * Vỏ: thanh tab (điện thoại: dưới; máy tính: dọc bên trái, nền trắng kiểu ERP, tab đang chọn có "viên" màu nhấn của công ty) + nội dung của tab đang chọn.
+ * Màu theo giao diện của doanh nghiệp đang mở (`CxThemeProvider`); `personal` (vùng Cá nhân) dùng mặc định ERP.
+ */
+export function CustomerShellFrame({ tab, onTab, threadOpen, unread, personal, logo, children }: { tab: ConnectCustomerTab; onTab: (tab: ConnectCustomerTab) => void; threadOpen: boolean; unread: number; personal?: boolean; logo?: ReactNode; children: ReactNode }) {
   const { t } = useCxT();
+  const theme = useCxThemeRoot(personal ? null : undefined);
   return (
-    <main className={s.shell} style={cxThemeStyle()} data-thread-open={threadOpen ? 'true' : undefined} data-cx-shell="">
+    <main className={`${s.shell} ${theme.className}`} style={theme.style} data-thread-open={threadOpen ? 'true' : undefined} data-cx-shell="" data-cx-theme={personal ? 'default' : undefined}>
       <nav className={s.nav} aria-label={t('shell.nav')}>
+        {logo ? <span className={s.navLogo} aria-hidden="true">{logo}</span> : null}
         {CONNECT_CUSTOMER_TABS.map((key) => {
           const TabIcon = TAB_ICONS[key];
           return (
             <button key={key} type="button" className={s.navItem} aria-current={tab === key ? 'page' : undefined} onClick={() => onTab(key)}>
               <span className={s.navIcon} aria-hidden="true"><TabIcon size={20} /></span>
               {key === 'chat' && unread > 0 ? <span className={s.navBadge} aria-hidden="true">{unread > 99 ? '99+' : unread}</span> : null}
-              <span>{t(TAB_KEYS[key])}</span>
+              <span className={s.navLabel}>{t(TAB_KEYS[key])}</span>
             </button>
           );
         })}
@@ -97,16 +71,17 @@ export function CustomerShellFrame({ tab, onTab, threadOpen, unread, children }:
   );
 }
 
-/** Thanh tiêu đề xanh của mẫu ("Tin nhắn ＋", "‹ Cài đặt", "‹ Hồ sơ cá nhân  Lưu"). */
-export function CxTopBar({ title, subtitle, onBack, backLabel, actions }: { title: ReactNode; subtitle?: ReactNode; onBack?: () => void; backLabel?: string; actions?: ReactNode }) {
+/** Thanh tiêu đề TRẮNG kiểu ERP ("Tin nhắn ＋", "‹ Cài đặt", "‹ Hồ sơ cá nhân  Lưu"); `tile`: ô logo doanh nghiệp trước tiêu đề. */
+export function CxTopBar({ title, subtitle, onBack, backLabel, actions, tile }: { title: ReactNode; subtitle?: ReactNode; onBack?: () => void; backLabel?: string; actions?: ReactNode; tile?: ReactNode }) {
   const { t } = useCxT();
   return (
     <div className={s.top}>
       {onBack ? (
-        <button type="button" className={s.topButton} aria-label={backLabel ?? t('settings.back')} onClick={onBack}>
-          <span aria-hidden="true" style={{ fontSize: 22, lineHeight: 1 }}>‹</span>
+        <button type="button" className={`${s.topButton} ${s.back}`} aria-label={backLabel ?? t('settings.back')} onClick={onBack}>
+          <ChevronLeft size={20} aria-hidden="true" />
         </button>
       ) : null}
+      {tile}
       <div className={s.topTitle}>
         <b>{title}</b>
         {subtitle ? <span>{subtitle}</span> : null}
@@ -157,10 +132,13 @@ export function CxChatTools({ query, onQuery, space, onSpace }: { query: string;
   const { t } = useCxT();
   return (
     <div className={s.tools}>
-      <input className={s.search} type="text" inputMode="search" enterKeyHint="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={t('shell.search')} aria-label={t('shell.searchLabel')} autoComplete="off" />
+      <label className={s.searchBox}>
+        <Search size={16} aria-hidden="true" />
+        <input className={s.search} type="text" inputMode="search" enterKeyHint="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={t('shell.search')} aria-label={t('shell.searchLabel')} autoComplete="off" />
+      </label>
       <div className={s.segments} role="tablist" aria-label={t('shell.spaces')}>
-        <button type="button" role="tab" className={s.segment} aria-selected={space === 'work'} onClick={() => onSpace('work')}><Briefcase size={14} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> {t('shell.work')}</button>
-        <button type="button" role="tab" className={s.segment} aria-selected={space === 'personal'} onClick={() => onSpace('personal')}><Users size={14} aria-hidden="true" style={{ verticalAlign: 'middle' }} /> {t('shell.personal')}</button>
+        <button type="button" role="tab" className={s.segment} aria-selected={space === 'work'} onClick={() => onSpace('work')}><Briefcase size={15} aria-hidden="true" /> {t('shell.work')}</button>
+        <button type="button" role="tab" className={s.segment} aria-selected={space === 'personal'} onClick={() => onSpace('personal')}><Users size={15} aria-hidden="true" /> {t('shell.personal')}</button>
       </div>
     </div>
   );
@@ -177,20 +155,26 @@ export function CompanyList({ companies, query, onOpen, busyCode }: { companies:
   if (companies.length === 0) return <p className={s.notice}>{t('shell.noCompanies')}</p>;
   if (shown.length === 0) return <p className={s.notice}>{t('shell.noMatch', { q: query.trim() })}</p>;
   return (
-    <div role="list" aria-label={t('shell.companies')}>
-      {shown.map((company) => (
-        <div role="listitem" key={company.tenantCode}>
-          <button type="button" className={s.row} onClick={() => onOpen(company.tenantCode)} disabled={busyCode === company.tenantCode} aria-label={`${company.tenantName}${company.unread > 0 ? `, ${company.unread} tin chưa đọc` : ''}`}>
-            <CxAvatar seed={company.tenantCode} name={company.tenantName} src={company.logoUrl} size={40} brand />
-            <span className={s.rowText}>
-              <b>{company.tenantName}</b>
-              <span className={s.mut}>{company.status === 'blocked' ? 'Doanh nghiệp đã tạm dừng trao đổi với bạn' : (company.lastMessagePreview ?? '')}</span>
-            </span>
-            {company.unread > 0 ? <span className={s.badge}>{company.unread > 99 ? '99+' : company.unread}</span> : null}
-          </button>
-        </div>
-      ))}
-    </div>
+    <>
+      <div className={s.sectionLabel} aria-hidden="true">{t('shell.companies')}</div>
+      <div role="list" aria-label={t('shell.companies')} className={s.items}>
+        {shown.map((company) => (
+          <div role="listitem" key={company.tenantCode}>
+            <button type="button" className={s.row} onClick={() => onOpen(company.tenantCode)} disabled={busyCode === company.tenantCode} aria-label={`${company.tenantName}${company.unread > 0 ? `, ${company.unread} tin chưa đọc` : ''}`}>
+              <CxAvatar seed={company.tenantCode} name={company.tenantName} src={company.logoUrl} size={40} brand accent={company.accent} />
+              <span className={s.rowText}>
+                <span className={s.rowTop}>
+                  <b>{company.tenantName}</b>
+                  {company.lastMessageAt ? <span className={s.rowTime}>{shortTime(company.lastMessageAt)}</span> : null}
+                </span>
+                <span className={s.mut}>{company.status === 'blocked' ? 'Doanh nghiệp đã tạm dừng trao đổi với bạn' : (company.lastMessagePreview ?? '')}</span>
+              </span>
+              {company.unread > 0 ? <span className={s.badge}>{company.unread > 99 ? '99+' : company.unread}</span> : null}
+            </button>
+          </div>
+        ))}
+      </div>
+    </>
   );
 }
 
@@ -199,7 +183,7 @@ export function CxEmpty({ icon, title, children }: { icon: ReactNode; title?: Re
   return (
     <div className={s.empty}>
       <span className={s.emptyIcon} aria-hidden="true">{icon}</span>
-      {title ? <b style={{ color: 'var(--cx-text)' }}>{title}</b> : null}
+      {title ? <b className={s.emptyTitle}>{title}</b> : null}
       {children}
     </div>
   );

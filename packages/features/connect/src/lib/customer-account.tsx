@@ -2,7 +2,6 @@
 
 import {
   CONNECT_ACCOUNT_ERRORS,
-  CONNECT_CUSTOMER_THEME,
   CONNECT_PASSWORD_MAX_LENGTH,
   CONNECT_PASSWORD_MIN_LENGTH,
   looksLikeCustomerPhone,
@@ -14,7 +13,7 @@ import {
   type ConnectPortalInfo,
 } from '@enterprise-platform/contracts-connect';
 import { ArrowLeft, Check, LogIn, LogOut, MonitorSmartphone } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { accountAuthApi, ConnectAccountApiError } from './account-auth-api';
 import { accountApi } from './account-settings-api';
 import { ConnectApiError } from './connect-api';
@@ -22,25 +21,19 @@ import s from './customer-account.module.css';
 import { recalledTenants, rememberTenant } from './portal-local';
 import { GroupInvitePreview } from './group-invite-preview';
 import { TurnstileWidget } from './turnstile';
+import { useCxThemeRoot } from './customer-theme';
 import { brandInitials, Dialog, shortTime } from './ui-parts';
 
-/* ------------------------------------------------------------------ Khung chung (màu mẫu) ------------------------------------------------------------------ */
+/* ------------------------------------------------------------------ Khung chung (giao diện ERP của công ty) ------------------------------------------------------------------ */
 
-/** Biến màu của các màn tài khoản lấy từ CONNECT_CUSTOMER_THEME (một bảng màu cho web và app). */
-export function accountThemeStyle(): CSSProperties {
-  const t = CONNECT_CUSTOMER_THEME;
-  return {
-    '--ca-primary': t.primary, '--ca-primary-text': t.primaryText, '--ca-page-bg': t.pageBg, '--ca-surface': t.surface, '--ca-text': t.text, '--ca-muted': t.muted,
-    '--ca-border': t.border, '--ca-input-border': t.inputBorder, '--ca-input-bg': t.inputBg, '--ca-card-bg': t.cardBg, '--ca-card-border': t.cardBorder, '--ca-badge': t.badge,
-    '--ca-success': t.success, '--ca-danger': t.danger, '--ca-warning-bg': t.warningBg, '--ca-warning-border': t.warningBorder, '--ca-warning-text': t.warningText,
-    '--ca-avatar-bg': t.avatarBlueBg, '--ca-avatar-text': t.avatarBlueText,
-  } as CSSProperties;
-}
-
-/** Màn kiểu điện thoại của mẫu: thanh xanh trên cùng + thân. */
+/**
+ * Màn kiểu điện thoại: thanh tiêu đề TRẮNG kiểu ERP + thân. Màu theo giao diện của doanh nghiệp đang mở (`CxThemeProvider` của trang mời / cổng; chưa biết công ty thì
+ * mặc định ERP); biến `--ca-*` dẫn xuất từ `--cx-*` ở customer-account.module.css.
+ */
 export function AccountScreen({ title, onBack, right, children, center }: { title: ReactNode; onBack?: () => void; right?: ReactNode; children: ReactNode; center?: boolean }) {
+  const theme = useCxThemeRoot();
   return (
-    <main className={s.screen} style={accountThemeStyle()}>
+    <main className={`${s.screen} ${theme.className}`} style={theme.style}>
       <div className={s.frame}>
         <header className={s.top}>
           {onBack ? (
@@ -547,7 +540,7 @@ export function ClaimForm({ displayName, onDone, intro }: { displayName: string;
 export function ClaimDialog({ displayName, onClose, onDone }: { displayName: string; onClose: () => void; onDone: () => void }) {
   return (
     <Dialog label="Tạo tài khoản" onClose={onClose} head={<h2 style={{ margin: 0, fontSize: 17 }}>Tạo tài khoản</h2>}>
-      <div style={accountThemeStyle()}>
+      <div className={s.vars}>
         <ClaimForm displayName={displayName} onDone={onDone} />
       </div>
     </Dialog>

@@ -18,6 +18,7 @@ import {
   type StartGuestBody,
   type ConnectLoginOptionsInfo,
   type ConnectPortalInfo,
+  type ConnectPortalTheme,
   type CustomerProfile,
   type CustomerSessionResponse,
   type IdentityProfile,
@@ -41,6 +42,7 @@ import { randomToken, sha256 } from './connect-store.js';
 import { asInviteShortCode, currentInviteShortCodeIssuer, limitShortCodeUse } from './connect-invite-codes.js';
 import { CustomerTokens, IdentityTokens, customerTokenFrom, identityTokenFrom } from './customer-tokens.js';
 import { connectRoutePath, isPersonalTenant, personalRouteAllowed } from './connect-personal-space.js';
+import { EMPTY_PORTAL_THEME, PortalThemeCache } from './connect-theme.js';
 
 const TENANT_REFRESH_PREFIX = 'rt1';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -111,6 +113,14 @@ export class ConnectAuthService {
   /** Lỗi 403 `password_required`: tài khoản đã gắn nhưng chưa có mật khẩu — giao diện chuyển sang bước đặt mật khẩu. */
   static passwordRequired(): HttpException {
     return new HttpException({ statusCode: 403, code: CONNECT_ACCOUNT_ERRORS.passwordRequired, message: 'Vui lòng đặt mật khẩu cho tài khoản ERP Connect để tiếp tục trò chuyện.' }, 403);
+  }
+
+  /** Giao diện công ty cho phía khách (trang mời, cổng, danh sách doanh nghiệp), nhớ 60 giây theo doanh nghiệp. */
+  private readonly themes = new PortalThemeCache();
+
+  /** Giao diện của doanh nghiệp (cấu hình "Giao diện" trong ERP) cho phía khách; lỗi → giao diện rỗng (mặc định ERP). */
+  tenantTheme(tenantId: string): Promise<ConnectPortalTheme> {
+    return this.themes.get(tenantId, () => this.databases.pool(tenantId));
   }
 
   /** Tài khoản đã có mật khẩu (nhớ theo tiến trình; chỉ nhớ kết quả "có" vì mật khẩu không bị gỡ khi tài khoản còn hoạt động). */
@@ -196,7 +206,8 @@ export class ConnectAuthService {
         };
       }
     }
-    return { app: appLinksFromEnv(), tenantCode: tenant.slug, tenantName: tenant.name, logoUrl: null, channels: { zalo: await this.otp.verificationAvailable() }, invitation };
+    const theme = await this.tenantTheme(tenant.id).catch(() => EMPTY_PORTAL_THEME);
+    return { app: appLinksFromEnv(), tenantCode: tenant.slug, tenantName: tenant.name, logoUrl: null, theme, channels: { zalo: await this.otp.verificationAvailable() }, invitation };
   }
 
   /* ----------------------------- Đăng nhập (danh tính) ----------------------------- */

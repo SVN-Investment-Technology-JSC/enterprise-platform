@@ -50,6 +50,11 @@ export interface ConnectAccountCompany {
   /** Tên công ty của CHÍNH khách theo CRM của doanh nghiệp (vd. "Cty Minh Phát"); null khi chưa gắn CRM. */
   readonly myCompanyName: string | null;
   readonly inviteTrace: ConnectInviteTrace | null;
+  /**
+   * Màu nhấn của doanh nghiệp (`--ept-accent` trong giao diện công ty, dạng #rrggbb) để tô ô logo ở danh sách doanh nghiệp; null = công ty dùng mặc định ERP.
+   * Vắng ở máy chủ cũ.
+   */
+  readonly accent?: string | null;
 }
 
 export type ConnectHistoryRetention = 'forever' | '1y' | '6m' | '3m' | '1m';

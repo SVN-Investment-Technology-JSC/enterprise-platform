@@ -1,6 +1,7 @@
 'use client';
 
 import { CONNECT_PERSONAL_ERRORS, type ConnectPersonalSessionResponse } from '@enterprise-platform/contracts-connect';
+import { ChevronLeft } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ConnectApiError, setCustomerChatBearer } from '../connect-api';
 import { initials } from '../ui-parts';
@@ -26,7 +27,7 @@ export function PersonalTop({ title, onBack, right }: { readonly title: ReactNod
   return (
     <div className={p.top}>
       <span>
-        {onBack ? <button type="button" onClick={onBack} aria-label="Quay lại">‹</button> : null} {title}
+        {onBack ? <button type="button" onClick={onBack} aria-label="Quay lại"><ChevronLeft size={18} aria-hidden="true" /></button> : null} {title}
       </span>
       {right ? <span>{right}</span> : null}
     </div>

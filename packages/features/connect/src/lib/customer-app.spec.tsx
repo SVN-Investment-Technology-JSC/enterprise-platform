@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { CustomerPortalApp, deviceKind, handoffCode, openAppHref, patchConversation, previewText, sortConversations, unreadConversationCount } from './customer-app';
+import { forgetPortalThemes } from './customer-theme';
 
 jest.mock('./customer-notify', () => ({ NotifyPrefs: () => null, NotifyPrompt: () => null, refreshBrowserSubscription: () => Promise.resolve(), unsubscribeBrowserNotifications: () => Promise.resolve() }));
 jest.mock('./connect-realtime', () => ({ useConnectRealtime: () => undefined }));
@@ -196,6 +197,25 @@ describe('Trang đích của khách (link/QR)', () => {
     await waitFor(() => expect(accountAuthApi.inviteLogin).toHaveBeenCalledWith(expect.objectContaining({ captchaToken: 'tok-456', phone: '0901234567', password: 'matkhau123' })));
   });
 
+  it('trang mời theo giao diện của công ty mời (24/12): biến của công ty ở gốc trang, cả bước xác nhận số; công ty mặc định thì vàng ERP', async () => {
+    const theme = { vars: { '--ept-accent': '#8eceff', '--ept-primary-contrast': '#18181b', '--ept-bg': '#eef6fb' }, fonts: [], flags: ['accent'] };
+    customerApi.portal.mockResolvedValue(info({ theme }));
+    const { container, unmount } = render(<CustomerPortalApp view="invite" tenantCode="cty-a" invitationCode="code" navigate={jest.fn()} />);
+    expect(await screen.findByRole('heading', { name: 'Trò chuyện với Hồ Thọ' })).toBeTruthy();
+    const root = container.querySelector('main') as HTMLElement;
+    expect(root.style.getPropertyValue('--ept-accent')).toBe('#8eceff');
+    expect(root.style.getPropertyValue('--ept-danger-500')).toBe('#dc2626');
+    fireEvent.click(screen.getByRole('button', { name: 'Chat trên trình duyệt' }));
+    await screen.findByLabelText('Số điện thoại');
+    expect((container.querySelector('main') as HTMLElement).style.getPropertyValue('--ept-accent')).toBe('#8eceff');
+    unmount();
+    customerApi.portal.mockResolvedValue(info({ tenantCode: 'cty-b' }));
+    const other = render(<CustomerPortalApp view="invite" tenantCode="cty-b" invitationCode="code" navigate={jest.fn()} />);
+    expect(await screen.findByRole('heading', { name: 'Trò chuyện với Hồ Thọ' })).toBeTruthy();
+    expect((other.container.querySelector('main') as HTMLElement).style.getPropertyValue('--ept-accent')).toBe('#ffc90a');
+    forgetPortalThemes();
+  });
+
   it('link hết hạn: báo ngắn, không có nút bắt đầu', async () => {
     customerApi.portal.mockResolvedValue(info({ invitation: null }));
     render(<CustomerPortalApp view="invite" tenantCode="cty-a" invitationCode="x" navigate={jest.fn()} />);
@@ -388,6 +408,8 @@ describe('Cổng khách: menu của từng cuộc như chat nội bộ', () => {
     render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
     expect(await screen.findByText(/Đặt mật khẩu để tiếp tục trò chuyện/)).toBeTruthy();
     expect(createBackend.mock.results.at(-1)?.value.conversations).not.toHaveBeenCalled();
+    // Màn đặt mật khẩu đã theo giao diện công ty (đọc portal ngay khi mở, không chờ phiên): công ty mặc định → vàng ERP.
+    expect((document.querySelector('main') as HTMLElement).style.getPropertyValue('--ept-accent')).toBe('#ffc90a');
     fireEvent.change(screen.getByLabelText('Số điện thoại'), { target: { value: '0901234567' } });
     fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'matkhau123' } });
     fireEvent.change(screen.getByLabelText('Nhập lại mật khẩu'), { target: { value: 'matkhau123' } });
@@ -411,6 +433,8 @@ describe('Cổng khách: tài khoản chưa có mật khẩu (OTP cũ)', () => {
     render(<CustomerPortalApp view="chat" tenantCode="cty-a" navigate={jest.fn()} />);
     expect(await screen.findByText(/Đặt mật khẩu để tiếp tục trò chuyện/)).toBeTruthy();
     expect(createBackend.mock.results.at(-1)?.value.conversations).not.toHaveBeenCalled();
+    // Màn đặt mật khẩu đã theo giao diện công ty (đọc portal ngay khi mở, không chờ phiên): công ty mặc định → vàng ERP.
+    expect((document.querySelector('main') as HTMLElement).style.getPropertyValue('--ept-accent')).toBe('#ffc90a');
     fireEvent.change(screen.getByLabelText('Mật khẩu'), { target: { value: 'matkhau123' } });
     fireEvent.change(screen.getByLabelText('Nhập lại mật khẩu'), { target: { value: 'matkhau999' } });
     fireEvent.click(screen.getByRole('button', { name: 'Đặt mật khẩu và tiếp tục' }));
