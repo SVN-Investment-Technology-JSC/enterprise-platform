@@ -771,8 +771,9 @@
   var BRAND_SLOT_OF = { notification: 'header.notifications', internal: 'module.chat', projects: 'module.workspace', procedures: 'module.procedure',
     calendar: 'module.calendar', requests: 'module.hrm', documents: 'module.shared', correspondence: 'module.correspondence', crm: 'module.crm',
     finance: 'module.finance', inventory: 'module.inventory', maintenance: 'module.maintenance', reports: 'module.report', mail: 'module.mail', customers: 'module.connect', social: 'module.social', assistant: 'module.assistant', settings: 'nav.settings',
-    work: 'assistant.work-chat', meetings: 'assistant.meetings' };
-  // Web chưa có vị trí icon cho "Trao đổi công việc" và "Họp": icon cùng khuôn Brand Studio (ô 24, nền #e1f2fa viền #c6e5f5, hình chính #0b86e3,
+    work: 'assistant.work-chat', meetings: 'call.meeting.entry' };
+  // "Họp" dùng vị trí web `call.meeting.entry` (Gọi & họp); web chưa gán thì dùng icon dưới. "Trao đổi công việc" chưa có vị trí web.
+  // Icon dựng sẵn cùng khuôn Brand Studio (ô 24, nền #e1f2fa viền #c6e5f5, hình chính #0b86e3,
   // phụ #9dd0f0, nhấn cam #f59a3a, chi tiết trắng). Chỉ dùng khi đã có bộ icon của web (để cả thanh cùng một kiểu); không thì icon nét mảnh.
   var TILE = { tag: 'rect', attrs: { x: '0.321', y: '0.321', width: '23.357', height: '23.357', rx: '6.536', fill: '#e1f2fa' } };
   var ROOT = { fill: 'none', stroke: '#c6e5f5', 'stroke-width': '0.643', 'stroke-linecap': 'butt', 'stroke-linejoin': 'miter' };
@@ -790,7 +791,7 @@
       { tag: 'circle', attrs: { cx: '18.83', cy: '16.44', r: '0.569', fill: '#ffffff', stroke: 'none' } }
     ] },
     // Máy quay + ống kính, chấm ghi hình cam.
-    'assistant.meetings': { key: 'builtin-meet-1', viewBox: '0 0 24 24', rootAttrs: ROOT, defs: [], children: [
+    'call.meeting.entry': { key: 'builtin-meet-1', viewBox: '0 0 24 24', rootAttrs: ROOT, defs: [], children: [
       TILE,
       { tag: 'rect', attrs: { x: '5.625', y: '7.902', width: '9.335', height: '8.196', rx: '1.821', fill: '#0b86e3', stroke: 'none' } },
       { tag: 'path', attrs: { d: 'M 15.643 11.089 L 18.147 9.268 C 18.523 8.995 19.057 9.264 19.057 9.729 L 19.057 14.271 C 19.057 14.736 18.523 15.005 18.147 14.732 L 15.643 12.911 Z', fill: '#9dd0f0', stroke: 'none' } },

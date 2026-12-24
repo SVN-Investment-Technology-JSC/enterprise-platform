@@ -2,6 +2,7 @@ import {
   DEFAULT_PALETTE,
   DEFAULT_RULES,
   ICON_SLOTS,
+  MOBILE_SHARED_SLOTS,
   createDocument,
   createShape,
   BUILT_IN_SLOT_GROUPS,
@@ -344,6 +345,69 @@ describe('SlotsPage', () => {
     fireEvent.click(brandOption as HTMLElement);
     expect(screen.getByTestId('slot-row-brand.logo')).toBeTruthy();
     expect(screen.queryByTestId('slot-row-nav.reports')).toBeNull();
+  });
+
+  it('vị trí mobile có nhãn Mobile / Web + Mobile và lọc được theo nền tảng', async () => {
+    const mobileOnly = ICON_SLOTS.filter((slot) => slot.id.startsWith('mobile.'));
+    render(<SlotsPage />);
+    await waitFor(() => {
+      expect(screen.getByTestId('slot-row-brand.logo')).toBeTruthy();
+    });
+    // Vị trí web không dùng trên mobile thì không có nhãn nền tảng.
+    const searchInput = screen.getByLabelText('Tìm theo tên hoặc mã vị trí');
+    fireEvent.change(searchInput, { target: { value: 'nav.tenants' } });
+    expect(screen.getByTestId('slot-row-nav.tenants')).toBeTruthy();
+    expect(screen.queryByTestId('slot-platform-nav.tenants')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Bộ lọc/ }));
+    const platformInput = screen.getByDisplayValue('Tất cả nền tảng');
+    fireEvent.focus(platformInput);
+    fireEvent.click(platformInput);
+    fireEvent.click(await screen.findByText('Có trên mobile'));
+    expect(screen.queryByTestId('slot-row-nav.tenants')).toBeNull();
+
+    // Tìm trong nhóm mobile: vị trí chỉ có trên mobile và vị trí web dùng chung.
+    fireEvent.change(searchInput, { target: { value: 'mobile.hrm.punch' } });
+    expect(within(screen.getByTestId('slot-row-mobile.hrm.punch')).getByTestId('slot-platform-mobile.hrm.punch').textContent).toBe('Mobile');
+
+    fireEvent.change(searchInput, { target: { value: 'sidebar.hrm.leave' } });
+    expect(screen.getByTestId('slot-platform-sidebar.hrm.leave').textContent).toBe('Web + Mobile');
+
+    // Vị trí bổ sung khi rà app mobile (chat, ERP Connect, quên mật khẩu): có trên cả hai, đúng nhóm có sẵn.
+    for (const [id, group] of [
+      ['chat.composer.file', 'Chat'],
+      ['connect.action.company-qr', 'ERP Connect'],
+      ['auth.forgot-password', 'Tài khoản & đăng nhập'],
+    ] as const) {
+      fireEvent.change(searchInput, { target: { value: id } });
+      const row = screen.getByTestId(`slot-row-${id}`);
+      expect(within(row).getByTestId(`slot-platform-${id}`).textContent).toBe('Web + Mobile');
+      expect(row.textContent).toContain(group);
+    }
+
+    // Lọc "Có trên mobile" đếm đủ vị trí mobile riêng (mobile.*) cộng vị trí dùng chung.
+    fireEvent.change(searchInput, { target: { value: '' } });
+    expect(screen.getByTestId('pager-bar').textContent).toMatch(new RegExp(`/ ${mobileOnly.length + MOBILE_SHARED_SLOTS.length} vị trí`));
+
+    // Lọc "Có trên web" thì không còn vị trí chỉ có trên mobile.
+    const filtered = screen.getByDisplayValue('Có trên mobile');
+    fireEvent.focus(filtered);
+    fireEvent.click(filtered);
+    fireEvent.click(await screen.findByText('Có trên web'));
+    expect(screen.getByTestId('pager-bar').textContent).toMatch(new RegExp(`/ ${ICON_SLOTS.length - mobileOnly.length} vị trí`));
+  });
+
+  it('không cho tạo vị trí tùy chỉnh mang tiền tố mobile.', async () => {
+    render(<SlotsPage />);
+    await waitFor(() => {
+      expect(screen.getByTestId('slot-row-brand.logo')).toBeTruthy();
+    });
+    fireEvent.click(screen.getByTestId('add-custom-slot-btn'));
+    fireEvent.change(await screen.findByLabelText(/Mã vị trí \(ID\)/), { target: { value: 'mobile.custom-x' } });
+    fireEvent.change(screen.getByLabelText(/Tên hiển thị/), { target: { value: 'Thử' } });
+    fireEvent.click(screen.getByTestId('create-slot-submit-btn'));
+    expect(await screen.findByText(/dành cho vị trí có sẵn của ứng dụng di động/)).toBeTruthy();
+    expect(mockCreateCustomSlot).not.toHaveBeenCalled();
   });
 
   it('hiện thông báo lỗi khi tải danh sách vị trí thất bại', async () => {

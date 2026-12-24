@@ -716,7 +716,7 @@ describe('BrandController – nhóm vị trí (slots/groups)', () => {
     expect(ok.status).toBe(200);
     const groups = (ok.json as unknown as { groups: Array<{ key: string }> })
       .groups;
-    expect(groups.slice(0, 9).map((g) => g.key)).toContain('custom');
+    expect(groups.slice(0, 17).map((g) => g.key)).toContain('custom');
   });
 
   it('ghi cần CSRF và quản trị Platform', async () => {

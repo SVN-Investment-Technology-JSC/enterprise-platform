@@ -1,7 +1,12 @@
 import type { BrandSvgMode } from './api-types';
+import { APP_SHARED_SLOTS } from './app-slots';
+import { MOBILE_ICON_SLOTS, MOBILE_SLOT_GROUP, MOBILE_SLOT_PREFIX, mobileUsageOf } from './mobile-slots';
 
 /** Nhóm vị trí sử dụng icon trong toàn hệ thống. */
-export type IconSlotGroup = 'brand' | 'module' | 'nav' | 'custom' | (string & {});
+export type IconSlotGroup = 'brand' | 'module' | 'nav' | 'mobile' | 'custom' | (string & {});
+
+/** Nền tảng hiện vị trí icon: web, ứng dụng di động, hay cả hai. */
+export type SlotPlatform = 'web' | 'mobile';
 
 export interface IconSlotMeta {
   readonly id: string;
@@ -13,6 +18,8 @@ export interface IconSlotMeta {
   readonly recommendedSize: number;
   /** Đánh dấu vị trí do người dùng tự tạo; false hoặc undefined là vị trí hệ thống cố định. */
   readonly isCustom?: boolean;
+  /** Chỉ vị trí có sẵn của mobile (`mobile.*`): `['mobile']`. Vắng là vị trí web; xem `slotPlatforms`. */
+  readonly platforms?: readonly SlotPlatform[];
   /** Chỉ vị trí có sẵn: các trường quản trị viên đã sửa so với mặc định trong code (rỗng hoặc vắng là chưa sửa). */
   readonly overriddenFields?: readonly SlotOverrideField[];
   /** Chỉ vị trí có sẵn đã sửa: giá trị mặc định trong code của đúng các trường đã sửa, để hiện và khôi phục. */
@@ -635,6 +642,15 @@ export const ICON_SLOTS = [
     label: 'Thông báo: Kinh doanh',
     description:
       'Ô icon bên trái mỗi thông báo thuộc nhóm \'Kinh doanh\' trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
+    id: 'notification.app',
+    group: 'notification',
+    label: 'Thông báo: Ứng dụng di động',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Ứng dụng di động\' (cập nhật ứng dụng) trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
     colorMode: 'brand',
     recommendedSize: 36,
   },
@@ -1485,6 +1501,12 @@ export const ICON_SLOTS = [
     colorMode: 'mono',
     recommendedSize: 18,
   },
+  // Dùng chung web + mobile bổ sung khi rà app mobile: Tài khoản & đăng nhập, Chat, Gọi & họp, Lịch biểu, Thông báo, Quản trị,
+  // Thành phần chung, ERP Connect (danh sách ở app-slots.ts)
+  ...APP_SHARED_SLOTS,
+
+  // Ứng dụng di động: vị trí chỉ có trên mobile (danh sách ở mobile-slots.ts)
+  ...MOBILE_ICON_SLOTS,
 ] as const;
 
 export type BuiltInSlotId = (typeof ICON_SLOTS)[number]['id'];
@@ -1499,6 +1521,14 @@ export const SLOT_GROUP_LABELS: Record<string, string> = {
   dashboard: 'Thẻ bảng điều khiển',
   sidebar: 'Menu phân hệ',
   connect: 'ERP Connect',
+  notification: 'Thông báo',
+  account: 'Tài khoản & đăng nhập',
+  chat: 'Chat',
+  call: 'Gọi & họp',
+  calendar: 'Lịch biểu',
+  admin: 'Quản trị người dùng & tổ chức',
+  common: 'Thành phần chung',
+  [MOBILE_SLOT_GROUP]: 'Ứng dụng di động',
   custom: 'Tùy chỉnh',
 };
 
@@ -1512,6 +1542,14 @@ export const BUILT_IN_SLOT_GROUPS: readonly { readonly key: string; readonly lab
   { key: 'dashboard', label: SLOT_GROUP_LABELS.dashboard },
   { key: 'sidebar', label: SLOT_GROUP_LABELS.sidebar },
   { key: 'connect', label: SLOT_GROUP_LABELS.connect },
+  { key: 'notification', label: SLOT_GROUP_LABELS.notification },
+  { key: 'account', label: SLOT_GROUP_LABELS.account },
+  { key: 'chat', label: SLOT_GROUP_LABELS.chat },
+  { key: 'call', label: SLOT_GROUP_LABELS.call },
+  { key: 'calendar', label: SLOT_GROUP_LABELS.calendar },
+  { key: 'admin', label: SLOT_GROUP_LABELS.admin },
+  { key: 'common', label: SLOT_GROUP_LABELS.common },
+  { key: MOBILE_SLOT_GROUP, label: SLOT_GROUP_LABELS[MOBILE_SLOT_GROUP] },
   { key: 'custom', label: SLOT_GROUP_LABELS.custom },
 ];
 
@@ -1535,6 +1573,25 @@ export function isIconSlotId(value: string): value is IconSlotId {
 
 export function getIconSlotMeta(slot: string): IconSlotMeta | undefined {
   return SLOT_BY_ID.get(slot);
+}
+
+/**
+ * Nền tảng hiện vị trí: vị trí có sẵn của mobile chỉ có `mobile`; vị trí web mà mobile dùng lại (MOBILE_SHARED_SLOTS) có cả
+ * `web` và `mobile`; còn lại (kể cả vị trí tùy chỉnh) chỉ `web`. Theo mã vị trí, không theo nhóm (nhóm quản trị sửa được).
+ */
+export function slotPlatforms(slot: Pick<IconSlotMeta, 'id' | 'isCustom'>): readonly SlotPlatform[] {
+  if (slot.isCustom) return WEB_ONLY;
+  const builtIn = SLOT_BY_ID.get(slot.id);
+  if (builtIn?.platforms) return builtIn.platforms;
+  return mobileUsageOf(slot.id) !== undefined ? WEB_AND_MOBILE : WEB_ONLY;
+}
+
+const WEB_ONLY: readonly SlotPlatform[] = ['web'];
+const WEB_AND_MOBILE: readonly SlotPlatform[] = ['web', 'mobile'];
+
+/** Mã vị trí tùy chỉnh không được bắt đầu bằng tiền tố dành cho vị trí mobile có sẵn. */
+export function isReservedMobileSlotId(id: string): boolean {
+  return id.startsWith(MOBILE_SLOT_PREFIX);
 }
 
 const MODULE_KEY_TO_SLOT: Record<string, IconSlotId> = {

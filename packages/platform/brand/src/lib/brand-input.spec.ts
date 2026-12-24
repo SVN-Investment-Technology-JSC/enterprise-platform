@@ -278,6 +278,11 @@ describe('parseCustomSlotInput', () => {
     ).toBe('BRAND_SLOT_CONFLICT');
   });
 
+  it('từ chối mã tùy chỉnh mang tiền tố mobile. (dành cho vị trí có sẵn của ứng dụng di động)', () => {
+    expect(codeOf(() => parseCustomSlotInput({ id: 'mobile.hrm.punch', label: 'Trùng' }))).toBe('BRAND_SLOT_CONFLICT');
+    expect(codeOf(() => parseCustomSlotInput({ id: 'mobile.moi', label: 'Mới' }))).toBe('BRAND_REQUEST_INVALID');
+  });
+
   it('từ chối mã vị trí sai định dạng hoặc thiếu tên', () => {
     expect(codeOf(() => parseCustomSlotInput({ id: '123bad', label: 'Tên' }))).toBe(
       'BRAND_REQUEST_INVALID',

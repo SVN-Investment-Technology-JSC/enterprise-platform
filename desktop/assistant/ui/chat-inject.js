@@ -26,7 +26,8 @@
   var last = {};
   // Vị trí icon của web mà thanh điều hướng dùng (khớp `brand_icons::SLOTS` của app).
   var BRAND_SLOTS = ['header.notifications', 'module.chat', 'module.workspace', 'module.procedure', 'module.calendar', 'module.hrm', 'module.shared',
-    'module.correspondence', 'module.crm', 'module.finance', 'module.inventory', 'module.maintenance', 'module.report', 'module.mail', 'module.connect', 'module.social', 'module.assistant', 'nav.settings'];
+    'module.correspondence', 'module.crm', 'module.finance', 'module.inventory', 'module.maintenance', 'module.report', 'module.mail', 'module.connect', 'module.social', 'module.assistant', 'nav.settings',
+    'call.meeting.entry'];
   var brandKey = null;
   function report(type, available) {
     if (last[type] === available) return;
