@@ -1,8 +1,5 @@
 import {
-  omitReportFields,
-  parseHiddenFields,
   REPORT_CENTER_VIEWERS,
-  REPORT_EXPORT_FORMATS,
   REPORT_GRANULARITIES,
   type ReportAudience,
   type ReportCenterCatalog,
@@ -29,7 +26,7 @@ import { buildPortfolio, buildProjectHealth, buildRevenueCollection, buildStaffi
 import { buildProjectDetail } from './builders-project.js';
 import { buildMyProgressLog, buildMyTasks, buildMyWorkload } from './builders-staff.js';
 import { allCatalogItems, catalogItem, isReportKey } from './report-catalog.js';
-import { recordWorkspaceAudit } from '../workspace-audit.js';
+import { exportReportFile, PAPER_ROW_LIMIT, type ReportFile } from './report-file.js';
 import type {
   Day,
   ExtrasResult,
@@ -181,24 +178,10 @@ export class ReportCenterService {
     params: ReportCenterParams,
     rawFormat: string,
     accessToken?: string,
-  ): Promise<{ readonly body: Buffer; readonly contentType: string; readonly fileName: string }> {
-    // Xuất tệp là quyền riêng với xem trên màn hình (`workspace.report.export`); cờ vắng (lời gọi nội bộ, test) không chặn.
-    if (!actor.isTenantAdmin && actor.canExportReports === false) {
-      throw new ReportForbiddenError('Bạn không có quyền xuất tệp báo cáo.');
-    }
-    const format = REPORT_EXPORT_FORMATS.find((candidate) => candidate === rawFormat);
-    if (!format) throw new WorkspaceValidationError('Định dạng xuất phải là xlsx, pdf, docx hoặc csv.');
-    const document = omitReportFields(await this.compose(actor, rawKey, params, accessToken, ITEM_LIST_LIMITS[format]), parseHiddenFields(params.hide));
-    if (document.blocks.length === 0) throw new WorkspaceValidationError('Hãy chọn ít nhất một nội dung để xuất.');
-    const body = await this.renderers[format](document);
-    await recordWorkspaceAudit(this.store, actor.tenantId, {
-      actorUserId: actor.userId,
-      action: 'report.export',
-      entityType: 'report',
-      entityId: rawKey,
-      summary: { format, params },
-    });
-    return { body, contentType: CONTENT_TYPES[format], fileName: `${safeFileName(document.fileName)}.${format}` };
+  ): Promise<ReportFile> {
+    return exportReportFile({ store: this.store, renderers: this.renderers }, actor, { entityId: rawKey, format: rawFormat, params }, (format) =>
+      this.compose(actor, rawKey, params, accessToken, ITEM_LIST_LIMITS[format]),
+    );
   }
 
   /* ------------------------------------------------------------------ nội bộ */
@@ -482,17 +465,4 @@ function cleanViewers(value: unknown): ReportCenterViewers {
 }
 
 /** Danh sách công việc: màn hình gọn, bản giấy vài trang, tệp để lọc và tính tiếp thì đủ dòng. */
-const ITEM_LIST_LIMITS: Readonly<Record<ReportExportFormat | 'screen', number>> = { screen: 40, pdf: 100, docx: 100, xlsx: Infinity, csv: Infinity };
-
-const CONTENT_TYPES: Readonly<Record<ReportExportFormat, string>> = {
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  pdf: 'application/pdf',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  csv: 'text/csv; charset=utf-8',
-};
-
-/** Tên tệp chỉ gồm chữ không dấu, số, gạch dưới, gạch ngang, chấm. */
-export function safeFileName(name: string): string {
-  const cleaned = name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/[^A-Za-z0-9._-]+/g, '');
-  return cleaned.slice(0, 120) || 'BaoCao';
-}
+const ITEM_LIST_LIMITS: Readonly<Record<ReportExportFormat | 'screen', number>> = { screen: 40, pdf: PAPER_ROW_LIMIT, docx: PAPER_ROW_LIMIT, xlsx: Infinity, csv: Infinity };

@@ -4,7 +4,8 @@ import type { WorkspaceActor } from '../workspace.application.js';
 import type { WorkspaceStore } from '../workspace-store.port.js';
 import { buildFixture, ALL_PEOPLE, COMPANY, ORG_UNITS, TODAY } from './report-center.fixtures.js';
 import type { ExtrasResult, ProjectExtrasReader, ProjectVoucherSummary, ReportCenterStore } from './report-center.port.js';
-import { audienceAllowed, REPORT_CENTER_SETTINGS_KEY, ReportCenterService, safeFileName } from './report-center.service.js';
+import { audienceAllowed, REPORT_CENTER_SETTINGS_KEY, ReportCenterService } from './report-center.service.js';
+import { safeFileName } from './report-file.js';
 
 const actor = (over: Partial<WorkspaceActor> = {}): WorkspaceActor =>
   ({ tenantId: 't1', userId: 'u-minh', displayName: 'Lê Quang Minh', isTenantAdmin: false, canManage: false, canWriteTasks: true, ...over }) as WorkspaceActor;

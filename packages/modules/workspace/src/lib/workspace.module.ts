@@ -51,15 +51,18 @@ import { ProjectService } from './application/project.service.js';
 import { CustomReportService } from './application/custom-report.service.js';
 import { ReportService } from './application/report.service.js';
 import { ReportCenterService } from './application/report-center/report-center.service.js';
+import { ReportFileService } from './application/report-center/report-file.service.js';
 import {
   PROJECT_EXTRAS_READER,
   REPORT_CENTER_STORE,
   type ProjectExtrasReader,
   type ReportCenterStore,
+  type ReportRenderers,
 } from './application/report-center/report-center.port.js';
 import { HttpProjectExtrasReader } from './infrastructure/http-project-extras.js';
 import { PostgresReportCenterStore } from './infrastructure/postgres-report-center.store.js';
 import { ReportCenterController } from './presentation/report-center.controller.js';
+import { ReportFilesController } from './presentation/report-files.controller.js';
 import { StandaloneTaskService } from './application/standalone-task.service.js';
 import { WorkItemService } from './application/work-item.service.js';
 import { WorkItemDeletionService } from './application/work-item-deletion.service.js';
@@ -92,6 +95,14 @@ import { WorkspaceChatReminderService } from './application/workspace-chat-remin
 import { PostgresWorkspaceChatReminderStore } from './infrastructure/postgres-workspace-chat-reminder.store.js';
 import { WorkspaceChatRemindersController } from './presentation/workspace-chat-reminders.controller.js';
 
+/** Bộ dựng tệp báo cáo, chỉ nạp thư viện khi có người xuất. */
+const REPORT_RENDERERS: ReportRenderers = {
+  xlsx: async (doc) => (await import('./infrastructure/report-export/index.js')).renderReportXlsx(doc),
+  pdf: async (doc) => (await import('./infrastructure/report-export/index.js')).renderReportPdf(doc),
+  docx: async (doc) => (await import('./infrastructure/report-export/index.js')).renderReportDocx(doc),
+  csv: async (doc) => (await import('./infrastructure/report-export/index.js')).renderReportCsv(doc),
+};
+
 /**
  * Composition root của module.
  *
@@ -111,6 +122,7 @@ import { WorkspaceChatRemindersController } from './presentation/workspace-chat-
     ProjectRefsController,
     WorkspaceChatRemindersController,
     ReportCenterController,
+    ReportFilesController,
     WorkspaceReportSourcesController,
   ],
   providers: [
@@ -318,13 +330,14 @@ import { WorkspaceChatRemindersController } from './presentation/workspace-chat-
         labels: WorkspaceLabelService,
         extras: ProjectExtrasReader,
       ) =>
-        new ReportCenterService(store, data, reports, directory, labels, {
-          xlsx: async (doc) => (await import('./infrastructure/report-export/index.js')).renderReportXlsx(doc),
-          pdf: async (doc) => (await import('./infrastructure/report-export/index.js')).renderReportPdf(doc),
-          docx: async (doc) => (await import('./infrastructure/report-export/index.js')).renderReportDocx(doc),
-          csv: async (doc) => (await import('./infrastructure/report-export/index.js')).renderReportCsv(doc),
-        }, extras),
+        new ReportCenterService(store, data, reports, directory, labels, REPORT_RENDERERS, extras),
       inject: [WORKSPACE_STORE, REPORT_CENTER_STORE, ReportService, DirectoryService, WorkspaceLabelService, PROJECT_EXTRAS_READER],
+    },
+    {
+      provide: ReportFileService,
+      useFactory: (store: WorkspaceStore, reports: ReportService, custom: CustomReportService, directory: DirectoryService, labels: WorkspaceLabelService) =>
+        new ReportFileService(store, reports, custom, directory, labels, REPORT_RENDERERS),
+      inject: [WORKSPACE_STORE, ReportService, CustomReportService, DirectoryService, WorkspaceLabelService],
     },
     {
       // Tra cứu cho module khác qua `/v1/internal/*`; chỉ đọc nhãn, không tài chính.

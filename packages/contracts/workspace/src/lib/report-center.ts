@@ -225,7 +225,8 @@ export interface ReportHeader {
 }
 
 export interface ReportDocument {
-  readonly key: ReportCenterKey;
+  /** `standard`: báo cáo chuẩn; `custom:<khoá>`: báo cáo riêng của tenant (chỉ dùng khi xuất tệp). */
+  readonly key: ReportCenterKey | 'standard' | `custom:${string}`;
   readonly title: string;
   readonly subtitle?: string;
   readonly audience: ReportAudience;

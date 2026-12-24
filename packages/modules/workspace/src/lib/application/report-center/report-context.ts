@@ -154,7 +154,11 @@ export function fileNameOf(parts: readonly string[], today: Day): string {
 
 export function scopeTextOf(ctx: ReportContext): string {
   if (ctx.key === 'my-tasks' || ctx.key === 'my-progress-log' || ctx.key === 'my-workload') return 'Dữ liệu của chính người xuất';
-  switch (ctx.level) {
+  return scopeTextOfLevel(ctx.level);
+}
+
+export function scopeTextOfLevel(level: ReportContext['level']): string {
+  switch (level) {
     case 'tenant':
       return 'Toàn bộ dự án trong phạm vi được xem';
     case 'managed':
