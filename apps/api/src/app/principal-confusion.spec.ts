@@ -106,7 +106,10 @@ describe('SVN Connect: nhầm principal ở toàn bộ route của api', () => {
   }, 600_000);
 
   it('thẻ nhân viên (JWT RS256) và thẻ danh tính KHÔNG dùng được ở API dữ liệu của khách; thẻ tenant không dùng ở cổng danh tính', async () => {
-    const routes = collectRoutes(app).filter((r) => r.path.startsWith('/api/connect/v1/') && !/\/(portal|guest\/start|auth\/(otp|refresh|logout|options)|pairing\/(start|claim)|identity\/(refresh|tenants|join|sessions|logout|phone|delete))/.test(r.path));
+    // Route dùng đúng thẻ TÀI KHOẢN/DANH TÍNH (cid1) hoặc công khai: account/*, personal/* (phiên, lời mời, xem trước), invite-preview — thẻ cid1 vào được là ĐÚNG,
+    // nên không kiểm cid1 ở đây (thẻ nhân viên RS256 vẫn kiểm bị chặn ở khối riêng bên dưới).
+    const identityAllowed = /\/(portal|guest\/start|auth\/(otp|refresh|logout|options)|pairing\/(start|claim)|identity\/(refresh|tenants|join|sessions|logout|phone|delete)|account\/|personal\/|invite-preview)/;
+    const routes = collectRoutes(app).filter((r) => r.path.startsWith('/api/connect/v1/') && !identityAllowed.test(r.path));
     expect(routes.length).toBeGreaterThan(20);
     const failures: string[] = [];
     for (const route of routes) {
@@ -116,6 +119,18 @@ describe('SVN Connect: nhầm principal ở toàn bộ route của api', () => {
       }
     }
     expect(failures).toEqual([]);
+
+    // Thẻ NHÂN VIÊN (JWT RS256) không bao giờ dùng được ở route tài khoản/khách (kể cả account/*, personal/*): phải bị từ chối, không chạm DB (không 500/2xx).
+    const staffFailures: string[] = [];
+    const accountRoutes = collectRoutes(app).filter((r) => /\/api\/connect\/v1\/(account|personal)\//.test(r.path));
+    expect(accountRoutes.length).toBeGreaterThan(10);
+    for (const route of accountRoutes) {
+      for (const headers of [{ authorization: `Bearer ${staffJwt}` }, { cookie: `ep_connect=${staffJwt}` }] as Array<Record<string, string>>) {
+        const status = await call(route, headers);
+        if (![401, 403, 404, 400].includes(status)) staffFailures.push(`${route.method} ${route.path} -> ${status}`);
+      }
+    }
+    expect(staffFailures).toEqual([]);
     const identityRoutes = collectRoutes(app).filter((r) => /^\/api\/connect\/v1\/identity\/(tenants|sessions)/.test(r.path) && r.method === 'GET');
     for (const route of identityRoutes) {
       expect([401, 403]).toContain(await call(route, { authorization: `Bearer ${customerToken}` }));
