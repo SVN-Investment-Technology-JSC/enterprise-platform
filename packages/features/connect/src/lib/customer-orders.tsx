@@ -127,12 +127,8 @@ function Timeline({ order, onAsk }: { readonly order: ConnectOrderDetail; readon
           {step.note && !(step.key === 'contract' && step.state === 'done') ? <span className={`${styles.mut} ${styles.stepNote}`}>{step.note}</span> : null}
         </div>
       ))}
-      <div className={styles.card}>
-        <MessageCircle size={16} style={{ verticalAlign: 'middle' }} /> Có thắc mắc về tiến độ đơn này?
-        <br />
-        <span className={styles.cardActions}>
-          <button type="button" className={styles.textAction} onClick={onAsk}>[Hỏi nhà máy]</button>
-        </span>
+      <div className={styles.cardActions} style={{ marginTop: 10 }}>
+        <button type="button" className={styles.btn} onClick={onAsk}><MessageCircle size={15} aria-hidden="true" /> Hỏi nhà máy</button>
       </div>
     </>
   );
@@ -183,8 +179,8 @@ function TermRow({ term, ack, canApprove, onAck }: { readonly term: CrmPortalPay
       {ack ? <div className={styles.mut}>{ack.state === 'confirmed' ? '✔ Đã xác nhận' : '✎ Đã yêu cầu chỉnh sửa'} · {ack.byName} · {formatDayMonth(ack.at)}{ack.note ? ` · “${ack.note}”` : ''}</div> : null}
       {open && !ack && canApprove && !noting ? (
         <div className={styles.cardActions}>
-          <button type="button" className={styles.textAction} disabled={busy} onClick={() => void run('confirm')}>[Xác nhận]</button>
-          <button type="button" className={styles.textAction} disabled={busy} onClick={() => setNoting(true)}>[Yêu cầu chỉnh sửa]</button>
+          <button type="button" className={`${styles.btn} ${styles.btnPrimary}`} disabled={busy} onClick={() => void run('confirm')}>Xác nhận</button>
+          <button type="button" className={styles.btn} disabled={busy} onClick={() => setNoting(true)}>Yêu cầu chỉnh sửa</button>
         </div>
       ) : null}
       {noting ? (

@@ -73,7 +73,7 @@ describe('Cài đặt (mẫu màn 8)', () => {
   it('hồ sơ (màn 9): lưu tên + chức danh; đổi số đăng nhập phải nhập mật khẩu; ảnh sai loại / quá 5MB bị chặn trước khi cắt', async () => {
     const props = renderSettings();
     fireEvent.click(screen.getByRole('button', { name: /Hồ sơ cá nhân/ }));
-    expect(screen.getByText('Email & công ty do ERP quản lý, liên hệ admin để đổi.')).toBeTruthy();
+    expect(screen.queryByText(/liên hệ admin/)).toBeNull();
     fireEvent.change(screen.getByLabelText('Tên hiển thị'), { target: { value: 'Nguyễn Văn Hùng' } });
     fireEvent.change(screen.getByLabelText('Chức danh'), { target: { value: 'Trưởng phòng' } });
     fireEvent.change(screen.getByLabelText('Số điện thoại'), { target: { value: '0912 000 111' } });
@@ -110,13 +110,13 @@ describe('Cài đặt (mẫu màn 8)', () => {
     await waitFor(() => expect(props.onNameChanged).toHaveBeenCalledWith('Anh Nam'));
   });
 
-  it('bảo mật (màn 10): thanh độ mạnh, nhập lại không khớp thì báo, đúng thì gửi mật khẩu cũ + mới; OTP khoá "Cần Zalo OA"; Face ID "trên ứng dụng"', async () => {
+  it('bảo mật (màn 10): thanh độ mạnh, nhập lại không khớp thì báo, đúng thì gửi mật khẩu cũ + mới; OTP khoá "Chưa hỗ trợ" (không nhắc Zalo); Face ID "trên ứng dụng"', async () => {
     renderSettings();
     fireEvent.click(screen.getByRole('button', { name: /Bảo mật & mật khẩu/ }));
-    expect(screen.getByText('Cần Zalo OA')).toBeTruthy();
+    expect(screen.getByText('Chưa hỗ trợ')).toBeTruthy();
     expect((screen.getByRole('switch', { name: 'Xác thực 2 lớp (OTP)' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText('trên ứng dụng')).toBeTruthy();
-    expect(screen.getByText('Sau khi đổi, các thiết bị khác sẽ bị đăng xuất.')).toBeTruthy();
+    expect(screen.queryByText(/thiết bị khác sẽ bị đăng xuất/)).toBeNull();
     fireEvent.change(screen.getByLabelText('Mật khẩu hiện tại'), { target: { value: 'cu123456' } });
     fireEvent.change(screen.getByLabelText('Mật khẩu mới'), { target: { value: 'Moi@2026x' } });
     expect(screen.getByText('Mạnh · ≥ 8 ký tự, gồm chữ hoa, số, ký tự đặc biệt')).toBeTruthy();
@@ -142,7 +142,7 @@ describe('Cài đặt (mẫu màn 8)', () => {
     await waitFor(() => expect(accountApi.updatePrivacy).toHaveBeenCalledWith({ historyRetention: '6m' }));
     expect(within(comboWith('24 giờ')).getAllByRole('option').map((o) => o.textContent)).toEqual(['Không', '24 giờ', '7 ngày', '30 ngày']);
     expect((screen.getByRole('switch', { name: 'Lưu ảnh/file tự động' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText('Chứng từ ERP và nhật ký kiểm toán của công ty vẫn được lưu theo chính sách.')).toBeTruthy();
+    expect(screen.queryByText(/nhật ký kiểm toán/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Xuất cuộc trò chuyện \(PDF\)/ }));
     expect(screen.getByRole('link', { name: /ABC Logistics/ }).getAttribute('href')).toBe('/api/connect/v1/chat/conversations/c1/export.pdf');
     fireEvent.click(screen.getByRole('button', { name: /Xoá toàn bộ cuộc trò chuyện/ }));

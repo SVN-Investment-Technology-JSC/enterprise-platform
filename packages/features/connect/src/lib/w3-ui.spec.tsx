@@ -217,10 +217,10 @@ describe('W3 · Danh bạ › Đồng nghiệp', () => {
     mockFetch(() => ({ companyName: 'Minh Phát', canInvite: true, items: [{ id: 'c1', displayName: 'Anh Bình', relation: 'same_company', joinedAt: null }, { id: 'c2', displayName: 'Chị Hoa', relation: 'invited_by_me', joinedAt: null }] }));
     const onInvite = jest.fn();
     render(<ColleaguesSection onInvite={onInvite} />);
-    expect(await screen.findByText('Đồng nghiệp · Minh Phát')).toBeTruthy();
+    expect(await screen.findByText('Minh Phát')).toBeTruthy();
     expect(screen.getByText('Cùng công ty')).toBeTruthy();
     expect(screen.getByText('Bạn mời')).toBeTruthy();
-    fireEvent.click(screen.getByText('＋ Mời đồng nghiệp'));
+    fireEvent.click(screen.getByText('Mời đồng nghiệp'));
     expect(onInvite).toHaveBeenCalled();
   });
 });
