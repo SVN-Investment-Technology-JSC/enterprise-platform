@@ -1588,6 +1588,9 @@ importers:
       amqplib:
         specifier: ^2.0.1
         version: 2.0.1
+      docx:
+        specifier: 9.13.0
+        version: 9.13.0
       firebase-admin:
         specifier: ^14.5.1
         version: 14.5.1
