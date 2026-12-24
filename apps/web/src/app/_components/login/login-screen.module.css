@@ -218,6 +218,26 @@
   cursor: pointer;
 }
 
+/* Luồng quên mật khẩu (thay chỗ biểu mẫu đăng nhập trong cùng thẻ). */
+.forgotTitle {
+  margin: 24px 0 0;
+  color: var(--ept-login-title);
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.codeInput {
+  letter-spacing: 0.3em;
+  font-variant-numeric: tabular-nums;
+}
+
+.link:disabled {
+  cursor: default;
+  opacity: 0.6;
+  text-decoration: none;
+}
+
 .note {
   margin: 0;
   padding: 10px 12px;

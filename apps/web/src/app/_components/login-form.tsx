@@ -12,6 +12,7 @@ import { DesktopAssistantLoginInvite, OpenInAppPrompt } from '@enterprise-platfo
 import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Lock, User } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { ForgotPassword } from './login/forgot-password';
 import { LoginBrand, LoginScreen } from './login/login-screen';
 import { MobileAppLinks } from './login/mobile-app-links';
 import styles from './login/login-screen.module.css';
@@ -167,6 +168,8 @@ export function LoginForm({ portal, eyebrow, title, assistantInvite = false, the
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [showForgot, setShowForgot] = useState(false);
+  /** Nhân viên bấm "Quên mật khẩu?": thẻ đổi sang luồng gửi mã tới email cá nhân. */
+  const [forgotFlow, setForgotFlow] = useState(false);
   const captchaOptions = preview ? null : (captcha ?? null);
   // Chỉ trang đăng nhập doanh nghiệp nhận khách; trang quản trị nền tảng giữ nguyên.
   const customerPhone = portal === 'tenant' && looksLikeCustomerPhone(email);
@@ -286,116 +289,134 @@ export function LoginForm({ portal, eyebrow, title, assistantInvite = false, the
             {titleText}
           </h1>
 
-          <form className={styles['form']} onSubmit={submit}>
-            <div className={styles['field']}>
-              <label htmlFor={emailId} className={styles['label']}>
-                {portal === 'tenant' ? 'Tên đăng nhập, email hoặc số điện thoại' : 'Tên đăng nhập hoặc email'}
-              </label>
-              <div className={styles['control']}>
-                <span className={styles['lead']}>
-                  <User size={20} strokeWidth={1.7} aria-hidden />
-                </span>
-                <input
-                  id={emailId}
-                  name="email"
-                  className={styles['input']}
-                  autoComplete="username"
-                  autoFocus={!preview}
-                  inputMode="email"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  onChange={(event) => setEmail(event.currentTarget.value)}
-                  placeholder={portal === 'tenant' ? 'Email, tên đăng nhập hoặc số điện thoại (khách hàng)' : 'Nhập tên đăng nhập hoặc email'}
-                  required
-                  type="text"
-                  value={email}
-                />
+          {forgotFlow ? (
+            <ForgotPassword
+              initialEmail={email}
+              onBack={(value) => {
+                setForgotFlow(false);
+                setError(undefined);
+                if (value) setEmail(value);
+              }}
+            />
+          ) : (
+            <form className={styles['form']} onSubmit={submit}>
+              <div className={styles['field']}>
+                <label htmlFor={emailId} className={styles['label']}>
+                  {portal === 'tenant' ? 'Tên đăng nhập, email hoặc số điện thoại' : 'Tên đăng nhập hoặc email'}
+                </label>
+                <div className={styles['control']}>
+                  <span className={styles['lead']}>
+                    <User size={20} strokeWidth={1.7} aria-hidden />
+                  </span>
+                  <input
+                    id={emailId}
+                    name="email"
+                    className={styles['input']}
+                    autoComplete="username"
+                    autoFocus={!preview}
+                    inputMode="email"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    onChange={(event) => setEmail(event.currentTarget.value)}
+                    placeholder={portal === 'tenant' ? 'Email, tên đăng nhập hoặc số điện thoại (khách hàng)' : 'Nhập tên đăng nhập hoặc email'}
+                    required
+                    type="text"
+                    value={email}
+                  />
+                </div>
               </div>
-            </div>
 
-            <div className={styles['field']}>
-              <label htmlFor={passwordId} className={styles['label']}>
-                Mật khẩu
-              </label>
-              <div className={styles['control']}>
-                <span className={styles['lead']}>
-                  <Lock size={20} strokeWidth={1.7} aria-hidden />
-                </span>
-                <input
-                  id={passwordId}
-                  name="password"
-                  className={`${styles['input']} ${styles['inputWithTail']}`}
-                  autoComplete="current-password"
-                  onChange={(event) => setPassword(event.currentTarget.value)}
-                  placeholder="Nhập mật khẩu"
-                  required
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                />
-                <button
-                  type="button"
-                  className={styles['eye']}
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-                  aria-pressed={showPassword}
-                >
-                  {showPassword ? <EyeOff size={20} strokeWidth={1.7} aria-hidden /> : <Eye size={20} strokeWidth={1.7} aria-hidden />}
+              <div className={styles['field']}>
+                <label htmlFor={passwordId} className={styles['label']}>
+                  Mật khẩu
+                </label>
+                <div className={styles['control']}>
+                  <span className={styles['lead']}>
+                    <Lock size={20} strokeWidth={1.7} aria-hidden />
+                  </span>
+                  <input
+                    id={passwordId}
+                    name="password"
+                    className={`${styles['input']} ${styles['inputWithTail']}`}
+                    autoComplete="current-password"
+                    onChange={(event) => setPassword(event.currentTarget.value)}
+                    placeholder="Nhập mật khẩu"
+                    required
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                  />
+                  <button
+                    type="button"
+                    className={styles['eye']}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                    aria-pressed={showPassword}
+                  >
+                    {showPassword ? <EyeOff size={20} strokeWidth={1.7} aria-hidden /> : <Eye size={20} strokeWidth={1.7} aria-hidden />}
+                  </button>
+                </div>
+              </div>
+
+              <div className={styles['row']}>
+                <label className={styles['check']}>
+                  <input name="rememberMe" type="checkbox" checked={rememberMe} onChange={(event) => setRememberMe(event.target.checked)} />
+                  <span>Ghi nhớ đăng nhập</span>
+                </label>
+                {isPlatform ? null : (
+                  <button
+                    type="button"
+                    className={styles['link']}
+                    aria-expanded={customerPhone ? showForgot : undefined}
+                    onClick={() => (customerPhone ? setShowForgot((open) => !open) : setForgotFlow(true))}
+                  >
+                    Quên mật khẩu?
+                  </button>
+                )}
+              </div>
+
+              {showForgot && customerPhone ? (
+                <p className={styles['note']} role="status">
+                  Khách hàng: nhờ nhân viên phụ trách gửi “link vào lại”, mở link rồi đặt mật khẩu mới.
+                </p>
+              ) : null}
+
+              {error ? (
+                <div role="alert" className={styles['error']}>
+                  <AlertCircle size={18} aria-hidden />
+                  <span>{error}</span>
+                </div>
+              ) : null}
+              {error && customerPhone && !showForgot ? <p className={styles['note']}>{CUSTOMER_FORGOT_HINT}</p> : null}
+
+              <div className={styles['actions']}>
+                {captchaOptions ? (
+                  <TurnstileWidget
+                    ref={captchaWidget}
+                    siteKey={captchaOptions.siteKey}
+                    action={captchaOptions.action}
+                    onToken={receiveCaptchaToken}
+                  />
+                ) : null}
+                <button type="submit" disabled={busy} className={styles['submit']}>
+                  {busy ? (
+                    <>
+                      <Loader2 size={20} className={styles['spin']} aria-hidden />
+                      <span>Đang xác minh…</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Đăng nhập</span>
+                      <ArrowRight size={20} aria-hidden />
+                    </>
+                  )}
                 </button>
               </div>
-            </div>
-
-            <div className={styles['row']}>
-              <label className={styles['check']}>
-                <input name="rememberMe" type="checkbox" checked={rememberMe} onChange={(event) => setRememberMe(event.target.checked)} />
-                <span>Ghi nhớ đăng nhập</span>
-              </label>
-              <button type="button" className={styles['link']} aria-expanded={showForgot} onClick={() => setShowForgot((open) => !open)}>
-                Quên mật khẩu?
-              </button>
-            </div>
-
-            {showForgot ? (
-              <p className={styles['note']} role="status">
-                {customerPhone ? 'Khách hàng: nhờ nhân viên phụ trách gửi “link vào lại”, mở link rồi đặt mật khẩu mới.' : 'Liên hệ quản trị viên doanh nghiệp để được cấp liên kết đặt lại mật khẩu.'}
-              </p>
-            ) : null}
-
-            {error ? (
-              <div role="alert" className={styles['error']}>
-                <AlertCircle size={18} aria-hidden />
-                <span>{error}</span>
-              </div>
-            ) : null}
-            {error && customerPhone && !showForgot ? <p className={styles['note']}>{CUSTOMER_FORGOT_HINT}</p> : null}
-
-            <div className={styles['actions']}>
-              {captchaOptions ? (
-                <TurnstileWidget
-                  ref={captchaWidget}
-                  siteKey={captchaOptions.siteKey}
-                  action={captchaOptions.action}
-                  onToken={receiveCaptchaToken}
-                />
-              ) : null}
-              <button type="submit" disabled={busy} className={styles['submit']}>
-                {busy ? (
-                  <>
-                    <Loader2 size={20} className={styles['spin']} aria-hidden />
-                    <span>Đang xác minh…</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Đăng nhập</span>
-                    <ArrowRight size={20} aria-hidden />
-                  </>
-                )}
-              </button>
-            </div>
-          </form>
+            </form>
+          )}
 
           {isPlatform ? null : <MobileAppLinks />}
 
-          {isPlatform ? null : <p className={styles['footer']}>{theme.texts.footer}</p>}
+          {isPlatform || !theme.texts.footer ? null : <p className={styles['footer']}>{theme.texts.footer}</p>}
 
           {/* Trang công khai (không cần đăng nhập) — cũng là URL Google yêu cầu để Publish ứng dụng OAuth Google Drive. */}
           <p className={styles['legal']}>

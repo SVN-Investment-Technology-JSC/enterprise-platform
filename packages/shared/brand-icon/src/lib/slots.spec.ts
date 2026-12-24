@@ -35,5 +35,10 @@ describe('vị trí icon thương hiệu', () => {
     expect(SLOT_GROUP_LABELS['connect']).toBe('ERP Connect');
     expect(BUILT_IN_SLOT_GROUPS.map((group) => group.key)).toContain('connect');
   });
+
+  it('email cá nhân và quên mật khẩu có vị trí icon riêng (đơn sắc, cùng mã cho web và mobile)', () => {
+    expect(getIconSlotMeta('profile.recovery-email')).toMatchObject({ group: 'shell', label: 'Email cá nhân', colorMode: 'mono', recommendedSize: 16 });
+    expect(getIconSlotMeta('auth.forgot-password')).toMatchObject({ group: 'shell', label: 'Quên mật khẩu', colorMode: 'mono' });
+  });
 });
 

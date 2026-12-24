@@ -1151,6 +1151,12 @@ impl App {
                     toast::open_url(&url);
                 }
             }
+            // Trang Tài khoản của tôi (email cá nhân, đổi mật khẩu) trên trình duyệt; đường dẫn cố định, trang không chọn được.
+            UiCommand::OpenAccount => {
+                if let Some(url) = self.web("/account") {
+                    toast::open_url(&url);
+                }
+            }
             // Nút Đóng (X): ẩn khung vào khay, app vẫn chạy (thoát hẳn chỉ ở menu "Thoát trợ lý").
             UiCommand::Collapse => self.panel_event(target, PanelEvent::Collapse),
             // Bấm chọn một tab của khung (kể cả tab đang chọn): đổi tab, rồi (theo cài đặt) thu nhỏ các cửa sổ chi tiết công việc/thông báo đang mở.
