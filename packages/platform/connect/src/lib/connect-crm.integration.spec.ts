@@ -1,4 +1,4 @@
-import type { CrmPortalCardData, CrmPortalCustomer, CrmPortalOrderDetail, CrmPortalOrderSummary } from '@enterprise-platform/contracts-integration';
+import type { CrmPortalCardData, CrmPortalCustomer, CrmPortalOrderDetail, CrmPortalOrderSummary, CrmPortalPhoneMatch } from '@enterprise-platform/contracts-integration';
 import { ADMIN_URL, buildHarness, CTX, type Harness, type TestTenant } from '../test-support/connect-harness.js';
 import type { ConnectCrmPort } from './connect-crm-client.js';
 import { ConnectCrmService } from './connect-crm.service.js';
@@ -34,8 +34,12 @@ class FakeCrm implements ConnectCrmPort {
   order = summary();
   termStatus: 'INVOICED' | 'PAID' = 'INVOICED';
   calls: string[] = [];
+  /** Kết quả khớp SĐT (`customers/by-phone`) cho phần tự gắn; `phoneError` thì ném như CRM lỗi. */
+  phoneMatches: CrmPortalPhoneMatch[] = [];
+  phoneError = false;
+  crmOn = true;
   async enabled() {
-    return true;
+    return this.crmOn;
   }
   private customer(id: string) {
     if (id !== CRM_CUSTOMER) throw Object.assign(new Error('404'), { getStatus: () => 404 });
@@ -43,7 +47,10 @@ class FakeCrm implements ConnectCrmPort {
   async internal<T>(_tenantId: string, path: string): Promise<T> {
     this.calls.push(`internal:${path}`);
     const [, id, rest, ...tail] = path.split('/');
-    if (path.startsWith('customers/by-phone')) return { items: [] } as T;
+    if (path.startsWith('customers/by-phone')) {
+      if (this.phoneError) throw new Error('CRM tạm lỗi');
+      return { items: this.phoneMatches } as T;
+    }
     if (path.startsWith('customer-groups/customers')) return { items: [CRM_CUSTOMER] } as T;
     this.customer(id);
     if (!rest) return { id: CRM_CUSTOMER, code: 'KH0123', name: 'Cty Minh Phát', contacts: [{ id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', fullName: 'Anh Hùng', title: null, phone: '0903123456' }] } as CrmPortalCustomer as T;
@@ -209,5 +216,66 @@ integration('ERP Connect ↔ CRM: gắn khách, đơn hàng, thẻ ERP, khuyến
     const claims = h.tokens.verify(issued.accessToken);
     const principal: CustomerPrincipal = { kind: 'customer', tenantId: h.tenants.b.id, accountId: claims?.accountId as string, sessionId: claims?.sessionId as string, displayName: 'Khách B' };
     expect(await service.customerOrders(principal)).toMatchObject({ state: 'not_linked', orders: [] });
+  });
+
+  describe('tự gắn khách với khách hàng CRM theo SĐT', () => {
+    const match = (over: Partial<CrmPortalPhoneMatch> = {}): CrmPortalPhoneMatch => ({ customerId: CRM_CUSTOMER, customerCode: 'KH0123', customerName: 'Cty Minh Phát', contactId: null, contactName: null, matchedBy: 'customer_phone', ...over });
+    const CONTACT = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    async function freshCustomer(): Promise<string> {
+      const inviter = await A().newStaff(`Sale tự gắn ${++phoneSeq}`, [], ['connect.inbox.view', 'connect.invite.manage', 'connect.customer.view_all']);
+      const created = await h.staff.createCustomer(inviter, { displayName: 'Khách tự gắn', phone: `09${String(52000000 + phoneSeq).padStart(8, '0')}` }, A().slug);
+      return created.customer.id;
+    }
+    const row = async (id: string) => (await A().pool.query(`SELECT crm_customer_id, crm_contact_id, portal_permissions FROM connect_schema.customer_accounts WHERE id = $1`, [id])).rows[0];
+    const audits = async (id: string) => (await A().pool.query(`SELECT actor_type, detail FROM connect_schema.audit_logs WHERE target_id = $1 AND action = 'connect.crm.auto_linked'`, [id])).rows;
+
+    it('khớp ĐÚNG MỘT (khách hàng + một người liên hệ): tự gắn với quyền mặc định, ghi nhật ký kèm số khớp, phát tín hiệu như gắn tay', async () => {
+      const id = await freshCustomer();
+      crm.phoneMatches = [match(), match({ contactId: CONTACT, contactName: 'Anh Hùng', matchedBy: 'contact_phone' })];
+      const before = (await A().pool.query(`SELECT count(*)::int AS n FROM integration_schema.outbox_events`).catch(() => ({ rows: [{ n: -1 }] }))).rows[0].n;
+      expect(await service.autoLinkByPhone(A().id, id, 'invite')).toBe('linked');
+      expect(await row(id)).toMatchObject({ crm_customer_id: CRM_CUSTOMER, crm_contact_id: CONTACT, portal_permissions: ['chat', 'orders.view'] });
+      const logs = await audits(id);
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toMatchObject({ actor_type: 'system', detail: { crmCustomerId: CRM_CUSTOMER, crmContactId: CONTACT, matches: 2, reason: 'invite' } });
+      if (before >= 0) expect((await A().pool.query(`SELECT count(*)::int AS n FROM integration_schema.outbox_events`)).rows[0].n).toBeGreaterThan(before);
+      expect(crm.calls.some((c) => c.startsWith('internal:customers/by-phone'))).toBe(true);
+    });
+
+    it('khớp 0, nhiều khách hàng, hay nhiều người liên hệ cùng số: không gắn', async () => {
+      const id = await freshCustomer();
+      crm.phoneMatches = [];
+      expect(await service.autoLinkByPhone(A().id, id, 'join')).toBe('skipped');
+      crm.phoneMatches = [match(), match({ customerId: OTHER_CRM_CUSTOMER, customerCode: 'KH9', customerName: 'Cty khác' })];
+      expect(await service.autoLinkByPhone(A().id, id, 'join')).toBe('skipped');
+      crm.phoneMatches = [match({ contactId: CONTACT, matchedBy: 'contact_phone' }), match({ contactId: 'ffffffff-ffff-4fff-8fff-ffffffffffff', matchedBy: 'contact_phone' })];
+      expect(await service.autoLinkByPhone(A().id, id, 'join')).toBe('skipped');
+      expect((await row(id)).crm_customer_id).toBeNull();
+      expect(await audits(id)).toHaveLength(0);
+    });
+
+    it('đã gắn thì không đè; CRM tắt hay CRM lỗi thì bỏ qua êm (không ném lỗi)', async () => {
+      const linker = await A().newStaff('Sale gắn tay', [], ['connect.inbox.view', 'connect.invite.manage', 'connect.customer.view_all', 'connect.crm.link']);
+      const id = await freshCustomer();
+      await service.setLink(linker, forward, id, { crmCustomerId: CRM_CUSTOMER, portalPermissions: ['chat'] });
+      crm.phoneMatches = [match({ customerId: OTHER_CRM_CUSTOMER })];
+      expect(await service.autoLinkByPhone(A().id, id, 'claim')).toBe('skipped');
+      expect((await row(id)).crm_customer_id).toBe(CRM_CUSTOMER);
+
+      const off = await freshCustomer();
+      crm.phoneMatches = [match()];
+      crm.crmOn = false;
+      expect(await service.autoLinkByPhone(A().id, off, 'join')).toBe('skipped');
+      crm.crmOn = true;
+      crm.phoneError = true;
+      await expect(service.autoLinkByPhone(A().id, off, 'join')).resolves.toBe('skipped');
+      expect((await row(off)).crm_customer_id).toBeNull();
+      // Móc của luồng vào doanh nghiệp không bao giờ ném lỗi ra ngoài.
+      h.auth.setCrmAutoLink(async () => {
+        throw new Error('hỏng');
+      });
+      await expect(h.auth.crmAutoLink(A().id, off, 'join')).resolves.toBeUndefined();
+      h.auth.setCrmAutoLink(null);
+    });
   });
 });

@@ -339,7 +339,19 @@ export class ConnectAuthService {
     });
     await this.platform.link(identity.id, tenant.id, result.accountId);
     if ((result.created || result.directCreated) && result.directId) await sendWelcome(this.databases, tenant, result.accountId, result.directId);
+    await this.crmAutoLink(tenant.id, result.accountId, 'join');
     return { accountId: result.accountId, joinedConversationId: result.joinedConversationId, created: result.created };
+  }
+
+  /** Tự gắn CRM theo SĐT sau khi khách vào doanh nghiệp (ConnectCrmService.autoLinkByPhone, module gắn; không có thì bỏ qua). Không bao giờ ném lỗi ra luồng vào. */
+  private crmAutoLinkHook: ((tenantId: string, accountId: string, reason: string) => Promise<unknown>) | null = null;
+
+  setCrmAutoLink(hook: ((tenantId: string, accountId: string, reason: string) => Promise<unknown>) | null): void {
+    this.crmAutoLinkHook = hook;
+  }
+
+  async crmAutoLink(tenantId: string, accountId: string, reason: string): Promise<void> {
+    await this.crmAutoLinkHook?.(tenantId, accountId, reason).catch(() => undefined);
   }
 
   /**

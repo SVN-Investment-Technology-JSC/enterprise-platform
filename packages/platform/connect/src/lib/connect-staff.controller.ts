@@ -459,6 +459,8 @@ export class ConnectStaffController {
     const crm = body?.crm ? await this.crm.validateLink(principal, staffForwardFrom(request), body.crm) : null;
     const result = await this.staff.quickInvite(principal, body, principal.tenantSlug);
     if (crm && result.conversation.customer) await this.crm.applyInviteLink(principal, result.conversation.customer.id, crm);
+    // Không chọn CRM: tự gắn theo SĐT nếu khớp đúng một khách hàng CRM (không làm hỏng việc mời khi lỗi).
+    else if (result.conversation.customer) await this.crm.autoLinkByPhone(principal.tenantId, result.conversation.customer.id, 'invite');
     return result;
   }
 
