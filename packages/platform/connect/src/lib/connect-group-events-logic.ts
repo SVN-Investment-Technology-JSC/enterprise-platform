@@ -111,7 +111,7 @@ export function remainingText(offsetMinutes: number): string {
 }
 
 export function eventIcon(type: ConnectGroupEventType): string {
-  return CONNECT_GROUP_EVENT_TYPE_LABELS[type]?.icon ?? '📅';
+  return CONNECT_GROUP_EVENT_TYPE_LABELS[type]?.icon ?? 'calendar';
 }
 
 /** Chữ của tin thẻ sự kiện (bản giao diện cũ hiện chữ này): "🎂 Sinh nhật Lan · 15/03 · Buổi sáng (8:30)". */
@@ -121,7 +121,7 @@ export function eventCardText(event: { readonly type: ConnectGroupEventType; rea
 
 /** Chữ nhắc: "⏰ Gặp mặt lớp 12A · 24/02 Buổi sáng – 08:30 (còn 1 ngày)". */
 export function reminderText(event: { readonly type: ConnectGroupEventType; readonly title: string; readonly timeLabel: string | null; readonly place?: string | null }, occurrenceAt: Date, offsetMinutes: number): string {
-  return `⏰ ${eventIcon(event.type)} ${event.title} · ${shortDate(occurrenceAt)}${event.timeLabel ? ` ${event.timeLabel}` : ''}${event.place ? ` · ${event.place}` : ''} (${remainingText(offsetMinutes)})`.slice(0, 200);
+  return `${eventIcon(event.type)} ${event.title} · ${shortDate(occurrenceAt)}${event.timeLabel ? ` ${event.timeLabel}` : ''}${event.place ? ` · ${event.place}` : ''} (${remainingText(offsetMinutes)})`.slice(0, 200);
 }
 
 export interface NormalizedEventInput {

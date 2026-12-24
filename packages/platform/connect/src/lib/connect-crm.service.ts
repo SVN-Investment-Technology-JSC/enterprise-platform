@@ -363,7 +363,7 @@ export class ConnectCrmService {
       ).then((r) => r.rows).catch(() => []);
       for (const ask of asks) {
         const order = orders.find((o) => o.id === ask.crm_order_id);
-        if (order) out.push({ orderId: order.id, at: store.iso(ask.created_at) as string, text: `Khách nhắn về ${order.code} 💬` });
+        if (order) out.push({ orderId: order.id, at: store.iso(ask.created_at) as string, text: `Khách nhắn về ${order.code}` });
       }
     }
     return out;

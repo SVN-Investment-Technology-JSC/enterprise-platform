@@ -2,7 +2,8 @@
 
 import { formatDayMonth, formatVndShort, type ConnectCrmDashboard, type ConnectWorkspaceProjectOption } from '@enterprise-platform/contracts-connect';
 import { CRM_PORTAL_ORDER_STAGES, CRM_PORTAL_STAGE_SHORT_LABELS, type CrmConnectDashboardOrder, type CrmPortalOrderStage } from '@enterprise-platform/contracts-integration';
-import { DataGrid, type DataGridColumn } from '@enterprise-platform/shared-ui';
+import { DataGrid, SearchableSelect, type DataGridColumn } from '@enterprise-platform/shared-ui';
+import { AlertTriangle, Check, Clock, MessageSquare, Package, Pin } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { erpCardApi, staffCrmApi } from './crm-api';
 import styles from './crm-staff.module.css';
@@ -87,10 +88,14 @@ function NoticeDialog({ order, crmCustomerId, onClose, onSaved }: { readonly ord
         </label>
         <label className={ui.field}>
           <span className={ui.label}>Dự án liên quan (tiến độ dự án tính vào % tiến độ đơn)</span>
-          <select className={ui.input} value={projectId} onChange={(event) => setProjectId(event.target.value)}>
-            <option value="">Không gắn dự án</option>
-            {projects.map((project) => <option key={project.id} value={project.id}>{project.name}{project.progressPercent !== null ? ` · ${project.progressPercent}%` : ''}</option>)}
-          </select>
+          <SearchableSelect
+            options={[{ value: '', label: 'Không gắn dự án' }, ...projects.map((project) => ({ value: project.id, label: `${project.name}${project.progressPercent !== null ? ` · ${project.progressPercent}%` : ''}` }))]}
+            value={projectId}
+            placeholder="Không gắn dự án"
+            clearable={false}
+            searchInDropdown
+            onChange={(v) => setProjectId(v)}
+          />
         </label>
         {error ? <p className={ui.err} role="alert">{error}</p> : null}
         <button type="button" className={`${ui.btn} ${ui.primary}`} disabled={busy} onClick={() => void save()}>{busy ? 'Đang lưu…' : 'Lưu và báo khách'}</button>
@@ -118,7 +123,7 @@ function OrderPanel({ order, board, crmCustomerId, onOpenConversation, onNotice,
         <span><span className={`${styles.tag} ${styles[`tag_${order.tone}`] ?? ''}`}>{stageText(order)}</span> {order.statusLabel}</span>
         <Bar percent={order.progressPercent} tone={order.tone} />
         <span className={styles.small}>{order.summaryLine}</span>
-        <div className={styles.kv}><span>Hợp đồng</span><span>{order.contract ? `${order.contract.code} ${order.contract.signed ? '✔' : '⏳'}` : '—'}</span></div>
+        <div className={styles.kv}><span>Hợp đồng</span><span>{order.contract ? <>{order.contract.code} {order.contract.signed ? <Check size={12} aria-hidden="true" /> : <Clock size={12} aria-hidden="true" />}</> : '—'}</span></div>
         <div className={styles.kv}><span>Giá trị</span><span>{formatVndShort(order.totalAmount)}</span></div>
         <div className={styles.kv}><span>Hạn giao</span><span className={due.late ? styles.late : undefined}>{due.text}</span></div>
         <div className={styles.kv}><span>Công nợ</span><span>{order.outstanding ? formatVndShort(order.outstanding) : '0'}</span></div>
@@ -135,11 +140,11 @@ function OrderPanel({ order, board, crmCustomerId, onOpenConversation, onNotice,
               void staffCrmApi.orderChat(order.id, crmCustomerId).then((result) => onOpenConversation(result.conversationId)).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được chat của đơn.'));
             }}
           >
-            💬 Chat riêng của đơn{chat?.unread ? ` (${chat.unread})` : ''}
+            <MessageSquare size={14} aria-hidden="true" /> Chat riêng của đơn{chat?.unread ? ` (${chat.unread})` : ''}
           </button>
           {board.mainConversationId ? (
             <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={() => void erpCardApi('staff').send(board.mainConversationId as string, { source: 'crm.order', recordId: order.id }).then(() => setSent(true)).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không gửi được.'))}>
-              📦 Gửi thẻ đơn cho khách
+              <Package size={14} aria-hidden="true" /> Gửi thẻ đơn cho khách
             </button>
           ) : null}
           <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={onNotice}>Báo khách trễ hạn / gắn dự án</button>
@@ -195,7 +200,7 @@ export function CrmCustomerDashboard({ crmCustomerId, initialOrderId = null, onO
       ),
     },
     { key: 'title', title: 'Nội dung', width: 180, sortValue: (o) => o.title, render: (o) => o.title },
-    { key: 'contract', title: 'Hợp đồng', width: 110, sortValue: (o) => o.contract?.code ?? '', render: (o) => (o.contract ? `${o.contract.code} ${o.contract.signed ? '✔' : '⏳'}` : '—') },
+    { key: 'contract', title: 'Hợp đồng', width: 110, sortValue: (o) => o.contract?.code ?? '', render: (o) => (o.contract ? <>{o.contract.code} {o.contract.signed ? <Check size={12} aria-hidden="true" /> : <Clock size={12} aria-hidden="true" />}</> : '—') },
     { key: 'value', title: 'Giá trị', width: 80, align: 'right', sortValue: (o) => o.totalAmount, render: (o) => formatVndShort(o.totalAmount) },
     { key: 'stage', title: 'Giai đoạn', width: 120, sortValue: (o) => CRM_PORTAL_ORDER_STAGES.indexOf(o.stage), render: (o) => <span className={`${styles.tag} ${styles[`tag_${o.tone}`] ?? ''}`}>{stageText(o)}</span> },
     { key: 'progress', title: 'Tiến độ', width: 130, sortValue: (o) => o.progressPercent, render: (o) => <><Bar percent={o.progressPercent} tone={o.tone} />{o.progressPercent}%</> },
@@ -218,25 +223,35 @@ export function CrmCustomerDashboard({ crmCustomerId, initialOrderId = null, onO
         <span>{board.customer.name} ({board.customer.code}) · {board.orderCount} đơn · Tổng giá trị {formatMillions(board.totalValue)}</span>
         <span>
           {board.receivableBalance !== null ? `Công nợ: ${formatVndShort(board.receivableBalance)} · ` : ''}
-          {board.mainConversationId ? <button type="button" onClick={() => onOpenConversation(board.mainConversationId as string)}>Chat 💬</button> : 'Chat 💬'}
+          {board.mainConversationId ? <button type="button" onClick={() => onOpenConversation(board.mainConversationId as string)}><MessageSquare size={13} aria-hidden="true" /> Chat</button> : <span><MessageSquare size={13} aria-hidden="true" /> Chat</span>}
         </span>
       </div>
       <div className={styles.boardBody}>
         <div className={styles.filters}>
-          <select aria-label="Lọc theo giai đoạn" value={stage} onChange={(event) => setStage(event.target.value as CrmPortalOrderStage | '')}>
-            <option value="">Mọi giai đoạn</option>
-            {CRM_PORTAL_ORDER_STAGES.map((key) => <option key={key} value={key}>{CRM_PORTAL_STAGE_SHORT_LABELS[key]}</option>)}
-          </select>
+          <SearchableSelect
+            options={[{ value: '', label: 'Mọi giai đoạn' }, ...CRM_PORTAL_ORDER_STAGES.map((key) => ({ value: key, label: CRM_PORTAL_STAGE_SHORT_LABELS[key] }))]}
+            value={stage}
+            clearable={false}
+            searchInDropdown
+            hideDropdownSearch
+            onChange={(v) => setStage(v as CrmPortalOrderStage | '')}
+          />
           <label className={styles.check}><input type="checkbox" checked={lateOnly} onChange={(event) => setLateOnly(event.target.checked)} /> Trễ hạn</label>
-          <select aria-label="Lọc theo công nợ" value={debt} onChange={(event) => setDebt(event.target.value as DebtFilter)}>
-            <option value="all">Công nợ: tất cả</option>
-            <option value="open">Còn công nợ</option>
-            <option value="clear">Hết công nợ</option>
-          </select>
-          <select aria-label="Lọc theo người phụ trách" value={owner} onChange={(event) => setOwner(event.target.value)}>
-            <option value="">Mọi người phụ trách</option>
-            {board.people.map((person) => <option key={person.userId} value={person.userId}>{person.name}</option>)}
-          </select>
+          <SearchableSelect
+            options={[{ value: 'all', label: 'Công nợ: tất cả' }, { value: 'open', label: 'Còn công nợ' }, { value: 'clear', label: 'Hết công nợ' }]}
+            value={debt}
+            clearable={false}
+            searchInDropdown
+            hideDropdownSearch
+            onChange={(v) => setDebt(v as DebtFilter)}
+          />
+          <SearchableSelect
+            options={[{ value: '', label: 'Mọi người phụ trách' }, ...board.people.map((person) => ({ value: person.userId, label: person.name }))]}
+            value={owner}
+            clearable={false}
+            searchInDropdown
+            onChange={(v) => setOwner(v)}
+          />
           <span className={styles.view} role="group" aria-label="Kiểu xem">
             <button type="button" aria-pressed={view === 'table'} onClick={() => setView('table')}>Bảng</button>
             <button type="button" aria-pressed={view === 'kanban'} onClick={() => setView('kanban')}>Kanban</button>
@@ -265,15 +280,15 @@ export function CrmCustomerDashboard({ crmCustomerId, initialOrderId = null, onO
         )}
         <div className={styles.boxes}>
           <div className={`${styles.box} ${styles.alertBox}`}>
-            <b>🚨 Cảnh báo ({board.alerts.length})</b>
+            <b><AlertTriangle size={14} aria-hidden="true" /> Cảnh báo ({board.alerts.length})</b>
             <ul>{board.alerts.map((alert, index) => <li key={index}><button type="button" onClick={() => alert.orderId && setSelected(alert.orderId)}>• {alert.text}</button></li>)}</ul>
           </div>
           <div className={`${styles.box} ${styles.todoBox}`}>
-            <b>📌 Việc cần làm hôm nay</b>
+            <b><Pin size={14} aria-hidden="true" /> Việc cần làm hôm nay</b>
             <ul>{board.todos.map((todo, index) => <li key={index}><button type="button" onClick={() => todo.orderId && setSelected(todo.orderId)}>• {todo.text}</button></li>)}</ul>
           </div>
           <div className={styles.box}>
-            <b>🕘 Hoạt động gần đây</b>
+            <b><Clock size={14} aria-hidden="true" /> Hoạt động gần đây</b>
             <ul>{board.activity.map((item, index) => <li key={index}>{activityTime(item.at)} {item.text}</li>)}</ul>
           </div>
         </div>

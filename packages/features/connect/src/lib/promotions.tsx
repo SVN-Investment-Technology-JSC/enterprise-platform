@@ -2,6 +2,8 @@
 
 import { CONNECT_PROMOTION_CONTENT_MAX, CONNECT_PROMOTION_TITLE_MAX, formatDate, type ConnectCrmCustomerOption, type ConnectPromotionAudience, type ConnectPromotionView } from '@enterprise-platform/contracts-connect';
 import type { CrmPortalPromotion } from '@enterprise-platform/contracts-integration';
+import { SearchableSelect } from '@enterprise-platform/shared-ui';
+import { Gift } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { staffCrmApi } from './crm-api';
 import styles from './crm-staff.module.css';
@@ -92,10 +94,14 @@ export function PromotionComposerDialog({ onClose }: { readonly onClose: () => v
         {catalog.length > 0 ? (
           <label className={ui.field}>
             <span className={ui.label}>Chương trình ở danh mục CRM (tuỳ chọn)</span>
-            <select className={ui.input} value={crmPromotionId} onChange={(event) => setCrmPromotionId(event.target.value)}>
-              <option value="">Không gắn</option>
-              {catalog.map((p) => <option key={p.id} value={p.id}>{p.code} – {p.name}</option>)}
-            </select>
+            <SearchableSelect
+              options={[{ value: '', label: 'Không gắn' }, ...catalog.map((p) => ({ value: p.id, label: `${p.code} – ${p.name}` }))]}
+              value={crmPromotionId}
+              placeholder="Không gắn"
+              clearable={false}
+              searchInDropdown
+              onChange={(v) => setCrmPromotionId(v)}
+            />
           </label>
         ) : null}
         <span className={ui.label}>Gửi tới</span>
@@ -146,7 +152,7 @@ export function PromotionComposerDialog({ onClose }: { readonly onClose: () => v
             <span className={ui.label}>Đã gửi gần đây</span>
             {history.slice(0, 10).map((item) => (
               <div key={item.id} className={styles.kv}>
-                <span>🎁 {item.title}</span>
+                <span><Gift size={14} aria-hidden="true" /> {item.title}</span>
                 <span className={styles.small}>{item.recipients} khách · {item.createdByName} · {formatDate(item.createdAt.slice(0, 10))}</span>
               </div>
             ))}

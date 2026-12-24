@@ -10,7 +10,9 @@ import {
   type ConnectWorkLinkView,
 } from '@enterprise-platform/contracts-connect';
 import type { MenuItemSpec } from '@enterprise-platform/feature-chat';
+import { Zap } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ConnectCardIcon } from '../erp-card';
 import { workApi, type WorkApi } from './work-api';
 import { WorkDialog } from './work-dialog';
 import { useWorkCapabilities, useWorkLinksVersion } from './work-state';
@@ -32,7 +34,7 @@ export function WorkLinkChips({ links, mine, onOpen }: { readonly links: readonl
     <div className={css.linkRow} data-mine={mine ? 'true' : undefined}>
       {links.map((link) => (
         <button key={link.id} type="button" className={css.linkChip} data-kind={link.kind} title={link.title} onClick={() => onOpen(link)}>
-          <span aria-hidden="true">{link.icon}</span>
+          <span aria-hidden="true"><ConnectCardIcon name={link.icon} /></span>
           <b>{link.code ?? CONNECT_WORK_KIND_INFO[link.kind].chip}</b>
           <span>{[link.statusLabel, link.ownerName].filter(Boolean).join(' · ')}</span>
         </button>
@@ -77,7 +79,7 @@ export function useThreadWork({ conversationId, refreshKey, onOpenConversation, 
     (message: ChatMessageView): MenuItemSpec[] => {
       if (!caps || !anyAllowed || message.kind !== 'text' || message.isDeleted) return [];
       const suggested = messageSuggestion(message as ConnectMessageView, caps, false);
-      return [{ id: 'work', label: '⚡ Biến thành…', onSelect: () => setOpen({ messageId: message.id, suggested }) }];
+      return [{ id: 'work', label: 'Biến thành…', onSelect: () => setOpen({ messageId: message.id, suggested }) }];
     },
     [caps, anyAllowed],
   );
@@ -104,7 +106,7 @@ export function useThreadWork({ conversationId, refreshKey, onOpenConversation, 
           {info ? (
             <div className={css.suggestRow} data-mine={mine ? 'true' : undefined}>
               <button type="button" className={css.suggestChip} title="Gợi ý theo từ khoá trong tin" aria-label={`Biến thành ${info.label}?`} onClick={() => setOpen({ messageId: message.id, suggested })}>
-                <span aria-hidden="true">⚡</span> Biến thành <span aria-hidden="true">{info.icon}</span> {info.chip}?
+                <Zap size={12} aria-hidden="true" /> Biến thành <ConnectCardIcon name={info.icon} size={12} /> {info.chip}?
               </button>
             </div>
           ) : null}

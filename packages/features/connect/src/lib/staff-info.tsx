@@ -19,7 +19,7 @@ import {
   DeleteConversationDialog,
 } from '@enterprise-platform/feature-chat';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { ArrowRightLeft, Ban, Copy, Eye, KeyRound, Link2, LogOut, MessageSquarePlus, Pencil, Plus, Trash2, UserPlus, UsersRound, X } from 'lucide-react';
+import { ArrowRightLeft, Ban, Copy, Eye, KeyRound, Link2, LogOut, MessageSquarePlus, Pencil, Phone, Plus, Trash2, UserPlus, UsersRound, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { staffApi, type ConnectBackend } from './connect-api';
 import styles from './connect.module.css';
@@ -474,7 +474,7 @@ function CallHistoryBlock({ customerId }: { customerId: string }) {
   return (
     <div style={{ display: 'grid', gap: 4 }}>
       <button type="button" className={ui.link} style={{ justifySelf: 'start' }} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <span aria-hidden="true">📞</span> Lịch sử gọi {open ? "▾" : "▸"}
+        <Phone size={14} aria-hidden="true" /> Lịch sử gọi {open ? "▾" : "▸"}
       </button>
       {open ? <ConnectCallHistory customerId={customerId} compact /> : null}
     </div>

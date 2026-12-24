@@ -141,7 +141,7 @@ export class ConnectPromotions {
       return row.id;
     });
     const card = buildPromotionCard({ id: promotionId, title: input.title, content: input.content, imageUrl: input.imageUrl, validFrom: input.validFrom, validTo: input.validTo, crmPromotion }, new Date().toISOString());
-    const excerpt = `🎁 ${erpCardPreviewText(card)}`.slice(0, 200);
+    const excerpt = `${erpCardPreviewText(card)}`.slice(0, 200);
     let sent = 0;
     for (let start = 0; start < accounts.length; start += BATCH) {
       const batch = accounts.slice(start, start + BATCH);

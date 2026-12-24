@@ -1,8 +1,29 @@
 'use client';
 
 import { slaRemainingText, type ConnectErpCard as ErpCardData, type ConnectErpCardAction, type ConnectPortalPermission } from '@enterprise-platform/contracts-connect';
+import { BarChart3, CheckCircle, FileText, Folder, Gift, Headphones, Package, Paperclip, Receipt, Wrench, type LucideIcon } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import styles from './erp-card.module.css';
+
+/** Tên icon (chuỗi kebab trong dữ liệu thẻ, thay cho emoji trước đây) → icon Lucide. Giữ nhỏ, đúng một tên cho mỗi loại thẻ/nghiệp vụ. */
+const CARD_ICONS: Readonly<Record<string, LucideIcon>> = {
+  package: Package,
+  receipt: Receipt,
+  'file-text': FileText,
+  headphones: Headphones,
+  'bar-chart-3': BarChart3,
+  gift: Gift,
+  wrench: Wrench,
+  paperclip: Paperclip,
+  'check-circle': CheckCircle,
+  folder: Folder,
+};
+
+/** Vẽ icon của thẻ ERP / bản ghi từ chat theo TÊN icon Lucide (`ConnectErpCard.icon`, `CONNECT_WORK_KIND_INFO[*].icon`). */
+export function ConnectCardIcon({ name, size = 14 }: { readonly name: string; readonly size?: number }) {
+  const Icon = CARD_ICONS[name];
+  return Icon ? <Icon size={size} aria-hidden="true" /> : null;
+}
 
 /** Nguồn hiện thông tin đầu tiên ngay trên dòng tên như mẫu ("🧾 INV-2210 · 45.600.000đ", "📊 Công nợ T11 · 128.400.000đ"). */
 const INLINE_FIRST = new Set<string>(['crm.payment_term', 'crm.receivable_statement']);
@@ -97,9 +118,9 @@ export function ConnectErpCard({ card, side, portalPermissions, wide = false, on
   };
 
   return (
-    <div className={`${styles.card} ${wide ? styles.wide : ''} ${accent}`} role="group" aria-label={`${card.icon} ${card.code}`} data-erp-source={card.source}>
+    <div className={`${styles.card} ${wide ? styles.wide : ''} ${accent}`} role="group" aria-label={card.code} data-erp-source={card.source}>
       <div>
-        <span className={styles.head}>{card.icon} {card.code}</span>
+        <span className={styles.head}><ConnectCardIcon name={card.icon} /> {card.code}</span>
         {showTitle ? <span className={styles.headSub}> · {card.title}</span> : null}
         {inline ? <span className={styles.headSub}> · {liveLines[0]}</span> : null}
       </div>

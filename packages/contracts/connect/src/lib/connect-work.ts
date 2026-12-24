@@ -33,12 +33,12 @@ export interface ConnectWorkKindInfo {
 }
 
 export const CONNECT_WORK_KIND_INFO: Readonly<Record<ConnectWorkKind, ConnectWorkKindInfo>> = {
-  task: { kind: 'task', icon: '✅', label: 'Task – giao việc', chip: 'Task', formTitle: 'Giao việc từ tin nhắn', source: 'workspace.task' },
-  project: { kind: 'project', icon: '📁', label: 'Project – dự án', chip: 'Project', formTitle: 'Tạo dự án từ tin nhắn', source: 'workspace.project' },
-  contract: { kind: 'contract', icon: '📄', label: 'Contract – hợp đồng', chip: 'Contract', formTitle: 'Lập hợp đồng từ tin nhắn', source: 'crm.contract' },
-  invoice: { kind: 'invoice', icon: '🧾', label: 'Invoice – hoá đơn', chip: 'Invoice', formTitle: 'Gửi hoá đơn (đợt thanh toán)', source: 'crm.payment_term' },
-  maintenance: { kind: 'maintenance', icon: '🛠', label: 'Maintenance – sự cố / bảo trì', chip: 'Maint.', formTitle: 'Phiếu sự cố mới', source: 'maintenance.incident' },
-  support: { kind: 'support', icon: '🎧', label: 'Customer Support – yêu cầu hỗ trợ', chip: 'Support', formTitle: 'Yêu cầu hỗ trợ mới', source: 'crm.warranty' },
+  task: { kind: 'task', icon: 'check-circle', label: 'Task – giao việc', chip: 'Task', formTitle: 'Giao việc từ tin nhắn', source: 'workspace.task' },
+  project: { kind: 'project', icon: 'folder', label: 'Project – dự án', chip: 'Project', formTitle: 'Tạo dự án từ tin nhắn', source: 'workspace.project' },
+  contract: { kind: 'contract', icon: 'file-text', label: 'Contract – hợp đồng', chip: 'Contract', formTitle: 'Lập hợp đồng từ tin nhắn', source: 'crm.contract' },
+  invoice: { kind: 'invoice', icon: 'receipt', label: 'Invoice – hoá đơn', chip: 'Invoice', formTitle: 'Gửi hoá đơn (đợt thanh toán)', source: 'crm.payment_term' },
+  maintenance: { kind: 'maintenance', icon: 'wrench', label: 'Maintenance – sự cố / bảo trì', chip: 'Maint.', formTitle: 'Phiếu sự cố mới', source: 'maintenance.incident' },
+  support: { kind: 'support', icon: 'headphones', label: 'Customer Support – yêu cầu hỗ trợ', chip: 'Support', formTitle: 'Yêu cầu hỗ trợ mới', source: 'crm.warranty' },
 };
 
 /** Quyền nhân viên MỚI (danh mục quyền, nhóm "Khách hàng · SVN Connect"): được dùng "Biến thành…" và Hub. Cấu hình trên web. */
@@ -480,7 +480,7 @@ export function maintenanceTicketCard(ticket: ConnectMaintenanceTicket, now: Dat
     code: ticket.code,
     // Đầu thẻ do bộ vẽ chung dựng từ icon + mã ("🛠 MT-2026-0381"); tên là thiết bị – sự cố như mẫu ("Máy ép #3 – lỗi E42").
     title: ticketTitle(ticket),
-    icon: '🛠',
+    icon: 'wrench',
     lines: [[owner, tail].filter(Boolean).join(' · ')],
     status: { label: incidentPriorityLabel(ticket.priority), tone: incidentPriorityTone(ticket.priority) },
     stages: maintenanceTicketStages(ticket),
@@ -504,7 +504,7 @@ export function maintenanceReportCard(ticket: ConnectMaintenanceTicket, now: Dat
     recordId: ticket.occurrenceId,
     code: ticket.code,
     title: `Báo cáo xử lý – ${(ticket.completionNote ?? 'đã xử lý xong').replace(/\s+/g, ' ').slice(0, 160)}`,
-    icon: '📎',
+    icon: 'paperclip',
     lines: [ticket.assigneeName ? `Người xử lý: ${ticket.assigneeName}` : ticket.title],
     status: decision ? { label: decision.decision === 'accepted' ? 'Đã nghiệm thu' : 'Chưa đạt', tone: decision.decision === 'accepted' ? 'success' : 'danger' } : { label: 'Chờ nghiệm thu', tone: 'info' },
     actions: decision
@@ -528,7 +528,7 @@ export function maintenanceTicketLine(change: string, ticket: ConnectMaintenance
     case 'assigned':
       return ticket.assigneeName ? `${tenantName} đã điều ${ticket.assigneeName} đến hiện trường.` : `${tenantName} đã tiếp nhận sự cố ${ticket.code}, đang điều người xử lý.`;
     case 'checked_in':
-      return `📍 ${ticket.assigneeName ?? 'Người xử lý'} đã check-in${ticket.checkInNote ? ` tại ${ticket.checkInNote}` : ' tại hiện trường'}.`;
+      return `${ticket.assigneeName ?? 'Người xử lý'} đã check-in${ticket.checkInNote ? ` tại ${ticket.checkInNote}` : ' tại hiện trường'}.`;
     case 'completed':
       return `${ticket.assigneeName ?? tenantName} đã xử lý xong sự cố ${ticket.code}. Mời anh/chị nghiệm thu.`;
     case 'accepted':
