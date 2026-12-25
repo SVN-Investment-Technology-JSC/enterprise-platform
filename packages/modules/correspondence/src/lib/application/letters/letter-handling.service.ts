@@ -37,6 +37,7 @@ import {
   optionalText,
   optionalDate,
   requireEnum,
+  processingPeople,
 } from '../core/letter-helpers.js';
 import { CorrespondenceCore } from '../core/correspondence-core.js';
 
@@ -65,18 +66,33 @@ export class LetterHandling extends CorrespondenceCore {
       // Không chặn thứ tự: chủ trì hay phối hợp gửi trước đều được; bước xong khi đủ phòng phải gửi.
       await tx.submitAssignment(assignment.id, { note, userId: actor.userId });
       await tx.history({ action: 'respond', summary: `${assignment.unitName} gửi kết quả xử lý`, note, actorUserId: actor.userId });
+      const snapshot = await this.organization.snapshot(actor.tenantId);
+      let notified = new Set<string>();
       // Phòng phối hợp cuối cùng vừa gửi mà phòng chủ trì chưa gửi: báo phòng chủ trì tổng hợp và gửi kết quả.
-      const leads = tx.assignments.filter((item) => item.role === 'lead' && item.status === 'pending');
-      const supportLeft = tx.assignments.some((item) => item.role === 'support' && item.status === 'pending');
+      const leads = tx.assignments.filter((item) => item.role === 'lead' && item.status === 'pending' && item.id !== assignment.id);
+      const supportLeft = tx.assignments.some((item) => item.role === 'support' && item.status === 'pending' && item.id !== assignment.id);
       if (assignment.role === 'support' && leads.length > 0 && !supportLeft) {
-        const snapshot = await this.organization.snapshot(actor.tenantId);
         const recipients = leads.flatMap((lead) =>
           lead.handlerUserId ? [lead.handlerUserId] : [...unitHeads(snapshot, lead.unitId), ...unitMembers(snapshot, lead.unitId).map((member) => member.userId)],
         );
+        notified = new Set(recipients);
         await tx.outbox(
           this.event(CORRESPONDENCE_EVENTS.assigned, tx.letter, actor, recipients, {
             summary: `Các phòng phối hợp đã gửi đủ kết quả công văn ${letterTitle(withNo(tx.letter))}: phòng chủ trì tổng hợp và gửi kết quả.`,
             unitNames: leads.map((lead) => lead.unitName),
+          }),
+        );
+      }
+      // Báo các phòng khác trong bước (chủ trì, phối hợp) rằng phòng này đã gửi kết quả.
+      const others = [...new Set(processingPeople(snapshot, tx.assignments.filter((item) => item.id !== assignment.id)))].filter(
+        (id) => id !== actor.userId && !notified.has(id),
+      );
+      if (others.length > 0) {
+        const excerpt = note.length > 160 ? `${note.slice(0, 157)}…` : note;
+        await tx.outbox(
+          this.event(CORRESPONDENCE_EVENTS.responded, tx.letter, actor, others, {
+            summary: `${assignment.unitName} đã gửi kết quả xử lý công văn ${letterTitle(withNo(tx.letter))}: ${excerpt}`,
+            unitName: assignment.unitName,
           }),
         );
       }

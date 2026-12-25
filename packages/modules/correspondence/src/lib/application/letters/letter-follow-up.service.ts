@@ -24,6 +24,7 @@ import {
   blockingAssignments,
   withNo,
   participants,
+  processingPeople,
   dueText,
   requireText,
   requireEnum,
@@ -118,6 +119,7 @@ export class LetterFollowUp extends CorrespondenceCore {
     if (wanted.length > MAX_MENTIONS) throw new CorrespondenceValidationError(`Nhắc tên tối đa ${MAX_MENTIONS} người một lần.`);
     const people = wanted.length > 0 ? new Set((await this.store.people(actor.tenantId)).map((person) => person.userId)) : new Set<string>();
     const mentioned = wanted.filter((id) => people.has(id));
+    const snapshot = await this.organization.snapshot(actor.tenantId);
     await this.transition(actor, letterId, (actions) => actions.comment && (!mentioned.length || actions.mention === true), async (tx) => {
       const step = tx.steps.find((item) => item.status === 'active');
       await tx.addComment({ stage: tx.letter.stage, stepName: step?.name, body, mentionedUserIds: mentioned, authorId: actor.userId });
@@ -130,7 +132,11 @@ export class LetterFollowUp extends CorrespondenceCore {
           }),
         );
       }
-      const others = [...participants(tx), ...(step?.assigneeUserIds ?? [])].filter((id) => !mentioned.includes(id));
+      // Đang ở bước phòng ban: báo cả các phòng chủ trì, phối hợp (trưởng đơn vị, người xử lý / cả phòng).
+      const inStep = tx.letter.stage === 'processing' ? processingPeople(snapshot, tx.assignments) : [];
+      const others = [...new Set([...participants(tx), ...(step?.assigneeUserIds ?? []), ...inStep])].filter(
+        (id) => id !== actor.userId && !mentioned.includes(id),
+      );
       if (others.length > 0) {
         await tx.outbox(
           this.event(CORRESPONDENCE_EVENTS.commented, tx.letter, actor, others, {

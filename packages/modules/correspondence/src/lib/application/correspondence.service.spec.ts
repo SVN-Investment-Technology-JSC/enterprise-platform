@@ -2066,6 +2066,21 @@ describe('Tệp kèm: lưu ở Hệ dùng chung, có phiên bản', () => {
     expect((again[1].payload as { recipientUserIds: string[] }).recipientUserIds).not.toContain('u-fin-head');
   });
 
+  it('ở bước phòng ban: gửi kết quả, trao đổi đều báo các phòng chủ trì / phối hợp khác (trưởng đơn vị, người xử lý)', async () => {
+    const { service, outbox } = setup();
+    const letter = await dispatched(service);
+    const [finance] = letter.assignments;
+    await service.comment(accountant, letter.id, { body: 'Pháp chế xem giúp điều 3.' });
+    const commented = outbox.filter((event) => event.type === CORRESPONDENCE_EVENTS.commented).at(-1);
+    expect(commented?.payload['recipientUserIds']).toEqual(expect.arrayContaining(['u-fin-head', 'u-lawyer', 'u-legal-head']));
+    expect(commented?.payload['recipientUserIds']).not.toContain('u-accountant');
+    await service.respond(accountant, letter.id, finance.id, { note: 'Đã đối chiếu số liệu.' });
+    const responded = outbox.filter((event) => event.type === CORRESPONDENCE_EVENTS.responded);
+    expect(responded).toHaveLength(1);
+    expect([...(responded[0].payload['recipientUserIds'] as string[])].sort()).toEqual(['u-lawyer', 'u-legal-head']);
+    expect(String(responded[0].payload['summary'])).toContain('Đã đối chiếu số liệu.');
+  });
+
   it('văn thư đính kèm khi đang tiếp nhận (chưa giao): không báo ai', async () => {
     const { service, outbox } = setup();
     const letter = await service.create(clerk, intake);

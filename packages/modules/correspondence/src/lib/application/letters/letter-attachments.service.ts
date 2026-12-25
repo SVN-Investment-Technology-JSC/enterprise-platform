@@ -20,7 +20,6 @@ import {
   LetterStageConflictError,
 } from '../../domain/correspondence.error.js';
 import { canDeleteAttachment, canViewLetter, dossierFolderName } from '../../domain/letter-rules.js';
-import { unitHeads, unitMembers } from '../../domain/organization.js';
 import { FileStoreMissingError, type AttachmentRecord, type CorrespondenceActor } from '../ports.js';
 import {
   CORRESPONDENCE_FILING_ROOT,
@@ -35,6 +34,7 @@ import {
   optionalText,
   requireEnum,
   ROUTE_PERMISSIONS,
+  processingPeople,
 } from '../core/letter-helpers.js';
 import { CorrespondenceCore } from '../core/correspondence-core.js';
 
@@ -201,14 +201,7 @@ export class LetterAttachments extends CorrespondenceCore {
       let notifyPermissions: string[] = [];
       if (stage === 'processing') {
         // Như đôn đốc: phòng có người được phân công thì báo người đó (kèm trưởng đơn vị), phòng "cả phòng cùng nhận" thì báo cả phòng.
-        recipients = tx.assignments
-          .filter((item) => item.role !== 'info')
-          .flatMap((item) => [
-            item.submittedBy,
-            ...unitHeads(snapshot, item.unitId),
-            ...(item.handlerUserId ? [item.handlerUserId] : unitMembers(snapshot, item.unitId).map((member) => member.userId)),
-          ])
-          .filter((id): id is string => Boolean(id));
+        recipients = processingPeople(snapshot, tx.assignments);
       } else if (stage === 'reviewing' || (stage === 'checking' && active?.approver)) {
         recipients = [...(active?.assigneeUserIds ?? [])];
       } else if (stage === 'drafting') {
