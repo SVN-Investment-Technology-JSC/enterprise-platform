@@ -1,19 +1,22 @@
 'use client';
 
+import { assistantIdentityAdminEndpoint } from '@enterprise-platform/contracts-identity';
 import type { TenantEntitlementOverview } from '@enterprise-platform/contracts-tenancy';
 import { useCallback, useMemo, useState } from 'react';
 import { cn } from '@/lib/utils';
+import { AssistantIdentityEditor } from '../../../_components/assistant-identity-editor';
 import { TenantLimitsPanel } from '../../limits/tenant-limits-panel';
 import { TenantEntitlements } from './tenant-entitlements';
 
-export type TenantDetailTab = 'modules' | 'limits';
+export type TenantDetailTab = 'modules' | 'limits' | 'assistant';
 
 const TABS: readonly { readonly key: TenantDetailTab; readonly label: string }[] = [
   { key: 'modules', label: 'Modules' },
   { key: 'limits', label: 'Hạn mức & tính năng' },
+  { key: 'assistant', label: 'Trợ lý AI' },
 ];
 
-/** Trang tenant có hai tab: quản lý module (có sẵn) và hạn mức, tính năng, gói mua thêm, ước tính phí. */
+/** Trang tenant: quản lý module, hạn mức (tính năng, gói mua thêm, ước tính phí) và tên + ảnh Trợ lý AI của công ty. */
 export function TenantDetailTabs({
   initialOverview,
   initialTab,
@@ -40,14 +43,14 @@ export function TenantDetailTabs({
     setTab(next);
     if (next === 'limits') setLimitsOpened(true);
     const url = new URL(window.location.href);
-    if (next === 'limits') url.searchParams.set('tab', 'limits');
-    else url.searchParams.delete('tab');
+    if (next === 'modules') url.searchParams.delete('tab');
+    else url.searchParams.set('tab', next);
     window.history.replaceState(null, '', url);
   }
 
   return (
     <div className="space-y-6">
-      <div aria-label="Mục của tenant" className="flex gap-1 border-b border-slate-200" role="tablist">
+      <div aria-label="Mục của tenant" className="flex gap-1 overflow-x-auto border-b border-slate-200" role="tablist">
         {TABS.map((item) => {
           const active = item.key === tab;
           return (
@@ -55,7 +58,7 @@ export function TenantDetailTabs({
               aria-controls={`tenant-tab-${item.key}`}
               aria-selected={active}
               className={cn(
-                '-mb-px border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-blue-600/40 focus-visible:outline-none',
+                '-mb-px shrink-0 whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-blue-600/40 focus-visible:outline-none',
                 active
                   ? 'border-blue-600 text-blue-700'
                   : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900',
@@ -88,6 +91,11 @@ export function TenantDetailTabs({
           role="tabpanel"
         >
           <TenantLimitsPanel modules={modules} tenantId={overview.tenant.id} />
+        </div>
+      ) : null}
+      {tab === 'assistant' ? (
+        <div aria-labelledby="tenant-tab-button-assistant" id="tenant-tab-assistant" role="tabpanel">
+          <AssistantIdentityEditor endpoint={assistantIdentityAdminEndpoint(overview.tenant.id)} notify={false} />
         </div>
       ) : null}
     </div>

@@ -895,13 +895,13 @@ integration('Kho tài liệu công ty: xoá, Thùng rác, khôi phục (PostgreS
       await store.folders.setAssistantReadable(TENANT, root.id, false);
     });
 
-    it('nhật ký truy cập hiện người dùng hệ thống là Trợ lý Savina', async () => {
+    it('nhật ký truy cập hiện người dùng hệ thống là Trợ lý AI (ERP AI)', async () => {
       const root = await folder('Trợ lý đọc · nhật ký');
       const { document: doc } = await document(root, 'Quy chế');
       await store.documents.log(TENANT, SHARED_SYSTEM_USER_ID, { documentId: doc.id, action: 'download' });
       await store.documents.log(TENANT, alice, { documentId: doc.id, action: 'view' });
       const log = await store.documents.accessLog(TENANT, doc.id, 10);
-      expect(log.find((entry) => entry.userId === SHARED_SYSTEM_USER_ID)?.userName).toBe('Trợ lý Savina');
+      expect(log.find((entry) => entry.userId === SHARED_SYSTEM_USER_ID)?.userName).toBe('ERP AI');
       expect(log.find((entry) => entry.userId === alice)?.userName).toBe('An');
     });
   });

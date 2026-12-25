@@ -10,6 +10,7 @@ import {
   parseChatLocation,
   parseHostMessage,
   postToHost,
+  useAssistantIdentity,
   useDesktopLinkGuard,
   useDesktopSessionExpired,
   type DesktopChatLocation,
@@ -294,13 +295,16 @@ function DesktopChatSync({
   }, [host, loaded, unreadMessages, unreadWork]);
 
   // Tab Trợ lý AI: báo app tenant có phân hệ Trợ lý hay không (sau `ready`, mỗi khi đổi) để app hiện/ẩn tab của nó.
+  // Kèm tên Trợ lý AI do công ty đặt để app hiện đúng tên ở thanh điều hướng (app cũ bỏ qua trường lạ).
   const assistantAvailable = useAssistantAvailable();
-  const lastAssistant = useRef<boolean | null>(null);
+  const assistantName = useAssistantIdentity().name;
+  const lastAssistant = useRef<string | null>(null);
   useEffect(() => {
-    if (!host || !loaded || lastAssistant.current === assistantAvailable) return;
-    lastAssistant.current = assistantAvailable;
-    postToHost(host, { type: 'assistant', available: assistantAvailable });
-  }, [assistantAvailable, host, loaded]);
+    const key = `${assistantAvailable}:${assistantName}`;
+    if (!host || !loaded || lastAssistant.current === key) return;
+    lastAssistant.current = key;
+    postToHost(host, { type: 'assistant', available: assistantAvailable, name: assistantName });
+  }, [assistantAvailable, assistantName, host, loaded]);
 
   // `active` chỉ gửi sau `ready` (app biết trang đã sẵn sàng rồi mới nhận trạng thái đoạn đang mở).
   const lastActive = useRef<string | null>(null);

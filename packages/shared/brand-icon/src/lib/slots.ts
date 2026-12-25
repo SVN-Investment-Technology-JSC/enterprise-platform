@@ -263,7 +263,7 @@ export const ICON_SLOTS = [
   {
     id: 'header.assistant',
     group: 'header',
-    label: 'Trợ lý Savina',
+    label: 'Trợ lý AI',
     description:
       'Nút mở ngăn trợ lý AI (Ctrl+/) cạnh chuông thông báo trên thanh bên hoặc thanh đầu trang, có ở mọi trang.',
     colorMode: 'mono',
