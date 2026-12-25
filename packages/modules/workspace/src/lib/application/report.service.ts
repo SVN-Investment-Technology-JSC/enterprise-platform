@@ -97,7 +97,11 @@ export class ReportService {
    * vấn — **không** lấy hết dữ liệu về rồi lọc. Một nhánh lọc bị sót ở tầng
    * ứng dụng nghĩa là rò rỉ số liệu sang dự án người dùng không được xem.
    */
-  async bundle(actor: WorkspaceActor, query: ReportQuery): Promise<ReportBundle> {
+  async bundle(
+    actor: WorkspaceActor,
+    query: ReportQuery,
+    { overdueLimit = OVERDUE_LIMIT }: { readonly overdueLimit?: number } = {},
+  ): Promise<ReportBundle> {
     const context = await this.prepare(actor, query);
     const { scope, projectIds, today, weekEnd, analytics } = context;
 
@@ -114,7 +118,7 @@ export class ReportService {
         this.store.report.myBlock(actor.tenantId, actor.userId, context.from, context.to, today),
         this.store.report.projectProgress(actor.tenantId, projectIds, today),
         this.store.report.workload(actor.tenantId, projectIds, today, weekEnd, personOnly),
-        this.store.report.overdue(actor.tenantId, projectIds, today, personOnly, OVERDUE_LIMIT),
+        this.store.report.overdue(actor.tenantId, projectIds, today, personOnly, overdueLimit),
         // Mức `self` KHÔNG truy vấn tài chính chút nào — không phải truy vấn rồi
         // bỏ đi. Số tiền không được rời cơ sở dữ liệu nếu không ai được xem nó.
         canSeeFinance
@@ -164,7 +168,7 @@ export class ReportService {
    * Danh sách việc đứng sau một con số trên báo cáo (bấm để xem chi tiết). Cùng phạm vi, kỳ và bộ lọc như báo cáo,
    * nên con số và danh sách luôn khớp nhau; mức `self` vẫn chỉ thấy việc của chính mình.
    */
-  async items(actor: WorkspaceActor, query: ReportItemsRequest): Promise<ReportItemList> {
+  async items(actor: WorkspaceActor, query: ReportItemsRequest, limit = ITEM_LIST_LIMIT): Promise<ReportItemList> {
     const kind = query.kind as ReportItemKind | undefined;
     if (!kind || !REPORT_ITEM_KINDS.includes(kind)) {
       throw new WorkspaceValidationError('Loại danh sách báo cáo không hợp lệ.');
@@ -186,7 +190,7 @@ export class ReportService {
         ...(assigneeUserId ? { assigneeUserId } : {}),
         ...(query.status?.trim() ? { status: query.status.trim() } : {}),
         ...(query.priority?.trim() ? { priority: query.priority.trim() } : {}),
-        limit: ITEM_LIST_LIMIT,
+        limit,
       }),
     ] as const);
     return list;

@@ -155,6 +155,7 @@
     "@nestjs/core": "^11.0.0",
     "@nestjs/platform-express": "^11.0.0",
     "amqplib": "^2.0.1",
+    "docx": "9.13.0",
     "firebase-admin": "^14.5.1",
     "imapflow": "^1.7.8",
     "jose": "^6.2.9",
