@@ -20,6 +20,7 @@ import type {
   QuoteListQuery,
   QuoteCodeSettings,
   QuoteLinePickerSettings,
+  QuotePriceHistorySettings,
   MyQuoteSavedColumns,
   MyQuoteSavedFields,
   MyQuoteSavedItems,
@@ -320,6 +321,17 @@ export class QuoteFormController {
   @Put('quote-line-picker-settings')
   saveLinePickerSettings(@Req() request: CrmRequest, @Body() payload: Payload<QuoteLinePickerSettings>): Promise<QuoteLinePickerSettings> {
     return runCrm(() => this.form.saveLinePickerSettings(crmActor(request), body(payload)));
+  }
+
+  /** Mức hiển thị giá hệ thống ở gợi ý giá bán: đọc `crm.read`, sửa `crm.manage`. */
+  @Get('quote-price-history-settings')
+  priceHistorySettings(@Req() request: CrmRequest): Promise<QuotePriceHistorySettings> {
+    return runCrm(() => this.form.priceHistorySettings(crmActor(request)));
+  }
+
+  @Put('quote-price-history-settings')
+  savePriceHistorySettings(@Req() request: CrmRequest, @Body() payload: Payload<QuotePriceHistorySettings>): Promise<QuotePriceHistorySettings> {
+    return runCrm(() => this.form.savePriceHistorySettings(crmActor(request), body(payload)));
   }
 
   /**

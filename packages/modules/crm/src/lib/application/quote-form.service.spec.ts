@@ -1,4 +1,4 @@
-import { CRM_NO_CAPABILITIES, defaultQuoteLayout, type QuoteTemplateLayout } from '@enterprise-platform/contracts-crm';
+import { CRM_NO_CAPABILITIES, defaultQuoteLayout, type QuotePriceHistoryVisibility, type QuoteTemplateLayout } from '@enterprise-platform/contracts-crm';
 import type { CrmActor } from './crm-actor.js';
 import type { QuoteFormStore, QuoteTemplateLayoutWrite } from './quote-form-store.port.js';
 import { QuoteFormService } from './quote-form.service.js';
@@ -110,5 +110,28 @@ describe('QuoteFormService: bố cục in của mẫu', () => {
       statusCode: 404,
       message: 'Không tìm thấy mẫu báo giá.',
     });
+  });
+});
+
+describe('QuoteFormService: mức hiển thị giá hệ thống', () => {
+  const build = (stored?: QuotePriceHistoryVisibility) => {
+    const store = { priceHistoryVisibility: jest.fn(async () => stored), savePriceHistoryVisibility: jest.fn(async () => undefined) };
+    return { service: new QuoteFormService(store as unknown as QuoteFormStore), store };
+  };
+
+  it('BE-16: chưa cấu hình thì Ẩn danh; đã lưu thì theo giá trị lưu', async () => {
+    await expect(build().service.priceHistorySettings(reader)).resolves.toEqual({ systemVisibility: 'ANONYMOUS' });
+    await expect(build('FULL').service.priceHistorySettings(reader)).resolves.toEqual({ systemVisibility: 'FULL' });
+  });
+
+  it('BE-17: chỉ crm.manage lưu được; giá trị lạ 400; không ghi', async () => {
+    const { service, store } = build();
+    await expect(service.savePriceHistorySettings(actor({ canWriteQuote: true }), { systemVisibility: 'FULL' })).rejects.toMatchObject({ statusCode: 403 });
+    for (const body of [undefined, {}, { systemVisibility: 'full' }]) {
+      await expect(service.savePriceHistorySettings(manager, body as never)).rejects.toMatchObject({ statusCode: 400, code: 'INVALID_VISIBILITY' });
+    }
+    expect(store.savePriceHistoryVisibility).not.toHaveBeenCalled();
+    await expect(service.savePriceHistorySettings(manager, { systemVisibility: 'OFF' })).resolves.toEqual({ systemVisibility: 'OFF' });
+    expect(store.savePriceHistoryVisibility).toHaveBeenCalledWith('t1', 'OFF', 'u-admin');
   });
 });

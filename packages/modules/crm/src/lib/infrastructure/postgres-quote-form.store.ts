@@ -1,11 +1,13 @@
 import {
   QUOTE_LAYOUT_CONFLICT_CODE,
+  isQuotePriceHistoryVisibility,
   normalizeQuoteLinePickerColumns,
   type CustomFieldDefinition,
   type CustomFieldEntityType,
   type CustomFieldType,
   type QuoteAdjustmentMode,
   type QuoteLinePickerColumn,
+  type QuotePriceHistoryVisibility,
   type QuoteSavedField,
   type QuoteTemplate,
   type QuoteType,
@@ -38,6 +40,10 @@ const QUOTE_CODE_SETTING_ID = '00000000-0000-0000-0000-000000000001';
 export const QUOTE_LINE_PICKER_SETTING_KEY = 'quote.linePickerColumns';
 export const QUOTE_LINE_PICKER_SETTING_AUDIT_ENTITY = 'quote_line_picker_setting';
 const QUOTE_LINE_PICKER_SETTING_ID = '00000000-0000-0000-0000-000000000002';
+/** Khoá trong `crm_schema.settings`: mức hiển thị giá hệ thống ở gợi ý giá bán. */
+export const QUOTE_PRICE_HISTORY_SETTING_KEY = 'quote.priceHistory';
+export const QUOTE_PRICE_HISTORY_SETTING_AUDIT_ENTITY = 'quote_price_history_setting';
+const QUOTE_PRICE_HISTORY_SETTING_ID = '00000000-0000-0000-0000-000000000003';
 
 interface TemplateRow {
   id: string;
@@ -338,6 +344,29 @@ export class PostgresQuoteFormStore implements QuoteFormStore {
         [QUOTE_LINE_PICKER_SETTING_KEY, JSON.stringify({ columns }), actorId],
       );
       await auditSetting(client, QUOTE_LINE_PICKER_SETTING_AUDIT_ENTITY, QUOTE_LINE_PICKER_SETTING_ID, 'update', actorId, { columns });
+    });
+  }
+
+  // Gợi ý giá bán ---------------------------------------------------------------
+
+  async priceHistoryVisibility(tenantId: string): Promise<QuotePriceHistoryVisibility | undefined> {
+    const pool = await this.database.pool(tenantId);
+    const result = await pool.query<{ value: unknown }>(`SELECT value FROM crm_schema.settings WHERE key = $1`, [QUOTE_PRICE_HISTORY_SETTING_KEY]);
+    const value = (result.rows[0]?.value as { systemVisibility?: unknown } | null | undefined)?.systemVisibility;
+    // Giá trị hỏng (sửa tay trong DB) coi như chưa cấu hình.
+    return isQuotePriceHistoryVisibility(value) ? value : undefined;
+  }
+
+  savePriceHistoryVisibility(tenantId: string, systemVisibility: QuotePriceHistoryVisibility, actorId: string): Promise<void> {
+    return this.database.transaction(tenantId, async (client) => {
+      await client.query(
+        `INSERT INTO crm_schema.settings (key, value, updated_by) VALUES ($1, $2::jsonb, $3)
+         ON CONFLICT (key) DO UPDATE
+           SET value = EXCLUDED.value, version = crm_schema.settings.version + 1,
+               updated_at = now(), updated_by = EXCLUDED.updated_by`,
+        [QUOTE_PRICE_HISTORY_SETTING_KEY, JSON.stringify({ systemVisibility }), actorId],
+      );
+      await auditSetting(client, QUOTE_PRICE_HISTORY_SETTING_AUDIT_ENTITY, QUOTE_PRICE_HISTORY_SETTING_ID, 'update', actorId, { systemVisibility });
     });
   }
 
