@@ -931,6 +931,8 @@ export const TENANT_PERMISSION_ACTIONS = [
   // Thao tác tin nhắn (mẫu màn 7, 12): mẫu trả lời nhanh dùng chung ("/" trong khung chat), thu hồi quá thời hạn của công ty. Không kéo theo quyền xem khách.
   { key: 'connect.quick_reply.manage', group: 'Khách hàng · ERP Connect', label: 'Quản lý mẫu trả lời nhanh dùng chung của công ty (gõ / trong khung chat với khách); mẫu riêng thì ai chat với khách cũng tự tạo được' },
   { key: 'connect.message.recall_late', group: 'Khách hàng · ERP Connect', label: 'Thu hồi tin mình đã gửi khách kể cả khi quá thời hạn thu hồi của công ty (mặc định 15 phút)' },
+  // Kiểm duyệt theo NĐ 147/2024 (gỡ nội dung, khoá tài khoản vi phạm): mỗi thao tác bắt nhập lý do và được ghi nhật ký kiểm duyệt.
+  { key: 'connect.moderate', group: 'Khách hàng · ERP Connect', label: 'Kiểm duyệt khách: gỡ tin của khách, khoá / mở khoá tài khoản khách (bắt nhập lý do), xem nhật ký truy cập và nhật ký kiểm duyệt (đã gồm dùng Khách hàng)' },
   { key: 'connect.crm.link', group: 'Khách hàng · ERP Connect', label: 'Gắn khách với khách hàng CRM: chọn khách hàng, người liên hệ; cấp cho khách quyền xem đơn hàng / hoá đơn, phê duyệt chứng từ trong cổng khách' },
   { key: 'connect.promotion.send', group: 'Khách hàng · ERP Connect', label: 'Gửi thông báo chương trình khuyến mãi tới khách đã gắn CRM (tất cả, theo nhóm khách hàng hoặc chọn từng khách)' },
   { key: 'connect.work.create', group: 'Khách hàng · ERP Connect', label: 'Biến tin nhắn khách thành nghiệp vụ (công việc, dự án, hợp đồng, hoá đơn, sự cố, hỗ trợ) và xem Liên kết từ chat; còn cần quyền tạo ở phân hệ tương ứng' },
@@ -1198,6 +1200,7 @@ export const TENANT_ACTION_IMPLIES: Readonly<Record<string, readonly string[]>> 
   'connect.customer.view_all': ['connect.inbox.view'],
   'connect.customer.message': ['connect.inbox.view'],
   'connect.inbox.shared': ['connect.inbox.view'],
+  'connect.moderate': ['connect.inbox.view'],
   'report.source.hrm': ['report.access'],
   'report.source.workspace': ['report.access'],
   'report.source.finance': ['report.access'],

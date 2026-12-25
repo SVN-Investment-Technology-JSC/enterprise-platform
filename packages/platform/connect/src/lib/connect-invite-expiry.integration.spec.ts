@@ -138,7 +138,7 @@ integration('ERP Connect: hạn link mời (PostgreSQL tạm)', () => {
     const revoked = await make();
     await A().pool.query(`UPDATE connect_schema.customer_invitations SET revoked_at = now(), expires_at = now() - interval '1 day' WHERE code_hash = $1`, [sha256(codeOf(revoked.path))]);
     const blocked = await make();
-    await h.staff.setCustomerStatus(boss, blocked.conversation.customer?.id as string, 'blocked');
+    await h.staff.setCustomerStatus(boss, blocked.conversation.customer?.id as string, 'blocked', 'Vi phạm quy định');
     await setExpiry(blocked.path, `now() - interval '1 day'`);
     const joinedForReentry = await make();
     const reentryAccount = await guestStart(A(), codeOf(joinedForReentry.path));

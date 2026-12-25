@@ -293,8 +293,8 @@ export class ConnectStaffController {
 
   @Put('customers/:id/status')
   @HttpCode(204)
-  async customerStatus(@Req() request: Request, @Param('id') id: string, @Body() body: { status?: string }): Promise<void> {
-    await this.staff.setCustomerStatus(await this.writer(request), id, body?.status);
+  async customerStatus(@Req() request: Request, @Param('id') id: string, @Body() body: { status?: string; reason?: string }): Promise<void> {
+    await this.staff.setCustomerStatus(await this.writer(request), id, body?.status, body?.reason);
   }
 
   @Post('groups')

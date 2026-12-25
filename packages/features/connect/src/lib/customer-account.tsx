@@ -2,9 +2,11 @@
 
 import {
   CONNECT_ACCOUNT_ERRORS,
+  CONNECT_ACCOUNT_LOCKED_TEXT,
   CONNECT_PASSWORD_MAX_LENGTH,
   CONNECT_PASSWORD_MIN_LENGTH,
   looksLikeCustomerPhone,
+  termsAcceptanceRequired,
   normalizeInviteShortCode,
   type ConnectAccountCompany,
   type ConnectAccountMeResponse,
@@ -22,6 +24,7 @@ import { recalledTenants, rememberTenant } from './portal-local';
 import { GroupInvitePreview } from './group-invite-preview';
 import { TurnstileWidget } from './turnstile';
 import { useCxThemeRoot } from './customer-theme';
+import { TermsBody } from './terms-body';
 import { brandInitials, Dialog, shortTime } from './ui-parts';
 
 /* ------------------------------------------------------------------ Khung chung (giao diện ERP của công ty) ------------------------------------------------------------------ */
@@ -69,9 +72,36 @@ const isCode = (cause: unknown, code: string) => cause instanceof ConnectAccount
 export function TermsDialog({ terms, onClose }: { terms: ConnectAccountTerms; onClose: () => void }) {
   return (
     <Dialog label={terms.title} onClose={onClose} head={<h2 style={{ margin: 0, fontSize: 17 }}>{terms.title}</h2>}>
-      <div className={s.terms}>{terms.body}</div>
+      <TermsBody body={terms.body} />
       <p className={s.mut}>Phiên bản {terms.version}</p>
     </Dialog>
+  );
+}
+
+/**
+ * Thoả thuận đã đổi (hoặc tài khoản chưa từng đồng ý): chặn vào ứng dụng tới khi khách đồng ý bản hiện hành (Luật BVDLCN 2025). "Không đồng ý" thì đăng xuất;
+ * rút đồng ý sau này ở Cài đặt › Thoả thuận (= yêu cầu xoá tài khoản).
+ */
+export function TermsGate({ terms, onAccepted, onDecline }: { terms: ConnectAccountTerms; onAccepted: () => Promise<void> | void; onDecline: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const accept = () => {
+    setBusy(true);
+    setError(undefined);
+    accountApi
+      .acceptTerms(terms.version)
+      .then(() => onAccepted())
+      .catch((cause: unknown) => setError(errorText(cause, 'Không lưu được. Vui lòng thử lại.')))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <AccountScreen title={terms.title}>
+      <TermsBody body={terms.body} />
+      <p className={s.mut}>Phiên bản {terms.version}</p>
+      {error ? <p className={s.err} role="alert">{error}</p> : null}
+      <button type="button" className={s.btn} disabled={busy} onClick={accept}>Đồng ý</button>
+      <button type="button" className={s.link} disabled={busy} onClick={onDecline}>Không đồng ý</button>
+    </AccountScreen>
   );
 }
 
@@ -94,7 +124,7 @@ function TermsCheck({ checked, onChange, terms }: { checked: boolean; onChange: 
         <span>
           Tôi đồng ý với{' '}
           <button type="button" className={s.link} onClick={(e) => { e.preventDefault(); setOpen(true); }} disabled={!terms}>
-            Thoả thuận ứng dụng
+            {terms?.title ?? 'Thoả thuận ứng dụng'}
           </button>
         </span>
       </label>
@@ -402,7 +432,7 @@ function CompanyRow({ company, onOpen }: { company: ConnectAccountCompany; onOpe
       <span className={s.av}>{company.logoUrl ? <img src={company.logoUrl} alt="" /> : brandInitials(company.tenantName)}</span>
       <span className={s.rowText}>
         <b>{company.tenantName}</b>
-        <span className={s.mut}>{company.status === 'blocked' ? 'Doanh nghiệp đã tạm dừng kênh với bạn' : (company.lastMessagePreview ?? (company.myCompanyName ? `Khách hàng: ${company.myCompanyName}` : 'Chưa có tin nhắn'))}</span>
+        <span className={s.mut}>{company.status === 'blocked' ? CONNECT_ACCOUNT_LOCKED_TEXT : (company.lastMessagePreview ?? (company.myCompanyName ? `Khách hàng: ${company.myCompanyName}` : 'Chưa có tin nhắn'))}</span>
       </span>
       {company.unread > 0 ? <span className={s.badge}>{company.unread > 99 ? '99+' : company.unread}</span> : company.lastMessageAt ? <span className={s.mut}>{shortTime(company.lastMessageAt)}</span> : null}
     </button>
@@ -438,6 +468,9 @@ export function PortalHome({ navigate, erpLoginUrl }: { navigate: (path: string)
   if (account === undefined) return <AccountScreen title={PRODUCT} center><p className={s.mut}>Đang tải…</p></AccountScreen>;
   if (account) {
     const logout = () => void accountAuthApi.logout().catch(() => undefined).then(() => setAccount(null));
+    if (termsAcceptanceRequired(account.terms)) {
+      return <TermsGate terms={account.terms} onAccepted={() => accountAuthApi.current().then(setAccount).catch(() => undefined)} onDecline={logout} />;
+    }
     return (
       <AccountScreen title={PRODUCT} right={<button type="button" onClick={logout} aria-label="Đăng xuất"><LogOut size={17} aria-hidden="true" /></button>}>
         <p className={s.mut}>Xin chào <b>{account.account.displayName}</b></p>

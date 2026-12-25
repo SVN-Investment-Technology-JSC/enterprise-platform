@@ -1,7 +1,7 @@
 'use client';
 
 import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatPerson, type ChatReaction, type ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
-import { CONNECT_AUTO_DELETED_TEXT, CONNECT_RECALLED_TEXT, connectMeetingCardOf, isErpCardMessage, type ConnectConversationView, type ConnectMeetingConfig, type ConnectMessagePage, type ConnectMessageView, type ConnectPerson, type ConnectPortalPermission, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
+import { CONNECT_AUTO_DELETED_TEXT, CONNECT_MODERATED_TEXT, CONNECT_RECALLED_TEXT, connectMeetingCardOf, isErpCardMessage, type ConnectConversationView, type ConnectMeetingConfig, type ConnectMessagePage, type ConnectMessageView, type ConnectPerson, type ConnectPortalPermission, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
 import {
   ChatDateDivider,
   ChatFileChips,
@@ -76,6 +76,8 @@ const noop = () => undefined;
 const RECALLED = { mine: CONNECT_RECALLED_TEXT, theirs: CONNECT_RECALLED_TEXT } as const;
 /** Tin quá hạn tự xoá của khách (W1, chỉ nhân viên còn thấy dòng này): vẽ như tin thu hồi (chữ nghiêng, không thao tác) với câu "Tin đã tự xoá". */
 const AUTO_DELETED = { mine: CONNECT_AUTO_DELETED_TEXT, theirs: CONNECT_AUTO_DELETED_TEXT } as const;
+/** Tin bị quản trị gỡ (kiểm duyệt). */
+const MODERATED = { mine: CONNECT_MODERATED_TEXT, theirs: CONNECT_MODERATED_TEXT } as const;
 const asShown = (m: ConnectMessageView): ConnectMessageView => (m.autoDeleted ? { ...m, isDeleted: true } : m);
 /** 1-1 không có nhắc tên (@): ô soạn không gợi ý ai. */
 const NO_MENTIONS: readonly ChatPerson[] = [];
@@ -721,7 +723,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
         showSender={!mine && showSenders}
         nameOf={nameOf}
         receipt={mine ? connectBubbleReceipt(m, data?.members ?? [], meId, nameOf) : undefined}
-        recalledText={m.autoDeleted ? AUTO_DELETED : RECALLED}
+        recalledText={m.moderated ? MODERATED : m.autoDeleted ? AUTO_DELETED : RECALLED}
         canRemove={false}
         onOpenMenu={(message, anchor) => menu.open(message as ConnectMessageView, anchor)}
         pinned={pinned.has(m.id)}

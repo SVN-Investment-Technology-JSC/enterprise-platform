@@ -10,6 +10,7 @@ import {
   CONNECT_PASSWORD_MAX_LENGTH,
   CONNECT_PASSWORD_MIN_LENGTH,
   CONNECT_PERMISSIONS,
+  CONNECT_ACCOUNT_LOCKED_TEXT,
   CONNECT_TERMS_BODY_MAX,
   CONNECT_TERMS_TITLE_MAX,
   cleanDisplayName,
@@ -657,7 +658,7 @@ export class ConnectAccountService {
       let created = false;
       let firstJoin = false;
       if (existing) {
-        if (existing.status === 'blocked' || existing.status === 'deleted') throw accountError(HttpStatus.FORBIDDEN, CONNECT_ACCOUNT_ERRORS.companyBlocked, 'Không thể tham gia doanh nghiệp này.');
+        if (existing.status === 'blocked' || existing.status === 'deleted') throw accountError(HttpStatus.FORBIDDEN, CONNECT_ACCOUNT_ERRORS.companyBlocked, existing.status === 'blocked' ? CONNECT_ACCOUNT_LOCKED_TEXT : 'Không thể tham gia doanh nghiệp này.');
         if (existing.status === 'left') await db.query(`UPDATE connect_schema.customer_accounts SET status = 'active', updated_at = now() WHERE id = $1`, [existing.id]);
         accountId = existing.id;
       } else if (invitation.account_id) {
@@ -724,6 +725,7 @@ export class ConnectAccountService {
       identityId: row.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), ip: clientIp(context.ip), platform: platformName,
       ttlDays: SESSION_DAYS, source, deviceLabel: store.deviceLabel(context.userAgent, platformName),
     });
+    await this.platform.accessLog?.record({ scope: 'account', event: 'login', identityId: row.id, sessionId, platform: platformName, userAgent: context.userAgent, device: store.deviceLabel(context.userAgent, platformName), ip: clientIp(context.ip), reason: source });
     const { token, claims } = this.identityTokens.issue({ identityId: row.id, sessionId });
     return { sessionId, accessToken: token, refreshToken, accessExpiresAt: new Date(claims.expiresAt).toISOString() };
   }
@@ -760,7 +762,7 @@ export class ConnectAccountService {
     if (!link) throw new NotFoundException('Bạn chưa là khách của doanh nghiệp này.');
     const status = (await (await this.databases.pool(tenant.id)).query<{ status: string }>(`SELECT status FROM connect_schema.customer_accounts WHERE id = $1 AND identity_id = $2`, [link.customer_account_id, row.id])).rows[0]?.status;
     if (!status) throw new NotFoundException('Bạn chưa là khách của doanh nghiệp này.');
-    if (status !== 'active') throw accountError(HttpStatus.FORBIDDEN, CONNECT_ACCOUNT_ERRORS.companyBlocked, 'Không thể vào doanh nghiệp này.');
+    if (status !== 'active') throw accountError(HttpStatus.FORBIDDEN, CONNECT_ACCOUNT_ERRORS.companyBlocked, status === 'blocked' ? CONNECT_ACCOUNT_LOCKED_TEXT : 'Không thể vào doanh nghiệp này.');
     return this.companySession(row, tenant, link.customer_account_id, identity.sessionId, context, null);
   }
 
@@ -850,8 +852,8 @@ export class ConnectAccountService {
     return this.loginMethods(identity);
   }
 
-  async logout(identity: IdentityPrincipal): Promise<void> {
-    await this.auth.logoutIdentity(identity);
+  async logout(identity: IdentityPrincipal, context?: OtpRequestContext): Promise<void> {
+    await this.auth.logoutIdentity(identity, context);
     await this.personal?.revokeForAccountSessions(identity.identityId, [identity.sessionId]).catch(() => undefined);
   }
 

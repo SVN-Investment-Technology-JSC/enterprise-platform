@@ -1,6 +1,6 @@
 'use client';
 
-import type { ConnectMessageView, ConnectSavedMessage } from '@enterprise-platform/contracts-connect';
+import { CONNECT_MODERATED_TEXT, type ConnectMessageView, type ConnectSavedMessage } from '@enterprise-platform/contracts-connect';
 import { Star } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { messageActionsApi, type MessageActionsApi } from './message-actions-api';
@@ -9,8 +9,8 @@ import { shortTime } from './ui-parts';
 import ui from './ui.module.css';
 
 /** Chữ ngắn của một tin đã lưu/kết quả tìm (tin chỉ có tệp, thẻ nghiệp vụ, nhãn dán...). */
-export function messageExcerpt(message: Pick<ConnectMessageView, 'body' | 'attachments' | 'sticker' | 'kind' | 'isDeleted'> & { erpCard?: { code?: string; title?: string } | null }): string {
-  if (message.isDeleted) return 'Tin nhắn đã bị thu hồi';
+export function messageExcerpt(message: Pick<ConnectMessageView, 'body' | 'attachments' | 'sticker' | 'kind' | 'isDeleted'> & { moderated?: boolean } & { erpCard?: { code?: string; title?: string } | null }): string {
+  if (message.isDeleted) return message.moderated ? CONNECT_MODERATED_TEXT : 'Tin nhắn đã bị thu hồi';
   if ((message.kind as string) === 'erp_card' && message.erpCard) return `${message.erpCard.code ?? ''} ${message.erpCard.title ?? ''}`.trim() || 'Thẻ nghiệp vụ';
   if (message.sticker) return '[Nhãn dán]';
   if (message.body) return message.body;

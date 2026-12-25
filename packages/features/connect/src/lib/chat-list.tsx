@@ -17,6 +17,7 @@ import { staffCrmApi, type ConnectCrmCapabilities } from './crm-api';
 import { inboxQuery, setCustomerFilter, useCustomerFilter, visibleCustomerFilters } from './customer-filter';
 import { openCustomerChat, takeCustomerFocus } from './customer-chat-link';
 import { ConnectIcon } from './connect-icon';
+import { ConnectLogsDialog } from './moderation';
 import { PromotionComposerDialog } from './promotions';
 import { QuickInviteDialog } from './quick-invite';
 import { QuickRepliesManager } from './quick-replies';
@@ -218,7 +219,7 @@ export function ConnectInviteButton({ onOpen, onChanged, meName }: { readonly on
 
 const MORE_BUTTON_STYLE = { width: 36, height: 36, display: 'inline-grid', placeItems: 'center', flex: 'none', border: 0, borderRadius: 8, background: 'transparent', color: 'var(--ept-neutral-600, #475569)', cursor: 'pointer', padding: 0 } as const;
 
-type MoreDialog = 'group' | 'saved' | 'quick-replies' | 'links' | 'settings' | 'promotions';
+type MoreDialog = 'group' | 'saved' | 'quick-replies' | 'links' | 'settings' | 'promotions' | 'logs';
 
 /**
  * Nút "⋯" cạnh "Mời khách" ở tab Khách hàng: các chức năng của trang Khách hàng cũ (Tạo nhóm khách, Tin nhắn đã lưu, Mẫu trả lời nhanh, Liên kết từ chat,
@@ -252,6 +253,7 @@ export function ConnectCustomerMoreButton({ meId, onOpen, onChanged, extraItems 
   if (work) items.push({ id: 'links', label: 'Liên kết từ chat', onSelect: () => setDialog('links') });
   if (caps.canConfigure) items.push({ id: 'settings', label: 'Cài đặt Khách hàng', separatorBefore: true, onSelect: () => setDialog('settings') });
   if (crmCaps?.canSendPromotions) items.push({ id: 'promotions', label: 'Thông báo khuyến mãi', onSelect: () => setDialog('promotions') });
+  if (caps.canModerate) items.push({ id: 'logs', label: 'Nhật ký', onSelect: () => setDialog('logs') });
   if (items.length > own && own > 0) items[own] = { ...items[own], separatorBefore: true };
   if (items.length === 0) return null;
   const close = () => setDialog(undefined);
@@ -288,6 +290,7 @@ export function ConnectCustomerMoreButton({ meId, onOpen, onChanged, extraItems 
       ) : null}
       {dialog === 'settings' ? <SettingsDialog caps={caps} onClose={close} /> : null}
       {dialog === 'promotions' && crmCaps?.canSendPromotions ? <PromotionComposerDialog onClose={close} /> : null}
+      {dialog === 'logs' ? <ConnectLogsDialog onClose={close} /> : null}
     </>
   );
 }
@@ -399,7 +402,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
       : customer?.pending
         ? 'Chưa mở link mời'
         : customer?.status === 'blocked'
-          ? 'Đã chặn'
+          ? 'Đã khoá'
           : customer?.verification === 'guest'
             ? 'Chưa xác minh SĐT'
             : 'Khách hàng';

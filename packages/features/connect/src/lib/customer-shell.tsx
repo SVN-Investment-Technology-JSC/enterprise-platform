@@ -1,6 +1,6 @@
 'use client';
 
-import { CONNECT_CUSTOMER_TABS, type ConnectAccountCompany, type ConnectCustomerSpace, type ConnectCustomerTab } from '@enterprise-platform/contracts-connect';
+import { CONNECT_ACCOUNT_LOCKED_TEXT, CONNECT_CUSTOMER_TABS, type ConnectAccountCompany, type ConnectCustomerSpace, type ConnectCustomerTab } from '@enterprise-platform/contracts-connect';
 import { Briefcase, ChevronLeft, MessageCircle, Package, Search, Settings, Users, type LucideIcon } from 'lucide-react';
 import { ConnectIcon } from './connect-icon';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -170,7 +170,7 @@ export function CompanyList({ companies, query, onOpen, busyCode }: { companies:
                   <b>{company.tenantName}</b>
                   {company.lastMessageAt ? <span className={s.rowTime}>{shortTime(company.lastMessageAt)}</span> : null}
                 </span>
-                <span className={s.mut}>{company.status === 'blocked' ? 'Doanh nghiệp đã tạm dừng trao đổi với bạn' : (company.lastMessagePreview ?? '')}</span>
+                <span className={s.mut}>{company.status === 'blocked' ? CONNECT_ACCOUNT_LOCKED_TEXT : (company.lastMessagePreview ?? '')}</span>
               </span>
               {company.unread > 0 ? <span className={s.badge}>{company.unread > 99 ? '99+' : company.unread}</span> : null}
             </button>

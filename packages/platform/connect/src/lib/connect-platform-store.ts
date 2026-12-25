@@ -1,5 +1,6 @@
 import type { OtpSettings, TenantConnectOverrides } from '@enterprise-platform/contracts-connect';
 import type { Pool, PoolClient } from 'pg';
+import { ConnectAccessLog } from './connect-access-log.js';
 import { sessionExpirySql } from './connect-store.js';
 
 type Queryable = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
@@ -62,7 +63,12 @@ export const DEFAULT_OTP_SETTINGS: OtpSettings = {
 
 /** Truy cập DB NỀN TẢNG của ERP Connect (cấu hình OA, công tắc kênh, ghi đè theo tenant, nhật ký OTP) và tra tenant theo mã. */
 export class ConnectPlatformStore {
-  constructor(private readonly pool: Pool) {}
+  /** Nhật ký truy cập của khách (cùng DB nền tảng, migration 0041). */
+  readonly accessLog: ConnectAccessLog;
+
+  constructor(private readonly pool: Pool) {
+    this.accessLog = new ConnectAccessLog(pool);
+  }
 
   /** Dọn dữ liệu hết hạn ở DB nền tảng: ghép thiết bị, yêu cầu OTP, nhật ký OTP, phiên danh tính (giữ thời gian đủ để điều tra). Trả số dòng đã xoá. */
   async purgeExpired(): Promise<{ pairings: number; otpRequests: number; otpLog: number; sessions: number; handoffs: number; shortCodes: number }> {
@@ -321,7 +327,10 @@ export class ConnectPlatformStore {
        VALUES ($1, $2, $3, $4, $5, ${sessionExpirySql('$5::varchar', '$6')}, $7, $7) RETURNING id`,
       [input.identityId, input.refreshHash, input.userAgent.slice(0, 300), input.ipHash, input.platform, String(input.ttlDays), input.ip ?? null],
     );
-    return result.rows[0].id;
+    const id = result.rows[0].id;
+    // Phiên danh tính chỉ tạo qua OTP (đăng nhập OTP cũ, nâng cấp khách vãng lai).
+    await this.accessLog.record({ scope: 'account', event: 'login', identityId: input.identityId, sessionId: id, platform: input.platform, userAgent: input.userAgent, ip: input.ip ?? null, reason: 'otp' });
+    return id;
   }
 
   async liveIdentitySession(sessionId: string, identityId: string): Promise<IdentityRow | null> {

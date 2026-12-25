@@ -12,3 +12,4 @@ export * from './lib/connect-work.js';
 export * from './lib/connect-goi-hop.js';
 export * from './lib/connect-invite-groups.js';
 export * from './lib/connect-personal.js';
+export * from './lib/connect-compliance.js';

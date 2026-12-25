@@ -12,6 +12,8 @@ import { ConnectAuthService } from './connect-auth.service.js';
 import { ActionLimiter } from './connect-action-limiter.js';
 import { ConnectChat } from './connect-chat.service.js';
 import { ConnectMaintenance } from './connect-maintenance.js';
+import { ConnectModerationController } from './connect-moderation.controller.js';
+import { ConnectModeration } from './connect-moderation.service.js';
 import { ConnectCustomerController } from './connect-customer.controller.js';
 import { ConnectCustomerSettingsController } from './connect-customer-settings.controller.js';
 import { ConnectCustomerSettingsService } from './connect-customer-settings.service.js';
@@ -83,6 +85,8 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
     ConnectGoiHopStaffController, ConnectGoiHopCustomerController, ConnectGoiHopInternalController,
     // Mời đồng nghiệp, nhóm do khách tạo, sự kiện (W3) và vùng Cá nhân (W7).
     ConnectInviteGroupsCustomerController, ConnectInviteGroupsStaffController, ConnectPersonalController, ConnectPersonalAdminController,
+    // Kiểm duyệt + nhật ký truy cập của khách (NĐ 147/2024).
+    ConnectModerationController,
   ],
   providers: [
     // Một pool DB nền tảng dùng chung cho cấu hình/OTP/danh tính, tài khoản khách và mã mời gõ tay.
@@ -197,7 +201,7 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
     {
       provide: ConnectMaintenance,
       inject: [ConnectPlatformStore, 'CONNECT_DATABASES', 'CONNECT_STORAGE'],
-      useFactory: (platform: ConnectPlatformStore, databases: ConnectDatabases, storage: ConnectStorage) => new ConnectMaintenance(platform, databases, storage),
+      useFactory: (platform: ConnectPlatformStore, databases: ConnectDatabases, storage: ConnectStorage) => new ConnectMaintenance(platform, databases, storage, platform.accessLog),
     },
     { provide: ConnectMessaging, inject: ['CONNECT_DATABASES'], useFactory: (databases: ConnectDatabases) => new ConnectMessaging(databases) },
     {
@@ -230,6 +234,11 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
       inject: ['CONNECT_DATABASES', 'CONNECT_STAFF_LIMITS', ConnectChat, 'CONNECT_STORAGE', 'CONNECT_SCANNER', ZaloOaService],
       useFactory: (databases: ConnectDatabases, limits: ConnectLimits, chat: ConnectChat, storage: ConnectStorage, scanner: FileScanner, zalo: ZaloOaService) =>
         new ConnectStaffService(databases, limits, chat, storage, scanner, portalOriginFromEnv(), zalo),
+    },
+    {
+      provide: ConnectModeration,
+      inject: ['CONNECT_DATABASES', ConnectStaffService, ConnectPlatformStore],
+      useFactory: (databases: ConnectDatabases, staff: ConnectStaffService, platform: ConnectPlatformStore) => new ConnectModeration(databases, staff, platform),
     },
     // "⚡ Biến thành…" + Hub "Liên kết từ chat" (W5): gọi phân hệ gốc bằng phiên của nhân viên; bộ gửi thẻ hoá đơn của W4 cắm qua CONNECT_PAYMENT_TERM_CARDS.
     { provide: ConnectModuleClient, useFactory: () => new ConnectModuleClient() },

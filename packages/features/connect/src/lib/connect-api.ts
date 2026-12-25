@@ -229,7 +229,14 @@ export const staffApi = {
   invitations: () => staffJson<import('@enterprise-platform/contracts-connect').StaffInvitation[]>('/invitations'),
   createInvitation: (body: import('@enterprise-platform/contracts-connect').CreateInvitationBody) => staffJson<import('@enterprise-platform/contracts-connect').CreateInvitationResponse>('/invitations', 'POST', body),
   revokeInvitation: (id: string) => staffJson<void>(`/invitations/${id}`, 'DELETE'),
-  setCustomerStatus: (id: string, status: 'active' | 'blocked') => staffJson<void>(`/customers/${id}/status`, 'PUT', { status }),
+  /** Khoá (`blocked`) / mở khoá (`active`) tài khoản khách: quyền `connect.moderate`, lý do bắt buộc. */
+  setCustomerStatus: (id: string, status: 'active' | 'blocked', reason: string) => staffJson<void>(`/customers/${id}/status`, 'PUT', { status, reason }),
+  /** Kiểm duyệt: gỡ tin của khách (lý do bắt buộc). */
+  moderateMessage: (messageId: string, reason: string) => staffJson<void>(`/moderation/messages/${messageId}`, 'POST', { reason }),
+  /** Nhật ký truy cập của khách ở doanh nghiệp (lọc `customerId`, `from`, `to`, `event`, `limit`). */
+  accessLog: (query: Record<string, string>) => staffJson<import('@enterprise-platform/contracts-connect').ConnectAccessLogPage>(`/moderation/access-log?${new URLSearchParams(query)}`),
+  /** Nhật ký kiểm duyệt (gỡ tin, khoá, mở khoá). */
+  moderationLog: (query: Record<string, string>) => staffJson<import('@enterprise-platform/contracts-connect').ConnectModerationPage>(`/moderation/log?${new URLSearchParams(query)}`),
   customers: (q = '') => staffJson<StaffCustomer[]>(`/customers${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   createCustomer: (body: CreateCustomerBody) => staffJson<CreateCustomerResponse & { messageSent: boolean }>('/customers', 'POST', body),
   openDirect: (customerId: string) => staffJson<StaffConversation>(`/customers/${customerId}/conversation`, 'POST'),

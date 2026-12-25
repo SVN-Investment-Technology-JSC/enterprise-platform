@@ -1,7 +1,7 @@
 'use client';
 
 import { CHAT_EDIT_WINDOW_MINUTES, type ChatAttachmentView, type ChatMessageView, type ChatPerson, type ChatReaction, type ChatReplyAttachment } from '@enterprise-platform/contracts-chat';
-import { CONNECT_AUTO_DELETED_TEXT, CONNECT_RECALLED_TEXT, CONNECT_TYPING_EVENT, connectMeetingCardOf, isErpCardMessage, type ConnectMessagePage, type ConnectMessageView } from '@enterprise-platform/contracts-connect';
+import { CONNECT_AUTO_DELETED_TEXT, CONNECT_MODERATED_TEXT, CONNECT_RECALLED_TEXT, CONNECT_TYPING_EVENT, connectMeetingCardOf, isErpCardMessage, type ConnectMessagePage, type ConnectMessageView } from '@enterprise-platform/contracts-connect';
 import {
   ChatSystemLine,
   Composer,
@@ -15,10 +15,11 @@ import {
   type SearchPage,
 } from '@enterprise-platform/feature-chat';
 import { sendRealtime, subscribeRealtime } from '@enterprise-platform/shared-ui';
-import { ArrowLeft, Lock, Star } from 'lucide-react';
+import { ArrowLeft, Lock, MessageSquareX, Star } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { staffApi, type ConnectBackend } from './connect-api';
 import { Attachment } from './attachment';
+import { ConnectIcon } from './connect-icon';
 import styles from './connect.module.css';
 import { SharedPanel } from './shared-panel';
 import { readTypingSignal, useConnectRealtime } from './connect-realtime';
@@ -35,6 +36,7 @@ import { retainViewing } from './viewing';
 import { ComposerTriggerZone } from './composer-trigger';
 import mx from './message-actions.module.css';
 import { useConnectMessageMenu, useLongPress } from './message-menu';
+import { ReasonDialog, useCanModerate } from './moderation';
 import { connectBubbleReceipt } from './message-receipt';
 import { QuickRepliesManager, quickReplyTrigger } from './quick-replies';
 import { SavedMessagesList } from './saved-messages';
@@ -44,6 +46,8 @@ import { useThreadWork } from './work/work-thread';
 const RECALLED = { mine: CONNECT_RECALLED_TEXT, theirs: CONNECT_RECALLED_TEXT } as const;
 /** Tin quá hạn tự xoá của khách (W1, chỉ nhân viên còn thấy dòng này): vẽ như tin thu hồi (chữ nghiêng, không thao tác) với câu "Tin đã tự xoá". */
 const AUTO_DELETED = { mine: CONNECT_AUTO_DELETED_TEXT, theirs: CONNECT_AUTO_DELETED_TEXT } as const;
+/** Tin bị quản trị gỡ (kiểm duyệt). */
+const MODERATED = { mine: CONNECT_MODERATED_TEXT, theirs: CONNECT_MODERATED_TEXT } as const;
 const asShown = (m: ConnectMessageView): ConnectMessageView => (m.autoDeleted ? { ...m, isDeleted: true } : m);
 
 const REFRESH_FALLBACK_MS = 20_000;
@@ -361,6 +365,9 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   const toggleSaved = useCallback(() => setSavedOpen((value) => !value), []);
   // "⚡ Biến thành…" (W5): mục menu của tin, tô viền gợi ý, chip bản ghi đã tạo, hộp thoại tạo.
   const work = useThreadWork({ conversationId, refreshKey: data?.messages.length ?? 0, onOpenConversation });
+  // Kiểm duyệt (quyền `connect.moderate`): "Gỡ tin" trong menu ⋯ của tin KHÁCH, bắt nhập lý do.
+  const canModerate = useCanModerate(backend.kind === 'staff');
+  const [removing, setRemoving] = useState<ConnectMessageView | null>(null);
   // Menu nhấn giữ theo mẫu màn 12 (chuột phải / nút "…" / nhấn giữ): lưu, ghim, chuyển tiếp, chưa đọc, xoá với tôi, thu hồi có hạn.
   const menu = useConnectMessageMenu({
     kind: backend.kind,
@@ -391,7 +398,12 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
     onMarkedUnread: () => changedRef.current?.(),
     onError: (text) => setError(text),
     // "⚡ Biến thành…" (W5) nằm trong menu nhấn giữ của W2 (menu riêng của bong bóng không còn mở khi có `onOpenMenu`).
-    extraItems: (message) => work.menuItems(message),
+    extraItems: (message) => [
+      ...work.menuItems(message),
+      ...(canModerate && message.senderType === 'customer' && !message.isDeleted && !message.autoDeleted && message.kind !== 'system'
+        ? [{ id: 'moderate', label: 'Gỡ tin', danger: true, icon: <ConnectIcon slot="connect.moderate.remove" icon={MessageSquareX} size={16} />, onSelect: () => setRemoving(message) }]
+        : []),
+    ],
   });
   const longPress = useLongPress((id, anchor) => {
     const target = messages.find((m) => m.id === id);
@@ -505,7 +517,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
               nameOf={(id) => (id === m.senderId && m.senderName ? m.senderName : nameOf(id))}
               mentionNameOf={mentionNameOf}
               receipt={mine ? connectBubbleReceipt(m, data?.members ?? [], meId, nameOf) : undefined}
-              recalledText={m.autoDeleted ? AUTO_DELETED : RECALLED}
+              recalledText={m.moderated ? MODERATED : m.autoDeleted ? AUTO_DELETED : RECALLED}
               canRemove={false}
               onOpenMenu={(message, anchor) => menu.open(message as ConnectMessageView, anchor)}
               pinned={pinned.has(m.id)}
@@ -627,6 +639,15 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
         </div>
       ) : null}
       {menu.element}
+      {removing ? (
+        <ReasonDialog
+          title="Gỡ tin"
+          confirm="Gỡ tin"
+          danger
+          onClose={() => setRemoving(null)}
+          onSubmit={(reason) => staffApi.moderateMessage(removing.id, reason).then(() => load())}
+        />
+      ) : null}
       {savedOpen ? (
         <Dialog label="Tin nhắn đã lưu" onClose={() => setSavedOpen(false)} wide>
           <div style={{ padding: '0 16px 16px' }}>

@@ -5,6 +5,7 @@ import {
   CONNECT_LIMIT_CUSTOMERS,
   CONNECT_PERSONAL_ERRORS,
   CONNECT_ACCOUNT_ERRORS,
+  CONNECT_ACCOUNT_LOCKED_TEXT,
   CONNECT_PERMISSIONS,
   CUSTOMER_ACCESS_COOKIE,
   CUSTOMER_CSRF_COOKIE,
@@ -149,6 +150,11 @@ export class ConnectAuthService {
   }
 
   /** Lỗi 403 `account_required`: phiên chưa gắn tài khoản (hoặc lối vào nhanh đã bỏ) — giao diện chuyển sang bước đặt mật khẩu. */
+  /** 403 `company_blocked` "Tài khoản đã bị khoá": doanh nghiệp đã khoá tài khoản khách này (kiểm duyệt). */
+  static accountLocked(): HttpException {
+    return new HttpException({ statusCode: 403, code: CONNECT_ACCOUNT_ERRORS.companyBlocked, message: CONNECT_ACCOUNT_LOCKED_TEXT }, 403);
+  }
+
   static accountRequired(message = 'Vui lòng xác nhận số điện thoại và đặt mật khẩu để tiếp tục trò chuyện.'): HttpException {
     return new HttpException({ statusCode: 403, code: CONNECT_ACCOUNT_ERRORS.accountRequired, message }, 403);
   }
@@ -415,11 +421,12 @@ export class ConnectAuthService {
     const platform = await this.platform.identitySessionPlatform(identitySessionId);
     const { sessionId, displayName } = await this.databases.transaction(tenant.id, async (db) => {
       const account = await db.query<{ display_name: string; status: string }>(`SELECT display_name, status FROM connect_schema.customer_accounts WHERE id = $1 AND identity_id = $2`, [accountId, identity.id]);
-      if (account.rows[0]?.status !== 'active') throw new ForbiddenException('Không thể vào doanh nghiệp này.');
+      if (account.rows[0]?.status !== 'active') throw account.rows[0]?.status === 'blocked' ? ConnectAuthService.accountLocked() : new ForbiddenException('Không thể vào doanh nghiệp này.');
       const id = await store.insertSession(db, { accountId, tenantId: tenant.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), ip: clientIp(context.ip), platform, ttlDays: SESSION_DAYS, identitySessionId, source: await this.sessionSource(tenant.id, db, source) });
       await store.audit(db, { actorType: 'customer', actorId: accountId, action: 'customer.session', targetType: 'session', targetId: id, ip: clientIp(context.ip) });
       return { sessionId: id, displayName: account.rows[0].display_name };
     });
+    await this.logCompanyLogin(tenant.id, accountId, identity.id, sessionId, context, platform, source);
     return this.issueTenant(tenant, accountId, displayName, maskContact(identity), sessionId, refreshToken, joinedConversationId, 'verified');
   }
 
@@ -541,13 +548,14 @@ export class ConnectAuthService {
     const refreshToken = `${TENANT_REFRESH_PREFIX}.${tenant.id}.${randomToken(32)}`;
     const issued = await this.databases.transaction(tenant.id, async (db) => {
       const account = await db.query<{ display_name: string; status: string; verification: 'guest' | 'verified' }>(`SELECT display_name, status, verification FROM connect_schema.customer_accounts WHERE id = $1`, [accountId]);
-      if (account.rows[0]?.status !== 'active') throw new ForbiddenException('Không thể vào doanh nghiệp này.');
+      if (account.rows[0]?.status !== 'active') throw account.rows[0]?.status === 'blocked' ? ConnectAuthService.accountLocked() : new ForbiddenException('Không thể vào doanh nghiệp này.');
       const days = account.rows[0].verification === 'guest' ? settings.guestSessionDays : SESSION_DAYS;
       const sessionId = await store.insertSession(db, { accountId, tenantId: tenant.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), ip: clientIp(context.ip), platform: options.platform, ttlDays: days, identitySessionId, source: await this.sessionSource(tenant.id, db, options.source) });
       await store.audit(db, { actorType: 'customer', actorId: accountId, action: options.action, targetType: 'session', targetId: sessionId, detail: options.detail ?? {}, ip: clientIp(context.ip) });
       const phone = await store.accountPhone(db, accountId);
       return { sessionId, displayName: account.rows[0].display_name, verification: account.rows[0].verification, days, contact: phone ? maskPhone(phone) : '' };
     });
+    await this.logCompanyLogin(tenant.id, accountId, undefined, issued.sessionId, context, options.platform, options.source);
     return this.issueTenant(tenant, accountId, issued.displayName, issued.contact, issued.sessionId, refreshToken, null, issued.verification, issued.days);
   }
 
@@ -645,8 +653,9 @@ export class ConnectAuthService {
       const sessionId = await store.insertSession(db, { accountId, tenantId: tenant.id, refreshHash: sha256(refreshToken), userAgent: context.userAgent, ipHash: this.otp.hashIp(context.ip), ip: clientIp(context.ip), platform: body?.platform === 'android' || body?.platform === 'ios' ? body.platform : 'web', ttlDays: days, source: await this.sessionSource(tenant.id, db, source) });
       if (invitation.account_id && !invitation.first_session_id) await db.query(`UPDATE connect_schema.customer_invitations SET first_session_id = $2 WHERE id = $1 AND first_session_id IS NULL`, [invitation.id, sessionId]);
       const contact = verification === 'verified' ? await store.accountPhone(db, accountId) : null;
-      return { accountId, sessionId, name, conversationId, directId: direct?.id ?? null, firstJoin, verification, days, contact: contact ? maskPhone(contact) : '' };
+      return { accountId, sessionId, name, conversationId, directId: direct?.id ?? null, firstJoin, verification, days, contact: contact ? maskPhone(contact) : '', source };
     });
+    await this.logCompanyLogin(tenant.id, result.accountId, undefined, result.sessionId, context, body?.platform === 'android' || body?.platform === 'ios' ? body.platform : 'web', result.source);
     if (result.firstJoin && result.directId) await sendWelcome(this.databases, tenant, result.accountId, result.directId);
     return this.issueTenant(tenant, result.accountId, result.name, result.contact, result.sessionId, refreshToken, result.conversationId, result.verification, result.days);
   }
@@ -749,18 +758,45 @@ export class ConnectAuthService {
     return this.issueTenant(tenant, outcome.accountId, outcome.displayName, outcome.contact, outcome.sessionId, next, null, outcome.verification, outcome.days);
   }
 
-  /** Đăng xuất khỏi MỘT doanh nghiệp (thu hồi thẻ theo tenant). */
-  async logout(principal: CustomerPrincipal): Promise<void> {
+  /**
+   * Nhật ký truy cập (NĐ 147/2024): đăng nhập vào MỘT doanh nghiệp. Ghi sau giao dịch tạo phiên; lỗi không làm hỏng đăng nhập (nhịp dọn định kỳ bù dòng thiếu).
+   * `identityId` vắng thì tra ở DB tenant (khách vào nhanh kiểu cũ: null).
+   */
+  private async logCompanyLogin(tenantId: string, accountId: string, identityId: string | null | undefined, sessionId: string, context: OtpRequestContext, platform: string, source: string): Promise<void> {
+    try {
+      const identity =
+        identityId !== undefined
+          ? identityId
+          : ((await (await this.databases.pool(tenantId)).query<{ identity_id: string | null }>(`SELECT identity_id FROM connect_schema.customer_accounts WHERE id = $1`, [accountId])).rows[0]?.identity_id ?? null);
+      await this.platform.accessLog?.record({ scope: 'company', event: 'login', identityId: identity, tenantId, accountId, sessionId, platform, userAgent: context.userAgent, ip: clientIp(context.ip), reason: source });
+    } catch {
+      /* nhật ký bù ở nhịp dọn */
+    }
+  }
+
+  /** Đăng xuất khỏi MỘT doanh nghiệp (thu hồi thẻ theo tenant). Nhật ký truy cập ghi TRƯỚC khi thu hồi để giữ IP/thiết bị lúc đăng xuất. */
+  async logout(principal: CustomerPrincipal, context?: OtpRequestContext): Promise<void> {
+    const db0 = await this.databases.pool(principal.tenantId);
+    const row = (await db0.query<{ identity_id: string | null; platform: string; user_agent: string }>(
+      `SELECT a.identity_id, s.platform, s.user_agent FROM connect_schema.customer_sessions s JOIN connect_schema.customer_accounts a ON a.id = s.account_id WHERE s.id = $1`,
+      [principal.sessionId],
+    )).rows[0];
+    await this.platform.accessLog?.record({
+      scope: 'company', event: 'logout', identityId: row?.identity_id ?? null, tenantId: principal.tenantId, accountId: principal.accountId, sessionId: principal.sessionId,
+      platform: row?.platform ?? 'web', userAgent: context?.userAgent ?? row?.user_agent ?? '', ip: clientIp(context?.ip), reason: 'user',
+    });
     await this.databases.transaction(principal.tenantId, async (db) => {
       await store.revokeSession(db, principal.sessionId, principal.accountId);
-      await store.audit(db, { actorType: 'customer', actorId: principal.accountId, action: 'customer.logout', targetType: 'session', targetId: principal.sessionId });
+      await store.audit(db, { actorType: 'customer', actorId: principal.accountId, action: 'customer.logout', targetType: 'session', targetId: principal.sessionId, ip: clientIp(context?.ip) });
     });
   }
 
-  /** Đăng xuất danh tính: thu hồi phiên danh tính và MỌI thẻ theo tenant sinh ra từ phiên đó. */
-  async logoutIdentity(identity: IdentityPrincipal): Promise<void> {
+  /** Đăng xuất danh tính: thu hồi phiên danh tính và MỌI thẻ theo tenant sinh ra từ phiên đó (các phiên con được ghi "thu hồi" ở nhịp dọn). */
+  async logoutIdentity(identity: IdentityPrincipal, context?: OtpRequestContext): Promise<void> {
+    const platform = await this.platform.identitySessionPlatform(identity.sessionId).catch(() => 'web');
+    await this.platform.accessLog?.record({ scope: 'account', event: 'logout', identityId: identity.identityId, sessionId: identity.sessionId, platform, userAgent: context?.userAgent ?? '', ip: clientIp(context?.ip), reason: 'user' });
     await this.revokeIdentitySessionTree(identity.identityId, identity.sessionId);
-    await this.platform.audit(identity.identityId, 'identity.logout', { sessionId: identity.sessionId });
+    await this.platform.audit(identity.identityId, 'identity.logout', { sessionId: identity.sessionId }, clientIp(context?.ip));
   }
 
   private async revokeIdentitySessionTree(identityId: string, sessionId: string): Promise<void> {
@@ -896,7 +932,11 @@ export class ConnectAuthService {
     }
     const db = await this.databases.pool(claims.tenantId);
     const session = await store.liveSession(db, claims.sessionId, claims.accountId);
-    if (!session || session.tenant_id !== claims.tenantId) throw new UnauthorizedException('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
+    if (!session || session.tenant_id !== claims.tenantId) {
+      // Doanh nghiệp đã khoá tài khoản (kiểm duyệt): báo ngắn "Tài khoản đã bị khoá" thay cho "phiên hết hạn".
+      if (await store.accountBlocked(db, claims.accountId).catch(() => false)) throw ConnectAuthService.accountLocked();
+      throw new UnauthorizedException('Phiên đã hết hạn. Vui lòng đăng nhập lại.');
+    }
     // Khách vào nhanh kiểu cũ (chưa có tài khoản số + mật khẩu): chỉ còn vài route để đặt mật khẩu; chat và mọi dữ liệu khác bị chặn ở máy chủ cho tới khi nhận tài khoản.
     // Tài khoản đã gắn nhưng chưa có mật khẩu (vd. danh tính tạo qua OTP cũ): cũng chặn như trên cho tới khi đặt mật khẩu.
     if (!this.options.legacyGuestEntry && !unlinkedSessionRouteAllowed(connectRoutePath(request.originalUrl ?? request.url))) {

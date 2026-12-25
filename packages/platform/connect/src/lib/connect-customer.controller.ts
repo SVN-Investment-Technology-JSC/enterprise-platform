@@ -93,7 +93,7 @@ export class ConnectCustomerController {
   async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response): Promise<void> {
     const principal = await this.auth.principal(request);
     this.auth.requireCsrf(request);
-    await this.auth.logout(principal);
+    await this.auth.logout(principal, requestContext(request));
     clearTenantCookies(response);
   }
 
@@ -218,7 +218,7 @@ export class ConnectCustomerController {
   async identityLogout(@Req() request: Request, @Res({ passthrough: true }) response: Response): Promise<void> {
     const identity = await this.auth.identityPrincipal(request);
     this.auth.requireCsrf(request);
-    await this.auth.logoutIdentity(identity);
+    await this.auth.logoutIdentity(identity, requestContext(request));
     clearIdentityCookies(response);
   }
 

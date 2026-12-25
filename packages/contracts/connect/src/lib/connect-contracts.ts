@@ -43,6 +43,8 @@ export const CONNECT_PERMISSIONS = {
   customerMessage: 'connect.customer.message',
   /** Quản lý Hộp thư chung: thấy và nhận khách chưa có người phụ trách (vào bằng QR/link chung). */
   inboxShared: 'connect.inbox.shared',
+  /** Kiểm duyệt (NĐ 147/2024): gỡ tin của khách, khoá / mở khoá tài khoản khách (bắt nhập lý do), xem nhật ký truy cập và nhật ký kiểm duyệt. */
+  moderate: 'connect.moderate',
 } as const;
 
 /** Khu vực phạm vi xem theo nhánh sơ đồ tổ chức (danh mục `data_scope_grants`): xem khách của nhân viên trong nhánh khi khách ở mức chia sẻ "Phòng ban" trở lên. */
@@ -400,6 +402,8 @@ export interface ConnectMessageView extends ChatMessageView {
   readonly autoDeleted?: boolean;
   /** Người xem đã lưu tin này ("⭐ Lưu tin nhắn", xem `connect-message-actions.ts`); vắng = chưa lưu / máy chủ cũ. */
   readonly saved?: boolean;
+  /** Tin đã bị quản trị gỡ (`isDeleted` cũng true): hiện `CONNECT_MODERATED_TEXT` thay cho "đã thu hồi". Bản gốc chỉ ở nhật ký kiểm duyệt. */
+  readonly moderated?: boolean;
 }
 
 export interface ConnectMessagePage extends Omit<ChatMessagePage, 'conversation' | 'messages'> {
@@ -761,6 +765,8 @@ export interface ConnectStaffCapabilities {
   readonly canManageSharedInbox: boolean;
   /** Được đổi cấu hình Connect của công ty (quản trị). */
   readonly canConfigure: boolean;
+  /** Kiểm duyệt (`connect.moderate`): gỡ tin khách, khoá / mở khoá tài khoản khách, xem nhật ký truy cập và kiểm duyệt. Vắng (máy chủ cũ) = không. */
+  readonly canModerate?: boolean;
   /** Được "Đổi mã" QR công ty (thu hồi QR đã in): quản trị. Vắng (máy chủ cũ) thì dựa vào `canConfigure`. Xem QR công ty thì ai mời được khách cũng xem được. */
   readonly canRotateCompanyLink?: boolean;
   /** Gửi link mời qua Zalo (OA đã cấu hình và có mẫu lời mời). */

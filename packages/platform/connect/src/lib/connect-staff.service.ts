@@ -8,7 +8,9 @@ import {
   CONNECT_LIMIT_FILE_MB,
   CONNECT_LIMIT_STORAGE_MB,
   CONNECT_MESSAGE_PERMISSIONS,
+  CONNECT_MODERATION_REASON_MIN,
   CONNECT_PERMISSIONS,
+  moderationReason,
   cleanDisplayName,
   cleanMessageText,
   localPhoneLabel,
@@ -135,6 +137,7 @@ export class ConnectStaffService {
       canManageSharedInbox: enabled && staffCan(p, CONNECT_PERMISSIONS.inboxShared),
       canConfigure: enabled && this.canConfigure(p),
       canRotateCompanyLink: enabled && this.canConfigure(p),
+      canModerate: enabled && staffCan(p, CONNECT_PERMISSIONS.moderate),
       canSendZalo: enabled && staffCan(p, CONNECT_PERMISSIONS.inviteManage) && Boolean(this.zalo) && (await this.zalo?.noticeReady('invite').catch(() => false)) === true,
       canCall: enabled && staffHasAccess(p) && (await this.meetingEnabled(p.tenantId)),
       portalOrigin: this.portalOrigin,
@@ -864,17 +867,34 @@ export class ConnectStaffService {
     return { code, path, expiresAt: expiresAt.toISOString(), zalo, shortCode: account.shortCode };
   }
 
-  async setCustomerStatus(p: StaffPrincipal, customerId: string, status: unknown): Promise<void> {
-    await this.require(p, CONNECT_PERMISSIONS.inboxManage);
+  /**
+   * Khoá / mở khoá tài khoản khách ở doanh nghiệp (kiểm duyệt, quyền `connect.moderate`, NĐ 147/2024). Bắt nhập lý do; ghi nhật ký kiểm duyệt (ai, lúc nào, lý do).
+   * Khoá: thu hồi MỌI phiên của khách ở doanh nghiệp này (kể cả thiết bị nhận đẩy), khách không vào / nhắn được nữa và thấy "Tài khoản đã bị khoá".
+   */
+  async setCustomerStatus(p: StaffPrincipal, customerId: string, status: unknown, reasonRaw?: unknown): Promise<void> {
+    await this.require(p, CONNECT_PERMISSIONS.moderate);
     const id = requireUuid(customerId, 'Mã khách');
     if (status !== 'active' && status !== 'blocked') throw new BadRequestException('Trạng thái khách không hợp lệ.');
+    const reason = moderationReason(reasonRaw);
+    if (!reason) throw new BadRequestException(`Nhập lý do (tối thiểu ${CONNECT_MODERATION_REASON_MIN} ký tự).`);
     await this.databases.transaction(p.tenantId, async (db) => {
       await this.assertCustomerVisible(p, db, id);
-      const updated = await db.query(`UPDATE connect_schema.customer_accounts SET status = $2, updated_at = now() WHERE id = $1 AND status <> 'deleted'`, [id, status]);
-      if (!updated.rowCount) throw new NotFoundException('Không tìm thấy khách.');
-      if (status === 'blocked') await store.revokeAccountSessions(db, id);
-      await store.audit(db, { actorType: 'staff', actorId: p.userId, action: status === 'blocked' ? 'customer.block' : 'customer.unblock', targetType: 'customer', targetId: id });
+      const current = (await db.query<{ status: string }>(`SELECT status FROM connect_schema.customer_accounts WHERE id = $1 FOR UPDATE`, [id])).rows[0]?.status;
+      if (!current || current === 'deleted') throw new NotFoundException('Không tìm thấy khách.');
+      if (current === status) return;
+      if (status === 'active' && current !== 'blocked') throw new ConflictException('Tài khoản không ở trạng thái bị khoá.');
+      await db.query(`UPDATE connect_schema.customer_accounts SET status = $2, updated_at = now() WHERE id = $1`, [id, status]);
+      if (status === 'blocked') {
+        await store.revokeAccountSessions(db, id);
+        await db.query(`UPDATE connect_schema.customer_devices SET disabled_at = now() WHERE disabled_at IS NULL AND session_id IN (SELECT id FROM connect_schema.customer_sessions WHERE account_id = $1)`, [id]);
+      }
+      await store.audit(db, { actorType: 'staff', actorId: p.userId, action: status === 'blocked' ? 'customer.block' : 'customer.unblock', targetType: 'customer', targetId: id, detail: { reason, actorName: p.displayName, from: current } });
     });
+  }
+
+  /** Hội thoại nhân viên này được thấy (cùng luật phạm vi với khung chat); không thấy thì 404. Dùng cho kiểm duyệt. */
+  async visibleConversation(p: StaffPrincipal, conversationId: string): Promise<store.ConversationRow> {
+    return this.conversationFor(p, conversationId);
   }
 
   /* ----------------------------------- Nhóm ----------------------------------- */
@@ -1128,6 +1148,8 @@ export class ConnectStaffService {
     await this.conversationFor(p, attachment.conversation_id);
     // Tệp của tin khách đã tự xoá: nhân viên chỉ thấy dòng "Tin đã tự xoá", không tải được tệp (tệp vẫn giữ trong kho cho kiểm toán).
     if (await this.chat.privacy.expired(p.tenantId, db, attachment.message_id)) throw new NotFoundException('Không tìm thấy tệp.');
+    // Tin đã bị gỡ (kiểm duyệt) / thu hồi: tệp giữ trong kho cho nhật ký kiểm duyệt nhưng không ai tải được.
+    if (await store.messageDeleted(db, attachment.message_id)) throw new NotFoundException('Không tìm thấy tệp.');
     const scan = await db.query<{ scan_status: string }>(`SELECT scan_status FROM connect_schema.attachments WHERE id = $1`, [id]);
     if (scan.rows[0]?.scan_status === 'infected') throw new ForbiddenException('Tệp bị chặn vì không an toàn.');
     const url = await this.storage.createDownloadUrl(attachment.storage_key, DOWNLOAD_TTL_SECONDS, {

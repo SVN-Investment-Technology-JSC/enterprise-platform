@@ -237,7 +237,7 @@ integration('ERP Connect: mời khách nhanh từ khung chat (PostgreSQL tạm)'
     // Ngoài phạm vi: không thấy khách → 404; khách bị chặn → 409.
     await rejects(h.staff.reentryLink(await inviter('Sale Ngoài'), accountId, A().slug), 404);
     const boss = await A().newStaff('Quản trị Chặn', [], ['tenant.manage']);
-    await h.staff.setCustomerStatus(boss, accountId, 'blocked');
+    await h.staff.setCustomerStatus(boss, accountId, 'blocked', 'Vi phạm quy định');
     await rejects(h.staff.reentryLink(sale, accountId, A().slug), 409);
   });
 

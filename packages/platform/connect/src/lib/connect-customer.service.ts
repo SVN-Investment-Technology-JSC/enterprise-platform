@@ -142,6 +142,8 @@ export class ConnectCustomerService {
     if (!attachment || !attachment.completed || !attachment.message_id || !(await store.isParticipant(db, attachment.conversation_id, 'customer', p.accountId))) throw new NotFoundException('Không tìm thấy tệp.');
     // Tệp của tin đã tự xoá: không ai tải được nữa (tệp vẫn giữ trong kho cho kiểm toán).
     if (await this.chat.privacy.expired(p.tenantId, db, attachment.message_id)) throw new NotFoundException('Không tìm thấy tệp.');
+    // Tin đã bị gỡ (kiểm duyệt) / thu hồi: tệp giữ trong kho cho nhật ký kiểm duyệt nhưng không ai tải được.
+    if (await store.messageDeleted(db, attachment.message_id)) throw new NotFoundException('Không tìm thấy tệp.');
     // Vùng Cá nhân (phần W7): tệp "chỉ lưu điện thoại" đã xoá khỏi kho → 410; người nhận tải → ghi "đã tải" (đủ người thì xoá tệp).
     if (this.relay) await this.relay.beforeDownload(p.tenantId, p.accountId, attachment);
     const url = await this.storage.createDownloadUrl(attachment.storage_key, DOWNLOAD_TTL_SECONDS, {
