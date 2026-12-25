@@ -245,6 +245,14 @@ export const ICON_SLOTS = [
     recommendedSize: 18,
   },
   {
+    id: 'nav.system-announcements',
+    group: 'nav',
+    label: 'Thông báo hệ thống',
+    description: 'Mục điều hướng phát thông báo hệ thống (bảo trì, nghỉ lễ) tới mọi doanh nghiệp của quản trị nền tảng.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
     id: 'nav.settings',
     group: 'nav',
     label: 'Cài đặt phân hệ',
@@ -635,6 +643,15 @@ export const ICON_SLOTS = [
     label: 'Thông báo: Ứng dụng di động',
     description:
       'Ô icon bên trái mỗi thông báo thuộc nhóm \'Ứng dụng di động\' (cập nhật ứng dụng) trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
+    id: 'notification.system',
+    group: 'notification',
+    label: 'Thông báo: Hệ thống',
+    description:
+      'Ô icon bên trái mỗi thông báo hệ thống (bảo trì, nghỉ lễ do quản trị nền tảng gửi) trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
     colorMode: 'brand',
     recommendedSize: 36,
   },

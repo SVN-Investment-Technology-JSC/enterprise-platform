@@ -60,6 +60,7 @@ async function main() {
     await migrate(platform, 'platform-core', '0037-connect-vung-ca-nhan', 'platform/0037-connect-vung-ca-nhan.sql', platformApplied);
     await migrate(platform, 'platform-core', '0038-thu-he-thong-quen-mat-khau', 'platform/0038-thu-he-thong-quen-mat-khau.sql', platformApplied);
     await migrate(platform, 'platform-core', '0039-ten-tro-ly-ai', 'platform/0039-ten-tro-ly-ai.sql', platformApplied);
+    await migrate(platform, 'platform-core', '0040-thong-bao-he-thong', 'platform/0040-thong-bao-he-thong.sql', platformApplied);
     await migrateTenantCoreSchemas(platform);
     await processProvisioningJobs(platform);
     await upgradeActiveEntitlements(platform);

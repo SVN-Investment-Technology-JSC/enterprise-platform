@@ -23,6 +23,7 @@ import {
   Newspaper,
   CalendarDays,
   Mail,
+  Megaphone,
   MessagesSquare,
   Smartphone,
   Wrench,
@@ -800,7 +801,8 @@ function NotificationList() {
   return (
     <div className={styles.list}>
       {realtime.notifications.map((notification) => {
-        const ModuleIcon = MODULE_ICONS[notification.module] ?? Bell;
+        const system = isSystemAnnouncement(notification);
+        const ModuleIcon = system ? Megaphone : (MODULE_ICONS[notification.module] ?? Bell);
         return (
           <button
             type="button"
@@ -808,7 +810,7 @@ function NotificationList() {
             className={`${styles.item} ${notification.readAt ? '' : styles.unreadItem}`.trim()}
             onClick={() => void realtime.openNotification(notification)}
           >
-            <NotificationAvatar module={notification.module} fallback={ModuleIcon} />
+            <NotificationAvatar module={notification.module} system={system} fallback={ModuleIcon} />
             <span className={styles.itemContent}>
               <span className={styles.itemTop}>
                 <strong title={notification.title}>{notification.title}</strong>
@@ -821,7 +823,7 @@ function NotificationList() {
               </span>
               <span className={styles.body} title={notification.body}>{notification.body}</span>
               <span className={styles.itemTags}>
-                <span className={`${styles.tag} ${styles.moduleTag}`}>{moduleLabel(notification.module)}</span>
+                <span className={`${styles.tag} ${styles.moduleTag}`}>{system ? 'Hệ thống' : moduleLabel(notification.module)}</span>
                 {notification.priority === 'required' ? (
                   <span className={`${styles.tag} ${styles.priorityRequired}`}>{priorityLabel(notification.priority)}</span>
                 ) : notification.priority === 'actionable' ? (
@@ -1221,16 +1223,23 @@ const FILLED_MODULE_SLOTS: ReadonlySet<NotificationRecord['module']> = new Set([
   'correspondence', 'chat', 'calendar', 'mail', 'procedure', 'workspace', 'hrm', 'finance', 'inventory', 'maintenance', 'social', 'crm', 'app',
 ]);
 
+/** Thông báo hệ thống do quản trị nền tảng gửi (bảo trì, nghỉ lễ): nhóm `identity`, loại `system`; có icon và nhãn riêng. */
+function isSystemAnnouncement(notification: Pick<NotificationRecord, 'module' | 'category'>): boolean {
+  return notification.module === 'identity' && notification.category === 'system';
+}
+
 function NotificationAvatar({
   module,
+  system = false,
   fallback: Fallback,
 }: {
   module: NotificationRecord['module'];
+  system?: boolean;
   fallback: ComponentType<{ size?: number | string }>;
 }) {
-  const slot = MODULE_SLOTS[module];
+  const slot = system ? 'notification.system' : MODULE_SLOTS[module];
   const { hasCustom } = useBrandSlot(slot ?? 'brand.logo');
-  const filled = Boolean(slot && hasCustom && FILLED_MODULE_SLOTS.has(module));
+  const filled = Boolean(slot && hasCustom && (system || FILLED_MODULE_SLOTS.has(module)));
   const className = filled
     ? `${styles.avatar} ${styles.avatarFilled}`
     : `${styles.avatar} ${styles[`module_${module}`] ?? ''}`.trim();
@@ -1346,6 +1355,7 @@ const CATEGORY_LABELS: Readonly<Record<string, string>> = {
   security: 'Bảo mật',
   sla: 'SLA',
   stocktake: 'Kiểm kê',
+  system: 'Thông báo hệ thống',
   update: 'Cập nhật ứng dụng',
   'wall-post': 'Bài viết mới trên Tường công ty',
 };
