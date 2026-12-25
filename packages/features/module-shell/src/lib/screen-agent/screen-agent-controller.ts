@@ -18,10 +18,14 @@ import {
 import { hideElementMarks } from './element-marks';
 import { withHudHitThrough } from './hud-hit-test';
 import {
+  applyJevRisk,
   classifyElementRisk,
+  describeControl,
   extractElementLabel,
   isIgnoredElement,
   isRouteBlockedForScreenAgent,
+  type JevRisk,
+  resolveEffectiveTarget,
 } from './screen-agent-policy';
 import { NO_ACTION_REMINDER, resultWithoutAction } from './screen-agent-result';
 import { clearPendingRun, PENDING_RUN_TTL_MS, savePendingRun } from './screen-agent-storage';
@@ -118,6 +122,7 @@ function parseServerConfig(payload: unknown): ScreenAgentServerConfig {
     enabled,
     max_steps,
     confirm_mode,
+    ...(record['jev_risk'] === true ? { jev_risk: true } : {}),
     disable_named_tool_choice,
     ...(model ? { model } : {}),
   };
@@ -285,6 +290,28 @@ export class ErpScreenAgent {
     }
     if (controller) {
       void controller.hideMask().catch(() => undefined);
+    }
+  }
+
+  private async reviewControl(
+    runId: string,
+    step: number,
+    page: string,
+    control: ReturnType<typeof describeControl>,
+    signal: AbortSignal,
+  ): Promise<JevRisk> {
+    try {
+      const response = await authFetch(`${SCREEN_AGENT_API_BASE}/runs/${encodeURIComponent(runId)}/risk`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ page, step, ...control }),
+        signal: typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : signal,
+      });
+      if (!response.ok) return 'fallback';
+      const result = await response.json();
+      return result?.decision === 'safe' || result?.decision === 'confirm' ? result.decision : 'fallback';
+    } catch {
+      return 'fallback';
     }
   }
 
@@ -546,100 +573,86 @@ export class ErpScreenAgent {
       const controllerRef = pageController;
       let confirmSeq = 0;
 
+      // Cả ba công cụ đều xét đúng phần tử ngay trước khi thao tác, kể cả bước do mô hình nội bộ chọn.
+      const guard = async (
+        action: ScreenConfirmRequest['action'],
+        index: number,
+        element: HTMLElement,
+        signal: AbortSignal,
+        option?: string,
+      ): Promise<string | null> => {
+        signal.throwIfAborted();
+        if (isIgnoredElement(element)) return 'Bị chặn: Phần tử được bảo vệ, Trợ lý không được thao tác.';
+        if (action !== 'click' && !config.jev_risk) return null;
+        revealElement(element);
+        const page = currentPagePath();
+        const inspect = () => {
+          const rect = element.getBoundingClientRect();
+          const coords = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+          if (action !== 'click') {
+            const label = describeControl(element, action).label;
+            return { target: element, rect, coords, risk: { decision: 'allow', risk: 'safe', label } as const };
+          }
+          setMaskPassThrough(true);
+          try {
+            return withHudHitThrough(() => ({
+              target: resolveEffectiveTarget(element, coords.x, coords.y),
+              rect, coords, risk: classifyElementRisk(element, confirmMode, coords),
+            }));
+          } finally {
+            setMaskPassThrough(false);
+          }
+        };
+        const { target, risk, rect, coords } = inspect();
+        if (risk.decision === 'block') return `Bị chặn: ${risk.reason ?? 'Phần tử được bảo vệ.'}`;
+        const control = describeControl(target, action);
+        const unchanged = () => {
+          signal.throwIfAborted();
+          if (page !== currentPagePath() || resolveIndexedElement(controllerRef, index).element !== element ||
+              !element.isConnected || isIgnoredElement(element)) return false;
+          const next = inspect();
+          return next.target === target && next.risk.decision === risk.decision && next.risk.risk === risk.risk &&
+            next.risk.label === risk.label && JSON.stringify(describeControl(next.target, action)) === JSON.stringify(control);
+        };
+        const changed = 'Bị chặn: Màn hình đã thay đổi, cần xác định lại phần tử.';
+        const review = config.jev_risk ? await this.reviewControl(runId, currentStep, page, control, signal) : 'fallback';
+        if (config.jev_risk && !unchanged()) return changed;
+        const classification = applyJevRisk(risk, target, review);
+        if (classification.decision !== 'confirm') return null;
+
+        confirmSeq += 1;
+        window.dispatchEvent(new CustomEvent('PageAgent::MovePointerTo', { detail: coords }));
+        const request: ScreenConfirmRequest = {
+          id: `${runId}:confirm:${confirmSeq}`,
+          runId, action,
+          label: option ? `“${option.slice(0, 80)}” ở ô ${classification.label}` : classification.label || 'phần tử này',
+          risk: classification.risk === 'destructive' ? 'destructive' : 'commit',
+          rect: { top: rect.top, left: rect.left, width: rect.width, height: rect.height },
+        };
+        const approved = await this.awaitConfirmDecision(request, signal, { runId, task, step: currentStep, maxSteps: totalMaxSteps });
+        await this.postEvent(runId, {
+          status: approved ? 'confirm_approved' : 'confirm_rejected',
+          step: currentStep, page, action_name: action, target_summary: classification.label,
+        });
+        if (!approved) {
+          stoppedByConfirmReject = true;
+          const verb = { click: 'bấm', select: 'chọn', input: 'nhập vào' }[action];
+          confirmRejectMessage = `Đã dừng trước khi ${verb} "${request.label}".`;
+          throw createAbortError(confirmRejectMessage);
+        }
+        return unchanged() ? null : changed;
+      };
+
       const clickTool = tool({
         description: 'Click element by index',
         inputSchema: z.object({ index: z.int().min(0) }),
         execute: async (input, { signal }) => {
+          const { element } = resolveIndexedElement(controllerRef, input.index);
+          if (!element) return 'Lỗi: Không thể xác minh phần tử mục tiêu để kiểm tra an toàn trước khi bấm.';
+          const blocked = await guard('click', input.index, element, signal);
+          if (blocked) return blocked;
           signal.throwIfAborted();
-          const { hasMap, element } = resolveIndexedElement(controllerRef, input.index);
-
-          if (!hasMap) {
-            return 'Lỗi: Không thể xác minh phần tử mục tiêu để kiểm tra an toàn trước khi bấm.';
-          }
-
-          if (!element) {
-            const res = await controllerRef.clickElement(input.index);
-            if (res.success) performed += 1;
-            return res.message;
-          }
-
-          revealElement(element);
-          const rect = element.getBoundingClientRect();
-          const centerX = rect.left + rect.width / 2;
-          const centerY = rect.top + rect.height / 2;
-
-          // Tắt chặn chuột trên lớp phủ tạm thời để elementFromPoint không chạm chính SimulatorMask.
-          setMaskPassThrough(true);
-          let classification;
-          try {
-            classification = withHudHitThrough(() =>
-              classifyElementRisk(element, confirmMode, { x: centerX, y: centerY }),
-            );
-          } catch (error) {
-            setMaskPassThrough(false);
-            throw error;
-          }
-
-          if (classification.decision === 'block') {
-            setMaskPassThrough(false);
-            return `Bị chặn: ${classification.reason ?? 'Phần tử được bảo vệ, Trợ lý không được thao tác.'}`;
-          }
-
-          if (classification.decision === 'confirm') {
-            confirmSeq += 1;
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(
-                new CustomEvent('PageAgent::MovePointerTo', { detail: { x: centerX, y: centerY } }),
-              );
-            }
-            const confirmRequest: ScreenConfirmRequest = {
-              id: `${runId}:confirm:${confirmSeq}`,
-              runId,
-              action: 'click',
-              label: classification.label || 'nút này',
-              risk: classification.risk === 'destructive' ? 'destructive' : 'commit',
-              rect: {
-                top: rect.top,
-                left: rect.left,
-                width: rect.width,
-                height: rect.height,
-              },
-            };
-
-            const approved = await this.awaitConfirmDecision(confirmRequest, signal, {
-              runId,
-              task,
-              step: currentStep,
-              maxSteps: totalMaxSteps,
-            });
-
-            setMaskPassThrough(false);
-
-            if (!approved) {
-              stoppedByConfirmReject = true;
-              confirmRejectMessage = `Đã dừng trước khi bấm "${confirmRequest.label}".`;
-              await this.postEvent(runId, {
-                status: 'confirm_rejected',
-                step: currentStep,
-                page: currentPagePath(),
-                action_name: confirmRequest.action,
-                target_summary: confirmRequest.label.slice(0, 500),
-              });
-              throw createAbortError(confirmRejectMessage);
-            }
-
-            await this.postEvent(runId, {
-              status: 'confirm_approved',
-              step: currentStep,
-              page: currentPagePath(),
-              action_name: confirmRequest.action,
-              target_summary: confirmRequest.label.slice(0, 500),
-            });
-          } else {
-            setMaskPassThrough(false);
-          }
-
-          const clickLabel = `Đang bấm "${classification.label}"`;
+          const clickLabel = `Đang bấm "${extractElementLabel(element)}"`;
           emitHud('running', clickLabel);
           emitStatus('running', { action: clickLabel });
 
@@ -660,23 +673,22 @@ export class ErpScreenAgent {
           signal.throwIfAborted();
           const { element } = resolveIndexedElement(controllerRef, input.index);
 
-          if (element) {
-            if (isIgnoredElement(element)) {
-              return 'Bị chặn: Phần tử được bảo vệ, Trợ lý không được thao tác.';
-            }
-            const label = `Đang chọn "${input.text}"`;
-            emitHud('running', label);
-            emitStatus('running', { action: label });
+          if (!element) return 'Lỗi: Không thể xác minh ô mục tiêu.';
+          const blocked = await guard('select', input.index, element, signal, input.text);
+          if (blocked) return blocked;
+          signal.throwIfAborted();
+          const label = `Đang chọn "${input.text}"`;
+          emitHud('running', label);
+          emitStatus('running', { action: label });
 
-            if (isAntdSelectElement(element)) {
-              setMaskPassThrough(true);
-              try {
-                const res = await selectAntdOption(element, input.text);
-                if (res.success) performed += 1;
-                return res.success ? res.message : `Lỗi: ${res.message}`;
-              } finally {
-                setMaskPassThrough(false);
-              }
+          if (isAntdSelectElement(element)) {
+            setMaskPassThrough(true);
+            try {
+              const res = await selectAntdOption(element, input.text);
+              if (res.success) performed += 1;
+              return res.success ? res.message : `Lỗi: ${res.message}`;
+            } finally {
+              setMaskPassThrough(false);
             }
           }
 
@@ -696,20 +708,19 @@ export class ErpScreenAgent {
           signal.throwIfAborted();
           const { element } = resolveIndexedElement(controllerRef, input.index);
 
-          if (element) {
-            if (isIgnoredElement(element)) {
-              return 'Bị chặn: Phần tử được bảo vệ, Trợ lý không được thao tác.';
-            }
-            const fieldLabel = extractElementLabel(element);
-            const label = fieldLabel ? `Đang nhập vào "${fieldLabel}"` : 'Đang nhập dữ liệu...';
-            emitHud('running', label);
-            emitStatus('running', { action: label });
+          if (!element) return 'Lỗi: Không thể xác minh ô mục tiêu.';
+          const blocked = await guard('input', input.index, element, signal);
+          if (blocked) return blocked;
+          signal.throwIfAborted();
+          const fieldLabel = extractElementLabel(element);
+          const label = fieldLabel ? `Đang nhập vào "${fieldLabel}"` : 'Đang nhập dữ liệu...';
+          emitHud('running', label);
+          emitStatus('running', { action: label });
 
-            if (isAntdDatePickerInput(element)) {
-              const res = await inputAntdDatePicker(element as HTMLInputElement, input.text);
-              if (res.success) performed += 1;
-              return res.success ? res.message : `Lỗi: ${res.message}`;
-            }
+          if (isAntdDatePickerInput(element)) {
+            const res = await inputAntdDatePicker(element as HTMLInputElement, input.text);
+            if (res.success) performed += 1;
+            return res.success ? res.message : `Lỗi: ${res.message}`;
           }
 
           const res = await controllerRef.inputText(input.index, input.text);

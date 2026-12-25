@@ -111,7 +111,7 @@ function ConfirmBody({
   return (
     <div role="alertdialog" aria-modal="false" aria-label="Xác nhận thao tác Trợ lý" className={styles.bodyInner}>
       <p className={styles.bodyTitle}>
-        {confirm.action === 'select' ? 'Trợ lý sắp chọn ' : 'Trợ lý sắp bấm '}
+        {{ select: 'Trợ lý sắp chọn ', input: 'Trợ lý sắp nhập vào ', click: 'Trợ lý sắp bấm ' }[confirm.action]}
         <strong>{confirm.label}</strong>
       </p>
       <p className={styles.bodyNote}>
@@ -126,7 +126,7 @@ function ConfirmBody({
           className={destructive ? styles.dangerButton : styles.primaryButton}
           onClick={() => onDecision(confirm.id, true)}
         >
-          Cho phép bấm
+          {{ select: 'Cho phép chọn', input: 'Cho phép nhập', click: 'Cho phép bấm' }[confirm.action]}
         </button>
       </div>
     </div>

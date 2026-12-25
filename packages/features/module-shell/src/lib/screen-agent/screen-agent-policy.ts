@@ -1,5 +1,5 @@
 import type { ScreenConfirmMode } from '@enterprise-platform/contracts-assistant';
-import type { ScreenRiskClassification } from './screen-agent-types';
+import type { ScreenConfirmRequest, ScreenRiskClassification } from './screen-agent-types';
 
 /** Selector của các vùng hệ thống cấm cả cây con (subtree). */
 export const SCREEN_AGENT_IGNORED_SELECTOR = [
@@ -32,11 +32,8 @@ const DESTRUCTIVE_SELECTOR = [
   '[data-confirm="destructive"]',
 ].join(', ');
 
-const COMMIT_SELECTOR = [
-  'button[type="submit"]',
-  'input[type="submit"]',
-  '[data-confirm="commit"]',
-].join(', ');
+const SUBMIT_SELECTOR = 'button[type="submit"], input[type="submit"], form button:not([type])';
+const COMMIT_SELECTOR = `${SUBMIT_SELECTOR}, [data-confirm="commit"]`;
 
 const DESTRUCTIVE_TERMS = [
   'xóa công ty',
@@ -208,6 +205,58 @@ export function extractElementLabel(element: HTMLElement): string {
 
 function matchesSelectorSelfOrAncestor(element: HTMLElement, selector: string): boolean {
   return element.matches(selector) || element.closest(selector) !== null;
+}
+
+export type JevRisk = 'safe' | 'confirm' | 'fallback';
+
+// Chỉ mô tả phần tử đích, không gửi giá trị ô nhập hay nội dung của cả hàng trong bảng.
+export function describeControl(element: HTMLElement, action: ScreenConfirmRequest['action']) {
+  const role = element.getAttribute('role');
+  const input = element instanceof HTMLInputElement;
+  const isField = action !== 'click' || input || element.matches('textarea, select, [contenteditable="true"]');
+  const kind = role === 'tab' || role === 'switch' || role === 'checkbox' || role === 'option' ? role
+    : input && element.type === 'checkbox' ? 'checkbox'
+    : isField ? 'field'
+    : element.matches('a, [role="link"]') ? 'link'
+    : element.matches('button, [role="button"]') ? 'button' : 'other';
+  const area = element.closest('[role="dialog"], [role="alertdialog"], dialog, .ant-modal, .ant-drawer') ? 'dialog'
+    : element.closest('nav, aside, [role="navigation"], [role="tablist"]') ? 'navigation'
+    : element.closest('form, [role="form"], .ant-form') ? 'form'
+    : element.closest('[role="toolbar"]') ? 'toolbar' : 'page';
+  let label: string;
+  if (isField) {
+    label = normalizeLabel(element.getAttribute('aria-label') || element.getAttribute('placeholder') ||
+      element.getAttribute('name') || element.tagName.toLowerCase());
+  } else if (element.matches('tr, [role="row"]')) {
+    label = 'Dòng trong bảng';
+  } else {
+    label = extractElementLabel(element);
+  }
+  return {
+    action, kind, area, label,
+    opens_popup: element.matches('[aria-haspopup]:not([aria-haspopup="false"]), [aria-expanded]'),
+    submit: element.matches(SUBMIT_SELECTOR),
+  };
+}
+
+// Jev phân biệt nút mở form với hành động ghi thật. Các nút cam kết rõ ràng vẫn phải được xác nhận.
+const FINAL_ACTION = /^(?:lưu|gửi|trình duyệt|duyệt|phê duyệt|xác nhận|nộp|ký|chốt|phát hành|ban hành|đăng|save|send|submit|approve|confirm)(?![\p{L}\p{N}])/iu;
+
+export function applyJevRisk(
+  local: ScreenRiskClassification,
+  target: HTMLElement,
+  review: JevRisk,
+): ScreenRiskClassification {
+  if (local.decision === 'block' || review === 'fallback') return local;
+  if (review === 'confirm') return { ...local, decision: 'confirm', risk: local.risk === 'safe' ? 'commit' : local.risk };
+  if (local.decision !== 'confirm') return local;
+  if (target.closest(`${DESTRUCTIVE_SELECTOR}, [data-confirm="commit"]`)) return local;
+  const navigation = target.matches('a[href], [role="tab"]') &&
+    /^(?:mở|xem|danh sách|lịch sử|đơn chờ|chờ)(?![\p{L}\p{N}])/iu.test(local.label);
+  if ((local.risk === 'destructive' && !navigation) || FINAL_ACTION.test(local.label)) return local;
+  if (target.matches(SUBMIT_SELECTOR) &&
+      !/^(?:tìm|lọc|search|filter)(?![\p{L}\p{N}])/iu.test(local.label)) return local;
+  return { ...local, decision: 'allow', risk: 'safe' };
 }
 
 /**

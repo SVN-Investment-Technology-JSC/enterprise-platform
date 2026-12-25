@@ -219,6 +219,80 @@ describe('ErpScreenAgent', () => {
     expect(window.sessionStorage.getItem(PENDING_RUN_KEY)).toBeNull();
   });
 
+  it.each([
+    ['<button type="button">Lập báo giá</button>', 'safe', false],
+    ['<button type="submit">Lập báo giá</button>', 'safe', true],
+    ['<button>Tạo báo giá</button>', 'safe', false],
+    ['<button role="tab">Đơn chờ duyệt</button>', 'safe', false],
+    ['<a href="#payments">Mở danh sách thanh toán</a>', 'safe', false],
+    ['<button type="submit">Tìm kiếm</button>', 'safe', false],
+    ['<button>Chia sẻ công khai</button>', 'confirm', true],
+    ['<button>Tạo báo giá</button>', 'fallback', true],
+    ['<button>Tạo báo giá</button>', 'unknown', true],
+    ['<button>Trình duyệt</button>', 'safe', true],
+    ['<button>Lưu phiếu</button>', 'safe', true],
+    ['<button>Chuyển tiền</button>', 'safe', true],
+    ['<button>Xóa chứng từ</button>', 'safe', true],
+    ['<button data-confirm="commit">Tạo</button>', 'safe', true],
+    ['<button data-danger="true">Tạo</button>', 'safe', true],
+  ] as const)('xét %s khi Jev trả %s', async (html, decision, mustConfirm) => {
+    window.history.pushState({}, '', '/modules/crm');
+    document.body.innerHTML = html;
+    const confirm = jest.fn(async () => false);
+    const agent = new ErpScreenAgent({ config: createServerConfig({ jev_risk: true }), onConfirmRequest: confirm });
+    mockAuthFetch.mockResolvedValueOnce(makeJsonResponse({ decision }));
+    mockExecuteHandler = async (core) => {
+      core.pageController.selectorMap.set(1, { ref: document.body.firstElementChild as HTMLElement });
+      await core.config.customTools?.['click_element_by_index']?.execute({ index: 1 }, { signal: core.abortController.signal });
+      return { success: true, data: 'Xong', history: [] };
+    };
+    const result = await agent.run('r-jev', 'Xem báo giá');
+    expect(mockAuthFetch.mock.calls[0][0]).toBe('/api/assistant/v1/screen-agent/runs/r-jev/risk');
+    expect(JSON.parse(mockAuthFetch.mock.calls[0][1].body)).toMatchObject({ action: 'click', page: '/modules/crm', step: 1 });
+    expect(confirm).toHaveBeenCalledTimes(mustConfirm ? 1 : 0);
+    expect(result.status).toBe(mustConfirm ? 'stopped' : 'completed');
+    expect(mockControllerInstances[0].clickElement).toHaveBeenCalledTimes(mustConfirm ? 0 : 1);
+  });
+
+  it('không bấm nếu nút đổi trong lúc đợi Jev', async () => {
+    document.body.innerHTML = '<button>Tạo báo giá</button>';
+    const button = document.querySelector('button') as HTMLButtonElement;
+    mockAuthFetch.mockImplementationOnce(async () => {
+      button.textContent = 'Xóa';
+      return makeJsonResponse({ decision: 'safe' });
+    });
+    let message = '';
+    mockExecuteHandler = async (core) => {
+      core.pageController.selectorMap.set(1, { ref: button });
+      message = await core.config.customTools?.['click_element_by_index']?.execute(
+        { index: 1 }, { signal: core.abortController.signal },
+      ) ?? '';
+      return { success: false, data: message, history: [] };
+    };
+    await new ErpScreenAgent({ config: createServerConfig({ jev_risk: true }) }).run('r-1', 'Tạo báo giá');
+    expect(message).toContain('Màn hình đã thay đổi');
+    expect(mockControllerInstances[0].clickElement).not.toHaveBeenCalled();
+  });
+
+  it.each(['input_text', 'select_dropdown_option'])('xét %s mà không gửi giá trị ô nhập', async (toolName) => {
+    document.body.innerHTML = '<form><input aria-label="Trạng thái" value="giá trị riêng" /></form>';
+    mockAuthFetch.mockResolvedValueOnce(makeJsonResponse({ decision: 'confirm' }));
+    const confirm = jest.fn(async () => false);
+    mockExecuteHandler = async (core) => {
+      core.pageController.selectorMap.set(1, { ref: document.querySelector('input') as HTMLInputElement });
+      await core.config.customTools?.[toolName]?.execute({ index: 1, text: 'dữ liệu mới' }, { signal: core.abortController.signal });
+      return { success: true, data: 'Xong', history: [] };
+    };
+    const agent = new ErpScreenAgent({ config: createServerConfig({ jev_risk: true }), onConfirmRequest: confirm });
+    const result = await agent.run('r-2', 'Đổi trạng thái');
+    const body = mockAuthFetch.mock.calls[0][1].body;
+    expect(JSON.parse(body)).toMatchObject({ label: 'Trạng thái', area: 'form', kind: 'field' });
+    expect(body).not.toMatch(/giá trị riêng|dữ liệu mới/);
+    expect(result.status).toBe('stopped');
+    expect(mockControllerInstances[0].inputText).not.toHaveBeenCalled();
+    expect(mockControllerInstances[0].selectOption).not.toHaveBeenCalled();
+  });
+
   it('Confirm Gate chặn nút ghi dữ liệu cho đến khi người dùng đồng ý và ghi log confirm_approved', async () => {
     const saveButton = document.createElement('button');
     saveButton.textContent = 'Lưu phiếu';
