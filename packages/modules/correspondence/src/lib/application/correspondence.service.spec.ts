@@ -1347,19 +1347,15 @@ describe('Quy trình chuẩn văn bản đến: dựng bằng cấu hình', () =
     });
     expect(processing).toMatchObject({ stage: 'processing', dueOn: '2026-11-25', instruction: 'Kế toán chủ trì, Pháp chế phối hợp.' });
     const [finance, legal] = processing.assignments;
-    // Phòng chủ trì tổng hợp: chưa gửi được khi phòng phối hợp chưa có kết quả.
+    // Không chặn thứ tự: phòng chủ trì gửi được ngay dù phòng phối hợp chưa gửi; bước chờ đủ hai phòng.
     const leadView = await service.detail(accountant, letter.id);
-    expect(leadView.assignments[0]).toMatchObject({ canRespond: true, waitingFor: ['Phòng Pháp chế'] });
-    expect((await service.list(accountant, { box: 'mine' })).map((item) => item.id)).not.toContain(letter.id);
-    await expect(service.respond(accountant, letter.id, finance.id, { note: 'Đã lập báo cáo.' })).rejects.toThrow(
-      'Phòng chủ trì gửi kết quả sau khi các phòng phối hợp đã gửi. Còn chờ: Phòng Pháp chế.',
-    );
-    const afterSupport = await service.respond(lawyer, letter.id, legal.id, { note: 'Đã rà soát.' });
-    expect(afterSupport).toMatchObject({ stage: 'processing' });
-    expect(outbox.at(-1)).toMatchObject({ type: CORRESPONDENCE_EVENTS.assigned });
-    expect(outbox.at(-1)?.payload['recipientUserIds']).toEqual(expect.arrayContaining(['u-fin-head', 'u-accountant']));
+    expect(leadView.assignments[0]).toMatchObject({ canRespond: true });
+    expect(leadView.assignments[0]).not.toHaveProperty('waitingFor');
     expect((await service.list(accountant, { box: 'mine' })).map((item) => item.id)).toContain(letter.id);
-    const signing = await service.respond(accountant, letter.id, finance.id, { note: 'Đã lập báo cáo, tổng hợp ý kiến Pháp chế.' });
+    const afterLead = await service.respond(accountant, letter.id, finance.id, { note: 'Đã lập báo cáo.' });
+    expect(afterLead).toMatchObject({ stage: 'processing' });
+    // Phối hợp gửi sau cùng: đủ phòng thì qua bước.
+    const signing = await service.respond(lawyer, letter.id, legal.id, { note: 'Đã rà soát.' });
     // Cùng TGĐ ở bước sau vẫn phải duyệt kết quả, không tự bỏ qua.
     expect(signing).toMatchObject({ stage: 'reviewing', currentStepName: 'TGĐ duyệt kết quả', currentAssigneeNames: ['Nguyễn Văn An'] });
     expect((await service.detail(leader, letter.id)).actions).toMatchObject({ approve: true, defaultReturnTarget: 'previous-step' });
@@ -1706,7 +1702,7 @@ describe('Công văn đi: gửi với danh nghĩa cá nhân hay cả phòng ban'
 });
 
 describe('Đôn đốc: người đang chờ bước hiện tại', () => {
-  it('người giao bước, người làm bước kế tiếp, phòng chủ trì chờ phối hợp đôn đốc được; người ngoài thì không', async () => {
+  it('người giao bước, người làm bước kế tiếp, phòng chủ trì (còn phối hợp chưa gửi) đôn đốc được; người ngoài thì không', async () => {
     const { service, outbox } = setup();
     await service.saveWorkflow(configurer, undefined, {
       name: 'TGĐ giao, phòng ban, TGĐ duyệt',
@@ -1730,9 +1726,51 @@ describe('Đôn đốc: người đang chờ bước hiện tại', () => {
     expect((await service.detail(accountant, letter.id)).actions.remind).toBe(true);
     expect((await service.detail(lawyer, letter.id)).actions.remind).toBe(false);
     await service.remind(accountant, letter.id, { reason: 'other', note: 'Pháp chế gửi ý kiến để phòng tổng hợp.' });
-    // Phòng chủ trì đang chờ nên không bị nhắc; chỉ phòng phối hợp.
+    // Không chọn phòng: nhắc các phòng còn lại, trừ phòng của người nhắc.
     expect(outbox.at(-1)?.payload['recipientUserIds']).toEqual(['u-lawyer']);
     expect(processing.stage).toBe('processing');
+  });
+});
+
+describe('Phòng ban xử lý: không chặn thứ tự gửi', () => {
+  const flow = async () => {
+    const ctx = setup();
+    await ctx.service.saveWorkflow(configurer, undefined, {
+      name: 'TGĐ giao, phòng ban, TGĐ duyệt',
+      direction: 'incoming',
+      isDefault: true,
+      steps: [
+        { key: 'give', name: 'TGĐ giao phòng ban', type: 'approve', approver: { type: 'users', userIds: ['u-leader'] } },
+        { key: 'p', name: 'Phòng ban xử lý', type: 'process' },
+        { key: 'sign', name: 'Phó TGĐ duyệt', type: 'approve', approver: { type: 'users', userIds: ['u-leader-2'] } },
+      ],
+    });
+    const letter = await ctx.service.create(clerk, intake);
+    await ctx.service.dispatch(clerk, letter.id, { kind: 'finance', urgency: 'normal' });
+    const processing = await ctx.service.approve(leader, letter.id, {
+      units: [{ unitId: 'unit-finance', role: 'lead' }, { unitId: 'unit-legal', role: 'support', handlerUserId: 'u-lawyer' }],
+    });
+    return { ...ctx, letter: processing };
+  };
+  const leadNotices = (outbox: { type: string }[]) => outbox.filter((event) => event.type === CORRESPONDENCE_EVENTS.assigned).length;
+
+  it('chủ trì gửi trước: chưa qua bước, phối hợp gửi xong thì qua; không báo chủ trì "tổng hợp" nữa', async () => {
+    const { service, outbox, letter } = await flow();
+    const [finance, legal] = letter.assignments;
+    expect((await service.respond(accountant, letter.id, finance.id, { note: 'Đã lập báo cáo.' })).stage).toBe('processing');
+    const before = leadNotices(outbox);
+    const next = await service.respond(lawyer, letter.id, legal.id, { note: 'Đã rà soát.' });
+    expect(next).toMatchObject({ stage: 'reviewing', currentStepName: 'Phó TGĐ duyệt' });
+    expect(leadNotices(outbox)).toBe(before);
+  });
+
+  it('phối hợp gửi trước, chủ trì chưa gửi: báo phòng chủ trì; chủ trì gửi xong thì qua bước', async () => {
+    const { service, outbox, letter } = await flow();
+    const [finance, legal] = letter.assignments;
+    expect((await service.respond(lawyer, letter.id, legal.id, { note: 'Đã rà soát.' })).stage).toBe('processing');
+    expect(outbox.at(-1)).toMatchObject({ type: CORRESPONDENCE_EVENTS.assigned });
+    expect(outbox.at(-1)?.payload['recipientUserIds']).toEqual(expect.arrayContaining(['u-fin-head', 'u-accountant']));
+    expect((await service.respond(accountant, letter.id, finance.id, { note: 'Đã tổng hợp.' })).stage).toBe('reviewing');
   });
 });
 

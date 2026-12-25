@@ -15,7 +15,7 @@ import {
   CorrespondenceValidationError,
   LetterStageConflictError,
 } from '../../domain/correspondence.error.js';
-import { supportPending, letterActions } from '../../domain/letter-rules.js';
+import { letterActions } from '../../domain/letter-rules.js';
 import { unitHeads, unitMembers } from '../../domain/organization.js';
 import { type CorrespondenceActor } from '../ports.js';
 import {
@@ -64,9 +64,11 @@ export class LetterFollowUp extends CorrespondenceCore {
       let notifyPermissions: string[] = [];
       let reminded = '';
       if (tx.letter.stage === 'processing') {
-        // Các phòng chưa gửi kết quả (phòng chủ trì đang chờ phối hợp thì nhắc phòng phối hợp); chọn được phòng cần nhắc.
-        const pending = blockingAssignments(tx.assignments, active).filter((item) => item.status === 'pending' && supportPending(tx, item).length === 0);
-        const targets = wanted ? pending.filter((item) => wanted.has(item.id)) : pending;
+        // Các phòng chưa gửi kết quả; chọn được phòng cần nhắc. Không chọn thì nhắc mọi phòng còn lại, trừ phòng của người nhắc.
+        const pending = blockingAssignments(tx.assignments, active).filter((item) => item.status === 'pending');
+        const own = (item: (typeof pending)[number]) => (item.handlerUserId ? item.handlerUserId === actor.userId : viewer.unitIds.has(item.unitId));
+        const others = pending.filter((item) => !own(item));
+        const targets = wanted ? pending.filter((item) => wanted.has(item.id)) : others.length > 0 ? others : pending;
         if (targets.length === 0 || (wanted && targets.length !== wanted.size)) {
           throw new CorrespondenceValidationError('Chọn phòng cần nhắc trong số phòng đang phải xử lý.');
         }
