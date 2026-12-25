@@ -184,6 +184,7 @@ const mockApi = {
   convertQuote: jest.fn(),
   searchCatalog: jest.fn(),
   loadQuoteLinePickerSettings: jest.fn(),
+  loadQuotePriceHistory: jest.fn(async () => ({ systemVisibility: 'ANONYMOUS', customer: [], system: [] })),
   listCatalogTradeCategories: jest.fn(),
   listQuoteTemplates: jest.fn(),
   listQuoteTypes: jest.fn(),
@@ -222,7 +223,7 @@ jest.mock('../crm-api', () => ({
       'listSalesOrganizations', 'getSalesOrganization', 'getMyTasks', 'deleteQuote', 'loadQuoteLinePickerSettings', 'listCatalogTradeCategories',
       'listPriceLists', 'getMyQuoteSavedFields', 'saveMyQuoteSavedFields', 'listQuoteExtraFieldLabels', 'addQuoteLine',
       'getMyQuoteSavedColumns', 'saveMyQuoteSavedColumns', 'getMyQuoteSavedLayout', 'saveMyQuoteSavedLayout', 'getMyQuoteSavedItems', 'saveMyQuoteSavedItems',
-      'loadTestinghubInbound', 'loadQuoteApprovalWaiting',
+      'loadTestinghubInbound', 'loadQuoteApprovalWaiting', 'loadQuotePriceHistory',
     ].map((name) => [name, (...args: unknown[]) => mockApi[name as keyof typeof mockApi](...args)]),
   ),
 }));

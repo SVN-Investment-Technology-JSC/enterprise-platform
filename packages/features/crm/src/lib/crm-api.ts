@@ -80,6 +80,8 @@ import type {
   CreateQuoteRequest,
   CrmCatalogPage,
   QuoteLinePickerSettings,
+  QuotePriceHistory,
+  QuotePriceHistorySettings,
   QuoteExternalInboundItem,
   ProcedureDefinitionOption,
   QuoteApprovalSettings,
@@ -461,6 +463,12 @@ export const loadQuoteLinePickerSettings = () => request<QuoteLinePickerSettings
 export const loadTestinghubInbound = () => request<QuoteExternalInboundItem[]>('/quotes/testinghub-inbound', { cache: 'no-store' });
 export const saveQuoteLinePickerSettings = (body: QuoteLinePickerSettings) =>
   send<QuoteLinePickerSettings>('PUT', '/quote-line-picker-settings', body);
+/** Giá gần đây của một mặt hàng cho phiên bản Nháp đang lập. */
+export const loadQuotePriceHistory = (id: string, versionNo: number, materialId: string) =>
+  request<QuotePriceHistory>(`${quotePath(id, versionNo)}/price-history${toQuery({ materialId })}`, { cache: 'no-store' });
+export const loadQuotePriceHistorySettings = () => request<QuotePriceHistorySettings>('/quote-price-history-settings', { cache: 'no-store' });
+export const saveQuotePriceHistorySettings = (body: QuotePriceHistorySettings) =>
+  send<QuotePriceHistorySettings>('PUT', '/quote-price-history-settings', body);
 
 // Cách duyệt, ngưỡng duyệt
 export const listApprovalBindings = () => request<ApprovalBinding[]>('/approval-bindings', { cache: 'no-store' });

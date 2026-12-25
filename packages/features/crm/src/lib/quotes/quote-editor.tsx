@@ -1101,6 +1101,7 @@ export function QuoteEditor({
       {editingLine ? (
         <LineDialog
           line={editingLine}
+          pricedFor={{ quoteId: detail.id, versionNo: version.versionNo }}
           lockDiscountOverride={form.discountMode === 'ORDER'}
           lockVatOverride={form.taxMode === 'ORDER'}
           costHidden={Boolean(version.costHidden)}

@@ -20,7 +20,7 @@ import {
 } from '@enterprise-platform/contracts-crm';
 import { VnNumberInput } from '@enterprise-platform/shared-ui';
 import { PackageSearch } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { CatalogPager, CatalogSearchBar, catalogKindLabel, useCatalogSearch } from '../components/catalog-search';
 import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
 import { loadQuoteLinePickerSettings } from '../crm-api';
@@ -51,6 +51,7 @@ import {
   sameDeviceTexts,
   type DeviceTexts,
 } from './quote-line-device.model';
+import { PriceHistoryPanel, PriceHistoryPopover, usePriceHistory, type PricedFor } from './quote-price-history';
 import local from './quote-workspace.module.scss';
 
 /** Mẫu báo giá tính thuế theo tổng đơn: ô thuế suất dòng bị khoá. */
@@ -110,7 +111,7 @@ export function MaterialPicker({
   onAdd,
 }: {
   /** Phiên bản báo giá: chỉ liệt kê mặt hàng có giá bán cho báo giá này. */
-  pricedFor: { readonly quoteId: string; readonly versionNo: number };
+  pricedFor: PricedFor;
   existingMaterialIds: ReadonlySet<string>;
   /** Chữ đã gõ ở ô tìm của bảng dòng hàng. */
   initialSearch?: string;
@@ -133,6 +134,10 @@ export function MaterialPicker({
   const [shown, setShown] = useState<readonly QuoteLinePickerColumn[]>(DEFAULT_QUOTE_LINE_PICKER_COLUMNS);
   const [device, setDevice] = useState<DeviceTexts>(EMPTY_DEVICE_TEXTS);
   const [deviceError, setDeviceError] = useState<string>();
+  /** Ô "Đơn giá ghi đè" đang được chọn: hiện gợi ý giá của mặt hàng đó. */
+  const [pricing, setPricing] = useState<{ materialId: string; input: HTMLElement }>();
+  const priceHistory = usePriceHistory(pricedFor, pricing?.materialId);
+  const priceHintId = useId();
 
   // Cột hiện do quản trị chọn ở Cài đặt; không tải được thì hiện mọi cột.
   useEffect(() => {
@@ -240,6 +245,9 @@ export function MaterialPicker({
             aria-label={`Đơn giá ghi đè ${row.code}`}
             placeholder="Theo bảng giá"
             value={entry.overridePrice ?? ''}
+            aria-describedby={pricing?.materialId === row.id ? priceHintId : undefined}
+            onFocus={(event) => setPricing({ materialId: row.id, input: event.currentTarget })}
+            onBlur={() => setPricing(undefined)}
             onChange={(value) => update(setPickedOverridePrice(picked, row.id, value))}
           />
         ),
@@ -371,6 +379,7 @@ export function MaterialPicker({
         }
       />
       {onlyPicked ? null : <CatalogPager catalog={catalog} />}
+      {pricing && picked.has(pricing.materialId) ? <PriceHistoryPopover id={priceHintId} anchor={pricing.input} state={priceHistory} /> : null}
     </CrmDialog>
   );
 }
@@ -434,6 +443,7 @@ function lineTexts(line: QuoteLine) {
  */
 export function LineDialog({
   line,
+  pricedFor,
   lockDiscountOverride = false,
   lockVatOverride = false,
   costHidden,
@@ -441,6 +451,8 @@ export function LineDialog({
   onSave,
 }: {
   line: QuoteLine;
+  /** Phiên bản báo giá chứa dòng: để tra gợi ý giá. */
+  pricedFor: PricedFor;
   /** Mẫu chiết khấu theo tổng đơn: không ghi đè % chiết khấu theo dòng. */
   lockDiscountOverride?: boolean;
   /** Mẫu thuế theo tổng đơn: thuế dòng là 0, không sửa thuế suất dòng. */
@@ -450,6 +462,7 @@ export function LineDialog({
   onSave: (patch: LinePatch) => Promise<void>;
 }) {
   const free = isQuoteFreeLine(line);
+  const priceHistory = usePriceHistory(pricedFor, free ? undefined : line.materialId);
   const [initial] = useState(() => ({ ...lineTexts(line), name: line.materialName }));
   const [name, setName] = useState(initial.name);
   const [nameError, setNameError] = useState<string>();
@@ -583,6 +596,7 @@ export function LineDialog({
         </Field>
       </FormSection>
       )}
+      {free ? null : <PriceHistoryPanel state={priceHistory} />}
       <FormSection title="Thuế">
         <Field label="Thuế suất (%)" error={vatError} hint={lockVatOverride ? TAX_BY_ORDER_HINT : `Hiện tại ${formatPercent(line.vatRate)}; sửa không cần duyệt`}>
           <VnNumberInput
