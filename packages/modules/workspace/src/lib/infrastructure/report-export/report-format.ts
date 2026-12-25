@@ -3,6 +3,8 @@ import type {
   ReportCell,
   ReportColumn,
   ReportFormat,
+  ReportGanttRow,
+  ReportKpi,
   ReportTone,
 } from '@enterprise-platform/contracts-workspace';
 
@@ -196,4 +198,136 @@ export function fileSafe(text: string): string {
     .filter(Boolean)
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join('');
+}
+
+/* ------------------------------------------------------------------ bảng trên bản giấy (PDF, Word) */
+
+/** Cỡ chữ (pt) của bảng theo số cột. */
+export const paperFontSize = (columns: number): number => (columns > 10 ? 7 : columns > 7 ? 7.5 : 8);
+
+/** Độ rộng tối thiểu (pt) của một cột để chữ ngày, số, tiền không bị bẻ giữa chừng. */
+export function minWidthOf(column: ReportColumn, size: number): number {
+  const k = size / 8;
+  if (column.paperMinWidth) return column.paperMinWidth * k;
+  switch (column.format) {
+    case 'date':
+      return 58 * k;
+    case 'datetime':
+      return 82 * k;
+    case 'money':
+      return 70 * k;
+    case 'days':
+    case 'hours':
+      return 46 * k;
+    case 'percent':
+      return (column.bar ? 84 : 40) * k;
+    case 'number':
+      return 34 * k;
+    default:
+      return column.align === 'center' ? 52 * k : 40 * k;
+  }
+}
+
+/** Bề ngang để cột còn đọc được: như `minWidthOf`, riêng cột chữ được rộng hơn để không bẻ từng âm tiết. */
+function readableWidthOf(column: ReportColumn, size: number): number {
+  const plain = (column.format ?? 'text') === 'text' && column.align !== 'center';
+  const text = !plain ? 0 : column.wrap ? 110 : widthOf(column) > 12 ? 60 : 0;
+  return Math.max(minWidthOf(column, size), (text * size) / 8);
+}
+
+/**
+ * Bảng vừa bề ngang trang giấy (`width`, pt): thiếu chỗ thì bỏ dần cột `paperOptional` từ phải sang và ghi tên các cột đó dưới bảng.
+ * Bảng không khai cột nào `paperOptional` thì giữ nguyên.
+ */
+export function fitPaperTable(block: TableBlock, width: number): TableBlock {
+  const columns = [...block.columns];
+  const dropped: string[] = [];
+  const tooWide = () => columns.reduce((sum, column) => sum + readableWidthOf(column, paperFontSize(columns.length)), 0) > width;
+  for (let index = columns.length - 1; index >= 0 && tooWide(); index--) {
+    if (columns[index]?.paperOptional && columns.length > 1) dropped.unshift(...columns.splice(index, 1).map((column) => column.label));
+  }
+  if (dropped.length === 0) return block;
+  const note = `Không đủ chỗ in các cột: ${dropped.join(', ')}. Xuất Excel để có đủ.`;
+  return { ...block, columns, note: block.note ? `${block.note} ${note}` : note };
+}
+
+/** Chia bề ngang `width` cho các cột theo độ rộng gợi ý, không cột nào hẹp hơn `minWidthOf` nếu còn chỗ. */
+export function columnWidths(columns: readonly ReportColumn[], width: number, size: number): number[] {
+  const weights = columns.map((column) => Math.max(6, Math.min(60, widthOf(column))));
+  const sum = weights.reduce((a, b) => a + b, 0);
+  const minimums = columns.map((column) => minWidthOf(column, size));
+  let widths = weights.map((weight) => (weight / sum) * width);
+  // Cột nào hẹp hơn mức tối thiểu thì nâng lên; phần thiếu trừ vào các cột còn dư rộng (theo tỷ lệ phần dư).
+  for (let round = 0; round < 6; round++) {
+    const deficit = widths.reduce((acc, w, i) => acc + Math.max(0, (minimums[i] ?? 0) - w), 0);
+    if (deficit < 0.01) break;
+    const slack = widths.reduce((acc, w, i) => acc + Math.max(0, w - (minimums[i] ?? 0)), 0);
+    if (slack <= 0) break;
+    const ratio = Math.min(1, deficit / slack);
+    widths = widths.map((w, i) => {
+      const min = minimums[i] ?? 0;
+      return w < min ? min : w - (w - min) * ratio;
+    });
+  }
+  return widths;
+}
+
+/* ------------------------------------------------------------------ dùng chung cho các bản xuất */
+
+export function kpiValueText(item: ReportKpi): string {
+  if (typeof item.value === 'number') {
+    return item.format === 'money' ? `${formatMoneyCompact(item.value)}${Math.abs(item.value) >= 1e6 ? ' đ' : ' đ'}` : formatValue(item.value, item.format ?? 'number');
+  }
+  return item.value ?? '';
+}
+
+/** Số thẻ mỗi hàng sao cho các hàng đều nhau (6 thẻ: 3 + 3, không phải 5 + 1). */
+export function kpisPerRow(count: number, max: number): number {
+  if (count <= max) return Math.max(1, count);
+  return Math.ceil(count / Math.ceil(count / max));
+}
+
+/** Biểu đồ dạng bảng số liệu (Excel, Word). */
+export function chartAsTable(block: Extract<ReportBlock, { type: 'chart' }>): TableBlock {
+  const format = block.format ?? 'number';
+  const total = block.kind === 'pie' ? (block.series[0]?.values ?? []).reduce((sum, value) => sum + value, 0) : 0;
+  const columns: ReportColumn[] = [
+    { key: 'label', label: block.kind === 'line' ? 'Kỳ' : 'Nhóm', width: 30, wrap: true },
+    ...block.series.map((series, index) => ({ key: `s${index}`, label: series.name, format, width: 18, bar: block.series.length === 1 } as ReportColumn)),
+    ...(block.kind === 'pie' ? [{ key: 'share', label: 'Tỷ lệ', format: 'percent', width: 12, bar: true } as ReportColumn] : []),
+  ];
+  const rows = block.labels.map((label, rowIndex) => {
+    const row: Record<string, ReportCell> = { label };
+    block.series.forEach((series, index) => {
+      row[`s${index}`] = series.values[rowIndex] ?? 0;
+    });
+    if (block.kind === 'pie') row['share'] = total > 0 ? Math.round(((block.series[0]?.values[rowIndex] ?? 0) / total) * 1000) / 10 : 0;
+    return row;
+  });
+  return { type: 'table', title: block.title, columns, rows };
+}
+
+/** Gantt dạng bảng ngày và tiến độ (Excel, Word). */
+export function ganttAsTable(block: Extract<ReportBlock, { type: 'gantt' }>): TableBlock {
+  const toneText: Record<ReportTone, string> = { default: '', good: 'Đúng tiến độ', warn: 'Cần chú ý', bad: 'Chậm / quá hạn', info: 'Đang thực hiện', muted: 'Chưa bắt đầu' };
+  const dayMs = 86_400_000;
+  const columns: ReportColumn[] = [
+    { key: 'label', label: 'Hạng mục', width: 42, wrap: true },
+    { key: 'kind', label: 'Loại', width: 12 },
+    { key: 'start', label: 'Bắt đầu', format: 'date' },
+    { key: 'end', label: 'Kết thúc', format: 'date' },
+    { key: 'days', label: 'Số ngày', format: 'days', width: 11 },
+    { key: 'percent', label: 'Hoàn thành', format: 'percent', width: 14, bar: true },
+    { key: 'state', label: 'Tình trạng', width: 18 },
+  ];
+  const rows = block.rows.map((row: ReportGanttRow) => ({
+    label: row.label,
+    kind: row.kind === 'phase' ? 'Giai đoạn' : row.kind === 'milestone' ? 'Mốc' : 'Công việc',
+    start: row.start,
+    end: row.end,
+    days: Math.max(1, Math.round((Date.parse(row.end) - Date.parse(row.start)) / dayMs) + 1),
+    percent: row.percent,
+    state: { v: row.note ?? toneText[row.tone], tone: row.tone },
+  }));
+  return { type: 'table', title: block.title, columns, rows };
 }

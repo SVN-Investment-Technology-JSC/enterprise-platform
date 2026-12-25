@@ -267,6 +267,8 @@ export interface ContextOptions {
   readonly vouchers?: 'ok' | 'forbidden' | 'unavailable' | 'none';
   readonly issues?: 'ok' | 'forbidden' | 'none';
   readonly projectIds?: readonly string[];
+  /** Số dòng tối đa của Danh sách công việc; mặc định như màn hình. */
+  readonly itemListLimit?: number;
 }
 
 /** Dựng ngữ cảnh báo cáo từ dữ liệu giả lập, như `ReportCenterService.build` làm từ CSDL. */
@@ -314,6 +316,7 @@ export function fixtureContext(key: ReportCenterKey, options: ContextOptions = {
     to: options.to ?? (key === 'revenue-collection' ? '2026-12-31' : '2026-11-30'),
     hasPeriod: options.hasPeriod ?? false,
     params: { projectIds: [], unitIds: [], statuses: [], taskStatuses: [], groups: [], customerIds: [], granularity: 'month', ...options.params },
+    itemListLimit: options.itemListLimit ?? 40,
     level,
     userId,
     userName: ALL_PEOPLE.get(userId)?.name ?? 'Người xuất',

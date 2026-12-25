@@ -3,18 +3,18 @@ import type {
   ReportCell,
   ReportColumn,
   ReportDocument,
-  ReportGanttRow,
-  ReportTone,
 } from '@enterprise-platform/contracts-workspace';
 import ExcelJS from 'exceljs';
 import {
   BRAND,
   alignOf,
   cellTone,
+  chartAsTable,
   formatDateTime,
   formatDay,
   formatMoneyCompact,
   formatValue,
+  ganttAsTable,
   rawCell,
   sheetName,
   TONES,
@@ -118,10 +118,13 @@ function escapeFooter(text: string): string {
   return text.replace(/&/g, '&&');
 }
 
-function pageSetup(ws: ExcelJS.Worksheet, doc: ReportDocument, headerRow?: number) {
+/** Sheet chi tiết từ chừng này cột thì in khổ ngang, vì co 15 cột vào khổ dọc thì chữ quá nhỏ. */
+const LANDSCAPE_COLUMNS = 10;
+
+function pageSetup(ws: ExcelJS.Worksheet, doc: ReportDocument, headerRow?: number, columns = 0) {
   ws.pageSetup = {
     paperSize: 9,
-    orientation: doc.orientation,
+    orientation: columns >= LANDSCAPE_COLUMNS ? 'landscape' : doc.orientation,
     fitToPage: true,
     fitToWidth: 1,
     fitToHeight: 0,
@@ -523,49 +526,6 @@ function writeTable(plan: SheetPlan, block: TableBlock, options: TableOptions): 
   return { headerRow, firstRow, lastRow };
 }
 
-function chartAsTable(block: Extract<ReportBlock, { type: 'chart' }>): TableBlock {
-  const format = block.format ?? 'number';
-  const total = block.kind === 'pie' ? (block.series[0]?.values ?? []).reduce((sum, value) => sum + value, 0) : 0;
-  const columns: ReportColumn[] = [
-    { key: 'label', label: block.kind === 'line' ? 'Kỳ' : 'Nhóm', width: 30, wrap: true },
-    ...block.series.map((series, index) => ({ key: `s${index}`, label: series.name, format, width: 18, bar: block.series.length === 1 } as ReportColumn)),
-    ...(block.kind === 'pie' ? [{ key: 'share', label: 'Tỷ lệ', format: 'percent', width: 12, bar: true } as ReportColumn] : []),
-  ];
-  const rows = block.labels.map((label, rowIndex) => {
-    const row: Record<string, ReportCell> = { label };
-    block.series.forEach((series, index) => {
-      row[`s${index}`] = series.values[rowIndex] ?? 0;
-    });
-    if (block.kind === 'pie') row['share'] = total > 0 ? Math.round(((block.series[0]?.values[rowIndex] ?? 0) / total) * 1000) / 10 : 0;
-    return row;
-  });
-  return { type: 'table', title: block.title, columns, rows };
-}
-
-function ganttAsTable(block: Extract<ReportBlock, { type: 'gantt' }>): TableBlock {
-  const toneText: Record<ReportTone, string> = { default: '', good: 'Đúng tiến độ', warn: 'Cần chú ý', bad: 'Chậm / quá hạn', info: 'Đang thực hiện', muted: 'Chưa bắt đầu' };
-  const dayMs = 86_400_000;
-  const columns: ReportColumn[] = [
-    { key: 'label', label: 'Hạng mục', width: 42, wrap: true },
-    { key: 'kind', label: 'Loại', width: 12 },
-    { key: 'start', label: 'Bắt đầu', format: 'date' },
-    { key: 'end', label: 'Kết thúc', format: 'date' },
-    { key: 'days', label: 'Số ngày', format: 'days', width: 11 },
-    { key: 'percent', label: 'Hoàn thành', format: 'percent', width: 14, bar: true },
-    { key: 'state', label: 'Tình trạng', width: 18 },
-  ];
-  const rows = block.rows.map((row: ReportGanttRow) => ({
-    label: row.label,
-    kind: row.kind === 'phase' ? 'Giai đoạn' : row.kind === 'milestone' ? 'Mốc' : 'Công việc',
-    start: row.start,
-    end: row.end,
-    days: Math.max(1, Math.round((Date.parse(row.end) - Date.parse(row.start)) / dayMs) + 1),
-    percent: row.percent,
-    state: { v: row.note ?? toneText[row.tone], tone: row.tone },
-  }));
-  return { type: 'table', title: block.title, columns, rows };
-}
-
 /** Bảng nào có sheet riêng. */
 function isDetail(block: ReportBlock): boolean {
   return block.type === 'table' && (block.rows.length > OVERVIEW_MAX_ROWS || block.columns.length > OVERVIEW_MAX_COLUMNS);
@@ -679,7 +639,7 @@ export async function renderReportXlsx(doc: ReportDocument): Promise<Buffer> {
     const detailPlan: SheetPlan = { ws, row: 1, columns: table.columns.length };
     writeCompactBanner(detailPlan, doc, detailSheetTitle(table, index, detailTables.length));
     const { headerRow } = writeTable(detailPlan, table, { doc, autoFilter: true });
-    pageSetup(ws, doc, headerRow);
+    pageSetup(ws, doc, headerRow, table.columns.length);
   });
 
   const buffer = await workbook.xlsx.writeBuffer();

@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  MAX_EXPORT_ROWS,
   REPORT_NO_GROUP,
   type ProjectGroup,
   type ProjectSummary,
@@ -13,18 +12,12 @@ import {
   type WorkItemStatus,
 } from '@enterprise-platform/contracts-workspace';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
-import { Download, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { formatVnd, formatVndCompact } from '../money';
-import {
-  ExportTooLargeError,
-  REPORT_SECTIONS,
-  buildExportSheets,
-  countExportRows,
-  exportFileName,
-  groupLabel,
-  type ReportSectionId,
-} from '../report-export';
+import { saveBlob } from '../report-center-model';
+import { groupLabel } from '../report-export';
+import { readHiddenFields, writeHiddenFields } from '../report-hidden-fields';
 import {
   REPORT_PERIOD_LABELS,
   localDay,
@@ -32,7 +25,6 @@ import {
   presetRange,
   type ReportPeriodPreset,
 } from '../report-period';
-import { downloadReportXlsx } from '../report-xlsx';
 import {
   EMPTY_PROJECT_FILTER,
   activeConditionCount,
@@ -54,9 +46,9 @@ import {
 import styles from '../workspace.module.scss';
 import { ErrorToast } from './error-toast';
 import { Choice } from './choice';
-import { Dialog } from './dialog';
 import { Pager, usePaged } from './pager';
 import { BarList, DonutChart, TREND_SERIES, TrendChart, type TrendSeriesKey } from './report-charts';
+import { ReportExportActions } from './report-export-actions';
 import { ReportItemsDialog, type ReportDrill } from './report-items-dialog';
 import { ProjectFilterButton } from './project-filter-panel';
 import { useDirectory } from './use-directory';
@@ -84,7 +76,12 @@ const PRESETS: readonly ReportPeriodPreset[] = ['week', 'month', 'quarter', 'yea
 export interface ReportsViewProps {
   /** Mở chi tiết một công việc trong dự án của nó (từ danh sách chi tiết hoặc bảng quá hạn). */
   readonly onOpenItem?: (projectId: string, workItemId: string) => void;
+  /** Được xuất tệp (`workspace.report.export`); tắt thì ẩn nút xuất, server vẫn kiểm lại. */
+  readonly canExport?: boolean;
 }
+
+/** Khoá nhớ nội dung đã bỏ khi xuất báo cáo chuẩn. */
+const EXPORT_KEY = 'standard';
 
 /**
  * Trang Báo cáo.
@@ -94,7 +91,7 @@ export interface ReportsViewProps {
  * người) chỉ **thu hẹp** phạm vi đó — chọn một dự án không tham gia sẽ nhận
  * `403` từ server. Mọi con số bấm được để xem danh sách việc đứng sau nó.
  */
-export function ReportsView({ onOpenItem }: ReportsViewProps = {}) {
+export function ReportsView({ onOpenItem, canExport = true }: ReportsViewProps = {}) {
   const directory = useDirectory();
   const [bundle, setBundle] = useState<ReportBundle>();
   const [preset, setPreset] = useState<ReportPeriodPreset>('week');
@@ -112,7 +109,7 @@ export function ReportsView({ onOpenItem }: ReportsViewProps = {}) {
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [drill, setDrill] = useState<ReportDrill>();
-  const [exportOpen, setExportOpen] = useState(false);
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => readHiddenFields(EXPORT_KEY));
 
   const range = preset === 'custom' ? custom : presetRange(preset);
   const filtering = activeConditionCount(projectFilter) > 0;
@@ -197,39 +194,6 @@ export function ReportsView({ onOpenItem }: ReportsViewProps = {}) {
     ) : (
       <span className={styles.muted}>0</span>
     );
-
-  const filterNotes = useMemo(() => {
-    const notes: string[] = [];
-    const project = projects.find((entry) => entry.id === projectId);
-    if (project) notes.push(`Dự án ${project.code}`);
-    if (group) notes.push(`Nhóm ${group === REPORT_NO_GROUP ? 'Chưa phân nhóm' : group}`);
-    const tag = tags.find((entry) => entry.id === tagId);
-    if (tag) notes.push(`Nhãn ${tag.name}`);
-    if (userId) notes.push(`Người ${directory.nameOf(userId)}`);
-    if (filtering) {
-      notes.push(
-        `Lọc sâu dự án: ${activeConditionCount(projectFilter)} điều kiện, ${scopedProjectIds?.length ?? 0} dự án khớp`,
-      );
-    }
-    return notes;
-  }, [projects, projectId, group, tags, tagId, userId, directory, filtering, projectFilter, scopedProjectIds]);
-
-  const runExport = async (sections: readonly ReportSectionId[]) => {
-    if (!bundle) return;
-    setNotice(undefined);
-    setError(undefined);
-    try {
-      const sheets = buildExportSheets(bundle, directory.nameOf, sections, filterNotes);
-      const rows = countExportRows(sheets);
-      if (rows > MAX_EXPORT_ROWS) throw new ExportTooLargeError(rows);
-      // Tệp sinh hoàn toàn ở trình duyệt: dữ liệu cần xuất đã nằm sẵn trên màn hình.
-      await downloadReportXlsx(exportFileName(bundle), sheets);
-      setExportOpen(false);
-      setNotice(`Đã xuất ${exportFileName(bundle)}.`);
-    } catch (cause) {
-      setError(cause instanceof ExportTooLargeError ? cause.message : 'Không xuất được tệp báo cáo.');
-    }
-  };
 
   const kpis = bundle?.kpis;
   const previous = bundle?.previous;
@@ -388,14 +352,24 @@ export function ReportsView({ onOpenItem }: ReportsViewProps = {}) {
         >
           <RefreshCw size={15} />
         </button>
-        <button
-          type="button"
+        <ReportExportActions
           className={styles.buttonGhost}
-          disabled={!bundle}
-          onClick={() => setExportOpen(true)}
-        >
-          <Download size={14} /> Xuất Excel
-        </button>
+          hidden={hidden}
+          onHidden={(next) => {
+            setHidden(next);
+            writeHiddenFields(EXPORT_KEY, next);
+          }}
+          loadSections={() => api.loadStandardReportSections(params)}
+          onExport={async (format) => {
+            setNotice(undefined);
+            const file = await api.fetchStandardReportFile(params, hidden, format);
+            saveBlob(file.blob, file.fileName);
+            setNotice(`Đã xuất ${file.fileName}.`);
+          }}
+          onError={setError}
+          disabled={!bundle || loading}
+          canExport={canExport}
+        />
       </div>
 
       <div className={styles.reportFilters}>
@@ -846,15 +820,6 @@ export function ReportsView({ onOpenItem }: ReportsViewProps = {}) {
         }
         onClose={() => setDrill(undefined)}
       />
-
-      {bundle ? (
-        <ExportDialog
-          open={exportOpen}
-          hasFinance={Boolean(bundle.finance)}
-          onClose={() => setExportOpen(false)}
-          onExport={runExport}
-        />
-      ) : null}
     </div>
   );
 }
@@ -943,62 +908,5 @@ function MoneyStat({ label, value, danger }: { label: string; value: number; dan
         <span className={styles.statLabel}>{label}</span>
       </div>
     </Tooltip>
-  );
-}
-
-/** Chọn phần báo cáo muốn xuất trước khi tải tệp Excel. */
-function ExportDialog({
-  open,
-  hasFinance,
-  onClose,
-  onExport,
-}: {
-  open: boolean;
-  hasFinance: boolean;
-  onClose: () => void;
-  onExport: (sections: readonly ReportSectionId[]) => void;
-}) {
-  const available = REPORT_SECTIONS.filter((section) => section.id !== 'finance' || hasFinance);
-  const [picked, setPicked] = useState<ReadonlySet<ReportSectionId>>(
-    () => new Set(available.map((section) => section.id)),
-  );
-  const all = available.every((section) => picked.has(section.id));
-  return (
-    <Dialog
-      open={open}
-      title="Xuất báo cáo Excel"
-      submitLabel="Xuất Excel"
-      submitDisabled={picked.size === 0}
-      onClose={onClose}
-      onSubmit={() => onExport(available.map((section) => section.id).filter((id) => picked.has(id)))}
-    >
-      <label className={styles.checkbox}>
-        <input
-          type="checkbox"
-          checked={all}
-          onChange={() => setPicked(all ? new Set() : new Set(available.map((section) => section.id)))}
-        />
-        <strong>Chọn tất cả</strong>
-      </label>
-      <div className={styles.reportExportList}>
-        {available.map((section) => (
-          <label key={section.id} className={styles.checkbox}>
-            <input
-              type="checkbox"
-              checked={picked.has(section.id)}
-              onChange={() =>
-                setPicked((current) => {
-                  const next = new Set(current);
-                  if (next.has(section.id)) next.delete(section.id);
-                  else next.add(section.id);
-                  return next;
-                })
-              }
-            />
-            {section.label}
-          </label>
-        ))}
-      </div>
-    </Dialog>
   );
 }
