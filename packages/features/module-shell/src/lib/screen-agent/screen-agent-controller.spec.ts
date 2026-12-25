@@ -599,7 +599,7 @@ describe('ErpScreenAgent', () => {
       };
       const result = await new ErpScreenAgent({ config: createServerConfig() }).run('run-hash', 'Mở báo giá');
       expect(window.location.hash).toBe('#quotes');
-      expect(replies).toEqual(['✅ Đã mở "Kinh doanh › Báo giá".', 'Đang ở "Kinh doanh › Báo giá" rồi.', 'Lỗi: Không có trang này trong danh sách.']);
+      expect(replies).toEqual(['Đã mở "Kinh doanh › Báo giá".', 'Đang ở "Kinh doanh › Báo giá" rồi.', 'Lỗi: Không có trang này trong danh sách.']);
       expect(result.status).toBe('completed');
     });
 

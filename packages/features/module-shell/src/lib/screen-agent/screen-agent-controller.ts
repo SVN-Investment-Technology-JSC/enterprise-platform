@@ -766,7 +766,7 @@ export class ErpScreenAgent {
           if (target.pathname === pathname && target.search === search && target.hash) {
             window.location.hash = target.hash;
             performed += 1;
-            return `✅ Đã mở "${place.name}".`;
+            return `Đã mở "${place.name}".`;
           }
 
           // Trang này sắp mất: ghi luôn bước vừa làm và trừ một bước, để trang sau biết đã đi đâu và không đi vòng mãi.
