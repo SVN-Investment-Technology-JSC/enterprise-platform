@@ -551,6 +551,9 @@ export function WorkspaceScreen() {
               onOpenWorkItem={(projectId, workItemId) => openInProject(projectId, `work-item/${workItemId}`)}
               actionsSlot={listActionsSlot}
               canCreateProjects={canCreateProjects}
+              canProposeFromContract={canCreateProjects && Boolean(status?.capabilities?.canProposeProjectFromContract)}
+              customersManagedByCrm={customersManagedByCrm}
+              canWriteCustomers={canWriteCustomers}
               canWriteDocuments={canWriteDocs}
               canDeleteDocuments={canDelete}
               canViewProjectTrash={Boolean(

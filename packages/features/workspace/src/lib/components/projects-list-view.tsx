@@ -11,7 +11,7 @@ import {
   type Tag,
   type UpdateProjectRequest,
 } from '@enterprise-platform/contracts-workspace';
-import { Building2, ChevronDown, ChevronRight, Download, FolderInput, ListFilter, Plus, RefreshCw, Search, Tag as TagIcon, MoreHorizontal, TextWrap, Trash2, X } from 'lucide-react';
+import { Building2, ChevronDown, ChevronRight, Download, FileText, FolderInput, ListFilter, Plus, RefreshCw, Search, Tag as TagIcon, MoreHorizontal, TextWrap, Trash2, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { explicitTableStyle, useColumnOrder, useColumnWidths } from '../column-order';
@@ -89,6 +89,11 @@ import { ProjectProgressBar } from './project-progress-bar';
 import { CloneProjectDialog } from './clone-dialogs';
 import { Dialog, Field } from './dialog';
 import { ProjectForm } from './project-form';
+import {
+  ProjectFromContractDialog,
+  readStoredProposalDraft,
+  type StoredProposalDraft,
+} from './project-from-contract-dialog';
 import { ContextMenu } from './project-tree';
 import { TagPicker } from './tag-picker';
 import { tagColor, useTags } from './use-tags';
@@ -322,6 +327,11 @@ const EXPORT_MODE_LABELS: Record<ExportMode, string> = {
   report: 'Báo cáo doanh thu theo lĩnh vực (nhóm báo cáo)',
 };
 
+/** `?fromCrmContract=<id>#projects`: mở hộp thoại tạo dự án từ hợp đồng Kinh doanh (nút ở chi tiết hợp đồng). */
+export const FROM_CRM_CONTRACT_PARAM = 'fromCrmContract';
+/** `?fromProposalDraft=1#projects`: mở bản nháp mang sang từ card Trợ lý (sessionStorage). */
+export const FROM_PROPOSAL_DRAFT_PARAM = 'fromProposalDraft';
+
 /** Sửa trên bảng một dự án: `fallback` là thông báo khi server không trả lý do. Lỗi đã báo bằng toast, không ném ra. */
 type PatchProject = (projectId: string, patch: UpdateProjectRequest, fallback: string) => Promise<void>;
 
@@ -346,6 +356,12 @@ export interface ProjectsListViewProps {
   readonly canViewProjectTrash?: boolean;
   /** Được tạo dự án (`workspace.project.create` và quyền ghi). Mặc định bật; tắt thì ẩn nút "Tạo dự án". Server kiểm lại. */
   readonly canCreateProjects?: boolean;
+  /** Có nút "Tạo từ hợp đồng" (capability `canProposeProjectFromContract`). Mặc định tắt. Server kiểm lại. */
+  readonly canProposeFromContract?: boolean;
+  /** Tenant bật Bán hàng: hộp thoại tạo từ hợp đồng chọn khách ở Bán hàng. */
+  readonly customersManagedByCrm?: boolean;
+  /** Được tạo hợp đồng Workspace (lưu hợp đồng khi tạo dự án từ tệp). */
+  readonly canWriteCustomers?: boolean;
   /**
    * Id người đang đăng nhập: khoá bộ nhớ đệm danh sách (mở lại trang thì hiện ngay bản trước của đúng người này rồi làm
    * mới ngầm). Vắng thì không dùng bộ nhớ đệm.
@@ -376,6 +392,9 @@ export function ProjectsListView({
   canDeleteDocuments = false,
   canViewProjectTrash = false,
   canCreateProjects = true,
+  canProposeFromContract = false,
+  customersManagedByCrm = false,
+  canWriteCustomers = true,
   currentUserId,
 }: ProjectsListViewProps) {
   // Trang này bị gỡ khỏi cây giao diện khi mở một dự án: lấy lại nhóm đang mở, tab, bộ lọc, cách sắp xếp của lần trước
@@ -546,6 +565,8 @@ export function ProjectsListView({
   /** Menu chuột phải: vị trí và các dự án nó áp dụng. */
   const [menu, setMenu] = useState<{ x: number; y: number; ids: string[] }>();
   const [createOpen, setCreateOpen] = useState(false);
+  // "Tạo từ hợp đồng": mở từ nút, từ `?fromCrmContract=` (Kinh doanh) hoặc `?fromProposalDraft=1` (card Trợ lý).
+  const [fromContract, setFromContract] = useState<{ crmContractId?: string; draft?: StoredProposalDraft }>();
   /** Menu "Export" (vị trí dưới nút), hộp chọn trường và việc xuất đang chạy. */
   const [exportMenu, setExportMenu] = useState<{ x: number; y: number }>();
   const [exportPickOpen, setExportPickOpen] = useState(false);
@@ -662,6 +683,24 @@ export function ProjectsListView({
         : api.listAllProjects(20, {}),
     [fresh],
   );
+
+  // Mở hộp thoại tạo từ hợp đồng theo tham số đường dẫn rồi xoá tham số để tải lại trang không mở lại.
+  useEffect(() => {
+    if (!canProposeFromContract) return;
+    const url = new URL(window.location.href);
+    const crmContractId = url.searchParams.get(FROM_CRM_CONTRACT_PARAM) ?? undefined;
+    const fromDraft = url.searchParams.get(FROM_PROPOSAL_DRAFT_PARAM) === '1';
+    if (!crmContractId && !fromDraft) return;
+    url.searchParams.delete(FROM_CRM_CONTRACT_PARAM);
+    url.searchParams.delete(FROM_PROPOSAL_DRAFT_PARAM);
+    window.history.replaceState(window.history.state, '', url.toString());
+    const draft = fromDraft ? readStoredProposalDraft() : undefined;
+    if (fromDraft && !draft) {
+      toast.warning('Bản nháp đã hết hạn hoặc không còn. Vui lòng đọc lại hợp đồng.');
+      return;
+    }
+    setFromContract({ crmContractId, draft });
+  }, [canProposeFromContract]);
 
   // Nút "+" ở mục Dự án trên thanh bên mở thẳng hộp tạo dự án; báo lại ngay để
   // quay lại trang này sau đó không tự mở hộp lần nữa.
@@ -1176,6 +1215,11 @@ export function ProjectsListView({
             {canViewProjectTrash ? (
               <button type="button" className={styles.buttonGhost} onClick={() => setTrashOpen(true)}>
                 <Trash2 size={15} /> Thùng rác
+              </button>
+            ) : null}
+            {canProposeFromContract ? (
+              <button type="button" className={styles.buttonGhost} onClick={() => setFromContract({})}>
+                <FileText size={15} /> Tạo từ hợp đồng
               </button>
             ) : null}
             {canCreateProjects ? (
@@ -1733,6 +1777,25 @@ export function ProjectsListView({
         // Không mở chi tiết từ danh sách nên không có nhánh sửa ở đây.
         onUpdate={async () => undefined}
       />
+
+      {canProposeFromContract ? (
+        <ProjectFromContractDialog
+          open={Boolean(fromContract)}
+          crmContractId={fromContract?.crmContractId}
+          initialDraft={fromContract?.draft}
+          customersManagedByCrm={customersManagedByCrm}
+          canWriteCustomers={canWriteCustomers}
+          onClose={() => setFromContract(undefined)}
+          onCreated={() => {
+            void reload();
+            onProjectsChanged?.();
+          }}
+          onOpenProject={(created) => {
+            setFromContract(undefined);
+            onOpenProject(created.id);
+          }}
+        />
+      ) : null}
     </div>
   );
 }
