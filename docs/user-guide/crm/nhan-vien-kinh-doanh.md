@@ -105,6 +105,15 @@ Người được giao nhận thông báo trước hạn (số phút do quản t
 
 Trên một dòng, bạn có thể `Ghi đè đơn giá sau CK` hoặc `Ghi đè chiết khấu (%)`, không ghi đè cả hai. Mọi dòng có ghi đè đều phải duyệt.
 
+**Gợi ý giá:** khi báo giá còn Nháp, bấm vào ô `Đơn giá ghi đè` ở hộp `Thêm dòng báo giá`, hoặc mở hộp sửa dòng, hệ thống hiện các giá gần đây của mặt hàng đó. Đây chỉ là thông tin tham khảo, hệ thống không tự điền giá.
+
+- `Giá gần đây với khách này`: tối đa 3 giá mới nhất đã gửi khách (`Đã chào`) hoặc khách đã chấp nhận, đơn đã xác nhận (`Đã chốt`), kể cả của người phụ trách khác.
+- `Giá đã chốt gần nhất trên hệ thống`: tối đa 3 giá mới nhất đã chốt với mọi khách. Quản trị bán hàng quyết định nhóm này hiện đầy đủ, ẩn danh hay tắt.
+- Giá hiện ra là đơn giá sau chiết khấu dòng, chưa VAT. Báo giá có chiết khấu tổng đơn thì có ghi chú `Chưa trừ chiết khấu tổng đơn`.
+- Không giới hạn thời gian, nên hãy xem ngày bên cạnh giá.
+- Đơn lập từ báo giá không hiện riêng: giá lấy theo báo giá. Nếu giá trên đơn đã sửa khác báo giá thì gợi ý vẫn là giá của báo giá.
+- Dòng tự do không có gợi ý giá.
+
 Cột `Giá vốn BQ`, `Biên` là ước tính theo giá vốn bình quân hiện tại của Kho. Bấm `Tính lại giá` để cập nhật theo bảng giá, chính sách và giá vốn mới nhất.
 
 ### 5.3. Gửi duyệt và ngưỡng duyệt
