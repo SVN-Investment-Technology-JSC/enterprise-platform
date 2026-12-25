@@ -28,6 +28,8 @@ import { RecoveryEmailController } from './recovery-email.controller.js';
 import { RecoveryEmailService } from './recovery-email.service.js';
 import { PasswordForgotController } from './password-forgot.controller.js';
 import { PasswordForgotService } from './password-forgot.service.js';
+import { PlatformAnnouncementsController } from './platform-announcements.controller.js';
+import { PlatformAnnouncementsService } from './platform-announcements.service.js';
 
 function platformPool(name: string, max: number) {
   return createPostgresPool(process.env.PLATFORM_DATABASE_URL ?? 'postgresql://platform:platform@localhost:55432/platform', {
@@ -48,6 +50,7 @@ function platformPool(name: string, max: number) {
     GoogleDriveAppController,
     RecoveryEmailController,
     PasswordForgotController,
+    PlatformAnnouncementsController,
   ],
   providers: [PlatformIdentityService, TenantCoreAccess, {
     // Cloudflare Turnstile ở form đăng nhập, cấu hình bằng biến TURNSTILE_* (docs/turnstile.md).
@@ -141,6 +144,11 @@ function platformPool(name: string, max: number) {
     inject: [TenantCoreAccess, SmtpMailer],
     useFactory: (access: TenantCoreAccess, mailer: SmtpMailer) =>
       new PasswordForgotService({ databases: access, platform: platformPool('password-forgot-api', 3), mailer }),
+  }, {
+    // Thông báo hệ thống của Super admin: lịch sử + outbox nền tảng (mỗi doanh nghiệp một sự kiện); đếm người nhận bằng TenantUsageService.
+    provide: PlatformAnnouncementsService,
+    inject: [TenantUsageService],
+    useFactory: (usage: TenantUsageService) => new PlatformAnnouncementsService(platformPool('announcements-api', 2), usage),
   }],
   exports: [PlatformIdentityService, TenantCoreAccess, DesktopDevicesService, TenantLimitGate],
 })

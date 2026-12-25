@@ -410,6 +410,19 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
     trợ lý dùng thẳng URL; trong trợ lý PDF báo "Không mở được bản xem trước… Hãy tải về để xem" kèm nút **Tải về** (hộp Lưu), không tự tải.
     Bấm tệp loại chưa xem được (Word/Excel/PowerPoint đời cũ…) mở hộp với lời giải thích + nút Tải về, không tự tải xuống; chỉ tệp nén (zip, rar,
     7z) bấm là tải thẳng.
+  - **Xem/tải tệp ở mọi WebView từ xa (2026-12-25)** (khung, cửa sổ công việc/trang xử lý, cửa sổ họp, Explorer Tài liệu):
+    - `window.open` / `target=_blank` / điều hướng tới một tệp (URL ký của kho, `/api/...` cùng gốc, `blob:`): app KHÔNG để WebView2 tự mở cửa
+      sổ bật lên (cửa sổ đó không qua xử lý tải của app: tải thẳng vào Downloads không hỏi, nằm dưới khung ghim) mà mở **khung xem tệp ngay
+      trong trang** (`ui/file-viewer.js`, `window.__svnViewFile`, chèn cho mọi trang từ xa): tải bytes rồi hiện `blob:` đúng loại (PDF, ảnh,
+      video, âm thanh, văn bản); máy chủ buộc tải về hoặc loại không xem được thì tải về như trình duyệt. Explorer Tài liệu xem PDF/ảnh cũng qua
+      khung này (không quyền tải về thì không có nút Tải về).
+    - Tải về: `platform/downloads.rs` tự bắt `DownloadStarting` (không dùng handler của wry: wry gọi hộp Lưu ngay trong sự kiện, không Deferral),
+      xin Deferral rồi hỏi hộp "Lưu thành" lần lượt trên vòng sự kiện; hộp luôn mở ở thư mục **Downloads** (`FOLDERID_Downloads`) và được đưa lên
+      tầng trên cùng. "Tải xuống tất cả" (các lượt cách nhau < 2,5 giây hoặc chờ trong lúc hộp mở) chỉ hỏi một lần, tệp sau vào cùng thư mục
+      (trùng tên thêm " (1)"). Xong cả loạt: MỘT toast "Đã tải xong" + tên + "Lưu ở: <thư mục>" (nhiều tệp: "Đã tải N tệp"), nút **Mở** và
+      **Mở thư mục**. Logic thuần ở `download.rs`.
+    - Trình xem PDF của WebView2 tắt (`navigator.pdfViewerEnabled === false`): trang ghi cảnh báo vào nhật ký; hộp xem trước của web và khung xem
+      tệp báo "Máy này đang tắt trình xem PDF" kèm Tải về thay vì để PDF thành tải xuống.
   - **Xem ảnh trong chat (2026-12-16):** bấm ảnh ở chat nội bộ, mục Ảnh/Video của Thông tin hội thoại, hoặc trao đổi công việc mở màn xem ảnh của web (`ImageLightbox`) có nút Ảnh trước/sau, phím ←/→, "3 / 12", dải ảnh thu nhỏ (ẩn khi cửa sổ <= 640px). Trợ lý không đổi gì: cùng trang web, ảnh vẫn nạp bằng URL ký như cũ; vuốt chỉ áp cho màn cảm ứng. Chat nội bộ nạp thêm ảnh qua `GET .../conversations/:id/shared?kind=media` (`before`/`after`).
 - **Khay hệ thống**: chỉ là đường dự phòng: Hiện trợ lý (đưa biểu tượng về mép phải giữa màn hình chính và sổ khung), Tạm dừng báo,
   Tự chạy khi bật máy, Tạo lại shortcut ngoài Desktop, Gỡ cài đặt, Thoát trợ lý.
@@ -703,8 +716,9 @@ Trang `/desktop/chat` dùng chung component với web nên mọi thay đổi dư
   `@enterprise-platform/contracts-assistant` (`page` khi mở và khi trang đổi, `refresh` khi quyền đổi, nhận `close`); khung giữ khi đổi tab.
   Nút Trợ lý ở thanh đầu trang (`AssistantLauncher`) giữ nguyên.
 - Trợ lý máy tính: khu **Trợ lý AI** là tab `assistant` của trang `/desktop/chat` (cùng khung nhúng như web, không thêm `next` hay luật điều
-  hướng mới). Trang gửi `{type:'assistant', available:boolean}` sau `ready`; app hiện/ẩn khu theo tin này (mất quyền khi đang ở khu đó thì
-  về Chat nội bộ). 
+  hướng mới). Trang gửi `{type:'assistant', available:boolean, name?:string}` sau `ready` (và mỗi khi đổi); app hiện/ẩn khu theo tin này (mất
+  quyền khi đang ở khu đó thì về Chat nội bộ). `name` là tên trợ lý do công ty đặt (mặc định "ERP AI", tối đa 30 ký tự): app dùng làm nhãn
+  khu ở thanh điều hướng; vắng (trang cũ) thì giữ "Trợ lý AI". 
 - Liên kết ERP mà trang chat/Trợ lý mở ra ngoài (`open-external`, cửa sổ mới, điều hướng) đi qua định tuyến mục 6: mở ngay trong trợ lý nếu được.
 
 ### 5m-2. Khu "Họp" và "Tài liệu" ở thanh điều hướng (Trợ lý AI xuống cuối) — CHỈ đổi ở app, không deploy web
@@ -1004,8 +1018,10 @@ Tệp `%LOCALAPPDATA%\SVN ERP Assistant\assistant.log` (xoay vòng ~1 MB, giữ 
 Không bao giờ ghi khoá thiết bị, mã đổi phiên, chữ ký của URL (mọi URL chỉ ghi gốc + đường dẫn, truy vấn thành `?…`: `chat::redact_url`).
 
 - Xem/tải tệp (`platform/webview.rs`): quyết định điều hướng với địa chỉ tệp (`điều hướng (Chat): cho phép tệp …`), cửa sổ mới (`cửa sổ mới (Work):
-  … → cửa sổ xem của WebView2 / tải về trong trang / trình duyệt / chặn`), mỗi lượt tải (`tải tệp (Chat): … → đã chọn nơi lưu / người dùng huỷ`,
-  `tải tệp xong`), CẢNH BÁO khi một lượt tải đến từ URL xem trước (dấu hiệu khung xem trước nạp thẳng URL kho), khung con (`iframe`) mở đâu và mã
+  … → khung xem tệp trong trang / tải về trong trang / trình duyệt / chặn`), mỗi lượt tải (`tải tệp (Chat): <url> loại '<mime>', disposition
+  '<inline|attachment>'`, rồi `→ đã chọn nơi lưu / người dùng huỷ hộp Lưu / lưu thẳng cùng thư mục của loạt`, `tải tệp xong` / `không thành công (mã)`),
+  CẢNH BÁO khi một lượt tải đến từ URL xem trước: `từ khung XEM TRƯỚC … trình xem của WebView2 không hiện được` (loại PDF/ảnh, inline: lỗi trình
+  xem) hoặc `từ URL xem trước … máy chủ trả loại/disposition` (lỗi phía máy chủ); `Trình xem PDF của WebView2 đang TẮT`; khung con (`iframe`) mở đâu và mã
   lỗi WebView2 khi không nạp được, phản hồi của kho tệp cho yêu cầu không phải ảnh (mã HTTP, loại nội dung, `Content-Disposition`,
   `X-Frame-Options`, có CORS hay không).
 - Trang gửi một dòng vào nhật ký: `{type:'log', level:'info'|'warn', message}` (`logToHost` của shared-ui; app bỏ ký tự điều khiển, cắt 300 ký

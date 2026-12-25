@@ -55,8 +55,11 @@ export type DesktopBridgeOutbound =
    * của nó nhận được cả khi WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView.
    */
   | { readonly type: 'doc-drag'; readonly payload: string | null }
-  /** Trang chat: tenant có phân hệ Trợ lý hay không (gửi sau `ready`, khi biết); app hiện/ẩn tab Trợ lý AI. */
-  | { readonly type: 'assistant'; readonly available: boolean }
+  /**
+   * Trang chat: tenant có phân hệ Trợ lý hay không (gửi sau `ready`, khi biết); app hiện/ẩn tab Trợ lý AI. `name`: tên trợ lý do công ty
+   * đặt (mặc định "ERP AI", tối đa 30 ký tự), app hiện ở thanh điều hướng; app cũ bỏ qua.
+   */
+  | { readonly type: 'assistant'; readonly available: boolean; readonly name?: string }
   /**
    * Cuộc gọi (5m): `incoming` có cuộc gọi đến đang đổ chuông (app hiện cửa sổ chat lên trước và báo), `active` đang trong cuộc gọi (app
    * không tự thu cửa sổ khi bấm ra ngoài), `idle` không còn cuộc gọi nào. Kèm tên người gọi để app hiện trong thông báo.

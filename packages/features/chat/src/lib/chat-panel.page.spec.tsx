@@ -13,6 +13,8 @@ const mockChat = {
 jest.mock('./chat-context', () => ({ useChat: () => mockChat.value }));
 jest.mock('@enterprise-platform/shared-ui', () => ({
   AppIcon: () => null,
+  AssistantAvatar: ({ fallback }: { fallback: unknown }) => fallback,
+  useAssistantIdentity: () => ({ name: 'ERP AI', avatarUrl: null }),
   useBrandSlot: () => ({ hasCustom: false }),
   useRealtimeStatus: () => true,
 }));
@@ -197,7 +199,7 @@ describe('ChatPanel dạng trang (/desktop/chat)', () => {
     it('tenant không có phân hệ Trợ lý: không có tab', () => {
       mockChat.value = chat();
       render(<ChatPanel variant="page" />);
-      expect(screen.queryByRole('tab', { name: /Trợ lý AI/ })).toBeNull();
+      expect(screen.queryByRole('tab', { name: /ERP AI/ })).toBeNull();
     });
 
     it('có phân hệ: tab cạnh Tin nhắn/Công việc, bấm thì chọn tab assistant', () => {
@@ -205,7 +207,7 @@ describe('ChatPanel dạng trang (/desktop/chat)', () => {
       const setTab = jest.fn();
       mockChat.value = chat({ setTab });
       render(<ChatPanel variant="page" />);
-      fireEvent.click(screen.getByRole('tab', { name: /Trợ lý AI/ }));
+      fireEvent.click(screen.getByRole('tab', { name: /ERP AI/ }));
       expect(setTab).toHaveBeenCalledWith('assistant');
       expect(screen.queryByTestId('assistant-pane')).toBeNull();
     });
@@ -216,7 +218,7 @@ describe('ChatPanel dạng trang (/desktop/chat)', () => {
       const { rerender } = render(<ChatPanel variant="page" />);
       expect(screen.getByTestId('assistant-pane').hidden).toBe(false);
       expect(screen.queryByTestId('conversation-list')).toBeNull();
-      expect(screen.getByRole('tab', { name: /Trợ lý AI/ }).getAttribute('aria-selected')).toBe('true');
+      expect(screen.getByRole('tab', { name: /ERP AI/ }).getAttribute('aria-selected')).toBe('true');
       mockChat.value = chat({ tab: 'messages' });
       rerender(<ChatPanel variant="page" />);
       expect(screen.getByTestId('assistant-pane').hidden).toBe(true);
@@ -227,7 +229,7 @@ describe('ChatPanel dạng trang (/desktop/chat)', () => {
       mockAssistantAvailable = true;
       mockChat.value = chat({ work: { available: false, loaded: true, items: [], find: () => undefined, remember: () => undefined, unread: { total: 0 } } });
       render(<ChatPanel />);
-      expect(screen.getByRole('tab', { name: /Trợ lý AI/ })).toBeTruthy();
+      expect(screen.getByRole('tab', { name: /ERP AI/ })).toBeTruthy();
     });
   });
 });

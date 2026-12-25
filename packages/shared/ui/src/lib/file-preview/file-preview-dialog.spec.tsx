@@ -484,6 +484,31 @@ describe('PDF/ảnh/video xem bằng URL blob đúng loại (không để iframe
   });
 });
 
+describe('trình xem PDF của trình duyệt bị tắt', () => {
+  afterEach(() => {
+    delete (navigator as unknown as { pdfViewerEnabled?: boolean }).pdfViewerEnabled;
+  });
+
+  it('PDF: báo ngắn kèm nút Tải về, không nhúng iframe (iframe sẽ thành tải xuống ngay khi bấm), không tải bytes', async () => {
+    Object.defineProperty(navigator, 'pdfViewerEnabled', { value: false, configurable: true });
+    serveTickets();
+    const fetchMock = serveBytes(new TextEncoder().encode('%PDF-1.7'));
+    open([file({ id: 'p-off', fileName: 'Bao-gia.pdf', contentType: 'application/pdf', sizeBytes: 1200 })]);
+    expect((await screen.findByRole('alert')).textContent).toContain('tắt trình xem PDF');
+    expect(document.querySelector('iframe')).toBeNull();
+    expect(screen.getAllByRole('link', { name: /Tải/ }).length).toBeGreaterThan(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('ảnh vẫn xem bình thường', async () => {
+    Object.defineProperty(navigator, 'pdfViewerEnabled', { value: false, configurable: true });
+    serveTickets();
+    serveBytes(new Uint8Array([1, 2, 3]));
+    open([file({ id: 'i-off', fileName: 'anh.png', contentType: 'image/png' })]);
+    expect(await screen.findByAltText('anh.png')).toBeTruthy();
+  });
+});
+
 describe('useFilePreview', () => {
   it('mở đúng tệp được chọn trong danh sách và đóng được', async () => {
     serveTickets();

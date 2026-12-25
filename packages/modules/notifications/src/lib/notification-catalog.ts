@@ -7,6 +7,7 @@ import type {
   NotificationWithdrawalRule,
 } from './notification-policy.js';
 import { pendingAction } from './notification-policy.js';
+import { PLATFORM_ANNOUNCEMENT_PUBLISHED, platformAnnouncementDeepLink } from '@enterprise-platform/contracts-integration';
 
 type Payload = Readonly<Record<string, unknown>>;
 
@@ -190,6 +191,9 @@ function directPolicy(input: Omit<NotificationPolicy, 'version'>): NotificationP
  * (`CORE_CALENDAR_*_EVENT`, `CoreCalendarEventPayload`). Không import contracts ở đây vì module thông báo không phụ
  * thuộc scope calendar; tên sự kiện đã phát không được đổi nên khai thẳng chuỗi.
  */
+/** Loại thông báo của thông báo hệ thống (Super admin phát cho mọi doanh nghiệp), thuộc nhóm `identity`. */
+export const SYSTEM_ANNOUNCEMENT_CATEGORY = 'system';
+
 const CALENDAR_SOURCE_TYPE = 'calendar_event';
 const CALENDAR_CANCELLED_SOURCE_TYPE = 'calendar_event_cancelled';
 const CALENDAR_REMINDER_CATEGORY = 'calendar-reminder';
@@ -389,6 +393,23 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       deepLink: '/settings/modules',
       sourceType: 'tenant_entitlement',
       sourceId: `${id(payload, 'moduleKey')}:${event.id}`,
+    }),
+  }),
+  directPolicy({
+    // Thông báo hệ thống của Super admin (bảo trì, nghỉ lễ...): nền tảng phát mỗi doanh nghiệp một sự kiện, báo mọi người dùng đang
+    // hoạt động. Mức bắt buộc: không tắt được ở Tùy chọn thông báo. Bấm vào mở Bảng điều khiển kèm hộp xem nội dung đầy đủ.
+    eventType: PLATFORM_ANNOUNCEMENT_PUBLISHED,
+    module: 'identity',
+    category: SYSTEM_ANNOUNCEMENT_CATEGORY,
+    priority: 'required',
+    recipients: { kind: 'all-active-users' },
+    template: ({ payload }) => ({
+      title: shortText(text(payload, 'title', 'Thông báo hệ thống'), 200),
+      body: text(payload, 'body', 'Thông báo hệ thống.').trim(),
+      deepLink: platformAnnouncementDeepLink(id(payload, 'announcementId')),
+      sourceType: 'platform_announcement',
+      sourceId: id(payload, 'announcementId'),
+      data: { announcementId: id(payload, 'announcementId'), kind: text(payload, 'kind', 'other') },
     }),
   }),
   directPolicy({

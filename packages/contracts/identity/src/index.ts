@@ -13,3 +13,5 @@ export * from './lib/tenant-email.js';
 export * from './lib/mobile-app-version.js';
 export * from './lib/platform-google-drive.js';
 export * from './lib/recovery-email.js';
+export * from './lib/assistant-identity.js';
+export * from './lib/platform-announcement.js';

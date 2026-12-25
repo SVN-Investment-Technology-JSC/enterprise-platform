@@ -174,6 +174,21 @@ describe('NotificationProvider', () => {
     window.history.pushState({}, '', '/');
   });
 
+  it('thông báo hệ thống (bảo trì, nghỉ lễ) hiện nhãn "Hệ thống" thay cho nhóm Tài khoản', async () => {
+    const system = { ...first, module: 'identity' as const, category: 'system', priority: 'required' as const, title: 'Bảo trì hệ thống', deepLink: '/dashboard?announcement=a1' };
+    const fixture = fakeClient({ list: jest.fn().mockResolvedValue({ items: [system] }) });
+    render(
+      <NotificationProvider client={fixture.client}>
+        <NotificationBell />
+      </NotificationProvider>,
+    );
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Thông báo, 1 chưa đọc' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Thông báo, 1 chưa đọc' }));
+    const item = (await screen.findByText('Bảo trì hệ thống')).closest('button') as HTMLElement;
+    expect(item.textContent).toContain('Hệ thống');
+    expect(item.textContent).not.toContain('Tài khoản');
+  });
+
   it('applies optimistic read state before the REST mutation settles', async () => {
     const pending = deferred<NotificationRecord>();
     const fixture = fakeClient({ setRead: jest.fn(() => pending.promise) });
@@ -772,6 +787,7 @@ describe('categoryLabel', () => {
     expect(categoryLabel('request-comment')).toBe('Trao đổi đơn từ');
     expect(categoryLabel('wall-post')).toBe('Bài viết mới trên Tường công ty');
     expect(categoryLabel('announcement')).toBe('Thông báo và bài cần đọc');
+    expect(categoryLabel('system')).toBe('Thông báo hệ thống');
     expect(categoryLabel('new-category')).toBe('new-category');
   });
 });

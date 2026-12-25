@@ -1337,8 +1337,20 @@
     box.appendChild(el('div', { class: 'box' }, kids));
   }
 
+  // Tên Trợ lý AI do công ty đặt (trang chat báo, app chuyển qua `panel.assistantName`); chưa có thì giữ "Trợ lý AI". Nhãn nút ở thanh điều
+  // hướng dựng một lần nên đổi chữ tại chỗ; tiêu đề, gợi ý, cài đặt đọc lại `full` mỗi lần vẽ.
+  function applyAssistantName() {
+    var p = panelOf();
+    var def = tabDef('assistant');
+    var name = p && typeof p.assistantName === 'string' && p.assistantName ? p.assistantName : 'Trợ lý AI';
+    if (!def || def.full === name) return;
+    def.full = def.short = name;
+    var label = $('nav-assistant') && $('nav-assistant').querySelector('.lbl');
+    if (label) label.textContent = name;
+  }
   function render() {
     if (!state) return;
+    applyAssistantName();
     renderForceUpdate();
     var focusedId = document.activeElement && document.activeElement.id;
     var view = currentView();
