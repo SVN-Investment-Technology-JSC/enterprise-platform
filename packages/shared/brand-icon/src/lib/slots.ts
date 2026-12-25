@@ -1429,7 +1429,40 @@ export const ICON_SLOTS = [
     description: 'Mặc định: building-2.',
     colorMode: 'mono',
     recommendedSize: 18,
+  },  // Kiểm duyệt (NĐ 147/2024) phía nhân viên: menu ⋯ của tin khách, Thông tin khách, menu "⋯" tab Khách hàng (web, mobile, trợ lý).
+  {
+    id: 'connect.moderate.remove',
+    group: 'connect',
+    label: 'Khách · Kiểm duyệt · Gỡ tin',
+    description: 'Mục "Gỡ tin" trong menu ⋯ của tin nhắn khách (quyền kiểm duyệt). Mặc định: message-square-x.',
+    colorMode: 'mono',
+    recommendedSize: 16,
   },
+  {
+    id: 'connect.moderate.lock',
+    group: 'connect',
+    label: 'Khách · Kiểm duyệt · Khoá tài khoản',
+    description: 'Nút "Khoá tài khoản" ở Thông tin khách. Mặc định: lock.',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
+    id: 'connect.moderate.unlock',
+    group: 'connect',
+    label: 'Khách · Kiểm duyệt · Mở khoá',
+    description: 'Nút "Mở khoá" ở Thông tin khách khi tài khoản đang bị khoá. Mặc định: lock-open.',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+  {
+    id: 'connect.access-log',
+    group: 'connect',
+    label: 'Khách · Nhật ký truy cập',
+    description: 'Mục "Nhật ký" (truy cập, kiểm duyệt) ở Thông tin khách và menu ⋯ tab Khách hàng. Mặc định: history.',
+    colorMode: 'mono',
+    recommendedSize: 16,
+  },
+
   {
     id: 'connect.card.order',
     group: 'connect',

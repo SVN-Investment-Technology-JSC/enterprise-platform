@@ -8,7 +8,18 @@ import type {
   SendTestOtpResponse,
   TenantConnectOverrides,
 } from '@enterprise-platform/contracts-connect';
-import { normalizePhone } from '@enterprise-platform/contracts-connect';
+import {
+  accessLogRange,
+  accessLogRetentionProblem,
+  CONNECT_ACCESS_EVENTS,
+  CONNECT_ACCESS_LOG_EXPORT_LIMIT,
+  CONNECT_ACCESS_LOG_PAGE_LIMIT,
+  normalizePhone,
+  type ConnectAccessEvent,
+  type ConnectAccessLogPage,
+  type ConnectAccessLogQuery,
+  type ConnectAccessLogRetention,
+} from '@enterprise-platform/contracts-connect';
 import type { AuthenticatedPrincipal, PlatformAdminPrincipal } from '@enterprise-platform/contracts-identity';
 import { PlatformIdentityService } from '@enterprise-platform/platform-identity';
 import {
@@ -28,12 +39,14 @@ import {
   Param,
   Post,
   Put,
+  Query,
   Req,
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { ConnectAccountService } from './connect-account.service.js';
 import { ConnectPlatformStore } from './connect-platform-store.js';
+import { accessEntryDto } from './connect-moderation.service.js';
 import { ZaloOaService } from './zalo-oa.service.js';
 import type { OtpChannel } from '@enterprise-platform/contracts-connect';
 
@@ -76,6 +89,48 @@ export class ConnectAdminController {
     const admin = await this.platformAdmin(request);
     this.requireCsrf(request);
     return this.accounts.saveAdminTerms(body, admin.userId);
+  }
+
+  /**
+   * Nhật ký truy cập của khách (NĐ 147/2024), mọi doanh nghiệp + phiên tài khoản chung. Lọc theo số điện thoại (đúng số hoặc ≥ 4 số cuối), doanh nghiệp, ngày, sự kiện.
+   * `limit` tối đa 20.000 (xuất tệp); mặc định 500 dòng mới nhất.
+   */
+  @Get('access-log')
+  @Header('Cache-Control', 'no-store')
+  async accessLog(@Req() request: Request, @Query() query: ConnectAccessLogQuery): Promise<ConnectAccessLogPage> {
+    await this.platformAdmin(request);
+    const log = this.platform.accessLog;
+    const phone = typeof query?.phone === 'string' ? query.phone.trim() : '';
+    const identityIds = phone ? await log.identitiesByPhone(phone) : null;
+    const months = await log.retentionMonths();
+    if (identityIds && identityIds.length === 0) return { entries: [], truncated: false, retentionMonths: months };
+    const range = accessLogRange(query?.from, query?.to);
+    const tenantId = typeof query?.tenantId === 'string' && /^[0-9a-f-]{36}$/i.test(query.tenantId) ? query.tenantId : null;
+    const event = CONNECT_ACCESS_EVENTS.includes(query?.event as ConnectAccessEvent) ? (query?.event as ConnectAccessEvent) : null;
+    const requested = Number(query?.limit);
+    const limit = Number.isFinite(requested) && requested > 0 ? Math.min(CONNECT_ACCESS_LOG_EXPORT_LIMIT, Math.floor(requested)) : CONNECT_ACCESS_LOG_PAGE_LIMIT;
+    const { rows, truncated } = await log.list({ tenantId, identityIds, from: range.from, to: range.to, event, limit });
+    return { entries: rows.map((row) => accessEntryDto(row, { fullPhone: true })), truncated, retentionMonths: months };
+  }
+
+  @Get('access-log/retention')
+  @Header('Cache-Control', 'no-store')
+  async accessLogRetention(@Req() request: Request): Promise<ConnectAccessLogRetention> {
+    await this.platformAdmin(request);
+    return { months: await this.platform.accessLog.retentionMonths() };
+  }
+
+  /** Thời hạn giữ nhật ký truy cập (tháng): từ 24 tới 120. Quá hạn thì nhịp dọn định kỳ tự xoá. */
+  @Put('access-log/retention')
+  async saveAccessLogRetention(@Req() request: Request, @Body() body: ConnectAccessLogRetention): Promise<ConnectAccessLogRetention> {
+    const admin = await this.platformAdmin(request);
+    this.requireCsrf(request);
+    const problem = accessLogRetentionProblem(body?.months);
+    if (problem) throw new BadRequestException(problem);
+    const months = Number(body.months);
+    await this.platform.accessLog.setRetentionMonths(months, admin.userId);
+    await this.platform.audit(null, 'admin.access-log-retention', { months, adminId: admin.userId }).catch(() => undefined);
+    return { months };
   }
 
   @Get()

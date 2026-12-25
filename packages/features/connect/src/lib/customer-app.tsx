@@ -1,6 +1,6 @@
 'use client';
 
-import { isPersonalSpaceCode, type ConnectAccountMeResponse, type ConnectConversationView, type ConnectCustomerSpace, type ConnectCustomerTab, type ConnectPortalInfo, type ConnectPortalTheme, type CustomerSessionResponse, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
+import { isPersonalSpaceCode, termsAcceptanceRequired, type ConnectAccountMeResponse, type ConnectConversationView, type ConnectCustomerSpace, type ConnectCustomerTab, type ConnectPortalInfo, type ConnectPortalTheme, type CustomerSessionResponse, type UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
 import {
   ChatConversationItem,
   ChatListNotice,
@@ -28,7 +28,7 @@ import { cxT, CxLangProvider, rememberLang, storedLang, type CxKey, type CxLang 
 import { NotifyPrompt, refreshBrowserSubscription, unsubscribeBrowserNotifications } from './customer-notify';
 import { CUSTOMER_OPEN_ORDER_EVENT, CustomerPortalContext, customerOrderIdFromPath, type CustomerPortalSlots, type CustomerPortalValue } from './customer-portal-context';
 import { connectSystemPreview } from './display-name';
-import { ClaimGate, InviteAccountFlow, PasswordGate, useInviteAutoLink } from './customer-account';
+import { ClaimGate, InviteAccountFlow, PasswordGate, TermsGate, useInviteAutoLink } from './customer-account';
 import { CustomerSettings, type SettingsPage } from './customer-settings';
 import { CompanyList, CustomerShellFrame, CxAvatar, CxChatTools, CxEmpty, CxMenu, CxMenuItem, CxTopBar } from './customer-shell';
 import { CxThemeProvider, CxThemeScope, knownPortalTheme, rememberPortalTheme, useCxThemeRoot } from './customer-theme';
@@ -725,6 +725,10 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
         onLogout={() => void customerApi.logout().catch(() => undefined).then(() => setSession('out'))}
       />
     );
+  }
+  // Thoả thuận đã đổi / chưa từng đồng ý (Luật BVDLCN 2025): đồng ý bản hiện hành trước khi dùng tiếp; "Không đồng ý" thì đăng xuất.
+  if (account && termsAcceptanceRequired(account.terms)) {
+    return <TermsGate terms={account.terms} onAccepted={refreshAccount} onDecline={() => void logout()} />;
   }
   if (session === 'out' && !account) {
     return (

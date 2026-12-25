@@ -184,7 +184,7 @@ export async function buildHarness(options: { readonly personal?: boolean; reado
     const staff = {
       // Hai tài khoản mẫu có quyền xem tất cả để các bài kiểm thử chat cũ không phụ thuộc phạm vi; kiểm thử phạm vi dùng `newStaff` với quyền tối thiểu.
       agent: await make('Nhân viên An', [], ['connect.inbox.view', 'connect.customer.view_all']),
-      manager: await make('Quản lý Bình', [], ['connect.inbox.manage', 'connect.invite.manage', 'connect.group.manage', 'connect.customer.view_all', 'connect.inbox.shared']),
+      manager: await make('Quản lý Bình', [], ['connect.inbox.manage', 'connect.invite.manage', 'connect.group.manage', 'connect.customer.view_all', 'connect.inbox.shared', 'connect.moderate']),
       nobody: await make('Người ngoài', [], []),
     };
     return { id, slug, name, pool, staff, newStaff: make };

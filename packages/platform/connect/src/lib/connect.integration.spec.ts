@@ -150,8 +150,8 @@ integration('ERP Connect (PostgreSQL tạm)', () => {
       await rejects(h.auth.refresh(next.refreshToken, CTX()), 401);
       await h.platformPool.query(`UPDATE connect_platform_schema.otp_settings SET guest_session_days = 90`);
       const other = await guest(t, 'Khách Bị Chặn');
-      await h.staff.setCustomerStatus(t.staff.manager, other.principal.accountId, 'blocked');
-      await rejects(h.auth.principal(bearer(other.issued.accessToken)), 401);
+      await h.staff.setCustomerStatus(t.staff.manager, other.principal.accountId, 'blocked', 'Vi phạm quy định');
+      await rejects(h.auth.principal(bearer(other.issued.accessToken)), 403, /Tài khoản đã bị khoá/);
     });
 
     it('phiên TRƯỢT: mỗi lần làm mới thành công kéo hạn phiên ra đủ số ngày (vãng lai theo cấu hình, đã xác minh 30 ngày, danh tính 30 ngày); hết hạn hay thu hồi thì không hồi sinh', async () => {
@@ -416,7 +416,7 @@ integration('ERP Connect (PostgreSQL tạm)', () => {
       expect((await h.auth.tenants(identity.identityId)).find((t) => t.tenantCode === 'cty-a')?.unread).toBe(1);
       expect((await h.auth.tenants(identity.identityId)).find((t) => t.tenantCode === 'cty-b')?.unread).toBe(0);
       // Doanh nghiệp B chặn khách: chỉ B mất, A vẫn vào được; danh sách chỉ còn A.
-      await h.staff.setCustomerStatus(b.staff.manager, principalB.accountId, 'blocked');
+      await h.staff.setCustomerStatus(b.staff.manager, principalB.accountId, 'blocked', 'Vi phạm quy định');
       await rejects(h.auth.tenantToken(identity, 'cty-b', CTX(freshIp())), 403);
       expect((await h.auth.tenants(identity.identityId)).map((t) => t.tenantCode)).toEqual(['cty-a']);
       expect((await h.auth.principal(bearer((await h.auth.tenantToken(identity, 'cty-a', CTX(freshIp()))).accessToken))).tenantId).toBe(a.id);
@@ -571,7 +571,7 @@ integration('ERP Connect (PostgreSQL tạm)', () => {
       const blocked = await guest(t, 'Khách Chặn Sau');
       const pairing = await h.auth.startPairing({}, CTX(freshIp()));
       await h.auth.decidePairing(blocked.principal, pairing.code, true);
-      await h.staff.setCustomerStatus(t.staff.manager, blocked.principal.accountId, 'blocked');
+      await h.staff.setCustomerStatus(t.staff.manager, blocked.principal.accountId, 'blocked', 'Vi phạm quy định');
       await rejects(h.auth.claimPairing(pairing.pairingId, pairing.pollSecret, CTX()), 403);
     });
   });

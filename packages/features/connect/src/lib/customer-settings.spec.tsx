@@ -65,7 +65,7 @@ describe('Cài đặt (mẫu màn 8)', () => {
       expect(rows).toContain(label);
     }
     // Có phiên bản thoả thuận mới chưa đồng ý: dòng có dấu nhắc.
-    expect(rows.some((r) => r?.startsWith('Thoả thuận ứng dụng'))).toBe(true);
+    expect(rows.some((r) => r?.startsWith('Thoả thuận'))).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Đăng xuất' }));
     await waitFor(() => expect(props.onLogout).toHaveBeenCalled());
   });
@@ -218,3 +218,22 @@ describe('Hàm của cài đặt', () => {
     expect(clampOffset({ x: 100, y: -50 }, { width: 260, height: 260 }, 1)).toEqual({ x: 10, y: 10 });
   });
 });
+
+describe('Cài đặt › Thoả thuận (Luật BVDLCN 2025)', () => {
+  it('đã đồng ý bản hiện hành: hiện nội dung theo khối + "Rút lại đồng ý" mở trang Xoá tài khoản', async () => {
+    accountApi.terms.mockResolvedValue({ version: '2', title: 'Thoả thuận sử dụng', body: '1. Phạm vi\nNội dung A\n\n2. Quyền của bạn\n- Được biết\n- Rút lại sự đồng ý', acceptedVersion: '2', acceptedAt: '2026-12-25T00:00:00Z' });
+    renderSettings({ initialPage: 'terms' });
+    expect(await screen.findByRole('heading', { name: '2. Quyền của bạn' })).toBeTruthy();
+    expect(screen.getByText('Rút lại sự đồng ý')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Rút lại đồng ý' }));
+    expect(await screen.findByRole('button', { name: /Xoá tài khoản/ })).toBeTruthy();
+  });
+
+  it('chưa đồng ý bản mới: có nút đồng ý, không có "Rút lại đồng ý"', async () => {
+    accountApi.terms.mockResolvedValue({ version: '3', title: 'Thoả thuận', body: 'Điều 1', acceptedVersion: '2', acceptedAt: null });
+    renderSettings({ initialPage: 'terms' });
+    expect(await screen.findByRole('button', { name: 'Đồng ý phiên bản 3' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Rút lại đồng ý' })).toBeNull();
+  });
+});
+

@@ -15,6 +15,7 @@ jest.mock('./connect-api', () => ({
   staffApi: {
     access: jest.fn(), notes: jest.fn(), people: jest.fn(), inviteColleagues: jest.fn(), assign: jest.fn(), createGroup: jest.fn(), customers: jest.fn(), resendLink: jest.fn(), reentryLink: jest.fn(),
     updateConversation: jest.fn(), clearHistory: jest.fn(), leave: jest.fn(), dissolve: jest.fn(), invitations: jest.fn(), createInvitation: jest.fn(), revokeInvitation: jest.fn(),
+    setCustomerStatus: jest.fn(), accessLog: jest.fn(), moderationLog: jest.fn(),
   },
 }));
 const { staffApi } = require('./connect-api') as { staffApi: Record<string, jest.Mock> };
@@ -256,3 +257,49 @@ describe('Cột thông tin khách: ngang bằng chat nội bộ và chữ mới'
     expect(screen.queryByRole('button', { name: /Tạo link tham gia/ })).toBeNull();
   });
 });
+
+describe('Cột thông tin khách: kiểm duyệt (khoá / mở khoá có lý do, nhật ký)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    staffApi.access.mockResolvedValue(access());
+    staffApi.notes.mockResolvedValue([]);
+    staffApi.invitations.mockResolvedValue([]);
+    staffApi.setCustomerStatus.mockResolvedValue(undefined);
+  });
+
+  it('không có quyền kiểm duyệt: không nút khoá, không dòng Nhật ký; nút "Chặn khách" cũ không còn', async () => {
+    show({ caps: { canManage: true } });
+    await waitFor(() => expect(staffApi.access).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Khoá tài khoản' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Chặn khách/ })).toBeNull();
+    expect(screen.queryByText('Nhật ký')).toBeNull();
+  });
+
+  it('khoá: bắt nhập lý do (≥3 ký tự) rồi gửi kèm lý do; đang khoá thì hiện "Đã khoá" và nút Mở khoá', async () => {
+    const { onChanged } = show({ caps: { canModerate: true } });
+    fireEvent.click(screen.getByRole('button', { name: 'Khoá tài khoản' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Khoá tài khoản' });
+    const submit = within(dialog).getByRole('button', { name: 'Khoá' });
+    expect((submit as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Lý do' }), { target: { value: 'ab' } });
+    expect((submit as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Lý do' }), { target: { value: '  Lừa đảo  ' } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(staffApi.setCustomerStatus).toHaveBeenCalledWith('cus-1', 'blocked', 'Lừa đảo'));
+    expect(onChanged).toHaveBeenCalled();
+    cleanupAll();
+    show({ caps: { canModerate: true }, conversation: { customer: customer({ status: 'blocked' }) } });
+    expect(screen.getByText('Đã khoá')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Mở khoá' }));
+    const unlock = await screen.findByRole('dialog', { name: 'Mở khoá' });
+    fireEvent.change(within(unlock).getByRole('textbox', { name: 'Lý do' }), { target: { value: 'Đã xác minh' } });
+    fireEvent.click(within(unlock).getByRole('button', { name: 'Mở khoá' }));
+    await waitFor(() => expect(staffApi.setCustomerStatus).toHaveBeenCalledWith('cus-1', 'active', 'Đã xác minh'));
+  });
+});
+
+function cleanupAll(): void {
+  // Gỡ lần dựng trước (testing-library tự dọn sau mỗi test; trong cùng một test thì dọn tay).
+  require('@testing-library/react').cleanup();
+}
+

@@ -362,6 +362,8 @@ export class ConnectChat {
     const gone = (id: string) => (expiries.get(id)?.getTime() ?? Number.POSITIVE_INFINITY) <= now;
     // "⭐ Lưu tin nhắn" của CHÍNH người xem (0074); DB chưa có bảng thì không có dấu lưu.
     const saved = await savedMessageIds(db, await this.actionsSchema.ready(tenantId, db), viewer, ids);
+    // Tin bị quản trị gỡ (kiểm duyệt, migration core 0085): chỉ hỏi cho tin đã xoá; DB chưa có cột thì không có.
+    const moderated = await store.moderatedMessageIds(db, rows.filter((r) => r.deleted_at !== null).map((r) => r.id));
     // Thẻ nghiệp vụ ERP (0071): đọc riêng chỉ khi có tin thẻ; ngữ cảnh nội bộ của thẻ (`_ctx`) không bao giờ ra DTO.
     const cardIds = rows.filter((r) => r.kind === 'erp_card').map((r) => r.id);
     const cards = cardIds.length > 0 ? await cardsOfMessages(db, cardIds) : new Map<string, StoredErpCard>();
@@ -392,6 +394,7 @@ export class ConnectChat {
         createdAt: store.iso(row.created_at) as string, updatedAt: store.iso(row.updated_at) as string, senderType: row.sender_type, senderName: row.sender_name, seq: Number(row.seq),
         ...(expiresAt && !deleted ? { expiresAt: expiresAt.toISOString() } : {}),
         ...(saved.has(row.id) ? { saved: true } : {}),
+        ...(deleted && moderated.has(row.id) ? { moderated: true } : {}),
       };
     });
   }

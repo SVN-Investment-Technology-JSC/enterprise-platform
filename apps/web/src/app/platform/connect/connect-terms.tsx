@@ -23,7 +23,7 @@ async function call<T>(init: RequestInit | undefined, fallback: string): Promise
 
 /**
  * "Thoả thuận ứng dụng" của khách ERP Connect (tài khoản khách dùng chung): khách đăng ký hoặc tạo tài khoản phải đồng ý đúng phiên bản hiện hành. Sửa nội dung
- * thì phiên bản tự tăng (theo ngày); khách đã đồng ý bản cũ vẫn dùng bình thường, chỉ người đăng ký mới phải đồng ý bản mới. Chưa sửa lần nào: nội dung mặc định.
+ * thì phiên bản tự tăng (theo ngày); khách đã đồng ý bản cũ phải đồng ý lại ở lần đăng nhập sau (màn "Thoả thuận" chặn trước khi vào). Chưa sửa lần nào: nội dung mặc định.
  */
 export function ConnectTerms() {
   const [terms, setTerms] = useState<ConnectAccountTermsAdmin>();
@@ -75,7 +75,7 @@ export function ConnectTerms() {
       <h2 id="connect-terms-title" className="m-0 mb-1 text-base font-bold text-slate-900">Thoả thuận ứng dụng của khách</h2>
       <p className="m-0 mb-3 text-sm text-slate-500">
         Phiên bản {terms.version}
-        {terms.isDefault ? ' (nội dung mặc định)' : terms.updatedAt ? ` · cập nhật ${new Date(terms.updatedAt).toLocaleString('vi-VN')}` : ''}. Sửa nội dung thì khách đăng ký sau đó phải đồng ý bản mới.
+        {terms.isDefault ? ' (nội dung mặc định)' : terms.updatedAt ? ` · cập nhật ${new Date(terms.updatedAt).toLocaleString('vi-VN')}` : ''}. Sửa nội dung thì mọi khách phải đồng ý lại ở lần đăng nhập sau.
       </p>
       <form className="grid gap-3" onSubmit={(event) => void save(event)}>
         <Field label="Tiêu đề">

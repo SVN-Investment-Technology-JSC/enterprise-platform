@@ -23,6 +23,7 @@ export const TENANT_ADVANCED_ACTION_KEYS: ReadonlySet<string> = new Set<TenantAc
   'connect.inbox.view',
   'connect.quick_reply.manage',
   'connect.message.recall_late',
+  'connect.moderate',
   'connect.crm.link',
   'connect.promotion.send',
   'connect.work.create',

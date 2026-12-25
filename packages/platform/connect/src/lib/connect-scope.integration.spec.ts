@@ -248,11 +248,11 @@ integration('ERP Connect: phạm vi xem khách và chủ động liên hệ (Pos
       const { chat, viewer, tenantId } = await h.staff.chatFor(colleague);
       await rejects(chat.page(tenantId, viewer, created.conversationId, {}), 404);
       await rejects(chat.send(tenantId, viewer, created.conversationId, { body: 'lén' }), 404);
-      const otherManager = await A().newStaff('Quản lý khác', [], ['connect.inbox.manage']);
+      const otherManager = await A().newStaff('Quản lý khác', [], ['connect.inbox.manage', 'connect.moderate']);
       await rejects(h.staff.notes(otherManager, created.conversationId), 404);
       await rejects(h.staff.assign(otherManager, created.conversationId, otherManager.userId), 404);
       await rejects(h.staff.assign(colleague, created.conversationId, colleague.userId), 404);
-      await rejects(h.staff.setCustomerStatus(otherManager, created.customer.id, 'blocked'), 404);
+      await rejects(h.staff.setCustomerStatus(otherManager, created.customer.id, 'blocked', 'Vi phạm quy định'), 404);
       await rejects(h.staff.createGroup(await A().newStaff('Nhóm', [], ['connect.inbox.view', 'connect.group.manage']), { title: 'Lén', customerIds: [created.customer.id] }), 400);
       await rejects(h.staff.access(colleague, created.customer.id), 404);
       await rejects(h.staff.shares(colleague, created.customer.id), 404);

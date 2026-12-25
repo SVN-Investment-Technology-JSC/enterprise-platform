@@ -300,7 +300,7 @@ export class ConnectAccountController {
   @Post('account/logout')
   @HttpCode(204)
   async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response): Promise<void> {
-    await this.accounts.logout(await this.writer(request));
+    await this.accounts.logout(await this.writer(request), requestContext(request));
     clearIdentityCookies(response);
   }
 

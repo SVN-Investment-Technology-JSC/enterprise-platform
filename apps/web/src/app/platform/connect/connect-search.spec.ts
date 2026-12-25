@@ -12,6 +12,7 @@ describe('Tìm nhanh Super admin: ERP Connect', () => {
     expect(filterQuickSearch(entries, 'otp').map((e) => e.label)).toContain('Kênh xác minh và thông số OTP');
     expect(filterQuickSearch(entries, 'thoa thuan').map((e) => e.label)).toEqual(['Thoả thuận ứng dụng của khách']);
     expect(filterQuickSearch(entries, 'ca nhan').map((e) => e.label)).toEqual(['Vùng Cá nhân của khách']);
+    expect(filterQuickSearch(entries, 'truy cap').map((e) => e.label)).toEqual(['Nhật ký truy cập của khách']);
   });
 
   it('mọi điểm vào dẫn tới trang Super admin có thật', () => {

@@ -206,6 +206,30 @@ export async function passwordAccounts(db: Db, accountIds: readonly string[]): P
   return new Set(result.rows.map((row) => row.id));
 }
 
+/** Những tin (trong danh sách) đã bị quản trị gỡ (`messages.moderated_at`, migration core 0085); DB chưa có cột thì rỗng. */
+export async function moderatedMessageIds(db: Db, ids: readonly string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  try {
+    const result = await db.query<{ id: string }>(`SELECT id FROM connect_schema.messages WHERE id = ANY($1::uuid[]) AND moderated_at IS NOT NULL`, [[...ids]]);
+    return new Set(result.rows.map((row) => row.id));
+  } catch (error) {
+    if (isMissingColumn(error)) return new Set();
+    throw error;
+  }
+}
+
+/** Tin đã thu hồi / bị gỡ (tệp của tin không ai tải được nữa). */
+export async function messageDeleted(db: Db, messageId: string): Promise<boolean> {
+  const result = await db.query<{ deleted: boolean }>(`SELECT (deleted_at IS NOT NULL) AS deleted FROM connect_schema.messages WHERE id = $1`, [messageId]);
+  return Boolean(result.rows[0]?.deleted);
+}
+
+/** Tài khoản khách đã bị doanh nghiệp khoá (`status = 'blocked'`, kiểm duyệt). */
+export async function accountBlocked(db: Db, accountId: string): Promise<boolean> {
+  const result = await db.query<{ blocked: boolean }>(`SELECT (status = 'blocked') AS blocked FROM connect_schema.customer_accounts WHERE id = $1`, [accountId]);
+  return Boolean(result.rows[0]?.blocked);
+}
+
 /** Phiên còn sống của đúng tài khoản (dùng cho mọi request của khách). */
 export async function liveSession(db: Db, sessionId: string, accountId: string): Promise<SessionRow | null> {
   const result = await db.query<SessionRow>(

@@ -17,7 +17,7 @@ import {
   DeleteConversationDialog,
 } from '@enterprise-platform/feature-chat';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { ArrowRightLeft, Ban, Copy, Eye, KeyRound, Link2, LogOut, Pencil, Plus, Trash2, UserPlus, UsersRound, X } from 'lucide-react';
+import { ArrowRightLeft, Copy, Eye, History, KeyRound, Link2, Lock, LockOpen, LogOut, Pencil, Plus, Trash2, UserPlus, UsersRound, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { staffApi, type ConnectBackend } from './connect-api';
 import styles from './connect.module.css';
@@ -30,6 +30,7 @@ import { StaffGroupLinks } from './staff-group-manage';
 import { SharedSections } from './shared-sections';
 import { GroupDialog, PersonPicker, ReentryDialog, ResendDialog, SHARE_LABELS } from './staff-contact';
 import { ConnectIcon } from './connect-icon';
+import { ConnectLogsDialog, ReasonDialog } from './moderation';
 import { Avatar, copyText, maskPhone } from './ui-parts';
 import ui from './ui.module.css';
 import { WorkTicketSection } from './work/work-ticket';
@@ -119,6 +120,8 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
   const [reentry, setReentry] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>();
+  const [moderating, setModerating] = useState<'blocked' | 'active'>();
+  const [logs, setLogs] = useState(false);
   const [error, setError] = useState<string>();
   const direct = conversation.kind === 'direct' && customer !== null;
   const group = conversation.kind === 'group';
@@ -269,6 +272,19 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
                 })}
               </ChatInfoField>
             ) : null}
+            {customer.status === 'blocked' ? (
+              <ChatInfoField label="Trạng thái">
+                <span className={ui.danger}>Đã khoá</span>
+              </ChatInfoField>
+            ) : null}
+            {caps.canModerate ? (
+              <ChatInfoField label="Nhật ký">
+                <button type="button" className={ui.link} onClick={() => setLogs(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <ConnectIcon slot="connect.access-log" icon={History} size={14} />
+                  Truy cập
+                </button>
+              </ChatInfoField>
+            ) : null}
             {invitedBy ? (
               <ChatInfoField label="Người mời">
                 <span>{invitedBy}</span>
@@ -344,12 +360,29 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
             Giải tán nhóm
           </ChatInfoDangerButton>
         ) : null}
-        {direct && customer && caps.canManage ? (
-          <ChatInfoDangerButton icon={<Ban size={16} aria-hidden="true" />} onClick={() => void act(staffApi.setCustomerStatus(customer.id, customer.status === 'blocked' ? 'active' : 'blocked'))}>
-            {customer.status === 'blocked' ? 'Bỏ chặn khách' : 'Chặn khách'}
-          </ChatInfoDangerButton>
+        {direct && customer && caps.canModerate ? (
+          customer.status === 'blocked' ? (
+            <ChatInfoDangerButton icon={<ConnectIcon slot="connect.moderate.unlock" icon={LockOpen} />} onClick={() => setModerating('active')}>
+              Mở khoá
+            </ChatInfoDangerButton>
+          ) : (
+            <ChatInfoDangerButton icon={<ConnectIcon slot="connect.moderate.lock" icon={Lock} />} onClick={() => setModerating('blocked')}>
+              Khoá tài khoản
+            </ChatInfoDangerButton>
+          )
         ) : null}
       </ChatInfoDangerZone>
+
+      {moderating && customer ? (
+        <ReasonDialog
+          title={moderating === 'blocked' ? 'Khoá tài khoản' : 'Mở khoá'}
+          confirm={moderating === 'blocked' ? 'Khoá' : 'Mở khoá'}
+          danger={moderating === 'blocked'}
+          onClose={() => setModerating(undefined)}
+          onSubmit={(reason) => staffApi.setCustomerStatus(customer.id, moderating, reason).then(() => { setError(undefined); loadAccess(); onChanged(); notifyDone(moderating === 'blocked' ? 'Đã khoá tài khoản' : 'Đã mở khoá'); })}
+        />
+      ) : null}
+      {logs && customer ? <ConnectLogsDialog customerId={customer.id} customerName={title} onClose={() => setLogs(false)} /> : null}
 
       {picker === 'owner' ? (
         <PersonPicker

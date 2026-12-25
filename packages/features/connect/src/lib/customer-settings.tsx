@@ -27,6 +27,7 @@ import { ConnectIcon } from './connect-icon';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { accountApi, companySettingsApi } from './account-settings-api';
 import { customerApi } from './connect-api';
+import { TermsBody } from './terms-body';
 import { AvatarCropDialog, avatarFileProblem } from './customer-avatar-crop';
 import { readCustomerCallPrefs, saveCustomerCallPrefs } from './customer-call-prefs';
 import { CX_LANG_NAMES, useCxT, type CxKey, type CxLang } from './customer-i18n';
@@ -195,7 +196,7 @@ export function CustomerSettings(props: CustomerSettingsProps) {
         </Page>
       );
     case 'terms':
-      return <TermsPage onBack={back} onAccepted={props.onAccountChanged} />;
+      return <TermsPage onBack={back} onAccepted={props.onAccountChanged} onWithdraw={() => setPage('delete')} />;
     case 'methods':
       return <MethodsPage onBack={back} />;
     case 'delete':
@@ -739,7 +740,8 @@ function StoragePage({ hasTenant, tenantName, onBack }: { hasTenant: boolean; te
   );
 }
 
-function TermsPage({ onBack, onAccepted }: { onBack: () => void; onAccepted: () => Promise<void> }) {
+/** Cài đặt › Thoả thuận: nội dung, đồng ý bản mới; đã đồng ý thì "Rút lại đồng ý" (= yêu cầu xoá tài khoản, mở trang Xoá tài khoản). */
+function TermsPage({ onBack, onAccepted, onWithdraw }: { onBack: () => void; onAccepted: () => Promise<void>; onWithdraw: () => void }) {
   const { t } = useCxT();
   const [terms, setTerms] = useState<ConnectAccountTerms>();
   const [status, setStatus] = useState<{ error?: string; ok?: string }>({});
@@ -761,9 +763,12 @@ function TermsPage({ onBack, onAccepted }: { onBack: () => void; onAccepted: () 
       {terms ? (
         <article>
           <h2 style={{ fontSize: 16 }}>{terms.title}</h2>
-          {terms.body.split(/\n{2,}/).map((block, index) => <p key={index} style={{ whiteSpace: 'pre-wrap' }}>{block.replace(/^#+\s*/, '')}</p>)}
+          <TermsBody body={terms.body} />
           {terms.acceptedVersion === terms.version ? (
-            <p className={s.ok}>{t('terms.accepted', { v: terms.version })}</p>
+            <>
+              <p className={s.ok}>{t('terms.accepted', { v: terms.version })}</p>
+              <button type="button" className={`${s.btn} ${s.btnBlock}`} onClick={onWithdraw}>{t('terms.withdraw')}</button>
+            </>
           ) : (
             <>
               <p className={s.mut} style={{ whiteSpace: 'normal' }}>{t('terms.new')}</p>

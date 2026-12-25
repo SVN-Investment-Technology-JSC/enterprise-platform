@@ -170,7 +170,7 @@ export interface ResolveInviteShortCodeBody {
   readonly code: string;
 }
 
-/** Super admin: GET/PUT `/api/platform/v1/connect-admin/terms`. Sửa nội dung thì phiên bản tự tăng (khách phải đồng ý lại khi đăng ký/nhận tài khoản). */
+/** Super admin: GET/PUT `/api/platform/v1/connect-admin/terms`. Sửa nội dung thì phiên bản tự tăng: mọi khách phải đồng ý lại ở lần đăng nhập sau (`termsAcceptanceRequired`). */
 export interface ConnectAccountTermsAdmin {
   readonly version: string;
   readonly title: string;
@@ -187,18 +187,85 @@ export interface SaveConnectAccountTermsBody {
 export const CONNECT_TERMS_TITLE_MAX = 160;
 export const CONNECT_TERMS_BODY_MAX = 50_000;
 
-/** Nội dung mặc định khi Super admin chưa nhập (sửa ở `/platform/connect`). */
+/**
+ * Nội dung mặc định khi Super admin chưa nhập (sửa ở `/platform/connect`; đổi nội dung thì phiên bản tự tăng và khách phải đồng ý lại ở lần đăng nhập sau).
+ * Viết theo Luật Bảo vệ dữ liệu cá nhân 2025 (số 91/2025/QH15) + NĐ 356/2025, Luật An ninh mạng 2018 + NĐ 53/2022, NĐ 147/2024.
+ * BẢN NHÁP — CẦN PHÁP CHẾ DUYỆT trước khi dùng chính thức (xem docs/connect-tuan-thu-luat.md). Không đưa chữ "bản nháp" vào nội dung cho khách.
+ * Đổi nội dung mặc định này thì đổi luôn `version` (khách đã đồng ý bản cũ sẽ được hỏi lại).
+ */
 export const CONNECT_DEFAULT_ACCOUNT_TERMS: { readonly version: string; readonly title: string; readonly body: string } = {
-  version: '2026-12-23',
-  title: 'Thoả thuận ứng dụng ERP Connect',
+  version: '2026-12-25',
+  title: 'Thoả thuận sử dụng và bảo vệ dữ liệu cá nhân',
   body: [
-    '1. Tài khoản: bạn dùng số điện thoại và mật khẩu của mình để đăng nhập; không chia sẻ mật khẩu cho người khác.',
-    '2. Doanh nghiệp: mỗi doanh nghiệp mời bạn chỉ thấy cuộc trò chuyện, đơn hàng và tài liệu của chính doanh nghiệp đó với bạn; doanh nghiệp này không thấy bạn làm việc với doanh nghiệp khác.',
-    '3. Dữ liệu: tin nhắn và tệp trao đổi với doanh nghiệp được doanh nghiệp lưu theo chính sách của họ (chứng từ, nhật ký kiểm toán); bạn có thể rời doanh nghiệp hoặc xoá tài khoản bất cứ lúc nào.',
-    '4. Cá nhân: dữ liệu ở vùng Cá nhân (bạn bè, nhóm, nhật ký) là của riêng bạn, không doanh nghiệp nào xem được.',
-    '5. Quyền riêng tư: bạn chọn hiện "Đã xem", "đang nhập", thời gian lưu lịch sử và tự xoá tin trong phần Cài đặt.',
-  ].join('\n'),
+    [
+      '1. Phạm vi',
+      'ERP Connect là ứng dụng để bạn trao đổi với các doanh nghiệp mời bạn. Doanh nghiệp quyết định việc xử lý dữ liệu trong trao đổi với bạn. Đơn vị vận hành ERP Connect xử lý dữ liệu để vận hành ứng dụng và quản lý tài khoản của bạn.',
+    ],
+    [
+      '2. Dữ liệu được thu thập',
+      '- Số điện thoại, tên hiển thị, ảnh đại diện (nếu bạn đặt).',
+      '- Mật khẩu: chỉ lưu dạng mã hoá một chiều, không ai đọc được.',
+      '- Nội dung bạn gửi: tin nhắn, tệp, hình ảnh, cuộc gọi (thời điểm, thời lượng), vị trí khi bạn chủ động chia sẻ.',
+      '- Nhật ký truy cập: thời điểm đăng nhập, đăng xuất, địa chỉ IP, thiết bị, nền tảng.',
+      '- Mã thiết bị để gửi thông báo.',
+    ],
+    [
+      '3. Mục đích',
+      '- Tạo, xác thực và bảo vệ tài khoản.',
+      '- Để bạn trao đổi, nhận đơn hàng, tài liệu, thông báo từ doanh nghiệp.',
+      '- Bảo đảm an ninh, phòng chống gian lận, xử lý vi phạm.',
+      '- Thực hiện nghĩa vụ theo pháp luật.',
+      'Dữ liệu của bạn không bị bán và không dùng để quảng cáo cho bên thứ ba.',
+    ],
+    [
+      '4. Nơi lưu và thời gian lưu',
+      '- Dữ liệu được lưu trên máy chủ đặt tại Việt Nam.',
+      '- Nhật ký truy cập: lưu tối thiểu 24 tháng theo quy định, sau đó tự xoá.',
+      '- Tin nhắn, tệp: lưu theo chính sách của doanh nghiệp bạn trao đổi và cài đặt "Thời gian lưu lịch sử", "Tự xoá tin" của bạn.',
+      '- Khi bạn xoá tài khoản: dữ liệu tài khoản bị xoá; phần doanh nghiệp phải giữ theo luật (chứng từ, nhật ký) được giữ đến hết thời hạn luật định.',
+    ],
+    [
+      '5. Ai được xem',
+      '- Doanh nghiệp bạn đang trao đổi: chỉ thấy trao đổi, đơn hàng, tài liệu giữa bạn và doanh nghiệp đó; không thấy bạn làm việc với doanh nghiệp khác.',
+      '- Vùng Cá nhân (bạn bè, nhóm, nhật ký): chỉ bạn và người bạn chia sẻ.',
+      '- Đơn vị vận hành: chỉ khi cần vận hành, hỗ trợ kỹ thuật, bảo đảm an ninh.',
+      '- Cơ quan nhà nước có thẩm quyền: khi có yêu cầu theo quy định pháp luật.',
+    ],
+    [
+      '6. Quyền của bạn',
+      '- Được biết về việc xử lý dữ liệu của mình.',
+      '- Đồng ý hoặc không đồng ý.',
+      '- Rút lại sự đồng ý bất cứ lúc nào: Cài đặt > Thoả thuận > Rút lại đồng ý. Rút lại đồng ý là yêu cầu xoá tài khoản; không ảnh hưởng việc xử lý đã làm trước đó.',
+      '- Xem, sửa thông tin: Cài đặt > Hồ sơ.',
+      '- Yêu cầu xoá dữ liệu: Cài đặt > Xoá tài khoản.',
+      '- Yêu cầu hạn chế, phản đối xử lý; khiếu nại, tố cáo, khởi kiện và yêu cầu bồi thường theo quy định.',
+    ],
+    [
+      '7. Trách nhiệm của bạn',
+      '- Giữ bí mật mật khẩu, không chia sẻ tài khoản.',
+      '- Không gửi nội dung vi phạm pháp luật. Doanh nghiệp có thể gỡ tin, khoá tài khoản vi phạm; nội dung bị gỡ được lưu trong nhật ký kiểm duyệt theo quy định.',
+    ],
+    [
+      '8. Liên hệ',
+      '- Về trao đổi với một doanh nghiệp: nhắn trực tiếp doanh nghiệp đó.',
+      '- Về tài khoản và dữ liệu cá nhân: liên hệ bộ phận hỗ trợ ERP Connect. Yêu cầu được trả lời trong thời hạn luật định.',
+    ],
+    [
+      '9. Thay đổi thoả thuận',
+      'Khi thoả thuận thay đổi, bạn sẽ được đề nghị đọc và đồng ý lại ở lần đăng nhập tiếp theo.',
+    ],
+  ]
+    .map((block) => block.join('\n'))
+    .join('\n\n'),
 };
+
+/**
+ * Khách phải đọc và đồng ý lại thoả thuận trước khi dùng tiếp (đăng nhập sau khi Super admin đổi nội dung, hoặc tài khoản cũ chưa từng đồng ý).
+ * Giao diện chặn vào ứng dụng với màn "Thoả thuận" (Đồng ý / Không đồng ý = đăng xuất).
+ */
+export function termsAcceptanceRequired(terms: { readonly version: string; readonly acceptedVersion: string | null } | null | undefined): boolean {
+  return Boolean(terms && terms.version && terms.acceptedVersion !== terms.version);
+}
 
 /** "XOÁ" (hoặc "XOA", không phân biệt hoa thường) để xác nhận xoá tài khoản. */
 export function isAccountDeleteConfirm(value: unknown): boolean {
