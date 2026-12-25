@@ -297,7 +297,10 @@ function setup(current: QuoteVersion, options: { currentVersion?: number; bindin
     saveBinding: async () => undefined,
   };
   const links = { start: jest.fn(async () => undefined) } as unknown as jest.Mocked<ApprovalLinks>;
-  const scopes = { resolve: jest.fn(async () => ({ kind: 'all' as const })) } as unknown as CrmDataScopeService;
+  const scopes = {
+    resolve: jest.fn(async () => ({ kind: 'all' as const })),
+    assertNotBranchOnly: jest.fn(async () => undefined),
+  } as unknown as CrmDataScopeService;
   const reportingLines = {
     snapshot: async () => ({
       positions: [
@@ -397,6 +400,114 @@ describe('QuoteService', () => {
       ).rejects.toMatchObject({ statusCode: 400, code: 'LINE_POSITION_INVALID' });
     }
     expect(quotes.saveVersion).toHaveBeenCalledTimes(3);
+  });
+
+  describe('đổi thứ tự dòng (lineSequence)', () => {
+    const LINE_COLUMN = { id: 'ghichu1', label: 'Ghi chú', type: 'TEXT' as const, visible: true };
+    const draft = (status: QuoteStatus = 'DRAFT', extra: Partial<QuoteVersion> = {}) =>
+      version(
+        status,
+        1,
+        [
+          quoteLine({ id: 'line-1', lineNo: 1, quantity: 1 }),
+          quoteLine({ id: 'line-2', lineNo: 2, quantity: 2, overrideUnitPrice: 900_000, plantName: 'Nhà máy A', voltageKv: 22, deviceName: 'MBA T1' }),
+          quoteLine({ id: 'line-3', lineNo: 3, quantity: 3, materialId: BT, materialKind: 'SERVICE', unit: 'Gói' }),
+          quoteLine({ id: 'line-4', lineNo: 4, quantity: 4, overrideVatRate: 5 }),
+        ],
+        null,
+        extra,
+      );
+    const NEXT = ['line-4', 'line-2', 'line-1', 'line-3'];
+
+    it('BE-01, BE-02: đúng thứ tự mới, số dòng từ 1; id, giá ghi đè, thiết bị, thuế sửa tay đi theo dòng', async () => {
+      const { service, quotes } = setup(draft());
+      await service.updateVersion(seller, QUOTE_ID, '1', { revision: 3, lineSequence: NEXT });
+      expect(quotes.saveVersion.mock.calls[0][3]).toBe('IN_PLACE');
+      const { lines } = quotes.saveVersion.mock.calls[0][4];
+      expect(lines.map((line) => [line.lineNo, line.id, line.quantity])).toEqual([
+        [1, 'line-4', 4],
+        [2, 'line-2', 2],
+        [3, 'line-1', 1],
+        [4, 'line-3', 3],
+      ]);
+      expect(lines[0]).toMatchObject({ overrideVatRate: 5 });
+      expect(lines[1]).toMatchObject({ overrideUnitPrice: 900_000, plantName: 'Nhà máy A', voltageKv: 22, deviceName: 'MBA T1' });
+    });
+
+    it('BE-02: ô của cột thêm nhanh giữ đúng theo id dòng', async () => {
+      const base = draft();
+      const cells = { [LINE_COLUMN.id]: 'giữ theo dòng 2' };
+      const current = {
+        ...base,
+        form: { ...base.form, lineColumns: [LINE_COLUMN] },
+        lines: base.lines.map((line) => (line.id === 'line-2' ? { ...line, extraValues: cells } : line)),
+      } as QuoteVersion;
+      const { service, quotes } = setup(current);
+      await service.updateVersion(seller, QUOTE_ID, '1', { revision: 3, lineSequence: NEXT });
+      expect(quotes.saveVersion.mock.calls[0][4].form.lineValues).toEqual({ 'line-2': cells });
+    });
+
+    it('không gửi thì giữ thứ tự cũ', async () => {
+      const { service, quotes } = setup(draft());
+      await service.updateVersion(seller, QUOTE_ID, '1', { revision: 3, note: 'x' });
+      expect(quotes.saveVersion.mock.calls[0][4].lines.map((line) => line.id)).toEqual(['line-1', 'line-2', 'line-3', 'line-4']);
+    });
+
+    it.each([
+      ['thiếu', ['line-1', 'line-2', 'line-3']],
+      ['thừa', [...NEXT, 'line-9']],
+      ['trùng', ['line-1', 'line-1', 'line-2', 'line-3']],
+      ['rỗng', []],
+      ['không phải mảng', 'line-1'],
+      ['null', null],
+    ])('BE-03: danh sách %s thì 400 LINE_ORDER_INVALID, không ghi', async (_name, lineSequence) => {
+      const { service, quotes } = setup(draft());
+      await expect(
+        service.updateVersion(seller, QUOTE_ID, '1', { revision: 3, lineSequence: lineSequence as string[] }),
+      ).rejects.toMatchObject({ statusCode: 400, code: 'LINE_ORDER_INVALID' });
+      expect(quotes.saveVersion).not.toHaveBeenCalled();
+    });
+
+    it('BE-04: revision cũ thì 409 STALE_VERSION, không ghi', async () => {
+      const { service, quotes } = setup(draft());
+      await expect(service.updateVersion(seller, QUOTE_ID, '1', { revision: 2, lineSequence: NEXT })).rejects.toMatchObject({
+        statusCode: 409,
+        code: 'STALE_VERSION',
+      });
+      expect(quotes.saveVersion).not.toHaveBeenCalled();
+    });
+
+    it.each(['APPROVED', 'SENT'] as const)('BE-05: báo giá %s thì 409 QUOTE_NOT_DRAFT, không sinh phiên bản mới', async (status) => {
+      const { service, quotes } = setup(draft(status));
+      await expect(service.updateVersion(seller, QUOTE_ID, '1', { revision: 3, lineSequence: NEXT })).rejects.toMatchObject({
+        statusCode: 409,
+        code: 'QUOTE_NOT_DRAFT',
+      });
+      expect(quotes.saveVersion).not.toHaveBeenCalled();
+    });
+
+    it('BE-06: không có quyền lập báo giá thì 403; ngoài phạm vi thì 404', async () => {
+      const { service, quotes } = setup(draft());
+      await expect(
+        service.updateVersion({ ...seller, canWriteQuote: false }, QUOTE_ID, '1', { revision: 3, lineSequence: NEXT }),
+      ).rejects.toMatchObject({ statusCode: 403 });
+      quotes.loadForEdit.mockResolvedValue(undefined);
+      await expect(service.updateVersion(seller, QUOTE_ID, '1', { revision: 3, lineSequence: NEXT })).rejects.toMatchObject({ statusCode: 404 });
+      expect(quotes.saveVersion).not.toHaveBeenCalled();
+    });
+
+    it('BE-07: giá tính lại theo bảng giá hiện tại; bảng giá đã tắt thì 400, không ghi', async () => {
+      const { service, quotes } = setup(draft('DRAFT', { priceListId: PL }));
+      await service.updateVersion(seller, QUOTE_ID, '1', { revision: 3, lineSequence: NEXT });
+      // Dòng 3 chụp giá 1.000.000 nhưng bảng giá ghi 500.000: lưu theo bảng giá.
+      expect(quotes.saveVersion.mock.calls[0][4].lines.find((line) => line.id === 'line-3')).toMatchObject({ listPrice: 500_000 });
+      const off = setup(draft('DRAFT', { priceListId: PL_OFF }));
+      await expect(off.service.updateVersion(seller, QUOTE_ID, '1', { revision: 3, lineSequence: NEXT })).rejects.toMatchObject({
+        statusCode: 400,
+        code: 'PRICE_LIST_NOT_EFFECTIVE',
+      });
+      expect(off.quotes.saveVersion).not.toHaveBeenCalled();
+    });
   });
 
   it('mặt hàng không có trong danh mục Kho: 400', async () => {

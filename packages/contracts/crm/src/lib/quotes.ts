@@ -512,6 +512,11 @@ export interface UpdateQuoteVersionRequest {
    * `lineColumns` để đặt đúng vị trí). Thay toàn bộ; `null` hoặc `[]` về mặc định; mã lạ bị bỏ, cột thiếu tự thêm vào cuối.
    */
   readonly lineColumnOrder?: readonly string[] | null;
+  /**
+   * Thứ tự dòng mới: id của MỌI dòng trong phiên bản, mỗi id đúng một lần; số dòng đánh lại từ 1. Không gửi thì giữ thứ
+   * tự cũ. Danh sách sai: 400 `LINE_ORDER_INVALID`. Chỉ khi Nháp (409 `QUOTE_NOT_DRAFT`, không sinh phiên bản mới).
+   */
+  readonly lineSequence?: readonly string[];
   /** Đổi tổ chức (chỉ khi Nháp); `null` là bỏ. Đổi mà không gửi `seller` thì chép thông tin tổ chức mới. */
   readonly organizationId?: string | null;
   /** Sửa thông tin tổ chức riêng cho báo giá; `null` là xoá. */
@@ -557,6 +562,9 @@ export interface AddQuoteLinesRequest {
 
 /** Mã lỗi 400 khi `beforeLineNo` không phải số thứ tự của một dòng trong phiên bản. */
 export const QUOTE_LINE_POSITION_INVALID_CODE = 'LINE_POSITION_INVALID';
+
+/** Mã lỗi khi `lineSequence` không khớp các dòng đang có của phiên bản. */
+export const QUOTE_LINE_ORDER_INVALID_CODE = 'LINE_ORDER_INVALID';
 
 /** Lỗi của một dòng trong lô; `line` đánh số từ 1 theo thứ tự gửi lên. */
 export interface QuoteLineError {

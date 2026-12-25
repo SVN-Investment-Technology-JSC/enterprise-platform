@@ -8,6 +8,7 @@ import {
   type QuoteLineColumn,
   QUOTE_LINES_INVALID_CODE,
   QUOTE_FEES_MAX,
+  QUOTE_LINE_ORDER_INVALID_CODE,
   QUOTE_LINE_POSITION_INVALID_CODE,
   QUOTE_LINES_MAX,
   QUOTE_STATUS_LABELS,
@@ -411,6 +412,7 @@ export class QuoteService {
   async updateVersion(actor: CrmActor, id: string, versionNo: unknown, request: UpdateQuoteVersionRequest): Promise<QuoteDetail> {
     return this.edit(actor, id, versionNo, request?.revision, async (quote, lines) => {
       const version = quote.version;
+      if (request.lineSequence !== undefined && version.status !== 'DRAFT') throw quoteNotDraft(version.status);
       const validUntil =
         request.validUntil === undefined ? version.validUntil : optionalDate(request.validUntil, 'hạn hiệu lực');
       if (validUntil && validUntil < this.today()) {
@@ -418,7 +420,7 @@ export class QuoteService {
       }
       const priceDate = request.priceDate === undefined ? version.priceDate : optionalDate(request.priceDate, 'ngày tính giá');
       return {
-        lines,
+        lines: request.lineSequence === undefined ? lines : reorderLines(lines, request.lineSequence),
         validUntil,
         priceDate,
         priceListId: await this.priceListChange(actor.tenantId, version.priceListId, request.priceListId, priceDate),
@@ -657,12 +659,7 @@ export class QuoteService {
     let at = 0;
     try {
       return await this.edit(actor, id, versionNo, request?.revision, async (quote, lines) => {
-        if (quote.version.status !== 'DRAFT') {
-          throw new CrmConflictError(
-            'QUOTE_NOT_DRAFT',
-            `Báo giá ở trạng thái "${QUOTE_STATUS_LABELS[quote.version.status]}", không sửa được.`,
-          );
-        }
+        if (quote.version.status !== 'DRAFT') throw quoteNotDraft(quote.version.status);
         if (!quote.version.priceListId) throw priceListRequired();
         at = lines.length;
         if (beforeLineNo !== null) {
@@ -1517,6 +1514,32 @@ function beforeLineNoOf(value: unknown): number | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) throw linePositionInvalid(value);
   return value;
+}
+
+/** Báo giá không còn Nháp mà thao tác chỉ dành cho Nháp (không sinh phiên bản mới). */
+function quoteNotDraft(status: QuoteStatus): CrmConflictError {
+  return new CrmConflictError('QUOTE_NOT_DRAFT', `Báo giá ở trạng thái "${QUOTE_STATUS_LABELS[status]}", không sửa được.`);
+}
+
+/** Sắp lại dòng theo `sequence`: phải đủ id của mọi dòng, mỗi id một lần; sai thì 400 `LINE_ORDER_INVALID`. */
+export function reorderLines<T extends { readonly id: string }>(lines: readonly T[], sequence: unknown): T[] {
+  const byId = new Map(lines.map((line) => [line.id, line]));
+  const next: T[] = [];
+  for (const id of Array.isArray(sequence) ? sequence : []) {
+    const line = byId.get(id);
+    if (!line) throw lineOrderInvalid();
+    byId.delete(id);
+    next.push(line);
+  }
+  if (!Array.isArray(sequence) || byId.size) throw lineOrderInvalid();
+  return next;
+}
+
+function lineOrderInvalid(): CrmValidationError {
+  return new CrmValidationError(
+    QUOTE_LINE_ORDER_INVALID_CODE,
+    'Thứ tự dòng không khớp với các dòng hiện có của báo giá. Tải lại báo giá rồi thử lại.',
+  );
 }
 
 function linePositionInvalid(value: unknown): CrmValidationError {
