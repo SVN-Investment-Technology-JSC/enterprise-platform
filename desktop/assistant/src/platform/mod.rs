@@ -5,6 +5,7 @@ mod autostart;
 mod bubble;
 mod credential;
 mod dialogs;
+mod downloads;
 mod installer;
 mod instance;
 mod meeting;
@@ -143,6 +144,8 @@ pub enum UserEvent {
     ChatLoad(Secret),
     ChatReset,
     ChatError(String),
+    /// Có lượt tải đang chờ hỏi nơi lưu (`downloads::process`).
+    DownloadPrompt,
     /// Tải tệp xong (đường dẫn, thành công).
     Downloaded(Option<PathBuf>, bool),
     /// Phím tắt cắt màn hình (`WM_HOTKEY`, mục 5o).

@@ -11,6 +11,7 @@ pub mod chat;
 pub mod clock;
 pub mod engine;
 pub mod deeplink;
+pub mod download;
 pub mod layout;
 pub mod fsutil;
 pub mod geometry;
