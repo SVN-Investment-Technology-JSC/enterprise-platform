@@ -3,7 +3,7 @@ import { MODULE_SECTIONS, moduleSectionAllowed, moduleSectionsOf, moduleSectionU
 describe('Mục con của phân hệ cho ô tìm nhanh', () => {
   it('khai cho mọi phân hệ có menu riêng; khoá khớp key trong danh mục phân hệ', () => {
     expect(Object.keys(MODULE_SECTIONS).sort()).toEqual(
-      ['connect', 'correspondence', 'crm', 'finance', 'hrm', 'inventory', 'maintenance', 'procedure-engine', 'shared', 'social', 'workspace'].sort(),
+      ['correspondence', 'crm', 'finance', 'hrm', 'inventory', 'maintenance', 'procedure-engine', 'shared', 'social', 'workspace'].sort(),
     );
     expect(moduleSectionsOf('không-có')).toEqual([]);
   });
@@ -22,23 +22,11 @@ describe('Mục con của phân hệ cho ô tìm nhanh', () => {
     }
   });
 
-  it('Khách hàng (Connect): tám điểm vào có quyền đúng, mở /customers kèm ?view=, tìm không dấu ra đúng mục', () => {
-    const sections = moduleSectionsOf('connect');
-    expect(sections.map((s) => s.label)).toEqual(['Khách của tôi', 'Khách chờ nhận', 'Mời khách', 'Cài đặt Khách hàng', 'Mẫu trả lời nhanh', 'Tin nhắn đã lưu', 'Thông báo khuyến mãi', 'Liên kết từ chat']);
-    expect(sections.map((s) => moduleSectionUrl('/customers', s))).toEqual([
-      '/customers', '/customers/?view=waiting', '/customers/?view=invite', '/customers/?view=settings', '/customers/?view=quick-replies', '/customers/?view=saved', '/customers/?view=promotions', '/customers/?view=links',
-    ]);
-    // Quyền: người chỉ xem khách của mình không thấy Chờ nhận/Mời khách/Cài đặt; quản trị tenant thấy hết.
-    const visible = (held: string[], admin = false) => sections.filter((s) => moduleSectionAllowed(s, held, admin)).map((s) => s.label);
-    expect(visible(['connect.inbox.view'])).toEqual(['Khách của tôi', 'Mẫu trả lời nhanh', 'Tin nhắn đã lưu']);
-    expect(visible(['connect.inbox.view', 'connect.inbox.shared'])).toEqual(['Khách của tôi', 'Khách chờ nhận', 'Mẫu trả lời nhanh', 'Tin nhắn đã lưu']);
-    expect(visible(['connect.inbox.view', 'connect.invite.manage'])).toEqual(['Khách của tôi', 'Mời khách', 'Mẫu trả lời nhanh', 'Tin nhắn đã lưu']);
-    expect(visible(['connect.invite.manage'])).toEqual(['Mời khách', 'Mẫu trả lời nhanh', 'Tin nhắn đã lưu']);
-    expect(visible(['connect.inbox.view', 'connect.promotion.send'])).toEqual(['Khách của tôi', 'Mẫu trả lời nhanh', 'Tin nhắn đã lưu', 'Thông báo khuyến mãi']);
-    // Hub "Liên kết từ chat" (W5): cần quyền Biến thành nghiệp vụ.
-    expect(visible(['connect.inbox.view', 'connect.work.create'])).toEqual(['Khách của tôi', 'Mẫu trả lời nhanh', 'Tin nhắn đã lưu', 'Liên kết từ chat']);
-    expect(visible([], true)).toHaveLength(8);
-    expect(visible([])).toEqual([]);
+  it('Khách hàng (Connect): không còn mục tìm nhanh trỏ tới trang /customers (đã dồn vào tab Khách hàng của khung Tin nhắn)', () => {
+    expect(moduleSectionsOf('connect')).toEqual([]);
+    for (const sections of Object.values(MODULE_SECTIONS)) {
+      for (const section of sections) expect(section.path).not.toMatch(/^\/customers/);
+    }
   });
 
   it('nối đường mở vào launchUrl: hash, đường dẫn, trang chủ', () => {

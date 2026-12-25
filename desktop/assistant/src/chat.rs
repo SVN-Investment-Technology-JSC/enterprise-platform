@@ -108,8 +108,13 @@ fn thread_id(raw: &str) -> Option<String> {
 }
 
 /// Đoạn chat mà đường dẫn của thông báo chỉ tới: `/dashboard#chat/<id>` (nội bộ), `/dashboard#chat/work/<entityId>` (công việc),
-/// `/dashboard#chat` hoặc `/dashboard#chat/work` (chỉ tab). Đường dẫn khác (chuông, trang phân hệ) thì `None`: mở web như cũ.
+/// `/dashboard#chat` hoặc `/dashboard#chat/work` (chỉ tab). Hội thoại KHÁCH (ERP Connect) nằm ở tab con "Khách hàng" của tab Chat: `/dashboard#chat/khach[/<id>]`
+/// và đường cũ `/customers[?conversation=<id>]` (web đã bỏ trang riêng, chỉ còn chuyển hướng) cũng mở tab Chat, đúng hội thoại (trang chat tự nhận ra mã là hội
+/// thoại khách). Đường dẫn khác (chuông, trang phân hệ) thì `None`: mở web như cũ.
 pub fn target_from_link(link: &str) -> Option<ChatTarget> {
+    if let Some(target) = customer_target(link) {
+        return Some(target);
+    }
     let (path, fragment) = link.split_once('#')?;
     let path = path.split('?').next().unwrap_or(path).trim_end_matches('/');
     if path != "/dashboard" {
@@ -122,6 +127,12 @@ pub fn target_from_link(link: &str) -> Option<ChatTarget> {
         return Some(ChatTarget::tab(ChatTab::Internal));
     }
     let rest = rest.strip_prefix('/')?;
+    if rest == "khach" {
+        return Some(ChatTarget::tab(ChatTab::Internal));
+    }
+    if let Some(id) = rest.strip_prefix("khach/") {
+        return Some(ChatTarget { tab: ChatTab::Internal, conversation: Some(thread_id(id)?), work: None });
+    }
     if rest == "work" {
         return Some(ChatTarget::tab(ChatTab::Work));
     }
@@ -129,6 +140,17 @@ pub fn target_from_link(link: &str) -> Option<ChatTarget> {
         return Some(ChatTarget { tab: ChatTab::Work, conversation: None, work: Some(thread_id(id)?) });
     }
     Some(ChatTarget { tab: ChatTab::Internal, conversation: Some(thread_id(rest)?), work: None })
+}
+
+/// Đường cũ của trang Khách hàng (`/customers`, `/customers/`, kèm `?conversation=<id>` hay tham số khác): tab Chat, đúng hội thoại khách nếu có mã hợp lệ.
+fn customer_target(link: &str) -> Option<ChatTarget> {
+    let (before_hash, _) = link.split_once('#').unwrap_or((link, ""));
+    let (path, query) = before_hash.split_once('?').unwrap_or((before_hash, ""));
+    if path.trim_end_matches('/') != "/customers" {
+        return None;
+    }
+    let conversation = query.split('&').find_map(|pair| pair.strip_prefix("conversation=")).and_then(thread_id);
+    Some(ChatTarget { tab: ChatTab::Internal, conversation, work: None })
 }
 
 fn encode_query(text: &str) -> String {
@@ -351,7 +373,7 @@ pub enum BridgeMessage {
     /// Icon phân hệ của web (Brand Studio) cho thanh điều hướng, ĐÃ LỌC SẠCH (`crate::brand_icons::clean`): `{<vị trí>: {key, viewBox, rootAttrs, defs, children}}`.
     BrandIcons(Value),
     Unread { internal: u32, work: u32 },
-    /// Số hội thoại khách (SVN Connect) có tin chưa đọc, cho huy hiệu khu "Khách hàng" (`{type:'customers-unread', count}`, do `ui/chat-inject.js` hỏi
+    /// Số hội thoại khách (ERP Connect) có tin chưa đọc, cho huy hiệu khu "Khách hàng" (`{type:'customers-unread', count}`, do `ui/chat-inject.js` hỏi
     /// `/api/platform/v1/connect/unread`). Chỉ hiện ở thanh điều hướng, KHÔNG cộng vào huy hiệu biểu tượng nổi (chat nội bộ đã gồm tin khách của mình).
     CustomersUnread { count: u32 },
     Active { target: ChatTarget, visible: bool },
@@ -587,7 +609,9 @@ pub const REPORTS_PAGE: &str = "/reports?desktop=1&tabs=1";
 pub const MAIL_PAGE: &str = "/mail?desktop=1&tabs=1";
 /// Cửa sổ soạn thư mới (nút "Thư mới" ở khay và menu chuột phải khu Thư): trang Mail mở sẵn khung soạn, trong cửa sổ riêng.
 pub const MAIL_COMPOSE_PATH: &str = "/mail?compose=new";
-/// - Khách hàng: ứng dụng lõi `/customers` (SVN Connect, hộp thư khách của nhân viên: Của tôi, Chờ nhận, Tất cả...) theo quyền như web; không phải phân hệ
+/// - Khách hàng (ĐÃ BỎ khỏi thanh điều hướng 24/12: web bỏ trang riêng `/customers`, khách nằm ở tab con "Khách hàng" của tab Chat; `ui/chat-inject.js` luôn báo
+///   ẩn khu này). Giữ hằng số cho bản cài đã lưu thứ tự khu; trang cũ `/customers?desktop=1` nay web chuyển hướng về `/desktop/chat?segment=customers&khu=1`.
+///   Mô tả cũ: ứng dụng lõi `/customers` (ERP Connect, hộp thư khách của nhân viên: Của tôi, Chờ nhận, Tất cả...) theo quyền như web; không phải phân hệ
 ///   (script chèn báo theo `/api/platform/v1/connect/capabilities`: công ty bật Connect và người dùng `canView || canChat`). Trang chỉ ẩn khung web nhờ dấu
 ///   `data-ep-desktop` của app; `desktop=1&tabs=1` như các khu khác (tên cửa sổ riêng nhận ra khu).
 pub const CUSTOMERS_PAGE: &str = "/customers?desktop=1&tabs=1";
@@ -857,7 +881,7 @@ pub fn reading_now(active: Option<&ChatTarget>, page_visible: bool, panel_focuse
     target.thread().is_some() && active.tab == target.tab && active.thread() == target.thread()
 }
 
-/// Người dùng đang đọc đúng hội thoại KHÁCH (SVN Connect) của tin này ở khu "Khách hàng" (trang `/customers` nhúng báo `active` với `conversation` là
+/// Người dùng đang đọc đúng hội thoại KHÁCH (ERP Connect) của tin này ở khu "Khách hàng" (trang `/customers` nhúng báo `active` với `conversation` là
 /// mã hội thoại khách; khu đang hiện và khung được chọn). Tin khách tới trợ lý là thông báo loại chat với liên kết `/dashboard#chat/<mã hội thoại>`
 /// (realtime-api `draftsFromConnect`), cùng dạng với chat nội bộ, nên so như `reading_now` với tab Chat nội bộ.
 pub fn reading_customer(active: Option<&str>, page_visible: bool, focused: bool, link: &str) -> bool {
@@ -1570,9 +1594,8 @@ mod module_tabs_tests {
         // Báo cáo là ứng dụng lõi (như Lịch): báo theo quyền `report.*` của `/me`, không theo danh mục phân hệ.
         assert!(inject.contains("report('reports',") && inject.contains("'report.'"), "chat-inject.js thiếu khu Báo cáo");
         assert!(inject.contains("report('mail',") && inject.contains("'mail.'"), "chat-inject.js thiếu khu Thư");
-        // Khách hàng (SVN Connect): theo khả năng Connect của máy chủ (công ty bật + quyền xem hộp thư khách hoặc chat với khách), số chưa đọc riêng.
-        assert!(inject.contains("/api/platform/v1/connect/capabilities") && inject.contains("report('customers',"), "chat-inject.js thiếu khu Khách hàng");
-        assert!(inject.contains("/api/platform/v1/connect/unread") && inject.contains("'customers-unread'"), "chat-inject.js thiếu số chưa đọc của khu Khách hàng");
+        // Khách hàng (ERP Connect): khu riêng đã bỏ (khách ở tab con "Khách hàng" của tab Chat): script luôn báo ẩn khu, không hỏi khả năng Connect.
+        assert!(inject.contains("setCustomers(false);") && !inject.contains("/api/platform/v1/connect/capabilities"), "chat-inject.js phải ẩn khu Khách hàng");
         assert!(inject.contains("'module.connect'"), "chat-inject.js thiếu icon Khách hàng");
     }
 }

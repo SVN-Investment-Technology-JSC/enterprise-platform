@@ -28,11 +28,9 @@
 }
 
 .topTitle {
-  display: flex;
+  display: block;
   min-width: 0;
   flex: 1;
-  align-items: center;
-  gap: 6px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -61,7 +59,8 @@
 .body {
   flex: 1;
   min-height: 0;
-  padding: 8px 12px 12px;
+  /* Màn rộng: nội dung giữa, tối đa ~880px (đọc dễ như màn Cài đặt); thanh cuộn vẫn ở mép khung. */
+  padding: 8px max(12px, calc((100% - 880px) / 2)) 12px;
   overflow: auto;
 }
 

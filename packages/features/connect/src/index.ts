@@ -12,8 +12,10 @@ export { readCustomerCallPrefs, saveCustomerCallPrefs, CUSTOMER_CALL_PREFS_EVENT
 export { CxAvatar, CxTopBar, CxEmpty } from './lib/customer-shell';
 // Giao diện phía khách theo doanh nghiệp (24/12): mặc định ERP chồng `ConnectPortalInfo.theme` của công ty đang mở.
 export { CustomerCompanyTheme, CxThemeProvider, CxThemeScope, cxThemeStyle, cxThemeVars, usePortalTheme } from './lib/customer-theme';
-export { CustomerInbox } from './lib/staff-inbox';
 export { ConnectChatTabRegistrar } from './lib/chat-tab';
+// Trang Khách hàng cũ (`/customers`) đã bỏ: đường cũ chuyển về khung Tin nhắn › Khách hàng (`#chat/khach[/<id>]`), bảng điều khiển CRM `#khach-crm/<id>`.
+export { crmBoardHash, customerChatHash, legacyCustomersTarget, openCustomerChat } from './lib/customer-chat-link';
+export { CUSTOMER_FILTERS, type CustomerFilter } from './lib/customer-filter';
 export { registerConnectCallHandler, type ConnectCallHandler, type ConnectCallMode, type ConnectCallRequest } from './lib/call-slot';
 // Gọi thoại/video khách ↔ nhân viên (nhánh feat/connect-goi-khach): cổng khách gắn <ConnectCustomerCalls /> một lần; nút gọi của nhân viên tự đăng ký khi nạp gói.
 export { ConnectCustomerCalls, CustomerCallProvider } from './lib/call/customer-call';
@@ -27,7 +29,7 @@ export { CrmCustomerPicker, CrmLinkDialog, ErpProfileSection, PortalPermissionCh
 export { CrmCustomerDashboard, CrmDashboardDialog } from './lib/crm-dashboard';
 export { PromotionComposerDialog } from './lib/promotions';
 export { customerCrmApi, erpCardApi, staffCrmApi, type ConnectCrmCapabilities } from './lib/crm-api';
-// "⚡ Biến thành…" + Hub "Liên kết từ chat" (W5): khung chat nhân viên và /customers tự gắn; xuất để nơi khác (trợ lý, khung chat nổi) dùng lại.
+// "⚡ Biến thành…" + Hub "Liên kết từ chat" (W5): khung chat nhân viên tự gắn; xuất để nơi khác (trợ lý, khung chat nổi) dùng lại.
 export { WorkDialog } from './lib/work/work-dialog';
 export { WorkHub } from './lib/work/work-hub';
 export { WorkTicketSection } from './lib/work/work-ticket';
@@ -51,7 +53,7 @@ export { GroupMemberTreeSheet, memberLine } from './lib/group-member-tree';
 export { GroupCalendarSheet, GroupEventCard, GroupEventCardView, GroupEventForm, groupEventIdOf } from './lib/group-events';
 export { ColleaguePendingNotice, ColleaguesSection } from './lib/colleagues-section';
 export { CustomerPlusMenuItems, useCustomerPlusMenu, type CustomerPlusMenuItem } from './lib/customer-plus-menu';
-export { GroupW3Sections, InviteGroupSettingsBox, StaffInviteTrace } from './lib/group-w3-sections';
+export { GroupW3Sections, InviteGroupSettingsBox, inviteTraceLine, StaffInvitePending, useStaffInviteTrace } from './lib/group-w3-sections';
 // Phần W0 (theo mẫu): hộp "Tạo tài khoản" (account/claim) — khe `claimAccountPanel` của vỏ cổng khách (W1).
 export { ClaimDialog } from './lib/customer-account';
 // Phần W7 (theo mẫu): vùng "Cá nhân" — khe `personalSpace` (PersonalSpace) và `friendsSection` (FriendsSection) của cổng khách (W1), trang mời / trang riêng `/ca-nhan`.

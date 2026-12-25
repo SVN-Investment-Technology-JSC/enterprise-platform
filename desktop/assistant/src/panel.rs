@@ -84,7 +84,7 @@ pub enum Tab {
     Reports,
     /// Thư (ứng dụng lõi `/mail` của web, trang nhúng `chat::MAIL_PAGE`): hộp thư công ty qua IMAP/SMTP. Chỉ hiện khi người dùng có quyền `mail.*` (hoặc quản trị).
     Mail,
-    /// Khách hàng (ứng dụng lõi `/customers` của web, SVN Connect, trang nhúng `chat::CUSTOMERS_PAGE`): trao đổi với khách ngoài. Chỉ hiện khi công ty bật
+    /// Khách hàng (ứng dụng lõi `/customers` của web, ERP Connect, trang nhúng `chat::CUSTOMERS_PAGE`): trao đổi với khách ngoài. Chỉ hiện khi công ty bật
     /// Connect và người dùng xem được hộp thư khách hoặc chat với khách của mình (`capabilities.enabled && (canView || canChat)`).
     Customers,
 }
@@ -283,7 +283,7 @@ pub struct Panel {
     pub reports: bool,
     /// Người này có ứng dụng Mail (script chèn báo: quản trị hoặc một quyền `mail.*`): hiện khu "Thư".
     pub mail: bool,
-    /// Người này dùng được Khách hàng (SVN Connect; script chèn báo theo `/api/platform/v1/connect/capabilities`): hiện khu "Khách hàng".
+    /// Người này dùng được Khách hàng (ERP Connect; script chèn báo theo `/api/platform/v1/connect/capabilities`): hiện khu "Khách hàng".
     pub customers: bool,
     /// Số hội thoại khách có tin CHƯA ĐỌC (huy hiệu của khu Khách hàng; script chèn hỏi `/api/platform/v1/connect/unread`). KHÔNG cộng vào huy hiệu của
     /// biểu tượng nổi: chat nội bộ (do trang chat báo) đã gồm tin khách của mình, cộng thêm sẽ đếm trùng.

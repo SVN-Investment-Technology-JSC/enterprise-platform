@@ -518,6 +518,24 @@ export interface ConnectScopeSettings {
   readonly customerAutoDeleteAllowed?: boolean;
   /** Cho khách "Xuất cuộc trò chuyện (PDF)". Migration core 0073; vắng = cho phép. */
   readonly customerExportAllowed?: boolean;
+  /**
+   * "Hạn link mời": hạn (giờ) của link cá nhân gửi khách (Mời khách, Gửi lại link) và link vào lại; `null` = không hết hạn (mặc định, khỏi phải gửi lại link cho khách).
+   * Chỉ nhận `null` hoặc một giá trị trong `CONNECT_INVITE_EXPIRY_HOURS_OPTIONS` (48 | 168 | 720). Migration core 0083; vắng = null. Cùng tên với ứng dụng di động.
+   */
+  readonly inviteExpiryHours?: number | null;
+}
+
+/** Các mức "Hạn link mời" có hạn của công ty (giờ): 48 giờ, 7 ngày, 30 ngày; ngoài ra là `null` = không hết hạn. */
+export const CONNECT_INVITE_EXPIRY_HOURS_OPTIONS: readonly number[] = [48, 168, 720];
+
+/** Link coi là "không hết hạn" khi hạn xa hơn mốc này (máy chủ đặt 100 năm vì cột `expires_at` bắt buộc có giá trị). */
+export const CONNECT_LINK_NO_EXPIRY_AFTER_MS = 10 * 365 * 24 * 3_600_000;
+
+/** `true` khi link không có hạn (vắng hạn — máy chủ cũ không trả — cũng coi như không hiện hạn). */
+export function connectLinkNeverExpires(expiresAt: string | null | undefined, now = Date.now()): boolean {
+  if (!expiresAt) return true;
+  const at = new Date(expiresAt).getTime();
+  return !Number.isFinite(at) || at - now > CONNECT_LINK_NO_EXPIRY_AFTER_MS;
 }
 
 /** Tab của màn "Khách hàng" (nhân viên). Trạng thái hiển thị: Chờ nhận = chưa ai phụ trách; Đang xử lý = có người phụ trách; Đã xong = `resolved`. */
@@ -584,6 +602,8 @@ export interface CreateCustomerResponse {
   readonly path: string;
   /** Mã mời gõ tay (vd. `ABC-7K2Q`, `connect-account.ts`) mở cùng lời mời này; null khi máy chủ chưa cấp được (chưa chạy migration 0072/platform 0036). */
   readonly shortCode?: string | null;
+  /** Hạn của link (ISO); không hết hạn thì là mốc rất xa (`connectLinkNeverExpires`). */
+  readonly expiresAt?: string;
 }
 
 export interface ResendLinkResponse {
@@ -591,16 +611,19 @@ export interface ResendLinkResponse {
   readonly path: string;
   /** Mã mời gõ tay (vd. `ABC-7K2Q`, `connect-account.ts`) mở cùng lời mời này; null khi máy chủ chưa cấp được (chưa chạy migration 0072/platform 0036). */
   readonly shortCode?: string | null;
+  /** Hạn của link mới (ISO); không hết hạn thì là mốc rất xa (`connectLinkNeverExpires`). */
+  readonly expiresAt?: string;
 }
 
 /**
- * "Cấp lại link vào" (`POST platform/v1/connect/customers/:id/reentry-link`, body `{ sendZalo?: boolean }`): link dùng MỘT lần, hết hạn sau 7 ngày, đưa thiết bị vào lại
+ * "Cấp lại link vào" (`POST platform/v1/connect/customers/:id/reentry-link`, body `{ sendZalo?: boolean }`): link dùng MỘT lần, hạn theo "Hạn link mời" (mặc định không hết hạn), đưa thiết bị vào lại
  * đúng tài khoản khách đã có (kể cả khách đã xác minh số). Cùng dạng link mời `/<mã-dn>/moi/<mã>` nên ứng dụng và cổng web mở như link mời. Cấp link mới thì link cũ chưa dùng hết hiệu lực.
  */
 export interface ReentryLinkResponse {
   readonly code: string;
   /** `/<mã-dn>/moi/<mã>` (ghép với `portalOrigin`). Mã gốc chỉ trả đúng một lần ở đây. */
   readonly path: string;
+  /** Hạn của link (ISO); không hết hạn thì là mốc rất xa (`connectLinkNeverExpires`). */
   readonly expiresAt: string;
   /** Đã gửi qua Zalo OA hay chưa (chỉ khi yêu cầu `sendZalo`). */
   readonly zalo: QuickInviteZalo;
@@ -702,7 +725,7 @@ export type QuickInviteZalo = 'sent' | 'off' | 'failed';
 export interface QuickInviteResponse {
   /**
    * `created`: khách mới; `relinked`: SĐT đã có (khách chưa vào) nên cấp link mới, link cũ hết hiệu lực; `reentry`: khách đã vào rồi: mở trò chuyện là nhắn được, kèm link
-   * "vào lại" dùng một lần (7 ngày) cho khách mất phiên/đổi máy, không tự gửi Zalo; `existing`: bản máy chủ cũ (không có link).
+   * "vào lại" dùng một lần cho khách mất phiên/đổi máy, không tự gửi Zalo; `existing`: bản máy chủ cũ (không có link).
    */
   readonly outcome: 'created' | 'relinked' | 'reentry' | 'existing';
   readonly conversationId: string;
@@ -712,6 +735,8 @@ export interface QuickInviteResponse {
   readonly zalo: QuickInviteZalo;
   /** Mã mời gõ tay (vd. `ABC-7K2Q`, `connect-account.ts`) mở cùng lời mời này; null khi máy chủ chưa cấp được (chưa chạy migration 0072/platform 0036). */
   readonly shortCode?: string | null;
+  /** Hạn của link vừa cấp (ISO); không hết hạn thì là mốc rất xa (`connectLinkNeverExpires`); null khi không có link. */
+  readonly expiresAt?: string | null;
 }
 
 /** Số hội thoại khách tối đa hiện trong danh sách chat nội bộ của một nhân viên (mới nhất trước). */
@@ -736,6 +761,8 @@ export interface ConnectStaffCapabilities {
   readonly canManageSharedInbox: boolean;
   /** Được đổi cấu hình Connect của công ty (quản trị). */
   readonly canConfigure: boolean;
+  /** Được "Đổi mã" QR công ty (thu hồi QR đã in): quản trị. Vắng (máy chủ cũ) thì dựa vào `canConfigure`. Xem QR công ty thì ai mời được khách cũng xem được. */
+  readonly canRotateCompanyLink?: boolean;
   /** Gửi link mời qua Zalo (OA đã cấu hình và có mẫu lời mời). */
   readonly canSendZalo: boolean;
   /** Gọi/họp với khách bằng link họp khách (cần tính năng họp bằng link của công ty). */

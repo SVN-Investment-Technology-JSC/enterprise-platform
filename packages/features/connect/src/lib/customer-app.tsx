@@ -13,7 +13,7 @@ import {
   isMutedNow,
   useDraftTexts,
 } from '@enterprise-platform/feature-chat';
-import { Download, Lock, LogIn, MessageCircle, MonitorSmartphone, Package, Plus, ShieldCheck, Smartphone, Users } from 'lucide-react';
+import { Download, LogIn, MessageCircle, MonitorSmartphone, Package, Plus, ShieldCheck, Smartphone, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { accountApi } from './account-settings-api';
 import { accountAuthApi, companyHomePath } from './account-auth-api';
@@ -216,7 +216,6 @@ function Home({ navigate, erpLoginUrl }: { navigate: (path: string) => void; erp
         <div className={ui.brand}>
           <span className={ui.logo}>SV</span>
           <h1>ERP Connect</h1>
-          <span className={ui.brandSub}>Mở link hoặc quét QR của doanh nghiệp để bắt đầu</span>
         </div>
         {known.length > 0 ? (
           <div className={ui.stack} style={{ textAlign: 'left' }}>
@@ -324,7 +323,7 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
           {device === 'desktop' ? (
             <div className={ui.desk}>
               {qr ? <img className={ui.deskQr} src={qr} alt="QR mở lời mời trên điện thoại" width={210} height={210} /> : <span className={ui.deskQr} aria-hidden="true" />}
-              <span className={ui.brandSub}>Quét bằng camera điện thoại để mở app {app.name}</span>
+              <span className={ui.brandSub}>Quét để mở trên điện thoại</span>
               <button type="button" className={`${ui.btn} ${ui.primary} ${ui.lg}`} onClick={() => setBrowser(true)}>Chat trên trình duyệt</button>
               {app.iosUrl || app.androidUrl ? (
                 <span className={`${ui.small} ${ui.muted}`} style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
@@ -340,12 +339,11 @@ function Invite({ tenantCode, invitationCode, navigate }: { tenantCode: string; 
               <div className={ui.stack}>
                 {store ? <a className={`${ui.btn} ${ui.primary} ${ui.lg}`} href={store} rel="noopener noreferrer"><Download size={17} /> Tải app {app.name}</a> : null}
                 {openApp ? <a className={`${ui.btn} ${ui.lg}`} href={openApp}><Smartphone size={17} /> Đã có app? Mở app</a> : null}
-                <button type="button" className={ui.link} onClick={() => setBrowser(true)}>Tiếp tục trên trình duyệt</button>
+                <button type="button" className={store || openApp ? ui.link : `${ui.btn} ${ui.primary} ${ui.lg}`} onClick={() => setBrowser(true)}>Tiếp tục trên trình duyệt</button>
               </div>
             </>
           )}
           <div className={ui.grow} />
-          <p className={ui.fine}><Lock size={12} /> Miễn phí · đăng nhập bằng số điện thoại và mật khẩu</p>
         </div>
       </Shell>
     );
@@ -766,7 +764,7 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
     <CxTopBar
       tile={space === 'personal' ? undefined : (companyTile ?? undefined)}
       title={space !== 'personal' && inCompany ? tenantName : t('shell.messages')}
-      subtitle={space === 'personal' ? t('shell.personal') : multi && !inCompany ? `${companies.length} ${t('shell.companies').toLowerCase()}` : 'ERP Connect'}
+      subtitle={space === 'personal' ? t('shell.personal') : multi && !inCompany ? `${companies.length} ${t('shell.companies').toLowerCase()}` : undefined}
       onBack={inCompany && multi ? () => navigate('/') : undefined}
       backLabel={t('shell.backToCompanies')}
       actions={plusMenu}
@@ -869,7 +867,7 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
       <div className={cxs.split}>
         <div className={cxs.splitList}>{content}</div>
         <div className={cxs.splitEmpty}>
-          <CxEmpty icon={<MessageCircle size={30} />} title={t('shell.pickCompanyTitle')}>{t('shell.pickCompanyHint')}</CxEmpty>
+          <CxEmpty icon={<MessageCircle size={30} />} title={t('shell.pickCompanyTitle')} />
         </div>
       </div>
     );
@@ -950,9 +948,7 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
             />
           ) : (
             <ChatThreadFrame label={t('shell.pickConversation')}>
-              <ChatThreadEmpty icon={<MessageCircle aria-hidden="true" />} title={list && list.length === 0 ? t('shell.emptyTitle') : t('shell.pickConversation')}>
-                {list && list.length === 0 ? t('shell.emptyHint', { name: tenantName }) : t('shell.pickConversationHint')}
-              </ChatThreadEmpty>
+              <ChatThreadEmpty icon={<MessageCircle aria-hidden="true" />} title={list && list.length === 0 ? t('shell.emptyTitle') : t('shell.pickConversation')} />
             </ChatThreadFrame>
           )}
         </ChatPageBody>
@@ -1000,7 +996,6 @@ function ApproveBox() {
     <div className={styles.vars}>
       <div className={styles.card}>
         <strong><ShieldCheck size={16} /> Đăng nhập máy khác</strong>
-        <p className={styles.err} style={{ padding: 0 }} role="note">Chỉ duyệt máy của chính bạn.</p>
         <label className={styles.field}><span>Gõ mã hiện trên máy mới</span><input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} maxLength={9} autoCapitalize="characters" autoComplete="off" /></label>
         {!info ? <button type="button" className={styles.btn} disabled={code.replace(/[^A-Z0-9]/g, '').length !== 8} onClick={() => void customerApi.pairingInfo(code).then(setInfo).catch((e: unknown) => setMessage(e instanceof Error ? e.message : 'Mã không đúng.'))}>Kiểm tra mã</button> : (
           <>

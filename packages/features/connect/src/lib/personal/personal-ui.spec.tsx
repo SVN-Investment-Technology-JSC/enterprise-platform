@@ -56,7 +56,7 @@ describe('W7 · vùng Cá nhân (mẫu màn 19)', () => {
     expect(screen.getByText('Sự kiện: Gặp mặt lớp 24/02')).toBeTruthy();
     expect(screen.getByText('9')).toBeTruthy();
     expect(screen.getByText('＋ Tạo nhóm / Mời bạn bè')).toBeTruthy();
-    expect(screen.getByText(CONNECT_PERSONAL_PRIVACY_NOTE)).toBeTruthy();
+    expect(screen.queryByText(CONNECT_PERSONAL_PRIVACY_NOTE)).toBeNull();
     // Thẻ cá nhân đi bằng Bearer, không cookie (không đè phiên doanh nghiệp).
     const homeCall = calls.find((c) => c.url.endsWith('/personal/home'));
     expect(homeCall?.headers.authorization).toBe('Bearer cx1.personal');

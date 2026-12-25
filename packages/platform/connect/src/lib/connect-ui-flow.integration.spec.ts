@@ -44,16 +44,29 @@ integration('ERP Connect: luồng màn Khách hàng làm lại (PostgreSQL tạm
   }
   const codeOf = (path: string) => path.split('/').pop() as string;
 
-  it('QR công ty cố định: luôn cùng một link, chỉ quản trị; "Đổi mã" thu hồi QR cũ', async () => {
+  it('QR công ty cố định: luôn cùng một link; người mời được khách XEM được (cùng link), chỉ quản trị "Đổi mã" (thu hồi QR cũ); không có quyền mời thì 403', async () => {
     const boss = await admin();
     const first = await h.staff.companyLink(boss, A().slug);
     expect(first.path).toMatch(new RegExp(`^/${A().slug}/chung/[A-Za-z0-9_-]{20,}$`));
     expect((await h.staff.companyLink(boss, A().slug)).path).toBe(first.path);
-    await rejects(h.staff.companyLink(await sales('Thường'), A().slug), 403);
+    const seller = await sales('Thường');
+    expect((await h.staff.companyLink(seller, A().slug)).path).toBe(first.path);
+    await rejects(h.staff.companyLink(seller, A().slug, true), 403);
+    await rejects(h.staff.companyLink(await A().newStaff('Chỉ xem hộp thư', [], ['connect.inbox.view']), A().slug), 403);
     const rotated = await h.staff.companyLink(boss, A().slug, true);
     expect(rotated.path).not.toBe(first.path);
     await rejects(enter(A(), codeOf(first.path), 'Khách cũ'), 404);
     const { principal } = await enter(A(), codeOf(rotated.path), 'Khách QR');
+    expect((await h.customers.list(principal)).items).toHaveLength(1);
+  });
+
+  it('QR công ty: người mời được khách mở lần đầu (công ty chưa có QR) thì tạo luôn; quản trị sau đó thấy đúng link đó, khách vào được', async () => {
+    const B = h.tenants.b;
+    const seller = await B.newStaff('Bán hàng B', [], ['connect.inbox.view', 'connect.invite.manage']);
+    const first = await h.staff.companyLink(seller, B.slug);
+    expect(first.path).toMatch(new RegExp(`^/${B.slug}/chung/`));
+    expect((await h.staff.companyLink(await B.newStaff('Quản trị B', [], ['tenant.manage']), B.slug)).path).toBe(first.path);
+    const { principal } = await enter(B, codeOf(first.path), 'Khách QR B');
     expect((await h.customers.list(principal)).items).toHaveLength(1);
   });
 

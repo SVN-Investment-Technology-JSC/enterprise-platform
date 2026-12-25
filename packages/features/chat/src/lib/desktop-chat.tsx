@@ -25,6 +25,7 @@ import { CallProvider } from './call/call-context';
 import { CallLayer } from './call/call-layer';
 import { ChatProvider, useChat, type ChatTab } from './chat-context';
 import { ChatContextMenuBridge } from './chat-context-menu-bridge';
+import { requestListSegment } from './chat-list-segment';
 import { ChatPanel } from './chat-panel';
 import { ReloadOnNewBuild } from './reload-on-new-build';
 import styles from './desktop-chat.module.scss';
@@ -189,7 +190,7 @@ function DesktopChatReady({
       <NotificationProvider
         toasts={false}
         // Trang này có CallProvider: báo máy chủ để cuộc gọi đến chỉ đổ chuông ở trợ lý, không ở các tab web (docs/internal-calls.md).
-        realtimeClient={host ? 'desktop-chat-calls' : undefined}
+        realtimeClient={host && !location.pane ? 'desktop-chat-calls' : undefined}
         onSessionRevoked={host ? onExpired : undefined}
       >
         <SessionKeepAlive />
@@ -201,6 +202,7 @@ function DesktopChatReady({
             visible={visible}
             pending={pending}
             onApplied={() => setPending(null)}
+            customers={location.customers}
           />
           <CallProvider me={me.userId}>
             <ChatPanel variant="page" tabs={!location.embed} />
@@ -223,14 +225,28 @@ function DesktopChatSync({
   visible,
   pending,
   onApplied,
+  customers,
 }: {
   readonly host: DesktopHost | null;
   readonly embed: boolean;
   readonly visible: boolean;
   readonly pending: DesktopChatTarget | null;
   readonly onApplied: () => void;
+  /** `?segment=customers[&conversation=]`: mở tab con Khách hàng, đúng hội thoại khách (một lần, khi nguồn khách đã gắn). */
+  readonly customers?: { readonly conversation?: string };
 }) {
   const { tab, setTab, activeId, setActiveId, activeWorkId, setActiveWorkId, unreadMessages, unreadWork, loaded, external } = useChat();
+  // Tab con Khách hàng từ tham số trang: chọn tab con ngay; hội thoại khách mở khi nguồn khách đã đăng ký (nguồn nạp sau trang).
+  const customersEntry = useRef(customers);
+  useEffect(() => {
+    if (customersEntry.current) requestListSegment('customers');
+  }, []);
+  useEffect(() => {
+    const entry = customersEntry.current;
+    if (!entry || !external.source) return;
+    customersEntry.current = undefined;
+    if (entry.conversation) external.open(entry.conversation);
+  }, [external]);
   const apply = useRef({ setTab, setActiveId, setActiveWorkId });
   apply.current = { setTab, setActiveId, setActiveWorkId };
 
@@ -257,9 +273,10 @@ function DesktopChatSync({
   // Thanh địa chỉ phản ánh đúng đoạn đang mở (tải lại cửa sổ vẫn về đúng chỗ); thay tại chỗ, không thêm lịch sử, không tải lại.
   useEffect(() => {
     if (pending) return;
-    const next = `${DESKTOP_CHAT_PATH}${chatSearch({ tab: desktopTab, ...(conversation ? { conversation } : {}), ...(work ? { work } : {}) }, embed)}`;
+    const customerOpen = desktopTab === 'internal' && !activeId && Boolean(external.activeId);
+    const next = `${DESKTOP_CHAT_PATH}${chatSearch({ tab: desktopTab, ...(conversation ? { conversation } : {}), ...(work ? { work } : {}) }, embed, customerOpen)}`;
     if (`${window.location.pathname}${window.location.search}` !== next) window.history.replaceState(window.history.state, '', next);
-  }, [conversation, desktopTab, embed, pending, work]);
+  }, [activeId, conversation, desktopTab, embed, external.activeId, pending, work]);
 
   // `ready` một lần khi danh sách đã tải; `unread` ngay sau đó và mỗi khi số đổi.
   const readySent = useRef(false);

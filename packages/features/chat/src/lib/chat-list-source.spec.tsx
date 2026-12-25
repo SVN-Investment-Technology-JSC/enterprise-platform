@@ -29,11 +29,11 @@ jest.mock('./thread-view', () => ({ ThreadView: ({ conversation }: { conversatio
 jest.mock('./conversation-list', () => {
   const { mergeChatRows: merge } = jest.requireActual('./chat-list-source') as typeof import('./chat-list-source');
   return {
-    ConversationList: ({ external }: { external?: { items: ChatListItem[]; onOpen: (id: string) => void; toolbar?: unknown; activeId: string | null } }) => {
+    ConversationList: ({ external }: { external?: { items: ChatListItem[]; onOpen: (id: string) => void; toolbar?: unknown; renderToolbar?: (items: readonly unknown[]) => unknown; activeId: string | null } }) => {
       const rows = merge(mockChat.value['conversations'] as ChatConversationView[], external?.items ?? []);
       return (
         <aside data-testid="conversation-list" data-active-external={external?.activeId ?? ''}>
-          {(external?.toolbar as never) ?? null}
+          {((external?.renderToolbar ? external.renderToolbar([]) : external?.toolbar) as never) ?? null}
           {rows.map((row) =>
             row.type === 'external' ? (
               <button key={row.item.id} type="button" onClick={() => external?.onOpen(row.item.id)}>
@@ -76,12 +76,25 @@ function chat(over: Record<string, unknown> = {}) {
 }
 
 describe('mergeChatRows: xếp chung hội thoại nội bộ và khách theo luật danh sách chat', () => {
-  it('cuộc chung đầu, rồi đã ghim, rồi tin mới nhất; cuộc chưa có tin xếp sau theo lúc tạo', () => {
+  it('cuộc chung đầu, rồi đã ghim, rồi mới nhất; hội thoại khách chưa có tin lấy lúc tạo (lúc mời) làm mốc', () => {
     const rows = mergeChatRows(
       [conv('company', { kind: 'company' }), conv('cu', { lastMessageAt: '2026-12-02T00:00:00.000Z' }), conv('ghim', { pinnedAt: '2026-12-01T00:00:00.000Z', lastMessageAt: '2026-11-01T00:00:00.000Z' })],
       [item('moi', { lastMessageAt: '2026-12-09T00:00:00.000Z' }), item('chua-tin', { createdAt: '2026-12-20T00:00:00.000Z' })],
     );
-    expect(rows.map((r) => (r.type === 'chat' ? r.conversation.id : `k:${r.item.id}`))).toEqual(['company', 'ghim', 'k:moi', 'cu', 'k:chua-tin']);
+    expect(rows.map((r) => (r.type === 'chat' ? r.conversation.id : `k:${r.item.id}`))).toEqual(['company', 'ghim', 'k:chua-tin', 'k:moi', 'cu']);
+  });
+
+  it('tab Khách hàng: khách chưa mở link mời (chưa có tin) xếp đúng theo lúc mời giữa các hội thoại có tin, không dồn xuống cuối', () => {
+    const rows = mergeChatRows(
+      [],
+      [
+        item('tho', { lastMessageAt: '2026-12-20T05:00:00.000Z' }),
+        item('moi-1619', { createdAt: '2026-12-24T09:19:00.000Z' }),
+        item('demo', { lastMessageAt: '2026-12-24T09:40:00.000Z' }),
+        item('moi-cu', { createdAt: '2026-12-22T03:00:00.000Z' }),
+      ],
+    );
+    expect(rows.map((r) => (r.type === 'external' ? r.item.id : ''))).toEqual(['demo', 'moi-1619', 'moi-cu', 'tho']);
   });
 
   it('đang tìm (byTime = false): giữ thứ tự xếp hạng nội bộ, khách nối sau; không có khách thì trả nguyên danh sách', () => {
@@ -159,7 +172,7 @@ describe('nguồn hội thoại ngoài (khách) trong khung chat: chưa đăng k
     };
     const list = screen.getByTestId('conversation-list');
     expect(list.textContent).toBe('+companyChị Mai Kháchnoi-bo');
-    expect(screen.getByRole('tab', { name: /Tin nhắn/ }).textContent).toBe('Tin nhắn5');
+    expect(screen.getByRole('tab', { name: /^Chat \d+$/ }).textContent).toBe('Chat5');
     fireEvent.click(screen.getByRole('button', { name: 'Mời khách' }));
     expect(reload).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: /Chị Mai/ }));

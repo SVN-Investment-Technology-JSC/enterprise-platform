@@ -102,7 +102,7 @@ describe('CustomerOrdersTab (mẫu màn 25–27)', () => {
     expect(await screen.findByText(/chưa gắn tài khoản của bạn với hồ sơ khách hàng/)).toBeTruthy();
   });
 
-  it('chi tiết: hộp trễ hạn, 4 tab, [Hỏi nhà máy] mở chat của đơn', async () => {
+  it('chi tiết: hộp trễ hạn, 4 tab, nút Hỏi nhà máy mở chat của đơn', async () => {
     const detail: ConnectOrderDetail = {
       ...summary(),
       timeline: [
@@ -120,7 +120,7 @@ describe('CustomerOrdersTab (mẫu màn 25–27)', () => {
     expect(screen.getByText(/Lý do: chờ phôi thép nhập về\. Phụ trách: Lan/)).toBeTruthy();
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Tiến độ', 'Hợp đồng', 'Chứng từ', 'Thanh toán']);
     expect(screen.getByText('✔ Xác nhận đơn · ◉ Đang thực hiện')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '[Hỏi nhà máy]' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Hỏi nhà máy' }));
     await waitFor(() => expect(onOpenConversation).toHaveBeenCalledWith('g9'));
     fireEvent.click(screen.getByRole('tab', { name: 'Thanh toán' }));
     expect(screen.getByText('Đã thanh toán 30% · Còn phải trả 84.000.000đ')).toBeTruthy();

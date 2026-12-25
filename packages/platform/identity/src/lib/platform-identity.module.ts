@@ -23,6 +23,11 @@ import { DesktopDevicesService } from './desktop-devices.js';
 import { TurnstileService } from './turnstile.service.js';
 import { GoogleDriveAppController } from './google-drive-app.controller.js';
 import { GoogleDriveAppService } from './google-drive-app.service.js';
+import { SystemMailSettingsService } from './system-mail-settings.js';
+import { RecoveryEmailController } from './recovery-email.controller.js';
+import { RecoveryEmailService } from './recovery-email.service.js';
+import { PasswordForgotController } from './password-forgot.controller.js';
+import { PasswordForgotService } from './password-forgot.service.js';
 
 function platformPool(name: string, max: number) {
   return createPostgresPool(process.env.PLATFORM_DATABASE_URL ?? 'postgresql://platform:platform@localhost:55432/platform', {
@@ -41,6 +46,8 @@ function platformPool(name: string, max: number) {
     PlatformMailController,
     DesktopDevicesController,
     GoogleDriveAppController,
+    RecoveryEmailController,
+    PasswordForgotController,
   ],
   providers: [PlatformIdentityService, TenantCoreAccess, {
     // Cloudflare Turnstile ở form đăng nhập, cấu hình bằng biến TURNSTILE_* (docs/turnstile.md).
@@ -113,9 +120,27 @@ function platformPool(name: string, max: number) {
     useFactory: (limits: TenantLimitsService, usage: TenantUsageService) =>
       new UsageOverviewService(platformPool('usage-overview-api', 2), limits, usage),
   }, {
-    // Thư hệ thống qua SMTP, cấu hình bằng biến SMTP_* (docs/smtp.md); chưa cấu hình thì chỗ gửi thư báo lỗi rõ ràng.
+    // Cấu hình thư hệ thống của Super admin (DB nền tảng; mật khẩu mã hoá bằng khoá con của MAIL_SECRET_KEY), không có thì biến SMTP_*.
+    provide: SystemMailSettingsService,
+    useFactory: () => new SystemMailSettingsService(platformPool('system-mail-api', 2)),
+  }, {
+    // Thư hệ thống qua SMTP (docs/smtp.md): đọc cấu hình động trước mỗi lần gửi nên Super admin lưu là có hiệu lực ngay.
+    // Chưa cấu hình thì chỗ gửi thư báo "Hệ thống chưa cấu hình email".
     provide: SmtpMailer,
-    useFactory: () => new SmtpMailer(),
+    inject: [SystemMailSettingsService],
+    useFactory: (settings: SystemMailSettingsService) => new SmtpMailer(() => settings.resolveConfig()),
+  }, {
+    // Email cá nhân (email khôi phục) của nhân viên: DB tenant qua pool giữ lâu của TenantCoreAccess; nhật ký ở DB nền tảng.
+    provide: RecoveryEmailService,
+    inject: [TenantCoreAccess, SmtpMailer],
+    useFactory: (access: TenantCoreAccess, mailer: SmtpMailer) =>
+      new RecoveryEmailService({ databases: access, platform: platformPool('recovery-email-api', 2), mailer }),
+  }, {
+    // Quên mật khẩu công khai: gửi mã tới email cá nhân đã xác nhận, đúng mã thì gửi mật khẩu mới và thu hồi mọi phiên.
+    provide: PasswordForgotService,
+    inject: [TenantCoreAccess, SmtpMailer],
+    useFactory: (access: TenantCoreAccess, mailer: SmtpMailer) =>
+      new PasswordForgotService({ databases: access, platform: platformPool('password-forgot-api', 3), mailer }),
   }],
   exports: [PlatformIdentityService, TenantCoreAccess, DesktopDevicesService, TenantLimitGate],
 })

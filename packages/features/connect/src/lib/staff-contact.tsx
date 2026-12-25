@@ -1,12 +1,13 @@
 'use client';
 
-import type { ConnectCompanyLink, ConnectScopeSettings, ConnectStaffCapabilities, ShareLevel, StaffCustomer } from '@enterprise-platform/contracts-connect';
+import { CONNECT_INVITE_EXPIRY_HOURS_OPTIONS, connectLinkNeverExpires, type ConnectCompanyLink, type ConnectScopeSettings, type ConnectStaffCapabilities, type ShareLevel, type StaffCustomer } from '@enterprise-platform/contracts-connect';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { Copy, Download, Globe, Lock, RefreshCw, Send, UserPlus, Users, X } from 'lucide-react';
 import QRCode from 'qrcode';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { staffApi } from './connect-api';
-import { Avatar, copyText, Dialog, Hint, localPhone, useQr } from './ui-parts';
+import { Avatar, copyText, Dialog, useQr } from './ui-parts';
+import { ConnectIcon } from './connect-icon';
 import { MessageSettingsSection } from './message-settings';
 import { StaffCallSettingsSection } from './meetings/staff-call-settings';
 import ui from './ui.module.css';
@@ -115,30 +116,26 @@ export function PersonPicker({ meId, title, multi = false, confirmLabel = 'Xác 
   );
 }
 
-/** Câu mời soạn sẵn (dán vào Zalo/tin nhắn). */
-export function inviteMessage(input: { customerName?: string | null; staffName?: string | null; tenantName: string; appName: string; link: string }): string {
-  const hello = input.customerName ? `Chào ${input.customerName}, ` : 'Chào anh/chị, ';
-  const who = input.staffName ? `${input.staffName} bên ${input.tenantName || 'chúng tôi'}` : input.tenantName || 'chúng tôi';
-  return `${hello}${who} mời anh/chị trò chuyện qua app ${input.appName}. Bấm link để mở (chưa có app thì tải miễn phí): ${input.link}`;
+/** Tên tệp ảnh QR tải về: "qr-anh-tho-khach-demo-abc-7k2q.png" (tên khách + mã mời, bỏ dấu). */
+export function qrFileName(...parts: ReadonlyArray<string | null | undefined>): string {
+  const slug = parts
+    .filter((p): p is string => Boolean(p && p.trim()))
+    .map((p) => fold(p).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''))
+    .filter(Boolean)
+    .join('-')
+    .slice(0, 60)
+    .replace(/-+$/, '');
+  return `qr-${slug || 'moi'}.png`;
 }
 
-/**
- * Gửi lời mời qua Zalo: điện thoại có bảng chia sẻ thì mở bảng chia sẻ (chọn Zalo); không có thì sao chép câu mời và mở Zalo tới đúng số khách (nếu biết số).
- */
-export async function shareToZalo(message: string, link: string, phone?: string | null): Promise<'shared' | 'copied' | 'failed'> {
-  const nav = typeof navigator === 'undefined' ? undefined : (navigator as Navigator & { share?: (data: ShareData) => Promise<void>; canShare?: (data: ShareData) => boolean });
-  const mobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  if (mobile && nav?.share) {
-    try {
-      await nav.share({ title: 'Lời mời trò chuyện', text: message, url: link });
-      return 'shared';
-    } catch (cause) {
-      if ((cause as { name?: string })?.name === 'AbortError') return 'shared';
-    }
-  }
-  const copied = await copyText(message);
-  if (phone && typeof window !== 'undefined') window.open(`https://zalo.me/${localPhone(phone)}`, '_blank', 'noopener,noreferrer');
-  return copied ? 'copied' : 'failed';
+/** Tải ảnh QR (PNG dữ liệu đang vẽ) về máy. */
+export function downloadQr(dataUrl: string, fileName: string): void {
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 }
 
 /** "Mã mời: ABC-7K2Q" (khách gõ ở ô "Nhập mã mời" của app/cổng khách) + nút sao chép; không có mã thì không hiện. */
@@ -152,75 +149,98 @@ export function ShortCodeLine({ code }: { code?: string | null }) {
   );
 }
 
-/** QR + "Gửi qua Zalo" + "Sao chép link" (+ mã mời gõ tay): dùng cho Mời khách và Gửi lại link. */
-export function LinkActions({ link, message, phone, shortCode }: { link: string; message: string; phone?: string | null; shortCode?: string | null }) {
+/** QR + mã mời + ô link + [Sao chép link] [Tải mã QR]: dùng cho Mời khách, Gửi lại link và Cấp lại link vào. */
+export function LinkActions({ link, shortCode, fileName }: { link: string; shortCode?: string | null; fileName: string }) {
   const qr = useQr(link);
   return (
     <div className={`${ui.stack} ${ui.center}`}>
-      {qr ? <img className={ui.qr} src={qr} alt="Mã QR lời mời" width={196} height={196} /> : <span className={ui.qr} aria-hidden="true" />}
-      <span className={ui.dialogSub}>Đưa khách quét bằng camera hoặc Zalo</span>
+      {qr ? <img className={ui.qr} src={qr} alt="Mã QR" width={196} height={196} /> : <span className={ui.qr} aria-hidden="true" />}
       <ShortCodeLine code={shortCode} />
-      <button type="button" className={`${ui.btn} ${ui.primary} ${ui.block}`} onClick={() => void shareToZalo(message, link, phone).then((r) => { if (r === 'copied') notify(phone ? 'Đã chép lời mời. Dán vào khung chat Zalo vừa mở.' : 'Đã chép lời mời. Dán vào Zalo để gửi.'); if (r === 'failed') notify('Không sao chép được. Hãy chép link bên dưới.', 'error'); })}>
-        <Send size={16} /> Gửi qua Zalo
-      </button>
-      <button type="button" className={`${ui.btn} ${ui.block}`} onClick={() => void copyText(link).then((ok) => notify(ok ? 'Đã sao chép link' : 'Không sao chép được', ok ? 'success' : 'error'))}>
-        <Copy size={16} /> Sao chép link
-      </button>
       <input className={ui.input} readOnly value={link.replace(/^https?:\/\//, '')} aria-label="Link" onFocus={(e) => e.currentTarget.select()} style={{ fontSize: 12, textAlign: 'center' }} />
+      <div className={ui.actions} style={{ width: '100%' }}>
+        <button type="button" className={`${ui.btn} ${ui.primary}`} onClick={() => void copyText(link).then((ok) => notify(ok ? 'Đã sao chép link' : 'Không sao chép được', ok ? 'success' : 'error'))}>
+          <ConnectIcon slot="connect.action.copy-link" icon={Copy} /> Sao chép link
+        </button>
+        <button type="button" className={ui.btn} disabled={!qr} onClick={() => { if (qr) downloadQr(qr, fileName); }}>
+          <ConnectIcon slot="connect.action.qr-download" icon={Download} /> Tải mã QR
+        </button>
+      </div>
     </div>
   );
 }
 
-/** "Gửi lại link": cấp link mới cho khách (thu hồi link cũ) rồi hiện QR + gửi. */
-export function ResendDialog({ customer, caps, meName, onClose }: { customer: StaffCustomer; caps: ConnectStaffCapabilities; meName?: string; onClose: () => void }) {
+/** "Gửi lại link": cấp link mới cho khách (thu hồi link cũ) rồi hiện QR + link. */
+export function ResendDialog({ customer, caps, onClose }: { customer: StaffCustomer; caps: ConnectStaffCapabilities; meName?: string; onClose: () => void }) {
   const [path, setPath] = useState<string>();
   const [shortCode, setShortCode] = useState<string | null>(null);
+  const [expiresAt, setExpiresAt] = useState<string>();
   const [error, setError] = useState<string>();
   useEffect(() => {
-    staffApi.resendLink(customer.id).then((r) => { setPath(r.path); setShortCode(r.shortCode ?? null); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tạo được link mới.'));
+    staffApi.resendLink(customer.id).then((r) => { setPath(r.path); setShortCode(r.shortCode ?? null); setExpiresAt(r.expiresAt); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tạo được link mới.'));
   }, [customer.id]);
   const link = path && caps.portalOrigin ? `${caps.portalOrigin}${path}` : undefined;
   return (
-    <Dialog label="Gửi lại link" onClose={onClose} head={<div style={{ flex: 1, minWidth: 0 }}><h2 style={{ margin: 0, fontSize: 17 }}>Link mới cho {customer.displayName}</h2><span className={ui.dialogSub}>Link mới, link cũ hết hiệu lực · mở được nhiều máy · 48 giờ</span></div>}>
+    <Dialog label="Gửi lại link" onClose={onClose} head={<LinkDialogHead title={`Link mới cho ${customer.displayName}`} subtitle={linkExpirySubtitle(expiresAt)} />}>
       {error ? <p className={ui.err} role="alert">{error}</p> : null}
-      {link ? <LinkActions link={link} shortCode={shortCode} phone={customer.phone} message={inviteMessage({ customerName: customer.displayName, staffName: meName, tenantName: caps.tenantName, appName: caps.app.name, link })} /> : !error ? <p className={ui.muted}>Đang tạo link…</p> : null}
+      {link ? <LinkActions link={link} shortCode={shortCode} fileName={qrFileName(customer.displayName, shortCode)} /> : !error ? <p className={ui.muted}>Đang tạo link…</p> : null}
     </Dialog>
   );
 }
 
 /**
- * "Cấp lại link vào": khách ĐÃ vào nhưng mất phiên/đổi máy/mất link cũ. Link dùng MỘT lần, 7 ngày, vào lại đúng tài khoản cũ (giữ lịch sử); cấp link mới thì link cũ chưa dùng
- * hết hiệu lực. Zalo OA đã cấu hình thì có nút gửi thẳng tới số của khách.
+ * Dòng phụ dưới tiêu đề hộp link: "Hết hạn sau 48 giờ / 7 ngày / 30 ngày" khi link có hạn; không hết hạn (mặc định của "Hạn link mời") thì không có dòng phụ.
  */
-export function ReentryDialog({ customer, caps, meName, onClose }: { customer: StaffCustomer; caps: ConnectStaffCapabilities; meName?: string; onClose: () => void }) {
+export function linkExpirySubtitle(expiresAt: string | null | undefined, now = Date.now()): string | null {
+  if (connectLinkNeverExpires(expiresAt, now)) return null;
+  const hours = Math.max(1, Math.round((new Date(expiresAt as string).getTime() - now) / 3_600_000));
+  return hours <= 48 ? `Hết hạn sau ${hours} giờ` : `Hết hạn sau ${Math.round(hours / 24)} ngày`;
+}
+
+/** Đầu hộp link: tiêu đề (hẹp thì xuống dòng theo từ, không đẩy rộng hộp) + hạn dùng (link không hết hạn thì không có dòng này). */
+export function LinkDialogHead({ title, subtitle }: { title: string; subtitle?: string | null }) {
+  return (
+    <div style={{ flex: 1, minWidth: 0 }}>
+      <h2 style={{ margin: 0, fontSize: 17, overflowWrap: 'anywhere' }}>{title}</h2>
+      {subtitle ? <span className={ui.dialogSub}>{subtitle}</span> : null}
+    </div>
+  );
+}
+
+/**
+ * "Cấp lại link vào": khách ĐÃ vào nhưng mất phiên/đổi máy/mất link cũ/quên mật khẩu. Link dùng MỘT lần (hạn theo "Hạn link mời"), vào lại đúng tài khoản cũ (giữ lịch sử); cấp link mới thì
+ * link cũ chưa dùng hết hiệu lực. Công ty bật gửi tự động (OA) thì có nút gửi thẳng tới số của khách.
+ */
+export function ReentryDialog({ customer, caps, onClose }: { customer: StaffCustomer; caps: ConnectStaffCapabilities; meName?: string; onClose: () => void }) {
   const [path, setPath] = useState<string>();
   const [shortCode, setShortCode] = useState<string | null>(null);
+  const [expiresAt, setExpiresAt] = useState<string>();
   const [error, setError] = useState<string>();
   const [sending, setSending] = useState(false);
   useEffect(() => {
-    staffApi.reentryLink(customer.id).then((r) => { setPath(r.path); setShortCode(r.shortCode ?? null); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tạo được link vào lại.'));
+    staffApi.reentryLink(customer.id).then((r) => { setPath(r.path); setShortCode(r.shortCode ?? null); setExpiresAt(r.expiresAt); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tạo được link vào lại.'));
   }, [customer.id]);
   const link = path && caps.portalOrigin ? `${caps.portalOrigin}${path}` : undefined;
-  const sendOa = () => {
+  const sendToPhone = () => {
     setSending(true);
-    // Gửi qua Zalo OA cấp một link MỚI (link đang hiện hết hiệu lực) rồi gửi đúng link đó tới số của khách.
+    // Gửi tự động cấp một link MỚI (link đang hiện hết hiệu lực) rồi gửi đúng link đó tới số của khách.
     staffApi
       .reentryLink(customer.id, true)
       .then((r) => {
         setPath(r.path);
         setShortCode(r.shortCode ?? null);
-        notify(r.zalo === 'sent' ? 'Đã gửi link vào lại qua Zalo.' : 'Zalo chưa gửi được. Hãy gửi link bằng cách khác.', r.zalo === 'sent' ? 'success' : 'error');
+        setExpiresAt(r.expiresAt);
+        notify(r.zalo === 'sent' ? 'Đã gửi link tới số của khách' : 'Chưa gửi được, hãy sao chép link', r.zalo === 'sent' ? 'success' : 'error');
       })
       .catch((cause: unknown) => notify(cause instanceof Error ? cause.message : 'Không gửi được.', 'error'))
       .finally(() => setSending(false));
   };
   return (
-    <Dialog label="Cấp lại link vào" onClose={onClose} head={<div style={{ flex: 1, minWidth: 0 }}><h2 style={{ margin: 0, fontSize: 17 }}>Link vào lại cho {customer.displayName}</h2><span className={ui.dialogSub}>Dùng 1 lần · 7 ngày · vào lại đúng tài khoản cũ</span></div>}>
+    <Dialog label="Cấp lại link vào" onClose={onClose} head={<LinkDialogHead title={`Link vào lại cho ${customer.displayName}`} subtitle={linkExpirySubtitle(expiresAt)} />}>
       {error ? <p className={ui.err} role="alert">{error}</p> : null}
-      {link ? <LinkActions link={link} shortCode={shortCode} phone={customer.phone} message={inviteMessage({ customerName: customer.displayName, staffName: meName, tenantName: caps.tenantName, appName: caps.app.name, link })} /> : !error ? <p className={ui.muted}>Đang tạo link…</p> : null}
+      {link ? <LinkActions link={link} shortCode={shortCode} fileName={qrFileName(customer.displayName, shortCode)} /> : !error ? <p className={ui.muted}>Đang tạo link…</p> : null}
       {link && caps.canSendZalo && customer.phone ? (
-        <button type="button" className={`${ui.btn} ${ui.sm}`} disabled={sending} onClick={sendOa} style={{ justifySelf: 'center' }}>
-          <Send size={14} /> {sending ? 'Đang gửi…' : 'Gửi bằng Zalo OA tới số của khách'}
+        <button type="button" className={`${ui.btn} ${ui.sm}`} disabled={sending} onClick={sendToPhone} style={{ justifySelf: 'center' }}>
+          <Send size={14} /> {sending ? 'Đang gửi…' : 'Gửi tới số của khách'}
         </button>
       ) : null}
     </Dialog>
@@ -326,12 +346,15 @@ async function printableQr(link: string, tenantName: string): Promise<string> {
   ctx.fillText(tenantName.slice(0, 36), 512, 1095, 960);
   ctx.fillStyle = '#5d6b7e';
   ctx.font = '36px system-ui, sans-serif';
-  ctx.fillText('Quét để trò chuyện qua app SVN ERP', 512, 1160, 960);
+  ctx.fillText('Quét để trò chuyện', 512, 1160, 960);
   return canvas.toDataURL('image/png');
 }
 
-/** QR CÔNG TY cố định (chỉ quản trị): xem, tải PNG để in, sao chép link, đổi mã. */
-function CompanyQr({ caps }: { caps: ConnectStaffCapabilities }) {
+/**
+ * QR / link CÔNG TY cố định (không hết hạn): ai mời được khách cũng xem, sao chép link, tải ảnh QR để in (kèm tên công ty); "Đổi mã" (thu hồi QR đã in) chỉ quản trị
+ * (`caps.canRotateCompanyLink`, máy chủ cũ thì `canConfigure`; máy chủ kiểm lại). Dùng ở hộp "Mời khách" (mục QR công ty) và Cài đặt Khách hàng.
+ */
+export function CompanyQrPanel({ caps }: { caps: Pick<ConnectStaffCapabilities, 'portalOrigin' | 'tenantName' | 'canConfigure' | 'canRotateCompanyLink'> }) {
   const [value, setValue] = useState<ConnectCompanyLink>();
   const [error, setError] = useState<string>();
   const [confirm, setConfirm] = useState(false);
@@ -340,30 +363,43 @@ function CompanyQr({ caps }: { caps: ConnectStaffCapabilities }) {
   }, []);
   const link = value && caps.portalOrigin ? `${caps.portalOrigin}${value.path}` : undefined;
   const qr = useQr(link);
+  if (error) return <p className={ui.err} role="alert">{error}</p>;
+  if (!link) return <p className={ui.muted}>Đang tải…</p>;
+  return (
+    <div className={`${ui.stack} ${ui.center}`} aria-label="QR công ty">
+      {qr ? <img className={ui.qr} src={qr} alt="QR công ty" width={196} height={196} /> : <span className={ui.qr} aria-hidden="true" />}
+      <ShortCodeLine code={value?.shortCode} />
+      <input className={ui.input} readOnly value={link.replace(/^https?:\/\//, '')} aria-label="Link công ty" onFocus={(e) => e.currentTarget.select()} style={{ fontSize: 12, textAlign: 'center' }} />
+      <div className={ui.actions} style={{ width: '100%' }}>
+        <button type="button" className={`${ui.btn} ${ui.primary}`} onClick={() => void copyText(link).then((ok) => notify(ok ? 'Đã sao chép link' : 'Không sao chép được', ok ? 'success' : 'error'))}>
+          <ConnectIcon slot="connect.action.copy-link" icon={Copy} /> Sao chép link
+        </button>
+        <button type="button" className={ui.btn} onClick={() => void printableQr(link, caps.tenantName).then((png) => downloadQr(png, qrFileName('cong-ty', caps.tenantName)))}>
+          <ConnectIcon slot="connect.action.qr-download" icon={Download} /> Tải mã QR
+        </button>
+      </div>
+      {(caps.canRotateCompanyLink ?? caps.canConfigure) && !confirm ? <button type="button" className={ui.link} onClick={() => setConfirm(true)}><RefreshCw size={14} aria-hidden="true" /> Đổi mã</button> : null}
+      {confirm ? (
+        <div className={ui.actions} role="group" aria-label="Đổi mã QR công ty" style={{ width: '100%', alignItems: 'center' }}>
+          <span className={ui.small}>QR đã in sẽ không dùng được nữa</span>
+          <button type="button" className={`${ui.btn} ${ui.sm} ${ui.primary}`} style={{ flex: 'none' }} onClick={() => void staffApi.rotateCompanyLink().then((v) => { setValue(v); setConfirm(false); notify('Đã đổi mã QR công ty'); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không đổi được.'))}>Đổi mã</button>
+          <button type="button" className={`${ui.btn} ${ui.sm}`} style={{ flex: 'none' }} onClick={() => setConfirm(false)}>Huỷ</button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Lựa chọn "Hạn link mời": `none` = không hết hạn (`inviteExpiryHours: null`), còn lại là số giờ (`CONNECT_INVITE_EXPIRY_HOURS_OPTIONS`). */
+const INVITE_EXPIRY_LABELS: Readonly<Record<number, string>> = { 48: '48 giờ', 168: '7 ngày', 720: '30 ngày' };
+const INVITE_EXPIRY_OPTIONS = [{ value: 'none', label: 'Không hết hạn' }, ...CONNECT_INVITE_EXPIRY_HOURS_OPTIONS.map((hours) => ({ value: String(hours), label: INVITE_EXPIRY_LABELS[hours] ?? `${hours} giờ` }))];
+
+/** Mục QR công ty trong Cài đặt Khách hàng. */
+function CompanyQr({ caps }: { caps: ConnectStaffCapabilities }) {
   return (
     <div className={ui.box}>
-      <div className={ui.boxHead}><span style={{ display: 'flex', gap: 4, alignItems: 'center' }}>QR công ty <Hint text="In lên danh thiếp, hồ sơ năng lực, website, quầy. Ai quét cũng vào mục Chờ nhận; người bấm Nhận là người phụ trách." /></span></div>
-      {error ? <p className={ui.err} role="alert">{error}</p> : null}
-      {link ? (
-        <div className={`${ui.stack} ${ui.center}`}>
-          {qr ? <img className={ui.qr} src={qr} alt="QR công ty" width={196} height={196} /> : <span className={ui.qr} aria-hidden="true" />}
-          <ShortCodeLine code={value?.shortCode} />
-          <div className={ui.actions} style={{ width: '100%' }}>
-            <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={() => void printableQr(link, caps.tenantName).then((png) => { const a = document.createElement('a'); a.href = png; a.download = 'qr-cong-ty.png'; a.click(); })}><Download size={14} /> Tải QR</button>
-            <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={() => void copyText(link).then((ok) => notify(ok ? 'Đã sao chép link' : 'Không sao chép được', ok ? 'success' : 'error'))}><Copy size={14} /> Link</button>
-            <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={() => setConfirm(true)}><RefreshCw size={14} /> Đổi mã</button>
-          </div>
-          {confirm ? (
-            <div className={ui.note} role="alertdialog" aria-label="Đổi mã QR công ty" style={{ textAlign: 'left', width: '100%' }}>
-              <span>QR đã in sẽ không dùng được nữa. Đổi mã?</span>
-              <div className={ui.actions}>
-                <button type="button" className={`${ui.btn} ${ui.sm} ${ui.primary}`} onClick={() => void staffApi.rotateCompanyLink().then((v) => { setValue(v); setConfirm(false); notify('Đã đổi mã QR công ty'); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không đổi được.'))}>Đổi mã</button>
-                <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={() => setConfirm(false)}>Huỷ</button>
-              </div>
-            </div>
-          ) : null}
-        </div>
-      ) : !error ? <p className={ui.muted}>Đang tải…</p> : null}
+      <div className={ui.boxHead}><span>QR công ty</span></div>
+      <CompanyQrPanel caps={caps} />
     </div>
   );
 }
@@ -384,7 +420,7 @@ export function SettingsDialog({ caps, onClose }: { caps: ConnectStaffCapabiliti
       {value ? (
         <>
           <div className={ui.box}>
-            <label className={ui.switchRow}><input type="checkbox" checked={value.welcomeEnabled} onChange={(e) => void save({ welcomeEnabled: e.target.checked, ...(e.target.checked && !welcome.trim() ? { welcomeMessage: 'Chào anh/chị, cảm ơn anh/chị đã liên hệ. Em sẽ phản hồi ngay ạ.' } : {}) }).then(() => { if (e.target.checked && !welcome.trim()) setWelcome('Chào anh/chị, cảm ơn anh/chị đã liên hệ. Em sẽ phản hồi ngay ạ.'); })} /> <b>Tin chào tự động</b> <Hint text="Gửi một lần khi khách vào lần đầu, dưới tên người phụ trách (khách quét QR công ty thì dưới tên công ty)." /></label>
+            <label className={ui.switchRow}><input type="checkbox" checked={value.welcomeEnabled} onChange={(e) => void save({ welcomeEnabled: e.target.checked, ...(e.target.checked && !welcome.trim() ? { welcomeMessage: 'Chào anh/chị, cảm ơn anh/chị đã liên hệ. Em sẽ phản hồi ngay ạ.' } : {}) }).then(() => { if (e.target.checked && !welcome.trim()) setWelcome('Chào anh/chị, cảm ơn anh/chị đã liên hệ. Em sẽ phản hồi ngay ạ.'); })} /> <b>Tin chào tự động</b></label>
             {value.welcomeEnabled ? (
               <>
                 <textarea className={ui.input} rows={3} maxLength={1000} aria-label="Nội dung tin chào" value={welcome} onChange={(e) => setWelcome(e.target.value)} />
@@ -395,7 +431,7 @@ export function SettingsDialog({ caps, onClose }: { caps: ConnectStaffCapabiliti
           <div className={ui.divider} />
           <div className={ui.box}>
             <label className={ui.field}>
-              <span className={ui.label}>Khách mới <Hint text="Mức chia sẻ mặc định của khách mới. Người mời là người phụ trách." /></span>
+              <span className={ui.label}>Khách mới</span>
               <SearchableSelect
                 options={(Object.keys(SHARE_LABELS) as ShareLevel[]).map((level) => ({ value: level, label: SHARE_LABELS[level].label }))}
                 value={value.defaultShareLevel}
@@ -405,13 +441,25 @@ export function SettingsDialog({ caps, onClose }: { caps: ConnectStaffCapabiliti
                 onChange={(level) => { if (level) void save({ defaultShareLevel: level as ShareLevel }); }}
               />
             </label>
-            <label className={ui.switchRow}><input type="checkbox" checked={value.ownersMayChangeShare} onChange={(e) => void save({ ownersMayChangeShare: e.target.checked })} /> Người phụ trách tự đổi mức chia sẻ <Hint text="Tắt: chỉ người quản lý hộp thư khách đổi được." /></label>
-            <label className={ui.switchRow}><input type="checkbox" checked={value.allowGroupDm} onChange={(e) => void save({ allowGroupDm: e.target.checked })} /> Nhắn riêng từ nhóm chung <Hint text="Thành viên một nhóm có khách được nhắn riêng với khách đó." /></label>
+            <label className={ui.field}>
+              <span className={ui.label}>Hạn link mời</span>
+              <SearchableSelect
+                name="inviteExpiryHours"
+                options={INVITE_EXPIRY_OPTIONS}
+                value={value.inviteExpiryHours ? String(value.inviteExpiryHours) : 'none'}
+                clearable={false}
+                searchInDropdown
+                hideDropdownSearch
+                onChange={(choice) => { if (choice) void save({ inviteExpiryHours: choice === 'none' ? null : Number(choice) }); }}
+              />
+            </label>
+            <label className={ui.switchRow}><input type="checkbox" checked={value.ownersMayChangeShare} onChange={(e) => void save({ ownersMayChangeShare: e.target.checked })} /> Người phụ trách tự đổi mức chia sẻ</label>
+            <label className={ui.switchRow}><input type="checkbox" checked={value.allowGroupDm} onChange={(e) => void save({ allowGroupDm: e.target.checked })} /> Nhắn riêng từ nhóm chung</label>
             <label className={ui.switchRow}><input type="checkbox" checked={value.notifyOwnerOnDm} onChange={(e) => void save({ notifyOwnerOnDm: e.target.checked })} /> Báo người phụ trách khi có người nhắn riêng</label>
-            <label className={ui.switchRow}><input type="checkbox" checked={value.customerPushPreview} onChange={(e) => void save({ customerPushPreview: e.target.checked })} /> Thông báo cho khách hiện nội dung tin <Hint text="Tắt: khách chỉ thấy có tin mới. Khách tự tắt được riêng." /></label>
+            <label className={ui.switchRow}><input type="checkbox" checked={value.customerPushPreview} onChange={(e) => void save({ customerPushPreview: e.target.checked })} /> Thông báo cho khách hiện nội dung tin</label>
             {/* Quyền riêng tư của khách (cổng khách › Tin nhắn & quyền riêng tư): công ty quyết khách được tự xoá tin / xuất PDF không. */}
-            <label className={ui.switchRow}><input type="checkbox" checked={value.customerAutoDeleteAllowed ?? true} onChange={(e) => void save({ customerAutoDeleteAllowed: e.target.checked })} /> Cho khách tự xoá tin nhắn <Hint text="Khách chọn tự xoá tin mình gửi sau 24 giờ / 7 ngày / 30 ngày. Hết hạn thì nhân viên chỉ thấy “Tin đã tự xoá”; dữ liệu vẫn lưu cho kiểm toán." /></label>
-            <label className={ui.switchRow}><input type="checkbox" checked={value.customerExportAllowed ?? true} onChange={(e) => void save({ customerExportAllowed: e.target.checked })} /> Cho khách xuất cuộc trò chuyện (PDF) <Hint text="Khách tải bản PDF những gì họ đang thấy trong một cuộc trò chuyện (không có ghi chú nội bộ)." /></label>
+            <label className={ui.switchRow}><input type="checkbox" checked={value.customerAutoDeleteAllowed ?? true} onChange={(e) => void save({ customerAutoDeleteAllowed: e.target.checked })} /> Cho khách tự xoá tin nhắn</label>
+            <label className={ui.switchRow}><input type="checkbox" checked={value.customerExportAllowed ?? true} onChange={(e) => void save({ customerExportAllowed: e.target.checked })} /> Cho khách xuất cuộc trò chuyện (PDF)</label>
           </div>
           <div className={ui.divider} />
           <MessageSettingsSection />

@@ -47,7 +47,7 @@ Khách (PWA, connect.svndts.com)                   Nhân viên (ERP web, /custom
 
 ## 3. Luồng
 
-1. **Mời** (nhân viên có `connect.invite.manage`): link cá nhân gắn tài khoản (tên/số biết trước, tên điền sẵn; GẮN THIẾT BỊ ĐẦU TIÊN: mở lại trên chính máy đó được, máy khác bị từ chối 409 và phải ghép QR hoặc nhân viên "Gửi lại link" thu hồi link cũ; hạn mặc định 48 giờ, đổi bằng `CONNECT_PERSONAL_LINK_HOURS` hoặc `expiresInHours`; nhân viên thấy "Link: chưa dùng / đã dùng trên <thiết bị>"), link/QR chung của công ty (tạo hội thoại MỚI vào hộp thư chung chưa phân công), link nhóm.
+1. **Mời** (nhân viên có `connect.invite.manage`): link cá nhân gắn tài khoản (tên/số biết trước, tên điền sẵn; GẮN THIẾT BỊ ĐẦU TIÊN: mở lại trên chính máy đó được, máy khác bị từ chối 409 và phải ghép QR hoặc nhân viên "Gửi lại link" thu hồi link cũ; hạn theo cài đặt "Hạn link mời" của công ty (mặc định KHÔNG hết hạn; 48 giờ / 7 ngày / 30 ngày; `GET|PUT settings` trường `inviteExpiryHours`: null | 48 | 168 | 720, cột `invite_link_hours` 0 = không hết hạn; migration core 0083) hoặc `expiresInHours` (tối đa 90 ngày); nhân viên thấy "Link: chưa dùng / đã dùng trên <thiết bị>"), link/QR chung của công ty (tạo hội thoại MỚI vào hộp thư chung chưa phân công), link nhóm.
    Mã gốc chỉ trả một lần; DB chỉ giữ băm; thu hồi/hết hạn/số lần dùng. Link: `<CONNECT_PORTAL_ORIGIN>/<mã-dn>/moi/<mã>` và `/<mã-dn>/nhom/<mã>`.
 2. **Vãng lai**: mở link → tên → `POST /api/connect/v1/guest/start` → thẻ tenant (`cx1`) + hội thoại riêng. Giới hạn tốc độ theo IP (Super admin), captcha Turnstile nếu cấu hình.
 3. **Xác minh số (tuỳ chọn, khi OA đã cấu hình)**: nâng cấp (`upgrade/request|verify`) giữ nguyên tài khoản và lịch sử, gắn vào danh tính; hoặc đăng nhập (`auth/otp/request|verify`) trên máy mới.
@@ -249,7 +249,7 @@ Biến môi trường cho kênh này: `WEB_PUSH_VAPID_PUBLIC_KEY`, `WEB_PUSH_VAP
 Hoãn (có lý do): **L1** bỏ mã nhân viên khỏi DTO khách (cảm xúc/ghim/nhắc tên) và seq theo hội thoại: mã nhân viên đã hiện ở `senderId` của chính tin nhân viên gửi và bộ đếm seq toàn tenant không lộ nội dung; đổi cần đổi hợp đồng với mobile, làm cùng đợt mobile. **L4** thu hẹp CSP: `img-src https:` và `connect-src https:` cần vì URL tệp ký trỏ tới kho đối tượng (máy chủ MinIO/S3) chưa biết cố định; `unsafe-inline` cho script do Next cần; thu hẹp khi có host kho cố định. **L5** khách bị chặn tạo lại tài khoản qua link chung: khách vãng lai không có danh tính ổn định (chỉ IP, đã có giới hạn tốc độ); khách đã xác minh số bị chặn theo danh tính.
 
 Biến môi trường mới (đợt giao diện 18/12): `CONNECT_ANDROID_SHA256` (web; vân tay app Android cho App Links của cổng khách, cách dấu phẩy; trống thì `assetlinks.json` trả `[]`), `CONNECT_APP_IOS_URL` thêm ở web (thanh "Mở trong app" của Safari; trống = app chính thức).
-Biến môi trường mới (đợt trước): `CONNECT_PERSONAL_LINK_HOURS` (api, mặc định 48), `CONNECT_OTP_MIN_RESPONSE_MS` (api, mặc định 1500 ở production), `CONNECT_MAX_FILE_MB` (đã có), `TURNSTILE_ENFORCE` (api; bật ở production).
+Biến môi trường mới (đợt trước): `CONNECT_OTP_MIN_RESPONSE_MS` (api, mặc định 1500 ở production), `CONNECT_MAX_FILE_MB` (đã có), `TURNSTILE_ENFORCE` (api; bật ở production).
 
 ### 4.4. Super admin (`/api/platform/v1/connect-admin`, chỉ web)
 

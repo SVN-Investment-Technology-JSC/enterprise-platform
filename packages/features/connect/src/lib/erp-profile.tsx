@@ -18,7 +18,7 @@ import { BarChart3 } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { erpCardApi, staffCrmApi, type ConnectCrmCapabilities } from './crm-api';
 import styles from './crm-staff.module.css';
-import { Dialog, Hint } from './ui-parts';
+import { Dialog } from './ui-parts';
 import ui from './ui.module.css';
 
 /** Ô chọn quyền của khách trong cổng (mẫu màn 5 "Quyền người được mời"): luôn có "Chỉ xem & chat"; "Phê duyệt chứng từ" kéo theo "Xem đơn hàng / hóa đơn". */
@@ -134,7 +134,7 @@ export function CrmLinkDialog({ customerId, view, onClose, onSaved }: { readonly
           </div>
         ) : null}
         <CrmCustomerPicker value={pick} onChange={setPick} />
-        <span className={ui.label}>Quyền người được mời <Hint text="Khách chỉ thấy đơn hàng, hợp đồng, chứng từ hướng ra khách của ĐÚNG khách hàng CRM này; không thấy giá vốn, ghi chú nội bộ." /></span>
+        <span className={ui.label}>Quyền người được mời</span>
         <PortalPermissionChecks value={permissions} onChange={setPermissions} />
         {error ? <p className={ui.err} role="alert">{error}</p> : null}
         <button type="button" className={`${ui.btn} ${ui.primary}`} disabled={busy || !pick.customer} onClick={() => void save()}>{busy ? 'Đang lưu…' : 'Gắn khách'}</button>
@@ -145,19 +145,22 @@ export function CrmLinkDialog({ customerId, view, onClose, onSaved }: { readonly
 
 /**
  * Khối "Hồ sơ ERP" ở cột thông tin khách (mẫu màn 7): KH0123 – Cty Minh Phát · Phụ trách · Công nợ · Đơn mở · Ticket/bảo hành, nút Bảng đơn hàng /
- * Gửi công nợ, đổi liên kết và quyền của khách. Khách chưa gắn: nút "Gắn khách hàng CRM" (người có quyền) kèm gợi ý theo SĐT.
+ * Gửi công nợ, đổi liên kết và quyền của khách. Khách chưa gắn: một dòng "Chưa gắn CRM" + nút "Gắn khách hàng CRM" (người có quyền).
+ * Không có gì để xem hay làm (công ty chưa bật CRM, hoặc khách chưa gắn mà mình không có quyền gắn) thì không chiếm khối: chỉ còn `fallback`.
  */
-export function ErpProfileSection({ customerId, conversationId, onOpenBoard, onChanged, extra }: {
+export function ErpProfileSection({ customerId, conversationId, onOpenBoard, onChanged, extra, fallback }: {
   readonly customerId: string;
   readonly conversationId: string;
   /** Mở bảng điều khiển đa đơn (màn 28) của khách hàng CRM. */
   readonly onOpenBoard?: (crmCustomerId: string) => void;
   readonly onChanged?: () => void;
-  /** Phần khác gắn vào CÙNG khối "Hồ sơ ERP" (W5: bản ghi từ chat + "Tạo ticket từ chat"; W6: lịch sử gọi). Công ty chưa bật CRM thì khối chỉ còn phần này. */
+  /** Phần khác gắn vào CÙNG khối khi khối có nội dung (W5: bản ghi từ chat + "Tạo ticket từ chat", dạng không khung). */
   readonly extra?: ReactNode;
+  /** Vẽ thay khối khi khối không có nội dung của mình (vd. mục ticket có khung riêng, tự ẩn khi trống). */
+  readonly fallback?: ReactNode;
 }) {
-  const [caps, setCaps] = useState<ConnectCrmCapabilities>();
-  const [view, setView] = useState<ConnectCrmLinkView>();
+  const [caps, setCaps] = useState<ConnectCrmCapabilities | null>();
+  const [view, setView] = useState<ConnectCrmLinkView | null>();
   const [profile, setProfile] = useState<ConnectErpProfile>();
   const [linking, setLinking] = useState(false);
   const [editingPermissions, setEditingPermissions] = useState(false);
@@ -169,16 +172,18 @@ export function ErpProfileSection({ customerId, conversationId, onOpenBoard, onC
     void staffCrmApi.link(customerId).then((next) => {
       setView(next);
       if (next.link && next.crmAvailable) void staffCrmApi.profile(next.link.crmCustomerId).then(setProfile).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không tải được hồ sơ ERP.'));
-    }).catch(() => setView(undefined));
+    }).catch(() => setView(null));
   }, [customerId]);
   useEffect(() => {
     setError(undefined);
     setSent(undefined);
-    void staffCrmApi.capabilities().then(setCaps).catch(() => setCaps(undefined));
+    void staffCrmApi.capabilities().then(setCaps).catch(() => setCaps(null));
     load();
   }, [load]);
 
-  if (!caps?.crmAvailable || !view) return extra ? <ChatInfoSection title="Hồ sơ ERP">{extra}</ChatInfoSection> : null;
+  // Đang tải: chưa vẽ gì (tránh nháy khối rồi mất).
+  if (caps === undefined || (caps?.crmAvailable && view === undefined)) return null;
+  if (!caps?.crmAvailable || !view || (!view.link && !view.canEdit)) return <>{fallback ?? null}</>;
   const link = view.link;
   const sendStatement = async () => {
     if (!link) return;
@@ -220,21 +225,19 @@ export function ErpProfileSection({ customerId, conversationId, onOpenBoard, onC
           ) : null}
           <div className={styles.buttons}>
             <button type="button" className={`${ui.btn} ${ui.sm} ${ui.primary}`} onClick={() => (onOpenBoard ? onOpenBoard(link.crmCustomerId) : window.location.assign(`/customers?crm=${encodeURIComponent(link.crmCustomerId)}`))}>Bảng đơn hàng</button>
-            {profile?.receivable ? <button type="button" className={`${ui.btn} ${ui.sm}`} title="Gửi thẻ đối chiếu công nợ tháng trước vào cuộc trò chuyện" onClick={() => void sendStatement()}><BarChart3 size={14} aria-hidden="true" /> Gửi công nợ</button> : null}
+            {profile?.receivable ? <button type="button" className={`${ui.btn} ${ui.sm}`} title="Gửi đối chiếu công nợ tháng trước" onClick={() => void sendStatement()}><BarChart3 size={14} aria-hidden="true" /> Gửi công nợ</button> : null}
             {view.canEdit ? <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={() => setEditingPermissions((v) => !v)}>{editingPermissions ? 'Xong' : 'Quyền khách'}</button> : null}
             {view.canEdit ? <button type="button" className={ui.link} onClick={() => setLinking(true)}>Đổi liên kết</button> : null}
           </div>
         </div>
-      ) : view.canEdit ? (
-        <div className={styles.profile}>
-          <span className={styles.small}>Khách chưa gắn với khách hàng CRM: khách chưa xem được đơn hàng, hợp đồng.</span>
-          {view.suggestions.length > 0 ? <span className={styles.small}>Gợi ý: {view.suggestions.map((s) => `${s.crmCustomerCode} – ${s.crmCustomerName}`).join('; ')}</span> : null}
-          <div className={styles.buttons}>
-            <button type="button" className={`${ui.btn} ${ui.sm} ${ui.primary}`} onClick={() => setLinking(true)}>Gắn khách hàng CRM</button>
-          </div>
-        </div>
       ) : (
-        <span className={styles.small}>Khách chưa gắn với khách hàng CRM.</span>
+        <div className={styles.profile}>
+          <div className={styles.kv} style={{ alignItems: 'center' }}>
+            <span>Chưa gắn CRM</span>
+            <button type="button" className={`${ui.btn} ${ui.sm}`} onClick={() => setLinking(true)}>Gắn khách hàng CRM</button>
+          </div>
+          {view.suggestions.length > 0 ? <span className={styles.small}>Gợi ý: {view.suggestions.map((s) => `${s.crmCustomerCode} – ${s.crmCustomerName}`).join('; ')}</span> : null}
+        </div>
       )}
       {sent ? <p className={`${ui.small} ${ui.okText}`} role="status">{sent}</p> : null}
       {error ? <p className={ui.err} role="alert">{error}</p> : null}

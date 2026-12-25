@@ -145,7 +145,7 @@ function SettingsPopover({ onClose, accountOnly = false }: { onClose: () => void
  * Khung chat: tiêu đề, thanh thông báo Windows, cột danh sách và cuộc đang mở.
  *
  * `variant="page"` là trang chat riêng (`/desktop/chat`, cửa sổ chat của trợ lý máy tính): chiếm trọn cửa sổ, không có tiêu đề nổi,
- * nút đóng/phóng to, phím Esc hay thanh xin quyền thông báo; hai tab mang tên "Tin nhắn" / "Chat công việc" (tab Tin nhắn có tab con Nội bộ | Khách hàng). `tabs={false}` ẩn
+ * nút đóng/phóng to, phím Esc hay thanh xin quyền thông báo; hai tab mang tên "Chat" / "Chat công việc" (tab Chat có tab con Nội bộ | Khách hàng). `tabs={false}` ẩn
  * luôn thanh tab (app vẽ tab của nó và đổi tab qua cầu nối), chỉ còn nội dung của tab đang chọn.
  */
 export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs = true }: { hidden?: boolean; variant?: 'floating' | 'page'; tabs?: boolean }) {
@@ -240,7 +240,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
         }}
       >
         <MessageCircle size={15} aria-hidden="true" />
-        Tin nhắn
+        Chat
         {messagesUnread > 0 ? <span className={styles.tabBadge}>{messagesUnread > 99 ? '99+' : messagesUnread}</span> : null}
       </button>
       <button
@@ -288,7 +288,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
       hidden={page ? undefined : hidden}
       style={!page && panelSize ? ({ '--chat-w': `${panelSize.w}px`, '--chat-h': `${panelSize.h}px` } as CSSProperties) : undefined}
       role={page ? 'main' : 'dialog'}
-      aria-label={page ? (assistantTab ? 'Trợ lý AI' : tab === 'work' ? 'Chat công việc' : 'Tin nhắn') : 'Cổng chat nội bộ'}
+      aria-label={page ? (assistantTab ? 'Trợ lý AI' : tab === 'work' ? 'Chat công việc' : 'Chat') : 'Chat'}
     >
       {page || expanded ? null : <PanelResizer onChange={setPanelSize} />}
       {page ? null : (
@@ -296,7 +296,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
         <span className={chatBrand.hasCustom ? `${styles.headerIcon} ${styles.headerIconFilled}` : styles.headerIcon} aria-hidden="true">
           <AppIcon slot="module.chat" fallback={MessageCircle} />
         </span>
-        <h2 className={styles.headerTitle}>Cổng chat nội bộ</h2>
+        <h2 className={styles.headerTitle}>Chat</h2>
         <span
           className={connected ? styles.connection : `${styles.connection} ${styles.connectionOff}`}
           title={connected ? 'Đang kết nối thời gian thực' : 'Mất kết nối thời gian thực, đang thử lại'}
@@ -364,10 +364,11 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
             external={
               listSource
                 ? {
-                    items: externalItems,
+                    items: segment === 'customers' ? (external.listItems ?? externalItems) : externalItems,
                     activeId: activeExternal,
+                    filter: listSource.Filter ? <listSource.Filter onChanged={reloadExternal} me={viewer} /> : undefined,
                     onOpen: openExternal,
-                    toolbar: listSource.Toolbar ? <listSource.Toolbar onOpen={openExternal} onChanged={reloadExternal} me={viewer} /> : undefined,
+                    renderToolbar: listSource.Toolbar ? (menuItems) => (listSource.Toolbar ? <listSource.Toolbar onOpen={openExternal} onChanged={reloadExternal} me={viewer} menuItems={menuItems} /> : null) : undefined,
                     actions: listSource.actions,
                     update: external.update,
                     onChanged: reloadExternal,
@@ -409,7 +410,6 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
             <div className={styles.empty}>
               <Headset aria-hidden="true" />
               <strong>Chọn một khách hàng</strong>
-              Hội thoại với khách hàng của bạn hiện ở cột bên trái.
             </div>
           </section>
         ) : (

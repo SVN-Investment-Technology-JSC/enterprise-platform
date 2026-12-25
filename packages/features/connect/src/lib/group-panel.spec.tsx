@@ -1,8 +1,8 @@
 /** @jest-environment jsdom */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { GroupPanel } from './group-panel';
+import { GroupPanel, memberMenuItems } from './group-panel';
 
-jest.mock('./staff-contact', () => ({ Hint: () => null }));
+jest.mock('./staff-contact', () => ({ PersonPicker: () => null }));
 
 const ME = 'me-1';
 const OTHER = 'cus-2';
@@ -46,7 +46,8 @@ describe('GroupPanel (nhóm nâng cao, dùng chung cho khách và nhân viên)',
     expect(screen.getByText('Khách Hai')).toBeTruthy();
     fireEvent.click(screen.getByLabelText('Duyệt Khách Xin Vào'));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/join-requests/cus-9/approve'))).toBe(true));
-    fireEvent.click(screen.getByText('Làm phó'));
+    fireEvent.click(screen.getByRole('button', { name: 'Tuỳ chọn cho Khách Hai' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Làm phó nhóm' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.url.endsWith('/members/cus-2/role') && c.body === JSON.stringify({ role: 'deputy' }))).toBe(true));
     fireEvent.click(screen.getByLabelText(/Thành viên gửi tin/));
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.url.endsWith('/group-settings') && c.body === JSON.stringify({ membersPost: false }))).toBe(true));
@@ -59,7 +60,7 @@ describe('GroupPanel (nhóm nâng cao, dùng chung cho khách và nhân viên)',
     expect(await screen.findByText('Họp mấy giờ?')).toBeTruthy();
     expect(screen.queryByText('Thiết lập')).toBeNull();
     expect(screen.queryByText(/Chờ duyệt/)).toBeNull();
-    expect(screen.queryByText('Làm phó')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Tuỳ chọn cho/ })).toBeNull();
     expect(screen.queryByLabelText('Ghi chú mới')).toBeNull();
     expect(screen.queryByLabelText('Câu hỏi bình chọn')).toBeNull();
     expect(screen.queryByLabelText('Đổi tên nhóm')).toBeNull();
@@ -76,7 +77,9 @@ describe('GroupPanel: nhân viên quản lý thành viên nhóm khách (manageMe
     render(<GroupPanel kind="staff" conversationId="g1" meId={ME} people={people} backend={backend} />);
     expect(await screen.findByText('Khách Hai')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Thêm khách/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /ra khỏi nhóm/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Tuỳ chọn cho Khách Hai' }));
+    await screen.findByRole('menu');
+    expect(screen.queryByRole('menuitem', { name: /ra khỏi nhóm/ })).toBeNull();
   });
 
   it('thêm khách: chỉ khách đang hoạt động chưa ở trong nhóm; xác nhận thì PATCH nhóm với addCustomerIds', async () => {
@@ -99,11 +102,60 @@ describe('GroupPanel: nhân viên quản lý thành viên nhóm khách (manageMe
     const calls = mockFetch(info());
     render(<GroupPanel kind="staff" conversationId="g1" meId={ME} people={people} backend={backend} manageMembers />);
     await screen.findByText('Khách Hai');
-    expect(screen.getAllByRole('button', { name: /ra khỏi nhóm/ })).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Mời Khách Hai ra khỏi nhóm' }));
+    // Chính mình (trưởng nhóm) không có nút ⋯.
+    expect(screen.queryByRole('button', { name: 'Tuỳ chọn cho Bạn' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Tuỳ chọn cho Khách Hai' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Mời ra khỏi nhóm' }));
     const dialog = await screen.findByRole('dialog');
     expect(calls.some((c) => c.method === 'PATCH')).toBe(false);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Mời ra' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.url.endsWith('/connect/groups/g1') && c.body === JSON.stringify({ removeMembers: [{ type: 'customer', id: OTHER }] }))).toBe(true));
+  });
+});
+
+describe('GroupPanel: mỗi thành viên một dòng + MỘT nút "⋯" mở menu', () => {
+  it('dòng thành viên: tên một dòng (có title để rê xem đủ), nhãn vai trò nhỏ; trưởng nhóm đứng đầu', async () => {
+    mockFetch(info());
+    render(<GroupPanel kind="staff" conversationId="g1" meId={ME} people={people} backend={backend} manageMembers />);
+    const list = await screen.findByRole('list', { name: 'Thành viên nhóm' });
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows.map((r) => r.querySelector('[title]')?.textContent)).toEqual(['Bạn', 'Khách Hai']);
+    expect(within(rows[0]).getByText('Trưởng nhóm')).toBeTruthy();
+    expect(within(rows[1]).getByText('Khách')).toBeTruthy();
+    expect(within(rows[1]).getByText('Khách Hai').getAttribute('title')).toBe('Khách Hai');
+    // Không còn nút chữ trên từng dòng.
+    expect(screen.queryByRole('button', { name: 'Làm phó' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Nhường trưởng' })).toBeNull();
+    expect(screen.queryByText('Mời ra')).toBeNull();
+  });
+
+  it('menu ⋯ của trưởng nhóm (có quyền quản lý, có nhắn riêng): Nhắn riêng, Làm phó, Nhường trưởng, Mời ra; Esc đóng; bấm mục thì chạy và đóng', async () => {
+    const calls = mockFetch(info());
+    const onMessage = jest.fn();
+    render(<GroupPanel kind="staff" conversationId="g1" meId={ME} people={people} backend={backend} manageMembers onMessage={onMessage} />);
+    const more = await screen.findByRole('button', { name: 'Tuỳ chọn cho Khách Hai' });
+    expect(more.getAttribute('aria-haspopup')).toBe('menu');
+    fireEvent.click(more);
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Nhắn riêng', 'Làm phó nhóm', 'Nhường trưởng nhóm', 'Mời ra khỏi nhóm']);
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    fireEvent.click(more);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Nhắn riêng' }));
+    expect(onMessage).toHaveBeenCalledWith(OTHER);
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    fireEvent.click(more);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Nhường trưởng nhóm' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/transfer-owner'))).toBe(true));
+  });
+
+  it('memberMenuItems: phó nhóm thì "Bỏ phó nhóm"; không phải trưởng nhóm thì không bổ nhiệm; mình và trưởng nhóm không bị mời ra', () => {
+    const noop = () => undefined;
+    const base = { meId: ME, isOwner: true, canRemove: true, canMessage: false, onRole: noop, onTransfer: noop, onRemove: noop, onMessage: noop };
+    const ids = (items: ReturnType<typeof memberMenuItems>) => items.map((i) => i.label);
+    expect(ids(memberMenuItems({ ...base, member: { userId: 'x', type: 'staff', role: 'deputy' } }))).toEqual(['Bỏ phó nhóm', 'Nhường trưởng nhóm', 'Mời ra khỏi nhóm']);
+    expect(ids(memberMenuItems({ ...base, isOwner: false, member: { userId: 'x', type: 'customer', role: 'member' } }))).toEqual(['Mời ra khỏi nhóm']);
+    expect(ids(memberMenuItems({ ...base, member: { userId: ME, type: 'staff', role: 'owner' } }))).toEqual([]);
+    expect(ids(memberMenuItems({ ...base, canRemove: false, isOwner: false, member: { userId: 'x', type: 'staff', role: 'member' } }))).toEqual([]);
   });
 });

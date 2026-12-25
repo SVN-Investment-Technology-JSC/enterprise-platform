@@ -42,7 +42,7 @@ function mockFetch(route: Route) {
 const member = (over: Partial<ConnectTreeMember>): ConnectTreeMember => ({ id: 'x', type: 'customer', displayName: 'X', role: 'member', founder: false, invitedBy: null, via: null, joinedAt: '2026-12-02T03:00:00.000Z', invitedCount: 0, ...over });
 
 describe('W3 · màn 5 "Mời đồng nghiệp"', () => {
-  it('như mẫu: QR + link, Sao chép link, Chia sẻ Zalo / Email, quyền chỉ cấp được quyền mình có, Hết hạn 24 giờ, Duyệt trước khi vào Bật; duyệt người chờ', async () => {
+  it('như mẫu: QR + link, Sao chép link, Chia sẻ, quyền chỉ cấp được quyền mình có, Hết hạn 24 giờ, Duyệt trước khi vào Bật; duyệt người chờ', async () => {
     const calls = mockFetch((url, method) => {
       if (url.endsWith('/colleague-invites/options')) return { allowed: true, reason: null, companyName: 'Minh Phát', tenantName: 'ABC Logistics', myPermissions: ['chat', 'orders.view'], expiryOptions: [{ hours: 24, label: '24 giờ' }, { hours: 168, label: '7 ngày' }], defaultHours: 24, approvalDefault: true, approvalRequired: false, maxUses: 50 };
       if (url.endsWith('/colleague-invites') && method === 'POST') return { invite: { id: 'inv-1', codeHint: 'abcd', shortCode: '9XQ-2LMA', permissions: ['chat'], requireApproval: true, expiresAt: '2026-12-24T03:00:00.000Z', maxUses: 10, usedCount: 0, state: 'active', createdAt: '2026-12-23T03:00:00.000Z' }, code: 'CODE', path: '/abc/moi/CODE', shareText: 'Hùng mời bạn' };
@@ -54,7 +54,7 @@ describe('W3 · màn 5 "Mời đồng nghiệp"', () => {
     expect(await screen.findByText('Minh Phát')).toBeTruthy();
     await waitFor(() => expect(screen.getByAltText('QR mời đồng nghiệp')).toBeTruthy());
     expect(screen.getByText('Sao chép link')).toBeTruthy();
-    expect(screen.getByText('Chia sẻ Zalo / Email')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Chia sẻ' })).toBeTruthy();
     expect(screen.getByText(/\/abc\/moi\/CODE/)).toBeTruthy();
     expect((screen.getByAltText('QR mời đồng nghiệp') as HTMLImageElement).src).toContain(encodeURIComponent('v=qr'));
     expect(screen.getByText('Mã mời:').textContent).toContain('9XQ-2LMA');
@@ -217,10 +217,10 @@ describe('W3 · Danh bạ › Đồng nghiệp', () => {
     mockFetch(() => ({ companyName: 'Minh Phát', canInvite: true, items: [{ id: 'c1', displayName: 'Anh Bình', relation: 'same_company', joinedAt: null }, { id: 'c2', displayName: 'Chị Hoa', relation: 'invited_by_me', joinedAt: null }] }));
     const onInvite = jest.fn();
     render(<ColleaguesSection onInvite={onInvite} />);
-    expect(await screen.findByText('Đồng nghiệp · Minh Phát')).toBeTruthy();
+    expect(await screen.findByText('Minh Phát')).toBeTruthy();
     expect(screen.getByText('Cùng công ty')).toBeTruthy();
     expect(screen.getByText('Bạn mời')).toBeTruthy();
-    fireEvent.click(screen.getByText('＋ Mời đồng nghiệp'));
+    fireEvent.click(screen.getByText('Mời đồng nghiệp'));
     expect(onInvite).toHaveBeenCalled();
   });
 });

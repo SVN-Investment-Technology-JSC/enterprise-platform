@@ -1213,11 +1213,12 @@ const MODULE_SLOTS: Readonly<Partial<Record<NotificationRecord['module'], AppIco
   chat: 'module.chat',
   calendar: 'module.calendar',
   mail: 'module.mail',
+  app: 'notification.app',
 };
 
 /** Nhóm có icon phân hệ (tự mang nền và bo góc) thì icon lấp đầy ô; còn lại là icon nhỏ trên nền màu theo nhóm. */
 const FILLED_MODULE_SLOTS: ReadonlySet<NotificationRecord['module']> = new Set([
-  'correspondence', 'chat', 'calendar', 'mail', 'procedure', 'workspace', 'hrm', 'finance', 'inventory', 'maintenance', 'social', 'crm',
+  'correspondence', 'chat', 'calendar', 'mail', 'procedure', 'workspace', 'hrm', 'finance', 'inventory', 'maintenance', 'social', 'crm', 'app',
 ]);
 
 function NotificationAvatar({
@@ -1256,7 +1257,7 @@ function moduleLabel(module: NotificationRecord['module']): string {
     social: 'Mạng nội bộ',
     crm: 'Kinh doanh',
     correspondence: 'Văn thư',
-    chat: 'Chat nội bộ',
+    chat: 'Chat',
     calendar: 'Lịch biểu',
     mail: 'Mail',
     app: 'Ứng dụng di động',

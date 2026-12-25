@@ -12,7 +12,7 @@ import {
   type ConnectInvitePhoneResponse,
   type ConnectPortalInfo,
 } from '@enterprise-platform/contracts-connect';
-import { ArrowLeft, Check, LogIn, LogOut, MonitorSmartphone } from 'lucide-react';
+import { ArrowLeft, LogIn, LogOut, MonitorSmartphone } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { accountAuthApi, ConnectAccountApiError } from './account-auth-api';
 import { accountApi } from './account-settings-api';
@@ -232,7 +232,7 @@ export function InviteAccountFlow({ info, invitation, tenantCode, invitationCode
   const sendOtp = () =>
     void run(async () => {
       const sent = await accountAuthApi.requestOtp({ tenantCode, invitationCode, ...phoneBody, ...(captcha ? { captchaToken: captcha } : {}) });
-      setOtp({ requestId: sent.requestId, code: '', sent: `Đã gửi mã tới ${checked?.phoneMasked ?? 'số của bạn'} qua Zalo.` });
+      setOtp({ requestId: sent.requestId, code: '', sent: `Đã gửi mã tới ${checked?.phoneMasked ?? 'số của bạn'}` });
     }, 'Không gửi được mã xác minh.');
 
   const register = (event: FormEvent) => {
@@ -309,7 +309,6 @@ export function InviteAccountFlow({ info, invitation, tenantCode, invitationCode
   if (step === 'reset') {
     return (
       <AccountScreen title="Đặt lại mật khẩu" onBack={() => go('login')}>
-        <p>Link này do <b>{info.tenantName}</b> cấp cho tài khoản của bạn. Đặt mật khẩu mới để vào chat; các máy khác đang đăng nhập sẽ bị đăng xuất.</p>
         {phoneLine}
         <form onSubmit={reset} noValidate>
           {passwordPair}
@@ -323,7 +322,6 @@ export function InviteAccountFlow({ info, invitation, tenantCode, invitationCode
   if (step === 'create') {
     return (
       <AccountScreen title={title} onBack={() => go('phone')}>
-        <p>Đặt mật khẩu cho tài khoản ERP Connect. Lần sau mở link (hoặc đăng nhập bằng số điện thoại) là vào thẳng.</p>
         {phoneLine}
         <form onSubmit={register} noValidate>
           {needName ? <input className={s.input} aria-label="Tên của bạn" placeholder="Tên của bạn" maxLength={80} autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} /> : <p className={s.mut}>Tên: <b>{prefilled}</b></p>}
@@ -331,7 +329,7 @@ export function InviteAccountFlow({ info, invitation, tenantCode, invitationCode
           {checked?.otpRequired ? (
             <div>
               <input className={s.input} aria-label="Mã xác minh" placeholder="Mã xác minh" inputMode="numeric" autoComplete="one-time-code" maxLength={8} value={otp.code} onChange={(e) => setOtp((o) => ({ ...o, code: e.target.value }))} />
-              <button type="button" className={s.link} onClick={sendOtp} disabled={busy}>{otp.requestId ? 'Gửi lại mã' : 'Gửi mã xác minh qua Zalo'}</button>
+              <button type="button" className={s.link} onClick={sendOtp} disabled={busy}>{otp.requestId ? 'Gửi lại mã' : 'Gửi mã xác minh'}</button>
               {otp.sent ? <p className={s.ok} role="status">{otp.sent}</p> : null}
             </div>
           ) : null}
@@ -356,7 +354,6 @@ export function InviteAccountFlow({ info, invitation, tenantCode, invitationCode
             {fixedPhone ? (
               <>
                 <input className={s.input} aria-label="Số điện thoại" value={fixedPhone} readOnly />
-                <p className={s.mut}>Số doanh nghiệp đã ghi cho bạn. Không đúng số của bạn? Nhờ doanh nghiệp gửi link mới.</p>
               </>
             ) : (
               <input className={s.input} aria-label="Số điện thoại" placeholder="Số điện thoại" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} autoFocus />
@@ -364,11 +361,6 @@ export function InviteAccountFlow({ info, invitation, tenantCode, invitationCode
             {errorBox}
             <button type="submit" className={s.btn} disabled={busy}>{fixedPhone ? 'Đúng số của tôi, tiếp tục' : 'Tiếp tục'}</button>
           </form>
-          <ul className={s.ticks}>
-            <li><Check size={13} aria-hidden="true" /> Tên &amp; công ty tự điền từ lời mời</li>
-            <li><Check size={13} aria-hidden="true" /> Đặt mật khẩu một lần, lần sau tự đăng nhập</li>
-            <li><Check size={13} aria-hidden="true" /> Khách chỉ thấy kênh của mình (phân quyền ERP)</li>
-          </ul>
         </>
       )}
     </AccountScreen>
@@ -520,7 +512,7 @@ export function ClaimForm({ displayName, onDone, intro }: { displayName: string;
   };
   return (
     <form onSubmit={submit} noValidate>
-      {intro ?? <p className={s.mut}>{mode === 'create' ? 'Lần sau đăng nhập bằng số điện thoại và mật khẩu, trên mọi máy, không cần link.' : 'Doanh nghiệp này sẽ hiện trong tài khoản của bạn.'}</p>}
+      {intro ?? null}
       <input className={s.input} aria-label="Số điện thoại" placeholder="Số điện thoại" inputMode="tel" autoComplete="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
       <input className={s.input} aria-label="Mật khẩu" placeholder={mode === 'create' ? `Mật khẩu (từ ${CONNECT_PASSWORD_MIN_LENGTH} ký tự)` : 'Mật khẩu'} type="password" autoComplete={mode === 'create' ? 'new-password' : 'current-password'} maxLength={CONNECT_PASSWORD_MAX_LENGTH} value={password} onChange={(e) => setPassword(e.target.value)} />
       {mode === 'create' ? (
@@ -558,7 +550,6 @@ export function ClaimGate({ tenantName, displayName, onDone, onLogout }: { tenan
       <ClaimForm
         displayName={displayName}
         onDone={onDone}
-        intro={<p className={s.mut}>ERP Connect nay cần tài khoản: xác nhận số điện thoại và đặt mật khẩu. Cuộc trò chuyện cũ của bạn vẫn giữ nguyên; lần sau trình duyệt tự đăng nhập.</p>}
       />
       <div className={s.grow} />
       <button type="button" className={s.link} onClick={onLogout}>Đăng xuất</button>
@@ -590,7 +581,6 @@ export function PasswordGate({ tenantName, onDone, onLogout }: { tenantName: str
   return (
     <AccountScreen title={PRODUCT}>
       <p className={s.lead}>Đặt mật khẩu để tiếp tục trò chuyện{tenantName ? <> với <b>{tenantName}</b></> : null}</p>
-      <p className={s.mut}>Tài khoản ERP Connect của bạn chưa có mật khẩu. Đặt mật khẩu một lần; cuộc trò chuyện vẫn giữ nguyên, lần sau trình duyệt tự đăng nhập.</p>
       <form onSubmit={submit} noValidate>
         <input className={s.input} aria-label="Mật khẩu" placeholder={`Mật khẩu (từ ${CONNECT_PASSWORD_MIN_LENGTH} ký tự)`} type="password" autoComplete="new-password" maxLength={CONNECT_PASSWORD_MAX_LENGTH} value={password} onChange={(e) => setPassword(e.target.value)} />
         <input className={s.input} aria-label="Nhập lại mật khẩu" placeholder="Nhập lại mật khẩu" type="password" autoComplete="new-password" maxLength={CONNECT_PASSWORD_MAX_LENGTH} value={confirm} onChange={(e) => setConfirm(e.target.value)} />

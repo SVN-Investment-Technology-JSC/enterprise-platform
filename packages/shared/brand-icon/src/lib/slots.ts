@@ -1,7 +1,12 @@
 import type { BrandSvgMode } from './api-types';
+import { APP_SHARED_SLOTS } from './app-slots';
+import { MOBILE_ICON_SLOTS, MOBILE_SLOT_GROUP, MOBILE_SLOT_PREFIX, mobileUsageOf } from './mobile-slots';
 
 /** Nhóm vị trí sử dụng icon trong toàn hệ thống. */
-export type IconSlotGroup = 'brand' | 'module' | 'nav' | 'custom' | (string & {});
+export type IconSlotGroup = 'brand' | 'module' | 'nav' | 'mobile' | 'custom' | (string & {});
+
+/** Nền tảng hiện vị trí icon: web, ứng dụng di động, hay cả hai. */
+export type SlotPlatform = 'web' | 'mobile';
 
 export interface IconSlotMeta {
   readonly id: string;
@@ -13,6 +18,8 @@ export interface IconSlotMeta {
   readonly recommendedSize: number;
   /** Đánh dấu vị trí do người dùng tự tạo; false hoặc undefined là vị trí hệ thống cố định. */
   readonly isCustom?: boolean;
+  /** Chỉ vị trí có sẵn của mobile (`mobile.*`): `['mobile']`. Vắng là vị trí web; xem `slotPlatforms`. */
+  readonly platforms?: readonly SlotPlatform[];
   /** Chỉ vị trí có sẵn: các trường quản trị viên đã sửa so với mặc định trong code (rỗng hoặc vắng là chưa sửa). */
   readonly overriddenFields?: readonly SlotOverrideField[];
   /** Chỉ vị trí có sẵn đã sửa: giá trị mặc định trong code của đúng các trường đã sửa, để hiện và khôi phục. */
@@ -623,6 +630,15 @@ export const ICON_SLOTS = [
     recommendedSize: 36,
   },
   {
+    id: 'notification.app',
+    group: 'notification',
+    label: 'Thông báo: Ứng dụng di động',
+    description:
+      'Ô icon bên trái mỗi thông báo thuộc nhóm \'Ứng dụng di động\' (cập nhật ứng dụng) trong chuông thông báo (icon mang nền và bo góc riêng, chưa gán thì giữ icon cũ).',
+    colorMode: 'brand',
+    recommendedSize: 36,
+  },
+  {
     id: 'sidebar.correspondence.archive',
     group: 'sidebar',
     label: 'Kho lưu trữ (menu Công văn)',
@@ -1099,6 +1115,382 @@ export const ICON_SLOTS = [
     colorMode: 'mono',
     recommendedSize: 18,
   },
+
+  // ERP Connect (khách hàng): vị trí dùng CHUNG web, mobile, trợ lý (danh sách ở ERP-local, mã giữ nguyên). Chưa gán thì hiện icon Lucide mặc định ghi ở mô tả.
+  {
+    id: 'connect.inbox.mine',
+    group: 'connect',
+    label: 'Khách · Của tôi',
+    description: 'Mặc định: user.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.inbox.waiting',
+    group: 'connect',
+    label: 'Khách · Chờ nhận',
+    description: 'Mặc định: inbox.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.inbox.all',
+    group: 'connect',
+    label: 'Khách · Tất cả',
+    description: 'Mặc định: users.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.inbox.done',
+    group: 'connect',
+    label: 'Khách · Đã xong',
+    description: 'Mặc định: check-circle.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.action.invite',
+    group: 'connect',
+    label: 'Mời khách',
+    description: 'Mặc định: user-plus.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.action.done',
+    group: 'connect',
+    label: 'Xong',
+    description: 'Mặc định: check.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.action.handover',
+    group: 'connect',
+    label: 'Giao trao đổi',
+    description: 'Mặc định: user-round-plus.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.action.transfer',
+    group: 'connect',
+    label: 'Chuyển phụ trách',
+    description: 'Mặc định: arrow-left-right.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.action.create-group',
+    group: 'connect',
+    label: 'Tạo nhóm',
+    description: 'Mặc định: users-round.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.action.relink',
+    group: 'connect',
+    label: 'Cấp lại link',
+    description: 'Mặc định: key-round.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.action.qr-download',
+    group: 'connect',
+    label: 'Tải mã QR',
+    description: 'Mặc định: download.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.action.company-qr',
+    group: 'connect',
+    label: 'QR công ty',
+    description: 'Mặc định: qr-code.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.action.copy-link',
+    group: 'connect',
+    label: 'Sao chép link',
+    description: 'Mặc định: copy.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.profile.erp',
+    group: 'connect',
+    label: 'Hồ sơ ERP',
+    description: 'Mặc định: briefcase-business.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.profile.call-history',
+    group: 'connect',
+    label: 'Lịch sử gọi',
+    description: 'Mặc định: phone.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.group.company',
+    group: 'connect',
+    label: 'Nhóm chung công ty',
+    description: 'Mặc định: building-2.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.member.menu',
+    group: 'connect',
+    label: 'Thao tác thành viên',
+    description: 'Mặc định: more-horizontal.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.tab.chat',
+    group: 'connect',
+    label: 'Khách · Chat',
+    description: 'Mặc định: message-circle.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.tab.orders',
+    group: 'connect',
+    label: 'Khách · Đơn hàng',
+    description: 'Mặc định: package.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.tab.contacts',
+    group: 'connect',
+    label: 'Khách · Danh bạ',
+    description: 'Mặc định: users.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.tab.settings',
+    group: 'connect',
+    label: 'Khách · Cài đặt',
+    description: 'Mặc định: settings.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.space.work',
+    group: 'connect',
+    label: 'Khách · Công việc',
+    description: 'Mặc định: briefcase.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.space.personal',
+    group: 'connect',
+    label: 'Khách · Cá nhân',
+    description: 'Mặc định: users.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.call',
+    group: 'connect',
+    label: 'Khách · Gọi thoại',
+    description: 'Mặc định: phone.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.video',
+    group: 'connect',
+    label: 'Khách · Gọi video',
+    description: 'Mặc định: video.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.settings.profile',
+    group: 'connect',
+    label: 'Khách · Cài đặt · Hồ sơ cá nhân',
+    description: 'Mặc định: user.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.settings.security',
+    group: 'connect',
+    label: 'Khách · Cài đặt · Bảo mật & mật khẩu',
+    description: 'Mặc định: lock.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.settings.privacy',
+    group: 'connect',
+    label: 'Khách · Cài đặt · Tin nhắn & quyền riêng tư',
+    description: 'Mặc định: shield-check.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.settings.calls',
+    group: 'connect',
+    label: 'Khách · Cài đặt · Cuộc gọi & họp',
+    description: 'Mặc định: phone.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.settings.notify',
+    group: 'connect',
+    label: 'Khách · Cài đặt · Thông báo',
+    description: 'Mặc định: bell.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.settings.storage',
+    group: 'connect',
+    label: 'Khách · Cài đặt · Dung lượng & lưu trữ',
+    description: 'Mặc định: hard-drive.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.settings.language',
+    group: 'connect',
+    label: 'Khách · Cài đặt · Ngôn ngữ',
+    description: 'Mặc định: globe.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.settings.terms',
+    group: 'connect',
+    label: 'Khách · Cài đặt · Điều khoản',
+    description: 'Mặc định: file-text.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.settings.methods',
+    group: 'connect',
+    label: 'Khách · Cài đặt · Cách đăng nhập',
+    description: 'Mặc định: key-round.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.settings.delete',
+    group: 'connect',
+    label: 'Khách · Cài đặt · Xoá tài khoản',
+    description: 'Mặc định: trash-2.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.settings.claim',
+    group: 'connect',
+    label: 'Khách · Cài đặt · Tạo tài khoản',
+    description: 'Mặc định: user-plus.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.portal.settings.companies',
+    group: 'connect',
+    label: 'Khách · Cài đặt · Doanh nghiệp khác',
+    description: 'Mặc định: building-2.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.card.order',
+    group: 'connect',
+    label: 'Thẻ đơn hàng',
+    description: 'Mặc định: package.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.card.contract',
+    group: 'connect',
+    label: 'Thẻ hợp đồng',
+    description: 'Mặc định: file-text.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.card.payment-term',
+    group: 'connect',
+    label: 'Thẻ đợt thanh toán',
+    description: 'Mặc định: receipt.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.card.warranty',
+    group: 'connect',
+    label: 'Thẻ bảo hành',
+    description: 'Mặc định: wrench.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.card.promotion',
+    group: 'connect',
+    label: 'Thẻ khuyến mãi',
+    description: 'Mặc định: gift.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.card.receivable',
+    group: 'connect',
+    label: 'Thẻ công nợ',
+    description: 'Mặc định: bar-chart-3.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.card.project',
+    group: 'connect',
+    label: 'Thẻ dự án',
+    description: 'Mặc định: folder.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.card.task',
+    group: 'connect',
+    label: 'Thẻ công việc',
+    description: 'Mặc định: check-circle.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'connect.card.incident',
+    group: 'connect',
+    label: 'Thẻ sự cố',
+    description: 'Mặc định: headphones.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  // Dùng chung web + mobile bổ sung khi rà app mobile: Tài khoản & đăng nhập, Chat, Gọi & họp, Lịch biểu, Thông báo, Quản trị,
+  // Thành phần chung, ERP Connect (danh sách ở app-slots.ts)
+  ...APP_SHARED_SLOTS,
+
+  // Ứng dụng di động: vị trí chỉ có trên mobile (danh sách ở mobile-slots.ts)
+  ...MOBILE_ICON_SLOTS,
 ] as const;
 
 export type BuiltInSlotId = (typeof ICON_SLOTS)[number]['id'];
@@ -1112,6 +1504,15 @@ export const SLOT_GROUP_LABELS: Record<string, string> = {
   shell: 'Khung điều hướng',
   dashboard: 'Thẻ bảng điều khiển',
   sidebar: 'Menu phân hệ',
+  connect: 'ERP Connect',
+  notification: 'Thông báo',
+  account: 'Tài khoản & đăng nhập',
+  chat: 'Chat',
+  call: 'Gọi & họp',
+  calendar: 'Lịch biểu',
+  admin: 'Quản trị người dùng & tổ chức',
+  common: 'Thành phần chung',
+  [MOBILE_SLOT_GROUP]: 'Ứng dụng di động',
   custom: 'Tùy chỉnh',
 };
 
@@ -1124,6 +1525,15 @@ export const BUILT_IN_SLOT_GROUPS: readonly { readonly key: string; readonly lab
   { key: 'shell', label: SLOT_GROUP_LABELS.shell },
   { key: 'dashboard', label: SLOT_GROUP_LABELS.dashboard },
   { key: 'sidebar', label: SLOT_GROUP_LABELS.sidebar },
+  { key: 'connect', label: SLOT_GROUP_LABELS.connect },
+  { key: 'notification', label: SLOT_GROUP_LABELS.notification },
+  { key: 'account', label: SLOT_GROUP_LABELS.account },
+  { key: 'chat', label: SLOT_GROUP_LABELS.chat },
+  { key: 'call', label: SLOT_GROUP_LABELS.call },
+  { key: 'calendar', label: SLOT_GROUP_LABELS.calendar },
+  { key: 'admin', label: SLOT_GROUP_LABELS.admin },
+  { key: 'common', label: SLOT_GROUP_LABELS.common },
+  { key: MOBILE_SLOT_GROUP, label: SLOT_GROUP_LABELS[MOBILE_SLOT_GROUP] },
   { key: 'custom', label: SLOT_GROUP_LABELS.custom },
 ];
 
@@ -1147,6 +1557,25 @@ export function isIconSlotId(value: string): value is IconSlotId {
 
 export function getIconSlotMeta(slot: string): IconSlotMeta | undefined {
   return SLOT_BY_ID.get(slot);
+}
+
+/**
+ * Nền tảng hiện vị trí: vị trí có sẵn của mobile chỉ có `mobile`; vị trí web mà mobile dùng lại (MOBILE_SHARED_SLOTS) có cả
+ * `web` và `mobile`; còn lại (kể cả vị trí tùy chỉnh) chỉ `web`. Theo mã vị trí, không theo nhóm (nhóm quản trị sửa được).
+ */
+export function slotPlatforms(slot: Pick<IconSlotMeta, 'id' | 'isCustom'>): readonly SlotPlatform[] {
+  if (slot.isCustom) return WEB_ONLY;
+  const builtIn = SLOT_BY_ID.get(slot.id);
+  if (builtIn?.platforms) return builtIn.platforms;
+  return mobileUsageOf(slot.id) !== undefined ? WEB_AND_MOBILE : WEB_ONLY;
+}
+
+const WEB_ONLY: readonly SlotPlatform[] = ['web'];
+const WEB_AND_MOBILE: readonly SlotPlatform[] = ['web', 'mobile'];
+
+/** Mã vị trí tùy chỉnh không được bắt đầu bằng tiền tố dành cho vị trí mobile có sẵn. */
+export function isReservedMobileSlotId(id: string): boolean {
+  return id.startsWith(MOBILE_SLOT_PREFIX);
 }
 
 const MODULE_KEY_TO_SLOT: Record<string, IconSlotId> = {

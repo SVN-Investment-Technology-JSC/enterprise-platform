@@ -2,6 +2,7 @@
 
 import { CONNECT_CUSTOMER_TABS, type ConnectAccountCompany, type ConnectCustomerSpace, type ConnectCustomerTab } from '@enterprise-platform/contracts-connect';
 import { Briefcase, ChevronLeft, MessageCircle, Package, Search, Settings, Users, type LucideIcon } from 'lucide-react';
+import { ConnectIcon } from './connect-icon';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useCxThemeRoot } from './customer-theme';
 import { useCxT, type CxKey } from './customer-i18n';
@@ -42,6 +43,8 @@ export function brandTile(accent: string | null | undefined): CSSProperties | un
 }
 
 const TAB_ICONS: Readonly<Record<ConnectCustomerTab, LucideIcon>> = { chat: MessageCircle, orders: Package, contacts: Users, settings: Settings };
+/** Vị trí icon của tab cổng khách (nhóm "ERP Connect" trong trang quản lý icon). */
+const TAB_SLOTS: Readonly<Record<ConnectCustomerTab, string>> = { chat: 'connect.portal.tab.chat', orders: 'connect.portal.tab.orders', contacts: 'connect.portal.tab.contacts', settings: 'connect.portal.tab.settings' };
 const TAB_KEYS: Readonly<Record<ConnectCustomerTab, CxKey>> = { chat: 'tab.chat', orders: 'tab.orders', contacts: 'tab.contacts', settings: 'tab.settings' };
 
 /**
@@ -59,7 +62,7 @@ export function CustomerShellFrame({ tab, onTab, threadOpen, unread, personal, l
           const TabIcon = TAB_ICONS[key];
           return (
             <button key={key} type="button" className={s.navItem} aria-current={tab === key ? 'page' : undefined} onClick={() => onTab(key)}>
-              <span className={s.navIcon} aria-hidden="true"><TabIcon size={20} /></span>
+              <span className={s.navIcon} aria-hidden="true"><ConnectIcon slot={TAB_SLOTS[key]} icon={TabIcon} size={20} /></span>
               {key === 'chat' && unread > 0 ? <span className={s.navBadge} aria-hidden="true">{unread > 99 ? '99+' : unread}</span> : null}
               <span className={s.navLabel}>{t(TAB_KEYS[key])}</span>
             </button>
@@ -137,8 +140,8 @@ export function CxChatTools({ query, onQuery, space, onSpace }: { query: string;
         <input className={s.search} type="text" inputMode="search" enterKeyHint="search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder={t('shell.search')} aria-label={t('shell.searchLabel')} autoComplete="off" />
       </label>
       <div className={s.segments} role="tablist" aria-label={t('shell.spaces')}>
-        <button type="button" role="tab" className={s.segment} aria-selected={space === 'work'} onClick={() => onSpace('work')}><Briefcase size={15} aria-hidden="true" /> {t('shell.work')}</button>
-        <button type="button" role="tab" className={s.segment} aria-selected={space === 'personal'} onClick={() => onSpace('personal')}><Users size={15} aria-hidden="true" /> {t('shell.personal')}</button>
+        <button type="button" role="tab" className={s.segment} aria-selected={space === 'work'} onClick={() => onSpace('work')}><ConnectIcon slot="connect.portal.space.work" icon={Briefcase} size={15} /> {t('shell.work')}</button>
+        <button type="button" role="tab" className={s.segment} aria-selected={space === 'personal'} onClick={() => onSpace('personal')}><ConnectIcon slot="connect.portal.space.personal" icon={Users} size={15} /> {t('shell.personal')}</button>
       </div>
     </div>
   );

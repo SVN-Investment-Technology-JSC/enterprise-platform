@@ -24,10 +24,10 @@ export function ColleaguesSection({ onInvite, onOpen }: { readonly onInvite?: ()
   return (
     <section className={`${sideClass('customer')} ${w3.screen}`} aria-label="Đồng nghiệp">
       <div className={w3.body} style={{ paddingTop: 4 }}>
-        <b className={w3.section}>Đồng nghiệp{data?.companyName ? ` · ${data.companyName}` : ''}</b>
+        {data?.companyName ? <b className={w3.section}>{data.companyName}</b> : null}
         {error ? <p className={w3.err} role="alert">{error}</p> : null}
         {!data && !error ? <span className={w3.mut}>Đang tải…</span> : null}
-        {data && data.items.length === 0 ? <span className={w3.mut}>Chưa có đồng nghiệp nào trong kênh. Mời người cùng công ty để cùng trao đổi với doanh nghiệp.</span> : null}
+        {data && data.items.length === 0 ? <span className={w3.mut}>Chưa có đồng nghiệp</span> : null}
         {data?.items.map((c) => (
           <div key={c.id} className={w3.row} role={onOpen ? 'button' : undefined} tabIndex={onOpen ? 0 : undefined} style={onOpen ? { cursor: 'pointer' } : undefined}
             onClick={onOpen ? () => onOpen(c) : undefined} onKeyDown={onOpen ? (e) => { if (e.key === 'Enter') onOpen(c); } : undefined}>
@@ -36,7 +36,7 @@ export function ColleaguesSection({ onInvite, onOpen }: { readonly onInvite?: ()
             <span className={`${w3.tag} ${c.relation === 'same_company' ? '' : w3.tagE}`}>{RELATION_LABEL[c.relation]}</span>
           </div>
         ))}
-        {data?.canInvite && onInvite ? <button type="button" className={`${w3.btn} ${w3.btnO}`} onClick={onInvite}>＋ Mời đồng nghiệp</button> : null}
+        {data?.canInvite && onInvite ? <button type="button" className={`${w3.btn} ${w3.btnO}`} onClick={onInvite}>Mời đồng nghiệp</button> : null}
       </div>
     </section>
   );

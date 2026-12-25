@@ -38,6 +38,9 @@
       "path": "../../shared/ui/tsconfig.lib.json"
     },
     {
+      "path": "../../shared/brand-icon/tsconfig.lib.json"
+    },
+    {
       "path": "../chat/tsconfig.lib.json"
     },
     {

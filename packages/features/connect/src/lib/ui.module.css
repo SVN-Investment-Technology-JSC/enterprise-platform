@@ -8,7 +8,8 @@
      không đặt nên giữ màu cũ. */
   --bg: var(--ui-bg, #f2f4f8); --paper: var(--ui-paper, #ffffff); --ink: var(--ui-ink, #121c2b); --muted: var(--ui-muted, #5d6b7e); --line: var(--ui-line, #dfe5ee);
   --brand: var(--ui-brand, #1f5fd6); --brand-deep: var(--ui-brand-deep, #0f3e9a); --brand-soft: var(--ui-brand-soft, #e8f0ff); --brand-ink: #ffffff;
-  --brand-fill: var(--ui-brand-fill, var(--brand)); --brand-fill-ink: var(--ui-brand-fill-ink, var(--brand-ink)); --brand-fill-deep: var(--ui-brand-fill-deep, var(--brand-deep));
+  /* Nút chính phía nhân viên theo ERP (nền màu nhấn, chữ tối như nút gửi của chat nội bộ); phía khách đặt `--ui-brand-fill*` theo màu công ty. */
+  --brand-fill: var(--ui-brand-fill, var(--ept-accent, #ffc90a)); --brand-fill-ink: var(--ui-brand-fill-ink, var(--ep-text, #18181b)); --brand-fill-deep: var(--ui-brand-fill-deep, var(--ept-primary-600, #f2bd00));
   --ok: var(--ui-ok, #0f8a58); --ok-soft: var(--ui-ok-soft, #e2f5ec); --warn: var(--ui-warn, #a86400); --warn-soft: var(--ui-warn-soft, #fff2d9); --danger: var(--ui-danger, #d93c41); --danger-soft: var(--ui-danger-soft, #fde8e6);
   --me: var(--ui-me, #1f5fd6); --me-ink: var(--ui-me-ink, #ffffff); --them: var(--ui-them, #ffffff); --shade: rgba(18, 28, 43, 0.1);
   color: var(--ink); background: var(--paper); font-size: 14px; line-height: 1.45; min-height: 0; height: 100%;
@@ -101,6 +102,10 @@ button.tag { cursor: pointer; }
 .who b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .who span { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .back { display: none; }
+/* Khung hẹp (thanh đầu đã gom nút phụ vào "⋯"): bớt khoảng cách để tên dài hơn. */
+.topbar[data-tight] { gap: 6px; padding-inline: 8px; }
+/* Khung hẹp: hàng trạng thái gọn dưới thanh đầu (Chờ nhận / Đang xử lý / Đã xong + nút), nhường chỗ trên thanh đầu cho tên khách. */
+.statusRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; padding: 3px 12px; border-bottom: 1px solid var(--line); background: var(--paper); font-size: 12.5px; color: var(--muted); }
 .chatBody { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
 
 /* Cột thông tin khách: giao diện bên trong là khung "Thông tin hội thoại" của chat nội bộ (ChatInfoPanel); ở đây chỉ đặt vị trí cột trong bố cục. */
