@@ -258,7 +258,11 @@
   function openEntry(entry) {
     if (entry.isDir) { go(S.share, entry.path); return; }
     if (PREVIEWABLE.test(entry.name)) {
-      download(entry, 'preview').then(function (t) { showPreview(entry, t); }).catch(function (e) { toast(msg(e, 'Không mở được tệp.'), true); });
+      download(entry, 'preview').then(function (t) {
+        // Khung xem tệp chung của trợ lý (`file-viewer.js`, bytes → `blob:` đúng loại, như hộp xem trước của web); thiếu thì khung cũ.
+        if (window.__svnViewFile) window.__svnViewFile(t.downloadUrl, { name: entry.name, canDownload: S.caps.download, onDownload: function () { saveFile(entry); } });
+        else showPreview(entry, t);
+      }).catch(function (e) { toast(msg(e, 'Không mở được tệp.'), true); });
     } else if (S.caps.download) saveFile(entry);
     else toast('Bạn không có quyền tải tệp này về máy.', true);
   }

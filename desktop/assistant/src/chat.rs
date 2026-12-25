@@ -759,7 +759,7 @@ fn is_signed_attachment(url: &str) -> bool {
 pub enum Navigation {
     /// Cho trang tự điều hướng (trang chat/xử lý, đổi mã phiên, tải tệp cùng gốc: tệp tải về không thay trang).
     Allow,
-    /// Xem tệp cùng gốc ERP (ảnh, PDF, xem trước): mở cửa sổ xem trong app thay vì thay trang chat.
+    /// Xem tệp cùng gốc ERP (ảnh, PDF, xem trước) hoặc URL ký của kho: khung xem tệp ngay trong trang (`ui/file-viewer.js`) thay vì thay trang.
     Popup(String),
     /// Không điều hướng trong khung; mở bằng trình duyệt.
     External(String),
@@ -830,7 +830,8 @@ pub fn meeting_navigation(base: &str, url: &str) -> Navigation {
 /// Trang xin mở cửa sổ mới (`target=_blank`, `window.open`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NewWindow {
-    /// Cửa sổ xem trong app (WebView2 tự mở, cùng phiên đăng nhập): ảnh, PDF, xem trước, `blob:` của trang.
+    /// Xem tệp trong app: ảnh, PDF, xem trước, `blob:` của trang. App KHÔNG để WebView2 tự mở cửa sổ bật lên (không qua xử lý tải, nằm dưới
+    /// khung ghim) mà mở khung xem tệp ngay trong trang (`ui/file-viewer.js`).
     Popup,
     /// Tải tệp cùng gốc ngay trong trang (hộp Lưu của Windows).
     Download(String),
