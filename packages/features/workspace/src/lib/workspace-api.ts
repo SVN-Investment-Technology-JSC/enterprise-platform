@@ -58,6 +58,9 @@ import type {
   CloneWorkItemRequest,
   CloneWorkItemResult,
   CreateProjectRequest,
+  CreateProjectFromProposalRequest,
+  ProjectFromProposalResponse,
+  ProjectProposal,
   CreateSavedFilterRequest,
   CreateTagRequest,
   UpdateTagRequest,
@@ -228,6 +231,8 @@ export interface WorkspaceStatus {
     readonly canDeleteCustomers?: boolean;
     /** Giữ `workspace.project.admin`: thấy mọi dự án; được mở Thùng rác dự án và khôi phục dự án. */
     readonly canAdminProjects?: boolean;
+    /** Tạo dự án từ hợp đồng: có quyền tạo dự án và máy chủ đã bật AI. Vắng (server cũ) là không. */
+    readonly canProposeProjectFromContract?: boolean;
     /** Tenant bật Bán hàng: khách hàng do Bán hàng quản lý (D1). Vắng (server cũ) là không. */
     readonly customersManagedByCrm?: boolean;
   };
@@ -434,6 +439,85 @@ export const getProject = (id: string) =>
 
 export const createProject = (body: CreateProjectRequest) =>
   request<ProjectCreatedResponse>('/projects', { method: 'POST', body: JSON.stringify(body) });
+
+/* ------------------------------------------------------------------ Tạo dự án từ hợp đồng */
+
+/**
+ * Đọc hợp đồng và nhận BẢN NHÁP khung dự án (máy chủ không ghi gì). Gửi multipart: tệp và/hoặc hợp đồng Kinh doanh.
+ * Chờ đồng bộ, có thể vài phút; `signal` để người dùng huỷ chờ.
+ */
+export async function proposeProjectFromContract(
+  input: { readonly file?: File; readonly crmContractId?: string; readonly crmDocumentId?: string },
+  signal?: AbortSignal,
+): Promise<ProjectProposal> {
+  const form = new FormData();
+  if (input.file) form.append('file', input.file, input.file.name);
+  if (input.crmContractId) form.append('crmContractId', input.crmContractId);
+  if (input.crmDocumentId) form.append('crmDocumentId', input.crmDocumentId);
+  // Không đặt content-type: trình duyệt tự ghi ranh giới multipart.
+  const response = await authFetch(`${API}/project-proposals`, { method: 'POST', body: form, signal });
+  if (response.status === 401) {
+    if (redirectOnUnauthenticated) window.location.assign('/');
+    throw new Error('unauthenticated');
+  }
+  const body = await response.json().catch(() => ({
+    code: response.status === 413 ? 'CONTRACT_TOO_LARGE' : response.status === 504 ? 'AI_UNAVAILABLE' : 'UNKNOWN',
+  }));
+  if (!response.ok) throw body;
+  return body as ProjectProposal;
+}
+
+/** Tạo dự án, cây công việc và gắn hợp đồng từ bản nháp đã sửa. */
+export const createProjectFromProposal = (body: CreateProjectFromProposalRequest) =>
+  request<ProjectFromProposalResponse>('/projects/from-proposal', { method: 'POST', body: JSON.stringify(body) });
+
+/** Hợp đồng Kinh doanh rút gọn cho hộp thoại tạo dự án (đọc bằng phiên của người dùng). */
+export interface CrmContractBrief {
+  readonly id: string;
+  readonly code: string;
+  readonly title: string;
+  readonly customerName: string;
+  readonly status: string;
+}
+
+/** Tệp đính kèm của hợp đồng Kinh doanh (phiên bản hiện hành). */
+export interface CrmContractFile {
+  readonly id: string;
+  readonly name: string;
+  readonly fileName: string;
+  readonly sizeBytes: number | null;
+}
+
+async function crmGet<T>(path: string): Promise<T> {
+  const response = await authFetch(`/api/crm/v1${path}`, { cache: 'no-store' });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw body;
+  return body as T;
+}
+
+export async function loadCrmContractBrief(id: string): Promise<CrmContractBrief> {
+  const body = await crmGet<Partial<CrmContractBrief>>(`/contracts/${encodeURIComponent(id)}`);
+  return {
+    id: String(body.id ?? id),
+    code: String(body.code ?? ''),
+    title: String(body.title ?? ''),
+    customerName: String(body.customerName ?? ''),
+    status: String(body.status ?? ''),
+  };
+}
+
+/** Chỉ tệp Word, PDF đã có phiên bản tải lên xong. */
+export async function listCrmContractFiles(contractId: string): Promise<CrmContractFile[]> {
+  const params = new URLSearchParams({ entityType: 'contract', entityId: contractId });
+  const body = await crmGet<unknown>(`/documents?${params.toString()}`);
+  const items = Array.isArray(body) ? body : Array.isArray((body as { items?: unknown })?.items) ? (body as { items: unknown[] }).items : [];
+  return items.flatMap((entry) => {
+    const doc = entry as { id?: unknown; name?: unknown; fileName?: unknown; sizeBytes?: unknown; currentVersionNo?: unknown };
+    if (typeof doc.id !== 'string' || typeof doc.fileName !== 'string' || !doc.currentVersionNo) return [];
+    if (!/\.(docx|doc|pdf)$/i.test(doc.fileName)) return [];
+    return [{ id: doc.id, name: typeof doc.name === 'string' ? doc.name : doc.fileName, fileName: doc.fileName, sizeBytes: typeof doc.sizeBytes === 'number' ? doc.sizeBytes : null }];
+  });
+}
 
 /** Nhân bản dự án (kể cả đã lưu trữ): thông tin chung, cây công việc và thành viên; xem `CloneProjectRequest`. */
 export const cloneProject = (id: string, body: CloneProjectRequest) =>
