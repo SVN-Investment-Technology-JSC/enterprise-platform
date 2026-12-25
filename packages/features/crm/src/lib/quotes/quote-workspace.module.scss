@@ -1339,3 +1339,48 @@ textarea.cellInput {
   display: block;
   min-width: 120px;
 }
+
+// Kéo thả đổi thứ tự hàng (`use-row-reorder.tsx`): tay nắm, vạch báo chỗ thả. Dùng cho hàng bảng (`tr`) và khối thường.
+.rowHandle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 36px;
+  border-radius: 6px;
+  color: var(--ept-text-muted, #667085);
+  cursor: grab;
+
+  &:focus-visible {
+    outline: 2px solid var(--ept-primary-500, #3b82f6);
+    outline-offset: -2px;
+  }
+}
+
+.rowHandleDisabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.rowDragging {
+  opacity: 0.5;
+}
+
+.dropBefore:not(tr),
+tr.dropBefore > td {
+  box-shadow: inset 0 2px 0 var(--ept-primary-500, #3b82f6);
+}
+
+.dropAfter:not(tr),
+tr.dropAfter > td {
+  box-shadow: inset 0 -2px 0 var(--ept-primary-500, #3b82f6);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
