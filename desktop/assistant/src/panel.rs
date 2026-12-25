@@ -258,6 +258,8 @@ pub struct Panel {
     pub modal: bool,
     /// Tenant có phân hệ Trợ lý (trang chat báo): hiện tab Trợ lý AI.
     pub assistant: bool,
+    /// Tên Trợ lý AI do công ty đặt (trang chat báo, mặc định "ERP AI"); `None` khi trang cũ chưa gửi: trang nội bộ giữ nhãn "Trợ lý AI".
+    pub assistant_name: Option<String>,
     /// Người này có phân hệ Tài liệu (trang chat báo): hiện mục "Tài liệu" (mở cửa sổ riêng, không phải một tab của khung).
     pub documents: bool,
     /// Họp bằng link dùng được (trang chat báo): hiện mục "Họp" (mở hộp Họp bằng link trong trang chat, đổi sang khu Chat nếu đang ở Thông báo).
@@ -302,6 +304,7 @@ impl Default for Panel {
             case: None,
             modal: false,
             assistant: false,
+            assistant_name: None,
             documents: false,
             meetings: false,
             calendar: false,
@@ -592,6 +595,7 @@ pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, maximized: boo
                 // do app thêm ở `splitView`.
                 "split": { "panes": panel.split.panes, "weights": panel.split.weights, "active": panel.split_shown() },
                 "assistant": panel.assistant,
+                "assistantName": panel.assistant_name,
                 "documents": panel.documents,
                 "meetings": panel.meetings,
                 "calendar": panel.calendar,
@@ -878,6 +882,10 @@ mod tests {
         assert!(v["panel"]["large"].is_null());
         assert_eq!(v["panel"]["chat"]["state"], "ready");
         assert_eq!(v["panel"]["version"], "0.3.7");
+        assert!(v["panel"]["assistantName"].is_null(), "trang cũ chưa báo tên: giao diện giữ nhãn mặc định");
+        panel.assistant_name = Some("Posotec AI".into());
+        let v = ui_payload(serde_json::json!({}), &panel, false, &ChatView::Ready, false, "1");
+        assert_eq!(v["panel"]["assistantName"], "Posotec AI");
     }
 
     #[test]

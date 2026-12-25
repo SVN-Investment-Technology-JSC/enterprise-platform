@@ -390,8 +390,9 @@ pub enum BridgeMessage {
     WorkDetail { work_item_id: Option<String> },
     /// Trang đang kéo (`Some`) hoặc thôi kéo (`None`) một tài liệu Workspace: app chuyển cho trang bên kia (xem `DocDrag`).
     DocDrag { payload: Option<String> },
-    /// Trang chat báo tenant có phân hệ Trợ lý hay không (`{type:'assistant', available}`): app hiện/ẩn tab Trợ lý AI.
-    Assistant { available: bool },
+    /// Trang chat báo tenant có phân hệ Trợ lý hay không (`{type:'assistant', available, name?}`): app hiện/ẩn tab Trợ lý AI. `name`: tên trợ lý do
+    /// công ty đặt (mặc định "ERP AI"), hiện ở thanh điều hướng; trang cũ không gửi thì `None` (giữ nhãn "Trợ lý AI").
+    Assistant { available: bool, name: Option<String> },
     /// Báo người này có phân hệ Tài liệu (Hồ sơ & Tài liệu, Kho NAS) hay không (`{type:'documents', available}`): app hiện/ẩn mục "Tài liệu". Do script app chèn vào
     /// trang chat (`ui/chat-inject.js`) gửi, KHÔNG phải trang web: nên không cần deploy web.
     Documents { available: bool },
@@ -440,6 +441,13 @@ pub fn capabilities_script() -> String {
 
 /// Số chưa đọc vô lý (âm, lẻ, quá lớn) bị bỏ, để huy hiệu không hiện rác.
 const MAX_UNREAD: u64 = 1_000_000;
+
+/// Tên Trợ lý AI do công ty đặt (trang chat gửi, máy chủ đã kiểm): gộp khoảng trắng; rỗng, quá 30 ký tự, có ký tự điều khiển hoặc `<` `>` thì bỏ qua.
+pub fn assistant_name(raw: &str) -> Option<String> {
+    let clean = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let count = clean.chars().count();
+    ((1..=30).contains(&count) && !clean.chars().any(|c| c.is_control() || c == '<' || c == '>')).then_some(clean)
+}
 
 /// Đọc tin của trang (chuỗi JSON). Sai dạng, quá dài, loại lạ thì `None` (bỏ qua, không panic).
 pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
@@ -494,7 +502,10 @@ pub fn parse_bridge(json_text: &str) -> Option<BridgeMessage> {
             action: object.get("action").and_then(Value::as_str).map(|a| a.chars().filter(|c| !c.is_control()).take(40).collect()),
         },
         "back" => BridgeMessage::Back,
-        "assistant" => BridgeMessage::Assistant { available: object.get("available")?.as_bool()? },
+        "assistant" => BridgeMessage::Assistant {
+            available: object.get("available")?.as_bool()?,
+            name: object.get("name").and_then(Value::as_str).and_then(assistant_name),
+        },
         "documents" => BridgeMessage::Documents { available: object.get("available")?.as_bool()? },
         "meetings" => BridgeMessage::Meetings { available: object.get("available")?.as_bool()? },
         "calendar" => BridgeMessage::Calendar { available: object.get("available")?.as_bool()? },
@@ -1348,7 +1359,20 @@ mod tests {
         assert_eq!(ChatTab::parse("assistant"), Some(ChatTab::Assistant));
         assert_eq!(chat_path(&ChatTarget::tab(ChatTab::Assistant)), "/desktop/chat?embed=1&tab=assistant");
         assert_eq!(ChatTab::Assistant.category(), None);
-        assert_eq!(parse_bridge(r#"{"type":"assistant","available":true}"#), Some(BridgeMessage::Assistant { available: true }));
+        assert_eq!(parse_bridge(r#"{"type":"assistant","available":true}"#), Some(BridgeMessage::Assistant { available: true, name: None }));
+        assert_eq!(
+            parse_bridge(r#"{"type":"assistant","available":true,"name":"  Posotec   AI "}"#),
+            Some(BridgeMessage::Assistant { available: true, name: Some("Posotec AI".into()) })
+        );
+        // Tên sai dạng (rỗng, có thẻ, quá 30 ký tự) bị bỏ, tin vẫn nhận.
+        for bad in ["\"\"".to_string(), "\"<b>x</b>\"".to_string(), format!("\"{}\"", "a".repeat(31))] {
+            assert_eq!(
+                parse_bridge(&format!("{{\"type\":\"assistant\",\"available\":false,\"name\":{bad}}}")),
+                Some(BridgeMessage::Assistant { available: false, name: None }),
+                "{bad}"
+            );
+        }
+        assert_eq!(assistant_name(&"ệ".repeat(30)), Some("ệ".repeat(30)));
         assert_eq!(parse_bridge(r#"{"type":"assistant"}"#), None);
         assert_eq!(parse_bridge(r#"{"type":"documents","available":true}"#), Some(BridgeMessage::Documents { available: true }));
         assert_eq!(parse_bridge(r#"{"type":"documents","available":false}"#), Some(BridgeMessage::Documents { available: false }));

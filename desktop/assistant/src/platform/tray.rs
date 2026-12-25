@@ -1433,9 +1433,10 @@ impl App {
                         }
                     }
                     // Trang chat báo tenant có phân hệ Trợ lý hay không: hiện/ẩn tab Trợ lý AI (mất quyền khi đang ở tab đó thì về Chat nội bộ).
-                    BridgeMessage::Assistant { available } => {
+                    BridgeMessage::Assistant { available, name } => {
                         let available = *available;
                         self.panel.assistant = available;
+                        self.panel.assistant_name = name.clone();
                         if !available && self.panel.tab == Tab::Assistant {
                             self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
                         }

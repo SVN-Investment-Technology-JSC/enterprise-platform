@@ -703,8 +703,9 @@ Trang `/desktop/chat` dùng chung component với web nên mọi thay đổi dư
   `@enterprise-platform/contracts-assistant` (`page` khi mở và khi trang đổi, `refresh` khi quyền đổi, nhận `close`); khung giữ khi đổi tab.
   Nút Trợ lý ở thanh đầu trang (`AssistantLauncher`) giữ nguyên.
 - Trợ lý máy tính: khu **Trợ lý AI** là tab `assistant` của trang `/desktop/chat` (cùng khung nhúng như web, không thêm `next` hay luật điều
-  hướng mới). Trang gửi `{type:'assistant', available:boolean}` sau `ready`; app hiện/ẩn khu theo tin này (mất quyền khi đang ở khu đó thì
-  về Chat nội bộ). 
+  hướng mới). Trang gửi `{type:'assistant', available:boolean, name?:string}` sau `ready` (và mỗi khi đổi); app hiện/ẩn khu theo tin này (mất
+  quyền khi đang ở khu đó thì về Chat nội bộ). `name` là tên trợ lý do công ty đặt (mặc định "ERP AI", tối đa 30 ký tự): app dùng làm nhãn
+  khu ở thanh điều hướng; vắng (trang cũ) thì giữ "Trợ lý AI". 
 - Liên kết ERP mà trang chat/Trợ lý mở ra ngoài (`open-external`, cửa sổ mới, điều hướng) đi qua định tuyến mục 6: mở ngay trong trợ lý nếu được.
 
 ### 5m-2. Khu "Họp" và "Tài liệu" ở thanh điều hướng (Trợ lý AI xuống cuối) — CHỈ đổi ở app, không deploy web
