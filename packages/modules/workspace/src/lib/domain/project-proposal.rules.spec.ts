@@ -12,7 +12,7 @@ import {
 const SOURCE = `Điều 2. Tiến độ: Bên B giao hàng trong vòng 30 ngày kể từ ngày ký hợp đồng.
 Điều 3. Thanh toán: Đợt 1 tạm ứng 30% giá trị hợp đồng trong vòng 07 ngày kể từ ngày ký.`;
 
-describe('normalizeContractText, groundingKey', () => {
+describe('normalizeContractText, groundingKey (BE-20)', () => {
   it('nén khoảng trắng và đường kẻ bảng', () => {
     expect(normalizeContractText('a \t b\r\n\n\n\n| x |  y |\n|---|---|---|')).toBe('a b\n\n|x|y|\n|---|');
   });
@@ -22,7 +22,7 @@ describe('normalizeContractText, groundingKey', () => {
   });
 });
 
-describe('crmContractToText (BE-19)', () => {
+describe('crmContractToText (BE-21)', () => {
   it('có dòng hàng, đợt thanh toán; không có đơn giá hay số tiền', () => {
     const textOut = crmContractToText({
       code: 'HD-01',
@@ -54,7 +54,7 @@ describe('extractJson', () => {
   });
 });
 
-describe('parseProposal (BE-20..BE-24)', () => {
+describe('parseProposal (BE-22..BE-27)', () => {
   const base = {
     project: { name: '  Cung cấp   tủ RMU ', customerName: 'Công ty A', startDate: '2027-01-05', endDate: '2027-04-30' },
     contract: { code: 'HD-01', name: 'Mua bán', value: 0, signedDate: '2027-13-01' },
@@ -126,7 +126,7 @@ describe('parseProposal (BE-20..BE-24)', () => {
   });
 });
 
-describe('validateProposalItems, flattenProposalTree (BE-25..BE-27)', () => {
+describe('validateProposalItems, flattenProposalTree (E4.T1.S4)', () => {
   it('làm sạch và duỗi phẳng theo thứ tự cha trước con', () => {
     const items = validateProposalItems([
       { title: ' Giai đoạn 1 ', itemType: 'phase', description: '', children: [{ title: 'Việc 1', itemType: 'task', plannedEnd: '2027-02-01' }] },
