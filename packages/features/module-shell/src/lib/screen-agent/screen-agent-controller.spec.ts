@@ -556,6 +556,79 @@ describe('ErpScreenAgent', () => {
     expect(core?.config.instructions?.system).toContain('Mở phân hệ Nhân sự');
   });
 
+  describe('mở thẳng phân hệ, mục khác bằng open_page', () => {
+    const modules = [
+      { key: 'crm', name: 'Kinh doanh', description: 'Khách hàng, báo giá', launchUrl: '/modules/crm', icon: 'CRM', entitlementStatus: 'active' },
+      { key: 'inventory', name: 'Kho & Tài sản', description: 'Vật tư, tồn kho', launchUrl: '/modules/inventory', icon: 'KHO', entitlementStatus: 'active' },
+    ];
+
+    beforeEach(() => {
+      window.history.pushState({}, '', '/modules/crm#customers');
+      mockAuthFetch.mockImplementation(async (url: string) => {
+        if (url.includes('/modules/catalog')) return makeJsonResponse({ modules });
+        if (url.includes('/me')) return makeJsonResponse({ kind: 'tenant-user', roles: [], permissions: [] });
+        return makeJsonResponse({ ok: true });
+      });
+    });
+
+    const pageNumber = (core: MockPageAgentCore, name: string) =>
+      Number(new RegExp(`\\[(\\d+)\\] ${name}(?::|$)`, 'm').exec(core.config.instructions?.system ?? '')?.[1]);
+
+    it('gửi kèm danh sách trang, nêu phân hệ đang mở, và để các bước trước ở cuối chỉ dẫn', async () => {
+      const now = Date.now();
+      const resume: PendingScreenRun = {
+        runId: 'run-pages', task: 'Xem tồn kho', remainingSteps: 5, maxSteps: 10, confirmMode: 'all-mutations',
+        originPath: '/dashboard', historySummary: ['open_page: Mở "Kinh doanh"'], startedAt: now, expiresAt: now + PENDING_RUN_TTL_MS,
+      };
+      await new ErpScreenAgent({ config: createServerConfig() }).run(resume.runId, resume.task, resume);
+      const system = mockAgentInstances[0]?.config.instructions?.system ?? '';
+      expect(system).toContain('<erp_pages current="Kinh doanh">');
+      expect(system).toContain('Kho & Tài sản: Vật tư, tồn kho');
+      expect(system.endsWith('Các bước đã thực hiện trước đó: open_page: Mở "Kinh doanh".')).toBe(true);
+    });
+
+    it('mục trong cùng phân hệ thì đổi ngay tại chỗ; đang ở đó rồi hoặc số lạ thì báo lại', async () => {
+      const replies: (string | undefined)[] = [];
+      mockExecuteHandler = async (core) => {
+        const open = async (page: number) =>
+          replies.push(await core.config.customTools?.['open_page']?.execute({ page }, { signal: core.abortController.signal }));
+        await open(pageNumber(core, 'Kinh doanh › Báo giá'));
+        await open(pageNumber(core, 'Kinh doanh › Báo giá'));
+        await open(999);
+        return { success: true, data: 'Đã mở Báo giá', history: [] };
+      };
+      const result = await new ErpScreenAgent({ config: createServerConfig() }).run('run-hash', 'Mở báo giá');
+      expect(window.location.hash).toBe('#quotes');
+      expect(replies).toEqual(['Đã mở "Kinh doanh › Báo giá".', 'Đang ở "Kinh doanh › Báo giá" rồi.', 'Lỗi: Không có trang này trong danh sách.']);
+      expect(result.status).toBe('completed');
+    });
+
+    it('sang phân hệ khác thì ghi lại bước vừa làm và trừ một bước trước khi rời trang', async () => {
+      const navigation = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      mockExecuteHandler = async (core) => {
+        await core.config.onBeforeStep?.(core, 0);
+        await core.config.customTools?.['open_page']?.execute({ page: pageNumber(core, 'Kho & Tài sản') }, { signal: core.abortController.signal });
+        return { success: true, data: '', history: [] };
+      };
+      const agent = new ErpScreenAgent({ config: createServerConfig() });
+      const running = agent.run('run-leave', 'Xem tồn kho');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const pending = loadPendingRun();
+      expect(pending?.historySummary).toEqual(['open_page: Mở "Kho & Tài sản"']);
+      expect(pending?.remainingSteps).toBe(9);
+      expect(String(navigation.mock.calls[0]?.[0])).toContain('navigation');
+      agent.stop();
+      expect((await running).status).toBe('stopped');
+    });
+
+    it('không tải được danh mục thì chạy như cũ, không có công cụ mở trang', async () => {
+      mockAuthFetch.mockRejectedValue(new Error('mất mạng'));
+      await new ErpScreenAgent({ config: createServerConfig() }).run('run-no-pages', 'Mở báo giá');
+      expect(mockAgentInstances[0]?.config.customTools?.['open_page']).toBeUndefined();
+      expect(mockAgentInstances[0]?.config.instructions?.system).not.toContain('erp_pages');
+    });
+  });
+
   it('stop() hủy phiên đang chờ, ẩn mask và dọn sessionStorage', async () => {
     const agent = new ErpScreenAgent({ config: createServerConfig() });
 
