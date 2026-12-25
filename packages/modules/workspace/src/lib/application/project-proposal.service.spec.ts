@@ -58,7 +58,9 @@ const crmRecord = (extra: Partial<CrmContractRecord> = {}): CrmContractRecord =>
   ...extra,
 });
 
-function setup(options: { model?: ProposalModel | null; answers?: string[]; crm?: CrmContractRecord; text?: string } = {}) {
+function setup(
+  options: { model?: ProposalModel | null; answers?: string[]; crm?: CrmContractRecord; text?: string; ownCompanies?: string[] } = {},
+) {
   const answers = [...(options.answers ?? [ANSWER])];
   let slots = 0;
   const model = {
@@ -106,6 +108,7 @@ function setup(options: { model?: ProposalModel | null; answers?: string[]; crm?
     model: options.model === null ? undefined : (options.model ?? model),
     crm,
     crmCustomers: crmCustomers as never,
+    ownCompanies: options.ownCompanies,
   });
   return { service, model, reader, crm, workItems, projects, contracts, related, store, crmCustomers };
 }
@@ -219,6 +222,19 @@ describe('ProjectProposalService.propose', () => {
     const down = setup();
     down.model.chat.mockRejectedValueOnce(Object.assign(new Error('down'), { code: 'AI_UNAVAILABLE' }));
     expect(await codeOf(down.service.propose(actor(), TOKEN, { file: FILE }))).toBe('AI_UNAVAILABLE:503');
+  });
+
+  it('tên doanh nghiệp mình đưa vào prompt; mô hình lấy nhầm chính mình làm khách thì bỏ gợi ý', async () => {
+    const answer = JSON.stringify({ ...JSON.parse(ANSWER), project: { name: 'X', customerName: 'CÔNG TY CỔ PHẦN NĂNG LƯỢNG SAVINA' } });
+    const own = setup({ answers: [answer], ownCompanies: ['Công ty Cổ phần Năng lượng Savina'] });
+    const proposal = await own.service.propose(actor(), TOKEN, { file: FILE });
+    const [messages] = own.model.chat.mock.calls[0] as unknown as [{ content: string }[]];
+    expect(messages[0].content).toContain('không phải Công ty Cổ phần Năng lượng Savina');
+    expect(proposal.project.customerName).toBeUndefined();
+    const generic = setup();
+    await generic.service.propose(actor(), TOKEN, { file: FILE });
+    const [genericMessages] = generic.model.chat.mock.calls[0] as unknown as [{ content: string }[]];
+    expect(genericMessages[0].content).toContain('không phải doanh nghiệp đang lập dự án');
   });
 
   it('không được xem tiền thì bản nháp không có giá trị hợp đồng', async () => {

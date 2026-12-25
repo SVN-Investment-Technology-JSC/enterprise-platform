@@ -98,6 +98,8 @@ export interface WorkspaceStatus {
     readonly canReadDocuments?: boolean;
     readonly canAdminProjects: boolean;
     readonly canViewAllReports?: boolean;
+    /** Tạo dự án từ hợp đồng: có quyền tạo dự án và máy chủ đã cấu hình mô hình (`LLM_*`). */
+    readonly canProposeProjectFromContract?: boolean;
     /**
      * Tenant bật Bán hàng (D1): khách hàng do Bán hàng quản lý, màn khách hàng
      * Workspace chỉ đọc và form dự án tra khách ở Bán hàng.
@@ -111,6 +113,7 @@ export class WorkspaceApplication {
   constructor(
     @Inject(WORKSPACE_STORE) private readonly store: WorkspaceStore,
     private readonly crmSource?: { enabled(tenantId: string): Promise<boolean> },
+    private readonly proposals?: { readonly enabled: boolean },
   ) {}
 
   /**
@@ -145,6 +148,10 @@ export class WorkspaceApplication {
         canReadDocuments: actor.isTenantAdmin || actor.canReadDocuments === true,
         canAdminProjects: actor.canAdminProjects === true,
         canViewAllReports: actor.isTenantAdmin || actor.canAdminProjects === true || actor.canViewAllReports === true,
+        canProposeProjectFromContract:
+          this.proposals?.enabled === true &&
+          actor.canWriteTasks &&
+          (actor.isTenantAdmin || actor.canCreateProjects === true),
         customersManagedByCrm: (await this.crmSource?.enabled(actor.tenantId)) === true,
       },
     };

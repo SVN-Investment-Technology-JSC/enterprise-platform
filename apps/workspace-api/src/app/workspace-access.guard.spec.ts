@@ -157,4 +157,15 @@ describe('workspace module capabilities', () => {
     const { guard, context } = setup(['workspace.read'], '/assistant/actions', 'GET');
     await expect(guard.canActivate(context)).resolves.toBe(true);
   });
+
+  it('BE-54: tạo dự án từ hợp đồng cần CSRF và quyền ghi công việc', async () => {
+    const ok = setup(['workspace.task.write', 'workspace.project.create'], '/project-proposals');
+    await expect(ok.guard.canActivate(ok.context)).resolves.toBe(true);
+    expect(ok.request.workspaceActor).toMatchObject({ canWriteTasks: true, canCreateProjects: true });
+    const noCsrf = setup(['workspace.task.write', 'workspace.project.create'], '/project-proposals');
+    noCsrf.request.headers = { authorization: 'Bearer token' } as typeof noCsrf.request.headers;
+    await expect(noCsrf.guard.canActivate(noCsrf.context)).rejects.toMatchObject({ status: 403 });
+    const readOnly = setup(['workspace.read'], '/projects/from-proposal');
+    await expect(readOnly.guard.canActivate(readOnly.context)).rejects.toMatchObject({ status: 403 });
+  });
 });

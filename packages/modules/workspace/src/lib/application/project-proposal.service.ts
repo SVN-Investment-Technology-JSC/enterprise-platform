@@ -16,6 +16,7 @@ import {
   crmContractToText,
   extractJson,
   flattenProposalTree,
+  groundingKey,
   normalizeContractText,
   parseProposal,
   ProposalOutputError,
@@ -34,8 +35,8 @@ import type { CrmCustomerLinkService } from './crm-customer-link.service.js';
 import {
   PROJECT_PROPOSAL_MAX_TOKENS,
   PROJECT_PROPOSAL_SCHEMA,
-  PROJECT_PROPOSAL_SYSTEM_PROMPT,
   PROJECT_PROPOSAL_TEMPERATURE,
+  projectProposalSystemPrompt,
   projectProposalUserMessage,
 } from './project-proposal.prompt.js';
 import type {
@@ -114,6 +115,8 @@ export class ProjectProposalService {
       readonly model?: ProposalModel;
       readonly crm?: CrmContractSource;
       readonly crmCustomers?: CrmCustomerLinkService;
+      /** Tên pháp lý của doanh nghiệp dùng hệ thống (không bao giờ là khách hàng của chính mình). */
+      readonly ownCompanies?: readonly string[];
     },
   ) {}
 
@@ -220,7 +223,7 @@ export class ProjectProposalService {
 
   private async ask(model: ProposalModel, contractText: string): Promise<ParsedProposal> {
     const messages = [
-      { role: 'system' as const, content: PROJECT_PROPOSAL_SYSTEM_PROMPT },
+      { role: 'system' as const, content: projectProposalSystemPrompt(this.deps.ownCompanies) },
       { role: 'user' as const, content: projectProposalUserMessage(contractText) },
     ];
     // Câu trả lời hỏng (không phải JSON, bị cắt, cây rỗng) thì hỏi lại đúng một lần.
@@ -238,12 +241,21 @@ export class ProjectProposalService {
       }
       try {
         if (finishReason === 'length') throw new ProposalOutputError('truncated');
-        return parseProposal(extractJson(content), contractText);
+        return this.dropOwnCompany(parseProposal(extractJson(content), contractText));
       } catch (error) {
         if (!(error instanceof ProposalOutputError)) throw error;
         if (attempt >= 2) throw proposalError('AI_INVALID_OUTPUT');
       }
     }
+  }
+
+  /** Mô hình vẫn lấy nhầm chính doanh nghiệp mình làm khách thì bỏ gợi ý khách (người dùng tự chọn). */
+  private dropOwnCompany(parsed: ParsedProposal): ParsedProposal {
+    const customer = parsed.project.customerName ? groundingKey(parsed.project.customerName) : '';
+    const own = (this.deps.ownCompanies ?? []).map(groundingKey).filter(Boolean);
+    if (!customer || !own.some((name) => customer.includes(name) || name.includes(customer))) return parsed;
+    const { customerName: _own, ...project } = parsed.project;
+    return { ...parsed, project };
   }
 
   /** Điền sẵn từ Kinh doanh (dữ liệu hệ thống đáng tin hơn chữ mô hình đọc) và ẩn giá trị khi không được xem tiền. */

@@ -3,7 +3,7 @@
  * ngày bịa. Sửa prompt thì chạy lại bộ chỉnh và hai hợp đồng blackbox (xem docs/workspace-project-from-contract.md).
  */
 
-export const PROJECT_PROPOSAL_SYSTEM_PROMPT = `Bạn là trợ lý lập kế hoạch dự án cho doanh nghiệp Việt Nam. Bạn đọc một hợp đồng và đề xuất KHUNG dự án để người quản lý xem, sửa rồi mới tạo.
+const SYSTEM_TEMPLATE = `Bạn là trợ lý lập kế hoạch dự án cho doanh nghiệp Việt Nam. Bạn đọc một hợp đồng và đề xuất KHUNG dự án để người quản lý xem, sửa rồi mới tạo.
 
 Quy tắc:
 1. Chỉ lấy công việc có căn cứ trong hợp đồng: phạm vi công việc, hạng mục cung cấp, khảo sát, thiết kế, mua sắm, giao hàng, lắp đặt, thi công, thí nghiệm, chạy thử, đào tạo, nghiệm thu, bàn giao, hồ sơ, bảo hành, các đợt thanh toán. Không thêm việc, tiêu chuẩn, quy chuẩn hay số liệu mà hợp đồng không nói.
@@ -13,9 +13,18 @@ Quy tắc:
 5. "quote": chép NGUYÊN VĂN một đoạn ngắn (10 đến 30 chữ) trong hợp đồng làm căn cứ cho mục đó. Không sửa chữ, không tóm tắt. Không có căn cứ thì để chuỗi rỗng.
 6. Ngày dạng YYYY-MM-DD, CHỈ điền khi hợp đồng ghi ngày cụ thể. Thời hạn tương đối (ví dụ "trong 30 ngày kể từ ngày ký") thì để trống ngày và ghi thời hạn vào "description".
 7. "description": tối đa một câu ngắn (dưới 25 chữ) về khối lượng hoặc thời hạn theo hợp đồng; không có gì thêm thì để rỗng. Không lặp lại tên.
-8. "project.name": tên dự án ngắn theo nội dung hợp đồng (không ghi "Hợp đồng số"). "project.customerName": CHỈ tên pháp lý của bên đối tác (bên còn lại, không phải doanh nghiệp đang lập dự án), không kèm "Bên A", "Bên mua". "contract": số hợp đồng đúng như ghi, tên hợp đồng, ngày ký (YYYY-MM-DD, để rỗng nếu chưa ghi ngày), tổng giá trị sau thuế (số nguyên, đơn vị đồng) nếu hợp đồng ghi.
+8. "project.name": tên dự án ngắn theo nội dung hợp đồng (không ghi "Hợp đồng số"). "project.customerName": CHỈ tên pháp lý của bên đối tác (bên còn lại, không phải {{OWN_COMPANY}}), không kèm "Bên A", "Bên mua". "contract": số hợp đồng đúng như ghi, tên hợp đồng, ngày ký (YYYY-MM-DD, để rỗng nếu chưa ghi ngày), tổng giá trị sau thuế (số nguyên, đơn vị đồng) nếu hợp đồng ghi.
 9. "warnings": sự kiện có trong hợp đồng mà người lập kế hoạch cần biết (ví dụ chưa ghi ngày ký, tiến độ phụ thuộc lịch cắt điện, phạt chậm). Không nêu ý kiến hay khuyến nghị. Tối đa 3 câu ngắn.
 10. Chỉ trả về JSON đúng schema, viết tiếng Việt có dấu.`;
+
+/**
+ * Prompt hệ thống. `ownCompanies`: tên pháp lý của doanh nghiệp dùng hệ thống (biến `PROJECT_PROPOSAL_OWN_COMPANIES`), để
+ * mô hình không lấy nhầm chính mình làm khách hàng; vắng thì dùng cách nói chung (E0: sai tên khách 2/5 hợp đồng).
+ */
+export function projectProposalSystemPrompt(ownCompanies: readonly string[] = []): string {
+  const names = ownCompanies.map((name) => name.trim()).filter(Boolean);
+  return SYSTEM_TEMPLATE.replace('{{OWN_COMPANY}}', names.length ? names.join(', ') : 'doanh nghiệp đang lập dự án');
+}
 
 const leaf = {
   type: 'object',
