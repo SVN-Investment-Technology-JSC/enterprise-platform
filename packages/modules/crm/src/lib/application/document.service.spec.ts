@@ -38,7 +38,7 @@ const document = (extra: Partial<CrmDocument> = {}): CrmDocument => ({
   ...extra,
 });
 
-function setup(options: { visible?: boolean; doc?: CrmDocument } = {}) {
+function setup(options: { visible?: boolean; doc?: CrmDocument; noVersion?: boolean } = {}) {
   const store = {
     entityVisible: jest.fn(async () => options.visible ?? true),
     listCustomerDocuments: jest.fn(async () => ({ items: [], nextCursor: null, page: 1, total: 0 })),
@@ -48,6 +48,10 @@ function setup(options: { visible?: boolean; doc?: CrmDocument } = {}) {
       version: { id: input.versionId, documentId: input.id, versionNo: 1 },
     })),
     setLock: jest.fn(async () => document()),
+    findDownloadVersion: jest.fn(async () => options.noVersion ? null : {
+      objectKey: 'tenants/tenant-1/crm/documents/contract/k/v2-hd.docx',
+      version: { versionNo: 2, fileName: 'HĐ.docx', contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+    }),
     deleteDocument: jest.fn(async () => true),
     findDocumentType: jest.fn(async () => ({ id: 't1', code: 'X', name: 'Loại X', description: null, active: false, sortOrder: 0 })),
     createDocumentType: jest.fn(),
@@ -56,6 +60,7 @@ function setup(options: { visible?: boolean; doc?: CrmDocument } = {}) {
     createUploadUrl: jest.fn(async () => 'https://s3.local/upload'),
     createDownloadUrl: jest.fn(async () => 'https://s3.local/download'),
     objectSize: jest.fn(async () => 10),
+    readObject: jest.fn(async () => ({ body: new Uint8Array([1, 2, 3]) })),
   } as unknown as jest.Mocked<DocumentStorage>;
   const scopes = new CrmDataScopeService({ snapshot: async () => ({ positions: [], assignments: [] }) });
   return { store, storage, service: new DocumentService(store, storage, scopes) };
@@ -100,6 +105,27 @@ describe('DocumentService', () => {
     await expect(service.remove(full, DOC_ID)).rejects.toMatchObject({ statusCode: 404 });
     await expect(service.list(full, { entityType: 'opportunity', entityId: ENTITY })).rejects.toMatchObject({ statusCode: 404 });
     expect(storage.createDownloadUrl).not.toHaveBeenCalled();
+  });
+
+  it('BE-17: nội dung tệp trả byte phiên bản hiện hành kèm đối tượng gốc, trần dung lượng truyền xuống kho', async () => {
+    const { service, storage } = setup();
+    const file = await service.content(actor({ canReadInternalDocument: true }), DOC_ID, 1000);
+    expect(file).toMatchObject({ fileName: 'HĐ.docx', versionNo: 2, entityId: ENTITY });
+    expect(Array.from(file.body)).toEqual([1, 2, 3]);
+    expect(storage.readObject).toHaveBeenCalledWith('tenants/tenant-1/crm/documents/contract/k/v2-hd.docx', 1000);
+  });
+
+  it('BE-18: nội dung tệp: ngoài phạm vi 404, nội bộ không quyền 403, chưa có phiên bản 404, quá lớn 413, mất object 404', async () => {
+    await expect(setup({ visible: false }).service.content(actor({ canReadInternalDocument: true }), DOC_ID, 10)).rejects.toMatchObject({ statusCode: 404 });
+    const internal = setup({ doc: document({ audience: 'internal' }) });
+    await expect(internal.service.content(actor({ canReadInternalDocument: false }), DOC_ID, 10)).rejects.toMatchObject({ statusCode: 403 });
+    expect(internal.storage.readObject).not.toHaveBeenCalled();
+    await expect(setup({ noVersion: true }).service.content(actor({ canReadInternalDocument: true }), DOC_ID, 10)).rejects.toMatchObject({ statusCode: 404 });
+    const big = setup();
+    big.storage.readObject.mockResolvedValueOnce('too-large');
+    await expect(big.service.content(actor({ canReadInternalDocument: true }), DOC_ID, 10)).rejects.toMatchObject({ statusCode: 413, code: 'DOCUMENT_TOO_LARGE' });
+    big.storage.readObject.mockResolvedValueOnce(null);
+    await expect(big.service.content(actor({ canReadInternalDocument: true }), DOC_ID, 10)).rejects.toMatchObject({ statusCode: 404 });
   });
 
   it('thiếu quyền ghi thì 403; xoá cần quyền xoá riêng', async () => {

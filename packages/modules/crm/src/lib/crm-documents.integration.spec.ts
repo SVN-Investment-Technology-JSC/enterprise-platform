@@ -83,6 +83,12 @@ class FakeObjectStorage implements DocumentStorage {
     return this.objects.get(key) ?? null;
   }
 
+  async readObject(key: string, maxBytes: number): Promise<{ readonly body: Uint8Array } | null | 'too-large'> {
+    const size = this.objects.get(key);
+    if (size === undefined) return null;
+    return size > maxBytes ? 'too-large' : { body: new Uint8Array(size) };
+  }
+
   /** Mô phỏng trình duyệt `PUT` lên URL ký: kho từ chối khi URL hết hạn hoặc số byte khác số đã ghim. */
   put(url: string, bytes: number, now = Date.now()): void {
     const params = new URL(url).searchParams;

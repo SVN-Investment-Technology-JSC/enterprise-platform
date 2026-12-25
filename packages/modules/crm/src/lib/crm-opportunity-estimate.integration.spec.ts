@@ -29,6 +29,7 @@ const storage: DocumentStorage = {
   createUploadUrl: async ({ key }) => `http://storage.test/${key}`,
   createDownloadUrl: async (key) => `http://storage.test/${key}`,
   objectSize: async () => 1000,
+  readObject: async () => null,
 };
 
 /** TC-BP-12 (phần cơ hội): dự toán của dự án bán hàng trên PostgreSQL thật (P2D-09). */

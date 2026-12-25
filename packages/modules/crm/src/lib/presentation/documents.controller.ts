@@ -21,8 +21,8 @@ import type {
   UpdateDocumentRequest,
   UpdateDocumentTypeRequest,
 } from '@enterprise-platform/contracts-crm';
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Req } from '@nestjs/common';
-import { DocumentService, DocumentTypeService } from '../application/document.service.js';
+import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Query, Req, Res, StreamableFile } from '@nestjs/common';
+import { CRM_DOCUMENT_CONTENT_MAX_BYTES, DocumentService, DocumentTypeService } from '../application/document.service.js';
 import { QuoteDocumentService } from '../application/quote-document.service.js';
 import { CrmValidationError } from '../domain/crm.error.js';
 import { crmActor, runCrm, type CrmRequest } from './crm-http.js';
@@ -98,6 +98,39 @@ export class DocumentsController {
         }
       }
       return this.documents.download(crmActor(request), id, versionNo);
+    });
+  }
+
+  /**
+   * Byte của phiên bản hiện hành, cho máy chủ phân hệ khác gọi bằng phiên người dùng (Dự án đọc tệp hợp đồng). Trình
+   * duyệt vẫn tải qua `download`. `?maxBytes=` hạ trần dung lượng (mặc định và tối đa 25 MB). Header `x-crm-entity-*`
+   * cho người gọi kiểm tệp thuộc đúng đối tượng.
+   */
+  @Get('documents/:id/content')
+  @Header('Cache-Control', 'no-store')
+  content(
+    @Req() request: CrmRequest,
+    @Res({ passthrough: true }) response: { setHeader(name: string, value: string): unknown },
+    @Param('id') id: string,
+    @Query('maxBytes') maxBytes?: string,
+  ): Promise<StreamableFile> {
+    return runCrm(async () => {
+      let limit = CRM_DOCUMENT_CONTENT_MAX_BYTES;
+      if (maxBytes !== undefined && maxBytes !== '') {
+        const requested = Number(maxBytes);
+        if (!Number.isInteger(requested) || requested < 1) throw new CrmValidationError('INVALID_MAX_BYTES', 'Giới hạn dung lượng không hợp lệ.');
+        limit = Math.min(requested, CRM_DOCUMENT_CONTENT_MAX_BYTES);
+      }
+      const file = await this.documents.content(crmActor(request), id, limit);
+      response.setHeader('X-Content-Type-Options', 'nosniff');
+      response.setHeader('x-crm-entity-type', file.entityType);
+      response.setHeader('x-crm-entity-id', file.entityId);
+      response.setHeader('x-crm-version-no', String(file.versionNo));
+      return new StreamableFile(Buffer.from(file.body), {
+        type: file.contentType,
+        disposition: `attachment; filename*=UTF-8''${encodeURIComponent(file.fileName)}`,
+        length: file.body.byteLength,
+      });
     });
   }
 

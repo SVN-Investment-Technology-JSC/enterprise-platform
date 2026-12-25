@@ -1,14 +1,14 @@
-import { S3ObjectStorage } from '@enterprise-platform/adapter-storage';
+import { ObjectNotFoundError, ObjectTooLargeError, S3ObjectStorage } from '@enterprise-platform/adapter-storage';
 import type { DocumentStorage } from '../application/document-store.port.js';
 
 /**
  * Kho tài liệu CRM trên S3/MinIO, dùng `S3ObjectStorage` có sẵn và cùng biến môi trường với Workspace, Kho:
  * `S3_INTERNAL_ENDPOINT` (server gọi trong mạng nội bộ, dùng cho HEAD), `S3_PUBLIC_ENDPOINT` (host trong URL
- * ký mà trình duyệt mở). Máy chủ không nhận byte của file; chỉ ký URL và hỏi dung lượng (HEAD).
+ * ký mà trình duyệt mở). Máy chủ ký URL, hỏi dung lượng (HEAD) và đọc byte qua endpoint nội bộ khi phân hệ khác cần.
  */
 export class S3DocumentStorage implements DocumentStorage {
   constructor(
-    private readonly storage: Pick<S3ObjectStorage, 'createUploadUrl' | 'createDownloadUrl' | 'objectMetadata'> = new S3ObjectStorage({
+    private readonly storage: Pick<S3ObjectStorage, 'createUploadUrl' | 'createDownloadUrl' | 'objectMetadata' | 'getObject'> = new S3ObjectStorage({
       internalEndpoint: process.env.S3_INTERNAL_ENDPOINT ?? process.env.S3_ENDPOINT ?? 'http://minio:9000',
       publicEndpoint: process.env.S3_PUBLIC_ENDPOINT ?? process.env.S3_ENDPOINT ?? 'http://localhost:9010',
       region: process.env.S3_REGION ?? 'us-east-1',
@@ -39,6 +39,16 @@ export class S3DocumentStorage implements DocumentStorage {
       const name = (error as { name?: string }).name;
       const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
       if (name === 'NotFound' || name === 'NoSuchKey' || status === 404) return null;
+      throw error;
+    }
+  }
+
+  async readObject(key: string, maxBytes: number): Promise<{ readonly body: Uint8Array } | null | 'too-large'> {
+    try {
+      return { body: (await this.storage.getObject(key, { maxBytes })).body };
+    } catch (error) {
+      if (error instanceof ObjectNotFoundError) return null;
+      if (error instanceof ObjectTooLargeError) return 'too-large';
       throw error;
     }
   }
