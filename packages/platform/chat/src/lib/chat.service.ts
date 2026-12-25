@@ -76,6 +76,14 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { CHAT_SELF_SIGNAL_CONVERSATION_ID, writeChatSignal, writeChatSignals, writeConversationReadEvent, writeMentionEvent, writeMessageEvent, writeMessageRecalledEvent } from './chat-events.js';
+import {
+  CHAT_DEDUP_BACKGROUND_TIMEOUT_MS,
+  CHAT_DEDUP_INLINE_MAX_BYTES,
+  CHAT_DEDUP_INLINE_TIMEOUT_MS,
+  CHAT_DEDUP_QUEUE_MAX,
+  hashChatObject,
+  type ChatObjectStream,
+} from './chat-content-hash.js';
 import { detectChatImage } from './chat-image.js';
 import { CHAT_MAX_LINKS_PER_MESSAGE, extractLinks } from './chat-links.js';
 import { ChatGroupService } from './chat-group.service.js';
@@ -138,6 +146,8 @@ export interface ChatStorage {
   getObject(key: string, options?: { readonly maxBytes?: number }): Promise<{ readonly body: Uint8Array; readonly contentType: string }>;
   /** Sao chép ngay trong kho (chuyển tiếp tin kèm tệp); kho không có thì không chuyển tiếp được tệp. */
   copyObject?(input: { readonly from: string; readonly to: string }): Promise<void>;
+  /** Đọc object theo luồng (tính SHA-256 để khử trùng); kho không có thì không khử trùng. */
+  openStream?(key: string, options?: { readonly signal?: AbortSignal }): Promise<ChatObjectStream>;
 }
 
 /** Ảnh đại diện nhóm trả cho trình duyệt: byte đã kiểm chữ ký ảnh, loại ảnh lấy từ chữ ký chứ không theo lúc khai. */
@@ -292,6 +302,9 @@ export class ChatService {
   private readonly storageCache = new Map<string, { features: store.StorageFeatures; checkedAt: number }>();
   /** Lần dọn khoá chống gửi trùng gần nhất của từng tenant (dọn theo lô, tối đa vài phút một lần). */
   private readonly keysPrunedAt = new Map<string, number>();
+  /** Khử trùng ở nền (tệp lớn, hoặc tính ngay bị quá hạn): làm lần lượt từng tệp để không dồn băng thông/CPU. */
+  private dedupChain: Promise<void> = Promise.resolve();
+  private dedupPending = 0;
   /** Số tin mỗi người gửi trong cửa sổ hiện tại (chặn vòng lặp lỗi/kịch bản gửi dồn dập làm nghẽn cả cuộc trò chuyện). */
   private readonly sendWindows = new Map<string, { start: number; count: number }>();
   /** Lần "Đánh dấu đã đọc tất cả" gần nhất của từng người (chống bấm đúp: lần thứ hai trong vài giây không làm gì). */
@@ -747,9 +760,6 @@ export class ChatService {
     if (cleared && source.createdAt <= cleared) throw new NotFoundException('Không tìm thấy tin nhắn.');
     // Kiểm quyền mọi cuộc đích TRƯỚC khi sao chép tệp hay gửi gì, để không chuyển dở dang.
     for (const target of targets) await this.requireAccess(pool, principal, target);
-    if (source.attachments.length > 0 && !this.storage.copyObject) {
-      throw new ServiceUnavailableException('Chưa chuyển tiếp được tệp đính kèm trên hệ thống này.');
-    }
     const messages: ChatMessageView[] = [];
     for (const target of targets) {
       const attachmentIds = await this.copyAttachments(principal, source, target);
@@ -763,7 +773,11 @@ export class ChatService {
     return { messages };
   }
 
-  /** Sao chép tệp của một tin sang cuộc đích (bản tải lên đã hoàn tất, chưa gắn tin); trả id các bản sao. */
+  /**
+   * Tệp của một tin cho cuộc đích (bản tải lên đã hoàn tất, chưa gắn tin); trả id các bản ghi mới. Bản ghi mới DÙNG CHUNG object với
+   * tệp gốc (không sao chép trong kho): quyền xem vẫn theo bản ghi của cuộc đích, và object chỉ bị xoá khi không còn bản ghi nào trỏ tới
+   * (thu hồi bản gốc không làm mất bản chuyển).
+   */
   private async copyAttachments(principal: TenantUserPrincipal, source: ChatMessageView, targetConversationId: string): Promise<string[]> {
     if (source.attachments.length === 0) return [];
     const pool = await this.databases.pool(principal.tenantId);
@@ -772,19 +786,29 @@ export class ChatService {
       const original = await store.findAttachment(pool, attachment.id);
       if (!original || !original.completed || original.messageDeleted) throw new NotFoundException('Tệp đính kèm không còn để chuyển tiếp.');
       const newId = this.newId();
-      const storageKey = `tenants/${principal.tenantId}/core/chat/${targetConversationId}/${newId}/${storageSafe(original.fileName)}`;
-      await (this.storage.copyObject as NonNullable<ChatStorage['copyObject']>)({ from: original.storageKey, to: storageKey });
-      await store.insertAttachment(pool, {
-        id: newId,
-        conversationId: targetConversationId,
-        uploadedBy: principal.userId,
-        fileName: original.fileName,
-        contentType: original.contentType,
-        sizeBytes: original.sizeBytes,
-        storageKey,
-        isImage: original.isImage,
-      });
-      await store.completeAttachment(pool, newId);
+      if (!(await this.storageFeatures(pool, principal.tenantId)).contentHash) {
+        // Tenant chưa chạy migration 0086 (`storage_key` còn UNIQUE): sao chép object như trước.
+        if (!this.storage.copyObject) throw new ServiceUnavailableException('Chưa chuyển tiếp được tệp đính kèm trên hệ thống này.');
+        const storageKey = `tenants/${principal.tenantId}/core/chat/${targetConversationId}/${newId}/${storageSafe(original.fileName)}`;
+        await this.storage.copyObject({ from: original.storageKey, to: storageKey });
+        await store.insertAttachment(pool, {
+          id: newId,
+          conversationId: targetConversationId,
+          uploadedBy: principal.userId,
+          fileName: original.fileName,
+          contentType: original.contentType,
+          sizeBytes: original.sizeBytes,
+          storageKey,
+          isImage: original.isImage,
+        });
+        await store.completeAttachment(pool, newId);
+        copied.push(newId);
+        continue;
+      }
+      const shared = await this.databases.transaction(principal.tenantId, async (db) =>
+        store.shareAttachment(db, { sourceId: original.id, id: newId, conversationId: targetConversationId, uploadedBy: principal.userId }),
+      );
+      if (!shared) throw new NotFoundException('Tệp đính kèm không còn để chuyển tiếp.');
       copied.push(newId);
     }
     return copied;
@@ -1180,7 +1204,11 @@ export class ChatService {
     };
   }
 
-  /** Xác nhận đã tải lên: đối chiếu dung lượng thật trong kho với dung lượng đã khai. */
+  /**
+   * Xác nhận đã tải lên: đối chiếu dung lượng thật trong kho với dung lượng đã khai, rồi khử trùng theo nội dung (`dedupObject`). Tệp nhỏ
+   * (tới `CHAT_DEDUP_INLINE_MAX_BYTES`) khử trùng NGAY, trước khi đánh dấu xong: lúc đó chưa ai lấy được URL của tệp nên đổi khoá không
+   * làm hỏng gì. Tệp lớn (hoặc đọc kho quá hạn) báo xong ngay rồi khử trùng ở nền. Lỗi khử trùng không bao giờ làm hỏng tệp/tin nhắn.
+   */
   async completeAttachment(principal: TenantUserPrincipal, attachmentId: string): Promise<{ readonly id: string }> {
     const id = uuid(attachmentId, 'Mã tệp');
     const pool = await this.databases.pool(principal.tenantId);
@@ -1194,8 +1222,92 @@ export class ChatService {
       throw new ConflictException('Tệp chưa tải lên xong. Vui lòng thử lại.');
     }
     if (actual !== attachment.sizeBytes) throw new ConflictException('Dung lượng tệp không khớp với khai báo.');
+    const dedup = await this.dedupReady(pool, principal.tenantId);
+    let deduped = false;
+    if (dedup && attachment.sizeBytes <= CHAT_DEDUP_INLINE_MAX_BYTES) {
+      const released = await this.dedupObject(principal.tenantId, attachment.storageKey, attachment.sizeBytes, CHAT_DEDUP_INLINE_TIMEOUT_MS);
+      if (released) {
+        deduped = true;
+        if (released.length > 0) await this.storage.deleteObjects([...released, ...released.map(officePreviewKey)]).catch(() => undefined);
+      }
+    }
     await store.completeAttachment(pool, id);
+    if (dedup && !deduped) this.queueDedup(principal.tenantId, id);
     return { id };
+  }
+
+  /** Tenant đã có cột hash (migration 0086) và kho đọc được theo luồng. */
+  private async dedupReady(db: ChatDb, tenantId: string): Promise<boolean> {
+    if (!this.storage.openStream) return false;
+    try {
+      return (await this.storageFeatures(db, tenantId)).contentHash;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Khử trùng một object: máy chủ tự đọc object trong kho và tính SHA-256 (KHÔNG nhận hash từ máy khách, nên không ai lấy được tệp của
+   * người khác bằng cách khai hash). Trong cùng tenant đã có object cùng hash + cùng dung lượng thì mọi bản ghi đang trỏ tới object này
+   * chuyển sang object cũ; không thì lưu hash cho lần sau. Trả các khoá không còn ai dùng (xoá khỏi kho), hoặc `null` khi không tính
+   * được (đọc kho lỗi/quá hạn, lỗi DB) — người gọi coi như chưa khử trùng.
+   */
+  private async dedupObject(tenantId: string, storageKey: string, sizeBytes: number, timeoutMs: number): Promise<string[] | null> {
+    const open = this.storage.openStream;
+    if (!open) return null;
+    try {
+      const sha256 = await hashChatObject((key, options) => open.call(this.storage, key, options), storageKey, sizeBytes, timeoutMs);
+      return await this.databases.transaction(tenantId, async (db) => {
+        const duplicate = await store.findDuplicateObject(db, { sha256, sizeBytes, excludeKey: storageKey });
+        // Object cũ phải còn trong kho đúng dung lượng (dòng đã khoá nên không bị xoá giữa chừng); không thì giữ bản vừa tải.
+        const usable = duplicate ? await this.storage.objectMetadata(duplicate).then((meta) => meta.sizeBytes === sizeBytes, () => false) : false;
+        if (!duplicate || !usable) {
+          await store.setContentHash(db, storageKey, sha256);
+          return [];
+        }
+        return store.repointObject(db, { fromKey: storageKey, toKey: duplicate, sha256 });
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Khử trùng ở nền cho tệp đã báo xong (đã có thể có người đang xem): đổi khoá ngay nhưng chỉ xoá object cũ sau khi mọi URL ký cho nó đã
+   * hết hạn (`DOWNLOAD_URL_TTL_SECONDS` + 1 phút), và chỉ khi lúc đó vẫn không còn bản ghi nào trỏ tới. Tiến trình dừng giữa chừng thì
+   * object thừa ở lại (không mất dữ liệu; script dọn `--orphans` tìm được).
+   */
+  private queueDedup(tenantId: string, attachmentId: string): void {
+    if (this.dedupPending >= CHAT_DEDUP_QUEUE_MAX) return;
+    this.dedupPending += 1;
+    this.dedupChain = this.dedupChain
+      .then(async () => {
+        const pool = await this.databases.pool(tenantId);
+        const attachment = await store.findAttachment(pool, attachmentId);
+        if (!attachment || !attachment.completed) return;
+        const released = await this.dedupObject(tenantId, attachment.storageKey, attachment.sizeBytes, CHAT_DEDUP_BACKGROUND_TIMEOUT_MS);
+        if (released && released.length > 0) this.releaseLater(tenantId, released);
+      })
+      .catch(() => undefined)
+      .then(() => {
+        this.dedupPending -= 1;
+      });
+  }
+
+  private releaseLater(tenantId: string, keys: readonly string[]): void {
+    const timer = setTimeout(() => {
+      void (async () => {
+        const pool = await this.databases.pool(tenantId);
+        const free = await store.releasableKeys(pool, keys);
+        if (free.length > 0) await this.storage.deleteObjects([...free, ...free.map(officePreviewKey)]);
+      })().catch(() => undefined);
+    }, (DOWNLOAD_URL_TTL_SECONDS + 60) * 1000);
+    timer.unref?.();
+  }
+
+  /** Chờ các việc khử trùng ở nền đang xếp hàng (dùng khi thử nghiệm). */
+  async settleBackgroundWork(): Promise<void> {
+    await this.dedupChain;
   }
 
   /**
@@ -1577,7 +1689,7 @@ export class ChatService {
    */
   private async storageFeatures(db: ChatDb, tenantId: string): Promise<store.StorageFeatures> {
     const known = this.storageCache.get(tenantId);
-    const complete = known?.features.clientKeys && known.features.hasLink && known.features.replyAttachment;
+    const complete = known?.features.clientKeys && known.features.hasLink && known.features.replyAttachment && known.features.contentHash;
     if (known && (complete || this.now().getTime() - known.checkedAt < PREFS_RECHECK_MS)) return known.features;
     const features = await store.storageFeatures(db);
     this.storageCache.set(tenantId, { features, checkedAt: this.now().getTime() });
