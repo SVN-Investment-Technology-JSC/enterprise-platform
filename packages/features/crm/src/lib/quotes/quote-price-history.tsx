@@ -5,7 +5,7 @@
  * xem: không tự điền giá; tra lỗi thì báo trong khung, không chặn việc lưu. Người được xem gì do server quyết định.
  */
 import type { QuotePriceHistory, QuotePriceHistoryItem } from '@enterprise-platform/contracts-crm';
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { StatusPill } from '../components/crm-ui';
 import { errorMessage, loadQuotePriceHistory } from '../crm-api';
@@ -88,37 +88,50 @@ export function PriceHistoryPanel({ state: { data, error } }: { state: PriceHist
   if (!data) return <p className={local.sub}>Đang tải giá gần đây...</p>;
   return (
     <div className={local.panel}>
-      <PriceGroup title="Giá gần đây với khách này" items={data.customer} empty="Chưa có giá nào với khách này." />
-      {data.systemVisibility === 'OFF' ? null : (
-        <PriceGroup title="Giá đã chốt gần nhất trên hệ thống" items={data.system} empty="Chưa có giá nào đã chốt." withCustomer />
-      )}
+      <div className={local.groups}>
+        <PriceGroup title="Giá gần đây với khách này" items={data.customer} empty="Chưa có giá nào với khách này." />
+        {data.systemVisibility === 'OFF' ? null : (
+          <PriceGroup title="Giá đã chốt gần nhất trên hệ thống" items={data.system} empty="Chưa có giá nào đã chốt." withCustomer />
+        )}
+      </div>
       <p className={local.sub}>Đơn giá sau chiết khấu dòng, chưa VAT.</p>
     </div>
   );
 }
 
 const WIDTH = 400;
+/** Bề rộng khi xếp hai nhóm cạnh nhau. */
+const WIDE_WIDTH = 760;
 const GAP = 6;
-/** Chiều cao khi đủ sáu giá: dưới ô không đủ chỗ thì mở lên phía còn rộng hơn. */
-const FULL_HEIGHT = 380;
+/** Chiều cao khi đủ sáu giá: dưới ô không đủ chỗ thì mở lên phía còn rộng hơn, cả hai phía đều thiếu thì xếp hai cột. */
+const FULL_HEIGHT = 520;
 
-function placeBeside(anchor: HTMLElement): CSSProperties {
+interface PopoverPlace {
+  /** Màn hình thấp: hai nhóm cạnh nhau, vẫn không đủ thì cuộn trong khung. */
+  readonly short: boolean;
+  readonly style: CSSProperties;
+}
+
+function placeBeside(anchor: HTMLElement, twoGroups: boolean): PopoverPlace {
   const box = anchor.getBoundingClientRect();
-  const left = Math.max(GAP, Math.min(box.left, window.innerWidth - WIDTH - GAP));
   const below = window.innerHeight - box.bottom - GAP;
-  return below >= FULL_HEIGHT || below >= box.top
-    ? { left, width: WIDTH, top: box.bottom + GAP, maxHeight: below - GAP }
-    : { left, width: WIDTH, bottom: window.innerHeight - box.top + GAP, maxHeight: box.top - 2 * GAP };
+  const down = below >= FULL_HEIGHT || below >= box.top;
+  const maxHeight = down ? below - GAP : box.top - 2 * GAP;
+  const short = maxHeight < FULL_HEIGHT;
+  const width = Math.min(short && twoGroups ? WIDE_WIDTH : WIDTH, window.innerWidth - 2 * GAP);
+  const left = Math.max(GAP, Math.min(box.left, window.innerWidth - width - GAP));
+  return { short, style: { left, width, maxHeight, ...(down ? { top: box.bottom + GAP } : { bottom: window.innerHeight - box.top + GAP }) } };
 }
 
 /**
- * Khung nổi cạnh ô giá trong bảng. Dựng ở `body` để vùng cuộn của bảng không cắt, bám theo ô khi cuộn, và không nhận
- * chuột để không chặn các dòng nằm dưới.
+ * Khung nổi cạnh ô giá trong bảng. Dựng ở `body` để vùng cuộn của bảng không cắt, bám theo ô khi cuộn. Không nhận chuột
+ * để không chặn các dòng nằm dưới; chỉ nhận khi nội dung phải cuộn, và bấm vào khung không làm ô giá mất focus.
  */
 export function PriceHistoryPopover({ id, anchor, state }: { id: string; anchor: HTMLElement; state: PriceHistoryState }) {
-  const [place, setPlace] = useState(() => placeBeside(anchor));
-  useEffect(() => {
-    const follow = () => setPlace(placeBeside(anchor));
+  const twoGroups = Boolean(state.data && state.data.systemVisibility !== 'OFF');
+  const [place, setPlace] = useState(() => placeBeside(anchor, twoGroups));
+  useLayoutEffect(() => {
+    const follow = () => setPlace(placeBeside(anchor, twoGroups));
     follow();
     window.addEventListener('scroll', follow, true);
     window.addEventListener('resize', follow);
@@ -126,9 +139,22 @@ export function PriceHistoryPopover({ id, anchor, state }: { id: string; anchor:
       window.removeEventListener('scroll', follow, true);
       window.removeEventListener('resize', follow);
     };
-  }, [anchor]);
+  }, [anchor, twoGroups]);
+  const frame = useRef<HTMLDivElement>(null);
+  const [scrolls, setScrolls] = useState(false);
+  useLayoutEffect(() => {
+    const element = frame.current;
+    if (element) setScrolls(element.scrollHeight > element.clientHeight);
+  }, [place, state]);
   return createPortal(
-    <div id={id} role="tooltip" className={local.popover} style={place}>
+    <div
+      ref={frame}
+      id={id}
+      role="tooltip"
+      className={[local.popover, place.short && local.popoverShort, scrolls && local.popoverScrolls].filter(Boolean).join(' ')}
+      style={place.style}
+      onMouseDown={(event) => event.preventDefault()}
+    >
       <PriceHistoryPanel state={state} />
     </div>,
     document.body,

@@ -126,6 +126,28 @@ describe('gợi ý giá ở hộp "Thêm dòng báo giá"', () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
+  it('MT-03: màn hình thấp thì khung rộng ra, xếp hai cột; chỉ một nhóm hoặc đủ cao thì giữ khung hẹp', async () => {
+    const height = window.innerHeight;
+    const widthAt = async (innerHeight: number, data: QuotePriceHistory) => {
+      window.innerHeight = innerHeight;
+      load.mockResolvedValue(data);
+      const view = render(<MaterialPicker pricedFor={pricedFor} existingMaterialIds={new Set()} onClose={jest.fn()} onAdd={jest.fn()} />);
+      fireEvent.click(screen.getByText('Chọn H'));
+      fireEvent.focus(priceInput('H'));
+      await screen.findByText('Chưa có giá nào với khách này.');
+      const { width } = screen.getByRole('tooltip').style;
+      view.unmount();
+      return width;
+    };
+    try {
+      expect(await widthAt(500, history())).toBe('760px');
+      expect(await widthAt(500, history({ systemVisibility: 'OFF' }))).toBe('400px');
+      expect(await widthAt(900, history())).toBe('400px');
+    } finally {
+      window.innerHeight = height;
+    }
+  });
+
   it('UI-15: đổi mặt hàng nhanh, trả lời muộn của mặt hàng trước không hiện nhầm', async () => {
     const answers = new Map<string, (value: QuotePriceHistory) => void>();
     load.mockImplementation((_q, _v, id: string) => new Promise((resolve) => answers.set(id, resolve)));

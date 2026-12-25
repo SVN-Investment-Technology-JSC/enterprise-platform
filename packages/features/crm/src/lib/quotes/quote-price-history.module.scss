@@ -4,7 +4,7 @@
   position: fixed;
   // Trên hộp thoại (1000) và lớp xem trước (1100) của bộ giao diện.
   z-index: 1200;
-  overflow: hidden;
+  overflow-y: auto;
   padding: 10px 12px;
   border: 1px solid var(--ep-border-strong, var(--ept-neutral-200, #e5e7eb));
   border-radius: var(--ep-radius, 8px);
@@ -12,6 +12,22 @@
   color: var(--ep-text, #0f172a);
   box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
   pointer-events: none;
+}
+
+.popoverShort .groups {
+  flex-direction: row;
+  gap: 16px;
+}
+
+.popoverScrolls {
+  overscroll-behavior: contain;
+  pointer-events: auto;
+}
+
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .panel {
@@ -23,6 +39,8 @@
 
 .group {
   display: flex;
+  flex: 1 1 0;
+  min-width: 0;
   flex-direction: column;
   gap: 4px;
 }
