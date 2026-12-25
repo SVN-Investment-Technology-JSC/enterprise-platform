@@ -6,7 +6,9 @@
  * hình trước. Enter xuống dòng trong ô giá trị; Ctrl/⌘+Enter hoặc nút "Thêm trường" thêm hàng mới. Ô "Lưu dùng lại" (theo
  * từng tài khoản) lưu tên và giá trị mặc định cho các báo giá sau của chính người dùng.
  *
- * Bố cục theo bề rộng của khối (container query), không theo cửa sổ: đủ rộng thì một hàng [Tên | Giá trị | Công cụ]; hẹp thì
+ * Đổi thứ tự bằng tay nắm bên trái (kéo thả, hoặc mũi tên khi ở tay nắm), nút lên xuống, hay Alt+mũi tên ở ô Tên.
+ *
+ * Bố cục theo bề rộng của khối (container query), không theo cửa sổ: đủ rộng thì một hàng [Tay nắm | Tên | Giá trị | Công cụ]; hẹp thì
  * xếp thành thẻ, Tên và Giá trị đầy chiều rộng, công cụ nằm dưới cùng.
  */
 import { QUOTE_EXTRA_FIELDS_MAX, QUOTE_EXTRA_FIELD_LABEL_MAX, QUOTE_EXTRA_FIELD_VALUE_MAX } from '@enterprise-platform/contracts-crm';
@@ -16,6 +18,7 @@ import { listQuoteExtraFieldLabels } from '../crm-api';
 import styles from '../sales.module.scss';
 import { IconAction } from '../ui';
 import { foldExtraLabel, newExtraRow, type ExtraRow } from './quote-form-edit.model';
+import { ReorderStatus, RowHandle, useRowReorder } from './use-row-reorder';
 import { useMySavedFields, type MySavedFields } from './use-my-saved-fields';
 import local from './quote-workspace.module.scss';
 
@@ -76,6 +79,15 @@ export function ExtraFieldsEditor({
     onChange(next);
   };
 
+  const reorder = useRowReorder({
+    keys: rows.map((row) => row.key),
+    disabled: rows.length < 2,
+    onReorder: (keys) => {
+      const byKey = new Map(rows.map((row) => [row.key, row]));
+      onChange(keys.flatMap((key) => byKey.get(key) ?? []));
+    },
+  });
+
   const taken = new Set(rows.map((row) => foldExtraLabel(row.label)));
   const options = (used ?? []).filter((name) => !taken.has(foldExtraLabel(name)));
 
@@ -90,7 +102,8 @@ export function ExtraFieldsEditor({
           {rows.map((row, index) => {
             const blocked = savedFields ? saveBlocked(row) : undefined;
             return (
-              <div key={row.key} className={local.fieldRow}>
+              <div key={row.key} data-reorder-row="" className={`${local.fieldRow} ${reorder.rowClass(row.key)}`} {...reorder.rowProps(row.key)}>
+                <RowHandle label={`Đổi vị trí trường ${index + 1}`} binding={reorder.handleProps(row.key)} />
                 <input
                   className={`${styles.input} ${local.fieldName}`}
                   data-extra={`name:${row.key}`}
@@ -159,6 +172,7 @@ export function ExtraFieldsEditor({
               </div>
             );
           })}
+          <ReorderStatus reorder={reorder} />
         </div>
       ) : null}
       <datalist id={listId}>

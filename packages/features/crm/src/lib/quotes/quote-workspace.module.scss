@@ -949,10 +949,10 @@ button.fileMain {
   gap: 8px;
 }
 
-// Hẹp: thẻ, Tên và Giá trị đầy chiều rộng, công cụ nằm dưới cùng.
+// Hẹp: thẻ, tay nắm ở cột trái; Tên, Giá trị, công cụ xếp dọc ở cột phải.
 .fieldRow {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: 28px minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
   padding: 8px;
@@ -960,12 +960,20 @@ button.fileMain {
   border-radius: 8px;
   background: var(--ept-surface, #fff);
 
+  > :not(:first-child) {
+    grid-column: 2;
+  }
+
   @container extra (min-width: 760px) {
-    grid-template-columns: minmax(140px, 1fr) minmax(0, 2fr) auto;
+    grid-template-columns: 28px minmax(140px, 1fr) minmax(0, 2fr) auto;
     align-items: start;
     padding: 0;
     border: 0;
     background: transparent;
+
+    > :not(:first-child) {
+      grid-column: auto;
+    }
   }
 }
 
