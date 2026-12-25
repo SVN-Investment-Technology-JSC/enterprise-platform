@@ -221,6 +221,12 @@ async function loadMedia(
   ticket: PreviewTicket,
   signal: AbortSignal,
 ): Promise<Loaded> {
+  // Trình xem PDF của trình duyệt bị tắt (chính sách máy, cài đặt "luôn tải PDF về", WebView2 của trợ lý): khung PDF nào cũng thành tải
+  // xuống ngay khi bấm tệp. Báo ngắn kèm nút Tải về thay vì để hộp Lưu tự bật.
+  if (kind === 'pdf' && pdfViewerDisabled()) {
+    logToHost('warn', `Xem trước tệp ${extensionLabel(file, ticket)}: trình xem PDF đang tắt (navigator.pdfViewerEnabled=false), báo kèm nút Tải về`);
+    return { kind: 'error', message: PDF_VIEWER_OFF_MESSAGE };
+  }
   const direct: Loaded = { kind, url: ticket.downloadUrl };
   const limit = MEDIA_BLOB_MAX_BYTES[kind];
   const canBlob = typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof fetch === 'function';
@@ -240,6 +246,13 @@ async function loadMedia(
     }
     return direct;
   }
+}
+
+const PDF_VIEWER_OFF_MESSAGE = 'Máy này đang tắt trình xem PDF. Hãy tải về để xem.';
+
+/** Trình duyệt báo rõ trình xem PDF đang tắt (`navigator.pdfViewerEnabled === false`; trình duyệt cũ không có thuộc tính thì coi là bật). */
+function pdfViewerDisabled(): boolean {
+  return typeof navigator !== 'undefined' && (navigator as Navigator & { readonly pdfViewerEnabled?: boolean }).pdfViewerEnabled === false;
 }
 
 function revokeBlob(url: string): void {

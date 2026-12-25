@@ -3,7 +3,6 @@ import type {
   ReportColumn,
   ReportDocument,
   ReportGanttRow,
-  ReportKpi,
   ReportTone,
 } from '@enterprise-platform/contracts-workspace';
 import PDFDocument from 'pdfkit';
@@ -22,7 +21,11 @@ import {
   formatMoneyCompact,
   formatValue,
   rawCell,
-  widthOf,
+  columnWidths,
+  kpiValueText,
+  kpisPerRow,
+  paperFontSize,
+  fitPaperTable,
 } from './report-format.js';
 
 /**
@@ -203,19 +206,6 @@ function drawNotices(layout: Layout): void {
   if (report.notices.length > 0) layout.y += 3;
 }
 
-function kpiValueText(item: ReportKpi): string {
-  if (typeof item.value === 'number') {
-    return item.format === 'money' ? `${formatMoneyCompact(item.value)}${Math.abs(item.value) >= 1e6 ? ' đ' : ' đ'}` : formatValue(item.value, item.format ?? 'number');
-  }
-  return item.value ?? '';
-}
-
-/** Số thẻ mỗi hàng sao cho các hàng đều nhau (6 thẻ: 3 + 3, không phải 5 + 1). */
-export function kpisPerRow(count: number, max: number): number {
-  if (count <= max) return Math.max(1, count);
-  return Math.ceil(count / Math.ceil(count / max));
-}
-
 function drawKpis(layout: Layout, block: Extract<ReportBlock, { type: 'kpis' }>): void {
   const { doc } = layout;
   heading(layout, block.title);
@@ -279,45 +269,8 @@ interface ColumnLayout {
   readonly width: number;
 }
 
-/** Độ rộng tối thiểu (pt) của một cột để chữ ngày, số, tiền không bị bẻ giữa chừng. */
-function minWidthOf(column: ReportColumn, size: number): number {
-  const k = size / 8;
-  switch (column.format) {
-    case 'date':
-      return 58 * k;
-    case 'datetime':
-      return 82 * k;
-    case 'money':
-      return 70 * k;
-    case 'days':
-    case 'hours':
-      return 46 * k;
-    case 'percent':
-      return (column.bar ? 84 : 40) * k;
-    case 'number':
-      return 34 * k;
-    default:
-      return column.align === 'center' ? 52 * k : 40 * k;
-  }
-}
-
 function layoutColumns(columns: readonly ReportColumn[], left: number, width: number, size: number): ColumnLayout[] {
-  const weights = columns.map((column) => Math.max(6, Math.min(60, widthOf(column))));
-  const sum = weights.reduce((a, b) => a + b, 0);
-  const minimums = columns.map((column) => minWidthOf(column, size));
-  let widths = weights.map((weight) => (weight / sum) * width);
-  // Cột nào hẹp hơn mức tối thiểu thì nâng lên; phần thiếu trừ vào các cột còn dư rộng (theo tỷ lệ phần dư).
-  for (let round = 0; round < 6; round++) {
-    const deficit = widths.reduce((acc, w, i) => acc + Math.max(0, (minimums[i] ?? 0) - w), 0);
-    if (deficit < 0.01) break;
-    const slack = widths.reduce((acc, w, i) => acc + Math.max(0, w - (minimums[i] ?? 0)), 0);
-    if (slack <= 0) break;
-    const ratio = Math.min(1, deficit / slack);
-    widths = widths.map((w, i) => {
-      const min = minimums[i] ?? 0;
-      return w < min ? min : w - (w - min) * ratio;
-    });
-  }
+  const widths = columnWidths(columns, width, size);
   let x = left;
   return columns.map((column, index) => {
     const w = widths[index] ?? 40;
@@ -327,11 +280,12 @@ function layoutColumns(columns: readonly ReportColumn[], left: number, width: nu
   });
 }
 
-function drawTable(layout: Layout, block: Extract<ReportBlock, { type: 'table' }>): void {
+function drawTable(layout: Layout, source: Extract<ReportBlock, { type: 'table' }>): void {
   const { doc } = layout;
+  const block = fitPaperTable(source, layout.width);
   heading(layout, block.title, 110);
   const columns = block.columns;
-  const size = columns.length > 10 ? 7 : columns.length > 7 ? 7.5 : 8;
+  const size = paperFontSize(columns.length);
   const padX = 4;
   const padY = 3.5;
   const cols = layoutColumns(columns, layout.left, layout.width, size);

@@ -218,6 +218,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0082-email-ca-nhan-khoi-phuc', path: 'tenant/core/0082-email-ca-nhan-khoi-phuc.sql' },
   // ERP Connect: link mời cá nhân / link vào lại mặc định không hết hạn + cài đặt "Hạn link mời"; mở lại lời mời gắn tài khoản chưa dùng, chưa thu hồi (kể cả đã quá hạn).
   { version: '0083-connect-link-moi-khong-het-han', path: 'tenant/core/0083-connect-link-moi-khong-het-han.sql' },
+  // Tên + ảnh đại diện của Trợ lý AI theo công ty (mặc định "ERP AI"), một dòng duy nhất; chỉ thêm bảng mới, không gán quyền.
+  { version: '0084-ten-tro-ly-ai', path: 'tenant/core/0084-ten-tro-ly-ai.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

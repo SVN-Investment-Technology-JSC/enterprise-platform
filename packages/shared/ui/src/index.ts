@@ -26,6 +26,7 @@ export * from './lib/title-tooltips';
 export * from './lib/org-people-tree-model';
 export * from './lib/org-people-tree';
 export * from './lib/tenant-theme';
+export * from './lib/assistant-identity';
 export * from './lib/time-combo-input';
 export * from './lib/sheet/sheet-preview';
 export * from './lib/sheet/spreadsheet-preview';

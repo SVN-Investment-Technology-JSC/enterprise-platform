@@ -159,6 +159,7 @@ export const MOBILE_ICON_SLOTS = [
   tile('mobile.call.push-guide-test', 'Gọi: Thử cuộc gọi đến (mobile)', 'Nút "Thử cuộc gọi đến" trong thẻ Nhận cuộc gọi khi tắt app. Mặc định: phone-incoming.', 16),
   // Lịch
   tile('mobile.calendar.refresh', 'Lịch: Tải lại (mobile)', 'Nút tải lại ở góc phải thanh tiêu đề màn Lịch biểu. Mặc định: refresh-cw.', 20),
+  tile('mobile.calendar.sync', 'Lịch: Đồng bộ điện thoại (mobile)', 'Nút đồng bộ lịch vào lịch điện thoại trên thanh tiêu đề màn Lịch biểu. Mặc định: calendar-sync.', 20),
   // Phân hệ chỉ có trên mobile
   tile('mobile.module.power-quality', 'Phân hệ: Chất lượng điện (mobile)', 'Lối tắt "Chất lượng điện (Analysis)" ở thanh bên máy tính bảng (key power-quality, web không có phân hệ này). Dòng phân hệ Chất lượng điện trong thẻ "Ứng dụng của tôi" ở Dashboard máy tính bảng. Mặc định: chart-column.', 20),
   // Bố cục máy tính bảng
@@ -226,13 +227,14 @@ export const MOBILE_SHARED_SLOTS: readonly { readonly id: string; readonly mobil
   { id: 'module.crm', mobileUsage: 'Biểu tượng thẻ ứng dụng ở màn Ứng dụng phân hệ.' },
   { id: 'module.shared', mobileUsage: 'Biểu tượng thẻ ứng dụng ở màn Ứng dụng phân hệ.' },
   { id: 'module.social', mobileUsage: 'Biểu tượng thẻ ứng dụng ở màn Ứng dụng phân hệ.' },
-  { id: 'module.assistant', mobileUsage: 'Ô "Trợ lý AI Savina" ở Menu phân hệ và thẻ ứng dụng.' },
+  { id: 'module.assistant', mobileUsage: 'Ô Trợ lý AI ở Menu phân hệ và thẻ ứng dụng.' },
   { id: 'module.chat', mobileUsage: 'Nút tròn nổi mở Trò chuyện, avatar thông báo Trò chuyện và thẻ ứng dụng.' },
   { id: 'module.calendar', mobileUsage: 'Ô "Lịch biểu" ở Menu phân hệ, avatar thông báo Lịch biểu và thẻ ứng dụng.' },
   { id: 'module.report', mobileUsage: 'Ô "Báo cáo" (ứng dụng lõi) ở Menu phân hệ và thẻ ứng dụng.' },
   { id: 'module.mail', mobileUsage: 'Ô "Mail" ở Menu phân hệ, avatar thông báo Mail và thẻ ứng dụng.' },
   { id: 'module.correspondence', mobileUsage: 'Avatar thông báo Văn thư và thẻ ứng dụng.' },
   { id: 'notification.procedure', mobileUsage: 'Ô icon thông báo nhóm Quy trình ở Trung tâm thông báo.' },
+  { id: 'notification.system', mobileUsage: 'Ô icon thông báo hệ thống (bảo trì, nghỉ lễ) ở Trung tâm thông báo.' },
   { id: 'notification.workspace', mobileUsage: 'Ô icon thông báo nhóm Dự án & Công việc ở Trung tâm thông báo.' },
   { id: 'notification.hrm', mobileUsage: 'Ô icon thông báo nhóm Nhân sự & Công ở Trung tâm thông báo.' },
   { id: 'notification.finance', mobileUsage: 'Ô icon thông báo nhóm Tài chính ở Trung tâm thông báo.' },

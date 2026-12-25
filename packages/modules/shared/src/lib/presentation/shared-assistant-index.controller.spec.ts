@@ -13,7 +13,7 @@ const base: SharedActor = {
   canDeleteDocuments: false,
 };
 /** Actor do guard gắn khi token đọc sẵn đúng. */
-const indexer: SharedActor = { ...base, displayName: 'Trợ lý Savina', assistantIndex: true };
+const indexer: SharedActor = { ...base, displayName: 'ERP AI', assistantIndex: true };
 /** Actor của token nội bộ chung (capacity-check, filings). */
 const internal: SharedActor = base;
 const keeper: SharedActor = { ...base, userId: 'u1', displayName: 'Quản trị kho', canManage: true, canWriteDocuments: true };

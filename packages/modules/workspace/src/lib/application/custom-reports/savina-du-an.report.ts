@@ -153,7 +153,7 @@ export const savinaProjectReport: CustomReportProvider = {
             : undefined,
           columns: [
             { key: 'name', label: 'Tên dự án', width: 46, wrap: true },
-            { key: 'code', label: 'Mã dự án', width: 16 },
+            { key: 'code', label: 'Mã dự án', width: 16, paperMinWidth: 60 },
             { key: 'status', label: 'Trạng thái', width: 16 },
             { key: 'creator', label: 'Người tạo', width: 22 },
             { key: 'group', label: 'Phân loại dự án', width: 24, wrap: true },
