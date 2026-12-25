@@ -61,6 +61,16 @@ export interface CrmContractFacts {
 
 const cell = (value: unknown) => String(value ?? '').replace(/[|\s]+/g, ' ').trim();
 
+const HIDDEN_VALUE_LINE = '- Giá trị: đã ẩn';
+
+/**
+ * Cảnh báo về giá trị bị ẩn hoặc không xác định. Giá trị của hợp đồng Kinh doanh được ẩn có chủ ý, nên mô hình vẫn nêu
+ * (dù prompt đã dặn) thì bỏ (N1). Cảnh báo khác về giá trị (ví dụ "giá trị tạm tính") vẫn giữ.
+ */
+export function isHiddenValueWarning(warning: string): boolean {
+  return /giá trị/i.test(warning) && /(được ẩn|đã ẩn|bị ẩn|không xác định|không ghi|chưa ghi|không có)/i.test(warning);
+}
+
 /** Dữ liệu hợp đồng Kinh doanh thành markdown ngắn, cùng dạng mẫu đã chỉnh prompt ở E0. */
 export function crmContractToText(facts: CrmContractFacts): string {
   const lines: string[] = ['## Dữ liệu hợp đồng trên hệ thống (Kinh doanh)'];
@@ -68,6 +78,8 @@ export function crmContractToText(facts: CrmContractFacts): string {
   lines.push(`- Tiêu đề: ${cell(facts.title)}`);
   if (facts.typeLabel) lines.push(`- Loại: ${cell(facts.typeLabel)}`);
   lines.push(`- Khách hàng: ${cell(facts.customerName)}`);
+  // Giá trị không gửi cho mô hình (dữ liệu tài chính); ghi rõ để mô hình không cảnh báo nhầm "chưa ghi giá trị" (N1).
+  lines.push(HIDDEN_VALUE_LINE);
   if (facts.validFrom) lines.push(`- Hiệu lực: ${facts.validFrom}${facts.validTo ? ` đến ${facts.validTo}` : ''}`);
   if (facts.signedDate) lines.push(`- Ngày ký: ${facts.signedDate}`);
   if (facts.warrantyMonths) lines.push(`- Bảo hành: ${facts.warrantyMonths} tháng`);
@@ -106,6 +118,13 @@ export class ProposalOutputError extends Error {
 }
 
 export type ParsedProposal = Omit<ProjectProposal, 'source'>;
+
+/** Bỏ tiền tố đánh số "Giai đoạn 1:" mà mô hình hay thêm dù prompt dặn không (MT-01, P4); bỏ xong rỗng thì giữ nguyên. */
+export function stripPhaseNumber(title: string | undefined): string | undefined {
+  if (!title) return title;
+  const stripped = title.replace(/^giai\s+đoạn\s+(?:\d+|[ivxlc]+)\s*[:.\-–—]\s*/iu, '').trim();
+  return stripped || title;
+}
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -154,7 +173,7 @@ export function parseProposal(raw: unknown, sourceText: string): ParsedProposal 
     const out: ProposalItem[] = [];
     for (const entry of entries) {
       const node = record(entry);
-      const title = text(node?.['title'], LIMITS.titleMax);
+      const title = stripPhaseNumber(text(node?.['title'], LIMITS.titleMax));
       if (!node || !title) continue;
       if (count >= LIMITS.maxItems) {
         truncated = true;
@@ -205,10 +224,12 @@ export function parseProposal(raw: unknown, sourceText: string): ParsedProposal 
     ? Math.round(contract['value'])
     : undefined;
 
+  const valueHidden = sourceText.includes(HIDDEN_VALUE_LINE);
   if (Array.isArray(root['warnings'])) {
     for (const warning of root['warnings']) {
       const cleaned = text(warning, WARNING_MAX);
-      if (cleaned && warnings.length < LIMITS.warningsMax) warnings.push(cleaned);
+      if (!cleaned || (valueHidden && isHiddenValueWarning(cleaned))) continue;
+      if (warnings.length < LIMITS.warningsMax) warnings.push(cleaned);
     }
   }
   if (truncated && warnings.length < LIMITS.warningsMax) {

@@ -3,9 +3,11 @@ import {
   extractJson,
   flattenProposalTree,
   groundingKey,
+  isHiddenValueWarning,
   normalizeContractText,
   parseProposal,
   ProposalOutputError,
+  stripPhaseNumber,
   validateProposalItems,
 } from './project-proposal.rules.js';
 
@@ -41,7 +43,25 @@ describe('crmContractToText (BE-21)', () => {
     expect(textOut).toContain('- Số hợp đồng: HD-01');
     expect(textOut).toContain('|1|Tủ RMU 24kV|4|Bộ||');
     expect(textOut).toContain('|2|Nghiệm thu|Khi nghiệm thu||15 ngày sau điều kiện|');
-    expect(textOut).not.toMatch(/đơn giá|thành tiền|giá trị|VND/i);
+    expect(textOut).not.toMatch(/đơn giá|thành tiền|VND/i);
+    // Giá trị chỉ ghi là đã ẩn (N1), không có số tiền nào.
+    expect(textOut).toContain('- Giá trị: đã ẩn');
+    expect(textOut).not.toMatch(/giá trị:\s*\d/i);
+  });
+});
+
+describe('stripPhaseNumber (P4)', () => {
+  it('bỏ tiền tố đánh số giai đoạn, giữ tên còn lại', () => {
+    expect(stripPhaseNumber('Giai đoạn 1: Tạm ứng và chuẩn bị')).toBe('Tạm ứng và chuẩn bị');
+    expect(stripPhaseNumber('GIAI ĐOẠN II - Thi công')).toBe('Thi công');
+    expect(stripPhaseNumber('Giai đoạn 3. Nghiệm thu')).toBe('Nghiệm thu');
+  });
+
+  it('không đụng tên không có số hoặc chỉ còn tiền tố', () => {
+    expect(stripPhaseNumber('Giai đoạn chuẩn bị')).toBe('Giai đoạn chuẩn bị');
+    expect(stripPhaseNumber('Giao hàng đợt 1')).toBe('Giao hàng đợt 1');
+    expect(stripPhaseNumber('Giai đoạn 2:')).toBe('Giai đoạn 2:');
+    expect(stripPhaseNumber(undefined)).toBeUndefined();
   });
 });
 
@@ -51,6 +71,42 @@ describe('extractJson', () => {
     expect(extractJson('```json\n{"a":2}\n```')).toEqual({ a: 2 });
     expect(extractJson('Kết quả: {"a":3} xong')).toEqual({ a: 3 });
     expect(() => extractJson('không có json')).toThrow(ProposalOutputError);
+  });
+});
+
+describe('cảnh báo giá trị ẩn (N1)', () => {
+  it('nhận ra cảnh báo về giá trị bị ẩn hoặc không xác định, giữ cảnh báo khác', () => {
+    expect(isHiddenValueWarning('Giá trị hợp đồng được ẩn, không xác định được tổng giá trị.')).toBe(true);
+    expect(isHiddenValueWarning('Hợp đồng không ghi tổng giá trị.')).toBe(true);
+    expect(isHiddenValueWarning('Giá trị hợp đồng là tạm tính, quyết toán theo thực tế.')).toBe(false);
+    expect(isHiddenValueWarning('Chưa ghi ngày ký.')).toBe(false);
+  });
+
+  it('chỉ bỏ khi dữ liệu có dòng giá trị đã ẩn', () => {
+    const raw = {
+      project: { name: 'Dự án' },
+      contract: {},
+      items: [{ title: 'Ký hợp đồng', type: 'milestone', quote: '' }],
+      warnings: ['Giá trị hợp đồng được ẩn.', 'Chưa ghi ngày ký.'],
+    };
+    expect(parseProposal(raw, `${SOURCE}\n- Giá trị: đã ẩn`).warnings).toEqual(['Chưa ghi ngày ký.']);
+    expect(parseProposal(raw, SOURCE).warnings).toEqual(['Giá trị hợp đồng được ẩn.', 'Chưa ghi ngày ký.']);
+  });
+});
+
+describe('parseProposal: tên giai đoạn (P4)', () => {
+  it('bỏ "Giai đoạn N:" khỏi tên mục khi đọc câu trả lời', () => {
+    const parsed = parseProposal(
+      {
+        project: { name: 'Dự án' },
+        contract: {},
+        warnings: [],
+        items: [{ title: 'Giai đoạn 1: Tạm ứng', type: 'phase', quote: '', children: [{ title: 'Nhận tạm ứng', type: 'milestone', quote: '' }] }],
+      },
+      SOURCE,
+    );
+    expect(parsed.items[0]?.title).toBe('Tạm ứng');
+    expect(parsed.items[0]?.children[0]?.title).toBe('Nhận tạm ứng');
   });
 });
 
