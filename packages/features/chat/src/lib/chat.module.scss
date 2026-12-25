@@ -3908,6 +3908,14 @@ div.sharedRow {
   }
 }
 
+// Tên Trợ lý AI do công ty đặt (tối đa 30 ký tự): cắt "…" thay vì đẩy các tab khác.
+.tabLabel {
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .tabActive {
   background: $accent;
   color: var(--ept-neutral-800, #1f2937);

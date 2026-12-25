@@ -226,7 +226,7 @@ export const MOBILE_SHARED_SLOTS: readonly { readonly id: string; readonly mobil
   { id: 'module.crm', mobileUsage: 'Biểu tượng thẻ ứng dụng ở màn Ứng dụng phân hệ.' },
   { id: 'module.shared', mobileUsage: 'Biểu tượng thẻ ứng dụng ở màn Ứng dụng phân hệ.' },
   { id: 'module.social', mobileUsage: 'Biểu tượng thẻ ứng dụng ở màn Ứng dụng phân hệ.' },
-  { id: 'module.assistant', mobileUsage: 'Ô "Trợ lý AI Savina" ở Menu phân hệ và thẻ ứng dụng.' },
+  { id: 'module.assistant', mobileUsage: 'Ô Trợ lý AI ở Menu phân hệ và thẻ ứng dụng.' },
   { id: 'module.chat', mobileUsage: 'Nút tròn nổi mở Trò chuyện, avatar thông báo Trò chuyện và thẻ ứng dụng.' },
   { id: 'module.calendar', mobileUsage: 'Ô "Lịch biểu" ở Menu phân hệ, avatar thông báo Lịch biểu và thẻ ứng dụng.' },
   { id: 'module.report', mobileUsage: 'Ô "Báo cáo" (ứng dụng lõi) ở Menu phân hệ và thẻ ứng dụng.' },

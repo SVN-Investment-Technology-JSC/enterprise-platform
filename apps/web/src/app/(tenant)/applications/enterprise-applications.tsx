@@ -1,6 +1,6 @@
 'use client';
 
-import { AppIcon, authFetch, useBrandSlot } from '@enterprise-platform/shared-ui';
+import { AppIcon, authFetch, useAssistantIdentity, useBrandSlot } from '@enterprise-platform/shared-ui';
 import { moduleSlotId } from '@enterprise-platform/shared-brand-icon';
 import type {
   ModuleActivationRequestResponse,
@@ -531,6 +531,12 @@ function ModuleAction({
   );
 }
 
+/** Tên phân hệ; riêng Trợ lý hiện tên công ty đã đặt (mặc định "ERP AI"). */
+function ModuleName({ module }: { module: TenantModuleCatalogItem }) {
+  const assistant = useAssistantIdentity();
+  return <>{isLauncherOnlyModule(module.key) ? assistant.name : module.name}</>;
+}
+
 function ApplicationRow({
   canRequestActivation,
   isRequested,
@@ -559,7 +565,7 @@ function ApplicationRow({
     >
       <ModuleTile className="size-10 rounded-[10px] text-xs" module={module} />
       <span className="flex min-w-0 items-center gap-2">
-        <b className="max-w-full shrink-0 truncate font-semibold">{module.name}</b>
+        <b className="max-w-full shrink-0 truncate font-semibold"><ModuleName module={module} /></b>
         <span className="min-w-0 truncate whitespace-nowrap rounded-[5px] bg-[#f1f3f6] px-[7px] text-[12px] font-semibold text-slate-600">
           {info.category}
         </span>
@@ -626,7 +632,7 @@ function ModuleDetailPanel({
                 v{module.version}
               </span>
             </span>
-            <h2 className="m-0 text-lg font-bold">{module.name}</h2>
+            <h2 className="m-0 text-lg font-bold"><ModuleName module={module} /></h2>
           </div>
           <button
             aria-label="Đóng chi tiết"

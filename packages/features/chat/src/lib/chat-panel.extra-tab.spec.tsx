@@ -11,6 +11,8 @@ const mockChat = {
 jest.mock('./chat-context', () => ({ useChat: () => mockChat.value }));
 jest.mock('@enterprise-platform/shared-ui', () => ({
   AppIcon: () => null,
+  AssistantAvatar: ({ fallback }: { fallback: unknown }) => fallback,
+  useAssistantIdentity: () => ({ name: 'ERP AI', avatarUrl: null }),
   useBrandSlot: () => ({ hasCustom: false }),
   useRealtimeStatus: () => true,
 }));

@@ -1,6 +1,6 @@
 'use client';
 
-import { AppIcon, useBrandSlot, useRealtimeStatus } from '@enterprise-platform/shared-ui';
+import { AppIcon, AssistantAvatar, useAssistantIdentity, useBrandSlot, useRealtimeStatus } from '@enterprise-platform/shared-ui';
 import { BellRing, Bot, Briefcase, CheckCircle2, Headset, Maximize2, MessageCircle, Minimize2, Settings, ShieldAlert, Wifi, WifiOff, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AssistantPane, useAssistantAvailable } from './assistant-pane';
@@ -187,6 +187,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
   const defaultListWidth = page ? 300 : 312;
   const [listWidth, setListWidth] = useListWidth(defaultListWidth);
   const assistantAvailable = useAssistantAvailable();
+  const assistant = useAssistantIdentity();
   const assistantTab = assistantAvailable && tab === 'assistant';
   // Khung Trợ lý dựng khi mở tab lần đầu rồi giữ (đổi tab chỉ ẩn) để không mất cuộc trò chuyện với Trợ lý.
   const [assistantMounted, setAssistantMounted] = useState(false);
@@ -268,8 +269,8 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
             setTab('assistant');
           }}
         >
-          <Bot size={15} aria-hidden="true" />
-          Trợ lý AI
+          <AssistantAvatar src={assistant.avatarUrl} size={16} fallback={<Bot size={15} aria-hidden="true" />} />
+          <span className={styles.tabLabel}>{assistant.name}</span>
         </button>
       ) : null}
       {extraTab ? (
@@ -288,7 +289,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
       hidden={page ? undefined : hidden}
       style={!page && panelSize ? ({ '--chat-w': `${panelSize.w}px`, '--chat-h': `${panelSize.h}px` } as CSSProperties) : undefined}
       role={page ? 'main' : 'dialog'}
-      aria-label={page ? (assistantTab ? 'Trợ lý AI' : tab === 'work' ? 'Chat công việc' : 'Chat') : 'Chat'}
+      aria-label={page ? (assistantTab ? assistant.name : tab === 'work' ? 'Chat công việc' : 'Chat') : 'Chat'}
     >
       {page || expanded ? null : <PanelResizer onChange={setPanelSize} />}
       {page ? null : (
