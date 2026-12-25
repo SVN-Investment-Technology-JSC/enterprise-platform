@@ -78,19 +78,11 @@
   color: var(--ep-text);
 }
 
+// Cây không cuộn riêng: thân hộp thoại (cột flex) cuộn một lớp. Cuộn riêng làm cây bị co còn nửa dòng ở màn 768 px.
 .tree {
   display: grid;
+  flex-shrink: 0;
   gap: 6px;
-  max-height: 46vh;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding-right: 4px;
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-
-  &:hover {
-    scrollbar-color: #cbd5e1 transparent;
-  }
 }
 
 .row {
