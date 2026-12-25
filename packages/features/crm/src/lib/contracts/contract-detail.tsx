@@ -17,9 +17,9 @@ import {
   type SalesOrderStatus,
   type SavePaymentTermRequest,
 } from '@enterprise-platform/contracts-crm';
-import { SearchableSelect, VnNumberInput, toast } from '@enterprise-platform/shared-ui';
+import { Popconfirm, SearchableSelect, VnNumberInput, toast } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
-import { Banknote, Building2, CalendarRange, CheckCircle2, FileCheck2, FileText, Info, Pencil, Plus, Trash2, XCircle } from 'lucide-react';
+import { Banknote, Building2, CalendarRange, CheckCircle2, FileCheck2, FileText, FolderPlus, Info, Pencil, Plus, Trash2, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { CrmDialog, Field, ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { todayLocalIso } from '../components/dates';
@@ -73,10 +73,10 @@ import { contractSteps, daysUntil } from '../orders/fulfillment-steps';
 import { HistoryCard, MaterialCell, ReasonDialog, StepsCard, TotalRow, Totals } from '../orders/fulfillment-ui';
 import local from '../orders/fulfillment.module.scss';
 import { ContractFormDialog } from './contracts-page';
-import { useContractPlacements } from './related-projects';
+import { projectFromContractHref, useContractPlacements, useProjectFromContractCapability } from './related-projects';
 import { RelatedProjectsPanel } from './related-projects-panel';
 import { ContractLineDialog } from './contract-line-dialog';
-import { PAYMENT_BY_ISSUE_TEXT, contractLineTotals, contractLineVatOf, contractValidityText, contractValueSummary, paymentTermsText, sourceQuoteLabel } from './contract.model';
+import { PAYMENT_BY_ISSUE_TEXT, canOfferProjectFromContract, contractLineTotals, contractLineVatOf, contractValidityText, contractValueSummary, linkedProjectCount, paymentTermsText, sourceQuoteLabel } from './contract.model';
 
 /** Dòng hợp đồng gửi lại khi thay dòng: mặt hàng, số lượng (nếu có), giá khung, VAT. Hợp đồng không có kho. */
 const contractLineRequest = (line: ContractLine) => ({
@@ -174,6 +174,8 @@ export function ContractDetail({
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<ContractTab>('lines');
   const { placements, reload: reloadPlacements } = useContractPlacements(contractId);
+  // Chỉ hỏi Không gian làm việc khi hợp đồng có thể tạo dự án (đang Hiệu lực, không chỉ xem).
+  const workspaceCanPropose = useProjectFromContractCapability(detail?.status === 'ACTIVE' && detail.readOnly !== true);
   const [editing, setEditing] = useState(false);
   const [picking, setPicking] = useState(false);
   /** Dòng mất vật tư đang chọn vật tư thay thế. */
@@ -577,6 +579,8 @@ export function ContractDetail({
       : []),
   ];
   const validDays = current.status === 'ACTIVE' ? daysUntil(current.validTo) : undefined;
+  const offerProject = canOfferProjectFromContract(current, workspaceCanPropose);
+  const linkedProjects = placements.state === 'ready' ? linkedProjectCount(placements.items) : 0;
   const expiringSoon = validDays !== undefined && validDays >= 0 && validDays <= 30;
   const customerLink = (
     <button type="button" className={styles.linkButton} onClick={() => onOpenCustomer(current.customerId)}>
@@ -624,14 +628,15 @@ export function ContractDetail({
           </>
         }
         actions={
-          actions.length ? (
+          actions.length || offerProject ? (
             <>
+              {offerProject ? <CreateProjectButton contractId={current.id} linkedProjects={linkedProjects} /> : null}
               {editable ? (
                 <button type="button" className={styles.buttonGhost} disabled={busy} onClick={() => beforeEdit(() => setEditing(true))}>
                   Sửa thông tin
                 </button>
               ) : null}
-              <ActionMenu actions={menu} />
+              {actions.length ? <ActionMenu actions={menu} /> : null}
               {primary === 'complete' || primary === 'liquidate' ? (
                 <button type="button" className={styles.buttonPrimary} disabled={busy} onClick={() => setReasonFor(primary)}>
                   {primary === 'complete' ? 'Hoàn thành' : 'Thanh lý'}
@@ -1099,3 +1104,29 @@ const REASON_TITLES: Readonly<Record<Exclude<ContractAction, 'confirm'>, { title
   complete: { title: 'Hoàn thành hợp đồng', label: 'Lý do (đã giao và thu đủ)', submit: 'Hoàn thành', danger: false },
   liquidate: { title: 'Thanh lý hợp đồng', label: 'Nội dung xác nhận thanh lý', submit: 'Thanh lý', danger: false },
 };
+
+/**
+ * "Tạo dự án" từ hợp đồng Hiệu lực: mở trang Dự án của Không gian làm việc với hộp thoại tạo từ hợp đồng. Hợp đồng đã gắn
+ * với dự án thì hỏi lại trước để tránh tạo trùng.
+ */
+function CreateProjectButton({ contractId, linkedProjects }: { readonly contractId: string; readonly linkedProjects: number }) {
+  const open = () => window.location.assign(projectFromContractHref(contractId));
+  const button = (
+    <button type="button" className={styles.buttonGhost} onClick={linkedProjects ? undefined : open}>
+      <FolderPlus size={15} /> Tạo dự án
+    </button>
+  );
+  if (!linkedProjects) return button;
+  return (
+    <Popconfirm
+      title={`Hợp đồng đã gắn với ${linkedProjects} dự án`}
+      description="Vẫn tạo thêm dự án mới từ hợp đồng này?"
+      okText="Tạo dự án mới"
+      cancelText="Không"
+      okType="primary"
+      onConfirm={open}
+    >
+      {button}
+    </Popconfirm>
+  );
+}

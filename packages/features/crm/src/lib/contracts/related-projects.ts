@@ -104,3 +104,37 @@ export function useContractPlacements(contractId: string): { readonly placements
   }, [reload]);
   return { placements: loaded?.contractId === contractId ? loaded.placements : { state: 'hidden' }, reload };
 }
+
+/* ------------------------------------------------------------------ Tạo dự án từ hợp đồng */
+
+let proposalCapability: Promise<boolean> | undefined;
+
+/**
+ * Người xem tạo được dự án từ hợp đồng ở Không gian làm việc (có quyền tạo dự án và máy chủ đã bật AI). Đọc cờ
+ * `canProposeProjectFromContract` trong status của phân hệ đó; lỗi hay vắng cờ (máy chủ cũ) là không. Nhớ trong phiên trang.
+ */
+export function loadProjectFromContractCapability(): Promise<boolean> {
+  proposalCapability ??= call<{ capabilities?: { canProposeProjectFromContract?: boolean } }>('/status')
+    .then((status) => status.capabilities?.canProposeProjectFromContract === true)
+    .catch(() => {
+      proposalCapability = undefined;
+      return false;
+    });
+  return proposalCapability;
+}
+
+export function useProjectFromContractCapability(enabled: boolean): boolean {
+  const [capable, setCapable] = useState(false);
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let alive = true;
+    void loadProjectFromContractCapability().then((value) => alive && setCapable(value));
+    return () => {
+      alive = false;
+    };
+  }, [enabled]);
+  return enabled && capable;
+}
+
+/** Trang danh sách dự án mở thẳng hộp thoại "Tạo dự án từ hợp đồng" với hợp đồng này. */
+export const projectFromContractHref = (contractId: string) => `/modules/workspace?fromCrmContract=${id(contractId)}#projects`;

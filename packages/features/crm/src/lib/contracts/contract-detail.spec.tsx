@@ -30,7 +30,14 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
   toast: { success: jest.fn(), error: jest.fn() },
 }));
 
-jest.mock('./related-projects', () => ({ useContractPlacements: () => ({ placements: { state: 'hidden' }, reload: jest.fn() }) }));
+// Không gian làm việc: dự án đang gắn hợp đồng và cờ "tạo dự án từ hợp đồng"; mặc định ẩn, ca riêng đổi lại.
+let mockPlacements: unknown = { state: 'hidden' };
+let mockCanPropose = false;
+jest.mock('./related-projects', () => ({
+  useContractPlacements: () => ({ placements: mockPlacements, reload: jest.fn() }),
+  useProjectFromContractCapability: (enabled: boolean) => enabled && mockCanPropose,
+  projectFromContractHref: (id: string) => `/modules/workspace?fromCrmContract=${id}#projects`,
+}));
 
 // Hộp chọn vật tư thay bằng nút trả về sẵn một mặt hàng; ghi lại giá trị điền sẵn.
 const mockPicker = jest.fn();
@@ -354,4 +361,33 @@ describe('Chi tiết hợp đồng', () => {
       expect(screen.queryByText('Vật tư không còn trong Kho')).toBeNull();
     });
   });
+
+  describe('Tạo dự án từ hợp đồng', () => {
+    afterEach(() => {
+      mockPlacements = { state: 'hidden' };
+      mockCanPropose = false;
+    });
+
+    it('UI-23: hợp đồng Hiệu lực và Không gian làm việc cho phép thì có nút; Nháp hay chỉ xem thì không', async () => {
+      mockCanPropose = true;
+      renderDetail(contract({ status: 'DRAFT' }));
+      await screen.findByText('Sửa thông tin');
+      expect(screen.queryByRole('button', { name: /Tạo dự án/ })).toBeNull();
+    });
+
+    it('UI-24: không có quyền ở Không gian làm việc thì ẩn nút dù hợp đồng Hiệu lực', async () => {
+      renderDetail(contract({ status: 'ACTIVE' }));
+      await screen.findAllByText(/Hiệu lực/);
+      expect(screen.queryByRole('button', { name: /Tạo dự án/ })).toBeNull();
+    });
+
+    it('UI-25: đã gắn dự án thì hỏi lại trước khi mở trang Dự án', async () => {
+      mockCanPropose = true;
+      mockPlacements = { state: 'ready', items: [{ projectId: 'p1' }, { projectId: 'p1' }] };
+      renderDetail(contract({ status: 'ACTIVE' }));
+      fireEvent.click(await screen.findByRole('button', { name: /Tạo dự án/ }));
+      expect(await screen.findByText('Hợp đồng đã gắn với 1 dự án')).toBeTruthy();
+    });
+  });
 });
+
