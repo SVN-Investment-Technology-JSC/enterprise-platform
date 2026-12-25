@@ -17,6 +17,7 @@ import { useDocumentDrop, type DraggedDocument } from '@enterprise-platform/shar
 import { AtSign, File as FileIcon, ImagePlus, Paperclip, Plus, SendHorizontal, Smile, X } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { chatFileContentType } from './chat-file-type';
+import { compressChatImage, worthCompressing } from './chat-image-compress';
 import { chatApi } from './chat-api';
 import { ReplyThumb } from './attachments';
 import { COMPOSER_DROP_ATTR } from './thread-drop';
@@ -541,8 +542,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     [Boolean(props.onSendSticker), editing, emoji, files.length, suggestions.length, shortcodeOptions.length, text, dismissedSticker],
   );
 
+  /** `original`: nút "Đính kèm tệp" gửi đúng bản gốc; mọi đường khác (nút ảnh, dán, kéo thả, chụp màn hình) nén ảnh trước khi tải lên. */
   const upload = useCallback(
-    (incoming: readonly File[]) => {
+    (incoming: readonly File[], original = false) => {
       if (editing) return;
       if (attachDisabledReason) {
         setError(attachDisabledReason);
@@ -567,8 +569,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       setError(problems.length > 0 ? [...new Set(problems)].join(' ') : null);
       if (accepted.length === 0) return;
       setFiles((current) => [...current, ...accepted]);
+      const start = (file: File) => (props.uploadFile ? props.uploadFile(file) : chatApi.upload(conversationId, file));
       for (const item of accepted) {
-        (props.uploadFile ? props.uploadFile(item.file) : chatApi.upload(conversationId, item.file))
+        (original || !worthCompressing(item.file) ? start(item.file) : compressChatImage(item.file).then(start))
           .then((attachment) => {
             // Đã bỏ tệp này trong lúc đang tải lên: dọn luôn tệp vừa lên kho thay vì để mồ côi.
             if (droppedKeys.current.delete(item.key)) {
@@ -1116,7 +1119,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           hidden
           aria-label="Chọn tệp đính kèm"
           onChange={(event) => {
-            upload(filesOf(event.target.files));
+            upload(filesOf(event.target.files), true);
             event.target.value = '';
           }}
         />

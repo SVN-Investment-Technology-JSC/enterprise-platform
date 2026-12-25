@@ -222,6 +222,9 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0084-ten-tro-ly-ai', path: 'tenant/core/0084-ten-tro-ly-ai.sql' },
   // ERP Connect kiểm duyệt: cột `messages.moderated_at` (tin bị gỡ) + chỉ mục nhật ký theo action; chỉ thêm cột/chỉ mục, không gán quyền.
   { version: '0085-connect-kiem-duyet', path: 'tenant/core/0085-connect-kiem-duyet.sql' },
+  // Chat nội bộ không lưu trùng tệp: cột `attachments.content_sha256` + chỉ mục; bỏ UNIQUE của `storage_key` (nhiều bản ghi dùng chung một object,
+  // xoá object chỉ khi không còn bản ghi nào trỏ tới). Không gán quyền.
+  { version: '0086-chat-tep-khu-trung', path: 'tenant/core/0086-chat-tep-khu-trung.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
