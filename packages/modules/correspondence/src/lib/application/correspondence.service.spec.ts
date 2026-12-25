@@ -1317,7 +1317,7 @@ describe('Quy trình chuẩn văn bản đến: dựng bằng cấu hình', () =
   });
 
   it('văn thư → TGĐ chỉ đạo → phòng ban xử lý → TGĐ duyệt kết quả → văn thư hoàn tất; TGĐ không đạt thì phòng ban làm lại', async () => {
-    const { service, outbox } = setup();
+    const { service } = setup();
     await service.saveWorkflow(configurer, undefined, {
       name: 'Qua TGĐ trước và sau phòng ban',
       direction: 'incoming',
