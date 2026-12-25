@@ -529,6 +529,22 @@ export class ErpScreenAgent {
     let pageController: PageController | null = null;
     let agent: PageAgentCore | null = null;
 
+    const savePending = (completedSteps: number, extraSteps: readonly string[] = []) => {
+      const remainingSteps = totalMaxSteps - completedSteps;
+      if (remainingSteps <= 0) return;
+      savePendingRun({
+        runId,
+        task,
+        remainingSteps,
+        maxSteps: totalMaxSteps,
+        confirmMode,
+        originPath,
+        historySummary: [...summarizeHistory(agent?.history ?? [], priorHistory), ...extraSteps].slice(-10),
+        startedAt,
+        expiresAt: Date.now() + PENDING_RUN_TTL_MS,
+      });
+    };
+
     try {
       const [{ PageAgentCore: CoreClass, tool }, { PageController: ControllerClass }, z, places] = await Promise.all([
         import('@page-agent/core'),
@@ -560,22 +576,6 @@ export class ErpScreenAgent {
       const customFetch = this.buildCustomFetch(runId, task, () => currentStep);
       const controllerRef = pageController;
       let confirmSeq = 0;
-
-      const savePending = (completedSteps: number, extraSteps: readonly string[] = []) => {
-        const remainingSteps = totalMaxSteps - completedSteps;
-        if (remainingSteps <= 0) return;
-        savePendingRun({
-          runId,
-          task,
-          remainingSteps,
-          maxSteps: totalMaxSteps,
-          confirmMode,
-          originPath,
-          historySummary: [...summarizeHistory(agent?.history ?? [], priorHistory), ...extraSteps].slice(-10),
-          startedAt,
-          expiresAt: Date.now() + PENDING_RUN_TTL_MS,
-        });
-      };
 
       const clickTool = tool({
         description: 'Click element by index',
