@@ -2131,6 +2131,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       ['correspondence.letter.mentioned', 'mention', 'actionable', 'Bạn được nhắc tên trong công văn'],
       ['correspondence.letter.commented', 'comment', 'informational', 'Trao đổi mới trong công văn'],
       ['correspondence.letter.attached', 'comment', 'informational', 'Tệp mới trong công văn'],
+      ['correspondence.letter.responded', 'result', 'informational', 'Phòng ban gửi kết quả công văn'],
       ['correspondence.letter.revision-requested', 'assignment', 'actionable', 'Văn bản phản hồi cần sửa lại'],
       ['correspondence.letter.archive-requested', 'assignment', 'actionable', 'Công văn chờ lưu trữ'],
       ['correspondence.letter.archived', 'result', 'informational', 'Hồ sơ công văn đã lưu trữ'],
