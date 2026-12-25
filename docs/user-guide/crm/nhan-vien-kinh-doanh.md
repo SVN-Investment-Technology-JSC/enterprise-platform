@@ -85,6 +85,14 @@ Người được giao nhận thông báo trước hạn (số phút do quản t
 3. `Hiệu lực đến`: bỏ trống là 30 ngày kể từ hôm nay. Nhập `Ghi chú` nếu cần.
 4. Mở báo giá vừa tạo, bấm `Thêm dòng` để chọn mặt hàng từ danh mục Kho. Hộp chọn hiện `Mã`, `Tên`, `ĐVT`, `Giá vốn BQ`, `Tồn khả dụng` để tham khảo.
 
+**Đổi thứ tự dòng hàng:** khi báo giá còn Nháp và có từ 2 dòng, giữ tay nắm ở đầu dòng rồi kéo tới chỗ mới; vạch xanh báo chỗ sẽ thả. Dùng bàn phím thì chuyển tới tay nắm rồi bấm mũi tên lên hoặc xuống. Thả xong là lưu ngay, số thứ tự đánh lại, bản in theo thứ tự mới.
+
+- Bảng đang sắp theo cột khác thì tay nắm bị khoá: bấm cột `#` để sắp tăng dần rồi kéo.
+- Mỗi lần đổi thứ tự, giá được tính lại theo bảng giá hiện tại như mọi lần sửa khác, nên tổng tiền có thể đổi nếu bảng giá vừa đổi. Bảng giá đã tắt hoặc hết hiệu lực thì phải chọn bảng giá khác trước.
+- Người khác vừa sửa báo giá thì hệ thống báo lỗi và giữ thứ tự cũ: tải lại trang rồi kéo lại.
+
+**Đổi thứ tự `Nội dung in kèm`:** kéo tay nắm bên trái từng trường, hoặc dùng nút lên, xuống. Phần này phải bấm `Lưu` mới giữ. Kéo thả chưa dùng được trên màn hình cảm ứng.
+
 ### 5.2. Giá được tính thế nào
 
 | Bước | Quy tắc |
