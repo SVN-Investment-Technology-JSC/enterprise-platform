@@ -8,6 +8,7 @@ import {
   type QuoteLineColumn,
   QUOTE_LINES_INVALID_CODE,
   QUOTE_FEES_MAX,
+  DEFAULT_QUOTE_PRICE_HISTORY_VISIBILITY,
   QUOTE_LINE_ORDER_INVALID_CODE,
   QUOTE_LINE_POSITION_INVALID_CODE,
   QUOTE_LINES_MAX,
@@ -34,6 +35,8 @@ import {
   type QuoteListQuery,
   type QuoteRevisionRequest,
   type QuoteShipping,
+  type QuotePriceHistory,
+  type QuotePriceHistoryItem,
   type QuoteStatus,
   type QuoteSummary,
   type QuoteVersion,
@@ -831,6 +834,34 @@ export class QuoteService {
     return (await this.quotes.externalInbound?.(actor.tenantId)) ?? [];
   }
 
+  /**
+   * Giá gần đây của một mặt hàng khi lập báo giá: nhóm khách của báo giá này và nhóm hệ thống. Cố ý vượt phạm vi dữ liệu
+   * (thấy giá của người phụ trách khác) nên chỉ mở cho người sửa được chính báo giá Nháp đang lập; khách lấy từ báo giá,
+   * không nhận từ trình duyệt. Mức Ẩn danh thì bỏ hẳn mã, khách, người phụ trách ở nhóm hệ thống; mức Tắt thì không tra.
+   */
+  async priceHistory(actor: CrmActor, id: string, versionNo: unknown, materialId: unknown): Promise<QuotePriceHistory> {
+    requireQuoteWriter(actor);
+    // Dòng tự do dùng chung một mã giả, không phải mặt hàng.
+    if (!isUuid(materialId) || isQuoteFreeMaterialId(materialId.toLowerCase())) {
+      throw new CrmValidationError('INVALID_REFERENCE', 'Mặt hàng không hợp lệ.');
+    }
+    const { head, version } = await this.requireEditable(actor, id, versionNoOf(versionNo));
+    assertNotFromTestinghub(head.externalOrigin);
+    if (version.versionNo !== head.currentVersion || version.status !== 'DRAFT') throw quoteNotDraft(version.status);
+    const systemVisibility = (await this.form?.priceHistoryVisibility(actor.tenantId)) ?? DEFAULT_QUOTE_PRICE_HISTORY_VISIBILITY;
+    const found = await this.quotes.priceHistory(actor.tenantId, {
+      quoteId: head.id,
+      customerId: head.customerId,
+      materialId: materialId.toLowerCase(),
+      system: systemVisibility !== 'OFF',
+    });
+    return {
+      systemVisibility,
+      customer: found.customer,
+      system: systemVisibility === 'FULL' ? found.system : systemVisibility === 'ANONYMOUS' ? found.system.map(anonymousPrice) : [],
+    };
+  }
+
   async extraFieldLabels(actor: CrmActor): Promise<string[]> {
     const labels = await this.quotes.extraFieldLabels(actor.tenantId);
     return labels.slice(0, 200).map((entry) => entry.label);
@@ -1514,6 +1545,19 @@ function beforeLineNoOf(value: unknown): number | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) throw linePositionInvalid(value);
   return value;
+}
+
+/** Chỉ giữ các trường không cho biết chứng từ, khách, người phụ trách. */
+function anonymousPrice(item: QuotePriceHistoryItem): QuotePriceHistoryItem {
+  return {
+    source: item.source,
+    at: item.at,
+    quantity: item.quantity,
+    unit: item.unit,
+    unitPrice: item.unitPrice,
+    closed: item.closed,
+    orderDiscounted: item.orderDiscounted,
+  };
 }
 
 /** Báo giá không còn Nháp mà thao tác chỉ dành cho Nháp (không sinh phiên bản mới). */

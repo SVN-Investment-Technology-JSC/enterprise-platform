@@ -1,16 +1,19 @@
 import {
   CRM_NO_CAPABILITIES,
   DEFAULT_QUOTE_APPROVAL_SETTINGS,
+  QUOTE_FREE_LINE_ID_PREFIX,
   type ApprovalBinding,
   type QuoteDetail,
   type QuoteLine,
+  type QuotePriceHistoryVisibility,
   type QuoteStatus,
   type QuoteVersion,
 } from '@enterprise-platform/contracts-crm';
 import type { CrmActor } from './crm-actor.js';
 import type { CrmDataScopeService } from './data-scope.js';
 import type { CatalogMaterial, CatalogReader, PricingStore } from './pricing-store.port.js';
-import type { ApprovalLinks, EditableQuote, QuoteSettingsStore, QuoteStore } from './quote-store.port.js';
+import type { QuoteFormStore } from './quote-form-store.port.js';
+import type { ApprovalLinks, EditableQuote, PriceHistoryQuery, PriceHistoryRecord, QuoteSettingsStore, QuoteStore } from './quote-store.port.js';
 import { QuoteService } from './quote.service.js';
 import type { CustomerStore, OpportunityStore } from './sales-store.port.js';
 
@@ -234,7 +237,7 @@ function version(
   };
 }
 
-function setup(current: QuoteVersion, options: { currentVersion?: number; binding?: Partial<ApprovalBinding>; procedure?: QuoteDetail['procedure']; opportunities?: unknown } = {}) {
+function setup(current: QuoteVersion, options: { currentVersion?: number; form?: QuoteFormStore; binding?: Partial<ApprovalBinding>; procedure?: QuoteDetail['procedure']; opportunities?: unknown } = {}) {
   const currentVersion = options.currentVersion ?? current.versionNo;
   const editable = (): EditableQuote => ({
     head: {
@@ -325,6 +328,8 @@ function setup(current: QuoteVersion, options: { currentVersion?: number; bindin
     links,
     reportingLines,
     () => new Date('2026-10-27T03:00:00Z'),
+    undefined,
+    options.form,
   );
   return { service, quotes, links, catalog: fakeCatalog };
 }
@@ -1257,5 +1262,55 @@ describe('QuoteService: người lập báo giá không có quyền xem giá v�
     expect(items.every((item) => item.avgCost === null)).toBe(true);
     const shown = (await service.catalogMaterials(lead, { search: 'ca' })).items;
     expect(shown.some((item) => item.avgCost === 800_000)).toBe(true);
+  });
+});
+
+describe('QuoteService.priceHistory: gợi ý giá bán', () => {
+  const RECORD: PriceHistoryRecord = {
+    source: 'QUOTE', code: 'BG-9', customerName: 'Khách Y', ownerUserId: TN, at: '2026-12-01T00:00:00.000Z',
+    quantity: 2, unit: 'Cái', unitPrice: 120, closed: true, orderDiscounted: false,
+  };
+  function open(current: QuoteVersion, visibility?: QuotePriceHistoryVisibility, options: Parameters<typeof setup>[1] = {}) {
+    const form = { priceHistoryVisibility: jest.fn(async () => visibility) } as unknown as QuoteFormStore;
+    const built = setup(current, { ...options, form });
+    const priceHistory = jest.fn(async (_t: string, query: PriceHistoryQuery) => ({ customer: [RECORD], system: query.system ? [RECORD] : [] }));
+    Object.assign(built.quotes, { priceHistory });
+    return { ...built, priceHistory };
+  }
+
+  it('BE-14: không có quyền 403; ngoài phạm vi 404; không còn Nháp hoặc phiên bản cũ 409; mã hàng sai 400; không tra giá', async () => {
+    const { service, quotes, priceHistory } = open(version('DRAFT'));
+    await expect(service.priceHistory({ ...seller, canWriteQuote: false }, QUOTE_ID, '1', CAP)).rejects.toMatchObject({ statusCode: 403 });
+    for (const materialId of [undefined, 'x', [CAP], `${QUOTE_FREE_LINE_ID_PREFIX}0123456789ab`]) {
+      await expect(service.priceHistory(seller, QUOTE_ID, '1', materialId)).rejects.toMatchObject({ statusCode: 400, code: 'INVALID_REFERENCE' });
+    }
+    quotes.loadForEdit.mockResolvedValue(undefined);
+    await expect(service.priceHistory(seller, QUOTE_ID, '1', CAP)).rejects.toMatchObject({ statusCode: 404 });
+    expect(priceHistory).not.toHaveBeenCalled();
+    for (const current of [open(version('SENT')), open(version('DRAFT', 1), undefined, { currentVersion: 2 })]) {
+      await expect(current.service.priceHistory(seller, QUOTE_ID, '1', CAP)).rejects.toMatchObject({ statusCode: 409, code: 'QUOTE_NOT_DRAFT' });
+      expect(current.priceHistory).not.toHaveBeenCalled();
+    }
+  });
+
+  it('khách lấy từ báo giá, bỏ chính báo giá đang lập', async () => {
+    const { service, priceHistory } = open(version('DRAFT'), 'FULL');
+    await service.priceHistory(seller, QUOTE_ID, '1', CAP.toUpperCase());
+    expect(priceHistory).toHaveBeenCalledWith('t1', { quoteId: QUOTE_ID, customerId: 'c1', materialId: CAP, system: true });
+  });
+
+  it('BE-15: Đầy đủ trả đủ; Ẩn danh (mặc định) bỏ hẳn mã, khách, người phụ trách ở nhóm hệ thống; Tắt thì không tra', async () => {
+    const full = await open(version('DRAFT'), 'FULL').service.priceHistory(seller, QUOTE_ID, '1', CAP);
+    expect(full).toEqual({ systemVisibility: 'FULL', customer: [RECORD], system: [RECORD] });
+
+    const hidden = await open(version('DRAFT')).service.priceHistory(seller, QUOTE_ID, '1', CAP);
+    expect(hidden.systemVisibility).toBe('ANONYMOUS');
+    expect(hidden.customer).toEqual([RECORD]);
+    expect(Object.keys(hidden.system[0]).sort()).toEqual(['at', 'closed', 'orderDiscounted', 'quantity', 'source', 'unit', 'unitPrice']);
+    expect(JSON.stringify(hidden.system)).not.toMatch(/BG-9|Khách Y/);
+
+    const off = open(version('DRAFT'), 'OFF');
+    await expect(off.service.priceHistory(seller, QUOTE_ID, '1', CAP)).resolves.toMatchObject({ systemVisibility: 'OFF', system: [] });
+    expect(off.priceHistory).toHaveBeenCalledWith('t1', expect.objectContaining({ system: false }));
   });
 });

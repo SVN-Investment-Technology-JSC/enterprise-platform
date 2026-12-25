@@ -20,6 +20,7 @@ import type {
   QuoteListQuery,
   QuoteCodeSettings,
   QuoteLinePickerSettings,
+  QuotePriceHistory,
   QuotePriceHistorySettings,
   MyQuoteSavedColumns,
   MyQuoteSavedFields,
@@ -146,6 +147,17 @@ export class QuotesController {
     @Body() payload: Payload<UpdateQuoteVersionRequest>,
   ): Promise<QuoteDetail> {
     return runCrm(() => this.quotes.updateVersion(crmActor(request), id, versionNo, body(payload)));
+  }
+
+  /** Giá gần đây của một mặt hàng cho người đang lập báo giá này (Nháp); quyền và mức hiển thị kiểm ở service. */
+  @Get('quotes/:id/versions/:versionNo/price-history')
+  priceHistory(
+    @Req() request: CrmRequest,
+    @Param('id') id: string,
+    @Param('versionNo') versionNo: string,
+    @Query('materialId') materialId?: string,
+  ): Promise<QuotePriceHistory> {
+    return runCrm(() => this.quotes.priceHistory(crmActor(request), id, versionNo, materialId));
   }
 
   @Post('quotes/:id/versions/:versionNo/lines')
