@@ -101,6 +101,7 @@
     "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/word-extractor": "1.0.6",
     "babel-jest": "~30.3.0",
     "esbuild": "^0.27.0",
     "eslint": "^9.8.0",

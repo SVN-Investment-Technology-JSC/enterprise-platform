@@ -1,5 +1,3 @@
-import { MarkItDown } from 'markitdown-ts';
-import WordExtractor from 'word-extractor';
 import { AiAdapterError } from './ai-errors.js';
 import { DEFAULT_SCAN_THRESHOLDS, looksScanned, textQuality, type ScanThresholds } from './text-quality.js';
 
@@ -24,9 +22,17 @@ export interface DocumentTextExtractorOptions {
 
 const markitdownReader =
   (format: 'docx' | 'pdf'): DocumentReader =>
-  async (buffer) => (await new MarkItDown().convertBuffer(buffer, { file_extension: `.${format}` }))?.text_content ?? '';
+  async (buffer) => {
+    // Nạp khi đọc tệp đầu tiên: markitdown kéo theo jsdom, pdfjs; service chỉ import phân hệ mà không đọc hợp đồng
+    // (worker) thì không cần cài, không phải nạp lúc khởi động.
+    const { MarkItDown } = await import('markitdown-ts');
+    return (await new MarkItDown().convertBuffer(buffer, { file_extension: `.${format}` }))?.text_content ?? '';
+  };
 
-const docReader: DocumentReader = async (buffer) => (await new WordExtractor().extract(buffer)).getBody();
+const docReader: DocumentReader = async (buffer) => {
+  const { default: WordExtractor } = await import('word-extractor');
+  return (await new WordExtractor().extract(buffer)).getBody();
+};
 
 const DEFAULT_MAX_BYTES = 20 * 1024 * 1024;
 const OLE_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
