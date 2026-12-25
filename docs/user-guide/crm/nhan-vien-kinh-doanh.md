@@ -85,6 +85,14 @@ Người được giao nhận thông báo trước hạn (số phút do quản t
 3. `Hiệu lực đến`: bỏ trống là 30 ngày kể từ hôm nay. Nhập `Ghi chú` nếu cần.
 4. Mở báo giá vừa tạo, bấm `Thêm dòng` để chọn mặt hàng từ danh mục Kho. Hộp chọn hiện `Mã`, `Tên`, `ĐVT`, `Giá vốn BQ`, `Tồn khả dụng` để tham khảo.
 
+**Đổi thứ tự dòng hàng:** khi báo giá còn Nháp và có từ 2 dòng, giữ tay nắm ở đầu dòng rồi kéo tới chỗ mới; vạch xanh báo chỗ sẽ thả. Dùng bàn phím thì chuyển tới tay nắm rồi bấm mũi tên lên hoặc xuống. Thả xong là lưu ngay, số thứ tự đánh lại, bản in theo thứ tự mới.
+
+- Bảng đang sắp theo cột khác thì tay nắm bị khoá: bấm cột `#` để sắp tăng dần rồi kéo.
+- Mỗi lần đổi thứ tự, giá được tính lại theo bảng giá hiện tại như mọi lần sửa khác, nên tổng tiền có thể đổi nếu bảng giá vừa đổi. Bảng giá đã tắt hoặc hết hiệu lực thì phải chọn bảng giá khác trước.
+- Người khác vừa sửa báo giá thì hệ thống báo lỗi và giữ thứ tự cũ: tải lại trang rồi kéo lại.
+
+**Đổi thứ tự `Nội dung in kèm`:** kéo tay nắm bên trái từng trường, hoặc dùng nút lên, xuống. Phần này phải bấm `Lưu` mới giữ. Kéo thả chưa dùng được trên màn hình cảm ứng.
+
 ### 5.2. Giá được tính thế nào
 
 | Bước | Quy tắc |
@@ -96,6 +104,15 @@ Người được giao nhận thông báo trước hạn (số phút do quản t
 | Ngày tính giá | Bỏ trống là tính theo ngày hôm nay. |
 
 Trên một dòng, bạn có thể `Ghi đè đơn giá sau CK` hoặc `Ghi đè chiết khấu (%)`, không ghi đè cả hai. Mọi dòng có ghi đè đều phải duyệt.
+
+**Gợi ý giá:** khi báo giá còn Nháp, bấm vào ô `Đơn giá ghi đè` ở hộp `Thêm dòng báo giá`, hoặc mở hộp sửa dòng, hệ thống hiện các giá gần đây của mặt hàng đó. Đây chỉ là thông tin tham khảo, hệ thống không tự điền giá.
+
+- `Giá gần đây với khách này`: tối đa 3 giá mới nhất đã gửi khách (`Đã chào`) hoặc khách đã chấp nhận, đơn đã xác nhận (`Đã chốt`), kể cả của người phụ trách khác.
+- `Giá đã chốt gần nhất trên hệ thống`: tối đa 3 giá mới nhất đã chốt với mọi khách. Quản trị bán hàng quyết định nhóm này hiện đầy đủ, ẩn danh hay tắt.
+- Giá hiện ra là đơn giá sau chiết khấu dòng, chưa VAT. Báo giá có chiết khấu tổng đơn thì có ghi chú `Chưa trừ chiết khấu tổng đơn`.
+- Không giới hạn thời gian, nên hãy xem ngày bên cạnh giá.
+- Đơn lập từ báo giá không hiện riêng: giá lấy theo báo giá. Nếu giá trên đơn đã sửa khác báo giá thì gợi ý vẫn là giá của báo giá.
+- Dòng tự do không có gợi ý giá.
 
 Cột `Giá vốn BQ`, `Biên` là ước tính theo giá vốn bình quân hiện tại của Kho. Bấm `Tính lại giá` để cập nhật theo bảng giá, chính sách và giá vốn mới nhất.
 

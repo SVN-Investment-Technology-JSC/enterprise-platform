@@ -352,3 +352,59 @@ export function normalizeQuoteLinePickerColumns(value: unknown): QuoteLinePicker
   if (!Array.isArray(value)) return undefined;
   return QUOTE_LINE_PICKER_COLUMNS.filter((column) => value.includes(column));
 }
+
+// ---------------------------------------------------------------------------
+// Gợi ý giá bán khi lập báo giá
+// ---------------------------------------------------------------------------
+
+/** Mức hiển thị nhóm "Giá đã chốt gần nhất trên hệ thống" (theo công ty). */
+export const QUOTE_PRICE_HISTORY_VISIBILITIES = ['FULL', 'ANONYMOUS', 'OFF'] as const;
+export type QuotePriceHistoryVisibility = (typeof QUOTE_PRICE_HISTORY_VISIBILITIES)[number];
+
+export const QUOTE_PRICE_HISTORY_VISIBILITY_LABELS: Readonly<Record<QuotePriceHistoryVisibility, string>> = {
+  FULL: 'Đầy đủ',
+  ANONYMOUS: 'Ẩn danh',
+  OFF: 'Tắt',
+};
+
+/** Chưa cấu hình, hoặc giá trị lưu bị hỏng. */
+export const DEFAULT_QUOTE_PRICE_HISTORY_VISIBILITY: QuotePriceHistoryVisibility = 'ANONYMOUS';
+
+export interface QuotePriceHistorySettings {
+  readonly systemVisibility: QuotePriceHistoryVisibility;
+}
+
+export function isQuotePriceHistoryVisibility(value: unknown): value is QuotePriceHistoryVisibility {
+  return QUOTE_PRICE_HISTORY_VISIBILITIES.includes(value as QuotePriceHistoryVisibility);
+}
+
+/** Số giá tối đa mỗi nhóm. */
+export const QUOTE_PRICE_HISTORY_LIMIT = 3;
+
+/** Một giá gần đây của mặt hàng. Không bao giờ có giá vốn, biên hay id chứng từ. */
+export interface QuotePriceHistoryItem {
+  readonly source: 'QUOTE' | 'ORDER';
+  /** Ngày khách chấp nhận, ngày gửi khách hoặc ngày xác nhận đơn (ISO). */
+  readonly at: string;
+  readonly quantity: number;
+  readonly unit: string;
+  /** Đơn giá sau chiết khấu dòng, chưa VAT. */
+  readonly unitPrice: number;
+  /** Khách đã chấp nhận báo giá, hoặc đơn bán đã xác nhận. */
+  readonly closed: boolean;
+  /** Báo giá còn chiết khấu tổng đơn chưa trừ vào `unitPrice`. */
+  readonly orderDiscounted: boolean;
+  /** Ba trường dưới không có trong nhóm hệ thống khi mức hiển thị là Ẩn danh. */
+  readonly code?: string;
+  readonly customerName?: string;
+  readonly ownerUserId?: string;
+}
+
+/** Kết quả `GET /quotes/:id/versions/:versionNo/price-history?materialId=`; mỗi nhóm mới nhất trước. */
+export interface QuotePriceHistory {
+  readonly systemVisibility: QuotePriceHistoryVisibility;
+  /** Giá đã chào hoặc đã chốt với khách của báo giá này, của mọi người phụ trách. */
+  readonly customer: readonly QuotePriceHistoryItem[];
+  /** Giá đã chốt với mọi khách; mức Tắt thì rỗng. */
+  readonly system: readonly QuotePriceHistoryItem[];
+}

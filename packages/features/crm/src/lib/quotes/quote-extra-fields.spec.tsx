@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { ExtraFieldsEditor } from './quote-extra-fields';
 import type { ExtraRow } from './quote-form-edit.model';
@@ -195,5 +195,37 @@ describe('ExtraFieldsEditor (trường thêm nhanh)', () => {
       render(<Harness initial={[saved('aaaa1111', ' bảo  HÀNH ', 'x')]} savedFields={savedFields([{ label: 'Bảo hành', type: 'TEXT', value: '12' }])} />);
       expect((screen.getByLabelText('Lưu dùng lại trường 1') as HTMLInputElement).checked).toBe(true);
     });
+  });
+});
+
+describe('Kéo thả "Nội dung in kèm" (UI-09)', () => {
+  beforeEach(() => {
+    mockLabels.mockReset().mockResolvedValue([]);
+  });
+  const rows = [saved('aaaa1111', 'A', '1'), saved('bbbb2222', 'B', '2'), saved('cccc3333', 'C', '3')];
+  const handle = (index: number) => screen.getByRole('button', { name: `Đổi vị trí trường ${index}` });
+
+  it('kéo trường 3 lên đầu: tên và giá trị đi cùng nhau', () => {
+    render(<Harness initial={rows} />);
+    fireEvent.dragStart(handle(3));
+    const first = handle(1).closest('[data-reorder-row]') as HTMLElement;
+    first.getBoundingClientRect = () => ({ top: 0, height: 40 }) as DOMRect;
+    const drop = createEvent.drop(first);
+    Object.defineProperty(drop, 'clientY', { value: 5 });
+    fireEvent(first, drop);
+    expect(state.map((row) => [row.id, row.label, row.value])).toEqual([
+      ['cccc3333', 'C', '3'],
+      ['aaaa1111', 'A', '1'],
+      ['bbbb2222', 'B', '2'],
+    ]);
+  });
+
+  it('mũi tên ở tay nắm đổi một bậc; chỉ một trường thì khoá', () => {
+    render(<Harness initial={rows} />);
+    fireEvent.keyDown(handle(1), { key: 'ArrowDown' });
+    expect(state.map((row) => row.label)).toEqual(['B', 'A', 'C']);
+    cleanup();
+    render(<Harness initial={rows.slice(0, 1)} />);
+    expect(handle(1).getAttribute('aria-disabled')).toBe('true');
   });
 });

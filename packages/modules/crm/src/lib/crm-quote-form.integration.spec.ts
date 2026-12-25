@@ -214,6 +214,26 @@ integration('Bán hàng GĐI: báo giá theo mẫu, mã báo giá, chiết khấ
     expect(phase1.version.form).toMatchObject({ templateId: lineTemplateId, discountMode: 'LINE', taxMode: 'LINE' });
   });
 
+  it('đổi thứ tự dòng: lưu đúng thứ tự mới, giữ id và dữ liệu riêng của từng dòng; danh sách sai hoặc bản cũ thì không ghi gì', async () => {
+    let quote = await draft(quotes, {}, 1);
+    for (const quantity of [2, 3, 4]) {
+      quote = await quotes.addLine(nv1, quote.id, 1, { revision: quote.version.revision, materialId: CAP, quantity, ...(quantity === 3 ? { overrideUnitPrice: 900_000, plantName: 'Nhà máy A' } : {}) });
+    }
+    const before = quote.version;
+    const [l1, l2, l3, l4] = before.lines.map((line) => line.id);
+    const moved = await quotes.updateVersion(nv1, quote.id, 1, { revision: before.revision, lineSequence: [l3, l1, l4, l2] });
+    const saved = (await quotes.get(nv1, quote.id)).version;
+    expect(saved.revision).toBe(before.revision + 1);
+    expect(saved.lines.map((line) => [line.lineNo, line.id, line.quantity])).toEqual([[1, l3, 3], [2, l1, 1], [3, l4, 4], [4, l2, 2]]);
+    expect(saved.lines[0]).toMatchObject({ overrideUnitPrice: 900_000, plantName: 'Nhà máy A' });
+    expect(saved.totals).toEqual(before.totals);
+    expect(moved.version.lines.map((line) => line.id)).toEqual([l3, l1, l4, l2]);
+
+    await expect(quotes.updateVersion(nv1, quote.id, 1, { revision: saved.revision, lineSequence: [l1, l2, l3] })).rejects.toMatchObject({ statusCode: 400, code: 'LINE_ORDER_INVALID' });
+    await expect(quotes.updateVersion(nv1, quote.id, 1, { revision: before.revision, lineSequence: [l1, l2, l3, l4] })).rejects.toMatchObject({ statusCode: 409 });
+    expect((await quotes.get(nv1, quote.id)).version.lines.map((line) => line.id)).toEqual([l3, l1, l4, l2]);
+  });
+
   it('TC-QF-04: mẫu chiết khấu trên tổng đơn bỏ chiết khấu và VAT theo dòng, áp ở tổng đơn, không tính trùng', async () => {
     const created = await draft(quotes, { templateId: orderTemplateId });
     expect(created.version.form).toMatchObject({ templateId: orderTemplateId, discountMode: 'ORDER', taxMode: 'ORDER' });

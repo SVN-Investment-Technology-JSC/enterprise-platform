@@ -76,7 +76,7 @@ import { QuoteLineColumnsPanel, type ColumnsPatch } from './quote-line-columns-p
 import type { FreeLineInput } from './quote-free-line-row';
 import { useMySavedColumns, useMySavedLayout } from './use-my-saved-lines';
 import { QuotePreviewPane, previewLayoutChoice } from './quote-preview-pane';
-import { QUOTE_STATUS_TONE, canDeleteQuote, quoteActions } from './quote.model';
+import { QUOTE_STATUS_TONE, canDeleteQuote, linesInOrder, quoteActions } from './quote.model';
 import { QuoteActionBar, QuoteWorkspace, draftedDetail, generalPatch, sameGeneral, savedGeneral } from './quote-workspace';
 import { QuoteSellerSection } from './quote-seller-section';
 import {
@@ -213,6 +213,8 @@ export function QuoteEditor({
   const detailRef = useRef<QuoteDetail | undefined>(undefined);
   detailRef.current = detail;
   const cellQueue = useRef<Promise<unknown>>(Promise.resolve());
+  /** Thứ tự dòng vừa kéo, hiện ngay trong lúc chờ lưu; rỗng là theo bản đã lưu. */
+  const [lineOrder, setLineOrder] = useState<readonly string[] | null>(null);
   const savedLayout = useMySavedLayout(Boolean(detail && quoteActions(detail, capabilities, currentUserId).includes('edit')));
   const savedColumns = useMySavedColumns(Boolean(detail && quoteActions(detail, capabilities, currentUserId).includes('edit')));
   const { lists: priceLists, loaded: priceListsLoaded } = usePriceLists();
@@ -355,7 +357,7 @@ export function QuoteEditor({
    * Lưu ngay một phần sửa của phiên bản (ô, cột thêm nhanh, cột có sẵn); các lần lưu xếp hàng để luôn dùng `revision` mới
    * nhất. Trả câu lỗi, rỗng là đã lưu.
    */
-  function saveQuickEdit(patch: Partial<Pick<UpdateQuoteVersionRequest, 'lineCells' | 'lineColumns' | 'hiddenLineColumns' | 'lineColumnOrder'>>): Promise<string | undefined> {
+  function saveQuickEdit(patch: Partial<Pick<UpdateQuoteVersionRequest, 'lineCells' | 'lineColumns' | 'hiddenLineColumns' | 'lineColumnOrder' | 'lineSequence'>>): Promise<string | undefined> {
     const job = cellQueue.current.then(async (): Promise<string | undefined> => {
       const current = detailRef.current;
       if (!current) return 'Báo giá chưa tải xong.';
@@ -376,6 +378,18 @@ export function QuoteEditor({
   const changeCell = (line: QuoteLine, column: QuoteLineColumn, value: QuoteLineCellValue | null) =>
     saveQuickEdit({ lineCells: { [line.id]: { [column.id]: value } } });
   const applyColumns = (patch: ColumnsPatch) => saveQuickEdit(patch);
+  /** Đổi thứ tự dòng: hiện ngay rồi lưu; lỗi thì báo và về thứ tự đã lưu. Khoá bảng tới khi lưu xong. */
+  async function reorderLines(lineIds: string[]) {
+    setLineOrder(lineIds);
+    setBusy(true);
+    try {
+      const failed = await saveQuickEdit({ lineSequence: lineIds });
+      if (failed) toast.error(failed);
+    } finally {
+      setLineOrder(null);
+      setBusy(false);
+    }
+  }
   const closeColumns = useCallback(() => setColumnsOpen(false), []);
 
   const version = detail?.version;
@@ -915,7 +929,7 @@ export function QuoteEditor({
       {comparing ? <QuoteCompare detail={detail} /> : null}
       <QuoteLinesTable
         title={`Dòng hàng · phiên bản ${version.versionNo}`}
-        lines={version.lines}
+        lines={lineOrder ? linesInOrder(version.lines, lineOrder) : version.lines}
         costHidden={Boolean(version.costHidden)}
         editable={editable}
         busy={busy}
@@ -967,6 +981,7 @@ export function QuoteEditor({
         onEdit={setEditingLine}
         onView={setViewingLine}
         onRemove={(row) => run(() => removeQuoteLine(detail.id, version.versionNo, row.id, version.revision), 'Đã bỏ dòng.')}
+        onReorder={editable ? (lineIds) => void reorderLines(lineIds) : undefined}
         note={
           form.discountMode === 'ORDER' || form.taxMode === 'ORDER' ? (
             <p className={local.hint}>
@@ -1086,6 +1101,7 @@ export function QuoteEditor({
       {editingLine ? (
         <LineDialog
           line={editingLine}
+          pricedFor={{ quoteId: detail.id, versionNo: version.versionNo }}
           lockDiscountOverride={form.discountMode === 'ORDER'}
           lockVatOverride={form.taxMode === 'ORDER'}
           costHidden={Boolean(version.costHidden)}

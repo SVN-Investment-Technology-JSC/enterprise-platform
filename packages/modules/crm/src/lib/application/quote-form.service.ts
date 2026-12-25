@@ -9,6 +9,7 @@ import type {
   QuoteCodeSettings,
   QuoteLayout,
   QuoteLinePickerSettings,
+  QuotePriceHistorySettings,
   QuoteTemplate,
   QuoteTemplateLayout,
   QuoteType,
@@ -28,7 +29,9 @@ import {
   CUSTOM_FIELD_TYPES,
   CUSTOM_FIELDS_MAX,
   DEFAULT_QUOTE_LINE_PICKER_COLUMNS,
+  DEFAULT_QUOTE_PRICE_HISTORY_VISIBILITY,
   QUOTE_ADJUSTMENT_MODES,
+  isQuotePriceHistoryVisibility,
   normalizeQuoteLinePickerColumns,
   utf8ByteLength,
   validateQuoteLayout,
@@ -253,6 +256,23 @@ export class QuoteFormService {
     if (!columns) throw new CrmValidationError('INVALID_COLUMNS', 'Vui lòng chọn các cột hiển thị.');
     await this.store.saveLinePickerColumns(actor.tenantId, columns, actor.userId);
     return { columns };
+  }
+
+  // Gợi ý giá bán ---------------------------------------------------------------
+
+  /** Mức hiển thị nhóm giá hệ thống: `crm.read` đọc được; chưa cấu hình thì Ẩn danh. */
+  async priceHistorySettings(actor: CrmActor): Promise<QuotePriceHistorySettings> {
+    return { systemVisibility: (await this.store.priceHistoryVisibility(actor.tenantId)) ?? DEFAULT_QUOTE_PRICE_HISTORY_VISIBILITY };
+  }
+
+  async savePriceHistorySettings(actor: CrmActor, request: QuotePriceHistorySettings): Promise<QuotePriceHistorySettings> {
+    requireSalesManager(actor);
+    const systemVisibility = request?.systemVisibility;
+    if (!isQuotePriceHistoryVisibility(systemVisibility)) {
+      throw new CrmValidationError('INVALID_VISIBILITY', 'Mức hiển thị giá hệ thống không hợp lệ.');
+    }
+    await this.store.savePriceHistoryVisibility(actor.tenantId, systemVisibility, actor.userId);
+    return { systemVisibility };
   }
 
   // Mã báo giá ----------------------------------------------------------------

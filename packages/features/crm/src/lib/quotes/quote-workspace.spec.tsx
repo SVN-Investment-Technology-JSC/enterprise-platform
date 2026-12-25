@@ -184,6 +184,7 @@ const mockApi = {
   convertQuote: jest.fn(),
   searchCatalog: jest.fn(),
   loadQuoteLinePickerSettings: jest.fn(),
+  loadQuotePriceHistory: jest.fn(async () => ({ systemVisibility: 'ANONYMOUS', customer: [], system: [] })),
   listCatalogTradeCategories: jest.fn(),
   listQuoteTemplates: jest.fn(),
   listQuoteTypes: jest.fn(),
@@ -222,7 +223,7 @@ jest.mock('../crm-api', () => ({
       'listSalesOrganizations', 'getSalesOrganization', 'getMyTasks', 'deleteQuote', 'loadQuoteLinePickerSettings', 'listCatalogTradeCategories',
       'listPriceLists', 'getMyQuoteSavedFields', 'saveMyQuoteSavedFields', 'listQuoteExtraFieldLabels', 'addQuoteLine',
       'getMyQuoteSavedColumns', 'saveMyQuoteSavedColumns', 'getMyQuoteSavedLayout', 'saveMyQuoteSavedLayout', 'getMyQuoteSavedItems', 'saveMyQuoteSavedItems',
-      'loadTestinghubInbound', 'loadQuoteApprovalWaiting',
+      'loadTestinghubInbound', 'loadQuoteApprovalWaiting', 'loadQuotePriceHistory',
     ].map((name) => [name, (...args: unknown[]) => mockApi[name as keyof typeof mockApi](...args)]),
   ),
 }));
@@ -2157,5 +2158,34 @@ describe('Cột thêm nhanh và dòng tự do trong bảng dòng hàng', () => {
     renderEditor(fixtureDetail(fixtureVersion({ lines: [fixtureLine(), free] })));
     await screen.findByText('Thông tin chung');
     expect(screen.queryByText(/dòng tự do không có giá vốn/)).toBeNull();
+  });
+});
+
+describe('Kéo thả đổi vị trí dòng hàng trên màn báo giá', () => {
+  const A = fixtureLine({ id: 'l1', lineNo: 1, materialName: 'Máy bơm' });
+  const B = fixtureLine({ id: 'l2', lineNo: 2, materialName: 'Van một chiều' });
+  const handle = (lineNo: number) => screen.findByRole('button', { name: `Đổi vị trí dòng ${lineNo}` });
+  const names = () => screen.getAllByRole('row', { name: /^Dòng \d+:/ }).map((row) => row.getAttribute('aria-label')?.replace(/^(Dòng \d+:).*?(Máy bơm|Van một chiều)$/, '$1 $2'));
+
+  it('UI-03: hiện thứ tự mới ngay, gửi lineSequence kèm revision, lưu xong theo dữ liệu máy chủ', async () => {
+    let resolve: (value: QuoteDetail) => void = () => undefined;
+    mockApi.updateQuoteVersion.mockReturnValueOnce(new Promise<QuoteDetail>((done) => (resolve = done)));
+    renderEditor(fixtureDetail(fixtureVersion({ lines: [A, B] })));
+    fireEvent.keyDown(await handle(1), { key: 'ArrowDown' });
+    expect(names()).toEqual(['Dòng 1: Van một chiều', 'Dòng 2: Máy bơm']);
+    expect((await handle(1)).getAttribute('aria-disabled')).toBe('true');
+    await waitFor(() => expect(mockApi.updateQuoteVersion).toHaveBeenCalledWith('q1', 1, { revision: 3, lineSequence: ['l2', 'l1'] }));
+    await act(async () => resolve(fixtureDetail(fixtureVersion({ revision: 4, lines: [{ ...B, lineNo: 1 }, { ...A, lineNo: 2 }] }))));
+    expect(names()).toEqual(['Dòng 1: Van một chiều', 'Dòng 2: Máy bơm']);
+    expect((await handle(1)).getAttribute('aria-disabled')).toBe('false');
+  });
+
+  it('UI-07: lưu lỗi thì báo và về thứ tự cũ', async () => {
+    mockApi.updateQuoteVersion.mockRejectedValueOnce({ status: 409, code: 'STALE_VERSION', message: 'Báo giá vừa được người khác sửa.' });
+    renderEditor(fixtureDetail(fixtureVersion({ lines: [A, B] })));
+    fireEvent.keyDown(await handle(2), { key: 'ArrowUp' });
+    expect(names()).toEqual(['Dòng 1: Van một chiều', 'Dòng 2: Máy bơm']);
+    await waitFor(() => expect(mockToast.error).toHaveBeenCalled());
+    expect(names()).toEqual(['Dòng 1: Máy bơm', 'Dòng 2: Van một chiều']);
   });
 });
