@@ -5,7 +5,7 @@ import { AssistantIdentityEditor } from './assistant-identity-editor';
 
 const mockAuthFetch = jest.fn();
 const mockNotify = jest.fn();
-const mockPrepare = jest.fn(async () => new Blob(['x'], { type: 'image/webp' }));
+const mockPrepare = jest.fn(async (file: File) => new Blob([file.name], { type: 'image/webp' }));
 
 jest.mock('@enterprise-platform/shared-ui', () => ({
   AppIcon: () => <span data-testid="default-icon" />,
