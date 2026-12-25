@@ -259,7 +259,7 @@ export function DataTable<T extends object>({
         const id = idOf(column, index);
         const key = sortKeyOf(column);
         const width = widths[id] ?? (typeof rest.width === 'number' ? rest.width : DEFAULT_WIDTH);
-        const fixedAction = id === '__actions';
+        const fixedWidth = id === '__actions' || id === '__handle';
         return {
           ...rest,
           key: id,
@@ -270,7 +270,7 @@ export function DataTable<T extends object>({
             : {}),
           onHeaderCell: (col: Parameters<NonNullable<ColumnType<T>['onHeaderCell']>>[0]) => ({
             ...(rest.onHeaderCell?.(col) ?? {}),
-            ...(fixedAction ? {} : { onResizeStart: startResize(id, minWidth ?? MIN_WIDTH), onResizeReset: resetWidth(id) }),
+            ...(fixedWidth ? {} : { onResizeStart: startResize(id, minWidth ?? MIN_WIDTH), onResizeReset: resetWidth(id) }),
           }),
         } as ColumnType<T>;
       }),
@@ -531,6 +531,19 @@ export function DateCell({ value, withTime, overdue }: { value: string | null | 
 
 /** Cột canh phải cho số, tiền. */
 export const NUMERIC_COLUMN = { align: 'right' as const };
+
+/** Cột tay nắm kéo thả ở đầu dòng: hẹp, không sắp xếp, không kéo giãn. */
+export function handleColumn<T>(render: (row: T) => ReactNode): DataColumn<T> {
+  return {
+    key: '__handle',
+    title: <span className={styles.srOnly}>Đổi vị trí</span>,
+    width: 36,
+    align: 'center',
+    className: styles.handleCell,
+    sortKey: false,
+    render: (_: unknown, row: T) => render(row),
+  };
+}
 
 /** Cột thao tác cuối dòng: hẹp, canh phải, không sắp xếp. */
 export function actionsColumn<T>(render: (row: T) => ReactNode, width = 96): DataColumn<T> {

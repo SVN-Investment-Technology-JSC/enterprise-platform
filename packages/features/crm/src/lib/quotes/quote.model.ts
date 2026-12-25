@@ -91,3 +91,11 @@ export function isLineCostMissing(line: Pick<QuoteLine, 'estUnitCost' | 'materia
 export function countMissingCostLines(lines: readonly Pick<QuoteLine, 'estUnitCost' | 'materialKind'>[]): number {
   return lines.filter(isLineCostMissing).length;
 }
+
+/** Các dòng theo thứ tự `ids`, số dòng đánh lại từ 1 (hiện tạm trong lúc chờ lưu); dòng không có trong `ids` giữ ở cuối. */
+export function linesInOrder(lines: readonly QuoteLine[], ids: readonly string[]): QuoteLine[] {
+  const at = new Map(ids.map((id, index) => [id, index]));
+  return [...lines]
+    .sort((a, b) => (at.get(a.id) ?? ids.length) - (at.get(b.id) ?? ids.length))
+    .map((line, index) => ({ ...line, lineNo: index + 1 }));
+}

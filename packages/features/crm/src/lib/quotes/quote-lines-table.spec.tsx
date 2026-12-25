@@ -1,9 +1,9 @@
 /**
  * @jest-environment jsdom
  */
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { fixtureLine } from '../quote-layout/quote-layout.fixtures';
-import { LINES_LOCKED_TEXT, QuoteLinesTable, lineMenuItems } from './quote-lines-table';
+import { LINES_LOCKED_TEXT, QuoteLinesTable, REORDER_SORT_HINT, lineMenuItems } from './quote-lines-table';
 
 jest.mock('../sales.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
 jest.mock('../pricing/pricing.module.scss', () => ({ __esModule: true, default: new Proxy({}, { get: (_t, key) => String(key) }) }));
@@ -18,6 +18,7 @@ jest.mock('antd', () => ({
     onRow,
     rowClassName,
     locale,
+    onChange,
   }: {
     columns: { key?: string; dataIndex?: string; render?: (value: unknown, row: unknown, index: number) => unknown }[];
     dataSource: Record<string, unknown>[];
@@ -25,8 +26,18 @@ jest.mock('antd', () => ({
     onRow: (row: unknown, index: number) => Record<string, unknown>;
     rowClassName: (row: unknown) => string;
     locale: { emptyText: string };
+    onChange?: (pagination: unknown, filters: unknown, sorter: unknown, extra: unknown) => void;
   }) => (
     <table>
+      <caption>
+        {['lineAmount', 'lineNo'].flatMap((columnKey) =>
+          ['ascend', 'descend'].map((order) => (
+            <button key={columnKey + order} type="button" onClick={() => onChange?.({}, {}, { columnKey, order }, { action: 'sort' })}>
+              {`sắp ${columnKey} ${order}`}
+            </button>
+          )),
+        )}
+      </caption>
       <tbody>
         {dataSource.length ? (
           dataSource.map((row, index) => (
@@ -317,5 +328,69 @@ describe('QuoteLinesTable (P3C4-04)', () => {
     expect(row(1).textContent).toContain('Bảng giá BG-105');
     expect(row(2).textContent).toContain('Hợp đồng HĐ-01');
     expect(row(3).textContent).toContain('Nhập tay');
+  });
+});
+
+describe('Kéo thả đổi vị trí dòng', () => {
+  const handles = () => screen.queryAllByRole('button', { name: /^Đổi vị trí dòng/ });
+
+  it('UI-04: mũi tên ở tay nắm gửi thứ tự id mới; không mở sửa, không đổi dòng đang chọn', () => {
+    const onReorder = jest.fn();
+    const { onEdit } = setup({ onReorder });
+    expect(handles()).toHaveLength(3);
+    fireEvent.keyDown(handles()[0], { key: 'ArrowDown' });
+    expect(onReorder).toHaveBeenCalledWith(['l2', 'l1', 'l3']);
+    fireEvent.doubleClick(handles()[0]);
+    expect(onEdit).not.toHaveBeenCalled();
+  });
+
+  it('UI-03: kéo dòng 1 thả xuống nửa dưới dòng 3', () => {
+    const onReorder = jest.fn();
+    setup({ onReorder });
+    fireEvent.dragStart(handles()[0]);
+    row(3).getBoundingClientRect = () => ({ top: 0, height: 40 }) as DOMRect;
+    const drop = createEvent.drop(row(3));
+    Object.defineProperty(drop, 'clientY', { value: 30 });
+    fireEvent(row(3), drop);
+    expect(onReorder).toHaveBeenCalledWith(['l2', 'l3', 'l1']);
+  });
+
+  it('UI-05: sắp theo cột khác hoặc "#" giảm dần thì khoá kèm chú giải; "#" tăng dần thì mở lại', () => {
+    const onReorder = jest.fn();
+    setup({ onReorder });
+    fireEvent.click(screen.getByRole('button', { name: 'sắp lineAmount ascend' }));
+    expect(handles()[0].getAttribute('aria-disabled')).toBe('true');
+    expect(handles()[0].getAttribute('title')).toBe(REORDER_SORT_HINT);
+    fireEvent.keyDown(handles()[0], { key: 'ArrowDown' });
+    fireEvent.click(screen.getByRole('button', { name: 'sắp lineNo descend' }));
+    expect(handles()[0].getAttribute('aria-disabled')).toBe('true');
+    expect(onReorder).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'sắp lineNo ascend' }));
+    expect(handles()[0].getAttribute('aria-disabled')).toBe('false');
+  });
+
+  it('UI-06: chỉ xem, một dòng hoặc màn cha không nhận thì không có tay nắm', () => {
+    setup({ onReorder: jest.fn(), editable: false });
+    expect(handles()).toHaveLength(0);
+    cleanup();
+    setup({ onReorder: jest.fn(), lines: lines.slice(0, 1) });
+    expect(handles()).toHaveLength(0);
+    cleanup();
+    setup();
+    expect(handles()).toHaveLength(0);
+  });
+
+  it('đang lưu thì khoá tay nắm và nút sửa, xoá của dòng', () => {
+    setup({ onReorder: jest.fn(), busy: true });
+    expect(handles()[0].getAttribute('aria-disabled')).toBe('true');
+    expect((screen.getByRole('button', { name: 'Sửa dòng 1' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Xoá dòng 1' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('UI-08: báo giá có thứ tự cột riêng thì tay nắm vẫn ở cột đầu', () => {
+    setup({ onReorder: jest.fn(), columnOrder: ['std:material', 'std:lineNo'] });
+    const cells = within(row(1)).getAllByRole('cell');
+    expect(cells[0].contains(handles()[0])).toBe(true);
+    expect(cells[1].textContent).toContain('Máy bơm');
   });
 });
