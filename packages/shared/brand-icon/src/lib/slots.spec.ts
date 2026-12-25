@@ -36,6 +36,11 @@ describe('vị trí icon thương hiệu', () => {
     expect(BUILT_IN_SLOT_GROUPS.map((group) => group.key)).toContain('connect');
   });
 
+  it('thông báo hệ thống có vị trí riêng: mục menu Super admin (đơn sắc) và ô icon trong chuông thông báo', () => {
+    expect(getIconSlotMeta('nav.system-announcements')).toMatchObject({ group: 'nav', label: 'Thông báo hệ thống', colorMode: 'mono', recommendedSize: 18 });
+    expect(getIconSlotMeta('notification.system')).toMatchObject({ group: 'notification', label: 'Thông báo: Hệ thống', colorMode: 'brand', recommendedSize: 36 });
+  });
+
   it('email cá nhân và quên mật khẩu có vị trí icon riêng (đơn sắc, cùng mã cho web và mobile)', () => {
     expect(getIconSlotMeta('profile.recovery-email')).toMatchObject({ group: 'account', label: 'Hồ sơ · Email cá nhân', colorMode: 'mono', recommendedSize: 16 });
     expect(getIconSlotMeta('auth.forgot-password')).toMatchObject({ group: 'account', label: 'Đăng nhập · Quên mật khẩu', colorMode: 'mono' });

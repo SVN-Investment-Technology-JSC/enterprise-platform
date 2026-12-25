@@ -14,6 +14,7 @@ import {
   Layers,
   LogIn,
   Mail,
+  Megaphone,
   MessagesSquare,
   Palette,
   Phone,
@@ -36,6 +37,7 @@ export type PlatformView =
   | 'limit-defaults'
   | 'support-contact'
   | 'mobile-app-version'
+  | 'announcements'
   | 'brand-studio'
   | 'brand-standards'
   | 'brand-slots'
@@ -56,6 +58,8 @@ interface PlatformPage {
   readonly disabled?: boolean;
   /** Menu cha thu gọn được chứa mục này trên thanh bên. */
   readonly parent?: string;
+  /** Từ khoá thêm cho tìm nhanh (không dấu). */
+  readonly keywords?: string;
 }
 
 const PAGES: readonly PlatformPage[] = [
@@ -65,6 +69,7 @@ const PAGES: readonly PlatformPage[] = [
   { id: 'limit-defaults', label: 'Mặc định hệ thống', href: '/platform/limit-defaults', group: 'Tổng quan & Quản trị', icon: SlidersHorizontal },
   { id: 'support-contact', label: 'Thông tin liên hệ', href: '/platform/support-contact', group: 'Tổng quan & Quản trị', icon: Phone },
   { id: 'mobile-app-version', label: 'Phiên bản ứng dụng di động', href: '/platform/mobile-app-version', group: 'Tổng quan & Quản trị', icon: Smartphone },
+  { id: 'announcements', label: 'Thông báo hệ thống', href: '/platform/announcements', group: 'Tổng quan & Quản trị', icon: Megaphone, keywords: 'bao tri nghi le tet phat thong bao toan he thong' },
   { id: 'brand-studio', label: 'Thư viện icon', href: '/platform/brand-studio', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: Sparkles },
   { id: 'brand-standards', label: 'Bảng màu & quy chuẩn', href: '/platform/brand-studio/standards', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: Palette },
   { id: 'brand-slots', label: 'Vị trí sử dụng', href: '/platform/brand-studio/slots', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: LayoutGrid },
@@ -86,6 +91,7 @@ const PLATFORM_VIEW_SLOT: Partial<Record<PlatformView, AppIconProps['slot']>> = 
   'brand-slots': 'nav.brand-slots',
   'data-import': 'nav.data-import',
   'google-drive': 'nav.google-drive',
+  announcements: 'nav.system-announcements',
   reports: 'nav.reports',
 };
 
@@ -128,6 +134,7 @@ export function PlatformShell({
     if (pathname.startsWith('/platform/limit-defaults')) return 'limit-defaults';
     if (pathname.startsWith('/platform/support-contact')) return 'support-contact';
     if (pathname.startsWith('/platform/mobile-app-version')) return 'mobile-app-version';
+    if (pathname.startsWith('/platform/announcements')) return 'announcements';
     if (pathname.startsWith('/platform/billing')) return 'billing';
     if (pathname.startsWith('/platform/reports')) return 'reports';
     return 'dashboard';
@@ -164,6 +171,7 @@ export function PlatformShell({
       group: page.group,
       label: page.label,
       hint: page.href,
+      ...(page.keywords ? { keywords: page.keywords } : {}),
       onSelect: () => router.push(page.href as never),
     }));
     // Điểm vào sâu của ERP Connect (tìm không dấu): cấu hình Zalo OA, kênh xác minh, hạn mức và bật tính năng theo công ty.
