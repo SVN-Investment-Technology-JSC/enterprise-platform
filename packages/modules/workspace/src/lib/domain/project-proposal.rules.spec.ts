@@ -1,4 +1,6 @@
+import { PROJECT_PROPOSAL_SETTINGS_DEFAULTS, type ProposalItem } from '@enterprise-platform/contracts-workspace';
 import {
+  arrangeProposal,
   crmContractToText,
   extractJson,
   flattenProposalTree,
@@ -86,7 +88,7 @@ describe('cảnh báo giá trị ẩn (N1)', () => {
     const raw = {
       project: { name: 'Dự án' },
       contract: {},
-      items: [{ title: 'Ký hợp đồng', type: 'milestone', quote: '' }],
+      signing: [{ title: 'Ký hợp đồng', type: 'milestone', quote: '' }],
       warnings: ['Giá trị hợp đồng được ẩn.', 'Chưa ghi ngày ký.'],
     };
     expect(parseProposal(raw, `${SOURCE}\n- Giá trị: đã ẩn`).warnings).toEqual(['Chưa ghi ngày ký.']);
@@ -101,84 +103,171 @@ describe('parseProposal: tên giai đoạn (P4)', () => {
         project: { name: 'Dự án' },
         contract: {},
         warnings: [],
-        items: [{ title: 'Giai đoạn 1: Tạm ứng', type: 'phase', quote: '', children: [{ title: 'Nhận tạm ứng', type: 'milestone', quote: '' }] }],
+        execution: [{ title: 'Giai đoạn 1: Tạm ứng', type: 'phase', quote: '', children: [{ title: 'Nhận tạm ứng', type: 'milestone', quote: '' }] }],
       },
       SOURCE,
     );
-    expect(parsed.items[0]?.title).toBe('Tạm ứng');
-    expect(parsed.items[0]?.children[0]?.title).toBe('Nhận tạm ứng');
+    expect(parsed.sections.execution[0]?.title).toBe('Tạm ứng');
+    expect(parsed.sections.execution[0]?.children[0]?.title).toBe('Nhận tạm ứng');
   });
 });
 
 describe('parseProposal (BE-22..BE-27)', () => {
   const base = {
-    project: { name: '  Cung cấp   tủ RMU ', customerName: 'Công ty A', startDate: '2027-01-05', endDate: '2027-04-30' },
+    project: { name: '  Cung cấp   tủ RMU ', customerName: 'Công ty A', startDate: '2027-01-05', endDate: '2027-04-30', projectGroup: ' Bán hàng ' },
     contract: { code: 'HD-01', name: 'Mua bán', value: 0, signedDate: '2027-13-01' },
     warnings: ['Chưa ghi ngày ký.'],
   };
 
-  it('đọc cây hợp lệ, sinh khoá, đối chiếu câu gốc; value 0 và ngày sai coi như không có', () => {
+  it('đọc 3 phần, sinh khoá, đối chiếu câu gốc; value 0 và ngày sai coi như không có', () => {
     const parsed = parseProposal(
       {
         ...base,
-        items: [
+        signing: [{ title: 'Ký hợp đồng', type: 'milestone', quote: '' }],
+        execution: [
           {
             title: 'Giao hàng',
             type: 'phase',
             quote: '',
             children: [
               { title: 'Giao tủ', type: 'task', quote: 'giao hàng trong vòng 30 ngày kể từ ngày ký hợp đồng', plannedEnd: '2027-02-04' },
-              { title: 'Tạm ứng', type: 'milestone', quote: 'Bên B cam kết hoàn thành trong 10 ngày' },
+              { title: 'Giao xong', type: 'milestone', quote: 'Bên B cam kết hoàn thành trong 10 ngày' },
             ],
           },
         ],
+        payment: [{ title: 'Nhận tạm ứng đợt 1', type: 'milestone', quote: 'Đợt 1 tạm ứng 30% giá trị hợp đồng' }],
       },
       SOURCE,
     );
-    expect(parsed.project).toEqual({ name: 'Cung cấp tủ RMU', customerName: 'Công ty A', startDate: '2027-01-05', endDate: '2027-04-30' });
+    expect(parsed.project).toEqual({
+      name: 'Cung cấp tủ RMU',
+      customerName: 'Công ty A',
+      startDate: '2027-01-05',
+      endDate: '2027-04-30',
+      projectGroup: 'Bán hàng',
+    });
     expect(parsed.contract).toEqual({ code: 'HD-01', name: 'Mua bán' });
-    expect(parsed.items[0]).toMatchObject({ key: 'i1', itemType: 'phase' });
-    expect(parsed.items[0].quote).toBeUndefined();
-    expect(parsed.items[0].children[0]).toMatchObject({ key: 'i1.2', grounded: true, plannedEnd: '2027-02-04' });
-    expect(parsed.items[0].children[1]).toMatchObject({ itemType: 'milestone', grounded: false });
+    expect(parsed.sections.signing[0]).toMatchObject({ key: 's1', itemType: 'milestone' });
+    expect(parsed.sections.execution[0]).toMatchObject({ key: 'e3', itemType: 'phase' });
+    expect(parsed.sections.execution[0].quote).toBeUndefined();
+    expect(parsed.sections.execution[0].children[0]).toMatchObject({ key: 'e3.4', grounded: true, plannedEnd: '2027-02-04' });
+    expect(parsed.sections.execution[0].children[1]).toMatchObject({ itemType: 'milestone', grounded: false });
+    expect(parsed.sections.payment[0]).toMatchObject({ key: 'p2', grounded: true });
     expect(parsed.warnings).toEqual(['Chưa ghi ngày ký.']);
   });
 
-  it('phase ở cấp dưới thành task; cấp 4 bị bỏ; mục không tên bị bỏ; ngày ngược bị xoá', () => {
+  it('chỉ phần thực hiện có giai đoạn; việc con không lồng thêm; mục không tên bị bỏ; ngày ngược bị xoá', () => {
     const parsed = parseProposal(
       {
-        items: [
+        signing: [{ title: 'Ký', type: 'phase', children: [{ title: 'X' }] }],
+        execution: [
           {
             title: 'A',
             type: 'phase',
             children: [
-              { title: 'B', type: 'phase', plannedStart: '2027-03-01', plannedEnd: '2027-02-01', children: [{ title: 'C', type: 'task', children: [{ title: 'D' }] }] },
+              { title: 'B', type: 'phase', plannedStart: '2027-03-01', plannedEnd: '2027-02-01', children: [{ title: 'C' }] },
               { title: '  ', type: 'task' },
             ],
           },
+          { title: 'Lẻ', type: 'task' },
         ],
       },
       SOURCE,
     );
-    const b = parsed.items[0].children[0];
-    expect(b).toMatchObject({ itemType: 'task' });
+    expect(parsed.sections.signing[0]).toMatchObject({ itemType: 'task', children: [] });
+    const b = parsed.sections.execution[0].children[0];
+    expect(b).toMatchObject({ itemType: 'task', children: [] });
     expect(b.plannedStart).toBeUndefined();
-    expect(b.children[0].children).toEqual([]);
-    expect(parsed.items[0].children).toHaveLength(1);
+    expect(parsed.sections.execution[0].children).toHaveLength(1);
+    expect(parsed.sections.execution[1]).toMatchObject({ itemType: 'task' });
     expect(parsed.project.name).toBe('Dự án theo hợp đồng');
   });
 
-  it('quá số mục thì cắt và thêm cảnh báo', () => {
-    const items = Array.from({ length: 200 }, (_, index) => ({ title: `Việc ${index}`, type: 'task' }));
-    const parsed = parseProposal({ items }, SOURCE);
-    expect(parsed.items).toHaveLength(150);
-    expect(parsed.warnings.at(-1)).toContain('150');
+  it('tắt mốc thì mốc thành công việc', () => {
+    const parsed = parseProposal({ signing: [{ title: 'Ký hợp đồng', type: 'milestone' }] }, SOURCE, { useMilestones: false });
+    expect(parsed.sections.signing[0]?.itemType).toBe('task');
   });
 
-  it('thiếu items hoặc cây rỗng là câu trả lời không dùng được', () => {
+  it('câu trả lời kiểu cũ (items) thành phần thực hiện', () => {
+    const parsed = parseProposal({ items: [{ title: 'Giao hàng', type: 'phase', children: [{ title: 'Giao tủ' }] }] }, SOURCE);
+    expect(parsed.sections.execution[0]).toMatchObject({ itemType: 'phase', children: [{ title: 'Giao tủ' }] });
+  });
+
+  it('quá số mục thì cắt và thêm cảnh báo', () => {
+    const payment = Array.from({ length: 200 }, (_, index) => ({ title: `Việc ${index}`, type: 'task' }));
+    expect(parseProposal({ payment }, SOURCE).sections.payment).toHaveLength(150);
+    const parsed = parseProposal({ payment }, SOURCE, { maxItems: 20 });
+    expect(parsed.sections.payment).toHaveLength(20);
+    expect(parsed.warnings.at(-1)).toContain('20');
+  });
+
+  it('vượt số mục thì cắt phần thực hiện, giữ ký kết và thanh toán', () => {
+    const many = (prefix: string, n: number) => Array.from({ length: n }, (_, index) => ({ title: `${prefix} ${index}`, type: 'task' }));
+    const parsed = parseProposal(
+      { signing: many('Ký', 2), execution: [{ title: 'GĐ', type: 'phase', children: many('Việc', 30) }], payment: many('Thu', 3) },
+      SOURCE,
+      { maxItems: 10 },
+    );
+    expect(parsed.sections.signing).toHaveLength(2);
+    expect(parsed.sections.payment).toHaveLength(3);
+    expect(parsed.sections.execution[0]?.children).toHaveLength(4);
+  });
+
+  it('thiếu cả 3 phần hoặc phần nào cũng rỗng là câu trả lời không dùng được', () => {
     expect(() => parseProposal({ project: {} }, SOURCE)).toThrow(ProposalOutputError);
-    expect(() => parseProposal({ items: [{ title: '' }] }, SOURCE)).toThrow(ProposalOutputError);
+    expect(() => parseProposal({ signing: [], execution: [{ title: '' }], payment: [] }, SOURCE)).toThrow(ProposalOutputError);
     expect(() => parseProposal('x', SOURCE)).toThrow(ProposalOutputError);
+  });
+});
+
+describe('arrangeProposal (E8.T5)', () => {
+  const item = (key: string, title: string, itemType: 'phase' | 'task' | 'milestone', children: ProposalItem[] = []): ProposalItem => ({
+    key,
+    title,
+    itemType,
+    children,
+  });
+  const sections = {
+    signing: [item('s1', 'Ký hợp đồng', 'milestone')],
+    execution: [item('e2', 'Thí nghiệm', 'phase', [item('e2.3', 'Lấy mẫu', 'task')])],
+    payment: [item('p4', 'Nhận thanh toán', 'milestone')],
+  };
+  const groups = PROJECT_PROPOSAL_SETTINGS_DEFAULTS.groups;
+
+  it('đặt từng phần vào nhóm khung có vai trò tương ứng, đánh số nhóm, giữ nhóm trống', () => {
+    const tree = arrangeProposal(sections, { groups, numberGroups: true });
+    expect(tree.map((node) => [node.title, node.itemType, node.frame, node.children.length])).toEqual([
+      ['1. KÝ KẾT HỢP ĐỒNG', 'phase', true, 1],
+      ['2. TRIỂN KHAI CÔNG VIỆC', 'phase', true, 1],
+      ['3. CHI PHÍ LIÊN QUAN CỦA DỰ ÁN', 'phase', true, 0],
+      ['4. HỒ SƠ THANH TOÁN', 'phase', true, 1],
+    ]);
+    // Giai đoạn thực hiện thành việc cha ở cấp 2, cây vẫn 3 cấp.
+    expect(tree[1]?.children[0]).toMatchObject({ title: 'Thí nghiệm', itemType: 'task', children: [{ title: 'Lấy mẫu' }] });
+    expect(new Set(tree.flatMap((node) => [node.key, ...node.children.map((child) => child.key)])).size).toBe(7);
+  });
+
+  it('không đánh số khi tắt; vai trò thiếu nhóm thì mục nằm ở cấp 1, không mất', () => {
+    const tree = arrangeProposal(sections, { groups: [{ name: 'Thực hiện', role: 'execution' }], numberGroups: false });
+    expect(tree.map((node) => [node.title, node.itemType])).toEqual([
+      ['Ký hợp đồng', 'milestone'],
+      ['Thực hiện', 'phase'],
+      ['Nhận thanh toán', 'milestone'],
+    ]);
+  });
+
+  it('không dùng khung: giai đoạn thực hiện ở cấp 1', () => {
+    const tree = arrangeProposal(sections, { groups: [], numberGroups: true });
+    expect(tree.map((node) => [node.title, node.itemType, node.frame])).toEqual([
+      ['Ký hợp đồng', 'milestone', undefined],
+      ['Thí nghiệm', 'phase', undefined],
+      ['Nhận thanh toán', 'milestone', undefined],
+    ]);
+  });
+
+  it('cây dựng ra qua được kiểm tra khi tạo', () => {
+    const tree = arrangeProposal(sections, { groups, numberGroups: true });
+    expect(() => validateProposalItems(tree)).not.toThrow();
   });
 });
 

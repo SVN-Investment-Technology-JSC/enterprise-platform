@@ -48,6 +48,7 @@ const ReportsHub = lazyView(() => import('./components/reports-hub'), 'ReportsHu
 const ProjectGroupSettings = lazyView(() => import('./components/project-group-settings'), 'ProjectGroupSettings');
 const ProjectReportGroupSettings = lazyView(() => import('./components/project-report-group-settings'), 'ProjectReportGroupSettings');
 const ProjectCodeSettings = lazyView(() => import('./components/project-code-settings'), 'ProjectCodeSettings');
+const ProjectProposalSettings = lazyView(() => import('./components/project-proposal-settings'), 'ProjectProposalSettings');
 const CustomReportSettings = lazyView(() => import('./components/custom-report-settings'), 'CustomReportSettings');
 const ReportCenterSettings = lazyView(() => import('./components/report-center/report-center-settings'), 'ReportCenterSettings');
 const LabelSettings = lazyView(() => import('./components/label-settings'), 'LabelSettings');
@@ -144,6 +145,11 @@ const SETTINGS_SECTIONS = [
     id: 'project-code',
     label: 'Mã dự án',
     render: () => <ProjectCodeSettings />,
+  },
+  {
+    id: 'project-proposal',
+    label: 'Tạo dự án từ hợp đồng',
+    render: () => <ProjectProposalSettings />,
   },
   {
     id: 'labels',

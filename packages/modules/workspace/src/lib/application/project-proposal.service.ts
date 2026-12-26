@@ -11,8 +11,18 @@ import {
   type ProjectProposalSource,
   type ProposalContractInput,
   type ProposalContractResult,
+  buildProposalProjectName,
+  formatProposalValue,
+  type ProjectProposalSettings,
+  type ProjectProposalSettingsResponse,
 } from '@enterprise-platform/contracts-workspace';
 import {
+  normalizeProposalSettings,
+  PROJECT_PROPOSAL_SETTINGS_KEY,
+  readProposalSettingsBody,
+} from '../domain/project-proposal-settings.js';
+import {
+  arrangeProposal,
   crmContractToText,
   extractJson,
   flattenProposalTree,
@@ -34,8 +44,8 @@ import type { ContractService } from './contract.service.js';
 import type { CrmCustomerLinkService } from './crm-customer-link.service.js';
 import {
   PROJECT_PROPOSAL_MAX_TOKENS,
-  PROJECT_PROPOSAL_SCHEMA,
   PROJECT_PROPOSAL_TEMPERATURE,
+  projectProposalSchema,
   projectProposalSystemPrompt,
   projectProposalUserMessage,
 } from './project-proposal.prompt.js';
@@ -115,10 +125,35 @@ export class ProjectProposalService {
       readonly model?: ProposalModel;
       readonly crm?: CrmContractSource;
       readonly crmCustomers?: CrmCustomerLinkService;
-      /** Tên pháp lý của doanh nghiệp dùng hệ thống (không bao giờ là khách hàng của chính mình). */
+      /**
+       * Tên pháp lý của doanh nghiệp dùng hệ thống (biến `PROJECT_PROPOSAL_OWN_COMPANIES`): chỉ là mặc định khi tenant
+       * chưa lưu tên doanh nghiệp trong Cài đặt.
+       */
       readonly ownCompanies?: readonly string[];
     },
   ) {}
+
+  /** Cài đặt "Tạo dự án từ hợp đồng" (Cài đặt của Không gian làm việc): ai dùng Workspace cũng đọc được. */
+  async getSettings(actor: WorkspaceActor): Promise<ProjectProposalSettingsResponse> {
+    const raw = await this.deps.store.settings.get(actor.tenantId, PROJECT_PROPOSAL_SETTINGS_KEY);
+    return {
+      settings: normalizeProposalSettings(raw, this.deps.ownCompanies),
+      saved: raw !== null && raw !== undefined,
+      canEdit: canEditProposalSettings(actor),
+    };
+  }
+
+  /** Lưu cả cài đặt (quản trị Workspace hoặc quản trị tenant). Sai thì báo lỗi, không lưu một phần. */
+  async saveSettings(actor: WorkspaceActor, body: unknown): Promise<ProjectProposalSettingsResponse> {
+    if (!canEditProposalSettings(actor)) throw new WorkspaceError('PROJECT_FORBIDDEN', 'Bạn không có quyền sửa cài đặt tạo dự án từ hợp đồng.', 403);
+    const settings = readProposalSettingsBody(body);
+    await this.deps.store.settings.set(actor.tenantId, PROJECT_PROPOSAL_SETTINGS_KEY, settings, actor.userId);
+    return { settings, saved: true, canEdit: true };
+  }
+
+  private async loadSettings(tenantId: string): Promise<ProjectProposalSettings> {
+    return normalizeProposalSettings(await this.deps.store.settings.get(tenantId, PROJECT_PROPOSAL_SETTINGS_KEY), this.deps.ownCompanies);
+  }
 
   /** Tính năng bật (đã cấu hình mô hình). Giao diện ẩn nút khi tắt; máy chủ vẫn chặn. */
   get enabled(): boolean {
@@ -166,7 +201,11 @@ export class ProjectProposalService {
       if (!contractText.trim()) throw proposalError('CONTRACT_EMPTY');
       if (contractText.length > PROJECT_PROPOSAL_LIMITS.maxTextChars) throw proposalError('CONTRACT_TOO_LONG');
 
-      const parsed = await this.ask(model, contractText);
+      const settings = await this.loadSettings(actor.tenantId);
+      const projectGroups = settings.suggestProjectGroup
+        ? (await this.deps.store.projectGroup.list(actor.tenantId)).map((group) => group.name)
+        : [];
+      const parsed = await this.ask(model, contractText, settings, projectGroups);
       const source: ProjectProposalSource = {
         kind: crmContract ? 'crm' : 'upload',
         ...(file ? { fileName: file.fileName } : {}),
@@ -175,7 +214,7 @@ export class ProjectProposalService {
         ...(crmContract ? { crmContractId: crmContract.id, crmContractCode: crmContract.code } : {}),
         ...(crmDocumentId ? { crmDocumentId } : {}),
       };
-      return this.finish(actor, parsed, source, crmContract);
+      return this.finish(actor, parsed, source, crmContract, settings, projectGroups);
     } finally {
       model.release();
     }
@@ -221,9 +260,22 @@ export class ProjectProposalService {
 
   /* ------------------------------------------------------------------ nội bộ */
 
-  private async ask(model: ProposalModel, contractText: string): Promise<ParsedProposal> {
+  private async ask(
+    model: ProposalModel,
+    contractText: string,
+    settings: ProjectProposalSettings,
+    projectGroups: readonly string[],
+  ): Promise<ParsedProposal> {
     const messages = [
-      { role: 'system' as const, content: projectProposalSystemPrompt(this.deps.ownCompanies) },
+      {
+        role: 'system' as const,
+        content: projectProposalSystemPrompt({
+          ownCompanies: settings.ownCompanies,
+          maxItems: settings.maxItems,
+          projectGroups,
+          extraInstructions: settings.extraInstructions,
+        }),
+      },
       { role: 'user' as const, content: projectProposalUserMessage(contractText) },
     ];
     // Câu trả lời hỏng (không phải JSON, bị cắt, cây rỗng) thì hỏi lại đúng một lần.
@@ -232,7 +284,7 @@ export class ProjectProposalService {
       let finishReason: string | undefined;
       try {
         ({ content, finishReason } = await model.chat(messages, {
-          jsonSchema: { name: 'project_proposal', schema: PROJECT_PROPOSAL_SCHEMA },
+          jsonSchema: { name: 'project_proposal', schema: projectProposalSchema(projectGroups) },
           maxTokens: PROJECT_PROPOSAL_MAX_TOKENS,
           temperature: PROJECT_PROPOSAL_TEMPERATURE,
         }));
@@ -241,7 +293,12 @@ export class ProjectProposalService {
       }
       try {
         if (finishReason === 'length') throw new ProposalOutputError('truncated');
-        return this.dropOwnCompany(parseProposal(extractJson(content), contractText));
+        const parsed = parseProposal(extractJson(content), contractText, {
+          useMilestones: settings.useMilestones,
+          // Chừa chỗ cho nhóm khung trong giới hạn tổng số mục của cây.
+          maxItems: Math.min(settings.maxItems, PROJECT_PROPOSAL_LIMITS.maxItems - settings.groups.length),
+        });
+        return this.dropOwnCompany(parsed, settings.ownCompanies);
       } catch (error) {
         if (!(error instanceof ProposalOutputError)) throw error;
         if (attempt >= 2) throw proposalError('AI_INVALID_OUTPUT');
@@ -250,9 +307,9 @@ export class ProjectProposalService {
   }
 
   /** Mô hình vẫn lấy nhầm chính doanh nghiệp mình làm khách thì bỏ gợi ý khách (người dùng tự chọn). */
-  private dropOwnCompany(parsed: ParsedProposal): ParsedProposal {
+  private dropOwnCompany(parsed: ParsedProposal, ownCompanies: readonly string[]): ParsedProposal {
     const customer = parsed.project.customerName ? groundingKey(parsed.project.customerName) : '';
-    const own = (this.deps.ownCompanies ?? []).map(groundingKey).filter(Boolean);
+    const own = ownCompanies.map(groundingKey).filter(Boolean);
     if (!customer || !own.some((name) => customer.includes(name) || name.includes(customer))) return parsed;
     const { customerName: _own, ...project } = parsed.project;
     return { ...parsed, project };
@@ -264,18 +321,21 @@ export class ProjectProposalService {
     parsed: ParsedProposal,
     source: ProjectProposalSource,
     crm: CrmContractRecord | undefined,
+    settings: ProjectProposalSettings,
+    projectGroups: readonly string[],
   ): ProjectProposal {
-    const project = crm
+    const { projectGroup, ...aiProject } = parsed.project;
+    const merged = crm
       ? {
-          ...parsed.project,
-          customerName: crm.customerName || parsed.project.customerName,
+          ...aiProject,
+          customerName: crm.customerName || aiProject.customerName,
           ...(crm.customerId ? { crmCustomerId: crm.customerId } : {}),
           ...(crm.validFrom ? { startDate: crm.validFrom } : {}),
           ...(crm.validTo && (!crm.validFrom || crm.validTo >= crm.validFrom) ? { endDate: crm.validTo } : {}),
         }
-      : parsed.project;
-    if (project.startDate && project.endDate && project.endDate < project.startDate) {
-      delete (project as { endDate?: string }).endDate;
+      : { ...aiProject };
+    if (merged.startDate && merged.endDate && merged.endDate < merged.startDate) {
+      delete (merged as { endDate?: string }).endDate;
     }
     const contract = crm
       ? {
@@ -286,10 +346,21 @@ export class ProjectProposalService {
         }
       : parsed.contract;
     const { value, ...withoutValue } = contract;
+    const showValue = canSeeContractValue(actor) && value !== undefined;
+    // Nhóm dự án chỉ nhận khi có trong danh mục (so không phân biệt hoa thường), trả đúng tên trong danh mục.
+    const projectType = projectGroup
+      ? projectGroups.find((name) => name.toLocaleLowerCase('vi') === projectGroup.toLocaleLowerCase('vi'))
+      : undefined;
+    const name = buildProposalProjectName(settings.nameTemplate, {
+      ten: merged.name,
+      khach: merged.customerName ?? '',
+      gia_tri: showValue ? formatProposalValue(value) : '',
+      so_hd: contract.code ?? '',
+    }).slice(0, 200);
     return {
-      project,
-      contract: canSeeContractValue(actor) && value !== undefined ? { ...withoutValue, value } : withoutValue,
-      items: parsed.items,
+      project: { ...merged, name, ...(projectType ? { projectType } : {}) },
+      contract: showValue ? { ...withoutValue, value } : withoutValue,
+      items: arrangeProposal(parsed.sections, settings),
       warnings: parsed.warnings,
       source,
     };
@@ -445,3 +516,9 @@ function requireCreateProjects(actor: WorkspaceActor): void {
 function canSeeContractValue(actor: WorkspaceActor): boolean {
   return actor.isTenantAdmin || actor.canReadFinance !== false;
 }
+
+/** Sửa cài đặt "Tạo dự án từ hợp đồng": cùng luật với các danh mục khác trong Cài đặt. */
+export function canEditProposalSettings(actor: Pick<WorkspaceActor, 'canManage' | 'isTenantAdmin'>): boolean {
+  return actor.canManage || actor.isTenantAdmin;
+}
+

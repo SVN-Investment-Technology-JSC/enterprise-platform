@@ -37,7 +37,7 @@ Workspace đọc hợp đồng và tệp bằng phiên của người dùng (Kin
 | `LLM_API_KEY` | Khoá Bearer. Trống hoặc `none` thì không gửi header `Authorization`. Đặt ở Coolify, không ghi vào repo. |
 | `LLM_TIMEOUT_MS` | Thời gian chờ một lần gọi, mặc định `150000`. |
 | `LLM_MAX_CONCURRENCY` | Số lượt đọc chạy cùng lúc mỗi replica, mặc định `2` (bằng số slot của máy chủ LLM). Hết lượt thì báo "AI đang bận" (429). |
-| `PROJECT_PROPOSAL_OWN_COMPANIES` | Tên pháp lý của doanh nghiệp dùng hệ thống, ngăn bằng `;`. AI coi đây là "bên mình" và không gợi ý làm khách hàng. |
+| `PROJECT_PROPOSAL_OWN_COMPANIES` | Tên pháp lý của doanh nghiệp dùng hệ thống, ngăn bằng `;`. Chỉ là mặc định khi tenant chưa lưu tên doanh nghiệp trong Cài đặt (dưới). |
 
 Đổi biến cần khởi động lại `workspace-api`. Máy chủ LLM cần nhận tham số `enable_thinking: false` (Qwen) và tốt nhất hỗ trợ
 `response_format: json_schema`; máy chủ từ chối `json_schema` (400) thì client tự lùi về `json_object`.
@@ -45,12 +45,30 @@ Workspace đọc hợp đồng và tệp bằng phiên của người dùng (Kin
 Gateway nginx có location riêng `/api/workspace/v1/project-proposals`: nhận tệp tới 25 MB, chờ tới 180 giây, không thay lỗi bằng
 trang bảo trì (502/503 ở đây là JSON có câu báo tiếng Việt). Gateway dev (`tools/dev-gateway.mjs`) không giới hạn nên không cần sửa.
 
+## Cài đặt của tenant (Không gian làm việc > Cài đặt > Tạo dự án từ hợp đồng)
+
+Lưu ở `workspace_schema.workspace_settings`, khoá `project_proposal_settings` (không cần migration). Ai dùng Workspace cũng xem
+được; quản trị Workspace (`workspace.manage`) hoặc quản trị tenant mới sửa được. Chưa lưu thì dùng mặc định
+(`PROJECT_PROPOSAL_SETTINGS_DEFAULTS`). Mọi tuỳ chọn đều sửa được:
+
+- **Khung dự án**: danh sách nhóm cấp 1, mỗi nhóm có một vai trò: ký kết và tạm ứng, giai đoạn thực hiện, nghiệm thu/thanh
+  toán/bảo hành, hoặc để trống. Mặc định giống các dự án đang có: `KÝ KẾT HỢP ĐỒNG`, `TRIỂN KHAI CÔNG VIỆC`, `CHI PHÍ LIÊN QUAN CỦA
+  DỰ ÁN` (trống), `HỒ SƠ THANH TOÁN`. AI trả đề xuất theo 3 phần; máy chủ đặt mỗi phần vào nhóm có vai trò tương ứng (giai đoạn
+  thực hiện thành việc cha ở cấp 2). Danh sách trống thì không dùng khung. Trong bản nháp, nhóm khung không xoá được.
+- Đánh số tên nhóm, dùng mốc (tắt thì mốc thành công việc), số mục tối đa AI đề xuất (mặc định 25).
+- **Mẫu tên dự án**: biến `{ten}`, `{khach}`, `{gia_tri}`, `{so_hd}`, mặc định `{ten} - {khach} - {gia_tri} VND`. Phần (cách nhau
+  " - ") có biến trống thì bỏ; giá trị chỉ ghép khi người dùng được xem tiền.
+- Gợi ý nhóm dự án (AI chọn trong danh mục Nhóm dự án), tên doanh nghiệp của mình, hướng dẫn thêm cho AI.
+
+Sửa cài đặt áp dụng cho lần đọc hợp đồng tiếp theo; dự án đã tạo không đổi.
+
 ## API
 
 - `POST /api/workspace/v1/project-proposals` (multipart): `file` và/hoặc `crmContractId`, `crmDocumentId`. Trả `ProjectProposal`
   (bản nháp), không ghi gì.
 - `POST /api/workspace/v1/projects/from-proposal` (JSON `CreateProjectFromProposalRequest`): tạo dự án, cây công việc (tối đa 3
   cấp, 150 mục) và gắn hợp đồng, trả `ProjectFromProposalResponse` (số việc tạo được, kết quả gắn hợp đồng).
+- `GET` / `PUT /api/workspace/v1/project-proposal-settings`: cài đặt của tenant (`ProjectProposalSettingsResponse`).
 
 Kiểu và mã lỗi ở `packages/contracts/workspace/src/lib/project-proposal.ts` (`PROJECT_PROPOSAL_ERRORS`). Gắn hợp đồng:
 
@@ -63,10 +81,12 @@ Lỗi ở bước gắn hợp đồng không làm mất dự án: kết quả tr
 
 - `packages/adapters/ai`: đọc chữ trong tệp (`DocumentTextExtractor`, nạp `markitdown-ts`/`word-extractor` khi cần), nhận biết
   bản scan, client LLM (`LlmClient`, giới hạn lượt chạy cùng lúc).
-- `packages/modules/workspace`: quy tắc phân tích và kiểm đề xuất (`domain/project-proposal.rules.ts`), prompt và dịch vụ
+- `packages/modules/workspace`: quy tắc phân tích, dựng khung và kiểm đề xuất (`domain/project-proposal.rules.ts`), cài đặt
+  (`domain/project-proposal-settings.ts`), prompt và dịch vụ
   (`application/project-proposal.*`), đọc Kinh doanh (`infrastructure/http-crm-contract-source.ts`), route
   (`presentation/project-proposals.controller.ts`).
-- `packages/features/workspace`: hộp thoại (`components/project-from-contract-dialog.tsx`), logic bản nháp
+- `packages/features/workspace`: hộp thoại (`components/project-from-contract-dialog.tsx`), màn Cài đặt
+  (`components/project-proposal-settings.tsx`), logic bản nháp
   (`project-proposal-model.ts`), card Trợ lý (`components/assistant-forms.tsx`).
 - `packages/features/crm/src/lib/contracts`: nút ở chi tiết hợp đồng.
 - Kinh doanh có route đọc nội dung tệp cho máy chủ: `GET /api/crm/v1/documents/:id/content` (kiểm quyền như tải tệp).

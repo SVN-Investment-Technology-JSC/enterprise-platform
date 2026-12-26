@@ -60,6 +60,19 @@ describe('project-proposal-model', () => {
     ]);
   });
 
+  it('nhóm khung không xoá được; nhóm dự án vào request (E8.T5)', () => {
+    const draft = draftFromProposal({
+      ...proposal,
+      project: { ...proposal.project, projectType: 'Bán hàng' },
+      items: [{ key: 'g1', title: '1. KÝ KẾT', itemType: 'phase', frame: true, children: [{ key: 's1', title: 'Ký', itemType: 'milestone', children: [] }] }],
+    });
+    expect(draft.items[0]?.frame).toBe(true);
+    expect(removeItem(draft.items, 'g1')).toHaveLength(1);
+    expect(removeItem(draft.items, 's1')[0]?.children).toEqual([]);
+    expect(draftToRequest(draft).project).toMatchObject({ projectType: 'Bán hàng' });
+    expect(draftToRequest({ ...draft, projectType: '' }).project).not.toHaveProperty('projectType');
+  });
+
   it('kiểm bản nháp: tên, ngày, mục trống, giai đoạn cấp dưới, phần hợp đồng', () => {
     const draft = draftFromProposal(proposal);
     expect(draftError(draft)).toBeUndefined();

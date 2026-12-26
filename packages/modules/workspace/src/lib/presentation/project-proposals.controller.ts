@@ -5,16 +5,19 @@ import {
   type ProjectFromProposalResponse,
   type ProjectProposal,
   type ProjectProposalFormFields,
+  type ProjectProposalSettingsResponse,
 } from '@enterprise-platform/contracts-workspace';
 import {
   Body,
   Catch,
   Controller,
+  Get,
   HttpCode,
   HttpException,
   Inject,
   PayloadTooLargeException,
   Post,
+  Put,
   Req,
   UploadedFile,
   UseFilters,
@@ -94,6 +97,18 @@ export class ProjectProposalsController {
         ...(typeof body?.crmDocumentId === 'string' ? { crmDocumentId: body.crmDocumentId } : {}),
       }),
     );
+  }
+
+  /** Cài đặt "Tạo dự án từ hợp đồng": ai dùng Workspace cũng đọc được; `canEdit` cho biết có sửa được không. */
+  @Get('project-proposal-settings')
+  settings(@Req() request: WorkspaceRequest): Promise<ProjectProposalSettingsResponse> {
+    return this.execute(() => this.proposals.getSettings(this.actor(request)));
+  }
+
+  /** Thay cả cài đặt (quản trị Workspace hoặc quản trị tenant; kiểm ở service). */
+  @Put('project-proposal-settings')
+  saveSettings(@Req() request: WorkspaceRequest, @Body() body: unknown): Promise<ProjectProposalSettingsResponse> {
+    return this.execute(() => this.proposals.saveSettings(this.actor(request), body));
   }
 
   /** Tạo dự án từ bản nháp người dùng đã xem và sửa. */

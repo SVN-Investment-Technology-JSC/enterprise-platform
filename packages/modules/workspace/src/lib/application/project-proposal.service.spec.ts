@@ -26,7 +26,8 @@ const CONTRACT_TEXT = 'Điều 1. Bên B giao hàng trong vòng 30 ngày kể t�
 const ANSWER = JSON.stringify({
   project: { name: 'Cung cấp tủ RMU', customerName: 'Công ty A (Bên A)' },
   contract: { code: 'HD-AI', name: 'Mua bán', value: 500 },
-  items: [
+  signing: [{ title: 'Ký hợp đồng', type: 'milestone', quote: '' }],
+  execution: [
     {
       title: 'Giao hàng',
       type: 'phase',
@@ -34,6 +35,7 @@ const ANSWER = JSON.stringify({
       children: [{ title: 'Giao tủ', type: 'task', quote: 'giao hàng trong vòng 30 ngày kể từ ngày ký hợp đồng' }],
     },
   ],
+  payment: [{ title: 'Nhận thanh toán', type: 'milestone', quote: '' }],
   warnings: [],
 });
 
@@ -59,7 +61,16 @@ const crmRecord = (extra: Partial<CrmContractRecord> = {}): CrmContractRecord =>
 });
 
 function setup(
-  options: { model?: ProposalModel | null; answers?: string[]; crm?: CrmContractRecord; text?: string; ownCompanies?: string[] } = {},
+  options: {
+    model?: ProposalModel | null;
+    answers?: string[];
+    crm?: CrmContractRecord;
+    text?: string;
+    ownCompanies?: string[];
+    /** Cài đặt đã lưu (JSON thô); vắng là chưa lưu. */
+    settings?: unknown;
+    projectGroups?: string[];
+  } = {},
 ) {
   const answers = [...(options.answers ?? [ANSWER])];
   let slots = 0;
@@ -96,6 +107,8 @@ function setup(
   const store = {
     customer: { findById: jest.fn(async (_tenant: string, id: string) => (id === 'customer-1' ? { id } : null)) },
     contract: { findByCode: jest.fn(async (_tenant: string, code: string) => (code === 'TRUNG' ? { id: 'x' } : null)) },
+    settings: { get: jest.fn(async () => options.settings ?? null), set: jest.fn(async () => undefined) },
+    projectGroup: { list: jest.fn(async () => (options.projectGroups ?? []).map((name, index) => ({ id: `g${index}`, name }))) },
   };
   const crmCustomers = { link: jest.fn(async () => ({ id: 'customer-1' })) };
   const service = new ProjectProposalService({
@@ -129,7 +142,8 @@ describe('ProjectProposalService.propose', () => {
     const proposal = await service.propose(actor(), TOKEN, { file: FILE });
     expect(reader.extract).toHaveBeenCalledWith(FILE.buffer, 'hop-dong.docx');
     expect(proposal.source).toEqual({ kind: 'upload', fileName: 'hop-dong.docx', format: 'docx', chars: CONTRACT_TEXT.length });
-    expect(proposal.items[0].children[0]).toMatchObject({ title: 'Giao tủ', grounded: true });
+    expect(proposal.items[1]).toMatchObject({ title: '2. TRIỂN KHAI CÔNG VIỆC', frame: true });
+    expect(proposal.items[1].children[0].children[0]).toMatchObject({ title: 'Giao tủ', grounded: true });
     expect(proposal.contract).toEqual({ code: 'HD-AI', name: 'Mua bán', value: 500 });
     const [messages, options] = model.chat.mock.calls[0] as unknown as [{ content: string }[], { maxTokens: number }];
     expect(messages[1].content).toContain(CONTRACT_TEXT);
@@ -237,10 +251,102 @@ describe('ProjectProposalService.propose', () => {
     expect(genericMessages[0].content).toContain('không phải doanh nghiệp đang lập dự án');
   });
 
-  it('không được xem tiền thì bản nháp không có giá trị hợp đồng', async () => {
+  it('không được xem tiền thì bản nháp không có giá trị hợp đồng, tên dự án không ghép giá trị', async () => {
     const { service } = setup();
     const proposal = await service.propose(actor({ canReadFinance: false }), TOKEN, { crmContractId: CRM_ID });
     expect(proposal.contract.value).toBeUndefined();
+    expect(proposal.project.name).toBe('Cung cấp tủ RMU - Công ty Cổ phần A');
+  });
+});
+
+describe('ProjectProposalService.propose theo Cài đặt (E8.T5)', () => {
+  it('chưa lưu cài đặt: khung 4 nhóm mặc định, tên theo mẫu mặc định, có mốc', async () => {
+    const { service, store } = setup();
+    const proposal = await service.propose(actor(), TOKEN, { file: FILE });
+    expect(store.settings.get).toHaveBeenCalledWith(TENANT, 'project_proposal_settings');
+    expect(proposal.items.map((item) => [item.title, item.children.length])).toEqual([
+      ['1. KÝ KẾT HỢP ĐỒNG', 1],
+      ['2. TRIỂN KHAI CÔNG VIỆC', 1],
+      ['3. CHI PHÍ LIÊN QUAN CỦA DỰ ÁN', 0],
+      ['4. HỒ SƠ THANH TOÁN', 1],
+    ]);
+    expect(proposal.items[0].children[0]).toMatchObject({ title: 'Ký hợp đồng', itemType: 'milestone' });
+    expect(proposal.project.name).toBe('Cung cấp tủ RMU - Công ty A (Bên A) - 500 VND');
+  });
+
+  it('cài đặt đã lưu: khung, đánh số, mốc, số mục, mẫu tên, tên doanh nghiệp, hướng dẫn thêm', async () => {
+    const settings = {
+      groups: [{ name: 'Thực hiện', role: 'execution' }],
+      numberGroups: false,
+      useMilestones: false,
+      maxItems: 30,
+      nameTemplate: '{so_hd} {ten}',
+      suggestProjectGroup: false,
+      ownCompanies: ['Công ty Mình'],
+      extraInstructions: 'Ghi rõ tên trạm.',
+    };
+    const { service, model, store } = setup({ settings, ownCompanies: ['Tên từ biến môi trường'] });
+    const proposal = await service.propose(actor(), TOKEN, { file: FILE });
+    expect(proposal.items.map((item) => [item.title, item.itemType])).toEqual([
+      ['Ký hợp đồng', 'task'],
+      ['Thực hiện', 'phase'],
+      ['Nhận thanh toán', 'task'],
+    ]);
+    expect(proposal.project.name).toBe('HD-AI Cung cấp tủ RMU');
+    expect(store.projectGroup.list).not.toHaveBeenCalled();
+    const [messages] = model.chat.mock.calls[0] as unknown as [{ content: string }[]];
+    expect(messages[0].content).toContain('không phải Công ty Mình');
+    expect(messages[0].content).not.toContain('Tên từ biến môi trường');
+    expect(messages[0].content).toContain('không quá 30 mục');
+    expect(messages[0].content).toContain('Ghi rõ tên trạm.');
+  });
+
+  it('nhóm dự án: mô hình chọn trong danh mục (enum), chỉ nhận nhóm có trong danh mục', async () => {
+    const pick = (group: string) => JSON.stringify({ ...JSON.parse(ANSWER), project: { name: 'X', projectGroup: group } });
+    const ok = setup({ answers: [pick('dịch vụ thí nghiệm')], projectGroups: ['Bán hàng ngoài EVN', 'Dịch vụ Thí nghiệm'] });
+    const proposal = await ok.service.propose(actor(), TOKEN, { file: FILE });
+    expect(proposal.project.projectType).toBe('Dịch vụ Thí nghiệm');
+    const [, options] = ok.model.chat.mock.calls[0] as unknown as [unknown, { jsonSchema: { schema: { properties: { project: { properties: Record<string, { enum?: string[] }> } } } } }];
+    expect(options.jsonSchema.schema.properties.project.properties['projectGroup']?.enum).toEqual(['Bán hàng ngoài EVN', 'Dịch vụ Thí nghiệm']);
+    const unknown = setup({ answers: [pick('Nhóm bịa')], projectGroups: ['Bán hàng ngoài EVN'] });
+    expect((await unknown.service.propose(actor(), TOKEN, { file: FILE })).project.projectType).toBeUndefined();
+  });
+});
+
+describe('ProjectProposalService: Cài đặt (E8.T5)', () => {
+  const valid = {
+    groups: [{ name: ' Ký kết ', role: 'signing' }],
+    numberGroups: true,
+    useMilestones: true,
+    maxItems: 20,
+    nameTemplate: '{ten}',
+    suggestProjectGroup: true,
+    ownCompanies: [' Công ty Mình ', ''],
+    extraInstructions: '',
+  };
+
+  it('đọc: chưa lưu thì mặc định kèm tên doanh nghiệp từ biến môi trường; canEdit theo quyền quản lý', async () => {
+    const { service } = setup({ ownCompanies: ['Công ty Env'] });
+    const result = await service.getSettings(actor({ canManage: false, isTenantAdmin: false }));
+    expect(result.saved).toBe(false);
+    expect(result.canEdit).toBe(false);
+    expect(result.settings.groups).toHaveLength(4);
+    expect(result.settings.ownCompanies).toEqual(['Công ty Env']);
+    expect((await service.getSettings(actor({ canManage: true }))).canEdit).toBe(true);
+  });
+
+  it('lưu: chỉ quản lý; làm sạch rồi lưu cả cài đặt; sai thì báo lỗi, không lưu', async () => {
+    const { service, store } = setup();
+    expect(await codeOf(service.saveSettings(actor({ canManage: false, isTenantAdmin: false }), valid))).toBe('PROJECT_FORBIDDEN:403');
+    const saved = await service.saveSettings(actor({ canManage: true }), valid);
+    expect(saved.settings.groups).toEqual([{ name: 'Ký kết', role: 'signing' }]);
+    expect(saved.settings.ownCompanies).toEqual(['Công ty Mình']);
+    expect(store.settings.set).toHaveBeenCalledWith(TENANT, 'project_proposal_settings', saved.settings, 'user-1');
+    store.settings.set.mockClear();
+    const twoSigning = { ...valid, groups: [{ name: 'A', role: 'signing' }, { name: 'B', role: 'signing' }] };
+    expect(await codeOf(service.saveSettings(actor({ isTenantAdmin: true }), twoSigning))).toBe('VALIDATION:400');
+    expect(await codeOf(service.saveSettings(actor({ canManage: true }), { ...valid, maxItems: '20' }))).toBe('VALIDATION:400');
+    expect(store.settings.set).not.toHaveBeenCalled();
   });
 });
 

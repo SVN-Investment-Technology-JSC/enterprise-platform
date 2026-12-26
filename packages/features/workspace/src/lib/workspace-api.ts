@@ -150,6 +150,8 @@ import type {
   SaveProjectRoleRequest,
   ProjectGroupList,
   ProjectReportGroupList,
+  ProjectProposalSettings,
+  ProjectProposalSettingsResponse,
   SaveProjectReportGroupsRequest,
   SetProjectReportGroupRequest,
   SaveProjectArchiveSettingsRequest,
@@ -1603,6 +1605,14 @@ export const listProjectReportGroups = () =>
 /** Thay cả danh sách nhóm báo cáo (quản trị tenant). */
 export const saveProjectReportGroups = (body: SaveProjectReportGroupsRequest) =>
   request<ProjectReportGroupList>('/project-report-groups', { method: 'PUT', body: JSON.stringify(body) });
+
+/** Cài đặt "Tạo dự án từ hợp đồng" của tenant; chưa lưu thì máy chủ trả mặc định. */
+export const getProjectProposalSettings = () =>
+  request<ProjectProposalSettingsResponse>('/project-proposal-settings', { cache: 'no-store' });
+
+/** Lưu cài đặt "Tạo dự án từ hợp đồng" (người có quyền quản lý). */
+export const saveProjectProposalSettings = (body: ProjectProposalSettings) =>
+  request<ProjectProposalSettingsResponse>('/project-proposal-settings', { method: 'PUT', body: JSON.stringify(body) });
 
 /** Gán hay bỏ nhóm báo cáo của một dự án; trả dự án sau khi lưu. */
 export const setProjectReportGroup = (projectId: string, body: SetProjectReportGroupRequest) =>

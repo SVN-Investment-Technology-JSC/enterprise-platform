@@ -4,6 +4,8 @@ import {
   type ProjectProposal,
   type ProposalItem,
   type ProposalItemInput,
+  type ProposalFrameGroup,
+  type ProposalFrameRole,
   type ProposalItemType,
 } from '@enterprise-platform/contracts-workspace';
 import { WorkspaceValidationError } from './workspace.error.js';
@@ -117,7 +119,30 @@ export class ProposalOutputError extends Error {
   }
 }
 
-export type ParsedProposal = Omit<ProjectProposal, 'source'>;
+/** Câu trả lời của mô hình đã đọc, chia theo phần; chưa đặt vào khung (`arrangeProposal`). */
+export interface ProposalSections {
+  /** Ký kết, tạm ứng: việc và mốc. */
+  readonly signing: readonly ProposalItem[];
+  /** Giai đoạn thực hiện (có việc con) hoặc việc, mốc lẻ. */
+  readonly execution: readonly ProposalItem[];
+  /** Nghiệm thu, thanh toán, bảo hành, thanh lý: việc và mốc. */
+  readonly payment: readonly ProposalItem[];
+}
+
+export type ParsedProposal = Omit<ProjectProposal, 'source' | 'items' | 'project'> & {
+  readonly project: ProjectProposal['project'] & {
+    /** Nhóm dự án mô hình chọn, chưa đối chiếu danh mục. */
+    readonly projectGroup?: string;
+  };
+  readonly sections: ProposalSections;
+};
+
+export interface ParseProposalOptions {
+  /** Tắt thì mốc thành công việc. */
+  readonly useMilestones?: boolean;
+  /** Số mục tối đa giữ lại (đã trừ chỗ cho nhóm khung). */
+  readonly maxItems?: number;
+}
 
 /** Bỏ tiền tố đánh số "Giai đoạn 1:" mà mô hình hay thêm dù prompt dặn không (MT-01, P4); bỏ xong rỗng thì giữ nguyên. */
 export function stripPhaseNumber(title: string | undefined): string | undefined {
@@ -157,25 +182,32 @@ export function extractJson(content: string): unknown {
 }
 
 /**
- * Đọc đề xuất của mô hình thành cây hợp lệ: tối đa 3 cấp, `phase` chỉ ở cấp 1, tối đa `maxItems` mục, ngày phải là ngày
- * có thật, kết thúc không trước bắt đầu. Câu gốc được đối chiếu với `sourceText` (`grounded`). Mục không tên bị bỏ.
+ * Đọc đề xuất của mô hình theo phần (`signing`, `execution`, `payment`): tối đa 2 cấp mỗi phần (giai đoạn → việc), mục
+ * không tên bị bỏ, ngày phải có thật và kết thúc không trước bắt đầu, tổng không quá `maxItems`. Câu gốc được đối chiếu
+ * với `sourceText` (`grounded`). Câu trả lời kiểu cũ (`items`) được coi là phần thực hiện.
  */
-export function parseProposal(raw: unknown, sourceText: string): ParsedProposal {
+export function parseProposal(raw: unknown, sourceText: string, options: ParseProposalOptions = {}): ParsedProposal {
   const root = record(raw);
-  if (!root || !Array.isArray(root['items'])) throw new ProposalOutputError('missing items');
+  const has = (key: string) => Array.isArray(root?.[key]);
+  if (!root || !(has('signing') || has('execution') || has('payment') || has('items'))) {
+    throw new ProposalOutputError('missing items');
+  }
+  const maxItems = Math.min(options.maxItems ?? LIMITS.maxItems, LIMITS.maxItems);
+  const useMilestones = options.useMilestones ?? true;
   const source = groundingKey(sourceText);
   const warnings: string[] = [];
   let count = 0;
   let truncated = false;
   let sequence = 0;
 
-  const walk = (entries: readonly unknown[], depth: number, prefix: string): ProposalItem[] => {
+  /** `allowPhase`: chỉ phần thực hiện có giai đoạn (cấp 1 của phần), giai đoạn mới có việc con. */
+  const walk = (entries: readonly unknown[], prefix: string, allowPhase: boolean): ProposalItem[] => {
     const out: ProposalItem[] = [];
     for (const entry of entries) {
       const node = record(entry);
       const title = stripPhaseNumber(text(node?.['title'], LIMITS.titleMax));
       if (!node || !title) continue;
-      if (count >= LIMITS.maxItems) {
+      if (count >= maxItems) {
         truncated = true;
         break;
       }
@@ -183,8 +215,10 @@ export function parseProposal(raw: unknown, sourceText: string): ParsedProposal 
       sequence += 1;
       const key = `${prefix}${sequence}`;
       const rawType = node['type'] ?? node['itemType'];
-      let itemType: ProposalItemType = rawType === 'phase' || rawType === 'milestone' ? rawType : 'task';
-      if (itemType === 'phase' && depth > 1) itemType = 'task';
+      const rawChildren = Array.isArray(node['children']) ? (node['children'] as unknown[]) : [];
+      let itemType: ProposalItemType = rawType === 'milestone' ? 'milestone' : 'task';
+      if (allowPhase && (rawType === 'phase' || rawChildren.length > 0)) itemType = 'phase';
+      if (itemType === 'milestone' && !useMilestones) itemType = 'task';
       let plannedStart = date(node['plannedStart']);
       let plannedEnd = date(node['plannedEnd']);
       if (plannedStart && plannedEnd && plannedEnd < plannedStart) {
@@ -193,8 +227,7 @@ export function parseProposal(raw: unknown, sourceText: string): ParsedProposal 
       }
       const quote = text(node['quote'], LIMITS.quoteMax);
       const quoteKey = quote ? groundingKey(quote) : '';
-      const children =
-        depth < LIMITS.maxDepth && Array.isArray(node['children']) ? walk(node['children'], depth + 1, `${key}.`) : [];
+      const children = itemType === 'phase' ? walk(rawChildren, `${key}.`, false) : [];
       out.push({
         key,
         title,
@@ -209,8 +242,15 @@ export function parseProposal(raw: unknown, sourceText: string): ParsedProposal 
     return out;
   };
 
-  const items = walk(root['items'] as unknown[], 1, 'i');
-  if (items.length === 0) throw new ProposalOutputError('empty items');
+  const list = (key: string) => (Array.isArray(root[key]) ? (root[key] as unknown[]) : []);
+  // Ký kết và thanh toán đọc trước: vượt số mục thì chỉ cắt bớt phần thực hiện (dài nhất), không mất mốc tiền.
+  const signing = walk(list('signing'), 's', false);
+  const payment = walk(list('payment'), 'p', false);
+  const execution = walk([...list('execution'), ...list('items')], 'e', true);
+  const sections: ProposalSections = { signing, execution, payment };
+  if (!sections.signing.length && !sections.execution.length && !sections.payment.length) {
+    throw new ProposalOutputError('empty items');
+  }
 
   const project = record(root['project']) ?? {};
   const contract = record(root['contract']) ?? {};
@@ -233,7 +273,7 @@ export function parseProposal(raw: unknown, sourceText: string): ParsedProposal 
     }
   }
   if (truncated && warnings.length < LIMITS.warningsMax) {
-    warnings.push(`Đề xuất có hơn ${LIMITS.maxItems} mục; chỉ giữ ${LIMITS.maxItems} mục đầu.`);
+    warnings.push(`Đề xuất có hơn ${maxItems} mục; chỉ giữ ${maxItems} mục đầu.`);
   }
 
   return {
@@ -243,6 +283,7 @@ export function parseProposal(raw: unknown, sourceText: string): ParsedProposal 
       ...(startDate ? { startDate } : {}),
       ...(endDate ? { endDate } : {}),
       ...(text(project['customerName'], 200) ? { customerName: text(project['customerName'], 200) } : {}),
+      ...(text(project['projectGroup'], 80) ? { projectGroup: text(project['projectGroup'], 80) } : {}),
     },
     contract: {
       ...(text(contract['code'], CONTRACT_CODE_MAX) ? { code: text(contract['code'], CONTRACT_CODE_MAX) } : {}),
@@ -250,9 +291,48 @@ export function parseProposal(raw: unknown, sourceText: string): ParsedProposal 
       ...(value !== undefined ? { value } : {}),
       ...(date(contract['signedDate']) ? { signedDate: date(contract['signedDate']) } : {}),
     },
-    items,
+    sections,
     warnings,
   };
+}
+
+/** Phần khung của cài đặt cần để dựng cây (cùng tên trường với `ProjectProposalSettings`). */
+export interface ProposalFrameOptions {
+  readonly groups: readonly ProposalFrameGroup[];
+  readonly numberGroups: boolean;
+}
+
+/**
+ * Đặt các phần của đề xuất vào khung dự án theo cài đặt. Mỗi nhóm khung là một giai đoạn cấp 1 (`frame`), kể cả nhóm
+ * trống. Phần ký kết và thanh toán thành việc, mốc ở cấp 2 của nhóm có vai trò tương ứng; giai đoạn thực hiện thành việc
+ * cha ở cấp 2 của nhóm thực hiện, việc của nó ở cấp 3. Vai trò không có nhóm (hoặc không dùng khung) thì mục nằm ở cấp 1:
+ * ký kết đứng đầu, thực hiện và thanh toán đứng cuối. Không mục nào bị mất.
+ */
+export function arrangeProposal(sections: ProposalSections, frame: ProposalFrameOptions): ProposalItem[] {
+  const groupOf = (role: ProposalFrameRole) => frame.groups.findIndex((group) => group.role === role);
+  const signingAt = groupOf('signing');
+  const executionAt = groupOf('execution');
+  const paymentAt = groupOf('payment');
+  // Giai đoạn chỉ ở cấp 1: nằm trong nhóm khung thì thành việc cha.
+  const asChild = (items: readonly ProposalItem[]) =>
+    items.map((item) => (item.itemType === 'phase' ? { ...item, itemType: 'task' as const } : item));
+  const groups: ProposalItem[] = frame.groups.map((group, index) => {
+    const children =
+      index === signingAt ? sections.signing : index === executionAt ? asChild(sections.execution) : index === paymentAt ? sections.payment : [];
+    return {
+      key: `g${index + 1}`,
+      title: (frame.numberGroups ? `${index + 1}. ${group.name}` : group.name).slice(0, LIMITS.titleMax),
+      itemType: 'phase',
+      frame: true,
+      children,
+    };
+  });
+  return [
+    ...(signingAt < 0 ? sections.signing : []),
+    ...groups,
+    ...(executionAt < 0 ? sections.execution : []),
+    ...(paymentAt < 0 ? sections.payment : []),
+  ];
 }
 
 /** Một mục của cây đã duỗi phẳng theo thứ tự tạo (cha trước con). */

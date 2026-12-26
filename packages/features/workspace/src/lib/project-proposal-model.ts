@@ -23,6 +23,8 @@ export interface DraftItem {
   readonly plannedEnd: string;
   readonly quote?: string;
   readonly grounded?: boolean;
+  /** Nhóm khung dự án theo Cài đặt: không xoá, không đổi loại; vẫn đổi tên được. */
+  readonly frame?: boolean;
   readonly children: readonly DraftItem[];
 }
 
@@ -39,6 +41,8 @@ export interface ProposalDraft {
   readonly crmCustomerId: string;
   /** Tên khách mô hình đọc được (chỉ để gợi ý chọn). */
   readonly customerHint: string;
+  /** Nhóm dự án (tên trong danh mục Nhóm dự án); rỗng là chưa chọn. */
+  readonly projectType: string;
   readonly contractMode: DraftContractMode;
   readonly crmContractId: string;
   readonly contractCode: string;
@@ -65,6 +69,7 @@ function toDraftItem(item: ProposalItem): DraftItem {
     plannedEnd: item.plannedEnd ?? '',
     ...(item.quote ? { quote: item.quote } : {}),
     ...(item.grounded !== undefined ? { grounded: item.grounded } : {}),
+    ...(item.frame ? { frame: true } : {}),
     children: item.children.map(toDraftItem),
   };
 }
@@ -80,6 +85,7 @@ export function draftFromProposal(proposal: ProjectProposal): ProposalDraft {
     customerId: '',
     crmCustomerId: proposal.project.crmCustomerId ?? '',
     customerHint: proposal.project.customerName ?? '',
+    projectType: proposal.project.projectType ?? '',
     contractMode: crmContractId ? 'crm' : 'none',
     crmContractId,
     contractCode: proposal.contract.code ?? '',
@@ -107,8 +113,9 @@ export function updateItem(items: readonly DraftItem[], key: string, patch: Part
   return mapTree(items, (item) => (item.key === key ? { ...item, ...patch } : item));
 }
 
+/** Xoá mục (kèm mục con). Nhóm khung dự án không xoá được. */
 export function removeItem(items: readonly DraftItem[], key: string): DraftItem[] {
-  return mapTree(items, (item) => (item.key === key ? null : item));
+  return mapTree(items, (item) => (item.key === key && !item.frame ? null : item));
 }
 
 let added = 0;
@@ -232,6 +239,7 @@ export function draftToRequest(draft: ProposalDraft): CreateProjectFromProposalR
       ...(draft.startDate ? { startDate: draft.startDate } : {}),
       ...(draft.endDate ? { endDate: draft.endDate } : {}),
       ...(draft.customerId ? { customerId: draft.customerId } : draft.crmCustomerId ? { crmCustomerId: draft.crmCustomerId } : {}),
+      ...(draft.projectType ? { projectType: draft.projectType } : {}),
     },
     items: draft.items.map(toItemInput),
     contract,

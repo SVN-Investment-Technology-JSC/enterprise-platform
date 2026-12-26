@@ -11,6 +11,7 @@ jest.mock('../workspace-api', () => ({
   listCrmContractFiles: jest.fn(),
   listCustomers: jest.fn().mockResolvedValue([]),
   searchCrmCustomers: jest.fn().mockResolvedValue({ enabled: true, items: [] }),
+  listProjectGroups: jest.fn().mockResolvedValue({ items: [], canEdit: false }),
 }));
 
 jest.mock('@enterprise-platform/shared-ui', () => ({
@@ -86,6 +87,47 @@ describe('ProjectFromContractDialog', () => {
     expect(onCreated).toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Mở dự án' }));
     expect(onOpenProject).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1' }));
+  });
+
+  it('UI-26: nhóm khung không xoá được; nhóm dự án gợi ý được gửi khi tạo (E8.T5)', async () => {
+    mocked.listProjectGroups.mockResolvedValue({
+      items: [{ id: 'g1', name: 'Dịch vụ Thí nghiệm', sortOrder: 1, projectCount: 3 }],
+      canEdit: false,
+    });
+    mocked.proposeProjectFromContract.mockResolvedValue({
+      ...PROPOSAL,
+      project: { ...PROPOSAL.project, projectType: 'Dịch vụ Thí nghiệm' },
+      items: [
+        { key: 'g1', title: '1. KÝ KẾT HỢP ĐỒNG', itemType: 'phase', frame: true, children: [{ key: 's1', title: 'Ký hợp đồng', itemType: 'milestone', children: [] }] },
+        { key: 'g2', title: '2. CHI PHÍ', itemType: 'phase', frame: true, children: [] },
+      ],
+    });
+    mocked.createProjectFromProposal.mockResolvedValue({
+      id: 'p1',
+      code: 'DA-001',
+      name: 'Cung cấp tủ RMU',
+      tasks: { created: 3, failed: 0 },
+      contract: { status: 'skipped' },
+    } as never);
+    render(<ProjectFromContractDialog open onClose={jest.fn()} onOpenProject={jest.fn()} />);
+    pickFile();
+    fireEvent.click(screen.getByRole('button', { name: 'Đọc hợp đồng' }));
+    expect(await screen.findByRole('button', { name: 'Xoá Ký hợp đồng' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Xoá 1. KÝ KẾT HỢP ĐỒNG' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Xoá 2. CHI PHÍ' })).toBeNull();
+    await waitFor(() => expect(mocked.listProjectGroups).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo dự án' }));
+    await waitFor(() =>
+      expect(mocked.createProjectFromProposal).toHaveBeenCalledWith(
+        expect.objectContaining({
+          project: expect.objectContaining({ projectType: 'Dịch vụ Thí nghiệm' }),
+          items: [
+            { title: '1. KÝ KẾT HỢP ĐỒNG', itemType: 'phase', children: [{ title: 'Ký hợp đồng', itemType: 'milestone' }] },
+            { title: '2. CHI PHÍ', itemType: 'phase' },
+          ],
+        }),
+      ),
+    );
   });
 
   it('UI-03: bản scan báo chưa hỗ trợ và quay về bước chọn tệp', async () => {

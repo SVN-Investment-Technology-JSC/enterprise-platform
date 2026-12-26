@@ -483,6 +483,19 @@ function DraftStep({
     };
   }, [customersManagedByCrm, lockedCustomer, search]);
 
+  // Danh mục Nhóm dự án; AI đã gợi ý một nhóm có trong danh mục, người tạo đổi được.
+  const [projectGroups, setProjectGroups] = useState<readonly string[]>([]);
+  useEffect(() => {
+    let alive = true;
+    api
+      .listProjectGroups()
+      .then((result) => alive && setProjectGroups(result.items.map((group) => group.name)))
+      .catch(() => alive && setProjectGroups([]));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const rows = useMemo(() => flattenDraft(draft.items), [draft.items]);
   const counts = useMemo(() => countDraftItems(draft.items), [draft.items]);
   const customerValue = customersManagedByCrm ? draft.crmCustomerId : draft.customerId;
@@ -524,6 +537,17 @@ function DraftStep({
           <DatePickField aria-label="Ngày kết thúc" value={draft.endDate} min={draft.startDate || undefined} onChange={(value) => set({ endDate: value })} />
         </Field>
       </div>
+      <Field label="Nhóm dự án" hint={draft.projectType ? 'Gợi ý theo nội dung hợp đồng; đổi được.' : undefined}>
+        <SearchableSelect
+          options={projectGroups.map((name) => ({ value: name, label: name }))}
+          value={draft.projectType || undefined}
+          placeholder="Chọn nhóm dự án"
+          emptyText="Chưa có nhóm dự án"
+          clearable
+          disabled={disabled}
+          onChange={(value) => set({ projectType: value })}
+        />
+      </Field>
       <Field label="Mô tả">
         <Textarea aria-label="Mô tả" rows={2} value={draft.description} maxLength={2000} disabled={disabled} onChange={(event) => set({ description: event.target.value })} />
       </Field>
@@ -644,6 +668,8 @@ function TreeRow({
   onRemove: () => void;
 }) {
   const types: ProposalItemType[] = depth === 1 ? ['phase', 'task', 'milestone'] : ['task', 'milestone'];
+  // Nhóm khung theo Cài đặt: giữ loại và không xoá để dự án mới cùng khung với các dự án khác.
+  const frame = Boolean(item.frame);
   return (
     <div className={`${own.row} ${item.itemType === 'phase' ? own.rowPhase : ''}`} style={{ marginLeft: (depth - 1) * 24 }}>
       <SearchableSelect
@@ -653,7 +679,7 @@ function TreeRow({
         hideDropdownSearch
         dropdownMinWidth={140}
         height={32}
-        disabled={disabled}
+        disabled={disabled || frame}
         onChange={(value) => value && onPatch({ itemType: value as ProposalItemType })}
       />
       <div className={own.titleCell}>
@@ -681,9 +707,11 @@ function TreeRow({
             <Plus size={14} />
           </button>
         ) : null}
-        <button type="button" className={styles.buttonSmall} aria-label={`Xoá ${item.title || 'mục này'}`} disabled={disabled} onClick={onRemove}>
-          <Trash2 size={14} />
-        </button>
+        {frame ? null : (
+          <button type="button" className={styles.buttonSmall} aria-label={`Xoá ${item.title || 'mục này'}`} disabled={disabled} onClick={onRemove}>
+            <Trash2 size={14} />
+          </button>
+        )}
       </div>
     </div>
   );

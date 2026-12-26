@@ -43,6 +43,8 @@ export interface ProposalItem {
    * cảnh báo. Vắng: mục không có câu gốc.
    */
   readonly grounded?: boolean;
+  /** Nhóm khung dự án do máy chủ dựng theo Cài đặt (không phải AI đề xuất); hộp thoại không cho xoá, vẫn đổi tên được. */
+  readonly frame?: boolean;
   readonly children: readonly ProposalItem[];
 }
 
@@ -67,6 +69,8 @@ export interface ProjectProposal {
     readonly customerName?: string;
     /** Khách hàng Kinh doanh của hợp đồng (nguồn `crm`); tạo dự án sẽ gắn bản sao cục bộ của khách này. */
     readonly crmCustomerId?: string;
+    /** Nhóm dự án gợi ý, luôn có trong danh mục Nhóm dự án (máy chủ đã đối chiếu). */
+    readonly projectType?: string;
   };
   readonly contract: {
     readonly code?: string;
@@ -180,3 +184,152 @@ export function countProposalItems(items: readonly { readonly children?: readonl
   walk(items);
   return total;
 }
+
+/* ------------------------------------------------------------------ Cài đặt */
+
+/**
+ * Vai trò của một nhóm khung: phần nào của đề xuất được đặt vào nhóm. `signing`: ký kết, tạm ứng; `execution`: các giai
+ * đoạn thực hiện; `payment`: nghiệm thu, thanh toán, bảo hành, thanh lý; `none`: nhóm để trống (ví dụ chi phí).
+ */
+export type ProposalFrameRole = 'signing' | 'execution' | 'payment' | 'none';
+export const PROPOSAL_FRAME_ROLES: readonly ProposalFrameRole[] = ['signing', 'execution', 'payment', 'none'];
+export const PROPOSAL_FRAME_ROLE_LABELS: Readonly<Record<ProposalFrameRole, string>> = {
+  signing: 'Ký kết, tạm ứng',
+  execution: 'Giai đoạn thực hiện',
+  payment: 'Nghiệm thu, thanh toán, bảo hành',
+  none: 'Để trống',
+};
+
+export interface ProposalFrameGroup {
+  readonly name: string;
+  readonly role: ProposalFrameRole;
+}
+
+/**
+ * Cài đặt "Tạo dự án từ hợp đồng" của tenant (`GET/PUT /v1/project-proposal-settings`). Mọi tuỳ chọn đều sửa được; chưa
+ * lưu thì dùng `PROJECT_PROPOSAL_SETTINGS_DEFAULTS`.
+ */
+export interface ProjectProposalSettings {
+  /** Nhóm khung theo thứ tự; rỗng là không dùng khung (giai đoạn AI nằm ở cấp 1). Mỗi vai trò (trừ `none`) tối đa một nhóm. */
+  readonly groups: readonly ProposalFrameGroup[];
+  /** Đánh số tên nhóm khung: "1. Ký kết hợp đồng". */
+  readonly numberGroups: boolean;
+  /** Dùng mốc; tắt thì mốc AI đề xuất thành công việc. */
+  readonly useMilestones: boolean;
+  /** Số mục tối đa AI đề xuất (không tính nhóm khung). */
+  readonly maxItems: number;
+  /** Mẫu tên dự án; biến: `{ten}`, `{khach}`, `{gia_tri}`, `{so_hd}`. Phần (cách nhau " - ") có biến trống bị bỏ. */
+  readonly nameTemplate: string;
+  /** AI chọn nhóm dự án trong danh mục Nhóm dự án. */
+  readonly suggestProjectGroup: boolean;
+  /** Tên pháp lý doanh nghiệp mình (không bao giờ là khách hàng). */
+  readonly ownCompanies: readonly string[];
+  /** Hướng dẫn thêm cho AI, nối vào cuối quy tắc. */
+  readonly extraInstructions: string;
+}
+
+export interface ProjectProposalSettingsResponse {
+  readonly settings: ProjectProposalSettings;
+  /** Đã lưu lần nào chưa (chưa thì `settings` là mặc định). */
+  readonly saved: boolean;
+  readonly canEdit: boolean;
+}
+
+export const PROJECT_PROPOSAL_SETTINGS_LIMITS = {
+  groupsMax: 10,
+  groupNameMax: 80,
+  maxItemsMin: 5,
+  maxItemsMax: 100,
+  nameTemplateMax: 200,
+  ownCompaniesMax: 10,
+  ownCompanyMax: 200,
+  extraInstructionsMax: 2000,
+} as const;
+
+export const PROJECT_PROPOSAL_NAME_VARIABLES = ['ten', 'khach', 'gia_tri', 'so_hd'] as const;
+export type ProjectProposalNameVariable = (typeof PROJECT_PROPOSAL_NAME_VARIABLES)[number];
+export const PROJECT_PROPOSAL_NAME_VARIABLE_LABELS: Readonly<Record<ProjectProposalNameVariable, string>> = {
+  ten: 'tên dự án AI gợi ý',
+  khach: 'tên khách hàng',
+  gia_tri: 'giá trị hợp đồng (chỉ khi được xem tiền)',
+  so_hd: 'số hợp đồng',
+};
+
+/** Mặc định theo cách đội đang dùng dự án trên hệ thống (khảo sát 12/2026). */
+export const PROJECT_PROPOSAL_SETTINGS_DEFAULTS: ProjectProposalSettings = {
+  groups: [
+    { name: 'KÝ KẾT HỢP ĐỒNG', role: 'signing' },
+    { name: 'TRIỂN KHAI CÔNG VIỆC', role: 'execution' },
+    { name: 'CHI PHÍ LIÊN QUAN CỦA DỰ ÁN', role: 'none' },
+    { name: 'HỒ SƠ THANH TOÁN', role: 'payment' },
+  ],
+  numberGroups: true,
+  useMilestones: true,
+  maxItems: 25,
+  nameTemplate: '{ten} - {khach} - {gia_tri} VND',
+  suggestProjectGroup: true,
+  ownCompanies: [],
+  extraInstructions: '',
+};
+
+/** Lỗi đầu tiên của cài đặt (máy chủ và giao diện dùng chung); `undefined` là hợp lệ. */
+export function projectProposalSettingsError(settings: ProjectProposalSettings): string | undefined {
+  const limits = PROJECT_PROPOSAL_SETTINGS_LIMITS;
+  if (settings.groups.length > limits.groupsMax) return `Khung dự án có tối đa ${limits.groupsMax} nhóm.`;
+  const names = new Set<string>();
+  const roles = new Set<ProposalFrameRole>();
+  for (const group of settings.groups) {
+    const name = group.name.trim();
+    if (!name) return 'Tên nhóm không được để trống.';
+    if (name.length > limits.groupNameMax) return `Tên nhóm dài tối đa ${limits.groupNameMax} ký tự.`;
+    if (names.has(name.toLocaleLowerCase('vi'))) return `Nhóm "${name}" bị trùng.`;
+    names.add(name.toLocaleLowerCase('vi'));
+    if (!PROPOSAL_FRAME_ROLES.includes(group.role)) return `Vai trò của nhóm "${name}" không hợp lệ.`;
+    if (group.role !== 'none' && roles.has(group.role)) {
+      return `Chỉ một nhóm được nhận "${PROPOSAL_FRAME_ROLE_LABELS[group.role]}".`;
+    }
+    roles.add(group.role);
+  }
+  if (!Number.isInteger(settings.maxItems) || settings.maxItems < limits.maxItemsMin || settings.maxItems > limits.maxItemsMax) {
+    return `Số mục tối đa từ ${limits.maxItemsMin} đến ${limits.maxItemsMax}.`;
+  }
+  const template = settings.nameTemplate.trim();
+  if (!template) return 'Mẫu tên dự án không được để trống.';
+  if (template.length > limits.nameTemplateMax) return `Mẫu tên dự án dài tối đa ${limits.nameTemplateMax} ký tự.`;
+  const unknown = [...template.matchAll(/\{([^{}]*)\}/g)]
+    .map((match) => match[1] ?? '')
+    .find((name) => !(PROJECT_PROPOSAL_NAME_VARIABLES as readonly string[]).includes(name));
+  if (unknown !== undefined) return `Mẫu tên dự án có biến không hỗ trợ: {${unknown}}.`;
+  if (settings.ownCompanies.length > limits.ownCompaniesMax) return `Tối đa ${limits.ownCompaniesMax} tên doanh nghiệp.`;
+  if (settings.ownCompanies.some((name) => name.trim().length > limits.ownCompanyMax)) {
+    return `Tên doanh nghiệp dài tối đa ${limits.ownCompanyMax} ký tự.`;
+  }
+  if (settings.extraInstructions.length > limits.extraInstructionsMax) {
+    return `Hướng dẫn thêm dài tối đa ${limits.extraInstructionsMax} ký tự.`;
+  }
+  return undefined;
+}
+
+/**
+ * Tên dự án theo mẫu. Mẫu chia phần theo " - "; phần có biến mà mọi biến đều trống thì bỏ cả phần (ví dụ không được xem
+ * tiền thì bỏ "{gia_tri} VND"). Kết quả rỗng thì dùng `{ten}`.
+ */
+export function buildProposalProjectName(
+  template: string,
+  values: Partial<Record<ProjectProposalNameVariable, string>>,
+): string {
+  const fill = (part: string) => part.replace(/\{([^{}]*)\}/g, (_all, name: string) => (values[name as ProjectProposalNameVariable] ?? '').trim());
+  const parts = template.split(' - ').flatMap((part) => {
+    const variables = [...part.matchAll(/\{([^{}]*)\}/g)].map((match) => match[1] ?? '');
+    if (variables.length && variables.every((name) => !(values[name as ProjectProposalNameVariable] ?? '').trim())) return [];
+    const filled = fill(part).replace(/\s+/g, ' ').trim();
+    return filled ? [filled] : [];
+  });
+  return parts.join(' - ') || (values.ten ?? '').trim();
+}
+
+/** Giá trị VND kiểu "223.877.520" cho mẫu tên. */
+export function formatProposalValue(value: number | undefined): string {
+  return value === undefined || !Number.isFinite(value) || value <= 0 ? '' : Math.round(value).toLocaleString('vi-VN');
+}
+
