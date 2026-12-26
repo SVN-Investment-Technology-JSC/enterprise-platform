@@ -216,7 +216,7 @@ export interface ProjectProposalSettings {
   readonly numberGroups: boolean;
   /** Dùng mốc; tắt thì mốc AI đề xuất thành công việc. */
   readonly useMilestones: boolean;
-  /** Số mục tối đa AI đề xuất (không tính nhóm khung). */
+  /** Số mục gợi ý tối đa cho AI (không tính nhóm khung); máy chủ không cắt theo số này. */
   readonly maxItems: number;
   /** Mẫu tên dự án; biến: `{ten}`, `{khach}`, `{gia_tri}`, `{so_hd}`. Phần (cách nhau " - ") có biến trống bị bỏ. */
   readonly nameTemplate: string;
@@ -291,7 +291,7 @@ export function projectProposalSettingsError(settings: ProjectProposalSettings):
     roles.add(group.role);
   }
   if (!Number.isInteger(settings.maxItems) || settings.maxItems < limits.maxItemsMin || settings.maxItems > limits.maxItemsMax) {
-    return `Số mục tối đa từ ${limits.maxItemsMin} đến ${limits.maxItemsMax}.`;
+    return `Số mục gợi ý tối đa từ ${limits.maxItemsMin} đến ${limits.maxItemsMax}.`;
   }
   const template = settings.nameTemplate.trim();
   if (!template) return 'Mẫu tên dự án không được để trống.';

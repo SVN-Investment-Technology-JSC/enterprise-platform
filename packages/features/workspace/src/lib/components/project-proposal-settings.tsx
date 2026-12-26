@@ -317,8 +317,8 @@ export function ProjectProposalSettings() {
       </label>
 
       <Field
-        label="Số mục tối đa AI đề xuất"
-        hint={`Từ ${LIMITS.maxItemsMin} đến ${LIMITS.maxItemsMax}, không tính nhóm khung.`}
+        label="Số mục gợi ý tối đa"
+        hint={`AI cố viết gọn trong số mục này (từ ${LIMITS.maxItemsMin} đến ${LIMITS.maxItemsMax}, không tính nhóm khung). Không cắt bớt: vượt thì bản nháp có cảnh báo.`}
       >
         <Input
           type="number"
@@ -327,7 +327,7 @@ export function ProjectProposalSettings() {
           step={1}
           value={form.maxItems}
           disabled={!canEdit}
-          aria-label="Số mục tối đa AI đề xuất"
+          aria-label="Số mục gợi ý tối đa"
           style={{ maxWidth: 160 }}
           onChange={(event) => set({ maxItems: event.target.value })}
         />

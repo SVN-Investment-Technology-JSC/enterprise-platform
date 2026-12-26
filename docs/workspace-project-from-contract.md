@@ -55,7 +55,8 @@ Lưu ở `workspace_schema.workspace_settings`, khoá `project_proposal_settings
   toán/bảo hành, hoặc để trống. Mặc định giống các dự án đang có: `KÝ KẾT HỢP ĐỒNG`, `TRIỂN KHAI CÔNG VIỆC`, `CHI PHÍ LIÊN QUAN CỦA
   DỰ ÁN` (trống), `HỒ SƠ THANH TOÁN`. AI trả đề xuất theo 3 phần; máy chủ đặt mỗi phần vào nhóm có vai trò tương ứng (giai đoạn
   thực hiện thành việc cha ở cấp 2). Danh sách trống thì không dùng khung. Trong bản nháp, nhóm khung không xoá được.
-- Đánh số tên nhóm, dùng mốc (tắt thì mốc thành công việc), số mục tối đa AI đề xuất (mặc định 25).
+- Đánh số tên nhóm, dùng mốc (tắt thì mốc thành công việc), số mục gợi ý tối đa (mặc định 25): AI cố viết gọn trong số này để câu trả lời
+  ngắn, không bị cắt vì quá thời gian; máy chủ không cắt theo số này (chỉ cắt ở giới hạn an toàn 150 mục), vượt thì nháp có cảnh báo.
 - **Mẫu tên dự án**: biến `{ten}`, `{khach}`, `{gia_tri}`, `{so_hd}`, mặc định `{ten} - {khach} - {gia_tri} VND`. Phần (cách nhau
   " - ") có biến trống thì bỏ; giá trị chỉ ghép khi người dùng được xem tiền.
 - Gợi ý nhóm dự án (AI chọn trong danh mục Nhóm dự án), tên doanh nghiệp của mình, hướng dẫn thêm cho AI.

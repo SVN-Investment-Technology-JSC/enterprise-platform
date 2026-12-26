@@ -140,8 +140,10 @@ export type ParsedProposal = Omit<ProjectProposal, 'source' | 'items' | 'project
 export interface ParseProposalOptions {
   /** Tắt thì mốc thành công việc. */
   readonly useMilestones?: boolean;
-  /** Số mục tối đa giữ lại (đã trừ chỗ cho nhóm khung). */
+  /** Giới hạn an toàn: số mục tối đa giữ lại (đã trừ chỗ cho nhóm khung); vượt thì cắt. */
   readonly maxItems?: number;
+  /** Số mục gợi ý trong Cài đặt: vượt thì chỉ cảnh báo, không cắt. */
+  readonly suggestedItems?: number;
 }
 
 /** Bỏ tiền tố đánh số "Giai đoạn 1:" mà mô hình hay thêm dù prompt dặn không (MT-01, P4); bỏ xong rỗng thì giữ nguyên. */
@@ -274,6 +276,8 @@ export function parseProposal(raw: unknown, sourceText: string, options: ParsePr
   }
   if (truncated && warnings.length < LIMITS.warningsMax) {
     warnings.push(`Đề xuất có hơn ${maxItems} mục; chỉ giữ ${maxItems} mục đầu.`);
+  } else if (options.suggestedItems && count > options.suggestedItems && warnings.length < LIMITS.warningsMax) {
+    warnings.push(`AI đề xuất ${count} mục, nhiều hơn mức gợi ý ${options.suggestedItems} trong Cài đặt; xem lại và xoá bớt nếu cần.`);
   }
 
   return {

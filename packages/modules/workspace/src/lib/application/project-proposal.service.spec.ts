@@ -297,7 +297,7 @@ describe('ProjectProposalService.propose theo Cài đặt (E8.T5)', () => {
     const [messages] = model.chat.mock.calls[0] as unknown as [{ content: string }[]];
     expect(messages[0].content).toContain('không phải Công ty Mình');
     expect(messages[0].content).not.toContain('Tên từ biến môi trường');
-    expect(messages[0].content).toContain('không quá 30 mục');
+    expect(messages[0].content).toContain('nên không quá 30 mục');
     expect(messages[0].content).toContain('Ghi rõ tên trạm.');
   });
 

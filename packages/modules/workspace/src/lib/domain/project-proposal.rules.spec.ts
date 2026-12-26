@@ -193,12 +193,20 @@ describe('parseProposal (BE-22..BE-27)', () => {
     expect(parsed.sections.execution[0]).toMatchObject({ itemType: 'phase', children: [{ title: 'Giao tủ' }] });
   });
 
-  it('quá số mục thì cắt và thêm cảnh báo', () => {
+  it('quá giới hạn an toàn thì cắt và thêm cảnh báo', () => {
     const payment = Array.from({ length: 200 }, (_, index) => ({ title: `Việc ${index}`, type: 'task' }));
     expect(parseProposal({ payment }, SOURCE).sections.payment).toHaveLength(150);
     const parsed = parseProposal({ payment }, SOURCE, { maxItems: 20 });
     expect(parsed.sections.payment).toHaveLength(20);
     expect(parsed.warnings.at(-1)).toContain('20');
+  });
+
+  it('vượt số mục gợi ý (E8.T6) thì giữ đủ, chỉ cảnh báo', () => {
+    const payment = Array.from({ length: 30 }, (_, index) => ({ title: `Việc ${index}`, type: 'task' }));
+    const parsed = parseProposal({ payment }, SOURCE, { maxItems: 146, suggestedItems: 25 });
+    expect(parsed.sections.payment).toHaveLength(30);
+    expect(parsed.warnings.at(-1)).toBe('AI đề xuất 30 mục, nhiều hơn mức gợi ý 25 trong Cài đặt; xem lại và xoá bớt nếu cần.');
+    expect(parseProposal({ payment: payment.slice(0, 25) }, SOURCE, { suggestedItems: 25 }).warnings).toEqual([]);
   });
 
   it('vượt số mục thì cắt phần thực hiện, giữ ký kết và thanh toán', () => {

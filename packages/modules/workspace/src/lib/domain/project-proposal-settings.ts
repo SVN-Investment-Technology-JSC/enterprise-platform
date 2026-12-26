@@ -60,7 +60,7 @@ export function readProposalSettingsBody(input: unknown): ProjectProposalSetting
   for (const key of ['numberGroups', 'useMilestones', 'suggestProjectGroup'] as const) {
     if (typeof node[key] !== 'boolean') throw new WorkspaceValidationError('Cài đặt không hợp lệ.');
   }
-  if (typeof node['maxItems'] !== 'number') throw new WorkspaceValidationError('Số mục tối đa không hợp lệ.');
+  if (typeof node['maxItems'] !== 'number') throw new WorkspaceValidationError('Số mục gợi ý tối đa không hợp lệ.');
   if (typeof node['nameTemplate'] !== 'string') throw new WorkspaceValidationError('Mẫu tên dự án không hợp lệ.');
   if (!Array.isArray(node['ownCompanies']) || node['ownCompanies'].some((name) => typeof name !== 'string')) {
     throw new WorkspaceValidationError('Tên doanh nghiệp không hợp lệ.');

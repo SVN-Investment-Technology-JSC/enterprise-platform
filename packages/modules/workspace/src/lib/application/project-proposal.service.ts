@@ -295,8 +295,9 @@ export class ProjectProposalService {
         if (finishReason === 'length') throw new ProposalOutputError('truncated');
         const parsed = parseProposal(extractJson(content), contractText, {
           useMilestones: settings.useMilestones,
-          // Chừa chỗ cho nhóm khung trong giới hạn tổng số mục của cây.
-          maxItems: Math.min(settings.maxItems, PROJECT_PROPOSAL_LIMITS.maxItems - settings.groups.length),
+          // Chỉ cắt ở giới hạn an toàn (chừa chỗ cho nhóm khung); số mục trong Cài đặt là gợi ý, vượt thì cảnh báo.
+          maxItems: PROJECT_PROPOSAL_LIMITS.maxItems - settings.groups.length,
+          suggestedItems: settings.maxItems,
         });
         return this.dropOwnCompany(parsed, settings.ownCompanies);
       } catch (error) {
