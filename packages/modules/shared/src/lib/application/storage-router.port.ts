@@ -33,7 +33,12 @@ export interface SharedStorageRouter {
    * Chép một tệp. Cùng kho thì chép ngay trong kho; khác kho thì máy chủ đọc luồng
    * từ kho nguồn ghi sang kho đích, không lưu ra đĩa. Trả số byte đã chép khi đi qua máy chủ.
    */
-  copy(tenantId: string, from: StoredObjectRef, to: StoredObjectRef, contentType: string): Promise<{ readonly sizeBytes?: number }>;
+  copy(
+    tenantId: string,
+    from: StoredObjectRef,
+    to: StoredObjectRef,
+    contentType: string,
+  ): Promise<{ readonly sizeBytes?: number; /** Nguồn và đích là cùng một object: không được xoá nguồn. */ readonly sameObject?: boolean }>;
 }
 
 /** Cấu hình kho ngoài đã giải mã, dùng để kiểm kết nối hay dựng client. */

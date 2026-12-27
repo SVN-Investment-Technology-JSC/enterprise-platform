@@ -1,4 +1,5 @@
 import {
+  ObjectNotFoundError,
   S3ObjectStorage,
   type ObjectStorageDownloadOptions,
   type ObjectStorageManagementPort,
@@ -76,7 +77,7 @@ export class TenantStorageRouter implements SharedStorageRouter, ExternalStorage
     this.platform = options.platform ?? sharedObjectStorage();
     this.secrets = options.secrets === null ? undefined : (options.secrets ?? StorageSecrets.fromEnv());
     this.policy = options.policy ?? endpointPolicy();
-    this.createStorage = options.createStorage ?? ((storageOptions) => new S3ObjectStorage(storageOptions));
+    this.createStorage = options.createStorage ?? ((storageOptions) => new S3ObjectStorage({ ...storageOptions, routeByTenant: false }));
     this.proxyBase = (options.proxyBase ?? process.env.SHARED_FILE_PROXY_BASE ?? '/api/shared').replace(/\/+$/, '');
     this.cacheMs = options.cacheMs ?? 30_000;
     this.probeTimeoutMs = options.probeTimeoutMs ?? 15_000;
@@ -110,11 +111,30 @@ export class TenantStorageRouter implements SharedStorageRouter, ExternalStorage
     }
     const source = await this.streamsAt(tenantId, from.location);
     const target = await this.streamsAt(tenantId, to.location);
+    // Kho chung và kho ngoài có thể là CÙNG một kho (công ty khai kho riêng cho mọi phân hệ trùng với kho ngoài):
+    // khi đó không chép đè tệp lên chính nó, và người gọi không được xoá "bản cũ" vì đó là bản duy nhất.
+    if (from.key === to.key && (await this.sharesObjects(tenantId, source, target))) return { sameObject: true };
     const object = await source.openStream(from.key);
     try {
       return await target.uploadStream(to.key, object.body, contentType);
     } finally {
       object.body.destroy();
+    }
+  }
+
+  /** Ghi một tệp dò vào `target` rồi đọc từ `source`: đọc được nghĩa là hai cấu hình trỏ cùng một kho. */
+  private async sharesObjects(tenantId: string, source: StreamingStorage, target: StreamingStorage): Promise<boolean> {
+    const key = `tenants/${tenantId}/_erp-probe/${randomUUID()}.txt`;
+    await target.putObject({ key, contentType: 'text/plain', body: PROBE_BODY });
+    try {
+      (await source.openStream(key)).body.destroy();
+      return true;
+    } catch (error) {
+      const name = (error as { name?: string }).name;
+      if (error instanceof ObjectNotFoundError || name === 'NoSuchKey' || name === 'NotFound') return false;
+      throw error;
+    } finally {
+      await target.deleteObjects([key]).catch(() => undefined);
     }
   }
 

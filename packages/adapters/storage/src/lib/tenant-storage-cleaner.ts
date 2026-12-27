@@ -9,6 +9,7 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import type { S3ObjectStorageOptions } from './adapter-storage.js';
+import { tenantStoresFromEnv, type TenantStoreConfig } from './tenant-stores.js';
 import { createHash } from 'node:crypto';
 
 export function tenantStorageOptions(): S3ObjectStorageOptions {
@@ -29,27 +30,34 @@ export function tenantStorageOptions(): S3ObjectStorageOptions {
   };
 }
 
+function createClient(options: S3ObjectStorageOptions): S3Client {
+  const endpoint = options.internalEndpoint ?? options.endpoint;
+  return new S3Client({
+    endpoint,
+    region: options.region ?? 'us-east-1',
+    forcePathStyle: options.forcePathStyle ?? Boolean(endpoint),
+    credentials:
+      options.accessKeyId && options.secretAccessKey
+        ? {
+            accessKeyId: options.accessKeyId,
+            secretAccessKey: options.secretAccessKey,
+          }
+        : undefined,
+  });
+}
+
 export class TenantStorageCleaner {
   private readonly client: S3Client;
   private readonly bucket: string;
+  private readonly tenantStores: ReadonlyMap<string, TenantStoreConfig> = tenantStoresFromEnv();
+  private readonly tenantClients: S3Client[] = [];
   readonly location: string;
 
   constructor(options: S3ObjectStorageOptions = tenantStorageOptions()) {
     this.bucket = options.bucket;
     const endpoint = options.internalEndpoint ?? options.endpoint;
     this.location = `${endpoint ?? 'aws-s3'}|${options.region ?? 'us-east-1'}|${options.bucket}`;
-    this.client = new S3Client({
-      endpoint,
-      region: options.region ?? 'us-east-1',
-      forcePathStyle: options.forcePathStyle ?? Boolean(endpoint),
-      credentials:
-        options.accessKeyId && options.secretAccessKey
-          ? {
-              accessKeyId: options.accessKeyId,
-              secretAccessKey: options.secretAccessKey,
-            }
-          : undefined,
-    });
+    this.client = createClient(options);
   }
 
   async inspect(): Promise<void> {
@@ -59,13 +67,27 @@ export class TenantStorageCleaner {
     );
   }
 
+  /** Xoá tệp của công ty ở kho chung, và ở kho riêng nếu công ty có khai (bản cũ có thể còn ở cả hai nơi). */
   async purge(
     tenantId: string,
     assertOwnership: () => Promise<void>,
   ): Promise<void> {
     const prefix = this.prefix(tenantId);
-    const Bucket = this.bucket;
-    const versioning = await this.client.send(
+    await this.purgeAt(this.client, this.bucket, prefix, assertOwnership);
+    const store = this.tenantStores.get(tenantId.toLowerCase());
+    if (!store) return;
+    const client = createClient(store);
+    this.tenantClients.push(client);
+    await this.purgeAt(client, store.bucket, prefix, assertOwnership);
+  }
+
+  private async purgeAt(
+    client: S3Client,
+    Bucket: string,
+    prefix: string,
+    assertOwnership: () => Promise<void>,
+  ): Promise<void> {
+    const versioning = await client.send(
       new GetBucketVersioningCommand({ Bucket }),
     );
     // Always re-read the first page after deleting it. Pagination tokens can
@@ -73,7 +95,7 @@ export class TenantStorageCleaner {
     for (;;) {
       await assertOwnership();
       const objects = versioning.Status
-        ? await this.client
+        ? await client
             .send(
               new ListObjectVersionsCommand({
                 Bucket,
@@ -86,7 +108,7 @@ export class TenantStorageCleaner {
                 ({ Key, VersionId }) => ({ Key, VersionId }),
               ),
             )
-        : await this.client
+        : await client
             .send(
               new ListObjectsV2Command({
                 Bucket,
@@ -118,12 +140,12 @@ export class TenantStorageCleaner {
         },
         { step: 'build', name: 'deleteObjectsContentMd5' },
       );
-      const result = await this.client.send(command);
+      const result = await client.send(command);
       if (result.Errors?.length) throw new Error('STORAGE_DELETE_INCOMPLETE');
     }
     for (;;) {
       await assertOwnership();
-      const page = await this.client.send(
+      const page = await client.send(
         new ListMultipartUploadsCommand({
           Bucket,
           Prefix: prefix,
@@ -135,7 +157,7 @@ export class TenantStorageCleaner {
         if (!upload.Key?.startsWith(prefix))
           throw new Error('STORAGE_PREFIX_MISMATCH');
         await assertOwnership();
-        await this.client.send(
+        await client.send(
           new AbortMultipartUploadCommand({
             Bucket,
             Key: upload.Key,
@@ -144,7 +166,7 @@ export class TenantStorageCleaner {
         );
       }
     }
-    const remaining = await this.client.send(
+    const remaining = await client.send(
       new ListObjectsV2Command({ Bucket, Prefix: prefix, MaxKeys: 1 }),
     );
     if (remaining.Contents?.length)
@@ -153,6 +175,7 @@ export class TenantStorageCleaner {
 
   close(): void {
     this.client.destroy();
+    for (const client of this.tenantClients.splice(0)) client.destroy();
   }
   private prefix(tenantId: string): string {
     if (
