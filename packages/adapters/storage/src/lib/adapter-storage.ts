@@ -18,6 +18,7 @@ import { readFile, rm, stat } from 'node:fs/promises';
 import { Transform, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { TENANT_STORAGE_WRITE_TIMEOUT_SECONDS, TENANT_UPLOAD_URL_TTL_SECONDS } from './storage-limits.js';
+import { tenantIdOfKey, tenantStoresFromEnv, type TenantStoreConfig } from './tenant-stores.js';
 
 export interface ObjectStorageUpload {
   readonly key: string;
@@ -258,13 +259,18 @@ export interface S3ObjectStorageOptions {
   readonly accessKeyId?: string;
   readonly secretAccessKey?: string;
   readonly forcePathStyle?: boolean;
+  /** `false`: dùng đúng kho đã khai, không chuyển theo `S3_TENANT_STORES` (kho ngoài do công ty tự cấu hình). */
+  readonly routeByTenant?: boolean;
 }
 
-export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStorageReadPort {
-  private readonly internalClient: S3Client;
-  private readonly publicClient: S3Client;
+/** Một kho cụ thể: client gọi nội bộ, client ký URL cho trình duyệt và bucket. */
+interface StoreTarget {
+  readonly internalClient: S3Client;
+  readonly publicClient: S3Client;
+  readonly bucket: string;
+}
 
-  constructor(private readonly options: S3ObjectStorageOptions) {
+function createStoreTarget(options: S3ObjectStorageOptions): StoreTarget {
     const createClient = (endpoint: string | undefined) => new S3Client({
       endpoint,
       region: options.region ?? 'us-east-1',
@@ -280,19 +286,42 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
 
     // A presigned URL is consumed by a browser, so it must contain a public
     // hostname. Server-side writes stay on the private Docker network.
-    this.internalClient = createClient(
-      options.internalEndpoint ?? options.endpoint ?? options.publicEndpoint,
-    );
-    this.publicClient = createClient(
-      options.publicEndpoint ?? options.endpoint ?? options.internalEndpoint,
-    );
+  return {
+    internalClient: createClient(options.internalEndpoint ?? options.endpoint ?? options.publicEndpoint),
+    publicClient: createClient(options.publicEndpoint ?? options.endpoint ?? options.internalEndpoint),
+    bucket: options.bucket,
+  };
+}
+
+export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStorageReadPort {
+  private readonly shared: StoreTarget;
+  private readonly tenantStores: ReadonlyMap<string, TenantStoreConfig>;
+  private readonly tenantTargets = new Map<string, StoreTarget>();
+
+  constructor(options: S3ObjectStorageOptions) {
+    this.shared = createStoreTarget(options);
+    this.tenantStores = options.routeByTenant === false ? new Map() : tenantStoresFromEnv();
+  }
+
+  /** Kho giữ tệp của khoá này: kho riêng của công ty nếu có khai, còn lại là kho đã cấu hình. */
+  private target(key: string): StoreTarget {
+    const tenantId = this.tenantStores.size > 0 ? tenantIdOfKey(key) : undefined;
+    const store = tenantId ? this.tenantStores.get(tenantId) : undefined;
+    if (!tenantId || !store) return this.shared;
+    let target = this.tenantTargets.get(tenantId);
+    if (!target) {
+      target = createStoreTarget(store);
+      this.tenantTargets.set(tenantId, target);
+    }
+    return target;
   }
 
   createUploadUrl(input: ObjectStorageUpload): Promise<string> {
+    const target = this.target(input.key);
     return getSignedUrl(
-      this.publicClient,
+      target.publicClient,
       new PutObjectCommand({
-        Bucket: this.options.bucket,
+        Bucket: target.bucket,
         Key: input.key,
         ContentType: input.contentType,
         ...(input.sizeBytes === undefined ? {} : { ContentLength: input.sizeBytes }),
@@ -307,8 +336,9 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
 
   /** Mở lần tải nhiều phần; trả `uploadId` để ký URL từng phần. */
   async createMultipartUpload(key: string, contentType: string): Promise<string> {
-    const result = await this.internalClient.send(
-      new CreateMultipartUploadCommand({ Bucket: this.options.bucket, Key: key, ContentType: contentType }),
+    const target = this.target(key);
+    const result = await target.internalClient.send(
+      new CreateMultipartUploadCommand({ Bucket: target.bucket, Key: key, ContentType: contentType }),
       { abortSignal: AbortSignal.timeout(TENANT_STORAGE_WRITE_TIMEOUT_SECONDS * 1000) },
     );
     if (!result.UploadId) throw new Error('Kho không trả uploadId cho lần tải nhiều phần.');
@@ -316,10 +346,11 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
   }
 
   createUploadPartUrl(input: ObjectStorageUploadPart): Promise<string> {
+    const target = this.target(input.key);
     return getSignedUrl(
-      this.publicClient,
+      target.publicClient,
       new UploadPartCommand({
-        Bucket: this.options.bucket,
+        Bucket: target.bucket,
         Key: input.key,
         UploadId: input.uploadId,
         PartNumber: input.partNumber,
@@ -334,12 +365,13 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
 
   /** Các phần đã tải lên (đã phân trang đến hết), theo thứ tự số phần. */
   async listParts(key: string, uploadId: string): Promise<ObjectStorageListedPart[]> {
+    const target = this.target(key);
     const parts: ObjectStorageListedPart[] = [];
     let marker: string | undefined;
     for (;;) {
-      const result = await this.internalClient.send(
+      const result = await target.internalClient.send(
         new ListPartsCommand({
-          Bucket: this.options.bucket,
+          Bucket: target.bucket,
           Key: key,
           UploadId: uploadId,
           PartNumberMarker: marker,
@@ -361,9 +393,10 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
     uploadId: string,
     parts: readonly { readonly partNumber: number; readonly etag: string }[],
   ): Promise<void> {
-    await this.internalClient.send(
+    const target = this.target(key);
+    await target.internalClient.send(
       new CompleteMultipartUploadCommand({
-        Bucket: this.options.bucket,
+        Bucket: target.bucket,
         Key: key,
         UploadId: uploadId,
         MultipartUpload: { Parts: parts.map((part) => ({ PartNumber: part.partNumber, ETag: part.etag })) },
@@ -374,9 +407,10 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
 
   /** Huỷ lần tải nhiều phần và xoá các phần đã lên. Lần tải không còn thì coi như xong. */
   async abortMultipartUpload(key: string, uploadId: string): Promise<void> {
+    const target = this.target(key);
     try {
-      await this.internalClient.send(
-        new AbortMultipartUploadCommand({ Bucket: this.options.bucket, Key: key, UploadId: uploadId }),
+      await target.internalClient.send(
+        new AbortMultipartUploadCommand({ Bucket: target.bucket, Key: key, UploadId: uploadId }),
         { abortSignal: AbortSignal.timeout(TENANT_STORAGE_WRITE_TIMEOUT_SECONDS * 1000) },
       );
     } catch (error) {
@@ -390,6 +424,7 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
     expiresInSeconds = 300,
     options: ObjectStorageDownloadOptions = {},
   ): Promise<string> {
+    const target = this.target(key);
     // Ký kèm tham số `response-content-*`: kho trả đúng các header này cho
     // riêng URL này, không đổi siêu dữ liệu lưu trên object.
     const disposition = options.inline
@@ -398,9 +433,9 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
         ? contentDispositionHeader('attachment', options.fileName)
         : undefined;
     return getSignedUrl(
-      this.publicClient,
+      target.publicClient,
       new GetObjectCommand({
-        Bucket: this.options.bucket,
+        Bucket: target.bucket,
         Key: key,
         ResponseContentDisposition: disposition,
         ResponseContentType: options.contentType,
@@ -410,9 +445,10 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
   }
 
   async putObject(input: ObjectStoragePut): Promise<void> {
-    await this.internalClient.send(
+    const target = this.target(input.key);
+    await target.internalClient.send(
       new PutObjectCommand({
-        Bucket: this.options.bucket,
+        Bucket: target.bucket,
         Key: input.key,
         ContentType: input.contentType,
         Body: input.body,
@@ -422,34 +458,55 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
   }
 
   async copyObject(input: ObjectStorageCopy): Promise<void> {
+    const target = this.target(input.to);
+    if (this.target(input.from) !== target) {
+      // Hai khoá ở hai kho: kho không chép hộ được, máy chủ chuyển tiếp bằng luồng.
+      const object = await this.openStream(input.from);
+      try {
+        await this.uploadStream(input.to, object.body, object.contentType);
+      } finally {
+        object.body.destroy();
+      }
+      return;
+    }
     // `CopySource` là "bucket/khoá" đã mã hoá từng đoạn; dấu "/" giữ nguyên.
-    const source = `${this.options.bucket}/${input.from.split('/').map(encodeURIComponent).join('/')}`;
-    await this.internalClient.send(
-      new CopyObjectCommand({ Bucket: this.options.bucket, Key: input.to, CopySource: source }),
+    const source = `${target.bucket}/${input.from.split('/').map(encodeURIComponent).join('/')}`;
+    await target.internalClient.send(
+      new CopyObjectCommand({ Bucket: target.bucket, Key: input.to, CopySource: source }),
       { abortSignal: AbortSignal.timeout(TENANT_STORAGE_WRITE_TIMEOUT_SECONDS * 1000) },
     );
   }
 
   async deleteObjects(keys: readonly string[]): Promise<{ readonly failed: readonly string[] }> {
+    const byTarget = new Map<StoreTarget, string[]>();
+    for (const key of keys) {
+      const target = this.target(key);
+      const group = byTarget.get(target);
+      if (group) group.push(key);
+      else byTarget.set(target, [key]);
+    }
     const failed: string[] = [];
-    for (let start = 0; start < keys.length; start += DELETE_BATCH_SIZE) {
-      const batch = keys.slice(start, start + DELETE_BATCH_SIZE);
-      const result = await this.internalClient.send(
-        new DeleteObjectsCommand({
-          Bucket: this.options.bucket,
-          Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
-        }),
-        { abortSignal: AbortSignal.timeout(TENANT_STORAGE_WRITE_TIMEOUT_SECONDS * 1000) },
-      );
-      for (const error of result.Errors ?? []) if (error.Key) failed.push(error.Key);
+    for (const [target, group] of byTarget) {
+      for (let start = 0; start < group.length; start += DELETE_BATCH_SIZE) {
+        const batch = group.slice(start, start + DELETE_BATCH_SIZE);
+        const result = await target.internalClient.send(
+          new DeleteObjectsCommand({
+            Bucket: target.bucket,
+            Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
+          }),
+          { abortSignal: AbortSignal.timeout(TENANT_STORAGE_WRITE_TIMEOUT_SECONDS * 1000) },
+        );
+        for (const error of result.Errors ?? []) if (error.Key) failed.push(error.Key);
+      }
     }
     return { failed };
   }
 
   async getObject(key: string, options: ObjectStorageReadOptions = {}): Promise<ObjectStorageContent> {
+    const target = this.target(key);
     try {
-      const result = await this.internalClient.send(
-        new GetObjectCommand({ Bucket: this.options.bucket, Key: key }),
+      const result = await target.internalClient.send(
+        new GetObjectCommand({ Bucket: target.bucket, Key: key }),
         { abortSignal: AbortSignal.timeout(TENANT_STORAGE_WRITE_TIMEOUT_SECONDS * 1000) },
       );
       const declared = result.ContentLength ?? 0;
@@ -477,8 +534,9 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
 
   /** Đọc `maxBytes` byte đầu của object bằng GetObject có Range. */
   async readHead(key: string, maxBytes: number): Promise<Uint8Array> {
-    const result = await this.internalClient.send(
-      new GetObjectCommand({ Bucket: this.options.bucket, Key: key, Range: `bytes=0-${Math.max(1, maxBytes) - 1}` }),
+    const target = this.target(key);
+    const result = await target.internalClient.send(
+      new GetObjectCommand({ Bucket: target.bucket, Key: key, Range: `bytes=0-${Math.max(1, maxBytes) - 1}` }),
       { abortSignal: AbortSignal.timeout(TENANT_STORAGE_WRITE_TIMEOUT_SECONDS * 1000) },
     );
     return result.Body ? await result.Body.transformToByteArray() : new Uint8Array();
@@ -494,6 +552,7 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
     filePath: string,
     options: ObjectStorageFileDownloadOptions = {},
   ): Promise<{ readonly sizeBytes: number }> {
+    const target = this.target(key);
     const control = new AbortController();
     const onCallerAbort = () => control.abort(options.signal?.reason);
     if (options.signal?.aborted) onCallerAbort();
@@ -511,8 +570,8 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
     try {
       control.signal.throwIfAborted();
       touch();
-      const result = await this.internalClient.send(
-        new GetObjectCommand({ Bucket: this.options.bucket, Key: key }),
+      const result = await target.internalClient.send(
+        new GetObjectCommand({ Bucket: target.bucket, Key: key }),
         { abortSignal: control.signal },
       );
       const body = result.Body as Readable | undefined;
@@ -559,6 +618,7 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
     contentType: string,
     options: ObjectStorageFileTransferOptions = {},
   ): Promise<{ readonly sizeBytes: number }> {
+    const target = this.target(key);
     const sizeBytes = (await stat(filePath)).size;
     const requestOptions = () => {
       const timeout = AbortSignal.timeout(TENANT_STORAGE_WRITE_TIMEOUT_SECONDS * 1000);
@@ -567,9 +627,9 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
     options.signal?.throwIfAborted();
 
     if (sizeBytes <= FILE_UPLOAD_PART_BYTES) {
-      await this.internalClient.send(
+      await target.internalClient.send(
         new PutObjectCommand({
-          Bucket: this.options.bucket,
+          Bucket: target.bucket,
           Key: key,
           ContentType: contentType,
           Body: await readFile(filePath),
@@ -579,8 +639,8 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
       return { sizeBytes };
     }
 
-    const created = await this.internalClient.send(
-      new CreateMultipartUploadCommand({ Bucket: this.options.bucket, Key: key, ContentType: contentType }),
+    const created = await target.internalClient.send(
+      new CreateMultipartUploadCommand({ Bucket: target.bucket, Key: key, ContentType: contentType }),
       requestOptions(),
     );
     const uploadId = created.UploadId;
@@ -598,9 +658,9 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
         const end = Math.min(start + FILE_UPLOAD_PART_BYTES, sizeBytes) - 1;
         const stream = createReadStream(filePath, { start, end });
         try {
-          const part = await this.internalClient.send(
+          const part = await target.internalClient.send(
             new UploadPartCommand({
-              Bucket: this.options.bucket,
+              Bucket: target.bucket,
               Key: key,
               UploadId: uploadId,
               PartNumber: index + 1,
@@ -626,9 +686,9 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
       );
       const rejected = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
       if (rejected) throw rejected.reason;
-      await this.internalClient.send(
+      await target.internalClient.send(
         new CompleteMultipartUploadCommand({
-          Bucket: this.options.bucket,
+          Bucket: target.bucket,
           Key: key,
           UploadId: uploadId,
           MultipartUpload: { Parts: etags.map((ETag, index) => ({ PartNumber: index + 1, ETag })) },
@@ -648,13 +708,14 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
    * Trả số lần đã abort.
    */
   async abortIncompleteMultipartUploads(key: string): Promise<number> {
+    const target = this.target(key);
     let aborted = 0;
     let keyMarker: string | undefined;
     let uploadIdMarker: string | undefined;
     for (;;) {
-      const result = await this.internalClient.send(
+      const result = await target.internalClient.send(
         new ListMultipartUploadsCommand({
-          Bucket: this.options.bucket,
+          Bucket: target.bucket,
           Prefix: key,
           KeyMarker: keyMarker,
           UploadIdMarker: uploadIdMarker,
@@ -675,7 +736,8 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
   }
 
   async objectMetadata(key: string): Promise<{sizeBytes: number; contentType: string}> {
-    const result = await this.internalClient.send(new HeadObjectCommand({Bucket:this.options.bucket,Key:key}),
+    const target = this.target(key);
+    const result = await target.internalClient.send(new HeadObjectCommand({Bucket:target.bucket,Key:key}),
       {abortSignal:AbortSignal.timeout(TENANT_STORAGE_WRITE_TIMEOUT_SECONDS*1000)});
     return {sizeBytes:result.ContentLength ?? 0,contentType:result.ContentType ?? 'application/octet-stream'};
   }
@@ -687,9 +749,10 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
    * hoặc `destroy()` luồng để trả kết nối.
    */
   async openStream(key: string, options: { readonly range?: string; readonly signal?: AbortSignal } = {}): Promise<ObjectStorageStream> {
+    const target = this.target(key);
     try {
-      const result = await this.internalClient.send(
-        new GetObjectCommand({ Bucket: this.options.bucket, Key: key, Range: options.range }),
+      const result = await target.internalClient.send(
+        new GetObjectCommand({ Bucket: target.bucket, Key: key, Range: options.range }),
         options.signal ? { abortSignal: options.signal } : {},
       );
       const body = result.Body as Readable | undefined;
@@ -724,6 +787,7 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
     contentType: string,
     options: { readonly maxBytes?: number; readonly signal?: AbortSignal } = {},
   ): Promise<{ readonly sizeBytes: number }> {
+    const target = this.target(key);
     const requestOptions = () => {
       const timeout = AbortSignal.timeout(TENANT_STORAGE_WRITE_TIMEOUT_SECONDS * 1000);
       return { abortSignal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout };
@@ -738,17 +802,17 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
       chunks.length = 0;
       buffered = 0;
       if (!uploadId) {
-        const created = await this.internalClient.send(
-          new CreateMultipartUploadCommand({ Bucket: this.options.bucket, Key: key, ContentType: contentType }),
+        const created = await target.internalClient.send(
+          new CreateMultipartUploadCommand({ Bucket: target.bucket, Key: key, ContentType: contentType }),
           requestOptions(),
         );
         if (!created.UploadId) throw new Error('Kho không trả uploadId cho lần tải nhiều phần.');
         uploadId = created.UploadId;
       }
       const partNumber = parts.length + 1;
-      const uploaded = await this.internalClient.send(
+      const uploaded = await target.internalClient.send(
         new UploadPartCommand({
-          Bucket: this.options.bucket,
+          Bucket: target.bucket,
           Key: key,
           UploadId: uploadId,
           PartNumber: partNumber,
@@ -774,9 +838,9 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
         if (buffered >= FILE_UPLOAD_PART_BYTES) await flush();
       }
       if (!uploadId) {
-        await this.internalClient.send(
+        await target.internalClient.send(
           new PutObjectCommand({
-            Bucket: this.options.bucket,
+            Bucket: target.bucket,
             Key: key,
             ContentType: contentType,
             Body: Buffer.concat(chunks, buffered),
@@ -786,9 +850,9 @@ export class S3ObjectStorage implements ObjectStorageManagementPort, ObjectStora
         return { sizeBytes: total };
       }
       if (buffered > 0) await flush();
-      await this.internalClient.send(
+      await target.internalClient.send(
         new CompleteMultipartUploadCommand({
-          Bucket: this.options.bucket,
+          Bucket: target.bucket,
           Key: key,
           UploadId: uploadId,
           MultipartUpload: { Parts: parts },
