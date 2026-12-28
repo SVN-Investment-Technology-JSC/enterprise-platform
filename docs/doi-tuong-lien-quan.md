@@ -1,4 +1,27 @@
-# Đối tượng liên quan dùng chung
+# Đối tượng liên quan
+
+## 0. Quyết định 28/12/2026: lấy Dự án làm trung tâm
+
+Công ty quy mọi hồ sơ về dự án, nên **không làm kho liên kết chung** (mục 3 trở đi để sau, khi có nhiều hồ sơ không thuộc dự án nào cần
+nối nhau). Bản này chỉ làm **chiều ngược**: màn chi tiết của hồ sơ hiện **"Dự án liên quan"**, đọc đúng liên kết đã gắn ở dự án
+(`workspace_schema.related_objects`, tra `GET /api/workspace/v1/related-objects/by-object?kind=&objectId=`). **Không thêm bảng, không
+đổi dữ liệu, không đụng luồng cũ.** Người xem không dùng được Dự án (401/403/404) thì khung ẩn.
+
+| Màn | Kiểu khung | Mã |
+|---|---|---|
+| Hợp đồng CRM (đã có từ trước) | Tab, xem + gắn/gỡ | `features/crm/.../contracts/related-projects{,-panel}.ts(x)` |
+| Khách hàng, Cơ hội, Đơn hàng CRM | Tab "Dự án liên quan", xem + gắn/gỡ (cùng khung hợp đồng, theo `kind`) | `customer-detail.tsx`, `opportunity-detail.tsx`, `order-detail.tsx` |
+| Báo giá CRM | Khối trong tab "Liên quan", xem + gắn/gỡ | `quote-editor.tsx` (`RelatedProjectsSection`) |
+| Phiếu thu / chi / chuyển tiền | Khối chỉ đọc | `features/finance/.../voucher-detail-screen.tsx` |
+| Chứng từ kho | Khối chỉ đọc (loại theo `docType`) | `features/inventory/.../stock-document-detail.tsx` |
+| Công văn đến / đi | Khối chỉ đọc | `features/correspondence/.../letter-drawer.tsx` |
+| Phiếu bảo trì | Khối chỉ đọc | `features/maintenance/.../occurrence-parts.tsx` |
+| Đơn nghỉ, làm thêm, công tác, đơn tuỳ biến | Khối chỉ đọc | `features/hrm/.../my-requests-view.tsx` |
+
+Khối chỉ đọc dùng chung: `RelatedProjectsList` (`packages/shared/ui/src/lib/related-projects-list.tsx`), chỉ hiện khi có liên kết.
+Mobile: chưa có ở bản này.
+
+## Phụ lục: thiết kế kho liên kết chung (để sau)
 
 Cho **mọi phân hệ** gắn bản ghi của mình với bản ghi của phân hệ khác (như "Liên kết đối tượng liên quan" của 1Office), và **thấy cả
 hai chiều**: gắn khách hàng vào dự án thì trang khách hàng cũng thấy dự án đó. Không sửa bảng, route hay luồng cũ của phân hệ nào.

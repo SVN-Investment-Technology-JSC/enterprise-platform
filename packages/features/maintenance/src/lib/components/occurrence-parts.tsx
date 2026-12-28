@@ -1,7 +1,7 @@
 'use client';
 
 import type { MaintenanceOccurrence, MaintenanceOccurrenceStatus, MaintenancePriority, OccurrenceAttachment } from '@enterprise-platform/contracts-maintenance';
-import { formatDate, formatDateTime, toast, downloadFromUrl } from '@enterprise-platform/shared-ui';
+import { RelatedProjectsList, formatDate, formatDateTime, toast, downloadFromUrl } from '@enterprise-platform/shared-ui';
 import { Download, ExternalLink, Paperclip, RotateCcw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
@@ -494,6 +494,9 @@ export function OccurrenceDetail(props: {
           </div>
         ) : null}
       </Section>
+
+      {/* Dự án, công việc đã gắn phiếu này từ Không gian làm việc; ẩn khi chưa có. */}
+      <RelatedProjectsList kind="maintenance.occurrence" objectId={occurrence.id} className="rounded-lg border border-slate-200 bg-white p-3" />
 
       {occurrence.procedureInstanceCode && !occurrence.procedure ? (
         <Section
