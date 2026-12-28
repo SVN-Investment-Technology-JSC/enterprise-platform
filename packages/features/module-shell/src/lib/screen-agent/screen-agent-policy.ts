@@ -1,5 +1,5 @@
 import type { ScreenConfirmMode } from '@enterprise-platform/contracts-assistant';
-import type { ScreenRiskClassification } from './screen-agent-types';
+import type { ScreenConfirmRequest, ScreenRiskClassification } from './screen-agent-types';
 
 /** Selector của các vùng hệ thống cấm cả cây con (subtree). */
 export const SCREEN_AGENT_IGNORED_SELECTOR = [
@@ -32,11 +32,8 @@ const DESTRUCTIVE_SELECTOR = [
   '[data-confirm="destructive"]',
 ].join(', ');
 
-const COMMIT_SELECTOR = [
-  'button[type="submit"]',
-  'input[type="submit"]',
-  '[data-confirm="commit"]',
-].join(', ');
+const SUBMIT_SELECTOR = 'button[type="submit"], input[type="submit"], form button:not([type])';
+const COMMIT_SELECTOR = `${SUBMIT_SELECTOR}, [data-confirm="commit"]`;
 
 const DESTRUCTIVE_TERMS = [
   'xóa công ty',
@@ -102,6 +99,9 @@ function buildTermRegex(terms: readonly string[]): RegExp {
   const alternation = terms.map((term) => escapeRegex(term.normalize('NFC'))).join('|');
   return new RegExp(`(?<![\\p{L}\\p{N}])(?:${alternation})(?![\\p{L}\\p{N}])`, 'iu');
 }
+
+/** Từ ghép có chữ trùng với thao tác ghi: "Nhật ký" không phải là "ký". */
+const LOOKALIKE_WORDS = /(?<![\p{L}\p{N}])nhật ký(?![\p{L}\p{N}])/giu;
 
 const DESTRUCTIVE_REGEX = buildTermRegex(DESTRUCTIVE_TERMS);
 const COMMIT_REGEX = buildTermRegex(COMMIT_TERMS);
@@ -211,8 +211,83 @@ function matchesSelectorSelfOrAncestor(element: HTMLElement, selector: string): 
 }
 
 /**
+ * Bấm vào chỉ mở chỗ khác, không ghi gì: liên kết sang trang khác, thẻ (tab), nút mở menu hoặc hộp thoại. Chữ trên đó
+ * ("Đơn từ cần bạn duyệt", "Lưu trữ 0", "Đăng ký nghỉ phép") không nói lên việc ghi dữ liệu nên không dò.
+ */
+function onlyOpens(element: HTMLElement): boolean {
+  if (element.closest(`${DESTRUCTIVE_SELECTOR}, [data-confirm="commit"]`)) return false;
+  if (element.matches('a[href]')) {
+    const href = element.getAttribute('href') ?? '';
+    return /^(?:\/(?!\/|api\/)|#.)/.test(href) && !element.hasAttribute('download');
+  }
+  if (element.matches('[role="tab"]')) return true;
+  return element.matches('[aria-haspopup]:not([aria-haspopup="false"]), button[aria-expanded]') && !element.matches(SUBMIT_SELECTOR);
+}
+
+export type JevRisk = 'safe' | 'confirm' | 'fallback';
+
+// Chỉ mô tả phần tử đích, không gửi giá trị ô nhập hay nội dung của cả hàng trong bảng.
+export function describeControl(element: HTMLElement, action: ScreenConfirmRequest['action']) {
+  const role = element.getAttribute('role');
+  const input = element instanceof HTMLInputElement;
+  const isField = action !== 'click' || input || element.matches('textarea, select, [contenteditable="true"]');
+  const kind = role === 'tab' || role === 'switch' || role === 'checkbox' || role === 'option' ? role
+    : input && element.type === 'checkbox' ? 'checkbox'
+    : isField ? 'field'
+    : element.matches('a, [role="link"]') ? 'link'
+    : element.matches('button, [role="button"]') ? 'button' : 'other';
+  const area = element.closest('[role="dialog"], [role="alertdialog"], dialog, .ant-modal, .ant-drawer') ? 'dialog'
+    : element.closest('nav, aside, [role="navigation"], [role="tablist"]') ? 'navigation'
+    : element.closest('form, [role="form"], .ant-form') ? 'form'
+    : element.closest('[role="toolbar"]') ? 'toolbar' : 'page';
+  let label: string;
+  if (isField) {
+    label = normalizeLabel(element.getAttribute('aria-label') || element.getAttribute('placeholder') ||
+      element.getAttribute('name') || element.tagName.toLowerCase());
+  } else if (element.matches('tr, [role="row"]')) {
+    label = 'Dòng trong bảng';
+  } else {
+    label = extractElementLabel(element);
+  }
+  return {
+    action, kind, area, label,
+    opens_popup: element.matches('[aria-haspopup]:not([aria-haspopup="false"]), [aria-expanded]'),
+    submit: element.matches(SUBMIT_SELECTOR),
+  };
+}
+
+// Jev phân biệt nút mở form với hành động ghi thật. Các nút cam kết rõ ràng vẫn phải được xác nhận.
+// "Lưu trữ", "Đăng ký" vừa là tên mục vừa là thao tác nên để Jev phân biệt theo ngữ cảnh.
+const FINAL_ACTION = /^(?:lưu(?! trữ)|gửi|trình duyệt|duyệt|phê duyệt|xác nhận|nộp|ký|chốt|phát hành|ban hành|đăng(?! ký)|save|send|submit|approve|confirm)(?![\p{L}\p{N}])/iu;
+
+/** Ở trang thì các nút này mở form trống, còn trong form hay hộp thoại thì chính là nút ghi. */
+const CREATE_ACTION = /^(?:tạo|lập|giao|đăng ký)(?![\p{L}\p{N}])/iu;
+
+export function applyJevRisk(
+  local: ScreenRiskClassification,
+  target: HTMLElement,
+  review: JevRisk,
+): ScreenRiskClassification {
+  if (local.decision === 'block' || local.settled || review === 'fallback') return local;
+  if (review === 'confirm') return { ...local, decision: 'confirm', risk: local.risk === 'safe' ? 'commit' : local.risk };
+  const { kind, area } = describeControl(target, 'click');
+  if (kind === 'button' && (area === 'form' || area === 'dialog') && CREATE_ACTION.test(local.label)) {
+    return { ...local, decision: 'confirm', risk: local.risk === 'safe' ? 'commit' : local.risk };
+  }
+  if (local.decision !== 'confirm') return local;
+  if (target.closest(`${DESTRUCTIVE_SELECTOR}, [data-confirm="commit"]`)) return local;
+  const navigation = target.matches('a[href], [role="tab"]') &&
+    /^(?:mở|xem|danh sách|lịch sử|đơn chờ|chờ)(?![\p{L}\p{N}])/iu.test(local.label);
+  if ((local.risk === 'destructive' && !navigation) || FINAL_ACTION.test(local.label)) return local;
+  if (target.matches(SUBMIT_SELECTOR) &&
+      !/^(?:tìm|lọc|search|filter)(?![\p{L}\p{N}])/iu.test(local.label)) return local;
+  return { ...local, decision: 'allow', risk: 'safe' };
+}
+
+/**
  * Phân loại rủi ro trước khi Trợ lý bấm vào một phần tử:
  * - Phần tử thuộc vùng cấm (kể cả qua hit-test tọa độ): `block`.
+ * - Liên kết, thẻ, nút mở menu hoặc hộp thoại: `allow` ngay, không dò chữ.
  * - Nút mang tính hủy diệt / phê duyệt tài chính: luôn `confirm` (`destructive`).
  * - Nút ghi/gửi dữ liệu: `confirm` khi `all-mutations`, `allow` khi `destructive-only`.
  * - Phần tử đọc/điều hướng thông thường: `allow` (`safe`).
@@ -235,12 +310,16 @@ export function classifyElementRisk(
     };
   }
 
+  if (onlyOpens(effectiveTarget)) return { decision: 'allow', risk: 'safe', label, settled: true };
+
   const candidateTexts = [
     extractElementLabel(effectiveTarget),
     extractElementLabel(element),
     normalizeLabel(effectiveTarget.getAttribute('aria-label')),
     normalizeLabel(effectiveTarget.getAttribute('title')),
-  ].filter(Boolean);
+  ]
+    .filter(Boolean)
+    .map((text) => text.replace(LOOKALIKE_WORDS, ' '));
 
   const isDestructive =
     matchesSelectorSelfOrAncestor(effectiveTarget, DESTRUCTIVE_SELECTOR) ||

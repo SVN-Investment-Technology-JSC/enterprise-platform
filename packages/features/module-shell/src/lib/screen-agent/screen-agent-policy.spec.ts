@@ -1,4 +1,5 @@
 import {
+  applyJevRisk,
   classifyElementRisk,
   extractElementLabel,
   isIgnoredElement,
@@ -251,6 +252,72 @@ describe('screen-agent-policy', () => {
           risk: 'safe',
           label,
         });
+      }
+    });
+
+    const html = (markup: string) => {
+      document.body.innerHTML = markup;
+      return document.querySelector<HTMLElement>('[data-t]') as HTMLElement;
+    };
+
+    it.each([
+      ['thẻ gập ở Trang chủ', '<button data-t type="button" aria-expanded="false">Đơn từ cần bạn duyệt 0</button>'],
+      ['thẻ lọc dự án', '<button data-t type="button" role="tab" aria-selected="false">Lưu trữ 0</button>'],
+      ['thẻ có chữ huỷ', '<button data-t type="button" role="tab">Đã hủy 3</button>'],
+      ['liên kết trong phân hệ', '<a data-t href="/modules/hrm/requests?create=leave">Đăng ký nghỉ phép</a>'],
+      ['liên kết trong trang', '<a data-t href="#contracts">Duyệt hợp đồng</a>'],
+      ['nút mở hộp thoại', '<button data-t type="button" aria-haspopup="dialog" aria-expanded="false">Tạo đơn / yêu cầu</button>'],
+      ['nút mở menu', '<button data-t type="button" aria-haspopup="menu" aria-label="Chọn loại đơn để tạo">Tạo đơn mới</button>'],
+    ])('%s chỉ mở chỗ khác nên không hỏi, kể cả khi Jev bảo hỏi', (_, markup) => {
+      const target = html(markup);
+      const local = classifyElementRisk(target, 'all-mutations');
+      expect(local).toMatchObject({ decision: 'allow', risk: 'safe', settled: true });
+      expect(applyJevRisk(local, target, 'confirm').decision).toBe('allow');
+    });
+
+    it.each([
+      ['liên kết tải tệp', '<a data-t href="/api/finance/v1/export">Gửi báo cáo</a>'],
+      ['liên kết giả làm nút', '<a data-t href="#">Duyệt</a>'],
+      ['liên kết ra ngoài', '<a data-t href="//la.test/x">Gửi</a>'],
+      ['nút gửi form có hộp thoại', '<form><button data-t type="submit" aria-haspopup="dialog">Lưu</button></form>'],
+      ['nút nguy hiểm mở hộp thoại', '<button data-t class="ant-btn-dangerous" aria-haspopup="dialog">Xóa</button>'],
+      ['nút đánh dấu phải xác nhận', '<button data-t type="button" aria-expanded="false" data-confirm="commit">Chốt</button>'],
+      ['nút lưu thường', '<button data-t type="button">Lưu các thay đổi</button>'],
+    ])('%s vẫn phải hỏi', (_, markup) => {
+      expect(classifyElementRisk(html(markup), 'all-mutations').decision).toBe('confirm');
+    });
+
+    it('"Nhật ký" không bị hiểu là "ký"', () => {
+      expect(classifyElementRisk(html('<button data-t>Nhật ký báo cáo tiến độ</button>'), 'all-mutations').decision).toBe('allow');
+      expect(classifyElementRisk(html('<button data-t>Ký nhật ký</button>'), 'all-mutations').decision).toBe('confirm');
+    });
+
+    it('nút tạo, giao ở trang thì theo Jev; trong form hay hộp thoại thì luôn hỏi', () => {
+      const decide = (markup: string) => {
+        const target = html(markup);
+        return applyJevRisk(classifyElementRisk(target, 'all-mutations'), target, 'safe').decision;
+      };
+      for (const label of ['Tạo đơn', 'Giao việc', 'Lập phiếu chi', 'Đăng ký tăng ca']) {
+        const button = `<button data-t type="button">${label}</button>`;
+        expect(decide(button)).toBe('allow');
+        expect(decide(`<form>${button}</form>`)).toBe('confirm');
+        expect(decide(`<div role="dialog">${button}</div>`)).toBe('confirm');
+      }
+      expect(decide('<form><button data-t type="button">Thêm dòng</button></form>')).toBe('allow');
+    });
+
+    it('"Lưu trữ", "Đăng ký" theo Jev; Lưu, Gửi, Duyệt, Đăng luôn hỏi dù Jev bảo an toàn', () => {
+      const decide = (label: string, review: 'safe' | 'confirm' | 'fallback') => {
+        const target = html(`<button data-t type="button">${label}</button>`);
+        return applyJevRisk(classifyElementRisk(target, 'all-mutations'), target, review).decision;
+      };
+      for (const label of ['Lưu trữ', 'Đăng ký làm thêm', 'Tạo dự án']) {
+        expect([decide(label, 'safe'), decide(label, 'confirm'), decide(label, 'fallback')]).toEqual(['allow', 'confirm', 'confirm']);
+      }
+      for (const label of ['Lưu', 'Lưu thay đổi', 'Gửi duyệt đơn', 'Duyệt', 'Đăng bài', 'Xác nhận']) {
+        const expected = label === 'Đăng bài' ? 'allow' : 'confirm';
+        expect(decide(label, 'safe')).toBe(expected);
+        expect(decide(label, 'confirm')).toBe('confirm');
       }
     });
   });
