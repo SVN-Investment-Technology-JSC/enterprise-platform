@@ -297,6 +297,12 @@ export function parseProposal(raw: unknown, sourceText: string, options: ParsePr
     startDate = undefined;
     endDate = undefined;
   }
+  // Mô hình hay bỏ trống ngày bắt đầu dù đọc được ngày ký (so sánh 28/12: TBA, BPSL): lấy ngày ký; ngày kết thúc trước đó thì bỏ.
+  const signedDate = date(contract['signedDate']);
+  if (!startDate && signedDate) {
+    startDate = signedDate;
+    if (endDate && endDate < startDate) endDate = undefined;
+  }
   const value = typeof contract['value'] === 'number' && Number.isFinite(contract['value']) && contract['value'] > 0
     ? Math.round(contract['value'])
     : undefined;

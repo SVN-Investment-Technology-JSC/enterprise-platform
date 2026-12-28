@@ -220,6 +220,17 @@ describe('parseProposal (BE-22..BE-27)', () => {
     expect(parsed.sections.payment.map((item) => item.title)).toEqual(['Nhận thanh toán 70%', 'Nhận thanh toán 30%']);
   });
 
+  it('ngày bắt đầu trống thì lấy ngày ký; ngày kết thúc trước ngày ký thì bỏ (E8.T9)', () => {
+    const base = { signing: [{ title: 'Ký hợp đồng', type: 'milestone' }] };
+    expect(parseProposal({ ...base, contract: { signedDate: '2026-11-20' } }, SOURCE).project).toMatchObject({ startDate: '2026-11-20' });
+    const late = parseProposal({ ...base, project: { endDate: '2026-10-01' }, contract: { signedDate: '2026-11-20' } }, SOURCE).project;
+    expect(late.startDate).toBe('2026-11-20');
+    expect(late.endDate).toBeUndefined();
+    const own = parseProposal({ ...base, project: { startDate: '2026-12-01', endDate: '2027-02-28' }, contract: { signedDate: '2026-11-20' } }, SOURCE).project;
+    expect(own).toMatchObject({ startDate: '2026-12-01', endDate: '2027-02-28' });
+    expect(parseProposal(base, SOURCE).project.startDate).toBeUndefined();
+  });
+
   it('vượt số mục gợi ý (E8.T6) thì giữ đủ, chỉ cảnh báo', () => {
     const payment = Array.from({ length: 30 }, (_, index) => ({ title: `Việc ${index}`, type: 'task' }));
     const parsed = parseProposal({ payment }, SOURCE, { maxItems: 146, suggestedItems: 25 });

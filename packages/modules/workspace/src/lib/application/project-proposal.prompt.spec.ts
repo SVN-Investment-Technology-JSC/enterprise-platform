@@ -35,6 +35,7 @@ describe('projectProposalSystemPrompt', () => {
     expect(prompt).toContain('gom thành một công việc');
     expect(prompt).toContain('"execution" không chứa việc về tiền');
     expect(prompt).toContain('thanh toán 70% trước khi giao hàng');
+    expect(prompt).toContain('Không viết chung chung');
     expect(prompt).toContain('phải đứng TRƯỚC mốc đó');
     expect(prompt).toContain('khi đã ghi cụ thể thì PHẢI điền');
     expect(prompt).toContain('đăng ký cắt điện');
