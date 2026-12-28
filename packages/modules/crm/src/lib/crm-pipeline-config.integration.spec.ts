@@ -48,8 +48,9 @@ integration('Bán hàng GĐ G: cấu hình luồng (PostgreSQL)', () => {
     );
   const historyCount = async (): Promise<number> =>
     Number((await query<{ n: string }>(`SELECT count(*) AS n FROM crm_schema.opportunity_stage_history`))[0].n);
+  let opportunitySequence = 0;
   const newOpportunity = async (pipelineId: string): Promise<string> =>
-    (await opportunities.create(seller, { name: 'Dự án cấu hình', customerId, pipelineId } as never)).id;
+    (await opportunities.create(seller, { name: `Dự án cấu hình ${++opportunitySequence}`, customerId, pipelineId } as never)).id;
   const expectError = async (promise: Promise<unknown>, statusCode: number, code?: string) => {
     await expect(promise).rejects.toMatchObject({ statusCode, ...(code ? { code } : {}) });
   };
