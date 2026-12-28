@@ -113,7 +113,7 @@ describe('Trợ lý tạo dự án từ hợp đồng', () => {
   it('UI-27: mã hợp đồng không hợp lệ thì mở bước chọn tệp; tắt tính năng thì báo `unavailable`', async () => {
     const { unmount } = render(<WorkspaceAssistantForms currentUserId="toi" />);
     await act(async () => mockActions.get('workspace.project.create-from-contract')?.({ crmContractId: 'HD-9' }, { requestId: 'r1', report }));
-    expect(await screen.findByRole('button', { name: /Chọn tệp hợp đồng/ })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /Kéo tệp hợp đồng vào đây/ })).toBeTruthy();
     expect(mocked.loadCrmContractBrief).not.toHaveBeenCalled();
     unmount();
     render(<WorkspaceAssistantForms currentUserId="toi" fromContractUnavailableMessage="Tính năng chưa được bật." />);

@@ -2,7 +2,7 @@
 
 AI đọc hợp đồng rồi đề xuất khung dự án: tên, thời gian, giai đoạn, công việc, mốc (thanh toán, nghiệm thu, bảo hành). Người dùng
 luôn xem và sửa **bản nháp** trước; chỉ khi bấm "Tạo dự án" thì Không gian làm việc mới ghi dữ liệu. Đề xuất là gợi ý: mục nào AI
-trích câu gốc không có trong hợp đồng thì giao diện gắn nhãn "Không thấy câu này trong hợp đồng" để người dùng kiểm lại.
+trích câu gốc không có nguyên văn trong hợp đồng (thường do gom số liệu từ bảng) thì giao diện gắn nhãn "AI suy luận" để người dùng xem lại.
 
 ## Chỗ dùng
 

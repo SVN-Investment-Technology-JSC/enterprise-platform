@@ -68,8 +68,9 @@ describe('ProjectFromContractDialog', () => {
     await waitFor(() => expect(mocked.proposeProjectFromContract).toHaveBeenCalledWith({ file }, expect.any(AbortSignal)));
 
     expect(await screen.findByText('Hợp đồng chưa ghi ngày ký.')).toBeTruthy();
-    expect(screen.getByText(/Không thấy câu này trong hợp đồng/)).toBeTruthy();
-    expect(screen.getByText(/1 mục không thấy câu gốc/)).toBeTruthy();
+    expect(screen.getByText(/^AI suy luận$/)).toBeTruthy();
+    expect(screen.queryByText(/Không thấy câu này/)).toBeNull();
+    expect(screen.getByText(/1 mục có căn cứ do AI suy luận/)).toBeTruthy();
     await waitFor(() => expect(mocked.listCustomers).toHaveBeenCalled());
 
     fireEvent.change(screen.getByLabelText('Tên dự án'), { target: { value: 'Cung cấp tủ RMU (sửa)' } });
@@ -128,6 +129,27 @@ describe('ProjectFromContractDialog', () => {
         }),
       ),
     );
+  });
+
+  it('UI-29: kéo tệp vào vùng chọn tệp rồi đọc (E8.T8)', async () => {
+    mocked.proposeProjectFromContract.mockResolvedValue(PROPOSAL);
+    render(<ProjectFromContractDialog open onClose={jest.fn()} onOpenProject={jest.fn()} />);
+    const zone = screen.getByRole('button', { name: 'Kéo tệp hợp đồng vào đây hoặc chọn từ máy' });
+    const file = new File([new Uint8Array(2048)], 'keo-vao.docx');
+    fireEvent.dragOver(zone, { dataTransfer: { files: [file] } });
+    fireEvent.drop(zone, { dataTransfer: { files: [file] } });
+    expect(screen.getByText('keo-vao.docx')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Đọc hợp đồng' }));
+    await waitFor(() => expect(mocked.proposeProjectFromContract).toHaveBeenCalledWith({ file }, expect.any(AbortSignal)));
+  });
+
+  it('UI-30: kéo tệp sai định dạng thì báo lỗi, không đọc (E8.T8)', async () => {
+    render(<ProjectFromContractDialog open onClose={jest.fn()} onOpenProject={jest.fn()} />);
+    const zone = screen.getByRole('button', { name: 'Kéo tệp hợp đồng vào đây hoặc chọn từ máy' });
+    fireEvent.drop(zone, { dataTransfer: { files: [new File([new Uint8Array(10)], 'bang-gia.xlsx')] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Đọc hợp đồng' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Chỉ nhận')));
+    expect(mocked.proposeProjectFromContract).not.toHaveBeenCalled();
   });
 
   it('UI-03: bản scan báo chưa hỗ trợ và quay về bước chọn tệp', async () => {

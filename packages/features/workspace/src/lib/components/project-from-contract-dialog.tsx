@@ -9,7 +9,7 @@ import type {
 } from '@enterprise-platform/contracts-workspace';
 import { useAssistantEmbed } from '@enterprise-platform/feature-module-shell';
 import { SearchableSelect } from '@enterprise-platform/shared-ui';
-import { AlertTriangle, FileText, Loader2, Plus, Trash2 } from 'lucide-react';
+import { FileText, Loader2, Plus, Sparkles, Trash2, Upload } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   PROPOSAL_ACCEPT,
@@ -338,26 +338,67 @@ function SourceStep({
   fileInput: React.RefObject<HTMLInputElement | null>;
   onFile: (file: File | undefined) => void;
 }) {
+  // Kéo tệp vào vùng nét đứt hoặc bấm để chọn; kiểm định dạng, dung lượng ở `onFile` như khi chọn bằng nút.
+  const [dragging, setDragging] = useState(false);
+  const open = () => fileInput.current?.click();
   const filePicker = (
-    <div className={own.fileRow}>
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label="Kéo tệp hợp đồng vào đây hoặc chọn từ máy"
+      className={[styles.filePickerDrop, dragging ? styles.filePickerDropOver : ''].filter(Boolean).join(' ')}
+      onClick={open}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          open();
+        }
+      }}
+      onDragOver={(event) => {
+        event.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragging(false);
+        const dropped = event.dataTransfer.files?.[0];
+        if (dropped) onFile(dropped);
+      }}
+    >
       <input
         ref={fileInput}
         type="file"
         accept={PROPOSAL_ACCEPT}
-        hidden
+        style={{ display: 'none' }}
         aria-label="Tệp hợp đồng"
-        onChange={(event) => onFile(event.target.files?.[0])}
+        onClick={(event) => event.stopPropagation()}
+        onChange={(event) => {
+          onFile(event.target.files?.[0]);
+          // Cho chọn lại đúng tệp đó sau khi báo lỗi.
+          event.target.value = '';
+        }}
       />
-      <button type="button" className={styles.buttonGhost} onClick={() => fileInput.current?.click()}>
-        <FileText size={15} /> {file ? 'Chọn tệp khác' : 'Chọn tệp hợp đồng'}
-      </button>
-      {file ? (
-        <span>
-          {file.name} · {formatSize(file.size)}
-        </span>
-      ) : (
-        <span className={styles.muted}>Word (.docx, .doc) hoặc PDF có chữ, tối đa 20 MB.</span>
-      )}
+      <span className={styles.filePickerIcon} aria-hidden>
+        {file ? <FileText size={20} /> : <Upload size={20} />}
+      </span>
+      <span className={styles.filePickerText}>
+        {file ? (
+          <>
+            <strong>{file.name}</strong> · {formatSize(file.size)}
+            <br />
+            <span className={styles.muted}>
+              Kéo tệp khác vào đây hoặc <b>chọn tệp khác</b>
+            </span>
+          </>
+        ) : (
+          <>
+            Kéo tệp hợp đồng vào đây hoặc <b>chọn từ máy</b>
+            <br />
+            <span className={styles.muted}>Word (.docx, .doc) hoặc PDF có chữ, tối đa 20 MB.</span>
+          </>
+        )}
+      </span>
     </div>
   );
 
@@ -557,7 +598,7 @@ function DraftStep({
       <div className={own.sectionTitle}>
         <span>Cấu trúc dự án</span>
         <span className={own.summary}>
-          {counts.total} mục{counts.ungrounded ? ` · ${counts.ungrounded} mục không thấy câu gốc trong hợp đồng, cần kiểm lại` : ''}
+          {counts.total} mục{counts.ungrounded ? ` · ${counts.ungrounded} mục có căn cứ do AI suy luận (không có nguyên văn trong hợp đồng), nên xem lại` : ''}
         </span>
       </div>
       <div className={own.tree} aria-label="Cây công việc đề xuất">
@@ -694,8 +735,8 @@ function TreeRow({
         {item.description ? <span className={own.quote}>{item.description}</span> : null}
         {item.quote ? <span className={own.quote}>Căn cứ: “{item.quote}”</span> : null}
         {item.grounded === false ? (
-          <span className={own.ungrounded}>
-            <AlertTriangle size={12} /> Không thấy câu này trong hợp đồng
+          <span className={own.ungrounded} title="Câu căn cứ không có nguyên văn trong hợp đồng, thường do AI tổng hợp từ bảng hoặc nhiều điều khoản.">
+            <Sparkles size={12} /> AI suy luận
           </span>
         ) : null}
       </div>
