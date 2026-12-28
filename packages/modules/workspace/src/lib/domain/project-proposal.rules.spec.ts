@@ -103,12 +103,12 @@ describe('parseProposal: tên giai đoạn (P4)', () => {
         project: { name: 'Dự án' },
         contract: {},
         warnings: [],
-        execution: [{ title: 'Giai đoạn 1: Tạm ứng', type: 'phase', quote: '', children: [{ title: 'Nhận tạm ứng', type: 'milestone', quote: '' }] }],
+        execution: [{ title: 'Giai đoạn 1: Giao hàng', type: 'phase', quote: '', children: [{ title: 'Giao tủ', type: 'milestone', quote: '' }] }],
       },
       SOURCE,
     );
-    expect(parsed.sections.execution[0]?.title).toBe('Tạm ứng');
-    expect(parsed.sections.execution[0]?.children[0]?.title).toBe('Nhận tạm ứng');
+    expect(parsed.sections.execution[0]?.title).toBe('Giao hàng');
+    expect(parsed.sections.execution[0]?.children[0]?.title).toBe('Giao tủ');
   });
 });
 
@@ -199,6 +199,25 @@ describe('parseProposal (BE-22..BE-27)', () => {
     const parsed = parseProposal({ payment }, SOURCE, { maxItems: 20 });
     expect(parsed.sections.payment).toHaveLength(20);
     expect(parsed.warnings.at(-1)).toContain('20');
+  });
+
+  it('việc về tiền trong phần thực hiện chuyển sang ký kết/thanh toán; nghiệm thu giữ nguyên (E8.T7)', () => {
+    const parsed = parseProposal(
+      {
+        signing: [{ title: 'Ký hợp đồng', type: 'milestone' }],
+        execution: [
+          { title: 'Giao hàng', type: 'phase', children: [{ title: 'Nộp bảo lãnh tạm ứng' }, { title: 'Giao máy cắt' }, { title: 'Nghiệm thu hàng hoá', type: 'milestone' }] },
+          { title: 'Thanh toán trước giao hàng', type: 'phase', children: [{ title: 'Nhận thanh toán 70%', type: 'milestone' }] },
+        ],
+        payment: [{ title: 'Nhận thanh toán 30%', type: 'milestone' }],
+      },
+      SOURCE,
+    );
+    expect(parsed.sections.signing.map((item) => item.title)).toEqual(['Ký hợp đồng', 'Nộp bảo lãnh tạm ứng']);
+    expect(parsed.sections.execution.map((item) => [item.title, item.children.map((child) => child.title)])).toEqual([
+      ['Giao hàng', ['Giao máy cắt', 'Nghiệm thu hàng hoá']],
+    ]);
+    expect(parsed.sections.payment.map((item) => item.title)).toEqual(['Nhận thanh toán 70%', 'Nhận thanh toán 30%']);
   });
 
   it('vượt số mục gợi ý (E8.T6) thì giữ đủ, chỉ cảnh báo', () => {

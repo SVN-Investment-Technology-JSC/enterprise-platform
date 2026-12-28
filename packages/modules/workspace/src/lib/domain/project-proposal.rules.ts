@@ -146,6 +146,41 @@ export interface ParseProposalOptions {
   readonly suggestedItems?: number;
 }
 
+const ADVANCE_TITLE = /tạm\s*ứng/iu;
+const PAYMENT_TITLE = /thanh\s*toán/iu;
+
+/**
+ * Mô hình đôi khi để việc về tiền trong phần thực hiện dù prompt dặn không (Run v5: CENTRAL "Nhận tạm ứng 70%"). Mục lá có
+ * tên chứa "tạm ứng" chuyển xuống cuối phần ký kết, chứa "thanh toán" chuyển lên đầu phần thanh toán; giai đoạn rỗng sau khi
+ * chuyển thì bỏ. "Nghiệm thu" giữ nguyên: nghiệm thu từng hạng mục là việc thực hiện.
+ */
+export function moveMoneyItems(sections: ProposalSections): ProposalSections {
+  const toSigning: ProposalItem[] = [];
+  const toPayment: ProposalItem[] = [];
+  const pick = (item: ProposalItem): boolean => {
+    if (item.children.length) return false;
+    if (ADVANCE_TITLE.test(item.title)) toSigning.push(item);
+    else if (PAYMENT_TITLE.test(item.title)) toPayment.push(item);
+    else return false;
+    return true;
+  };
+  const execution: ProposalItem[] = [];
+  for (const item of sections.execution) {
+    if (item.itemType !== 'phase') {
+      if (!pick(item)) execution.push(item);
+      continue;
+    }
+    const children = item.children.filter((child) => !pick(child));
+    if (children.length || !item.children.length) execution.push({ ...item, children });
+  }
+  if (!toSigning.length && !toPayment.length) return sections;
+  return {
+    signing: [...sections.signing, ...toSigning],
+    execution,
+    payment: [...toPayment, ...sections.payment],
+  };
+}
+
 /** Bỏ tiền tố đánh số "Giai đoạn 1:" mà mô hình hay thêm dù prompt dặn không (MT-01, P4); bỏ xong rỗng thì giữ nguyên. */
 export function stripPhaseNumber(title: string | undefined): string | undefined {
   if (!title) return title;
@@ -249,7 +284,7 @@ export function parseProposal(raw: unknown, sourceText: string, options: ParsePr
   const signing = walk(list('signing'), 's', false);
   const payment = walk(list('payment'), 'p', false);
   const execution = walk([...list('execution'), ...list('items')], 'e', true);
-  const sections: ProposalSections = { signing, execution, payment };
+  const sections = moveMoneyItems({ signing, execution, payment });
   if (!sections.signing.length && !sections.execution.length && !sections.payment.length) {
     throw new ProposalOutputError('empty items');
   }
