@@ -120,6 +120,8 @@ import { buildMyWorkSearch, searchWords, splitHighlight } from '../my-work-searc
 import { explicitTableStyle, useColumnOrder, useColumnWidths } from '../column-order';
 import { ReorderableTh, ResetColumnLayoutButton } from './reorderable-th';
 import { useKeepInViewport } from './use-keep-in-viewport';
+import { ProjectCreateSubmenu, useHoverMenu } from './project-create-menu';
+import { ProjectFromContractDialog } from './project-from-contract-dialog';
 
 /** Nhãn các trường tìm trong bảng "Tìm theo". */
 const SEARCH_FIELD_LABELS: Record<MyWorkSearchField, string> = {
@@ -238,6 +240,12 @@ export interface MyWorkViewProps {
   readonly canWriteTasks?: boolean;
   /** Được tạo dự án (`workspace.project.create`). Mặc định bật; tắt thì menu "Tạo mới" chỉ còn "Công việc mới". */
   readonly canCreateProjects?: boolean;
+  /** Tính năng tạo dự án từ hợp đồng bật và có quyền: "Dự án mới" có menu con "Tạo từ hợp đồng (AI)". Server kiểm lại. */
+  readonly canProposeFromContract?: boolean;
+  /** Tenant bật Bán hàng: hộp thoại tạo từ hợp đồng chọn khách ở Bán hàng. */
+  readonly customersManagedByCrm?: boolean;
+  /** Có quyền tạo hợp đồng Workspace (lựa chọn lưu hợp đồng khi tải tệp). */
+  readonly canWriteCustomers?: boolean;
 }
 
 /** Bọc store riêng để bộ nhớ đệm và trạng thái xem nằm ngoài vòng đời của trang. */
@@ -261,7 +269,16 @@ export function MyWorkView(props: MyWorkViewProps = {}) {
   );
 }
 
-function MyWorkBody({ onOpen, onOpenTask, target, canWriteTasks = true, canCreateProjects = true }: MyWorkViewProps) {
+function MyWorkBody({
+  onOpen,
+  onOpenTask,
+  target,
+  canWriteTasks = true,
+  canCreateProjects = true,
+  canProposeFromContract = false,
+  customersManagedByCrm = false,
+  canWriteCustomers = true,
+}: MyWorkViewProps) {
   const directory = useDirectory();
   const {
     ui,
@@ -472,6 +489,7 @@ function MyWorkBody({ onOpen, onOpenTask, target, canWriteTasks = true, canCreat
   const sizing = useColumnWidths('my-work', me || undefined, MY_WORK_COLUMNS);
   const tableSizingStyle = explicitTableStyle(columnOrder.order, sizing.widths);
   const [projectFormOpen, setProjectFormOpen] = useState(false);
+  const [fromContractOpen, setFromContractOpen] = useState(false);
   const [itemFormOpen, setItemFormOpen] = useState(false);
   /** Mọi dự án người dùng thấy, dùng cho ô chọn "Dự án" trong form Công việc mới. */
   const [projectList, setProjectList] = useState<readonly ProjectSummary[]>([]);
@@ -792,6 +810,7 @@ function MyWorkBody({ onOpen, onOpenTask, target, canWriteTasks = true, canCreat
           {canWriteTasks ? (
             <CreateMenu
               onNewProject={canCreateProjects ? () => setProjectFormOpen(true) : undefined}
+              onNewProjectFromContract={canCreateProjects && canProposeFromContract ? () => setFromContractOpen(true) : undefined}
               onNewWorkItem={openNewWorkItem}
             />
           ) : null}
@@ -1202,6 +1221,20 @@ function MyWorkBody({ onOpen, onOpenTask, target, canWriteTasks = true, canCreat
         </aside>
         ) : null}
       </div>
+
+      {canCreateProjects && canProposeFromContract ? (
+        <ProjectFromContractDialog
+          open={fromContractOpen}
+          customersManagedByCrm={customersManagedByCrm}
+          canWriteCustomers={canWriteCustomers}
+          onClose={() => setFromContractOpen(false)}
+          onCreated={() => invalidateMyWork()}
+          onOpenProject={(created) => {
+            setFromContractOpen(false);
+            onOpen?.(created.id, `project/${created.id}`);
+          }}
+        />
+      ) : null}
 
       {/* Dự án mới — người tạo tự thành chủ nhiệm nên luôn được nhập tài chính. */}
       <ProjectForm
@@ -2005,44 +2038,24 @@ function StandaloneTaskRow({
 /**
  * Nút "Tạo mới" ở góc trên phải: rê chuột (hoặc bấm/điểm focus) để xổ hai mục
  * "Dự án mới" và "Công việc mới". Đóng lại khi con trỏ rời khỏi cả nút lẫn menu.
+ * Có `onNewProjectFromContract` thì "Dự án mới" mở menu con "Tạo thủ công" / "Tạo từ hợp đồng (AI)".
  */
 function CreateMenu({
   onNewProject,
+  onNewProjectFromContract,
   onNewWorkItem,
 }: {
   /** Vắng (không có quyền tạo dự án) thì menu không có mục "Dự án mới". */
   onNewProject?: () => void;
+  onNewProjectFromContract?: () => void;
   onNewWorkItem: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const { open, setOpen, hoverProps } = useHoverMenu();
   const box = useRef<HTMLDivElement>(null);
   useKeepInViewport(box, open);
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-
-  const cancelClose = () => {
-    if (closeTimer.current) {
-      clearTimeout(closeTimer.current);
-      closeTimer.current = undefined;
-    }
-  };
-  // Đóng trễ một nhịp để con trỏ kịp đi từ nút xuống menu mà không bị cụp.
-  const scheduleClose = () => {
-    cancelClose();
-    closeTimer.current = setTimeout(() => setOpen(false), 160);
-  };
-
-  useEffect(() => cancelClose, []);
 
   return (
-    <div
-      ref={box}
-      className={styles.createMenu}
-      onMouseEnter={() => {
-        cancelClose();
-        setOpen(true);
-      }}
-      onMouseLeave={scheduleClose}
-    >
+    <div ref={box} className={styles.createMenu} {...hoverProps}>
       <button
         type="button"
         className={styles.buttonPrimary}
@@ -2055,7 +2068,18 @@ function CreateMenu({
       </button>
       {open ? (
         <div className={styles.createMenuList} role="menu">
-          {onNewProject ? (
+          {onNewProject && onNewProjectFromContract ? (
+            <ProjectCreateSubmenu
+              onManual={() => {
+                setOpen(false);
+                onNewProject();
+              }}
+              onFromContract={() => {
+                setOpen(false);
+                onNewProjectFromContract();
+              }}
+            />
+          ) : onNewProject ? (
             <button
               type="button"
               role="menuitem"

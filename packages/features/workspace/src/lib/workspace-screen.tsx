@@ -497,6 +497,9 @@ export function WorkspaceScreen() {
           target={sub}
           canWriteTasks={canWriteTasks}
           canCreateProjects={canCreateProjects}
+          canProposeFromContract={canCreateProjects && Boolean(status?.capabilities?.canProposeProjectFromContract)}
+          customersManagedByCrm={customersManagedByCrm}
+          canWriteCustomers={canWriteCustomers}
         />
       ) : view === 'tasks' && !provisioning ? (
         <StandaloneTasksView

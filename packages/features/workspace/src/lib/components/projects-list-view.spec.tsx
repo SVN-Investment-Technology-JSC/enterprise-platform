@@ -271,10 +271,13 @@ describe('Tạo dự án từ hợp đồng', () => {
   it('UI-20: nút chỉ hiện khi có capability; bấm mở hộp thoại tải tệp', async () => {
     const { unmount } = render(<ProjectsListView onOpenProject={jest.fn()} />);
     await screen.findByText(LONG_NAME);
-    expect(screen.queryByRole('button', { name: /Tạo từ hợp đồng/ })).toBeNull();
+    // Không có capability: nút "Tạo dự án" mở thẳng form, không có menu chọn cách tạo.
+    expect(screen.getByRole('button', { name: 'Tạo dự án' }).getAttribute('aria-haspopup')).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /Tạo từ hợp đồng/ })).toBeNull();
     unmount();
     render(<ProjectsListView onOpenProject={jest.fn()} canProposeFromContract />);
-    fireEvent.click(await screen.findByRole('button', { name: /Tạo từ hợp đồng/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Tạo dự án' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Tạo từ hợp đồng (AI)' }));
     expect(screen.getByRole('dialog', { name: 'Tạo dự án từ hợp đồng' }).getAttribute('data-crm')).toBe('');
   });
 

@@ -11,7 +11,7 @@ import {
   type Tag,
   type UpdateProjectRequest,
 } from '@enterprise-platform/contracts-workspace';
-import { Building2, ChevronDown, ChevronRight, Download, FileText, FolderInput, ListFilter, Plus, RefreshCw, Search, Tag as TagIcon, MoreHorizontal, TextWrap, Trash2, X } from 'lucide-react';
+import { Building2, ChevronDown, ChevronRight, Download, FolderInput, ListFilter, RefreshCw, Search, Tag as TagIcon, MoreHorizontal, TextWrap, Trash2, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { explicitTableStyle, useColumnOrder, useColumnWidths } from '../column-order';
@@ -94,6 +94,7 @@ import {
   readStoredProposalDraft,
   type StoredProposalDraft,
 } from './project-from-contract-dialog';
+import { ProjectCreateMenu } from './project-create-menu';
 import { ContextMenu } from './project-tree';
 import { TagPicker } from './tag-picker';
 import { tagColor, useTags } from './use-tags';
@@ -1217,15 +1218,11 @@ export function ProjectsListView({
                 <Trash2 size={15} /> Thùng rác
               </button>
             ) : null}
-            {canProposeFromContract ? (
-              <button type="button" className={styles.buttonGhost} onClick={() => setFromContract({})}>
-                <FileText size={15} /> Tạo từ hợp đồng
-              </button>
-            ) : null}
             {canCreateProjects ? (
-              <button type="button" className={styles.buttonPrimary} onClick={() => setCreateOpen(true)}>
-                <Plus size={15} /> Tạo dự án
-              </button>
+              <ProjectCreateMenu
+                onManual={() => setCreateOpen(true)}
+                onFromContract={canProposeFromContract ? () => setFromContract({}) : undefined}
+              />
             ) : null}
           </>
         );
