@@ -171,6 +171,12 @@ jest.mock('./quote-form-parts', () => ({
   LinksPanel: () => <div>Đối tượng liên quan</div>,
 }));
 
+const mockExcelSettings = jest.fn().mockResolvedValue({ version: 0, templates: [] });
+const mockExcelExport = jest.fn().mockResolvedValue(undefined);
+jest.mock('./quote-excel-export', () => ({
+  exportMappedSheet: (...args: unknown[]) => mockExcelExport(...args),
+}));
+
 const mockApi = {
   getQuote: jest.fn(),
   getCustomer: jest.fn(),
@@ -213,6 +219,8 @@ const mockApi = {
   loadQuoteApprovalWaiting: jest.fn().mockResolvedValue(null),
 };
 jest.mock('../crm-api', () => ({
+  quoteReviews: async () => [],
+  getQuoteExcelSettings: () => mockExcelSettings(),
   errorMessage: (cause: { message?: string } | undefined, fallback: string) => cause?.message || fallback,
   // Nhà máy mock chạy trước khi `mockApi` khởi tạo: chỉ tra hàm lúc gọi.
   ...Object.fromEntries(
@@ -561,6 +569,98 @@ function renderEditor(detail: QuoteDetail) {
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
 
 describe('QuoteEditor 2 cột (P3C4-02 đến P3C4-05)', () => {
+  it('Sales xem thử giảm cả hai cột, không sửa nháp trước khi xác nhận', async () => {
+    mockCrm = { ...mockCrm, currentUserId: 'u1' };
+    const line = fixtureLine({ id: 'line', materialName: 'Cáp M70', quantity: 100, unitPrice: 260000 });
+    renderEditor(
+      fixtureDetail(
+        fixtureVersion({ lines: [line], priceParts: { line: { material: 235000, labor: 25000, origin: 'Việt Nam' } } }),
+      ),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Sửa hàng loạt' }));
+    fireEvent.change(screen.getByLabelText('Giảm (%)'), { target: { value: '5' } });
+    fireEvent.click(button('Tính thử trên tất cả'));
+    expect(screen.getByDisplayValue('223250')).toBeTruthy();
+    expect(screen.getByDisplayValue('23750')).toBeTruthy();
+    expect(button('Áp dụng 1 dòng').disabled).toBe(false);
+    fireEvent.click(button('Đặt lại'));
+    expect(button('Áp dụng 0 dòng').disabled).toBe(true);
+  });
+
+  it('một mẫu đang dùng thì xuất thẳng đúng mẫu, không có ô chọn mẫu thường trực', async () => {
+    const poso = { id: 'poso', name: 'Mẫu riêng POSO', isDefault: true, active: true };
+    mockExcelSettings.mockResolvedValueOnce({ version: 7, templates: [poso, { ...poso, id: 'old', active: false }] });
+    mockCrm = { ...mockCrm, currentUserId: 'u1' };
+    const detail = fixtureDetail(fixtureVersion({ status: 'SENT', lines: [fixtureLine()] }));
+    renderEditor(detail);
+    await waitFor(() => expect(button('Xuất Excel chi tiết').disabled).toBe(false));
+    const group = screen.getByRole('region', { name: 'Excel và hỗ trợ Sales' });
+    expect(group.querySelector('input, [data-select-value]')).toBeNull();
+    expect(button('Xuất Excel chi tiết').title).toContain(poso.name);
+    fireEvent.click(button('Xuất Excel chi tiết'));
+    await waitFor(() => expect(mockExcelExport).toHaveBeenCalledWith(expect.objectContaining({ id: detail.id }), poso));
+  });
+
+  it('nhiều mẫu thì menu xuất chỉ có mẫu đang dùng, chọn mẫu khác cho đúng lần tải này', async () => {
+    const other = { id: 'other', name: 'Mẫu dịch vụ', active: true };
+    const poso = { id: 'poso', name: 'Mẫu POSO', active: true, isDefault: true };
+    mockExcelSettings.mockResolvedValueOnce({ version: 2, templates: [other, poso, { id: 'off', name: 'Mẫu đã tắt', active: false }] });
+    mockCrm = { ...mockCrm, currentUserId: 'u1' };
+    renderEditor(fixtureDetail(fixtureVersion({ lines: [fixtureLine()] })));
+    await waitFor(() => expect(button('Xuất Excel chi tiết').getAttribute('aria-haspopup')).toBe('menu'));
+    expect(button('Mẫu POSO · Mặc định')).toBeTruthy();
+    expect(screen.queryByText('Mẫu đã tắt')).toBeNull();
+    fireEvent.click(button('Mẫu dịch vụ'));
+    await waitFor(() => expect(mockExcelExport).toHaveBeenCalledWith(expect.anything(), other));
+  });
+
+  it('Sales có thể nhập Excel cho nháp trống và nhận tệp ở bản đã gửi', async () => {
+    mockCrm = { ...mockCrm, currentUserId: 'u1' };
+    const first = renderEditor(fixtureDetail(fixtureVersion({ lines: [] })));
+    await waitFor(() => expect(button('Nhập Excel').disabled).toBe(false));
+    first.unmount();
+    renderEditor(fixtureDetail(fixtureVersion({ status: 'SENT', lines: [fixtureLine()] })));
+    await waitFor(() => expect(button('Nhận phản hồi Excel').disabled).toBe(false));
+    fireEvent.click(button('Nhận phản hồi Excel'));
+    expect(screen.getByLabelText('Chọn tệp Excel')).toBeTruthy();
+    expect(button('Lưu và tạo nháp mới').disabled).toBe(true);
+  });
+
+  it('Sales ghép cột tạm thời, xác nhận nguồn và chênh lệch thành tiền trước khi nhận mã mới', async () => {
+    mockCrm = { ...mockCrm, currentUserId: 'u1' };
+    const line = fixtureLine({ materialCode: '001', materialName: 'Cáp điện', unit: 'm', quantity: 3, unitPrice: 100, lineAmount: 300 });
+    renderEditor(fixtureDetail(fixtureVersion({ status: 'SENT', lines: [line] })));
+    await waitFor(() => expect(button('Nhận phản hồi Excel').disabled).toBe(false));
+    fireEvent.click(button('Nhận phản hồi Excel'));
+    const x = await import('xlsx');
+    const book = x.utils.book_new();
+    x.utils.book_append_sheet(book, x.utils.aoa_to_sheet([
+      ['Mã hàng', 'Mô tả', 'Đơn giá', 'SL', 'ĐVT', 'Thành tiền'],
+      ['002', 'Cáp điện', 100, 3, 'm', 280],
+    ]), 'Thiết bị');
+    const data = x.write(book, { type: 'array', bookType: 'xlsx' });
+    const file = { name: 'phan-hoi.xlsx', size: data.byteLength, arrayBuffer: async () => data };
+    fireEvent.change(screen.getByLabelText('Chọn tệp Excel'), { target: { files: [file] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Ghép cột cho riêng tệp này' }));
+    fireEvent.click(button('Đọc theo cột đã chọn'));
+    expect(screen.getByText('Thay đổi mã vật tư')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Nhận mã trên báo giá'));
+    fireEvent.click(screen.getByLabelText(/Tệp thiếu mã/));
+    expect(button('Lưu và tạo nháp mới').disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText(/Tôi xác nhận CRM tính lại/));
+    expect(button('Lưu và tạo nháp mới').disabled).toBe(false);
+  });
+
+  it('quản lý thấy trao đổi nội bộ, không sửa hàng loạt trên báo giá của Sales', async () => {
+    mockCrm = { ...mockCrm, capabilities: { ...WRITER, canApproveQuote: true, canWriteQuote: false }, currentUserId: 'u2' };
+    renderEditor(fixtureDetail(fixtureVersion({ lines: [fixtureLine()] })));
+    fireEvent.click(await screen.findByRole('button', { name: 'Trao đổi nội bộ' }));
+    expect(screen.queryByRole('button', { name: 'Sửa hàng loạt' })).toBeNull();
+    expect(button('Gửi đề xuất cho Sales').disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Trao đổi'), { target: { value: 'Khách còn vướng giá cáp' } });
+    expect(button('Gửi đề xuất cho Sales').disabled).toBe(false);
+  });
+
   it('xoá báo giá: người phụ trách thấy nút, hỏi lại, xoá xong về danh sách; người khác không thấy nút', async () => {
     mockCrm = { ...mockCrm, currentUserId: 'u1' };
     mockApi.deleteQuote.mockResolvedValue(undefined);
@@ -1008,6 +1108,88 @@ describe('NewQuoteScreen (P3C4-06)', () => {
     await screen.findByText('Mã báo giá đã tồn tại.');
     expect((screen.getByLabelText('Mã báo giá') as HTMLInputElement).value).toBe('BG-01');
     expect(onCreated).toHaveBeenCalledTimes(1);
+  });
+
+  it('chỉ có quyền báo giá thì không thấy tạo nhanh dự án', async () => {
+    mockApi.listCustomers.mockResolvedValue({ items: [fixtureCustomer({ id: CUSTOMER_ID })] });
+    render(<NewQuoteScreen onBack={jest.fn()} onCreated={jest.fn()} />);
+    fireEvent.click(await screen.findByText('chọn Công ty A'));
+    expect(screen.queryByRole('button', { name: 'Tạo nhanh dự án' })).toBeNull();
+  });
+
+  it('tạo nhanh đi từ hộp thoại sang màn đầy đủ, chỉ gửi tên dự án cùng lúc lưu báo giá', async () => {
+    mockCrm = { ...mockCrm, capabilities: { ...WRITER, canWriteOpportunity: true } };
+    mockApi.listCustomers.mockResolvedValue({ items: [fixtureCustomer({ id: CUSTOMER_ID })] });
+    mockApi.getCustomer.mockResolvedValue(fixtureCustomer({ id: CUSTOMER_ID }));
+    mockApi.createQuote.mockResolvedValue({ id: 'q1', code: 'BG01' });
+    const { unmount } = render(<CreateQuoteDialog onClose={jest.fn()} onCreated={jest.fn()} onOpenFull={jest.fn()} />);
+    expect(button('Tạo nhanh dự án').disabled).toBe(true);
+    fireEvent.click(await screen.findByText('chọn Công ty A'));
+    fireEvent.click(button('Tạo nhanh dự án'));
+    fireEvent.change(screen.getByLabelText(/^Tên báo giá/), { target: { value: 'Gói thiết bị' } });
+    fireEvent.change(screen.getByLabelText(/^Tên dự án mới/), { target: { value: '  ORI GARDEN  ' } });
+    fireEvent.click(button('Mở màn đầy đủ'));
+    unmount();
+    const onCreated = jest.fn();
+    render(<NewQuoteScreen customerId={CUSTOMER_ID} onBack={jest.fn()} onCreated={onCreated} />);
+    expect((screen.getByLabelText(/^Tên dự án mới/) as HTMLInputElement).value).toBe('  ORI GARDEN  ');
+    expect(mockApi.createQuote).not.toHaveBeenCalled();
+    fireEvent.click(button('Lưu'));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('q1'));
+    expect(mockApi.createQuote).toHaveBeenCalledWith(expect.objectContaining({
+      opportunityId: null, customerId: CUSTOMER_ID, newOpportunityName: 'ORI GARDEN', quoteName: 'Gói thiết bị',
+    }));
+  });
+
+  it('nhận diện trùng ở trang sau theo khách, dùng lại dự án đang mở và giữ nội dung báo giá', async () => {
+    mockCrm = { ...mockCrm, capabilities: { ...WRITER, canWriteOpportunity: true } };
+    mockApi.listCustomers.mockResolvedValue({ items: [fixtureCustomer({ id: CUSTOMER_ID })] });
+    mockApi.listOpportunities.mockResolvedValueOnce({ items: [] })
+      .mockResolvedValueOnce({ items: [], nextCursor: 'next' })
+      .mockResolvedValueOnce({ items: [
+        { id: 'o1', customerId: CUSTOMER_ID, name: 'Tòa Đông', stageInfo: { name: 'Đang báo giá', semantic: 'OPEN' } },
+        { id: 'o2', customerId: CUSTOMER_ID, name: 'Tòa Đông', stageInfo: { name: 'Đã thắng', semantic: 'WON' } },
+      ] });
+    mockApi.createQuote.mockResolvedValue({ id: 'q1', code: 'BG01' });
+    render(<NewQuoteScreen onBack={jest.fn()} onCreated={jest.fn()} />);
+    fireEvent.click(await screen.findByText('chọn Công ty A'));
+    fireEvent.click(button('Tạo nhanh dự án'));
+    fireEvent.change(screen.getByLabelText(/^Tên báo giá/), { target: { value: 'Thiết bị điện' } });
+    fireEvent.change(screen.getByLabelText(/^Tên dự án mới/), { target: { value: 'TOA    dong' } });
+    const reuse = await screen.findByRole('button', { name: 'Dùng dự án này' });
+    expect(mockApi.listOpportunities).toHaveBeenCalledWith(expect.objectContaining({ cursor: 'next', customerId: CUSTOMER_ID }));
+    fireEvent.click(button('Lưu'));
+    expect(mockApi.createQuote).not.toHaveBeenCalled();
+    fireEvent.click(reuse);
+    fireEvent.click(button('Lưu'));
+    await waitFor(() => expect(mockApi.createQuote).toHaveBeenCalledWith(expect.objectContaining({
+      opportunityId: 'o1', quoteName: 'Thiết bị điện', customerId: null,
+    })));
+    expect(mockApi.createQuote.mock.calls[0][0]).not.toHaveProperty('newOpportunityName');
+  });
+
+  it('sau xung đột tải lại gợi ý, có thể hủy tạo dự án để lập thẳng cho khách', async () => {
+    mockCrm = { ...mockCrm, capabilities: { ...WRITER, canWriteOpportunity: true } };
+    mockApi.listCustomers.mockResolvedValue({ items: [fixtureCustomer({ id: CUSTOMER_ID })] });
+    mockApi.createQuote.mockRejectedValueOnce({ code: 'OPPORTUNITY_NAME_EXISTS', message: 'Trùng dự án' })
+      .mockResolvedValueOnce({ id: 'q1', code: 'BG01' });
+    render(<NewQuoteScreen onBack={jest.fn()} onCreated={jest.fn()} />);
+    fireEvent.click(await screen.findByText('chọn Công ty A'));
+    fireEvent.click(button('Tạo nhanh dự án'));
+    fireEvent.change(screen.getByLabelText(/^Tên báo giá/), { target: { value: 'Vật tư' } });
+    fireEvent.click(button('Lưu'));
+    expect(mockApi.createQuote).not.toHaveBeenCalled();
+    mockApi.listOpportunities.mockResolvedValue({ items: [
+      { id: 'o3', customerId: CUSTOMER_ID, name: 'ORI', stageInfo: { name: 'Mới', semantic: 'OPEN' } },
+    ] });
+    fireEvent.change(screen.getByLabelText(/^Tên dự án mới/), { target: { value: 'ORI' } });
+    fireEvent.click(button('Lưu'));
+    expect(await screen.findByRole('button', { name: 'Dùng dự án này' })).toBeTruthy();
+    expect((screen.getByLabelText(/^Tên báo giá/) as HTMLInputElement).value).toBe('Vật tư');
+    fireEvent.click(button('Hủy tạo mới'));
+    fireEvent.click(button('Lưu'));
+    expect(mockApi.createQuote.mock.calls[1][0]).not.toHaveProperty('newOpportunityName');
+    expect(mockApi.createQuote.mock.calls[1][0]).toMatchObject({ customerId: CUSTOMER_ID, opportunityId: null });
   });
 
   it('TC-QW-28: bấm + khi chưa lưu thì lập báo giá rồi chuyển sang báo giá với chọn mặt hàng mở sẵn', async () => {
@@ -1657,6 +1839,62 @@ describe('Danh sách báo giá: Cần tôi duyệt (TC-TSK-16)', () => {
   });
 });
 
+
+describe('Danh sách báo giá đang theo dõi', () => {
+  beforeEach(() => {
+    mockApi.getMyTasks.mockResolvedValue(fixtureTaskList());
+  });
+
+  it('Quản lý xem phản hồi, lịch hẹn và hai mức giá, lọc theo Sales rồi xoá bộ lọc ngay trong Theo dõi nhóm', async () => {
+    mockCrm = { ...mockCrm, capabilities: { ...WRITER, canApproveQuote: true, canWriteQuote: false } };
+    const quote = {
+      ...fixtureDetail(),
+      quoteName: 'Báo giá thiết bị',
+      opportunityName: 'Gói điện',
+      currentVersion: 2,
+      totalAmount: 1800000,
+      tracking: {
+        latest: { signal: 'HELP', text: 'Cần nguồn nhập tốt hơn', nextAt: '2020-01-10T01:00:00Z' },
+        lastSent: { version: 1, total: 2000000 },
+        feedbackCount: 3,
+      },
+    };
+    mockApi.listQuotes.mockResolvedValue({ items: [quote], total: 1 });
+    const onOpen = jest.fn();
+    render(<QuotesPage onOpen={onOpen} onCreate={jest.fn()} />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Theo dõi nhóm' }));
+    const row = within(await screen.findByRole('row', { name: /Báo giá thiết bị/ }));
+    expect(row.getByText('Dự án · Gói điện')).toBeTruthy();
+    expect(row.getByText('Cần hỗ trợ')).toBeTruthy();
+    expect(row.getByText('Quá hẹn')).toBeTruthy();
+    expect(row.getByText('Excel · 3 khác biệt')).toBeTruthy();
+    expect(row.getByText('Phiên bản 1')).toBeTruthy();
+    expect(row.getByText('2.000.000')).toBeTruthy();
+    expect(row.getByText('1.800.000')).toBeTruthy();
+    fireEvent.click(row.getByText('Cần nguồn nhập tốt hơn'));
+    expect(onOpen).toHaveBeenCalledWith(quote.id);
+    fireEvent.click(button('chọn Có phản hồi Excel'));
+    fireEvent.click(button('chọn Nguyễn Văn An'));
+    await waitFor(() => expect(mockApi.listQuotes).toHaveBeenLastCalledWith(expect.objectContaining({ tracking: 'feedback', ownerUserId: 'u1' })));
+    fireEvent.click(button('Xoá bộ lọc'));
+    await waitFor(() => expect(mockApi.listQuotes).toHaveBeenLastCalledWith(expect.objectContaining({ tracking: 'open', ownerUserId: '', page: 1 })));
+  });
+
+  it('Sales thấy dữ liệu chưa cập nhật, không có bộ lọc người phụ trách khi đang theo dõi cá nhân', async () => {
+    mockApi.listQuotes.mockResolvedValue({ items: [fixtureDetail()], total: 1 });
+    render(<QuotesPage onOpen={jest.fn()} onCreate={jest.fn()} />);
+    expect(button('chọn Nguyễn Văn An')).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'Đang theo' }));
+    expect(await screen.findByText('Chưa cập nhật')).toBeTruthy();
+    expect(screen.getByText('Chưa gửi')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'chọn Nguyễn Văn An' })).toBeNull();
+    expect(screen.queryByRole('radio', { name: 'Theo dõi nhóm' })).toBeNull();
+    fireEvent.click(button('chọn Khả thi'));
+    fireEvent.click(screen.getByRole('radio', { name: 'Tất cả báo giá' }));
+    await waitFor(() => expect(mockApi.listQuotes).toHaveBeenLastCalledWith(expect.objectContaining({ tracking: undefined })));
+    expect(screen.queryByText('Chưa cập nhật')).toBeNull();
+  });
+});
 
 describe('Trường thêm nhanh và "Lưu dùng lại" trên màn báo giá', () => {
   const SAVED = [

@@ -208,7 +208,7 @@ export function QuoteSellerSection({
         <>
           <div className={styles.fieldGrid}>
             <Field label="Tổ chức" wide>
-              <SearchableSelect options={options} value={value.organizationId} placeholder={NO_ORGANIZATION_TEXT} clearable onChange={choose} />
+              <SearchableSelect options={options} height={38} value={value.organizationId} placeholder={NO_ORGANIZATION_TEXT} clearable onChange={choose} />
             </Field>
             {manual ? SELLER_MAIN_FIELDS.map((field) => input(field, field === 'name' || field === 'address')) : null}
             {manual && showMore ? SELLER_EXTRA_FIELDS.map((field) => input(field)) : null}

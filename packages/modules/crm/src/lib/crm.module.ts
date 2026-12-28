@@ -535,6 +535,7 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
         form: QuoteFormStore,
         organizations: SalesOrganizationStore,
         tasks: CrmTaskService,
+        opportunityPlanner: OpportunityService,
       ) =>
         new QuoteService(
           quotes,
@@ -551,6 +552,7 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
           form,
           organizations,
           tasks,
+          opportunityPlanner,
         ),
       inject: [
         CRM_QUOTE_STORE,
@@ -566,6 +568,7 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
         CRM_QUOTE_FORM_STORE,
         CRM_SALES_ORGANIZATION_STORE,
         CrmTaskService,
+        OpportunityService,
       ],
     },
     // Việc cần xử lý (phase 3, mục 17.4): chờ tôi duyệt, việc của tôi; hỏi Quy trình hồ sơ người xem xử lý được.

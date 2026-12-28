@@ -1,0 +1,249 @@
+.tools,
+.dialog {
+  min-width: 0;
+  width: 100%;
+  color: #1b304d;
+  display: grid;
+  gap: 12px;
+  font-size: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-column: 1 / -1;
+
+  small {
+    display: block;
+    color: #556982;
+    font-size: 13px;
+    line-height: 1.55;
+  }
+}
+
+.actions > button,
+.dialog > button,
+.dialog .flex > button,
+.dialog .sum > button,
+.dialog .grid > button,
+.dialog .entry button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  background: white;
+  border: 1px solid #cfdaea;
+  border-radius: 7px;
+  padding: 8px 12px;
+  color: #214875;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 500;
+  &:hover:not(:disabled) {
+    background: #edf5ff;
+    border-color: #a1bdeb;
+  }
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+}
+.tools {
+  background: #f5f9ff;
+  border: 1px solid #d9e6f8;
+  border-radius: 10px;
+  padding: 12px;
+}
+.actions,
+.flex,
+.sum {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.actions {
+  gap: 8px;
+  > button {
+    flex: 1 0 auto;
+    max-width: 100%;
+    padding: 6px 10px;
+    font-size: 13px;
+    min-height: 38px;
+    &:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
+  }
+}
+.sum {
+  justify-content: space-between;
+  gap: 6px;
+}
+.latest {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  max-height: 64px;
+  overflow: auto;
+  strong {
+    color: #1857ae;
+    margin-right: 8px;
+  }
+  span {
+    color: #954610;
+  }
+}
+.dialog {
+  .flex {
+    gap: 8px;
+
+    > div,
+    > input[type='file'] {
+      flex: 1 1 240px;
+      min-width: 0;
+    }
+
+    > input[type='search'] {
+      flex: 1 1 220px;
+      min-width: 0;
+    }
+
+    > button,
+    > input,
+    > label > input {
+      height: 38px;
+      box-sizing: border-box;
+    }
+
+    > label {
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    > label:has(input[type='datetime-local']) {
+      flex: 1 1 350px;
+
+      input {
+        flex: 1 1 220px;
+        min-width: 0;
+      }
+    }
+  }
+
+  .flex > label,
+  .warn,
+  .grid label {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 32px;
+  }
+  input:not([type='checkbox']):not([role='combobox']),
+  textarea {
+    font: inherit;
+    border: 1px solid #c7d4e4;
+    background: white;
+    border-radius: 7px;
+    max-width: 100%;
+    padding: 8px;
+    &:focus {
+      outline: 2px solid #aacbff;
+    }
+  }
+  .flex input[type='number'],
+  .grid input[type='number'] {
+    width: 108px;
+    text-align: right;
+  }
+  input[type='checkbox'] {
+    accent-color: #245ee8;
+  }
+  textarea {
+    width: 100%;
+    resize: vertical;
+  }
+  summary {
+    color: #2157ad;
+    cursor: pointer;
+    padding-block: 6px;
+    font-weight: 500;
+  }
+}
+.grid {
+  max-height: 46vh;
+  overflow: auto;
+  border: 1px solid #dce5ef;
+  border-radius: 9px;
+  table {
+    width: 100%;
+    min-width: 720px;
+    border-spacing: 0;
+    font-variant-numeric: tabular-nums;
+    text-align: left;
+  }
+  th,
+  td {
+    padding: 10px 12px;
+    border-bottom: 1px solid #e0e8f1;
+    vertical-align: middle;
+    line-height: 1.5;
+  }
+  th {
+    background: #f2f6fb;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    color: #4b607c;
+  }
+  tr:last-child td {
+    border-bottom: none;
+  }
+  tr:hover td {
+    background: #f7faff;
+  }
+  td:first-child {
+    min-width: 180px;
+    max-width: 285px;
+    overflow-wrap: anywhere;
+  }
+  label {
+    display: flex;
+    white-space: nowrap;
+  }
+
+  .editTable {
+    th:not(:first-child),
+    td:not(:first-child) {
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    input[type='number'] {
+      width: 100%;
+      min-width: 92px;
+      height: 38px;
+      box-sizing: border-box;
+      font-variant-numeric: tabular-nums;
+    }
+  }
+}
+.values {
+  display: grid;
+  gap: 2px;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.entry {
+  padding: 15px;
+  border: 1px solid #dae3ef;
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+  p {
+    margin: 8px 0;
+    white-space: pre-wrap;
+  }
+  .sum span {
+    font-size: 13px;
+    color: #61718a;
+  }
+}
+.warn {
+  color: #8d490d;
+  background: #fff5df;
+  border-radius: 8px;
+  padding: 10px;
+}

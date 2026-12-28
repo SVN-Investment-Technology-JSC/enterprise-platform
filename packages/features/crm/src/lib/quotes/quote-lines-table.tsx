@@ -8,7 +8,7 @@
  * Thêm / Hiệu chỉnh / Chèn / Xoá; `Enter` sửa, `Delete` xoá (có hỏi), mũi tên lên xuống chọn dòng; nút Sửa, Xoá ở cuối
  * dòng. Báo giá không còn Nháp: chỉ xem. Bảng chỉ phát sự kiện; gọi API vẫn do `QuoteEditor` làm.
  */
-import { PRICE_SOURCE_LABELS, isQuoteFreeLine, lineColumnAlign, quoteLineDeviceText, type QuoteLine, type QuoteLineCellValue, type QuoteLineColumn } from '@enterprise-platform/contracts-crm';
+import { PRICE_SOURCE_LABELS, isQuoteFreeLine, lineColumnAlign, quoteLineDeviceText, type QuoteLine, type QuoteLineCellValue, type QuoteLineColumn, type QuoteVersion } from '@enterprise-platform/contracts-crm';
 import { Columns3, Eye, ListPlus, Lock, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
   useLayoutEffect,
@@ -106,6 +106,7 @@ function tableColumns(
   onCell?: (line: QuoteLine, column: QuoteLineColumn, value: QuoteLineCellValue | null) => Promise<string | undefined>,
   busy = false,
   renderHandle?: (line: QuoteLine) => ReactNode,
+  priceParts?: QuoteVersion['priceParts'],
 ): DataColumn<QuoteLine>[] {
   const columns: DataColumn<QuoteLine>[] = [
     ...(renderHandle ? [handleColumn<QuoteLine>(renderHandle)] : []),
@@ -130,6 +131,9 @@ function tableColumns(
               </>
             )}
           </span>
+          {priceParts?.[row.id]?.code && priceParts[row.id].code !== row.materialCode && (
+            <span className={styles.lineDevice}>Mã báo giá {priceParts[row.id].code}</span>
+          )}
           {quoteLineDeviceText(row) ? <span className={styles.lineDevice}>{quoteLineDeviceText(row)}</span> : null}
         </span>
       ),
@@ -369,6 +373,7 @@ export function QuoteLinesTable({
   columnsPanel,
   taxByOrder = false,
   onCellChange,
+  priceParts,
   onManageColumns,
   onAddFree,
   onAdd,
@@ -382,6 +387,7 @@ export function QuoteLinesTable({
 }: {
   title: string;
   lines: readonly QuoteLine[];
+  priceParts?: QuoteVersion['priceParts'];
   /** Báo giá còn Nháp và người xem được sửa. */
   editable: boolean;
   busy?: boolean;
@@ -648,7 +654,7 @@ export function QuoteLinesTable({
             tableId={QUOTE_LINES_TABLE_ID}
             aria-label="Bảng dòng hàng"
             rowKey="id"
-            columns={tableColumns(editable, costHidden, onEdit, onView, setRemoving, lineColumns, hiddenColumns, lines, columnOrder, onCellChange, busy, canReorder ? renderHandle : undefined)}
+            columns={tableColumns(editable, costHidden, onEdit, onView, setRemoving, lineColumns, hiddenColumns, lines, columnOrder, onCellChange, busy, canReorder ? renderHandle : undefined, priceParts)}
             rows={lines}
             clientSort
             sort={sort}

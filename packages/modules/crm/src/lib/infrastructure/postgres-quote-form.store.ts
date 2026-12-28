@@ -8,6 +8,7 @@ import {
   type QuoteAdjustmentMode,
   type QuoteLinePickerColumn,
   type QuotePriceHistoryVisibility,
+  type QuoteExcelSettings,
   type QuoteSavedField,
   type QuoteTemplate,
   type QuoteType,
@@ -95,6 +96,36 @@ const TYPE_NAME_EXISTS = () => new CrmConflictError('QUOTE_TYPE_NAME_EXISTS', 'T
 
 export class PostgresQuoteFormStore implements QuoteFormStore {
   constructor(private readonly database: CrmDatabase) {}
+
+  async excelSettings(tenantId: string): Promise<QuoteExcelSettings> {
+    const pool = await this.database.pool(tenantId);
+    const result = await pool.query<QuoteExcelSettings>(
+      "SELECT version, value->'templates' AS templates FROM crm_schema.settings WHERE key = 'quote.excelTemplates'",
+    );
+    return result.rows[0] ?? { version: 0, templates: [] };
+  }
+
+  saveExcelSettings(tenantId: string, settings: QuoteExcelSettings, actorId: string): Promise<QuoteExcelSettings> {
+    return this.database.transaction(tenantId, async (client) => {
+      const value = JSON.stringify({ templates: settings.templates });
+      const result = settings.version === 0
+        ? await client.query<{ version: number }>(
+            "INSERT INTO crm_schema.settings (key, value, updated_by) VALUES ('quote.excelTemplates', $1::jsonb, $2) ON CONFLICT DO NOTHING RETURNING version",
+            [value, actorId],
+          )
+        : await client.query<{ version: number }>(
+            `UPDATE crm_schema.settings SET value = $1::jsonb, updated_by = $2, updated_at = now(), version = version + 1
+             WHERE key = 'quote.excelTemplates' AND version = $3 RETURNING version`,
+            [value, actorId, settings.version],
+          );
+      const version = result.rows[0]?.version;
+      if (!version) throw new CrmConflictError('EXCEL_TEMPLATE_CONFLICT', 'Cấu hình vừa thay đổi. Hãy tải lại trước khi sửa.');
+      await auditSetting(client, 'quote_excel_templates', '00000000-0000-0000-0000-000000000003', 'update', actorId, {
+        version, templates: settings.templates.map(({ id, name, active, isDefault }) => ({ id, name, active, isDefault })),
+      });
+      return { ...settings, version };
+    });
+  }
 
   // Mẫu báo giá ---------------------------------------------------------------
 

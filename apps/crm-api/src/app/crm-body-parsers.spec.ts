@@ -7,6 +7,11 @@ import { configureCrmBodyParsers, isQuoteLayoutUpload, isSalesOrganizationUpload
 
 @Controller('v1')
 class EchoController {
+  @Put('quote-excel-templates')
+  templates(@Body() body: { text?: string }) {
+    return { length: body?.text?.length ?? 0 };
+  }
+
   @Put('quote-templates/:id/layout')
   layout(@Param('id') id: string, @Body() body: { text?: string }) {
     return { id, length: body?.text?.length ?? 0 };
@@ -25,6 +30,11 @@ class EchoController {
   @Put('sales-organizations/:id')
   putOrganization(@Param('id') id: string, @Body() body: { text?: string }) {
     return { id, length: body?.text?.length ?? 0 };
+  }
+
+  @Post('quotes/:id/versions/:versionNo/changes')
+  changes(@Body() body: { text?: string }) {
+    return { length: body?.text?.length ?? 0 };
   }
 
   @Post('quotes')
@@ -57,6 +67,21 @@ describe('configureCrmBodyParsers', () => {
       headers: { 'content-type': 'application/json; charset=utf-8' },
       body: JSON.stringify({ text: 'x'.repeat(size) }),
     });
+
+  it('thay đổi hàng loạt chỉ nhận đến 2 MB, thông báo đúng nghiệp vụ', async () => {
+    const path = '/quotes/q1/versions/1/changes';
+    expect((await send('POST', path, 500_000)).status).toBe(201);
+    const res = await send('POST', path, 2_300_000);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toMatchObject({ code: 'QUOTE_CHANGES_TOO_LARGE' });
+  });
+
+  it('cấu hình Excel của tenant cho phép 1,5 MB và từ chối trên 2 MB', async () => {
+    expect((await send('PUT', '/quote-excel-templates', 1_500_000)).status).toBe(200);
+    const res = await send('PUT', '/quote-excel-templates', 2_300_000);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toMatchObject({ code: 'EXCEL_TEMPLATE_TOO_LARGE' });
+  });
 
   it('route lưu bố cục nhận thân ~1,5 MB', async () => {
     const response = await send('PUT', '/quote-templates/abc/layout', 1_500_000);

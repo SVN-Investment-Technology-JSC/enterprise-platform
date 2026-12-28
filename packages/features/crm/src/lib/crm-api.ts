@@ -1,6 +1,7 @@
 import {
   CRM_LIST_PAGE_SIZE,
   CRM_API_ROOT,
+  type QuoteExcelSettings,
   type Activity,
   type ActivityListQuery,
   type ChangeOpportunityStageRequest,
@@ -89,6 +90,9 @@ import type {
   QuoteDecisionRequest,
   QuoteDetail,
   QuoteListQuery,
+  QuoteChangesRequest,
+  QuoteReviewEntry,
+  QuoteNoteRequest,
   QuoteSummary,
   SaveApprovalBindingRequest,
   AddQuoteLinesRequest,
@@ -417,6 +421,11 @@ export const listQuotes = (query: QuoteListQuery) =>
 export const getQuote = (id: string, versionNo?: number) =>
   request<QuoteDetail>(`${quotePath(id)}${toQuery({ version: versionNo })}`, { cache: 'no-store' });
 export const createQuote = (body: CreateQuoteRequest) => send<QuoteDetail>('POST', '/quotes', body);
+export const quoteReviews = (id: string) => request<QuoteReviewEntry[]>(`${quotePath(id)}/reviews`, { cache: 'no-store' });
+export const postQuoteReview = (id: string, no: number, data: QuoteNoteRequest) =>
+  send<QuoteReviewEntry[]>('POST', `${quotePath(id, no)}/reviews`, data);
+export const applyQuoteChanges = (id: string, no: number, data: QuoteChangesRequest) =>
+  send<QuoteDetail>('POST', `${quotePath(id, no)}/changes`, data);
 export const updateQuoteVersion = (id: string, versionNo: number, body: UpdateQuoteVersionRequest) =>
   send<QuoteDetail>('PATCH', quotePath(id, versionNo), body);
 export const addQuoteLine = (id: string, versionNo: number, body: SaveQuoteLineRequest) =>
@@ -734,6 +743,9 @@ import type {
   SaveQuoteTemplateLayoutRequest,
   SaveSalesOrganizationRequest,
 } from '@enterprise-platform/contracts-crm';
+
+export const getQuoteExcelSettings = () => request<QuoteExcelSettings>('/quote-excel-templates', { cache: 'no-store' });
+export const saveQuoteExcelSettings = (body: QuoteExcelSettings) => send<QuoteExcelSettings>('PUT', '/quote-excel-templates', body);
 
 export const listQuoteTemplates = (includeInactive = false) =>
   request<QuoteTemplate[]>(`/quote-templates${toQuery({ includeInactive: includeInactive ? 'true' : undefined })}`, { cache: 'no-store' });

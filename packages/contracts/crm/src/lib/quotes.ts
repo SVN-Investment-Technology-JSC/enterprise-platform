@@ -5,6 +5,7 @@
  * Sửa phiên bản Đã duyệt, Đã gửi khách, Từ chối duyệt thì phiên bản đó chuyển
  * Đã thay thế và sinh phiên bản mới ở Nháp (mục 5.2 kế hoạch).
  */
+import type { QuotePriceParts, QuoteTracking } from './quote-review.js';
 import type { BusinessPlanDetail } from './business-plan.js';
 import type { AppliedDiscountPolicy, PriceSource, PricingStatus } from './pricing.js';
 import type { QuotePromotionSnapshot } from './promotions.js';
@@ -67,7 +68,7 @@ export const QUOTE_REVISABLE_STATUSES: readonly QuoteStatus[] = ['APPROVED', 'SE
 /** Số ngày hiệu lực mặc định của báo giá mới. */
 export const QUOTE_DEFAULT_VALIDITY_DAYS = 30;
 /** Số dòng tối đa của một phiên bản. */
-export const QUOTE_LINES_MAX = 200;
+export const QUOTE_LINES_MAX = 1000;
 
 /** Sự kiện outbox của báo giá (skill `erp-events`). */
 export const CRM_QUOTE_APPROVAL_REQUESTED = 'crm.quote.approval-requested';
@@ -237,6 +238,7 @@ export interface QuoteVersionSummary {
 }
 
 export interface QuoteVersion {
+  readonly priceParts?: Readonly<Record<string, QuotePriceParts>>;
   readonly id: string;
   readonly versionNo: number;
   readonly status: QuoteStatus;
@@ -288,6 +290,7 @@ export interface QuoteVersion {
 }
 
 export interface QuoteSummary {
+  readonly tracking?: QuoteTracking;
   readonly id: string;
   readonly code: string;
   readonly opportunityId: string | null;
@@ -415,6 +418,7 @@ export interface QuoteDetail extends QuoteSummary {
 }
 
 export interface QuoteListQuery {
+  readonly tracking?: 'open' | 'help' | 'likely' | 'feedback' | 'overdue';
   /**
    * Màn duyệt danh sách xin thêm bản ghi thấy nhờ phạm vi xem theo nhánh (chỉ xem). Ô chọn để gắn đối tượng không gửi
    * cờ này nên chỉ thấy bản ghi mình được ghi.
@@ -442,7 +446,9 @@ export interface CreateQuoteRequest {
   readonly priceListId?: string | null;
   /** Lập từ cơ hội: khách và người phụ trách lấy theo cơ hội. */
   readonly opportunityId?: string | null;
-  /** Lập thẳng cho khách (không qua cơ hội). */
+  /** Tạo dự án cùng lần lưu báo giá. Cần customerId, không dùng cùng opportunityId. */
+  readonly newOpportunityName?: string;
+  /** Lập thẳng cho khách hoặc tạo nhanh dự án cho khách. */
   readonly customerId?: string | null;
   readonly validUntil?: string | null;
   readonly note?: string | null;

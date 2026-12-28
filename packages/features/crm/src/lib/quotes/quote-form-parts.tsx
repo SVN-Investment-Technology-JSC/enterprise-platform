@@ -172,6 +172,7 @@ export function GeneralFields({
         <Field label="Mẫu báo giá">
           <SearchableSelect
             options={templateOptions(templates)}
+            height={38}
             value={value.templateId}
             placeholder="Mẫu mặc định"
             clearable={false}
@@ -182,6 +183,7 @@ export function GeneralFields({
       <Field label="Loại báo giá">
         <SearchableSelect
           options={types.map((item) => ({ value: item.id, label: item.name }))}
+          height={38}
           value={value.typeId}
           placeholder="Loại mặc định"
           clearable={false}
@@ -221,7 +223,7 @@ export function TemplatePicker({
         value={value}
         placeholder="Mẫu mặc định"
         clearable={false}
-        height={32}
+        height={34}
         onChange={onChange}
       />
     </label>
@@ -360,6 +362,7 @@ export function CustomFieldsEditor({
               />
             ) : field.fieldType === 'SELECT' ? (
               <SearchableSelect
+                height={38}
                 options={field.options.map((option) => ({ value: option, label: option }))}
                 value={text}
                 placeholder="Chọn giá trị"
@@ -456,6 +459,7 @@ export function FollowersPanel({ quoteId, editable }: { quoteId: string; editabl
       )}
       {editable ? (
         <PersonSelect
+          height={38}
           people={people.filter((person) => !taken.has(person.userId))}
           currentUserId={currentUserId}
           value={picked}
@@ -581,11 +585,12 @@ export function LinksPanel({ quoteId, editable }: { quoteId: string; editable: b
       {editable ? (
         <div className={local.linkForm}>
           <Field label="Loại đối tượng">
-            <SearchableSelect options={targetOptions} value={type ?? ''} placeholder="Chọn loại" onChange={(next) => setType((next || undefined) as QuoteLinkTargetType | undefined)} />
+            <SearchableSelect height={38} options={targetOptions} value={type ?? ''} placeholder="Chọn loại" onChange={(next) => setType((next || undefined) as QuoteLinkTargetType | undefined)} />
           </Field>
           <Field label="Đối tượng">
             <SearchableSelect
               options={[...options]}
+              height={38}
               value={target}
               placeholder={loading ? 'Đang tải…' : 'Tìm và chọn đối tượng'}
               disabled={!type}

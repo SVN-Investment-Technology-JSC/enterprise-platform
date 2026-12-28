@@ -4,24 +4,24 @@ import {
   CRM_ASSISTANT_ACTIONS,
   CRM_LIST_PAGE_SIZE,
   QUOTE_STATUS_LABELS,
+  QUOTE_SIGNALS,
+  type QuoteListQuery,
   type CreateQuoteRequest,
   type CustomFieldDefinition,
   type CustomerDetail,
-  type CustomerSummary,
-  type OpportunitySummary,
+  type QuoteSignal,
   type QuoteStatus,
   type QuoteSummary,
 } from '@enterprise-platform/contracts-crm';
 import { useAssistantSaved } from '@enterprise-platform/feature-module-shell';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { ExternalLink, FileText, Plus } from 'lucide-react';
+import { Clock3, ExternalLink, FileSpreadsheet, FileText, Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
-import { QuickAddCustomer, withCustomer, type CustomerRef } from '../components/quick-add-customer';
-import { SaleTargetFields } from '../components/sale-target-fields';
+import { CrmDialog, StatusPill } from '../components/crm-ui';
+import { QuoteTargetFields, useQuoteTarget, type QuoteTarget } from './quote-target';
 import { useDebounced } from '../components/use-debounced';
 import { usePagedList } from '../components/use-paged-list';
-import { createQuote, getCustomer, getOpportunity, listCustomers, listOpportunities, listQuotes } from '../crm-api';
+import { createQuote, getCustomer, listQuotes } from '../crm-api';
 import { buildQuoteLayoutData, quoteExportFileName } from '../quote-layout/quote-layout.data';
 import { openPickerAfterLoad } from './quote-editor';
 import { buildCustomFields, buildExtraFields, generalInfoError, quoteFormErrorMessage, type CustomFieldTexts, type ExtraRow } from './quote-form-edit.model';
@@ -55,6 +55,7 @@ import {
   Callout,
   Card,
   ChipGroup,
+  CodeCell,
   DataTable,
   DateCell,
   DetailHeader,
@@ -75,7 +76,10 @@ import {
   type SortState,
 } from '../ui';
 import local from './quote-workspace.module.scss';
+import listStyles from './quote-list.module.scss';
 import { TestinghubInboundBlock } from './testinghub-inbound-block';
+
+export { customerOptions } from './quote-target';
 
 /** Được lập, sửa báo giá (`crm.quote.write`). */
 export function useCanWriteQuote(): boolean {
@@ -83,7 +87,56 @@ export function useCanWriteQuote(): boolean {
   return capabilities.isTenantAdmin || capabilities.canWriteQuote;
 }
 
-type QuoteScope = 'all' | 'awaiting';
+type QuoteScope = 'all' | 'awaiting' | 'tracking';
+
+const SIGNAL_TONES = {
+  ACTIVE: 'neutral',
+  LIKELY: 'success',
+  HELP: 'warning',
+  ADVICE: 'info',
+  ANSWERED: 'success',
+} as const satisfies Record<QuoteSignal, string>;
+
+function TrackingCell({ tracking }: Pick<QuoteSummary, 'tracking'>) {
+  const state = tracking?.latest;
+  const overdue = !!state?.nextAt && Date.parse(state.nextAt) < Date.now();
+  return (
+    <div className={listStyles.stack}>
+      <div className={listStyles.signals}>
+        {state ? (
+          <StatusPill tone={SIGNAL_TONES[state.signal]}>{QUOTE_SIGNALS[state.signal]}</StatusPill>
+        ) : (
+          <span className={listStyles.muted}>Chưa cập nhật</span>
+        )}
+        {!!tracking?.feedbackCount && (
+          <span className={listStyles.feedback}>
+            <FileSpreadsheet size={14} aria-hidden />
+            Excel · {tracking.feedbackCount} khác biệt
+          </span>
+        )}
+      </div>
+      {state?.text && (
+        <span className={listStyles.note} title={state.text}>
+          {state.text}
+        </span>
+      )}
+      {state?.nextAt && (
+        <span className={overdue ? listStyles.overdue : listStyles.due}>
+          <Clock3 size={13} aria-hidden />
+          {overdue ? 'Quá hẹn' : 'Hẹn tiếp'} <DateCell value={state.nextAt} withTime />
+        </span>
+      )}
+    </div>
+  );
+}
+
+const FOLLOW_FILTERS = [
+  { value: 'open', label: 'Tất cả đang theo' },
+  { value: 'feedback', label: 'Có phản hồi Excel' },
+  { value: 'help', label: 'Cần hỗ trợ' },
+  { value: 'likely', label: 'Khả thi' },
+  { value: 'overdue', label: 'Quá hẹn' },
+];
 
 const SCOPE_OPTIONS = [
   { value: 'all' as const, label: 'Tất cả báo giá' },
@@ -110,8 +163,10 @@ export function QuotesPage({
   /** Sang hồ sơ Quy trình (spec thay được); mặc định `location.assign`. */
   onOpenProcedure?: (href: string) => void;
 }) {
-  const { people, currentUserId } = useCrm();
+  const { people, currentUserId, capabilities } = useCrm();
   const canWrite = useCanWriteQuote();
+  const manager = capabilities.canApproveQuote || capabilities.canManage || capabilities.isTenantAdmin;
+  const [track, setTrack] = useState<NonNullable<QuoteListQuery['tracking']>>('open');
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [ownerUserId, setOwnerUserId] = useState('');
@@ -126,56 +181,141 @@ export function QuotesPage({
     ownerUserId,
     // Chỉ gửi khi bật: `toQuery` đổi `false` thành chuỗi "false".
     awaitingMyApproval: awaitingMine || undefined,
+    tracking: scope === 'tracking' ? track : undefined,
     sort: toSortParam(sort),
   };
   const list = usePagedList(JSON.stringify({ ...query, pageSize }), pageSize, (page) => listQuotes({ ...query, includeBranch: true, page, limit: pageSize }));
   useAssistantSaved([CRM_ASSISTANT_ACTIONS.createQuote.key], list.reload);
+  const refreshList = useRef(list.reload);
+  useEffect(() => {
+    refreshList.current = list.reload;
+  });
+  useEffect(() => {
+    if (scope !== 'tracking') return;
+    const timer = setInterval(() => {
+      if (!document.hidden) refreshList.current();
+    }, 60000);
+    return () => clearInterval(timer);
+  }, [scope]);
 
-  const columns = useMemo<DataColumn<QuoteSummary>[]>(
-    () => [
+  const columns = useMemo<DataColumn<QuoteSummary>[]>(() => {
+    const owner: DataColumn<QuoteSummary> = {
+      title: scope === 'tracking' ? 'Sales' : 'Người phụ trách',
+      dataIndex: 'ownerUserId',
+      width: 218,
+      className: listStyles.owner,
+      render: (value: string) => <PersonById people={people} userId={value} />,
+    };
+    const updated: DataColumn<QuoteSummary> = {
+      title: 'Cập nhật',
+      dataIndex: 'updatedAt',
+      width: 156,
+      minWidth: 146,
+      render: (value: string) => <DateCell value={value} withTime />,
+    };
+    if (scope === 'tracking') {
+      return [
+        {
+          title: 'Báo giá / Khách hàng',
+          dataIndex: 'quoteName',
+          width: 272,
+          render: (_, row) => (
+            <div className={listStyles.stack}>
+              <PrimaryCell title={row.quoteName || row.opportunityName || 'Báo giá chưa đặt tên'} />
+              <TextCell value={row.customerName} />
+              {row.quoteName && row.opportunityName && row.opportunityName !== row.quoteName && (
+                <span className={listStyles.muted}>Dự án · {row.opportunityName}</span>
+              )}
+              <span className={listStyles.muted}>
+                <CodeCell value={row.code} /> · V{row.currentVersion}
+              </span>
+            </div>
+          ),
+        },
+        owner,
+        {
+          title: 'Theo dõi và hỗ trợ',
+          dataIndex: 'tracking',
+          width: 342,
+          minWidth: 216,
+          render: (_, row) => <TrackingCell tracking={row.tracking} />,
+        },
+        {
+          title: 'Lần gửi gần nhất',
+          key: 'sent',
+          sortKey: false,
+          width: 158,
+          minWidth: 138,
+          ...NUMERIC_COLUMN,
+          render: (_, row) => {
+            const sent = row.tracking?.lastSent;
+            return sent ? (
+              <div className={listStyles.amount}>
+                <span className={listStyles.muted}>Phiên bản {sent.version}</span>
+                <MoneyCell value={sent.total} />
+              </div>
+            ) : (
+              <span className={listStyles.muted}>Chưa gửi</span>
+            );
+          },
+        },
+        {
+          title: 'Bản hiện tại',
+          dataIndex: 'totalAmount',
+          width: 166,
+          minWidth: 152,
+          ...NUMERIC_COLUMN,
+          render: (_, row) => (
+            <div className={listStyles.amount}>
+              <StatusPill tone={QUOTE_STATUS_TONE[row.status]}>{QUOTE_STATUS_LABELS[row.status]}</StatusPill>
+              <MoneyCell value={row.totalAmount} />
+            </div>
+          ),
+        },
+        updated,
+      ];
+    }
+    return [
       // Không có cột mã báo giá: tên báo giá là ô chính (ô tìm kiếm vẫn tìm theo mã).
-      { title: 'Tên báo giá', dataIndex: 'quoteName', width: 280, render: (value: string | null) => <PrimaryCell title={value || 'Báo giá chưa đặt tên'} /> },
-      { title: 'Khách hàng', dataIndex: 'customerName', width: 240, render: (value: string) => <TextCell value={value} /> },
+      { title: 'Tên báo giá', dataIndex: 'quoteName', width: 254, render: (value: string | null) => <PrimaryCell title={value || 'Báo giá chưa đặt tên'} /> },
+      { title: 'Khách hàng', dataIndex: 'customerName', width: 194, render: (value: string) => <TextCell value={value} /> },
       { title: 'Dự án bán hàng', dataIndex: 'opportunityName', width: 200, render: (value: string | null) => <TextCell value={value} /> },
-      { title: 'Phiên bản', dataIndex: 'currentVersion', width: 100, ...NUMERIC_COLUMN, render: (value: number) => <span className={local.num}>v{value}</span> },
+      { title: 'Phiên bản', dataIndex: 'currentVersion', width: 114, ...NUMERIC_COLUMN, render: (value: number) => <span className={local.num}>V{value}</span> },
       {
         title: 'Trạng thái',
         dataIndex: 'status',
-        width: 150,
+        width: 152,
+        minWidth: 152,
         render: (value: QuoteStatus) => <StatusPill tone={QUOTE_STATUS_TONE[value]}>{QUOTE_STATUS_LABELS[value]}</StatusPill>,
       },
-      { title: 'Tổng cộng', dataIndex: 'totalAmount', width: 150, ...NUMERIC_COLUMN, render: (value: number) => <MoneyCell value={value} /> },
+      { title: 'Tổng cộng', dataIndex: 'totalAmount', width: 146, minWidth: 138, ...NUMERIC_COLUMN, render: (value: number) => <MoneyCell value={value} /> },
       {
         title: 'Hiệu lực đến',
         dataIndex: 'validUntil',
-        width: 130,
+        width: 136,
+        minWidth: 104,
         render: (value: string | null, row) => <DateCell value={value} overdue={isQuoteExpired(row, todayInVietnam())} />,
       },
-      {
-        title: 'Người phụ trách',
-        dataIndex: 'ownerUserId',
-        width: 190,
-        render: (value: string) => <PersonById people={people} userId={value} />,
-      },
-      { title: 'Cập nhật', dataIndex: 'updatedAt', width: 150, render: (value: string) => <DateCell value={value} withTime /> },
-    ],
-    [people],
-  );
+      owner,
+      updated,
+    ];
+  }, [people, scope]);
 
-  const filtered = Boolean(search || status || ownerUserId);
+  const filtered = Boolean(search || status || ownerUserId || (scope === 'tracking' && track !== 'open'));
   const resetFilters = () => {
     setSearch('');
     setStatus('');
     setOwnerUserId('');
+    setTrack('open');
   };
   const createButton = canWrite ? (
-    <button type="button" className={styles.buttonPrimary} onClick={onCreate}>
+    <button type="button" className={`${styles.buttonPrimary} ${listStyles.create}`} onClick={onCreate}>
       <Plus size={15} /> Lập báo giá
     </button>
   ) : null;
 
   return (
-    <div className={styles.page}>
+    <div className={`${styles.page} ${listStyles.page}`}>
       <PageHeader
         title="Báo giá"
         count={list.loading && !list.items.length ? undefined : list.total}
@@ -183,19 +323,60 @@ export function QuotesPage({
       />
       <AwaitingApprovalBlock onOpenQuote={onOpen} onOpenProcedure={onOpenProcedure} />
       {canWrite ? <TestinghubInboundBlock /> : null}
-      <Card flush aria-label="Danh sách báo giá">
+      <Card flush className={listStyles.card} aria-label="Danh sách báo giá">
         <FilterBar active={filtered} onReset={resetFilters}>
-          <ChipGroup<QuoteScope> aria-label="Phạm vi báo giá" options={SCOPE_OPTIONS} value={scope} onChange={setScope} />
-          <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo mã báo giá, tên khách…" aria-label="Tìm báo giá" />
-          <FilterItem>
-            <SearchableSelect options={labelOptions(QUOTE_STATUS_LABELS)} value={status} placeholder="Mọi trạng thái" clearable onChange={setStatus} />
-          </FilterItem>
-          <FilterItem wide>
-            <PersonSelect people={people} currentUserId={currentUserId} value={ownerUserId} placeholder="Mọi người phụ trách" onChange={setOwnerUserId} />
-          </FilterItem>
+          <ChipGroup<QuoteScope>
+            aria-label="Phạm vi báo giá"
+            options={canWrite || manager ? [...SCOPE_OPTIONS, { value: 'tracking', label: manager ? 'Theo dõi nhóm' : 'Đang theo' }] : SCOPE_OPTIONS}
+            value={scope}
+            onChange={(value) => {
+              setScope(value);
+              setSort(undefined);
+              resetFilters();
+            }}
+          />
+          <div className={listStyles.filters}>
+            <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo mã báo giá, tên khách…" aria-label="Tìm báo giá" />
+            {scope === 'tracking' && (
+              <FilterItem>
+                <SearchableSelect
+                  options={FOLLOW_FILTERS}
+                  value={track}
+                  placeholder="Tình hình theo dõi"
+                  height={38}
+                  clearable={false}
+                  searchInDropdown
+                  hideDropdownSearch
+                  onChange={(value) => setTrack(value as NonNullable<QuoteListQuery['tracking']>)}
+                />
+              </FilterItem>
+            )}
+            <FilterItem>
+              <SearchableSelect
+                options={labelOptions(QUOTE_STATUS_LABELS)}
+                value={status}
+                placeholder="Mọi trạng thái"
+                height={38}
+                clearable
+                onChange={setStatus}
+              />
+            </FilterItem>
+            {(scope !== 'tracking' || manager) && (
+              <FilterItem wide>
+                <PersonSelect
+                  people={people}
+                  currentUserId={currentUserId}
+                  value={ownerUserId}
+                  placeholder="Mọi người phụ trách"
+                  height={38}
+                  onChange={setOwnerUserId}
+                />
+              </FilterItem>
+            )}
+          </div>
         </FilterBar>
         <DataTable<QuoteSummary>
-          tableId={QUOTES_TABLE_ID}
+          tableId={scope === 'tracking' ? 'crm.quotes.tracking' : QUOTES_TABLE_ID}
           aria-label="Bảng báo giá"
           rowKey="id"
           columns={columns}
@@ -218,14 +399,16 @@ export function QuotesPage({
                     </button>
                   ),
                 }
-              : awaitingMine
-                ? { title: 'Không có báo giá nào đang chờ bạn duyệt' }
-                : {
-                    title: 'Chưa có báo giá nào',
-                    description: canWrite ? 'Lập báo giá đầu tiên cho khách hàng hoặc dự án bán hàng.' : undefined,
-                    icon: <FileText size={22} />,
-                    action: createButton ?? undefined,
-                  }
+              : scope === 'tracking'
+                ? { title: 'Chưa có báo giá đang theo dõi' }
+                : awaitingMine
+                  ? { title: 'Không có báo giá nào đang chờ bạn duyệt' }
+                  : {
+                      title: 'Chưa có báo giá nào',
+                      description: canWrite ? 'Lập báo giá đầu tiên cho khách hàng hoặc dự án bán hàng.' : undefined,
+                      icon: <FileText size={22} />,
+                      action: createButton ?? undefined,
+                    }
           }
           pagination={{ page: list.page, total: list.total, pageSize, onChange: list.goTo, onPageSizeChange: setPageSize }}
         />
@@ -235,9 +418,7 @@ export function QuotesPage({
 }
 
 /** Thông tin đang nhập của báo giá chưa có bản ghi (hộp thoại lập và màn lập mới dùng chung). */
-interface NewQuoteInput {
-  readonly opportunityId: string;
-  readonly customerId: string;
+interface NewQuoteInput extends QuoteTarget {
   readonly general: GeneralState;
   readonly note: string;
   readonly custom: CustomFieldTexts;
@@ -263,8 +444,13 @@ type NewQuoteCheck =
     };
 
 /** Kiểm và dựng thân `POST /quotes` (giữ đúng kiểm của hộp thoại lập báo giá phase 2). */
-function checkNewQuote(input: NewQuoteInput, fields: readonly CustomFieldDefinition[]): NewQuoteCheck {
-  const { general, opportunityId, customerId } = input;
+function checkNewQuote(input: NewQuoteInput, fields: readonly CustomFieldDefinition[], duplicate: boolean): NewQuoteCheck {
+  const { general, opportunityId, customerId, newOpportunityName } = input;
+  if (newOpportunityName !== undefined) {
+    if (!customerId) return { ok: false, error: 'Vui lòng chọn khách hàng để tạo dự án.' };
+    if (!newOpportunityName.trim()) return { ok: false, error: 'Vui lòng nhập tên dự án bán hàng.' };
+    if (duplicate) return { ok: false, error: 'Vui lòng dùng dự án đang mở hoặc nhập tên khác cho dự án mới.' };
+  }
   if (!opportunityId && !customerId) return { ok: false, error: 'Vui lòng chọn dự án bán hàng hoặc khách hàng.' };
   const invalid = generalInfoError({ name: general.name, code: general.code, requireCode: false });
   if (invalid) return { ok: false, error: invalid, nameError: invalid };
@@ -281,6 +467,7 @@ function checkNewQuote(input: NewQuoteInput, fields: readonly CustomFieldDefinit
     request: {
       opportunityId: opportunityId || null,
       customerId: opportunityId ? null : customerId,
+      ...(newOpportunityName !== undefined ? { newOpportunityName: newOpportunityName.trim() } : {}),
       validUntil: general.validUntil || null,
       note: input.note.trim() || null,
       code: general.code.trim() || null,
@@ -306,14 +493,6 @@ export function newQuoteHash(params: { customerId?: string; opportunityId?: stri
   else if (params.customerId) query.set('customerId', params.customerId);
   const text = query.toString();
   return text ? `new?${text}` : 'new';
-}
-
-/**
- * Lựa chọn khách hàng: mã khách để ở `description` vì `SearchableSelect` chỉ tìm theo nhãn, giá trị và mô tả
- * (không tìm theo `badge`), để gõ mã "QA-CRM-KH01" cũng ra khách.
- */
-export function customerOptions(customers: readonly Pick<CustomerSummary, 'id' | 'name' | 'code'>[]) {
-  return customers.map((item) => ({ value: item.id, label: item.name, description: item.code }));
 }
 
 const EMPTY_GENERAL: GeneralState = { code: '', name: '', quoteDate: '', validUntil: '', templateId: '', typeId: '' };
@@ -352,8 +531,9 @@ export function CreateQuoteDialog({
   /** Mở màn lập mới với hash đã dựng (`new?...`); mặc định đổi `location.hash` sang `#quotes/<hash>`. */
   onOpenFull?: (hash: string) => void;
 }) {
-  const [customerId, setCustomerId] = useState('');
-  const [opportunityId, setOpportunityId] = useState(fixedOpportunityId ?? '');
+  const target = useQuoteTarget(undefined, undefined, fixedOpportunityId);
+  const { value, setValue } = target;
+  const { opportunityId, customerId } = value;
   const lookups = useQuoteFormLookups();
   const [initialGeneral] = useState(newGeneral);
   const [general, setGeneral] = useState<GeneralState>(initialGeneral);
@@ -368,8 +548,9 @@ export function CreateQuoteDialog({
 
   useEffect(() => {
     if (!draft) return;
-    setCustomerId((current) => draft.customerId ?? current);
-    setOpportunityId((current) => draft.opportunityId ?? current);
+    if (!fixedOpportunityId && (draft.customerId !== undefined || draft.opportunityId !== undefined)) {
+      setValue({ customerId: draft.customerId ?? '', opportunityId: draft.opportunityId ?? '' });
+    }
     setNote((current) => draft.note ?? current);
     setGeneral((current) => ({
       ...current,
@@ -377,12 +558,12 @@ export function CreateQuoteDialog({
       quoteDate: draft.quoteDate ?? current.quoteDate,
       validUntil: draft.validUntil ?? current.validUntil,
     }));
-  }, [draft]);
+  }, [draft, fixedOpportunityId, setValue]);
 
   useDefaultTemplate(lookups, setGeneral);
 
   async function save() {
-    const checked = checkNewQuote({ opportunityId, customerId, general, note, custom, extra, extraExplicit }, lookups.fields);
+    const checked = checkNewQuote({ ...value, general, note, custom, extra, extraExplicit }, lookups.fields, target.matches.length > 0);
     if (!checked.ok) {
       setNameError(checked.nameError);
       return setError(checked.error);
@@ -392,9 +573,10 @@ export function CreateQuoteDialog({
     setError(undefined);
     try {
       const created = await createQuote(checked.request);
-      toast.success(`Đã lập báo giá ${created.code}.`);
+      toast.success(value.newOpportunityName ? `Đã tạo dự án và lập báo giá ${created.code}.` : `Đã lập báo giá ${created.code}.`);
       onCreated(created.id, created.code);
     } catch (cause) {
+      target.refreshOnConflict(cause);
       setError(quoteFormErrorMessage(cause, 'Không lập được báo giá.'));
     } finally {
       setSaving(false);
@@ -402,7 +584,7 @@ export function CreateQuoteDialog({
   }
 
   function openFull() {
-    fullScreenHandoff = { opportunityId, customerId, general, note, custom, extra, extraExplicit };
+    fullScreenHandoff = { ...value, general, note, custom, extra, extraExplicit };
     const hash = newQuoteHash({ opportunityId: opportunityId || undefined, customerId: customerId || undefined });
     onClose();
     if (onOpenFull) onOpenFull(hash);
@@ -440,14 +622,8 @@ export function CreateQuoteDialog({
       onSubmit={() => void save()}
     >
       {fixedOpportunityId ? null : (
-        <FormSection title="Báo giá cho">
-          <SaleTargetFields
-            openOnly
-            customerId={customerId}
-            opportunityId={opportunityId}
-            onCustomerChange={setCustomerId}
-            onOpportunityChange={setOpportunityId}
-          />
+        <FormSection title="Báo giá cho" columns={1}>
+          <QuoteTargetFields target={target} busy={saving} onEdit={() => setError(undefined)} />
         </FormSection>
       )}
       <FormSection title="Thông tin chung" columns={1}>
@@ -467,8 +643,6 @@ export function CreateQuoteDialog({
     </CrmDialog>
   );
 }
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const NEW_QUOTE_FORBIDDEN_TEXT = 'Bạn không có quyền lập báo giá.';
 
@@ -506,10 +680,8 @@ function NewQuoteForm({
   const { people, currentUserId } = useCrm();
   const lookups = useQuoteFormLookups();
   const [handoff] = useState(() => fullScreenHandoff);
-  const [customers, setCustomers] = useState<readonly CustomerRef[]>([]);
-  const [opportunities, setOpportunities] = useState<readonly OpportunitySummary[]>([]);
-  const [customerId, setCustomerId] = useState(handoff?.customerId ?? '');
-  const [opportunityId, setOpportunityId] = useState(handoff?.opportunityId ?? '');
+  const target = useQuoteTarget(handoff, { customerId: queryCustomerId, opportunityId: queryOpportunityId });
+  const { value, customers, effectiveCustomerId, opportunity } = target;
   const [general, setGeneral] = useState<GeneralState>(() => handoff?.general ?? newGeneral());
   // Ghi chú không còn ô nhập mặc định (chỉ nhận từ bản nháp của Trợ lý, nếu có).
   const [note] = useState(handoff?.note ?? '');
@@ -534,38 +706,8 @@ function NewQuoteForm({
   useLeaveGuard(touched && !saving);
 
   useEffect(() => {
-    listCustomers({ limit: 100 })
-      .then((page) => setCustomers((current) => mergeById(page.items, current)))
-      .catch(() => undefined);
-    listOpportunities({ limit: 100 })
-      .then((page) =>
-        setOpportunities((current) => mergeById(page.items.filter((item) => item.stage !== 'WON' && item.stage !== 'LOST'), current)),
-      )
-      .catch(() => undefined);
-  }, []);
-
-  useEffect(() => {
     fullScreenHandoff = undefined;
   }, []);
-
-  // Tham số trên đường dẫn: chỉ nhận id dạng uuid đọc được; sai hoặc không có thì bỏ qua, không báo lỗi trang.
-  useEffect(() => {
-    if (queryOpportunityId && UUID_PATTERN.test(queryOpportunityId)) {
-      getOpportunity(queryOpportunityId)
-        .then((found) => {
-          setOpportunities((current) => mergeById(current, [found]));
-          setOpportunityId(found.id);
-        })
-        .catch(() => undefined);
-    } else if (queryCustomerId && UUID_PATTERN.test(queryCustomerId)) {
-      getCustomer(queryCustomerId)
-        .then((found) => {
-          setCustomers((current) => mergeById(current, [found]));
-          setCustomerId(found.id);
-        })
-        .catch(() => undefined);
-    }
-  }, [queryCustomerId, queryOpportunityId]);
 
   useDefaultTemplate(lookups, setGeneral);
 
@@ -579,8 +721,6 @@ function NewQuoteForm({
     });
   }, [organizationsLoaded, organizations]);
 
-  const opportunity = opportunities.find((item) => item.id === opportunityId);
-  const effectiveCustomerId = opportunityId ? (opportunity?.customerId ?? '') : customerId;
   useEffect(() => {
     if (!effectiveCustomerId) {
       setCustomer(null);
@@ -596,8 +736,8 @@ function NewQuoteForm({
   }, [effectiveCustomerId]);
 
   const input = useMemo<NewQuoteInput>(
-    () => ({ opportunityId, customerId, general, note, custom, extra, extraExplicit, seller, priceListId }),
-    [opportunityId, customerId, general, note, custom, extra, extraExplicit, seller, priceListId],
+    () => ({ ...value, general, note, custom, extra, extraExplicit, seller, priceListId }),
+    [value, general, note, custom, extra, extraExplicit, seller, priceListId],
   );
   const previewInput = useDebounced(input, 300);
   const chosenOrganization = useSalesOrganization(previewInput.seller ? organizationIdOf(previewInput.seller) : null);
@@ -613,7 +753,7 @@ function NewQuoteForm({
       customFields: built.ok ? built.values : {},
       extraFields: builtExtra.ok ? builtExtra.fields : [],
       customer: shownCustomer,
-      opportunity: opportunity ? { id: opportunity.id, name: opportunity.name } : null,
+      opportunity: opportunity ?? (previewInput.newOpportunityName?.trim() ? { id: '', name: previewInput.newOpportunityName.trim() } : null),
       priceList: priceLists.find((item) => item.id === previewInput.priceListId) ?? null,
       ownerUserId: opportunity?.ownerUserId ?? currentUserId ?? '',
       templates,
@@ -636,7 +776,7 @@ function NewQuoteForm({
   /** Lập báo giá; `pickSearch` có giá trị (kể cả chuỗi rỗng) là bấm + ở dòng hàng: mở chọn mặt hàng sau khi lập. */
   async function create(pickSearch?: string) {
     if (creating.current) return;
-    const checked = checkNewQuote(input, lookups.fields);
+    const checked = checkNewQuote(input, lookups.fields, target.matches.length > 0);
     if (!checked.ok) {
       setNameError(checked.nameError);
       setSellerFieldErrors(checked.sellerErrors ?? {});
@@ -650,10 +790,11 @@ function NewQuoteForm({
     setSaving(true);
     try {
       const created = await createQuote(checked.request);
-      toast.success(`Đã lập báo giá ${created.code}.`);
+      toast.success(value.newOpportunityName ? `Đã tạo dự án và lập báo giá ${created.code}.` : `Đã lập báo giá ${created.code}.`);
       if (pickSearch !== undefined) openPickerAfterLoad(created.id, pickSearch);
       onCreated(created.id);
     } catch (cause) {
+      target.refreshOnConflict(cause);
       setSellerFieldErrors(sellerFieldErrorsOf(cause));
       setError(quoteFormErrorMessage(cause, 'Không lập được báo giá.'));
       toast.error(quoteFormErrorMessage(cause, 'Không lập được báo giá.'));
@@ -693,34 +834,15 @@ function NewQuoteForm({
             {error}
           </Callout>
         ) : null}
-        <FormSection title="Báo giá cho">
-          <Field label="Dự án bán hàng">
-            <SearchableSelect
-              options={opportunities.map((item) => ({ value: item.id, label: item.name, description: item.customerName }))}
-              value={opportunityId}
-              placeholder="Không gắn dự án bán hàng"
-              clearable
-              onChange={change(setOpportunityId)}
-            />
-          </Field>
-          <Field label="Báo giá đến (khách hàng)" required={!opportunityId}>
-            <QuickAddCustomer
-              disabled={Boolean(opportunityId)}
-              onChosen={(created) => {
-                setCustomers((current) => withCustomer(current, created));
-                change(setCustomerId)(created.id);
-              }}
-            >
-              <SearchableSelect
-                options={customerOptions(customers)}
-                value={opportunityId ? (opportunity?.customerId ?? '') : customerId}
-                placeholder={opportunityId ? (opportunity?.customerName ?? 'Theo dự án bán hàng') : 'Chọn khách hàng'}
-                disabled={Boolean(opportunityId)}
-                clearable
-                onChange={change(setCustomerId)}
-              />
-            </QuickAddCustomer>
-          </Field>
+        <FormSection title="Báo giá cho" columns={1}>
+          <QuoteTargetFields
+            target={target}
+            busy={saving}
+            onEdit={() => {
+              setTouched(true);
+              setError(undefined);
+            }}
+          />
         </FormSection>
         <FormSection title="Nội dung báo giá" columns={1}>
           <GeneralFields
@@ -795,10 +917,4 @@ function NewQuoteForm({
       }
     />
   );
-}
-
-/** Gộp hai danh sách theo id, giữ thứ tự danh sách đầu. */
-function mergeById<T extends { readonly id: string }>(first: readonly T[], second: readonly T[]): T[] {
-  const seen = new Set(first.map((item) => item.id));
-  return [...first, ...second.filter((item) => !seen.has(item.id))];
 }

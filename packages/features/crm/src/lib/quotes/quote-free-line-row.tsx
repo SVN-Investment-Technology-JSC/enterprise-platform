@@ -125,19 +125,19 @@ export function QuoteFreeLineRow({
           ))}
         </datalist>
       </label>
-      <label className={`${local.freeField} ${local.freeShort}`}>
+      <label className={local.freeField}>
         <span>ĐVT</span>
         <input className={styles.input} data-free="unit" value={text.unit} maxLength={50} placeholder="Gói" onChange={(event) => set({ unit: event.target.value })} />
       </label>
-      <label className={`${local.freeField} ${local.freeShort}`}>
+      <label className={local.freeField}>
         <span>Số lượng</span>
         <VnNumberInput className={styles.input} data-free="quantity" maxDecimals={3} value={text.quantity} onChange={(value) => set({ quantity: value })} />
       </label>
-      <label className={`${local.freeField} ${local.freeMoney}`}>
+      <label className={local.freeField}>
         <span>Đơn giá</span>
         <VnNumberInput className={styles.input} data-free="price" maxDecimals={0} value={text.price} placeholder="0" onChange={(value) => set({ price: value })} />
       </label>
-      <label className={`${local.freeField} ${local.freeShort}`}>
+      <label className={local.freeField}>
         <span>VAT (%)</span>
         <VnNumberInput
           className={styles.input}

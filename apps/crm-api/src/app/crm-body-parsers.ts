@@ -30,9 +30,18 @@ export function isSalesOrganizationUpload(request: IncomingMessage): boolean {
   );
 }
 
+function isQuoteChanges(request: IncomingMessage): boolean {
+  return request.method === 'POST' && /^\/api\/crm\/v1\/quotes\/[^/?#]+\/versions\/\d+\/changes\/?$/.test(pathOf(request));
+}
+
+function isQuoteExcelUpload(request: IncomingMessage): boolean {
+  return request.method === 'PUT' && /^\/api\/crm\/v1\/quote-excel-templates\/?$/.test(pathOf(request));
+}
+
 /** Route được nhận thân JSON tới 2 MB. */
 export function isLargeJsonUpload(request: IncomingMessage): boolean {
-  return isQuoteLayoutUpload(request) || isSalesOrganizationUpload(request);
+  return isQuoteExcelUpload(request) ||
+    isQuoteChanges(request) || isQuoteLayoutUpload(request) || isSalesOrganizationUpload(request);
 }
 
 /** Cùng loại nội dung mà parser JSON mặc định nhận (`application/json`, có hoặc không có `charset`). */
@@ -65,7 +74,11 @@ export function configureCrmBodyParsers(app: NestExpressApplication): void {
     response.setHeader('content-type', 'application/json; charset=utf-8');
     response.end(
       JSON.stringify(
-        isQuoteLayoutUpload(request)
+        isQuoteChanges(request)
+          ? { statusCode: 413, code: 'QUOTE_CHANGES_TOO_LARGE', message: 'Dữ liệu thay đổi vượt 2 MB. Hãy giảm số dòng hoặc độ dài nội dung.' }
+          : isQuoteExcelUpload(request)
+          ? { statusCode: 413, code: 'EXCEL_TEMPLATE_TOO_LARGE', message: 'Cấu hình mẫu Excel quá lớn. Hãy giảm số mẫu hoặc vùng tiêu đề.' }
+          : isQuoteLayoutUpload(request)
           ? {
               statusCode: 413,
               code: 'LAYOUT_TOO_LARGE',

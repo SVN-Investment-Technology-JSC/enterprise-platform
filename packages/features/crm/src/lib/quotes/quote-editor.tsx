@@ -1,5 +1,7 @@
 'use client';
 
+import { QuoteReviewTools } from './quote-review-tools';
+
 import {
   QUOTE_STATUS_LABELS,
   type CustomerDetail,
@@ -911,6 +913,10 @@ export function QuoteEditor({
 
   const left = (
     <>
+      {isCurrent && !detail.readOnly && detail.external?.origin !== 'EXTERNAL' ? (
+        <QuoteReviewTools key={detail.id} detail={detail} busy={busy} dirty={dirty} editable={editable}
+          sent={version.status==='SENT' && actions.includes('revise')} run={run} />
+      ) : null}
       <ApprovalCheckCallout detail={detail} />
       <TestinghubErrorCallout link={detail.external} />
       {conversion}
@@ -930,6 +936,7 @@ export function QuoteEditor({
       <QuoteLinesTable
         title={`Dòng hàng · phiên bản ${version.versionNo}`}
         lines={lineOrder ? linesInOrder(version.lines, lineOrder) : version.lines}
+        priceParts={version.priceParts}
         costHidden={Boolean(version.costHidden)}
         editable={editable}
         busy={busy}
