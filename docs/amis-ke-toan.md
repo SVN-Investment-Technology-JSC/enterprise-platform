@@ -5,7 +5,7 @@ trước, không đọc, không ghi, không gọi ra ngoài.
 
 Nhánh `feat/amis-ke-toan`. Tài liệu API gốc của MISA: <https://developer.misa.vn/products-openapi/AMISKT> (trang dựng bằng JavaScript;
 toàn bộ nội dung lấy được dạng JSON ở `https://developer.misa.vn/backend/api/products/docs/AMISKT`). Phần API ERP dùng tới được tóm ở
-[amis-ke-toan-api.md](amis-ke-toan-api.md).
+[amis-ke-toan-api.md](amis-ke-toan-api.md). Triển khai, cấu hình, xử lý sự cố, bàn giao: [amis-ke-toan-trien-khai.md](amis-ke-toan-trien-khai.md).
 
 ## 1. Bối cảnh và quyết định
 
@@ -23,6 +23,7 @@ toàn bộ nội dung lấy được dạng JSON ở `https://developer.misa.vn/
 | 1. Nền + `pull` | Cấu hình Super admin (Client ID), bật theo công ty, kết nối (mã kết nối, kiểm tra), lấy danh mục (vật tư, kho, đơn vị, đối tượng) và tồn kho về ERP định kỳ, **bảng đối chiếu mã** ERP ↔ AMIS, xem **tồn kho AMIS** trong Kho. | Đang làm trên nhánh này |
 | 2. `push` | Phiếu kho ERP (nhập mua, nhập khác, xuất, chuyển kho, kiểm kê) duyệt xong tự đẩy lên AMIS; trạng thái trên phiếu (Đang gửi / Đã lập + số chứng từ AMIS / Lỗi, Gửi lại); khoá sửa phiếu đã lập; tài khoản kế toán mặc định theo loại phiếu, nhóm hàng. | Thiết kế ở mục 8, chưa làm |
 | 3. Callback | Nhận kết quả MISA gọi về (HMAC-SHA256, khoá là Client ID) thay vì hỏi trạng thái định kỳ. | Tuỳ chọn, mục 8.5 |
+| Tuỳ chọn | Khởi tạo kho ERP từ AMIS (vật tư, kho theo mã AMIS + phiếu tồn đầu kỳ tại ngày chốt) khi công ty chuyển sang nhập trên ERP. Không có lịch sử từng phiếu. | Chưa làm, chỉ khi công ty quyết định |
 
 ## 3. Kiến trúc
 
@@ -55,10 +56,10 @@ worker (mỗi 5 phút/tenant) ──POST v1/internal/amis/tick (service token, x
 Bật cho từng công ty: tính năng **Kết nối AMIS Kế toán** (`feature.amis_accounting`, nhóm Tích hợp, phân hệ Kho) ở Khách hàng (ghi đè)
 hoặc Gói dịch vụ. **Mặc định tắt.** Platform không trả lời được thì coi là tắt.
 
-### 4.2 Công ty (Kho / Cài đặt / Kết nối AMIS Kế toán)
+### 4.2 Công ty (Kho / AMIS Kế toán)
 
 Chỉ hiện khi: tính năng bật cho công ty **và** Super admin đã đặt Client ID **và** máy chủ có `AMIS_SECRET_KEY`.
-Sửa cần `inventory.manage`; xem cần `inventory.read`. **Không thêm quyền mới.**
+Mục **Kho / AMIS Kế toán**. Sửa cần `inventory.manage`; xem cần `inventory.read`. **Không thêm quyền mới.**
 
 | Ô | Ý nghĩa |
 |---|---|
@@ -163,8 +164,12 @@ Dùng lại `INTERNAL_SERVICE_TOKEN`, `PLATFORM_TENANT_LIMITS_URL` (inventory-ap
 
 ## 10. Giao diện
 
-- **Super admin**: nhóm Dữ liệu & Tích hợp, mục **AMIS Kế toán** (`/platform/amis`). Chỉ web.
-- **Kho / Cài đặt**: thẻ **Kết nối AMIS Kế toán** (chỉ khi `status.available`), ba phần: Kết nối · Đối chiếu danh mục · Tồn kho AMIS.
+- **Super admin**: nhóm Dữ liệu & Tích hợp, mục **AMIS Kế toán** (`/platform/amis`), icon slot `nav.amis`, tìm nhanh theo "misa",
+  "amis", "ke toan". Chỉ web.
+- **Kho**: mục menu **AMIS Kế toán** (nhóm Quản trị, hash `#amis`, icon slot `sidebar.inventory.amis`), **chỉ hiện khi
+  `status.available`**; ba phần: Kết nối · Đối chiếu mã · Tồn kho AMIS. Bảng dùng `DataTable` chuẩn của Kho (sắp xếp, kéo cột, xuống
+  dòng, phân trang). Không đưa vào ô Tìm nhanh của Portal (`module-sections.ts`) vì mục chỉ hiện ở công ty đã bật (cùng quy ước với Kho NAS).
+- Nhãn ngắn, không câu giải thích trên màn; hướng dẫn nằm ở tài liệu triển khai.
 - Di động và trợ lý máy tính: giai đoạn 1 không có màn riêng (cấu hình chỉ làm trên web). Khi có `push`, trạng thái AMIS trên phiếu kho
   phải hiện cả trên mobile (dùng chung trường trong API phiếu kho).
 

@@ -295,7 +295,7 @@ export const LIMIT_FEATURES: readonly FeatureDefinition[] = [
   {
     key: 'feature.amis_accounting',
     label: 'Kết nối AMIS Kế toán',
-    description: 'Kho nối với MISA AMIS Kế toán qua Open API: lấy danh mục và tồn kho từ AMIS, đối chiếu mã hàng, mã kho. Mặc định tắt.',
+    description: 'Kho lấy danh mục, tồn kho từ MISA AMIS Kế toán. Mặc định tắt.',
     group: 'integration',
     moduleKey: 'inventory',
     enforced: true,
