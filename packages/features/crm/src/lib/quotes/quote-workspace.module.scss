@@ -1098,6 +1098,10 @@ button.fileMain {
     grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1.6fr);
     align-items: start;
 
+    .fieldValue {
+      grid-column: 3;
+    }
+
     .fieldTools {
       grid-column: 2 / -1;
     }
