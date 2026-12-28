@@ -55,6 +55,8 @@ export interface ScreenRiskClassification {
   readonly risk: ScreenRiskLevel;
   readonly label: string;
   readonly reason?: string;
+  /** Loại phần tử tự nói lên tác dụng (liên kết, thẻ, nút mở menu): khỏi dò chữ, khỏi hỏi Jev. */
+  readonly settled?: true;
 }
 
 export const DEFAULT_SCREEN_AGENT_CONFIG: ScreenAgentServerConfig = {

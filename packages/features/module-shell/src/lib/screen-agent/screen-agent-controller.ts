@@ -646,7 +646,7 @@ export class ErpScreenAgent {
             next.risk.label === risk.label && JSON.stringify(describeControl(next.target, action)) === JSON.stringify(control);
         };
         const changed = 'Bị chặn: Màn hình đã thay đổi, cần xác định lại phần tử.';
-        const review = config.jev_risk ? await this.reviewControl(runId, currentStep, page, control, signal) : 'fallback';
+        const review = config.jev_risk && !('settled' in risk && risk.settled) ? await this.reviewControl(runId, currentStep, page, control, signal) : 'fallback';
         if (config.jev_risk && !unchanged()) return changed;
         const classification = applyJevRisk(risk, target, review);
         if (classification.decision !== 'confirm') return null;

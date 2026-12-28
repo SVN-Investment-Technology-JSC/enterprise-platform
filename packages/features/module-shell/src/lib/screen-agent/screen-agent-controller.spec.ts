@@ -219,6 +219,11 @@ describe('ErpScreenAgent', () => {
     expect(window.sessionStorage.getItem(PENDING_RUN_KEY)).toBeNull();
   });
 
+  /** Đầu phiên còn tải danh sách trang, nên trả lời theo địa chỉ chứ không theo thứ tự gọi. */
+  const answerRisk = (reply: () => Response) =>
+    mockAuthFetch.mockImplementation(async (url: string) => (url.endsWith('/risk') ? reply() : makeJsonResponse({ ok: true })));
+  const riskCalls = () => mockAuthFetch.mock.calls.filter(([url]) => String(url).endsWith('/risk'));
+
   it.each([
     ['<button type="button">Lập báo giá</button>', 'safe', false],
     ['<button type="submit">Lập báo giá</button>', 'safe', true],
@@ -240,15 +245,19 @@ describe('ErpScreenAgent', () => {
     document.body.innerHTML = html;
     const confirm = jest.fn(async () => false);
     const agent = new ErpScreenAgent({ config: createServerConfig({ jev_risk: true }), onConfirmRequest: confirm });
-    mockAuthFetch.mockResolvedValueOnce(makeJsonResponse({ decision }));
+    answerRisk(() => makeJsonResponse({ decision }));
     mockExecuteHandler = async (core) => {
       core.pageController.selectorMap.set(1, { ref: document.body.firstElementChild as HTMLElement });
       await core.config.customTools?.['click_element_by_index']?.execute({ index: 1 }, { signal: core.abortController.signal });
       return { success: true, data: 'Xong', history: [] };
     };
     const result = await agent.run('r-jev', 'Xem báo giá');
-    expect(mockAuthFetch.mock.calls[0][0]).toBe('/api/assistant/v1/screen-agent/runs/r-jev/risk');
-    expect(JSON.parse(mockAuthFetch.mock.calls[0][1].body)).toMatchObject({ action: 'click', page: '/modules/crm', step: 1 });
+    if (/role="tab"|<a /.test(html)) {
+      expect(riskCalls()).toEqual([]); // thẻ và liên kết chỉ mở chỗ khác, khỏi hỏi Jev
+    } else {
+      expect(riskCalls()[0][0]).toBe('/api/assistant/v1/screen-agent/runs/r-jev/risk');
+      expect(JSON.parse(riskCalls()[0][1].body)).toMatchObject({ action: 'click', page: '/modules/crm', step: 1 });
+    }
     expect(confirm).toHaveBeenCalledTimes(mustConfirm ? 1 : 0);
     expect(result.status).toBe(mustConfirm ? 'stopped' : 'completed');
     expect(mockControllerInstances[0].clickElement).toHaveBeenCalledTimes(mustConfirm ? 0 : 1);
@@ -257,7 +266,7 @@ describe('ErpScreenAgent', () => {
   it('không bấm nếu nút đổi trong lúc đợi Jev', async () => {
     document.body.innerHTML = '<button>Tạo báo giá</button>';
     const button = document.querySelector('button') as HTMLButtonElement;
-    mockAuthFetch.mockImplementationOnce(async () => {
+    answerRisk(() => {
       button.textContent = 'Xóa';
       return makeJsonResponse({ decision: 'safe' });
     });
@@ -276,7 +285,7 @@ describe('ErpScreenAgent', () => {
 
   it.each(['input_text', 'select_dropdown_option'])('xét %s mà không gửi giá trị ô nhập', async (toolName) => {
     document.body.innerHTML = '<form><input aria-label="Trạng thái" value="giá trị riêng" /></form>';
-    mockAuthFetch.mockResolvedValueOnce(makeJsonResponse({ decision: 'confirm' }));
+    answerRisk(() => makeJsonResponse({ decision: 'confirm' }));
     const confirm = jest.fn(async () => false);
     mockExecuteHandler = async (core) => {
       core.pageController.selectorMap.set(1, { ref: document.querySelector('input') as HTMLInputElement });
@@ -285,7 +294,7 @@ describe('ErpScreenAgent', () => {
     };
     const agent = new ErpScreenAgent({ config: createServerConfig({ jev_risk: true }), onConfirmRequest: confirm });
     const result = await agent.run('r-2', 'Đổi trạng thái');
-    const body = mockAuthFetch.mock.calls[0][1].body;
+    const body = riskCalls()[0][1].body;
     expect(JSON.parse(body)).toMatchObject({ label: 'Trạng thái', area: 'form', kind: 'field' });
     expect(body).not.toMatch(/giá trị riêng|dữ liệu mới/);
     expect(result.status).toBe('stopped');
