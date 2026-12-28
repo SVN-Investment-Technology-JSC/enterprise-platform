@@ -305,8 +305,7 @@ pub fn kind_of(link: &str) -> (&'static str, &'static str) {
         (_, "/calendar") => ("calendar", "Lịch"),
         (_, "/reports") => ("report", "Báo cáo"),
         (_, "/mail") => ("mail", "Thư"),
-        // Khách hàng (SVN Connect, ứng dụng lõi `/customers`): khác "Khách hàng" của phân hệ Kinh doanh (`crm`).
-        (_, "/customers") => ("connect", "Khách hàng (Connect)"),
+        // Khách hàng (ERP Connect): `/customers` cũ đã thành tab Chat (`target_from_link` bắt trước), loại "connect" giữ cho thông báo cũ đã lưu.
         _ if path.starts_with("/procedures/") => ("procedure", "Quy trình"),
         _ => ("other", "Khác"),
     }
@@ -526,9 +525,6 @@ mod tests {
             ("/reports?edit=new".to_owned(), "/reports?edit=new&desktop=1".to_owned()),
             // Mail (ứng dụng lõi): thông báo thư mới `core.mail.received` mở đúng thư trong hộp thư đó.
             (format!("/mail?account={ID}&uid=42"), format!("/mail?account={ID}&uid=42&desktop=1")),
-            // Khách hàng (SVN Connect, ứng dụng lõi): liên kết thông báo của web (`connectStaffWebLink`) mở đúng hội thoại với khách.
-            (format!("/customers?conversation={ID}"), format!("/customers?conversation={ID}&desktop=1")),
-            ("/customers?view=waiting".to_owned(), "/customers?view=waiting&desktop=1".to_owned()),
             // Liên kết trong chuông của các phân hệ (báo giá, hợp đồng, đơn hàng, công văn, quyết định/phụ lục nhân sự, điều động...).
             (format!("/modules/crm#quotes/{ID}"), format!("/modules/crm?desktop=1#quotes/{ID}")),
             (format!("/modules/crm#contracts/{ID}"), format!("/modules/crm?desktop=1#contracts/{ID}")),
@@ -557,8 +553,14 @@ mod tests {
         assert_eq!(kind_of(&format!("/calendar?dispatch={ID}&at=x")), ("calendar", "Lịch"));
         assert_eq!(kind_of(&format!("/calendar?fleetRequest={ID}")), ("calendar", "Lịch"));
         assert_eq!(kind_of("/reports?r=1"), ("report", "Báo cáo"));
-        assert_eq!(kind_of(&format!("/customers?conversation={ID}")), ("connect", "Khách hàng (Connect)"));
-        assert_eq!(page_navigation(BASE, &format!("https://erp.svndts.com/customers?conversation={ID}")), Navigation::Allow);
+        // Khách hàng (ERP Connect): web bỏ trang riêng `/customers`; liên kết cũ của thông báo (`connectStaffWebLink`) và `#chat/khach/<id>` mở tab Chat
+        // đúng hội thoại khách (trang chat tự chuyển sang tab con Khách hàng).
+        assert_eq!(kind_of(&format!("/customers?conversation={ID}")), ("chat", "Chat"));
+        assert_eq!(route(&format!("/customers?conversation={ID}")), NoticeRoute::Chat(ChatTarget { tab: ChatTab::Internal, conversation: Some(ID.to_owned()), work: None }));
+        assert_eq!(route("/customers?view=waiting"), NoticeRoute::Chat(ChatTarget::tab(ChatTab::Internal)));
+        assert_eq!(route(&format!("/dashboard#chat/khach/{ID}")), NoticeRoute::Chat(ChatTarget { tab: ChatTab::Internal, conversation: Some(ID.to_owned()), work: None }));
+        assert_eq!(route("/dashboard#chat/khach"), NoticeRoute::Chat(ChatTarget::tab(ChatTab::Internal)));
+        assert_eq!(route("/customers?conversation=x y"), NoticeRoute::Chat(ChatTarget::tab(ChatTab::Internal)), "mã sai dạng: chỉ mở tab");
         assert_eq!(kind_of("/modules/shared/nas?share=A"), ("shared", "Tài liệu"));
         assert!(KINDS.iter().any(|(key, _)| *key == "report") && KINDS.iter().any(|(key, _)| *key == "shared"));
     }

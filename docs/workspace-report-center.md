@@ -1,6 +1,6 @@
 # Trung tâm báo cáo (Dự án & Công việc → Báo cáo)
 
-Thư viện **12 báo cáo dựng sẵn dùng chung cho mọi tenant**, nhóm theo đối tượng người xem, mỗi báo cáo có form tham số, xem trên màn hình (web, ứng dụng di động) và **xuất Excel, PDF, CSV** từ cùng một nguồn dữ liệu nên số liệu trên màn hình và trong tệp luôn khớp.
+Thư viện **12 báo cáo dựng sẵn dùng chung cho mọi tenant**, nhóm theo đối tượng người xem, mỗi báo cáo có form tham số, xem trên màn hình (web, ứng dụng di động) và **xuất Excel, PDF, Word, CSV** từ cùng một nguồn dữ liệu nên số liệu trên màn hình và trong tệp luôn khớp.
 
 Khác "báo cáo riêng theo tenant" (`docs/workspace-custom-reports.md`, mỗi công ty một bộ viết bằng code, giữ nguyên): Trung tâm báo cáo không cần cấp riêng cho tenant nào, tenant chỉ **bật/tắt và giới hạn người xem** trong Cài đặt → Trung tâm báo cáo. Báo cáo chuẩn (màn tổng quan cũ) và báo cáo Savina không đổi hành vi; màn Báo cáo giờ có thêm tab "Trung tâm báo cáo" (mặc định mở tab này).
 
@@ -23,7 +23,9 @@ Hợp đồng kiểu dữ liệu: `packages/contracts/workspace/src/lib/report-c
 | `revenue-collection` | Doanh thu và thu tiền theo kỳ | Lãnh đạo | kỳ, gộp theo tháng/quý/năm, phòng ban, phân loại, khách hàng | có |
 | `staffing` | Năng lực và phân bổ nhân sự | Lãnh đạo | phòng ban, trạng thái dự án | không |
 
-Báo cáo chi tiết một dự án gồm: chỉ số chính, thông tin chung (khách hàng, hợp đồng, thời gian, người phụ trách), tiến độ theo giai đoạn, sơ đồ Gantt tóm tắt và mốc, việc theo trạng thái, thành viên và khối lượng, việc quá hạn và rủi ro, tài chính dự án (hợp đồng, đã thu, còn phải thu, ngân sách, chi phí thực tế, dự kiến, lãi gộp ước tính, thu chi gần đây), vật tư đã xuất kho cho dự án, hồ sơ quy trình liên quan và trạng thái, hồ sơ liên quan ở module khác, số tài liệu, hoạt động gần đây.
+Báo cáo chi tiết một dự án gồm: chỉ số chính, thông tin chung (khách hàng, hợp đồng, thời gian, người phụ trách), tiến độ theo giai đoạn, danh sách công việc, sơ đồ Gantt tóm tắt và mốc, việc theo trạng thái, thành viên và khối lượng, việc quá hạn và rủi ro, tài chính dự án (hợp đồng, đã thu, còn phải thu, ngân sách, chi phí thực tế, dự kiến, lãi gộp ước tính, thu chi gần đây), vật tư đã xuất kho cho dự án, hồ sơ quy trình liên quan và trạng thái, hồ sơ liên quan ở module khác, số tài liệu, hoạt động gần đây.
+
+Bảng **Danh sách công việc** có mọi giai đoạn, việc, mốc ở mọi cấp, trừ việc đã huỷ. Màn hình hiện 40 việc đầu, PDF và Word 100 việc đầu, kèm tổng số; Excel và CSV đủ dòng. PDF và Word tự bỏ các cột có `paperOptional` khi bảng không vừa bề ngang trang và ghi tên cột bị bỏ dưới bảng.
 
 ## Ai xem được gì
 
@@ -44,7 +46,7 @@ Ba lớp, đều kiểm ở server (ẩn nút ở giao diện không phải là 
 |---|---|
 | `GET /v1/report-center/catalog` | Danh sách báo cáo người gọi được dùng: `{ items: ReportCenterCatalogItem[], canSeeMoney }`. Mỗi mục: `key`, `name`, `description`, `audience`, `params` (ô tham số báo cáo dùng), `required` (tham số bắt buộc), `hasMoney`, `formats`. |
 | `GET /v1/report-center/reports/:key?<tham số>` | **Xem**: trả `ReportDocument` (JSON). |
-| `GET /v1/report-center/reports/:key/export?format=xlsx\|pdf\|csv&<tham số>` | **Xuất**: trả tệp nhị phân, `Content-Disposition: attachment; filename="<TenBaoCao>_<PhamVi>_<yyyyMMdd>.<đuôi>"` (tên chỉ có chữ không dấu, số, `_`, `-`, `.`), `Cache-Control: no-store`. Cùng tham số và cùng kiểm quyền với xem. |
+| `GET /v1/report-center/reports/:key/export?format=xlsx\|pdf\|docx\|csv&<tham số>` | **Xuất**: trả tệp nhị phân, `Content-Disposition: attachment; filename="<TenBaoCao>_<PhamVi>_<yyyyMMdd>.<đuôi>"` (tên chỉ có chữ không dấu, số, `_`, `-`, `.`), `Cache-Control: no-store`. Cùng tham số và cùng kiểm quyền với xem. |
 | `GET /v1/report-center/settings` | Cài đặt của tenant: `{ catalog, settings, canEdit }`. |
 | `PUT /v1/report-center/settings` | Lưu: `{ settings: [{ key, enabled, viewers: 'default'\|'admins' }] }` (chỉ quản trị tenant hoặc `workspace.manage`). |
 
@@ -62,6 +64,7 @@ Tham số (query string, chuỗi; danh sách cách nhau dấu phẩy; mọi tham
 | `groups` | Phân loại dự án (tên; `__none__` là chưa phân loại) |
 | `customerIds` | Khách hàng (id khách hàng của Workspace) |
 | `granularity` | `month` (mặc định), `quarter`, `year` (doanh thu và thu tiền) |
+| `hide` | Chỉ khi **xuất**: mã các phần, trường bị bỏ khỏi tệp (xem "Chọn nội dung") |
 
 Lỗi: JSON `{ statusCode, code, message }` với `message` tiếng Việt hiện thẳng cho người dùng (400 tham số sai, 403 không được xem, 504 quá 25 giây).
 
@@ -75,7 +78,14 @@ Có hai cách, dùng cùng API:
 
 - **Excel** (`exceljs`): sheet "Tổng quan" có tên công ty, tên báo cáo, kỳ, phạm vi, người xuất, ngày giờ xuất, thẻ chỉ số, thông tin chung, biểu đồ dạng bảng kèm thanh dữ liệu, các bảng ngắn; mỗi bảng dài (trên 14 dòng hoặc trên 8 cột) có sheet riêng, mục lục có liên kết. Đầu bảng có màu, viền, chữ trái số phải, tiền `#,##0`, phần trăm, ngày `dd/mm/yyyy`, ô trạng thái tô xanh/vàng/đỏ, đóng băng hàng tiêu đề, bộ lọc tự động, dòng tổng bằng công thức `SUBTOTAL(109)` (chỉ khi đúng là tổng các dòng, số khác giữ tĩnh), in A4 vừa chiều ngang, lặp tiêu đề mỗi trang, chân trang số trang. Số là số thật, văn bản bắt đầu bằng `=` vẫn là chữ.
 - **PDF A4** (`pdfkit`, thuần JavaScript, KHÔNG cần trình duyệt không giao diện): đầu trang có biểu tượng chữ cái đầu và tên công ty, dải tiêu đề, thẻ chỉ số, thông tin chung, bảng sọc dòng với đầu bảng lặp khi sang trang và dòng tổng, biểu đồ vector (cột, cột chồng, ngang, tròn, đường), Gantt tóm tắt có vạch hôm nay, chân trang người xuất, giờ xuất, số trang. Font **Noto Sans** (SIL OFL 1.1) đã cắt gọn (Latin và tiếng Việt, 2 x 56 KB) nhúng sẵn trong `noto-sans.generated.ts` nên chữ có dấu không bao giờ vỡ.
+- **Word** (`docx`): khổ A4, đầu và chân trang, chỉ số, thông tin chung, bảng lặp hàng tiêu đề, màu trạng thái như PDF. Biểu đồ và Gantt in dạng bảng số liệu như Excel. Chữ dùng font Arial có sẵn trên máy người đọc.
 - **CSV**: chỉ các bảng, UTF-8 có BOM, ngăn cách `;` (Excel tiếng Việt), tiền là số thô, ngày `dd/MM/yyyy`, chặn công thức.
+
+### Chọn nội dung
+
+Nút **Chọn nội dung** ở mỗi báo cáo cho bỏ bớt từng phần (chỉ số, thông tin chung, biểu đồ, Gantt, từng bảng) hoặc từng trường (thẻ chỉ số, dòng thông tin, cột bảng). Lựa chọn áp dụng cho bản xem trước, bản in, Excel, PDF, Word và CSV, nhớ theo từng báo cáo trong trình duyệt.
+
+Mã phần và trường do `reportSections` (`packages/contracts/workspace/src/lib/report-fields.ts`) sinh từ loại khối, tiêu đề và khoá cột, dùng chung cho web và server. Đổi tiêu đề khối thì lựa chọn cũ của phần đó mất hiệu lực và phần đó hiện lại. Việc bỏ trường chỉ để gọn tệp, không thay cho phân quyền: phần không được xem đã bị server loại từ trước. API xem luôn trả đủ nội dung được phép; `hide` bỏ hết nội dung thì server trả 400.
 
 ## Dữ liệu từ module khác
 
@@ -104,3 +114,17 @@ Module đó chưa bật, người xem không có quyền hoặc không trả l�
 
 - Logic: `report-metrics.spec.ts`, `report-builders.spec.ts`, `report-center.service.spec.ts`; xuất tệp: `report-export.spec.ts` (đọc lại workbook, kiểm PDF có font nhúng và bảng ánh xạ ký tự tiếng Việt, đọc chữ bằng `pdftotext` nếu máy có); SQL thật: `postgres-report-center.integration.spec.ts` (chạy khi có `WORKSPACE_TEST_ADMIN_URL`, PostgreSQL cục bộ dùng một lần).
 - Jest của `module-workspace` đổi `transformIgnorePatterns` để chuyển `fontkit` (chỉ có bản ESM, do `pdfkit` kéo theo) sang CommonJS; chạy thật trên Node 24 thì `pdfkit` nạp bình thường.
+
+## Xuất tệp Báo cáo chuẩn và báo cáo riêng
+
+Tab **Báo cáo chuẩn** và báo cáo riêng theo tenant (`docs/workspace-custom-reports.md`) dùng chung bộ dựng tệp, quyền `workspace.report.export` và nhật ký `report.export` với Trung tâm báo cáo (`exportReportFile`). `ReportFileService` đổi số liệu của chúng sang `ReportDocument`.
+
+| API | Việc |
+|---|---|
+| `GET /v1/report-files/standard/sections` | Các phần, trường để chọn; tham số như `GET /v1/reports` |
+| `GET /v1/report-files/standard/export` | Tệp báo cáo chuẩn; thêm `format` và `hide` |
+| `GET /v1/report-files/custom/:key/export` | Tệp báo cáo riêng; tham số như `GET /v1/custom-reports/:key`, thêm `format` và `hide` |
+
+- PDF, Word: mỗi bảng tối đa 100 dòng, ô chữ quá dài bị rút gọn, có ghi chú. Excel, CSV: đủ dòng, mỗi danh sách việc tối đa 5.000.
+- Báo cáo chuẩn: Chọn nội dung chỉ áp cho tệp. Báo cáo riêng: áp cho cả màn hình và tệp.
+- Nút Xuất Excel của báo cáo riêng dựng tệp ở trình duyệt để giữ đúng form mẫu của công ty, nên không qua kiểm quyền và nhật ký ở server; web chỉ ẩn nút khi thiếu quyền.

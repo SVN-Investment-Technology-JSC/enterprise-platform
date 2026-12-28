@@ -50,4 +50,14 @@ describe('Thứ tự danh sách chat: lượt chat gần nhất lên đầu', ()
     ];
     expect(order(list)).toEqual(['cty', 'ghim-moi', 'ghim-cu', 'moi']);
   });
+
+  it('nhóm chung công ty (companyWide) đứng đầu như cuộc chung cũ', () => {
+    const list = [
+      view('moi', { lastMessageAt: '2026-12-08T01:31:00.000Z' }),
+      view('ghim', { pinnedAt: '2026-12-04T00:00:00.000Z', lastMessageAt: '2026-11-10T00:00:00.000Z' }),
+      view('nhom-thuong', { kind: 'group', peerUserId: null, lastMessageAt: '2026-12-07T00:00:00.000Z' }),
+      view('nhom-chung', { kind: 'group', companyWide: true, peerUserId: null, lastMessageAt: '2026-11-01T00:00:00.000Z' }),
+    ];
+    expect(order(list)).toEqual(['nhom-chung', 'ghim', 'moi', 'nhom-thuong']);
+  });
 });

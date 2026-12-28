@@ -113,6 +113,12 @@ export interface ConversationMenuInput {
   readonly onUnmute: () => void;
   readonly onHide: () => void;
   readonly onDelete: () => void;
+  /** Có thì thêm "Xoá lịch sử trò chuyện" (phía mình) trong nhóm mục nguy hiểm cuối menu. Chat nội bộ đặt mục này ở cột thông tin nên không truyền. */
+  readonly onClearHistory?: () => void;
+  /** Có thì thêm "Rời nhóm". */
+  readonly onLeave?: () => void;
+  /** Có thì thêm "Giải tán nhóm" (trưởng nhóm). */
+  readonly onDissolve?: () => void;
 }
 
 /** Các mục menu cuộc trò chuyện (kiểu Zalo, không có Phân loại và Báo xấu); chat nội bộ và công việc dùng chung. */
@@ -146,7 +152,13 @@ export function conversationMenuItems(input: ConversationMenuInput): MenuItemSpe
         },
     { id: 'hide', label: 'Ẩn trò chuyện', onSelect: input.onHide },
   );
-  if (input.canDelete) items.push({ id: 'delete', label: 'Xoá hội thoại', danger: true, separatorBefore: true, onSelect: input.onDelete });
+  // Nhóm mục nguy hiểm cuối menu: một vạch ngăn trước mục đầu tiên của nhóm.
+  const danger: MenuItemSpec[] = [];
+  if (input.onClearHistory) danger.push({ id: 'clear-history', label: 'Xoá lịch sử trò chuyện', danger: true, onSelect: input.onClearHistory });
+  if (input.onLeave) danger.push({ id: 'leave', label: 'Rời nhóm', danger: true, onSelect: input.onLeave });
+  if (input.onDissolve) danger.push({ id: 'dissolve', label: 'Giải tán nhóm', danger: true, onSelect: input.onDissolve });
+  if (input.canDelete) danger.push({ id: 'delete', label: 'Xoá hội thoại', danger: true, onSelect: input.onDelete });
+  danger.forEach((item, index) => items.push(index === 0 ? { ...item, separatorBefore: true } : item));
   return items;
 }
 

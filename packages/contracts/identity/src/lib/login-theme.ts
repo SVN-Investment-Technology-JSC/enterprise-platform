@@ -67,7 +67,8 @@ export const LOGIN_THEME_TOKENS: readonly LoginThemeToken[] = [
   { key: 'titleText', group: 'text', label: 'Tiêu đề thẻ đăng nhập', usedFor: 'Trang đăng nhập doanh nghiệp', kind: 'text', default: 'Không gian làm việc số', maxLength: 60 },
   { key: 'adminEyebrow', group: 'text', label: 'Nhãn trên tiêu đề (quản trị)', usedFor: 'Trang đăng nhập quản trị nền tảng', kind: 'text', default: 'QUẢN TRỊ NỀN TẢNG', maxLength: 40 },
   { key: 'adminTitleText', group: 'text', label: 'Tiêu đề (quản trị)', usedFor: 'Trang đăng nhập quản trị nền tảng', kind: 'text', default: 'Cổng quản trị hệ thống', maxLength: 60 },
-  { key: 'footer', group: 'text', label: 'Dòng cuối thẻ', kind: 'text', default: 'Chưa có tài khoản? Liên hệ quản trị viên doanh nghiệp.', maxLength: 120 },
+  // Mặc định trống: chỉ hiện khi Super admin tự đặt chữ (web và mobile cùng luật).
+  { key: 'footer', group: 'text', label: 'Dòng cuối thẻ', kind: 'text', default: '', maxLength: 120 },
   { key: 'strength1Title', group: 'text', label: 'Điểm mạnh 1: tiêu đề', kind: 'text', default: 'Triển khai nhanh', maxLength: 30 },
   { key: 'strength1Sub', group: 'text', label: 'Điểm mạnh 1: mô tả', kind: 'text', default: 'Sẵn sàng sử dụng', maxLength: 40 },
   { key: 'strength2Title', group: 'text', label: 'Điểm mạnh 2: tiêu đề', kind: 'text', default: 'An toàn dữ liệu', maxLength: 30 },

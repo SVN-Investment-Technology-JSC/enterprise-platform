@@ -26,7 +26,8 @@
   var last = {};
   // Vị trí icon của web mà thanh điều hướng dùng (khớp `brand_icons::SLOTS` của app).
   var BRAND_SLOTS = ['header.notifications', 'module.chat', 'module.workspace', 'module.procedure', 'module.calendar', 'module.hrm', 'module.shared',
-    'module.correspondence', 'module.crm', 'module.finance', 'module.inventory', 'module.maintenance', 'module.report', 'module.mail', 'module.connect', 'module.social', 'module.assistant', 'nav.settings'];
+    'module.correspondence', 'module.crm', 'module.finance', 'module.inventory', 'module.maintenance', 'module.report', 'module.mail', 'module.connect', 'module.social', 'module.assistant', 'nav.settings',
+    'call.meeting.entry'];
   var brandKey = null;
   function report(type, available) {
     if (last[type] === available) return;
@@ -70,16 +71,10 @@
       // Thư (`/mail`) cũng là ứng dụng lõi: hiện khi quản trị tenant hoặc có một quyền `mail.*` (`mail.settings` đã gồm `mail.use`, như trang web).
       report('mail', admin || permissions.some(function (key) { return String(key).indexOf('mail.') === 0; }));
     }).catch(fail);
-    // Khách hàng (SVN Connect, `/customers`) cũng là ứng dụng lõi: hiện khi công ty bật Connect và người này xem được hộp thư khách (`connect.inbox.view`)
-    // hoặc chat với khách của mình (`connect.invite.manage`): đúng `capabilities` mà màn Khách hàng của web dùng. Máy chủ chưa có API (404) thì ẩn.
-    var connect = getJson('/api/platform/v1/connect/capabilities').then(function (caps) {
-      setCustomers(!!(caps && caps.enabled && (caps.canView || caps.canChat)));
-    }, function (error) {
-      // 403/404: không dùng được (ẩn khu); hết phiên (401), lỗi mạng/máy chủ: giữ như cũ và thử lại sớm.
-      var status = Number(error && error.message);
-      if (status === 403 || status === 404) setCustomers(false);
-      else fail();
-    });
+    // Khách hàng (ERP Connect): web đã bỏ trang riêng `/customers`, khách nằm ở tab con "Khách hàng" của khung Chat (cùng cửa sổ chat này: bộ lọc Của tôi |
+    // Chờ nhận | Tất cả | Đã xong, Nhận / Xong). Khu "Khách hàng" riêng của trợ lý không còn: luôn báo ẩn (tắt cả huy hiệu khu).
+    setCustomers(false);
+    var connect = Promise.resolve();
     var calls = getJson('/api/realtime/v1/calls/config').then(function (config) {
       report('meetings', !!(config && config.enabled));
     }).catch(fail);

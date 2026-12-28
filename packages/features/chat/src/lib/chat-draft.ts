@@ -15,8 +15,8 @@ export const DRAFT_PREVIEW_MAX = 80;
 /** Nhãn đỏ ở danh sách hội thoại, thay cho giờ của tin cuối. */
 export const DRAFT_LABEL = 'Chưa gửi';
 
-/** `chat`: chat nội bộ; `work`: trao đổi công việc/dự án. */
-export type DraftKind = 'chat' | 'work';
+/** `chat`: chat nội bộ; `work`: trao đổi công việc/dự án; `connect`: hội thoại với khách (ERP Connect) của nhân viên. */
+export type DraftKind = 'chat' | 'work' | 'connect';
 
 /** Tin đang được trả lời / đang sửa, chỉ giữ phần đủ để dựng lại ngữ cảnh. */
 export interface DraftMessageRef {
@@ -64,7 +64,7 @@ export function parseDraftKey(key: string): ParsedDraftKey | null {
   const core = edit ? parts.slice(0, -1) : parts;
   if (core.length !== 4) return null;
   const [host, user, kind, conversation] = core;
-  if (kind !== 'chat' && kind !== 'work') return null;
+  if (kind !== 'chat' && kind !== 'work' && kind !== 'connect') return null;
   try {
     return { scope: `${host}:${user}`, kind, conversationId: decodeURIComponent(conversation), edit };
   } catch {

@@ -112,6 +112,6 @@ export class ValkeyRateStore implements RateStore {
 export function rateStoreFromEnv(env: NodeJS.ProcessEnv = process.env, warn: (message: string) => void = () => undefined): RateStore {
   const url = env['VALKEY_URL']?.trim();
   if (url) return new ValkeyRateStore(url);
-  warn('SVN Connect: chưa đặt VALKEY_URL, giới hạn OTP chỉ đếm trong từng replica (chỉ chấp nhận khi chạy một replica).');
+  warn('ERP Connect: chưa đặt VALKEY_URL, giới hạn OTP chỉ đếm trong từng replica (chỉ chấp nhận khi chạy một replica).');
   return new MemoryRateStore();
 }

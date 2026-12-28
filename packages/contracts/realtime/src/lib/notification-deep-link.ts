@@ -21,7 +21,7 @@ export function notificationDeepLink(value: string | undefined): string | undefi
     [/^\/chat\/([^/]+)$/, (id) => `/dashboard#chat/${id}`],
     // Phòng họp bằng link (mời họp trực tuyến): trang vào họp `/meet/<mã>` của core; trợ lý và mobile cũng hiểu link này.
     [/^\/meet\/([^/]+)$/, (code) => `/meet/${code}`],
-    // SVN Connect (hộp thư khách của core): mở đúng hội thoại trong trang Khách hàng.
+    // ERP Connect (hộp thư khách của core): mở đúng hội thoại trong trang Khách hàng.
     [/^\/connect\/([^/]+)$/, (id) => `/customers?conversation=${id}`],
   ];
   for (const [pattern, route] of routes) {
@@ -39,7 +39,7 @@ export function notificationDeepLink(value: string | undefined): string | undefi
   if (path === '/calendar') return `${path}${url.search}${url.hash}`;
   // Mail của core: `?account=<hộp thư>&uid=<thư>` mở đúng thư trong hộp thư đó.
   if (path === '/mail') return `${path}${url.search}${url.hash}`;
-  // Khách hàng (SVN Connect) của core: `?conversation=<hội thoại>` mở đúng hội thoại.
+  // Khách hàng (ERP Connect) của core: `?conversation=<hội thoại>` mở đúng hội thoại.
   if (path === '/customers') return `${path}${url.search}${url.hash}`;
   if (['/workspace', '/inventory', '/maintenance'].includes(path)) return `/modules${path}${url.search}${url.hash}`;
   if (/^\/modules\/(procedure|workspace|hrm|finance|inventory|maintenance|social|crm|correspondence|shared)(\/|$)/.test(path) ||

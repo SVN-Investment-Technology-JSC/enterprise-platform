@@ -220,5 +220,6 @@ export interface ProjectExtrasReader {
 export interface ReportRenderers {
   readonly xlsx: (doc: import('@enterprise-platform/contracts-workspace').ReportDocument) => Promise<Buffer>;
   readonly pdf: (doc: import('@enterprise-platform/contracts-workspace').ReportDocument) => Promise<Buffer>;
+  readonly docx: (doc: import('@enterprise-platform/contracts-workspace').ReportDocument) => Promise<Buffer>;
   readonly csv: (doc: import('@enterprise-platform/contracts-workspace').ReportDocument) => Promise<Buffer> | Buffer;
 }

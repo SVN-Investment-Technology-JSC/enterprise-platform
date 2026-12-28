@@ -95,7 +95,7 @@ mod tests {
         assert_eq!(
             nav.order_keys(),
             keys(&["notification", "internal", "work", "projects", "procedures", "calendar", "meetings", "requests", "documents", "correspondence", "crm", "finance", "inventory", "maintenance", "reports", "mail", "customers", "social", "assistant"]),
-            "Thông báo, Chat nội bộ, Trao đổi công việc, Dự án, Quy trình, Lịch, Họp, Nhân sự, Tài liệu, Văn thư, Kinh doanh, Tài chính, Kho, Bảo trì, Báo cáo, Thư, Khách hàng, Mạng nội bộ, Trợ lý AI (luôn cuối)"
+            "Thông báo, Chat, Trao đổi công việc, Dự án, Quy trình, Lịch, Họp, Nhân sự, Tài liệu, Văn thư, Kinh doanh, Tài chính, Kho, Bảo trì, Báo cáo, Thư, Khách hàng, Mạng nội bộ, Trợ lý AI (luôn cuối)"
         );
     }
 

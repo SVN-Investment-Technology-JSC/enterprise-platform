@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use erp_assistant::chat::ChatTarget;
+use erp_assistant::download::Summary;
 use erp_assistant::engine::{Platform, ToastSpec, ToastTarget};
 use erp_assistant::panel::Tab;
 use erp_assistant::secret::Secret;
@@ -107,26 +108,56 @@ pub fn notice(icon: Option<&Path>, title: &str, text: &str) {
     }
 }
 
-/// Toast "Đã tải xong" sau khi lưu tệp từ khung chat; bấm vào thì mở tệp bằng ứng dụng mặc định của Windows.
-pub fn downloaded(icon: Option<&Path>, path: &Path) {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let target = path.to_owned();
-    note_shown(&Duration::Short);
-    let mut toast = Toast::new(APP_ID).title("Đã tải xong").text1(&name).text2("Bấm để mở tệp").duration(Duration::Short).on_dismissed(|reason| {
+/// Thông báo khi một loạt tải xong (`download::Summary`): tên tệp + "Lưu ở: <thư mục>", nút **Mở** (một tệp) và **Mở thư mục** (Explorer chọn
+/// sẵn tệp). Bấm vào thân thông báo: mở tệp (một tệp) hoặc thư mục (nhiều tệp).
+pub fn downloaded(icon: Option<&Path>, summary: &Summary) {
+    let (title, line1, line2) = summary.texts();
+    let file = summary.file().map(Path::to_owned);
+    let reveal = summary.reveal().map(Path::to_owned);
+    note_shown(&Duration::Long);
+    let mut toast = Toast::new(APP_ID).title(&title).duration(Duration::Long).on_dismissed(|reason| {
         on_dismissed(reason);
         Ok(())
     });
+    if !line1.is_empty() {
+        toast = toast.text1(&line1);
+    }
+    if !line2.is_empty() {
+        toast = toast.text2(&line2);
+    }
     if let Some(icon) = icon {
         toast = toast.icon(icon, IconCrop::Square, APP_NAME);
     }
+    if file.is_some() {
+        toast = toast.add_button("Mở", "open");
+    }
+    if reveal.is_some() {
+        toast = toast.add_button("Mở thư mục", "folder");
+    }
     let shown = toast
-        .on_activated(move |_| {
-            let _ = open::that(&target);
+        .on_activated(move |action| {
+            match (action.as_deref(), &file, &reveal) {
+                (Some("folder"), _, Some(path)) | (None, None, Some(path)) => reveal_in_explorer(path),
+                (_, Some(path), _) => {
+                    let _ = open::that(path);
+                }
+                _ => {}
+            }
             Ok(())
         })
         .show();
     if let Err(error) = shown {
         log::warn(&format!("không hiện được thông báo Windows: {error}"));
+    }
+}
+
+/// Mở Explorer ở thư mục chứa `path`, chọn sẵn tệp đó.
+fn reveal_in_explorer(path: &Path) {
+    use std::os::windows::process::CommandExt;
+    if std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", path.display())).spawn().is_err() {
+        if let Some(folder) = path.parent() {
+            let _ = open::that(folder);
+        }
     }
 }
 

@@ -350,6 +350,9 @@ export function systemText(event: ChatSystemEvent, actor: string, nameOf: NameOf
       return `${actor} đã tạo ghi chú "${event.title}"`;
     case 'poll.created':
       return `${actor} đã tạo bình chọn "${event.question}"`;
+    default:
+      // Loại sự kiện chat nội bộ chưa biết (máy chủ mới hơn, hoặc nguồn khác như ERP Connect `group.dissolved`): nơi gọi tự dùng chữ máy chủ viết sẵn.
+      return '';
   }
 }
 
@@ -366,7 +369,7 @@ export function previewText(
     if (card) return callPreviewText(card, options.me);
     return preview.excerpt || 'Cuộc gọi';
   }
-  if (preview.kind === 'system' && preview.systemEvent) return systemText(preview.systemEvent, sender, options.nameOf, options.kind);
+  if (preview.kind === 'system' && preview.systemEvent) return systemText(preview.systemEvent, sender, options.nameOf, options.kind) || preview.excerpt;
   if (preview.isDeleted) return `${sender} đã thu hồi một tin nhắn`;
   const content =
     preview.excerpt ||

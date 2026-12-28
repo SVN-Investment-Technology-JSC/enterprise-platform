@@ -11,6 +11,7 @@ import {
   type CallStartResponse,
   type CallTokenResponse,
 } from '@enterprise-platform/contracts-realtime';
+import { CUSTOMER_CSRF_COOKIE, CUSTOMER_CSRF_HEADER, DEFAULT_CONNECT_CUSTOMER_CALL_PREFS, normalizeConnectCustomerCallPrefs, type ConnectCallCandidates, type ConnectCustomerCallPrefs } from '@enterprise-platform/contracts-connect';
 
 /** Cổng REST cuộc gọi của KHÁCH (`/api/connect/v1/calls`, realtime-api). Tách ra để bộ điều khiển thử nghiệm được bằng bản giả. */
 export interface CustomerCallApi {
@@ -24,6 +25,12 @@ export interface CustomerCallApi {
   ringing(): Promise<readonly CallIncoming[]>;
   /** Đóng trang khi đang gọi: báo rời bằng `sendBeacon` (gửi được cả khi trang đang đóng; trình duyệt tự kèm cookie và Origin). */
   endOnUnload(callId: string): void;
+  /** "👥 Thêm người": mời thêm nhân viên/khách của hội thoại vào cuộc đang gọi (`POST calls/:id/add`). Vắng ở bản giả cũ: nút ẩn. */
+  add?(callId: string, people: { readonly userIds?: readonly string[]; readonly customerIds?: readonly string[] }): Promise<CallAck>;
+  /** Người mời thêm được (`GET /api/connect/v1/chat/conversations/:id/call-candidates`, api). */
+  candidates?(conversationId: string): Promise<ConnectCallCandidates>;
+  /** Thiết bị mặc định của khách (`GET /api/connect/v1/me/call-prefs`); lỗi thì mặc định. */
+  prefs?(): Promise<ConnectCustomerCallPrefs>;
 }
 
 const UNAVAILABLE = { ok: false as const, error: 'unavailable' as const, message: 'Mạng chập chờn, vui lòng thử lại.' };
@@ -36,6 +43,12 @@ async function post<T>(path: string): Promise<T> {
     throw Object.assign(new Error(typeof body?.message === 'string' ? body.message : 'Chưa xử lý được cuộc gọi.'), { status: response.status });
   }
   return (await response.json()) as T;
+}
+
+function csrf(): string {
+  if (typeof document === 'undefined') return '';
+  const match = document.cookie.split(';').map((part) => part.trim()).find((part) => part.startsWith(`${CUSTOMER_CSRF_COOKIE}=`));
+  return match ? decodeURIComponent(match.slice(CUSTOMER_CSRF_COOKIE.length + 1)) : '';
 }
 
 async function safe<T extends { ok: boolean }>(work: () => Promise<T>): Promise<T | typeof UNAVAILABLE> {
@@ -81,6 +94,37 @@ export const customerCallApi: CustomerCallApi = {
       return Array.isArray(body.items) ? (body.items as CallIncoming[]).filter((item) => item && typeof item === 'object' && item.call && typeof item.call.callId === 'string') : [];
     } catch {
       return [];
+    }
+  },
+  add: (callId, people) =>
+    safe(async () => {
+      const response = await fetch(connectCallRestPath(callId, 'add'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ userIds: people.userIds ?? [], customerIds: people.customerIds ?? [] }),
+      });
+      if (!response.ok) throw new Error(response.status === 401 ? 'Phiên của bạn đã hết hạn, vui lòng tải lại trang.' : 'Chưa mời thêm được, vui lòng thử lại.');
+      return (await response.json()) as CallAck;
+    }),
+  async candidates(conversationId) {
+    const empty: ConnectCallCandidates = { enabled: false, maxParticipants: 2, staff: [], customers: [] };
+    try {
+      const response = await fetch(`/api/connect/v1/chat/conversations/${encodeURIComponent(conversationId)}/call-candidates`, { credentials: 'same-origin', cache: 'no-store', headers: { [CUSTOMER_CSRF_HEADER]: csrf() } });
+      if (!response.ok) return empty;
+      const body = (await response.json()) as Partial<ConnectCallCandidates>;
+      return { enabled: body.enabled === true, maxParticipants: Number(body.maxParticipants) || 2, staff: Array.isArray(body.staff) ? body.staff : [], customers: Array.isArray(body.customers) ? body.customers : [] };
+    } catch {
+      return empty;
+    }
+  },
+  async prefs() {
+    try {
+      const response = await fetch('/api/connect/v1/me/call-prefs', { credentials: 'same-origin', cache: 'no-store' });
+      return response.ok ? normalizeConnectCustomerCallPrefs((await response.json()) as Record<string, unknown>) : DEFAULT_CONNECT_CUSTOMER_CALL_PREFS;
+    } catch {
+      return DEFAULT_CONNECT_CUSTOMER_CALL_PREFS;
     }
   },
   endOnUnload(callId) {

@@ -863,3 +863,50 @@
     transition: none;
   }
 }
+
+/* ---- Hộp chọn nội dung báo cáo ---- */
+.pickActions {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.pickLink {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ept-info-700, #1d4ed8);
+  font: inherit;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+.pickSection {
+  min-width: 0;
+  margin: 0;
+  padding: 10px 0;
+  border: 0;
+  border-top: 1px solid var(--ept-neutral-200, #e2e8f0);
+
+  label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 0;
+    cursor: pointer;
+  }
+}
+
+.pickHead {
+  font-weight: 600;
+}
+
+.pickFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 0 16px;
+  padding-left: 24px;
+}

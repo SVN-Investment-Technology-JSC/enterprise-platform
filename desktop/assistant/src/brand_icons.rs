@@ -8,7 +8,7 @@
 use serde_json::{Map, Value};
 
 /// Vị trí icon của web mà thanh điều hướng dùng (khu nào không có vị trí tương ứng thì giữ icon sẵn có của app).
-pub const SLOTS: [&str; 18] = [
+pub const SLOTS: [&str; 19] = [
     "header.notifications",
     "module.chat",
     "module.workspace",
@@ -27,6 +27,8 @@ pub const SLOTS: [&str; 18] = [
     "module.social",
     "module.assistant",
     "nav.settings",
+    // Khu Họp của thanh (cùng vị trí với nút "Họp bằng link" ở màn Chat của mobile).
+    "call.meeting.entry",
 ];
 
 const TAGS: [&str; 11] = ["path", "rect", "ellipse", "circle", "g", "symbol", "defs", "linearGradient", "radialGradient", "stop", "mask"];
@@ -161,9 +163,11 @@ mod tests {
     fn giu_icon_hop_le_cua_vi_tri_thanh_dung() {
         let cleaned = clean(&json!({
             "module.hrm": icon(json!([{ "tag": "rect", "attrs": { "x": "0", "width": "24", "fill": "url(#g1)" } }])),
-            "dashboard.quick.leave": icon(json!([{ "tag": "path", "attrs": { "d": "M0 0" } }]))
+            "dashboard.quick.leave": icon(json!([{ "tag": "path", "attrs": { "d": "M0 0" } }])),
+            "call.meeting.entry": icon(json!([{ "tag": "path", "attrs": { "d": "M2 2" } }]))
         }))
         .unwrap();
+        assert!(cleaned.get("call.meeting.entry").is_some(), "khu Họp nhận icon web vị trí call.meeting.entry");
         let hrm = &cleaned["module.hrm"];
         assert_eq!(hrm["key"], "icon-abc:3");
         assert_eq!(hrm["viewBox"], "0 0 24 24");

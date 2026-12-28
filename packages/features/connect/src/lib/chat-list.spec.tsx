@@ -1,7 +1,8 @@
 /** @jest-environment jsdom */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { ConnectChatListLoader, ConnectChatListThread, ConnectInviteButton, customerPreview, resetCapsForTest, toChatListItem } from './chat-list';
+import { CONNECT_CHAT_LIST_ACTIONS, CONNECT_CHAT_LIST_SOURCE, ConnectChatListLoader, ConnectChatListThread, ConnectInviteButton, customerPreview, resetCapsForTest, toChatListItem } from './chat-list';
+import { registerConnectCallHandler } from './call-slot';
 import { resetViewingForTest, retainViewing } from './viewing';
 
 let mockRealtime: ((event: { event: string }) => void) | undefined;
@@ -17,13 +18,22 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
 }));
 jest.mock('@enterprise-platform/feature-chat/connect-call', () => ({ startConnectCall: jest.fn() }));
 jest.mock('qrcode', () => ({ __esModule: true, default: { toDataURL: () => Promise.resolve('data:image/png;base64,AA') } }));
-jest.mock('./staff-chat-thread', () => ({ StaffChatThread: (props: { header?: ReactNode; conversationId: string }) => <div data-testid="thread" data-id={props.conversationId}>{props.header}</div> }));
+jest.mock('./staff-chat-thread', () => ({
+  StaffChatThread: (props: { header?: ReactNode | ((tools: { searching: boolean; toggleSearch: () => void }) => ReactNode); conversationId: string }) => (
+    <div data-testid="thread" data-id={props.conversationId}>{typeof props.header === 'function' ? props.header({ searching: false, toggleSearch: () => undefined }) : props.header}</div>
+  ),
+}));
 jest.mock('./group-panel', () => ({ GroupPanel: () => null }));
 jest.mock('./shared-sections', () => ({ SharedSections: () => null }));
 jest.mock('./connect-api', () => ({
   createBackend: () => ({ kind: 'staff' }),
-  staffApi: { capabilities: jest.fn(), chatList: jest.fn(), quickInvite: jest.fn(), conversation: jest.fn(), resendLink: jest.fn(), labels: jest.fn(), access: jest.fn(), notes: jest.fn(), people: jest.fn(), inviteColleagues: jest.fn(), createGroup: jest.fn(), customers: jest.fn() },
+  createGroupApi: () => ({ rename: mockRename }),
+  staffApi: {
+    capabilities: jest.fn(), chatList: jest.fn(), quickInvite: jest.fn(), conversation: jest.fn(), resendLink: jest.fn(), labels: jest.fn(), access: jest.fn(), notes: jest.fn(), people: jest.fn(), inviteColleagues: jest.fn(), createGroup: jest.fn(), customers: jest.fn(),
+    updateConversation: jest.fn(), setStatus: jest.fn(), assign: jest.fn(), markRead: jest.fn(), readAll: jest.fn(), clearHistory: jest.fn(), deleteConversation: jest.fn(), leave: jest.fn(), dissolve: jest.fn(), updateGroupMembers: jest.fn(),
+  },
 }));
+const mockRename = jest.fn();
 const { staffApi } = require('./connect-api') as { staffApi: Record<string, jest.Mock> };
 
 const ME = 'staff-me';
@@ -53,7 +63,20 @@ describe('Connect trong danh sách chat nội bộ', () => {
     const last = { id: 'm', senderId: ME, kind: 'text', excerpt: 'Dạ em gửi báo giá', attachmentCount: 0, hasImage: false, isDeleted: false, systemEvent: null, createdAt: '' };
     expect(customerPreview(conv({ lastMessage: last }) as never, ME)).toBe('Bạn: Dạ em gửi báo giá');
     expect(customerPreview(conv({ lastMessage: { ...last, senderId: 'cus-1', excerpt: '', attachmentCount: 2 } }) as never, ME)).toBe('Tệp đính kèm');
+    // Tin hệ thống giải tán nhóm của chính mình: câu máy chủ viết sẵn, không "Bạn: "; thiếu câu thì câu riêng.
+    expect(customerPreview(conv({ lastMessage: { ...last, kind: 'system', excerpt: 'Nhân viên An đã giải tán nhóm', systemEvent: { type: 'group.dissolved' } } }) as never, ME)).toBe('Nhân viên An đã giải tán nhóm');
+    expect(customerPreview(conv({ lastMessage: { ...last, kind: 'system', excerpt: '', systemEvent: { type: 'group.dissolved' } } }) as never, ME)).toBe('Nhóm đã giải tán');
     expect(toChatListItem(conv({ unreadCount: 2 }) as never, ME)).toMatchObject({ id: 'k1', title: 'Chị Mai', tag: 'Khách', unreadCount: 2, lastMessageAt: null, createdAt: '2026-12-20T01:00:00.000Z' });
+  });
+
+  it('dòng NHÓM khách (luật 23/12): kind "group", vẫn nhãn "Khách", không dùng "tên gợi nhớ"; dòng phụ nhóm chưa có tin để trống, có tin hệ thống thì hiện câu máy chủ', () => {
+    const groupConv = conv({ id: 'g1', kind: 'group', title: 'Nhóm dự án POSO', customer: null, peerUserId: null, memberCount: 4, myRole: 'member', alias: 'bỏ qua', unreadCount: 3 });
+    expect(toChatListItem(groupConv as never, ME)).toMatchObject({ id: 'g1', title: 'Nhóm dự án POSO', kind: 'group', tag: 'Khách', alias: null, myRole: 'member', unreadCount: 3 });
+    // Nhóm chưa có tin → dòng phụ để trống (không dùng câu của hội thoại 1-1).
+    expect(customerPreview(groupConv as never, ME)).toBe('');
+    // Nhóm có tin cuối hệ thống → câu máy chủ viết sẵn.
+    const sys = { id: 'm', senderId: 'x', kind: 'system', excerpt: 'Hồ Thọ đã vào nhóm', attachmentCount: 0, hasImage: false, isDeleted: false, systemEvent: { type: 'members.added' }, createdAt: '' };
+    expect(customerPreview(conv({ kind: 'group', customer: null, lastMessage: sys }) as never, ME)).toBe('Hồ Thọ đã vào nhóm');
   });
 
   it('Loader: tải khi dựng và khi `version` đổi; tín hiệu connect.staff.changed thì tải lại (gom nhịp)', async () => {
@@ -90,7 +113,7 @@ describe('Connect trong danh sách chat nội bộ', () => {
     expect(screen.queryByRole('button', { name: 'Mời khách' })).toBeNull();
   });
 
-  it('Mời khách: SĐT → Mời → QR + Gửi qua Zalo; Zalo OA đã tự gửi thì báo ngay; "Mở trò chuyện" mở đúng hội thoại', async () => {
+  it('Mời khách: SĐT → Mời → QR + Sao chép link + Tải mã QR; máy chủ đã tự gửi thì báo ngay (không nhắc Zalo); "Mở trò chuyện" mở đúng hội thoại', async () => {
     staffApi.quickInvite.mockResolvedValue({ outcome: 'created', path: '/savina/moi/abc', conversationId: 'k1', conversation: conv({ title: '0903 123 218' }), zalo: 'sent' });
     const onOpen = jest.fn();
     const onChanged = jest.fn();
@@ -102,7 +125,9 @@ describe('Connect trong danh sách chat nội bộ', () => {
     await waitFor(() => expect(staffApi.quickInvite).toHaveBeenCalledWith({ phone: '0903123218' }));
     expect(onChanged).toHaveBeenCalled();
     const result = await screen.findByRole('dialog', { name: 'Mời 0903 123 218' });
-    expect(within(result).getByRole('status').textContent).toBe('Đã gửi lời mời qua Zalo tới 0903 123 218');
+    expect(within(result).getByRole('status').textContent).toBe('Đã gửi lời mời tới 0903 123 218');
+    expect(within(result).getByRole('button', { name: /Tải mã QR/ })).toBeTruthy();
+    expect(within(result).queryByText(/Zalo/)).toBeNull();
     expect((within(result).getByLabelText('Link') as HTMLInputElement).value).toBe('connect.svndts.com/savina/moi/abc');
     fireEvent.click(within(result).getByRole('button', { name: /Mở trò chuyện/ }));
     expect(onOpen).toHaveBeenCalledWith('k1');
@@ -137,7 +162,6 @@ describe('Connect trong danh sách chat nội bộ', () => {
     render(<ConnectChatListThread id="k1" meId={ME} onBack={onBack} onChanged={jest.fn()} />);
     const thread = await screen.findByTestId('thread');
     expect(await within(thread).findByText('Chị Mai')).toBeTruthy();
-    expect(within(thread).getByText('Khách')).toBeTruthy();
     expect(within(thread).getByText('Chưa mở link mời')).toBeTruthy();
     expect(within(thread).queryByRole('button', { name: 'Gọi thoại' })).toBeNull();
     fireEvent.click(await within(thread).findByRole('button', { name: 'Link mời' }));
@@ -178,7 +202,7 @@ describe('Connect trong danh sách chat nội bộ', () => {
     fireEvent.click(infoButton);
     const panel = await screen.findByRole('complementary', { name: 'Thông tin khách' });
     const row = within(panel).getByRole('group', { name: 'Thao tác với khách' });
-    expect(within(row).getAllByRole('button').map((b) => b.textContent)).toEqual(['Giao trao đổi', 'Chuyển phụ trách', 'Tạo nhóm', 'Cấp lại link vào']);
+    expect(within(row).getAllByRole('button').map((b) => b.textContent)).toEqual(['Giao trao đổi', 'Chuyển phụ trách', 'Tạo nhóm', 'Cấp lại link']);
     expect(infoButton.getAttribute('aria-expanded')).toBe('true');
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Thông tin khách' })).toBeNull());
@@ -197,5 +221,160 @@ describe('Connect trong danh sách chat nội bộ', () => {
     await waitFor(() => expect(staffApi.createGroup).toHaveBeenCalledWith({ title: 'Nhóm Chị Mai', customerIds: ['cus-1'], staffUserIds: [] }));
     expect(onOpen).toHaveBeenCalledWith('g1');
     expect(onChanged).toHaveBeenCalled();
+  });
+});
+
+describe('Connect trong danh sách chat: ngang bằng hội thoại nội bộ', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    resetCapsForTest();
+    staffApi.capabilities.mockResolvedValue(caps());
+  });
+
+  it('dòng khách mang đủ trường cho menu và dấu như nội bộ: tên gợi nhớ (tên thật để tìm), tắt có hạn, đánh dấu chưa đọc, nhắc tên, thêm vào nhóm', () => {
+    expect(
+      toChatListItem(conv({ alias: 'Mai kế toán', muted: true, mutedUntil: '2026-12-24T01:00:00.000Z', markedUnread: true, unreadMentionCount: 2, customer: customer({ pending: false }) }) as never, ME, true),
+    ).toMatchObject({ title: 'Mai kế toán', alias: 'Mai kế toán', realTitle: 'Chị Mai', kind: 'direct', muted: true, mutedUntil: '2026-12-24T01:00:00.000Z', markedUnread: true, mentionCount: 2, canAddToGroup: true, dissolved: false });
+    expect(toChatListItem(conv() as never, ME)).toMatchObject({ title: 'Chị Mai', alias: null, realTitle: null, canAddToGroup: false });
+    expect(toChatListItem(conv({ kind: 'group', title: 'Nhóm Solar', alias: 'bỏ qua', myRole: 'owner', dissolvedAt: '2026-12-22T00:00:00Z', customer: null }) as never, ME, true)).toMatchObject({
+      title: 'Nhóm Solar', kind: 'group', alias: null, realTitle: null, myRole: 'owner', dissolved: true, canAddToGroup: false,
+    });
+  });
+
+  it('nguồn có thao tác; mỗi thao tác đi đúng API nhân viên', async () => {
+    expect(CONNECT_CHAT_LIST_SOURCE.actions).toBe(CONNECT_CHAT_LIST_ACTIONS);
+    staffApi.updateConversation.mockResolvedValue({});
+    staffApi.markRead.mockResolvedValue({ lastReadSeq: 3 });
+    staffApi.readAll.mockResolvedValue({ count: 4 });
+    staffApi.clearHistory.mockResolvedValue(undefined);
+    staffApi.deleteConversation.mockResolvedValue(undefined);
+    staffApi.leave.mockResolvedValue(undefined);
+    staffApi.dissolve.mockResolvedValue(undefined);
+    mockRename.mockResolvedValue(undefined);
+    const actions = CONNECT_CHAT_LIST_ACTIONS;
+    await actions.setPrefs('k1', { muted: true, mutedUntil: '2026-12-24T01:00:00.000Z' });
+    expect(staffApi.updateConversation).toHaveBeenCalledWith('k1', { muted: true, mutedUntil: '2026-12-24T01:00:00.000Z' });
+    await actions.setPrefs('k1', { alias: 'Mai kế toán' });
+    expect(staffApi.updateConversation).toHaveBeenLastCalledWith('k1', { alias: 'Mai kế toán' });
+    await actions.markRead('k1');
+    expect(staffApi.markRead).toHaveBeenCalledWith('k1');
+    expect(await actions.readAll?.()).toBe(4);
+    await actions.clearHistory?.('k1');
+    expect(staffApi.clearHistory).toHaveBeenCalledWith('k1');
+    await actions.remove?.('k1');
+    expect(staffApi.deleteConversation).toHaveBeenCalledWith('k1');
+    await actions.leave?.('g1');
+    expect(staffApi.leave).toHaveBeenCalledWith('g1');
+    await actions.dissolve?.('g1');
+    expect(staffApi.dissolve).toHaveBeenCalledWith('g1');
+    await actions.renameGroup?.('g1', 'Nhóm mới');
+    expect(mockRename).toHaveBeenCalledWith('g1', 'Nhóm mới');
+  });
+
+  it('Thêm vào nhóm: chỉ nhóm khách mình ở mà chưa có khách này (bỏ nhóm đã giải tán); chọn nhóm thì thêm khách qua API nhóm', async () => {
+    const AddToGroup = CONNECT_CHAT_LIST_ACTIONS.AddToGroup as NonNullable<typeof CONNECT_CHAT_LIST_ACTIONS.AddToGroup>;
+    staffApi.conversation.mockResolvedValue(conv({ customer: customer({ pending: false }) }));
+    staffApi.chatList.mockResolvedValue({
+      items: [
+        conv(),
+        conv({ id: 'g1', kind: 'group', title: 'Nhóm Solar', memberCount: 3, customer: null, people: [] }),
+        conv({ id: 'g2', kind: 'group', title: 'Nhóm đã có Mai', customer: null, people: [{ id: 'cus-1', type: 'customer', displayName: 'Chị Mai' }] }),
+        conv({ id: 'g3', kind: 'group', title: 'Nhóm cũ', customer: null, people: [], dissolvedAt: '2026-12-01T00:00:00Z' }),
+      ],
+      unreadTotal: 0,
+    });
+    staffApi.updateGroupMembers.mockResolvedValue(conv({ id: 'g1', kind: 'group' }));
+    const onChanged = jest.fn();
+    const onClose = jest.fn();
+    render(<AddToGroup item={toChatListItem(conv() as never, ME, true)} me={{ userId: ME, name: 'Tôi' }} onOpen={jest.fn()} onChanged={onChanged} onClose={onClose} />);
+    const dialog = await screen.findByRole('dialog', { name: 'Thêm vào nhóm' });
+    await within(dialog).findByText('Nhóm Solar');
+    expect(within(dialog).queryByText('Nhóm đã có Mai')).toBeNull();
+    expect(within(dialog).queryByText('Nhóm cũ')).toBeNull();
+    fireEvent.click(within(dialog).getByText('Nhóm Solar'));
+    await waitFor(() => expect(staffApi.updateGroupMembers).toHaveBeenCalledWith('g1', { addCustomerIds: ['cus-1'] }));
+    expect(onChanged).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('đầu khung: tên gợi nhớ (tooltip kèm tên thật), nút Tìm tin nhắn và nút tắt/bật thông báo', async () => {
+    staffApi.conversation.mockResolvedValue(conv({ alias: 'Mai kế toán', customer: customer({ pending: false }) }));
+    staffApi.updateConversation.mockResolvedValue({});
+    render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
+    const thread = await screen.findByTestId('thread');
+    const name = await within(thread).findByText('Mai kế toán');
+    expect(name.getAttribute('title')).toBe('Mai kế toán (Chị Mai)');
+    expect(within(thread).getByRole('button', { name: 'Tìm tin nhắn' })).toBeTruthy();
+    fireEvent.click(within(thread).getByRole('button', { name: 'Tắt thông báo cuộc này' }));
+    await waitFor(() => expect(staffApi.updateConversation).toHaveBeenCalledWith('k1', { muted: true }));
+  });
+});
+
+/** Giả bề rộng khung (jsdom không có ResizeObserver / bố cục): mọi phần tử đo ra `width`. */
+function frameWidth(width: number) {
+  (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+    observe = jest.fn();
+    disconnect = jest.fn();
+  };
+  return jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width, height: 40, top: 0, left: 0, right: width, bottom: 40, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
+}
+
+describe('Đầu khung chat khách co theo bề rộng KHUNG', () => {
+  let spy: jest.SpyInstance | undefined;
+  let unregister: (() => void) | undefined;
+  beforeEach(() => {
+    jest.clearAllMocks();
+    resetCapsForTest();
+    staffApi.capabilities.mockResolvedValue(caps({ canManage: true }));
+    staffApi.updateConversation.mockResolvedValue({});
+    staffApi.setStatus.mockResolvedValue({});
+    unregister = registerConnectCallHandler('staff', jest.fn());
+  });
+  afterEach(() => {
+    spy?.mockRestore();
+    unregister?.();
+    delete (globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver;
+  });
+
+  it('khung hẹp (360px): chỉ tên + Gọi thoại + "⋯"; Xong xuống hàng trạng thái; nút phụ nằm trong "⋯" với cùng nhãn', async () => {
+    spy = frameWidth(360);
+    staffApi.conversation.mockResolvedValue(conv({ status: 'open', customer: customer({ pending: false }) }));
+    render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
+    const thread = await screen.findByTestId('thread');
+    const more = await within(thread).findByRole('button', { name: 'Thêm thao tác hội thoại' });
+    expect(within(thread).getByRole('button', { name: 'Gọi thoại' })).toBeTruthy();
+    for (const moved of ['Gọi video', 'Tìm tin nhắn', 'Tắt thông báo cuộc này', 'Thông tin khách', 'Họp online']) expect(within(thread).queryByRole('button', { name: moved })).toBeNull();
+    const row = thread.querySelector('[data-status-row]') as HTMLElement;
+    expect(row.textContent).toMatch(/Đang xử lý/);
+    fireEvent.click(within(row).getByRole('button', { name: 'Xong' }));
+    await waitFor(() => expect(staffApi.setStatus).toHaveBeenCalledWith('k1', 'resolved'));
+    fireEvent.click(more);
+    const menu = await screen.findByRole('menu', { name: 'Thêm thao tác hội thoại' });
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Gọi video', 'Họp online', 'Tìm tin nhắn', 'Tắt thông báo cuộc này', 'Thông tin khách']);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Tắt thông báo cuộc này' }));
+    await waitFor(() => expect(staffApi.updateConversation).toHaveBeenCalledWith('k1', { muted: true }));
+    expect(screen.queryByRole('menu', { name: 'Thêm thao tác hội thoại' })).toBeNull();
+  });
+
+  it('khung 500px (trợ lý 800px) cũng gom vào "⋯" để không mất tên', async () => {
+    spy = frameWidth(500);
+    staffApi.conversation.mockResolvedValue(conv({ status: 'open', customer: customer({ pending: false }) }));
+    render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
+    const thread = await screen.findByTestId('thread');
+    expect(await within(thread).findByRole('button', { name: 'Thêm thao tác hội thoại' })).toBeTruthy();
+    expect(within(thread).queryByRole('button', { name: 'Gọi video' })).toBeNull();
+    expect(thread.querySelector('[data-status-row]')).not.toBeNull();
+  });
+
+  it('khung 584px (khung nổi web 1280) trở lên: giữ nguyên các nút như cũ, không có "⋯", Xong nằm trên thanh đầu', async () => {
+    spy = frameWidth(584);
+    staffApi.conversation.mockResolvedValue(conv({ status: 'open', customer: customer({ pending: false }) }));
+    render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
+    const thread = await screen.findByTestId('thread');
+    expect(await within(thread).findByRole('button', { name: 'Gọi video' })).toBeTruthy();
+    for (const kept of ['Gọi thoại', 'Họp online', 'Tìm tin nhắn', 'Tắt thông báo cuộc này', 'Xong']) expect(within(thread).getByRole('button', { name: kept })).toBeTruthy();
+    expect(await within(thread).findByRole('button', { name: 'Thông tin khách' })).toBeTruthy();
+    expect(within(thread).queryByRole('button', { name: 'Thêm thao tác hội thoại' })).toBeNull();
+    expect(thread.querySelector('[data-status-row]')).toBeNull();
   });
 });

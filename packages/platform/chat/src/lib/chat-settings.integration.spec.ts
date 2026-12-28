@@ -75,6 +75,8 @@ integration('Cài đặt chat: ẩn trạng thái đã xem (PostgreSQL)', () => 
     for (const [key, id] of Object.entries(ids)) {
       await pool.query(`INSERT INTO core_schema.users (id, username, full_name, email, password_hash, status, is_active) VALUES ($1, $2, $2, $2, 'x', 'active', true)`, [id, `${key}@test.local`]);
     }
+    // Cuộc 'company' cũ (tenant chưa chạy migration 0080): máy chủ không còn tự tạo cuộc chung nên dựng sẵn để thử các nhánh cũ.
+    await pool.query(`INSERT INTO chat_schema.conversations (kind, created_by) VALUES ('company', $1)`, [ids.an]);
     chat = new ChatService(new TestDatabases(pool) as unknown as ChatDatabases, storage, () => new Date());
   }, 120_000);
 
@@ -105,6 +107,7 @@ integration('Cài đặt chat: ẩn trạng thái đã xem (PostgreSQL)', () => 
     const changed = (await signals()).filter((payload) => payload.change === 'prefs.changed');
     expect(changed).toHaveLength(1);
     expect(changed[0]?.recipientUserIds).toEqual([ids.binh]);
+    expect(changed[0]?.conversationId).toBe('00000000-0000-0000-0000-000000000000');
     await chat.updateSettings(binh, { hideReadReceipts: false });
   });
 

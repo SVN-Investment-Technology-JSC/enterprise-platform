@@ -35,7 +35,7 @@ export interface CallPushIncomingPayload {
    */
   readonly test?: true;
   /**
-   * Cuộc gọi của SVN Connect (khách gọi doanh nghiệp): `conversationId` là hội thoại CONNECT, `fromUserId` là mã khách. Worker không tra tên trong danh bạ
+   * Cuộc gọi của ERP Connect (khách gọi doanh nghiệp): `conversationId` là hội thoại CONNECT, `fromUserId` là mã khách. Worker không tra tên trong danh bạ
    * nhân viên mà dùng `customerName`, mở `/connect/<id>`. Bản worker cũ bỏ qua trường này.
    */
   readonly connect?: { readonly customerName: string };

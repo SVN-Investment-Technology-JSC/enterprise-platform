@@ -8804,13 +8804,6 @@ button.kpiCard {
   color: var(--ept-danger-600, #b91c1c);
 }
 
-.reportExportList {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 8px 16px;
-  margin-top: 10px;
-}
-
 .reportChart {
   display: flex;
   flex-direction: column;

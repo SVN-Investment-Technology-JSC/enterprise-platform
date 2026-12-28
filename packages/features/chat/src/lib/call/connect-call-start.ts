@@ -2,7 +2,7 @@ import type { CallMedia } from '@enterprise-platform/contracts-realtime';
 import { openCallWindow, readWindowAlive } from './call-window-link';
 
 /**
- * Bắt đầu cuộc gọi tới KHÁCH (SVN Connect) từ bất kỳ đâu, không cần nằm trong `CallProvider` (nút gọi của hộp thư khách đăng ký qua `registerConnectCallHandler`
+ * Bắt đầu cuộc gọi tới KHÁCH (ERP Connect) từ bất kỳ đâu, không cần nằm trong `CallProvider` (nút gọi của hộp thư khách đăng ký qua `registerConnectCallHandler`
  * của feature-connect). `CallProvider` đang có trên trang tự đăng ký cách gọi của nó (trang phân hệ: cửa sổ cuộc gọi riêng; trợ lý: ngay trong khung chat);
  * không có thì mở cửa sổ cuộc gọi riêng `/call?start=<id>&connect=1` (phải gọi trong cú bấm để trình duyệt không chặn popup).
  */

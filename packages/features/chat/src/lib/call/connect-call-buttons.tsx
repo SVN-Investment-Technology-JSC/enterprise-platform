@@ -22,7 +22,7 @@ function callsEnabled(): Promise<boolean> {
 }
 
 /**
- * Nút gọi thoại / video ở đầu khung chat với KHÁCH (SVN Connect, hội thoại riêng). Cùng luồng với gọi nội bộ: trang phân hệ mở cửa sổ cuộc gọi riêng
+ * Nút gọi thoại / video ở đầu khung chat với KHÁCH (ERP Connect, hội thoại riêng). Cùng luồng với gọi nội bộ: trang phân hệ mở cửa sổ cuộc gọi riêng
  * (`/call?start=<hội thoại>&connect=1`), trợ lý máy tính mở ngay trong khung chat; màn xem trước micro/camera trước khi gọi. Nằm ngoài khung chat nội bộ
  * (trang `/customers`) thì tự mở cửa sổ cuộc gọi. Ẩn khi tính năng gọi tắt; khoá khi đang có cuộc gọi khác. `disabledReason`: lý do khoá do bên gọi biết (khách chưa
  * vào, đã chặn...).

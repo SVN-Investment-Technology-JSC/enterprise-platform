@@ -44,7 +44,6 @@ import {
   canAssignHandler,
   canDeleteAttachment,
   canRespondFor,
-  supportPending,
   canViewLetter,
   formatArchiveCode,
   letterActions,
@@ -303,7 +302,6 @@ export abstract class CorrespondenceCore {
           .filter((name): name is string => Boolean(name)),
         canAssignHandler: canAssignHandler(viewer, letter, item),
         canRespond: canRespondFor(viewer, letter, item),
-        waitingFor: supportPending({ steps, assignments }, item).map((other) => other.unitName),
       })),
       attachments: attachments.map((item) => {
         const assignment = item.assignmentId ? byId.get(item.assignmentId) : undefined;

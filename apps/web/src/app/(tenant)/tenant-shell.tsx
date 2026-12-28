@@ -182,6 +182,18 @@ export function TenantShell({
       hint: page.group,
       onSelect: () => router.push(page.href as never),
     })),
+    // Tên + ảnh Trợ lý AI của công ty (mục trong Giao diện, chỉ quản trị công ty).
+    ...(canManage
+      ? [{
+          id: 'page:appearance-assistant',
+          group: 'Trang',
+          label: 'Trợ lý AI',
+          hint: 'Giao diện',
+          keywords: 'ten anh dai dien tro ly ai erp ai',
+          searchOnly: true,
+          onSelect: () => router.push('/appearance?tab=assistant' as never),
+        }]
+      : []),
     ...apps.map((module) => ({
       id: `module:${module.key}`,
       group: 'Ứng dụng',

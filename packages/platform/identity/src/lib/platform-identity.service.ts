@@ -2,12 +2,9 @@ import {
   createHash,
   randomBytes,
   randomUUID,
-  scrypt,
-  timingSafeEqual,
 } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import {
   createPostgresPool,
   inTransaction,
@@ -58,6 +55,7 @@ import { retryOnConnectionError } from './retry-on-connection-error.js';
 import { tenantSlugFromEmail } from './tenant-login.js';
 import { TenantAuthorizationService, requiredActionsForUserUpdate, uuid } from './tenant-authorization.js';
 import { DataScopeGrantService } from './data-scope-grants.js';
+import { hashPassword as hashPasswordValue, verifyPassword as verifyPasswordHash } from './password-hash.js';
 import { tenantActionAcceptors } from '@enterprise-platform/contracts-identity';
 import {
   appendSessionRevokedEvent,
@@ -102,7 +100,6 @@ interface TenantResetRow {
 }
 
 const KEY_ID = 'platform-core-rs256-v1';
-const derivePassword = promisify(scrypt);
 
 type PlatformIdentityKeys = {
   privateKey: Awaited<ReturnType<typeof importPKCS8>>;
@@ -2977,6 +2974,8 @@ export class PlatformIdentityService implements OnModuleDestroy {
          LEFT JOIN subscription_schema.tenant_entitlements e ON e.tenant_id = t.id
          LEFT JOIN module_registry_schema.modules mo ON mo.id = e.module_id
         WHERE ($1::uuid IS NULL OR t.id = $1::uuid)
+          -- Tenant hệ thống (vùng Cá nhân của ERP Connect, platform 0037) không phải công ty: ẩn khỏi Super admin (không gói, không hạn mức, không quản trị viên).
+          AND coalesce(to_jsonb(t)->>'system_kind', '') = ''
         GROUP BY t.id, admin.core_user_id, admin.email, admin.display_name,
                  d.id, d.database_name, d.host, d.port, d.secret_ref, d.ssl, d.status
         ORDER BY t.name`,
@@ -3087,9 +3086,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
   }
 
   private async hashPassword(password: string): Promise<string> {
-    const salt = randomBytes(16).toString('base64url');
-    const derived = (await derivePassword(password, salt, 64)) as Buffer;
-    return `scrypt$${salt}$${derived.toString('base64url')}`;
+    return hashPasswordValue(password);
   }
 
   private async provisionTenantCoreAdmin(input: {
@@ -3419,17 +3416,7 @@ export class PlatformIdentityService implements OnModuleDestroy {
     stored: string,
     password: string,
   ): Promise<boolean> {
-    const [algorithm, salt, encoded] = stored.split('$');
-    if (algorithm !== 'scrypt' || !salt || !encoded) return false;
-    const expected = Buffer.from(encoded, 'base64url');
-    const actual = (await derivePassword(
-      password,
-      salt,
-      expected.length,
-    )) as Buffer;
-    return (
-      expected.length === actual.length && timingSafeEqual(expected, actual)
-    );
+    return verifyPasswordHash(stored, password);
   }
 }
 

@@ -2,6 +2,7 @@
 
 import {
   AVATAR_MAX_SOURCE_BYTES,
+  CHAT_COMPANY_GROUP_LABEL,
   CHAT_COMPANY_TITLE,
   CHAT_MAX_TITLE_LENGTH,
   CHAT_SHARED_PAGE_SIZE,
@@ -749,7 +750,12 @@ export function ConversationInfoPanel({
     setAvatarFile(file);
   };
 
-  const subtitle = conversation.kind === 'direct' ? 'Trò chuyện 1-1' : `${conversation.memberCount} thành viên`;
+  const subtitle =
+    conversation.kind === 'direct'
+      ? 'Trò chuyện 1-1'
+      : conversation.companyWide
+        ? `${CHAT_COMPANY_GROUP_LABEL} · ${conversation.memberCount} thành viên`
+        : `${conversation.memberCount} thành viên`;
   const groupAvatarAction = canEditIdentity ? onSetGroupAvatar : undefined;
   const openImage: OpenImage = (url, attachment, item) => setPreview({ url, attachment, item });
   const noteCount = board?.notes.length ?? 0;
@@ -984,7 +990,8 @@ export function ConversationInfoPanel({
                 </button>
               </Popconfirm>
             ) : null}
-            {isGroup && conversation.myRole === 'owner' ? (
+            {/* Nhóm chung công ty không giải tán được (máy chủ cũng chặn). */}
+            {isGroup && conversation.myRole === 'owner' && !conversation.companyWide ? (
               <button type="button" className={styles.infoDangerButton} onClick={() => setDialog('dissolve')}>
                 <Trash2 aria-hidden="true" /> Giải tán nhóm
               </button>

@@ -5,6 +5,7 @@ import type {
   QuoteAdjustmentMode,
   QuoteLayout,
   QuoteLinePickerColumn,
+  QuotePriceHistoryVisibility,
   QuoteSavedField,
   QuoteTemplate,
   QuoteTemplateLayout,
@@ -82,6 +83,9 @@ export interface QuoteFormStore {
   /** Cột hộp thoại "Thêm dòng báo giá" đã lưu; rỗng là chưa cấu hình. */
   linePickerColumns(tenantId: string): Promise<readonly QuoteLinePickerColumn[] | undefined>;
   saveLinePickerColumns(tenantId: string, columns: readonly QuoteLinePickerColumn[], actorId: string): Promise<void>;
+  /** Mức hiển thị giá hệ thống ở gợi ý giá bán; rỗng là chưa cấu hình (hoặc giá trị hỏng). */
+  priceHistoryVisibility(tenantId: string): Promise<QuotePriceHistoryVisibility | undefined>;
+  savePriceHistoryVisibility(tenantId: string, visibility: QuotePriceHistoryVisibility, actorId: string): Promise<void>;
   /** Mẫu mã báo giá đã lưu; rỗng là dùng mã mặc định. */
   codePattern(tenantId: string): Promise<string | null>;
   saveCodePattern(tenantId: string, pattern: string | null, actorId: string): Promise<void>;

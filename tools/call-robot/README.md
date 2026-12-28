@@ -36,7 +36,7 @@ xoá khi robot dừng (kể cả lỗi hay Ctrl+C).
 | Kho cuộc gọi / trạng thái trực tuyến | **Thật**: `RedisCallStore`, `RedisPresenceStore` trên Valkey (container) |
 | LiveKit (SFU) | **Thật**: image `erp-livekit` + `entrypoint.sh` và mẫu `infrastructure/livekit/livekit.yaml.tmpl` của worktree (chỉ đổi số cổng để không đụng LiveKit khác trên máy), khoá thử ngẫu nhiên, TURN tắt. `--webhook`: LiveKit gửi webhook (ký thật) qua cầu chuyển nghe ở địa chỉ docker0 tới `RealtimeLiveKitWebhookController` thật |
 | Máy khách web | **Thật**: `CallController`, `callApi`, `createLiveKitCallRoom` + `livekit-client`, `BrowserNotificationClient`, `realtime-bus`, `authFetch`, đo đạc `createCallTelemetry` (`POST calls/:id/events`) trong Chrome; lớp vỏ `client/harness.ts` chỉ thay phần React (`CallProvider`/`NotificationCenter`) |
-| Máy khách cổng khách SVN Connect | **Thật**: `CustomerCallController`, `customerCallApi` (`client/customer-harness.ts`) |
+| Máy khách cổng khách ERP Connect | **Thật**: `CustomerCallController`, `customerCallApi` (`client/customer-harness.ts`) |
 | Core API (phiên đăng nhập, thành viên hội thoại, danh bạ, Connect) | **Giả** (`src/core-fake.ts`); realtime-api vẫn gọi bằng các máy khách HTTP thật của nó |
 | RabbitMQ → worker → FCM/APNs, thẻ cuộc gọi trong DB | **Giả**: bộ phát RabbitMQ bị thay bằng bộ GHI; robot kiểm gói push (`core.call.push.*`) và thẻ cuộc gọi (`core.call.ended` → `callMetaOf` + `callCardText` thật) |
 | Micro/camera | Thiết bị giả của Chrome (micro phát tiếng bíp, camera hình chạy) |
@@ -73,8 +73,8 @@ xoá khi robot dừng (kể cả lỗi hay Ctrl+C).
 | 19 | Web: nhận ở tab → cửa sổ cuộc gọi riêng | nghe hai chiều ≤ 3 s |
 | 19b | Web: đóng cửa sổ cuộc gọi khi đang nói (sendBeacon `POST calls/:id/end`) | bên kia biết ≤ 1 s, màn "Cuộc gọi đã kết thúc" |
 | 20 | Khung nhúng (trợ lý): cuộc gọi đến khi màn "đã kết thúc" chưa đóng | vẫn đổ chuông |
-| 21 | SVN Connect: nhân viên gọi khách | như 1-1 |
-| 22 | SVN Connect: khách gọi, 2 nhân viên đổ chuông | nhân viên đổ chuông, người kia tắt chuông khi một người nghe |
+| 21 | ERP Connect: nhân viên gọi khách | như 1-1 |
+| 22 | ERP Connect: khách gọi, 2 nhân viên đổ chuông | nhân viên đổ chuông, người kia tắt chuông khi một người nghe |
 | 23 | Người nhận vào phòng chậm 6 s | hai bên "Đang kết nối…" (không đồng hồ), không bị cúp; đồng hồ và `connectedAt` từ lúc có tiếng; thẻ tính từ lúc có tiếng; đo đạc của cả hai máy tới máy chủ (`call.client`), không gói nào bị bỏ; `--webhook`: `participant_joined` của cả hai |
 | 24 | Người nhận không vào được phòng (mọi lần nối treo) rồi bấm Gọi lại | B tự thử lại (lần 2, thẻ mới); máy chủ kết thúc `join_timeout` ≤ 32 s; hai bên "Không kết nối được" + Gọi lại; Gọi lại đổ chuông ≤ 1,5 s, nghe hai chiều ≤ 2 s |
 

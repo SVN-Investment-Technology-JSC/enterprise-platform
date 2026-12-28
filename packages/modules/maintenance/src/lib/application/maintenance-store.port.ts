@@ -16,6 +16,12 @@ import type {
 
 export const MAINTENANCE_STORE = Symbol('MAINTENANCE_STORE');
 
+/** Sự cố cần ghi: yêu cầu của người dùng + hạn SLA đã tính ở tầng ứng dụng. */
+export type CreateIncidentRecord = CreateMaintenanceIncidentRequest & {
+  readonly slaResponseDueAt?: string | null;
+  readonly slaResolveDueAt?: string | null;
+};
+
 /** Lựa chọn phương tiện của phiếu sự cố đã kiểm tra, sẵn sàng ghi. Xe công ty có đủ xe, tài xế và khung giờ. */
 export interface SaveIncidentTransport {
   readonly incidentId: string;
@@ -116,8 +122,20 @@ export interface MaintenanceStore {
   createIncident(
     tenantId: string,
     actor: MaintenanceActor,
-    input: CreateMaintenanceIncidentRequest,
+    input: CreateIncidentRecord,
   ): Promise<MaintenanceOccurrence>;
+  /**
+   * Người xử lý báo đã tới hiện trường (sự cố). Chỉ phiếu chưa đóng; lần check-in sau ghi đè lần trước (ghi lịch sử mỗi lần).
+   * DB chưa chạy migration 0013: `unavailable`.
+   */
+  checkInOccurrence(tenantId: string, actor: MaintenanceActor, id: string, note: string | null): Promise<MaintenanceOccurrence>;
+  /**
+   * Khách nghiệm thu sự cố đã hoàn thành (qua thẻ trong chat Connect, dịch vụ gọi dịch vụ). `rejected` mở lại phiếu (về Đang xử lý,
+   * xoá mốc hoàn thành). Phiếu chưa hoàn thành hoặc đã nghiệm thu: `conflict`.
+   */
+  recordAcceptance(tenantId: string, actor: MaintenanceActor, id: string, input: { readonly decision: 'accepted' | 'rejected'; readonly note: string | null; readonly byName: string | null }): Promise<MaintenanceOccurrence>;
+  /** Số phiếu CHƯA đóng theo người được giao (cho gợi ý "đang rảnh"). */
+  openOccurrencesByAssignee(tenantId: string): Promise<{ userId: string; open: number }[]>;
   /**
    * `note` không bắt buộc ở tầng lưu trữ; đường do người dùng gọi bắt buộc ở `MaintenanceApplication.completeOccurrence`.
    *

@@ -23,10 +23,11 @@ DÙNG LẠI hình dạng `ChatConversationView` / `ChatMessageView` của `contr
 | Hội thoại 1-1 | Làm | "Direct" = khách với doanh nghiệp (mỗi khách một hội thoại), không có 1-1 khách với khách |
 | Nhóm | Làm | Nhân viên tạo; khách không tự tạo nhóm / thêm người, được rời nhóm |
 | Hội thoại "công ty" (mọi nhân viên) | Không áp dụng | Gồm mọi nhân viên: mâu thuẫn cô lập |
-| Danh bạ toàn công ty, sơ đồ tổ chức, tên gợi nhớ (alias) | Không áp dụng | Khách chỉ thấy người trong hội thoại chung; nhân viên dùng danh bạ ERP khi thêm nhân viên vào nhóm |
+| Danh bạ toàn công ty, sơ đồ tổ chức | Không áp dụng | Khách chỉ thấy người trong hội thoại chung; nhân viên dùng danh bạ ERP khi thêm nhân viên vào nhóm |
+| Tên gợi nhớ (alias) | Làm (23/12) | Theo HỘI THOẠI 1-1 thay vì theo người: `PATCH chat/conversations/:id { alias }` (cả hai phía), lưu `conversation_prefs.alias` (migration core 0070), chỉ người đặt thấy (`alias` trong danh sách, hội thoại, trang tin); nhóm hay quá 60 ký tự 400; rỗng/null là xoá; báo các thiết bị khác của người đặt làm mới. DB chưa chạy 0070: đặt tên trả 503 |
 | Ghim hội thoại, tắt thông báo (vô thời hạn / tạm), ẩn, đánh dấu chưa đọc | Làm | Bảng `conversation_prefs` theo từng người |
 | Xoá lịch sử phía mình (`clear`), xoá hội thoại phía mình (`delete`) | Làm | `cleared_seq` trong `conversation_prefs` |
-| Đánh dấu đã đọc tất cả | Làm | |
+| Đánh dấu đã đọc tất cả | Làm | Khách `POST /api/connect/v1/chat/conversations/read-all`; nhân viên `POST /api/platform/v1/connect/chat/conversations/read-all` (23/12): hội thoại khách trong danh sách chat của chính mình + nhóm khách mình là thành viên, `{ count }` |
 | Tìm hội thoại / tìm tin trong hội thoại | Làm | Tìm tin trong một hội thoại; lọc hộp thư theo tên/số điện thoại (nhân viên) |
 | Thông tin hội thoại: ảnh/video, tệp, liên kết đã chia sẻ | Làm sau | API `shared` cùng dạng; giao diện dùng lại `conversation-info` |
 | Nhắc hẹn (reminders) | Làm sau | Chưa có bảng; cần bảng riêng và job quét ở worker |
@@ -49,16 +50,17 @@ DÙNG LẠI hình dạng `ChatConversationView` / `ChatMessageView` của `contr
 | Vị trí / chia sẻ vị trí trực tiếp | Làm sau | Cần chính sách riêng tư (khách chia sẻ vị trí) và bản đồ |
 | Thẻ cuộc gọi trong hội thoại | Làm sau | Đi cùng cụm gọi |
 | Đã gửi / đã xem | Làm | `reads`; `members[].lastReadAt` trong trang tin. "Đã nhận" riêng và ẩn đã xem theo cài đặt chat: làm sau |
-| Đang gõ | Làm một chiều | Khách → nhân viên/người cùng hội thoại qua socket `connect.typing` (api kiểm thành viên). Nhân viên → khách chưa làm |
+| Đang gõ | Làm (hai chiều, 23/12) | Cả khách lẫn nhân viên `emit('connect.typing', { conversationId })`; nhận bao thư `connect.typing` với `data: ConnectTypingSignal` (`actorType`, `actorId`). Khách gõ: api kiểm thành viên (đường nội bộ). Nhân viên gõ: api kiểm bằng cookie của chính nhân viên (`GET platform/v1/connect/chat/conversations/:id/typing-recipients`, phạm vi như mọi đường đọc); khách chưa được biết nhân viên đó (chưa nhắn, không phải người phụ trách) thì tín hiệu không có mã/tên. Không tới phòng công ty |
 | Trạng thái trực tuyến (presence) | Không áp dụng | Presence toàn tenant. Người trong cùng hội thoại chỉ thấy "đang gõ" và "đã xem" |
 
 ## 3. Nhóm
 
 | Chức năng | Connect | Ghi chú |
 |---|---|---|
-| Tạo nhóm, thêm / bớt thành viên, đổi tên, rời nhóm | Làm | Nhân viên có `connect.group.manage` qua `POST/PATCH groups`; khách chỉ được rời. Chưa có tin hệ thống "X đã vào nhóm" |
+| Tạo nhóm, thêm / bớt thành viên, đổi tên, rời nhóm | Làm | Nhân viên có `connect.group.manage` qua `POST/PATCH groups`. Rời nhóm: khách `POST /api/connect/v1/chat/conversations/:id/leave`, nhân viên `POST /api/platform/v1/connect/chat/conversations/:id/leave` (23/12); trưởng nhóm phải nhường quyền trước (409; khác chat nội bộ tự chuyển quyền). Chưa có tin hệ thống "X đã vào nhóm" |
 | Link/QR mời vào nhóm | Làm | Lời mời `kind=group` (băm, có hạn, thu hồi); khách vãng lai hay đã xác minh đều vào được |
-| Vai trò trưởng / phó / thành viên, nhường quyền, giải tán | Làm sau | Cột/bảng đã có (`participants.role`, `conversations.dissolved_at`), `access()` đã hiểu vai trò; thiếu API quản trị |
+| Vai trò trưởng / phó / thành viên, nhường quyền | Làm | `PUT chat/conversations/:id/members/:memberId/role`, `POST chat/conversations/:id/transfer-owner` (cả hai phía) |
+| Giải tán nhóm | Làm (23/12) | `POST chat/conversations/:id/dissolve` (cả hai phía), chỉ trưởng nhóm. Khác chat nội bộ: thành viên KHÔNG bị cho rời, nhóm còn trong danh sách kèm `dissolvedAt` để đọc lại lịch sử; gửi/sửa/thu hồi/cảm xúc/ghim/thêm người/thiết lập/ghi chú/bình chọn/tải tệp/tạo link mời đều 403; tin hệ thống `systemEvent.type = 'group.dissolved'`; link mời nhóm bị thu hồi, yêu cầu chờ duyệt bị bỏ; vẫn được: tuỳ chọn riêng, đánh dấu đã đọc, xoá phía mình, rời nhóm |
 | Thiết lập nhóm (`membersEditInfo`, `membersPin`, `membersPost`, `joinApproval`) | Làm một phần | Máy chủ ĐÃ thực thi `membersPost`, `membersPin` và `joinApproval` (tạo yêu cầu chờ duyệt); chưa có API đổi thiết lập và API duyệt/từ chối yêu cầu |
 | Đổi ảnh nhóm | Làm sau | Cột `avatar_version` đã có |
 | Ghi chú nhóm, bình chọn (poll) | Làm sau | Bảng đã có (`group_notes`, `polls`, `poll_options`, `poll_votes`), chưa có API |
@@ -69,8 +71,14 @@ DÙNG LẠI hình dạng `ChatConversationView` / `ChatMessageView` của `contr
 |---|---|---|
 | Chuông thông báo + trợ lý máy tính cho nhân viên | Làm | Sự kiện `connect.*` trong catalog (module `chat`, nhóm "Khách hàng"); cùng luật phạm vi theo phân hệ |
 | Web push / FCM cho nhân viên | Làm | Qua thông báo ERP sẵn có |
-| Web push / FCM / Zalo cho khách | Làm (đăng ký thiết bị), Làm sau (gửi) | Đăng ký thiết bị có (`/devices`); bộ gửi ở worker chưa nối. Thứ tự dự kiến: push app → web push → Zalo (chỉ khi đã xác minh số, OA cấu hình, khách bật). KHÔNG email |
+| Web push / FCM / Zalo cho khách | Làm | Thứ tự: push app + web push → Zalo (chỉ khi đã xác minh số, OA cấu hình, khách bật). Tắt thông báo có hạn (`muted_until`) quá hạn thì báo lại; được @nhắc tên thì vẫn báo khi đang tắt (23/12, như phía nhân viên). KHÔNG email |
 | Cài đặt thông báo theo phân hệ (nhân viên) | Làm | Danh mục thông báo tự có nhóm mới |
+
+## 4b. Đăng nhập của khách
+
+| Chức năng | Connect | Ghi chú |
+|---|---|---|
+| Đăng nhập bằng số điện thoại + mật khẩu | Làm (23/12) | Zalo OTP chưa dùng được (chưa mua gói OA). Mật khẩu là của TỪNG tài khoản khách trong TỪNG doanh nghiệp (`connect_schema.customer_credentials`, migration core 0070; băm scrypt như mật khẩu nhân viên), tra số → doanh nghiệp qua `connect_platform_schema.customer_login_index` (chỉ băm số, migration platform 0035). `GET/PUT /api/connect/v1/me/password`, `POST /api/connect/v1/auth/password` (401 chung, khoá 15 phút sau 10 lần sai, giới hạn theo IP và số, nhiều doanh nghiệp → `choose`), `POST /api/connect/v1/auth/handoff` (mã một lần ~60 giây từ trang đăng nhập ERP sang cổng khách). Quên mật khẩu: nhân viên "Cấp lại link vào", phiên vào bằng link/QR/ghép máy ≤ 30 phút đặt lại không cần mật khẩu cũ; đổi mật khẩu thu hồi các phiên khác. Nhân viên thấy `hasPassword` |
 
 ## 5. Gọi thoại, video, chia sẻ màn hình, họp
 

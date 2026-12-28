@@ -1,7 +1,7 @@
 /**
  * Máy chủ cuộc gọi THẬT của realtime-api chạy ngay trong tiến trình robot:
  * - Nest + express + socket.io với `RedisStreamsIoAdapter` (như `main.ts`), tiền tố `api`;
- * - `RealtimeGateway` (socket `call.*`), `RealtimeCallsController` (REST `/api/realtime/v1/calls/...`), `RealtimeConnectCallsController` (khách SVN Connect);
+ * - `RealtimeGateway` (socket `call.*`), `RealtimeCallsController` (REST `/api/realtime/v1/calls/...`), `RealtimeConnectCallsController` (khách ERP Connect);
  * - `RealtimeCalls` với `RedisCallStore` trên Valkey thật, `LiveKitMediaAdmin` trên LiveKit thật, `RealtimePresence` trên Valkey thật;
  * - các máy khách HTTP thật (xác thực, thành viên hội thoại, danh bạ, cuộc họp, Connect) trỏ tới core GIẢ (`core-fake.ts`);
  * - `RabbitCallPush` thật nhưng bộ phát RabbitMQ được thay bằng bộ GHI (push FCM và thẻ cuộc gọi chỉ được ghi lại để kiểm).

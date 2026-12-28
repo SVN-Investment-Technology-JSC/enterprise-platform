@@ -16,6 +16,9 @@ x-s3-environment: &s3-environment
   S3_BUCKET: ${S3_BUCKET:-enterprise-platform}
   S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?}
   S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?}
+  # Kho riêng theo công ty cho mọi phân hệ (JSON theo tenantId, xem packages/adapters/storage/src/lib/tenant-stores.ts).
+  # Để trống: mọi công ty dùng kho chung ở trên.
+  S3_TENANT_STORES: ${S3_TENANT_STORES:-}
 
 x-tenant-deletion-environment: &tenant-deletion-environment
   <<: *s3-environment
@@ -164,6 +167,8 @@ services:
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?}
       # Google Drive cá nhân: khoá gốc (>= 32 ký tự) mã hoá client secret của ứng dụng Google. Trống thì không lưu được mã bí mật. Cùng giá trị với shared-api (docs/google-drive-ca-nhan.md).
       GOOGLE_DRIVE_SECRET_KEY: ${GOOGLE_DRIVE_SECRET_KEY:-}
+      # Kết nối AMIS Kế toán: khoá mã hoá Client ID của ứng dụng MISA (Super admin). Cùng giá trị với inventory-api.
+      AMIS_SECRET_KEY: ${AMIS_SECRET_KEY:-}
       # Bản đồ kiểu Google cho thẻ vị trí / hành trình trong chat (Google Static Maps API). Để trống: dùng bản đồ OpenStreetMap. Khoá chỉ nằm ở máy chủ.
       GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
       # Lịch biểu lấy nghỉ phép, công tác, sinh nhật, ngày lễ từ HRM qua route nội bộ (cần service token ở trên).
@@ -171,6 +176,11 @@ services:
       INVENTORY_INTERNAL_API_URL: http://inventory-api:3336/api/inventory
       PROCEDURE_INTERNAL_API_URL: http://procedure-api:3334/api/procedure
       MAINTENANCE_INTERNAL_API_URL: http://maintenance-api:3335/api/maintenance
+      # SVN Connect gọi API công khai của phân hệ: ↔ CRM (W4: đơn hàng của khách, thẻ ERP, Hồ sơ ERP) và "Biến thành…" (W5: tạo công việc/dự án,
+      # hợp đồng/bảo hành, sự cố ở phân hệ gốc BẰNG PHIÊN của nhân viên).
+      CRM_API_URL: http://crm-api:3344/api/crm
+      WORKSPACE_API_URL: http://workspace-api:3337/api/workspace
+      MAINTENANCE_API_URL: http://maintenance-api:3335/api/maintenance
       AUTH_COOKIE_SECURE: 'true'
       AUTH_PRIVATE_KEY: ${AUTH_PRIVATE_KEY:?}
       AUTH_PUBLIC_KEY: ${AUTH_PUBLIC_KEY:?}
@@ -190,8 +200,9 @@ services:
       OFFICE_PREVIEW_URL: ${OFFICE_PREVIEW_URL-http://office-preview:3000}
       # Địa chỉ web người dùng mở; dùng cho liên kết đặt lại mật khẩu và liên kết trong thư (thiếu thì liên kết trỏ về localhost).
       WEB_APP_URL: ${WEB_APP_URL:-https://erp.svndts.com}
-      # Thư hệ thống qua SMTP (docs/smtp.md). Thiếu SMTP_HOST hoặc SMTP_FROM là tắt; kiểm bằng nút gửi thư thử ở cổng quản trị,
-      # mục Thư điện tử. SMTP_SECURE trống thì tự chọn theo cổng (465: TLS ngay; còn lại: STARTTLS bắt buộc).
+      # Thư hệ thống qua SMTP (docs/smtp.md). Cấu hình lưu ở cổng quản trị, mục Thư điện tử, được ưu tiên (mật khẩu mã hoá bằng MAIL_SECRET_KEY);
+      # các biến dưới đây chỉ dùng khi chưa lưu ở đó. Thiếu SMTP_HOST hoặc SMTP_FROM là tắt; kiểm bằng nút gửi thư thử ở cùng mục.
+      # SMTP_SECURE trống thì tự chọn theo cổng (465: TLS ngay; còn lại: STARTTLS bắt buộc).
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_SECURE: ${SMTP_SECURE:-}
@@ -209,7 +220,6 @@ services:
       CONNECT_APP_ANDROID_URL: ${CONNECT_APP_ANDROID_URL:-}
       CONNECT_ANDROID_PACKAGE: ${CONNECT_ANDROID_PACKAGE:-}
       CONNECT_MAX_FILE_MB: ${CONNECT_MAX_FILE_MB:-25}
-      CONNECT_PERSONAL_LINK_HOURS: ${CONNECT_PERSONAL_LINK_HOURS:-48}
       CONNECT_OTP_MIN_RESPONSE_MS: ${CONNECT_OTP_MIN_RESPONSE_MS:-1500}
       VALKEY_URL: redis://realtime:${VALKEY_PASSWORD:?}@valkey:6379
     depends_on:
@@ -270,6 +280,8 @@ services:
       PORT: '3336'
       # Kho đọc yêu cầu cấp vật tư và hồ sơ mua từ Quy trình; thiếu biến này thì gọi nhầm localhost và trả 503.
       PROCEDURE_API_URL: http://procedure-api:3334/api/procedure
+      # Kết nối AMIS Kế toán (docs/amis-ke-toan.md): khoá mã hoá mã kết nối và token của từng công ty. Cùng giá trị với service api.
+      AMIS_SECRET_KEY: ${AMIS_SECRET_KEY:-}
     depends_on:
       api:
         condition: service_healthy
@@ -670,6 +682,8 @@ services:
       ANDROID_APP_SHA256_FINGERPRINTS: ${ANDROID_APP_SHA256_FINGERPRINTS:-}
       # SVN Connect: host cổng khách (vd. connect.svndts.com). Không đặt thì cổng khách tắt hoàn toàn. Trên host này chỉ phục vụ giao diện khách, mọi trang ERP trả 404.
       CONNECT_PORTAL_HOST: ${CONNECT_PORTAL_HOST:-}
+      # Nút "Đăng nhập" của cổng khách dẫn tới trang đăng nhập chung của ERP ở origin này (trống = https://erp.svndts.com).
+      CONNECT_ERP_ORIGIN: ${CONNECT_ERP_ORIGIN:-}
       # Vân tay SHA-256 app Android cho `connect.svndts.com/.well-known/assetlinks.json` (link mời mở thẳng app); nhiều giá trị cách dấu phẩy; trống thì [].
       CONNECT_ANDROID_SHA256: ${CONNECT_ANDROID_SHA256:-}
       # Trang mời trên iPhone hiện thanh "Mở trong app" của Safari theo mã app App Store (trống = app SVN ERP chính thức).

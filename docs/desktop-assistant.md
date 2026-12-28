@@ -410,6 +410,19 @@ desktop chuẩn** (có nút trên thanh tác vụ và Alt+Tab; Thu nhỏ / Phón
     trợ lý dùng thẳng URL; trong trợ lý PDF báo "Không mở được bản xem trước… Hãy tải về để xem" kèm nút **Tải về** (hộp Lưu), không tự tải.
     Bấm tệp loại chưa xem được (Word/Excel/PowerPoint đời cũ…) mở hộp với lời giải thích + nút Tải về, không tự tải xuống; chỉ tệp nén (zip, rar,
     7z) bấm là tải thẳng.
+  - **Xem/tải tệp ở mọi WebView từ xa (2026-12-25)** (khung, cửa sổ công việc/trang xử lý, cửa sổ họp, Explorer Tài liệu):
+    - `window.open` / `target=_blank` / điều hướng tới một tệp (URL ký của kho, `/api/...` cùng gốc, `blob:`): app KHÔNG để WebView2 tự mở cửa
+      sổ bật lên (cửa sổ đó không qua xử lý tải của app: tải thẳng vào Downloads không hỏi, nằm dưới khung ghim) mà mở **khung xem tệp ngay
+      trong trang** (`ui/file-viewer.js`, `window.__svnViewFile`, chèn cho mọi trang từ xa): tải bytes rồi hiện `blob:` đúng loại (PDF, ảnh,
+      video, âm thanh, văn bản); máy chủ buộc tải về hoặc loại không xem được thì tải về như trình duyệt. Explorer Tài liệu xem PDF/ảnh cũng qua
+      khung này (không quyền tải về thì không có nút Tải về).
+    - Tải về: `platform/downloads.rs` tự bắt `DownloadStarting` (không dùng handler của wry: wry gọi hộp Lưu ngay trong sự kiện, không Deferral),
+      xin Deferral rồi hỏi hộp "Lưu thành" lần lượt trên vòng sự kiện; hộp luôn mở ở thư mục **Downloads** (`FOLDERID_Downloads`) và được đưa lên
+      tầng trên cùng. "Tải xuống tất cả" (các lượt cách nhau < 2,5 giây hoặc chờ trong lúc hộp mở) chỉ hỏi một lần, tệp sau vào cùng thư mục
+      (trùng tên thêm " (1)"). Xong cả loạt: MỘT toast "Đã tải xong" + tên + "Lưu ở: <thư mục>" (nhiều tệp: "Đã tải N tệp"), nút **Mở** và
+      **Mở thư mục**. Logic thuần ở `download.rs`.
+    - Trình xem PDF của WebView2 tắt (`navigator.pdfViewerEnabled === false`): trang ghi cảnh báo vào nhật ký; hộp xem trước của web và khung xem
+      tệp báo "Máy này đang tắt trình xem PDF" kèm Tải về thay vì để PDF thành tải xuống.
   - **Xem ảnh trong chat (2026-12-16):** bấm ảnh ở chat nội bộ, mục Ảnh/Video của Thông tin hội thoại, hoặc trao đổi công việc mở màn xem ảnh của web (`ImageLightbox`) có nút Ảnh trước/sau, phím ←/→, "3 / 12", dải ảnh thu nhỏ (ẩn khi cửa sổ <= 640px). Trợ lý không đổi gì: cùng trang web, ảnh vẫn nạp bằng URL ký như cũ; vuốt chỉ áp cho màn cảm ứng. Chat nội bộ nạp thêm ảnh qua `GET .../conversations/:id/shared?kind=media` (`before`/`after`).
 - **Khay hệ thống**: chỉ là đường dự phòng: Hiện trợ lý (đưa biểu tượng về mép phải giữa màn hình chính và sổ khung), Tạm dừng báo,
   Tự chạy khi bật máy, Tạo lại shortcut ngoài Desktop, Gỡ cài đặt, Thoát trợ lý.
@@ -703,8 +716,9 @@ Trang `/desktop/chat` dùng chung component với web nên mọi thay đổi dư
   `@enterprise-platform/contracts-assistant` (`page` khi mở và khi trang đổi, `refresh` khi quyền đổi, nhận `close`); khung giữ khi đổi tab.
   Nút Trợ lý ở thanh đầu trang (`AssistantLauncher`) giữ nguyên.
 - Trợ lý máy tính: khu **Trợ lý AI** là tab `assistant` của trang `/desktop/chat` (cùng khung nhúng như web, không thêm `next` hay luật điều
-  hướng mới). Trang gửi `{type:'assistant', available:boolean}` sau `ready`; app hiện/ẩn khu theo tin này (mất quyền khi đang ở khu đó thì
-  về Chat nội bộ). 
+  hướng mới). Trang gửi `{type:'assistant', available:boolean, name?:string}` sau `ready` (và mỗi khi đổi); app hiện/ẩn khu theo tin này (mất
+  quyền khi đang ở khu đó thì về Chat nội bộ). `name` là tên trợ lý do công ty đặt (mặc định "ERP AI", tối đa 30 ký tự): app dùng làm nhãn
+  khu ở thanh điều hướng; vắng (trang cũ) thì giữ "Trợ lý AI". 
 - Liên kết ERP mà trang chat/Trợ lý mở ra ngoài (`open-external`, cửa sổ mới, điều hướng) đi qua định tuyến mục 6: mở ngay trong trợ lý nếu được.
 
 ### 5m-2. Khu "Họp" và "Tài liệu" ở thanh điều hướng (Trợ lý AI xuống cuối) — CHỈ đổi ở app, không deploy web
@@ -782,6 +796,7 @@ Thứ tự mặc định của thanh điều hướng trái (Alt+1…8 theo th�
   `LETTERS_PAGE`; khung con tạo khi bấm lần đầu và GIỮ khi quay về Tài liệu (không mất chỗ đang xem). Chọn `iframe` thay vì thêm WebView thứ ba vì Tài liệu là trang do app dựng sẵn (cùng cách phòng họp nhúng `/meet/<mã>` ở khu Họp); test `chat::tests` giữ hằng số trong `explorer.js` khớp `LETTERS_PAGE`.
   Không có phân hệ Văn thư thì không có thẻ (khu Tài liệu như cũ).
 - **Khu Khách hàng (2026-12-22, 19 khu):** ứng dụng lõi `/customers` (SVN Connect) thành khu thật của khung, đứng ngay sau Thư; xem mục "Khu Khách hàng" ở cuối tài liệu.
+- **Icon khu Họp theo vị trí web (2026-12-24):** web thêm vị trí có sẵn `call.meeting.entry` (nhóm "Gọi & họp", cùng nút "Họp bằng link" ở màn Chat của mobile). Khu Họp của thanh dùng vị trí này (`BRAND_SLOT_OF.meetings`, thêm vào `brand_icons::SLOTS` và `BRAND_SLOTS` của `chat-inject.js`); web chưa gán thì giữ icon dựng sẵn (khoá `BUILTIN_BRAND['call.meeting.entry']`, trước là `assistant.meetings`). "Trao đổi công việc" vẫn chưa có vị trí web (mobile có `mobile.chat.work` chỉ cho mobile). Các vị trí mới khác (chat, gọi/họp, ERP Connect…) do trang web trong khung tự đọc manifest nên trợ lý không cần lọc thêm.
 - **Cài đặt → "Menu bên trái"** (`src/nav.rs`, lưu `settings.json`: `navOrder`, `navHidden`; lệnh `{cmd:'setNav', order:[mã khu], hidden:[mã khu]}`): mỗi khu CÓ QUYỀN một hàng gồm công tắc Hiện/Ẩn và hai nút ↑/↓ (khu hay dùng đưa lên trên); thanh điều hướng theo đúng thứ tự và việc ẩn đó. Luật:
   mã lạ/lặp bị bỏ; khu mới mà cài đặt cũ chưa biết (Lịch, Đơn từ) được chèn đúng chỗ mặc định; **luôn còn ít nhất một khu hiện** (công tắc của khu hiện cuối cùng bị khoá; app còn kiểm lại ở `nav::resolve`).
   Chưa chọn gì = thứ tự mặc định, không ẩn khu nào (người dùng cũ không đổi). Chưa làm kéo thả (trang nội bộ của app không dùng được kéo thả HTML5, xem đầu `webview.rs`); dùng nút ↑/↓.
@@ -1003,8 +1018,10 @@ Tệp `%LOCALAPPDATA%\SVN ERP Assistant\assistant.log` (xoay vòng ~1 MB, giữ 
 Không bao giờ ghi khoá thiết bị, mã đổi phiên, chữ ký của URL (mọi URL chỉ ghi gốc + đường dẫn, truy vấn thành `?…`: `chat::redact_url`).
 
 - Xem/tải tệp (`platform/webview.rs`): quyết định điều hướng với địa chỉ tệp (`điều hướng (Chat): cho phép tệp …`), cửa sổ mới (`cửa sổ mới (Work):
-  … → cửa sổ xem của WebView2 / tải về trong trang / trình duyệt / chặn`), mỗi lượt tải (`tải tệp (Chat): … → đã chọn nơi lưu / người dùng huỷ`,
-  `tải tệp xong`), CẢNH BÁO khi một lượt tải đến từ URL xem trước (dấu hiệu khung xem trước nạp thẳng URL kho), khung con (`iframe`) mở đâu và mã
+  … → khung xem tệp trong trang / tải về trong trang / trình duyệt / chặn`), mỗi lượt tải (`tải tệp (Chat): <url> loại '<mime>', disposition
+  '<inline|attachment>'`, rồi `→ đã chọn nơi lưu / người dùng huỷ hộp Lưu / lưu thẳng cùng thư mục của loạt`, `tải tệp xong` / `không thành công (mã)`),
+  CẢNH BÁO khi một lượt tải đến từ URL xem trước: `từ khung XEM TRƯỚC … trình xem của WebView2 không hiện được` (loại PDF/ảnh, inline: lỗi trình
+  xem) hoặc `từ URL xem trước … máy chủ trả loại/disposition` (lỗi phía máy chủ); `Trình xem PDF của WebView2 đang TẮT`; khung con (`iframe`) mở đâu và mã
   lỗi WebView2 khi không nạp được, phản hồi của kho tệp cho yêu cầu không phải ảnh (mã HTTP, loại nội dung, `Content-Disposition`,
   `X-Frame-Options`, có CORS hay không).
 - Trang gửi một dòng vào nhật ký: `{type:'log', level:'info'|'warn', message}` (`logToHost` của shared-ui; app bỏ ký tự điều khiển, cắt 300 ký
@@ -1145,7 +1162,10 @@ Khu "Thư" của khung là ứng dụng lõi `/mail` của web (như khu Báo c�
 - `nav::MAX_KEYS` 24 vẫn đủ (18 khu). Kiểm: `cargo test` (293 + 61), `cargo check --target x86_64-pc-windows-msvc --tests` sạch.
 
 
-## Khu Khách hàng (SVN Connect, đợt 2026-12-22)
+## Khu Khách hàng (ERP Connect, đợt 2026-12-22) — ĐÃ BỎ 2026-12-24
+
+> **2026-12-24:** web bỏ trang riêng `/customers`; khách nằm ở tab con "Khách hàng" của tab **Chat** (khung chat web và `/desktop/chat` của trợ lý: bộ lọc Của tôi | Chờ nhận | Tất cả | Đã xong, Nhận / Xong / Mở lại, nút "⋯" với Tạo nhóm khách, Tin nhắn đã lưu, Mẫu trả lời nhanh, Liên kết từ chat, Cài đặt, Khuyến mãi). Trợ lý: `ui/chat-inject.js` luôn báo ẩn khu Khách hàng (`setCustomers(false)`, không hỏi `connect/capabilities`, không huy hiệu khu); liên kết `/customers[?conversation=<id>]` và `/dashboard#chat/khach[/<id>]` mở tab Chat đúng hội thoại (`chat::target_from_link`). Bản trợ lý CŨ vẫn nạp `/customers?desktop=1&tabs=1` ở khu: web chuyển hướng về `/desktop/chat?tab=internal&segment=customers&embed=1&khu=1` (kết nối realtime như tab web để không đổ chuông trùng). Tab "Chat nội bộ" của trợ lý đổi tên "Chat". Phần dưới là mô tả cũ, giữ để tra cứu.
+
 
 Khu "Khách hàng" của khung là ứng dụng lõi `/customers` của web (màn `CustomerInbox` của `packages/features/connect`, cùng trang web và tab "Khách hàng" trong khung chat dùng), theo đúng mẫu khu Thư: `Tab::Customers` (khoá `customers`), `chat::CUSTOMERS_PAGE` (`/customers?desktop=1&tabs=1`), `Remote::Customers`, WebView riêng (`cust`), icon web `module.connect` (thêm vào `brand_icons::SLOTS`, `BRAND_SLOTS` của `chat-inject.js`, `BRAND_SLOT_OF` của giao diện), icon nét mặc định `headset` (lucide, cùng hình tai nghe với tab "Khách hàng" của web) khi chưa có icon thương hiệu. Nhãn "Khách hàng" (gọn: "Khách hàng"), đứng ngay sau Thư và trước Mạng nội bộ ở thứ tự mặc định (cài đặt cũ tự chèn đúng chỗ, `nav::resolve`); kéo icon ra thành cửa sổ riêng ("Khách hàng / Trao đổi với khách"); menu chuột phải: "Mở khách hàng", "Mở trên trình duyệt" (`/customers`).
 - **Hiện khi nào**: `ui/chat-inject.js` hỏi `GET /api/platform/v1/connect/capabilities` (cùng nguồn với màn Khách hàng của web) và báo `{type:'customers', available}` với `available = enabled && (canView || canChat)`: công ty bật tính năng Connect VÀ người dùng xem được hộp thư khách (`connect.inbox.view`) hoặc chat với khách của mình (`connect.invite.manage`). Máy chủ trả 403/404 (không có quyền, máy chủ cũ chưa có API) thì ẩn; hết phiên (401), lỗi mạng/5xx giữ trạng thái cũ và hỏi lại sau 20 giây. Trang `/customers` vẫn tự chặn ở máy chủ.

@@ -22,6 +22,7 @@ import {
 } from './dashboard-slot-icons';
 import { HomeHeroBanner, HomeHeroButton, HomeHeroStrong } from './home-hero-banner';
 import { RefreshOnFocus } from './refresh-on-focus';
+import { SystemAnnouncementDialog } from './system-announcement-dialog';
 import { PlanLimitBanner } from '../plan/plan-limit-banner';
 
 type Module = {
@@ -629,6 +630,7 @@ export default async function TenantPortalPage() {
   return (
     <div className="flex flex-col gap-4 text-[14px] text-[#18181b]">
       <RefreshOnFocus />
+      <SystemAnnouncementDialog />
 
       <HomeHeroBanner
         settings={heroSettings}

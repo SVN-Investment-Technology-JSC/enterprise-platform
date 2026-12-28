@@ -31,7 +31,7 @@ export function appleAppSiteAssociation() {
   };
 }
 
-/** Universal Links của host cổng khách (SVN Connect): cùng app, chỉ các đường dẫn mời khách và ghép thiết bị. */
+/** Universal Links của host cổng khách (ERP Connect): cùng app, chỉ các đường dẫn mời khách và ghép thiết bị. */
 export function connectAppSiteAssociation() {
   const appId = `${APPLE_TEAM_ID}.${APP_BUNDLE_ID}`;
   const paths = ['/*/moi/*', '/*/chung/*', '/*/nhom/*', '/ghep/*'];

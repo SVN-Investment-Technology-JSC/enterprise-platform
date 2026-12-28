@@ -52,7 +52,7 @@ export function Avatar({ seed, name, src, size = 40, className, text }: { seed: 
 const openDialogs: symbol[] = [];
 
 /** Hộp thoại: bấm ra ngoài hoặc Esc là đóng; màn hẹp thành ngăn trượt từ dưới. */
-export function Dialog({ label, onClose, wide, children, head }: { label: string; onClose: () => void; wide?: boolean; children: ReactNode; head?: ReactNode }) {
+export function Dialog({ label, onClose, wide, size, children, head }: { label: string; onClose: () => void; wide?: boolean; /** `xl`: hộp rộng cho bảng (nhật ký). */ size?: 'xl'; children: ReactNode; head?: ReactNode }) {
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -74,7 +74,7 @@ export function Dialog({ label, onClose, wide, children, head }: { label: string
   }, []);
   return (
     <div className={`${ui.root} ${ui.overlay}`} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }} style={{ height: 'auto' }}>
-      <div role="dialog" aria-modal="true" aria-label={label} className={`${ui.dialog} ${wide ? ui.dialogWide : ''}`}>
+      <div role="dialog" aria-modal="true" aria-label={label} className={`${ui.dialog} ${wide ? ui.dialogWide : ''} ${size === 'xl' ? ui.dialogXl : ''}`}>
         <div className={ui.dialogHead}>
           {head ?? <h2>{label}</h2>}
           <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Đóng" onClick={onClose}><X size={18} /></button>

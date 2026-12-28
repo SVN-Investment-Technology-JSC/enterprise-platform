@@ -5,7 +5,7 @@
  * nghe được tiếng người khác) được dùng làm mốc "hai bên đã có tiếng" (`CallState.connectedAt`) nếu máy chủ chưa biết mốc đó.
  *
  * `POST /api/realtime/v1/calls/:callId/events` (nhân viên: cookie phiên web hoặc phiên app, như các đường `calls/*`) và
- * `POST /api/connect/v1/calls/:callId/events` (khách SVN Connect: thẻ `cx1`). Thân {@link CallClientEventsRequest}; luôn trả 204 (kể cả khi bỏ qua vì sai
+ * `POST /api/connect/v1/calls/:callId/events` (khách ERP Connect: thẻ `cx1`). Thân {@link CallClientEventsRequest}; luôn trả 204 (kể cả khi bỏ qua vì sai
  * dạng, không thuộc cuộc gọi, quá tần suất: đo đạc không bao giờ được làm phiền cuộc gọi). 401 khi chưa đăng nhập, 403 khi `Origin` lạ.
  */
 

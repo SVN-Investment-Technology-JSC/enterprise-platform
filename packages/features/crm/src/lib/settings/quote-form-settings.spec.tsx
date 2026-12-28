@@ -48,6 +48,8 @@ jest.mock('../quote-layout/layout-designer', () => ({
 }));
 
 const mockTemplates = jest.fn();
+const mockLoadPrices = jest.fn();
+const mockSavePrices = jest.fn();
 jest.mock('../crm-api', () => ({
   errorMessage: (cause: { message?: string }, fallback: string) => cause?.message ?? fallback,
   listQuoteTemplates: () => mockTemplates(),
@@ -55,6 +57,8 @@ jest.mock('../crm-api', () => ({
   listQuoteCustomFields: () => Promise.resolve([]),
   loadQuoteCodeSettings: () => new Promise(() => undefined),
   loadQuoteLinePickerSettings: () => new Promise(() => undefined),
+  loadQuotePriceHistorySettings: () => mockLoadPrices(),
+  saveQuotePriceHistorySettings: (body: unknown) => mockSavePrices(body),
 }));
 
 beforeAll(() => {
@@ -106,7 +110,7 @@ describe('QuoteFormSettings: bố cục mẫu', () => {
     await renderTemplates();
     const tabs = screen.getByRole('tablist', { name: 'Phần cấu hình báo giá' });
     expect(within(tabs).queryByRole('tab', { name: /Trường tuỳ biến/ })).toBeNull();
-    expect(within(tabs).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Mẫu báo giá', 'Loại báo giá', 'Mã báo giá']);
+    expect(within(tabs).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Mẫu báo giá', 'Loại báo giá', 'Mã báo giá', 'Gợi ý giá']);
   });
 
   it('TC-DS-01, TC-DS-17: cột "Bố cục" ghi "Đã thiết kế" hoặc "Mặc định"', async () => {
@@ -140,5 +144,34 @@ describe('QuoteFormSettings: bố cục mẫu', () => {
     expect(mockTemplates).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getByRole('button', { name: 'giả lập đóng' }));
     expect(screen.queryByRole('dialog', { name: 'Thiết kế Báo giá dịch vụ' })).toBeNull();
+  });
+});
+
+describe('QuoteFormSettings: gợi ý giá', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockTemplates.mockResolvedValue(rows);
+    mockCapabilities = { ...CRM_NO_CAPABILITIES, canManage: true };
+  });
+
+  it('UI-16: hiện mức đang lưu kèm câu giải thích; đổi mức rồi lưu; lưu lỗi thì giữ lựa chọn và báo', async () => {
+    mockLoadPrices.mockResolvedValue({ systemVisibility: 'ANONYMOUS' });
+    await renderTemplates();
+    fireEvent.click(screen.getByRole('tab', { name: 'Gợi ý giá' }));
+    const group = await screen.findByRole('radiogroup', { name: 'Mức hiển thị khi lập báo giá' });
+    expect(within(group).getAllByRole('radio').map((radio) => radio.textContent)).toEqual(['Đầy đủ', 'Ẩn danh', 'Tắt']);
+    expect(within(group).getByRole('radio', { name: 'Ẩn danh' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText(/không thấy mã chứng từ, tên khách/)).toBeTruthy();
+
+    fireEvent.click(within(group).getByRole('radio', { name: 'Tắt' }));
+    expect(screen.getByText(/chỉ thấy giá gần đây với chính khách/)).toBeTruthy();
+    mockSavePrices.mockRejectedValueOnce(new Error('Mất kết nối'));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    expect(await screen.findByText('Mất kết nối')).toBeTruthy();
+    expect(within(group).getByRole('radio', { name: 'Tắt' }).getAttribute('aria-checked')).toBe('true');
+
+    mockSavePrices.mockResolvedValueOnce({ systemVisibility: 'OFF' });
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' })));
+    expect(mockSavePrices).toHaveBeenLastCalledWith({ systemVisibility: 'OFF' });
   });
 });

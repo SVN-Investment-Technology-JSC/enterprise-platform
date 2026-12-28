@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReportBlock, ReportDocument, ReportKpi, ReportTone } from '@enterprise-platform/contracts-workspace';
+import { visibleReportBlocks, type ReportBlock, type ReportDocument, type ReportKpi, type ReportTone } from '@enterprise-platform/contracts-workspace';
 import { formatDateTime, formatMoneyCompact, formatReportValue } from '../../report-center-format';
 import { ReportChart } from './report-chart';
 import { ReportGantt } from './report-gantt';
@@ -73,21 +73,26 @@ function Block({ block, index, reportKey }: { block: ReportBlock; index: number;
   }
 }
 
-/** Vẽ một tài liệu báo cáo (xem trước): cùng nội dung với tệp Excel / PDF vì cùng một nguồn từ server. */
-export function ReportDocumentView({ doc }: { readonly doc: ReportDocument }) {
+const NONE: ReadonlySet<string> = new Set();
+
+/** Vẽ một tài liệu báo cáo (xem trước): cùng nội dung với tệp Excel / PDF vì cùng một nguồn từ server. `hidden`: phần, trường đã bỏ. */
+export function ReportDocumentView({ doc, hidden = NONE }: { readonly doc: ReportDocument; readonly hidden?: ReadonlySet<string> }) {
   // Hai biểu đồ liền nhau được xếp cạnh nhau trên màn rộng.
   const rendered: React.ReactNode[] = [];
-  for (let index = 0; index < doc.blocks.length; index++) {
-    const block = doc.blocks[index] as ReportBlock;
-    const next = doc.blocks[index + 1];
-    if (block.type === 'chart' && block.kind !== 'bar' && block.kind !== 'line' && block.kind !== 'stacked' && next?.type === 'chart' && next.kind !== 'bar' && next.kind !== 'line' && next.kind !== 'stacked') {
+  // `index` là vị trí gốc: bỏ bớt phần không làm lẫn độ rộng cột đã nhớ của từng bảng.
+  const visible = visibleReportBlocks(doc.blocks, hidden);
+  for (let position = 0; position < visible.length; position++) {
+    const { index, block } = visible[position] as (typeof visible)[number];
+    const following = visible[position + 1];
+    const next = following?.block;
+    if (following && block.type === 'chart' && block.kind !== 'bar' && block.kind !== 'line' && block.kind !== 'stacked' && next?.type === 'chart' && next.kind !== 'bar' && next.kind !== 'line' && next.kind !== 'stacked') {
       rendered.push(
         <div key={index} className={styles.chartRow}>
           <Block block={block} index={index} reportKey={doc.key} />
-          <Block block={next} index={index + 1} reportKey={doc.key} />
+          <Block block={next} index={following.index} reportKey={doc.key} />
         </div>,
       );
-      index += 1;
+      position += 1;
     } else {
       rendered.push(<Block key={index} block={block} index={index} reportKey={doc.key} />);
     }

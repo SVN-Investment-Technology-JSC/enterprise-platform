@@ -23,6 +23,14 @@ export type ChatConversationKind = (typeof CHAT_CONVERSATION_KINDS)[number];
 /** Tên cố định của cuộc trò chuyện chung toàn công ty. */
 export const CHAT_COMPANY_TITLE = 'Tất cả nội bộ';
 
+/** Nhãn của nhóm chung toàn công ty (`companyWide`) ở danh sách, đầu cuộc trò chuyện và thông tin nhóm. */
+export const CHAT_COMPANY_GROUP_LABEL = 'Nhóm chung công ty';
+
+/** Cuộc chung toàn công ty: cuộc 'company' cũ (tenant chưa chạy migration 0080) hoặc nhóm `companyWide`. Dùng để ghim đầu danh sách. */
+export function isChatCompanyWide(conversation: { readonly kind: ChatConversationKind; readonly companyWide?: boolean }): boolean {
+  return conversation.kind === 'company' || conversation.companyWide === true;
+}
+
 export const CHAT_MAX_BODY_LENGTH = 5000;
 
 /**
@@ -342,10 +350,17 @@ export interface ChatConversationView {
   /** Nhóm hoặc cuộc chung có ảnh đại diện: phiên bản ảnh (dùng với `chatGroupAvatarUrl`); null là chưa có ảnh. */
   readonly avatarVersion: number | null;
   /**
-   * Người xem được đổi ảnh đại diện và tên của cuộc này. Chỉ máy chủ điền cho CUỘC CHUNG toàn công ty (có quyền
-   * `core.chat.company.manage`); vắng ở nhóm và 1-1 (nhóm: mọi thành viên đổi được như trước).
+   * Người xem được đổi ảnh đại diện và tên của cuộc này. Chỉ máy chủ điền cho CUỘC CHUNG toàn công ty (cuộc 'company' cũ, hoặc nhóm
+   * `companyWide`: có quyền `core.chat.company.manage`, hoặc là trưởng nhóm); vắng ở nhóm thường và 1-1 (theo thiết lập nhóm).
    */
   readonly canManage?: boolean;
+  /**
+   * Nhóm chung toàn công ty (migration core 0080: cuộc 'company' cũ thành nhóm thường có danh sách thành viên). Vẫn là `kind: 'group'`
+   * (thêm/xoá/duyệt thành viên như nhóm) nhưng ghim đầu danh sách, hiện nhãn "Nhóm chung công ty"; người có quyền
+   * `core.chat.company.manage` (hoặc quản trị) là thành viên thường thì được coi như phó nhóm (`myRole` máy chủ trả 'deputy'), và chỉ
+   * người có quyền đó hoặc trưởng nhóm đổi được tên/ảnh (`canManage`). Máy chủ mới luôn gửi; vắng (máy chủ cũ) là false.
+   */
+  readonly companyWide?: boolean;
   /** Nhóm: thiết lập quản lý nhóm (vắng ở máy chủ cũ hoặc tenant chưa chạy migration 0056 = mặc định, xem `DEFAULT_CHAT_GROUP_SETTINGS`). */
   readonly groupSettings?: ChatGroupSettings;
 }
@@ -925,7 +940,7 @@ export interface ChatPushMessage {
   /** Tin của chat công việc / trao đổi chung dự án: id công việc (hoặc dự án) để mở tab "Dự án & Công việc"; chat nội bộ không có. */
   readonly workId?: string;
   /**
-   * Hội thoại KHÔNG thuộc chat nội bộ (tin khách nhắn ở SVN Connect): bấm thông báo khi còn tab ERP thì trang mở hội thoại khách trong khung chat (nếu có trong
+   * Hội thoại KHÔNG thuộc chat nội bộ (tin khách nhắn ở ERP Connect): bấm thông báo khi còn tab ERP thì trang mở hội thoại khách trong khung chat (nếu có trong
    * danh sách của mình), không có thì chuyển tới `url`. Vắng = chat nội bộ / chat công việc.
    */
   readonly external?: boolean;
@@ -968,7 +983,7 @@ export function chatConversationNoticeTag(conversationId: string): string {
 }
 
 /**
- * Thẻ thông báo của một hội thoại NGOÀI chen vào danh sách chat (nguồn `sourceKey`, ví dụ `connect` = tin khách nhắn ở SVN Connect): máy chủ (Web Push, FCM) và trang
+ * Thẻ thông báo của một hội thoại NGOÀI chen vào danh sách chat (nguồn `sourceKey`, ví dụ `connect` = tin khách nhắn ở ERP Connect): máy chủ (Web Push, FCM) và trang
  * (thông báo Windows, toast) dùng cùng thẻ để không báo trùng; tin sau thay tin trước. `ep-chat-x:connect:` + uuid = 54 byte, dưới trần 64 byte của `apns-collapse-id`.
  */
 export function chatExternalNoticeTag(sourceKey: string, conversationId: string): string {

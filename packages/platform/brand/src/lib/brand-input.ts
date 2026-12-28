@@ -4,6 +4,7 @@ import {
   BRAND_NOTE_MAX_LENGTH,
   BRAND_SVG_MODES,
   isBuiltInSlotId,
+  isReservedMobileSlotId,
   isIconSlotId,
   isValidSlotGroupKey,
   isValidSlotId,
@@ -204,6 +205,11 @@ export function parseCustomSlotInput(
   }
   if (isBuiltInSlotId(id)) {
     throw brandErrors.slotConflict();
+  }
+  if (isReservedMobileSlotId(id)) {
+    throw brandErrors.requestInvalid(
+      'Mã bắt đầu bằng "mobile." dành cho vị trí có sẵn của ứng dụng di động. Hãy chọn mã khác.',
+    );
   }
   const label = typeof value.label === 'string' ? value.label.trim() : '';
   if (!label) {

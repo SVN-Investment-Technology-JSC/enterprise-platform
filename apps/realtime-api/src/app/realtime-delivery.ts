@@ -205,7 +205,7 @@ export class RealtimeDeliveryHandler {
       return;
     }
     if ((CONNECT_EVENT_TYPES as readonly string[]).includes(event.type)) {
-      // SVN Connect: khách nhận qua phòng RIÊNG của từng người (không bao giờ phòng tenant); nhân viên nhận tín hiệu id qua phòng tenant.
+      // ERP Connect: khách nhận qua phòng RIÊNG của từng người (không bao giờ phòng tenant); nhân viên nhận tín hiệu id qua phòng tenant.
       const deliveries = connectDeliveries(event);
       await this.withActiveTenant(event.tenantId, async () => {
         await forEachBounded(deliveries.customers, FANOUT_CONCURRENCY, (delivery) => this.gateway.emitRoomEvent(delivery.room, delivery.event));

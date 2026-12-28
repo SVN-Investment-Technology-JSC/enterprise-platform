@@ -18,7 +18,7 @@ export default async function DesktopChatPage({
     if (typeof first === 'string') params.set(key, first);
   }
   const search = params.toString();
-  // SVN Connect: khách của mình trong danh sách chat + nút "Mời khách" (và tab Khách hàng nếu có quyền), như khung chat của web.
+  // ERP Connect: khách của mình trong danh sách chat + nút "Mời khách" (và tab Khách hàng nếu có quyền), như khung chat của web.
   return (
     <>
       <DesktopChat search={search ? `?${search}` : ''} />

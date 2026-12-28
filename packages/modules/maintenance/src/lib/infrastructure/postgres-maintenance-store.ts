@@ -5,7 +5,6 @@ import {
 } from '@enterprise-platform/adapter-database';
 import type {
   AssignMaintenanceOccurrenceRequest,
-  CreateMaintenanceIncidentRequest,
   CreateMaintenanceScheduleRequest,
   MaintenanceHistoryFilter,
   MaintenanceHistoryPage,
@@ -24,6 +23,7 @@ import { createIncidentTransportStore } from './postgres-fleet-transport.js';
 import { maintenanceOccurrenceEvent } from './maintenance-notification-events.js';
 import { applyProcedureEvent } from './maintenance-procedure-events.js';
 import { writeMaintenanceOutbox } from './maintenance-outbox.js';
+import { connectColumnsReady, writeIncidentConnectSync } from './maintenance-connect-sync.js';
 import {
   actorLabel,
   formatVietnamDate,
@@ -31,6 +31,7 @@ import {
   writeOccurrenceEvent,
 } from '../application/occurrence-events.js';
 import type {
+  CreateIncidentRecord,
   MaintenanceActor,
   MaintenanceSnapshot,
   MaintenanceStore,
@@ -653,7 +654,7 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
   async createIncident(
     tenantId: string,
     actor: MaintenanceActor,
-    input: CreateMaintenanceIncidentRequest,
+    input: CreateIncidentRecord,
   ): Promise<MaintenanceOccurrence> {
     const pool = await this.pools.forTenant(this.references.require(tenantId));
     const id = randomUUID();
@@ -663,6 +664,11 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
     const assigneeId = asUuid(input.assigneeId);
 
     await inTransaction(pool, async (client) => {
+      // Cột của migration 0013 (khách CRM, chat Connect, SLA): DB chưa chạy 0013 thì ghi như cũ; mức Khẩn cấp chưa nhận được.
+      const extended = await connectColumnsReady(client, tenantId);
+      if (!extended && input.priority === 'Emergency') {
+        throw new MaintenanceError('unavailable', 'Bảo trì chưa cập nhật cơ sở dữ liệu (0013): chưa dùng được mức Khẩn cấp.');
+      }
       await client.query(
         `INSERT INTO maintenance_schema.occurrences
         (id, schedule_id, kind, code, title, asset_code, description, due_at, status,
@@ -681,6 +687,18 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
         input.occurredAt ?? null,
         ],
       );
+      if (extended && (input.crmCustomerId || input.connect || input.slaResolveDueAt)) {
+        await client.query(
+          `UPDATE maintenance_schema.occurrences
+              SET crm_customer_id = $2::uuid, connect_conversation_id = $3::uuid, connect_message_id = $4::uuid,
+                  sla_response_due_at = $5::timestamptz, sla_resolve_due_at = $6::timestamptz
+            WHERE id = $1`,
+          [
+            id, asUuid(input.crmCustomerId), asUuid(input.connect?.conversationId), asUuid(input.connect?.messageId),
+            input.slaResponseDueAt ?? null, input.slaResolveDueAt ?? null,
+          ],
+        );
+      }
       await writeOccurrenceEvent(client, {
         occurrenceId: id,
         type: 'created',
@@ -715,6 +733,8 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
             assigneeUserId: assigneeId,
             actorUserId: this.actorUuid(actor) ?? undefined,
           }),
+          // Sự cố vừa tạo từ chat: Connect tự dựng thẻ phiếu và dòng "đã điều …" đầu tiên, không đồng bộ lần này.
+          { connectSync: false },
         );
       }
     });
@@ -736,6 +756,107 @@ export class PostgresMaintenanceStore implements MaintenanceStore {
     const saved = await this.findOccurrence(tenantId, id);
     if (!saved) throw new MaintenanceError('not_found', 'Không đọc lại được sự cố vừa tạo.');
     return saved;
+  }
+
+  async checkInOccurrence(tenantId: string, actor: MaintenanceActor, id: string, note: string | null): Promise<MaintenanceOccurrence> {
+    if (!isUuid(id)) throw new MaintenanceError('not_found', 'Không tìm thấy phiếu bảo trì.');
+    const pool = await this.pools.forTenant(this.references.require(tenantId));
+    await inTransaction(pool, async (client) => {
+      if (!(await connectColumnsReady(client, tenantId))) {
+        throw new MaintenanceError('unavailable', 'Bảo trì chưa cập nhật cơ sở dữ liệu (0013): chưa check-in được.');
+      }
+      const result = await client.query<Row>(
+        `UPDATE maintenance_schema.occurrences SET checked_in_at = now(), check_in_note = $2
+          WHERE id = $1 AND status <> 'completed' RETURNING id`,
+        [id, note],
+      );
+      if (!result.rows[0]) throw new MaintenanceError('conflict', 'Phiếu đã hoàn thành hoặc không còn.');
+      const who = actorLabel(actor);
+      await writeOccurrenceEvent(client, {
+        occurrenceId: id,
+        type: 'checked_in',
+        actorId: this.actorUuid(actor),
+        actorName: actor.displayName,
+        summary: `${who} đã check-in${note ? ` tại ${note}` : ' tại hiện trường'}`,
+        detail: { note },
+      });
+      await writeIncidentConnectSync(client, tenantId, id, 'checked_in', { actorName: actor.displayName });
+    });
+    const saved = await this.findOccurrence(tenantId, id);
+    if (!saved) throw new MaintenanceError('not_found', 'Không tìm thấy phiếu bảo trì.');
+    return saved;
+  }
+
+  async recordAcceptance(
+    tenantId: string,
+    actor: MaintenanceActor,
+    id: string,
+    input: { readonly decision: 'accepted' | 'rejected'; readonly note: string | null; readonly byName: string | null },
+  ): Promise<MaintenanceOccurrence> {
+    const pool = await this.pools.forTenant(this.references.require(tenantId));
+    await inTransaction(pool, async (client) => {
+      if (!(await connectColumnsReady(client, tenantId))) {
+        throw new MaintenanceError('unavailable', 'Bảo trì chưa cập nhật cơ sở dữ liệu (0013): chưa nghiệm thu được.');
+      }
+      const current = (
+        await client.query<Row>(
+          `SELECT id, kind, status, acceptance_decision FROM maintenance_schema.occurrences WHERE id = $1 FOR UPDATE`,
+          [id],
+        )
+      ).rows[0];
+      if (!current) throw new MaintenanceError('not_found', 'Không tìm thấy phiếu bảo trì.');
+      if (current.status !== 'completed') throw new MaintenanceError('conflict', 'Phiếu chưa hoàn thành nên chưa nghiệm thu được.');
+      if (current.acceptance_decision === 'accepted') throw new MaintenanceError('conflict', 'Phiếu đã được nghiệm thu.');
+      const by = input.byName ?? 'Khách hàng';
+      if (input.decision === 'accepted') {
+        await client.query(
+          `UPDATE maintenance_schema.occurrences
+              SET acceptance_decision = 'accepted', acceptance_note = $2, acceptance_by_name = $3, acceptance_at = now()
+            WHERE id = $1`,
+          [id, input.note, by],
+        );
+        await writeOccurrenceEvent(client, {
+          occurrenceId: id,
+          type: 'accepted',
+          actorName: by,
+          summary: `${by} nghiệm thu phiếu${input.note ? `: ${input.note}` : ''}`,
+          detail: { note: input.note, via: 'connect' },
+        });
+        await writeIncidentConnectSync(client, tenantId, id, 'accepted', { actorName: by });
+        return;
+      }
+      // Chưa đạt: phiếu mở lại để xử lý tiếp (giữ người được giao, bỏ mốc hoàn thành).
+      await client.query(
+        `UPDATE maintenance_schema.occurrences
+            SET acceptance_decision = 'rejected', acceptance_note = $2, acceptance_by_name = $3, acceptance_at = now(),
+                status = 'in_progress', completed_at = NULL, completed_by = NULL, completed_by_name = NULL, completion_mode = NULL
+          WHERE id = $1`,
+        [id, input.note, by],
+      );
+      await writeOccurrenceEvent(client, {
+        occurrenceId: id,
+        type: 'acceptance_rejected',
+        actorName: by,
+        summary: `${by} báo chưa đạt${input.note ? `: ${input.note}` : ''}. Phiếu mở lại để xử lý tiếp.`,
+        detail: { note: input.note, via: 'connect' },
+      });
+      await writeIncidentConnectSync(client, tenantId, id, 'acceptance_rejected', { actorName: by, summary: input.note });
+    });
+    void actor;
+    const saved = await this.findOccurrence(tenantId, id);
+    if (!saved) throw new MaintenanceError('not_found', 'Không tìm thấy phiếu bảo trì.');
+    return saved;
+  }
+
+  async openOccurrencesByAssignee(tenantId: string): Promise<{ userId: string; open: number }[]> {
+    const pool = await this.pools.forTenant(this.references.require(tenantId));
+    const result = await pool.query<Row>(
+      `SELECT assignee_id::text AS user_id, count(*)::int AS open
+         FROM maintenance_schema.occurrences
+        WHERE assignee_id IS NOT NULL AND status <> 'completed'
+        GROUP BY assignee_id`,
+    );
+    return result.rows.map((row: Row) => ({ userId: String(row.user_id), open: Number(row.open ?? 0) }));
   }
 
   /**
@@ -1478,6 +1599,24 @@ function mapOccurrence(row: Row): MaintenanceOccurrence {
     completedAt: row.completed_at ? iso(row.completed_at) : undefined,
     procedure: mapProcedureSummary(row),
     completionMode: isCompletionMode(row.completion_mode) ? row.completion_mode : undefined,
+    // Cột của migration 0013 (vắng ở DB cũ thì `o.*` không có, các trường này rỗng).
+    crmCustomerId: optional(row.crm_customer_id),
+    connect: row.connect_conversation_id
+      ? { conversationId: String(row.connect_conversation_id), ...(row.connect_message_id ? { messageId: String(row.connect_message_id) } : {}) }
+      : undefined,
+    slaResponseDueAt: row.sla_response_due_at ? iso(row.sla_response_due_at) : undefined,
+    slaResolveDueAt: row.sla_resolve_due_at ? iso(row.sla_resolve_due_at) : undefined,
+    checkedInAt: row.checked_in_at ? iso(row.checked_in_at) : undefined,
+    checkInNote: optional(row.check_in_note),
+    acceptance:
+      row.acceptance_decision === 'accepted' || row.acceptance_decision === 'rejected'
+        ? {
+            decision: row.acceptance_decision,
+            note: optional(row.acceptance_note),
+            byName: optional(row.acceptance_by_name),
+            at: iso(row.acceptance_at ?? row.completed_at ?? row.created_at),
+          }
+        : undefined,
   };
 }
 

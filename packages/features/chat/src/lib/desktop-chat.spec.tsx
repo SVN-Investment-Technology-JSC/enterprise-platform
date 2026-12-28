@@ -145,7 +145,7 @@ describe('trang /desktop/chat', () => {
     try {
       const host = installHost();
       render(<DesktopChat search="?embed=1" />);
-      await waitFor(() => expect(host.ofType('assistant')).toEqual([{ type: 'assistant', available: true }]));
+      await waitFor(() => expect(host.ofType('assistant')).toEqual([{ type: 'assistant', available: true, name: 'ERP AI' }]));
       expect(host.posted.findIndex((m) => m['type'] === 'ready')).toBeLessThan(host.posted.findIndex((m) => m['type'] === 'assistant'));
       host.send({ type: 'open', tab: 'assistant' });
       await waitFor(() => expect(state().tab).toBe('assistant'));

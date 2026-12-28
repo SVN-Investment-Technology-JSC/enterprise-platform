@@ -157,6 +157,9 @@ integration('Tên gợi nhớ của chat core (PostgreSQL)', () => {
     expect(signal.change).toBe('prefs.changed');
     expect(JSON.stringify(signal)).toContain(ids.an);
     expect(JSON.stringify(signal)).not.toContain(ids.binh);
+    // Mốc cố định, không còn tự tạo cuộc chung toàn công ty để làm mốc.
+    expect((signal as { conversationId?: string }).conversationId).toBe('00000000-0000-0000-0000-000000000000');
+    expect((await pool.query(`SELECT 1 FROM chat_schema.conversations WHERE kind = 'company'`)).rowCount).toBe(0);
   });
 
   it('tenant chưa chạy migration 0024: danh sách rỗng, đặt tên trả 503', async () => {

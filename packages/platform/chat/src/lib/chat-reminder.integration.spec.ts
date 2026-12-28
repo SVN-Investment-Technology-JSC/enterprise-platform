@@ -108,6 +108,8 @@ integration('Nhắc hẹn trong chat nội bộ của core (PostgreSQL)', () => 
     admin = new Pool({ connectionString: url.toString(), max: 1 });
     pool = await createDatabase(`core_chat_remind_${suffix}`, true);
     legacyPool = await createDatabase(`core_chat_remind_legacy_${suffix}`, false);
+    // Cuộc 'company' cũ (tenant chưa chạy migration 0080): máy chủ không còn tự tạo cuộc chung nên dựng sẵn để thử các nhánh cũ.
+    await pool.query(`INSERT INTO chat_schema.conversations (kind, created_by) VALUES ('company', $1)`, [ids.an]);
     chat = new ChatService(new TestDatabases(pool) as unknown as ChatDatabases, storage);
     reminders = new ChatReminderService(new TestDatabases(pool) as unknown as ChatDatabases, () => clock);
     legacyReminders = new ChatReminderService(new TestDatabases(legacyPool) as unknown as ChatDatabases, () => clock);

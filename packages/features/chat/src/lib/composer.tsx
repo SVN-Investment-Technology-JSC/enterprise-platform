@@ -14,9 +14,10 @@ import {
   type SendChatLocation,
 } from '@enterprise-platform/contracts-chat';
 import { useDocumentDrop, type DraggedDocument } from '@enterprise-platform/shared-ui';
-import { AtSign, File as FileIcon, ImagePlus, Paperclip, SendHorizontal, Smile, X } from 'lucide-react';
+import { AtSign, File as FileIcon, ImagePlus, Paperclip, Plus, SendHorizontal, Smile, X } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { chatFileContentType } from './chat-file-type';
+import { compressChatImage, worthCompressing } from './chat-image-compress';
 import { chatApi } from './chat-api';
 import { ReplyThumb } from './attachments';
 import { COMPOSER_DROP_ATTR } from './thread-drop';
@@ -83,6 +84,11 @@ export interface ComposerHandle {
   addFiles(files: readonly File[]): void;
   /** Đính kèm một tài liệu Workspace được kéo thả vào khung cuộc trò chuyện. */
   addDocument(document: DraggedDocument): void;
+  /**
+   * Thay đoạn chữ `[start, end)` của ô soạn bằng `value` rồi đặt con trỏ ngay sau (chèn mẫu trả lời nhanh khi gõ "/", gắn chứng từ khi gõ "#" của ERP Connect).
+   * Vị trí theo chữ hiện có trong ô (đọc từ `textarea`); ngoài khoảng thì kẹp lại. Có lưu nháp như khi gõ.
+   */
+  replaceText(start: number, end: number, value: string): void;
 }
 
 export interface ComposerProps {
@@ -155,8 +161,17 @@ export interface ComposerProps {
    * `replyAttachmentId`: nháp trả lời riêng một ảnh của tin.
    */
   readonly onRestoreContext?: (context: { replyTo: ChatMessageView | null; editing: ChatMessageView | null; replyAttachmentId?: string }) => void;
-  /** Nút thêm của nơi dùng đặt cạnh các nút đính kèm (ví dụ "Ghi âm" ở cổng khách SVN Connect). Vắng thì hàng nút như cũ. */
+  /** Nút thêm của nơi dùng đặt cạnh các nút đính kèm (ví dụ "Ghi âm" ở cổng khách ERP Connect). Vắng thì hàng nút như cũ. */
   readonly extraTools?: ReactNode;
+  /**
+   * Nút đặt NGAY TRƯỚC nút Gửi (luôn hiện, kể cả màn hẹp: không gom vào khay "+"), ví dụ "Ghi âm" của cổng khách. Vắng thì hàng nút như cũ.
+   */
+  readonly trailingTools?: ReactNode;
+  /**
+   * Ảnh của một người trong gợi ý nhắc tên (@). Vắng thì dùng ảnh danh bạ chat nội bộ (`UserAvatar`); nơi không có danh bạ nội bộ (cổng khách
+   * ERP Connect) truyền ảnh của mình để không gọi API danh bạ của nhân viên.
+   */
+  readonly renderMentionAvatar?: (person: ChatPerson) => ReactNode;
 }
 
 let keySeed = 0;
@@ -232,6 +247,42 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [mention, setMention] = useState<MentionQuery | null>(null);
   const [active, setActive] = useState(0);
   const [emoji, setEmoji] = useState(false);
+  /**
+   * Khay công cụ ở màn hẹp (≤ 480px, CSS `.toolsToggle`/`.tools`): các nút ảnh, tệp, vị trí, chụp màn hình và `extraTools` gom vào MỘT nút "+" để ô nhập đủ rộng.
+   * Màn rộng: nút "+" ẩn, khay là `display: contents` nên hàng nút y như cũ. Đóng khi bấm ra ngoài, Esc, hoặc chọn một công cụ.
+   */
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsRef = useRef<HTMLDivElement>(null);
+  const toolsToggle = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!toolsOpen) return undefined;
+    const down = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node | null;
+      if (target && (toolsRef.current?.contains(target) || toolsToggle.current?.contains(target))) return;
+      setToolsOpen(false);
+    };
+    const key = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      setToolsOpen(false);
+      toolsToggle.current?.focus();
+    };
+    // Chọn một công cụ trong khay thì thu khay lại (nghe ở DOM để gồm cả nút của nơi dùng trong `extraTools`).
+    const tray = toolsRef.current;
+    const pick = (event: MouseEvent) => {
+      if ((event.target as HTMLElement | null)?.closest('button')) setToolsOpen(false);
+    };
+    document.addEventListener('mousedown', down);
+    document.addEventListener('touchstart', down);
+    window.addEventListener('keydown', key, true);
+    tray?.addEventListener('click', pick);
+    return () => {
+      tray?.removeEventListener('click', pick);
+      document.removeEventListener('mousedown', down);
+      document.removeEventListener('touchstart', down);
+      window.removeEventListener('keydown', key, true);
+    };
+  }, [toolsOpen]);
   const [shortcode, setShortcode] = useState<ShortcodeQuery | null>(null);
   const [shortcodeActive, setShortcodeActive] = useState(0);
   /** Chữ mà người dùng đã tắt gợi ý nhãn dán (Esc); gõ thêm thì gợi ý lại. */
@@ -321,8 +372,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setPicked(new Map());
     setError(null);
     setMention(null);
-    // Chỉ chat nội bộ giữ tệp chờ gửi qua lần đổi khung (tệp dở của chat tự dọn sau 1 ngày); trao đổi công việc đã đưa tệp lên kho tài liệu của dự án nên vẫn dọn khi rời khung, để không sinh tài liệu mồ côi.
-    const keepFiles = draftKind === 'chat';
+    // Chỉ chat nội bộ và chat với khách giữ tệp chờ gửi qua lần đổi khung (tệp dở của chat tự dọn sau 1 ngày); trao đổi công việc đã đưa tệp lên kho tài liệu của dự án nên vẫn dọn khi rời khung, để không sinh tài liệu mồ côi.
+    const keepFiles = draftKind === 'chat' || draftKind === 'connect';
     setFiles(keepFiles ? [...takeStashedFiles(stashKey)] : []);
     let restore: ReturnType<typeof setTimeout> | undefined;
     let restored = '';
@@ -491,8 +542,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     [Boolean(props.onSendSticker), editing, emoji, files.length, suggestions.length, shortcodeOptions.length, text, dismissedSticker],
   );
 
+  /** `original`: nút "Đính kèm tệp" gửi đúng bản gốc; mọi đường khác (nút ảnh, dán, kéo thả, chụp màn hình) nén ảnh trước khi tải lên. */
   const upload = useCallback(
-    (incoming: readonly File[]) => {
+    (incoming: readonly File[], original = false) => {
       if (editing) return;
       if (attachDisabledReason) {
         setError(attachDisabledReason);
@@ -517,8 +569,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       setError(problems.length > 0 ? [...new Set(problems)].join(' ') : null);
       if (accepted.length === 0) return;
       setFiles((current) => [...current, ...accepted]);
+      const start = (file: File) => (props.uploadFile ? props.uploadFile(file) : chatApi.upload(conversationId, file));
       for (const item of accepted) {
-        (props.uploadFile ? props.uploadFile(item.file) : chatApi.upload(conversationId, item.file))
+        (original || !worthCompressing(item.file) ? start(item.file) : compressChatImage(item.file).then(start))
           .then((attachment) => {
             // Đã bỏ tệp này trong lúc đang tải lên: dọn luôn tệp vừa lên kho thay vì để mồ côi.
             if (droppedKeys.current.delete(item.key)) {
@@ -596,7 +649,23 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const drop = useDocumentDrop({ disabled: attachBlocked, onFiles: (dropped) => upload(filesOf(dropped)), onDocument: dropDocument });
 
-  useImperativeHandle(ref, () => ({ focus: () => textarea.current?.focus(), addFiles: upload, addDocument: dropDocument }), [upload, dropDocument]);
+  // Chỉ dùng ref và hàm đặt trạng thái nên giữ một tham chiếu ổn định (markDirty chỉ ghi ref).
+  const replaceText = useCallback((start: number, end: number, value: string) => {
+    const current = textRef.current;
+    const from = Math.min(Math.max(0, start), current.length);
+    const to = Math.min(Math.max(from, end), current.length);
+    const next = current.slice(0, from) + value + current.slice(to);
+    setText(next);
+    markDirty();
+    setMention(null);
+    setShortcode(null);
+    const caret = from + value.length;
+    requestAnimationFrame(() => {
+      textarea.current?.focus();
+      textarea.current?.setSelectionRange(caret, caret);
+    });
+  }, []);
+  useImperativeHandle(ref, () => ({ focus: () => textarea.current?.focus(), addFiles: upload, addDocument: dropDocument, replaceText }), [upload, dropDocument, replaceText]);
 
   const announceTyping = (value: string) => {
     const now = Date.now();
@@ -934,7 +1003,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 </>
               ) : (
                 <>
-                  <UserAvatar userId={person.id} name={person.fullName} size={26} />
+                  {props.renderMentionAvatar ? props.renderMentionAvatar(person) : <UserAvatar userId={person.id} name={person.fullName} size={26} />}
                   <span>
                     {person.fullName}
                     <br />
@@ -993,6 +1062,19 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
       <div className={styles.inputRow}>
         <button
+          ref={toolsToggle}
+          type="button"
+          className={toolsOpen ? `${styles.iconButton} ${styles.composerToolsToggle} ${styles.iconButtonActive}` : `${styles.iconButton} ${styles.composerToolsToggle}`}
+          aria-label={toolsOpen ? 'Đóng công cụ' : 'Thêm: ảnh, tệp, vị trí…'}
+          title="Công cụ"
+          aria-expanded={toolsOpen}
+          onClick={() => setToolsOpen((value) => !value)}
+        >
+          <Plus aria-hidden="true" />
+        </button>
+        {/* Chọn một công cụ thì đóng khay; hộp thoại của công cụ (vị trí, chụp màn hình) là lớp phủ cố định nên vẫn hiện khi khay đã thu lại. */}
+        <div ref={toolsRef} className={styles.composerTools} data-open={toolsOpen ? 'true' : undefined} role="group" aria-label="Công cụ soạn tin">
+        <button
           type="button"
           className={styles.iconButton}
           aria-label="Gửi ảnh"
@@ -1017,6 +1099,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         ) : null}
         <ScreenshotButton className={styles.iconButton} disabled={attachBlocked} title={attachDisabledReason ?? undefined} onPick={(file) => upload([file])} />
         {props.extraTools ?? null}
+        </div>
         <input
           ref={imageInput}
           type="file"
@@ -1036,7 +1119,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           hidden
           aria-label="Chọn tệp đính kèm"
           onChange={(event) => {
-            upload(filesOf(event.target.files));
+            upload(filesOf(event.target.files), true);
             event.target.value = '';
           }}
         />
@@ -1092,6 +1175,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             <Smile aria-hidden="true" />
           </button>
         </div>
+        {props.trailingTools ?? null}
         <button type="button" className={styles.sendButton} aria-label={editing ? 'Lưu tin đã sửa' : 'Gửi'} disabled={!canSend} onClick={() => void submit()}>
           <SendHorizontal aria-hidden="true" />
         </button>

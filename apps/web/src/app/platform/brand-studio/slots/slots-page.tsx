@@ -7,6 +7,9 @@ import {
   ICON_SLOTS,
   isValidSlotId,
   isBuiltInSlotId,
+  isReservedMobileSlotId,
+  mobileUsageOf,
+  slotPlatforms,
   type BrandSlotAssignment,
   type BrandSlotGroup,
   type BrandSvgMode,
@@ -30,6 +33,7 @@ import {
   Search,
   SearchX,
   SlidersHorizontal,
+  Smartphone,
   Tags,
   Trash2,
   X,
@@ -72,6 +76,7 @@ const SLOT_PAGE_SIZES: readonly number[] = [10, 20, 50];
 
 type GroupFilter = string;
 type StatusFilter = 'all' | 'assigned' | 'default';
+type PlatformFilter = 'all' | 'web' | 'mobile';
 
 const DEFAULT_GROUPS: readonly BrandSlotGroup[] = BUILT_IN_SLOT_GROUPS.map((group) => ({
   ...group,
@@ -83,6 +88,12 @@ const STATUS_OPTIONS: readonly SearchableSelectOption[] = [
   { value: 'all', label: 'Tất cả trạng thái' },
   { value: 'assigned', label: 'Đã gán' },
   { value: 'default', label: 'Mặc định' },
+];
+
+const PLATFORM_OPTIONS: readonly SearchableSelectOption[] = [
+  { value: 'all', label: 'Tất cả nền tảng' },
+  { value: 'web', label: 'Có trên web' },
+  { value: 'mobile', label: 'Có trên mobile' },
 ];
 
 const COLOR_MODE_OPTIONS: readonly SearchableSelectOption[] = [
@@ -102,16 +113,47 @@ function matchesSlot(
   query: string,
   group: GroupFilter,
   status: StatusFilter,
+  platform: PlatformFilter,
   groupLabels: Readonly<Record<string, string>>,
 ): boolean {
   if (group !== 'all' && slot.group !== group) return false;
   if (status === 'assigned' && !assignment) return false;
   if (status === 'default' && assignment) return false;
+  const platforms = slotPlatforms(slot);
+  if (platform !== 'all' && !platforms.includes(platform)) return false;
   const tokens = foldText(query).split(' ').filter(Boolean);
   if (tokens.length === 0) return true;
   const groupLabel = groupLabels[slot.group] || slot.group;
-  const haystack = foldText([slot.label, slot.id, slot.description, groupLabel].join(' '));
+  const haystack = foldText(
+    [slot.label, slot.id, slot.description, groupLabel, platforms.join(' '), mobileUsageOf(slot.id) ?? ''].join(' '),
+  );
   return tokens.every((token) => haystack.includes(token));
+}
+
+/** Nhãn nền tảng cạnh tên vị trí: chỉ mobile, hoặc web và mobile dùng chung (kèm chỗ hiện trên mobile). */
+function PlatformBadge({ slot }: { slot: IconSlotMeta }) {
+  const platforms = slotPlatforms(slot);
+  if (!platforms.includes('mobile')) return null;
+  const shared = platforms.includes('web');
+  const usage = mobileUsageOf(slot.id);
+  return (
+    <Hint
+      label={
+        shared
+          ? `Dùng chung web và mobile: đổi icon ở đây thì cả hai đổi theo. Trên mobile: ${usage ?? ''}`
+          : 'Chỉ có trên ứng dụng di động. Chưa gán icon thì mobile giữ icon sẵn có; gán rồi mobile tự cập nhật.'
+      }
+    >
+      <span
+        className="inline-flex shrink-0 cursor-help items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200"
+        data-testid={`slot-platform-${slot.id}`}
+        tabIndex={0}
+      >
+        <Smartphone aria-hidden className="size-3" />
+        {shared ? 'Web + Mobile' : 'Mobile'}
+      </span>
+    </Hint>
+  );
 }
 
 const COLOR_MODE_HINT = 'Giữ màu thương hiệu, hoặc lấy theo màu chữ xung quanh (hợp icon nhỏ trong menu).';
@@ -212,6 +254,7 @@ export function SlotsPage() {
   const [query, setQuery] = useState('');
   const [groupFilter, setGroupFilter] = useState<GroupFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [platformFilter, setPlatformFilter] = useState<PlatformFilter>('all');
 
   // Modal tạo vị trí mới
   const [createOpen, setCreateOpen] = useState(false);
@@ -311,8 +354,11 @@ export function SlotsPage() {
   );
 
   const filteredSlots = useMemo(
-    () => definitions.filter((slot) => matchesSlot(slot, assignments[slot.id], query, groupFilter, statusFilter, groupLabels)),
-    [definitions, assignments, query, groupFilter, statusFilter, groupLabels],
+    () =>
+      definitions.filter((slot) =>
+        matchesSlot(slot, assignments[slot.id], query, groupFilter, statusFilter, platformFilter, groupLabels),
+      ),
+    [definitions, assignments, query, groupFilter, statusFilter, platformFilter, groupLabels],
   );
 
   // Phân trang: đổi từ khoá hoặc bộ lọc thì về trang 1; trang vượt cuối (xoá bớt vị trí) được paginate kẹp về trang cuối.
@@ -320,7 +366,7 @@ export function SlotsPage() {
   const [pageNumber, setPageNumber] = useState(1);
   useEffect(() => {
     setPageNumber(1);
-  }, [query, groupFilter, statusFilter]);
+  }, [query, groupFilter, statusFilter, platformFilter]);
   const slice = useMemo(() => paginate(filteredSlots, pageNumber, pageSize, SLOT_PAGE_SIZES), [filteredSlots, pageNumber, pageSize]);
   const panelRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -391,6 +437,10 @@ export function SlotsPage() {
     }
     if (isBuiltInSlotId(id)) {
       setCreateError('Mã vị trí này trùng với vị trí hệ thống cố định. Hãy chọn mã khác.');
+      return;
+    }
+    if (isReservedMobileSlotId(id)) {
+      setCreateError('Mã bắt đầu bằng "mobile." dành cho vị trí có sẵn của ứng dụng di động. Hãy chọn mã khác.');
       return;
     }
     if (definitions.some((d) => d.id === id)) {
@@ -592,7 +642,8 @@ export function SlotsPage() {
     [library, settings.palette],
   );
 
-  const activeFilterCount = (groupFilter !== 'all' ? 1 : 0) + (statusFilter !== 'all' ? 1 : 0);
+  const activeFilterCount =
+    (groupFilter !== 'all' ? 1 : 0) + (statusFilter !== 'all' ? 1 : 0) + (platformFilter !== 'all' ? 1 : 0);
   const [filterOpen, setFilterOpen] = useState(false);
   const filterRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -610,7 +661,7 @@ export function SlotsPage() {
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [filterOpen]);
-  const isFiltered = query.trim() !== '' || groupFilter !== 'all' || statusFilter !== 'all';
+  const isFiltered = query.trim() !== '' || groupFilter !== 'all' || statusFilter !== 'all' || platformFilter !== 'all';
   const ready = settings.ready && library.ready && !slotsLoading;
 
   // Khối danh sách cao vừa phần màn hình còn lại, nội dung dài chỉ cuộn trong khối; màn hình hẹp để trang cuộn như thường.
@@ -761,6 +812,29 @@ export function SlotsPage() {
                       />
                     </div>
                     <div className="flex flex-col gap-1">
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-600">
+                        Nền tảng
+                        <Hint label="Vị trí hiện trên web, trên ứng dụng di động, hoặc cả hai (vị trí dùng chung).">
+                          <span
+                            aria-label="Giải thích Nền tảng"
+                            className="grid size-3.5 cursor-help place-items-center rounded-full bg-slate-200 text-[9px] font-bold text-slate-600"
+                            tabIndex={0}
+                          >
+                            ?
+                          </span>
+                        </Hint>
+                      </span>
+                      <SearchableSelect
+                        height={32}
+                        hideDropdownSearch
+                        name="platform-filter"
+                        onChange={(value) => setPlatformFilter((value as PlatformFilter) || 'all')}
+                        options={PLATFORM_OPTIONS}
+                        searchInDropdown
+                        value={platformFilter}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
                       <span className="text-xs font-medium text-slate-600">Trạng thái</span>
                       <SearchableSelect
                         height={32}
@@ -778,6 +852,7 @@ export function SlotsPage() {
                           setQuery('');
                           setGroupFilter('all');
                           setStatusFilter('all');
+                          setPlatformFilter('all');
                         }}
                         variant="ghost"
                       >
@@ -818,6 +893,7 @@ export function SlotsPage() {
                       <div className="min-w-0 space-y-1.5">
                         <div className="flex min-w-0 items-center gap-2">
                           <h3 className="truncate text-sm font-semibold text-slate-900">{slot.label}</h3>
+                          <PlatformBadge slot={slot} />
                           {slot.isCustom ? (
                             <span className="inline-flex shrink-0 items-center rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 ring-1 ring-inset ring-amber-200">
                               Tùy chỉnh

@@ -396,3 +396,55 @@ describe('menu chuột phải: Tải xuống tệp đính kèm', () => {
     error.mockRestore();
   });
 });
+
+describe('bong bóng chỉ xem (readOnly, ví dụ nhóm khách đã giải tán)', () => {
+  it('không có nút thả tim/trả lời/thu hồi; menu chỉ còn sao chép, chuyển tiếp; bấm đúp không thả tim', () => {
+    const view = message({ senderId: ME });
+    const { onReact } = setup(view, { readOnly: true, onCopy: jest.fn(), onForward: jest.fn(), onPin: jest.fn() });
+    expect(screen.queryByLabelText('Thả tim')).toBeNull();
+    expect(screen.queryByLabelText('Trả lời')).toBeNull();
+    expect(screen.queryByLabelText('Thu hồi')).toBeNull();
+    fireEvent.doubleClick(screen.getByText('Chào cả nhà'));
+    expect(onReact).not.toHaveBeenCalled();
+    fireEvent.contextMenu(screen.getByText('Chào cả nhà'), { clientX: 10, clientY: 10 });
+    expect(screen.getAllByRole('menuitem').map((node) => node.textContent)).toEqual(['Sao chép nội dung', 'Chuyển tiếp']);
+  });
+});
+
+describe('tuỳ chọn của nơi dùng tự vẽ menu (ERP Connect, mẫu màn 12)', () => {
+  it('onOpenMenu: chuột phải và nút "…" gọi hàm của nơi dùng thay cho menu có sẵn', () => {
+    const onOpenMenu = jest.fn();
+    const view = message({ senderId: ME });
+    setup(view, { onOpenMenu, onCopy: jest.fn() });
+    fireEvent.contextMenu(screen.getByText('Chào cả nhà'), { clientX: 40, clientY: 50 });
+    expect(onOpenMenu).toHaveBeenCalledWith(view, { x: 40, y: 50, attachmentId: undefined });
+    expect(screen.queryByRole('menu')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm' }));
+    expect(onOpenMenu).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('receipt hiện trong bong bóng; canRemove=false ẩn nút thu hồi nhanh; recalledText thay chữ tin đã thu hồi', () => {
+    setup(message({ senderId: ME }), { receipt: { text: '10:42 ✔✔ Đã xem', state: 'seen', title: 'Đã xem: An' }, canRemove: false });
+    expect(screen.getByText('10:42 ✔✔ Đã xem').getAttribute('title')).toBe('Đã xem: An');
+    expect(screen.queryByLabelText('Thu hồi')).toBeNull();
+  });
+
+  it('tin đã thu hồi dùng chữ của nơi dùng (cả của mình và người khác)', () => {
+    setup(message({ senderId: AN, isDeleted: true, body: '' }), { recalledText: { mine: 'Tin nhắn đã bị thu hồi', theirs: 'Tin nhắn đã bị thu hồi' } });
+    expect(screen.getByText('Tin nhắn đã bị thu hồi')).toBeTruthy();
+  });
+
+  it('vắng các tuỳ chọn: như cũ (menu có sẵn, chữ thu hồi của chat nội bộ, có nút thu hồi)', () => {
+    setup(message({ senderId: ME }));
+    expect(screen.getByLabelText('Thu hồi')).toBeTruthy();
+    fireEvent.contextMenu(screen.getByText('Chào cả nhà'), { clientX: 10, clientY: 10 });
+    expect(screen.getByRole('menu')).toBeTruthy();
+  });
+
+  it('so sánh props: receipt theo nội dung', () => {
+    const base = { message: message(), me: ME, mine: true, first: true, last: true, showSender: false, nameOf: () => 'x', onReply: jest.fn(), onEdit: jest.fn(), onRecall: jest.fn(), onReact: jest.fn() } as BubbleProps;
+    expect(bubblePropsEqual({ ...base, receipt: { text: '10:42 ✔' } }, { ...base, receipt: { text: '10:42 ✔' } })).toBe(true);
+    expect(bubblePropsEqual({ ...base, receipt: { text: '10:42 ✔' } }, { ...base, receipt: { text: '10:42 ✔✔' } })).toBe(false);
+  });
+});

@@ -389,3 +389,69 @@ describe('Composer: nhãn dán, gõ tắt emoji', () => {
     expect(input.value.codePointAt(0)).toBe(0x2764);
   });
 });
+
+describe('ComposerHandle.replaceText (chèn mẫu "/" và gắn "#" của ERP Connect)', () => {
+  it('thay đúng đoạn đã gõ, kẹp vị trí ngoài khoảng, rồi gửi được nội dung mới', async () => {
+    const { createRef } = await import('react');
+    const ref = createRef<import('./composer').ComposerHandle>();
+    const onSubmit = jest.fn(async () => undefined);
+    render(
+      <Composer
+        ref={ref}
+        conversationId="c-replace"
+        me={ME}
+        people={people}
+        nameOf={() => '?'}
+        replyTo={null}
+        editing={null}
+        onCancelContext={jest.fn()}
+        onSubmit={onSubmit}
+        onSaveEdit={jest.fn()}
+        onTyping={jest.fn()}
+      />,
+    );
+    const input = screen.getByLabelText('Nội dung tin nhắn') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'Dạ /ch', selectionStart: 6 } });
+    act(() => ref.current?.replaceText(3, 6, 'Chào anh Nam'));
+    expect(input.value).toBe('Dạ Chào anh Nam');
+    act(() => ref.current?.replaceText(-5, 99, 'Thay hết'));
+    expect(input.value).toBe('Thay hết');
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ body: 'Thay hết' }));
+  });
+});
+
+describe('Composer: khay công cụ "+" của màn hẹp (CSS ≤ 480px; màn rộng nút "+" ẩn, hàng nút như cũ)', () => {
+  it('nút "+" mở/đóng khay chứa ảnh, tệp và nút thêm của nơi dùng; bấm ra ngoài, Esc hoặc chọn công cụ thì đóng; `trailingTools` nằm ngoài khay, ngay trước Gửi', () => {
+    const extra = jest.fn();
+    setup({ extraTools: <button type="button" onClick={extra}>#</button>, trailingTools: <button type="button">Ghi âm</button> });
+    const toggle = screen.getByRole('button', { name: 'Thêm: ảnh, tệp, vị trí…' });
+    const tray = screen.getByRole('group', { name: 'Công cụ soạn tin' });
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(tray.getAttribute('data-open')).toBeNull();
+    for (const name of ['Gửi ảnh', 'Đính kèm tệp', '#']) expect(within(tray).getByRole('button', { name })).toBeTruthy();
+    // Ghi âm (trailingTools) không bị gom: nằm ngoài khay, ngay trước nút Gửi.
+    const mic = screen.getByRole('button', { name: 'Ghi âm' });
+    expect(tray.contains(mic)).toBe(false);
+    expect(mic.nextElementSibling?.getAttribute('aria-label')).toBe('Gửi');
+
+    fireEvent.click(toggle);
+    expect(tray.getAttribute('data-open')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Đóng công cụ' }).getAttribute('aria-expanded')).toBe('true');
+    fireEvent.mouseDown(document.body);
+    expect(tray.getAttribute('data-open')).toBeNull();
+
+    fireEvent.click(toggle);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(tray.getAttribute('data-open')).toBeNull();
+
+    fireEvent.click(toggle);
+    fireEvent.mouseDown(within(tray).getByRole('button', { name: '#' }));
+    expect(tray.getAttribute('data-open')).toBe('true');
+    fireEvent.click(within(tray).getByRole('button', { name: '#' }));
+    expect(extra).toHaveBeenCalled();
+    expect(tray.getAttribute('data-open')).toBeNull();
+  });
+});

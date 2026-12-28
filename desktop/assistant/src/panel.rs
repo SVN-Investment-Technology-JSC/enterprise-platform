@@ -84,7 +84,7 @@ pub enum Tab {
     Reports,
     /// Thư (ứng dụng lõi `/mail` của web, trang nhúng `chat::MAIL_PAGE`): hộp thư công ty qua IMAP/SMTP. Chỉ hiện khi người dùng có quyền `mail.*` (hoặc quản trị).
     Mail,
-    /// Khách hàng (ứng dụng lõi `/customers` của web, SVN Connect, trang nhúng `chat::CUSTOMERS_PAGE`): trao đổi với khách ngoài. Chỉ hiện khi công ty bật
+    /// Khách hàng (ứng dụng lõi `/customers` của web, ERP Connect, trang nhúng `chat::CUSTOMERS_PAGE`): trao đổi với khách ngoài. Chỉ hiện khi công ty bật
     /// Connect và người dùng xem được hộp thư khách hoặc chat với khách của mình (`capabilities.enabled && (canView || canChat)`).
     Customers,
 }
@@ -258,6 +258,8 @@ pub struct Panel {
     pub modal: bool,
     /// Tenant có phân hệ Trợ lý (trang chat báo): hiện tab Trợ lý AI.
     pub assistant: bool,
+    /// Tên Trợ lý AI do công ty đặt (trang chat báo, mặc định "ERP AI"); `None` khi trang cũ chưa gửi: trang nội bộ giữ nhãn "Trợ lý AI".
+    pub assistant_name: Option<String>,
     /// Người này có phân hệ Tài liệu (trang chat báo): hiện mục "Tài liệu" (mở cửa sổ riêng, không phải một tab của khung).
     pub documents: bool,
     /// Họp bằng link dùng được (trang chat báo): hiện mục "Họp" (mở hộp Họp bằng link trong trang chat, đổi sang khu Chat nếu đang ở Thông báo).
@@ -283,7 +285,7 @@ pub struct Panel {
     pub reports: bool,
     /// Người này có ứng dụng Mail (script chèn báo: quản trị hoặc một quyền `mail.*`): hiện khu "Thư".
     pub mail: bool,
-    /// Người này dùng được Khách hàng (SVN Connect; script chèn báo theo `/api/platform/v1/connect/capabilities`): hiện khu "Khách hàng".
+    /// Người này dùng được Khách hàng (ERP Connect; script chèn báo theo `/api/platform/v1/connect/capabilities`): hiện khu "Khách hàng".
     pub customers: bool,
     /// Số hội thoại khách có tin CHƯA ĐỌC (huy hiệu của khu Khách hàng; script chèn hỏi `/api/platform/v1/connect/unread`). KHÔNG cộng vào huy hiệu của
     /// biểu tượng nổi: chat nội bộ (do trang chat báo) đã gồm tin khách của mình, cộng thêm sẽ đếm trùng.
@@ -302,6 +304,7 @@ impl Default for Panel {
             case: None,
             modal: false,
             assistant: false,
+            assistant_name: None,
             documents: false,
             meetings: false,
             calendar: false,
@@ -592,6 +595,7 @@ pub fn ui_payload(mut snapshot: serde_json::Value, panel: &Panel, maximized: boo
                 // do app thêm ở `splitView`.
                 "split": { "panes": panel.split.panes, "weights": panel.split.weights, "active": panel.split_shown() },
                 "assistant": panel.assistant,
+                "assistantName": panel.assistant_name,
                 "documents": panel.documents,
                 "meetings": panel.meetings,
                 "calendar": panel.calendar,
@@ -878,6 +882,10 @@ mod tests {
         assert!(v["panel"]["large"].is_null());
         assert_eq!(v["panel"]["chat"]["state"], "ready");
         assert_eq!(v["panel"]["version"], "0.3.7");
+        assert!(v["panel"]["assistantName"].is_null(), "trang cũ chưa báo tên: giao diện giữ nhãn mặc định");
+        panel.assistant_name = Some("Posotec AI".into());
+        let v = ui_payload(serde_json::json!({}), &panel, false, &ChatView::Ready, false, "1");
+        assert_eq!(v["panel"]["assistantName"], "Posotec AI");
     }
 
     #[test]

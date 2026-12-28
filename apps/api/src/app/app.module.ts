@@ -26,7 +26,7 @@ import { AppService } from './app.service';
     PlatformReportModule,
     // Mail: webmail nối hộp thư của nhà cung cấp mail hosting (IMAP/SMTP), bảng core_schema.mail_* (migration core 0057).
     PlatformMailModule,
-    // SVN Connect: kênh chat với khách hàng (cổng khách, hộp thư khách, Zalo OA/OTP), bảng connect_schema.* (migration core 0061-0064).
+    // ERP Connect: kênh chat với khách hàng (cổng khách, hộp thư khách, Zalo OA/OTP), bảng connect_schema.* (migration core 0061-0064).
     PlatformConnectModule,
   ],
   controllers: [AppController],

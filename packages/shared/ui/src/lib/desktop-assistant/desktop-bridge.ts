@@ -55,8 +55,11 @@ export type DesktopBridgeOutbound =
    * của nó nhận được cả khi WebView2 không đưa dữ liệu kéo qua ranh giới hai WebView.
    */
   | { readonly type: 'doc-drag'; readonly payload: string | null }
-  /** Trang chat: tenant có phân hệ Trợ lý hay không (gửi sau `ready`, khi biết); app hiện/ẩn tab Trợ lý AI. */
-  | { readonly type: 'assistant'; readonly available: boolean }
+  /**
+   * Trang chat: tenant có phân hệ Trợ lý hay không (gửi sau `ready`, khi biết); app hiện/ẩn tab Trợ lý AI. `name`: tên trợ lý do công ty
+   * đặt (mặc định "ERP AI", tối đa 30 ký tự), app hiện ở thanh điều hướng; app cũ bỏ qua.
+   */
+  | { readonly type: 'assistant'; readonly available: boolean; readonly name?: string }
   /**
    * Cuộc gọi (5m): `incoming` có cuộc gọi đến đang đổ chuông (app hiện cửa sổ chat lên trước và báo), `active` đang trong cuộc gọi (app
    * không tự thu cửa sổ khi bấm ra ngoài), `idle` không còn cuộc gọi nào. Kèm tên người gọi để app hiện trong thông báo.
@@ -202,11 +205,31 @@ export interface DesktopChatLocation {
   readonly embed: boolean;
   /** Máy chủ chuyển về `?expired=1` khi mã đăng nhập của app sai/hết hạn (hợp đồng 5b). */
   readonly expired: boolean;
+  /**
+   * `?segment=customers[&conversation=<id>]`: mở tab con Khách hàng (ERP Connect) của tab Tin nhắn, đúng hội thoại khách nếu có (cả khi không phải khách của mình).
+   * Có thì `target` không mang `conversation` (mã là hội thoại khách, không phải cuộc nội bộ).
+   */
+  readonly customers?: { readonly conversation?: string };
+  /**
+   * `khu=1`: trang đang nằm trong khu "Khách hàng" của bản trợ lý CŨ (khu nhúng `/customers?desktop=1`, nay chuyển hướng về đây). Không phải cửa sổ chat của app:
+   * kết nối realtime như một tab web (không nhận chuông cuộc gọi trùng với cửa sổ chat).
+   */
+  readonly pane?: boolean;
 }
 
-/** Đọc `?tab=internal|work|assistant&conversation=<id>&work=<id>&embed=1&expired=1`. Tham số lạ hay id sai dạng thì bỏ. */
+/** Đọc `?tab=internal|work|assistant&conversation=<id>&work=<id>&embed=1&expired=1&segment=customers`. Tham số lạ hay id sai dạng thì bỏ. */
 export function parseChatLocation(search: string): DesktopChatLocation {
   const params = new URLSearchParams(search);
+  if (params.get('segment') === 'customers') {
+    const customer = cleanId(params.get('conversation'));
+    return {
+      target: { tab: 'internal' },
+      embed: params.get('embed') === '1',
+      expired: params.get('expired') === '1',
+      customers: customer ? { conversation: customer } : {},
+      ...(params.get('khu') === '1' ? { pane: true } : {}),
+    };
+  }
   const conversation = cleanId(params.get('conversation'));
   const work = cleanId(params.get('work'));
   const rawTab = params.get('tab');
@@ -219,11 +242,12 @@ export function parseChatLocation(search: string): DesktopChatLocation {
   };
 }
 
-/** Chuỗi truy vấn cho trạng thái hiện tại (giữ `embed=1`; bỏ `expired` vì đã xử lý). */
-export function chatSearch(target: DesktopChatTarget, embed: boolean): string {
+/** Chuỗi truy vấn cho trạng thái hiện tại (giữ `embed=1`; bỏ `expired` vì đã xử lý). `customers`: đoạn đang mở là hội thoại khách (thêm `segment=customers`). */
+export function chatSearch(target: DesktopChatTarget, embed: boolean, customers = false): string {
   const params = new URLSearchParams();
   params.set('tab', target.tab);
   if (target.tab === 'internal' && target.conversation) params.set('conversation', target.conversation);
+  if (customers && target.tab === 'internal') params.set('segment', 'customers');
   if (target.tab === 'work' && target.work) params.set('work', target.work);
   if (embed) params.set('embed', '1');
   return `?${params.toString()}`;

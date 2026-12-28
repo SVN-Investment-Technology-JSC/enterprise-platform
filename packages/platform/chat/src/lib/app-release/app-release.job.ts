@@ -245,7 +245,7 @@ export class AppReleaseJob {
     await removeFcmTokens(db, removed);
     await markFcmFailed(db, failed);
 
-    // Khách SVN Connect (bảng của phân hệ Connect, có thể chưa có ở tenant này). Chưa có cột phiên bản thì gửi mọi thiết bị khách
+    // Khách ERP Connect (bảng của phân hệ Connect, có thể chưa có ở tenant này). Chưa có cột phiên bản thì gửi mọi thiết bị khách
     // đúng nền tảng; không sửa bảng của Connect (token hỏng do Connect tự dọn khi gửi tin).
     const guests = await this.guestDevices(db, run.platform);
     const guestSent: string[] = [];

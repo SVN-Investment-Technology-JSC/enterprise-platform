@@ -58,6 +58,7 @@ const KIND_LABELS: Readonly<Record<MaintenanceOccurrenceKind, string>> = {
 };
 
 const PRIORITY_LABELS: Readonly<Record<MaintenancePriority, string>> = {
+  Emergency: 'Khẩn cấp',
   High: 'Cao',
   Normal: 'Thường',
   Low: 'Thấp',

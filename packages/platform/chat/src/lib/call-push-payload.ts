@@ -69,7 +69,7 @@ export function parseCallIncomingPayload(raw: unknown): CallPushIncomingPayload 
     expiresAt,
     recipientUserIds,
     ...(body['test'] === true ? { test: true as const } : {}),
-    // Cuộc gọi SVN Connect (khách gọi doanh nghiệp): conversationId là hội thoại Connect, người gọi là khách.
+    // Cuộc gọi ERP Connect (khách gọi doanh nghiệp): conversationId là hội thoại Connect, người gọi là khách.
     ...(connect ? { connect: { customerName: customerName || 'Khách' } } : {}),
   };
 }
@@ -105,7 +105,7 @@ export function callIncomingMessage(
 ): FcmCallMessagePayload {
   const fromName = clip(names.fromName, MAX_CALL_PUSH_NAME_LENGTH) || (payload.connect ? 'Khách' : 'Đồng nghiệp');
   const groupName = clip(names.groupName, MAX_CALL_PUSH_NAME_LENGTH);
-  // Cuộc khách gọi (SVN Connect): mở hộp thư khách (`/connect/<id>` → `/customers?conversation=<id>`), không phải chat nội bộ.
+  // Cuộc khách gọi (ERP Connect): mở hộp thư khách (`/connect/<id>` → `/customers?conversation=<id>`), không phải chat nội bộ.
   const deepLink = (payload.connect ? `/connect/${payload.conversationId}` : chatNotificationLink(payload.conversationId)).slice(0, MAX_CALL_PUSH_DEEPLINK_LENGTH);
   const kind = payload.media === 'video' ? 'Cuộc gọi video' : 'Cuộc gọi thoại';
   return {

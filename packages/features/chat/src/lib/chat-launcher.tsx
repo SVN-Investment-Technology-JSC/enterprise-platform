@@ -147,9 +147,9 @@ function LauncherButton() {
         style={launcher.style}
         {...launcher.handlers}
         className={[styles.launcher, open ? styles.launcherOpen : '', pulse ? styles.launcherPulse : '', launcher.dragging ? styles.launcherDragging : ''].filter(Boolean).join(' ')}
-        aria-label={open ? 'Đóng chat nội bộ' : unreadTotal > 0 ? `Mở chat nội bộ, ${unreadTotal} tin chưa đọc` : 'Mở chat nội bộ'}
+        aria-label={open ? 'Đóng chat' : unreadTotal > 0 ? `Mở chat, ${unreadTotal} tin chưa đọc` : 'Mở chat'}
         aria-expanded={open}
-        title={launcher.moved ? 'Chat nội bộ (kéo để đổi chỗ, bấm đúp để về góc phải dưới)' : 'Chat nội bộ (kéo để đổi chỗ)'}
+        title={launcher.moved ? 'Chat (kéo để đổi chỗ, bấm đúp để về góc phải dưới)' : 'Chat (kéo để đổi chỗ)'}
         onDoubleClick={launcher.reset}
         onClick={() => {
           if (launcher.justDragged.current) return;

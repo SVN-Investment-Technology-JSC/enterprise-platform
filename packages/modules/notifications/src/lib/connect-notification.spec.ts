@@ -27,7 +27,7 @@ function directory(overrides: Partial<RecipientDirectory> = {}): RecipientDirect
 
 
 
-describe('thông báo SVN Connect (kênh khách hàng)', () => {
+describe('thông báo ERP Connect (kênh khách hàng)', () => {
   const holders = directory({ usersWithPermission: async (permission: string) => (permission === 'connect.inbox.shared' ? ['agent-1', 'agent-2'] : []) });
   const message = (payload: Record<string, unknown>) =>
     registry.resolve(
@@ -78,5 +78,20 @@ describe('thông báo SVN Connect (kênh khách hàng)', () => {
     expect([...(dm?.recipients ?? [])]).toEqual(['agent-1']);
     expect(dm?.template.title).toBe('Đồng nghiệp đã nhắn riêng với khách của bạn');
     expect([...((await granted({ kind: 'invite', recipientUserIds: ['agent-2'], actorUserId: 'agent-2' }))?.recipients ?? [])]).toEqual([]);
+  });
+
+  it('connect.staff.notice (phần W3: khách tạo nhóm, đồng nghiệp chờ duyệt, báo cáo spam, nhắc sự kiện): chuông cho người nhận tính sẵn, không ai thì người giữ quyền; nội dung dựng sẵn', async () => {
+    const notice = (payload: Record<string, unknown>) =>
+      registry.resolve(event('connect.staff.notice', {
+        conversationId: 'g-1', kind: 'group_created', title: 'Khách tạo nhóm có bạn', body: 'Nguyễn Hùng đã tạo nhóm "Dự án kho" và thêm bạn.', actorName: 'Nguyễn Hùng', actorUserId: null,
+        recipientUserIds: ['agent-1'], recipientPermissions: [], deepLink: '/connect/g-1', sourceKey: 'group:g-1', ...payload,
+      }), directory({ usersWithPermission: async (permission: string) => (permission === 'connect.group.manage' ? ['mgr-1'] : []) }));
+    const created = await notice({});
+    expect([...(created?.recipients ?? [])]).toEqual(['agent-1']);
+    expect(created?.template).toMatchObject({ title: 'Khách tạo nhóm có bạn', deepLink: '/customers?conversation=g-1', sourceType: 'connect_staff_notice', sourceId: 'group_created:group:g-1' });
+    const report = await notice({ kind: 'member_report', recipientUserIds: [], recipientPermissions: ['connect.group.manage'], sourceKey: 'report:r1' });
+    expect([...(report?.recipients ?? [])]).toEqual(['mgr-1']);
+    const byStaff = await notice({ kind: 'event_created', actorUserId: 'agent-1', recipientUserIds: ['agent-1', 'agent-2'] });
+    expect([...(byStaff?.recipients ?? [])]).toEqual(['agent-2']);
   });
 });

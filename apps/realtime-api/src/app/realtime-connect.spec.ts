@@ -2,7 +2,7 @@ import { CustomerTokens } from '@enterprise-platform/platform-connect/tokens';
 import type { Socket } from 'socket.io';
 import { parseRealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import { RealtimeDeliveryHandler } from './realtime-delivery';
-import { RealtimeConnect, connectCustomerRoom, connectDeliveries } from './realtime-connect';
+import { HttpConnectDirectory, RealtimeConnect, connectCustomerRoom, connectDeliveries } from './realtime-connect';
 import { RealtimeGateway, RealtimeOriginPolicy, sessionRoom, tenantRoom, userRoom } from './realtime.gateway';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
@@ -26,7 +26,7 @@ function socket(headers: Record<string, string> = {}, auth: Record<string, unkno
   } as unknown as Socket & { join: jest.Mock; emit: jest.Mock; disconnect: jest.Mock };
 }
 
-describe('SVN Connect: socket khách', () => {
+describe('ERP Connect: socket khách', () => {
   const tokens = new CustomerTokens(SECRET);
   const token = tokens.issue({ tenantId: TENANT, accountId: ACCOUNT, sessionId: SESSION }).token;
 
@@ -127,7 +127,81 @@ describe('SVN Connect: socket khách', () => {
   });
 });
 
-describe('SVN Connect: giao sự kiện outbox', () => {
+describe('ERP Connect: "đang gõ" của nhân viên', () => {
+  const tokens = new CustomerTokens(SECRET);
+  const CONV = '77777777-7777-4777-8777-777777777777';
+  const STAFF_2 = '66666666-6666-4666-8666-666666666666';
+  const staffPrincipal = { kind: 'tenant-user' as const, tenantId: TENANT, tenantSlug: 'a', membershipId: 'm-1', userId: STAFF, sessionId: SESSION, email: 'an@example.test', displayName: 'Nhân viên An', roles: [], permissions: [] };
+
+  function build(audience: unknown) {
+    let now = 1_000_000;
+    const directory = { sessionAlive: jest.fn().mockResolvedValue('alive'), typingRecipients: jest.fn().mockResolvedValue(null), staffTypingRecipients: jest.fn().mockResolvedValue(audience) };
+    const connect = new RealtimeConnect(tokens, directory, () => now);
+    const auth = { authenticate: jest.fn().mockResolvedValue(staffPrincipal) };
+    const presence = { connected: jest.fn().mockResolvedValue(undefined), disconnected: jest.fn().mockResolvedValue(undefined), attach: jest.fn() };
+    const gateway = new RealtimeGateway(auth, new RealtimeOriginPolicy(['https://erp.example.test']), { watch: jest.fn(), unwatch: jest.fn() } as never, undefined, undefined, undefined, undefined, undefined, presence as never, undefined, undefined, connect);
+    gateway.server = { local: { to: jest.fn().mockReturnValue({ emit: jest.fn() }) } } as never;
+    const emitted: Array<{ room: string; event: { userId: string; data: unknown; event: string } }> = [];
+    jest.spyOn(gateway, 'emitRoomEvent').mockImplementation(async (room, event) => void emitted.push({ room, event: event as never }));
+    return { gateway, directory, emitted, tick: () => (now += 3_000) };
+  }
+
+  it('hỏi api bằng cookie của chính nhân viên; khách chưa được biết nhân viên thì không lộ mã/tên; nhân viên khác nhận ở phòng riêng, không ai nhận lại của mình', async () => {
+    const { gateway, directory, emitted, tick } = build({ customers: [ACCOUNT], staffUserIds: [STAFF_2, STAFF], name: 'Nhân viên An', visibleToCustomers: false });
+    const client = socket({ origin: 'https://erp.example.test', cookie: 'ep_access=staff-token' });
+    await gateway.handleConnection(client);
+    await gateway.handleConnectTyping(client, { conversationId: CONV });
+    expect(directory.staffTypingRecipients).toHaveBeenCalledWith(TENANT, STAFF, 'ep_access=staff-token', CONV);
+    expect(emitted.map((e) => e.room).sort()).toEqual([connectCustomerRoom(TENANT, ACCOUNT), userRoom(TENANT, STAFF_2)].sort());
+    expect(emitted.map((e) => e.room)).not.toContain(tenantRoom(TENANT));
+    const toCustomer = emitted.find((e) => e.room === connectCustomerRoom(TENANT, ACCOUNT));
+    expect(toCustomer?.event.data).toEqual({ conversationId: CONV, actorType: 'staff', actorId: null, customerId: null, name: '', typing: true });
+    expect(JSON.stringify(toCustomer)).not.toContain(STAFF);
+    expect(() => parseRealtimeEventEnvelope(toCustomer?.event)).not.toThrow();
+    expect(emitted.find((e) => e.room === userRoom(TENANT, STAFF_2))?.event.data).toMatchObject({ actorType: 'staff', actorId: STAFF, name: 'Nhân viên An' });
+    // Giới hạn 2 giây mỗi socket; sau đó nhân viên đã hiện với khách thì khách thấy mã và tên.
+    emitted.length = 0;
+    await gateway.handleConnectTyping(client, { conversationId: CONV });
+    expect(emitted).toHaveLength(0);
+    tick();
+    directory.staffTypingRecipients.mockResolvedValue({ customers: [ACCOUNT], staffUserIds: [], name: 'Nhân viên An', visibleToCustomers: true });
+    await gateway.handleConnectTyping(client, { conversationId: CONV });
+    expect(emitted.map((e) => e.room)).toEqual([connectCustomerRoom(TENANT, ACCOUNT)]);
+    expect(emitted[0].event.data).toMatchObject({ actorType: 'staff', actorId: STAFF, name: 'Nhân viên An' });
+  });
+
+  it('HttpConnectDirectory: chỉ chuyển cookie ep_access của nhân viên, bỏ mã sai dạng, nhớ tạm 30 giây; không có cookie hay api lỗi thì null', async () => {
+    let now = 0;
+    const fetcher = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ customers: [ACCOUNT, 'rác'], staffUserIds: [STAFF_2], name: 'An', visibleToCustomers: true }) });
+    const directory = new HttpConnectDirectory('http://api:3333/', 'service-token', fetcher, () => now);
+    expect(await directory.staffTypingRecipients(TENANT, STAFF, 'ep_access=abc; ep_connect=khach; other=bi-mat', CONV)).toEqual({ customers: [ACCOUNT], staffUserIds: [STAFF_2], name: 'An', visibleToCustomers: true });
+    expect(fetcher).toHaveBeenCalledWith(`http://api:3333/api/platform/v1/connect/chat/conversations/${CONV}/typing-recipients`, expect.objectContaining({ headers: { cookie: 'ep_access=abc', accept: 'application/json' } }));
+    await directory.staffTypingRecipients(TENANT, STAFF, 'ep_access=abc', CONV);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    now += 31_000;
+    fetcher.mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
+    expect(await directory.staffTypingRecipients(TENANT, STAFF, 'ep_access=abc', CONV)).toBeNull();
+    expect(await directory.staffTypingRecipients(TENANT, STAFF_2, 'other=1', CONV)).toBeNull();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('api trả không (ngoài phạm vi, nhóm đã giải tán), mã hội thoại sai dạng, socket chưa đăng nhập: không phát gì', async () => {
+    const { gateway, directory, emitted, tick } = build(null);
+    const client = socket({ origin: 'https://erp.example.test', cookie: 'ep_access=staff-token' });
+    await gateway.handleConnection(client);
+    await gateway.handleConnectTyping(client, { conversationId: CONV });
+    tick();
+    await gateway.handleConnectTyping(client, { conversationId: 'không-phải-uuid' });
+    expect(emitted).toHaveLength(0);
+    expect(directory.staffTypingRecipients).toHaveBeenCalledTimes(1);
+    const stranger = socket({ origin: 'https://erp.example.test' });
+    (stranger as unknown as { id: string }).id = 'socket-stranger';
+    await gateway.handleConnectTyping(stranger, { conversationId: CONV });
+    expect(directory.staffTypingRecipients).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ERP Connect: giao sự kiện outbox', () => {
   const event = (type: string, payload: Record<string, unknown>) => ({ id: 'evt-1', type, version: 1 as const, tenantId: TENANT, occurredAt: '2026-12-16T00:00:00.000Z', source: 'platform-connect', correlationId: 'c', payload });
 
   it('tin mới: khách nhận tín hiệu CHỈ mang id vào phòng riêng, nhân viên qua phòng tenant; không lộ nội dung, tên hay mã nhân viên', () => {

@@ -15,7 +15,7 @@ async function rejects(promise: Promise<unknown>, status: number) {
   expect(error?.getStatus?.()).toBe(status);
 }
 
-integration('SVN Connect: phạm vi xem khách và chủ động liên hệ (PostgreSQL tạm)', () => {
+integration('ERP Connect: phạm vi xem khách và chủ động liên hệ (PostgreSQL tạm)', () => {
   let h: Harness;
   let ipSeq = 0;
   const freshIp = () => `198.51.101.${(++ipSeq % 250) + 1}`;
@@ -108,10 +108,9 @@ integration('SVN Connect: phạm vi xem khách và chủ động liên hệ (Pos
       const created = await h.staff.createCustomer(owner, { displayName: 'Anh Hùng' }, A().slug);
       const resent = await h.staff.resendLink(owner, created.customer.id, A().slug);
       await rejects(h.auth.startGuest({ tenantCode: 'cty-a', invitationCode: created.code }, CTX(freshIp())), 404);
-      // Hạn mặc định của link cá nhân là 48 giờ.
+      // Mặc định link cá nhân KHÔNG hết hạn ("Hạn link mời" = Không hết hạn, migration 0083): hạn đặt rất xa (100 năm).
       const expires = Number((await A().pool.query(`SELECT extract(epoch FROM (expires_at - now())) / 3600 AS h FROM connect_schema.customer_invitations WHERE account_id = $1 AND revoked_at IS NULL`, [created.customer.id])).rows[0].h as string);
-      expect(expires).toBeGreaterThan(47);
-      expect(expires).toBeLessThanOrEqual(48);
+      expect(expires).toBeGreaterThan(50 * 365 * 24);
       const entered = await enter(A(), resent.code);
       expect(entered.principal.accountId).toBe(created.customer.id);
       // Người ngoài phạm vi không gửi lại link của khách riêng tư được.
@@ -249,11 +248,11 @@ integration('SVN Connect: phạm vi xem khách và chủ động liên hệ (Pos
       const { chat, viewer, tenantId } = await h.staff.chatFor(colleague);
       await rejects(chat.page(tenantId, viewer, created.conversationId, {}), 404);
       await rejects(chat.send(tenantId, viewer, created.conversationId, { body: 'lén' }), 404);
-      const otherManager = await A().newStaff('Quản lý khác', [], ['connect.inbox.manage']);
+      const otherManager = await A().newStaff('Quản lý khác', [], ['connect.inbox.manage', 'connect.moderate']);
       await rejects(h.staff.notes(otherManager, created.conversationId), 404);
       await rejects(h.staff.assign(otherManager, created.conversationId, otherManager.userId), 404);
       await rejects(h.staff.assign(colleague, created.conversationId, colleague.userId), 404);
-      await rejects(h.staff.setCustomerStatus(otherManager, created.customer.id, 'blocked'), 404);
+      await rejects(h.staff.setCustomerStatus(otherManager, created.customer.id, 'blocked', 'Vi phạm quy định'), 404);
       await rejects(h.staff.createGroup(await A().newStaff('Nhóm', [], ['connect.inbox.view', 'connect.group.manage']), { title: 'Lén', customerIds: [created.customer.id] }), 400);
       await rejects(h.staff.access(colleague, created.customer.id), 404);
       await rejects(h.staff.shares(colleague, created.customer.id), 404);

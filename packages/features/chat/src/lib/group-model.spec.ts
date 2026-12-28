@@ -28,6 +28,16 @@ describe('quyền trong nhóm (phía giao diện)', () => {
     expect(mayEditGroupInfo({ kind: 'direct', myRole: 'member' })).toBe(false);
   });
 
+  it('nhóm chung công ty: đổi tên/ảnh theo canManage của máy chủ, không theo thiết lập nhóm', () => {
+    const base = { kind: 'group' as const, companyWide: true, groupSettings: settings({ membersEditInfo: true }) };
+    expect(mayEditGroupInfo({ ...base, myRole: 'member', canManage: false })).toBe(false);
+    expect(mayEditGroupInfo({ ...base, myRole: 'deputy', canManage: false })).toBe(false);
+    expect(mayEditGroupInfo({ ...base, myRole: 'deputy', canManage: true })).toBe(true);
+    expect(mayEditGroupInfo({ ...base, myRole: 'owner', canManage: true })).toBe(true);
+    // Vẫn gửi tin/ghim theo luật nhóm thường.
+    expect(mayPostInGroup({ ...base, myRole: 'member' })).toBe(true);
+  });
+
   it('mời ra theo cấp bậc', () => {
     expect(mayRemoveMember('owner', 'deputy')).toBe(true);
     expect(mayRemoveMember('owner', 'owner')).toBe(false);

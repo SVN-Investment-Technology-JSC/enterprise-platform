@@ -18,6 +18,7 @@ import {
 import { AppIcon, toast } from '@enterprise-platform/shared-ui';
 import {
   BarChart3,
+  Calculator,
   HardDrive,
   LayoutDashboard,
   Network,
@@ -26,6 +27,8 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApprovalPolicySection } from './components/approval-policy-section';
+import { AmisPanel } from './components/amis-panel';
+import { useAmisAvailable } from './amis-api';
 import {
   NotificationRecipientsSection,
   notificationRecipientsSectionKey,
@@ -109,7 +112,8 @@ type Tab =
   | 'custody'
   | 'ledger'
   | 'reports'
-  | 'settings';
+  | 'settings'
+  | 'amis';
 
 /** Các tab con của trang Kho hàng. */
 type StockSubTab = 'goods' | 'warehouse' | 'serials' | 'movements' | 'history' | 'stocktakes';
@@ -132,6 +136,8 @@ const NAV: readonly ModuleNavItem<Tab>[] = [
   { id: 'custody', label: 'Tài sản', group: 'Vận hành', icon: <AppIcon slot="sidebar.inventory.custody" fallback={HardDrive} size={16} /> },
   { id: 'reports', label: 'Báo cáo kho', group: 'Báo cáo', icon: <AppIcon slot="nav.reports" fallback={BarChart3} size={16} /> },
   { id: 'settings', label: 'Cài đặt', group: 'Quản trị', icon: <AppIcon slot="nav.settings" fallback={Settings} size={16} /> },
+  // Chỉ hiện khi công ty bật Kết nối AMIS Kế toán (docs/amis-ke-toan.md).
+  { id: 'amis', label: 'AMIS Kế toán', group: 'Quản trị', icon: <AppIcon slot="sidebar.inventory.amis" fallback={Calculator} size={16} /> },
 ];
 
 const TAB_IDS = NAV.map((item) => item.id);
@@ -222,6 +228,8 @@ function initialStockSubTab(): StockSubTab {
 }
 
 export function InventoryScreen() {
+  const amisAvailable = useAmisAvailable();
+  const nav = useMemo(() => (amisAvailable ? NAV : NAV.filter((item) => item.id !== 'amis')), [amisAvailable]);
   const {
     view: tab,
     sub: hashAsset,
@@ -1059,7 +1067,7 @@ export function InventoryScreen() {
       moduleKey="inventory"
       appearance="light"
       title="Kho & Tài sản"
-      nav={NAV}
+      nav={nav}
       view={tab}
       onViewChange={handleViewChange}
       homeHref={homePath}
@@ -1368,6 +1376,8 @@ export function InventoryScreen() {
               onRefresh={() => void reload()}
             />
           ) : null}
+
+          {tab === 'amis' ? <AmisPanel canManage={canManage} /> : null}
 
           {tab === 'reports' ? <InventoryReports warehouses={workspace.warehouses} catalog={settings?.['catalog.trade']?.value} /> : null}
 

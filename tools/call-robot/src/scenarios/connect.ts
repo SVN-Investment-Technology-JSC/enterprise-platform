@@ -1,4 +1,4 @@
-/** SVN Connect: nhân viên gọi khách và khách gọi doanh nghiệp (mã gọi thật của web nhân viên và của cổng khách). */
+/** ERP Connect: nhân viên gọi khách và khách gọi doanh nghiệp (mã gọi thật của web nhân viên và của cổng khách). */
 import { randomUUID } from 'node:crypto';
 import type { Device } from '../browser';
 import type { FakeUser } from '../core-fake';
@@ -19,7 +19,7 @@ async function customerPhaseAt(device: Device, phase: string, since: number, tim
 
 export const S21: Scenario = {
   id: '21-connect-nhan-vien-goi-khach',
-  title: 'SVN Connect: nhân viên gọi khách → khách nghe → nhân viên cúp',
+  title: 'ERP Connect: nhân viên gọi khách → khách nghe → nhân viên cúp',
   timeoutMs: 60_000,
   async run(ctx) {
     const staff = ctx.user('NV');
@@ -58,7 +58,7 @@ export const S21: Scenario = {
 
 export const S22: Scenario = {
   id: '22-connect-khach-goi',
-  title: 'SVN Connect: khách gọi doanh nghiệp → 2 nhân viên đổ chuông → NV1 nghe → NV2 tắt chuông → khách cúp',
+  title: 'ERP Connect: khách gọi doanh nghiệp → 2 nhân viên đổ chuông → NV1 nghe → NV2 tắt chuông → khách cúp',
   timeoutMs: 60_000,
   async run(ctx) {
     const nv1 = ctx.user('NV1');

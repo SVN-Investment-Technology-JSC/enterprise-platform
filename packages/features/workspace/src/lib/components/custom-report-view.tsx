@@ -2,24 +2,30 @@
 
 import {
   REPORT_NO_GROUP,
+  customReportBlocks,
+  reportSections,
+  visibleCustomReport,
   type CustomReportBlock,
   type CustomReportDocument,
   type CustomReportFilter,
+  type CustomReportParams,
   type ProjectGroup,
   type ProjectSummary,
 } from '@enterprise-platform/contracts-workspace';
 import { formatDate } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
-import { Download, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { columnChoices, readHiddenColumns, withVisibleColumns, writeHiddenColumns } from '../custom-report-columns';
+import { takeLegacyHiddenColumns } from '../custom-report-columns';
 import { customReportFileName, customReportSheets, formatCustomCell } from '../custom-report-export';
+import { saveBlob } from '../report-center-model';
+import { readHiddenFields, writeHiddenFields } from '../report-hidden-fields';
 import { REPORT_PERIOD_LABELS, presetRange, type ReportPeriodPreset } from '../report-period';
 import { downloadReportXlsx } from '../report-xlsx';
 import { PROJECT_STATUS_LABELS } from '../workspace-labels';
 import * as api from '../workspace-api';
 import { Choice } from './choice';
-import { ReportColumnPicker } from './report-column-picker';
+import { ReportExportActions } from './report-export-actions';
 import styles from './custom-report.module.scss';
 import { useDirectory } from './use-directory';
 
@@ -203,13 +209,14 @@ function PeriodControls<T extends string>({
 
 /**
  * Một báo cáo riêng của công ty: chọn kỳ, tải tài liệu từ server (server tự kẹp phạm vi theo người xem), vẽ khối và xuất Excel
- * từ chính tài liệu đó. Báo cáo mới của một công ty không phải viết thêm gì ở đây.
+ * từ chính tài liệu đó, PDF và Word từ server. Báo cáo mới của một công ty không phải viết thêm gì ở đây.
  */
 export function CustomReportView({
   reportKey,
   filters = [],
   periodLabel = 'Kỳ báo cáo',
   defaultStatus = '',
+  canExport = true,
 }: {
   readonly reportKey: string;
   readonly filters?: readonly CustomReportFilter[];
@@ -217,7 +224,10 @@ export function CustomReportView({
   readonly periodLabel?: string;
   /** Trạng thái dự án chọn sẵn (khoá, ví dụ `active`); rỗng là mọi trạng thái. */
   readonly defaultStatus?: string;
+  /** Được xuất tệp (`workspace.report.export`); tắt thì ẩn nút xuất. */
+  readonly canExport?: boolean;
 }) {
+  const storageKey = `custom:${reportKey}`;
   const directory = useDirectory();
   const [preset, setPreset] = useState<ReportPeriodPreset>('month');
   const [custom, setCustom] = useState(() => presetRange('month'));
@@ -225,8 +235,8 @@ export function CustomReportView({
   const [projectPreset, setProjectPreset] = useState<ProjectPeriodPreset>('all');
   const [projectCustom, setProjectCustom] = useState(() => presetRange('year'));
   const [doc, setDoc] = useState<CustomReportDocument>();
-  // Cột người dùng đã tắt (nhớ theo trình duyệt, riêng từng báo cáo). Áp cho cả bảng trên màn hình lẫn tệp Excel.
-  const [hiddenColumns, setHiddenColumns] = useState<ReadonlySet<string>>(() => readHiddenColumns(reportKey));
+  // Phần, trường người dùng đã bỏ (nhớ theo trình duyệt, riêng từng báo cáo). Áp cho cả màn hình lẫn mọi tệp xuất.
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => readHiddenFields(storageKey));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [projectId, setProjectId] = useState('');
@@ -249,18 +259,14 @@ export function CustomReportView({
     if (needGroups) api.listProjectGroups().then((list) => setGroups(list.items)).catch(() => setGroups([]));
   }, [needGroups]);
 
-  useEffect(() => {
-    setHiddenColumns(readHiddenColumns(reportKey));
-  }, [reportKey]);
-  const changeColumns = useCallback(
-    (next: Set<string>) => {
-      setHiddenColumns(next);
-      writeHiddenColumns(reportKey, next);
+  const changeHidden = useCallback(
+    (next: ReadonlySet<string>) => {
+      setHidden(next);
+      writeHiddenFields(storageKey, next);
     },
-    [reportKey],
+    [storageKey],
   );
-  const choices = useMemo(() => columnChoices(doc), [doc]);
-  const shown = useMemo(() => (doc ? withVisibleColumns(doc, hiddenColumns) : undefined), [doc, hiddenColumns]);
+  const shown = useMemo(() => (doc ? visibleCustomReport(doc, hidden) : undefined), [doc, hidden]);
 
   const range = preset === 'custom' ? custom : presetRange(preset);
   const projectRange =
@@ -268,22 +274,29 @@ export function CustomReportView({
   const from = useMemo(() => (range.from ? new Date(`${range.from}T00:00:00`).toISOString() : undefined), [range.from]);
   const to = useMemo(() => (range.to ? new Date(`${range.to}T23:59:59`).toISOString() : undefined), [range.to]);
 
+  const params = useMemo<CustomReportParams>(
+    () => ({
+      from,
+      to,
+      ...(usesProjectPeriod && projectRange?.from ? { projectFrom: projectRange.from } : {}),
+      ...(usesProjectPeriod && projectRange?.to ? { projectTo: projectRange.to } : {}),
+      ...(projectId ? { projectIds: projectId } : {}),
+      ...(group ? { groups: group } : {}),
+      ...(status ? { statuses: status } : {}),
+      ...(userId ? { userId } : {}),
+      ...(latest ? { latest: '1' } : {}),
+    }),
+    [from, to, usesProjectPeriod, projectRange?.from, projectRange?.to, projectId, group, status, userId, latest],
+  );
+
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      setDoc(
-        await api.loadCustomReport(reportKey, {
-          from,
-          to,
-          ...(usesProjectPeriod && projectRange?.from ? { projectFrom: projectRange.from } : {}),
-          ...(usesProjectPeriod && projectRange?.to ? { projectTo: projectRange.to } : {}),
-          ...(projectId ? { projectIds: projectId } : {}),
-          ...(group ? { groups: group } : {}),
-          ...(status ? { statuses: status } : {}),
-          ...(userId ? { userId } : {}),
-          ...(latest ? { latest: '1' } : {}),
-        }),
-      );
+      const loaded = await api.loadCustomReport(reportKey, params);
+      // Lựa chọn của nút "Cột hiển thị" trước đây: chuyển một lần sang cách lưu mới.
+      const legacy = takeLegacyHiddenColumns(reportKey, loaded);
+      if (legacy.size > 0) changeHidden(new Set([...readHiddenFields(storageKey), ...legacy]));
+      setDoc(loaded);
       setError(undefined);
     } catch (cause) {
       setDoc(undefined);
@@ -291,7 +304,7 @@ export function CustomReportView({
     } finally {
       setLoading(false);
     }
-  }, [reportKey, from, to, usesProjectPeriod, projectRange?.from, projectRange?.to, projectId, group, status, userId, latest]);
+  }, [reportKey, params, storageKey, changeHidden]);
 
   useEffect(() => {
     void reload();
@@ -318,15 +331,22 @@ export function CustomReportView({
         <button type="button" className={styles.stripButton} aria-label="Tải lại" onClick={() => void reload()}>
           <RefreshCw size={14} />
         </button>
-        {choices.length > 1 ? <ReportColumnPicker choices={choices} hidden={hiddenColumns} onChange={changeColumns} /> : null}
-        <button
-          type="button"
+        <ReportExportActions
           className={styles.stripButton}
-          disabled={!shown}
-          onClick={() => shown && void downloadReportXlsx(customReportFileName(shown), customReportSheets(shown))}
-        >
-          <Download size={14} /> Xuất Excel
-        </button>
+          hidden={hidden}
+          onHidden={changeHidden}
+          loadSections={async () => reportSections(customReportBlocks(doc?.blocks ?? []))}
+          onExport={async (format) => {
+            if (!shown) return;
+            // Excel dựng tại chỗ để giữ đúng form mẫu của công ty; PDF, Word do server dựng.
+            if (format === 'xlsx') return downloadReportXlsx(customReportFileName(shown), customReportSheets(shown));
+            const file = await api.fetchCustomReportFile(reportKey, params, hidden, format);
+            saveBlob(file.blob, file.fileName);
+          }}
+          onError={setError}
+          disabled={!doc || loading}
+          canExport={canExport}
+        />
       </div>
       {uses('projectPeriod') ? (
         <div className={`${styles.bar} ${styles.barSecond}`}>

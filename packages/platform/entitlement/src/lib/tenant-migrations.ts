@@ -190,8 +190,41 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0066-connect-tin-chao-qr-cong-ty', path: 'tenant/core/0066-connect-tin-chao-qr-cong-ty.sql' },
   { version: '0067-connect-goi-khach', path: 'tenant/core/0067-connect-goi-khach.sql' },
   { version: '0068-connect-ip-goc', path: 'tenant/core/0068-connect-ip-goc.sql' },
-  // Trả lời đúng một ảnh/tệp của tin (chat nội bộ và SVN Connect): cột `reply_to_attachment_id` có thể rỗng.
+  // Trả lời đúng một ảnh/tệp của tin (chat nội bộ và ERP Connect): cột `reply_to_attachment_id` có thể rỗng.
   { version: '0069-chat-tra-loi-anh', path: 'tenant/core/0069-chat-tra-loi-anh.sql' },
+  // ERP Connect: tên gợi nhớ 1-1, nguồn phiên khách (chỉ thêm cột có thể rỗng).
+  { version: '0070-connect-ten-goi-nho-mat-khau', path: 'tenant/core/0070-connect-ten-goi-nho-mat-khau.sql' },
+  // ERP Connect theo mẫu khách hàng: gắn tài khoản khách với khách hàng/người liên hệ CRM, quyền trong cổng khách (chỉ thêm cột).
+  { version: '0071-connect-khach-crm-quyen', path: 'tenant/core/0071-connect-khach-crm-quyen.sql' },
+  // ERP Connect: tài khoản khách dùng chung ở phía doanh nghiệp: bản sao quyền riêng tư, lưu vết người mời, mã mời gõ tay (chỉ thêm cột và chỉ mục).
+  { version: '0072-connect-tai-khoan-chung', path: 'tenant/core/0072-connect-tai-khoan-chung.sql' },
+  // ERP Connect theo mẫu khách hàng: tin tự xoá của khách (`messages.expires_at`), công ty cho phép tự xoá / xuất PDF (chỉ thêm cột).
+  { version: '0073-connect-rieng-tu-tu-xoa', path: 'tenant/core/0073-connect-rieng-tu-tu-xoa.sql' },
+  // ERP Connect: lưu tin, xoá với tôi, mẫu trả lời nhanh, thời hạn thu hồi theo công ty (chỉ thêm bảng mới và cột có mặc định).
+  { version: '0074-connect-luu-an-tin-mau-tra-loi', path: 'tenant/core/0074-connect-luu-an-tin-mau-tra-loi.sql' },
+  // ERP Connect theo mẫu (phần W3): khách mời đồng nghiệp, nhóm do khách tạo, lưu vết người mời, sự kiện nhóm (chỉ thêm cột có thể rỗng và bảng mới).
+  { version: '0075-connect-moi-dong-nghiep-nhom-su-kien', path: 'tenant/core/0075-connect-moi-dong-nghiep-nhom-su-kien.sql' },
+  // ERP Connect ↔ CRM (W4): nhãn CRM của lời mời, tắt khuyến mãi, nút đã bấm trên thẻ ERP, đợt thông báo khuyến mãi (chỉ thêm cột/bảng).
+  { version: '0076-connect-crm-don-hang-khuyen-mai', path: 'tenant/core/0076-connect-crm-don-hang-khuyen-mai.sql' },
+  // ERP Connect theo mẫu (W5): liên kết tin ↔ bản ghi ERP (Biến thành…, Hub Liên kết từ chat), cài đặt work_settings (chỉ thêm bảng/cột).
+  { version: '0077-connect-lien-ket-nghiep-vu', path: 'tenant/core/0077-connect-lien-ket-nghiep-vu.sql' },
+  // ERP Connect theo mẫu (W6): cài đặt gọi nhóm/họp online, thiết bị mặc định của khách, lịch sử gọi, cuộc họp online gắn hội thoại (chỉ bảng mới).
+  { version: '0078-connect-goi-nhom-hop-online', path: 'tenant/core/0078-connect-goi-nhom-hop-online.sql' },
+  // ERP Connect theo mẫu (phần W7): vùng Cá nhân — bạn bè, chat 1-1 bạn bè, nhật ký, tệp chuyển tạm (bảng mới, chỉ có dữ liệu ở DB vùng cá nhân).
+  { version: '0079-connect-vung-ca-nhan', path: 'tenant/core/0079-connect-vung-ca-nhan.sql' },
+  // Cuộc chung toàn công ty thành nhóm thường có quản lý thành viên (cột `company_wide`); số 0080 vì 0070–0079 đã dành cho ERP Connect.
+  { version: '0080-chat-nhom-chung-thanh-vien', path: 'tenant/core/0080-chat-nhom-chung-thanh-vien.sql' },
+  // Email cá nhân (email khôi phục) của nhân viên + mã xác nhận băm; quên mật khẩu gửi mật khẩu mới tới email này (chỉ thêm bảng mới). Số 0081 bỏ trống.
+  { version: '0082-email-ca-nhan-khoi-phuc', path: 'tenant/core/0082-email-ca-nhan-khoi-phuc.sql' },
+  // ERP Connect: link mời cá nhân / link vào lại mặc định không hết hạn + cài đặt "Hạn link mời"; mở lại lời mời gắn tài khoản chưa dùng, chưa thu hồi (kể cả đã quá hạn).
+  { version: '0083-connect-link-moi-khong-het-han', path: 'tenant/core/0083-connect-link-moi-khong-het-han.sql' },
+  // Tên + ảnh đại diện của Trợ lý AI theo công ty (mặc định "ERP AI"), một dòng duy nhất; chỉ thêm bảng mới, không gán quyền.
+  { version: '0084-ten-tro-ly-ai', path: 'tenant/core/0084-ten-tro-ly-ai.sql' },
+  // ERP Connect kiểm duyệt: cột `messages.moderated_at` (tin bị gỡ) + chỉ mục nhật ký theo action; chỉ thêm cột/chỉ mục, không gán quyền.
+  { version: '0085-connect-kiem-duyet', path: 'tenant/core/0085-connect-kiem-duyet.sql' },
+  // Chat nội bộ không lưu trùng tệp: cột `attachments.content_sha256` + chỉ mục; bỏ UNIQUE của `storage_key` (nhiều bản ghi dùng chung một object,
+  // xoá object chỉ khi không còn bản ghi nào trỏ tới). Không gán quyền.
+  { version: '0086-chat-tep-khu-trung', path: 'tenant/core/0086-chat-tep-khu-trung.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
@@ -260,6 +293,8 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0042-object-approvals', path: 'tenant/crm/0042-object-approvals.sql' },
     { version: '0043-testinghub-sync', path: 'tenant/crm/0043-testinghub-sync.sql' },
     { version: '0044-testinghub-inbound', path: 'tenant/crm/0044-testinghub-inbound.sql' },
+    { version: '0045-connect-order-notices', path: 'tenant/crm/0045-connect-order-notices.sql' },
+    { version: '0046-price-history-indexes', path: 'tenant/crm/0046-price-history-indexes.sql' },
   ],
   finance: [
     { version: '0001-finance', path: 'tenant/finance/0001-finance.sql' },
@@ -849,6 +884,7 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0031-normalize-asset-status', path: 'tenant/inventory/0031-normalize-asset-status.sql' },
     { version: '0032-stock-document-numbering', path: 'tenant/inventory/0032-stock-document-numbering.sql' },
     { version: '0033-stock-document-events', path: 'tenant/inventory/0033-stock-document-events.sql' },
+    { version: '0034-amis-connection', path: 'tenant/inventory/0034-amis-connection.sql' },
     // 0007-drop-legacy-assets CỐ Ý chưa có mặt: bảng cũ là đường lui duy nhất
     // của lượt gộp 0006, chỉ đăng ký sau khi bản gộp chạy ổn một chu kỳ vận hành.
   ],
@@ -963,6 +999,11 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     {
       version: '0012-occurrence-procedure-tracking',
       path: 'tenant/maintenance/0012-occurrence-procedure-tracking.sql',
+    },
+    // Sự cố từ chat khách (ERP Connect): mức Khẩn cấp, gắn khách CRM + chat, SLA, check-in, nghiệm thu (chỉ thêm cột, nới ràng buộc).
+    {
+      version: '0013-incident-connect-sla',
+      path: 'tenant/maintenance/0013-incident-connect-sla.sql',
     },
   ],
   workspace: [

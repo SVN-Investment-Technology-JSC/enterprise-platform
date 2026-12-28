@@ -58,12 +58,14 @@ import {
 export type { MatrixImportReview, MatrixImportRow } from './matrix-import-review';
 
 const PRIORITY_LABEL: Record<MaintenancePriority, string> = {
+  Emergency: 'Khẩn cấp',
   High: 'Cao',
   Normal: 'Thường',
   Low: 'Thấp',
 };
 
-const PRIORITY_OPTIONS = (Object.entries(PRIORITY_LABEL) as [MaintenancePriority, string][]).map(([value, label]) => ({ value, label }));
+// Ma trận là lịch định kỳ: không có mức Khẩn cấp (chỉ dành cho sự cố).
+const PRIORITY_OPTIONS = (['High', 'Normal', 'Low'] as const).map((value) => ({ value, label: PRIORITY_LABEL[value] }));
 const PRIORITY_FILTER_OPTIONS = [{ value: '', label: 'Mọi mức ưu tiên' }, ...PRIORITY_OPTIONS];
 const STATUS_FILTER_OPTIONS = (Object.entries(STATUS_FILTER_LABEL) as [MatrixStatusFilter, string][]).map(([value, label]) => ({
   value,

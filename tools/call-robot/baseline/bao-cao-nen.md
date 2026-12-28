@@ -26,7 +26,7 @@ Robot dựng máy chủ gọi thật (realtime-api), Valkey + LiveKit thật, m�
    - 08 Nghe ở máy 1 → máy 2 (cùng tài khoản) **vẫn đổ chuông** tới khi tự hết giờ; 09 từ chối ở máy 1 → máy 2 đổ chuông thêm ~17 giây (chuông
      của robot 15 giây; trên VPS 45 giây thì ~47 giây).
    - 19b Đóng cửa sổ cuộc gọi (sendBeacon `POST calls/:id/end`) → bên kia thấy "Bạn đã rời cuộc gọi.".
-   - 22 SVN Connect, **khách gọi doanh nghiệp (REST): web/trợ lý của nhân viên KHÔNG đổ chuông** (chỉ có push FCM cho điện thoại); chỉ thấy khi
+   - 22 ERP Connect, **khách gọi doanh nghiệp (REST): web/trợ lý của nhân viên KHÔNG đổ chuông** (chỉ có push FCM cho điện thoại); chỉ thấy khi
      tab hiện lại/socket nối lại (nhặt `/calls/ringing`). NV1 nghe → NV2 vẫn đổ chuông. Khách cúp → nhân viên thấy "Bạn đã rời cuộc gọi.".
    - 01 người gọi biết "đã nhận" chỉ nhờ lưới an toàn phía web (thấy người nhận trong phòng LiveKit), không phải nhờ `call.state`.
    Sửa gợi ý: `@Optional() @Inject(RealtimeGateway)` / `@Optional() @Inject(RealtimeOriginPolicy)` (hoặc bỏ `| null`) ở hai controller; thêm
@@ -86,8 +86,8 @@ Robot dựng máy chủ gọi thật (realtime-api), Valkey + LiveKit thật, m�
 | 19-nhan-qua-cua-so-rieng | Web: nhận ở tab chính → mở cửa sổ cuộc gọi riêng (/call?accept=) → nghe được | ĐẠT | Bấm Nhận ở tab → nghe được hai chiều ở cửa sổ cuộc gọi: 985 ms; A cúp → cửa sổ cuộc gọi biết: 14 ms |  |
 | 19b-dong-cua-so-cuoc-goi | Web: đóng cửa sổ cuộc gọi khi đang nói (sendBeacon REST end) → bên kia biết cuộc gọi kết thúc | KHÔNG ĐẠT | B đóng cửa sổ → A biết cuộc gọi kết thúc: 16 ms | A: màn "Cuộc gọi đã kết thúc · mm:ss" (lý do hangup) ({"text":"Bạn đã rời cuộc gọi.","reason":"removed"}); A nhận call.state "đã kết thúc" qua socket |
 | 20-goi-den-khi-con-man-ket-thuc | Trợ lý/khung nhúng: cuộc gọi đến ngay sau cuộc trước khi màn "đã kết thúc" chưa đóng | KHÔNG ĐẠT |  | B đổ chuông cuộc của C dù màn "đã kết thúc" cuộc trước còn mở (B ended: cuộc gọi đến bị bỏ qua) |
-| 21-connect-nhan-vien-goi-khach | SVN Connect: nhân viên gọi khách → khách nghe → nhân viên cúp | ĐẠT | Nhân viên bấm gọi → máy khách đổ chuông: 8 ms; Khách bấm nghe → nghe được hai chiều: 743 ms; Nhân viên cúp → khách biết: 25 ms |  |
-| 22-connect-khach-goi | SVN Connect: khách gọi doanh nghiệp → 2 nhân viên đổ chuông → NV1 nghe → NV2 tắt chuông → khách cúp | KHÔNG ĐẠT | Khách bấm gọi → NV1 đổ chuông (socket): không đo được; Khách bấm gọi → NV2 đổ chuông (socket): không đo được; NV1 nghe → NV2 tắt chuông: không đo được | Khách bấm gọi → NV1 đổ chuông (socket) ≤ 1500 ms (không đo được); Khách bấm gọi → NV2 đổ chuông (socket) ≤ 1500 ms (không đo được); NV1 nghe → NV2 tắt chuông ≤ 1000 ms (không đo được); NV1: màn "Cuộc gọi đã kết thúc" (lý do hangup) ({"text":"Bạn đã rời cuộc gọi.","reason":"removed"}) |
+| 21-connect-nhan-vien-goi-khach | ERP Connect: nhân viên gọi khách → khách nghe → nhân viên cúp | ĐẠT | Nhân viên bấm gọi → máy khách đổ chuông: 8 ms; Khách bấm nghe → nghe được hai chiều: 743 ms; Nhân viên cúp → khách biết: 25 ms |  |
+| 22-connect-khach-goi | ERP Connect: khách gọi doanh nghiệp → 2 nhân viên đổ chuông → NV1 nghe → NV2 tắt chuông → khách cúp | KHÔNG ĐẠT | Khách bấm gọi → NV1 đổ chuông (socket): không đo được; Khách bấm gọi → NV2 đổ chuông (socket): không đo được; NV1 nghe → NV2 tắt chuông: không đo được | Khách bấm gọi → NV1 đổ chuông (socket) ≤ 1500 ms (không đo được); Khách bấm gọi → NV2 đổ chuông (socket) ≤ 1500 ms (không đo được); NV1 nghe → NV2 tắt chuông ≤ 1000 ms (không đo được); NV1: màn "Cuộc gọi đã kết thúc" (lý do hangup) ({"text":"Bạn đã rời cuộc gọi.","reason":"removed"}) |
 
 ## Bảng số đo
 
@@ -866,7 +866,7 @@ Quan sát:
 </details>
 
 
-### 21-connect-nhan-vien-goi-khach — SVN Connect: nhân viên gọi khách → khách nghe → nhân viên cúp: ĐẠT (4.8 s)
+### 21-connect-nhan-vien-goi-khach — ERP Connect: nhân viên gọi khách → khách nghe → nhân viên cúp: ĐẠT (4.8 s)
 
 | Số đo | Giá trị | Ngưỡng |
 | --- | --- | --- |
@@ -892,7 +892,7 @@ Quan sát:
 - Màn khách khi kết thúc: {"phase":"ended","callId":"36c078ac-7a67-45e0-86a5-09a0e7499c1d","status":"active","endReason":null,"endedText":"Đã kết thúc · 00:03","error":null,"connection":"idle"}
 
 
-### 22-connect-khach-goi — SVN Connect: khách gọi doanh nghiệp → 2 nhân viên đổ chuông → NV1 nghe → NV2 tắt chuông → khách cúp: KHÔNG ĐẠT (18.7 s)
+### 22-connect-khach-goi — ERP Connect: khách gọi doanh nghiệp → 2 nhân viên đổ chuông → NV1 nghe → NV2 tắt chuông → khách cúp: KHÔNG ĐẠT (18.7 s)
 
 | Số đo | Giá trị | Ngưỡng |
 | --- | --- | --- |

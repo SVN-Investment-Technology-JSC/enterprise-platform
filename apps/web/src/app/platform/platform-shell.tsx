@@ -8,12 +8,14 @@ import {
 import { AppIcon, GoogleDriveIcon, type AppIconProps } from '@enterprise-platform/shared-ui';
 import {
   BarChart3,
+  Calculator,
   FileUp,
   LayoutDashboard,
   LayoutGrid,
   Layers,
   LogIn,
   Mail,
+  Megaphone,
   MessagesSquare,
   Palette,
   Phone,
@@ -36,6 +38,7 @@ export type PlatformView =
   | 'limit-defaults'
   | 'support-contact'
   | 'mobile-app-version'
+  | 'announcements'
   | 'brand-studio'
   | 'brand-standards'
   | 'brand-slots'
@@ -44,6 +47,7 @@ export type PlatformView =
   | 'mail'
   | 'connect'
   | 'google-drive'
+  | 'amis'
   | 'billing'
   | 'reports';
 
@@ -56,6 +60,8 @@ interface PlatformPage {
   readonly disabled?: boolean;
   /** Menu cha thu gọn được chứa mục này trên thanh bên. */
   readonly parent?: string;
+  /** Từ khoá thêm cho tìm nhanh (không dấu). */
+  readonly keywords?: string;
 }
 
 const PAGES: readonly PlatformPage[] = [
@@ -65,14 +71,16 @@ const PAGES: readonly PlatformPage[] = [
   { id: 'limit-defaults', label: 'Mặc định hệ thống', href: '/platform/limit-defaults', group: 'Tổng quan & Quản trị', icon: SlidersHorizontal },
   { id: 'support-contact', label: 'Thông tin liên hệ', href: '/platform/support-contact', group: 'Tổng quan & Quản trị', icon: Phone },
   { id: 'mobile-app-version', label: 'Phiên bản ứng dụng di động', href: '/platform/mobile-app-version', group: 'Tổng quan & Quản trị', icon: Smartphone },
+  { id: 'announcements', label: 'Thông báo hệ thống', href: '/platform/announcements', group: 'Tổng quan & Quản trị', icon: Megaphone, keywords: 'bao tri nghi le tet phat thong bao toan he thong' },
   { id: 'brand-studio', label: 'Thư viện icon', href: '/platform/brand-studio', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: Sparkles },
   { id: 'brand-standards', label: 'Bảng màu & quy chuẩn', href: '/platform/brand-studio/standards', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: Palette },
   { id: 'brand-slots', label: 'Vị trí sử dụng', href: '/platform/brand-studio/slots', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: LayoutGrid },
   { id: 'login-theme', label: 'Giao diện đăng nhập', href: '/platform/login-theme', group: 'Thương hiệu & Thiết kế', parent: 'Thương hiệu & Thiết kế', icon: LogIn },
   { id: 'data-import', label: 'Nhập dữ liệu', href: '/platform/data-import', group: 'Dữ liệu & Tích hợp', icon: FileUp },
   { id: 'mail', label: 'Thư điện tử', href: '/platform/mail', group: 'Dữ liệu & Tích hợp', icon: Mail },
-  { id: 'connect', label: 'SVN Connect', href: '/platform/connect', group: 'Dữ liệu & Tích hợp', icon: MessagesSquare },
+  { id: 'connect', label: 'ERP Connect', href: '/platform/connect', group: 'Dữ liệu & Tích hợp', icon: MessagesSquare },
   { id: 'google-drive', label: 'Google Drive', href: '/platform/google-drive', group: 'Dữ liệu & Tích hợp', icon: GoogleDriveIcon },
+  { id: 'amis', label: 'AMIS Kế toán', href: '/platform/amis', group: 'Dữ liệu & Tích hợp', icon: Calculator, keywords: 'misa amis ke toan kho open api' },
   { id: 'billing', label: 'Phí dịch vụ', href: '/platform/billing', group: 'Phí & báo cáo', icon: ReceiptText },
   { id: 'reports', label: 'Sử dụng & cảnh báo', href: '/platform/reports', group: 'Phí & báo cáo', icon: BarChart3 },
 ];
@@ -86,6 +94,8 @@ const PLATFORM_VIEW_SLOT: Partial<Record<PlatformView, AppIconProps['slot']>> = 
   'brand-slots': 'nav.brand-slots',
   'data-import': 'nav.data-import',
   'google-drive': 'nav.google-drive',
+  amis: 'nav.amis',
+  announcements: 'nav.system-announcements',
   reports: 'nav.reports',
 };
 
@@ -124,10 +134,12 @@ export function PlatformShell({
     if (pathname.startsWith('/platform/mail')) return 'mail';
     if (pathname.startsWith('/platform/connect')) return 'connect';
     if (pathname.startsWith('/platform/google-drive')) return 'google-drive';
+    if (pathname.startsWith('/platform/amis')) return 'amis';
     if (pathname.startsWith('/platform/plans')) return 'plans';
     if (pathname.startsWith('/platform/limit-defaults')) return 'limit-defaults';
     if (pathname.startsWith('/platform/support-contact')) return 'support-contact';
     if (pathname.startsWith('/platform/mobile-app-version')) return 'mobile-app-version';
+    if (pathname.startsWith('/platform/announcements')) return 'announcements';
     if (pathname.startsWith('/platform/billing')) return 'billing';
     if (pathname.startsWith('/platform/reports')) return 'reports';
     return 'dashboard';
@@ -164,9 +176,10 @@ export function PlatformShell({
       group: page.group,
       label: page.label,
       hint: page.href,
+      ...(page.keywords ? { keywords: page.keywords } : {}),
       onSelect: () => router.push(page.href as never),
     }));
-    // Điểm vào sâu của SVN Connect (tìm không dấu): cấu hình Zalo OA, kênh xác minh, hạn mức và bật tính năng theo công ty.
+    // Điểm vào sâu của ERP Connect (tìm không dấu): cấu hình Zalo OA, kênh xác minh, hạn mức và bật tính năng theo công ty.
     const connect = CONNECT_SEARCH.map((entry) => ({ id: `connect:${entry.label}`, group: 'Dữ liệu & Tích hợp', label: entry.label, hint: entry.hint, keywords: entry.keywords, searchOnly: true, onSelect: () => router.push(entry.href as never) }));
     return [...pages, ...connect];
   }, [router]);

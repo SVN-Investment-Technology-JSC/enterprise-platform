@@ -1,4 +1,4 @@
-/* Service worker của cổng khách SVN Connect: nhận Web Push tin mới và mở đúng hội thoại khi bấm. Không lưu dữ liệu chat. */
+/* Service worker của cổng khách ERP Connect: nhận Web Push tin mới và mở đúng hội thoại khi bấm. Không lưu dữ liệu chat. */
 const SHELL_CACHE = 'connect-shell-v1';
 const OFFLINE_URL = '/connect-offline.html';
 

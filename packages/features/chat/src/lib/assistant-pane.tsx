@@ -1,7 +1,7 @@
 'use client';
 
 import { ASSISTANT_MESSAGE, isAssistantFrameMessage } from '@enterprise-platform/contracts-assistant';
-import { authFetch, useRealtimeEvent } from '@enterprise-platform/shared-ui';
+import { authFetch, useAssistantIdentity, useRealtimeEvent } from '@enterprise-platform/shared-ui';
 import { useEffect, useRef, useState } from 'react';
 import styles from './chat.module.scss';
 
@@ -72,6 +72,7 @@ export function assistantFrameSrc(page: string): string {
  */
 export function AssistantPane({ hidden, onClose }: { readonly hidden: boolean; readonly onClose?: () => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const { name } = useAssistantIdentity();
   const [src] = useState(() => assistantFrameSrc(typeof window === 'undefined' ? '/' : currentPage()));
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -110,12 +111,12 @@ export function AssistantPane({ hidden, onClose }: { readonly hidden: boolean; r
   }, [hidden]);
 
   return (
-    <section className={styles.assistantPane} hidden={hidden} aria-label="Trợ lý AI">
+    <section className={styles.assistantPane} hidden={hidden} aria-label={name}>
       <iframe
         ref={frame}
         className={styles.assistantFrame}
         src={src}
-        title="Trợ lý AI"
+        title={name}
         allow="clipboard-write"
         onLoad={() => frame.current?.contentWindow?.postMessage({ type: ASSISTANT_MESSAGE.page, page: currentPage() }, window.location.origin)}
       />

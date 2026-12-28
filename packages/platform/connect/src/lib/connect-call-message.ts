@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { CONNECT_CONVERSATION_CHANGED_EVENT, CONNECT_MESSAGE_SENT_EVENT, CONNECT_SOURCE, type ConnectMessageSentPayload } from '@enterprise-platform/contracts-connect';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import type { CallEndReason, CallMedia, CallParticipantStatus, ConnectCallCardMeta, ConnectCallEndedPayload } from '@enterprise-platform/contracts-realtime';
+import { recordConnectCallLog } from './connect-call-log.js';
 
 /** Phần của `pg` mà worker truyền vào (pool của DB đúng tenant). */
 export interface ConnectCallDb {
@@ -44,9 +45,24 @@ export function parseConnectCallEnded(raw: unknown): ConnectCallEndedPayload | n
       return id && status && type ? { id, status, type } : null;
     })
     .filter((x): x is { id: string; status: CallParticipantStatus; type: 'staff' | 'customer' } => x !== null)
-    .slice(0, 2);
+    .slice(0, p['group'] === true ? 50 : 2);
   const answeredAt = iso(p['answeredAt']);
   const connectedAt = answeredAt ? iso(p['connectedAt']) : null;
+  const ids = (raw: unknown, max: number) => (Array.isArray(raw) ? raw : []).map(uuid).filter((id): id is string => id !== null).slice(0, max);
+  const names = typeof p['names'] === 'object' && p['names'] !== null ? (p['names'] as Record<string, unknown>) : null;
+  // Cuộc gọi NHÓM (đợt 23/12): mọi khách của cuộc, khách nhỡ, tên người trong thẻ. Bản realtime-api cũ không gửi: 1-1 như trước.
+  const group =
+    p['group'] === true
+      ? {
+          group: true as const,
+          mode: p['mode'] === 'room' ? ('room' as const) : ('pair' as const),
+          customerIds: ids(p['customerIds'], 50),
+          missedCustomerIds: ids(p['missedCustomerIds'], 50),
+          ...(names
+            ? { names: Object.fromEntries(Object.entries(names).filter(([id, name]) => UUID.test(id) && typeof name === 'string').map(([id, name]) => [id.toLowerCase(), (name as string).slice(0, 80)])) }
+            : {}),
+        }
+      : {};
   return {
     callId,
     conversationId,
@@ -63,7 +79,8 @@ export function parseConnectCallEnded(raw: unknown): ConnectCallEndedPayload | n
     endedAt,
     endReason,
     participants,
-    missedStaffIds: (Array.isArray(p['missedStaffIds']) ? p['missedStaffIds'] : []).map(uuid).filter((id): id is string => id !== null).slice(0, 20),
+    missedStaffIds: ids(p['missedStaffIds'], 50),
+    ...group,
   };
 }
 
@@ -88,7 +105,7 @@ export function connectCallMetaOf(call: ConnectCallEndedPayload): ConnectCallCar
   return {
     callId: call.callId,
     media: call.media,
-    mode: 'pair',
+    mode: call.mode === 'room' ? 'room' : 'pair',
     initiatorId: call.initiatorId,
     startedAt: call.startedAt,
     answeredAt: call.answeredAt ?? null,
@@ -101,6 +118,9 @@ export function connectCallMetaOf(call: ConnectCallEndedPayload): ConnectCallCar
     })),
     callerType: call.callerType,
     staffName: call.staffName,
+    ...(call.group
+      ? { group: true, joinedCount: call.participants.filter((p) => p.status === 'left' || p.status === 'joined').length, ...(call.names ? { names: call.names } : {}) }
+      : {}),
   };
 }
 
@@ -109,7 +129,7 @@ export function connectCallMetaOf(call: ConnectCallEndedPayload): ConnectCallCar
  * "Cuộc gọi thoại bị từ chối" (khách từ chối nhân viên), "Cuộc gọi thoại · máy bận".
  */
 export function connectCallFallbackBody(call: ConnectCallEndedPayload): string {
-  const base = `Cuộc gọi ${call.media === 'video' ? 'video' : 'thoại'}`;
+  const base = `Cuộc gọi ${call.group ? 'nhóm ' : ''}${call.media === 'video' ? 'video' : 'thoại'}`;
   if (call.endReason === 'join_timeout') return `${base} · không kết nối được`;
   if (call.answeredAt) return `${base} · ${duration(connectCallDurationSeconds(call))}`;
   if (call.endReason === 'busy') return `${base} · máy bận`;
@@ -119,6 +139,7 @@ export function connectCallFallbackBody(call: ConnectCallEndedPayload): string {
 
 /** Khách nhỡ cuộc nhân viên gọi (không nghe, hết chuông, nhân viên huỷ khi đang đổ chuông, đang bận) → đẩy "Cuộc gọi nhỡ" tới khách. */
 export function customerMissed(call: ConnectCallEndedPayload): boolean {
+  if (call.group) return (call.missedCustomerIds ?? []).length > 0;
   if (call.callerType !== 'staff' || call.answeredAt) return false;
   const status = call.participants.find((p) => p.type === 'customer')?.status;
   return status === 'missed' || status === 'busy';
@@ -151,19 +172,22 @@ export async function recordConnectCallMessage(pool: ConnectCallPool, tenantId: 
   try {
     await db.query('BEGIN');
     const conversation = (
-      await db.query<{ id: string; kind: string; customer_id: string | null; dissolved_at: Date | null }>(
-        `SELECT id, kind, customer_id, dissolved_at FROM connect_schema.conversations WHERE id = $1 FOR UPDATE`,
+      await db.query<{ id: string; kind: string; customer_id: string | null; dissolved_at: Date | null; title: string | null; assigned_user_id: string | null }>(
+        `SELECT id, kind, customer_id, dissolved_at, title, assigned_user_id FROM connect_schema.conversations WHERE id = $1 FOR UPDATE`,
         [call.conversationId],
       )
     ).rows[0];
-    if (!conversation || conversation.dissolved_at || conversation.customer_id !== call.customerId) {
+    // Hội thoại riêng: đúng khách của hội thoại. Cuộc gọi nhóm (hội thoại nhóm, hoặc 1-1 đã thêm người): hội thoại vẫn của cuộc gọi.
+    const matches = conversation && (conversation.customer_id === call.customerId || (call.group === true && conversation.kind === 'group'));
+    if (!conversation || conversation.dissolved_at || !matches) {
       await db.query('ROLLBACK');
       return 'skipped';
     }
     const meta = connectCallMetaOf(call);
     const body = connectCallFallbackBody(call);
     const senderType = call.callerType;
-    const senderName = call.callerType === 'customer' ? call.customerName : (call.staffName ?? 'Nhân viên');
+    // Cuộc nhóm: tên người bấm gọi lấy theo `names` (khách gọi nhóm: `customerName` là tên nhóm).
+    const senderName = call.names?.[call.initiatorId.toLowerCase()] ?? (call.callerType === 'customer' ? call.customerName : (call.staffName ?? 'Nhân viên'));
     const inserted = await db.query<{ id: string; seq: string; created_at: Date }>(
       `INSERT INTO connect_schema.messages (conversation_id, sender_type, sender_id, sender_name, body, kind, call_meta)
        VALUES ($1, $2, $3, $4, $5, 'call', $6::jsonb)
@@ -181,28 +205,40 @@ export async function recordConnectCallMessage(pool: ConnectCallPool, tenantId: 
       [call.conversationId, row.created_at, body.slice(0, 200)],
     );
     // Thẻ cuộc gọi không tính "chưa đọc" (như tin hệ thống; số chưa đọc chỉ đếm tin chữ), nên không đụng mốc đã đọc của ai: cuộc nhỡ được báo bằng thông báo riêng.
+    // Mọi khách đang ở hội thoại làm mới (nhóm: cả nhóm; 1-1 đã thêm người: khách của hội thoại + khách được thêm).
+    const members = (
+      await db.query<{ participant_id: string }>(
+        `SELECT participant_id::text AS participant_id FROM connect_schema.participants WHERE conversation_id = $1 AND participant_type = 'customer' AND left_at IS NULL`,
+        [call.conversationId],
+      )
+    ).rows.map((r) => r.participant_id.toLowerCase());
+    const customerRecipients = [...new Set([call.customerId, ...members])];
     await outbox(db, tenantId, CONNECT_CONVERSATION_CHANGED_EVENT, call.conversationId, {
       conversationId: call.conversationId,
       change: 'message',
       actorType: call.callerType,
       actorId: call.initiatorId,
-      customerRecipientIds: [call.customerId],
+      customerRecipientIds: customerRecipients,
     });
+    // Lịch sử gọi vào hồ sơ khách (bảng 0078) + yêu cầu CRM ghi hoạt động "Gọi điện", cùng giao dịch.
+    await recordConnectCallLog(db, tenantId, call, { messageId: row.id, durationSeconds: meta.durationSeconds, assignedUserId: conversation.assigned_user_id });
     const missedByCustomer = customerMissed(call);
-    // Khách gọi mà không ai nghe (kể cả khách tự huỷ khi đang đổ chuông): báo đúng những nhân viên đã đổ chuông, như Zalo báo cuộc gọi nhỡ.
-    const staffToNotify = call.callerType === 'customer' && !call.answeredAt ? call.missedStaffIds : [];
-    if (missedByCustomer || staffToNotify.length > 0) {
+    // Khách gọi mà không ai nghe (kể cả khách tự huỷ khi đang đổ chuông): báo đúng những nhân viên đã đổ chuông, như Zalo báo cuộc gọi nhỡ. Cuộc nhóm: nhân viên được mời
+    // mà không nghe máy (người khác vẫn nói chuyện) cũng là cuộc gọi nhỡ của họ, như cuộc gọi nhóm nội bộ.
+    const staffToNotify = call.group ? call.missedStaffIds : call.callerType === 'customer' && !call.answeredAt ? call.missedStaffIds : [];
+    const customersToNotify = call.group ? (call.missedCustomerIds ?? []) : missedByCustomer ? [call.customerId] : [];
+    if (customersToNotify.length > 0 || staffToNotify.length > 0) {
       const payload: ConnectMessageSentPayload = {
         conversationId: call.conversationId,
         messageId: row.id,
-        conversationKind: 'direct',
-        conversationTitle: null,
+        conversationKind: conversation.kind === 'group' ? 'group' : 'direct',
+        conversationTitle: conversation.kind === 'group' ? conversation.title : null,
         senderType,
         senderId: call.initiatorId,
         senderName,
         excerpt: body,
         hasAttachments: false,
-        customerRecipientIds: missedByCustomer ? [call.customerId] : [],
+        customerRecipientIds: customersToNotify,
         mentionedIds: [],
         staffRecipientIds: staffToNotify,
         recipientPermissions: [],

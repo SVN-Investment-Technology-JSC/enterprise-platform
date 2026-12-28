@@ -62,7 +62,7 @@ use super::meeting::MeetingWindow;
 use super::workwin::WorkWindow;
 use super::panel::PanelWindow;
 use super::toast::{self, WinPlatform, WinUi};
-use super::{autostart, dialogs, installer, runtime, webview, winsys, Remote, RemoteRequest, UserEvent, APP_ID};
+use super::{autostart, dialogs, downloads, installer, runtime, webview, winsys, Remote, RemoteRequest, UserEvent, APP_ID};
 
 const ICON_PNG: &[u8] = include_bytes!("../../assets/icon.png");
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -1151,6 +1151,12 @@ impl App {
                     toast::open_url(&url);
                 }
             }
+            // Trang Tài khoản của tôi (email cá nhân, đổi mật khẩu) trên trình duyệt; đường dẫn cố định, trang không chọn được.
+            UiCommand::OpenAccount => {
+                if let Some(url) = self.web("/account") {
+                    toast::open_url(&url);
+                }
+            }
             // Nút Đóng (X): ẩn khung vào khay, app vẫn chạy (thoát hẳn chỉ ở menu "Thoát trợ lý").
             UiCommand::Collapse => self.panel_event(target, PanelEvent::Collapse),
             // Bấm chọn một tab của khung (kể cả tab đang chọn): đổi tab, rồi (theo cài đặt) thu nhỏ các cửa sổ chi tiết công việc/thông báo đang mở.
@@ -1427,9 +1433,10 @@ impl App {
                         }
                     }
                     // Trang chat báo tenant có phân hệ Trợ lý hay không: hiện/ẩn tab Trợ lý AI (mất quyền khi đang ở tab đó thì về Chat nội bộ).
-                    BridgeMessage::Assistant { available } => {
+                    BridgeMessage::Assistant { available, name } => {
                         let available = *available;
                         self.panel.assistant = available;
+                        self.panel.assistant_name = name.clone();
                         if !available && self.panel.tab == Tab::Assistant {
                             self.panel_event(target, PanelEvent::SelectTab(Tab::Internal));
                         }
@@ -2258,11 +2265,17 @@ pub fn run() {
                         state.refresh();
                     }
                 }
-                UserEvent::Downloaded(path, ok) => match (path, ok) {
-                    (Some(path), true) => toast::downloaded(state.icon_path.as_deref(), &path),
-                    (_, false) => log::warn("tải tệp từ khung chat không thành công"),
-                    _ => {}
-                },
+                // Lượt tải của mọi WebView từ xa: hỏi nơi lưu lần lượt (Deferral của WebView2), gộp cả loạt thành một thông báo.
+                UserEvent::DownloadPrompt => {
+                    if let Some(summary) = downloads::process() {
+                        toast::downloaded(state.icon_path.as_deref(), &summary);
+                    }
+                }
+                UserEvent::Downloaded(path, ok) => {
+                    if let Some(summary) = downloads::finished(path, ok) {
+                        toast::downloaded(state.icon_path.as_deref(), &summary);
+                    }
+                }
                 UserEvent::RuntimeInstalled(result) => {
                     state.runtime = match result {
                         Ok(version) => RuntimeState::Ready(version),

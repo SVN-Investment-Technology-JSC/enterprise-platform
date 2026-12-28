@@ -25,9 +25,14 @@ export function isGroupAdmin(conversation: Pick<ChatConversationView, 'kind' | '
   return conversation.kind === 'group' && isChatGroupAdmin(conversation.myRole);
 }
 
-/** Đổi tên và ảnh nhóm. */
-export function mayEditGroupInfo(conversation: Pick<ChatConversationView, 'kind' | 'myRole' | 'groupSettings'>): boolean {
-  return conversation.kind === 'group' && conversation.myRole !== null && (isChatGroupAdmin(conversation.myRole) || groupSettingsOf(conversation).membersEditInfo);
+/**
+ * Đổi tên và ảnh nhóm. Nhóm chung toàn công ty (`companyWide`): chỉ khi máy chủ báo `canManage` (người có quyền quản lý cuộc chung hoặc
+ * trưởng nhóm), bất kể thiết lập nhóm.
+ */
+export function mayEditGroupInfo(conversation: Pick<ChatConversationView, 'kind' | 'myRole' | 'groupSettings' | 'companyWide' | 'canManage'>): boolean {
+  if (conversation.kind !== 'group' || conversation.myRole === null) return false;
+  if (conversation.companyWide) return conversation.canManage === true;
+  return isChatGroupAdmin(conversation.myRole) || groupSettingsOf(conversation).membersEditInfo;
 }
 
 /** Ghim tin nhắn, tạo ghi chú, tạo bình chọn. */

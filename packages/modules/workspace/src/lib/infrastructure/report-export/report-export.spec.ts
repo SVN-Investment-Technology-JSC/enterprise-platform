@@ -2,14 +2,13 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inflateSync } from 'node:zlib';
-import type { ReportDocument } from '@enterprise-platform/contracts-workspace';
+import { inflateRawSync, inflateSync } from 'node:zlib';
+import { omitReportFields, reportSections, type ReportDocument } from '@enterprise-platform/contracts-workspace';
 import ExcelJS from 'exceljs';
 import { REPORT_BUILDERS } from '../../application/report-center/report-center.service.js';
 import { fixtureContext } from '../../application/report-center/report-center.fixtures.js';
-import { formatDecimal, formatInteger, formatMoneyCompact, formatValue, sheetName, fileSafe } from './report-format.js';
-import { renderReportCsv, renderReportPdf, renderReportXlsx } from './index.js';
-import { kpisPerRow } from './report-pdf.js';
+import { columnWidths, formatDecimal, formatInteger, formatMoneyCompact, formatValue, sheetName, fileSafe, fitPaperTable, kpisPerRow, minWidthOf, paperFontSize, type TableBlock } from './report-format.js';
+import { renderReportCsv, renderReportDocx, renderReportPdf, renderReportXlsx } from './index.js';
 
 const detail = (): ReportDocument => REPORT_BUILDERS['project-detail'](fixtureContext('project-detail', { projectIds: ['p-1'], params: { projectId: 'p-1' } }));
 const portfolio = (): ReportDocument => REPORT_BUILDERS.portfolio(fixtureContext('portfolio'));
@@ -267,5 +266,179 @@ describe('CSV', () => {
   it('báo cáo không có bảng nào: vẫn một tệp hợp lệ có tên báo cáo', () => {
     const doc: ReportDocument = { ...portfolio(), blocks: [{ type: 'text', text: 'x' }] };
     expect(renderReportCsv(doc).toString('utf8')).toContain('Không có dữ liệu.');
+  });
+});
+
+describe('xuất nội dung đã chọn', () => {
+  /** Mỗi phần chỉ giữ trường đầu tiên hoặc cuối cùng: trường hợp hẹp nhất của mọi bộ dựng tệp. */
+  const narrowed = (doc: ReportDocument, position: number) =>
+    omitReportFields(doc, new Set(reportSections(doc.blocks).flatMap((section) => section.fields.filter((field) => field !== section.fields.at(position)).map((field) => field.id))));
+
+  it.each([0, -1])('mọi báo cáo dựng được Excel, PDF, CSV khi mỗi phần chỉ còn một trường (vị trí %i)', async (position) => {
+    const docs = Object.keys(REPORT_BUILDERS).map((key) =>
+      REPORT_BUILDERS[key as keyof typeof REPORT_BUILDERS](
+        fixtureContext(key as keyof typeof REPORT_BUILDERS, key === 'project-detail' ? { projectIds: ['p-1'], params: { projectId: 'p-1' } } : {}),
+      ),
+    );
+    expect(docs).toHaveLength(12);
+    for (const doc of docs) {
+      const picked = narrowed(doc, position);
+      expect((await load(picked)).worksheets.length).toBeGreaterThan(0);
+      expect((await renderReportPdf(picked)).subarray(0, 5).toString()).toBe('%PDF-');
+      expect(renderReportCsv(picked).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('phần và cột bị bỏ không còn trong Excel, phần còn lại vẫn đủ', async () => {
+    const workbook = await load(omitReportFields(detail(), new Set(['facts-thong-tin-chung', 'table-chi-tiet-giai-doan.overdue'])));
+    const cells: string[] = [];
+    workbook.eachSheet((sheet) => sheet.eachRow((row) => row.eachCell((cell) => cells.push(String(cell.text)))));
+    expect(cells).not.toContain('Thông tin chung');
+    expect(cells).toContain('Chi tiết giai đoạn');
+    expect(cells).toContain('Chỉ số chính');
+  });
+});
+
+describe('bảng Danh sách công việc', () => {
+  const PORTRAIT = 595.28 - 34 * 2;
+  const context = fixtureContext('project-detail', { projectIds: ['p-1'], params: { projectId: 'p-1' }, itemListLimit: Infinity });
+  const items = Array.from({ length: 60 }, (_, index) => ({
+    ...(context.data.items.find((item) => item.itemType === 'task') as (typeof context.data.items)[number]),
+    id: `w-${index}`, code: `W${String(index).padStart(2, '0')}`, title: index === 0 ? '=1+1' : `Kiểm định cầu trục số ${index}`,
+    plannedStart: '2026-12-01', plannedEnd: '2026-12-20', estimateHours: 8,
+  }));
+  const long = (itemListLimit = Infinity) => REPORT_BUILDERS['project-detail']({ ...context, notices: [], itemListLimit, data: { ...context.data, items } });
+  const listOf = (doc: ReportDocument) => doc.blocks.find((block) => block.type === 'table' && block.title === 'Danh sách công việc') as TableBlock;
+  const without = (...keys: string[]) => listOf(omitReportFields(long(), new Set(keys.map((key) => `table-danh-sach-cong-viec.${key}`))));
+
+  it('Excel: sheet riêng đủ dòng, có bộ lọc; ngày, số đúng kiểu; tên bắt đầu bằng = vẫn là chữ', async () => {
+    const sheet = (await load(long())).getWorksheet('Danh sách công việc');
+    if (!sheet) throw new Error('Thiếu sheet');
+    let header = 0;
+    sheet.eachRow((row, index) => { if (row.getCell(1).text === 'Mã') header = index; });
+    expect(sheet.autoFilter).toBeTruthy();
+    const row = sheet.getRow(header + 1);
+    expect(sheet.getRow(header + 60).getCell(1).text).toBe('W59');
+    expect(row.getCell(2).type).toBe(ExcelJS.ValueType.String);
+    expect(row.getCell(2).value).toBe('=1+1');
+    expect(row.getCell(9).value).toEqual(new Date('2026-12-01T00:00:00.000Z'));
+    expect(row.getCell(15).value).toBe(8);
+  });
+
+  it('Excel: sheet nhiều cột in khổ ngang, sheet tổng quan và sheet đã bỏ bớt cột theo khổ của báo cáo', async () => {
+    const workbook = await load(long());
+    expect(workbook.getWorksheet('Danh sách công việc')?.pageSetup.orientation).toBe('landscape');
+    expect(workbook.getWorksheet('Tổng quan')?.pageSetup.orientation).toBe('portrait');
+    const keys = ['actualstart', 'actualend', 'phase', 'co', 'priority', 'late', 'type'].map((key) => `table-danh-sach-cong-viec.${key}`);
+    const fewer = await load(omitReportFields(long(), new Set(keys)));
+    expect(fewer.getWorksheet('Danh sách công việc')?.pageSetup.orientation).toBe('portrait');
+  });
+
+  it('bản giấy: cột khai paperMinWidth đủ rộng để không ngắt chữ', () => {
+    const { columns } = fitPaperTable(listOf(long()), PORTRAIT);
+    const size = paperFontSize(columns.length);
+    const type = columns.findIndex((column) => column.key === 'type');
+    expect(type).toBeGreaterThan(0);
+    expect(columnWidths(columns, PORTRAIT, size)[type]).toBeGreaterThanOrEqual((54 * size) / 8 - 0.01);
+  });
+
+  it('CSV: đủ dòng, chặn công thức', () => {
+    const lines = renderReportCsv(long()).toString('utf8').split('\r\n');
+    expect(lines.filter((line) => /^W\d\d;/.test(line))).toHaveLength(60);
+    expect(lines.find((line) => line.startsWith('W00;'))).toContain(";'=1+1;");
+  });
+
+  it('bản giấy: lược cột phụ tới khi vừa trang và ghi tên cột bị lược', async () => {
+    const fitted = fitPaperTable(listOf(long(40)), PORTRAIT);
+    const labels = fitted.columns.map((column) => column.label);
+    expect(labels).toEqual(expect.arrayContaining(['Mã', 'Công việc', 'Người phụ trách', 'Trạng thái', 'Bắt đầu kế hoạch', 'Kết thúc kế hoạch', 'Tiến độ', 'Trễ']));
+    expect(fitted.columns.reduce((sum, column) => sum + minWidthOf(column, paperFontSize(labels.length)), 0)).toBeLessThanOrEqual(PORTRAIT);
+    expect(fitted.note).toMatch(/^Chỉ hiện 40 việc đầu trong 60 việc\..* Không đủ chỗ in các cột: .*Giờ ước tính\. Xuất Excel để có đủ\.$/);
+    expect((await renderReportPdf(long(40))).subarray(0, 5).toString()).toBe('%PDF-');
+  });
+
+  it('bản giấy: đã bỏ bớt cột nên vừa trang thì giữ mọi cột đã chọn', () => {
+    const picked = without('actualstart', 'actualend', 'phase', 'co', 'priority', 'late', 'type');
+    expect(picked.columns).toHaveLength(8);
+    expect(fitPaperTable(picked, PORTRAIT)).toBe(picked);
+  });
+
+  it('bản giấy: bảng không khai cột phụ thì giữ nguyên dù chật', () => {
+    const wide = { ...listOf(long()), columns: listOf(long()).columns.map((column) => ({ ...column, paperOptional: undefined })) };
+    expect(fitPaperTable(wide, 200)).toBe(wide);
+  });
+});
+
+/** Đọc một tệp trong gói .docx (zip) theo thư mục trung tâm. */
+function docxPart(buffer: Buffer, wanted: RegExp): string {
+  const end = buffer.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  let offset = buffer.readUInt32LE(end + 16);
+  let found = '';
+  for (let index = 0; index < buffer.readUInt16LE(end + 10); index++) {
+    const nameLength = buffer.readUInt16LE(offset + 28);
+    const local = buffer.readUInt32LE(offset + 42);
+    if (wanted.test(buffer.toString('utf8', offset + 46, offset + 46 + nameLength))) {
+      const start = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
+      const raw = buffer.subarray(start, start + buffer.readUInt32LE(offset + 20));
+      found += (buffer.readUInt16LE(offset + 10) === 8 ? inflateRawSync(raw) : raw).toString('utf8');
+    }
+    offset += 46 + nameLength + buffer.readUInt16LE(offset + 30) + buffer.readUInt16LE(offset + 32);
+  }
+  return found;
+}
+const wordTexts = (xml: string) => [...xml.matchAll(/<w:t(?: [^>]*)?>([^<]*)<\/w:t>/g)].map((match) => match[1]);
+
+describe('Word (.docx)', () => {
+  it('cả 12 báo cáo: có tên báo cáo và mọi tiêu đề phần, chữ có dấu nguyên vẹn, bảng lặp hàng tiêu đề', async () => {
+    for (const key of Object.keys(REPORT_BUILDERS) as (keyof typeof REPORT_BUILDERS)[]) {
+      const doc = REPORT_BUILDERS[key](fixtureContext(key, key === 'project-detail' ? { projectIds: ['p-1'], params: { projectId: 'p-1' } } : {}));
+      const xml = docxPart(await renderReportDocx(doc), /^word\/document\.xml$/);
+      const texts = wordTexts(xml);
+      for (const title of [doc.title, ...doc.blocks.flatMap((block) => (block.title ? [block.title] : []))]) {
+        expect(texts).toContain(title.replace(/&/g, '&amp;'));
+      }
+      expect(xml).toContain('<w:tblHeader/>');
+      expect(xml.includes('w:orient="landscape"')).toBe(doc.orientation === 'landscape');
+    }
+  });
+
+  it('chân trang có người xuất và số trang', async () => {
+    const footer = docxPart(await renderReportDocx(detail()), /^word\/footer\d+\.xml$/);
+    expect(wordTexts(footer).join('')).toContain(`Xuất bởi ${detail().header.generatedBy}`);
+    expect(footer).toContain('NUMPAGES');
+  });
+
+  it('phần, cột đã bỏ không còn trong tệp', async () => {
+    const doc = detail();
+    const blocks = doc.blocks.filter((block) => block.title === 'Thông tin chung' || block.title === 'Danh sách công việc');
+    const texts = wordTexts(docxPart(await renderReportDocx(omitReportFields({ ...doc, blocks }, new Set(['facts-thong-tin-chung', 'table-danh-sach-cong-viec.who']))), /^word\/document\.xml$/));
+    expect(texts).not.toContain('Thông tin chung');
+    expect(texts).toContain('Danh sách công việc');
+    expect(texts).not.toContain('Người phụ trách');
+  });
+
+  it('bảng 15 cột lược cùng cột với PDF và có ghi chú', async () => {
+    const doc = detail();
+    const block = doc.blocks.find((entry) => entry.type === 'table' && entry.title === 'Danh sách công việc') as TableBlock;
+    const texts = wordTexts(docxPart(await renderReportDocx({ ...doc, blocks: [block] }), /^word\/document\.xml$/));
+    const fitted = fitPaperTable(block, 595.28 - 34 * 2);
+    expect(fitted.columns.length).toBeLessThan(15);
+    const header = texts.indexOf('Mã');
+    expect(texts.slice(header, header + fitted.columns.length)).toEqual(fitted.columns.map((column) => column.label));
+    expect(texts[header + fitted.columns.length]).toBe(block.rows[0]['code']);
+    expect(texts).toContain(fitted.note);
+  });
+
+  it('ký tự đặc biệt, ký tự điều khiển, bảng trống: tệp vẫn hợp lệ', async () => {
+    const doc: ReportDocument = {
+      ...detail(),
+      blocks: [
+        { type: 'text', title: 'Ghi chú', text: 'A <b> & "c"\u0001\ndòng hai' },
+        { type: 'table', title: 'Trống', columns: [{ key: 'a', label: 'A' }, { key: 'b', label: 'B' }], rows: [], emptyText: 'Chưa có gì.' },
+      ],
+    };
+    const xml = docxPart(await renderReportDocx(doc), /^word\/document\.xml$/);
+    expect(xml).not.toContain('\u0001');
+    expect(wordTexts(xml)).toEqual(expect.arrayContaining(['A &lt;b&gt; &amp; &quot;c&quot;', 'dòng hai', 'Chưa có gì.']));
   });
 });

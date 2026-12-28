@@ -7,6 +7,7 @@ import type {
   NotificationWithdrawalRule,
 } from './notification-policy.js';
 import { pendingAction } from './notification-policy.js';
+import { PLATFORM_ANNOUNCEMENT_PUBLISHED, platformAnnouncementDeepLink } from '@enterprise-platform/contracts-integration';
 
 type Payload = Readonly<Record<string, unknown>>;
 
@@ -190,6 +191,9 @@ function directPolicy(input: Omit<NotificationPolicy, 'version'>): NotificationP
  * (`CORE_CALENDAR_*_EVENT`, `CoreCalendarEventPayload`). Không import contracts ở đây vì module thông báo không phụ
  * thuộc scope calendar; tên sự kiện đã phát không được đổi nên khai thẳng chuỗi.
  */
+/** Loại thông báo của thông báo hệ thống (Super admin phát cho mọi doanh nghiệp), thuộc nhóm `identity`. */
+export const SYSTEM_ANNOUNCEMENT_CATEGORY = 'system';
+
 const CALENDAR_SOURCE_TYPE = 'calendar_event';
 const CALENDAR_CANCELLED_SOURCE_TYPE = 'calendar_event_cancelled';
 const CALENDAR_REMINDER_CATEGORY = 'calendar-reminder';
@@ -389,6 +393,23 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       deepLink: '/settings/modules',
       sourceType: 'tenant_entitlement',
       sourceId: `${id(payload, 'moduleKey')}:${event.id}`,
+    }),
+  }),
+  directPolicy({
+    // Thông báo hệ thống của Super admin (bảo trì, nghỉ lễ...): nền tảng phát mỗi doanh nghiệp một sự kiện, báo mọi người dùng đang
+    // hoạt động. Mức bắt buộc: không tắt được ở Tùy chọn thông báo. Bấm vào mở Bảng điều khiển kèm hộp xem nội dung đầy đủ.
+    eventType: PLATFORM_ANNOUNCEMENT_PUBLISHED,
+    module: 'identity',
+    category: SYSTEM_ANNOUNCEMENT_CATEGORY,
+    priority: 'required',
+    recipients: { kind: 'all-active-users' },
+    template: ({ payload }) => ({
+      title: shortText(text(payload, 'title', 'Thông báo hệ thống'), 200),
+      body: text(payload, 'body', 'Thông báo hệ thống.').trim(),
+      deepLink: platformAnnouncementDeepLink(id(payload, 'announcementId')),
+      sourceType: 'platform_announcement',
+      sourceId: id(payload, 'announcementId'),
+      data: { announcementId: id(payload, 'announcementId'), kind: text(payload, 'kind', 'other') },
     }),
   }),
   directPolicy({
@@ -2131,6 +2152,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       ['correspondence.letter.mentioned', 'mention', 'actionable', 'Bạn được nhắc tên trong công văn'],
       ['correspondence.letter.commented', 'comment', 'informational', 'Trao đổi mới trong công văn'],
       ['correspondence.letter.attached', 'comment', 'informational', 'Tệp mới trong công văn'],
+      ['correspondence.letter.responded', 'result', 'informational', 'Phòng ban gửi kết quả công văn'],
       ['correspondence.letter.revision-requested', 'assignment', 'actionable', 'Văn bản phản hồi cần sửa lại'],
       ['correspondence.letter.archive-requested', 'assignment', 'actionable', 'Công văn chờ lưu trữ'],
       ['correspondence.letter.archived', 'result', 'informational', 'Hồ sơ công văn đã lưu trữ'],
@@ -2222,7 +2244,7 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
     },
     aggregation: { windowMinutes: 5, key: ({ payload }) => `mail:${text(payload, 'accountId', '')}` },
   }),
-  // SVN Connect (kênh chat với khách hàng, core): nhân viên được phân công hội thoại, được giao trao đổi, khách mới vào. Nhóm thông báo "Khách hàng" thuộc module chat.
+  // ERP Connect (kênh chat với khách hàng, core): nhân viên được phân công hội thoại, được giao trao đổi, khách mới vào. Nhóm thông báo "Khách hàng" thuộc module chat.
   // Tin khách nhắn và thẻ cuộc gọi nhỡ của khách (`connect.message.sent`) KHÔNG tạo chuông, như chat nội bộ: chúng hiện ở số chưa đọc của biểu tượng chat; thông báo
   // đẩy điện thoại (FCM), Web Push và toast trên web do hạ tầng chat phát (`ConnectStaffPushDispatcher` ở platform-connect, hàng đợi `core.chat.push.v1`).
   directPolicy({
@@ -2278,6 +2300,24 @@ export const DEFAULT_NOTIFICATION_POLICIES: readonly NotificationPolicy[] = [
       sourceType: 'connect_customer',
       sourceId: id(payload, 'conversationId'),
       data: { conversationId: id(payload, 'conversationId') },
+    }),
+  }),
+  // ERP Connect theo mẫu (phần W3): khách tạo nhóm có mình, đồng nghiệp của khách chờ duyệt, báo cáo spam trong nhóm, sự kiện nhóm mới / nhắc sự kiện.
+  // Bên phát (platform-connect) dựng sẵn tiêu đề, nội dung, người nhận (`recipientUserIds`, hoặc người giữ quyền `recipientPermissions` khi không có ai).
+  directPolicy({
+    eventType: 'connect.staff.notice',
+    module: 'chat',
+    category: 'customer-chat',
+    priority: 'actionable',
+    recipients: { kind: 'permissions-in-payload', field: 'recipientPermissions', userFields: ['recipientUserIds'] },
+    actorField: 'actorUserId',
+    template: ({ payload, event }) => ({
+      title: text(payload, 'title', 'Khách hàng'),
+      body: shortText(text(payload, 'body', ''), 300),
+      deepLink: text(payload, 'deepLink', '/customers'),
+      sourceType: 'connect_staff_notice',
+      sourceId: `${text(payload, 'kind', 'notice')}:${text(payload, 'sourceKey', '') || event.id}`,
+      data: { conversationId: id(payload, 'conversationId'), kind: text(payload, 'kind', '') },
     }),
   }),
   // Lịch biểu (core): mời, sửa, huỷ, phản hồi, nhắc giờ. Người nhận do bên phát tính sẵn trong `recipientUserIds`.

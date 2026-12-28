@@ -1,0 +1,352 @@
+/*
+ * Phía NHÂN VIÊN của phần CRM (W4): khối "Hồ sơ ERP" ở cột thông tin khách (mẫu màn 7), bảng điều khiển đa đơn của một khách (màn 28: đầu bảng xanh
+ * navy #0f2a5c, bảng đơn, ba ô Cảnh báo / Việc cần làm hôm nay / Hoạt động gần đây, Kanban theo giai đoạn), hộp gắn CRM và soạn khuyến mãi.
+ */
+.profile {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.profileName {
+  font-weight: 600;
+}
+
+.kv {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kv span:first-child {
+  color: var(--ep-text-muted, #6b7280);
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.suggest {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 8px;
+  border: 1px dashed var(--cx-card-border, #c7d2fe);
+  border-radius: 8px;
+  background: var(--cx-card-bg, #eef2ff);
+  font-size: 12px;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 13px;
+}
+
+.list {
+  display: grid;
+  max-height: 240px;
+  overflow: auto;
+  border: 1px solid var(--ep-border, #e5e7eb);
+  border-radius: 8px;
+}
+
+.option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--ep-border, #eeeeee);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.option[aria-selected='true'] {
+  background: var(--cx-card-bg, #eef2ff);
+}
+
+.small {
+  color: var(--ep-text-muted, #6b7280);
+  font-size: 12px;
+}
+
+/* ------------------------------ Bảng điều khiển đa đơn (màn 28) ------------------------------ */
+
+.board {
+  display: flex;
+  min-height: 420px;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--ep-surface, #ffffff);
+}
+
+.boardTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px;
+  background: #0f2a5c;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.boardTop button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.boardBody {
+  padding: 12px;
+  font-size: 12px;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.filters select,
+.filters input[type='date'] {
+  padding: 5px 8px;
+  border: 1px solid var(--ep-border, #d1d5db);
+  border-radius: 6px;
+  background: var(--ep-surface, #ffffff);
+  color: inherit;
+  font: inherit;
+}
+
+.view {
+  display: inline-flex;
+  margin-left: auto;
+  overflow: hidden;
+  border: 1px solid var(--ep-border, #d1d5db);
+  border-radius: 6px;
+}
+
+.view button {
+  padding: 5px 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.view button[aria-pressed='true'] {
+  background: #0f2a5c;
+  color: #ffffff;
+}
+
+.tag {
+  display: inline-block;
+  margin: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+}
+
+.tag_success {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.tag_info {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.tag_danger {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.tag_warning {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.tag_neutral {
+  background: #f3f4f6;
+  color: #374151;
+}
+
+.bar {
+  height: 6px;
+  margin: 5px 0;
+  border-radius: 3px;
+  background: #e5e7eb;
+  overflow: hidden;
+}
+
+.fill {
+  height: 6px;
+  border-radius: 3px;
+  background: #0b5ed7;
+}
+
+.fill_success {
+  background: #22c55e;
+}
+
+.fill_danger {
+  background: #ef4444;
+}
+
+.fill_warning {
+  background: #f59e0b;
+}
+
+.fill_neutral {
+  background: #9ca3af;
+}
+
+.late {
+  color: #dc2626;
+  font-weight: 700;
+}
+
+.chatButton {
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.boxes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.box {
+  min-width: 220px;
+  flex: 1;
+  padding: 8px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+}
+
+.alertBox {
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.todoBox {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+}
+
+.box ul {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.box li {
+  margin: 2px 0;
+}
+
+.box li button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hint {
+  margin-top: 8px;
+  color: var(--ep-text-muted, #6b7280);
+}
+
+.kanban {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+
+.column {
+  display: flex;
+  min-width: 200px;
+  max-width: 260px;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  background: #f1f5f9;
+}
+
+.columnHead {
+  display: flex;
+  justify-content: space-between;
+  font-weight: 700;
+}
+
+.kcard {
+  padding: 8px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1f2937;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rowActions {
+  display: flex;
+  gap: 6px;
+}
+
+:global(.dark) .board {
+  background: #111827;
+}
+
+:global(.dark) .column {
+  background: #1f2937;
+}
+
+:global(.dark) .kcard {
+  border-color: #374151;
+  background: #111827;
+  color: #e5e7eb;
+}
+
+:global(.dark) .box {
+  border-color: #374151;
+}
+
+:global(.dark) .alertBox {
+  background: #3b1111;
+}
+
+:global(.dark) .todoBox {
+  background: #10213f;
+}

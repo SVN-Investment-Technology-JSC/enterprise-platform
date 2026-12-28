@@ -34,6 +34,8 @@ export interface SendInput {
   readonly stickerId?: string | null;
   readonly location?: { lat: number; lng: number; accuracy: number | null; label: string | null } | null;
   readonly systemEvent?: Record<string, unknown> | null;
+  /** Hạn tự xoá của tin khách gửi ("Tự xoá tin nhắn sau…"); người gọi chỉ truyền khi DB đã có cột `expires_at` (migration core 0073). */
+  readonly expiresAt?: Date | null;
 }
 
 export interface SentMessage {
@@ -74,13 +76,15 @@ export class ConnectMessaging {
         conversationId, senderType: actor.type, senderId: actor.id, senderName: actor.name, body, clientMsgId,
         replyToId: input.replyToId ?? null, mentions: input.mentions ?? [], stickerId: input.stickerId ?? null, location: input.location ?? null,
         ...(replyFile ? { replyToAttachmentId: replyFile } : {}),
+        ...(input.expiresAt ? { expiresAt: input.expiresAt } : {}),
       });
       if (duplicate) return { row, attachments: (await store.attachmentsOfMessages(db, [row.id])).get(row.id) ?? [], duplicate: true };
       const attached = await store.attachToMessage(db, row.id, conversationId, actor.type, actor.id, attachmentIds);
       if (attached !== new Set(attachmentIds).size) throw new BadRequestException('Có tệp đính kèm không hợp lệ hoặc chưa tải lên xong.');
       const attachments = (await store.attachmentsOfMessages(db, [row.id])).get(row.id) ?? [];
       const preview = body ? body.replace(/\s+/g, ' ').slice(0, 200) : input.stickerId ? 'Nhãn dán' : input.location ? 'Vị trí' : 'Đã gửi tệp đính kèm';
-      await store.touchConversationLast(db, conversationId, preview, row.created_at);
+      // Tin tự xoá: cột xem trước của hội thoại (tìm kiếm ở hộp thư nhân viên) không giữ nội dung để hết hạn là hết dấu vết trong danh sách.
+      await store.touchConversationLast(db, conversationId, input.expiresAt ? 'Tin nhắn tự xoá' : preview, row.created_at);
       await store.markRead(db, conversationId, actor.type, actor.id);
 
       const participants = await store.activeParticipants(db, conversationId);

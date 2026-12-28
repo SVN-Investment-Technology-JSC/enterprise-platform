@@ -33,6 +33,7 @@ import {
   MoneyCell,
   NUMERIC_COLUMN,
   actionsColumn,
+  handleColumn,
   type DataColumn,
   type SortState,
 } from '../ui';
@@ -41,11 +42,14 @@ import { QuoteFreeLineRow, type FreeLineInput } from './quote-free-line-row';
 import { cellDisplay, cellOf } from './quote-line-extras.model';
 import { COLUMNS_TOGGLE_ATTR } from './quote-line-columns-panel';
 import { isLineCostMissing } from './quote.model';
+import { ReorderStatus, RowHandle, useRowReorder } from './use-row-reorder';
 import styles from './quote-workspace.module.scss';
 
 const quantityText = (value: number | null) => (value === null ? '' : value.toLocaleString('vi-VN', { maximumFractionDigits: 3 }));
 
 export const LINES_LOCKED_TEXT = 'Lưu báo giá để thêm dòng hàng';
+/** Chú giải tay nắm khi bảng đang sắp theo cột khác: thứ tự đang thấy không phải thứ tự dòng. */
+export const REORDER_SORT_HINT = 'Sắp theo cột # tăng dần để kéo';
 /** Nhãn ở cột VAT khi dòng có thuế suất sửa tay. */
 export const VAT_OVERRIDDEN_TAG = 'Sửa tay';
 /** Tên bảng (khoá nhớ độ rộng cột đã kéo). */
@@ -100,8 +104,11 @@ function tableColumns(
   lines: readonly QuoteLine[] = [],
   order: readonly string[] = [],
   onCell?: (line: QuoteLine, column: QuoteLineColumn, value: QuoteLineCellValue | null) => Promise<string | undefined>,
+  busy = false,
+  renderHandle?: (line: QuoteLine) => ReactNode,
 ): DataColumn<QuoteLine>[] {
   const columns: DataColumn<QuoteLine>[] = [
+    ...(renderHandle ? [handleColumn<QuoteLine>(renderHandle)] : []),
     // Đủ chỗ cho số dòng 3 chữ số (báo giá dài tới 200 dòng).
     { title: '#', key: 'lineNo', dataIndex: 'lineNo', width: 64, minWidth: 52, ...NUMERIC_COLUMN },
     {
@@ -268,8 +275,8 @@ function tableColumns(
       (row) =>
         editable ? (
           <>
-            <IconAction label={`Sửa dòng ${row.lineNo}`} icon={<Pencil size={15} />} onClick={() => onEdit(row)} />
-            <IconAction label={`Xoá dòng ${row.lineNo}`} icon={<Trash2 size={15} />} danger onClick={() => onRemove(row)} />
+            <IconAction label={`Sửa dòng ${row.lineNo}`} icon={<Pencil size={15} />} disabled={busy} onClick={() => onEdit(row)} />
+            <IconAction label={`Xoá dòng ${row.lineNo}`} icon={<Trash2 size={15} />} danger disabled={busy} onClick={() => onRemove(row)} />
           </>
         ) : (
           <IconAction label={`Xem dòng ${row.lineNo}`} icon={<Eye size={15} />} onClick={() => onView(row)} />
@@ -279,8 +286,9 @@ function tableColumns(
   ];
   const usable = columns.filter((column) => !(costHidden && COST_COLUMN_KEYS.has(String(column.key))) && !hidden.includes(String(column.key)));
   if (!order.length) return usable;
-  // Thứ tự cột của báo giá (`std:<khoá>` hoặc id cột thêm nhanh); cột thao tác luôn ở cuối.
+  // Thứ tự cột của báo giá (`std:<khoá>` hoặc id cột thêm nhanh); cột tay nắm luôn ở đầu, cột thao tác luôn ở cuối.
   const byKey = new Map(usable.map((column) => [String(column.key), column]));
+  const handle = usable.filter((column) => column.key === '__handle');
   const actions = usable.filter((column) => column.key === '__actions');
   const ordered: DataColumn<QuoteLine>[] = [];
   for (const token of order) {
@@ -288,8 +296,8 @@ function tableColumns(
     if (column && !ordered.includes(column)) ordered.push(column);
   }
   // Cột chưa có trong thứ tự (không nên xảy ra) giữ ở cuối, trước cột thao tác.
-  for (const column of usable) if (column.key !== '__actions' && !ordered.includes(column)) ordered.push(column);
-  return [...ordered, ...actions];
+  for (const column of usable) if (column.key !== '__actions' && column.key !== '__handle' && !ordered.includes(column)) ordered.push(column);
+  return [...handle, ...ordered, ...actions];
 }
 
 interface MenuState {
@@ -368,6 +376,7 @@ export function QuoteLinesTable({
   onEdit,
   onView,
   onRemove,
+  onReorder,
   note,
   children,
 }: {
@@ -412,6 +421,8 @@ export function QuoteLinesTable({
   onView: (line: QuoteLine) => void;
   /** Đã hỏi xác nhận xong; màn cha gọi API bỏ dòng. */
   onRemove: (line: QuoteLine) => Promise<unknown> | void;
+  /** Đổi thứ tự dòng (id mọi dòng theo thứ tự mới); không truyền, chỉ xem hoặc dưới 2 dòng thì không có tay nắm. */
+  onReorder?: (lineIds: string[]) => void;
   /** Dòng ghi chú ngay dưới tiêu đề, trên bảng (ví dụ cách tính chiết khấu, thuế của mẫu). */
   note?: ReactNode;
   /** Phần dưới bảng (tổng tiền). */
@@ -428,6 +439,18 @@ export function QuoteLinesTable({
   const addBlocked = Boolean(addBlockedText);
   const menuItems = lineMenuItems(editable).filter((command) => !addBlocked || (command !== 'add' && command !== 'insert'));
   const byId = useMemo(() => new Map(lines.map((line) => [line.id, line])), [lines]);
+
+  // Chỉ kéo được khi bảng đang hiện đúng thứ tự dòng ("#" tăng dần, hoặc không sắp xếp).
+  const canReorder = editable && Boolean(onReorder) && lines.length > 1;
+  const inLineOrder = !sort || (sort.key === 'lineNo' && sort.direction === 'asc');
+  const reorder = useRowReorder({
+    keys: lines.map((line) => line.id),
+    disabled: !canReorder || !inLineOrder || busy,
+    onReorder: (ids) => onReorder?.(ids),
+  });
+  const renderHandle = (line: QuoteLine) => (
+    <RowHandle label={`Đổi vị trí dòng ${line.lineNo}`} hint={inLineOrder ? undefined : REORDER_SORT_HINT} binding={reorder.handleProps(line.id)} />
+  );
 
   const rows = () => Array.from(wrapRef.current?.querySelectorAll<HTMLElement>(ROW_SELECTOR) ?? []);
   const focusRow = (id: string) => rows().find((row) => row.dataset.rowKey === id)?.focus();
@@ -625,16 +648,19 @@ export function QuoteLinesTable({
             tableId={QUOTE_LINES_TABLE_ID}
             aria-label="Bảng dòng hàng"
             rowKey="id"
-            columns={tableColumns(editable, costHidden, onEdit, onView, setRemoving, lineColumns, hiddenColumns, lines, columnOrder, onCellChange)}
+            columns={tableColumns(editable, costHidden, onEdit, onView, setRemoving, lineColumns, hiddenColumns, lines, columnOrder, onCellChange, busy, canReorder ? renderHandle : undefined)}
             rows={lines}
             clientSort
             sort={sort}
             onSortChange={setSort}
             activeRowKey={selectedId}
             onRowClick={(row) => setSelectedId(row.id)}
+            rowProps={canReorder ? (row) => reorder.rowProps(row.id) : undefined}
+            rowClassName={canReorder ? (row) => reorder.rowClass(row.id) : undefined}
             noun="dòng"
             empty={{ title: emptyText ?? 'Không có dòng nào.', description: editable && !addBlocked ? 'Bấm "Thêm dòng" để chọn mặt hàng từ danh mục, hoặc "Dòng tự do" để gõ trực tiếp.' : undefined }}
           />
+          {canReorder ? <ReorderStatus reorder={reorder} /> : null}
         </div>
       )}
       {children}

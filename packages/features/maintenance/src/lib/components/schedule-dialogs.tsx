@@ -8,6 +8,7 @@ import type {
   MaintenanceSchedule,
   UpdateMaintenanceScheduleRequest,
 } from '@enterprise-platform/contracts-maintenance';
+import { MAINTENANCE_SCHEDULE_PRIORITIES } from '@enterprise-platform/contracts-maintenance';
 import { formatDate, SearchableSelect } from '@enterprise-platform/shared-ui';
 import { DatePickerInput } from '@enterprise-platform/shared-ui/date-picker';
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
@@ -35,7 +36,8 @@ import { Checkbox } from '../ui/checkbox';
 import { FormDialog, FormField } from '../ui/form-dialog';
 import { SELECT_CLASS } from '../ui/select-class';
 
-const PRIORITY_OPTIONS = (Object.keys(PRIORITY_LABEL) as MaintenancePriority[]).map((value) => ({
+// Lịch định kỳ không có mức Khẩn cấp (chỉ dành cho sự cố).
+const PRIORITY_OPTIONS = MAINTENANCE_SCHEDULE_PRIORITIES.map((value) => ({
   value,
   label: PRIORITY_LABEL[value],
 }));

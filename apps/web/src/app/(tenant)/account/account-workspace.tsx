@@ -19,7 +19,6 @@ import {
   Circle,
   Eye,
   EyeOff,
-  Info,
   Loader2,
   LockKeyhole,
   Mail,
@@ -33,6 +32,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { PageBreadcrumb } from '@/components/ui/page-breadcrumb';
 import { toast } from '@/components/ui/sonner';
 import { cn } from '@/lib/utils';
+import { RecoveryEmailEditor } from './recovery-email-editor';
 import {
   PASSWORD_MAX_LENGTH,
   canSubmitPasswordChange,
@@ -91,12 +91,7 @@ export function AccountWorkspace({ principal }: { principal: AuthenticatedPrinci
             />
           </dl>
 
-          <p className="mx-4 mb-4 mt-0 flex items-start gap-2 rounded-[10px] border border-[#dbeafe] bg-[#f5f9ff] px-3 py-2.5 text-[13px] text-slate-600">
-            <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-[#2563eb]" />
-            {principal.kind === 'platform-admin'
-              ? 'Họ tên và email của tài khoản quản trị nền tảng được cấu hình khi khởi tạo hệ thống.'
-              : 'Họ tên và email do quản trị viên doanh nghiệp quản lý.'}
-          </p>
+          {principal.kind === 'tenant-user' ? <RecoveryEmailEditor /> : null}
         </section>
 
         {/* Bảo mật */}

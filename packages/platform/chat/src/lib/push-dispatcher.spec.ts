@@ -203,7 +203,7 @@ describe('thu hồi tin: thông báo đẩy thay thế', () => {
   });
 });
 
-describe('Web Push: sendToUsers (tin khách nhắn ở SVN Connect đi nhờ đường gửi của chat nội bộ)', () => {
+describe('Web Push: sendToUsers (tin khách nhắn ở ERP Connect đi nhờ đường gửi của chat nội bộ)', () => {
   it('gửi đúng gói dựng sẵn tới mọi trình duyệt của người nhận, topic theo hội thoại; không người nhận thì không gọi DB', async () => {
     const sent: Array<{ endpoint: string; payload: Record<string, unknown>; topic: string }> = [];
     const db = {

@@ -1,0 +1,348 @@
+/*
+ * Thao tác tin nhắn của ERP Connect (mẫu màn 12 "Nhấn giữ tin nhắn"): menu nền đen chữ trắng, hai mục xoá màu đỏ; vùng nhấn giữ của dải tin; bảng chọn mẫu
+ * trả lời nhanh "/"; danh sách tin đã lưu; kết quả tìm tin. Màu theo mẫu (#111, #f87171, xanh #0b5ed7), không phụ thuộc giao diện ERP.
+ */
+
+/* Vùng dải tin: nhấn giữ mở menu (điện thoại không có chuột phải). Điện thoại: không hiện khung chọn chữ/thẻ "sao chép" của hệ điều hành khi nhấn giữ. */
+.pressZone {
+  display: contents;
+}
+@media (hover: none) and (pointer: coarse) {
+  .pressZone [data-message-id] {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
+/* Tin đang mở menu: viền vàng quanh bong bóng như mẫu. */
+.pressZone [data-menu-open] > div > div[title] {
+  outline: 3px solid #fbbf24;
+  outline-offset: 1px;
+}
+
+.menuScrim {
+  position: fixed;
+  z-index: 1200;
+  inset: 0;
+  background: transparent;
+}
+
+.menu {
+  position: fixed;
+  z-index: 1201;
+  width: 220px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  padding: 6px 0;
+  border-radius: 12px;
+  background: #111111;
+  box-shadow: 0 14px 36px rgb(0 0 0 / 35%);
+  color: #ffffff;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 14px;
+}
+
+.reactions {
+  display: flex;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 2px 10px 6px;
+  border-bottom: 1px solid rgb(255 255 255 / 12%);
+}
+
+.reaction {
+  display: inline-grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.reaction svg {
+  width: 20px;
+  height: 20px;
+}
+
+.reaction[aria-pressed='true'] {
+  background: rgb(255 255 255 / 18%);
+}
+
+.reaction:hover,
+.reaction:focus-visible {
+  outline: none;
+  background: rgb(255 255 255 / 12%);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 0 14px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 2.2;
+  text-align: left;
+  cursor: pointer;
+}
+
+.item:hover:not(:disabled),
+.item:focus-visible {
+  outline: none;
+  background: rgb(255 255 255 / 10%);
+}
+
+.item:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.itemIcon {
+  width: 18px;
+  flex: none;
+  text-align: center;
+}
+
+.itemNote {
+  margin-left: auto;
+  color: rgb(255 255 255 / 55%);
+  font-size: 11px;
+}
+
+.danger {
+  color: #f87171;
+}
+
+.menuNote {
+  margin: 4px 14px 2px;
+  color: rgb(255 255 255 / 55%);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+/* ------------------------------ Bảng chọn mẫu trả lời "/" ------------------------------ */
+.triggerZone {
+  position: relative;
+}
+
+.picker {
+  position: absolute;
+  z-index: 60;
+  right: 8px;
+  bottom: calc(100% + 4px);
+  left: 8px;
+  display: grid;
+  max-height: min(46dvh, 320px);
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--line, #dfe5ee);
+  border-radius: 12px;
+  background: var(--paper, #ffffff);
+  box-shadow: 0 12px 28px rgb(15 23 42 / 16%);
+  color: var(--ink, #121c2b);
+}
+
+.pickerHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 6px;
+  color: var(--muted, #5d6b7e);
+  font-size: 12px;
+}
+
+.pickerItem {
+  display: grid;
+  gap: 1px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pickerItem[aria-selected='true'],
+.pickerItem:hover {
+  background: var(--brand-soft, #e8f0ff);
+}
+
+.pickerTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.pickerTitle code {
+  color: var(--brand, #1f5fd6);
+  font-family: inherit;
+}
+
+.pickerBody {
+  overflow: hidden;
+  color: var(--muted, #5d6b7e);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scope {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bg, #f2f4f8);
+  color: var(--muted, #5d6b7e);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.pickerEmpty {
+  padding: 10px;
+  color: var(--muted, #5d6b7e);
+  font-size: 13px;
+}
+
+/* ------------------------------ Tin đã lưu, kết quả tìm ------------------------------ */
+.list {
+  display: grid;
+  gap: 8px;
+}
+
+.card {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #dfe5ee);
+  border-radius: 12px;
+  background: var(--paper, #ffffff);
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted, #5d6b7e);
+  font-size: 12px;
+}
+
+.cardHead b {
+  overflow: hidden;
+  color: var(--ink, #121c2b);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardBody {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.hit {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hit:hover,
+.hit:focus-visible {
+  outline: none;
+  background: var(--ept-neutral-100, #f1f3f6);
+}
+
+.hitTitle {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.hitTitle span {
+  flex: none;
+  color: var(--ept-neutral-500, #64748b);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.hitBody {
+  overflow: hidden;
+  color: var(--ept-neutral-600, #475569);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hitBody mark {
+  border-radius: 3px;
+  background: #fef08a;
+  color: inherit;
+}
+
+.sectionTitle {
+  padding: 10px 12px 4px;
+  color: var(--ept-neutral-500, #64748b);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.formGrid {
+  display: grid;
+  gap: 10px;
+}
+
+.vars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.templateRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: start;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line, #dfe5ee);
+}
+
+.numberRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px;
+  gap: 10px;
+  align-items: center;
+  font-size: 13.5px;
+}

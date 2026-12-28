@@ -205,10 +205,10 @@ export function RemindDialog({
   const [units, setUnits] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  // Phòng còn phải gửi kết quả; phòng chủ trì đang chờ phối hợp thì chưa nhắc.
+  // Phòng còn phải gửi kết quả (chủ trì, phối hợp).
   const pending =
     letter?.stage === 'processing'
-      ? (letter.assignments ?? []).filter((item) => item.status === 'pending' && item.role !== 'info' && !item.waitingFor?.length)
+      ? (letter.assignments ?? []).filter((item) => item.status === 'pending' && item.role !== 'info')
       : [];
   useEffect(() => {
     setReason('');

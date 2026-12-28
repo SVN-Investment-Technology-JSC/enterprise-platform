@@ -281,7 +281,7 @@ const connectPayload = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-describe('tin khách (SVN Connect) → trợ lý', () => {
+describe('tin khách (ERP Connect) → trợ lý', () => {
   it('tin khách: loại chat, tiêu đề như thông báo điện thoại, bấm mở đúng hội thoại khách trong khung chat', () => {
     const drafts = draftsFromConnect(event('connect.message.sent', connectPayload()), [U1, U1.toUpperCase()]);
     expect(drafts).toEqual([

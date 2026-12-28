@@ -62,7 +62,6 @@ describe('ModuleSwitcher', () => {
       '/calendar',
       '/reports',
       '/mail',
-      '/customers',
     ]);
     expect(within(links[1]).getByText('Dự án & Công việc')).toBeTruthy();
     expect(links[0].getAttribute('href')).toBe('/dashboard');
@@ -99,10 +98,10 @@ describe('ứng dụng lõi Lịch biểu trong menu', () => {
     const panel = await openSwitcher();
     const tiles = within(panel).getAllByRole('link').filter((link) => link.hasAttribute('data-tile'));
     // Lịch biểu đứng trước Báo cáo và Mail, đều là ứng dụng lõi ở cuối lưới.
-    const last = tiles[tiles.length - 4];
-    expect(tiles[tiles.length - 3].getAttribute('href')).toBe('/reports');
-    expect(tiles[tiles.length - 2].getAttribute('href')).toBe('/mail');
-    expect(tiles[tiles.length - 1].getAttribute('href')).toBe('/customers');
+    const last = tiles[tiles.length - 3];
+    expect(tiles[tiles.length - 2].getAttribute('href')).toBe('/reports');
+    expect(tiles[tiles.length - 1].getAttribute('href')).toBe('/mail');
+    expect(tiles.map((tile) => tile.getAttribute('href'))).not.toContain('/customers');
     expect(last.getAttribute('href')).toBe('/calendar');
     expect(within(last).getByText('Lịch biểu')).toBeTruthy();
     // Chưa gán icon thương hiệu thì hiện hình mặc định (svg) thay cho mã ngắn.

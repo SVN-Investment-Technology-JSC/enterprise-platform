@@ -14,7 +14,7 @@ const CENTER = '__center__';
 
 /**
  * Màn Báo cáo: **Trung tâm báo cáo** (thư viện báo cáo dựng sẵn theo đối tượng, xem và xuất Excel / PDF), báo cáo chuẩn (màn tổng quan
- * cũ, giữ nguyên) và các báo cáo RIÊNG mà công ty đã bật (xem `contracts-workspace/custom-reports.ts`).
+ * theo kỳ) và các báo cáo RIÊNG mà công ty đã bật (xem `contracts-workspace/custom-reports.ts`).
  */
 export function ReportsHub(props: ReportsViewProps) {
   const [custom, setCustom] = useState<readonly CustomReportListItem[]>([]);
@@ -58,6 +58,7 @@ export function ReportsHub(props: ReportsViewProps) {
         <CustomReportView
           key={current}
           reportKey={current}
+          canExport={props.canExport}
           filters={custom.find((item) => item.key === current)?.filters ?? []}
           periodLabel={custom.find((item) => item.key === current)?.periodLabel}
           defaultStatus={custom.find((item) => item.key === current)?.defaultStatus}

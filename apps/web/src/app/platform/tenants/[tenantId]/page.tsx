@@ -14,7 +14,7 @@ export default async function TenantEntitlementsPage({
 }) {
   const { tenantId } = await params;
   const { tab } = await searchParams;
-  const initialTab: TenantDetailTab = tab === 'limits' ? 'limits' : 'modules';
+  const initialTab: TenantDetailTab = tab === 'limits' || tab === 'assistant' ? tab : 'modules';
   const cookieHeader = (await cookies()).toString();
   const api = process.env.API_BASE_URL ?? 'http://localhost:3333';
   const meResponse = await fetch(`${api}/api/auth/v1/me`, {

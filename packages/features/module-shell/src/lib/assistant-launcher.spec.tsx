@@ -3,8 +3,11 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { PENDING_RUN_TTL_MS, savePendingRun } from './screen-agent/screen-agent-storage';
 
 const mockAuthFetch = jest.fn();
+let mockAssistantIdentity: { name: string; avatarUrl: string | null } = { name: 'ERP AI', avatarUrl: null };
 jest.mock('@enterprise-platform/shared-ui', () => ({
   AppIcon: () => <span data-testid="app-icon" />,
+  AssistantAvatar: ({ src, fallback }: { src: string | null; fallback: unknown }) => (src ? <img alt="" data-testid="assistant-avatar" src={src} /> : fallback),
+  useAssistantIdentity: () => mockAssistantIdentity,
   authFetch: (...args: unknown[]) => mockAuthFetch(...args),
   useRealtimeEvent: jest.fn(),
 }));
@@ -85,7 +88,7 @@ describe('AssistantLauncher + Screen Agent', () => {
   it('gắn cờ ignore lên nút Trợ lý và ngăn chat, gửi screenCapability khi ready, chạy/dừng theo postMessage', async () => {
     render(<AssistantLauncher />);
 
-    const launcherButton = await screen.findByRole('button', { name: 'Trợ lý Savina (Ctrl+/)' });
+    const launcherButton = await screen.findByRole('button', { name: 'ERP AI (Ctrl+/)' });
     expect(launcherButton.getAttribute('data-page-agent-ignore')).toBe('true');
     expect(launcherButton.getAttribute('data-browser-use-ignore')).toBe('true');
 
@@ -96,7 +99,7 @@ describe('AssistantLauncher + Screen Agent', () => {
     expect(panel?.getAttribute('data-browser-use-ignore')).toBe('true');
     expect(panel?.hasAttribute('hidden')).toBe(false);
 
-    const iframe = screen.getByTitle('Trợ lý Savina') as HTMLIFrameElement;
+    const iframe = screen.getByTitle('ERP AI') as HTMLIFrameElement;
     const postMessage = jest.fn();
     const fakeContentWindow = { postMessage } as unknown as Window;
     Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: fakeContentWindow });
@@ -186,7 +189,7 @@ describe('AssistantLauncher + Screen Agent', () => {
         actionLabel: 'Đang quan sát bước 2/12...',
       });
     });
-    expect(screen.getByTitle('Trợ lý Savina')).toBe(iframe);
+    expect(screen.getByTitle('ERP AI')).toBe(iframe);
     expect(iframe.getAttribute('src')).toBe(frameSrc);
     window.location.hash = '';
 
@@ -257,14 +260,28 @@ describe('AssistantLauncher + Screen Agent', () => {
     const { rerender } = render(<AssistantLauncher />);
     const hud = () => document.getElementById('savina-screen-agent-hud');
     await waitFor(() => expect(hud()).not.toBeNull());
-    const button = screen.getByRole('button', { name: 'Trợ lý Savina (Ctrl+/)' });
+    const button = screen.getByRole('button', { name: 'ERP AI (Ctrl+/)' });
     fireEvent.click(button);
     await waitFor(() => expect(hud()).toBeNull());
     fireEvent.click(button);
     expect(hud()).not.toBeNull();
 
     rerender(<AssistantLauncher hideButton />);
-    expect(screen.queryByRole('button', { name: 'Trợ lý Savina (Ctrl+/)' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'ERP AI (Ctrl+/)' })).toBeNull();
     expect(hud()).not.toBeNull();
+  });
+
+  it('tên + ảnh do công ty đặt: nút, ngăn chat và khung chat dùng tên đó, nút hiện ảnh thay icon', async () => {
+    mockAssistantIdentity = { name: 'Posotec AI', avatarUrl: '/api/platform/v1/assistant-identity/avatar?v=2' };
+    try {
+      render(<AssistantLauncher />);
+      const button = await screen.findByRole('button', { name: 'Posotec AI (Ctrl+/)' });
+      expect(button.querySelector('[data-testid="assistant-avatar"]')?.getAttribute('src')).toBe('/api/platform/v1/assistant-identity/avatar?v=2');
+      fireEvent.click(button);
+      expect(screen.getByTitle('Posotec AI')).toBeTruthy();
+      expect(document.getElementById('savina-assistant-panel')?.getAttribute('aria-label')).toBe('Posotec AI');
+    } finally {
+      mockAssistantIdentity = { name: 'ERP AI', avatarUrl: null };
+    }
   });
 });

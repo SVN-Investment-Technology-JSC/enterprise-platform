@@ -6,6 +6,7 @@ import { CustomReportView } from './custom-report-view';
 
 jest.mock('../workspace-api', () => ({
   loadCustomReport: jest.fn(),
+  fetchCustomReportFile: jest.fn(),
   listAllProjects: jest.fn(async () => [{ id: 'p1', code: 'DA-1', name: 'Một' }]),
   listProjectGroups: jest.fn(async () => ({ items: [{ id: 'g1', name: 'Dịch vụ Thí nghiệm' }, { id: 'g2', name: 'Bán hàng ngoài EVN' }], canEdit: false })),
 }));
@@ -14,6 +15,9 @@ jest.mock('./use-directory', () => ({
 }));
 jest.mock('../report-xlsx', () => ({ downloadReportXlsx: jest.fn() }));
 jest.mock('@enterprise-platform/shared-ui/date-picker', () => ({ DatePickerInput: () => <input aria-label="ngày" /> }));
+
+const saveBlob = jest.fn();
+jest.mock('../report-center-model', () => ({ ...jest.requireActual('../report-center-model'), saveBlob: (...args: unknown[]) => saveBlob(...args) }));
 
 const mocked = api as jest.Mocked<typeof api>;
 
@@ -65,39 +69,37 @@ describe('CustomReportView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Năm nay' }));
     await waitFor(() => expect(mocked.loadCustomReport).toHaveBeenCalledTimes(2));
     fireEvent.click(screen.getByRole('button', { name: /Xuất Excel/ }));
-    expect(downloadReportXlsx).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(downloadReportXlsx).toHaveBeenCalledTimes(1));
     const [fileName, sheets] = (downloadReportXlsx as jest.Mock).mock.calls[0];
     expect(fileName).toMatch(/^bao-cao-savina-du-an-\d{8}\.xlsx$/);
     expect(sheets[0].tables.map((table: { title: string }) => table.title)).toEqual(['Số liệu chính', 'Danh sách dự án', 'Theo tháng']);
   });
 
-  it('chọn cột hiển thị: tắt cột thì mất khỏi bảng và khỏi tệp Excel, nhớ lại lần sau, luôn còn ít nhất một cột', async () => {
+  it('chọn nội dung: bỏ cột thì mất khỏi bảng, tệp Excel và lời gọi xuất PDF; nhớ lại lần sau', async () => {
     window.localStorage.clear();
     mocked.loadCustomReport.mockResolvedValue(doc);
+    mocked.fetchCustomReportFile.mockResolvedValue({ blob: new Blob(['x']), fileName: 'BaoCaoSavina.pdf' });
     const first = render(<CustomReportView reportKey="savina-du-an" />);
     await screen.findByText('Báo cáo Savina');
-    fireEvent.click(screen.getByRole('button', { name: /Cột hiển thị \(2\/2\)/ }));
-    const menu = screen.getByRole('dialog', { name: 'Chọn cột hiển thị' });
-    fireEvent.click(within(menu).getByRole('checkbox', { name: 'Tiến độ' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn nội dung' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Tiến độ' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Áp dụng' }));
     expect(screen.queryByRole('columnheader', { name: 'Tiến độ' })).toBeNull();
     expect(screen.getByRole('columnheader', { name: 'Mã dự án' })).toBeTruthy();
-    // Cột còn lại cuối cùng bị khoá, không tắt được.
-    expect((within(menu).getByRole('checkbox', { name: 'Mã dự án' }) as HTMLInputElement).disabled).toBe(true);
-    // Bấm ra ngoài thì đóng.
-    fireEvent.mouseDown(document.body);
-    expect(screen.queryByRole('dialog', { name: 'Chọn cột hiển thị' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Xuất Excel/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Xuất Excel' }));
+    await waitFor(() => expect(downloadReportXlsx).toHaveBeenCalled());
     const table = (downloadReportXlsx as jest.Mock).mock.calls[0][1][0].tables.find((entry: { title: string }) => entry.title === 'Danh sách dự án');
     expect(table.headers).toEqual(['Mã dự án']);
     expect(table.rows).toEqual([['DA-1']]);
-    // Mở lại ở một lần khác: cột vẫn tắt.
+    fireEvent.click(await screen.findByRole('button', { name: 'Xuất PDF' }));
+    await waitFor(() => expect(saveBlob).toHaveBeenCalledWith(expect.anything(), 'BaoCaoSavina.pdf'));
+    const [key, params, hidden, format] = mocked.fetchCustomReportFile.mock.calls[0];
+    expect([key, [...hidden], format]).toEqual(['savina-du-an', ['table-danh-sach-du-an.progress'], 'pdf']);
+    expect(params).toEqual(mocked.loadCustomReport.mock.calls[0][1]);
     first.unmount();
     render(<CustomReportView reportKey="savina-du-an" />);
     await screen.findByText('Báo cáo Savina');
     expect(screen.queryByRole('columnheader', { name: 'Tiến độ' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Cột hiển thị \(1\/2\)/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Hiện tất cả' }));
-    expect(screen.getByRole('columnheader', { name: 'Tiến độ' })).toBeTruthy();
     window.localStorage.clear();
   });
 

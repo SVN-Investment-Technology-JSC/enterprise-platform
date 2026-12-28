@@ -102,7 +102,7 @@ export class RealtimeCallsController {
   }
 
   /**
-   * NHÂN VIÊN gọi KHÁCH trong hội thoại SVN Connect (`{ conversationId, media }`): cuộc gọi + thẻ vào phòng trong MỘT lượt (hợp đồng `CallStartResponse`). Quyền vào
+   * NHÂN VIÊN gọi KHÁCH trong hội thoại ERP Connect (`{ conversationId, media }`): cuộc gọi + thẻ vào phòng trong MỘT lượt (hợp đồng `CallStartResponse`). Quyền vào
    * hội thoại do api kiểm bằng cookie của chính nhân viên (phạm vi xem khách như mọi đường đọc). Cùng logic với socket `connect.call.invite`.
    */
   @Post('calls/connect')

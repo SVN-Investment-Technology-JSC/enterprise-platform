@@ -104,6 +104,8 @@ integration('Tuỳ chọn cuộc trò chuyện kiểu Zalo của chat core (Post
     admin = new Pool({ connectionString: url.toString(), max: 1 });
     pool = await createDatabase(`core_chat_prefs_${suffix}`, true);
     legacyPool = await createDatabase(`core_chat_legacy_${suffix}`, false);
+    // Cuộc 'company' cũ (tenant chưa chạy migration 0080): máy chủ không còn tự tạo cuộc chung nên dựng sẵn để thử các nhánh cũ.
+    await pool.query(`INSERT INTO chat_schema.conversations (kind, created_by) VALUES ('company', $1)`, [ids.an]);
     chat = new ChatService(new TestDatabases(pool) as unknown as ChatDatabases, storage);
     legacyChat = new ChatService(new TestDatabases(legacyPool) as unknown as ChatDatabases, storage);
   }, 120_000);

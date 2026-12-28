@@ -86,6 +86,8 @@ export interface CustomReportColumn {
   readonly width?: number;
   /** Cột chữ dài: xuống dòng trong ô (giữ cả dấu xuống dòng của nội dung) thay vì cắt. */
   readonly wrap?: boolean;
+  /** Bề ngang tối thiểu (pt, ở cỡ chữ 8) trên PDF, Word; Excel vẫn theo `width`. */
+  readonly paperMinWidth?: number;
 }
 
 export type CustomReportCell = string | number | null;

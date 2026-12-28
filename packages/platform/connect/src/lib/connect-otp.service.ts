@@ -18,6 +18,7 @@ import type { ConnectSecrets } from './connect-secrets.js';
 import * as store from './connect-store.js';
 import { sha256 } from './connect-store.js';
 import type { OtpProvider } from './otp-providers.js';
+import { isPersonalTenant } from './connect-personal-space.js';
 
 /** Điểm cắm captcha (Turnstile). Chưa cấu hình thì `siteKey = null` và `check` không làm gì. */
 /**
@@ -158,6 +159,15 @@ export class ConnectOtpService {
     return settings.zaloEnabled && (await this.availability.zaloReady());
   }
 
+  /**
+   * Móc OTP của bước "Xác nhận số điện thoại" khi khách vào bằng link: CHỈ khi Zalo OA thật đã cấu hình và bật (kênh giả của bộ kiểm thử không tính). Bật thì đăng ký
+   * tài khoản từ lời mời phải kèm mã OTP của chính số đó. Hiện OA chưa bật nên mặc định không có bước mã.
+   */
+  async signupOtpRequired(): Promise<boolean> {
+    const settings = await this.platform.settings();
+    return settings.zaloEnabled && (await this.availability.zaloReady());
+  }
+
   /** Giới hạn "Bắt đầu" của khách vãng lai theo IP (dùng chung mọi replica) + captcha; ném 429 khi vượt. */
   async guestThrottle(token: unknown, context: OtpRequestContext, perHour: number): Promise<void> {
     await this.captcha.check({ token, ip: context.ip, action: 'connect-guest', client: context.userAgent.slice(0, 80) });
@@ -178,7 +188,8 @@ export class ConnectOtpService {
   async tenantOrThrow(code: unknown): Promise<TenantRef> {
     const slug = normalizeTenantCode(code);
     const tenant = slug ? await this.platform.tenantBySlug(slug) : null;
-    if (!tenant) throw new NotFoundException('Không tìm thấy doanh nghiệp. Vui lòng kiểm tra mã doanh nghiệp.');
+    // Vùng Cá nhân (tenant hệ thống, phần W7) KHÔNG phải doanh nghiệp: mọi luồng của doanh nghiệp (trang mời, vào nhanh, đăng ký/nối tài khoản, đổi thẻ...) không thấy nó.
+    if (!tenant || (await isPersonalTenant(tenant.id))) throw new NotFoundException('Không tìm thấy doanh nghiệp. Vui lòng kiểm tra mã doanh nghiệp.');
     try {
       await this.limits.assertFeature(tenant.id, 'feature.connect');
     } catch {
@@ -189,10 +200,16 @@ export class ConnectOtpService {
 
   /** Xin mã đăng nhập bằng SỐ ĐIỆN THOẠI (qua Zalo); `tenantCode`/`invitationCode` tuỳ chọn. */
   async request(body: RequestOtpBody, context: OtpRequestContext): Promise<RequestOtpResult> {
-    const phone = normalizePhone(body?.phone);
-    if (!phone) throw new BadRequestException('Số điện thoại không hợp lệ.');
     if (body?.invitationCode && !body?.tenantCode) throw new BadRequestException('Thiếu mã doanh nghiệp của lời mời.');
     const tenant = body?.tenantCode ? await this.tenantOrThrow(body.tenantCode) : null;
+    let phone = normalizePhone(body?.phone);
+    // Lời mời cá nhân gắn sẵn số: khách không biết/không gõ lại số đầy đủ (trang chỉ hiện dạng che) → mã gửi tới số của lời mời; gõ số khác thì vẫn gửi số khác
+    // (bước đăng ký sau đó sẽ từ chối 409 vì không khớp lời mời).
+    if (!phone && tenant && body?.invitationCode) {
+      const invitation = await store.usableInvitation(await this.databases.pool(tenant.id), sha256(String(body.invitationCode).trim()));
+      phone = invitation ? normalizePhone(await store.invitationPhone(await this.databases.pool(tenant.id), invitation)) : null;
+    }
+    if (!phone) throw new BadRequestException('Số điện thoại không hợp lệ.');
     const identity = await this.platform.identityByPhone(phone);
     let invitationHash: string | null = null;
     let invitationOk = false;
@@ -301,7 +318,7 @@ export class ConnectOtpService {
 
     if (provider) {
       try {
-        const sent = await provider.send({ requestId, tenantId: logTenant, tenantName: tenant?.name ?? 'SVN Connect', phoneE164: phone, code, ttlSeconds: settings.otpTtlSeconds });
+        const sent = await provider.send({ requestId, tenantId: logTenant, tenantName: tenant?.name ?? 'ERP Connect', phoneE164: phone, code, ttlSeconds: settings.otpTtlSeconds });
         await this.platform.setOtpDelivery(requestId, sent.messageId, 'pending');
         if (tenant) await (await this.databases.pool(tenant.id)).query(`INSERT INTO connect_schema.otp_ledger (channel) VALUES ($1)`, [channel]).catch(() => undefined);
         await this.platform.logOtp({ tenantId: logTenant, channel, outcome: 'sent', phoneHash, phoneTail: tail, ipHash, ip, errorCode: null, messageId: sent.messageId }).catch(() => undefined);

@@ -1,15 +1,15 @@
-import { MailDeliveryError, SmtpMailer, isEmailAddress } from '@enterprise-platform/adapter-mail';
+import { MailDeliveryError, MailNotConfiguredError, SmtpMailer, isEmailAddress } from '@enterprise-platform/adapter-mail';
 import type {
   AuthenticatedPrincipal,
   PlatformAdminPrincipal,
-  PlatformMailStatus,
+  PlatformMailSettings,
   PlatformMailTestResponse,
+  SavePlatformMailSettingsRequest,
 } from '@enterprise-platform/contracts-identity';
 import {
   BadGatewayException,
   BadRequestException,
   Body,
-  ConflictException,
   Controller,
   ForbiddenException,
   Get,
@@ -19,21 +19,24 @@ import {
   Inject,
   Logger,
   Post,
+  Put,
   Req,
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { mailNotConfigured } from './email-codes.js';
 import { PlatformIdentityService } from './platform-identity.service.js';
+import { SystemMailSettingsService } from './system-mail-settings.js';
 
 /** Mỗi super admin gửi tối đa chừng này thư thử trong 10 phút (chặn dùng nút này để rải thư). */
 const TEST_MAIL_LIMIT = 10;
 const TEST_MAIL_WINDOW_MS = 10 * 60_000;
 
 /**
- * Thư hệ thống (SMTP) ở cổng quản trị nền tảng: xem cấu hình SMTP_* đang chạy trên `api` và gửi thư thử để kiểm trước khi
- * dùng cho mã xác minh (docs/smtp.md). Chỉ super admin; gửi thư cần CSRF.
+ * Thư hệ thống (SMTP) ở cổng quản trị nền tảng: xem/sửa cấu hình (DB nền tảng, không có thì biến SMTP_* của `api`) và gửi thư thử
+ * (docs/smtp.md). Chỉ super admin; ghi cần CSRF. Mật khẩu SMTP chỉ ghi, không bao giờ trả ra.
  */
-@Controller('platform/v1/mail')
+@Controller('platform/v1/platform-settings/mail')
 export class PlatformMailController {
   private readonly logger = new Logger('PlatformMail');
   private readonly sent = new Map<string, number[]>();
@@ -41,12 +44,24 @@ export class PlatformMailController {
   constructor(
     @Inject(PlatformIdentityService) private readonly identity: PlatformIdentityService,
     @Inject(SmtpMailer) private readonly mailer: SmtpMailer,
+    @Inject(SystemMailSettingsService) private readonly settings: SystemMailSettingsService,
   ) {}
 
   @Get()
-  async status(@Req() request: Request): Promise<PlatformMailStatus> {
+  async get(@Req() request: Request): Promise<PlatformMailSettings> {
     await this.platformAdmin(request);
-    return this.mailer.status();
+    return this.settings.settings();
+  }
+
+  @Put()
+  async save(@Req() request: Request, @Body() body: unknown): Promise<PlatformMailSettings> {
+    const admin = await this.platformAdmin(request);
+    this.requireCsrf(request);
+    if (typeof body !== 'object' || body === null || Array.isArray(body))
+      throw new BadRequestException({ code: 'INVALID_INPUT', message: 'Dữ liệu không hợp lệ.' });
+    const saved = await this.settings.save(body as SavePlatformMailSettingsRequest, admin.userId);
+    this.logger.log(`Cấu hình thư hệ thống được ${admin.email} lưu (máy chủ ${saved.host}:${saved.port}).`);
+    return saved;
   }
 
   @Post('test')
@@ -57,7 +72,7 @@ export class PlatformMailController {
     const to = (body as { to?: unknown } | null)?.to;
     const recipient = typeof to === 'string' ? to.trim() : to;
     if (!isEmailAddress(recipient)) throw new BadRequestException('Địa chỉ nhận không hợp lệ.');
-    if (!this.mailer.configured) throw new ConflictException('Chưa cấu hình máy chủ thư (SMTP_HOST, SMTP_FROM) trên service api.');
+    if (!(await this.mailer.isConfigured())) throw mailNotConfigured();
     this.throttle(admin.userId);
     const sentAt = new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
     try {
@@ -67,8 +82,9 @@ export class PlatformMailController {
         text: `Đây là thư thử từ cổng quản trị SVN ERP.\nGửi lúc ${sentAt} bởi ${admin.email}.\nNhận được thư này là máy chủ thư đã cấu hình đúng.`,
       });
       this.logger.log(`Thư thử SMTP gửi tới ${recipient} bởi ${admin.email}.`);
-      return result;
+      return { ok: true, message: `Đã gửi thư thử tới ${recipient}.`, messageId: result.messageId };
     } catch (error) {
+      if (error instanceof MailNotConfiguredError) throw mailNotConfigured();
       if (error instanceof MailDeliveryError) {
         this.logger.warn(`Thư thử SMTP lỗi (${error.code ?? 'không rõ mã'}): ${error.message}`);
         throw new BadGatewayException(error.message);

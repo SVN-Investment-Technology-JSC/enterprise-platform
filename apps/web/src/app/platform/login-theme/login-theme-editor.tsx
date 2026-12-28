@@ -172,7 +172,12 @@ export function LoginThemeEditor() {
             </span>
           ) : null}
         </div>
-        <TokenControl token={token} value={draft[token.key] ?? token.default} onChange={(next) => set(token.key, next)} />
+        <TokenControl
+          token={token}
+          value={draft[token.key] ?? token.default}
+          // Chữ có mặc định trống (Dòng cuối thẻ): xoá hết chữ là về mặc định (không hiện), không lưu chuỗi rỗng.
+          onChange={(next) => set(token.key, next === '' && token.default === '' ? null : next)}
+        />
         <button type="button" className="text-xs text-blue-700 disabled:text-slate-300" disabled={!changed} onClick={() => set(token.key, null)} title="Bỏ thay đổi của mục này, về mặc định">
           Mặc định
         </button>

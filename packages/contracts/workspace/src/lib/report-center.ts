@@ -3,14 +3,14 @@
  *
  * Khác "báo cáo riêng theo tenant" (`custom-reports.ts`, mỗi công ty một bộ): đây là **thư viện báo cáo dựng sẵn dùng chung
  * cho mọi tenant**, nhóm theo đối tượng người xem (nhân viên, quản lý dự án / trưởng phòng, lãnh đạo). Mỗi báo cáo có form
- * tham số, trả về MỘT tài liệu dạng khối (`ReportDocument`) mà giao diện web, bản xuất Excel / PDF / CSV và ứng dụng di động
+ * tham số, trả về MỘT tài liệu dạng khối (`ReportDocument`) mà giao diện web, bản xuất Excel / PDF / Word / CSV và ứng dụng di động
  * cùng dựng từ một nguồn, nên số liệu trên màn hình và trong tệp luôn khớp.
  *
  * API (đều qua guard Workspace; phạm vi dữ liệu luôn do server kẹp theo vai trò, không tin tham số từ máy khách):
  *
  *     GET  /v1/report-center/catalog                       → ReportCenterCatalog   (chỉ báo cáo người gọi được dùng)
  *     GET  /v1/report-center/reports/:key?<tham số>        → ReportDocument        (xem)
- *     GET  /v1/report-center/reports/:key/export?format=xlsx|pdf|csv&<tham số>
+ *     GET  /v1/report-center/reports/:key/export?format=xlsx|pdf|docx|csv&<tham số>
  *                                                          → tệp nhị phân (Content-Disposition: attachment)
  *     GET  /v1/report-center/settings                      → ReportCenterSettingsView
  *     PUT  /v1/report-center/settings                      ← SaveReportCenterSettingsRequest → ReportCenterSettingsView
@@ -88,9 +88,11 @@ export interface ReportCenterParams {
   readonly groups?: string;
   readonly customerIds?: string;
   readonly granularity?: string;
+  /** Chỉ bản xuất: mã các phần, trường bị bỏ khỏi tệp (`report-fields.ts`). Xem trên màn hình luôn trả đủ để còn chọn. */
+  readonly hide?: string;
 }
 
-export const REPORT_EXPORT_FORMATS = ['xlsx', 'pdf', 'csv'] as const;
+export const REPORT_EXPORT_FORMATS = ['xlsx', 'pdf', 'docx', 'csv'] as const;
 export type ReportExportFormat = (typeof REPORT_EXPORT_FORMATS)[number];
 
 /** Một báo cáo trong thư viện. */
@@ -134,6 +136,10 @@ export interface ReportColumn {
   readonly wrap?: boolean;
   /** Vẽ thanh dữ liệu trong ô (cột phần trăm hay số cần so sánh trực quan). */
   readonly bar?: boolean;
+  /** Bản giấy (PDF, Word) được bỏ cột này khi bảng không vừa bề ngang trang; màn hình, Excel, CSV luôn có đủ. */
+  readonly paperOptional?: boolean;
+  /** Bề ngang tối thiểu (pt, ở cỡ chữ 8) trên bản giấy, cho cột có chữ không nên ngắt dòng; Excel vẫn theo `width`. */
+  readonly paperMinWidth?: number;
 }
 
 /** Ô bảng: giá trị thô, hoặc giá trị kèm màu nghĩa (trạng thái xanh/vàng/đỏ). */
@@ -221,7 +227,8 @@ export interface ReportHeader {
 }
 
 export interface ReportDocument {
-  readonly key: ReportCenterKey;
+  /** `standard`: báo cáo chuẩn; `custom:<khoá>`: báo cáo riêng của tenant (chỉ dùng khi xuất tệp). */
+  readonly key: ReportCenterKey | 'standard' | `custom:${string}`;
   readonly title: string;
   readonly subtitle?: string;
   readonly audience: ReportAudience;

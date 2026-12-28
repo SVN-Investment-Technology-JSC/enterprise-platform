@@ -6,7 +6,7 @@ import styles from './chat.module.scss';
 import info from './group-info.module.scss';
 
 /**
- * Khối giao diện của cột "Thông tin hội thoại" (chat nội bộ) cho nơi khác dựng cột thông tin cùng kiểu, ví dụ Khách hàng (SVN Connect):
+ * Khối giao diện của cột "Thông tin hội thoại" (chat nội bộ) cho nơi khác dựng cột thông tin cùng kiểu, ví dụ Khách hàng (ERP Connect):
  * khung + đầu cột, phần đầu (ảnh, tên, dòng phụ, nút nhanh dạng chip), mục thu gọn, bảng trường (nhãn: giá trị), dòng có biểu tượng,
  * lưới ảnh/video và vùng nút nguy hiểm. Dùng chung CSS với `ConversationInfoPanel` để hai bên luôn giống nhau.
  */
@@ -58,8 +58,8 @@ export function ChatInfoChip({ icon, children, title, disabled, onClick }: { rea
 }
 
 /**
- * Hàng nút nhanh dạng TRÒN dưới tên (cùng kiểu `InfoQuickActions` của chat nội bộ: Tắt thông báo, Ghim, Tạo nhóm...): biểu tượng trong vòng tròn, chữ nhỏ bên dưới,
- * tự chia cột theo bề rộng cột thông tin (hẹp thì xuống dòng).
+ * Hàng nút nhanh dạng TRÒN dưới tên (cùng kiểu `InfoQuickActions` của chat nội bộ: Tắt thông báo, Ghim, Tạo nhóm...): biểu tượng trong vòng tròn, chữ nhỏ bên dưới
+ * (tối đa 2 dòng, dài hơn thì cắt "…"), các ô rộng đều nhau và tự chia cột theo bề rộng cột thông tin (hẹp thì xuống hàng).
  */
 export function ChatInfoQuickRow({ label = 'Thao tác nhanh', children }: { readonly label?: string; readonly children: ReactNode }) {
   return (
@@ -82,7 +82,7 @@ export function ChatInfoQuick({ icon, children, title, pressed, disabled, onClic
       <span className={info.quickIcon} aria-hidden="true">
         {icon}
       </span>
-      {children}
+      <span className={info.quickLabel}>{children}</span>
     </button>
   );
 }

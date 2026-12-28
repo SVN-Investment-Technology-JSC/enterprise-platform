@@ -35,12 +35,15 @@ import {
   hasQuoteSeller,
   normalizeQuoteSeller,
   type QuoteSortKey,
+  QUOTE_PRICE_HISTORY_LIMIT,
   resolveLineColumnOrder,
 } from '@enterprise-platform/contracts-crm';
 import type { CrmDataScope } from '../application/data-scope.js';
 import type {
   EditableQuote,
   NewQuoteRecord,
+  PriceHistoryQuery,
+  PriceHistoryRecord,
   QuoteDeletion,
   QuoteDeletionLink,
   QuoteFilter,
@@ -83,6 +86,99 @@ export const CRM_QUOTE_SOURCE_TYPE = 'crm_quote';
 
 export const STALE = () =>
   new CrmConflictError('STALE_VERSION', 'Báo giá vừa được người khác cập nhật. Vui lòng tải lại rồi thao tác lại.');
+
+interface PriceHistoryRow {
+  source: 'QUOTE' | 'ORDER';
+  code: string;
+  customer_name: string;
+  owner_user_id: string;
+  at: Date;
+  quantity: string;
+  unit: string;
+  unit_price: string;
+  closed: boolean;
+  order_discounted: boolean;
+}
+
+const PRICE_HISTORY_COLUMNS = 'source, code, customer_name, owner_user_id, at, quantity, unit, unit_price, closed, order_discounted';
+/** Đơn đã xác nhận trở đi; Nháp, chờ duyệt hạn mức, đã huỷ không phải giao dịch thật. */
+const PRICED_ORDER_STATUSES = `('CONFIRMED', 'DELIVERING', 'PARTIAL', 'DELIVERED', 'DONE')`;
+/** Đơn lập từ báo giá, hoặc từ hợp đồng gắn báo giá: giá đó đã có ở báo giá. */
+const ORDER_NOT_FROM_QUOTE = `o.source <> 'QUOTE'
+         AND NOT EXISTS (SELECT 1 FROM crm_schema.contracts k WHERE k.id = o.contract_id AND k.quote_id IS NOT NULL)`;
+const ORDER_PRICE_SELECT = `'ORDER' AS source, o.id AS doc_id, o.code, c.name AS customer_name, o.owner_user_id,
+             COALESCE(o.confirmed_at, o.created_at) AS at, l.quantity, l.unit, l.unit_price, TRUE AS closed, FALSE AS order_discounted`;
+
+/**
+ * Nhóm khách này: $1 khách, $2 mặt hàng, $3 báo giá đang lập, $4 số giá. Mỗi báo giá góp giá của phiên bản mới nhất đã
+ * gửi khách (`sent_at`, vì báo giá Nháp cũng thành "Khách từ chối" khi cơ hội Thua) hoặc đã được chấp nhận (báo giá từ
+ * Testinghub không có `sent_at`); phiên bản đó không có mặt hàng thì báo giá không góp giá.
+ */
+const CUSTOMER_PRICE_SQL = `
+  WITH picked AS (
+    SELECT DISTINCT ON (q.id) q.id, q.code, q.customer_id, q.owner_user_id, v.id AS version_id, v.status, v.order_discount_total,
+           CASE WHEN v.status = 'ACCEPTED' THEN COALESCE(v.responded_at, v.sent_at, v.updated_at) ELSE v.sent_at END AS at
+      FROM crm_schema.quotes q
+      JOIN crm_schema.quote_versions v ON v.quote_id = q.id
+     WHERE q.customer_id = $1 AND q.id <> $3 AND (v.sent_at IS NOT NULL OR v.status = 'ACCEPTED')
+     ORDER BY q.id, v.version_no DESC
+  )
+  SELECT ${PRICE_HISTORY_COLUMNS} FROM (
+    SELECT 'QUOTE' AS source, p.id AS doc_id, p.code, c.name AS customer_name, p.owner_user_id, p.at, l.quantity, l.unit, l.unit_price,
+           p.status = 'ACCEPTED' AS closed, p.order_discount_total > 0 AS order_discounted
+      FROM picked p
+      JOIN crm_schema.customers c ON c.id = p.customer_id
+     CROSS JOIN LATERAL (SELECT quantity, unit, unit_price FROM crm_schema.quote_lines
+                          WHERE version_id = p.version_id AND material_id = $2 ORDER BY line_no LIMIT 1) l
+    UNION ALL
+    SELECT ${ORDER_PRICE_SELECT}
+      FROM crm_schema.sales_orders o
+      JOIN crm_schema.customers c ON c.id = o.customer_id
+     CROSS JOIN LATERAL (SELECT quantity, unit, unit_price FROM crm_schema.sales_order_lines
+                          WHERE order_id = o.id AND material_id = $2 ORDER BY line_no LIMIT 1) l
+     WHERE o.customer_id = $1 AND o.status IN ${PRICED_ORDER_STATUSES} AND ${ORDER_NOT_FROM_QUOTE}
+  ) prices
+  ORDER BY at DESC, doc_id LIMIT $4`;
+
+/** Nhóm hệ thống: $1 mặt hàng, $2 báo giá đang lập, $3 số giá. Đi từ dòng hàng (chỉ mục theo mặt hàng), chỉ giá đã chốt. */
+const SYSTEM_PRICE_SQL = `
+  SELECT ${PRICE_HISTORY_COLUMNS} FROM (
+    (SELECT 'QUOTE' AS source, q.id AS doc_id, q.code, c.name AS customer_name, q.owner_user_id, l.at, l.quantity, l.unit, l.unit_price,
+            TRUE AS closed, l.order_discount_total > 0 AS order_discounted
+       FROM (SELECT DISTINCT ON (v.id) v.quote_id, v.order_discount_total, COALESCE(v.responded_at, v.sent_at, v.updated_at) AS at,
+                    ql.quantity, ql.unit, ql.unit_price
+               FROM crm_schema.quote_lines ql
+               JOIN crm_schema.quote_versions v ON v.id = ql.version_id
+              WHERE ql.material_id = $1 AND v.status = 'ACCEPTED' AND v.quote_id <> $2
+              ORDER BY v.id, ql.line_no) l
+       JOIN crm_schema.quotes q ON q.id = l.quote_id
+       JOIN crm_schema.customers c ON c.id = q.customer_id
+      ORDER BY l.at DESC, q.id LIMIT $3)
+    UNION ALL
+    (SELECT ${ORDER_PRICE_SELECT}
+       FROM (SELECT DISTINCT ON (order_id) order_id, quantity, unit, unit_price FROM crm_schema.sales_order_lines
+              WHERE material_id = $1 ORDER BY order_id, line_no) l
+       JOIN crm_schema.sales_orders o ON o.id = l.order_id
+       JOIN crm_schema.customers c ON c.id = o.customer_id
+      WHERE o.status IN ${PRICED_ORDER_STATUSES} AND ${ORDER_NOT_FROM_QUOTE}
+      ORDER BY at DESC, o.id LIMIT $3)
+  ) prices
+  ORDER BY at DESC, doc_id LIMIT $3`;
+
+function priceHistoryOf(row: PriceHistoryRow): PriceHistoryRecord {
+  return {
+    source: row.source,
+    code: row.code,
+    customerName: row.customer_name,
+    ownerUserId: row.owner_user_id,
+    at: row.at.toISOString(),
+    quantity: Number(row.quantity),
+    unit: row.unit,
+    unitPrice: Number(row.unit_price),
+    closed: row.closed,
+    orderDiscounted: row.order_discounted,
+  };
+}
 
 interface HeadRow {
   id: string;
@@ -304,6 +400,17 @@ export class PostgresQuoteStore implements QuoteStore {
       filter,
       toSummary,
     );
+  }
+
+  async priceHistory(tenantId: string, query: PriceHistoryQuery): Promise<{ customer: PriceHistoryRecord[]; system: PriceHistoryRecord[] }> {
+    const pool = await this.database.pool(tenantId);
+    const [customer, system] = await Promise.all([
+      pool.query<PriceHistoryRow>(CUSTOMER_PRICE_SQL, [query.customerId, query.materialId, query.quoteId, QUOTE_PRICE_HISTORY_LIMIT]),
+      query.system
+        ? pool.query<PriceHistoryRow>(SYSTEM_PRICE_SQL, [query.materialId, query.quoteId, QUOTE_PRICE_HISTORY_LIMIT])
+        : Promise.resolve({ rows: [] as PriceHistoryRow[] }),
+    ]);
+    return { customer: customer.rows.map(priceHistoryOf), system: system.rows.map(priceHistoryOf) };
   }
 
   async extraFieldLabels(tenantId: string): Promise<{ label: string; count: number }[]> {

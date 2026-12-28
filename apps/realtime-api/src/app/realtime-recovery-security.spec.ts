@@ -74,7 +74,7 @@ describe('allowRequest của realtime: web và trợ lý máy tính', () => {
     expect(deviceBearer({ headers: { authorization: `Bearer ${'x'.repeat(250)}` } })).toBeUndefined();
   });
 
-  it('khách SVN Connect: trình duyệt cần Origin đúng + cookie ep_connect hợp lệ; app (không Origin, không cookie) cho qua để gateway kiểm thẻ auth.token', async () => {
+  it('khách ERP Connect: trình duyệt cần Origin đúng + cookie ep_connect hợp lệ; app (không Origin, không cookie) cho qua để gateway kiểm thẻ auth.token', async () => {
     const { allow } = setup({ customers: true });
     expect(await allow({ origin: 'https://erp.example', cookie: 'ep_connect=ok' })).toEqual({ error: null, success: true });
     expect((await allow({ origin: 'https://evil.example', cookie: 'ep_connect=ok' })).success).toBe(false);

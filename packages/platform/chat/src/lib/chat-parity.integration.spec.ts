@@ -284,7 +284,7 @@ integration('Chat nội bộ: tìm tin, ghim tin, chuyển tiếp (PostgreSQL)',
       expect((await chat.messages(binh, source.id)).messages.filter((message) => message.kind === 'text')).toHaveLength(1);
     });
 
-    it('chuyển tiếp tin kèm tệp: tệp được sao chép sang cuộc đích; thu hồi bản gốc không làm mất bản chuyển', async () => {
+    it('chuyển tiếp tin kèm tệp: bản ghi mới ở cuộc đích dùng chung object (không sao chép); thu hồi bản gốc không làm mất bản chuyển', async () => {
       const source = await chat.createGroup(binh, { title: 'Nguồn tệp', memberIds: [ids.chi] });
       const target = await chat.createGroup(chi, { title: 'Đích tệp', memberIds: [ids.an] });
       const file = await upload(binh, source.id, 'bao-cao.pdf', 'application/pdf', 2048);
@@ -295,17 +295,22 @@ integration('Chat nội bộ: tìm tin, ghim tin, chuyển tiếp (PostgreSQL)',
       expect(forwarded.attachments).toHaveLength(1);
       expect(forwarded.attachments[0]).toMatchObject({ fileName: 'bao-cao.pdf', contentType: 'application/pdf', sizeBytes: 2048, isImage: false });
       expect(forwarded.attachments[0].id).not.toBe(file.id);
-      expect(storage.copies).toHaveLength(before + 1);
-      const copy = storage.copies[storage.copies.length - 1];
-      expect(copy.from).toBe(file.key);
-      expect(copy.to).toContain(`/core/chat/${target.id}/`);
-      expect(copy.to.endsWith('bao-cao.pdf')).toBe(true);
+      expect(storage.copies).toHaveLength(before);
+      const shared = await pool.query<{ conversation_id: string; storage_key: string }>(
+        `SELECT conversation_id, storage_key FROM chat_schema.attachments WHERE id = $1`,
+        [forwarded.attachments[0].id],
+      );
+      expect(shared.rows[0]).toEqual({ conversation_id: target.id, storage_key: file.key });
 
       await chat.recall(binh, original.id);
-      expect(storage.deleted).toContain(file.key);
-      expect(storage.deleted).not.toContain(copy.to);
+      expect(storage.deleted).not.toContain(file.key);
       const url = await chat.attachmentUrl(an, forwarded.attachments[0].id);
-      expect(url.url).toContain(copy.to);
+      expect(url.url).toContain(file.key);
+      // Người của cuộc nguồn (không ở cuộc đích) vẫn không xem được bản chuyển.
+      await rejects(chat.attachmentUrl(binh, forwarded.attachments[0].id), 404);
+      // Thu hồi luôn bản chuyển: không còn bản ghi nào trỏ tới thì object mới bị xoá.
+      await chat.recall(chi, forwarded.id);
+      expect(storage.deleted).toContain(file.key);
     });
 
     it('từ chối: cuộc đích không thuộc người chuyển (không sao chép gì), quá nhiều đích, không có đích, tin đã thu hồi, người ngoài cuộc nguồn, tin trước mốc xoá', async () => {
@@ -329,7 +334,7 @@ integration('Chat nội bộ: tìm tin, ghim tin, chuyển tiếp (PostgreSQL)',
       await rejects(chat.forwardMessage(binh, original.id, { conversationIds: [mine.id] }), 404);
     });
 
-    it('kho không hỗ trợ sao chép: tin có tệp trả 503, tin chỉ có chữ vẫn chuyển được', async () => {
+    it('kho không hỗ trợ sao chép: chuyển tiếp vẫn được (bản ghi dùng chung object, không cần sao chép)', async () => {
       const bare = new FakeStorage() as unknown as ChatStorage & { copyObject?: unknown };
       delete bare.copyObject;
       Object.defineProperty(bare, 'copyObject', { value: undefined });
@@ -339,7 +344,7 @@ integration('Chat nội bộ: tìm tin, ghim tin, chuyển tiếp (PostgreSQL)',
       const file = await upload(binh, source.id, 'b.pdf', 'application/pdf', 10);
       const withFile = (await chat.send(binh, source.id, { body: 'Có tệp', attachmentIds: [file.id] })).message;
       const textOnly = (await chat.send(binh, source.id, { body: 'Chỉ chữ' })).message;
-      await rejects(plain.forwardMessage(chi, withFile.id, { conversationIds: [target.id] }), 503);
+      await expect(plain.forwardMessage(chi, withFile.id, { conversationIds: [target.id] })).resolves.toBeDefined();
       await expect(plain.forwardMessage(chi, textOnly.id, { conversationIds: [target.id] })).resolves.toBeDefined();
     });
   });

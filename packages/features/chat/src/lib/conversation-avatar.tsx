@@ -1,6 +1,6 @@
 'use client';
 
-import { chatGroupAvatarUrl, type ChatConversationView } from '@enterprise-platform/contracts-chat';
+import { chatGroupAvatarUrl, isChatCompanyWide, type ChatConversationView } from '@enterprise-platform/contracts-chat';
 import { Building2, Users } from 'lucide-react';
 import { useEffect, useState, type CSSProperties } from 'react';
 import styles from './chat.module.scss';
@@ -40,7 +40,7 @@ export function ConversationAvatar({ conversation, size = 38, presence }: Conver
   }
   return (
     <span className={styles.groupIcon} style={style} aria-hidden="true">
-      {conversation.kind === 'company' ? <Building2 /> : <Users />}
+      {isChatCompanyWide(conversation) ? <Building2 /> : <Users />}
     </span>
   );
 }

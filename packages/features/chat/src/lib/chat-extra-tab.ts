@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 /**
- * Tab bổ sung của khung chat do MỘT nơi khác đăng ký (SVN Connect: tab "Khách hàng"). Khung chat không biết gì về nơi đăng ký (không phụ thuộc ngược),
+ * Tab bổ sung của khung chat do MỘT nơi khác đăng ký (ERP Connect: tab "Khách hàng"). Khung chat không biết gì về nơi đăng ký (không phụ thuộc ngược),
  * chưa ai đăng ký thì khung chat hoạt động đúng như trước: thanh tab, danh sách và cuộc đang mở không đổi.
  */
 export interface ChatExtraTab {

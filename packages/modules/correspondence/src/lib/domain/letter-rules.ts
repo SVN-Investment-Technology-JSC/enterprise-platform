@@ -56,7 +56,7 @@ export interface StepFacts {
   readonly ownActors?: boolean;
   /** Bước "tất cả cùng duyệt": người đã duyệt thì không duyệt lại. */
   readonly approvedBy?: readonly string[];
-  /** Cách xong bước; bước phòng ban `lead` = phòng chủ trì gửi là xong, không chờ phối hợp. */
+  /** Cách xong bước; bước phòng ban `lead` = phòng chủ trì gửi là xong, không cần phối hợp gửi. */
   readonly mode?: StepMode;
 }
 
@@ -148,8 +148,8 @@ export function actsAsAuthor(viewer: LetterViewer, letter: Pick<LetterFacts, 'au
 
 /**
  * Người đang chờ bước hiện tại xong nên được đôn đốc nó: người đã chuyển công văn sang bước này (làm bước
- * liền trước; chưa có thì người tiếp nhận / người soạn), người được giao bước kế tiếp, phòng chủ trì đang
- * chờ phòng phối hợp, người soạn công văn đi khi công văn đã rời tay mình.
+ * liền trước; chưa có thì người tiếp nhận / người soạn), người được giao bước kế tiếp, phòng chủ trì khi
+ * còn phòng phối hợp chưa gửi, người soạn công văn đi khi công văn đã rời tay mình.
  */
 export function waitsOnCurrentStep(viewer: LetterViewer, letter: LetterFacts): boolean {
   if (letter.waitingUserIds?.includes(viewer.userId)) return true;
@@ -158,9 +158,23 @@ export function waitsOnCurrentStep(viewer: LetterViewer, letter: LetterFacts): b
     return true;
   }
   if (letter.direction === 'outgoing' && letter.stage !== 'drafting' && actsAsAuthor(viewer, letter)) return true;
-  return (
-    letter.stage === 'processing' &&
-    letter.assignments.some((assignment) => canRespondFor(viewer, letter, assignment) && supportPending(letter, assignment).length > 0)
+  return leadAwaitsSupport(viewer, letter);
+}
+
+/**
+ * Phòng chủ trì (trưởng phòng, người xử lý, người đã gửi kết quả; phòng chưa phân công thì nhân sự của phòng)
+ * đôn đốc được phòng phối hợp còn chưa gửi. Không chặn thứ tự: chủ trì gửi trước hay sau đều được.
+ */
+function leadAwaitsSupport(viewer: LetterViewer, letter: LetterFacts): boolean {
+  if (letter.stage !== 'processing') return false;
+  if (letter.steps.find((item) => item.status === 'active' && item.kind === 'process')?.mode === 'lead') return false;
+  if (!letter.assignments.some((item) => item.role === 'support' && item.status === 'pending')) return false;
+  return letter.assignments.some(
+    (item) =>
+      (item.role ?? 'lead') === 'lead' &&
+      (viewer.headUnitIds.has(item.unitId) ||
+        item.submittedBy === viewer.userId ||
+        (item.handlerUserId ? item.handlerUserId === viewer.userId : memberOf(viewer, item.unitId))),
   );
 }
 
@@ -210,20 +224,6 @@ export function canRespondFor(viewer: LetterViewer, letter: Pick<LetterFacts, 's
   return assignment.handlerUserId ? assignment.handlerUserId === viewer.userId : memberOf(viewer, assignment.unitId);
 }
 
-/**
- * Phòng phối hợp chưa gửi kết quả mà phòng chủ trì phải chờ: chủ trì tổng hợp ý kiến phối hợp nên gửi sau
- * cùng. Bước đặt "phòng chủ trì gửi là xong" thì không chờ.
- */
-export function supportPending<T extends AssignmentFacts>(
-  letter: { readonly steps: readonly StepFacts[]; readonly assignments: readonly T[] },
-  assignment: AssignmentFacts,
-): T[] {
-  if ((assignment.role ?? 'lead') !== 'lead') return [];
-  const step = letter.steps.find((item) => item.status === 'active' && item.kind === 'process');
-  if (step?.mode === 'lead') return [];
-  return letter.assignments.filter((item) => item.role === 'support' && item.status === 'pending');
-}
-
 /** Phân công người xử lý cho phòng: văn thư, trưởng phòng; phòng chưa có người xử lý thì nhân sự của phòng nhận việc. */
 export function canAssignHandler(viewer: LetterViewer, letter: Pick<LetterFacts, 'stage'>, assignment: AssignmentFacts): boolean {
   if (letter.stage !== 'processing' || assignment.status !== 'pending' || !handles(assignment)) return false;
@@ -251,7 +251,6 @@ export function awaitsViewer(viewer: LetterViewer, letter: LetterFacts): boolean
         (assignment) =>
           assignment.status === 'pending' &&
           handles(assignment) &&
-          supportPending(letter, assignment).length === 0 &&
           (assignment.handlerUserId ? assignment.handlerUserId === viewer.userId : memberOf(viewer, assignment.unitId)),
       );
     case 'closing':

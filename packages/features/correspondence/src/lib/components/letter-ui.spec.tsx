@@ -798,7 +798,7 @@ describe('Bút phê, đôn đốc', () => {
     });
   });
 
-  it('đôn đốc: bắt chọn lý do và ghi lời nhắn; chọn được phòng cần nhắc, bỏ phòng chủ trì đang chờ', async () => {
+  it('đôn đốc: bắt chọn lý do và ghi lời nhắn; chọn được phòng cần nhắc (cả chủ trì lẫn phối hợp)', async () => {
     const onDone = jest.fn();
     mocked.remind.mockResolvedValue(letter());
     const base = { round: 1, status: 'pending' as const, headNames: [], canAssignHandler: false, canRespond: false };
@@ -811,7 +811,7 @@ describe('Bút phê, đôn đốc', () => {
           stageLabel: 'Phòng ban xử lý',
           stage: 'processing',
           assignments: [
-            { ...base, id: 'a1', unitId: 'u1', unitName: 'Phòng Kinh doanh', role: 'lead', waitingFor: ['Phòng Pháp chế', 'Phòng Kế toán'] },
+            { ...base, id: 'a1', unitId: 'u1', unitName: 'Phòng Kinh doanh', role: 'lead' },
             { ...base, id: 'a2', unitId: 'u2', unitName: 'Phòng Pháp chế', role: 'support' },
             { ...base, id: 'a3', unitId: 'u3', unitName: 'Phòng Kế toán', role: 'support' },
           ],
@@ -826,7 +826,7 @@ describe('Bút phê, đôn đốc', () => {
     const reason = screen.getByRole('group', { name: 'Lý do' });
     fireEvent.click(within(reason).getByRole('textbox'));
     fireEvent.click(within(reason).getByRole('option', { name: /Cần xử lý gấp/ }));
-    expect(screen.queryByRole('checkbox', { name: 'Phòng Kinh doanh' })).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'Phòng Kinh doanh' })).toBeTruthy();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Phòng Pháp chế' }));
     await waitFor(() => expect(send.disabled).toBe(false));
     fireEvent.click(send);
@@ -1213,20 +1213,20 @@ describe('Định tuyến theo điều kiện trên giao diện', () => {
   });
 });
 
-describe('Phòng chủ trì tổng hợp ý kiến phối hợp', () => {
-  it('còn phòng phối hợp chưa gửi: chủ trì soạn được nhưng chưa gửi được, ghi rõ chờ phòng nào', () => {
+describe('Phòng chủ trì gửi kết quả không cần chờ phối hợp', () => {
+  it('còn phòng phối hợp chưa gửi: chủ trì vẫn gửi được, không có dòng chờ', () => {
     const base = { round: 1, status: 'pending' as const, headNames: [], canAssignHandler: false, canRespond: true };
     const processing = letter({
       stage: 'processing',
       assignments: [
-        { ...base, id: 'a1', unitId: 'unit-sales', unitName: 'Phòng Kinh doanh', role: 'lead', waitingFor: ['Trung tâm Tư vấn'] },
+        { ...base, id: 'a1', unitId: 'unit-sales', unitName: 'Phòng Kinh doanh', role: 'lead' },
         { ...base, id: 'a2', unitId: 'unit-advice', unitName: 'Trung tâm Tư vấn', role: 'support', canRespond: false },
       ],
     });
     render(<AssignmentsSection letter={processing} onDone={jest.fn()} onDirtyChange={jest.fn()} onFilesChanged={jest.fn()} onPreview={jest.fn()} />);
-    expect(screen.getByText(/Gửi kết quả sau khi Trung tâm Tư vấn gửi/)).toBeTruthy();
+    expect(screen.queryByText(/Gửi kết quả sau khi/)).toBeNull();
     fireEvent.change(screen.getByLabelText(/Kết quả xử lý của Phòng Kinh doanh/), { target: { value: 'Bản tổng hợp nháp' } });
-    expect((screen.getByRole('button', { name: 'Gửi kết quả' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Gửi kết quả' }) as HTMLButtonElement).disabled).toBe(false);
   });
 });
 

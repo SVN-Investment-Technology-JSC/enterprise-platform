@@ -2,7 +2,7 @@
 
 import type { ConnectMessageView } from '@enterprise-platform/contracts-connect';
 import type { ConnectCallCardMeta } from '@enterprise-platform/contracts-realtime';
-import { Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Video } from 'lucide-react';
+import { Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Users, Video } from 'lucide-react';
 import styles from './connect-call-card.module.css';
 import { useConnectCallHandler } from '../call-slot';
 
@@ -30,6 +30,14 @@ export function connectCallCardText(meta: ConnectCallCardMeta, side: 'customer' 
   const answered = Boolean(meta.answeredAt);
   const outgoing = meta.callerType === side;
   const staffSuffix = side === 'staff' && meta.staffName ? ` · ${meta.staffName}` : '';
+  // Cuộc gọi NHÓM (hội thoại nhóm hoặc đã "Thêm người"): "Cuộc gọi nhóm · n người", không phân "đi/đến" theo phía.
+  if (meta.group || meta.mode === 'room') {
+    const joined = meta.joinedCount ?? meta.participants.filter((p) => p.status === 'joined' || p.status === 'left').length;
+    if (meta.endReason === 'join_timeout') return { title: 'Không kết nối được', detail: `Cuộc gọi nhóm ${kind}`, tone: 'missed', direction: outgoing ? 'out' : 'in' };
+    if (answered) return { title: `Cuộc gọi nhóm · ${Math.max(joined, 2)} người`, detail: `${plain} · ${duration(meta.durationSeconds)}`, tone: 'normal', direction: outgoing ? 'out' : 'in' };
+    if (outgoing) return { title: 'Không ai trả lời', detail: `Cuộc gọi nhóm ${kind}`, tone: 'normal', direction: 'out' };
+    return { title: 'Cuộc gọi nhóm nhỡ', detail: plain, tone: 'missed', direction: 'missed' };
+  }
   // Đã nhận máy nhưng hai bên chưa bao giờ nghe được nhau: nói thẳng "không kết nối được" (không phải "đã gọi 0 giây"), có Gọi lại.
   if (meta.endReason === 'join_timeout') return { title: 'Không kết nối được', detail: `${plain}${staffSuffix}`, tone: 'missed', direction: outgoing ? 'out' : 'in' };
   if (answered) return { title: outgoing ? `${plain} đi` : `${plain} đến`, detail: `${duration(meta.durationSeconds)}${staffSuffix}`, tone: 'normal', direction: outgoing ? 'out' : 'in' };
@@ -61,13 +69,16 @@ export function ConnectCallCard({
     onCallBack ?? (handler ? (media: 'audio' | 'video') => void handler({ side, conversationId: message.conversationId, mode: media === 'video' ? 'video' : 'voice', peerName: '' }) : undefined);
   if (!meta || !meta.media) return <span>{message.body}</span>;
   const text = connectCallCardText(meta, side);
-  const Icon = text.direction === 'missed' ? PhoneMissed : meta.media === 'video' ? Video : text.direction === 'out' ? PhoneOutgoing : text.direction === 'in' ? PhoneIncoming : Phone;
+  const group = Boolean(meta.group || meta.mode === 'room');
+  const Icon = text.direction === 'missed' ? PhoneMissed : group ? Users : meta.media === 'video' ? Video : text.direction === 'out' ? PhoneOutgoing : text.direction === 'in' ? PhoneIncoming : Phone;
+  const names = group && meta.names ? Object.values(meta.names).filter(Boolean).slice(0, 4) : [];
   return (
     <div className={styles.card}>
       <strong className={text.tone === 'missed' ? styles.missed : undefined}>{text.title}</strong>
       <span className={styles.detail}>
         <Icon size={14} aria-hidden="true" /> {text.detail}
       </span>
+      {names.length > 0 ? <span className={styles.detail}>{names.join(', ')}</span> : null}
       {callBack ? (
         <button type="button" className={styles.again} onClick={() => callBack(meta.media)}>
           Gọi lại

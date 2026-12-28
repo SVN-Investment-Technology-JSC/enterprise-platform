@@ -15,7 +15,7 @@ async function rejects(promise: Promise<unknown>, status: number, message?: RegE
   if (message) expect(error?.message).toMatch(message);
 }
 
-integration('SVN Connect: vá lỗi bảo mật (rà soát độc lập) (PostgreSQL tạm)', () => {
+integration('ERP Connect: vá lỗi bảo mật (rà soát độc lập) (PostgreSQL tạm)', () => {
   let h: Harness;
   let ipSeq = 0;
   const freshIp = () => `198.51.105.${(++ipSeq % 250) + 1}`;

@@ -6,10 +6,10 @@
 //! - Kéo thả tệp: KHÔNG gắn drag-drop handler của wry (nó thay IDropTarget của WebView2 và chặn kéo thả HTML), để tệp tới được trang.
 //! - Cuộc gọi: micro/camera cấp thẳng cho trang ERP (không hiện hộp hỏi của WebView2 mỗi lần), mọi quyền khác của gốc lạ bị từ chối; chia sẻ màn hình
 //!   dùng hộp chọn của WebView2 (`getDisplayMedia`), xem docs/internal-calls.md.
-//! - Tải tệp: hộp "Lưu thành" của Windows (mặc định Downloads), xong thì toast "Mở".
+//! - Tải tệp: `downloads.rs` (hộp "Lưu thành" mặc định Downloads, hỏi bằng Deferral của WebView2, gộp loạt, toast "Mở" / "Mở thư mục").
+//! - Xem tệp (`window.open` / `target=_blank` tới tệp): KHÔNG để WebView2 tự mở cửa sổ bật lên (cửa sổ đó không qua xử lý tải của app, nằm dưới
+//!   khung đang ghim); mở khung xem tệp ngay trong trang (`ui/file-viewer.js`, `popup_in_page`).
 //! - Bản phát hành: tắt DevTools (F12, menu "Inspect").
-
-use std::path::PathBuf;
 
 use erp_assistant::chat::{is_signed_file_url, meeting_navigation, navigation, new_window, origin_of, redact_url, Navigation, NewWindow};
 use erp_assistant::geometry::Rect;
@@ -34,7 +34,7 @@ use windows::Win32::Foundation::HWND;
 use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::{MemoryUsageLevel, NewWindowResponse, Theme, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
-use super::{dialogs, Remote, RemoteRequest, UserEvent};
+use super::{downloads, Remote, RemoteRequest, UserEvent};
 
 const HTML: &str = include_str!("../../ui/index.html");
 
@@ -51,6 +51,9 @@ const CHAT_INJECT: &str = include_str!("../../ui/chat-inject.js");
 /// Giao diện cửa sổ Họp: chỉ chạy ở địa chỉ riêng `workwin::MEETINGS_STUB` (script tự kiểm).
 const MEETINGS: &str = include_str!("../../ui/meetings.js");
 
+/// Khung xem tệp ngay trong trang (`window.__svnViewFile`), thay cho cửa sổ bật lên của WebView2: chèn cho MỌI trang từ xa.
+const FILE_VIEWER: &str = include_str!("../../ui/file-viewer.js");
+
 /// Giao diện Explorer của cửa sổ Tài liệu: chỉ chạy ở địa chỉ riêng `workwin::EXPLORER_PAGE` (script tự kiểm), nên chèn cho mọi cửa sổ trang là vô hại.
 const EXPLORER: &str = include_str!("../../ui/explorer.js");
 
@@ -62,6 +65,7 @@ const NARROW_FIT: &str = r#"(function(){try{var css='[role="dialog"],[role="aler
 /// (`Chat`), giao diện Explorer (`Page`).
 fn initialization_script(kind: Remote) -> String {
     let mut script = erp_assistant::chat::capabilities_script();
+    script.push_str(FILE_VIEWER);
     if matches!(kind, Remote::Case | Remote::Page(_)) || kind.is_web_tool() {
         script.push_str(EMBED_MARK);
     }
@@ -166,8 +170,6 @@ pub fn internal(window: &Window, context: &mut WebContext, rect: Rect, proxy: Ev
 pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect, base: &str, kind: Remote, proxy: EventLoopProxy<UserEvent>) -> Result<WebView, String> {
     let (nav_base, nav_proxy) = (base.to_owned(), proxy.clone());
     let (win_base, win_proxy) = (base.to_owned(), proxy.clone());
-    let done_proxy = proxy.clone();
-    let owner_raw = owner.0 as isize;
     let webview = WebViewBuilder::new_with_web_context(context)
         // Cuộc gọi (trang chat, cửa sổ họp): tự phát chuông/tiếng không cần cú bấm, trang ẩn không bị hãm hẹn giờ/hạ ưu tiên (`call::BROWSER_ARGS`).
         .with_additional_browser_args(erp_assistant::call::BROWSER_ARGS)
@@ -210,10 +212,11 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
             false
         })
         .with_new_window_req_handler(move |url, _features| match new_window(&win_base, &url) {
-            // Cửa sổ xem của WebView2 (cùng phiên đăng nhập, có trình xem PDF, xem được `blob:` của trang).
+            // Xem tệp (URL ký của kho, tệp cùng gốc, `blob:` của trang): khung xem tệp ngay trong trang, không để WebView2 tự mở cửa sổ bật lên.
             NewWindow::Popup => {
-                log::info(&format!("cửa sổ mới ({kind:?}): {} → cửa sổ xem của WebView2", redact_url(&url)));
-                NewWindowResponse::Allow
+                log::info(&format!("cửa sổ mới ({kind:?}): {} → khung xem tệp trong trang", redact_url(&url)));
+                let _ = win_proxy.send_event(UserEvent::Remote(kind, RemoteRequest::Popup(url)));
+                NewWindowResponse::Deny
             }
             NewWindow::Download(url) => {
                 log::info(&format!("cửa sổ mới ({kind:?}): {} → tải về trong trang", redact_url(&url)));
@@ -235,35 +238,13 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
                 NewWindowResponse::Deny
             }
         })
-        // Mọi lượt tải của WebView này (kể cả do khung con `iframe` sinh ra) đi qua đây: hộp "Lưu thành" của Windows. Lượt tải từ một URL
-        // ký KHÔNG buộc tải về (URL xem trước) là dấu hiệu khung xem trước đã nạp một tệp trình duyệt không hiện được → ghi cảnh báo.
-        .with_download_started_handler(move |url, path: &mut PathBuf| {
-            let meant_for_view = is_signed_file_url(&url) && !url.to_ascii_lowercase().contains("response-content-disposition=attachment");
-            if meant_for_view {
-                log::warn(&format!("tải tệp ({kind:?}) từ URL XEM TRƯỚC (không phải nút Tải về): {} — có thể khung xem trước nạp thẳng URL kho", redact_url(&url)));
-            }
-            let owner = HWND(owner_raw as *mut _);
-            match dialogs::save_as(Some(owner), path) {
-                Some(chosen) => {
-                    log::info(&format!("tải tệp ({kind:?}): {} → đã chọn nơi lưu", redact_url(&url)));
-                    *path = chosen;
-                    true
-                }
-                None => {
-                    log::info(&format!("tải tệp ({kind:?}): {} → người dùng huỷ hộp Lưu", redact_url(&url)));
-                    false
-                }
-            }
-        })
-        .with_download_completed_handler(move |url, path, ok| {
-            log::info(&format!("tải tệp xong ({kind:?}): {} → {}", redact_url(&url), if ok { "thành công" } else { "không thành công" }));
-            let _ = done_proxy.send_event(UserEvent::Downloaded(path, ok));
-        })
         .build_as_child(window)
         .map_err(|error| format!("không tạo được WebView của trang từ xa: {error}"))?;
     if kind == Remote::Meeting {
         attach_fullscreen(&webview, proxy.clone());
     }
+    // Mọi lượt tải của WebView này (kể cả do khung con `iframe` sinh ra): hộp "Lưu thành" qua Deferral (`downloads.rs`).
+    downloads::attach(&webview, owner, kind, proxy.clone());
     attach_bridge(&webview, base, kind, proxy);
     attach_permissions(&webview, base);
     attach_diagnostics(&webview, kind);
@@ -273,7 +254,7 @@ pub fn remote(window: &Window, owner: HWND, context: &mut WebContext, rect: Rect
 fn navigation_label(decision: &Navigation) -> &'static str {
     match decision {
         Navigation::Allow => "cho phép",
-        Navigation::Popup(_) => "cửa sổ xem trong app",
+        Navigation::Popup(_) => "khung xem tệp trong trang",
         Navigation::External(_) => "trình duyệt",
         Navigation::SessionExpired => "phiên hết hạn",
         Navigation::Meeting(_) => "cửa sổ họp riêng",
@@ -453,10 +434,10 @@ pub fn download_in_page(webview: &WebView, url: &str) {
     let _ = webview.evaluate_script(&script);
 }
 
-/// Xem tệp cùng gốc: mở cửa sổ xem của WebView2 (đi qua luật cửa sổ mới → `Popup`).
+/// Xem tệp: khung xem tệp ngay trong trang (`ui/file-viewer.js`). Không gọi `window.open` (sẽ quay lại đây thành vòng lặp).
 pub fn popup_in_page(webview: &WebView, url: &str) {
     let Ok(quoted) = serde_json::to_string(url) else { return };
-    let _ = webview.evaluate_script(&format!("window.open({quoted}, '_blank');"));
+    let _ = webview.evaluate_script(&format!("window.__svnViewFile && window.__svnViewFile({quoted});"));
 }
 
 /// Bảo trang (chat) nối lại realtime ngay: máy vừa thức dậy / đổi mạng (`call::WAKE_REALTIME_JS`), kèm tin `{type:'wake'}` cho trang bản mới.

@@ -130,6 +130,18 @@ Chuẩn bị trước trên phân hệ Quy trình: thiết kế, phân vai RACI 
 
 Đổi cách duyệt chỉ áp cho lần gửi duyệt sau; hồ sơ đang chạy trên Quy trình vẫn hoàn tất trên Quy trình.
 
+### 6.3. Gợi ý giá khi lập báo giá
+
+Vào cấu hình báo giá, tab `Gợi ý giá`, để chọn nhân viên thấy gì ở nhóm `Giá đã chốt gần nhất trên hệ thống`:
+
+| Mức | Nhân viên thấy |
+|---|---|
+| `Đầy đủ` | Giá, số lượng, ngày, mã chứng từ, tên khách, người phụ trách. |
+| `Ẩn danh` (mặc định) | Giá, số lượng, ngày. Không có mã chứng từ, tên khách, người phụ trách. |
+| `Tắt` | Không có nhóm này. |
+
+Nhóm `Giá gần đây với khách này` luôn hiện cho người sửa được báo giá đang lập, kèm mã chứng từ và người phụ trách, kể cả giá do người khác chào. Gợi ý không bao giờ có giá vốn hay biên lợi nhuận.
+
 ## 7. Cấu hình công nợ
 
 `Công nợ` → tab `Cấu hình` (chỉ hiện với `crm.manage` hoặc quản trị tenant):

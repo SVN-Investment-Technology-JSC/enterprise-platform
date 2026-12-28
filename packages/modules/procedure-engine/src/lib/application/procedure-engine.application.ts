@@ -1282,27 +1282,6 @@ export class ProcedureEngineApplication {
         gateways: input.gateways,
       });
 
-      // Hồ sơ đang chạy trỏ vào bước định nghĩa qua `step_instances.step_id`; xoá
-      // bước đó thì lần ghi kế tiếp vỡ khoá ngoại và mọi thao tác trên quy trình
-      // hỏng theo (chờ chốt Q9 — hiện tại: chặn).
-      const keptKeys = new Set(input.steps.map((step) => step.key.trim().toUpperCase()));
-      const removed = definition.steps.filter((step) => !keptKeys.has(step.key));
-      if (removed.length) {
-        const removedIds = new Set(removed.map((step) => step.id));
-        const running = state.instances.filter(
-          (instance) =>
-            instance.definitionId === definition.id &&
-            instance.status === 'running' &&
-            instance.steps.some((step) => removedIds.has(step.definitionStepId)),
-        );
-        if (running.length) {
-          throw new ProcedureEngineError(
-            'conflict',
-            `Không xoá được bước “${removed[0]?.name}”: còn ${running.length} hồ sơ đang chạy theo quy trình này.`,
-          );
-        }
-      }
-
       definition.name = name;
       definition.description =
         input.description === undefined
@@ -1320,7 +1299,14 @@ export class ProcedureEngineApplication {
       }
       // Giữ nguyên id của bước cũ theo mã bước: fixedRollbackStepId mà client
       // gửi lên trỏ tới id đang có, cấp id mới sẽ làm đứt tham chiếu quay-về.
+      //
+      // Xoá bước được cả khi còn hồ sơ đang chạy: hồ sơ giữ bản chụp bước và luồng
+      // lúc khởi tạo, bản chiếu `step_instances.step_id` ghi NULL (migration 0012).
       const idByKey = new Map(definition.steps.map((step) => [step.key, step.id]));
+      const keptKeys = new Set(input.steps.map((step) => step.key.trim().toUpperCase()));
+      const removedStepIds = new Set(
+        definition.steps.filter((step) => !keptKeys.has(step.key)).map((step) => step.id),
+      );
       definition.steps = [...input.steps]
         .sort((left, right) => left.order - right.order)
         .map((step) => ({
@@ -1342,6 +1328,11 @@ export class ProcedureEngineApplication {
             ...assignment,
             subjectId: assignment.subjectId.trim(),
             subjectLabel: assignment.subjectLabel?.trim() || undefined,
+            // Bước quay về vừa bị xoá: gỡ tham chiếu, nếu không khoá ngoại
+            // `raci_assignments.fixed_rollback_step_id` làm hỏng lần ghi.
+            fixedRollbackStepId: removedStepIds.has(assignment.fixedRollbackStepId ?? '')
+              ? undefined
+              : assignment.fixedRollbackStepId,
           })),
         }));
       normalizeStepIntegrations(definition.steps);
@@ -1456,7 +1447,7 @@ export class ProcedureEngineApplication {
       snapshotApprovalExceptions(definition.steps, exceptionCatalog);
 
       definition.status = 'published';
-      definition.versionNumber = 1;
+      definition.versionNumber += 1;
       definition.updatedAt = now;
       definition.publishedAt = now;
       return definition;

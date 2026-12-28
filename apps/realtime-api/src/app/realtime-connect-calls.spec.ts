@@ -17,7 +17,7 @@ import { CONNECT_CUSTOMER_CALLS_PER_MINUTE, connectCustomerView, RealtimeCalls, 
 import { parseConnectCallTarget } from './realtime-connect';
 
 /**
- * Cuộc gọi giữa KHÁCH và NHÂN VIÊN (SVN Connect): dùng lại máy trạng thái cuộc gọi nội bộ, nhưng khách chỉ chạm cuộc của chính mình, không thấy danh sách
+ * Cuộc gọi giữa KHÁCH và NHÂN VIÊN (ERP Connect): dùng lại máy trạng thái cuộc gọi nội bộ, nhưng khách chỉ chạm cuộc của chính mình, không thấy danh sách
  * nhân viên đang đổ chuông, nhân viên nhận trước thì được, đẩy chuông đi đúng kênh (thiết bị khách / điện thoại nhân viên), thẻ cuộc gọi chỉ có hai người.
  */
 

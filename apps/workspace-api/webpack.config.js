@@ -6,6 +6,10 @@ module.exports = {
     // The service intentionally uses node-postgres' JavaScript client.
     alias: { 'pg-native': false },
   },
+  module: {
+    // Bản CommonJS của docx (xuất báo cáo ra Word) đã tự chứa đủ, nhưng nhúng JSZip có lệnh `require` động mà webpack không phân tích được.
+    noParse: /[\\/]docx[\\/]dist[\\/]index\.cjs$/,
+  },
   output: {
     path: join(__dirname, 'dist'),
     clean: true,

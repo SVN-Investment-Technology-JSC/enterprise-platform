@@ -17,7 +17,7 @@ export const ALIVE_INTERVAL_MS = 2_000;
 export const ALIVE_TTL_MS = 6_000;
 
 export type CallWindowRequest =
-  /** `connect`: gọi KHÁCH trong hội thoại SVN Connect (`conversationId` là hội thoại Connect). */
+  /** `connect`: gọi KHÁCH trong hội thoại ERP Connect (`conversationId` là hội thoại Connect). */
   | { readonly kind: 'start'; readonly conversationId: string; readonly media: CallMedia; readonly title: string; readonly connect?: boolean }
   | { readonly kind: 'accept'; readonly callId: string; readonly preview: boolean }
   /** Vào họp bằng link: cửa sổ riêng là trang `/meet/<mã>` (không phải `/call`). */

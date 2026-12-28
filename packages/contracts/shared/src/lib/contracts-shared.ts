@@ -570,7 +570,7 @@ export interface SharedFilingFolderUpdateRequest extends SharedRecordMeta {
 /* ------------------------------------------------------- Trợ lý đọc sẵn */
 
 /**
- * Trợ lý Savina đọc sẵn tài liệu ban đêm bằng một token riêng (`ASSISTANT_INDEX_TOKEN`
+ * Trợ lý AI đọc sẵn tài liệu ban đêm bằng một token riêng (`ASSISTANT_INDEX_TOKEN`
  * của shared-api), không cần phiên đăng nhập của ai. Phạm vi chỉ gồm thư mục được quản
  * trị kho đánh dấu (`SharedFolder.assistantReadable`) cùng các thư mục con, và chỉ tài
  * liệu "Nội bộ" đã tải lên xong. Lúc trả lời, Trợ lý vẫn hỏi lại bằng phiên của người hỏi.
@@ -588,7 +588,7 @@ export const SHARED_ASSISTANT_INDEX_PAGE_SIZE = 200;
 export const SHARED_ASSISTANT_INDEX_MAX_PAGE_SIZE = 500;
 
 /** Người xem hiện trong nhật ký truy cập khi Trợ lý mở tệp qua route đọc sẵn. */
-export const SHARED_ASSISTANT_READER_NAME = 'Trợ lý Savina';
+export const SHARED_ASSISTANT_READER_NAME = 'ERP AI';
 
 /** `PUT /v1/folders/:id/assistant-readable`. */
 export interface SharedFolderAssistantRequest {

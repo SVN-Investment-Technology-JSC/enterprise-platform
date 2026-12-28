@@ -151,7 +151,7 @@ integration('Workspace: Trung tâm báo cáo (PostgreSQL)', () => {
       reports,
       directory as never,
       labels as never,
-      { xlsx: async () => Buffer.alloc(0), pdf: async () => Buffer.alloc(0), csv: () => Buffer.alloc(0) },
+      { xlsx: async () => Buffer.alloc(0), pdf: async () => Buffer.alloc(0), docx: async () => Buffer.alloc(0), csv: () => Buffer.alloc(0) },
       undefined,
       () => new Date(`${TODAY}T08:30:00.000Z`),
     );

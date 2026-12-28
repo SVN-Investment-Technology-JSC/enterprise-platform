@@ -19,6 +19,7 @@ import type {
   QuoteStatus,
   QuoteSummary,
   QuoteTotals,
+  QuotePriceHistoryItem,
   QuoteVersion,
   QuoteExternalInboundItem,
 } from '@enterprise-platform/contracts-crm';
@@ -43,6 +44,18 @@ export const CRM_QUOTE_STORE = Symbol('CRM_QUOTE_STORE');
 export const CRM_QUOTE_SETTINGS_STORE = Symbol('CRM_QUOTE_SETTINGS_STORE');
 export const CRM_PROCEDURE_CLIENT = Symbol('CRM_PROCEDURE_CLIENT');
 export const CRM_APPROVAL_LINKS = Symbol('CRM_APPROVAL_LINKS');
+
+/** Tra giá gần đây của một mặt hàng; `system: false` thì không tra nhóm hệ thống. */
+export interface PriceHistoryQuery {
+  /** Báo giá đang lập: không tự gợi ý giá của mình. */
+  readonly quoteId: string;
+  readonly customerId: string;
+  readonly materialId: string;
+  readonly system: boolean;
+}
+
+/** Bản đầy đủ của store; service bỏ trường theo mức hiển thị trước khi trả. */
+export type PriceHistoryRecord = Required<QuotePriceHistoryItem>;
 
 export interface QuoteFilter {
   readonly q?: string;
@@ -237,6 +250,11 @@ export interface QuoteStore {
   extraFieldLabels(tenantId: string): Promise<{ label: string; count: number }[]>;
   getQuote(tenantId: string, scope: CrmDataScope, id: string, versionNo?: number): Promise<QuoteDetail | undefined>;
   loadForEdit(tenantId: string, scope: CrmDataScope, id: string, versionNo: number): Promise<EditableQuote | undefined>;
+  /**
+   * Giá gần đây của một mặt hàng, CỐ Ý không lọc theo phạm vi dữ liệu (Sales thấy giá của Sales khác): chỉ gọi sau khi
+   * service đã kiểm người xem sửa được báo giá đang lập. Mỗi nhóm tối đa `QUOTE_PRICE_HISTORY_LIMIT`, mới nhất trước.
+   */
+  priceHistory(tenantId: string, query: PriceHistoryQuery): Promise<{ customer: PriceHistoryRecord[]; system: PriceHistoryRecord[] }>;
   /** Tạo báo giá cùng phiên bản 1 ở Nháp và nhật ký. Trả id. */
   createQuote(tenantId: string, record: NewQuoteRecord, actorId: string): Promise<string>;
   /**

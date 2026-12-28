@@ -282,7 +282,7 @@ impl App {
                 match std::fs::write(&path, &png) {
                     Ok(()) => {
                         self.close_shot(ShotOutcome::Saved);
-                        toast::downloaded(self.icon_path.as_deref(), &path);
+                        toast::downloaded(self.icon_path.as_deref(), &erp_assistant::download::Summary::One(path));
                     }
                     Err(error) => {
                         log::warn(&format!("cắt màn hình: không lưu được tệp ({error})"));

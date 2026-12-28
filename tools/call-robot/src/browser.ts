@@ -176,7 +176,7 @@ export class Device {
     return this.eval('(robot) => robot.realtimeConnected()');
   }
 
-  /** Bấm "Gọi" (thoại/video) trong một hội thoại; trả mốc thời gian bấm. `connect`: gọi KHÁCH SVN Connect. */
+  /** Bấm "Gọi" (thoại/video) trong một hội thoại; trả mốc thời gian bấm. `connect`: gọi KHÁCH ERP Connect. */
   async start(conversationId: string, media: 'audio' | 'video' = 'audio', options: { connect?: boolean } = {}): Promise<number> {
     const at = Date.now();
     await this.eval('(robot, arg) => robot.start(arg.conversationId, arg.media, arg.options)', { conversationId, media, options });
@@ -337,7 +337,7 @@ export class DeviceFactory {
     return device;
   }
 
-  /** Thiết bị của KHÁCH SVN Connect (cookie `ep_connect` = thẻ `cx1` thật do CustomerTokens ký). */
+  /** Thiết bị của KHÁCH ERP Connect (cookie `ep_connect` = thẻ `cx1` thật do CustomerTokens ký). */
   async openCustomer(label: string, customer: FakeUser, token: string): Promise<Device> {
     const context = await this.browser.newContext({ permissions: ['microphone', 'camera'] });
     await context.grantPermissions(['microphone', 'camera'], { origin: this.origin });

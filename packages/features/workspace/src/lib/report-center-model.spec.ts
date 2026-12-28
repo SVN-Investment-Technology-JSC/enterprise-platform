@@ -2,7 +2,7 @@ import type { ReportCenterCatalogItem, ReportColumn, ReportRow } from '@enterpri
 import { centerPeriodRange, emptyForm, formToParams, groupByAudience, missingRequired, sortReportRows } from './report-center-model';
 
 const item = (over: Partial<ReportCenterCatalogItem>): ReportCenterCatalogItem => ({
-  key: 'my-tasks', name: 'n', description: 'd', audience: 'staff', params: [], required: [], hasMoney: false, formats: ['xlsx', 'pdf', 'csv'], ...over,
+  key: 'my-tasks', name: 'n', description: 'd', audience: 'staff', params: [], required: [], hasMoney: false, formats: ['xlsx', 'pdf', 'docx', 'csv'], ...over,
 });
 
 describe('thư viện báo cáo', () => {

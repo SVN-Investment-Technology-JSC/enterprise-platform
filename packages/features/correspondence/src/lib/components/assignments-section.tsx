@@ -155,11 +155,6 @@ export function AssignmentsSection({
               ) : null}
               {assignment.canRespond ? (
                 <div className={styles.form}>
-                  {assignment.waitingFor?.length ? (
-                    <p className={styles.notice}>
-                      Gửi kết quả sau khi {assignment.waitingFor.join(', ')} gửi ý kiến phối hợp.
-                    </p>
-                  ) : null}
                   <label className={styles.field}>
                     <span className={styles.fieldLabel}>
                       Kết quả xử lý của {assignment.unitName}
@@ -178,7 +173,7 @@ export function AssignmentsSection({
                     <button
                       type="button"
                       className={styles.buttonPrimary}
-                      disabled={busy === assignment.id || !(notes[assignment.id] ?? '').trim() || Boolean(assignment.waitingFor?.length)}
+                      disabled={busy === assignment.id || !(notes[assignment.id] ?? '').trim()}
                       onClick={() => void respond(assignment)}
                     >
                       Gửi kết quả

@@ -215,6 +215,11 @@ export function createMaintenanceIncident(
   });
 }
 
+/** Người được giao báo đã tới hiện trường (sự cố từ chat khách); `note` là nơi check-in. */
+export function checkInMaintenanceOccurrence(id: string, note?: string): Promise<MaintenanceOccurrence> {
+  return request<MaintenanceOccurrence>(`/occurrences/${encodeURIComponent(id)}/check-in`, { method: 'POST', body: JSON.stringify({ note }) });
+}
+
 /** Gửi lại phiếu đã báo lỗi sang Quy trình. */
 export function retryMaintenanceDispatch(id: string): Promise<MaintenanceOccurrence> {
   return request<MaintenanceOccurrence>(`/occurrences/${id}/redispatch`, { method: 'POST' });

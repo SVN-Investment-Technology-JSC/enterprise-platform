@@ -39,7 +39,7 @@ import {
   type LetterFacts,
   type LetterViewer,
 } from '../../domain/letter-rules.js';
-import { memberUnits, type OrganizationSnapshot } from '../../domain/organization.js';
+import { memberUnits, unitHeads, unitMembers, type OrganizationSnapshot } from '../../domain/organization.js';
 import {
   type AssignmentRecord,
   type AttachmentRecord,
@@ -589,6 +589,24 @@ export const CLEARED_REVOKE = {
   revokeRequestedAt: undefined,
   revokeApproverIds: [] as readonly string[],
 } as const;
+
+/**
+ * Người đang ở bước phòng ban xử lý (chủ trì, phối hợp; phòng "để biết" không tính): người đã gửi kết quả,
+ * trưởng đơn vị, người được phân công (phòng chưa phân công ai: cả phòng). Dùng cho báo tệp mới, trao đổi, kết quả.
+ */
+export function processingPeople(
+  snapshot: OrganizationSnapshot,
+  assignments: readonly Pick<AssignmentRecord, 'role' | 'unitId' | 'submittedBy' | 'handlerUserId'>[],
+): string[] {
+  return assignments
+    .filter((item) => item.role !== 'info')
+    .flatMap((item) => [
+      item.submittedBy,
+      ...unitHeads(snapshot, item.unitId),
+      ...(item.handlerUserId ? [item.handlerUserId] : unitMembers(snapshot, item.unitId).map((member) => member.userId)),
+    ])
+    .filter((id): id is string => Boolean(id));
+}
 
 export function participants(tx: LetterTransaction): string[] {
   return [

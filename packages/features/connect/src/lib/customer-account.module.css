@@ -1,0 +1,158 @@
+/*
+ * Màn tài khoản phía KHÁCH (mẫu màn 1, 2): nhận lời mời, xác minh để vào kênh, trang chính, tạo tài khoản. Giao diện ERP của doanh nghiệp đang mở (24/12): `--ca-*`
+ * dẫn xuất từ `--cx-*` / `--ept-*` mà gốc giao diện công ty đặt (customer-theme.module.css); thanh tiêu đề trắng, nút chính màu nhấn chữ tối như ERP.
+ */
+.screen,
+.vars {
+  --ca-primary: var(--cx-primary, var(--ept-accent, #ffc90a));
+  --ca-primary-strong: var(--cx-primary-strong, var(--ept-accent-strong, #e0b109));
+  --ca-primary-text: var(--cx-primary-text, var(--ept-primary-contrast, #18181b));
+  --ca-link: var(--cx-link, var(--ept-link, #1b47a9));
+  --ca-page-bg: var(--cx-page-bg, var(--ept-bg, #f6f7f9));
+  --ca-surface: var(--cx-surface, #ffffff);
+  --ca-text: var(--cx-text, #18181b);
+  --ca-muted: var(--cx-muted, #64748b);
+  --ca-border: var(--cx-border, #f1f5f9);
+  --ca-line: var(--cx-line, #e2e8f0);
+  --ca-input-border: var(--cx-input-border, #e2e8f0);
+  --ca-input-bg: var(--cx-input-bg, #f1f5f9);
+  --ca-card-bg: var(--cx-card-bg, #ffffff);
+  --ca-card-border: var(--cx-card-border, #e2e8f0);
+  --ca-badge: var(--cx-badge, #dc2626);
+  --ca-success: var(--cx-success, #138f41);
+  --ca-danger: var(--cx-danger, #c22121);
+  --ca-warning-bg: var(--cx-warning-bg, #fef7eb);
+  --ca-warning-border: var(--cx-warning-border, #facf85);
+  --ca-warning-text: var(--cx-warning-text, #895806);
+  --ca-avatar-bg: var(--ept-primary-100, #fff6d8);
+  --ca-avatar-text: var(--ept-primary-900, #665004);
+  --ca-focus: var(--ept-info-500, #2563eb);
+}
+.screen {
+  min-height: 100dvh;
+  background: var(--ca-page-bg);
+  color: var(--ca-text);
+  display: flex;
+  justify-content: center;
+}
+.screen *, .screen *::before, .screen *::after { box-sizing: border-box; }
+.frame {
+  width: 100%;
+  max-width: 420px;
+  min-height: 100dvh;
+  background: var(--ca-surface);
+  display: flex;
+  flex-direction: column;
+}
+@media (min-width: 640px) {
+  .screen { align-items: flex-start; padding: 32px 16px; }
+  .frame { min-height: 600px; border: 1px solid var(--ca-line); border-radius: 16px; overflow: hidden; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08); }
+}
+.top {
+  background: var(--ca-surface);
+  color: var(--ca-text);
+  border-bottom: 1px solid var(--ca-line);
+  min-height: 56px;
+  padding: 10px 14px;
+  padding-top: max(10px, env(safe-area-inset-top));
+  font-size: 15px;
+  font-weight: 700;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.top button { background: none; border: 0; color: inherit; cursor: pointer; font: inherit; padding: 0; display: inline-flex; align-items: center; gap: 4px; }
+.body { flex: 1; padding: 16px; font-size: 13px; display: flex; flex-direction: column; }
+.center { text-align: center; }
+.lead { margin: 6px 0; font-size: 14px; line-height: 1.45; }
+.mut { color: var(--ca-muted); font-size: 12px; line-height: 1.5; }
+.qr {
+  width: 150px;
+  height: 150px;
+  margin: 14px auto;
+  border: 8px solid #fff;
+  outline: 1px solid var(--ca-line);
+  border-radius: 8px;
+  display: block;
+  background: #fff;
+}
+.btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 40px;
+  background: var(--ca-primary);
+  color: var(--ca-primary-text);
+  border: 1px solid var(--ca-primary);
+  border-radius: 8px;
+  padding: 0 14px;
+  margin: 8px 0;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+.btn:not(:disabled):hover { background: var(--ca-primary-strong); border-color: var(--ca-primary-strong); }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.outline, .outline:not(:disabled):hover { background: var(--ca-surface); color: var(--ca-text); border-color: var(--ca-line); }
+.outline:not(:disabled):hover { background: var(--ca-input-bg); }
+.code { font-weight: 700; letter-spacing: 1px; }
+.link { background: none; border: 0; padding: 4px 0; color: var(--ca-link); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; text-decoration: none; }
+.link:hover { text-decoration: underline; }
+.input {
+  width: 100%;
+  padding: 9px;
+  border: 1px solid var(--ca-input-border);
+  border-radius: 8px;
+  min-height: 38px;
+  margin: 5px 0;
+  font: inherit;
+  font-size: 14px;
+  background: var(--ca-surface);
+  color: var(--ca-text);
+}
+.input:focus { outline: none; border-color: var(--ca-focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ca-focus) 14%, transparent); }
+.check { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; font-size: 12.5px; line-height: 1.45; cursor: pointer; }
+.check input { width: 16px; height: 16px; margin: 1px 0 0; accent-color: var(--ca-primary-strong); flex: none; }
+.ticks { margin: 12px 0 0; padding: 0; list-style: none; color: var(--ca-muted); font-size: 12px; line-height: 1.7; }
+.err { color: var(--ca-danger); font-size: 12.5px; margin: 6px 0; }
+.ok { color: var(--ca-success); font-size: 12.5px; margin: 6px 0; }
+.note {
+  background: var(--ca-warning-bg);
+  border: 1px solid var(--ca-warning-border);
+  color: var(--ca-warning-text);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  margin: 6px 0;
+}
+.row { display: flex; gap: 10px; align-items: center; padding: 8px; border: 0; border-radius: 10px; width: 100%; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.row:hover { background: var(--ca-input-bg); }
+.av { width: 36px; height: 36px; border-radius: 25%; background: var(--ca-avatar-bg); color: var(--ca-avatar-text); display: flex; align-items: center; justify-content: center; font-weight: 700; flex: none; font-size: 13px; overflow: hidden; }
+.av img { width: 100%; height: 100%; object-fit: cover; }
+.rowText { min-width: 0; flex: 1; display: grid; gap: 2px; }
+.rowText b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rowText span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { background: var(--ca-badge); color: #fff; border-radius: 10px; min-width: 20px; height: 20px; line-height: 20px; text-align: center; padding: 0 6px; font-size: 11px; font-weight: 700; margin-left: auto; flex: none; }
+.section { margin: 14px 0 6px; color: var(--ca-muted); font-weight: 700; font-size: 11.5px; letter-spacing: 0.04em; text-transform: uppercase; }
+.grow { flex: 1; }
+.terms { white-space: pre-wrap; font-size: 13px; line-height: 1.55; max-height: 60vh; overflow: auto; text-align: left; }
+.banner {
+  display: grid;
+  gap: 6px;
+  background: var(--ca-card-bg);
+  border: 1px solid var(--ca-card-border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: var(--ca-text);
+}
+.bannerActions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.small { min-height: 32px; padding: 0 12px; width: auto; display: inline-flex; margin: 0; }
+
+/* Cổng khách luôn sáng như ERP (theo giao diện của doanh nghiệp, không theo chế độ tối của máy). */

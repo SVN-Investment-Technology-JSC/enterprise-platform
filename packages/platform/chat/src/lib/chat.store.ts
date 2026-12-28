@@ -86,6 +86,8 @@ export interface ConversationRecord {
   readonly avatarAttachmentId: string | null;
   /** Bộ đếm phiên bản ảnh đại diện; vẫn giữ sau khi gỡ để lần đặt sau ra số mới. */
   readonly avatarVersion: number | null;
+  /** Nhóm chung toàn công ty (migration 0080); tenant chưa chạy migration thì luôn false. */
+  readonly companyWide: boolean;
 }
 
 export interface MembershipRecord {
@@ -108,9 +110,12 @@ interface ConversationRow {
   last_message_at: Date | null;
   avatar_attachment_id: string | null;
   avatar_version: number | null;
+  company_wide: boolean | null;
 }
 
-const CONVERSATION_COLUMNS = 'id, kind, title, created_at, last_message_at, avatar_attachment_id, avatar_version';
+/** `company_wide` đọc qua `to_jsonb` để tenant chưa chạy migration 0080 (chưa có cột) vẫn chạy được: vắng là false. */
+const COMPANY_WIDE = (alias: string) => `COALESCE((to_jsonb(${alias})->>'company_wide')::boolean, false)`;
+const CONVERSATION_COLUMNS = `id, kind, title, created_at, last_message_at, avatar_attachment_id, avatar_version, ${COMPANY_WIDE('conversations')} AS company_wide`;
 
 /** Tên cuộc chung: tên quản trị đã đặt, trống thì mặc định (`CHAT_COMPANY_TITLE`). */
 function companyTitle(title: string | null | undefined): string {
@@ -127,6 +132,7 @@ function conversation(row: ConversationRow): ConversationRecord {
     lastMessageAt: isoOrNull(row.last_message_at),
     avatarAttachmentId: row.kind === 'group' || row.kind === 'company' ? (row.avatar_attachment_id ?? null) : null,
     avatarVersion: row.avatar_version ?? null,
+    companyWide: row.kind === 'group' && row.company_wide === true,
   };
 }
 
@@ -176,17 +182,23 @@ export async function findConversation(db: ChatDb, id: string, lock = false): Pr
   return result.rows[0] ? conversation(result.rows[0]) : null;
 }
 
-/** Cuộc trò chuyện chung toàn công ty; tạo lần đầu khi có người mở (an toàn khi hai người mở cùng lúc). */
-export async function ensureCompanyConversation(db: ChatDb, actorId: string): Promise<ConversationRecord> {
-  await db.query(
-    `INSERT INTO chat_schema.conversations (kind, created_by) VALUES ('company', $1)
-     ON CONFLICT ((kind)) WHERE kind = 'company' DO NOTHING`,
-    [actorId],
-  );
+/**
+ * Cuộc chung toàn công ty của một người, KHÔNG tạo mới (máy chủ không còn tự tạo cuộc chung): nhóm `company_wide` mà người này đang là
+ * thành viên (tạo sớm nhất trước), không có thì cuộc 'company' cũ của tenant chưa chạy migration 0080 (ai cũng vào được). Null khi không có.
+ */
+export async function findCompanyConversation(db: ChatDb, userId: string): Promise<ConversationRecord | null> {
   const result = await db.query<ConversationRow>(
-    `SELECT ${CONVERSATION_COLUMNS} FROM chat_schema.conversations WHERE kind = 'company'`,
+    `SELECT ${CONVERSATION_COLUMNS}
+       FROM chat_schema.conversations
+      WHERE (kind = 'group' AND ${COMPANY_WIDE('conversations')}
+             AND EXISTS (SELECT 1 FROM chat_schema.members m
+                          WHERE m.conversation_id = conversations.id AND m.user_id = $1 AND m.left_at IS NULL))
+         OR kind = 'company'
+      ORDER BY (kind = 'company'), created_at, id
+      LIMIT 1`,
+    [userId],
   );
-  return conversation(result.rows[0]);
+  return result.rows[0] ? conversation(result.rows[0]) : null;
 }
 
 /** Chat 1-1 của một cặp; tạo nếu chưa có. Cả hai người là thành viên (không rời được). */
@@ -473,7 +485,7 @@ export async function dropDetachedAvatar(db: ChatDb, attachmentId: string): Prom
       RETURNING storage_key`,
     [attachmentId],
   );
-  return result.rows.map((row) => row.storage_key);
+  return releasableKeys(db, result.rows.map((row) => row.storage_key));
 }
 
 export interface GroupAvatarRecord {
@@ -692,6 +704,7 @@ export async function listConversations(db: ChatDb, userId: string, conversation
     `WITH me AS (SELECT created_at FROM core_schema.users WHERE id = $1),
      mine AS (
        SELECT c.id, c.kind, c.title, c.created_at, c.last_message_at, c.avatar_attachment_id, c.avatar_version,
+              ${COMPANY_WIDE('c')} AS company_wide,
               to_jsonb(c)->'group_settings' AS group_settings,
               m.role, ${M_MUTED_NOW} AS muted, CASE WHEN ${M_MUTED_NOW} THEN ${M_MUTED_UNTIL} END AS muted_until,
               ${M_PINNED_AT} AS pinned_at, ${M_MARKED_UNREAD} AS marked_unread, ${M_HIDDEN_AT} AS hidden_at, m.cleared_at,
@@ -701,6 +714,7 @@ export async function listConversations(db: ChatDb, userId: string, conversation
         WHERE c.kind <> 'company'
        UNION ALL
        SELECT c.id, c.kind, c.title, c.created_at, c.last_message_at, c.avatar_attachment_id, c.avatar_version,
+              false,
               NULL::jsonb,
               NULL::varchar, ${M_MUTED_NOW}, CASE WHEN ${M_MUTED_NOW} THEN ${M_MUTED_UNTIL} END,
               ${M_PINNED_AT}, ${M_MARKED_UNREAD}, ${M_HIDDEN_AT}, m.cleared_at,
@@ -712,7 +726,7 @@ export async function listConversations(db: ChatDb, userId: string, conversation
      SELECT mine.id, mine.kind, mine.title, mine.created_at,
             CASE WHEN mine.cleared_at IS NOT NULL AND mine.last_message_at <= mine.cleared_at THEN NULL
                  ELSE mine.last_message_at END AS last_message_at,
-            mine.avatar_attachment_id, mine.avatar_version, mine.group_settings, mine.role, mine.muted, mine.muted_until, mine.pinned_at, mine.marked_unread,
+            mine.avatar_attachment_id, mine.avatar_version, mine.company_wide, mine.group_settings, mine.role, mine.muted, mine.muted_until, mine.pinned_at, mine.marked_unread,
             members.ids AS member_ids,
             CASE WHEN mine.kind = 'company'
                  THEN (SELECT count(*) FROM core_schema.users u WHERE ${ACTIVE_USER})
@@ -749,7 +763,7 @@ export async function listConversations(db: ChatDb, userId: string, conversation
        ) last ON true
       WHERE ($2::uuid IS NULL OR mine.id = $2::uuid)
         AND ($2::uuid IS NOT NULL OR mine.hidden_at IS NULL OR last.created_at > mine.hidden_at)
-      ORDER BY (mine.pinned_at IS NOT NULL) DESC, (mine.kind = 'company') DESC, mine.pinned_at DESC NULLS LAST,
+      ORDER BY (mine.pinned_at IS NOT NULL) DESC, (mine.kind = 'company' OR mine.company_wide) DESC, mine.pinned_at DESC NULLS LAST,
                GREATEST(COALESCE(mine.last_message_at, mine.created_at), mine.cleared_at) DESC, mine.id`,
     [userId, conversationId ?? null],
   );
@@ -791,6 +805,7 @@ function conversationView(row: ListRow, userId: string): ChatConversationView {
     lastMessageAt: isoOrNull(row.last_message_at),
     createdAt: iso(row.created_at),
     avatarVersion: (row.kind === 'group' || row.kind === 'company') && row.avatar_attachment_id ? (row.avatar_version ?? null) : null,
+    companyWide: row.kind === 'group' && row.company_wide === true,
     ...(row.kind === 'group' ? { groupSettings: mergeGroupSettings(row.group_settings) } : {}),
   };
 }
@@ -1099,20 +1114,25 @@ export interface StorageFeatures {
   readonly hasLink: boolean;
   /** Cột `messages.reply_to_attachment_id` (migration 0069): lưu được ảnh/tệp cụ thể mà tin trả lời trích. */
   readonly replyAttachment: boolean;
+  /** Cột `attachments.content_sha256` (migration 0086): khử trùng tệp theo nội dung. */
+  readonly contentHash: boolean;
 }
 
 export async function storageFeatures(db: ChatDb): Promise<StorageFeatures> {
-  const result = await db.query<{ keys: boolean; has_link: boolean; reply_attachment: boolean }>(
+  const result = await db.query<{ keys: boolean; has_link: boolean; reply_attachment: boolean; content_hash: boolean }>(
     `SELECT to_regclass('chat_schema.message_client_keys') IS NOT NULL AS keys,
             EXISTS (SELECT 1 FROM information_schema.columns
                      WHERE table_schema = 'chat_schema' AND table_name = 'messages' AND column_name = 'has_link') AS has_link,
             EXISTS (SELECT 1 FROM information_schema.columns
-                     WHERE table_schema = 'chat_schema' AND table_name = 'messages' AND column_name = 'reply_to_attachment_id') AS reply_attachment`,
+                     WHERE table_schema = 'chat_schema' AND table_name = 'messages' AND column_name = 'reply_to_attachment_id') AS reply_attachment,
+            EXISTS (SELECT 1 FROM information_schema.columns
+                     WHERE table_schema = 'chat_schema' AND table_name = 'attachments' AND column_name = 'content_sha256') AS content_hash`,
   );
   return {
     clientKeys: Boolean(result.rows[0]?.keys),
     hasLink: Boolean(result.rows[0]?.has_link),
     replyAttachment: Boolean(result.rows[0]?.reply_attachment),
+    contentHash: Boolean(result.rows[0]?.content_hash),
   };
 }
 
@@ -1273,7 +1293,7 @@ export async function recallMessage(db: ChatDb, id: string, withHasLink = false)
     `DELETE FROM chat_schema.attachments WHERE message_id = $1 RETURNING storage_key`,
     [id],
   );
-  return removed.rows.map((row) => row.storage_key);
+  return releasableKeys(db, removed.rows.map((row) => row.storage_key));
 }
 
 export async function setReaction(db: ChatDb, messageId: string, userId: string, reaction: ChatReaction | null): Promise<void> {
@@ -1434,7 +1454,86 @@ export async function takeStaleUploads(db: ChatDb, uploadedBy: string, olderThan
       RETURNING storage_key`,
     [uploadedBy, olderThanHours],
   );
-  return result.rows.map((row) => row.storage_key);
+  return releasableKeys(db, result.rows.map((row) => row.storage_key));
+}
+
+/* ------------------------- Khử trùng tệp theo nội dung ------------------------- */
+
+/**
+ * Trong các khoá vừa bị gỡ khỏi bản ghi, những khoá KHÔNG còn bản ghi nào trỏ tới (được xoá khỏi kho). Một object có thể dùng chung
+ * cho nhiều bản ghi (khử trùng, chuyển tiếp), nên mọi chỗ xoá object của chat phải lọc qua đây. Gọi trong cùng giao dịch ngay sau lệnh
+ * xoá/đổi khoá: khi đã không còn bản ghi nào trỏ tới thì không bản ghi nào trỏ lại được nữa (muốn dùng chung phải khoá được một bản ghi
+ * đang trỏ tới khoá đó), nên kết quả không bị lỗi thời.
+ */
+export async function releasableKeys(db: ChatDb, keys: readonly string[]): Promise<string[]> {
+  const unique = [...new Set(keys)];
+  if (unique.length === 0) return [];
+  const result = await db.query<{ key: string }>(
+    `SELECT k AS key FROM unnest($1::text[]) AS k
+      WHERE NOT EXISTS (SELECT 1 FROM chat_schema.attachments a WHERE a.storage_key = k)`,
+    [unique],
+  );
+  return result.rows.map((row) => row.key);
+}
+
+/** Object đã có trong tenant cùng nội dung (hash + dung lượng) với tệp vừa tải, khoá dòng (FOR SHARE) để không bị xoá giữa chừng. */
+export async function findDuplicateObject(
+  db: ChatDb,
+  input: { readonly sha256: string; readonly sizeBytes: number; readonly excludeKey: string },
+): Promise<string | null> {
+  const result = await db.query<{ storage_key: string }>(
+    `SELECT storage_key FROM chat_schema.attachments
+      WHERE content_sha256 = $1 AND size_bytes = $2 AND storage_key <> $3 AND completed_at IS NOT NULL
+      ORDER BY created_at, id
+      LIMIT 1
+      FOR SHARE`,
+    [input.sha256, input.sizeBytes, input.excludeKey],
+  );
+  return result.rows[0]?.storage_key ?? null;
+}
+
+/**
+ * Trỏ mọi bản ghi đang dùng `fromKey` (bản tải lên và các bản chuyển tiếp của nó) sang object trùng `toKey`; trả `fromKey` nếu không
+ * còn bản ghi nào trỏ tới (xoá khỏi kho sau giao dịch), không thì mảng rỗng.
+ */
+export async function repointObject(
+  db: ChatDb,
+  input: { readonly fromKey: string; readonly toKey: string; readonly sha256: string },
+): Promise<string[]> {
+  await db.query(`UPDATE chat_schema.attachments SET storage_key = $2, content_sha256 = $3 WHERE storage_key = $1`, [
+    input.fromKey,
+    input.toKey,
+    input.sha256,
+  ]);
+  return releasableKeys(db, [input.fromKey]);
+}
+
+/** Ghi hash cho mọi bản ghi dùng object này (không có bản trùng: lưu để lần sau so). */
+export async function setContentHash(db: ChatDb, storageKey: string, sha256: string): Promise<void> {
+  await db.query(`UPDATE chat_schema.attachments SET content_sha256 = $2 WHERE storage_key = $1 AND content_sha256 IS NULL`, [storageKey, sha256]);
+}
+
+/**
+ * Chuyển tiếp: bản ghi mới (cuộc đích, người chuyển) dùng chung object của tệp gốc, không sao chép trong kho (cần migration 0086: `storage_key`
+ * hết UNIQUE). Khoá dòng gốc (FOR SHARE) để thu hồi tin gốc cùng lúc phải đợi và thấy bản ghi mới khi đếm tham chiếu. Trả `false` khi tệp gốc
+ * không còn.
+ */
+export async function shareAttachment(
+  db: ChatDb,
+  input: { readonly sourceId: string; readonly id: string; readonly conversationId: string; readonly uploadedBy: string },
+): Promise<boolean> {
+  const source = await db.query<{ id: string }>(
+    `SELECT id FROM chat_schema.attachments WHERE id = $1 AND completed_at IS NOT NULL FOR SHARE`,
+    [input.sourceId],
+  );
+  if (!source.rows[0]) return false;
+  await db.query(
+    `INSERT INTO chat_schema.attachments (id, conversation_id, uploaded_by, file_name, content_type, size_bytes, storage_key, is_image, completed_at, content_sha256)
+     SELECT $2, $3, $4, file_name, content_type, size_bytes, storage_key, is_image, now(), content_sha256
+       FROM chat_schema.attachments WHERE id = $1`,
+    [input.sourceId, input.id, input.conversationId, input.uploadedBy],
+  );
+  return true;
 }
 
 /* ------------------------------- Mục chia sẻ ------------------------------- */

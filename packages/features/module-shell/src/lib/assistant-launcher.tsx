@@ -6,7 +6,7 @@ import {
   type AssistantAsk,
   type AssistantScreenStatus,
 } from '@enterprise-platform/contracts-assistant';
-import { AppIcon, authFetch, useRealtimeEvent } from '@enterprise-platform/shared-ui';
+import { AppIcon, AssistantAvatar, authFetch, useAssistantIdentity, useRealtimeEvent } from '@enterprise-platform/shared-ui';
 import { useGlobalContextMenu } from '@enterprise-platform/shared-ui/context-menu';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styles from './assistant-launcher.module.scss';
@@ -103,6 +103,8 @@ const newRunId = () =>
 export function AssistantLauncher({ className, hideButton = false }: AssistantLauncherProps) {
   const [enabled, setEnabled] = useState(false);
   const [open, setOpen] = useState(false);
+  // Tên + ảnh của Trợ lý AI do công ty đặt (mặc định "ERP AI" + icon chung).
+  const assistant = useAssistantIdentity();
   const [mounted, setMounted] = useState(false);
   const [hudState, setHudState] = useState<ScreenHudState | null>(null);
   const [hudOutcome, setHudOutcome] = useState<AssistantScreenStatus | null>(null);
@@ -352,22 +354,26 @@ export function AssistantLauncher({ className, hideButton = false }: AssistantLa
         <button
           type="button"
           className={[styles.button, className, open ? styles.buttonActive : ''].filter(Boolean).join(' ')}
-          aria-label="Trợ lý Savina (Ctrl+/)"
-          title="Trợ lý Savina (Ctrl+/)"
+          aria-label={`${assistant.name} (Ctrl+/)`}
+          title={`${assistant.name} (Ctrl+/)`}
           aria-expanded={open}
           aria-controls="savina-assistant-panel"
           data-page-agent-ignore="true"
           data-browser-use-ignore="true"
           onClick={toggle}
         >
-          <AppIcon slot="header.assistant" fallback={AssistantFallback} className={styles.icon} />
+          <AssistantAvatar
+            src={assistant.avatarUrl}
+            size={20}
+            fallback={<AppIcon slot="header.assistant" fallback={AssistantFallback} className={styles.icon} />}
+          />
         </button>
       )}
       {mounted ? (
         <aside
           id="savina-assistant-panel"
           className={styles.panel}
-          aria-label="Trợ lý Savina"
+          aria-label={assistant.name}
           data-page-agent-ignore="true"
           data-browser-use-ignore="true"
           hidden={!open}
@@ -375,7 +381,7 @@ export function AssistantLauncher({ className, hideButton = false }: AssistantLa
           <iframe
             ref={frameRef}
             className={styles.frame}
-            title="Trợ lý Savina"
+            title={assistant.name}
             src={frameSrc}
           />
         </aside>
@@ -383,7 +389,7 @@ export function AssistantLauncher({ className, hideButton = false }: AssistantLa
       <ScreenAgentHud
         state={hudState}
         outcome={hudOutcome}
-        icon={<AppIcon slot="header.assistant" fallback={AssistantFallback} />}
+        icon={<AssistantAvatar src={assistant.avatarUrl} size={18} fallback={<AppIcon slot="header.assistant" fallback={AssistantFallback} />} />}
         onStop={handleStopScreenRun}
         onOpenChat={handleOpenChatFromHud}
         onConfirmDecision={handleConfirmDecision}

@@ -3,13 +3,16 @@
 import {
   QUOTE_ADJUSTMENT_MODE_LABELS,
   QUOTE_CODE_PATTERN_HELP,
+  QUOTE_PRICE_HISTORY_VISIBILITIES,
+  QUOTE_PRICE_HISTORY_VISIBILITY_LABELS,
   type QuoteAdjustmentMode,
   type QuoteCodeSettings,
+  type QuotePriceHistoryVisibility,
   type QuoteTemplate,
   type QuoteType,
 } from '@enterprise-platform/contracts-crm';
 import { toast, VnNumberInput } from '@enterprise-platform/shared-ui';
-import { FileStack, Hash, LayoutTemplate, ListPlus, Pencil, Plus, Star } from 'lucide-react';
+import { FileStack, Hash, History, LayoutTemplate, ListPlus, Pencil, Plus, Star } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CrmDialog, Field, StatusPill } from '../components/crm-ui';
 import {
@@ -19,7 +22,9 @@ import {
   listQuoteTemplates,
   listQuoteTypes,
   loadQuoteCodeSettings,
+  loadQuotePriceHistorySettings,
   saveQuoteCodeSettings,
+  saveQuotePriceHistorySettings,
   updateQuoteTemplate,
   updateQuoteType,
 } from '../crm-api';
@@ -55,15 +60,16 @@ import {
 import { ActiveSwitch, SettingsFormCard, SettingsHeader, SwitchField, useSettingsGuard } from './settings-kit';
 import local from './settings.module.scss';
 
-type Section = 'templates' | 'types' | 'code';
+type Section = 'templates' | 'types' | 'code' | 'prices';
 
 const SECTIONS: readonly { id: Section; label: string }[] = [
   { id: 'templates', label: 'Mẫu báo giá' },
   { id: 'types', label: 'Loại báo giá' },
   { id: 'code', label: 'Mã báo giá' },
+  { id: 'prices', label: 'Gợi ý giá' },
 ];
 
-/** Mẫu báo giá, loại báo giá, mã báo giá. Cột của bảng dòng hàng và trường in kèm làm thẳng trong từng báo giá, không cấu hình ở đây. Chỉ nằm trong Cấu hình (`crm.manage`); server kiểm quyền lại. */
+/** Mẫu báo giá, loại báo giá, mã báo giá, gợi ý giá. Cột của bảng dòng hàng và trường in kèm làm thẳng trong từng báo giá, không cấu hình ở đây. Chỉ nằm trong Cấu hình (`crm.manage`); server kiểm quyền lại. */
 export function QuoteFormSettings() {
   const [section, setSection] = useState<Section>('templates');
   const guard = useSettingsGuard();
@@ -76,8 +82,10 @@ export function QuoteFormSettings() {
           <QuoteTemplates />
         ) : section === 'types' ? (
           <QuoteTypes />
-        ) : (
+        ) : section === 'code' ? (
           <QuoteCodePanel />
+        ) : (
+          <PriceHistorySettingsPanel />
         )}
       </div>
     </>
@@ -584,6 +592,77 @@ function QuoteCodePanel() {
         <div className={local.previewRow}>
           Mã sinh ra nếu tạo ngay (chỉ xem, chưa chiếm số): <span className={local.codePreview}>{settings.next}</span>
         </div>
+      </FormSection>
+    </SettingsFormCard>
+  );
+}
+
+// --- Gợi ý giá -----------------------------------------------------------------------------
+
+const PRICE_VISIBILITY_HELP: Readonly<Record<QuotePriceHistoryVisibility, string>> = {
+  FULL: 'Nhân viên thấy giá đã chốt với mọi khách, kèm mã chứng từ, tên khách và người phụ trách.',
+  ANONYMOUS: 'Nhân viên thấy giá, số lượng và ngày chốt, không thấy mã chứng từ, tên khách, người phụ trách.',
+  OFF: 'Nhân viên chỉ thấy giá gần đây với chính khách của báo giá đang lập.',
+};
+const priceVisibilityOptions = QUOTE_PRICE_HISTORY_VISIBILITIES.map((value) => ({ value, label: QUOTE_PRICE_HISTORY_VISIBILITY_LABELS[value] }));
+
+function PriceHistorySettingsPanel() {
+  const [saved, setSaved] = useState<QuotePriceHistoryVisibility>();
+  const [value, setValue] = useState<QuotePriceHistoryVisibility>();
+  const [loadError, setLoadError] = useState<string>();
+  const [attempt, setAttempt] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
+
+  useEffect(() => {
+    setLoadError(undefined);
+    loadQuotePriceHistorySettings()
+      .then((settings) => {
+        setSaved(settings.systemVisibility);
+        setValue(settings.systemVisibility);
+      })
+      .catch((cause) => setLoadError(errorMessage(cause, 'Không tải được cấu hình gợi ý giá.')));
+  }, [attempt]);
+
+  if (!saved || !value) {
+    return (
+      <Card title="Gợi ý giá" icon={<History size={16} aria-hidden />}>
+        {loadError ? <ErrorState compact message={loadError} onRetry={() => setAttempt((current) => current + 1)} /> : <LoadingState lines={3} />}
+      </Card>
+    );
+  }
+
+  async function save(systemVisibility: QuotePriceHistoryVisibility) {
+    setSaving(true);
+    setError(undefined);
+    try {
+      setSaved((await saveQuotePriceHistorySettings({ systemVisibility })).systemVisibility);
+      toast.success('Đã lưu cấu hình gợi ý giá.');
+    } catch (cause) {
+      setError(errorMessage(cause, 'Không lưu được cấu hình gợi ý giá.'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <SettingsFormCard
+      title="Gợi ý giá"
+      icon={<History size={16} aria-hidden />}
+      dirty={value !== saved}
+      saving={saving}
+      error={error}
+      onSubmit={() => void save(value)}
+      onReset={() => {
+        setValue(saved);
+        setError(undefined);
+      }}
+    >
+      <FormSection title="Giá đã chốt gần nhất trên hệ thống">
+        <FieldGroup label="Mức hiển thị khi lập báo giá">
+          <ChipGroup<QuotePriceHistoryVisibility> aria-label="Mức hiển thị khi lập báo giá" options={priceVisibilityOptions} value={value} onChange={setValue} />
+        </FieldGroup>
+        <p className={styles.muted}>{PRICE_VISIBILITY_HELP[value]}</p>
       </FormSection>
     </SettingsFormCard>
   );

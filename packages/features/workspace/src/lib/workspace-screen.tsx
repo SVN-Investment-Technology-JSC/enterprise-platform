@@ -567,7 +567,10 @@ export function WorkspaceScreen() {
           )}
         </>
       ) : view === 'reports' && !provisioning ? (
-        <ReportsHub onOpenItem={(projectId, workItemId) => openInProject(projectId, `work-item/${workItemId}`)} />
+        <ReportsHub
+          onOpenItem={(projectId, workItemId) => openInProject(projectId, `work-item/${workItemId}`)}
+          canExport={status?.capabilities?.canExportReports !== false}
+        />
       ) : view === 'settings' && !provisioning ? (
         <ModuleSettingsView
           sections={SETTINGS_SECTIONS}

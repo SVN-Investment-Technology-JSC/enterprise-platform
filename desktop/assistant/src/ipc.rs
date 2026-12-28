@@ -33,6 +33,8 @@ pub enum UiCommand {
     CancelLink,
     Unlink,
     OpenWeb,
+    /// Mục "Email cá nhân" trong Cài đặt › Tài khoản: mở trang Tài khoản của tôi (`/account`) trên trình duyệt (email cá nhân, đổi mật khẩu).
+    OpenAccount,
     /// Nút Đóng (X) của bộ ba nút cửa sổ: ẩn cửa sổ vào khay, app vẫn chạy (Esc không còn gửi lệnh này).
     Collapse,
     /// Chọn tab trên thanh tab: Thông báo / Chat nội bộ / Chat công việc.
@@ -143,6 +145,7 @@ pub fn parse_ui_command(text: &str) -> Option<UiCommand> {
         "cancelLink" => UiCommand::CancelLink,
         "unlink" => UiCommand::Unlink,
         "openWeb" => UiCommand::OpenWeb,
+        "openAccount" => UiCommand::OpenAccount,
         "close" | "collapse" => UiCommand::Collapse,
         "tab" => UiCommand::Tab(Tab::parse(value.get("tab")?.as_str()?)?),
         "pin" => UiCommand::Pin(value.get("pinned")?.as_bool()?),
@@ -279,7 +282,7 @@ mod tests {
         assert_eq!(parse_ui_command(r#"{"cmd":"settings","open":false}"#), Some(UiCommand::Settings(false)));
         for (text, command) in [
             ("toggleMaximize", UiCommand::ToggleMaximize), ("toggleLarge", UiCommand::ToggleMaximize), ("dragStart", UiCommand::DragStart), ("chatRetry", UiCommand::ChatRetry),
-            ("installWebView", UiCommand::InstallWebView), ("openInBrowser", UiCommand::OpenInBrowser),
+            ("installWebView", UiCommand::InstallWebView), ("openInBrowser", UiCommand::OpenInBrowser), ("openAccount", UiCommand::OpenAccount),
             ("createShortcut", UiCommand::CreateShortcut), ("quit", UiCommand::Quit), ("collapse", UiCommand::Collapse),
             ("checkUpdate", UiCommand::CheckUpdate), ("dismissUpdated", UiCommand::DismissUpdated), ("closeCase", UiCommand::CloseCase),
         ] {

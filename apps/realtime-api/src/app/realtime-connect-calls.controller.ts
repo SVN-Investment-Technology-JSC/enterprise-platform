@@ -29,7 +29,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { CONNECT_CUSTOMER_TOKEN_TTL_SECONDS, RealtimeCalls, type CallEmitter, type ConnectCustomerCaller } from './realtime-calls';
+import { CONNECT_CUSTOMER_TOKEN_TTL_SECONDS, connectCustomerName, RealtimeCalls, type CallEmitter, type ConnectCustomerCaller } from './realtime-calls';
 import { CALL_CLIENT_EVENTS_MAX_BYTES } from './realtime-call-telemetry';
 import { RealtimeConnect } from './realtime-connect';
 import { readJsonBody } from './realtime-http-body';
@@ -48,7 +48,7 @@ function unauthorized(): UnauthorizedException {
 }
 
 /**
- * Cuộc gọi của KHÁCH SVN Connect bằng REST (`/api/connect/v1/calls`, gateway chuyển tới realtime-api; hợp đồng `ERP-local/connect-goi-hop-dong.md`). Cùng logic
+ * Cuộc gọi của KHÁCH ERP Connect bằng REST (`/api/connect/v1/calls`, gateway chuyển tới realtime-api; hợp đồng `ERP-local/connect-goi-hop-dong.md`). Cùng logic
  * với socket khách (`connect.call.invite`, `call.accept`...). Xác thực: thẻ `cx1` (Bearer cho app, cookie `ep_connect` cho web) + phiên còn sống ở api. Web dùng cookie
  * thì BẮT BUỘC có `Origin` được phép (chặn trang lạ bấm hộ; `sendBeacon` vẫn gửi Origin). Khách chỉ chạm được cuộc gọi của CHÍNH mình.
  */
@@ -100,6 +100,44 @@ export class RealtimeConnectCallsController {
       return await this.calls.customerRinging(customer);
     } catch {
       return { items: [] };
+    }
+  }
+
+  /**
+   * KHÁCH vào phòng họp của cuộc họp gắn hội thoại Connect (mẫu màn 14): `meetingId` = id cuộc họp Connect. Thành công: trạng thái phòng (bản của khách) + thẻ LiveKit
+   * của đúng phòng đó. Phòng chưa có nhân viên: `{ ok: false, error: 'not_started' }` (giao diện chờ rồi gọi lại). Rời/nhịp tim/xin lại thẻ: `:callId/end|heartbeat|token`.
+   */
+  @Post('meetings/:meetingId/join')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async joinMeeting(@Req() request: Request, @Param('meetingId') meetingId: string): Promise<CallStartResponse> {
+    const customer = await this.customer(request, true);
+    if (!liveKitConfig(process.env) || !this.calls.connectEnabled) return failure('not_supported', 'Tính năng họp chưa được bật.');
+    let ack: CallAck;
+    try {
+      ack = await this.calls.joinMeetingAsCustomer(customer, null, { meetingId }, this.emitter());
+    } catch {
+      return failure('unavailable', 'Chưa vào được phòng họp, vui lòng thử lại.');
+    }
+    if (!ack.ok) return ack;
+    try {
+      return { ok: true, call: ack.call, token: await this.issueToken(customer, ack.call, 'meeting') };
+    } catch {
+      return failure('unavailable', 'Đã vào phòng nhưng chưa lấy được thẻ, vui lòng thử lại.');
+    }
+  }
+
+  /** "👥 Thêm người" của KHÁCH: `{ userIds?, customerIds? }` (người của chính hội thoại; công ty phải bật cho khách thêm người). Kết quả như socket `call.add`. */
+  @Post(':callId/add')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async add(@Req() request: Request, @Param('callId') callId: string, @Body() body: unknown): Promise<CallAck> {
+    const customer = await this.customer(request, true);
+    const value = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
+    try {
+      return await this.calls.customerAdd(customer, { callId, userIds: value['userIds'], customerIds: value['customerIds'] }, this.emitter());
+    } catch {
+      return failure('unavailable', 'Chưa mời thêm được, vui lòng thử lại.');
     }
   }
 
@@ -202,14 +240,15 @@ export class RealtimeConnectCallsController {
     return gateway ? gateway.callEmitter() : { user: async () => undefined };
   }
 
-  private async issueToken(customer: ConnectCustomerCaller, call: CallState, via: 'start' | 'accept' | 'token'): Promise<CallTokenResponse> {
+  private async issueToken(customer: ConnectCustomerCaller, call: CallState, via: 'start' | 'accept' | 'token' | 'meeting'): Promise<CallTokenResponse> {
     const config = liveKitConfig(process.env);
     if (!config) throw new ServiceUnavailableException('Tính năng gọi chưa được cấu hình.');
     const roomName = callRoomName(customer.tenantId, call.callId);
     const token = await createCallToken(config, {
       roomName,
       identity: customer.customerId,
-      name: call.connect?.customerName || 'Khách',
+      // Tên trong phòng = tên khách (cuộc nhóm/phòng họp: tên của CHÍNH khách này, không phải khách chính của cuộc).
+      name: connectCustomerName(call, customer.customerId),
       ttlSeconds: Math.min(callTokenTtlSeconds(process.env), CONNECT_CUSTOMER_TOKEN_TTL_SECONDS),
       external: true,
     });

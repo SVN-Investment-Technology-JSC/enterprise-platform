@@ -170,7 +170,7 @@ export class StorageSettingsService {
     for (const item of batch) {
       const label = item.key.split('/').pop() ?? item.key;
       try {
-        const { sizeBytes } = await this.storages.copy(
+        const { sizeBytes, sameObject } = await this.storages.copy(
           actor.tenantId,
           { key: item.key, location: 'platform' },
           { key: item.key, location: 'external' },
@@ -181,7 +181,7 @@ export class StorageSettingsService {
         }
         if (!(await this.store.storage.markExternal(actor.tenantId, item.versionId))) continue;
         moved += 1;
-        if (removePlatformCopy) {
+        if (removePlatformCopy && !sameObject) {
           const platform = await this.storages.at(actor.tenantId, 'platform');
           const { failed } = await platform.deleteObjects([item.key]).catch(() => ({ failed: [item.key] }));
           if (failed.length > 0) this.logger.warn(`Không xoá được bản ở kho của nền tảng: ${item.key}`);

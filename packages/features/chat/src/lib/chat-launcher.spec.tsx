@@ -40,9 +40,9 @@ describe('ChatLauncher', () => {
   it('có hồ sơ nhưng danh sách trò chuyện, danh bạ, trạng thái trả dữ liệu lạ thì nút chat vẫn hiện', async () => {
     mockFetch({ '/profile': { userId: ME, fullName: 'Hồ Thọ', email: 'tho@test.local', avatarVersion: null } }, { unexpected: true });
     render(<ChatLauncher />);
-    expect(await screen.findByRole('button', { name: 'Mở chat nội bộ' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Mở chat' })).toBeTruthy();
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(screen.getByRole('button', { name: 'Mở chat nội bộ' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Mở chat' })).toBeTruthy();
     expect(consoleError).not.toHaveBeenCalled();
   });
   describe('kéo thả nút', () => {
@@ -71,7 +71,7 @@ describe('ChatLauncher', () => {
     it('kéo sang chỗ khác thì đổi vị trí, nhớ lại và không mở khung chat', async () => {
       mockFetch(profile, { unexpected: true });
       render(<ChatLauncher />);
-      const button = await screen.findByRole('button', { name: 'Mở chat nội bộ' });
+      const button = await screen.findByRole('button', { name: 'Mở chat' });
       fireEvent.pointerDown(button, { clientX: 920, clientY: 620, button: 0, pointerId: 1 });
       fireEvent.pointerMove(button, { clientX: 520, clientY: 320, pointerId: 1 });
       fireEvent.pointerUp(button, { clientX: 520, clientY: 320, pointerId: 1 });
@@ -85,7 +85,7 @@ describe('ChatLauncher', () => {
     it('chỉ bấm (không kéo) thì mở khung chat và giữ nguyên vị trí', async () => {
       mockFetch(profile, { unexpected: true });
       render(<ChatLauncher />);
-      const button = await screen.findByRole('button', { name: 'Mở chat nội bộ' });
+      const button = await screen.findByRole('button', { name: 'Mở chat' });
       fireEvent.pointerDown(button, { clientX: 920, clientY: 620, button: 0, pointerId: 1 });
       fireEvent.pointerUp(button, { clientX: 921, clientY: 620, pointerId: 1 });
       fireEvent.click(button);
@@ -97,7 +97,7 @@ describe('ChatLauncher', () => {
       window.localStorage.setItem(LAUNCHER_POSITION_KEY, JSON.stringify({ left: 200, top: 150 }));
       mockFetch(profile, { unexpected: true });
       render(<ChatLauncher />);
-      const button = await screen.findByRole('button', { name: /Mở chat nội bộ/ });
+      const button = await screen.findByRole('button', { name: /Mở chat/ });
       await waitFor(() => expect((button as HTMLElement).style.left).toBe('200px'));
       fireEvent.doubleClick(button);
       await waitFor(() => expect((button as HTMLElement).style.left).toBe(''));

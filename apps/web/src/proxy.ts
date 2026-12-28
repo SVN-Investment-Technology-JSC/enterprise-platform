@@ -10,7 +10,7 @@ export function isGuestMeetingLink(pathname: string, search: URLSearchParams): b
   return MEETING_GUEST_PATH.test(pathname) && UUID.test(search.get('org') ?? '');
 }
 
-/** Host cổng khách (SVN Connect), cấu hình bằng CONNECT_PORTAL_HOST (vd. connect.svndts.com); không đặt thì cổng khách tắt hoàn toàn. */
+/** Host cổng khách (ERP Connect), cấu hình bằng CONNECT_PORTAL_HOST (vd. connect.svndts.com); không đặt thì cổng khách tắt hoàn toàn. */
 function portalHost(): string | undefined {
   const value = process.env.CONNECT_PORTAL_HOST?.trim().toLowerCase();
   return value || undefined;

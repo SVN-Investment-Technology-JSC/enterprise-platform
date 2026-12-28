@@ -205,7 +205,7 @@ function StatStrip({ data }: { data: MaintenanceOverviewData }) {
     const mine = open.filter((item) => isAssignedTo(item, me));
     const soonSchedules = upcomingSchedules(workspace.schedules);
     const soonOccurrences = open.filter((item) => isDueWithinSevenDays(item) && !isOverdueOccurrence(item));
-    return { late, lateIncidents, incidents, mine, soonSchedules, soonOccurrences, highIncidents: incidents.filter((item) => item.priority === 'High').length, mineLate: mine.filter((item) => isOverdueOccurrence(item)).length };
+    return { late, lateIncidents, incidents, mine, soonSchedules, soonOccurrences, highIncidents: incidents.filter((item) => item.priority === 'High' || item.priority === 'Emergency').length, mineLate: mine.filter((item) => isOverdueOccurrence(item)).length };
   }, [workspace, me]);
   const period = useMemo(() => periodStats(workspace.occurrences, new Date(), 30), [workspace.occurrences]);
   const soonCount = stats.soonSchedules.length + stats.soonOccurrences.length;
@@ -294,7 +294,7 @@ function WorkRow(props: {
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="break-words text-sm font-semibold text-slate-900">{item.title}</span>
             {item.kind === 'incident' ? <Pill tone="red">Sự cố</Pill> : null}
-            {item.priority === 'High' ? <PriorityPill priority="High" /> : null}
+            {item.priority === 'High' || item.priority === 'Emergency' ? <PriorityPill priority={item.priority} /> : null}
             {NOTABLE_STATUS.has(item.status) ? <StatusPill status={item.status} /> : null}
           </span>
           <span className="break-words text-xs leading-snug text-slate-500">{meta.join(' · ')}</span>

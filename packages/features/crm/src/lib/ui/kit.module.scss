@@ -1774,3 +1774,9 @@ button.stat {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+// Cột tay nắm kéo thả: bỏ lề trong (đè luật `!important` của `.table`) để tay nắm 28px vừa cột 36px.
+.table :global(.ant-table-thead > tr) > th.handleCell,
+.table :global(.ant-table-tbody > tr) > td.handleCell {
+  padding: 0 !important;
+}

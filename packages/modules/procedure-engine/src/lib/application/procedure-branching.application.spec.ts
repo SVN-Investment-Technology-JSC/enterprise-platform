@@ -682,21 +682,76 @@ describe('Rẽ nhánh — sửa quy trình và hồ sơ cũ', () => {
     expect(currentKey(moved)).toBe('DUYET_TP');
   });
 
-  it('không xoá được bước khi còn hồ sơ đang chạy dùng nó', async () => {
+  it('xoá bước khi còn hồ sơ đang chạy: hồ sơ cũ đi hết bước cũ, hồ sơ mới theo phiên bản mới', async () => {
     const { application } = setup();
-    const definition = await publish(application, quoteInput());
-    await application.startInstance(sales, { workspaceLink: TEST_WORKSPACE_LINK,
-      definitionId: definition.id,
-      title: 'Đang chạy',
-      idempotencyKey: 'start-block-delete',
+    const input: CreateProcedureDefinitionRequest = {
+      code: 'XOA-BUOC',
+      name: 'Xoá bước',
+      kind: 'process',
+      category: 'ops',
+      steps: [
+        stepInput('B1', 1, 'Bước 1', [assign('S', sales.userId)]),
+        stepInput('B2', 2, 'Bước 2', [assign('A', headOfSales.userId)]),
+        stepInput('B3', 3, 'Bước 3', [assign('R', sales.userId)]),
+      ],
+    };
+    const definition = await publish(application, input);
+    expect(definition.versionNumber).toBe(1);
+    const start = (key: string) =>
+      application.startInstance(sales, {
+        workspaceLink: TEST_WORKSPACE_LINK,
+        definitionId: definition.id,
+        title: key,
+        idempotencyKey: key,
+      });
+    const old = await start('start-v1');
+
+    await application.reviseDefinition(designer, definition.id);
+    await application.updateDefinition(designer, definition.id, {
+      steps: input.steps.filter((step) => step.key !== 'B2'),
+    });
+    const republished = await application.publishDefinition(designer, definition.id);
+    expect(republished.versionNumber).toBe(2);
+
+    const oldSecond = await application.applyAction(sales, old.id, { action: 'complete', idempotencyKey: 'v1-1' });
+    expect(currentKey(oldSecond)).toBe('B2');
+    expect(oldSecond.definitionVersion).toBe(1);
+    const oldThird = await application.applyAction(headOfSales, old.id, { action: 'approve', idempotencyKey: 'v1-2' });
+    expect(currentKey(oldThird)).toBe('B3');
+
+    const fresh = await start('start-v2');
+    expect(fresh.definitionVersion).toBe(2);
+    const freshSecond = await application.applyAction(sales, fresh.id, { action: 'complete', idempotencyKey: 'v2-1' });
+    expect(currentKey(freshSecond)).toBe('B3');
+  });
+
+  it('xoá bước mà điều kiện rẽ nhánh đang dùng: lưu nháp được, công bố báo lỗi rõ', async () => {
+    const { application } = setup();
+    const definition = await publish(application, {
+      ...quoteInput(),
+      steps: [
+        stepInput('YEU_CAU', 1, 'Yêu cầu', [assign('S', sales.userId)], {
+          attributes: [{ id: '', code: 'gia_tri', name: 'Giá trị', type: 'money', required: false }],
+        }),
+        ...quoteInput().steps.map((step) => ({ ...step, order: step.order + 1 })),
+      ],
+      gateways: quoteInput().gateways?.map((gateway) => ({
+        ...gateway,
+        branches: gateway.branches.map((branch) => ({
+          ...branch,
+          condition: branch.condition && {
+            ...branch.condition,
+            rules: branch.condition.rules.map((rule) => ({
+              ...rule,
+              attribute: { scope: 'step' as const, stepId: 'YEU_CAU', code: 'gia_tri' },
+            })),
+          },
+        })),
+      })) as ProcedureGatewayDefinition[],
     });
     await application.reviseDefinition(designer, definition.id);
-    const input = quoteInput();
-    await expect(
-      application.updateDefinition(designer, definition.id, {
-        steps: input.steps.filter((step) => step.key !== 'DUYET_HDQT'),
-      }),
-    ).rejects.toThrow(/đang chạy/);
+    await application.updateDefinition(designer, definition.id, { steps: quoteInput().steps });
+    await expect(application.publishDefinition(designer, definition.id)).rejects.toThrow(/gia_tri.*không tồn tại/);
   });
 
   it('quy trình tuyến tính giữ nguyên hành vi', async () => {

@@ -1,10 +1,11 @@
-import type { ReportDocument } from '@enterprise-platform/contracts-workspace';
+import { reportSections, type ReportDocument } from '@enterprise-platform/contracts-workspace';
 import { ReportForbiddenError, WorkspaceValidationError } from '../../domain/workspace.error.js';
 import type { WorkspaceActor } from '../workspace.application.js';
 import type { WorkspaceStore } from '../workspace-store.port.js';
 import { buildFixture, ALL_PEOPLE, COMPANY, ORG_UNITS, TODAY } from './report-center.fixtures.js';
 import type { ExtrasResult, ProjectExtrasReader, ProjectVoucherSummary, ReportCenterStore } from './report-center.port.js';
-import { audienceAllowed, REPORT_CENTER_SETTINGS_KEY, ReportCenterService, safeFileName } from './report-center.service.js';
+import { audienceAllowed, REPORT_CENTER_SETTINGS_KEY, ReportCenterService } from './report-center.service.js';
+import { safeFileName } from './report-file.js';
 
 const actor = (over: Partial<WorkspaceActor> = {}): WorkspaceActor =>
   ({ tenantId: 't1', userId: 'u-minh', displayName: 'Lê Quang Minh', isTenantAdmin: false, canManage: false, canWriteTasks: true, ...over }) as WorkspaceActor;
@@ -66,6 +67,7 @@ function setup(options: Options = {}) {
   const renderers = {
     xlsx: jest.fn(async (doc: ReportDocument) => Buffer.from(`xlsx:${doc.key}`)),
     pdf: jest.fn(async (doc: ReportDocument) => Buffer.from(`pdf:${doc.key}`)),
+    docx: jest.fn(async (doc: ReportDocument) => Buffer.from(`docx:${doc.key}`)),
     csv: jest.fn((doc: ReportDocument) => Buffer.from(`csv:${doc.key}`)),
   };
   const service = new ReportCenterService(store, data, reports, directory as never, labels as never, renderers, extras, () => new Date('2026-12-06T08:30:00.000Z'));
@@ -262,7 +264,7 @@ describe('xuất tệp', () => {
 
   it('định dạng lạ bị từ chối; xuất cũng đi qua kiểm quyền', async () => {
     const { service, renderers } = setup({ level: 'self' });
-    await expect(service.export(actor(), 'my-tasks', {}, 'docx')).rejects.toBeInstanceOf(WorkspaceValidationError);
+    await expect(service.export(actor(), 'my-tasks', {}, 'doc')).rejects.toBeInstanceOf(WorkspaceValidationError);
     await expect(service.export(actor(), 'portfolio', {}, 'pdf')).rejects.toBeInstanceOf(ReportForbiddenError);
     expect(renderers.pdf).not.toHaveBeenCalled();
   });
@@ -281,6 +283,41 @@ describe('xuất tệp', () => {
       't1',
       expect.objectContaining({ action: 'report.export', entityType: 'report', entityId: 'project-detail' }),
     );
+  });
+
+  it('Excel, CSV in đủ danh sách công việc; màn hình 40, PDF và Word 100 việc đầu; nhật ký ghi cả nội dung đã bỏ', async () => {
+    const { service, renderers, data, store } = setup({ level: 'managed', scopeProjectIds: ['p-1'], managedIds: ['p-1'] });
+    const record = jest.fn(async () => undefined);
+    (store as unknown as { audit: { record: typeof record } }).audit = { record };
+    const { rows } = await data.workItems('t1', ['p-1']);
+    const task = rows.find((item) => item.itemType === 'task');
+    const many = Array.from({ length: 120 }, (_, index) => ({ ...task, id: `w-${index}`, code: `W${index}`, status: 'todo' }));
+    (data.workItems as jest.Mock).mockResolvedValue({ rows: many, truncated: false });
+    const count = (doc: ReportDocument) => doc.blocks.flatMap((block) => (block.type === 'table' && block.title === 'Danh sách công việc' ? [block.rows.length] : []));
+    const params = { projectId: 'p-1', hide: 'facts-thong-tin-chung' };
+    expect(count(await service.run(actor(), 'project-detail', params, 'token'))).toEqual([40]);
+    for (const format of ['xlsx', 'csv', 'docx', 'pdf'] as const) await service.export(actor(), 'project-detail', params, format, 'token');
+    expect(count(renderers.xlsx.mock.calls[0][0])).toEqual([120]);
+    expect(count(renderers.csv.mock.calls[0][0])).toEqual([120]);
+    expect(count(renderers.pdf.mock.calls[0][0])).toEqual([100]);
+    expect(count(renderers.docx.mock.calls[0][0])).toEqual([100]);
+    expect(record).toHaveBeenLastCalledWith('t1', expect.objectContaining({ summary: { format: 'pdf', params } }));
+  });
+
+  it('hide: tệp chỉ còn nội dung đã chọn, xem trên màn hình vẫn đủ; bỏ hết thì báo lỗi, không dựng tệp', async () => {
+    const { service, renderers } = setup({ level: 'managed', scopeProjectIds: ['p-1'], managedIds: ['p-1'] });
+    const full = await service.run(actor(), 'project-detail', { projectId: 'p-1', hide: 'facts-thong-tin-chung' }, 'token');
+    const sections = reportSections(full.blocks);
+    expect(sections.map((section) => section.label)).toContain('Thông tin chung');
+    await service.export(actor(), 'project-detail', { projectId: 'p-1', hide: 'facts-thong-tin-chung,table-chi-tiet-giai-doan.status' }, 'xlsx', 'token');
+    const sent = renderers.xlsx.mock.calls[0][0];
+    expect(sent.blocks).toHaveLength(full.blocks.length - 1);
+    const phases = sent.blocks.find((block) => block.title === 'Chi tiết giai đoạn');
+    expect(phases?.type === 'table' && phases.columns.map((column) => column.key)).toEqual(['name', 'percent', 'total', 'done', 'overdue', 'start', 'end']);
+    await expect(
+      service.export(actor(), 'project-detail', { projectId: 'p-1', hide: sections.map((section) => section.id).join(',') }, 'pdf', 'token'),
+    ).rejects.toMatchObject({ message: 'Hãy chọn ít nhất một nội dung để xuất.' });
+    expect(renderers.pdf).not.toHaveBeenCalled();
   });
 
   it('tên tệp an toàn: bỏ dấu và ký tự lạ', () => {

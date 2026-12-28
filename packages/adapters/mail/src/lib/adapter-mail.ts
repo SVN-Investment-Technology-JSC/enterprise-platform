@@ -1,8 +1,9 @@
 import { createTransport } from 'nodemailer';
 
 /**
- * Gửi thư hệ thống qua SMTP (mã xác minh, thư thử cấu hình). Cấu hình bằng biến `SMTP_*` (docs/smtp.md); thiếu `SMTP_HOST`
- * hoặc `SMTP_FROM` là tắt. Không bao giờ tắt kiểm chứng chỉ TLS của máy chủ thư.
+ * Gửi thư hệ thống qua SMTP (mã xác nhận, mật khẩu mới, thư thử cấu hình). Cấu hình lấy từ một NGUỒN ĐỘNG (Super admin lưu trong DB nền tảng,
+ * không có thì biến `SMTP_*`, docs/smtp.md) hoặc một cấu hình cố định; thiếu máy chủ hay người gửi là tắt. Không bao giờ tắt kiểm chứng chỉ TLS
+ * của máy chủ thư.
  */
 export interface SmtpConfig {
   readonly host: string;
@@ -31,13 +32,21 @@ export interface MailStatus {
   readonly port?: number;
   readonly secure?: boolean;
   readonly from?: string;
-  /** Có đăng nhập SMTP (`SMTP_USER`) hay gửi không xác thực. */
+  /** Có đăng nhập SMTP hay gửi không xác thực. */
   readonly authenticated?: boolean;
 }
 
+/**
+ * Nguồn cấu hình động: gọi trước MỖI lần gửi (nguồn tự cache ngắn), nên đổi cấu hình là có hiệu lực ngay, không cần khởi động lại.
+ * `null`: chưa cấu hình.
+ */
+export type SmtpConfigSource = () => Promise<SmtpConfig | null>;
+
+export const MAIL_NOT_CONFIGURED_MESSAGE = 'Hệ thống chưa cấu hình email.';
+
 export class MailNotConfiguredError extends Error {
   constructor() {
-    super('Chưa cấu hình máy chủ thư (SMTP_HOST, SMTP_FROM).');
+    super(MAIL_NOT_CONFIGURED_MESSAGE);
     this.name = 'MailNotConfiguredError';
   }
 }
@@ -84,6 +93,8 @@ export interface MailTransport {
     html?: string;
     headers?: Record<string, string>;
   }): Promise<{ messageId?: string }>;
+  /** Đóng kết nối khi cấu hình đổi (transport của nodemailer có `close`). */
+  close?(): void;
 }
 
 export type MailTransportFactory = (config: SmtpConfig) => MailTransport;
@@ -103,6 +114,26 @@ export const smtpTransport: MailTransportFactory = (config) =>
 
 const singleLine = (value: string) => value.replace(/[\r\n]+/g, ' ').trim();
 
+/**
+ * Tiêu đề `From` từ tên hiển thị và địa chỉ: `"Tên" <địa chỉ>`; tên rỗng thì chỉ địa chỉ. Bỏ ký tự làm hỏng tiêu đề (xuống dòng,
+ * ngoặc kép, dấu `<>`, gạch chéo ngược) để tên không chèn được tiêu đề khác.
+ */
+export function formatFromHeader(address: string, name?: string | null): string {
+  const clean = (name ?? '').replace(/[\r\n"<>\\]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return clean ? `"${clean}" <${address}>` : address;
+}
+
+/** Tách `Tên <địa chỉ>` (hoặc chỉ địa chỉ) của `SMTP_FROM` để màn quản trị hiển thị; không khớp thì cả chuỗi là địa chỉ. */
+export function parseFromHeader(value: string): { readonly address: string; readonly name: string | null } {
+  const match = /^\s*"?([^"<]*?)"?\s*<([^<>\s]+)>\s*$/.exec(value);
+  if (match) return { address: match[2] ?? '', name: match[1]?.trim() || null };
+  return { address: value.trim(), name: null };
+}
+
+/** Khoá so sánh hai cấu hình để biết có cần mở kết nối mới không (mật khẩu chỉ nằm trong bộ nhớ). */
+const transportKey = (config: SmtpConfig) =>
+  JSON.stringify([config.host, config.port, config.secure, config.requireTls, config.user ?? '', config.pass ?? '']);
+
 /** Diễn giải lỗi của nodemailer cho người quản trị: lỗi gì, kiểm biến nào. */
 export function describeMailError(error: unknown): MailDeliveryError {
   const detail = error as { code?: unknown; responseCode?: unknown; response?: unknown; message?: unknown };
@@ -111,16 +142,16 @@ export function describeMailError(error: unknown): MailDeliveryError {
   const suffix = reply ? ` Máy chủ trả: ${reply}` : '';
   switch (code) {
     case 'EAUTH':
-      return new MailDeliveryError(`Máy chủ thư từ chối đăng nhập: kiểm tra SMTP_USER và SMTP_PASS.${suffix}`, code);
+      return new MailDeliveryError(`Máy chủ thư từ chối đăng nhập: kiểm tra tài khoản và mật khẩu SMTP.${suffix}`, code);
     case 'ECONNECTION':
     case 'ESOCKET':
     case 'ETIMEDOUT':
     case 'EDNS':
-      return new MailDeliveryError(`Không kết nối được máy chủ thư: kiểm tra SMTP_HOST, SMTP_PORT và SMTP_SECURE.${suffix}`, code);
+      return new MailDeliveryError(`Không kết nối được máy chủ thư: kiểm tra máy chủ, cổng và kiểu bảo mật.${suffix}`, code);
     case 'ETLS':
-      return new MailDeliveryError(`Không bắt tay TLS được với máy chủ thư: kiểm tra SMTP_PORT và SMTP_SECURE.${suffix}`, code);
+      return new MailDeliveryError(`Không bắt tay TLS được với máy chủ thư: kiểm tra cổng và kiểu bảo mật.${suffix}`, code);
     case 'EENVELOPE':
-      return new MailDeliveryError(`Máy chủ thư từ chối địa chỉ gửi hoặc nhận: kiểm tra SMTP_FROM và địa chỉ nhận.${suffix}`, code);
+      return new MailDeliveryError(`Máy chủ thư từ chối địa chỉ gửi hoặc nhận: kiểm tra địa chỉ gửi và địa chỉ nhận.${suffix}`, code);
     default: {
       const status = typeof detail?.responseCode === 'number' ? ` (mã ${detail.responseCode})` : '';
       return new MailDeliveryError(`Máy chủ thư không nhận thư${status}.${suffix}`, code);
@@ -129,19 +160,28 @@ export function describeMailError(error: unknown): MailDeliveryError {
 }
 
 export class SmtpMailer {
-  private transport: MailTransport | undefined;
+  private transport: { readonly key: string; readonly value: MailTransport } | undefined;
+  private readonly source: SmtpConfigSource;
 
+  /** `config`: cấu hình cố định (`null` = tắt) hoặc nguồn động gọi trước mỗi lần gửi. Mặc định đọc biến `SMTP_*` một lần. */
   constructor(
-    private readonly config: SmtpConfig | null = smtpConfigFromEnv(),
+    config: SmtpConfig | null | SmtpConfigSource = smtpConfigFromEnv(),
     private readonly createMailTransport: MailTransportFactory = smtpTransport,
-  ) {}
-
-  get configured(): boolean {
-    return this.config !== null;
+  ) {
+    this.source = typeof config === 'function' ? config : async () => config;
   }
 
-  status(): MailStatus {
-    const config = this.config;
+  /** Cấu hình đang có hiệu lực (đọc lại nguồn). */
+  current(): Promise<SmtpConfig | null> {
+    return this.source();
+  }
+
+  async isConfigured(): Promise<boolean> {
+    return (await this.current()) !== null;
+  }
+
+  async status(): Promise<MailStatus> {
+    const config = await this.current();
     if (!config) return { configured: false };
     return {
       configured: true,
@@ -154,11 +194,13 @@ export class SmtpMailer {
   }
 
   async send(message: MailMessage): Promise<{ messageId: string }> {
-    const transport = this.connection();
+    const config = await this.current();
+    if (!config) throw new MailNotConfiguredError();
     if (!isEmailAddress(message.to)) throw new MailDeliveryError('Địa chỉ nhận không hợp lệ.', 'EENVELOPE');
+    const transport = this.connection(config);
     try {
       const info = await transport.sendMail({
-        from: this.requireConfig().from,
+        from: config.from,
         to: message.to,
         subject: singleLine(message.subject),
         text: message.text,
@@ -172,14 +214,17 @@ export class SmtpMailer {
     }
   }
 
-  private requireConfig(): SmtpConfig {
-    if (!this.config) throw new MailNotConfiguredError();
-    return this.config;
-  }
-
-  private connection(): MailTransport {
-    const config = this.requireConfig();
-    this.transport ??= this.createMailTransport(config);
-    return this.transport;
+  /** Dùng lại một kết nối cho tới khi máy chủ, cổng, bảo mật hay tài khoản đổi; đổi thì đóng kết nối cũ, mở kết nối mới. */
+  private connection(config: SmtpConfig): MailTransport {
+    const key = transportKey(config);
+    if (this.transport?.key === key) return this.transport.value;
+    try {
+      this.transport?.value.close?.();
+    } catch {
+      // Kết nối cũ đã đứt: bỏ qua.
+    }
+    const value = this.createMailTransport(config);
+    this.transport = { key, value };
+    return value;
   }
 }
