@@ -1,5 +1,13 @@
 import type { DirectoryOrgNode, ProjectStatus, ProjectSummary } from '@enterprise-platform/contracts-workspace';
 import { withDescendantUnits } from './org-units';
+import {
+  compactGroups,
+  matchesGroups,
+  parseConditionGroups,
+  sameGroups,
+  validateConditionGroups,
+  type ProjectTabConditionGroups,
+} from './project-tab-conditions';
 
 /**
  * Các tab của trang Danh sách dự án: mỗi tab là một cặp (vai trò của người đang xem) x (nhóm trạng thái).
@@ -64,6 +72,8 @@ export interface ProjectTabDef {
   readonly defaultOn?: boolean;
   /** Danh sách gom theo nhóm dự án (như "Đang làm" / "Lưu trữ" trước đây); không có thì là danh sách phẳng. */
   readonly grouped?: boolean;
+  /** Bộ lọc điều kiện của tab tự tạo (như 1Office): và trong nhóm, hoặc giữa các nhóm. Vắng là không lọc thêm. */
+  readonly groups?: ProjectTabConditionGroups;
 }
 
 /** Vai trò có kèm trạng thái ở bộ tab có sẵn (không có `pending`: "chờ bạn" gắn với việc, không với trạng thái dự án). */
@@ -146,6 +156,8 @@ export interface ProjectTabContext {
   readonly unitIds?: ReadonlySet<string>;
   /** Việc còn mở được giao cho người xem theo dự án; `undefined` khi chưa tải. */
   readonly load?: ReadonlyMap<string, ProjectWorkLoad>;
+  /** Phòng ban đã chọn trong điều kiện kèm đơn vị con (từ danh bạ); vắng thì chỉ so đúng đơn vị đã chọn. */
+  readonly expandUnits?: (ids: readonly string[]) => ReadonlySet<string>;
 }
 
 export type ProjectRoleKind = 'manage' | 'do' | 'follow';
@@ -212,7 +224,8 @@ function matchesInvolvement(involvement: ProjectInvolvement, role: ProjectTabRol
 /** Dự án có thuộc tab này không. */
 export function matchesProjectTab(project: ProjectSummary, def: ProjectTabDef, context: ProjectTabContext): boolean {
   if (!matchesTabStatus(project, def.status)) return false;
-  return def.role === 'any' || matchesInvolvement(projectInvolvement(project, context), def.role);
+  if (def.role !== 'any' && !matchesInvolvement(projectInvolvement(project, context), def.role)) return false;
+  return matchesGroups(project, def.groups, { expandUnits: context.expandUnits });
 }
 
 /** Dữ liệu người xem đã đủ để tính tab với vai trò này chưa (tab `any`, `manage`, `follow` luôn tính được). */
@@ -286,12 +299,13 @@ export function workLoadByProject(
 
 /* ------------------------------------------------------------------ Cấu hình của người dùng */
 
-/** Tab người dùng tự tạo: tên, vai trò, trạng thái. */
+/** Tab người dùng tự tạo: tên, vai trò, trạng thái, bộ lọc điều kiện. */
 export interface ProjectTabCustom {
   readonly id: string;
   readonly name: string;
   readonly role: ProjectTabRole;
   readonly status: ProjectTabStatus;
+  readonly groups?: ProjectTabConditionGroups;
 }
 
 /**
@@ -319,7 +333,8 @@ const isRole = (value: unknown): value is ProjectTabRole => PROJECT_TAB_ROLES.in
 const isStatus = (value: unknown): value is ProjectTabStatus => PROJECT_TAB_STATUSES.includes(value as ProjectTabStatus);
 
 function customDef(entry: ProjectTabCustom): ProjectTabDef {
-  return { id: entry.id, role: entry.role, status: entry.status, label: entry.name, builtin: false };
+  const groups = compactGroups(entry.groups);
+  return { id: entry.id, role: entry.role, status: entry.status, label: entry.name, builtin: false, ...(groups.length ? { groups } : {}) };
 }
 
 /** Cấu hình mặc định: bộ tab gọn (Đang làm, Lưu trữ, Tất cả, Bạn quản trị, Bạn thực hiện), thứ tự theo bộ có sẵn. */
@@ -387,7 +402,10 @@ export function configFromTabs(tabs: readonly ResolvedProjectTab[]): ProjectTabC
     known: PROJECT_TAB_PRESETS.map((entry) => entry.id),
     custom: tabs
       .filter((entry) => !entry.builtin)
-      .map((entry) => ({ id: entry.id, name: entry.label ?? '', role: entry.role, status: entry.status })),
+      .map((entry) => {
+        const groups = compactGroups(entry.groups);
+        return { id: entry.id, name: entry.label ?? '', role: entry.role, status: entry.status, ...(groups.length ? { groups } : {}) };
+      }),
   };
 }
 
@@ -419,6 +437,7 @@ export interface CustomTabInput {
   readonly name: string;
   readonly role: ProjectTabRole;
   readonly status: ProjectTabStatus;
+  readonly groups?: ProjectTabConditionGroups;
 }
 
 /** Lỗi (tiếng Việt) của tab tự tạo, hoặc `undefined` nếu hợp lệ. `exceptId` là tab đang sửa. */
@@ -431,7 +450,11 @@ export function validateCustomTab(
   if (!name) return 'Nhập tên tab.';
   if (name.length > MAX_CUSTOM_TAB_NAME) return `Tên tab tối đa ${MAX_CUSTOM_TAB_NAME} ký tự.`;
   if (!isRole(input.role) || !isStatus(input.status)) return 'Chọn vai trò và trạng thái cho tab.';
-  if (input.role === 'any' && input.status === 'any') return 'Tab này trùng với "Tất cả": hãy chọn vai trò hoặc trạng thái.';
+  const conditionProblem = validateConditionGroups(input.groups);
+  if (conditionProblem) return conditionProblem;
+  if (input.role === 'any' && input.status === 'any' && !compactGroups(input.groups).length) {
+    return 'Tab này trùng với "Tất cả": hãy chọn vai trò, trạng thái hoặc thêm điều kiện.';
+  }
   const customCount = tabs.filter((entry) => !entry.builtin && entry.id !== exceptId).length;
   if (!exceptId && customCount >= MAX_CUSTOM_PROJECT_TABS) return `Tối đa ${MAX_CUSTOM_PROJECT_TABS} tab tự tạo.`;
   return undefined;
@@ -453,7 +476,7 @@ export function newCustomTabId(tabs: readonly ResolvedProjectTab[], seed = Date.
 export function addCustomTab(tabs: readonly ResolvedProjectTab[], input: CustomTabInput, id: string): ResolvedProjectTab[] {
   return [
     ...tabs,
-    { ...customDef({ id, name: input.name.trim(), role: input.role, status: input.status }), enabled: true },
+    { ...customDef({ id, name: input.name.trim(), role: input.role, status: input.status, groups: input.groups }), enabled: true },
   ];
 }
 
@@ -461,7 +484,7 @@ export function addCustomTab(tabs: readonly ResolvedProjectTab[], input: CustomT
 export function updateCustomTab(tabs: readonly ResolvedProjectTab[], id: string, input: CustomTabInput): ResolvedProjectTab[] {
   return tabs.map((entry) =>
     entry.id === id && !entry.builtin
-      ? { ...entry, label: input.name.trim(), role: input.role, status: input.status }
+      ? { ...customDef({ id, name: input.name.trim(), role: input.role, status: input.status, groups: input.groups }), enabled: entry.enabled }
       : entry,
   );
 }
@@ -483,7 +506,8 @@ export function sameTabs(left: readonly ResolvedProjectTab[], right: readonly Re
         entry.enabled === other.enabled &&
         entry.role === other.role &&
         entry.status === other.status &&
-        entry.label === other.label
+        entry.label === other.label &&
+        sameGroups(entry.groups, other.groups)
       );
     })
   );
@@ -507,11 +531,13 @@ export function parseProjectTabConfig(raw: unknown): ProjectTabConfig | undefine
         isRole(item['role']) &&
         isStatus(item['status'])
       ) {
+        const groups = parseConditionGroups(item['groups']);
         custom.push({
           id: item['id'],
           name: item['name'].slice(0, MAX_CUSTOM_TAB_NAME),
           role: item['role'],
           status: item['status'],
+          ...(groups.length ? { groups } : {}),
         });
       }
     }

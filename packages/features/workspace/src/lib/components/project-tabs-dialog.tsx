@@ -28,6 +28,8 @@ import { Choice } from './choice';
 import { ConfirmBox } from './confirm-box';
 import { Dialog, Field } from './dialog';
 import tabStyles from './project-tabs.module.scss';
+import { ProjectTabConditionsEditor, type ConditionOptions } from './project-tab-conditions-editor';
+import { conditionCount, type ProjectTabCondition } from '../project-tab-conditions';
 
 export interface ProjectTabsDialogProps {
   readonly open: boolean;
@@ -37,6 +39,8 @@ export interface ProjectTabsDialogProps {
   readonly counts: ReadonlyMap<string, number>;
   /** Nhãn trạng thái dự án của tenant. */
   readonly statusLabels: Readonly<Record<string, string>>;
+  /** Lựa chọn cho điều kiện "thuộc" (trạng thái, nhóm, nhãn, khách hàng, phòng ban, người); vắng thì danh sách trống. */
+  readonly conditionOptions?: ConditionOptions;
   readonly onSave: (tabs: readonly ResolvedProjectTab[]) => void;
   readonly onClose: () => void;
 }
@@ -47,16 +51,17 @@ interface CustomForm {
   readonly name: string;
   readonly role: ProjectTabRole;
   readonly status: ProjectTabStatus;
+  readonly groups: ProjectTabCondition[][];
 }
 
-const EMPTY_FORM: CustomForm = { name: '', role: 'manage', status: 'any' };
+const EMPTY_FORM: CustomForm = { name: '', role: 'manage', status: 'any', groups: [] };
 
 /**
  * Cửa sổ "Tuỳ chỉnh tab Dự án": mọi tab có sẵn và tab tự tạo, mỗi tab có công tắc bật / tắt, kéo thả (hoặc nút lên / xuống)
  * để đổi thứ tự; ổ khoá là tab cố định không tắt được. "Mặc định" đưa về bộ tab gọn ban đầu, "Thêm tab" tạo tab riêng. Mọi chỉnh
  * sửa là bản nháp tới khi bấm "Cập nhật"; đóng khi đã sửa dở thì hỏi lại.
  */
-export function ProjectTabsDialog({ open, tabs, counts, statusLabels, onSave, onClose }: ProjectTabsDialogProps) {
+export function ProjectTabsDialog({ open, tabs, counts, statusLabels, conditionOptions = {}, onSave, onClose }: ProjectTabsDialogProps) {
   const [draft, setDraft] = useState<readonly ResolvedProjectTab[]>(tabs);
   const [form, setForm] = useState<CustomForm>();
   const [formError, setFormError] = useState<string>();
@@ -103,6 +108,7 @@ export function ProjectTabsDialog({ open, tabs, counts, statusLabels, onSave, on
       name: form.name.trim() || suggestTabName(form.role, form.status, statusLabels),
       role: form.role,
       status: form.status,
+      groups: form.groups,
     };
     const problem = validateCustomTab(input, draft, form.editingId);
     if (problem) {
@@ -120,7 +126,8 @@ export function ProjectTabsDialog({ open, tabs, counts, statusLabels, onSave, on
     if (tab.builtin) return undefined;
     const role = PROJECT_TAB_ROLE_LABELS[tab.role];
     const status = statusOptions.find((option) => option.value === tab.status)?.label ?? tab.status;
-    return `${role} · ${status}`;
+    const conditions = conditionCount(tab.groups);
+    return [role, status, conditions ? `${conditions} điều kiện` : ''].filter(Boolean).join(' · ');
   };
 
   return (
@@ -128,7 +135,6 @@ export function ProjectTabsDialog({ open, tabs, counts, statusLabels, onSave, on
       <Dialog
         open={open}
         title="Tuỳ chỉnh tab Dự án"
-        subtitle="Chọn tab hiện trên thanh, sắp xếp thứ tự và tạo tab riêng. Chỉ áp dụng cho bạn, trên trình duyệt này."
         size="wide"
         submitLabel="Cập nhật"
         guardDiscard={false}
@@ -195,6 +201,11 @@ export function ProjectTabsDialog({ open, tabs, counts, statusLabels, onSave, on
                 onChange={(value) => setForm({ ...form, status: value as ProjectTabStatus })}
               />
             </Field>
+            <ProjectTabConditionsEditor
+              groups={form.groups}
+              options={conditionOptions}
+              onChange={(groups) => setForm({ ...form, groups })}
+            />
             {formError ? (
               <p role="alert" className={tabStyles.customError}>
                 {formError}
@@ -293,7 +304,13 @@ export function ProjectTabsDialog({ open, tabs, counts, statusLabels, onSave, on
                         aria-label={`Sửa tab ${label}`}
                         title="Sửa"
                         onClick={() => {
-                          setForm({ editingId: tab.id, name: tab.label ?? '', role: tab.role, status: tab.status });
+                          setForm({
+                            editingId: tab.id,
+                            name: tab.label ?? '',
+                            role: tab.role,
+                            status: tab.status,
+                            groups: (tab.groups ?? []).map((group) => [...group]),
+                          });
                           setFormError(undefined);
                         }}
                       >
