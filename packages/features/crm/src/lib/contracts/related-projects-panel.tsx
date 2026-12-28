@@ -2,7 +2,7 @@
 
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
 import { ExternalLink, Plus, Unlink } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { CrmDialog, Field } from '../components/crm-ui';
 import { useDebounced } from '../components/use-debounced';
 import { errorMessage } from '../crm-api';
@@ -10,23 +10,40 @@ import local from '../orders/fulfillment.module.scss';
 import styles from '../sales.module.scss';
 import { Card, DataTable, DateCell, ErrorState, IconAction, TextCell, actionsColumn, type DataColumn } from '../ui';
 import {
-  linkContract,
+  usePlacements,
+  linkObject,
   listProjectWorkItems,
   placementHref,
   searchProjects,
   unlinkContract,
   type ContractPlacements,
+  type CrmLinkKind,
   type ProjectOptionLite,
   type RelatedPlacementLite,
   type WorkItemOptionLite,
 } from './related-projects';
 
-/** Tab "Liên quan" của hợp đồng: dự án, công việc đang gắn hợp đồng này; gắn ở đây hay ở dự án đều là một liên kết. */
+/** Tên hồ sơ trong câu xác nhận gỡ ("Hợp đồng không còn hiện ở..."). */
+const NOUN: Record<CrmLinkKind, string> = {
+  'crm.contract': 'Hợp đồng',
+  'crm.customer': 'Khách hàng',
+  'crm.opportunity': 'Cơ hội',
+  'crm.quote': 'Báo giá',
+  'crm.order': 'Đơn hàng',
+};
+
+/**
+ * Khung "Dự án liên quan" của một hồ sơ Kinh doanh: dự án, công việc đang gắn hồ sơ này; gắn ở đây hay ở dự án đều là một liên
+ * kết (bảng `related_objects` của Không gian làm việc, không có bảng mới).
+ */
 export function RelatedProjectsPanel({
+  kind = 'crm.contract',
   contractId,
   placements,
   onReload,
 }: {
+  kind?: CrmLinkKind;
+  /** Id hồ sơ (tên cũ giữ cho hợp đồng). */
   contractId: string;
   placements: ContractPlacements;
   onReload: () => Promise<void>;
@@ -77,7 +94,7 @@ export function RelatedProjectsPanel({
               danger
               confirm={{
                 title: 'Gỡ liên kết này?',
-                description: `Hợp đồng không còn hiện ở ${row.projectCode}. Hợp đồng và dự án không bị xoá.`,
+                description: `${NOUN[kind]} không còn hiện ở ${row.projectCode}. ${NOUN[kind]} và dự án không bị xoá.`,
                 okText: 'Gỡ liên kết',
                 onConfirm: () => unlink(row),
               }}
@@ -92,7 +109,7 @@ export function RelatedProjectsPanel({
   return (
     <Card flush aria-label="Liên quan">
       <div className={local.tableTools}>
-        <span className={local.toolsNote}>Chỉ hiện dự án bạn tham gia. Liên kết gắn ở đây cũng hiện trong dự án.</span>
+        <span className={local.toolsNote}>Chỉ hiện dự án bạn tham gia.</span>
         <span className={local.tableToolsEnd}>
           <button type="button" className={styles.buttonGhost} onClick={() => setLinking(true)}>
             <Plus size={14} /> Gắn dự án, công việc
@@ -111,6 +128,7 @@ export function RelatedProjectsPanel({
       />
       {linking ? (
         <LinkDialog
+          kind={kind}
           contractId={contractId}
           onClose={() => setLinking(false)}
           onLinked={() => {
@@ -124,7 +142,24 @@ export function RelatedProjectsPanel({
   );
 }
 
-function LinkDialog({ contractId, onClose, onLinked }: { contractId: string; onClose: () => void; onLinked: () => void }) {
+/** Khung tự tải liên kết (cho màn không có sẵn hook), không hiện gì khi người xem không dùng được Dự án. */
+export function RelatedProjectsSection({
+  kind,
+  objectId,
+  frame,
+}: {
+  kind: CrmLinkKind;
+  objectId: string;
+  /** Khung bao (tiêu đề...) chỉ vẽ khi có khung liên kết. */
+  frame?: (panel: ReactNode) => ReactNode;
+}) {
+  const { placements, reload } = usePlacements(kind, objectId);
+  if (placements.state === 'hidden') return null;
+  const panel = <RelatedProjectsPanel kind={kind} contractId={objectId} placements={placements} onReload={reload} />;
+  return <>{frame ? frame(panel) : panel}</>;
+}
+
+function LinkDialog({ kind, contractId, onClose, onLinked }: { kind: CrmLinkKind; contractId: string; onClose: () => void; onLinked: () => void }) {
   const [projects, setProjects] = useState<readonly ProjectOptionLite[]>([]);
   const [project, setProject] = useState<ProjectOptionLite>();
   const [workItems, setWorkItems] = useState<readonly WorkItemOptionLite[]>([]);
@@ -176,7 +211,7 @@ function LinkDialog({ contractId, onClose, onLinked }: { contractId: string; onC
     setSaving(true);
     setError(undefined);
     try {
-      await linkContract(contractId, { projectId: project.id, workItemId: workItemId || undefined });
+      await linkObject(kind, contractId, { projectId: project.id, workItemId: workItemId || undefined });
       onLinked();
     } catch (cause) {
       setError(errorMessage(cause, 'Không gắn được liên kết.'));

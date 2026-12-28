@@ -223,6 +223,17 @@ describe('danh sách dự án: tuỳ chỉnh tab', () => {
     expect(readProjectTabConfig(USER)?.custom[0]).toMatchObject({ role: 'manage', status: 'any' });
   });
 
+  it('form thêm tab có bộ lọc điều kiện như 1Office (thêm điều kiện, Hoặc)', async () => {
+    await renderList();
+    const dialog = await openCustomize();
+    fireEvent.click(within(dialog).getByRole('button', { name: /Thêm tab/ }));
+    const form = within(dialog).getByRole('group', { name: 'Thêm tab' });
+    const filters = within(form).getByRole('group', { name: 'Bộ lọc' });
+    expect(within(filters).getByRole('group', { name: 'Thêm điều kiện' })).toBeTruthy();
+    // Chưa có điều kiện thì chưa có nút "Hoặc".
+    expect(within(filters).queryByRole('button', { name: /Hoặc/ })).toBeNull();
+  });
+
   it('tên tab tự tạo để trống thì lấy tên gợi ý theo vai trò và trạng thái', async () => {
     await renderList();
     const dialog = await openCustomize();

@@ -14,6 +14,8 @@ import { ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { getOpportunity, errorMessage, getStagePlan, listOpportunityPromotions, listQuotes } from '../crm-api';
 import { CrmReadOnlyScope, readOnlyCapabilities, useCanWrite, useCrm } from '../crm-context';
 import { DocumentsPanel } from '../documents';
+import { RelatedProjectsPanel } from '../contracts/related-projects-panel';
+import { usePlacements } from '../contracts/related-projects';
 import { QUOTE_STATUS_TONE } from '../quotes/quote.model';
 import { CreateQuoteDialog } from '../quotes/quotes-page';
 import { canEditStageAssignee, canLeaveCurrentStage, formatMoney, personName, stageTone } from '../sales.model';
@@ -55,7 +57,7 @@ import { buildStageSteps, historyEntry, isCloseDateOverdue } from './opportunity
 import { StagePlanPanel } from './stage-plan';
 import { usePipelines } from './use-pipelines';
 
-type Tab = 'overview' | 'quotes' | 'estimate' | 'promotions' | 'tender' | 'activities' | 'documents';
+type Tab = 'overview' | 'quotes' | 'estimate' | 'promotions' | 'tender' | 'activities' | 'documents' | 'related';
 
 /**
  * Trang chi tiết dự án bán hàng: đầu trang (khách, người phụ trách, ngày chốt, giá trị; nút Sửa và Chuyển giai đoạn),
@@ -87,6 +89,8 @@ export function OpportunityDetailView({
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const [tab, setTab] = useState<Tab>('overview');
+  // Dự án, công việc đã gắn cơ hội này (liên kết của Không gian làm việc); ẩn khi người xem không dùng được Dự án.
+  const related = usePlacements('crm.opportunity', opportunityId);
   const [editing, setEditing] = useState(false);
   const [moving, setMoving] = useState(false);
   const [quotes, setQuotes] = useState<readonly QuoteSummary[]>();
@@ -190,8 +194,15 @@ export function OpportunityDetailView({
     { id: 'tender', label: 'Hồ sơ thầu', hidden: !tender },
     { id: 'activities', label: 'Hoạt động', count: activityCount },
     { id: 'documents', label: 'Tài liệu', count: documentCount, hidden: detail.readOnly === true },
+    {
+      id: 'related',
+      label: 'Dự án liên quan',
+      count: related.placements.state === 'ready' ? related.placements.items.length : undefined,
+      hidden: related.placements.state === 'hidden',
+    },
   ];
-  const current = (tab === 'tender' && !tender) || (tab === 'documents' && detail.readOnly) ? 'overview' : tab;
+  const current =
+    (tab === 'tender' && !tender) || (tab === 'documents' && detail.readOnly) || (tab === 'related' && related.placements.state === 'hidden') ? 'overview' : tab;
 
   return (
     <CrmReadOnlyScope readOnly={detail.readOnly}>
@@ -359,6 +370,8 @@ export function OpportunityDetailView({
                 />
               ) : current === 'activities' ? (
                 <ActivityPanel scope={{ opportunityId: detail.id }} onTotalChange={setActivityCount} />
+              ) : current === 'related' ? (
+                <RelatedProjectsPanel kind="crm.opportunity" contractId={detail.id} placements={related.placements} onReload={related.reload} />
               ) : (
                 <DocumentsPanel entityType="opportunity" entityId={detail.id} onCountChange={setDocumentCount} />
               )}
