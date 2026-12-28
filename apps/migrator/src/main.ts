@@ -62,6 +62,7 @@ async function main() {
     await migrate(platform, 'platform-core', '0039-ten-tro-ly-ai', 'platform/0039-ten-tro-ly-ai.sql', platformApplied);
     await migrate(platform, 'platform-core', '0040-thong-bao-he-thong', 'platform/0040-thong-bao-he-thong.sql', platformApplied);
     await migrate(platform, 'platform-core', '0041-connect-nhat-ky-truy-cap', 'platform/0041-connect-nhat-ky-truy-cap.sql', platformApplied);
+    await migrate(platform, 'platform-core', '0042-amis-app', 'platform/0042-amis-app.sql', platformApplied);
     await migrateTenantCoreSchemas(platform);
     await processProvisioningJobs(platform);
     await upgradeActiveEntitlements(platform);
