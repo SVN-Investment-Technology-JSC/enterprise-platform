@@ -1,6 +1,5 @@
 import type { Pool } from 'pg';
 import { TESTINGHUB_VOLUME_STATUS_LABELS } from '@enterprise-platform/contracts-crm';
-import type { PeopleDirectory } from '../application/sales-store.port.js';
 import {
   buildTestinghubVolume,
   TestinghubPayloadError,
@@ -50,7 +49,6 @@ interface PendingQuote {
   order_discount_total: string;
   customer_name: string;
   customer_address: string | null;
-  owner_user_id: string;
 }
 
 interface LineRow {
@@ -80,7 +78,6 @@ export class TestinghubSync {
     private readonly database: CrmDatabase,
     private readonly client: TestinghubClient,
     private readonly config: TestinghubConfig,
-    private readonly people?: PeopleDirectory,
     /** Chiều Testinghub → ERP; vắng là chỉ gửi báo giá sang. */
     private readonly inbound?: TestinghubInbound,
   ) {}
@@ -147,8 +144,7 @@ export class TestinghubSync {
   private async sendAccepted(tenantId: string, pool: Pool, enabledAt: Date): Promise<{ sent: number; rejected: number }> {
     const pending = await pool.query<PendingQuote>(
       `SELECT q.id, q.code, v.id AS version_id, v.quote_name, v.quote_date::text AS quote_date, v.note,
-              v.order_discount_percent, v.order_discount_total, c.name AS customer_name, c.address AS customer_address,
-              q.owner_user_id
+              v.order_discount_percent, v.order_discount_total, c.name AS customer_name, c.address AS customer_address
          FROM crm_schema.quotes q
          JOIN crm_schema.quote_versions v ON v.quote_id = q.id AND v.version_no = q.accepted_version
          JOIN crm_schema.customers c ON c.id = q.customer_id
@@ -162,7 +158,6 @@ export class TestinghubSync {
       [enabledAt, REJECTED_RETRY, SEND_BATCH],
     );
     if (!pending.rows.length) return { sent: 0, rejected: 0 };
-    const names = await this.ownerNames(tenantId);
     let sent = 0;
     let rejected = 0;
     for (const quote of pending.rows) {
@@ -177,7 +172,6 @@ export class TestinghubSync {
           quoteName: quote.quote_name,
           customerName: quote.customer_name,
           customerAddress: quote.customer_address,
-          ownerName: names.get(quote.owner_user_id) ?? null,
           quoteDate: quote.quote_date,
           note: quote.note,
           orderDiscountPercent: quote.order_discount_percent === null ? null : Number(quote.order_discount_percent),
@@ -269,12 +263,6 @@ export class TestinghubSync {
       if (!result.hasMore) break;
     }
     return changed;
-  }
-
-  private async ownerNames(tenantId: string): Promise<Map<string, string>> {
-    if (!this.people) return new Map();
-    const people = await this.people.people(tenantId).catch(() => []);
-    return new Map(people.map((person) => [person.userId, person.displayName]));
   }
 }
 

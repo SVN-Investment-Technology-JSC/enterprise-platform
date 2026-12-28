@@ -27,7 +27,6 @@ export interface TestinghubQuote {
   readonly quoteName: string | null;
   readonly customerName: string;
   readonly customerAddress: string | null;
-  readonly ownerName: string | null;
   readonly quoteDate: string | null;
   readonly note: string | null;
   readonly orderDiscountPercent: number | null;
@@ -56,7 +55,6 @@ export interface TestinghubVolumePayload {
   readonly customer_address: string | null;
   readonly scope_name: string;
   readonly received_date: string | null;
-  readonly in_charge_name: string | null;
   readonly discount_percent: number;
   readonly volume_note: string | null;
   readonly devices: readonly TestinghubDevicePayload[];
@@ -125,7 +123,6 @@ export function buildTestinghubVolume(quote: TestinghubQuote): TestinghubVolumeP
     customer_address: clean(quote.customerAddress) || null,
     scope_name: (clean(quote.quoteName) || `Báo giá ${quote.code}`).slice(0, TEXT_MAX),
     received_date: quote.quoteDate,
-    in_charge_name: clean(quote.ownerName).slice(0, 255) || null,
     discount_percent: orderDiscountPercent(quote),
     volume_note: clean(quote.note) || null,
     devices,

@@ -154,9 +154,7 @@ integration('Kinh doanh: đồng bộ báo giá với Testinghub (PostgreSQL)', 
       ],
     });
     customerId = (await new CustomerService(customerStore, scopes).create(nv1, { name: 'Công ty Điện lực A', ownerUserId: NV1 })).id;
-    sync = new TestinghubSync(handle.database, testinghub, { baseUrl: 'http://testinghub.test/api/v1', token: 'thk_x', tenantId }, {
-      people: async () => [{ userId: NV1, displayName: 'Nguyễn Văn A' }],
-    });
+    sync = new TestinghubSync(handle.database, testinghub, { baseUrl: 'http://testinghub.test/api/v1', token: 'thk_x', tenantId });
     // Lượt đầu ghi mốc bật đồng bộ: báo giá chấp nhận trước mốc này không gửi.
     expect(await sync.run(tenantId)).toEqual({ sent: 0, rejected: 0, statusChanges: 0, received: 0, receiveFailed: 0, error: null });
   }, 120_000);
@@ -230,9 +228,10 @@ integration('Kinh doanh: đồng bộ báo giá với Testinghub (PostgreSQL)', 
       external_ref: accepted.code,
       customer_name: 'Công ty Điện lực A',
       scope_name: 'Thí nghiệm định kỳ 2027',
-      in_charge_name: 'Nguyễn Văn A',
       discount_percent: 0,
     });
+    // Người phụ trách chọn ở ERP, không gửi sang Testinghub.
+    expect(payload).not.toHaveProperty('in_charge_name');
     expect(payload?.devices).toEqual([
       expect.objectContaining({
         plant_name: 'NMĐ Tân An',
@@ -413,7 +412,6 @@ integration('Kinh doanh: đồng bộ báo giá với Testinghub (PostgreSQL)', 
         handle.database,
         hub,
         { baseUrl: 'http://testinghub.test/api/v1', token: 'thk_x', tenantId },
-        { people: async () => [] },
         new TestinghubInbound({
           database: handle.database,
           client: hub,

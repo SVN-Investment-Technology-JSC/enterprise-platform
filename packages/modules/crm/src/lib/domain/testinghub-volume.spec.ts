@@ -24,7 +24,6 @@ const quote = (lines: TestinghubQuoteLine[], overrides: Partial<TestinghubQuote>
   quoteName: 'Thí nghiệm định kỳ 2027',
   customerName: 'Công ty Điện lực A',
   customerAddress: 'Đà Nẵng',
-  ownerName: 'Nguyễn Văn A',
   quoteDate: '2026-12-21',
   note: null,
   orderDiscountPercent: null,
@@ -48,7 +47,6 @@ describe('buildTestinghubVolume', () => {
       customer_name: 'Công ty Điện lực A',
       scope_name: 'Thí nghiệm định kỳ 2027',
       received_date: '2026-12-21',
-      in_charge_name: 'Nguyễn Văn A',
       discount_percent: 0,
     });
     expect(payload?.devices).toEqual([

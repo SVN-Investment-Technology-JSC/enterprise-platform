@@ -17,6 +17,7 @@ Bản ghi tạo ở hệ nào thì sửa ở hệ đó; bên kia chỉ xem.
      chiết khấu dòng, trước VAT);
    - chiết khấu tổng đơn thành `discount_percent`; VAT, vận chuyển, phí không sang;
    - dòng không gắn thiết bị (phí công tác...) không sang;
+   - người phụ trách chỉ có ở ERP, không sang;
    - gửi lại cùng mã báo giá thì Testinghub trả phiếu đã có, không tạo trùng.
 3. Báo giá ghi số phiếu (nhãn **Testinghub #id · Nháp** ở đầu màn báo giá) và lịch sử "Đã tạo phiếu khối lượng
    Testinghub". Bên Testinghub phiếu bị khoá sửa, chỉ Chốt hoặc Hủy.
