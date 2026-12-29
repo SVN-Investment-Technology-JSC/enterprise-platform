@@ -43,6 +43,8 @@ function useCanEditThresholds(): boolean {
 
 type ThresholdField = 'staff' | 'teamLead' | 'manager' | 'margin';
 
+type ThresholdForm = Record<ThresholdField, string> & { freeLines: boolean };
+
 /** Lỗi tại ô: hạn mức trống là không giới hạn; có nhập thì là số 0 đến 100; biên tối thiểu bắt buộc. */
 export function thresholdErrors(values: Readonly<Record<ThresholdField, string>>): Partial<Record<ThresholdField, string>> {
   const errors: Partial<Record<ThresholdField, string>> = {};
@@ -66,18 +68,19 @@ function limitOf(text: string): number | null {
   return text.trim() ? (parseInputNumber(text) ?? Number.NaN) : null;
 }
 
-function thresholdForm(value: QuoteApprovalSettings): Record<ThresholdField, string> {
+function thresholdForm(value: QuoteApprovalSettings): ThresholdForm {
   return {
     staff: numberText(value.roleLimits.staff),
     teamLead: numberText(value.roleLimits.teamLead),
     manager: numberText(value.roleLimits.manager),
     margin: numberText(value.minMarginPercent),
+    freeLines: value.requireApprovalForFreeLines === true,
   };
 }
 
 function ThresholdSettings({ onLoaded }: { onLoaded: (value: QuoteApprovalSettings) => void }) {
   const canEdit = useCanEditThresholds();
-  const form = useFormState<Record<ThresholdField, string>>({ staff: '', teamLead: '', manager: '', margin: '' });
+  const form = useFormState<ThresholdForm>({ staff: '', teamLead: '', manager: '', margin: '', freeLines: false });
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
@@ -116,7 +119,11 @@ function ThresholdSettings({ onLoaded }: { onLoaded: (value: QuoteApprovalSettin
     setSaving(true);
     setError(undefined);
     try {
-      const body: QuoteApprovalSettings = { roleLimits: live, minMarginPercent: parseInputNumber(form.values.margin) ?? Number.NaN };
+      const body: QuoteApprovalSettings = {
+        roleLimits: live,
+        minMarginPercent: parseInputNumber(form.values.margin) ?? Number.NaN,
+        requireApprovalForFreeLines: form.values.freeLines,
+      };
       const next = (await saveQuoteApprovalSettings(body)) ?? body;
       reset(thresholdForm(next));
       onLoaded(next);
@@ -187,6 +194,12 @@ function ThresholdSettings({ onLoaded }: { onLoaded: (value: QuoteApprovalSettin
       ) : null}
       <FormSection title="Biên lợi nhuận" columns={3}>
         {percentInput('margin', 'Biên lợi nhuận tối thiểu (%)', 'Thấp hơn thì luôn phải duyệt')}
+      </FormSection>
+      <FormSection title="Dòng tự do" columns={1}>
+        <label className={styles.checkbox}>
+          <input type="checkbox" checked={form.values.freeLines} disabled={!canEdit} onChange={(event) => form.set('freeLines', event.target.checked)} />
+          Báo giá có dòng tự do phải duyệt
+        </label>
       </FormSection>
     </SettingsFormCard>
   );

@@ -14,6 +14,7 @@ jest.mock('antd', () => ({ Table: jest.requireActual('./table.fixtures').Fixture
 jest.mock('@enterprise-platform/shared-ui', () => ({
   formatDateTime: (value: string) => (value ? `lúc ${value}` : ''),
   SearchableSelect: () => null,
+  toast: { success: jest.fn(), error: jest.fn() },
 }));
 
 const mockGetMyTasks = jest.fn();
@@ -23,9 +24,13 @@ const mockBusinessPlanAction = jest.fn();
 const mockDecideOrderCredit = jest.fn();
 const mockAdjustmentAction = jest.fn();
 const mockTenderPlanAction = jest.fn();
+const mockDecisionOptions = jest.fn();
+const mockDecideProcedure = jest.fn();
 jest.mock('../crm-api', () => ({
   errorMessage: (cause: { message?: string } | undefined, fallback: string) => cause?.message || fallback,
   getMyTasks: (...args: unknown[]) => mockGetMyTasks(...args),
+  getProcedureDecisionOptions: (...args: unknown[]) => mockDecisionOptions(...args),
+  decideProcedure: (...args: unknown[]) => mockDecideProcedure(...args),
   quoteAction: (...args: unknown[]) => mockQuoteAction(...args),
   getQuote: (...args: unknown[]) => mockGetQuote(...args),
   businessPlanAction: (...args: unknown[]) => mockBusinessPlanAction(...args),
@@ -234,6 +239,30 @@ describe('Trang Việc cần xử lý: ba tab, duyệt ngay tại chỗ', () => 
     const link = within(region).getByRole('link', { name: /Duyệt trên Quy trình/ });
     expect(link.getAttribute('href')).toBe(`/modules/procedure?returnTo=${encodeURIComponent('/modules/crm#tasks')}#workspace/inst-1`);
     expect(within(region).queryByRole('textbox')).toBeNull();
+  });
+
+  it('qua Quy trình mà Quy trình cho phép: duyệt báo giá ngay tại đây, vẫn giữ liên kết', async () => {
+    mockGetMyTasks.mockResolvedValue(fixtureTaskList({ awaitingMe: [fixtureTask()] }));
+    mockDecisionOptions.mockResolvedValueOnce({ canApprove: true, canReject: true, stepId: 'step-1', roleStage: 'A', blocker: null });
+    mockDecideProcedure.mockResolvedValueOnce({ status: 'completed', currentStepId: null, currentRoleStage: null });
+    render(<TasksPage onOpenQuote={jest.fn()} />);
+    const region = await screen.findByRole('region', { name: /Báo giá Báo giá bơm/ });
+    const approve = await within(region).findByRole('button', { name: /Duyệt báo giá/ });
+    expect(within(region).getByRole('link', { name: /Duyệt trên Quy trình/ })).toBeTruthy();
+    fireEvent.click(approve);
+    await waitFor(() => expect(mockGetMyTasks).toHaveBeenCalledTimes(2));
+    expect(mockDecideProcedure).toHaveBeenCalledWith('inst-1', expect.objectContaining({ action: 'approve', expectedStepId: 'step-1' }));
+  });
+
+  it('Quy trình báo hồ sơ đã đổi (409): tải lại danh sách, việc đã xong thì biến mất', async () => {
+    mockGetMyTasks.mockResolvedValueOnce(fixtureTaskList({ awaitingMe: [fixtureTask()] })).mockResolvedValue(fixtureTaskList());
+    mockDecisionOptions.mockResolvedValue({ canApprove: true, canReject: true, stepId: 'step-1', roleStage: 'A', blocker: null });
+    mockDecideProcedure.mockRejectedValueOnce({ statusCode: 409, message: 'Hồ sơ đã chuyển bước.' });
+    render(<TasksPage onOpenQuote={jest.fn()} />);
+    const region = await screen.findByRole('region', { name: /Báo giá Báo giá bơm/ });
+    fireEvent.click(await within(region).findByRole('button', { name: /Duyệt báo giá/ }));
+    expect(await screen.findByText('Không có việc nào đang chờ bạn duyệt.')).toBeTruthy();
+    expect(mockGetMyTasks).toHaveBeenCalledTimes(2);
   });
 
   it('nút Mở: báo giá kèm quay về, đơn bán, sổ công nợ của khách, cơ hội', async () => {

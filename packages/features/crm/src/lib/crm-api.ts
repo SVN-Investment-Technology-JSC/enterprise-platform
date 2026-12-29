@@ -52,6 +52,7 @@ import {
   type UpdateOpportunityRequest,
   type UpdateStageAssigneeRequest,
 } from '@enterprise-platform/contracts-crm';
+import type { ProcedureDecisionOptions, ProcedureDecisionRequest, ProcedureDecisionResult } from '@enterprise-platform/contracts-procedure-engine';
 import { asTenderProfile } from './tender/tender.model';
 import type {
   BulkPriceListItemsRequest,
@@ -446,6 +447,13 @@ export const removeQuoteLine = (id: string, versionNo: number, lineId: string, r
 export type QuoteAction = 'recalculate' | 'revise' | 'submit' | 'approve' | 'reject' | 'send' | 'accept' | 'decline' | 'reopen';
 export const quoteAction = (id: string, versionNo: number, action: QuoteAction, body: QuoteDecisionRequest) =>
   send<QuoteDetail>('POST', `${quotePath(id, versionNo)}/${action}`, body);
+/** Hồ sơ Quy trình của báo giá: người xem duyệt / từ chối được gì ngay tại đây, và gửi quyết định. */
+export const getProcedureDecisionOptions = (instanceId: string) =>
+  request<ProcedureDecisionOptions>(`/procedure-approvals/${encodeURIComponent(instanceId)}/options`, { cache: 'no-store' });
+export const decideProcedure = (
+  instanceId: string,
+  body: Pick<ProcedureDecisionRequest, 'action' | 'comment' | 'expectedStepId' | 'expectedRoleStage' | 'idempotencyKey'>,
+) => send<ProcedureDecisionResult>('POST', `/procedure-approvals/${encodeURIComponent(instanceId)}/decision`, body);
 export const compareQuote = (id: string, from: number, to: number) =>
   request<QuoteComparison>(`${quotePath(id)}/compare${toQuery({ from, to })}`, { cache: 'no-store' });
 export interface CatalogSearchQuery {

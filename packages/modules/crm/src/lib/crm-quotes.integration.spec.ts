@@ -748,7 +748,7 @@ integration('Bán hàng GĐ3b: báo giá, phiên bản, duyệt qua Quy trình (
     });
     await expect(
       settings.saveApprovalSettings(admin, { roleLimits: { staff: 7, teamLead: 15, manager: null }, minMarginPercent: 8 }),
-    ).resolves.toEqual({ roleLimits: { staff: 7, teamLead: 15, manager: null }, minMarginPercent: 8 });
+    ).resolves.toEqual({ roleLimits: { staff: 7, teamLead: 15, manager: null }, minMarginPercent: 8, requireApprovalForFreeLines: false });
   });
 
   it('TC-INT-03 (T3-19): Quy trình thu hồi phiên đã duyệt: báo giá chưa chuyển hợp đồng về Từ chối duyệt, nhận lặp bỏ qua', async () => {

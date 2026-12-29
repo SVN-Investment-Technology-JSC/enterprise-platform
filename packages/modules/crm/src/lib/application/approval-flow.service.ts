@@ -427,7 +427,7 @@ export class ApprovalFlowService {
             branches: [
               {
                 id: 'b1',
-                name: `Vượt ngưỡng duyệt (${limits}, ghi đè giá, thiếu giá vốn)`.slice(0, 120),
+                name: `Vượt ngưỡng duyệt (${limits}, ghi đè giá, thiếu giá vốn${settings?.requireApprovalForFreeLines ? ', dòng tự do' : ''})`.slice(0, 120),
                 groups: [{ id: 'g1', conditions: [{ id: 'c1', field: 'vuot_nguong_chinh_sach', op: 'is', value: true }] }],
                 steps: [step('s1', 'Quản lý duyệt')],
               },

@@ -18,6 +18,7 @@ import { crmReturnPath, procedureHrefOf } from '../tasks/tasks.model';
 import { ApprovalPanel, Callout, EmptyState, FlowList, Steps } from '../ui';
 import { isPlanConflict, isPlanInProcedure, planActions, planConflictMessage, planReasons } from './business-plan.model';
 import { approvalFlowEntries, historyFlowEntry, procedureStatusText, quoteProgressSteps } from './quote-approval.model';
+import { ProcedureQuoteApproval } from './procedure-quote-approval';
 import local from './quote-workspace.module.scss';
 
 /** Tiến độ phiên bản đang xem: Lập báo giá → Duyệt → Gửi khách → Khách phản hồi. */
@@ -132,10 +133,27 @@ export function QuoteApprovalPanels({
         : [{ label: 'Biên lợi nhuận', value: formatPercent(version.totals.marginPercent) }]),
       { label: 'Chiết khấu', value: formatPercent(version.totals.discountPercent) },
     ];
+    const subject = `Báo giá phiên bản ${version.versionNo}`;
     panels.push(
+      pending && href && mine?.procedureInstanceId ? (
+        <ProcedureQuoteApproval
+          key="quote"
+          instanceId={mine.procedureInstanceId}
+          procedureHref={href}
+          subject={subject}
+          submitted={submittedText(nameOf(version.submittedBy), version.submittedAt)}
+          waitingOn={`Bạn, trên Quy trình${mine.procedureInstanceCode ? ` (hồ sơ ${mine.procedureInstanceCode})` : ''}`}
+          reasons={version.approvalReasons.map((reason) => reason.message)}
+          facts={facts}
+          approveLabel="Duyệt báo giá"
+          rejectLabel="Từ chối duyệt"
+          onDecided={onReload}
+          onStale={onReload}
+        />
+      ) : (
       <ApprovalPanel
         key="quote"
-        subject={`Báo giá phiên bản ${version.versionNo}`}
+        subject={subject}
         state={pending ? 'pending' : 'rejected'}
         canDecide={Boolean(href) || (canDecideQuote && !creating)}
         procedureHref={href}
@@ -159,7 +177,8 @@ export function QuoteApprovalPanels({
         rejectLabel="Từ chối duyệt"
         onApprove={canDecideQuote ? (comment) => onDecideQuote('approve', comment) : undefined}
         onReject={canDecideQuote ? (comment) => onDecideQuote('reject', comment) : undefined}
-      />,
+      />
+      ),
     );
   }
 

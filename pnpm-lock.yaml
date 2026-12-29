@@ -2067,6 +2067,9 @@ importers:
       '@enterprise-platform/contracts-crm':
         specifier: workspace:*
         version: link:../../contracts/crm
+      '@enterprise-platform/contracts-procedure-engine':
+        specifier: workspace:*
+        version: link:../../contracts/procedure-engine
       '@enterprise-platform/feature-module-shell':
         specifier: workspace:*
         version: link:../module-shell
@@ -2549,6 +2552,9 @@ importers:
       '@enterprise-platform/contracts-integration':
         specifier: workspace:*
         version: link:../../contracts/integration
+      '@enterprise-platform/contracts-procedure-engine':
+        specifier: workspace:*
+        version: link:../../contracts/procedure-engine
       '@nestjs/common':
         specifier: ^11.2.1
         version: 11.2.1(reflect-metadata@0.2.2)(rxjs@7.8.1)

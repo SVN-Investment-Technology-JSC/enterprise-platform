@@ -33,7 +33,7 @@ describe('Bậc hạn mức chiết khấu', () => {
 
 describe('Luồng duyệt báo giá', () => {
   it('nêu biên tối thiểu và cách duyệt đang lưu', () => {
-    const direct = quoteApprovalFlow({ roleLimits: { staff: 5, teamLead: 15, manager: null }, minMarginPercent: 10 }, binding());
+    const direct = quoteApprovalFlow({ roleLimits: { staff: 5, teamLead: 15, manager: null }, minMarginPercent: 10, requireApprovalForFreeLines: false }, binding());
     expect(direct.map((step) => step.id)).toEqual(['submit', 'check', 'approve', 'send']);
     expect(direct[1].sub).toContain('dưới 10%');
     expect(direct[2].sub).toContain('Duyệt trực tiếp trong CRM');

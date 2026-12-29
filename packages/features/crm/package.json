@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@enterprise-platform/contracts-crm": "workspace:*",
+    "@enterprise-platform/contracts-procedure-engine": "workspace:*",
     "@enterprise-platform/feature-module-shell": "workspace:*",
     "@enterprise-platform/shared-ui": "workspace:*",
     "antd": "^6.6.4",

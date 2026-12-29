@@ -713,9 +713,12 @@ export interface QuoteApprovalSettings {
     readonly manager: number | null;
   };
   readonly minMarginPercent: number;
+  /** Báo giá có ít nhất một dòng tự do thì phải duyệt, ở mọi vai trò người lập. */
+  readonly requireApprovalForFreeLines: boolean;
 }
 
 export const DEFAULT_QUOTE_APPROVAL_SETTINGS: QuoteApprovalSettings = {
   roleLimits: { staff: 5, teamLead: 15, manager: null },
   minMarginPercent: 10,
+  requireApprovalForFreeLines: false,
 };

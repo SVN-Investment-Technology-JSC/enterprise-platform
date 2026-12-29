@@ -15,6 +15,8 @@ interface OrganizationContextBody extends ProcedureOrganizationSnapshot {
     readonly isHead: boolean;
     readonly unitId?: string;
   }[];
+  /** Tài khoản đang hoạt động chưa xếp vào sơ đồ tổ chức. */
+  readonly otherMembers?: readonly { readonly userId: string; readonly displayName?: string }[];
   readonly membershipSubjects: Readonly<
     Record<string, { readonly organizationUnitIds: readonly string[]; readonly positionIds: readonly string[] }>
   >;
@@ -31,6 +33,7 @@ export class HttpInitiatorActorResolver implements InitiatorActorResolver {
     tenantId: string,
     userId: string,
     displayName?: string,
+    options?: { readonly includeUnplaced?: boolean },
   ): Promise<ProcedureActor | null> {
     const response = await fetch(`${this.organizationContextUrl}/${encodeURIComponent(tenantId)}`, {
       headers: { 'x-service-token': process.env['INTERNAL_SERVICE_TOKEN'] ?? '' },
@@ -38,7 +41,12 @@ export class HttpInitiatorActorResolver implements InitiatorActorResolver {
     });
     if (!response.ok) throw new Error(`Sơ đồ tổ chức trả về ${response.status}.`);
     const organization = (await response.json()) as OrganizationContextBody;
-    const member = organization.members.find((item) => item.userId === userId);
+    const placed = organization.members.find((item) => item.userId === userId);
+    const unplaced = options?.includeUnplaced
+      ? organization.otherMembers?.find((item) => item.userId === userId)
+      : undefined;
+    // membershipId của Core chính là userId, kể cả người chưa có vị trí.
+    const member = placed ?? (unplaced && { ...unplaced, membershipId: unplaced.userId });
     if (!member) return null;
     const subjects = organization.membershipSubjects[member.membershipId] ?? {
       organizationUnitIds: [],

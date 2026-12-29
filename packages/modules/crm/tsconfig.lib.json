@@ -23,6 +23,9 @@
       "path": "../../contracts/integration/tsconfig.lib.json"
     },
     {
+      "path": "../../contracts/procedure-engine/tsconfig.lib.json"
+    },
+    {
       "path": "../../adapters/database/tsconfig.lib.json"
     },
     {
