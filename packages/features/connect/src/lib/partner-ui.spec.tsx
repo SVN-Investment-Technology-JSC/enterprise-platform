@@ -6,9 +6,18 @@ import { currentCustomerApiBridge, customerFetch, partnerUrl, pushCustomerApiBri
 import { CUSTOMER_TAG, partnerChatListItem } from './chat-list';
 import { erpAcceptHref } from './customer-app';
 import { resetPartnerCacheForTest } from './partner-api';
-import { PartnerAcceptPage, PartnerJoinDialog, PartnerScope, partnerJoinTarget, readPendingAccept } from './partner-chat';
+import { PartnerAcceptPage, PartnerChatThread, PartnerJoinDialog, PartnerScope, partnerJoinTarget, readPendingAccept } from './partner-chat';
 
-jest.mock('./connect-realtime', () => ({ useConnectRealtime: () => undefined, useCustomerTyping: () => undefined, sendCustomerTyping: () => undefined }));
+jest.mock('./connect-realtime', () => ({ CUSTOMER_TYPING_TTL_MS: 5_000, useConnectRealtime: () => undefined, useCustomerTyping: () => undefined, sendCustomerTyping: () => undefined }));
+jest.mock('./customer-notify', () => ({ closeConversationNotifications: () => Promise.resolve() }));
+
+beforeAll(() => {
+  Element.prototype.scrollIntoView = jest.fn();
+  (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = class {
+    observe = jest.fn();
+    disconnect = jest.fn();
+  };
+});
 
 const CONV = '0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a';
 
@@ -153,5 +162,27 @@ describe('Cổng khách: nút "Vào bằng tài khoản ERP"', () => {
     expect(erpAcceptHref('https://erp.svndts.com/', 'cty-b', 'AbCdEf123456', { pathname: '/cty-b/nhom/AbCdEf123456', search: '?v=qr' })).toBe('https://erp.svndts.com/connect/nhan-loi-moi#cty-b/nhom/AbCdEf123456/qr');
     expect(erpAcceptHref('https://erp.svndts.com', 'cty-b', 'AbCdEf123456', { pathname: '/cty-b/moi/AbCdEf123456', search: '' })).toBe('https://erp.svndts.com/connect/nhan-loi-moi#cty-b/moi/AbCdEf123456');
     expect(erpAcceptHref(undefined, 'cty-b', 'x', { pathname: '/', search: '' })).toBeNull();
+  });
+});
+
+describe('Khung chat phía khách mở trong ERP', () => {
+  it('mọi lời gọi của khung (tin, đã đọc, đang xem, ảnh, nhóm...) đi cầu nối partner/<mã-dn> bằng phiên ERP, không gọi API khách trực tiếp; menu ⋯ có Tạo nhóm, Mời đồng nghiệp', async () => {
+    const conversation = { id: CONV, kind: 'direct', title: null, isMainChannel: true, peerUserId: 'staff-1', memberIds: ['k1', 'staff-1'], memberCount: 2, myRole: 'member', muted: false, pinnedAt: null, unreadCount: 1, unreadMentionCount: 0, lastMessage: null, lastMessageAt: null, createdAt: '2026-12-29T00:00:00Z', avatarVersion: null, people: [{ id: 'staff-1', type: 'staff', displayName: 'Chị Lan' }, { id: 'k1', type: 'customer', displayName: 'Hồ Thọ' }] };
+    const message = { id: 'm1', conversationId: CONV, senderId: 'staff-1', senderType: 'staff', senderName: 'Chị Lan', kind: 'text', body: 'Chào anh Thọ', mentions: [], replyTo: null, attachments: [], reactions: [], systemEvent: null, clientId: null, isEdited: false, isDeleted: false, createdAt: '2026-12-29T01:00:00Z', updatedAt: '', seq: 1 };
+    const calls = mockFetch((url) => {
+      if (url.endsWith('/connect/capabilities')) return { portalOrigin: 'https://connect.svndts.com' };
+      if (url.endsWith('/partner/tenants')) return { tenants: [{ tenantCode: 'cty-b', tenantName: 'Công ty B', logoUrl: null, unread: 1, customerId: 'k1' }] };
+      if (url.endsWith('/partner/cty-b/chat/conversations')) return { items: [conversation], unreadTotal: 1 };
+      if (url.includes(`/partner/cty-b/chat/conversations/${CONV}/messages`)) return { conversation, messages: [message], hasMore: false, members: [], people: conversation.people, pins: [] };
+      if (url.includes('/avatar')) return { status: 404, body: {} };
+      return {};
+    });
+    render(<PartnerChatThread itemId={`p~cty-b~${CONV}`} onBack={() => undefined} onChanged={() => undefined} />);
+    expect(await screen.findByText('Chào anh Thọ')).toBeTruthy();
+    await waitFor(() => expect(calls.some((c) => c.url.includes(`/partner/cty-b/chat/conversations/${CONV}/read`))).toBe(true));
+    expect(calls.filter((c) => c.url.startsWith('/api/connect/v1/'))).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm thao tác hội thoại' }));
+    expect(await screen.findByText('Tạo nhóm')).toBeTruthy();
+    expect(screen.getByText('Mời đồng nghiệp')).toBeTruthy();
   });
 });
