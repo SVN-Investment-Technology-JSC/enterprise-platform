@@ -487,6 +487,27 @@ describe('StaffChatThread: dải tin như chat nội bộ (vạch ngày, cuộn,
     await waitFor(() => expect(b.markRead).toHaveBeenCalledTimes(2));
   });
 
+  it('cuộc đã đủ một trang (30 tin): tin mới đẩy tin cũ nhất ra khỏi trang (số tin không đổi) vẫn kéo xuống cuối', async () => {
+    // Lỗi trên bản cũ: chỉ cuộn khi SỐ tin đổi; trang tin cố định 30 tin nên cuộc dài có tin mới mà số tin vẫn là 30, khung đứng yên, phải tự lăn chuột.
+    const full = Array.from({ length: 30 }, (_, i) => msg(`m${i + 1}`, i % 2 ? ME : 'cus-1', i % 2 ? 'staff' : 'customer', `Tin ${i + 1}`, i + 1));
+    const b = backend({ kind: 'direct' }, { messages: full, hasMore: true });
+    render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
+    await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(30));
+    const list = screen.getByRole('log', { name: 'Tin nhắn' });
+    const box = sizeScroller(list, { scrollHeight: 3000, clientHeight: 400, scrollTop: 2600 });
+    box.scrollTo(2600);
+    // Khách nhắn: máy chủ trả 30 tin cuối (m2..m31), tin chữ và nội dung cao thêm.
+    const page = await b.page('c1');
+    b.page.mockResolvedValue({ ...page, messages: [...full.slice(1), msg('m31', 'cus-1', 'customer', 'Tin mới của khách', 31)] } as never);
+    box.setHeight(3080);
+    // Tải lại như khi có tín hiệu realtime: thao tác bất kỳ tải lại trang tin.
+    fireEvent.click(screen.getAllByText('react')[0]);
+    await waitFor(() => expect(screen.getAllByTestId('bubble').at(-1)?.textContent).toContain('Tin mới của khách'));
+    expect(screen.getAllByTestId('bubble')).toHaveLength(30);
+    expect(box.top()).toBe(3080);
+    expect(screen.queryByRole('button', { name: 'Tin mới' })).toBeNull();
+  });
+
   it('cuộn lên gần đỉnh: tự tải tin cũ hơn và giữ nguyên chỗ đang đọc', async () => {
     const b = backend({ kind: 'direct' }, { hasMore: true });
     const olderPage = { conversation: { kind: 'direct' }, messages: [msg('m0', 'cus-1', 'customer', 'Tin cũ', 0)], hasMore: false, members: [], people: [], pins: [] };

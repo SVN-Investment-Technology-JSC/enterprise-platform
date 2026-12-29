@@ -544,6 +544,33 @@ describe('ConnectThread: tin mới nhất luôn hiện như chat nội bộ (c�
     await waitFor(() => expect(box.top()).toBe(1100));
   });
 
+  it('cuộc đã đủ một trang (30 tin): tin mới đẩy tin cũ nhất ra khỏi trang (số tin không đổi) vẫn kéo xuống cuối; đang đọc tin cũ thì hiện "Tin mới"', async () => {
+    // Lỗi trên bản cũ: chỉ cuộn khi SỐ tin đổi; trang tin cố định 30 tin nên cuộc dài có tin mới mà số tin vẫn là 30, khung đứng yên.
+    const full = Array.from({ length: 30 }, (_, i) => msg({ id: `t${i + 1}`, body: `Tin ${i + 1}`, createdAt: `2026-12-16T09:${String(i).padStart(2, '0')}:00Z` }));
+    const b = backend(full);
+    view(b);
+    const list = await screen.findByRole('log', { name: 'Tin nhắn' });
+    await waitFor(() => expect(b.page).toHaveBeenCalled());
+    const size = { scrollHeight: 3000, clientHeight: 400 };
+    const box = sized(list, size);
+    box.scrollTo(2600);
+    const page = await b.page.mock.results[0].value;
+    b.page.mockResolvedValue({ ...page, messages: [...full.slice(1), msg({ id: 't31', body: 'Tin mới của nhân viên', createdAt: '2026-12-16T09:40:00Z' })] } as never);
+    size.scrollHeight = 3080;
+    await act(async () => mockRealtime.signal());
+    await waitFor(() => expect(box.top()).toBe(3080));
+    expect(screen.queryByRole('button', { name: 'Tin mới' })).toBeNull();
+    // Đang cuộn lên đọc tin cũ: tin tiếp theo không kéo xuống, hiện nút "Tin mới"; bấm thì xuống cuối.
+    box.scrollTo(500);
+    b.page.mockResolvedValue({ ...page, messages: [...full.slice(2), msg({ id: 't31', body: 'Tin mới của nhân viên', createdAt: '2026-12-16T09:40:00Z' }), msg({ id: 't32', body: 'Thêm một tin', createdAt: '2026-12-16T09:41:00Z' })] } as never);
+    size.scrollHeight = 3160;
+    await act(async () => mockRealtime.signal());
+    expect(await screen.findByRole('button', { name: 'Tin mới' })).toBeTruthy();
+    expect(box.top()).toBe(500);
+    fireEvent.click(screen.getByRole('button', { name: 'Tin mới' }));
+    expect(box.top()).toBe(3160);
+  });
+
   it('đang ở cuối: ảnh tải xong làm dải tin cao thêm thì kéo lại xuống cuối; đang đọc tin cũ thì đứng yên', async () => {
     const b = backend();
     view(b);
