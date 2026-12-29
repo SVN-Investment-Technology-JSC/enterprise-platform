@@ -531,15 +531,28 @@ integration('Giữ hàng trên PostgreSQL (INV-07, INV-08, T1-07 đến T1-11)',
     expect(await balance(codes[999])).toEqual({ quantity: 1, reserved: 0 });
 
     const held = await reserve(items);
+    const sourceId = randomUUID();
     const issue = await timed('lập yêu cầu xuất', () =>
       documents.createIssueRequest(clerk, {
         idempotencyKey: `big-issue-${randomUUID()}`,
         warehouseCode: 'KHO-A',
         sourceType: 'crm_delivery',
-        sourceId: randomUUID(),
+        sourceId,
         lines: codes.map((materialCode) => ({ materialCode, quantity: 1, reservationId: held.id })),
       }),
     );
     expect(issue.document.lines).toHaveLength(1000);
+
+    await timed('ghi sổ xuất kho', () => documents.post(clerk, issue.document.id));
+    expect(await balance(codes[999])).toEqual({ quantity: 0, reserved: 0 });
+    const returned = await timed('lập nhập trả', () =>
+      documents.createIssueReturn(clerk, issue.document.id, {
+        idempotencyKey: `big-return-${randomUUID()}`,
+        sourceType: 'crm_delivery',
+        sourceId,
+      }),
+    );
+    await timed('ghi sổ nhập trả', () => documents.post(clerk, returned.documentId));
+    expect(await balance(codes[999])).toEqual({ quantity: 1, reserved: 0 });
   }, 600_000);
 });
