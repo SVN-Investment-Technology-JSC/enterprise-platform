@@ -15,6 +15,7 @@ import styles from './connect.module.css';
 import { connectDisplayName, connectRealName, connectSystemPreview } from './display-name';
 import { partnerApi, partnerJson } from './partner-api';
 import { partnerConversationTitle, PartnerChatThread, PartnerJoinDialog, partnerJoinTarget } from './partner-chat';
+import { PartnerMergeDialog } from './partner-merge';
 import { CrmDashboardDialog } from './crm-dashboard';
 import { staffCrmApi, type ConnectCrmCapabilities } from './crm-api';
 import { inboxQuery, setCustomerFilter, useCustomerFilter, visibleCustomerFilters } from './customer-filter';
@@ -305,7 +306,7 @@ export function ConnectInviteButton({ onOpen, onChanged, meName }: { readonly on
 
 const MORE_BUTTON_STYLE = { width: 36, height: 36, display: 'inline-grid', placeItems: 'center', flex: 'none', border: 0, borderRadius: 8, background: 'transparent', color: 'var(--ept-neutral-600, #475569)', cursor: 'pointer', padding: 0 } as const;
 
-type MoreDialog = 'group' | 'saved' | 'quick-replies' | 'links' | 'settings' | 'promotions' | 'logs' | 'join';
+type MoreDialog = 'group' | 'saved' | 'quick-replies' | 'links' | 'settings' | 'promotions' | 'logs' | 'join' | 'merge';
 
 /**
  * Nút "⋯" cạnh "Mời khách" ở tab Khách hàng: các chức năng của trang Khách hàng cũ (Tạo nhóm khách, Tin nhắn đã lưu, Mẫu trả lời nhanh, Liên kết từ chat,
@@ -342,6 +343,8 @@ export function ConnectCustomerMoreButton({ meId, onOpen, onChanged, extraItems 
   if (caps.canModerate) items.push({ id: 'logs', label: 'Nhật ký', onSelect: () => setDialog('logs') });
   // Vào doanh nghiệp khác bằng tài khoản ERP (dán link/QR hoặc gõ mã mời của họ): ai dùng tab Khách hàng cũng có.
   items.push({ id: 'join', label: 'Nhập link mời', separatorBefore: true, onSelect: () => setDialog('join') });
+  // Gộp tài khoản khách bằng SĐT (đăng nhập một lần) vào tài khoản ERP: doanh nghiệp của tài khoản SĐT hiện ngay trong tab này.
+  items.push({ id: 'merge', label: 'Gộp tài khoản khách', onSelect: () => setDialog('merge') });
   if (items.length > own && own > 0) items[own] = { ...items[own], separatorBefore: true };
   if (items.length === 0) return null;
   const close = () => setDialog(undefined);
@@ -379,6 +382,7 @@ export function ConnectCustomerMoreButton({ meId, onOpen, onChanged, extraItems 
       {dialog === 'settings' ? <SettingsDialog caps={caps} onClose={close} /> : null}
       {dialog === 'promotions' && crmCaps?.canSendPromotions ? <PromotionComposerDialog onClose={close} /> : null}
       {dialog === 'logs' ? <ConnectLogsDialog onClose={close} /> : null}
+      {dialog === 'merge' ? <PartnerMergeDialog onClose={close} onMerged={onChanged} /> : null}
       {dialog === 'join' ? (
         <PartnerJoinDialog
           onClose={close}

@@ -5,6 +5,9 @@ import {
   type PartnerInvitePreview,
   type PartnerJoinBody,
   type PartnerJoinResponse,
+  type PartnerMergeBody,
+  type PartnerMergePreview,
+  type PartnerMergeResponse,
   type PartnerTenantsResponse,
 } from '@enterprise-platform/contracts-connect';
 import { authFetch, sendRealtime } from '@enterprise-platform/shared-ui';
@@ -68,6 +71,16 @@ export const partnerApi = {
     return tenantsCache.value;
   },
   conversations: () => call<PartnerConversationsResponse>('/conversations'),
+  /** Gộp tài khoản khách bằng SĐT: xem trước (đúng số + mật khẩu mới trả). */
+  mergePreview: (body: PartnerMergeBody) => call<PartnerMergePreview>('/merge-preview', 'POST', body),
+  merge: async (body: PartnerMergeBody) => {
+    const result = await call<PartnerMergeResponse>('/merge', 'POST', body);
+    tenantsCache = null;
+    forgetChatTabCache();
+    // Doanh nghiệp của tài khoản SĐT vào ngay phòng realtime của socket chung.
+    sendRealtime('connect.partner.refresh', {});
+    return result;
+  },
   conversation: (tenantCode: string, conversationId: string) => partnerJson<ConnectConversationView>(tenantCode, `/chat/conversations/${encodeURIComponent(conversationId)}`),
 };
 
