@@ -1,4 +1,4 @@
-import { PROJECT_TAB_CONFIG_MAX_BYTES, parseProjectTabConfig, projectTabConfigBytes } from './project-tab-config';
+import { PROJECT_TAB_CONFIG_MAX_BYTES, parseProjectTabConfig, projectTabConfigBytes } from './project-tab-config.js';
 
 describe('cấu hình tab Danh sách dự án (dùng chung web / server / mobile)', () => {
   it('đọc đúng dạng, bỏ phần lạ', () => {
