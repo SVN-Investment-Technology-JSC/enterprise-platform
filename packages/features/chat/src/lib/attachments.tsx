@@ -282,24 +282,46 @@ export function opensPreview(attachment: Pick<ChatAttachmentView, 'fileName' | '
  * lỗi hiện lời giải thích + nút Tải về chứ KHÔNG tự tải xuống (trong trợ lý máy tính, tự tải xuống là bật hộp Lưu ngay khi bấm). Riêng tệp nén (zip, rar, 7z) tải thẳng về máy. `siblings` là các tệp
  * cùng tin để bấm mũi tên chuyển tệp.
  */
-export function useChatFilePreview(actions?: readonly PreviewAction[]): {
+export function useChatFilePreview(
+  actions?: readonly PreviewAction[],
+  source?: ChatFileSource,
+): {
   readonly preview: ReactNode;
   readonly open: (attachment: ChatAttachmentView, siblings?: readonly ChatAttachmentView[]) => void;
 } {
-  const { preview, openPreview } = useFilePreview(resolveChatPreview, downloadChatFile, { convertOffice: true, ...(actions ? { actions } : {}) });
+  const resolve = source?.resolveUrl;
+  const download = source?.download;
+  const resolveTicket = useMemo(
+    () =>
+      resolve
+        ? async (file: PreviewFile) => ({ downloadUrl: await resolve(file), fileName: file.fileName, contentType: file.contentType })
+        : resolveChatPreview,
+    [resolve],
+  );
+  const downloadFile = download ?? downloadChatFile;
+  const { preview, openPreview } = useFilePreview(resolveTicket, downloadFile, { convertOffice: !resolve, ...(actions ? { actions } : {}) });
   const open = useCallback(
     (attachment: ChatAttachmentView, siblings: readonly ChatAttachmentView[] = [attachment]) => {
       if (!opensPreview(attachment)) {
         logToHost('info', `Bấm tệp nén .${extensionOf(attachment.fileName) || '?'} trong chat: tải thẳng về máy`);
-        void downloadChatFile(toPreviewFile(attachment)).catch(() => undefined);
+        void Promise.resolve(downloadFile(toPreviewFile(attachment))).catch(() => undefined);
         return;
       }
       const list = siblings.filter((item) => item.id === attachment.id || opensPreview(item));
       openPreview(list.map(toPreviewFile), attachment.id);
     },
-    [openPreview],
+    [downloadFile, openPreview],
   );
   return { preview, open };
+}
+
+/**
+ * Nguồn tệp ngoài chat nội bộ cho {@link useChatFilePreview} (ERP Connect: tệp của hội thoại khách). `resolveUrl` cấp URL ký tươi theo quyền của nơi dùng;
+ * không có bản PDF do máy chủ chuyển cho Word/Excel đời cũ (khung xem báo loại chưa xem được, kèm Tải về).
+ */
+export interface ChatFileSource {
+  readonly resolveUrl: (file: PreviewFile) => Promise<string>;
+  readonly download: (file: PreviewFile) => Promise<void>;
 }
 
 /** Bấm vào tệp: PDF, video, âm thanh mở xem ngay trong tab mới (xem trước), mọi tệp khác tải thẳng về máy. */

@@ -18,8 +18,49 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
 }));
 jest.mock('./connect-api', () => ({ staffApi: { editMessage: jest.fn(), forward: jest.fn(), chatList: jest.fn() } }));
 // Bong bóng và ô soạn thật là của chat nội bộ (đã có kiểm thử riêng); ở đây kiểm BỘ CHUYỂN: dữ liệu Connect đi vào đúng props và thao tác đi ra đúng backend.
+const mockPreview = { open: jest.fn(), source: undefined as undefined | { resolveUrl: (f: { id: string }) => Promise<string>; download: (f: { id: string; fileName: string }) => Promise<void> } };
 jest.mock('@enterprise-platform/feature-chat', () => ({
   ChatSystemLine: (props: { children: unknown }) => <div data-testid="system-line">{props.children as never}</div>,
+  chatDayLabel: (iso: string) => `ngày ${iso.slice(0, 10)}`,
+  ChatDateDivider: (props: { children: unknown }) => <div data-testid="date-divider">{props.children as never}</div>,
+  ChatThreadNotice: (props: { children: unknown }) => <div>{props.children as never}</div>,
+  ChatJumpLatest: (props: { onClick: () => void }) => <button type="button" onClick={props.onClick}>Tin mới</button>,
+  ChatTypingDots: () => <span data-testid="typing-dots" />,
+  ChatThreadStatus: (props: { error?: string | null; onDismiss?: () => void; children?: unknown }) => (
+    <div data-testid="thread-status">
+      {props.error ? (
+        <span role="alert">
+          {props.error}
+          <button type="button" onClick={props.onDismiss}>Đóng</button>
+        </span>
+      ) : (props.children as never)}
+    </div>
+  ),
+  ChatImageGrid: (props: { attachments: Array<{ id: string; fileName: string }>; onOpen: (a: unknown, url: string) => void; onReplyImage?: (a: unknown) => void }) => (
+    <span>
+      {props.attachments.map((a) => (
+        <button key={a.id} type="button" data-attachment-id={a.id} onClick={() => props.onOpen(a, `url:${a.id}`)}>ảnh {a.fileName}</button>
+      ))}
+    </span>
+  ),
+  ChatFileChips: (props: { attachments: Array<{ id: string; fileName: string }>; onOpen: (a: unknown) => void }) => (
+    <span>
+      {props.attachments.map((a) => (
+        <button key={a.id} type="button" data-attachment-id={a.id} onClick={() => props.onOpen(a)}>tệp {a.fileName}</button>
+      ))}
+    </span>
+  ),
+  ImageLightbox: (props: { attachment: { id: string }; gallery?: { items: Array<{ attachment: { id: string } }>; hasOlder: boolean }; onReply?: (a: unknown) => void; onForward?: () => void; onClose: () => void }) => (
+    <div role="dialog" aria-label="Xem ảnh" data-gallery={props.gallery?.items.map((i) => i.attachment.id).join(',')} data-has-older={String(props.gallery?.hasOlder)}>
+      {props.onReply ? <button type="button" onClick={() => props.onReply?.(props.attachment)}>lightbox-reply</button> : null}
+      {props.onForward ? <button type="button" onClick={props.onForward}>lightbox-forward</button> : null}
+      <button type="button" onClick={props.onClose}>lightbox-close</button>
+    </div>
+  ),
+  useChatFilePreview: (_actions: unknown, source: typeof mockPreview.source) => {
+    mockPreview.source = source;
+    return { preview: null, open: mockPreview.open };
+  },
   deliveryStatus: () => ({ kind: 'sent' }),
   flashMessage: () => true,
   useThreadDrop: () => ({ over: false, handlers: {} }),
@@ -38,9 +79,11 @@ jest.mock('@enterprise-platform/feature-chat', () => ({
       <button type="button" onClick={() => void props.search('báo giá', null).then((page) => ((globalThis as unknown as { __hits: unknown }).__hits = page.hits))}>run-search</button>
     </div>
   ),
-  MessageBubble: (props: { message: { id: string; body: string; senderName: string }; mine: boolean; showSender: boolean; readOnly?: boolean; onReact: (m: unknown, r: string | null) => void; onRecall: (m: unknown) => void; onPin?: (m: unknown, pin: boolean) => void; onReply: (m: unknown, attachmentId?: string) => void; onEdit: (m: unknown) => void; onForward?: (m: unknown) => void; pinned?: boolean; replyPerAttachment?: boolean; replyThumbUrl?: unknown; mentionNameOf?: (id: string) => string }) => (
-    <div data-testid="bubble" data-mine={String(props.mine)} data-show-sender={String(props.showSender)} data-pinned={String(Boolean(props.pinned))} data-read-only={String(Boolean(props.readOnly))} data-reply-per-attachment={String(Boolean(props.replyPerAttachment))} data-reply-thumb={String(typeof props.replyThumbUrl === 'function')} data-mention-name={props.mentionNameOf?.('staff-1') ?? ''}>
+  MessageBubble: (props: { message: { id: string; body: string; senderName: string; senderId: string }; first: boolean; last: boolean; onOpenDirect?: (id: string) => void; renderAttachments?: (m: unknown, pending: boolean) => unknown; mine: boolean; showSender: boolean; readOnly?: boolean; onReact: (m: unknown, r: string | null) => void; onRecall: (m: unknown) => void; onPin?: (m: unknown, pin: boolean) => void; onReply: (m: unknown, attachmentId?: string) => void; onEdit: (m: unknown) => void; onForward?: (m: unknown) => void; pinned?: boolean; replyPerAttachment?: boolean; replyThumbUrl?: unknown; mentionNameOf?: (id: string) => string }) => (
+    <div data-testid="bubble" data-first={String(props.first)} data-last={String(props.last)} data-mine={String(props.mine)} data-show-sender={String(props.showSender)} data-pinned={String(Boolean(props.pinned))} data-read-only={String(Boolean(props.readOnly))} data-reply-per-attachment={String(Boolean(props.replyPerAttachment))} data-reply-thumb={String(typeof props.replyThumbUrl === 'function')} data-mention-name={props.mentionNameOf?.('staff-1') ?? ''}>
+      {props.onOpenDirect ? <button type="button" onClick={() => props.onOpenDirect?.(props.message.senderId)}>avatar {props.message.senderName}</button> : null}
       {props.message.senderName}: {props.message.body}
+      {props.renderAttachments?.(props.message, false) as never}
       <button type="button" onClick={() => props.onReact(props.message, 'like')}>react</button>
       <button type="button" onClick={() => props.onRecall(props.message)}>recall</button>
       {props.onPin ? <button type="button" onClick={() => props.onPin?.(props.message, true)}>pin</button> : null}
@@ -179,7 +222,11 @@ describe('StaffChatThread (bộ chuyển ConnectBackend → bong bóng/ô soạn
     render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
     await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(2));
     fireEvent.click(screen.getAllByText('react')[0]);
-    expect((await screen.findByRole('alert')).textContent).toBe('Không có quyền');
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Không có quyền');
+    // Dòng lỗi đóng được như chat nội bộ.
+    fireEvent.click(within(alert).getByRole('button', { name: 'Đóng' }));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
 
@@ -246,7 +293,7 @@ describe('StaffChatThread: ngang bằng chat nội bộ (tìm tin, ghim, chuyể
     await act(async () => {
       fireEvent.click(screen.getByText('submit-mention'));
     });
-    expect((await screen.findByRole('alert')).textContent).toBe('Anh Nam không ở trong cuộc trò chuyện nên không được nhắc tên.');
+    expect((await screen.findByRole('alert')).textContent).toContain('Anh Nam không ở trong cuộc trò chuyện nên không được nhắc tên.');
   });
 
   it('nhóm có từ 2 người: cho @tất cả', async () => {
@@ -293,6 +340,8 @@ describe('StaffChatThread: ngang bằng chat nội bộ (tìm tin, ghim, chuyể
     // `ConnectTypingSignal` của khách: tên rỗng, tra theo (loại, mã) trong hội thoại.
     act(() => mockRealtime?.({ event: 'connect.typing', userId: 'cus-1', data: { conversationId: 'c1', actorType: 'customer', actorId: 'cus-1', customerId: 'cus-1', name: '', typing: true } }));
     expect(screen.getByText('Anh Nam đang nhập…')).toBeTruthy();
+    // Ba chấm động như chat nội bộ.
+    expect(within(screen.getByTestId('thread-status')).getByTestId('typing-dots')).toBeTruthy();
   });
 
   it('đang nhập của ĐỒNG NGHIỆP: đọc actorType/actorId (customerId null), hiện tên máy chủ gửi; tín hiệu của chính mình thì bỏ', async () => {
@@ -324,5 +373,134 @@ describe('StaffChatThread: ngang bằng chat nội bộ (tìm tin, ghim, chuyể
   it('nhóm chỉ trưởng/phó được gửi tin: thành viên thường thấy thông báo khoá', async () => {
     render(<StaffChatThread backend={backend({ kind: 'group', memberCount: 3, myRole: 'member', groupSettings: { membersPost: false, membersPin: true, membersEditInfo: true, joinApproval: true } })} conversationId="c1" meId={ME} title="Nhóm" />);
     expect((await screen.findByRole('status')).textContent).toMatch(/Chỉ trưởng nhóm và phó nhóm được gửi tin/);
+  });
+});
+
+/** Giả kích thước dải tin (jsdom không dàn trang): `scrollTop` ghi được, cao nội dung / khung cố định. */
+function sizeScroller(element: HTMLElement, size: { scrollHeight: number | (() => number); clientHeight: number; scrollTop: number }) {
+  let top = size.scrollTop;
+  Object.defineProperty(element, 'scrollHeight', { configurable: true, get: () => (typeof size.scrollHeight === 'function' ? size.scrollHeight() : size.scrollHeight) });
+  Object.defineProperty(element, 'clientHeight', { configurable: true, get: () => size.clientHeight });
+  Object.defineProperty(element, 'scrollTop', { configurable: true, get: () => top, set: (value: number) => { top = value; } });
+  return { setHeight: (height: number) => { size.scrollHeight = height; }, top: () => top, scrollTo: (value: number) => { top = value; fireEvent.scroll(element); } };
+}
+
+const image = (id: string, name = `${id}.jpg`) => ({ id, fileName: name, contentType: 'image/jpeg', sizeBytes: 10, isImage: true });
+const file = (id: string, name: string, type = 'application/pdf') => ({ id, fileName: name, contentType: type, sizeBytes: 2048, isImage: false });
+
+describe('StaffChatThread: dải tin như chat nội bộ (vạch ngày, cuộn, tin mới, đã đọc, xem ảnh, xem tệp, nhắn riêng)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockPreview.source = undefined;
+  });
+
+  it('vạch ngày giữa các tin khác ngày; tin liền nhau cùng người (dưới 5 phút) gộp chuỗi', async () => {
+    const b = backend();
+    const day1a = { ...msg('m1', 'cus-1', 'customer', 'Chào', 1), createdAt: '2026-12-15T09:00:00' };
+    const day1b = { ...msg('m2', 'cus-1', 'customer', 'Cho hỏi', 2), createdAt: '2026-12-15T09:02:00' };
+    const day2 = { ...msg('m3', 'cus-1', 'customer', 'Báo giá?', 3), createdAt: '2026-12-16T08:00:00' };
+    const page = await b.page('c1');
+    b.page.mockResolvedValue({ ...page, messages: [day1a, day1b, day2] } as never);
+    render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
+    await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(3));
+    expect(screen.getAllByTestId('date-divider').map((d) => d.textContent)).toEqual(['ngày 2026-12-15', 'ngày 2026-12-16']);
+    const bubbles = screen.getAllByTestId('bubble');
+    expect(bubbles.map((el) => [el.getAttribute('data-first'), el.getAttribute('data-last')])).toEqual([['true', 'false'], ['false', 'true'], ['true', 'true']]);
+    expect(screen.queryByText('Tải tin cũ hơn')).toBeNull();
+  });
+
+  it('đang đọc tin cũ: tin mới không kéo xuống, hiện nút "Tin mới", chưa đánh dấu đã đọc; cuộn tới cuối mới đánh dấu', async () => {
+    const b = backend();
+    const view = render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
+    await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(2));
+    await waitFor(() => expect(b.markRead).toHaveBeenCalledTimes(1));
+    const list = screen.getByRole('log', { name: 'Tin nhắn' });
+    const box = sizeScroller(list, { scrollHeight: 2000, clientHeight: 400, scrollTop: 1600 });
+    box.scrollTo(300);
+    // Khách nhắn thêm trong lúc mình đang cuộn lên.
+    const page = await b.page('c1');
+    b.page.mockResolvedValue({ ...page, messages: [...page.messages, msg('m3', 'cus-1', 'customer', 'Có ai không?', 3)] } as never);
+    box.setHeight(2100);
+    view.rerender(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
+    // Tải lại (tín hiệu realtime) qua thao tác bất kỳ: cảm xúc tải lại trang tin.
+    fireEvent.click(screen.getAllByText('react')[0]);
+    await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(3));
+    expect(box.top()).toBe(300);
+    expect(screen.getByRole('button', { name: 'Tin mới' })).toBeTruthy();
+    expect(b.markRead).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Tin mới' }));
+    expect(box.top()).toBe(2100);
+    expect(screen.queryByRole('button', { name: 'Tin mới' })).toBeNull();
+    await waitFor(() => expect(b.markRead).toHaveBeenCalledTimes(2));
+  });
+
+  it('cuộn lên gần đỉnh: tự tải tin cũ hơn và giữ nguyên chỗ đang đọc', async () => {
+    const b = backend({ kind: 'direct' }, { hasMore: true });
+    const olderPage = { conversation: { kind: 'direct' }, messages: [msg('m0', 'cus-1', 'customer', 'Tin cũ', 0)], hasMore: false, members: [], people: [], pins: [] };
+    render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
+    await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(2));
+    const list = screen.getByRole('log', { name: 'Tin nhắn' });
+    // Mỗi tin cao 300px trong khung 400px (hai tin đầu: 600px, cuộn được).
+    const box = sizeScroller(list, { scrollHeight: () => list.querySelectorAll('[data-testid="bubble"]').length * 300, clientHeight: 400, scrollTop: 200 });
+    b.page.mockResolvedValueOnce(olderPage as never);
+    box.scrollTo(20);
+    await waitFor(() => expect(b.page).toHaveBeenCalledWith('c1', 'm1'));
+    await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(3));
+    // 900 - 600 + 20: tin cũ chèn lên trên, chỗ đang đọc đứng yên.
+    expect(box.top()).toBe(320);
+  });
+
+  it('xem ảnh: cả cuộc (mọi ảnh đã tải, có nạp lùi), trả lời đúng ảnh, chuyển tiếp tin chứa ảnh', async () => {
+    const b = backend({ kind: 'direct' }, { hasMore: true });
+    const page = await b.page('c1');
+    b.page.mockResolvedValue({
+      ...page,
+      messages: [{ ...msg('m1', 'cus-1', 'customer', '', 1), attachments: [image('a1'), image('a2')] }, { ...msg('m2', ME, 'staff', '', 2), attachments: [image('a3')] }],
+    } as never);
+    staffApi.chatList.mockResolvedValue({ items: [], unreadTotal: 0 });
+    render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
+    fireEvent.click(await screen.findByText('ảnh a2.jpg'));
+    const viewer = screen.getByRole('dialog', { name: 'Xem ảnh' });
+    expect(viewer.getAttribute('data-gallery')).toBe('a1,a2,a3');
+    expect(viewer.getAttribute('data-has-older')).toBe('true');
+    fireEvent.click(within(viewer).getByText('lightbox-reply'));
+    expect(screen.getByTestId('reply-attachment').textContent).toBe('a2');
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Xem ảnh' })).getByText('lightbox-forward'));
+    expect(await screen.findByRole('dialog', { name: 'Chuyển tiếp tin nhắn' })).toBeTruthy();
+  });
+
+  it('bấm tệp: mở khung xem trước trong trang (các tệp cùng tin), URL lấy tươi qua đường tệp của Connect', async () => {
+    const b = backend();
+    b.attachmentUrl.mockResolvedValue({ url: 'https://files.test/bao-gia.pdf', expiresAt: '' } as never);
+    const page = await b.page('c1');
+    const pdf = file('f1', 'bao-gia.pdf');
+    const sheet = file('f2', 'bang-gia.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    b.page.mockResolvedValue({ ...page, messages: [{ ...msg('m1', 'cus-1', 'customer', '', 1), attachments: [pdf, sheet] }] } as never);
+    render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
+    fireEvent.click(await screen.findByText('tệp bao-gia.pdf'));
+    expect(mockPreview.open).toHaveBeenCalledWith(expect.objectContaining({ id: 'f1' }), [expect.objectContaining({ id: 'f1' }), expect.objectContaining({ id: 'f2' })]);
+    await expect(mockPreview.source?.resolveUrl({ id: 'f1' })).resolves.toBe('https://files.test/bao-gia.pdf');
+    expect(b.attachmentUrl).toHaveBeenCalledWith('f1');
+  });
+
+  it('nhóm: bấm ảnh/tên người gửi gọi nhắn riêng đúng loại người (khách / đồng nghiệp); 1-1 thì không', async () => {
+    const onOpenDirect = jest.fn();
+    const group = backend({ kind: 'group', memberCount: 3, myRole: 'member' });
+    const page = await group.page('c1');
+    group.page.mockResolvedValue({
+      ...page,
+      messages: [...page.messages, { ...msg('m3', 'staff-2', 'staff', 'Em xem rồi', 3), senderName: 'Chị Hoa' }],
+      people: [...page.people, { id: 'staff-2', type: 'staff', displayName: 'Chị Hoa' }],
+    } as never);
+    const view = render(<StaffChatThread backend={group} conversationId="c1" meId={ME} title="Nhóm" onOpenDirect={onOpenDirect} />);
+    fireEvent.click(await screen.findByText('avatar Anh Nam'));
+    expect(onOpenDirect).toHaveBeenCalledWith('cus-1', 'customer');
+    fireEvent.click(screen.getByText('avatar Chị Hoa'));
+    expect(onOpenDirect).toHaveBeenCalledWith('staff-2', 'staff');
+    expect(screen.queryByText('avatar Nhân viên An')).toBeNull();
+    view.unmount();
+    render(<StaffChatThread backend={backend()} conversationId="c1" meId={ME} title="Anh Nam" onOpenDirect={onOpenDirect} />);
+    await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(2));
+    expect(screen.queryByText(/^avatar /)).toBeNull();
   });
 });

@@ -131,6 +131,9 @@ aside.info { display: flex; flex-direction: column; width: auto; min-width: 0; m
 /* Cột thông tin khách dạng NGĂN TRƯỢT đè lên khung chat (khung chat khách trong danh sách Tin nhắn: khung nổi ~360px, trang chat của trợ lý), ở mọi bề rộng. */
 aside.info.slideInfo { display: flex; position: absolute; top: 0; right: 0; bottom: 0; width: min(340px, 100%); z-index: 20; box-shadow: -10px 0 28px var(--shade); }
 .slideScrim { position: absolute; inset: 0; z-index: 19; border: 0; padding: 0; background: rgba(18, 28, 43, 0.28); cursor: default; }
+/* Khung chat khách + cột thông tin: khung rộng (≥ 760px, như chat nội bộ) thì cột nằm CẠNH khung chat; hẹp hơn thì là ngăn trượt ở trên. */
+.threadRow { position: relative; flex: 1; display: flex; min-width: 0; min-height: 0; }
+aside.info.sideInfo { position: relative; flex: none; width: 300px; box-shadow: none; z-index: auto; }
 @container (max-width: 419px) {
   .hideTiny { display: none; }
   aside.info.slideInfo { width: 100%; }

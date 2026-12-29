@@ -384,7 +384,7 @@ function BubbleImpl(props: BubbleProps) {
                 aria-label={`Nhắn tin riêng với ${nameOf(message.senderId)}`}
                 onClick={() => props.onOpenDirect?.(message.senderId)}
               >
-                <UserAvatar userId={message.senderId} size={30} />
+                {props.renderAvatar?.(message.senderId) ?? <UserAvatar userId={message.senderId} size={30} />}
               </button>
             ) : (
               (props.renderAvatar?.(message.senderId) ?? <UserAvatar userId={message.senderId} size={30} />)

@@ -131,6 +131,11 @@ function useNarrow(element: HTMLElement | null, threshold: number): boolean {
   return narrow;
 }
 
+/** Cột thông tin của khung chat nên là ngăn kéo (khung hẹp hơn mức nằm cạnh, hoặc cửa sổ hẹp) — cùng ngưỡng với chat nội bộ, cho nơi dựng khung chat khác (ERP Connect). */
+export function useChatInfoNarrow(element: HTMLElement | null): boolean {
+  return useNarrow(element, INFO_SIDE_MIN_PX);
+}
+
 interface PendingMessage {
   readonly clientId: string;
   readonly view: ChatMessageView;

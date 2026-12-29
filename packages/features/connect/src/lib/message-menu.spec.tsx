@@ -81,6 +81,35 @@ describe('Menu nhấn giữ tin nhắn (mẫu màn 12) ở cổng khách', () =>
     expect(screen.queryByRole('menu', { name: 'Thao tác với tin nhắn' })).toBeNull();
   });
 
+  it('tin có album: mở menu trên một ảnh thì "Trả lời ảnh này", "Tải xuống" đúng ảnh đó và "Tải xuống tất cả (n tệp)"; tin một tệp chỉ "Tải xuống"', async () => {
+    const photo = (id: string) => ({ id, fileName: `${id}.jpg`, contentType: 'image/jpeg', sizeBytes: 10, isImage: true });
+    const b = backend([
+      msg({ id: 'm1', body: 'Ảnh công trình', attachments: [photo('a1'), photo('a2')] }),
+      msg({ id: 'm2', body: 'Báo giá', attachments: [{ id: 'f1', fileName: 'bao-gia.pdf', contentType: 'application/pdf', sizeBytes: 2048, isImage: false }] }),
+    ]);
+    const open = jest.spyOn(window, 'open').mockReturnValue(null);
+    try {
+      render(<ConnectThread backend={b} conversation={conversation()} meId="cus-1" tenantName="Công ty A" />);
+      await screen.findByText('Ảnh công trình');
+      const second = bubbleOf('Ảnh công trình').querySelector('[data-attachment-id="a2"]') as HTMLElement;
+      fireEvent.contextMenu(second, { clientX: 10, clientY: 10 });
+      expect(menuLabels()).toEqual(['Trả lời ảnh này', 'Lưu tin nhắn', 'Ghim', 'Đánh dấu chưa đọc', 'Sao chép', 'Tải xuống', 'Tải xuống tất cả (2 tệp)', 'Xoá với tôi']);
+      fireEvent.click(screen.getByRole('menuitem', { name: /^Tải xuống$/ }));
+      await waitFor(() => expect(b.attachmentUrl).toHaveBeenCalledWith('a2'));
+      expect(b.attachmentUrl).not.toHaveBeenCalledWith('a1');
+      // Mở trên chữ của tin (không trỏ vào ảnh nào): "Trả lời" cả tin, chỉ còn "Tải xuống tất cả".
+      fireEvent.contextMenu(screen.getByText('Ảnh công trình'), { clientX: 10, clientY: 10 });
+      expect(menuLabels()).toContain('Trả lời');
+      expect(menuLabels()).not.toContain('Tải xuống');
+      fireEvent.click(screen.getByRole('menuitem', { name: /Tải xuống tất cả/ }));
+      await waitFor(() => expect(b.attachmentUrl).toHaveBeenCalledWith('a1'));
+      fireEvent.contextMenu(screen.getByText('Báo giá'), { clientX: 10, clientY: 10 });
+      expect(menuLabels().filter((label) => label.startsWith('Tải xuống'))).toEqual(['Tải xuống']);
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   it('tin của người khác: không có Thu hồi/Sửa; ⭐ Lưu tin nhắn gọi API rồi tải lại, tin đã lưu hiện "Bỏ lưu tin nhắn"', async () => {
     const b = backend([msg({ id: 'm1', body: 'Đơn SO-1042 đã xuất kho.' })]);
     render(<ConnectThread backend={b} conversation={conversation()} meId="cus-1" tenantName="Công ty A" />);

@@ -650,6 +650,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
       onBack?.();
     },
     onError: (text) => setError(text),
+    onDownloadAttachment: download,
   });
   const longPress = useLongPress((id, anchor) => {
     const target = messages.find((m) => m.id === id);

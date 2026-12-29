@@ -3,7 +3,7 @@
 // Gọi khách thật (call-slot phía nhân viên): đăng ký khi nạp component phía trình duyệt (không đặt ở index.ts: index được trang máy chủ nạp).
 import './call/staff-calls';
 
-import { ConversationMenu, isMutedNow, type ChatListActions, type ChatListItem, type ChatListSource, type MenuItemSpec } from '@enterprise-platform/feature-chat';
+import { ConversationMenu, isMutedNow, openChat, useChatInfoNarrow, type ChatListActions, type ChatListItem, type ChatListSource, type MenuItemSpec } from '@enterprise-platform/feature-chat';
 import { inboxState, type ConnectInboxCounts, type ConnectLabel, type ConnectStaffCapabilities, type StaffConversation } from '@enterprise-platform/contracts-connect';
 import { subscribeRealtime, toast } from '@enterprise-platform/shared-ui';
 import { ArrowLeft, Bell, BellOff, Check, Info, Link2, MoreHorizontal, Phone, Plus, Presentation, RotateCcw, Search, Star, UserRoundPlus, Video } from 'lucide-react';
@@ -35,6 +35,25 @@ import { useWorkCapabilities } from './work/work-state';
 
 /** Làm mới dự phòng khi socket không nối được (chỉ khi tab đang hiện). */
 const FALLBACK_MS = 60_000;
+
+/** Nhớ cột "Thông tin khách" đang mở hay đóng (qua đổi cuộc, tải lại trang) như chat nội bộ; khoá riêng của Connect. */
+export const CONNECT_INFO_STORAGE_KEY = 'ep-connect:info-panel';
+
+function readInfoOpen(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(CONNECT_INFO_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeInfoOpen(open: boolean): void {
+  try {
+    window.localStorage.setItem(CONNECT_INFO_STORAGE_KEY, open ? '1' : '0');
+  } catch {
+    // Trình duyệt chặn lưu trữ: chỉ không nhớ được trạng thái.
+  }
+}
 
 export const CUSTOMER_TAG = 'Khách';
 export const CUSTOMER_TAG_TITLE = 'Khách hàng ngoài công ty (ERP Connect)';
@@ -315,7 +334,17 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
   const [error, setError] = useState<string>();
   const [caps, setCaps] = useState<ConnectStaffCapabilities>();
   const [resend, setResend] = useState(false);
-  const [info, setInfo] = useState(false);
+  // Cột thông tin: nhớ trạng thái mở như chat nội bộ; khung rộng nằm cạnh khung chat, khung hẹp là ngăn trượt.
+  const [info, setInfoState] = useState(readInfoOpen);
+  const setInfo = useCallback((next: boolean | ((value: boolean) => boolean)) => {
+    setInfoState((current) => {
+      const value = typeof next === 'function' ? next(current) : next;
+      writeInfoOpen(value);
+      return value;
+    });
+  }, []);
+  const [frame, setFrame] = useState<HTMLElement | null>(null);
+  const drawer = useChatInfoNarrow(frame);
   /** Hộp "Họp online với khách" (mẫu màn 14). */
   const [meeting, setMeeting] = useState(false);
   const [labels, setLabels] = useState<ConnectLabel[]>([]);
@@ -334,7 +363,6 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
   }, [id]);
   useEffect(() => {
     setDetail(undefined);
-    setInfo(false);
     refresh();
   }, [refresh]);
   useEffect(() => {
@@ -355,7 +383,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [info]);
+  }, [info, setInfo]);
   const changed = useCallback(() => {
     onChanged();
     refresh();
@@ -367,6 +395,26 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
       else onOpen(other);
     } else openCustomerChat(other, messageId);
   }, [id, onOpen]);
+  // Nhóm khách: bấm ảnh/tên người gửi để nhắn riêng — khách như "Nhắn riêng" ở danh sách thành viên, đồng nghiệp mở chat nội bộ 1-1.
+  const openMemberDirect = useCallback((userId: string, type: 'customer' | 'staff') => {
+    if (type === 'staff') {
+      openChat({ userId });
+      return;
+    }
+    void staffApi
+      .openDirect(userId)
+      .then((c) => {
+        onChanged();
+        openOther(c.id);
+      })
+      .catch((cause: unknown) => {
+        try {
+          toast.error(cause instanceof Error && cause.message ? cause.message : 'Không nhắn riêng được.');
+        } catch {
+          /* không có Toaster */
+        }
+      });
+  }, [onChanged, openOther]);
   // Thẻ ERP phía nhân viên mở `/customers?crm=<khách CRM>&order=<đơn>`: mở bảng điều khiển ngay tại chỗ; đường khác thì chuyển trang.
   const openErpPath = useCallback((path: string) => {
     const url = new URL(path, window.location.origin);
@@ -520,7 +568,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
   };
 
   return (
-    <section className={ui.root} aria-label={`Trò chuyện với ${title}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, height: '100%', position: 'relative' }} data-connect-chat-list-thread={id}>
+    <section ref={setFrame} className={ui.root} aria-label={`Trò chuyện với ${title}`} style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, height: '100%', position: 'relative' }} data-connect-chat-list-thread={id}>
       {error && !detail ? (
         <>
           <div className={ui.topbar}>
@@ -529,43 +577,46 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
           <p className={ui.err} role="alert" style={{ padding: 16 }}>{error}</p>
         </>
       ) : (
-        <div className={styles.vars} style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateRows: 'minmax(0, 1fr)', background: 'var(--bg)' }}>
-          <StaffChatThread
-            key={`${id}:${threadVersion}`}
-            backend={backend}
-            conversationId={id}
-            meId={meId}
-            meName={meName}
-            title={title}
-            header={header}
-            onChanged={changed}
-            focusMessageId={focusMessageId}
-            onOpenMessage={(other, messageId) => openOther(other, messageId)}
-            onOpenErpPath={openErpPath}
-          />
+        <div className={ui.threadRow} data-info={info && detail && caps ? (drawer ? 'drawer' : 'side') : undefined}>
+          <div className={styles.vars} style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'grid', gridTemplateRows: 'minmax(0, 1fr)', background: 'var(--bg)' }}>
+            <StaffChatThread
+              key={`${id}:${threadVersion}`}
+              backend={backend}
+              conversationId={id}
+              meId={meId}
+              meName={meName}
+              title={title}
+              header={header}
+              onChanged={changed}
+              focusMessageId={focusMessageId}
+              onOpenMessage={(other, messageId) => openOther(other, messageId)}
+              onOpenErpPath={openErpPath}
+              onOpenDirect={openMemberDirect}
+            />
+          </div>
+          {info && detail && caps ? (
+            <>
+              {drawer ? <button type="button" className={ui.slideScrim} aria-label="Đóng thông tin" tabIndex={-1} onClick={() => setInfo(false)} /> : null}
+              <StaffInfo
+                className={drawer ? ui.slideInfo : ui.sideInfo}
+                conversation={detail}
+                caps={caps}
+                meId={meId}
+                meName={meName}
+                labels={labels}
+                backend={backend}
+                onChanged={changed}
+                onOpen={(other) => { if (drawer) setInfo(false); openOther(other); }}
+                onClose={() => setInfo(false)}
+                onLeft={() => { onChanged(); onBack(); }}
+                onCleared={() => setThreadVersion((value) => value + 1)}
+                onOpenCrmBoard={(crmCustomerId) => setCrmBoard({ customerId: crmCustomerId, orderId: null })}
+              />
+            </>
+          ) : null}
         </div>
       )}
       {meeting && detail ? <StaffMeetingDialog conversationId={id} customerName={title} meId={meId} onClose={() => setMeeting(false)} /> : null}
-      {info && detail && caps ? (
-        <>
-          <button type="button" className={ui.slideScrim} aria-label="Đóng thông tin" tabIndex={-1} onClick={() => setInfo(false)} />
-          <StaffInfo
-            className={ui.slideInfo}
-            conversation={detail}
-            caps={caps}
-            meId={meId}
-            meName={meName}
-            labels={labels}
-            backend={backend}
-            onChanged={changed}
-            onOpen={(other) => { setInfo(false); openOther(other); }}
-            onClose={() => setInfo(false)}
-            onLeft={() => { setInfo(false); onChanged(); onBack(); }}
-            onCleared={() => setThreadVersion((value) => value + 1)}
-            onOpenCrmBoard={(crmCustomerId) => setCrmBoard({ customerId: crmCustomerId, orderId: null })}
-          />
-        </>
-      ) : null}
       {crmBoard ? <CrmDashboardDialog crmCustomerId={crmBoard.customerId} initialOrderId={crmBoard.orderId} onClose={() => setCrmBoard(null)} onOpenConversation={(other) => openOther(other)} /> : null}
       {resend && customer && caps ? <ResendDialog customer={customer} caps={caps} meName={meName} onClose={() => { setResend(false); changed(); }} /> : null}
     </section>

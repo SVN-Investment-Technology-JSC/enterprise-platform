@@ -457,6 +457,17 @@ export function ChatThreadStatus({ error, onDismiss, children }: { readonly erro
   );
 }
 
+/** Ba chấm động "đang soạn" của chat nội bộ (đặt trước tên người đang nhập trong {@link ChatThreadStatus}). */
+export function ChatTypingDots() {
+  return (
+    <span className={styles.typingDots} aria-hidden="true">
+      <span />
+      <span />
+      <span />
+    </span>
+  );
+}
+
 /** Thay ô soạn khi không được gửi tin (nhóm chỉ trưởng/phó nhóm gửi...). */
 export function ChatPostLocked({ icon, children }: { readonly icon?: ReactNode; readonly children: ReactNode }) {
   return (

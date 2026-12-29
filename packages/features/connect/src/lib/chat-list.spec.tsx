@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { CONNECT_CHAT_LIST_ACTIONS, CONNECT_CHAT_LIST_SOURCE, ConnectChatListLoader, ConnectChatListThread, ConnectInviteButton, customerPreview, resetCapsForTest, toChatListItem } from './chat-list';
+import { OPEN_CHAT_EVENT } from '@enterprise-platform/feature-chat';
 import { registerConnectCallHandler } from './call-slot';
 import { resetViewingForTest, retainViewing } from './viewing';
 
@@ -19,8 +20,16 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
 jest.mock('@enterprise-platform/feature-chat/connect-call', () => ({ startConnectCall: jest.fn() }));
 jest.mock('qrcode', () => ({ __esModule: true, default: { toDataURL: () => Promise.resolve('data:image/png;base64,AA') } }));
 jest.mock('./staff-chat-thread', () => ({
-  StaffChatThread: (props: { header?: ReactNode | ((tools: { searching: boolean; toggleSearch: () => void }) => ReactNode); conversationId: string }) => (
-    <div data-testid="thread" data-id={props.conversationId}>{typeof props.header === 'function' ? props.header({ searching: false, toggleSearch: () => undefined }) : props.header}</div>
+  StaffChatThread: (props: { header?: ReactNode | ((tools: { searching: boolean; toggleSearch: () => void }) => ReactNode); conversationId: string; onOpenDirect?: (id: string, type: 'customer' | 'staff') => void }) => (
+    <div data-testid="thread" data-id={props.conversationId}>
+      {typeof props.header === 'function' ? props.header({ searching: false, toggleSearch: () => undefined }) : props.header}
+      {props.onOpenDirect ? (
+        <>
+          <button type="button" onClick={() => props.onOpenDirect?.('cus-9', 'customer')}>direct-customer</button>
+          <button type="button" onClick={() => props.onOpenDirect?.('u-hoa', 'staff')}>direct-staff</button>
+        </>
+      ) : null}
+    </div>
   ),
 }));
 jest.mock('./group-panel', () => ({ GroupPanel: () => null }));
@@ -30,7 +39,7 @@ jest.mock('./connect-api', () => ({
   createGroupApi: () => ({ rename: mockRename }),
   staffApi: {
     capabilities: jest.fn(), chatList: jest.fn(), quickInvite: jest.fn(), conversation: jest.fn(), resendLink: jest.fn(), labels: jest.fn(), access: jest.fn(), notes: jest.fn(), people: jest.fn(), inviteColleagues: jest.fn(), createGroup: jest.fn(), customers: jest.fn(),
-    updateConversation: jest.fn(), setStatus: jest.fn(), assign: jest.fn(), markRead: jest.fn(), readAll: jest.fn(), clearHistory: jest.fn(), deleteConversation: jest.fn(), leave: jest.fn(), dissolve: jest.fn(), updateGroupMembers: jest.fn(),
+    openDirect: jest.fn(), updateConversation: jest.fn(), setStatus: jest.fn(), assign: jest.fn(), markRead: jest.fn(), readAll: jest.fn(), clearHistory: jest.fn(), deleteConversation: jest.fn(), leave: jest.fn(), dissolve: jest.fn(), updateGroupMembers: jest.fn(),
   },
 }));
 const mockRename = jest.fn();
@@ -53,6 +62,7 @@ const conv = (over: Record<string, unknown> = {}) => ({
 describe('Connect trong danh sách chat nội bộ', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    window.localStorage.clear();
     resetCapsForTest();
     staffApi.capabilities.mockResolvedValue(caps());
   });
@@ -202,6 +212,9 @@ describe('Connect trong danh sách chat nội bộ', () => {
   });
 
   it('nút Thông tin khách mở cột thông tin dạng ngăn trượt ngay trong khung (có Giao trao đổi, Chuyển phụ trách, Tạo nhóm); Esc / bấm ra ngoài là đóng', async () => {
+    // Khung hẹp hơn 760px (như chat nội bộ): cột thông tin là ngăn trượt có lớp mờ.
+    const spy = frameWidth(700);
+    try {
     staffApi.capabilities.mockResolvedValue(caps({ canManageGroups: true }));
     staffApi.conversation.mockResolvedValue(conv({ customer: customer({ pending: false }) }));
     staffApi.access.mockResolvedValue({ shareLevel: 'private', ownerUserId: ME, ownerName: 'Tôi', canShare: true, colleagues: [], shares: [], activity: [] });
@@ -237,6 +250,53 @@ describe('Connect trong danh sách chat nội bộ', () => {
     await waitFor(() => expect(staffApi.createGroup).toHaveBeenCalledWith({ title: 'Nhóm Chị Mai', customerIds: ['cus-1'], staffUserIds: [] }));
     expect(onOpen).toHaveBeenCalledWith('g1');
     expect(onChanged).toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+      delete (globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver;
+    }
+  });
+
+  it('nhóm khách: bấm ảnh/tên người gửi — khách mở hội thoại 1-1 với khách (như "Nhắn riêng"), đồng nghiệp mở chat nội bộ 1-1', async () => {
+    staffApi.conversation.mockResolvedValue(conv({ id: 'g1', kind: 'group', title: 'Nhóm Solar', customer: null, memberCount: 3 }));
+    staffApi.openDirect.mockResolvedValue(conv({ id: 'k9' }));
+    const onOpen = jest.fn();
+    const onChanged = jest.fn();
+    const opened: unknown[] = [];
+    const listen = (event: Event) => opened.push((event as CustomEvent).detail);
+    window.addEventListener(OPEN_CHAT_EVENT, listen);
+    try {
+      render(<ConnectChatListThread id="g1" meId={ME} onBack={jest.fn()} onChanged={onChanged} onOpen={onOpen} />);
+      fireEvent.click(await screen.findByText('direct-customer'));
+      await waitFor(() => expect(onOpen).toHaveBeenCalledWith('k9'));
+      expect(staffApi.openDirect).toHaveBeenCalledWith('cus-9');
+      expect(onChanged).toHaveBeenCalled();
+      fireEvent.click(screen.getByText('direct-staff'));
+      expect(opened).toEqual([{ userId: 'u-hoa' }]);
+    } finally {
+      window.removeEventListener(OPEN_CHAT_EVENT, listen);
+    }
+  });
+
+  it('khung rộng: cột thông tin nằm CẠNH khung chat (không lớp mờ); nhớ trạng thái mở qua đổi cuộc / tải lại như chat nội bộ', async () => {
+    staffApi.conversation.mockResolvedValue(conv({ customer: customer({ pending: false }) }));
+    staffApi.access.mockResolvedValue({ shareLevel: 'private', ownerUserId: ME, ownerName: 'Tôi', canShare: true, colleagues: [], shares: [], activity: [] });
+    staffApi.notes.mockResolvedValue([]);
+    staffApi.labels.mockResolvedValue([]);
+    const view = render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
+    const thread = await screen.findByTestId('thread');
+    fireEvent.click(await within(thread).findByRole('button', { name: 'Thông tin khách' }));
+    const panel = await screen.findByRole('complementary', { name: 'Thông tin khách' });
+    expect(panel.parentElement?.getAttribute('data-info')).toBe('side');
+    expect(screen.queryByRole('button', { name: 'Đóng thông tin' })).toBeNull();
+    expect(window.localStorage.getItem('ep-connect:info-panel')).toBe('1');
+    // Đổi sang cuộc khác (khung dựng lại theo mã cuộc): cột vẫn mở.
+    view.unmount();
+    staffApi.conversation.mockResolvedValue(conv({ id: 'k2', customer: customer({ pending: false }) }));
+    render(<ConnectChatListThread key="k2" id="k2" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
+    expect(await screen.findByRole('complementary', { name: 'Thông tin khách' })).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Thông tin khách' })).toBeNull());
+    expect(window.localStorage.getItem('ep-connect:info-panel')).toBe('0');
   });
 });
 
