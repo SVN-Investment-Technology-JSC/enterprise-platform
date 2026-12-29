@@ -36,6 +36,7 @@ export function ChatReminders({
   draft,
   onDraftHandled,
   onJumpToMessage,
+  buttonClassName,
 }: {
   readonly adapter: ReminderAdapter;
   readonly open: boolean;
@@ -43,6 +44,8 @@ export function ChatReminders({
   readonly draft: ReminderDraft | null;
   readonly onDraftHandled: () => void;
   readonly onJumpToMessage?: (messageId: string) => void;
+  /** Lớp của nút ở đầu khung khi nơi dùng có kiểu nút riêng (chat với khách); vắng thì dùng nút của chat nội bộ. */
+  readonly buttonClassName?: string;
 }) {
   const state = useChatReminders(adapter);
   const [dialog, setDialog] = useState<DialogState | null>(null);
@@ -100,14 +103,14 @@ export function ChatReminders({
     <div className={rstyles.anchor} ref={anchor}>
       <button
         type="button"
-        className={open ? `${styles.iconButton} ${styles.iconButtonActive}` : styles.iconButton}
+        className={buttonClassName ?? (open ? `${styles.iconButton} ${styles.iconButtonActive}` : styles.iconButton)}
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={open}
         title={label}
         onClick={() => onOpenChange(!open)}
       >
-        <AlarmClock aria-hidden="true" />
+        <AlarmClock aria-hidden="true" {...(buttonClassName ? { size: 18 } : {})} />
         {state.dueCount > 0 ? (
           <span className={rstyles.badge} aria-hidden="true">
             {state.dueCount > 9 ? '9+' : state.dueCount}

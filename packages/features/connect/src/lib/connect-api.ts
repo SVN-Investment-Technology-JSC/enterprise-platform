@@ -26,6 +26,7 @@ import {
   type QuickInviteResponse,
   type StaffConversation,
 } from '@enterprise-platform/contracts-connect';
+import type { ChatReminder, ChatReminderList, CreateChatReminderRequest, UpdateChatReminderRequest } from '@enterprise-platform/contracts-chat';
 import type { ChatSharedPage, ChatGroupSettings, ChatNoteView, ChatPollView, CreateChatPollRequest, SaveChatNoteRequest, ChatAttachmentUrl, ChatLocationTrailResponse, ChatPinList, ChatReaction, SendChatMessageRequest, UpdateChatLocationRequest } from '@enterprise-platform/contracts-chat';
 import { authFetch } from '@enterprise-platform/shared-ui';
 
@@ -159,6 +160,15 @@ export interface ConnectBackend {
    * trình duyệt). Vắng (bản giả trong test) = khung chat không cho chia sẻ trực tiếp.
    */
   readonly location?: ConnectLocationApi;
+  /** Nhắc hẹn (`chat/reminders/...`, như chat nội bộ). Vắng (bản giả trong test) = khung chat không có nút nhắc hẹn. */
+  readonly reminders?: ConnectReminderApi;
+}
+
+export interface ConnectReminderApi {
+  list(conversationId: string): Promise<ChatReminderList>;
+  create(conversationId: string, input: CreateChatReminderRequest): Promise<ChatReminder>;
+  update(reminderId: string, patch: UpdateChatReminderRequest): Promise<ChatReminder>;
+  remove(reminderId: string): Promise<void>;
 }
 
 export interface ConnectLocationApi {
@@ -200,6 +210,12 @@ export function createBackend(kind: 'customer' | 'staff', fetcher?: Fetcher, cha
       update: (id, messageId, body) => json(`/conversations/${id}/messages/${messageId}/location`, 'POST', body),
       stop: (id, messageId) => json(`/conversations/${id}/messages/${messageId}/location/stop`, 'POST'),
       trail: (id, messageId) => json(`/conversations/${id}/messages/${messageId}/location/trail`, 'GET'),
+    },
+    reminders: {
+      list: (id) => json(`/reminders/conversations/${encodeURIComponent(id)}`, 'GET'),
+      create: (id, input) => json(`/reminders/conversations/${encodeURIComponent(id)}`, 'POST', input),
+      update: (reminderId, patch) => json(`/reminders/${encodeURIComponent(reminderId)}`, 'PATCH', patch),
+      remove: (reminderId) => json(`/reminders/${encodeURIComponent(reminderId)}`, 'DELETE'),
     },
   };
 }

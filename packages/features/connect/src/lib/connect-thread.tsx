@@ -18,6 +18,7 @@ import {
   ChatThreadHeader,
   ChatThreadNotice,
   ChatThreadStatus,
+  ChatReminders,
   Composer,
   flashMessage,
   ImageLightbox,
@@ -27,10 +28,12 @@ import {
   ThreadSearch,
   showOriginalPreviewAction,
   useChatFilePreview,
+  reminderTitleFromMessage,
   type ComposerHandle,
   type ComposerSubmit,
   type ImageGallery,
   type MenuItemSpec,
+  type ReminderDraft,
   type SearchPage,
 } from '@enterprise-platform/feature-chat';
 import { Bell, BellOff, CalendarDays, Check, Lock, MessageCircle, Mic, MoreHorizontal, PanelRight, Phone, Presentation, Search, Square, Video } from 'lucide-react';
@@ -62,6 +65,7 @@ import ui from './ui.module.css';
 import { ComposerTriggerZone } from './composer-trigger';
 import mx from './message-actions.module.css';
 import { useConnectMessageMenu, useLongPress } from './message-menu';
+import { connectReminderAdapter } from './connect-reminders';
 import { connectBubbleReceipt } from './message-receipt';
 import { useConnectLocation } from './connect-location';
 import { PresenceBadge, presenceOf, presenceText, useConnectPresence } from './connect-presence';
@@ -324,6 +328,9 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   const [replyAttachment, setReplyAttachment] = useState<string | null>(null);
   const [editing, setEditing] = useState<ConnectMessageView | null>(null);
   const [searching, setSearching] = useState(false);
+  const [remindersOpen, setRemindersOpen] = useState(false);
+  const [reminderDraft, setReminderDraft] = useState<ReminderDraft | null>(null);
+  const reminderAdapter = useMemo(() => connectReminderAdapter(backend, conversation.id), [backend, conversation.id]);
   const [infoOpen, setInfoOpen] = useState(false);
   const [forwarding, setForwarding] = useState<ConnectMessageView | null>(null);
   /** 📅 Lịch nhóm (phần W3). */
@@ -695,6 +702,10 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     },
     onError: (text) => setError(text),
     onDownloadAttachment: download,
+    extraItems: (message) =>
+      reminderAdapter && !dissolved && !message.isDeleted && !message.autoDeleted && message.kind !== 'system'
+        ? [{ id: 'remind', label: 'Nhắc về tin này', onSelect: () => setReminderDraft({ title: reminderTitleFromMessage(message.body || 'Tin nhắn'), messageId: message.id }) }]
+        : [],
   });
   const longPress = useLongPress((id, anchor) => {
     const target = messages.find((m) => m.id === id);
@@ -833,6 +844,16 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     (extraMenuItems ?? []).forEach((item, index) => items.push(index === 0 ? { ...item, separatorBefore: true } : item));
     return items;
   };
+  const remindersNode = reminderAdapter ? (
+    <ChatReminders
+      adapter={reminderAdapter}
+      open={remindersOpen}
+      onOpenChange={setRemindersOpen}
+      draft={reminderDraft}
+      onDraftHandled={() => setReminderDraft(null)}
+      onJumpToMessage={(messageId) => showOriginal(messageId)}
+    />
+  ) : null;
   const headerActions = tightHeader ? (
     <>
       {showCalls ? (
@@ -840,6 +861,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
           <ConnectIcon slot="connect.portal.call" icon={Phone} size={18} />
         </ChatIconButton>
       ) : null}
+      {remindersNode}
       <span ref={moreButton} style={{ display: 'contents' }}>
         <ChatIconButton label={HEADER_MORE_LABEL} title="Thêm" expanded={headerMore.open} onClick={() => headerMore.toggle(moreButton.current?.firstElementChild, tightItems())}>
           <MoreHorizontal aria-hidden="true" />
@@ -872,6 +894,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
       <ChatIconButton label="Tìm tin nhắn" title="Tìm tin nhắn trong cuộc trò chuyện" className={cx.hideNarrow} active={searching} pressed={searching} onClick={() => setSearching((value) => !value)}>
         <Search aria-hidden="true" />
       </ChatIconButton>
+      {remindersNode}
       {/* Vỏ không chiếm chỗ (display: contents) chỉ để lấy vị trí nút mà mở menu thời hạn ngay dưới nút. */}
       <span ref={muteButton} style={{ display: 'contents' }}>
         <ChatIconButton
@@ -1084,6 +1107,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
             }}
             onLeft={onLeft}
             onOpenSaved={onOpenSaved}
+            {...(reminderAdapter ? { onOpenReminders: () => { if (narrow) setInfoOpen(false); setRemindersOpen(true); } } : {})}
             onJumpToMessage={(messageId, attachmentId) => {
               if (narrow) setInfoOpen(false);
               showOriginal(messageId, attachmentId);

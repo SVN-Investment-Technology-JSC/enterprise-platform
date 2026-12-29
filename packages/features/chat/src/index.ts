@@ -92,3 +92,6 @@ export { AliasDialog } from './lib/alias-dialog';
 export { DeleteConversationDialog } from './lib/conversation-dialogs';
 export { useDraftTexts } from './lib/chat-draft-react';
 export { draftPreviewText, type DraftKind } from './lib/chat-draft';
+export { ChatReminders, type ReminderDraft } from './lib/chat-reminders';
+export type { ReminderAdapter } from './lib/chat-reminders-api';
+export { reminderTitleFromMessage } from './lib/reminder-format';

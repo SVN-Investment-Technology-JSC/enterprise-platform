@@ -25,7 +25,7 @@ import {
   muteUntil,
 } from '@enterprise-platform/feature-chat';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { ArrowRightLeft, Bell, BellOff, Copy, Eye, EyeOff, History, KeyRound, Link2, Lock, LockOpen, LogOut, Pencil, Pin, PinOff, Plus, Search, Trash2, UserPlus, UsersRound, X } from 'lucide-react';
+import { AlarmClock, ArrowRightLeft, Bell, BellOff, Copy, Eye, EyeOff, History, KeyRound, Link2, Lock, LockOpen, LogOut, Pencil, Pin, PinOff, Plus, Search, Trash2, UserPlus, UsersRound, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useGroupAvatar } from './customer-avatars';
 import { staffApi, type ConnectBackend } from './connect-api';
@@ -107,7 +107,7 @@ export function customerLinkActions(conversation: Pick<StaffConversation, 'kind'
  * xem/làm), "Ghi chú nội bộ", "Lịch sử gọi" (thu gọn), nhóm (thành viên + menu ⋯, thiết lập, ghi chú, bình chọn), Ảnh/Video, Tệp, Liên kết và nút nguy hiểm ở cuối.
  * Chỉ nhãn ngắn, không câu giải thích. Nút nào không được phép thì ẩn; quyền thật kiểm ở API.
  */
-export function StaffInfo({ conversation, caps, meId, meName, labels, backend, onChanged, onOpen, onClose, onLeft, onCleared, className, onOpenCrmBoard, pins, onJumpToMessage, onUnpin, onSearch, onHidden, commonGroups }: {
+export function StaffInfo({ conversation, caps, meId, meName, labels, backend, onChanged, onOpen, onClose, onLeft, onCleared, className, onOpenCrmBoard, pins, onJumpToMessage, onUnpin, onSearch, onOpenReminders, onHidden, commonGroups }: {
   readonly conversation: StaffConversation;
   readonly caps: ConnectStaffCapabilities;
   readonly meId: string;
@@ -133,6 +133,8 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
   readonly onUnpin?: (messageId: string) => void;
   /** "Tìm tin nhắn" ở hàng nút nhanh. */
   readonly onSearch?: () => void;
+  /** Mở danh sách nhắc hẹn của khung chat. */
+  readonly onOpenReminders?: () => void;
   /** Đã ẩn trò chuyện: nơi dùng đóng khung chat. */
   readonly onHidden?: () => void;
   /** 1-1: các nhóm khách mình và khách cùng ở; vắng thì không có mục. */
@@ -245,6 +247,11 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
           {onSearch ? (
             <ChatInfoQuick icon={<Search />} onClick={onSearch}>
               Tìm tin nhắn
+            </ChatInfoQuick>
+          ) : null}
+          {onOpenReminders ? (
+            <ChatInfoQuick icon={<AlarmClock />} onClick={onOpenReminders}>
+              Nhắc hẹn
             </ChatInfoQuick>
           ) : null}
         </ChatInfoQuickRow>

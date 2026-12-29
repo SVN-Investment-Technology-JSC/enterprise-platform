@@ -23,6 +23,7 @@ import {
   ChatThreadStatus,
   ChatTypingDots,
   BoardBar,
+  ChatReminders,
   Composer,
   NotesDialog,
   PollsDialog,
@@ -36,10 +37,12 @@ import {
   showOriginalPreviewAction,
   useChatFilePreview,
   useThreadDrop,
+  reminderTitleFromMessage,
   type ComposerHandle,
   type ComposerSubmit,
   type ChatBoardApi,
   type ImageGallery,
+  type ReminderDraft,
   type SearchPage,
 } from '@enterprise-platform/feature-chat';
 import { sendRealtime, subscribeRealtime, toast } from '@enterprise-platform/shared-ui';
@@ -66,6 +69,8 @@ import { useStickToBottom } from './stick-to-bottom';
 import { ComposerTriggerZone } from './composer-trigger';
 import mx from './message-actions.module.css';
 import { useConnectMessageMenu, useLongPress } from './message-menu';
+import { connectReminderAdapter } from './connect-reminders';
+import rx from './ui.module.css';
 import { ReasonDialog, useCanModerate } from './moderation';
 import { connectBubbleReceipt } from './message-receipt';
 import { QuickRepliesManager, quickReplyTrigger } from './quick-replies';
@@ -121,6 +126,8 @@ export interface StaffThreadControl {
   readonly jumpTo: (messageId: string, attachmentId?: string) => void;
   readonly openSearch: () => void;
   readonly unpin: (messageId: string) => void;
+  /** Mở danh sách nhắc hẹn (hàng "Nhắc hẹn" ở cột thông tin). */
+  readonly openReminders?: () => void;
 }
 
 /** Công cụ của khung chat cho đầu khung do nơi dùng dựng (nút "Tìm tin nhắn" đặt cạnh nút gọi, thông tin...). */
@@ -130,6 +137,8 @@ export interface StaffThreadTools {
   /** Mở/đóng "Tin nhắn đã lưu" (nút ⭐ ở đầu khung). Vắng ở bản cũ. */
   readonly savedOpen?: boolean;
   readonly toggleSaved?: () => void;
+  /** Nút "Nhắc hẹn" (kèm danh sách và hộp tạo) để đặt ở đầu khung; vắng khi backend không có nhắc hẹn. */
+  readonly reminders?: ReactNode;
 }
 
 interface Props {
@@ -192,6 +201,9 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   const [forwarding, setForwarding] = useState<ConnectMessageView | null>(null);
   const [savedOpen, setSavedOpen] = useState(false);
   const [managing, setManaging] = useState(false);
+  const [remindersOpen, setRemindersOpen] = useState(false);
+  const [reminderDraft, setReminderDraft] = useState<ReminderDraft | null>(null);
+  const reminderAdapter = useMemo(() => connectReminderAdapter(backend, conversationId), [backend, conversationId]);
   /** Người khác đang nhập: mã người gõ (cùng không gian với `senderId`) → hạn hiện và người gõ. */
   const [typers, setTypers] = useState<ReadonlyMap<string, { until: number; name: string; type: 'customer' | 'staff' }>>(new Map());
   const scroller = useRef<HTMLDivElement>(null);
@@ -616,6 +628,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
       jumpTo: (messageId: string, attachmentId?: string) => jumpRef.current(messageId, attachmentId),
       openSearch: () => setSearching(true),
       unpin: (messageId: string) => void guardRef.current(() => backend.pin(messageId, false)),
+      openReminders: () => setRemindersOpen(true),
     }),
     [backend],
   );
@@ -724,6 +737,9 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
     // "⚡ Biến thành…" (W5) nằm trong menu nhấn giữ của W2 (menu riêng của bong bóng không còn mở khi có `onOpenMenu`).
     extraItems: (message) => [
       ...work.menuItems(message),
+      ...(reminderAdapter && !dissolved && !message.isDeleted && !message.autoDeleted && message.kind !== 'system'
+        ? [{ id: 'remind', label: 'Nhắc về tin này', onSelect: () => setReminderDraft({ title: reminderTitleFromMessage(message.body || 'Tin nhắn'), messageId: message.id }) }]
+        : []),
       ...(canModerate && message.senderType === 'customer' && !message.isDeleted && !message.autoDeleted && message.kind !== 'system'
         ? [{ id: 'moderate', label: 'Gỡ tin', danger: true, icon: <ConnectIcon slot="connect.moderate.remove" icon={MessageSquareX} size={16} />, onSelect: () => setRemoving(message) }]
         : []),
@@ -870,7 +886,18 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
     ));
   };
 
-  const headNode = typeof header === 'function' ? header({ searching, toggleSearch, savedOpen, toggleSaved }) : header;
+  const remindersNode = reminderAdapter ? (
+    <ChatReminders
+      adapter={reminderAdapter}
+      open={remindersOpen}
+      onOpenChange={setRemindersOpen}
+      draft={reminderDraft}
+      onDraftHandled={() => setReminderDraft(null)}
+      onJumpToMessage={(messageId) => jumpOrReport(messageId)}
+      buttonClassName={`${rx.icon} ${remindersOpen ? '' : rx.iconMuted}`}
+    />
+  ) : null;
+  const headNode = typeof header === 'function' ? header({ searching, toggleSearch, savedOpen, toggleSaved, reminders: remindersNode }) : header;
 
   return (
     <LocationBackendProvider value={sharing.backend}>
@@ -889,6 +916,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
           <button type="button" className={styles.btn} aria-label="Tìm tin nhắn" aria-pressed={searching} onClick={toggleSearch}>Tìm</button>
           <button type="button" className={styles.btn} aria-label="Tin nhắn đã lưu" aria-pressed={savedOpen} onClick={toggleSaved}><Star size={14} aria-hidden="true" /> Đã lưu</button>
           <button type="button" className={styles.btn} aria-expanded={infoOpen} onClick={() => setInfoOpen((v) => !v)}>Tệp</button>
+          {remindersNode}
           {headerExtra}
         </header>
       )}

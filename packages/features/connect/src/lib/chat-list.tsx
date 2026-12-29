@@ -661,7 +661,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
   ) : (
     <span className={ui.identity} data-static="">{nameNode}</span>
   );
-  const header = (tools: { searching: boolean; toggleSearch: () => void; savedOpen?: boolean; toggleSaved?: () => void }) => {
+  const header = (tools: { searching: boolean; toggleSearch: () => void; savedOpen?: boolean; toggleSaved?: () => void; reminders?: ReactNode }) => {
     if (tight) {
       // Khung hẹp: chỉ ảnh + tên + Gọi thoại + "⋯"; các nút phụ vào menu (cùng nhãn với nút ở khung rộng).
       const items: MenuItemSpec[] = [];
@@ -678,6 +678,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
             {backButton}
             {identity}
             {canCall ? <button type="button" className={ui.icon} aria-label="Gọi thoại" title={group ? 'Gọi nhóm' : 'Gọi thoại'} onClick={() => startCall('voice')}><Phone size={18} /></button> : null}
+            {tools.reminders}
             <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label={HEADER_MORE_LABEL} title="Thêm" aria-haspopup="menu" aria-expanded={more.open} onClick={(e) => more.toggle(e.currentTarget, items)}><MoreHorizontal size={18} /></button>
             {more.menu}
           </div>
@@ -704,6 +705,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
         {canMeet ? <button type="button" className={`${ui.icon} ${ui.iconMuted} ${ui.hideNarrow}`} aria-label="Họp online" title="Họp online với khách (họp ngay, lên lịch họp)" onClick={() => setMeeting(true)}><Presentation size={18} /></button> : null}
         {canResend ? <button type="button" className={`${ui.icon} ${ui.hideTiny}`} aria-label="Link mời" title="Gửi lại link mời (link cũ hết hiệu lực)" onClick={() => setResend(true)}><Link2 size={18} /></button> : null}
         <button type="button" className={`${ui.icon} ${tools.searching ? '' : ui.iconMuted}`} aria-label="Tìm tin nhắn" title="Tìm tin nhắn trong cuộc trò chuyện" aria-pressed={tools.searching} onClick={tools.toggleSearch}><Search size={18} /></button>
+        {tools.reminders}
         {tools.toggleSaved ? <button type="button" className={`${ui.icon} ${tools.savedOpen ? '' : ui.iconMuted} ${ui.hideTiny}`} aria-label="Tin nhắn đã lưu" title="Tin nhắn đã lưu" aria-pressed={tools.savedOpen} onClick={tools.toggleSaved}><Star size={18} /></button> : null}
         {detail ? (
           <button type="button" className={`${ui.icon} ${ui.iconMuted} ${ui.hideTiny}`} aria-label={muted ? 'Bật thông báo cuộc này' : 'Tắt thông báo cuộc này'} title={muted ? 'Bật thông báo cuộc này' : 'Tắt thông báo cuộc này'} onClick={toggleMute}>
@@ -767,6 +769,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
                 onJumpToMessage={(messageId, attachmentId) => { if (drawer) setInfo(false); control.current?.jumpTo(messageId, attachmentId); }}
                 onUnpin={(messageId) => control.current?.unpin(messageId)}
                 onSearch={() => { if (drawer) setInfo(false); control.current?.openSearch(); }}
+                onOpenReminders={() => { if (drawer) setInfo(false); control.current?.openReminders?.(); }}
                 onHidden={() => { onChanged(); onBack(); }}
                 {...(commonGroups ? { commonGroups } : {})}
               />
