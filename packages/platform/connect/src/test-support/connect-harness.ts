@@ -197,6 +197,7 @@ export async function buildHarness(options: { readonly personal?: boolean; reado
     await p.query(await readFile(resolve(root, 'platform/0035-connect-dang-nhap-mat-khau.sql'), 'utf8'));
     await p.query(await readFile(resolve(root, 'platform/0036-connect-tai-khoan-chung.sql'), 'utf8'));
     await p.query(await readFile(resolve(root, 'platform/0037-connect-vung-ca-nhan.sql'), 'utf8'));
+    await p.query(await readFile(resolve(root, 'platform/0043-connect-lien-ket-tai-khoan-erp.sql'), 'utf8'));
   });
   const a = await tenantDb('cty-a', 'Công ty A');
   const b = await tenantDb('cty-b', 'Công ty B');

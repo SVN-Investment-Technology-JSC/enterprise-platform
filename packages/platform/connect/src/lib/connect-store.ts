@@ -137,10 +137,10 @@ export interface SessionRow {
 
 /**
  * Lối vào tạo phiên (cột `customer_sessions.source`, migration core 0070): vào nhanh (`guest`), link cá nhân/gửi lại (`link`), "Cấp lại link vào" (`reentry`),
- * ghép máy, OTP, đổi bằng danh tính cũ (`identity`), đổi bằng tài khoản chung (`account`). Phiên `link`/`reentry` trong 30 phút đầu là "phiên doanh nghiệp mới"
+ * ghép máy, OTP, đổi bằng danh tính cũ (`identity`), đổi bằng tài khoản chung (`account`), cầu nối tài khoản ERP (`erp`, không cấp thẻ ra ngoài). Phiên `link`/`reentry` trong 30 phút đầu là "phiên doanh nghiệp mới"
  * (`CONNECT_ACCOUNT_RESET_SESSION_SOURCES`): khách quên mật khẩu, nhân viên cấp link vào lại, được đặt lại mật khẩu tài khoản theo `canResetAccountPasswordWithoutCurrent`.
  */
-export type SessionSource = 'guest' | 'link' | 'reentry' | 'pairing' | 'otp' | 'identity' | 'account';
+export type SessionSource = 'guest' | 'link' | 'reentry' | 'pairing' | 'otp' | 'identity' | 'account' | 'erp';
 /** Lối vào do DOANH NGHIỆP cấp (link nhân viên gửi): tính là "phiên doanh nghiệp mới" cho luật đặt lại mật khẩu. */
 export const FRESH_SESSION_SOURCES: ReadonlySet<string> = new Set<string>(CONNECT_ACCOUNT_RESET_SESSION_SOURCES);
 
