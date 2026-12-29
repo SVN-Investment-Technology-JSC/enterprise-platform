@@ -273,6 +273,12 @@
   box-shadow: 0 0 0 2px var(--ep-accent-glow);
 }
 
+/* Tab tự tạo vừa "Lưu tab" (đã lưu ngay): tô nổi để thấy chỗ của nó trong danh sách dài. */
+.rowSaved {
+  border-color: var(--ep-accent-strong);
+  background: var(--ep-accent-soft);
+}
+
 .grip {
   display: inline-flex;
   flex: none;
