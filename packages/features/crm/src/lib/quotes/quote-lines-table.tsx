@@ -110,7 +110,7 @@ function tableColumns(
 ): DataColumn<QuoteLine>[] {
   const columns: DataColumn<QuoteLine>[] = [
     ...(renderHandle ? [handleColumn<QuoteLine>(renderHandle)] : []),
-    // Đủ chỗ cho số dòng 3 chữ số (báo giá dài tới 200 dòng).
+    // Đủ chỗ cho số dòng 4 chữ số (báo giá dài tới 1.000 dòng).
     { title: '#', key: 'lineNo', dataIndex: 'lineNo', width: 64, minWidth: 52, ...NUMERIC_COLUMN },
     {
       title: 'Mặt hàng',

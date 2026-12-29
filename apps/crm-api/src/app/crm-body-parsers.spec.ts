@@ -37,6 +37,21 @@ class EchoController {
     return { length: body?.text?.length ?? 0 };
   }
 
+  @Post('quotes/:id/versions/:versionNo/lines/batch')
+  linesBatch(@Body() body: { text?: string }) {
+    return { length: body?.text?.length ?? 0 };
+  }
+
+  @Post(['contracts', 'orders'])
+  createDocument(@Body() body: { text?: string }) {
+    return { length: body?.text?.length ?? 0 };
+  }
+
+  @Patch(['contracts/:id', 'orders/:id'])
+  updateDocument(@Body() body: { text?: string }) {
+    return { length: body?.text?.length ?? 0 };
+  }
+
   @Post('quotes')
   other(@Body() body: { text?: string }) {
     return { length: body?.text?.length ?? 0 };
@@ -68,12 +83,26 @@ describe('configureCrmBodyParsers', () => {
       body: JSON.stringify({ text: 'x'.repeat(size) }),
     });
 
-  it('thay đổi hàng loạt chỉ nhận đến 2 MB, thông báo đúng nghiệp vụ', async () => {
-    const path = '/quotes/q1/versions/1/changes';
-    expect((await send('POST', path, 500_000)).status).toBe(201);
-    const res = await send('POST', path, 2_300_000);
+  it.each([
+    ['POST', '/quotes/q1/versions/1/changes', 201, 'QUOTE_CHANGES_TOO_LARGE'],
+    ['POST', '/quotes/q1/versions/1/lines/batch', 201, 'QUOTE_LINES_TOO_LARGE'],
+    ['POST', '/contracts', 201, 'CONTRACT_TOO_LARGE'],
+    ['PATCH', '/contracts/c1', 200, 'CONTRACT_TOO_LARGE'],
+  ])('%s %s nhận đến 5 MB, thông báo đúng nghiệp vụ', async (method, path, status, code) => {
+    expect((await send(method, path, 4_500_000)).status).toBe(status);
+    const res = await send(method, path, 5_300_000);
     expect(res.status).toBe(413);
-    expect(await res.json()).toMatchObject({ code: 'QUOTE_CHANGES_TOO_LARGE' });
+    expect(await res.json()).toMatchObject({ code, message: expect.stringContaining('5 MB') });
+  });
+
+  it.each([
+    ['POST', '/orders', 201],
+    ['PATCH', '/orders/o1', 200],
+  ])('%s %s nhận đến 2 MB', async (method, path, status) => {
+    expect((await send(method, path, 700_000)).status).toBe(status);
+    const res = await send(method, path, 2_300_000);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toMatchObject({ code: 'ORDER_TOO_LARGE', message: expect.stringContaining('2 MB') });
   });
 
   it('cấu hình Excel của tenant cho phép 1,5 MB và từ chối trên 2 MB', async () => {

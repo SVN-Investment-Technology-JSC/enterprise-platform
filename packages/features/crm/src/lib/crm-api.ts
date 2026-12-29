@@ -584,8 +584,17 @@ export const deliveryAction = (
 /** Yêu cầu xuất kho toàn bộ phần còn lại, mỗi kho một đợt; đợt gửi lỗi nằm trong `failed`. */
 export const requestIssueAll = (orderId: string, body: RequestIssueAllRequest) =>
   send<RequestIssueAllResult>('POST', `/orders/${encodeURIComponent(orderId)}/request-issue-all`, body);
-export const loadMaterialStock = (materialIds: readonly string[]) =>
-  request<CrmMaterialStock[]>(`/catalog/stock${toQuery({ materialIds: materialIds.join(',') })}`, { cache: 'no-store' });
+/** Máy chủ chỉ nhận 100 mã mỗi lần hỏi tồn (và URL quá dài bị chặn): đơn dài thì hỏi từng lô rồi gộp. */
+const STOCK_IDS_PER_REQUEST = 100;
+export const loadMaterialStock = async (materialIds: readonly string[]) => {
+  const ids = [...new Set(materialIds)];
+  const batches: string[][] = [];
+  for (let start = 0; start < ids.length; start += STOCK_IDS_PER_REQUEST) batches.push(ids.slice(start, start + STOCK_IDS_PER_REQUEST));
+  const results = await Promise.all(
+    batches.map((batch) => request<CrmMaterialStock[]>(`/catalog/stock${toQuery({ materialIds: batch.join(',') })}`, { cache: 'no-store' })),
+  );
+  return results.flat();
+};
 /** Kho của phân hệ Kho để chọn kho xuất (T4-19); `codes` lấy thêm kho đang chọn. */
 export const loadWarehouses = (codes: readonly string[] = []) =>
   request<CrmWarehouseOption[]>(`/catalog/warehouses${toQuery({ codes: codes.join(',') })}`, { cache: 'no-store' });

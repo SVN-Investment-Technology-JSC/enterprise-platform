@@ -1,11 +1,14 @@
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import { InventoryApiModule } from './app/inventory-api.module';
+import { useInventoryBodyParsers } from './app/inventory-body-parsers';
 
 async function bootstrap() {
   try { process.loadEnvFile?.('.env'); } catch { /* environment can be injected by the runtime */ }
-  const app = await NestFactory.create(InventoryApiModule);
+  const app = await NestFactory.create<NestExpressApplication>(InventoryApiModule);
+  useInventoryBodyParsers(app);
   app.use(cookieParser());
   app.enableShutdownHooks();
   const globalPrefix = 'api/inventory';

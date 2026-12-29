@@ -23,6 +23,7 @@ import { Banknote, CalendarClock, CalendarDays, FileText, Lock, PackageCheck, Pe
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CrmDialog, Field, ReadOnlyPill, StatusPill } from '../components/crm-ui';
 import { MaterialPickerDialog } from '../components/material-picker';
+import { linePageSize } from '../components/pagination.model';
 import { WarehouseSelect } from '../components/warehouse-select';
 import {
   deliveryAction,
@@ -595,6 +596,7 @@ export function OrderDetail({
                     columns={lineColumns}
                     rows={order.lines}
                     clientSort
+                    clientPageSize={linePageSize(order.lines.length)}
                     noun="dòng"
                     empty={{
                       title: 'Chưa có dòng nào',
@@ -1055,7 +1057,7 @@ function DeliveryCard({
           {deliveryReturnNote(delivery)}
         </div>
       ) : null}
-      <DataTable<DeliveryLine> tableId="crm.order.delivery-lines" aria-label={`Dòng của đợt ${delivery.code}`} rowKey="id" columns={columns} rows={delivery.lines} clientSort noun="dòng" />
+      <DataTable<DeliveryLine> tableId="crm.order.delivery-lines" aria-label={`Dòng của đợt ${delivery.code}`} rowKey="id" columns={columns} rows={delivery.lines} clientSort clientPageSize={linePageSize(delivery.lines.length)} noun="dòng" />
       {delivery.note ? <div className={local.tableNote}>Ghi chú: {delivery.note}</div> : null}
     </Card>
   );
@@ -1199,7 +1201,8 @@ function DeliveryDialog({
       title: 'Giao đợt này',
       key: 'quantity',
       width: 150,
-      sortValue: (row) => canonicalNumber(quantities[row.id] ?? ''),
+      // Bảng đã phân trang thì không sắp theo ô đang gõ: dòng đổi vị trí sẽ rơi sang trang khác giữa chừng.
+      sortValue: linePageSize(order.lines.length) ? undefined : (row) => canonicalNumber(quantities[row.id] ?? ''),
       render: (_: unknown, row) => (
         <VnNumberInput
           className={`${local.cellInput} ${local.cellInputRight}`}
@@ -1274,7 +1277,7 @@ function DeliveryDialog({
         }
       >
         <div className={local.formTable}>
-          <DataTable<SalesOrderLine> tableId="crm.order.delivery-form" aria-label="Số lượng giao từng dòng" rowKey="id" columns={columns} rows={order.lines} clientSort noun="dòng" />
+          <DataTable<SalesOrderLine> tableId="crm.order.delivery-form" aria-label="Số lượng giao từng dòng" rowKey="id" columns={columns} rows={order.lines} clientSort clientPageSize={linePageSize(order.lines.length)} noun="dòng" />
         </div>
       </FormSection>
       <FormSection title="Ghi chú" columns={1}>

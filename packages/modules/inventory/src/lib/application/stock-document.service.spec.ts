@@ -606,6 +606,19 @@ describe('StockDocumentService', () => {
       expect(store.lastChange).toMatchObject({ kind: 'transition', to: 'CANCELLED', bySource: true });
     });
 
+    it('yêu cầu xuất nhận 1000 dòng, từ chối 1001', async () => {
+      const request = (count: number) => ({
+        ...issueRequest,
+        lines: Array.from({ length: count }, (_, index) => ({ materialCode: `VT-${index}`, quantity: 1 })),
+      });
+      const result = await service.createIssueRequest(clerk, request(1000));
+      expect(result.document.lines).toHaveLength(1000);
+      const error = await rejection(
+        service.createIssueRequest(clerk, { ...request(1001), idempotencyKey: 'giao-qua-tran' }),
+      );
+      expect([error.statusCode, error.message]).toEqual([400, 'Chứng từ có tối đa 1000 dòng.']);
+    });
+
     describe('nhập trả theo chứng từ xuất đã ghi sổ', () => {
       const crmUser = '9a0f6c1e-2b8e-4f55-9d64-2f0d9a1c7e22';
       const returnRequest = { idempotencyKey: 'crm-delivery-return:d1', sourceType: 'crm_delivery', sourceId, reason: 'Đơn bán huỷ', actorUserId: crmUser };
