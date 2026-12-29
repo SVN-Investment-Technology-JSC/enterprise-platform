@@ -41,7 +41,15 @@ export interface ProjectTabsDialogProps {
   readonly statusLabels: Readonly<Record<string, string>>;
   /** Lựa chọn cho điều kiện "thuộc" (trạng thái, nhóm, nhãn, khách hàng, phòng ban, người); vắng thì danh sách trống. */
   readonly conditionOptions?: ConditionOptions;
+  /** "Cập nhật": lưu cả danh sách rồi đóng cửa sổ. */
   readonly onSave: (tabs: readonly ResolvedProjectTab[]) => void;
+  /**
+   * "Thêm vào danh sách": tab mới đã ghim (bật, nằm cuối các tab đang bật) trong `tabs`. Nơi gọi lưu NGAY, chọn tab `addedId`
+   * làm tab đang xem và đóng cửa sổ, như 1Office: thêm xong thấy luôn tab trên thanh.
+   */
+  readonly onAdd: (tabs: readonly ResolvedProjectTab[], addedId: string) => void;
+  /** "Lưu tab" (sửa tab tự tạo): nơi gọi lưu NGAY, cửa sổ vẫn mở. */
+  readonly onCommit: (tabs: readonly ResolvedProjectTab[]) => void;
   readonly onClose: () => void;
 }
 
@@ -56,15 +64,40 @@ interface CustomForm {
 
 const EMPTY_FORM: CustomForm = { name: '', role: 'manage', status: 'any', groups: [] };
 
+/** Form thêm / sửa tab đã có gì khác lúc mở chưa (để biết đóng cửa sổ có làm mất phần đang gõ không). */
+const sameForm = (left: CustomForm, right: CustomForm): boolean =>
+  left.name === right.name &&
+  left.role === right.role &&
+  left.status === right.status &&
+  JSON.stringify(left.groups) === JSON.stringify(right.groups);
+
 /**
  * Cửa sổ "Tuỳ chỉnh tab Dự án": mọi tab có sẵn và tab tự tạo, mỗi tab có công tắc bật / tắt, kéo thả (hoặc nút lên / xuống)
- * để đổi thứ tự; ổ khoá là tab cố định không tắt được. "Mặc định" đưa về bộ tab gọn ban đầu, "Thêm tab" tạo tab riêng. Mọi chỉnh
- * sửa là bản nháp tới khi bấm "Cập nhật"; đóng khi đã sửa dở thì hỏi lại.
+ * để đổi thứ tự; ổ khoá là tab cố định không tắt được. "Mặc định" đưa về bộ tab gọn ban đầu, "Thêm tab" tạo tab riêng.
+ *
+ * Như 1Office, thêm tab là lưu và ghim luôn: "Thêm vào danh sách" lưu ngay (cùng mọi chỉnh sửa đang có trong cửa sổ), tab
+ * mới hiện trên thanh tab, được chọn, cửa sổ đóng. "Lưu tab" (sửa tab tự tạo) cũng lưu ngay, cửa sổ vẫn mở. Bật / tắt, đổi
+ * thứ tự, xoá, "Mặc định" là bản nháp tới khi bấm "Cập nhật"; đóng khi còn sửa dở (kể cả form thêm tab đang gõ) thì hỏi lại.
  */
-export function ProjectTabsDialog({ open, tabs, counts, statusLabels, conditionOptions = {}, onSave, onClose }: ProjectTabsDialogProps) {
+export function ProjectTabsDialog({
+  open,
+  tabs,
+  counts,
+  statusLabels,
+  conditionOptions = {},
+  onSave,
+  onAdd,
+  onCommit,
+  onClose,
+}: ProjectTabsDialogProps) {
   const [draft, setDraft] = useState<readonly ResolvedProjectTab[]>(tabs);
   const [form, setForm] = useState<CustomForm>();
+  /** Form lúc vừa mở, để so xem đã gõ gì chưa. */
+  const [formStart, setFormStart] = useState<CustomForm>();
   const [formError, setFormError] = useState<string>();
+  /** Tab tự tạo vừa "Lưu tab": tô nổi và cuộn tới để thấy đã lưu. */
+  const [savedId, setSavedId] = useState<string>();
+  const list = useRef<HTMLUListElement>(null);
   const [dragId, setDragId] = useState<string>();
   const [overId, setOverId] = useState<string>();
   const [askDiscard, setAskDiscard] = useState(false);
@@ -76,13 +109,36 @@ export function ProjectTabsDialog({ open, tabs, counts, statusLabels, conditionO
     if (!open) return;
     setDraft(latestTabs.current);
     setForm(undefined);
+    setFormStart(undefined);
     setFormError(undefined);
+    setSavedId(undefined);
     setDragId(undefined);
     setOverId(undefined);
     setAskDiscard(false);
   }, [open]);
 
-  const dirty = useMemo(() => !sameTabs(draft, tabs), [draft, tabs]);
+  const formDirty = Boolean(form && formStart && !sameForm(form, formStart));
+  const dirty = useMemo(() => !sameTabs(draft, tabs), [draft, tabs]) || formDirty;
+
+  // Dòng vừa lưu nằm trong khung nhìn của danh sách dài.
+  useEffect(() => {
+    if (!savedId) return;
+    const row = Array.from(list.current?.children ?? []).find(
+      (element) => (element as HTMLElement).dataset['tabRow'] === savedId,
+    );
+    row?.scrollIntoView?.({ block: 'nearest' });
+  }, [savedId]);
+
+  const openForm = (next: CustomForm) => {
+    setForm(next);
+    setFormStart(next);
+    setFormError(undefined);
+  };
+  const closeForm = () => {
+    setForm(undefined);
+    setFormStart(undefined);
+    setFormError(undefined);
+  };
   const requestClose = () => {
     if (dirty) setAskDiscard(true);
     else onClose();
@@ -101,7 +157,10 @@ export function ProjectTabsDialog({ open, tabs, counts, statusLabels, conditionO
             : (statusLabels[value] ?? value),
   }));
 
-  /** Thêm hoặc sửa tab tự tạo vào bản nháp. Chưa gõ tên thì lấy tên gợi ý theo vai trò và trạng thái. */
+  /**
+   * Thêm (ghim luôn) hoặc sửa tab tự tạo, lưu ngay. Chưa gõ tên thì lấy tên gợi ý theo vai trò và trạng thái. Lưu cả bản nháp
+   * đang có để những gì đã chỉnh trong cửa sổ không bị bỏ lại.
+   */
   const submitForm = () => {
     if (!form) return;
     const input = {
@@ -115,11 +174,19 @@ export function ProjectTabsDialog({ open, tabs, counts, statusLabels, conditionO
       setFormError(problem);
       return;
     }
-    setDraft(
-      form.editingId ? updateCustomTab(draft, form.editingId, input) : addCustomTab(draft, input, newCustomTabId(draft)),
-    );
-    setForm(undefined);
-    setFormError(undefined);
+    if (form.editingId) {
+      const next = updateCustomTab(draft, form.editingId, input);
+      setDraft(next);
+      closeForm();
+      setSavedId(form.editingId);
+      onCommit(next);
+      return;
+    }
+    const id = newCustomTabId(draft);
+    const next = addCustomTab(draft, input, id);
+    setDraft(next);
+    closeForm();
+    onAdd(next, id);
   };
 
   const detail = (tab: ResolvedProjectTab): string | undefined => {
@@ -147,10 +214,7 @@ export function ProjectTabsDialog({ open, tabs, counts, statusLabels, conditionO
           <button
             type="button"
             className={styles.buttonGhost}
-            onClick={() => {
-              setForm(EMPTY_FORM);
-              setFormError(undefined);
-            }}
+            onClick={() => openForm(EMPTY_FORM)}
           >
             <Plus size={14} aria-hidden /> Thêm tab
           </button>
@@ -159,7 +223,7 @@ export function ProjectTabsDialog({ open, tabs, counts, statusLabels, conditionO
             className={styles.buttonGhost}
             onClick={() => {
               setDraft(resolveProjectTabs(undefined));
-              setForm(undefined);
+              closeForm();
             }}
           >
             <RotateCcw size={14} aria-hidden /> Mặc định
@@ -215,21 +279,14 @@ export function ProjectTabsDialog({ open, tabs, counts, statusLabels, conditionO
               <button type="button" className={styles.buttonPrimary} onClick={submitForm}>
                 {form.editingId ? 'Lưu tab' : 'Thêm vào danh sách'}
               </button>
-              <button
-                type="button"
-                className={styles.buttonGhost}
-                onClick={() => {
-                  setForm(undefined);
-                  setFormError(undefined);
-                }}
-              >
+              <button type="button" className={styles.buttonGhost} onClick={closeForm}>
                 Bỏ
               </button>
             </div>
           </div>
         ) : null}
 
-        <ul className={tabStyles.list} aria-label="Danh sách tab">
+        <ul ref={list} className={tabStyles.list} aria-label="Danh sách tab">
           {draft.map((tab, index) => {
             const label = projectTabLabel(tab, statusLabels);
             const count = counts.get(tab.id);
@@ -239,6 +296,7 @@ export function ProjectTabsDialog({ open, tabs, counts, statusLabels, conditionO
               tab.enabled ? '' : tabStyles.rowOff,
               dragId === tab.id ? tabStyles.rowDragging : '',
               overId === tab.id && dragId !== tab.id ? tabStyles.rowOver : '',
+              savedId === tab.id ? tabStyles.rowSaved : '',
             ]
               .filter(Boolean)
               .join(' ');
@@ -246,6 +304,7 @@ export function ProjectTabsDialog({ open, tabs, counts, statusLabels, conditionO
               <li
                 key={tab.id}
                 className={classes}
+                data-tab-row={tab.id}
                 draggable
                 onDragStart={(event) => {
                   setDragId(tab.id);
@@ -303,16 +362,15 @@ export function ProjectTabsDialog({ open, tabs, counts, statusLabels, conditionO
                         className={tabStyles.iconBtn}
                         aria-label={`Sửa tab ${label}`}
                         title="Sửa"
-                        onClick={() => {
-                          setForm({
+                        onClick={() =>
+                          openForm({
                             editingId: tab.id,
                             name: tab.label ?? '',
                             role: tab.role,
                             status: tab.status,
                             groups: (tab.groups ?? []).map((group) => [...group]),
-                          });
-                          setFormError(undefined);
-                        }}
+                          })
+                        }
                       >
                         <Pencil size={15} aria-hidden />
                       </button>
@@ -323,7 +381,7 @@ export function ProjectTabsDialog({ open, tabs, counts, statusLabels, conditionO
                         title="Xoá"
                         onClick={() => {
                           setDraft(removeCustomTab(draft, tab.id));
-                          if (form?.editingId === tab.id) setForm(undefined);
+                          if (form?.editingId === tab.id) closeForm();
                         }}
                       >
                         <Trash2 size={15} aria-hidden />

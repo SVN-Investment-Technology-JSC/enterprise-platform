@@ -94,6 +94,13 @@ import {
 import { WorkspaceChatReminderService } from './application/workspace-chat-reminder.service.js';
 import { PostgresWorkspaceChatReminderStore } from './infrastructure/postgres-workspace-chat-reminder.store.js';
 import { WorkspaceChatRemindersController } from './presentation/workspace-chat-reminders.controller.js';
+import {
+  WORKSPACE_USER_SETTINGS_STORE,
+  type WorkspaceUserSettingsStore,
+} from './application/workspace-user-settings.port.js';
+import { WorkspaceUserSettingsService } from './application/workspace-user-settings.service.js';
+import { PostgresWorkspaceUserSettingsStore } from './infrastructure/postgres-workspace-user-settings.store.js';
+import { WorkspaceUserSettingsController } from './presentation/workspace-user-settings.controller.js';
 import { CRM_CONTRACT_SOURCE, type CrmContractSource } from './application/project-proposal.port.js';
 import { ProjectProposalService } from './application/project-proposal.service.js';
 import { HttpCrmContractSource } from './infrastructure/http-crm-contract-source.js';
@@ -126,6 +133,7 @@ const REPORT_RENDERERS: ReportRenderers = {
     ProjectReportGroupsController,
     ProjectRefsController,
     WorkspaceChatRemindersController,
+    WorkspaceUserSettingsController,
     ReportCenterController,
     ReportFilesController,
     WorkspaceReportSourcesController,
@@ -312,6 +320,18 @@ const REPORT_RENDERERS: ReportRenderers = {
       useFactory: (references: TenantDatabaseRegistry, pools: PostgresPoolRegistry) =>
         new PostgresWorkspaceChatReminderStore((tenantId) => pools.forTenant(references.require(tenantId))),
       inject: [TenantDatabaseRegistry, PostgresPoolRegistry],
+    },
+    {
+      // Tuỳ chọn riêng của người dùng (tab Danh sách dự án): kho riêng (bảng user_settings, migration 0054).
+      provide: WORKSPACE_USER_SETTINGS_STORE,
+      useFactory: (references: TenantDatabaseRegistry, pools: PostgresPoolRegistry) =>
+        new PostgresWorkspaceUserSettingsStore((tenantId) => pools.forTenant(references.require(tenantId))),
+      inject: [TenantDatabaseRegistry, PostgresPoolRegistry],
+    },
+    {
+      provide: WorkspaceUserSettingsService,
+      useFactory: (store: WorkspaceUserSettingsStore) => new WorkspaceUserSettingsService(store),
+      inject: [WORKSPACE_USER_SETTINGS_STORE],
     },
     {
       provide: WorkspaceChatReminderService,

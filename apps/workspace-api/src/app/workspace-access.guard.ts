@@ -25,6 +25,9 @@ function requiredWorkspacePermission(request: Request): string | undefined {
   if (request.method === 'GET') return undefined;
 
   const path = request.path;
+  // Tuỳ chọn hiển thị riêng của chính người gọi (tab Danh sách dự án đã tuỳ chỉnh...): ai dùng được Workspace cũng lưu được,
+  // không cần quyền ghi dự án. Controller chỉ đọc / ghi dòng của người gọi (WorkspaceUserSettingsController).
+  if (request.method === 'PUT' && /\/v1\/me\/settings\/[^/]+$/.test(path)) return undefined;
   // Xoá tài liệu là thao tác không có đường lùi, nên nó có quyền riêng chứ
   // không đi chung với quyền ghi. Ngoại lệ:
   // - gỡ liên kết hay tham chiếu thư mục: tài liệu vẫn còn nguyên;

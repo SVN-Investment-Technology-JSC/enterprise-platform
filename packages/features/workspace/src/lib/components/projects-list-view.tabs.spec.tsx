@@ -3,7 +3,8 @@ import type { ProjectSummary } from '@enterprise-platform/contracts-workspace';
 import { listAllProjects } from '../workspace-api';
 import { clearProjectListCache } from '../project-list-cache';
 import { resetProjectListMemoryForTests } from '../project-list-memory';
-import { readProjectTabConfig } from '../project-list-tabs-storage';
+import type { ProjectTabConfig } from '../project-list-tabs';
+import { projectTabConfigPending, readProjectTabConfig, writeProjectTabConfig } from '../project-list-tabs-storage';
 import { resetMyProjectLoadForTests } from './use-my-project-load';
 import { ProjectsListView } from './projects-list-view';
 
@@ -18,6 +19,8 @@ jest.mock('../workspace-api', () => ({
   loadMyWorkProjectLoad: jest.fn(),
   listProjectReportGroups: jest.fn(),
   listMembers: jest.fn().mockResolvedValue({ items: [] }),
+  loadProjectTabSetting: jest.fn(),
+  saveProjectTabSetting: jest.fn(),
 }));
 jest.mock('./project-form', () => ({ ProjectForm: () => null }));
 
@@ -52,6 +55,9 @@ const PROJECTS = [
 
 const USER = 'u-me';
 
+/** Kho tuỳ chọn người dùng phía server (giả): cấu hình tab của người đang đăng nhập. */
+let server: ProjectTabConfig | null = null;
+
 /** Tên tab có kèm số đếm ("Đang làm 3"). */
 const tabByName = (label: string) => screen.getByRole('tab', { name: new RegExp(`^${label}(\\s|$)`) });
 const tabLabels = () => screen.getAllByRole('tab').map((tab) => (tab.textContent ?? '').replace(/\d+$/, '').trim());
@@ -75,6 +81,16 @@ beforeEach(() => {
     people: [{ userId: USER, displayName: 'Tôi', unitNames: ['Kỹ thuật'], orgNodeIds: ['u-kt'] }],
     orgNodes: [{ id: 'u-kt', name: 'Kỹ thuật', kind: 'unit' }],
     degraded: false,
+  });
+  server = null;
+  api['loadProjectTabSetting']?.mockReset().mockImplementation(async () => ({
+    key: 'project-tabs',
+    value: server,
+    updatedAt: server ? '2026-12-29T00:00:00.000Z' : null,
+  }));
+  api['saveProjectTabSetting']?.mockReset().mockImplementation(async (value: ProjectTabConfig) => {
+    server = JSON.parse(JSON.stringify(value)) as ProjectTabConfig;
+    return { key: 'project-tabs', value: server, updatedAt: '2026-12-29T00:00:00.000Z' };
   });
   // Tôi có một việc chưa bắt đầu ở dự án đã huỷ (không có vai trong dự án đó).
   api['loadMyWorkProjectLoad']?.mockReset().mockResolvedValue({
@@ -186,6 +202,7 @@ describe('danh sách dự án: tuỳ chỉnh tab', () => {
     expect(tabCount('Hoàn thành')).toBe(1);
     expect(readProjectTabConfig(USER)?.enabled).toContain('status.completed');
     expect(readProjectTabConfig('nguoi-khac')).toBeUndefined();
+    await waitFor(() => expect(server?.enabled).toContain('status.completed'));
 
     // Mở lại trang: tab vẫn hiện.
     cleanup();
@@ -207,20 +224,115 @@ describe('danh sách dự án: tuỳ chỉnh tab', () => {
     expect(order.indexOf('manage')).toBe(order.indexOf('status.cancelled') - 1);
   });
 
-  it('thêm tab tự tạo (tên, vai trò, trạng thái), lọc đúng và lưu lại', async () => {
-    await renderList();
-    const dialog = await openCustomize();
+  const addTab = async (dialog: HTMLElement, name: string) => {
     fireEvent.click(within(dialog).getByRole('button', { name: /Thêm tab/ }));
     const form = within(dialog).getByRole('group', { name: 'Thêm tab' });
-    fireEvent.change(within(form).getByRole('textbox', { name: 'Tên tab' }), { target: { value: 'Việc tôi quản lý đang chạy' } });
-    // Vai trò mặc định là "Bạn quản trị"; chọn trạng thái "Đang chạy".
-    fireEvent.click(within(form).getByRole('button', { name: /Thêm vào danh sách/ }));
-    expect(within(dialog).getByText('Việc tôi quản lý đang chạy')).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cập nhật' }));
+    if (name) fireEvent.change(within(form).getByRole('textbox', { name: 'Tên tab' }), { target: { value: name } });
+    return form;
+  };
+
+  it('lỗi "thêm tab xong là mất": thêm là ghim và lưu ngay, tab hiện trên thanh, đang chọn, còn sau khi tải lại trang', async () => {
+    await renderList();
+    const dialog = await openCustomize();
+    const form = await addTab(dialog, 'Dự án tôi quản trị');
+    // Vai trò mặc định "Bạn quản trị", mọi trạng thái. Không bấm "Cập nhật".
+    fireEvent.click(within(form).getByRole('button', { name: 'Thêm vào danh sách' }));
+
+    // Cửa sổ đóng, tab mới nằm cuối phần ghim (không phải cuối danh sách dài trong cửa sổ) và được chọn ngay.
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(tabLabels()).toContain('Việc tôi quản lý đang chạy');
-    expect(readProjectTabConfig(USER)?.custom).toHaveLength(1);
-    expect(readProjectTabConfig(USER)?.custom[0]).toMatchObject({ role: 'manage', status: 'any' });
+    expect(tabLabels()).toEqual(['Đang làm', 'Lưu trữ', 'Tất cả', 'Bạn quản trị', 'Bạn thực hiện', 'Dự án tôi quản trị']);
+    expect(tabByName('Dự án tôi quản trị').getAttribute('aria-selected')).toBe('true');
+    expect(tabCount('Dự án tôi quản trị')).toBe(1);
+    expect(visibleNames()).toEqual(['quan-tri']);
+
+    // Đã lưu trên máy và lên server (theo người dùng sang máy khác).
+    expect(readProjectTabConfig(USER)?.custom).toEqual([expect.objectContaining({ name: 'Dự án tôi quản trị', role: 'manage' })]);
+    await waitFor(() => expect(server?.custom).toEqual([expect.objectContaining({ name: 'Dự án tôi quản trị' })]));
+    expect(server?.enabled).toContain(server?.custom[0]?.id);
+    expect(projectTabConfigPending(USER)).toBe(false);
+
+    // Tải lại trang: tab vẫn còn và vẫn đang chọn.
+    cleanup();
+    await renderList();
+    expect(tabByName('Dự án tôi quản trị').getAttribute('aria-selected')).toBe('true');
+
+    // Máy khác (trình duyệt chưa có gì): lấy từ server.
+    cleanup();
+    window.localStorage.clear();
+    resetProjectListMemoryForTests();
+    await renderList();
+    await waitFor(() => expect(tabLabels()).toContain('Dự án tôi quản trị'));
+    expect(tabCount('Dự án tôi quản trị')).toBe(1);
+  });
+
+  it('thêm tab có điều kiện: tab chỉ lọc dự án thoả điều kiện, số đếm đúng', async () => {
+    await renderList();
+    const dialog = await openCustomize();
+    const form = await addTab(dialog, 'Tên có "vien"');
+    // Vai trò: Mọi vai trò.
+    fireEvent.click(within(within(form).getByRole('group', { name: 'Vai trò' })).getByRole('textbox'));
+    fireEvent.click(screen.getByRole('option', { name: 'Mọi vai trò' }));
+    // Điều kiện: Tên dự án chứa "vien".
+    fireEvent.click(within(within(form).getByRole('group', { name: 'Thêm điều kiện' })).getByRole('textbox'));
+    fireEvent.click(screen.getByRole('option', { name: 'Tên dự án' }));
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Tên dự án' }), { target: { value: 'vien' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Thêm vào danh sách' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(tabByName('Tên có "vien"').getAttribute('aria-selected')).toBe('true');
+    expect(visibleNames()).toEqual(['thanh-vien']);
+    expect(tabCount('Tên có "vien"')).toBe(1);
+    await waitFor(() =>
+      expect(server?.custom[0]).toMatchObject({ role: 'any', status: 'any', groups: [[{ field: 'name', text: 'vien' }]] }),
+    );
+  });
+
+  it('thêm tab giữ cả phần đã chỉnh trong cửa sổ; mở lại rồi đóng bằng X không mất gì', async () => {
+    await renderList();
+    let dialog = await openCustomize();
+    fireEvent.click(within(dialog).getByRole('switch', { name: 'Hiện tab Hoàn thành' }));
+    fireEvent.click(within(await addTab(dialog, 'Tab A')).getByRole('button', { name: 'Thêm vào danh sách' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(tabLabels()).toEqual(expect.arrayContaining(['Hoàn thành', 'Tab A']));
+
+    // Mở lại: tab mới đang bật, nằm ngay trong phần ghim; đóng bằng X thì đóng luôn (không còn gì chưa lưu).
+    dialog = await openCustomize();
+    expect((within(dialog).getByRole('switch', { name: 'Hiện tab Tab A' }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(tabLabels()).toEqual(expect.arrayContaining(['Hoàn thành', 'Tab A']));
+    expect(readProjectTabConfig(USER)?.custom.map((entry) => entry.name)).toEqual(['Tab A']);
+  });
+
+  it('"Lưu tab" (sửa tab tự tạo) lưu ngay, cửa sổ vẫn mở; đóng bằng X không hỏi', async () => {
+    await renderList();
+    let dialog = await openCustomize();
+    fireEvent.click(within(await addTab(dialog, 'Tab cũ')).getByRole('button', { name: 'Thêm vào danh sách' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    dialog = await openCustomize();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sửa tab Tab cũ' }));
+    const form = within(dialog).getByRole('group', { name: 'Sửa tab' });
+    fireEvent.change(within(form).getByRole('textbox', { name: 'Tên tab' }), { target: { value: 'Tab mới' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Lưu tab' }));
+
+    expect(screen.getByRole('dialog', { name: 'Tuỳ chỉnh tab Dự án' })).toBeTruthy();
+    expect(readProjectTabConfig(USER)?.custom.map((entry) => entry.name)).toEqual(['Tab mới']);
+    await waitFor(() => expect(server?.custom.map((entry) => entry.name)).toEqual(['Tab mới']));
+    expect(tabLabels()).toContain('Tab mới');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('đang gõ dở form thêm tab mà đóng thì hỏi lại, không mất ngầm', async () => {
+    await renderList();
+    const dialog = await openCustomize();
+    await addTab(dialog, 'Chưa thêm');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Đóng' }));
+    const ask = await screen.findByRole('alertdialog');
+    fireEvent.click(within(ask).getByRole('button', { name: 'Không' }));
+    expect((within(dialog).getByRole('textbox', { name: 'Tên tab' }) as HTMLInputElement).value).toBe('Chưa thêm');
   });
 
   it('form thêm tab có bộ lọc điều kiện như 1Office (thêm điều kiện, Hoặc)', async () => {
@@ -237,12 +349,13 @@ describe('danh sách dự án: tuỳ chỉnh tab', () => {
   it('tên tab tự tạo để trống thì lấy tên gợi ý theo vai trò và trạng thái', async () => {
     await renderList();
     const dialog = await openCustomize();
-    fireEvent.click(within(dialog).getByRole('button', { name: /Thêm tab/ }));
-    const form = within(dialog).getByRole('group', { name: 'Thêm tab' });
+    const form = await addTab(dialog, '');
     fireEvent.click(within(form).getByRole('button', { name: /Thêm vào danh sách/ }));
-    // Vai trò mặc định "Bạn quản trị" + mọi trạng thái: tên gợi ý là "Bạn quản trị", nay có hai dòng cùng tên.
-    expect(within(dialog).getAllByText('Bạn quản trị')).toHaveLength(2);
-    expect(within(dialog).queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // Vai trò mặc định "Bạn quản trị" + mọi trạng thái: tên gợi ý là "Bạn quản trị", nay có hai tab cùng tên, tab mới đang chọn.
+    const same = screen.getAllByRole('tab', { name: /^Bạn quản trị(\s|$)/ });
+    expect(same).toHaveLength(2);
+    expect(same[1]?.getAttribute('aria-selected')).toBe('true');
   });
 
   it('"Mặc định" trả danh sách nháp về bộ gọn, bỏ cả tab tự tạo', async () => {
@@ -281,6 +394,74 @@ describe('danh sách dự án: tuỳ chỉnh tab', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(readProjectTabConfig(USER)).toBeUndefined();
     expect(tabLabels()).not.toContain('Hoàn thành');
+  });
+});
+
+describe('danh sách dự án: tab lưu ở server theo người dùng', () => {
+  const saved = (patch: Partial<ProjectTabConfig> = {}): ProjectTabConfig => ({
+    order: ['all', 'custom-x', 'active'],
+    enabled: ['all', 'custom-x', 'active'],
+    known: [],
+    custom: [{ id: 'custom-x', name: 'Từ máy khác', role: 'do', status: 'open' }],
+    ...patch,
+  });
+
+  it('server có bản: dùng bản server (đã tuỳ chỉnh ở máy / app khác) và chép về máy', async () => {
+    server = saved();
+    await renderList();
+    await waitFor(() => expect(tabLabels()).toContain('Từ máy khác'));
+    expect(tabLabels().slice(0, 3)).toEqual(['Tất cả', 'Từ máy khác', 'Đang làm']);
+    expect(readProjectTabConfig(USER)?.custom[0]?.name).toBe('Từ máy khác');
+    expect(api['saveProjectTabSetting']).not.toHaveBeenCalled();
+  });
+
+  it('server chưa có, máy có bản cũ (localStorage): chuyển lên server một lần', async () => {
+    writeProjectTabConfig(USER, saved({ custom: [{ id: 'custom-x', name: 'Bản cũ trên máy', role: 'manage', status: 'any' }] }));
+    await renderList();
+    expect(tabLabels()).toContain('Bản cũ trên máy');
+    await waitFor(() => expect(server?.custom[0]?.name).toBe('Bản cũ trên máy'));
+    expect(api['saveProjectTabSetting']).toHaveBeenCalledTimes(1);
+    cleanup();
+    await renderList();
+    await act(async () => undefined);
+    expect(api['saveProjectTabSetting']).toHaveBeenCalledTimes(1);
+  });
+
+  it('server lỗi lúc lưu: tab vẫn còn trên máy, lần vào trang sau tự gửi lại', async () => {
+    api['saveProjectTabSetting']?.mockRejectedValueOnce({ statusCode: 503, message: 'lỗi' });
+    await renderList();
+    const dialog = await (async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Tab khác/ }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Tuỳ chỉnh' }));
+      return screen.findByRole('dialog', { name: 'Tuỳ chỉnh tab Dự án' });
+    })();
+    fireEvent.click(within(dialog).getByRole('button', { name: /Thêm tab/ }));
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Tên tab' }), { target: { value: 'Mất mạng' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Thêm vào danh sách' }));
+    await waitFor(() => expect(projectTabConfigPending(USER)).toBe(true));
+    expect(server).toBeNull();
+    expect(tabLabels()).toContain('Mất mạng');
+
+    cleanup();
+    await renderList();
+    await waitFor(() => expect(server?.custom[0]?.name).toBe('Mất mạng'));
+    expect(projectTabConfigPending(USER)).toBe(false);
+    expect(tabLabels()).toContain('Mất mạng');
+  });
+
+  it('server cũ chưa có kho tuỳ chọn (404): vẫn dùng và lưu trên máy như trước', async () => {
+    api['loadProjectTabSetting']?.mockReset().mockRejectedValue({ statusCode: 404, message: 'Cannot GET' });
+    await renderList();
+    const dialog = await (async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Tab khác/ }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Tuỳ chỉnh' }));
+      return screen.findByRole('dialog', { name: 'Tuỳ chỉnh tab Dự án' });
+    })();
+    fireEvent.click(within(dialog).getByRole('button', { name: /Thêm tab/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Thêm vào danh sách' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(readProjectTabConfig(USER)?.custom).toHaveLength(1);
+    expect(api['saveProjectTabSetting']).not.toHaveBeenCalled();
   });
 });
 

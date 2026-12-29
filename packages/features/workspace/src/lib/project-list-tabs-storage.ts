@@ -1,14 +1,20 @@
 import { parseProjectTabConfig, type ProjectTabConfig } from './project-list-tabs';
 
 /**
- * Nơi lưu tab Danh sách dự án đã tuỳ chỉnh của từng người dùng: localStorage của trình duyệt, khoá theo id người dùng (cùng
- * cách lưu thứ tự cột, kiểu xuống dòng của bảng). Hệ thống chưa có kho tuỳ chọn người dùng phía server cho Workspace, nên
- * tuỳ chỉnh chỉ theo máy và trình duyệt đang dùng. Mọi lần đọc / ghi bọc try/catch (chế độ riêng tư, bộ nhớ đầy, dữ liệu hỏng).
+ * Bản sao trên trình duyệt của tab Danh sách dự án đã tuỳ chỉnh, khoá theo id người dùng. Bản gốc nằm ở server (kho tuỳ
+ * chọn riêng của người dùng trong Workspace, `GET/PUT /me/settings/project-tabs`) để theo người dùng sang máy, trình duyệt và
+ * app khác; bản ở đây để vẽ ngay khi vào trang, để dùng tiếp khi server chưa có kho này (bản cũ) hay mất mạng, và là nguồn
+ * chuyển lên server một lần cho người đã tuỳ chỉnh từ trước. Mọi lần đọc / ghi bọc try/catch (chế độ riêng tư, bộ nhớ đầy,
+ * dữ liệu hỏng).
  */
 const VERSION = 1;
 
 export const projectTabsStorageKey = (userId: string | undefined) =>
   `workspace:project-list-tabs:v${VERSION}:${userId ?? 'anonymous'}`;
+
+/** Dấu "bản trên máy này chưa lên được server" (lưu lúc mất mạng / server lỗi): lần vào trang sau đẩy lại bản này lên. */
+export const projectTabsPendingKey = (userId: string | undefined) =>
+  `workspace:project-list-tabs:pending:v${VERSION}:${userId ?? 'anonymous'}`;
 
 /** Cấu hình đã lưu của người dùng; chưa có hay hỏng thì `undefined` (dùng bộ tab mặc định). */
 export function readProjectTabConfig(userId: string | undefined): ProjectTabConfig | undefined {
@@ -33,7 +39,26 @@ export function writeProjectTabConfig(userId: string | undefined, config: Projec
 export function clearProjectTabConfig(userId: string | undefined): void {
   try {
     window.localStorage.removeItem(projectTabsStorageKey(userId));
+    window.localStorage.removeItem(projectTabsPendingKey(userId));
   } catch {
     // bỏ qua.
+  }
+}
+
+/** Bản trên máy còn chờ lên server không. */
+export function projectTabConfigPending(userId: string | undefined): boolean {
+  try {
+    return window.localStorage.getItem(projectTabsPendingKey(userId)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setProjectTabConfigPending(userId: string | undefined, pending: boolean): void {
+  try {
+    if (pending) window.localStorage.setItem(projectTabsPendingKey(userId), '1');
+    else window.localStorage.removeItem(projectTabsPendingKey(userId));
+  } catch {
+    // bỏ qua: không ghi được dấu thì lần sau chỉ không tự đẩy lại.
   }
 }
