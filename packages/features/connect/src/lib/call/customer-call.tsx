@@ -5,9 +5,10 @@ import { createLiveKitCallRoom, prewarmLiveKit, type AttachableTrack } from '@en
 import { PEER_AUDIO_WAITING_TEXT, peerAudioLine } from '@enterprise-platform/feature-chat/call-peer-audio';
 import { createCallTelemetry, type CallTelemetry } from '@enterprise-platform/feature-chat/call-telemetry';
 import { DeviceMenuButton } from '@enterprise-platform/feature-chat/call-device-menu';
+import { canShareScreen } from '@enterprise-platform/feature-chat/call-media';
 import { getDesktopHost } from '@enterprise-platform/shared-ui';
 import type { ConnectCallCandidate, ConnectCallCandidates } from '@enterprise-platform/contracts-connect';
-import { Check, Mic, MicOff, Phone, PhoneOff, Settings, UserPlus, Users, Video, VideoOff, Volume2, VolumeX, Wifi, X } from 'lucide-react';
+import { Check, Mic, MicOff, MonitorOff, MonitorUp, Phone, PhoneOff, Settings, UserPlus, Users, Video, VideoOff, Volume2, VolumeX, Wifi, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { customerCallApi, type CustomerCallApi } from './customer-call-api';
@@ -453,7 +454,10 @@ export function CustomerCallScreen() {
             : (s.endedText ?? 'Đã kết thúc');
   const waitingDots = status === PEER_AUDIO_WAITING_TEXT;
   const quality = callQualityText([s.local, ...s.remotes], network);
-  const remoteVideo = s.remotes.length <= 1 ? s.remote?.cameraTrack : undefined;
+  // Có người chia sẻ màn hình: màn hình của họ lên khung chính (cả cuộc nhóm), như cuộc gọi nội bộ.
+  const sharer = s.remotes.find((p) => p.screenOn && p.screenTrack);
+  const remoteVideo = sharer?.screenTrack ?? (s.remotes.length <= 1 ? s.remote?.cameraTrack : undefined);
+  const canShare = canShareScreen();
   const localVideo = s.cameraOn ? s.local?.cameraTrack : undefined;
   const group = s.remotes.length >= 2;
   const avatarName = connect?.group ? (connect.businessName || 'Nhóm') : title.split(' – ')[0] ?? title;
@@ -467,7 +471,14 @@ export function CustomerCallScreen() {
             <Volume2 size={16} aria-hidden="true" /> Bấm để nghe
           </button>
         ) : null}
-        {phase === 'active' && group ? (
+        {s.screenOn && phase === 'active' ? (
+          <p className={styles.sharing} role="status">
+            <MonitorUp size={14} aria-hidden="true" /> Bạn đang chia sẻ màn hình
+          </p>
+        ) : null}
+        {phase === 'active' && sharer?.screenTrack ? (
+          <VideoTrack track={sharer.screenTrack} className={styles.remoteVideo} />
+        ) : phase === 'active' && group ? (
           <ParticipantGrid snapshot={s} />
         ) : phase === 'active' && remoteVideo ? (
           <VideoTrack track={remoteVideo} className={styles.remoteVideo} />
@@ -536,6 +547,12 @@ export function CustomerCallScreen() {
               <span className={`${styles.icon} ${s.cameraOn ? styles.iconOn : ''}`}>{s.cameraOn ? <Video aria-hidden="true" /> : <VideoOff aria-hidden="true" />}</span>
               Video
             </button>
+            {canShare ? (
+              <button type="button" className={styles.control} aria-pressed={s.screenOn} disabled={phase !== 'active'} onClick={() => void controller.toggleScreen()}>
+                <span className={`${styles.icon} ${s.screenOn ? styles.iconOn : ''}`}>{s.screenOn ? <MonitorOff aria-hidden="true" /> : <MonitorUp aria-hidden="true" />}</span>
+                {s.screenOn ? 'Dừng chia sẻ' : 'Màn hình'}
+              </button>
+            ) : null}
             <DeviceMenuButton
               buttonClassName={styles.control}
               menuClassName={styles.deviceMenu}

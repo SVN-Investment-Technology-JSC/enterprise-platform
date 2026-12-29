@@ -105,6 +105,19 @@ describe('Màn cuộc gọi của khách theo mẫu màn 13', () => {
     }
   });
 
+  it('chia sẻ màn hình: máy tính có nút "Màn hình"; người bên kia chia sẻ thì màn hình của họ lên khung chính', async () => {
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getDisplayMedia: () => Promise.resolve() } });
+    const screenTrack = { attach: jest.fn(), detach: jest.fn() };
+    mockPeople = [{ ...STAFF_VIEW, audioPublished: true, audioReceived: true, audioHeard: true, screenOn: true, screenTrack }];
+    render(<CustomerCallProvider me={ME} api={api()} />);
+    await waitFor(() => expect(mockHandlers.has('call.incoming')).toBe(true));
+    act(() => mockHandlers.get('call.incoming')?.({ data: { call: call(), ringTimeoutMs: 45_000, ringOn: 'all' } }));
+    fireEvent.click(await screen.findByRole('button', { name: /Nghe/ }));
+    expect(await screen.findByRole('button', { name: /Màn hình/ })).toBeTruthy();
+    await waitFor(() => expect(screenTrack.attach).toHaveBeenCalled());
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined });
+  });
+
   it('cuộc gọi đến → Nghe → "Chị Lan – ABC Logistics", "Đang gọi… 00:00", dòng mã hoá, 4 nút, nút kết thúc, chân trang; Thêm người mời nhân viên', async () => {
     const a = api();
     render(<CustomerCallProvider me={ME} api={a} />);

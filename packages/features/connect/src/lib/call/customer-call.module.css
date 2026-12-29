@@ -33,6 +33,7 @@
 .top { display: grid; gap: 4px; margin-top: 16px; max-width: 34rem; }
 .name { margin: 0; font-size: 19px; font-weight: 700; overflow-wrap: anywhere; }
 .status { margin: 0; font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.sharing { position: absolute; z-index: 2; top: 8px; left: 50%; display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 4px 12px; border-radius: 999px; background: rgba(34, 197, 94, 0.9); color: #052e16; font-size: 12px; font-weight: 600; white-space: nowrap; transform: translateX(-50%); }
 .statusNote { margin: 0; max-width: 100%; overflow: hidden; color: #fcd34d; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .waitDots { display: inline-flex; gap: 3px; margin-left: 3px; vertical-align: middle; }
 .waitDots span { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: waitDot 1.2s ease-in-out infinite; }

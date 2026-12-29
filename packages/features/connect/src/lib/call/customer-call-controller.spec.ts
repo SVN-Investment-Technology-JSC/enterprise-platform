@@ -242,6 +242,27 @@ describe('Gọi với khách ngang bằng gọi nội bộ (dùng chung code)', 
     window.localStorage.clear();
   });
 
+  it('chia sẻ màn hình như nội bộ: qua phòng dùng chung (setScreenShare), bấm Huỷ thì báo nhẹ; chưa vào cuộc thì không làm gì', async () => {
+    const s = setup();
+    s.controller.onIncoming({ call: call(), ringTimeoutMs: 45_000, ringOn: 'all' });
+    await s.controller.toggleScreen();
+    expect(s.room.setScreenShare).not.toHaveBeenCalled();
+    await s.controller.accept();
+    const room = s.room as { -readonly [K in keyof typeof s.room]: (typeof s.room)[K] };
+    (s.room.setScreenShare as jest.Mock).mockImplementationOnce(async (on: boolean) => ((room.screenEnabled = on), true));
+    await s.controller.toggleScreen();
+    expect(s.room.setScreenShare).toHaveBeenLastCalledWith(true);
+    expect(s.controller.getSnapshot().screenOn).toBe(true);
+    (s.room.setScreenShare as jest.Mock).mockImplementationOnce(async (on: boolean) => ((room.screenEnabled = on), true));
+    await s.controller.toggleScreen();
+    expect(s.room.setScreenShare).toHaveBeenLastCalledWith(false);
+    expect(s.controller.getSnapshot().screenOn).toBe(false);
+    // Bấm Huỷ ở hộp chọn màn hình.
+    (s.room.setScreenShare as jest.Mock).mockResolvedValueOnce(false);
+    await s.controller.toggleScreen();
+    expect(s.controller.getSnapshot()).toMatchObject({ screenOn: false, error: 'Chưa chia sẻ được màn hình (bạn có thể đã bấm Huỷ).' });
+  });
+
   it('socket nối lại giữa cuộc (resync): nhịp tim ngay, áp trạng thái đã lỡ (bên kia đã cúp → màn kết thúc)', async () => {
     const s = setup();
     await answer(s, [ME_VIEW, staffView({ audioHeard: true })]);

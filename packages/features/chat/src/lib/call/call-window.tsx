@@ -40,6 +40,7 @@ import { ChatPanel } from './call-chat';
 import { ParticipantTile } from './call-tile';
 import { formatDuration, type CallController, type CallSnapshot } from './call-controller';
 import { DeviceMenuButton } from './call-device-menu';
+import { canShareScreen } from './call-media';
 import { PEER_AUDIO_WAITING_TEXT, peerAudioLine } from './call-peer-audio';
 
 type Panel = 'people' | 'chat' | null;
@@ -351,7 +352,7 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
   const elapsed = useElapsed(callClockStart(snapshot));
   const waitingText = callWaitingText(snapshot);
   const peerNote = callPeerAudioNote(snapshot);
-  const canShare = typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
+  const canShare = canShareScreen();
 
   // Rời trang khi đang gọi sẽ ngắt cuộc gọi: nhắc trước. Trang đóng thật thì báo máy chủ cho mình rời NGAY (không chờ thời gian nối lại).
   useEffect(() => {

@@ -46,6 +46,8 @@ export interface CustomerCallSnapshot {
   readonly ringUntil: number | null;
   readonly micOn: boolean;
   readonly cameraOn: boolean;
+  /** Mình đang chia sẻ màn hình (như cuộc gọi nội bộ, cùng cách lấy màn hình chống vọng tiếng của phòng LiveKit dùng chung). */
+  readonly screenOn: boolean;
   /** Loa (tiếng của người bên kia): tắt = im lặng phía mình. */
   readonly speakerOn: boolean;
   /** Trình duyệt chặn phát tiếng: cần một cú bấm ("Bấm để nghe"). */
@@ -97,6 +99,7 @@ const IDLE: CustomerCallSnapshot = {
   ringUntil: null,
   micOn: true,
   cameraOn: false,
+  screenOn: false,
   speakerOn: true,
   audioBlocked: false,
   connection: 'idle',
@@ -504,6 +507,15 @@ export class CustomerCallController {
     }
   }
 
+  /** Bật/tắt chia sẻ màn hình (máy tính). Người dùng bấm Huỷ ở hộp chọn màn hình / trình duyệt không cho thì báo nhẹ. */
+  async toggleScreen(): Promise<void> {
+    const room = this.room;
+    if (!room || this.snapshotValue.phase !== 'active') return;
+    const sharing = room.screenEnabled;
+    const done = await room.setScreenShare(!sharing);
+    this.set({ screenOn: room.screenEnabled, ...(!done && !sharing ? { error: 'Chưa chia sẻ được màn hình (bạn có thể đã bấm Huỷ).' } : {}) });
+  }
+
   toggleSpeaker(): void {
     this.set({ speakerOn: !this.snapshotValue.speakerOn });
   }
@@ -717,7 +729,13 @@ export class CustomerCallController {
     const remote = remotes.find((p) => p.speaking) ?? remotes[0] ?? null;
     // Người bên kia đã vào phòng mà chưa nhận được `call.state` (socket chập chờn): coi như đã nghe máy.
     const answered = remote !== null && this.snapshotValue.phase === 'outgoing';
-    this.set({ local: people.find((p) => p.isLocal) ?? null, remote, remotes, ...(answered ? { phase: 'active' as const, answeredAt: this.now() } : {}) });
+    this.set({
+      local: people.find((p) => p.isLocal) ?? null,
+      remote,
+      remotes,
+      screenOn: this.room?.screenEnabled ?? false,
+      ...(answered ? { phase: 'active' as const, answeredAt: this.now() } : {}),
+    });
     this.notePeople(people);
   }
 
@@ -846,7 +864,7 @@ export class CustomerCallController {
     this.heartbeatStop?.();
     this.ringStop?.();
     this.clearMediaTimers();
-    this.set({ phase: 'ended', endedText: text, ringUntil: null, remote: null, remotes: [], local: null, connection: 'idle', peerAudio: null, joinAttempt: 0, ...(asError ? { error: null } : {}) });
+    this.set({ phase: 'ended', endedText: text, ringUntil: null, remote: null, remotes: [], local: null, connection: 'idle', peerAudio: null, screenOn: false, joinAttempt: 0, ...(asError ? { error: null } : {}) });
     this.clearEnded();
     this.endedStop = this.setTimer(() => {
       if (this.snapshotValue.phase === 'ended') this.reset();
