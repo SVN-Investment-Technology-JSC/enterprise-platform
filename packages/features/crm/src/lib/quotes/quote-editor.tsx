@@ -68,6 +68,7 @@ import { ORDER_DISCOUNT_ANCHOR, QuoteDetailsBlock } from './quote-details-block'
 import { DocumentsPanel } from '../documents';
 import { canEditQuotePromotions } from '../promotions.model';
 import { QuoteDocumentReferences } from './quote-document-references';
+import { QuoteVolumeFilesBlock, useQuoteVolumeFiles } from './quote-volume-files';
 import { QuotePromotionsPanel } from './quote-promotions-panel';
 import { lineErrorsOf } from './quote-line-picker.model';
 import { LineDetailsDialog, LineDialog, MaterialPicker } from './quote-line-dialogs';
@@ -209,6 +210,7 @@ export function QuoteEditor({
   const { organizations } = useSalesOrganizations();
   const [customer, setCustomer] = useState<CustomerDetail | null>(null);
   const waiting = useQuoteApprovalWaiting(detail);
+  const volume = useQuoteVolumeFiles(quoteId, Boolean(detail && !detail.readOnly && (capabilities.isTenantAdmin || capabilities.canWriteQuote)));
   const lookups = useQuoteFormLookups();
   // Ô của cột thêm nhanh lưu ngay khi rời ô: xếp hàng để hai lần lưu liên tiếp luôn dùng `revision` mới nhất.
   const detailRef = useRef<QuoteDetail | undefined>(undefined);
@@ -889,7 +891,8 @@ export function QuoteEditor({
         ) : null}
         {section === 'documents' && !detail.readOnly ? (
           <div className={local.stack}>
-            <DocumentsPanel entityType="quote" entityId={detail.id} showTitle />
+            <DocumentsPanel entityType="quote" entityId={detail.id} showTitle onCountChange={volume.refresh} />
+            <QuoteVolumeFilesBlock volume={volume} />
             <QuoteDocumentReferences quoteId={detail.id} canWrite={capabilities.isTenantAdmin || capabilities.canWriteDocument} />
           </div>
         ) : null}

@@ -228,6 +228,10 @@ import { DocumentTypesController, DocumentsController, QuoteDocumentsController 
 import { QuoteDocumentService } from './application/quote-document.service.js';
 import { CRM_QUOTE_DOCUMENT_STORE, type QuoteDocumentStore } from './application/quote-document-store.port.js';
 import { PostgresQuoteDocumentStore } from './infrastructure/postgres-quote-document.store.js';
+import { CRM_QUOTE_VOLUME_STORE, type QuoteVolumeStore } from './application/quote-volume-store.port.js';
+import { QuoteVolumeService } from './application/quote-volume.service.js';
+import { PostgresQuoteVolumeStore } from './infrastructure/postgres-quote-volume.store.js';
+import { QuoteVolumeController } from './presentation/quote-volume.controller.js';
 import { PromotionService } from './application/promotion.service.js';
 import { CRM_PROMOTION_STORE, type PromotionStore } from './application/promotion-store.port.js';
 import { PostgresPromotionStore } from './infrastructure/postgres-promotion.store.js';
@@ -286,6 +290,7 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
     DocumentsController,
     DocumentTypesController,
     QuoteDocumentsController,
+    QuoteVolumeController,
     PromotionsController,
     PipelinesController,
     LinkableController,
@@ -774,6 +779,13 @@ function store<T>(token: symbol, create: (database: CrmDatabase) => T) {
       useFactory: (refs: QuoteDocumentStore, documents: DocumentStore, storage: DocumentStorage, scopes: CrmDataScopeService) =>
         new QuoteDocumentService(refs, documents, storage, scopes),
       inject: [CRM_QUOTE_DOCUMENT_STORE, CRM_DOCUMENT_STORE, CRM_DOCUMENT_STORAGE, CrmDataScopeService],
+    },
+    // Khối lượng Trợ lý đọc từ tệp đính kèm báo giá, gửi sang Testinghub làm đề xuất.
+    store(CRM_QUOTE_VOLUME_STORE, (database) => new PostgresQuoteVolumeStore(database)),
+    {
+      provide: QuoteVolumeService,
+      useFactory: (volumes: QuoteVolumeStore, quotes: QuoteDocumentStore, scopes: CrmDataScopeService) => new QuoteVolumeService(volumes, quotes, scopes),
+      inject: [CRM_QUOTE_VOLUME_STORE, CRM_QUOTE_DOCUMENT_STORE, CrmDataScopeService],
     },
     // Khuyến mãi của báo giá (P2I-11): danh mục, lựa chọn của dự án, ảnh chụp trên phiên bản.
     store(CRM_PROMOTION_STORE, (database) => new PostgresPromotionStore(database)),

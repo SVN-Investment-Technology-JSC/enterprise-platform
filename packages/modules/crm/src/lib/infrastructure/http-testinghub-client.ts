@@ -54,6 +54,8 @@ export interface TestinghubClient {
   changes(after: string | null, limit: number): Promise<TestinghubChangesPage>;
   /** Chi tiết một phiếu; rỗng khi phiếu không còn. */
   volumeList(id: string): Promise<TestinghubVolumeDetail | null>;
+  /** Tên các loại thiết bị ở Cài đặt › Thiết bị; rỗng khi Testinghub chưa có đường này (chưa nhận đề xuất). */
+  deviceTypes(): Promise<string[] | null>;
 }
 
 /** Testinghub từ chối nội dung (400, 404): ghi lên báo giá, không thử lại tới khi báo giá đổi hoặc quá thời gian chờ. */
@@ -122,6 +124,18 @@ export class HttpTestinghubClient implements TestinghubClient {
     const data = body?.['data'];
     if (!data || typeof data !== 'object') return null;
     return parseVolumeDetail(data as Record<string, unknown>);
+  }
+
+  async deviceTypes(): Promise<string[] | null> {
+    let body: Record<string, unknown> | null;
+    try {
+      body = await this.call('GET', '/integrations/erp/device-types');
+    } catch (error) {
+      if (error instanceof TestinghubRejectedError && error.status === 404) return null;
+      throw error;
+    }
+    const names = Array.isArray(body?.['data']) ? body['data'].filter((name): name is string => typeof name === 'string' && name.trim() !== '') : [];
+    return names.length ? names : null;
   }
 
   private async call(method: 'GET' | 'POST', path: string, payload?: unknown): Promise<Record<string, unknown> | null> {

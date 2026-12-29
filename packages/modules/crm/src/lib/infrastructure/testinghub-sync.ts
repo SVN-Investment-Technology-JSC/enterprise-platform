@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { TESTINGHUB_VOLUME_STATUS_LABELS, type QuoteStatus } from '@enterprise-platform/contracts-crm';
+import { buildTestinghubProposal } from '../domain/quote-volume.js';
 import { buildTestinghubVolume, testinghubRejectionText, type TestinghubQuoteLine } from '../domain/testinghub-volume.js';
 import { writeAuditLog } from './audit-log.js';
 import type { CrmDatabase } from './crm.database.js';
@@ -12,6 +13,7 @@ import {
   type TestinghubImported,
 } from './http-testinghub-client.js';
 import { QUOTE_AUDIT_ENTITY } from './postgres-quote.store.js';
+import { readQuoteVolumes } from './postgres-quote-volume.store.js';
 import type { TestinghubInbound } from './testinghub-inbound.js';
 
 const SYSTEM = 'testinghub';
@@ -23,6 +25,8 @@ const SEND_BATCH = 50;
 const REJECTED_RETRY = '1 hour';
 /** Đọc lùi chừng này so với lần gửi trước: giao dịch sửa báo giá mở trước lúc đọc có thể ghi xong sau đó. */
 const CHANGE_OVERLAP = '10 minutes';
+/** Đọc lại danh mục loại thiết bị của Testinghub sau chừng này. */
+const DEVICE_TYPES_TTL = '1 hour';
 const REMOVED_ACTION = 'testinghub-removed';
 const CHANGES_PAGE = 200;
 const CHANGES_PAGES_PER_RUN = 10;
@@ -73,7 +77,8 @@ interface LineRow {
  *
  * 1. Báo giá lập ở ERP từ lúc bật đồng bộ, chưa có phiếu: gửi ngay thành phiếu khối lượng nháp
  *    (`POST /integrations/erp/volume-lists`, chống lặp theo id báo giá), ghi id phiếu lên báo giá. Báo giá đổi thì gửi
- *    lại nội dung tới khi phiếu chốt; khách từ chối thì phiếu huỷ, báo giá xoá thì phiếu gỡ.
+ *    lại nội dung tới khi phiếu chốt; khách từ chối thì phiếu huỷ, báo giá xoá thì phiếu gỡ. Kèm đề xuất nhà máy, thiết
+ *    bị, hạng mục từ cột Thiết bị và tệp đính kèm đã đọc xong.
  * 2. Đọc danh sách phiếu đổi (`GET /integrations/erp/changes`) từ con trỏ đã lưu: phiếu gửi từ ERP đổi trạng thái (chốt,
  *    huỷ) thì ghi trạng thái lên báo giá và lịch sử.
  *
@@ -132,7 +137,8 @@ export class TestinghubSync {
     let receiveFailed = 0;
     let error: string | null = null;
     try {
-      ({ sent, updated, rejected } = await this.sendQuotes(tenantId, pool, enabledAt));
+      const proposals = await this.refreshDeviceTypes(pool);
+      ({ sent, updated, rejected } = await this.sendQuotes(tenantId, pool, enabledAt, proposals));
       removed = await this.removeDeleted(tenantId, pool);
       statusChanges = await this.readChanges(tenantId, pool, cursor, inboundEnabledAt);
       if (this.inbound) ({ written: received, failed: receiveFailed } = await this.inbound.process(tenantId, pool));
@@ -150,18 +156,39 @@ export class TestinghubSync {
     return { sent, updated, removed, rejected, statusChanges, received, receiveFailed, error };
   }
 
+  /** Danh mục loại thiết bị cho Trợ lý xếp loại khi đọc tệp. Trả về Testinghub có nhận đề xuất không. */
+  private async refreshDeviceTypes(pool: Pool): Promise<boolean> {
+    const state = await pool.query<{ known: boolean; fresh: boolean }>(
+      `SELECT device_types IS NOT NULL AS known, COALESCE(device_types_at > now() - $2::interval, false) AS fresh
+         FROM crm_schema.external_sync_state WHERE system = $1`,
+      [SYSTEM, DEVICE_TYPES_TTL],
+    );
+    if (state.rows[0]?.known && state.rows[0].fresh) return true;
+    const names = await this.client.deviceTypes();
+    await pool.query(`UPDATE crm_schema.external_sync_state SET device_types = $2::jsonb, device_types_at = now() WHERE system = $1`, [
+      SYSTEM,
+      names && JSON.stringify(names),
+    ]);
+    return names !== null;
+  }
+
   /**
    * Báo giá lập ở ERP chưa có phiếu, hoặc đã đổi từ lần gửi trước (nội dung, trạng thái, tên khách): gửi nội dung hiện
    * tại. Phiếu đã chốt thì thôi. So mã băm nên đọc lại một báo giá không đổi thì không gọi Testinghub.
    */
-  private async sendQuotes(tenantId: string, pool: Pool, enabledAt: Date): Promise<{ sent: number; updated: number; rejected: number }> {
+  private async sendQuotes(
+    tenantId: string,
+    pool: Pool,
+    enabledAt: Date,
+    proposals: boolean,
+  ): Promise<{ sent: number; updated: number; rejected: number }> {
     const due = await pool.query<DueQuote>(
       `SELECT q.id, q.code, q.status, q.external_id, q.external_hash, now() AS read_at, v.id AS version_id, v.quote_name,
               v.quote_date::text AS quote_date, v.note, v.total_amount, c.name AS customer_name, c.address AS customer_address
          FROM crm_schema.quotes q
          JOIN crm_schema.quote_versions v ON v.quote_id = q.id AND v.version_no = q.current_version
          JOIN crm_schema.customers c ON c.id = q.customer_id
-        CROSS JOIN LATERAL (SELECT GREATEST(q.updated_at, v.updated_at, c.updated_at) AS at) changed
+        CROSS JOIN LATERAL (SELECT GREATEST(q.updated_at, v.updated_at, c.updated_at, q.volume_changed_at) AS at) changed
         WHERE q.external_origin IS DISTINCT FROM 'EXTERNAL'
           AND CASE WHEN q.external_id IS NULL
                 THEN q.created_at >= $1 AND q.status <> 'DECLINED'
@@ -181,7 +208,8 @@ export class TestinghubSync {
            FROM crm_schema.quote_lines WHERE version_id = $1 ORDER BY line_no`,
         [quote.version_id],
       );
-      const payload = buildTestinghubVolume({
+      const quoteLines = lines.rows.map(toLine);
+      const content = buildTestinghubVolume({
         id: quote.id,
         code: quote.code,
         status: quote.status,
@@ -191,8 +219,14 @@ export class TestinghubSync {
         quoteDate: quote.quote_date,
         note: quote.note,
         totalAmount: Number(quote.total_amount),
-        lines: lines.rows.map(toLine),
+        lines: quoteLines,
       });
+      const payload = proposals
+        ? {
+            ...content,
+            proposal: buildTestinghubProposal({ lines: quoteLines, files: await readQuoteVolumes(pool, quote.id), scopeName: content.scope_name }),
+          }
+        : content;
       const hash = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
       if (quote.external_id && quote.external_hash === hash) continue;
       try {

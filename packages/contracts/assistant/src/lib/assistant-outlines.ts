@@ -52,8 +52,15 @@ export interface AssistantOutlineDefinition extends AssistantItem {
   readonly sections: Readonly<Record<string, AssistantOutlineSection>>;
   /** Điều cần cảnh báo; bỏ trống thì không hỏi. */
   readonly warnings?: string;
-  /** Trần cứng số mục, 1–200. Số mục nên có gửi ở `AssistantOutlineInput.maxItems`. */
+  /** Trần cứng số mục, 1–200 (mỗi phần, khi có `partChars`). Số mục nên có gửi ở `AssistantOutlineInput.maxItems`. */
   readonly maxItems: number;
+  /** Ô `text` của mục chép nguyên văn trong tài liệu, dùng làm căn cứ (`found`) thay cho `quote`: danh sách dài đỡ chép hai lần. */
+  readonly verbatim?: string;
+  /**
+   * Tài liệu là danh sách dài: đọc từng phần khoảng ngần này ký tự (1.000–20.000), không giới hạn cả dàn ý. Mỗi lần gửi đọc phần
+   * `AssistantOutlineInput.part`; kết quả có `parts`, màn hình gửi lần lượt tới hết.
+   */
+  readonly partChars?: number;
 }
 
 /** Khai báo đã gắn phân hệ, do `defineAssistantOutlines` trả về. */
@@ -73,6 +80,8 @@ const RESERVED: ReadonlySet<string> = new Set(['kind', 'quote', 'children']);
 const MAX_FIELDS = 20;
 const MAX_KINDS = 8;
 const MAX_ITEMS = 200;
+const MIN_PART_CHARS = 1_000;
+const MAX_PART_CHARS = 20_000;
 
 function fieldProblems(where: string, fields: Readonly<Record<string, AssistantOutlineField>>, params: ReadonlySet<string>): string[] {
   const entries = Object.entries(fields);
@@ -92,13 +101,18 @@ function fieldProblems(where: string, fields: Readonly<Record<string, AssistantO
 export function assistantOutlineProblems(catalog: AssistantOutlineCatalog): string[] {
   return itemProblems(catalog, OUTLINE_KEY, '<tiền tố>.<đối tượng>.outline', (item) => {
     const params = new Set(Object.keys(item.params));
-    const problems = [...fieldProblems('fields', item.fields, params), ...fieldProblems('item', item.item, new Set())];
+    const problems = [...fieldProblems('fields', item.fields, params), ...fieldProblems('item', item.item, params)];
     if (!item.document.trim()) problems.push('thiếu document.');
     if (item.warnings !== undefined && !item.warnings.trim()) problems.push('warnings rỗng thì bỏ hẳn.');
     for (const [name, describe] of Object.entries(item.params))
       if (!NAME.test(name) || !describe.trim()) problems.push(`tham số "${name}" phải là camelCase và có mô tả.`);
     for (const name of Object.keys(item.item)) if (RESERVED.has(name)) problems.push(`ô của mục không đặt tên "${name}".`);
     if (!Object.values(item.item).some((field) => field.required)) problems.push('item phải có ít nhất một ô required.');
+
+    if (item.verbatim !== undefined && (!Object.hasOwn(item.item, item.verbatim) || item.item[item.verbatim].type !== 'text'))
+      problems.push(`verbatim "${item.verbatim}" phải là một ô text của mục.`);
+    if (item.partChars !== undefined && (!Number.isInteger(item.partChars) || item.partChars < MIN_PART_CHARS || item.partChars > MAX_PART_CHARS))
+      problems.push(`partChars phải từ ${MIN_PART_CHARS} đến ${MAX_PART_CHARS}.`);
 
     const kinds = Object.entries(item.kinds);
     if (kinds.length < 1 || kinds.length > MAX_KINDS) problems.push(`kinds phải có từ 1 đến ${MAX_KINDS} loại.`);
@@ -130,6 +144,8 @@ export interface AssistantOutlineInput {
   readonly maxItems?: number;
   /** Dữ liệu trên hệ thống đọc kèm tệp, hoặc đọc một mình khi không có tệp. */
   readonly text?: string;
+  /** Phần cần đọc, từ 1; chỉ dùng khi khai báo có `partChars`. */
+  readonly part?: number;
 }
 
 /** Thân JSON của `POST /api/assistant/v1/outlines/{key}`. */
@@ -145,9 +161,9 @@ export interface AssistantOutlineEntry {
   readonly kind: string;
   /** Ô có chữ; ô rỗng thì vắng. */
   readonly fields: Readonly<Record<string, string>>;
-  /** Câu trích làm căn cứ; vắng khi không có căn cứ. */
+  /** Câu trích làm căn cứ; vắng khi không có căn cứ hoặc khai báo có `verbatim`. */
   readonly quote?: string;
-  /** Mã kiểm: `quote` có nguyên văn trong tài liệu. Vắng khi không có `quote`, hoặc tài liệu đọc bằng ảnh nên không có chữ để đối chiếu. */
+  /** Mã kiểm: `quote` (hay ô `verbatim`) có nguyên văn trong tài liệu. Vắng khi không có `quote`, hoặc tài liệu đọc bằng ảnh nên không có chữ để đối chiếu. */
   readonly found?: boolean;
   /** Chỉ có ở mục loại `group`. */
   readonly children?: readonly AssistantOutlineEntry[];
@@ -166,6 +182,9 @@ export interface AssistantOutlineResult {
   /** Số trang PDF và số trang đã đọc; Word hay chỉ dữ liệu hệ thống thì bằng 0. */
   readonly pages: number;
   readonly readPages: number;
+  /** Phần vừa đọc và số phần của tài liệu; chỉ có khi khai báo có `partChars`. Một phần có thể không có mục nào. */
+  readonly part?: number;
+  readonly parts?: number;
   readonly fields: Readonly<Record<string, string>>;
   readonly sections: Readonly<Record<string, readonly AssistantOutlineEntry[]>>;
   readonly warnings: readonly string[];
@@ -176,7 +195,7 @@ export type AssistantOutlineResponse =
   | AssistantOutlineResult
   /** Đang đọc: hỏi lại sau `retryAfterMs` bằng `{ ref }`. */
   | { readonly status: 'pending'; readonly retryAfterMs: number; readonly ref: string }
-  /** type: không phải PDF, Word, ảnh hoặc tệp hỏng, có mật khẩu; size: quá 20 MB; long: quá dài; private: hợp đồng lao động, lương. */
+  /** type: không phải PDF, Word, Excel, ảnh hoặc tệp hỏng, có mật khẩu; size: quá 20 MB; long: quá dài; private: hợp đồng lao động, lương. */
   | { readonly status: 'skipped'; readonly reason: 'type' | 'size' | 'long' | 'private' | 'empty' }
   /** Máy AI lỗi, bận quá lâu, hết hạn mức, không tải được tệp. */
   | { readonly status: 'unavailable' };
