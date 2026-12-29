@@ -33,9 +33,19 @@
 .top { display: grid; gap: 4px; margin-top: 16px; max-width: 34rem; }
 .name { margin: 0; font-size: 19px; font-weight: 700; overflow-wrap: anywhere; }
 .status { margin: 0; font-variant-numeric: tabular-nums; min-height: 1.4em; }
+.sharing { position: absolute; z-index: 2; top: 8px; left: 50%; display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 4px 12px; border-radius: 999px; background: rgba(34, 197, 94, 0.9); color: #052e16; font-size: 12px; font-weight: 600; white-space: nowrap; transform: translateX(-50%); }
+.statusNote { margin: 0; max-width: 100%; overflow: hidden; color: #fcd34d; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.waitDots { display: inline-flex; gap: 3px; margin-left: 3px; vertical-align: middle; }
+.waitDots span { width: 4px; height: 4px; border-radius: 50%; background: currentColor; animation: waitDot 1.2s ease-in-out infinite; }
+.waitDots span:nth-child(2) { animation-delay: 0.2s; }
+.waitDots span:nth-child(3) { animation-delay: 0.4s; }
+@keyframes waitDot { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .waitDots span { animation: none; opacity: 0.7; } }
 .quality { margin: 0; display: inline-flex; align-items: center; justify-content: center; gap: 4px; color: var(--k-muted); font-size: 12px; }
 .qualityWeak { color: #fcd34d; }
-.controls { display: flex; justify-content: space-around; width: 100%; max-width: 380px; margin-top: auto; padding-top: 24px; }
+.controls { display: flex; flex-wrap: wrap; justify-content: space-around; row-gap: 12px; width: 100%; max-width: 420px; margin-top: auto; padding-top: 24px; }
+/* Menu Thiết bị (dùng chung với cuộc gọi nội bộ): cố định giữa đáy màn, không tràn ngang ở khung hẹp. */
+div.deviceMenu { position: fixed; left: 12px; right: 12px; bottom: 150px; width: auto; max-width: 360px; margin: 0 auto; transform: none; }
 .answerRow { display: flex; justify-content: center; gap: clamp(36px, 12vw, 72px); margin-top: auto; padding-top: 24px; }
 .control { display: grid; justify-items: center; gap: 6px; min-width: 64px; padding: 4px; border: 0; background: none; color: var(--k-text); font: inherit; font-size: 12px; cursor: pointer; }
 .control:disabled { opacity: 0.5; cursor: not-allowed; }

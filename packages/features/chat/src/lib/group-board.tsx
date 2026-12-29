@@ -8,6 +8,8 @@ import {
   CHAT_POLL_QUESTION_MAX,
   type ChatNoteView,
   type ChatPollView,
+  type CreateChatPollRequest,
+  type SaveChatNoteRequest,
 } from '@enterprise-platform/contracts-chat';
 import { Popconfirm } from '@enterprise-platform/shared-ui';
 import { BarChart3, Lock, NotebookPen, Pin, PinOff, Plus, Trash2 } from 'lucide-react';
@@ -18,6 +20,32 @@ import styles from './chat.module.scss';
 import { pollDeadline, pollPercent } from './group-model';
 import info from './group-info.module.scss';
 import { DialogFrame } from './group-ui';
+
+/**
+ * Đường ghi chú/bình chọn của một nhóm. Mặc định là API chat nội bộ; nơi khác dựng nhóm cùng kiểu (nhóm khách ERP Connect) truyền bộ của mình.
+ * `deletePoll` vắng thì không có nút xoá bình chọn.
+ */
+export interface ChatBoardApi {
+  readonly createNote: (conversationId: string, body: SaveChatNoteRequest) => Promise<ChatNoteView>;
+  readonly updateNote: (conversationId: string, noteId: string, body: SaveChatNoteRequest) => Promise<ChatNoteView>;
+  readonly deleteNote: (conversationId: string, noteId: string) => Promise<void>;
+  readonly createPoll: (conversationId: string, body: CreateChatPollRequest) => Promise<ChatPollView>;
+  readonly votePoll: (conversationId: string, pollId: string, optionIds: readonly string[]) => Promise<ChatPollView>;
+  readonly addPollOption: (conversationId: string, pollId: string, label: string) => Promise<ChatPollView>;
+  readonly closePoll: (conversationId: string, pollId: string) => Promise<ChatPollView>;
+  readonly deletePoll?: (conversationId: string, pollId: string) => Promise<void>;
+}
+
+const CORE_BOARD_API: ChatBoardApi = {
+  createNote: (id, body) => chatApi.createNote(id, body),
+  updateNote: (id, noteId, body) => chatApi.updateNote(id, noteId, body),
+  deleteNote: (id, noteId) => chatApi.deleteNote(id, noteId),
+  createPoll: (id, body) => chatApi.createPoll(id, body),
+  votePoll: (id, pollId, optionIds) => chatApi.votePoll(id, pollId, optionIds),
+  addPollOption: (id, pollId, label) => chatApi.addPollOption(id, pollId, label),
+  closePoll: (id, pollId) => chatApi.closePoll(id, pollId),
+  deletePoll: (id, pollId) => chatApi.deletePoll(id, pollId),
+};
 
 function errorText(cause: unknown, fallback: string): string {
   return cause instanceof Error && cause.message ? cause.message : fallback;
@@ -78,6 +106,7 @@ export function NotesDialog({
   nameOf,
   onChange,
   onClose,
+  api = CORE_BOARD_API,
 }: {
   conversationId: string;
   notes: readonly ChatNoteView[];
@@ -89,6 +118,7 @@ export function NotesDialog({
   /** Báo danh sách mới (đã áp thay đổi) cho nơi giữ trạng thái. */
   onChange: (notes: readonly ChatNoteView[]) => void;
   onClose: () => void;
+  api?: ChatBoardApi;
 }) {
   const [editing, setEditing] = useState<{ id: string | null; title: string; body: string; pinned: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -113,20 +143,20 @@ export function NotesDialog({
     run(async () => {
       if (!editing) return;
       const body = { title: editing.title.trim(), body: editing.body.trim(), pinned: editing.pinned };
-      const saved = editing.id ? await chatApi.updateNote(conversationId, editing.id, body) : await chatApi.createNote(conversationId, body);
+      const saved = editing.id ? await api.updateNote(conversationId, editing.id, body) : await api.createNote(conversationId, body);
       onChange(sorted([...notes.filter((note) => note.id !== saved.id), saved]));
       setEditing(null);
     }, 'Không lưu được ghi chú.');
 
   const togglePin = (note: ChatNoteView) =>
     run(async () => {
-      const saved = await chatApi.updateNote(conversationId, note.id, { pinned: !note.pinned });
+      const saved = await api.updateNote(conversationId, note.id, { pinned: !note.pinned });
       onChange(sorted(notes.map((item) => (item.id === saved.id ? saved : item))));
     }, 'Không ghim được ghi chú.');
 
   const remove = (note: ChatNoteView) =>
     run(async () => {
-      await chatApi.deleteNote(conversationId, note.id);
+      await api.deleteNote(conversationId, note.id);
       onChange(notes.filter((item) => item.id !== note.id));
     }, 'Không xoá được ghi chú.');
 
@@ -246,6 +276,7 @@ function PollCard({
   nameOf,
   onChange,
   onRemove,
+  api,
 }: {
   conversationId: string;
   poll: ChatPollView;
@@ -254,11 +285,13 @@ function PollCard({
   nameOf: NameOf;
   onChange: (poll: ChatPollView) => void;
   onRemove: (pollId: string) => void;
+  api: ChatBoardApi;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [label, setLabel] = useState('');
   const deadline = pollDeadline(poll);
+  const deletePoll = api.deletePoll;
 
   const run = async (work: () => Promise<void>, fallback: string) => {
     setBusy(true);
@@ -276,7 +309,7 @@ function PollCard({
     if (poll.closed) return;
     const mine = poll.options.filter((option) => option.voted).map((option) => option.id);
     const next = poll.multiple ? (mine.includes(optionId) ? mine.filter((id) => id !== optionId) : [...mine, optionId]) : mine.includes(optionId) ? [] : [optionId];
-    return run(async () => onChange(await chatApi.votePoll(conversationId, poll.id, next)), 'Không bình chọn được.');
+    return run(async () => onChange(await api.votePoll(conversationId, poll.id, next)), 'Không bình chọn được.');
   };
 
   return (
@@ -315,7 +348,7 @@ function PollCard({
             const text = label.trim();
             if (!text) return;
             void run(async () => {
-              onChange(await chatApi.addPollOption(conversationId, poll.id, text));
+              onChange(await api.addPollOption(conversationId, poll.id, text));
               setLabel('');
             }, 'Không thêm được lựa chọn.');
           }}
@@ -329,28 +362,30 @@ function PollCard({
       {canManage ? (
         <div className={info.cardActions}>
           {!poll.closed ? (
-            <Popconfirm title="Khoá bình chọn?" okText="Khoá" placement="top" onConfirm={() => run(async () => onChange(await chatApi.closePoll(conversationId, poll.id)), 'Không khoá được bình chọn.')}>
+            <Popconfirm title="Khoá bình chọn?" okText="Khoá" placement="top" onConfirm={() => run(async () => onChange(await api.closePoll(conversationId, poll.id)), 'Không khoá được bình chọn.')}>
               <button type="button" className={info.miniButton} disabled={busy}>
                 <Lock aria-hidden="true" /> Khoá bình chọn
               </button>
             </Popconfirm>
           ) : null}
-          <Popconfirm
-            title="Xoá bình chọn?"
-            okText="Xoá"
-            okType="danger"
-            placement="top"
-            onConfirm={() =>
-              run(async () => {
-                await chatApi.deletePoll(conversationId, poll.id);
-                onRemove(poll.id);
-              }, 'Không xoá được bình chọn.')
-            }
-          >
-            <button type="button" className={`${info.miniButton} ${info.miniDanger}`} disabled={busy}>
-              <Trash2 aria-hidden="true" /> Xoá
-            </button>
-          </Popconfirm>
+          {deletePoll ? (
+            <Popconfirm
+              title="Xoá bình chọn?"
+              okText="Xoá"
+              okType="danger"
+              placement="top"
+              onConfirm={() =>
+                run(async () => {
+                  await deletePoll(conversationId, poll.id);
+                  onRemove(poll.id);
+                }, 'Không xoá được bình chọn.')
+              }
+            >
+              <button type="button" className={`${info.miniButton} ${info.miniDanger}`} disabled={busy}>
+                <Trash2 aria-hidden="true" /> Xoá
+              </button>
+            </Popconfirm>
+          ) : null}
         </div>
       ) : null}
       {error ? (
@@ -382,6 +417,7 @@ export function PollsDialog({
   nameOf,
   onChange,
   onClose,
+  api = CORE_BOARD_API,
 }: {
   conversationId: string;
   polls: readonly ChatPollView[];
@@ -391,6 +427,7 @@ export function PollsDialog({
   nameOf: NameOf;
   onChange: (polls: readonly ChatPollView[]) => void;
   onClose: () => void;
+  api?: ChatBoardApi;
 }) {
   const [draft, setDraft] = useState<PollDraft | null>(null);
   const [busy, setBusy] = useState(false);
@@ -405,7 +442,7 @@ export function PollsDialog({
     setBusy(true);
     setError(null);
     try {
-      const created = await chatApi.createPoll(conversationId, {
+      const created = await api.createPoll(conversationId, {
         question: draft.question.trim(),
         options: filled,
         multiple: draft.multiple,
@@ -516,6 +553,7 @@ export function PollsDialog({
           nameOf={nameOf}
           onChange={replace}
           onRemove={(pollId) => onChange(polls.filter((item) => item.id !== pollId))}
+          api={api}
         />
       ))}
     </DialogFrame>

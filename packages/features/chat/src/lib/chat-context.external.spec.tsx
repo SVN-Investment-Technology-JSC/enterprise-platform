@@ -81,10 +81,13 @@ describe('biểu tượng chat đếm cả tin khách chưa đọc (ERP Connect)
     expect(externalUnread([item('a', { unreadCount: 0, markedUnread: true }), item('b', { unreadCount: 2, muted: true, mutedUntil: '2000-01-01T00:00:00Z' })])).toBe(3);
     expect(externalUnread([item('a', { unreadCount: 4, muted: true, mentionCount: 1 })])).toBe(1);
     expect(freshExternalItems(null, [item('a', { unreadCount: 3 })])).toEqual([]);
-    const seen = new Map([['a', 1]]);
+    const seen = new Map([['a', { unread: 1, mentions: 0 }], ['e', { unread: 1, mentions: 1 }]]);
     expect(freshExternalItems(seen, [item('a', { unreadCount: 2 }), item('b', { unreadCount: 1 }), item('c', { unreadCount: 4, muted: true })]).map((i) => i.id)).toEqual(['a', 'b']);
     expect(freshExternalItems(seen, [item('a', { unreadCount: 1 })])).toEqual([]);
     expect(freshExternalItems(seen, [item('d', { unreadCount: 2, muted: true, mutedUntil: '2000-01-01T00:00:00Z' })]).map((i) => i.id)).toEqual(['d']);
+    // Như cuộc nội bộ: đang tắt thông báo mà tin mới nhắc tên mình (số @nhắc tăng) thì vẫn báo; số @nhắc không tăng thì không.
+    expect(freshExternalItems(seen, [item('c', { unreadCount: 4, muted: true, mentionCount: 1 })]).map((i) => i.id)).toEqual(['c']);
+    expect(freshExternalItems(seen, [item('e', { unreadCount: 2, muted: true, mentionCount: 1 })])).toEqual([]);
   });
 
   it('provider tải nguồn khách SUỐT (khung chat đóng vẫn tải); chấm đỏ = nội bộ + khách chưa đọc (trừ đã tắt); tin khách mới báo toast/thông báo, lần tải đầu không báo', async () => {
@@ -121,6 +124,68 @@ describe('biểu tượng chat đếm cả tin khách chưa đọc (ERP Connect)
     act(() => resetChatListSourceForTest());
     expect(ref.current?.unreadTotal).toBe(0);
     expect(ref.current?.external.items).toEqual([]);
+  });
+
+  it('cuộc đang tắt thông báo: tin nhắc tên mình vẫn báo, tiêu đề ghi "nhắc đến bạn"', async () => {
+    const fake = fakeSource();
+    mount();
+    act(() => {
+      registerChatListSource(fake.source);
+    });
+    fake.push([item('k1', { unreadCount: 1, muted: true })]);
+    fake.push([item('k1', { unreadCount: 2, muted: true })]);
+    expect(notifyChat).not.toHaveBeenCalled();
+    fake.push([item('k1', { unreadCount: 3, muted: true, mentionCount: 1, lastMessageAt: '2026-12-20T09:00:00.000Z' })]);
+    expect(notifyChat).toHaveBeenCalledTimes(1);
+    expect((notifyChat as jest.Mock).mock.calls[0][0]).toMatchObject({ title: 'Khách k1 · Khách nhắc đến bạn', tag: 'ep-chat-x:connect:k1' });
+  });
+
+  it('nguồn tự xin báo (Chờ nhận, cuộc gọi nhỡ): báo như tin khách, bấm mở đúng mục; đang nhìn đúng mục thì không báo', async () => {
+    let notice: ((value: { item: ChatListItem; id: string; title?: string; body?: string }) => void) | undefined;
+    const Loader: ChatListSource['Loader'] = ({ onNotice }) => {
+      useEffect(() => {
+        notice = onNotice;
+      }, [onNotice]);
+      return null;
+    };
+    const ref = mount();
+    act(() => {
+      registerChatListSource({ key: 'connect', Loader, Thread: () => null } as ChatListSource);
+    });
+    act(() => notice?.({ item: item('w1', { preview: 'Cho em hỏi giá' }), id: 'w1:m1' }));
+    expect(notifyChat).toHaveBeenCalledTimes(1);
+    const first = (notifyChat as jest.Mock).mock.calls[0][0] as { title: string; body: string; id: string; tag: string; onClick: () => void };
+    expect(first).toMatchObject({ title: 'Khách w1 · Khách', body: 'Cho em hỏi giá', id: 'x:connect:w1:m1', tag: 'ep-chat-x:connect:w1' });
+    act(() => first.onClick());
+    expect(ref.current?.external.activeId).toBe('w1');
+    expect(ref.current?.open).toBe(true);
+    act(() => notice?.({ item: item('w1'), id: 'w1:call', title: 'Cuộc gọi nhỡ · Khách w1', body: 'Cuộc gọi thoại' }));
+    expect(notifyChat).toHaveBeenCalledTimes(1);
+    act(() => notice?.({ item: item('w2'), id: 'w2:call', title: 'Cuộc gọi nhỡ · Khách w2', body: 'Cuộc gọi thoại' }));
+    expect((notifyChat as jest.Mock).mock.calls[1][0]).toMatchObject({ title: 'Cuộc gọi nhỡ · Khách w2', body: 'Cuộc gọi thoại' });
+  });
+
+  it('mở theo mã không có ở danh sách nào: hỏi nguồn (claims); nguồn nhận thì mở như mục ngoài, không nhận thì để nguyên', async () => {
+    const claims = jest.fn(async (id: string) => id === 'cho-nhan');
+    const fake = fakeSource();
+    const ref = mount();
+    await act(async () => undefined);
+    act(() => {
+      registerChatListSource({ ...fake.source, claims });
+    });
+    fake.push([]);
+    await act(async () => {
+      ref.current?.setActiveId('cho-nhan');
+    });
+    expect(claims).toHaveBeenCalledWith('cho-nhan');
+    expect(ref.current?.external.activeId).toBe('cho-nhan');
+    expect(ref.current?.activeId).toBeNull();
+    await act(async () => {
+      ref.current?.setActiveId('noi-bo-chua-tai');
+    });
+    expect(claims).toHaveBeenCalledWith('noi-bo-chua-tai');
+    expect(ref.current?.activeId).toBe('noi-bo-chua-tai');
+    expect(ref.current?.external.activeId).toBeNull();
   });
 
   it('đang nhìn đúng hội thoại khách đó thì không báo', async () => {

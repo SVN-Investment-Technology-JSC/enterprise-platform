@@ -33,10 +33,28 @@ export interface CallTelemetryOptions {
 
 /** Gom mốc trong chừng này rồi mới gửi (đỡ một yêu cầu mỗi mốc). */
 export const CALL_TELEMETRY_BATCH_MS = 1_000;
-/** Mốc gửi ngay (máy chủ dùng `remote_audio` làm mốc "có tiếng"; kết thúc/bỏ cuộc phải tới trước khi trang đóng). */
-const IMMEDIATE: ReadonlySet<CallClientStage> = new Set<CallClientStage>(['remote_audio', 'connect_failed', 'ended_local']);
-/** Mốc chỉ có nghĩa lần đầu trong một cuộc gọi (kết thúc: lần đầu mang lý do thật; máy chủ xác nhận kết thúc sau đó không gửi lại). */
-const ONCE: ReadonlySet<CallClientStage> = new Set<CallClientStage>(['incoming_shown', 'answer_tapped', 'accept_ok', 'token_ok', 'remote_audio', 'ended_local']);
+/**
+ * Mốc gửi ngay (máy chủ dùng `remote_audio` làm mốc "có tiếng"; `audio_heard` để so lúc nghe thật với lúc máy chủ coi là có tiếng; kết thúc/bỏ cuộc phải
+ * tới trước khi trang đóng).
+ */
+const IMMEDIATE: ReadonlySet<CallClientStage> = new Set<CallClientStage>(['remote_audio', 'audio_heard', 'connect_failed', 'ended_local']);
+/**
+ * Mốc chỉ có nghĩa lần đầu trong một cuộc gọi (kết thúc: lần đầu mang lý do thật; máy chủ xác nhận kết thúc sau đó không gửi lại; micro/tiếng: chỉ lần đầu,
+ * vào lại phòng giữa cuộc không ghi lại).
+ */
+const ONCE: ReadonlySet<CallClientStage> = new Set<CallClientStage>([
+  'incoming_shown',
+  'answer_tapped',
+  'accept_ok',
+  'token_ok',
+  'remote_audio',
+  'ended_local',
+  'mic_opening',
+  'mic_published',
+  'mic_failed',
+  'remote_mic',
+  'audio_heard',
+]);
 /** Nhớ mốc "một lần" của chừng này cuộc gọi gần nhất. */
 const REMEMBER_CALLS = 20;
 

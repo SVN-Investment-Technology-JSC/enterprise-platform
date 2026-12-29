@@ -84,6 +84,7 @@ import { voidTripDayLines } from './hrm-trip-day-lines.js';
 import { hrmTransaction } from './hrm-transaction.js';
 import { assertOpenRange, isoDate, lockEmployee, recalculateAttendance, resolvePolicy } from './hrm-time.js';
 import { requireUuid } from './hrm-validation.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /**
  * SỬA ĐƠN TỪ SAU KHI ĐÃ DUYỆT. Đơn giữ nguyên trạng thái đã duyệt (không đưa về chờ duyệt, không duyệt lại, không phát sự kiện
@@ -202,8 +203,7 @@ async function assertQuotaAfterMove(db: Db, tenantId: string, kind: HrmRequestKi
 
 /** Giờ làm thêm của tháng đã chuyển thành quỹ nghỉ bù thì không đổi giờ OT của tháng đó nữa (cần đảo cộng quỹ trước). */
 async function assertCompOffNotAccrued(db: Db, tenantId: string, employeeId: string, months: readonly string[]) {
-  const ready = await db.query(`SELECT to_regclass('hrm_schema.comp_off_ledger') IS NOT NULL AS ok`);
-  if (!ready.rows[0]?.ok) return;
+  if (!(await schemaReady(db, `SELECT to_regclass('hrm_schema.comp_off_ledger') IS NOT NULL AS ok`))) return;
   const found = await db.query(
     `SELECT a.period_month FROM hrm_schema.comp_off_ledger a
       WHERE a.tenant_id=$1 AND a.employee_id=$2 AND a.kind='ACCRUAL' AND a.period_month = ANY($3::text[])
@@ -222,8 +222,7 @@ async function assertCompOffNotAccrued(db: Db, tenantId: string, employeeId: str
 // ---------------------------------------------------------------------------------------------------------------------
 
 async function settingsReady(db: Db): Promise<boolean> {
-  const res = await db.query(`SELECT to_regclass('hrm_schema.request_post_approval_settings') IS NOT NULL AS ok`);
-  return res.rows[0]?.ok === true;
+  return schemaReady(db, `SELECT to_regclass('hrm_schema.request_post_approval_settings') IS NOT NULL AS ok`);
 }
 
 /** Công tắc "cho phép người duyệt sửa sau khi duyệt" của loại đơn; chưa cấu hình là bật. */
@@ -242,8 +241,7 @@ export async function approversMayEdit(db: Db, tenantId: string, kind: HrmReques
 export async function approverUserIdsOfRecord(db: Db, tenantId: string, kind: HrmRequestKind, row: Row): Promise<string[]> {
   const ids = new Set<string>();
   if (row.approved_by && row.approved_by !== SYSTEM_ACTOR) ids.add(String(row.approved_by));
-  const decisions = await db.query(`SELECT to_regclass('hrm_schema.direct_approval_decisions') IS NOT NULL AS ok`);
-  if (decisions.rows[0]?.ok) {
+  if (await schemaReady(db, `SELECT to_regclass('hrm_schema.direct_approval_decisions') IS NOT NULL AS ok`)) {
     const res = await db.query(
       `SELECT DISTINCT user_id::text AS user_id FROM hrm_schema.direct_approval_decisions WHERE tenant_id=$1 AND request_kind=$2 AND request_id=$3`,
       [tenantId, kind, row.id],
@@ -299,8 +297,7 @@ export function mapEditRecord(row: Row): HrmPostApprovalEditRecord {
 }
 
 async function historyReady(db: Db): Promise<boolean> {
-  const res = await db.query(`SELECT to_regclass('hrm_schema.request_post_approval_edits') IS NOT NULL AS ok`);
-  return res.rows[0]?.ok === true;
+  return schemaReady(db, `SELECT to_regclass('hrm_schema.request_post_approval_edits') IS NOT NULL AS ok`);
 }
 
 /** Lịch sử điều chỉnh của đơn (và các khoản cùng nhóm), mới nhất trước. */
@@ -446,8 +443,7 @@ async function otMonthMinutes(db: Db, tenantId: string, employeeId: string, mont
 }
 
 async function blockCount(db: Db, tenantId: string, id: string): Promise<{ total: number; manual: number }> {
-  const ready = await db.query(`SELECT to_regclass('hrm_schema.overtime_blocks') IS NOT NULL AS ok`);
-  if (!ready.rows[0]?.ok) return { total: 0, manual: 0 };
+  if (!(await schemaReady(db, `SELECT to_regclass('hrm_schema.overtime_blocks') IS NOT NULL AS ok`))) return { total: 0, manual: 0 };
   const res = await db.query(
     `SELECT count(*)::int AS total, count(*) FILTER (WHERE source='MANUAL')::int AS manual
        FROM hrm_schema.overtime_blocks WHERE tenant_id=$1 AND ot_request_id=$2`,
@@ -514,8 +510,7 @@ async function editOt(s: Step): Promise<EditRun> {
 }
 
 async function tripDayLineCount(db: Db, tenantId: string, id: string): Promise<number> {
-  const ready = await db.query(`SELECT to_regclass('hrm_schema.business_trip_day_lines') IS NOT NULL AS ok`);
-  if (!ready.rows[0]?.ok) return 0;
+  if (!(await schemaReady(db, `SELECT to_regclass('hrm_schema.business_trip_day_lines') IS NOT NULL AS ok`))) return 0;
   const res = await db.query(
     `SELECT count(*)::int AS n FROM hrm_schema.business_trip_day_lines
       WHERE tenant_id=$1 AND trip_request_id=$2 AND status IN ('ACTUAL_PENDING','ACTUAL_APPROVED')`,

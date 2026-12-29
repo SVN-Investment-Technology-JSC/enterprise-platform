@@ -30,6 +30,10 @@ export const REALTIME_SERVER_EVENTS = [
   'connect.customer.changed',
   'connect.staff.changed',
   'connect.typing',
+  // ERP Connect: khách vừa trực tuyến/rời mạng (chỉ tới nhân viên của khách đó, theo cài đặt riêng tư của khách).
+  'connect.presence.changed',
+  // Cầu nối tài khoản ERP: sự kiện cuộc gọi PHÍA KHÁCH của chính mình ở doanh nghiệp khác, bọc tên riêng (không lẫn với `call.*` của chat nội bộ).
+  'connect.partner.call',
 ] as const;
 
 export type RealtimeServerEvent = (typeof REALTIME_SERVER_EVENTS)[number];

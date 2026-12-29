@@ -5,6 +5,7 @@ import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identit
 import { TENANT_CORE_MIGRATIONS } from '@enterprise-platform/platform-entitlement/migrations';
 import { Pool, type PoolClient } from 'pg';
 import { ChatService, type ChatDatabases, type ChatStorage } from './chat.service.js';
+import { chatUnreadTotals } from './chat.store.js';
 
 const integration = process.env.CORE_CHAT_TEST_ADMIN_URL ? describe : describe.skip;
 const TENANT = '11111111-1111-4111-8111-111111111111';
@@ -85,6 +86,30 @@ integration('Quản lý nhóm kiểu Zalo (PostgreSQL)', () => {
       await admin.end();
     }
   }, 60_000);
+
+  it('số trên biểu tượng app và người tắt thông báo: tổng chưa đọc theo luật chấm đỏ của web; người tắt chỉ nhận gói đổi số (silentUserIds), được nhắc tên thì được báo', async () => {
+    const id = await newGroup();
+    await chat.updateConversation(binh, id, { muted: true });
+    const before = await chatUnreadTotals(pool, [ids.binh, ids.chi]);
+    await chat.send(an, id, { body: 'Tin một' });
+    const first = (await pool.query<{ payload: { payload: { recipientUserIds: string[]; silentUserIds?: string[] } } }>(
+      `SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'core.chat.message' AND aggregate_id = $1 ORDER BY occurred_at DESC LIMIT 1`, [id])).rows[0].payload.payload;
+    expect(first.recipientUserIds).not.toContain(ids.binh);
+    expect(first.silentUserIds).toEqual([ids.binh]);
+    await chat.send(an, id, { body: 'Tin hai @Binh', mentions: [ids.binh] });
+    const second = (await pool.query<{ payload: { payload: { recipientUserIds: string[]; silentUserIds?: string[] } } }>(
+      `SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'core.chat.message' AND aggregate_id = $1 ORDER BY occurred_at DESC LIMIT 1`, [id])).rows[0].payload.payload;
+    expect(second.recipientUserIds).toContain(ids.binh);
+    expect(second.silentUserIds ?? []).not.toContain(ids.binh);
+    const after = await chatUnreadTotals(pool, [ids.binh, ids.chi]);
+    // Chi: 2 tin chưa đọc; Bình (đang tắt): chỉ tin nhắc tên mình.
+    expect((after.get(ids.chi) ?? 0) - (before.get(ids.chi) ?? 0)).toBe(2);
+    expect((after.get(ids.binh) ?? 0) - (before.get(ids.binh) ?? 0)).toBe(1);
+    // Khớp với tổng của danh sách (luật `unreadWeight` của web).
+    const list = await chat.conversations(chi);
+    const weight = list.items.reduce((sum, c) => sum + (c.muted ? Math.min(c.unreadMentionCount, c.unreadCount) : c.unreadCount > 0 ? c.unreadCount : c.markedUnread ? 1 : 0), 0);
+    expect(after.get(ids.chi)).toBe(weight);
+  });
 
   it('mặc định thiết lập cho phép hết; chỉ trưởng/phó nhóm đổi được thiết lập', async () => {
     const id = await newGroup();

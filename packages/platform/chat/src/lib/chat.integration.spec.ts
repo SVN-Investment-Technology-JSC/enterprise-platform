@@ -954,12 +954,15 @@ integration('Chat nội bộ của core (PostgreSQL)', () => {
         expect(await recipientsOfLast()).toEqual([ids.binh, ids.dung].sort());
       });
 
-      it('nhóm mà mọi người khác đều tắt thông báo: không ghi sự kiện đẩy nào', async () => {
+      it('nhóm mà mọi người khác đều tắt thông báo: không ai được báo, người tắt chỉ nhận gói đổi số trên biểu tượng app (silentUserIds)', async () => {
         const group = await chat.createGroup(an, { title: 'Cả nhóm tắt', memberIds: [ids.binh] });
         await chat.updateConversation(binh, group.id, { muted: true });
         await clearOutbox();
         await chat.send(an, group.id, { body: 'Không ai nhận đẩy' });
-        expect(await outbox('core.chat.message')).toEqual([]);
+        const events = (await outbox('core.chat.message')) as Array<{ recipientUserIds: string[]; silentUserIds?: string[] }>;
+        expect(events).toHaveLength(1);
+        expect(events[0].recipientUserIds).toEqual([]);
+        expect(events[0].silentUserIds).toEqual([ids.binh]);
       });
 
       it('cuộc chung toàn công ty: mọi người dùng đang hoạt động (kể cả người chưa từng mở), trừ người gửi, tài khoản đã nghỉ và người tắt thông báo', async () => {

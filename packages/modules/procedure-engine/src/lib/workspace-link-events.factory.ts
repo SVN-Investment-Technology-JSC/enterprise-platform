@@ -48,14 +48,19 @@ export function createProcedureWorkspaceEvents(
   const financeTypes: readonly string[] = PROCEDURE_FINANCE_EVENT_TYPES;
   const inventory = new ProcedureInventoryEvents(procedures);
   const inventoryTypes: readonly string[] = PROCEDURE_INVENTORY_EVENT_TYPES;
+  // Bảng đã có thì không mất đi: nhớ theo pool để mỗi sự kiện không phải hỏi catalog lại.
+  const readyPools = new WeakSet<object>();
   // Worker chỉ gọi qua đây, không tự đọc bảng nào của Quy trình.
   return {
     ready: async (tenantId) => {
       const pool = await pools.forTenant(references.require(tenantId));
+      if (readyPools.has(pool)) return true;
       const result = await pool.query<{ relation: string | null }>(
         `SELECT to_regclass('procedure_schema.runtime_state')::text AS relation`,
       );
-      return Boolean(result.rows[0]?.relation);
+      const ready = Boolean(result.rows[0]?.relation);
+      if (ready) readyPools.add(pool);
+      return ready;
     },
     handle: (tenantId, type, payload) => {
       if (financeTypes.includes(type)) return finance.handle(tenantId, type, payload);

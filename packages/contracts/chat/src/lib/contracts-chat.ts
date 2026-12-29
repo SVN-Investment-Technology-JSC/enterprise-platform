@@ -927,6 +927,24 @@ export interface CoreChatMessagePayload {
   readonly hasImage: boolean;
   readonly mentionedUserIds: readonly string[];
   readonly recipientUserIds: readonly string[];
+  /**
+   * Thành viên KHÔNG được báo vì đã tắt thông báo cuộc này (không được @nhắc): worker gửi gói im lặng chỉ đổi số trên biểu tượng app (không kêu, số vẫn
+   * tăng). Vắng ở gói cũ; tối đa vài trăm người.
+   */
+  readonly silentUserIds?: readonly string[];
+  /** Worker đặt khi doanh nghiệp bật "Ẩn nội dung trong thông báo đẩy" (không bao giờ có trong outbox). */
+  readonly hidePreview?: boolean;
+}
+
+/**
+ * Tính năng theo doanh nghiệp (Super admin bật ở Hạn mức & tính năng, mặc định tắt): thông báo đẩy FCM/APNs/Web Push của chat nội bộ, chat công việc
+ * và chat khách chỉ ghi "Tin nhắn mới từ <tên>", không kèm nội dung. Cùng khoá với danh mục `LIMIT_FEATURES` (contracts-tenancy).
+ */
+export const CHAT_PUSH_HIDE_PREVIEW_FEATURE = 'feature.push_hide_preview';
+
+/** Chữ thông báo đẩy khi ẩn nội dung. */
+export function chatPushPrivateTitle(senderName: string): string {
+  return `Tin nhắn mới từ ${senderName.trim() || 'đồng nghiệp'}`;
 }
 
 /** Nội dung đẩy tới service worker (đã mã hoá đầu cuối theo chuẩn Web Push). */
@@ -965,9 +983,20 @@ export interface ChatPushRecalledMessage {
   readonly icon: string;
 }
 
-/** Thẻ thông báo của một tin (chat công việc/dự án vẫn dùng thẻ theo tin): thông báo sau thay thông báo trước. */
+/** Thẻ thông báo của một tin (thông báo cũ trước khi chat công việc chuyển sang thẻ theo luồng {@link chatWorkNoticeTag}). */
 export function chatNoticeTag(messageId: string): string {
   return `ep-chat:${messageId}`;
+}
+
+/** Tiền tố thẻ thông báo chat công việc / trao đổi chung dự án theo LUỒNG (kênh chat của Workspace). */
+export const CHAT_WORK_NOTICE_TAG_PREFIX = 'ep-chat-w:';
+
+/**
+ * Thẻ thông báo chat công việc / trao đổi chung dự án theo LUỒNG (`threadId` = kênh chat): nhiều tin của cùng một luồng chỉ để lại MỘT thông báo trên máy (tin sau
+ * thay tin trước), xoá tin mới nhất thay đúng thông báo đó. `ep-chat-w:` + uuid = 46 byte, dưới trần 64 byte của `apns-collapse-id`.
+ */
+export function chatWorkNoticeTag(threadId: string): string {
+  return `${CHAT_WORK_NOTICE_TAG_PREFIX}${threadId.toLowerCase()}`;
 }
 
 /** Tiền tố thẻ thông báo chat nội bộ theo CUỘC trò chuyện. */

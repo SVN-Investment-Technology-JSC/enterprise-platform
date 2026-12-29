@@ -1,0 +1,146 @@
+import { CONNECT_ACCOUNT_ERRORS, CONNECT_PARTNER_ERRORS } from '@enterprise-platform/contracts-connect';
+import { ADMIN_URL, buildHarness, CTX, type Harness, type TestTenant } from '../test-support/connect-harness.js';
+import { customerViewer } from './connect-customer.service.js';
+import { ConnectErpLinks } from './connect-erp-links.js';
+import { ConnectPartnerBridge, type PartnerStaff } from './connect-partner.service.js';
+import type { StaffPrincipal } from './connect-staff.service.js';
+
+const integration = ADMIN_URL ? describe : describe.skip;
+
+async function rejects(promise: Promise<unknown>, status: number, code?: string) {
+  const error = await promise.then(() => null, (e: { getStatus?: () => number; getResponse?: () => unknown }) => e);
+  expect(error).not.toBeNull();
+  expect(error?.getStatus?.()).toBe(status);
+  if (code) expect((error?.getResponse?.() as { code?: string })?.code).toBe(code);
+}
+
+/**
+ * Nhân viên ERP của công ty A làm khách của công ty B bằng chính tài khoản ERP (cầu nối `partner/*`, platform 0043), trên DB thật: liên kết + danh tính không số,
+ * vào B theo đúng loại lời mời, phiên khách thật ở B, cách ly (IDOR 404, chưa liên kết 404, công ty mình bị loại, khoá 403, thu hồi 404).
+ */
+integration('ERP Connect: tài khoản ERP làm khách của doanh nghiệp khác (PostgreSQL tạm)', () => {
+  let h: Harness;
+  let links: ConnectErpLinks;
+  let bridge: ConnectPartnerBridge;
+  let ipSeq = 0;
+  const freshIp = () => `198.51.120.${(++ipSeq % 250) + 1}`;
+  const resetRates = () => (h.rates as unknown as { entries: Map<string, unknown> }).entries.clear();
+
+  beforeAll(async () => {
+    h = await buildHarness({ legacyGuestEntry: false });
+    links = new ConnectErpLinks(h.platformPool);
+    // Phần xác thực nhân viên (JWT) không thuộc phạm vi bài này: các bài gọi thẳng dịch vụ bằng nhân viên đã dựng.
+    const access = { authorizedPrincipal: async () => { throw new Error('không dùng'); }, requireCsrf: () => undefined };
+    bridge = new ConnectPartnerBridge(access as never, h.limits, links, h.platform, h.auth, h.accounts, h.accountStore, h.databases, h.otp, h.customers);
+  }, 180_000);
+  afterAll(async () => h?.close(), 60_000);
+  beforeEach(() => {
+    for (const t of [h.tenants.a, h.tenants.b]) h.limits.features.set(`${t.id}:feature.connect`, true);
+    resetRates();
+  });
+
+  const partnerStaff = async (t: TestTenant, label: string): Promise<PartnerStaff> => {
+    const s = await t.newStaff(label, [], []);
+    return { tenantId: s.tenantId, tenantSlug: t.slug, userId: s.userId, displayName: label };
+  };
+  const owner = (t: TestTenant, label: string): Promise<StaffPrincipal> => t.newStaff(label, [], ['connect.inbox.view', 'connect.invite.manage', 'connect.customer.view_all', 'connect.inbox.manage', 'connect.moderate', 'connect.group.manage']);
+  const sharedLink = async (t: TestTenant) => h.staff.createInvitation(t.staff.manager, { shared: true, expiresInHours: 24 }, t.slug);
+
+  it('nhận link chung của B bằng tài khoản ERP: danh tính không số + liên kết, khách mới ở B (đã xác minh, tên ERP), chat hai chiều ngay', async () => {
+    const a = h.tenants.a;
+    const b = h.tenants.b;
+    const tho = await partnerStaff(a, 'Hồ Thọ');
+    const joined = await bridge.join(tho, { tenantCode: b.slug, invitationCode: (await sharedLink(b)).code, via: 'qr' }, CTX(freshIp()));
+    expect(joined).toMatchObject({ tenantCode: b.slug, tenantName: b.name, pending: false, created: true });
+    expect(joined.conversationId).toBeTruthy();
+    const link = await links.activeByUser(a.id, tho.userId);
+    const identity = (await h.platformPool.query<{ phone_e164: string | null; display_name: string; password_hash: string | null }>(`SELECT phone_e164, display_name, password_hash FROM connect_platform_schema.connect_identities WHERE id = $1`, [link?.identity_id])).rows[0];
+    expect(identity).toEqual({ phone_e164: null, display_name: 'Hồ Thọ', password_hash: null });
+    const account = (await b.pool.query<{ identity_id: string; display_name: string; verification: string }>(`SELECT identity_id, display_name, verification FROM connect_schema.customer_accounts WHERE id = $1`, [joined.customerId])).rows[0];
+    expect(account).toEqual({ identity_id: link?.identity_id, display_name: 'Hồ Thọ', verification: 'verified' });
+    // Khách gửi qua phiên của cầu nối; nhân viên B thấy tin như mọi khách (chỉ tên, không nhãn riêng).
+    const principal = await bridge.principalFor(tho, b.slug, CTX(freshIp()));
+    expect(principal).toMatchObject({ tenantId: b.id, accountId: joined.customerId });
+    await h.customers.chat.send(b.id, customerViewer(principal), joined.conversationId as string, { body: 'Chào bên B' });
+    const inbox = await h.staff.conversations(b.staff.manager, {});
+    expect(inbox.find((c) => c.id === joined.conversationId)?.customer).toMatchObject({ displayName: 'Hồ Thọ', phone: '' });
+    // Phiên ở B là phiên khách thật (nguồn erp), một phiên dùng lại cho mọi request.
+    const sessions = await b.pool.query<{ id: string; source: string | null }>(`SELECT id, to_jsonb(s)->>'source' AS source FROM connect_schema.customer_sessions s WHERE account_id = $1 AND revoked_at IS NULL`, [joined.customerId]);
+    expect(sessions.rows).toHaveLength(1);
+    expect(sessions.rows[0].id).toBe(principal.sessionId);
+    // Danh sách doanh nghiệp mình là khách: chỉ B (không gồm A), số chưa đọc của chính mình.
+    expect((await bridge.tenants(tho)).map((t) => t.tenantCode)).toEqual([b.slug]);
+    expect((await bridge.conversations(tho, CTX(freshIp()))).items.map((c) => c.id)).toContain(joined.conversationId);
+    expect(await bridge.rooms(a.id, tho.userId)).toEqual([{ tenantId: b.id, tenantCode: b.slug, customerId: joined.customerId }]);
+  });
+
+  it('IDOR: hội thoại của B mà mình không thuộc → 404; doanh nghiệp chưa liên kết → 404; công ty của chính mình bị loại', async () => {
+    const a = h.tenants.a;
+    const b = h.tenants.b;
+    const lan = await partnerStaff(a, 'Lê Lan');
+    await bridge.join(lan, { tenantCode: b.slug, invitationCode: (await sharedLink(b)).code }, CTX(freshIp()));
+    const principal = await bridge.principalFor(lan, b.slug, CTX(freshIp()));
+    const other = await h.staff.createCustomer(await owner(b, 'Sale B'), { displayName: 'Khách khác của B' }, b.slug);
+    await rejects(h.customers.chat.page(b.id, customerViewer(principal), other.conversationId, {}), 404);
+    await rejects(h.customers.chat.send(b.id, customerViewer(principal), other.conversationId, { body: 'chen ngang' }), 404);
+    // Người A khác (chưa nhận lời mời nào) không vào được B.
+    await rejects(bridge.principalFor(await partnerStaff(a, 'Chưa Liên Kết'), b.slug, CTX(freshIp())), 404);
+    // Công ty của chính mình không bao giờ là "đối tác".
+    await rejects(bridge.principalFor(lan, a.slug, CTX(freshIp())), 404);
+    await rejects(bridge.join(lan, { tenantCode: a.slug, invitationCode: (await sharedLink(a)).code }, CTX(freshIp())), 409, CONNECT_PARTNER_ERRORS.ownCompany);
+  });
+
+  it('link cá nhân nhân viên B tạo sẵn: người A nhận đúng khách đó (cùng hội thoại có tin viết sẵn), không tạo trùng', async () => {
+    const a = h.tenants.a;
+    const b = h.tenants.b;
+    const sale = await owner(b, 'Sale Tạo Sẵn');
+    const made = await h.staff.createCustomer(sale, { displayName: 'Anh Minh (Cty A)', firstMessage: 'Chào anh Minh' }, b.slug);
+    const minh = await partnerStaff(a, 'Trần Minh');
+    const joined = await bridge.join(minh, { tenantCode: b.slug, invitationCode: made.code }, CTX(freshIp()));
+    expect(joined.customerId).toBe(made.customer.id);
+    expect(joined.conversationId).toBe(made.conversationId);
+    const page = await h.customers.chat.page(b.id, customerViewer(await bridge.principalFor(minh, b.slug, CTX(freshIp()))), made.conversationId, {});
+    expect(page.messages.some((m) => m.body === 'Chào anh Minh')).toBe(true);
+  });
+
+  it('B khoá khách → 403 company_blocked; mở khoá thì vào lại (phiên mới); thu hồi liên kết → 404 và phiên ở B bị thu hồi', async () => {
+    const a = h.tenants.a;
+    const b = h.tenants.b;
+    const hoa = await partnerStaff(a, 'Ngô Hoa');
+    const joined = await bridge.join(hoa, { tenantCode: b.slug, invitationCode: (await sharedLink(b)).code }, CTX(freshIp()));
+    const mod = await owner(b, 'Kiểm Duyệt B');
+    await h.staff.setCustomerStatus(mod, joined.customerId, 'blocked', 'Vi phạm quy định thử');
+    await rejects(bridge.principalFor(hoa, b.slug, CTX(freshIp())), 403, CONNECT_ACCOUNT_ERRORS.companyBlocked);
+    await h.staff.setCustomerStatus(mod, joined.customerId, 'active', 'Mở lại sau khi xác minh');
+    const reopened = await bridge.principalFor(hoa, b.slug, CTX(freshIp()));
+    expect(reopened.accountId).toBe(joined.customerId);
+    expect(await bridge.revokeLink(a.id, hoa.userId, a.slug)).toBe(1);
+    await rejects(bridge.principalFor(hoa, b.slug, CTX(freshIp())), 404);
+    expect((await b.pool.query(`SELECT 1 FROM connect_schema.customer_sessions WHERE id = $1 AND revoked_at IS NULL`, [reopened.sessionId])).rowCount).toBe(0);
+  });
+
+  it('link nhóm bật duyệt → chờ duyệt (đã có 1-1 với B); trưởng nhóm duyệt thì vào nhóm', async () => {
+    const a = h.tenants.a;
+    const b = h.tenants.b;
+    const manager = b.staff.manager;
+    const group = await h.staff.createGroup(manager, { title: 'Dự án kho' });
+    const invite = await h.staff.createInvitation(manager, { kind: 'group', groupConversationId: group.id, expiresInHours: 24 }, b.slug);
+    await b.pool.query(`UPDATE connect_schema.conversations SET group_settings = group_settings || '{"joinApproval": true}'::jsonb WHERE id = $1`, [group.id]);
+    const khoa = await partnerStaff(a, 'Phan Khoa');
+    const joined = await bridge.join(khoa, { tenantCode: b.slug, invitationCode: invite.code }, CTX(freshIp()));
+    expect(joined).toMatchObject({ conversationId: null, pending: true, pendingKind: 'group' });
+    expect(joined.directConversationId).toBeTruthy();
+  });
+
+  it('feature.connect của B tắt → 404 ở mọi đường; của A tắt thì rooms rỗng', async () => {
+    const a = h.tenants.a;
+    const b = h.tenants.b;
+    const vy = await partnerStaff(a, 'Đỗ Vy');
+    await bridge.join(vy, { tenantCode: b.slug, invitationCode: (await sharedLink(b)).code }, CTX(freshIp()));
+    h.limits.features.set(`${b.id}:feature.connect`, false);
+    await rejects(bridge.principalFor(vy, b.slug, CTX(freshIp())), 404);
+    h.limits.features.set(`${b.id}:feature.connect`, true);
+    h.limits.features.set(`${a.id}:feature.connect`, false);
+    expect(await bridge.rooms(a.id, vy.userId)).toEqual([]);
+  });
+});

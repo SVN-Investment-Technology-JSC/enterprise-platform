@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { CustomerTokens, customerTokenFrom, type CustomerAccessClaims } from '@enterprise-platform/platform-connect/tokens';
-import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_STAFF_SIGNAL_EVENT, CONNECT_TYPING_EVENT, type ConnectSignal, type ConnectTypingSignal } from '@enterprise-platform/contracts-connect';
+import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_PARTNER_CALL_EVENT, CONNECT_PRESENCE_EVENT, CONNECT_STAFF_SIGNAL_EVENT, CONNECT_TYPING_EVENT, type ConnectPartnerCallSignal, type ConnectPresenceSignal, type ConnectSignal, type ConnectSignalPreview, type ConnectTypingSignal } from '@enterprise-platform/contracts-connect';
 import { REALTIME_TENANT_BROADCAST_USER_ID, type RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
+import { CHAT_MENTION_ALL_ID } from '@enterprise-platform/contracts-chat';
 import type { ConnectCallAddCheck, ConnectCallDirectory, ConnectCallTarget, ConnectMeetingAccess } from './realtime-call-ports';
+import type { RealtimePresence } from './realtime-presence';
 import { readCookie } from './realtime-runtime';
 
 /**
@@ -12,6 +14,47 @@ import { readCookie } from './realtime-runtime';
  * có kiểm quyền để lấy nội dung).
  */
 export const connectCustomerRoom = (tenantId: string, accountId: string): string => `connect:customer:${tenantId}:${accountId}`;
+
+/**
+ * Socket NHÂN VIÊN có liên kết tài khoản ERP (là khách của doanh nghiệp khác, docs/connect-tai-khoan-erp.md) vào thêm phòng khách của mình ở các doanh nghiệp đó, để nhận
+ * tín hiệu `connect.customer.changed` / `connect.typing` như app khách. Socket đó cũng vào phòng đánh dấu này: sự kiện CUỘC GỌI tới phòng khách bỏ qua các socket này
+ * (màn cuộc gọi nội bộ của ERP nghe `call.*`: không được đổ chuông cuộc gọi phía khách); chúng nhận bản bọc ở {@link connectPartnerCallRoom}.
+ */
+export const CONNECT_PARTNER_SOCKETS_ROOM = 'connect:partner-sockets';
+/** Làm mới định kỳ danh sách phòng khách của socket nhân viên (liên kết mới, bị khoá, rời). */
+export const CONNECT_PARTNER_REFRESH_MS = 5 * 60_000;
+
+/**
+ * Phòng CUỘC GỌI phía khách cho socket NHÂN VIÊN có liên kết tài khoản ERP: chỉ socket nhân viên vào (cùng lúc với phòng khách của mình ở doanh nghiệp đó), socket khách
+ * không bao giờ vào. Sự kiện cuộc gọi tới khách được gửi thêm vào đây dưới tên bọc `connect.partner.call`: giao diện cuộc gọi NỘI BỘ của ERP không nghe tên này nên không đổ
+ * chuông lạ; khung phía khách trong ERP nghe và lọc theo mã khách của từng doanh nghiệp.
+ */
+export const connectPartnerCallRoom = (tenantId: string, accountId: string): string => `connect:partner-call:${tenantId}:${accountId}`;
+
+/** Bao thư `connect.partner.call` bọc một sự kiện cuộc gọi gửi tới khách (`tenantId`/`userId` giữ nguyên: doanh nghiệp đó và mã khách). */
+export function partnerCallEnvelope(event: RealtimeEventEnvelope): RealtimeEventEnvelope {
+  const data: ConnectPartnerCallSignal = { type: event.event, data: event.data };
+  return { ...event, event: CONNECT_PARTNER_CALL_EVENT, data };
+}
+
+/** Một phòng khách của nhân viên ở doanh nghiệp khác (đường nội bộ `partner-rooms` của api trả). */
+export interface ConnectPartnerRoomRef {
+  readonly tenantId: string;
+  readonly tenantCode: string;
+  readonly customerId: string;
+}
+
+/** Đọc phản hồi `partner-rooms` của api: bỏ mục sai dạng, tối đa 30 doanh nghiệp. */
+export function parsePartnerRooms(body: unknown): ConnectPartnerRoomRef[] {
+  const rooms = (typeof body === 'object' && body !== null ? (body as { rooms?: unknown }).rooms : null) ?? [];
+  if (!Array.isArray(rooms)) return [];
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  return rooms
+    .map((item) => (typeof item === 'object' && item !== null ? (item as Record<string, unknown>) : {}))
+    .filter((item) => typeof item['tenantId'] === 'string' && uuid.test(item['tenantId']) && typeof item['customerId'] === 'string' && uuid.test(item['customerId']) && typeof item['tenantCode'] === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(item['tenantCode']))
+    .slice(0, 30)
+    .map((item) => ({ tenantId: (item['tenantId'] as string).toLowerCase(), tenantCode: item['tenantCode'] as string, customerId: (item['customerId'] as string).toLowerCase() }));
+}
 
 export const CONNECT_CUSTOMER_REVALIDATE_MS = 60_000;
 const TYPING_MIN_INTERVAL_MS = 2_000;
@@ -131,6 +174,16 @@ export class HttpConnectDirectory implements ConnectCallDirectory {
     return `${this.baseUrl}/api/platform/internal/v1/connect/${path}`;
   }
 
+  /** Phòng khách của nhân viên ở các doanh nghiệp khác (liên kết tài khoản ERP). Lỗi/không có: rỗng (không vào thêm phòng nào). */
+  async partnerRooms(tenantId: string, userId: string): Promise<ConnectPartnerRoomRef[]> {
+    try {
+      const response = await this.fetcher(this.url(`partner-rooms/${encodeURIComponent(tenantId)}/${encodeURIComponent(userId)}`), { headers: { 'x-service-token': this.serviceToken }, signal: AbortSignal.timeout(3_000) });
+      return response.ok ? parsePartnerRooms(await response.json().catch(() => null)) : [];
+    } catch {
+      return [];
+    }
+  }
+
   async sessionAlive(claims: CustomerAccessClaims): Promise<'alive' | 'dead' | 'unknown'> {
     try {
       const response = await this.fetcher(this.url(`session/${claims.tenantId}/${claims.accountId}/${claims.sessionId}`), { headers: { 'x-service-token': this.serviceToken }, signal: AbortSignal.timeout(3_000) });
@@ -222,6 +275,21 @@ export class HttpConnectDirectory implements ConnectCallDirectory {
     return value;
   }
 
+  /**
+   * Nhân viên nhận tín hiệu khi một KHÁCH vào/rời mạng (api trả theo hội thoại 1-1 của khách và cài đặt riêng tư "Hiện trạng thái trực tuyến"). Lỗi: rỗng (không ai nhận,
+   * giao diện vẫn hỏi lại định kỳ).
+   */
+  async presenceRecipients(tenantId: string, customerId: string): Promise<string[]> {
+    try {
+      const response = await this.fetcher(this.url(`presence-recipients/${encodeURIComponent(tenantId)}/${encodeURIComponent(customerId)}`), { headers: { 'x-service-token': this.serviceToken }, signal: AbortSignal.timeout(3_000) });
+      if (!response.ok) return [];
+      const body = (await response.json().catch(() => null)) as { staffUserIds?: unknown } | null;
+      return Array.isArray(body?.staffUserIds) ? body.staffUserIds.filter((id): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)).slice(0, 50).map((id) => id.toLowerCase()) : [];
+    } catch {
+      return [];
+    }
+  }
+
   async typingRecipients(claims: CustomerAccessClaims, conversationId: string): Promise<ConnectTypingRecipients | null> {
     const key = `${claims.tenantId}:${claims.accountId}:${conversationId}`;
     const cached = this.typingCache.get(key);
@@ -248,8 +316,12 @@ export class RealtimeConnect {
 
   constructor(
     readonly tokens: CustomerTokens,
-    readonly directory: Pick<HttpConnectDirectory, 'sessionAlive' | 'typingRecipients'> & Partial<Pick<HttpConnectDirectory, 'staffTypingRecipients'>>,
+    readonly directory: Pick<HttpConnectDirectory, 'sessionAlive' | 'typingRecipients'> & Partial<Pick<HttpConnectDirectory, 'staffTypingRecipients' | 'partnerRooms' | 'presenceRecipients'>>,
     private readonly now: () => number = Date.now,
+    /**
+     * Trạng thái trực tuyến của KHÁCH (không gian riêng `connect:<tenant>`, không bao giờ là danh sách trực tuyến của công ty; api đọc cùng Valkey). Vắng = không ghi.
+     */
+    readonly presence: RealtimePresence | null = null,
   ) {}
 
   /** Thẻ khách từ cookie `ep_connect` hoặc `auth.token` (Bearer cho app); thẻ nhân viên/danh tính không bao giờ được nhận ở đây. */
@@ -282,18 +354,29 @@ const CHANGES = new Set(['message', 'read', 'members', 'conversation', 'assignme
 export interface ConnectDeliveries {
   /** Gửi vào phòng riêng của từng khách nhận. */
   readonly customers: ReadonlyArray<{ readonly room: string; readonly event: RealtimeEventEnvelope }>;
-  /** Gửi tới nhân viên của tenant (phòng tenant); chỉ mang id hội thoại. */
+  /** DỰ PHÒNG tới mọi nhân viên của tenant (phòng tenant): không mang mã hội thoại, chỉ báo "tải lại". Chỉ dùng khi không tính được ai thấy hội thoại. */
   readonly staff: RealtimeEventEnvelope | null;
+  /** Bản đầy đủ cho nhân viên THẤY ĐƯỢC hội thoại (gửi từng người qua {@link staffSignalEnvelopes}). */
+  readonly staffSignal: ConnectSignal | null;
+  /** Nhân viên nhận thêm dù có thể không còn thấy hội thoại (người phụ trách cũ khi chuyển phụ trách: để danh sách của họ bỏ dòng đó). */
+  readonly extraStaff: readonly string[];
+  /** Người được @nhắc trong tin (để đánh dấu `preview.mentionsMe` theo từng người). */
+  readonly mentioned: readonly string[];
+  /** Tin mới (`connect.message.sent`): loại báo cho người được báo (`ConnectSignal.alert`); thay đổi khác: null. */
+  readonly alert: 'message' | 'call' | null;
 }
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const uuids = (value: unknown): string[] => strings(value).filter((id) => UUID_RE.test(id)).map((id) => id.toLowerCase());
 
 /**
  * Chuyển một sự kiện outbox `connect.*` thành các bao thư realtime. KHÔNG bao giờ đưa nội dung tin, tên hay mã nhân viên vào tín hiệu của khách: chỉ id hội thoại/tin
- * và loại thay đổi; khách gọi lại API (có kiểm thành viên) để lấy dữ liệu.
+ * và loại thay đổi; khách gọi lại API (có kiểm thành viên) để lấy dữ liệu. Nhân viên thấy được hội thoại nhận bản đầy đủ (kèm dòng xem trước của tin mới) theo từng người.
  */
 export function connectDeliveries(event: { id: string; type: string; tenantId: string; occurredAt: string; payload: unknown }): ConnectDeliveries {
   const payload = (typeof event.payload === 'object' && event.payload !== null ? event.payload : {}) as Record<string, unknown>;
   const conversationId = typeof payload.conversationId === 'string' ? payload.conversationId : null;
-  if (!conversationId) return { customers: [], staff: null };
+  if (!conversationId) return { customers: [], staff: null, staffSignal: null, extraStaff: [], mentioned: [], alert: null };
   const isMessage = event.type === 'connect.message.sent';
   const change = isMessage ? 'message' : typeof payload.change === 'string' && CHANGES.has(payload.change) ? (payload.change as ConnectSignal['change']) : 'conversation';
   const actorType = isMessage ? payload.senderType : payload.actorType;
@@ -315,14 +398,80 @@ export function connectDeliveries(event: { id: string; type: string; tenantId: s
     userId,
     sequence: 1,
     occurredAt: event.occurredAt,
-    // Tín hiệu tới MỌI nhân viên của tenant chỉ báo "có thay đổi, hãy tải lại": KHÔNG mang id hội thoại/tin/khách (khách ngoài phạm vi của nhân viên không được lộ dù chỉ là mã).
-    // Máy khách nhân viên tải lại qua API đã áp phạm vi.
+    // Bản dự phòng tới MỌI nhân viên của tenant chỉ báo "có thay đổi, hãy tải lại": KHÔNG mang id hội thoại/tin/khách (khách ngoài phạm vi của nhân viên không được lộ dù chỉ là mã).
     data: name === 'connect.staff.changed' ? { conversationId: '', messageId: null, change: signal.change, actorType: signal.actorType, actorId: null } : signal,
   });
+  // Tin thường của khách/nhân viên: kèm dòng xem trước cho nhân viên (cùng chữ với cột xem trước của hội thoại). Tin hệ thống, thẻ cuộc gọi: không kèm (tải lại).
+  const sender: ConnectSignalPreview['senderType'] | null = payload.senderType === 'customer' ? 'customer' : payload.senderType === 'staff' ? 'staff' : null;
+  const listText = typeof payload.listPreview === 'string' ? payload.listPreview : typeof payload.excerpt === 'string' ? payload.excerpt : null;
+  const preview = isMessage && sender && listText !== null && payload.messageKind !== 'call'
+    ? { excerpt: listText.slice(0, 200), senderType: sender, senderId: actorId, hasAttachments: payload.hasAttachments === true, at: event.occurredAt, mentionsMe: false }
+    : undefined;
+  const staffSignal: ConnectSignal = { ...signal, actorId, ...(preview ? { preview } : {}) };
+  const previousOwner = event.type === 'connect.conversation.assigned' && typeof payload.previousUserId === 'string' && UUID_RE.test(payload.previousUserId) ? [payload.previousUserId.toLowerCase()] : [];
   return {
     customers: customers.map((accountId) => ({ room: connectCustomerRoom(event.tenantId, accountId), event: envelope(CONNECT_CUSTOMER_SIGNAL_EVENT, accountId) })),
     staff: envelope(CONNECT_STAFF_SIGNAL_EVENT, REALTIME_TENANT_BROADCAST_USER_ID),
+    staffSignal,
+    extraStaff: previousOwner,
+    mentioned: isMessage ? uuids(payload.mentionedIds) : [],
+    alert: isMessage ? (payload.messageKind === 'call' ? 'call' : 'message') : null,
   };
+}
+
+/**
+ * Bao thư `connect.staff.changed` KÈM mã hội thoại cho từng nhân viên thấy được hội thoại (phòng riêng `tenant:<id>:user:<id>`). `mentionsMe` theo từng người (`@all`
+ * nhắc cả nhóm, như chat nội bộ); người trong `alert.userIds` (được báo tin này, cùng người nhận thông báo đẩy) có thêm `alert`.
+ */
+export function staffSignalEnvelopes(
+  event: { id: string; tenantId: string; occurredAt: string },
+  signal: ConnectSignal,
+  userIds: readonly string[],
+  mentioned: readonly string[] = [],
+  alert: { readonly kind: 'message' | 'call'; readonly userIds: readonly string[] } | null = null,
+): RealtimeEventEnvelope<ConnectSignal>[] {
+  const mentions = new Set(mentioned.map((id) => id.toLowerCase()));
+  const everyone = mentions.has(CHAT_MENTION_ALL_ID);
+  const alerted = new Set((alert?.userIds ?? []).map((id) => id.toLowerCase()));
+  return [...new Set([...userIds, ...alerted].map((id) => id.toLowerCase()))].map((userId) => {
+    const base = signal.preview ? { ...signal, preview: { ...signal.preview, mentionsMe: everyone || mentions.has(userId) } } : signal;
+    return {
+      id: `${event.id}:staff:${userId}`,
+      event: CONNECT_STAFF_SIGNAL_EVENT,
+      version: 1,
+      tenantId: event.tenantId,
+      userId,
+      sequence: 1,
+      occurredAt: event.occurredAt,
+      data: alert && alerted.has(userId) ? { ...base, alert: alert.kind } : base,
+    };
+  });
+}
+
+/** Thay đổi cấu trúc (thành viên, phụ trách, trạng thái...): người vừa MẤT quyền thấy cũng cần tín hiệu để danh sách của họ bỏ dòng đó. */
+export const isStructuralConnectChange = (change: ConnectSignal['change']): boolean => change !== 'message' && change !== 'read';
+
+/**
+ * Nhớ người thấy được của các hội thoại vừa có tín hiệu (mỗi tiến trình realtime một bản, tối đa vài nghìn hội thoại): khi thành viên/phụ trách đổi, người ở lần trước
+ * (đã biết mã hội thoại) cũng nhận tín hiệu. Chưa nhớ (tiến trình mới chạy, hội thoại lâu không động) thì bên gọi gửi thêm bản dự phòng không mã cho cả công ty.
+ */
+export class ConnectAudienceMemory {
+  private readonly entries = new Map<string, readonly string[]>();
+
+  constructor(private readonly max = 5_000) {}
+
+  /** Lưu người thấy mới, trả người thấy lần trước (undefined = chưa nhớ). */
+  swap(tenantId: string, conversationId: string, audience: readonly string[]): readonly string[] | undefined {
+    const key = `${tenantId}:${conversationId.toLowerCase()}`;
+    const previous = this.entries.get(key);
+    this.entries.delete(key);
+    if (this.entries.size >= this.max) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest !== undefined) this.entries.delete(oldest);
+    }
+    this.entries.set(key, audience);
+    return previous;
+  }
 }
 
 /** "Đang gõ" của KHÁCH (`data`: `ConnectTypingSignal`, `actorType: 'customer'`). */
@@ -338,4 +487,46 @@ export function typingEnvelope(tenantId: string, customerId: string, conversatio
 export function staffTypingEnvelope(tenantId: string, conversationId: string, staffId: string | null, name: string): RealtimeEventEnvelope {
   const data: ConnectTypingSignal = { conversationId, actorType: 'staff', actorId: staffId, customerId: null, name: staffId ? name : '', typing: true };
   return { id: randomUUID(), event: CONNECT_TYPING_EVENT as RealtimeEventEnvelope['event'], version: 1, tenantId, userId: staffId ?? REALTIME_TENANT_BROADCAST_USER_ID, sequence: 1, occurredAt: new Date().toISOString(), data };
+}
+
+/** Khoá trạng thái trực tuyến của socket NHÂN VIÊN đang là khách ở doanh nghiệp `tenantId` (một socket có thể là khách ở nhiều doanh nghiệp). */
+export const partnerPresenceKey = (socketId: string, tenantId: string): string => `${socketId}|partner:${tenantId}`;
+
+/** Không gian `connect:<tenant>` → id doanh nghiệp; không gian khác (của công ty) → null. */
+export function connectTenantOfSpace(space: string): string | null {
+  const match = /^connect:([0-9a-f-]{36})$/i.exec(space);
+  return match ? match[1].toLowerCase() : null;
+}
+
+/** Tín hiệu "khách vào/rời mạng" tới MỘT nhân viên (phòng cá nhân). Chỉ mã khách và thời điểm, không tên hay nội dung. */
+export function presenceEnvelope(tenantId: string, staffUserId: string, signal: ConnectPresenceSignal, occurredAt: string): RealtimeEventEnvelope {
+  return { id: randomUUID(), event: CONNECT_PRESENCE_EVENT as RealtimeEventEnvelope['event'], version: 1, tenantId, userId: staffUserId, sequence: 1, occurredAt, data: signal };
+}
+
+/**
+ * Nhớ tạm người được báo của MỘT tin Connect (theo tenant + mã tin) để bộ giao tín hiệu (`alert`) và trợ lý máy tính dùng chung một lần tính (mỗi lần là vài truy vấn
+ * DB). Lỗi không được nhớ (lần sau tính lại). Gói không có mã tin thì luôn tính.
+ */
+export function memoConnectRecipients(
+  compute: (tenantId: string, payload: unknown) => Promise<readonly string[]>,
+  ttlMs = 60_000,
+  max = 500,
+  now: () => number = Date.now,
+): (tenantId: string, payload: unknown) => Promise<readonly string[]> {
+  const entries = new Map<string, { readonly at: number; readonly value: Promise<readonly string[]> }>();
+  return (tenantId, payload) => {
+    const messageId = (payload as { messageId?: unknown } | null)?.messageId;
+    if (typeof messageId !== 'string' || !messageId) return compute(tenantId, payload);
+    const key = `${tenantId}:${messageId}`;
+    const cached = entries.get(key);
+    if (cached && now() - cached.at < ttlMs) return cached.value;
+    if (entries.size >= max) {
+      for (const [entryKey, entry] of entries) if (now() - entry.at >= ttlMs) entries.delete(entryKey);
+      if (entries.size >= max) entries.delete(entries.keys().next().value as string);
+    }
+    const value = compute(tenantId, payload);
+    value.catch(() => entries.delete(key));
+    entries.set(key, { at: now(), value });
+    return value;
+  };
 }

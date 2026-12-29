@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { TenantUserPrincipal } from '@enterprise-platform/contracts-identity';
-import type { PresenceSignal, PresenceSnapshot, RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
+import { PRESENCE_KEYS, type PresenceSignal, type PresenceSnapshot, type RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import type { createClient } from 'redis';
 
 /**
@@ -56,12 +56,8 @@ export const DESKTOP_CHAT_SOCKET_PREFIX = 'desktop-chat:';
  */
 export const DESKTOP_CALL_SOCKET_PREFIX = `${DESKTOP_CHAT_SOCKET_PREFIX}calls:`;
 
-const keys = {
-  online: (tenantId: string) => `enterprise:presence:${tenantId}:online`,
-  lastSeen: (tenantId: string) => `enterprise:presence:${tenantId}:last-seen`,
-  sockets: (tenantId: string, userId: string) => `enterprise:presence:${tenantId}:user:${userId}`,
-  looking: (tenantId: string, userId: string) => `enterprise:presence:${tenantId}:look:${userId}`,
-};
+/** Khoá dùng chung với api (api đọc trạng thái trực tuyến cho chat với khách): `PRESENCE_KEYS` của contracts-realtime. */
+const keys = PRESENCE_KEYS;
 
 /**
  * Hạn của một lần báo "đang nhìn": trang gửi lại mỗi 30 giây khi còn nhìn; quá hạn thì coi như không nhìn (trợ lý báo). Phải lớn hơn
@@ -226,8 +222,17 @@ export class RealtimePresence {
     const member = options.desktopChat
       ? `${options.desktopCalls ? DESKTOP_CALL_SOCKET_PREFIX : DESKTOP_CHAT_SOCKET_PREFIX}${socketId}`
       : socketId;
-    const entry: PresenceEntry = { tenantId: principal.tenantId, userId: principal.userId, socketId: member };
-    this.local.set(socketId, entry);
+    await this.track(principal.tenantId, principal.userId, socketId, member);
+  }
+
+  /**
+   * Ghi một kết nối vào "không gian" trạng thái `space` (id công ty với nhân viên; `connect:<tenant>` với khách ERP Connect, xem `connectPresenceSpace`). `localKey` là
+   * khoá để {@link disconnected} bỏ đúng kết nối này (một socket nhân viên có thể là khách ở nhiều doanh nghiệp: mỗi doanh nghiệp một khoá).
+   */
+  async track(space: string, userId: string, localKey: string, member: string = localKey): Promise<void> {
+    if (!this.enabled) return;
+    const entry: PresenceEntry = { tenantId: space, userId, socketId: member };
+    this.local.set(localKey, entry);
     const now = this.now();
     const live = await this.store.addSocket(entry.tenantId, entry.userId, member, now + this.ttlMs, now);
     if (live === 1) await this.announce(entry.tenantId, { userId: entry.userId, online: true, lastSeenAt: null });

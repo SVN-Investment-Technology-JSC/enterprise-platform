@@ -171,7 +171,13 @@ import type {
   RelatedObjectPreview,
   RelatedObjectRecordCreateRequest,
 } from '@enterprise-platform/contracts-workspace';
-import { MY_WORK_SEARCH_MAX_LENGTH, WORKSPACE_ASSISTANT_OUTLINES } from '@enterprise-platform/contracts-workspace';
+import {
+  MY_WORK_SEARCH_MAX_LENGTH,
+  PROJECT_TABS_SETTING_KEY,
+  WORKSPACE_ASSISTANT_OUTLINES,
+  type ProjectTabConfig,
+  type WorkspaceUserSettingResponse,
+} from '@enterprise-platform/contracts-workspace';
 import { askAssistantOutline, type AssistantOutlineReply } from '@enterprise-platform/feature-module-shell';
 import { authFetch } from '@enterprise-platform/shared-ui';
 
@@ -1159,6 +1165,19 @@ export const loadMyWorkOverview = (filter: MyWorkFilter, sort: MyWorkSortKey, se
 /** Số việc còn mở của tôi theo dự án (rút gọn), cho các tab vai trò ở danh sách dự án. */
 export const loadMyWorkProjectLoad = () =>
   request<MyWorkProjectLoad>('/my-work/project-load', { cache: 'no-store' });
+
+/**
+ * Tab Danh sách dự án đã tuỳ chỉnh của CHÍNH người đang đăng nhập (kho tuỳ chọn riêng của người dùng, theo người dùng sang
+ * máy / trình duyệt / app khác). `value` rỗng khi chưa lưu lần nào.
+ */
+export const loadProjectTabSetting = () =>
+  request<WorkspaceUserSettingResponse<ProjectTabConfig>>(`/me/settings/${PROJECT_TABS_SETTING_KEY}`, { cache: 'no-store' });
+
+export const saveProjectTabSetting = (value: ProjectTabConfig) =>
+  request<WorkspaceUserSettingResponse<ProjectTabConfig>>(`/me/settings/${PROJECT_TABS_SETTING_KEY}`, {
+    method: 'PUT',
+    body: JSON.stringify({ value }),
+  });
 
 /** Một trang dòng việc của MỘT dự án (page tính từ 1). */
 export const loadMyWorkGroupItems = (

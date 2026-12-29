@@ -5,7 +5,7 @@ import { ConnectChatListLoader, ConnectChatListThread, ConnectCustomerFilterBar,
 import { crmBoardHash, customerChatHash, legacyCustomersTarget, parseCrmBoardHash, requestCustomerFocus, takeCustomerFocus } from './customer-chat-link';
 import { getCustomerFilter, inboxQuery, resetCustomerFilterForTest, setCustomerFilter, visibleCustomerFilters } from './customer-filter';
 
-jest.mock('@enterprise-platform/shared-ui', () => ({ SearchableSelect: () => null, toast: { success: jest.fn(), error: jest.fn() }, subscribeRealtime: () => () => undefined }));
+jest.mock('@enterprise-platform/shared-ui', () => ({ SearchableSelect: () => null, toast: { success: jest.fn(), error: jest.fn() }, subscribeRealtime: () => () => undefined, subscribeRealtimeStatus: () => () => undefined, getRealtimeStatus: () => undefined }));
 jest.mock('@enterprise-platform/feature-chat/connect-call', () => ({ startConnectCall: jest.fn() }));
 jest.mock('qrcode', () => ({ __esModule: true, default: { toDataURL: () => Promise.resolve('data:image/png;base64,AA') } }));
 jest.mock('./staff-chat-thread', () => ({
@@ -159,20 +159,20 @@ describe('Khung hội thoại khách: Nhận / Xong / Mở lại như trang cũ'
 });
 
 describe('Nút "⋯" của tab Khách hàng: chức năng của trang cũ', () => {
-  it('mục theo quyền: Tạo nhóm khách, Tin nhắn đã lưu, Mẫu trả lời nhanh, Liên kết từ chat, Cài đặt, Thông báo khuyến mãi', async () => {
+  it('mục theo quyền: Tạo nhóm khách, Tin nhắn đã lưu, Mẫu trả lời nhanh, Liên kết từ chat, Cài đặt, Thông báo khuyến mãi, Nhập link mời (vào doanh nghiệp khác bằng tài khoản ERP), Gộp tài khoản khách', async () => {
     staffApi.capabilities.mockResolvedValue(caps({ canManageGroups: true, canConfigure: true }));
     render(<ConnectCustomerMoreButton meId={ME} onOpen={jest.fn()} onChanged={jest.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Thêm chức năng khách hàng' }));
     const menu = await screen.findByRole('menu');
-    await waitFor(() => expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Tạo nhóm khách', 'Tin nhắn đã lưu', 'Mẫu trả lời nhanh', 'Liên kết từ chat', 'Cài đặt Khách hàng', 'Thông báo khuyến mãi']));
+    await waitFor(() => expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Tạo nhóm khách', 'Tin nhắn đã lưu', 'Mẫu trả lời nhanh', 'Liên kết từ chat', 'Cài đặt Khách hàng', 'Thông báo khuyến mãi', 'Nhập link mời', 'Gộp tài khoản khách']));
   });
 
-  it('chỉ có quyền chat: Tin nhắn đã lưu, Mẫu trả lời nhanh, Liên kết từ chat (không Cài đặt, không Tạo nhóm)', async () => {
+  it('chỉ có quyền chat: Tin nhắn đã lưu, Mẫu trả lời nhanh, Liên kết từ chat, Nhập link mời, Gộp tài khoản khách (không Cài đặt, không Tạo nhóm)', async () => {
     const { staffCrmApi } = require('./crm-api') as { staffCrmApi: Record<string, jest.Mock> };
     staffCrmApi.capabilities.mockResolvedValueOnce({ crmAvailable: false, canLink: false, canSendPromotions: false, canConfigure: false });
     render(<ConnectCustomerMoreButton meId={ME} onOpen={jest.fn()} onChanged={jest.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Thêm chức năng khách hàng' }));
     const menu = await screen.findByRole('menu');
-    expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Tin nhắn đã lưu', 'Mẫu trả lời nhanh', 'Liên kết từ chat']);
+    expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Tin nhắn đã lưu', 'Mẫu trả lời nhanh', 'Liên kết từ chat', 'Nhập link mời', 'Gộp tài khoản khách']);
   });
 });

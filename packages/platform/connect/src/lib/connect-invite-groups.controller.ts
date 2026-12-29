@@ -313,6 +313,16 @@ export class ConnectInviteGroupsStaffController {
     return this.groups.updateSettings(principal.tenantId, principal.userId, body ?? {});
   }
 
+  /** Phòng ban + nhân viên để chọn "Danh bạ hiển thị cho khách" (chỉ quản trị công ty). */
+  @Get('invite-group-settings/directory-options')
+  @Header('Cache-Control', NO_STORE)
+  async directoryOptions(@Req() request: Request) {
+    const principal = await this.reader(request);
+    await this.staff.requireAccess(principal);
+    if (!(isTenantAdmin(principal.roles) || principal.permissions.includes('tenant.manage'))) throw new ForbiddenException('Chỉ quản trị công ty được xem mục này.');
+    return this.groups.directoryOptions(principal.tenantId);
+  }
+
   /* --------------------------- Đồng nghiệp của khách --------------------------- */
 
   @Get('colleague-requests')

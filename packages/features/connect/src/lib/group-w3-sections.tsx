@@ -1,6 +1,6 @@
 'use client';
 
-import { CONNECT_INVITE_VIA_LABELS, type ConnectConversationView, type ConnectGroupMeta, type ConnectInviteGroupSettings, type ConnectMemberReportView, type StaffCustomerInviteTrace } from '@enterprise-platform/contracts-connect';
+import { CONNECT_INVITE_VIA_LABELS, type ConnectConversationView, type ConnectCustomerDirectorySetting, type ConnectDirectoryOptions, type ConnectGroupMeta, type ConnectInviteGroupSettings, type ConnectMemberReportView, type StaffCustomerInviteTrace } from '@enterprise-platform/contracts-connect';
 import { Calendar, Link2, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useW3Refresh } from './w3-parts';
@@ -8,7 +8,7 @@ import { GroupCalendarSheet } from './group-events';
 import { GroupInviteLinkSheet } from './group-invite-link';
 import { GroupMemberTreeSheet } from './group-member-tree';
 import { groupW3Api, shortName, staffW3Api, type ConnectSide } from './w3-api';
-import { dayMonth, errorText, sideClass, W3Check } from './w3-parts';
+import { dayMonth, errorText, sideClass, W3Avatar, W3Check, W3Sheet } from './w3-parts';
 import w3 from './w3.module.css';
 
 /**
@@ -130,6 +130,7 @@ export function StaffInvitePending({ trace, onDecided }: { readonly trace?: Staf
 export function InviteGroupSettingsBox() {
   const [value, setValue] = useState<ConnectInviteGroupSettings>();
   const [error, setError] = useState<string>();
+  const [picking, setPicking] = useState(false);
   useEffect(() => {
     staffW3Api.settings().then(setValue).catch((cause: unknown) => setError(errorText(cause, 'Không tải được cài đặt mời/nhóm.')));
   }, []);
@@ -154,6 +155,11 @@ export function InviteGroupSettingsBox() {
           {num('colleagueInviteMaxHours', 'Hạn dài nhất', 'giờ')}
           {num('colleagueInviteMaxUses', 'Số lượt tối đa của link mời đồng nghiệp', 'lượt')}
           <W3Check checked={value.customerCreateGroups} onChange={(v) => save({ customerCreateGroups: v })}>Cho khách tạo nhóm</W3Check>
+          <W3Check checked={value.customerSeesOwner !== false} onChange={(v) => save({ customerSeesOwner: v })}>Khách thấy người phụ trách</W3Check>
+          <span className={w3.inline} style={{ fontSize: 13 }}>
+            Danh bạ cho khách: {directorySummary(value)}
+            <button type="button" className={w3.textBtn} onClick={() => setPicking(true)}>Chọn</button>
+          </span>
           {num('customerGroupMaxMembers', 'Số thành viên tối đa của nhóm do khách tạo', 'người')}
           {num('groupLinkDefaultHours', 'Hạn link mời vào nhóm mặc định', 'giờ')}
           {num('groupLinkDefaultUses', 'Số lượt mặc định của link nhóm', 'lượt')}
@@ -162,6 +168,93 @@ export function InviteGroupSettingsBox() {
         </>
       ) : null}
       {error ? <p className={w3.err} role="alert">{error}</p> : null}
+      {picking && value ? (
+        <CustomerDirectoryPicker
+          value={value.customerDirectory ?? { unitIds: [], userIds: [] }}
+          onClose={() => setPicking(false)}
+          onSave={(customerDirectory) => {
+            save({ customerDirectory });
+            setPicking(false);
+          }}
+        />
+      ) : null}
     </div>
+  );
+}
+
+/** "2 phòng ban · 3 người" / "Chưa chọn". */
+export function directorySummary(value: Pick<ConnectInviteGroupSettings, 'customerDirectory'>): string {
+  const units = value.customerDirectory?.unitIds.length ?? 0;
+  const users = value.customerDirectory?.userIds.length ?? 0;
+  if (units === 0 && users === 0) return 'Chưa chọn';
+  return [units ? `${units} phòng ban` : '', users ? `${users} người` : ''].filter(Boolean).join(' · ');
+}
+
+const foldText = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase();
+
+/** Chọn "Danh bạ hiển thị cho khách": phòng ban (cả nhánh) và người, có ô tìm. Chỉ quản trị mở được (máy chủ kiểm). */
+export function CustomerDirectoryPicker({ value, onClose, onSave }: {
+  readonly value: ConnectCustomerDirectorySetting;
+  readonly onClose: () => void;
+  readonly onSave: (next: ConnectCustomerDirectorySetting) => void;
+}) {
+  const [options, setOptions] = useState<ConnectDirectoryOptions>();
+  const [error, setError] = useState<string>();
+  const [query, setQuery] = useState('');
+  const [units, setUnits] = useState<Set<string>>(() => new Set(value.unitIds));
+  const [users, setUsers] = useState<Set<string>>(() => new Set(value.userIds));
+  useEffect(() => {
+    let live = true;
+    staffW3Api.directoryOptions().then((v) => live && setOptions(v)).catch((cause: unknown) => live && setError(errorText(cause, 'Không tải được danh sách.')));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const needle = foldText(query.trim());
+  const match = (...parts: Array<string | null | undefined>) => !needle || foldText(parts.filter(Boolean).join(' ')).includes(needle);
+  const flip = (set: Set<string>, id: string, on: boolean) => {
+    const next = new Set(set);
+    if (on) next.add(id);
+    else next.delete(id);
+    return next;
+  };
+  const shownUnits = (options?.units ?? []).filter((u) => match(u.name));
+  const shownPeople = (options?.people ?? []).filter((p) => match(p.displayName, p.jobTitle, p.unitName));
+  return (
+    <W3Sheet
+      side="staff"
+      label="Danh bạ cho khách"
+      title="Danh bạ cho khách"
+      onClose={onClose}
+      action={<button type="button" disabled={!options} onClick={() => onSave({ unitIds: [...units], userIds: [...users] })}>Lưu</button>}
+    >
+      <input className={w3.input} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Tìm" aria-label="Tìm phòng ban hoặc nhân viên" />
+      {!options && !error ? <p className={w3.mut}>Đang tải…</p> : null}
+      {options ? (
+        <>
+          <b>Phòng ban</b>
+          {shownUnits.length === 0 ? <span className={w3.mut}>Không có</span> : null}
+          {shownUnits.map((u) => (
+            <div key={u.id} className={w3.row}>
+              <W3Check checked={units.has(u.id)} onChange={(on) => setUnits((current) => flip(current, u.id, on))} label={`Chọn ${u.name}`} />
+              <span className={w3.rowMain}>{u.name}</span>
+            </div>
+          ))}
+          <b>Nhân viên</b>
+          {shownPeople.length === 0 ? <span className={w3.mut}>Không có</span> : null}
+          {shownPeople.map((p) => (
+            <div key={p.id} className={w3.row}>
+              <W3Check checked={users.has(p.id)} onChange={(on) => setUsers((current) => flip(current, p.id, on))} label={`Chọn ${p.displayName}`} />
+              <W3Avatar seed={p.id} name={p.displayName} />
+              <span className={w3.rowMain}>
+                {p.displayName}
+                {p.jobTitle || p.unitName ? <span className={w3.mut}> · {[p.jobTitle, p.unitName].filter(Boolean).join(' · ')}</span> : null}
+              </span>
+            </div>
+          ))}
+        </>
+      ) : null}
+      {error ? <p className={w3.err} role="alert">{error}</p> : null}
+    </W3Sheet>
   );
 }

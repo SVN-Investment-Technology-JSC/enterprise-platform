@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createPostgresPool } from '@enterprise-platform/adapter-database';
+import { createPostgresPool, resetSchemaProbeCache } from '@enterprise-platform/adapter-database';
 import { ChatService } from '../application/chat.service.js';
 import { ProjectService } from '../application/project.service.js';
 import { WorkItemService } from '../application/work-item.service.js';
@@ -175,11 +175,14 @@ integration('Workspace: đánh dấu đã đọc tất cả hộp thư chat (Pos
     await say('work_item', task, project, 'Tin cho tenant cũ');
     const chat = freshChat();
     await pool.query('ALTER TABLE workspace_schema.chat_channel_prefs RENAME TO chat_channel_prefs_tam');
+    // Kiểm tra schema được nhớ theo DB trong tiến trình: giả "chưa migrate" thì xoá phần đã nhớ, trả bảng xong xoá lại.
+    resetSchemaProbeCache();
     try {
       expect((await chat.markAllInboxRead(as(member))).count).toBeGreaterThanOrEqual(1);
       expect((await chat.inboxUnread(as(member))).total).toBe(0);
     } finally {
       await pool.query('ALTER TABLE workspace_schema.chat_channel_prefs_tam RENAME TO chat_channel_prefs');
+      resetSchemaProbeCache();
     }
   }, 60_000);
 

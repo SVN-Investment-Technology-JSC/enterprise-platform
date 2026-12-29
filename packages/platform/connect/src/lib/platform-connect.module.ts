@@ -3,7 +3,7 @@ import { createPostgresPool } from '@enterprise-platform/adapter-database';
 import { S3ObjectStorage, tenantStorageOptions } from '@enterprise-platform/adapter-storage';
 import { hashPassword, PlatformIdentityModule, PlatformIdentityService, TenantCoreAccess, TenantLimitGate, TurnstileService, verifyPassword } from '@enterprise-platform/platform-identity';
 import { isPersonalSpaceCode } from '@enterprise-platform/contracts-connect';
-import { Inject, Logger, Module, type OnModuleDestroy } from '@nestjs/common';
+import { Inject, Logger, Module, type MiddlewareConsumer, type NestModule, type OnModuleDestroy } from '@nestjs/common';
 import { ConnectAccountController } from './connect-account.controller.js';
 import { ConnectAccountService, type AccountAvatarStorage } from './connect-account.service.js';
 import { ConnectAccountStore } from './connect-account-store.js';
@@ -59,6 +59,13 @@ import { CONNECT_PAYMENT_TERM_CARDS, type ConnectPaymentTermCardPort } from './c
 import { ConnectModuleClient } from './connect-work-modules.js';
 import { ConnectWork, type WorkFileStorage } from './connect-work.service.js';
 import { paymentTermCardPort, registerWorkCardActions } from './connect-work-crm-bridge.js';
+import { ConnectErpLinks } from './connect-erp-links.js';
+import { configurePartnerRouter, ConnectPartnerController, ConnectPartnerInternalController } from './connect-partner.controller.js';
+import { ConnectPartnerBridge } from './connect-partner.service.js';
+import { ConnectErpLinksAdmin, ConnectErpLinksAdminController } from './connect-erp-links-admin.js';
+import { ConnectPresence, ConnectPresenceCustomerController, ConnectPresenceInternalController, ConnectPresenceStaffController, presenceSourceFromEnv } from './connect-presence.js';
+import { ConnectIdentityMergeController } from './connect-identity-merge.controller.js';
+import { ConnectIdentityMerge, PgIdentityMergeRepo } from './connect-identity-merge.js';
 
 const logger = new Logger('SvnConnect');
 
@@ -87,6 +94,14 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
     ConnectInviteGroupsCustomerController, ConnectInviteGroupsStaffController, ConnectPersonalController, ConnectPersonalAdminController,
     // Kiểm duyệt + nhật ký truy cập của khách (NĐ 147/2024).
     ConnectModerationController,
+    // Nhân viên ERP là khách của doanh nghiệp khác bằng chính tài khoản ERP (docs/connect-tai-khoan-erp.md).
+    ConnectPartnerController, ConnectPartnerInternalController,
+    // Trạng thái trực tuyến trong chat với khách (theo cài đặt riêng tư của khách).
+    ConnectPresenceStaffController, ConnectPresenceCustomerController, ConnectPresenceInternalController,
+    // Quản trị công ty xem/thu hồi liên kết tài khoản ERP làm khách của doanh nghiệp khác.
+    ConnectErpLinksAdminController,
+    // Gộp tài khoản khách bằng SĐT vào tài khoản ERP.
+    ConnectIdentityMergeController,
   ],
   providers: [
     // Một pool DB nền tảng dùng chung cho cấu hình/OTP/danh tính, tài khoản khách và mã mời gõ tay.
@@ -358,9 +373,42 @@ export function portalOriginFromEnv(env: NodeJS.ProcessEnv = process.env): strin
       inject: ['CONNECT_DATABASES', 'CONNECT_LIMITS', ConnectStaffService],
       useFactory: (databases: ConnectDatabases, limits: ConnectLimits, staff: ConnectStaffService) => new ConnectGoiHopService(databases, limits, staff),
     },
+    /* ---- Tài khoản ERP làm tài khoản khách (platform 0043): liên kết, cầu nối `/api/platform/v1/connect/partner/*` ---- */
+    { provide: ConnectErpLinks, inject: ['CONNECT_PLATFORM_POOL'], useFactory: (pool: Pool) => new ConnectErpLinks(pool) },
+    {
+      provide: ConnectPartnerBridge,
+      inject: [TenantCoreAccess, 'CONNECT_STAFF_LIMITS', ConnectErpLinks, ConnectPlatformStore, ConnectAuthService, ConnectAccountService, ConnectAccountStore, 'CONNECT_DATABASES', ConnectOtpService, ConnectCustomerService],
+      useFactory: (
+        access: TenantCoreAccess, staffLimits: ConnectLimits, links: ConnectErpLinks, platform: ConnectPlatformStore, auth: ConnectAuthService, accounts: ConnectAccountService,
+        accountStore: ConnectAccountStore, databases: ConnectDatabases, otp: ConnectOtpService, customers: ConnectCustomerService,
+      ) => new ConnectPartnerBridge(access, staffLimits, links, platform, auth, accounts, accountStore, databases, otp, customers),
+    },
+    {
+      provide: ConnectErpLinksAdmin,
+      inject: ['CONNECT_PLATFORM_POOL', 'CONNECT_DATABASES', ConnectPartnerBridge, ConnectPlatformStore],
+      useFactory: (pool: Pool, databases: ConnectDatabases, bridge: ConnectPartnerBridge, platform: ConnectPlatformStore) =>
+        new ConnectErpLinksAdmin(pool, databases, bridge, (identityId, action, detail) => platform.audit(identityId, action, detail)),
+    },
+    /* ---- Trạng thái trực tuyến (realtime-api ghi vào Valkey, ở đây chỉ đọc) ---- */
+    {
+      provide: ConnectPresence,
+      inject: ['CONNECT_DATABASES', ConnectChat],
+      useFactory: (databases: ConnectDatabases, chat: ConnectChat) => new ConnectPresence(databases, chat, presenceSourceFromEnv()),
+    },
+    {
+      provide: ConnectIdentityMerge,
+      inject: [ConnectAccountService, 'CONNECT_PLATFORM_POOL', 'CONNECT_DATABASES', ConnectOtpService],
+      useFactory: (accounts: ConnectAccountService, pool: Pool, databases: ConnectDatabases, otp: ConnectOtpService) =>
+        new ConnectIdentityMerge(accounts, new PgIdentityMergeRepo(pool, databases), otp, (message) => logger.warn(message)),
+    },
   ],
 })
-export class PlatformConnectModule implements OnModuleDestroy {
+export class PlatformConnectModule implements NestModule, OnModuleDestroy {
+  /** Cầu nối khách của tài khoản ERP: `/api/platform/v1/connect/partner/<mã-dn>/<đường>` → route khách `/api/connect/v1/<đường>` (xem `ConnectPartnerRouter`). */
+  configure(consumer: MiddlewareConsumer): void {
+    configurePartnerRouter(consumer);
+  }
+
   constructor(
     @Inject('CONNECT_RATES') private readonly rates: RateStore,
     @Inject(ZaloOaService) private readonly zalo: ZaloOaService,

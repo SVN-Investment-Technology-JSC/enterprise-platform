@@ -36,6 +36,8 @@ export interface ManagerDeps {
   readonly geo: GeoLike | undefined;
   readonly api: LiveApi;
   readonly storage?: StorageLike | undefined;
+  /** Khoá lưu trong bộ nhớ trình duyệt (mỗi kênh chat một khoá: chat nội bộ, chat khách của từng doanh nghiệp). Vắng = {@link STORAGE_KEY}. */
+  readonly storageKey?: string;
   readonly now?: () => number;
   readonly setTimer?: (fn: () => void, ms: number) => unknown;
   readonly clearTimer?: (id: unknown) => void;
@@ -171,7 +173,7 @@ export class LiveLocationManager {
 
   private persist(): void {
     try {
-      this.deps.storage?.setItem(STORAGE_KEY, JSON.stringify(this.list()));
+      this.deps.storage?.setItem(this.deps.storageKey ?? STORAGE_KEY, JSON.stringify(this.list()));
     } catch {
       // Trình duyệt chặn bộ nhớ: chỉ không tiếp tục được sau khi tải lại trang.
     }
@@ -181,7 +183,7 @@ export class LiveLocationManager {
   resume(): void {
     let saved: unknown;
     try {
-      saved = JSON.parse(this.deps.storage?.getItem(STORAGE_KEY) ?? '[]');
+      saved = JSON.parse(this.deps.storage?.getItem(this.deps.storageKey ?? STORAGE_KEY) ?? '[]');
     } catch {
       return;
     }

@@ -3075,6 +3075,18 @@ $danger: var(--ept-danger-500, #dc2626);
   }
 }
 
+/* Màn hẹp: nút trên thanh xem ảnh chỉ còn biểu tượng (tên ở aria-label/title) để thanh không xuống nhiều hàng. */
+.lightboxActionLabel {
+  @media (max-width: 480px) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 .lightboxClose {
   color: #ffffff;
 

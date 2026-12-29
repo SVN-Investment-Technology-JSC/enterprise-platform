@@ -1,5 +1,5 @@
-import { DesktopChat } from '@enterprise-platform/feature-chat';
 import { ConnectChatTabRegistrar } from '@enterprise-platform/feature-connect';
+import { DesktopChatClient } from './desktop-chat-client';
 
 export const metadata = { title: 'Chat · SVN ERP' };
 
@@ -21,7 +21,7 @@ export default async function DesktopChatPage({
   // ERP Connect: khách của mình trong danh sách chat + nút "Mời khách" (và tab Khách hàng nếu có quyền), như khung chat của web.
   return (
     <>
-      <DesktopChat search={search ? `?${search}` : ''} />
+      <DesktopChatClient search={search ? `?${search}` : ''} />
       <ConnectChatTabRegistrar />
     </>
   );

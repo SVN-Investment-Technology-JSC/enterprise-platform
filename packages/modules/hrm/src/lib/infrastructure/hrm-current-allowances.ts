@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { candidatesOnDate, resolvePayLines } from '../domain/pay-policy.js';
 import { buildSalaryAllowances } from '../domain/salary-table.js';
 import { loadPayFactsForEmployees } from './hrm-pay-policies.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 type Queryable = Pick<PoolClient, 'query'>;
 
@@ -17,8 +18,7 @@ export async function loadCurrentAllowances(
   date: string,
   baseSalary: number | null,
 ): Promise<{ allowances: HrmDecisionCurrentAllowance[]; items: { id: string; name: string }[] }> {
-  const ready = await db.query(`SELECT to_regclass('hrm_schema.pay_policy_assignments') IS NOT NULL AS ready`);
-  if (ready.rows[0]?.ready !== true) return { allowances: [], items: [] };
+  if (!(await schemaReady(db, `SELECT to_regclass('hrm_schema.pay_policy_assignments') IS NOT NULL AS ready`))) return { allowances: [], items: [] };
   const { facts, items, personalPolicyIds } = await loadPayFactsForEmployees(db, tenantId, [employeeId], date);
   const own = facts.get(employeeId);
   const defs = new Map(items.map((item) => [item.id, item]));

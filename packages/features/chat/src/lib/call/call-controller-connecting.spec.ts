@@ -432,6 +432,28 @@ describe('Mốc đo đạc của web (createCallTelemetry)', () => {
     expect(sent).toHaveLength(3);
   });
 
+  it('mốc micro/tiếng mới: mỗi mốc một lần mỗi cuộc; audio_heard gửi ngay (kèm các mốc đang chờ, đúng thứ tự)', () => {
+    const { t, sent } = telemetry();
+    for (const stage of ['mic_opening', 'mic_published', 'mic_failed', 'remote_mic'] as const) {
+      t.mark('c3', stage, stage === 'mic_published' ? 'ms=420' : undefined);
+      t.mark('c3', stage, 'lần 2');
+    }
+    expect(sent).toHaveLength(0);
+    t.mark('c3', 'audio_heard');
+    t.mark('c3', 'audio_heard');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.body.events.map((event) => [event.stage, event.detail])).toEqual([
+      ['mic_opening', undefined],
+      ['mic_published', 'ms=420'],
+      ['mic_failed', undefined],
+      ['remote_mic', undefined],
+      ['audio_heard', undefined],
+    ]);
+    // Cuộc khác thì ghi lại từ đầu.
+    t.mark('c4', 'audio_heard');
+    expect(sent).toHaveLength(2);
+  });
+
   it('nhiều hơn 20 mốc thì chia nhiều lượt; flush(true) khi trang đóng dùng keepalive', () => {
     const { t, sent } = telemetry();
     for (let i = 0; i < 25; i += 1) t.mark('c2', 'reconnecting', `lần ${i}`);

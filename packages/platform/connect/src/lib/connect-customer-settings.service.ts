@@ -116,8 +116,10 @@ export class ConnectCustomerSettingsService {
         ORDER BY m.seq DESC LIMIT $4`,
       [access.conversation.id, p.accountId, cutoff, max + 1],
     )).rows;
+    // Giải mã trước khi dựng PDF (nội dung xuất ra là bản rõ, như cũ).
+    const opened = await store.openMessageRows(db, rows);
     const truncated = rows.length > max;
-    const ordered = rows.slice(0, max).reverse();
+    const ordered = opened.slice(0, max).reverse();
     const files = new Map<string, string[]>();
     for (const [messageId, list] of await store.attachmentsOfMessages(db, ordered.filter((r) => !r.deleted_at).map((r) => r.id))) files.set(messageId, list.map((file) => file.fileName));
     const [view] = await this.chat.conversationViews(p.tenantId, viewer, [access.conversation.id]);
@@ -155,7 +157,7 @@ export class ConnectCustomerSettingsService {
          ${from} WHERE ${where} ORDER BY m.created_at DESC, a.id DESC LIMIT $3`,
       [p.accountId, cutoff, limit + 1],
     )).rows;
-    const page = rows.slice(0, limit);
+    const page = await store.openAttachmentRows(db, rows.slice(0, limit));
     const views = await this.chat.conversationViews(p.tenantId, viewer, [...new Set(page.map((row) => row.conversation_id))]);
     const tenantName = await this.chat.tenantDisplayName(p.tenantId);
     const titles = new Map(views.map((view) => [view.id, view.alias || (view.isMainChannel ? tenantName : view.title) || tenantName]));

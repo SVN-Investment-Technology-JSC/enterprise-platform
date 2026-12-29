@@ -1,7 +1,7 @@
 'use client';
 
 import { ChevronDown, Film, X } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import styles from './chat.module.scss';
 import info from './group-info.module.scss';
 
@@ -132,13 +132,15 @@ export function ChatInfoNotice({ children, alert }: { readonly children: ReactNo
 }
 
 /** Dòng có biểu tượng (tệp, liên kết, mục mở hộp thoại...): là nút khi có `onClick`, liên kết khi có `href`. */
-export function ChatInfoRow({ icon, title, meta, trailing, href, onClick }: {
+export function ChatInfoRow({ icon, title, meta, trailing, href, onClick, onContextMenu }: {
   readonly icon?: ReactNode;
   readonly title: ReactNode;
   readonly meta?: ReactNode;
   readonly trailing?: ReactNode;
   readonly href?: string;
   readonly onClick?: () => void;
+  /** Menu chuột phải của dòng (ví dụ "Xem tin nhắn gốc" ở tệp/link đã chia sẻ). */
+  readonly onContextMenu?: (event: ReactMouseEvent<Element>) => void;
 }) {
   const body = (
     <>
@@ -156,19 +158,19 @@ export function ChatInfoRow({ icon, title, meta, trailing, href, onClick }: {
   );
   if (href) {
     return (
-      <a className={styles.sharedRow} href={href} target="_blank" rel="noopener noreferrer">
+      <a className={styles.sharedRow} href={href} target="_blank" rel="noopener noreferrer" onContextMenu={onContextMenu}>
         {body}
       </a>
     );
   }
   if (onClick) {
     return (
-      <button type="button" className={styles.sharedRow} onClick={onClick}>
+      <button type="button" className={styles.sharedRow} onClick={onClick} onContextMenu={onContextMenu}>
         {body}
       </button>
     );
   }
-  return <div className={styles.sharedRow}>{body}</div>;
+  return <div className={styles.sharedRow} onContextMenu={onContextMenu}>{body}</div>;
 }
 
 export function ChatInfoList({ children }: { readonly children: ReactNode }) {
@@ -180,9 +182,15 @@ export function ChatInfoMediaGrid({ children }: { readonly children: ReactNode }
   return <div className={styles.mediaGrid}>{children}</div>;
 }
 
-export function ChatInfoMediaCell({ label, url, video, onClick }: { readonly label: string; readonly url?: string; readonly video?: boolean; readonly onClick: () => void }) {
+export function ChatInfoMediaCell({ label, url, video, onClick, onContextMenu }: {
+  readonly label: string;
+  readonly url?: string;
+  readonly video?: boolean;
+  readonly onClick: () => void;
+  readonly onContextMenu?: (event: ReactMouseEvent<Element>) => void;
+}) {
   return (
-    <button type="button" className={styles.mediaCell} onClick={onClick} aria-label={label} title={label}>
+    <button type="button" className={styles.mediaCell} onClick={onClick} onContextMenu={onContextMenu} aria-label={label} title={label}>
       {video ? <span className={styles.mediaVideo} aria-hidden="true"><Film /></span> : url ? <img src={url} alt="" loading="lazy" draggable={false} /> : null}
     </button>
   );

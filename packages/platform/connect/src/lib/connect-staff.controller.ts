@@ -1,4 +1,4 @@
-import type { ReactChatMessageRequest, SendChatMessageRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
+import type { ReactChatMessageRequest, SendChatMessageRequest, UpdateChatLocationRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
 import type { CreateChatPollRequest, SaveChatNoteRequest, UpdateChatGroupSettingsRequest } from '@enterprise-platform/contracts-chat';
 import type { ConnectScopeSettings, CreateCustomerBody, CreateInvitationBody, InviteColleaguesBody, QuickInviteBody, ShareCustomerBody, UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
 import { TenantCoreAccess } from '@enterprise-platform/platform-identity';
@@ -162,6 +162,13 @@ export class ConnectStaffController {
     return chat.markRead(tenantId, viewer, id);
   }
 
+  /** "Nhận" yêu cầu "Thêm người" của khách (nhóm chưa có người phụ trách): người giữ Hộp thư chung vào nhóm. */
+  @Post('chat/conversations/:id/add-request/take')
+  @HttpCode(200)
+  async takeAddRequest(@Req() request: Request, @Param('id') id: string) {
+    return this.staff.takeAddPeopleRequest(await this.writer(request), id);
+  }
+
   @Patch('chat/conversations/:id')
   async updateConversation(@Req() request: Request, @Param('id') id: string, @Body() body: UpdateConnectConversationRequest) {
     const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
@@ -226,6 +233,55 @@ export class ConnectStaffController {
   async react(@Req() request: Request, @Param('id') id: string, @Body() body: ReactChatMessageRequest) {
     const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
     return chat.react(tenantId, viewer, id, body?.reaction ?? null);
+  }
+
+  /** Vị trí trực tiếp (mirror chat nội bộ): người gửi báo vị trí mới, dừng chia sẻ, xem hành trình. Phạm vi như mọi đường đọc của hội thoại. */
+  @Post('chat/conversations/:id/messages/:messageId/location')
+  @HttpCode(200)
+  async updateLocation(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string, @Body() body: UpdateChatLocationRequest) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.locations.update(tenantId, viewer, id, messageId, body);
+  }
+
+  @Post('chat/conversations/:id/messages/:messageId/location/stop')
+  @HttpCode(200)
+  async stopLocation(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.locations.stop(tenantId, viewer, id, messageId);
+  }
+
+  @Get('chat/conversations/:id/messages/:messageId/location/trail')
+  @Header('Cache-Control', NO_STORE)
+  async locationTrail(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.reader(request));
+    return chat.locations.trail(tenantId, viewer, id, messageId);
+  }
+
+  /** Nhắc hẹn (mirror chat nội bộ `/api/platform/v1/chat/reminders`): "Nhắc tôi" hoặc "Cả cuộc" (`audience: 'ALL'`, khách cũng nhận). Phạm vi như mọi đường đọc của hội thoại. */
+  @Get('chat/reminders/conversations/:conversationId')
+  @Header('Cache-Control', NO_STORE)
+  async reminders(@Req() request: Request, @Param('conversationId') conversationId: string) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.reader(request));
+    return chat.reminders.list(tenantId, viewer, conversationId);
+  }
+
+  @Post('chat/reminders/conversations/:conversationId')
+  async createReminder(@Req() request: Request, @Param('conversationId') conversationId: string, @Body() body: unknown) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.reminders.create(tenantId, viewer, conversationId, body);
+  }
+
+  @Patch('chat/reminders/:reminderId')
+  async updateReminder(@Req() request: Request, @Param('reminderId') reminderId: string, @Body() body: unknown) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.reminders.update(tenantId, viewer, reminderId, body);
+  }
+
+  @Delete('chat/reminders/:reminderId')
+  @HttpCode(204)
+  async removeReminder(@Req() request: Request, @Param('reminderId') reminderId: string): Promise<void> {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    await chat.reminders.remove(tenantId, viewer, reminderId);
   }
 
   @Put('chat/messages/:id/pin')

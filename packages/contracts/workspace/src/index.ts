@@ -12,3 +12,4 @@ export * from './lib/report-fields.js';
 export * from './lib/custom-report-blocks.js';
 export * from './lib/workspace-data-scope.js';
 export * from './lib/search-match.js';
+export * from './lib/project-tab-config.js';

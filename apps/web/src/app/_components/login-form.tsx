@@ -111,9 +111,9 @@ interface LoginFormProps {
  * Trang được phép quay lại sau khi đăng nhập (đường dẫn cùng nguồn, không nhận địa chỉ ngoài hay trang khác): trang liên kết trợ lý,
  * trang chat của trợ lý (`/desktop/chat`), trang họp bằng link (`/meet/<mã>`), trang xử lý một hồ sơ của trợ lý ở app của module Quy trình
  * (`/modules/procedure/desktop/xu-ly/<id hồ sơ>`) và trang chi tiết một công việc ở app của module Dự án & Công việc
- * (`/modules/workspace/desktop/cong-viec/<id công việc>`).
+ * (`/modules/workspace/desktop/cong-viec/<id công việc>`), trang nhận lời mời ERP Connect bằng tài khoản ERP (`/connect/nhan-loi-moi`; lời mời giữ ở sessionStorage).
  */
-const NEXT_PAGES: readonly RegExp[] = [/^\/meet\/[A-Za-z0-9][A-Za-z0-9_-]{5,39}\/?$/, /^\/account\/desktop-assistant(?:\?.*)?$/, /^\/desktop\/chat(?:\?.*)?$/, /^\/modules\/procedure\/desktop\/xu-ly\/[0-9a-f-]{36}(?:\?.*)?$/i, /^\/modules\/workspace\/desktop\/cong-viec\/[0-9a-f-]{36}(?:\?.*)?$/i];
+const NEXT_PAGES: readonly RegExp[] = [/^\/connect\/nhan-loi-moi\/?$/, /^\/meet\/[A-Za-z0-9][A-Za-z0-9_-]{5,39}\/?$/, /^\/account\/desktop-assistant(?:\?.*)?$/, /^\/desktop\/chat(?:\?.*)?$/, /^\/modules\/procedure\/desktop\/xu-ly\/[0-9a-f-]{36}(?:\?.*)?$/i, /^\/modules\/workspace\/desktop\/cong-viec\/[0-9a-f-]{36}(?:\?.*)?$/i];
 
 /**
  * Liên kết Kho NAS (`/modules/shared/nas?share=…&path=…`, dán trong chat): chưa đăng nhập thì đăng nhập xong quay lại đúng liên kết. Đường dẫn tiếng

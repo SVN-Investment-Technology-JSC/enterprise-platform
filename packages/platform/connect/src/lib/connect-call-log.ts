@@ -3,6 +3,7 @@ import type { ConnectCallLogItem, ConnectCallLogOutcome } from '@enterprise-plat
 import { CONNECT_SOURCE } from '@enterprise-platform/contracts-connect';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import type { ConnectCallEndedPayload } from '@enterprise-platform/contracts-realtime';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /**
  * LỊCH SỬ GỌI vào hồ sơ khách (mẫu màn 13: "Lịch sử gọi được lưu vào hồ sơ khách hàng ERP"): worker ghi MỘT dòng `connect_schema.call_logs` cho mỗi cuộc gọi Connect
@@ -83,8 +84,7 @@ export async function recordConnectCallLog(
   call: ConnectCallEndedPayload,
   input: { readonly messageId: string | null; readonly durationSeconds: number; readonly assignedUserId: string | null },
 ): Promise<boolean> {
-  const ready = (await db.query<{ ready: boolean }>(`SELECT to_regclass('connect_schema.call_logs') IS NOT NULL AS ready`)).rows[0]?.ready === true;
-  if (!ready) return false;
+  if (!(await schemaReady(db, `SELECT to_regclass('connect_schema.call_logs') IS NOT NULL AS ready`))) return false;
   const outcome = callLogOutcome(call);
   const customerIds = [...new Set([call.customerId, ...(call.customerIds ?? []), ...call.participants.filter((p) => p.type === 'customer').map((p) => p.id)].map((id) => id.toLowerCase()))];
   // Nhân viên đã gọi hoặc đã nghe: người gọi là nhân viên, và nhân viên có trong thẻ mà không phải chỉ "nhỡ".

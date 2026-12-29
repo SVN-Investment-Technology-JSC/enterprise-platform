@@ -17,6 +17,11 @@ export interface ScopeActor {
    * được giao đích danh hoặc đơn vị mình được giao). Không thấy khách theo mức chia sẻ "Toàn công ty"/"Phòng ban" và không thấy Chờ nhận.
    */
   readonly personalOnly?: boolean;
+  /**
+   * Số hiệu quyền (`authorizationRevision`) của lượt kiểm quyền vừa xong. Có thì phạm vi đã tính được giữ theo số hiệu này:
+   * đổi vai trò, quyền hay phạm vi xem theo nhánh làm số hiệu đổi nên phạm vi được tính lại ngay.
+   */
+  readonly revision?: string;
 }
 
 export interface ScopeContext extends ScopeActor {
@@ -70,8 +75,26 @@ const OWNER_SQL = (alias: string) => `(SELECT dc.assigned_user_id FROM connect_s
  * (hoặc nằm trong nhánh mình được cấp phạm vi xem).
  * Áp ở MÁY CHỦ cho mọi đường đọc: danh sách, tìm kiếm, mở theo id, chọn khách vào nhóm. Chỉ nội bộ nhân viên; khách không bao giờ thấy phạm vi này.
  */
+/** Thời gian giữ phạm vi đã tính của một nhân viên (đơn vị của mình, nhánh dưới, phạm vi được cấp). */
+export const SCOPE_CONTEXT_TTL_MS = 15_000;
+
+type ScopeParts = Pick<ScopeContext, 'unitChain' | 'branchUserIds'>;
+
 export class ConnectScope {
-  constructor(private readonly databases: ConnectDatabases) {}
+  /**
+   * Phần tính từ sơ đồ tổ chức và phạm vi được cấp, theo (tenant, người, chỉ-khách-của-mình, số hiệu quyền). Mỗi lần tính tốn
+   * 4–6 truy vấn (2 truy vấn đệ quy); danh sách chat, hộp thư, số đếm và khung chat của cùng một người gọi liên tục.
+   * Chỉ giữ khi người gọi mang số hiệu quyền (`ScopeActor.revision`, có sẵn trên principal đã giải quyền). Đổi vai trò/quyền/
+   * phạm vi cấp: số hiệu quyền đổi nên tính lại ngay. Đổi sơ đồ tổ chức (đơn vị, phân công): có hiệu lực sau tối đa
+   * {@link SCOPE_CONTEXT_TTL_MS}. Lỗi không được giữ.
+   */
+  private readonly parts = new Map<string, { at: number; value: Promise<ScopeParts> }>();
+
+  constructor(
+    private readonly databases: ConnectDatabases,
+    private readonly ttlMs = SCOPE_CONTEXT_TTL_MS,
+    private readonly now: () => number = Date.now,
+  ) {}
 
   async settings(db: Db): Promise<ConnectScopeSettings> {
     const row = await settingsRow(db);
@@ -89,6 +112,22 @@ export class ConnectScope {
 
   async context(tenantId: string, actor: ScopeActor): Promise<ScopeContext> {
     if (actor.viewAll) return { ...actor, unitChain: [], branchUserIds: [] };
+    // Không có số hiệu quyền thì không giữ gì (không chứng minh được phạm vi cấp chưa đổi): tính thẳng như trước.
+    if (actor.revision === undefined) return { ...actor, ...(await this.computeParts(tenantId, actor)) };
+    const key = `${tenantId}:${actor.userId}:${actor.personalOnly ? 'personal' : 'full'}:${actor.revision}`;
+    const cached = this.parts.get(key);
+    if (cached && this.now() - cached.at < this.ttlMs) return { ...actor, ...(await cached.value) };
+    const value = this.computeParts(tenantId, actor);
+    const entry = { at: this.now(), value };
+    if (this.parts.size >= 2000 && !this.parts.has(key)) this.parts.delete(this.parts.keys().next().value as string);
+    this.parts.set(key, entry);
+    value.catch(() => {
+      if (this.parts.get(key) === entry) this.parts.delete(key);
+    });
+    return { ...actor, ...(await value) };
+  }
+
+  private async computeParts(tenantId: string, actor: ScopeActor): Promise<ScopeParts> {
     const db = await this.databases.pool(tenantId);
     const direct = await db.query<{ id: string }>(
       `SELECT DISTINCT pos.parent_id AS id
@@ -111,7 +150,7 @@ export class ConnectScope {
         [own],
       )).rows.map((row) => row.id);
       // Chỉ có quyền mời: không cần nhánh dưới (khách mức "Phòng ban" không thuộc phạm vi của họ).
-      if (actor.personalOnly) return { ...actor, unitChain, branchUserIds: [] };
+      if (actor.personalOnly) return { unitChain, branchUserIds: [] };
       const down = (await db.query<{ id: string }>(
         `WITH RECURSIVE tree AS (
            SELECT n.id FROM core_schema.organization_nodes n WHERE n.id = ANY($1::uuid[]) AND n.category = 'unit' AND n.deleted_at IS NULL
@@ -122,10 +161,10 @@ export class ConnectScope {
       )).rows.map((row) => row.id);
       branchUserIds = (await membersOfUnits(db, down)).userIds;
     }
-    if (actor.personalOnly) return { ...actor, unitChain, branchUserIds };
+    if (actor.personalOnly) return { unitChain, branchUserIds };
     const granted = await resolveDataScope(db, actor.userId, CONNECT_DATA_SCOPE_AREA);
     if (granted) branchUserIds = [...new Set([...branchUserIds, ...granted.userIds])];
-    return { ...actor, unitChain, branchUserIds };
+    return { unitChain, branchUserIds };
   }
 
   /**

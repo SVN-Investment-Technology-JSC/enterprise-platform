@@ -1,13 +1,32 @@
-import type { DirectoryOrgNode, ProjectStatus, ProjectSummary } from '@enterprise-platform/contracts-workspace';
+import {
+  MAX_CUSTOM_PROJECT_TABS,
+  MAX_CUSTOM_TAB_NAME,
+  PROJECT_TAB_ROLES,
+  PROJECT_TAB_STATUSES,
+  isProjectTabRole as isRole,
+  isProjectTabStatus as isStatus,
+  parseProjectTabConfig,
+  type DirectoryOrgNode,
+  type ProjectStatus,
+  type ProjectSummary,
+  type ProjectTabConfig,
+  type ProjectTabCustom,
+  type ProjectTabRole,
+  type ProjectTabStatus,
+} from '@enterprise-platform/contracts-workspace';
 import { withDescendantUnits } from './org-units';
 import {
   compactGroups,
   matchesGroups,
-  parseConditionGroups,
   sameGroups,
   validateConditionGroups,
   type ProjectTabConditionGroups,
 } from './project-tab-conditions';
+
+// Vai trò, trạng thái, dạng cấu hình và cách đọc cấu hình lưu nằm ở hợp đồng chung (server kiểm cùng một cách trước khi lưu,
+// mobile đọc cùng dạng); xuất lại ở đây để các nơi đang dùng giữ nguyên đường import.
+export { MAX_CUSTOM_PROJECT_TABS, MAX_CUSTOM_TAB_NAME, PROJECT_TAB_ROLES, PROJECT_TAB_STATUSES, parseProjectTabConfig };
+export type { ProjectTabConfig, ProjectTabCustom, ProjectTabRole, ProjectTabStatus };
 
 /**
  * Các tab của trang Danh sách dự án: mỗi tab là một cặp (vai trò của người đang xem) x (nhóm trạng thái).
@@ -24,24 +43,18 @@ import {
 
 /* ------------------------------------------------------------------ Định nghĩa */
 
-/**
- * Vai trò của người xem trong dự án:
+/*
+ * Vai trò của người xem trong dự án (`ProjectTabRole`):
  *  - `any`: không xét;
  *  - `manage` (Bạn quản trị): chủ nhiệm dự án, hoặc vai có quyền cập nhật toàn bộ / quản lý thành viên;
  *  - `do` (Bạn thực hiện): thành viên thực hiện, hoặc đang có việc còn mở được giao trong dự án;
  *  - `follow` (Bạn theo dõi): vai chỉ xem;
  *  - `dept` (Phòng ban bạn): dự án do đơn vị của người xem (hoặc đơn vị con) phụ trách;
  *  - `pending` (Chờ bạn thực hiện): dự án có việc được giao cho người xem mà chưa bắt đầu.
+ *
+ * Nhóm trạng thái (`ProjectTabStatus`): `any` mọi dự án; `open` (Đang làm) mọi dự án chưa lưu trữ, như tab "Đang làm" từ
+ * trước tới nay; `archived` (Lưu trữ) dự án đã lưu trữ; còn lại là đúng một trạng thái của dự án.
  */
-export const PROJECT_TAB_ROLES = ['any', 'manage', 'do', 'follow', 'dept', 'pending'] as const;
-export type ProjectTabRole = (typeof PROJECT_TAB_ROLES)[number];
-
-/**
- * Nhóm trạng thái: `any` mọi dự án; `open` (Đang làm) mọi dự án chưa lưu trữ, như tab "Đang làm" từ trước tới nay;
- * `archived` (Lưu trữ) dự án đã lưu trữ; còn lại là đúng một trạng thái của dự án.
- */
-export const PROJECT_TAB_STATUSES = ['any', 'open', 'archived', 'planning', 'active', 'on_hold', 'completed', 'cancelled'] as const;
-export type ProjectTabStatus = (typeof PROJECT_TAB_STATUSES)[number];
 
 /** Trạng thái dự án (không kể `any`, `open`, `archived`). */
 const STATUS_ONLY: readonly ProjectStatus[] = ['planning', 'active', 'on_hold', 'completed', 'cancelled'];
@@ -228,6 +241,28 @@ export function matchesProjectTab(project: ProjectSummary, def: ProjectTabDef, c
   return matchesGroups(project, def.groups, { expandUnits: context.expandUnits });
 }
 
+/**
+ * Bản `expandUnits` nhớ kết quả theo bộ phòng ban đã chọn: một lượt lọc / đếm hỏi lại cùng một bộ cho mỗi dự án, mà mỗi lần
+ * tính là duyệt cả cây cơ cấu.
+ */
+function memoContext(context: ProjectTabContext): ProjectTabContext {
+  const expand = context.expandUnits;
+  if (!expand) return context;
+  const cache = new Map<string, ReadonlySet<string>>();
+  return {
+    ...context,
+    expandUnits: (ids) => {
+      const key = ids.join('\u0000');
+      let units = cache.get(key);
+      if (!units) {
+        units = expand(ids);
+        cache.set(key, units);
+      }
+      return units;
+    },
+  };
+}
+
 /** Dữ liệu người xem đã đủ để tính tab với vai trò này chưa (tab `any`, `manage`, `follow` luôn tính được). */
 export function tabReady(role: ProjectTabRole, context: ProjectTabContext): boolean {
   if (role === 'dept') return context.unitIds !== undefined;
@@ -241,13 +276,15 @@ export function filterByProjectTab(
   def: ProjectTabDef,
   context: ProjectTabContext,
 ): readonly ProjectSummary[] {
-  if (def.role === 'any' && def.status === 'any') return projects;
-  return projects.filter((project) => matchesProjectTab(project, def, context));
+  if (def.role === 'any' && def.status === 'any' && !compactGroups(def.groups).length) return projects;
+  const memo = memoContext(context);
+  return projects.filter((project) => matchesProjectTab(project, def, memo));
 }
 
 /**
- * Số dự án của từng tab, trong MỘT lượt trên danh sách (vai trò tính một lần cho mỗi dự án). Tab chưa đủ dữ liệu người xem
- * (xem `tabReady`) không có mặt trong kết quả.
+ * Số dự án của từng tab, trong MỘT lượt trên danh sách (vai trò tính một lần cho mỗi dự án), đúng luật lọc của
+ * `matchesProjectTab`: trạng thái, vai trò và bộ lọc điều kiện của tab tự tạo. Tab chưa đủ dữ liệu người xem (xem
+ * `tabReady`) không có mặt trong kết quả.
  */
 export function countProjectTabs(
   defs: readonly ProjectTabDef[],
@@ -255,12 +292,20 @@ export function countProjectTabs(
   context: ProjectTabContext,
 ): ReadonlyMap<string, number> {
   const counts = new Map<string, number>();
-  const ready = defs.filter((def) => tabReady(def.role, context));
-  for (const def of ready) counts.set(def.id, 0);
+  const memo = memoContext(context);
+  const conditions = { expandUnits: memo.expandUnits };
+  const ready = defs
+    .filter((def) => tabReady(def.role, context))
+    .map((def) => ({ def, groups: compactGroups(def.groups) }));
+  for (const { def } of ready) counts.set(def.id, 0);
   for (const project of projects) {
     const involvement = projectInvolvement(project, context);
-    for (const def of ready) {
-      if (matchesTabStatus(project, def.status) && matchesInvolvement(involvement, def.role)) {
+    for (const { def, groups } of ready) {
+      if (
+        matchesTabStatus(project, def.status) &&
+        matchesInvolvement(involvement, def.role) &&
+        (!groups.length || matchesGroups(project, groups, conditions))
+      ) {
         counts.set(def.id, (counts.get(def.id) ?? 0) + 1);
       }
     }
@@ -299,38 +344,9 @@ export function workLoadByProject(
 
 /* ------------------------------------------------------------------ Cấu hình của người dùng */
 
-/** Tab người dùng tự tạo: tên, vai trò, trạng thái, bộ lọc điều kiện. */
-export interface ProjectTabCustom {
-  readonly id: string;
-  readonly name: string;
-  readonly role: ProjectTabRole;
-  readonly status: ProjectTabStatus;
-  readonly groups?: ProjectTabConditionGroups;
-}
-
-/**
- * Cấu hình tab của một người dùng:
- *  - `order`: thứ tự mọi tab (cả đang tắt), để bật lại tab nằm đúng chỗ cũ;
- *  - `enabled`: các tab đang hiện;
- *  - `known`: các tab có sẵn tại thời điểm lưu. Tab có sẵn mới thêm sau này (không có trong `known`) được hệ thống tự thêm
- *    vào cuối theo mặc định của nó, không đè lên lựa chọn đã có của người dùng với các tab cũ.
- */
-export interface ProjectTabConfig {
-  readonly order: readonly string[];
-  readonly enabled: readonly string[];
-  readonly known: readonly string[];
-  readonly custom: readonly ProjectTabCustom[];
-}
-
-export const MAX_CUSTOM_PROJECT_TABS = 20;
-export const MAX_CUSTOM_TAB_NAME = 40;
-
 export interface ResolvedProjectTab extends ProjectTabDef {
   readonly enabled: boolean;
 }
-
-const isRole = (value: unknown): value is ProjectTabRole => PROJECT_TAB_ROLES.includes(value as ProjectTabRole);
-const isStatus = (value: unknown): value is ProjectTabStatus => PROJECT_TAB_STATUSES.includes(value as ProjectTabStatus);
 
 function customDef(entry: ProjectTabCustom): ProjectTabDef {
   const groups = compactGroups(entry.groups);
@@ -472,12 +488,21 @@ export function newCustomTabId(tabs: readonly ResolvedProjectTab[], seed = Date.
   return id;
 }
 
-/** Thêm tab tự tạo vào cuối danh sách, đang bật. Dữ liệu phải qua `validateCustomTab` trước. */
+/**
+ * Thêm tab tự tạo và ghim luôn (như 1Office): tab mới đang bật và nằm ngay sau tab đang bật cuối cùng, nên hiện ở cuối
+ * phần tab ghim trên thanh (không lẫn xuống cuối danh sách dài sau mọi tab đang tắt). Dữ liệu phải qua `validateCustomTab`
+ * trước.
+ */
 export function addCustomTab(tabs: readonly ResolvedProjectTab[], input: CustomTabInput, id: string): ResolvedProjectTab[] {
-  return [
-    ...tabs,
-    { ...customDef({ id, name: input.name.trim(), role: input.role, status: input.status, groups: input.groups }), enabled: true },
-  ];
+  const added: ResolvedProjectTab = {
+    ...customDef({ id, name: input.name.trim(), role: input.role, status: input.status, groups: input.groups }),
+    enabled: true,
+  };
+  let lastEnabled = -1;
+  tabs.forEach((entry, index) => {
+    if (entry.enabled) lastEnabled = index;
+  });
+  return [...tabs.slice(0, lastEnabled + 1), added, ...tabs.slice(lastEnabled + 1)];
 }
 
 /** Sửa tên, vai trò, trạng thái của tab tự tạo; tab có sẵn không sửa được. */
@@ -511,41 +536,4 @@ export function sameTabs(left: readonly ResolvedProjectTab[], right: readonly Re
       );
     })
   );
-}
-
-/** Đọc cấu hình từ dữ liệu lưu (JSON bất kỳ); hỏng hoặc không đúng dạng thì `undefined` (dùng mặc định). */
-export function parseProjectTabConfig(raw: unknown): ProjectTabConfig | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const value = raw as Record<string, unknown>;
-  const strings = (input: unknown): string[] =>
-    Array.isArray(input) ? input.filter((entry): entry is string => typeof entry === 'string') : [];
-  if (!Array.isArray(value['order']) || !Array.isArray(value['enabled'])) return undefined;
-  const custom: ProjectTabCustom[] = [];
-  if (Array.isArray(value['custom'])) {
-    for (const entry of value['custom']) {
-      if (!entry || typeof entry !== 'object') continue;
-      const item = entry as Record<string, unknown>;
-      if (
-        typeof item['id'] === 'string' &&
-        typeof item['name'] === 'string' &&
-        isRole(item['role']) &&
-        isStatus(item['status'])
-      ) {
-        const groups = parseConditionGroups(item['groups']);
-        custom.push({
-          id: item['id'],
-          name: item['name'].slice(0, MAX_CUSTOM_TAB_NAME),
-          role: item['role'],
-          status: item['status'],
-          ...(groups.length ? { groups } : {}),
-        });
-      }
-    }
-  }
-  return {
-    order: strings(value['order']),
-    enabled: strings(value['enabled']),
-    known: strings(value['known']),
-    custom: custom.slice(0, MAX_CUSTOM_PROJECT_TABS),
-  };
 }

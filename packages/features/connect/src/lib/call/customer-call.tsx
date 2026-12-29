@@ -2,8 +2,13 @@
 
 import { CALL_INCOMING_EVENT, CALL_STATE_EVENT, type CallIncoming, type CallState, type RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import { createLiveKitCallRoom, prewarmLiveKit, type AttachableTrack } from '@enterprise-platform/feature-chat/call-room';
+import { PEER_AUDIO_WAITING_TEXT, peerAudioLine } from '@enterprise-platform/feature-chat/call-peer-audio';
+import { createCallTelemetry, type CallTelemetry } from '@enterprise-platform/feature-chat/call-telemetry';
+import { DeviceMenuButton } from '@enterprise-platform/feature-chat/call-device-menu';
+import { canShareScreen } from '@enterprise-platform/feature-chat/call-media';
+import { getDesktopHost } from '@enterprise-platform/shared-ui';
 import type { ConnectCallCandidate, ConnectCallCandidates } from '@enterprise-platform/contracts-connect';
-import { Check, Mic, MicOff, Phone, PhoneOff, UserPlus, Users, Video, VideoOff, Volume2, VolumeX, Wifi, X } from 'lucide-react';
+import { Check, Mic, MicOff, MonitorOff, MonitorUp, Phone, PhoneOff, Settings, UserPlus, Users, Video, VideoOff, Volume2, VolumeX, Wifi, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { customerCallApi, type CustomerCallApi } from './customer-call-api';
@@ -34,14 +39,48 @@ export function useCustomerCall(): CustomerCallContextValue | null {
  * ở phòng riêng của khách trong tenant cá nhân. `registerSlot=false`: KHÔNG đăng ký nút gọi toàn cục (`call-slot`) để không đè nút gọi của khu doanh nghiệp đang mở
  * cùng trang; khung chat cá nhân gọi thẳng qua `useCustomerCall().controller.start`.
  */
-export function CustomerCallProvider({ me, children, api = customerCallApi, token, registerSlot = true }: {
+/**
+ * `events`: nguồn sự kiện cuộc gọi THAY cho socket khách (cầu nối tài khoản ERP: socket chung của trang ERP nhận bản bọc `connect.partner.call`, đã lọc đúng khách). Có
+ * `events` thì không mở socket khách nào; trả hàm gỡ.
+ */
+export type CustomerCallEvents = (handlers: {
+  readonly incoming: (incoming: CallIncoming) => void;
+  readonly state: (call: CallState) => void;
+  /** Nguồn sự kiện vừa nối lại sau khi rớt: nhặt chuông đã lỡ, gửi nhịp tim ngay nếu đang gọi. */
+  readonly reconnected?: () => void;
+}) => () => void;
+
+/** Đo đạc như cuộc gọi nội bộ (`POST .../calls/:id/events` của đúng cổng: khách, cá nhân, cầu nối); cổng không có `events` thì không đo. */
+function customerTelemetry(api: CustomerCallApi): { telemetry?: CallTelemetry } {
+  const send = api.events?.bind(api);
+  if (!send) return {};
+  let inAssistant = false;
+  try {
+    inAssistant = Boolean(getDesktopHost());
+  } catch {
+    inAssistant = false;
+  }
+  return {
+    telemetry: createCallTelemetry({
+      send,
+      platform: inAssistant ? 'desktop' : 'web',
+      ...(process.env.NEXT_PUBLIC_BUILD_ID ? { appVersion: `web-${process.env.NEXT_PUBLIC_BUILD_ID}` } : {}),
+    }),
+  };
+}
+
+export function CustomerCallProvider({ me, children, api = customerCallApi, token, registerSlot = true, events }: {
   readonly me?: string;
   readonly children?: ReactNode;
   readonly api?: CustomerCallApi;
   readonly token?: () => string | null | undefined;
   readonly registerSlot?: boolean;
+  readonly events?: CustomerCallEvents;
 }) {
-  const controller = useMemo(() => new CustomerCallController({ ...(me ? { me } : {}), api, createRoom: createLiveKitCallRoom, prewarm: prewarmLiveKit }), [me, api]);
+  const controller = useMemo(
+    () => new CustomerCallController({ ...(me ? { me } : {}), api, createRoom: createLiveKitCallRoom, prewarm: prewarmLiveKit, ...customerTelemetry(api) }),
+    [me, api],
+  );
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   const [enabled, setEnabled] = useState(false);
   // Hỏi máy chủ có bật gọi không. Chưa vào doanh nghiệp nào (401) hay doanh nghiệp tắt gọi thì hỏi lại mỗi 30 giây khi trang hiện (khách vừa vào / đổi doanh nghiệp).
@@ -82,35 +121,57 @@ export function CustomerCallProvider({ me, children, api = customerCallApi, toke
   useEffect(() => {
     if (!enabled) return;
     let socket: Socket | undefined;
+    let off: (() => void) | undefined;
     const data = <T,>(raw: unknown): T | null => {
       const envelope = raw as RealtimeEventEnvelope<T> | null;
       return envelope && typeof envelope === 'object' && 'data' in envelope ? (envelope.data as T) : null;
     };
-    try {
-      // Vùng cá nhân: xác thực socket bằng thẻ cá nhân (`auth.token`), không gửi cookie doanh nghiệp; hàm `auth` lấy thẻ mới mỗi lần nối lại. Doanh nghiệp: cookie `ep_connect` như cũ.
-      socket = token
-        ? io('/', { path: '/realtime/socket.io', transports: ['websocket'], withCredentials: false, auth: (cb: (data: { token: string }) => void) => cb({ token: token() ?? '' }) })
-        : io('/', { path: '/realtime/socket.io', transports: ['websocket'], withCredentials: true });
-      socket.on(CALL_INCOMING_EVENT, (raw: unknown) => {
-        const incoming = data<CallIncoming>(raw);
-        if (incoming?.call) controller.onIncoming(incoming);
+    if (events) {
+      off = events({
+        incoming: (incoming) => {
+          if (incoming?.call) controller.onIncoming(incoming);
+        },
+        state: (call) => {
+          if (call?.callId) controller.applyState(call);
+        },
+        reconnected: () => {
+          void controller.pickup();
+          void controller.resync();
+        },
       });
-      socket.on(CALL_STATE_EVENT, (raw: unknown) => {
-        const call = data<CallState>(raw);
-        if (call?.callId) controller.applyState(call);
-      });
-      // Mã khách của phiên (cần cho cuộc gọi nhóm có nhiều khách): socket khách báo ngay khi vào phòng riêng.
-      socket.on('session.ready', (raw: unknown) => {
-        const info = raw as { userId?: unknown; customer?: unknown } | null;
-        if (info && info.customer === true && typeof info.userId === 'string') controller.setMe(info.userId);
-      });
-      socket.on('connect', () => void controller.pickup());
-    } catch {
-      socket = undefined;
+    } else {
+      try {
+        // Vùng cá nhân: xác thực socket bằng thẻ cá nhân (`auth.token`), không gửi cookie doanh nghiệp; hàm `auth` lấy thẻ mới mỗi lần nối lại. Doanh nghiệp: cookie `ep_connect` như cũ.
+        socket = token
+          ? io('/', { path: '/realtime/socket.io', transports: ['websocket'], withCredentials: false, auth: (cb: (data: { token: string }) => void) => cb({ token: token() ?? '' }) })
+          : io('/', { path: '/realtime/socket.io', transports: ['websocket'], withCredentials: true });
+        socket.on(CALL_INCOMING_EVENT, (raw: unknown) => {
+          const incoming = data<CallIncoming>(raw);
+          if (incoming?.call) controller.onIncoming(incoming);
+        });
+        socket.on(CALL_STATE_EVENT, (raw: unknown) => {
+          const call = data<CallState>(raw);
+          if (call?.callId) controller.applyState(call);
+        });
+        // Mã khách của phiên (cần cho cuộc gọi nhóm có nhiều khách): socket khách báo ngay khi vào phòng riêng.
+        socket.on('session.ready', (raw: unknown) => {
+          const info = raw as { userId?: unknown; customer?: unknown } | null;
+          if (info && info.customer === true && typeof info.userId === 'string') controller.setMe(info.userId);
+        });
+        socket.on('connect', () => {
+          void controller.pickup();
+          // Nối lại giữa cuộc gọi: lấy ngay trạng thái đã lỡ (như cuộc gọi nội bộ).
+          void controller.resync();
+        });
+      } catch {
+        socket = undefined;
+      }
     }
     void controller.pickup();
     const onVisible = () => {
-      if (document.visibilityState === 'visible') void controller.pickup();
+      if (document.visibilityState !== 'visible') return;
+      void controller.pickup();
+      void controller.resync();
     };
     const onLeave = () => controller.onUnload();
     document.addEventListener('visibilitychange', onVisible);
@@ -118,9 +179,10 @@ export function CustomerCallProvider({ me, children, api = customerCallApi, toke
     return () => {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('pagehide', onLeave);
+      off?.();
       socket?.disconnect();
     };
-  }, [controller, enabled, token]);
+  }, [controller, enabled, token, events]);
   useEffect(() => () => controller.dispose(), [controller]);
   // Đang gọi mà đóng tab: trình duyệt hỏi lại (lỡ tay).
   useEffect(() => {
@@ -343,7 +405,10 @@ export function CustomerCallScreen() {
   const phase = snapshot?.phase ?? 'idle';
   useTone(phase === 'incoming' ? 'ring' : phase === 'outgoing' ? 'back' : null);
   useSpeaker(snapshot?.speakerOn ?? true, phase, snapshot?.remote);
-  const clock = useClock(phase === 'active' ? (snapshot?.answeredAt ?? null) : null);
+  // Cuộc 1-1: đồng hồ chỉ chạy khi THẬT SỰ có tiếng (dùng chung luật với cuộc gọi nội bộ); cuộc nhóm: từ lúc nhận máy như cũ.
+  const line = snapshot?.peerAudio ? peerAudioLine(snapshot.peerAudio, (id) => callPersonName(snapshot.call, id, snapshot.remote?.name || 'người bên kia')) : null;
+  const clockFrom = phase !== 'active' ? null : snapshot?.peerAudio ? (line?.clockFrom ?? null) : (snapshot?.answeredAt ?? null);
+  const clock = useClock(clockFrom);
   const network = useNetworkType();
   const [adding, setAdding] = useState<ConnectCallCandidates | null>(null);
   const [canAdd, setCanAdd] = useState(false);
@@ -381,10 +446,18 @@ export function CustomerCallScreen() {
         : phase === 'connecting'
           ? 'Đang kết nối…'
           : phase === 'active'
-            ? s.connection === 'reconnecting' ? 'Đang kết nối lại…' : `Đang gọi… ${clock}`
+            ? s.connection === 'reconnecting'
+              ? 'Đang kết nối lại…'
+              : clockFrom !== null
+                ? `Đang gọi… ${clock}`
+                : (line?.text ?? 'Đang kết nối…')
             : (s.endedText ?? 'Đã kết thúc');
+  const waitingDots = status === PEER_AUDIO_WAITING_TEXT;
   const quality = callQualityText([s.local, ...s.remotes], network);
-  const remoteVideo = s.remotes.length <= 1 ? s.remote?.cameraTrack : undefined;
+  // Có người chia sẻ màn hình: màn hình của họ lên khung chính (cả cuộc nhóm), như cuộc gọi nội bộ.
+  const sharer = s.remotes.find((p) => p.screenOn && p.screenTrack);
+  const remoteVideo = sharer?.screenTrack ?? (s.remotes.length <= 1 ? s.remote?.cameraTrack : undefined);
+  const canShare = canShareScreen();
   const localVideo = s.cameraOn ? s.local?.cameraTrack : undefined;
   const group = s.remotes.length >= 2;
   const avatarName = connect?.group ? (connect.businessName || 'Nhóm') : title.split(' – ')[0] ?? title;
@@ -398,7 +471,14 @@ export function CustomerCallScreen() {
             <Volume2 size={16} aria-hidden="true" /> Bấm để nghe
           </button>
         ) : null}
-        {phase === 'active' && group ? (
+        {s.screenOn && phase === 'active' ? (
+          <p className={styles.sharing} role="status">
+            <MonitorUp size={14} aria-hidden="true" /> Bạn đang chia sẻ màn hình
+          </p>
+        ) : null}
+        {phase === 'active' && sharer?.screenTrack ? (
+          <VideoTrack track={sharer.screenTrack} className={styles.remoteVideo} />
+        ) : phase === 'active' && group ? (
           <ParticipantGrid snapshot={s} />
         ) : phase === 'active' && remoteVideo ? (
           <VideoTrack track={remoteVideo} className={styles.remoteVideo} />
@@ -411,7 +491,25 @@ export function CustomerCallScreen() {
       </div>
       <div className={styles.top}>
         <h3 className={styles.name}>{title}</h3>
-        <p className={styles.status} aria-live="polite">{status}</p>
+        <p className={styles.status} aria-live="polite">
+          {waitingDots ? (
+            <>
+              {status.replace(/…$/, '')}
+              <span className={styles.waitDots} aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
+            </>
+          ) : (
+            status
+          )}
+        </p>
+        {phase === 'active' && line?.note && s.connection !== 'reconnecting' ? (
+          <p className={styles.statusNote} role="status">
+            {line.note}
+          </p>
+        ) : null}
         {phase !== 'incoming' && phase !== 'ended' ? (
           <p className={`${styles.quality} ${weak ? styles.qualityWeak : ''}`}>
             {weak ? <Wifi size={13} aria-hidden="true" /> : null}
@@ -449,6 +547,25 @@ export function CustomerCallScreen() {
               <span className={`${styles.icon} ${s.cameraOn ? styles.iconOn : ''}`}>{s.cameraOn ? <Video aria-hidden="true" /> : <VideoOff aria-hidden="true" />}</span>
               Video
             </button>
+            {canShare ? (
+              <button type="button" className={styles.control} aria-pressed={s.screenOn} disabled={phase !== 'active'} onClick={() => void controller.toggleScreen()}>
+                <span className={`${styles.icon} ${s.screenOn ? styles.iconOn : ''}`}>{s.screenOn ? <MonitorOff aria-hidden="true" /> : <MonitorUp aria-hidden="true" />}</span>
+                {s.screenOn ? 'Dừng chia sẻ' : 'Màn hình'}
+              </button>
+            ) : null}
+            <DeviceMenuButton
+              buttonClassName={styles.control}
+              menuClassName={styles.deviceMenu}
+              devices={s.devices}
+              selected={s.deviceIds}
+              onChoose={(kind, id) => void controller.switchDevice(kind, id)}
+              onOpen={() => void controller.refreshDevices()}
+            >
+              <span className={styles.icon}>
+                <Settings aria-hidden="true" />
+              </span>
+              Thiết bị
+            </DeviceMenuButton>
             {canAdd && controller.canAdd ? (
               <button type="button" className={styles.control} onClick={openAdd}>
                 <span className={styles.icon}>

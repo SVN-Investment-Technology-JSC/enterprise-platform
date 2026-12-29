@@ -38,7 +38,7 @@ describe('thông báo đẩy của chat công việc / trao đổi dự án', ()
     const message = workspacePushMessageFor(payload!, 'Nguyễn Văn An');
     expect(message).toEqual({
       type: 'chat.message',
-      tag: `ep-chat:${MESSAGE}`,
+      tag: `ep-chat-w:${CHANNEL}`,
       title: 'Nguyễn Văn An · CV005 · Báo giá',
       body: 'Anh xem giúp phần báo giá nhé',
       conversationId: CHANNEL,
@@ -73,8 +73,12 @@ describe('thông báo đẩy của chat công việc / trao đổi dự án', ()
   it('tin bị xoá: thông báo thay thế cùng thẻ, không mang tên người gửi hay nội dung', () => {
     const deleted = parseWorkspaceDeletedPayload({ messageId: MESSAGE, threadId: CHANNEL, entityId: WORK_ID, actorUserId: ACTOR, recipientUserIds: [ME, ACTOR] });
     const replacement = workspaceDeletedPushMessageFor(deleted!);
-    expect(replacement).toMatchObject({ type: 'chat.recalled', tag: `ep-chat:${MESSAGE}`, body: '' });
+    expect(replacement).toMatchObject({ type: 'chat.recalled', tag: `ep-chat-w:${CHANNEL}`, body: '' });
     expect(JSON.stringify(replacement)).not.toMatch(/báo giá|Nguyễn/i);
+    // Thẻ theo luồng: tin thường và tin bị xoá cùng thẻ của luồng; cờ "tin mới nhất" đọc được (sự kiện cũ không có).
+    expect(workspacePushMessageFor(parseWorkspacePushPayload(WORKSPACE_CHAT_MESSAGE_CREATED, created())!, 'An').tag).toBe(`ep-chat-w:${CHANNEL}`);
+    expect(parseWorkspaceDeletedPayload({ messageId: MESSAGE, threadId: CHANNEL, actorUserId: ACTOR, latest: false })?.latest).toBe(false);
+    expect(deleted).not.toHaveProperty('latest');
   });
 
   const fakeDb = (subscribers: string[], fullName: string | null = 'Nguyễn Văn An') => ({
@@ -130,7 +134,7 @@ describe('thông báo đẩy của chat công việc / trao đổi dự án', ()
     });
     expect(outcome.sent).toBe(1);
     const [, body] = send.mock.calls[0] as unknown as [unknown, string];
-    expect(JSON.parse(body)).toMatchObject({ type: 'chat.recalled', tag: `ep-chat:${MESSAGE}` });
+    expect(JSON.parse(body)).toMatchObject({ type: 'chat.recalled', tag: `ep-chat-w:${CHANNEL}` });
   });
 });
 

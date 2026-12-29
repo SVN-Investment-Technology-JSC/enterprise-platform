@@ -155,6 +155,8 @@ Xác nhận chức năng: ngày mới có ca vẫn có sự kiện `AUTO` lúc 0
 
 ## 6. Cấu hình Postgres đề xuất (CHƯA áp dụng, chờ chủ sản phẩm duyệt)
 
+29/12/2026: phần lớn mục này đã đưa vào `compose.coolify.yml` (giá trị và lý do ở [toi-uu-ha-tang.md](toi-uu-ha-tang.md)).
+
 Hiện: `shared_buffers` 128 MB (16384 trang), `work_mem` 4 MB, `effective_cache_size` 4 GB, `random_page_cost` 4, `jit` on,
 `max_connections` 300, `shared_preload_libraries` rỗng, `log_min_duration_statement` -1, `track_io_timing` off. Chỉ ~43 kết
 nối thực tế mỗi tenant DB.

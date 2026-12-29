@@ -98,6 +98,16 @@ describe('nhắn riêng từ avatar và tên người gửi', () => {
     expect(open).toHaveBeenCalledTimes(2);
     expect(open).toHaveBeenLastCalledWith(AN);
   });
+  it('nơi dùng tự vẽ ảnh người gửi (khách ERP Connect): nút nhắn riêng giữ đúng ảnh đó', () => {
+    const onOpenDirect = jest.fn();
+    render(
+      <MessageBubble message={message()} me={ME} mine={false} first last showSender nameOf={() => 'Anh Nam'}
+        onReply={jest.fn()} onEdit={jest.fn()} onRecall={jest.fn()} onReact={jest.fn()} onOpenDirect={onOpenDirect} renderAvatar={() => <span data-testid="customer-avatar" />} />,
+    );
+    const avatar = screen.getByTestId('customer-avatar');
+    fireEvent.click(avatar.closest('button') as HTMLElement);
+    expect(onOpenDirect).toHaveBeenCalledWith(AN);
+  });
   it('tin của mình không có nút nhắn riêng; menu chuột phải có đủ thao tác', () => {
     withDirect(message({ senderId: ME }));
     expect(screen.queryByTitle(/Nhắn tin riêng/)).toBeNull();

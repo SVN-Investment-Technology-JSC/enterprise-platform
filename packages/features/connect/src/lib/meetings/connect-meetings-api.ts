@@ -12,9 +12,12 @@ import {
   type ConnectMeetingView,
   type CreateConnectMeetingBody,
   type UpdateConnectMeetingSessionBody,
+  connectPartnerCallRestPath,
+  connectPartnerMeetingJoinPath,
 } from '@enterprise-platform/contracts-connect';
 import { connectCallRestPath, connectMeetingJoinPath, type CallAck, type CallStartResponse, type CallTokenResponse } from '@enterprise-platform/contracts-realtime';
 import { authFetch } from '@enterprise-platform/shared-ui';
+import { currentCustomerApiBridge, customerFetch } from '../connect-api';
 
 /**
  * Cổng API của HỌP ONLINE và LỊCH SỬ GỌI (mẫu màn 13, 14; hợp đồng `contracts-connect/connect-goi-hop.ts`). Khách: `/api/connect/v1/...` (cookie `ep_connect` + `x-connect-csrf`
@@ -51,14 +54,32 @@ async function read<T>(response: Response): Promise<T> {
   return payload as T;
 }
 
+/**
+ * Đường API khách. Trong ERP, khi đang mở hội thoại mình là khách của doanh nghiệp khác (cầu nối tài khoản ERP, `currentCustomerApiBridge`), `customerFetch` tự đổi
+ * sang `partner/<mã-dn>/...` bằng phiên ERP.
+ */
 const customerJson = <T,>(path: string, method = 'GET', body?: unknown) =>
-  fetch(`${CUSTOMER_ROOT}${path}`, {
-    method,
-    credentials: 'same-origin',
-    cache: 'no-store',
-    headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), [CUSTOMER_CSRF_HEADER]: csrf() },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  }).then((r) => read<T>(r));
+  (currentCustomerApiBridge()
+    ? customerFetch(`${CUSTOMER_ROOT}${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+    : fetch(`${CUSTOMER_ROOT}${path}`, {
+        method,
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { ...(body === undefined ? {} : { 'content-type': 'application/json' }), [CUSTOMER_CSRF_HEADER]: csrf() },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
+  ).then((r) => read<T>(r));
+
+/** Đường REST cuộc gọi / phòng họp của khách (realtime-api): trong cầu nối tài khoản ERP thì `connect-partner/<mã-dn>/calls/...` bằng phiên ERP. */
+function callPath(callId: string, action: 'heartbeat' | 'end' | 'token'): string {
+  const bridge = currentCustomerApiBridge();
+  return bridge ? connectPartnerCallRestPath(bridge, callId, action) : connectCallRestPath(callId, action);
+}
+
+function joinPath(meetingId: string): string {
+  const bridge = currentCustomerApiBridge();
+  return bridge ? connectPartnerMeetingJoinPath(bridge, meetingId) : connectMeetingJoinPath(meetingId);
+}
 
 const staffJson = <T,>(path: string, method = 'GET', body?: unknown) =>
   authFetch(`${STAFF_ROOT}${path}`, { method, cache: 'no-store', headers: body === undefined ? {} : { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }).then((r) => read<T>(r));
@@ -86,7 +107,9 @@ export interface CustomerMeetingsApi {
 const UNAVAILABLE = { ok: false as const, error: 'unavailable' as const, message: 'Mạng chập chờn, vui lòng thử lại.' };
 
 async function realtimePost<T>(path: string): Promise<T> {
-  const response = await fetch(path, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: '{}' });
+  // Cầu nối: phiên ERP (cookie + `x-csrf-token`); cổng khách: cookie `ep_connect` + Origin.
+  const init: RequestInit = { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: '{}' };
+  const response = currentCustomerApiBridge() ? await authFetch(path, init) : await fetch(path, { ...init, credentials: 'same-origin' });
   if (response.status === 401) throw new MeetingApiError('Phiên của bạn đã hết hạn, vui lòng tải lại trang.', 401);
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { message?: unknown } | null;
@@ -117,26 +140,27 @@ export const customerMeetingsApi: CustomerMeetingsApi = {
   savePrefs: async (patch) => normalizeConnectCustomerCallPrefs(await customerJson<Record<string, unknown>>('/me/call-prefs', 'PUT', patch)),
   join: async (meetingId) => {
     try {
-      return await realtimePost<CallStartResponse>(connectMeetingJoinPath(meetingId));
+      return await realtimePost<CallStartResponse>(joinPath(meetingId));
     } catch (error) {
       return { ...UNAVAILABLE, message: error instanceof Error && error.message ? error.message : UNAVAILABLE.message };
     }
   },
   heartbeat: async (callId) => {
     try {
-      return await realtimePost<CallAck>(connectCallRestPath(callId, 'heartbeat'));
+      return await realtimePost<CallAck>(callPath(callId, 'heartbeat'));
     } catch (error) {
       return { ...UNAVAILABLE, message: error instanceof Error && error.message ? error.message : UNAVAILABLE.message };
     }
   },
   leave: async (callId) => {
-    await realtimePost<unknown>(connectCallRestPath(callId, 'end')).catch(() => undefined);
+    await realtimePost<unknown>(callPath(callId, 'end')).catch(() => undefined);
   },
-  token: (callId) => realtimePost<CallTokenResponse>(connectCallRestPath(callId, 'token')),
+  token: (callId) => realtimePost<CallTokenResponse>(callPath(callId, 'token')),
   leaveOnUnload(callId) {
     try {
-      const sent = typeof navigator !== 'undefined' && navigator.sendBeacon?.(connectCallRestPath(callId, 'end'), new Blob(['{}'], { type: 'application/json' }));
-      if (!sent) void fetch(connectCallRestPath(callId, 'end'), { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'content-type': 'application/json' }, body: '{}' });
+      const path = callPath(callId, 'end');
+      const sent = typeof navigator !== 'undefined' && navigator.sendBeacon?.(path, new Blob(['{}'], { type: 'application/json' }));
+      if (!sent) void fetch(path, { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'content-type': 'application/json' }, body: '{}' });
     } catch {
       // Máy chủ cho rời sau thời gian chờ nhịp tim.
     }

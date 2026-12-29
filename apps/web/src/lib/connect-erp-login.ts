@@ -19,3 +19,8 @@ export function connectErpLoginUrl(env: NodeJS.ProcessEnv = process.env): string
   }
   return `${origin}/login`;
 }
+
+/** Địa chỉ ERP (chỉ phần origin) cho nút "Vào bằng tài khoản ERP" ở trang mời của cổng khách: cùng nguồn với `connectErpLoginUrl`. */
+export function connectErpOrigin(env: NodeJS.ProcessEnv = process.env): string {
+  return connectErpLoginUrl(env).replace(/\/login$/, '');
+}

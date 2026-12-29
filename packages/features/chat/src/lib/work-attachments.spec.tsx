@@ -22,6 +22,33 @@ describe('WorkMessageAttachments (tệp đính kèm trong chat công việc)', (
     urlOf.mockResolvedValue('https://kho/anh');
   });
 
+  it('"Xem tin nhắn gốc": chuột phải trên ảnh / tệp và ở màn xem ảnh tới đúng tin; tin đang gửi (không mã tin) thì không có', async () => {
+    info.mockImplementation(async (id: string) => (id === 'p' ? file('p', 'application/pdf', 'Báo giá.pdf') : image(id)));
+    const onShow = jest.fn();
+    const { container, unmount } = render(<WorkMessageAttachments documentIds={['x', 'p']} messageId="m-1" onShowMessage={onShow} />);
+    const card = await screen.findByTestId('work-file-card');
+    fireEvent.contextMenu(card, { clientX: 10, clientY: 10 });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Xem tin nhắn gốc/ }));
+    expect(onShow).toHaveBeenLastCalledWith('m-1', 'p');
+    const thumb = await waitFor(() => {
+      const found = container.querySelector('[data-attachment-id="x"]');
+      if (!found?.querySelector('img')) throw new Error('chưa có ảnh');
+      return found as HTMLElement;
+    });
+    fireEvent.contextMenu(thumb, { clientX: 10, clientY: 10 });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Xem tin nhắn gốc/ }));
+    expect(onShow).toHaveBeenLastCalledWith('m-1', 'x');
+    // Màn xem ảnh: nút "Xem tin nhắn gốc" đóng màn xem rồi tới tin.
+    fireEvent.click(thumb);
+    const viewer = await screen.findByRole('dialog', { name: 'Xem ảnh' });
+    fireEvent.click(within(viewer).getByRole('button', { name: /Xem tin nhắn gốc/ }));
+    expect(onShow).toHaveBeenLastCalledWith('m-1', 'x');
+    unmount();
+    render(<WorkMessageAttachments documentIds={['p']} onShowMessage={onShow} />);
+    fireEvent.contextMenu(await screen.findByTestId('work-file-card'), { clientX: 10, clientY: 10 });
+    expect(screen.queryByRole('menuitem', { name: /Xem tin nhắn gốc/ })).toBeNull();
+  });
+
   it('nhiều ảnh gom thành MỘT lưới (không xếp dọc từng khối riêng như trước)', async () => {
     info.mockImplementation(async (id: string) => image(id));
     const { container } = render(<WorkMessageAttachments documentIds={['a', 'b', 'c']} />);

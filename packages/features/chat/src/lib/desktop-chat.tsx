@@ -24,7 +24,7 @@ import { useAssistantAvailable } from './assistant-pane';
 import { ChatApiError, chatApi } from './chat-api';
 import { CallProvider } from './call/call-context';
 import { CallLayer } from './call/call-layer';
-import { ChatProvider, useChat, type ChatTab } from './chat-context';
+import { ChatProvider, useChat, type ChatProviderOptions, type ChatTab } from './chat-context';
 import { ChatContextMenuBridge } from './chat-context-menu-bridge';
 import { requestListSegment } from './chat-list-segment';
 import { ChatPanel } from './chat-panel';
@@ -51,7 +51,7 @@ type Phase =
  * Trong trợ lý: không xin quyền thông báo, không Web Push/service worker, không toast (app tự báo), handshake realtime mang nhãn
  * `desktop-chat` để máy chủ không coi là "đang mở web".
  */
-export function DesktopChat({ search }: { readonly search: string }) {
+export function DesktopChat({ search, renderUnread }: { readonly search: string; readonly renderUnread?: ChatProviderOptions['renderUnread'] }) {
   const [location] = useState<DesktopChatLocation>(() => parseChatLocation(search));
   // Biết có app hay không TRƯỚC khi dựng realtime (nhãn handshake) và chat (chế độ im lặng): chỉ đọc được ở trình duyệt.
   const [host, setHost] = useState<DesktopHost | null | undefined>(undefined);
@@ -129,7 +129,7 @@ export function DesktopChat({ search }: { readonly search: string }) {
       </div>
     );
   }
-  return <DesktopChatReady me={phase.me} host={host} location={location} onExpired={() => expire(host)} />;
+  return <DesktopChatReady me={phase.me} host={host} location={location} onExpired={() => expire(host)} renderUnread={renderUnread} />;
 }
 
 function DesktopChatReady({
@@ -137,11 +137,14 @@ function DesktopChatReady({
   host,
   location,
   onExpired,
+  renderUnread,
 }: {
   readonly me: MyProfile;
   readonly host: DesktopHost | null;
   readonly location: DesktopChatLocation;
   readonly onExpired: () => void;
+  /** Trợ lý tóm tắt tin chưa đọc (trang web truyền khi công ty bật Trợ lý), như khung chat của web. */
+  readonly renderUnread?: ChatProviderOptions['renderUnread'];
 }) {
   // Có app: "đang mở" theo app báo (`visibility`), mặc định ẨN vì app tạo sẵn cửa sổ và giấu đi lúc khởi động (đoán bằng focus không
   // tin được: trang trong cửa sổ ẩn vẫn có thể giữ focus). Dự phòng: người dùng bấm hay gõ trong trang thì chắc chắn cửa sổ đang hiện;
@@ -195,7 +198,7 @@ function DesktopChatReady({
         onSessionRevoked={host ? onExpired : undefined}
       >
         <SessionKeepAlive />
-        <ChatProvider me={me} surface="page" visible={visible} quiet={Boolean(host)} workDetail={workDetail}>
+        <ChatProvider me={me} surface="page" visible={visible} quiet={Boolean(host)} workDetail={workDetail} renderUnread={renderUnread}>
           <ChatContextMenuBridge />
           <DesktopChatSync
             host={host}

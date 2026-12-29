@@ -4,6 +4,7 @@ import {
   type ColleagueRequestView,
   type ConnectColleaguesResponse,
   type ConnectConversationView,
+  type ConnectDirectoryOptions,
   type ConnectGroupEventView,
   type ConnectGroupInvitePreview,
   type ConnectGroupMeta,
@@ -30,7 +31,7 @@ import {
 } from '@enterprise-platform/contracts-connect';
 import { authFetch } from '@enterprise-platform/shared-ui';
 // Cùng `customerFetch` với lõi chat: vùng Cá nhân (W7) đặt thẻ riêng cho `chat/*` (nhóm cá nhân dùng lại link mời, cây người mời, sự kiện).
-import { ConnectApiError, CUSTOMER_API_ROOT, customerFetch, STAFF_API_ROOT } from './connect-api';
+import { ConnectApiError, CUSTOMER_API_ROOT, currentCustomerPortalOrigin, customerFetch, STAFF_API_ROOT } from './connect-api';
 
 /**
  * Gọi API phần W3 (mời đồng nghiệp, nhóm do khách tạo, cây người mời, sự kiện nhóm). Khách: cookie cổng khách + `x-connect-csrf`; nhân viên: `authFetch` của ERP.
@@ -80,6 +81,8 @@ export const customerW3Api = {
 export const staffW3Api = {
   settings: () => staff<ConnectInviteGroupSettings>('/invite-group-settings'),
   saveSettings: (body: Partial<ConnectInviteGroupSettings>) => staff<ConnectInviteGroupSettings>('/invite-group-settings', 'PUT', body),
+  /** Phòng ban + nhân viên để chọn "Danh bạ hiển thị cho khách" (chỉ quản trị). */
+  directoryOptions: () => staff<ConnectDirectoryOptions>('/invite-group-settings/directory-options'),
   colleagueRequests: (customerId?: string) => staff<StaffColleagueRequestView[]>(`/colleague-requests${customerId ? `?customerId=${encodeURIComponent(customerId)}` : ''}`),
   decideColleague: (id: string, approve: boolean) => staff<StaffColleagueRequestView>(`/colleague-requests/${id}/${approve ? 'approve' : 'reject'}`, 'POST'),
   inviteTrace: (customerId: string) => staff<StaffCustomerInviteTrace>(`/customers/${customerId}/invite-trace`),
@@ -112,7 +115,8 @@ export type GroupW3Api = ReturnType<typeof groupW3Api>;
 
 /** Đường dẫn đầy đủ của link mời trên cổng khách (khách: origin của chính trang; nhân viên: `portalOrigin` từ capabilities). QR thêm `?v=qr` để lưu vết "Qua QR". */
 export function portalUrl(path: string, origin: string | null | undefined, via?: 'qr'): string {
-  const base = (origin ?? (typeof window === 'undefined' ? '' : window.location.origin)).replace(/\/+$/, '');
+  // Trong ERP (tài khoản ERP là khách của doanh nghiệp khác): link phải về cổng khách, không về ERP.
+  const base = (origin ?? currentCustomerPortalOrigin() ?? (typeof window === 'undefined' ? '' : window.location.origin)).replace(/\/+$/, '');
   return `${base}${path}${via ? `${path.includes('?') ? '&' : '?'}v=${via}` : ''}`;
 }
 

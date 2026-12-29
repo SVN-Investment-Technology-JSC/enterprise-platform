@@ -13,7 +13,7 @@ import {
   ChatInfoPanel,
   ChatInfoSection,
 } from '@enterprise-platform/feature-chat';
-import { Ban, Bell, BellOff, Eraser, LogOut, PencilLine, Pin, PinOff, Search, Star, Trash2 } from 'lucide-react';
+import { AlarmClock, Ban, Bell, BellOff, Eraser, LogOut, PencilLine, Pin, PinOff, Search, Star, Trash2 } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import type { ConnectBackend } from './connect-api';
 import styles from './connect.module.css';
@@ -43,6 +43,8 @@ export function CustomerInfoPanel({
   onChanged,
   onLeft,
   onOpenSaved,
+  onJumpToMessage,
+  onOpenReminders,
 }: {
   readonly backend: ConnectBackend;
   readonly conversation: ConnectConversationView;
@@ -60,6 +62,10 @@ export function CustomerInfoPanel({
   readonly onLeft?: () => void;
   /** Mở màn "Tin nhắn đã lưu"; vắng thì không có nút. */
   readonly onOpenSaved?: () => void;
+  /** "Xem tin nhắn gốc" của ảnh/tệp/link đã chia sẻ: nơi dùng đóng cột ở màn hẹp rồi tới tin. */
+  readonly onJumpToMessage?: (messageId: string, attachmentId?: string) => void;
+  /** Mở danh sách nhắc hẹn của khung chat; vắng thì không có nút. */
+  readonly onOpenReminders?: () => void;
 }) {
   const [error, setError] = useState<string>();
   const group = conversation.kind === 'group';
@@ -83,6 +89,11 @@ export function CustomerInfoPanel({
             <ChatInfoChip icon={<Search aria-hidden="true" />} onClick={onSearch}>
               Tìm tin
             </ChatInfoChip>
+            {onOpenReminders ? (
+              <ChatInfoChip icon={<AlarmClock aria-hidden="true" />} onClick={onOpenReminders}>
+                Nhắc hẹn
+              </ChatInfoChip>
+            ) : null}
             <span ref={muteChip} style={{ display: 'contents' }}>
               <ChatInfoChip
                 icon={mute.muted ? <Bell aria-hidden="true" /> : <BellOff aria-hidden="true" />}
@@ -131,7 +142,7 @@ export function CustomerInfoPanel({
           </ChatInfoSection>
         )}
 
-        <SharedSections backend={backend} conversationId={conversation.id} />
+        <SharedSections backend={backend} conversationId={conversation.id} {...(onJumpToMessage ? { onShowMessage: onJumpToMessage } : {})} />
 
         <ChatInfoDangerZone>
           <ChatInfoDangerButton icon={<Eraser aria-hidden="true" />} onClick={() => actions.confirm('clear', conversation)}>

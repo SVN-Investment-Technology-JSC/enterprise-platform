@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 import { distanceMeters } from '../domain/attendance-calculation.js';
 import type { AttendanceSiteRow } from './hrm-attendance-site-resolve.js';
 import { matchesIpRules } from './hrm-network.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 type Db = Pick<PoolClient, 'query'> | Pool;
 
@@ -28,8 +29,7 @@ export interface LocationRule {
 
 /** Đọc cài đặt; `null` khi chưa chạy migration hoặc tenant chưa có dòng nào (dùng chính sách như trước). */
 export async function loadAttendanceLocationSettings(db: Db, tenantId: string): Promise<AttendanceLocationSettings | null> {
-  const ready = await db.query(`SELECT to_regclass('hrm_schema.attendance_settings') IS NOT NULL AS ok`);
-  if (ready.rows[0]?.ok !== true) return null;
+  if (!(await schemaReady(db, `SELECT to_regclass('hrm_schema.attendance_settings') IS NOT NULL AS ok`))) return null;
   const res = await db.query(
     `SELECT location_check, max_gps_accuracy_meters, legacy_policy FROM hrm_schema.attendance_settings WHERE tenant_id=$1`,
     [tenantId],

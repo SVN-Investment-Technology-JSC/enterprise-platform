@@ -1,0 +1,14 @@
+/* Chấm trạng thái trực tuyến ở góc ảnh (chat với khách), cùng kiểu chat nội bộ (user-avatar.module.scss). */
+.wrap { position: relative; display: inline-flex; flex: none; }
+.dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  border: 2px solid var(--paper, var(--ept-surface, #ffffff));
+  background: var(--ept-neutral-300, #cbd5e1);
+  pointer-events: none;
+}
+.online { background: var(--ept-success-500, #10b981); }

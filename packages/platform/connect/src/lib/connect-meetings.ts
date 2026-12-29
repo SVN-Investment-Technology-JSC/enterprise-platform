@@ -283,7 +283,7 @@ export class ConnectMeetings {
       if (session.message_id) {
         const people = await meetingPeople(tx, row);
         const meta = meetingCardMeta('summary', row, { participantCount: people.length, orderCode: await orderCodeOf(tx, row.crm_order_id), session: value });
-        await tx.query(`UPDATE connect_schema.messages SET system_event = $2::jsonb, body = $3, updated_at = now() WHERE id = $1`, [session.message_id, JSON.stringify(meetingSystemEvent(meta)), meetingCardBody(meta)]);
+        await tx.query(`UPDATE connect_schema.messages SET system_event = $2::jsonb, body = $3, updated_at = now() WHERE id = $1`, [session.message_id, JSON.stringify(meetingSystemEvent(meta)), store.sealMessageBody(await store.messageCipher(tx), meetingCardBody(meta), 'system').body]);
         await outbox(tx, p.tenantId, CONNECT_CONVERSATION_CHANGED_EVENT, row.conversation_id, {
           conversationId: row.conversation_id,
           change: 'message',

@@ -9,6 +9,8 @@ import {
   CONNECT_LIMIT_STORAGE_MB,
   CONNECT_MESSAGE_PERMISSIONS,
   CONNECT_MODERATION_REASON_MIN,
+  addPeopleRequestOf,
+  CONNECT_GROUP_ADD_REQUEST_CODE,
   CONNECT_PERMISSIONS,
   moderationReason,
   cleanDisplayName,
@@ -49,11 +51,12 @@ import { isTenantAdmin, tenantActionHeld, type TenantUserPrincipal } from '@ente
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, NotFoundException } from '@nestjs/common';
 import type { ConnectDatabases, ConnectLimits } from './connect-deps.js';
 import { writeAccessGranted, writeAssigned, writeChanged, writeNotice } from './connect-events.js';
-import { cleanFileName, DEFAULT_CONNECT_FILE_MB, isImageType, staffFileTypeAllowed, storageSafeName, type ConnectStorage, type FileScanner } from './connect-files.js';
+import { cleanFileName, DEFAULT_CONNECT_FILE_MB, isImageType, staffFileTypeAllowed, connectStorageName, type ConnectStorage, type FileScanner } from './connect-files.js';
 import { ConnectChat, type Viewer } from './connect-chat.service.js';
 import { settingsRow, type ScopeActor, type ScopeContext } from './connect-scope.js';
 import { afterMembersAdded } from './connect-invite-trace.js';
 import { requireUuid } from './connect-messaging.js';
+import { blindSearchCondition } from '@enterprise-platform/platform-chat/message-crypto';
 import * as store from './connect-store.js';
 import { randomToken, sha256 } from './connect-store.js';
 
@@ -73,7 +76,7 @@ export interface StaffZaloPort {
   sendInvite(input: { phoneE164: string; name: string; link: string; trackingId: string }): Promise<unknown>;
 }
 
-export type StaffPrincipal = Pick<TenantUserPrincipal, 'tenantId' | 'userId' | 'displayName' | 'roles' | 'permissions'>;
+export type StaffPrincipal = Pick<TenantUserPrincipal, 'tenantId' | 'userId' | 'displayName' | 'roles' | 'permissions' | 'authorizationRevision'>;
 
 export interface InboxQuery {
   /** `open|pending|resolved` hoặc `active` (chưa xong). */
@@ -192,6 +195,8 @@ export class ConnectStaffService {
       inboxShared: !personalOnly && staffCan(p, CONNECT_PERMISSIONS.inboxShared),
       messageAny: !personalOnly && staffCan(p, CONNECT_PERMISSIONS.customerMessage),
       personalOnly,
+      // Phạm vi đã tính được giữ theo số hiệu quyền của lượt kiểm quyền này (xem `ConnectScope.context`).
+      revision: p.authorizationRevision,
     };
   }
 
@@ -219,7 +224,11 @@ export class ConnectStaffService {
     const db = await this.databases.pool(p.tenantId);
     const conversation = await store.conversationById(db, conversationId);
     if (!conversation) throw new NotFoundException('Không tìm thấy hội thoại.');
-    if (conversation.kind === 'group' && !staffCan(p, CONNECT_PERMISSIONS.groupManage) && !(await store.isParticipant(db, conversation.id, 'staff', p.userId))) {
+    if (conversation.kind === 'group' && !(await store.isParticipant(db, conversation.id, 'staff', p.userId))) {
+      // Khách nhờ "Thêm người" mà chưa có người phụ trách: người giữ Hộp thư chung được biết để bấm "Nhận" (vào nhóm). Người khác: như nhóm không tồn tại.
+      if (addPeopleRequestOf(conversation.group_settings) && !conversation.dissolved_at && this.scopeActor(p).inboxShared) {
+        throw new ForbiddenException({ message: 'Khách nhờ thêm người vào nhóm này.', code: CONNECT_GROUP_ADD_REQUEST_CODE });
+      }
       throw new NotFoundException('Không tìm thấy hội thoại.');
     }
     if (conversation.kind === 'direct' && conversation.peer_staff_id) {
@@ -228,6 +237,36 @@ export class ConnectStaffService {
     } else if (conversation.kind === 'direct' && conversation.customer_id) await this.assertCustomerVisible(p, db, conversation.customer_id);
     void mode;
     return conversation;
+  }
+
+  /**
+   * "Nhận" yêu cầu "Thêm người" của khách (nhóm chưa có người phụ trách nhận): người giữ Hộp thư chung vào nhóm làm thành viên để tự thêm người phù hợp. Người đầu tiên
+   * nhận thì yêu cầu hết; người sau nhận 409. Đã là thành viên: trả nhóm luôn.
+   */
+  async takeAddPeopleRequest(p: StaffPrincipal, id: string): Promise<StaffConversation> {
+    await this.requireAccess(p);
+    if (!this.scopeActor(p).inboxShared) throw new ForbiddenException('Bạn chưa được cấp quyền Hộp thư chung.');
+    const conversationId = requireUuid(id, 'Mã hội thoại');
+    await this.databases.transaction(p.tenantId, async (db) => {
+      const row = (await db.query<{ id: string; kind: string; dissolved_at: Date | null; group_settings: unknown }>(
+        `SELECT id, kind, dissolved_at, group_settings FROM connect_schema.conversations WHERE id = $1 FOR UPDATE`,
+        [conversationId],
+      )).rows[0];
+      if (!row || row.kind !== 'group') throw new NotFoundException('Không tìm thấy hội thoại.');
+      const member = await store.isParticipant(db, row.id, 'staff', p.userId);
+      const request = addPeopleRequestOf(row.group_settings);
+      if (!request) {
+        if (member) return;
+        throw new NotFoundException('Yêu cầu đã có người nhận.');
+      }
+      if (row.dissolved_at) throw new ForbiddenException('Nhóm đã giải tán.');
+      if (!member) await store.addParticipant(db, row.id, 'staff', p.userId);
+      await db.query(`UPDATE connect_schema.conversations SET group_settings = group_settings - 'addPeopleRequest', updated_at = now() WHERE id = $1`, [row.id]);
+      await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'group.take-add-request', targetType: 'conversation', targetId: row.id, detail: { customerId: request.customerId } });
+      const customers = (await store.activeParticipants(db, row.id)).filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);
+      await writeChanged(db, p.tenantId, { conversationId: row.id, change: 'members', actorType: 'staff', actorId: p.userId, customerRecipientIds: customers });
+    });
+    return this.conversation(p, conversationId);
   }
 
   /* -------------------------------- Hộp thư -------------------------------- */
@@ -245,10 +284,8 @@ export class ConnectStaffService {
     // Hội thoại riêng với khách: chỉ khách trong phạm vi của nhân viên (người phụ trách, được giao, cùng nhánh theo mức chia sẻ, hộp thư chung...).
     // Hội thoại 1-1 RIÊNG (peer_staff_id) chỉ hiện cho đúng nhân viên đó; hội thoại chính theo phạm vi.
     where.push(`(c.kind = 'group' OR c.peer_staff_id = $1 OR (c.peer_staff_id IS NULL AND ${this.chat.scope.predicate(await this.scopeCtx(p), 'ca', values)}))`);
-    // Nhóm: chỉ người quản lý nhóm hoặc thành viên nhóm mới thấy.
-    if (!staffCan(p, CONNECT_PERMISSIONS.groupManage)) {
-      where.push(`(c.kind = 'direct' OR EXISTS (SELECT 1 FROM connect_schema.participants gp WHERE gp.conversation_id = c.id AND gp.participant_type = 'staff' AND gp.participant_id = $1 AND gp.left_at IS NULL))`);
-    }
+    // Nhóm: chỉ thành viên nhóm mới thấy (kể cả người có quyền quản lý nhóm, ban lãnh đạo).
+    where.push(`(c.kind = 'direct' OR EXISTS (SELECT 1 FROM connect_schema.participants gp WHERE gp.conversation_id = c.id AND gp.participant_type = 'staff' AND gp.participant_id = $1 AND gp.left_at IS NULL))`);
     if (query.status === 'active') where.push(`c.status <> 'resolved'`);
     else if (typeof query.status === 'string' && (STATUSES as readonly string[]).includes(query.status)) where.push(`c.status = ${param(query.status)}`);
     // Tab: Của tôi = mình phụ trách, mình được mời vào, hội thoại riêng của mình, nhóm mình tham gia (chưa xong); Chờ nhận = hội thoại chính chưa ai phụ trách (chưa xong);
@@ -294,7 +331,14 @@ export class ConnectStaffService {
     }
     if (typeof query.q === 'string' && query.q.trim()) {
       const like = param(`%${escapeLike(query.q.trim())}%`);
-      where.push(`(coalesce(ca.display_name, '') ILIKE ${like} OR coalesce(c.title, '') ILIKE ${like} OR coalesce(ip.subject, '') ILIKE ${like} OR coalesce(c.last_message_preview, '') ILIKE ${like})`);
+      // Tin cuối đã mã hoá: khớp theo HMAC các tiền tố từ (`preview_tokens`); bản rõ cũ vẫn ILIKE như trước.
+      const preview = blindSearchCondition({
+        cipher: await store.messageCipher(db), field: store.CONNECT_FIELDS.preview, query: query.q.trim(), accentSensitive: true,
+        tokensColumn: 'c.preview_tokens', bodyColumn: `coalesce(c.last_message_preview, '')`, plainPredicate: `coalesce(c.last_message_preview, '') ILIKE ${like}`,
+        nextParam: values.length + 1,
+      });
+      values.push(...preview.params);
+      where.push(`(coalesce(ca.display_name, '') ILIKE ${like} OR coalesce(c.title, '') ILIKE ${like} OR coalesce(ip.subject, '') ILIKE ${like} OR ${preview.sql})`);
     }
     const before = typeof query.before === 'string' ? new Date(query.before) : null;
     if (before && !Number.isNaN(before.getTime())) where.push(`coalesce(c.last_message_at, c.created_at) < ${param(before)}`);
@@ -646,7 +690,7 @@ export class ConnectStaffService {
       for (const groupId of groupIds) {
         const group = await store.conversationById(db, groupId);
         if (!group || group.kind !== 'group' || group.dissolved_at) throw new NotFoundException('Không tìm thấy nhóm.');
-        if (!staffCan(p, CONNECT_PERMISSIONS.groupManage) && !(await store.isParticipant(db, groupId, 'staff', p.userId))) throw new NotFoundException('Không tìm thấy nhóm.');
+        if (!(await store.isParticipant(db, groupId, 'staff', p.userId))) throw new NotFoundException('Không tìm thấy nhóm.');
         groups.push(group);
       }
       const account = await store.insertAccount(db, { tenantId: p.tenantId, displayName: name, invitationId: null, identityId: null, verification: 'guest', pending: true, createdByUserId: p.userId });
@@ -1015,7 +1059,7 @@ export class ConnectStaffService {
         this.chat.assertActive({ conversation: group });
         // Link nhóm mời người ngoài vào: chỉ trưởng/phó nhóm hoặc người quản lý nhóm tạo được (thành viên thường thì không).
         const role: string | null = (await store.activeParticipants(db, groupId)).find((m) => m.participant_type === 'staff' && m.participant_id === p.userId)?.role ?? null;
-        if (!staffCan(p, CONNECT_PERMISSIONS.groupManage) && role !== 'owner' && role !== 'deputy') throw new NotFoundException('Không tìm thấy nhóm.');
+        if (!role || (!staffCan(p, CONNECT_PERMISSIONS.groupManage) && role !== 'owner' && role !== 'deputy')) throw new NotFoundException('Không tìm thấy nhóm.');
         // Người vào bằng link phải được trưởng/phó nhóm DUYỆT (mặc định bật; nhóm đã chủ động chỉnh thì giữ nguyên).
         if (!('joinApproval' in (group.group_settings as object))) await db.query(`UPDATE connect_schema.conversations SET group_settings = group_settings || '{"joinApproval": true}'::jsonb WHERE id = $1`, [groupId]);
       }
@@ -1096,7 +1140,7 @@ export class ConnectStaffService {
     await this.limits.assertWithin(p.tenantId, CONNECT_LIMIT_FILE_MB, sizeMb).catch(rethrowLimit);
     await this.limits.assertWithin(p.tenantId, CONNECT_LIMIT_STORAGE_MB, sizeMb).catch(rethrowLimit);
     const attachmentId = randomUUID();
-    const storageKey = `tenants/${p.tenantId}/connect/${conversation.id}/${attachmentId}/${storageSafeName(fileName)}`;
+    const storageKey = `tenants/${p.tenantId}/connect/${conversation.id}/${attachmentId}/${connectStorageName(fileName, (await store.messageCipher(await this.databases.pool(p.tenantId))).encrypting)}`;
     const stale = await this.databases.transaction(p.tenantId, async (db) => {
       await store.insertAttachment(db, {
         id: attachmentId, conversationId: conversation.id, uploadedByType: 'staff', uploadedBy: p.userId, fileName, contentType, sizeBytes, storageKey, isImage: isImageType(contentType),
@@ -1162,11 +1206,11 @@ export class ConnectStaffService {
   async unreadTotal(p: StaffPrincipal): Promise<{ readonly unread: number }> {
     await this.requireAccess(p);
     const db = await this.databases.pool(p.tenantId);
-    const values: unknown[] = [p.userId, staffCan(p, CONNECT_PERMISSIONS.groupManage)];
+    const values: unknown[] = [p.userId];
     const visible = this.chat.scope.predicate(await this.scopeCtx(p), 'ca', values);
     const result = await db.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM connect_schema.conversations c LEFT JOIN connect_schema.customer_accounts ca ON ca.id = c.customer_id
-        WHERE ((c.kind = 'direct' AND (c.peer_staff_id = $1 OR (c.peer_staff_id IS NULL AND ${visible}))) OR (c.kind = 'group' AND ($2::boolean OR EXISTS (SELECT 1 FROM connect_schema.participants gp WHERE gp.conversation_id = c.id AND gp.participant_type = 'staff' AND gp.participant_id = $1 AND gp.left_at IS NULL))))
+        WHERE ((c.kind = 'direct' AND (c.peer_staff_id = $1 OR (c.peer_staff_id IS NULL AND ${visible}))) OR (c.kind = 'group' AND EXISTS (SELECT 1 FROM connect_schema.participants gp WHERE gp.conversation_id = c.id AND gp.participant_type = 'staff' AND gp.participant_id = $1 AND gp.left_at IS NULL)))
           AND EXISTS (SELECT 1 FROM connect_schema.messages m WHERE m.conversation_id = c.id AND m.deleted_at IS NULL AND m.sender_type = 'customer'
                 AND m.seq > coalesce((SELECT r.last_read_seq FROM connect_schema.reads r WHERE r.conversation_id = c.id AND r.participant_type = 'staff' AND r.participant_id = $1), 0))`,
       values,

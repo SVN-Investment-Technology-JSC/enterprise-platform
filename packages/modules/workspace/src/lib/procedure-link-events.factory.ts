@@ -1,4 +1,4 @@
-import { PostgresPoolRegistry, TenantDatabaseRegistry } from '@enterprise-platform/adapter-database';
+import { PostgresPoolRegistry, TenantDatabaseRegistry, schemaReady } from '@enterprise-platform/adapter-database';
 import { DirectoryService } from './application/directory.service.js';
 import { DocumentService } from './application/document.service.js';
 import { WorkItemDeletionService } from './application/work-item-deletion.service.js';
@@ -53,10 +53,7 @@ export function createWorkspaceProcedureEvents(
   return {
     ready: async (tenantId) => {
       const pool = await pools.forTenant(references.require(tenantId));
-      const result = await pool.query<{ relation: string | null }>(
-        `SELECT to_regclass('workspace_schema.work_item_procedure_requests')::text AS relation`,
-      );
-      return Boolean(result.rows[0]?.relation);
+      return schemaReady(pool, `SELECT to_regclass('workspace_schema.work_item_procedure_requests')::text AS relation`);
     },
     handle: (tenantId, type, payload) => events.handle(tenantId, type, payload),
   };
