@@ -7,7 +7,7 @@ import {
   type ResolvedShiftRow,
   type ScheduleDayType,
 } from './hrm-shift-resolution.js';
-import { resolveRuleDays, type RuleDay } from './hrm-work-schedule-resolve.js';
+import { resolveRuleDaysOnDates, type RuleDay } from './hrm-work-schedule-resolve.js';
 
 type Db = Pick<PoolClient, 'query'>;
 
@@ -144,12 +144,12 @@ export async function loadTimesheetInputs(
       explicit.set(key(r.employee_id, r.the_date), r as never);
       if (r.shift_id) shiftIds.add(r.shift_id);
     }
-    // Phòng ban hiệu lực tính theo ngày đang tra, nên gọi theo từng ngày (số truy vấn bằng số ngày của kỳ).
-    for (const date of scope.dates)
-      for (const r of await resolveRuleDays(db, tenant, employeeIds, date, date)) {
-        ruleByDay.set(key(r.employeeId, r.date), r);
-        if (r.shiftId) shiftIds.add(r.shiftId);
-      }
+    // Phòng ban hiệu lực tính theo ngày đang tra: một truy vấn cho cả kỳ, mỗi ngày lấy phòng ban tại chính ngày đó
+    // (kết quả như gọi `resolveRuleDays` từng ngày; trước đây số truy vấn bằng số ngày của kỳ).
+    for (const r of await resolveRuleDaysOnDates(db, tenant, employeeIds, scope.dates)) {
+      ruleByDay.set(key(r.employeeId, r.date), r);
+      if (r.shiftId) shiftIds.add(r.shiftId);
+    }
   }
   const shiftRows = new Map<string, Record<string, unknown>>();
   if (shiftIds.size)
