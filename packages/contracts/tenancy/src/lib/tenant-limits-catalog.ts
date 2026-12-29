@@ -293,6 +293,15 @@ export const LIMIT_FEATURES: readonly FeatureDefinition[] = [
     defaultEnabled: false,
   },
   {
+    key: 'feature.amis_accounting',
+    label: 'Kết nối AMIS Kế toán',
+    description: 'Kho lấy danh mục, tồn kho từ MISA AMIS Kế toán. Mặc định tắt.',
+    group: 'integration',
+    moduleKey: 'inventory',
+    enforced: true,
+    defaultEnabled: false,
+  },
+  {
     key: 'feature.ai_assistant',
     label: 'Trợ lý AI',
     description: 'Các tính năng dùng AI. Khai báo trước.',

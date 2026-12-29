@@ -54,6 +54,7 @@ import {
 import { BusinessPlanPanel } from './business-plan-panel';
 import { QuoteCompare } from './quote-compare';
 import { FollowersPanel, GeneralFields, LinksPanel, TemplatePicker, useQuoteFormLookups, type GeneralState } from './quote-form-parts';
+import { RelatedProjectsSection } from '../contracts/related-projects-panel';
 import {
   buildQuoteDetailsPatch,
   generalInfoError,
@@ -902,6 +903,16 @@ export function QuoteEditor({
               <h3 className={local.blockTitle}>Đối tượng liên quan</h3>
               <LinksPanel quoteId={detail.id} editable={canWriteRelated} />
             </section>
+            <RelatedProjectsSection
+              kind="crm.quote"
+              objectId={detail.id}
+              frame={(panel) => (
+                <section aria-label="Dự án liên quan">
+                  <h3 className={local.blockTitle}>Dự án liên quan</h3>
+                  {panel}
+                </section>
+              )}
+            />
           </div>
         ) : null}
         {section === 'history' ? <QuoteHistory detail={detail} waiting={waiting} /> : null}

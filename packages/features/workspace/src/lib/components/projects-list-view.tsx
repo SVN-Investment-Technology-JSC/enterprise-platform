@@ -105,6 +105,7 @@ import { ProjectTabBar } from './project-tab-bar';
 import { ProjectTabsDialog } from './project-tabs-dialog';
 import { useMyProjectLoad } from './use-my-project-load';
 import { useProjectTabConfig } from './use-project-tab-config';
+import { withDescendantUnits } from '../org-units';
 import { useDirectory } from './use-directory';
 import { useFillViewportHeight } from './use-fill-viewport';
 import { ProjectQuickPanel } from './project-quick-panel';
@@ -807,6 +808,8 @@ export function ProjectsListView({
       userId: currentUserId,
       unitIds: viewerUnitIds(directory.orgNodes, viewer?.orgNodeIds, directory.loaded),
       load: workLoad,
+      // Điều kiện "Phòng ban phụ trách" của tab tự tạo gồm cả đơn vị con, như tab "Phòng ban bạn".
+      expandUnits: (ids) => withDescendantUnits(directory.orgNodes, ids),
     }),
     [currentUserId, directory.orgNodes, directory.loaded, viewer?.orgNodeIds, workLoad],
   );
@@ -1159,6 +1162,15 @@ export function ProjectsListView({
     value: customer.id,
     label: `${customer.code} · ${customer.name}`,
   }));
+  // Lựa chọn cho điều kiện "thuộc" của tab tự tạo (Tuỳ chỉnh tab).
+  const conditionOptions = {
+    status: statusOptions,
+    type: types.map((type) => ({ value: type.name, label: type.name })),
+    tag: tagOptions,
+    customer: customerOptions,
+    unit: directory.orgNodes.filter((node) => node.kind === 'unit').map((node) => ({ value: node.id, label: node.name })),
+    person: directory.people.map((person) => ({ value: person.userId, label: person.displayName })),
+  };
   // Ô khách hàng trên bảng hiện mã cho gọn; tên đầy đủ nằm ở dòng phụ để vẫn gõ tên mà tìm được.
   const customerCellOptions = useMemo(
     () =>
@@ -1689,6 +1701,7 @@ export function ProjectsListView({
         tabs={tabConfig.tabs}
         counts={countsReady ? tabCounts : new Map()}
         statusLabels={PROJECT_STATUS_LABELS}
+        conditionOptions={conditionOptions}
         onSave={(next) => {
           tabConfig.save(next);
           setTabsOpen(false);

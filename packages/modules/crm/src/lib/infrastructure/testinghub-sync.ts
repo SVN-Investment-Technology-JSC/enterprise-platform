@@ -1,12 +1,7 @@
+import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
-import { TESTINGHUB_VOLUME_STATUS_LABELS } from '@enterprise-platform/contracts-crm';
-import type { PeopleDirectory } from '../application/sales-store.port.js';
-import {
-  buildTestinghubVolume,
-  TestinghubPayloadError,
-  testinghubRejectionText,
-  type TestinghubQuoteLine,
-} from '../domain/testinghub-volume.js';
+import { TESTINGHUB_VOLUME_STATUS_LABELS, type QuoteStatus } from '@enterprise-platform/contracts-crm';
+import { buildTestinghubVolume, testinghubRejectionText, type TestinghubQuoteLine } from '../domain/testinghub-volume.js';
 import { writeAuditLog } from './audit-log.js';
 import type { CrmDatabase } from './crm.database.js';
 import {
@@ -14,6 +9,7 @@ import {
   TestinghubUnavailableError,
   type TestinghubClient,
   type TestinghubConfig,
+  type TestinghubImported,
 } from './http-testinghub-client.js';
 import { QUOTE_AUDIT_ENTITY } from './postgres-quote.store.js';
 import type { TestinghubInbound } from './testinghub-inbound.js';
@@ -22,14 +18,20 @@ const SYSTEM = 'testinghub';
 /** Khoá advisory của job: hai worker cùng chạy thì một bên bỏ lượt. */
 const LOCK_KEY = 'crm.testinghub-sync';
 /** Mỗi lượt gửi tối đa chừng này báo giá; còn thì lượt sau. */
-const SEND_BATCH = 20;
-/** Báo giá bị Testinghub từ chối được gửi lại sau chừng này (Testinghub có thể đã thêm mã giá). */
+const SEND_BATCH = 50;
+/** Báo giá bị Testinghub từ chối được gửi lại sau chừng này, hoặc ngay khi báo giá đổi. */
 const REJECTED_RETRY = '1 hour';
+/** Đọc lùi chừng này so với lần gửi trước: giao dịch sửa báo giá mở trước lúc đọc có thể ghi xong sau đó. */
+const CHANGE_OVERLAP = '10 minutes';
+const REMOVED_ACTION = 'testinghub-removed';
 const CHANGES_PAGE = 200;
 const CHANGES_PAGES_PER_RUN = 10;
 
 export interface TestinghubSyncResult {
+  /** Phiếu vừa tạo / phiếu ghi lại theo báo giá đã đổi / phiếu gỡ vì báo giá bị xoá. */
   readonly sent: number;
+  readonly updated: number;
+  readonly removed: number;
   readonly rejected: number;
   readonly statusChanges: number;
   /** Phiếu lập bên Testinghub đã ghi thành báo giá / chưa ghi được ở lượt này. */
@@ -39,26 +41,28 @@ export interface TestinghubSyncResult {
   readonly error: string | null;
 }
 
-interface PendingQuote {
+interface DueQuote {
   id: string;
   code: string;
+  status: QuoteStatus;
+  external_id: string | null;
+  external_hash: string | null;
+  /** Giờ máy chủ CSDL lúc đọc: mốc so thay đổi của lần sau. */
+  read_at: Date;
   version_id: string;
   quote_name: string | null;
   quote_date: string | null;
   note: string | null;
-  order_discount_percent: string | null;
-  order_discount_total: string;
+  total_amount: string;
   customer_name: string;
   customer_address: string | null;
-  owner_user_id: string;
 }
 
 interface LineRow {
   material_code: string;
   material_name: string;
+  unit: string | null;
   quantity: string;
-  unit_price: string;
-  line_amount: string;
   plant_name: string | null;
   voltage_kv: string | null;
   device_name: string | null;
@@ -67,9 +71,9 @@ interface LineRow {
 /**
  * Đồng bộ báo giá với Testinghub cho tenant đã cấu hình (`TESTINGHUB_*`), worker gọi mỗi vài phút:
  *
- * 1. Báo giá khách chấp nhận từ lúc bật đồng bộ, có dòng gắn thiết bị, chưa có phiếu: gửi phiếu khối lượng nháp
- *    (`POST /integrations/erp/volume-lists`, chống lặp theo mã báo giá), ghi id phiếu lên báo giá và phiên bản chấp nhận.
- *    Testinghub từ chối (mã giá chưa có...) thì ghi lý do lên báo giá, gửi lại sau một giờ.
+ * 1. Báo giá lập ở ERP từ lúc bật đồng bộ, chưa có phiếu: gửi ngay thành phiếu khối lượng nháp
+ *    (`POST /integrations/erp/volume-lists`, chống lặp theo id báo giá), ghi id phiếu lên báo giá. Báo giá đổi thì gửi
+ *    lại nội dung tới khi phiếu chốt; khách từ chối thì phiếu huỷ, báo giá xoá thì phiếu gỡ.
  * 2. Đọc danh sách phiếu đổi (`GET /integrations/erp/changes`) từ con trỏ đã lưu: phiếu gửi từ ERP đổi trạng thái (chốt,
  *    huỷ) thì ghi trạng thái lên báo giá và lịch sử.
  *
@@ -80,7 +84,6 @@ export class TestinghubSync {
     private readonly database: CrmDatabase,
     private readonly client: TestinghubClient,
     private readonly config: TestinghubConfig,
-    private readonly people?: PeopleDirectory,
     /** Chiều Testinghub → ERP; vắng là chỉ gửi báo giá sang. */
     private readonly inbound?: TestinghubInbound,
   ) {}
@@ -121,13 +124,16 @@ export class TestinghubSync {
     );
     const { enabled_at: enabledAt, changes_cursor: cursor, inbound_enabled_at: inboundEnabledAt } = state.rows[0];
     let sent = 0;
+    let updated = 0;
+    let removed = 0;
     let rejected = 0;
     let statusChanges = 0;
     let received = 0;
     let receiveFailed = 0;
     let error: string | null = null;
     try {
-      ({ sent, rejected } = await this.sendAccepted(tenantId, pool, enabledAt));
+      ({ sent, updated, rejected } = await this.sendQuotes(tenantId, pool, enabledAt));
+      removed = await this.removeDeleted(tenantId, pool);
       statusChanges = await this.readChanges(tenantId, pool, cursor, inboundEnabledAt);
       if (this.inbound) ({ written: received, failed: receiveFailed } = await this.inbound.process(tenantId, pool));
     } catch (caught) {
@@ -141,90 +147,133 @@ export class TestinghubSync {
         WHERE system = $1`,
       [SYSTEM, error],
     );
-    return { sent, rejected, statusChanges, received, receiveFailed, error };
+    return { sent, updated, removed, rejected, statusChanges, received, receiveFailed, error };
   }
 
-  private async sendAccepted(tenantId: string, pool: Pool, enabledAt: Date): Promise<{ sent: number; rejected: number }> {
-    const pending = await pool.query<PendingQuote>(
-      `SELECT q.id, q.code, v.id AS version_id, v.quote_name, v.quote_date::text AS quote_date, v.note,
-              v.order_discount_percent, v.order_discount_total, c.name AS customer_name, c.address AS customer_address,
-              q.owner_user_id
+  /**
+   * Báo giá lập ở ERP chưa có phiếu, hoặc đã đổi từ lần gửi trước (nội dung, trạng thái, tên khách): gửi nội dung hiện
+   * tại. Phiếu đã chốt thì thôi. So mã băm nên đọc lại một báo giá không đổi thì không gọi Testinghub.
+   */
+  private async sendQuotes(tenantId: string, pool: Pool, enabledAt: Date): Promise<{ sent: number; updated: number; rejected: number }> {
+    const due = await pool.query<DueQuote>(
+      `SELECT q.id, q.code, q.status, q.external_id, q.external_hash, now() AS read_at, v.id AS version_id, v.quote_name,
+              v.quote_date::text AS quote_date, v.note, v.total_amount, c.name AS customer_name, c.address AS customer_address
          FROM crm_schema.quotes q
-         JOIN crm_schema.quote_versions v ON v.quote_id = q.id AND v.version_no = q.accepted_version
+         JOIN crm_schema.quote_versions v ON v.quote_id = q.id AND v.version_no = q.current_version
          JOIN crm_schema.customers c ON c.id = q.customer_id
-        WHERE q.status = 'ACCEPTED' AND q.external_id IS NULL
-          AND v.responded_at >= $1
-          AND (q.external_error_at IS NULL OR q.external_error_at < now() - $2::interval)
-          AND EXISTS (SELECT 1 FROM crm_schema.quote_lines l
-                       WHERE l.version_id = v.id AND l.plant_name IS NOT NULL AND l.device_name IS NOT NULL)
-        ORDER BY v.responded_at, q.id
-        LIMIT $3`,
-      [enabledAt, REJECTED_RETRY, SEND_BATCH],
+        CROSS JOIN LATERAL (SELECT GREATEST(q.updated_at, v.updated_at, c.updated_at) AS at) changed
+        WHERE q.external_origin IS DISTINCT FROM 'EXTERNAL'
+          AND CASE WHEN q.external_id IS NULL
+                THEN q.created_at >= $1 AND q.status <> 'DECLINED'
+                ELSE q.external_status IS DISTINCT FROM 'confirmed'
+                     AND (q.external_synced_at IS NULL OR changed.at > q.external_synced_at - $2::interval) END
+          AND (q.external_error_at IS NULL OR q.external_error_at < now() - $3::interval OR changed.at > q.external_error_at)
+        ORDER BY changed.at, q.id
+        LIMIT $4`,
+      [enabledAt, CHANGE_OVERLAP, REJECTED_RETRY, SEND_BATCH],
     );
-    if (!pending.rows.length) return { sent: 0, rejected: 0 };
-    const names = await this.ownerNames(tenantId);
     let sent = 0;
+    let updated = 0;
     let rejected = 0;
-    for (const quote of pending.rows) {
+    for (const quote of due.rows) {
       const lines = await pool.query<LineRow>(
-        `SELECT material_code, material_name, quantity, unit_price, line_amount, plant_name, voltage_kv, device_name
+        `SELECT material_code, material_name, unit, quantity, plant_name, voltage_kv, device_name
            FROM crm_schema.quote_lines WHERE version_id = $1 ORDER BY line_no`,
         [quote.version_id],
       );
+      const payload = buildTestinghubVolume({
+        id: quote.id,
+        code: quote.code,
+        status: quote.status,
+        quoteName: quote.quote_name,
+        customerName: quote.customer_name,
+        customerAddress: quote.customer_address,
+        quoteDate: quote.quote_date,
+        note: quote.note,
+        totalAmount: Number(quote.total_amount),
+        lines: lines.rows.map(toLine),
+      });
+      const hash = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+      if (quote.external_id && quote.external_hash === hash) continue;
       try {
-        const payload = buildTestinghubVolume({
-          code: quote.code,
-          quoteName: quote.quote_name,
-          customerName: quote.customer_name,
-          customerAddress: quote.customer_address,
-          ownerName: names.get(quote.owner_user_id) ?? null,
-          quoteDate: quote.quote_date,
-          note: quote.note,
-          orderDiscountPercent: quote.order_discount_percent === null ? null : Number(quote.order_discount_percent),
-          orderDiscountTotal: Number(quote.order_discount_total),
-          lines: lines.rows.map(toLine),
-        });
-        if (!payload) continue;
         const imported = await this.client.importVolumeList(payload);
-        await this.database.transaction(tenantId, async (client) => {
-          const linked = await client.query(
+        if (quote.external_id) {
+          // Trạng thái phiếu lấy từ danh sách thay đổi, để lịch sử báo giá ghi đủ mỗi lần đổi.
+          await pool.query(
             `UPDATE crm_schema.quotes
-                SET external_system = $2, external_id = $3, external_origin = 'ERP', external_status = $4,
-                    external_synced_at = now(), external_error = NULL, external_error_at = NULL
-              WHERE id = $1 AND external_id IS NULL`,
-            [quote.id, SYSTEM, imported.volumeListId, imported.volumeStatus],
+                SET external_hash = $2, external_synced_at = $3, external_error = NULL, external_error_at = NULL
+              WHERE id = $1`,
+            [quote.id, hash, quote.read_at],
           );
-          if (!linked.rowCount) return;
-          await client.query(`UPDATE crm_schema.quote_versions SET external_id = $2 WHERE id = $1 AND external_id IS NULL`, [
-            quote.version_id,
-            imported.volumeListId,
-          ]);
-          await writeAuditLog(client, {
-            entityType: QUOTE_AUDIT_ENTITY,
-            entityId: quote.id,
-            action: 'testinghub-sent',
-            actorId: null,
-            reason: `Phiếu #${imported.volumeListId}`,
-            metadata: { volumeListId: imported.volumeListId, created: imported.created },
-          });
-        });
-        sent += 1;
+          updated += 1;
+        } else if (await this.link(tenantId, quote, imported, hash)) {
+          sent += 1;
+        } else {
+          // Báo giá vừa bị xoá trong lúc gửi: nhật ký xoá không biết có phiếu này, nên gỡ phiếu luôn.
+          await this.client.importVolumeList({ external_ref: quote.id, quote_state: 'deleted' });
+        }
       } catch (error) {
-        const reason =
-          error instanceof TestinghubRejectedError
-            ? testinghubRejectionText(error.body)
-            : error instanceof TestinghubPayloadError
-              ? error.message
-              : null;
-        if (reason === null) throw error;
+        if (!(error instanceof TestinghubRejectedError)) throw error;
         await pool.query(`UPDATE crm_schema.quotes SET external_error = $2, external_error_at = now() WHERE id = $1`, [
           quote.id,
-          reason.slice(0, 1000),
+          testinghubRejectionText(error.body),
         ]);
         rejected += 1;
       }
     }
-    return { sent, rejected };
+    return { sent, updated, rejected };
+  }
+
+  /** Ghi phiếu vừa tạo lên báo giá, phiên bản và lịch sử; `false` khi báo giá không còn. */
+  private link(tenantId: string, quote: DueQuote, imported: TestinghubImported, hash: string): Promise<boolean> {
+    return this.database.transaction(tenantId, async (client) => {
+      const linked = await client.query<{ id: string }>(
+        `UPDATE crm_schema.quotes
+            SET external_system = $2, external_id = $3, external_origin = 'ERP', external_status = $4, external_hash = $5,
+                external_synced_at = $6, external_error = NULL, external_error_at = NULL
+          WHERE id = $1 RETURNING id`,
+        [quote.id, SYSTEM, imported.volumeListId, imported.volumeStatus, hash, quote.read_at],
+      );
+      if (!linked.rows.length) return false;
+      await client.query(`UPDATE crm_schema.quote_versions SET external_id = $2 WHERE id = $1`, [quote.version_id, imported.volumeListId]);
+      await writeAuditLog(client, {
+        entityType: QUOTE_AUDIT_ENTITY,
+        entityId: quote.id,
+        action: 'testinghub-sent',
+        actorId: null,
+        reason: `Phiếu #${imported.volumeListId}`,
+        metadata: { volumeListId: imported.volumeListId, created: imported.created },
+      });
+      return true;
+    });
+  }
+
+  /** Báo giá đã xoá ở ERP mà có phiếu: nhật ký xoá giữ id phiếu (`testinghubId`); gỡ xong thì ghi một dòng để không gửi lại. */
+  private async removeDeleted(tenantId: string, pool: Pool): Promise<number> {
+    const deleted = await pool.query<{ entity_id: string; testinghub_id: string }>(
+      `SELECT a.entity_id, a.metadata->>'testinghubId' AS testinghub_id
+         FROM crm_schema.audit_log a
+        WHERE a.entity_type = $1 AND a.action = 'delete' AND a.metadata->>'testinghubId' IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM crm_schema.audit_log done
+                           WHERE done.entity_type = a.entity_type AND done.entity_id = a.entity_id AND done.action = $2)
+        ORDER BY a.at
+        LIMIT $3`,
+      [QUOTE_AUDIT_ENTITY, REMOVED_ACTION, SEND_BATCH],
+    );
+    for (const row of deleted.rows) {
+      const result = await this.client.importVolumeList({ external_ref: row.entity_id, quote_state: 'deleted' });
+      await this.database.transaction(tenantId, (client) =>
+        writeAuditLog(client, {
+          entityType: QUOTE_AUDIT_ENTITY,
+          entityId: row.entity_id,
+          action: REMOVED_ACTION,
+          actorId: null,
+          reason: `Phiếu #${row.testinghub_id}`,
+          metadata: { volumeListId: row.testinghub_id, volumeStatus: result.volumeStatus },
+        }),
+      );
+    }
+    return deleted.rows.length;
   }
 
   /**
@@ -243,7 +292,7 @@ export class TestinghubSync {
         const ids = [item.volumeListId, item.rootVolumeListId].filter((id): id is string => Boolean(id));
         changed += await this.database.transaction(tenantId, async (client) => {
           const updated = await client.query<{ id: string }>(
-            `UPDATE crm_schema.quotes SET external_status = $3, external_synced_at = now()
+            `UPDATE crm_schema.quotes SET external_status = $3
               WHERE external_system = $1 AND external_id = ANY($2::varchar[]) AND external_status IS DISTINCT FROM $3
               RETURNING id`,
             [SYSTEM, ids, status],
@@ -270,21 +319,14 @@ export class TestinghubSync {
     }
     return changed;
   }
-
-  private async ownerNames(tenantId: string): Promise<Map<string, string>> {
-    if (!this.people) return new Map();
-    const people = await this.people.people(tenantId).catch(() => []);
-    return new Map(people.map((person) => [person.userId, person.displayName]));
-  }
 }
 
 function toLine(row: LineRow): TestinghubQuoteLine {
   return {
     materialCode: row.material_code,
     materialName: row.material_name,
+    unit: row.unit,
     quantity: Number(row.quantity),
-    unitPrice: Number(row.unit_price),
-    lineAmount: Number(row.line_amount),
     plantName: row.plant_name,
     voltageKv: row.voltage_kv === null ? null : Number(row.voltage_kv),
     deviceName: row.device_name,

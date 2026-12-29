@@ -41,6 +41,8 @@ import {
 import { approvalBlocksConfirm, ObjectApprovalCard } from '../approval-flows/object-approval-card';
 import { CrmReadOnlyScope, readOnlyCapabilities, useCrm } from '../crm-context';
 import { DocumentsPanel } from '../documents';
+import { RelatedProjectsPanel } from '../contracts/related-projects-panel';
+import { usePlacements } from '../contracts/related-projects';
 import { OrderCreditCallout, OrderReceivableCard } from '../receivables/order-receivable-panel';
 import {
   FULFILLMENT_ACTION_LABELS,
@@ -120,7 +122,7 @@ const lineRequest = (line: SalesOrderLine) => ({
   warehouseCode: line.warehouseCode ?? null,
 });
 
-type OrderTab = 'lines' | 'deliveries' | 'documents';
+type OrderTab = 'lines' | 'deliveries' | 'documents' | 'related';
 
 /** Báo kết quả "Yêu cầu xuất kho toàn bộ": đợt đã gửi, đợt lỗi (bấm lại để gửi lại). */
 function reportIssueAll(result: RequestIssueAllResult) {
@@ -163,6 +165,8 @@ export function OrderDetail({
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<OrderTab>('lines');
+  // Dự án, công việc đã gắn đơn này (liên kết của Không gian làm việc); ẩn khi người xem không dùng được Dự án.
+  const related = usePlacements('crm.order', orderId);
   const [editing, setEditing] = useState(false);
   const [picking, setPicking] = useState(false);
   /** Dòng mất vật tư đang chọn vật tư thay thế. */
@@ -552,6 +556,12 @@ export function OrderDetail({
                 { id: 'deliveries', label: 'Giao hàng', count: order.deliveries.length },
                 // Tài liệu chưa mở theo phạm vi xem theo nhánh: đơn chỉ xem thì ẩn.
                 { id: 'documents', label: 'Tài liệu', count: fileCount, hidden: order.readOnly === true },
+                {
+                  id: 'related',
+                  label: 'Dự án liên quan',
+                  count: related.placements.state === 'ready' ? related.placements.items.length : undefined,
+                  hidden: related.placements.state === 'hidden',
+                },
               ]}
             />
             {tab === 'lines' ? (
@@ -654,6 +664,10 @@ export function OrderDetail({
                     />
                   </Card>
                 )}
+              </div>
+            ) : tab === 'related' ? (
+              <div role="tabpanel" aria-label="Dự án liên quan của đơn">
+                <RelatedProjectsPanel kind="crm.order" contractId={order.id} placements={related.placements} onReload={related.reload} />
               </div>
             ) : order.readOnly ? null : (
               <div role="tabpanel" aria-label="Tài liệu của đơn">

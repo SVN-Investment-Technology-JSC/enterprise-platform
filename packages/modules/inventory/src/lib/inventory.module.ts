@@ -65,6 +65,13 @@ import {
 } from './application/inventory-insight-store.port.js';
 import { PostgresInventoryInsightStore } from './infrastructure/postgres-inventory-insight.store.js';
 import { InventoryInsightController } from './presentation/inventory-insight.controller.js';
+import { AmisService } from './application/amis.service.js';
+import { AMIS_GATEWAY, AMIS_PLATFORM, AMIS_STORE, type AmisGatewayPort, type AmisPlatformPort, type AmisStore } from './application/amis.port.js';
+import { HttpAmisGateway } from './infrastructure/amis-gateway.js';
+import { AmisTenantSecrets } from './infrastructure/amis-secrets.js';
+import { HttpAmisPlatform } from './infrastructure/http-amis-platform.js';
+import { PostgresAmisStore } from './infrastructure/postgres-amis.store.js';
+import { AmisController } from './presentation/amis.controller.js';
 
 @Module({
   controllers: [
@@ -85,6 +92,8 @@ import { InventoryInsightController } from './presentation/inventory-insight.con
     RequisitionController,
     PurchaseReceiptController,
     LinkableController,
+    // Kết nối MISA AMIS Kế toán (docs/amis-ke-toan.md); công ty không bật tính năng thì mọi route trừ status trả 404.
+    AmisController,
   ],
   providers: [
     TenantDatabaseRegistry,
@@ -192,6 +201,20 @@ import { InventoryInsightController } from './presentation/inventory-insight.con
       provide: StockMovementService,
       useFactory: (store: StockMovementStore) => new StockMovementService(store),
       inject: [STOCK_MOVEMENT_STORE],
+    },
+    {
+      provide: AMIS_STORE,
+      useFactory: (references: TenantDatabaseRegistry, pools: PostgresPoolRegistry) => new PostgresAmisStore(references, pools),
+      inject: [TenantDatabaseRegistry, PostgresPoolRegistry],
+    },
+    // Một cổng MISA cho cả tiến trình: nhịp gọi và trạng thái "MISA đang khoá" dùng chung mọi công ty (Client ID dùng chung).
+    { provide: AMIS_GATEWAY, useFactory: () => new HttpAmisGateway() },
+    { provide: AMIS_PLATFORM, useFactory: () => new HttpAmisPlatform() },
+    {
+      provide: AmisService,
+      useFactory: (store: AmisStore, gateway: AmisGatewayPort, platform: AmisPlatformPort) =>
+        new AmisService(store, gateway, platform, AmisTenantSecrets.fromEnv()),
+      inject: [AMIS_STORE, AMIS_GATEWAY, AMIS_PLATFORM],
     },
     {
       provide: STORAGE_LOCATION_STORE,

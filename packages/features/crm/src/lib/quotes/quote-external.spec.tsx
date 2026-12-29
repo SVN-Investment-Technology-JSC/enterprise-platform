@@ -49,7 +49,19 @@ describe('liên kết Testinghub của báo giá', () => {
     expect(screen.getByRole('alert').textContent).toContain('MC-01');
   });
 
-  it('đã có phiếu thì không hiện khung lỗi; không liên kết thì không hiện gì', () => {
+  it('đã có phiếu mà lần gửi sau bị từ chối: giữ nhãn phiếu, khung lỗi nói chưa cập nhật được', () => {
+    const failed = link({ error: 'Testinghub từ chối phiếu: scope_name.' });
+    render(
+      <>
+        <TestinghubPill link={failed} />
+        <TestinghubErrorCallout link={failed} />
+      </>,
+    );
+    expect(screen.getByText('Testinghub #120 · Nháp')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('Chưa cập nhật được phiếu khối lượng Testinghub');
+  });
+
+  it('có phiếu, không lỗi thì không hiện khung lỗi; không liên kết thì không hiện gì', () => {
     const { container } = render(
       <>
         <TestinghubErrorCallout link={link()} />

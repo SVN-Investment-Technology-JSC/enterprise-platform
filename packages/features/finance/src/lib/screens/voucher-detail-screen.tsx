@@ -9,7 +9,7 @@ import {
   postModuleEmbedSummary,
   type ModuleEmbedBadgeTone,
 } from '@enterprise-platform/feature-module-shell';
-import { Popconfirm, authFetch, toast } from '@enterprise-platform/shared-ui';
+import { Popconfirm, RelatedProjectsList, authFetch, toast } from '@enterprise-platform/shared-ui';
 import {
   FINANCE_ALLOCATION_LABELS,
   FINANCE_SOURCE_MODULE_PROCEDURE,
@@ -770,6 +770,13 @@ export default function VoucherDetailScreen({ kind, id }: { kind: FinanceVoucher
             ) : null}
 
             <RelatedPanel voucher={voucher} />
+
+            {/* Dự án, công việc đã gắn phiếu này từ Không gian làm việc (tab Liên quan của dự án); ẩn khi chưa có. */}
+            <RelatedProjectsList
+              kind={kind === 'RECEIPT' ? 'finance.receipt' : kind === 'PAYMENT' ? 'finance.payment' : 'finance.transfer'}
+              objectId={voucher.id}
+              className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+            />
 
             {voucher.note || voucher.relatedProjects.length ? (
               <section aria-label="Ghi chú và đối tượng liên quan" className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">

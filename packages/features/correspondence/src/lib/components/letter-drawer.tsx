@@ -11,7 +11,7 @@ import {
   ENVELOPE_STATUS_LABELS,
   outgoingSender,
 } from '@enterprise-platform/contracts-correspondence';
-import { CloseGuard, formatDateTime, toast } from '@enterprise-platform/shared-ui';
+import { CloseGuard, RelatedProjectsList, formatDateTime, toast } from '@enterprise-platform/shared-ui';
 import { BellRing, CornerUpLeft, Pencil, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
@@ -371,6 +371,9 @@ export function LetterDrawer({
             <CommentsSection letter={letter} directory={directory} currentUserId={currentUserId} onDone={applied} onDirtyChange={setCommentDirty} />
 
             <AttachmentsSection letter={letter} onPreview={setPreview} onChanged={filesChanged} />
+
+            {/* Dự án, công việc đã gắn công văn này từ Không gian làm việc; ẩn khi chưa có. */}
+            <RelatedProjectsList kind={`correspondence.${letter.direction}`} objectId={letter.id} className={styles.card} />
 
             <section className={styles.card}>
               <h2>Lịch sử xử lý</h2>

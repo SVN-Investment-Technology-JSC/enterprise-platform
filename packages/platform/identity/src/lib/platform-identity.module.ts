@@ -22,6 +22,8 @@ import { DesktopDevicesController } from './desktop-devices.controller.js';
 import { DesktopDevicesService } from './desktop-devices.js';
 import { TurnstileService } from './turnstile.service.js';
 import { GoogleDriveAppController } from './google-drive-app.controller.js';
+import { AmisAppController } from './amis-app.controller.js';
+import { AmisAppService } from './amis-app.service.js';
 import { GoogleDriveAppService } from './google-drive-app.service.js';
 import { SystemMailSettingsService } from './system-mail-settings.js';
 import { RecoveryEmailController } from './recovery-email.controller.js';
@@ -48,6 +50,7 @@ function platformPool(name: string, max: number) {
     PlatformMailController,
     DesktopDevicesController,
     GoogleDriveAppController,
+    AmisAppController,
     RecoveryEmailController,
     PasswordForgotController,
     PlatformAnnouncementsController,
@@ -93,6 +96,10 @@ function platformPool(name: string, max: number) {
     // Ứng dụng OAuth Google dùng chung cho Google Drive cá nhân (mã bí mật mã hoá bằng GOOGLE_DRIVE_SECRET_KEY).
     provide: GoogleDriveAppService,
     useFactory: () => new GoogleDriveAppService(platformPool('google-drive-app-api', 2)),
+  }, {
+    // Ứng dụng đối tác MISA dùng chung cho Kết nối AMIS Kế toán (Client ID mã hoá bằng AMIS_SECRET_KEY).
+    provide: AmisAppService,
+    useFactory: () => new AmisAppService(platformPool('amis-app-api', 2)),
   }, {
     provide: PlatformLimitConfigService,
     useFactory: () => new PlatformLimitConfigService(platformPool('tenant-limits-config-api', 2)),

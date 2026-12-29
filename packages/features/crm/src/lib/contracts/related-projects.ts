@@ -3,12 +3,12 @@ import { authFetch } from '@enterprise-platform/shared-ui';
 import { useCallback, useEffect, useState } from 'react';
 
 /**
- * Dự án, công việc đang gắn hợp đồng. Gọi thẳng API Không gian làm việc bằng phiên của người dùng (`authFetch`) để phân
+ * Dự án, công việc đang gắn một hồ sơ Kinh doanh (hợp đồng, khách hàng, cơ hội, báo giá, đơn hàng...). Gọi thẳng API Không gian làm việc bằng phiên của người dùng (`authFetch`) để phân
  * hệ đó tự kiểm quyền; Kinh doanh không lưu gì. Kiểu dưới đây chỉ là phần nhỏ của `RelatedObjectPlacement`,
  * `ProjectSummary`, `WorkItem` (`@enterprise-platform/contracts-workspace`) mà tab "Liên quan" dùng.
  */
 const WORKSPACE_API_ROOT = '/api/workspace/v1';
-const CONTRACT_KIND = 'crm.contract';
+const CONTRACT_KIND = 'crm.contract' as const;
 
 export interface RelatedPlacementLite {
   readonly id: string;
@@ -64,18 +64,24 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 
 const id = encodeURIComponent;
 
-export const listContractPlacements = (contractId: string) =>
-  call<{ items: readonly RelatedPlacementLite[] }>(`/related-objects/by-object?kind=${CONTRACT_KIND}&objectId=${id(contractId)}`).then((result) => result.items);
+/** Khoá loại của hồ sơ Kinh doanh theo hợp đồng `linkable` của CRM (`crm.contract`, `crm.customer`...). */
+export type CrmLinkKind = 'crm.contract' | 'crm.customer' | 'crm.opportunity' | 'crm.quote' | 'crm.order';
+
+export const listPlacements = (kind: CrmLinkKind, objectId: string) =>
+  call<{ items: readonly RelatedPlacementLite[] }>(`/related-objects/by-object?kind=${id(kind)}&objectId=${id(objectId)}`).then((result) => result.items);
+export const listContractPlacements = (contractId: string) => listPlacements(CONTRACT_KIND, contractId);
 export const searchProjects = (search: string) =>
   call<{ items: readonly ProjectOptionLite[] }>(`/projects?pageSize=20${search ? `&search=${id(search)}` : ''}`).then((result) => result.items);
 export const listProjectWorkItems = (projectId: string) =>
   call<{ items: readonly WorkItemOptionLite[] }>(`/projects/${id(projectId)}/work-items`).then((result) => result.items);
 /** Gắn vào công việc khi có `workItemId`, không thì gắn vào dự án. */
-export const linkContract = (contractId: string, target: { readonly projectId: string; readonly workItemId?: string }) =>
+export const linkObject = (kind: CrmLinkKind, objectId: string, target: { readonly projectId: string; readonly workItemId?: string }) =>
   call<unknown>(target.workItemId ? `/work-items/${id(target.workItemId)}/related-objects` : `/projects/${id(target.projectId)}/related-objects`, {
     method: 'POST',
-    body: JSON.stringify({ kind: CONTRACT_KIND, objectId: contractId }),
+    body: JSON.stringify({ kind, objectId }),
   });
+export const linkContract = (contractId: string, target: { readonly projectId: string; readonly workItemId?: string }) =>
+  linkObject(CONTRACT_KIND, contractId, target);
 export const unlinkContract = (placementId: string) => call<void>(`/related-objects/${id(placementId)}`, { method: 'DELETE' });
 
 /** Cùng dạng đường dẫn với link trong thông báo của Không gian làm việc. */
@@ -88,22 +94,28 @@ export type ContractPlacements =
   | { readonly state: 'error'; readonly message: string }
   | { readonly state: 'ready'; readonly items: readonly RelatedPlacementLite[] };
 
-export function useContractPlacements(contractId: string): { readonly placements: ContractPlacements; readonly reload: () => Promise<void> } {
-  const [loaded, setLoaded] = useState<{ readonly contractId: string; readonly placements: ContractPlacements }>();
+export function usePlacements(kind: CrmLinkKind, objectId: string): { readonly placements: ContractPlacements; readonly reload: () => Promise<void> } {
+  const [loaded, setLoaded] = useState<{ readonly key: string; readonly placements: ContractPlacements }>();
+  const key = `${kind}:${objectId}`;
   const reload = useCallback(
     () =>
-      listContractPlacements(contractId)
+      listPlacements(kind, objectId)
         .then((items): ContractPlacements => ({ state: 'ready', items }))
         .catch((cause: WorkspaceApiError): ContractPlacements =>
-          cause.statusCode === 403 || cause.statusCode === 401 ? { state: 'hidden' } : { state: 'error', message: cause.message },
+          // Không dùng được Không gian làm việc (403/401) hoặc máy chủ chưa có route (404): ẩn khung.
+          cause.statusCode === 403 || cause.statusCode === 401 || cause.statusCode === 404 ? { state: 'hidden' } : { state: 'error', message: cause.message },
         )
-        .then((placements) => setLoaded({ contractId, placements })),
-    [contractId],
+        .then((placements) => setLoaded({ key, placements })),
+    [kind, objectId, key],
   );
   useEffect(() => {
     void reload();
   }, [reload]);
-  return { placements: loaded?.contractId === contractId ? loaded.placements : { state: 'hidden' }, reload };
+  return { placements: loaded?.key === key ? loaded.placements : { state: 'hidden' }, reload };
+}
+
+export function useContractPlacements(contractId: string): { readonly placements: ContractPlacements; readonly reload: () => Promise<void> } {
+  return usePlacements(CONTRACT_KIND, contractId);
 }
 
 /* ------------------------------------------------------------------ Tạo dự án từ hợp đồng */

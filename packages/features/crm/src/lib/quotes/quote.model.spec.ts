@@ -18,6 +18,10 @@ describe('quoteActions', () => {
     expect(quoteActions(detail('ACCEPTED'), writer)).toEqual(['reopen']);
     expect(quoteActions(detail('DECLINED'), writer)).toEqual(['reopen']);
     expect(quoteActions(detail('ACCEPTED', { convertedAt: '2026-12-01' }), writer)).toEqual([]);
+    const external = (externalStatus: string) =>
+      ({ system: 'testinghub', externalId: '120', origin: 'ERP', externalStatus, syncedAt: null, error: null, errorAt: null }) as const;
+    expect(quoteActions(detail('ACCEPTED', { external: external('draft') }), writer)).toEqual(['reopen']);
+    expect(quoteActions(detail('ACCEPTED', { external: external('confirmed') }), writer)).toEqual([]);
     expect(quoteActions(detail('PENDING'), writer)).toEqual([]);
     expect(quoteActions(detail('PENDING'), lead, 'tn')).toEqual(['approve', 'reject']);
     expect(quoteActions(detail('EXPIRED'), lead)).toEqual([]);

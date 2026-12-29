@@ -106,6 +106,7 @@ export function assertCustomerTransition(
 export interface QuoteReopenState {
   readonly status: QuoteStatus;
   readonly converted: boolean;
+  /** Phiếu Testinghub của báo giá đã chốt. */
   readonly external: boolean;
   readonly sent: boolean;
   /** Loại giai đoạn của cơ hội gắn báo giá; rỗng khi báo giá không gắn cơ hội. */
@@ -126,7 +127,7 @@ export function assertQuoteReopenable(state: QuoteReopenState): void {
     throw new CrmConflictError('QUOTE_CONVERTED', 'Báo giá đã chuyển hoặc gắn vào hợp đồng nên không hoàn tác được.');
   }
   if (state.external) {
-    throw new CrmConflictError('QUOTE_REOPEN_EXTERNAL', 'Báo giá đã có phiếu bên Testinghub nên không hoàn tác được ở đây.');
+    throw new CrmConflictError('QUOTE_REOPEN_EXTERNAL', 'Phiếu khối lượng bên Testinghub đã chốt nên không hoàn tác được ở đây.');
   }
   if (state.status === 'ACCEPTED' && state.opportunitySemantic === 'WON' && !state.otherAccepted) {
     throw new CrmConflictError(

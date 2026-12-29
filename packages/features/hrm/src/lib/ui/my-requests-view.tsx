@@ -20,6 +20,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import {
+  RelatedProjectsList,
   SearchableSelect,
   ShareLinkMenu,
   type SearchableSelectOption,
@@ -36,6 +37,14 @@ import {
 } from '../my-requests-model';
 import { Button } from './button';
 import { Input } from './input';
+
+/** Khoá loại `linkable` của HRM theo loại đơn (cùng `linkable.mapper.ts` của module HRM). */
+const REQUEST_LINK_KIND: Readonly<Record<string, string>> = {
+  leave: 'hrm.leave-request',
+  ot: 'hrm.ot-request',
+  business_trip: 'hrm.business-trip',
+  custom: 'hrm.custom-request',
+};
 
 const KIND_ICON: Record<string, { icon: LucideIcon; box: string }> = {
   leave: { icon: CalendarDays, box: 'bg-emerald-50 text-emerald-600' },
@@ -578,6 +587,10 @@ export function RequestDetailCard({
               </h3>
               {workflow}
             </div>
+            {/* Dự án, công việc đã gắn đơn này từ Không gian làm việc; ẩn khi chưa có hoặc loại đơn chưa gắn được. */}
+            {REQUEST_LINK_KIND[row.kind] ? (
+              <RelatedProjectsList kind={REQUEST_LINK_KIND[row.kind] as string} objectId={row.id} className="border-t border-slate-100 pt-3" />
+            ) : null}
             {thread ? <div className="border-t border-slate-100 pt-3">{thread}</div> : null}
           </div>
           <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 p-3">
