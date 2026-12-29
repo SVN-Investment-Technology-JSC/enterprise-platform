@@ -75,6 +75,8 @@ Phân hệ chỉ khai báo, không viết prompt. Khuôn ở `@enterprise-platfo
   `/modules/<m>/assistant/form` để người dùng xem và lưu.
 - Bản tóm tắt (`assistant-briefs.ts`, `defineAssistantBriefs`): Trợ lý gom một danh sách dài thành nhóm. Chỉ khai ở `model`
   những ô cần cho việc gom.
+- Đọc tài liệu dài (`assistant-outlines.ts`, `defineAssistantOutlines`): Trợ lý đọc hợp đồng, hồ sơ thành dàn ý, phân hệ dựng
+  bản nháp. Phân hệ không tự gọi máy AI.
 
 Gắn vào API bằng `assistantActionsController('<m>', ACTIONS, undefined, BRIEFS)`. Spec của phân hệ gọi
 `assistantActionProblems` và `assistantBriefProblems`. Quyền dùng khoá có sẵn, không tạo khoá riêng cho Trợ lý.
