@@ -49,6 +49,8 @@ import { cardsOfMessages, publicCard, type StoredErpCard } from './connect-crm-s
 import { ConnectScope, type ScopeActor } from './connect-scope.js';
 import { ConnectPrivacy, liveMessageSql } from './connect-privacy.js';
 import { MessageActionsSchema, notHiddenSql, readMessageSettings, savedMessageIds } from './connect-message-actions.store.js';
+import type { StoredLocation } from '@enterprise-platform/platform-chat/location';
+import { ConnectLocations, connectLocationView, insertFirstPoint, pointsReady, prepareConnectLocation, type StoredConnectLocation } from './connect-location.js';
 
 /** Người đang thao tác: nhân viên (đã kiểm quyền xem hộp thư ở tầng gọi) hoặc khách (đã xác thực thẻ khách). */
 export interface Viewer {
@@ -115,6 +117,8 @@ export class ConnectChat {
   readonly groups: ConnectGroups;
   /** Quyền riêng tư của khách (đã xem, đang nhập, lưu lịch sử, tự xoá) và tin tự xoá: `connect-privacy.ts`. */
   readonly privacy: ConnectPrivacy;
+  /** Chia sẻ vị trí trực tiếp: cập nhật, dừng, hành trình (`connect-location.ts`, migration core 0088). */
+  readonly locations: ConnectLocations;
   /** Bảng của thao tác tin nhắn (0074: lưu tin, xoá với tôi, mẫu trả lời nhanh) đã có chưa, theo tenant. */
   readonly actionsSchema = new MessageActionsSchema();
   /** Thẻ ERP vừa được dựng vào DTO (W4 làm mới thẻ cũ ở nền khi có người mở hội thoại); vắng = không làm mới. */
@@ -131,6 +135,7 @@ export class ConnectChat {
     this.scope = new ConnectScope(databases);
     this.groups = new ConnectGroups(databases, this, storage);
     this.privacy = new ConnectPrivacy(databases);
+    this.locations = new ConnectLocations(databases, this);
   }
 
   /** Tên doanh nghiệp (cho lời mời soạn sẵn ở giao diện nhân viên). */
@@ -388,7 +393,7 @@ export class ConnectChat {
         attachments: deleted ? [] : (attachments.get(row.id) ?? []),
         reactions: deleted ? [] : [...byReaction.entries()].map(([reaction, userIds]) => ({ reaction, userIds })),
         ...(row.sticker_id && !deleted ? { sticker: row.sticker_id } : {}),
-        ...(row.location_meta && !deleted ? { location: { lat: row.location_meta.lat, lng: row.location_meta.lng, accuracy: row.location_meta.accuracy ?? null, label: row.location_meta.label ?? null, startedAt: store.iso(row.created_at) as string, updatedAt: store.iso(row.created_at) as string, liveUntil: null, endedAt: null, live: false, distanceMeters: 0 } } : {}),
+        ...(row.location_meta && !deleted ? { location: connectLocationView(row.location_meta, row.created_at, new Date(now)) } : {}),
         ...(row.kind === 'call' && row.call_meta ? { call: row.call_meta as unknown as NonNullable<ConnectMessageView['call']> } : {}),
         ...(row.kind === 'erp_card' && cards.has(row.id) && !deleted ? { erpCard: publicCard(cards.get(row.id)) } : {}),
         systemEvent: (row.system_event as ConnectMessageView['systemEvent']) ?? null, clientId: null, isEdited: row.edited_at !== null, isDeleted: deleted,
@@ -535,7 +540,8 @@ export class ConnectChat {
     let body = cleanMessageText(request?.body, MAX_BODY);
     // Nhãn dán và vị trí tĩnh: tin vẫn là chữ (kind 'text'), thêm id nhãn dán / toạ độ; `body` là chữ dự phòng cho bản cũ.
     let stickerId: string | null = null;
-    let location: { lat: number; lng: number; accuracy: number | null; label: string | null } | null = null;
+    let location: StoredConnectLocation | null = null;
+    let firstPoint: StoredLocation | null = null;
     const attachmentCount = Array.isArray(request?.attachmentIds) ? request.attachmentIds.length : 0;
     if (request?.sticker !== undefined) {
       if (!isChatStickerId(request.sticker)) throw new BadRequestException('Nhãn dán không hợp lệ.');
@@ -544,14 +550,12 @@ export class ConnectChat {
       body = body || '[Nhãn dán]';
     }
     if (request?.location) {
-      const lat = Number(request.location.lat);
-      const lng = Number(request.location.lng);
-      if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) throw new BadRequestException('Toạ độ không hợp lệ.');
-      if (request.location.liveMinutes) throw new BadRequestException('Kênh khách chưa hỗ trợ chia sẻ vị trí trực tiếp.');
-      const accuracy = Number(request.location.accuracy);
-      const label = typeof request.location.label === 'string' ? request.location.label.trim().slice(0, 120) || null : null;
-      location = { lat, lng, accuracy: Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : null, label };
-      body = body || `Vị trí${label ? `: ${label}` : ''} https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=17/${lat}/${lng}`;
+      // Cùng luật với chat nội bộ: toạ độ hợp lệ, nhãn ≤ 120 ký tự; trực tiếp chỉ 15 / 60 / 480 phút, cần bảng hành trình (migration core 0088).
+      const prepared = prepareConnectLocation(request.location, body, new Date());
+      if (prepared.live && !(await pointsReady(db))) throw new ServiceUnavailableException('Chia sẻ vị trí trực tiếp chưa sẵn sàng cho doanh nghiệp này, vui lòng thử lại sau khi hệ thống được cập nhật.');
+      location = prepared.stored;
+      firstPoint = prepared.live ? prepared.stored : null;
+      body = prepared.body;
     }
     const participants = await store.activeParticipants(db, access.conversation.id);
     const memberIds = new Set(participants.map((p) => p.participant_id));
@@ -582,6 +586,8 @@ export class ConnectChat {
     }
     const expiresAt = await this.autoDeleteFor(tenantId, db, viewer);
     const sent = await this.messaging.send(tenantId, asActor(viewer), access.conversation.id, { body, attachmentIds: request?.attachmentIds, clientMsgId: request?.clientId, replyToId, replyToAttachmentId, mentions: accepted, stickerId, location, ...(expiresAt ? { expiresAt } : {}) });
+    // Điểm đầu của hành trình (gửi lại trùng `clientId` thì đã có, bỏ qua).
+    if (firstPoint && !sent.duplicate) await insertFirstPoint(db, sent.row.id, firstPoint);
     const [view] = await this.messageViews(tenantId, viewer, [sent.row]);
     return { message: { ...view, clientId: typeof request?.clientId === 'string' ? request.clientId : null }, droppedMentions: dropped };
   }
@@ -618,6 +624,7 @@ export class ConnectChat {
       this.assertActive(row.access);
       if (row.kind === 'call') throw new ConflictException('Không sửa được thẻ cuộc gọi.');
       if (row.kind === 'erp_card') throw new ConflictException('Không sửa được thẻ ERP.');
+      if (row.location_meta) throw new ConflictException('Tin chia sẻ vị trí không sửa được. Hãy thu hồi và gửi lại.');
       if (row.deleted_at || row.sender_type !== viewer.type || row.sender_id !== viewer.id) throw new ForbiddenException('Chỉ sửa được tin của chính mình.');
       if (Date.now() - new Date(row.created_at).getTime() > CHAT_EDIT_WINDOW_MINUTES * 60_000) throw new ConflictException(`Chỉ sửa được tin trong ${CHAT_EDIT_WINDOW_MINUTES} phút sau khi gửi.`);
       const members = new Set((await store.activeParticipants(db, row.conversation_id)).map((p) => p.participant_id));

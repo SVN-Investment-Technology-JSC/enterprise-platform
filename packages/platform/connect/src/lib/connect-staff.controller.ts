@@ -1,4 +1,4 @@
-import type { ReactChatMessageRequest, SendChatMessageRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
+import type { ReactChatMessageRequest, SendChatMessageRequest, UpdateChatLocationRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
 import type { CreateChatPollRequest, SaveChatNoteRequest, UpdateChatGroupSettingsRequest } from '@enterprise-platform/contracts-chat';
 import type { ConnectScopeSettings, CreateCustomerBody, CreateInvitationBody, InviteColleaguesBody, QuickInviteBody, ShareCustomerBody, UpdateConnectConversationRequest } from '@enterprise-platform/contracts-connect';
 import { TenantCoreAccess } from '@enterprise-platform/platform-identity';
@@ -226,6 +226,28 @@ export class ConnectStaffController {
   async react(@Req() request: Request, @Param('id') id: string, @Body() body: ReactChatMessageRequest) {
     const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
     return chat.react(tenantId, viewer, id, body?.reaction ?? null);
+  }
+
+  /** Vị trí trực tiếp (mirror chat nội bộ): người gửi báo vị trí mới, dừng chia sẻ, xem hành trình. Phạm vi như mọi đường đọc của hội thoại. */
+  @Post('chat/conversations/:id/messages/:messageId/location')
+  @HttpCode(200)
+  async updateLocation(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string, @Body() body: UpdateChatLocationRequest) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.locations.update(tenantId, viewer, id, messageId, body);
+  }
+
+  @Post('chat/conversations/:id/messages/:messageId/location/stop')
+  @HttpCode(200)
+  async stopLocation(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));
+    return chat.locations.stop(tenantId, viewer, id, messageId);
+  }
+
+  @Get('chat/conversations/:id/messages/:messageId/location/trail')
+  @Header('Cache-Control', NO_STORE)
+  async locationTrail(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string) {
+    const { tenantId, viewer, chat } = await this.staff.chatFor(await this.reader(request));
+    return chat.locations.trail(tenantId, viewer, id, messageId);
   }
 
   @Put('chat/messages/:id/pin')

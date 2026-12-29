@@ -225,6 +225,8 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   // Chat nội bộ không lưu trùng tệp: cột `attachments.content_sha256` + chỉ mục; bỏ UNIQUE của `storage_key` (nhiều bản ghi dùng chung một object,
   // xoá object chỉ khi không còn bản ghi nào trỏ tới). Không gán quyền.
   { version: '0086-chat-tep-khu-trung', path: 'tenant/core/0086-chat-tep-khu-trung.sql' },
+  // ERP Connect vị trí trực tiếp: bảng `connect_schema.location_points` (hành trình); chỉ thêm bảng, không gán quyền.
+  { version: '0088-connect-vi-tri-truc-tiep', path: 'tenant/core/0088-connect-vi-tri-truc-tiep.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

@@ -20,6 +20,11 @@
       "import": "./src/push-config.ts",
       "default": "./src/push-config.ts"
     },
+    "./location": {
+      "types": "./src/location.ts",
+      "import": "./src/location.ts",
+      "default": "./src/location.ts"
+    },
     "./reminders": {
       "types": "./src/reminders.ts",
       "import": "./src/reminders.ts",

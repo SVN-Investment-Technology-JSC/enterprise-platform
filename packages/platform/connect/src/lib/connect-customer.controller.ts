@@ -10,7 +10,7 @@ import {
   type UpdateConnectConversationRequest,
   type VerifyOtpBody,
 } from '@enterprise-platform/contracts-connect';
-import type { CreateChatPollRequest, ReactChatMessageRequest, SaveChatNoteRequest, SendChatMessageRequest, UpdateChatGroupSettingsRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
+import type { CreateChatPollRequest, ReactChatMessageRequest, SaveChatNoteRequest, SendChatMessageRequest, UpdateChatGroupSettingsRequest, UpdateChatLocationRequest, UpdateChatMessageRequest } from '@enterprise-platform/contracts-chat';
 import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { ConnectAuthService, type IssuedIdentity, type IssuedSession } from './connect-auth.service.js';
@@ -444,6 +444,28 @@ export class ConnectCustomerController {
   async react(@Req() request: Request, @Param('id') id: string, @Body() body: ReactChatMessageRequest) {
     const { principal, viewer } = await this.writer(request);
     return this.customers.chat.react(principal.tenantId, viewer, id, body?.reaction ?? null);
+  }
+
+  /** Vị trí trực tiếp: người gửi báo vị trí mới (≥ 5 giây một lần; sớm hơn bị bỏ qua êm). `{ live }`: false khi đã hết hạn / đã dừng. */
+  @Post('chat/conversations/:id/messages/:messageId/location')
+  @HttpCode(200)
+  async updateLocation(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string, @Body() body: UpdateChatLocationRequest) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.locations.update(principal.tenantId, viewer, id, messageId, body);
+  }
+
+  @Post('chat/conversations/:id/messages/:messageId/location/stop')
+  @HttpCode(200)
+  async stopLocation(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string) {
+    const { principal, viewer } = await this.writer(request);
+    return this.customers.chat.locations.stop(principal.tenantId, viewer, id, messageId);
+  }
+
+  @Get('chat/conversations/:id/messages/:messageId/location/trail')
+  @Header('Cache-Control', NO_STORE)
+  async locationTrail(@Req() request: Request, @Param('id') id: string, @Param('messageId') messageId: string) {
+    const { principal, viewer } = await this.viewer(request);
+    return this.customers.chat.locations.trail(principal.tenantId, viewer, id, messageId);
   }
 
   @Put('chat/messages/:id/pin')
