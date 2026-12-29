@@ -12,6 +12,8 @@ import type {
   StaffInvitation,
 } from '@enterprise-platform/contracts-connect';
 import type { Pool, PoolClient } from 'pg';
+import { isEncryptedValue, messageCipher, type MessageCipher } from '@enterprise-platform/platform-chat/message-crypto';
+import { CONNECT_FIELDS, previewSet, sealMessageBody } from './connect-crypto.js';
 import { currentInviteShortCodeIssuer, type InviteShortCodeInput } from './connect-invite-codes.js';
 
 /** Truy vấn trên DB TENANT (connect_schema). Mọi hàm nhận pool hoặc client trong giao dịch; không có chỗ nào nhận tenant_id từ client. */
@@ -21,6 +23,37 @@ export const sha256 = (value: string): string => createHash('sha256').update(val
 export const randomToken = (bytes = 32): string => randomBytes(bytes).toString('base64url');
 
 const iso = (value: Date | string | null | undefined): string | null => (value ? new Date(value).toISOString() : null);
+
+/* --------------------------- Mã hoá khi lưu (docs/ma-hoa-tin-nhan.md) --------------------------- */
+
+export { messageCipher, type MessageCipher };
+export { CONNECT_FIELDS, CONNECT_STORED_BODY_MAX, ConnectBodyTooLongError, previewSet, sealMessageBody } from './connect-crypto.js';
+
+/** Giải mã thân tin của các dòng vừa đọc (mọi SELECT có cột `body` của `connect_schema.messages` phải đi qua đây hoặc `openMessageRow`). */
+export async function openMessageRows<T extends { readonly body: string }>(db: Db, rows: readonly T[]): Promise<T[]> {
+  if (!rows.some((row) => isEncryptedValue(row.body))) return rows as T[];
+  const cipher = await messageCipher(db);
+  return rows.map((row) => (isEncryptedValue(row.body) ? { ...row, body: cipher.open(CONNECT_FIELDS.body, row.body) } : row));
+}
+
+export async function openMessageRow<T extends { readonly body: string }>(db: Db, row: T | null | undefined): Promise<T | null> {
+  if (!row) return null;
+  return (await openMessageRows(db, [row]))[0] ?? null;
+}
+
+/** Giải mã tên tệp gốc của các dòng tệp đính kèm vừa đọc. */
+export async function openAttachmentRows<T extends { readonly file_name: string }>(db: Db, rows: readonly T[]): Promise<T[]> {
+  if (!rows.some((row) => isEncryptedValue(row.file_name))) return rows as T[];
+  const cipher = await messageCipher(db);
+  return rows.map((row) => (isEncryptedValue(row.file_name) ? { ...row, file_name: cipher.open(CONNECT_FIELDS.fileName, row.file_name) } : row));
+}
+
+/** Giải mã bản xem trước của các dòng hội thoại vừa đọc. */
+export async function openConversationRows<T extends { readonly last_message_preview: string | null }>(db: Db, rows: readonly T[]): Promise<T[]> {
+  if (!rows.some((row) => isEncryptedValue(row.last_message_preview))) return rows as T[];
+  const cipher = await messageCipher(db);
+  return rows.map((row) => (isEncryptedValue(row.last_message_preview) ? { ...row, last_message_preview: cipher.open(CONNECT_FIELDS.preview, row.last_message_preview) } : row));
+}
 
 /* ------------------------------- Tài khoản ------------------------------- */
 
@@ -595,7 +628,7 @@ const CONVERSATION_COLUMNS = `c.id, c.kind, c.title, c.customer_id, c.status, c.
 
 export async function conversationById(db: Db, id: string): Promise<ConversationRow | null> {
   const result = await db.query<ConversationRow>(`SELECT ${CONVERSATION_COLUMNS} FROM connect_schema.conversations c WHERE c.id = $1`, [id]);
-  return result.rows[0] ?? null;
+  return (await openConversationRows(db, result.rows))[0] ?? null;
 }
 
 export async function ensureDirectConversation(db: Db, accountId: string, assignedUserId: string | null): Promise<{ id: string; created: boolean }> {
@@ -693,7 +726,7 @@ export async function customerConversations(db: Db, accountId: string): Promise<
       ORDER BY coalesce(c.last_message_at, c.created_at) DESC LIMIT 100`,
     [accountId],
   );
-  return result.rows;
+  return openConversationRows(db, result.rows);
 }
 
 export async function setConversationStatus(db: Db, id: string, status: ConversationStatus): Promise<void> {
@@ -755,32 +788,35 @@ export async function insertMessage(
 ): Promise<{ row: MessageRow; duplicate: boolean }> {
   const replyFile = input.replyToAttachmentId ?? null;
   const expiresAt = input.expiresAt ?? null;
-  const extraColumns = [...(replyFile ? ['reply_to_attachment_id'] : []), ...(expiresAt ? ['expires_at'] : [])];
-  const extraValues = [...(replyFile ? [replyFile] : []), ...(expiresAt ? [expiresAt] : [])];
-  const extraCasts = [...(replyFile ? ['::uuid'] : []), ...(expiresAt ? ['::timestamptz'] : [])];
+  const sealed = sealMessageBody(await messageCipher(db), input.body, input.kind ?? 'text');
+  const tokens = sealed.tokens;
+  const extraColumns = [...(replyFile ? ['reply_to_attachment_id'] : []), ...(expiresAt ? ['expires_at'] : []), ...(tokens ? ['search_tokens'] : [])];
+  const extraValues = [...(replyFile ? [replyFile] : []), ...(expiresAt ? [expiresAt] : []), ...(tokens ? [tokens] : [])];
+  const extraCasts = [...(replyFile ? ['::uuid'] : []), ...(expiresAt ? ['::timestamptz'] : []), ...(tokens ? ['::bigint[]'] : [])];
   const inserted = await db.query<MessageRow>(
     `INSERT INTO connect_schema.messages (conversation_id, sender_type, sender_id, sender_name, body, client_msg_id, kind, reply_to_id, mentions, system_event, sticker_id, location_meta${extraColumns.map((c) => `, ${c}`).join('')})
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid[], $10::jsonb, $11, $12::jsonb${extraCasts.map((cast, i) => `, $${13 + i}${cast}`).join('')}) ON CONFLICT DO NOTHING
      RETURNING ${MESSAGE_COLUMNS}`,
     [
-      input.conversationId, input.senderType, input.senderId, input.senderName, input.body, input.clientMsgId, input.kind ?? 'text', input.replyToId ?? null, input.mentions ?? [], input.systemEvent ? JSON.stringify(input.systemEvent) : null, input.stickerId ?? null, input.location ? JSON.stringify(input.location) : null,
+      input.conversationId, input.senderType, input.senderId, input.senderName, sealed.body, input.clientMsgId, input.kind ?? 'text', input.replyToId ?? null, input.mentions ?? [], input.systemEvent ? JSON.stringify(input.systemEvent) : null, input.stickerId ?? null, input.location ? JSON.stringify(input.location) : null,
       ...extraValues,
     ],
   );
-  if (inserted.rows[0]) return { row: inserted.rows[0], duplicate: false };
+  if (inserted.rows[0]) return { row: (await openMessageRow(db, inserted.rows[0])) as MessageRow, duplicate: false };
   const existing = await db.query<MessageRow>(
     `SELECT ${MESSAGE_COLUMNS} FROM connect_schema.messages
       WHERE conversation_id = $1 AND sender_type = $2 AND sender_id IS NOT DISTINCT FROM $3 AND client_msg_id = $4`,
     [input.conversationId, input.senderType, input.senderId, input.clientMsgId],
   );
-  return { row: existing.rows[0], duplicate: true };
+  return { row: (await openMessageRow(db, existing.rows[0])) as MessageRow, duplicate: true };
 }
 
 export async function touchConversationLast(db: Db, id: string, preview: string, at: Date): Promise<void> {
+  const set = previewSet(await messageCipher(db), preview, 3);
   await db.query(
-    `UPDATE connect_schema.conversations SET last_message_at = $2, last_message_preview = $3, updated_at = now(),
+    `UPDATE connect_schema.conversations SET last_message_at = $2, ${set.sql}, updated_at = now(),
             status = CASE WHEN status = 'resolved' THEN 'open' ELSE status END WHERE id = $1`,
-    [id, at, preview.slice(0, 200)],
+    [id, at, ...set.values],
   );
 }
 
@@ -806,7 +842,7 @@ export async function messagesPage(
       ORDER BY seq DESC LIMIT $3`,
     [conversationId, options.beforeSeq ?? null, options.limit, options.afterSeq ?? 0, options.sinceAt ?? null, ...(options.hiddenFor ? [options.hiddenFor.type, options.hiddenFor.id] : [])],
   );
-  return result.rows.reverse();
+  return (await openMessageRows(db, result.rows)).reverse();
 }
 
 /** DB đã có cột `messages.reply_to_attachment_id` (migration core 0069) chưa: kiểm bằng catalog nên không làm hỏng giao dịch đang chạy. */
@@ -838,7 +874,7 @@ export async function messageById(db: Db, conversationId: string, id: string): P
     `SELECT ${MESSAGE_COLUMNS} FROM connect_schema.messages WHERE conversation_id = $1 AND id = $2`,
     [conversationId, id],
   );
-  return result.rows[0] ?? null;
+  return openMessageRow(db, result.rows[0]);
 }
 
 export async function markRead(db: Db, conversationId: string, type: ParticipantType, participantId: string): Promise<number> {
@@ -880,13 +916,13 @@ export async function insertAttachment(
   await db.query(
     `INSERT INTO connect_schema.attachments (id, conversation_id, uploaded_by_type, uploaded_by, file_name, content_type, size_bytes, storage_key, is_image)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-    [input.id, input.conversationId, input.uploadedByType, input.uploadedBy, input.fileName, input.contentType, input.sizeBytes, input.storageKey, input.isImage],
+    [input.id, input.conversationId, input.uploadedByType, input.uploadedBy, (await messageCipher(db)).seal(CONNECT_FIELDS.fileName, input.fileName), input.contentType, input.sizeBytes, input.storageKey, input.isImage],
   );
 }
 
 export async function attachmentById(db: Db, id: string): Promise<AttachmentRow | null> {
   const result = await db.query<AttachmentRow>(`SELECT id, conversation_id, message_id, uploaded_by_type, uploaded_by, file_name, content_type, size_bytes::text, storage_key, is_image, completed FROM connect_schema.attachments WHERE id = $1`, [id]);
-  return result.rows[0] ?? null;
+  return (await openAttachmentRows(db, result.rows))[0] ?? null;
 }
 
 export async function deleteAttachment(db: Db, id: string): Promise<void> {
@@ -922,7 +958,7 @@ export async function attachmentsOfMessages(db: Db, messageIds: readonly string[
        FROM connect_schema.attachments WHERE message_id = ANY($1::uuid[]) AND completed ORDER BY created_at`,
     [messageIds],
   );
-  for (const row of result.rows) {
+  for (const row of await openAttachmentRows(db, result.rows)) {
     const list = map.get(row.message_id as string) ?? [];
     list.push(attachmentDto(row));
     map.set(row.message_id as string, list);
@@ -988,10 +1024,10 @@ export async function addNote(db: Db, input: { conversationId: string; authorUse
   const result = await db.query<{ id: string; author_user_id: string; author_name: string; body: string; created_at: Date }>(
     `INSERT INTO connect_schema.internal_notes (conversation_id, author_user_id, author_name, body) VALUES ($1, $2, $3, $4)
      RETURNING id, author_user_id, author_name, body, created_at`,
-    [input.conversationId, input.authorUserId, input.authorName, input.body],
+    [input.conversationId, input.authorUserId, input.authorName, (await messageCipher(db)).seal(CONNECT_FIELDS.internalNote, input.body)],
   );
   const row = result.rows[0];
-  return { id: row.id, authorUserId: row.author_user_id, authorName: row.author_name, body: row.body, createdAt: iso(row.created_at) as string };
+  return { id: row.id, authorUserId: row.author_user_id, authorName: row.author_name, body: input.body, createdAt: iso(row.created_at) as string };
 }
 
 export async function listNotes(db: Db, conversationId: string): Promise<InternalNote[]> {
@@ -999,7 +1035,8 @@ export async function listNotes(db: Db, conversationId: string): Promise<Interna
     `SELECT id, author_user_id, author_name, body, created_at FROM connect_schema.internal_notes WHERE conversation_id = $1 ORDER BY created_at DESC LIMIT 200`,
     [conversationId],
   );
-  return result.rows.map((row) => ({ id: row.id, authorUserId: row.author_user_id, authorName: row.author_name, body: row.body, createdAt: iso(row.created_at) as string }));
+  const cipher = await messageCipher(db);
+  return result.rows.map((row) => ({ id: row.id, authorUserId: row.author_user_id, authorName: row.author_name, body: cipher.open(CONNECT_FIELDS.internalNote, row.body), createdAt: iso(row.created_at) as string }));
 }
 
 export async function listAssignments(db: Db, conversationId: string): Promise<Array<{ id: string; from_user_id: string | null; to_user_id: string | null; by_user_id: string | null; created_at: Date }>> {

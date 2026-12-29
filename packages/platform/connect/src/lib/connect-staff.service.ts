@@ -49,11 +49,12 @@ import { isTenantAdmin, tenantActionHeld, type TenantUserPrincipal } from '@ente
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, NotFoundException } from '@nestjs/common';
 import type { ConnectDatabases, ConnectLimits } from './connect-deps.js';
 import { writeAccessGranted, writeAssigned, writeChanged, writeNotice } from './connect-events.js';
-import { cleanFileName, DEFAULT_CONNECT_FILE_MB, isImageType, staffFileTypeAllowed, storageSafeName, type ConnectStorage, type FileScanner } from './connect-files.js';
+import { cleanFileName, DEFAULT_CONNECT_FILE_MB, isImageType, staffFileTypeAllowed, connectStorageName, type ConnectStorage, type FileScanner } from './connect-files.js';
 import { ConnectChat, type Viewer } from './connect-chat.service.js';
 import { settingsRow, type ScopeActor, type ScopeContext } from './connect-scope.js';
 import { afterMembersAdded } from './connect-invite-trace.js';
 import { requireUuid } from './connect-messaging.js';
+import { blindSearchCondition } from '@enterprise-platform/platform-chat/message-crypto';
 import * as store from './connect-store.js';
 import { randomToken, sha256 } from './connect-store.js';
 
@@ -292,7 +293,14 @@ export class ConnectStaffService {
     }
     if (typeof query.q === 'string' && query.q.trim()) {
       const like = param(`%${escapeLike(query.q.trim())}%`);
-      where.push(`(coalesce(ca.display_name, '') ILIKE ${like} OR coalesce(c.title, '') ILIKE ${like} OR coalesce(ip.subject, '') ILIKE ${like} OR coalesce(c.last_message_preview, '') ILIKE ${like})`);
+      // Tin cuối đã mã hoá: khớp theo HMAC các tiền tố từ (`preview_tokens`); bản rõ cũ vẫn ILIKE như trước.
+      const preview = blindSearchCondition({
+        cipher: await store.messageCipher(db), field: store.CONNECT_FIELDS.preview, query: query.q.trim(), accentSensitive: true,
+        tokensColumn: 'c.preview_tokens', bodyColumn: `coalesce(c.last_message_preview, '')`, plainPredicate: `coalesce(c.last_message_preview, '') ILIKE ${like}`,
+        nextParam: values.length + 1,
+      });
+      values.push(...preview.params);
+      where.push(`(coalesce(ca.display_name, '') ILIKE ${like} OR coalesce(c.title, '') ILIKE ${like} OR coalesce(ip.subject, '') ILIKE ${like} OR ${preview.sql})`);
     }
     const before = typeof query.before === 'string' ? new Date(query.before) : null;
     if (before && !Number.isNaN(before.getTime())) where.push(`coalesce(c.last_message_at, c.created_at) < ${param(before)}`);
@@ -1094,7 +1102,7 @@ export class ConnectStaffService {
     await this.limits.assertWithin(p.tenantId, CONNECT_LIMIT_FILE_MB, sizeMb).catch(rethrowLimit);
     await this.limits.assertWithin(p.tenantId, CONNECT_LIMIT_STORAGE_MB, sizeMb).catch(rethrowLimit);
     const attachmentId = randomUUID();
-    const storageKey = `tenants/${p.tenantId}/connect/${conversation.id}/${attachmentId}/${storageSafeName(fileName)}`;
+    const storageKey = `tenants/${p.tenantId}/connect/${conversation.id}/${attachmentId}/${connectStorageName(fileName, (await store.messageCipher(await this.databases.pool(p.tenantId))).encrypting)}`;
     const stale = await this.databases.transaction(p.tenantId, async (db) => {
       await store.insertAttachment(db, {
         id: attachmentId, conversationId: conversation.id, uploadedByType: 'staff', uploadedBy: p.userId, fileName, contentType, sizeBytes, storageKey, isImage: isImageType(contentType),

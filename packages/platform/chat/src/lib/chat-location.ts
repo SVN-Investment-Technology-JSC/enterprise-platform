@@ -10,6 +10,7 @@ import {
 } from '@enterprise-platform/contracts-chat';
 import { BadRequestException } from '@nestjs/common';
 import type { ChatDb } from './chat.store.js';
+import { MESSAGE_FIELDS, messageCipher } from '../message-crypto.js';
 
 /**
  * Chia sẻ vị trí / hành trình trong chat. Tin vẫn là tin `text`; `chat_schema.messages.location_meta` mang toạ độ và thời hạn, bảng
@@ -229,5 +230,9 @@ export async function saveLocation(db: ChatDb, messageId: string, stored: Stored
     await db.query(`UPDATE chat_schema.messages SET location_meta = $2::jsonb WHERE id = $1`, [messageId, JSON.stringify(stored)]);
     return;
   }
-  await db.query(`UPDATE chat_schema.messages SET location_meta = $2::jsonb, body = $3 WHERE id = $1`, [messageId, JSON.stringify(stored), body]);
+  await db.query(`UPDATE chat_schema.messages SET location_meta = $2::jsonb, body = $3 WHERE id = $1`, [
+    messageId,
+    JSON.stringify(stored),
+    (await messageCipher(db)).seal(MESSAGE_FIELDS.chatMessageBody, body),
+  ]);
 }

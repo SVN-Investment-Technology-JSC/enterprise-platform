@@ -21,6 +21,7 @@ import { writeChanged } from './connect-events.js';
 import { requireUuid } from './connect-messaging.js';
 import type { ConnectPlatformStore } from './connect-platform-store.js';
 import type { ConnectStaffService, StaffPrincipal } from './connect-staff.service.js';
+import { openJsonKeys, sealJsonKeys } from '@enterprise-platform/platform-chat/message-crypto';
 import * as store from './connect-store.js';
 
 /** Hành động trong `connect_schema.audit_logs` là nhật ký kiểm duyệt (không bao giờ bị dọn theo thời hạn giữ nhật ký truy cập). */
@@ -94,34 +95,39 @@ export class ConnectModeration {
     await this.staff.visibleConversation(p, found.conversation_id);
     const moderatedColumn = await store.hasColumn(pool, 'messages', 'moderated_at');
     await this.databases.transaction(p.tenantId, async (db) => {
-      const row = (await db.query<store.MessageRow>(`SELECT ${store.MESSAGE_COLUMNS} FROM connect_schema.messages WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+      const row = await store.openMessageRow(db, (await db.query<store.MessageRow>(`SELECT ${store.MESSAGE_COLUMNS} FROM connect_schema.messages WHERE id = $1 FOR UPDATE`, [id])).rows[0]);
       if (!row) throw new NotFoundException('Không tìm thấy tin nhắn.');
       if (row.sender_type !== 'customer') throw new ConflictException('Chỉ gỡ được tin của khách.');
       if (row.deleted_at) throw new ConflictException('Tin đã được gỡ hoặc thu hồi.');
-      const files = (
-        await db.query<{ file_name: string; content_type: string; size_bytes: string }>(
-          `SELECT file_name, content_type, size_bytes::text FROM connect_schema.attachments WHERE message_id = $1 ORDER BY created_at`,
-          [id],
-        )
-      ).rows;
+      const files = await store.openAttachmentRows(
+        db,
+        (
+          await db.query<{ file_name: string; content_type: string; size_bytes: string }>(
+            `SELECT file_name, content_type, size_bytes::text FROM connect_schema.attachments WHERE message_id = $1 ORDER BY created_at`,
+            [id],
+          )
+        ).rows,
+      );
       await db.query(
         `UPDATE connect_schema.messages SET deleted_at = now(), body = '', mentions = '{}', updated_at = now()${moderatedColumn ? ', moderated_at = now()' : ''} WHERE id = $1`,
         [id],
       );
       await db.query(`DELETE FROM connect_schema.pinned_messages WHERE message_id = $1`, [id]);
+      // Bản gốc của tin bị gỡ là nội dung tin: mã hoá cả khối `original` khi tenant bật mã hoá (docs/ma-hoa-tin-nhan.md).
+      const cipher = await store.messageCipher(db);
       await store.audit(db, {
         actorType: 'staff',
         actorId: p.userId,
         action: 'message.moderate',
         targetType: 'message',
         targetId: id,
-        detail: {
+        detail: sealJsonKeys(cipher, store.CONNECT_FIELDS.moderationOriginal, {
           reason,
           actorName: p.displayName,
           conversationId: row.conversation_id,
           customerId: row.sender_id,
           original: { body: row.body, sentAt: store.iso(row.created_at), attachments: files.map((f) => ({ name: f.file_name, mimeType: f.content_type, sizeBytes: Number(f.size_bytes) })) },
-        },
+        }, ['original'], 'object'),
       });
       const customers = (await store.activeParticipants(db, row.conversation_id)).filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);
       await writeChanged(db, p.tenantId, { conversationId: row.conversation_id, change: 'message', actorType: 'staff', actorId: p.userId, customerRecipientIds: customers });
@@ -186,9 +192,10 @@ export class ConnectModeration {
     if (customerIds.length > 0) {
       for (const row of (await db.query<{ id: string; display_name: string }>(`SELECT id, display_name FROM connect_schema.customer_accounts WHERE id = ANY($1::uuid[])`, [customerIds])).rows) customers.set(row.id, row.display_name);
     }
+    const cipher = await store.messageCipher(db);
     return {
       entries: shown.map((row): ConnectModerationEntry => {
-        const detail = row.detail ?? {};
+        const detail = openJsonKeys(cipher, store.CONNECT_FIELDS.moderationOriginal, row.detail ?? {}, ['original'], 'object');
         const original = detail['original'] as { body?: unknown; sentAt?: unknown; attachments?: unknown } | undefined;
         const customer = customerOf(row);
         return {

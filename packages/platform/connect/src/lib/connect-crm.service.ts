@@ -393,7 +393,7 @@ export class ConnectCrmService {
       `SELECT a.action_id, a.record_id, a.actor_name, a.created_at, m.body FROM connect_schema.erp_card_actions a JOIN connect_schema.messages m ON m.id = a.message_id
         WHERE a.actor_type = 'customer' AND a.actor_id = ANY($1::uuid[]) ORDER BY a.created_at DESC LIMIT 6`,
       [accountIds],
-    ).then((r) => r.rows).catch(() => []);
+    ).then((r) => store.openMessageRows(db, r.rows)).catch(() => []);
     for (const act of acts) out.push({ orderId: null, at: store.iso(act.created_at) as string, text: `Khách ${act.action_id === 'confirm' ? 'xác nhận' : 'yêu cầu chỉnh sửa'} ${act.body.split(' · ')[0] ?? ''}`.trim() });
     if (groupIds.length > 0) {
       const asks = await db.query<{ conversation_id: string; crm_order_id: string | null; created_at: Date }>(

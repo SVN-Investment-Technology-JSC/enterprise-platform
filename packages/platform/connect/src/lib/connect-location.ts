@@ -200,7 +200,7 @@ export class ConnectLocations {
       return mid;
     });
     const db = await this.databases.pool(tenantId);
-    const row = (await db.query<store.MessageRow>(`SELECT ${store.MESSAGE_COLUMNS} FROM connect_schema.messages WHERE id = $1`, [mid])).rows[0];
+    const row = (await store.openMessageRow(db, (await db.query<store.MessageRow>(`SELECT ${store.MESSAGE_COLUMNS} FROM connect_schema.messages WHERE id = $1`, [mid])).rows[0])) as store.MessageRow;
     const [message] = await this.chat.messageViews(tenantId, viewer, [row]);
     return { message };
   }

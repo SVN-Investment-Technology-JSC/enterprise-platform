@@ -110,6 +110,12 @@ interface Raw {
 
 const COLUMNS = `id, conversation_id, message_id, title, remind_at, anchor_at, repeat, audience, created_by_type, created_by, created_by_name, fired_at, done_at`;
 
+/** Giải mã nội dung nhắc (`title`, mã hoá khi lưu) của các dòng vừa đọc. */
+async function openRaw(db: store.Db, rows: readonly Raw[]): Promise<Raw[]> {
+  const cipher = await store.messageCipher(db);
+  return rows.map((raw) => ({ ...raw, title: cipher.open(store.CONNECT_FIELDS.reminderTitle, raw.title) }));
+}
+
 function fromRaw(raw: Raw): ConnectReminderRow {
   return {
     id: raw.id,
@@ -149,7 +155,7 @@ export class ConnectReminders {
           LIMIT 300`,
         [access.conversation.id, viewer.type, viewer.id],
       );
-      return { reminders: result.rows.map((raw) => this.view(fromRaw(raw), viewer, access)) };
+      return { reminders: (await openRaw(pool, result.rows)).map((raw) => this.view(fromRaw(raw), viewer, access)) };
     } catch (error) {
       // Chưa chạy migration thì danh sách rỗng: không làm hỏng khung chat.
       if (isMissingReminderTable(error)) return { reminders: [] };
@@ -181,7 +187,7 @@ export class ConnectReminders {
         await db.query(
           `INSERT INTO connect_schema.reminders (id, conversation_id, message_id, title, anchor_at, remind_at, repeat, audience, created_by_type, created_by, created_by_name)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-          [id, access.conversation.id, messageId, title, anchorAt, remindAt, repeat, audience, viewer.type, viewer.id, viewer.name.slice(0, 200)],
+          [id, access.conversation.id, messageId, (await store.messageCipher(db)).seal(store.CONNECT_FIELDS.reminderTitle, title), anchorAt, remindAt, repeat, audience, viewer.type, viewer.id, viewer.name.slice(0, 200)],
         );
       });
     } catch (error) {
@@ -214,7 +220,7 @@ export class ConnectReminders {
           values.push(value);
           sets.push(sql.replace('?', `$${values.length}`));
         };
-        if (title !== undefined) add('title = ?', title);
+        if (title !== undefined) add('title = ?', (await store.messageCipher(db)).seal(store.CONNECT_FIELDS.reminderTitle, title));
         if (audience !== undefined) {
           // Nhắc của khách luôn là "Nhắc tôi" (ràng buộc ở DB); nhân viên quản lý nhóm sửa nhắc của khách cũng không đổi được.
           if (audience === 'ALL' && current.createdByType !== 'staff') throw new BadRequestException('Nhắc của khách chỉ gửi cho chính khách.');
@@ -257,7 +263,7 @@ export class ConnectReminders {
   private async manageable(tenantId: string, db: store.Db, viewer: Viewer, id: string, verb: string) {
     const found = await db.query<Raw>(`SELECT ${COLUMNS} FROM connect_schema.reminders WHERE id = $1 FOR UPDATE`, [id]);
     if (!found.rows[0]) throw new NotFoundException('Không tìm thấy nhắc hẹn.');
-    const current = fromRaw(found.rows[0]);
+    const current = fromRaw((await openRaw(db, found.rows))[0] as Raw);
     let access: Access;
     try {
       access = await this.chat.access(tenantId, viewer, current.conversationId, db);
@@ -293,7 +299,7 @@ export class ConnectReminders {
     const pool = await this.databases.pool(tenantId);
     const found = await pool.query<Raw>(`SELECT ${COLUMNS} FROM connect_schema.reminders WHERE id = $1`, [id]);
     if (!found.rows[0]) throw new NotFoundException('Không tìm thấy nhắc hẹn.');
-    const row = fromRaw(found.rows[0]);
+    const row = fromRaw((await openRaw(pool, found.rows))[0] as Raw);
     const access = await this.chat.access(tenantId, viewer, row.conversationId, pool);
     return this.view(row, viewer, access);
   }

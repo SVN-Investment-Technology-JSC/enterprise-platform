@@ -123,6 +123,7 @@ import {
   shouldRecordPoint,
 } from './chat-location.js';
 import type { ChatDb, ConversationRecord, MembershipRecord, SharedCursor } from './chat.store.js';
+import { messageCipher } from '../message-crypto.js';
 
 const toHttp = (error: OfficePreviewError) => new HttpException(error.message, error.httpStatus);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -273,6 +274,16 @@ function sharedCursor(value: unknown): SharedCursor {
 
 function storageSafe(name: string): string {
   return name.normalize('NFKD').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').slice(-120) || 'file';
+}
+
+/**
+ * Đoạn cuối của khoá object trong kho. Khi tenant mã hoá tin nhắn, tên tệp gốc đã mã hoá trong DB nên khoá chỉ giữ phần mở rộng
+ * (`file.pdf`): khoá nằm trong cột `storage_key` (bản rõ) và trong kho, không được lộ tên tệp.
+ */
+function storageName(name: string, encrypting: boolean): string {
+  if (!encrypting) return storageSafe(name);
+  const ext = /\.([A-Za-z0-9]{1,10})$/.exec(name)?.[1];
+  return ext ? `file.${ext.toLowerCase()}` : 'file';
 }
 
 /**
@@ -789,7 +800,7 @@ export class ChatService {
       if (!(await this.storageFeatures(pool, principal.tenantId)).contentHash) {
         // Tenant chưa chạy migration 0086 (`storage_key` còn UNIQUE): sao chép object như trước.
         if (!this.storage.copyObject) throw new ServiceUnavailableException('Chưa chuyển tiếp được tệp đính kèm trên hệ thống này.');
-        const storageKey = `tenants/${principal.tenantId}/core/chat/${targetConversationId}/${newId}/${storageSafe(original.fileName)}`;
+        const storageKey = `tenants/${principal.tenantId}/core/chat/${targetConversationId}/${newId}/${storageName(original.fileName, (await messageCipher(pool)).encrypting)}`;
         await this.storage.copyObject({ from: original.storageKey, to: storageKey });
         await store.insertAttachment(pool, {
           id: newId,
@@ -1180,7 +1191,8 @@ export class ChatService {
       throw new BadRequestException(`Mỗi tệp tối đa ${Math.round(CHAT_MAX_ATTACHMENT_BYTES / 1024 / 1024)} MB.`);
     }
     const attachmentId = this.newId();
-    const storageKey = `tenants/${principal.tenantId}/core/chat/${conversationId}/${attachmentId}/${storageSafe(fileName)}`;
+    const encrypting = (await messageCipher(await this.databases.pool(principal.tenantId))).encrypting;
+    const storageKey = `tenants/${principal.tenantId}/core/chat/${conversationId}/${attachmentId}/${storageName(fileName, encrypting)}`;
     const stale = await this.databases.transaction(principal.tenantId, async (db) => {
       await this.requireAccess(db, principal, conversationId);
       await store.insertAttachment(db, {

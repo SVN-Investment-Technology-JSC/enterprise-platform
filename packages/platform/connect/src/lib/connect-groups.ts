@@ -266,8 +266,8 @@ export class ConnectGroups {
 
   /* ------------------------------------ Ghi chú ------------------------------------ */
 
-  private noteView(row: { id: string; title: string; body: string; pinned: boolean; created_by: string; created_at: Date; updated_by: string; updated_at: Date }): ChatNoteView {
-    return { id: row.id, title: row.title, body: row.body, pinned: row.pinned, createdBy: row.created_by, createdAt: store.iso(row.created_at) as string, updatedBy: row.updated_by, updatedAt: store.iso(row.updated_at) as string };
+  private noteView(cipher: store.MessageCipher, row: { id: string; title: string; body: string; pinned: boolean; created_by: string; created_at: Date; updated_by: string; updated_at: Date }): ChatNoteView {
+    return { id: row.id, title: cipher.open(store.CONNECT_FIELDS.noteTitle, row.title), body: cipher.open(store.CONNECT_FIELDS.noteBody, row.body), pinned: row.pinned, createdBy: row.created_by, createdAt: store.iso(row.created_at) as string, updatedBy: row.updated_by, updatedAt: store.iso(row.updated_at) as string };
   }
 
   async notes(tenantId: string, viewer: Viewer, id: unknown): Promise<ChatNoteView[]> {
@@ -276,7 +276,8 @@ export class ConnectGroups {
       `SELECT id, title, body, pinned, created_by, created_at, updated_by, updated_at FROM connect_schema.group_notes WHERE conversation_id = $1 ORDER BY pinned DESC, updated_at DESC LIMIT 100`,
       [access.conversation.id],
     );
-    return rows.rows.map((row) => this.noteView(row));
+    const cipher = await store.messageCipher(db);
+    return rows.rows.map((row) => this.noteView(cipher, row));
   }
 
   private assertCanEditShared(settings: ChatGroupSettings, admin: boolean): void {
@@ -292,13 +293,14 @@ export class ConnectGroups {
     return this.databases.transaction(tenantId, async (tx) => {
       const pinned = body?.pinned === true;
       if (pinned) await this.assertPinRoom(tx, access.conversation.id, null);
+      const cipher = await store.messageCipher(tx);
       const row = (await tx.query(
         `INSERT INTO connect_schema.group_notes (conversation_id, title, body, pinned, created_by_type, created_by, updated_by) VALUES ($1, $2, $3, $4, $5, $6, $6)
          RETURNING id, title, body, pinned, created_by, created_at, updated_by, updated_at`,
-        [access.conversation.id, title, content, pinned, viewer.type, viewer.id],
+        [access.conversation.id, cipher.seal(store.CONNECT_FIELDS.noteTitle, title), cipher.seal(store.CONNECT_FIELDS.noteBody, content), pinned, viewer.type, viewer.id],
       )).rows[0];
       await this.changed(tx, tenantId, access.conversation.id, viewer, 'conversation');
-      return this.noteView(row);
+      return this.noteView(cipher, row);
     });
   }
 
@@ -312,8 +314,10 @@ export class ConnectGroups {
     this.assertCanEditShared(settings, admin);
     const nid = requireUuid(noteId, 'Mã ghi chú');
     return this.databases.transaction(tenantId, async (tx) => {
-      const current = (await tx.query<{ title: string; body: string; pinned: boolean }>(`SELECT title, body, pinned FROM connect_schema.group_notes WHERE id = $1 AND conversation_id = $2 FOR UPDATE`, [nid, access.conversation.id])).rows[0];
-      if (!current) throw new NotFoundException('Không tìm thấy ghi chú.');
+      const cipher = await store.messageCipher(tx);
+      const stored = (await tx.query<{ title: string; body: string; pinned: boolean }>(`SELECT title, body, pinned FROM connect_schema.group_notes WHERE id = $1 AND conversation_id = $2 FOR UPDATE`, [nid, access.conversation.id])).rows[0];
+      if (!stored) throw new NotFoundException('Không tìm thấy ghi chú.');
+      const current = { ...stored, title: cipher.open(store.CONNECT_FIELDS.noteTitle, stored.title), body: cipher.open(store.CONNECT_FIELDS.noteBody, stored.body) };
       const title = body?.title === undefined ? current.title : text(body.title, CHAT_NOTE_TITLE_MAX);
       if (!title) throw new BadRequestException('Tiêu đề ghi chú không được trống.');
       const content = body?.body === undefined ? current.body : String(body.body).slice(0, CHAT_NOTE_BODY_MAX);
@@ -322,10 +326,10 @@ export class ConnectGroups {
       const row = (await tx.query(
         `UPDATE connect_schema.group_notes SET title = $3, body = $4, pinned = $5, updated_by = $6, updated_at = now() WHERE id = $1 AND conversation_id = $2
          RETURNING id, title, body, pinned, created_by, created_at, updated_by, updated_at`,
-        [nid, access.conversation.id, title, content, pinned, viewer.id],
+        [nid, access.conversation.id, cipher.seal(store.CONNECT_FIELDS.noteTitle, title), cipher.seal(store.CONNECT_FIELDS.noteBody, content), pinned, viewer.id],
       )).rows[0];
       await this.changed(tx, tenantId, access.conversation.id, viewer, 'conversation');
-      return this.noteView(row);
+      return this.noteView(cipher, row);
     });
   }
 
@@ -347,16 +351,17 @@ export class ConnectGroups {
     const ids = polls.map((p) => p.id);
     const options = (await db.query<{ id: string; poll_id: string; label: string }>(`SELECT id, poll_id, label FROM connect_schema.poll_options WHERE poll_id = ANY($1::uuid[]) ORDER BY position`, [ids])).rows;
     const votes = (await db.query<{ option_id: string; poll_id: string; participant_type: string; participant_id: string }>(`SELECT option_id, poll_id, participant_type, participant_id FROM connect_schema.poll_votes WHERE poll_id = ANY($1::uuid[])`, [ids])).rows;
+    const cipher = await store.messageCipher(db);
     return polls.map((poll) => {
       const mine = (v: { participant_type: string; participant_id: string }) => v.participant_type === viewer.type && v.participant_id === viewer.id;
       const pv = votes.filter((v) => v.poll_id === poll.id);
       const closed = poll.closed_at !== null || (poll.ends_at !== null && poll.ends_at.getTime() <= Date.now());
       return {
-        id: poll.id, question: poll.question, multiple: poll.multiple, allowAddOptions: poll.allow_add_options, anonymous: poll.anonymous, endsAt: store.iso(poll.ends_at), closed, createdBy: poll.created_by, createdAt: store.iso(poll.created_at) as string,
+        id: poll.id, question: cipher.open(store.CONNECT_FIELDS.pollQuestion, poll.question), multiple: poll.multiple, allowAddOptions: poll.allow_add_options, anonymous: poll.anonymous, endsAt: store.iso(poll.ends_at), closed, createdBy: poll.created_by, createdAt: store.iso(poll.created_at) as string,
         voterCount: new Set(pv.map((v) => `${v.participant_type}:${v.participant_id}`)).size,
         options: options.filter((o) => o.poll_id === poll.id).map((o) => {
           const ov = pv.filter((v) => v.option_id === o.id);
-          return { id: o.id, label: o.label, voteCount: ov.length, voterIds: poll.anonymous ? [] : ov.map((v) => v.participant_id), voted: ov.some(mine) };
+          return { id: o.id, label: cipher.open(store.CONNECT_FIELDS.pollOption, o.label), voteCount: ov.length, voterIds: poll.anonymous ? [] : ov.map((v) => v.participant_id), voted: ov.some(mine) };
         }),
       };
     });
@@ -377,11 +382,12 @@ export class ConnectGroups {
     const endsAt = body?.endsAt ? new Date(body.endsAt) : null;
     if (endsAt && (Number.isNaN(endsAt.getTime()) || endsAt.getTime() <= Date.now())) throw new BadRequestException('Hạn bình chọn phải ở tương lai.');
     return this.databases.transaction(tenantId, async (tx) => {
+      const cipher = await store.messageCipher(tx);
       const poll = (await tx.query<{ id: string }>(
         `INSERT INTO connect_schema.polls (conversation_id, question, multiple, allow_add_options, anonymous, ends_at, created_by_type, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-        [access.conversation.id, question, body?.multiple === true, body?.allowAddOptions === true, body?.anonymous === true, endsAt, viewer.type, viewer.id],
+        [access.conversation.id, cipher.seal(store.CONNECT_FIELDS.pollQuestion, question), body?.multiple === true, body?.allowAddOptions === true, body?.anonymous === true, endsAt, viewer.type, viewer.id],
       )).rows[0];
-      for (const [index, label] of labels.entries()) await tx.query(`INSERT INTO connect_schema.poll_options (poll_id, label, position) VALUES ($1, $2, $3)`, [poll.id, label, index]);
+      for (const [index, label] of labels.entries()) await tx.query(`INSERT INTO connect_schema.poll_options (poll_id, label, position) VALUES ($1, $2, $3)`, [poll.id, cipher.seal(store.CONNECT_FIELDS.pollOption, label), index]);
       await this.changed(tx, tenantId, access.conversation.id, viewer, 'conversation');
       const recipients = (await store.activeParticipants(tx, access.conversation.id)).filter((m) => m.participant_type === 'customer' && !(viewer.type === 'customer' && m.participant_id === viewer.id)).map((m) => m.participant_id);
       if (recipients.length > 0) await writeNotice(tx, tenantId, { conversationId: access.conversation.id, kind: 'poll', actorName: viewer.name, groupTitle: access.conversation.title, text: `${viewer.name} tạo bình chọn: ${question}`.slice(0, 160), customerRecipientIds: recipients });
@@ -419,7 +425,7 @@ export class ConnectGroups {
       if (!poll.allow_add_options && poll.created_by !== viewer.id) throw new ForbiddenException('Bình chọn này không cho thêm lựa chọn.');
       const count = (await tx.query<{ n: number }>(`SELECT count(*)::int AS n FROM connect_schema.poll_options WHERE poll_id = $1`, [pid])).rows[0]?.n ?? 0;
       if (count >= CHAT_POLL_MAX_OPTIONS) throw new ConflictException('Bình chọn đã đủ lựa chọn.');
-      await tx.query(`INSERT INTO connect_schema.poll_options (poll_id, label, position) VALUES ($1, $2, $3)`, [pid, clean, count]);
+      await tx.query(`INSERT INTO connect_schema.poll_options (poll_id, label, position) VALUES ($1, $2, $3)`, [pid, (await store.messageCipher(tx)).seal(store.CONNECT_FIELDS.pollOption, clean), count]);
       await this.changed(tx, tenantId, access.conversation.id, viewer, 'conversation');
       return (await this.pollViews(tx, viewer, access.conversation.id, pid))[0];
     });

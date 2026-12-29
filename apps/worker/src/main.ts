@@ -140,6 +140,7 @@ import { applyMaintenanceIncidentChange, CONNECT_WORK_MAINTENANCE_EVENT, parseIn
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
 import { mailScheduledReady, mailWatchReady, sweepMail, sweepScheduled, type WatcherPool } from '@enterprise-platform/platform-mail/watcher';
 import { chatReminderReady, sweepChatReminders } from '@enterprise-platform/platform-chat/reminders';
+import { messageEncryptionJobFromEnv, runMessageEncryptionJob } from '@enterprise-platform/platform-chat/message-crypto';
 import { connectGroupEventsReady, connectRemindersReady, sweepConnectGroupEventReminders, sweepConnectReminders } from '@enterprise-platform/platform-connect/events-sweep';
 import { AppReleaseJob, AppReleaseSecrets, PgAppReleaseStore } from '@enterprise-platform/platform-chat/app-release';
 import type { Pool } from 'pg';
@@ -1471,6 +1472,52 @@ const appReleaseTimer = APP_RELEASE_INTERVAL_MS > 0
     }, APP_RELEASE_INTERVAL_MS)
   : undefined;
 
+// Mã hoá tin nhắn khi lưu (docs/ma-hoa-tin-nhan.md): job chuyển dữ liệu cũ / xoay khoá / giải mã ngược theo `CHAT_ENCRYPTION_JOB`
+// (encrypt | rotate | decrypt; không đặt = không chạy). Mỗi nhịp mỗi tenant làm một phần (giới hạn thời gian), tuần tự từng tenant dưới khoá
+// SHARED của vòng đời tenant; dừng giữa chừng (đổi biến, khởi động lại) thì lần sau chạy tiếp từ con trỏ đã lưu.
+const MESSAGE_ENCRYPTION_JOB = messageEncryptionJobFromEnv(process.env);
+const MESSAGE_ENCRYPTION_INTERVAL_MS = Number(process.env.CHAT_ENCRYPTION_JOB_INTERVAL_MS ?? 10_000);
+const messageEncryptionDone = new Set<string>();
+let messageEncryptionRunning = false;
+async function runMessageEncryptionTick(): Promise<void> {
+  if (!MESSAGE_ENCRYPTION_JOB) return;
+  for (const database of await activeTenantDatabases()) {
+    if (messageEncryptionDone.has(database.tenantId)) continue;
+    const outcome = await withActiveTenant(
+      platformPool,
+      database.tenantId,
+      async () => runMessageEncryptionJob((await tenantPools.forTenant(database)) as unknown as Pool, { ...MESSAGE_ENCRYPTION_JOB, budgetMs: 4_000 }),
+      { mode: 'shared' },
+    ).catch((error: unknown) => {
+      console.warn(`[ma-hoa-tin] Tenant ${database.tenantId}: job lỗi, thử lại ở nhịp sau.`, error instanceof Error ? error.message : error);
+      return null;
+    });
+    const result = outcome && outcome.executed ? outcome.value : null;
+    if (!result) continue;
+    if (result.createdVersion) console.info(`[ma-hoa-tin] Tenant ${database.tenantId}: tạo khoá dữ liệu phiên bản ${result.createdVersion}.`);
+    if (result.rewrapped) console.info(`[ma-hoa-tin] Tenant ${database.tenantId}: bọc lại ${result.rewrapped} khoá dữ liệu bằng khoá chủ hiện hành.`);
+    if (result.rowsChanged) console.info(`[ma-hoa-tin] Tenant ${database.tenantId}: ${MESSAGE_ENCRYPTION_JOB.mode} ${result.rowsChanged} dòng.`);
+    if (result.state === 'skipped') {
+      console.warn(`[ma-hoa-tin] Tenant ${database.tenantId}: bỏ qua (${result.reason ?? ''}).`);
+      messageEncryptionDone.add(database.tenantId);
+    } else if (result.state === 'done') {
+      console.info(`[ma-hoa-tin] Tenant ${database.tenantId}: xong (${MESSAGE_ENCRYPTION_JOB.mode}).`);
+      messageEncryptionDone.add(database.tenantId);
+    }
+  }
+}
+const messageEncryptionTimer = MESSAGE_ENCRYPTION_JOB && MESSAGE_ENCRYPTION_INTERVAL_MS > 0
+  ? setInterval(() => {
+      if (messageEncryptionRunning) return;
+      messageEncryptionRunning = true;
+      void runMessageEncryptionTick()
+        .catch((error: unknown) => console.warn('[ma-hoa-tin] Nhịp job lỗi.', error instanceof Error ? error.message : error))
+        .finally(() => {
+          messageEncryptionRunning = false;
+        });
+    }, MESSAGE_ENCRYPTION_INTERVAL_MS)
+  : undefined;
+
 let relayDatabases: readonly TenantDatabaseReference[] = [];
 
 async function tick() {
@@ -1537,6 +1584,7 @@ async function shutdown() {
   clearInterval(timer);
   if (fastRelayTimer) clearInterval(fastRelayTimer);
   if (appReleaseTimer) clearInterval(appReleaseTimer);
+  if (messageEncryptionTimer) clearInterval(messageEncryptionTimer);
   deletion.close();
   await Promise.all([
     provisioning.close(),

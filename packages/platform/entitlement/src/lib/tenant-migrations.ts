@@ -229,6 +229,9 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   { version: '0087-connect-nhac-hen', path: 'tenant/core/0087-connect-nhac-hen.sql' },
   // ERP Connect vị trí trực tiếp: bảng `connect_schema.location_points` (hành trình); chỉ thêm bảng, không gán quyền.
   { version: '0088-connect-vi-tri-truc-tiep', path: 'tenant/core/0088-connect-vi-tri-truc-tiep.sql' },
+  // Mã hoá tin nhắn khi lưu (chat nội bộ + ERP Connect): bảng khoá dữ liệu đã bọc, tiến độ job, cột `search_tokens` (tìm kiếm mù); bỏ ràng buộc
+  // độ dài trên cột chứa bản mã (kiểm ở ứng dụng), nới varchar → text. Số 0089 dành cho nhánh tối ưu. Không gán quyền.
+  { version: '0090-ma-hoa-tin-nhan', path: 'tenant/core/0090-ma-hoa-tin-nhan.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
