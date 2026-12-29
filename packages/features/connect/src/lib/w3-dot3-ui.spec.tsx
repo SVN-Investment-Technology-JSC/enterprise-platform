@@ -32,7 +32,7 @@ describe('Đợt 3: khách tạo nhóm thấy người phụ trách và danh b�
     expect(staffPeople({ ...options, owner: null, directory: undefined })).toHaveLength(1);
   });
 
-  it('"Nhờ <DN> thêm người" tạo nhóm với người phụ trách (askOwner); danh bạ chọn được', async () => {
+  it('"Thêm người" tạo nhóm với người phụ trách (askOwner); danh bạ chọn được', async () => {
     const calls = mockFetch((url) => (url.endsWith('/groups/new-options') ? options : url.endsWith('/groups') ? { id: 'g1' } : undefined));
     const onCreated = jest.fn();
     render(<NewCustomerGroupSheet meName="Anh Hùng" onClose={() => undefined} onCreated={onCreated} />);
@@ -40,7 +40,7 @@ describe('Đợt 3: khách tạo nhóm thấy người phụ trách và danh b�
     expect(screen.getByText(/Kế toán công nợ · Kế toán/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Tên nhóm'), { target: { value: 'Công nợ' } });
     fireEvent.click(screen.getByLabelText('Chọn Anh Tú'));
-    fireEvent.click(screen.getByRole('button', { name: 'Nhờ ABC thêm người' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm người' }));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ id: 'g1' }));
     expect(calls.find((c) => c.method === 'POST')?.body).toMatchObject({ title: 'Công nợ', staffIds: ['s1', 'o1', 'd1'], askOwner: true });
   });

@@ -107,7 +107,7 @@ export function NewCustomerGroupSheet({ meName, onClose, onCreated, renderOrderP
             </div>
           ))}
           {options.canAskOwner ? (
-            <button type="button" className={`${w3.btn} ${w3.btnO}`} disabled={busy || !title.trim() || tooMany} onClick={() => void submit(true)}>Nhờ {options.tenantName} thêm người</button>
+            <button type="button" className={`${w3.btn} ${w3.btnO}`} disabled={busy || !title.trim() || tooMany} onClick={() => void submit(true)}>Thêm người</button>
           ) : null}
           <b>Phía {options.companyName ?? 'công ty bạn'}</b>
           <div className={w3.row}>

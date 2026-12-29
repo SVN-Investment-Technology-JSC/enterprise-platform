@@ -46,7 +46,7 @@ export interface ConnectInviteGroupSettings {
   readonly customerGroupMaxMembers: number;
   /** Sự kiện trong nhóm (màn 22–23). */
   readonly groupEvents: boolean;
-  /** Khách tạo nhóm thấy NGƯỜI PHỤ TRÁCH của mình trong "Phía <DN>" (kể cả khi người đó chưa nhắn) và dùng được "Nhờ <DN> thêm người". Mặc định bật. */
+  /** Khách tạo nhóm thấy NGƯỜI PHỤ TRÁCH của mình trong "Phía <DN>" (kể cả khi người đó chưa nhắn) và dùng được "Thêm người". Mặc định bật. */
   readonly customerSeesOwner: boolean;
   /** "Danh bạ hiển thị cho khách": phòng ban (cả nhánh) và người cụ thể khách tìm và thêm được vào nhóm (kèm chức danh, phòng ban). Mặc định rỗng. */
   readonly customerDirectory: ConnectCustomerDirectorySetting;
@@ -271,7 +271,7 @@ export interface CustomerGroupOptions {
   readonly owner?: ConnectDirectoryPerson | null;
   /** Danh bạ hiển thị cho khách (theo cài đặt công ty), đã bỏ người trùng `staff`/`owner`. Máy chủ cũ: vắng. */
   readonly directory?: readonly ConnectDirectoryPerson[];
-  /** Có nút "Nhờ <DN> thêm người" (tạo nhóm với người phụ trách, người phụ trách nhận yêu cầu). */
+  /** Có nút "Thêm người" (tạo nhóm với người phụ trách, người phụ trách nhận yêu cầu). */
   readonly canAskOwner?: boolean;
 }
 
@@ -299,7 +299,7 @@ export interface CreateCustomerGroupBody {
   readonly hideHistoryForNew?: boolean;
   /** "lưu trữ khi đóng đơn" (chỉ khi gắn đơn). */
   readonly archiveOnOrderClose?: boolean;
-  /** "Nhờ <DN> thêm người": thêm người phụ trách của khách vào nhóm và báo người đó tự thêm người phù hợp (cần `canAskOwner`). */
+  /** "Thêm người": thêm người phụ trách của khách vào nhóm và báo người đó tự thêm người phù hợp (cần `canAskOwner`). */
   readonly askOwner?: boolean;
 }
 

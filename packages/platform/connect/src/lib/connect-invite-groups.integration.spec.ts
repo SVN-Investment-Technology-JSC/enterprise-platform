@@ -161,7 +161,7 @@ integration('ERP Connect W3: mời đồng nghiệp, nhóm do khách tạo, cây
     await groups.updateSettings(A().id, manager.userId, { customerCreateGroups: true });
   });
 
-  it('đợt 3: khách tạo nhóm thấy người phụ trách (tắt được) và danh bạ hiển thị cho khách; "Nhờ thêm người" báo người phụ trách; nhân viên ngoài danh bạ vẫn ẩn', async () => {
+  it('đợt 3: khách tạo nhóm thấy người phụ trách (tắt được) và danh bạ hiển thị cho khách; "Thêm người" báo người phụ trách; nhân viên ngoài danh bạ vẫn ẩn', async () => {
     const owner = await sales('Phụ Trách Im Lặng');
     const listed = await sales('Kế Toán Công Nợ');
     const hidden = await sales('Nhân Viên Ẩn');
@@ -183,7 +183,7 @@ integration('ERP Connect W3: mời đồng nghiệp, nhóm do khách tạo, cây
     const notices = (await outbox('connect.staff.notice')).filter((n) => n.conversationId === group.id);
     expect(notices).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: 'group_created', recipientUserIds: [listed.userId] }),
-      expect.objectContaining({ kind: 'add_people_request', recipientUserIds: [owner.userId] }),
+      expect.objectContaining({ kind: 'add_people_request', recipientUserIds: [owner.userId], title: 'Khách nhờ thêm người', deepLink: `/connect/${group.id}` }),
     ]));
     // Công ty tắt "hiện người phụ trách": người phụ trách lại ẩn, không nhờ được.
     await groups.updateSettings(A().id, manager.userId, { customerSeesOwner: false, customerDirectory: { unitIds: [], userIds: [] } });

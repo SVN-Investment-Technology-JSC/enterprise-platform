@@ -538,7 +538,7 @@ export class ConnectInviteGroups {
     await this.limit('group-create', tenantId, viewer);
     // Người được chọn phải nằm trong "Phía <DN>" của khách (đang trao đổi, người phụ trách, danh bạ hiển thị cho khách); tính trước giao dịch.
     const choices = await this.staffChoices(await this.databases.pool(tenantId), settings, viewer.id);
-    // "Nhờ <DN> thêm người": nhóm có người phụ trách, người đó nhận yêu cầu tự thêm người phù hợp.
+    // "Thêm người": nhóm có người phụ trách, người đó nhận yêu cầu tự thêm người phù hợp.
     const askOwner = body?.askOwner === true;
     if (askOwner && !choices.owner) throw new BadRequestException('Chưa có người phụ trách để nhờ thêm người.');
     if (askOwner && choices.owner && !staffIds.includes(choices.owner.id)) staffIds.push(choices.owner.id);
@@ -578,7 +578,7 @@ export class ConnectInviteGroups {
       });
       if (ownerAsked) {
         await writeStaffNotice(db, tenantId, {
-          conversationId: groupId, kind: 'add_people_request', title: 'Khách nhờ thêm người vào nhóm', body: `${viewer.name} đã tạo nhóm "${title}" và nhờ bạn thêm người phù hợp.`.slice(0, 200),
+          conversationId: groupId, kind: 'add_people_request', title: 'Khách nhờ thêm người', body: `${viewer.name} nhờ bạn thêm người vào nhóm "${title}".`.slice(0, 200),
           actorName: viewer.name, actorUserId: null, recipientUserIds: [ownerAsked], recipientPermissions: [], deepLink: `/connect/${groupId}`, sourceKey: `group-ask:${groupId}`,
         });
         await store.audit(db, { actorType: 'customer', actorId: viewer.id, action: 'group.ask-owner', targetType: 'conversation', targetId: groupId, detail: { ownerUserId: ownerAsked } });
