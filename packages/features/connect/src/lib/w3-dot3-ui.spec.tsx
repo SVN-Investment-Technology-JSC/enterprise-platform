@@ -45,6 +45,16 @@ describe('Đợt 3: khách tạo nhóm thấy người phụ trách và danh b�
     expect(calls.find((c) => c.method === 'POST')?.body).toMatchObject({ title: 'Công nợ', staffIds: ['s1', 'o1', 'd1'], askOwner: true });
   });
 
+  it('không có người phụ trách (hoặc công ty ẩn): vẫn có "Thêm người", gửi askOwner để Hộp thư chung nhận', async () => {
+    const calls = mockFetch((url) => (url.endsWith('/groups/new-options') ? { ...options, owner: null, askVia: 'inbox' } : url.endsWith('/groups') ? { id: 'g2' } : undefined));
+    const onCreated = jest.fn();
+    render(<NewCustomerGroupSheet meName="Anh Hùng" onClose={() => undefined} onCreated={onCreated} />);
+    fireEvent.change(await screen.findByLabelText('Tên nhóm'), { target: { value: 'Báo giá' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm người' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ id: 'g2' }));
+    expect(calls.find((c) => c.method === 'POST')?.body).toMatchObject({ title: 'Báo giá', staffIds: ['s1'], askOwner: true });
+  });
+
   it('cài đặt "Danh bạ cho khách": tóm tắt, chọn phòng ban/người có ô tìm, lưu', async () => {
     expect(directorySummary({ customerDirectory: { unitIds: [], userIds: [] } })).toBe('Chưa chọn');
     expect(directorySummary({ customerDirectory: { unitIds: ['u1', 'u2'], userIds: ['p1'] } })).toBe('2 phòng ban · 1 người');

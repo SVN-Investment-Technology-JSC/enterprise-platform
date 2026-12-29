@@ -271,8 +271,13 @@ export interface CustomerGroupOptions {
   readonly owner?: ConnectDirectoryPerson | null;
   /** Danh bạ hiển thị cho khách (theo cài đặt công ty), đã bỏ người trùng `staff`/`owner`. Máy chủ cũ: vắng. */
   readonly directory?: readonly ConnectDirectoryPerson[];
-  /** Có nút "Thêm người" (tạo nhóm với người phụ trách, người phụ trách nhận yêu cầu). */
+  /**
+   * Có nút "Thêm người": có người phụ trách (công ty cho khách thấy) thì người đó vào nhóm và nhận yêu cầu; không có người phụ trách hoặc công ty ẩn người phụ trách thì
+   * yêu cầu tới những người giữ quyền Hộp thư chung (`connect.inbox.shared`), người đầu tiên bấm "Nhận" vào nhóm.
+   */
   readonly canAskOwner?: boolean;
+  /** Ai nhận yêu cầu "Thêm người": `owner` người phụ trách, `inbox` Hộp thư chung. Máy chủ cũ: vắng (= `owner`). */
+  readonly askVia?: 'owner' | 'inbox';
 }
 
 /** Một nhân viên khách thấy được khi tạo nhóm: tên, chức danh, phòng ban (không email, không số điện thoại). */
@@ -299,7 +304,7 @@ export interface CreateCustomerGroupBody {
   readonly hideHistoryForNew?: boolean;
   /** "lưu trữ khi đóng đơn" (chỉ khi gắn đơn). */
   readonly archiveOnOrderClose?: boolean;
-  /** "Thêm người": thêm người phụ trách của khách vào nhóm và báo người đó tự thêm người phù hợp (cần `canAskOwner`). */
+  /** "Thêm người": thêm người phụ trách của khách vào nhóm và báo người đó tự thêm người phù hợp; không có người phụ trách thì báo Hộp thư chung (cần `canAskOwner`). */
   readonly askOwner?: boolean;
 }
 
@@ -550,4 +555,22 @@ export interface ConnectStaffNoticePayload {
   readonly deepLink: string;
   /** Khoá chống trùng (vd. `eventId:2027-02-24:1440`). */
   readonly sourceKey: string;
+}
+
+/**
+ * Nhân viên giữ quyền Hộp thư chung mở nhóm khách đang nhờ "Thêm người" mà mình chưa là thành viên: máy chủ trả 403 với mã này (không phải 404) để giao diện hiện nút
+ * "Nhận" (vào nhóm rồi thêm người). Người khác không có quyền đó vẫn nhận 404 như mọi nhóm mình không tham gia.
+ */
+export const CONNECT_GROUP_ADD_REQUEST_CODE = 'group_add_request';
+
+/** Yêu cầu "Thêm người" đang chờ (lưu ở `group_settings.addPeopleRequest` của nhóm) khi chưa ai nhận. */
+export interface ConnectAddPeopleRequest {
+  readonly customerId: string;
+  readonly at: string;
+}
+
+/** Đọc yêu cầu "Thêm người" đang chờ từ thiết lập nhóm; không có / sai dạng: null. */
+export function addPeopleRequestOf(groupSettings: unknown): ConnectAddPeopleRequest | null {
+  const raw = (typeof groupSettings === 'object' && groupSettings !== null ? (groupSettings as Record<string, unknown>).addPeopleRequest : null) as Record<string, unknown> | null | undefined;
+  return raw && typeof raw.customerId === 'string' && typeof raw.at === 'string' ? { customerId: raw.customerId, at: raw.at } : null;
 }

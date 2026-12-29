@@ -161,7 +161,7 @@ integration('ERP Connect W3: mời đồng nghiệp, nhóm do khách tạo, cây
     await groups.updateSettings(A().id, manager.userId, { customerCreateGroups: true });
   });
 
-  it('đợt 3: khách tạo nhóm thấy người phụ trách (tắt được) và danh bạ hiển thị cho khách; "Thêm người" báo người phụ trách; nhân viên ngoài danh bạ vẫn ẩn', async () => {
+  it('đợt 3: khách tạo nhóm thấy người phụ trách (tắt được) và danh bạ hiển thị cho khách; "Thêm người" báo người phụ trách, không có thì Hộp thư chung; nhân viên ngoài danh bạ vẫn ẩn', async () => {
     const owner = await sales('Phụ Trách Im Lặng');
     const listed = await sales('Kế Toán Công Nợ');
     const hidden = await sales('Nhân Viên Ẩn');
@@ -187,12 +187,35 @@ integration('ERP Connect W3: mời đồng nghiệp, nhóm do khách tạo, cây
       expect.objectContaining({ kind: 'group_created', recipientUserIds: [listed.userId] }),
       expect.objectContaining({ kind: 'add_people_request', recipientUserIds: [owner.userId], title: 'Khách nhờ thêm người', deepLink: `/connect/${group.id}` }),
     ]));
-    // Công ty tắt "hiện người phụ trách": người phụ trách lại ẩn, không nhờ được.
+    // Công ty tắt "hiện người phụ trách": người phụ trách ẩn; "Thêm người" vẫn có, yêu cầu tới Hộp thư chung (người đầu tiên bấm "Nhận" vào nhóm).
     await groups.updateSettings(A().id, manager.userId, { customerSeesOwner: false, customerDirectory: { unitIds: [], userIds: [] } });
     options = await groups.customerGroupOptions(A().id, c1.id);
     expect(options.owner).toBeNull();
-    expect(options.canAskOwner).toBe(false);
-    await rejects(groups.createCustomerGroup(A().id, c1.viewer, { title: 'Nhóm 3', askOwner: true }), 400);
+    expect(options).toMatchObject({ canAskOwner: true, askVia: 'inbox' });
+    const asked = await groups.createCustomerGroup(A().id, c1.viewer, { title: 'Nhóm 3', askOwner: true });
+    const askedInfo = await h.customers.chat.groups.info(A().id, c1.viewer, asked.id);
+    // Người phụ trách bị ẩn không bị thêm vào nhóm.
+    expect(askedInfo.members.map((m) => m.userId)).toEqual([c1.id]);
+    expect((await outbox('connect.staff.notice')).filter((n) => n.conversationId === asked.id)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'add_people_request', recipientUserIds: [], recipientPermissions: ['connect.inbox.shared'], deepLink: `/connect/${asked.id}` }),
+    ]));
+    // Nhân viên không có Hộp thư chung: nhóm như không tồn tại (404), không "Nhận" được.
+    await rejects(h.staff.conversation(owner, asked.id), 404);
+    await rejects(h.staff.takeAddPeopleRequest(owner, asked.id), 403);
+    // Người có Hộp thư chung: 403 kèm mã để giao diện hiện "Nhận"; nhận xong là thành viên; người sau thì yêu cầu đã hết.
+    const inbox = await A().newStaff('Trực Hộp Thư', [], ['connect.inbox.view', 'connect.inbox.shared']);
+    const inbox2 = await A().newStaff('Trực Hộp Thư 2', [], ['connect.inbox.view', 'connect.inbox.shared']);
+    const denied = await h.staff.conversation(inbox, asked.id).then(() => null, (e: { getStatus?: () => number; getResponse?: () => unknown }) => e);
+    expect(denied?.getStatus?.()).toBe(403);
+    expect(denied?.getResponse?.()).toMatchObject({ code: 'group_add_request' });
+    const taken = await h.staff.takeAddPeopleRequest(inbox, asked.id);
+    expect(taken.id).toBe(asked.id);
+    expect((await h.customers.chat.groups.info(A().id, c1.viewer, asked.id)).members.map((m) => m.userId).sort()).toEqual([c1.id, inbox.userId].sort());
+    expect((await h.staff.conversation(inbox, asked.id)).id).toBe(asked.id);
+    await rejects(h.staff.takeAddPeopleRequest(inbox2, asked.id), 404);
+    await rejects(h.staff.conversation(inbox2, asked.id), 404);
+    // Nhận lại lần nữa (đã là thành viên): không lỗi.
+    expect((await h.staff.takeAddPeopleRequest(inbox, asked.id)).id).toBe(asked.id);
     await rejects(groups.createCustomerGroup(A().id, c1.viewer, { title: 'Nhóm 4', staffIds: [dirOnly.userId] }), 400);
     // Người đã cùng nhóm với khách là "đang trao đổi cùng": vẫn chọn được dù đã bỏ khỏi danh bạ.
     expect(options.staff.map((p) => p.id)).toContain(listed.userId);

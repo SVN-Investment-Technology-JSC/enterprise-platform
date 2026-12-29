@@ -5,7 +5,7 @@ import './call/staff-calls';
 
 import { chatBackButtonClass, ConversationAvatar, ConversationMenu, isMutedNow, openChat, useChatInfoNarrow, type ChatListActions, type ChatListItem, type ChatListSource, type MenuItemSpec } from '@enterprise-platform/feature-chat';
 import type { ChatPinnedMessageView } from '@enterprise-platform/contracts-chat';
-import { CONNECT_CUSTOMER_SIGNAL_EVENT, inboxState, parsePartnerItemId, partnerItemId, type ConnectInboxCounts, type ConnectSignal, type ConnectLabel, type ConnectStaffCapabilities, type PartnerConversation, type StaffConversation } from '@enterprise-platform/contracts-connect';
+import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_GROUP_ADD_REQUEST_CODE, inboxState, parsePartnerItemId, partnerItemId, type ConnectInboxCounts, type ConnectSignal, type ConnectLabel, type ConnectStaffCapabilities, type PartnerConversation, type StaffConversation } from '@enterprise-platform/contracts-connect';
 import { getRealtimeStatus, subscribeRealtime, subscribeRealtimeStatus, toast } from '@enterprise-platform/shared-ui';
 import { ArrowLeft, Bell, BellOff, Check, Info, Link2, MoreHorizontal, Phone, Plus, Presentation, RotateCcw, Search, Star, UserRoundPlus, Video } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
@@ -504,6 +504,8 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
   const call = useConnectCallHandler('staff');
   const [detail, setDetail] = useState<StaffConversation>();
   const [error, setError] = useState<string>();
+  /** Nhóm khách đang nhờ "Thêm người" mà mình (Hộp thư chung) chưa vào: hiện nút "Nhận". */
+  const [askPending, setAskPending] = useState(false);
   const [caps, setCaps] = useState<ConnectStaffCapabilities>();
   const [resend, setResend] = useState(false);
   // Cột thông tin: nhớ trạng thái mở như chat nội bộ; khung rộng nằm cạnh khung chat, khung hẹp là ngăn trượt.
@@ -536,8 +538,27 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
   const [headRef, tight] = useTightFrame<HTMLDivElement>();
   const more = useHeaderMenu();
   const refresh = useCallback(() => {
-    staffApi.conversation(id).then((value) => { setDetail(value); setError(undefined); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được hội thoại.'));
+    staffApi.conversation(id).then((value) => { setDetail(value); setError(undefined); setAskPending(false); }).catch((cause: unknown) => {
+      setAskPending((cause as { code?: unknown } | null)?.code === CONNECT_GROUP_ADD_REQUEST_CODE);
+      setError(cause instanceof Error ? cause.message : 'Không mở được hội thoại.');
+    });
   }, [id]);
+  const takeRequest = useCallback(async () => {
+    setBusy(true);
+    try {
+      const value = await staffApi.takeAddRequest(id);
+      setDetail(value);
+      setError(undefined);
+      setAskPending(false);
+      setThreadVersion((v) => v + 1);
+      onChanged();
+    } catch (cause) {
+      setAskPending(false);
+      setError(cause instanceof Error ? cause.message : 'Không nhận được yêu cầu.');
+    } finally {
+      setBusy(false);
+    }
+  }, [id, onChanged]);
   useEffect(() => {
     setDetail(undefined);
     refresh();
@@ -789,7 +810,12 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
           <div className={ui.topbar}>
             <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Quay lại danh sách" onClick={onBack}><ArrowLeft size={18} /></button>
           </div>
-          <p className={ui.err} role="alert" style={{ padding: 16 }}>{error}</p>
+          <p className={askPending ? undefined : ui.err} role="alert" style={{ padding: 16, margin: 0 }}>{error}</p>
+          {askPending ? (
+            <div style={{ padding: '0 16px 16px' }}>
+              <button type="button" className={`${ui.btn} ${ui.primary}`} disabled={busy} onClick={() => void takeRequest()}>{busy ? 'Đang nhận…' : 'Nhận'}</button>
+            </div>
+          ) : null}
         </>
       ) : (
         <div className={ui.threadRow} data-info={info && detail && caps ? (drawer ? 'drawer' : 'side') : undefined}>

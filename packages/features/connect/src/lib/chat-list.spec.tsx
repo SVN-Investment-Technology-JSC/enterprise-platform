@@ -45,7 +45,7 @@ jest.mock('./connect-api', () => ({
   createGroupApi: () => ({ rename: mockRename }),
   staffApi: {
     capabilities: jest.fn(), chatList: jest.fn(), quickInvite: jest.fn(), conversation: jest.fn(), resendLink: jest.fn(), labels: jest.fn(), access: jest.fn(), notes: jest.fn(), people: jest.fn(), inviteColleagues: jest.fn(), createGroup: jest.fn(), customers: jest.fn(),
-    openDirect: jest.fn(), updateConversation: jest.fn(), setStatus: jest.fn(), assign: jest.fn(), markRead: jest.fn(), readAll: jest.fn(), clearHistory: jest.fn(), deleteConversation: jest.fn(), leave: jest.fn(), dissolve: jest.fn(), updateGroupMembers: jest.fn(),
+    openDirect: jest.fn(), takeAddRequest: jest.fn(), updateConversation: jest.fn(), setStatus: jest.fn(), assign: jest.fn(), markRead: jest.fn(), readAll: jest.fn(), clearHistory: jest.fn(), deleteConversation: jest.fn(), leave: jest.fn(), dissolve: jest.fn(), updateGroupMembers: jest.fn(),
   },
 }));
 const mockPartnerConversations = jest.fn(async () => ({ items: [] as unknown[], unreadTotal: 0, tenants: [] as unknown[] }));
@@ -253,6 +253,18 @@ describe('Connect trong danh sách chat nội bộ', () => {
       mockRealtimeStatus = undefined;
       jest.useRealTimers();
     }
+  });
+
+  it('nhóm khách nhờ "Thêm người" (Hộp thư chung): hiện "Nhận", bấm thì vào nhóm và mở khung chat', async () => {
+    staffApi.conversation.mockRejectedValueOnce(Object.assign(new Error('Khách nhờ thêm người vào nhóm này.'), { code: 'group_add_request', status: 403 }));
+    staffApi.takeAddRequest.mockResolvedValue(conv({ id: 'g1', kind: 'group', title: 'Báo giá', customer: null }));
+    const onChanged = jest.fn();
+    render(<ConnectChatListThread id="g1" meId={ME} onBack={jest.fn()} onChanged={onChanged} />);
+    expect(await screen.findByText('Khách nhờ thêm người vào nhóm này.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Nhận' }));
+    await waitFor(() => expect(staffApi.takeAddRequest).toHaveBeenCalledWith('g1'));
+    expect(await screen.findByTestId('thread')).toBeTruthy();
+    expect(onChanged).toHaveBeenCalled();
   });
 
   it('nút Mời khách chỉ hiện khi có quyền mời', async () => {

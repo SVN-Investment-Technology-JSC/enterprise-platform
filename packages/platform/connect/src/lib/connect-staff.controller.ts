@@ -162,6 +162,13 @@ export class ConnectStaffController {
     return chat.markRead(tenantId, viewer, id);
   }
 
+  /** "Nhận" yêu cầu "Thêm người" của khách (nhóm chưa có người phụ trách): người giữ Hộp thư chung vào nhóm. */
+  @Post('chat/conversations/:id/add-request/take')
+  @HttpCode(200)
+  async takeAddRequest(@Req() request: Request, @Param('id') id: string) {
+    return this.staff.takeAddPeopleRequest(await this.writer(request), id);
+  }
+
   @Patch('chat/conversations/:id')
   async updateConversation(@Req() request: Request, @Param('id') id: string, @Body() body: UpdateConnectConversationRequest) {
     const { tenantId, viewer, chat } = await this.staff.chatFor(await this.writer(request));

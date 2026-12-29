@@ -287,6 +287,8 @@ const staffJson = <T,>(path: string, method = 'GET', body?: unknown) => staffFet
 export const staffApi = {
   capabilities: () => staffJson<import('@enterprise-platform/contracts-connect').ConnectStaffCapabilities>('/capabilities'),
   conversation: (id: string) => staffJson<StaffConversation>(`/chat/conversations/${id}`),
+  /** "Nhận" yêu cầu "Thêm người" của khách (Hộp thư chung): vào nhóm. */
+  takeAddRequest: (id: string) => staffJson<StaffConversation>(`/chat/conversations/${id}/add-request/take`, 'POST'),
   /** Hội thoại khách hiện trong danh sách chat nội bộ (khách mình mời/phụ trách, hội thoại mình là thành viên). */
   chatList: () => staffJson<{ items: StaffConversation[]; unreadTotal: number }>('/chat-list'),
   /** "Mời khách nhanh": SĐT (và/hoặc tên) → khách do mình phụ trách + link 1 lần; Zalo OA tự gửi khi đã cấu hình. */

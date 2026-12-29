@@ -9,6 +9,8 @@ import {
   CONNECT_LIMIT_STORAGE_MB,
   CONNECT_MESSAGE_PERMISSIONS,
   CONNECT_MODERATION_REASON_MIN,
+  addPeopleRequestOf,
+  CONNECT_GROUP_ADD_REQUEST_CODE,
   CONNECT_PERMISSIONS,
   moderationReason,
   cleanDisplayName,
@@ -221,6 +223,10 @@ export class ConnectStaffService {
     const conversation = await store.conversationById(db, conversationId);
     if (!conversation) throw new NotFoundException('Không tìm thấy hội thoại.');
     if (conversation.kind === 'group' && !(await store.isParticipant(db, conversation.id, 'staff', p.userId))) {
+      // Khách nhờ "Thêm người" mà chưa có người phụ trách: người giữ Hộp thư chung được biết để bấm "Nhận" (vào nhóm). Người khác: như nhóm không tồn tại.
+      if (addPeopleRequestOf(conversation.group_settings) && !conversation.dissolved_at && this.scopeActor(p).inboxShared) {
+        throw new ForbiddenException({ message: 'Khách nhờ thêm người vào nhóm này.', code: CONNECT_GROUP_ADD_REQUEST_CODE });
+      }
       throw new NotFoundException('Không tìm thấy hội thoại.');
     }
     if (conversation.kind === 'direct' && conversation.peer_staff_id) {
@@ -229,6 +235,36 @@ export class ConnectStaffService {
     } else if (conversation.kind === 'direct' && conversation.customer_id) await this.assertCustomerVisible(p, db, conversation.customer_id);
     void mode;
     return conversation;
+  }
+
+  /**
+   * "Nhận" yêu cầu "Thêm người" của khách (nhóm chưa có người phụ trách nhận): người giữ Hộp thư chung vào nhóm làm thành viên để tự thêm người phù hợp. Người đầu tiên
+   * nhận thì yêu cầu hết; người sau nhận 409. Đã là thành viên: trả nhóm luôn.
+   */
+  async takeAddPeopleRequest(p: StaffPrincipal, id: string): Promise<StaffConversation> {
+    await this.requireAccess(p);
+    if (!this.scopeActor(p).inboxShared) throw new ForbiddenException('Bạn chưa được cấp quyền Hộp thư chung.');
+    const conversationId = requireUuid(id, 'Mã hội thoại');
+    await this.databases.transaction(p.tenantId, async (db) => {
+      const row = (await db.query<{ id: string; kind: string; dissolved_at: Date | null; group_settings: unknown }>(
+        `SELECT id, kind, dissolved_at, group_settings FROM connect_schema.conversations WHERE id = $1 FOR UPDATE`,
+        [conversationId],
+      )).rows[0];
+      if (!row || row.kind !== 'group') throw new NotFoundException('Không tìm thấy hội thoại.');
+      const member = await store.isParticipant(db, row.id, 'staff', p.userId);
+      const request = addPeopleRequestOf(row.group_settings);
+      if (!request) {
+        if (member) return;
+        throw new NotFoundException('Yêu cầu đã có người nhận.');
+      }
+      if (row.dissolved_at) throw new ForbiddenException('Nhóm đã giải tán.');
+      if (!member) await store.addParticipant(db, row.id, 'staff', p.userId);
+      await db.query(`UPDATE connect_schema.conversations SET group_settings = group_settings - 'addPeopleRequest', updated_at = now() WHERE id = $1`, [row.id]);
+      await store.audit(db, { actorType: 'staff', actorId: p.userId, action: 'group.take-add-request', targetType: 'conversation', targetId: row.id, detail: { customerId: request.customerId } });
+      const customers = (await store.activeParticipants(db, row.id)).filter((m) => m.participant_type === 'customer').map((m) => m.participant_id);
+      await writeChanged(db, p.tenantId, { conversationId: row.id, change: 'members', actorType: 'staff', actorId: p.userId, customerRecipientIds: customers });
+    });
+    return this.conversation(p, conversationId);
   }
 
   /* -------------------------------- Hộp thư -------------------------------- */

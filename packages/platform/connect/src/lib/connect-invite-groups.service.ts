@@ -505,7 +505,8 @@ export class ConnectInviteGroups {
       allowed: reason === null, reason, tenantName: await this.chat.tenantDisplayName(tenantId), companyName: account ? await this.companyName(db, account.crmCustomerId) : null,
       staff: choices?.staff ?? [], colleagues: reason === null && account ? await this.colleagueList(db, accountId, account.crmCustomerId) : [],
       maxMembers: settings.customerGroupMaxMembers, canInvite: settings.customerColleagueInvite,
-      owner: choices?.owner ?? null, directory: choices?.directory ?? [], canAskOwner: Boolean(choices?.owner),
+      // "Thêm người" luôn có khi được tạo nhóm: có người phụ trách (khách thấy) thì nhờ người đó, không thì nhờ Hộp thư chung.
+      owner: choices?.owner ?? null, directory: choices?.directory ?? [], canAskOwner: reason === null, askVia: choices?.owner ? 'owner' : 'inbox',
     };
   }
 
@@ -538,11 +539,12 @@ export class ConnectInviteGroups {
     await this.limit('group-create', tenantId, viewer);
     // Người được chọn phải nằm trong "Phía <DN>" của khách (đang trao đổi, người phụ trách, danh bạ hiển thị cho khách); tính trước giao dịch.
     const choices = await this.staffChoices(await this.databases.pool(tenantId), settings, viewer.id);
-    // "Thêm người": nhóm có người phụ trách, người đó nhận yêu cầu tự thêm người phù hợp.
+    // "Thêm người": có người phụ trách (khách thấy) thì người đó vào nhóm và nhận yêu cầu; không có (hoặc công ty ẩn người phụ trách) thì Hộp thư chung nhận,
+    // người đầu tiên bấm "Nhận" vào nhóm (giữ sẵn một chỗ cho người đó).
     const askOwner = body?.askOwner === true;
-    if (askOwner && !choices.owner) throw new BadRequestException('Chưa có người phụ trách để nhờ thêm người.');
     if (askOwner && choices.owner && !staffIds.includes(choices.owner.id)) staffIds.push(choices.owner.id);
-    if (1 + staffIds.length + colleagueIds.length > settings.customerGroupMaxMembers) throw new BadRequestException(`Nhóm tối đa ${settings.customerGroupMaxMembers} thành viên.`);
+    const askInbox = askOwner && !choices.owner;
+    if (1 + staffIds.length + colleagueIds.length + (askInbox ? 1 : 0) > settings.customerGroupMaxMembers) throw new BadRequestException(`Nhóm tối đa ${settings.customerGroupMaxMembers} thành viên.`);
     const id = await this.databases.transaction(tenantId, async (db) => {
       const account = await this.activeCustomer(db, viewer.id);
       if (staffIds.some((sid) => !choices.allowed.has(sid))) throw new BadRequestException('Chỉ thêm được nhân viên trong danh sách của doanh nghiệp.');
@@ -554,7 +556,10 @@ export class ConnectInviteGroups {
         order = await this.customerOrder(db, orderId, account.crmCustomerId);
         if (!order) throw new BadRequestException('Đơn hàng không thuộc công ty của bạn.');
       }
-      const groupSettings = { hideHistoryForNew: body?.hideHistoryForNew === true, archiveOnOrderClose: Boolean(order) && body?.archiveOnOrderClose === true };
+      const groupSettings = {
+        hideHistoryForNew: body?.hideHistoryForNew === true, archiveOnOrderClose: Boolean(order) && body?.archiveOnOrderClose === true,
+        ...(askInbox ? { addPeopleRequest: { customerId: viewer.id, at: new Date().toISOString() } } : {}),
+      };
       const created = await db.query<{ id: string }>(
         `INSERT INTO connect_schema.conversations (kind, title, created_by_type, created_by, group_settings${order ? ', crm_order_id' : ''})
          VALUES ('group', $1, 'customer', $2, $3::jsonb${order ? ', $4' : ''}) RETURNING id`,
@@ -582,6 +587,14 @@ export class ConnectInviteGroups {
           actorName: viewer.name, actorUserId: null, recipientUserIds: [ownerAsked], recipientPermissions: [], deepLink: `/connect/${groupId}`, sourceKey: `group-ask:${groupId}`,
         });
         await store.audit(db, { actorType: 'customer', actorId: viewer.id, action: 'group.ask-owner', targetType: 'conversation', targetId: groupId, detail: { ownerUserId: ownerAsked } });
+      }
+      if (askInbox) {
+        // Như thông báo "khách mới vào" khi chưa có người phụ trách: mọi người giữ quyền Hộp thư chung.
+        await writeStaffNotice(db, tenantId, {
+          conversationId: groupId, kind: 'add_people_request', title: 'Khách nhờ thêm người', body: `${viewer.name} nhờ thêm người vào nhóm "${title}".`.slice(0, 200),
+          actorName: viewer.name, actorUserId: null, recipientUserIds: [], recipientPermissions: [CONNECT_PERMISSIONS.inboxShared], deepLink: `/connect/${groupId}`, sourceKey: `group-ask:${groupId}`,
+        });
+        await store.audit(db, { actorType: 'customer', actorId: viewer.id, action: 'group.ask-inbox', targetType: 'conversation', targetId: groupId, detail: {} });
       }
       return groupId;
     });
