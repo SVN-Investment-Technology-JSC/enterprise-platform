@@ -140,7 +140,7 @@ import { applyMaintenanceIncidentChange, CONNECT_WORK_MAINTENANCE_EVENT, parseIn
 import { calendarReminderReady, sweepCalendarReminders } from '@enterprise-platform/platform-calendar/reminders';
 import { mailScheduledReady, mailWatchReady, sweepMail, sweepScheduled, type WatcherPool } from '@enterprise-platform/platform-mail/watcher';
 import { chatReminderReady, sweepChatReminders } from '@enterprise-platform/platform-chat/reminders';
-import { messageEncryptionJobFromEnv, runMessageEncryptionJob } from '@enterprise-platform/platform-chat/message-crypto';
+import { MESSAGE_ENCRYPTION_TARGETS, messageEncryptionJobFromEnv, runMessageEncryptionJob, type MessageEncryptionTarget } from '@enterprise-platform/platform-chat/message-crypto';
 import { connectGroupEventsReady, connectRemindersReady, sweepConnectGroupEventReminders, sweepConnectReminders } from '@enterprise-platform/platform-connect/events-sweep';
 import { AppReleaseJob, AppReleaseSecrets, PgAppReleaseStore } from '@enterprise-platform/platform-chat/app-release';
 import type { Pool } from 'pg';
@@ -1476,6 +1476,8 @@ const appReleaseTimer = APP_RELEASE_INTERVAL_MS > 0
 // (encrypt | rotate | decrypt; không đặt = không chạy). Mỗi nhịp mỗi tenant làm một phần (giới hạn thời gian), tuần tự từng tenant dưới khoá
 // SHARED của vòng đời tenant; dừng giữa chừng (đổi biến, khởi động lại) thì lần sau chạy tiếp từ con trỏ đã lưu.
 const MESSAGE_ENCRYPTION_JOB = messageEncryptionJobFromEnv(process.env);
+/** Mọi bảng/cột có nội dung được mã hoá, theo phân hệ (mỗi phân hệ khai báo đích của mình). */
+const MESSAGE_ENCRYPTION_ALL_TARGETS: readonly MessageEncryptionTarget[] = [...MESSAGE_ENCRYPTION_TARGETS];
 const MESSAGE_ENCRYPTION_INTERVAL_MS = Number(process.env.CHAT_ENCRYPTION_JOB_INTERVAL_MS ?? 10_000);
 const messageEncryptionDone = new Set<string>();
 let messageEncryptionRunning = false;
@@ -1486,7 +1488,7 @@ async function runMessageEncryptionTick(): Promise<void> {
     const outcome = await withActiveTenant(
       platformPool,
       database.tenantId,
-      async () => runMessageEncryptionJob((await tenantPools.forTenant(database)) as unknown as Pool, { ...MESSAGE_ENCRYPTION_JOB, budgetMs: 4_000 }),
+      async () => runMessageEncryptionJob((await tenantPools.forTenant(database)) as unknown as Pool, { ...MESSAGE_ENCRYPTION_JOB, targets: MESSAGE_ENCRYPTION_ALL_TARGETS, budgetMs: 4_000 }),
       { mode: 'shared' },
     ).catch((error: unknown) => {
       console.warn(`[ma-hoa-tin] Tenant ${database.tenantId}: job lỗi, thử lại ở nhịp sau.`, error instanceof Error ? error.message : error);

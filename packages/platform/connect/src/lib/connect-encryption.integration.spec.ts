@@ -1,5 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import { parseMessageCryptoConfig, runMessageEncryptionJob, setMessageCryptoConfigForTests, type MessageEncryptionJobOptions } from '@enterprise-platform/platform-chat/message-crypto';
+import {
+  MESSAGE_ENCRYPTION_TARGETS,
+  parseMessageCryptoConfig,
+  runMessageEncryptionJob,
+  setMessageCryptoConfigForTests,
+  type MessageEncryptionJobOptions,
+} from '@enterprise-platform/platform-chat/message-crypto';
 import { ADMIN_URL, buildHarness, CTX, type Harness } from '../test-support/connect-harness.js';
 import type { CustomerPrincipal } from './connect-deps.js';
 import { customerViewer } from './connect-customer.service.js';
@@ -51,9 +57,9 @@ integration('ERP Connect: mã hoá tin nhắn khi lưu (PostgreSQL tạm)', () =
     (await A().pool.query<{ body: string; search_tokens: string[] | null }>(`SELECT body, search_tokens FROM connect_schema.messages WHERE id = $1`, [id])).rows[0];
   const conversationRow = async (id: string) =>
     (await A().pool.query<{ last_message_preview: string | null; preview_tokens: string[] | null }>(`SELECT last_message_preview, preview_tokens FROM connect_schema.conversations WHERE id = $1`, [id])).rows[0];
-  const runUntilDone = async (options: MessageEncryptionJobOptions) => {
+  const runUntilDone = async (options: Omit<MessageEncryptionJobOptions, 'targets'>) => {
     for (let i = 0; i < 300; i += 1) {
-      const result = await runMessageEncryptionJob(A().pool, { batchSize: 9, ...options });
+      const result = await runMessageEncryptionJob(A().pool, { targets: MESSAGE_ENCRYPTION_TARGETS, batchSize: 9, ...options });
       if (result.state === 'done') return result;
       if (result.state === 'skipped') throw new Error(result.reason);
     }
@@ -168,7 +174,7 @@ integration('ERP Connect: mã hoá tin nhắn khi lưu (PostgreSQL tạm)', () =
     expect((await h.customers.chat.search(A().id, viewer, conv, { q: 'bảo hành' })).messages.length).toBeGreaterThan(0);
 
     let tick = 0;
-    const partial = await runMessageEncryptionJob(A().pool, { mode: 'encrypt', batchSize: 5, budgetMs: 3, now: () => (tick += 1) });
+    const partial = await runMessageEncryptionJob(A().pool, { targets: MESSAGE_ENCRYPTION_TARGETS, mode: 'encrypt', batchSize: 5, budgetMs: 3, now: () => (tick += 1) });
     expect(partial.state).toBe('working');
     await runUntilDone({ mode: 'encrypt' });
     const plainLeft = await A().pool.query<{ n: string }>(

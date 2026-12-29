@@ -7,9 +7,14 @@ import { Pool, type PoolClient } from 'pg';
 import { ChatService, type ChatDatabases, type ChatStorage } from '../chat.service.js';
 import { ChatReminderService } from '../chat-reminder.service.js';
 import { sweepChatReminders } from '../chat-reminder-sweep.js';
-import { parseMessageCryptoConfig, setMessageCryptoConfigForTests } from './config.js';
-import { runMessageEncryptionJob, type MessageEncryptionJobOptions } from './backfill.js';
-import { messageCipher } from './tenant-cipher.js';
+import {
+  messageCipher,
+  parseMessageCryptoConfig,
+  runMessageEncryptionJob,
+  setMessageCryptoConfigForTests,
+  type MessageEncryptionJobOptions,
+} from '@enterprise-platform/contracts-integration/message-crypto';
+import { MESSAGE_ENCRYPTION_TARGETS } from './chat-targets.js';
 
 /**
  * Mã hoá tin nhắn khi lưu, chat nội bộ, trên PostgreSQL thật (DB tạm, xoá khi xong): mọi đường ghi chỉ để bản mã trong DB, mọi đường đọc
@@ -96,9 +101,9 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
       [id],
     )).rows[0];
   /** Chạy job tới khi xong (mỗi lần một ngân sách nhỏ). */
-  const runUntilDone = async (options: MessageEncryptionJobOptions) => {
+  const runUntilDone = async (options: Omit<MessageEncryptionJobOptions, 'targets'>) => {
     for (let i = 0; i < 200; i += 1) {
-      const result = await runMessageEncryptionJob(pool, { batchSize: 7, ...options });
+      const result = await runMessageEncryptionJob(pool, { targets: MESSAGE_ENCRYPTION_TARGETS, batchSize: 7, ...options });
       if (result.state === 'done') return result;
       if (result.state === 'skipped') throw new Error(result.reason);
     }
@@ -272,7 +277,7 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
 
     // Chỉ đủ thời gian cho MỘT lô (đồng hồ giả tăng 1 mỗi lần hỏi).
     let tick = 0;
-    const partial = await runMessageEncryptionJob(pool, { mode: 'encrypt', batchSize: 10, budgetMs: 3, now: () => (tick += 1) });
+    const partial = await runMessageEncryptionJob(pool, { targets: MESSAGE_ENCRYPTION_TARGETS, mode: 'encrypt', batchSize: 10, budgetMs: 3, now: () => (tick += 1) });
     expect(partial.state).toBe('working');
     const progress = await pool.query<{ last_id: string | null; done_at: Date | null }>(
       `SELECT last_id, done_at FROM core_schema.message_encryption_jobs WHERE target = 'chat_schema.messages' AND mode = 'encrypt'`,
@@ -318,7 +323,7 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
     const direct = await chat.openDirect(an, ids.binh);
     expect((await chat.messages(an, direct.id)).messages[0]?.body).toBe('Báo giá hợp đồng tháng 12 https://erp.vn/bg');
 
-    const first = await runMessageEncryptionJob(pool, { mode: 'rotate', rotateId: '2026-12-r2', rotationDelayMs: 0 });
+    const first = await runMessageEncryptionJob(pool, { targets: MESSAGE_ENCRYPTION_TARGETS, mode: 'rotate', rotateId: '2026-12-r2', rotationDelayMs: 0 });
     expect(first.createdVersion).toBe(2);
     await runUntilDone({ mode: 'rotate', rotateId: '2026-12-r2', rotationDelayMs: 0 });
     const keyRows = await pool.query<{ version: number; is_active: boolean }>(`SELECT version, is_active FROM core_schema.message_encryption_keys ORDER BY version`);
@@ -328,7 +333,7 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
     );
     expect(versions.rows.map((row) => row.v)).toEqual(['2']);
     // Chạy lại cùng nhãn không tạo thêm phiên bản.
-    expect((await runMessageEncryptionJob(pool, { mode: 'rotate', rotateId: '2026-12-r2', rotationDelayMs: 0 })).createdVersion).toBeUndefined();
+    expect((await runMessageEncryptionJob(pool, { targets: MESSAGE_ENCRYPTION_TARGETS, mode: 'rotate', rotateId: '2026-12-r2', rotationDelayMs: 0 })).createdVersion).toBeUndefined();
     on(`v2:${KEK2}`);
     const after = await chat.messages(an, direct.id);
     expect(after.messages[0]?.body).toBe('Báo giá hợp đồng tháng 12 https://erp.vn/bg');
@@ -338,7 +343,7 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
   });
 
   it('giải mã ngược (rollback): CHAT_ENCRYPTION=off, job decrypt đưa DB về bản rõ, xoá chỉ mục mù', async () => {
-    expect((await runMessageEncryptionJob(pool, { mode: 'decrypt' })).state).toBe('skipped');
+    expect((await runMessageEncryptionJob(pool, { targets: MESSAGE_ENCRYPTION_TARGETS, mode: 'decrypt' })).state).toBe('skipped');
     off(`v2:${KEK2}`);
     await runUntilDone({ mode: 'decrypt' });
     const left = await pool.query<{ n: string }>(

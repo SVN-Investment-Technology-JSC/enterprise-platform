@@ -1,4 +1,4 @@
-import { MESSAGE_FIELDS, encryptedVersion, isEncryptedValue, newDataKey, unwrapDataKey, wrapDataKey, type MessageField } from './cipher.js';
+import { encryptedVersion, isEncryptedValue, newDataKey, unwrapDataKey, wrapDataKey, type MessageField } from './cipher.js';
 import { messageCryptoConfig, warnOnce, type MessageCryptoConfig } from './config.js';
 import { openJsonKeysStrict, sealJsonKeys, type JsonKeyKind } from './json-fields.js';
 import {
@@ -13,7 +13,7 @@ import {
 } from './tenant-cipher.js';
 
 /**
- * Job nền chuyển dữ liệu chat sang bản mã (và ngược lại khi rollback), chạy trong `apps/worker` theo biến `CHAT_ENCRYPTION_JOB`:
+ * Bộ máy job nền chuyển dữ liệu sang bản mã (và ngược lại khi rollback), chạy trong `apps/worker` theo biến `CHAT_ENCRYPTION_JOB`:
  * - `encrypt`: bọc lại DEK sang khoá chủ hiện hành; mã hoá bản rõ cũ; mã hoá lại bản mã của phiên bản DEK cũ về phiên bản đang dùng;
  *   dựng `search_tokens`. Cần `CHAT_ENCRYPTION=on`.
  * - `rotate`: như `encrypt` nhưng trước đó tạo phiên bản DEK mới (một lần cho mỗi nhãn `CHAT_ENCRYPTION_ROTATE_ID`) và chờ
@@ -46,42 +46,10 @@ export interface MessageEncryptionTarget {
   readonly where?: string;
 }
 
-const F = MESSAGE_FIELDS;
-
-/** Tin hệ thống chat nội bộ mang bản sao nội dung: "đã tạo ghi chú" (`title`) và "đã tạo bình chọn" (`question`). */
-export const CHAT_SYSTEM_EVENT_SEALED_TYPES = ['note.created', 'poll.created'] as const;
-export const CHAT_SYSTEM_EVENT_SEALED_KEYS = ['title', 'question'] as const;
-
-export const MESSAGE_ENCRYPTION_TARGETS: readonly MessageEncryptionTarget[] = [
-  { table: 'chat_schema.messages', columns: [{ column: 'body', field: F.chatMessageBody }], tokens: 'search_tokens' },
-  {
-    key: 'chat_schema.messages#system_event',
-    table: 'chat_schema.messages',
-    columns: [{ column: 'system_event', field: F.chatSystemEventText, json: { keys: CHAT_SYSTEM_EVENT_SEALED_KEYS, kind: 'string' } }],
-    where: `kind = 'system' AND system_event ->> 'type' = ANY('{${CHAT_SYSTEM_EVENT_SEALED_TYPES.join(',')}}'::text[])`,
-  },
-  { table: 'chat_schema.attachments', columns: [{ column: 'file_name', field: F.chatAttachmentName }] },
-  { table: 'chat_schema.group_notes', columns: [{ column: 'title', field: F.chatNoteTitle }, { column: 'body', field: F.chatNoteBody }] },
-  { table: 'chat_schema.polls', columns: [{ column: 'question', field: F.chatPollQuestion }] },
-  { table: 'chat_schema.poll_options', columns: [{ column: 'label', field: F.chatPollOption }] },
-  { table: 'chat_schema.reminders', columns: [{ column: 'title', field: F.chatReminderTitle }] },
-  { table: 'connect_schema.messages', columns: [{ column: 'body', field: F.connectMessageBody }], tokens: 'search_tokens' },
-  { table: 'connect_schema.conversations', columns: [{ column: 'last_message_preview', field: F.connectPreview }], tokens: 'preview_tokens' },
-  { table: 'connect_schema.attachments', columns: [{ column: 'file_name', field: F.connectAttachmentName }] },
-  { table: 'connect_schema.internal_notes', columns: [{ column: 'body', field: F.connectInternalNote }] },
-  { table: 'connect_schema.group_notes', columns: [{ column: 'title', field: F.connectNoteTitle }, { column: 'body', field: F.connectNoteBody }] },
-  { table: 'connect_schema.polls', columns: [{ column: 'question', field: F.connectPollQuestion }] },
-  { table: 'connect_schema.poll_options', columns: [{ column: 'label', field: F.connectPollOption }] },
-  { table: 'connect_schema.reminders', columns: [{ column: 'title', field: F.connectReminderTitle }] },
-  {
-    table: 'connect_schema.audit_logs',
-    columns: [{ column: 'detail', field: F.connectModerationOriginal, json: { keys: ['original'], kind: 'object' } }],
-    where: `action = 'message.moderate'`,
-  },
-];
-
 export interface MessageEncryptionJobOptions {
   readonly mode: MessageEncryptionJobMode;
+  /** Các bảng/cột job đi qua, theo thứ tự (mỗi phân hệ khai báo đích của mình, worker gộp lại). */
+  readonly targets: readonly MessageEncryptionTarget[];
   /** Nhãn lần xoay (bắt buộc với `rotate`). */
   readonly rotateId?: string | null;
   readonly batchSize?: number;
@@ -101,7 +69,7 @@ export interface MessageEncryptionJobResult {
 }
 
 /** Đọc lệnh job từ biến môi trường; null = không chạy. */
-export function messageEncryptionJobFromEnv(env: Readonly<Record<string, string | undefined>>): MessageEncryptionJobOptions | null {
+export function messageEncryptionJobFromEnv(env: Readonly<Record<string, string | undefined>>): Omit<MessageEncryptionJobOptions, 'targets'> | null {
   const mode = (env.CHAT_ENCRYPTION_JOB ?? '').trim().toLowerCase();
   if (mode !== 'encrypt' && mode !== 'rotate' && mode !== 'decrypt') return null;
   const batch = Number(env.CHAT_ENCRYPTION_JOB_BATCH ?? 200);
@@ -392,7 +360,7 @@ export async function runMessageEncryptionJob(db: Queryable, options: MessageEnc
   const batchSize = options.batchSize ?? 200;
   let rowsChanged = 0;
   let allDone = true;
-  for (const target of MESSAGE_ENCRYPTION_TARGETS) {
+  for (const target of options.targets) {
     if (!(await tableReady(db, target))) continue;
     if (now() >= deadline) {
       allDone = false;
