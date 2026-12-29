@@ -32,6 +32,11 @@ const mockPreview = {
 };
 const mockFlash = jest.fn<boolean, [unknown, string, (string | null)?]>(() => true);
 jest.mock('@enterprise-platform/feature-chat', () => ({
+  // Kênh vị trí trực tiếp: dùng bản thật (không có giao diện riêng).
+  ...(() => {
+    const actual = jest.requireActual('../../../chat/src/lib/location/location-backend') as Record<string, unknown>;
+    return { LocationBackendProvider: actual.LocationBackendProvider, useChannelLocationBackend: actual.useChannelLocationBackend, locationRequest: actual.locationRequest, startLiveIfNeeded: actual.startLiveIfNeeded };
+  })(),
   ChatSystemLine: (props: { children: unknown }) => <div data-testid="system-line">{props.children as never}</div>,
   chatDayLabel: (iso: string) => `ngày ${iso.slice(0, 10)}`,
   replyPreviewOf: (m: { id: string; senderId: string; body: string }, attachmentId?: string | null) => ({ id: m.id, senderId: m.senderId, excerpt: m.body, isDeleted: false, ...(attachmentId ? { attachmentId } : {}) }),
@@ -134,9 +139,11 @@ jest.mock('@enterprise-platform/feature-chat', () => ({
       {props.onForward ? <button type="button" onClick={() => props.onForward?.(props.message)}>forward</button> : null}
     </div>
   ),
-  Composer: (props: { onSubmit: (v: { body: string; mentions: string[]; attachments: Array<{ id: string }>; replyTo: unknown; replyAttachmentId?: string | null }) => Promise<void>; onSaveEdit: (m: { id: string }, body: string, mentions: string[]) => Promise<void>; onTyping: (typing: boolean) => void; uploadFile: (f: File) => Promise<{ id: string; fileName: string }>; allowMentionAll: boolean; replyTo: unknown; replyAttachmentId?: string | null; editing: { id: string } | null; draftKind?: string; people: Array<{ id: string }> }) => (
+  Composer: (props: { onSubmit: (v: { body: string; mentions: string[]; attachments: Array<{ id: string }>; replyTo: unknown; replyAttachmentId?: string | null }) => Promise<void>; onSaveEdit: (m: { id: string }, body: string, mentions: string[]) => Promise<void>; onTyping: (typing: boolean) => void; uploadFile: (f: File) => Promise<{ id: string; fileName: string }>; allowMentionAll: boolean; replyTo: unknown; replyAttachmentId?: string | null; editing: { id: string } | null; draftKind?: string; people: Array<{ id: string }>; allowLiveLocation?: boolean; onSendLocation?: (l: { lat: number; lng: number; liveMinutes?: number }) => Promise<void> }) => (
     <div>
       <span data-testid="mention-all">{String(props.allowMentionAll)}</span>
+      <span data-testid="allow-live">{String(props.allowLiveLocation)}</span>
+      <button type="button" onClick={() => void props.onSendLocation?.({ lat: 10.77, lng: 106.7, liveMinutes: 60 })}>send-live</button>
       <span data-testid="draft-kind">{props.draftKind ?? ''}</span>
       <span data-testid="mention-people">{props.people.map((p) => p.id).join(',')}</span>
       <span data-testid="reply-attachment">{props.replyAttachmentId ?? ''}</span>
@@ -766,5 +773,32 @@ describe('StaffChatThread: tin mới nhất luôn hiện như chat nội bộ (k
     } finally {
       (globalThis as { ResizeObserver?: unknown }).ResizeObserver = original;
     }
+  });
+});
+
+describe('StaffChatThread: chia sẻ vị trí trực tiếp với khách', () => {
+  const geo = { watchPosition: jest.fn(() => 5), clearWatch: jest.fn() };
+  beforeAll(() => Object.defineProperty(window.navigator, 'geolocation', { value: geo, configurable: true }));
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+  });
+
+  it('ô soạn cho chia sẻ trực tiếp; gửi kèm liveMinutes qua backend nhân viên, máy này theo dõi vị trí theo kênh nhân viên', async () => {
+    const b = backend();
+    const liveUntil = new Date(Date.now() + 60 * 60_000).toISOString();
+    b.send.mockResolvedValue({ message: { ...msg('m-live', ME, 'staff', 'Vị trí trực tiếp', 3), location: { lat: 10.77, lng: 106.7, accuracy: 15, label: null, startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), liveUntil, endedAt: null, live: true, distanceMeters: 0 } } } as never);
+    Object.assign(b, { location: { key: 'test:staff', update: jest.fn().mockResolvedValue({ live: true }), stop: jest.fn().mockResolvedValue({}), trail: jest.fn() } });
+    render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
+    await waitFor(() => expect(screen.getByTestId('allow-live').textContent).toBe('true'));
+    fireEvent.click(screen.getByRole('button', { name: 'send-live' }));
+    await waitFor(() => expect(b.send).toHaveBeenCalledWith('c1', expect.objectContaining({ body: '', location: expect.objectContaining({ lat: 10.77, liveMinutes: 60 }) })));
+    await waitFor(() => expect(localStorage.getItem('ep-chat-live-locations:test:staff')).toContain('m-live'));
+    expect(geo.watchPosition).toHaveBeenCalled();
+  });
+
+  it('backend không có API vị trí: không cho chia sẻ trực tiếp', async () => {
+    render(<StaffChatThread backend={backend()} conversationId="c1" meId={ME} title="Anh Nam" />);
+    await waitFor(() => expect(screen.getByTestId('allow-live').textContent).toBe('false'));
   });
 });

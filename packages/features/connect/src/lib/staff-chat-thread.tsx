@@ -29,6 +29,7 @@ import {
   replyPreviewOf,
   flashMessage,
   ImageLightbox,
+  LocationBackendProvider,
   MessageBubble,
   PinnedBar,
   ThreadSearch,
@@ -70,6 +71,7 @@ import { connectBubbleReceipt } from './message-receipt';
 import { QuickRepliesManager, quickReplyTrigger } from './quick-replies';
 import { SavedMessagesList } from './saved-messages';
 import { useThreadWork } from './work/work-thread';
+import { useConnectLocation } from './connect-location';
 
 /** Tin đã thu hồi (mẫu màn 12): cùng một câu cho tin của mình và của người khác. */
 const RECALLED = { mine: CONNECT_RECALLED_TEXT, theirs: CONNECT_RECALLED_TEXT } as const;
@@ -167,6 +169,7 @@ interface Props {
  * nhãn dán/emoji như chat nội bộ. Nhóm đã giải tán: chỉ xem lại, không gửi/thao tác tin. Cổng KHÁCH vẫn dùng `ConnectThread`.
  */
 export function StaffChatThread({ backend, conversationId, meId, title, onBack, headerExtra, header, onChanged, meName, focusMessageId, onOpenMessage, onOpenErpPath, onOpenConversation, onOpenDirect, onPinsChange, controlRef }: Props) {
+  const sharing = useConnectLocation(backend);
   const [pending, setPending] = useState<readonly PendingSend[]>([]);
   const [boardDialog, setBoardDialog] = useState<'notes' | 'polls' | null>(null);
   const [notes, setNotes] = useState<readonly ChatNoteView[]>([]);
@@ -870,6 +873,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   const headNode = typeof header === 'function' ? header({ searching, toggleSearch, savedOpen, toggleSaved }) : header;
 
   return (
+    <LocationBackendProvider value={sharing.backend}>
     <section
       ref={root}
       className={`${styles.thread} ${styles.staffThread}`}
@@ -944,14 +948,15 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
           onSendSticker={(stickerId, reply, attachmentId) =>
             send({ body: '', mentions: [], attachments: [], replyTo: reply, ...(reply && attachmentId ? { replyAttachmentId: attachmentId } : {}), sticker: stickerId })
           }
-          onSendLocation={async (location) => {
-            await backend.send(conversationId, { body: '', location: { lat: location.lat, lng: location.lng, accuracy: location.accuracy ?? null, label: location.label ?? null }, clientId: crypto.randomUUID() });
+          onSendLocation={async (shared) => {
+            const { warning } = await sharing.send(conversationId, shared);
+            if (warning) setError(warning);
             atBottom.current = true;
-            bumpCustomerListItem(conversationId, sentPreview({ location }));
+            bumpCustomerListItem(conversationId, sentPreview({ location: shared }));
             await load();
             changedRef.current?.();
           }}
-          allowLiveLocation={false}
+          allowLiveLocation={sharing.allowLive}
           uploadFile={upload}
           draftKind="connect"
           onRestoreContext={(context) => {
@@ -1026,5 +1031,6 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
         />
       ) : null}
     </section>
+    </LocationBackendProvider>
   );
 }

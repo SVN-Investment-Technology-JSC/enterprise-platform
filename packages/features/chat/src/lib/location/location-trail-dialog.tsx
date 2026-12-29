@@ -2,11 +2,10 @@
 
 import type { ChatLocationMeta, ChatLocationPoint } from '@enterprise-platform/contracts-chat';
 import { X } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { chatApi } from '../chat-api';
+import { useEffect, useRef, useState } from 'react';
 import { useRealtimeEvent } from '@enterprise-platform/shared-ui';
 import { LocationMap } from './location-map';
-import { messageMapUrl } from './map-provider';
+import { useLocationBackend } from './location-backend';
 import { coordinatesText, formatDistance, formatDuration, googleMapsLink, locationStatus, simplify } from './location-model';
 import styles from './location.module.scss';
 
@@ -43,10 +42,11 @@ export function LocationTrailDialog({
   const [loading, setLoading] = useState(true);
   const [now, setNow] = useState(() => Date.now());
   const mapWidth = useTrailWidth();
+  const backend = useLocationBackend();
 
   const load = async () => {
     try {
-      const result = await chatApi.locationTrail(conversationId, messageId);
+      const result = await backend.trail(conversationId, messageId);
       setPoints(result.points);
       setLocation(result.location);
       setError(null);
@@ -70,6 +70,16 @@ export function LocationTrailDialog({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId, messageId]);
+
+  // Tin vị trí đã được khung chat tải lại với giờ cập nhật mới (chat khách: theo tín hiệu Connect): tải lại hành trình.
+  const version = `${initial.updatedAt}|${initial.endedAt ?? ''}`;
+  const seenVersion = useRef(version);
+  useEffect(() => {
+    if (version === seenVersion.current) return;
+    seenVersion.current = version;
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version]);
 
   // Có điểm mới (người gửi đang chia sẻ trực tiếp): tải lại hành trình.
   useRealtimeEvent('core.chat.changed', (event) => {
@@ -95,7 +105,7 @@ export function LocationTrailDialog({
           width={mapWidth}
           height={TRAIL_HEIGHT}
           label="Hành trình đã đi"
-          googleSrc={messageMapUrl(conversationId, messageId, mapWidth, TRAIL_HEIGHT, `${location.updatedAt}.${points.length}`)}
+          {...(backend.mapUrl ? { googleSrc: backend.mapUrl(conversationId, messageId, mapWidth, TRAIL_HEIGHT, `${location.updatedAt}.${points.length}`) } : {})}
         />
         {loading ? <p className={styles.muted}>Đang tải hành trình…</p> : null}
         {error ? (

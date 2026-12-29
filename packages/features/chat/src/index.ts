@@ -21,6 +21,7 @@ export {
 } from './lib/chat-list-source';
 export { useThreadDrop } from './lib/thread-drop';
 export { MessageBubble, type BubbleProps } from './lib/message-bubble';
+export { LocationBackendProvider, locationRequest, startLiveIfNeeded, useChannelLocationBackend, type LocationApi, type LocationBackend } from './lib/location/location-backend';
 export { Composer, type ComposerHandle, type ComposerProps, type ComposerSubmit } from './lib/composer';
 export { dayLabel as chatDayLabel, deliveryStatus, replyPreviewOf, type DeliveryStatus } from './lib/chat-model';
 export { BoardBar, NotesDialog, PollsDialog, type ChatBoardApi } from './lib/group-board';

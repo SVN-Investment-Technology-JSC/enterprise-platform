@@ -26,7 +26,7 @@ import {
   type QuickInviteResponse,
   type StaffConversation,
 } from '@enterprise-platform/contracts-connect';
-import type { ChatSharedPage, ChatGroupSettings, ChatNoteView, ChatPollView, CreateChatPollRequest, SaveChatNoteRequest, ChatAttachmentUrl, ChatPinList, ChatReaction, SendChatMessageRequest } from '@enterprise-platform/contracts-chat';
+import type { ChatSharedPage, ChatGroupSettings, ChatNoteView, ChatPollView, CreateChatPollRequest, SaveChatNoteRequest, ChatAttachmentUrl, ChatLocationTrailResponse, ChatPinList, ChatReaction, SendChatMessageRequest, UpdateChatLocationRequest } from '@enterprise-platform/contracts-chat';
 import { authFetch } from '@enterprise-platform/shared-ui';
 
 export class ConnectApiError extends Error {
@@ -154,9 +154,22 @@ export interface ConnectBackend {
   attachmentUrl(attachmentId: string): Promise<ChatAttachmentUrl>;
   /** "Thông tin hội thoại": ảnh/video, tệp, liên kết đã chia sẻ. */
   shared(conversationId: string, kind: 'media' | 'file' | 'link', before?: string): Promise<ChatSharedPage>;
+  /**
+   * Vị trí trực tiếp (đường như chat nội bộ: `conversations/:id/messages/:messageId/location[/stop|/trail]`); `key` phân biệt kênh (bộ theo dõi vị trí + khoá lưu
+   * trình duyệt). Vắng (bản giả trong test) = khung chat không cho chia sẻ trực tiếp.
+   */
+  readonly location?: ConnectLocationApi;
 }
 
-export function createBackend(kind: 'customer' | 'staff', fetcher?: Fetcher): ConnectBackend {
+export interface ConnectLocationApi {
+  readonly key: string;
+  update(conversationId: string, messageId: string, body: UpdateChatLocationRequest): Promise<{ live: boolean }>;
+  stop(conversationId: string, messageId: string): Promise<unknown>;
+  trail(conversationId: string, messageId: string): Promise<ChatLocationTrailResponse>;
+}
+
+/** `channel`: tên kênh của khung chat (khách: `connect:<mã-dn>`, cầu nối: `partner:<mã-dn>`; nhân viên mặc định `connect-staff`). */
+export function createBackend(kind: 'customer' | 'staff', fetcher?: Fetcher, channel?: string): ConnectBackend {
   const root = kind === 'customer' ? `${CUSTOMER_API_ROOT}/chat` : `${STAFF_API_ROOT}/chat`;
   const call = fetcher ?? (kind === 'customer' ? customerFetch : staffFetch);
   const json = <T,>(path: string, method: string, body?: unknown) => call(`${root}${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }).then((r) => read<T>(r));
@@ -182,6 +195,12 @@ export function createBackend(kind: 'customer' | 'staff', fetcher?: Fetcher): Co
     },
     attachmentUrl: (id) => json(`/attachments/${id}/url`, 'GET'),
     shared: (id, kind, before) => json(`/conversations/${id}/shared?kind=${kind}${before ? `&before=${encodeURIComponent(before)}` : ''}`, 'GET'),
+    location: {
+      key: channel ?? (kind === 'staff' ? 'connect-staff' : 'connect-customer'),
+      update: (id, messageId, body) => json(`/conversations/${id}/messages/${messageId}/location`, 'POST', body),
+      stop: (id, messageId) => json(`/conversations/${id}/messages/${messageId}/location/stop`, 'POST'),
+      trail: (id, messageId) => json(`/conversations/${id}/messages/${messageId}/location/trail`, 'GET'),
+    },
   };
 }
 

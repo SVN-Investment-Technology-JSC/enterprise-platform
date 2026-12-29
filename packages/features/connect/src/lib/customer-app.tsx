@@ -497,7 +497,7 @@ function PortalShell(props: ShellProps) {
 }
 
 function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, initialAccount, navigate, replace, erpLoginUrl, onCall, slots, portalInfo }: ShellProps & { portalInfo?: ConnectPortalInfo }) {
-  const backend = useMemo(() => createBackend('customer'), []);
+  const backend = useMemo(() => createBackend('customer', undefined, tenantCode ? `connect:${tenantCode}` : undefined), [tenantCode]);
   const registered = useConnectCallHandler('customer');
   const call = onCall ?? registered;
   const accountLoad = useRef<Promise<ConnectAccountMeResponse | null> | null>(null);

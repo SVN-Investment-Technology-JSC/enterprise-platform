@@ -563,3 +563,43 @@ describe('ConnectThread: tin mới nhất luôn hiện như chat nội bộ (c�
     expect(box.top()).toBe(100);
   });
 });
+
+describe('ConnectThread: chia sẻ vị trí trực tiếp (như chat nội bộ)', () => {
+  const geo = {
+    getCurrentPosition: jest.fn((ok: (p: { coords: { latitude: number; longitude: number; accuracy: number } }) => void) => ok({ coords: { latitude: 21.03, longitude: 105.85, accuracy: 9 } })),
+    watchPosition: jest.fn(() => 3),
+    clearWatch: jest.fn(),
+  };
+  beforeAll(() => Object.defineProperty(window.navigator, 'geolocation', { value: geo, configurable: true }));
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+  });
+
+  it('bấm chia sẻ, chọn trực tiếp 15 phút: gửi kèm liveMinutes qua backend của khung, máy này bắt đầu theo dõi vị trí; thẻ có Dừng chia sẻ', async () => {
+    const b = backend([msg({ id: 'm5', senderId: 'cus-1', senderType: 'customer', body: 'Chào' })]);
+    const liveUntil = new Date(Date.now() + 15 * 60_000).toISOString();
+    b.send.mockResolvedValue({ message: msg({ id: 'm-live', senderId: 'cus-1', senderType: 'customer', body: 'Vị trí trực tiếp', location: { lat: 21.03, lng: 105.85, accuracy: 9, label: null, startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), liveUntil, endedAt: null, live: true, distanceMeters: 0 } }) } as never);
+    const location = { key: 'test:thread', update: jest.fn().mockResolvedValue({ live: true }), stop: jest.fn().mockResolvedValue({}), trail: jest.fn().mockResolvedValue({ points: [], location: null }) };
+    Object.assign(b, { location });
+    view(b);
+    fireEvent.click(await screen.findByRole('button', { name: 'Chia sẻ vị trí' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Chia sẻ vị trí' });
+    const live = within(dialog).getByRole('radio', { name: /Chia sẻ trực tiếp/ });
+    expect((live as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(live);
+    fireEvent.click(within(dialog).getByRole('radio', { name: '15 phút' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Bắt đầu chia sẻ' }));
+    await waitFor(() => expect(b.send).toHaveBeenCalledWith('c1', expect.objectContaining({ body: '', location: expect.objectContaining({ lat: 21.03, lng: 105.85, liveMinutes: 15 }) })));
+    await waitFor(() => expect(geo.watchPosition).toHaveBeenCalled());
+    expect(localStorage.getItem('ep-chat-live-locations:test:thread')).toContain('m-live');
+  });
+
+  it('backend không có API vị trí: ô "Chia sẻ trực tiếp" bị khoá, chỉ gửi vị trí tĩnh', async () => {
+    const b = backend([msg({ id: 'm5', senderId: 'cus-1', senderType: 'customer', body: 'Chào' })]);
+    view(b);
+    fireEvent.click(await screen.findByRole('button', { name: 'Chia sẻ vị trí' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Chia sẻ vị trí' });
+    expect((within(dialog).getByRole('radio', { name: /Chia sẻ trực tiếp/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});

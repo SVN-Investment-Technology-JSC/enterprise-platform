@@ -101,7 +101,7 @@ function PartnerThreadBody({ tenantCode, conversationId, onBack, onChanged, onOp
   readonly onChanged: () => void;
   readonly onOpen?: (itemId: string) => void;
 }) {
-  const backend = useMemo(() => createBackend('customer', partnerFetcher(tenantCode)), [tenantCode]);
+  const backend = useMemo(() => createBackend('customer', partnerFetcher(tenantCode), `partner:${tenantCode}`), [tenantCode]);
   const [tenant, setTenant] = useState<PartnerTenant>();
   const [list, setList] = useState<readonly ConnectConversationView[]>([]);
   const [conversation, setConversation] = useState<ConnectConversationView>();

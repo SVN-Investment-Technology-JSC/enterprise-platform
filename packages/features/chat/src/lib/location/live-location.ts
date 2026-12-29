@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { chatApi } from '../chat-api';
-import { LiveLocationManager, type LiveEvent } from './live-location-manager';
+import { LiveLocationManager, STORAGE_KEY, type LiveApi, type LiveEvent } from './live-location-manager';
 
-let instance: LiveLocationManager | null = null;
+/** Mỗi kênh chat (chat nội bộ, chat khách phía nhân viên, chat khách của từng doanh nghiệp) một bộ quản lý, vì đường API khác nhau. */
+const managers = new Map<string, LiveLocationManager>();
+const INTERNAL = 'chat';
 
 function safeStorage(): { getItem(key: string): string | null; setItem(key: string, value: string): void } | undefined {
   try {
@@ -12,31 +14,42 @@ function safeStorage(): { getItem(key: string): string | null; setItem(key: stri
   }
 }
 
-/** Bộ quản lý chia sẻ vị trí trực tiếp DUY NHẤT của trang (dựng lần đầu dùng tới). */
-export function liveLocation(): LiveLocationManager {
-  if (!instance) {
-    instance = new LiveLocationManager({
+/**
+ * Bộ quản lý chia sẻ vị trí trực tiếp của một kênh (dựng lần đầu dùng tới, sống suốt trang). `key` phân biệt kênh và khoá lưu trình duyệt; `api` chỉ dùng ở lần
+ * dựng đầu (gọi lại cùng `key` trả bộ đã có).
+ */
+export function liveLocationFor(key: string, api: LiveApi): LiveLocationManager {
+  let manager = managers.get(key);
+  if (!manager) {
+    manager = new LiveLocationManager({
       geo: typeof navigator === 'undefined' ? undefined : navigator.geolocation,
-      api: {
-        update: (conversationId, messageId, body) => chatApi.updateLocation(conversationId, messageId, body),
-        stop: (conversationId, messageId) => chatApi.stopLocation(conversationId, messageId),
-      },
+      api,
       storage: safeStorage(),
+      storageKey: key === INTERNAL ? STORAGE_KEY : `${STORAGE_KEY}:${key}`,
     });
+    managers.set(key, manager);
   }
-  return instance;
+  return manager;
 }
 
-/** Thiết bị này đang chia sẻ trực tiếp tin này không (cập nhật khi bắt đầu / dừng). */
-export function useIsSharing(messageId: string): boolean {
-  const [sharing, setSharing] = useState(() => liveLocation().isSharing(messageId));
+/** Bộ quản lý chia sẻ vị trí trực tiếp của CHAT NỘI BỘ. */
+export function liveLocation(): LiveLocationManager {
+  return liveLocationFor(INTERNAL, {
+    update: (conversationId, messageId, body) => chatApi.updateLocation(conversationId, messageId, body),
+    stop: (conversationId, messageId) => chatApi.stopLocation(conversationId, messageId),
+  });
+}
+
+/** Thiết bị này đang chia sẻ trực tiếp tin này không (cập nhật khi bắt đầu / dừng). Vắng `manager` = chat nội bộ. */
+export function useIsSharing(messageId: string, manager?: LiveLocationManager): boolean {
+  const [sharing, setSharing] = useState(() => (manager ?? liveLocation()).isSharing(messageId));
   useEffect(() => {
-    const manager = liveLocation();
-    setSharing(manager.isSharing(messageId));
-    return manager.subscribe((event: LiveEvent) => {
+    const current = manager ?? liveLocation();
+    setSharing(current.isSharing(messageId));
+    return current.subscribe((event: LiveEvent) => {
       if (event.share.messageId === messageId && (event.type === 'started' || event.type === 'stopped')) setSharing(event.type === 'started');
     });
-  }, [messageId]);
+  }, [messageId, manager]);
   return sharing;
 }
 

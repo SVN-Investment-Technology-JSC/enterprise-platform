@@ -21,6 +21,7 @@ import {
   Composer,
   flashMessage,
   ImageLightbox,
+  LocationBackendProvider,
   MessageBubble,
   PinnedBar,
   ThreadSearch,
@@ -62,6 +63,7 @@ import { ComposerTriggerZone } from './composer-trigger';
 import mx from './message-actions.module.css';
 import { useConnectMessageMenu, useLongPress } from './message-menu';
 import { connectBubbleReceipt } from './message-receipt';
+import { useConnectLocation } from './connect-location';
 import { PresenceBadge, presenceOf, presenceText, useConnectPresence } from './connect-presence';
 
 const REFRESH_FALLBACK_MS = 20_000;
@@ -299,6 +301,7 @@ function useNarrowWindow(): boolean {
  */
 export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onMeetings, onOpenMeeting, onChanged, onSent, onLeft, focusMessageId, onOpenSaved, onOpenErpPath, portalPermissions, personalCalls, extraMenuItems }: Props) {
   const conversationId = conversation.id;
+  const sharing = useConnectLocation(backend);
   const [meetingConfig, setMeetingConfig] = useState<ConnectMeetingConfig | null>(null);
   // Vùng cá nhân không có `meetings/config` của doanh nghiệp (thẻ cá nhân không vào được route đó); nút gọi bật theo khe `onCall` do khu Cá nhân truyền vào.
   const wantsMeetingConfig = backend.kind === 'customer' && !personalCalls && Boolean(onCall || onMeetings);
@@ -899,6 +902,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   const picture = <PresenceBadge view={agentPresence}><ConversationPicture conversation={conversation} agent={agent} tenantName={tenantName} size={36} /></PresenceBadge>;
 
   return (
+    <LocationBackendProvider value={sharing.backend}>
     <ChatThreadArea narrow={infoOpen && narrow}>
       <ChatThreadFrame label={`Hội thoại ${title}`} onDropFiles={(files) => composer.current?.addFiles(files)} dropDisabled={!canPost || Boolean(editing)}>
         <ChatThreadHeader headerRef={headerRef} avatar={picture} title={title} subtitle={headerSubtitle} infoOpen={infoOpen} onToggleInfo={() => setInfoOpen((value) => !value)} onBack={onBack} actions={headerActions} />
@@ -1020,15 +1024,16 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
               await load();
               onChanged?.();
             }}
-            onSendLocation={async (location) => {
+            onSendLocation={async (shared) => {
               toBottom();
-              await backend.send(conversationId, { body: '', location: { lat: location.lat, lng: location.lng, accuracy: location.accuracy ?? null, label: location.label ?? null }, clientId: crypto.randomUUID() });
+              const { warning } = await sharing.send(conversationId, shared);
+              if (warning) setError(warning);
               atBottom.current = true;
-              onSent?.(sentPreview({ location }));
+              onSent?.(sentPreview({ location: shared }));
               await load();
               onChanged?.();
             }}
-            allowLiveLocation={false}
+            allowLiveLocation={sharing.allowLive}
             uploadFile={upload}
             imageAccept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime"
             extraTools={<ErpRefButton />}
@@ -1108,5 +1113,6 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
         />
       ) : null}
     </ChatThreadArea>
+    </LocationBackendProvider>
   );
 }
