@@ -30,6 +30,15 @@ describe('testinghubConfigFromEnv', () => {
 });
 
 describe('HttpTestinghubClient', () => {
+  it('danh mục loại thiết bị: tên có chữ; chưa có đường này hay danh mục trống thì rỗng; lỗi khác thì báo', async () => {
+    const { calls, fetcher } = fakeFetch(200, { statusCode: 200, data: ['Máy cắt', ' ', 3, 'Dao cách ly'] });
+    expect(await new HttpTestinghubClient(config, fetcher).deviceTypes()).toEqual(['Máy cắt', 'Dao cách ly']);
+    expect(calls[0].url).toBe('https://testinghub.test/api/v1/integrations/erp/device-types');
+    expect(await new HttpTestinghubClient(config, fakeFetch(404, {}).fetcher).deviceTypes()).toBeNull();
+    expect(await new HttpTestinghubClient(config, fakeFetch(200, { data: [] }).fetcher).deviceTypes()).toBeNull();
+    await expect(new HttpTestinghubClient(config, fakeFetch(502, {}).fetcher).deviceTypes()).rejects.toBeInstanceOf(TestinghubUnavailableError);
+  });
+
   it('nhập phiếu: gửi Bearer token, đọc id và trạng thái phiếu, mới tạo hay đã có', async () => {
     const { calls, fetcher } = fakeFetch(201, { statusCode: 201, data: { volume_list_id: 42, volume_status: 'draft' }, created: true });
     const result = await new HttpTestinghubClient(config, fetcher).importVolumeList(payload);

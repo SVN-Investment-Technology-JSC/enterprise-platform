@@ -165,6 +165,7 @@ jest.mock('./quote-promotions-panel', () => ({ QuotePromotionsPanel: () => <div>
 jest.mock('./quote-document-references', () => ({ QuoteDocumentReferences: () => <div>Tham chiếu tài liệu</div> }));
 jest.mock('./quote-compare', () => ({ QuoteCompare: () => <div>So sánh</div> }));
 jest.mock('../documents', () => ({ DocumentsPanel: () => <div>Tài liệu</div> }));
+jest.mock('./quote-volume-files', () => ({ useQuoteVolumeFiles: () => ({ files: [], refresh: () => undefined }), QuoteVolumeFilesBlock: () => null }));
 jest.mock('./quote-form-parts', () => ({
   ...jest.requireActual('./quote-form-parts'),
   FollowersPanel: () => <div>Người theo dõi</div>,

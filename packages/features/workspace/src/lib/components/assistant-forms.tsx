@@ -24,11 +24,12 @@ import {
 import { mergeNewProjectMembers } from '../project-tree.model';
 import * as api from '../workspace-api';
 import { EventForm } from './event-form';
+import { ProjectFromContractDialog } from './project-from-contract-dialog';
 import { StandaloneTaskForm } from './standalone-task-form';
 import { useDirectory } from './use-directory';
 import { WorkItemForm } from './work-item-form';
 
-type Kind = 'event' | 'work-item' | 'standalone-task';
+type Kind = 'event' | 'work-item' | 'standalone-task' | 'from-contract';
 
 interface Session {
   readonly kind: Kind;
@@ -42,12 +43,21 @@ export interface WorkspaceAssistantFormsProps {
   readonly currentUserId: string;
   /** Có giá trị khi người dùng chưa tạo được gì ở Workspace (thiếu quyền ghi, dữ liệu đang khởi tạo). */
   readonly unavailableMessage?: string;
+  /** Có giá trị khi không tạo được dự án từ hợp đồng (thiếu quyền tạo dự án). */
+  readonly fromContractUnavailableMessage?: string;
+  readonly customersManagedByCrm?: boolean;
+  readonly canWriteCustomers?: boolean;
 }
 
 function draftProjectId(draft: Partial<Record<string, unknown>>): string | undefined {
   return typeof draft.projectId === 'string' && draft.projectId.trim()
     ? draft.projectId.trim()
     : undefined;
+}
+
+function draftCrmContractId(draft: Partial<Record<string, unknown>>): string | undefined {
+  const value = typeof draft.crmContractId === 'string' ? draft.crmContractId.trim() : '';
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) ? value : undefined;
 }
 
 /** Lần mở đầu của bản nháp nhiều việc; sửa tiếp sau đó không dựng lại các việc. */
@@ -61,6 +71,9 @@ const openingMany = (session: Session) => session.seq === 1 && Array.isArray(ses
 export function WorkspaceAssistantForms({
   currentUserId,
   unavailableMessage,
+  fromContractUnavailableMessage,
+  customersManagedByCrm = false,
+  canWriteCustomers = true,
 }: WorkspaceAssistantFormsProps) {
   const [session, setSessionState] = useState<Session>();
   /** Bản đang mở, đọc được ngay trong lúc xử lý lệnh; `saved` không đi qua state để form không bị gộp lại bản nháp. */
@@ -84,12 +97,13 @@ export function WorkspaceAssistantForms({
   const openWith = (kind: Kind) => (draft: Partial<Record<string, unknown>>, context: AssistantActionContext) => {
     // Đã lưu (form có thể còn hiện cảnh báo trùng lịch) hoặc đã đóng: không sửa tiếp, không mở lại.
     if (finished.current.has(context.requestId)) return;
-    if (unavailableMessage) {
-      context.report('unavailable', { message: unavailableMessage });
+    const blocked = unavailableMessage ?? (kind === 'from-contract' ? fromContractUnavailableMessage : undefined);
+    if (blocked) {
+      context.report('unavailable', { message: blocked });
       return;
     }
     const current = sessionRef.current;
-    const nextProjectId = kind === 'standalone-task' ? undefined : draftProjectId(draft);
+    const nextProjectId = kind === 'standalone-task' || kind === 'from-contract' ? undefined : draftProjectId(draft);
     if (current && current.kind === kind && current.context.requestId === context.requestId) {
       setSession({ ...current, draft, seq: current.seq + 1 });
       if (nextProjectId) setProjectId(nextProjectId);
@@ -107,6 +121,8 @@ export function WorkspaceAssistantForms({
   useAssistantAction(WORKSPACE_ASSISTANT_ACTIONS.createWorkItem.key, openWith('work-item'));
   useAssistantAction(WORKSPACE_ASSISTANT_ACTIONS.createWorkItems.key, openWith('work-item'));
   useAssistantAction(WORKSPACE_ASSISTANT_ACTIONS.createStandaloneTask.key, openWith('standalone-task'));
+  // Bản nháp chỉ có `crmContractId` (hợp đồng Kinh doanh Hiệu lực); vắng thì người dùng chọn tệp ngay trong card.
+  useAssistantAction(WORKSPACE_ASSISTANT_ACTIONS.createProjectFromContract.key, openWith('from-contract'));
 
   const kind = session?.kind;
 
@@ -310,6 +326,21 @@ export function WorkspaceAssistantForms({
           return created;
         }}
         onUpdate={async () => undefined}
+      />
+
+      <ProjectFromContractDialog
+        open={kind === 'from-contract'}
+        crmContractId={session?.kind === 'from-contract' ? draftCrmContractId(session.draft) : undefined}
+        customersManagedByCrm={customersManagedByCrm}
+        canWriteCustomers={canWriteCustomers}
+        onClose={close}
+        onCreated={(created) =>
+          markSaved({ id: created.id, label: `${created.code} · ${created.name}`, href: workspaceHref.project(created.id) })
+        }
+        onOpenProject={(created) => {
+          close();
+          (window.top ?? window).location.assign(workspaceHref.project(created.id));
+        }}
       />
 
       <StandaloneTaskForm

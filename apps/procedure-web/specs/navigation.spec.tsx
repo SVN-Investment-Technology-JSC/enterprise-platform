@@ -1,6 +1,10 @@
 import React from 'react';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, configure, render, screen, waitFor, within } from '@testing-library/react';
 import Page from '../src/app/page';
+
+// Màn hình nạp lâu hơn 1 giây mặc định khi CI chạy toàn bộ dự án cùng lúc.
+configure({ asyncUtilTimeout: 5000 });
+jest.setTimeout(20000);
 
 /**
  * "Hồ sơ xử lý" là màn làm việc duy nhất của Quy trình: không còn mục "Tổng quan", mở module là vào Hồ sơ xử lý / tab

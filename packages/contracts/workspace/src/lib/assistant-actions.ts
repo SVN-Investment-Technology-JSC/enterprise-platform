@@ -4,11 +4,14 @@ import type {
   CreateStandaloneTaskRequest,
   CreateWorkItemRequest,
 } from './contracts-workspace.js';
+import type { ProjectFromContractDraft } from './project-proposal.js';
 
 /** Danh bạ cả tổ chức (`{ people: [{ userId, displayName, unitNames }] }`): đổi tên người thành `userId`. */
 const PEOPLE_LOOKUP = '/api/workspace/v1/directory';
 /** Dự án người dùng thấy được (`?search=` theo tên hoặc mã): đổi tên dự án thành `id`. */
 const PROJECTS_LOOKUP = '/api/workspace/v1/projects';
+/** Hợp đồng Kinh doanh đang hiệu lực (`?q=` theo mã, tên): đổi mã hoặc tên hợp đồng thành `id`. */
+const ACTIVE_CRM_CONTRACTS_LOOKUP = '/api/crm/v1/contracts?status=ACTIVE&limit=1000';
 
 /** Bản nháp nhiều việc của một dự án (không phải request API): form tạo từng việc một. */
 export interface WorkItemsDraft {
@@ -131,6 +134,21 @@ export const WORKSPACE_ASSISTANT_ACTIONS = defineAssistantActions('workspace', {
         describe:
           'Mỗi việc một phần tử: [{ "title": tên việc ngắn, "description": yêu cầu theo ghi chú, "assignee": tên người làm như ghi chú, bỏ chữ anh, chị, "plannedEnd": hạn YYYY-MM-DD }]. Chỉ lấy việc có trong ghi chú, tối đa 20 việc. Không rõ người làm hay hạn thì bỏ ô đó. Form đang mở thì không gửi lại ô này.',
         required: true,
+      },
+    }),
+  },
+  createProjectFromContract: {
+    key: 'workspace.project.create-from-contract',
+    title: 'Tạo dự án từ hợp đồng',
+    hints: ['tạo dự án từ hợp đồng', 'lập dự án theo hợp đồng', 'đọc hợp đồng tạo dự án', 'tạo dự án cho hợp đồng'],
+    // Card mở hộp thoại của Dự án: chọn tệp ngay trong card hoặc dùng hợp đồng Kinh doanh, xem bản nháp rồi mới xác nhận.
+    permission: 'workspace.project.create',
+    page: '/modules/workspace#projects',
+    draft: draftOf<ProjectFromContractDraft>({
+      crmContractId: {
+        describe:
+          'Mã hợp đồng bán hàng đang hiệu lực khi người dùng nêu số hoặc tên hợp đồng. Không nêu thì bỏ trống: người dùng chọn tệp hợp đồng trong form.',
+        lookup: ACTIVE_CRM_CONTRACTS_LOOKUP,
       },
     }),
   },

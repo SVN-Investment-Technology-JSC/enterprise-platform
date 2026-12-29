@@ -4,7 +4,7 @@
 
 ## Chuẩn bị
 
-- Môi trường thử cần migration `0047-quote-review` của CRM. Mỗi tenant dùng cơ sở dữ liệu riêng.
+- Môi trường thử cần migration `0048-quote-review` của CRM. Mỗi tenant dùng cơ sở dữ liệu riêng.
 - Sales có quyền `crm.quote.write` và là người phụ trách báo giá. Quản lý dùng `crm.quote.approve` hoặc `crm.manage` trong phạm vi dữ liệu được phép. Tài khoản quản trị tenant có quyền quản trị. Quyền xem theo nhánh đơn thuần không mở trao đổi nội bộ.
 - Dùng một khách hàng thử và bảng giá còn hiệu lực. Các bước trình duyệt, đánh dấu đã gửi và xem lại phiên bản đi theo quy trình sẵn có.
 

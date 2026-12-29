@@ -1,5 +1,6 @@
 import {
   WORKSPACE_ASSISTANT_ACTIONS,
+  WORKSPACE_ASSISTANT_OUTLINES,
   WORKSPACE_ASSISTANT_READS,
   WORKSPACE_ASSISTANT_SUMMARIES,
 } from '@enterprise-platform/contracts-workspace';
@@ -17,6 +18,7 @@ import { WorkspaceAccessGuard } from './workspace-access.guard';
     assistantActionsController('workspace', WORKSPACE_ASSISTANT_ACTIONS, undefined, {
       reads: WORKSPACE_ASSISTANT_READS,
       summaries: WORKSPACE_ASSISTANT_SUMMARIES,
+      outlines: WORKSPACE_ASSISTANT_OUTLINES,
     }),
   ],
   providers: [{ provide: APP_GUARD, useClass: WorkspaceAccessGuard }],

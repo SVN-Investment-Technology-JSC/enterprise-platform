@@ -201,6 +201,9 @@ import type {
   SavePromotionCatalogRequest,
   SaveQuotePromotionsRequest,
   SaveQuotePromotionsResponse,
+  QuoteVolumeFiles,
+  SaveQuoteVolumePartRequest,
+  SetQuoteVolumeIgnoredRequest,
 } from '@enterprise-platform/contracts-crm';
 import { authFetch } from '@enterprise-platform/shared-ui';
 
@@ -470,6 +473,13 @@ export const listCatalogTradeCategories = (kind?: string) =>
 export const loadQuoteLinePickerSettings = () => request<QuoteLinePickerSettings>('/quote-line-picker-settings', { cache: 'no-store' });
 /** Phiếu lập bên Testinghub chưa thành báo giá (chờ, lỗi). */
 export const loadTestinghubInbound = () => request<QuoteExternalInboundItem[]>('/quotes/testinghub-inbound', { cache: 'no-store' });
+/** Tệp đính kèm báo giá và phần khối lượng Trợ lý đã đọc. */
+export const loadQuoteVolumeFiles = (quoteId: string) =>
+  request<QuoteVolumeFiles>(`/quotes/${encodeURIComponent(quoteId)}/volume-files`, { cache: 'no-store' });
+export const saveQuoteVolumePart = (quoteId: string, documentId: string, body: SaveQuoteVolumePartRequest) =>
+  send<QuoteVolumeFiles>('POST', `/quotes/${encodeURIComponent(quoteId)}/volume-files/${encodeURIComponent(documentId)}/parts`, body);
+export const setQuoteVolumeIgnored = (quoteId: string, documentId: string, body: SetQuoteVolumeIgnoredRequest) =>
+  send<QuoteVolumeFiles>('PUT', `/quotes/${encodeURIComponent(quoteId)}/volume-files/${encodeURIComponent(documentId)}/ignored`, body);
 export const saveQuoteLinePickerSettings = (body: QuoteLinePickerSettings) =>
   send<QuoteLinePickerSettings>('PUT', '/quote-line-picker-settings', body);
 /** Giá gần đây của một mặt hàng cho phiên bản Nháp đang lập. */
