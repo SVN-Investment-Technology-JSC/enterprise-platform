@@ -148,6 +148,8 @@ interface Props {
    * thẻ cá nhân), và không có "Họp online". Hiện nút gọi cho cả nhóm cá nhân.
    */
   readonly personalCalls?: boolean;
+  /** Mục thêm ở menu "⋯" của đầu khung (vd. khung phía khách mở trong ERP: "Tạo nhóm", "Mời đồng nghiệp"); vắng thì như cũ. */
+  readonly extraMenuItems?: readonly MenuItemSpec[];
 }
 
 const sameDay = (a: string, b: string) => new Date(a).toDateString() === new Date(b).toDateString();
@@ -286,7 +288,7 @@ function useNarrowWindow(): boolean {
  * dán/kéo thả ảnh, ô soạn tự giãn), thanh tin ghim, ô tìm, màn xem ảnh, cột "Thông tin hội thoại" (ChatInfo*). Dữ liệu đi qua `ConnectBackend`
  * của khách nên không gọi API chat nội bộ. Nội dung tin luôn hiện bằng text (React tự escape).
  */
-export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onMeetings, onOpenMeeting, onChanged, onLeft, focusMessageId, onOpenSaved, onOpenErpPath, portalPermissions, personalCalls }: Props) {
+export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onMeetings, onOpenMeeting, onChanged, onLeft, focusMessageId, onOpenSaved, onOpenErpPath, portalPermissions, personalCalls, extraMenuItems }: Props) {
   const conversationId = conversation.id;
   const [meetingConfig, setMeetingConfig] = useState<ConnectMeetingConfig | null>(null);
   // Vùng cá nhân không có `meetings/config` của doanh nghiệp (thẻ cá nhân không vào được route đó); nút gọi bật theo khe `onCall` do khu Cá nhân truyền vào.
@@ -786,6 +788,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     items.push({ id: 'search', label: searching ? 'Đóng tìm tin nhắn' : 'Tìm tin nhắn', icon: <Search size={16} />, onSelect: () => setSearching((value) => !value) });
     items.push(mute.item);
     items.push({ id: 'info', label: infoOpen ? 'Ẩn thông tin hội thoại' : 'Thông tin hội thoại', icon: <PanelRight size={16} />, separatorBefore: true, onSelect: () => setInfoOpen((value) => !value) });
+    (extraMenuItems ?? []).forEach((item, index) => items.push(index === 0 ? { ...item, separatorBefore: true } : item));
     return items;
   };
   const headerActions = tightHeader ? (
@@ -842,6 +845,16 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
       <ChatIconButton label="Thông tin hội thoại" title={infoOpen ? 'Ẩn thông tin hội thoại' : 'Hiện thông tin hội thoại'} active={infoOpen} pressed={infoOpen} onClick={() => setInfoOpen((value) => !value)}>
         <PanelRight aria-hidden="true" />
       </ChatIconButton>
+      {extraMenuItems && extraMenuItems.length > 0 ? (
+        <>
+          <span ref={moreButton} style={{ display: 'contents' }}>
+            <ChatIconButton label={HEADER_MORE_LABEL} title="Thêm" expanded={headerMore.open} onClick={() => headerMore.toggle(moreButton.current?.firstElementChild, [...extraMenuItems])}>
+              <MoreHorizontal aria-hidden="true" />
+            </ChatIconButton>
+          </span>
+          {headerMore.menu}
+        </>
+      ) : null}
     </>
   );
   const picture = <ConversationPicture conversation={conversation} agent={agent} tenantName={tenantName} size={36} />;

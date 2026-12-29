@@ -5,7 +5,7 @@ import './call/staff-calls';
 
 import { chatBackButtonClass, ConversationMenu, isMutedNow, openChat, useChatInfoNarrow, type ChatListActions, type ChatListItem, type ChatListSource, type MenuItemSpec } from '@enterprise-platform/feature-chat';
 import type { ChatPinnedMessageView } from '@enterprise-platform/contracts-chat';
-import { inboxState, type ConnectInboxCounts, type ConnectLabel, type ConnectStaffCapabilities, type StaffConversation } from '@enterprise-platform/contracts-connect';
+import { CONNECT_CUSTOMER_SIGNAL_EVENT, inboxState, parsePartnerItemId, partnerItemId, type ConnectInboxCounts, type ConnectLabel, type ConnectStaffCapabilities, type PartnerConversation, type StaffConversation } from '@enterprise-platform/contracts-connect';
 import { subscribeRealtime, toast } from '@enterprise-platform/shared-ui';
 import { ArrowLeft, Bell, BellOff, Check, Info, Link2, MoreHorizontal, Phone, Plus, Presentation, RotateCcw, Search, Star, UserRoundPlus, Video } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
@@ -13,6 +13,8 @@ import { useConnectCallHandler } from './call-slot';
 import { createBackend, createGroupApi, staffApi } from './connect-api';
 import styles from './connect.module.css';
 import { connectDisplayName, connectRealName, connectSystemPreview } from './display-name';
+import { partnerApi, partnerJson } from './partner-api';
+import { partnerConversationTitle, PartnerChatThread, PartnerJoinDialog, partnerJoinTarget } from './partner-chat';
 import { CrmDashboardDialog } from './crm-dashboard';
 import { staffCrmApi, type ConnectCrmCapabilities } from './crm-api';
 import { inboxQuery, setCustomerFilter, useCustomerFilter, visibleCustomerFilters } from './customer-filter';
@@ -105,6 +107,47 @@ export function toChatListItem(c: StaffConversation, meId: string, canManageGrou
   };
 }
 
+/** Dòng phụ của hội thoại mình là KHÁCH ở doanh nghiệp khác: tin cuối ("Bạn: ..." khi là tin của mình), chưa có tin thì trống. */
+export function partnerPreview(c: Pick<PartnerConversation, 'lastMessage' | 'customerId'>): string {
+  const last = c.lastMessage;
+  if (!last) return '';
+  if (last.kind === 'system') return connectSystemPreview(last, 'Thông báo của nhóm');
+  const text = last.isDeleted ? 'Tin đã thu hồi' : last.excerpt || (last.attachmentCount ? 'Tệp đính kèm' : '');
+  return `${last.senderId === c.customerId ? 'Bạn: ' : ''}${text}`;
+}
+
+/**
+ * Hội thoại mình là KHÁCH ở doanh nghiệp khác (tài khoản ERP) thành dòng của tab Khách hàng: lẫn với khách khác, chỉ tên (cùng nhãn như mọi dòng của tab, không nhãn riêng).
+ * Mã dòng `p~<mã-dn>~<id>` để không trùng hội thoại khách của công ty mình; không có "Thêm vào nhóm" (nhóm do phía doanh nghiệp đó quản lý).
+ */
+export function partnerChatListItem(c: PartnerConversation): ChatListItem {
+  const group = c.kind === 'group';
+  const title = partnerConversationTitle(c, c.tenantName);
+  const real = group ? null : c.alias ? partnerConversationTitle({ ...c, alias: null }, c.tenantName) : null;
+  return {
+    id: partnerItemId(c.tenantCode, c.id),
+    title,
+    preview: partnerPreview(c),
+    lastMessageAt: c.lastMessageAt,
+    createdAt: c.createdAt,
+    pinnedAt: c.pinnedAt ?? null,
+    unreadCount: c.unreadCount,
+    muted: c.muted,
+    tag: CUSTOMER_TAG,
+    tagTitle: CUSTOMER_TAG_TITLE,
+    kind: group ? 'group' : 'direct',
+    alias: group ? null : (c.alias ?? null),
+    realTitle: real,
+    mutedUntil: c.mutedUntil ?? null,
+    markedUnread: Boolean(c.markedUnread),
+    mentionCount: c.unreadMentionCount ?? 0,
+    myRole: c.myRole,
+    dissolved: Boolean(c.dissolvedAt),
+    canAddToGroup: false,
+    avatarVersion: null,
+  };
+}
+
 /** Quyền Connect của người đang đăng nhập, nhớ trong phiên trang (mọi thành phần của danh sách chat dùng chung một lần gọi). */
 let capsPromise: Promise<ConnectStaffCapabilities> | null = null;
 export function loadCaps(force = false): Promise<ConnectStaffCapabilities> {
@@ -137,12 +180,22 @@ export function ConnectChatListLoader({ onItems, onView, version, meId }: {
     const mine = ++seq.current;
     const item = (c: StaffConversation, canManageGroups: boolean) => toChatListItem(isViewing(c.id) ? { ...c, unreadCount: 0, unreadMentionCount: 0 } : c, meId, canManageGroups);
     try {
-      const [result, view] = await Promise.all([staffApi.chatList(), filter === 'mine' ? Promise.resolve(null) : staffApi.inbox(inboxQuery(filter)).catch(() => undefined)]);
       const caps = await loadCaps().catch(() => undefined);
+      const staffSide = Boolean(caps?.canChat);
+      // Hội thoại mình là KHÁCH ở doanh nghiệp khác (tài khoản ERP): lẫn trong danh sách "Của tôi" và "Tất cả"; lỗi thì như chưa có.
+      const [result, view, partner] = await Promise.all([
+        staffSide ? staffApi.chatList() : Promise.resolve({ items: [] as StaffConversation[], unreadTotal: 0 }),
+        !staffSide || filter === 'mine' ? Promise.resolve(null) : staffApi.inbox(inboxQuery(filter)).catch(() => undefined),
+        caps?.enabled ? partnerApi.conversations().catch(() => null) : Promise.resolve(null),
+      ]);
       if (mine !== seq.current) return;
+      const partnerItems = (partner?.items ?? []).map((c) => {
+        const row = partnerChatListItem(c);
+        return isViewing(row.id) ? { ...row, unreadCount: 0, mentionCount: 0 } : row;
+      });
       // Hội thoại đang mở trước mắt (khung đang hiện ở đâu đó trên trang) sắp được đánh dấu đã đọc: không bật số đỏ / không báo tin mới cho nó.
-      onItems(result.items.map((c) => item(c, Boolean(caps?.canManageGroups))));
-      if (view !== undefined) onView?.(view ? view.items.map((c) => item(c, Boolean(caps?.canManageGroups))) : null);
+      onItems([...result.items.map((c) => item(c, Boolean(caps?.canManageGroups))), ...partnerItems]);
+      if (view !== undefined) onView?.(view ? [...view.items.map((c) => item(c, Boolean(caps?.canManageGroups))), ...(filter === 'all' ? partnerItems : [])] : null);
     } catch {
       /* giữ danh sách cũ */
     }
@@ -153,7 +206,8 @@ export function ConnectChatListLoader({ onItems, onView, version, meId }: {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const off = subscribeRealtime((event) => {
-      if (event.event !== 'connect.staff.changed') return;
+      // `connect.customer.changed`: tín hiệu phía khách của doanh nghiệp khác (socket chung đã vào phòng khách của mình ở đó).
+      if (event.event !== 'connect.staff.changed' && event.event !== CONNECT_CUSTOMER_SIGNAL_EVENT) return;
       if (timer) clearTimeout(timer);
       // Tín hiệu đi tới mọi nhân viên của công ty: lệch nhịp ngẫu nhiên để không cùng gọi API một lúc.
       timer = setTimeout(() => void load(), 400 + Math.floor(Math.random() * 900));
@@ -241,7 +295,7 @@ export function ConnectInviteButton({ onOpen, onChanged, meName }: { readonly on
 
 const MORE_BUTTON_STYLE = { width: 36, height: 36, display: 'inline-grid', placeItems: 'center', flex: 'none', border: 0, borderRadius: 8, background: 'transparent', color: 'var(--ept-neutral-600, #475569)', cursor: 'pointer', padding: 0 } as const;
 
-type MoreDialog = 'group' | 'saved' | 'quick-replies' | 'links' | 'settings' | 'promotions' | 'logs';
+type MoreDialog = 'group' | 'saved' | 'quick-replies' | 'links' | 'settings' | 'promotions' | 'logs' | 'join';
 
 /**
  * Nút "⋯" cạnh "Mời khách" ở tab Khách hàng: các chức năng của trang Khách hàng cũ (Tạo nhóm khách, Tin nhắn đã lưu, Mẫu trả lời nhanh, Liên kết từ chat,
@@ -276,6 +330,8 @@ export function ConnectCustomerMoreButton({ meId, onOpen, onChanged, extraItems 
   if (caps.canConfigure) items.push({ id: 'settings', label: 'Cài đặt Khách hàng', separatorBefore: true, onSelect: () => setDialog('settings') });
   if (crmCaps?.canSendPromotions) items.push({ id: 'promotions', label: 'Thông báo khuyến mãi', onSelect: () => setDialog('promotions') });
   if (caps.canModerate) items.push({ id: 'logs', label: 'Nhật ký', onSelect: () => setDialog('logs') });
+  // Vào doanh nghiệp khác bằng tài khoản ERP (dán link/QR hoặc gõ mã mời của họ): ai dùng tab Khách hàng cũng có.
+  items.push({ id: 'join', label: 'Nhập link mời', separatorBefore: true, onSelect: () => setDialog('join') });
   if (items.length > own && own > 0) items[own] = { ...items[own], separatorBefore: true };
   if (items.length === 0) return null;
   const close = () => setDialog(undefined);
@@ -313,6 +369,15 @@ export function ConnectCustomerMoreButton({ meId, onOpen, onChanged, extraItems 
       {dialog === 'settings' ? <SettingsDialog caps={caps} onClose={close} /> : null}
       {dialog === 'promotions' && crmCaps?.canSendPromotions ? <PromotionComposerDialog onClose={close} /> : null}
       {dialog === 'logs' ? <ConnectLogsDialog onClose={close} /> : null}
+      {dialog === 'join' ? (
+        <PartnerJoinDialog
+          onClose={close}
+          onJoined={(result) => {
+            onChanged();
+            if (result.conversationId || result.directConversationId) window.location.hash = partnerJoinTarget(result);
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -756,22 +821,36 @@ function ConnectAddToGroup({ item, me, onOpen, onChanged, onClose }: ComponentPr
  * Thao tác của nguồn khách trên một dòng của danh sách chat (menu như hội thoại nội bộ). Quyền thật kiểm ở API: thao tác không được phép trả lỗi và khung chat
  * báo lên.
  */
+/** Thao tác trên dòng hội thoại mình là khách ở doanh nghiệp khác: cùng route khách, đi cầu nối `partner/<mã-dn>`. */
+const partnerConversation = (id: string, path: string, method: string, body?: unknown): Promise<void> | null => {
+  const partner = parsePartnerItemId(id);
+  return partner ? partnerJson<void>(partner.tenantCode, `/chat/conversations/${partner.conversationId}${path}`, method, body).then(() => undefined) : null;
+};
+
 export const CONNECT_CHAT_LIST_ACTIONS: ChatListActions = {
   setPrefs: async (id, patch) => {
-    await staffApi.updateConversation(id, patch);
+    await (partnerConversation(id, '', 'PATCH', patch) ?? staffApi.updateConversation(id, patch));
   },
   markRead: async (id) => {
-    await staffApi.markRead(id);
+    await (partnerConversation(id, '/read', 'POST') ?? staffApi.markRead(id));
   },
   readAll: async () => {
-    const result = await staffApi.readAll();
-    return typeof result?.count === 'number' ? result.count : 0;
+    const result = await staffApi.readAll().catch(() => ({ count: 0 }));
+    let count = typeof result?.count === 'number' ? result.count : 0;
+    // Hội thoại phía khách ở doanh nghiệp khác: "đọc tất cả" của từng doanh nghiệp mình là khách.
+    const tenants = await partnerApi.tenants().catch(() => null);
+    for (const t of tenants?.tenants ?? []) {
+      if (t.unread === 0) continue;
+      const done = await partnerJson<{ count?: number }>(t.tenantCode, '/chat/conversations/read-all', 'POST').catch(() => null);
+      count += typeof done?.count === 'number' ? done.count : 0;
+    }
+    return count;
   },
-  clearHistory: (id) => staffApi.clearHistory(id),
-  remove: (id) => staffApi.deleteConversation(id),
-  renameGroup: (id, title) => createGroupApi('staff').rename(id, title),
-  leave: (id) => staffApi.leave(id),
-  dissolve: (id) => staffApi.dissolve(id),
+  clearHistory: (id) => partnerConversation(id, '/clear', 'POST') ?? staffApi.clearHistory(id),
+  remove: (id) => partnerConversation(id, '/delete', 'POST') ?? staffApi.deleteConversation(id),
+  renameGroup: (id, title) => partnerConversation(id, '/title', 'PATCH', { title }) ?? createGroupApi('staff').rename(id, title),
+  leave: (id) => partnerConversation(id, '/leave', 'POST') ?? staffApi.leave(id),
+  dissolve: (id) => partnerConversation(id, '/dissolve', 'POST') ?? staffApi.dissolve(id),
   AddToGroup: ConnectAddToGroup,
 };
 
@@ -814,6 +893,8 @@ function SourceFilter() {
 }
 
 function SourceThread({ id, me, onBack, onChanged, onOpen }: ComponentProps<ChatListSource['Thread']>) {
+  // Hội thoại mình là KHÁCH ở doanh nghiệp khác: giao diện phía khách qua cầu nối tài khoản ERP.
+  if (parsePartnerItemId(id)) return <PartnerChatThread key={id} itemId={id} onBack={onBack} onChanged={onChanged} onOpen={onOpen} />;
   return <ConnectChatListThread id={id} meId={me.userId} meName={me.name} onBack={onBack} onChanged={onChanged} onOpen={onOpen} />;
 }
 
@@ -824,6 +905,6 @@ function GroupRowAvatar({ item, size }: { readonly item: ChatListItem; readonly 
   return <PeerAvatar seed={item.id} name={item.realTitle ?? item.title} src={src} size={size} />;
 }
 
-const renderRowAvatar = (item: ChatListItem, size: number): ReactNode => (item.kind === 'group' && item.avatarVersion ? <GroupRowAvatar item={item} size={size} /> : null);
+const renderRowAvatar = (item: ChatListItem, size: number): ReactNode => (item.kind === 'group' && item.avatarVersion && !parsePartnerItemId(item.id) ? <GroupRowAvatar item={item} size={size} /> : null);
 
 export const CONNECT_CHAT_LIST_SOURCE: ChatListSource = { key: 'connect', renderAvatar: renderRowAvatar, Loader: SourceLoader, Toolbar: SourceToolbar, Filter: SourceFilter, Thread: SourceThread, actions: CONNECT_CHAT_LIST_ACTIONS };

@@ -1,0 +1,157 @@
+/** @jest-environment jsdom */
+import { CONNECT_PARTNER_ERRORS, type PartnerConversation } from '@enterprise-platform/contracts-connect';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useEffect } from 'react';
+import { currentCustomerApiBridge, customerFetch, partnerUrl, pushCustomerApiBridge } from './connect-api';
+import { CUSTOMER_TAG, partnerChatListItem } from './chat-list';
+import { erpAcceptHref } from './customer-app';
+import { resetPartnerCacheForTest } from './partner-api';
+import { PartnerAcceptPage, PartnerJoinDialog, PartnerScope, partnerJoinTarget, readPendingAccept } from './partner-chat';
+
+jest.mock('./connect-realtime', () => ({ useConnectRealtime: () => undefined, useCustomerTyping: () => undefined, sendCustomerTyping: () => undefined }));
+
+const CONV = '0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a';
+
+type Route = (url: string, method: string, body: unknown) => { status?: number; body?: unknown } | unknown;
+function mockFetch(route: Route) {
+  const calls: Array<{ url: string; method: string; body: unknown; headers: Headers }> = [];
+  globalThis.fetch = jest.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET';
+    const body = init?.body ? JSON.parse(init.body as string) : undefined;
+    calls.push({ url, method, body, headers: new Headers(init?.headers) });
+    const value = route(url, method, body) as { status?: number; body?: unknown } | undefined;
+    const status = value && typeof value === 'object' && 'status' in value ? (value.status as number) : value === undefined ? 204 : 200;
+    const payload = value && typeof value === 'object' && 'status' in value ? value.body : value;
+    const response = { ok: status < 400, status, json: async () => payload, clone: () => response } as unknown as Response;
+    return response;
+  }) as unknown as typeof fetch;
+  return calls;
+}
+
+beforeEach(() => {
+  resetPartnerCacheForTest();
+  window.sessionStorage.clear();
+  document.cookie = 'ep_csrf=csrf-erp; path=/';
+});
+
+describe('Cầu nối API khách trong ERP', () => {
+  it('khi mở cầu nối: route khách trong danh sách cho phép đi /partner/<mã-dn>/... bằng phiên ERP (x-csrf-token); route khác giữ nguyên; đóng thì về như cũ', async () => {
+    const calls = mockFetch(() => ({}));
+    expect(partnerUrl('cty-b', '/api/connect/v1/chat/conversations?x=1')).toBe('/api/platform/v1/connect/partner/cty-b/chat/conversations?x=1');
+    expect(partnerUrl('cty-b', '/api/connect/v1/account/me')).toBe('/api/connect/v1/account/me');
+    const close = pushCustomerApiBridge('cty-b', 'https://connect.svndts.com');
+    expect(currentCustomerApiBridge()).toBe('cty-b');
+    await customerFetch('/api/connect/v1/chat/conversations/abc/messages', { method: 'POST', body: '{"body":"x"}' });
+    expect(calls[0].url).toBe('/api/platform/v1/connect/partner/cty-b/chat/conversations/abc/messages');
+    expect(calls[0].headers.get('x-csrf-token')).toBe('csrf-erp');
+    expect(calls[0].headers.get('x-connect-csrf')).toBeNull();
+    close();
+    expect(currentCustomerApiBridge()).toBeNull();
+    await customerFetch('/api/connect/v1/chat/conversations', { method: 'GET' });
+    expect(calls[1].url).toBe('/api/connect/v1/chat/conversations');
+  });
+
+  it('PartnerScope mở cầu nối TRƯỚC khi dựng nội dung (thành phần con gọi API ngay khi dựng vẫn đi đúng doanh nghiệp)', async () => {
+    mockFetch((url) => (url.endsWith('/capabilities') ? { portalOrigin: 'https://connect.svndts.com' } : undefined));
+    const seen: Array<string | null> = [];
+    function Child() {
+      useEffect(() => {
+        seen.push(currentCustomerApiBridge());
+      }, []);
+      return <span>con</span>;
+    }
+    const view = render(<PartnerScope tenantCode="cty-b"><Child /></PartnerScope>);
+    expect(await screen.findByText('con')).toBeTruthy();
+    expect(seen).toEqual(['cty-b']);
+    view.unmount();
+    expect(currentCustomerApiBridge()).toBeNull();
+  });
+});
+
+describe('Trang nhận lời mời bằng tài khoản ERP', () => {
+  it('đọc phần #, hỏi "Tham gia <doanh nghiệp>", bấm thì vào và mở đúng hội thoại trong khung Tin nhắn', async () => {
+    window.history.replaceState(null, '', `/connect/nhan-loi-moi#cty-b/chung/AbCdEf123456/qr`);
+    const calls = mockFetch((url, method) => {
+      if (url.includes('/partner/preview')) return { tenantCode: 'cty-b', tenantName: 'Công ty B', invitation: { kind: 'tenant', label: 'QR', inviterName: null, requireApproval: false }, member: false, displayName: 'Hồ Thọ' };
+      if (url.endsWith('/partner/join') && method === 'POST') return { tenantCode: 'cty-b', tenantName: 'Công ty B', conversationId: CONV, directConversationId: CONV, pending: false, pendingKind: null, customerId: 'k1', created: true };
+      return undefined;
+    });
+    const navigate = jest.fn();
+    render(<PartnerAcceptPage navigate={navigate} />);
+    expect(await screen.findByText('Tham gia Công ty B')).toBeTruthy();
+    expect(screen.getByText('Bằng tài khoản ERP: Hồ Thọ')).toBeTruthy();
+    expect(calls[0].url).toBe('/api/platform/v1/connect/partner/preview?tenantCode=cty-b&invitationCode=AbCdEf123456');
+    fireEvent.click(screen.getByRole('button', { name: 'Tham gia' }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith(`/dashboard#chat/khach/p~cty-b~${CONV}`));
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({ tenantCode: 'cty-b', invitationCode: 'AbCdEf123456', via: 'qr' });
+  });
+
+  it('chưa đăng nhập ERP → sang trang đăng nhập (quay lại trang này), lời mời nhớ trong phiên; link sai thì báo', async () => {
+    window.history.replaceState(null, '', `/connect/nhan-loi-moi#cty-b/moi/AbCdEf123456`);
+    mockFetch(() => ({ status: 401, body: { message: 'Vui lòng đăng nhập.' } }));
+    const navigate = jest.fn();
+    render(<PartnerAcceptPage navigate={navigate} />);
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/login?next=%2Fconnect%2Fnhan-loi-moi'));
+    expect(readPendingAccept('', window.sessionStorage)).toEqual({ tenantCode: 'cty-b', kind: 'moi', invitationCode: 'AbCdEf123456', via: 'link' });
+    window.sessionStorage.clear();
+    window.history.replaceState(null, '', `/connect/nhan-loi-moi#rac`);
+    render(<PartnerAcceptPage navigate={navigate} />);
+    expect(await screen.findByText('Link mời không hợp lệ')).toBeTruthy();
+  });
+
+  it('chờ duyệt (lời mời đồng nghiệp) thì hiện trạng thái, không mở chat', async () => {
+    window.history.replaceState(null, '', `/connect/nhan-loi-moi#cty-b/moi/AbCdEf123456`);
+    mockFetch((url) => {
+      if (url.includes('/partner/preview')) return { tenantCode: 'cty-b', tenantName: 'Công ty B', invitation: { kind: 'colleague', label: 'Mời', inviterName: 'Lan', requireApproval: true }, member: false, displayName: 'Hồ Thọ' };
+      return { tenantCode: 'cty-b', tenantName: 'Công ty B', conversationId: null, directConversationId: null, pending: true, pendingKind: 'colleague', customerId: 'k1', created: true };
+    });
+    const navigate = jest.fn();
+    render(<PartnerAcceptPage navigate={navigate} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Tham gia' }));
+    expect(await screen.findByText('Đang chờ Công ty B duyệt.')).toBeTruthy();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+});
+
+describe('Nhập link mời (tab Khách hàng)', () => {
+  it('dán link cổng khách hoặc gõ mã → vào bằng tài khoản ERP; sai dạng thì báo; lỗi máy chủ (công ty mình) hiện đúng câu', async () => {
+    const calls = mockFetch((url, _method, body) => {
+      if ((body as { tenantCode?: string } | undefined)?.tenantCode === 'cty-a') return { status: 409, body: { code: CONNECT_PARTNER_ERRORS.ownCompany, message: 'Đây là lời mời của chính công ty bạn.' } };
+      return { tenantCode: 'cty-b', tenantName: 'Công ty B', conversationId: CONV, directConversationId: CONV, pending: false, pendingKind: null, customerId: 'k1', created: true };
+    });
+    const onJoined = jest.fn();
+    const onClose = jest.fn();
+    render(<PartnerJoinDialog onClose={onClose} onJoined={onJoined} />);
+    const input = screen.getByLabelText('Link hoặc mã mời');
+    fireEvent.change(input, { target: { value: 'xin chào' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Vào' }));
+    expect(await screen.findByText('Link hoặc mã mời không đúng.')).toBeTruthy();
+    fireEvent.change(input, { target: { value: 'https://connect.svndts.com/cty-a/chung/AbCdEf123456' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Vào' }));
+    expect(await screen.findByText('Đây là lời mời của chính công ty bạn.')).toBeTruthy();
+    fireEvent.change(input, { target: { value: 'abc7k2q' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Vào' }));
+    await waitFor(() => expect(onJoined).toHaveBeenCalled());
+    expect(calls.at(-1)?.body).toEqual({ invitationCode: 'ABC-7K2Q', via: 'code' });
+    expect(onClose).toHaveBeenCalled();
+    expect(partnerJoinTarget(onJoined.mock.calls[0][0])).toBe(`#chat/khach/p~cty-b~${CONV}`);
+  });
+});
+
+describe('Dòng tab Khách hàng của hội thoại mình là khách ở doanh nghiệp khác', () => {
+  it('lẫn với khách khác: chỉ tên (kênh chính = tên doanh nghiệp, nhóm = tên nhóm), cùng nhãn như mọi dòng, mã dòng riêng', () => {
+    const base = { id: CONV, kind: 'direct', title: null, isMainChannel: true, people: [], lastMessage: { senderId: 'k1', excerpt: 'Chào', kind: 'text', isDeleted: false, attachmentCount: 0 }, lastMessageAt: '2026-12-29T01:00:00.000Z', createdAt: '2026-12-29T00:00:00.000Z', unreadCount: 2, muted: false, tenantCode: 'cty-b', tenantName: 'Công ty B', customerId: 'k1' } as unknown as PartnerConversation;
+    const direct = partnerChatListItem(base);
+    expect(direct).toMatchObject({ id: `p~cty-b~${CONV}`, title: 'Công ty B', preview: 'Bạn: Chào', tag: CUSTOMER_TAG, kind: 'direct', unreadCount: 2, canAddToGroup: false });
+    const group = partnerChatListItem({ ...base, kind: 'group', title: 'Dự án kho', isMainChannel: false } as PartnerConversation);
+    expect(group).toMatchObject({ title: 'Dự án kho', kind: 'group', tag: CUSTOMER_TAG });
+  });
+});
+
+describe('Cổng khách: nút "Vào bằng tài khoản ERP"', () => {
+  it('trỏ về trang ERP nhận lời mời, giữ loại link và lối vào QR; không có ERP thì ẩn', () => {
+    expect(erpAcceptHref('https://erp.svndts.com/', 'cty-b', 'AbCdEf123456', { pathname: '/cty-b/nhom/AbCdEf123456', search: '?v=qr' })).toBe('https://erp.svndts.com/connect/nhan-loi-moi#cty-b/nhom/AbCdEf123456/qr');
+    expect(erpAcceptHref('https://erp.svndts.com', 'cty-b', 'AbCdEf123456', { pathname: '/cty-b/moi/AbCdEf123456', search: '' })).toBe('https://erp.svndts.com/connect/nhan-loi-moi#cty-b/moi/AbCdEf123456');
+    expect(erpAcceptHref(undefined, 'cty-b', 'x', { pathname: '/', search: '' })).toBeNull();
+  });
+});

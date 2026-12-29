@@ -317,7 +317,9 @@ export function NotificationProvider({ children, client: suppliedClient, toasts 
               // ERP Connect: "hội thoại khách có thay đổi" (chỉ để tải lại danh sách chat có khách, không thuộc chuỗi thông báo).
               event.event === 'connect.staff.changed' ||
               // ERP Connect: "đang nhập" của khách/đồng nghiệp (tín hiệu tạm, `sequence` luôn 1: không được vào chuỗi thông báo).
-              event.event === 'connect.typing'
+              event.event === 'connect.typing' ||
+              // ERP Connect: hội thoại mình là khách ở doanh nghiệp khác có thay đổi (tài khoản ERP làm khách).
+              event.event === 'connect.customer.changed'
             ) {
               publishRealtimeEvent(event);
               return;

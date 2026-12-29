@@ -1,6 +1,8 @@
 import {
   CONNECT_ACCOUNT_ERRORS,
+  CONNECT_PARTNER_API_ROOT,
   CUSTOMER_CSRF_COOKIE,
+  partnerRouteAllowed,
   CUSTOMER_CSRF_HEADER,
   type ConnectConversationView,
   type ConnectMessagePage,
@@ -67,8 +69,51 @@ export function setCustomerChatBearer(source: (() => string | null) | null): voi
   customerChatBearer = source;
 }
 
-/** Gọi API của KHÁCH: cookie phiên (cùng host cổng khách) + mã chống giả mạo `x-connect-csrf`. Không dùng authFetch của nhân viên (khác cookie, khác CSRF). */
+const staffFetch: Fetcher = (url, init) => authFetch(url, { cache: 'no-store', ...init, headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.headers as Record<string, string> | undefined) } });
+
+/**
+ * CẦU NỐI tài khoản ERP (docs/connect-tai-khoan-erp.md): nhân viên ERP đang mở hội thoại mình là KHÁCH của doanh nghiệp khác. Khi có cầu nối đang mở, mọi lời gọi API
+ * KHÁCH (`/api/connect/v1/<đường>`, trong danh sách `CONNECT_PARTNER_ROUTES`) của các thành phần phía khách (khung chat, nhóm, mời đồng nghiệp, tạo nhóm...) đi sang
+ * `/api/platform/v1/connect/partner/<mã-dn>/<đường>` bằng phiên ERP (`authFetch`: cookie + `x-csrf-token`). Chỉ `PartnerScope` mở/đóng; mở sau cùng thắng.
+ */
+const customerBridges: Array<{ readonly token: symbol; readonly tenantCode: string; readonly portalOrigin: string | null }> = [];
+
+/** Mở cầu nối cho doanh nghiệp `tenantCode`; `portalOrigin` (địa chỉ cổng khách) để link mời dựng trong ERP trỏ đúng cổng khách. Trả hàm đóng. */
+export function pushCustomerApiBridge(tenantCode: string, portalOrigin: string | null = null): () => void {
+  const token = Symbol(tenantCode);
+  customerBridges.push({ token, tenantCode, portalOrigin });
+  return () => {
+    const index = customerBridges.findIndex((entry) => entry.token === token);
+    if (index >= 0) customerBridges.splice(index, 1);
+  };
+}
+
+/** Mã doanh nghiệp của cầu nối đang mở (null: đang là cổng khách thường hoặc không mở hội thoại nào ở doanh nghiệp khác). */
+export function currentCustomerApiBridge(): string | null {
+  return customerBridges.at(-1)?.tenantCode ?? null;
+}
+
+/** Địa chỉ cổng khách của cầu nối đang mở (link mời đồng nghiệp/nhóm tạo trong ERP phải trỏ về cổng khách, không về ERP). */
+export function currentCustomerPortalOrigin(): string | null {
+  return customerBridges.at(-1)?.portalOrigin ?? null;
+}
+
+/** Đường cầu nối tương ứng một đường API khách; đường không dùng được qua cầu nối thì giữ nguyên (máy chủ ERP trả 404). */
+export function partnerUrl(tenantCode: string, url: string): string {
+  if (!url.startsWith(`${CUSTOMER_API_ROOT}/`)) return url;
+  const rest = url.slice(CUSTOMER_API_ROOT.length + 1);
+  return partnerRouteAllowed(rest) ? `${CONNECT_PARTNER_API_ROOT}/${encodeURIComponent(tenantCode)}/${rest}` : url;
+}
+
+/** Bộ gọi API khách của MỘT doanh nghiệp qua cầu nối (cho `createBackend('customer', partnerFetcher(mã))`). */
+export function partnerFetcher(tenantCode: string): Fetcher {
+  return (url, init) => staffFetch(partnerUrl(tenantCode, url), init);
+}
+
+/** Gọi API KHÁCH: cookie phiên (cùng host cổng khách) + mã chống giả mạo `x-connect-csrf`. Không dùng authFetch của nhân viên (khác cookie, khác CSRF). */
 export const customerFetch: Fetcher = (url, init) => {
+  const bridge = currentCustomerApiBridge();
+  if (bridge) return staffFetch(partnerUrl(bridge, url), init);
   const bearer = customerChatBearer && url.startsWith(`${CUSTOMER_API_ROOT}/chat/`) ? customerChatBearer() : null;
   return fetch(url, {
     credentials: 'same-origin', cache: 'no-store', ...init,
@@ -76,7 +121,6 @@ export const customerFetch: Fetcher = (url, init) => {
   });
 };
 
-const staffFetch: Fetcher = (url, init) => authFetch(url, { cache: 'no-store', ...init, headers: { ...(init.body ? { 'content-type': 'application/json' } : {}), ...(init.headers as Record<string, string> | undefined) } });
 
 async function read<T>(response: Response): Promise<T> {
   if (response.status === 204) return undefined as T;

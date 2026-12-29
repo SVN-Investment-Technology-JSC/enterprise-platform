@@ -213,6 +213,11 @@ describe('LoginForm', () => {
     }
   });
 
+  it('safeNextPath nhận trang nhận lời mời ERP Connect bằng tài khoản ERP (lời mời giữ ở sessionStorage, không trong đường dẫn)', () => {
+    expect(safeNextPath('/connect/nhan-loi-moi')).toBe('/connect/nhan-loi-moi');
+    for (const bad of ['/connect/nhan-loi-moi?code=x', '/connect/nhan-loi-moi/abc', '/connect/khac', '//evil.test/connect/nhan-loi-moi']) expect(safeNextPath(bad)).toBeUndefined();
+  });
+
   describe('lời mời cài trợ lý ở trang đăng nhập', () => {
     const WINDOWS = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0 Safari/537.36';
 

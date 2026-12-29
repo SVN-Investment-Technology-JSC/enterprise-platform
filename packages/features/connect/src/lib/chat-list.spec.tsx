@@ -42,6 +42,12 @@ jest.mock('./connect-api', () => ({
     openDirect: jest.fn(), updateConversation: jest.fn(), setStatus: jest.fn(), assign: jest.fn(), markRead: jest.fn(), readAll: jest.fn(), clearHistory: jest.fn(), deleteConversation: jest.fn(), leave: jest.fn(), dissolve: jest.fn(), updateGroupMembers: jest.fn(),
   },
 }));
+const mockPartnerConversations = jest.fn(async () => ({ items: [] as unknown[], unreadTotal: 0, tenants: [] as unknown[] }));
+jest.mock('./partner-api', () => ({
+  partnerApi: { conversations: () => mockPartnerConversations(), tenants: async () => ({ tenants: [] }) },
+  partnerJson: jest.fn(),
+  CHAT_TAB_CACHE_KEY: 'connect.chat-tab.v2',
+}));
 const mockRename = jest.fn();
 const { staffApi } = require('./connect-api') as { staffApi: Record<string, jest.Mock> };
 
@@ -87,6 +93,47 @@ describe('Connect trong danh sách chat nội bộ', () => {
     // Nhóm có tin cuối hệ thống → câu máy chủ viết sẵn.
     const sys = { id: 'm', senderId: 'x', kind: 'system', excerpt: 'Hồ Thọ đã vào nhóm', attachmentCount: 0, hasImage: false, isDeleted: false, systemEvent: { type: 'members.added' }, createdAt: '' };
     expect(customerPreview(conv({ kind: 'group', customer: null, lastMessage: sys }) as never, ME)).toBe('Hồ Thọ đã vào nhóm');
+  });
+
+  it('Loader: hội thoại mình là khách ở doanh nghiệp khác (tài khoản ERP) lẫn trong danh sách, chỉ tên; tín hiệu phía khách cũng tải lại; không có quyền Khách hàng thì chỉ có các hội thoại đó', async () => {
+    const PARTNER_CONV = '0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a';
+    staffApi.capabilities.mockResolvedValue(caps());
+    staffApi.chatList.mockResolvedValue({ items: [conv()], unreadTotal: 0 });
+    mockPartnerConversations.mockResolvedValue({
+      items: [{ id: PARTNER_CONV, kind: 'direct', title: null, isMainChannel: true, people: [], lastMessage: null, lastMessageAt: null, createdAt: '2026-12-29T00:00:00.000Z', unreadCount: 3, muted: false, tenantCode: 'cty-b', tenantName: 'Công ty B', customerId: 'k-b' }],
+      unreadTotal: 3, tenants: [],
+    });
+    const onItems = jest.fn();
+    render(<ConnectChatListLoader onItems={onItems} version={0} meId={ME} />);
+    await waitFor(() => expect(onItems).toHaveBeenLastCalledWith([expect.objectContaining({ id: 'k1' }), expect.objectContaining({ id: `p~cty-b~${PARTNER_CONV}`, title: 'Công ty B', tag: 'Khách', unreadCount: 3 })]));
+    const before = mockPartnerConversations.mock.calls.length;
+    act(() => mockRealtime?.({ event: 'connect.customer.changed' }));
+    await waitFor(() => expect(mockPartnerConversations.mock.calls.length).toBeGreaterThan(before), { timeout: 3_000 });
+    resetCapsForTest();
+    staffApi.chatList.mockClear();
+    staffApi.capabilities.mockResolvedValue(caps({ canChat: false, canInvite: false }));
+    const onlyPartner = jest.fn();
+    render(<ConnectChatListLoader onItems={onlyPartner} version={0} meId={ME} />);
+    await waitFor(() => expect(onlyPartner).toHaveBeenLastCalledWith([expect.objectContaining({ id: `p~cty-b~${PARTNER_CONV}` })]));
+    expect(staffApi.chatList).not.toHaveBeenCalled();
+    mockPartnerConversations.mockResolvedValue({ items: [], unreadTotal: 0, tenants: [] });
+    staffApi.capabilities.mockResolvedValue(caps());
+    resetCapsForTest();
+  });
+
+  it('thao tác dòng của hội thoại ở doanh nghiệp khác đi cầu nối partner/<mã-dn>, không gọi route nhân viên', async () => {
+    const { partnerJson } = require('./partner-api') as { partnerJson: jest.Mock };
+    partnerJson.mockResolvedValue(undefined);
+    const id = 'p~cty-b~0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a';
+    await CONNECT_CHAT_LIST_ACTIONS.markRead(id);
+    await CONNECT_CHAT_LIST_ACTIONS.setPrefs(id, { pinned: true });
+    await CONNECT_CHAT_LIST_ACTIONS.leave?.(id);
+    expect(partnerJson.mock.calls).toEqual([
+      ['cty-b', '/chat/conversations/0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a/read', 'POST', undefined],
+      ['cty-b', '/chat/conversations/0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a', 'PATCH', { pinned: true }],
+      ['cty-b', '/chat/conversations/0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a/leave', 'POST', undefined],
+    ]);
+    expect(staffApi.markRead).not.toHaveBeenCalledWith(id);
   });
 
   it('Loader: tải khi dựng và khi `version` đổi; tín hiệu connect.staff.changed thì tải lại (gom nhịp)', async () => {

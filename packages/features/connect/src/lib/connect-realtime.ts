@@ -1,7 +1,8 @@
 'use client';
 
 import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_STAFF_SIGNAL_EVENT, CONNECT_TYPING_EVENT, type ConnectTypingSignal } from '@enterprise-platform/contracts-connect';
-import { subscribeRealtime } from '@enterprise-platform/shared-ui';
+import { sendRealtime, subscribeRealtime } from '@enterprise-platform/shared-ui';
+import { currentCustomerApiBridge } from './connect-api';
 import { useEffect, useRef } from 'react';
 import { io, type Socket } from 'socket.io-client';
 
@@ -50,6 +51,11 @@ export function useConnectRealtime(kind: 'customer' | 'staff', onSignal: () => v
       off = subscribeRealtime((event) => {
         if (event.event === CONNECT_STAFF_SIGNAL_EVENT) callback.current();
       });
+    } else if (currentCustomerApiBridge()) {
+      // Phía khách MỞ TRONG ERP (tài khoản ERP là khách của doanh nghiệp khác): socket chung của trang ERP đã vào phòng khách của mình ở đó, không mở socket khách.
+      off = subscribeRealtime((event) => {
+        if (event.event === CONNECT_CUSTOMER_SIGNAL_EVENT) callback.current();
+      });
     } else {
       socket = acquireCustomerSocket();
       socket?.on(CONNECT_CUSTOMER_SIGNAL_EVENT, handler);
@@ -68,6 +74,12 @@ export function useConnectRealtime(kind: 'customer' | 'staff', onSignal: () => v
 
 /** Khách báo "đang nhập" trong một hội thoại (máy chủ chỉ chuyển tới thành viên của chính hội thoại; tín hiệu tạm, mất cũng không sao). */
 export function sendCustomerTyping(conversationId: string): void {
+  const bridge = currentCustomerApiBridge();
+  if (bridge) {
+    // Trong ERP: gửi qua socket chung kèm mã doanh nghiệp; máy chủ chỉ nhận khi socket đã vào phòng khách của mình ở doanh nghiệp đó.
+    sendRealtime(CONNECT_TYPING_EVENT, { conversationId, tenantCode: bridge });
+    return;
+  }
   try {
     if (shared?.socket.connected) shared.socket.emit(CONNECT_TYPING_EVENT, { conversationId });
   } catch {
@@ -111,11 +123,16 @@ export function useCustomerTyping(kind: 'customer' | 'staff', conversationId: st
   callback.current = onTyping;
   useEffect(() => {
     if (kind !== 'customer') return undefined;
-    const socket = acquireCustomerSocket();
     const handler = (payload: unknown) => {
       const actor = readTypingSignal(payload, conversationId);
       if (actor) callback.current(actor);
     };
+    if (currentCustomerApiBridge()) {
+      return subscribeRealtime((event) => {
+        if (event.event === CONNECT_TYPING_EVENT) handler(event);
+      });
+    }
+    const socket = acquireCustomerSocket();
     socket?.on(CONNECT_TYPING_EVENT, handler);
     return () => {
       socket?.off(CONNECT_TYPING_EVENT, handler);

@@ -45,8 +45,11 @@ export function openChat(detail: OpenChatDetail = {}): void {
 }
 
 const HASH = /^#chat\/([0-9a-f-]{36})$/i;
-/** `#chat/khach` (tab con Khách hàng) hoặc `#chat/khach/<id hội thoại khách>`: mở khung chat ở tab Khách hàng, đúng hội thoại (cả khi không phải khách của mình). */
-const CUSTOMER_HASH = /^#chat\/khach(?:\/([0-9a-f-]{36}))?$/i;
+/**
+ * `#chat/khach` (tab con Khách hàng) hoặc `#chat/khach/<id hội thoại khách>`: mở khung chat ở tab Khách hàng, đúng hội thoại (cả khi không phải khách của mình).
+ * Mục của nguồn ngoài có mã riêng `p~<mã-dn>~<id>` (hội thoại mình là khách ở doanh nghiệp khác, ERP Connect) cũng mở được.
+ */
+const CUSTOMER_HASH = /^#chat\/khach(?:\/((?:p~[a-z0-9]+(?:-[a-z0-9]+)*~)?[0-9a-f-]{36}))?$/i;
 /** `#chat/work/<id công việc>`: mở khung chat ở tab Công việc đúng luồng đó. */
 const WORK_HASH = /^#chat\/work\/([0-9a-f-]{36})$/i;
 const REFRESH_DEBOUNCE_MS = 300;
