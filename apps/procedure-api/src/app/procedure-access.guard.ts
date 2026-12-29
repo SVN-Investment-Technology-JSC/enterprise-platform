@@ -47,7 +47,10 @@ export class ProcedureAccessGuard implements CanActivate {
       throw new ForbiddenException({ code: decision.code ?? 'ACCESS_DENIED', message: 'Không được phép truy cập Procedure Engine.' });
     }
     this.databases.register(decision.database);
-    const organization = await this.organizationContexts.load(decision.principal.tenantId);
+    const organization = await this.organizationContexts.load(
+      decision.principal.tenantId,
+      decision.principal.membershipId,
+    );
     const subjects = organization.membershipSubjects[decision.principal.membershipId] ?? {
       organizationUnitIds: [],
       positionIds: [],
