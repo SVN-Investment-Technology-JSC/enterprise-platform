@@ -9,6 +9,8 @@ import {
   IdempotentInbox,
   outboxHealth,
   outboxHealthWarning,
+  outboxRetentionDaysFromEnv,
+  purgeDeliveredOutbox,
   RabbitMqConsumer,
   RabbitMqPublisher,
   TransactionalOutboxRelay,
@@ -1521,6 +1523,42 @@ const messageEncryptionTimer = MESSAGE_ENCRYPTION_JOB && MESSAGE_ENCRYPTION_INTE
     }, MESSAGE_ENCRYPTION_INTERVAL_MS)
   : undefined;
 
+// Dọn outbox: xoá sự kiện ĐÃ GIAO quá `OUTBOX_RETENTION_DAYS` ngày (mặc định 7; 0 = tắt), nhịp `OUTBOX_RETENTION_INTERVAL_MS` (mặc định 6 giờ).
+// Sự kiện chưa giao / bị đỗ lỗi không bị xoá. Tuần tự từng tenant dưới khoá SHARED của vòng đời tenant, mỗi tenant tối đa vài giây mỗi nhịp.
+const OUTBOX_RETENTION_DAYS = outboxRetentionDaysFromEnv(process.env);
+const OUTBOX_RETENTION_INTERVAL_MS = Number(process.env.OUTBOX_RETENTION_INTERVAL_MS ?? 6 * 60 * 60 * 1000);
+let outboxRetentionRunning = false;
+async function runOutboxRetentionTick(): Promise<void> {
+  for (const database of await activeTenantDatabases()) {
+    const outcome = await withActiveTenant(
+      platformPool,
+      database.tenantId,
+      async () => {
+        const pool = (await tenantPools.forTenant(database)) as unknown as Pool;
+        const ready = await pool.query<{ ok: boolean }>(`SELECT to_regclass('integration_schema.outbox_events') IS NOT NULL AS ok`);
+        return ready.rows[0]?.ok ? purgeDeliveredOutbox(pool, { olderThanDays: OUTBOX_RETENTION_DAYS, budgetMs: 5_000 }) : 0;
+      },
+      { mode: 'shared' },
+    ).catch((error: unknown) => {
+      console.warn(`[outbox] Tenant ${database.tenantId}: dọn sự kiện cũ lỗi, thử lại ở nhịp sau.`, error instanceof Error ? error.message : error);
+      return null;
+    });
+    const removed = outcome && outcome.executed ? outcome.value : 0;
+    if (removed) console.info(`[outbox] Tenant ${database.tenantId}: đã xoá ${removed} sự kiện đã giao quá ${OUTBOX_RETENTION_DAYS} ngày.`);
+  }
+}
+const outboxRetentionTimer = OUTBOX_RETENTION_DAYS > 0 && OUTBOX_RETENTION_INTERVAL_MS > 0
+  ? setInterval(() => {
+      if (outboxRetentionRunning) return;
+      outboxRetentionRunning = true;
+      void runOutboxRetentionTick()
+        .catch((error: unknown) => console.warn('[outbox] Nhịp dọn lỗi.', error instanceof Error ? error.message : error))
+        .finally(() => {
+          outboxRetentionRunning = false;
+        });
+    }, OUTBOX_RETENTION_INTERVAL_MS)
+  : undefined;
+
 let relayDatabases: readonly TenantDatabaseReference[] = [];
 
 async function tick() {
@@ -1588,6 +1626,7 @@ async function shutdown() {
   if (fastRelayTimer) clearInterval(fastRelayTimer);
   if (appReleaseTimer) clearInterval(appReleaseTimer);
   if (messageEncryptionTimer) clearInterval(messageEncryptionTimer);
+  if (outboxRetentionTimer) clearInterval(outboxRetentionTimer);
   deletion.close();
   await Promise.all([
     provisioning.close(),

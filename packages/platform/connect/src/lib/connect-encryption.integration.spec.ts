@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
   MESSAGE_ENCRYPTION_TARGETS,
+  messageCipher,
+  openOutboxEnvelope,
   parseMessageCryptoConfig,
   runMessageEncryptionJob,
   setMessageCryptoConfigForTests,
@@ -151,7 +153,14 @@ integration('ERP Connect: mã hoá tin nhắn khi lưu (PostgreSQL tạm)', () =
     await A().pool.query(`DELETE FROM integration_schema.outbox_events`);
     await sweepConnectReminders(A().pool, A().id, new Date(Date.now() + 120_000));
     const notices = (await A().pool.query<{ payload: { payload: { body?: string; text?: string } } }>(`SELECT payload FROM integration_schema.outbox_events WHERE event_type IN ('connect.staff.notice', 'connect.notice')`)).rows;
-    expect(notices.map((row) => row.payload.payload.body ?? row.payload.payload.text).join(' ')).toContain('Gọi lại báo công nợ');
+    // Bản sao nội dung trong outbox là bản mã; relay giải mã trước khi phát.
+    expect(notices.length).toBeGreaterThan(0);
+    expect(notices.every((row) => (row.payload.payload.body ?? row.payload.payload.text ?? '').startsWith('enc:v1:'))).toBe(true);
+    const cipher = await messageCipher(A().pool);
+    const opened = notices.map((row) => openOutboxEnvelope(cipher, row.payload).payload as { body?: string; text?: string });
+    expect(opened.map((p) => p.body ?? p.text).join(' ')).toContain('Gọi lại báo công nợ');
+    const sent = (await A().pool.query<{ e: string | null }>(`SELECT payload->'payload'->>'excerpt' AS e FROM integration_schema.outbox_events WHERE event_type = 'connect.message.sent'`)).rows;
+    expect(sent.every((row) => !row.e || row.e.startsWith('enc:v1:'))).toBe(true);
 
     const moderation = new ConnectModeration(h.databases, h.staff, h.platform);
     const bad = (await h.customers.chat.send(A().id, viewer, conv, { body: 'Nội dung vi phạm' })).message;

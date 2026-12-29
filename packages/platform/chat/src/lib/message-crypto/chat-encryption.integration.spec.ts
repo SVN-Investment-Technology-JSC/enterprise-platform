@@ -9,6 +9,7 @@ import { ChatReminderService } from '../chat-reminder.service.js';
 import { sweepChatReminders } from '../chat-reminder-sweep.js';
 import {
   messageCipher,
+  openOutboxEnvelope,
   parseMessageCryptoConfig,
   runMessageEncryptionJob,
   setMessageCryptoConfigForTests,
@@ -262,7 +263,14 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
     await pool.query(`DELETE FROM integration_schema.outbox_events`);
     await sweepChatReminders(pool, TENANT, new Date(Date.now() + 120_000));
     const due = (await pool.query<{ payload: { payload: { title: string } } }>(`SELECT payload FROM integration_schema.outbox_events WHERE event_type = 'core.chat.reminder.due'`)).rows;
-    expect(due[0]?.payload.payload.title).toBe('Gửi hợp đồng cho khách');
+    // Bản sao nội dung trong outbox cũng là bản mã; relay giải mã trước khi phát (`openOutboxEnvelope`).
+    expect(due[0]?.payload.payload.title.startsWith('enc:v1:')).toBe(true);
+    expect((openOutboxEnvelope(await messageCipher(pool), due[0]!.payload).payload as { title: string }).title).toBe('Gửi hợp đồng cho khách');
+    // Sự kiện tin mới / nhắc tên của các tin trên: đoạn trích chỉ có bản mã.
+    const excerpts = (await pool.query<{ e: string | null }>(
+      `SELECT payload->'payload'->>'excerpt' AS e FROM integration_schema.outbox_events WHERE event_type IN ('core.chat.message', 'core.chat.mention')`,
+    )).rows;
+    expect(excerpts.every((row) => !row.e || row.e.startsWith('enc:v1:'))).toBe(true);
   });
 
   it('vị trí: toạ độ và nhãn chỉ có bản mã (location_meta.sealed, location_points.coords); xem, cập nhật, hành trình như cũ', async () => {

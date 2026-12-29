@@ -7,7 +7,7 @@ import {
   type WorkspaceChatReminderRepeat,
 } from '@enterprise-platform/contracts-workspace';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
-import { MESSAGE_FIELDS, messageCipher } from '@enterprise-platform/contracts-integration/message-crypto';
+import { MESSAGE_FIELDS, messageCipher, sealOutboxEnvelope } from '@enterprise-platform/contracts-integration/message-crypto';
 import type { Pool, PoolClient } from 'pg';
 
 /** Phần của `pg.Pool` mà bộ quét cần. */
@@ -125,14 +125,17 @@ export async function sweepWorkspaceChatReminders(
         recipientUserIds,
         deepLink: workspaceChatReminderLink(row.entity_id),
       };
-      const event = createIntegrationEvent({
-        id: newId(),
-        type: WORKSPACE_CHAT_REMINDER_DUE_EVENT,
-        tenantId,
-        source: 'workspace',
-        correlationId: row.id,
-        payload,
-      });
+      const event = sealOutboxEnvelope(
+        cipher,
+        createIntegrationEvent({
+          id: newId(),
+          type: WORKSPACE_CHAT_REMINDER_DUE_EVENT,
+          tenantId,
+          source: 'workspace',
+          correlationId: row.id,
+          payload,
+        }),
+      );
       await client.query(
         `INSERT INTO integration_schema.outbox_events
            (id, aggregate_type, aggregate_id, event_type, event_version, payload, occurred_at)

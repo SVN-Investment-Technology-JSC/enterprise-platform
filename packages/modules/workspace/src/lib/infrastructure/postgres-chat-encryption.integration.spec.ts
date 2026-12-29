@@ -2,7 +2,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createPostgresPool } from '@enterprise-platform/adapter-database';
+import { WORKSPACE_CHAT_REMINDER_DUE_EVENT } from '@enterprise-platform/contracts-workspace';
 import {
+  OUTBOX_SEALED_PAYLOAD_KEYS,
   parseMessageCryptoConfig,
   runMessageEncryptionJob,
   setMessageCryptoConfigForTests,
@@ -153,6 +155,15 @@ integration('Workspace: mã hoá tin nhắn khi lưu (PostgreSQL)', () => {
     expect(inbox.items.find((item) => item.channelId === channelId)?.lastMessage?.body).toBe('Đã nhận báo giá');
     const mentions = await store.myWork.mentions(tenantId, mate, 10);
     expect(mentions.find((m) => m.messageId === first.id)?.excerpt).toBe('Báo giá hợp đồng tháng 12 cho Phương Nam');
+
+    // Bản sao đoạn trích trong outbox (nhắc tên, tin mới): chỉ bản mã; tên loại sự kiện khớp danh sách khoá được mã hoá.
+    const excerpts = (await pool.query<{ type: string; e: string | null }>(
+      `SELECT event_type AS type, payload->'payload'->>'excerpt' AS e FROM integration_schema.outbox_events
+        WHERE event_type IN ('workspace.mention.created', 'workspace.chat.message.created')`,
+    )).rows;
+    expect(excerpts.map((row) => row.type)).toContain('workspace.mention.created');
+    expect(excerpts.every((row) => !row.e || row.e.startsWith('enc:v1:'))).toBe(true);
+    expect(OUTBOX_SEALED_PAYLOAD_KEYS[WORKSPACE_CHAT_REMINDER_DUE_EVENT]).toEqual(['title']);
 
     // Thu hồi: chuỗi rỗng, xoá luôn HMAC.
     await store.chat.softDeleteMessage(tenantId, mate, reply.id);

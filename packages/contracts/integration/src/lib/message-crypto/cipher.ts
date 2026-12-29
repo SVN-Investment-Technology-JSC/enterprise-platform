@@ -41,6 +41,8 @@ export const MESSAGE_FIELDS = {
   chatLocationPoint: 'chat_schema.location_points.coords',
   connectLocationMeta: 'connect_schema.messages.location_meta',
   connectLocationPoint: 'connect_schema.location_points.coords',
+  /** Bản sao nội dung trong bao thư outbox (đoạn trích tin, nội dung nhắc hẹn, thông báo), xem `outbox.ts`. */
+  outboxPayload: 'integration_schema.outbox_events.payload',
   /** Chat công việc/dự án của Workspace. */
   workspaceChatBody: 'workspace_schema.chat_messages.body',
   workspaceReminderTitle: 'workspace_schema.chat_reminders.title',

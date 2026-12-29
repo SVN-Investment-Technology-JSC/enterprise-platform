@@ -12,6 +12,7 @@ import {
   collectSearchMatches,
   containsInsensitive,
   messageCipher,
+  sealOutboxEnvelopeFor,
   type MessageCipher,
 } from '@enterprise-platform/contracts-integration/message-crypto';
 import { createFleetTransportStore } from './postgres-fleet-transport.js';
@@ -8127,15 +8128,19 @@ async function writeOutbox(
   tenantId: string,
   input: OutboxInput,
 ): Promise<void> {
-  const event = createIntegrationEvent({
-    id: randomUUID(),
-    type: input.type,
-    version: 1,
-    tenantId,
-    source: 'workspace',
-    correlationId: input.aggregateId,
-    payload: input.payload,
-  });
+  // Đoạn trích tin của sự kiện chat được mã hoá khi lưu (relay giải mã lại trước khi phát), xem `OUTBOX_SEALED_PAYLOAD_KEYS`.
+  const event = await sealOutboxEnvelopeFor(
+    client,
+    createIntegrationEvent({
+      id: randomUUID(),
+      type: input.type,
+      version: 1,
+      tenantId,
+      source: 'workspace',
+      correlationId: input.aggregateId,
+      payload: input.payload,
+    }),
+  );
   await client.query(
     `INSERT INTO integration_schema.outbox_events
        (id, aggregate_type, aggregate_id, event_type, event_version, payload, occurred_at)
