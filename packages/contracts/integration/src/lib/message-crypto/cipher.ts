@@ -36,6 +36,9 @@ export const MESSAGE_FIELDS = {
   connectReminderTitle: 'connect_schema.reminders.title',
   /** Bản gốc của tin bị gỡ (kiểm duyệt) trong `audit_logs.detail.original`: JSON được mã hoá thành một chuỗi. */
   connectModerationOriginal: 'connect_schema.audit_logs.detail.original',
+  /** Chat công việc/dự án của Workspace. */
+  workspaceChatBody: 'workspace_schema.chat_messages.body',
+  workspaceReminderTitle: 'workspace_schema.chat_reminders.title',
 } as const;
 
 export type MessageField = (typeof MESSAGE_FIELDS)[keyof typeof MESSAGE_FIELDS];

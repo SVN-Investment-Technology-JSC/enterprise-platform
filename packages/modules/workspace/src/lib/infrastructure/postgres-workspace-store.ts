@@ -6,6 +6,14 @@ import {
   inTransaction,
 } from '@enterprise-platform/adapter-database';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
+import {
+  MESSAGE_FIELDS,
+  blindSearchCondition,
+  collectSearchMatches,
+  containsInsensitive,
+  messageCipher,
+  type MessageCipher,
+} from '@enterprise-platform/contracts-integration/message-crypto';
 import { createFleetTransportStore } from './postgres-fleet-transport.js';
 import type {
   WorkItemProcedureRequest,
@@ -193,6 +201,42 @@ import type {
 } from '../application/workspace-store.port.js';
 
 type Row = QueryResultRow & Record<string, unknown>;
+
+/** Cột (AAD) thân tin chat công việc/dự án; mã hoá khi lưu như chat nội bộ (docs/ma-hoa-tin-nhan.md). */
+const CHAT_BODY_FIELD = MESSAGE_FIELDS.workspaceChatBody;
+
+/** Giải mã TẠI CHỖ các cột thân tin của các dòng vừa đọc (bản rõ cũ giữ nguyên, chuỗi rỗng giữ nguyên). Trả lại chính mảng đó. */
+function openChatBodies(cipher: MessageCipher, rows: Row[], columns: readonly string[] = ['body']): Row[] {
+  for (const row of rows) {
+    for (const column of columns) {
+      const value = row[column];
+      if (typeof value === 'string' && value !== '') row[column] = cipher.open(CHAT_BODY_FIELD, value);
+    }
+  }
+  return rows;
+}
+
+/** Thân tin để GHI: bản mã (khi tenant bật mã hoá) và HMAC tìm kiếm (null khi không mã hoá hoặc tin rỗng). */
+function sealChatBody(cipher: MessageCipher, body: string): { body: string; tokens: string[] | null } {
+  return { body: cipher.seal(CHAT_BODY_FIELD, body), tokens: body ? cipher.searchTokens(CHAT_BODY_FIELD, body) : null };
+}
+
+/**
+ * Điều kiện "thân tin khớp câu tìm" cho tin có thể đã mã hoá: tin mã hoá lọc theo HMAC (`search_tokens`), tin bản rõ cũ vẫn ILIKE như cũ.
+ * `likeParam` là tham số `%q%` đã có; `nextParam` là số `$n` trống đầu tiên cho mảng HMAC.
+ */
+function chatBodyMatch(cipher: MessageCipher, alias: string, query: string, likeParam: string, nextParam: number): { sql: string; params: unknown[] } {
+  return blindSearchCondition({
+    cipher,
+    field: CHAT_BODY_FIELD,
+    query,
+    accentSensitive: true,
+    tokensColumn: `${alias}.search_tokens`,
+    bodyColumn: `${alias}.body`,
+    plainPredicate: `${alias}.body ILIKE ${likeParam}`,
+    nextParam,
+  });
+}
 
 const str = (value: unknown) => String(value);
 const opt = (value: unknown) => (value == null ? undefined : String(value));
@@ -924,6 +968,7 @@ async function queryInboxItems(
       params,
     ),
   );
+  openChatBodies(await messageCipher(pool), result.rows, ['last_body']);
   return result.rows.map((row) => ({ cursorAt: str(row.cursor_at), item: mapInboxRow(row) }));
 }
 
@@ -1035,6 +1080,7 @@ async function queryInboxPaged(pool: Pool, userId: string, options: InboxPagedOp
       params,
     ),
   );
+  openChatBodies(await messageCipher(pool), result.rows, ['last_body']);
   if (result.rows.length > 0) return { items: result.rows.map(mapInboxRow), total: num(result.rows[0]?.total_count) };
   if (options.offset === 0) return { items: [], total: 0 };
   // Trang quá cuối: đếm riêng để người gọi lùi về trang cuối.
@@ -1087,6 +1133,7 @@ async function queryInboxGroupsPaged(
       params,
     ),
   );
+  openChatBodies(await messageCipher(pool), result.rows, ['last_body']);
   const first = result.rows[0];
   if (first) return { items: result.rows.map(mapInboxRow), totalProjects: num(first.total_projects), totalChannels: num(first.total_channels) };
   if (options.offset === 0) return { items: [], totalProjects: 0, totalChannels: 0 };
@@ -1162,6 +1209,7 @@ async function decorateMessages(db: Queryable, messages: readonly ChatMessage[])
         WHERE m.id = ANY($1::uuid[])`,
       [ids],
     );
+    openChatBodies(await messageCipher(db), result.rows, ['quote_body']);
     for (const row of result.rows) {
       const deleted = Boolean(row.quote_deleted);
       quotes.set(str(row.id), {
@@ -1201,16 +1249,21 @@ async function decorateMessages(db: Queryable, messages: readonly ChatMessage[])
 }
 
 /** Tenant đã có đủ bảng/cột của migration 0045 chưa (kiểm bằng catalog, không làm hỏng transaction). */
-async function chatParityReady(db: Queryable): Promise<{ readonly reactions: boolean; readonly pins: boolean; readonly quotes: boolean }> {
+async function chatParityReady(
+  db: Queryable,
+): Promise<{ readonly reactions: boolean; readonly pins: boolean; readonly quotes: boolean; readonly searchTokens: boolean }> {
   const result = await db.query<Row>(
     `SELECT to_regclass('${CHAT_REACTIONS_TABLE}') IS NOT NULL AS reactions,
             to_regclass('${CHAT_PINS_TABLE}') IS NOT NULL AS pins,
             EXISTS (SELECT 1 FROM information_schema.columns
                      WHERE table_schema = 'workspace_schema' AND table_name = 'chat_messages'
-                       AND column_name = 'quoted_message_id') AS quotes`,
+                       AND column_name = 'quoted_message_id') AS quotes,
+            EXISTS (SELECT 1 FROM information_schema.columns
+                     WHERE table_schema = 'workspace_schema' AND table_name = 'chat_messages'
+                       AND column_name = 'search_tokens') AS search_tokens`,
   );
   const row = result.rows[0];
-  return { reactions: Boolean(row?.reactions), pins: Boolean(row?.pins), quotes: Boolean(row?.quotes) };
+  return { reactions: Boolean(row?.reactions), pins: Boolean(row?.pins), quotes: Boolean(row?.quotes), searchTokens: Boolean(row?.search_tokens) };
 }
 /**
  * Dựng mệnh đề SET cho UPDATE từ những trường thật sự được gửi lên.
@@ -4449,6 +4502,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         [channelId, limit + 1, beforeMessageId ?? null, sinceAt ?? null],
       );
       const hasMore = result.rows.length > limit;
+      openChatBodies(await messageCipher(pool), result.rows);
       const messages = await decorateMessages(pool, result.rows.slice(0, limit).map(mapMessage).reverse());
       return { messages, hasMore };
     },
@@ -4506,6 +4560,9 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
           LIMIT $2`,
         [channelId, contextBefore + 1, untilMessageId, sinceAt ?? null],
       );
+      const cipher = await messageCipher(pool);
+      openChatBodies(cipher, result.rows);
+      openChatBodies(cipher, context.rows);
       return {
         messages: await decorateMessages(
           pool,
@@ -4523,6 +4580,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       query: ProjectChatFeedQuery & { readonly viewerId?: string },
     ): Promise<ProjectChatFeedPage> => {
       const pool = await this.poolFor(tenantId);
+      const cipher = await messageCipher(pool);
       // Mọi kênh đều lưu `project_id` và mỗi công việc (ở mọi cấp) có kênh riêng, nên không cần đệ quy.
       // Xếp theo tin mới nhất giảm dần, công việc chưa có tin xuống cuối theo thứ tự tạo. Tin xem trước và
       // tổng số tin lấy cùng một lượt: `DISTINCT ON` giữ tin mới nhất của mỗi công việc, cửa sổ đếm cả nhóm.
@@ -4539,12 +4597,15 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
           viewerParam ? `AND ${messageAlias}.created_at > ${clearedSinceSql(prefsSource, channelExpr, viewerParam)}` : '';
         if (query.search) {
           // Tìm theo mã, tiêu đề hoặc nội dung tin chưa thu hồi; `%`, `_` và `\` người dùng gõ được coi là chữ thường.
+          // Tin đã mã hoá: khớp theo HMAC tiền tố từ (không lọc lại sau khi giải mã ở đây, xem docs/ma-hoa-tin-nhan.md).
           params.push(`%${escapeLike(query.search)}%`);
           const like = `$${params.length}`;
+          const match = chatBodyMatch(cipher, 'sm', query.search, like, params.length + 1);
+          params.push(...match.params);
           conditions.push(`(w.code ILIKE ${like} OR w.title ILIKE ${like} OR EXISTS (
             SELECT 1 FROM workspace_schema.chat_channels sc
               JOIN workspace_schema.chat_messages sm ON sm.channel_id = sc.id AND sm.is_deleted = false ${clearedFor('sc.id', 'sm')}
-             WHERE sc.entity_type = 'work_item' AND sc.entity_id = w.id AND sm.body ILIKE ${like}))`);
+             WHERE sc.entity_type = 'work_item' AND sc.entity_id = w.id AND ${match.sql}))`);
         }
         if (query.onlyWithChat) conditions.push('l.message_count IS NOT NULL');
         const from = `WITH latest AS (
@@ -4572,6 +4633,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
           ),
         ]);
       });
+      openChatBodies(cipher, rows.rows, ['latest_body']);
       return {
         items: rows.rows.map((row) => ({
           workItemId: str(row.id),
@@ -4594,12 +4656,19 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       filter: ProjectTimelineQuery = {},
     ): Promise<ProjectChatTimeline> => {
       const pool = await this.poolFor(tenantId);
+      const cipher = await messageCipher(pool);
       // Bộ lọc cộng dồn (VÀ), mỗi giá trị đi qua tham số SQL. Mốc `before` độc lập với bộ lọc: nó chỉ là vị trí
       // (created_at, id) trong dòng thời gian, nên phân trang vẫn đúng dù tin mốc không khớp bộ lọc.
-      const values: unknown[] = [projectId, limit + 1, beforeMessageId ?? null];
+      // `$4` là mốc nội bộ khi đọc ứng viên tìm kiếm theo lô (tin đã mã hoá: lọc theo HMAC rồi giải mã, lọc lại như ILIKE cũ).
+      const values: unknown[] = [projectId, limit + 1, beforeMessageId ?? null, null];
       const conditions: string[] = [];
       const bind = (value: unknown) => `$${values.push(value)}`;
-      if (filter.q) conditions.push(`m.body ILIKE ${bind(`%${escapeLike(filter.q)}%`)}`);
+      if (filter.q) {
+        const like = bind(`%${escapeLike(filter.q)}%`);
+        const match = chatBodyMatch(cipher, 'm', filter.q, like, values.length + 1);
+        values.push(...match.params);
+        conditions.push(match.sql);
+      }
       if (filter.authors?.length) conditions.push(`m.created_by = ANY(${bind(filter.authors)}::uuid[])`);
       if (filter.nodes?.length) {
         // Chọn nhiều node: chat chung (`project`) và/hoặc các công việc, khớp một trong số đó.
@@ -4638,16 +4707,37 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
                     FROM workspace_schema.chat_messages bm
                     JOIN workspace_schema.chat_channels bc ON bc.id = bm.channel_id
                    WHERE bm.id = $3 AND bc.project_id = $1))
+            AND ($4::uuid IS NULL OR (m.created_at, m.id) < (
+                  SELECT am.created_at, am.id FROM workspace_schema.chat_messages am WHERE am.id = $4))
             ${clearedFor(prefsSource)}
             ${extra}
           ORDER BY m.created_at DESC, m.id DESC
           LIMIT $2`,
         values,
       );
-      const result = viewerParam ? await withChatPrefs(runTimeline) : await runTimeline(CHAT_PREFS_TABLE);
-      const hasMore = result.rows.length > limit;
-      const items = result.rows
-        .slice(0, limit)
+      const fetchRows = async (): Promise<Row[]> =>
+        openChatBodies(cipher, (viewerParam ? await withChatPrefs(runTimeline) : await runTimeline(CHAT_PREFS_TABLE)).rows, ['body', 'parent_body']);
+      let pageRows: Row[];
+      let hasMore: boolean;
+      if (filter.q) {
+        const q = filter.q;
+        const found = await collectSearchMatches<Row>(
+          async (after, size) => {
+            values[1] = size;
+            values[3] = after ? str(after.id) : null;
+            return fetchRows();
+          },
+          (row) => containsInsensitive(str(row.body), q),
+          limit,
+        );
+        pageRows = found.rows;
+        hasMore = found.hasMore;
+      } else {
+        const rows = await fetchRows();
+        hasMore = rows.length > limit;
+        pageRows = rows.slice(0, limit);
+      }
+      const items = pageRows
         .map((row) => ({
           message: mapMessage(row),
           entityType: str(row.entity_type) as ChatEntityType,
@@ -4672,7 +4762,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         `SELECT ${MESSAGE_COLUMNS} FROM workspace_schema.chat_messages WHERE id = $1`,
         [messageId],
       );
-      const row = result.rows[0];
+      const row = openChatBodies(await messageCipher(pool), result.rows)[0];
       return row ? mapMessage(row) : undefined;
     },
 
@@ -4694,23 +4784,27 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       const quotedMessageId = input.quotedMessageId && (await chatParityReady(pool)).quotes ? input.quotedMessageId : null;
       // Cột cũ luôn là tài liệu đầu tiên: bản app cũ và bộ lọc "có đính kèm" vẫn đúng.
       const attachmentIds = input.attachmentDocumentIds ?? (input.attachmentDocumentId ? [input.attachmentDocumentId] : []);
+      const cipher = await messageCipher(pool);
+      const sealed = sealChatBody(cipher, input.body);
       return inTransaction(pool, async (client) => {
+        // Cột HMAC chỉ ghi khi mã hoá (cột có từ migration workspace 0055).
         const created = await client.query<Row>(
           `INSERT INTO workspace_schema.chat_messages
-             (channel_id, parent_id, body, mentions, attachment_document_id, attachment_document_ids, created_by)
-           VALUES ($1, $2, $3, $4::uuid[], $5, $6::uuid[], $7)
+             (channel_id, parent_id, body, mentions, attachment_document_id, attachment_document_ids, created_by${cipher.encrypting ? ', search_tokens' : ''})
+           VALUES ($1, $2, $3, $4::uuid[], $5, $6::uuid[], $7${cipher.encrypting ? ', $8::bigint[]' : ''})
            RETURNING ${MESSAGE_COLUMNS}`,
           [
             input.channelId,
             input.parentId ?? null,
-            input.body,
+            sealed.body,
             input.mentions,
             attachmentIds[0] ?? null,
             attachmentIds,
             actorUserId,
+            ...(cipher.encrypting ? [sealed.tokens] : []),
           ],
         );
-        const message = mapMessage(created.rows[0] as Row);
+        const message = mapMessage({ ...(created.rows[0] as Row), body: input.body });
         if (quotedMessageId) {
           await client.query(`UPDATE workspace_schema.chat_messages SET quoted_message_id = $2 WHERE id = $1`, [message.id, quotedMessageId]);
         }
@@ -4738,17 +4832,19 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       newlyMentioned: readonly string[],
     ) => {
       const pool = await this.poolFor(tenantId);
+      const cipher = await messageCipher(pool);
+      const sealed = sealChatBody(cipher, body);
       return inTransaction(pool, async (client) => {
         const result = await client.query<Row>(
           `UPDATE workspace_schema.chat_messages
-              SET body = $2, mentions = $3::uuid[], is_edited = true, updated_at = now()
+              SET body = $2, mentions = $3::uuid[], is_edited = true, updated_at = now()${cipher.encrypting ? ', search_tokens = $4::bigint[]' : ''}
             WHERE id = $1
             RETURNING ${MESSAGE_COLUMNS}`,
-          [messageId, body, mentions],
+          [messageId, sealed.body, mentions, ...(cipher.encrypting ? [sealed.tokens] : [])],
         );
         const row = result.rows[0];
         if (!row) throw new ChatMessageNotFoundError(messageId);
-        const message = mapMessage(row);
+        const message = mapMessage({ ...row, body });
         // Chỉ người mới được nhắc mới nhận thông báo; người đã được nhắc từ
         // bản trước không bị báo lại mỗi lần sửa.
         await writeMentionNotice(client, tenantId, { ...message, mentions: newlyMentioned });
@@ -4767,7 +4863,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         const result = await client.query<Row>(
           `UPDATE workspace_schema.chat_messages
               SET is_deleted = true, body = '', mentions = '{}',
-                  attachment_document_id = NULL, attachment_document_ids = '{}'${parity.quotes ? ', quoted_message_id = NULL' : ''},
+                  attachment_document_id = NULL, attachment_document_ids = '{}'${parity.quotes ? ', quoted_message_id = NULL' : ''}${parity.searchTokens ? ', search_tokens = NULL' : ''},
                   updated_at = now()
             WHERE id = $1
             RETURNING ${MESSAGE_COLUMNS}`,
@@ -4817,7 +4913,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         await writeChatSignal(client, tenantId, message, actorUserId, 'edited');
       });
       const result = await pool.query<Row>(`SELECT ${MESSAGE_COLUMNS} FROM workspace_schema.chat_messages WHERE id = $1`, [message.id]);
-      const row = result.rows[0];
+      const row = openChatBodies(await messageCipher(pool), result.rows)[0];
       if (!row) throw new ChatMessageNotFoundError(message.id);
       return (await decorateMessages(pool, [mapMessage(row)]))[0] as ChatMessage;
     },
@@ -4835,22 +4931,39 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
       sinceAt?: string,
     ) => {
       const pool = await this.poolFor(tenantId);
-      const result = await pool.query<Row>(
-        `SELECT ${MESSAGE_COLUMNS} FROM workspace_schema.chat_messages
-          WHERE channel_id = $1
-            AND is_deleted = false
-            AND body ILIKE $2
-            AND ($5::timestamptz IS NULL OR created_at > $5::timestamptz)
-            AND ($4::uuid IS NULL OR (created_at, id) < (
-                  SELECT created_at, id FROM workspace_schema.chat_messages
-                   WHERE id = $4 AND channel_id = $1))
-          ORDER BY created_at DESC, id DESC
-          LIMIT $3`,
-        [channelId, `%${escapeLike(query)}%`, limit + 1, beforeMessageId ?? null, sinceAt ?? null],
+      const cipher = await messageCipher(pool);
+      // Tin đã mã hoá: ứng viên theo HMAC tiền tố từ, đọc theo lô, giải mã rồi lọc lại như ILIKE cũ; tin bản rõ cũ vẫn ILIKE.
+      const match = chatBodyMatch(cipher, 'm', query, '$2', 7);
+      const found = await collectSearchMatches<Row>(
+        async (after, size) =>
+          openChatBodies(
+            cipher,
+            (
+              await pool.query<Row>(
+                `SELECT ${MESSAGE_COLUMNS.split(',').map((column) => `m.${column.trim()}`).join(', ')}
+                   FROM workspace_schema.chat_messages m
+                  WHERE m.channel_id = $1
+                    AND m.is_deleted = false
+                    AND ${match.sql}
+                    AND ($5::timestamptz IS NULL OR m.created_at > $5::timestamptz)
+                    AND ($4::uuid IS NULL OR (m.created_at, m.id) < (
+                          SELECT b.created_at, b.id FROM workspace_schema.chat_messages b
+                           WHERE b.id = $4 AND b.channel_id = $1))
+                    AND ($6::uuid IS NULL OR (m.created_at, m.id) < (
+                          SELECT b.created_at, b.id FROM workspace_schema.chat_messages b
+                           WHERE b.id = $6 AND b.channel_id = $1))
+                  ORDER BY m.created_at DESC, m.id DESC
+                  LIMIT $3`,
+                [channelId, `%${escapeLike(query)}%`, size, beforeMessageId ?? null, sinceAt ?? null, after ? str(after.id) : null, ...match.params],
+              )
+            ).rows,
+          ),
+        (row) => containsInsensitive(str(row.body), query),
+        limit,
       );
       return {
-        messages: await decorateMessages(pool, result.rows.slice(0, limit).map(mapMessage)),
-        hasMore: result.rows.length > limit,
+        messages: await decorateMessages(pool, found.rows.map(mapMessage)),
+        hasMore: found.hasMore,
       };
     },
 
@@ -4873,6 +4986,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
         if (isMissingChatParitySchema(error)) return [];
         throw error;
       }
+      openChatBodies(await messageCipher(pool), rows);
       const messages = await decorateMessages(pool, rows.map(mapMessage));
       return rows.map((row, index) => ({
         message: messages[index] as ChatMessage,
@@ -5614,6 +5728,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
           [userId, limit],
         ),
       );
+      openChatBodies(await messageCipher(pool), result.rows);
       return result.rows.map((row) => ({
         messageId: str(row.id),
         channelId: str(row.channel_id),
@@ -5750,6 +5865,7 @@ export class PostgresWorkspaceStore implements WorkspaceStore {
             WHERE ${projectWhere.join(' AND ')}${onlyWithMessage}
             ORDER BY p.code, m.created_at, m.id LIMIT ${limit}`;
       const result = await pool.query<Row>(sql, values);
+      openChatBodies(await messageCipher(pool), result.rows);
       return result.rows.map((row) => ({
         messageId: row.id ? str(row.id) : null,
         createdAt: row.created_at ? new Date(row.created_at as string | Date).toISOString() : null,

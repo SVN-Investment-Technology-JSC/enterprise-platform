@@ -1153,6 +1153,9 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
     { version: '0052-external-ref-allocation-key', path: 'tenant/workspace/0052-external-ref-allocation-key.sql' },
     // Tra ngược dự án, công việc đang gắn một hồ sơ của module khác (tab "Liên quan" của hợp đồng bán).
     { version: '0053-related-objects-by-object', path: 'tenant/workspace/0053-related-objects-by-object.sql' },
+    // Mã hoá khi lưu cho chat công việc/dự án: cột `search_tokens` (tìm kiếm mù), bỏ CHECK độ dài thân tin (kiểm ở ứng dụng), nới tiêu đề
+    // nhắc hẹn sang text. Số 0054 dành cho nhánh tab dự án. Không gán quyền.
+    { version: '0055-chat-ma-hoa-tin-nhan', path: 'tenant/workspace/0055-chat-ma-hoa-tin-nhan.sql' },
   ],
   // Hệ dùng chung: phần đầu là Tài liệu công ty (kho tách khỏi tài liệu dự án).
   shared: [

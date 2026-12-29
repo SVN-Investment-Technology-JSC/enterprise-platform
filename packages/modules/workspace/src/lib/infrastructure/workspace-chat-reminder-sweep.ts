@@ -7,6 +7,7 @@ import {
   type WorkspaceChatReminderRepeat,
 } from '@enterprise-platform/contracts-workspace';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
+import { MESSAGE_FIELDS, messageCipher } from '@enterprise-platform/contracts-integration/message-crypto';
 import type { Pool, PoolClient } from 'pg';
 
 /** Phần của `pg.Pool` mà bộ quét cần. */
@@ -66,6 +67,8 @@ export async function sweepWorkspaceChatReminders(
   now: Date = new Date(),
   newId: () => string = randomUUID,
 ): Promise<WorkspaceChatReminderSweepResult> {
+  // Nạp khoá trên pool TRƯỚC khi mở giao dịch (nội dung nhắc có thể đã mã hoá khi lưu).
+  const cipher = await messageCipher(pool);
   const client: PoolClient = await pool.connect();
   let reminders = 0;
   try {
@@ -114,7 +117,7 @@ export async function sweepWorkspaceChatReminders(
         projectId: row.project_id,
         entityLabel: labelOf(row),
         messageId: row.message_id,
-        title: row.title,
+        title: cipher.open(MESSAGE_FIELDS.workspaceReminderTitle, row.title),
         scheduledFor: row.remind_at.toISOString(),
         repeat: row.repeat,
         actorUserId: row.created_by,

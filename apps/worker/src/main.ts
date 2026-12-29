@@ -76,6 +76,7 @@ import {
   WORKSPACE_INTEGRATION_BINDINGS,
   WORKSPACE_INTEGRATION_QUEUE,
   workspaceChatReminderReady,
+  WORKSPACE_MESSAGE_ENCRYPTION_TARGETS,
 } from '@enterprise-platform/module-workspace';
 import {
   createSocialActivityEvents,
@@ -1477,7 +1478,7 @@ const appReleaseTimer = APP_RELEASE_INTERVAL_MS > 0
 // SHARED của vòng đời tenant; dừng giữa chừng (đổi biến, khởi động lại) thì lần sau chạy tiếp từ con trỏ đã lưu.
 const MESSAGE_ENCRYPTION_JOB = messageEncryptionJobFromEnv(process.env);
 /** Mọi bảng/cột có nội dung được mã hoá, theo phân hệ (mỗi phân hệ khai báo đích của mình). */
-const MESSAGE_ENCRYPTION_ALL_TARGETS: readonly MessageEncryptionTarget[] = [...MESSAGE_ENCRYPTION_TARGETS];
+const MESSAGE_ENCRYPTION_ALL_TARGETS: readonly MessageEncryptionTarget[] = [...MESSAGE_ENCRYPTION_TARGETS, ...WORKSPACE_MESSAGE_ENCRYPTION_TARGETS];
 const MESSAGE_ENCRYPTION_INTERVAL_MS = Number(process.env.CHAT_ENCRYPTION_JOB_INTERVAL_MS ?? 10_000);
 const messageEncryptionDone = new Set<string>();
 let messageEncryptionRunning = false;
