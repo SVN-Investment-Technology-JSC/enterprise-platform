@@ -40,6 +40,7 @@ import { ChatPanel } from './call-chat';
 import { ParticipantTile } from './call-tile';
 import { formatDuration, type CallController, type CallSnapshot } from './call-controller';
 import { canChooseSpeaker, deviceLabel } from './call-media';
+import { PEER_AUDIO_WAITING_TEXT, peerAudioLine } from './call-peer-audio';
 
 type Panel = 'people' | 'chat' | null;
 
@@ -64,24 +65,52 @@ function useElapsed(since: number | null): string {
   return since === null ? '' : formatDuration(now - since);
 }
 
+type ClockSnapshot = Pick<CallSnapshot, 'call' | 'meeting' | 'talkStartedAt'> & Partial<Pick<CallSnapshot, 'peerAudio'>>;
+
 /**
- * Đếm giờ từ khi nào: họp bằng link từ lúc mở phòng; cuộc gọi chỉ từ lúc HAI BÊN CÓ TIẾNG (`talkStartedAt`), không phải lúc bấm Nhận (bấm Nhận mà chưa có
- * tiếng thì hiện "Đang kết nối…", như Zalo).
+ * Đếm giờ từ khi nào: họp bằng link từ lúc mở phòng; cuộc 1-1 khi người kia đã vào phòng thì chỉ từ lúc THẬT SỰ nghe được tiếng của họ (hoặc họ chưa có
+ * micro quá 10 giây, xem `peerAudio`); còn lại từ lúc HAI BÊN CÓ TIẾNG (`talkStartedAt`), không phải lúc bấm Nhận (bấm Nhận mà chưa có tiếng thì hiện
+ * "Đang kết nối…", như Zalo).
  */
-export function callClockStart(snapshot: Pick<CallSnapshot, 'call' | 'meeting' | 'talkStartedAt'>): number | null {
+export function callClockStart(snapshot: ClockSnapshot): number | null {
   const call = snapshot.call;
   if (!call) return null;
   if (snapshot.meeting || call.meeting) {
     const opened = call.answeredAt ? Date.parse(call.answeredAt) : Number.NaN;
     return Number.isFinite(opened) ? opened : null;
   }
+  if (snapshot.peerAudio) return snapshot.peerAudio.status === 'heard' || snapshot.peerAudio.status === 'no_mic' ? snapshot.peerAudio.since : null;
   return snapshot.talkStartedAt ?? null;
 }
 
-/** Chữ trạng thái khi chưa đếm giờ: người gọi chờ bắt máy thì "Đang đổ chuông", đã có người nhận mà chưa có tiếng thì "Đang kết nối…". */
-export function callWaitingText(snapshot: Pick<CallSnapshot, 'call' | 'me'>): string {
+/**
+ * Chữ trạng thái khi chưa đếm giờ: người gọi chờ bắt máy thì "Đang đổ chuông"; cuộc 1-1 người kia đã vào phòng mà chưa nghe được tiếng thì "Đang chờ
+ * tiếng…"; đã có người nhận mà chưa vào phòng / chưa có tiếng thì "Đang kết nối…".
+ */
+export function callWaitingText(snapshot: Pick<CallSnapshot, 'call' | 'me'> & Partial<Pick<CallSnapshot, 'peerAudio'>>): string {
   const call = snapshot.call;
-  return call && !call.answeredAt && call.initiatorId === snapshot.me ? 'Đang đổ chuông' : 'Đang kết nối…';
+  if (call && !call.answeredAt && call.initiatorId === snapshot.me && snapshot.peerAudio?.status !== 'waiting') return 'Đang đổ chuông';
+  return snapshot.peerAudio?.status === 'waiting' ? PEER_AUDIO_WAITING_TEXT : 'Đang kết nối…';
+}
+
+/** Ghi chú kèm đồng hồ của cuộc 1-1: người kia vào phòng quá 10 giây mà chưa có micro ("Chưa nghe được tiếng của <tên>"); không có thì `null`. */
+export function callPeerAudioNote(snapshot: Pick<CallSnapshot, 'nameOf'> & Partial<Pick<CallSnapshot, 'peerAudio'>>): string | null {
+  return peerAudioLine(snapshot.peerAudio ?? null, snapshot.nameOf)?.note ?? null;
+}
+
+/** Chữ trạng thái chờ, kèm ba chấm động khi đang chờ tiếng. */
+function WaitingLabel({ text }: { text: string }) {
+  if (text !== PEER_AUDIO_WAITING_TEXT) return text;
+  return (
+    <>
+      {text.replace(/…$/, '')}
+      <span className={styles.waitDots} aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </span>
+    </>
+  );
 }
 
 /** Đồng hồ của bản ghi âm đang chạy (mm:ss), cập nhật mỗi giây. */
@@ -344,6 +373,7 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
   const call = snapshot.call;
   const elapsed = useElapsed(callClockStart(snapshot));
   const waitingText = callWaitingText(snapshot);
+  const peerNote = callPeerAudioNote(snapshot);
   const canShare = typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function';
 
   // Rời trang khi đang gọi sẽ ngắt cuộc gọi: nhắc trước. Trang đóng thật thì báo máy chủ cho mình rời NGAY (không chờ thời gian nối lại).
@@ -426,7 +456,7 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
   if (minimized) {
     return (
       <div className={styles.callMini} role="region" aria-label="Cuộc gọi đang diễn ra">
-        <strong>{elapsed || waitingText}</strong>
+        <strong title={peerNote ?? undefined}>{elapsed || <WaitingLabel text={waitingText} />}</strong>
         <RecordButton snapshot={snapshot} controller={controller} compact />
         <button type="button" className={`${styles.ctl} ${!snapshot.micOn ? styles.ctlOff : ''}`} aria-label={snapshot.micOn ? 'Tắt micro' : 'Bật micro'} title={snapshot.micOn ? 'Tắt micro (mọi người sẽ không nghe thấy bạn)' : 'Bật micro'} onClick={() => void controller.toggleMic()}>
           {snapshot.micOn ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}
@@ -451,9 +481,14 @@ export function CallWindow({ snapshot, controller, standalone = false }: { snaps
         ) : meeting || (snapshot.connection !== 'connected' && waitingText !== 'Đang đổ chuông') ? null : (
           // Đường truyền của chính mình đang nối/nối lại thì nhãn cảnh báo bên cạnh đã nói, không lặp "Đang kết nối…" hai lần.
           <span className={styles.callBadge} aria-live="polite">
-            {waitingText}
+            <WaitingLabel text={waitingText} />
           </span>
         )}
+        {elapsed && peerNote ? (
+          <span className={`${styles.callBadge} ${styles.callBadgeWarn} ${styles.callBadgeNote}`} role="status" title={peerNote}>
+            {peerNote}
+          </span>
+        ) : null}
         {snapshot.isHost ? <span className={styles.callBadge}>Chủ phòng</span> : null}
         {snapshot.connection !== 'connected' ? <span className={`${styles.callBadge} ${styles.callBadgeWarn}`}>{snapshot.connection === 'reconnecting' ? 'Đang kết nối lại…' : 'Đang kết nối…'}</span> : null}
         {snapshot.connection === 'connected' && (snapshot.quality === 'poor' || snapshot.quality === 'lost') ? (

@@ -280,7 +280,15 @@ phiên web hoặc phiên app như các đường `calls/*`; khách vào họp c�
 ```
 
 - `stage` ∈ `incoming_shown`, `answer_tapped`, `accept_ok`, `token_ok`, `room_connecting`, `room_connected`, `remote_audio`, `reconnecting`, `reconnected`,
-  `connect_retry`, `connect_failed`, `ended_local`. Tối đa 20 mốc/lần (thừa bỏ), mốc lạ / giờ sai bị bỏ, chuỗi bị làm sạch (bỏ xuống dòng) và cắt.
+  `connect_retry`, `connect_failed`, `ended_local`, và (29/12, chỉ cuộc 1-1) `mic_opening`, `mic_published`, `mic_failed`, `remote_mic`, `audio_heard`. Tối đa
+  20 mốc/lần (thừa bỏ), mốc lạ / giờ sai bị bỏ, chuỗi bị làm sạch (bỏ xuống dòng) và cắt.
+- Mốc micro/tiếng (29/12, sự cố 17031500: người nhận vào phòng 1,8 s nhưng micro tới máy chủ 13 s sau): `mic_opening` bắt đầu mở micro của mình (lần đầu trong
+  cuộc); `mic_published` LiveKit đã xác nhận phát micro, `detail` `ms=<từ mic_opening>`; `mic_failed` mở/phát micro hỏng, `detail`
+  `permission|busy|timeout|other` (không gửi nội dung lỗi gốc); `remote_mic` lần đầu thấy micro của người kia đã phát và mình đã đăng ký nhận, `detail`
+  `ms=<từ lúc người đó vào phòng>`; `audio_heard` lần đầu THỰC SỰ có tiếng người kia (luồng đã đăng ký, không tắt tiếng, đã có gói tiếng), gửi NGAY.
+  `remote_audio` giữ nguyên nghĩa (máy chủ dùng làm `connectedAt`), `detail` `heard` (nhận được luồng tiếng) hoặc `no_mic` (người kia không phát micro quá 3 s).
+  Mỗi mốc một lần mỗi cuộc. Giao diện cuộc 1-1 chỉ đếm giờ khi có tiếng thật ("Đang chờ tiếng…"; người kia có micro nhưng tự tắt vẫn coi là thông; vào phòng
+  10 s chưa có micro thì "Chưa nghe được tiếng của <tên>" và đếm giờ).
 - Luôn **204** (sai dạng, không thuộc cuộc gọi, quá 30 lần/phút cũng 204: đo đạc không làm phiền cuộc gọi); 401 chưa đăng nhập, 403 `Origin` lạ. Nhận cả thân
   `text/plain` (`sendBeacon`). Chỉ người trong cuộc; cuộc đã kết thúc vẫn nhận (bản ghi giữ 10 phút sau khi kết thúc). Máy chủ cũ (chưa có đường này) trả 404:
   app tắt đo đạc.
@@ -290,7 +298,7 @@ phiên web hoặc phiên app như các đường `calls/*`; khách vào họp c�
   máy chủ (có `sentAt` thì bù lệch giờ máy khách, không thì tin đồng hồ máy khách); `lagMs` = gửi muộn bao lâu.
 - `remote_audio` (nghe được tiếng người khác) mà máy chủ chưa có `connectedAt` thì lấy làm `connectedAt` (cứu khi webhook trễ/mất hoặc chưa cấu hình). MỖI máy
   gửi `remote_audio` của chính nó (kể cả khi đồng hồ đã chạy theo `connectedAt` của máy chủ): có mốc của cả hai bên mới biết tiếng thông hai chiều. Nên gửi
-  `remote_audio`, `room_connected`, `connect_failed`, `ended_local` NGAY (không gom), các mốc khác gom ~1 s; `ended_local` một lần mỗi cuộc.
+  `remote_audio`, `audio_heard`, `room_connected`, `connect_failed`, `ended_local` NGAY (không gom), các mốc khác gom ~1 s; `ended_local` một lần mỗi cuộc.
 - Xem: `docker logs <realtime-api> 2>&1 | grep '"call.client"' | grep <callId>`.
 
 **Máy chủ — rà máy trạng thái (22/12)**: hẹn giờ chuông chỉ ở replica nhận lệnh gọi; replica đó tắt (deploy) thì người gọi kẹt "Đang đổ chuông" mãi. Nay nhịp tim

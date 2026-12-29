@@ -40,6 +40,7 @@ import type {
 } from './call-room';
 import { CALL_ANSWER_POLL_MS, callAnsweredByMedia, callAwaitingAnswer, callStateAdvances } from './call-state-merge';
 import type { CallTelemetry } from './call-telemetry';
+import { PeerAudioTracker, localMicMark, samePeerAudio, type PeerAudio } from './call-peer-audio';
 import {
   RECORDING_IDLE,
   nextRecordingState,
@@ -172,6 +173,11 @@ export interface CallSnapshot {
   readonly talkStartedAt: number | null;
   /** Lần thử nối phòng LiveKit hiện tại (1, 2, 3...) khi đang vào phòng; 0 khi không nối. */
   readonly joinAttempt: number;
+  /**
+   * Tiếng của người kia trong cuộc 1-1 đang gọi (thoại và video), theo máy này: giao diện chỉ đếm giờ khi THẬT SỰ có tiếng (xem {@link PeerAudio}). `null` khi
+   * không phải cuộc 1-1 đang gọi (họp, gọi nhóm, chưa vào phòng): giao diện dùng {@link talkStartedAt} như cũ.
+   */
+  readonly peerAudio: PeerAudio | null;
 }
 
 export interface CallDeps {
@@ -324,6 +330,9 @@ export class CallController {
   private noMicTimer: ReturnType<typeof setTimeout> | undefined;
   /** Cuộc gọi mà máy này đã báo đo đạc "nghe được tiếng bên kia" (mỗi cuộc một lần). */
   private remoteAudioCallId: string | null = null;
+  /** Tiếng thật của người kia (cuộc 1-1): "Đang chờ tiếng…" / đếm giờ / chưa có micro sau 10 giây. */
+  private readonly peerAudio = new PeerAudioTracker();
+  private peerAudioTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly deps: CallDeps) {
     this.now = deps.now ?? Date.now;
@@ -362,6 +371,7 @@ export class CallController {
       quality: 'unknown',
       talkStartedAt: null,
       joinAttempt: 0,
+      peerAudio: null,
     };
   }
 
@@ -719,7 +729,7 @@ export class CallController {
       this.mark(call.callId, 'room_connecting', attempt > 1 ? `lần ${attempt}` : undefined);
       const timeout = JOIN_ATTEMPT_TIMEOUTS_MS[Math.min(attempt - 1, JOIN_ATTEMPT_TIMEOUTS_MS.length - 1)] ?? JOIN_ATTEMPT_TIMEOUTS_MS[0];
       try {
-        await withTimeout(room.connect(token.url, token.token, media), timeout, `quá ${Math.round(timeout / 1000)} giây`);
+        await withTimeout(room.connect(token.url, token.token, media, { watchAudio: this.oneToOne(call) }), timeout, `quá ${Math.round(timeout / 1000)} giây`);
       } catch (error) {
         reason = `room:${errorText(error)}`;
         message = 'Không nối được tới máy chủ cuộc gọi. Kiểm tra mạng rồi gọi lại.';
@@ -1517,6 +1527,13 @@ export class CallController {
       onAudioBlocked: (blocked) => {
         if (live()) this.set({ audioBlocked: blocked });
       },
+      onLocalMic: (event) => {
+        // Đo mở micro chỉ cho cuộc 1-1 (họp/nhóm không đổi).
+        const call = this.snapshotValue.call;
+        if (!live() || !call || !this.oneToOne(call)) return;
+        const { stage, detail } = localMicMark(event);
+        this.mark(call.callId, stage, detail);
+      },
       onDisconnected: (reason) => {
         if (live()) void this.onRoomDisconnected(reason);
       },
@@ -1547,7 +1564,36 @@ export class CallController {
     clearTimeout(this.giveupTimer);
     this.giveupTimer = undefined;
     this.connectingSince = null;
-    this.set({ talkStartedAt: null });
+    this.peerAudio.reset();
+    clearTimeout(this.peerAudioTimer);
+    this.peerAudioTimer = undefined;
+    this.set({ talkStartedAt: null, peerAudio: null });
+  }
+
+  /**
+   * Tiếng thật của người kia trong cuộc 1-1 (để giao diện thôi "Đang chờ tiếng…" và đếm giờ) và các mốc `remote_mic` / `audio_heard`. Không đụng
+   * {@link talkStartedAt} (máy chủ, hẹn bỏ cuộc, thời lượng vẫn như cũ). Họp / gọi nhóm: `null`, không đo.
+   */
+  private notePeerAudio(participants: readonly CallParticipantView[]): void {
+    const s = this.snapshotValue;
+    const call = s.call;
+    if (!call || s.phase !== 'in-call' || !this.oneToOne(call)) {
+      clearTimeout(this.peerAudioTimer);
+      this.peerAudioTimer = undefined;
+      if (s.peerAudio !== null) this.set({ peerAudio: null });
+      return;
+    }
+    const update = this.peerAudio.update(participants, this.now());
+    for (const mark of update.marks) this.mark(call.callId, mark.stage, mark.detail);
+    if (!samePeerAudio(s.peerAudio, update.peerAudio)) this.set({ peerAudio: update.peerAudio });
+    clearTimeout(this.peerAudioTimer);
+    this.peerAudioTimer = undefined;
+    if (update.recheckInMs !== null) {
+      this.peerAudioTimer = setTimeout(() => {
+        this.peerAudioTimer = undefined;
+        this.syncRoom();
+      }, update.recheckInMs + 50);
+    }
   }
 
   /**
@@ -1566,7 +1612,7 @@ export class CallController {
     // máy mới biết tiếng có thông hai chiều không.
     if (heard && this.remoteAudioCallId !== call.callId) {
       this.remoteAudioCallId = call.callId;
-      this.mark(call.callId, 'remote_audio');
+      this.mark(call.callId, 'remote_audio', 'heard');
     }
     if (s.talkStartedAt !== null || remotes.length === 0) return;
     const legacy = remotes.some((participant) => participant.audioPublished === undefined && participant.audioReceived === undefined);
@@ -1618,6 +1664,7 @@ export class CallController {
     // Có tiếng chưa (để thôi "Đang kết nối…" và bắt đầu đếm giờ), theo máy này và theo máy chủ.
     this.noteServerConnected(this.snapshotValue.call);
     this.noteRemoteMedia(participants);
+    this.notePeerAudio(participants);
     this.updateConnecting();
     // Người đã ra khỏi phòng thì thôi tính là đang ghi âm.
     const present = new Set(this.snapshotValue.participants.map((participant) => participant.identity));
@@ -1776,11 +1823,14 @@ export class CallController {
     this.giveupTimer = undefined;
     clearTimeout(this.noMicTimer);
     this.noMicTimer = undefined;
+    clearTimeout(this.peerAudioTimer);
+    this.peerAudioTimer = undefined;
     this.connectingSince = null;
     this.chatOpen = false;
     // Chat trong cuộc gọi không lưu lịch sử: hết cuộc là mất hết (tin, tệp, URL blob), cuộc sau bắt đầu trống.
     this.clearChat();
-    this.set({ screenOn: false, micOn: false, cameraOn: false, activeSpeakers: [], audioBlocked: false, quality: 'unknown' });
+    this.peerAudio.reset();
+    this.set({ screenOn: false, micOn: false, cameraOn: false, activeSpeakers: [], audioBlocked: false, quality: 'unknown', peerAudio: null });
   }
 
   private rememberToggle(patch: Partial<DevicePrefs>): void {

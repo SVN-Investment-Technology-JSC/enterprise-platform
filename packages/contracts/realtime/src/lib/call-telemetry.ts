@@ -23,7 +23,10 @@ export const CALL_CLIENT_STAGES = [
   'room_connecting',
   /** Đã vào phòng LiveKit. */
   'room_connected',
-  /** Nghe được tiếng (track âm thanh) của người khác lần đầu. */
+  /**
+   * Nghe được tiếng (track âm thanh) của người khác lần đầu (`detail` `heard`), hoặc người kia ở trong phòng mà không phát micro quá vài giây (`detail`
+   * `no_mic`: coi như đã nối, họ vẫn nghe được mình). Máy chủ dùng mốc này làm `connectedAt`.
+   */
   'remote_audio',
   /** Đường tiếng/tín hiệu rớt, đang nối lại. */
   'reconnecting',
@@ -35,6 +38,19 @@ export const CALL_CLIENT_STAGES = [
   'connect_failed',
   /** Máy khách kết thúc cuộc gọi ở phía mình (`detail`: lý do: hangup, failed, lost, remote_ended...). */
   'ended_local',
+  /** Cuộc 1-1: bắt đầu mở micro của mình (lần đầu trong cuộc). */
+  'mic_opening',
+  /** Cuộc 1-1: micro của mình đã phát lên phòng (LiveKit xác nhận publication). `detail`: `ms=<từ mic_opening>`. */
+  'mic_published',
+  /** Cuộc 1-1: mở hoặc phát micro hỏng. `detail`: lý do ngắn `permission` | `busy` | `timeout` | `other` (không chứa nội dung lỗi gốc). */
+  'mic_failed',
+  /** Cuộc 1-1: lần đầu thấy micro của người kia đã phát và mình đã đăng ký nhận. `detail`: `ms=<từ lúc người đó vào phòng>` nếu biết. */
+  'remote_mic',
+  /**
+   * Cuộc 1-1: lần đầu THỰC SỰ nhận được tiếng người kia (track âm thanh từ xa đã đăng ký, không tắt tiếng, đã có gói tiếng). Khác `remote_audio`: mốc đó
+   * có thể ghi theo nhánh "người kia không có micro" (`detail` `no_mic`), mốc này thì chỉ khi tiếng đã thật sự về tới máy.
+   */
+  'audio_heard',
 ] as const;
 export type CallClientStage = (typeof CALL_CLIENT_STAGES)[number];
 

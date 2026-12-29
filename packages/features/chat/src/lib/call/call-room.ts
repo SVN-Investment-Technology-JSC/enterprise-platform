@@ -30,6 +30,35 @@ export interface CallParticipantView {
   readonly audioPublished?: boolean;
   /** Đã nhận được luồng tiếng của người này về máy mình (chỉ người khác): tiếng đã thông. Vắng ở phòng giả cũ. */
   readonly audioReceived?: boolean;
+  /**
+   * Đã THỰC SỰ có tiếng của người này về máy mình (chỉ người khác): luồng tiếng đã đăng ký, không tắt tiếng, đã nhận được gói tiếng. Chỉ đo khi vào phòng
+   * với {@link JoinOptions.watchAudio} (cuộc 1-1); vắng = không đo.
+   */
+  readonly audioHeard?: boolean;
+}
+
+/** Diễn biến mở micro của mình trong một phòng (để đo đạc: mở micro mất bao lâu, hỏng vì sao). */
+export type LocalMicEvent =
+  | { readonly stage: 'opening' }
+  /** LiveKit đã xác nhận phát micro; `ms` tính từ lúc bắt đầu mở. */
+  | { readonly stage: 'published'; readonly ms: number }
+  /** Mở/phát micro hỏng; lý do đã quy về nhóm ngắn, không mang nội dung lỗi gốc. */
+  | { readonly stage: 'failed'; readonly reason: LocalMicFailure };
+export type LocalMicFailure = 'permission' | 'busy' | 'timeout' | 'other';
+
+/** Quy lỗi mở micro về nhóm ngắn để đo đạc (không gửi nội dung lỗi gốc). */
+export function micFailureOf(error: unknown): LocalMicFailure {
+  const name = String((error as { name?: unknown } | null)?.name ?? '');
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') return 'permission';
+  if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') return 'busy';
+  if (name === 'TimeoutError' || /timeout|timed out/i.test(String((error as { message?: unknown } | null)?.message ?? ''))) return 'timeout';
+  return 'other';
+}
+
+/** Tuỳ chọn khi vào phòng. */
+export interface JoinOptions {
+  /** Đo lúc thật sự có tiếng của người khác ({@link CallParticipantView.audioHeard}). Chỉ cuộc 1-1 bật; họp/nhóm không đo. */
+  readonly watchAudio?: boolean;
 }
 
 export interface AttachableTrack {
@@ -74,6 +103,8 @@ export interface CallRoomHandlers {
    * `true` = đang không nghe được gì cho tới khi người dùng bấm vào trang; giao diện phải hiện nút "Bật âm thanh" (gọi {@link CallRoom.startAudio}).
    */
   readonly onAudioBlocked?: (blocked: boolean) => void;
+  /** Diễn biến mở micro của mình (lần đầu trong phòng): đo đạc. Tuỳ chọn. */
+  readonly onLocalMic?: (event: LocalMicEvent) => void;
 }
 
 export interface JoinMedia {
@@ -85,7 +116,7 @@ export interface JoinMedia {
 }
 
 export interface CallRoom {
-  connect(url: string, token: string, media: JoinMedia): Promise<void>;
+  connect(url: string, token: string, media: JoinMedia, options?: JoinOptions): Promise<void>;
   disconnect(): void;
   setMic(on: boolean, deviceId?: string): Promise<void>;
   setCamera(on: boolean, deviceId?: string): Promise<void>;
@@ -127,12 +158,12 @@ class LazyCallRoom implements CallRoom {
 
   constructor(private readonly handlers: CallRoomHandlers) {}
 
-  async connect(url: string, token: string, media: JoinMedia): Promise<void> {
+  async connect(url: string, token: string, media: JoinMedia, options?: JoinOptions): Promise<void> {
     const { createRealLiveKitRoom } = await loadLiveKit();
     if (this.closed) throw new Error('Phòng cuộc gọi đã đóng.');
     const real = createRealLiveKitRoom(this.handlers);
     this.real = real;
-    await real.connect(url, token, media);
+    await real.connect(url, token, media, options);
     if (this.closed) {
       // Bị bỏ giữa lúc đang nối: đóng ngay phòng vừa nối xong (không để một kết nối ma nghe/phát tiếng).
       real.disconnect();
