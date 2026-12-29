@@ -76,6 +76,20 @@ describe('schema probe cache', () => {
     expect(await schemaReady(emptyRow.client, 'SELECT 1 FROM information_schema.columns WHERE true')).toBe(true);
   });
 
+  it('reads the aliased column like the old call sites did', async () => {
+    // Câu `AS ok` mà dòng trả về chỉ có `ready` (bản giả cũ): coi như chưa có, đúng như `rows[0]?.ok === true`.
+    const mismatched = fakeClient('alias-1', () => [{ ready: true }]);
+    expect(await schemaReady(mismatched.client, `SELECT to_regclass('hrm_schema.request_time_rules') IS NOT NULL AS ok`)).toBe(false);
+    const counted = fakeClient('alias-2', () => [{ ready: false }]);
+    expect(
+      await schemaReady(counted.client, `SELECT count(*) = 4 AS ready FROM information_schema.columns WHERE table_name = 'settings'`),
+    ).toBe(false);
+    const quoted = fakeClient('alias-3', () => [{ exists: true }]);
+    expect(await schemaReady(quoted.client, `SELECT to_regclass('hrm_schema.employee_profiles') IS NOT NULL AS "exists"`)).toBe(true);
+    const cast = fakeClient('alias-4', () => [{ ok: 1 }]);
+    expect(await schemaReady(cast.client, `SELECT CAST(to_regclass('x') AS text) IS NOT NULL AS ok`)).toBe(true);
+  });
+
   it('calls query exactly like the old call sites (no second argument without parameters)', async () => {
     const query = jest.fn(async () => ({ rows: [{ ok: true }] }));
     await schemaReady({ query }, 'SELECT true AS ok');

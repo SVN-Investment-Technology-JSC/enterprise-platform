@@ -100,16 +100,19 @@ export async function rememberSchemaFact<T>(
   return running;
 }
 
+/** Bí danh cột kết quả (`... AS ok`, `AS "exists"`); bỏ qua `CAST(x AS kiểu)`. Lấy bí danh cuối cùng của câu. */
+const ALIAS = /\bAS\s+"?([A-Za-z_][A-Za-z0-9_]*)"?(?!\s*\))/gi;
+
 /**
- * Giá trị cột đầu của dòng đầu có "đúng" không (true, 1, chuỗi khác rỗng); không có dòng là sai, có dòng mà không có cột
- * (kiểu `SELECT 1 ...` ở bản giả) là đúng.
+ * Đọc kết quả câu kiểm tra theo đúng cách các nơi gọi cũ đọc: câu có bí danh cột (`AS ok`) thì đọc cột đó (true, số khác 0,
+ * chuỗi khác rỗng là "có"); câu không có bí danh (`SELECT 1 FROM information_schema.columns WHERE ...`) thì có dòng là "có".
  */
-function firstValueTruthy(rows: unknown[]): boolean {
+function readProbe(sql: string, rows: unknown[]): boolean {
+  const aliases = [...sql.matchAll(ALIAS)].map((match) => match[1]);
+  if (aliases.length === 0) return rows.length > 0;
   const row = rows[0];
   if (!row || typeof row !== 'object') return false;
-  const values = Object.values(row as Record<string, unknown>);
-  if (values.length === 0) return true;
-  const value = values[0];
+  const value = (row as Record<string, unknown>)[aliases[aliases.length - 1]];
   return value !== null && value !== undefined && value !== false && value !== 0 && value !== '0' && value !== '';
 }
 
@@ -120,12 +123,13 @@ function run(db: SchemaProbeQueryable, sql: string, values?: readonly unknown[])
 
 /**
  * Chạy một câu kiểm tra catalog trả về một giá trị (`SELECT to_regclass('x') IS NOT NULL AS ok`,
- * `SELECT EXISTS (SELECT 1 FROM information_schema.columns ...)`, `SELECT 1 FROM information_schema.columns ...`,
- * `SELECT to_regclass('x')::text`) và nhớ kết quả như {@link rememberSchemaFact}. Khoá là chính câu SQL và tham số.
+ * `SELECT EXISTS (SELECT 1 FROM information_schema.columns ...) AS ready`, `SELECT 1 FROM information_schema.columns ...`,
+ * `SELECT to_regclass('x')::text AS relation`) và nhớ kết quả như {@link rememberSchemaFact}. Khoá là chính câu SQL và
+ * tham số. Cách đọc kết quả xem `readProbe`.
  */
 export function schemaReady(db: SchemaProbeQueryable, sql: string, values?: readonly unknown[]): Promise<boolean> {
   const key = values?.length ? `${sql}\u0000${JSON.stringify(values)}` : sql;
-  return rememberSchemaFact(db, key, async () => firstValueTruthy((await run(db, sql, values)).rows));
+  return rememberSchemaFact(db, key, async () => readProbe(sql, (await run(db, sql, values)).rows));
 }
 
 /** Như {@link schemaReady}, cho câu kiểm nhiều cột cùng lúc: nhớ mãi khi mọi cột đều đúng, chưa đủ thì hỏi lại sau TTL. */
