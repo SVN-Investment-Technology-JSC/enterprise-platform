@@ -21,7 +21,7 @@ import { RealtimeCallsController } from './realtime-calls.controller';
 import { RealtimeMeetingGuestController } from './realtime-meeting-guest.controller';
 import { HttpMeetingGuestDirectory, MeetingGuestTokens, meetingGuestSecret } from './realtime-meeting-guests';
 import { CustomerTokens } from '@enterprise-platform/platform-connect/tokens';
-import { HttpConnectDirectory, RealtimeConnect } from './realtime-connect';
+import { HttpConnectDirectory, memoConnectRecipients, RealtimeConnect } from './realtime-connect';
 import { RealtimeConnectCallsController } from './realtime-connect-calls.controller';
 import { RealtimeConnectPartnerCallsController } from './realtime-connect-partner-calls.controller';
 import { HttpCoreChatTypingClient, RealtimeCoreChatTyping } from './realtime-core-chat-typing';
@@ -53,6 +53,24 @@ import {
   REALTIME_STORE_REGISTRY,
   REALTIME_TENANT_POOLS,
 } from './realtime-tokens';
+
+/**
+ * Nhân viên được báo một tin ERP Connect (cùng luật với thông báo đẩy điện thoại): một bộ nhớ tạm cho cả tiến trình, dùng chung giữa trợ lý máy tính và tín hiệu
+ * `alert` của web (mỗi tin chỉ truy vấn một lần).
+ */
+let connectRecipientsMemo: ((tenantId: string, payload: unknown) => Promise<readonly string[]>) | undefined;
+function connectRecipientsFor(stores: Pick<PostgresRealtimeStoreRegistry, 'poolFor'>): (tenantId: string, payload: unknown) => Promise<readonly string[]> {
+  connectRecipientsMemo ??= memoConnectRecipients(async (tenantId, payload) => {
+    const message = parseConnectMessage(payload);
+    if (!message) return [];
+    const pool = await stores.poolFor(tenantId);
+    // Tenant chưa bật Connect (chưa có bảng) thì không ai.
+    const ready = await pool.query<{ relation: string | null }>(`SELECT to_regclass('connect_schema.conversation_prefs')::text AS relation`);
+    if (!ready.rows[0]?.relation) return [];
+    return connectStaffPushRecipients(pool, message);
+  });
+  return connectRecipientsMemo;
+}
 
 /** Bộ phát sự kiện cuộc gọi lên RabbitMQ dùng chung cho push (có thể tắt) và thẻ cuộc gọi. */
 function callEvents(env: NodeJS.ProcessEnv): { push: RabbitCallPush; ended: RabbitCallPush; connectEvents: RabbitCallPush['connect'] } {
@@ -327,15 +345,7 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
                 return 'Đồng nghiệp';
               }
             },
-            connectRecipients: async (tenantId, payload) => {
-              const message = parseConnectMessage(payload);
-              if (!message) return [];
-              const pool = await stores.poolFor(tenantId);
-              // Tenant chưa bật Connect (chưa có bảng) thì không ai.
-              const ready = await pool.query<{ relation: string | null }>(`SELECT to_regclass('connect_schema.conversation_prefs')::text AS relation`);
-              if (!ready.rows[0]?.relation) return [];
-              return connectStaffPushRecipients(pool, message);
-            },
+            connectRecipients: connectRecipientsFor(stores),
             projectAdmins: async (tenantId) => {
               const pool = await stores.poolFor(tenantId);
               const result = await pool.query<{ id: string }>(PROJECT_ADMINS_SQL, [WORKSPACE_PROJECT_ADMIN_PERMISSION]);
@@ -382,6 +392,8 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
           },
           assistant,
           (tenantId, conversationId) => audience.forConversation(tenantId, conversationId),
+          // Người được báo tin (cùng luật thông báo đẩy): tín hiệu tới họ mang `alert`; cùng bộ nhớ tạm với trợ lý nên mỗi tin chỉ tính một lần.
+          connectRecipientsFor(stores),
         );
       },
     },

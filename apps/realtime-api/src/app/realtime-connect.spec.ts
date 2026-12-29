@@ -2,7 +2,7 @@ import { CustomerTokens } from '@enterprise-platform/platform-connect/tokens';
 import type { Socket } from 'socket.io';
 import { parseRealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import { RealtimeDeliveryHandler } from './realtime-delivery';
-import { CONNECT_PARTNER_SOCKETS_ROOM, HttpConnectDirectory, RealtimeConnect, connectCustomerRoom, connectPartnerCallRoom, connectDeliveries, parsePartnerRooms } from './realtime-connect';
+import { CONNECT_PARTNER_SOCKETS_ROOM, HttpConnectDirectory, RealtimeConnect, connectCustomerRoom, connectPartnerCallRoom, connectDeliveries, memoConnectRecipients, parsePartnerRooms } from './realtime-connect';
 import { RealtimeGateway, RealtimeOriginPolicy, sessionRoom, tenantRoom, userRoom } from './realtime.gateway';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
@@ -352,6 +352,56 @@ describe('ERP Connect: giao sự kiện outbox', () => {
     expect(first).toMatchObject({ event: 'connect.staff.changed', userId: STAFF, data: { conversationId: 'conv-1', messageId: 'm', change: 'message', actorType: 'customer', actorId: ACCOUNT, preview: { excerpt: 'Chào shop', senderType: 'customer', mentionsMe: false } } });
     expect(second.data.preview.mentionsMe).toBe(true);
     for (const envelope of [first, second]) expect(() => parseRealtimeEventEnvelope(envelope)).not.toThrow();
+  });
+
+  it('@all trong tin: mọi nhân viên nhận đều có `mentionsMe` (cùng luật đếm @ của máy chủ và chat nội bộ)', async () => {
+    const gateway = { emitUserEvent: jest.fn(), emitRoomEvent: jest.fn(), disconnectSession: jest.fn() };
+    const handler = new RealtimeDeliveryHandler(gateway as never, async (_tenant, op) => op(), undefined, async () => [STAFF, STAFF_B]);
+    await handler.handle(event('connect.message.sent', { conversationId: 'g', messageId: 'm', senderType: 'customer', senderId: ACCOUNT, excerpt: '@all họp nhé', mentionedIds: ['00000000-0000-0000-0000-000000000000'], customerRecipientIds: [] }));
+    expect(gateway.emitRoomEvent.mock.calls.map(([, envelope]) => envelope.data.preview.mentionsMe)).toEqual([true, true]);
+  });
+
+  it('người được báo tin (cùng luật thông báo đẩy) có `alert` trong tín hiệu: `message` cho tin, `call` cho thẻ cuộc gọi nhỡ; người chỉ thấy (không được báo) thì không; người ngoài người thấy không bao giờ nhận', async () => {
+    const gateway = { emitUserEvent: jest.fn(), emitRoomEvent: jest.fn(), disconnectSession: jest.fn() };
+    const alerted = jest.fn(async () => [STAFF_B, OUTSIDER]);
+    const handler = new RealtimeDeliveryHandler(gateway as never, async (_tenant, op) => op(), undefined, async () => [STAFF, STAFF_B], alerted);
+    const payload = { conversationId: 'conv-1', messageId: 'm', senderType: 'customer', senderId: ACCOUNT, excerpt: 'Chào shop', customerRecipientIds: [] };
+    await handler.handle(event('connect.message.sent', payload));
+    expect(alerted).toHaveBeenCalledWith(TENANT, expect.objectContaining({ messageId: 'm' }));
+    const sent = gateway.emitRoomEvent.mock.calls.map(([room, envelope]) => [room, envelope.data.alert]);
+    expect(sent).toEqual([[userRoom(TENANT, STAFF), undefined], [userRoom(TENANT, STAFF_B), 'message']]);
+    gateway.emitRoomEvent.mockClear();
+    await handler.handle(event('connect.message.sent', { ...payload, messageId: 'c', messageKind: 'call' }));
+    expect(gateway.emitRoomEvent.mock.calls.map(([, envelope]) => envelope.data.alert)).toEqual([undefined, 'call']);
+    // Đổi thành viên, đã đọc: không hỏi người được báo.
+    alerted.mockClear();
+    await handler.handle(event('connect.conversation.changed', { conversationId: 'conv-1', change: 'read', actorType: 'staff', actorId: STAFF, customerRecipientIds: [] }));
+    expect(alerted).not.toHaveBeenCalled();
+    // Lỗi tính người được báo: tín hiệu vẫn đi, không ai có `alert`.
+    gateway.emitRoomEvent.mockClear();
+    const failing = new RealtimeDeliveryHandler(gateway as never, async (_tenant, op) => op(), undefined, async () => [STAFF], async () => { throw new Error('db'); });
+    await failing.handle(event('connect.message.sent', payload));
+    expect(gateway.emitRoomEvent.mock.calls.map(([room, envelope]) => [room, envelope.data.alert])).toEqual([[userRoom(TENANT, STAFF), undefined]]);
+  });
+
+  it('bộ nhớ người được báo: một lần tính cho mỗi tin (tín hiệu và trợ lý dùng chung), lỗi thì tính lại, hết hạn thì tính lại', async () => {
+    let now = 0;
+    const compute = jest.fn(async (_tenant: string, payload: unknown) => {
+      if ((payload as { fail?: boolean }).fail) throw new Error('db');
+      return [STAFF];
+    });
+    const memo = memoConnectRecipients(compute, 1_000, 10, () => now);
+    await expect(memo(TENANT, { messageId: 'm1' })).resolves.toEqual([STAFF]);
+    await memo(TENANT, { messageId: 'm1' });
+    expect(compute).toHaveBeenCalledTimes(1);
+    await memo(OTHER_TENANT, { messageId: 'm1' });
+    expect(compute).toHaveBeenCalledTimes(2);
+    await expect(memo(TENANT, { messageId: 'm2', fail: true })).rejects.toThrow('db');
+    await expect(memo(TENANT, { messageId: 'm2', fail: true })).rejects.toThrow('db');
+    expect(compute).toHaveBeenCalledTimes(4);
+    now = 2_000;
+    await memo(TENANT, { messageId: 'm1' });
+    expect(compute).toHaveBeenCalledTimes(5);
   });
 
   it('tin tự xoá: dòng xem trước dùng chữ thay (không lộ nội dung); thẻ cuộc gọi / tin hệ thống: không có xem trước', () => {

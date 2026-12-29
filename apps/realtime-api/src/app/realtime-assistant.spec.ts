@@ -286,14 +286,17 @@ describe('tin khách (ERP Connect) → trợ lý', () => {
   it('tin khách: loại chat, tiêu đề như thông báo điện thoại, bấm mở đúng hội thoại khách trong khung chat', () => {
     const drafts = draftsFromConnect(event('connect.message.sent', connectPayload()), [U1, U1.toUpperCase()]);
     expect(drafts).toEqual([
-      { userId: U1, notice: { id: 'x:44444444-4444-4444-8444-444444444444', category: 'chat', title: 'Chị Lan · Khách hàng', body: 'Báo giá giúp em', link: `/dashboard#chat/${CONV}`, occurredAt: '2026-12-03T10:00:00.000Z' } },
+      { userId: U1, notice: { id: 'x:44444444-4444-4444-8444-444444444444', category: 'chat', title: 'Chị Lan · Khách hàng', body: 'Báo giá giúp em', link: `/dashboard#chat/khach/${CONV}`, occurredAt: '2026-12-03T10:00:00.000Z' } },
     ]);
   });
 
-  it('khách gọi nhỡ: "Cuộc gọi nhỡ từ <khách>"; tin nhân viên / hệ thống: không báo', () => {
+  it('khách gọi nhỡ: "Cuộc gọi nhỡ từ <khách>"; tin nhân viên trong 1-1 / hệ thống: không báo; tin đồng nghiệp trong NHÓM khách: báo thành viên (như nhóm nội bộ), không báo chính người gửi', () => {
     expect(draftsFromConnect(event('connect.message.sent', connectPayload({ messageKind: 'call', excerpt: '' })), [U1])[0]?.notice.title).toBe('Cuộc gọi nhỡ từ Chị Lan');
     expect(draftsFromConnect(event('connect.message.sent', connectPayload({ senderType: 'staff' })), [U1])).toEqual([]);
     expect(draftsFromConnect(event('connect.message.sent', connectPayload({ senderType: 'system' })), [U1])).toEqual([]);
+    const group = draftsFromConnect(event('connect.message.sent', connectPayload({ senderType: 'staff', senderId: U2, senderName: 'Anh Minh', conversationKind: 'group', conversationTitle: 'Nhóm Dự án A' })), [U1, U2]);
+    expect(group.map((d) => d.userId)).toEqual([U1]);
+    expect(group[0].notice).toMatchObject({ title: 'Anh Minh · Nhóm Dự án A', body: 'Báo giá giúp em', link: `/dashboard#chat/khach/${CONV}` });
   });
 
   it('giao: chỉ hỏi người nhận khi là tin khách; người có máy được báo, không lặp khi sự kiện giao lại; thiếu cổng người nhận thì im', async () => {

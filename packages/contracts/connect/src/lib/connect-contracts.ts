@@ -142,6 +142,12 @@ export interface ConnectSignal {
   readonly actorId: string | null;
   /** Chỉ ở tín hiệu tin mới tới NHÂN VIÊN thấy được hội thoại: đủ để cập nhật dòng danh sách tại chỗ. Vắng (tin hệ thống, thẻ cuộc gọi...) = tải lại. */
   readonly preview?: ConnectSignalPreview;
+  /**
+   * Chỉ ở tín hiệu tin mới tới NHÂN VIÊN: người nhận tín hiệu này ĐƯỢC BÁO tin đó (cùng người nhận với thông báo đẩy: phụ trách, thành viên, được giao, Hộp thư chung khi
+   * chưa ai nhận, người đã đổ chuông; bỏ người tắt thông báo trừ khi được @nhắc). `call` = thẻ cuộc gọi nhỡ. Web dùng để báo cả tin không làm tăng số "Của tôi"
+   * (hội thoại ở "Chờ nhận", cuộc gọi nhỡ). Vắng = không báo (hoặc máy chủ cũ).
+   */
+  readonly alert?: 'message' | 'call';
 }
 
 /** Dòng xem trước của tin mới trong tín hiệu tới nhân viên (cùng chữ với cột xem trước của hội thoại). */

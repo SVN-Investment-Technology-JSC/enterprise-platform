@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { CustomerTokens, customerTokenFrom, type CustomerAccessClaims } from '@enterprise-platform/platform-connect/tokens';
 import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_PARTNER_CALL_EVENT, CONNECT_PRESENCE_EVENT, CONNECT_STAFF_SIGNAL_EVENT, CONNECT_TYPING_EVENT, type ConnectPartnerCallSignal, type ConnectPresenceSignal, type ConnectSignal, type ConnectSignalPreview, type ConnectTypingSignal } from '@enterprise-platform/contracts-connect';
 import { REALTIME_TENANT_BROADCAST_USER_ID, type RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
+import { CHAT_MENTION_ALL_ID } from '@enterprise-platform/contracts-chat';
 import type { ConnectCallAddCheck, ConnectCallDirectory, ConnectCallTarget, ConnectMeetingAccess } from './realtime-call-ports';
 import type { RealtimePresence } from './realtime-presence';
 import { readCookie } from './realtime-runtime';
@@ -361,6 +362,8 @@ export interface ConnectDeliveries {
   readonly extraStaff: readonly string[];
   /** Người được @nhắc trong tin (để đánh dấu `preview.mentionsMe` theo từng người). */
   readonly mentioned: readonly string[];
+  /** Tin mới (`connect.message.sent`): loại báo cho người được báo (`ConnectSignal.alert`); thay đổi khác: null. */
+  readonly alert: 'message' | 'call' | null;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -373,7 +376,7 @@ const uuids = (value: unknown): string[] => strings(value).filter((id) => UUID_R
 export function connectDeliveries(event: { id: string; type: string; tenantId: string; occurredAt: string; payload: unknown }): ConnectDeliveries {
   const payload = (typeof event.payload === 'object' && event.payload !== null ? event.payload : {}) as Record<string, unknown>;
   const conversationId = typeof payload.conversationId === 'string' ? payload.conversationId : null;
-  if (!conversationId) return { customers: [], staff: null, staffSignal: null, extraStaff: [], mentioned: [] };
+  if (!conversationId) return { customers: [], staff: null, staffSignal: null, extraStaff: [], mentioned: [], alert: null };
   const isMessage = event.type === 'connect.message.sent';
   const change = isMessage ? 'message' : typeof payload.change === 'string' && CHANGES.has(payload.change) ? (payload.change as ConnectSignal['change']) : 'conversation';
   const actorType = isMessage ? payload.senderType : payload.actorType;
@@ -412,22 +415,37 @@ export function connectDeliveries(event: { id: string; type: string; tenantId: s
     staffSignal,
     extraStaff: previousOwner,
     mentioned: isMessage ? uuids(payload.mentionedIds) : [],
+    alert: isMessage ? (payload.messageKind === 'call' ? 'call' : 'message') : null,
   };
 }
 
-/** Bao thư `connect.staff.changed` KÈM mã hội thoại cho từng nhân viên thấy được hội thoại (phòng riêng `tenant:<id>:user:<id>`). */
-export function staffSignalEnvelopes(event: { id: string; tenantId: string; occurredAt: string }, signal: ConnectSignal, userIds: readonly string[], mentioned: readonly string[] = []): RealtimeEventEnvelope<ConnectSignal>[] {
+/**
+ * Bao thư `connect.staff.changed` KÈM mã hội thoại cho từng nhân viên thấy được hội thoại (phòng riêng `tenant:<id>:user:<id>`). `mentionsMe` theo từng người (`@all`
+ * nhắc cả nhóm, như chat nội bộ); người trong `alert.userIds` (được báo tin này, cùng người nhận thông báo đẩy) có thêm `alert`.
+ */
+export function staffSignalEnvelopes(
+  event: { id: string; tenantId: string; occurredAt: string },
+  signal: ConnectSignal,
+  userIds: readonly string[],
+  mentioned: readonly string[] = [],
+  alert: { readonly kind: 'message' | 'call'; readonly userIds: readonly string[] } | null = null,
+): RealtimeEventEnvelope<ConnectSignal>[] {
   const mentions = new Set(mentioned.map((id) => id.toLowerCase()));
-  return [...new Set(userIds.map((id) => id.toLowerCase()))].map((userId) => ({
-    id: `${event.id}:staff:${userId}`,
-    event: CONNECT_STAFF_SIGNAL_EVENT,
-    version: 1,
-    tenantId: event.tenantId,
-    userId,
-    sequence: 1,
-    occurredAt: event.occurredAt,
-    data: signal.preview ? { ...signal, preview: { ...signal.preview, mentionsMe: mentions.has(userId) } } : signal,
-  }));
+  const everyone = mentions.has(CHAT_MENTION_ALL_ID);
+  const alerted = new Set((alert?.userIds ?? []).map((id) => id.toLowerCase()));
+  return [...new Set([...userIds, ...alerted].map((id) => id.toLowerCase()))].map((userId) => {
+    const base = signal.preview ? { ...signal, preview: { ...signal.preview, mentionsMe: everyone || mentions.has(userId) } } : signal;
+    return {
+      id: `${event.id}:staff:${userId}`,
+      event: CONNECT_STAFF_SIGNAL_EVENT,
+      version: 1,
+      tenantId: event.tenantId,
+      userId,
+      sequence: 1,
+      occurredAt: event.occurredAt,
+      data: alert && alerted.has(userId) ? { ...base, alert: alert.kind } : base,
+    };
+  });
 }
 
 /** Thay đổi cấu trúc (thành viên, phụ trách, trạng thái...): người vừa MẤT quyền thấy cũng cần tín hiệu để danh sách của họ bỏ dòng đó. */
@@ -483,4 +501,32 @@ export function connectTenantOfSpace(space: string): string | null {
 /** Tín hiệu "khách vào/rời mạng" tới MỘT nhân viên (phòng cá nhân). Chỉ mã khách và thời điểm, không tên hay nội dung. */
 export function presenceEnvelope(tenantId: string, staffUserId: string, signal: ConnectPresenceSignal, occurredAt: string): RealtimeEventEnvelope {
   return { id: randomUUID(), event: CONNECT_PRESENCE_EVENT as RealtimeEventEnvelope['event'], version: 1, tenantId, userId: staffUserId, sequence: 1, occurredAt, data: signal };
+}
+
+/**
+ * Nhớ tạm người được báo của MỘT tin Connect (theo tenant + mã tin) để bộ giao tín hiệu (`alert`) và trợ lý máy tính dùng chung một lần tính (mỗi lần là vài truy vấn
+ * DB). Lỗi không được nhớ (lần sau tính lại). Gói không có mã tin thì luôn tính.
+ */
+export function memoConnectRecipients(
+  compute: (tenantId: string, payload: unknown) => Promise<readonly string[]>,
+  ttlMs = 60_000,
+  max = 500,
+  now: () => number = Date.now,
+): (tenantId: string, payload: unknown) => Promise<readonly string[]> {
+  const entries = new Map<string, { readonly at: number; readonly value: Promise<readonly string[]> }>();
+  return (tenantId, payload) => {
+    const messageId = (payload as { messageId?: unknown } | null)?.messageId;
+    if (typeof messageId !== 'string' || !messageId) return compute(tenantId, payload);
+    const key = `${tenantId}:${messageId}`;
+    const cached = entries.get(key);
+    if (cached && now() - cached.at < ttlMs) return cached.value;
+    if (entries.size >= max) {
+      for (const [entryKey, entry] of entries) if (now() - entry.at >= ttlMs) entries.delete(entryKey);
+      if (entries.size >= max) entries.delete(entries.keys().next().value as string);
+    }
+    const value = compute(tenantId, payload);
+    value.catch(() => entries.delete(key));
+    entries.set(key, { at: now(), value });
+    return value;
+  };
 }

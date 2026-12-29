@@ -59,6 +59,11 @@ export class RealtimeDeliveryHandler {
      * những người này; vắng / lỗi / null thì quay về bản không mã tới cả công ty như cũ.
      */
     private readonly connectAudience?: (tenantId: string, conversationId: string) => Promise<readonly string[] | null>,
+    /**
+     * ERP Connect: nhân viên ĐƯỢC BÁO một tin (`connect.message.sent`, cùng người nhận với thông báo đẩy). Có thì tín hiệu tới họ mang `alert` để web báo cả tin
+     * không làm tăng số "Của tôi" (Chờ nhận, cuộc gọi nhỡ). Lỗi: không ai có `alert` (tín hiệu vẫn đi như thường).
+     */
+    private readonly connectAlerted?: (tenantId: string, payload: unknown) => Promise<readonly string[]>,
     private readonly audienceMemory = new ConnectAudienceMemory(),
   ) {}
 
@@ -80,7 +85,18 @@ export class RealtimeDeliveryHandler {
     const previous = this.audienceMemory.swap(event.tenantId, signal.conversationId, audience);
     // Tin mới, đã đọc: chỉ người đang thấy. Đổi thành viên/phụ trách: thêm người thấy ở lần trước (họ đã biết mã) để danh sách của họ bỏ dòng.
     const recipients = [...audience, ...deliveries.extraStaff, ...(structural ? (previous ?? []) : [])];
-    await forEachBounded(staffSignalEnvelopes(event, signal, recipients, deliveries.mentioned), FANOUT_CONCURRENCY, (envelope) =>
+    let alerted: readonly string[] = [];
+    if (deliveries.alert && this.connectAlerted) {
+      try {
+        // Chỉ người vừa thấy được hội thoại (người được báo luôn nằm trong số đó; lệch dữ liệu thì không lộ mã hội thoại cho ai khác).
+        const seen = new Set(audience.map((id) => id.toLowerCase()));
+        alerted = (await this.connectAlerted(event.tenantId, event.payload)).filter((id) => seen.has(id.toLowerCase()));
+      } catch {
+        alerted = [];
+      }
+    }
+    const alert = deliveries.alert && alerted.length > 0 ? { kind: deliveries.alert, userIds: alerted } : null;
+    await forEachBounded(staffSignalEnvelopes(event, signal, recipients, deliveries.mentioned, alert), FANOUT_CONCURRENCY, (envelope) =>
       this.gateway.emitRoomEvent(userRoom(event.tenantId, envelope.userId), envelope),
     );
     // Chưa biết ai thấy ở lần trước (tiến trình mới chạy): người vừa mất quyền chỉ còn bản không mã của cả công ty để tải lại.
