@@ -951,6 +951,10 @@ export const TENANT_MODULE_MIGRATIONS: Readonly<
       version: '0016-attachment-soft-delete',
       path: 'tenant/procedure/0016-attachment-soft-delete.sql',
     },
+    {
+      version: '0017-runtime-state-version',
+      path: 'tenant/procedure/0017-runtime-state-version.sql',
+    },
   ],
   maintenance: [
     {
