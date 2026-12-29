@@ -176,49 +176,59 @@ export function ConnectChatListLoader({ onItems, onView, version, meId }: {
 }) {
   const seq = useRef(0);
   const filter = useCustomerFilter();
-  const load = useCallback(async () => {
+  /** Danh sách gần nhất của từng phía: tín hiệu của một phía chỉ tải lại phía đó (tín hiệu khách của công ty mình tới rất dày, không kéo theo các doanh nghiệp khác). */
+  const last = useRef<{ staff: { items: readonly StaffConversation[]; view: readonly StaffConversation[] | null | undefined } | null; partner: readonly PartnerConversation[] | null }>({ staff: null, partner: null });
+  const load = useCallback(async (scope: 'all' | 'staff' | 'partner' = 'all') => {
     const mine = ++seq.current;
     const item = (c: StaffConversation, canManageGroups: boolean) => toChatListItem(isViewing(c.id) ? { ...c, unreadCount: 0, unreadMentionCount: 0 } : c, meId, canManageGroups);
     try {
       const caps = await loadCaps().catch(() => undefined);
       const staffSide = Boolean(caps?.canChat);
       // Hội thoại mình là KHÁCH ở doanh nghiệp khác (tài khoản ERP): lẫn trong danh sách "Của tôi" và "Tất cả"; lỗi thì như chưa có.
+      const loadStaff = scope !== 'partner' || !last.current.staff;
+      const loadPartner = scope !== 'staff' || last.current.partner === null;
       const [result, view, partner] = await Promise.all([
-        staffSide ? staffApi.chatList() : Promise.resolve({ items: [] as StaffConversation[], unreadTotal: 0 }),
-        !staffSide || filter === 'mine' ? Promise.resolve(null) : staffApi.inbox(inboxQuery(filter)).catch(() => undefined),
-        caps?.enabled ? partnerApi.conversations().catch(() => null) : Promise.resolve(null),
+        !loadStaff ? Promise.resolve(null) : staffSide ? staffApi.chatList() : Promise.resolve({ items: [] as StaffConversation[], unreadTotal: 0 }),
+        !loadStaff ? Promise.resolve(null) : !staffSide || filter === 'mine' ? Promise.resolve(null) : staffApi.inbox(inboxQuery(filter)).catch(() => undefined),
+        !loadPartner ? Promise.resolve(null) : caps?.enabled ? partnerApi.conversations().catch(() => null) : Promise.resolve(null),
       ]);
       if (mine !== seq.current) return;
-      const partnerItems = (partner?.items ?? []).map((c) => {
+      if (result) last.current.staff = { items: result.items, view: view === undefined ? undefined : (view?.items ?? null) };
+      if (loadPartner) last.current.partner = partner?.items ?? [];
+      const staffNow = last.current.staff ?? { items: [], view: null };
+      const partnerItems = (last.current.partner ?? []).map((c) => {
         const row = partnerChatListItem(c);
         return isViewing(row.id) ? { ...row, unreadCount: 0, mentionCount: 0 } : row;
       });
       // Hội thoại đang mở trước mắt (khung đang hiện ở đâu đó trên trang) sắp được đánh dấu đã đọc: không bật số đỏ / không báo tin mới cho nó.
-      onItems([...result.items.map((c) => item(c, Boolean(caps?.canManageGroups))), ...partnerItems]);
-      if (view !== undefined) onView?.(view ? [...view.items.map((c) => item(c, Boolean(caps?.canManageGroups))), ...(filter === 'all' ? partnerItems : [])] : null);
+      onItems([...staffNow.items.map((c) => item(c, Boolean(caps?.canManageGroups))), ...partnerItems]);
+      if (filter !== 'mine' && staffNow.view !== undefined) onView?.(staffNow.view ? [...staffNow.view.map((c) => item(c, Boolean(caps?.canManageGroups))), ...(filter === 'all' ? partnerItems : [])] : null);
+      else if (filter === 'mine') onView?.(null);
     } catch {
       /* giữ danh sách cũ */
     }
   }, [filter, meId, onItems, onView]);
   useEffect(() => {
-    void load();
+    void load('all');
   }, [load, version]);
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timers: Partial<Record<'staff' | 'partner', ReturnType<typeof setTimeout>>> = {};
     const off = subscribeRealtime((event) => {
       // `connect.customer.changed`: tín hiệu phía khách của doanh nghiệp khác (socket chung đã vào phòng khách của mình ở đó).
-      if (event.event !== 'connect.staff.changed' && event.event !== CONNECT_CUSTOMER_SIGNAL_EVENT) return;
-      if (timer) clearTimeout(timer);
+      const scope = event.event === 'connect.staff.changed' ? 'staff' : event.event === CONNECT_CUSTOMER_SIGNAL_EVENT ? 'partner' : null;
+      if (!scope) return;
+      const pending = timers[scope];
+      if (pending) clearTimeout(pending);
       // Tín hiệu đi tới mọi nhân viên của công ty: lệch nhịp ngẫu nhiên để không cùng gọi API một lúc.
-      timer = setTimeout(() => void load(), 400 + Math.floor(Math.random() * 900));
+      timers[scope] = setTimeout(() => void load(scope), 400 + Math.floor(Math.random() * 900));
     });
     const poll = setInterval(() => {
-      if (typeof document === 'undefined' || document.visibilityState === 'visible') void load();
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') void load('all');
     }, FALLBACK_MS);
     return () => {
       off();
       clearInterval(poll);
-      if (timer) clearTimeout(timer);
+      for (const timer of Object.values(timers)) if (timer) clearTimeout(timer);
     };
   }, [load]);
   return null;
