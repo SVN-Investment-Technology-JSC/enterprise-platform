@@ -46,7 +46,19 @@ export interface ConnectInviteGroupSettings {
   readonly customerGroupMaxMembers: number;
   /** Sự kiện trong nhóm (màn 22–23). */
   readonly groupEvents: boolean;
+  /** Khách tạo nhóm thấy NGƯỜI PHỤ TRÁCH của mình trong "Phía <DN>" (kể cả khi người đó chưa nhắn) và dùng được "Nhờ <DN> thêm người". Mặc định bật. */
+  readonly customerSeesOwner: boolean;
+  /** "Danh bạ hiển thị cho khách": phòng ban (cả nhánh) và người cụ thể khách tìm và thêm được vào nhóm (kèm chức danh, phòng ban). Mặc định rỗng. */
+  readonly customerDirectory: ConnectCustomerDirectorySetting;
 }
+
+/** Danh bạ hiển thị cho khách (đơn vị = `organization_nodes` loại `unit`, cả nhánh dưới; người = `core_schema.users`). */
+export interface ConnectCustomerDirectorySetting {
+  readonly unitIds: readonly string[];
+  readonly userIds: readonly string[];
+}
+
+export const CONNECT_CUSTOMER_DIRECTORY_MAX = 200;
 
 export const CONNECT_DEFAULT_INVITE_GROUP_SETTINGS: ConnectInviteGroupSettings = {
   customerColleagueInvite: true,
@@ -61,7 +73,18 @@ export const CONNECT_DEFAULT_INVITE_GROUP_SETTINGS: ConnectInviteGroupSettings =
   groupLinkMaxUses: 500,
   customerGroupMaxMembers: 100,
   groupEvents: true,
+  customerSeesOwner: true,
+  customerDirectory: { unitIds: [], userIds: [] },
 };
+
+const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const uuidList = (value: unknown, fallback: readonly string[]): readonly string[] =>
+  Array.isArray(value) ? [...new Set(value.filter((x): x is string => typeof x === 'string' && UUID_TEXT.test(x)).map((x) => x.toLowerCase()))].slice(0, CONNECT_CUSTOMER_DIRECTORY_MAX) : fallback;
+
+function directoryOf(value: unknown, base: ConnectCustomerDirectorySetting): ConnectCustomerDirectorySetting {
+  const raw = (typeof value === 'object' && value !== null ? value : {}) as Record<string, unknown>;
+  return { unitIds: uuidList(raw.unitIds, base.unitIds), userIds: uuidList(raw.userIds, base.userIds) };
+}
 
 const clampInt = (value: unknown, min: number, max: number, fallback: number): number => {
   const n = Math.floor(Number(value));
@@ -87,6 +110,8 @@ export function normalizeInviteGroupSettings(input: unknown, base: ConnectInvite
     groupLinkDefaultUses: Math.min(clampInt(raw.groupLinkDefaultUses, 1, 100_000, base.groupLinkDefaultUses), groupMaxUses),
     customerGroupMaxMembers: clampInt(raw.customerGroupMaxMembers, 2, 1000, base.customerGroupMaxMembers),
     groupEvents: bool(raw.groupEvents, base.groupEvents),
+    customerSeesOwner: bool(raw.customerSeesOwner, base.customerSeesOwner ?? true),
+    customerDirectory: directoryOf(raw.customerDirectory, base.customerDirectory ?? { unitIds: [], userIds: [] }),
   };
 }
 
@@ -237,10 +262,31 @@ export interface CustomerGroupOptions {
   readonly reason: string | null;
   readonly tenantName: string;
   readonly companyName: string | null;
+  /** Nhân viên khách đang trao đổi cùng (đã nhắn với khách / cùng nhóm). */
   readonly staff: ReadonlyArray<{ readonly id: string; readonly displayName: string }>;
   readonly colleagues: readonly ConnectColleague[];
   readonly maxMembers: number;
   readonly canInvite: boolean;
+  /** Người phụ trách của khách (công ty bật `customerSeesOwner`); null = không có / không hiện. Máy chủ cũ: vắng. */
+  readonly owner?: ConnectDirectoryPerson | null;
+  /** Danh bạ hiển thị cho khách (theo cài đặt công ty), đã bỏ người trùng `staff`/`owner`. Máy chủ cũ: vắng. */
+  readonly directory?: readonly ConnectDirectoryPerson[];
+  /** Có nút "Nhờ <DN> thêm người" (tạo nhóm với người phụ trách, người phụ trách nhận yêu cầu). */
+  readonly canAskOwner?: boolean;
+}
+
+/** Một nhân viên khách thấy được khi tạo nhóm: tên, chức danh, phòng ban (không email, không số điện thoại). */
+export interface ConnectDirectoryPerson {
+  readonly id: string;
+  readonly displayName: string;
+  readonly jobTitle: string | null;
+  readonly unitName: string | null;
+}
+
+/** GET `invite-group-settings/directory-options` (chỉ quản trị): phòng ban và nhân viên để chọn "Danh bạ hiển thị cho khách". */
+export interface ConnectDirectoryOptions {
+  readonly units: ReadonlyArray<{ readonly id: string; readonly name: string; readonly parentId: string | null }>;
+  readonly people: readonly ConnectDirectoryPerson[];
 }
 
 /** POST `groups` (khách). `crmOrderId`: đơn hàng của CHÍNH công ty khách (máy chủ kiểm); chọn bằng `CustomerOrderPicker` (phần W4). */
@@ -253,6 +299,8 @@ export interface CreateCustomerGroupBody {
   readonly hideHistoryForNew?: boolean;
   /** "lưu trữ khi đóng đơn" (chỉ khi gắn đơn). */
   readonly archiveOnOrderClose?: boolean;
+  /** "Nhờ <DN> thêm người": thêm người phụ trách của khách vào nhóm và báo người đó tự thêm người phù hợp (cần `canAskOwner`). */
+  readonly askOwner?: boolean;
 }
 
 /* ------------------------------------ Nhóm: thông tin thêm, link, cây ------------------------------------ */
@@ -488,7 +536,7 @@ export function eventReminderLabel(minutes: readonly number[]): string | null {
  * báo cáo spam, nhắc sự kiện. Người nhận tính sẵn (`recipientUserIds`) hoặc theo quyền (`recipientPermissions`).
  */
 export const CONNECT_STAFF_NOTICE_EVENT = 'connect.staff.notice';
-export type ConnectStaffNoticeKind = 'group_created' | 'colleague_request' | 'member_report' | 'event_reminder' | 'event_created';
+export type ConnectStaffNoticeKind = 'group_created' | 'colleague_request' | 'member_report' | 'event_reminder' | 'event_created' | 'add_people_request';
 export interface ConnectStaffNoticePayload {
   readonly conversationId: string;
   readonly kind: ConnectStaffNoticeKind;

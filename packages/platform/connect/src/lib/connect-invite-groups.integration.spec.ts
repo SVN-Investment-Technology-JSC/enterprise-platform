@@ -161,6 +161,40 @@ integration('ERP Connect W3: mời đồng nghiệp, nhóm do khách tạo, cây
     await groups.updateSettings(A().id, manager.userId, { customerCreateGroups: true });
   });
 
+  it('đợt 3: khách tạo nhóm thấy người phụ trách (tắt được) và danh bạ hiển thị cho khách; "Nhờ thêm người" báo người phụ trách; nhân viên ngoài danh bạ vẫn ẩn', async () => {
+    const owner = await sales('Phụ Trách Im Lặng');
+    const listed = await sales('Kế Toán Công Nợ');
+    const hidden = await sales('Nhân Viên Ẩn');
+    const c1 = await hung(owner);
+    const manager = A().staff.manager;
+    // Người phụ trách chưa nhắn câu nào: trước đây khách không thấy; giờ hiện theo cài đặt (mặc định bật).
+    let options = await groups.customerGroupOptions(A().id, c1.id);
+    expect(options.staff).toEqual([]);
+    expect(options.owner).toMatchObject({ id: owner.userId, displayName: 'Phụ Trách Im Lặng' });
+    expect(options.canAskOwner).toBe(true);
+    expect(options.directory).toEqual([]);
+    await groups.updateSettings(A().id, manager.userId, { customerDirectory: { unitIds: [], userIds: [listed.userId] } });
+    options = await groups.customerGroupOptions(A().id, c1.id);
+    expect(options.directory?.map((p) => p.id)).toEqual([listed.userId]);
+    await rejects(groups.createCustomerGroup(A().id, c1.viewer, { title: 'Nhóm', staffIds: [hidden.userId] }), 400);
+    const group = await groups.createCustomerGroup(A().id, c1.viewer, { title: 'Công nợ quý 4', staffIds: [listed.userId], askOwner: true });
+    const info = await h.customers.chat.groups.info(A().id, c1.viewer, group.id);
+    expect(info.members.map((m) => m.userId).sort()).toEqual([c1.id, owner.userId, listed.userId].sort());
+    const notices = (await outbox('connect.staff.notice')).filter((n) => n.conversationId === group.id);
+    expect(notices).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'group_created', recipientUserIds: [listed.userId] }),
+      expect.objectContaining({ kind: 'add_people_request', recipientUserIds: [owner.userId] }),
+    ]));
+    // Công ty tắt "hiện người phụ trách": người phụ trách lại ẩn, không nhờ được.
+    await groups.updateSettings(A().id, manager.userId, { customerSeesOwner: false, customerDirectory: { unitIds: [], userIds: [] } });
+    options = await groups.customerGroupOptions(A().id, c1.id);
+    expect(options.owner).toBeNull();
+    expect(options.canAskOwner).toBe(false);
+    await rejects(groups.createCustomerGroup(A().id, c1.viewer, { title: 'Nhóm 3', askOwner: true }), 400);
+    await rejects(groups.createCustomerGroup(A().id, c1.viewer, { title: 'Nhóm 4', staffIds: [listed.userId] }), 400);
+    await groups.updateSettings(A().id, manager.userId, { customerSeesOwner: true });
+  });
+
   it('link nhóm có truy vết, cây người mời, chờ duyệt có người mời, gỡ cả nhánh, báo cáo spam, xem trước lời mời', async () => {
     const owner = await sales('Sales Phúc');
     const c1 = await hung(owner);
