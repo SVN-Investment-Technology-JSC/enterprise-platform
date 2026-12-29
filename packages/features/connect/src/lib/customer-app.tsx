@@ -906,7 +906,8 @@ function PortalShellBody({ tenantCode, initialConversationId, initialOrderId, in
               <>
                 {topBar}
                 {tools}
-                <div className={cx.prompt}><NotifyPrompt tenantName={tenantName} tenantCode={tenantCode as string} /></div>
+                {/* `ui.root`: biến màu của Connect (nút "Bật" có nền, nút "Để sau" rõ) — khung chat của khách không nằm trong `.root`. */}
+                <div className={`${ui.root} ${cx.prompt}`} style={{ height: 'auto', background: 'none' }}><NotifyPrompt tenantName={tenantName} tenantCode={tenantCode as string} /></div>
               </>
             }
           >
