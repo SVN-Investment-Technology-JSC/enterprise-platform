@@ -52,3 +52,54 @@ export function openJsonKeysStrict<T extends Record<string, unknown>>(cipher: Me
   }
   return (out ?? value) as T;
 }
+
+/**
+ * Gom NHIỀU khoá của một đối tượng jsonb thành MỘT bản mã ở khoá `into` (vd toạ độ + nhãn của `location_meta` → `sealed`), phần còn lại để
+ * bản rõ (giờ bắt đầu/kết thúc chia sẻ... mà SQL hoặc ứng dụng cần). Ít bản mã hơn mã hoá từng khoá, và không lộ khoá nào có mặt.
+ */
+export interface JsonGroupSpec {
+  readonly keys: readonly string[];
+  readonly into: string;
+}
+
+export function sealJsonGroup<T extends object>(cipher: MessageCipher, field: MessageField, value: T, group: JsonGroupSpec): Record<string, unknown> {
+  const source = value as Record<string, unknown>;
+  if (!cipher.encrypting || isEncryptedValue(source[group.into])) return source;
+  const picked: Record<string, unknown> = {};
+  const rest: Record<string, unknown> = {};
+  for (const [key, current] of Object.entries(source)) {
+    if (group.keys.includes(key)) picked[key] = current;
+    else rest[key] = current;
+  }
+  if (Object.keys(picked).length === 0) return source;
+  rest[group.into] = cipher.seal(field, JSON.stringify(picked));
+  return rest;
+}
+
+function mergeGroup(value: Record<string, unknown>, group: JsonGroupSpec, text: string): Record<string, unknown> {
+  const parsed = JSON.parse(text) as unknown;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new SyntaxError('group');
+  const out: Record<string, unknown> = { ...value };
+  delete out[group.into];
+  for (const key of group.keys) if (key in (parsed as Record<string, unknown>)) out[key] = (parsed as Record<string, unknown>)[key];
+  return out;
+}
+
+/** Đọc: khoá `into` là bản mã thì giải mã và trả lại các khoá gốc; không đọc được (thiếu khoá, hỏng) thì trả null (log một lần ở `open`). */
+export function openJsonGroup<T>(cipher: MessageCipher, field: MessageField, value: Record<string, unknown> | null | undefined, group: JsonGroupSpec): T | null {
+  if (!value || typeof value !== 'object') return (value ?? null) as T | null;
+  const sealed = value[group.into];
+  if (!isEncryptedValue(sealed)) return value as T;
+  try {
+    return mergeGroup(value, group, cipher.open(field, sealed)) as T;
+  } catch {
+    return null;
+  }
+}
+
+/** Bản giải mã chặt (ném lỗi) cho job chuyển dữ liệu. */
+export function openJsonGroupStrict(cipher: MessageCipher, field: MessageField, value: Record<string, unknown>, group: JsonGroupSpec): Record<string, unknown> {
+  const sealed = value[group.into];
+  if (!isEncryptedValue(sealed)) return value;
+  return mergeGroup(value, group, cipher.openStrict(field, sealed));
+}

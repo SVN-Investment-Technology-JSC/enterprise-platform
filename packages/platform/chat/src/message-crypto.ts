@@ -5,3 +5,4 @@
  */
 export * from '@enterprise-platform/contracts-integration/message-crypto';
 export * from './lib/message-crypto/chat-targets.js';
+export * from './lib/message-crypto/location-crypto.js';

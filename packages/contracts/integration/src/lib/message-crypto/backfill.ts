@@ -1,6 +1,6 @@
 import { encryptedVersion, isEncryptedValue, newDataKey, unwrapDataKey, wrapDataKey, type MessageField } from './cipher.js';
 import { messageCryptoConfig, warnOnce, type MessageCryptoConfig } from './config.js';
-import { openJsonKeysStrict, sealJsonKeys, type JsonKeyKind } from './json-fields.js';
+import { openJsonGroupStrict, openJsonKeysStrict, sealJsonGroup, sealJsonKeys, type JsonGroupSpec, type JsonKeyKind } from './json-fields.js';
 import {
   MESSAGE_KEY_CACHE_TTL_MS,
   forgetMessageCipher,
@@ -33,18 +33,42 @@ interface ColumnSpec {
   readonly field: MessageField;
   /** Cột jsonb: chỉ mã hoá các khoá này (xem `json-fields.ts`). */
   readonly json?: { readonly keys: readonly string[]; readonly kind: JsonKeyKind };
+  /** Cột jsonb: gom các khoá này thành MỘT bản mã ở khoá `into` (xem `sealJsonGroup`). */
+  readonly group?: JsonGroupSpec;
+}
+
+/** Một cột khoá chính (tên + kiểu Postgres để ép kiểu tham số). */
+export interface MessageEncryptionKeyColumn {
+  readonly name: string;
+  readonly cast: string;
+}
+
+/**
+ * Biến đổi tự do trên một dòng (vd toạ độ ở hai cột số → một cột bản mã): `transform` trả các cột cần đặt lại (undefined = không đổi), `pending`
+ * là điều kiện SQL "dòng còn phải làm". Mỗi UPDATE kèm điều kiện mọi cột trong `columns` chưa đổi.
+ */
+export interface MessageEncryptionRowTransform {
+  readonly columns: readonly MessageEncryptionKeyColumn[];
+  transform(cipher: MessageCipher, mode: 'encrypt' | 'decrypt', row: Readonly<Record<string, unknown>>, active: number | null): Record<string, unknown> | undefined;
+  pending(mode: 'encrypt' | 'decrypt', active: number | null): string;
 }
 
 export interface MessageEncryptionTarget {
   /** Khoá tiến độ (mặc định = `table`); hai đích cùng bảng cần khoá khác nhau. */
   readonly key?: string;
   readonly table: string;
+  /** Khoá chính để đi theo lô (mặc định `id uuid`); khoá ghép thì con trỏ lưu ở `message_encryption_jobs.last_key` (migration core 0091). */
+  readonly keyColumns?: readonly MessageEncryptionKeyColumn[];
   readonly columns: readonly ColumnSpec[];
+  /** Biến đổi tự do thay cho `columns` (xem `MessageEncryptionRowTransform`). */
+  readonly custom?: MessageEncryptionRowTransform;
   /** Cột HMAC tìm kiếm (`search_tokens`, `preview_tokens`) dựng từ bản rõ của cột đầu tiên. */
   readonly tokens?: string;
   /** Lọc thêm (vd chỉ nhật ký kiểm duyệt). */
   readonly where?: string;
 }
+
+const DEFAULT_KEY: readonly MessageEncryptionKeyColumn[] = [{ name: 'id', cast: 'uuid' }];
 
 export interface MessageEncryptionJobOptions {
   readonly mode: MessageEncryptionJobMode;
@@ -148,26 +172,47 @@ async function ensureRotation(db: Queryable, config: MessageCryptoConfig, label:
 }
 
 interface ProgressRow extends Record<string, unknown> {
-  last_id: string | null;
+  last_key: string | null;
   done_at: Date | null;
 }
 
-async function progress(db: Queryable, target: string, mode: 'encrypt' | 'decrypt', version: number): Promise<ProgressRow> {
+/** Có cột `last_key` chưa (migration core 0091); chưa có thì con trỏ chỉ lưu được ở `last_id uuid`. */
+async function jobsHaveKeyColumn(db: Queryable): Promise<boolean> {
+  const result = await db.query<{ ok: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM information_schema.columns
+                     WHERE table_schema = 'core_schema' AND table_name = 'message_encryption_jobs' AND column_name = 'last_key') AS ok`,
+  );
+  return Boolean(result.rows[0]?.ok);
+}
+
+async function progress(db: Queryable, target: string, mode: 'encrypt' | 'decrypt', version: number, hasKey: boolean): Promise<ProgressRow> {
   await db.query(
     `INSERT INTO core_schema.message_encryption_jobs (target, mode, key_version) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
     [target, mode, version],
   );
+  const cursor = hasKey
+    ? `COALESCE(last_key, CASE WHEN last_id IS NOT NULL THEN json_build_array(last_id)::text END)`
+    : `CASE WHEN last_id IS NOT NULL THEN json_build_array(last_id)::text END`;
   return (
     await db.query<ProgressRow>(
-      `SELECT last_id, done_at FROM core_schema.message_encryption_jobs WHERE target = $1 AND mode = $2 AND key_version = $3`,
+      `SELECT ${cursor} AS last_key, done_at FROM core_schema.message_encryption_jobs WHERE target = $1 AND mode = $2 AND key_version = $3`,
       [target, mode, version],
     )
   ).rows[0] as ProgressRow;
 }
 
+function targetColumns(target: MessageEncryptionTarget): string[] {
+  return [
+    ...(target.keyColumns ?? DEFAULT_KEY).map((c) => c.name),
+    ...target.columns.map((c) => c.column),
+    ...(target.custom?.columns.map((c) => c.name) ?? []),
+    ...(target.tokens ? [target.tokens] : []),
+  ];
+}
+
 async function tableReady(db: Queryable, target: MessageEncryptionTarget): Promise<boolean> {
   const [schema, table] = target.table.split('.');
-  const columns = [...target.columns.map((c) => c.column), ...(target.tokens ? [target.tokens] : [])];
+  const columns = [...new Set(targetColumns(target))];
   const result = await db.query<{ n: number }>(
     `SELECT count(*)::int AS n FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND column_name = ANY($3::text[])`,
     [schema, table, columns],
@@ -184,6 +229,25 @@ function transformText(cipher: MessageCipher, mode: 'encrypt' | 'decrypt', field
   return cipher.seal(field, cipher.openStrict(field, value));
 }
 
+function transformGroup(
+  cipher: MessageCipher,
+  mode: 'encrypt' | 'decrypt',
+  field: MessageField,
+  group: JsonGroupSpec,
+  value: Record<string, unknown>,
+  active: number | null,
+): Record<string, unknown> | undefined {
+  const sealed = value[group.into];
+  if (mode === 'decrypt') return isEncryptedValue(sealed) ? openJsonGroupStrict(cipher, field, value, group) : undefined;
+  let current = value;
+  if (isEncryptedValue(sealed)) {
+    if (encryptedVersion(sealed) === active) return undefined;
+    current = openJsonGroupStrict(cipher, field, value, group);
+  }
+  const next = sealJsonGroup(cipher, field, current, group);
+  return next === value ? undefined : next;
+}
+
 function transformJson(
   cipher: MessageCipher,
   mode: 'encrypt' | 'decrypt',
@@ -191,8 +255,9 @@ function transformJson(
   value: Record<string, unknown> | null,
   active: number | null,
 ): Record<string, unknown> | undefined {
-  const json = spec.json as NonNullable<ColumnSpec['json']>;
   if (!value || typeof value !== 'object') return undefined;
+  if (spec.group) return transformGroup(cipher, mode, spec.field, spec.group, value, active);
+  const json = spec.json as NonNullable<ColumnSpec['json']>;
   if (mode === 'decrypt') {
     const next = openJsonKeysStrict(cipher, spec.field, value, json.keys, json.kind);
     return next === value ? undefined : next;
@@ -212,7 +277,14 @@ function transformJson(
 function pendingSql(target: MessageEncryptionTarget, mode: 'encrypt' | 'decrypt', active: number | null): string {
   const parts: string[] = [];
   for (const spec of target.columns) {
-    if (spec.json) {
+    if (spec.group) {
+      const text = `(${spec.column} ->> '${spec.group.into}')`;
+      if (mode === 'decrypt') parts.push(`${text} LIKE 'enc:%'`);
+      else {
+        const keys = spec.group.keys.map((key) => `'${key}'`).join(',');
+        parts.push(`(${spec.column} ?| ARRAY[${keys}]::text[] OR (${text} LIKE 'enc:%' AND ${text} NOT LIKE 'enc:v1:${active}:%'))`);
+      }
+    } else if (spec.json) {
       for (const key of spec.json.keys) {
         const type = `jsonb_typeof(${spec.column} -> '${key}')`;
         const text = `(${spec.column} ->> '${key}')`;
@@ -223,8 +295,72 @@ function pendingSql(target: MessageEncryptionTarget, mode: 'encrypt' | 'decrypt'
     } else if (mode === 'decrypt') parts.push(`${spec.column} LIKE 'enc:%'`);
     else parts.push(`(${spec.column} <> '' AND ${spec.column} NOT LIKE 'enc:v1:${active}:%')`);
   }
+  if (target.custom) parts.push(`(${target.custom.pending(mode, active)})`);
   if (target.tokens) parts.push(mode === 'decrypt' ? `${target.tokens} IS NOT NULL` : `(${target.tokens} IS NULL AND ${target.columns[0]?.column} LIKE 'enc:%')`);
   return `(${parts.join(' OR ')})${target.where ? ` AND ${target.where}` : ''}`;
+}
+
+interface PlannedUpdate {
+  readonly sets: string[];
+  readonly guards: string[];
+  readonly values: unknown[];
+}
+
+/** Các cột phải đặt lại của một dòng (rỗng = không đổi). `values` bắt đầu sau các tham số khoá. */
+function planRow(cipher: MessageCipher, target: MessageEncryptionTarget, mode: 'encrypt' | 'decrypt', row: Record<string, unknown>, version: number, offset: number): PlannedUpdate {
+  const sets: string[] = [];
+  const guards: string[] = [];
+  const values: unknown[] = [];
+  const param = (value: unknown) => {
+    values.push(value);
+    return `$${offset + values.length}`;
+  };
+  for (const spec of target.columns) {
+    const old = row[spec.column];
+    const isJson = Boolean(spec.json || spec.group);
+    let next: unknown;
+    try {
+      next = isJson
+        ? transformJson(cipher, mode, spec, old as Record<string, unknown> | null, version)
+        : transformText(cipher, mode, spec.field, old as string | null, version);
+    } catch {
+      warnOnce(`Job mã hoá: bỏ qua dòng không giải mã được ở ${target.table}.${spec.column} (thiếu khoá cũ?).`, 'error');
+      next = undefined;
+    }
+    if (next === undefined) continue;
+    sets.push(`${spec.column} = ${param(isJson ? JSON.stringify(next) : next)}${isJson ? '::jsonb' : ''}`);
+    guards.push(isJson ? `${spec.column} = ${param(JSON.stringify(old))}::jsonb` : `${spec.column} = ${param(old)}`);
+  }
+  if (target.custom) {
+    let changes: Record<string, unknown> | undefined;
+    try {
+      changes = target.custom.transform(cipher, mode, row, version);
+    } catch {
+      warnOnce(`Job mã hoá: bỏ qua dòng không giải mã được ở ${target.table} (thiếu khoá cũ?).`, 'error');
+      changes = undefined;
+    }
+    if (changes) {
+      for (const column of target.custom.columns) {
+        if (column.name in changes) sets.push(`${column.name} = ${param(changes[column.name])}::${column.cast}`);
+      }
+      for (const column of target.custom.columns) guards.push(`${column.name} IS NOT DISTINCT FROM ${param(row[column.name])}::${column.cast}`);
+    }
+  }
+  if (target.tokens) {
+    const body = row[target.columns[0]?.column as string] as string | null;
+    if (mode === 'decrypt') {
+      if (!row.no_tokens) sets.push(`${target.tokens} = NULL`);
+    } else if (sets.length > 0 || (row.no_tokens && isEncryptedValue(body))) {
+      let plain = '';
+      try {
+        plain = body ? cipher.openStrict(target.columns[0]?.field as MessageField, body) : '';
+      } catch {
+        plain = '';
+      }
+      if (plain) sets.push(`${target.tokens} = ${param(cipher.searchTokens(target.columns[0]?.field as MessageField, plain))}::bigint[]`);
+    }
+  }
+  return { sets, guards, values };
 }
 
 async function processTarget(
@@ -235,89 +371,69 @@ async function processTarget(
   batchSize: number,
   deadline: number,
   now: () => number,
+  hasKey: boolean,
 ): Promise<{ done: boolean; changed: number }> {
   const version = mode === 'decrypt' ? 0 : (cipher.activeVersion as number);
   const key = target.key ?? target.table;
-  const state = await progress(db, key, mode, version);
+  const keyColumns = target.keyColumns ?? DEFAULT_KEY;
+  const simpleKey = keyColumns.length === 1 && keyColumns[0]?.cast === 'uuid';
+  // Khoá không phải một cột uuid mà chưa có `last_key` (chưa chạy migration 0091): bỏ qua đích này, lần sau làm.
+  if (!simpleKey && !hasKey) return { done: false, changed: 0 };
+  const state = await progress(db, key, mode, version, hasKey);
   if (state.done_at) return { done: true, changed: 0 };
-  let cursor = state.last_id;
+  let cursor: unknown[] | null = state.last_key ? (JSON.parse(state.last_key) as unknown[]) : null;
   let changed = 0;
-  const columns = target.columns.map((c) => c.column);
-  const select = ['id', ...columns, ...(target.tokens ? [`${target.tokens} IS NULL AS no_tokens`] : [])].join(', ');
+  const keyNames = keyColumns.map((c) => c.name);
+  const columns = [...new Set([...target.columns.map((c) => c.column), ...(target.custom?.columns.map((c) => c.name) ?? [])])].filter(
+    (name) => !keyNames.includes(name),
+  );
+  const select = [...keyNames, ...columns, ...(target.tokens ? [`${target.tokens} IS NULL AS no_tokens`] : [])].join(', ');
+  const tuple = (offset: number) => `(${keyColumns.map((c, i) => `$${offset + i}::${c.cast}`).join(', ')})`;
+  const saveCursor = async (value: unknown[] | null, extra: string, params: unknown[]) => {
+    const text = value ? JSON.stringify(value) : null;
+    const lastId = simpleKey && value ? value[0] : null;
+    await db.query(
+      `UPDATE core_schema.message_encryption_jobs
+          SET last_id = $4::uuid${hasKey ? ', last_key = $5::text' : ''}, updated_at = now()${extra}
+        WHERE target = $1 AND mode = $2 AND key_version = $3`,
+      [key, mode, version, lastId, ...(hasKey ? [text] : []), ...params],
+    );
+  };
   while (now() < deadline) {
+    const after = cursor ? ` AND (${keyNames.join(', ')}) > ${tuple(2)}` : '';
     const rows = (
       await db.query<Record<string, unknown>>(
         `SELECT ${select} FROM ${target.table}
-          WHERE ($1::uuid IS NULL OR id > $1::uuid)${target.where ? ` AND ${target.where}` : ''}
-          ORDER BY id LIMIT $2`,
-        [cursor, batchSize],
+          WHERE TRUE${after}${target.where ? ` AND ${target.where}` : ''}
+          ORDER BY ${keyNames.join(', ')} LIMIT $1`,
+        [batchSize, ...(cursor ?? [])],
       )
     ).rows;
     for (const row of rows) {
-      const sets: string[] = [];
-      const values: unknown[] = [row.id];
-      const guards: string[] = [];
-      target.columns.forEach((spec) => {
-        const old = row[spec.column];
-        let next: unknown;
-        try {
-          next = spec.json
-            ? transformJson(cipher, mode, spec, old as Record<string, unknown> | null, version)
-            : transformText(cipher, mode, spec.field, old as string | null, version);
-        } catch {
-          warnOnce(`Job mã hoá: bỏ qua dòng không giải mã được ở ${target.table}.${spec.column} (thiếu khoá cũ?).`, 'error');
-          next = undefined;
-        }
-        if (next === undefined) return;
-        values.push(spec.json ? JSON.stringify(next) : next);
-        sets.push(`${spec.column} = $${values.length}${spec.json ? '::jsonb' : ''}`);
-        values.push(spec.json ? JSON.stringify(old) : old);
-        guards.push(spec.json ? `${spec.column} = $${values.length}::jsonb` : `${spec.column} = $${values.length}`);
-      });
-      if (target.tokens) {
-        const body = row[columns[0] as string] as string | null;
-        if (mode === 'decrypt') {
-          if (!row.no_tokens) sets.push(`${target.tokens} = NULL`);
-        } else if (sets.length > 0 || (row.no_tokens && isEncryptedValue(body))) {
-          let plain = '';
-          try {
-            plain = body ? cipher.openStrict(target.columns[0]?.field as MessageField, body) : '';
-          } catch {
-            plain = '';
-          }
-          if (plain) {
-            values.push(cipher.searchTokens(target.columns[0]?.field as MessageField, plain));
-            sets.push(`${target.tokens} = $${values.length}::bigint[]`);
-          }
-        }
-      }
-      if (sets.length === 0) continue;
+      const plan = planRow(cipher, target, mode, row, version, keyColumns.length);
+      if (plan.sets.length === 0) continue;
+      const keyWhere = keyColumns.map((c, i) => `${c.name} = $${i + 1}::${c.cast}`).join(' AND ');
       const result = await db.query(
-        `UPDATE ${target.table} SET ${sets.join(', ')} WHERE id = $1${guards.length ? ` AND ${guards.join(' AND ')}` : ''}`,
-        values,
+        `UPDATE ${target.table} SET ${plan.sets.join(', ')} WHERE ${keyWhere}${plan.guards.length ? ` AND ${plan.guards.join(' AND ')}` : ''}`,
+        [...keyNames.map((name) => row[name]), ...plan.values],
       );
       changed += result.rowCount ?? 0;
     }
-    const last = rows[rows.length - 1]?.id as string | undefined;
-    if (last) cursor = last;
+    const last = rows[rows.length - 1];
+    if (last) cursor = keyNames.map((name) => last[name]);
     if (rows.length < batchSize) {
       // Hết bảng: đếm lại phần còn sót (dòng ghi chen giữa lượt, dòng bị sửa đúng lúc job cập nhật).
       const left = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${target.table} WHERE ${pendingSql(target, mode, version)}`);
       const remaining = left.rows[0]?.n ?? 0;
-      await db.query(
-        `UPDATE core_schema.message_encryption_jobs
-            SET last_id = NULL, rows_changed = rows_changed + $4, passes = passes + 1, updated_at = now(),
-                done_at = CASE WHEN $5::int = 0 THEN now() ELSE NULL END
-          WHERE target = $1 AND mode = $2 AND key_version = $3`,
-        [key, mode, version, changed, remaining],
+      const base = hasKey ? 6 : 5;
+      await saveCursor(
+        null,
+        `, rows_changed = rows_changed + $${base}, passes = passes + 1, done_at = CASE WHEN $${base + 1}::int = 0 THEN now() ELSE NULL END`,
+        [changed, remaining],
       );
       return { done: remaining === 0, changed };
     }
-    await db.query(
-      `UPDATE core_schema.message_encryption_jobs SET last_id = $4, rows_changed = rows_changed + $5, updated_at = now()
-        WHERE target = $1 AND mode = $2 AND key_version = $3`,
-      [key, mode, version, cursor, changed],
-    );
+    await saveCursor(cursor, `, rows_changed = rows_changed + $${hasKey ? 6 : 5}`, [changed]);
     changed = 0;
   }
   return { done: false, changed };
@@ -360,13 +476,14 @@ export async function runMessageEncryptionJob(db: Queryable, options: MessageEnc
   const batchSize = options.batchSize ?? 200;
   let rowsChanged = 0;
   let allDone = true;
+  const hasKey = await jobsHaveKeyColumn(db);
   for (const target of options.targets) {
     if (!(await tableReady(db, target))) continue;
     if (now() >= deadline) {
       allDone = false;
       break;
     }
-    const result = await processTarget(db, cipher, target, mode, batchSize, deadline, now);
+    const result = await processTarget(db, cipher, target, mode, batchSize, deadline, now, hasKey);
     rowsChanged += result.changed;
     if (!result.done) allDone = false;
   }

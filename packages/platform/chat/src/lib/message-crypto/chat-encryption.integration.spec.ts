@@ -265,6 +265,42 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
     expect(due[0]?.payload.payload.title).toBe('Gửi hợp đồng cho khách');
   });
 
+  it('vị trí: toạ độ và nhãn chỉ có bản mã (location_meta.sealed, location_points.coords); xem, cập nhật, hành trình như cũ', async () => {
+    on();
+    const group = await chat.createGroup(an, { title: 'Giao hàng mã hoá', memberIds: [ids.binh] });
+    const sent = await chat.send(an, group.id, { body: '', location: { lat: 21.0285, lng: 105.8542, accuracy: 9, label: 'Kho Gia Lâm', liveMinutes: 60 } });
+    const mid = sent.message.id;
+    expect(sent.message.location).toMatchObject({ lat: 21.0285, lng: 105.8542, accuracy: 9, label: 'Kho Gia Lâm', live: true });
+    const meta = (await pool.query<{ m: Record<string, unknown>; t: string }>(`SELECT location_meta AS m, location_meta::text AS t FROM chat_schema.messages WHERE id = $1`, [mid])).rows[0]!;
+    expect(String(meta.m.sealed).startsWith('enc:v1:')).toBe(true);
+    expect(meta.m).not.toHaveProperty('lat');
+    expect(meta.t).not.toMatch(/21\.02|105\.85|Gia Lâm/);
+    expect(meta.m.liveUntil).toEqual(expect.any(String));
+    const points = async () =>
+      (await pool.query<{ lat: number | null; lng: number | null; coords: string | null }>(`SELECT lat, lng, coords FROM chat_schema.location_points WHERE message_id = $1 ORDER BY seq`, [mid])).rows;
+    expect(await points()).toEqual([{ lat: null, lng: null, coords: expect.stringMatching(/^enc:v1:/) }]);
+
+    // Cập nhật (lùi `updatedAt` để vượt nhịp tối thiểu): thêm điểm mã hoá, hành trình đọc ra bản rõ.
+    await pool.query(`UPDATE chat_schema.messages SET location_meta = jsonb_set(location_meta, '{updatedAt}', to_jsonb((now() - interval '2 minutes')::text)) WHERE id = $1`, [mid]);
+    expect(await chat.updateLiveLocation(an, group.id, mid, { lat: 21.0385, lng: 105.8542, accuracy: 5 })).toEqual({ live: true });
+    const trail = await chat.locationTrail(binh, group.id, mid);
+    expect(trail.points.map((p) => p.lat)).toEqual([21.0285, 21.0385]);
+    expect(trail.location).toMatchObject({ lat: 21.0385, accuracy: 5, label: 'Kho Gia Lâm', live: true });
+    expect((await points()).every((p) => p.lat === null && p.coords?.startsWith('enc:v1:'))).toBe(true);
+    const listed = await chat.messages(binh, group.id, {});
+    expect(listed.messages.find((m) => m.id === mid)?.location).toMatchObject({ lat: 21.0385, label: 'Kho Gia Lâm' });
+    const stopped = await chat.stopLiveLocation(an, group.id, mid);
+    expect(stopped.location).toMatchObject({ live: false, lat: 21.0385 });
+
+    // Tin vị trí bản rõ cũ (trước khi bật) vẫn đọc được; job ở bước sau sẽ mã hoá nó.
+    off();
+    const legacy = await chat.send(an, group.id, { body: '', location: { lat: 10.5, lng: 106.5, label: 'Cũ', liveMinutes: 15 } });
+    on();
+    const legacyRow = (await pool.query<{ m: Record<string, unknown> }>(`SELECT location_meta AS m FROM chat_schema.messages WHERE id = $1`, [legacy.message.id])).rows[0]!;
+    expect(legacyRow.m.lat).toBe(10.5);
+    expect((await chat.locationTrail(binh, group.id, legacy.message.id)).points).toEqual([expect.objectContaining({ lat: 10.5, lng: 106.5 })]);
+  });
+
   it('job chuyển dữ liệu cũ: dừng giữa chừng rồi chạy tiếp, mã hoá hết và dựng chỉ mục tìm kiếm', async () => {
     off();
     const direct = await chat.openDirect(an, ids.chi);
@@ -310,6 +346,12 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
       `SELECT (SELECT count(*) FROM chat_schema.group_notes WHERE body NOT LIKE 'enc:%') + (SELECT count(*) FROM chat_schema.attachments WHERE file_name NOT LIKE 'enc:%') AS n`,
     );
     expect(Number(leftovers.rows[0].n)).toBe(0);
+    // Toạ độ cũ (bản rõ) cũng đã mã hoá: location_meta có `sealed`, điểm hành trình chỉ còn `coords`.
+    const plainLocations = await pool.query<{ n: string }>(
+      `SELECT (SELECT count(*) FROM chat_schema.messages WHERE location_meta IS NOT NULL AND (location_meta ? 'lat' OR NOT location_meta ? 'sealed'))
+            + (SELECT count(*) FROM chat_schema.location_points WHERE lat IS NOT NULL OR coords IS NULL) AS n`,
+    );
+    expect(Number(plainLocations.rows[0].n)).toBe(0);
   });
 
   it('xoay khoá chủ (bọc lại DEK) và xoay khoá dữ liệu (mã hoá lại về phiên bản mới)', async () => {
@@ -351,7 +393,9 @@ integration('Mã hoá tin nhắn khi lưu — chat nội bộ (PostgreSQL)', () 
             + (SELECT count(*) FROM chat_schema.attachments WHERE file_name LIKE 'enc:%')
             + (SELECT count(*) FROM chat_schema.group_notes WHERE title LIKE 'enc:%' OR body LIKE 'enc:%')
             + (SELECT count(*) FROM chat_schema.reminders WHERE title LIKE 'enc:%')
-            + (SELECT count(*) FROM chat_schema.messages WHERE system_event->>'title' LIKE 'enc:%' OR system_event->>'question' LIKE 'enc:%') AS n`,
+            + (SELECT count(*) FROM chat_schema.messages WHERE system_event->>'title' LIKE 'enc:%' OR system_event->>'question' LIKE 'enc:%')
+            + (SELECT count(*) FROM chat_schema.messages WHERE location_meta ? 'sealed')
+            + (SELECT count(*) FROM chat_schema.location_points WHERE coords IS NOT NULL OR lat IS NULL) AS n`,
     );
     expect(Number(left.rows[0].n)).toBe(0);
     setMessageCryptoConfigForTests(parseMessageCryptoConfig({}));

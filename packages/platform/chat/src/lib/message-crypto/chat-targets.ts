@@ -1,4 +1,5 @@
 import { MESSAGE_FIELDS, type MessageEncryptionTarget } from '@enterprise-platform/contracts-integration/message-crypto';
+import { LOCATION_SEALED_GROUP, locationPointsTransform } from './location-crypto.js';
 
 /**
  * Các bảng/cột của chat nội bộ (`chat_schema`) và ERP Connect (`connect_schema`) mà job mã hoá (`CHAT_ENCRYPTION_JOB`) đi qua.
@@ -24,7 +25,31 @@ export const MESSAGE_ENCRYPTION_TARGETS: readonly MessageEncryptionTarget[] = [
   { table: 'chat_schema.polls', columns: [{ column: 'question', field: F.chatPollQuestion }] },
   { table: 'chat_schema.poll_options', columns: [{ column: 'label', field: F.chatPollOption }] },
   { table: 'chat_schema.reminders', columns: [{ column: 'title', field: F.chatReminderTitle }] },
+  {
+    key: 'chat_schema.messages#location_meta',
+    table: 'chat_schema.messages',
+    columns: [{ column: 'location_meta', field: F.chatLocationMeta, group: LOCATION_SEALED_GROUP }],
+    where: 'location_meta IS NOT NULL',
+  },
+  {
+    table: 'chat_schema.location_points',
+    keyColumns: [{ name: 'message_id', cast: 'uuid' }, { name: 'seq', cast: 'integer' }],
+    columns: [],
+    custom: locationPointsTransform(F.chatLocationPoint),
+  },
   { table: 'connect_schema.messages', columns: [{ column: 'body', field: F.connectMessageBody }], tokens: 'search_tokens' },
+  {
+    key: 'connect_schema.messages#location_meta',
+    table: 'connect_schema.messages',
+    columns: [{ column: 'location_meta', field: F.connectLocationMeta, group: LOCATION_SEALED_GROUP }],
+    where: 'location_meta IS NOT NULL',
+  },
+  {
+    table: 'connect_schema.location_points',
+    keyColumns: [{ name: 'message_id', cast: 'uuid' }, { name: 'seq', cast: 'integer' }],
+    columns: [],
+    custom: locationPointsTransform(F.connectLocationPoint),
+  },
   { table: 'connect_schema.conversations', columns: [{ column: 'last_message_preview', field: F.connectPreview }], tokens: 'preview_tokens' },
   { table: 'connect_schema.attachments', columns: [{ column: 'file_name', field: F.connectAttachmentName }] },
   { table: 'connect_schema.internal_notes', columns: [{ column: 'body', field: F.connectInternalNote }] },

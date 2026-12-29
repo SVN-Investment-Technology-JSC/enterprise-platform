@@ -232,6 +232,9 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   // Mã hoá tin nhắn khi lưu (chat nội bộ + ERP Connect): bảng khoá dữ liệu đã bọc, tiến độ job, cột `search_tokens` (tìm kiếm mù); bỏ ràng buộc
   // độ dài trên cột chứa bản mã (kiểm ở ứng dụng), nới varchar → text. Số 0089 dành cho nhánh tối ưu. Không gán quyền.
   { version: '0090-ma-hoa-tin-nhan', path: 'tenant/core/0090-ma-hoa-tin-nhan.sql' },
+  // Mã hoá toạ độ chia sẻ vị trí: `location_points.coords` (bản mã), bỏ NOT NULL của lat/lng; con trỏ `last_key` cho job mã hoá với khoá ghép.
+  // Không gán quyền.
+  { version: '0091-ma-hoa-vi-tri', path: 'tenant/core/0091-ma-hoa-vi-tri.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<

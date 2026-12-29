@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import {
   MESSAGE_ENCRYPTION_TARGETS,
   parseMessageCryptoConfig,
@@ -164,6 +164,33 @@ integration('ERP Connect: mã hoá tin nhắn khi lưu (PostgreSQL tạm)', () =
     expect(log.entries.find((entry) => entry.messageId === bad.id)?.original?.body).toBe('Nội dung vi phạm');
   });
 
+  it('vị trí: toạ độ và nhãn chỉ có bản mã (location_meta.sealed, location_points.coords); trang tin, cập nhật, hành trình như cũ', async () => {
+    on();
+    const { viewer, conv, sv } = await pair('Khách Vị Trí');
+    const sent = await h.customers.chat.send(A().id, viewer, conv, { body: '', location: { lat: 21.0285, lng: 105.8542, accuracy: 10, label: 'Cổng nhà máy', liveMinutes: 15 }, clientId: randomUUID() });
+    const mid = sent.message.id;
+    expect(sent.message.location).toMatchObject({ lat: 21.0285, lng: 105.8542, label: 'Cổng nhà máy', live: true });
+    const meta = (await A().pool.query<{ m: Record<string, unknown>; t: string }>(`SELECT location_meta AS m, location_meta::text AS t FROM connect_schema.messages WHERE id = $1`, [mid])).rows[0];
+    expect(String(meta.m.sealed).startsWith('enc:v1:')).toBe(true);
+    expect(meta.t).not.toMatch(/21\.02|105\.85|Cổng/);
+    const points = async () =>
+      (await A().pool.query<{ lat: number | null; coords: string | null }>(`SELECT lat, coords FROM connect_schema.location_points WHERE message_id = $1 ORDER BY seq`, [mid])).rows;
+    expect(await points()).toEqual([{ lat: null, coords: expect.stringMatching(/^enc:v1:/) }]);
+    await A().pool.query(`UPDATE connect_schema.messages SET location_meta = jsonb_set(location_meta, '{updatedAt}', to_jsonb((now() - interval '2 minutes')::text)) WHERE id = $1`, [mid]);
+    await expect(h.customers.chat.locations.update(A().id, viewer, conv, mid, { lat: 21.0385, lng: 105.8542, accuracy: 6 })).resolves.toEqual({ live: true });
+    const trail = await sv.chat.locations.trail(sv.tenantId, sv.viewer, conv, mid);
+    expect(trail.points.map((p) => p.lat)).toEqual([21.0285, 21.0385]);
+    expect(trail.location).toMatchObject({ lat: 21.0385, label: 'Cổng nhà máy', live: true });
+    expect((await points()).every((p) => p.lat === null && p.coords?.startsWith('enc:v1:'))).toBe(true);
+    const page = await h.customers.chat.page(A().id, viewer, conv, {});
+    expect(page.messages.find((m) => m.id === mid)?.location).toMatchObject({ lat: 21.0385, label: 'Cổng nhà máy' });
+    // Bản rõ cũ vẫn đọc được; job ở bước sau mã hoá nó, giải mã ngược đưa về bản rõ.
+    off();
+    const legacy = await h.customers.chat.send(A().id, viewer, conv, { body: '', location: { lat: 10.5, lng: 106.5, liveMinutes: 15 }, clientId: randomUUID() });
+    on();
+    expect((await h.customers.chat.page(A().id, viewer, conv, {})).messages.find((m) => m.id === legacy.message.id)?.location).toMatchObject({ lat: 10.5 });
+  });
+
   it('job chuyển dữ liệu cũ (dừng giữa chừng rồi chạy tiếp), xoay khoá, giải mã ngược', async () => {
     off();
     const { staff, viewer, conv } = await pair('Khách Cũ');
@@ -182,6 +209,11 @@ integration('ERP Connect: mã hoá tin nhắn khi lưu (PostgreSQL tạm)', () =
             + (SELECT count(*) FROM connect_schema.conversations WHERE coalesce(last_message_preview, '') <> '' AND last_message_preview NOT LIKE 'enc:%') AS n`,
     );
     expect(Number(plainLeft.rows[0].n)).toBe(0);
+    const plainLocations = await A().pool.query<{ n: string }>(
+      `SELECT (SELECT count(*) FROM connect_schema.messages WHERE location_meta IS NOT NULL AND (location_meta ? 'lat' OR NOT location_meta ? 'sealed'))
+            + (SELECT count(*) FROM connect_schema.location_points WHERE lat IS NOT NULL OR coords IS NULL) AS n`,
+    );
+    expect(Number(plainLocations.rows[0].n)).toBe(0);
     const page = await h.customers.chat.page(A().id, viewer, conv, { limit: '50' });
     expect(page.messages.filter((m) => m.body.startsWith('Tin cũ')).length).toBe(22);
     expect((await h.customers.chat.search(A().id, viewer, conv, { q: 'Tin cũ 7 hỏi' })).messages.map((m) => m.body)).toEqual(['Tin cũ 7 hỏi về bảo hành']);
@@ -206,7 +238,9 @@ integration('ERP Connect: mã hoá tin nhắn khi lưu (PostgreSQL tạm)', () =
             + (SELECT count(*) FROM connect_schema.polls WHERE question LIKE 'enc:%')
             + (SELECT count(*) FROM connect_schema.poll_options WHERE label LIKE 'enc:%')
             + (SELECT count(*) FROM connect_schema.reminders WHERE title LIKE 'enc:%')
-            + (SELECT count(*) FROM connect_schema.audit_logs WHERE detail->>'original' LIKE 'enc:%') AS n`,
+            + (SELECT count(*) FROM connect_schema.audit_logs WHERE detail->>'original' LIKE 'enc:%')
+            + (SELECT count(*) FROM connect_schema.messages WHERE location_meta ? 'sealed')
+            + (SELECT count(*) FROM connect_schema.location_points WHERE coords IS NOT NULL OR lat IS NULL) AS n`,
     );
     expect(Number(encLeft.rows[0].n)).toBe(0);
     setMessageCryptoConfigForTests(parseMessageCryptoConfig({}));

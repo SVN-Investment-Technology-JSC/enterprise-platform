@@ -31,10 +31,17 @@ import {
   containsInsensitive,
   messageCipher,
   openJsonKeys,
+  openLocationMeta,
   plainLength,
   sealJsonKeys,
+  sealLocationMeta,
   type MessageCipher,
 } from '../message-crypto.js';
+
+/** Vị trí của tin (đã giải mã); tin thu hồi hoặc không đọc được thì null. */
+function locationOf(cipher: MessageCipher, row: { readonly location_meta: unknown; readonly is_deleted: boolean }): StoredLocation | null {
+  return row.location_meta && !row.is_deleted ? openLocationMeta<StoredLocation>(cipher, MESSAGE_FIELDS.chatLocationMeta, row.location_meta) : null;
+}
 
 const BODY = MESSAGE_FIELDS.chatMessageBody;
 const FILE_NAME = MESSAGE_FIELDS.chatAttachmentName;
@@ -867,7 +874,8 @@ interface MessageRow {
   client_id: string | null;
   system_event: ChatSystemEvent | null;
   call_meta: ChatCallMeta | null;
-  location_meta: StoredLocation | null;
+  /** Toạ độ + nhãn có thể đã mã hoá (khoá `sealed`); đọc qua `locationOf`. */
+  location_meta: Record<string, unknown> | null;
   sticker_id: string | null;
   is_edited: boolean;
   is_deleted: boolean;
@@ -1131,7 +1139,7 @@ async function hydrate(db: ChatDb, rows: readonly MessageRow[]): Promise<ChatMes
     reactions: row.is_deleted ? [] : (reactionsOf.get(row.id) ?? []),
     systemEvent: openSystemEvent(cipher, row.system_event ?? null),
     ...(row.call_meta ? { call: row.call_meta } : {}),
-    ...(row.location_meta && !row.is_deleted ? { location: locationView(row.location_meta, new Date()) } : {}),
+    ...((stored) => (stored ? { location: locationView(stored, new Date()) } : {}))(locationOf(cipher, row)),
     ...(row.sticker_id && !row.is_deleted ? { sticker: row.sticker_id } : {}),
     clientId: row.client_id,
     isEdited: row.is_edited,
@@ -1289,7 +1297,7 @@ export async function insertMessage(
     placeholders.push(`$${values.length}::boolean`);
   }
   if (input.locationMeta) {
-    values.push(JSON.stringify(input.locationMeta));
+    values.push(JSON.stringify(sealLocationMeta(cipher, MESSAGE_FIELDS.chatLocationMeta, input.locationMeta)));
     columns.push('location_meta');
     placeholders.push(`$${values.length}::jsonb`);
   }

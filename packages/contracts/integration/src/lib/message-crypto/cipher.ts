@@ -36,6 +36,11 @@ export const MESSAGE_FIELDS = {
   connectReminderTitle: 'connect_schema.reminders.title',
   /** Bản gốc của tin bị gỡ (kiểm duyệt) trong `audit_logs.detail.original`: JSON được mã hoá thành một chuỗi. */
   connectModerationOriginal: 'connect_schema.audit_logs.detail.original',
+  /** Phần toạ độ + nhãn của `location_meta` (một bản mã ở khoá `sealed`) và toạ độ điểm hành trình (`location_points.coords`). */
+  chatLocationMeta: 'chat_schema.messages.location_meta',
+  chatLocationPoint: 'chat_schema.location_points.coords',
+  connectLocationMeta: 'connect_schema.messages.location_meta',
+  connectLocationPoint: 'connect_schema.location_points.coords',
   /** Chat công việc/dự án của Workspace. */
   workspaceChatBody: 'workspace_schema.chat_messages.body',
   workspaceReminderTitle: 'workspace_schema.chat_reminders.title',

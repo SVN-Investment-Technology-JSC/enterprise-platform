@@ -11,6 +11,7 @@ import {
   shouldRecordPoint,
   type StoredLocation,
 } from '@enterprise-platform/platform-chat/location';
+import { MESSAGE_FIELDS, messageCipher, openLocationMeta, openPoint, sealLocationMeta, sealPoint } from '@enterprise-platform/platform-chat/message-crypto';
 import { ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import type { ConnectDatabases } from './connect-deps.js';
 import { writeChanged } from './connect-events.js';
@@ -81,16 +82,35 @@ interface LockedRow {
   readonly created_at: Date;
 }
 
+const META = MESSAGE_FIELDS.connectLocationMeta;
+const POINT = MESSAGE_FIELDS.connectLocationPoint;
+const POINT_SELECT = `lat, lng, accuracy, to_jsonb(p)->>'coords' AS coords, recorded_at`;
+
+/** `location_meta` để GHI (toạ độ + nhãn thành bản mã khi tenant bật mã hoá). Mọi chỗ ghi `connect_schema.messages.location_meta` đi qua đây. */
+export function sealConnectLocation(cipher: Awaited<ReturnType<typeof messageCipher>>, stored: StoredConnectLocation): Record<string, unknown> {
+  return sealLocationMeta(cipher, META, stored);
+}
+
+/** Đọc `location_meta` vừa lấy từ DB (bản rõ cũ hoặc bản mã); không đọc được thì null. */
+export function openConnectLocation(cipher: Awaited<ReturnType<typeof messageCipher>>, value: unknown): StoredConnectLocation | null {
+  return openLocationMeta<StoredConnectLocation>(cipher, META, value);
+}
+
 export async function lockLocationMessage(db: store.Db, messageId: string): Promise<LockedRow | null> {
-  const result = await db.query<LockedRow>(
+  const result = await db.query<Omit<LockedRow, 'location_meta'> & { location_meta: Record<string, unknown> | null }>(
     `SELECT conversation_id, sender_type, sender_id, deleted_at, location_meta, created_at FROM connect_schema.messages WHERE id = $1 FOR UPDATE`,
     [messageId],
   );
-  return result.rows[0] ?? null;
+  const row = result.rows[0];
+  if (!row) return null;
+  return { ...row, location_meta: row.location_meta ? openConnectLocation(await messageCipher(db), row.location_meta) : null };
 }
 
 export async function saveLocation(db: store.Db, messageId: string, stored: StoredLocation): Promise<void> {
-  await db.query(`UPDATE connect_schema.messages SET location_meta = $2::jsonb WHERE id = $1`, [messageId, JSON.stringify(stored)]);
+  await db.query(`UPDATE connect_schema.messages SET location_meta = $2::jsonb WHERE id = $1`, [
+    messageId,
+    JSON.stringify(sealConnectLocation(await messageCipher(db), stored)),
+  ]);
 }
 
 /** Bảng hành trình (0088) đã có chưa. */
@@ -99,36 +119,58 @@ export async function pointsReady(db: store.Db): Promise<boolean> {
   return result.rows[0]?.ready === true;
 }
 
-export async function insertFirstPoint(db: store.Db, messageId: string, stored: StoredLocation): Promise<void> {
+interface PointRow {
+  readonly seq: number;
+  readonly lat: number | null;
+  readonly lng: number | null;
+  readonly accuracy: number | null;
+  readonly coords: string | null;
+  readonly recorded_at: Date;
+}
+
+/** Ghi một điểm hành trình: khi mã hoá, toạ độ nằm ở `coords` (bản mã, migration core 0091), `lat`/`lng` để NULL. */
+async function insertPoint(db: store.Db, messageId: string, seq: number, point: { lat: number; lng: number; accuracy: number | null }, at: string): Promise<void> {
+  const cipher = await messageCipher(db);
+  const sealed = sealPoint(cipher, POINT, point);
   await db.query(
-    `INSERT INTO connect_schema.location_points (message_id, seq, lat, lng, accuracy, recorded_at) VALUES ($1, 0, $2, $3, $4, $5::timestamptz) ON CONFLICT DO NOTHING`,
-    [messageId, stored.lat, stored.lng, stored.accuracy, stored.startedAt],
+    cipher.encrypting
+      ? `INSERT INTO connect_schema.location_points (message_id, seq, lat, lng, accuracy, recorded_at, coords) VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7) ON CONFLICT DO NOTHING`
+      : `INSERT INTO connect_schema.location_points (message_id, seq, lat, lng, accuracy, recorded_at) VALUES ($1, $2, $3, $4, $5, $6::timestamptz) ON CONFLICT DO NOTHING`,
+    [messageId, seq, sealed.lat, sealed.lng, sealed.accuracy, at, ...(cipher.encrypting ? [sealed.coords] : [])],
   );
 }
 
+export async function insertFirstPoint(db: store.Db, messageId: string, stored: StoredLocation): Promise<void> {
+  await insertPoint(db, messageId, 0, stored, stored.startedAt);
+}
+
 async function lastPoint(db: store.Db, messageId: string): Promise<{ seq: number; lat: number; lng: number; at: string } | null> {
-  const result = await db.query<{ seq: number; lat: number; lng: number; recorded_at: Date }>(
-    `SELECT seq, lat, lng, recorded_at FROM connect_schema.location_points WHERE message_id = $1 ORDER BY seq DESC LIMIT 1`,
+  const result = await db.query<PointRow>(
+    `SELECT seq, ${POINT_SELECT} FROM connect_schema.location_points p WHERE message_id = $1 ORDER BY seq DESC LIMIT 1`,
     [messageId],
   );
   const row = result.rows[0];
-  return row ? { seq: Number(row.seq), lat: Number(row.lat), lng: Number(row.lng), at: new Date(row.recorded_at).toISOString() } : null;
+  if (!row) return null;
+  // Điểm không đọc được (thiếu khoá): vẫn trả số thứ tự để ghi tiếp, coi như đã lâu kể từ điểm trước.
+  const point = openPoint(await messageCipher(db), POINT, row);
+  return { seq: Number(row.seq), lat: point?.lat ?? Number.NaN, lng: point?.lng ?? Number.NaN, at: point ? new Date(row.recorded_at).toISOString() : new Date(0).toISOString() };
 }
 
 async function appendPoint(db: store.Db, messageId: string, seq: number, point: { lat: number; lng: number; accuracy: number | null }, now: Date): Promise<void> {
   if (seq >= CHAT_LOCATION_MAX_POINTS) return;
-  await db.query(
-    `INSERT INTO connect_schema.location_points (message_id, seq, lat, lng, accuracy, recorded_at) VALUES ($1, $2, $3, $4, $5, $6::timestamptz) ON CONFLICT DO NOTHING`,
-    [messageId, seq, point.lat, point.lng, point.accuracy, now.toISOString()],
-  );
+  await insertPoint(db, messageId, seq, point, now.toISOString());
 }
 
 async function listPoints(db: store.Db, messageId: string): Promise<ChatLocationPoint[]> {
-  const result = await db.query<{ lat: number; lng: number; recorded_at: Date }>(
-    `SELECT lat, lng, recorded_at FROM connect_schema.location_points WHERE message_id = $1 ORDER BY seq LIMIT ${CHAT_LOCATION_MAX_POINTS}`,
+  const result = await db.query<PointRow>(
+    `SELECT seq, ${POINT_SELECT} FROM connect_schema.location_points p WHERE message_id = $1 ORDER BY seq LIMIT ${CHAT_LOCATION_MAX_POINTS}`,
     [messageId],
   );
-  return result.rows.map((row) => ({ lat: Number(row.lat), lng: Number(row.lng), at: new Date(row.recorded_at).toISOString() }));
+  const cipher = await messageCipher(db);
+  return result.rows.flatMap((row) => {
+    const point = openPoint(cipher, POINT, row);
+    return point ? [{ lat: point.lat, lng: point.lng, at: new Date(row.recorded_at).toISOString() }] : [];
+  });
 }
 
 /* ----------------------------------- Dịch vụ ----------------------------------- */
