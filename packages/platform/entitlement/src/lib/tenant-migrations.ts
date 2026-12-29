@@ -225,6 +225,9 @@ export const TENANT_CORE_MIGRATIONS: readonly TenantModuleMigration[] = [
   // Chat nội bộ không lưu trùng tệp: cột `attachments.content_sha256` + chỉ mục; bỏ UNIQUE của `storage_key` (nhiều bản ghi dùng chung một object,
   // xoá object chỉ khi không còn bản ghi nào trỏ tới). Không gán quyền.
   { version: '0086-chat-tep-khu-trung', path: 'tenant/core/0086-chat-tep-khu-trung.sql' },
+  // Tối ưu hiệu năng: chỉ mục `employees(user_id)` và `organization_nodes(parent_id)` (bản ghi còn hoạt động) cho truy vấn tra
+  // nhân sự theo tài khoản không kèm tenant_id và đi cây đơn vị; chỉ thêm chỉ mục. Số 0087–0088 đã dành cho ERP Connect (nhánh khác).
+  { version: '0089-chi-muc-tra-nhan-su-theo-tai-khoan', path: 'tenant/core/0089-chi-muc-tra-nhan-su-theo-tai-khoan.sql' },
 ];
 
 export const TENANT_MODULE_MIGRATIONS: Readonly<
