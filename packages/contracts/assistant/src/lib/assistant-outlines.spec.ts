@@ -19,6 +19,7 @@ const problems = (patch: Partial<Record<keyof AssistantOutlineDefinition, unknow
 describe('assistantOutlineProblems', () => {
   it('khai báo đúng thì không có lỗi', () => {
     expect(problems({})).toEqual([]);
+    expect(problems({ verbatim: 'title', partChars: 3500, item: { ...base.item, group: { describe: 'Nhóm', type: 'choice', choices: 'groups' } } })).toEqual([]);
   });
 
   it.each([
@@ -39,6 +40,9 @@ describe('assistantOutlineProblems', () => {
     [{ downloads: ['/api/crm/v1/internal/{fileId}'] }, 'downloads'],
     [{ downloads: ['/api/crm/v1/{id}/{fileId}'] }, 'downloads'],
     [{ downloads: ['/api/crm/v1/documents'] }, 'downloads'],
+    [{ item: { ...base.item, a: { describe: 'x', type: 'choice', choices: 'la' } } }, 'không có trong params'],
+    [{ verbatim: 'la' }, 'verbatim'],
+    [{ partChars: 100 }, 'partChars'],
     [{ params: { 'Xin-chao': 'x', groups: 'y' } }, 'tham số'],
   ])('báo lỗi %j', (patch, message) => {
     expect(problems(patch).join('\n')).toContain(message);

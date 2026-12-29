@@ -6,7 +6,8 @@ Hai chiều:
 - phiếu khối lượng lập bên Testinghub sang ERP thành báo giá, để Kinh doanh lập hợp đồng, theo dõi doanh thu.
 
 Phiếu lập bên Testinghub thì báo giá ở ERP chỉ xem. Báo giá lập ở ERP thì trên phiếu chỉ khoá các ô lấy từ báo giá (khách,
-địa chỉ, hạng mục, số phiếu, ngày tiếp nhận, ghi chú); nhà máy, thiết bị, chỉ tiêu, giá, người phụ trách nhập ở Testinghub.
+địa chỉ, hạng mục, số phiếu, ngày tiếp nhận, ghi chú); nhà máy, thiết bị, chỉ tiêu, giá, người phụ trách nhập ở Testinghub
+hoặc duyệt từ đề xuất kèm báo giá.
 
 ## ERP → Testinghub
 
@@ -26,6 +27,21 @@ Phiếu lập bên Testinghub thì báo giá ở ERP chỉ xem. Báo giá lập 
    Bản điều chỉnh lập bên Testinghub sau khi chốt không sang ERP.
 
 Chỉ báo giá lập **sau lúc bật** mới gửi: lần chạy đầu của job ghi mốc vào `crm_schema.external_sync_state.enabled_at`.
+
+### Đề xuất nhà máy, thiết bị, hạng mục
+
+1. Đính kèm bảng khối lượng, yêu cầu báo giá của khách (Excel, Word, PDF, bản scan, ảnh) ở tab **Tài liệu** của báo giá. Màn
+   báo giá nhờ Trợ lý đọc ngay, từng phần một, theo khai báo `crm.quote-volume.outline`
+   (`packages/contracts/crm/src/lib/assistant-outlines.ts`); tiến độ hiện ở khung **Khối lượng từ tệp**. Máy chủ giữ phần đã đọc
+   (`crm_schema.quote_volume_readings`), đóng trang giữa chừng thì lần mở sau đọc tiếp. Tệp có phiên bản mới thì đọc lại.
+2. Đọc xong, job gộp các tệp với cột Thiết bị của dòng báo giá (`domain/quote-volume.ts`): trùng thiết bị thì số lượng, cấp điện
+   áp theo báo giá và ghi chú chỗ tệp ghi khác. Kết quả gửi ở ô `proposal`; tệp bị bỏ qua hay xoá thì gửi lại.
+3. Testinghub xếp loại thiết bị, ghép phép thử với hạng mục của loại đó, không chắc thì để trống. Phòng thí nghiệm bấm **Xem đề
+   xuất** trên phiếu, sửa rồi bấm tạo thì nhà máy, thiết bị mới vào phiếu. Phép thử không ghép được ghi ở mô tả thiết bị.
+   Tài liệu không ghi phép thử thì lấy hạng mục cơ bản của loại thiết bị (Testinghub › Cài đặt › Thiết bị).
+
+Danh mục loại thiết bị lấy từ Testinghub mỗi giờ (`GET /integrations/erp/device-types`, lưu ở `external_sync_state.device_types`).
+Testinghub chưa có đường này thì job không gửi `proposal` và màn báo giá không đọc tệp.
 
 ## Testinghub → ERP
 

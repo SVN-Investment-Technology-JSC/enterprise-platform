@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { CRM_NO_CAPABILITIES } from '@enterprise-platform/contracts-crm';
+import { CRM_NO_CAPABILITIES, type SaveQuoteVolumePartRequest } from '@enterprise-platform/contracts-crm';
 import type { CrmActor } from './application/crm-actor.js';
 import { CustomerService } from './application/customer.service.js';
 import { CrmDataScopeService } from './application/data-scope.js';
 import type { CatalogMaterial, CatalogReader } from './application/pricing-store.port.js';
 import type { ProcedureClient } from './application/quote-store.port.js';
 import { QuoteService } from './application/quote.service.js';
+import { QuoteVolumeService } from './application/quote-volume.service.js';
+import type { TestinghubProposal } from './domain/quote-volume.js';
 import type { ReportingLineSnapshot } from './domain/reporting-line.js';
 import type { TestinghubVolumePayload } from './domain/testinghub-volume.js';
 import type { TestinghubVolumeDetail } from './domain/testinghub-inbound.js';
@@ -24,6 +26,8 @@ import { PostgresOpportunityStore } from './infrastructure/postgres-opportunity.
 import { PostgresPricingStore } from './infrastructure/postgres-pricing.store.js';
 import { PostgresQuoteSettingsStore } from './infrastructure/postgres-quote-settings.store.js';
 import { PostgresQuoteStore } from './infrastructure/postgres-quote.store.js';
+import { PostgresQuoteDocumentStore } from './infrastructure/postgres-quote-document.store.js';
+import { PostgresQuoteVolumeStore } from './infrastructure/postgres-quote-volume.store.js';
 import { PostgresApprovalLinks } from './infrastructure/quote-procedure-links.js';
 import { CrmError } from './domain/crm.error.js';
 import { TestinghubSync } from './infrastructure/testinghub-sync.js';
@@ -77,6 +81,13 @@ class FakeTestinghub implements TestinghubClient {
   changePages: TestinghubChangesPage[] = [];
   readonly cursorsAsked: (string | null)[] = [];
   readonly details = new Map<string, TestinghubVolumeDetail>();
+
+  /** Danh mục loại thiết bị; rỗng là bản Testinghub chưa nhận đề xuất. */
+  types: string[] | null = null;
+  async deviceTypes(): Promise<string[] | null> {
+    if (!this.available) throw new TestinghubUnavailableError('Không kết nối được Testinghub: ECONNREFUSED');
+    return this.types;
+  }
 
   async volumeList(id: string): Promise<TestinghubVolumeDetail | null> {
     if (!this.available) throw new TestinghubUnavailableError('Không kết nối được Testinghub: ECONNREFUSED');
@@ -234,6 +245,115 @@ integration('Kinh doanh: đồng bộ báo giá với Testinghub (PostgreSQL)', 
     ).rejects.toMatchObject({ code: 'INVALID_NUMBER' });
     detail = await quotes.addLine(nv1, detail.id, 1, { revision: detail.version.revision, materialId: TRAVEL, quantity: 1 });
     expect(detail.version.lines[1]).toMatchObject({ plantName: null, voltageKv: null, deviceName: null });
+  });
+
+  describe('đề xuất nhà máy, thiết bị, hạng mục', () => {
+    const volumes = () =>
+      new QuoteVolumeService(new PostgresQuoteVolumeStore(handle.database), new PostgresQuoteDocumentStore(handle.database), new CrmDataScopeService({ snapshot: async () => ORGANIZATION }));
+    const lastProposal = (quoteId: string) => (testinghub.of(quoteId).at(-1) as { proposal?: TestinghubProposal | null }).proposal;
+    const refreshTypes = () => handle.pool.query(`UPDATE crm_schema.external_sync_state SET device_types_at = NULL`);
+    const attach = async (quoteId: string, fileName: string) => {
+      const { rows } = await handle.pool.query<{ id: string }>(
+        `INSERT INTO crm_schema.documents (entity_type, entity_id, name, audience, current_version_no, created_by) VALUES ('quote', $1, $2, 'customer', 1, $3) RETURNING id`,
+        [quoteId, fileName, NV1],
+      );
+      await handle.pool.query(
+        `INSERT INTO crm_schema.document_versions (document_id, version_no, object_key, file_name, content_type, uploaded_at, created_by) VALUES ($1, 1, $2, $3, 'application/octet-stream', now(), $4)`,
+        [rows[0].id, `k/${rows[0].id}`, fileName, NV1],
+      );
+      return rows[0].id;
+    };
+    const reading = (part: number, parts: number, plant: string, names: string[]) =>
+      ({
+        versionNo: 1,
+        part,
+        reading: { status: 'ready', part, parts, fields: {}, sections: { devices: [{ kind: 'plant', fields: { name: plant }, children: names.map((name) => ({ kind: 'device', found: true, fields: { name, quantity: '2' } })) }] } },
+      }) as unknown as SaveQuoteVolumePartRequest;
+
+    afterAll(async () => {
+      testinghub.types = null;
+      await refreshTypes();
+      await sync.run(tenantId);
+    });
+
+    it('Testinghub chưa nhận đề xuất: không gửi ô đề xuất, màn báo giá không đọc tệp', async () => {
+      const quote = await newQuote('Chưa nhận');
+      await sync.run(tenantId);
+      expect(testinghub.of(quote.id)[0]).not.toHaveProperty('proposal');
+      expect(await volumes().files(nv1, quote.id)).toEqual({ enabled: false, files: [] });
+    });
+
+    it('đọc xong tệp thì gửi sang; bỏ qua, thay phiên bản, xoá tệp thì gửi lại', async () => {
+      testinghub.types = ['Máy cắt', 'Máy biến áp'];
+      await refreshTypes();
+      const quote = await newQuote('Có tệp');
+      expect(await sync.run(tenantId)).toMatchObject({ error: null });
+      expect(lastProposal(quote.id)).toBeNull();
+
+      const documentId = await attach(quote.id, 'Khối lượng.xlsx');
+      const other = await attach(quote.id, 'ghi chú.txt');
+      expect(other).toBeTruthy();
+      const before = await volumes().files(nv1, quote.id);
+      expect(before).toMatchObject({ enabled: true, files: [{ documentId, status: 'PENDING', next: { part: 1, params: { deviceTypes: ['Máy cắt', 'Máy biến áp'] } } }] });
+      await volumes().savePart(nv1, quote.id, documentId, reading(1, 2, 'NM A', ['MC1']));
+      // Mới đọc một nửa: chưa gửi gì.
+      const calls = testinghub.of(quote.id).length;
+      await sync.run(tenantId);
+      expect(testinghub.of(quote.id)).toHaveLength(calls);
+      // Hai người gửi cùng một phần cùng lúc: ghi một lần.
+      const twice = await Promise.all([1, 2].map(() => volumes().savePart(nv1, quote.id, documentId, reading(2, 2, 'NM A', ['MC2']))));
+      expect(twice[1].files[0]).toMatchObject({ status: 'READY', plantCount: 1, deviceCount: 2 });
+
+      expect(await sync.run(tenantId)).toMatchObject({ updated: 1 });
+      expect(lastProposal(quote.id)).toEqual({ files: ['Khối lượng.xlsx'], plants: [{ name: 'NM A', devices: [expect.objectContaining({ name: 'MC1', quantity: 2 }), expect.objectContaining({ name: 'MC2' })] }] });
+      expect(await sync.run(tenantId)).toEqual(IDLE);
+
+      await volumes().setIgnored(nv1, quote.id, documentId, { versionNo: 1, ignored: true });
+      await sync.run(tenantId);
+      expect(lastProposal(quote.id)).toBeNull();
+      await volumes().setIgnored(nv1, quote.id, documentId, { versionNo: 1, ignored: false });
+      await sync.run(tenantId);
+      expect(lastProposal(quote.id)?.plants).toHaveLength(1);
+
+      await handle.pool.query(`DELETE FROM crm_schema.documents WHERE id = $1`, [documentId]);
+      await sync.run(tenantId);
+      expect(lastProposal(quote.id)).toBeNull();
+    });
+
+    it('phiên bản mới của tệp thì đọc lại từ đầu', async () => {
+      const quote = await newQuote('Phiên bản');
+      const documentId = await attach(quote.id, 'KL.pdf');
+      await volumes().savePart(nv1, quote.id, documentId, reading(1, 1, 'NM A', ['MC1']));
+      await handle.pool.query(
+        `INSERT INTO crm_schema.document_versions (document_id, version_no, object_key, file_name, content_type, uploaded_at, created_by) VALUES ($1, 2, $2, 'KL 2.pdf', 'application/pdf', now(), $3)`,
+        [documentId, `k2/${documentId}`, NV1],
+      );
+      await handle.pool.query(`UPDATE crm_schema.documents SET current_version_no = 2 WHERE id = $1`, [documentId]);
+      expect((await volumes().files(nv1, quote.id)).files[0]).toMatchObject({ versionNo: 2, status: 'PENDING', readParts: 0, deviceCount: 0 });
+      await expect(volumes().savePart(nv1, quote.id, documentId, reading(1, 1, 'NM A', ['MC9']))).rejects.toMatchObject({ code: 'QUOTE_VOLUME_FILE_CHANGED' });
+      await sync.run(tenantId);
+      expect(lastProposal(quote.id)).toBeNull();
+      const after = await volumes().savePart(nv1, quote.id, documentId, { ...reading(1, 1, 'NM B', ['MC2']), versionNo: 2 });
+      expect(after.files[0]).toMatchObject({ status: 'READY', deviceCount: 1 });
+      await sync.run(tenantId);
+      expect(lastProposal(quote.id)).toMatchObject({ files: ['KL 2.pdf'], plants: [{ name: 'NM B' }] });
+    });
+
+    it('chỉ có cột Thiết bị vẫn thành đề xuất; phiếu đã chốt thì thôi đọc', async () => {
+      const quote = await acceptedQuote();
+      await sync.run(tenantId);
+      expect(lastProposal(quote.id)).toMatchObject({ files: [], plants: [{ name: 'NMĐ Tân An', devices: [{ name: 'MBA T1', voltage_kv: 110, quantity: 2, tests: ['Đo điện trở cách điện MBA'] }] }] });
+      await handle.pool.query(`UPDATE crm_schema.quotes SET external_status = 'confirmed' WHERE id = $1`, [quote.id]);
+      expect(await volumes().files(nv1, quote.id)).toEqual({ enabled: false, files: [] });
+    });
+
+    it('xoá báo giá đang có tệp đã đọc không lỗi', async () => {
+      const quote = await newQuote('Xoá');
+      const documentId = await attach(quote.id, 'KL.xlsx');
+      await volumes().savePart(nv1, quote.id, documentId, reading(1, 1, 'NM A', ['MC1']));
+      await handle.pool.query(`DELETE FROM crm_schema.quotes WHERE id = $1`, [quote.id]);
+      expect((await handle.pool.query(`SELECT 1 FROM crm_schema.quote_volume_readings WHERE document_id = $1`, [documentId])).rows).toEqual([]);
+    });
   });
 
   it('vừa lập báo giá, còn Nháp và chưa có dòng: tạo phiếu ngay, ghi id phiếu và lịch sử; lượt sau không gọi lại', async () => {

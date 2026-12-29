@@ -582,6 +582,37 @@ $border: var(--ep-border, var(--ept-neutral-200, #e6e9ee));
   font-size: 12px;
 }
 
+.volumeList {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.volumeRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  border-bottom: 1px solid $border;
+
+  &:last-child {
+    border-bottom: 0;
+  }
+}
+
+.volumeName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.volumeActions {
+  display: flex;
+  gap: 4px;
+}
+
 .lineDevice {
   color: $muted;
   font-size: 12px;

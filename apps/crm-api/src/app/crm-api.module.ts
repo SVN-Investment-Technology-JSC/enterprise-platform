@@ -1,4 +1,4 @@
-import { CRM_ASSISTANT_ACTIONS, CRM_ASSISTANT_READS } from '@enterprise-platform/contracts-crm';
+import { CRM_ASSISTANT_ACTIONS, CRM_ASSISTANT_OUTLINES, CRM_ASSISTANT_READS } from '@enterprise-platform/contracts-crm';
 import { CrmModule } from '@enterprise-platform/module-crm';
 import { assistantActionsController } from '@enterprise-platform/platform-module-access';
 import { Module } from '@nestjs/common';
@@ -11,7 +11,7 @@ import { HealthController } from './health.controller';
   imports: [CrmModule],
   controllers: [
     HealthController,
-    assistantActionsController('crm', CRM_ASSISTANT_ACTIONS, undefined, { reads: CRM_ASSISTANT_READS }),
+    assistantActionsController('crm', CRM_ASSISTANT_ACTIONS, undefined, { reads: CRM_ASSISTANT_READS, outlines: CRM_ASSISTANT_OUTLINES }),
   ],
   providers: [
     { provide: APP_GUARD, useClass: CrmAccessGuard },

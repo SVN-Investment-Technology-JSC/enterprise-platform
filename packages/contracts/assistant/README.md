@@ -84,6 +84,9 @@ phần trao đổi người xem đang thấy qua `<AssistantSummary>` của `fea
 - `params` là điều màn hình gửi kèm mỗi lần đọc: tên công ty mình, danh mục để chọn, hướng dẫn thêm trong Cài đặt.
 - Trợ lý đọc Word (`.docx`, `.doc`), PDF có chữ, bản scan và ảnh; kiểm câu trích (`found`), không lưu tệp hay kết quả. Không đọc
   hợp đồng lao động, bảng lương.
+- Danh sách dài (bảng khối lượng, danh mục): khai `partChars` để đọc từng phần. Mỗi lượt gửi `part`, kết quả có `parts`; phân hệ ghép dần
+  và gửi kèm điều phần sau cần biết qua `params`. Khai `verbatim` là ô chép nguyên văn thì không hỏi `quote`, `found` xét theo ô đó.
+  Mẫu là `CRM_ASSISTANT_OUTLINES.quoteVolume` (tệp khối lượng của khách thành đề xuất thiết bị).
 - `askAssistantOutline` của `feature-module-shell` gửi tệp chưa lưu, tệp đã lưu (`downloads`) hoặc chỉ dữ liệu trên hệ thống, rồi tự
   hỏi lại khi đang `pending`. API phân hệ nhận kết quả, dựng bản nháp; người dùng xem rồi mới lưu.
 
