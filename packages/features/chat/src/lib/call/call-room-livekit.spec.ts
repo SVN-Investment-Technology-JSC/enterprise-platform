@@ -444,6 +444,22 @@ describe('LiveKitCallRoom: tiếng thật của người kia (audioHeard, cuộc
     expect(stats).toHaveBeenCalledTimes(3);
   });
 
+  it('chưa có gói tiếng thì hỏi mãi (không trần thời gian, như mobile) tới khi có gói hoặc phòng đóng', async () => {
+    jest.useFakeTimers();
+    mockRoom.connect.mockReset().mockResolvedValue(undefined);
+    const { room } = setup();
+    await room.connect('wss://lk', 'tok', { micOn: false, cameraOn: false }, { watchAudio: true });
+    const { track, publication, participant, stats } = peerWith([0]);
+    mockRoom.listeners.get('TrackSubscribed')!(track, publication, participant);
+    await jest.advanceTimersByTimeAsync(90_000);
+    expect(stats.mock.calls.length).toBeGreaterThan(290);
+    expect(peerView(room)?.audioHeard).toBe(false);
+    mockRoom.listeners.get('Disconnected')!('CLIENT_INITIATED');
+    const asked = stats.mock.calls.length;
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(stats.mock.calls.length).toBe(asked);
+  });
+
   it('không đọc được số liệu nhận: coi là đã nghe từ lúc đăng ký nhận (như mobile)', async () => {
     jest.useFakeTimers();
     mockRoom.connect.mockReset().mockResolvedValue(undefined);

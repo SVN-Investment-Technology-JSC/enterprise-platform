@@ -49,8 +49,6 @@ const SAFE_MESSAGE_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Đo tiếng thật của người khác: hỏi số liệu nhận của luồng tiếng mỗi chừng này cho tới khi có gói tiếng đầu tiên (như app mobile). */
 const AUDIO_CHECK_INTERVAL_MS = 300;
-/** Thôi hỏi sau chừng này (luồng không bao giờ có tiếng: không hỏi mãi). */
-const AUDIO_CHECK_MAX_MS = 60_000;
 /** Mở micro quá chừng này mà LiveKit chưa xác nhận phát: báo `mic_failed` `timeout` (micro vẫn tiếp tục mở, không đổi cách mở). */
 export const MIC_OPEN_TIMEOUT_MS = 10_000;
 
@@ -333,13 +331,12 @@ export class LiveKitCallRoom implements CallRoom {
 
   /**
    * Chờ gói tiếng đầu tiên của một luồng tiếng của người khác (chỉ khi {@link watchAudio}): luồng đã đăng ký, không tắt tiếng, số liệu nhận có gói. Có thì
-   * ghi nhận và báo giao diện; luồng tắt tiếng / bị gỡ / phòng đóng / quá {@link AUDIO_CHECK_MAX_MS} thì thôi.
+   * ghi nhận và báo giao diện; luồng tắt tiếng / bị gỡ / phòng đóng (cuộc kết thúc) thì thôi. Không có trần thời gian, như app mobile.
    */
   private watchRemoteAudio(track: RemoteTrack, identity: string): void {
     if (!this.watchAudio || track.kind !== Track.Kind.Audio || track.isMuted) return;
     const key = `${identity}:${track.sid}`;
     if (this.heardTracks.has(key) || this.audioChecks.has(key)) return;
-    const started = Date.now();
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const stop = () => {
@@ -358,7 +355,6 @@ export class LiveKitCallRoom implements CallRoom {
         this.handlers.onChange();
         return;
       }
-      if (Date.now() - started >= AUDIO_CHECK_MAX_MS) return stop();
       timer = setTimeout(() => void check(), AUDIO_CHECK_INTERVAL_MS);
     };
     void check();
