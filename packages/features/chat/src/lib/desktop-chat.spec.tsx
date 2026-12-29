@@ -87,7 +87,7 @@ jest.mock('./chat-panel', () => ({
     const chat = useChatContext();
     return (
       <div data-testid="panel" data-variant={variant} data-tabs={String(tabs)}>
-        <output data-testid="state">{JSON.stringify({ tab: chat.tab, activeId: chat.activeId, activeWorkId: chat.activeWorkId, open: chat.open })}</output>
+        <output data-testid="state">{JSON.stringify({ tab: chat.tab, activeId: chat.activeId, activeWorkId: chat.activeWorkId, open: chat.open, summary: Boolean(chat.renderUnread) })}</output>
         <button type="button" onClick={() => chat.setTab('work')}>tab công việc</button>
         <button type="button" onClick={() => { chat.setTab('messages'); chat.setActiveId(C2); }}>mở C2</button>
         <output data-testid="detail">{JSON.stringify(chat.workDetail ? { openIds: [...chat.workDetail.openIds].sort() } : null)}</output>
@@ -123,7 +123,7 @@ function installHost() {
   };
 }
 
-const state = () => JSON.parse(screen.getByTestId('state').textContent ?? '{}') as { tab: string; activeId: string | null; activeWorkId: string | null; open: boolean };
+const state = () => JSON.parse(screen.getByTestId('state').textContent ?? '{}') as { tab: string; activeId: string | null; activeWorkId: string | null; open: boolean; summary?: boolean };
 
 describe('trang /desktop/chat', () => {
   beforeEach(() => {
@@ -164,6 +164,13 @@ describe('trang /desktop/chat', () => {
     expect(mockProviderProps.last).toMatchObject({ toasts: false, realtimeClient: undefined, onSessionRevoked: undefined });
     // Trình duyệt thường: luôn "đang mở".
     expect(state().open).toBe(true);
+    expect(state().summary).toBe(false);
+  });
+
+  it('trang web truyền bộ tóm tắt tin chưa đọc của Trợ lý: khung chat (nội bộ và khách) dùng được như web', async () => {
+    render(<DesktopChat search="" renderUnread={() => null} />);
+    await screen.findByTestId('panel');
+    expect(state().summary).toBe(true);
   });
 
   it('trợ lý: gửi ready rồi unread {internal, work} cùng nguồn với huy hiệu web; realtime mang nhãn desktop-chat; không Web Push', async () => {

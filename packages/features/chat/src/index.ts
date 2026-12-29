@@ -1,5 +1,5 @@
 export * from './lib/chat-launcher';
-export { openChat, OPEN_CHAT_EVENT, type ChatUnreadProps, type OpenChatDetail } from './lib/chat-context';
+export { openChat, OPEN_CHAT_EVENT, useChatUnreadRenderer, type ChatUnreadProps, type OpenChatDetail } from './lib/chat-context';
 export * from './lib/user-avatar';
 export { ensurePeople, setPersonAvatarVersion, usePeople, usePerson } from './lib/people-directory';
 export { usePresence, lastSeenLabel } from './lib/presence';
@@ -94,4 +94,4 @@ export { useDraftTexts } from './lib/chat-draft-react';
 export { draftPreviewText, type DraftKind } from './lib/chat-draft';
 export { ChatReminders, type ReminderDraft } from './lib/chat-reminders';
 export type { ReminderAdapter } from './lib/chat-reminders-api';
-export { reminderTitleFromMessage } from './lib/reminder-format';
+export { maskLongNumbers, reminderTitleFromMessage } from './lib/reminder-format';

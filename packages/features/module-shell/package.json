@@ -9,6 +9,11 @@
       "import": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./unread-summary": {
+      "types": "./src/lib/assistant-chat.tsx",
+      "import": "./src/lib/assistant-chat.tsx",
+      "default": "./src/lib/assistant-chat.tsx"
+    },
     "./package.json": "./package.json"
   },
   "nx": {

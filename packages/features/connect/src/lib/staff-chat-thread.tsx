@@ -38,6 +38,8 @@ import {
   useChatFilePreview,
   useThreadDrop,
   reminderTitleFromMessage,
+  maskLongNumbers,
+  useChatUnreadRenderer,
   type ComposerHandle,
   type ComposerSubmit,
   type ChatBoardApi,
@@ -70,6 +72,7 @@ import { ComposerTriggerZone } from './composer-trigger';
 import mx from './message-actions.module.css';
 import { useConnectMessageMenu, useLongPress } from './message-menu';
 import { connectReminderAdapter } from './connect-reminders';
+import { CONNECT_UNREAD_SUMMARY_MIN, loadConnectUnread } from './unread-summary';
 import rx from './ui.module.css';
 import { ReasonDialog, useCanModerate } from './moderation';
 import { connectBubbleReceipt } from './message-receipt';
@@ -204,6 +207,10 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   const [remindersOpen, setRemindersOpen] = useState(false);
   const [reminderDraft, setReminderDraft] = useState<ReminderDraft | null>(null);
   const reminderAdapter = useMemo(() => connectReminderAdapter(backend, conversationId), [backend, conversationId]);
+  // Trợ lý tóm tắt tin chưa đọc (như chat nội bộ): chỉ khi khung chat đang bao có bộ dựng (công ty bật Trợ lý) và cuộc có nhiều tin chưa đọc lúc mở.
+  const renderUnread = useChatUnreadRenderer();
+  const [unread, setUnread] = useState<{ conversationId: string; messages: readonly ConnectMessageView[] }>({ conversationId: '', messages: [] });
+  const unreadAsked = useRef('');
   /** Người khác đang nhập: mã người gõ (cùng không gian với `senderId`) → hạn hiện và người gõ. */
   const [typers, setTypers] = useState<ReadonlyMap<string, { until: number; name: string; type: 'customer' | 'staff' }>>(new Map());
   const scroller = useRef<HTMLDivElement>(null);
@@ -886,6 +893,34 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
     ));
   };
 
+  // Lấy phần chưa đọc MỘT lần mỗi lần mở cuộc (trang đầu tải trước khi đánh dấu đã đọc mang đúng số chưa đọc).
+  useEffect(() => {
+    if (!renderUnread || !data || unreadAsked.current === conversationId) return;
+    unreadAsked.current = conversationId;
+    const count = data.conversation?.unreadCount ?? 0;
+    if (count < CONNECT_UNREAD_SUMMARY_MIN) return;
+    const forId = conversationId;
+    void loadConnectUnread(backend, forId, data, count, meId).then(
+      (messages) => {
+        if (unreadAsked.current === forId) setUnread({ conversationId: forId, messages });
+      },
+      () => undefined,
+    );
+  }, [backend, conversationId, data, meId, renderUnread]);
+  const unreadList = unread.conversationId === conversationId ? unread.messages : [];
+  const unreadNode =
+    renderUnread && unreadList.length > 0 ? (
+      <div key={unreadList.map((m) => m.id).join()} className={styles.unreadSummary} data-unread-summary="">
+        {renderUnread({
+          subject: title,
+          notes: unreadList.map((m) => ({ at: m.createdAt, by: nameOf(m.senderId), text: maskLongNumbers(m.body) })),
+          onOpenNote: (index) => {
+            const target = unreadList[index];
+            if (target) jumpOrReport(target.id);
+          },
+        })}
+      </div>
+    ) : null;
   const remindersNode = reminderAdapter ? (
     <ChatReminders
       adapter={reminderAdapter}
@@ -929,6 +964,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
         onJump={(id) => jumpOrReport(id)}
         onUnpin={canPin ? (id) => void guard(() => backend.pin(id, false)) : undefined}
       />
+      {unreadNode}
       <div ref={scroller} className={`${styles.messages} ${styles.staffMessages}`} role="log" aria-live="polite" aria-label="Tin nhắn" onScroll={onScroll}>
         {loadingOlder ? <ChatThreadNotice>Đang tải tin cũ hơn…</ChatThreadNotice> : null}
         {!data && !error ? <div className={styles.empty}>Đang tải…</div> : null}

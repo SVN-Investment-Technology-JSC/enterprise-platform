@@ -208,6 +208,11 @@ export type ConversationPrefsChange = PrefsPatch & { readonly hidden?: boolean }
 
 const ChatContext = createContext<ChatContextValue | null>(null);
 
+/** Bộ dựng "Trợ lý tóm tắt tin chưa đọc" của khung chat đang bao (vắng: không trong ChatProvider, hoặc công ty chưa bật Trợ lý). Khung chat khách dùng chung. */
+export function useChatUnreadRenderer(): ChatContextValue['renderUnread'] {
+  return useContext(ChatContext)?.renderUnread;
+}
+
 export function useChat(): ChatContextValue {
   const value = useContext(ChatContext);
   if (!value) throw new Error('useChat phải nằm trong ChatProvider.');
