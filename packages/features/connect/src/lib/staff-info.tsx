@@ -1,5 +1,6 @@
 'use client';
 
+import type { ChatPinnedMessageView } from '@enterprise-platform/contracts-chat';
 import type { ConnectLabel, ConnectStaffCapabilities, CustomerShare, InternalNote, ShareLevel, StaffConversation, StaffCustomer } from '@enterprise-platform/contracts-connect';
 import {
   AliasDialog,
@@ -10,15 +11,23 @@ import {
   ChatInfoField,
   ChatInfoFields,
   ChatInfoHero,
+  ChatInfoList,
   ChatInfoPanel,
   ChatInfoQuick,
   ChatInfoQuickRow,
+  ChatInfoRow,
   ChatInfoSection,
+  ConversationMenu,
   DeleteConversationDialog,
+  isMutedNow,
+  MUTE_CHOICES,
+  muteNote,
+  muteUntil,
 } from '@enterprise-platform/feature-chat';
 import { SearchableSelect, toast } from '@enterprise-platform/shared-ui';
-import { ArrowRightLeft, Copy, Eye, History, KeyRound, Link2, Lock, LockOpen, LogOut, Pencil, Plus, Trash2, UserPlus, UsersRound, X } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { ArrowRightLeft, Bell, BellOff, Copy, Eye, EyeOff, History, KeyRound, Link2, Lock, LockOpen, LogOut, Pencil, Pin, PinOff, Plus, Search, Trash2, UserPlus, UsersRound, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useGroupAvatar } from './customer-avatars';
 import { staffApi, type ConnectBackend } from './connect-api';
 import styles from './connect.module.css';
 import { connectDisplayName, connectRealName } from './display-name';
@@ -26,7 +35,8 @@ import { GroupPanel } from './group-panel';
 import { ErpProfileSection } from './erp-profile';
 import { ConnectCallHistory } from './call/connect-call-history';
 import { GroupW3Sections, inviteTraceLine, StaffInvitePending, useStaffInviteTrace } from './group-w3-sections';
-import { StaffGroupLinks } from './staff-group-manage';
+import { AddCustomersDialog, StaffGroupLinks } from './staff-group-manage';
+
 import { SharedSections } from './shared-sections';
 import { GroupDialog, PersonPicker, ReentryDialog, ResendDialog, SHARE_LABELS } from './staff-contact';
 import { ConnectIcon } from './connect-icon';
@@ -34,6 +44,13 @@ import { ConnectLogsDialog, ReasonDialog } from './moderation';
 import { Avatar, copyText, maskPhone } from './ui-parts';
 import ui from './ui.module.css';
 import { WorkTicketSection } from './work/work-ticket';
+
+/** Một nhóm khách mà mình và khách này cùng ở (mục "Nhóm chung" của 1-1). */
+export interface CommonGroup {
+  readonly id: string;
+  readonly title: string;
+  readonly memberCount: number;
+}
 
 type Access = Awaited<ReturnType<typeof staffApi.access>>;
 
@@ -90,7 +107,7 @@ export function customerLinkActions(conversation: Pick<StaffConversation, 'kind'
  * xem/làm), "Ghi chú nội bộ", "Lịch sử gọi" (thu gọn), nhóm (thành viên + menu ⋯, thiết lập, ghi chú, bình chọn), Ảnh/Video, Tệp, Liên kết và nút nguy hiểm ở cuối.
  * Chỉ nhãn ngắn, không câu giải thích. Nút nào không được phép thì ẩn; quyền thật kiểm ở API.
  */
-export function StaffInfo({ conversation, caps, meId, meName, labels, backend, onChanged, onOpen, onClose, onLeft, onCleared, className, onOpenCrmBoard }: {
+export function StaffInfo({ conversation, caps, meId, meName, labels, backend, onChanged, onOpen, onClose, onLeft, onCleared, className, onOpenCrmBoard, pins, onJumpToMessage, onUnpin, onSearch, onHidden, commonGroups }: {
   readonly conversation: StaffConversation;
   readonly caps: ConnectStaffCapabilities;
   readonly meId: string;
@@ -108,6 +125,17 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
   readonly className?: string;
   /** Mở bảng điều khiển đa đơn (màn 28) của khách hàng CRM; vắng thì mở trang `/customers?crm=`. */
   readonly onOpenCrmBoard?: (crmCustomerId: string) => void;
+  /** Tin đang ghim của hội thoại (mục "Tin đã ghim"); vắng thì không có mục. */
+  readonly pins?: readonly ChatPinnedMessageView[];
+  readonly onJumpToMessage?: (messageId: string) => void;
+  /** Bỏ ghim (khi được ghim tin); vắng thì không có nút bỏ ghim. */
+  readonly onUnpin?: (messageId: string) => void;
+  /** "Tìm tin nhắn" ở hàng nút nhanh. */
+  readonly onSearch?: () => void;
+  /** Đã ẩn trò chuyện: nơi dùng đóng khung chat. */
+  readonly onHidden?: () => void;
+  /** 1-1: các nhóm khách mình và khách cùng ở; vắng thì không có mục. */
+  readonly commonGroups?: readonly CommonGroup[];
 }) {
   const customer = conversation.customer;
   const [access, setAccess] = useState<Access>();
@@ -123,6 +151,11 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
   const [moderating, setModerating] = useState<'blocked' | 'active'>();
   const [logs, setLogs] = useState(false);
   const [error, setError] = useState<string>();
+  const [muteMenu, setMuteMenu] = useState<{ x: number; y: number } | null>(null);
+  const [addMenu, setAddMenu] = useState<{ x: number; y: number } | null>(null);
+  const [adding, setAdding] = useState<'customer' | 'staff'>();
+  const muteButton = useRef<HTMLSpanElement>(null);
+  const addButton = useRef<HTMLSpanElement>(null);
   const direct = conversation.kind === 'direct' && customer !== null;
   const group = conversation.kind === 'group';
   const dissolved = Boolean(conversation.dissolvedAt);
@@ -160,12 +193,23 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
   const hasPassword = direct && customer ? customerHasPassword(customer) : undefined;
   const invite = useStaffInviteTrace(direct ? customerId : null);
   const invitedBy = invite.trace ? inviteTraceLine(invite.trace) : null;
+  const groupSrc = useGroupAvatar(conversation.id, group && Boolean(conversation.avatarVersion), conversation.avatarVersion, 'staff');
+  // Hàng nút nhanh như chat nội bộ: tắt thông báo có hạn, ghim hội thoại, (nhóm) thêm thành viên, tìm tin nhắn.
+  const muted = isMutedNow({ muted: conversation.muted, mutedUntil: conversation.mutedUntil ?? null });
+  const pinnedConversation = Boolean(conversation.pinnedAt);
+  const setPrefs = (patch: Parameters<typeof staffApi.updateConversation>[1]) => void act(staffApi.updateConversation(conversation.id, patch));
+  const openAt = (ref: { current: HTMLSpanElement | null }) => {
+    const rect = ref.current?.firstElementChild?.getBoundingClientRect();
+    return { x: (rect?.left ?? 0) + 4, y: (rect?.bottom ?? 0) + 4 };
+  };
+  const canAddMembers = group && !dissolved && caps.canManageGroups;
+  const personName = (id: string) => (id === meId ? 'Bạn' : (conversation.people.find((p) => p.id === id)?.displayName ?? 'Người dùng'));
   const openDirect = (customerUserId: string) => void staffApi.openDirect(customerUserId).then((c) => { onOpen(c.id); onChanged(); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không nhắn riêng được.'));
 
   return (
     <ChatInfoPanel title={group ? 'Thông tin nhóm' : 'Thông tin khách'} className={className ? `${ui.info} ${className}` : ui.info} onClose={onClose}>
       <ChatInfoHero
-        avatar={<Avatar seed={customer?.id ?? conversation.id} name={realName ?? title} size={64} />}
+        avatar={<Avatar seed={customer?.id ?? conversation.id} name={realName ?? title} src={groupSrc} size={64} />}
         title={<span title={realName ? `${title} (${realName})` : title}>{title}</span>}
         subtitle={direct ? (realName ? `${realName} · ${reachText(conversation)}` : reachText(conversation)) : dissolved ? 'Nhóm khách · Đã giải tán' : `Nhóm khách · ${conversation.memberCount} thành viên`}
       >
@@ -176,6 +220,33 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
             </ChatInfoChip>
           </ChatInfoChips>
         ) : null}
+        <ChatInfoQuickRow label="Thao tác nhanh">
+          <span ref={muteButton} style={{ display: 'contents' }}>
+            <ChatInfoQuick
+              icon={muted ? <BellOff /> : <Bell />}
+              pressed={muted}
+              title={muted ? `Đang tắt thông báo ${muteNote({ muted: conversation.muted, mutedUntil: conversation.mutedUntil ?? null })}` : undefined}
+              onClick={() => (muted ? setPrefs({ muted: false }) : setMuteMenu(muteMenu ? null : openAt(muteButton)))}
+            >
+              {muted ? 'Bật thông báo' : 'Tắt thông báo'}
+            </ChatInfoQuick>
+          </span>
+          <ChatInfoQuick icon={pinnedConversation ? <PinOff /> : <Pin />} pressed={pinnedConversation} onClick={() => setPrefs({ pinned: !pinnedConversation })}>
+            {pinnedConversation ? 'Bỏ ghim hội thoại' : 'Ghim hội thoại'}
+          </ChatInfoQuick>
+          {canAddMembers ? (
+            <span ref={addButton} style={{ display: 'contents' }}>
+              <ChatInfoQuick icon={<UserPlus />} onClick={() => setAddMenu(addMenu ? null : openAt(addButton))}>
+                Thêm thành viên
+              </ChatInfoQuick>
+            </span>
+          ) : null}
+          {onSearch ? (
+            <ChatInfoQuick icon={<Search />} onClick={onSearch}>
+              Tìm tin nhắn
+            </ChatInfoQuick>
+          ) : null}
+        </ChatInfoQuickRow>
         {quick ? (
           <ChatInfoQuickRow label="Thao tác với khách">
             {canInviteColleague ? (
@@ -344,7 +415,53 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
         <ConnectCallHistory {...(direct && customer ? { customerId: customer.id } : { conversationId: conversation.id })} compact />
       </ChatInfoSection>
 
+      {pins && pins.length > 0 ? (
+        <ChatInfoSection title={`Tin đã ghim (${pins.length})`}>
+          <ChatInfoList>
+            {pins.map((pin) => (
+              <ChatInfoRow
+                key={pin.message.id}
+                icon={<Pin />}
+                title={
+                  <button type="button" className={ui.link} style={{ padding: 0, textAlign: 'left', overflowWrap: 'anywhere' }} onClick={() => onJumpToMessage?.(pin.message.id)}>
+                    {pin.message.body || (pin.message.attachments.length > 0 ? 'Tệp đính kèm' : 'Tin nhắn')}
+                  </button>
+                }
+                meta={personName(pin.message.senderId)}
+                trailing={
+                  onUnpin ? (
+                    <button type="button" className={`${ui.icon} ${ui.iconMuted}`} style={smallIcon} aria-label="Bỏ ghim" title="Bỏ ghim" onClick={() => onUnpin(pin.message.id)}>
+                      <PinOff size={14} />
+                    </button>
+                  ) : null
+                }
+              />
+            ))}
+          </ChatInfoList>
+        </ChatInfoSection>
+      ) : null}
+
+      {direct && commonGroups ? (
+        <ChatInfoSection title={`Nhóm chung (${commonGroups.length})`} defaultOpen={commonGroups.length > 0}>
+          {commonGroups.length > 0 ? (
+            <ChatInfoList>
+              {commonGroups.map((g) => (
+                <ChatInfoRow key={g.id} icon={<UsersRound />} title={g.title} meta={`${g.memberCount} thành viên`} onClick={() => onOpen(g.id)} />
+              ))}
+            </ChatInfoList>
+          ) : (
+            <p className={ui.muted} style={{ margin: 0, fontSize: 12.5 }}>Chưa có nhóm chung</p>
+          )}
+        </ChatInfoSection>
+      ) : null}
+
       <SharedSections backend={backend} conversationId={conversation.id} />
+
+      {onHidden ? (
+        <ChatInfoList>
+          <ChatInfoRow icon={<EyeOff />} title="Ẩn trò chuyện" onClick={() => void staffApi.updateConversation(conversation.id, { hidden: true }).then(() => { onChanged(); onHidden(); notifyDone('Đã ẩn trò chuyện'); }).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không ẩn được.'))} />
+        </ChatInfoList>
+      ) : null}
 
       <ChatInfoDangerZone>
         <ChatInfoDangerButton icon={<Trash2 size={16} aria-hidden="true" />} onClick={() => setConfirm('clear')}>
@@ -373,6 +490,45 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
         ) : null}
       </ChatInfoDangerZone>
 
+      {muteMenu ? (
+        <ConversationMenu
+          x={muteMenu.x}
+          y={muteMenu.y}
+          label="Tắt thông báo"
+          items={MUTE_CHOICES.map((choice) => ({ id: `mute-${choice.id}`, label: choice.label, onSelect: () => setPrefs({ muted: true, mutedUntil: muteUntil(choice.id) }) }))}
+          onClose={() => setMuteMenu(null)}
+        />
+      ) : null}
+      {addMenu ? (
+        <ConversationMenu
+          x={addMenu.x}
+          y={addMenu.y}
+          label="Thêm thành viên"
+          items={[
+            { id: 'add-customer', label: 'Thêm khách', onSelect: () => setAdding('customer') },
+            { id: 'add-staff', label: 'Thêm đồng nghiệp', onSelect: () => setAdding('staff') },
+          ]}
+          onClose={() => setAddMenu(null)}
+        />
+      ) : null}
+      {adding === 'customer' ? (
+        <AddCustomersDialog
+          exclude={conversation.people.filter((p) => p.type === 'customer').map((p) => p.id)}
+          onConfirm={(ids) => staffApi.updateGroupMembers(conversation.id, { addCustomerIds: ids }).then(() => { onChanged(); notifyDone('Đã thêm vào nhóm'); })}
+          onClose={() => setAdding(undefined)}
+        />
+      ) : null}
+      {adding === 'staff' ? (
+        <PersonPicker
+          meId={meId}
+          title="Thêm đồng nghiệp vào nhóm"
+          multi
+          confirmLabel="Thêm"
+          exclude={conversation.people.filter((p) => p.type === 'staff').map((p) => p.id)}
+          onConfirm={(ids) => staffApi.updateGroupMembers(conversation.id, { addStaffUserIds: ids }).then(() => { onChanged(); notifyDone('Đã thêm vào nhóm'); })}
+          onClose={() => setAdding(undefined)}
+        />
+      ) : null}
       {moderating && customer ? (
         <ReasonDialog
           title={moderating === 'blocked' ? 'Khoá tài khoản' : 'Mở khoá'}

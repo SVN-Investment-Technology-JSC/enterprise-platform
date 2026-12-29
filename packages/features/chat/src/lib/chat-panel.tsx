@@ -374,6 +374,7 @@ export function ChatPanel({ hidden = false, variant = 'floating', tabs: showTabs
                     update: external.update,
                     onChanged: reloadExternal,
                     viewer,
+                    ...(listSource.renderAvatar ? { renderAvatar: listSource.renderAvatar } : {}),
                   }
                 : undefined
             }

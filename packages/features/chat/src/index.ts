@@ -22,7 +22,8 @@ export {
 export { useThreadDrop } from './lib/thread-drop';
 export { MessageBubble, type BubbleProps } from './lib/message-bubble';
 export { Composer, type ComposerHandle, type ComposerProps, type ComposerSubmit } from './lib/composer';
-export { dayLabel as chatDayLabel, deliveryStatus, type DeliveryStatus } from './lib/chat-model';
+export { dayLabel as chatDayLabel, deliveryStatus, replyPreviewOf, type DeliveryStatus } from './lib/chat-model';
+export { BoardBar, NotesDialog, PollsDialog, type ChatBoardApi } from './lib/group-board';
 export { ConnectCallButtons } from './lib/call/connect-call-buttons';
 export { ImageLightbox, useChatFilePreview, type ChatFileSource } from './lib/attachments';
 export { downloadAttachments } from './lib/download-attachments';
@@ -68,6 +69,7 @@ export {
   ChatThreadNotice,
   ChatThreadStatus,
   ChatTypingDots,
+  chatBackButtonClass,
 } from './lib/chat-kit';
 export { ChatSearchBox } from './lib/chat-search-box';
 export { PinnedBar, type PinnedItem } from './lib/pinned-bar';

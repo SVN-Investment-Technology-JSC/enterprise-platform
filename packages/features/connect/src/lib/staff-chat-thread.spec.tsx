@@ -1,7 +1,8 @@
 /** @jest-environment jsdom */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ConnectBackend } from './connect-api';
-import { StaffChatThread } from './staff-chat-thread';
+import { createRef } from 'react';
+import { StaffChatThread, type StaffThreadControl } from './staff-chat-thread';
 
 jest.mock('./connect-realtime', () => ({ readTypingSignal: (jest.requireActual('./connect-realtime') as typeof import('./connect-realtime')).readTypingSignal, useConnectRealtime: () => undefined }));
 let mockRealtime: ((event: { event: string; userId?: string; data: unknown }) => void) | undefined;
@@ -16,12 +17,31 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
     };
   },
 }));
-jest.mock('./connect-api', () => ({ staffApi: { editMessage: jest.fn(), forward: jest.fn(), chatList: jest.fn() } }));
+const mockGroupApi = {
+  notes: jest.fn(() => Promise.resolve([] as unknown[])),
+  polls: jest.fn(() => Promise.resolve([] as unknown[])),
+  setAvatar: jest.fn(() => Promise.resolve({ avatarVersion: 2 })),
+  createNote: jest.fn(), updateNote: jest.fn(), deleteNote: jest.fn(), createPoll: jest.fn(), vote: jest.fn(), addOption: jest.fn(), closePoll: jest.fn(),
+};
+jest.mock('./connect-api', () => ({ staffApi: { editMessage: jest.fn(), forward: jest.fn(), chatList: jest.fn() }, createGroupApi: () => mockGroupApi }));
 // Bong bóng và ô soạn thật là của chat nội bộ (đã có kiểm thử riêng); ở đây kiểm BỘ CHUYỂN: dữ liệu Connect đi vào đúng props và thao tác đi ra đúng backend.
 const mockPreview = { open: jest.fn(), source: undefined as undefined | { resolveUrl: (f: { id: string }) => Promise<string>; download: (f: { id: string; fileName: string }) => Promise<void> } };
 jest.mock('@enterprise-platform/feature-chat', () => ({
   ChatSystemLine: (props: { children: unknown }) => <div data-testid="system-line">{props.children as never}</div>,
   chatDayLabel: (iso: string) => `ngày ${iso.slice(0, 10)}`,
+  replyPreviewOf: (m: { id: string; senderId: string; body: string }, attachmentId?: string | null) => ({ id: m.id, senderId: m.senderId, excerpt: m.body, isDeleted: false, ...(attachmentId ? { attachmentId } : {}) }),
+  BoardBar: (props: { notes: Array<{ id: string; title: string; pinned: boolean }>; polls: Array<{ id: string; question: string; closed: boolean }>; onOpenNotes: () => void; onOpenPolls: () => void }) => (
+    <div data-testid="board-bar">
+      {props.notes.filter((n) => n.pinned).map((n) => <button key={n.id} type="button" onClick={props.onOpenNotes}>ghi chú {n.title}</button>)}
+      {props.polls.filter((p) => !p.closed).map((p) => <button key={p.id} type="button" onClick={props.onOpenPolls}>bình chọn {p.question}</button>)}
+    </div>
+  ),
+  NotesDialog: (props: { canWrite: boolean; isAdmin: boolean; api: { createNote: unknown } }) => <div role="dialog" aria-label="Ghi chú nhóm" data-can-write={String(props.canWrite)} data-admin={String(props.isAdmin)} data-api={String(typeof props.api.createNote === 'function')} />,
+  PollsDialog: (props: { canCreate: boolean; api: { votePoll: (id: string, poll: string, options: readonly string[]) => unknown } }) => (
+    <div role="dialog" aria-label="Bình chọn nhóm" data-can-create={String(props.canCreate)}>
+      <button type="button" onClick={() => void props.api.votePoll('c1', 'p1', ['o1'])}>vote</button>
+    </div>
+  ),
   ChatDateDivider: (props: { children: unknown }) => <div data-testid="date-divider">{props.children as never}</div>,
   ChatThreadNotice: (props: { children: unknown }) => <div>{props.children as never}</div>,
   ChatJumpLatest: (props: { onClick: () => void }) => <button type="button" onClick={props.onClick}>Tin mới</button>,
@@ -50,10 +70,11 @@ jest.mock('@enterprise-platform/feature-chat', () => ({
       ))}
     </span>
   ),
-  ImageLightbox: (props: { attachment: { id: string }; gallery?: { items: Array<{ attachment: { id: string } }>; hasOlder: boolean }; onReply?: (a: unknown) => void; onForward?: () => void; onClose: () => void }) => (
+  ImageLightbox: (props: { attachment: { id: string }; gallery?: { items: Array<{ attachment: { id: string } }>; hasOlder: boolean }; onReply?: (a: unknown) => void; onForward?: () => void; onSetGroupAvatar?: (a: unknown) => Promise<void>; onClose: () => void }) => (
     <div role="dialog" aria-label="Xem ảnh" data-gallery={props.gallery?.items.map((i) => i.attachment.id).join(',')} data-has-older={String(props.gallery?.hasOlder)}>
       {props.onReply ? <button type="button" onClick={() => props.onReply?.(props.attachment)}>lightbox-reply</button> : null}
       {props.onForward ? <button type="button" onClick={props.onForward}>lightbox-forward</button> : null}
+      {props.onSetGroupAvatar ? <button type="button" onClick={() => void props.onSetGroupAvatar?.(props.attachment).catch(() => undefined)}>lightbox-avatar</button> : null}
       <button type="button" onClick={props.onClose}>lightbox-close</button>
     </div>
   ),
@@ -79,11 +100,12 @@ jest.mock('@enterprise-platform/feature-chat', () => ({
       <button type="button" onClick={() => void props.search('báo giá', null).then((page) => ((globalThis as unknown as { __hits: unknown }).__hits = page.hits))}>run-search</button>
     </div>
   ),
-  MessageBubble: (props: { message: { id: string; body: string; senderName: string; senderId: string }; first: boolean; last: boolean; onOpenDirect?: (id: string) => void; renderAttachments?: (m: unknown, pending: boolean) => unknown; mine: boolean; showSender: boolean; readOnly?: boolean; onReact: (m: unknown, r: string | null) => void; onRecall: (m: unknown) => void; onPin?: (m: unknown, pin: boolean) => void; onReply: (m: unknown, attachmentId?: string) => void; onEdit: (m: unknown) => void; onForward?: (m: unknown) => void; pinned?: boolean; replyPerAttachment?: boolean; replyThumbUrl?: unknown; mentionNameOf?: (id: string) => string }) => (
-    <div data-testid="bubble" data-first={String(props.first)} data-last={String(props.last)} data-mine={String(props.mine)} data-show-sender={String(props.showSender)} data-pinned={String(Boolean(props.pinned))} data-read-only={String(Boolean(props.readOnly))} data-reply-per-attachment={String(Boolean(props.replyPerAttachment))} data-reply-thumb={String(typeof props.replyThumbUrl === 'function')} data-mention-name={props.mentionNameOf?.('staff-1') ?? ''}>
+  MessageBubble: (props: { message: { id: string; body: string; senderName: string; senderId: string }; status?: { kind: string }; onRetry?: () => void; first: boolean; last: boolean; onOpenDirect?: (id: string) => void; renderAttachments?: (m: unknown, pending: boolean) => unknown; mine: boolean; showSender: boolean; readOnly?: boolean; onReact: (m: unknown, r: string | null) => void; onRecall: (m: unknown) => void; onPin?: (m: unknown, pin: boolean) => void; onReply: (m: unknown, attachmentId?: string) => void; onEdit: (m: unknown) => void; onForward?: (m: unknown) => void; pinned?: boolean; replyPerAttachment?: boolean; replyThumbUrl?: unknown; mentionNameOf?: (id: string) => string }) => (
+    <div data-testid="bubble" data-status={props.status?.kind ?? ''} data-first={String(props.first)} data-last={String(props.last)} data-mine={String(props.mine)} data-show-sender={String(props.showSender)} data-pinned={String(Boolean(props.pinned))} data-read-only={String(Boolean(props.readOnly))} data-reply-per-attachment={String(Boolean(props.replyPerAttachment))} data-reply-thumb={String(typeof props.replyThumbUrl === 'function')} data-mention-name={props.mentionNameOf?.('staff-1') ?? ''}>
       {props.onOpenDirect ? <button type="button" onClick={() => props.onOpenDirect?.(props.message.senderId)}>avatar {props.message.senderName}</button> : null}
       {props.message.senderName}: {props.message.body}
       {props.renderAttachments?.(props.message, false) as never}
+      {props.onRetry ? <button type="button" onClick={props.onRetry}>Gửi lại</button> : null}
       <button type="button" onClick={() => props.onReact(props.message, 'like')}>react</button>
       <button type="button" onClick={() => props.onRecall(props.message)}>recall</button>
       {props.onPin ? <button type="button" onClick={() => props.onPin?.(props.message, true)}>pin</button> : null}
@@ -502,5 +524,114 @@ describe('StaffChatThread: dải tin như chat nội bộ (vạch ngày, cuộn,
     render(<StaffChatThread backend={backend()} conversationId="c1" meId={ME} title="Anh Nam" onOpenDirect={onOpenDirect} />);
     await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(2));
     expect(screen.queryByText(/^avatar /)).toBeNull();
+  });
+});
+
+describe('StaffChatThread: đợt 2 (tin đang gửi, bảng tin nhóm, ảnh nhóm, điều khiển từ cột thông tin)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockGroupApi.notes.mockResolvedValue([]);
+    mockGroupApi.polls.mockResolvedValue([]);
+  });
+
+  it('gửi tin: hiện ngay "Đang gửi"; lỗi thì "Gửi lỗi" + Gửi lại cùng clientId, gửi lại được thì bỏ bản chờ', async () => {
+    const b = backend();
+    let fail: (cause: Error) => void = () => undefined;
+    b.send.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }) as never);
+    render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" meName="Nhân viên An" />);
+    await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(2));
+    act(() => {
+      fireEvent.click(screen.getByText('submit'));
+    });
+    const bubbles = screen.getAllByTestId('bubble');
+    expect(bubbles).toHaveLength(3);
+    expect(bubbles[2].getAttribute('data-status')).toBe('sending');
+    expect(bubbles[2].textContent).toContain('Xin chào');
+    await act(async () => {
+      fail(new Error('Mất mạng'));
+    });
+    expect(screen.getAllByTestId('bubble')[2].getAttribute('data-status')).toBe('failed');
+    expect(screen.getByRole('alert').textContent).toContain('Mất mạng');
+    const clientId = (b.send.mock.calls[0][1] as { clientId: string }).clientId;
+    // Gửi lại: máy chủ nhận đúng clientId cũ; trang tin mới có tin đó nên bản chờ biến mất.
+    const page = await b.page('c1');
+    b.page.mockResolvedValue({ ...page, messages: [...page.messages, { ...msg('m3', ME, 'staff', 'Xin chào', 3), clientId }] } as never);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Gửi lại' }));
+    });
+    expect((b.send.mock.calls[1][1] as { clientId: string }).clientId).toBe(clientId);
+    await waitFor(() => expect(screen.getAllByTestId('bubble').map((el) => el.getAttribute('data-status'))).toEqual(['', '', '']));
+  });
+
+  it('nhóm: thanh bảng tin (ghi chú đã ghim, bình chọn đang mở) mở hộp ghi chú/bình chọn đi qua API nhóm của Connect', async () => {
+    mockGroupApi.notes.mockResolvedValue([{ id: 'n1', title: 'Lịch giao hàng', body: 'Thứ 2', pinned: true }] as never);
+    mockGroupApi.polls.mockResolvedValue([{ id: 'p1', question: 'Chọn ngày họp', closed: false, options: [] }] as never);
+    render(<StaffChatThread backend={backend({ kind: 'group', memberCount: 3, myRole: 'owner' })} conversationId="c1" meId={ME} title="Nhóm" />);
+    fireEvent.click(await screen.findByText('ghi chú Lịch giao hàng'));
+    const notes = screen.getByRole('dialog', { name: 'Ghi chú nhóm' });
+    expect([notes.getAttribute('data-can-write'), notes.getAttribute('data-admin'), notes.getAttribute('data-api')]).toEqual(['true', 'true', 'true']);
+    fireEvent.click(screen.getByText('bình chọn Chọn ngày họp'));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Bình chọn nhóm' })).getByText('vote'));
+    expect(mockGroupApi.vote).toHaveBeenCalledWith('c1', 'p1', ['o1']);
+  });
+
+  it('1-1: không có bảng tin nhóm và không gọi API nhóm', async () => {
+    render(<StaffChatThread backend={backend()} conversationId="c1" meId={ME} title="Anh Nam" />);
+    await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(2));
+    expect(screen.queryByTestId('board-bar')).toBeNull();
+    expect(mockGroupApi.notes).not.toHaveBeenCalled();
+  });
+
+  it('đặt ảnh làm ảnh nhóm từ màn xem ảnh: ảnh của mình đặt thẳng; ảnh người khác tải về rồi tải lên lại; thành viên thường khi nhóm khoá đổi ảnh thì không có nút', async () => {
+    const onChanged = jest.fn();
+    const b = backend({ kind: 'group', memberCount: 3, myRole: 'member', groupSettings: { membersEditInfo: true, membersPin: true, membersPost: true, joinApproval: false } });
+    b.attachmentUrl.mockResolvedValue({ url: 'https://files.test/a.jpg', expiresAt: '' } as never);
+    const page = await b.page('c1');
+    b.page.mockResolvedValue({
+      ...page,
+      messages: [{ ...msg('m1', 'cus-1', 'customer', '', 1), attachments: [image('a1')] }, { ...msg('m2', ME, 'staff', '', 2), attachments: [image('a2')] }],
+    } as never);
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = jest.fn(() => Promise.resolve({ ok: true, blob: () => Promise.resolve(new Blob(['x'], { type: 'image/jpeg' })) })) as never;
+    try {
+      render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Nhóm" onChanged={onChanged} />);
+      fireEvent.click(await screen.findByText('ảnh a2.jpg'));
+      await act(async () => {
+        fireEvent.click(screen.getByText('lightbox-avatar'));
+      });
+      expect(mockGroupApi.setAvatar).toHaveBeenCalledWith('c1', 'a2');
+      expect(b.upload).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText('lightbox-close'));
+      fireEvent.click(screen.getByText('ảnh a1.jpg'));
+      await act(async () => {
+        fireEvent.click(screen.getByText('lightbox-avatar'));
+      });
+      expect(b.upload).toHaveBeenCalledWith('c1', expect.objectContaining({ name: 'a1.jpg' }));
+      expect(mockGroupApi.setAvatar).toHaveBeenLastCalledWith('c1', 'att-9');
+      expect(onChanged).toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('thành viên thường khi nhóm tắt đổi ảnh: màn xem ảnh không có "Đặt làm ảnh nhóm"', async () => {
+    const b = backend({ kind: 'group', memberCount: 3, myRole: 'member', groupSettings: { membersEditInfo: false, membersPin: true, membersPost: true, joinApproval: false } });
+    const page = await b.page('c1');
+    b.page.mockResolvedValue({ ...page, messages: [{ ...msg('m1', 'cus-1', 'customer', '', 1), attachments: [image('a1')] }] } as never);
+    render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Nhóm" />);
+    fireEvent.click(await screen.findByText('ảnh a1.jpg'));
+    expect(screen.queryByText('lightbox-avatar')).toBeNull();
+  });
+
+  it('cột thông tin: nhận tin đang ghim, mở ô tìm và bỏ ghim qua controlRef', async () => {
+    const onPinsChange = jest.fn();
+    const control = createRef<StaffThreadControl>();
+    const b = backend({ kind: 'direct' }, { pins: [{ message: msg('m1', 'cus-1', 'customer', 'Báo giá giúp em', 1), pinnedBy: ME, pinnedAt: '' }] });
+    render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" onPinsChange={onPinsChange} controlRef={control} />);
+    await waitFor(() => expect(onPinsChange).toHaveBeenCalledWith([expect.objectContaining({ message: expect.objectContaining({ id: 'm1' }) })]));
+    act(() => control.current?.openSearch());
+    expect(screen.getByTestId('thread-search')).toBeTruthy();
+    act(() => control.current?.unpin('m1'));
+    await waitFor(() => expect(b.pin).toHaveBeenCalledWith('m1', false));
   });
 });

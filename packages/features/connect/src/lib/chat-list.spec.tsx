@@ -277,6 +277,41 @@ describe('Connect trong danh sách chat nội bộ', () => {
     }
   });
 
+  it('nút Quay lại mang lớp của chat nội bộ (ẩn khi danh sách và khung chat nằm cạnh nhau)', async () => {
+    staffApi.conversation.mockResolvedValue(conv({ customer: customer({ pending: false }) }));
+    render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
+    const thread = await screen.findByTestId('thread');
+    const back = await within(thread).findByRole('button', { name: 'Quay lại danh sách' });
+    expect(back.parentElement?.className).toBe('backButton');
+  });
+
+  it('1-1: cột thông tin có "Nhóm chung" (nhóm khách mình và khách cùng ở, lấy từ danh sách hội thoại)', async () => {
+    staffApi.conversation.mockResolvedValue(conv({ customer: customer({ pending: false }) }));
+    staffApi.access.mockResolvedValue({ shareLevel: 'private', ownerUserId: ME, ownerName: 'Tôi', canShare: true, colleagues: [], shares: [], activity: [] });
+    staffApi.notes.mockResolvedValue([]);
+    staffApi.labels.mockResolvedValue([]);
+    staffApi.chatList.mockResolvedValue({
+      items: [
+        conv({ id: 'g1', kind: 'group', title: 'Nhóm Solar', customer: null, memberCount: 4, people: [{ id: 'cus-1', type: 'customer', displayName: 'Chị Mai' }] }),
+        conv({ id: 'g2', kind: 'group', title: 'Nhóm khác', customer: null, people: [] }),
+        conv({ id: 'g3', kind: 'group', title: 'Nhóm cũ', customer: null, dissolvedAt: '2026-12-01T00:00:00Z', people: [{ id: 'cus-1', type: 'customer', displayName: 'Chị Mai' }] }),
+      ],
+      unreadTotal: 0,
+    });
+    window.localStorage.setItem('ep-connect:info-panel', '1');
+    render(<ConnectChatListThread id="k1" meId={ME} onBack={jest.fn()} onChanged={jest.fn()} />);
+    expect(await screen.findByText('Nhóm chung (1)')).toBeTruthy();
+    expect(screen.getByText('Nhóm Solar')).toBeTruthy();
+    expect(screen.queryByText('Nhóm cũ')).toBeNull();
+  });
+
+  it('dòng danh sách: nhóm có ảnh thì nguồn vẽ ảnh nhóm; không có ảnh thì để ảnh mặc định', () => {
+    const render$ = CONNECT_CHAT_LIST_SOURCE.renderAvatar;
+    expect(render$?.(toChatListItem(conv({ id: 'g1', kind: 'group', customer: null, avatarVersion: 2 }) as never, ME), 38)).not.toBeNull();
+    expect(render$?.(toChatListItem(conv({ id: 'g1', kind: 'group', customer: null, avatarVersion: null }) as never, ME), 38)).toBeNull();
+    expect(render$?.(toChatListItem(conv() as never, ME), 38)).toBeNull();
+  });
+
   it('khung rộng: cột thông tin nằm CẠNH khung chat (không lớp mờ); nhớ trạng thái mở qua đổi cuộc / tải lại như chat nội bộ', async () => {
     staffApi.conversation.mockResolvedValue(conv({ customer: customer({ pending: false }) }));
     staffApi.access.mockResolvedValue({ shareLevel: 'private', ownerUserId: ME, ownerName: 'Tôi', canShare: true, colleagues: [], shares: [], activity: [] });

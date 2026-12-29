@@ -1,5 +1,5 @@
 import { isChatCompanyWide, type ChatConversationView } from '@enterprise-platform/contracts-chat';
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import { comparePinned, type MenuItemSpec } from './conversation-prefs';
 
 /**
@@ -42,6 +42,8 @@ export interface ChatListItem {
   readonly dissolved?: boolean;
   /** 1-1: được thêm người này vào nhóm (menu "Thêm vào nhóm", cần `actions.AddToGroup`). */
   readonly canAddToGroup?: boolean;
+  /** Phiên bản ảnh nhóm (nhóm có ảnh thật); đổi thì nguồn vẽ lại ảnh ở dòng (`ChatListSource.renderAvatar`). */
+  readonly avatarVersion?: number | null;
 }
 
 /** Tuỳ chọn riêng của người xem với một mục ngoài: như `UpdateChatConversationRequest` của chat nội bộ, cộng tên gợi nhớ (null là xoá). */
@@ -91,6 +93,8 @@ export interface ChatListViewer {
 
 export interface ChatListSource {
   readonly key: string;
+  /** Ảnh ở dòng của nguồn (vd. ảnh nhóm khách thật); trả `null` thì dùng ảnh mặc định (biểu tượng nhóm / chữ viết tắt). */
+  readonly renderAvatar?: (item: ChatListItem, size: number) => ReactNode;
   /**
    * Thành phần vô hình do ChatProvider dựng SUỐT khi nguồn đã đăng ký (kể cả lúc khung chat đóng): tải các mục, tự làm mới (realtime + dự phòng) và báo qua
    * `onItems`. Số chưa đọc của các mục (trừ mục đã tắt thông báo) cộng vào chấm đỏ của biểu tượng chat; số chưa đọc của một mục tăng thì trang báo tin mới như chat

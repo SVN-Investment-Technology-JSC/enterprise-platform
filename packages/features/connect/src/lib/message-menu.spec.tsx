@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ConnectBackend } from './connect-api';
 import { ConnectThread } from './connect-thread';
+import { ConnectMessageMenu } from './message-menu';
 
 jest.mock('./connect-realtime', () => ({
   CUSTOMER_TYPING_TTL_MS: 5_000,
@@ -188,5 +189,29 @@ describe('Menu nhấn giữ tin nhắn (mẫu màn 12) ở cổng khách', () =>
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('Menu tin: Đặt làm ảnh nhóm', () => {
+  const photo = (id: string) => ({ id, fileName: `${id}.jpg`, contentType: 'image/jpeg', sizeBytes: 10, isImage: true });
+  const base = (message: unknown, extra: Record<string, unknown> = {}) => ({
+    message: message as never, mine: false, pinned: false, myReaction: null, canReact: true, canReply: true, canPin: true, canForward: false, editable: false, recallable: false, recallWindowMinutes: 15, ...extra,
+  });
+  const handlers = (onSetGroupAvatar = jest.fn()) => ({
+    onReact: jest.fn(), onReply: jest.fn(), onSave: jest.fn(), onPin: jest.fn(), onForward: jest.fn(), onMarkUnread: jest.fn(), onCopy: jest.fn(), onEdit: jest.fn(), onHide: jest.fn(), onRecall: jest.fn(), onClose: jest.fn(), onSetGroupAvatar,
+  });
+
+  it('mở trên một ảnh của album (hoặc tin một ảnh): có mục, bấm đặt đúng ảnh đó; tin chữ hoặc không được phép thì không có', () => {
+    const set = jest.fn();
+    const album = msg({ id: 'm1', body: '', attachments: [photo('a1'), photo('a2')] });
+    const view = render(<ConnectMessageMenu anchor={{ x: 10, y: 10, attachmentId: 'a2' }} items={base(album, { canSetGroupAvatar: true })} handlers={handlers(set)} />);
+    fireEvent.click(screen.getByRole('menuitem', { name: /Đặt làm ảnh nhóm/ }));
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ id: 'a2' }));
+    view.unmount();
+    const textOnly = render(<ConnectMessageMenu anchor={{ x: 10, y: 10 }} items={base(msg({ id: 'm2', body: 'Chào' }), { canSetGroupAvatar: true })} handlers={handlers()} />);
+    expect(screen.queryByRole('menuitem', { name: /Đặt làm ảnh nhóm/ })).toBeNull();
+    textOnly.unmount();
+    render(<ConnectMessageMenu anchor={{ x: 10, y: 10 }} items={base(msg({ id: 'm3', body: '', attachments: [photo('a3')] }))} handlers={handlers()} />);
+    expect(screen.queryByRole('menuitem', { name: /Đặt làm ảnh nhóm/ })).toBeNull();
   });
 });

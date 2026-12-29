@@ -3,7 +3,7 @@
 import { CHAT_EDIT_WINDOW_MINUTES, CHAT_REACTIONS, CHAT_REACTION_LABELS, type ChatAttachmentView, type ChatReaction } from '@enterprise-platform/contracts-chat';
 import { DEFAULT_CONNECT_MESSAGE_SETTINGS, recallWindowText, withinRecallWindow, type ConnectMessageView } from '@enterprise-platform/contracts-connect';
 import { downloadAttachments } from '@enterprise-platform/feature-chat';
-import { Angry, Download, Frown, Heart, Laugh, Pin, Sparkles, Star, ThumbsUp, type LucideIcon } from 'lucide-react';
+import { Angry, Download, Frown, ImageUp, Heart, Laugh, Pin, Sparkles, Star, ThumbsUp, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type TouchEvent } from 'react';
 import { messageActionsApi, type MessageActionsApi } from './message-actions-api';
 import mx from './message-actions.module.css';
@@ -102,6 +102,8 @@ export interface ConnectMessageMenuItems {
   readonly extra?: readonly ConnectMessageMenuExtraItem[];
   /** Có tải tệp: "Tải xuống" (tệp đang trỏ, hoặc tệp duy nhất) và "Tải xuống tất cả (n tệp)" như menu tin của chat nội bộ. */
   readonly canDownload?: boolean;
+  /** Có "Đặt làm ảnh nhóm" (ảnh đang trỏ, hoặc ảnh duy nhất của tin). */
+  readonly canSetGroupAvatar?: boolean;
 }
 
 /** Mục thêm vào menu nhấn giữ (cùng dạng mục menu chuột phải của chat nội bộ: `id`, `label`, `onSelect`). */
@@ -128,6 +130,7 @@ export interface ConnectMessageMenuHandlers {
   readonly onClose: () => void;
   /** Tải các tệp này về máy (một tệp hoặc tất cả tệp của tin). */
   readonly onDownload?: (attachments: readonly ChatAttachmentView[]) => void;
+  readonly onSetGroupAvatar?: (attachment: ChatAttachmentView) => void;
 }
 
 /**
@@ -187,6 +190,7 @@ export function ConnectMessageMenu({ anchor, items, handlers }: { anchor: Messag
   // Mở menu ĐÚNG trên một ảnh/tệp của tin nhiều tệp (album): trả lời riêng ảnh đó, tải đúng tệp đó.
   const pointed = files.length > 1 ? files.find((file) => file.id === anchor.attachmentId) : undefined;
   const downloadOne = files.length > 1 ? pointed : files[0];
+  const avatarImage = downloadOne?.isImage ? downloadOne : undefined;
   const row = (icon: ReactNode, label: string, onSelect: () => void, options: { danger?: boolean; disabled?: boolean; note?: string; testId?: string } = {}): ReactNode => (
     <button type="button" role="menuitem" className={`${mx.item} ${options.danger ? mx.danger : ''}`} disabled={options.disabled} onClick={choose(onSelect)} data-action={options.testId}>
       <span className={mx.itemIcon} aria-hidden="true">{icon}</span>
@@ -225,6 +229,7 @@ export function ConnectMessageMenu({ anchor, items, handlers }: { anchor: Messag
         {row('✔', 'Đánh dấu chưa đọc', handlers.onMarkUnread, { testId: 'unread' })}
         {message.body && !message.isDeleted && !message.sticker ? row('⧉', 'Sao chép', handlers.onCopy, { testId: 'copy' }) : null}
         {items.canDownload && handlers.onDownload && downloadOne ? row(<Download size={16} />, 'Tải xuống', () => handlers.onDownload?.([downloadOne]), { testId: 'download' }) : null}
+        {items.canSetGroupAvatar && handlers.onSetGroupAvatar && avatarImage ? row(<ImageUp size={16} />, 'Đặt làm ảnh nhóm', () => handlers.onSetGroupAvatar?.(avatarImage), { testId: 'group-avatar' }) : null}
         {items.canDownload && handlers.onDownload && files.length > 1 ? row(<Download size={16} />, `Tải xuống tất cả (${files.length} tệp)`, () => handlers.onDownload?.(files), { testId: 'download-all' }) : null}
         {items.editable ? row('✎', 'Sửa tin', handlers.onEdit, { testId: 'edit' }) : null}
         {(items.extra ?? []).map((extra) => (
@@ -312,6 +317,8 @@ export interface MessageMenuConfig {
   readonly extraItems?: (message: ConnectMessageView) => readonly ConnectMessageMenuExtraItem[];
   /** Tải MỘT tệp của tin về máy; có thì menu có "Tải xuống" / "Tải xuống tất cả (n tệp)" (từng tệp một, như chat nội bộ). */
   readonly onDownloadAttachment?: (attachment: ChatAttachmentView) => Promise<void>;
+  /** Nhóm: đặt một ảnh của tin làm ảnh nhóm (người được đổi ảnh nhóm). */
+  readonly onSetGroupAvatar?: (message: ConnectMessageView, attachment: ChatAttachmentView) => void;
 }
 
 /**
@@ -375,6 +382,7 @@ export function useConnectMessageMenu(config: MessageMenuConfig) {
       recallWindowMinutes: recall.windowMinutes,
       extra: c.readOnly ? [] : (c.extraItems?.(message) ?? []),
       canDownload: Boolean(c.onDownloadAttachment),
+      canSetGroupAvatar: !c.readOnly && Boolean(c.onSetGroupAvatar),
     };
     element = (
       <ConnectMessageMenu
@@ -406,6 +414,7 @@ export function useConnectMessageMenu(config: MessageMenuConfig) {
           onEdit: () => c.onEdit(message),
           onHide: () => setConfirming({ kind: 'hide', message }),
           onRecall: () => setConfirming({ kind: 'recall', message }),
+          onSetGroupAvatar: (attachment) => c.onSetGroupAvatar?.(message, attachment),
           onDownload: (files) => {
             const one = c.onDownloadAttachment;
             if (one) void downloadAttachments(files, one);

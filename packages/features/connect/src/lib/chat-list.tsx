@@ -3,7 +3,8 @@
 // Gọi khách thật (call-slot phía nhân viên): đăng ký khi nạp component phía trình duyệt (không đặt ở index.ts: index được trang máy chủ nạp).
 import './call/staff-calls';
 
-import { ConversationMenu, isMutedNow, openChat, useChatInfoNarrow, type ChatListActions, type ChatListItem, type ChatListSource, type MenuItemSpec } from '@enterprise-platform/feature-chat';
+import { chatBackButtonClass, ConversationMenu, isMutedNow, openChat, useChatInfoNarrow, type ChatListActions, type ChatListItem, type ChatListSource, type MenuItemSpec } from '@enterprise-platform/feature-chat';
+import type { ChatPinnedMessageView } from '@enterprise-platform/contracts-chat';
 import { inboxState, type ConnectInboxCounts, type ConnectLabel, type ConnectStaffCapabilities, type StaffConversation } from '@enterprise-platform/contracts-connect';
 import { subscribeRealtime, toast } from '@enterprise-platform/shared-ui';
 import { ArrowLeft, Bell, BellOff, Check, Info, Link2, MoreHorizontal, Phone, Plus, Presentation, RotateCcw, Search, Star, UserRoundPlus, Video } from 'lucide-react';
@@ -24,8 +25,9 @@ import { QuickRepliesManager } from './quick-replies';
 import { SavedMessagesList } from './saved-messages';
 import { HEADER_MORE_LABEL, useHeaderMenu, useTightFrame } from './header-more';
 import { GroupDialog, ResendDialog, SettingsDialog } from './staff-contact';
-import { StaffChatThread } from './staff-chat-thread';
-import { customerLinkActions, StaffInfo } from './staff-info';
+import { StaffChatThread, type StaffThreadControl } from './staff-chat-thread';
+import { customerLinkActions, StaffInfo, type CommonGroup } from './staff-info';
+import { PeerAvatar, useGroupAvatar } from './customer-avatars';
 import { StaffMeetingDialog } from './meetings/staff-meeting-dialog';
 import { Avatar, Dialog } from './ui-parts';
 import ui from './ui.module.css';
@@ -99,6 +101,7 @@ export function toChatListItem(c: StaffConversation, meId: string, canManageGrou
     myRole: c.myRole,
     dissolved: Boolean(c.dissolvedAt),
     canAddToGroup: !group && canManageGroups && c.customer?.status === 'active',
+    avatarVersion: group ? (c.avatarVersion ?? null) : null,
   };
 }
 
@@ -345,6 +348,11 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
   }, []);
   const [frame, setFrame] = useState<HTMLElement | null>(null);
   const drawer = useChatInfoNarrow(frame);
+  // Khung chat báo tin đang ghim (mục "Tin đã ghim" của cột thông tin) và nhận lệnh từ cột (tới tin, tìm, bỏ ghim).
+  const [pins, setPins] = useState<readonly ChatPinnedMessageView[]>([]);
+  const control = useRef<StaffThreadControl>(null);
+  /** 1-1: nhóm khách mình và khách cùng ở (tính từ danh sách hội thoại của mình, không gọi API riêng). */
+  const [commonGroups, setCommonGroups] = useState<readonly CommonGroup[]>();
   /** Hộp "Họp online với khách" (mẫu màn 14). */
   const [meeting, setMeeting] = useState(false);
   const [labels, setLabels] = useState<ConnectLabel[]>([]);
@@ -388,6 +396,26 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
     onChanged();
     refresh();
   }, [onChanged, refresh]);
+  const commonCustomer = detail?.kind === 'direct' ? (detail.customer?.id ?? null) : null;
+  useEffect(() => {
+    setCommonGroups(undefined);
+    if (!info || !commonCustomer) return undefined;
+    let live = true;
+    void staffApi
+      .chatList()
+      .then((list) => {
+        if (!live) return;
+        setCommonGroups(
+          list.items
+            .filter((c) => c.kind === 'group' && !c.dissolvedAt && c.people.some((p) => p.id === commonCustomer))
+            .map((c) => ({ id: c.id, title: connectDisplayName(c), memberCount: c.memberCount })),
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [info, commonCustomer]);
   const openOther = useCallback((other: string, messageId?: string) => {
     if (other === id) return;
     if (onOpen) {
@@ -488,9 +516,16 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
         : null;
   // Bấm ảnh / tên ở đầu khung: mở "Thông tin khách" (nhóm: thông tin nhóm), như bấm tên ở chat nội bộ.
   const canInfo = Boolean(detail && caps);
+  const groupSrc = useGroupAvatar(id, Boolean(group && detail?.avatarVersion), detail?.avatarVersion, 'staff');
+  // Nút Quay lại như chat nội bộ: chỉ hiện khi danh sách và khung chat không nằm cạnh nhau.
+  const backButton = (
+    <span className={chatBackButtonClass}>
+      <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Quay lại danh sách" title="Quay lại" onClick={onBack}><ArrowLeft size={18} /></button>
+    </span>
+  );
   const nameNode = (
     <>
-      <Avatar seed={customer?.id ?? id} name={realName ?? title} size={34} />
+      <Avatar seed={customer?.id ?? id} name={realName ?? title} src={groupSrc} size={34} />
       <span className={ui.who}>
         <b title={realName ? `${title} (${realName})` : title}>{title}</b>
         <span>{sub}</span>
@@ -525,7 +560,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
       return (
         <>
           <div className={ui.topbar} ref={headRef} data-tight="">
-            <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Quay lại danh sách" title="Quay lại" onClick={onBack}><ArrowLeft size={18} /></button>
+            {backButton}
             {identity}
             {canCall ? <button type="button" className={ui.icon} aria-label="Gọi thoại" title={group ? 'Gọi nhóm' : 'Gọi thoại'} onClick={() => startCall('voice')}><Phone size={18} /></button> : null}
             <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label={HEADER_MORE_LABEL} title="Thêm" aria-haspopup="menu" aria-expanded={more.open} onClick={(e) => more.toggle(e.currentTarget, items)}><MoreHorizontal size={18} /></button>
@@ -542,7 +577,7 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
     }
     return (
       <div className={ui.topbar} ref={headRef}>
-        <button type="button" className={`${ui.icon} ${ui.iconMuted}`} aria-label="Quay lại danh sách" title="Quay lại" onClick={onBack}><ArrowLeft size={18} /></button>
+        {backButton}
         {identity}
         {status?.button(false)}
         {canCall ? (
@@ -592,6 +627,8 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
               onOpenMessage={(other, messageId) => openOther(other, messageId)}
               onOpenErpPath={openErpPath}
               onOpenDirect={openMemberDirect}
+              onPinsChange={setPins}
+              controlRef={control}
             />
           </div>
           {info && detail && caps ? (
@@ -611,6 +648,12 @@ export function ConnectChatListThread({ id, meId, meName, onBack, onChanged, onO
                 onLeft={() => { onChanged(); onBack(); }}
                 onCleared={() => setThreadVersion((value) => value + 1)}
                 onOpenCrmBoard={(crmCustomerId) => setCrmBoard({ customerId: crmCustomerId, orderId: null })}
+                pins={pins}
+                onJumpToMessage={(messageId) => { if (drawer) setInfo(false); control.current?.jumpTo(messageId); }}
+                onUnpin={(messageId) => control.current?.unpin(messageId)}
+                onSearch={() => { if (drawer) setInfo(false); control.current?.openSearch(); }}
+                onHidden={() => { onChanged(); onBack(); }}
+                {...(commonGroups ? { commonGroups } : {})}
               />
             </>
           ) : null}
@@ -775,4 +818,12 @@ function SourceThread({ id, me, onBack, onChanged, onOpen }: ComponentProps<Chat
 }
 
 /** Nguồn "khách của tôi" cho danh sách chat nội bộ (feature-chat `registerChatListSource`); một đối tượng cố định cho cả trang. */
-export const CONNECT_CHAT_LIST_SOURCE: ChatListSource = { key: 'connect', Loader: SourceLoader, Toolbar: SourceToolbar, Filter: SourceFilter, Thread: SourceThread, actions: CONNECT_CHAT_LIST_ACTIONS };
+/** Ảnh nhóm khách thật ở dòng danh sách (nhóm có ảnh); không có ảnh thì khung chat dùng biểu tượng nhóm như cũ. */
+function GroupRowAvatar({ item, size }: { readonly item: ChatListItem; readonly size: number }) {
+  const src = useGroupAvatar(item.id, true, item.avatarVersion, 'staff');
+  return <PeerAvatar seed={item.id} name={item.realTitle ?? item.title} src={src} size={size} />;
+}
+
+const renderRowAvatar = (item: ChatListItem, size: number): ReactNode => (item.kind === 'group' && item.avatarVersion ? <GroupRowAvatar item={item} size={size} /> : null);
+
+export const CONNECT_CHAT_LIST_SOURCE: ChatListSource = { key: 'connect', renderAvatar: renderRowAvatar, Loader: SourceLoader, Toolbar: SourceToolbar, Filter: SourceFilter, Thread: SourceThread, actions: CONNECT_CHAT_LIST_ACTIONS };
