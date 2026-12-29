@@ -2,6 +2,7 @@ import { vietnamToday } from '../application/pricing.service.js';
 import { addDays, deliveryReceivableAmount, formatVnd } from '../domain/receivables.js';
 import { roundVnd } from '../domain/pricing-engine.js';
 import { writeAuditLog, type CrmSqlClient } from './audit-log.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /**
  * Ghi nhận nợ phải thu (D3, T5-04, T5-05), gọi trong transaction của bên gọi:
@@ -28,8 +29,7 @@ export const RECOGNITION_SETTING_KEY = 'receivable.recognition';
 
 /** Migration 0009 đã chạy chưa (sự kiện Kho có thể đến khi tenant còn ở 0008). */
 export async function receivablesReady(client: CrmSqlClient): Promise<boolean> {
-  const result = await client.query<{ ready: boolean }>(`SELECT to_regclass('crm_schema.receivable_entries') IS NOT NULL AS ready`);
-  return result.rows[0]?.ready === true;
+  return schemaReady(client, `SELECT to_regclass('crm_schema.receivable_entries') IS NOT NULL AS ready`);
 }
 
 export interface NewEntry {

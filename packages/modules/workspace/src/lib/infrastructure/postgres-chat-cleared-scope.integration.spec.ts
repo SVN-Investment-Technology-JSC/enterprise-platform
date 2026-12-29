@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createPostgresPool } from '@enterprise-platform/adapter-database';
+import { createPostgresPool, resetSchemaProbeCache } from '@enterprise-platform/adapter-database';
 import { ChatService } from '../application/chat.service.js';
 import { DocumentService } from '../application/document.service.js';
 import { ProjectService } from '../application/project.service.js';
@@ -282,6 +282,8 @@ integration('Workspace: mốc xoá hội thoại ở mọi nơi đọc tin và �
     const task = await work(project, 'Việc thiếu bảng');
     await say(task.id, project, owner, 'một', [assignee]);
     await pool.query('ALTER TABLE workspace_schema.chat_channel_prefs RENAME TO chat_channel_prefs_off');
+    // Kiểm tra schema được nhớ theo DB trong tiến trình: giả "chưa migrate" thì xoá phần đã nhớ, trả bảng xong xoá lại.
+    resetSchemaProbeCache();
     try {
       expect((await store.chat.unreadByProject(tenantId, project, assignee)).find((row) => row.entityId === task.id)?.unread).toBe(1);
       expect(
@@ -292,6 +294,7 @@ integration('Workspace: mốc xoá hội thoại ở mọi nơi đọc tin và �
       expect((await store.myWork.mentions(tenantId, assignee, 50)).some((mention) => mention.excerpt === 'một')).toBe(true);
     } finally {
       await pool.query('ALTER TABLE workspace_schema.chat_channel_prefs_off RENAME TO chat_channel_prefs');
+      resetSchemaProbeCache();
     }
   });
 });

@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { HrmRequestKind } from '@enterprise-platform/contracts-hrm';
 import { HRM_REQUEST_TABLES } from './hrm-procedure-links.js';
 import { requestDateRange } from './hrm-request-month.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 type Queryable = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 
@@ -26,8 +27,7 @@ export function quotaTypeCode(kind: HrmRequestKind, row: Record<string, unknown>
 }
 
 export async function requestQuotaReady(db: Queryable): Promise<boolean> {
-  const res = await db.query(`SELECT to_regclass('hrm_schema.request_quota_settings') IS NOT NULL AS ok`);
-  return res.rows[0]?.ok === true;
+  return schemaReady(db, `SELECT to_regclass('hrm_schema.request_quota_settings') IS NOT NULL AS ok`);
 }
 
 /** Hạn mức tháng của loại đơn; `null` là không giới hạn (chưa đặt, hoặc tenant chưa chạy migration). */

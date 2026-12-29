@@ -78,6 +78,7 @@ import {
 import type { CrmDatabase } from './crm.database.js';
 import { writeCrmOutbox } from './crm-outbox.js';
 import { SqlConditions, constraintViolation, cursorAt, prefixPattern, prefixTsQuery, toDateOnly, toIso, toNumber , pagedList, textSort} from './sql-helpers.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /** Thực thể ghi vào `audit_log`; `metadata.versionNo` là phiên bản liên quan. */
 export const QUOTE_AUDIT_ENTITY = 'quote';
@@ -947,8 +948,7 @@ export class PostgresQuoteStore implements QuoteStore {
 
   async externalInbound(tenantId: string): Promise<QuoteExternalInboundItem[]> {
     const pool = await this.database.pool(tenantId);
-    const ready = await pool.query<{ ready: boolean }>(`SELECT to_regclass('crm_schema.external_inbound') IS NOT NULL AS ready`);
-    if (ready.rows[0]?.ready !== true) return [];
+    if (!(await schemaReady(pool, `SELECT to_regclass('crm_schema.external_inbound') IS NOT NULL AS ready`))) return [];
     const result = await pool.query<{
       external_id: string;
       version_no: number;

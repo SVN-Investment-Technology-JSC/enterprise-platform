@@ -58,6 +58,7 @@ import { PostgresReceivableStore } from './postgres-receivable.store.js';
 import { CRM_ORDER_CREDIT_SOURCE_TYPE } from '../application/receivable-store.port.js';
 import { isCrmVoucherEvent, type FinanceVoucherEventPayload } from './finance-events.js';
 import { createCreditApprovals, CRM_RECEIVABLE_BINDINGS, handleReceivableEvent, runReceivableJobs } from './receivable-events.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /** Hàng đợi của Bán hàng trên exchange `enterprise.events` (`apps/worker/src/main.ts`). */
 export const CRM_INTEGRATION_QUEUE = 'crm.integrations.v1';
@@ -431,50 +432,41 @@ async function reconcileProcedureLinks(
 /** Migration đơn bán (0008) đã chạy chưa. */
 async function salesTablesReady(database: CrmDatabase, tenantId: string): Promise<boolean> {
   const pool = await database.pool(tenantId);
-  const result = await pool.query<{ ready: boolean }>(
-    `SELECT to_regclass('crm_schema.delivery_issue_documents') IS NOT NULL AS ready`,
-  );
-  return result.rows[0]?.ready === true;
+  return schemaReady(pool, `SELECT to_regclass('crm_schema.delivery_issue_documents') IS NOT NULL AS ready`);
 }
 
 /** Migration bảo hành (0010) đã chạy chưa. */
 async function warrantyTablesReady(database: CrmDatabase, tenantId: string): Promise<boolean> {
   const pool = await database.pool(tenantId);
-  const result = await pool.query<{ ready: boolean }>(`SELECT to_regclass('crm_schema.warranty_documents') IS NOT NULL AS ready`);
-  return result.rows[0]?.ready === true;
+  return schemaReady(pool, `SELECT to_regclass('crm_schema.warranty_documents') IS NOT NULL AS ready`);
 }
 
 /** Migration duyệt hợp đồng, đơn bán (0042) đã chạy chưa. */
 async function objectApprovalTablesReady(database: CrmDatabase, tenantId: string): Promise<boolean> {
   const pool = await database.pool(tenantId);
-  const result = await pool.query<{ ready: boolean }>(`SELECT to_regclass('crm_schema.object_approvals') IS NOT NULL AS ready`);
-  return result.rows[0]?.ready === true;
+  return schemaReady(pool, `SELECT to_regclass('crm_schema.object_approvals') IS NOT NULL AS ready`);
 }
 
 /** Migration chào thầu (0023) đã chạy chưa. */
 async function tenderTablesReady(database: CrmDatabase, tenantId: string): Promise<boolean> {
   const pool = await database.pool(tenantId);
-  const result = await pool.query<{ ready: boolean }>(`SELECT to_regclass('crm_schema.tender_plan_rounds') IS NOT NULL AS ready`);
-  return result.rows[0]?.ready === true;
+  return schemaReady(pool, `SELECT to_regclass('crm_schema.tender_plan_rounds') IS NOT NULL AS ready`);
 }
 
 /** Migration nhắc hạn nộp thầu (0025) đã chạy chưa. */
 async function tenderReminderReady(database: CrmDatabase, tenantId: string): Promise<boolean> {
   const pool = await database.pool(tenantId);
-  const result = await pool.query<{ ready: boolean }>(
+  return schemaReady(
+    pool,
     `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'crm_schema' AND table_name = 'tender_profiles'
                      AND column_name = 'deadline_overdue_notified_for') AS ready`,
   );
-  return result.rows[0]?.ready === true;
 }
 
 /** Migration báo giá (0006) đã chạy chưa. */
 async function quoteTablesReady(database: CrmDatabase, tenantId: string): Promise<boolean> {
   const pool = await database.pool(tenantId);
-  const result = await pool.query<{ ready: boolean }>(
-    `SELECT to_regclass('crm_schema.procedure_links') IS NOT NULL AS ready`,
-  );
-  return result.rows[0]?.ready === true;
+  return schemaReady(pool, `SELECT to_regclass('crm_schema.procedure_links') IS NOT NULL AS ready`);
 }
 
 async function crmTablesReady(
@@ -483,8 +475,5 @@ async function crmTablesReady(
   tenantId: string,
 ): Promise<boolean> {
   const pool = await pools.forTenant(references.require(tenantId));
-  const result = await pool.query<{ ready: boolean }>(
-    `SELECT to_regclass('crm_schema.integration_requests') IS NOT NULL AS ready`,
-  );
-  return result.rows[0]?.ready === true;
+  return schemaReady(pool, `SELECT to_regclass('crm_schema.integration_requests') IS NOT NULL AS ready`);
 }

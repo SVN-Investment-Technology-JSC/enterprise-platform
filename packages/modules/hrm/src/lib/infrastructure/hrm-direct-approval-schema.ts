@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /**
  * Tenant đã áp migration 0091 (cột `request_procedure_bindings.direct_approval_mode` và bảng
@@ -7,7 +8,9 @@ import type { PoolClient } from 'pg';
  */
 export async function directApprovalSchemaReady(db: Pick<PoolClient, 'query'>): Promise<boolean> {
   try {
-    const result = await db.query(
+    // Nhớ trong tiến trình theo DB: có rồi thì nhớ mãi, chưa có thì hỏi lại sau 30 giây.
+    return await schemaReady(
+      db,
       `SELECT to_regclass('hrm_schema.direct_approval_decisions') IS NOT NULL
           AND EXISTS (
             SELECT 1 FROM information_schema.columns
@@ -15,7 +18,6 @@ export async function directApprovalSchemaReady(db: Pick<PoolClient, 'query'>): 
                AND column_name = 'direct_approval_mode'
           ) AS ready`,
     );
-    return result?.rows?.[0]?.ready === true;
   } catch {
     return false;
   }

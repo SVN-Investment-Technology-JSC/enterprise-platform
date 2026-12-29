@@ -11,6 +11,7 @@ import type { Pool } from 'pg';
 import { connectStaffPushRecipients, connectStaffPushText, connectStaffWebLink, list, MAX_BODY, parseConnectMessage, text, type ConnectPushContent, type ConnectPushDb } from './lib/connect-staff-notify.js';
 import { ConnectPlatformStore } from './lib/connect-platform-store.js';
 import { ConnectSecrets } from './lib/connect-secrets.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 export { connectStaffPushRecipients, connectStaffPushText, connectStaffWebLink, parseConnectMessage, type ConnectPushContent, type ConnectPushDb } from './lib/connect-staff-notify.js';
 import { ZaloOaClient } from './lib/zalo-oa-client.js';
 import { ZaloOaService } from './lib/zalo-oa.service.js';
@@ -347,8 +348,7 @@ export class ConnectStaffPushDispatcher {
     if (!message || message.senderType !== 'customer' || (!this.channels.fcm && !this.channels.web)) return none;
     try {
       // Tenant chưa bật Connect (chưa có bảng) thì không có gì để báo.
-      const ready = await db.query<{ relation: string | null }>(`SELECT to_regclass('connect_schema.conversation_prefs')::text AS relation`);
-      if (!ready.rows[0]?.relation) return none;
+      if (!(await schemaReady(db, `SELECT to_regclass('connect_schema.conversation_prefs')::text AS relation`))) return none;
       // Tin đã thu hồi trong lúc chờ thì không đẩy nội dung.
       const alive = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM connect_schema.messages WHERE id = $1::uuid AND deleted_at IS NULL`, [message.messageId]);
       if (!alive.rows[0]?.n) return none;

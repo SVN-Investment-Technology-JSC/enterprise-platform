@@ -73,7 +73,7 @@ export class PlatformAccessController {
     @Param('tenantId') tenantId: string,
   ) {
     this.requireService(request);
-    return this.identity.tenantOrganizationSnapshot(tenantId);
+    return this.identity.tenantOrganizationSnapshotForService(tenantId);
   }
 
   /** Read-only Tenant Core contract for module-to-module calls. */
@@ -83,7 +83,7 @@ export class PlatformAccessController {
     @Param('tenantId') tenantId: string,
   ) {
     this.requireService(request);
-    return this.identity.tenantOrganizationSnapshot(tenantId);
+    return this.identity.tenantOrganizationSnapshotForService(tenantId);
   }
 
   /**

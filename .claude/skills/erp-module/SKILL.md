@@ -60,7 +60,9 @@ chính phân hệ, cần sửa:
 4. Gateway: route `/api/<m>/` và `/modules/<m>/` trong `infrastructure/nginx/nginx.conf` và `nginx.docker.conf`, trang
    `<m>-maintenance.html`, và dòng chép trang đó trong `infrastructure/nginx/Dockerfile`.
 5. Triển khai: `tools/deployment/services.json` (kèm `runtimeCheck.nodeModules` nếu cần),
-   `infrastructure/docker/compose.coolify.yml`, `infrastructure/docker/compose.full.yml`.
+   `infrastructure/docker/compose.coolify.yml`, `infrastructure/docker/compose.full.yml`. Trong `compose.coolify.yml`,
+   service Node mới dùng `healthcheck: *app-healthcheck`, thêm `*node-env-<bậc>` vào `environment` và
+   `deploy: *node-limits-<bậc>` (bậc `large`, `api`, `web`; xem `docs/toi-uu-ha-tang.md`).
 6. Chạy local: cổng trong `tools/dev-gateway.mjs`, `tools/dev-health.mjs`, script `dev:<m>` trong `package.json`.
 7. Màn chính: thẻ ứng dụng trong `apps/web/src/app/(tenant)/applications/enterprise-applications.tsx`, màu trong
    `module-tint.ts`, bật cho tenant ở `apps/web/src/app/platform/tenants/[tenantId]/tenant-entitlements.tsx`.

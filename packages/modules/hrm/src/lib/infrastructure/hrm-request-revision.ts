@@ -20,6 +20,7 @@ import { assertOpenRange, isoDate, lockEmployee } from './hrm-time.js';
 import { announceTripRescheduled } from './hrm-trip-reschedule.js';
 import { resolveTripWindow } from './hrm-trip-window.js';
 import { requireDate, requireText, requireUuid } from './hrm-validation.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /**
  * SỬA NỘI DUNG MỘT ĐƠN ĐANG CHỜ, GIỮ NGUYÊN ĐƠN (cùng mã, cùng lịch sử, cùng liên kết quy trình). Dùng cho hai việc:
@@ -539,10 +540,7 @@ async function reviseBusinessTrip(db: PoolClient, input: RevisionInput): Promise
       message: 'Đơn công tác có đặt phương tiện: đổi thời gian hoặc nơi công tác cần đặt lại xe; hãy từ chối đơn để người nộp gửi đơn mới.',
     });
   if (timeChanged && !input.postApproval) {
-    const lines = await db.query(
-      `SELECT to_regclass('hrm_schema.business_trip_day_lines') IS NOT NULL AS ok`,
-    );
-    if (lines.rows[0]?.ok) {
+    if (await schemaReady(db, `SELECT to_regclass('hrm_schema.business_trip_day_lines') IS NOT NULL AS ok`)) {
       const found = await db.query(
         `SELECT 1 FROM hrm_schema.business_trip_day_lines WHERE tenant_id=$1 AND trip_request_id=$2 LIMIT 1`,
         [tenantId, row.id],

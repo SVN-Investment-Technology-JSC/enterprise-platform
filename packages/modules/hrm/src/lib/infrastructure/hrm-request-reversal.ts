@@ -31,14 +31,15 @@ import { approvalModeFor } from './hrm-request-revision.js';
 import { startHrmProcedure } from './hrm-procedure-bridge.service.js';
 import { hrmTransaction } from './hrm-transaction.js';
 import { fetchProcedureReversalCheck } from './hrm-procedure-api.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /** Tenant đã chạy migration 0092 (hủy phê duyệt đưa đơn về chờ duyệt) chưa; chưa thì giữ cách cũ (đơn bị hủy hẳn). */
 export async function reversalReopenReady(db: Pick<PoolClient, 'query'>): Promise<boolean> {
-  const res = await db.query(
+  return schemaReady(
+    db,
     `SELECT EXISTS (SELECT 1 FROM information_schema.columns
        WHERE table_schema='hrm_schema' AND table_name='request_reversals' AND column_name='outcome') AS ok`,
   );
-  return res.rows[0]?.ok === true;
 }
 
 /** Lần hủy phê duyệt gần nhất của đơn (có thể có nhiều lần: duyệt lại rồi hủy lại). */

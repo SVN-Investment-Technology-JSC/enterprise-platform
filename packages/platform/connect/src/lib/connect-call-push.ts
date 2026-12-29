@@ -12,6 +12,7 @@ import {
 } from '@enterprise-platform/contracts-realtime';
 import type { ApnsVoipSender, FcmCallMessagePayload, FcmMulticastSender, PushSender, VapidConfig } from '@enterprise-platform/platform-chat/push';
 import { bridgeSessionSql } from './connect-store.js';
+import { schemaFlags } from '@enterprise-platform/adapter-database';
 
 /** Phần của `pg` dùng ở đây (pool DB của đúng tenant: thiết bị của tenant khác không bao giờ được chạm). */
 export interface ConnectCallPushDb {
@@ -287,14 +288,15 @@ export class ConnectCallPushDispatcher {
 
   /** Thiết bị còn hiệu lực của khách đang hoạt động, trừ kênh khách đã tắt (ứng dụng / trình duyệt). */
   private async devicesOf(db: ConnectCallPushDb, customerId: string): Promise<DeviceRow[]> {
-    const ready = await db.query<{ relation: string | null; column: boolean; source: boolean }>(
+    const ready = await schemaFlags<{ relation: string | null; column: boolean; source: boolean }>(
+      db,
       `SELECT to_regclass('connect_schema.customer_devices')::text AS relation,
               EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'connect_schema' AND table_name = 'customer_devices' AND column_name = 'voip_token') AS column,
               EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'connect_schema' AND table_name = 'customer_sessions' AND column_name = 'source') AS source`,
     );
-    if (!ready.rows[0]?.relation || !ready.rows[0]?.column) return [];
+    if (!ready.relation || !ready.column) return [];
     const rows = await db.query<DeviceRow & { notify_prefs: Record<string, unknown> | null }>(
-      `SELECT d.id, d.kind, d.platform, d.token, d.keys, d.voip_token, d.apns_sandbox, a.notify_prefs, ${bridgeSessionSql('s', ready.rows[0]?.source === true)} AS bridge
+      `SELECT d.id, d.kind, d.platform, d.token, d.keys, d.voip_token, d.apns_sandbox, a.notify_prefs, ${bridgeSessionSql('s', ready.source === true)} AS bridge
          FROM connect_schema.customer_devices d
          JOIN connect_schema.customer_accounts a ON a.id = d.account_id
          LEFT JOIN connect_schema.customer_sessions s ON s.id = d.session_id

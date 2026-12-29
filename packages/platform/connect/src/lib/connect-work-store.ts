@@ -17,6 +17,7 @@ import {
 import { messageCipher } from '@enterprise-platform/platform-chat/message-crypto';
 import { previewSet, sealMessageBody } from './connect-crypto.js';
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /** Phần của `pg` dùng ở đây (pool, client trong giao dịch, hoặc pool của worker). */
 export interface WorkDb {
@@ -25,16 +26,15 @@ export interface WorkDb {
 
 /** DB tenant đã chạy migration core 0077 chưa (bảng liên kết). Đọc danh mục nên không làm hỏng giao dịch. */
 export async function workLinksReady(db: WorkDb): Promise<boolean> {
-  const result = await db.query<{ relation: string | null }>(`SELECT to_regclass('connect_schema.work_links')::text AS relation`);
-  return Boolean(result.rows[0]?.relation);
+  return schemaReady(db, `SELECT to_regclass('connect_schema.work_links')::text AS relation`);
 }
 
 /** Cột `messages.erp_card` (0071) có chưa: chưa có thì không gửi được thẻ (vẫn tạo bản ghi + liên kết). */
 export async function erpCardReady(db: WorkDb): Promise<boolean> {
-  const result = await db.query<{ ready: boolean }>(
+  return schemaReady(
+    db,
     `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'connect_schema' AND table_name = 'messages' AND column_name = 'erp_card') AS ready`,
   );
-  return Boolean(result.rows[0]?.ready);
 }
 
 /* ------------------------------------------------------------------- Cài đặt ------------------------------------------------------------------- */

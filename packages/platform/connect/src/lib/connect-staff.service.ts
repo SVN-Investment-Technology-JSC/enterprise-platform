@@ -76,7 +76,7 @@ export interface StaffZaloPort {
   sendInvite(input: { phoneE164: string; name: string; link: string; trackingId: string }): Promise<unknown>;
 }
 
-export type StaffPrincipal = Pick<TenantUserPrincipal, 'tenantId' | 'userId' | 'displayName' | 'roles' | 'permissions'>;
+export type StaffPrincipal = Pick<TenantUserPrincipal, 'tenantId' | 'userId' | 'displayName' | 'roles' | 'permissions' | 'authorizationRevision'>;
 
 export interface InboxQuery {
   /** `open|pending|resolved` hoặc `active` (chưa xong). */
@@ -195,6 +195,8 @@ export class ConnectStaffService {
       inboxShared: !personalOnly && staffCan(p, CONNECT_PERMISSIONS.inboxShared),
       messageAny: !personalOnly && staffCan(p, CONNECT_PERMISSIONS.customerMessage),
       personalOnly,
+      // Phạm vi đã tính được giữ theo số hiệu quyền của lượt kiểm quyền này (xem `ConnectScope.context`).
+      revision: p.authorizationRevision,
     };
   }
 

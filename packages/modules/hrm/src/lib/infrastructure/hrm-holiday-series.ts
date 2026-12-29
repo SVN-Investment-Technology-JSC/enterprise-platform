@@ -23,6 +23,7 @@ import {
   type ScheduleScope,
 } from './hrm-work-schedule.js';
 import { workScheduleTableExists } from './hrm-shift-resolution.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 type Db = Pick<PoolClient, 'query'>;
 
@@ -57,8 +58,7 @@ export function vietnamToday(now = new Date()): string {
 }
 
 export async function holidaySeriesTableExists(db: Db): Promise<boolean> {
-  const res = await db.query(`SELECT to_regclass('hrm_schema.company_holiday_series') IS NOT NULL AS ok`);
-  return res.rows[0]?.ok === true;
+  return schemaReady(db, `SELECT to_regclass('hrm_schema.company_holiday_series') IS NOT NULL AS ok`);
 }
 
 async function assertSeriesReady(db: Db) {
