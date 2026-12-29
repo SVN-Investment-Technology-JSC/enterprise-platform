@@ -167,6 +167,8 @@ services:
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?}
       # Google Drive cá nhân: khoá gốc (>= 32 ký tự) mã hoá client secret của ứng dụng Google. Trống thì không lưu được mã bí mật. Cùng giá trị với shared-api (docs/google-drive-ca-nhan.md).
       GOOGLE_DRIVE_SECRET_KEY: ${GOOGLE_DRIVE_SECRET_KEY:-}
+      # Kết nối AMIS Kế toán: khoá mã hoá Client ID của ứng dụng MISA (Super admin). Cùng giá trị với inventory-api.
+      AMIS_SECRET_KEY: ${AMIS_SECRET_KEY:-}
       # Bản đồ kiểu Google cho thẻ vị trí / hành trình trong chat (Google Static Maps API). Để trống: dùng bản đồ OpenStreetMap. Khoá chỉ nằm ở máy chủ.
       GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
       # Lịch biểu lấy nghỉ phép, công tác, sinh nhật, ngày lễ từ HRM qua route nội bộ (cần service token ở trên).
@@ -278,6 +280,8 @@ services:
       PORT: '3336'
       # Kho đọc yêu cầu cấp vật tư và hồ sơ mua từ Quy trình; thiếu biến này thì gọi nhầm localhost và trả 503.
       PROCEDURE_API_URL: http://procedure-api:3334/api/procedure
+      # Kết nối AMIS Kế toán (docs/amis-ke-toan.md): khoá mã hoá mã kết nối và token của từng công ty. Cùng giá trị với service api.
+      AMIS_SECRET_KEY: ${AMIS_SECRET_KEY:-}
     depends_on:
       api:
         condition: service_healthy

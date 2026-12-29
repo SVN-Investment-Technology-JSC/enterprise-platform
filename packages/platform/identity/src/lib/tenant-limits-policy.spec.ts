@@ -78,10 +78,11 @@ describe('gói unlimited_by_default (tenant đang chạy, gói full)', () => {
     expect(find(limits, 'customers_total')).toMatchObject({ mode: 'unlimited' });
     const features = resolveEffectiveFeatures(full);
     // Tính năng phải bật tường minh (ERP Connect: mở cổng công khai, có chi phí OTP; Google Drive cá nhân: tích hợp ngoài) không tự bật theo gói full.
-    const explicitOnly = ['feature.connect', 'feature.google_drive'];
+    const explicitOnly = ['feature.connect', 'feature.google_drive', 'feature.amis_accounting'];
     expect(features.filter((feature) => !explicitOnly.includes(feature.featureKey)).every((feature) => feature.enabled)).toBe(true);
     expect(features.find((feature) => feature.featureKey === 'feature.connect')?.enabled).toBe(false);
     expect(features.find((feature) => feature.featureKey === 'feature.google_drive')).toMatchObject({ enabled: false, source: 'default' });
+    expect(features.find((feature) => feature.featureKey === 'feature.amis_accounting')).toMatchObject({ enabled: false, source: 'default' });
   });
 
   it('dung lượng khai báo rõ trong gói được giữ nguyên (50 GB chặn cứng như trước)', () => {

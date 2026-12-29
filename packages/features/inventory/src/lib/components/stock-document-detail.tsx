@@ -6,7 +6,7 @@ import {
   type StockDocumentEvent,
   type StockDocumentLine,
 } from '@enterprise-platform/contracts-inventory';
-import { Popconfirm, formatDate, toast } from '@enterprise-platform/shared-ui';
+import { Popconfirm, RelatedProjectsList, formatDate, toast } from '@enterprise-platform/shared-ui';
 import { useEffect, useState } from 'react';
 import { Button } from '../ui/button';
 import { DataTable, type DataColumn } from '../ui/data-table';
@@ -256,6 +256,14 @@ function audit(
  * Chi tiết chứng từ: phần đầu, dòng (lô, hạn dùng, serial, giá vốn sau ghi sổ),
  * lịch sử lập, gửi, duyệt, từ chối, ghi sổ, huỷ và các nút theo trạng thái.
  */
+/** Khoá loại `linkable` của Kho theo loại chứng từ (cùng nhóm với `linkable.mapper.ts` của module Kho). */
+function stockDocumentLinkKind(docType: string): string {
+  if (docType === 'TRANSFER' || docType === 'RECEIPT_TRANSFER' || docType === 'ISSUE_TRANSFER') return 'inventory.transfer';
+  if (docType.startsWith('RECEIPT')) return 'inventory.receipt';
+  if (docType.startsWith('ISSUE')) return 'inventory.issue';
+  return 'inventory.adjustment';
+}
+
 export function StockDocumentDetail({
   document,
   capabilities,
@@ -447,6 +455,9 @@ export function StockDocumentDetail({
             pagination={false}
             className="rounded-lg border border-slate-200"
           />
+
+          {/* Dự án, công việc đã gắn chứng từ này từ Không gian làm việc; ẩn khi chưa có. */}
+          <RelatedProjectsList kind={stockDocumentLinkKind(document.docType)} objectId={document.id} className="mt-4" />
 
           <h4 className="mb-2 mt-4 text-sm font-bold text-slate-900">Lịch sử xử lý</h4>
           {events?.length ? (

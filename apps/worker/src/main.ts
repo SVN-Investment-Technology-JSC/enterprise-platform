@@ -1060,6 +1060,36 @@ async function processInventoryJobs(database: TenantDatabaseReference) {
   if (expired.length) console.info(`[inventory] Tenant ${tenantId}: nhả ${expired.length} giữ hàng hết hạn.`);
 }
 
+const AMIS_TICK_INTERVAL_MS = 5 * 60_000;
+const amisLastTick = new Map<string, number>();
+
+/**
+ * Kết nối AMIS Kế toán (docs/amis-ke-toan.md): mỗi 5 phút gõ cửa `inventory-api` cho từng tenant đã bật phân hệ Kho. Worker không gọi
+ * MISA, không giữ khoá hay mã bí mật: inventory-api tự xét tính năng `feature.amis_accounting`, chu kỳ của công ty, rồi chạy nền và
+ * trả ngay. Công ty không bật thì inventory-api trả `skipped` mà không đọc gì.
+ */
+async function processAmisTick(database: TenantDatabaseReference) {
+  const tenantId = database.tenantId;
+  const root = process.env.INVENTORY_API_URL;
+  const token = process.env.INTERNAL_SERVICE_TOKEN;
+  if (!root || !token) return;
+  const now = Date.now();
+  if (now - (amisLastTick.get(tenantId) ?? 0) < AMIS_TICK_INTERVAL_MS) return;
+  amisLastTick.set(tenantId, now);
+  if (!(await moduleEnabled(tenantId, 'inventory'))) return;
+  try {
+    const response = await fetch(`${root.replace(/\/+$/, '')}/v1/internal/amis/tick`, {
+      method: 'POST',
+      headers: { 'x-service-token': token, 'x-tenant-id': tenantId },
+      signal: AbortSignal.timeout(5_000),
+    });
+    // 404: inventory-api bản cũ chưa có route; bỏ qua êm.
+    if (!response.ok && response.status !== 404) console.warn(`[amis] Tenant ${tenantId}: tick trả ${response.status}.`);
+  } catch {
+    // inventory-api chưa sẵn sàng: lần sau thử lại.
+  }
+}
+
 const MAINTENANCE_SCHEDULER_INTERVAL_MS = 60_000;
 const maintenanceLastRun = new Map<string, number>();
 
@@ -1237,7 +1267,7 @@ async function processTenantTick(
     database.tenantId,
     async () => {
       const errors: unknown[] = [];
-      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processMaintenanceJobs, processCalendarJobs, processMailJobs, processMailScheduledJobs, processChatReminderJobs, processWorkspaceChatReminderJobs, processConnectMeetingJobs, processConnectEventReminderJobs]) {
+      for (const step of [flushTenantOutbox, processHrmJobs, processFinanceJobs, processSocialJobs, processCrmJobs, processInventoryJobs, processAmisTick, processMaintenanceJobs, processCalendarJobs, processMailJobs, processMailScheduledJobs, processChatReminderJobs, processWorkspaceChatReminderJobs, processConnectMeetingJobs, processConnectEventReminderJobs]) {
         try {
           await step(database);
         } catch (error) {

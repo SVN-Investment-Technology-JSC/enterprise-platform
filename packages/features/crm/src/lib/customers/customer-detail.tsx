@@ -61,8 +61,10 @@ import { primaryContactOf } from './customer.model';
 import { CustomerTimeline } from './customer-timeline';
 import local from './customers.module.scss';
 import { ProfileNotePanel } from './profile-note-panel';
+import { RelatedProjectsPanel } from '../contracts/related-projects-panel';
+import { usePlacements } from '../contracts/related-projects';
 
-type Tab = 'info' | 'contacts' | 'opportunities' | 'activities' | 'documents' | 'mail' | 'timeline';
+type Tab = 'info' | 'contacts' | 'opportunities' | 'activities' | 'documents' | 'related' | 'mail' | 'timeline';
 
 /**
  * Hồ sơ khách hàng: đầu trang (mã, phân loại, tên, MST, địa bàn, liên hệ nhanh), các tab có số đếm (thông tin, người
@@ -107,6 +109,9 @@ export function CustomerDetail({
     (page) => listOpportunities({ ...opportunityQuery, includeBranch: true, page, limit: opportunityPageSize }),
   );
 
+  // Dự án, công việc đã gắn khách hàng này (liên kết của Không gian làm việc); ẩn khi người xem không dùng được Dự án.
+  const related = usePlacements('crm.customer', customerId);
+
   const load = useCallback(() => {
     setError(undefined);
     getCustomer(customerId)
@@ -136,6 +141,9 @@ export function CustomerDetail({
     { id: 'activities', label: 'Hoạt động', count: activityCount },
     // Tài liệu chưa mở theo phạm vi xem theo nhánh: khách chỉ xem thì không có tab này.
     ...(customer.readOnly ? [] : [{ id: 'documents' as const, label: 'Tài liệu', count: documentCount }]),
+    ...(related.placements.state === 'hidden'
+      ? []
+      : [{ id: 'related' as const, label: 'Dự án liên quan', count: related.placements.state === 'ready' ? related.placements.items.length : undefined }]),
     { id: 'mail', label: 'Thư' },
     { id: 'timeline', label: 'Dòng thời gian' },
   ];
@@ -160,6 +168,9 @@ export function CustomerDetail({
         ) : null}
         {tab === 'activities' ? <ActivityPanel scope={{ customerId: customer.id }} onTotalChange={setActivityCount} /> : null}
         {tab === 'documents' && !customer.readOnly ? <DocumentsPanel entityType="customer" entityId={customer.id} onCountChange={setDocumentCount} /> : null}
+        {tab === 'related' ? (
+          <RelatedProjectsPanel kind="crm.customer" contractId={customer.id} placements={related.placements} onReload={related.reload} />
+        ) : null}
         {tab === 'mail' ? <CustomerMailPanel customerId={customer.id} emails={customer.contacts.map((contact) => contact.email).filter((email): email is string => !!email)} /> : null}
         {tab === 'timeline' ? (
           <CustomerTimeline

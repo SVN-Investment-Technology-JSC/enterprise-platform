@@ -166,6 +166,7 @@ services:
       INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:-local-internal-service-token-change-before-sharing}
       # Google Drive cá nhân: khoá gốc (>= 32 ký tự) mã hoá client secret của ứng dụng Google. Trống thì không lưu được mã bí mật. Cùng giá trị với shared-api (docs/google-drive-ca-nhan.md).
       GOOGLE_DRIVE_SECRET_KEY: ${GOOGLE_DRIVE_SECRET_KEY:-}
+      AMIS_SECRET_KEY: ${AMIS_SECRET_KEY:-}
       # Lịch biểu lấy nghỉ phép, công tác, sinh nhật, ngày lễ từ HRM qua route nội bộ (cần service token ở trên).
       HRM_API_URL: http://hrm-api:3339/api/hrm
       INVENTORY_INTERNAL_API_URL: http://inventory-api:3336/api/inventory
@@ -262,6 +263,7 @@ services:
       dockerfile: apps/inventory-api/Dockerfile
     environment:
       <<: [*database-environment, *platform-access-environment]
+      AMIS_SECRET_KEY: ${AMIS_SECRET_KEY:-}
       PORT: '3336'
       # Kho đọc yêu cầu cấp vật tư và hồ sơ mua từ Quy trình; thiếu biến này thì gọi nhầm localhost và trả 503.
       PROCEDURE_API_URL: http://procedure-api:3334/api/procedure

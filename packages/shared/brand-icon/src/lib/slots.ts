@@ -245,6 +245,14 @@ export const ICON_SLOTS = [
     recommendedSize: 18,
   },
   {
+    id: 'nav.amis',
+    group: 'nav',
+    label: 'AMIS Kế toán',
+    description: 'Mục điều hướng cấu hình ứng dụng MISA AMIS Kế toán của quản trị nền tảng (nhóm Dữ liệu & Tích hợp).',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
     id: 'nav.system-announcements',
     group: 'nav',
     label: 'Thông báo hệ thống',
@@ -958,6 +966,14 @@ export const ICON_SLOTS = [
     label: 'Kho hàng (menu Kho & Vật tư)',
     description:
       'Biểu tượng mục menu Kho hàng (tồn kho, nhà kho, lịch sử xuất nhập, kiểm đếm) ở sidebar trái của phân hệ Kho & Vật tư.',
+    colorMode: 'mono',
+    recommendedSize: 18,
+  },
+  {
+    id: 'sidebar.inventory.amis',
+    group: 'sidebar',
+    label: 'AMIS Kế toán (menu Kho & Vật tư)',
+    description: 'Biểu tượng mục menu AMIS Kế toán (kết nối, đối chiếu mã, tồn kho AMIS) ở sidebar trái phân hệ Kho & Vật tư.',
     colorMode: 'mono',
     recommendedSize: 18,
   },

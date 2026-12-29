@@ -8,6 +8,7 @@ import {
 import { AppIcon, GoogleDriveIcon, type AppIconProps } from '@enterprise-platform/shared-ui';
 import {
   BarChart3,
+  Calculator,
   FileUp,
   LayoutDashboard,
   LayoutGrid,
@@ -46,6 +47,7 @@ export type PlatformView =
   | 'mail'
   | 'connect'
   | 'google-drive'
+  | 'amis'
   | 'billing'
   | 'reports';
 
@@ -78,6 +80,7 @@ const PAGES: readonly PlatformPage[] = [
   { id: 'mail', label: 'Thư điện tử', href: '/platform/mail', group: 'Dữ liệu & Tích hợp', icon: Mail },
   { id: 'connect', label: 'ERP Connect', href: '/platform/connect', group: 'Dữ liệu & Tích hợp', icon: MessagesSquare },
   { id: 'google-drive', label: 'Google Drive', href: '/platform/google-drive', group: 'Dữ liệu & Tích hợp', icon: GoogleDriveIcon },
+  { id: 'amis', label: 'AMIS Kế toán', href: '/platform/amis', group: 'Dữ liệu & Tích hợp', icon: Calculator, keywords: 'misa amis ke toan kho open api' },
   { id: 'billing', label: 'Phí dịch vụ', href: '/platform/billing', group: 'Phí & báo cáo', icon: ReceiptText },
   { id: 'reports', label: 'Sử dụng & cảnh báo', href: '/platform/reports', group: 'Phí & báo cáo', icon: BarChart3 },
 ];
@@ -91,6 +94,7 @@ const PLATFORM_VIEW_SLOT: Partial<Record<PlatformView, AppIconProps['slot']>> = 
   'brand-slots': 'nav.brand-slots',
   'data-import': 'nav.data-import',
   'google-drive': 'nav.google-drive',
+  amis: 'nav.amis',
   announcements: 'nav.system-announcements',
   reports: 'nav.reports',
 };
@@ -130,6 +134,7 @@ export function PlatformShell({
     if (pathname.startsWith('/platform/mail')) return 'mail';
     if (pathname.startsWith('/platform/connect')) return 'connect';
     if (pathname.startsWith('/platform/google-drive')) return 'google-drive';
+    if (pathname.startsWith('/platform/amis')) return 'amis';
     if (pathname.startsWith('/platform/plans')) return 'plans';
     if (pathname.startsWith('/platform/limit-defaults')) return 'limit-defaults';
     if (pathname.startsWith('/platform/support-contact')) return 'support-contact';
