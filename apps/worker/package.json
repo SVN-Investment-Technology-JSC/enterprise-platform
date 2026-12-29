@@ -160,15 +160,13 @@
     "imapflow": "^1.7.8",
     "jose": "^6.2.9",
     "mailparser": "^3.15.5",
-    "markitdown-ts": "0.0.10",
     "nodemailer": "^10.6.6",
     "pg": "^8.23.0",
     "redis": "^6.3.0",
     "rxjs": "^7.8.0",
     "sanitize-html": "^2.18.1",
     "tslib": "^2.8.1",
-    "web-push": "^3.6.7",
-    "word-extractor": "^1.0.4"
+    "web-push": "^3.6.7"
   },
   "devDependencies": {
     "@types/pg": "^8.21.0"

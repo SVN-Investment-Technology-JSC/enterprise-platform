@@ -81,7 +81,7 @@ export interface ProjectFromContractDialogProps {
 }
 
 /**
- * "Tạo dự án từ hợp đồng": 1) chọn nguồn (tệp hoặc hợp đồng Kinh doanh), 2) xem và sửa bản nháp AI đề xuất, 3) kết quả.
+ * "Tạo dự án từ hợp đồng": 1) chọn nguồn (tệp hoặc hợp đồng Kinh doanh), 2) Trợ lý đọc, xem và sửa bản nháp, 3) kết quả.
  * Không tạo gì trước khi người dùng bấm "Tạo dự án". Trong card Trợ lý (`useAssistantEmbed`) hộp thoại nằm tại chỗ.
  */
 export function ProjectFromContractDialog({
@@ -236,18 +236,11 @@ export function ProjectFromContractDialog({
   };
 
   const title = step === 'done' ? 'Đã tạo dự án' : 'Tạo dự án từ hợp đồng';
-  const subtitle =
-    step === 'source'
-      ? 'AI đọc hợp đồng và đề xuất giai đoạn, công việc, mốc. Bạn xem và sửa bản nháp trước khi tạo.'
-      : step === 'draft' || step === 'creating'
-        ? 'Bản nháp do AI đề xuất: kiểm tra, sửa rồi bấm "Tạo dự án". Chưa có gì được tạo.'
-        : undefined;
 
   return (
     <Dialog
       open={open}
       title={title}
-      subtitle={subtitle}
       size={step === 'draft' || step === 'creating' ? 'extraWide' : 'default'}
       submitLabel={step === 'done' ? 'Mở dự án' : step === 'draft' || step === 'creating' ? 'Tạo dự án' : 'Đọc hợp đồng'}
       submittingLabel={step === 'creating' ? 'Đang tạo dự án…' : 'Đang đọc…'}
@@ -288,7 +281,7 @@ export function ProjectFromContractDialog({
         <div className={own.reading} role="status" aria-live="polite">
           <Loader2 size={28} className={own.spin} />
           <strong>Đang đọc hợp đồng…</strong>
-          <span>Hợp đồng dài có thể mất 1 đến 3 phút. Vui lòng giữ cửa sổ này.</span>
+          <span>Có thể mất 1 đến 3 phút.</span>
           <button type="button" className={styles.buttonGhost} onClick={cancelReading}>
             Huỷ đọc
           </button>
@@ -395,7 +388,7 @@ function SourceStep({
           <>
             Kéo tệp hợp đồng vào đây hoặc <b>chọn từ máy</b>
             <br />
-            <span className={styles.muted}>Word (.docx, .doc) hoặc PDF có chữ, tối đa 20 MB.</span>
+            <span className={styles.muted}>Word (.docx, .doc) hoặc PDF, tối đa 20 MB.</span>
           </>
         )}
       </span>
@@ -405,7 +398,7 @@ function SourceStep({
   if (!crmContractId) {
     return (
       <div className={own.sources}>
-        <Field label="Tệp hợp đồng" required hint="Bản scan (ảnh chụp) chưa được hỗ trợ; vui lòng dùng bản Word của hợp đồng.">
+        <Field label="Tệp hợp đồng" required>
           {filePicker}
         </Field>
       </div>
@@ -451,7 +444,6 @@ function SourceStep({
           Chỉ dùng thông tin hợp đồng trên hệ thống (dòng hàng, đợt thanh toán)
         </label>
       </div>
-      <p className={styles.fieldHint}>Dữ liệu hợp đồng trên hệ thống luôn được đọc kèm. Đơn giá và giá trị không gửi cho AI.</p>
     </div>
   );
 }
@@ -578,7 +570,7 @@ function DraftStep({
           <DatePickField aria-label="Ngày kết thúc" value={draft.endDate} min={draft.startDate || undefined} onChange={(value) => set({ endDate: value })} />
         </Field>
       </div>
-      <Field label="Nhóm dự án" hint={draft.projectType ? 'Gợi ý theo nội dung hợp đồng; đổi được.' : undefined}>
+      <Field label="Nhóm dự án">
         <SearchableSelect
           options={projectGroups.map((name) => ({ value: name, label: name }))}
           value={draft.projectType || undefined}
@@ -598,7 +590,7 @@ function DraftStep({
       <div className={own.sectionTitle}>
         <span>Cấu trúc dự án</span>
         <span className={own.summary}>
-          {counts.total} mục{counts.ungrounded ? ` · ${counts.ungrounded} mục có căn cứ do AI suy luận (không có nguyên văn trong hợp đồng), nên xem lại` : ''}
+          {counts.total} mục{counts.ungrounded ? ` · ${counts.ungrounded} mục AI suy luận` : ''}
         </span>
       </div>
       <div className={own.tree} aria-label="Cây công việc đề xuất">

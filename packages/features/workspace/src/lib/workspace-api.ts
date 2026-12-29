@@ -61,6 +61,8 @@ import type {
   CreateProjectFromProposalRequest,
   ProjectFromProposalResponse,
   ProjectProposal,
+  ProjectProposalErrorCode,
+  ProjectProposalInput,
   CreateSavedFilterRequest,
   CreateTagRequest,
   UpdateTagRequest,
@@ -169,7 +171,8 @@ import type {
   RelatedObjectPreview,
   RelatedObjectRecordCreateRequest,
 } from '@enterprise-platform/contracts-workspace';
-import { MY_WORK_SEARCH_MAX_LENGTH } from '@enterprise-platform/contracts-workspace';
+import { MY_WORK_SEARCH_MAX_LENGTH, WORKSPACE_ASSISTANT_OUTLINES } from '@enterprise-platform/contracts-workspace';
+import { askAssistantOutline, type AssistantOutlineReply } from '@enterprise-platform/feature-module-shell';
 import { authFetch } from '@enterprise-platform/shared-ui';
 
 const API = '/api/workspace/v1';
@@ -233,8 +236,6 @@ export interface WorkspaceStatus {
     readonly canDeleteCustomers?: boolean;
     /** Giữ `workspace.project.admin`: thấy mọi dự án; được mở Thùng rác dự án và khôi phục dự án. */
     readonly canAdminProjects?: boolean;
-    /** Tạo dự án từ hợp đồng: có quyền tạo dự án và máy chủ đã bật AI. Vắng (server cũ) là không. */
-    readonly canProposeProjectFromContract?: boolean;
     /** Tenant bật Bán hàng: khách hàng do Bán hàng quản lý (D1). Vắng (server cũ) là không. */
     readonly customersManagedByCrm?: boolean;
   };
@@ -444,29 +445,40 @@ export const createProject = (body: CreateProjectRequest) =>
 
 /* ------------------------------------------------------------------ Tạo dự án từ hợp đồng */
 
+const CONTRACT_OUTLINE_KEY = WORKSPACE_ASSISTANT_OUTLINES.project.key;
+const SKIPPED_ERRORS: Readonly<Record<string, ProjectProposalErrorCode>> = {
+  type: 'CONTRACT_FORMAT_UNSUPPORTED',
+  size: 'CONTRACT_TOO_LARGE',
+  long: 'CONTRACT_TOO_LONG',
+  private: 'CONTRACT_PRIVATE',
+  empty: 'CONTRACT_EMPTY',
+};
+
 /**
- * Đọc hợp đồng và nhận BẢN NHÁP khung dự án (máy chủ không ghi gì). Gửi multipart: tệp và/hoặc hợp đồng Kinh doanh.
- * Chờ đồng bộ, có thể vài phút; `signal` để người dùng huỷ chờ.
+ * Nhờ Trợ lý đọc hợp đồng rồi lấy BẢN NHÁP khung dự án (máy chủ không ghi gì). `file` là tệp tải lên, `crmDocumentId` là tệp đính kèm
+ * của hợp đồng Kinh doanh; vắng cả hai thì chỉ đọc dữ liệu hợp đồng Kinh doanh. Có thể mất vài phút; `signal` để người dùng huỷ chờ.
  */
 export async function proposeProjectFromContract(
-  input: { readonly file?: File; readonly crmContractId?: string; readonly crmDocumentId?: string },
+  source: { readonly file?: File; readonly crmContractId?: string; readonly crmDocumentId?: string },
   signal?: AbortSignal,
 ): Promise<ProjectProposal> {
-  const form = new FormData();
-  if (input.file) form.append('file', input.file, input.file.name);
-  if (input.crmContractId) form.append('crmContractId', input.crmContractId);
-  if (input.crmDocumentId) form.append('crmDocumentId', input.crmDocumentId);
-  // Không đặt content-type: trình duyệt tự ghi ranh giới multipart.
-  const response = await authFetch(`${API}/project-proposals`, { method: 'POST', body: form, signal });
-  if (response.status === 401) {
-    if (redirectOnUnauthenticated) window.location.assign('/');
-    throw new Error('unauthenticated');
+  const { crmContractId, crmDocumentId } = source;
+  const query = crmContractId ? `?crmContractId=${encodeURIComponent(crmContractId)}` : '';
+  const input = await request<ProjectProposalInput>(`/project-proposals/input${query}`, { cache: 'no-store', signal });
+  const file = source.file ?? (crmDocumentId ? `/api/crm/v1/documents/${encodeURIComponent(crmDocumentId)}/download` : undefined);
+  const reading = await new Promise<AssistantOutlineReply>((resolve, reject) => {
+    const stop = askAssistantOutline(CONTRACT_OUTLINE_KEY, { file, input }, resolve);
+    const cancel = () => {
+      stop();
+      reject(new DOMException('aborted', 'AbortError'));
+    };
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener('abort', cancel, { once: true });
+  });
+  if (reading.status !== 'ready') {
+    throw { code: (reading.status === 'skipped' && SKIPPED_ERRORS[reading.reason]) || 'ASSISTANT_UNAVAILABLE' };
   }
-  const body = await response.json().catch(() => ({
-    code: response.status === 413 ? 'CONTRACT_TOO_LARGE' : response.status === 504 ? 'AI_UNAVAILABLE' : 'UNKNOWN',
-  }));
-  if (!response.ok) throw body;
-  return body as ProjectProposal;
+  return request<ProjectProposal>('/project-proposals', { method: 'POST', body: JSON.stringify({ reading, crmContractId }), signal });
 }
 
 /** Tạo dự án, cây công việc và gắn hợp đồng từ bản nháp đã sửa. */

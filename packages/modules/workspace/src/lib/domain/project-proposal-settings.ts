@@ -30,12 +30,11 @@ function groupsOf(value: unknown): ProposalFrameGroup[] | undefined {
 
 /**
  * Cài đặt đã lưu (JSON, có thể cũ hoặc thiếu trường) thành cài đặt đủ trường: trường thiếu hay sai kiểu lấy mặc định.
- * `envOwnCompanies` (biến `PROJECT_PROPOSAL_OWN_COMPANIES`) chỉ dùng khi chưa lưu tên doanh nghiệp lần nào.
  */
-export function normalizeProposalSettings(raw: unknown, envOwnCompanies: readonly string[] = []): ProjectProposalSettings {
+export function normalizeProposalSettings(raw: unknown): ProjectProposalSettings {
   const defaults = PROJECT_PROPOSAL_SETTINGS_DEFAULTS;
   const node = record(raw);
-  if (!node) return { ...defaults, ownCompanies: [...envOwnCompanies] };
+  if (!node) return defaults;
   const bool = (key: keyof ProjectProposalSettings, fallback: boolean) => (typeof node[key] === 'boolean' ? (node[key] as boolean) : fallback);
   const settings: ProjectProposalSettings = {
     groups: groupsOf(node['groups']) ?? defaults.groups,
@@ -44,7 +43,7 @@ export function normalizeProposalSettings(raw: unknown, envOwnCompanies: readonl
     maxItems: typeof node['maxItems'] === 'number' ? node['maxItems'] : defaults.maxItems,
     nameTemplate: typeof node['nameTemplate'] === 'string' && node['nameTemplate'].trim() ? node['nameTemplate'].trim() : defaults.nameTemplate,
     suggestProjectGroup: bool('suggestProjectGroup', defaults.suggestProjectGroup),
-    ownCompanies: Array.isArray(node['ownCompanies']) ? strings(node['ownCompanies']) : [...envOwnCompanies],
+    ownCompanies: strings(node['ownCompanies']),
     extraInstructions: typeof node['extraInstructions'] === 'string' ? node['extraInstructions'].trim() : defaults.extraInstructions,
   };
   // Dữ liệu cũ hỏng (sửa tay DB, đổi giới hạn) thì dùng mặc định thay vì làm hỏng tính năng.

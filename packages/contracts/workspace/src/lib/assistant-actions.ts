@@ -11,7 +11,7 @@ const PEOPLE_LOOKUP = '/api/workspace/v1/directory';
 /** Dự án người dùng thấy được (`?search=` theo tên hoặc mã): đổi tên dự án thành `id`. */
 const PROJECTS_LOOKUP = '/api/workspace/v1/projects';
 /** Hợp đồng Kinh doanh đang hiệu lực (`?q=` theo mã, tên): đổi mã hoặc tên hợp đồng thành `id`. */
-const ACTIVE_CRM_CONTRACTS_LOOKUP = '/api/crm/v1/contracts?status=ACTIVE';
+const ACTIVE_CRM_CONTRACTS_LOOKUP = '/api/crm/v1/contracts?status=ACTIVE&limit=1000';
 
 /** Bản nháp nhiều việc của một dự án (không phải request API): form tạo từng việc một. */
 export interface WorkItemsDraft {

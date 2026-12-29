@@ -43,7 +43,7 @@ export interface WorkspaceAssistantFormsProps {
   readonly currentUserId: string;
   /** Có giá trị khi người dùng chưa tạo được gì ở Workspace (thiếu quyền ghi, dữ liệu đang khởi tạo). */
   readonly unavailableMessage?: string;
-  /** Có giá trị khi không tạo được dự án từ hợp đồng (thiếu quyền tạo dự án, máy chủ chưa bật AI). */
+  /** Có giá trị khi không tạo được dự án từ hợp đồng (thiếu quyền tạo dự án). */
   readonly fromContractUnavailableMessage?: string;
   readonly customersManagedByCrm?: boolean;
   readonly canWriteCustomers?: boolean;

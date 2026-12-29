@@ -1,16 +1,15 @@
+import type { AssistantOutlineInput, AssistantOutlineResult } from '@enterprise-platform/contracts-assistant';
 import type { CreateProjectRequest, ProjectCreatedResponse } from './contracts-workspace.js';
 
 /**
- * Tạo dự án từ hợp đồng: máy chủ đọc hợp đồng (tệp tải lên, tệp hoặc dữ liệu hợp đồng Kinh doanh), nhờ mô hình ngôn ngữ
- * đề xuất khung dự án, trả về BẢN NHÁP. Người dùng xem, sửa rồi mới gửi `CreateProjectFromProposalRequest` để tạo; không
- * đường nào tạo thẳng. Máy chủ không lưu tệp hay bản nháp.
+ * Tạo dự án từ hợp đồng: Trợ lý Savina đọc hợp đồng theo khai báo `WORKSPACE_ASSISTANT_OUTLINES.project` (tệp tải lên, tệp hoặc
+ * dữ liệu hợp đồng Kinh doanh), máy chủ đặt kết quả vào khung dự án thành BẢN NHÁP. Người dùng xem, sửa rồi mới gửi
+ * `CreateProjectFromProposalRequest` để tạo; không đường nào tạo thẳng. Máy chủ không nhận tệp, không lưu bản nháp.
  */
 
 export const PROJECT_PROPOSAL_LIMITS = {
   /** Dung lượng tệp tối đa. */
   maxFileBytes: 20 * 1024 * 1024,
-  /** Số ký tự văn bản (đã nén khoảng trắng) tối đa gửi cho mô hình; vượt thì báo lỗi, không cắt ngầm. */
-  maxTextChars: 90_000,
   /** Tổng số mục của cây. */
   maxItems: 150,
   /** Số cấp của cây: giai đoạn → công việc/mốc → công việc con. */
@@ -20,9 +19,6 @@ export const PROJECT_PROPOSAL_LIMITS = {
   quoteMax: 500,
   warningsMax: 10,
 } as const;
-
-export const PROJECT_PROPOSAL_ACCEPTED_EXTENSIONS = ['.docx', '.doc', '.pdf'] as const;
-export type ProjectProposalFileFormat = 'docx' | 'doc' | 'pdf';
 
 /** Loại mục trong cây đề xuất; trùng `WorkItemType`. `phase` chỉ ở cấp 1. */
 export type ProposalItemType = 'phase' | 'task' | 'milestone';
@@ -36,11 +32,11 @@ export interface ProposalItem {
   /** YYYY-MM-DD, chỉ có khi hợp đồng ghi ngày cụ thể. */
   readonly plannedStart?: string;
   readonly plannedEnd?: string;
-  /** Câu gốc trong hợp đồng làm căn cứ (mô hình chép); rỗng khi không có. */
+  /** Câu gốc trong hợp đồng làm căn cứ (Trợ lý chép); rỗng khi không có. */
   readonly quote?: string;
   /**
-   * Câu gốc có thật trong văn bản hợp đồng (máy chủ đối chiếu). `false`: có câu gốc mà không tìm thấy, giao diện gắn nhãn
-   * cảnh báo. Vắng: mục không có câu gốc.
+   * Câu gốc có nguyên văn trong hợp đồng (Trợ lý đối chiếu bằng mã). `false`: có câu gốc mà không tìm thấy, giao diện gắn nhãn
+   * cảnh báo. Vắng: mục không có câu gốc, hoặc hợp đồng là bản scan nên không có chữ để đối chiếu.
    */
   readonly grounded?: boolean;
   /** Nhóm khung dự án do máy chủ dựng theo Cài đặt (không phải AI đề xuất); hộp thoại không cho xoá, vẫn đổi tên được. */
@@ -50,13 +46,8 @@ export interface ProposalItem {
 
 export interface ProjectProposalSource {
   readonly kind: 'upload' | 'crm';
-  readonly fileName?: string;
-  readonly format?: ProjectProposalFileFormat;
-  /** Số ký tự văn bản đã gửi cho mô hình. */
-  readonly chars?: number;
   readonly crmContractId?: string;
   readonly crmContractCode?: string;
-  readonly crmDocumentId?: string;
 }
 
 export interface ProjectProposal {
@@ -84,10 +75,13 @@ export interface ProjectProposal {
   readonly source: ProjectProposalSource;
 }
 
-/** Trường của `POST /v1/project-proposals` (multipart) ngoài tệp `file`. */
-export interface ProjectProposalFormFields {
+/** `GET /v1/project-proposals/input?crmContractId=`: điều gửi kèm khi nhờ Trợ lý đọc hợp đồng. */
+export type ProjectProposalInput = AssistantOutlineInput;
+
+/** Thân `POST /v1/project-proposals`: kết quả Trợ lý đọc hợp đồng, kèm hợp đồng Kinh doanh nếu đọc từ đó. */
+export interface ProjectProposalRequest {
+  readonly reading: AssistantOutlineResult;
   readonly crmContractId?: string;
-  readonly crmDocumentId?: string;
 }
 
 /** Một mục của cây gửi lên khi xác nhận tạo (đã qua sửa của người dùng). */
@@ -140,28 +134,16 @@ export interface ProjectFromContractDraft {
 }
 
 export const PROJECT_PROPOSAL_ERRORS = {
-  CONTRACT_SCANNED_UNSUPPORTED:
-    'Tệp là bản scan (ảnh chụp). Tính năng chưa hỗ trợ bản scan và sẽ được cập nhật sau. Vui lòng dùng bản Word (.docx) của hợp đồng.',
-  CONTRACT_FORMAT_UNSUPPORTED: 'Định dạng tệp không được hỗ trợ. Chỉ nhận .docx, .doc hoặc PDF có chữ.',
+  CONTRACT_FORMAT_UNSUPPORTED: 'Không đọc được tệp này. Chỉ nhận Word (.docx, .doc) hoặc PDF không đặt mật khẩu.',
   CONTRACT_TOO_LARGE: 'Tệp lớn hơn 20 MB.',
   CONTRACT_TOO_LONG: 'Hợp đồng quá dài để đọc một lần. Vui lòng bỏ bớt phụ lục không cần thiết rồi thử lại.',
-  CONTRACT_EMPTY: 'Chưa có nội dung hợp đồng để đọc. Vui lòng chọn tệp hoặc hợp đồng.',
-  CONTRACT_DOCUMENT_MISMATCH: 'Tệp đã chọn không thuộc hợp đồng này.',
+  CONTRACT_PRIVATE: 'Trợ lý không đọc hợp đồng lao động hay giấy tờ về lương.',
+  CONTRACT_EMPTY: 'Không tìm thấy nội dung hợp đồng để lập dự án.',
   CRM_CONTRACT_NOT_ACTIVE: 'Chỉ tạo dự án được từ hợp đồng đang hiệu lực.',
   CRM_UNAVAILABLE: 'Không đọc được hợp đồng ở phân hệ Kinh doanh. Vui lòng thử lại.',
-  AI_DISABLED: 'Tính năng tạo dự án từ hợp đồng chưa được bật.',
-  AI_BUSY: 'Hệ thống AI đang bận. Vui lòng thử lại sau ít phút.',
-  AI_UNAVAILABLE: 'Không kết nối được hệ thống AI. Vui lòng thử lại sau.',
-  AI_INVALID_OUTPUT: 'Hệ thống AI chưa đọc được hợp đồng này. Vui lòng thử lại.',
+  ASSISTANT_UNAVAILABLE: 'Trợ lý đang bận hoặc chưa đọc được hợp đồng này. Vui lòng thử lại sau ít phút.',
 } as const;
 export type ProjectProposalErrorCode = keyof typeof PROJECT_PROPOSAL_ERRORS;
-
-/** Ngưỡng nhận diện bản scan (chốt bằng 13 hợp đồng mẫu: văn bản thường 27–29% chữ có dấu, bản scan 0%). */
-export const SCAN_DETECTION = {
-  minLetters: 200,
-  minLettersPerPdfPage: 100,
-  minVietnameseRatio: 0.1,
-} as const;
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 

@@ -35,24 +35,11 @@ import {
   validateSizeBytes,
   validateUploadFile,
 } from '../domain/document-rules.js';
-import { CrmConflictError, CrmError, CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
+import { CrmConflictError, CrmForbiddenError, CrmNotFoundError, CrmValidationError } from '../domain/crm.error.js';
 import { requireSalesManager } from './crm-access.js';
 import type { CrmActor } from './crm-actor.js';
 import type { CrmDataScopeService } from './data-scope.js';
 import type { DocumentStore, DocumentStorage } from './document-store.port.js';
-
-/** Byte của tệp tài liệu kèm thông tin để phân hệ gọi kiểm tệp thuộc đúng đối tượng. Chỉ phía máy chủ. */
-export interface DocumentContent {
-  readonly body: Uint8Array;
-  readonly fileName: string;
-  readonly contentType: string;
-  readonly versionNo: number;
-  readonly entityType: string;
-  readonly entityId: string;
-}
-
-/** Trần dung lượng của route nội dung tệp; người gọi xin ít hơn thì theo người gọi. */
-export const CRM_DOCUMENT_CONTENT_MAX_BYTES = 25 * 1024 * 1024;
 
 const DOCUMENT_NOT_FOUND = 'Không tìm thấy tài liệu.';
 const ENTITY_NOT_FOUND = 'Không tìm thấy đối tượng gắn tài liệu.';
@@ -330,30 +317,6 @@ export class DocumentService {
       fileName: stored.version.fileName,
       contentType: stored.version.contentType,
       versionNo: stored.version.versionNo,
-    };
-  }
-
-  /**
-   * Byte của phiên bản hiện hành, cho máy chủ phân hệ khác gọi bằng phiên của người dùng (Dự án đọc tệp hợp đồng để
-   * đề xuất dự án). Quyền như `download`: phạm vi dữ liệu của đối tượng gốc, tài liệu nội bộ cần quyền riêng.
-   */
-  async content(actor: CrmActor, documentId: string, maxBytes: number): Promise<DocumentContent> {
-    const document = await this.requireDocument(actor, documentId);
-    if (document.audience === 'internal' && !canReadInternalDocument(actor)) {
-      throw new CrmForbiddenError('Bạn không có quyền xem tài liệu nội bộ CRM.');
-    }
-    const stored = await this.store.findDownloadVersion(actor.tenantId, documentId, undefined);
-    if (!stored) throw new CrmNotFoundError('Tài liệu chưa có phiên bản tải lên xong.');
-    const read = await this.storage.readObject(stored.objectKey, maxBytes);
-    if (read === 'too-large') throw new CrmError('DOCUMENT_TOO_LARGE', 'Tệp quá lớn để đọc.', 413);
-    if (!read) throw new CrmNotFoundError('Không thấy tệp trên kho lưu trữ.');
-    return {
-      body: read.body,
-      fileName: stored.version.fileName,
-      contentType: stored.version.contentType,
-      versionNo: stored.version.versionNo,
-      entityType: document.entityType,
-      entityId: document.entityId,
     };
   }
 

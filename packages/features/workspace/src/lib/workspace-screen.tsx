@@ -4,6 +4,7 @@ import {
   assistantActionKeys,
   ModuleSettingsView,
   ModuleShell,
+  useAssistantEnabled,
   useAssistantSaved,
   useHashView,
   type ModuleNavItem,
@@ -378,6 +379,8 @@ export function WorkspaceScreen() {
   const canWriteCustomers = canWriteTasks && status?.capabilities?.canWriteCustomers !== false;
   const canDeleteCustomers = canWriteTasks && status?.capabilities?.canDeleteCustomers !== false;
   const canCreateProjects = canWriteTasks && status?.capabilities?.canCreateProjects !== false;
+  // Tạo dự án từ hợp đồng nhờ Trợ lý đọc, nên chỉ có khi công ty bật Trợ lý.
+  const assistantEnabled = useAssistantEnabled();
 
   /** Đang mở một dự án cụ thể (ở mục Dự án hoặc Khách hàng): công tắc khu vực nằm trong thẻ dự án thay vì hàng tiêu đề riêng. */
   const inOpenProject = (view === 'projects' || view === 'customers') && Boolean(urlProjectId);
@@ -497,7 +500,7 @@ export function WorkspaceScreen() {
           target={sub}
           canWriteTasks={canWriteTasks}
           canCreateProjects={canCreateProjects}
-          canProposeFromContract={canCreateProjects && Boolean(status?.capabilities?.canProposeProjectFromContract)}
+          canProposeFromContract={canCreateProjects && assistantEnabled}
           customersManagedByCrm={customersManagedByCrm}
           canWriteCustomers={canWriteCustomers}
         />
@@ -560,7 +563,7 @@ export function WorkspaceScreen() {
               onOpenWorkItem={(projectId, workItemId) => openInProject(projectId, `work-item/${workItemId}`)}
               actionsSlot={listActionsSlot}
               canCreateProjects={canCreateProjects}
-              canProposeFromContract={canCreateProjects && Boolean(status?.capabilities?.canProposeProjectFromContract)}
+              canProposeFromContract={canCreateProjects && assistantEnabled}
               customersManagedByCrm={customersManagedByCrm}
               canWriteCustomers={canWriteCustomers}
               canWriteDocuments={canWriteDocs}

@@ -1,21 +1,15 @@
 import { PROJECT_PROPOSAL_ERRORS } from '@enterprise-platform/contracts-workspace';
-import type {
-  CrmContractRecord,
-  CrmContractSource,
-  CrmDocumentContent,
-  CrmViewer,
-} from '../application/project-proposal.port.js';
+import type { CrmContractRecord, CrmContractSource, CrmViewer } from '../application/project-proposal.port.js';
 import type { CrmContractFacts } from '../domain/project-proposal.rules.js';
 import { WorkspaceError } from '../domain/workspace.error.js';
 
 type Fetcher = typeof fetch;
 
 const CONTRACT_TIMEOUT_MS = 10_000;
-const CONTENT_TIMEOUT_MS = 30_000;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_PREFIX = /^\d{4}-\d{2}-\d{2}/;
 
-/** Nhãn tiếng Việt cho mã của Kinh doanh (chỉ để mô hình đọc; mã lạ thì để nguyên). */
+/** Nhãn tiếng Việt cho mã của Kinh doanh (chỉ để Trợ lý đọc; mã lạ thì để nguyên). */
 const CONTRACT_TYPE_LABELS: Readonly<Record<string, string>> = {
   SALE: 'Hợp đồng mua bán',
   FRAMEWORK: 'Hợp đồng khung',
@@ -30,9 +24,9 @@ const PAYMENT_CONDITION_LABELS: Readonly<Record<string, string>> = {
 };
 
 /**
- * Đọc hợp đồng và tệp hợp đồng ở Kinh doanh qua API công khai của Kinh doanh, dưới danh nghĩa người dùng (Bearer): Kinh
- * doanh tự kiểm `crm.read`, phạm vi dữ liệu và quyền xem tài liệu nội bộ. Không dùng service token, không đọc schema của
- * Kinh doanh. Không tin dữ liệu trả về: đọc từng trường theo kiểu.
+ * Đọc hợp đồng ở Kinh doanh qua API công khai của Kinh doanh, dưới danh nghĩa người dùng (Bearer): Kinh doanh tự kiểm
+ * `crm.read` và phạm vi dữ liệu. Không dùng service token, không đọc schema của Kinh doanh. Không tin dữ liệu trả về: đọc từng
+ * trường theo kiểu.
  */
 export class HttpCrmContractSource implements CrmContractSource {
   constructor(
@@ -42,7 +36,7 @@ export class HttpCrmContractSource implements CrmContractSource {
 
   async contract(viewer: CrmViewer, contractId: string): Promise<CrmContractRecord> {
     if (!UUID_PATTERN.test(contractId)) throw contractNotFound();
-    const response = await this.call(viewer, `/v1/contracts/${contractId}`, CONTRACT_TIMEOUT_MS, 'application/json');
+    const response = await this.call(viewer, `/v1/contracts/${contractId}`);
     if (response.status === 404) throw contractNotFound();
     this.assertOk(response);
     let body: Record<string, unknown>;
@@ -109,38 +103,12 @@ export class HttpCrmContractSource implements CrmContractSource {
     };
   }
 
-  async documentContent(viewer: CrmViewer, documentId: string, maxBytes: number): Promise<CrmDocumentContent> {
-    if (!UUID_PATTERN.test(documentId)) throw documentNotFound();
-    const response = await this.call(
-      viewer,
-      `/v1/documents/${documentId}/content?maxBytes=${Math.max(1, Math.floor(maxBytes))}`,
-      CONTENT_TIMEOUT_MS,
-      '*/*',
-    );
-    if (response.status === 404) throw documentNotFound();
-    if (response.status === 413) throw new WorkspaceError('CONTRACT_TOO_LARGE', PROJECT_PROPOSAL_ERRORS.CONTRACT_TOO_LARGE, 413);
-    this.assertOk(response);
-    let body: Uint8Array;
-    try {
-      body = new Uint8Array(await response.arrayBuffer());
-    } catch {
-      throw unavailable();
-    }
-    if (body.byteLength > maxBytes) throw new WorkspaceError('CONTRACT_TOO_LARGE', PROJECT_PROPOSAL_ERRORS.CONTRACT_TOO_LARGE, 413);
-    return {
-      body,
-      fileName: fileNameOf(response.headers.get('content-disposition')) ?? 'hop-dong',
-      entityType: response.headers.get('x-crm-entity-type') ?? '',
-      entityId: response.headers.get('x-crm-entity-id') ?? '',
-    };
-  }
-
-  private async call(viewer: CrmViewer, path: string, timeoutMs: number, accept: string): Promise<Response> {
+  private async call(viewer: CrmViewer, path: string): Promise<Response> {
     try {
       return await this.fetcher(`${this.baseUrl}${path}`, {
-        headers: { authorization: `Bearer ${viewer.accessToken}`, 'x-tenant-id': viewer.tenantId, accept },
+        headers: { authorization: `Bearer ${viewer.accessToken}`, 'x-tenant-id': viewer.tenantId, accept: 'application/json' },
         redirect: 'error',
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(CONTRACT_TIMEOUT_MS),
       });
     } catch {
       throw unavailable();
@@ -150,7 +118,7 @@ export class HttpCrmContractSource implements CrmContractSource {
   private assertOk(response: Response): void {
     if (response.ok) return;
     if (response.status === 401 || response.status === 403) {
-      throw new WorkspaceError('CRM_FORBIDDEN', 'Bạn không có quyền xem hợp đồng hoặc tệp này ở phân hệ Kinh doanh.', 403);
+      throw new WorkspaceError('CRM_FORBIDDEN', 'Bạn không có quyền xem hợp đồng này ở phân hệ Kinh doanh.', 403);
     }
     throw unavailable();
   }
@@ -158,10 +126,6 @@ export class HttpCrmContractSource implements CrmContractSource {
 
 function contractNotFound(): WorkspaceError {
   return new WorkspaceError('CRM_CONTRACT_NOT_FOUND', 'Không tìm thấy hợp đồng ở phân hệ Kinh doanh.', 404);
-}
-
-function documentNotFound(): WorkspaceError {
-  return new WorkspaceError('CRM_DOCUMENT_NOT_FOUND', 'Không tìm thấy tệp hợp đồng hoặc tệp chưa tải lên xong.', 404);
 }
 
 function unavailable(): WorkspaceError {
@@ -187,19 +151,4 @@ function num(value: unknown): number | undefined {
 
 function optionalDate<K extends string>(key: K, value: unknown): Partial<Record<K, string>> {
   return typeof value === 'string' && DATE_PREFIX.test(value) ? ({ [key]: value.slice(0, 10) } as Record<K, string>) : {};
-}
-
-/** Tên tệp từ `content-disposition` (`filename*=UTF-8''...` trước, rồi `filename="..."`). */
-export function fileNameOf(header: string | null): string | undefined {
-  if (!header) return undefined;
-  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header);
-  if (encoded) {
-    try {
-      return decodeURIComponent(encoded[1].trim());
-    } catch {
-      return undefined;
-    }
-  }
-  const plain = /filename="([^"]+)"/i.exec(header);
-  return plain?.[1];
 }

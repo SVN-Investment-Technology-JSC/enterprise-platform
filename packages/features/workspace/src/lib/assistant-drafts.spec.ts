@@ -261,15 +261,14 @@ describe('projectFromContractUnavailableReason', () => {
   const capabilities = { isTenantAdmin: false, canManage: false, canWriteTasks: true, canWriteDocuments: false, canDeleteDocuments: false };
   const status = { tenantId: 't1', schemaExists: true, tablesReady: true, capabilities };
 
-  it('mở được khi có quyền tạo dự án và máy chủ bật AI; chưa biết trạng thái thì không tự chặn', () => {
-    expect(projectFromContractUnavailableReason({ ...status, capabilities: { ...capabilities, canProposeProjectFromContract: true } })).toBeUndefined();
+  it('mở được khi có quyền tạo dự án; chưa biết trạng thái thì không tự chặn', () => {
+    expect(projectFromContractUnavailableReason({ ...status, capabilities: { ...capabilities, canCreateProjects: true } })).toBeUndefined();
     expect(projectFromContractUnavailableReason(undefined)).toBeUndefined();
     expect(projectFromContractUnavailableReason({ ...status, capabilities: undefined })).toBeUndefined();
   });
 
-  it('báo thiếu quyền tạo dự án, hoặc tính năng chưa bật (kể cả máy chủ cũ không có cờ)', () => {
+  it('báo thiếu quyền tạo dự án', () => {
     expect(projectFromContractUnavailableReason({ ...status, capabilities: { ...capabilities, canCreateProjects: false } })).toMatch(/quyền tạo dự án/);
-    expect(projectFromContractUnavailableReason(status)).toMatch(/chưa được bật/);
   });
 });
 

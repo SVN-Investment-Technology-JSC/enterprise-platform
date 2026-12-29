@@ -1,11 +1,11 @@
+import type { ProjectProposalRequest } from '@enterprise-platform/contracts-workspace';
 import { WorkspaceError } from '../domain/workspace.error.js';
-import type { CrmContractRecord, CrmContractSource, ProposalModel } from './project-proposal.port.js';
+import type { CrmContractRecord, CrmContractSource } from './project-proposal.port.js';
 import { ProjectProposalService } from './project-proposal.service.js';
 import type { WorkspaceActor } from './workspace.application.js';
 
 const TENANT = 'tenant-1';
 const CRM_ID = '11111111-1111-4111-8111-111111111111';
-const DOC_ID = '22222222-2222-4222-8222-222222222222';
 const TOKEN = 'token-1';
 
 const actor = (extra: Partial<WorkspaceActor> = {}): WorkspaceActor =>
@@ -22,21 +22,31 @@ const actor = (extra: Partial<WorkspaceActor> = {}): WorkspaceActor =>
     ...extra,
   }) as WorkspaceActor;
 
-const CONTRACT_TEXT = 'Điều 1. Bên B giao hàng trong vòng 30 ngày kể từ ngày ký hợp đồng. Đợt 1 tạm ứng 30% sau khi ký.';
-const ANSWER = JSON.stringify({
-  project: { name: 'Cung cấp tủ RMU', customerName: 'Công ty A (Bên A)' },
-  contract: { code: 'HD-AI', name: 'Mua bán', value: 500 },
-  signing: [{ title: 'Ký hợp đồng', type: 'milestone', quote: '' }],
-  execution: [
-    {
-      title: 'Giao hàng',
-      type: 'phase',
-      quote: '',
-      children: [{ title: 'Giao tủ', type: 'task', quote: 'giao hàng trong vòng 30 ngày kể từ ngày ký hợp đồng' }],
-    },
-  ],
-  payment: [{ title: 'Nhận thanh toán', type: 'milestone', quote: '' }],
+type Reading = ProjectProposalRequest['reading'];
+/** Kết quả Trợ lý đọc hợp đồng, do trình duyệt gửi lại. */
+const reading = (fields: Record<string, string> = {}, rest: Partial<Reading> = {}): Reading => ({
+  status: 'ready',
+  key: 'workspace.project.outline',
+  ref: 'a'.repeat(64),
+  generatedAt: '2026-12-29T03:00:00.000Z',
+  source: 'text',
+  chars: 1200,
+  pages: 0,
+  readPages: 0,
+  fields: { projectName: 'Cung cấp tủ RMU', customerName: 'Công ty A (Bên A)', contractCode: 'HD-AI', contractName: 'Mua bán', contractValue: '500', ...fields },
+  sections: {
+    signing: [{ kind: 'milestone', fields: { title: 'Ký hợp đồng' } }],
+    execution: [
+      {
+        kind: 'phase',
+        fields: { title: 'Giao hàng' },
+        children: [{ kind: 'task', fields: { title: 'Giao tủ' }, quote: 'giao hàng trong vòng 30 ngày kể từ ngày ký hợp đồng', found: true }],
+      },
+    ],
+    payment: [{ kind: 'milestone', fields: { title: 'Nhận thanh toán' } }],
+  },
   warnings: [],
+  ...rest,
 });
 
 const crmRecord = (extra: Partial<CrmContractRecord> = {}): CrmContractRecord => ({
@@ -62,33 +72,14 @@ const crmRecord = (extra: Partial<CrmContractRecord> = {}): CrmContractRecord =>
 
 function setup(
   options: {
-    model?: ProposalModel | null;
-    answers?: string[];
     crm?: CrmContractRecord;
-    text?: string;
-    ownCompanies?: string[];
     /** Cài đặt đã lưu (JSON thô); vắng là chưa lưu. */
     settings?: unknown;
     projectGroups?: string[];
   } = {},
 ) {
-  const answers = [...(options.answers ?? [ANSWER])];
-  let slots = 0;
-  const model = {
-    tryAcquire: jest.fn(() => {
-      if (slots >= 1) return false;
-      slots += 1;
-      return true;
-    }),
-    release: jest.fn(() => {
-      slots -= 1;
-    }),
-    chat: jest.fn(async () => ({ content: answers.shift() ?? ANSWER, finishReason: 'stop' })),
-  };
-  const reader = { extract: jest.fn(async () => ({ format: 'docx' as const, markdown: options.text ?? CONTRACT_TEXT })) };
   const crm = {
     contract: jest.fn(async () => options.crm ?? crmRecord()),
-    documentContent: jest.fn(async () => ({ body: new Uint8Array([1]), fileName: 'HĐ.docx', entityType: 'contract', entityId: CRM_ID })),
   } as unknown as jest.Mocked<CrmContractSource>;
   let nextId = 0;
   const workItems = {
@@ -117,16 +108,12 @@ function setup(
     workItems: workItems as never,
     contracts: contracts as never,
     related: related as never,
-    reader,
-    model: options.model === null ? undefined : (options.model ?? model),
     crm,
     crmCustomers: crmCustomers as never,
-    ownCompanies: options.ownCompanies,
   });
-  return { service, model, reader, crm, workItems, projects, contracts, related, store, crmCustomers };
+  return { service, crm, workItems, projects, contracts, related, store, crmCustomers };
 }
 
-const FILE = { buffer: new Uint8Array([1, 2]), fileName: 'hop-dong.docx' };
 const codeOf = async (promise: Promise<unknown>) => {
   try {
     await promise;
@@ -136,134 +123,51 @@ const codeOf = async (promise: Promise<unknown>) => {
   }
 };
 
-describe('ProjectProposalService.propose', () => {
-  it('BE-32: tệp tải lên ra bản nháp, đối chiếu câu gốc, trả slot', async () => {
-    const { service, model, reader } = setup();
-    const proposal = await service.propose(actor(), TOKEN, { file: FILE });
-    expect(reader.extract).toHaveBeenCalledWith(FILE.buffer, 'hop-dong.docx');
-    expect(proposal.source).toEqual({ kind: 'upload', fileName: 'hop-dong.docx', format: 'docx', chars: CONTRACT_TEXT.length });
-    expect(proposal.items[1]).toMatchObject({ title: '2. TRIỂN KHAI CÔNG VIỆC', frame: true });
-    expect(proposal.items[1].children[0].children[0]).toMatchObject({ title: 'Giao tủ', grounded: true });
-    expect(proposal.contract).toEqual({ code: 'HD-AI', name: 'Mua bán', value: 500 });
-    const [messages, options] = model.chat.mock.calls[0] as unknown as [{ content: string }[], { maxTokens: number }];
-    expect(messages[1].content).toContain(CONTRACT_TEXT);
-    expect(options.maxTokens).toBe(6000);
-    expect(model.release).toHaveBeenCalledTimes(1);
-  });
-
-  it('BE-33: chỉ dữ liệu CRM: mô hình nhận khối dữ liệu, tên khách, ngày, hợp đồng lấy từ CRM', async () => {
-    const { service, model, crm, reader } = setup();
-    const proposal = await service.propose(actor(), TOKEN, { crmContractId: CRM_ID });
-    expect(crm.contract).toHaveBeenCalledWith({ tenantId: TENANT, userId: 'user-1', accessToken: TOKEN }, CRM_ID);
-    expect(reader.extract).not.toHaveBeenCalled();
-    const [messages] = model.chat.mock.calls[0] as unknown as [{ content: string }[]];
-    expect(messages[1].content).toContain('Số hợp đồng: HD-CRM-01');
-    expect(messages[1].content).not.toContain('1200000000');
-    expect(proposal.project).toMatchObject({
-      customerName: 'Công ty Cổ phần A',
-      crmCustomerId: 'crm-customer-1',
-      startDate: '2027-01-05',
-      endDate: '2027-04-30',
+describe('ProjectProposalService.outlineInput', () => {
+  it('chưa có cài đặt: chỉ gửi số mục gợi ý và danh mục nhóm dự án', async () => {
+    const { service, crm } = setup({ projectGroups: ['Bán hàng ngoài EVN', 'Dịch vụ Thí nghiệm'] });
+    expect(await service.outlineInput(actor(), TOKEN)).toEqual({
+      params: { projectGroups: ['Bán hàng ngoài EVN', 'Dịch vụ Thí nghiệm'] },
+      maxItems: 25,
     });
-    expect(proposal.contract).toEqual({ code: 'HD-CRM-01', name: 'Cung cấp tủ RMU cho NMĐMT', value: 1_200_000_000, signedDate: '2027-01-04' });
-    expect(proposal.source).toMatchObject({ kind: 'crm', crmContractId: CRM_ID, crmContractCode: 'HD-CRM-01' });
-  });
-
-  it('BE-34: CRM kèm tệp: mô hình nhận cả văn bản và dữ liệu CRM', async () => {
-    const { service, model, crm } = setup();
-    const proposal = await service.propose(actor(), TOKEN, { crmContractId: CRM_ID, crmDocumentId: DOC_ID });
-    expect(crm.documentContent).toHaveBeenCalledWith(expect.anything(), DOC_ID, 20 * 1024 * 1024);
-    const [messages] = model.chat.mock.calls[0] as unknown as [{ content: string }[]];
-    expect(messages[1].content).toContain(CONTRACT_TEXT);
-    expect(messages[1].content).toContain('Số hợp đồng: HD-CRM-01');
-    expect(proposal.source).toMatchObject({ fileName: 'HĐ.docx', crmDocumentId: DOC_ID });
-  });
-
-  it('BE-29, BE-30: hợp đồng chưa Hiệu lực; tệp không thuộc hợp đồng; không gọi mô hình', async () => {
-    const draft = setup({ crm: crmRecord({ status: 'DRAFT' }) });
-    expect(await codeOf(draft.service.propose(actor(), TOKEN, { crmContractId: CRM_ID }))).toBe('CRM_CONTRACT_NOT_ACTIVE:409');
-    expect(draft.model.chat).not.toHaveBeenCalled();
-    expect(draft.model.release).toHaveBeenCalledTimes(1);
-    const other = setup();
-    other.crm.documentContent.mockResolvedValueOnce({ body: new Uint8Array([1]), fileName: 'x.docx', entityType: 'contract', entityId: 'khac' });
-    expect(await codeOf(other.service.propose(actor(), TOKEN, { crmContractId: CRM_ID, crmDocumentId: DOC_ID }))).toBe(
-      'CONTRACT_DOCUMENT_MISMATCH:422',
-    );
-    expect(other.model.chat).not.toHaveBeenCalled();
-  });
-
-  it('BE-35: không có nguồn; tệp CRM thiếu hợp đồng; vừa tệp vừa tệp CRM', async () => {
-    const { service } = setup();
-    expect(await codeOf(service.propose(actor(), TOKEN, {}))).toBe('CONTRACT_EMPTY:422');
-    expect(await codeOf(service.propose(actor(), TOKEN, { crmDocumentId: DOC_ID, file: FILE }))).toBe('VALIDATION:400');
-    expect(await codeOf(service.propose(actor(), TOKEN, { crmContractId: CRM_ID, crmDocumentId: DOC_ID, file: FILE }))).toBe('VALIDATION:400');
-  });
-
-  it('BE-36: không có quyền tạo dự án: không đọc tệp, không gọi CRM hay mô hình', async () => {
-    const { service, reader, crm, model } = setup();
-    expect(await codeOf(service.propose(actor({ canCreateProjects: false }), TOKEN, { file: FILE }))).toBe('WORKSPACE_ACTION_FORBIDDEN:403');
-    expect(await codeOf(service.propose(actor({ canWriteTasks: false }), TOKEN, { crmContractId: CRM_ID }))).toBe('WORKSPACE_ACTION_FORBIDDEN:403');
-    expect(reader.extract).not.toHaveBeenCalled();
     expect(crm.contract).not.toHaveBeenCalled();
-    expect(model.tryAcquire).not.toHaveBeenCalled();
   });
 
-  it('BE-37: tắt thì AI_DISABLED; hết lượt thì AI_BUSY', async () => {
-    expect(await codeOf(setup({ model: null }).service.propose(actor(), TOKEN, { file: FILE }))).toBe('AI_DISABLED:503');
-    const busy = setup();
-    busy.model.tryAcquire.mockReturnValueOnce(false);
-    expect(await codeOf(busy.service.propose(actor(), TOKEN, { file: FILE }))).toBe('AI_BUSY:429');
-    expect(busy.model.release).not.toHaveBeenCalled();
+  it('cài đặt đã lưu: tên doanh nghiệp, hướng dẫn thêm, số mục; tắt gợi ý nhóm thì không đọc danh mục', async () => {
+    const { service, store } = setup({
+      settings: { ownCompanies: ['Công ty Mình'], extraInstructions: 'Ghi rõ tên trạm.', maxItems: 30, suggestProjectGroup: false },
+      projectGroups: ['A'],
+    });
+    expect(await service.outlineInput(actor(), TOKEN)).toEqual({
+      params: { ownCompanies: ['Công ty Mình'], instructions: 'Ghi rõ tên trạm.' },
+      maxItems: 30,
+    });
+    expect(store.projectGroup.list).not.toHaveBeenCalled();
   });
 
-  it('BE-38: văn bản quá dài thì báo, không gọi mô hình; bản scan báo đúng mã', async () => {
-    const long = setup({ text: 'Điều khoản '.repeat(10_000) });
-    expect(await codeOf(long.service.propose(actor(), TOKEN, { file: FILE }))).toBe('CONTRACT_TOO_LONG:413');
-    expect(long.model.chat).not.toHaveBeenCalled();
-    const scan = setup();
-    scan.reader.extract.mockRejectedValueOnce(Object.assign(new Error('scan'), { code: 'CONTRACT_SCANNED_UNSUPPORTED' }));
-    expect(await codeOf(scan.service.propose(actor(), TOKEN, { file: FILE }))).toBe('CONTRACT_SCANNED_UNSUPPORTED:422');
-    expect(scan.model.release).toHaveBeenCalledTimes(1);
+  it('BE-33: hợp đồng Kinh doanh: kèm dữ liệu hợp đồng, không có giá trị', async () => {
+    const { service, crm } = setup();
+    const input = await service.outlineInput(actor(), TOKEN, ` ${CRM_ID} `);
+    expect(crm.contract).toHaveBeenCalledWith({ tenantId: TENANT, userId: 'user-1', accessToken: TOKEN }, CRM_ID);
+    expect(input.text).toContain('Số hợp đồng: HD-CRM-01');
+    expect(input.text).not.toMatch(/1[.,]?200[.,]?000[.,]?000/);
   });
 
-  it('BE-39: JSON hỏng rồi đúng thì thành công sau 2 lần; hỏng 2 lần thì AI_INVALID_OUTPUT; lỗi mô hình đổi mã', async () => {
-    const retry = setup({ answers: ['không phải json', ANSWER] });
-    await expect(retry.service.propose(actor(), TOKEN, { file: FILE })).resolves.toBeDefined();
-    expect(retry.model.chat).toHaveBeenCalledTimes(2);
-    const broken = setup({ answers: ['{"items": []}', '{"x":1}'] });
-    expect(await codeOf(broken.service.propose(actor(), TOKEN, { file: FILE }))).toBe('AI_INVALID_OUTPUT:502');
-    expect(broken.model.release).toHaveBeenCalledTimes(1);
-    const down = setup();
-    down.model.chat.mockRejectedValueOnce(Object.assign(new Error('down'), { code: 'AI_UNAVAILABLE' }));
-    expect(await codeOf(down.service.propose(actor(), TOKEN, { file: FILE }))).toBe('AI_UNAVAILABLE:503');
-  });
-
-  it('tên doanh nghiệp mình đưa vào prompt; mô hình lấy nhầm chính mình làm khách thì bỏ gợi ý', async () => {
-    const answer = JSON.stringify({ ...JSON.parse(ANSWER), project: { name: 'X', customerName: 'CÔNG TY CỔ PHẦN NĂNG LƯỢNG SAVINA' } });
-    const own = setup({ answers: [answer], ownCompanies: ['Công ty Cổ phần Năng lượng Savina'] });
-    const proposal = await own.service.propose(actor(), TOKEN, { file: FILE });
-    const [messages] = own.model.chat.mock.calls[0] as unknown as [{ content: string }[]];
-    expect(messages[0].content).toContain('không phải Công ty Cổ phần Năng lượng Savina');
-    expect(proposal.project.customerName).toBeUndefined();
-    const generic = setup();
-    await generic.service.propose(actor(), TOKEN, { file: FILE });
-    const [genericMessages] = generic.model.chat.mock.calls[0] as unknown as [{ content: string }[]];
-    expect(genericMessages[0].content).toContain('không phải doanh nghiệp đang lập dự án');
-  });
-
-  it('không được xem tiền thì bản nháp không có giá trị hợp đồng, tên dự án không ghép giá trị', async () => {
-    const { service } = setup();
-    const proposal = await service.propose(actor({ canReadFinance: false }), TOKEN, { crmContractId: CRM_ID });
-    expect(proposal.contract.value).toBeUndefined();
-    expect(proposal.project.name).toBe('Cung cấp tủ RMU - Công ty Cổ phần A');
+  it('BE-29, BE-36: hợp đồng chưa Hiệu lực; không có quyền tạo dự án thì không đọc Kinh doanh', async () => {
+    const draft = setup({ crm: crmRecord({ status: 'DRAFT' }) });
+    expect(await codeOf(draft.service.outlineInput(actor(), TOKEN, CRM_ID))).toBe('CRM_CONTRACT_NOT_ACTIVE:409');
+    const denied = setup();
+    expect(await codeOf(denied.service.outlineInput(actor({ canCreateProjects: false }), TOKEN, CRM_ID))).toBe('WORKSPACE_ACTION_FORBIDDEN:403');
+    expect(denied.crm.contract).not.toHaveBeenCalled();
   });
 });
 
-describe('ProjectProposalService.propose theo Cài đặt (E8.T5)', () => {
-  it('chưa lưu cài đặt: khung 4 nhóm mặc định, tên theo mẫu mặc định, có mốc', async () => {
-    const { service, store } = setup();
-    const proposal = await service.propose(actor(), TOKEN, { file: FILE });
+describe('ProjectProposalService.propose', () => {
+  it('BE-32: kết quả Trợ lý đọc thành bản nháp theo khung mặc định, không ghi gì', async () => {
+    const { service, projects, store } = setup();
+    const proposal = await service.propose(actor(), TOKEN, { reading: reading() });
     expect(store.settings.get).toHaveBeenCalledWith(TENANT, 'project_proposal_settings');
+    expect(proposal.source).toEqual({ kind: 'upload' });
     expect(proposal.items.map((item) => [item.title, item.children.length])).toEqual([
       ['1. KÝ KẾT HỢP ĐỒNG', 1],
       ['2. TRIỂN KHAI CÔNG VIỆC', 1],
@@ -271,45 +175,74 @@ describe('ProjectProposalService.propose theo Cài đặt (E8.T5)', () => {
       ['4. HỒ SƠ THANH TOÁN', 1],
     ]);
     expect(proposal.items[0].children[0]).toMatchObject({ title: 'Ký hợp đồng', itemType: 'milestone' });
+    expect(proposal.items[1].children[0].children[0]).toMatchObject({ title: 'Giao tủ', grounded: true });
+    expect(proposal.contract).toEqual({ code: 'HD-AI', name: 'Mua bán', value: 500 });
     expect(proposal.project.name).toBe('Cung cấp tủ RMU - Công ty A (Bên A) - 500 VND');
+    expect(projects.create).not.toHaveBeenCalled();
   });
 
-  it('cài đặt đã lưu: khung, đánh số, mốc, số mục, mẫu tên, tên doanh nghiệp, hướng dẫn thêm', async () => {
-    const settings = {
-      groups: [{ name: 'Thực hiện', role: 'execution' }],
-      numberGroups: false,
-      useMilestones: false,
-      maxItems: 30,
-      nameTemplate: '{so_hd} {ten}',
-      suggestProjectGroup: false,
-      ownCompanies: ['Công ty Mình'],
-      extraInstructions: 'Ghi rõ tên trạm.',
-    };
-    const { service, model, store } = setup({ settings, ownCompanies: ['Tên từ biến môi trường'] });
-    const proposal = await service.propose(actor(), TOKEN, { file: FILE });
+  it('BE-33: hợp đồng Kinh doanh: tên khách, ngày, mã, giá trị lấy từ Kinh doanh; bỏ cảnh báo giá trị bị ẩn', async () => {
+    const { service, crm } = setup();
+    const proposal = await service.propose(actor(), TOKEN, {
+      reading: reading({}, { warnings: ['Giá trị hợp đồng được ẩn.', 'Phạt chậm 0,1%/ngày.'] }),
+      crmContractId: CRM_ID,
+    });
+    expect(crm.contract).toHaveBeenCalledWith({ tenantId: TENANT, userId: 'user-1', accessToken: TOKEN }, CRM_ID);
+    expect(proposal.project).toMatchObject({
+      customerName: 'Công ty Cổ phần A',
+      crmCustomerId: 'crm-customer-1',
+      startDate: '2027-01-05',
+      endDate: '2027-04-30',
+    });
+    expect(proposal.contract).toEqual({ code: 'HD-CRM-01', name: 'Cung cấp tủ RMU cho NMĐMT', value: 1_200_000_000, signedDate: '2027-01-04' });
+    expect(proposal.source).toEqual({ kind: 'crm', crmContractId: CRM_ID, crmContractCode: 'HD-CRM-01' });
+    expect(proposal.warnings).toEqual(['Phạt chậm 0,1%/ngày.']);
+  });
+
+  it('BE-29, BE-35, BE-36: hợp đồng hết Hiệu lực; kết quả không dùng được; không có quyền tạo dự án', async () => {
+    const draft = setup({ crm: crmRecord({ status: 'DRAFT' }) });
+    expect(await codeOf(draft.service.propose(actor(), TOKEN, { reading: reading(), crmContractId: CRM_ID }))).toBe('CRM_CONTRACT_NOT_ACTIVE:409');
+    const { service, crm } = setup();
+    for (const body of [undefined, {}, { reading: 'x' }, { reading: reading({}, { sections: {} }) }]) {
+      expect(await codeOf(service.propose(actor(), TOKEN, body as never))).toBe('CONTRACT_EMPTY:422');
+    }
+    const input = { reading: reading(), crmContractId: CRM_ID };
+    expect(await codeOf(service.propose(actor({ canCreateProjects: false }), TOKEN, input))).toBe('WORKSPACE_ACTION_FORBIDDEN:403');
+    expect(await codeOf(service.propose(actor({ canWriteTasks: false }), TOKEN, input))).toBe('WORKSPACE_ACTION_FORBIDDEN:403');
+    expect(crm.contract).not.toHaveBeenCalled();
+  });
+
+  it('lấy nhầm chính mình làm khách thì bỏ gợi ý khách', async () => {
+    const { service } = setup({ settings: { ownCompanies: ['Công ty Cổ phần Năng lượng Savina'] } });
+    const proposal = await service.propose(actor(), TOKEN, { reading: reading({ customerName: 'CÔNG TY CỔ PHẦN NĂNG LƯỢNG SAVINA' }) });
+    expect(proposal.project.customerName).toBeUndefined();
+  });
+
+  it('không được xem tiền thì bản nháp không có giá trị hợp đồng, tên dự án không ghép giá trị', async () => {
+    const { service } = setup();
+    const proposal = await service.propose(actor({ canReadFinance: false }), TOKEN, { reading: reading(), crmContractId: CRM_ID });
+    expect(proposal.contract.value).toBeUndefined();
+    expect(proposal.project.name).toBe('Cung cấp tủ RMU - Công ty Cổ phần A');
+  });
+
+  it('theo cài đặt đã lưu: khung, đánh số, mốc, mẫu tên (E8.T5)', async () => {
+    const { service } = setup({
+      settings: { groups: [{ name: 'Thực hiện', role: 'execution' }], numberGroups: false, useMilestones: false, nameTemplate: '{so_hd} {ten}' },
+    });
+    const proposal = await service.propose(actor(), TOKEN, { reading: reading() });
     expect(proposal.items.map((item) => [item.title, item.itemType])).toEqual([
       ['Ký hợp đồng', 'task'],
       ['Thực hiện', 'phase'],
       ['Nhận thanh toán', 'task'],
     ]);
     expect(proposal.project.name).toBe('HD-AI Cung cấp tủ RMU');
-    expect(store.projectGroup.list).not.toHaveBeenCalled();
-    const [messages] = model.chat.mock.calls[0] as unknown as [{ content: string }[]];
-    expect(messages[0].content).toContain('không phải Công ty Mình');
-    expect(messages[0].content).not.toContain('Tên từ biến môi trường');
-    expect(messages[0].content).toContain('nên không quá 30 mục');
-    expect(messages[0].content).toContain('Ghi rõ tên trạm.');
   });
 
-  it('nhóm dự án: mô hình chọn trong danh mục (enum), chỉ nhận nhóm có trong danh mục', async () => {
-    const pick = (group: string) => JSON.stringify({ ...JSON.parse(ANSWER), project: { name: 'X', projectGroup: group } });
-    const ok = setup({ answers: [pick('dịch vụ thí nghiệm')], projectGroups: ['Bán hàng ngoài EVN', 'Dịch vụ Thí nghiệm'] });
-    const proposal = await ok.service.propose(actor(), TOKEN, { file: FILE });
-    expect(proposal.project.projectType).toBe('Dịch vụ Thí nghiệm');
-    const [, options] = ok.model.chat.mock.calls[0] as unknown as [unknown, { jsonSchema: { schema: { properties: { project: { properties: Record<string, { enum?: string[] }> } } } } }];
-    expect(options.jsonSchema.schema.properties.project.properties['projectGroup']?.enum).toEqual(['Bán hàng ngoài EVN', 'Dịch vụ Thí nghiệm']);
-    const unknown = setup({ answers: [pick('Nhóm bịa')], projectGroups: ['Bán hàng ngoài EVN'] });
-    expect((await unknown.service.propose(actor(), TOKEN, { file: FILE })).project.projectType).toBeUndefined();
+  it('nhóm dự án: chỉ nhận nhóm có trong danh mục, trả đúng tên trong danh mục', async () => {
+    const { service } = setup({ projectGroups: ['Bán hàng ngoài EVN', 'Dịch vụ Thí nghiệm'] });
+    const groupOf = async (projectGroup: string) => (await service.propose(actor(), TOKEN, { reading: reading({ projectGroup }) })).project.projectType;
+    expect(await groupOf('dịch vụ thí nghiệm')).toBe('Dịch vụ Thí nghiệm');
+    expect(await groupOf('Nhóm bịa')).toBeUndefined();
   });
 });
 
@@ -325,13 +258,12 @@ describe('ProjectProposalService: Cài đặt (E8.T5)', () => {
     extraInstructions: '',
   };
 
-  it('đọc: chưa lưu thì mặc định kèm tên doanh nghiệp từ biến môi trường; canEdit theo quyền quản lý', async () => {
-    const { service } = setup({ ownCompanies: ['Công ty Env'] });
+  it('đọc: chưa lưu thì mặc định; canEdit theo quyền quản lý', async () => {
+    const { service } = setup();
     const result = await service.getSettings(actor({ canManage: false, isTenantAdmin: false }));
     expect(result.saved).toBe(false);
     expect(result.canEdit).toBe(false);
     expect(result.settings.groups).toHaveLength(4);
-    expect(result.settings.ownCompanies).toEqual(['Công ty Env']);
     expect((await service.getSettings(actor({ canManage: true }))).canEdit).toBe(true);
   });
 

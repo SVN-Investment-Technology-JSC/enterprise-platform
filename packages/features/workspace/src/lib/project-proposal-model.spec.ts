@@ -29,7 +29,7 @@ const proposal: ProjectProposal = {
     },
   ],
   warnings: ['Chưa ghi ngày ký.'],
-  source: { kind: 'upload', fileName: 'hd.docx', format: 'docx', chars: 100 },
+  source: { kind: 'upload' },
 };
 
 describe('project-proposal-model', () => {
@@ -116,7 +116,7 @@ describe('project-proposal-model', () => {
     expect(fileError({ name: 'a.xlsx', size: 10 })).toContain('Chỉ nhận');
     expect(fileError({ name: 'a.PDF', size: 21 * 1024 * 1024 })).toContain('20 MB');
     expect(fileError({ name: 'a.docx', size: 10 })).toBeUndefined();
-    expect(proposalErrorMessage({ code: 'CONTRACT_SCANNED_UNSUPPORTED', message: 'x' })).toContain('chưa hỗ trợ bản scan');
+    expect(proposalErrorMessage({ code: 'CONTRACT_PRIVATE', message: 'x' })).toContain('hợp đồng lao động');
     expect(proposalErrorMessage({ code: 'KHAC', message: 'Câu máy chủ' })).toBe('Câu máy chủ');
     expect(proposalErrorMessage(new TypeError('Failed to fetch'))).toContain('Không đọc được');
   });

@@ -2,12 +2,12 @@ import { PROJECT_PROPOSAL_SETTINGS_DEFAULTS } from '@enterprise-platform/contrac
 import { normalizeProposalSettings, readProposalSettingsBody } from './project-proposal-settings.js';
 
 describe('normalizeProposalSettings', () => {
-  it('chưa lưu: mặc định, tên doanh nghiệp lấy từ biến môi trường', () => {
-    expect(normalizeProposalSettings(null, ['Công ty Env'])).toEqual({ ...PROJECT_PROPOSAL_SETTINGS_DEFAULTS, ownCompanies: ['Công ty Env'] });
+  it('chưa lưu thì dùng mặc định', () => {
+    expect(normalizeProposalSettings(null)).toEqual(PROJECT_PROPOSAL_SETTINGS_DEFAULTS);
   });
 
-  it('thiếu trường hay sai kiểu thì lấy mặc định từng trường; đã lưu tên doanh nghiệp (kể cả rỗng) thì không dùng biến môi trường', () => {
-    const settings = normalizeProposalSettings({ numberGroups: false, maxItems: 'x', ownCompanies: [] }, ['Công ty Env']);
+  it('thiếu trường hay sai kiểu thì lấy mặc định từng trường', () => {
+    const settings = normalizeProposalSettings({ numberGroups: false, maxItems: 'x', ownCompanies: 'x' });
     expect(settings.numberGroups).toBe(false);
     expect(settings.maxItems).toBe(PROJECT_PROPOSAL_SETTINGS_DEFAULTS.maxItems);
     expect(settings.groups).toEqual(PROJECT_PROPOSAL_SETTINGS_DEFAULTS.groups);

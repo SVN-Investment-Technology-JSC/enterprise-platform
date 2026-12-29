@@ -39,7 +39,7 @@ export interface ProposalDraft {
   readonly customerId: string;
   /** Khách Bán hàng đã chọn hoặc lấy từ hợp đồng Kinh doanh. */
   readonly crmCustomerId: string;
-  /** Tên khách mô hình đọc được (chỉ để gợi ý chọn). */
+  /** Tên khách AI đọc được (chỉ để gợi ý chọn). */
   readonly customerHint: string;
   /** Nhóm dự án (tên trong danh mục Nhóm dự án); rỗng là chưa chọn. */
   readonly projectType: string;
@@ -257,7 +257,7 @@ const fold = (text: string) =>
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 
-/** Khách khớp tên mô hình đọc được (bỏ dấu, không phân biệt hoa thường; chứa nhau). Không chắc thì không chọn. */
+/** Khách khớp tên AI đọc được (bỏ dấu, không phân biệt hoa thường; chứa nhau). Không chắc thì không chọn. */
 export function matchCustomer<T extends { readonly name: string }>(options: readonly T[], hint: string): T | undefined {
   const key = fold(hint);
   if (key.length < 4) return undefined;

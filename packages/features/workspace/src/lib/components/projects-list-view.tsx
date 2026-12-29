@@ -357,7 +357,7 @@ export interface ProjectsListViewProps {
   readonly canViewProjectTrash?: boolean;
   /** Được tạo dự án (`workspace.project.create` và quyền ghi). Mặc định bật; tắt thì ẩn nút "Tạo dự án". Server kiểm lại. */
   readonly canCreateProjects?: boolean;
-  /** Có nút "Tạo từ hợp đồng" (capability `canProposeProjectFromContract`). Mặc định tắt. Server kiểm lại. */
+  /** Có nút "Tạo từ hợp đồng" (được tạo dự án, công ty bật Trợ lý). Mặc định tắt. Server kiểm lại. */
   readonly canProposeFromContract?: boolean;
   /** Tenant bật Bán hàng: hộp thoại tạo từ hợp đồng chọn khách ở Bán hàng. */
   readonly customersManagedByCrm?: boolean;

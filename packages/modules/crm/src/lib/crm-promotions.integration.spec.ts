@@ -68,9 +68,6 @@ class FakeStorage implements DocumentStorage {
   async objectSize(key: string) {
     return this.objects.get(key) ?? null;
   }
-  async readObject() {
-    return null;
-  }
 }
 
 const noLinks: ApprovalLinks = { start: async () => undefined };

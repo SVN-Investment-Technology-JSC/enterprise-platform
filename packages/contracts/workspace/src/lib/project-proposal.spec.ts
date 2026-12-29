@@ -25,7 +25,6 @@ describe('project-proposal', () => {
 
   it('mọi mã lỗi có câu tiếng Việt', () => {
     for (const message of Object.values(PROJECT_PROPOSAL_ERRORS)) expect(message.length).toBeGreaterThan(10);
-    expect(PROJECT_PROPOSAL_ERRORS.CONTRACT_SCANNED_UNSUPPORTED).toContain('chưa hỗ trợ bản scan');
   });
 });
 

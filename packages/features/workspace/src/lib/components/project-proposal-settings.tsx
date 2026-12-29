@@ -180,19 +180,13 @@ export function ProjectProposalSettings() {
   return (
     <div className={styles.roleSettings}>
       <div className={styles.roleSettingsHead}>
-        <p className={styles.muted}>
-          AI đọc hợp đồng rồi đặt đề xuất vào khung dưới đây. Mọi tuỳ chọn áp dụng cho lần đọc hợp đồng tiếp theo.
-          {canEdit ? null : ' Chỉ quản lý dự án hoặc quản trị viên được sửa cài đặt này.'}
-        </p>
+        {canEdit ? null : <p className={styles.muted}>Chỉ quản lý dự án hoặc quản trị viên được sửa cài đặt này.</p>}
         {loaded.saved ? null : <p className={styles.muted}>Đang dùng cấu hình mặc định.</p>}
       </div>
 
       <ErrorToast message={error} />
 
-      <Field
-        label="Khung dự án"
-        hint='Danh sách trống thì không dùng khung. Mỗi vai trò (trừ "Để trống") chỉ gán cho một nhóm.'
-      >
+      <Field label="Khung dự án">
         <div className={styles.tableCard}>
           <table className={styles.table}>
             <thead>
@@ -316,10 +310,7 @@ export function ProjectProposalSettings() {
         Gợi ý nhóm dự án theo danh mục Nhóm dự án
       </label>
 
-      <Field
-        label="Số mục gợi ý tối đa"
-        hint={`AI cố viết gọn trong số mục này (từ ${LIMITS.maxItemsMin} đến ${LIMITS.maxItemsMax}, không tính nhóm khung). Không cắt bớt: vượt thì bản nháp có cảnh báo.`}
-      >
+      <Field label="Số mục gợi ý tối đa">
         <Input
           type="number"
           min={LIMITS.maxItemsMin}
@@ -350,18 +341,12 @@ export function ProjectProposalSettings() {
             </li>
           ))}
         </ul>
-        <span className={styles.fieldHint}>
-          Các phần cách nhau bằng &quot; - &quot;; phần có biến không có giá trị sẽ bị bỏ.
-        </span>
         <span className={styles.fieldHint} data-testid="proposal-name-preview">
           Ví dụ: {preview}
         </span>
       </Field>
 
-      <Field
-        label="Tên doanh nghiệp của mình"
-        hint={`Mỗi dòng một tên, tối đa ${LIMITS.ownCompaniesMax} tên. Dùng để AI không lấy nhầm doanh nghiệp mình làm khách hàng.`}
-      >
+      <Field label="Tên doanh nghiệp của mình">
         <Textarea
           rows={3}
           value={form.ownCompanies}
@@ -371,10 +356,7 @@ export function ProjectProposalSettings() {
         />
       </Field>
 
-      <Field
-        label="Hướng dẫn thêm cho AI"
-        hint={`Nối vào cuối quy tắc đọc hợp đồng, tối đa ${LIMITS.extraInstructionsMax} ký tự.`}
-      >
+      <Field label="Hướng dẫn thêm cho AI">
         <Textarea
           rows={4}
           value={form.extraInstructions}

@@ -26,9 +26,6 @@
     },
     {
       "path": "../../adapters/database/tsconfig.lib.json"
-    },
-    {
-      "path": "../../adapters/ai/tsconfig.lib.json"
     }
   ],
   "exclude": [

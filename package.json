@@ -101,7 +101,6 @@
     "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "@types/word-extractor": "1.0.6",
     "babel-jest": "~30.3.0",
     "esbuild": "^0.27.0",
     "eslint": "^9.8.0",
@@ -135,12 +134,10 @@
     "@nestjs/platform-express": "^11.0.0",
     "axios": "^1.6.0",
     "lucide-react": "^1.31.0",
-    "markitdown-ts": "0.0.10",
     "next": "~16.3.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "reflect-metadata": "^0.2.0",
-    "rxjs": "^7.8.0",
-    "word-extractor": "^1.0.4"
+    "rxjs": "^7.8.0"
   }
 }

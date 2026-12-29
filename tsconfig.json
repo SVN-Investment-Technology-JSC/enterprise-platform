@@ -299,9 +299,6 @@
     },
     {
       "path": "./packages/features/connect"
-    },
-    {
-      "path": "./packages/adapters/ai"
     }
   ]
 }

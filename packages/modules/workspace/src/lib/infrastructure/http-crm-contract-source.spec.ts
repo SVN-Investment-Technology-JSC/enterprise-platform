@@ -1,8 +1,7 @@
-import { fileNameOf, HttpCrmContractSource } from './http-crm-contract-source.js';
+import { HttpCrmContractSource } from './http-crm-contract-source.js';
 
 const VIEWER = { tenantId: 'tenant-1', userId: 'user-1', accessToken: 'token-abc' };
 const CONTRACT_ID = '11111111-1111-4111-8111-111111111111';
-const DOC_ID = '22222222-2222-4222-8222-222222222222';
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const codeOf = async (promise: Promise<unknown>) => {
   try {
@@ -57,32 +56,5 @@ describe('HttpCrmContractSource (BE-28, BE-29)', () => {
     expect(await codeOf(make(new Error('down')).contract(VIEWER, CONTRACT_ID))).toBe('CRM_UNAVAILABLE:503');
     expect(await codeOf(make(json({}, 500)).contract(VIEWER, CONTRACT_ID))).toBe('CRM_UNAVAILABLE:503');
     expect(await codeOf(make(json({ code: 'x' })).contract(VIEWER, CONTRACT_ID))).toBe('CRM_UNAVAILABLE:503');
-  });
-
-  it('đọc byte tệp kèm đối tượng gốc và tên tệp; 413 là quá lớn', async () => {
-    const fetcher = jest.fn().mockResolvedValue(
-      new Response(new Uint8Array([1, 2, 3]), {
-        status: 200,
-        headers: {
-          'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent('Hợp đồng.docx')}`,
-          'x-crm-entity-type': 'contract',
-          'x-crm-entity-id': CONTRACT_ID,
-        },
-      }),
-    );
-    const file = await new HttpCrmContractSource('http://crm.test', fetcher).documentContent(VIEWER, DOC_ID, 1000);
-    expect(fetcher.mock.calls[0][0]).toBe(`http://crm.test/v1/documents/${DOC_ID}/content?maxBytes=1000`);
-    expect(file).toMatchObject({ fileName: 'Hợp đồng.docx', entityType: 'contract', entityId: CONTRACT_ID });
-    expect(Array.from(file.body)).toEqual([1, 2, 3]);
-    const big = new HttpCrmContractSource('http://crm.test', jest.fn().mockResolvedValue(json({}, 413)));
-    expect(await codeOf(big.documentContent(VIEWER, DOC_ID, 10))).toBe('CONTRACT_TOO_LARGE:413');
-    const over = new HttpCrmContractSource('http://crm.test', jest.fn().mockResolvedValue(new Response(new Uint8Array(20))));
-    expect(await codeOf(over.documentContent(VIEWER, DOC_ID, 10))).toBe('CONTRACT_TOO_LARGE:413');
-  });
-
-  it('fileNameOf đọc filename* rồi filename', () => {
-    expect(fileNameOf(`attachment; filename*=UTF-8''a%20b.pdf`)).toBe('a b.pdf');
-    expect(fileNameOf('attachment; filename="c.docx"')).toBe('c.docx');
-    expect(fileNameOf(null)).toBeUndefined();
   });
 });

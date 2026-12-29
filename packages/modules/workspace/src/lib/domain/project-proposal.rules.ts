@@ -11,8 +11,8 @@ import {
 import { WorkspaceValidationError } from './workspace.error.js';
 
 /**
- * Luật thuần của "Tạo dự án từ hợp đồng": chuẩn hoá văn bản gửi mô hình, đọc câu trả lời của mô hình (không tin hình
- * dạng), đối chiếu câu gốc, kiểm cây việc người dùng gửi lên trước khi tạo. Không I/O.
+ * Luật thuần của "Tạo dự án từ hợp đồng": dữ liệu Kinh doanh gửi kèm cho Trợ lý, đọc kết quả của Trợ lý (không tin hình
+ * dạng), đặt vào khung dự án, kiểm cây việc người dùng gửi lên trước khi tạo. Không I/O.
  */
 
 const LIMITS = PROJECT_PROPOSAL_LIMITS;
@@ -20,21 +20,8 @@ const PROJECT_NAME_MAX = 200;
 const PROJECT_DESCRIPTION_MAX = 2000;
 const CONTRACT_CODE_MAX = 64;
 const WARNING_MAX = 300;
-/** Câu gốc ngắn hơn mức này (sau chuẩn hoá) không đủ để kết luận là có trong hợp đồng. */
-const QUOTE_MIN_CHARS = 8;
 
-/** Nén khoảng trắng và đường kẻ bảng markdown: giữ nội dung, bớt token (đo ở E0: giảm 5–15%). */
-export function normalizeContractText(text: string): string {
-  return text
-    .replace(/\r/g, '')
-    .replace(/[ \t\u00a0]+/g, ' ')
-    .replace(/ *\| */g, '|')
-    .replace(/^\|(-+\|)+$/gm, '|---|')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-/** Dữ liệu hợp đồng Kinh doanh dùng cho đề xuất. Không có đơn giá hay giá trị: không gửi tiền cho mô hình. */
+/** Dữ liệu hợp đồng Kinh doanh dùng cho đề xuất. Không có đơn giá hay giá trị: không gửi tiền trên hệ thống cho Trợ lý. */
 export interface CrmContractFacts {
   readonly code: string;
   readonly title: string;
@@ -66,21 +53,21 @@ const cell = (value: unknown) => String(value ?? '').replace(/[|\s]+/g, ' ').tri
 const HIDDEN_VALUE_LINE = '- Giá trị: đã ẩn';
 
 /**
- * Cảnh báo về giá trị bị ẩn hoặc không xác định. Giá trị của hợp đồng Kinh doanh được ẩn có chủ ý, nên mô hình vẫn nêu
- * (dù prompt đã dặn) thì bỏ (N1). Cảnh báo khác về giá trị (ví dụ "giá trị tạm tính") vẫn giữ.
+ * Cảnh báo về giá trị bị ẩn hoặc không xác định. Giá trị của hợp đồng Kinh doanh được ẩn có chủ ý, nên Trợ lý nêu thì bỏ
+ * (N1). Cảnh báo khác về giá trị (ví dụ "giá trị tạm tính") vẫn giữ.
  */
 export function isHiddenValueWarning(warning: string): boolean {
   return /giá trị/i.test(warning) && /(được ẩn|đã ẩn|bị ẩn|không xác định|không ghi|chưa ghi|không có)/i.test(warning);
 }
 
-/** Dữ liệu hợp đồng Kinh doanh thành markdown ngắn, cùng dạng mẫu đã chỉnh prompt ở E0. */
+/** Dữ liệu hợp đồng Kinh doanh thành markdown ngắn, gửi kèm cho Trợ lý (`AssistantOutlineInput.text`). */
 export function crmContractToText(facts: CrmContractFacts): string {
-  const lines: string[] = ['## Dữ liệu hợp đồng trên hệ thống (Kinh doanh)'];
+  const lines: string[] = [];
   lines.push(`- Số hợp đồng: ${cell(facts.code)}`);
   lines.push(`- Tiêu đề: ${cell(facts.title)}`);
   if (facts.typeLabel) lines.push(`- Loại: ${cell(facts.typeLabel)}`);
   lines.push(`- Khách hàng: ${cell(facts.customerName)}`);
-  // Giá trị không gửi cho mô hình (dữ liệu tài chính); ghi rõ để mô hình không cảnh báo nhầm "chưa ghi giá trị" (N1).
+  // Giá trị không gửi kèm (dữ liệu tài chính); ghi rõ để không bị cảnh báo nhầm "chưa ghi giá trị" (N1).
   lines.push(HIDDEN_VALUE_LINE);
   if (facts.validFrom) lines.push(`- Hiệu lực: ${facts.validFrom}${facts.validTo ? ` đến ${facts.validTo}` : ''}`);
   if (facts.signedDate) lines.push(`- Ngày ký: ${facts.signedDate}`);
@@ -102,8 +89,8 @@ export function crmContractToText(facts: CrmContractFacts): string {
   return lines.join('\n');
 }
 
-/** Chuẩn hoá để đối chiếu câu gốc: bỏ dấu câu, ký hiệu markdown, viết thường, nén khoảng trắng. Giữ dấu tiếng Việt. */
-export function groundingKey(text: string): string {
+/** Chuẩn hoá để so tên: bỏ dấu câu, viết thường, nén khoảng trắng. Giữ dấu tiếng Việt. */
+export function nameKey(text: string): string {
   return text
     .normalize('NFC')
     .toLowerCase()
@@ -111,7 +98,7 @@ export function groundingKey(text: string): string {
     .trim();
 }
 
-/** Câu trả lời của mô hình không dùng được (không phải JSON, thiếu cây, rỗng). */
+/** Kết quả của Trợ lý không dùng được (sai khung, không có mục nào). */
 export class ProposalOutputError extends Error {
   constructor(message = 'invalid proposal output') {
     super(message);
@@ -119,7 +106,7 @@ export class ProposalOutputError extends Error {
   }
 }
 
-/** Câu trả lời của mô hình đã đọc, chia theo phần; chưa đặt vào khung (`arrangeProposal`). */
+/** Kết quả của Trợ lý đã đọc, chia theo phần; chưa đặt vào khung (`arrangeProposal`). */
 export interface ProposalSections {
   /** Ký kết, tạm ứng: việc và mốc. */
   readonly signing: readonly ProposalItem[];
@@ -131,7 +118,7 @@ export interface ProposalSections {
 
 export type ParsedProposal = Omit<ProjectProposal, 'source' | 'items' | 'project'> & {
   readonly project: ProjectProposal['project'] & {
-    /** Nhóm dự án mô hình chọn, chưa đối chiếu danh mục. */
+    /** Nhóm dự án Trợ lý chọn, chưa đối chiếu danh mục. */
     readonly projectGroup?: string;
   };
   readonly sections: ProposalSections;
@@ -144,13 +131,15 @@ export interface ParseProposalOptions {
   readonly maxItems?: number;
   /** Số mục gợi ý trong Cài đặt: vượt thì chỉ cảnh báo, không cắt. */
   readonly suggestedItems?: number;
+  /** Có gửi kèm dữ liệu Kinh doanh (giá trị đã ẩn): bỏ cảnh báo về giá trị bị ẩn. */
+  readonly valueHidden?: boolean;
 }
 
 const ADVANCE_TITLE = /tạm\s*ứng/iu;
 const PAYMENT_TITLE = /thanh\s*toán/iu;
 
 /**
- * Mô hình đôi khi để việc về tiền trong phần thực hiện dù prompt dặn không (Run v5: CENTRAL "Nhận tạm ứng 70%"). Mục lá có
+ * Việc về tiền đôi khi nằm trong phần thực hiện dù khai báo dặn không (Run v5: CENTRAL "Nhận tạm ứng 70%"). Mục lá có
  * tên chứa "tạm ứng" chuyển xuống cuối phần ký kết, chứa "thanh toán" chuyển lên đầu phần thanh toán; giai đoạn rỗng sau khi
  * chuyển thì bỏ. "Nghiệm thu" giữ nguyên: nghiệm thu từng hạng mục là việc thực hiện.
  */
@@ -181,7 +170,7 @@ export function moveMoneyItems(sections: ProposalSections): ProposalSections {
   };
 }
 
-/** Bỏ tiền tố đánh số "Giai đoạn 1:" mà mô hình hay thêm dù prompt dặn không (MT-01, P4); bỏ xong rỗng thì giữ nguyên. */
+/** Bỏ tiền tố đánh số "Giai đoạn 1:" hay bị thêm dù khai báo dặn không (MT-01, P4); bỏ xong rỗng thì giữ nguyên. */
 export function stripPhaseNumber(title: string | undefined): string | undefined {
   if (!title) return title;
   const stripped = title.replace(/^giai\s+đoạn\s+(?:\d+|[ivxlc]+)\s*[:.\-–—]\s*/iu, '').trim();
@@ -199,39 +188,36 @@ const text = (value: unknown, max: number): string | undefined => {
 
 const date = (value: unknown): string | undefined => (isValidDateOnly(value) ? value : undefined);
 
-/** Lấy JSON trong câu trả lời: chấp nhận khối ```json``` hoặc chữ thừa quanh đối tượng. */
-export function extractJson(content: string): unknown {
-  const trimmed = content.trim();
-  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
-  const body = fenced ? fenced[1] : trimmed;
-  try {
-    return JSON.parse(body);
-  } catch {
-    const start = body.indexOf('{');
-    const end = body.lastIndexOf('}');
-    if (start < 0 || end <= start) throw new ProposalOutputError('not json');
-    try {
-      return JSON.parse(body.slice(start, end + 1));
-    } catch {
-      throw new ProposalOutputError('not json');
-    }
-  }
+/** Số tiền dạng chữ số, có thể ngăn hàng nghìn, kèm đơn vị đồng ("59.279.000 đồng"); có phần lẻ hay chữ khác thì coi như không đọc được. */
+const money = (value: unknown): number | undefined => {
+  const raw = typeof value === 'string' ? value.replace(/^[\s:;,.]+|[\s,.]*(đồng|vnđ|vnd|đ)?[\s,.]*$/giu, '') : '';
+  if (!/^(\d+|\d{1,3}([., ]\d{3})+)$/.test(raw)) return undefined;
+  const amount = Number(raw.replace(/\D/g, ''));
+  return Number.isSafeInteger(amount) && amount > 0 ? amount : undefined;
+};
+
+/** Bản scan đọc bằng ảnh: câu trích không đối chiếu được, và quá nhiều trang thì chỉ đọc một phần. */
+function scanWarnings(reading: Record<string, unknown>): string[] {
+  if (reading['source'] !== 'image' && reading['source'] !== 'mixed') return [];
+  const { pages, readPages } = reading;
+  const partial = typeof pages === 'number' && typeof readPages === 'number' && readPages < pages;
+  return [
+    ...(partial ? [`Bản scan có ${pages} trang, đã đọc ${readPages} trang.`] : []),
+    'Đọc từ bản scan nên câu trích chưa được đối chiếu với hợp đồng.',
+  ];
 }
 
 /**
- * Đọc đề xuất của mô hình theo phần (`signing`, `execution`, `payment`): tối đa 2 cấp mỗi phần (giai đoạn → việc), mục
- * không tên bị bỏ, ngày phải có thật và kết thúc không trước bắt đầu, tổng không quá `maxItems`. Câu gốc được đối chiếu
- * với `sourceText` (`grounded`). Câu trả lời kiểu cũ (`items`) được coi là phần thực hiện.
+ * Đọc kết quả Trợ lý (`AssistantOutlineResult` của `WORKSPACE_ASSISTANT_OUTLINES.project`, đi qua trình duyệt nên không tin
+ * hình dạng) theo phần (`signing`, `execution`, `payment`): tối đa 2 cấp mỗi phần (giai đoạn → việc), mục không tên bị bỏ,
+ * ngày phải có thật và kết thúc không trước bắt đầu, tổng không quá `maxItems`.
  */
-export function parseProposal(raw: unknown, sourceText: string, options: ParseProposalOptions = {}): ParsedProposal {
+export function parseProposal(raw: unknown, options: ParseProposalOptions = {}): ParsedProposal {
   const root = record(raw);
-  const has = (key: string) => Array.isArray(root?.[key]);
-  if (!root || !(has('signing') || has('execution') || has('payment') || has('items'))) {
-    throw new ProposalOutputError('missing items');
-  }
+  const parts = record(root?.['sections']);
+  if (!root || !parts) throw new ProposalOutputError('missing sections');
   const maxItems = Math.min(options.maxItems ?? LIMITS.maxItems, LIMITS.maxItems);
   const useMilestones = options.useMilestones ?? true;
-  const source = groundingKey(sourceText);
   const warnings: string[] = [];
   let count = 0;
   let truncated = false;
@@ -242,7 +228,8 @@ export function parseProposal(raw: unknown, sourceText: string, options: ParsePr
     const out: ProposalItem[] = [];
     for (const entry of entries) {
       const node = record(entry);
-      const title = stripPhaseNumber(text(node?.['title'], LIMITS.titleMax));
+      const fields = record(node?.['fields']) ?? {};
+      const title = stripPhaseNumber(text(fields['title'], LIMITS.titleMax));
       if (!node || !title) continue;
       if (count >= maxItems) {
         truncated = true;
@@ -251,67 +238,63 @@ export function parseProposal(raw: unknown, sourceText: string, options: ParsePr
       count += 1;
       sequence += 1;
       const key = `${prefix}${sequence}`;
-      const rawType = node['type'] ?? node['itemType'];
       const rawChildren = Array.isArray(node['children']) ? (node['children'] as unknown[]) : [];
-      let itemType: ProposalItemType = rawType === 'milestone' ? 'milestone' : 'task';
-      if (allowPhase && (rawType === 'phase' || rawChildren.length > 0)) itemType = 'phase';
+      let itemType: ProposalItemType = node['kind'] === 'milestone' ? 'milestone' : 'task';
+      if (allowPhase && (node['kind'] === 'phase' || rawChildren.length > 0)) itemType = 'phase';
       if (itemType === 'milestone' && !useMilestones) itemType = 'task';
-      let plannedStart = date(node['plannedStart']);
-      let plannedEnd = date(node['plannedEnd']);
+      let plannedStart = date(fields['plannedStart']);
+      let plannedEnd = date(fields['plannedEnd']);
       if (plannedStart && plannedEnd && plannedEnd < plannedStart) {
         plannedStart = undefined;
         plannedEnd = undefined;
       }
       const quote = text(node['quote'], LIMITS.quoteMax);
-      const quoteKey = quote ? groundingKey(quote) : '';
+      const description = text(fields['description'], LIMITS.descriptionMax);
       const children = itemType === 'phase' ? walk(rawChildren, `${key}.`, false) : [];
       out.push({
         key,
         title,
         itemType,
-        ...(text(node['description'], LIMITS.descriptionMax) ? { description: text(node['description'], LIMITS.descriptionMax) } : {}),
+        ...(description ? { description } : {}),
         ...(plannedStart ? { plannedStart } : {}),
         ...(plannedEnd ? { plannedEnd } : {}),
-        ...(quote ? { quote, grounded: quoteKey.length >= QUOTE_MIN_CHARS && source.includes(quoteKey) } : {}),
+        ...(quote ? { quote } : {}),
+        ...(quote && typeof node['found'] === 'boolean' ? { grounded: node['found'] } : {}),
         children,
       });
     }
     return out;
   };
 
-  const list = (key: string) => (Array.isArray(root[key]) ? (root[key] as unknown[]) : []);
+  const list = (key: string) => (Array.isArray(parts[key]) ? (parts[key] as unknown[]) : []);
   // Ký kết và thanh toán đọc trước: vượt số mục thì chỉ cắt bớt phần thực hiện (dài nhất), không mất mốc tiền.
   const signing = walk(list('signing'), 's', false);
   const payment = walk(list('payment'), 'p', false);
-  const execution = walk([...list('execution'), ...list('items')], 'e', true);
+  const execution = walk(list('execution'), 'e', true);
   const sections = moveMoneyItems({ signing, execution, payment });
   if (!sections.signing.length && !sections.execution.length && !sections.payment.length) {
     throw new ProposalOutputError('empty items');
   }
 
-  const project = record(root['project']) ?? {};
-  const contract = record(root['contract']) ?? {};
-  let startDate = date(project['startDate']);
-  let endDate = date(project['endDate']);
+  const fields = record(root['fields']) ?? {};
+  let startDate = date(fields['startDate']);
+  let endDate = date(fields['endDate']);
   if (startDate && endDate && endDate < startDate) {
     startDate = undefined;
     endDate = undefined;
   }
-  // Mô hình hay bỏ trống ngày bắt đầu dù đọc được ngày ký (so sánh 28/12: TBA, BPSL): lấy ngày ký; ngày kết thúc trước đó thì bỏ.
-  const signedDate = date(contract['signedDate']);
+  // Ngày bắt đầu hay bị bỏ trống dù đọc được ngày ký (so sánh 28/12: TBA, BPSL): lấy ngày ký; ngày kết thúc trước đó thì bỏ.
+  const signedDate = date(fields['signedDate']);
   if (!startDate && signedDate) {
     startDate = signedDate;
     if (endDate && endDate < startDate) endDate = undefined;
   }
-  const value = typeof contract['value'] === 'number' && Number.isFinite(contract['value']) && contract['value'] > 0
-    ? Math.round(contract['value'])
-    : undefined;
+  const value = money(fields['contractValue']);
 
-  const valueHidden = sourceText.includes(HIDDEN_VALUE_LINE);
   if (Array.isArray(root['warnings'])) {
     for (const warning of root['warnings']) {
       const cleaned = text(warning, WARNING_MAX);
-      if (!cleaned || (valueHidden && isHiddenValueWarning(cleaned))) continue;
+      if (!cleaned || (options.valueHidden && isHiddenValueWarning(cleaned))) continue;
       if (warnings.length < LIMITS.warningsMax) warnings.push(cleaned);
     }
   }
@@ -320,24 +303,31 @@ export function parseProposal(raw: unknown, sourceText: string, options: ParsePr
   } else if (options.suggestedItems && count > options.suggestedItems && warnings.length < LIMITS.warningsMax) {
     warnings.push(`AI đề xuất ${count} mục, nhiều hơn mức gợi ý ${options.suggestedItems} trong Cài đặt; xem lại và xoá bớt nếu cần.`);
   }
+  warnings.unshift(...scanWarnings(root));
 
+  const name = text(fields['projectName'], PROJECT_NAME_MAX) ?? text(fields['contractName'], PROJECT_NAME_MAX);
+  const description = text(fields['projectDescription'], PROJECT_DESCRIPTION_MAX);
+  const customerName = text(fields['customerName'], 200);
+  const projectGroup = text(fields['projectGroup'], 80);
+  const code = text(fields['contractCode'], CONTRACT_CODE_MAX);
+  const contractName = text(fields['contractName'], 200);
   return {
     project: {
-      name: text(project['name'], PROJECT_NAME_MAX) ?? text(contract['name'], PROJECT_NAME_MAX) ?? 'Dự án theo hợp đồng',
-      ...(text(project['description'], PROJECT_DESCRIPTION_MAX) ? { description: text(project['description'], PROJECT_DESCRIPTION_MAX) } : {}),
+      name: name ?? 'Dự án theo hợp đồng',
+      ...(description ? { description } : {}),
       ...(startDate ? { startDate } : {}),
       ...(endDate ? { endDate } : {}),
-      ...(text(project['customerName'], 200) ? { customerName: text(project['customerName'], 200) } : {}),
-      ...(text(project['projectGroup'], 80) ? { projectGroup: text(project['projectGroup'], 80) } : {}),
+      ...(customerName ? { customerName } : {}),
+      ...(projectGroup ? { projectGroup } : {}),
     },
     contract: {
-      ...(text(contract['code'], CONTRACT_CODE_MAX) ? { code: text(contract['code'], CONTRACT_CODE_MAX) } : {}),
-      ...(text(contract['name'], 200) ? { name: text(contract['name'], 200) } : {}),
+      ...(code ? { code } : {}),
+      ...(contractName ? { name: contractName } : {}),
       ...(value !== undefined ? { value } : {}),
-      ...(date(contract['signedDate']) ? { signedDate: date(contract['signedDate']) } : {}),
+      ...(signedDate ? { signedDate } : {}),
     },
     sections,
-    warnings,
+    warnings: warnings.slice(0, LIMITS.warningsMax),
   };
 }
 

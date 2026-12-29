@@ -2,27 +2,49 @@ import { PROJECT_PROPOSAL_SETTINGS_DEFAULTS, type ProposalItem } from '@enterpri
 import {
   arrangeProposal,
   crmContractToText,
-  extractJson,
   flattenProposalTree,
-  groundingKey,
   isHiddenValueWarning,
-  normalizeContractText,
+  nameKey,
   parseProposal,
   ProposalOutputError,
   stripPhaseNumber,
   validateProposalItems,
 } from './project-proposal.rules.js';
 
-const SOURCE = `Điều 2. Tiến độ: Bên B giao hàng trong vòng 30 ngày kể từ ngày ký hợp đồng.
-Điều 3. Thanh toán: Đợt 1 tạm ứng 30% giá trị hợp đồng trong vòng 07 ngày kể từ ngày ký.`;
+/** Mục như Trợ lý trả: loại, ô chữ, câu trích, kết quả đối chiếu. */
+interface Node {
+  readonly title: string;
+  readonly kind?: string;
+  readonly quote?: string;
+  readonly found?: boolean;
+  readonly plannedStart?: string;
+  readonly plannedEnd?: string;
+  readonly children?: readonly Node[];
+}
+const entry = ({ kind = 'task', quote, found, children, ...fields }: Node): unknown => ({
+  kind,
+  fields,
+  ...(quote ? { quote, found } : {}),
+  ...(children ? { children: children.map(entry) } : {}),
+});
+/** Kết quả Trợ lý đọc hợp đồng (`AssistantOutlineResult`). */
+const reading = (
+  sections: Partial<Record<'signing' | 'execution' | 'payment', readonly Node[]>>,
+  fields: Record<string, string> = {},
+  rest: Record<string, unknown> = {},
+) => ({
+  status: 'ready',
+  source: 'text',
+  fields,
+  sections: Object.fromEntries(Object.entries(sections).map(([name, items]) => [name, items.map(entry)])),
+  warnings: [],
+  ...rest,
+});
+const SIGNED: Node = { title: 'Ký hợp đồng', kind: 'milestone' };
 
-describe('normalizeContractText, groundingKey (BE-20)', () => {
-  it('nén khoảng trắng và đường kẻ bảng', () => {
-    expect(normalizeContractText('a \t b\r\n\n\n\n| x |  y |\n|---|---|---|')).toBe('a b\n\n|x|y|\n|---|');
-  });
-
-  it('bỏ dấu câu và markdown, giữ dấu tiếng Việt', () => {
-    expect(groundingKey('**Giao hàng**, trong 30 ngày!')).toBe('giao hàng trong 30 ngày');
+describe('nameKey', () => {
+  it('bỏ dấu câu, viết thường, giữ dấu tiếng Việt', () => {
+    expect(nameKey('Công ty CP  Năng lượng, SAVINA.')).toBe('công ty cp năng lượng savina');
   });
 });
 
@@ -67,15 +89,6 @@ describe('stripPhaseNumber (P4)', () => {
   });
 });
 
-describe('extractJson', () => {
-  it('nhận JSON thuần, trong khối ```json```, hoặc lẫn chữ', () => {
-    expect(extractJson('{"a":1}')).toEqual({ a: 1 });
-    expect(extractJson('```json\n{"a":2}\n```')).toEqual({ a: 2 });
-    expect(extractJson('Kết quả: {"a":3} xong')).toEqual({ a: 3 });
-    expect(() => extractJson('không có json')).toThrow(ProposalOutputError);
-  });
-});
-
 describe('cảnh báo giá trị ẩn (N1)', () => {
   it('nhận ra cảnh báo về giá trị bị ẩn hoặc không xác định, giữ cảnh báo khác', () => {
     expect(isHiddenValueWarning('Giá trị hợp đồng được ẩn, không xác định được tổng giá trị.')).toBe(true);
@@ -84,60 +97,54 @@ describe('cảnh báo giá trị ẩn (N1)', () => {
     expect(isHiddenValueWarning('Chưa ghi ngày ký.')).toBe(false);
   });
 
-  it('chỉ bỏ khi dữ liệu có dòng giá trị đã ẩn', () => {
-    const raw = {
-      project: { name: 'Dự án' },
-      contract: {},
-      signing: [{ title: 'Ký hợp đồng', type: 'milestone', quote: '' }],
-      warnings: ['Giá trị hợp đồng được ẩn.', 'Chưa ghi ngày ký.'],
-    };
-    expect(parseProposal(raw, `${SOURCE}\n- Giá trị: đã ẩn`).warnings).toEqual(['Chưa ghi ngày ký.']);
-    expect(parseProposal(raw, SOURCE).warnings).toEqual(['Giá trị hợp đồng được ẩn.', 'Chưa ghi ngày ký.']);
+  it('chỉ bỏ khi có gửi kèm dữ liệu Kinh doanh (giá trị đã ẩn)', () => {
+    const raw = reading({ signing: [SIGNED] }, {}, { warnings: ['Giá trị hợp đồng được ẩn.', 'Chưa ghi ngày ký.'] });
+    expect(parseProposal(raw, { valueHidden: true }).warnings).toEqual(['Chưa ghi ngày ký.']);
+    expect(parseProposal(raw).warnings).toEqual(['Giá trị hợp đồng được ẩn.', 'Chưa ghi ngày ký.']);
   });
 });
 
 describe('parseProposal: tên giai đoạn (P4)', () => {
-  it('bỏ "Giai đoạn N:" khỏi tên mục khi đọc câu trả lời', () => {
-    const parsed = parseProposal(
-      {
-        project: { name: 'Dự án' },
-        contract: {},
-        warnings: [],
-        execution: [{ title: 'Giai đoạn 1: Giao hàng', type: 'phase', quote: '', children: [{ title: 'Giao tủ', type: 'milestone', quote: '' }] }],
-      },
-      SOURCE,
+  it('bỏ "Giai đoạn N:" khỏi tên mục', () => {
+    const { sections } = parseProposal(
+      reading({ execution: [{ title: 'Giai đoạn 1: Giao hàng', kind: 'phase', children: [{ title: 'Giao tủ', kind: 'milestone' }] }] }),
     );
-    expect(parsed.sections.execution[0]?.title).toBe('Giao hàng');
-    expect(parsed.sections.execution[0]?.children[0]?.title).toBe('Giao tủ');
+    expect(sections.execution[0]?.title).toBe('Giao hàng');
+    expect(sections.execution[0]?.children[0]?.title).toBe('Giao tủ');
   });
 });
 
 describe('parseProposal (BE-22..BE-27)', () => {
-  const base = {
-    project: { name: '  Cung cấp   tủ RMU ', customerName: 'Công ty A', startDate: '2027-01-05', endDate: '2027-04-30', projectGroup: ' Bán hàng ' },
-    contract: { code: 'HD-01', name: 'Mua bán', value: 0, signedDate: '2027-13-01' },
-    warnings: ['Chưa ghi ngày ký.'],
-  };
-
-  it('đọc 3 phần, sinh khoá, đối chiếu câu gốc; value 0 và ngày sai coi như không có', () => {
+  it('đọc 3 phần, sinh khoá, giữ kết quả đối chiếu câu gốc; ngày sai coi như không có', () => {
     const parsed = parseProposal(
-      {
-        ...base,
-        signing: [{ title: 'Ký hợp đồng', type: 'milestone', quote: '' }],
-        execution: [
-          {
-            title: 'Giao hàng',
-            type: 'phase',
-            quote: '',
-            children: [
-              { title: 'Giao tủ', type: 'task', quote: 'giao hàng trong vòng 30 ngày kể từ ngày ký hợp đồng', plannedEnd: '2027-02-04' },
-              { title: 'Giao xong', type: 'milestone', quote: 'Bên B cam kết hoàn thành trong 10 ngày' },
-            ],
-          },
-        ],
-        payment: [{ title: 'Nhận tạm ứng đợt 1', type: 'milestone', quote: 'Đợt 1 tạm ứng 30% giá trị hợp đồng' }],
-      },
-      SOURCE,
+      reading(
+        {
+          signing: [SIGNED],
+          execution: [
+            {
+              title: 'Giao hàng',
+              kind: 'phase',
+              children: [
+                { title: 'Giao tủ', quote: 'giao hàng trong vòng 30 ngày', found: true, plannedEnd: '2027-02-04' },
+                { title: 'Giao xong', kind: 'milestone', quote: 'cam kết hoàn thành trong 10 ngày', found: false },
+              ],
+            },
+          ],
+          payment: [{ title: 'Nhận tạm ứng đợt 1', kind: 'milestone', quote: 'Đợt 1 tạm ứng 30%', found: true }],
+        },
+        {
+          projectName: '  Cung cấp   tủ RMU ',
+          customerName: 'Công ty A',
+          startDate: '2027-01-05',
+          endDate: '2027-04-30',
+          projectGroup: ' Bán hàng ',
+          contractCode: 'HD-01',
+          contractName: 'Mua bán',
+          contractValue: '0',
+          signedDate: '2027-13-01',
+        },
+        { warnings: ['Chưa ghi ngày ký.'] },
+      ),
     );
     expect(parsed.project).toEqual({
       name: 'Cung cấp tủ RMU',
@@ -156,23 +163,43 @@ describe('parseProposal (BE-22..BE-27)', () => {
     expect(parsed.warnings).toEqual(['Chưa ghi ngày ký.']);
   });
 
+  it.each([
+    ['59279000', 59279000],
+    ['59.279.000', 59279000],
+    [': 59,279,000 đồng', 59279000],
+    ['3 462 448 000 VND', 3462448000],
+    ['5 triệu', undefined],
+    ['3,4 tỷ', undefined],
+    ['1.234,56', undefined],
+    ['', undefined],
+  ])('giá trị hợp đồng %j', (contractValue, value) => {
+    expect(parseProposal(reading({ signing: [SIGNED] }, { contractValue })).contract.value).toBe(value);
+  });
+
+  it('bản scan: câu trích không có kết quả đối chiếu, cảnh báo nói rõ, kể cả khi chỉ đọc một phần', () => {
+    const scan = (pages: number, readPages: number) =>
+      parseProposal(reading({ signing: [{ ...SIGNED, quote: 'ký ngày 05/12' }] }, {}, { source: 'image', pages, readPages, warnings: ['Phạt chậm.'] }));
+    expect(scan(3, 3).sections.signing[0]).not.toHaveProperty('grounded');
+    expect(scan(3, 3).warnings).toEqual(['Đọc từ bản scan nên câu trích chưa được đối chiếu với hợp đồng.', 'Phạt chậm.']);
+    expect(scan(45, 30).warnings[0]).toBe('Bản scan có 45 trang, đã đọc 30 trang.');
+  });
+
   it('chỉ phần thực hiện có giai đoạn; việc con không lồng thêm; mục không tên bị bỏ; ngày ngược bị xoá', () => {
     const parsed = parseProposal(
-      {
-        signing: [{ title: 'Ký', type: 'phase', children: [{ title: 'X' }] }],
+      reading({
+        signing: [{ title: 'Ký', kind: 'phase', children: [{ title: 'X' }] }],
         execution: [
           {
             title: 'A',
-            type: 'phase',
+            kind: 'phase',
             children: [
-              { title: 'B', type: 'phase', plannedStart: '2027-03-01', plannedEnd: '2027-02-01', children: [{ title: 'C' }] },
-              { title: '  ', type: 'task' },
+              { title: 'B', kind: 'phase', plannedStart: '2027-03-01', plannedEnd: '2027-02-01', children: [{ title: 'C' }] },
+              { title: '  ' },
             ],
           },
-          { title: 'Lẻ', type: 'task' },
+          { title: 'Lẻ' },
         ],
-      },
-      SOURCE,
+      }),
     );
     expect(parsed.sections.signing[0]).toMatchObject({ itemType: 'task', children: [] });
     const b = parsed.sections.execution[0].children[0];
@@ -184,77 +211,69 @@ describe('parseProposal (BE-22..BE-27)', () => {
   });
 
   it('tắt mốc thì mốc thành công việc', () => {
-    const parsed = parseProposal({ signing: [{ title: 'Ký hợp đồng', type: 'milestone' }] }, SOURCE, { useMilestones: false });
-    expect(parsed.sections.signing[0]?.itemType).toBe('task');
-  });
-
-  it('câu trả lời kiểu cũ (items) thành phần thực hiện', () => {
-    const parsed = parseProposal({ items: [{ title: 'Giao hàng', type: 'phase', children: [{ title: 'Giao tủ' }] }] }, SOURCE);
-    expect(parsed.sections.execution[0]).toMatchObject({ itemType: 'phase', children: [{ title: 'Giao tủ' }] });
+    expect(parseProposal(reading({ signing: [SIGNED] }), { useMilestones: false }).sections.signing[0]?.itemType).toBe('task');
   });
 
   it('quá giới hạn an toàn thì cắt và thêm cảnh báo', () => {
-    const payment = Array.from({ length: 200 }, (_, index) => ({ title: `Việc ${index}`, type: 'task' }));
-    expect(parseProposal({ payment }, SOURCE).sections.payment).toHaveLength(150);
-    const parsed = parseProposal({ payment }, SOURCE, { maxItems: 20 });
+    const payment = Array.from({ length: 200 }, (_, index) => ({ title: `Việc ${index}` }));
+    expect(parseProposal(reading({ payment })).sections.payment).toHaveLength(150);
+    const parsed = parseProposal(reading({ payment }), { maxItems: 20 });
     expect(parsed.sections.payment).toHaveLength(20);
     expect(parsed.warnings.at(-1)).toContain('20');
   });
 
   it('việc về tiền trong phần thực hiện chuyển sang ký kết/thanh toán; nghiệm thu giữ nguyên (E8.T7)', () => {
-    const parsed = parseProposal(
-      {
-        signing: [{ title: 'Ký hợp đồng', type: 'milestone' }],
+    const { sections } = parseProposal(
+      reading({
+        signing: [SIGNED],
         execution: [
-          { title: 'Giao hàng', type: 'phase', children: [{ title: 'Nộp bảo lãnh tạm ứng' }, { title: 'Giao máy cắt' }, { title: 'Nghiệm thu hàng hoá', type: 'milestone' }] },
-          { title: 'Thanh toán trước giao hàng', type: 'phase', children: [{ title: 'Nhận thanh toán 70%', type: 'milestone' }] },
+          { title: 'Giao hàng', kind: 'phase', children: [{ title: 'Nộp bảo lãnh tạm ứng' }, { title: 'Giao máy cắt' }, { title: 'Nghiệm thu hàng hoá', kind: 'milestone' }] },
+          { title: 'Thanh toán trước giao hàng', kind: 'phase', children: [{ title: 'Nhận thanh toán 70%', kind: 'milestone' }] },
         ],
-        payment: [{ title: 'Nhận thanh toán 30%', type: 'milestone' }],
-      },
-      SOURCE,
+        payment: [{ title: 'Nhận thanh toán 30%', kind: 'milestone' }],
+      }),
     );
-    expect(parsed.sections.signing.map((item) => item.title)).toEqual(['Ký hợp đồng', 'Nộp bảo lãnh tạm ứng']);
-    expect(parsed.sections.execution.map((item) => [item.title, item.children.map((child) => child.title)])).toEqual([
+    expect(sections.signing.map((item) => item.title)).toEqual(['Ký hợp đồng', 'Nộp bảo lãnh tạm ứng']);
+    expect(sections.execution.map((item) => [item.title, item.children.map((child) => child.title)])).toEqual([
       ['Giao hàng', ['Giao máy cắt', 'Nghiệm thu hàng hoá']],
     ]);
-    expect(parsed.sections.payment.map((item) => item.title)).toEqual(['Nhận thanh toán 70%', 'Nhận thanh toán 30%']);
+    expect(sections.payment.map((item) => item.title)).toEqual(['Nhận thanh toán 70%', 'Nhận thanh toán 30%']);
   });
 
   it('ngày bắt đầu trống thì lấy ngày ký; ngày kết thúc trước ngày ký thì bỏ (E8.T9)', () => {
-    const base = { signing: [{ title: 'Ký hợp đồng', type: 'milestone' }] };
-    expect(parseProposal({ ...base, contract: { signedDate: '2026-11-20' } }, SOURCE).project).toMatchObject({ startDate: '2026-11-20' });
-    const late = parseProposal({ ...base, project: { endDate: '2026-10-01' }, contract: { signedDate: '2026-11-20' } }, SOURCE).project;
+    const project = (fields: Record<string, string>) => parseProposal(reading({ signing: [SIGNED] }, fields)).project;
+    expect(project({ signedDate: '2026-11-20' })).toMatchObject({ startDate: '2026-11-20' });
+    const late = project({ endDate: '2026-10-01', signedDate: '2026-11-20' });
     expect(late.startDate).toBe('2026-11-20');
     expect(late.endDate).toBeUndefined();
-    const own = parseProposal({ ...base, project: { startDate: '2026-12-01', endDate: '2027-02-28' }, contract: { signedDate: '2026-11-20' } }, SOURCE).project;
-    expect(own).toMatchObject({ startDate: '2026-12-01', endDate: '2027-02-28' });
-    expect(parseProposal(base, SOURCE).project.startDate).toBeUndefined();
+    expect(project({ startDate: '2026-12-01', endDate: '2027-02-28', signedDate: '2026-11-20' })).toMatchObject({ startDate: '2026-12-01', endDate: '2027-02-28' });
+    expect(project({}).startDate).toBeUndefined();
   });
 
   it('vượt số mục gợi ý (E8.T6) thì giữ đủ, chỉ cảnh báo', () => {
-    const payment = Array.from({ length: 30 }, (_, index) => ({ title: `Việc ${index}`, type: 'task' }));
-    const parsed = parseProposal({ payment }, SOURCE, { maxItems: 146, suggestedItems: 25 });
+    const payment = Array.from({ length: 30 }, (_, index) => ({ title: `Việc ${index}` }));
+    const parsed = parseProposal(reading({ payment }), { maxItems: 146, suggestedItems: 25 });
     expect(parsed.sections.payment).toHaveLength(30);
     expect(parsed.warnings.at(-1)).toBe('AI đề xuất 30 mục, nhiều hơn mức gợi ý 25 trong Cài đặt; xem lại và xoá bớt nếu cần.');
-    expect(parseProposal({ payment: payment.slice(0, 25) }, SOURCE, { suggestedItems: 25 }).warnings).toEqual([]);
+    expect(parseProposal(reading({ payment: payment.slice(0, 25) }), { suggestedItems: 25 }).warnings).toEqual([]);
   });
 
   it('vượt số mục thì cắt phần thực hiện, giữ ký kết và thanh toán', () => {
-    const many = (prefix: string, n: number) => Array.from({ length: n }, (_, index) => ({ title: `${prefix} ${index}`, type: 'task' }));
-    const parsed = parseProposal(
-      { signing: many('Ký', 2), execution: [{ title: 'GĐ', type: 'phase', children: many('Việc', 30) }], payment: many('Thu', 3) },
-      SOURCE,
+    const many = (prefix: string, n: number) => Array.from({ length: n }, (_, index) => ({ title: `${prefix} ${index}` }));
+    const { sections } = parseProposal(
+      reading({ signing: many('Ký', 2), execution: [{ title: 'GĐ', kind: 'phase', children: many('Việc', 30) }], payment: many('Thu', 3) }),
       { maxItems: 10 },
     );
-    expect(parsed.sections.signing).toHaveLength(2);
-    expect(parsed.sections.payment).toHaveLength(3);
-    expect(parsed.sections.execution[0]?.children).toHaveLength(4);
+    expect(sections.signing).toHaveLength(2);
+    expect(sections.payment).toHaveLength(3);
+    expect(sections.execution[0]?.children).toHaveLength(4);
   });
 
-  it('thiếu cả 3 phần hoặc phần nào cũng rỗng là câu trả lời không dùng được', () => {
-    expect(() => parseProposal({ project: {} }, SOURCE)).toThrow(ProposalOutputError);
-    expect(() => parseProposal({ signing: [], execution: [{ title: '' }], payment: [] }, SOURCE)).toThrow(ProposalOutputError);
-    expect(() => parseProposal('x', SOURCE)).toThrow(ProposalOutputError);
+  it('sai khung hoặc phần nào cũng rỗng là kết quả không dùng được', () => {
+    expect(() => parseProposal({ fields: {} })).toThrow(ProposalOutputError);
+    expect(() => parseProposal(reading({ signing: [], execution: [{ title: '' }], payment: [] }))).toThrow(ProposalOutputError);
+    expect(() => parseProposal('x')).toThrow(ProposalOutputError);
+    expect(() => parseProposal({ sections: { signing: 'x', execution: [null, 1] } })).toThrow(ProposalOutputError);
   });
 });
 

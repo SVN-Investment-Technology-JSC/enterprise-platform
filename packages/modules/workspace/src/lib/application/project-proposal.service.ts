@@ -7,7 +7,8 @@ import {
   type ProjectCreatedResponse,
   type ProjectFromProposalResponse,
   type ProjectProposal,
-  type ProjectProposalErrorCode,
+  type ProjectProposalInput,
+  type ProjectProposalRequest,
   type ProjectProposalSource,
   type ProposalContractInput,
   type ProposalContractResult,
@@ -24,10 +25,8 @@ import {
 import {
   arrangeProposal,
   crmContractToText,
-  extractJson,
   flattenProposalTree,
-  groundingKey,
-  normalizeContractText,
+  nameKey,
   parseProposal,
   ProposalOutputError,
   validateProposalItems,
@@ -42,20 +41,7 @@ import {
 } from '../domain/workspace.error.js';
 import type { ContractService } from './contract.service.js';
 import type { CrmCustomerLinkService } from './crm-customer-link.service.js';
-import {
-  PROJECT_PROPOSAL_MAX_TOKENS,
-  PROJECT_PROPOSAL_TEMPERATURE,
-  projectProposalSchema,
-  projectProposalSystemPrompt,
-  projectProposalUserMessage,
-} from './project-proposal.prompt.js';
-import type {
-  ContractTextReader,
-  CrmContractRecord,
-  CrmContractSource,
-  CrmViewer,
-  ProposalModel,
-} from './project-proposal.port.js';
+import type { CrmContractRecord, CrmContractSource, CrmViewer } from './project-proposal.port.js';
 import type { ProjectService } from './project.service.js';
 import type { RelatedObjectService } from './related-object.service.js';
 import type { WorkItemService } from './work-item.service.js';
@@ -66,49 +52,20 @@ import type { WorkspaceStore } from './workspace-store.port.js';
 export const CRM_CONTRACT_KIND = 'crm.contract';
 const CRM_ACTIVE_STATUS = 'ACTIVE';
 
-const ERROR_STATUS: Readonly<Record<ProjectProposalErrorCode, number>> = {
-  CONTRACT_SCANNED_UNSUPPORTED: 422,
-  CONTRACT_FORMAT_UNSUPPORTED: 415,
-  CONTRACT_TOO_LARGE: 413,
-  CONTRACT_TOO_LONG: 413,
-  CONTRACT_EMPTY: 422,
-  CONTRACT_DOCUMENT_MISMATCH: 422,
-  CRM_CONTRACT_NOT_ACTIVE: 409,
-  CRM_UNAVAILABLE: 503,
-  AI_DISABLED: 503,
-  AI_BUSY: 429,
-  AI_UNAVAILABLE: 503,
-  AI_INVALID_OUTPUT: 502,
-};
+const ERROR_STATUS = { CONTRACT_EMPTY: 422, CRM_CONTRACT_NOT_ACTIVE: 409, CRM_UNAVAILABLE: 503 } as const;
 
-export function proposalError(code: ProjectProposalErrorCode): WorkspaceError {
+export function proposalError(code: keyof typeof ERROR_STATUS): WorkspaceError {
   return new WorkspaceError(code, PROJECT_PROPOSAL_ERRORS[code], ERROR_STATUS[code]);
-}
-
-/** Lỗi của cổng (bộ đọc tệp, mô hình) mang `code` thuộc bộ mã lỗi thì đổi thành `WorkspaceError`; lỗi khác ném tiếp. */
-function asProposalError(error: unknown): unknown {
-  if (error instanceof WorkspaceError) return error;
-  const code = (error as { code?: unknown } | null)?.code;
-  if (typeof code === 'string' && code in ERROR_STATUS) return proposalError(code as ProjectProposalErrorCode);
-  return error;
-}
-
-export interface ProposalFileInput {
-  readonly buffer: Uint8Array;
-  readonly fileName: string;
-}
-
-export interface ProposeInput {
-  readonly file?: ProposalFileInput;
-  readonly crmContractId?: string;
-  readonly crmDocumentId?: string;
 }
 
 /**
  * "Tạo dự án từ hợp đồng".
  *
- * - `propose`: đọc hợp đồng (tệp tải lên, tệp ở Kinh doanh, hoặc dữ liệu hợp đồng Kinh doanh), gọi mô hình, trả BẢN NHÁP.
- *   Không ghi gì, không lưu tệp, không ghi nội dung hợp đồng ra log.
+ * Trợ lý Savina đọc hợp đồng theo khai báo `WORKSPACE_ASSISTANT_OUTLINES.project`, trình duyệt gọi Trợ lý bằng phiên của người
+ * dùng; phân hệ này không gọi máy AI và không nhận tệp.
+ *
+ * - `outlineInput`: điều gửi kèm cho Trợ lý (cài đặt, danh mục nhóm dự án, dữ liệu hợp đồng Kinh doanh không có giá).
+ * - `propose`: đặt kết quả Trợ lý đọc vào khung dự án, trả BẢN NHÁP. Không ghi gì, không ghi nội dung hợp đồng ra log.
  * - `createFromProposal`: kiểm hết (cây, quyền, phần hợp đồng) rồi mới tạo dự án, cây công việc và gắn hợp đồng, qua đúng
  *   các service tạo tay (quyền, mã, nhật ký như thường). Công việc lỗi chỉ đếm vào `failed`; gắn hợp đồng lỗi trả
  *   `contract.status = 'failed'`; dự án đã tạo không bị mất.
@@ -121,15 +78,8 @@ export class ProjectProposalService {
       readonly workItems: WorkItemService;
       readonly contracts: ContractService;
       readonly related: RelatedObjectService;
-      readonly reader: ContractTextReader;
-      readonly model?: ProposalModel;
       readonly crm?: CrmContractSource;
       readonly crmCustomers?: CrmCustomerLinkService;
-      /**
-       * Tên pháp lý của doanh nghiệp dùng hệ thống (biến `PROJECT_PROPOSAL_OWN_COMPANIES`): chỉ là mặc định khi tenant
-       * chưa lưu tên doanh nghiệp trong Cài đặt.
-       */
-      readonly ownCompanies?: readonly string[];
     },
   ) {}
 
@@ -137,7 +87,7 @@ export class ProjectProposalService {
   async getSettings(actor: WorkspaceActor): Promise<ProjectProposalSettingsResponse> {
     const raw = await this.deps.store.settings.get(actor.tenantId, PROJECT_PROPOSAL_SETTINGS_KEY);
     return {
-      settings: normalizeProposalSettings(raw, this.deps.ownCompanies),
+      settings: normalizeProposalSettings(raw),
       saved: raw !== null && raw !== undefined,
       canEdit: canEditProposalSettings(actor),
     };
@@ -152,72 +102,38 @@ export class ProjectProposalService {
   }
 
   private async loadSettings(tenantId: string): Promise<ProjectProposalSettings> {
-    return normalizeProposalSettings(await this.deps.store.settings.get(tenantId, PROJECT_PROPOSAL_SETTINGS_KEY), this.deps.ownCompanies);
+    return normalizeProposalSettings(await this.deps.store.settings.get(tenantId, PROJECT_PROPOSAL_SETTINGS_KEY));
   }
 
-  /** Tính năng bật (đã cấu hình mô hình). Giao diện ẩn nút khi tắt; máy chủ vẫn chặn. */
-  get enabled(): boolean {
-    return this.deps.model !== undefined;
-  }
-
-  async propose(actor: WorkspaceActor, accessToken: string | undefined, input: ProposeInput): Promise<ProjectProposal> {
+  /**
+   * Điều màn hình gửi kèm khi nhờ Trợ lý đọc hợp đồng. Có hợp đồng Kinh doanh (phải Hiệu lực) thì kèm dữ liệu của nó, không có
+   * đơn giá hay giá trị.
+   */
+  async outlineInput(actor: WorkspaceActor, accessToken: string | undefined, crmContractId?: string): Promise<ProjectProposalInput> {
     requireCreateProjects(actor);
-    const model = this.deps.model;
-    if (!model) throw proposalError('AI_DISABLED');
-    const crmContractId = input.crmContractId?.trim() || undefined;
-    const crmDocumentId = input.crmDocumentId?.trim() || undefined;
-    if (!input.file && !crmContractId) throw proposalError('CONTRACT_EMPTY');
-    if (crmDocumentId && !crmContractId) throw new WorkspaceValidationError('Chọn hợp đồng Kinh doanh của tệp.');
-    if (crmDocumentId && input.file) throw new WorkspaceValidationError('Chỉ chọn một tệp hợp đồng.');
-    if (input.file && input.file.buffer.byteLength > PROJECT_PROPOSAL_LIMITS.maxFileBytes) throw proposalError('CONTRACT_TOO_LARGE');
+    const contractId = crmContractId?.trim();
+    const crm = contractId ? await this.activeCrmContract(this.viewer(actor, accessToken), contractId) : undefined;
+    const settings = await this.loadSettings(actor.tenantId);
+    const projectGroups = await this.projectGroups(actor.tenantId, settings);
+    return {
+      params: {
+        ...(settings.ownCompanies.length ? { ownCompanies: settings.ownCompanies } : {}),
+        ...(projectGroups.length ? { projectGroups } : {}),
+        ...(settings.extraInstructions ? { instructions: settings.extraInstructions } : {}),
+      },
+      maxItems: settings.maxItems,
+      ...(crm ? { text: crmContractToText(crm.facts) } : {}),
+    };
+  }
 
-    if (!model.tryAcquire()) throw proposalError('AI_BUSY');
-    try {
-      let crmContract: CrmContractRecord | undefined;
-      let file = input.file;
-      if (crmContractId) {
-        const viewer = this.viewer(actor, accessToken);
-        crmContract = await this.activeCrmContract(viewer, crmContractId);
-        if (crmDocumentId) {
-          const content = await this.crmSource().documentContent(viewer, crmDocumentId, PROJECT_PROPOSAL_LIMITS.maxFileBytes);
-          if (content.entityType !== 'contract' || content.entityId.toLowerCase() !== crmContract.id.toLowerCase()) {
-            throw proposalError('CONTRACT_DOCUMENT_MISMATCH');
-          }
-          file = { buffer: content.body, fileName: content.fileName };
-        }
-      }
-
-      let format: ProjectProposalSource['format'];
-      const parts: string[] = [];
-      if (file) {
-        const extracted = await this.deps.reader.extract(file.buffer, file.fileName).catch((error: unknown) => {
-          throw asProposalError(error);
-        });
-        format = extracted.format;
-        parts.push(normalizeContractText(extracted.markdown));
-      }
-      if (crmContract) parts.push(crmContractToText(crmContract.facts));
-      const contractText = parts.join('\n\n');
-      if (!contractText.trim()) throw proposalError('CONTRACT_EMPTY');
-      if (contractText.length > PROJECT_PROPOSAL_LIMITS.maxTextChars) throw proposalError('CONTRACT_TOO_LONG');
-
-      const settings = await this.loadSettings(actor.tenantId);
-      const projectGroups = settings.suggestProjectGroup
-        ? (await this.deps.store.projectGroup.list(actor.tenantId)).map((group) => group.name)
-        : [];
-      const parsed = await this.ask(model, contractText, settings, projectGroups);
-      const source: ProjectProposalSource = {
-        kind: crmContract ? 'crm' : 'upload',
-        ...(file ? { fileName: file.fileName } : {}),
-        ...(format ? { format } : {}),
-        chars: contractText.length,
-        ...(crmContract ? { crmContractId: crmContract.id, crmContractCode: crmContract.code } : {}),
-        ...(crmDocumentId ? { crmDocumentId } : {}),
-      };
-      return this.finish(actor, parsed, source, crmContract, settings, projectGroups);
-    } finally {
-      model.release();
-    }
+  async propose(actor: WorkspaceActor, accessToken: string | undefined, body: ProjectProposalRequest): Promise<ProjectProposal> {
+    requireCreateProjects(actor);
+    const contractId = typeof body?.crmContractId === 'string' ? body.crmContractId.trim() : '';
+    const crm = contractId ? await this.activeCrmContract(this.viewer(actor, accessToken), contractId) : undefined;
+    const settings = await this.loadSettings(actor.tenantId);
+    const parsed = this.read(body?.reading, settings, Boolean(crm));
+    const source: ProjectProposalSource = crm ? { kind: 'crm', crmContractId: crm.id, crmContractCode: crm.code } : { kind: 'upload' };
+    return this.finish(actor, parsed, source, crm, settings, await this.projectGroups(actor.tenantId, settings));
   }
 
   async createFromProposal(
@@ -260,63 +176,37 @@ export class ProjectProposalService {
 
   /* ------------------------------------------------------------------ nội bộ */
 
-  private async ask(
-    model: ProposalModel,
-    contractText: string,
-    settings: ProjectProposalSettings,
-    projectGroups: readonly string[],
-  ): Promise<ParsedProposal> {
-    const messages = [
-      {
-        role: 'system' as const,
-        content: projectProposalSystemPrompt({
-          ownCompanies: settings.ownCompanies,
-          maxItems: settings.maxItems,
-          projectGroups,
-          extraInstructions: settings.extraInstructions,
-        }),
-      },
-      { role: 'user' as const, content: projectProposalUserMessage(contractText) },
-    ];
-    // Câu trả lời hỏng (không phải JSON, bị cắt, cây rỗng) thì hỏi lại đúng một lần.
-    for (let attempt = 1; ; attempt += 1) {
-      let content: string;
-      let finishReason: string | undefined;
-      try {
-        ({ content, finishReason } = await model.chat(messages, {
-          jsonSchema: { name: 'project_proposal', schema: projectProposalSchema(projectGroups) },
-          maxTokens: PROJECT_PROPOSAL_MAX_TOKENS,
-          temperature: PROJECT_PROPOSAL_TEMPERATURE,
-        }));
-      } catch (error) {
-        throw asProposalError(error);
-      }
-      try {
-        if (finishReason === 'length') throw new ProposalOutputError('truncated');
-        const parsed = parseProposal(extractJson(content), contractText, {
-          useMilestones: settings.useMilestones,
-          // Chỉ cắt ở giới hạn an toàn (chừa chỗ cho nhóm khung); số mục trong Cài đặt là gợi ý, vượt thì cảnh báo.
-          maxItems: PROJECT_PROPOSAL_LIMITS.maxItems - settings.groups.length,
-          suggestedItems: settings.maxItems,
-        });
-        return this.dropOwnCompany(parsed, settings.ownCompanies);
-      } catch (error) {
-        if (!(error instanceof ProposalOutputError)) throw error;
-        if (attempt >= 2) throw proposalError('AI_INVALID_OUTPUT');
-      }
+  private async projectGroups(tenantId: string, settings: ProjectProposalSettings): Promise<readonly string[]> {
+    if (!settings.suggestProjectGroup) return [];
+    return (await this.deps.store.projectGroup.list(tenantId)).map((group) => group.name);
+  }
+
+  private read(reading: unknown, settings: ProjectProposalSettings, valueHidden: boolean): ParsedProposal {
+    try {
+      const parsed = parseProposal(reading, {
+        useMilestones: settings.useMilestones,
+        // Chỉ cắt ở giới hạn an toàn (chừa chỗ cho nhóm khung); số mục trong Cài đặt là gợi ý, vượt thì cảnh báo.
+        maxItems: PROJECT_PROPOSAL_LIMITS.maxItems - settings.groups.length,
+        suggestedItems: settings.maxItems,
+        valueHidden,
+      });
+      return this.dropOwnCompany(parsed, settings.ownCompanies);
+    } catch (error) {
+      if (error instanceof ProposalOutputError) throw proposalError('CONTRACT_EMPTY');
+      throw error;
     }
   }
 
-  /** Mô hình vẫn lấy nhầm chính doanh nghiệp mình làm khách thì bỏ gợi ý khách (người dùng tự chọn). */
+  /** Lấy nhầm chính doanh nghiệp mình làm khách thì bỏ gợi ý khách (người dùng tự chọn). */
   private dropOwnCompany(parsed: ParsedProposal, ownCompanies: readonly string[]): ParsedProposal {
-    const customer = parsed.project.customerName ? groundingKey(parsed.project.customerName) : '';
-    const own = ownCompanies.map(groundingKey).filter(Boolean);
+    const customer = parsed.project.customerName ? nameKey(parsed.project.customerName) : '';
+    const own = ownCompanies.map(nameKey).filter(Boolean);
     if (!customer || !own.some((name) => customer.includes(name) || name.includes(customer))) return parsed;
     const { customerName: _own, ...project } = parsed.project;
     return { ...parsed, project };
   }
 
-  /** Điền sẵn từ Kinh doanh (dữ liệu hệ thống đáng tin hơn chữ mô hình đọc) và ẩn giá trị khi không được xem tiền. */
+  /** Điền sẵn từ Kinh doanh (dữ liệu hệ thống đáng tin hơn chữ AI đọc) và ẩn giá trị khi không được xem tiền. */
   private finish(
     actor: WorkspaceActor,
     parsed: ParsedProposal,

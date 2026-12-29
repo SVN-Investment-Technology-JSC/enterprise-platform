@@ -94,19 +94,9 @@ import {
 import { WorkspaceChatReminderService } from './application/workspace-chat-reminder.service.js';
 import { PostgresWorkspaceChatReminderStore } from './infrastructure/postgres-workspace-chat-reminder.store.js';
 import { WorkspaceChatRemindersController } from './presentation/workspace-chat-reminders.controller.js';
-import { DocumentTextExtractor } from '@enterprise-platform/adapter-ai';
-import { PROJECT_PROPOSAL_LIMITS, SCAN_DETECTION } from '@enterprise-platform/contracts-workspace';
-import {
-  CONTRACT_TEXT_READER,
-  CRM_CONTRACT_SOURCE,
-  PROPOSAL_MODEL,
-  type ContractTextReader,
-  type CrmContractSource,
-  type ProposalModel,
-} from './application/project-proposal.port.js';
+import { CRM_CONTRACT_SOURCE, type CrmContractSource } from './application/project-proposal.port.js';
 import { ProjectProposalService } from './application/project-proposal.service.js';
 import { HttpCrmContractSource } from './infrastructure/http-crm-contract-source.js';
-import { ownCompaniesFromEnv, proposalModelFromEnv } from './infrastructure/proposal-model.js';
 import { ProjectProposalsController } from './presentation/project-proposals.controller.js';
 
 /** Bộ dựng tệp báo cáo, chỉ nạp thư viện khi có người xuất. */
@@ -169,18 +159,10 @@ const REPORT_RENDERERS: ReportRenderers = {
     },
     {
       provide: WorkspaceApplication,
-      useFactory: (store: WorkspaceStore, crm: CrmCustomerDirectory, model: ProposalModel | null) =>
-        new WorkspaceApplication(store, crm, { enabled: model !== null }),
-      inject: [WORKSPACE_STORE, CRM_CUSTOMER_DIRECTORY, PROPOSAL_MODEL],
+      useFactory: (store: WorkspaceStore, crm: CrmCustomerDirectory) => new WorkspaceApplication(store, crm),
+      inject: [WORKSPACE_STORE, CRM_CUSTOMER_DIRECTORY],
     },
-    // Tạo dự án từ hợp đồng: bộ đọc tệp và mô hình (adapter-ai), Kinh doanh qua HTTP bằng phiên người dùng.
-    {
-      provide: CONTRACT_TEXT_READER,
-      useFactory: (): ContractTextReader =>
-        new DocumentTextExtractor({ maxBytes: PROJECT_PROPOSAL_LIMITS.maxFileBytes, scanThresholds: SCAN_DETECTION }),
-    },
-    // Nest không nhận `undefined` từ factory: tắt (thiếu `LLM_*`) là `null`.
-    { provide: PROPOSAL_MODEL, useFactory: (): ProposalModel | null => proposalModelFromEnv() ?? null },
+    // Tạo dự án từ hợp đồng: đọc Kinh doanh qua HTTP bằng phiên người dùng.
     { provide: CRM_CONTRACT_SOURCE, useFactory: (): CrmContractSource => new HttpCrmContractSource() },
     {
       provide: ProjectProposalService,
@@ -190,8 +172,6 @@ const REPORT_RENDERERS: ReportRenderers = {
         workItems: WorkItemService,
         contracts: ContractService,
         related: RelatedObjectService,
-        reader: ContractTextReader,
-        model: ProposalModel | null,
         crm: CrmContractSource,
         crmCustomers: CrmCustomerLinkService,
       ) =>
@@ -201,11 +181,8 @@ const REPORT_RENDERERS: ReportRenderers = {
           workItems,
           contracts,
           related,
-          reader,
-          ...(model ? { model } : {}),
           crm,
           crmCustomers,
-          ownCompanies: ownCompaniesFromEnv(),
         }),
       inject: [
         WORKSPACE_STORE,
@@ -213,8 +190,6 @@ const REPORT_RENDERERS: ReportRenderers = {
         WorkItemService,
         ContractService,
         RelatedObjectService,
-        CONTRACT_TEXT_READER,
-        PROPOSAL_MODEL,
         CRM_CONTRACT_SOURCE,
         CrmCustomerLinkService,
       ],

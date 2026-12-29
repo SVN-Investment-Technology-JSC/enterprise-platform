@@ -33,7 +33,7 @@ const PROPOSAL: ProjectProposal = {
     },
   ],
   warnings: ['Hợp đồng chưa ghi ngày ký.'],
-  source: { kind: 'upload', fileName: 'hd.docx', format: 'docx', chars: 100 },
+  source: { kind: 'upload' },
 };
 
 function pickFile(name = 'hd.docx', size = 2048) {
@@ -70,7 +70,7 @@ describe('ProjectFromContractDialog', () => {
     expect(await screen.findByText('Hợp đồng chưa ghi ngày ký.')).toBeTruthy();
     expect(screen.getByText(/^AI suy luận$/)).toBeTruthy();
     expect(screen.queryByText(/Không thấy câu này/)).toBeNull();
-    expect(screen.getByText(/1 mục có căn cứ do AI suy luận/)).toBeTruthy();
+    expect(screen.getByText('2 mục · 1 mục AI suy luận')).toBeTruthy();
     await waitFor(() => expect(mocked.listCustomers).toHaveBeenCalled());
 
     fireEvent.change(screen.getByLabelText('Tên dự án'), { target: { value: 'Cung cấp tủ RMU (sửa)' } });
@@ -152,12 +152,12 @@ describe('ProjectFromContractDialog', () => {
     expect(mocked.proposeProjectFromContract).not.toHaveBeenCalled();
   });
 
-  it('UI-03: bản scan báo chưa hỗ trợ và quay về bước chọn tệp', async () => {
-    mocked.proposeProjectFromContract.mockRejectedValue({ code: 'CONTRACT_SCANNED_UNSUPPORTED', message: 'x' });
+  it('UI-03: Trợ lý không đọc được thì báo lỗi và quay về bước chọn tệp', async () => {
+    mocked.proposeProjectFromContract.mockRejectedValue({ code: 'ASSISTANT_UNAVAILABLE' });
     render(<ProjectFromContractDialog open onClose={jest.fn()} onOpenProject={jest.fn()} />);
     pickFile('scan.pdf');
     fireEvent.click(screen.getByRole('button', { name: 'Đọc hợp đồng' }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('chưa hỗ trợ bản scan')));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('Trợ lý đang bận')));
     expect(screen.getByRole('button', { name: 'Đọc hợp đồng' })).toBeTruthy();
   });
 
@@ -189,7 +189,7 @@ describe('ProjectFromContractDialog', () => {
     mocked.proposeProjectFromContract.mockResolvedValue({
       ...PROPOSAL,
       project: { ...PROPOSAL.project, crmCustomerId: 'cc1', customerName: 'Công ty B' },
-      source: { kind: 'crm', crmContractId: 'c1', crmDocumentId: 'd-word' },
+      source: { kind: 'crm', crmContractId: 'c1' },
     });
     mocked.createProjectFromProposal.mockResolvedValue({
       id: 'p2', code: 'DA-2', name: 'x', tasks: { created: 2, failed: 0 }, contract: { status: 'linked' },

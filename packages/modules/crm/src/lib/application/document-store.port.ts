@@ -17,8 +17,8 @@ export const CRM_DOCUMENT_STORE = Symbol('CRM_DOCUMENT_STORE');
 export const CRM_DOCUMENT_STORAGE = Symbol('CRM_DOCUMENT_STORAGE');
 
 /**
- * Kho lưu trữ file (S3/MinIO) cho tài liệu. Máy chủ ký URL cho trình duyệt tự `PUT`/`GET`; `objectSize` (HEAD) để xác
- * nhận lượt tải lên có thật và đúng dung lượng. `readObject` chỉ dùng cho route nội dung tệp mà máy chủ phân hệ khác gọi.
+ * Kho lưu trữ file (S3/MinIO) cho tài liệu. Máy chủ chỉ ký URL cho trình duyệt tự `PUT`/`GET`; không nhận
+ * hay gửi byte của file. `objectSize` (HEAD) để xác nhận lượt tải lên có thật và đúng dung lượng.
  */
 export interface DocumentStorage {
   /** URL `PUT` ký sẵn, ghim `content-type` và đúng `sizeBytes` byte. */
@@ -32,11 +32,6 @@ export interface DocumentStorage {
   createDownloadUrl(key: string, expiresInSeconds: number, options?: { readonly attachment?: boolean; readonly fileName?: string }): Promise<string>;
   /** Dung lượng object đang có trên kho; `null` khi chưa có (chưa tải lên hoặc tải hỏng). */
   objectSize(key: string): Promise<number | null>;
-  /**
-   * Đọc byte của object qua endpoint nội bộ, cho phân hệ khác cần nội dung tệp phía máy chủ (Dự án đọc hợp đồng).
-   * `null` khi không có object; `'too-large'` khi lớn hơn `maxBytes` (không tải về).
-   */
-  readObject(key: string, maxBytes: number): Promise<{ readonly body: Uint8Array } | null | 'too-large'>;
 }
 
 export interface NewDocumentInput {

@@ -1,3 +1,4 @@
+import { loadAssistantEnabled } from '@enterprise-platform/feature-module-shell';
 import { authFetch } from '@enterprise-platform/shared-ui';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -110,12 +111,13 @@ export function useContractPlacements(contractId: string): { readonly placements
 let proposalCapability: Promise<boolean> | undefined;
 
 /**
- * Người xem tạo được dự án từ hợp đồng ở Không gian làm việc (có quyền tạo dự án và máy chủ đã bật AI). Đọc cờ
- * `canProposeProjectFromContract` trong status của phân hệ đó; lỗi hay vắng cờ (máy chủ cũ) là không. Nhớ trong phiên trang.
+ * Người xem tạo được dự án từ hợp đồng ở Không gian làm việc: công ty bật Trợ lý (đọc hợp đồng) và có quyền tạo dự án, đọc ở status
+ * của phân hệ đó; lỗi là không. Nhớ trong phiên trang.
  */
 export function loadProjectFromContractCapability(): Promise<boolean> {
-  proposalCapability ??= call<{ capabilities?: { canProposeProjectFromContract?: boolean } }>('/status')
-    .then((status) => status.capabilities?.canProposeProjectFromContract === true)
+  proposalCapability ??= loadAssistantEnabled()
+    .then((enabled) => (enabled ? call<{ capabilities?: { canCreateProjects?: boolean } }>('/status') : undefined))
+    .then((status) => status?.capabilities?.canCreateProjects === true)
     .catch(() => {
       proposalCapability = undefined;
       return false;
