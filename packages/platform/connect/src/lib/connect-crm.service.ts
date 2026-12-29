@@ -373,7 +373,7 @@ export class ConnectCrmService {
     const db = await this.databases.pool(p.tenantId);
     const main = (await crmStore.mainConversations(db, accounts.map((a) => a.id)))[0] ?? null;
     const viewer = this.staff.viewerOf(p);
-    const groups = await crmStore.orderGroups(db, orders.map((o) => o.id), staffCan(p, CONNECT_PERMISSIONS.groupManage) ? null : { type: 'staff', id: p.userId });
+    const groups = await crmStore.orderGroups(db, orders.map((o) => o.id), { type: 'staff', id: p.userId });
     const views = await this.chat.conversationViews(p.tenantId, viewer, groups.map((g) => g.id));
     const orderChats: Record<string, ConnectOrderChat> = {};
     for (const group of groups) {

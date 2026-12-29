@@ -776,7 +776,7 @@ export class ConnectInviteGroups {
       const chainText = chain.length > 0 ? ` Người mời: ${chain.map((c) => c.name).join(' ← ')}.` : '';
       await writeStaffNotice(tx, tenantId, {
         conversationId: access.conversation.id, kind: 'member_report', title: 'Báo cáo spam trong nhóm khách', body: `${viewer.name} báo cáo ${target.displayName} trong nhóm "${access.conversation.title ?? 'nhóm'}".${chainText}`.slice(0, 300),
-        actorName: viewer.name, actorUserId: viewer.type === 'staff' ? viewer.id : null, recipientUserIds: staffAdmins, recipientPermissions: staffAdmins.length > 0 ? [] : [CONNECT_PERMISSIONS.groupManage],
+        actorName: viewer.name, actorUserId: viewer.type === 'staff' ? viewer.id : null, recipientUserIds: staffAdmins.length > 0 ? staffAdmins : members.filter((m) => m.type === 'staff' && m.id !== viewer.id).map((m) => m.id), recipientPermissions: [],
         deepLink: `/connect/${access.conversation.id}`, sourceKey: `report:${inserted.rows[0].id}`,
       });
       return inserted.rows[0].id;

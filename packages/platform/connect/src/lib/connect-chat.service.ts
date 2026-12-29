@@ -154,7 +154,8 @@ export class ConnectChat {
       return { conversation, role: conversation.kind === 'group' ? mine.role : null, admin: conversation.kind === 'group' && isChatGroupAdmin(mine.role), member: true };
     }
     if (conversation.kind === 'group') {
-      if (!mine && !viewer.groupAdmin) throw new NotFoundException('Không tìm thấy hội thoại.');
+      // Nhóm khách chỉ thành viên thấy; quyền quản lý nhóm không mở được nhóm mình không tham gia.
+      if (!mine) throw new NotFoundException('Không tìm thấy hội thoại.');
       const role = mine?.role ?? null;
       return { conversation, role, admin: isChatGroupAdmin(role) || Boolean(viewer.groupAdmin), member: Boolean(mine) };
     }

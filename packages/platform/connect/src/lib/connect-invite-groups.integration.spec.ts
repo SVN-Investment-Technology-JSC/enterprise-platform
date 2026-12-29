@@ -202,7 +202,7 @@ integration('ERP Connect W3: mời đồng nghiệp, nhóm do khách tạo, cây
     const report = await groups.reportMember(A().id, c1.viewer, group.id, nam.id, { reason: 'Gửi quảng cáo' });
     expect(report.inviterChain.map((c) => c.name)).toEqual(['Vũ Mai', 'Trần Lan', 'Nguyễn Hùng']);
     expect((await groups.reportMember(A().id, c1.viewer, group.id, nam.id, {})).reportId).toBe(report.reportId);
-    expect((await outbox('connect.staff.notice')).find((p) => p.kind === 'member_report' && p.conversationId === group.id)).toMatchObject({ recipientPermissions: ['connect.group.manage'] });
+    expect((await outbox('connect.staff.notice')).find((p) => p.kind === 'member_report' && p.conversationId === group.id)).toMatchObject({ recipientUserIds: [owner.userId], recipientPermissions: [] });
     expect((await groups.memberReports(A().id, o.viewer, group.id).catch((e: { getStatus(): number }) => e.getStatus()))).toBe(403);
 
     await rejects(groups.removeMember(A().id, c1.viewer, group.id, { memberType: 'staff', memberId: owner.userId }), 403);

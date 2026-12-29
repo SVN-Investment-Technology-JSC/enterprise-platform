@@ -804,14 +804,13 @@ export class ConnectWork {
       return `$${values.length}`;
     };
     const me = push(p.userId);
-    const viewer = this.staff.viewerOf(p);
     const ctx = await this.chat.scope.context(p.tenantId, this.staff.scopeActor(p));
     const scope = this.chat.scope.predicate(ctx, 'ca', values);
     const member = (conversation: string) => `EXISTS (SELECT 1 FROM connect_schema.participants mp WHERE mp.conversation_id = ${conversation} AND mp.participant_type = 'staff' AND mp.participant_id = ${me}::uuid AND mp.left_at IS NULL)`;
     return [
       `l.kind = ANY(${push(kinds)}::text[])`,
       `(l.created_by = ${me}::uuid
-        OR (c.kind = 'group' AND (${viewer.groupAdmin ? 'true' : member('c.id')}))
+        OR (c.kind = 'group' AND ${member('c.id')})
         OR (c.kind = 'direct' AND c.peer_staff_id = ${me}::uuid)
         OR (c.kind = 'direct' AND c.peer_staff_id IS NULL AND ${scope})
         OR (l.ticket_conversation_id IS NOT NULL AND ${member('l.ticket_conversation_id')}))`,
