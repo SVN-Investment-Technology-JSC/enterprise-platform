@@ -36,7 +36,7 @@ export const CRM_ASSISTANT_OUTLINES = defineAssistantOutlines('crm', {
       sign: {
         type: 'text',
         describe:
-          'Ký hiệu vận hành hay vị trí của thiết bị (271, 471-7, T1, TU483), nhiều ký hiệu cách nhau bằng dấu phẩy. Tài liệu không ghi thì để rỗng, không lấy số thứ tự hay mã định mức',
+          'Ký hiệu vận hành hay vị trí của thiết bị (271, 471-7, T1, TU483), nhiều ký hiệu cách nhau bằng dấu phẩy. Mã định mức (EA.21140) và mã chức năng rơ le (50/51, 87T, FR) không phải ký hiệu. Tài liệu không ghi thì để rỗng',
       },
       voltage: { type: 'text', describe: 'Cấp điện áp phía thiết bị làm việc, kèm đơn vị: 22kV, 0.4kV. Máy biến áp thì lấy phía cao nhất. Không rõ thì để rỗng' },
       quantity: { type: 'text', describe: 'Số lượng ghi ở dòng thiết bị, chỉ chữ số; không ghi thì để rỗng. Nhà máy thì để rỗng' },

@@ -76,19 +76,35 @@ const list = (text: string, separator: RegExp, max: number): string[] => [
   ),
 ].slice(0, max);
 
+/** Mã định mức (EA.33010), không phải ký hiệu vận hành. */
+const NORM_CODE = /^[A-Z]{1,3}\.\d{4,}$/;
+/** Mã chức năng rơ le theo ANSI: 50/51, 67N, 87T, FR… */
+const RELAY_CODE = /^(?:F?\d{2}(?:[A-Z]{1,3}\d?)?|F[LR]|BCU)(?:\/(?:\d{2}(?:[A-Z]{1,3}\d?)?|F[LR]|BCU))*$/;
+const RELAY = /^(?:.* )?(?:ro le|role|relay)(?: |$)/;
+
 function toDevice(entry: QuoteVolumeReadingEntry): VolumeDevice | null {
   // Tên không có nguyên văn trong tài liệu là thứ mô hình tự viết ra: bỏ. Tệp đọc bằng ảnh thì không có gì để đối chiếu.
   if (entry?.found === false) return null;
   const fields = entry?.fields ?? {};
   const name = clean(fields['name']);
   if (!name) return null;
+  const tests = list(clean(fields['tests'], 5000), /[;\n]/, TESTS_MAX);
+  // Bên Testinghub mỗi ký hiệu thành một thử nghiệm, nên mã chức năng của rơ le phải nằm ở phép thử, không ở ký hiệu.
+  const relay = RELAY.test(volumeKey(name));
+  const codes: string[] = [];
+  const signs = list(clean(fields['sign']), /[,;]/, 100).filter((sign) => {
+    if (NORM_CODE.test(sign) || tests.includes(sign)) return false;
+    if (!relay || !RELAY_CODE.test(sign)) return true;
+    codes.push(sign);
+    return false;
+  });
   return {
     name,
-    sign: list(clean(fields['sign']), /[,;]/, 100).join(', ').slice(0, NAME_MAX) || null,
+    sign: signs.join(', ').slice(0, NAME_MAX) || null,
     voltageKv: parseVoltage(clean(fields['voltage'], 50)),
     quantity: parseQuantity(clean(fields['quantity'], 50)),
     deviceType: clean(fields['deviceType'], TYPE_MAX) || null,
-    tests: list(clean(fields['tests'], 5000), /[;\n]/, TESTS_MAX),
+    tests: [...tests, ...codes].slice(0, TESTS_MAX),
   };
 }
 

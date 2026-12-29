@@ -68,6 +68,25 @@ describe('appendReading', () => {
     expect(state.plants).toEqual([{ name: '', devices: [expect.objectContaining({ name: 'Từ ảnh', quantity: null }), expect.objectContaining({ name: 'Có thật' })] }]);
   });
 
+  it('mã chức năng rơ le và mã định mức không phải ký hiệu', () => {
+    const [relay, sync, feeder, ct, breaker] = appendReading(
+      EMPTY_VOLUME,
+      part([
+        device('Rơ le bảo vệ quá dòng', { sign: '50/51, 67N, FR', tests: '50/51; 67N' }),
+        device('Rơ le kiểm tra đồng bộ', { sign: '25' }),
+        device('Thí nghiệm relay F67', { sign: '131, 132, 87T' }),
+        device('Thí nghiệm TI', { sign: 'EA.42030' }),
+        device('Máy cắt', { sign: '71, 72' }),
+      ]),
+    ).plants[0].devices;
+    expect(relay).toMatchObject({ sign: null, tests: ['50/51', '67N', 'FR'] });
+    expect(sync).toMatchObject({ sign: null, tests: ['25'] });
+    expect(feeder).toMatchObject({ sign: '131, 132', tests: ['87T'] });
+    expect(ct.sign).toBeNull();
+    // Chỉ rơ le mới có mã chức năng: máy cắt 71, 72 là ký hiệu thật.
+    expect(breaker.sign).toBe('71, 72');
+  });
+
   it('dữ liệu hỏng từ trình duyệt không làm lỗi, số thiết bị có trần', () => {
     expect(appendReading(EMPTY_VOLUME, { fields: null, sections: { devices: [null, 3, { kind: 'plant' }] } } as never)).toEqual(EMPTY_VOLUME);
     expect(appendReading(EMPTY_VOLUME, { fields: {}, sections: {} } as never)).toEqual(EMPTY_VOLUME);
