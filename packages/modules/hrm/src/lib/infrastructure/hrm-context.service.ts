@@ -3,6 +3,8 @@ import type {
   AuthenticatedPrincipal,
   DataScopeArea,
   HrmAction,
+  TenantAuthorization,
+  TenantUserPrincipal,
 } from '@enterprise-platform/contracts-identity';
 import { branchEmployeeIds } from './hrm-data-scope.js';
 import { PlatformIdentityService } from '@enterprise-platform/platform-identity';
@@ -27,6 +29,16 @@ const ASSIGNED_KINDS_TTL_MS = 10_000;
 
 export { employeeScopeParam } from './hrm-employee-scope.js';
 
+type HrmRequiredPermission = HrmAction | 'module.access';
+
+/** Ngữ cảnh đã được `identity.decide` cho phép trong một request (xem `HrmContextService.getContext`). */
+interface GrantedRequestAccess {
+  /** Principal Core vừa trả (quyền mới đọc từ DB tenant, không phải quyền trong JWT); giữ bản sao riêng để không bị sửa. */
+  readonly access: TenantUserPrincipal;
+  readonly tenantId: string;
+  readonly pool: Pool;
+}
+
 @Injectable()
 export class HrmContextService {
   private readonly jwks = createRemoteJWKSet(
@@ -41,6 +53,12 @@ export class HrmContextService {
   private readonly assignedKindsCache = new Map<string, { at: number; kinds: HrmRequestKind[]; running?: Promise<HrmRequestKind[]> }>();
   /** Lần tính "loại đơn đã xử lý cho người khác" đang chạy của từng người (không giữ kết quả sau khi xong). */
   private readonly decidedKindsRunning = new Map<string, Promise<HrmRequestKind[]>>();
+  /**
+   * Kết quả `identity.decide` đã cho phép của từng request (khoá là chính đối tượng request, mất cùng request). Một request
+   * HRM thường hỏi quyền 2–3 lần (`hrm.read` rồi quyền tự phục vụ/quản lý); lần sau kiểm quyền trên principal vừa lấy thay vì
+   * hỏi lại DB platform + DB tenant. Chỉ nhớ lần được phép: lần bị từ chối không có principal nên lần sau vẫn hỏi `decide`.
+   */
+  private readonly grantedByRequest = new WeakMap<object, { token: string; granted: Promise<GrantedRequestAccess | undefined> }>();
 
   constructor(
     private readonly identity: PlatformIdentityService,
@@ -402,7 +420,7 @@ export class HrmContextService {
 
   async getContext(
     request: Request,
-    requiredPermission: HrmAction | 'module.access' = 'hrm.read',
+    requiredPermission: HrmRequiredPermission = 'hrm.read',
   ): Promise<{
     principal: AuthenticatedPrincipal;
     tenantId: string;
@@ -441,6 +459,34 @@ export class HrmContextService {
       });
     }
 
+    // Cùng request, cùng token và đã được phép một lần: chỉ còn khác nhau ở quyền cần có, kiểm trên principal Core vừa trả
+    // bằng đúng hàm `decide` dùng (phiên, gói, quyền vào module không phụ thuộc quyền nên đã đúng từ lần trước).
+    const known = this.grantedByRequest.get(request);
+    if (known?.token === token) {
+      const granted = await known.granted;
+      const allowed = granted ? this.allowsWithin(granted.access, requiredPermission) : undefined;
+      if (allowed === true && granted)
+        return { principal: structuredClone(granted.access), tenantId: granted.tenantId, pool: granted.pool };
+      if (allowed === false) throw this.permissionDenied('PERMISSION_DENIED');
+    }
+
+    const decided = this.decideForToken(token, requiredPermission);
+    const settled = decided.then(
+      (value) => value.granted,
+      () => undefined,
+    );
+    if (known?.token !== token || !(await known.granted)) this.grantedByRequest.set(request, { token, granted: settled });
+    return (await decided).context;
+  }
+
+  /** Xác thực token rồi hỏi Core (`identity.decide`): phiên còn hiệu lực, gói còn bật, có quyền `requiredPermission`. */
+  private async decideForToken(
+    token: string,
+    requiredPermission: HrmRequiredPermission,
+  ): Promise<{
+    context: { principal: AuthenticatedPrincipal; tenantId: string; pool: Pool };
+    granted?: GrantedRequestAccess;
+  }> {
     let principal: AuthenticatedPrincipal;
     try {
       const { payload } = await jwtVerify(token, this.jwks, {
@@ -472,20 +518,48 @@ export class HrmContextService {
     });
 
     if (!decision.allowed || !decision.database) {
-      throw new ForbiddenException({
-        code: decision.code ?? 'PERMISSION_DENIED',
-        message: 'You do not have required permissions or entitlement for HRM',
-      });
+      throw this.permissionDenied(decision.code ?? 'PERMISSION_DENIED');
     }
 
     const pool = (await this.pools.forTenant(
       decision.database,
     )) as unknown as Pool;
-    return {
+    const context = {
       principal: decision.principal ?? principal,
       tenantId: principal.tenantId,
       pool,
     };
+    // Chỉ nhớ khi Core trả principal có đủ quyền đã giải; không có thì lần sau hỏi lại `decide` như cũ (không bao giờ dùng
+    // quyền trong JWT để cho phép).
+    const access = decision.principal;
+    const granted =
+      access && Array.isArray(access.permissions) && Array.isArray(access.moduleKeys)
+        ? { access: structuredClone(access), tenantId: principal.tenantId, pool }
+        : undefined;
+    return { context, granted };
+  }
+
+  /**
+   * Kiểm thêm một quyền HRM trên principal Core đã giải trong request này, bằng chính hàm `decide` dùng
+   * (`TenantAuthorizationService.allowsModule`, hàm thuần). `undefined` khi không kiểm được tại chỗ (khi đó hỏi lại `decide`).
+   */
+  private allowsWithin(access: TenantUserPrincipal, permission: HrmRequiredPermission): boolean | undefined {
+    const authorization = (this.identity as Partial<PlatformIdentityService>).authorization;
+    if (typeof authorization?.allowsModule !== 'function') return undefined;
+    return authorization.allowsModule(
+      access.tenantId,
+      access.userId,
+      access as unknown as TenantAuthorization,
+      'hrm',
+      permission,
+    );
+  }
+
+  private permissionDenied(code: string): ForbiddenException {
+    return new ForbiddenException({
+      code,
+      message: 'You do not have required permissions or entitlement for HRM',
+    });
   }
 
   async getPoolForTenant(tenantId: string): Promise<Pool> {
