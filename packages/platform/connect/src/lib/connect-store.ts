@@ -13,6 +13,7 @@ import type {
 } from '@enterprise-platform/contracts-connect';
 import type { Pool, PoolClient } from 'pg';
 import { currentInviteShortCodeIssuer, type InviteShortCodeInput } from './connect-invite-codes.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /** Truy vấn trên DB TENANT (connect_schema). Mọi hàm nhận pool hoặc client trong giao dịch; không có chỗ nào nhận tenant_id từ client. */
 export type Db = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
@@ -163,11 +164,12 @@ export async function insertSession(
 
 /** Bảng/cột đã có chưa (đọc danh mục nên không làm hỏng giao dịch đang chạy): để api mới chạy được trên DB chưa chạy migration mới. */
 export async function hasColumn(db: Db, table: string, column: string): Promise<boolean> {
-  const result = await db.query<{ ready: boolean }>(
+  // Kết quả nhớ trong tiến trình theo DB (có rồi thì nhớ mãi, chưa có thì hỏi lại sau 30 giây): không hỏi catalog ở mỗi request.
+  return schemaReady(
+    db,
     `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'connect_schema' AND table_name = $1 AND column_name = $2) AS ready`,
     [table, column],
   );
-  return Boolean(result.rows[0]?.ready);
 }
 
 /** Lỗi PostgreSQL "bảng chưa có" (42P01) / "cột chưa có" (42703): DB tenant chưa chạy migration mới. */
@@ -780,11 +782,11 @@ export async function messagesPage(
 
 /** DB đã có cột `messages.reply_to_attachment_id` (migration core 0069) chưa: kiểm bằng catalog nên không làm hỏng giao dịch đang chạy. */
 export async function hasReplyAttachmentColumn(db: Db): Promise<boolean> {
-  const result = await db.query<{ ready: boolean }>(
+  return schemaReady(
+    db,
     `SELECT EXISTS (SELECT 1 FROM information_schema.columns
                      WHERE table_schema = 'connect_schema' AND table_name = 'messages' AND column_name = 'reply_to_attachment_id') AS ready`,
   );
-  return Boolean(result.rows[0]?.ready);
 }
 
 /**
