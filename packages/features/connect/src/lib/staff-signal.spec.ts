@@ -19,6 +19,16 @@ describe('Tín hiệu Connect phía nhân viên', () => {
     expect(applyStaffSignal(list, { conversationId: 'a', change: 'message', preview: preview({ senderType: 'staff', senderId: 'ME' }) }, 'me', () => false).items[0].unreadCount).toBe(0);
   });
 
+  it('nhóm khách: tin của đồng nghiệp cũng tăng chưa đọc và @nhắc (cùng luật máy chủ); 1-1 thì tin đồng nghiệp không tính', () => {
+    const group = [row('g', { kind: 'group', unreadCount: 1 } as Partial<StaffConversation>)];
+    const colleague = preview({ senderType: 'staff', senderId: 'dong-nghiep', mentionsMe: true });
+    const r = applyStaffSignal(group, { conversationId: 'g', messageId: 'm2', change: 'message', actorType: 'staff', actorId: 'dong-nghiep', preview: colleague }, 'me', () => false);
+    expect(r.items[0]).toMatchObject({ unreadCount: 2, unreadMentionCount: 1 });
+    const direct = [row('d', { kind: 'direct', unreadCount: 1 } as Partial<StaffConversation>)];
+    expect(applyStaffSignal(direct, { conversationId: 'd', change: 'message', preview: colleague }, 'me', () => false).items[0]).toMatchObject({ unreadCount: 1, unreadMentionCount: 0 });
+    expect(applyStaffSignal(group, { conversationId: 'g', change: 'message', preview: colleague }, 'me', () => true).items[0].unreadCount).toBe(1);
+  });
+
   it('cần tải lại: bản không mã, cuộc chưa có, tin không có xem trước, đổi thành viên; đọc của người khác thì không', () => {
     const list = [row('a')];
     expect(applyStaffSignal(list, { conversationId: '', change: 'message' }, 'me', () => false).reload).toBe(true);

@@ -2,7 +2,8 @@ import type { ConnectSignal, StaffConversation } from '@enterprise-platform/cont
 
 /**
  * Áp một tín hiệu `connect.staff.changed` vào danh sách hội thoại khách đã tải (danh sách chat "Của tôi" hoặc danh sách theo bộ lọc) mà KHÔNG gọi API khi đủ dữ liệu:
- *  - tin mới có dòng xem trước, dòng đang có trong danh sách: đổi tin cuối, giờ, số chưa đọc (chỉ tin của khách mới tính, như máy chủ), số @nhắc;
+ *  - tin mới có dòng xem trước, dòng đang có trong danh sách: đổi tin cuối, giờ, số chưa đọc, số @nhắc. Cùng luật đếm với máy chủ
+ *    (`conversationViews`): hội thoại 1-1 chỉ tính tin của khách; nhóm khách tính tin của mọi người khác (cả đồng nghiệp), như nhóm chat nội bộ;
  *  - mình đã đọc (ở tab/máy khác): về 0 chưa đọc;
  *  - người khác đọc: danh sách không đổi.
  * Còn lại (tin hệ thống, thẻ cuộc gọi, dòng chưa có, đổi thành viên/phụ trách, bản không mã) thì `reload`.
@@ -29,7 +30,8 @@ export function applyStaffSignal(items: readonly StaffConversation[], signal: Pa
   const row = items[index];
   const preview = signal.preview;
   const mine = preview.senderType === 'staff' && preview.senderId?.toLowerCase() === me;
-  const counts = preview.senderType === 'customer' && !viewing(row.id);
+  // Nhóm: tin của đồng nghiệp cũng là tin chưa đọc (máy chủ đếm `c.kind = 'group'`); lệch luật thì số tại chỗ nhảy khi tải lại.
+  const counts = !mine && (preview.senderType === 'customer' || row.kind === 'group') && !viewing(row.id);
   const next: StaffConversation = {
     ...row,
     lastMessageAt: preview.at,

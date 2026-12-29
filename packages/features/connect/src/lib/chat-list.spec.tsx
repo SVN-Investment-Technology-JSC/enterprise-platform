@@ -232,6 +232,48 @@ describe('Connect trong danh sách chat nội bộ', () => {
     }
   });
 
+  it('Loader: tín hiệu có `alert` (máy chủ báo mình được báo): hội thoại ngoài "Của tôi" (Chờ nhận) và cuộc gọi nhỡ thì tự báo; dòng "Của tôi" có tin thì để số chưa đọc báo', async () => {
+    staffApi.chatList.mockResolvedValue({ items: [conv({ id: 'k1' })], unreadTotal: 0 });
+    staffApi.conversation.mockImplementation(async (id: string) => conv({ id, title: id === 'cho-1' ? 'Anh Tuấn' : 'Chị Mai', assignedUserId: null, customer: customer({ displayName: id === 'cho-1' ? 'Anh Tuấn' : 'Chị Mai' }), lastMessage: { id: 'm', senderId: 'cus-2', kind: 'text', excerpt: 'Cho em hỏi giá', attachmentCount: 0, hasImage: false, isDeleted: false, systemEvent: null, createdAt: '2026-12-29T10:00:00.000Z', mentionsMe: false }, lastMessageAt: '2026-12-29T10:00:00.000Z' }));
+    const onNotice = jest.fn();
+    render(<ConnectChatListLoader onItems={jest.fn()} onNotice={onNotice} version={0} meId={ME} />);
+    await act(async () => undefined);
+    const preview = { excerpt: 'Cho em hỏi giá', senderType: 'customer', senderId: 'cus-2', hasAttachments: false, at: '2026-12-29T10:00:00.000Z', mentionsMe: false };
+    await act(async () => {
+      mockRealtime?.({ event: 'connect.staff.changed', data: { conversationId: 'cho-1', messageId: 'm1', change: 'message', actorType: 'customer', actorId: 'cus-2', preview, alert: 'message' } } as never);
+    });
+    expect(staffApi.conversation).toHaveBeenCalledWith('cho-1');
+    expect(onNotice).toHaveBeenCalledTimes(1);
+    expect(onNotice.mock.calls[0][0]).toMatchObject({ id: 'cho-1:m1', item: { id: 'cho-1', preview: 'Cho em hỏi giá' } });
+    // Dòng "Của tôi" có tin: số chưa đọc tăng là đủ (khung chat báo), không báo lần hai.
+    await act(async () => {
+      mockRealtime?.({ event: 'connect.staff.changed', data: { conversationId: 'k1', messageId: 'm2', change: 'message', actorType: 'customer', actorId: 'cus-1', preview, alert: 'message' } } as never);
+    });
+    expect(onNotice).toHaveBeenCalledTimes(1);
+    // Không có `alert` (mình chỉ thấy nhờ mức chia sẻ, đã tắt thông báo...): không báo.
+    await act(async () => {
+      mockRealtime?.({ event: 'connect.staff.changed', data: { conversationId: 'cho-2', messageId: 'm3', change: 'message', actorType: 'customer', actorId: 'cus-3', preview } } as never);
+    });
+    expect(onNotice).toHaveBeenCalledTimes(1);
+    // Cuộc gọi nhỡ (thẻ cuộc gọi không tính chưa đọc): báo cả ở dòng "Của tôi".
+    await act(async () => {
+      mockRealtime?.({ event: 'connect.staff.changed', data: { conversationId: 'k1', messageId: 'c1', change: 'message', actorType: 'customer', actorId: 'cus-1', alert: 'call' } } as never);
+    });
+    expect(onNotice).toHaveBeenCalledTimes(2);
+    expect(onNotice.mock.calls[1][0]).toMatchObject({ id: 'k1:call:c1', title: 'Cuộc gọi nhỡ · Chị Mai', item: { id: 'k1' } });
+  });
+
+  it('nguồn nhận mã hội thoại khách (mở từ trợ lý): mở được thì nhận; nhóm đang nhờ "Thêm người" cũng nhận; mã cầu nối / lỗi khác thì không', async () => {
+    staffApi.conversation.mockResolvedValueOnce(conv({ id: '11111111-1111-4111-8111-111111111111' }));
+    await expect(CONNECT_CHAT_LIST_SOURCE.claims?.('11111111-1111-4111-8111-111111111111')).resolves.toBe(true);
+    const { CONNECT_GROUP_ADD_REQUEST_CODE } = jest.requireActual('@enterprise-platform/contracts-connect') as { CONNECT_GROUP_ADD_REQUEST_CODE: string };
+    staffApi.conversation.mockRejectedValueOnce(Object.assign(new Error('Khách nhờ thêm người vào nhóm này.'), { code: CONNECT_GROUP_ADD_REQUEST_CODE }));
+    await expect(CONNECT_CHAT_LIST_SOURCE.claims?.('22222222-2222-4222-8222-222222222222')).resolves.toBe(true);
+    staffApi.conversation.mockRejectedValueOnce(Object.assign(new Error('Không tìm thấy hội thoại.'), { status: 404 }));
+    await expect(CONNECT_CHAT_LIST_SOURCE.claims?.('33333333-3333-4333-8333-333333333333')).resolves.toBe(false);
+    await expect(CONNECT_CHAT_LIST_SOURCE.claims?.('p~cong-ty-b~44444444-4444-4444-8444-444444444444')).resolves.toBe(false);
+  });
+
   it('Loader: socket đang sống thì không hỏi lại mỗi 60 giây; socket rớt thì vẫn hỏi', async () => {
     jest.useFakeTimers();
     try {

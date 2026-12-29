@@ -17,6 +17,7 @@ export {
   mergeChatRows,
   type ChatListActions,
   type ChatListItem,
+  type ChatListAlert,
   type ChatListPrefsPatch,
   type ChatListSource,
   type ChatListViewer,

@@ -3,7 +3,7 @@
 // Gọi khách thật (call-slot phía nhân viên): đăng ký khi nạp component phía trình duyệt (không đặt ở index.ts: index được trang máy chủ nạp).
 import './call/staff-calls';
 
-import { chatBackButtonClass, ConversationAvatar, ConversationMenu, isMutedNow, openChat, useChatInfoNarrow, type ChatListActions, type ChatListItem, type ChatListSource, type MenuItemSpec } from '@enterprise-platform/feature-chat';
+import { chatBackButtonClass, ConversationAvatar, ConversationMenu, isMutedNow, openChat, useChatInfoNarrow, type ChatListActions, type ChatListAlert, type ChatListItem, type ChatListSource, type MenuItemSpec } from '@enterprise-platform/feature-chat';
 import type { ChatPinnedMessageView } from '@enterprise-platform/contracts-chat';
 import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_GROUP_ADD_REQUEST_CODE, inboxState, parsePartnerItemId, partnerItemId, type ConnectInboxCounts, type ConnectSignal, type ConnectLabel, type ConnectStaffCapabilities, type PartnerConversation, type StaffConversation } from '@enterprise-platform/contracts-connect';
 import { getRealtimeStatus, subscribeRealtime, subscribeRealtimeStatus, toast } from '@enterprise-platform/shared-ui';
@@ -177,13 +177,17 @@ export function resetCapsForTest(): void {
  * Đã xong, như trang Khách hàng cũ) qua `onView`. Tín hiệu `connect.staff.changed` (qua socket chung của trang) → tải lại sau một nhịp ngắn (gom nhiều tín hiệu);
  * dự phòng 60 giây khi tab đang hiện. Lỗi mạng: giữ danh sách cũ.
  */
-export function ConnectChatListLoader({ onItems, onView, version, meId }: {
+export function ConnectChatListLoader({ onItems, onView, onNotice, version, meId }: {
   readonly onItems: (items: readonly ChatListItem[]) => void;
   readonly onView?: (items: readonly ChatListItem[] | null) => void;
+  /** Báo tin không làm tăng số "Của tôi" (máy chủ đánh dấu `alert`): tin ở "Chờ nhận" mình nhận bằng Hộp thư chung, cuộc gọi nhỡ của khách. */
+  readonly onNotice?: (notice: ChatListAlert) => void;
   readonly version: number;
   readonly meId: string;
 }) {
   const seq = useRef(0);
+  const noticeRef = useRef(onNotice);
+  noticeRef.current = onNotice;
   const filter = useCustomerFilter();
   /** Danh sách gần nhất của từng phía: tín hiệu của một phía chỉ tải lại phía đó (tín hiệu khách của công ty mình tới rất dày, không kéo theo các doanh nghiệp khác). */
   const last = useRef<{ staff: { items: readonly StaffConversation[]; view: readonly StaffConversation[] | null | undefined } | null; partner: readonly PartnerConversation[] | null }>({ staff: null, partner: null });
@@ -242,6 +246,18 @@ export function ConnectChatListLoader({ onItems, onView, version, meId }: {
     emit();
   }), [emit]);
 
+  /** Tải hội thoại được báo (API có kiểm quyền) để báo bằng tên khách/nhóm và dòng tin cuối. Lỗi: bỏ qua (thông báo đẩy vẫn có). */
+  const announceAlert = useCallback((id: string, kind: 'message' | 'call', messageId: string | null) => {
+    if (!noticeRef.current) return;
+    void staffApi
+      .conversation(id)
+      .then((conversation) => {
+        const item = toChatListItem(conversation, meId);
+        noticeRef.current?.(kind === 'call' ? { item, id: `${id}:call:${messageId ?? item.lastMessageAt ?? ''}`, title: `Cuộc gọi nhỡ · ${item.title}` } : { item, id: `${id}:${messageId ?? item.lastMessageAt ?? ''}` });
+      })
+      .catch(() => undefined);
+  }, [meId]);
+
   useEffect(() => {
     const timers: Partial<Record<'staff' | 'partner', ReturnType<typeof setTimeout>>> = {};
     /** Gom mọi tín hiệu trong một nhịp ({@link RELOAD_BATCH_MS}) thành MỘT lần tải mỗi phía; tín hiệu tới thêm trong nhịp không dời lịch. */
@@ -263,6 +279,13 @@ export function ConnectChatListLoader({ onItems, onView, version, meId }: {
         if (row) bumpCustomerListItem(partnerItemId(row.tenantCode, row.id));
         schedule('partner');
         return;
+      }
+      // Máy chủ báo mình ĐƯỢC BÁO tin này (cùng luật thông báo đẩy). Tin ở dòng "Của tôi" đã được báo khi số chưa đọc tăng; còn lại (hội thoại ở "Chờ nhận", cuộc gọi
+      // nhỡ: thẻ cuộc gọi không tính chưa đọc) thì báo ở đây, kể cả khi đang ở tab "Nội bộ" hay trang khác của ERP.
+      if (signal?.alert && typeof signal.conversationId === 'string' && signal.conversationId) {
+        const id = signal.conversationId.toLowerCase();
+        const mine = last.current.staff?.items.some((c) => c.id.toLowerCase() === id) === true;
+        if (signal.alert === 'call' || !mine) announceAlert(id, signal.alert, signal.messageId ?? null);
       }
       // Phía công ty mình: tín hiệu kèm mã (chỉ người thấy được hội thoại nhận) và đủ dữ liệu thì sửa dòng tại chỗ, không gọi API.
       const staff = last.current.staff;
@@ -309,7 +332,7 @@ export function ConnectChatListLoader({ onItems, onView, version, meId }: {
       clearInterval(poll);
       for (const timer of Object.values(timers)) if (timer) clearTimeout(timer);
     };
-  }, [emit, filter, load, meId]);
+  }, [announceAlert, emit, filter, load, meId]);
   return null;
 }
 
@@ -996,8 +1019,20 @@ export const CONNECT_CHAT_LIST_ACTIONS: ChatListActions = {
   AddToGroup: ConnectAddToGroup,
 };
 
-function SourceLoader({ onItems, onView, version, me }: ComponentProps<ChatListSource['Loader']>) {
-  return <ConnectChatListLoader onItems={onItems} onView={onView} version={version} meId={me.userId} />;
+function SourceLoader({ onItems, onView, onNotice, version, me }: ComponentProps<ChatListSource['Loader']>) {
+  return <ConnectChatListLoader onItems={onItems} onView={onView} onNotice={onNotice} version={version} meId={me.userId} />;
+}
+
+/**
+ * Mã có phải hội thoại khách mình mở được không (máy chủ kiểm quyền): trợ lý máy tính mở `?conversation=<id>` của hội thoại ở "Chờ nhận" hay nhóm đang nhờ "Thêm
+ * người" (chưa có ở danh sách nào). Nhóm đang nhờ thêm người mà mình chưa vào cũng mở được (khung hiện nút "Nhận").
+ */
+export function claimConnectConversation(id: string): Promise<boolean> {
+  if (parsePartnerItemId(id) !== null || !/^[0-9a-f-]{36}$/i.test(id)) return Promise.resolve(false);
+  return staffApi.conversation(id).then(
+    () => true,
+    (cause: unknown) => (cause as { code?: unknown } | null)?.code === CONNECT_GROUP_ADD_REQUEST_CODE,
+  );
 }
 
 function SourceToolbar({ onOpen, onChanged, me, menuItems }: ComponentProps<NonNullable<ChatListSource['Toolbar']>>) {
@@ -1074,4 +1109,4 @@ const renderRowAvatar = (item: ChatListItem, size: number): ReactNode =>
     ? (item.avatarVersion && !parsePartnerItemId(item.id) ? <GroupRowAvatar item={item} size={size} /> : null)
     : <DirectRowAvatar item={item} size={size} />;
 
-export const CONNECT_CHAT_LIST_SOURCE: ChatListSource = { key: 'connect', renderAvatar: renderRowAvatar, Loader: SourceLoader, Toolbar: SourceToolbar, Filter: SourceFilter, Thread: SourceThread, actions: CONNECT_CHAT_LIST_ACTIONS };
+export const CONNECT_CHAT_LIST_SOURCE: ChatListSource = { key: 'connect', claims: claimConnectConversation, renderAvatar: renderRowAvatar, Loader: SourceLoader, Toolbar: SourceToolbar, Filter: SourceFilter, Thread: SourceThread, actions: CONNECT_CHAT_LIST_ACTIONS };
