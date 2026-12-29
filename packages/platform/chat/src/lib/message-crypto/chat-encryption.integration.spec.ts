@@ -61,6 +61,9 @@ class FakeStorage implements ChatStorage {
   async deleteObjects() {
     return { failed: [] };
   }
+  async getObject(): Promise<never> {
+    throw new Error('NotFound');
+  }
 }
 
 function principal(userId: string, displayName: string): TenantUserPrincipal {
