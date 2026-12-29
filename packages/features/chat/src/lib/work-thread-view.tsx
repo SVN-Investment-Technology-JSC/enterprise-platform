@@ -359,6 +359,12 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
     [entityType, stick, workItemId],
   );
 
+  /** "Xem tin nhắn gốc" từ ảnh/tệp (menu chuột phải / nhấn giữ, màn xem ảnh, khung xem tệp): cuộn tới tin, không tới được thì báo. */
+  const showOriginal = useCallback(
+    (messageId: string) => void jumpTo(messageId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.')),
+    [jumpTo],
+  );
+
   const searchMessages = useCallback(
     async (query: string, before: string | null): Promise<SearchPage> => {
       const page = await workChatApi.search(workItemId, query, before, entityType);
@@ -611,7 +617,13 @@ export function WorkThreadView({ workItemId, item, onBack }: { workItemId: strin
                   status={statusOf(message)}
                   deleteMode="delete"
                   editWindowMinutes={WORK_CHAT_EDIT_WINDOW_MINUTES}
-                  renderAttachments={(target) => <WorkMessageAttachments documentIds={target.attachments.map((attachment) => attachment.id)} />}
+                  renderAttachments={(target) => (
+                    <WorkMessageAttachments
+                      documentIds={target.attachments.map((attachment) => attachment.id)}
+                      {...(target.id.startsWith('pending:') ? {} : { messageId: target.id })}
+                      onShowMessage={showOriginal}
+                    />
+                  )}
                   onReply={(target) => {
                     setEditing(null);
                     setReplyTo(target);
