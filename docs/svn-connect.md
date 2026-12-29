@@ -189,6 +189,13 @@ REST nhận máy một lượt, nhịp tim 20 s, chờ nối lại 30 s, nhật 
 - **Màu tối**: cổng khách theo cài đặt máy; màn nhân viên theo giao diện ERP (lớp `.dark`), không theo máy, để không lệch màu với phần còn lại của ERP.
 - Migration: `migrations/tenant/core/0066-connect-tin-chao-qr-cong-ty.sql` (cột `settings.welcome_enabled`, `welcome_message`, `company_link_code`, `company_link_invitation_id`, `customer_accounts.welcomed_at`; idempotent). Máy chủ đọc cấu hình bằng `to_jsonb` nên DB chưa chạy 0066 vẫn chạy (tin chào tắt; lưu tin chào / xem QR công ty báo "chưa cập nhật CSDL").
 
+#### 4.3.14. Tài khoản ERP làm khách của doanh nghiệp khác (29/12)
+
+Nhân viên ERP công ty A mở link/QR/mã mời của công ty B khi đang đăng nhập ERP thì vào chat của B bằng CHÍNH tài khoản ERP (không tài khoản SĐT, không đăng xuất).
+Liên kết ở platform 0043 (`connect_identity_erp_links`); cầu nối nhân viên `/api/platform/v1/connect/partner` (`join`, `preview`, `tenants`, `conversations`,
+`<mã-dn>/<đường khách>`), phiên khách thật ở DB của B, realtime qua socket nhân viên. Không nhãn phân biệt ở hai phía. Đợt 3 (khách tạo nhóm thấy người phụ trách,
+danh bạ hiển thị cho khách, "Nhờ <DN> thêm người") cùng đợt. Hợp đồng cho mobile, bảo mật, triển khai, việc chưa làm: `docs/connect-tai-khoan-erp.md`.
+
 ### 4.3.9b. Quyền "khách của tôi" (người chỉ có `connect.invite.manage`)
 
 Người có `connect.invite.manage` mà KHÔNG có `connect.inbox.view` (vai trò "Nhân viên"): dùng được mọi đường chat với khách (`capabilities.canChat`, cổng `requireAccess`) nhưng phạm vi hẹp (`ScopeActor.personalOnly`): chỉ khách mình phụ trách (khách mình mời tự giao cho mình), hội thoại mình là thành viên, khách được giao đích danh (hoặc đơn vị mình được giao). KHÔNG thấy khách theo mức chia sẻ "Toàn công ty"/"Phòng ban", KHÔNG thấy Chờ nhận; trong khung chat có tab con Khách hàng (khách của mình) như mọi người dùng Connect; trang `/customers` (mở từ thông báo) chạy chế độ thu gọn (Của tôi / Tất cả / Đã xong). Ứng dụng lõi "Khách hàng" trên lưới vẫn cần `connect.inbox.view`. Không cấp quyền nào bằng migration.
