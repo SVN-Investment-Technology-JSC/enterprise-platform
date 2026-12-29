@@ -84,14 +84,21 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: platform
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?}
+      # Tắt busy-wait của bộ lập lịch Erlang (image 4.x đã mặc định như vậy; ghi rõ để đổi image không bật lại) và chỉ dùng
+      # 2 bộ lập lịch thay vì 10 (một luồng mỗi nhân): tải chỉ vài tin mỗi giây, bớt luồng và bộ nhớ của máy ảo Erlang.
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: '+sbwt none +sbwtdcpu none +sbwtdio none +S ${ERP_RABBITMQ_SCHEDULERS:-2}:${ERP_RABBITMQ_SCHEDULERS:-2}'
     volumes:
       - rabbitmq:/var/lib/rabbitmq
     healthcheck:
-      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
-      interval: 10s
+      # `rabbitmq-diagnostics ping` dựng cả một máy ảo Erlang mỗi lần kiểm: đo 29/12 mất 2–3 giây, ~3 giây CPU mỗi lần, là
+      # gần hết 28% CPU của container (bản thân RabbitMQ ~0%). Thay bằng hỏi API quản trị (bật sẵn trong image -management)
+      # xem cổng AMQP 5672 có đang nghe không: một yêu cầu HTTP dưới 1 ms. Tài khoản đọc từ biến của container lúc chạy ($$).
+      test: ['CMD-SHELL', 'wget -q -O /dev/null -T 4 "http://$$RABBITMQ_DEFAULT_USER:$$RABBITMQ_DEFAULT_PASS@127.0.0.1:15672/api/health/checks/port-listener/5672"']
+      interval: 30s
       timeout: 5s
-      retries: 12
-      start_period: 10s
+      retries: 5
+      start_period: 120s
+      start_interval: 2s
     restart: unless-stopped
 
   valkey:
