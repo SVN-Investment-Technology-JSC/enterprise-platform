@@ -165,6 +165,8 @@ integration('ERP Connect W3: mời đồng nghiệp, nhóm do khách tạo, cây
     const owner = await sales('Phụ Trách Im Lặng');
     const listed = await sales('Kế Toán Công Nợ');
     const hidden = await sales('Nhân Viên Ẩn');
+    // Chỉ có trong danh bạ, không cùng nhóm nào với khách: tắt danh bạ thì lại ẩn.
+    const dirOnly = await sales('Thủ Kho Danh Bạ');
     const c1 = await hung(owner);
     const manager = A().staff.manager;
     // Người phụ trách chưa nhắn câu nào: trước đây khách không thấy; giờ hiện theo cài đặt (mặc định bật).
@@ -173,9 +175,9 @@ integration('ERP Connect W3: mời đồng nghiệp, nhóm do khách tạo, cây
     expect(options.owner).toMatchObject({ id: owner.userId, displayName: 'Phụ Trách Im Lặng' });
     expect(options.canAskOwner).toBe(true);
     expect(options.directory).toEqual([]);
-    await groups.updateSettings(A().id, manager.userId, { customerDirectory: { unitIds: [], userIds: [listed.userId] } });
+    await groups.updateSettings(A().id, manager.userId, { customerDirectory: { unitIds: [], userIds: [listed.userId, dirOnly.userId] } });
     options = await groups.customerGroupOptions(A().id, c1.id);
-    expect(options.directory?.map((p) => p.id)).toEqual([listed.userId]);
+    expect(options.directory?.map((p) => p.id).sort()).toEqual([listed.userId, dirOnly.userId].sort());
     await rejects(groups.createCustomerGroup(A().id, c1.viewer, { title: 'Nhóm', staffIds: [hidden.userId] }), 400);
     const group = await groups.createCustomerGroup(A().id, c1.viewer, { title: 'Công nợ quý 4', staffIds: [listed.userId], askOwner: true });
     const info = await h.customers.chat.groups.info(A().id, c1.viewer, group.id);
@@ -191,7 +193,9 @@ integration('ERP Connect W3: mời đồng nghiệp, nhóm do khách tạo, cây
     expect(options.owner).toBeNull();
     expect(options.canAskOwner).toBe(false);
     await rejects(groups.createCustomerGroup(A().id, c1.viewer, { title: 'Nhóm 3', askOwner: true }), 400);
-    await rejects(groups.createCustomerGroup(A().id, c1.viewer, { title: 'Nhóm 4', staffIds: [listed.userId] }), 400);
+    await rejects(groups.createCustomerGroup(A().id, c1.viewer, { title: 'Nhóm 4', staffIds: [dirOnly.userId] }), 400);
+    // Người đã cùng nhóm với khách là "đang trao đổi cùng": vẫn chọn được dù đã bỏ khỏi danh bạ.
+    expect(options.staff.map((p) => p.id)).toContain(listed.userId);
     await groups.updateSettings(A().id, manager.userId, { customerSeesOwner: true });
   });
 

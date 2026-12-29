@@ -44,7 +44,8 @@ integration('ERP Connect: trạng thái trực tuyến + quản trị liên kế
   const A = () => h.tenants.a;
 
   beforeAll(async () => {
-    h = await buildHarness({ legacyGuestEntry: false });
+    // Khách vào nhanh bằng link (startGuest) để dựng cặp khách – nhân viên gọn; phần cầu nối tài khoản ERP không phụ thuộc lối vào này.
+    h = await buildHarness({ legacyGuestEntry: true });
     for (const t of [h.tenants.a, h.tenants.b]) await t.pool.query(`ALTER TABLE connect_schema.customer_accounts ADD COLUMN IF NOT EXISTS privacy jsonb NOT NULL DEFAULT '{}'::jsonb`);
     source = new FakeSource();
     presence = new ConnectPresence(h.databases, h.chat, source);

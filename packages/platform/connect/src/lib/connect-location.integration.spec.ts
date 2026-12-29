@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { ADMIN_URL, buildHarness, CTX, type Harness } from '../test-support/connect-harness.js';
 import type { CustomerPrincipal } from './connect-deps.js';
 import { customerViewer } from './connect-customer.service.js';
@@ -46,7 +47,9 @@ integration('ERP Connect: chia sẻ vị trí trực tiếp (PostgreSQL tạm, m
 
   it('khách bắt đầu chia sẻ 15 phút, cập nhật, nhân viên xem hành trình; chỉ người gửi cập nhật/dừng; dừng xong hết trực tiếp', async () => {
     const { viewer, conv, sv } = await pair();
-    const sent = await h.customers.chat.send(A().id, viewer, conv, { body: '', location: { lat: 21.0285, lng: 105.8542, accuracy: 10, liveMinutes: 15 }, clientId: 'live-1' });
+    // Mã tin của máy khách là UUID (máy chủ kiểm), như app/web gửi thật.
+    const clientId = randomUUID();
+    const sent = await h.customers.chat.send(A().id, viewer, conv, { body: '', location: { lat: 21.0285, lng: 105.8542, accuracy: 10, liveMinutes: 15 }, clientId });
     const location = sent.message.location;
     expect(location).toMatchObject({ live: true, endedAt: null, distanceMeters: 0 });
     expect(Date.parse(location?.liveUntil as string) - Date.parse(location?.startedAt as string)).toBe(15 * 60_000);
@@ -54,7 +57,7 @@ integration('ERP Connect: chia sẻ vị trí trực tiếp (PostgreSQL tạm, m
     const mid = sent.message.id;
     expect((await A().pool.query(`SELECT count(*)::int AS n FROM connect_schema.location_points WHERE message_id = $1`, [mid])).rows[0].n).toBe(1);
     // Gửi lại trùng clientId: không thêm tin, không thêm điểm.
-    await h.customers.chat.send(A().id, viewer, conv, { body: '', location: { lat: 21.0285, lng: 105.8542, liveMinutes: 15 }, clientId: 'live-1' });
+    await h.customers.chat.send(A().id, viewer, conv, { body: '', location: { lat: 21.0285, lng: 105.8542, liveMinutes: 15 }, clientId });
     expect((await A().pool.query(`SELECT count(*)::int AS n FROM connect_schema.location_points WHERE message_id = $1`, [mid])).rows[0].n).toBe(1);
 
     // Quá dày: bỏ qua êm.

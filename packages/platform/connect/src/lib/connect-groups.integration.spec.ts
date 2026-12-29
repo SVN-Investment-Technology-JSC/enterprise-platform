@@ -218,8 +218,9 @@ integration('ERP Connect: nhóm nâng cao (PostgreSQL tạm)', () => {
     await o.chat.groups.setRole(o.tenantId, o.viewer, group.id, c2.id, 'deputy');
     await rejects(h.customers.chat.groups.dissolve(A().id, c2.viewer, group.id), 403);
     await rejects(m.chat.groups.dissolve(m.tenantId, m.viewer, group.id), 403);
+    // Nhân viên quản lý nhóm khách nhưng không ở trong nhóm: không thấy nhóm (nhóm khách chỉ thành viên thấy) nên 404, không phải 403.
     const manager = await h.staff.chatFor(A().staff.manager);
-    await rejects(manager.chat.groups.dissolve(manager.tenantId, manager.viewer, group.id), 403);
+    await rejects(manager.chat.groups.dissolve(manager.tenantId, manager.viewer, group.id), 404);
     await A().pool.query('DELETE FROM integration_schema.outbox_events');
     await o.chat.groups.dissolve(o.tenantId, o.viewer, group.id);
     await o.chat.groups.dissolve(o.tenantId, o.viewer, group.id);
