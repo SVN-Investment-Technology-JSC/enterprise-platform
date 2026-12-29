@@ -15,6 +15,7 @@ import {
   type HrmReportRequestKind,
   type HrmReportResult,
 } from '@enterprise-platform/contracts-hrm';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 type Db = Pick<Pool | PoolClient, 'query'>;
 type Row = Record<string, unknown>;
@@ -242,8 +243,7 @@ const OT_GROUPS_SQL = `
 async function otBlockSplit(db: Db, tenant: string, ids: readonly string[]): Promise<Map<string, { ot: number; night: number }>> {
   const map = new Map<string, { ot: number; night: number }>();
   if (!ids.length) return map;
-  const ready = await db.query(`SELECT to_regclass('hrm_schema.overtime_blocks') IS NOT NULL AS ok`);
-  if (ready.rows[0]?.ok !== true) return map;
+  if (!(await schemaReady(db, `SELECT to_regclass('hrm_schema.overtime_blocks') IS NOT NULL AS ok`))) return map;
   const res = await db.query(
     `SELECT ot_request_id, sum(ot_hours_final)::float AS ot, sum(night_hours_final)::float AS night
        FROM hrm_schema.overtime_blocks WHERE tenant_id = $1 AND ot_request_id = ANY($2::uuid[]) GROUP BY ot_request_id`,

@@ -3,6 +3,7 @@ import { CONNECT_CONVERSATION_CHANGED_EVENT, CONNECT_MESSAGE_SENT_EVENT, CONNECT
 import { createIntegrationEvent } from '@enterprise-platform/contracts-integration';
 import type { CallEndReason, CallMedia, CallParticipantStatus, ConnectCallCardMeta, ConnectCallEndedPayload } from '@enterprise-platform/contracts-realtime';
 import { recordConnectCallLog } from './connect-call-log.js';
+import { schemaFlags } from '@enterprise-platform/adapter-database';
 
 /** Phần của `pg` mà worker truyền vào (pool của DB đúng tenant). */
 export interface ConnectCallDb {
@@ -162,11 +163,12 @@ export type ConnectCallRecordResult = 'created' | 'duplicate' | 'skipped';
  * cuộc khách gọi → thông báo hộp thư khách cho đúng những người đã đổ chuông). Hội thoại không còn thì bỏ.
  */
 export async function recordConnectCallMessage(pool: ConnectCallPool, tenantId: string, call: ConnectCallEndedPayload): Promise<ConnectCallRecordResult> {
-  const ready = await pool.query<{ relation: string | null; column: boolean }>(
+  const ready = await schemaFlags<{ relation: string | null; column: boolean }>(
+    pool,
     `SELECT to_regclass('connect_schema.messages')::text AS relation,
             EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'connect_schema' AND table_name = 'messages' AND column_name = 'call_meta') AS column`,
   );
-  if (!ready.rows[0]?.relation || !ready.rows[0]?.column) return 'skipped';
+  if (!ready.relation || !ready.column) return 'skipped';
   const client = pool.connect ? await pool.connect() : null;
   const db: ConnectCallDb = client ?? pool;
   try {

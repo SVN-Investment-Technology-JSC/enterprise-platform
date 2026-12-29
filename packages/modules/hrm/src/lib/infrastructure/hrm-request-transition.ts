@@ -32,6 +32,7 @@ import {
   HRM_REQUEST_TABLES,
   normalizeHrmRequestKind,
 } from './hrm-procedure-links.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /**
  * `reapply`: sửa đơn giải trình ĐÃ DUYỆT (hrm-post-approval-edit.ts). Ghi lại mốc chấm công theo nội dung mới của đơn mà không
@@ -97,8 +98,7 @@ export async function approveAttendanceCorrection(
   );
   const timezone = String(policy?.config_json.timezone || 'Asia/Ho_Chi_Minh');
   // Duyệt lại sau khi hủy phê duyệt: mốc của lần duyệt trước vẫn còn (đã vô hiệu) nên mã sự kiện thêm số lần hủy.
-  const reversalsReady =
-    (await db.query(`SELECT to_regclass('hrm_schema.request_reversals') IS NOT NULL AS ok`)).rows[0]?.ok === true;
+  const reversalsReady = await schemaReady(db, `SELECT to_regclass('hrm_schema.request_reversals') IS NOT NULL AS ok`);
   const round = reversalsReady
     ? Number(
         (

@@ -1,5 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /**
  * Phân tách nhiệm vụ lương (SoD). Cấu hình trong hrm_schema.payroll_sod_settings:
@@ -27,11 +28,11 @@ export interface PayrollSodRun {
 export const SOD_CODE = 'SEGREGATION_OF_DUTIES';
 
 export async function payrollSodReady(db: Pick<PoolClient, 'query'>) {
-  const r = await db.query(
+  return schemaReady(
+    db,
     `SELECT to_regclass('hrm_schema.payroll_sod_settings') IS NOT NULL
        AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='hrm_schema' AND table_name='payroll_runs' AND column_name='calculated_by') AS ready`,
   );
-  return r.rows[0]?.ready === true;
 }
 
 export async function loadPayrollSod(

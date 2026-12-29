@@ -100,6 +100,8 @@ interface TenantResetRow {
 }
 
 const KEY_ID = 'platform-core-rs256-v1';
+/** Thời gian giữ ảnh sơ đồ tổ chức cho lời gọi nội bộ giữa dịch vụ (xem `tenantOrganizationSnapshotForService`). */
+const SERVICE_ORGANIZATION_SNAPSHOT_TTL_MS = 10_000;
 
 type PlatformIdentityKeys = {
   privateKey: Awaited<ReturnType<typeof importPKCS8>>;
@@ -882,6 +884,31 @@ export class PlatformIdentityService implements OnModuleDestroy {
     });
   }
 
+  /** Ảnh sơ đồ tổ chức đã dựng cho lời gọi nội bộ, theo tenant (xem `tenantOrganizationSnapshotForService`). */
+  private readonly serviceOrganizationSnapshots = new Map<string, { at: number; value: Promise<unknown> }>();
+
+  /**
+   * Như `tenantOrganizationSnapshot`, cho lời gọi NỘI BỘ giữa dịch vụ (Procedure, HRM, Workspace, CRM, worker...): giữ
+   * {@link SERVICE_ORGANIZATION_SNAPSHOT_TTL_MS} theo tenant và dùng chung một lần dựng cho các lời gọi đồng thời. Mỗi lần dựng tốn
+   * 6 truy vấn trên DB tenant; các phân hệ hỏi ảnh này rất dày (Procedure hỏi ở mỗi lượt khởi tạo/định tuyến) và bản thân chúng
+   * đã giữ 15–60 giây. Đổi sơ đồ tổ chức có hiệu lực với lời gọi nội bộ sau tối đa 10 giây; màn hình người dùng
+   * (`v1/tenant-organization/snapshot`) vẫn đọc thẳng. Lỗi không được giữ.
+   */
+  async tenantOrganizationSnapshotForService(tenantId: string): Promise<unknown> {
+    const now = Date.now();
+    const cached = this.serviceOrganizationSnapshots.get(tenantId);
+    if (cached && now - cached.at < SERVICE_ORGANIZATION_SNAPSHOT_TTL_MS) return cached.value;
+    const value = this.tenantOrganizationSnapshot(tenantId);
+    const entry = { at: now, value };
+    if (this.serviceOrganizationSnapshots.size >= 500 && !this.serviceOrganizationSnapshots.has(tenantId))
+      this.serviceOrganizationSnapshots.delete(this.serviceOrganizationSnapshots.keys().next().value as string);
+    this.serviceOrganizationSnapshots.set(tenantId, entry);
+    value.catch(() => {
+      if (this.serviceOrganizationSnapshots.get(tenantId) === entry) this.serviceOrganizationSnapshots.delete(tenantId);
+    });
+    return value;
+  }
+
   /** Compatibility view for modules using units and members over the core node model. */
   async tenantOrganizationSnapshot(tenantId: string): Promise<unknown> {
     return this.withTenantCoreDatabase(tenantId, async (pool) => {
@@ -907,7 +934,11 @@ export class PlatformIdentityService implements OnModuleDestroy {
                  e.id AS "resolvedEmployeeId", ${profileColumns}
           FROM core_schema.organization_node_assignments a
           JOIN core_schema.users u ON u.id = a.user_id
-          LEFT JOIN core_schema.employees e ON (e.id = a.employee_id OR (a.employee_id IS NULL AND e.user_id = a.user_id AND e.deleted_at IS NULL))
+          -- Hai nhánh loại trừ nhau (có employee_id hay không) tách thành hai phép nối có chỉ mục: một phép nối có OR buộc
+          -- Postgres so từng phân công với mọi nhân sự (phân công × nhân sự phép so).
+          LEFT JOIN core_schema.employees e_by_id ON e_by_id.id = a.employee_id
+          LEFT JOIN core_schema.employees e_by_user ON a.employee_id IS NULL AND e_by_user.user_id = a.user_id AND e_by_user.deleted_at IS NULL
+          CROSS JOIN LATERAL (SELECT COALESCE(e_by_id.id, e_by_user.id) AS id) e
           ${profileJoin}
           WHERE a.deleted_at IS NULL AND a.status = 'active' AND u.status = 'active' AND u.is_active = true
         `),
@@ -2930,8 +2961,9 @@ export class PlatformIdentityService implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    const authorizationPools = [...this.tenantAuthorizationPools.values()];
+    const authorizationPools = [...this.tenantAuthorizationPools.values(), ...this.tenantCorePools.values()];
     this.tenantAuthorizationPools.clear();
+    this.tenantCorePools.clear();
     await Promise.all(authorizationPools.map(({ pool }) => pool.end()));
     await this.pool.end();
   }
@@ -3324,6 +3356,18 @@ export class PlatformIdentityService implements OnModuleDestroy {
     return operation(entry.pool);
   }
 
+  private readonly tenantCorePools = new Map<
+    string,
+    { readonly pool: ReturnType<typeof createPostgresPool>; readonly version: string }
+  >();
+
+  /**
+   * Chạy `operation` trên pool giữ lâu của tenant cho thao tác quản trị và lời gọi nội bộ (sơ đồ tổ chức, chuỗi quản lý,
+   * danh bạ tên...). Trước đây mỗi lần gọi mở rồi đóng một pool mới: mỗi request nội bộ tốn một kết nối TCP + xác thực mới
+   * tới DB tenant, và tiến trình Postgres mới chưa có bộ nhớ đệm catalog nên lập kế hoạch truy vấn chậm gấp nhiều lần.
+   * Vẫn hỏi DB platform ở mỗi lần gọi (tenant còn hoạt động, DB còn hoạt động) như cũ; đổi `config_version` thì dựng pool
+   * mới và đóng pool cũ. Kết nối rảnh tự đóng sau 30 giây. Xóa tenant dùng `DROP DATABASE … WITH (FORCE)` nên không bị chặn.
+   */
   private async withTenantCoreDatabase<T>(
     tenantId: string,
     operation: (pool: ReturnType<typeof createPostgresPool>) => Promise<T>,
@@ -3331,8 +3375,9 @@ export class PlatformIdentityService implements OnModuleDestroy {
     const config = await this.pool.query<{
       secret_ref: string;
       database_name: string;
+      config_version: string | number;
     }>(
-      `SELECT d.secret_ref, d.database_name FROM tenancy_schema.tenant_db_configs d
+      `SELECT d.secret_ref, d.database_name, d.config_version FROM tenancy_schema.tenant_db_configs d
         JOIN tenancy_schema.tenants t ON t.id=d.tenant_id AND t.status='active'
         WHERE d.tenant_id = $1 AND d.status = 'active' LIMIT 1`,
       [tenantId],
@@ -3340,19 +3385,27 @@ export class PlatformIdentityService implements OnModuleDestroy {
     const database = config.rows[0];
     if (!database)
       throw new NotFoundException('Tenant chưa có database đang hoạt động.');
-    const pool = createPostgresPool(
-      this.tenantConnectionString(database.secret_ref, database.database_name),
-      {
-        max: 2,
-        application_name: 'enterprise-platform:tenant-user-management',
-      },
-    );
-    try {
-      await this.ensureTenantCoreMigrations(pool, tenantId);
-      return await operation(pool);
-    } finally {
-      await pool.end();
+    const version = `${database.config_version}:${database.database_name}:${database.secret_ref}`;
+    let entry = this.tenantCorePools.get(tenantId);
+    if (!entry || entry.version !== version) {
+      const previous = entry;
+      entry = {
+        version,
+        pool: createPostgresPool(
+          this.tenantConnectionString(database.secret_ref, database.database_name),
+          {
+            max: 4,
+            idleTimeoutMillis: 30_000,
+            connectionTimeoutMillis: 10_000,
+            application_name: 'enterprise-platform:tenant-user-management',
+          },
+        ),
+      };
+      this.tenantCorePools.set(tenantId, entry);
+      if (previous) void previous.pool.end().catch(() => undefined);
     }
+    await this.ensureTenantCoreMigrations(entry.pool, tenantId);
+    return operation(entry.pool);
   }
 
   private async createTenantDatabase(databaseName: string): Promise<void> {

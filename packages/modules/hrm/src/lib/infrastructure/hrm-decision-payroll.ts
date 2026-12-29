@@ -8,6 +8,7 @@
  */
 import type { PoolClient } from 'pg';
 import { type DecisionPayrollAmount, sumDecisionPayrollAmounts } from '../domain/personnel-decision.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 type Db = Pick<PoolClient, 'query'>;
 
@@ -22,8 +23,7 @@ export async function loadDecisionPayrollAmounts(
   employeeIds: readonly string[],
 ): Promise<Map<string, DecisionPayrollAmount>> {
   if (!employeeIds.length) return new Map();
-  const ready = await db.query(`SELECT to_regclass('hrm_schema.personnel_decision_members') IS NOT NULL AS ready`);
-  if (ready.rows[0]?.ready !== true) return new Map();
+  if (!(await schemaReady(db, `SELECT to_regclass('hrm_schema.personnel_decision_members') IS NOT NULL AS ready`))) return new Map();
   const { rows } = await db.query(
     `SELECT m.employee_id, d.id AS decision_id, d.decision_no, d.decision_type, m.amount
        FROM hrm_schema.personnel_decisions d

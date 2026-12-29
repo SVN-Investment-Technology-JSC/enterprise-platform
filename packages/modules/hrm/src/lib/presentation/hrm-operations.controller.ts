@@ -75,6 +75,7 @@ import {
 } from '../infrastructure/hrm-lifecycle.js';
 import { dayKindOf, lockEmployee } from '../infrastructure/hrm-time.js';
 import { yearEndChecklist } from '../infrastructure/hrm-leave-reconcile.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 type HrmRequestKind = ReturnType<typeof normalizeHrmRequestKind>;
 
@@ -1160,7 +1161,7 @@ export class HrmOperationsController {
           : String(row.date).slice(0, 10),
     }));
     // Đơn đã duyệt của các loại tuỳ chỉnh (có thời gian): hiện ở từng ngày nằm trong khoảng, theo múi giờ của tenant.
-    if ((await pool.query(`SELECT to_regclass('hrm_schema.custom_requests') AS t`)).rows[0]?.t) {
+    if (await schemaReady(pool, `SELECT to_regclass('hrm_schema.custom_requests') AS t`)) {
       const custom = await pool.query(
         `SELECT id::text AS reference_id, type_name, from_at, to_at,
                 (from_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AS first_day,

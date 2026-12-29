@@ -1,5 +1,6 @@
 import { CONNECT_CRM_DEFAULT_SETTINGS, normalizePortalPermissions, type ConnectCrmSettings, type ConnectErpCard, type ConnectPortalPermission } from '@enterprise-platform/contracts-connect';
 import { isMissingColumn, isMissingRelation, MESSAGE_COLUMNS, type Db, type MessageRow } from './connect-store.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /**
  * SQL riêng của phần Connect ↔ CRM (W4). Đọc cột mới qua `to_jsonb(...)` để api chạy được trên DB chưa chạy 0071/0076 (coi như chưa gắn CRM, chưa có cài đặt);
@@ -71,15 +72,16 @@ export async function accountsOfCrmCustomers(db: Db, crmCustomerIds: readonly st
 
 /** DB đã chạy migration cần cho thao tác ghi (0071: cột liên kết; 0076: bảng thẻ/khuyến mãi). */
 export async function hasRelation(db: Db, relation: string): Promise<boolean> {
-  return Boolean((await db.query<{ r: string | null }>(`SELECT to_regclass($1)::text AS r`, [relation])).rows[0]?.r);
+  // Nhớ trong tiến trình theo DB (có rồi thì nhớ mãi, chưa có thì hỏi lại sau 30 giây).
+  return schemaReady(db, `SELECT to_regclass($1)::text AS r`, [relation]);
 }
 
 export async function hasConnectColumn(db: Db, table: string, column: string): Promise<boolean> {
-  const result = await db.query<{ ready: boolean }>(
+  return schemaReady(
+    db,
     `SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'connect_schema' AND table_name = $1 AND column_name = $2) AS ready`,
     [table, column],
   );
-  return Boolean(result.rows[0]?.ready);
 }
 
 export async function setAccountCrm(db: Db, accountId: string, link: { crmCustomerId: string | null; crmContactId: string | null; permissions: readonly ConnectPortalPermission[] }): Promise<void> {

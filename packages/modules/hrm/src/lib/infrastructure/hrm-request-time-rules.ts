@@ -2,6 +2,7 @@ import { UnprocessableEntityException } from '@nestjs/common';
 import type { Pool, PoolClient } from 'pg';
 import type { HrmRequestKind } from '@enterprise-platform/contracts-hrm';
 import { requestDateRange } from './hrm-request-month.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 type Queryable = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 
@@ -46,8 +47,7 @@ const dayNumber = (iso: string) => Math.floor(Date.parse(`${iso}T00:00:00Z`) / D
 const display = (iso: string) => iso.split('-').reverse().join('/');
 
 export async function requestTimeRulesReady(db: Queryable): Promise<boolean> {
-  const res = await db.query(`SELECT to_regclass('hrm_schema.request_time_rules') IS NOT NULL AS ok`);
-  return res.rows[0]?.ok === true;
+  return schemaReady(db, `SELECT to_regclass('hrm_schema.request_time_rules') IS NOT NULL AS ok`);
 }
 
 const toRule = (row: Record<string, unknown> | undefined): RequestTimeRule =>

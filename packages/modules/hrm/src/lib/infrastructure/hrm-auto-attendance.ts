@@ -13,6 +13,7 @@ import {
   resolvePolicy,
 } from './hrm-time.js';
 import { resolveRuleDays } from './hrm-work-schedule-resolve.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 /** Nguồn của sự kiện chấm công do hệ thống tự sinh theo ca (cấu hình "Chấm công tự động" đang bật). */
 export const AUTO_ATTENDANCE_SOURCE = 'AUTO';
@@ -33,8 +34,7 @@ type Queryable = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 
 /** Bảng cấu hình (migration 0055) đã có chưa; tenant chưa chạy migration thì không sinh gì và không báo lỗi. */
 export async function autoAttendanceSettingsReady(db: Queryable, _tenant: string): Promise<boolean> {
-  const res = await db.query(`SELECT to_regclass('hrm_schema.auto_attendance_settings') IS NOT NULL AS ok`);
-  return res.rows[0]?.ok === true;
+  return schemaReady(db, `SELECT to_regclass('hrm_schema.auto_attendance_settings') IS NOT NULL AS ok`);
 }
 
 /** Cấu hình chấm công tự động của tenant; chưa lưu lần nào thì là tắt. Gọi sau khi đã kiểm tra bảng tồn tại. */
@@ -55,8 +55,7 @@ export async function loadAutoAttendanceSettings(db: Queryable, tenant: string):
 
 /** Bảng cấu hình theo nhân viên (migration 0066) đã có chưa; chưa có thì chỉ chạy theo cấu hình chung của tenant. */
 export async function autoAttendanceEmployeesReady(db: Queryable): Promise<boolean> {
-  const res = await db.query(`SELECT to_regclass('hrm_schema.auto_attendance_employees') IS NOT NULL AS ok`);
-  return res.rows[0]?.ok === true;
+  return schemaReady(db, `SELECT to_regclass('hrm_schema.auto_attendance_employees') IS NOT NULL AS ok`);
 }
 
 /** Các cấu hình theo nhân viên còn hiệu lực (chưa gỡ) và giao với khoảng ngày đang xét. */

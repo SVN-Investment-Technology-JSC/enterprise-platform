@@ -6,6 +6,7 @@ import type { ConnectDatabases } from './connect-deps.js';
 import { requireUuid } from './connect-messaging.js';
 import type { ConnectStaffService, StaffPrincipal } from './connect-staff.service.js';
 import * as store from './connect-store.js';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 
 const PAGE = 20;
 const MAX_PAGE = 50;
@@ -96,5 +97,5 @@ export class ConnectCallHistory {
 }
 
 async function ready(db: store.Db): Promise<boolean> {
-  return (await db.query<{ ready: boolean }>(`SELECT to_regclass('connect_schema.call_logs') IS NOT NULL AS ready`)).rows[0]?.ready === true;
+  return schemaReady(db, `SELECT to_regclass('connect_schema.call_logs') IS NOT NULL AS ready`);
 }
