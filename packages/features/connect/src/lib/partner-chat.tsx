@@ -13,12 +13,16 @@ import {
 } from '@enterprise-platform/contracts-connect';
 import { UserPlus, Users } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { usePartnerCallStarter } from './call/partner-call';
 import { ConnectApiError, createBackend, partnerFetcher, pushCustomerApiBridge, staffApi } from './connect-api';
 import { ConnectThread } from './connect-thread';
 import { partnerChatHash } from './customer-chat-link';
 import { shownTitle } from './customer-conversation-actions';
 import { CxThemeScope } from './customer-theme';
 import { InviteColleaguesSheet } from './invite-colleagues';
+import { CustomerMeetingRoom } from './meetings/customer-meeting-room';
+import { CustomerMeetingsPage } from './meetings/customer-meetings-page';
 import { NewCustomerGroupSheet } from './new-customer-group';
 import { partnerApi } from './partner-api';
 import { brandInitials, Dialog } from './ui-parts';
@@ -101,7 +105,10 @@ function PartnerThreadBody({ tenantCode, conversationId, onBack, onChanged, onOp
   const [conversation, setConversation] = useState<ConnectConversationView>();
   const [error, setError] = useState<string>();
   const [sheet, setSheet] = useState<'group' | 'invite' | null>(null);
+  // Họp online phía khách (danh sách / phòng họp) mở đè lên khung chat, không rời trang ERP.
+  const [meeting, setMeeting] = useState<{ readonly view: 'list' } | { readonly view: 'room'; readonly id: string } | null>(null);
   const [epoch, setEpoch] = useState(0);
+  const startCall = usePartnerCallStarter(tenantCode);
   const load = useCallback(async () => {
     try {
       const [tenants, page] = await Promise.all([partnerApi.tenants(), backend.conversations()]);
@@ -147,7 +154,20 @@ function PartnerThreadBody({ tenantCode, conversationId, onBack, onChanged, onOp
           onBack();
         }}
         extraMenuItems={extraMenuItems}
+        onCall={startCall ? (mode) => startCall(conversation.id, mode === 'video' ? 'video' : 'audio') : undefined}
+        onMeetings={() => setMeeting({ view: 'list' })}
+        onOpenMeeting={(id) => setMeeting({ view: 'room', id })}
       />
+      {meeting && typeof document !== 'undefined' ? createPortal(
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1200, overflow: 'auto' }} data-partner-meeting={meeting.view}>
+          {meeting.view === 'room' ? (
+            <CustomerMeetingRoom key={meeting.id} meetingId={meeting.id} onLeave={() => setMeeting(null)} />
+          ) : (
+            <CustomerMeetingsPage tenantCode={tenantCode} conversationId={conversation.id} onBack={() => setMeeting(null)} onOpenRoom={(m) => setMeeting({ view: 'room', id: m.id })} />
+          )}
+        </div>,
+        document.body,
+      ) : null}
       {sheet === 'group' ? (
         <NewCustomerGroupSheet
           meName={meName}

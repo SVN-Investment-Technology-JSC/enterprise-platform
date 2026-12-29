@@ -22,6 +22,7 @@ import { HttpMeetingGuestDirectory, MeetingGuestTokens, meetingGuestSecret } fro
 import { CustomerTokens } from '@enterprise-platform/platform-connect/tokens';
 import { HttpConnectDirectory, RealtimeConnect } from './realtime-connect';
 import { RealtimeConnectCallsController } from './realtime-connect-calls.controller';
+import { RealtimeConnectPartnerCallsController } from './realtime-connect-partner-calls.controller';
 import { HttpCoreChatTypingClient, RealtimeCoreChatTyping } from './realtime-core-chat-typing';
 import { RealtimePresence, RedisPresenceStore } from './realtime-presence';
 import { RealtimePresenceController } from './realtime-presence.controller';
@@ -94,6 +95,7 @@ function withConnectPortal(origins: readonly string[]): readonly string[] {
     RealtimeCallsController,
     RealtimeMeetingGuestController,
     RealtimeConnectCallsController,
+    RealtimeConnectPartnerCallsController,
     // Webhook phòng LiveKit (đường nội bộ, kiểm chữ ký): biết chính xác lúc hai bên có tiếng.
     RealtimeLiveKitWebhookController,
   ],

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { CustomerTokens, customerTokenFrom, type CustomerAccessClaims } from '@enterprise-platform/platform-connect/tokens';
-import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_STAFF_SIGNAL_EVENT, CONNECT_TYPING_EVENT, type ConnectSignal, type ConnectTypingSignal } from '@enterprise-platform/contracts-connect';
+import { CONNECT_CUSTOMER_SIGNAL_EVENT, CONNECT_PARTNER_CALL_EVENT, CONNECT_STAFF_SIGNAL_EVENT, CONNECT_TYPING_EVENT, type ConnectPartnerCallSignal, type ConnectSignal, type ConnectTypingSignal } from '@enterprise-platform/contracts-connect';
 import { REALTIME_TENANT_BROADCAST_USER_ID, type RealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import type { ConnectCallAddCheck, ConnectCallDirectory, ConnectCallTarget, ConnectMeetingAccess } from './realtime-call-ports';
 import { readCookie } from './realtime-runtime';
@@ -16,11 +16,24 @@ export const connectCustomerRoom = (tenantId: string, accountId: string): string
 /**
  * Socket NHÂN VIÊN có liên kết tài khoản ERP (là khách của doanh nghiệp khác, docs/connect-tai-khoan-erp.md) vào thêm phòng khách của mình ở các doanh nghiệp đó, để nhận
  * tín hiệu `connect.customer.changed` / `connect.typing` như app khách. Socket đó cũng vào phòng đánh dấu này: sự kiện CUỘC GỌI tới phòng khách bỏ qua các socket này
- * (giao diện ERP chưa nhận cuộc gọi phía khách; tránh chuông lạ ở màn nhân viên).
+ * (màn cuộc gọi nội bộ của ERP nghe `call.*`: không được đổ chuông cuộc gọi phía khách); chúng nhận bản bọc ở {@link connectPartnerCallRoom}.
  */
 export const CONNECT_PARTNER_SOCKETS_ROOM = 'connect:partner-sockets';
 /** Làm mới định kỳ danh sách phòng khách của socket nhân viên (liên kết mới, bị khoá, rời). */
 export const CONNECT_PARTNER_REFRESH_MS = 5 * 60_000;
+
+/**
+ * Phòng CUỘC GỌI phía khách cho socket NHÂN VIÊN có liên kết tài khoản ERP: chỉ socket nhân viên vào (cùng lúc với phòng khách của mình ở doanh nghiệp đó), socket khách
+ * không bao giờ vào. Sự kiện cuộc gọi tới khách được gửi thêm vào đây dưới tên bọc `connect.partner.call`: giao diện cuộc gọi NỘI BỘ của ERP không nghe tên này nên không đổ
+ * chuông lạ; khung phía khách trong ERP nghe và lọc theo mã khách của từng doanh nghiệp.
+ */
+export const connectPartnerCallRoom = (tenantId: string, accountId: string): string => `connect:partner-call:${tenantId}:${accountId}`;
+
+/** Bao thư `connect.partner.call` bọc một sự kiện cuộc gọi gửi tới khách (`tenantId`/`userId` giữ nguyên: doanh nghiệp đó và mã khách). */
+export function partnerCallEnvelope(event: RealtimeEventEnvelope): RealtimeEventEnvelope {
+  const data: ConnectPartnerCallSignal = { type: event.event, data: event.data };
+  return { ...event, event: CONNECT_PARTNER_CALL_EVENT, data };
+}
 
 /** Một phòng khách của nhân viên ở doanh nghiệp khác (đường nội bộ `partner-rooms` của api trả). */
 export interface ConnectPartnerRoomRef {

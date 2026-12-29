@@ -11,7 +11,19 @@ import {
   type CallStartResponse,
   type CallTokenResponse,
 } from '@enterprise-platform/contracts-realtime';
-import { CUSTOMER_CSRF_COOKIE, CUSTOMER_CSRF_HEADER, DEFAULT_CONNECT_CUSTOMER_CALL_PREFS, normalizeConnectCustomerCallPrefs, type ConnectCallCandidates, type ConnectCustomerCallPrefs } from '@enterprise-platform/contracts-connect';
+import {
+  CONNECT_PARTNER_API_ROOT,
+  CUSTOMER_CSRF_COOKIE,
+  CUSTOMER_CSRF_HEADER,
+  DEFAULT_CONNECT_CUSTOMER_CALL_PREFS,
+  connectPartnerCallRestPath,
+  connectPartnerCallRestRoot,
+  normalizeConnectCustomerCallPrefs,
+  type ConnectCallCandidates,
+  type ConnectCustomerCallPrefs,
+  type ConnectPartnerCallAction,
+} from '@enterprise-platform/contracts-connect';
+import { authFetch } from '@enterprise-platform/shared-ui';
 
 /** Cổng REST cuộc gọi của KHÁCH (`/api/connect/v1/calls`, realtime-api). Tách ra để bộ điều khiển thử nghiệm được bằng bản giả. */
 export interface CustomerCallApi {
@@ -136,3 +148,78 @@ export const customerCallApi: CustomerCallApi = {
     }
   },
 };
+
+/**
+ * Bản của CẦU NỐI tài khoản ERP (docs/connect-tai-khoan-erp.md): người dùng ERP gọi/nghe với doanh nghiệp `tenantCode` mình là khách, ngay trong ERP. Cuộc gọi đi
+ * realtime-api `/api/realtime/v1/connect-partner/<mã-dn>/calls/...` bằng phiên ERP (cookie + `x-csrf-token` của `authFetch`); người mời thêm và thiết bị mặc định đi cầu
+ * nối api `partner/<mã-dn>/...`. Cùng hợp đồng phản hồi với bản của khách.
+ */
+export function partnerCallApi(tenantCode: string): CustomerCallApi {
+  const root = connectPartnerCallRestRoot(tenantCode);
+  const path = (callId: string, action: ConnectPartnerCallAction) => connectPartnerCallRestPath(tenantCode, callId, action);
+  const bridge = (rest: string) => `${CONNECT_PARTNER_API_ROOT}/${encodeURIComponent(tenantCode)}/${rest}`;
+  const send = async <T,>(url: string, body: unknown = {}): Promise<T> => {
+    const response = await authFetch(url, { method: 'POST', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (response.status === 401) throw Object.assign(new Error('Phiên đăng nhập đã hết hạn, vui lòng tải lại trang.'), { status: 401 });
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => null)) as { message?: unknown } | null;
+      throw Object.assign(new Error(typeof payload?.message === 'string' ? payload.message : 'Chưa xử lý được cuộc gọi.'), { status: response.status });
+    }
+    return (await response.json()) as T;
+  };
+  return {
+    async config() {
+      try {
+        const response = await authFetch(`${root}/config`, { cache: 'no-store' });
+        return response.ok ? ((await response.json()) as CallConfig) : { enabled: false, maxParticipants: 2 };
+      } catch {
+        return { enabled: false, maxParticipants: 2 };
+      }
+    },
+    start: (conversationId, media) => safe(() => send<CallStartResponse>(root, { conversationId, media })),
+    accept: (callId) => safe(() => send<CallAcceptResponse>(path(callId, 'accept'))),
+    decline: (callId) => safe(() => send<CallDeclineResponse>(path(callId, 'decline'))),
+    end: (callId) => safe(() => send<CallEndResponse>(path(callId, 'end'))),
+    heartbeat: (callId) => safe(() => send<CallAck>(path(callId, 'heartbeat'))),
+    token: (callId) => send<CallTokenResponse>(path(callId, 'token')),
+    async ringing() {
+      try {
+        const response = await authFetch(`${root}/ringing`, { cache: 'no-store' });
+        if (!response.ok) return [];
+        const body = (await response.json()) as { items?: unknown };
+        return Array.isArray(body.items) ? (body.items as CallIncoming[]).filter((item) => item && typeof item === 'object' && item.call && typeof item.call.callId === 'string') : [];
+      } catch {
+        return [];
+      }
+    },
+    add: (callId, people) => safe(() => send<CallAck>(path(callId, 'add'), { userIds: people.userIds ?? [], customerIds: people.customerIds ?? [] })),
+    async candidates(conversationId) {
+      const empty: ConnectCallCandidates = { enabled: false, maxParticipants: 2, staff: [], customers: [] };
+      try {
+        const response = await authFetch(bridge(`chat/conversations/${encodeURIComponent(conversationId)}/call-candidates`), { cache: 'no-store' });
+        if (!response.ok) return empty;
+        const body = (await response.json()) as Partial<ConnectCallCandidates>;
+        return { enabled: body.enabled === true, maxParticipants: Number(body.maxParticipants) || 2, staff: Array.isArray(body.staff) ? body.staff : [], customers: Array.isArray(body.customers) ? body.customers : [] };
+      } catch {
+        return empty;
+      }
+    },
+    async prefs() {
+      try {
+        const response = await authFetch(bridge('me/call-prefs'), { cache: 'no-store' });
+        return response.ok ? normalizeConnectCustomerCallPrefs((await response.json()) as Record<string, unknown>) : DEFAULT_CONNECT_CUSTOMER_CALL_PREFS;
+      } catch {
+        return DEFAULT_CONNECT_CUSTOMER_CALL_PREFS;
+      }
+    },
+    endOnUnload(callId) {
+      try {
+        // `sendBeacon` gửi kèm cookie phiên ERP và Origin; không có `x-csrf-token` nhưng realtime-api không đòi (kiểm Origin như REST cuộc gọi nội bộ).
+        const sent = typeof navigator !== 'undefined' && navigator.sendBeacon?.(path(callId, 'end'), new Blob(['{}'], { type: 'application/json' }));
+        if (!sent) void fetch(path(callId, 'end'), { method: 'POST', credentials: 'include', keepalive: true, headers: { 'content-type': 'application/json' }, body: '{}' });
+      } catch {
+        // Máy chủ cho rời sau thời gian chờ nối lại.
+      }
+    },
+  };
+}

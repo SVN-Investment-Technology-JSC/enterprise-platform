@@ -319,7 +319,9 @@ export function NotificationProvider({ children, client: suppliedClient, toasts 
               // ERP Connect: "đang nhập" của khách/đồng nghiệp (tín hiệu tạm, `sequence` luôn 1: không được vào chuỗi thông báo).
               event.event === 'connect.typing' ||
               // ERP Connect: hội thoại mình là khách ở doanh nghiệp khác có thay đổi (tài khoản ERP làm khách).
-              event.event === 'connect.customer.changed'
+              event.event === 'connect.customer.changed' ||
+              // Cầu nối tài khoản ERP: cuộc gọi phía khách của mình ở doanh nghiệp khác (khung phía khách trong ERP nghe, không đổ chuông nội bộ).
+              event.event === 'connect.partner.call'
             ) {
               publishRealtimeEvent(event);
               return;

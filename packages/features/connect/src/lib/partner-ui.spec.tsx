@@ -186,3 +186,47 @@ describe('Khung chat phía khách mở trong ERP', () => {
     expect(screen.getByText('Mời đồng nghiệp')).toBeTruthy();
   });
 });
+
+describe('Họp online phía khách trong ERP (cầu nối)', () => {
+  it('cấu hình, danh sách họp đi cầu nối partner/<mã-dn>/meetings; vào phòng / nhịp tim đi realtime-api connect-partner/<mã-dn>/calls bằng phiên ERP', async () => {
+    const { customerMeetingsApi } = await import('./meetings/connect-meetings-api');
+    const meetingId = '1b1b1b1b-1b1b-4b1b-8b1b-1b1b1b1b1b1b';
+    const calls = mockFetch((url) => (url.includes('/meetings/config') ? { enabled: true, customerCanCreate: false, maxScheduleDays: 30, defaultMinutes: 60 } : url.includes('/join') ? { ok: false, error: 'not_started', message: 'Chưa bắt đầu' } : { items: [] }));
+    const close = pushCustomerApiBridge('cty-b');
+    try {
+      expect((await customerMeetingsApi.config()).enabled).toBe(true);
+      expect(calls[0].url).toBe('/api/platform/v1/connect/partner/cty-b/meetings/config');
+      await customerMeetingsApi.list(CONV);
+      expect(calls[1].url).toBe(`/api/platform/v1/connect/partner/cty-b/meetings?conversationId=${CONV}`);
+      await customerMeetingsApi.join(meetingId);
+      expect(calls[2]).toMatchObject({ url: `/api/realtime/v1/connect-partner/cty-b/calls/meetings/${meetingId}/join`, method: 'POST' });
+      expect(calls[2].headers.get('x-csrf-token')).toBe('csrf-erp');
+      await customerMeetingsApi.heartbeat('call-1');
+      expect(calls[3].url).toBe('/api/realtime/v1/connect-partner/cty-b/calls/call-1/heartbeat');
+    } finally {
+      close();
+    }
+    // Ngoài cầu nối (cổng khách): đường cũ của khách.
+    await customerMeetingsApi.config();
+    expect(calls.at(-1)?.url).toBe('/api/connect/v1/meetings/config');
+  });
+
+  it('khung chat phía khách: công ty bật họp thì có nút Họp online, mở danh sách họp của hội thoại ngay trong ERP', async () => {
+    const conversation = { id: CONV, kind: 'direct', title: null, isMainChannel: true, peerUserId: 'staff-1', memberIds: ['k1', 'staff-1'], memberCount: 2, myRole: 'member', muted: false, pinnedAt: null, unreadCount: 0, unreadMentionCount: 0, lastMessage: null, lastMessageAt: null, createdAt: '2026-12-29T00:00:00Z', avatarVersion: null, people: [{ id: 'staff-1', type: 'staff', displayName: 'Chị Lan' }, { id: 'k1', type: 'customer', displayName: 'Hồ Thọ' }] };
+    const calls = mockFetch((url) => {
+      if (url.endsWith('/connect/capabilities')) return { portalOrigin: 'https://connect.svndts.com' };
+      if (url.endsWith('/partner/tenants')) return { tenants: [{ tenantCode: 'cty-b', tenantName: 'Công ty B', logoUrl: null, unread: 0, customerId: 'k1' }] };
+      if (url.endsWith('/partner/cty-b/chat/conversations')) return { items: [conversation], unreadTotal: 0 };
+      if (url.includes(`/partner/cty-b/chat/conversations/${CONV}/messages`)) return { conversation, messages: [], hasMore: false, members: [], people: conversation.people, pins: [] };
+      if (url.includes('/partner/cty-b/meetings/config')) return { enabled: true, customerCanCreate: false, maxScheduleDays: 30, defaultMinutes: 60, groupCallsEnabled: true };
+      if (url.includes('/partner/cty-b/meetings')) return { items: [] };
+      if (url.includes('/avatar')) return { status: 404, body: {} };
+      return {};
+    });
+    render(<PartnerChatThread itemId={`p~cty-b~${CONV}`} onBack={() => undefined} onChanged={() => undefined} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Họp online' }));
+    await waitFor(() => expect(calls.some((c) => c.url === `/api/platform/v1/connect/partner/cty-b/meetings?conversationId=${CONV}`)).toBe(true));
+    expect(document.querySelector('[data-partner-meeting="list"]')).toBeTruthy();
+    expect(calls.filter((c) => c.url.startsWith('/api/connect/v1/'))).toEqual([]);
+  });
+});

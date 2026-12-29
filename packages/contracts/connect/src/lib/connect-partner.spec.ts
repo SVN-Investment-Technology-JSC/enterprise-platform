@@ -18,9 +18,9 @@ describe('Tài khoản ERP làm khách: hợp đồng chung', () => {
   });
 
   it('danh sách route của cầu nối: chat, nhóm, mời đồng nghiệp, hồ sơ, thiết bị; không có đăng nhập, tài khoản, danh tính, vùng Cá nhân', () => {
-    for (const ok of ['chat/conversations', 'chat/conversations/abc/messages', 'chat/attachments/uploads', 'chat/saved-messages', 'me', 'me/notifications', 'push/config', 'devices', 'devices/remove', 'colleague-invites', 'colleague-invites/options', 'colleague-requests/mine', 'colleagues', 'groups', 'groups/new-options'])
+    for (const ok of ['chat/conversations', 'chat/conversations/abc/messages', 'chat/attachments/uploads', 'chat/saved-messages', 'me', 'me/notifications', 'push/config', 'devices', 'devices/remove', 'colleague-invites', 'colleague-invites/options', 'colleague-requests/mine', 'colleagues', 'groups', 'groups/new-options', 'meetings', 'meetings/config', 'meetings/0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a', 'meetings/0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a/cancel', 'me/call-prefs'])
       expect(partnerRouteAllowed(ok)).toBe(true);
-    for (const denied of ['', 'account/me', 'account/companies', 'auth/otp/request', 'auth/refresh', 'guest/start', 'identity/tenants', 'pairing/start', 'personal/home', 'sessions', 'upgrade/request', 'portal/cty-b', 'orders', 'meetings', 'chat/../account/me', 'chat//x'])
+    for (const denied of ['', 'account/me', 'account/companies', 'auth/otp/request', 'auth/refresh', 'guest/start', 'identity/tenants', 'pairing/start', 'personal/home', 'sessions', 'upgrade/request', 'portal/cty-b', 'orders', 'meetings/khong-phai-uuid', 'meetings/0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a/session', 'calls', 'me/password', 'chat/../account/me', 'chat//x'])
       expect(partnerRouteAllowed(denied)).toBe(false);
   });
 

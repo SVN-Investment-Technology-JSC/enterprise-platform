@@ -2,7 +2,7 @@ import { CustomerTokens } from '@enterprise-platform/platform-connect/tokens';
 import type { Socket } from 'socket.io';
 import { parseRealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import { RealtimeDeliveryHandler } from './realtime-delivery';
-import { CONNECT_PARTNER_SOCKETS_ROOM, HttpConnectDirectory, RealtimeConnect, connectCustomerRoom, connectDeliveries, parsePartnerRooms } from './realtime-connect';
+import { CONNECT_PARTNER_SOCKETS_ROOM, HttpConnectDirectory, RealtimeConnect, connectCustomerRoom, connectPartnerCallRoom, connectDeliveries, parsePartnerRooms } from './realtime-connect';
 import { RealtimeGateway, RealtimeOriginPolicy, sessionRoom, tenantRoom, userRoom } from './realtime.gateway';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
@@ -234,6 +234,7 @@ describe('ERP Connect: nhân viên là khách của doanh nghiệp khác (tài k
     expect(directory.partnerRooms).toHaveBeenCalledWith(TENANT, STAFF);
     expect(client.join).toHaveBeenCalledWith(connectCustomerRoom(OTHER_TENANT, MY_ACCOUNT_AT_B));
     expect(client.join).toHaveBeenCalledWith(CONNECT_PARTNER_SOCKETS_ROOM);
+    expect(client.join).toHaveBeenCalledWith(connectPartnerCallRoom(OTHER_TENANT, MY_ACCOUNT_AT_B));
     expect(client.join).toHaveBeenCalledWith(tenantRoom(TENANT));
     gateway.handleDisconnect(client);
     const none = build([]);
@@ -258,7 +259,7 @@ describe('ERP Connect: nhân viên là khách của doanh nghiệp khác (tài k
     gateway.handleDisconnect(client);
   });
 
-  it('xin làm mới: rời phòng của doanh nghiệp không còn (bị khoá/thu hồi), giới hạn 5 giây; cuộc gọi phía khách bỏ qua socket nhân viên', async () => {
+  it('xin làm mới: rời phòng của doanh nghiệp không còn (bị khoá/thu hồi), giới hạn 5 giây; cuộc gọi phía khách: bản gốc bỏ qua socket nhân viên, bản bọc tới phòng cuộc gọi riêng', async () => {
     const { gateway, directory, emitted, client } = build([{ tenantId: OTHER_TENANT, tenantCode: 'cty-b', customerId: MY_ACCOUNT_AT_B }]);
     await gateway.handleConnection(client);
     await flush();
@@ -266,9 +267,13 @@ describe('ERP Connect: nhân viên là khách của doanh nghiệp khác (tài k
     expect(await gateway.handlePartnerRefresh(client)).toEqual({ ok: true });
     expect(client.leave).toHaveBeenCalledWith(connectCustomerRoom(OTHER_TENANT, MY_ACCOUNT_AT_B));
     expect(client.leave).toHaveBeenCalledWith(CONNECT_PARTNER_SOCKETS_ROOM);
+    expect(client.leave).toHaveBeenCalledWith(connectPartnerCallRoom(OTHER_TENANT, MY_ACCOUNT_AT_B));
     expect(await gateway.handlePartnerRefresh(client)).toEqual({ ok: false });
-    await gateway.callEmitter().customer({ id: 'e', event: 'call.incoming', version: 1, tenantId: OTHER_TENANT, userId: MY_ACCOUNT_AT_B, sequence: 1, occurredAt: new Date().toISOString(), data: {} } as never);
-    expect(emitted.at(-1)).toMatchObject({ room: connectCustomerRoom(OTHER_TENANT, MY_ACCOUNT_AT_B), except: [CONNECT_PARTNER_SOCKETS_ROOM] });
+    await gateway.callEmitter().customer?.({ id: 'e', event: 'call.incoming', version: 1, tenantId: OTHER_TENANT, userId: MY_ACCOUNT_AT_B, sequence: 1, occurredAt: new Date().toISOString(), data: { call: { callId: 'c-1' } } } as never);
+    const [original, wrapped] = emitted.slice(-2);
+    expect(original).toMatchObject({ room: connectCustomerRoom(OTHER_TENANT, MY_ACCOUNT_AT_B), except: [CONNECT_PARTNER_SOCKETS_ROOM], event: { event: 'call.incoming' } });
+    // Màn cuộc gọi nội bộ của ERP nghe `call.*`: socket nhân viên chỉ nhận tên bọc, chỉ ở phòng cuộc gọi của đúng khách này.
+    expect(wrapped).toMatchObject({ room: connectPartnerCallRoom(OTHER_TENANT, MY_ACCOUNT_AT_B), except: [], event: { event: 'connect.partner.call', tenantId: OTHER_TENANT, data: { type: 'call.incoming', data: { call: { callId: 'c-1' } } } } });
     gateway.handleDisconnect(client);
   });
 

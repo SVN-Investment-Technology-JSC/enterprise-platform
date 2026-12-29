@@ -34,12 +34,19 @@ export function useCustomerCall(): CustomerCallContextValue | null {
  * ở phòng riêng của khách trong tenant cá nhân. `registerSlot=false`: KHÔNG đăng ký nút gọi toàn cục (`call-slot`) để không đè nút gọi của khu doanh nghiệp đang mở
  * cùng trang; khung chat cá nhân gọi thẳng qua `useCustomerCall().controller.start`.
  */
-export function CustomerCallProvider({ me, children, api = customerCallApi, token, registerSlot = true }: {
+/**
+ * `events`: nguồn sự kiện cuộc gọi THAY cho socket khách (cầu nối tài khoản ERP: socket chung của trang ERP nhận bản bọc `connect.partner.call`, đã lọc đúng khách). Có
+ * `events` thì không mở socket khách nào; trả hàm gỡ.
+ */
+export type CustomerCallEvents = (handlers: { readonly incoming: (incoming: CallIncoming) => void; readonly state: (call: CallState) => void }) => () => void;
+
+export function CustomerCallProvider({ me, children, api = customerCallApi, token, registerSlot = true, events }: {
   readonly me?: string;
   readonly children?: ReactNode;
   readonly api?: CustomerCallApi;
   readonly token?: () => string | null | undefined;
   readonly registerSlot?: boolean;
+  readonly events?: CustomerCallEvents;
 }) {
   const controller = useMemo(() => new CustomerCallController({ ...(me ? { me } : {}), api, createRoom: createLiveKitCallRoom, prewarm: prewarmLiveKit }), [me, api]);
   const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
@@ -82,31 +89,43 @@ export function CustomerCallProvider({ me, children, api = customerCallApi, toke
   useEffect(() => {
     if (!enabled) return;
     let socket: Socket | undefined;
+    let off: (() => void) | undefined;
     const data = <T,>(raw: unknown): T | null => {
       const envelope = raw as RealtimeEventEnvelope<T> | null;
       return envelope && typeof envelope === 'object' && 'data' in envelope ? (envelope.data as T) : null;
     };
-    try {
-      // Vùng cá nhân: xác thực socket bằng thẻ cá nhân (`auth.token`), không gửi cookie doanh nghiệp; hàm `auth` lấy thẻ mới mỗi lần nối lại. Doanh nghiệp: cookie `ep_connect` như cũ.
-      socket = token
-        ? io('/', { path: '/realtime/socket.io', transports: ['websocket'], withCredentials: false, auth: (cb: (data: { token: string }) => void) => cb({ token: token() ?? '' }) })
-        : io('/', { path: '/realtime/socket.io', transports: ['websocket'], withCredentials: true });
-      socket.on(CALL_INCOMING_EVENT, (raw: unknown) => {
-        const incoming = data<CallIncoming>(raw);
-        if (incoming?.call) controller.onIncoming(incoming);
+    if (events) {
+      off = events({
+        incoming: (incoming) => {
+          if (incoming?.call) controller.onIncoming(incoming);
+        },
+        state: (call) => {
+          if (call?.callId) controller.applyState(call);
+        },
       });
-      socket.on(CALL_STATE_EVENT, (raw: unknown) => {
-        const call = data<CallState>(raw);
-        if (call?.callId) controller.applyState(call);
-      });
-      // Mã khách của phiên (cần cho cuộc gọi nhóm có nhiều khách): socket khách báo ngay khi vào phòng riêng.
-      socket.on('session.ready', (raw: unknown) => {
-        const info = raw as { userId?: unknown; customer?: unknown } | null;
-        if (info && info.customer === true && typeof info.userId === 'string') controller.setMe(info.userId);
-      });
-      socket.on('connect', () => void controller.pickup());
-    } catch {
-      socket = undefined;
+    } else {
+      try {
+        // Vùng cá nhân: xác thực socket bằng thẻ cá nhân (`auth.token`), không gửi cookie doanh nghiệp; hàm `auth` lấy thẻ mới mỗi lần nối lại. Doanh nghiệp: cookie `ep_connect` như cũ.
+        socket = token
+          ? io('/', { path: '/realtime/socket.io', transports: ['websocket'], withCredentials: false, auth: (cb: (data: { token: string }) => void) => cb({ token: token() ?? '' }) })
+          : io('/', { path: '/realtime/socket.io', transports: ['websocket'], withCredentials: true });
+        socket.on(CALL_INCOMING_EVENT, (raw: unknown) => {
+          const incoming = data<CallIncoming>(raw);
+          if (incoming?.call) controller.onIncoming(incoming);
+        });
+        socket.on(CALL_STATE_EVENT, (raw: unknown) => {
+          const call = data<CallState>(raw);
+          if (call?.callId) controller.applyState(call);
+        });
+        // Mã khách của phiên (cần cho cuộc gọi nhóm có nhiều khách): socket khách báo ngay khi vào phòng riêng.
+        socket.on('session.ready', (raw: unknown) => {
+          const info = raw as { userId?: unknown; customer?: unknown } | null;
+          if (info && info.customer === true && typeof info.userId === 'string') controller.setMe(info.userId);
+        });
+        socket.on('connect', () => void controller.pickup());
+      } catch {
+        socket = undefined;
+      }
     }
     void controller.pickup();
     const onVisible = () => {
@@ -118,9 +137,10 @@ export function CustomerCallProvider({ me, children, api = customerCallApi, toke
     return () => {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('pagehide', onLeave);
+      off?.();
       socket?.disconnect();
     };
-  }, [controller, enabled, token]);
+  }, [controller, enabled, token, events]);
   useEffect(() => () => controller.dispose(), [controller]);
   // Đang gọi mà đóng tab: trình duyệt hỏi lại (lỡ tay).
   useEffect(() => {

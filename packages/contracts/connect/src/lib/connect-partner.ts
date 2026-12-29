@@ -150,7 +150,8 @@ export interface PartnerRoom {
 
 /**
  * Route của KHÁCH dùng được qua cầu nối `/api/platform/v1/connect/partner/<mã-dn>/<đường>` (cùng thân/phản hồi với `/api/connect/v1/<đường>`). Còn lại (đăng nhập,
- * tài khoản, danh tính, ghép máy, vùng Cá nhân, phiên, gọi/họp, đơn hàng) trả 404. Danh sách này là hợp đồng với mobile.
+ * tài khoản, danh tính, ghép máy, vùng Cá nhân, phiên, đơn hàng) trả 404. Gọi và vào phòng họp: realtime-api (`connectPartnerCallRestRoot`). Danh sách này là hợp đồng
+ * với mobile.
  */
 export const CONNECT_PARTNER_ROUTES: readonly RegExp[] = [
   /^chat(\/[A-Za-z0-9._~%-]+)*$/,
@@ -162,6 +163,9 @@ export const CONNECT_PARTNER_ROUTES: readonly RegExp[] = [
   /^colleague-requests(\/mine|\/[0-9a-fA-F-]{36}\/(approve|reject))?$/,
   /^colleagues$/,
   /^groups(\/new-options)?$/,
+  // Họp online phía khách (cấu hình, danh sách, tạo, xem, huỷ) và thiết bị mặc định khi gọi. Vào phòng / gọi: realtime-api `connect-partner/<mã-dn>/calls`.
+  /^meetings(\/config|\/[0-9a-fA-F-]{36}(\/cancel)?)?$/,
+  /^me\/call-prefs$/,
 ];
 
 /** Đường (sau `partner/<mã-dn>/`, không có `?`) có dùng được qua cầu nối không. */

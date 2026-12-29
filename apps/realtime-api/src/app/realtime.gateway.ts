@@ -45,7 +45,7 @@ import { REALTIME_AUTH_CLIENT } from './realtime-tokens';
 import { readCookie } from './realtime-runtime';
 import { RealtimeMetrics } from './realtime-health';
 import { verifiedSocketGuest, verifiedSocketPrincipal } from './realtime-recovery-security';
-import { RealtimeConnect, connectCustomerRoom, staffTypingEnvelope, typingEnvelope, CONNECT_CUSTOMER_REVALIDATE_MS, CONNECT_PARTNER_REFRESH_MS, CONNECT_PARTNER_SOCKETS_ROOM, type ConnectPartnerRoomRef } from './realtime-connect';
+import { RealtimeConnect, connectCustomerRoom, connectPartnerCallRoom, partnerCallEnvelope, staffTypingEnvelope, typingEnvelope, CONNECT_CUSTOMER_REVALIDATE_MS, CONNECT_PARTNER_REFRESH_MS, CONNECT_PARTNER_SOCKETS_ROOM, type ConnectPartnerRoomRef } from './realtime-connect';
 import { guestAsPrincipal, MEETING_GUEST_TTL_MS, MeetingGuestTokens, type MeetingGuest } from './realtime-meeting-guests';
 
 export const REALTIME_SOCKET_PATH = '/realtime/socket.io';
@@ -332,9 +332,14 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     const next = new Set(rooms.map((room) => connectCustomerRoom(room.tenantId, room.customerId)));
     for (const room of previous) {
       const name = connectCustomerRoom(room.tenantId, room.customerId);
-      if (!next.has(name)) await client.leave(name);
+      if (!next.has(name)) {
+        await client.leave(name);
+        await client.leave(connectPartnerCallRoom(room.tenantId, room.customerId));
+      }
     }
     for (const name of next) await client.join(name);
+    // Cuộc gọi phía khách của chính mình ở doanh nghiệp đó: bản bọc `connect.partner.call` (chỉ socket nhân viên vào phòng này).
+    for (const room of rooms) await client.join(connectPartnerCallRoom(room.tenantId, room.customerId));
     if (rooms.length > 0) await client.join(CONNECT_PARTNER_SOCKETS_ROOM);
     else if (previous.length > 0) await client.leave(CONNECT_PARTNER_SOCKETS_ROOM);
     client.data.partnerRooms = rooms;
@@ -753,8 +758,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     return {
       user: (event: RealtimeEventEnvelope) => this.emitUserEvent(event),
       // Khách ERP Connect: chỉ phòng riêng của chính khách (`event.userId` là mã khách).
-      // Socket nhân viên vào phòng khách qua liên kết tài khoản ERP không nhận cuộc gọi phía khách (phòng đánh dấu bị loại).
-      customer: (event: RealtimeEventEnvelope) => this.emitRoomEvent(connectCustomerRoom(event.tenantId, event.userId), event, [CONNECT_PARTNER_SOCKETS_ROOM]),
+      // Socket nhân viên vào phòng khách qua liên kết tài khoản ERP không nhận bản gốc (phòng đánh dấu bị loại: màn cuộc gọi nội bộ không đổ chuông lạ) mà nhận bản bọc
+      // `connect.partner.call` ở phòng cuộc gọi riêng của khách đó (chỉ socket nhân viên của đúng người dùng ERP liên kết với khách này).
+      customer: async (event: RealtimeEventEnvelope) => {
+        await this.emitRoomEvent(connectCustomerRoom(event.tenantId, event.userId), event, [CONNECT_PARTNER_SOCKETS_ROOM]);
+        await this.emitRoomEvent(connectPartnerCallRoom(event.tenantId, event.userId), partnerCallEnvelope(event));
+      },
     };
   }
 

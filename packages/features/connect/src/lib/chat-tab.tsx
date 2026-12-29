@@ -3,6 +3,7 @@
 import { registerChatListSource } from '@enterprise-platform/feature-chat';
 import { useEffect, useState } from 'react';
 import { CONNECT_CHAT_LIST_SOURCE, loadCaps } from './chat-list';
+import { PartnerCallHost } from './call/partner-call';
 import { CrmDashboardDialog } from './crm-dashboard';
 import { openCustomerChat, parseCrmBoardHash } from './customer-chat-link';
 import { CHAT_TAB_CACHE_KEY, partnerApi } from './partner-api';
@@ -78,5 +79,11 @@ export function ConnectChatTabRegistrar() {
     if (!allowed) return undefined;
     return registerChatListSource(CONNECT_CHAT_LIST_SOURCE);
   }, [allowed]);
-  return allowed ? <CrmBoardHashHost /> : null;
+  return allowed ? (
+    <>
+      <CrmBoardHashHost />
+      {/* Cuộc gọi phía khách khi mình là khách của doanh nghiệp khác bằng tài khoản ERP (chuông ngay cả khi chưa mở khung chat). */}
+      <PartnerCallHost />
+    </>
+  ) : null;
 }
