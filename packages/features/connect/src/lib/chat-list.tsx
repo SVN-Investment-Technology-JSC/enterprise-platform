@@ -5,7 +5,7 @@ import './call/staff-calls';
 
 import { chatBackButtonClass, ConversationMenu, isMutedNow, openChat, useChatInfoNarrow, UserAvatar, type ChatListActions, type ChatListItem, type ChatListSource, type MenuItemSpec } from '@enterprise-platform/feature-chat';
 import type { ChatPinnedMessageView } from '@enterprise-platform/contracts-chat';
-import { CONNECT_CUSTOMER_SIGNAL_EVENT, inboxState, parsePartnerItemId, partnerItemId, type ConnectInboxCounts, type ConnectLabel, type ConnectStaffCapabilities, type PartnerConversation, type StaffConversation } from '@enterprise-platform/contracts-connect';
+import { CONNECT_CUSTOMER_SIGNAL_EVENT, inboxState, parsePartnerItemId, partnerItemId, type ConnectInboxCounts, type ConnectSignal, type ConnectLabel, type ConnectStaffCapabilities, type PartnerConversation, type StaffConversation } from '@enterprise-platform/contracts-connect';
 import { subscribeRealtime, toast } from '@enterprise-platform/shared-ui';
 import { ArrowLeft, Bell, BellOff, Check, Info, Link2, MoreHorizontal, Phone, Plus, Presentation, RotateCcw, Search, Star, UserRoundPlus, Video } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
@@ -22,6 +22,7 @@ import { inboxQuery, setCustomerFilter, useCustomerFilter, visibleCustomerFilter
 import { openCustomerChat, takeCustomerFocus } from './customer-chat-link';
 import { ConnectIcon } from './connect-icon';
 import { PresenceBadge, presenceOf, presenceText, useConnectPresence } from './connect-presence';
+import { applyCustomerListBumps, bumpCustomerListItem, onCustomerListBump, type CustomerListBump } from './list-bump';
 import { ConnectLogsDialog } from './moderation';
 import { PromotionComposerDialog } from './promotions';
 import { QuickInviteDialog } from './quick-invite';
@@ -180,11 +181,30 @@ export function ConnectChatListLoader({ onItems, onView, version, meId }: {
   const filter = useCustomerFilter();
   /** Danh sách gần nhất của từng phía: tín hiệu của một phía chỉ tải lại phía đó (tín hiệu khách của công ty mình tới rất dày, không kéo theo các doanh nghiệp khác). */
   const last = useRef<{ staff: { items: readonly StaffConversation[]; view: readonly StaffConversation[] | null | undefined } | null; partner: readonly PartnerConversation[] | null }>({ staff: null, partner: null });
+  /** Dòng vừa gửi/vừa có tin, đẩy lên đầu ngay (`bumpCustomerListItem`), giữ tới lần tải lại BẮT ĐẦU sau lúc đẩy (`created`). */
+  const bumps = useRef(new Map<string, CustomerListBump & { readonly created: number }>());
+  const capsRef = useRef<ConnectStaffCapabilities | undefined>(undefined);
+  /** Dựng lại danh sách từ dữ liệu đã tải + các lần đẩy (không gọi API). */
+  const emit = useCallback(() => {
+    const caps = capsRef.current;
+    const item = (c: StaffConversation, canManageGroups: boolean) => toChatListItem(isViewing(c.id) ? { ...c, unreadCount: 0, unreadMentionCount: 0 } : c, meId, canManageGroups);
+    const staffNow = last.current.staff ?? { items: [], view: null };
+    const partnerItems = (last.current.partner ?? []).map((c) => {
+      const row = partnerChatListItem(c);
+      return isViewing(row.id) ? { ...row, unreadCount: 0, mentionCount: 0 } : row;
+    });
+    const bumped = (rows: readonly ChatListItem[]) => applyCustomerListBumps(rows, bumps.current);
+    // Hội thoại đang mở trước mắt (khung đang hiện ở đâu đó trên trang) sắp được đánh dấu đã đọc: không bật số đỏ / không báo tin mới cho nó.
+    onItems(bumped([...staffNow.items.map((c) => item(c, Boolean(caps?.canManageGroups))), ...partnerItems]));
+    if (filter !== 'mine' && staffNow.view !== undefined) onView?.(staffNow.view ? bumped([...staffNow.view.map((c) => item(c, Boolean(caps?.canManageGroups))), ...(filter === 'all' ? partnerItems : [])]) : null);
+    else if (filter === 'mine') onView?.(null);
+  }, [filter, meId, onItems, onView]);
   const load = useCallback(async (scope: 'all' | 'staff' | 'partner' = 'all') => {
     const mine = ++seq.current;
-    const item = (c: StaffConversation, canManageGroups: boolean) => toChatListItem(isViewing(c.id) ? { ...c, unreadCount: 0, unreadMentionCount: 0 } : c, meId, canManageGroups);
+    const started = Date.now();
     try {
       const caps = await loadCaps().catch(() => undefined);
+      capsRef.current = caps;
       const staffSide = Boolean(caps?.canChat);
       // Hội thoại mình là KHÁCH ở doanh nghiệp khác (tài khoản ERP): lẫn trong danh sách "Của tôi" và "Tất cả"; lỗi thì như chưa có.
       const loadStaff = scope !== 'partner' || !last.current.staff;
@@ -197,28 +217,39 @@ export function ConnectChatListLoader({ onItems, onView, version, meId }: {
       if (mine !== seq.current) return;
       if (result) last.current.staff = { items: result.items, view: view === undefined ? undefined : (view?.items ?? null) };
       if (loadPartner) last.current.partner = partner?.items ?? [];
-      const staffNow = last.current.staff ?? { items: [], view: null };
-      const partnerItems = (last.current.partner ?? []).map((c) => {
-        const row = partnerChatListItem(c);
-        return isViewing(row.id) ? { ...row, unreadCount: 0, mentionCount: 0 } : row;
-      });
-      // Hội thoại đang mở trước mắt (khung đang hiện ở đâu đó trên trang) sắp được đánh dấu đã đọc: không bật số đỏ / không báo tin mới cho nó.
-      onItems([...staffNow.items.map((c) => item(c, Boolean(caps?.canManageGroups))), ...partnerItems]);
-      if (filter !== 'mine' && staffNow.view !== undefined) onView?.(staffNow.view ? [...staffNow.view.map((c) => item(c, Boolean(caps?.canManageGroups))), ...(filter === 'all' ? partnerItems : [])] : null);
-      else if (filter === 'mine') onView?.(null);
+      // Máy chủ đã có dữ liệu sau lúc đẩy: bỏ lần đẩy của phía vừa tải (phía kia giữ tới lần tải của nó).
+      for (const [id, bump] of bumps.current) {
+        const partnerRow = parsePartnerItemId(id) !== null;
+        if (bump.created <= started && (partnerRow ? loadPartner : loadStaff)) bumps.current.delete(id);
+      }
+      emit();
     } catch {
       /* giữ danh sách cũ */
     }
-  }, [filter, meId, onItems, onView]);
+  }, [emit, filter]);
   useEffect(() => {
     void load('all');
   }, [load, version]);
+  // Mình vừa gửi (khung chat báo) hoặc vừa có tin tới (tín hiệu realtime): đẩy dòng lên đầu ngay, như danh sách chat nội bộ.
+  useEffect(() => onCustomerListBump((bump) => {
+    bumps.current.set(bump.id, { ...bump, created: Date.now() });
+    emit();
+  }), [emit]);
+
   useEffect(() => {
     const timers: Partial<Record<'staff' | 'partner', ReturnType<typeof setTimeout>>> = {};
     const off = subscribeRealtime((event) => {
       // `connect.customer.changed`: tín hiệu phía khách của doanh nghiệp khác (socket chung đã vào phòng khách của mình ở đó).
       const scope = event.event === 'connect.staff.changed' ? 'staff' : event.event === CONNECT_CUSTOMER_SIGNAL_EVENT ? 'partner' : null;
       if (!scope) return;
+      // Có tin mới ở một cuộc đang có trong danh sách: dòng đó lên đầu ngay, dòng phụ thật tới cùng lần tải lại.
+      const signal = (event as { data?: Partial<ConnectSignal> }).data;
+      if (signal?.change === 'message' && typeof signal.conversationId === 'string') {
+        const id = signal.conversationId;
+        if (scope === 'staff' && (last.current.staff?.items.some((c) => c.id === id) || last.current.staff?.view?.some((c) => c.id === id))) bumpCustomerListItem(id);
+        const row = scope === 'partner' ? last.current.partner?.find((c) => c.id === id) : undefined;
+        if (row) bumpCustomerListItem(partnerItemId(row.tenantCode, row.id));
+      }
       const pending = timers[scope];
       if (pending) clearTimeout(pending);
       // Tín hiệu đi tới mọi nhân viên của công ty: lệch nhịp ngẫu nhiên để không cùng gọi API một lúc.

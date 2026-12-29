@@ -33,6 +33,8 @@ import {
   type SearchPage,
 } from '@enterprise-platform/feature-chat';
 import { Bell, BellOff, CalendarDays, Check, Lock, MessageCircle, Mic, MoreHorizontal, PanelRight, Phone, Presentation, Search, Square, Video } from 'lucide-react';
+import { sentPreview } from './list-bump';
+import { useStickToBottom } from './stick-to-bottom';
 import { ConnectIcon } from './connect-icon';
 import { HEADER_MORE_LABEL, useHeaderMenu, useTightFrame } from './header-more';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -138,6 +140,8 @@ interface Props {
   readonly onOpenMeeting?: (meetingId: string) => void;
   /** Danh sách cần tải lại (đã đọc, đổi tuỳ chọn, gửi tin...). */
   readonly onChanged?: () => void;
+  /** Mình vừa gửi một tin (dòng phụ tạm "Bạn: …"): nơi nhúng đẩy cuộc này lên đầu danh sách ngay (khung phía khách trong ERP). */
+  readonly onSent?: (preview: string) => void;
   /** Khách rời nhóm hoặc xoá hội thoại: nơi dùng đóng hội thoại này. */
   readonly onLeft?: () => void;
   /** Mở hội thoại tại một tin (từ "Tin nhắn đã lưu" / kết quả tìm): tải xong thì cuộn tới và làm nổi tin đó. */
@@ -293,7 +297,7 @@ function useNarrowWindow(): boolean {
  * dán/kéo thả ảnh, ô soạn tự giãn), thanh tin ghim, ô tìm, màn xem ảnh, cột "Thông tin hội thoại" (ChatInfo*). Dữ liệu đi qua `ConnectBackend`
  * của khách nên không gọi API chat nội bộ. Nội dung tin luôn hiện bằng text (React tự escape).
  */
-export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onMeetings, onOpenMeeting, onChanged, onLeft, focusMessageId, onOpenSaved, onOpenErpPath, portalPermissions, personalCalls, extraMenuItems }: Props) {
+export function ConnectThread({ backend, conversation, meId, tenantName, forwardTargets, onBack, onCall, onMeetings, onOpenMeeting, onChanged, onSent, onLeft, focusMessageId, onOpenSaved, onOpenErpPath, portalPermissions, personalCalls, extraMenuItems }: Props) {
   const conversationId = conversation.id;
   const [meetingConfig, setMeetingConfig] = useState<ConnectMeetingConfig | null>(null);
   // Vùng cá nhân không có `meetings/config` của doanh nghiệp (thẻ cá nhân không vào được route đó); nút gọi bật theo khe `onCall` do khu Cá nhân truyền vào.
@@ -330,6 +334,15 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   const composer = useRef<ComposerHandle>(null);
   const atBottom = useRef(true);
   const prepend = useRef<{ height: number; top: number } | null>(null);
+  // Ảnh tải xong, khung soạn cao lên, khung nhúng đổi cỡ: đang ở cuối thì giữ tin mới nhất trong tầm nhìn.
+  const stick = useStickToBottom(scroller, atBottom);
+  /** Mình vừa bấm gửi: xuống cuối ngay (khung phía khách chưa có bong bóng "đang gửi", tin hiện khi máy chủ nhận), giữ ở cuối khi tin tới. */
+  const toBottom = useCallback(() => {
+    atBottom.current = true;
+    const element = scroller.current;
+    if (element) element.scrollTop = element.scrollHeight;
+    setUnseenBelow(false);
+  }, []);
   const lastSeenId = useRef('');
   // Tin cuối đã "đánh dấu đã đọc": chỉ gọi lại khi có tin mới hoặc đổi hội thoại (tải lại do sự kiện realtime không được tự gọi lại, tránh vòng lặp).
   const markedRead = useRef('');
@@ -550,6 +563,8 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
 
   const jumpTo = useCallback(
     async (messageId: string, attachmentId?: string | null) => {
+      // Đang nhảy tới tin cũ: tạm không tự kéo về cuối (ảnh của trang tin cũ tải xong không giật về đáy).
+      stick.hold();
       if (flashMessage(scroller.current, messageId, attachmentId)) return;
       let more = hasMore;
       for (let page = 0; page < MAX_JUMP_PAGES && more; page += 1) {
@@ -560,7 +575,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       if (!flashMessage(scroller.current, messageId, attachmentId)) throw new Error('Không mở được tin nhắn này (tin đã thu hồi hoặc quá cũ).');
     },
-    [hasMore, loadOlder],
+    [hasMore, loadOlder, stick],
   );
   const showOriginal = useCallback(
     (messageId: string, attachmentId?: string) => void jumpTo(messageId, attachmentId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.')),
@@ -591,6 +606,8 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     async (file) => {
       const id = await backend.upload(conversationId, file);
       await backend.send(conversationId, { body: '', attachmentIds: [id], clientId: crypto.randomUUID() });
+      atBottom.current = true;
+      onSent?.(sentPreview({ attachments: [id] }));
       await load();
       onChanged?.();
     },
@@ -598,6 +615,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
   );
 
   const submit = async (value: ComposerSubmit) => {
+    toBottom();
     await backend.send(conversationId, {
       body: value.body,
       ...(isGroup && value.mentions.length > 0 ? { mentions: value.mentions } : {}),
@@ -609,6 +627,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     setReplyTo(null);
     setReplyAttachment(null);
     atBottom.current = true;
+    onSent?.(sentPreview(value));
     await load();
     onChanged?.();
   };
@@ -940,6 +959,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
             conversationId={conversationId}
             onSent={() => {
               atBottom.current = true;
+              onSent?.(sentPreview({ attachments: [null] }));
               void load();
               onChanged?.();
             }}
@@ -985,6 +1005,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
               if (typing && backend.kind === 'customer') sendCustomerTyping(conversationId);
             }}
             onSendSticker={async (stickerId, reply, attachmentId) => {
+              toBottom();
               await backend.send(conversationId, {
                 body: '',
                 sticker: stickerId,
@@ -995,12 +1016,15 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
               setReplyTo(null);
               setReplyAttachment(null);
               atBottom.current = true;
+              onSent?.(sentPreview({ sticker: stickerId }));
               await load();
               onChanged?.();
             }}
             onSendLocation={async (location) => {
+              toBottom();
               await backend.send(conversationId, { body: '', location: { lat: location.lat, lng: location.lng, accuracy: location.accuracy ?? null, label: location.label ?? null }, clientId: crypto.randomUUID() });
               atBottom.current = true;
+              onSent?.(sentPreview({ location }));
               await load();
               onChanged?.();
             }}

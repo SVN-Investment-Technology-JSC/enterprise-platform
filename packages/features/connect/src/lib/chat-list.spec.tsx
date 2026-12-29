@@ -166,6 +166,36 @@ describe('Connect trong danh sách chat nội bộ', () => {
     }
   });
 
+  it('Loader: vừa gửi (khung chat báo) hoặc vừa có tin tới (tín hiệu realtime) thì cuộc đó lên đầu ngay, không chờ tải lại; tải lại sau đó lấy lại dữ liệu máy chủ', async () => {
+    const { bumpCustomerListItem } = jest.requireActual('./list-bump') as typeof import('./list-bump');
+    const at = (items: ReadonlyArray<{ id: string; lastMessageAt: string | null }>, id: string) => Date.parse(items.find((i) => i.id === id)?.lastMessageAt ?? '') || 0;
+    const top = (items: ReadonlyArray<{ id: string; lastMessageAt: string | null }>) => [...items].sort((a, b) => (Date.parse(b.lastMessageAt ?? '') || 0) - (Date.parse(a.lastMessageAt ?? '') || 0))[0]?.id;
+    staffApi.chatList.mockResolvedValue({ items: [conv({ id: 'k1', lastMessageAt: '2026-12-20T01:00:00.000Z' }), conv({ id: 'k2', lastMessageAt: '2026-12-29T08:00:00.000Z' })], unreadTotal: 0 });
+    const onItems = jest.fn();
+    render(<ConnectChatListLoader onItems={onItems} version={0} meId={ME} />);
+    await waitFor(() => expect(onItems).toHaveBeenCalled());
+    await waitFor(() => expect(top(onItems.mock.lastCall?.[0] ?? [])).toBe('k2'));
+    const calls = staffApi.chatList.mock.calls.length;
+    act(() => bumpCustomerListItem('k1', 'Bạn: Dạ em gửi ạ', '2026-12-20T02:00:00.000Z'));
+    const bumped = onItems.mock.lastCall?.[0] as Array<{ id: string; lastMessageAt: string | null; preview: string }>;
+    // Đồng hồ máy có thể lệch: dòng vừa gửi vẫn lên trên dòng mới nhất của máy chủ.
+    expect(top(bumped)).toBe('k1');
+    expect(at(bumped, 'k1')).toBeGreaterThan(at(bumped, 'k2'));
+    expect(bumped.find((i) => i.id === 'k1')?.preview).toBe('Bạn: Dạ em gửi ạ');
+    expect(staffApi.chatList.mock.calls.length).toBe(calls);
+    // Khách nhắn ở cuộc k2 (tín hiệu realtime có mã cuộc): k2 lên đầu ngay, trước cả lần tải lại.
+    act(() => mockRealtime?.({ event: 'connect.staff.changed', data: { conversationId: 'k2', messageId: 'm9', change: 'message', actorType: 'customer', actorId: 'cus-1' } } as never));
+    expect(top(onItems.mock.lastCall?.[0] ?? [])).toBe('k2');
+    // Cuộc không có trong danh sách của mình (tín hiệu tới cả công ty): không thêm dòng nào.
+    act(() => mockRealtime?.({ event: 'connect.staff.changed', data: { conversationId: 'khac', messageId: 'm10', change: 'message', actorType: 'customer', actorId: 'x' } } as never));
+    expect((onItems.mock.lastCall?.[0] as unknown[]).length).toBe(2);
+    // Tải lại xong: dữ liệu máy chủ thay cho lần đẩy.
+    staffApi.chatList.mockResolvedValue({ items: [conv({ id: 'k1', lastMessageAt: '2026-12-29T09:00:00.000Z' }), conv({ id: 'k2', lastMessageAt: '2026-12-29T09:01:00.000Z' })], unreadTotal: 0 });
+    await waitFor(() => expect(staffApi.chatList.mock.calls.length).toBeGreaterThan(calls), { timeout: 3_000 });
+    await waitFor(() => expect(at(onItems.mock.lastCall?.[0] ?? [], 'k2')).toBe(Date.parse('2026-12-29T09:01:00.000Z')));
+    expect(at(onItems.mock.lastCall?.[0] ?? [], 'k1')).toBe(Date.parse('2026-12-29T09:00:00.000Z'));
+  });
+
   it('nút Mời khách chỉ hiện khi có quyền mời', async () => {
     staffApi.capabilities.mockResolvedValue(caps({ canInvite: false }));
     render(<ConnectInviteButton onOpen={jest.fn()} onChanged={jest.fn()} />);

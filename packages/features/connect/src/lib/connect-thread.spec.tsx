@@ -516,3 +516,50 @@ describe('ConnectThread: đầu khung hẹp gom nút phụ vào "⋯" (đo theo 
     expect(screen.queryByRole('button', { name: 'Thêm thao tác hội thoại' })).toBeNull();
   });
 });
+
+describe('ConnectThread: tin mới nhất luôn hiện như chat nội bộ (cổng khách, khung phía khách trong ERP)', () => {
+  const sized = (element: HTMLElement, size: { scrollHeight: number; clientHeight: number }) => {
+    let top = 0;
+    Object.defineProperty(element, 'scrollHeight', { configurable: true, get: () => size.scrollHeight });
+    Object.defineProperty(element, 'clientHeight', { configurable: true, get: () => size.clientHeight });
+    Object.defineProperty(element, 'scrollTop', { configurable: true, get: () => top, set: (value: number) => { top = value; } });
+    return { top: () => top, scrollTo: (value: number) => { top = value; fireEvent.scroll(element); } };
+  };
+
+  it('gửi tin khi đang đọc tin cũ: kéo xuống cuối, báo nơi nhúng (đẩy cuộc lên đầu danh sách) với dòng phụ "Bạn: …"', async () => {
+    const b = backend();
+    const onSent = jest.fn();
+    view(b, { onSent });
+    const list = await screen.findByRole('log', { name: 'Tin nhắn' });
+    await waitFor(() => expect(b.page).toHaveBeenCalled());
+    const size = { scrollHeight: 1000, clientHeight: 400 };
+    const box = sized(list, size);
+    box.scrollTo(0);
+    b.page.mockResolvedValue({ ...(await b.page.mock.results[0].value), messages: [...(await b.page.mock.results[0].value).messages, msg({ id: 'm6', senderId: 'cus-1', senderType: 'customer', body: 'Xin chào', createdAt: '2026-12-16T09:06:00Z' })] } as never);
+    size.scrollHeight = 1100;
+    const input = screen.getByRole('textbox', { name: 'Nhập tin nhắn' });
+    fireEvent.change(input, { target: { value: 'Xin chào' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(onSent).toHaveBeenCalledWith('Bạn: Xin chào'));
+    await waitFor(() => expect(box.top()).toBe(1100));
+  });
+
+  it('đang ở cuối: ảnh tải xong làm dải tin cao thêm thì kéo lại xuống cuối; đang đọc tin cũ thì đứng yên', async () => {
+    const b = backend();
+    view(b);
+    const list = await screen.findByRole('log', { name: 'Tin nhắn' });
+    await waitFor(() => expect(b.page).toHaveBeenCalled());
+    const size = { scrollHeight: 1000, clientHeight: 400 };
+    const box = sized(list, size);
+    box.scrollTo(600);
+    const img = document.createElement('img');
+    list.appendChild(img);
+    size.scrollHeight = 1300;
+    fireEvent.load(img);
+    expect(box.top()).toBe(1300);
+    box.scrollTo(100);
+    size.scrollHeight = 1600;
+    fireEvent.load(img);
+    expect(box.top()).toBe(100);
+  });
+});

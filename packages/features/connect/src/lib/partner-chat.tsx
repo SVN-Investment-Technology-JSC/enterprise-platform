@@ -5,6 +5,7 @@ import {
   parseConnectInviteInput,
   parsePartnerAcceptHash,
   parsePartnerItemId,
+  partnerItemId,
   type ConnectConversationView,
   type ParsedConnectInvite,
   type PartnerInvitePreview,
@@ -21,6 +22,7 @@ import { partnerChatHash } from './customer-chat-link';
 import { shownTitle } from './customer-conversation-actions';
 import { CxThemeScope } from './customer-theme';
 import { InviteColleaguesSheet } from './invite-colleagues';
+import { bumpCustomerListItem } from './list-bump';
 import { CustomerMeetingRoom } from './meetings/customer-meeting-room';
 import { CustomerMeetingsPage } from './meetings/customer-meetings-page';
 import { NewCustomerGroupSheet } from './new-customer-group';
@@ -149,6 +151,7 @@ function PartnerThreadBody({ tenantCode, conversationId, onBack, onChanged, onOp
         forwardTargets={list.filter((c) => c.id !== conversation.id)}
         onBack={onBack}
         onChanged={changed}
+        onSent={(preview) => bumpCustomerListItem(partnerItemId(tenantCode, conversation.id), preview)}
         onLeft={() => {
           onChanged();
           onBack();

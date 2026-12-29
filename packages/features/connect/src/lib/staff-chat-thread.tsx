@@ -60,6 +60,8 @@ import { ConnectErpCard, ErpCardRow } from './erp-card';
 import { ErpRefButton, ErpRefZone } from './erp-ref-picker';
 import { Avatar, Dialog } from './ui-parts';
 import { retainViewing } from './viewing';
+import { bumpCustomerListItem, sentPreview } from './list-bump';
+import { useStickToBottom } from './stick-to-bottom';
 import { ComposerTriggerZone } from './composer-trigger';
 import mx from './message-actions.module.css';
 import { useConnectMessageMenu, useLongPress } from './message-menu';
@@ -194,6 +196,8 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   // Đang ở cuối dải tin: chỉ khi đó mới tự cuộn theo tin mới và đánh dấu đã đọc (như chat nội bộ).
   const atBottom = useRef(true);
   const prepend = useRef<{ height: number; top: number } | null>(null);
+  // Ảnh tải xong, khung soạn cao lên, khung nhúng đổi cỡ: đang ở cuối thì giữ tin mới nhất trong tầm nhìn.
+  const stick = useStickToBottom(scroller, atBottom);
   const lastSeenId = useRef('');
   const olderLoaded = useRef(false);
   const olderBusy = useRef(false);
@@ -439,6 +443,8 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
     setPending((current) => [...current.filter((item) => item.clientId !== clientId), { clientId, view, request: value, state: 'sending' }]);
     setReplyTo(null);
     setReplyAttachment(null);
+    // Danh sách Khách hàng: cuộc vừa nhắn lên đầu ngay (như chat nội bộ), không chờ tín hiệu realtime.
+    bumpCustomerListItem(conversationId, sentPreview(value));
     try {
       const result = await backend.send(conversationId, {
         body: value.sticker ? '' : value.body,
@@ -451,6 +457,8 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
       });
       await load();
       setPending((current) => current.filter((item) => item.clientId !== clientId));
+      bumpCustomerListItem(conversationId, sentPreview(value));
+      changedRef.current?.();
       reportDropped(result);
     } catch (cause) {
       setPending((current) => current.map((item) => (item.clientId === clientId ? { ...item, state: 'failed' } : item)));
@@ -560,6 +568,8 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   /** Cuộn tới một tin (tải lùi từng trang nếu tin chưa có trên màn hình); không tới được thì ném lỗi để nơi gọi báo. */
   const jumpTo = useCallback(
     async (messageId: string, attachmentId?: string | null) => {
+      // Đang nhảy tới tin cũ: tạm không tự kéo về cuối (ảnh của trang tin cũ tải xong không giật về đáy).
+      stick.hold();
       if (flashMessage(root.current, messageId, attachmentId)) return;
       let more = hasMore;
       for (let page = 0; page < MAX_JUMP_PAGES && more; page += 1) {
@@ -570,7 +580,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       if (!flashMessage(root.current, messageId, attachmentId)) throw new Error('Không mở được tin nhắn này (tin đã thu hồi, quá cũ hoặc trước lúc bạn xoá lịch sử).');
     },
-    [hasMore, loadOlder],
+    [hasMore, loadOlder, stick],
   );
   const jumpOrReport = (messageId: string, attachmentId?: string | null) =>
     void jumpTo(messageId, attachmentId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Không mở được tin nhắn này.'));
@@ -936,7 +946,10 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
           }
           onSendLocation={async (location) => {
             await backend.send(conversationId, { body: '', location: { lat: location.lat, lng: location.lng, accuracy: location.accuracy ?? null, label: location.label ?? null }, clientId: crypto.randomUUID() });
+            atBottom.current = true;
+            bumpCustomerListItem(conversationId, sentPreview({ location }));
             await load();
+            changedRef.current?.();
           }}
           allowLiveLocation={false}
           uploadFile={upload}

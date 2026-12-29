@@ -683,3 +683,88 @@ describe('StaffChatThread: đợt 2 (tin đang gửi, bảng tin nhóm, ảnh nh
     await waitFor(() => expect(b.pin).toHaveBeenCalledWith('m1', false));
   });
 });
+
+describe('StaffChatThread: tin mới nhất luôn hiện như chat nội bộ (khung nhúng của trợ lý, khung hẹp)', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('gửi tin khi đang đọc tin cũ: kéo xuống cuối ngay (bong bóng "đang gửi") và đẩy cuộc lên đầu danh sách Khách hàng', async () => {
+    const { onCustomerListBump } = jest.requireActual('./list-bump') as typeof import('./list-bump');
+    const bumps: Array<{ id: string; preview?: string }> = [];
+    const off = onCustomerListBump((bump) => bumps.push(bump));
+    try {
+      const b = backend();
+      let resolveSend: (value: unknown) => void = () => undefined;
+      b.send.mockImplementation(() => new Promise((resolve) => { resolveSend = resolve as (value: unknown) => void; }));
+      const changed = jest.fn();
+      render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" onChanged={changed} />);
+      await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(2));
+      const list = screen.getByRole('log', { name: 'Tin nhắn' });
+      const box = sizeScroller(list, { scrollHeight: () => list.querySelectorAll('[data-testid="bubble"]').length * 300, clientHeight: 400, scrollTop: 200 });
+      box.scrollTo(0);
+      await act(async () => {
+        fireEvent.click(screen.getByText('submit'));
+      });
+      // Bong bóng đang gửi đã hiện và dải tin đã xuống cuối (3 tin × 300px), chưa chờ máy chủ.
+      expect(screen.getAllByTestId('bubble')).toHaveLength(3);
+      expect(box.top()).toBe(900);
+      expect(bumps).toEqual([{ id: 'c1', at: expect.any(String), preview: 'Bạn: Xin chào' }]);
+      await act(async () => resolveSend({ message: {} }));
+      await waitFor(() => expect(changed).toHaveBeenCalled());
+      expect(bumps.length).toBe(2);
+    } finally {
+      off();
+    }
+  });
+
+  it('đang ở cuối: ảnh tải xong làm dải tin cao thêm thì kéo lại xuống cuối; đang đọc tin cũ thì đứng yên', async () => {
+    const b = backend();
+    const page = await b.page('c1');
+    b.page.mockResolvedValue({ ...page, messages: [...page.messages, { ...msg('m3', 'cus-1', 'customer', '', 3), attachments: [image('a1')] }] } as never);
+    render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
+    await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(3));
+    const list = screen.getByRole('log', { name: 'Tin nhắn' });
+    const box = sizeScroller(list, { scrollHeight: 1000, clientHeight: 400, scrollTop: 600 });
+    box.scrollTo(600);
+    // Ảnh tải xong: cao thêm 300px. Ảnh là <img> trong dải tin (sự kiện `load` không nổi bọt: bắt ở pha capture).
+    const img = document.createElement('img');
+    list.appendChild(img);
+    box.setHeight(1300);
+    fireEvent.load(img);
+    expect(box.top()).toBe(1300);
+    // Cuộn lên đọc tin cũ: ảnh khác tải xong không kéo xuống.
+    box.scrollTo(100);
+    box.setHeight(1600);
+    fireEvent.load(img);
+    expect(box.top()).toBe(100);
+  });
+
+  it('khung tin thấp đi (khung soạn cao lên khi trả lời, dòng "đang nhập", khung nhúng đổi cỡ): đang ở cuối thì vẫn thấy tin cuối', async () => {
+    const callbacks: Array<() => void> = [];
+    const original = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
+      constructor(callback: () => void) {
+        callbacks.push(callback);
+      }
+      observe(): void {
+        /* bỏ qua */
+      }
+      disconnect(): void {
+        /* bỏ qua */
+      }
+    };
+    try {
+      const b = backend();
+      render(<StaffChatThread backend={b} conversationId="c1" meId={ME} title="Anh Nam" />);
+      await waitFor(() => expect(screen.getAllByTestId('bubble')).toHaveLength(2));
+      const list = screen.getByRole('log', { name: 'Tin nhắn' });
+      const size = { scrollHeight: 1000, clientHeight: 400, scrollTop: 600 };
+      const box = sizeScroller(list, size);
+      box.scrollTo(600);
+      size.clientHeight = 300;
+      act(() => callbacks.forEach((cb) => cb()));
+      expect(box.top()).toBe(1000);
+    } finally {
+      (globalThis as { ResizeObserver?: unknown }).ResizeObserver = original;
+    }
+  });
+});
