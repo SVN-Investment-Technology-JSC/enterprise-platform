@@ -13,6 +13,34 @@ import { readCookie } from './realtime-runtime';
  */
 export const connectCustomerRoom = (tenantId: string, accountId: string): string => `connect:customer:${tenantId}:${accountId}`;
 
+/**
+ * Socket NHÂN VIÊN có liên kết tài khoản ERP (là khách của doanh nghiệp khác, docs/connect-tai-khoan-erp.md) vào thêm phòng khách của mình ở các doanh nghiệp đó, để nhận
+ * tín hiệu `connect.customer.changed` / `connect.typing` như app khách. Socket đó cũng vào phòng đánh dấu này: sự kiện CUỘC GỌI tới phòng khách bỏ qua các socket này
+ * (giao diện ERP chưa nhận cuộc gọi phía khách; tránh chuông lạ ở màn nhân viên).
+ */
+export const CONNECT_PARTNER_SOCKETS_ROOM = 'connect:partner-sockets';
+/** Làm mới định kỳ danh sách phòng khách của socket nhân viên (liên kết mới, bị khoá, rời). */
+export const CONNECT_PARTNER_REFRESH_MS = 5 * 60_000;
+
+/** Một phòng khách của nhân viên ở doanh nghiệp khác (đường nội bộ `partner-rooms` của api trả). */
+export interface ConnectPartnerRoomRef {
+  readonly tenantId: string;
+  readonly tenantCode: string;
+  readonly customerId: string;
+}
+
+/** Đọc phản hồi `partner-rooms` của api: bỏ mục sai dạng, tối đa 30 doanh nghiệp. */
+export function parsePartnerRooms(body: unknown): ConnectPartnerRoomRef[] {
+  const rooms = (typeof body === 'object' && body !== null ? (body as { rooms?: unknown }).rooms : null) ?? [];
+  if (!Array.isArray(rooms)) return [];
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  return rooms
+    .map((item) => (typeof item === 'object' && item !== null ? (item as Record<string, unknown>) : {}))
+    .filter((item) => typeof item['tenantId'] === 'string' && uuid.test(item['tenantId']) && typeof item['customerId'] === 'string' && uuid.test(item['customerId']) && typeof item['tenantCode'] === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(item['tenantCode']))
+    .slice(0, 30)
+    .map((item) => ({ tenantId: (item['tenantId'] as string).toLowerCase(), tenantCode: item['tenantCode'] as string, customerId: (item['customerId'] as string).toLowerCase() }));
+}
+
 export const CONNECT_CUSTOMER_REVALIDATE_MS = 60_000;
 const TYPING_MIN_INTERVAL_MS = 2_000;
 const TYPING_CACHE_MS = 30_000;
@@ -129,6 +157,16 @@ export class HttpConnectDirectory implements ConnectCallDirectory {
 
   private url(path: string): string {
     return `${this.baseUrl}/api/platform/internal/v1/connect/${path}`;
+  }
+
+  /** Phòng khách của nhân viên ở các doanh nghiệp khác (liên kết tài khoản ERP). Lỗi/không có: rỗng (không vào thêm phòng nào). */
+  async partnerRooms(tenantId: string, userId: string): Promise<ConnectPartnerRoomRef[]> {
+    try {
+      const response = await this.fetcher(this.url(`partner-rooms/${encodeURIComponent(tenantId)}/${encodeURIComponent(userId)}`), { headers: { 'x-service-token': this.serviceToken }, signal: AbortSignal.timeout(3_000) });
+      return response.ok ? parsePartnerRooms(await response.json().catch(() => null)) : [];
+    } catch {
+      return [];
+    }
   }
 
   async sessionAlive(claims: CustomerAccessClaims): Promise<'alive' | 'dead' | 'unknown'> {
@@ -248,7 +286,7 @@ export class RealtimeConnect {
 
   constructor(
     readonly tokens: CustomerTokens,
-    readonly directory: Pick<HttpConnectDirectory, 'sessionAlive' | 'typingRecipients'> & Partial<Pick<HttpConnectDirectory, 'staffTypingRecipients'>>,
+    readonly directory: Pick<HttpConnectDirectory, 'sessionAlive' | 'typingRecipients'> & Partial<Pick<HttpConnectDirectory, 'staffTypingRecipients' | 'partnerRooms'>>,
     private readonly now: () => number = Date.now,
   ) {}
 

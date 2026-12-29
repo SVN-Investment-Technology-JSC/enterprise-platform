@@ -2,7 +2,7 @@ import { CustomerTokens } from '@enterprise-platform/platform-connect/tokens';
 import type { Socket } from 'socket.io';
 import { parseRealtimeEventEnvelope } from '@enterprise-platform/contracts-realtime';
 import { RealtimeDeliveryHandler } from './realtime-delivery';
-import { HttpConnectDirectory, RealtimeConnect, connectCustomerRoom, connectDeliveries } from './realtime-connect';
+import { CONNECT_PARTNER_SOCKETS_ROOM, HttpConnectDirectory, RealtimeConnect, connectCustomerRoom, connectDeliveries, parsePartnerRooms } from './realtime-connect';
 import { RealtimeGateway, RealtimeOriginPolicy, sessionRoom, tenantRoom, userRoom } from './realtime.gateway';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
@@ -198,6 +198,88 @@ describe('ERP Connect: "đang gõ" của nhân viên', () => {
     (stranger as unknown as { id: string }).id = 'socket-stranger';
     await gateway.handleConnectTyping(stranger, { conversationId: CONV });
     expect(directory.staffTypingRecipients).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ERP Connect: nhân viên là khách của doanh nghiệp khác (tài khoản ERP)', () => {
+  const tokens = new CustomerTokens(SECRET);
+  const CONV = '77777777-7777-4777-8777-777777777777';
+  const MY_ACCOUNT_AT_B = '88888888-8888-4888-8888-888888888888';
+  const STAFF_B = '66666666-6666-4666-8666-666666666666';
+  const staffPrincipal = { kind: 'tenant-user' as const, tenantId: TENANT, tenantSlug: 'cty-a', membershipId: 'm-1', userId: STAFF, sessionId: SESSION, email: 'tho@a.test', displayName: 'Hồ Thọ', roles: [], permissions: [] };
+
+  function build(rooms: unknown[]) {
+    const directory = {
+      sessionAlive: jest.fn().mockResolvedValue('alive'),
+      typingRecipients: jest.fn().mockResolvedValue({ customers: [MY_ACCOUNT_AT_B, BYSTANDER], staffUserIds: [STAFF_B] }),
+      staffTypingRecipients: jest.fn().mockResolvedValue(null),
+      partnerRooms: jest.fn().mockResolvedValue(rooms),
+    };
+    const connect = new RealtimeConnect(tokens, directory);
+    const auth = { authenticate: jest.fn().mockResolvedValue(staffPrincipal) };
+    const presence = { connected: jest.fn().mockResolvedValue(undefined), disconnected: jest.fn().mockResolvedValue(undefined), attach: jest.fn() };
+    const gateway = new RealtimeGateway(auth, new RealtimeOriginPolicy(['https://erp.example.test']), { watch: jest.fn(), unwatch: jest.fn() } as never, undefined, undefined, undefined, undefined, undefined, presence as never, undefined, undefined, connect);
+    gateway.server = { local: { to: jest.fn().mockReturnValue({ emit: jest.fn() }) } } as never;
+    const emitted: Array<{ room: string; event: { data: unknown; event: string; tenantId: string }; except: readonly string[] }> = [];
+    jest.spyOn(gateway, 'emitRoomEvent').mockImplementation(async (room, event, except = []) => void emitted.push({ room, event: event as never, except }));
+    const client = Object.assign(socket({ origin: 'https://erp.example.test', cookie: 'ep_access=staff-token' }), { leave: jest.fn().mockResolvedValue(undefined) });
+    return { gateway, directory, emitted, client };
+  }
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+  it('socket nhân viên vào thêm phòng khách của mình ở doanh nghiệp B (api nội bộ trả) và phòng đánh dấu; không có liên kết thì không vào thêm gì', async () => {
+    const { gateway, directory, client } = build([{ tenantId: OTHER_TENANT, tenantCode: 'cty-b', customerId: MY_ACCOUNT_AT_B }]);
+    await gateway.handleConnection(client);
+    await flush();
+    expect(directory.partnerRooms).toHaveBeenCalledWith(TENANT, STAFF);
+    expect(client.join).toHaveBeenCalledWith(connectCustomerRoom(OTHER_TENANT, MY_ACCOUNT_AT_B));
+    expect(client.join).toHaveBeenCalledWith(CONNECT_PARTNER_SOCKETS_ROOM);
+    expect(client.join).toHaveBeenCalledWith(tenantRoom(TENANT));
+    gateway.handleDisconnect(client);
+    const none = build([]);
+    await none.gateway.handleConnection(none.client);
+    await flush();
+    expect(none.client.join).not.toHaveBeenCalledWith(CONNECT_PARTNER_SOCKETS_ROOM);
+    none.gateway.handleDisconnect(none.client);
+  });
+
+  it('gõ ở phía khách của B: đi đường "đang nhập" của khách bằng tài khoản khách của chính socket; doanh nghiệp không có trong phòng thì không phát', async () => {
+    const { gateway, directory, emitted, client } = build([{ tenantId: OTHER_TENANT, tenantCode: 'cty-b', customerId: MY_ACCOUNT_AT_B }]);
+    await gateway.handleConnection(client);
+    await flush();
+    await gateway.handleConnectTyping(client, { conversationId: CONV, tenantCode: 'cty-c' });
+    expect(directory.typingRecipients).not.toHaveBeenCalled();
+    await gateway.handleConnectTyping(client, { conversationId: CONV, tenantCode: 'cty-b' });
+    expect(directory.typingRecipients).toHaveBeenCalledWith(expect.objectContaining({ tenantId: OTHER_TENANT, accountId: MY_ACCOUNT_AT_B }), CONV);
+    expect(directory.staffTypingRecipients).not.toHaveBeenCalled();
+    expect(emitted.map((e) => e.room).sort()).toEqual([connectCustomerRoom(OTHER_TENANT, BYSTANDER), userRoom(OTHER_TENANT, STAFF_B)].sort());
+    expect(emitted[0].event.data).toMatchObject({ actorType: 'customer', actorId: MY_ACCOUNT_AT_B, conversationId: CONV });
+    expect(emitted.every((e) => e.event.tenantId === OTHER_TENANT)).toBe(true);
+    gateway.handleDisconnect(client);
+  });
+
+  it('xin làm mới: rời phòng của doanh nghiệp không còn (bị khoá/thu hồi), giới hạn 5 giây; cuộc gọi phía khách bỏ qua socket nhân viên', async () => {
+    const { gateway, directory, emitted, client } = build([{ tenantId: OTHER_TENANT, tenantCode: 'cty-b', customerId: MY_ACCOUNT_AT_B }]);
+    await gateway.handleConnection(client);
+    await flush();
+    directory.partnerRooms.mockResolvedValue([]);
+    expect(await gateway.handlePartnerRefresh(client)).toEqual({ ok: true });
+    expect(client.leave).toHaveBeenCalledWith(connectCustomerRoom(OTHER_TENANT, MY_ACCOUNT_AT_B));
+    expect(client.leave).toHaveBeenCalledWith(CONNECT_PARTNER_SOCKETS_ROOM);
+    expect(await gateway.handlePartnerRefresh(client)).toEqual({ ok: false });
+    await gateway.callEmitter().customer({ id: 'e', event: 'call.incoming', version: 1, tenantId: OTHER_TENANT, userId: MY_ACCOUNT_AT_B, sequence: 1, occurredAt: new Date().toISOString(), data: {} } as never);
+    expect(emitted.at(-1)).toMatchObject({ room: connectCustomerRoom(OTHER_TENANT, MY_ACCOUNT_AT_B), except: [CONNECT_PARTNER_SOCKETS_ROOM] });
+    gateway.handleDisconnect(client);
+  });
+
+  it('HttpConnectDirectory.partnerRooms: đường nội bộ có mã dịch vụ, bỏ mục sai dạng; lỗi thì rỗng', async () => {
+    const fetcher = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ rooms: [{ tenantId: OTHER_TENANT, tenantCode: 'cty-b', customerId: MY_ACCOUNT_AT_B }, { tenantId: 'rác', tenantCode: 'x', customerId: ACCOUNT }] }) });
+    const directory = new HttpConnectDirectory('http://api:3333', 'service-token', fetcher);
+    expect(await directory.partnerRooms(TENANT, STAFF)).toEqual([{ tenantId: OTHER_TENANT, tenantCode: 'cty-b', customerId: MY_ACCOUNT_AT_B }]);
+    expect(fetcher).toHaveBeenCalledWith(`http://api:3333/api/platform/internal/v1/connect/partner-rooms/${TENANT}/${STAFF}`, expect.objectContaining({ headers: { 'x-service-token': 'service-token' } }));
+    fetcher.mockRejectedValueOnce(new Error('mạng'));
+    expect(await directory.partnerRooms(TENANT, STAFF)).toEqual([]);
+    expect(parsePartnerRooms({ rooms: 'không phải mảng' })).toEqual([]);
   });
 });
 
