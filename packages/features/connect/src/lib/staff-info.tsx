@@ -347,7 +347,7 @@ export function StaffInfo({ conversation, caps, meId, meName, labels, backend, o
                 {(caps.canManage ? labels : conversation.labels).map((l) => {
                   const on = conversation.labels.some((x) => x.id === l.id);
                   return caps.canManage
-                    ? <button key={l.id} type="button" className={`${ui.tag} ${on ? ui.tagOn : ''}`} style={on ? { color: l.color } : undefined} aria-pressed={on} onClick={() => void act(staffApi.setLabels(conversation.id, on ? conversation.labels.filter((x) => x.id !== l.id).map((x) => x.id) : [...conversation.labels.map((x) => x.id), l.id]))}>{l.name}</button>
+                    ? <button key={l.id} type="button" className={`${ui.tag} ${on ? ui.tagOn : ''}`} style={on ? { borderColor: l.color, color: `color-mix(in srgb, ${l.color} 62%, #000)` } : undefined} aria-pressed={on} onClick={() => void act(staffApi.setLabels(conversation.id, on ? conversation.labels.filter((x) => x.id !== l.id).map((x) => x.id) : [...conversation.labels.map((x) => x.id), l.id]))}>{l.name}</button>
                     : <span key={l.id} className={ui.tag}>{l.name}</span>;
                 })}
               </ChatInfoField>
