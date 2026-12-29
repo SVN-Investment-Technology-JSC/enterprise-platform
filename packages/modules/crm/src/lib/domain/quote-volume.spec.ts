@@ -87,6 +87,22 @@ describe('appendReading', () => {
     expect(breaker.sign).toBe('71, 72');
   });
 
+  it('tiêu đề nhóm không thành nhà máy', () => {
+    const heading = (name: string, ...children: unknown[]) => ({ kind: 'plant', fields: { name }, children });
+    const read = (...devices: unknown[]) =>
+      appendReading(EMPTY_VOLUME, { fields: {}, sections: { devices } } as never).plants.map((plant) => [plant.name, plant.devices.length]);
+    expect(
+      read(
+        heading('PHẦN THIẾT BỊ ĐIỆN NHẤT THỨ', device('Máy cắt')),
+        heading('II. Thí nghiệm thiết bị nhị thứ phía 110kV', device('Rơ le')),
+        heading('Ngăn 271', device('Dao cách ly')),
+      ),
+    ).toEqual([['', 3]]);
+    expect(read(heading('NMĐ Đăk Hòa', device('Máy cắt')), heading('Thiết bị nhị thứ', device('Rơ le')))).toEqual([['NMĐ Đăk Hòa', 2]]);
+    for (const name of ['TBA 110kV Vĩnh Hậu', 'Trạm cắt', 'Phía nhà máy', 'Thí nghiệm nhị thứ TBA 110kV', 'Ngân Sơn'])
+      expect(read(heading(name, device('Máy cắt')))).toEqual([[name, 1]]);
+  });
+
   it('dữ liệu hỏng từ trình duyệt không làm lỗi, số thiết bị có trần', () => {
     expect(appendReading(EMPTY_VOLUME, { fields: null, sections: { devices: [null, 3, { kind: 'plant' }] } } as never)).toEqual(EMPTY_VOLUME);
     expect(appendReading(EMPTY_VOLUME, { fields: {}, sections: {} } as never)).toEqual(EMPTY_VOLUME);

@@ -108,6 +108,12 @@ function toDevice(entry: QuoteVolumeReadingEntry): VolumeDevice | null {
   };
 }
 
+/** Tiêu đề nhóm Trợ lý hay lấy nhầm làm nhà máy: "II. Phần thiết bị điện nhất thứ", "Thí nghiệm nhị thứ phía 110kV", "Ngăn 271". */
+const GROUP_HEADING =
+  /^(?:(?:[a-z]|[ivx]+|\d+) )?(?:(?:phan|cac|thi nghiem|he thong|thiet bi|dien) )*(?:nhat thu|nhi thu)(?: phia)?(?: \d+(?: \d+)? ?kv)?$/;
+/** So chữ có dấu: bỏ dấu thì "Ngân Sơn" thành ngăn lộ. */
+const isGroupHeading = (name: string) => GROUP_HEADING.test(volumeKey(name)) || /^ngăn\s/iu.test(name);
+
 const deviceTotal = (plants: readonly VolumePlant[]): number => plants.reduce((sum, plant) => sum + plant.devices.length, 0);
 
 /** Thêm một phần vừa đọc: thiết bị đứng ngoài nhà máy thuộc nhà máy ở cuối phần trước, nhà máy trùng tên thì gộp. */
@@ -129,7 +135,9 @@ export function appendReading(state: VolumeReadingState, reading: Pick<QuoteVolu
       add([entry]);
       continue;
     }
-    current = clean(entry.fields?.['name']) || current;
+    const name = clean(entry.fields?.['name']);
+    // Tiêu đề nhóm thì thiết bị vẫn thuộc nhà máy đang đọc; chưa có nhà máy nào thì lấy tên dự án lúc gửi.
+    if (name && !isGroupHeading(name)) current = name;
     add(Array.isArray(entry.children) ? entry.children : []);
   }
   return {
