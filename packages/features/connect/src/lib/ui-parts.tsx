@@ -26,10 +26,15 @@ export function initials(name: string): string {
   return picked.map((w) => w[0] ?? '').join('').toUpperCase() || '?';
 }
 
-/** Chữ trên logo doanh nghiệp: tên viết hoa ở cuối (vd. "Công ty CP Năng lượng SAVINA" → "SA"), không thì chữ viết tắt. */
+/**
+ * Chữ trên logo doanh nghiệp: tên viết hoa ở cuối (vd. "Công ty CP Năng lượng SAVINA" → "SA"), không thì chữ đầu của HAI từ cuối ("Công ty CP Nhà máy Thép
+ * Phương Nam" → "PN"): tên công ty thường mở đầu bằng "Công ty…", lấy từ đầu thì logo nào cũng là "C".
+ */
 export function brandInitials(name: string): string {
-  const last = name.trim().split(/\s+/).pop() ?? '';
-  return /^[A-ZĐ]{2,}$/u.test(last) ? last.slice(0, 2) : initials(name);
+  const words = name.trim().split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+/u, '')).filter(Boolean);
+  const last = words[words.length - 1] ?? '';
+  if (/^[A-ZĐ]{2,}$/u.test(last)) return last.slice(0, 2);
+  return words.length > 1 ? words.slice(-2).map((w) => w[0]).join('').toUpperCase() : initials(name);
 }
 
 /**
