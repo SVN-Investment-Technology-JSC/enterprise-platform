@@ -11,6 +11,7 @@ import {
   shouldRecordPoint,
   type StoredLocation,
 } from '@enterprise-platform/platform-chat/location';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 import { MESSAGE_FIELDS, messageCipher, openLocationMeta, openPoint, sealLocationMeta, sealPoint } from '@enterprise-platform/platform-chat/message-crypto';
 import { ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import type { ConnectDatabases } from './connect-deps.js';
@@ -113,10 +114,9 @@ export async function saveLocation(db: store.Db, messageId: string, stored: Stor
   ]);
 }
 
-/** Bảng hành trình (0088) đã có chưa. */
-export async function pointsReady(db: store.Db): Promise<boolean> {
-  const result = await db.query<{ ready: boolean }>(`SELECT to_regclass('connect_schema.location_points') IS NOT NULL AS ready`);
-  return result.rows[0]?.ready === true;
+/** Bảng hành trình (0088) đã có chưa. Nhớ theo DB (`schemaReady`): có rồi thì nhớ mãi, chưa có thì hỏi lại sau ít giây. */
+export function pointsReady(db: store.Db): Promise<boolean> {
+  return schemaReady(db, `SELECT to_regclass('connect_schema.location_points') IS NOT NULL AS ready`);
 }
 
 interface PointRow {

@@ -1,5 +1,6 @@
 import { nextChatReminderOccurrence, type ChatReminderRepeat } from '@enterprise-platform/contracts-chat';
 import type { Pool, PoolClient } from 'pg';
+import { schemaReady } from '@enterprise-platform/adapter-database';
 import { messageCipher } from '@enterprise-platform/platform-chat/message-crypto';
 import { CONNECT_FIELDS } from './connect-crypto.js';
 import { writeNotice } from './connect-events.js';
@@ -37,9 +38,8 @@ export interface ConnectReminderSweepResult {
 }
 
 /** Bảng nhắc hẹn chat với khách (migration core 0087) đã có chưa. Worker gọi trước khi quét để tenant chưa nâng cấp không báo lỗi. */
-export async function connectRemindersReady(pool: Pick<Pool, 'query'>): Promise<boolean> {
-  const result = await pool.query<{ ready: boolean }>(`SELECT to_regclass('connect_schema.reminders') IS NOT NULL AS ready`);
-  return result.rows[0]?.ready === true;
+export function connectRemindersReady(pool: Pick<Pool, 'query'>): Promise<boolean> {
+  return schemaReady(pool, `SELECT to_regclass('connect_schema.reminders') IS NOT NULL AS ready`);
 }
 
 /**
