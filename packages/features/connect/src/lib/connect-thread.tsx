@@ -390,7 +390,7 @@ export function ConnectThread({ backend, conversation, meId, tenantName, forward
     atBottom.current = true;
     void load();
   }, [load]);
-  useConnectRealtime(backend.kind, () => void load(), REFRESH_FALLBACK_MS);
+  useConnectRealtime(backend.kind, () => void load(), REFRESH_FALLBACK_MS, conversationId);
   // "Đang nhập" của người khác trong hội thoại (khách khác trong nhóm); tự tắt sau vài giây không có tín hiệu.
   // Tín hiệu `ConnectTypingSignal`: khách khác (`actorType: 'customer'`) hoặc nhân viên (`'staff'`, có thể không mã/tên khi khách chưa được biết nhân viên đó).
   useCustomerTyping(backend.kind, conversationId, (actor) => {

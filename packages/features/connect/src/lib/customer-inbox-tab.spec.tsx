@@ -5,7 +5,7 @@ import { ConnectChatListLoader, ConnectChatListThread, ConnectCustomerFilterBar,
 import { crmBoardHash, customerChatHash, legacyCustomersTarget, parseCrmBoardHash, requestCustomerFocus, takeCustomerFocus } from './customer-chat-link';
 import { getCustomerFilter, inboxQuery, resetCustomerFilterForTest, setCustomerFilter, visibleCustomerFilters } from './customer-filter';
 
-jest.mock('@enterprise-platform/shared-ui', () => ({ SearchableSelect: () => null, toast: { success: jest.fn(), error: jest.fn() }, subscribeRealtime: () => () => undefined }));
+jest.mock('@enterprise-platform/shared-ui', () => ({ SearchableSelect: () => null, toast: { success: jest.fn(), error: jest.fn() }, subscribeRealtime: () => () => undefined, subscribeRealtimeStatus: () => () => undefined, getRealtimeStatus: () => undefined }));
 jest.mock('@enterprise-platform/feature-chat/connect-call', () => ({ startConnectCall: jest.fn() }));
 jest.mock('qrcode', () => ({ __esModule: true, default: { toDataURL: () => Promise.resolve('data:image/png;base64,AA') } }));
 jest.mock('./staff-chat-thread', () => ({

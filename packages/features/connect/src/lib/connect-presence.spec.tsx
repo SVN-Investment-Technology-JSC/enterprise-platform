@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import type { ConnectPresenceItem } from '@enterprise-platform/contracts-connect';
-import { publishRealtimeEvent } from '@enterprise-platform/shared-ui';
+import { publishRealtimeEvent, publishRealtimeStatus } from '@enterprise-platform/shared-ui';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { pushCustomerApiBridge } from './connect-api';
 import { applyConnectPresenceSignal, PresenceBadge, presenceOf, presenceText, resetConnectPresenceForTest, useConnectPresence } from './connect-presence';
@@ -52,6 +52,39 @@ describe('Trạng thái trực tuyến trong chat với khách (web)', () => {
     expect(calls[0]).toMatch(/^\/api\/platform\/v1\/connect\/chat\/presence\?conversationIds=/);
     expect(calls[0]).toContain(C1);
     expect(calls[0]).toContain(C2);
+  });
+
+  it('mã mới đăng ký chỉ hỏi phần mới (không hỏi lại cả danh sách); socket sống thì không hỏi lại mỗi 60 giây, socket rớt thì có', async () => {
+    jest.useFakeTimers();
+    try {
+      const calls = mockFetch((url) => (url.includes(C1) ? [{ conversationId: C1, participantType: 'customer', participantId: K1, online: true, lastSeenAt: null }] : []));
+      act(() => publishRealtimeStatus(true));
+      const view = render(<Probe kind="staff" ids={[C1]} label="a" />);
+      await act(async () => {
+        jest.advanceTimersByTime(300);
+      });
+      expect(calls).toHaveLength(1);
+      view.rerender(<><Probe kind="staff" ids={[C1]} label="a" /><Probe kind="staff" ids={[C2]} label="b" /></>);
+      await act(async () => {
+        jest.advanceTimersByTime(300);
+      });
+      expect(calls).toHaveLength(2);
+      expect(calls[1]).toContain(C2);
+      expect(calls[1]).not.toContain(C1);
+      expect(screen.getByTestId('a').textContent).toBe('Đang trực tuyến');
+      await act(async () => {
+        jest.advanceTimersByTime(180_000);
+      });
+      expect(calls).toHaveLength(2);
+      act(() => publishRealtimeStatus(false));
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(calls).toHaveLength(3);
+    } finally {
+      act(() => publishRealtimeStatus(false));
+      jest.useRealTimers();
+    }
   });
 
   it('nhân viên nhận tín hiệu connect.presence.changed: cập nhật ngay mọi hội thoại của khách đó', async () => {

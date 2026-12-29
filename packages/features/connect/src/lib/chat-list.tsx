@@ -6,7 +6,7 @@ import './call/staff-calls';
 import { chatBackButtonClass, ConversationAvatar, ConversationMenu, isMutedNow, openChat, useChatInfoNarrow, type ChatListActions, type ChatListItem, type ChatListSource, type MenuItemSpec } from '@enterprise-platform/feature-chat';
 import type { ChatPinnedMessageView } from '@enterprise-platform/contracts-chat';
 import { CONNECT_CUSTOMER_SIGNAL_EVENT, inboxState, parsePartnerItemId, partnerItemId, type ConnectInboxCounts, type ConnectSignal, type ConnectLabel, type ConnectStaffCapabilities, type PartnerConversation, type StaffConversation } from '@enterprise-platform/contracts-connect';
-import { subscribeRealtime, toast } from '@enterprise-platform/shared-ui';
+import { getRealtimeStatus, subscribeRealtime, subscribeRealtimeStatus, toast } from '@enterprise-platform/shared-ui';
 import { ArrowLeft, Bell, BellOff, Check, Info, Link2, MoreHorizontal, Phone, Plus, Presentation, RotateCcw, Search, Star, UserRoundPlus, Video } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useConnectCallHandler } from './call-slot';
@@ -21,7 +21,7 @@ import { staffCrmApi, type ConnectCrmCapabilities } from './crm-api';
 import { inboxQuery, setCustomerFilter, useCustomerFilter, visibleCustomerFilters } from './customer-filter';
 import { openCustomerChat, takeCustomerFocus } from './customer-chat-link';
 import { ConnectIcon } from './connect-icon';
-import { PresenceBadge, presenceOf, presenceText, useConnectPresence } from './connect-presence';
+import { PresenceBadge, presenceOf, presenceText, useConnectPresence, useInView } from './connect-presence';
 import { applyCustomerListBumps, bumpCustomerListItem, onCustomerListBump, type CustomerListBump } from './list-bump';
 import { ConnectLogsDialog } from './moderation';
 import { PromotionComposerDialog } from './promotions';
@@ -37,11 +37,16 @@ import { StaffMeetingDialog } from './meetings/staff-meeting-dialog';
 import { Avatar, Dialog } from './ui-parts';
 import ui from './ui.module.css';
 import { isViewing } from './viewing';
+import { applyStaffSignal, signalAffectsCounts } from './staff-signal';
 import { WorkHub } from './work/work-hub';
 import { useWorkCapabilities } from './work/work-state';
 
 /** Làm mới dự phòng khi socket không nối được (chỉ khi tab đang hiện). */
 const FALLBACK_MS = 60_000;
+/** Socket đang sống: làm mới dự phòng thưa hơn nhiều (tín hiệu realtime đã đủ). */
+const CONNECTED_FALLBACK_MS = 5 * 60_000;
+/** Gom các tín hiệu cần tải lại trong khoảng này thành một lần gọi API. */
+export const RELOAD_BATCH_MS = 1_200;
 
 /** Nhớ cột "Thông tin khách" đang mở hay đóng (qua đổi cuộc, tải lại trang) như chat nội bộ; khoá riêng của Connect. */
 export const CONNECT_INFO_STORAGE_KEY = 'ep-connect:info-panel';
@@ -239,32 +244,72 @@ export function ConnectChatListLoader({ onItems, onView, version, meId }: {
 
   useEffect(() => {
     const timers: Partial<Record<'staff' | 'partner', ReturnType<typeof setTimeout>>> = {};
+    /** Gom mọi tín hiệu trong một nhịp ({@link RELOAD_BATCH_MS}) thành MỘT lần tải mỗi phía; tín hiệu tới thêm trong nhịp không dời lịch. */
+    const schedule = (scope: 'staff' | 'partner') => {
+      if (timers[scope]) return;
+      timers[scope] = setTimeout(() => {
+        timers[scope] = undefined;
+        void load(scope);
+      }, RELOAD_BATCH_MS + Math.floor(Math.random() * 400));
+    };
     const off = subscribeRealtime((event) => {
       // `connect.customer.changed`: tín hiệu phía khách của doanh nghiệp khác (socket chung đã vào phòng khách của mình ở đó).
       const scope = event.event === 'connect.staff.changed' ? 'staff' : event.event === CONNECT_CUSTOMER_SIGNAL_EVENT ? 'partner' : null;
       if (!scope) return;
-      // Có tin mới ở một cuộc đang có trong danh sách: dòng đó lên đầu ngay, dòng phụ thật tới cùng lần tải lại.
       const signal = (event as { data?: Partial<ConnectSignal> }).data;
-      if (signal?.change === 'message' && typeof signal.conversationId === 'string') {
-        const id = signal.conversationId;
-        if (scope === 'staff' && (last.current.staff?.items.some((c) => c.id === id) || last.current.staff?.view?.some((c) => c.id === id))) bumpCustomerListItem(id);
-        const row = scope === 'partner' ? last.current.partner?.find((c) => c.id === id) : undefined;
+      if (scope === 'partner') {
+        // Có tin mới ở một cuộc đang có trong danh sách: dòng đó lên đầu ngay, dòng phụ thật tới cùng lần tải lại.
+        const row = signal?.change === 'message' && typeof signal.conversationId === 'string' ? last.current.partner?.find((c) => c.id === signal.conversationId) : undefined;
         if (row) bumpCustomerListItem(partnerItemId(row.tenantCode, row.id));
+        schedule('partner');
+        return;
       }
-      const pending = timers[scope];
-      if (pending) clearTimeout(pending);
-      // Tín hiệu đi tới mọi nhân viên của công ty: lệch nhịp ngẫu nhiên để không cùng gọi API một lúc.
-      timers[scope] = setTimeout(() => void load(scope), 400 + Math.floor(Math.random() * 900));
+      // Phía công ty mình: tín hiệu kèm mã (chỉ người thấy được hội thoại nhận) và đủ dữ liệu thì sửa dòng tại chỗ, không gọi API.
+      const staff = last.current.staff;
+      if (!staff) {
+        schedule('staff');
+        return;
+      }
+      const items = applyStaffSignal(staff.items, signal, meId, isViewing);
+      const view = staff.view ? applyStaffSignal(staff.view, signal, meId, isViewing) : null;
+      if (items.changed || view?.changed) {
+        last.current.staff = { items: items.items, view: view ? view.items : staff.view };
+        // Dữ liệu tin cuối từ máy chủ mới hơn lần đẩy tạm (vd. "Bạn: …" lúc mình gửi): bỏ lần đẩy để dòng phụ không bị đè.
+        if (signal?.change === 'message' && signal.conversationId) bumps.current.delete(signal.conversationId);
+        emit();
+      } else if (signal?.change === 'message' && signal.conversationId) {
+        // Tin mới thiếu dòng xem trước (tin hệ thống, thẻ cuộc gọi): dòng đang có vẫn lên đầu ngay, dòng phụ thật tới cùng lần tải lại.
+        const id = signal.conversationId;
+        if (staff.items.some((c) => c.id === id) || staff.view?.some((c) => c.id === id)) bumpCustomerListItem(id);
+      }
+      // Dòng có tin mới chưa có ở danh sách (khách mới, cuộc cũ ngoài trang đầu): tải lại. Bộ lọc "Đã xong" không nhận cuộc mới vì có tin.
+      const viewReload = view?.reload === true && (signal?.change !== 'message' || filter === 'all' || filter === 'waiting');
+      if (items.reload || viewReload) schedule('staff');
     });
+    let lastSync = Date.now();
     const poll = setInterval(() => {
-      if (typeof document === 'undefined' || document.visibilityState === 'visible') void load('all');
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      // Socket đang sống: tín hiệu đã đủ, chỉ hỏi lại thưa (phòng lỡ tín hiệu). Socket rớt: giữ 60 giây.
+      if (getRealtimeStatus() === true && Date.now() - lastSync < CONNECTED_FALLBACK_MS) return;
+      lastSync = Date.now();
+      void load('all');
     }, FALLBACK_MS);
+    let was = getRealtimeStatus();
+    const offStatus = subscribeRealtimeStatus((connected) => {
+      // Nối lại sau khi rớt: tải bù một lần.
+      if (connected && was === false) {
+        lastSync = Date.now();
+        void load('all');
+      }
+      was = connected;
+    });
     return () => {
       off();
+      offStatus();
       clearInterval(poll);
       for (const timer of Object.values(timers)) if (timer) clearTimeout(timer);
     };
-  }, [load]);
+  }, [emit, filter, load, meId]);
   return null;
 }
 
@@ -288,9 +333,21 @@ export function ConnectCustomerFilterBar({ version = 0 }: { readonly version?: n
     void staffApi.counts().then(setCounts).catch(() => undefined);
   }, [caps?.canView]);
   useEffect(() => loadCounts(), [loadCounts, version, filter]);
-  useEffect(() => subscribeRealtime((event) => {
-    if (event.event === 'connect.staff.changed') loadCounts();
-  }), [loadCounts]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = subscribeRealtime((event) => {
+      // Chỉ tín hiệu có thể đổi số đếm (đổi phụ trách, thành viên, khách mới...); gom trong một nhịp.
+      if (event.event !== 'connect.staff.changed' || !signalAffectsCounts((event as { data?: Partial<ConnectSignal> }).data) || timer) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        loadCounts();
+      }, RELOAD_BATCH_MS);
+    });
+    return () => {
+      off();
+      if (timer) clearTimeout(timer);
+    };
+  }, [loadCounts]);
   const filters = useMemo(() => visibleCustomerFilters(caps), [caps]);
   // Mất quyền xem hộp thư (hoặc chưa biết quyền) mà đang ở bộ lọc không còn thấy: về "Của tôi".
   useEffect(() => {
@@ -973,10 +1030,17 @@ const NO_IDS: readonly string[] = [];
 function DirectRowAvatar({ item, size }: { readonly item: ChatListItem; readonly size: number }) {
   const partner = parsePartnerItemId(item.id);
   const conversationId = partner?.conversationId ?? item.id;
-  const map = useConnectPresence(partner ? 'customer' : 'staff', [conversationId], partner?.tenantCode);
+  const ref = useRef<HTMLSpanElement>(null);
+  // Chỉ dòng đang hiện trên màn hình mới hỏi trạng thái (danh sách dài không thành một lần hỏi cả trăm mã).
+  const inView = useInView(ref);
+  const map = useConnectPresence(partner ? 'customer' : 'staff', inView ? [conversationId] : NO_IDS, partner?.tenantCode);
   const view = presenceOf(map.get(conversationId.toLowerCase()));
   // Cùng ảnh chữ, cùng màu (theo mã khách) và cùng chấm trực tuyến như đầu khung chat của hội thoại.
-  return <PresenceBadge view={view}><Avatar seed={item.avatarSeed ?? item.id} name={item.realTitle ?? item.title} size={size} /></PresenceBadge>;
+  return (
+    <span ref={ref} style={{ display: 'inline-flex' }}>
+      <PresenceBadge view={view}><Avatar seed={item.avatarSeed ?? item.id} name={item.realTitle ?? item.title} size={size} /></PresenceBadge>
+    </span>
+  );
 }
 
 const renderRowAvatar = (item: ChatListItem, size: number): ReactNode =>

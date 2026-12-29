@@ -2,8 +2,8 @@
 
 import { CONNECT_PRESENCE_EVENT, CONNECT_PRESENCE_MAX_IDS, type ConnectPresenceItem, type ConnectPresenceResponse, type ConnectPresenceSignal } from '@enterprise-platform/contracts-connect';
 import { lastSeenLabel } from '@enterprise-platform/feature-chat';
-import { authFetch, subscribeRealtime, subscribeRealtimeStatus } from '@enterprise-platform/shared-ui';
-import { useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
+import { authFetch, getRealtimeStatus, subscribeRealtime, subscribeRealtimeStatus } from '@enterprise-platform/shared-ui';
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { CUSTOMER_API_ROOT, STAFF_API_ROOT, currentCustomerApiBridge, customerFetch, partnerFetcher } from './connect-api';
 import styles from './presence.module.css';
 
@@ -13,6 +13,8 @@ import styles from './presence.module.css';
  * tín hiệu `connect.presence.changed` khi khách của mình vào/rời mạng. Máy chủ đã áp cài đặt riêng tư: không có mục = không hiện gì.
  */
 const STAFF_REFRESH_MS = 60_000;
+/** Nhân viên, socket đang sống: hỏi lại toàn bộ thưa hơn (tín hiệu `connect.presence.changed` đã đẩy thay đổi). */
+const STAFF_CONNECTED_REFRESH_MS = 5 * 60_000;
 const CUSTOMER_REFRESH_MS = 30_000;
 const BATCH_DELAY_MS = 250;
 
@@ -28,6 +30,10 @@ interface Store {
   readonly listeners: Set<() => void>;
   timer?: ReturnType<typeof setInterval>;
   pending?: ReturnType<typeof setTimeout>;
+  /** Mã mới đăng ký chờ hỏi (gom các dòng vừa hiện trong một nhịp). */
+  fresh?: Set<string>;
+  /** Lần hỏi lại toàn bộ gần nhất (ms). */
+  lastFull?: number;
   off?: () => void;
 }
 
@@ -59,10 +65,13 @@ function publish(store: Store, next: ReadonlyMap<string, readonly ConnectPresenc
   for (const listener of [...store.listeners]) listener();
 }
 
-async function refresh(store: Store, side: Side): Promise<void> {
-  const ids = [...store.watched.keys()];
+/** Hỏi trạng thái của `only` (vắng = mọi mã đang theo dõi). Hỏi một phần thì gộp vào kết quả cũ; hỏi hết thì thay cả kho. */
+async function refresh(store: Store, side: Side, only?: readonly string[]): Promise<void> {
+  const ids = (only ?? [...store.watched.keys()]).filter((id) => store.watched.has(id));
   if (ids.length === 0) return;
-  const next = new Map<string, ConnectPresenceItem[]>();
+  if (!only) store.lastFull = Date.now();
+  const next = new Map<string, readonly ConnectPresenceItem[]>(only ? store.items : []);
+  for (const id of ids) next.delete(id);
   for (let at = 0; at < ids.length; at += CONNECT_PRESENCE_MAX_IDS) {
     const chunk = ids.slice(at, at + CONNECT_PRESENCE_MAX_IDS);
     try {
@@ -108,8 +117,12 @@ function storeFor(side: Side): Store {
 
 function start(store: Store, side: Side): void {
   const visible = () => typeof document === 'undefined' || document.visibilityState === 'visible';
+  store.lastFull = Date.now();
   store.timer = setInterval(() => {
-    if (visible()) void refresh(store, side);
+    if (!visible()) return;
+    // Nhân viên nhận tín hiệu vào/rời mạng qua socket chung: socket đang sống thì chỉ hỏi lại thưa (phòng lỡ tín hiệu); socket rớt thì 60 giây như cũ.
+    if (side.kind === 'staff' && getRealtimeStatus() === true && Date.now() - (store.lastFull ?? 0) < STAFF_CONNECTED_REFRESH_MS) return;
+    void refresh(store, side);
   }, side.kind === 'staff' ? STAFF_REFRESH_MS : CUSTOMER_REFRESH_MS);
   // Socket chung của trang ERP (nhân viên, và khách qua cầu nối): nối lại thì hỏi lại; nhân viên nhận thêm tín hiệu đẩy.
   if (side.kind === 'staff' || side.bridge) {
@@ -137,6 +150,7 @@ function stop(store: Store): void {
   if (store.pending) clearTimeout(store.pending);
   store.timer = undefined;
   store.pending = undefined;
+  store.fresh = undefined;
   store.off?.();
   store.off = undefined;
   store.items = EMPTY;
@@ -147,11 +161,14 @@ function watch(store: Store, side: Side, ids: readonly string[]): () => void {
   const fresh = ids.filter((id) => !store.watched.has(id));
   if (store.watched.size === 0 && ids.length > 0) start(store, side);
   for (const id of ids) store.watched.set(id, (store.watched.get(id) ?? 0) + 1);
-  if (fresh.length > 0 && !store.pending) {
-    // Gom các nơi đăng ký cùng lúc (mỗi dòng của danh sách) thành một lần hỏi.
-    store.pending = setTimeout(() => {
+  if (fresh.length > 0) {
+    store.fresh = new Set([...(store.fresh ?? []), ...fresh]);
+    // Gom các nơi đăng ký cùng lúc (mỗi dòng vừa hiện trên màn hình) thành một lần hỏi, CHỈ cho các mã mới (mã đã có giữ trạng thái, cập nhật bằng tín hiệu).
+    store.pending ??= setTimeout(() => {
+      const ids = [...(store.fresh ?? [])];
       store.pending = undefined;
-      void refresh(store, side);
+      store.fresh = undefined;
+      void refresh(store, side, ids);
     }, BATCH_DELAY_MS);
   }
   return () => {
@@ -187,6 +204,24 @@ export function useConnectPresence(kind: 'staff' | 'customer', conversationIds: 
   const stableIds = useMemo(() => (idsKey ? idsKey.split(',') : []), [idsKey]);
   useEffect(() => watch(storeFor(side), side, stableIds), [side, stableIds]);
   return items;
+}
+
+/**
+ * Phần tử đang nằm trong vùng nhìn thấy (dòng danh sách đang hiện trên màn hình): chỉ những dòng này mới hỏi trạng thái trực tuyến. Trình duyệt không có
+ * IntersectionObserver: coi như luôn thấy (như cũ).
+ */
+export function useInView(ref: RefObject<Element | null>): boolean {
+  const [inView, setInView] = useState(() => typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) setInView(entry.isIntersecting);
+    }, { rootMargin: '120px 0px' });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [ref]);
+  return inView;
 }
 
 /** Trạng thái của MỘT người (ưu tiên `participantId` nếu có; không có thì người trực tuyến đầu tiên, rồi người hoạt động gần nhất). */

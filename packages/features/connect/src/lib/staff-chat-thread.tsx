@@ -331,7 +331,7 @@ export function StaffChatThread({ backend, conversationId, meId, title, onBack, 
   useConnectRealtime(backend.kind, () => {
     if (shown.current) void load();
     else stale.current = true;
-  }, REFRESH_FALLBACK_MS);
+  }, REFRESH_FALLBACK_MS, conversationId);
 
   const people = useMemo<ChatPerson[]>(() => (data?.people ?? []).map((p) => ({ id: p.id, fullName: p.displayName, email: '', avatarVersion: null })), [data]);
   const byId = useMemo(() => new Map(people.map((p) => [p.id, p])), [people]);

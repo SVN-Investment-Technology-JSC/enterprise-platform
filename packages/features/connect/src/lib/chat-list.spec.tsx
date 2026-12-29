@@ -16,7 +16,10 @@ jest.mock('@enterprise-platform/shared-ui', () => ({
       mockRealtime = undefined;
     };
   },
+  getRealtimeStatus: () => mockRealtimeStatus,
+  subscribeRealtimeStatus: () => () => undefined,
 }));
+let mockRealtimeStatus: boolean | undefined;
 jest.mock('@enterprise-platform/feature-chat/connect-call', () => ({ startConnectCall: jest.fn() }));
 jest.mock('qrcode', () => ({ __esModule: true, default: { toDataURL: () => Promise.resolve('data:image/png;base64,AA') } }));
 jest.mock('./staff-chat-thread', () => ({
@@ -156,8 +159,9 @@ describe('Connect trong danh sách chat nội bộ', () => {
         mockRealtime?.({ event: 'connect.staff.changed' });
       });
       await act(async () => {
-        jest.advanceTimersByTime(1_500);
+        jest.advanceTimersByTime(1_700);
       });
+      // Hai tín hiệu trong một nhịp: MỘT lần tải.
       expect(staffApi.chatList).toHaveBeenCalledTimes(3);
       view.unmount();
       expect(mockRealtime).toBeUndefined();
@@ -194,6 +198,61 @@ describe('Connect trong danh sách chat nội bộ', () => {
     await waitFor(() => expect(staffApi.chatList.mock.calls.length).toBeGreaterThan(calls), { timeout: 3_000 });
     await waitFor(() => expect(at(onItems.mock.lastCall?.[0] ?? [], 'k2')).toBe(Date.parse('2026-12-29T09:01:00.000Z')));
     expect(at(onItems.mock.lastCall?.[0] ?? [], 'k1')).toBe(Date.parse('2026-12-29T09:00:00.000Z'));
+  });
+
+  it('Loader: tín hiệu có dòng xem trước thì sửa dòng tại chỗ (không gọi API); mình đọc ở nơi khác thì về 0; người khác đọc thì thôi; dòng chưa có thì tải lại một lần', async () => {
+    jest.useFakeTimers();
+    try {
+      staffApi.chatList.mockResolvedValue({ items: [conv({ id: 'k1', lastMessageAt: '2026-12-20T01:00:00.000Z' })], unreadTotal: 0 });
+      const onItems = jest.fn();
+      render(<ConnectChatListLoader onItems={onItems} version={0} meId={ME} />);
+      await act(async () => undefined);
+      const calls = staffApi.chatList.mock.calls.length;
+      const row = () => (onItems.mock.lastCall?.[0] as Array<{ id: string; preview: string; unreadCount: number; lastMessageAt: string | null; mentionCount: number }>).find((i) => i.id === 'k1');
+      act(() => mockRealtime?.({ event: 'connect.staff.changed', data: { conversationId: 'k1', messageId: 'm1', change: 'message', actorType: 'customer', actorId: 'cus-1', preview: { excerpt: 'Báo giá giúp em', senderType: 'customer', senderId: 'cus-1', hasAttachments: false, at: '2026-12-29T10:00:00.000Z', mentionsMe: true } } } as never));
+      expect(row()).toMatchObject({ preview: 'Báo giá giúp em', unreadCount: 1, mentionCount: 1, lastMessageAt: '2026-12-29T10:00:00.000Z' });
+      act(() => mockRealtime?.({ event: 'connect.staff.changed', data: { conversationId: 'k1', messageId: null, change: 'read', actorType: 'staff', actorId: 'dong-nghiep' } } as never));
+      expect(row()?.unreadCount).toBe(1);
+      act(() => mockRealtime?.({ event: 'connect.staff.changed', data: { conversationId: 'k1', messageId: null, change: 'read', actorType: 'staff', actorId: ME } } as never));
+      expect(row()?.unreadCount).toBe(0);
+      await act(async () => {
+        jest.advanceTimersByTime(3_000);
+      });
+      expect(staffApi.chatList.mock.calls.length).toBe(calls);
+      // Cuộc chưa có trong danh sách (khách mới nhắn): tải lại, các tín hiệu trong nhịp gộp một lần.
+      act(() => {
+        for (const id of ['moi-1', 'moi-2', 'moi-3']) mockRealtime?.({ event: 'connect.staff.changed', data: { conversationId: id, messageId: 'm', change: 'message', actorType: 'customer', actorId: 'x', preview: { excerpt: 'a', senderType: 'customer', senderId: 'x', hasAttachments: false, at: '2026-12-29T10:01:00.000Z', mentionsMe: false } } } as never);
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(1_700);
+      });
+      expect(staffApi.chatList.mock.calls.length).toBe(calls + 1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('Loader: socket đang sống thì không hỏi lại mỗi 60 giây; socket rớt thì vẫn hỏi', async () => {
+    jest.useFakeTimers();
+    try {
+      staffApi.chatList.mockResolvedValue({ items: [], unreadTotal: 0 });
+      mockRealtimeStatus = true;
+      render(<ConnectChatListLoader onItems={jest.fn()} version={0} meId={ME} />);
+      await act(async () => undefined);
+      const calls = staffApi.chatList.mock.calls.length;
+      await act(async () => {
+        jest.advanceTimersByTime(180_000);
+      });
+      expect(staffApi.chatList.mock.calls.length).toBe(calls);
+      mockRealtimeStatus = false;
+      await act(async () => {
+        jest.advanceTimersByTime(60_000);
+      });
+      expect(staffApi.chatList.mock.calls.length).toBe(calls + 1);
+    } finally {
+      mockRealtimeStatus = undefined;
+      jest.useRealTimers();
+    }
   });
 
   it('nút Mời khách chỉ hiện khi có quyền mời', async () => {
