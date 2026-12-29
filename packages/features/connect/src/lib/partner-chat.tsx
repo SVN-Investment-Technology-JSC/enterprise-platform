@@ -141,7 +141,8 @@ function PartnerThreadBody({ tenantCode, conversationId, onBack, onChanged, onOp
     { id: 'partner-invite', label: 'Mời đồng nghiệp', icon: <UserPlus size={16} />, onSelect: () => setSheet('invite') },
   ];
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, height: '100%' }} data-partner-thread={`${tenantCode}:${conversationId}`}>
+    // Lưới một ô: khung chat (ChatThreadArea) chiếm hết chiều cao như ở chat nội bộ, ô soạn nằm sát đáy; hộp thoại/ngăn trượt là lớp phủ cố định nên không chiếm ô.
+    <div style={{ display: 'grid', gridTemplate: 'minmax(0, 1fr) / minmax(0, 1fr)', minWidth: 0, minHeight: 0, height: '100%' }} data-partner-thread={`${tenantCode}:${conversationId}`}>
       <ConnectThread
         key={`${conversation.id}:${epoch}`}
         backend={backend}
