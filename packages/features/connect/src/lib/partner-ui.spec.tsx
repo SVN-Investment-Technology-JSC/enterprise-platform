@@ -230,3 +230,13 @@ describe('Họp online phía khách trong ERP (cầu nối)', () => {
     expect(calls.filter((c) => c.url.startsWith('/api/connect/v1/'))).toEqual([]);
   });
 });
+
+describe('Trang nhận lời mời: dòng người mời', () => {
+  it('hiện người mời và tên nhóm', async () => {
+    const { partnerInviteLine } = await import('./partner-chat');
+    expect(partnerInviteLine({ kind: 'colleague', inviterName: 'Nguyễn Văn B' })).toBe('Nguyễn Văn B mời bạn trò chuyện');
+    expect(partnerInviteLine({ kind: 'group', label: 'Đơn hàng tháng 1', inviterName: 'Nguyễn Văn B' })).toBe('Nguyễn Văn B mời vào nhóm Đơn hàng tháng 1');
+    expect(partnerInviteLine({ kind: 'group', label: 'Đơn hàng tháng 1' })).toBe('Vào nhóm Đơn hàng tháng 1');
+    expect(partnerInviteLine({ kind: 'tenant' })).toBe('Lời mời trò chuyện');
+  });
+});

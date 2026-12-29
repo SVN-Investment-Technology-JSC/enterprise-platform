@@ -324,6 +324,7 @@ export function PartnerAcceptPage({ loginPath = '/login', homePath = '/dashboard
           <span className={ui.logo}>{brandInitials(name || 'SV')}</span>
           <h1>{invite === null ? 'Link mời không hợp lệ' : name ? `Tham gia ${name}` : 'Đang mở lời mời…'}</h1>
           {preview ? <span className={ui.brandSub}>Bằng tài khoản ERP: {preview.displayName}</span> : null}
+          {preview?.invitation && !preview.member ? <span className={ui.brandSub}>{partnerInviteLine(preview.invitation)}</span> : null}
         </div>
         {preview && !preview.invitation && !preview.member ? <p className={ui.cardMsg} role="alert">Link đã hết hạn hoặc đã dùng.</p> : null}
         {pending ? <p className={ui.cardMsg} role="status">{pending}</p> : null}
@@ -338,4 +339,14 @@ export function PartnerAcceptPage({ loginPath = '/login', homePath = '/dashboard
       </div>
     </div>
   );
+}
+
+/** Dòng "ai mời / vào nhóm nào" ở trang nhận lời mời bằng tài khoản ERP. */
+export function partnerInviteLine(invitation: { kind: string; label?: string | null; inviterName?: string | null }): string {
+  const who = invitation.inviterName?.trim();
+  if (invitation.kind === 'group') {
+    const group = invitation.label?.trim();
+    if (group) return who ? `${who} mời vào nhóm ${group}` : `Vào nhóm ${group}`;
+  }
+  return who ? `${who} mời bạn trò chuyện` : 'Lời mời trò chuyện';
 }
