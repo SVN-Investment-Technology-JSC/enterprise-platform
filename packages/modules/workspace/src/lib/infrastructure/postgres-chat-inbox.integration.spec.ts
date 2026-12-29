@@ -390,6 +390,8 @@ integration('Workspace: hộp thư trao đổi công việc và tin đã xoá (P
           actorUserId: owner,
           entityId: expect.any(String),
           recipientUserIds: expect.any(Array),
+          // Tin vừa xoá là tin mới nhất của luồng: máy khách thay thông báo đẩy đang hiện (thẻ ep-chat-w:<luồng>).
+          latest: true,
         },
       ]);
       expect(removed[0]).not.toHaveProperty('body');
