@@ -53,7 +53,8 @@ describe('thẻ của khách ERP Connect (external)', () => {
     const claims = await new TokenVerifier(config.apiKey, config.apiSecret).verify(jwt);
     expect(claims.video).toMatchObject({ roomJoin: true, canPublish: true, canSubscribe: true, canPublishData: true });
     // Không giới hạn nguồn (canPublishSources rỗng = mọi nguồn) → khách chia sẻ màn hình được như nội bộ.
-    const sources = claims.video?.canPublishSources ?? [];
+    // Kiểu khai báo là enum TrackSource, thẻ thật mang chuỗi ('screen_share'...): so như giá trị bất kỳ.
+    const sources: readonly unknown[] = claims.video?.canPublishSources ?? [];
     expect(sources.length === 0 || ['screen_share', 'screen_share_audio'].every((source) => sources.includes(source))).toBe(true);
     expect(claims.video?.canUpdateOwnMetadata).toBeFalsy();
     expect(claims.video?.roomAdmin).toBeFalsy();
