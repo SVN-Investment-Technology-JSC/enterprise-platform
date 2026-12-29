@@ -39,7 +39,9 @@ export class ConnectPartnerRouter implements NestMiddleware {
 
 /** Gắn bộ định tuyến cầu nối vào module (dùng chung cho module thật và kiểm thử). Tiền tố toàn cục `api` được Nest thêm vào đường của middleware. */
 export function configurePartnerRouter(consumer: MiddlewareConsumer): void {
-  consumer.apply(ConnectPartnerRouter).forRoutes({ path: 'platform/v1/connect/partner/*path', method: RequestMethod.ALL });
+  // Chỉ các phương thức route khách dùng (GET gồm cả HEAD); không đăng ký `ALL` để không lộ CONNECT/TRACE… ở danh sách route của Express.
+  const path = 'platform/v1/connect/partner/*path';
+  consumer.apply(ConnectPartnerRouter).forRoutes(...[RequestMethod.GET, RequestMethod.POST, RequestMethod.PUT, RequestMethod.PATCH, RequestMethod.DELETE].map((method) => ({ path, method })));
 }
 
 /** Route riêng của cầu nối (thẻ nhân viên): nhận lời mời, xem trước lời mời, doanh nghiệp mình là khách, hội thoại gộp. */
